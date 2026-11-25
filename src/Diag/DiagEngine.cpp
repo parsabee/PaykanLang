@@ -237,8 +237,9 @@ bool takesAn(std::string_view word) {
 }
 
 // The ends of a stretch of a message that is printed as it is
-// (DiagEngine::verbatim): no source text holds them.
-constexpr char kVerbatimOpen = '\x01', kVerbatimClose = '\x02';
+// (DiagEngine::verbatim).
+constexpr char kVerbatimOpen = DiagEngine::kVerbatimOpen,
+               kVerbatimClose = DiagEngine::kVerbatimClose;
 
 // @p msg with the article before each quoted name chosen by the name: a
 // message is written "a '" + name + "'", and reads "an 'Obj'", "an 'int'",

@@ -205,15 +205,18 @@ bool Sema::isImportClashUse(std::string_view name) {
 }
 
 void Sema::error(ast::SourceLocation loc, const std::string &msg) {
+  // Another module's names as the program spells them (displayName),
+  // whichever part of the message spelled them.
+  const std::string shown = displayName(msg);
   // A conditional's branches are checked against one slot's location: the
   // same error from another branch is the one already reported.
   if (BranchErrors &&
       !BranchErrors
            ->insert(std::to_string(loc.getLineStart()) + ":" +
-                    std::to_string(loc.getColumnStart()) + ":" + msg)
+                    std::to_string(loc.getColumnStart()) + ":" + shown)
            .second)
     return;
-  Diags.error(loc, msg);
+  Diags.error(loc, shown);
   // An error inside an instantiation points at the template's source text
   // (clones keep their locations); say which instantiation was being checked
   // and where it was requested, innermost first, like a C++ compiler.  A
@@ -232,11 +235,11 @@ void Sema::error(ast::SourceLocation loc, const std::string &msg) {
 }
 
 void Sema::warning(ast::SourceLocation loc, const std::string &msg) {
-  Diags.warning(loc, msg);
+  Diags.warning(loc, displayName(msg));
 }
 
 void Sema::note(ast::SourceLocation loc, const std::string &msg) {
-  Diags.note(loc, msg);
+  Diags.note(loc, displayName(msg));
 }
 
 // Type equality.  Every type Sema compares is canonical -- builtin singletons,
@@ -1232,12 +1235,14 @@ ast::Type *Sema::resolveClassNameAnnotation(ast::ClassType *ct,
   if (ClassTemplates.count(ct->getName()) ||
       StructTemplates.count(ct->getName()) ||
       EnumTemplates.count(ct->getName())) {
+    // (The advice as code writes the name, which another module's template
+    // spells under a hidden qualifier: adviceName.)
     error(loc, context.str() + " names generic " +
                    (ClassTemplates.count(ct->getName())    ? "class '"
                     : StructTemplates.count(ct->getName()) ? "struct '"
                                                            : "enum '") +
                    ct->getName() + "' without type arguments (write '" +
-                   ct->getName() + "<...>')");
+                   adviceName(ct->getName()) + "<...>')");
     return nullptr;
   }
   if (Traits.count(ct->getName())) {
@@ -2490,8 +2495,8 @@ ast::Type *Sema::ExprChecker::visitEnumValueExpr(ast::EnumValueExpr *node) {
     S.error(node->getLocation(),
             "variant '" + node->getVariantName() + "' of enum '" +
                 enumTy->getName() + "' has fields: write '" +
-                node->getEnumName() + names::kQualSep + node->getVariantName() +
-                "(" + fields + ")'");
+                S.adviceName(node->getEnumName()) + names::kQualSep +
+                node->getVariantName() + "(" + fields + ")'");
     return nullptr;
   }
   node->setResolvedEnum(enumTy);
@@ -2510,6 +2515,8 @@ ast::EnumType *Sema::ExprChecker::genericVariantEnum(
   // hidden qualifier (a variant made in that module's template).
   const std::string shown = S.displayName(tmplName);
   const std::string spelled = shown + names::kQualSep + variant;
+  // What their advice says to write, as code writes it.
+  const std::string code = S.adviceName(tmplName);
   // Written: `Maybe<int>::Just(1)`.
   if (!typeArgAnns.empty()) {
     std::vector<ast::Type *> typeArgs;
@@ -2547,14 +2554,14 @@ ast::EnumType *Sema::ExprChecker::genericVariantEnum(
   if (fields.empty()) {
     if (argTypes)
       S.error(loc, "variant '" + variant + "' of enum '" + shown +
-                       "' has no fields: write '" + spelled +
-                       "' without arguments");
+                       "' has no fields: write '" + code + names::kQualSep +
+                       variant + "' without arguments");
     else
       S.error(loc, "cannot infer the type arguments of generic enum '" + shown +
-                       "' for '" + spelled + "': write them ('" + shown +
+                       "' for '" + spelled + "': write them ('" + code +
                        "<...>" + names::kQualSep + variant +
-                       "'), or give the value a type ('x: " + shown +
-                       "<...> = " + spelled + "')");
+                       "'), or give the value a type ('x: " + code +
+                       "<...> = " + code + names::kQualSep + variant + "')");
     return nullptr;
   }
   auto *call = ast::cast<ast::CallExpr>(node);
@@ -2590,7 +2597,7 @@ ast::EnumType *Sema::ExprChecker::genericVariantEnum(
   std::vector<ast::Type *> typeArgs;
   if (!S.inferTypeArgs(
           tmplName, tmpl->getTypeParams(), paramTypes, tys, loc, typeArgs,
-          shown + "<...>" + names::kQualSep + variant + "(...)", nullptr,
+          code + "<...>" + names::kQualSep + variant + "(...)", nullptr,
           nullptr,
           S.inferenceForms(args, [](size_t) { return ast::ParamMode::Value; })))
     return nullptr;
@@ -2614,7 +2621,8 @@ Sema::ExprChecker::checkVariantCall(ast::CallExpr *node, ast::EnumType *enumTy,
   if (!payload) {
     S.error(node->getLocation(),
             "variant '" + variant + "' of enum '" + enumTy->getName() +
-                "' has no fields: write '" + callee + "' without arguments");
+                "' has no fields: write '" +
+                S.adviceName(node->getCalleeName()) + "' without arguments");
     return nullptr;
   }
   if (S.ErroneousClasses.count(payload->getName())) {
@@ -3284,7 +3292,7 @@ ast::Type *Sema::ExprChecker::visitCallExpr(ast::CallExpr *node) {
         S.error(node->getLocation(),
                 "'" + S.displayName(callee) +
                     "' is a variant of the generic enum '" +
-                    S.displayName(owner) + "': write '" + S.displayName(owner) +
+                    S.displayName(owner) + "': write '" + S.adviceName(owner) +
                     "<...>::" + variant + "(...)' with its type arguments");
         return nullptr;
       }

@@ -3813,7 +3813,8 @@ bool Sema::inferTypeArgs(const std::string &templateName,
   const std::string shown = displayName(templateName);
   const std::string hint =
       "specify the type arguments explicitly: '" +
-      (spelling.empty() ? shown + "<...>(...)" : spelling) + "'";
+      (spelling.empty() ? adviceName(templateName) + "<...>(...)" : spelling) +
+      "'";
   if (paramTypes.size() != argTypes.size()) {
     error(loc, "cannot infer the type arguments of '" + shown +
                    "': it expects " + std::to_string(paramTypes.size()) +
@@ -4098,7 +4099,7 @@ bool Sema::resolveGenericCall(ast::CallExpr *node,
     if (ownerArgs.empty()) {
       error(loc, "'" + displayName(callee) + "' is a function of the generic " +
                      (isClass ? "class" : "struct") + " '" +
-                     displayName(owner) + "': write '" + displayName(owner) +
+                     displayName(owner) + "': write '" + adviceName(owner) +
                      "<...>::" + member + "(...)' with its type arguments");
       return false;
     }

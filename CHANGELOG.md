@@ -933,6 +933,22 @@ wrote into the cell, which then aborted the next `lock`. All three are now `'c' 
   `'Box<int>' has no static function 'nope'`, as without the type arguments, not
   `'Box<int>::nope' is not generic and takes no type arguments` (src/Sema/SemaTraits.cpp,
   SemaClass.cpp, Sema.cpp, SemaLambda.cpp; tests/Sema/GenericsTests.cpp, TraitTests.cpp).
+- An error at an importer's instance of another module's template showed the compiler's
+  hidden qualifier in the names of that module and of the modules it imports, wherever the
+  message spelled one by itself: the trait of a block whose bound the instance does not meet
+  (`'cv' is in 'impl Conv<$::collections::List<$lib::gen::Node>> for Box<T: Hashable>'`), a
+  template in a field's type (`type argument 1 of '$::collections::List'`), a function the body
+  calls (`'$lib::gen::helper' is not generic and takes no type arguments`). Each such name is
+  its module's path now (`::collections::List<lib::gen::Node>`), wherever in a message it is,
+  from the module's source and from its `.pkm` alike, and what the message advises to write
+  spells a system module's name as code does (`(write 'collections::List<...>')`, `write
+  'result::Result<...>::Ok(...)'`), not as `::collections::List<...>`, which does not parse
+  (src/Sema: every message Sema reports goes through `Sema::displayName`, which takes
+  off each hidden qualifier, not only a first one, and its advice through
+  `Sema::adviceName`; tests/Driver/DriverTests.cpp,
+  `ErrorsInAnImportedTemplateNameEveryNameByItsModule`,
+  `AdviceInAnImportedTemplateIsCodeItsModuleCanWrite`; tests/Sema/ImportTypeTests.cpp,
+  `AHiddenQualifierIsShownAsTheModulesPath`).
 
 ### Removed
 

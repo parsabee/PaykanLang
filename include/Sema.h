@@ -2029,9 +2029,17 @@ public:
   /// The qualifier under which an importer registers module @p canonical
   /// for the bodies of its templates.
   static std::string hiddenQualifier(const std::string &canonical);
-  /// @p name as diagnostics show it: a name under a hidden qualifier
-  /// (`$lib::box::f`) by its module's path (`lib::box::f`).
+  /// @p name as diagnostics show it: each name in it under a hidden
+  /// qualifier (`$lib::box::f`, `Box<$lib::box::Node>`) by its module's
+  /// path (`lib::box::f`, `Box<lib::box::Node>`).  Every message error(),
+  /// warning() and note() report is shown so, whatever names it spells.
   static std::string displayName(const std::string &name);
+  /// @p name as a message's advice spells it, for code to write: as
+  /// displayName shows it, but a system module's name by the module's path
+  /// without its `::` (`collections::List`), which qualifies the module in
+  /// a file that imports it, where its canonical name
+  /// (`::collections::List`) qualifies it in none.
+  static std::string adviceName(const std::string &name);
 
   /// Global cache of already-analyzed modules, keyed by the resolved path
   /// of the file they came from (a source, or a .pkm).

@@ -1269,7 +1269,8 @@ fn main() -> int { return 0; }
 // that template's blocks alone.  A block of that module's trait is not this
 // module's trait of the same name: no member of this one is said to be in
 // it.  Nothing the reason looks at is instantiated or reported: the errors
-// are the call's.
+// are the call's.  A block is named as it is written, a name of that module
+// in it by the module's path (`Into2<widgets::Wrap<T>>`).
 TEST(Module, AMissingMethodOfAForeignBlockIsNotGuessedFromALocalTrait) {
   auto tmp = (paykan::test::tempDir() / "pkn_ms_foreign_block").string();
   std::filesystem::remove_all(tmp);
@@ -1292,6 +1293,7 @@ fn main() -> int {
   let x = b.other();
   let y = b.conv();
   let z = b.get();
+  let i = b.into2();
   return b.nosuch();
 }
 )");
@@ -1304,9 +1306,44 @@ fn main() -> int {
             "'Copyable'\n"
             "main.pkn:8:11: error: no method 'get' on type 'Box<Node>': 'get' "
             "is in 'impl Box<T: Copyable>', and 'Node' is not 'Copyable'\n"
-            "main.pkn:9:10: error: no method 'nosuch' on type 'Box<Node>'\n")
+            "main.pkn:9:11: error: no method 'into2' on type 'Box<Node>': "
+            "'into2' is in 'impl Into2<widgets::Wrap<T>> for Box<T: "
+            "Copyable>', and 'Node' is not 'Copyable'\n"
+            "main.pkn:10:10: error: no method 'nosuch' on type 'Box<Node>'\n")
       << r.Diagnostics;
   std::filesystem::remove_all(tmp);
+}
+
+// A message shows a name under another module's hidden qualifier by the
+// module's path: each such name in it, one in a type argument too, and
+// none in what the message quotes verbatim.  A `$` that starts no
+// qualified name is no qualifier.
+TEST(Module, AHiddenQualifierIsShownAsTheModulesPath) {
+  using paykan::sema::DiagEngine;
+  using paykan::sema::Sema;
+  EXPECT_EQ(Sema::displayName("$lib::box::f"), "lib::box::f");
+  EXPECT_EQ(Sema::displayName("$::io::println<Str>"), "::io::println<Str>");
+  EXPECT_EQ(Sema::displayName("($shapes::Leaf, $::memory::Box<int>)[]"),
+            "(shapes::Leaf, ::memory::Box<int>)[]");
+  EXPECT_EQ(Sema::displayName("'cv' is in 'impl Conv<$::collections::List<"
+                              "$lib::gen::Node>> for Box<T: Hashable>'"),
+            "'cv' is in 'impl Conv<::collections::List<lib::gen::Node>> for "
+            "Box<T: Hashable>'");
+  for (const char *same :
+       {"f$task", "'$'", "$rt.panic", "$", "x $ y", "a$b::c", "Box<int>::of"})
+    EXPECT_EQ(Sema::displayName(same), same);
+  EXPECT_EQ(Sema::displayName("the C symbol '" + DiagEngine::verbatim("$m::x") +
+                              "' of '$lib::f'"),
+            "the C symbol '" + DiagEngine::verbatim("$m::x") + "' of 'lib::f'");
+  // Advice spells a system module's name as code writes it, by the module's
+  // path without its `::`, and another's as a diagnostic shows it.
+  EXPECT_EQ(Sema::adviceName("$::collections::List"), "collections::List");
+  EXPECT_EQ(Sema::adviceName("$::collections::HashMap<$lib::gen::Node, "
+                             "$::memory::Box<int>>"),
+            "collections::HashMap<lib::gen::Node, memory::Box<int>>");
+  for (const char *same : {"lib::gen::Node", "cl::List<int>", "f$task", "$",
+                           "$rt.panic", "Box<int>::of"})
+    EXPECT_EQ(Sema::adviceName(same), same);
 }
 
 // What a `lock` block may call of another module is in that module's
