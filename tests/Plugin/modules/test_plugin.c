@@ -35,6 +35,8 @@
  * output, anything else silently (status 5).
  * $PAYKAN_TEST_PLUGIN_RUN changes what run() runs: "no-args" the program
  * with num_args 0, "missing" a file that does not exist.
+ * $PAYKAN_TEST_PLUGIN_CACHE makes emit write what the backend is told of a
+ * cache of its own first, "read_cache <0|1> write_cache <0|1>".
  */
 
 #include "paykan/plugin_api.h"
@@ -114,11 +116,26 @@ static const char *write_program(PaykanSession *s, char *buf, size_t size) {
   return buf;
 }
 
+/* Write what the backend is told of a cache of its own: the fields, read
+ * only when the input's struct_size covers them. */
+static int tell_cache(PaykanSession *s, const PaykanBackendInput *in) {
+  char line[64];
+  int n;
+  if (in->struct_size <
+      offsetof(PaykanBackendInput, write_cache) + sizeof(in->write_cache))
+    n = snprintf(line, sizeof(line), "no cache fields\n");
+  else
+    n = snprintf(line, sizeof(line), "read_cache %u write_cache %u\n",
+                 (unsigned)in->read_cache, (unsigned)in->write_cache);
+  return host->write_output(s, line, (size_t)n);
+}
+
 __attribute__((unused)) static int test_emit(void *data, PaykanSession *s,
                                              const PaykanBackendInput *in,
                                              uint32_t kind,
                                              const char *output_path) {
   const char *fail = getenv("PAYKAN_TEST_PLUGIN_FAIL");
+  const char *cache = getenv("PAYKAN_TEST_PLUGIN_CACHE");
   char source[4096];
   const char *inputs[1];
   mark(".called");
@@ -139,6 +156,8 @@ __attribute__((unused)) static int test_emit(void *data, PaykanSession *s,
     return 5;
   }
   host->log(PAYKAN_LOG_DEBUG, "debug from the test plugin", 26);
+  if (cache && *cache && tell_cache(s, in) != PAYKAN_OK)
+    return PAYKAN_ERROR;
   if (kind == PAYKAN_EMIT_SOURCE) {
     void *copy = host->allocate(in->pir_size + 1);
     int rc;

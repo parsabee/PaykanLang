@@ -15,6 +15,7 @@ your backend will get.
 | `pir_text_version` | the version of the text form, `PAYKAN_PIR_TEXT_VERSION` |
 | `input_filename`, `project_root` | the main source file and the directory imports were resolved against |
 | `opt_level` | `-O<n>`, 0..3; what it means is the backend's choice |
+| `read_cache`, `write_cache` | whether a backend with a cache of its own reads its entries and writes them (`--rebuild-modules` and `--no-module-cache`) |
 
 Everything the verifier checks ([`pir.md` §9](../pir.md#9-verifier)) holds:
 types match, every value is defined before use in its block structure, every

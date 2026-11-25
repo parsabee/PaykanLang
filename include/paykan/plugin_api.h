@@ -210,6 +210,13 @@ typedef struct PaykanBackendInput {
   uint32_t pir_text_version;
   /* -O<n>, 0..3. */
   uint32_t opt_level;
+  /* For a backend with a cache of its own: whether it reads its entries (0
+   * under --rebuild-modules and --no-module-cache) and whether it writes
+   * them (0 under --no-module-cache), as paykan reads and writes the module
+   * files of the cache under project_root.  Appended after opt_level: an
+   * input whose struct_size ends before them reads as both 1. */
+  uint32_t read_cache;
+  uint32_t write_cache;
 } PaykanBackendInput;
 
 /* What run() is asked to do. */

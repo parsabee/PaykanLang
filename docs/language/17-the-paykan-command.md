@@ -94,9 +94,9 @@ where they change nothing, as `-O<n>` and `--stats` are with `--check-only`.
 | `--emit-pkm` | compile one module and write its `.pkm` module file to `-o <file>`, in a directory that exists, or next to the source, then stop. The module may have no `main`. Like `build`, it takes no program arguments, so `-o` may follow the file. The module is named by its path from the current directory (`geometry/shapes.pkn`, or `./geometry/shapes.pkn`, is `geometry::shapes`), or by its file name when the path is absolute or goes up (`../shapes.pkn` is `shapes`); each part of the name must be an identifier, not a keyword (no import could name `x::if`), or `--module-name` must name it |
 | `--module-name=<name>` | with `--emit-pkm`: the canonical name the module file records, instead of the one its path gives it: identifiers, none a keyword, separated by `::` (`a::b`, or `::name` for a module of the standard library, as the library's build compiles them). The module's imports are resolved against the directory above the name's parts before its last when they are the last directories of the file's path (`--module-name=a::b src/a/b.pkn`, or `b.pkn` run in `src/a`, imports `a::c` from `src/a/c.pkn`, as a program in `src` does), and against the file's own directory otherwise |
 | `--module-path=<dir>` | a directory of prebuilt `.pkm` modules, searched for an import whose source is not found (repeatable; then the `:`-separated `$PAYKAN_MODULE_PATH`) |
-| `--rebuild-modules` | ignore the `.pkm` cache entries of the imported modules (they are rewritten) |
-| `--no-module-cache` | neither read nor write `.pkm` cache entries |
-| `--verbose` | print one line per imported module on standard error: where it came from (its source, a cache entry, a prebuilt file) and why a cache entry was not used; and one line per cache entry written |
+| `--rebuild-modules` | read none of the [cache](#the-compilation-cache) entries, neither the `.pkm` files nor the backend's bitcode, as if the cache were empty: the entries the run writes replace the old ones |
+| `--no-module-cache` | neither read nor write any [cache](#the-compilation-cache) entry: nothing is written to `.paykan_cache/` |
+| `--verbose` | print one line per imported module on standard error: where it came from (its source, a cache entry, a prebuilt file) and why a cache entry was not used; and one line per module file written to the cache |
 | `--stats` | print what the compiler's passes over PIR did on standard error, once the last of them ran: the [transfers](16-memory.md#transfers-at-a-last-use) the moves at last use made and the retains and releases they removed, and the retains and releases the [reference-count elimination](16-memory.md#reference-counts-the-compiler-removes) removed, in the program and in the modules built from source in this run ([PIR](../pir.md#12-passes)) |
 | `--object=<files>` | link these object files or archives (comma-separated; repeatable): they define the program's `native fn`s ([Native functions](03-functions.md#native-functions)) |
 | `--error-limit=N` | print at most `N` errors, then a note that the limit was reached (default `20`; `0` prints every error); warnings and notes do not count |
@@ -237,6 +237,12 @@ The cache is safe to share and to delete:
   options or backends.
 - An entry that is missing, damaged or out of date is simply rebuilt (`--verbose` says why).
 - Deleting `.paykan_cache/` costs only a recompile, so add it to your `.gitignore`.
+
+`--rebuild-modules` reads none of the entries, the bitcode included: the run goes as with an
+empty cache, and the entries it writes replace the old ones (a `--check-only` run writes
+none, and the bitcode is written only by a run that translates the program to LLVM IR:
+`run`, `build`, `--emit-llvm`). `--no-module-cache` neither reads nor writes any entry, so
+it leaves `.paykan_cache/` as it was, or makes none.
 
 [Modules](15-modules.md#module-files) describes the module
 files, the cache and prebuilt modules in detail.

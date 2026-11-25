@@ -45,19 +45,24 @@ readCompiledCode(std::span<const uint8_t> bitcode, const std::string &name,
 /// Where a backend's translations are cached: each entry is
 /// <projectRoot>/.paykan_cache/<module name as a path><Extension>, and its
 /// key names Backend, so two backends never serve each other's entries.
+/// Read and Write say whether a compile reads the entries and writes them
+/// (backend::Input::ReadCache and WriteCache).
 struct ModuleCache {
   std::string Backend;
   std::string Extension;
+  bool Read = true;
+  bool Write = true;
 };
 
 /// Translate every module of @p program with @p translate into one linked
 /// module named @p moduleName, serving imported modules from the bitcode
 /// cache when what @p text gives for them is unchanged (and refreshing it
-/// otherwise; why an entry was not used goes to @p verbose, when given).
-/// The main module is never cached.  Then link the part of each module's
-/// @p compiled code the program uses: only what the program (or code linked
-/// before it) references, importers before the modules they import.  The
-/// linked module verifies.
+/// otherwise; why an entry was not used goes to @p verbose, when given),
+/// as far as @p cache is read and written.  The main module is never
+/// cached.  Then link the part of each module's @p compiled code the
+/// program uses: only what the program (or code linked before it)
+/// references, importers before the modules they import.  The linked
+/// module verifies.
 StatusOr<std::unique_ptr<llvm::Module>>
 compileProgram(const pir::Program &program, llvm::LLVMContext &ctx,
                const std::string &moduleName, const std::string &projectRoot,

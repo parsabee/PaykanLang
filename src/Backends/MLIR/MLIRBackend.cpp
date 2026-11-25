@@ -228,11 +228,12 @@ private:
     return Status::ok();
   }
 
-  /// The program in LLVM IR (through the cache), in @p read's context, not
-  /// yet optimised, with the part it uses of its modules' compiled code:
-  /// what @p read holds of it, else read from its bytes.  The linked module
-  /// is named after the main module, not the input path, so the output does
-  /// not depend on the directory the compiler ran in.
+  /// The program in LLVM IR (through the cache, as far as @p in reads and
+  /// writes it), in @p read's context, not yet optimised, with the part it
+  /// uses of its modules' compiled code: what @p read holds of it, else
+  /// read from its bytes.  The linked module is named after the main
+  /// module, not the input path, so the output does not depend on the
+  /// directory the compiler ran in.
   StatusOr<std::unique_ptr<llvm::Module>> translate(const Input &in,
                                                     ReadCode &read) {
     llvm::LLVMContext &ctx = *read.Context;
@@ -262,7 +263,7 @@ private:
             }
           return llvm_codegen::readCompiledCode(compiled[i]->Bytes, name, ctx);
         },
-        in.Verbose);
+        in.Verbose, in.ReadCache, in.WriteCache);
     // What the program did not link is no use to it.
     read.Modules.clear();
     return linked;

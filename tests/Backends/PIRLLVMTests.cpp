@@ -1267,3 +1267,92 @@ fn @helper(%a: i64) -> i64 {
   EXPECT_EQ(third.str(), "");
   std::filesystem::remove_all(root);
 }
+
+// The bitcode cache is read only by a compile that reads it and written only
+// by one that writes it: under --rebuild-modules no entry is read and each
+// is written again, under --no-module-cache none is read or written, and no
+// cache directory is made.  The entry planted here holds another translation
+// of `lib` (multiplying by 20, where the program's multiplies by 10) under
+// the key of the program's: a compile that reads the cache links it.
+TEST(PIRLLVM, ACacheEntryIsReadAndWrittenOnlyWhenTheCompileDoesSo) {
+  const std::filesystem::path root = test::tempDir() / "cache_use";
+  std::filesystem::remove_all(root);
+  std::filesystem::create_directories(root);
+  auto parse = [](const std::string &factor) {
+    pir::ParseError perr;
+    auto program = pir::parseProgram(R"(module "main"
+extern fn @helper(i64) -> i64 module "lib"
+fn @main() -> i64 {
+  %h = call @helper(4)
+  ret %h
+}
+module "lib"
+fn @helper(%a: i64) -> i64 {
+  %r = mul %a, )" + factor + R"(
+  ret %r
+}
+)",
+                                     perr);
+    EXPECT_TRUE(program) << perr.str();
+    return program;
+  };
+  const auto tenfold = parse("10");
+  const auto twentyfold = parse("20");
+  ASSERT_TRUE(tenfold && twentyfold);
+  std::ostringstream verbose;
+  auto compile = [&](const pir::Program &program,
+                     const std::filesystem::path &dir, bool readCache,
+                     bool writeCache) {
+    auto ctx = std::make_unique<llvm::LLVMContext>();
+    auto module = mlir_backend::compileProgram(
+        program, *ctx, "t", dir.string(), {}, &verbose, readCache, writeCache);
+    if (!module)
+      return std::string("error: ") + module.status().message();
+    auto result = jit::runModule(std::move(*module), std::move(ctx), {});
+    if (!result)
+      return "JIT: " + llvm::toString(result.takeError());
+    return std::to_string(*result);
+  };
+  auto read = [](const std::filesystem::path &path) {
+    std::ifstream in(path, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)),
+                       std::istreambuf_iterator<char>());
+  };
+  const std::filesystem::path cacheDir = root / ".paykan_cache";
+  const std::filesystem::path entry = cacheDir / "lib.bc";
+  // --no-module-cache: no entry, and no directory for one.
+  EXPECT_EQ(compile(*tenfold, root, false, false), "40");
+  EXPECT_FALSE(std::filesystem::exists(cacheDir));
+  // --rebuild-modules: the entry is written.
+  EXPECT_EQ(compile(*tenfold, root, false, true), "40");
+  const std::string written = read(entry);
+  auto ours = llvm_codegen::readCacheEntry(written);
+  ASSERT_TRUE(ours) << ours.status().message();
+  const std::filesystem::path otherRoot = root / "other";
+  std::filesystem::create_directories(otherRoot);
+  EXPECT_EQ(compile(*twentyfold, otherRoot, true, true), "80");
+  const std::string other = read(otherRoot / ".paykan_cache" / "lib.bc");
+  auto theirs = llvm_codegen::readCacheEntry(other);
+  ASSERT_TRUE(theirs) << theirs.status().message();
+  const std::string planted =
+      llvm_codegen::encodeCacheEntry((*ours).Key, (*theirs).Bitcode);
+  // A compile that reads the cache links the planted entry; one under
+  // --rebuild-modules does not, and writes the entry again.
+  std::ofstream(entry, std::ios::binary) << planted;
+  EXPECT_EQ(compile(*tenfold, root, true, true), "80");
+  EXPECT_EQ(compile(*tenfold, root, false, true), "40");
+  EXPECT_TRUE(read(entry) == written);
+  // Under --no-module-cache the planted entry is neither linked nor written
+  // again, and a damaged one, which a compile that reads the cache reports,
+  // is not read either (nor under --rebuild-modules, which writes it again).
+  std::ofstream(entry, std::ios::binary) << planted;
+  EXPECT_EQ(compile(*tenfold, root, false, false), "40");
+  EXPECT_TRUE(read(entry) == planted);
+  std::ofstream(entry, std::ios::binary) << "damaged";
+  EXPECT_EQ(compile(*tenfold, root, false, false), "40");
+  EXPECT_EQ(read(entry), "damaged");
+  EXPECT_EQ(compile(*tenfold, root, false, true), "40");
+  EXPECT_TRUE(read(entry) == written);
+  EXPECT_EQ(verbose.str(), "");
+  std::filesystem::remove_all(root);
+}

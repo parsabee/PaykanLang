@@ -881,6 +881,21 @@ wrote into the cell, which then aborted the next `lock`. All three are now `'c' 
   inout { }`), which the chapter allows, was `PIR verification failed: argument 0 of
   '@$rt.PaykanLocked_lock' has type box, expected obj` (src/Lowering/Lowering.cpp;
   tests/CodeGen/ConcurrencyTests.cpp, `AFieldStoreFreezesOrMakesACell`).
+- `--no-module-cache` still read and wrote the mlir backend's bitcode cache entries
+  (`.paykan_cache/lib/m.bc`, `.paykan_cache/@system/io.bc`), so the next run found the ones
+  it wrote stale and translated them again (`module lib::m: bitcode cache
+  .paykan_cache/lib/m.bc is stale (it holds another translation); translating it again`),
+  and `--rebuild-modules`, which is to read no entry, used the bitcode entries it found. The
+  backend's entries now go as the module files do: `--no-module-cache` neither reads nor
+  writes one, leaving `.paykan_cache/` as it was (or making none), and `--rebuild-modules`
+  reads none, as if the cache were empty. A backend plugin is told both as well, for a cache
+  of its own, in the fields `read_cache` and `write_cache` appended to `PaykanBackendInput`
+  (src/Driver/main.cpp, `backend::Input::ReadCache` and `WriteCache`;
+  src/Backends/LLVM/CodeGen/ModuleCache.cpp; src/PluginHost/BackendAdapter.cpp;
+  tests/Driver/PkmTests.cpp, `NoModuleCacheNeverReadsOrWrites` and
+  `RebuildModulesIgnoresTheEntries`; tests/Backends/PIRLLVMTests.cpp,
+  `ACacheEntryIsReadAndWrittenOnlyWhenTheCompileDoesSo`; tests/Plugin/LoaderTests.cpp,
+  `BackendIsToldWhetherToReadAndWriteItsCache`).
 
 ### Removed
 

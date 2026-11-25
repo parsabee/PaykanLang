@@ -1005,6 +1005,10 @@ int main(int argc, char *argv[]) {
   in.OptLevel = opts.optLevel();
   in.Objects = opts.Objects;
   in.Verbose = opts.Verbose ? &std::cerr : nullptr;
+  // The backend's own cache entries (the mlir backend's bitcode) are read
+  // and written as the module files are.
+  in.ReadCache = resolverOpts.ReadCache;
+  in.WriteCache = resolverOpts.WriteCache;
   // -- Lowering
   // Every backend reads PIR: lower the program (the single home of the
   // ownership semantics), verify it, and hand it over.  --emit-pir prints it

@@ -114,6 +114,8 @@ private:
       Input.pir_size = Pir.size();
       Input.pir_text_version = PAYKAN_PIR_TEXT_VERSION;
       Input.opt_level = in.OptLevel;
+      Input.read_cache = in.ReadCache ? 1u : 0u;
+      Input.write_cache = in.WriteCache ? 1u : 0u;
     }
 
     /// The failure of a call that returned @p rc: its error diagnostics,

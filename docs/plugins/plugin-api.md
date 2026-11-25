@@ -180,6 +180,7 @@ or an earlier plugin becomes ambiguous ([`overview.md`](overview.md)).
 | `pir`, `pir_size` | the verified program as PIR text ([`pir-for-backends.md`](pir-for-backends.md)) |
 | `pir_text_version` | `PAYKAN_PIR_TEXT_VERSION` of that text |
 | `opt_level` | `-O<n>`, 0..3 |
+| `read_cache`, `write_cache` | for a backend with a cache of its own: whether it reads its entries (0 under `--rebuild-modules` and `--no-module-cache`) and whether it writes them (0 under `--no-module-cache`), as `paykan` reads and writes the module files of the [cache](../language/17-the-paykan-command.md#the-compilation-cache) under `project_root`. Appended after `opt_level`: an input whose `struct_size` ends before them reads as both 1 |
 
 `PaykanRunRequest`: `args` / `num_args`, the program's arguments with
 `args[0]` the script path (pass them to `run_executable` as they are), and
