@@ -1160,7 +1160,9 @@ fn main() -> int {
 
 `fn __deinit__() { ... }` in a class body (or in an `impl` block of the class) is the
 class's deinitializer. It is a plain `fn` with no parameters, no result and a body: not
-`static`, `view`, `shared` or `async`.
+`static`, `view`, `shared` or `async`, and with no type parameters of its own:
+`fn __deinit__<T>()` is a syntax error (`'__deinit__' cannot have type parameters of its
+own: it runs when its object or value is destroyed, and no call gives it type arguments`).
 
 When the last reference to an object goes, the generated `destroy` of the object's class
 runs the class's own `__deinit__`, then the `__deinit__` of each superclass that declares
@@ -1483,7 +1485,7 @@ created for that argument list. See [Generics](13-generics.md).
 | Field read before it is assigned | `self.count = self.start;` in `__init__` before `self.start` is assigned on every path: `field 'start' is read before it is assigned` |
 | `self` used before every field is assigned | A method called on `self`, `self` passed, stored, returned or captured in `__init__` before every field is assigned, or in `__super__(...)`'s arguments: `'self' is used before every field is assigned: 'start' is not assigned yet` |
 | `__init__` with a result type | `fn __init__() -> Str`: `'__init__' cannot have a result type: it sets up 'self' and returns nothing` |
-| `__deinit__` declared otherwise | One with a parameter, a result type, no body, or declared `static`, `view`, `shared` or `async`; one in a conditional `impl` block of a generic class; a trait's requirement (`a trait cannot require '__deinit__'`): `'__deinit__' takes no parameters ('fn __deinit__() { ... }' runs when the object is destroyed)` (see [Deinitializers](#deinitializers)) |
+| `__deinit__` declared otherwise | One with a parameter, a result type, no body, or declared `static`, `view`, `shared` or `async`; one in a conditional `impl` block of a generic class; a trait's requirement (`a trait cannot require '__deinit__'`): `'__deinit__' takes no parameters ('fn __deinit__() { ... }' runs when the object is destroyed)`; one with type parameters of its own, `fn __deinit__<T>()` (a syntax error): `'__deinit__' cannot have type parameters of its own: it runs when its object or value is destroyed, and no call gives it type arguments` (see [Deinitializers](#deinitializers)) |
 | `__deinit__` called or waiting | `x.__deinit__()`: `'__deinit__' cannot be called directly; it runs when the object is destroyed`; an `await` in its body; a `lock` block, a `parallel for`, or a call that a `lock` block cannot make: `a '__deinit__' cannot take a lock: it may run in a 'lock' block` |
 | A field moved out of an object that runs a `__deinit__` | `move c.name` where `c`'s class, a superclass, or a class the module derives from it declares one: `cannot move 'c.name' out of 'c': a 'C' has a '__deinit__', which runs on the whole object; write 'mem::replace(c.name, v)'` |
 | A field moved out of an object another module may extend | In a module that others import, `move c.name` where `c`'s class is not final: `cannot move 'c.name' out of 'c': a class another module derives from 'Open' may declare a '__deinit__', which runs on the whole object; declare 'Open' a 'final class', or write 'mem::replace(c.name, v)'` |
@@ -1524,6 +1526,6 @@ created for that argument list. See [Generics](13-generics.md).
 | Assigning `self` | `self = C(1)` in a method: `self` names the object the method was called on (`cannot assign to 'self'`) |
 | Binding `self` | A declaration, `for` loop variable, `match` binding (`self: C { … }`) or destructuring target named `self` in a method's body (`'self' cannot be used as a variable name in method 'm' of class 'C'; it is the implicit receiver`) |
 | `__init__` in the class body | `class A { fn __init__() { … } }`; it goes in `impl A { … }` |
-| Generic method in a class body | A class body's method declares type parameters of its own, `view fn map<U>(x: U) -> U` (a syntax error): `a class body's method cannot have type parameters of its own: its methods are virtual, and a generic method has no vtable slot; declare it in an 'impl' block, whose methods are called directly`; `__init__` takes none either ([Generic Methods](13-generics.md#generic-methods)) |
+| Generic method in a class body | A class body's method declares type parameters of its own, `view fn map<U>(x: U) -> U` (a syntax error): `a class body's method cannot have type parameters of its own: its methods are virtual, and a generic method has no vtable slot; declare it in an 'impl' block, whose methods are called directly`; `__init__` and `__deinit__` take none either, in a class body or an `impl` block, each told by its own error (`'__init__' cannot have type parameters of its own: ...`) ([Generic Methods](13-generics.md#generic-methods)) |
 | `impl` method name taken | An `impl` method or `static fn` has the name of a method of the class or a superclass, or a subclass declares one with an `impl` method's name |
 | `impl` for another type | The block names a built-in type, an enum, or a class of another module |

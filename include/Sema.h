@@ -2534,6 +2534,11 @@ private:
   /// rejected, or closes a cycle: what they would be a subclass of is not
   /// known.  A subset of ErroneousClasses.
   StringSet SuperclassLost;
+  /// The generic `static fn`s that joinGenericMembers refused in an
+  /// instance for a name the compiler keeps, by the names their calls give
+  /// (`Box<int>::destroy`).  A subset of ErroneousNames: such a function
+  /// was generic, so a call of it with type arguments is a follow-on too.
+  StringSet RefusedGenericStatics;
 
   /// Resolve a free function's signature (return + parameter types) and
   /// register it in the function table.  Run as a forward-declaration pass

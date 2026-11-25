@@ -620,11 +620,13 @@ a class body's method cannot have type parameters of its own: its methods are vi
 ```
 
 So are `fn __init__<U>(...)` (`'__init__' cannot have type parameters of its own: a
-type's constructor takes the type's`), a method of an `impl Trait for` block (`a method
-of an 'impl ... for' block cannot have type parameters of its own: a trait's
-requirements have none`) and a trait's method (`a trait method cannot be generic`). No
-requirement is generic, so a generic method meets none: `method 'map' of 'Box<int>' is
-generic and cannot meet the requirement 'map' of trait 'Mapper'`.
+type's constructor takes the type's`), `fn __deinit__<U>()` (`'__deinit__' cannot have
+type parameters of its own: it runs when its object or value is destroyed, and no call
+gives it type arguments`), each in a class body too, a method of an `impl Trait for`
+block (`a method of an 'impl ... for' block cannot have type parameters of its own: a
+trait's requirements have none`) and a trait's method (`a trait method cannot be
+generic`). No requirement is generic, so a generic method meets none: `method 'map' of
+'Box<int>' is generic and cannot meet the requirement 'map' of trait 'Mapper'`.
 
 ### What a generic method is not
 
@@ -966,7 +968,7 @@ d = gen::Box<int>(1);     // the same class as c's
 | Duplicate / shadowing type parameter | `class P<T, T>`, `class Bar<Foo>` when `Foo` is a type, `impl Box<Foo>` |
 | `impl` type parameters | `impl Box` or `impl Box<T, U>` for a one-parameter `Box`, `impl A<T>` for a non-generic `A` |
 | Generic superclass | `class Full : Half<int> { … }`, `class Full<T> : Half<T> { … }` (a syntax error, at the `<`; the class body is still parsed): `a superclass cannot be generic: a class, generic or not, extends a class that has no type parameters`; the generic class named without type arguments, `class H : GC { … }`: `superclass 'GC' of class 'H' is a generic class: a superclass cannot be generic` |
-| Generic method outside an `impl` block | A class body's method with type parameters of its own, `view fn map<U>(x: U) -> U` (a syntax error): `a class body's method cannot have type parameters of its own: its methods are virtual, and a generic method has no vtable slot; declare it in an 'impl' block, whose methods are called directly`; `fn __init__<U>(...)`: `'__init__' cannot have type parameters of its own: a type's constructor takes the type's`; in an `impl Trait for` block: `a method of an 'impl ... for' block cannot have type parameters of its own: a trait's requirements have none` ([Generic Methods](#generic-methods)) |
+| Generic method outside an `impl` block | A class body's method with type parameters of its own, `view fn map<U>(x: U) -> U` (a syntax error): `a class body's method cannot have type parameters of its own: its methods are virtual, and a generic method has no vtable slot; declare it in an 'impl' block, whose methods are called directly`; `fn __init__<U>(...)`: `'__init__' cannot have type parameters of its own: a type's constructor takes the type's`; `fn __deinit__<U>()`: `'__deinit__' cannot have type parameters of its own: it runs when its object or value is destroyed, and no call gives it type arguments` (each in a class body too); in an `impl Trait for` block: `a method of an 'impl ... for' block cannot have type parameters of its own: a trait's requirements have none` ([Generic Methods](#generic-methods)) |
 | A generic method's type parameters | `fn map<U, U>(...)`: `duplicate type parameter 'U' in generic method 'map'`; `fn map<Str>(...)`: `type parameter 'Str' of generic method 'map' shadows a type of the same name`; `fn map<T>(...)` in `impl Box<T>`: `type parameter 'T' of generic method 'map' shadows type parameter 'T' of the 'impl' block for 'Box'` (a `static fn`'s say `generic function 'Box::of'`) |
 | Type arguments of a generic method | `b.map<int, int>(f)`: `generic method 'Box<int>.map' expects 1 type argument(s), got 2`; on a method that is not generic, `p.get<int>()`: `method 'get' of 'Point' is not generic and takes no type arguments`; on a builtin method, `n.toString<int>()`: `method 'toString' of 'int' is not generic and takes no type arguments`; on a field of function type, `p.cb<int>(2)`: `'cb' is a field of function type; a call through it takes no type arguments`; on a `static fn` that is not generic: `'Point::zero' is not generic and takes no type arguments`; on one an instance does not have, `Box<int>::nope<int>(1)`: `'Box<int>' has no static function 'nope'`, as without the type arguments |
 | A public generic member's signature | a type private to the module written in the signature of a public generic method or `static fn` of a public type, `view fn leak<U>(u: view U) -> _Loc`: `method 'leak' of 'Pub' is public but its result names the private type '_Loc'; make the method private or the type public` (a private type as a type argument is fine: `p.apply<_Loc>(...)`) |

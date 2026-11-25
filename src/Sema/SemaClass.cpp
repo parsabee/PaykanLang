@@ -2366,6 +2366,19 @@ bool Sema::joinGenericMembers(ast::Type *type, const ast::ImplDecl *block) {
     if (!MethodTemplateParams.count(fn))
       continue;
     const std::string &name = fn->getName();
+    // A name the compiler keeps (`destroy`, `__walk`) is refused as the
+    // block's other members are, in the instance.
+    if (rejectReservedDestroy(fn, type)) {
+      if (fn->isStatic()) { // its calls are follow-ons
+        std::string call = owner;
+        call += names::kQualSep;
+        call += name;
+        RefusedGenericStatics.insert(call);
+        ErroneousNames.insert(std::move(call));
+      }
+      ok = false;
+      continue;
+    }
     // The name is the instance's to give once: to a method, its own or an
     // inherited one, or to one generic member.
     std::string has;
@@ -4206,8 +4219,10 @@ bool Sema::resolveGenericCall(ast::CallExpr *node,
       }
     }
     // One the instance has (or had: rejected with its declaration) is not
-    // generic.
-    if (!typeArgs.empty() && (declared || ErroneousNames.count(fn))) {
+    // generic.  A generic one refused for its name (RefusedGenericStatics)
+    // was, and its calls are follow-ons below, as without type arguments.
+    if (!typeArgs.empty() && (declared || (ErroneousNames.count(fn) &&
+                                           !RefusedGenericStatics.count(fn)))) {
       error(loc, "'" + displayName(instName) + names::kQualSep + member +
                      "' is not generic and takes no type arguments");
       return false;

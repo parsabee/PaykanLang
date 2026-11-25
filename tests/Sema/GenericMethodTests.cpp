@@ -240,6 +240,96 @@ fn main() -> int { let g = G<int>(1); return 0; }
                                                            << r.Diagnostics;
 }
 
+// A name the compiler keeps, `destroy` or `__walk`, is no generic member's
+// either: in a generic type's block it is refused in each instance, as the
+// block's members that are not generic are, and its calls are follow-ons.
+// A struct's was a method, called here, and a class's was said to be taken
+// by 'Obj'.
+TEST(GenericMethods, AReservedNameIsRefusedInEachInstance) {
+  auto r = semaCheck(R"pkn(struct S<T> { v: T; }
+impl S<T> {
+  fn destroy<U>() {}
+  static fn __walk<U>() {}
+}
+class C<T> { v: T; }
+impl C<T> {
+  fn __walk<U>() {}
+  static fn destroy<U>() {}
+}
+fn main() -> int {
+  s = S<int>(1);
+  s.destroy<int>();
+  S<int>::__walk<int>();
+  let c = C<int>(1);
+  C<int>::destroy<int>();
+  return 0;
+}
+)pkn");
+  EXPECT_FALSE(r.Ok);
+  EXPECT_EQ(r.ErrorCount, 4u) << r.Diagnostics;
+  const std::string destroy =
+      "' is reserved for the compiler-generated destructor and cannot be "
+      "declared in ";
+  const std::string walk =
+      "' is reserved for the compiler-generated walk and cannot be declared "
+      "in ";
+  for (const std::string &want : {
+           ":3:3: error: 'destroy" + destroy +
+               "struct 'S<int>' (a struct has none)\n",
+           ":4:10: error: '__walk" + walk + "struct 'S<int>'\n",
+           std::string(":12:7: note: in instantiation of 'S<int>' requested "
+                       "here\n"),
+           ":8:3: error: '__walk" + walk + "class 'C<int>'\n",
+           ":9:10: error: 'destroy" + destroy + "class 'C<int>'\n",
+           std::string(":15:11: note: in instantiation of 'C<int>' requested "
+                       "here\n"),
+       })
+    EXPECT_NE(r.Diagnostics.find(want), std::string::npos) << want << "\n"
+                                                           << r.Diagnostics;
+}
+
+// A bounded block of an instance asked for while one of its type arguments
+// is being made (`H<Node<int>>`, by a field of `Node<int>`) joins it once
+// the argument is whole (joinLateImpls), and refuses such a name there
+// too, where the instance is made already: a call of a refused `static fn`
+// is a follow-on with its type arguments as without them, as it was
+// generic.  One that was not generic is `not generic` with them, as before.
+TEST(GenericMethods, AReservedNameOfABlockThatJoinsLateIsRefusedToo) {
+  auto r = semaCheck(R"pkn(class H<T> { n: T?; }
+impl H<T: Sendable> { static fn destroy<U>() {} }
+struct S<T> { n: int; }
+impl S<T: Sendable> { static fn destroy<U>() {} }
+class K<T> { n: T?; }
+impl K<T: Sendable> { static fn destroy() {} }
+class Node<T> { k: int; h: H<Node<T>>?; s: S<Node<T>>?; c: K<Node<T>>?; }
+fn main() -> int {
+  let n = Node<int>(1, None, None, None);
+  H<Node<int>>::destroy<int>();
+  H<Node<int>>::destroy();
+  S<Node<int>>::destroy<int>();
+  S<Node<int>>::destroy();
+  K<Node<int>>::destroy<int>();
+  K<Node<int>>::destroy();
+  return 0;
+}
+)pkn");
+  EXPECT_FALSE(r.Ok);
+  EXPECT_EQ(r.ErrorCount, 4u) << r.Diagnostics;
+  const std::string destroy =
+      "' is reserved for the compiler-generated destructor and cannot be "
+      "declared in ";
+  for (const std::string &want : {
+           ":2:30: error: 'destroy" + destroy + "class 'H<Node<int>>'\n",
+           ":4:30: error: 'destroy" + destroy +
+               "struct 'S<Node<int>>' (a struct has none)\n",
+           ":6:30: error: 'destroy" + destroy + "class 'K<Node<int>>'\n",
+           std::string(":14:3: error: 'K<Node<int>>::destroy' is not generic "
+                       "and takes no type arguments\n"),
+       })
+    EXPECT_NE(r.Diagnostics.find(want), std::string::npos) << want << "\n"
+                                                           << r.Diagnostics;
+}
+
 // No requirement is generic, so a generic method meets none.
 TEST(GenericMethods, MeetNoTraitRequirement) {
   auto r = semaCheck(R"pkn(trait Mapper { view fn map(n: int) -> int; }

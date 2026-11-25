@@ -977,6 +977,25 @@ wrote into the cell, which then aborted the next `lock`. All three are now `'c' 
   tests/Sema/ArchetypeTests.cpp, `AFunctionNamedLikeAnImportedTemplateIsCheckedApart` and
   `AStandInNamedLikeOneOfTheProgramsInstancesIsTheChecks`; tests/Driver/PkmTests.cpp,
   `AStandInNamedLikeAFunctionLeavesTheFunction`).
+- A `__deinit__` with type parameters of its own (`impl H { fn __deinit__<T>() { ... } }`)
+  was taken for a generic method, which no call named, and never ran; one in a class body was
+  told to go in an `impl` block, where it was taken so. It is a syntax error at the `<`
+  wherever a type's `__deinit__` is declared, a class's or a struct's, generic or not, in a
+  class body or any `impl` block, `static` or `view` too: `'__deinit__' cannot have type
+  parameters of its own: it runs when its object or value is destroyed, and no call gives it
+  type arguments`. A class body's `__init__<T>` is told by its name too (`'__init__' cannot
+  have type parameters of its own: ...`), not to go in an `impl` block, which refuses it as
+  well. A generic member of a generic type's block named `destroy` or `__walk`, names the
+  compiler keeps, is refused in each instance as the block's other members are: a struct's
+  was a method a program could call, and a class's was `already has a method 'destroy' (from
+  'Obj')`. **Breaking**: such a program is an error now
+  (src/Frontends/RecursiveDescent/Parser.cpp, src/ASTInterchange/Reader.cpp:
+  `frontend::kGenericDeinit`; src/Sema/SemaClass.cpp, `joinGenericMembers`;
+  tests/Parser/ImplTests.cpp, `ADeinitHasNoTypeParameters`; tests/Parser/ClassTests.cpp,
+  `AnInitOrDeinitIsNotGenericByItsName`; tests/AST/InterchangeTests.cpp,
+  `WhichFunctionsAreGeneric`; tests/Sema/GenericMethodTests.cpp,
+  `AReservedNameOfABlockThatJoinsLateIsRefusedToo` and
+  `AReservedNameIsRefusedInEachInstance`).
 
 ### Removed
 

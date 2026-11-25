@@ -447,11 +447,11 @@ method that changes `self` needs a receiver it can change, like any method.
 ## Running code when a value is destroyed: `__deinit__`
 
 A struct that has something to do when a value of it goes away, such as giving back what it
-took, declares `fn __deinit__()` in an `impl` block. It takes nothing and returns nothing,
-as a class's does ([Classes](05-classes.md#deinitializers)), and runs once for each value,
-where the value's storage ends, while its fields are still alive. Like a class's it waits
-for nothing: it takes no lock, runs no `parallel for`, and calls only what a `lock` block
-may call, since a value may end inside one.
+took, declares `fn __deinit__()` in an `impl` block. It takes nothing, no type parameters
+either, and returns nothing, as a class's does ([Classes](05-classes.md#deinitializers)),
+and runs once for each value, where the value's storage ends, while its fields are still
+alive. Like a class's it waits for nothing: it takes no lock, runs no `parallel for`, and
+calls only what a `lock` block may call, since a value may end inside one.
 
 ```pkn
 import ::io;
@@ -864,7 +864,7 @@ Point(x: 4, y: 2) 6 True
 | `__super__` | in a struct's `__init__` |
 | Assigning `self` | `self = A(1)` in a method |
 | Duplicate method | two `fn m()` across `impl` blocks; `fn toString()` |
-| `__deinit__` declared otherwise | One with a parameter, a result type or no body, or declared `static`, `view`, `shared` or `async`: `'__deinit__' takes no parameters ('fn __deinit__() { ... }' runs when the value is destroyed)`; two of them; one in a conditional `impl` block of a generic struct (see [`__deinit__`](#running-code-when-a-value-is-destroyed-__deinit__)) |
+| `__deinit__` declared otherwise | One with a parameter, a result type or no body, or declared `static`, `view`, `shared` or `async`: `'__deinit__' takes no parameters ('fn __deinit__() { ... }' runs when the value is destroyed)`; two of them; one in a conditional `impl` block of a generic struct; one with type parameters of its own, `fn __deinit__<T>()` (a syntax error): `'__deinit__' cannot have type parameters of its own: it runs when its object or value is destroyed, and no call gives it type arguments` (see [`__deinit__`](#running-code-when-a-value-is-destroyed-__deinit__)) |
 | `__deinit__` called or waiting | `g.__deinit__()`; an `await` in its body |
 | Copying a struct with a `__deinit__` | `q = p` or `f(p)`: `cannot copy 'p' (a 'Lock'); write 'move p' to transfer it`; a capture of `p`: `cannot capture 'p' (a unique 'Lock'): a function captures by copy`; `p.clone()` without an `impl Cloneable for Lock` block: `a struct with a '__deinit__' is Cloneable only with an 'impl Cloneable for Lock' block` |
 | Moving a field out of a struct with a `__deinit__` | `n = move g.name`: write `mem::replace(g.name, v)` |
