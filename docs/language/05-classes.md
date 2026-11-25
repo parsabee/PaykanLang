@@ -1095,7 +1095,10 @@ parameters can call it: `'value' never changes 'self': make it a 'view fn' so 'v
 parameters can call it`. A method counts as changing `self` when it does one of the
 things a `view fn` cannot (returning part of `self` for its caller to change is one), or
 calls on `self` a method that does; a method with an
-override that changes `self` gets no warning, and neither does its override. A method of a
+override that changes `self` gets no warning, and neither does its override. Nor does a
+method that meets a requirement of a trait that is not a `view fn`, which decides its
+marker ([Traits](06-traits.md#declaring-and-implementing)), nor one that calls it on
+`self`. A method of a
 generic class or struct is one declaration for all its instances, and gets the warning,
 once, only when it could be a `view fn` in each of them, whatever its type arguments: `fn
 get() -> T { return self.v; }` gets none, since a copy of a type argument's value is a

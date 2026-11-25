@@ -392,6 +392,193 @@ TEST(ViewFn, AGenericMethodIsWarnedAboutForEveryInstance) {
   std::filesystem::remove_all(dir);
 }
 
+// The warnings come in source order, whatever order the types are made in
+// (`Late` is registered first, `Bag<Str>` made before `Bag<int>`) and
+// whatever the methods are called (`zeta` is declared before `alpha`), and
+// a template's method still once.
+TEST(ViewFn, TheWarningsComeInSourceOrder) {
+  auto r = semaCheck(R"(class Late { n: int; }
+class Early { n: int; }
+impl Early {
+  fn zeta() -> int { return self.n; }
+  fn alpha() -> int { return self.n; }
+}
+class Bag<T> { v: T; n: int; }
+impl Bag<T> {
+  fn size<U>(u: view U) -> int { return self.n; }
+}
+impl Late {
+  fn mid() -> int { return self.n; }
+}
+fn main() -> int {
+  b: mutable = Bag<Str>("s", 1);
+  c: mutable = Bag<int>(2, 3);
+  e: mutable = Early(4);
+  l: mutable = Late(5);
+  return b.size(1) + c.size("x") + e.zeta() + e.alpha() + l.mid();
+}
+)");
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+  size_t previous = 0;
+  for (const char *at : {":4:3: warning: 'zeta' ", ":5:3: warning: 'alpha' ",
+                         ":9:3: warning: 'size' ", ":12:3: warning: 'mid' "}) {
+    const size_t found = r.Diagnostics.find(at);
+    ASSERT_NE(found, std::string::npos) << at << "\n" << r.Diagnostics;
+    EXPECT_LT(previous, found) << at << "\n" << r.Diagnostics;
+    previous = found;
+  }
+  EXPECT_EQ(r.Diagnostics.find("'size' never"),
+            r.Diagnostics.rfind("'size' never"))
+      << r.Diagnostics;
+}
+
+// Two `impl` blocks may give one name under different bounds: two
+// declarations, each warned about once for the instances that have it
+// (`Two<float>` and `Two<Pt>` the first `which`, `Two<Str>` the second),
+// whichever instance is made first, and each on its own: the second `tick`
+// and `peek` are warned about although the first `tick` changes `self` and
+// the first `peek` is a `view fn` already.
+TEST(ViewFn, EachBlockGivingANameIsWarnedAboutOnItsOwn) {
+  auto r = semaCheck(R"(class Two<T> { v: T; n: int; }
+impl Two<T: Copyable> {
+  fn which() -> int { return self.n; }
+  fn tick() -> int { self.n = self.n + 1; return self.n; }
+  fn size<U>(u: view U) -> int { return self.n; }
+  view fn peek() -> int { return self.n; }
+}
+impl Two<T: Hashable> {
+  fn which() -> int { return self.n + 1; }
+  fn tick() -> int { return self.n; }
+  fn size<U>(u: view U) -> int { return self.n + 1; }
+  fn peek() -> int { return self.n + 1; }
+}
+struct Pair<T> { v: T; n: int; }
+impl Pair<T: Copyable> {
+  fn which() -> int { return self.n; }
+}
+impl Pair<T: Hashable> {
+  fn which() -> int { return self.n + 1; }
+}
+struct Pt { x: int; }
+fn main() -> int {
+  s: mutable = Two<Str>("s", 2);
+  f: mutable = Two<float>(1.5, 1);
+  g: mutable = Two<Pt>(Pt(1), 5);
+  p = Pair<Str>("p", 3);
+  q = Pair<float>(2.5, 4);
+  return s.which() + f.which() + g.which() + s.tick() + f.tick() + s.size(1) +
+         f.size("x") + g.size(2.5) + s.peek() + f.peek() + p.which() +
+         q.which();
+}
+)");
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+  const std::vector<const char *> expected = {
+      ":3:3: warning: 'which' ",  ":5:3: warning: 'size' ",
+      ":9:3: warning: 'which' ",  ":10:3: warning: 'tick' ",
+      ":11:3: warning: 'size' ",  ":12:3: warning: 'peek' ",
+      ":16:3: warning: 'which' ", ":19:3: warning: 'which' "};
+  size_t previous = 0;
+  for (const char *at : expected) {
+    const size_t found = r.Diagnostics.find(at);
+    ASSERT_NE(found, std::string::npos) << at << "\n" << r.Diagnostics;
+    EXPECT_LT(previous, found) << at << "\n" << r.Diagnostics;
+    previous = found;
+  }
+  size_t warnings = 0;
+  for (size_t at = r.Diagnostics.find("never changes 'self'");
+       at != std::string::npos;
+       at = r.Diagnostics.find("never changes 'self'", at + 1))
+    ++warnings;
+  EXPECT_EQ(warnings, expected.size()) << r.Diagnostics;
+}
+
+// A method that meets a requirement of a trait is declared as the
+// requirement is: one that is not a `view fn` is not warned about, nor is a
+// method that calls it (`extra`, the second `label`), whether the trait's
+// block gives it (`C`'s, `S`'s, `Two<Str>`'s, `Pair<Str>`'s) or the class
+// has it (`Kid`'s, inherited from `Base`), and whatever its twin of another
+// block does.  That twin is warned about for the instances that do not
+// implement the trait (`Pair<float>`'s), and so is a method no trait
+// requires (`plain`, `other`, the first `label`).  So is `Root`'s `name`,
+// which would meet the requirement for a `Leaf`, but no `Leaf` is made: the
+// archetype check's `Leaf<%T>` is none of the module's.
+TEST(ViewFn, AMethodThatMeetsARequirementKeepsItsMarker) {
+  auto r = semaCheck(R"(trait Named { fn name() -> int; }
+trait Conv<U> { fn conv() -> U; }
+class C { n: int; }
+impl Named for C {
+  fn name() -> int { return self.n; }
+}
+struct S { n: int; }
+impl Named for S {
+  fn name() -> int { return self.n; }
+}
+impl Conv<int> for S {
+  fn conv() -> int { return self.n; }
+}
+impl S {
+  fn extra() -> int { return self.name() + self.n; }
+  fn plain() -> int { return self.n; }
+}
+class Base { n: int; fn name() -> int { return self.n; } fn other() -> int { return self.n; } }
+class Kid : Base { }
+impl Named for Kid { }
+class Two<T> { v: T; n: int; }
+impl Two<T: Copyable> {
+  fn name() -> int { self.n = self.n + 1; return self.n; }
+  fn label() -> int { return self.n; }
+}
+impl Named for Two<T: Hashable> {
+  fn name() -> int { return self.n; }
+}
+impl Two<T: Hashable> {
+  fn label() -> int { return self.name(); }
+}
+struct Pair<T> { v: T; n: int; }
+impl Pair<T: Copyable> {
+  fn name() -> int { return self.n; }
+}
+impl Named for Pair<T: Hashable> {
+  fn name() -> int { return self.n + 1; }
+}
+class Root { n: int; fn name() -> int { return self.n; } }
+class Leaf<T> : Root { v: T; }
+impl Named for Leaf<T> { }
+fn main() -> int {
+  c: mutable = C(1);
+  s = S(2);
+  k: mutable = Kid(3);
+  b: mutable = Base(4);
+  f: mutable = Two<float>(1.5, 5);
+  t: mutable = Two<Str>("t", 6);
+  p = Pair<float>(2.5, 7);
+  q = Pair<Str>("q", 8);
+  r: mutable = Root(9);
+  return c.name() + s.name() + s.conv() + s.extra() + s.plain() + k.name() +
+         b.other() + f.name() + f.label() + t.name() + t.label() + p.name() +
+         q.name() + r.name();
+}
+)");
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+  const std::vector<const char *> expected = {
+      ":16:3: warning: 'plain' ", ":18:58: warning: 'other' ",
+      ":24:3: warning: 'label' ", ":34:3: warning: 'name' ",
+      ":39:22: warning: 'name' "};
+  size_t previous = 0;
+  for (const char *at : expected) {
+    const size_t found = r.Diagnostics.find(at);
+    ASSERT_NE(found, std::string::npos) << at << "\n" << r.Diagnostics;
+    EXPECT_LT(previous, found) << at << "\n" << r.Diagnostics;
+    previous = found;
+  }
+  size_t warnings = 0;
+  for (size_t at = r.Diagnostics.find("never changes 'self'");
+       at != std::string::npos;
+       at = r.Diagnostics.find("never changes 'self'", at + 1))
+    ++warnings;
+  EXPECT_EQ(warnings, expected.size()) << r.Diagnostics;
+}
+
 // A module's `view fn` markers are part of its interface: overrides in the
 // importer are checked against them.
 TEST(ViewFn, AcrossModules) {
