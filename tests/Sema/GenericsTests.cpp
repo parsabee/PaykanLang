@@ -1395,6 +1395,12 @@ TEST(Generics, ABadBoundOfABlockIsReportedOnceAtTheBlock) {
       {"impl Hashable for Box<T: Hashable<T>> "
        "{ view fn hash() -> int { return 1; } }",
        "Hashable<T>", "trait 'Hashable' expects 0 type argument(s), got 1"},
+      // Nothing of a built-in trait's argument is looked at: no stand-in
+      // for `T`, and no name in it.
+      {"impl Box<T: Copyable<atomic Undefined<T>>> "
+       "{ view fn get() -> int { return 1; } }",
+       "Copyable<atomic Undefined<T>>",
+       "trait 'Copyable' expects 0 type argument(s), got 1"},
       // A trait of the module's own, which no block's bound names.
       {"impl Box<T: Named> { view fn get() -> int { return 1; } }", "Named",
        "the bounds of an 'impl' block name built-in traits ('Cloneable', "
@@ -1754,6 +1760,428 @@ class Box<G: Hashable + Hashable> { v: G; }
 fn main() -> int { let b = Box<Node>(Node(2)); return f(Node(1)) + f(b.v); }
 )");
   EXPECT_TRUE(ok.Ok) << ok.Diagnostics;
+}
+
+namespace {
+/// Lines 2 on of the programs below: templates whose bounds an argument may
+/// not meet, and for each a class implementing the trait with `int` there.
+const char *kParamBoundDecls =
+    "trait Conv<Q> { view fn conv() -> int; }\n"
+    "trait Named { view fn nm() -> int; }\n"
+    "class Other<W: Copyable> { w: W; }\n"
+    "struct HOther<W: Hashable> { w: W; }\n"
+    "class Node { n: int; }\n"
+    "class N1 { n: int; }\n"
+    "impl Conv<Other<int>> for N1 { view fn conv() -> int { return 1; } }\n"
+    "class N2 { n: int; }\n"
+    "impl Conv<HOther<int>> for N2 { view fn conv() -> int { return 2; } }\n"
+    "class N3 { n: int; }\n"
+    "impl Conv<atomic int> for N3 { view fn conv() -> int { return 3; } }\n"
+    "class N4 { n: int; }\n"
+    "impl Conv<Other<(int, bool)>> for N4 "
+    "{ view fn conv() -> int { return 4; } }\n"
+    "struct HPair<K: Hashable, V> { k: K; v: V; }\n"
+    // Templates whose bound of one parameter names another, which a bound
+    // below gives an argument where `A` is given to a third.
+    "class X3<K, V, W: Conv<K>> { n: int; }\n"
+    "struct S3<K, V, W: Conv<K>> { n: int; }\n"
+    "enum E3<K, V, W: Conv<K>> { One(k: K), Two }\n"
+    "class F3<K: Conv<V>, V, W: Conv<K>> { n: int; }\n"
+    "struct HN<K: Hashable, V: Named> { k: K; v: V; }\n"
+    "class NI { n: int; }\n"
+    "impl Conv<int> for NI { view fn conv() -> int { return 5; } }\n"
+    "class N5 { n: int; }\n"
+    "impl Conv<(X3<int, int, NI>, Other<int>)> for N5 "
+    "{ view fn conv() -> int { return 6; } }\n";
+
+/// Templates whose bound of `B` (BOUND) may name `A`, each with a use: a
+/// statement, with TA for A's type, VA for its value and TB for B's class.
+struct ParamBoundTemplate {
+  const char *Text;
+  const char *Use;
+  bool Bounded; // `A: Copyable`, which a class does not meet
+};
+const std::vector<ParamBoundTemplate> &paramBoundTemplates() {
+  static const std::vector<ParamBoundTemplate> templates = {
+      {"fn f<A, B: BOUND>(a: view A, b: view B) -> int { return b.conv(); }",
+       "let u = f(VA, TB(1));", false},
+      {"class Pair<A, B: BOUND> { a: A; b: B; }",
+       "let u = Pair<TA, TB>(VA, TB(1));", false},
+      {"struct Pair<A, B: BOUND> { a: A; b: B; }",
+       "let u = Pair<TA, TB>(VA, TB(1));", false},
+      {"enum Pair<A, B: BOUND> { One(a: A), Two(b: B) }",
+       "let u: Pair<TA, TB>? = None;", false},
+      {"class H { n: int; } impl H { view fn f<A, B: BOUND>(a: view A, b: "
+       "view B) -> int { return b.conv(); } }",
+       "let u = H(1).f(VA, TB(1));", false},
+      {"struct Box<T> { v: T; } impl Box<T> { static fn f<A, B: BOUND>(a: "
+       "view A, b: view B) -> int { return b.conv(); } }",
+       "let u = Box<Str>::f(VA, TB(1));", false},
+      // The block's parameter, in a generic method's bound.
+      {"class Box<A> { v: A; } impl Box<A> { view fn f<B: BOUND>(b: view B) "
+       "-> int { return b.conv(); } }",
+       "let u = Box<TA>(VA).f(TB(1));", false},
+      // A parameter declared after the bound that names it.
+      {"fn f<B: BOUND, A>(b: view B, a: view A) -> int { return b.conv(); }",
+       "let u = f(TB(1), VA);", false},
+      // One whose own bound is what the trait's argument needs of it.
+      {"fn f<A: Copyable, B: BOUND>(a: view A, b: view B) -> int { return "
+       "b.conv(); }",
+       "let u = f(VA, TB(1));", true},
+  };
+  return templates;
+}
+
+/// @p text with each @p from in it replaced by @p to.
+std::string replacedIn(std::string text, const std::string &from,
+                       const std::string &to) {
+  for (size_t at = text.find(from); at != std::string::npos;
+       at = text.find(from, at + to.size()))
+    text.replace(at, from.size(), to);
+  return text;
+}
+
+/// @p line, then kParamBoundDecls and a `main` that runs @p body.
+std::string paramBoundProgram(const std::string &line,
+                              const std::string &body) {
+  std::string program = line;
+  program.append("\n")
+      .append(kParamBoundDecls)
+      .append("fn main() -> int { ")
+      .append(body)
+      .append(" return 0; }\n");
+  return program;
+}
+} // namespace
+
+// A bound whose trait's type argument names a parameter of its template
+// (`B: Conv<Other<A>>` of an `Other<W: Copyable>`, `B: Conv<atomic A>`) is
+// what each use's arguments make it: a bound with `int` for `A`, which the
+// use's `B` meets, and with a class an error at the use, at each one.
+// Base resolved it at the template with `Obj` for each parameter, and
+// reported what `Obj` cannot be there (`'Obj' does not implement trait
+// 'Copyable', which 'Other' requires of 'W'`), whether the template was
+// used or not, and with `A: Copyable` declared.  The check makes nothing of
+// a stand-in: no `Other<Obj>`.
+TEST(Generics, ABoundThatNamesAParameterIsEachUsesAsItIsWritten) {
+  struct Case {
+    const char *Bound;
+    const char *Implementer; // implements the trait with `int` for A
+    const char *Unmet;       // a use's error with `Node` for A
+  };
+  const std::vector<Case> cases = {
+      {"Conv<Other<A>>", "N1",
+       "'Node' does not implement trait 'Copyable', which 'Other' requires "
+       "of 'W': a unique reference, a 'Str' or a task is move-only"},
+      {"Conv<HOther<A>>", "N2",
+       "'Node' does not implement trait 'Hashable', which 'HOther' requires "
+       "of 'W'"},
+      {"Conv<atomic A>", "N3",
+       "'atomic' holds a number, a 'bool', a 'char' or a fixed array of "
+       "them, not 'Node': an object crosses threads as 'atomic shared Node' "
+       "(frozen) or 'locked mutable Node'"},
+      {"Conv<Other<(A, bool)>>", "N4",
+       "'(Node, bool)' does not implement trait 'Copyable', which 'Other' "
+       "requires of 'W': it holds move-only element '.0' ('Node')"},
+      // `X3<int, A, NI>` asks `NI` for `Conv<int>`, whatever `A` is.
+      {"Conv<(X3<int, A, NI>, Other<A>)>", "N5",
+       "'Node' does not implement trait 'Copyable', which 'Other' requires "
+       "of 'W': a unique reference, a 'Str' or a task is move-only"},
+  };
+  for (const ParamBoundTemplate &t : paramBoundTemplates())
+    for (const Case &c : cases) {
+      const std::string line = replacedIn(t.Text, "BOUND", c.Bound);
+      auto use = [&](const char *type, const char *value) {
+        return replacedIn(
+            replacedIn(replacedIn(t.Use, "TA", type), "VA", value), "TB",
+            c.Implementer);
+      };
+      auto program = [&](const std::string &body) {
+        return paramBoundProgram(line, body);
+      };
+      for (const std::string &body : {std::string(), use("int", "1")}) {
+        auto r = check(program(body));
+        EXPECT_TRUE(r.Ok) << program(body) << r.Diagnostics;
+        for (const auto &[name, ct] : r.Driver->getASTContext().getClassTypes())
+          EXPECT_FALSE(has(name, "<") && has(name, "Obj")) << name;
+        for (const auto &[name, st] :
+             r.Driver->getASTContext().getStructTypes())
+          EXPECT_FALSE(has(name, "<") && has(name, "Obj")) << name;
+      }
+      // (A class is not `Copyable`: the template's own bound says so.)
+      if (t.Bounded)
+        continue;
+      const std::string bad = use("Node", "Node(1)");
+      const std::string twice =
+          program(bad + " " + replacedIn(bad, "let u", "let w"));
+      auto r = semaCheck(twice);
+      EXPECT_FALSE(r.Ok) << twice;
+      EXPECT_EQ(r.ErrorCount, 2u) << twice << r.Diagnostics;
+      EXPECT_EQ(countOf(r.Diagnostics, ": error: " + std::string(c.Unmet)), 2u)
+          << twice << r.Diagnostics;
+      EXPECT_EQ(countOf(r.Diagnostics, ".pkn:1:"), 0u)
+          << twice << r.Diagnostics;
+    }
+}
+
+// What a bound that names a parameter names is still the template's to get
+// right: a name there is not, or a template given too many type
+// arguments, is one error where the bound is written, whether the template
+// is used or not, and its uses add none.  Only the names are looked up:
+// `Conv<(atomic A, Undefined)>` names a type there is not, whatever `A` is.
+// (Base resolved it with `Obj` for `A`, and reported `atomic Obj`.)
+TEST(Generics, ABoundThatNamesAParameterNamesTypesThereAre) {
+  struct Case {
+    const char *Bound;
+    const char *Error;
+  };
+  const std::vector<Case> cases = {
+      {"Conv<(A, Undefined)>", "type argument 1 of trait 'Conv' element 1 "
+                               "has unknown class type 'Undefined'"},
+      {"Conv<(atomic A, Undefined)>", "type argument 1 of trait 'Conv' "
+                                      "element 1 has unknown class type "
+                                      "'Undefined'"},
+      {"Conv<(view A) -> Undefined>",
+       "type argument 1 of trait 'Conv' result has unknown class type "
+       "'Undefined'"},
+      {"Conv<(A, Named)>",
+       "type argument 1 of trait 'Conv' element 1 names trait 'Named', which "
+       "is not a type (use a type parameter bounded by it: '<T: Named>')"},
+      {"Conv<Other<(A, Other)>>",
+       "type argument 1 of trait 'Conv' type argument 1 of 'Other' element 1 "
+       "names generic class 'Other' without type arguments (write "
+       "'Other<...>')"},
+      {"Conv<Other<A, A>>",
+       "generic class 'Other' expects 1 type argument(s), got 2"},
+      {"Conv<Nope<A>>", "unknown generic class 'Nope'"},
+      {"Conv<Node<A>>",
+       "'Node' is not a generic class and takes no type arguments"},
+      {"Conv<atomic A, A>", "trait 'Conv' expects 1 type argument(s), got 2"},
+  };
+  for (const ParamBoundTemplate &t : paramBoundTemplates())
+    for (const Case &c : cases) {
+      const std::string line = replacedIn(t.Text, "BOUND", c.Bound);
+      const std::string use = replacedIn(
+          replacedIn(replacedIn(t.Use, "TA", "int"), "VA", "1"), "TB", "N1");
+      // The advice names a parameter the bound's function can declare: in a
+      // `static fn` of `impl Box<T>`, whose `T` is the block's, `U`
+      // (traitTypeAdvice).
+      const std::string error =
+          has(t.Text, "impl Box<T>")
+              ? replacedIn(c.Error, "'<T: Named>'", "'<U: Named>'")
+              : std::string(c.Error);
+      for (const std::string &body :
+           {std::string(), use,
+            use + " " + replacedIn(use, "let u", "let w")}) {
+        const std::string program = paramBoundProgram(line, body);
+        auto r = semaCheck(program);
+        EXPECT_FALSE(r.Ok) << program;
+        EXPECT_EQ(r.ErrorCount, 1u) << program << r.Diagnostics;
+        EXPECT_EQ(countOf(r.Diagnostics,
+                          ".pkn:1:" + std::to_string(columnOf(line, c.Bound)) +
+                              ": error: " + error + "\n"),
+                  1u)
+            << program << r.Diagnostics;
+      }
+    }
+}
+
+// A bound that names a parameter and is wrong whatever the parameter is,
+// for what no argument changes, is one error where it is written, whether
+// the template is used or not, and its uses add none: a part that names
+// no parameter, resolved as each use resolves it (`(A, Other<Node>)`,
+// whose `Other<Node>` is checked once the impl blocks are known); a form
+// no type argument takes (a slice, a fixed-size array, one of more
+// elements than an array holds, `atomic` of a tuple, of an object or of an
+// `atomic`, a qualifier no part takes, one a borrow or a function value
+// takes none of); and a bound of a template that the arguments naming no
+// parameter do not meet (`HPair<float, A>`, `X3<bool, A, NI>`), each
+// instance's (`(HN<int, A>, HN<A, int>)`).  Each reads as a use's error
+// does, with `A` for its argument.  (Base reported these with `Obj` for
+// `A`, `'Obj[]'`.)
+TEST(Generics, ABoundWrongWhateverItsParameterIsIsReportedWhereItIsWritten) {
+  struct Case {
+    std::string Bound;
+    std::string Error;
+  };
+  // The warnings before one: `locked` alone locks what nothing writes.
+  const std::map<std::string, std::string> warnings = {
+      {"Conv<locked Other<A>>",
+       "'locked Other<A>' locks an object nothing writes; 'atomic shared "
+       "Other<A>' is read from every thread with no lock"}};
+  const std::string nodeCopy =
+      "'Node' does not implement trait 'Copyable', which 'Other' requires of "
+      "'W': a unique reference, a 'Str' or a task is move-only";
+  const std::string lockedArg =
+      "cannot qualify a type argument yet: a cell's contents are reached in "
+      "a 'lock' block, which a template's code does not write";
+  const std::vector<Case> cases = {
+      {"Conv<A[]>", "type argument 1 of trait 'Conv' has type 'A[]': a slice "
+                    "can only be a 'view' or 'inout' parameter"},
+      {"Conv<A[4]>",
+       "type argument 1 of trait 'Conv': a fixed-size array ('A[4]') can only "
+       "be a local variable, a parameter, a result or a class field for now"},
+      {"Conv<Other<A>[]>", "type argument 1 of trait 'Conv' has type "
+                           "'Other<A>[]': a slice can only be a 'view' or "
+                           "'inout' parameter"},
+      {"Conv<(A[], int)>",
+       "type argument 1 of trait 'Conv' element 0 has type 'A[]': a slice can "
+       "only be a 'view' or 'inout' parameter, and a tuple element cannot be "
+       "an array yet"},
+      {"Conv<atomic (A, int)>", "'atomic' holds a number, a 'bool', a 'char' "
+                                "or a fixed array of them, not '(A, int)'"},
+      {"Conv<atomic Other<A>>",
+       "'atomic' holds a number, a 'bool', a 'char' or a fixed array of them, "
+       "not 'Other<A>': an object crosses threads as 'atomic shared "
+       "Other<A>' (frozen) or 'locked mutable Other<A>'"},
+      {"Conv<locked mutable Other<A>>", "'locked mutable' " + lockedArg},
+      {"Conv<locked Other<A>>", "'locked' " + lockedArg},
+      {"Conv<(mutable Other<A>, int)>",
+       "an element takes no 'mutable': it is written as its variable is (a "
+       "'let' variable's never), as a unique field is as its object is"},
+      {"Conv<(A) -> atomic shared Other<A>>",
+       "'atomic shared' cannot qualify a function type's parameter or result "
+       "yet: it takes 'mutable', 'shared' or 'shared mutable'"},
+      {"Conv<(view shared Other<A>) -> int>",
+       "type argument 1 of trait 'Conv' parameter 1 is 'view shared': a "
+       "borrow carries no qualifier; a 'view' takes every form of the object "
+       "(read-only through it) and an 'inout' a 'mutable' or 'shared "
+       "mutable' one; write it without 'shared'"},
+      {"Conv<shared (A) -> int>",
+       "a function value takes no qualifier ('shared (A) -> int'): it is "
+       "Copyable, and its copies share its closure"},
+      {"Conv<(A, Other<Node>)>", nodeCopy},
+      {"Conv<HPair<A, Other<Node>>>", nodeCopy},
+      {"Conv<(A, Node[])>",
+       "type argument 1 of trait 'Conv' element 1 has type 'Node[]': a slice "
+       "can only be a 'view' or 'inout' parameter, and a tuple element cannot "
+       "be an array yet"},
+      {"Conv<(A, shared int)>",
+       "'shared' qualifies a reference; 'int' is a value"},
+      {"Conv<HPair<float, A>>", "'float' does not implement trait "
+                                "'Hashable', which 'HPair' requires of 'K'"},
+      // A parameter's own form joins the qualifier into the one written, or
+      // into none: one no part of its kind takes, whatever the argument is.
+      {"Conv<locked A>", "'locked' " + lockedArg},
+      {"Conv<(atomic shared A, int)>",
+       "'atomic shared' cannot qualify an element yet: a tuple's or an "
+       "array's element is 'shared' or 'shared mutable' (a frozen object or a "
+       "cell goes in a struct's field)"},
+      {"Conv<(locked A) -> int>",
+       "'locked' cannot qualify a function type's parameter or result yet: it "
+       "takes 'mutable', 'shared' or 'shared mutable'"},
+      // An instance of a generic class is a unique reference: no argument
+      // makes it Copyable.
+      {"Conv<Other<Other<A>>>",
+       "'Other<A>' does not implement trait 'Copyable', which 'Other' "
+       "requires of 'W': a unique reference, a 'Str' or a task is move-only"},
+      {"Conv<Other<Other<A>?>>",
+       "'Other<A>?' does not implement trait 'Copyable', which 'Other' "
+       "requires of 'W': a unique reference, a 'Str' or a task is move-only"},
+      // A bound of an instance's parameter is made with every argument the
+      // instance is given that names no parameter, whether that one is
+      // bounded or not.
+      {"Conv<X3<bool, A, NI>>", "'NI' does not implement trait 'Conv<bool>', "
+                                "which 'X3' requires of 'W'"},
+      {"Conv<S3<bool, A, NI>>", "'NI' does not implement trait 'Conv<bool>', "
+                                "which 'S3' requires of 'W'"},
+      {"Conv<E3<bool, A, NI>>", "'NI' does not implement trait 'Conv<bool>', "
+                                "which 'E3' requires of 'W'"},
+      {"Conv<(Other<A>, F3<bool, A, NI>)>",
+       "'NI' does not implement trait 'Conv<bool>', which 'F3' requires of "
+       "'W'"},
+      // Two instances of one template that give one argument to two of its
+      // parameters: each is checked.
+      {"Conv<(HN<int, A>, HN<A, int>)>",
+       "'int' does not implement trait 'Named', which 'HN' requires of 'V'"},
+      // An `atomic` holds no `atomic`, and an array no more elements than
+      // the most, whatever `A` is.
+      {"Conv<atomic atomic A>", "'atomic' holds a number, a 'bool', a 'char' "
+                                "or a fixed array of them, not 'atomic A'"},
+      {"Conv<(A) -> A[100000000000]>",
+       "type argument 1 of trait 'Conv' result has type 'A[100000000000]', "
+       "which is too big: a fixed-size array holds at most 16384 elements"},
+      {"Conv<(A) -> A[200][200]>",
+       "type argument 1 of trait 'Conv' result has type 'A[200][200]', which "
+       "is too big: a fixed-size array holds at most 16384 elements"},
+  };
+  for (const ParamBoundTemplate &t : paramBoundTemplates())
+    for (const Case &c : cases) {
+      const std::string line = replacedIn(t.Text, "BOUND", c.Bound);
+      const std::string use = replacedIn(
+          replacedIn(replacedIn(t.Use, "TA", "int"), "VA", "1"), "TB", "N1");
+      const std::string at =
+          ".pkn:1:" + std::to_string(columnOf(line, c.Bound)) + ": ";
+      const auto warning = warnings.find(c.Bound);
+      for (const std::string &body :
+           {std::string(), use,
+            use + " " + replacedIn(use, "let u", "let w")}) {
+        const std::string program = paramBoundProgram(line, body);
+        auto r = semaCheck(program);
+        EXPECT_FALSE(r.Ok) << program;
+        EXPECT_EQ(r.ErrorCount, 1u) << program << r.Diagnostics;
+        EXPECT_EQ(countOf(r.Diagnostics, at + "error: " + c.Error + "\n"), 1u)
+            << program << r.Diagnostics;
+        EXPECT_EQ(countOf(r.Diagnostics, ": warning: "),
+                  warning == warnings.end() ? 0u : 1u)
+            << program << r.Diagnostics;
+        if (warning != warnings.end()) {
+          EXPECT_EQ(
+              countOf(r.Diagnostics, at + "warning: " + warning->second + "\n"),
+              1u)
+              << program << r.Diagnostics;
+        }
+      }
+    }
+}
+
+// A bound that names a parameter is not wrong where an argument makes it
+// right, however a form there reads for another: `atomic A` for an `int`,
+// `shared A` for an object, `A[]` as a borrow's slice, a fixed-size array as
+// a function value's result, a qualifier a part takes, one a borrow takes
+// as its argument's own form (`(view shared A) -> int` for a `shared
+// Node`), `mutable` on an element for a `shared mutable` argument,
+// `Copyable` of a shared object or of a struct's instance, and an
+// instance's bound that names another of its parameters, which is given an
+// argument (`W: Conv<K>` of an `X3<int, A, NI>`, where `NI` implements
+// `Conv<int>`).  Each is accepted with no use.
+TEST(Generics, ABoundAnArgumentMakesRightIsAccepted) {
+  for (const char *bound : {"Conv<atomic A>",
+                            "Conv<atomic A[4]>",
+                            "Conv<shared A>",
+                            "Conv<shared A?>",
+                            "Conv<(view A[]) -> int>",
+                            "Conv<(inout A[]) -> int>",
+                            "Conv<(A) -> A[4]>",
+                            "Conv<shared Other<A>>",
+                            "Conv<(shared Other<A>, int)>",
+                            "Conv<(A) -> shared mutable Other<A>>",
+                            "Conv<atomic shared Other<A>>",
+                            "Conv<mutable Other<A>>",
+                            "Conv<(view Other<A>) -> int>",
+                            "Conv<HPair<A, int>>",
+                            "Conv<HPair<int, Other<A>>>",
+                            "Conv<(atomic A, int)>",
+                            "Conv<Other<A>?>",
+                            "Conv<(view shared A) -> int>",
+                            "Conv<(mutable A, int)>",
+                            "Conv<atomic shared A>",
+                            "Conv<(shared A, int)>",
+                            "Conv<Other<shared Other<A>>>",
+                            "Conv<Other<HOther<A>>>",
+                            "Conv<X3<int, A, NI>>",
+                            "Conv<S3<int, A, NI>>",
+                            "Conv<E3<int, A, NI>>",
+                            "Conv<F3<int, A, NI>>",
+                            "Conv<shared X3<int, A, NI>>",
+                            "Conv<(Other<A>, X3<int, Other<A>, NI>)>",
+                            "Conv<(HN<int, A>, HN<bool, A>)>"})
+    for (const ParamBoundTemplate &t : paramBoundTemplates()) {
+      const std::string program =
+          paramBoundProgram(replacedIn(t.Text, "BOUND", bound), "");
+      auto r = semaCheck(program);
+      EXPECT_TRUE(r.Ok) << program << r.Diagnostics;
+    }
 }
 
 namespace {
@@ -3388,6 +3816,304 @@ TEST(Generics, ARepeatedBoundThatDoesNotResolveIsReportedOnce) {
         1u)
         << program << r.Diagnostics;
   }
+}
+
+// A type argument of a use's bounds is made once for the use: two bounds,
+// of one parameter or of two, that name one that does not resolve for the
+// use's arguments (`atomic A` for a class `A`, an `Other<A>` whose bound
+// `A` does not meet) are one error at the use, and another use is one of
+// its own.  (Each bound resolved it, and reported it: the same diagnostic
+// twice, which the double-report guard aborts on.)
+TEST(Generics, AUseMakesEachTypeArgumentOfItsBoundsOnce) {
+  const char *kAtomicNode =
+      "'atomic' holds a number, a 'bool', a 'char' or a fixed array of them, "
+      "not 'Node': an object crosses threads as 'atomic shared Node' (frozen) "
+      "or 'locked mutable Node'";
+  const char *kOtherNode =
+      "'Node' does not implement trait 'Copyable', which 'Other' requires of "
+      "'W': a unique reference, a 'Str' or a task is move-only";
+  struct Case {
+    const char *Decl; // line 4 of the program
+    const char *Use;  // with a class for every parameter
+    const char *Error;
+  };
+  const std::vector<Case> cases = {
+      {"fn f<A, B: Conv<atomic A> + Into<atomic A>>(a: view A, b: view B) -> "
+       "int { return 1; }",
+       "f(Node(1), Node(2))", kAtomicNode},
+      {"fn f<A, B: Conv<atomic A>, C: Into<atomic A>>(a: view A, b: view B, "
+       "c: view C) -> int { return 1; }",
+       "f(Node(1), Node(2), Node(3))", kAtomicNode},
+      {"fn f<A, B: Conv<(atomic A, int)> + Into<(atomic A, bool)>>(a: view "
+       "A, b: view B) -> int { return 1; }",
+       "f(Node(1), Node(2))", kAtomicNode},
+      {"fn f<A, C, B: Conv<Other<A>> + Conv<Other<C>>>(a: view A, c: view C, "
+       "b: view B) -> int { return 1; }",
+       "f(Node(1), Node(2), Node(3))", kOtherNode},
+      {"class Pair<A, B: Conv<(Other<A>, int)> + Into<Other<A>?>> { a: A; b: "
+       "B; }",
+       "Pair<Node, Node>(Node(1), Node(2))", kOtherNode},
+  };
+  for (const Case &c : cases) {
+    std::string program = "trait Conv<Q> { view fn cv() -> int; }\n"
+                          "trait Into<Q> { view fn into() -> int; }\n"
+                          "class Other<W: Copyable> { w: W; }\n";
+    program.append(c.Decl).append("\nclass Node { n: int; }\nfn main() -> int "
+                                  "{ let a = ");
+    const size_t first = program.size() - program.rfind('\n');
+    program.append(c.Use).append("; let b = ");
+    const size_t second = program.size() - program.rfind('\n');
+    program.append(c.Use).append("; return 0; }\n");
+    auto r = semaCheck(program);
+    EXPECT_FALSE(r.Ok) << program;
+    EXPECT_EQ(r.ErrorCount, 2u) << program << r.Diagnostics;
+    for (size_t column : {first, second})
+      EXPECT_EQ(countOf(r.Diagnostics, ".pkn:6:" + std::to_string(column) +
+                                           ": error: " + c.Error + "\n"),
+                1u)
+          << program << r.Diagnostics;
+  }
+}
+
+// An annotation resolved before the module's impl blocks are known that
+// names an instance twice whose bounds its arguments do not meet (`p:
+// (Pair<Node, N>, Pair<Node, N>)?`) asks for one check twice, at its one
+// location, and two instances that fail alike there (`Pair<Node, N>` and
+// `Pair<Node, N2>`, or an `impl` block's trait `(HPair<Pt, int>,
+// HPair<Pt, bool>)`) make one error twice: it is one error, as where the
+// annotation is resolved later and its first failing part ends it.  (Each
+// check reported it: the same diagnostic twice, which the double-report
+// guard aborts on; in Base already where the bound is accepted where it is
+// written, `Conv<shared A>`, and for an `impl` block's trait.)
+TEST(Generics, AnAnnotationThatNamesAFailingInstanceTwiceIsOneError) {
+  struct Bound {
+    const char *Text;
+    const char *Arg; // for A, which the bound does not take
+    const char *Error;
+  };
+  const std::vector<Bound> bounds = {
+      {"Conv<atomic A>", "Node",
+       "'atomic' holds a number, a 'bool', a 'char' or a fixed array of "
+       "them, not 'Node': an object crosses threads as 'atomic shared Node' "
+       "(frozen) or 'locked mutable Node'"},
+      {"Conv<shared A>", "int",
+       "'shared' qualifies a reference; 'int' is a value"},
+      {"Conv<Other<A>>", "Node",
+       "'Node' does not implement trait 'Copyable', which 'Other' requires "
+       "of 'W': a unique reference, a 'Str' or a task is move-only"},
+      {"Conv<Other<(A, bool)>>", "Gen<int>",
+       "'(Gen<int>, bool)' does not implement trait 'Copyable', which "
+       "'Other' requires of 'W': it holds move-only element '.0' "
+       "('Gen<int>')"},
+  };
+  // Line 7 of the programs; P is `Pair<ARG, N>`, Q is `Pair<ARG, N2>`.
+  const std::vector<std::string> annotations = {
+      "class Holder { p: (P, P)?; }",
+      "struct Holder { p: (P, P)?; }",
+      "enum Holder { One(p: (P, P)), Two }",
+      "class Holder { view fn m(p: view (P, P)) -> int { return 1; } }",
+      "class Holder { f: (view P) -> P?; }",
+      "class Holder { p: (P?, P?)?; }",
+      "class Holder { p: (P, Q)?; }",
+  };
+  for (const Bound &b : bounds)
+    for (const std::string &annotation : annotations) {
+      const std::string pair = std::string("Pair<") + b.Arg + ", N>";
+      const std::string other = std::string("Pair<") + b.Arg + ", N2>";
+      std::string program = "trait Conv<Q> { view fn cv() -> int; }\n"
+                            "class Gen<W> { w: W; }\n"
+                            "class Other<W: Copyable> { w: W; }\n"
+                            "class N { n: int; }\n"
+                            "class N2 { n: int; }\n"
+                            "class Pair<A, B: ";
+      program.append(b.Text)
+          .append("> { a: A; b: B; }\n")
+          .append(replacedIn(replacedIn(annotation, "P", pair), "Q", other))
+          .append("\nclass Node { n: int; }\nfn main() -> int { return 0; }\n");
+      auto r = semaCheck(program);
+      EXPECT_FALSE(r.Ok) << program;
+      EXPECT_EQ(r.ErrorCount, 1u) << program << r.Diagnostics;
+      EXPECT_EQ(countOf(r.Diagnostics, std::string(": error: ") + b.Error), 1u)
+          << program << r.Diagnostics;
+      EXPECT_EQ(countOf(r.Diagnostics, ".pkn:7:"), 1u) // (the annotation's)
+          << program << r.Diagnostics;
+    }
+  // An `impl` block's trait, made of failing instances.
+  for (const char *trait :
+       {"(HPair<Pt, int>, HPair<Pt, int>)", "(HPair<Pt, int>, HPair<Pt, bool>)",
+        "HPair<HPair<Pt, int>, (view Pt) -> HPair<Pt, bool>>"}) {
+    std::string program = "trait Conv<Q> { view fn cv() -> int; }\n"
+                          "struct HPair<K: Hashable, V> { k: K; v: V; }\n"
+                          "struct Pt { x: int; }\n"
+                          "class N { n: int; }\n"
+                          "impl Conv<";
+    program.append(trait).append(
+        "> for N { view fn cv() -> int { return 1; } }\n"
+        "fn main() -> int { return N(1).cv(); }\n");
+    auto r = semaCheck(program);
+    EXPECT_FALSE(r.Ok) << program;
+    EXPECT_EQ(countOf(r.Diagnostics,
+                      ".pkn:5:1: error: 'Pt' does not implement trait "
+                      "'Hashable', which 'HPair' requires of 'K'\n"),
+              1u)
+        << program << r.Diagnostics;
+  }
+}
+
+// A bound that names its own template's instance (`class Other<W:
+// Conv<Other<W>>>`, `class Pair<A, B: Conv<Pair<A, B>>>`) makes that
+// instance while its bounds are checked: the check under way decides
+// them.  Unused, the template is accepted; `Other<N1>` with `impl
+// Conv<Other<N1>> for N1` is an instance, `Other<N2>` without one is one
+// error where it is asked for, and a closed `W: Conv<Other<int>>` one where
+// it is written.  (Each check made the instance again, whose check made it
+// again, until the stack overflowed: used or not, Base's with `Obj`.)
+TEST(Generics, ABoundThatNamesItsOwnInstanceIsCheckedOnce) {
+  const char *kDecls = "trait Conv<Q> { view fn cv() -> int; }\n"
+                       "class N1 { n: int; }\n"
+                       "impl Conv<Other<N1>> for N1 { view fn cv() -> int { "
+                       "return 1; } }\n"
+                       "class N2 { n: int; }\n";
+  for (const char *tmpl :
+       {"class Other<W: Conv<Other<W>>> { w: W; }",
+        "struct Other<W: Conv<Other<W>>> { w: W; }",
+        "enum Other<W: Conv<Other<W>>> { One(w: W), Two }"}) {
+    auto program = [&](const char *body) {
+      return std::string(tmpl) + "\n" + kDecls + "fn main() -> int { " + body +
+             " return 0; }\n";
+    };
+    for (const char *body : {"", "let o: Other<N1>? = None;"}) {
+      auto r = semaCheck(program(body));
+      EXPECT_TRUE(r.Ok) << program(body) << r.Diagnostics;
+    }
+    auto unmet = semaCheck(program("let o: Other<N2>? = None;"));
+    EXPECT_FALSE(unmet.Ok);
+    EXPECT_EQ(unmet.ErrorCount, 1u) << unmet.Diagnostics;
+    EXPECT_EQ(countOf(unmet.Diagnostics,
+                      ".pkn:6:20: error: 'N2' does not implement trait "
+                      "'Conv<Other<N2>>', which 'Other' requires of 'W'\n"),
+              1u)
+        << program("let o: Other<N2>? = None;") << unmet.Diagnostics;
+  }
+  auto pair = semaCheck(R"(trait Conv<Q> { view fn cv() -> int; }
+class Pair<A, B: Conv<Pair<A, B>>> { a: A; b: B; }
+fn f<A: Conv<Pair<int, A>>>(a: view A) -> int { return 1; }
+fn main() -> int { return 0; }
+)");
+  EXPECT_TRUE(pair.Ok) << pair.Diagnostics;
+  for (const char *body : {"", "let o: Other<int>? = None;"}) {
+    const std::string program =
+        std::string("trait Conv<Q> { view fn cv() -> int; }\n"
+                    "class Other<W: Conv<Other<int>>> { w: W; }\n"
+                    "fn main() -> int { ") +
+        body + " return 0; }\n";
+    auto closed = semaCheck(program);
+    EXPECT_FALSE(closed.Ok);
+    EXPECT_EQ(closed.ErrorCount, 1u) << program << closed.Diagnostics;
+    EXPECT_EQ(countOf(closed.Diagnostics,
+                      ".pkn:2:16: error: 'int' does not implement trait "
+                      "'Conv<Other<int>>', which 'Other' requires of 'W'\n"),
+              1u)
+        << program << closed.Diagnostics;
+  }
+}
+
+// A bound that names an instance of its own template with an ever-growing
+// type argument, directly or through another template's (`class G<W:
+// Conv<G<(W, int)>>>`), checks that instance's bounds before it is made,
+// and they name a larger one: it is held to the instantiation limits, one
+// error at the use, at the depth (16) or, growing faster (`G<(W, W, W)>`),
+// at the name's length (4096 characters), after what the checks on the way
+// report (`Conv<atomic W>` of a tuple).  Another bound that grows it, of
+// the parameter or of another, stops with the first.  Unused, the template
+// is accepted, and so is one whose arguments come back to a check under
+// way, however long their names are (`G<B, B>` in `G<A, B>`).  (The checks
+// went on until the stack overflowed, or without end; held to the depth
+// alone, two bounds that grow it were 2^16 errors.)
+TEST(Generics, ABoundThatGrowsItsOwnInstanceIsHeldToTheInstantiationLimits) {
+  // `G<((…(W, int)…), int)>`, 16 deep.
+  auto deep = [](const std::string &tmpl, const std::string &leaf) {
+    std::string arg = leaf;
+    for (int i = 0; i < 16; ++i)
+      arg.insert(0, 1, '(').append(", int)");
+    return tmpl + "<" + arg + ">";
+  };
+  // `G<((…(N, int)…), int), N>`.
+  std::string deepFirst = deep("G", "N");
+  deepFirst.insert(deepFirst.size() - 1, ", N");
+  auto depth = [](const std::string &inst, const std::string &kind) {
+    return "checking the bounds of '" + inst +
+           "' exceeds the maximum instantiation depth (16); a generic " + kind +
+           " may not name itself in its bounds with an ever-growing type "
+           "argument";
+  };
+  struct Case {
+    std::string Decls; // line 1
+    std::string Use;   // in `main`, on line 4
+    std::string Error; // the last, at the use
+    size_t Errors;
+  };
+  const std::vector<Case> cases = {
+      {"class G<W: Conv<G<(W, int)>>> { n: int; }", "let g: G<N>? = None;",
+       depth(deep("G", "N"), "class"), 1},
+      {"struct G<W: Conv<G<(W, int)>>> { n: int; }", "let g: G<N>? = None;",
+       depth(deep("G", "N"), "struct"), 1},
+      {"enum G<W: Conv<G<(W, int)>>> { One(w: W), Two }",
+       "let g: G<N>? = None;", depth(deep("G", "N"), "enum"), 1},
+      {"class A<W: Conv<B<(W, int)>>> { n: int; } class B<W: Conv<A<W>>> { "
+       "n: int; }",
+       "let g: A<N>? = None;", depth(deep("A", "N"), "class"), 1},
+      {"class G<W: Conv<G<(W, int)>>> { n: int; } fn f<A, B: Conv<G<A>>>(a: "
+       "view A, b: view B) -> int { return 1; }",
+       "let u = f(1, N(1));", depth(deep("G", "int"), "class"), 1},
+      {"class G<W: Conv<G<(W, W, W)>>> { n: int; }", "let g: G<N>? = None;",
+       "checking the bounds of 'G<(((((((N, N, N), (N, N, N), (N, N, N)), "
+       "((N, N, N), (N, N,...' inside a check of the bounds of 'G' exceeds "
+       "the maximum instantiation name length (4096 characters; this one has "
+       "8748); a generic class may not name itself in its bounds with an "
+       "ever-growing type argument",
+       1},
+      // `G<int>` does not meet the first, nor each `G` on the way its own.
+      {"class G<W: Conv<atomic W> + Conv<G<(W, int)>>> { n: int; }",
+       "let g: G<int>? = None;", depth(deep("G", "int"), "class"), 17},
+      {"trait Into<Q> { view fn iv() -> int; } class G<W: Conv<G<(W, int)>> "
+       "+ Into<G<(W, bool)>>> { n: int; }",
+       "let g: G<N>? = None;", depth(deep("G", "N"), "class"), 1},
+      {"trait Into<Q> { view fn iv() -> int; } class G<V: Conv<G<(V, int), "
+       "W>>, W: Into<G<V, (W, bool)>>> { n: int; }",
+       "let g: G<N, N>? = None;", depth(deepFirst, "class"), 1},
+  };
+  for (const Case &c : cases) {
+    auto program = [&](const std::string &body) {
+      return c.Decls +
+             "\ntrait Conv<Q> { view fn cv() -> int; }\nclass N { n: int; "
+             "}\nfn main() -> int { " +
+             body + " return 0; }\n";
+    };
+    auto unused = semaCheck(program(""));
+    EXPECT_TRUE(unused.Ok) << program("") << unused.Diagnostics;
+    auto r = semaCheck(program(c.Use));
+    EXPECT_FALSE(r.Ok) << program(c.Use);
+    EXPECT_EQ(r.ErrorCount, c.Errors) << program(c.Use) << r.Diagnostics;
+    EXPECT_EQ(countOf(r.Diagnostics, ".pkn:4:"), c.Errors)
+        << program(c.Use) << r.Diagnostics;
+    EXPECT_EQ(countOf(r.Diagnostics, ": error: " + c.Error + "\n"), 1u)
+        << program(c.Use) << r.Diagnostics;
+  }
+  // `G<L, L>` in `G<int, L>`, with a name of 4,500 characters, is no larger
+  // instance: the next check is it again.
+  std::string longTuple = "(int";
+  for (int i = 1; i < 450; ++i)
+    longTuple += ", int";
+  longTuple += ")";
+  const std::string repeated =
+      "trait Conv<Q> { view fn cv() -> int; }\nclass Box<T> { n: int; }\n"
+      "impl Conv<G<Box<T>, Box<T>>> for Box<T> { view fn cv() -> int { return "
+      "1; } }\nclass G<A, B: Conv<G<B, B>>> { n: int; }\nfn main() -> int { "
+      "let g: G<int, Box<" +
+      longTuple + ">>? = None; return 0; }\n";
+  auto same = semaCheck(repeated);
+  EXPECT_TRUE(same.Ok) << same.Diagnostics.substr(0, 2000);
 }
 
 // A block whose trait names nothing and whose bounds are bad is reported

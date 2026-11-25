@@ -194,7 +194,11 @@ greet("s");           // error: 'Str' does not implement trait 'Named', which 'g
 
 Bounds are checked where a template is instantiated. The body is still checked once per
 instantiation (see [Generics](13-generics.md)), so it may call what the bound requires. A
-bound may name another type parameter: `<T, C: Into<T>>`.
+bound may name another type parameter: `<T, C: Into<T>>`. Such a bound is what each
+instantiation's arguments make it: `<A, B: Into<Other<A>>>`, with a `class Other<W:
+Copyable>`, takes an `int` for `A`, and is an error where it is instantiated with a `Str`.
+One that no argument makes right (`<A, B: Into<A[]>>`, `<A, B: Into<(A, Other<Str>)>>`) is an
+error where it is written.
 
 ## Hashable
 

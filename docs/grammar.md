@@ -951,6 +951,20 @@ with arguments that do not grow: swapped or repeated (`Pair<B, A>` or
 `Pair<A, A>` in `impl Pair<A, B>`), grown from one it keeps (`Pair<A, (A,
 A)>`, whose own is itself), or holding none of its own (an `X<…>` reached
 from `X<int>` through a field `L0<int>`).
+The bounds of an instance are checked before it is made, and a check of
+them inside checks of its own template's, which a bound that names its
+template with an ever-growing argument makes (`class G<W: Conv<G<(W,
+int)>>>`), is held to the same limits: at most 16 deep (`checking the bounds
+of 'G<…>' exceeds the maximum instantiation depth (16)`), and a name of at
+most 4,096 characters where one of its arguments is nested more deeply than
+each of the first's (`G<(W, W, W)>`: `checking the bounds of 'G<(((((((N, …'
+inside a check of the bounds of 'G' exceeds the maximum instantiation name
+length (4096 characters; this one has 8748)`); the first's own arguments
+repeated or swapped (`G<B, B>` in `G<A, B>`) come back to a check under
+way, however long their names are.  Once one is stopped, so is every other
+check of its template inside the same first one, which another bound that
+grows it makes (`class G<W: Conv<G<(W, int)>> + Into<G<(W, bool)>>>`): one
+error.
 
 A chain of more than 2048 links is rejected with `nesting too deep (more
 than 2048 levels)` by every frontend, for the same reason. Each binary

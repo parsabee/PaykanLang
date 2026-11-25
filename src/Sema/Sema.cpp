@@ -209,13 +209,24 @@ void Sema::error(ast::SourceLocation loc, const std::string &msg) {
   // whichever part of the message spelled them.
   const std::string shown = displayName(msg);
   // A conditional's branches are checked against one slot's location: the
-  // same error from another branch is the one already reported.
-  if (BranchErrors &&
-      !BranchErrors
-           ->insert(std::to_string(loc.getLineStart()) + ":" +
-                    std::to_string(loc.getColumnStart()) + ":" + shown)
-           .second)
-    return;
+  // same error from another branch is the one already reported (in the
+  // same file, with the same instantiation notes).
+  if (BranchErrors) {
+    std::string key = Diags.getSourceName() + '\0' +
+                      std::to_string(loc.getLineStart()) + ":" +
+                      std::to_string(loc.getColumnStart()) + ":" + shown;
+    for (const InstantiationFrame &f : InstantiationStack)
+      key.append(1, '\0')
+          .append(f.Name)
+          .append(1, '\0')
+          .append(f.File)
+          .append(1, '\0')
+          .append(std::to_string(f.RequestLoc.getLineStart()))
+          .append(1, ':')
+          .append(std::to_string(f.RequestLoc.getColumnStart()));
+    if (!BranchErrors->insert(std::move(key)).second)
+      return;
+  }
   Diags.error(loc, shown);
   // An error inside an instantiation points at the template's source text
   // (clones keep their locations); say which instantiation was being checked
@@ -919,20 +930,26 @@ bool Sema::errorFixedArrayHere(ast::SourceLocation loc, ast::Type *ty,
 bool Sema::checkTypeArgs(const std::string &name,
                          const std::vector<ast::Type *> &args,
                          ast::SourceLocation loc) {
-  for (size_t i = 0; i < args.size(); ++i) {
-    const std::string what =
-        "type argument " + std::to_string(i + 1) + " of '" + name + "'";
-    if (holdsFixedArray(args[i]))
-      return errorFixedArrayHere(loc, args[i], what);
-    if (args[i] == Ctx.getVoidTy()) {
-      error(loc, what + " cannot be 'void': it has no value (it is a "
-                        "function's result type only)");
+  for (size_t i = 0; i < args.size(); ++i)
+    if (!checkTypeArg(name, i, args[i], loc))
       return false;
-    }
-    if (ast::isa<ast::TaskType>(args[i])) {
-      error(loc, what + " cannot be a task yet: a task is held by a variable");
-      return false;
-    }
+  return true;
+}
+
+bool Sema::checkTypeArg(const std::string &name, size_t i, ast::Type *arg,
+                        ast::SourceLocation loc) {
+  const std::string what =
+      "type argument " + std::to_string(i + 1) + " of '" + name + "'";
+  if (holdsFixedArray(arg))
+    return errorFixedArrayHere(loc, arg, what);
+  if (arg == Ctx.getVoidTy()) {
+    error(loc, what + " cannot be 'void': it has no value (it is a "
+                      "function's result type only)");
+    return false;
+  }
+  if (ast::isa<ast::TaskType>(arg)) {
+    error(loc, what + " cannot be a task yet: a task is held by a variable");
+    return false;
   }
   return true;
 }
@@ -1177,22 +1194,26 @@ ast::Type *Sema::resolveAtomicAnnotation(ast::AtomicType *at,
     element = ft->getElementType();
   auto *bt = ast::dyn_cast<ast::BuiltinType>(element);
   if (!bt || bt->getTypeKind() == ast::BuiltinType::Void) {
-    std::string msg = "'atomic' holds a number, a 'bool', a 'char' or a "
-                      "fixed array of them, not '";
-    msg += typeName(inner);
-    msg += "'";
-    if (ast::isRefType(inner)) {
-      // An object crosses threads frozen or behind a lock.
-      msg += ": an object crosses threads as 'atomic shared ";
-      msg += typeName(inner);
-      msg += "' (frozen) or 'locked mutable ";
-      msg += typeName(inner);
-      msg += "'";
-    }
-    error(loc, msg);
+    error(loc, notAtomicContentsError(typeName(inner), ast::isRefType(inner)));
     return nullptr;
   }
   return Ctx.getAtomicType(inner);
+}
+
+std::string Sema::notAtomicContentsError(const std::string &type, bool object) {
+  std::string msg = "'atomic' holds a number, a 'bool', a 'char' or a "
+                    "fixed array of them, not '";
+  msg += type;
+  msg += "'";
+  if (object) {
+    // An object crosses threads frozen or behind a lock.
+    msg += ": an object crosses threads as 'atomic shared ";
+    msg += type;
+    msg += "' (frozen) or 'locked mutable ";
+    msg += type;
+    msg += "'";
+  }
+  return msg;
 }
 
 ast::Type *Sema::resolveClassNameAnnotation(ast::ClassType *ct,

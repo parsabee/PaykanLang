@@ -230,9 +230,10 @@ method) is checked per instance, as before. The check runs only when the module 
 error.
 
 A parameter bounded by a trait other than `Copyable` (`K: Hashable`, `T: Showable`,
-`T: ValueType`) is an archetype too, which meets the bound. Its copies are checked the same
-way: a value type that holds a unique object is move-only, so `twice<T: ValueType>` copies
-only with `T: ValueType + Copyable`.
+`T: ValueType`) is an archetype too, which meets the bound, whatever another archetype makes
+of its type arguments (`B: Into<Other<A>>` of an `Other<W: Copyable>`). Its copies are
+checked the same way: a value type that holds a unique object is move-only, so
+`twice<T: ValueType>` copies only with `T: ValueType + Copyable`.
 
 A parameter bounded `Copyable` copies, so it is given a type that meets its bounds instead
 (`int`, `float`, `bool` or `Str`). A template whose `Copyable` parameter none of these meets is
@@ -990,6 +991,7 @@ d = gen::Box<int>(1);     // the same class as c's
 | Inference failure / ambiguity | see [Inference](#inference) |
 | Instantiation depth exceeded | self-instantiation with a growing argument, 17 deep: `instantiating 'Bad<…>' exceeds the maximum instantiation depth (16); a generic class may not instantiate itself with an ever-growing type argument` |
 | Instantiation name too long | an instantiation inside one of its own template's that grows its type arguments from that one's, and a name over 4,096 characters, `n: C<(T, T, T)>?`: `instantiating 'C<((((((int, …' inside an instantiation of 'C' exceeds the maximum instantiation name length (4096 characters; this one has 4374); a generic class may not instantiate itself with an ever-growing type argument` |
+| Bounds that grow their own instance | a bound that names an instance of its own template with a growing argument, checked before the instance is made, at a use: `class G<W: Conv<G<(W, int)>>>`, `checking the bounds of 'G<…>' exceeds the maximum instantiation depth (16); a generic class may not name itself in its bounds with an ever-growing type argument`; growing faster, `G<(W, W, W)>`, a name over 4,096 characters with an argument nested more deeply than the first's: `checking the bounds of 'G<(((((((N, N, N), …' inside a check of the bounds of 'G' exceeds the maximum instantiation name length (4096 characters; this one has 8748); …` |
 | Instantiation name clash | this module's `Box<Str>` and an imported template's (also one a library's private template makes, `::collections`' `_Table<int, int>`), or an imported class `Box<int>`: one error, at this module's own instantiation, with notes at the other template's declaration and instantiation, or at the import |
 | Instantiation named like a function | this module's generic function named like an imported template, both instantiated with the same arguments (`fn Buffer<T>` and `mem::Buffer<int>`): one error, either way round: `instantiation 'Buffer<int>' of '::memory::Buffer' conflicts with the instantiation 'Buffer<int>' of the generic function 'Buffer'` at the type's request when the function's instance comes first, `instantiation 'Buffer<int>' conflicts with an imported function of the same name` at the function's request after a struct's or a class's, and `function 'Buffer<int>' conflicts with an imported type of the same name` at the function after an enum's or when its own signature makes the type (`fn Buffer<T>(x: T) -> mem::Buffer<T>`) |
 

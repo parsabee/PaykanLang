@@ -766,6 +766,43 @@ samples/concurrency/README.md.
   instance's. **Breaking**: a program that was accepted only because the template had no
   instance is now an error (src/Sema: `checkImplTrait`; tests/Sema/GenericsTests.cpp,
   `ABadTraitOfABlockIsReportedOnceAtTheBlock`).
+- A bound whose trait's type argument names a parameter of its template (`fn f<A, B:
+  Conv<Other<A>>>` of a `class Other<W: Copyable>`, `B: Conv<atomic A>`, in a class, struct,
+  enum or generic method too) was rejected where it was written, used or not, and with `A:
+  Copyable` declared: it was resolved there with `Obj` for every parameter, and reported what
+  `Obj` cannot be (`'Obj' does not implement trait 'Copyable', which 'Other' requires of
+  'W'`). One that names its own template (`class Other<W: Conv<Other<W>>>`), or names it with
+  an ever-growing type argument (`class G<W: Conv<G<(W, int)>>>`, `G<(W, W)>`), overflowed the
+  stack or ran without end, used or not. The template now checks there what no argument
+  changes, with no stand-in for a parameter: the trait, given as many type arguments as it
+  takes; a part of a type argument that names no parameter, resolved as each use resolves it
+  (`Conv<(A, Other<Node>)>`); a form no argument makes right (`Conv<A[]>`, `Conv<atomic (A,
+  int)>`, `Conv<locked A>`); and a bound that such a part, or an object, does not meet
+  (`Conv<cl::HashMap<float, A>>`, `Conv<Other<Gen<A>>>`). Each is one error where the bound is
+  written, and its uses add none (one whose check waited for the impl blocks, `B:
+  Conv<Other<Node>>`, was reported again at each use). The rest of a type argument that names
+  a parameter is each use's: `f(1, b)` asks for `Conv<Other<int>>`, and `f(Node(1), b)` is an
+  error at the call. A bound that names the instance whose bounds are checked takes them as
+  that check decides them, and one that grows it is held to the instantiation limits, one
+  error at the use (`checking the bounds of 'G<…>' exceeds the maximum instantiation depth
+  (16); a generic class may not name itself in its bounds with an ever-growing type
+  argument`, or, growing faster, the name's length), where each other bound that grows it
+  stops too. The archetype check's `B` meets such a bound, whatever its archetype for `A`
+  makes of it, so a template's copy of `B` is reported, used or not, where the template went
+  unchecked. Two checks of one annotation that fail alike (`p: (Pair<Node, N>, Pair<Node,
+  N>)?`, an `impl` block's trait `(HPair<Pt, int>, HPair<Pt, bool>)`), and two bounds of a use
+  that make one failing type (`B: Conv<atomic A> + Into<atomic A>`), are one error, where they
+  were the same diagnostic twice, which a debug build of the compiler aborts on (src/Sema:
+  `checkBoundDecls`, `checkBoundTrait`, `checkBoundArgument`, `checkBounds`,
+  `checkGrowingBounds`, `checkPendingBounds`; tests/Sema/GenericsTests.cpp,
+  `ABoundThatNamesAParameterIsEachUsesAsItIsWritten`,
+  `ABoundWrongWhateverItsParameterIsIsReportedWhereItIsWritten`,
+  `AnAnnotationThatNamesAFailingInstanceTwiceIsOneError`,
+  `ABoundThatNamesItsOwnInstanceIsCheckedOnce`,
+  `ABoundThatGrowsItsOwnInstanceIsHeldToTheInstantiationLimits`;
+  tests/Sema/ArchetypeTests.cpp, `ABoundAnArchetypeMakesNoTypeOfIsMetByOne`;
+  tests/Driver/ScalingTests.cpp, `ABoundThatGrowsItsOwnInstanceStopsAtTheNameLimit`,
+  `BoundsThatGrowTheirOwnInstanceStopTogether`).
 - An `async fn` whose variable or result was first used after its last `await` crashed: with a loop or
   several `return`s after the `await` at any level, and in most bodies at `-O0` and `-O1`. A
   variable a task uses on both sides of a wait is kept in its coroutine's frame, wherever it is
