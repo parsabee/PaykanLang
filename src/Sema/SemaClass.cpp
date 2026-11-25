@@ -1472,11 +1472,16 @@ bool Sema::checkImplDecls(ast::TranslationUnit *tu) {
   }
   ImplsChecked = true;
   for (const auto &p : PendingTraitImpls) {
-    InstantiationStack.push_back(p.Request);
+    // Its errors note the instantiations the instance was made in, which
+    // the depth counted there: here it counts the instance's own request.
+    std::vector<InstantiationFrame> saved =
+        std::exchange(InstantiationStack, p.Frames);
+    for (size_t i = 0; i + 1 < InstantiationStack.size(); ++i)
+      InstantiationStack[i].NotesOnly = true;
     OriginSource inOrigin(*this, p.Origin);
     if (!checkTraitImpl(p.Impl, p.Type))
       ok = false;
-    InstantiationStack.pop_back();
+    InstantiationStack = std::move(saved);
   }
   PendingTraitImpls.clear();
   // What implements a trait is known: the bounded blocks of the instances
@@ -2626,6 +2631,7 @@ Sema::instantiateMember(const FoundMethodTemplate &found,
   pending.Args = std::move(allArgs);
   pending.Templates = InstantiatingTemplates;
   pending.Templates.push_back(self);
+  pending.Frames = InstantiationStack;
   if (isStatic) {
     // Another module's template's: the instantiation's, not this module's
     // to export (declareInstantiationStatics).
@@ -3369,7 +3375,7 @@ ast::ClassType *Sema::instantiateClass(const std::string &name,
     if (!ok || !im->getTrait())
       continue;
     if (!ImplsChecked)
-      PendingTraitImpls.push_back({im, ct, request, origin});
+      PendingTraitImpls.push_back({im, ct, InstantiationStack, origin});
     else if (!checkTraitImpl(im, ct))
       ok = false;
   }
@@ -3386,6 +3392,9 @@ ast::ClassType *Sema::instantiateClass(const std::string &name,
     pending.TypeParams.insert(*p);
   pending.Args = args;
   pending.Templates = InstantiatingTemplates;
+  // (Its own request is on the stack still.)
+  pending.Frames.assign(InstantiationStack.begin(),
+                        InstantiationStack.end() - 1);
   // Its blocks that wait are its own from here: before the outermost
   // instance is whole (making), which joins them.
   if (ok)
@@ -3612,6 +3621,7 @@ std::string Sema::instantiateFunction(const std::string &name,
   pending.Args = args;
   pending.Templates = InstantiatingTemplates;
   pending.Templates.push_back(self);
+  pending.Frames = InstantiationStack;
   queueInstantiation(std::move(pending));
   (origin ? ForeignInstantiatedFuncDecls : InstantiatedFuncDecls)
       .push_back(clone);
@@ -4352,8 +4362,7 @@ bool Sema::checkPendingInstantiationBodies(
       held.push_back(std::move(p));
       continue;
     }
-    InstantiationStack.push_back(
-        {p.Name, p.RequestLoc, p.RequestFile, p.RequestLines});
+    const size_t outer = enterPendingBody(p);
     if (const ast::Decl *d = p.Class    ? static_cast<ast::Decl *>(p.Class)
                              : p.Struct ? static_cast<ast::Decl *>(p.Struct)
                                         : static_cast<ast::Decl *>(p.Func))
@@ -4369,7 +4378,7 @@ bool Sema::checkPendingInstantiationBodies(
     bool r;
     if (p.Func && p.Func->hasInferredResult()) {
       // Checked where it was first used (inferResultOf), or now.
-      InstantiationStack.pop_back();
+      InstantiationStack.resize(outer);
       CurrentInstantiationDepth = savedDepth;
       CurrentTypeParams = savedParams;
       InstantiatingTemplates = std::move(savedTemplates);
@@ -4388,12 +4397,35 @@ bool Sema::checkPendingInstantiationBodies(
     CurrentInstantiationDepth = savedDepth;
     CurrentTypeParams = savedParams;
     InstantiatingTemplates = std::move(savedTemplates);
-    InstantiationStack.pop_back();
+    InstantiationStack.resize(outer);
     if (!r)
       ok = false;
   }
   PendingInstantiations.clear();
   return ok;
+}
+
+size_t Sema::enterPendingBody(const PendingInstantiation &p) {
+  const size_t outer = InstantiationStack.size();
+  // The frames it was requested in, for the notes alone: its Depth counts
+  // them.  Where an inferred result's instance is used away from its
+  // request (one made for a field before the bodies are checked, called in
+  // a body), they go above the use's frames, which the stack holds; a frame
+  // both hold is there once.
+  for (const InstantiationFrame &f : p.Frames) {
+    if (std::any_of(InstantiationStack.begin(), InstantiationStack.end(),
+                    [&](const InstantiationFrame &held) {
+                      return held.Name == f.Name &&
+                             held.RequestLoc == f.RequestLoc &&
+                             held.File == f.File;
+                    }))
+      continue;
+    InstantiationStack.push_back(f);
+    InstantiationStack.back().NotesOnly = true;
+  }
+  InstantiationStack.push_back(
+      {p.Name, p.RequestLoc, p.RequestFile, p.RequestLines});
+  return outer;
 }
 
 void Sema::injectInstantiations(ast::TranslationUnit *tu) {

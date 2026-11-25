@@ -996,6 +996,27 @@ wrote into the cell, which then aborted the next `lock`. All three are now `'c' 
   `WhichFunctionsAreGeneric`; tests/Sema/GenericMethodTests.cpp,
   `AReservedNameOfABlockThatJoinsLateIsRefusedToo` and
   `AReservedNameIsRefusedInEachInstance`).
+- An error in the body of an instance that another instance asked for, in its fields or its
+  code, named only the innermost request: the `__deinit__` of an `Inner<int>` held by a
+  `Mid<int>` held by the `Outer<int>` that `main` makes, taking a lock, had the one note `in
+  instantiation of 'Inner<int>' requested here`, where an error in the type's signature had
+  all three. A body is checked after the instantiations it was asked for in, and kept only its
+  own request; it keeps them all now, for a method's, a `static fn`'s, a generic method's and
+  a function's body, the `__deinit__` and `lock` rules checked after the bodies, and the
+  `impl ... for` block of an instance made before the module's blocks are checked. The body
+  of a function whose result is inferred is checked where an instance of it is first used,
+  and names the instantiations that use is in after those. The frames kept for the notes do
+  not count toward the instantiation depth limit. So a use of another module's template
+  bounded by that module's trait two templates deep (`lib::w1` calling `lib::w2`, which
+  calls `lib::greet`) is reported at the importer's request, as one a template deep is, with
+  a note at each request between, where it was reported in the module's file with the
+  nearest note alone (src/Sema: `PendingInstantiation::Frames`, `enterPendingBody`,
+  `InstantiationFrame::NotesOnly`; tests/Sema/ConcurrencyTests.cpp,
+  `ADeinitsErrorNotesEveryInstantiation`; tests/Sema/GenericsTests.cpp,
+  `AnErrorInAnInstancesBodyNotesEveryRequest`,
+  `AnEarlyTraitBlockNotesTheChainItsDepthLeavesOut`,
+  `AnInferredResultsBodyNotesItsUseAndItsRequest`; tests/Sema/ImportTypeTests.cpp,
+  `ForeignTraitBound`).
 
 ### Removed
 

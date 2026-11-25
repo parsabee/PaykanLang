@@ -3314,6 +3314,19 @@ private:
     /// or asked for from elsewhere.
     const std::vector<uint64_t> *ArgParams;
   };
+  /// An instantiation context: the instantiation, and where it was
+  /// requested ("in instantiation of 'Box<int>' requested here").
+  struct InstantiationFrame {
+    std::string Name;
+    ast::SourceLocation RequestLoc;
+    /// The file RequestLoc is in (another module's, inside a template of it).
+    std::string File;
+    const std::vector<std::string> *Lines = nullptr;
+    /// There for the notes alone: one of the instantiations the one being
+    /// checked was requested in, which instantiationDepth() leaves out (its
+    /// Depth counts it already, or the check never did).
+    bool NotesOnly = false;
+  };
   /// Instantiations whose bodies still have to be checked.
   struct PendingInstantiation {
     ast::ClassDecl *Class = nullptr; // exactly one of Class / Func / Struct
@@ -3339,8 +3352,19 @@ private:
     /// The templates its body is checked inside: InstantiatingTemplates
     /// where it was requested, then its own.
     std::vector<InstantiatingTemplate> Templates;
+    /// The instantiations it was requested in (InstantiationStack there,
+    /// without its own request): its body's errors name them after it, as
+    /// its signature's do (enterPendingBody).
+    std::vector<InstantiationFrame> Frames;
   };
   std::vector<PendingInstantiation> PendingInstantiations;
+  /// Push the frames @p p's body is checked under onto InstantiationStack:
+  /// those it was requested in that the stack does not hold already, for
+  /// the notes alone, then its own request.  The stack is empty where
+  /// checkPendingInstantiations checks a body, and the use's where an
+  /// inferred result's is checked, at its first use (inferResultOf).
+  /// Returns the stack's size before, to cut it back to after.
+  size_t enterPendingBody(const PendingInstantiation &p);
   /// Declare the `static fn`s of the `impl` blocks of the instantiation
   /// @p instName of @p type (ImplsByClass) as the functions `Inst::name`,
   /// their bodies pending like @p base, the instantiation's own entry.
@@ -3357,13 +3381,6 @@ private:
   /// Active instantiation contexts, outermost first.  Every error reported
   /// while this is non-empty is followed by a note per frame ("in
   /// instantiation of 'Box<int>' requested here").
-  struct InstantiationFrame {
-    std::string Name;
-    ast::SourceLocation RequestLoc;
-    /// The file RequestLoc is in (another module's, inside a template of it).
-    std::string File;
-    const std::vector<std::string> *Lines = nullptr;
-  };
   std::vector<InstantiationFrame> InstantiationStack;
   /// The instantiations being checked around a template's body when it was
   /// checked, for the notes of an error found after them.
@@ -3496,16 +3513,22 @@ private:
   /// (checkPendingInstantiations); 0 in hand-written code.
   size_t CurrentInstantiationDepth = 0;
   /// How many instantiations deep the current point is: the body's own
-  /// depth plus the instantiations in progress within it.
+  /// depth plus the instantiations in progress within it (the frames there
+  /// for the notes alone left out).
   size_t instantiationDepth() const {
-    return CurrentInstantiationDepth + InstantiationStack.size();
+    size_t frames = 0;
+    for (const InstantiationFrame &f : InstantiationStack)
+      frames += f.NotesOnly ? 0 : 1;
+    return CurrentInstantiationDepth + frames;
   }
   /// The `impl Trait for` copies of instantiations made before the module's
   /// `impl` blocks are checked (ImplsChecked): checked with them.
   struct PendingTraitImpl {
     ast::ImplDecl *Impl;
     ast::Type *Type; // the class (or struct) implementing the trait
-    InstantiationFrame Request;
+    /// The instantiations in progress where the instance was made, its own
+    /// request last: the ones before it are for the notes alone.
+    std::vector<InstantiationFrame> Frames;
     const ModuleTemplates *Origin;
   };
   std::vector<PendingTraitImpl> PendingTraitImpls;

@@ -2255,6 +2255,7 @@ void Sema::copyImportedInstance(ast::Type *type, ast::SourceLocation loc) {
   pending.Args = args;
   pending.Templates = InstantiatingTemplates;
   pending.Templates.push_back(self);
+  pending.Frames = InstantiationStack;
   PendingInstantiations.push_back(std::move(pending));
   // What letting go of one lets go of is read from what its fields hold.
   if (st)

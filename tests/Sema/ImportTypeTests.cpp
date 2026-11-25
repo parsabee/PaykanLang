@@ -897,10 +897,10 @@ fn main() -> int {
 // reported where this module asks for the instantiation, once for each type
 // parameter, and never satisfied by this module's trait of the same name,
 // whether the template is a function, a class, a struct or an enum and the
-// trait generic or not.  A chain of templates too deep for that request to
-// be known (two of the module's, or one of a third module's calling one of
-// it) is reported in the module's file.  A built-in bound, a non-generic
-// function and the module's own code are unaffected.
+// trait generic or not.  So is a chain of templates whose bodies ask for
+// the next (two of the module's, or one of a third module's calling one of
+// it), with a note at each request between.  A built-in bound, a
+// non-generic function and the module's own code are unaffected.
 TEST(Module, ForeignTraitBound) {
   auto tmp = paykan::test::tempDir() / "pkn_ms_foreign_bound";
   std::filesystem::remove_all(tmp);
@@ -1038,18 +1038,25 @@ fn main() -> int { io::println(lib::greet(Cat())); return 0; }
            "lib.pkn:10:16: note: 'lib::Gen' is used here\n"
            "lib.pkn:11:18: note: in instantiation of 'Mid<int>' requested "
            "here\n"},
-      // The request of w2 is in lib's file: the use is reported there.
+      // The request of w2 is in w1's body, checked after the request of w1:
+      // the request of w1 is reported, and w2's is noted.
       {deep, "a.pkn",
        "import ::io;\nimport lib;\nfn main() -> int { "
        "io::println(lib::w1(1)); return 0; }\n",
-       "lib.pkn:5:32: error: 'lib::greet' " + kRequires +
+       "a.pkn:3:32: error: 'lib::w1<int>' cannot be instantiated here: it "
+       "uses 'lib::greet', which " +
+           kRequires +
+           "lib.pkn:5:32: note: 'lib::greet' is used here\n"
            "lib.pkn:6:32: note: in instantiation of 'lib::w2<int>' requested "
            "here\n"},
       // So is a request of wrap by a third module's template.
       {t27, "chain.pkn",
        "import ::io;\nimport lib2;\nfn main() -> int { "
        "io::println(lib2::go(1)); return 0; }\n",
-       "lib.pkn:5:34: error: 'lib::greet' " + kRequires +
+       "chain.pkn:3:32: error: 'lib2::go<int>' cannot be instantiated here: "
+       "it uses 'lib::greet', which " +
+           kRequires +
+           "lib.pkn:5:34: note: 'lib::greet' is used here\n"
            "lib2.pkn:2:32: note: in instantiation of 'lib::wrap<int>' "
            "requested here\n"},
       // This module's trait of that name satisfies no bound of a class, a
@@ -1200,6 +1207,8 @@ TEST(Module, AFailedDeferredBoundChecksNoBodyOfTheLibrarys) {
             "which 't::Outer' requires of 'T'\n"
             "t.pkn:2:47: error: no method 'hash' on type 'Foo'\n"
             "t.pkn:3:28: note: in instantiation of 'Inner<Foo>' requested "
+            "here\n"
+            "main2.pkn:3:16: note: in instantiation of 'Outer<Foo>' requested "
             "here\n")
       << r.Diagnostics;
   std::filesystem::remove_all(tmp);

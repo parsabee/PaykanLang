@@ -1338,8 +1338,8 @@ void Sema::reportForeignTraitBound(const std::string &tmpl,
   const std::string file = Diags.getSourceName();
   const std::vector<std::string> *lines = Diags.getSourceLines();
   if (!own) {
-    // This module's own use, or one in a chain of the other module's
-    // templates too deep for its request to be on the stack.
+    // This module's own use, or one no request of this module's code led
+    // to.
     error(loc, "'" + shown + "' " + requirement);
   } else {
     Diags.setSourceInfo(own->File, own->Lines);

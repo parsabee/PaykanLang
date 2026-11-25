@@ -150,6 +150,14 @@ error: operator '+' is not defined for types 'bool' and 'bool'
 note: in instantiation of 'Doubler<bool>' requested here
 ```
 
+An instantiation asked for by another one, in its fields or in its code, names that one
+too, and so on out to the program's own request, the innermost first: an error in the
+`__deinit__` of `Inner<int>`, a field of `Mid<int>`, which is a field of the `Outer<int>`
+that `main` makes, has a note for each of the three. A function whose result is inferred
+([Expression Bodies](03-functions.md#expression-bodies)) is checked where an instance of
+it is first used, and its errors also name the instantiations that use is in, after the
+ones it was asked for in.
+
 ### The archetype check
 
 Checked per instantiation, a template used only with `int` would hide a copy of its `T`:
