@@ -466,6 +466,139 @@ fn main() -> int {
   EXPECT_EQ(r.Diagnostics.find(".pkn:33:"), std::string::npos) << r.Diagnostics;
 }
 
+// The left operand of `==` or `!=` runs first, though one that takes its
+// type from the right one (a tuple literal, a generic enum's variant or a
+// generic function's call without type arguments) is typed after it
+// (docs/language/02-basics.md, "Evaluation order").  A move on the left
+// ends the variable for the right: with `!=`, in a conditional, before a
+// second move (reported at the right's), in an outer comparison typed out
+// of order too, and once for an argument a generic call types again (one
+// that gives an `atomic` place's handle).  A move on the right comes after
+// what the left read.
+TEST(Move, EqualityChecksItsOperandsInTheOrderTheyRun) {
+  auto r = semaCheck(R"(import ::result as res;
+import ::error as err;
+class Job {
+  n: int;
+}
+enum Pair<A, B> { Left(a: A), Right(b: B) }
+fn consume(j: Job) -> int { return j.n; }
+fn peek(j: view Job) -> int { return j.n; }
+fn tup(j: view Job) -> (int, int) { return (j.n, 1); }
+fn tupMove(j: Job) -> (int, int) { return (j.n, 1); }
+fn left(j: view Job) -> Pair<int, Str> { return Pair::Left(j.n); }
+fn leftMove(j: Job) -> Pair<int, Str> { return Pair::Left(j.n); }
+fn okOf(j: view Job) -> res::Result<int, err::Error> { return res::ok(j.n); }
+fn okMove(j: Job) -> res::Result<int, err::Error> { return res::ok(j.n); }
+fn yes(b: bool) -> (bool, int) { return (b, 1); }
+fn main() -> int {
+  a = Job(1);
+  x = (consume(move a), 1) == tup(a);
+  b = Job(2);
+  x = Pair::Left(consume(move b)) != left(b);
+  c = Job(3);
+  x = res::ok(consume(move c)) == okOf(c);
+  d = Job(4);
+  x = (if x then (consume(move d), 1) else (0, 1)) == tup(d);
+  e = Job(5);
+  x = (consume(move e), 1) == tupMove(move e);
+  f = Job(6);
+  g = Job(7);
+  x = ((consume(move f), 1) == tup(g), 2) == yes(peek(f) > 0);
+  h = Job(8);
+  x = (peek(h), 1) == tupMove(move h);
+  i = Job(9);
+  x = Pair::Left(i.n) != leftMove(move i);
+  j = Job(10);
+  x = res::ok(peek(j)) == okMove(move j);
+  k = Job(11);
+  x = ((peek(k), 1) == tup(k), 2) == yes(consume(move k) > 0);
+  l = H(12);
+  x = (keep(move l) > 0, 1) == yes(bumpG(l.count, 1) > 0);
+  return 0;
+}
+class H {
+  count: atomic int;
+}
+fn keep(h: H) -> int { return 1; }
+fn bumpG<T>(c: atomic int, x: T) -> int { c += 1; return c; }
+)");
+  EXPECT_EQ(r.ErrorCount, 7u) << r.Diagnostics;
+  expectErrors(
+      r, {":18:35: error: 'a' was moved at 18:16; it cannot be used after the "
+          "move",
+          ":20:43: error: 'b' was moved at 20:26; it cannot be used after the "
+          "move",
+          ":22:40: error: 'c' was moved at 22:23; it cannot be used after the "
+          "move",
+          ":24:59: error: 'd' was moved at 24:27; it cannot be used after the "
+          "move",
+          ":26:44: error: 'e' was moved at 26:16; it cannot be used after the "
+          "move",
+          ":29:55: error: 'f' was moved at 29:17; it cannot be used after the "
+          "move",
+          ":39:42: error: 'l' was moved at 39:13; it cannot be used after the "
+          "move"});
+}
+
+// The right operand of such a comparison, typed first, is checked as it
+// runs, after the left one's moves.  A use there after a move of the left
+// is one after that move, though the right moved the variable before it
+// too (that move is a use after the left's), for an `await` and in a
+// comparison on the right of another one as well; and it is no more than a
+// use after a move: the right's type is not checked against it (`tupN(d)`
+// takes an `int`) and no copy of it either.
+TEST(Move, EqualityChecksItsRightOperandAfterTheLeftOnesMoves) {
+  auto r = semaCheck(R"(enum Pair<A, B> { Left(a: A), Right(b: B) }
+class Job {
+  n: int;
+}
+async fn fib(n: int) -> int { return n; }
+fn consume(j: Job) -> int { return j.n; }
+fn peek(j: view Job) -> int { return j.n; }
+fn tupN(n: int) -> (int, int) { return (n, 1); }
+fn leftN(n: int) -> Pair<int, Str> { return Pair::Left(n); }
+fn yes(b: bool) -> (bool, int) { return (b, 1); }
+fn main() -> int {
+  a = Job(1);
+  x = (consume(move a), 1) == tupN(consume(move a) + peek(a));
+  b = Job(2);
+  x = (peek(b) > 0, 1) == yes(Pair::Left(consume(move b)) == leftN(peek(b)));
+  c = Job(3);
+  x = (consume(move c) > 0, 1) == yes(Pair::Left(consume(move c)) == leftN(peek(c)));
+  d = Job(4);
+  x = (consume(move d), 1) == tupN(d);
+  t = fib(5);
+  x = (await t, 1) == tupN(await t + await t);
+  u = fib(6);
+  x = (await u > 0, 1) == yes(Pair::Left(await u) == leftN(await u));
+  return 0;
+}
+)");
+  EXPECT_EQ(r.ErrorCount, 10u) << r.Diagnostics;
+  expectErrors(
+      r, {":13:49: error: 'a' was moved at 13:16; it cannot be used after the "
+          "move",
+          ":13:59: error: 'a' was moved at 13:16; it cannot be used after the "
+          "move",
+          ":15:73: error: 'b' was moved at 15:50; it cannot be used after the "
+          "move",
+          ":17:63: error: 'c' was moved at 17:16; it cannot be used after the "
+          "move",
+          ":17:81: error: 'c' was moved at 17:16; it cannot be used after the "
+          "move",
+          ":19:36: error: 'd' was moved at 19:16; it cannot be used after the "
+          "move",
+          ":21:34: error: 't' was awaited at 21:8; a task handle is spent by "
+          "its 'await'",
+          ":21:44: error: 't' was awaited at 21:8; a task handle is spent by "
+          "its 'await'",
+          ":23:48: error: 'u' was awaited at 23:8; a task handle is spent by "
+          "its 'await'",
+          ":23:66: error: 'u' was awaited at 23:8; a task handle is spent by "
+          "its 'await'"});
+}
+
 // `move x.f` moves a unique reference field out of an owned variable (a
 // plain or `let` local, a by-value parameter) and ends the variable: a
 // class's or a struct's field, through unique links (`e.inner.job`), a

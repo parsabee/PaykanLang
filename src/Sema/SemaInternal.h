@@ -39,6 +39,10 @@ bool blockAlwaysReturns(const std::vector<ast::Stmt *> &stmts);
 /// variant arm names a distinct, valid variant and counting them suffices.
 bool matchIsExhaustive(ast::MatchStmt *ms);
 
+/// The `move`s in @p e (itself one too), in the order they are written;
+/// not those in the body of a lambda in it, which moves its own variables.
+std::vector<const ast::UnaryExpr *> movesIn(const ast::Expr *e);
+
 } // namespace detail
 } // namespace sema
 } // namespace paykan

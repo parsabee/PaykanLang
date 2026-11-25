@@ -2729,11 +2729,10 @@ fn main() -> int {
 
 // A call that takes its T from a cell of an array, through an `atomic
 // T[2]` parameter, is typed after the other operand of `==` or `!=`, as
-// when nothing gave it T: the moves are seen in the order the operands are
-// typed, and the left one runs first, so a use on the right of what it
-// moved is an error.  (Typed first, the call's use was checked before the
-// move, and the program read the moved-out cell.)  A left operand that
-// needs the other's type has none to take, as before.
+// when nothing gave it T, so a left operand that needs the other's type
+// has none to take, as before.  The left one runs first, so a use on the
+// right of what it moved is an error, whichever is typed first: the moves
+// are checked in the order the operands run (MovesInRunOrder).
 TEST(Concurrency, ACallTakingItsTFromACellIsCheckedAfterTheLeftOperand) {
   auto r = semaCheck(R"(enum Maybe<T> { Just(value: T), Nothing }
 class H { cells: atomic int[2]; }

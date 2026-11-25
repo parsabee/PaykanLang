@@ -518,11 +518,14 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// The source text of a place, for diagnostics: `x`, `x.f`, `xs[i]`.
   static std::string placeText(const ast::Expr *e);
   /// How a `move` ended a variable: where, and whether on some paths only
-  /// (then By names the branch or loop whose paths joined).
+  /// (then By names the branch or loop whose paths joined).  Predicted: a
+  /// `move` of an operand that runs first but is typed second, made while
+  /// the other is typed (MovesInRunOrder).
   struct MovedState {
     ast::SourceLocation At;
     bool Maybe = false;
     std::string By;
+    bool Predicted = false;
   };
   using MovedMap = std::unordered_map<std::string, MovedState>;
   /// The variables a `move` has ended, by varKey: a forward "maybe moved"
@@ -897,6 +900,65 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   ast::Type *checkMove(ast::UnaryExpr *node);
   /// Error at @p loc (and false) when @p name was moved.
   bool checkNotMoved(const std::string &name, ast::SourceLocation loc);
+  /// The error for a use at @p loc of @p name, which @p st ended.
+  void reportMoved(const std::string &name, const MovedState &st,
+                   ast::SourceLocation loc);
+  /// A use checkNotMoved checked while an operand is typed before one that
+  /// runs before it: the variable's key, its name, where the use is, and
+  /// the move it runs after as far as is known then (none: it passed).
+  struct CheckedUse {
+    std::string Key;
+    std::string Name;
+    ast::SourceLocation Loc;
+    std::optional<MovedState> After;
+  };
+  /// The uses checkNotMoved checked in the body @c Body (a FunctionScope),
+  /// and the moves made before the outermost of the pairs typed out of
+  /// order there that are being typed (@c Root): a use after another move
+  /// is decided once what runs before it is typed.
+  struct CheckedUses {
+    const Scope *Body = nullptr;
+    const MovedMap *Root = nullptr;
+    std::vector<CheckedUse> Uses;
+  };
+  /// Where checkNotMoved records the uses it checks while an operand is
+  /// typed before the one that runs before it (MovesInRunOrder); null
+  /// otherwise.
+  CheckedUses *RecordedUses = nullptr;
+  /// Around two operands typed in the other order than the one they run in
+  /// (the right operand of `==` that gives its type to the left one, which
+  /// runs first; docs/language/02-basics.md, "Evaluation order"): the moves
+  /// are checked in the order they run.  The variables the first one's
+  /// `move`s end are moved while the second is typed; what the second
+  /// moves is not seen by the first; and the second's uses are decided
+  /// against what the first moved once it is typed: one after a move of
+  /// both is after the first's, which ran first.
+  class MovesInRunOrder {
+  public:
+    /// @p first: the operand that runs first, and is typed second.
+    MovesInRunOrder(Sema &s, const ast::Expr *first);
+    ~MovesInRunOrder();
+    MovesInRunOrder(const MovesInRunOrder &) = delete;
+    MovesInRunOrder &operator=(const MovesInRunOrder &) = delete;
+    /// The operand that runs second is typed: the other is typed next,
+    /// from the moves before both.
+    void typedSecond();
+    /// Both are typed: a use in the second of what the first moved is an
+    /// error, and the moves of both are kept.
+    void finish();
+
+  private:
+    Sema &S;
+    MovedMap Before;
+    MovedMap Second;
+    CheckedUses Record;
+    CheckedUses *Outer;
+    /// The keys of the variables the first operand's `move`s end, moved
+    /// (Predicted) while the second is typed.
+    std::vector<std::string> Predicted;
+    /// The errors reported before the pair.
+    unsigned Errors;
+  };
 
   // -- Class analysis context
   //

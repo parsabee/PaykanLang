@@ -586,7 +586,10 @@ A variant written without its type arguments gets them, in this order:
    and a call of a generic function whose arguments leave one open (`none()` of a `fn
    none<T>() -> Maybe<T>`); another variant made with fields needs it less, and anything
    else not at all. Of two sides that need it as much, the first is typed first. It comes
-   before inference, so `m: Maybe<u8> = Maybe::Just(200)` holds a `u8`.
+   before inference, so `m: Maybe<u8> = Maybe::Just(200)` holds a `u8`. Whichever side is
+   typed first, the left side of `==` runs first
+   ([Evaluation order](02-basics.md#evaluation-order)): `Maybe::Just(move j) == f(j)` reads
+   `j` after its move, an error.
 3. **Inferred from the variant's fields**, as a generic class's constructor infers them:
    `Maybe::Just(3)` is a `Maybe<int>`, and `Maybe::Just(x)` in a generic function a `Maybe<T>`.
 

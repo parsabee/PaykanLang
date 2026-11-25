@@ -11,6 +11,7 @@
 
 #include "Names.h"
 #include "Sema.h"
+#include "SemaInternal.h"
 
 #include <algorithm>
 #include <functional>
@@ -19,10 +20,7 @@
 namespace paykan {
 namespace sema {
 
-namespace {
-
-/// The `move`s in @p e, a call's argument that is not itself one.
-std::vector<const ast::UnaryExpr *> movesIn(const ast::Expr *e) {
+std::vector<const ast::UnaryExpr *> detail::movesIn(const ast::Expr *e) {
   std::vector<const ast::UnaryExpr *> found;
   const std::function<void(const ast::Expr *)> walk = [&](const ast::Expr *x) {
     if (!x || ast::isa<ast::LambdaExpr>(x))
@@ -67,6 +65,8 @@ std::vector<const ast::UnaryExpr *> movesIn(const ast::Expr *e) {
   walk(e);
   return found;
 }
+
+namespace {
 
 /// The storage @p e names when it is a variable or a chain of fields and
 /// fixed-size array elements on one (`k`, `self.n`, `a.b.n`, `xs[1].n`); ""
@@ -572,7 +572,7 @@ bool Sema::checkInoutArgs(const ast::Expr *call, const ast::ParamModes &modes,
     // same.  The moves of one argument are checked against the other
     // arguments, not each other: a second move of one variable is a use
     // after its move, reported where it is.
-    if (std::vector<const ast::UnaryExpr *> nested = movesIn(arg);
+    if (std::vector<const ast::UnaryExpr *> nested = detail::movesIn(arg);
         !nested.empty()) {
       std::vector<CallUse> mine;
       for (const ast::UnaryExpr *m : nested) {
