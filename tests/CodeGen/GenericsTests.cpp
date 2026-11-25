@@ -835,3 +835,156 @@ fn main() -> int {
   EXPECT_EQ(r.StdOut, "22225 7\nmoved!\n");
   g.expectNoLeaks("AnInferredGenericCallTakesAnAtomicPlacesHandle");
 }
+
+// So does a cell of an array, which is never read whole: typed before the
+// instance is known, it is its handle, which an `atomic` parameter takes,
+// of a generic function (and through a second generic call), method and
+// `static fn`, of a constructor (a default one's field, an `__init__`'s
+// parameter, a struct's, a superclass's field), with the type parameter
+// coming through an optional or a tuple, and of a method of an instance
+// whose type argument is the cell.  Each was `'a' is an 'atomic int[2]': it
+// is read by element`.
+TEST(Generics, AnInferredGenericCallTakesACellOfAnArraysHandle) {
+  LeakGuard g;
+  auto r = compileAndRun(R"pkn(import ::io;
+class K { n: int; }
+impl K {
+  view fn bump<U: Showable>(c: atomic int[2], by: view U) -> Str { c[0] += 1; return by.toString(); }
+  static fn sbump<U: Showable>(c: atomic int[2], by: view U) -> Str { c[0] += 1; return by.toString(); }
+}
+struct S { n: int; }
+impl S {
+  view fn bump<U: Showable>(c: atomic int[2], by: view U) -> Str { c[0] += 1; return by.toString(); }
+}
+fn fbump<U: Showable>(c: atomic int[2], by: view U) -> Str { c[0] += 1; return by.toString(); }
+// Through a second generic call, which gives its handle on.
+fn twice<U: Showable>(c: atomic int[2], by: view U) -> Str { c[1] += 1; return fbump(c, by); }
+// The type parameter from an optional and from a tuple.
+fn fromOpt<U>(o: U?, c: atomic int[2]) -> int { c[0] += 1; return 1; }
+fn fromPair<U>(p: (U, int), c: atomic int[2]) -> int { c[0] += 1; return p.1; }
+fn mark<U: Showable>(tag: view U, c: atomic bool[3]) -> Str { c[1] = True; return tag.toString(); }
+// Constructors: a default one's field, an `__init__`'s parameter, a
+// struct's, a superclass's field.
+class Held<T> { v: T; c: atomic int[2]; }
+class Took<T> { v: T; }
+impl Took<T> { fn __init__(v: T, c: atomic int[2]) { self.v = move v; c[0] += 1; } }
+struct Snap<T> { v: T; }
+impl Snap<T> { fn __init__(v: T, c: atomic int[2]) { self.v = move v; c[0] += 1; } }
+class Base { c: atomic int[2]; }
+class Kid<T> : Base { v: T; }
+// An instance whose type argument is the cell: its `T` parameter is one.
+class Box<T> { v: T; }
+impl Box<T> {
+  view fn put<U: Showable>(x: T, by: view U) -> Str { x[0] += 1; return by.toString(); }
+}
+class Pocket { cells: atomic int[2]; }
+class Coat { pocket: Pocket; }
+fn main() -> int {
+  a: atomic int[2] = [0; 2];
+  let k = K(1);
+  let s = S(1);
+  io::println(k.bump(a, "k") + K::sbump(a, "K") + s.bump(a, "s") + fbump(a, "f") + twice(a, "t"));
+  let o: int? = 3;
+  io::println(Str(fromOpt(o, a) + fromPair(("p", 2), a)));
+  let held = Held(1, a);
+  held.c[0] += 1;
+  let took = Took("x", a);
+  let snap = Snap(2.5, a);
+  let kid = Kid(a, 'k');
+  kid.c[0] += 1;
+  let box = Box<atomic int[2]>(a);
+  let coat = Coat(Pocket(a));
+  io::println(took.v + Str(snap.v) + Str(kid.v) + Str(held.v) + box.put(a, "b") + fbump(coat.pocket.cells, "c"));
+  // Another handle's, moved in.
+  m = a;
+  io::println(fbump(move m, "moved") + " " + Str(a[0]) + " " + Str(a[1]));
+  flags: atomic bool[3] = [False; 3];
+  io::println(mark("z", flags) + " " + Str(flags[1]));
+  return 0;
+}
+)pkn");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "kKsft\n3\nx2.5k1bc\nmoved 14 1\nz True\n");
+  g.expectNoLeaks("AnInferredGenericCallTakesACellOfAnArraysHandle");
+}
+
+// A parameter `atomic T[2]` given a cell of an array takes T from the
+// cell's element type, as `first<int>(a)` writes it, of a function (one
+// that gives the cell back, one whose other argument agrees), a method, a
+// `static fn`, a class's field and a struct's `__init__`; in `Str(first(a))`
+// too, where T is the cell's, not the `Str` the call flows into, and after a
+// literal, which takes the call's type (`3 == first(b)` of a cell of `u8`).
+// It was `'a' is an 'atomic int[2]': it is read by element`.  An array value
+// gives no T, as before: the other side gives it (`first(vals) == 4`,
+// `fill(vals, 1)`), and the parameter makes a new cell of the value.
+TEST(Generics, AnInferredCallTakesTheElementTypeOfACellOfAnArray) {
+  LeakGuard g;
+  auto r = compileAndRun(R"pkn(import ::io;
+fn first<T>(c: atomic T[2]) -> T { return c[0]; }
+fn wrap<T>(c: atomic T[2]) -> atomic T[2] { return c; }
+fn fill<T>(c: atomic T[2], v: T) -> T { c[1] = v; return c[0]; }
+class K { n: int; }
+impl K {
+  view fn at<T>(c: atomic T[3], i: int) -> T { return c[i]; }
+  static fn last<T>(c: atomic T[2]) -> T { return c[1]; }
+}
+class Ring<T> { slots: atomic T[2]; }
+impl Ring<T> { view fn at(i: int) -> T { return self.slots[i]; } }
+struct Snap<T> { v: T; }
+impl Snap<T> { fn __init__(c: atomic T[2]) { self.v = c[1]; } }
+fn main() -> int {
+  a: atomic int[2] = [7, 8];
+  w = wrap(a);
+  w[0] += 1;
+  let r = Ring(a);
+  r.slots[1] += 1;
+  flags: atomic bool[3] = [False, True, False];
+  io::println(Str(first(a)) + " " + Str(K::last(a)) + " " + Str(r.at(1)) + " " + Str(K(1).at(flags, 1)) + " " + Str(Snap(a).v));
+  b: atomic u8[2] = [3, 4];
+  io::println(Str(fill(a, 5)) + " " + Str(a[1]) + " " + Str(3 == first(b)));
+  vals: int[2] = [4, 6];
+  io::println(Str(first(vals) == 4) + " " + Str(fill(vals, 1)) + " " + Str(vals[1]));
+  return 0;
+}
+)pkn");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "8 9 9 True 9\n8 5 True\nTrue 4 6\n");
+  g.expectNoLeaks("AnInferredCallTakesTheElementTypeOfACellOfAnArray");
+}
+
+// The left operand of `==` and `!=`, and the first arm of a conditional,
+// are typed before a call that takes its T from an `atomic T[2]` (a cell's,
+// or the other side's), as when nothing could give it T: the moves are seen
+// in the order the two are typed, and a read of `h` here runs before the
+// call's argument moves it, or the arm that moves it does not run.  Typed
+// the other way round, each was a use after the move (`'h' was moved at
+// 10:50`).
+TEST(Generics, ACallTakingItsTFromACellIsTypedAfterTheOtherOperand) {
+  LeakGuard g;
+  auto r = compileAndRun(R"pkn(import ::io;
+enum Maybe<T> { Just(value: T), Nothing }
+class H { vals: int[2]; }
+fn peek(h: view H) -> int { return h.vals[0]; }
+fn takeArr(h: H) -> int[2] { return h.vals; }
+fn firstM<T>(c: atomic T[2]) -> Maybe<T> { return Maybe::Just(c[0]); }
+fn peekC(c: atomic int[2]) -> int { return c[0]; }
+fn main() -> int {
+  h = H([1, 2]);
+  let p = Maybe::Just(peek(h)) == firstM(takeArr(move h));
+  g = H([3, 4]);
+  let q = Maybe::Just(peek(g)) != firstM(takeArr(move g));
+  k = H([5, 6]);
+  let c = True;
+  let t = if c then Maybe::Just(peek(k)) else firstM(takeArr(move k));
+  a: atomic int[2] = [7, 8];
+  let s = Maybe::Just(peekC(a)) == firstM(move a);
+  b: atomic int[2] = [9, 9];
+  let u = if c then Maybe::Just(peekC(b)) else firstM(move b);
+  io::println(Str(p) + " " + Str(q) + " " + Str(t == Maybe::Just(5)) + " " + Str(s) + " " + Str(u == Maybe::Just(9)));
+  return 0;
+}
+)pkn");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "True False True True True\n");
+  g.expectNoLeaks("ACallTakingItsTFromACellIsTypedAfterTheOtherOperand");
+}

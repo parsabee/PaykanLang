@@ -356,6 +356,30 @@ bool Sema::checkAtomicReadable(ast::AtomicType *at, const std::string &what,
   return false;
 }
 
+ast::AtomicType *Sema::arrayCellArg(const ast::Expr *arg, ast::Type *ty) {
+  auto *at = ty ? ast::dyn_cast<ast::AtomicType>(ty) : nullptr;
+  return at && isPlaceChain(arg) &&
+                 ast::isa<ast::FixedArrayType>(at->getInnerType())
+             ? at
+             : nullptr;
+}
+
+bool Sema::checkArrayCellArg(const ast::Expr *arg, ast::AtomicType *cell,
+                             ast::Type *param) {
+  // A template's parameter may be a cell under the qualifier it writes
+  // (`mutable T` of a `Kept<atomic int[2]>`).
+  if (const auto *q =
+          param ? ast::dyn_cast<ast::QualifiedType>(param) : nullptr)
+    param = q->getInnerType();
+  if (!param || ast::isa<ast::AtomicType>(param))
+    return true;
+  // The place, as its read names it (`a` of `move a`).
+  if (const auto *u = ast::dyn_cast<ast::UnaryExpr>(arg);
+      u && u->getOpcode() == ast::UnaryOpcode::Move)
+    arg = u->getOperand();
+  return checkAtomicReadable(cell, placeText(arg), arg->getLocation());
+}
+
 bool Sema::checkAtomicElementAssign(ast::SubscriptAssignStmt *node,
                                     ast::FixedArrayType *ft) {
   auto *idx = resolveExprType(node->getIndex());

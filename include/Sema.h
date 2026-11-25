@@ -664,6 +664,12 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// its value) is checked: an argument to an `atomic` parameter, the
   /// initializer of an `atomic` variable.
   bool WantAtomicHandle = false;
+  /// Set while a place is typed as the argument of a call whose type
+  /// arguments are inferred, before the instance, and so its parameters,
+  /// are known: a cell of an array, which is never read whole, is its
+  /// handle there, and a cell of one value its value, as ever
+  /// (arrayCellArg).
+  bool WantArrayCellHandle = false;
   /// The `parallel for` loops being checked, innermost last: the loop and
   /// the scope its variable is bound in (names bound there or inside its
   /// body are an iteration's own).
@@ -823,6 +829,17 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// array is read by element).
   bool checkAtomicReadable(ast::AtomicType *at, const std::string &what,
                            ast::SourceLocation loc);
+  /// The cell of an array that the argument @p arg, typed @p ty to infer
+  /// its call's type arguments, gives as its handle (WantArrayCellHandle);
+  /// null for any other argument.
+  static ast::AtomicType *arrayCellArg(const ast::Expr *arg, ast::Type *ty);
+  /// A cell of an array @p cell, which the argument @p arg gave as its
+  /// handle (arrayCellArg), for a parameter of type @p param, the
+  /// template's (inferTypeArgs) or the instance's: an `atomic` parameter
+  /// takes it, and any other refuses it, as a read of the cell is refused
+  /// (checkAtomicReadable).
+  bool checkArrayCellArg(const ast::Expr *arg, ast::AtomicType *cell,
+                         ast::Type *param);
   bool checkAtomicElementAssign(ast::SubscriptAssignStmt *node,
                                 ast::FixedArrayType *ft);
   /// Whether `::memory` declares the class or struct named @p name: the
@@ -4031,7 +4048,10 @@ private:
   /// (`Tmpl<...>(...)` by default).  The type parameters the arguments
   /// leave open are taken from @p expected, the type the call's value flows
   /// into, matched against the template's result type @p resultPattern
-  /// (`r: Result<int, Error> = ok(1)` gives `ok`'s `E`).
+  /// (`r: Result<int, Error> = ok(1)` gives `ok`'s `E`).  The arguments
+  /// @p argExprs, when given, are those the types are of: a cell of an
+  /// array one gives as its handle goes to a parameter that is a cell
+  /// (checkArrayCellArg).
   /// @p a and @p b, types that differ in their parts' forms only (#368), as
   /// the one whose parts are the stronger of each pair (a unique part and a
   /// `shared` one join to the `shared` one); nullptr when they differ
@@ -4045,7 +4065,8 @@ private:
                      const std::string &spelling = "",
                      ast::Type *resultPattern = nullptr,
                      ast::Type *expected = nullptr,
-                     const std::vector<ast::Qualifier> &argForms = {});
+                     const std::vector<ast::Qualifier> &argForms = {},
+                     const std::vector<ast::Expr *> *argExprs = nullptr);
   /// The forms inference binds (#368): each argument's `shared` or `atomic
   /// shared` one, its parameter's mode given by @p modeOf (a by-value or
   /// `inout` `T` binds `shared Node` for a `shared Node` argument; a `view`

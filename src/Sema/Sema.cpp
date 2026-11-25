@@ -2335,6 +2335,9 @@ ast::Type *Sema::ExprChecker::visitStringLiteral(ast::StringLiteral *) {
 }
 
 ast::Type *Sema::ExprChecker::visitIdentifier(ast::Identifier *node) {
+  // (WantArrayCellHandle is this name's: nothing checked on the way to its
+  // type, such as the body of a function whose result is inferred, sees it.)
+  const bool arrayCellHandle = std::exchange(S.WantArrayCellHandle, false);
   // Inside an instantiation body, a bare type parameter name is a type, not a
   // value (a local variable of the same name shadows it, as usual).
   if (S.CurrentTypeParams && S.CurrentTypeParams->count(node->getName()) &&
@@ -2387,7 +2390,9 @@ ast::Type *Sema::ExprChecker::visitIdentifier(ast::Identifier *node) {
                          node->getLocation()))
     return nullptr;
   if (auto *at = ast::dyn_cast<ast::AtomicType>(ty)) {
-    if (std::exchange(S.WantAtomicHandle, false)) {
+    if (std::exchange(S.WantAtomicHandle, false) ||
+        (arrayCellHandle &&
+         ast::isa<ast::FixedArrayType>(at->getInnerType()))) {
       node->setAtomicHandle(true);
       return at;
     }
@@ -2884,6 +2889,7 @@ void Sema::ExprChecker::typeChainBelow(ast::Expr *e) {
     links.push_back(x);
   // What the caller wants is of the chain's top, typed after these.
   const bool wanted = S.WantAtomicHandle;
+  const bool wantedCell = std::exchange(S.WantArrayCellHandle, false);
   for (auto it = links.rbegin(); it != links.rend(); ++it) {
     // The link that takes this one: a method call on an `atomic` place
     // takes its handle (the prototype).
@@ -2897,13 +2903,19 @@ void Sema::ExprChecker::typeChainBelow(ast::Expr *e) {
     S.WantAtomicHandle = false;
   }
   S.WantAtomicHandle = wanted;
+  S.WantArrayCellHandle = wantedCell;
 }
 
 namespace {
 
 // Adds to @p out the names in @p t where inference can bind a type
 // parameter (Sema::unifyTypes): a named type, and the parts of a slice,
-// tuple, optional, function or generic type.
+// tuple, optional, function or generic type.  The element of an `atomic
+// T[2]`, which a cell of an array binds, is left out: a call whose T only
+// that gives is typed after the other operand of `==` or the other arm of
+// a conditional, as before cells gave it, since moves are seen in the order
+// the two are typed (`conv(move h) == first(h.cells)` typed the other way
+// round would check `h.cells` before the move on the left).
 void inferableNames(ast::Type *t, StringSet &out) {
   if (!t)
     return;
@@ -3415,6 +3427,15 @@ ast::Type *Sema::ExprChecker::visitCallExpr(ast::CallExpr *node) {
       if (auto *init = sc->findMethod(names::kMethodInit);
           init && init->getParamTypes().size() == node->getNumArguments())
         expectedArgs = init->getParamTypes();
+  // A generic call whose type arguments are inferred (below) types its
+  // arguments before its instance, and so its parameters, are known: a cell
+  // of an array, which is never read whole, is its handle there, which the
+  // inference gives to a parameter that is a cell or refuses
+  // (inferTypeArgs).
+  const bool inferred = !explicitInstance &&
+                        (node->hasTypeArgs() || node->hasOwnerTypeArgs() ||
+                         genericStatic || S.isTemplate(node->getCalleeName()) ||
+                         S.isTemplateStatic(node->getCalleeName()));
   std::vector<ast::Type *> argTypes;
   for (size_t i = 0; i < node->getNumArguments(); ++i) {
     // An `atomic` parameter takes an `atomic` place's handle (the
@@ -3422,10 +3443,14 @@ ast::Type *Sema::ExprChecker::visitCallExpr(ast::CallExpr *node) {
     S.WantAtomicHandle = i < expectedArgs.size() &&
                          ast::isa<ast::AtomicType>(expectedArgs[i]) &&
                          Sema::isPlaceChain(node->getArguments()[i]);
+    S.WantArrayCellHandle = inferred &&
+                            !S.isConversionTarget(node->getCalleeName()) &&
+                            Sema::isPlaceChain(node->getArguments()[i]);
     auto *ty =
         visitExpecting(node->getArguments()[i],
                        i < expectedArgs.size() ? expectedArgs[i] : nullptr);
     S.WantAtomicHandle = false;
+    S.WantArrayCellHandle = false;
     // `Str(s)` of a `locked Str` is its contents.
     if (ty == S.Ctx.getStrTy() &&
         node->getCalleeName() == S.Ctx.getStrTy()->getName() &&
@@ -3531,27 +3556,30 @@ ast::Type *Sema::ExprChecker::visitCallExpr(ast::CallExpr *node) {
     return S.inferConversion(node, argTypes);
 
   // -- Generic call: instantiate the template and rebind the callee
-  if (!explicitInstance &&
-      (node->hasTypeArgs() || node->hasOwnerTypeArgs() || genericStatic ||
-       S.isTemplate(node->getCalleeName()) ||
-       S.isTemplateStatic(node->getCalleeName()))) {
+  if (inferred) {
     for (auto *ty : argTypes)
       if (!ty)
         return nullptr; // argument errors already reported; cannot infer
     if (!S.resolveGenericCall(node, argTypes, expected))
       return nullptr;
     // An `atomic` parameter of the instance takes a place's handle, which
-    // the arguments typed for the inference did not know to give.
+    // the arguments typed for the inference did not know to give.  A cell
+    // of an array gave it, to a parameter that is a cell (inferTypeArgs),
+    // as the instance's is.
     if (const FunctionSig *made = S.lookupFunction(node->getCalleeName()))
       for (size_t i = 0; i < argTypes.size() && i < made->ParamTypes.size();
-           ++i)
-        if (ast::isa<ast::AtomicType>(made->ParamTypes[i]) &&
-            Sema::isPlaceChain(node->getArguments()[i]) &&
-            !Sema::movesPlace(node->getArguments()[i])) {
+           ++i) {
+        ast::Expr *arg = node->getArguments()[i];
+        if (ast::AtomicType *cell = Sema::arrayCellArg(arg, argTypes[i])) {
+          if (!S.checkArrayCellArg(arg, cell, made->ParamTypes[i]))
+            return nullptr;
+        } else if (ast::isa<ast::AtomicType>(made->ParamTypes[i]) &&
+                   Sema::isPlaceChain(arg) && !Sema::movesPlace(arg)) {
           S.WantAtomicHandle = true;
-          argTypes[i] = visit(node->getArguments()[i]);
+          argTypes[i] = visit(arg);
           S.WantAtomicHandle = false;
         }
+      }
   } else if (S.CurrentTypeParams &&
              S.CurrentTypeParams->count(node->getCalleeName())) {
     S.error(node->getLocation(),
@@ -3951,7 +3979,10 @@ ast::Type *Sema::ExprChecker::checkMethodCall(ast::MethodCallExpr *node) {
       if (!node->hasTypeArgs()) {
         bool argsOk = true;
         for (ast::Expr *arg : node->getArguments()) {
+          // (A cell of an array is its handle, WantArrayCellHandle.)
+          S.WantArrayCellHandle = Sema::isPlaceChain(arg);
           inferredFrom.push_back(visit(arg));
+          S.WantArrayCellHandle = false;
           argsOk = argsOk && inferredFrom.back();
         }
         if (!argsOk)
@@ -4101,9 +4132,17 @@ ast::Type *Sema::ExprChecker::checkMethodCall(ast::MethodCallExpr *node) {
         ast::isa<ast::AtomicType>(paramTys[i]) && Sema::isPlaceChain(argExpr);
     // (A generic method's arguments were typed to infer its own; one that
     // is to give its handle is typed again, now that its parameter is
-    // known.)
+    // known.  A cell of an array gave it, to a parameter that is a cell,
+    // inferTypeArgs.)
     if (genericCall && Sema::movesPlace(argExpr))
       S.WantAtomicHandle = false; // typed once: what it moved, it moved
+    if (ast::AtomicType *cell =
+            genericCall ? Sema::arrayCellArg(argExpr, inferredFrom[i])
+                        : nullptr) {
+      S.WantAtomicHandle = false;
+      if (!S.checkArrayCellArg(argExpr, cell, paramTys[i]))
+        return nullptr;
+    }
     auto *argTy = genericCall && !S.WantAtomicHandle
                       ? inferredFrom[i]
                       : visitExpecting(argExpr, paramTys[i]);
@@ -4181,6 +4220,9 @@ ast::ClassType *Sema::findLowestCommonAncestor(ast::ClassType *a,
 
 ast::Type *
 Sema::ExprChecker::visitMemberAccessExpr(ast::MemberAccessExpr *node) {
+  // (WantArrayCellHandle is the field's: the receiver, typed first, is no
+  // cell.)
+  const bool arrayCellHandle = std::exchange(S.WantArrayCellHandle, false);
   auto *recvTy = visit(node->getReceiver());
   if (!recvTy)
     return nullptr;
@@ -4225,7 +4267,9 @@ Sema::ExprChecker::visitMemberAccessExpr(ast::MemberAccessExpr *node) {
     // An `atomic` field (the prototype): its handle where one is wanted,
     // otherwise its value, read atomically.
     if (auto *at = ast::dyn_cast<ast::AtomicType>(fty)) {
-      if (std::exchange(S.WantAtomicHandle, false)) {
+      if (std::exchange(S.WantAtomicHandle, false) ||
+          (arrayCellHandle &&
+           ast::isa<ast::FixedArrayType>(at->getInnerType()))) {
         node->setAtomicHandle(true);
         node->setResolvedType(at);
         return at;
