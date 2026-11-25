@@ -6740,6 +6740,13 @@ bool Sema::declareFunctionSignature(ast::FuncDecl *node) {
     }
     callTy = taskOf(node->getResultQual(), retTy);
   }
+  // An instance's name was free above, but its signature may have made the
+  // type of that very name since (`fn Buffer<T>(x: T) -> mem::Buffer<T>`):
+  // it is taken, and a struct's or a class's constructor would be replaced.
+  if (node->getName().find('<') != std::string::npos &&
+      !checkDeclNameAvailable(node->getName(), node->getLocation(),
+                              DeclKind::Function))
+    return false;
   // Register the function in the function table.
   declareFunction(node->getName(), callTy, paramTypes);
   if (inferred)

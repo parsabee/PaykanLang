@@ -525,14 +525,18 @@ ast::StructType *Sema::instantiateStruct(const std::string &name,
   // Type names are global across imports (as for classes): an
   // instantiation is named by its template's own name.
   const ModuleTemplates *origin = foreignOrigin(tmpl);
-  const std::string instName = instantiationName(tmpl->getName(), args);
+  const std::string instName = typeInstanceName(tmpl->getName(), args);
   noteInstantiationRequest(instName);
   if (auto cIt = StructInstantiations.find(instName);
       cIt != StructInstantiations.end()) {
     auto info = cIt->second ? StructInstantiationInfos.find(cIt->second)
                             : StructInstantiationInfos.end();
-    if (info == StructInstantiationInfos.end() || info->second.Template == tmpl)
+    if (info == StructInstantiationInfos.end() ||
+        info->second.Template == tmpl) {
+      if (!cIt->second)
+        ++SuppressedFollowOns; // reported at its first request
       return cIt->second;
+    }
     reportInstantiationClash(tmpl, instName, loc);
     return nullptr;
   }
@@ -564,6 +568,14 @@ ast::StructType *Sema::instantiateStruct(const std::string &name,
   }
   if (Ctx.lookupType(instName)) {
     reportInstantiationClash(tmpl, instName, loc);
+    StructInstantiations[instName] = nullptr;
+    return nullptr;
+  }
+  if (lookupFunction(instName)) {
+    // The module's own generic function of the template's name, instantiated
+    // with these arguments (`fn Buffer<T>` and `mem::Buffer<int>`): the
+    // constructor would take its place.
+    reportFunctionClash(tmpl, instName, loc);
     StructInstantiations[instName] = nullptr;
     return nullptr;
   }
@@ -713,14 +725,17 @@ ast::EnumType *Sema::instantiateEnum(const std::string &name,
 
   // Named by its template's own name, as a struct's instantiation is.
   const ModuleTemplates *origin = foreignOrigin(tmpl);
-  const std::string instName = instantiationName(tmpl->getName(), args);
+  const std::string instName = typeInstanceName(tmpl->getName(), args);
   noteInstantiationRequest(instName);
   if (auto cIt = EnumInstantiations.find(instName);
       cIt != EnumInstantiations.end()) {
     auto info = cIt->second ? EnumInstantiationInfos.find(cIt->second)
                             : EnumInstantiationInfos.end();
-    if (info == EnumInstantiationInfos.end() || info->second.Template == tmpl)
+    if (info == EnumInstantiationInfos.end() || info->second.Template == tmpl) {
+      if (!cIt->second)
+        ++SuppressedFollowOns; // reported at its first request
       return cIt->second;
+    }
     reportInstantiationClash(tmpl, instName, loc);
     return nullptr;
   }
@@ -740,6 +755,14 @@ ast::EnumType *Sema::instantiateEnum(const std::string &name,
   }
   if (Ctx.lookupType(instName)) {
     reportInstantiationClash(tmpl, instName, loc);
+    EnumInstantiations[instName] = nullptr;
+    return nullptr;
+  }
+  if (lookupFunction(instName)) {
+    // The module's own generic function of the template's name, as for a
+    // struct: an enum has no constructor, but a function may not be named
+    // like a type (checkDeclNameAvailable).
+    reportFunctionClash(tmpl, instName, loc);
     EnumInstantiations[instName] = nullptr;
     return nullptr;
   }

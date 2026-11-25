@@ -3391,6 +3391,13 @@ private:
   void reportInstantiationClash(const ast::Decl *tmpl,
                                 const std::string &instName,
                                 ast::SourceLocation loc);
+  /// Reports that @p instName, the instantiation of @p tmpl, a generic
+  /// class, struct or enum, requested at @p loc, has the name of a function
+  /// of this module: its instance of its own generic function of the
+  /// template's name (`fn Buffer<T>` and `mem::Buffer<int>`), made first.
+  /// Once per name, as reportInstantiationClash.
+  void reportFunctionClash(const ast::Decl *tmpl, const std::string &instName,
+                           ast::SourceLocation loc);
   /// The import of this module each imported type came in through, by name.
   StringMap<ast::SourceLocation> ImportedTypeImports;
   /// A bound check waiting for TraitImplsKnown.
@@ -3811,6 +3818,12 @@ private:
   /// Canonical name of an instantiation: `Name<arg1, arg2>`.
   static std::string instantiationName(const std::string &templateName,
                                        const std::vector<ast::Type *> &args);
+  /// The name of the instance of the class, struct or enum template
+  /// @p templateName with @p args: instantiationName's, but the archetype
+  /// check's own (`%::Box<int>`) where one of the module's function
+  /// instances has that name.
+  std::string typeInstanceName(const std::string &templateName,
+                               const std::vector<ast::Type *> &args) const;
 
   /// Instantiate class template @p name with canonical @p args, or return the
   /// cached instantiation.  Registers the class (stub, fields, methods,

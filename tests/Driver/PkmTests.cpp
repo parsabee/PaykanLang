@@ -4077,6 +4077,53 @@ TEST(Pkm, WhatTheArchetypeCheckMakesIsNotTheModules) {
   fs::remove_all(dir);
 }
 
+// A stand-in's instance named like one of the module's function instances
+// (`res::Result<int, int>` beside `fn Result<T, E>`'s `Result<int, int>`) is
+// the archetype check's own, which the interface leaves out with the rest of
+// what the check makes: the check made the enum under the function's name,
+// and the interface held it in place of the function, so that an importer
+// failed (`the fields of variant 'Ok' of enum 'Result<int, int>' are
+// missing`).
+TEST(Pkm, AStandInNamedLikeAFunctionLeavesTheFunction) {
+  REQUIRE_BACKEND();
+  fs::path dir = fs::temp_directory_path() /
+                 ("pkm_standin_fn_" + std::to_string(getpid()));
+  fs::remove_all(dir);
+  writeFile(dir / "lib" / "fns.pkn",
+            "import ::result as res;\n"
+            "fn Result<T, E>(x: T, e: E) -> T { return x; }\n"
+            "fn other<T: Copyable + ValueType, U>(r: view res::Result<T, int>, "
+            "u: U) -> U { return u; }\n"
+            "fn one() -> int { return Result<int, int>(1, 2); }\n");
+  auto paykan = [&](const std::string &args) {
+    return run("cd " + dir.string() + " && " + paykanCmd() + " " + args);
+  };
+  auto emit = paykan("--emit-pkm lib/fns.pkn");
+  ASSERT_EQ(emit.exitCode, 0) << emit.out;
+  auto dump = paykan("pkm dump --section=iface lib/fns.pkm");
+  EXPECT_EQ(dump.exitCode, 0) << dump.out;
+  EXPECT_TRUE(contains(dump.out, "func Result<int, int>(int, int) -> int"))
+      << dump.out;
+  EXPECT_FALSE(contains(dump.out, "enum Result<")) << dump.out;
+  // Nor the check's own instances (`%::Result<int, int>`, `%Result<...>`).
+  auto all = paykan("pkm dump --section=all lib/fns.pkm");
+  EXPECT_EQ(all.exitCode, 0) << all.out;
+  EXPECT_FALSE(contains(all.out, "%::")) << all.out;
+  EXPECT_FALSE(contains(all.out, "%Result")) << all.out;
+  writeFile(dir / "main.pkn",
+            "import ::result as res;\n"
+            "import lib::fns;\n"
+            "fn main() -> int {\n"
+            "  let r = res::Result<int, int>::Ok(40);\n"
+            "  n = 0;\n"
+            "  match r { v: Ok { n = v.value; } e: Err { } }\n"
+            "  return n + fns::one() + 1;\n"
+            "}\n");
+  auto r = paykan("main.pkn");
+  EXPECT_EQ(r.exitCode, 42) << r.out;
+  fs::remove_all(dir);
+}
+
 TEST(Pkm, PrebuiltModuleCarriesItsTemplates) {
   REQUIRE_BACKEND();
   fs::path dir = fs::temp_directory_path() /
