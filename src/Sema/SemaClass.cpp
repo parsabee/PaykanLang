@@ -899,9 +899,9 @@ ast::MethodDecl *Sema::declareMethod(ast::FuncDecl *method, ast::Type *owner,
   ast::Type *retTy = Ctx.getVoidTy();
   if (method->getReturnType()) {
     FixedArrayAllowed = true; // a result may be a fixed-size array
-    retTy = resolveType(
-        method->getReturnType(), method->getLocation(),
-        TypeContext({"method '", method->getName(), "' in '", className, "'"}));
+    TypeContext what({"method '", method->getName(), "' in '", className, "'"});
+    what.setFunction(method);
+    retTy = resolveType(method->getReturnType(), method->getLocation(), what);
     if (!retTy || !checkFixedResult(retTy, method->getResultMode(),
                                     method->getLocation()))
       return nullptr;
@@ -934,10 +934,10 @@ ast::MethodDecl *Sema::declareMethod(ast::FuncDecl *method, ast::Type *owner,
       return nullptr;
     FixedArrayAllowed = true; // a parameter may be a fixed-size array
     SliceAllowed = p.Mode != ast::ParamMode::Value; // or a slice
-    auto *pty = resolveValueType(
-        p.ParamType, p.Loc,
-        TypeContext({"parameter '", p.getName(), "' of method '",
-                     method->getName(), "' in '", className, "'"}));
+    TypeContext what({"parameter '", p.getName(), "' of method '",
+                      method->getName(), "' in '", className, "'"});
+    what.setFunction(method);
+    auto *pty = resolveValueType(p.ParamType, p.Loc, what);
     if (!pty)
       return nullptr;
     if (ast::Qualifier q = takeQualifier(); !q.isUnique()) {
@@ -2579,6 +2579,7 @@ Sema::instantiateMember(const FoundMethodTemplate &found,
   cloner.recordTypeArgs(WrittenTypeArgs, tmpl->getTypeParams(), instName);
   ast::FuncDecl *clone =
       cloner.cloneFuncDecl(tmpl, isStatic ? instName : memberName);
+  MemberInstanceOf[clone] = found.T;
 
   const InstantiationFrame request = frameAt(instName, loc);
   InstantiationStack.push_back(request);
@@ -2711,10 +2712,11 @@ Sema::resolveGenericMethodCall(ast::MethodCallExpr *node, ast::ClassType *ct,
   const ast::SourceLocation loc = node->getLocation();
   std::vector<ast::Type *> typeArgs;
   for (size_t i = 0; i < node->getTypeArgs().size(); ++i) {
-    ast::Type *t = resolveTypeArgument(
-        node->getTypeArgs()[i], loc,
-        "type argument " + std::to_string(i + 1) + " of '" + found.ownerName() +
-            names::kNameSep + found.T.Fn->getName() + "'");
+    TypeContext what("type argument " + std::to_string(i + 1) + " of '" +
+                     found.ownerName() + names::kNameSep +
+                     found.T.Fn->getName() + "'");
+    what.setFunction(enclosingFunction());
+    ast::Type *t = resolveTypeArgument(node->getTypeArgs()[i], loc, what);
     if (!t)
       return nullptr;
     typeArgs.push_back(t);
@@ -3919,13 +3921,15 @@ bool Sema::resolveGenericCall(ast::CallExpr *node,
   const std::string &callee = node->getCalleeName();
   const ast::SourceLocation loc = node->getLocation();
 
-  // Explicit type arguments (`first<int>(xs)`) resolve like any annotation.
+  // Explicit type arguments (`first<int>(xs)`) resolve like any annotation,
+  // written in the function the call is in.
   const ast::ASTNode *written = node->hasTypeArgs() ? node : nullptr;
   std::vector<ast::Type *> typeArgs;
   for (size_t i = 0; i < node->getTypeArgs().size(); ++i) {
-    auto *t = resolveTypeArgument(node->getTypeArgs()[i], loc,
-                                  "type argument " + std::to_string(i + 1) +
-                                      " of '" + displayName(callee) + "'");
+    TypeContext what("type argument " + std::to_string(i + 1) + " of '" +
+                     displayName(callee) + "'");
+    what.setFunction(enclosingFunction());
+    auto *t = resolveTypeArgument(node->getTypeArgs()[i], loc, what);
     if (!t)
       return false;
     typeArgs.push_back(t);
@@ -3935,10 +3939,10 @@ bool Sema::resolveGenericCall(ast::CallExpr *node,
   std::vector<ast::Type *> ownerArgs;
   const size_t ownerSep = callee.rfind(names::kQualSep);
   for (size_t i = 0; i < node->getOwnerTypeArgs().size(); ++i) {
-    auto *t =
-        resolveTypeArgument(node->getOwnerTypeArgs()[i], loc,
-                            "type argument " + std::to_string(i + 1) + " of '" +
-                                displayName(callee.substr(0, ownerSep)) + "'");
+    TypeContext what("type argument " + std::to_string(i + 1) + " of '" +
+                     displayName(callee.substr(0, ownerSep)) + "'");
+    what.setFunction(enclosingFunction());
+    auto *t = resolveTypeArgument(node->getOwnerTypeArgs()[i], loc, what);
     if (!t)
       return false;
     ownerArgs.push_back(t);
@@ -4126,32 +4130,36 @@ bool Sema::resolveGenericCall(ast::CallExpr *node,
             ownerClass, ownerStruct, member, found, /*statics=*/true))
       return resolveGenericStatic(node, found, std::move(typeArgs), argTypes,
                                   expected);
-    // (A generic one in a block whose bound the instance does not meet is
-    // no function of the instance: the last error below says so.)
-    if (!typeArgs.empty() &&
-        unmetBlockOf(instName, member, /*statics=*/true).empty()) {
-      error(loc, "'" + displayName(instName) + names::kQualSep + member +
-                     "' is not generic and takes no type arguments");
-      return false;
-    }
     // Declared with the instantiation here, or imported with the one an
     // imported module made (`m::Box<int>::of`, qualified as its functions
     // are).
     std::string fn = instName + names::kQualSep + member;
-    if (!lookupFunction(fn)) {
+    bool declared = lookupFunction(fn) != nullptr;
+    if (!declared) {
       const size_t q = owner.rfind(names::kQualSep);
       const std::string imported =
           q == std::string::npos ? "" : owner.substr(0, q + 2) + fn;
-      if (imported.empty() || !lookupFunction(imported)) {
-        if (ErroneousNames.count(fn))
-          ++SuppressedFollowOns; // rejected with its declaration
-        else
-          error(loc, "'" + instName + "' has no static function '" + member +
-                         "'" +
-                         unmetBlockOf(instName, member, /*statics=*/true));
-        return false;
+      if (!imported.empty() && lookupFunction(imported)) {
+        fn = imported;
+        declared = true;
       }
-      fn = imported;
+    }
+    // One the instance has (or had: rejected with its declaration) is not
+    // generic.
+    if (!typeArgs.empty() && (declared || ErroneousNames.count(fn))) {
+      error(loc, "'" + displayName(instName) + names::kQualSep + member +
+                     "' is not generic and takes no type arguments");
+      return false;
+    }
+    // (A generic one in a block whose bound the instance does not meet is
+    // no function of the instance: the error says so.)
+    if (!declared) {
+      if (ErroneousNames.count(fn))
+        ++SuppressedFollowOns; // rejected with its declaration
+      else
+        error(loc, "'" + instName + "' has no static function '" + member +
+                       "'" + unmetBlockOf(instName, member, /*statics=*/true));
+      return false;
     }
     node->setCalleeName(Ctx.intern(fn));
     return true;

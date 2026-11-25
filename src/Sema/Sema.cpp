@@ -983,7 +983,9 @@ std::string Sema::letValueRoot(const ast::Expr *e) {
 
 Sema::TypeContext::TypeContext(const TypeContext *parent,
                                std::initializer_list<std::string_view> pieces)
-    : Parent(parent), NumPieces(pieces.size()) {
+    : Parent(parent), NumPieces(pieces.size()),
+      BlockTrait(parent && parent->BlockTrait),
+      Fn(parent ? parent->Fn : nullptr) {
   assert(NumPieces <= kMaxPieces && "a TypeContext holds kMaxPieces pieces");
   std::copy(pieces.begin(), pieces.end(), Pieces.begin());
 }
@@ -1240,9 +1242,8 @@ ast::Type *Sema::resolveClassNameAnnotation(ast::ClassType *ct,
   }
   if (Traits.count(ct->getName())) {
     error(loc, context.str() + " names trait '" + ct->getName() +
-                   "', which is not a type (use a type parameter bounded "
-                   "by it: '<T: " +
-                   ct->getName() + ">')");
+                   "', which is not a type" +
+                   traitTypeAdvice(ct->getName(), context));
     return nullptr;
   }
   if (reportPrivateImport(ct->getName(), loc))
@@ -1251,6 +1252,84 @@ ast::Type *Sema::resolveClassNameAnnotation(ast::ClassType *ct,
     error(loc,
           context.str() + " has unknown class type '" + ct->getName() + "'");
   return nullptr;
+}
+
+std::string Sema::traitTypeAdvice(const std::string &trait,
+                                  const TypeContext &context) const {
+  // A block's trait has no type parameter to stand there: a block has none
+  // of its own, and bounds its type's by built-in traits only.
+  if (context.inBlockTrait())
+    return "";
+  std::string param = "T";
+  const ast::FuncDecl *decl = nullptr;
+  if (const ast::ImplDecl *block =
+          context.function() ? blockOfFunction(context.function(), decl)
+                             : nullptr) {
+    // Nor has a method of an `impl ... for` block: a trait's requirements
+    // have none.  Nor has a type's `__init__`, which takes the type's, or
+    // its `__deinit__`, which takes nothing.
+    if (block->getTrait() || decl->getName() == names::kMethodInit ||
+        decl->getName() == names::kMethodDeinit)
+      return "";
+    // A method of another block declares one by a name neither the block
+    // nor the method has, which no type or trait of the module has either.
+    auto taken = [&](const std::string &name) {
+      auto among = [&](const std::vector<const std::string *> &params) {
+        return std::any_of(params.begin(), params.end(),
+                           [&](const std::string *p) { return *p == name; });
+      };
+      return among(block->getTypeParams()) || among(decl->getTypeParams()) ||
+             Traits.count(name) || Ctx.lookupType(name) ||
+             LocalClassNames.count(name) || ClassTemplates.count(name) ||
+             StructTemplates.count(name) || EnumTemplates.count(name);
+    };
+    for (size_t n = 1; taken(param); ++n)
+      param = n < 4 ? std::string(1, "TUVW"[n]) : "T" + std::to_string(n - 3);
+  }
+  return " (use a type parameter bounded by it: '<" + param + ": " + trait +
+         ">')";
+}
+
+const ast::ImplDecl *Sema::blockOfFunction(const ast::FuncDecl *fn,
+                                           const ast::FuncDecl *&decl) const {
+  decl = fn;
+  // An instance's copy of a block's method or `static fn`.
+  if (auto it = ImplMethodBlocks.find(fn); it != ImplMethodBlocks.end())
+    return it->second;
+  auto original = [&](const ast::ImplDecl *im) {
+    auto of = ImplCopyOf.find(im);
+    return of == ImplCopyOf.end() ? im : of->second;
+  };
+  // An instance of a generic member, which has its template's own type
+  // parameters.
+  if (auto it = MemberInstanceOf.find(fn); it != MemberInstanceOf.end()) {
+    decl = it->second.Fn;
+    return original(it->second.Impl);
+  }
+  // One of a block as written: of a type that is not generic (or of an
+  // instance's copy), or of a template.
+  auto holds = [&](const ast::ImplDecl *im) {
+    return std::find(im->getMethods().begin(), im->getMethods().end(), fn) !=
+           im->getMethods().end();
+  };
+  for (const auto &[owner, blocks] : ImplsByClass)
+    for (const ast::ImplDecl *im : blocks)
+      if (holds(im))
+        return original(im);
+  for (const auto &[tmpl, blocks] : TemplateImpls)
+    for (const ast::ImplDecl *im : blocks)
+      if (holds(im))
+        return im;
+  return nullptr;
+}
+
+const ast::FuncDecl *Sema::enclosingFunction() const {
+  // A lambda's code is the function's it is written in, through the
+  // lambdas around it (whose bodies have no function of their own).
+  const ast::FuncDecl *fn = CurrentResult.Fn;
+  for (auto it = LambdaStack.rbegin(); !fn && it != LambdaStack.rend(); ++it)
+    fn = it->OuterFn;
+  return fn;
 }
 
 // `T[]` is a slice, the type of a `view` or `inout` parameter only.
@@ -2435,9 +2514,10 @@ ast::EnumType *Sema::ExprChecker::genericVariantEnum(
   if (!typeArgAnns.empty()) {
     std::vector<ast::Type *> typeArgs;
     for (size_t i = 0; i < typeArgAnns.size(); ++i) {
-      auto *t = S.resolveTypeArgument(typeArgAnns[i], loc,
-                                      "type argument " + std::to_string(i + 1) +
-                                          " of '" + spelled + "'");
+      TypeContext what("type argument " + std::to_string(i + 1) + " of '" +
+                       spelled + "'");
+      what.setFunction(S.enclosingFunction());
+      auto *t = S.resolveTypeArgument(typeArgAnns[i], loc, what);
       if (!t)
         return nullptr;
       typeArgs.push_back(t);
@@ -4758,8 +4838,9 @@ bool Sema::visitDestructureStmt(ast::DestructureStmt *node) {
         if (CurrentScope->contains(name))
           continue; // a redeclaration: the existing binding stands
         // An annotation that does not resolve is a separate error of its own.
-        if (auto *declTy = resolveType(target.DeclType, target.Loc,
-                                       "destructuring target '" + name + "'")) {
+        TypeContext what("destructuring target '" + name + "'");
+        what.setFunction(enclosingFunction());
+        if (auto *declTy = resolveType(target.DeclType, target.Loc, what)) {
           CurrentScope->declare(name, declTy);
           if (const ast::Qualifier q = takeQualifier(); !q.isUnique())
             CurrentScope->Quals[name] = q;
@@ -4871,8 +4952,9 @@ bool Sema::visitDestructureStmt(ast::DestructureStmt *node) {
         ok = false;
         continue;
       }
-      auto *declTy = resolveType(target.DeclType, target.Loc,
-                                 "destructuring target '" + name + "'");
+      TypeContext what("destructuring target '" + name + "'");
+      what.setFunction(enclosingFunction());
+      auto *declTy = resolveType(target.DeclType, target.Loc, what);
       const ast::Qualifier declQual = takeQualifier();
       if (!declTy) {
         declarePoisoned(CurrentScope, name);
@@ -6553,8 +6635,9 @@ bool Sema::declareFunctionSignature(ast::FuncDecl *node) {
   ast::Type *retTy = inferred ? nullptr : Ctx.getVoidTy();
   if (node->getReturnType()) {
     FixedArrayAllowed = true; // a result may be a fixed-size array
-    retTy = resolveType(node->getReturnType(), node->getLocation(),
-                        "function '" + node->getName() + "' return type");
+    TypeContext what("function '" + node->getName() + "' return type");
+    what.setFunction(node);
+    retTy = resolveType(node->getReturnType(), node->getLocation(), what);
     if (!retTy ||
         !checkFixedResult(retTy, node->getResultMode(), node->getLocation())) {
       // Calls by its name are follow-ons of the reported error (#89).
@@ -6590,8 +6673,9 @@ bool Sema::declareFunctionSignature(ast::FuncDecl *node) {
     }
     FixedArrayAllowed = true; // a parameter may be a fixed-size array
     SliceAllowed = p.Mode != ast::ParamMode::Value; // or a slice
-    auto *ty =
-        resolveValueType(p.ParamType, p.Loc, "parameter '" + p.getName() + "'");
+    TypeContext what("parameter '" + p.getName() + "'");
+    what.setFunction(node);
+    auto *ty = resolveValueType(p.ParamType, p.Loc, what);
     if (!ty) {
       ErroneousNames.insert(node->getName()); // as for the return type
       return false;
@@ -7153,8 +7237,9 @@ bool Sema::visitVarDecl(ast::VarDecl *node) {
     // and a length may be `_` where an initializer gives it
     InferredLengthAllowed = node->getInitExpr() != nullptr;
     ResolvingWeakDecl = node->isWeak();
-    declTy = resolveValueType(node->getType(), node->getLocation(),
-                              "variable '" + node->getName() + "'");
+    TypeContext what("variable '" + node->getName() + "'");
+    what.setFunction(enclosingFunction());
+    declTy = resolveValueType(node->getType(), node->getLocation(), what);
     ResolvingWeakDecl = false;
     if (!declTy) {
       declarePoisoned(CurrentScope, node->getName());
@@ -8001,8 +8086,10 @@ bool Sema::visitMatchStmt(ast::MatchStmt *node) {
       continue;
     } else {
       // 2. Resolve the arm's type annotation.
+      TypeContext what("match arm");
+      what.setFunction(enclosingFunction());
       auto *resolvedArmTy =
-          resolveType(arm->getArmType(), arm->getLocation(), "match arm");
+          resolveType(arm->getArmType(), arm->getLocation(), what);
       // A qualifier written on the arm's type is the binding's, which must
       // be the subject's form (bindArmName).
       const ast::Qualifier written = takeQualifier();
@@ -8139,8 +8226,10 @@ bool Sema::checkOptionalMatch(ast::MatchStmt *node,
         seenNone = true;
       }
     } else {
+      TypeContext what("match arm");
+      what.setFunction(enclosingFunction());
       auto *resolvedArmTy =
-          resolveType(arm->getArmType(), arm->getLocation(), "match arm");
+          resolveType(arm->getArmType(), arm->getLocation(), what);
       // A qualifier written on the arm's type is the binding's, which must
       // be the subject's form (bindArmName).
       const ast::Qualifier written = takeQualifier();

@@ -237,7 +237,8 @@ bool Sema::resolveRequirement(const ast::FuncDecl *fn, const Subst &subst,
 }
 
 const Sema::TraitInfo *Sema::lookUpTrait(ast::Type *ref,
-                                         ast::SourceLocation loc) {
+                                         ast::SourceLocation loc,
+                                         const ast::ImplDecl *block) {
   std::string name;
   size_t args = 0;
   if (auto *ct = ast::dyn_cast<ast::ClassType>(ref)) {
@@ -249,24 +250,33 @@ const Sema::TraitInfo *Sema::lookUpTrait(ast::Type *ref,
     error(loc, "'" + typeName(ref) + "' is not a trait");
     return nullptr;
   }
+  // The block's own parameter, named where a trait goes.  As the block's
+  // trait written bare (`impl T for Box<T>`), a trait of its name is not the
+  // one named either: an instance has its type argument there.  With type
+  // arguments (`impl T<int> for Box<T>`) the name is a trait's, as an
+  // instance keeps it (a type parameter takes none), and so is a bound's of
+  // a generic member of the block, as it always has been.
+  const bool param =
+      block &&
+      std::any_of(block->getTypeParams().begin(), block->getTypeParams().end(),
+                  [&](const std::string *p) { return *p == name; });
   auto it = Traits.find(name);
-  if (it == Traits.end()) {
-    if (isFailedImportUse(name))
+  if (it == Traits.end() ||
+      (param && ref == block->getTrait() && ast::isa<ast::ClassType>(ref))) {
+    if (it == Traits.end() &&
+        (isFailedImportUse(name) || reportRenamedTrait(name, loc)))
       return nullptr;
     // (A class of the module by its name: a template's block is checked
     // before the classes are registered.)
     const bool type = Ctx.lookupType(name) || LocalClassNames.count(name) ||
                       ClassTemplates.count(name) ||
                       StructTemplates.count(name) || EnumTemplates.count(name);
-    // The built-in traits are named as adjectives (#378).  A type of the
-    // program's own named `Show` is that type, and not a trait.
-    if (name == names::kTraitShowableWas && !type) {
-      error(loc, std::string("'") + names::kTraitShowableWas + "' is now '" +
-                     names::kTraitShowable + "'");
-      return nullptr;
-    }
     if (type)
       error(loc, "'" + name + "' is not a trait");
+    else if (param)
+      error(loc, "'" + name +
+                     "' is a type parameter of the 'impl' block for '" +
+                     block->getTypeName() + "', not a trait");
     else if (!reportPrivateImport(name, loc))
       error(loc, "unknown trait '" + name + "'");
     return nullptr;
@@ -280,10 +290,27 @@ const Sema::TraitInfo *Sema::lookUpTrait(ast::Type *ref,
   return &it->second;
 }
 
-std::optional<Sema::TraitRef> Sema::resolveTraitRef(ast::Type *ref,
-                                                    const Subst &subst,
-                                                    ast::SourceLocation loc) {
-  const TraitInfo *trait = lookUpTrait(ref, loc);
+bool Sema::reportRenamedTrait(const std::string &name,
+                              ast::SourceLocation loc) {
+  // The built-in traits are named as adjectives (#378).  A trait or a type
+  // of the program's own named `Show` is that, and not the trait renamed.
+  // (A class of the module by its name: a template's block is checked
+  // before the classes are registered.)
+  if (name != names::kTraitShowableWas || Traits.count(name) ||
+      Ctx.lookupType(name) || LocalClassNames.count(name) ||
+      ClassTemplates.count(name) || StructTemplates.count(name) ||
+      EnumTemplates.count(name))
+    return false;
+  error(loc, std::string("'") + names::kTraitShowableWas + "' is now '" +
+                 names::kTraitShowable + "'");
+  return true;
+}
+
+std::optional<Sema::TraitRef>
+Sema::resolveTraitRef(ast::Type *ref, const Subst &subst,
+                      ast::SourceLocation loc, const ast::ImplDecl *block,
+                      const ast::FuncDecl *method) {
+  const TraitInfo *trait = lookUpTrait(ref, loc, block);
   if (!trait)
     return std::nullopt;
   TraitRef tr{trait, {}};
@@ -294,9 +321,14 @@ std::optional<Sema::TraitRef> Sema::resolveTraitRef(ast::Type *ref,
   // A trait's type argument keeps its form (#368), as a template's does:
   // `Src<shared Node>` is not `Src<Node>`.
   for (size_t i = 0; i < gt->getNumArgs(); ++i) {
-    auto *t = resolveTypeArgument(cloner.cloneType(gt->getArgs()[i]), loc,
-                                  "type argument " + std::to_string(i + 1) +
-                                      " of trait '" + gt->getName() + "'");
+    TypeContext what("type argument " + std::to_string(i + 1) + " of trait '" +
+                     gt->getName() + "'");
+    if (method)
+      what.setFunction(method);
+    else if (block)
+      what.setBlockTrait();
+    auto *t =
+        resolveTypeArgument(cloner.cloneType(gt->getArgs()[i]), loc, what);
     if (!t)
       return std::nullopt;
     tr.Args.push_back(t);
@@ -307,7 +339,7 @@ std::optional<Sema::TraitRef> Sema::resolveTraitRef(ast::Type *ref,
 bool Sema::checkImplTrait(const ast::ImplDecl *im) {
   // What the trait names is the same for every instance: a trait, with as
   // many type arguments as it takes, each made of types the module has.
-  const TraitInfo *trait = lookUpTrait(im->getTrait(), im->getLocation());
+  const TraitInfo *trait = lookUpTrait(im->getTrait(), im->getLocation(), im);
   if (!trait)
     return false;
   const auto *gt = ast::dyn_cast<ast::GenericType>(im->getTrait());
@@ -323,8 +355,8 @@ bool Sema::checkImplTrait(const ast::ImplDecl *im) {
     params.insert(*p);
   for (size_t i = 0; i < gt->getNumArgs(); ++i) {
     const std::string n = std::to_string(i + 1);
-    const TypeContext what(
-        {"type argument ", n, " of trait '", gt->getName(), "'"});
+    TypeContext what({"type argument ", n, " of trait '", gt->getName(), "'"});
+    what.setBlockTrait();
     if (!namesTypes(gt->getArgs()[i], params, im->getLocation(), what))
       return false;
   }
@@ -615,7 +647,7 @@ bool Sema::checkTraitImpl(ast::ImplDecl *im, ast::Type *ty) {
   // of the same name: another trait.
   if (CurrentOrigin && !namesBuiltinTrait(im->getTrait()))
     return true;
-  auto tr = resolveTraitRef(im->getTrait(), {}, im->getLocation());
+  auto tr = resolveTraitRef(im->getTrait(), {}, im->getLocation(), im);
   if (!tr)
     return false;
   const std::string trait = traitRefName(*tr);
@@ -810,9 +842,11 @@ std::string Sema::unmetRequirement(ast::Type *ty, const TraitRef &tr) {
 
 bool Sema::checkBoundDecls(ast::TranslationUnit *tu) {
   bool ok = true;
+  // (A generic member's are its block's too, whose parameters it names.)
   auto check = [&](const ast::Decl *tmpl,
                    const std::vector<const std::string *> &params,
-                   const ast::TypeParamBounds &bounds) {
+                   const ast::TypeParamBounds &bounds,
+                   const ast::ImplDecl *block = nullptr) {
     Subst placeholders;
     for (auto *p : params)
       placeholders[*p] = Ctx.getObjTy();
@@ -828,8 +862,10 @@ bool Sema::checkBoundDecls(ast::TranslationUnit *tu) {
         if (!placed &&
             std::find(unplaced.begin(), unplaced.end(), name) != unplaced.end())
           continue;
-        if (!resolveTraitRef(b, placeholders,
-                             placed ? b->getLocation() : tmpl->getLocation())) {
+        if (!resolveTraitRef(
+                b, placeholders,
+                placed ? b->getLocation() : tmpl->getLocation(), block,
+                block ? ast::cast<ast::FuncDecl>(tmpl) : nullptr)) {
           BadBounds.insert(tmpl);
           ok = false;
           if (!placed)
@@ -854,7 +890,7 @@ bool Sema::checkBoundDecls(ast::TranslationUnit *tu) {
       std::vector<const std::string *> params = im->getTypeParams();
       params.insert(params.end(), fn->getTypeParams().begin(),
                     fn->getTypeParams().end());
-      check(fn, params, fn->getTypeParamBounds());
+      check(fn, params, fn->getTypeParamBounds(), im);
     }
   return ok;
 }
@@ -947,6 +983,10 @@ bool Sema::checkImplBounds(const ast::ImplDecl *im) {
             continue;
           unplaced.push_back(name);
         }
+        // A built-in trait by its name of 0.3 is told the one it has now,
+        // as in a template's bounds (lookUpTrait).
+        if (reportRenamedTrait(name, loc))
+          continue;
         error(loc, "the bounds of an 'impl' block name built-in traits ('" +
                        std::string(names::kTraitCloneable) + "', '" +
                        names::kTraitCopyable + "', ...), not '" + name + "'");

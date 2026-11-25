@@ -913,6 +913,26 @@ wrote into the cell, which then aborted the next `lock`. All three are now `'c' 
   `TheWarningsComeInSourceOrder`, `TheWarningsComeInTheOrderOfTheSource`,
   `EachBlockGivingANameIsWarnedAboutOnItsOwn`, `AMethodThatMeetsARequirementKeepsItsMarker`;
   tests/Sema/ConcurrencyTests.cpp, `DerivedClassesThatCannotCrossAreReportedInSourceOrder`).
+- The messages about a generic type's `impl` blocks say what is true. A trait named as a type
+  in a block was told to use a type parameter bounded by it, `'<T: Named>'`, which the block
+  could not follow. In a type argument of a block's trait (`impl Conv<Named> for Box<T>`, and
+  of a type that is not generic), in a method of an `impl ... for` block and in a block's
+  `__init__` and `__deinit__` it is not a type, as before, but without the advice: a block
+  has no type parameters of its own, and its bounds name built-in traits only, an `impl ...
+  for` block's methods have none of their own, an `__init__` takes its type's and a
+  `__deinit__` takes nothing. In a method or `static fn` of a generic type's block, its
+  signature, bounds and body, and the lambdas and type arguments written in it, the advice
+  names a parameter neither the block nor the method has (`'<U: Named>'` in `impl Box<T>`).
+  The block's own type parameter where a trait goes, as its trait (`impl T for Box<T>`) or as
+  a generic method's bound (`view fn m<U: T>`), is `'T' is a type parameter of the 'impl'
+  block for 'Box', not a trait`, not `unknown trait 'T'`, and as its trait written bare also
+  when a trait is named `T`, once at the block, not `'int' is not a trait` at each instance
+  (with type arguments, `impl Item<int> for Bag<Item>`, it is the trait, as before); `Show`
+  in a block's bounds (`impl Box<T: Show>`) is `'Show' is now 'Showable'`, as in a template's
+  bounds; and `Box<int>::nope<int>(1)`, for a `static fn` the instance does not have, is
+  `'Box<int>' has no static function 'nope'`, as without the type arguments, not
+  `'Box<int>::nope' is not generic and takes no type arguments` (src/Sema/SemaTraits.cpp,
+  SemaClass.cpp, Sema.cpp, SemaLambda.cpp; tests/Sema/GenericsTests.cpp, TraitTests.cpp).
 
 ### Removed
 
