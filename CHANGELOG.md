@@ -910,9 +910,9 @@ wrote into the cell, which then aborted the next `lock`. All three are now `'c' 
   (`'view fn name() -> int' of class 'C' does not match 'fn name() -> int' of trait
   'Named'`); neither it nor a method that calls it is warned about now
   (src/Sema/SemaViewFn.cpp, src/Sema/SemaConcurrency.cpp; tests/Sema/ViewFnTests.cpp,
-  `TheWarningsComeInSourceOrder`, `EachBlockGivingANameIsWarnedAboutOnItsOwn`,
-  `AMethodThatMeetsARequirementKeepsItsMarker`; tests/Sema/ConcurrencyTests.cpp,
-  `DerivedClassesThatCannotCrossAreReportedInSourceOrder`).
+  `TheWarningsComeInSourceOrder`, `TheWarningsComeInTheOrderOfTheSource`,
+  `EachBlockGivingANameIsWarnedAboutOnItsOwn`, `AMethodThatMeetsARequirementKeepsItsMarker`;
+  tests/Sema/ConcurrencyTests.cpp, `DerivedClassesThatCannotCrossAreReportedInSourceOrder`).
 
 ### Removed
 
