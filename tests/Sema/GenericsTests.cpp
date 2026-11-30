@@ -1553,9 +1553,20 @@ TEST(Generics, ABadTraitOfABlockIsReportedOnceAtTheBlock) {
        "'Undefined'"},
       {"Conv<Pt<Undefined>>", "type argument 1 of trait 'Conv' type argument 1 "
                               "of 'Pt' has unknown class type 'Undefined'"},
+      // No type parameter bounded by a trait can stand there: a block has
+      // none of its own, and bounds its type's by built-in traits only.
       {"Conv<Named>", "type argument 1 of trait 'Conv' names trait 'Named', "
-                      "which is not a type (use a type parameter bounded by "
-                      "it: '<T: Named>')"},
+                      "which is not a type"},
+      {"Conv<Hashable>", "type argument 1 of trait 'Conv' names trait "
+                         "'Hashable', which is not a type"},
+      {"Conv<Other<Named>>", "type argument 1 of trait 'Conv' type argument 1 "
+                             "of 'Other' names trait 'Named', which is not a "
+                             "type"},
+      // The block's own parameter, which no trait is named like.
+      {"T",
+       "'T' is a type parameter of the 'impl' block for 'Box', not a trait"},
+      {"T<int>",
+       "'T' is a type parameter of the 'impl' block for 'Box', not a trait"},
       {"Conv<Other>", "type argument 1 of trait 'Conv' names generic class "
                       "'Other' without type arguments (write 'Other<...>')"},
       {"Conv<Nope<T>>", "unknown generic class 'Nope'"},
@@ -1605,6 +1616,107 @@ TEST(Generics, ABadTraitOfABlockIsReportedOnceAtTheBlock) {
         EXPECT_FALSE(has(r.Diagnostics, "in instantiation of"))
             << program << r.Diagnostics;
       }
+}
+
+// The block's own type parameter is no trait in the block: named as the
+// bound of a generic member, where no trait has its name, or as the block's
+// trait written bare, where a trait of its name is not the one named either
+// (an instance has its type argument there).  One error, at the bound or
+// the block, not `unknown trait 'T'`, nor `'int' is not a trait` at each
+// instance.  A trait of the name in a member's bound is that trait, as
+// before, and so is one with type arguments as the block's trait
+// (`impl Item<int> for Bag<Item>`), as an instance keeps the name: a type
+// parameter takes no type arguments.
+TEST(Generics, ABlocksParameterWhereATraitIsNamedIsSaidToBeOne) {
+  struct Case {
+    const char *Program;
+    const char *Error; // with its place
+  };
+  const std::vector<Case> cases = {
+      {"class Box<T> { v: T; }\n"
+       "impl Box<T> { view fn m<U: T>(u: view U) -> int { return 1; } }\n"
+       "fn main() -> int { return 0; }\n",
+       ":2:28: error: 'T' is a type parameter of the 'impl' block for 'Box', "
+       "not a trait\n"},
+      {"class Box<T> { v: T; }\n"
+       "impl Box<T> { static fn s<U: T>(u: view U) -> int { return 1; } }\n"
+       "fn main() -> int { let b = Box<int>(1); return 0; }\n",
+       ":2:30: error: 'T' is a type parameter of the 'impl' block for 'Box', "
+       "not a trait\n"},
+      {"struct SB<T> { v: T; }\n"
+       "impl SB<T: Copyable> { view fn m<U: T + Hashable>(u: view U) -> int { "
+       "return 1; } }\n"
+       "fn main() -> int { let s = SB<int>(1); return 0; }\n",
+       ":2:37: error: 'T' is a type parameter of the 'impl' block for 'SB', "
+       "not a trait\n"},
+      {"trait T { view fn cv() -> int; }\n"
+       "class Box<T> { v: T; }\n"
+       "impl T for Box<T> { view fn cv() -> int { return 1; } }\n"
+       "fn main() -> int { let b = Box<int>(1); let c = Box<bool>(True); "
+       "return 0; }\n",
+       ":3:1: error: 'T' is a type parameter of the 'impl' block for 'Box', "
+       "not a trait\n"},
+      {"trait T { view fn cv() -> int; }\n"
+       "struct SB<T> { v: T; }\n"
+       "impl T for SB<T> { view fn cv() -> int { return 1; } }\n"
+       "fn main() -> int { return 0; }\n",
+       ":3:1: error: 'T' is a type parameter of the 'impl' block for 'SB', "
+       "not a trait\n"},
+      // A type that is not generic has no parameter.
+      {"class A { n: int; }\n"
+       "impl A { view fn m<U: T>(u: view U) -> int { return 1; } }\n"
+       "fn main() -> int { return 0; }\n",
+       ":2:23: error: unknown trait 'T'\n"},
+  };
+  for (const Case &c : cases) {
+    auto r = semaCheck(c.Program);
+    EXPECT_FALSE(r.Ok) << c.Program;
+    EXPECT_EQ(r.ErrorCount, 1u) << c.Program << r.Diagnostics;
+    EXPECT_TRUE(has(r.Diagnostics, c.Error)) << c.Program << r.Diagnostics;
+    EXPECT_FALSE(has(r.Diagnostics, "in instantiation of"))
+        << c.Program << r.Diagnostics;
+  }
+  auto ok =
+      semaCheck("trait T { view fn cv() -> int; }\n"
+                "class Box<T> { v: T; }\n"
+                "impl Box<T> { view fn m<U: T>(u: view U) -> int { "
+                "return u.cv(); } }\n"
+                "class N { n: int; }\n"
+                "impl T for N { view fn cv() -> int { return self.n; } }\n"
+                "fn main() -> int { let b = Box<int>(1); return "
+                "b.m(N(2)) - 2; }\n");
+  EXPECT_TRUE(ok.Ok) << ok.Diagnostics;
+  // Each instance implements the trait: a bound by it is met.
+  for (const char *program : {
+           "trait Item<X> { view fn get() -> int; }\n"
+           "class Bag<Item> { v: Item; }\n"
+           "impl Item<int> for Bag<Item> { view fn get() -> int { return 7; } "
+           "}\n"
+           "fn use<A: Item<int>>(a: view A) -> int { return a.get(); }\n"
+           "fn main() -> int { let b = Bag<Str>(\"a\"); return use(b) + "
+           "b.get() - 14; }\n",
+           "trait E<X> { view fn first() -> X; }\n"
+           "struct Pair<K, E> { k: K; e: E; }\n"
+           "impl E<K> for Pair<K: Copyable, E> { view fn first() -> K { "
+           "return self.k; } }\n"
+           "fn use<A: E<int>>(a: view A) -> int { return a.first(); }\n"
+           "fn main() -> int { let p = Pair<int, Str>(3, \"x\"); return use(p) "
+           "- 3; }\n",
+           "trait Item<X> { view fn get() -> X; }\n"
+           "class Bag<Item> { v: Item; }\n"
+           "impl Item<Item> for Bag<Item: Copyable> { view fn get() -> Item { "
+           "return self.v; } }\n"
+           "fn use<A: Item<int>>(a: view A) -> int { return a.get(); }\n"
+           "fn main() -> int { let b = Bag<int>(7); return use(b) - 7; }\n",
+           // With no instance.
+           "trait Conv<X> { view fn cv() -> int; }\n"
+           "struct SB<Conv> { v: Conv; }\n"
+           "impl Conv<int> for SB<Conv> { view fn cv() -> int { return 1; } }\n"
+           "fn main() -> int { return 0; }\n",
+       }) {
+    auto r = semaCheck(program);
+    EXPECT_TRUE(r.Ok) << program << r.Diagnostics;
+  }
 }
 
 // A block's trait that names what there is is each instance's, as before:
@@ -2191,11 +2303,14 @@ fn main() -> int {
   let n4 = Box<Node>::nope();
   let k2 = Box<Node>::pick<int>(1);
   let d2 = b.dup<int>(1);
+  let n5 = Box<int>::nope<int>(1);
+  let n6 = Box<Node>::zero<int>();
+  let z2 = Box<int>::zero<int>();
   return 0;
 }
 )");
   EXPECT_FALSE(r.Ok);
-  EXPECT_EQ(r.ErrorCount, 14u) << r.Diagnostics;
+  EXPECT_EQ(r.ErrorCount, 17u) << r.Diagnostics;
   const std::string box =
       "' is in 'impl Box<T: Hashable>', and 'Node' is not 'Hashable'\n";
   for (const std::string &want : {
@@ -2228,10 +2343,17 @@ fn main() -> int {
                ":31:12: error: 'Box<Node>' has no static function 'h'\n"),
            std::string(
                ":32:12: error: 'Box<Node>' has no static function 'nope'\n"),
-           // Written type arguments do not make it "not generic".
+           // Written type arguments do not make it "not generic", nor one
+           // the instance does not have: only one it has is.
            ":33:12: error: 'Box<Node>' has no static function 'pick': 'pick" +
                box,
            ":34:12: error: no method 'dup' on type 'Box<Node>': 'dup" + box,
+           std::string(
+               ":35:12: error: 'Box<int>' has no static function 'nope'\n"),
+           ":36:12: error: 'Box<Node>' has no static function 'zero': 'zero" +
+               box,
+           std::string(":37:12: error: 'Box<int>::zero' is not generic and "
+                       "takes no type arguments\n"),
        })
     EXPECT_NE(r.Diagnostics.find(want), std::string::npos) << want << "\n"
                                                            << r.Diagnostics;

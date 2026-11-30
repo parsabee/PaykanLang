@@ -776,9 +776,16 @@ without erasure or `INST` (§4.5 stays the plan for erased copies):
   qualifier, `Sema::hiddenQualifier`: no source can spell `$`). An importer
   registers each module the bodies name under its hidden qualifier, then
   instantiates the clone as it would a local template, in the template
-  module's file for diagnostics (§4.7). A module's `.pkm` holds the clones
-  in its `TMPL` section (§4.3); an importer that loads the module from it
-  reads them back and instantiates them the same way.
+  module's file for diagnostics (§4.7). A diagnostic names a name under a
+  hidden qualifier by its module's path (`lib::box::Node`,
+  `::collections::List<lib::box::Node>`), wherever in the message it is:
+  every message Sema reports goes through `Sema::displayName`. What its
+  advice says to write is code (`Sema::adviceName`): a system module's
+  name by the path without its `::` (`write 'collections::List<...>'`),
+  which qualifies the module in a file that imports it. A module's
+  `.pkm` holds the clones in its `TMPL` section (§4.3); an importer that
+  loads the module from it reads them back and instantiates them the same
+  way.
 - **Identity.** A class instantiation is named `Box<int>`, as a local one
   (open question 3 stands); an instantiation the importer meets as an
   imported class of the template's module is that class. A function

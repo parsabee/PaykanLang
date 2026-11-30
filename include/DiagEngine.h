@@ -128,6 +128,8 @@ public:
   /// message quotes of a program's string or of the file system, which may
   /// read like a message's own words ("a 'int'").
   static std::string verbatim(std::string_view text);
+  /// The marks verbatim() puts around its text: no source text holds them.
+  static constexpr char kVerbatimOpen = '\x01', kVerbatimClose = '\x02';
   /// @p written as error(), warning() and note() print it: its articles
   /// chosen, its verbatim stretches as they are.  For a message printed by
   /// other means (a parser with no engine).

@@ -268,6 +268,35 @@ fn twiceOf(n: int) -> int { return 2 * n; }
         << r.Diagnostics;
 }
 
+// The warnings come in the order of the source, in every run: not by the
+// methods' names, nor by where the compiler keeps their types (a generic
+// method's instance, made in a body, as well).
+TEST(ViewFn, TheWarningsComeInTheOrderOfTheSource) {
+  auto r = semaCheck(R"(class C { n: int; }
+impl C {
+  fn b() -> int { return self.n; }
+  fn a() -> int { return self.b(); }
+}
+class Box<T> { v: T; }
+impl Box<T> { fn size<U>(u: view U) -> int { return 1; } }
+fn main() -> int {
+  x: mutable = C(1);
+  b: mutable = Box<int>(1);
+  return x.a() + b.size(2) - 2;
+}
+)");
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+  size_t at = 0;
+  for (const char *warned : {":3:3: warning: 'b' never changes 'self'",
+                             ":4:3: warning: 'a' never changes 'self'",
+                             ":7:15: warning: 'size' never changes 'self'"}) {
+    const size_t next = r.Diagnostics.find(warned);
+    ASSERT_NE(next, std::string::npos) << warned << "\n" << r.Diagnostics;
+    EXPECT_GE(next, at) << warned << "\n" << r.Diagnostics;
+    at = next;
+  }
+}
+
 // A generic type's method is one declaration for all its instances: it is
 // warned about only when it could be a `view fn` in every one.  `get`, which
 // returns a copy of `self.v` (so `Box` declares `T: Copyable`), is not warned

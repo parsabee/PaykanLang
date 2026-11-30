@@ -446,9 +446,11 @@ std::string Sema::checkModuleFile(const std::filesystem::path &file,
     return "";
   }
   // `lib/m.pkn/` -- a directory where the module's file should be (#120).
+  // (The path as it is: one may read like a name, `$x::y/m.pkn`.)
   std::error_code ec;
   if (!std::filesystem::is_regular_file(resolved, ec)) {
-    error(loc, std::string(kind) + " '" + module + "': '" + shown + "' is " +
+    error(loc, std::string(kind) + " '" + module + "': '" +
+                   DiagEngine::verbatim(shown) + "' is " +
                    (std::filesystem::is_directory(resolved, ec)
                         ? "a directory"
                         : "not a regular file") +
@@ -1051,7 +1053,8 @@ const Sema::ModuleInfo *Sema::loadModule(const std::string &canonical,
         templates = decodeTemplates(tmpl, canonical);
       if (!templates) {
         error(loc,
-              "module '" + canonical + "' (" + displayPath(path) +
+              "module '" + canonical + "' (" +
+                  DiagEngine::verbatim(displayPath(path)) +
                   ") has a bad TMPL section: " + templates.status().message());
         if (FailedModules)
           FailedModules->insert(canonical);
@@ -1675,9 +1678,57 @@ std::string Sema::hiddenQualifier(const std::string &canonical) {
   return names::kHiddenQualPrefix + canonical;
 }
 
-std::string Sema::displayName(const std::string &name) {
+namespace {
+
+/// @p text with each hidden qualifier taken off (Sema::displayName), and,
+/// for @p code, the `::` that starts a system module's path after one
+/// (Sema::adviceName).
+std::string withoutHiddenQualifiers(std::string_view text, bool code) {
+  // Every hidden qualifier in it, not only its first: one in a type
+  // argument (`Conv<$::collections::List<$lib::gen::Node>>`), or anywhere in
+  // a message.  A qualifier starts a name (it is not in one, as in `f$task`)
+  // and qualifies one (`$` alone, or `$rt`, is no qualifier); what a message
+  // quotes verbatim is as it is.
   const std::string_view prefix(names::kHiddenQualPrefix);
-  return name.starts_with(prefix) ? name.substr(prefix.size()) : name;
+  auto nameChar = [](char c) {
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+           (c >= '0' && c <= '9') || c == '_';
+  };
+  std::string shown;
+  shown.reserve(text.size());
+  bool verbatim = false;
+  for (size_t i = 0; i < text.size(); ++i) {
+    const char c = text[i];
+    if (c == DiagEngine::kVerbatimOpen || c == DiagEngine::kVerbatimClose) {
+      verbatim = c == DiagEngine::kVerbatimOpen;
+    } else if (!verbatim && (i == 0 || !nameChar(text[i - 1])) &&
+               text.substr(i).starts_with(prefix)) {
+      size_t end = i + prefix.size();
+      while (end < text.size() && (nameChar(text[end]) || text[end] == ':'))
+        ++end;
+      const std::string_view qualified =
+          text.substr(i + prefix.size(), end - i - prefix.size());
+      if (qualified.find(names::kQualSep) != std::string_view::npos) {
+        size_t skip = prefix.size();
+        if (code && qualified.starts_with(names::kQualSep))
+          skip += std::string_view(names::kQualSep).size();
+        i += skip - 1;
+        continue;
+      }
+    }
+    shown += c;
+  }
+  return shown;
+}
+
+} // namespace
+
+std::string Sema::displayName(const std::string &name) {
+  return withoutHiddenQualifiers(name, /*code=*/false);
+}
+
+std::string Sema::adviceName(const std::string &name) {
+  return withoutHiddenQualifiers(name, /*code=*/true);
 }
 
 bool Sema::parseInstantiationName(const std::string &name, std::string &base,

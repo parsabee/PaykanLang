@@ -998,20 +998,25 @@ fn main() -> int { return mid::g(); }
   std::filesystem::remove_all(tmp);
 }
 
+// The path is as it is, also one with what reads like another module's
+// hidden qualifier in it (`$x::y`): a message's names are shown without
+// theirs, never a path.
 TEST(Module, ModuleThatIsADirectoryErr) {
-  auto tmp = (paykan::test::tempDir() / "pkn_ms_dir_module").string();
-  std::filesystem::remove_all(tmp);
-  std::filesystem::create_directories(std::filesystem::path(tmp) / "lib" /
-                                      "m.pkn");
-  auto main = writeFile(tmp, "main.pkn", R"(
+  const auto dir = paykan::test::tempDir() / "pkn_ms_dir_module";
+  for (const auto &root : {dir, dir / "$x::y"}) {
+    const std::string tmp = root.string();
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(root / "lib" / "m.pkn");
+    auto main = writeFile(tmp, "main.pkn", R"(
 import lib::m;
 fn main() -> int { return m::f(); }
 )");
-  expectOneError(semaCheckFile(main, tmp),
-                 "module 'lib::m': '" + tmp +
-                     "/lib/m.pkn' is a directory, not a source file",
-                 tmp);
-  std::filesystem::remove_all(tmp);
+    expectOneError(semaCheckFile(main, tmp),
+                   "module 'lib::m': '" + tmp +
+                       "/lib/m.pkn' is a directory, not a source file",
+                   tmp);
+  }
+  std::filesystem::remove_all(dir);
 }
 
 TEST(Module, TypeClashNamesModulesCanonically) {

@@ -223,7 +223,9 @@ bool Sema::captureVariable(const std::string &name, ast::Type *ty, Scope *owner,
 }
 
 ast::Type *Sema::checkLambda(ast::LambdaExpr *node) {
-  // The signature, as a function's: canonical types written back.
+  // The signature, as a function's: canonical types written back.  (Its
+  // types are written in the function the lambda is in, which declares
+  // the type parameters they name.)
   std::vector<ast::Type *> paramTys;
   std::vector<ast::ParamMode> modes;
   std::vector<ast::Qualifier> paramQuals;
@@ -231,8 +233,9 @@ ast::Type *Sema::checkLambda(ast::LambdaExpr *node) {
   for (ast::Param &p : node->getMutableParams()) {
     FixedArrayAllowed = true;
     SliceAllowed = p.Mode != ast::ParamMode::Value;
-    auto *pty =
-        resolveValueType(p.ParamType, p.Loc, "parameter '" + p.getName() + "'");
+    TypeContext what("parameter '" + p.getName() + "'");
+    what.setFunction(enclosingFunction());
+    auto *pty = resolveValueType(p.ParamType, p.Loc, what);
     // The prototype's qualifiers: taken here too, as a function's are.  A
     // borrow's form a type argument gave (`view T` in a template's lambda,
     // #368) is dropped: the lambda's function type carries none, so its
@@ -260,8 +263,9 @@ ast::Type *Sema::checkLambda(ast::LambdaExpr *node) {
   ast::Qualifier resultQual;
   if (!inferred && node->getReturnType()) {
     FixedArrayAllowed = true; // a result may be a fixed-size array
-    retTy = resolveType(node->getReturnType(), node->getLocation(),
-                        "the lambda's result");
+    TypeContext what("the lambda's result");
+    what.setFunction(enclosingFunction());
+    retTy = resolveType(node->getReturnType(), node->getLocation(), what);
     // Its qualifier is its function type's (#368).
     resultQual = takeQualifier();
     if (!retTy)

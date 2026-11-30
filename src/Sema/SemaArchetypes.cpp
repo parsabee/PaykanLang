@@ -668,7 +668,7 @@ bool Sema::checkArchetypes() {
                      return a.first.getColumnStart() < b.first.getColumnStart();
                    });
   for (const auto &[loc, msg] : check.Copies)
-    Diags.error(loc, msg);
+    Diags.error(loc, displayName(msg));
   return check.Copies.empty();
 }
 

@@ -1193,6 +1193,21 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
     TypeContext(const TypeContext &) = delete;
     TypeContext &operator=(const TypeContext &) = delete;
     std::string str() const;
+    /// Whether the type is a type argument of an `impl` block's trait, or
+    /// a part of one (`Named` in `impl Conv<Named> for Box<T>`): no type
+    /// parameter bounded by a trait can stand there, as a block has no
+    /// parameters of its own and bounds its type's by built-in traits only.
+    bool inBlockTrait() const { return BlockTrait; }
+    /// Says the type is one inBlockTrait() is true of, as it is of its parts.
+    void setBlockTrait() { BlockTrait = true; }
+    /// The function whose signature, bounds or body the type is written
+    /// in, as its parts are (null where none is said, as for a field's;
+    /// for a lambda's, the function the lambda is in): a trait named as a
+    /// type there is told of a type parameter that function can declare
+    /// (traitTypeAdvice).
+    const ast::FuncDecl *function() const { return Fn; }
+    /// Says the type is written in @p fn, as its parts are.
+    void setFunction(const ast::FuncDecl *fn) { Fn = fn; }
 
   private:
     TypeContext(const TypeContext *parent,
@@ -1202,7 +1217,30 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
     std::string Text;
     std::array<std::string_view, kMaxPieces> Pieces{};
     size_t NumPieces = 0;
+    bool BlockTrait = false;
+    const ast::FuncDecl *Fn = nullptr;
   };
+  /// What a message saying that @p context names trait @p trait, which is
+  /// not a type, advises after it: a type parameter bounded by the trait,
+  /// named as the function the type is written in can declare one (in a
+  /// method or `static fn` of an `impl` block, a name neither the block
+  /// nor the method uses, `<U: Named>` in `impl Box<T>`); "" where none
+  /// can be declared, in a block's trait, in a method of an `impl ... for`
+  /// block, and in a block's `__init__` and `__deinit__`.  It changes
+  /// nothing.
+  std::string traitTypeAdvice(const std::string &trait,
+                              const TypeContext &context) const;
+  /// The `impl` block (the template's, for an instance's copy of one)
+  /// whose method or `static fn` @p fn is, as written or as an instance's;
+  /// null for a function of no block.  @p decl is set to the declaration
+  /// whose type parameters are @p fn's own (a generic member's, for an
+  /// instance of it).
+  const ast::ImplDecl *blockOfFunction(const ast::FuncDecl *fn,
+                                       const ast::FuncDecl *&decl) const;
+  /// The function whose body is being checked, also in a lambda written in
+  /// it, at any depth: the one that declares a type parameter the code
+  /// names, as a lambda has none of its own.  Null outside a function.
+  const ast::FuncDecl *enclosingFunction() const;
   // Resolve a declared AST Type* to its canonical equivalent from
   // ASTContext (e.g. a BuiltinType(Int) node -> Ctx.getIntTy(), a
   // ClassType("Str") -> Ctx.getStrTy()).  Returns nullptr and
@@ -1991,9 +2029,17 @@ public:
   /// The qualifier under which an importer registers module @p canonical
   /// for the bodies of its templates.
   static std::string hiddenQualifier(const std::string &canonical);
-  /// @p name as diagnostics show it: a name under a hidden qualifier
-  /// (`$lib::box::f`) by its module's path (`lib::box::f`).
+  /// @p name as diagnostics show it: each name in it under a hidden
+  /// qualifier (`$lib::box::f`, `Box<$lib::box::Node>`) by its module's
+  /// path (`lib::box::f`, `Box<lib::box::Node>`).  Every message error(),
+  /// warning() and note() report is shown so, whatever names it spells.
   static std::string displayName(const std::string &name);
+  /// @p name as a message's advice spells it, for code to write: as
+  /// displayName shows it, but a system module's name by the module's path
+  /// without its `::` (`collections::List`), which qualifies the module in
+  /// a file that imports it, where its canonical name
+  /// (`::collections::List`) qualifies it in none.
+  static std::string adviceName(const std::string &name);
 
   /// Global cache of already-analyzed modules, keyed by the resolved path
   /// of the file they came from (a source, or a .pkm).
@@ -2841,12 +2887,27 @@ private:
                           const std::string &traitName, RequiredSig &out);
   /// The trait the annotation @p ref names, given as many type arguments
   /// as it takes; nullptr after reporting at @p loc why not.  Resolves no
-  /// type argument.
-  const TraitInfo *lookUpTrait(ast::Type *ref, ast::SourceLocation loc);
+  /// type argument.  @p block is the `impl` block whose type parameters
+  /// are named where @p ref is written, as its trait or a bound of one of
+  /// its methods: a type parameter of the block that no trait is named like
+  /// is reported as one, and as the block's trait written bare (`impl T for
+  /// Box<T>`, not `impl T<int> for Box<T>`), one that a trait is named like
+  /// too.
+  const TraitInfo *lookUpTrait(ast::Type *ref, ast::SourceLocation loc,
+                               const ast::ImplDecl *block = nullptr);
+  /// Whether @p name, as a trait, is a built-in trait's name of 0.3 (`Show`)
+  /// that no trait or type of the module has; reported at @p loc then,
+  /// with the name the trait has now.
+  bool reportRenamedTrait(const std::string &name, ast::SourceLocation loc);
   /// The trait the annotation @p ref names (`Showable`, `Into<T>` with @p subst
-  /// applied); nullopt after an error.
-  std::optional<TraitRef> resolveTraitRef(ast::Type *ref, const Subst &subst,
-                                          ast::SourceLocation loc);
+  /// applied); nullopt after an error.  @p block as for lookUpTrait, and
+  /// @p method the method or `static fn` of it whose bound @p ref is: the
+  /// type arguments are written in that method (TypeContext::function),
+  /// or, with no method, in a block's trait (TypeContext::inBlockTrait).
+  std::optional<TraitRef>
+  resolveTraitRef(ast::Type *ref, const Subst &subst, ast::SourceLocation loc,
+                  const ast::ImplDecl *block = nullptr,
+                  const ast::FuncDecl *method = nullptr);
   static std::string traitRefName(const TraitRef &tr);
   /// Whether @p a and @p b are the same trait with the same type arguments.
   static bool sameTraitRef(const TraitRef &a, const TraitRef &b);
@@ -3187,6 +3248,9 @@ private:
     ast::MethodDecl *Method = nullptr; // a method's
   };
   StringMap<MemberInstance> MemberInstantiations;
+  /// The generic member and its block each instance's declaration was
+  /// copied from (instantiateMember), for blockOfFunction.
+  std::unordered_map<const ast::FuncDecl *, MethodTemplate> MemberInstanceOf;
   /// The methods among them, to add to their owners' declarations for the
   /// lowering (injectInstantiations): never while a class's methods are
   /// walked.

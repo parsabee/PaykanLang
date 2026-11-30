@@ -2056,6 +2056,149 @@ TEST(Driver, ErrorsInAnImportedTemplateNameItsGenericsPlainly) {
   std::filesystem::remove_all(dir);
 }
 
+// And every other name of the module, or of a module it imports, that an
+// error at an importer's instance of its template spells, wherever in the
+// message it is: a type argument of the trait of a block whose bound the
+// instance does not meet, a template in a field's type, a function the body
+// calls.  Each by its module's path (`::collections::List<lib::g::Node>`),
+// from the module's source and from a prebuilt module file alike: the hidden
+// qualifier (`$lib::g::`) is the compiler's own.
+TEST(Driver, ErrorsInAnImportedTemplateNameEveryNameByItsModule) {
+  auto dir = std::filesystem::temp_directory_path() /
+             ("drv_hidden_names_all_" + std::to_string(getpid()));
+  std::filesystem::remove_all(dir);
+  std::filesystem::create_directories(dir / "lib");
+  std::filesystem::create_directories(dir / "mods" / "lib");
+  std::filesystem::create_directories(dir / "app");
+  std::ofstream(dir / "lib" / "g.pkn")
+      << "import ::collections as cl;\n"
+         "trait Conv<Q> { view fn cv() -> int; }\n"
+         "class Node { n: int; }\n"
+         "class Box<T> { v: T; }\n"
+         "impl Conv<cl::List<Node>> for Box<T: Hashable> {\n"
+         "  view fn cv() -> int { return 1; }\n"
+         "}\n"
+         "class Hold<T> { m: cl::List<T[]>; }\n"
+         "fn helper(x: int) -> int { return x; }\n"
+         "fn typed<T>(x: T) -> int { return helper<int>(1); }\n"
+         "fn absent<T>(x: T) -> int { return cl::nope<int>(1); }\n";
+  const std::string main = "import lib::g;\n"
+                           "class Mine { n: int; }\n"
+                           "fn main() -> int {\n"
+                           "  let b = g::Box<Mine>(Mine(1));\n"
+                           "  let h: g::Hold<int>? = None;\n"
+                           "  return b.cv() + g::typed(1) + g::absent(2);\n"
+                           "}\n";
+  std::ofstream(dir / "main.pkn") << main;
+  std::ofstream(dir / "app" / "main.pkn") << main;
+  const std::string paykan = std::string(kPaykan) + " --no-module-cache ";
+  // From the source beside the program, and (with a backend to build it)
+  // from the module file alone.
+  std::vector<std::string> runs = {"cd " + dir.string() + " && " + paykan};
+  if (hasBackend()) {
+    auto made = run("cd " + dir.string() + " && " + paykan +
+                    "--emit-pkm --module-name=lib::g -o mods/lib/g.pkm "
+                    "lib/g.pkn 2>&1");
+    ASSERT_EQ(made.exitCode, 0) << made.out;
+    runs.push_back("cd " + (dir / "app").string() + " && " + paykan +
+                   "--module-path=../mods ");
+  }
+  for (const std::string &cmd : runs) {
+    auto r = run(cmd + "--check-only main.pkn 2>&1");
+    EXPECT_EQ(r.exitCode, 1) << cmd << "\n" << r.out;
+    for (const char *message :
+         {"main.pkn:6:10: error: no method 'cv' on type 'Box<Mine>': 'cv' is "
+          "in 'impl Conv<::collections::List<lib::g::Node>> for Box<T: "
+          "Hashable>', and 'Mine' is not 'Hashable'\n",
+          "lib/g.pkn:8:17: error: field 'm' in class 'Hold<int>' type "
+          "argument 1 of '::collections::List' has type 'int[]': a slice can "
+          "only be a 'view' or 'inout' parameter\n",
+          "lib/g.pkn:10:35: error: 'lib::g::helper' is not generic and takes "
+          "no type arguments\n",
+          "lib/g.pkn:11:36: error: call to undeclared generic function or "
+          "class '::collections::nope'\n"})
+      EXPECT_NE(r.out.find(message), std::string::npos) << cmd << "\n"
+                                                        << message << "\n"
+                                                        << r.out;
+    EXPECT_EQ(r.out.find('$'), std::string::npos) << cmd << "\n" << r.out;
+  }
+  std::filesystem::remove_all(dir);
+}
+
+// What such an error advises to write is code the module can write: a
+// system module's name by its path without the `::` (`collections::List`),
+// which no code can write before a name.  The module with the advice
+// followed checks, from its source and from its module file.
+TEST(Driver, AdviceInAnImportedTemplateIsCodeItsModuleCanWrite) {
+  auto dir = std::filesystem::temp_directory_path() /
+             ("drv_hidden_advice_" + std::to_string(getpid()));
+  std::filesystem::remove_all(dir);
+  const std::string imports = "import ::collections as cl;\n"
+                              "import ::error as err;\n"
+                              "import ::result as res;\n";
+  const std::string advised =
+      imports + "fn noargs<T>(x: T) -> int { let l: cl::List = 1; return 1; }\n"
+                "fn fields<T>(x: T) -> int { let e = "
+                "err::ErrorCode::NotFound(1); return 1; }\n"
+                "fn typed<T>(x: T) -> int { let r = res::Result::Ok<int>(1); "
+                "return 1; }\n"
+                "fn open<T>(x: T) -> int { let r = res::ok(1); return 1; }\n";
+  const std::string followed =
+      imports + "fn noargs<T>(x: T) -> int { let l: collections::List<int>? = "
+                "None; return 1; }\n"
+                "fn fields<T>(x: T) -> int { let e = "
+                "error::ErrorCode::NotFound; return 1; }\n"
+                "fn typed<T>(x: T) -> int { let r = result::Result<int, "
+                "int>::Ok(1); return 1; }\n"
+                "fn open<T>(x: T) -> int { let r = result::ok<int, int>(1); "
+                "return 1; }\n";
+  const std::string paykan = std::string(kPaykan) + " --no-module-cache ";
+  for (const std::string *module : {&advised, &followed}) {
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir / "lib");
+    std::filesystem::create_directories(dir / "mods" / "lib");
+    std::filesystem::create_directories(dir / "app");
+    std::ofstream(dir / "lib" / "g.pkn") << *module;
+    const std::string main = "import lib::g;\n"
+                             "fn main() -> int { return g::noargs(1) + "
+                             "g::fields(2) + g::typed(3) + g::open(4) - 4; }\n";
+    std::ofstream(dir / "main.pkn") << main;
+    std::ofstream(dir / "app" / "main.pkn") << main;
+    std::vector<std::string> runs = {"cd " + dir.string() + " && " + paykan};
+    if (hasBackend()) {
+      auto made = run("cd " + dir.string() + " && " + paykan +
+                      "--emit-pkm --module-name=lib::g -o mods/lib/g.pkm "
+                      "lib/g.pkn 2>&1");
+      ASSERT_EQ(made.exitCode, 0) << made.out;
+      runs.push_back("cd " + (dir / "app").string() + " && " + paykan +
+                     "--module-path=../mods ");
+    }
+    for (const std::string &cmd : runs) {
+      auto r = run(cmd + "--check-only main.pkn 2>&1");
+      if (module == &followed) {
+        EXPECT_EQ(r.exitCode, 0) << cmd << "\n" << r.out;
+        continue;
+      }
+      EXPECT_EQ(r.exitCode, 1) << cmd << "\n" << r.out;
+      for (const char *message :
+           {"lib/g.pkn:4:29: error: variable 'l' names generic struct "
+            "'::collections::List' without type arguments (write "
+            "'collections::List<...>')\n",
+            "lib/g.pkn:5:37: error: variant 'NotFound' of enum 'ErrorCode' has "
+            "no fields: write 'error::ErrorCode::NotFound' without arguments\n",
+            "lib/g.pkn:6:36: error: '::result::Result::Ok' is a variant of the "
+            "generic enum '::result::Result': write 'result::Result<...>::Ok("
+            "...)' with its type arguments\n",
+            "lib/g.pkn:7:35: note: specify the type arguments explicitly: "
+            "'result::ok<...>(...)'\n"})
+        EXPECT_NE(r.out.find(message), std::string::npos) << cmd << "\n"
+                                                          << message << "\n"
+                                                          << r.out;
+    }
+  }
+  std::filesystem::remove_all(dir);
+}
+
 namespace {
 
 // The diagnostics of @p out of a kind ("error: ", "warning: ", "note: ").
