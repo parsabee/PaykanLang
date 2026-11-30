@@ -2697,7 +2697,7 @@ bool Sema::inferMemberTypeArgs(const FoundMethodTemplate &found,
   });
   return inferTypeArgs(shown, tmpl->getTypeParams(), paramTypes, argTypes, loc,
                        out, isStatic ? "" : tmpl->getName() + "<...>(...)",
-                       result, expected, forms);
+                       result, expected, forms, &argExprs);
 }
 
 bool Sema::resolveGenericStatic(ast::CallExpr *node,
@@ -3733,6 +3733,23 @@ bool Sema::unifyTypes(ast::Type *pattern, ast::Type *actual,
     return true;
   }
 
+  if (auto *at = ast::dyn_cast<ast::AtomicType>(pattern)) {
+    // `atomic T[2]` binds T to the element type of the cell of an array it
+    // is given, as `first<int>(a)` writes it: the handle such a cell gives
+    // to infer (WantArrayCellHandle), or an `atomic` result.  Another length
+    // is the argument check's.  An array value, of which the parameter makes
+    // a new cell, binds nothing, as before, and so does any other `atomic`
+    // pattern or argument.
+    auto *pa = ast::dyn_cast<ast::FixedArrayType>(at->getInnerType());
+    auto *cell = ast::dyn_cast<ast::AtomicType>(actual);
+    auto *aa = cell ? ast::dyn_cast<ast::FixedArrayType>(cell->getInnerType())
+                    : nullptr;
+    if (!pa || !aa)
+      return true;
+    return unifyTypes(pa->getElementType(), aa->getElementType(), typeParams,
+                      bindings, conflict);
+  }
+
   if (auto *tt = ast::dyn_cast<ast::TupleType>(pattern)) {
     // `(T, int)` against a tuple of the same arity: unify element-wise.  A
     // mismatched arity is left to the argument check.
@@ -3890,7 +3907,8 @@ bool Sema::inferTypeArgs(const std::string &templateName,
                          ast::SourceLocation loc, std::vector<ast::Type *> &out,
                          const std::string &spelling, ast::Type *resultPattern,
                          ast::Type *expected,
-                         const std::vector<ast::Qualifier> &argForms) {
+                         const std::vector<ast::Qualifier> &argForms,
+                         const std::vector<ast::Expr *> *argExprs) {
   // Named as the program spells it, not by another module's hidden
   // qualifier (the name of a call in its template).
   const std::string shown = displayName(templateName);
@@ -3904,6 +3922,19 @@ bool Sema::inferTypeArgs(const std::string &templateName,
                    " argument(s), got " + std::to_string(argTypes.size()));
     return false;
   }
+  // A cell of an array, typed as its handle for this (it is never read
+  // whole), goes to a parameter that is a cell, which takes the handle as
+  // it does once the instance is known (an `atomic T[2]` takes T from it,
+  // unifyTypes); any other parameter would read it, which is refused before
+  // anything is made.
+  bool cellsOk = true;
+  for (size_t i = 0; argExprs && i < argTypes.size() && i < argExprs->size();
+       ++i)
+    if (ast::AtomicType *cell = arrayCellArg((*argExprs)[i], argTypes[i]))
+      cellsOk =
+          checkArrayCellArg((*argExprs)[i], cell, paramTypes[i]) && cellsOk;
+  if (!cellsOk)
+    return false;
   StringSet params;
   for (auto *p : typeParams)
     params.insert(*p);
@@ -4088,7 +4119,7 @@ bool Sema::resolveGenericCall(ast::CallExpr *node,
       ast::Type *pattern =
           Ctx.make<ast::GenericType>(loc, Ctx.intern(callee), std::move(named));
       if (!inferTypeArgs(callee, *params, paramTypes, argTypes, loc, typeArgs,
-                         "", pattern, expected, forms))
+                         "", pattern, expected, forms, &node->getArguments()))
         return false;
     }
     auto *ct = instantiateClass(callee, typeArgs, loc, written);
@@ -4135,7 +4166,7 @@ bool Sema::resolveGenericCall(ast::CallExpr *node,
       ast::Type *pattern =
           Ctx.make<ast::GenericType>(loc, Ctx.intern(callee), std::move(named));
       if (!inferTypeArgs(callee, *params, paramTypes, argTypes, loc, typeArgs,
-                         "", pattern, expected, forms))
+                         "", pattern, expected, forms, &node->getArguments()))
         return false;
     }
     auto *st = instantiateStruct(callee, typeArgs, loc, written);
@@ -4158,8 +4189,8 @@ bool Sema::resolveGenericCall(ast::CallExpr *node,
       });
       if (!inferTypeArgs(callee, tmpl->getTypeParams(), paramTypes, argTypes,
                          loc, typeArgs, "",
-                         result ? here(tmpl, result) : nullptr, expected,
-                         forms))
+                         result ? here(tmpl, result) : nullptr, expected, forms,
+                         &node->getArguments()))
         return false;
     }
     std::string inst = instantiateFunction(callee, typeArgs, loc, written);

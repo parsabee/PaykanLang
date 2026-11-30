@@ -2649,6 +2649,128 @@ fn f(c: mutable C) { c.a = [True; 4]; }
        "element"});
 }
 
+// A call whose type arguments are inferred types its arguments before its
+// instance is known: a cell of an array is its handle there, for a
+// parameter that is a cell (one written `atomic int[2]`, or a `T` of an
+// owner instantiated with the cell), as the call with its type arguments
+// written takes it; it was `'a' is an 'atomic int[2]': it is read by
+// element`.  Any other parameter would read the cell whole, which is that
+// error, before anything is instantiated (not one of a fixed-size array as
+// a type argument the program never wrote), and a cell of another length is
+// the argument's mismatch.
+TEST(Concurrency, AnInferredCallGivesACellOfAnArrayToACellOnly) {
+  auto r = semaCheck(
+      R"(fn total<T>(tag: T, c: atomic int[2]) -> int { return c[0] + c[1]; }
+fn id<T>(x: T) -> T { return x; }
+fn show<T: Showable>(x: view T) -> Str { return x.toString(); }
+fn three<T>(tag: T, c: atomic int[3]) -> int { return c[2]; }
+class Box<T> { v: T; }
+impl Box<T> {
+  view fn put<U>(x: T, u: U) -> int { return 1; }
+  view fn take<U>(x: U) -> int { return 1; }
+}
+fn main() -> int {
+  a: atomic int[2] = [1, 2];
+  let b = Box<atomic int[2]>(a);
+  let n = total("t", a) + b.put(a, 1) + total(1, move a);
+  c: atomic int[2] = [1, 2];
+  let z = id(c);
+  let s = show(c);
+  let m = b.take(c);
+  let k = three(1, c);
+  return 0;
+}
+)");
+  EXPECT_EQ(r.ErrorCount, 4u) << r.Diagnostics;
+  expectErrors(
+      r, {":15:14: error: 'c' is an 'atomic int[2]': it is read by element",
+          ":16:16: error: 'c' is an 'atomic int[2]': it is read by element",
+          ":17:18: error: 'c' is an 'atomic int[2]': it is read by element",
+          ":18:20: error: argument 2 of 'three<int>' has type 'atomic "
+          "int[2]', expected 'atomic int[3]'"});
+  expectCleanLines(r, {":12:", ":13:"});
+}
+
+// A parameter `atomic T[3]` given a cell of an array takes T from the
+// cell's element type: a cell of another length is the argument's
+// mismatch, as `three<int>(a)` gives it, and another argument that makes T
+// something else a conflict of the inference.  The T of `Str(first(a))` is
+// the cell's, not the `Str` the call flows into.  Neither a cell of one
+// value nor an array value, of which the parameter makes a new cell, gives
+// T to an `atomic T[2]`, as before.
+TEST(Concurrency, AnAtomicArrayParameterTakesItsTFromTheCell) {
+  auto r = semaCheck(R"(fn first<T>(c: atomic T[2]) -> T { return c[0]; }
+fn three<T>(c: atomic T[3]) -> T { return c[0]; }
+fn fill<T>(c: atomic T[2], v: T) -> int { c[0] = v; return 1; }
+fn main() -> int {
+  a: atomic int[2] = [7, 8];
+  n: atomic int = 3;
+  vals: int[2] = [7, 8];
+  let x = three(a);
+  let y = fill(a, 1.5);
+  let z = first(n);
+  let w = first(vals);
+  let s = Str(first(a)) + Str(fill(a, 2));
+  return 0;
+}
+)");
+  EXPECT_EQ(r.ErrorCount, 4u) << r.Diagnostics;
+  expectErrors(
+      r, {":8:17: error: argument 1 of 'three<int>' has type 'atomic int[2]', "
+          "expected 'atomic int[3]'",
+          ":9:11: error: cannot infer type parameter 'T' of 'fill': deduced "
+          "as both 'int' and 'float'",
+          ":10:11: error: cannot infer type parameter 'T' of 'first' from the "
+          "call arguments",
+          ":11:11: error: cannot infer type parameter 'T' of 'first' from the "
+          "call arguments"});
+  expectCleanLines(r, {":12:"});
+}
+
+// A call that takes its T from a cell of an array, through an `atomic
+// T[2]` parameter, is typed after the other operand of `==` or `!=`, as
+// when nothing gave it T: the moves are seen in the order the operands are
+// typed, and the left one runs first, so a use on the right of what it
+// moved is an error.  (Typed first, the call's use was checked before the
+// move, and the program read the moved-out cell.)  A left operand that
+// needs the other's type has none to take, as before.
+TEST(Concurrency, ACallTakingItsTFromACellIsCheckedAfterTheLeftOperand) {
+  auto r = semaCheck(R"(enum Maybe<T> { Just(value: T), Nothing }
+class H { cells: atomic int[2]; }
+fn first<T>(c: atomic T[2]) -> T { return c[1]; }
+fn firstM<T>(c: atomic T[2]) -> Maybe<T> { return Maybe::Just(c[1]); }
+fn conv<U>(h: H) -> U { return h.cells[0]; }
+fn convC<U>(c: atomic int[2]) -> U { return c[0]; }
+fn eat(h: H) -> int { return h.cells[0]; }
+fn eatC(c: atomic int[2]) -> int { return c[0]; }
+fn main() -> int {
+  h = H([1, 2]);
+  let p = conv(move h) == first(h.cells);
+  g = H([1, 2]);
+  let q = Maybe::Just(eat(move g)) != firstM(g.cells);
+  a: atomic int[2] = [1, 2];
+  let r = convC(move a) == first(a);
+  b: atomic int[2] = [1, 2];
+  let s = Maybe::Just(eatC(move b)) != firstM(b);
+  return 0;
+}
+)");
+  EXPECT_EQ(r.ErrorCount, 6u) << r.Diagnostics;
+  expectErrors(
+      r, {":11:11: error: cannot infer type parameter 'U' of 'conv' from the "
+          "call arguments",
+          ":11:33: error: 'h' was moved at 11:16; it cannot be used after the "
+          "move",
+          ":13:46: error: 'g' was moved at 13:27; it cannot be used after the "
+          "move",
+          ":15:11: error: cannot infer type parameter 'U' of 'convC' from the "
+          "call arguments",
+          ":15:34: error: 'a' was moved at 15:17; it cannot be used after the "
+          "move",
+          ":17:47: error: 'b' was moved at 17:28; it cannot be used after the "
+          "move"});
+}
+
 TEST(Concurrency, ALetAtomicArrayIsNotChangedThroughItsName) {
   auto r = semaCheck(R"(fn main() -> int {
   let a: atomic int[2] = [1, 2];

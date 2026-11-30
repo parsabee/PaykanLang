@@ -688,6 +688,18 @@ samples/concurrency/README.md.
   a new cell instead of the place's handle, so the callee's change was lost: `bump(n, "x")`
   left `n` as it was where `bump<Str>(n, "x")` changed it. The same holds for a generic
   method and a generic `static fn` (#353).
+- A call whose type arguments are inferred refused a cell of an array, `'a' is an 'atomic
+  int[2]': it is read by element`, where the call with them written took its handle: the
+  arguments are typed before the instance is known, as values, and a cell of an array is
+  never read whole. It is its handle there now, which a parameter that is a cell takes, of
+  a generic function, method or `static fn` or the constructor of a generic class or
+  struct, also one that is a `T` of an instance whose type argument is the cell
+  (`Box<atomic int[2]>`), and a parameter `atomic T[2]` takes T from the cell's element
+  type (`first(a)` is `first<int>(a)`). Any other parameter is that error still, and a
+  cell of another length the argument's mismatch, as with the type arguments written
+  (src/Sema; tests/CodeGen/GenericsTests.cpp,
+  `AnInferredGenericCallTakesACellOfAnArraysHandle` and
+  `AnInferredCallTakesTheElementTypeOfACellOfAnArray`).
 - A module whose exports name a cell could not be imported: `import of module 'lib':
   parameter 1 of function 'bump' has unknown type 'atomic int'`, for a parameter, a result
   and a class's field alike, though the module compiled on its own. So no module exported a
