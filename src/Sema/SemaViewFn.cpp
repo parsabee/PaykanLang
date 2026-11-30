@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <map>
 #include <set>
+#include <tuple>
 
 namespace paykan {
 namespace sema {
@@ -112,11 +113,24 @@ void Sema::warnMissingViewFns() {
   std::map<Family, std::vector<const MethodUse *>> families;
   for (const MethodUse &use : MethodUses)
     families[familyOf(use, use.Decl->getName())].push_back(&use);
+  auto templateOf = [&](ast::Type *t) -> const void * {
+    if (auto *ct = ast::dyn_cast<ast::ClassType>(t))
+      if (const InstantiationInfo *info = instantiationInfo(ct))
+        return info->Template;
+    if (auto *st = ast::dyn_cast<ast::StructType>(t))
+      if (const StructInstantiationInfo *info = structInstantiationInfo(st))
+        return info->Template;
+    return t; // not an instance: its own
+  };
+  // The declaration a family's method is, one for all the instances of a
+  // template: the template's method of that name, of the class body or of
+  // the `impl` block that gives it, since two blocks with different bounds
+  // may each give one name, to the instances that meet them
+  // (docs/language/13-generics.md).
+  using Declared = std::tuple<const void *, std::string, const ast::ImplDecl *>;
+  std::map<Family, Declared> declarations;
   std::set<Family> could;
   for (const auto &[family, members] : families) {
-    // A family started outside this module (Obj's toString, an imported
-    // class's method, another module's template) keeps its marker: there is
-    // nothing to suggest.
     const auto *intro = methodOf(family.first, family.second);
     FoundMethodTemplate generic;
     const bool isGeneric =
@@ -124,6 +138,20 @@ void Sema::warnMissingViewFns() {
         findMethodTemplate(ast::dyn_cast<ast::ClassType>(family.first),
                            ast::dyn_cast<ast::StructType>(family.first),
                            family.second, generic);
+    // The block: a generic method's, or the one an instance's method was
+    // copied from (none for a class body's, nor for a type that is no
+    // instance, which gives a name once).
+    const ast::ImplDecl *block = isGeneric ? generic.T.Impl : nullptr;
+    for (const MethodUse *m : members)
+      if (!isGeneric && ownerOf(*m) == family.first)
+        if (auto it = ImplMethodBlocks.find(m->Decl);
+            it != ImplMethodBlocks.end())
+          block = it->second;
+    declarations.emplace(
+        family, Declared{templateOf(family.first), family.second, block});
+    // A family started outside this module (Obj's toString, an imported
+    // class's method, another module's template) keeps its marker: there is
+    // nothing to suggest.
     if (ImportedTypeOrigins.count(typeName(family.first)) ||
         (isGeneric && foreignOrigin(generic.T.Fn)))
       continue;
@@ -147,28 +175,43 @@ void Sema::warnMissingViewFns() {
   // `get` could, but `Box<Str>`'s returns a reference its caller may change
   // (or keeps one in a local, an array or a tuple), and an importer of the
   // module may make a `Box<Str>` the module never sees.
-  auto templateOf = [&](ast::Type *t) -> const void * {
-    if (auto *ct = ast::dyn_cast<ast::ClassType>(t))
-      if (const InstantiationInfo *info = instantiationInfo(ct))
-        return info->Template;
-    if (auto *st = ast::dyn_cast<ast::StructType>(t))
-      if (const StructInstantiationInfo *info = structInstantiationInfo(st))
-        return info->Template;
-    return t; // not an instance: its own
-  };
-  using Declared = std::pair<const void *, std::string>;
   std::set<Declared> cannot;
   for (const auto &[family, members] : families)
     if (!could.count(family) ||
         std::any_of(members.begin(), members.end(),
                     [](const MethodUse *m) { return m->CopiesTypeArgument; }))
-      cannot.insert({templateOf(family.first), family.second});
+      cannot.insert(declarations.at(family));
+  // A method that meets a requirement of a trait is declared as the
+  // requirement is (sameSignature): one that is not a `view fn` keeps its
+  // marker, with its family, an inherited one too.  The module's own
+  // conformances are all there are: a built-in trait's requirements are
+  // `view fn`s, an importer's instance of a template does not implement the
+  // module's own trait (#147), and what the archetype check made
+  // (`Leaf<%T>`) is not the module's.
+  for (const auto &[implementer, traits] : TraitImpls) {
+    auto *type = const_cast<ast::Type *>(implementer);
+    auto *ct = ast::dyn_cast<ast::ClassType>(type);
+    if ((!ct && !ast::isa<ast::StructType>(type)) ||
+        ArchetypeMade.count(typeName(type)))
+      continue;
+    for (const TraitRef &tr : traits)
+      for (const ast::FuncDecl *req : tr.Trait->Decl->getMethods()) {
+        const std::string &name = req->getName();
+        if (req->isView() || !methodOf(type, name))
+          continue;
+        const Family family{
+            ct ? static_cast<ast::Type *>(introducingClass(ct, name)) : type,
+            name};
+        if (auto it = declarations.find(family); it != declarations.end())
+          cannot.insert(it->second);
+      }
+  }
   // A family stays one only while its declaration does, and each `self.m()`
   // its members make calls one that stays.
   for (bool changed = true; changed;) {
     changed = false;
     for (auto it = could.begin(); it != could.end();) {
-      const Declared declared{templateOf(it->first), it->second};
+      const Declared &declared = declarations.at(*it);
       bool stays = !cannot.count(declared);
       for (const MethodUse *m : families[*it])
         for (const std::string &callee : m->SelfCalls)
@@ -183,26 +226,45 @@ void Sema::warnMissingViewFns() {
       }
     }
   }
-  std::set<std::pair<size_t, size_t>> warned;
-  for (const Family &family : could) {
-    for (const MethodUse *m : families[family]) {
-      if (ownerOf(*m) != family.first)
-        continue;
-      // `__deinit__` is declared as it is, whatever it does.
-      if (family.second == names::kMethodDeinit)
-        continue;
-      ast::SourceLocation loc = m->Decl->getLocation();
-      if (!warned.insert({loc.getLineStart(), loc.getColumnStart()}).second)
-        continue;
-      // (A generic method's members are its instantiations.)
-      bool overridden = families[family].size() > 1 &&
-                        m->Decl->getName().find('<') == std::string::npos;
-      warning(loc, "'" + family.second +
-                       "' never changes 'self': make it a 'view fn'" +
-                       (overridden ? " (and its overrides)" : "") +
-                       " so 'view' parameters can call it");
-    }
+  // Each declaration once (a template's method is one for all its
+  // instances, a generic method one for all its instantiations), in source
+  // order: `could` is ordered by the types' addresses, which change from
+  // run to run.  Every declaration warned about is the module's own, in its
+  // one file (a family started outside it was skipped above), so its place
+  // is its line and column, then its name; MethodUses is in the order the
+  // bodies were checked, which settles what is left.
+  struct Suggestion {
+    ast::SourceLocation Loc;
+    std::string Name;
+    bool Overridden;
+  };
+  std::vector<Suggestion> suggestions;
+  std::set<Declared> suggested;
+  for (const MethodUse &use : MethodUses) {
+    const Family family = familyOf(use, use.Decl->getName());
+    // `__deinit__` is declared as it is, whatever it does.
+    if (ownerOf(use) != family.first || !could.count(family) ||
+        family.second == names::kMethodDeinit ||
+        !suggested.insert(declarations.at(family)).second)
+      continue;
+    // (A generic method's members are its instantiations.)
+    const bool overridden = families[family].size() > 1 &&
+                            use.Decl->getName().find('<') == std::string::npos;
+    suggestions.push_back({use.Decl->getLocation(), family.second, overridden});
   }
+  std::stable_sort(suggestions.begin(), suggestions.end(),
+                   [](const Suggestion &a, const Suggestion &b) {
+                     if (a.Loc.getLineStart() != b.Loc.getLineStart())
+                       return a.Loc.getLineStart() < b.Loc.getLineStart();
+                     if (a.Loc.getColumnStart() != b.Loc.getColumnStart())
+                       return a.Loc.getColumnStart() < b.Loc.getColumnStart();
+                     return a.Name < b.Name;
+                   });
+  for (const Suggestion &s : suggestions)
+    warning(s.Loc, "'" + s.Name +
+                       "' never changes 'self': make it a 'view fn'" +
+                       (s.Overridden ? " (and its overrides)" : "") +
+                       " so 'view' parameters can call it");
 }
 
 } // namespace sema

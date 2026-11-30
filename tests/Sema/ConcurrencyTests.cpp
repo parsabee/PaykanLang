@@ -2939,6 +2939,42 @@ fn main() -> int {
           ":7:17: note: in instantiation of 'D<shared In>' requested here"});
 }
 
+// Such classes are reported in source order, whatever order the classes
+// sent are found in, and each of its nearest ancestor that is sent
+// (`D3<shared In>` is sent as a `B3` and as a `B2`).
+TEST(Concurrency, DerivedClassesThatCannotCrossAreReportedInSourceOrder) {
+  auto r = semaCheck(R"(class In { v: int; }
+class B1 { n: int; }
+class B2 { n: int; }
+class B3 : B2 { }
+class D1<T> : B1 { c: T; }
+class D3<T> : B3 { c: T; }
+class D2<T> : B2 { c: T; }
+fn share1(b: B1) -> atomic shared B1 { return move b; }
+fn share2(b: B2) -> atomic shared B2 { return move b; }
+fn share3(b: B3) -> atomic shared B3 { return move b; }
+fn main() -> int {
+  s: shared In = In(1);
+  let f = share1(D1<shared In>(1, s));
+  let g = share2(D2<shared In>(2, s));
+  let h = share3(D3<shared In>(3, s));
+  return 0;
+}
+)");
+  EXPECT_FALSE(r.Ok);
+  EXPECT_EQ(r.ErrorCount, 4u) << r.Diagnostics;
+  size_t previous = 0;
+  for (const char *at : {":4:1: error: class 'B3' extends 'B2', ",
+                         ":5:1: error: class 'D1<shared In>' extends 'B1', ",
+                         ":6:1: error: class 'D3<shared In>' extends 'B3', ",
+                         ":7:1: error: class 'D2<shared In>' extends 'B2', "}) {
+    const size_t found = r.Diagnostics.find(at);
+    ASSERT_NE(found, std::string::npos) << at << "\n" << r.Diagnostics;
+    EXPECT_LT(previous, found) << at << "\n" << r.Diagnostics;
+    previous = found;
+  }
+}
+
 TEST(Concurrency, ALoopOrALambdaInsideALockBlockIsTheBlocksOwn) {
   auto r = semaCheck(R"(class N { v: int; }
 fn main() -> int {

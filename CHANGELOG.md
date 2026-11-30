@@ -896,6 +896,23 @@ wrote into the cell, which then aborted the next `lock`. All three are now `'c' 
   `RebuildModulesIgnoresTheEntries`; tests/Backends/PIRLLVMTests.cpp,
   `ACacheEntryIsReadAndWrittenOnlyWhenTheCompileDoesSo`; tests/Plugin/LoaderTests.cpp,
   `BackendIsToldWhetherToReadAndWriteItsCache`).
+- The warnings `'a' never changes 'self': make it a 'view fn' so 'view' parameters can call
+  it` came out in the order of their types' addresses in the compiler's memory, then by
+  name, not in source order, and the same program printed them in another order from one run
+  to the next; so did the errors `class 'D<shared In>' extends 'Base', which is sent to
+  another thread: ...`, and one for a class derived from two classes that are sent named
+  either. Both come out in source order (file, line, column, then name), and such a class is
+  reported of its nearest ancestor that is sent. Of two `impl` blocks that give one method
+  name under different bounds (`impl Two<T: Copyable>`, `impl Two<T: Hashable>`), the method
+  of one was not warned about when the other's changes `self`; each is now warned about on
+  its own. A method that meets a requirement of a trait that is not a `view fn` (`fn name()
+  -> int` of `trait Named`) was warned about too, and following the advice was an error
+  (`'view fn name() -> int' of class 'C' does not match 'fn name() -> int' of trait
+  'Named'`); neither it nor a method that calls it is warned about now
+  (src/Sema/SemaViewFn.cpp, src/Sema/SemaConcurrency.cpp; tests/Sema/ViewFnTests.cpp,
+  `TheWarningsComeInSourceOrder`, `EachBlockGivingANameIsWarnedAboutOnItsOwn`,
+  `AMethodThatMeetsARequirementKeepsItsMarker`; tests/Sema/ConcurrencyTests.cpp,
+  `DerivedClassesThatCannotCrossAreReportedInSourceOrder`).
 
 ### Removed
 

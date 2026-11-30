@@ -433,58 +433,78 @@ bool Sema::sameIndex(const ast::Expr *a, const ast::Expr *b) {
 }
 
 bool Sema::checkCrossedClasses(const ast::TranslationUnit *tu) {
-  bool ok = true;
   // Where each of the module's classes is declared.
   std::unordered_map<std::string, ast::SourceLocation> declared;
   for (const ast::ClassDecl *cd : tu->getClassDecls())
     declared.emplace(cd->getName(), cd->getLocation());
-  std::unordered_set<const ast::ClassType *> reported;
-  const std::vector<const ast::ClassType *> crossed(CrossedClasses.begin(),
-                                                    CrossedClasses.end());
-  for (const ast::ClassType *ct : crossed)
-    for (const auto &[name, other] : Ctx.getClassTypes()) {
-      if (other == ct || reported.count(other))
-        continue;
-      bool derived = false;
-      for (const ast::ClassType *c = other->getSuperClass(); c && !derived;
-           c = c->getSuperClass())
-        derived = c == ct;
-      if (!derived)
-        continue;
-      std::string why;
-      {
-        // A subclass of what is sent is sent as it.
-        const bool saved = std::exchange(RecordCrossings, true);
-        why = uncrossable(other, {}, "");
-        RecordCrossings = saved;
-      }
-      if (why.empty())
-        continue;
-      reported.insert(other);
-      // Where the class is declared: an instance's is its template's, and
-      // the notes say where the instance was asked for.
-      ast::SourceLocation where = other->getLocation();
-      const ModuleTemplates *origin = nullptr;
-      std::vector<InstantiationFrame> frames;
-      if (auto at = declared.find(other->getName()); at != declared.end()) {
-        where = at->second;
-      } else if (auto site = InstantiationSites.find(other->getName());
-                 site != InstantiationSites.end() && site->second.Template) {
-        where = site->second.Template->getLocation();
-        origin = foreignOrigin(site->second.Template);
-        frames = site->second.Frames;
-        frames.push_back(site->second.Request);
-      }
-      OriginSource inOrigin(*this, origin);
-      const std::vector<InstantiationFrame> saved =
-          std::exchange(InstantiationStack, std::move(frames));
-      error(where, "class '" + other->getName() + "' extends '" +
-                       ct->getName() +
-                       "', which is sent to another thread: " + why);
-      InstantiationStack = saved;
-      ok = false;
+  // A class derived from one that is sent is sent as it, and is reported of
+  // the nearest such ancestor (the classes uncrossable records on its walk
+  // are not this check's).  The errors go in source order, by file, line
+  // and column, then by name: CrossedClasses is a set of pointers, whose
+  // order changes from run to run.
+  const std::unordered_set<const ast::ClassType *> crossed = CrossedClasses;
+  struct Report {
+    std::string File;
+    ast::SourceLocation Where;
+    std::string Name;
+    std::string Message;
+    const ModuleTemplates *Origin = nullptr;
+    std::vector<InstantiationFrame> Frames;
+  };
+  std::vector<Report> reports;
+  std::unordered_set<const ast::ClassType *> checked;
+  for (const auto &[name, other] : Ctx.getClassTypes()) {
+    const ast::ClassType *ct = other->getSuperClass();
+    while (ct && !crossed.count(ct))
+      ct = ct->getSuperClass();
+    if (!ct || !checked.insert(other).second)
+      continue;
+    std::string why;
+    {
+      // A subclass of what is sent is sent as it.
+      const bool saved = std::exchange(RecordCrossings, true);
+      why = uncrossable(other, {}, "");
+      RecordCrossings = saved;
     }
-  return ok;
+    if (why.empty())
+      continue;
+    // Where the class is declared: an instance's is its template's, and
+    // the notes say where the instance was asked for.
+    Report r;
+    r.Where = other->getLocation();
+    if (auto at = declared.find(other->getName()); at != declared.end()) {
+      r.Where = at->second;
+    } else if (auto site = InstantiationSites.find(other->getName());
+               site != InstantiationSites.end() && site->second.Template) {
+      r.Where = site->second.Template->getLocation();
+      r.Origin = foreignOrigin(site->second.Template);
+      r.Frames = site->second.Frames;
+      r.Frames.push_back(site->second.Request);
+    }
+    r.File = r.Origin ? r.Origin->File : Diags.getSourceName();
+    r.Name = other->getName();
+    r.Message = "class '" + other->getName() + "' extends '" + ct->getName() +
+                "', which is sent to another thread: " + why;
+    reports.push_back(std::move(r));
+  }
+  std::sort(reports.begin(), reports.end(),
+            [](const Report &a, const Report &b) {
+              if (a.File != b.File)
+                return a.File < b.File;
+              if (a.Where.getLineStart() != b.Where.getLineStart())
+                return a.Where.getLineStart() < b.Where.getLineStart();
+              if (a.Where.getColumnStart() != b.Where.getColumnStart())
+                return a.Where.getColumnStart() < b.Where.getColumnStart();
+              return a.Name < b.Name;
+            });
+  for (Report &r : reports) {
+    OriginSource inOrigin(*this, r.Origin);
+    const std::vector<InstantiationFrame> saved =
+        std::exchange(InstantiationStack, std::move(r.Frames));
+    error(r.Where, r.Message);
+    InstantiationStack = saved;
+  }
+  return reports.empty();
 }
 
 bool Sema::isAtomicPlace(const ast::Expr *e) {
