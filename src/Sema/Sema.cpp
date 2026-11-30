@@ -2913,9 +2913,12 @@ namespace {
 // tuple, optional, function or generic type.  The element of an `atomic
 // T[2]`, which a cell of an array binds, is left out: a call whose T only
 // that gives is typed after the other operand of `==` or the other arm of
-// a conditional, as before cells gave it, since moves are seen in the order
-// the two are typed (`conv(move h) == first(h.cells)` typed the other way
-// round would check `h.cells` before the move on the left).
+// a conditional, as before cells gave it.  A conditional's arms see each
+// other's moves in the order they are typed (`if c then
+// Maybe::Just(peekC(a)) else firstM(move a)` typed the other way round
+// would check the first arm's `a` after the move in the other); the moves
+// in the operands of `==` are checked in the order the operands run,
+// whichever is typed first (MovesInRunOrder).
 void inferableNames(ast::Type *t, StringSet &out) {
   if (!t)
     return;
@@ -3024,16 +3027,25 @@ ast::Type *Sema::ExprChecker::visitBinaryExpr(ast::BinaryExpr *node) {
   // with `x: u8` adds two `u8`), so the non-literal operand is typed first,
   // and so is the operand of `==` or `!=` a generic enum's variant or a
   // generic function's call without type arguments takes them from
-  // (`Maybe::Nothing == m`, `res::ok(1) == r`; needsOtherSide).
+  // (`Maybe::Nothing == m`, `res::ok(1) == r`; needsOtherSide).  The left
+  // operand runs first all the same (docs/language/02-basics.md,
+  // "Evaluation order"): a literal reads and moves nothing, and the moves
+  // of the others are checked in the order they run (`Maybe::Just(move a)
+  // == f(a)` reads a moved `a`).
   ast::Type *lhsTy = nullptr;
   ast::Type *rhsTy = nullptr;
   const bool equality = node->getOpcode() == ast::BinaryOpcode::Eq ||
                         node->getOpcode() == ast::BinaryOpcode::Ne;
-  if ((isNumericLiteral(node->getLHS()) && !isNumericLiteral(node->getRHS())) ||
-      (equality &&
-       needsOtherSide(node->getLHS()) > needsOtherSide(node->getRHS()))) {
+  if (isNumericLiteral(node->getLHS()) && !isNumericLiteral(node->getRHS())) {
     rhsTy = visit(node->getRHS());
     lhsTy = visitOperand(node->getLHS(), rhsTy);
+  } else if (equality &&
+             needsOtherSide(node->getLHS()) > needsOtherSide(node->getRHS())) {
+    Sema::MovesInRunOrder order(S, node->getLHS());
+    rhsTy = visit(node->getRHS());
+    order.typedSecond();
+    lhsTy = visitOperand(node->getLHS(), rhsTy);
+    order.finish();
   } else {
     lhsTy = visit(node->getLHS());
     const bool someOnly = node->getOpcode() == ast::BinaryOpcode::And ||

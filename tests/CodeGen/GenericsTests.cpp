@@ -954,11 +954,13 @@ fn main() -> int {
 
 // The left operand of `==` and `!=`, and the first arm of a conditional,
 // are typed before a call that takes its T from an `atomic T[2]` (a cell's,
-// or the other side's), as when nothing could give it T: the moves are seen
-// in the order the two are typed, and a read of `h` here runs before the
-// call's argument moves it, or the arm that moves it does not run.  Typed
-// the other way round, each was a use after the move (`'h' was moved at
-// 10:50`).
+// or the other side's), as when nothing could give it T.  A read of `h`
+// here runs before the call's argument moves it, or the arm that moves it
+// does not run.  A conditional's arms see each other's moves in the order
+// they are typed: typed the other way round, the first arm's read would be
+// a use after the move.  The moves in the operands of `==` and `!=` are
+// checked in the order the operands run, whichever is typed first
+// (MovesInRunOrder).
 TEST(Generics, ACallTakingItsTFromACellIsTypedAfterTheOtherOperand) {
   LeakGuard g;
   auto r = compileAndRun(R"pkn(import ::io;

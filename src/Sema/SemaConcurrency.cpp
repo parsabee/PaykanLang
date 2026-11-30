@@ -2400,10 +2400,32 @@ ast::Type *Sema::checkMove(ast::UnaryExpr *node) {
 }
 
 bool Sema::checkNotMoved(const std::string &name, ast::SourceLocation loc) {
-  auto moved = MovedVars.find(varKey(name));
-  if (moved == MovedVars.end())
+  std::string key = varKey(name);
+  auto moved = MovedVars.find(key);
+  // Typed before an operand that runs before it, a use is decided in the
+  // order they run (MovesInRunOrder).  (A use in a lambda's body, or in a
+  // generic instance checked on the way, is one of that body's.)
+  CheckedUses *const record =
+      RecordedUses && RecordedUses->Body == FunctionScope ? RecordedUses
+                                                          : nullptr;
+  if (moved == MovedVars.end()) {
+    if (record)
+      record->Uses.push_back({std::move(key), name, loc, std::nullopt});
     return true;
-  const MovedState &st = moved->second;
+  }
+  // After a move made since such operands began to be typed, the use is an
+  // error all the same, but which move it runs after is known only once
+  // what runs before them is typed.
+  if (record && !record->Root->count(key)) {
+    record->Uses.push_back({std::move(key), name, loc, moved->second});
+    return false;
+  }
+  reportMoved(name, moved->second, loc);
+  return false;
+}
+
+void Sema::reportMoved(const std::string &name, const MovedState &st,
+                       ast::SourceLocation loc) {
   if (st.Maybe)
     error(loc, "'" + name + "' may have been moved (by " + st.By + ", at " +
                    at(st.At) + "); it cannot be used after a move");
@@ -2413,7 +2435,78 @@ bool Sema::checkNotMoved(const std::string &name, ast::SourceLocation loc) {
   else
     error(loc, "'" + name + "' was moved at " + at(st.At) +
                    "; it cannot be used after the move");
-  return false;
+}
+
+Sema::MovesInRunOrder::MovesInRunOrder(Sema &s, const ast::Expr *first)
+    : S(s), Before(s.MovedVars), Outer(s.RecordedUses),
+      Errors(s.Diags.getErrorCount()) {
+  Record.Body = S.FunctionScope;
+  Record.Root = Outer && Outer->Body == Record.Body ? Outer->Root : &Before;
+  S.RecordedUses = &Record;
+  // What the first operand's `move`s end (`move x`, `move x.f`) has ended
+  // when the second runs: the second is typed with them made, so that a
+  // use there fails as one after a move does, its type unknown.  The first
+  // makes them when it is typed, or says why it cannot.
+  for (const ast::UnaryExpr *mv : detail::movesIn(first)) {
+    const ast::Expr *e = mv->getOperand();
+    while (const auto *link = ast::dyn_cast<ast::MemberAccessExpr>(e))
+      e = link->getReceiver();
+    const auto *root = ast::dyn_cast<ast::Identifier>(e);
+    if (!root || root->getName() == names::kSelf)
+      continue;
+    std::string key = S.varKey(root->getName());
+    if (S.MovedVars
+            .try_emplace(key, MovedState{mv->getLocation(), false, "", true})
+            .second)
+      Predicted.push_back(std::move(key));
+  }
+}
+
+Sema::MovesInRunOrder::~MovesInRunOrder() {
+  if (S.RecordedUses == &Record)
+    S.RecordedUses = Outer;
+}
+
+void Sema::MovesInRunOrder::typedSecond() {
+  S.RecordedUses = Outer;
+  Second = std::exchange(S.MovedVars, Before);
+  for (const std::string &key : Predicted)
+    if (auto it = Second.find(key); it != Second.end() && it->second.Predicted)
+      Second.erase(it);
+}
+
+void Sema::MovesInRunOrder::finish() {
+  // MovedVars holds what the first operand moved: a use in the second of
+  // a variable it moved runs after that move, whatever the second did
+  // with the variable before (a move of it there is a use after the
+  // first's).  A pair typed out of order that this one is in decides in
+  // its turn, as its first operand runs before this one; the outermost
+  // reports, once a use however often its expression was typed (a generic
+  // call types an argument that gives an `atomic` place's handle again).
+  const bool inner = Outer && Outer->Body == Record.Body;
+  // A `move` the first operand did not make was refused, with an error of
+  // its own (or the operand stopped at an error before it).
+  const bool refused = S.Diags.getErrorCount() != Errors;
+  std::vector<ast::SourceLocation> reported;
+  for (CheckedUse &use : Record.Uses) {
+    if (!Before.count(use.Key))
+      if (auto moved = S.MovedVars.find(use.Key); moved != S.MovedVars.end())
+        use.After = moved->second;
+    if (inner) {
+      Outer->Uses.push_back(std::move(use));
+      continue;
+    }
+    if (!use.After || (use.After->Predicted && refused) ||
+        std::find(reported.begin(), reported.end(), use.Loc) != reported.end())
+      continue;
+    S.reportMoved(use.Name, *use.After, use.Loc);
+    reported.push_back(use.Loc);
+  }
+  // What the second moved stays moved; of a variable both move, the
+  // first's move is kept (the second's was a use after it).
+  for (auto &[key, st] : Second)
+    if (!Before.count(key))
+      S.MovedVars.try_emplace(key, std::move(st));
 }
 
 void Sema::checkTasksAwaited(const Scope *s, const char *exit,

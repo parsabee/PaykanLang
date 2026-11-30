@@ -311,3 +311,22 @@ fn main() -> int {
 })",
                "1\nhihi!\n1\n2\n1\n1\n9\n");
 }
+
+// The left operand of `==` that takes its type from the right one (a tuple
+// literal, a generic enum's variant) is typed after it, and runs first: it
+// reads a variable that the right one then moves, and the comparison is of
+// the value it read.
+TEST(EvalOrder, TheLeftOfEqualityReadsBeforeTheRightMoves) {
+  expectOutput("equality", R"(class Job { n: int; }
+enum Pair<A, B> { Left(a: A), Right(b: B) }
+fn tupMove(j: Job) -> (int, int) => (j.n, 1);
+fn leftMove(j: Job) -> Pair<int, Str> => Pair::Left(j.n + 1);
+fn main() -> int {
+  a = Job(1);
+  io::println(Str((a.n, 1) == tupMove(move a)));
+  b = Job(2);
+  io::println(Str(Pair::Left(b.n) == leftMove(move b)));
+  return 0;
+})",
+               "True\nFalse\n");
+}

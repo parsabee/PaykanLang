@@ -1066,6 +1066,17 @@ wrote into the cell, which then aborted the next `lock`. All three are now `'c' 
   `AnEarlyTraitBlockNotesTheChainItsDepthLeavesOut`,
   `AnInferredResultsBodyNotesItsUseAndItsRequest`; tests/Sema/ImportTypeTests.cpp,
   `ForeignTraitBound`).
+- The moves in the operands of `==` and `!=` were checked in the order the operands are typed,
+  not the order they run: a tuple literal, a generic enum's variant or a generic function's
+  call on the left takes its type from the right operand, which is typed first, so a `move`
+  on the left was not seen by the right (`(consume(move a), 1) == tup(a)` and
+  `res::ok(move a) == g(a)` compiled, and read `a` after its move: a crash at run time), and
+  one on the right ended the variable for the left (`(a.n, 1) == tupMove(move a)` was `'a'
+  was moved at 8:39; it cannot be used after the move`). They are checked in the order the
+  operands run: a use on the right of a variable the left moved is that error alone, naming
+  the left's move (docs/language/02-basics.md, "Evaluation order"; src/Sema/Sema.cpp,
+  SemaConcurrency.cpp; tests/Sema/MoveTests.cpp, `EqualityChecksItsOperandsInTheOrderTheyRun`
+  and `EqualityChecksItsRightOperandAfterTheLeftOnesMoves`).
 
 ### Removed
 
