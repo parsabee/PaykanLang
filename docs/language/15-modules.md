@@ -595,9 +595,9 @@ uses another module's holds its own copies of the instantiations it uses
   different sources do not share entries. A release has none: its version identifies it.
 - **Robustness.** Entries are written atomically (to a temporary file that is then renamed
   into place), and only after the whole program verified. An entry that is missing,
-  truncated, corrupt or out of date is rebuilt. `--rebuild-modules` rebuilds every entry;
-  `--no-module-cache` neither reads nor writes them. The directory is purely a cache:
-  deleting it at any time is safe and only costs a recompile.
+  truncated, corrupt or out of date is rebuilt. `--rebuild-modules` reads no entry, as if the
+  cache were empty, and `--no-module-cache` neither reads nor writes one. The directory is
+  purely a cache: deleting it at any time is safe and only costs a recompile.
 - **The backend's cache.** The mlir backend keeps the LLVM IR of each imported module's PIR
   (its copies of instantiations) in the cache too, as bitcode (`a/b/c.bc`; the main file's is
   never cached), validated by its own key (the part of that PIR the program uses, the
@@ -606,7 +606,8 @@ uses another module's holds its own copies of the instantiations it uses
   module does not verify, is compiled again (`--verbose` says why). A program compiles only
   the copies its `main` reaches, so two programs that use different ones of a module keep
   recompiling its entry; the module's other code is compiled once, in its module file. The
-  cache options are summed up in
+  cache options hold for these entries as for the module files: `--rebuild-modules` reads
+  none of them, and `--no-module-cache` neither reads nor writes one. They are summed up in
   [The `paykan` command](17-the-paykan-command.md#the-compilation-cache).
 
 ### Prebuilt modules

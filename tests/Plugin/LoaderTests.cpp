@@ -139,7 +139,7 @@ protected:
     std::string cmd = "cd " + quote(Cwd().string()) +
                       " && env -u PAYKAN_NO_PLUGINS -u PAYKAN_PLUGIN_PATH "
                       "-u PAYKAN_PLUGIN_DEBUG -u PAYKAN_TEST_PLUGIN_FAIL "
-                      "-u PAYKAN_TEST_PLUGIN_RUN "
+                      "-u PAYKAN_TEST_PLUGIN_RUN -u PAYKAN_TEST_PLUGIN_CACHE "
                       "HOME=" +
                       quote(Home().string()) +
                       " PAYKAN_TEST_MARKER_DIR=" + quote(Markers().string()) +
@@ -207,6 +207,37 @@ TEST_F(PluginLoader, BackendGetsTheProgramAsPIRText) {
   EXPECT_FALSE(pir.Out.empty());
   EXPECT_EQ(viaPlugin.Out, pir.Out);
   EXPECT_TRUE(ran("test-good", ".called"));
+}
+
+// A backend with a cache of its own is told whether to read and write it,
+// as paykan reads and writes the module files of the cache: it reads none
+// under --rebuild-modules, and neither reads nor writes one under
+// --no-module-cache, which --pir-skip implies.
+TEST_F(PluginLoader, BackendIsToldWhetherToReadAndWriteItsCache) {
+  std::string good = plugin("good", "good");
+  struct Case {
+    const char *Options;
+    const char *Told;
+  };
+  const Case cases[] = {
+      {"", "read_cache 1 write_cache 1"},
+      {"--rebuild-modules ", "read_cache 0 write_cache 1"},
+      {"--no-module-cache ", "read_cache 0 write_cache 0"},
+      {"--rebuild-modules --no-module-cache ", "read_cache 0 write_cache 0"},
+      {"--pir-skip=dead-code ", "read_cache 0 write_cache 0"},
+  };
+  for (const Case &c : cases)
+    for (bool run : {false, true}) {
+      std::string what =
+          std::string(c.Options) + (run ? "run " : "--emit-source ");
+      auto r = paykan("--no-plugins " + flag("plugin", good) +
+                          " --backend=test-good " + what + quote(kSample),
+                      "PAYKAN_TEST_PLUGIN_CACHE=1");
+      EXPECT_EQ(r.Code, run ? 1 : 0) << what << r.Err; // run: argc
+      auto out = lines(r.Out);
+      ASSERT_FALSE(out.empty()) << what << r.Err;
+      EXPECT_EQ(out.front(), c.Told) << what;
+    }
 }
 
 // Built against a newer header of the same plugin API: its structs have a

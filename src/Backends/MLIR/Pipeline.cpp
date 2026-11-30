@@ -106,7 +106,7 @@ StatusOr<std::unique_ptr<llvm::Module>> compileProgram(
     const std::string &moduleName, const std::string &projectRoot,
     const std::function<StatusOr<std::unique_ptr<llvm::Module>>(size_t)>
         &compiled,
-    std::ostream *verbose) {
+    std::ostream *verbose, bool readCache, bool writeCache) {
   auto mlirCtx = createContext();
   auto top = importProgram(program, *mlirCtx);
   if (!top)
@@ -119,8 +119,11 @@ StatusOr<std::unique_ptr<llvm::Module>> compileProgram(
     return Status::error("the program imported as " +
                          std::to_string(modules.size()) + " modules, not " +
                          std::to_string(program.Modules.size()));
+  llvm_codegen::ModuleCache cache = kCache;
+  cache.Read = readCache;
+  cache.Write = writeCache;
   return llvm_codegen::compileProgram(
-      program, ctx, moduleName, projectRoot, kCache,
+      program, ctx, moduleName, projectRoot, cache,
       [&](size_t index) {
         // The module alone: printing a nested op otherwise verifies, and
         // numbers, the whole program each time, which importProgram has

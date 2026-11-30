@@ -57,7 +57,10 @@ linkModules(const pir::Program &program,
 // bitcode.  An entry is parsed only when its header is whole, names the
 // key and matches the bitcode (LLVM's bitcode reader is not hardened
 // against damaged input), and used only when the module it holds
-// verifies; anything else is translated and written again.
+// verifies; anything else is translated and written again.  The options
+// that keep the driver from the cache's module files keep a compile from
+// these entries too: --rebuild-modules reads none (each is written again),
+// --no-module-cache neither reads nor writes one.
 
 namespace {
 
@@ -288,23 +291,30 @@ compileProgram(const pir::Program &program, llvm::LLVMContext &ctx,
   for (size_t i = 0; i < program.Modules.size(); ++i) {
     if (i > 0) {
       const pir::Module &module = program.Modules[i];
-      std::string key = cacheKey(text(i), cache.Backend);
-      std::string relative = cacheRelative(module.Name, cache.Extension);
-      std::string path = cachePath(projectRoot, relative);
-      Cached cached = loadCached(path, key, ctx);
-      if (cached.Module) {
-        parts.push_back(std::move(cached.Module));
-        continue;
+      // The entry's key and path, for a cache that is read or written.
+      std::string key, path;
+      if (cache.Read || cache.Write) {
+        key = cacheKey(text(i), cache.Backend);
+        path =
+            cachePath(projectRoot, cacheRelative(module.Name, cache.Extension));
       }
-      if (verbose && !cached.Why.empty())
-        *verbose << "module " << module.Name << ": bitcode cache " << path
-                 << " " << cached.Why << "; translating it again\n";
+      if (cache.Read) {
+        Cached cached = loadCached(path, key, ctx);
+        if (cached.Module) {
+          parts.push_back(std::move(cached.Module));
+          continue;
+        }
+        if (verbose && !cached.Why.empty())
+          *verbose << "module " << module.Name << ": bitcode cache " << path
+                   << " " << cached.Why << "; translating it again\n";
+      }
       auto part = translate(i);
       if (!part)
         return part.status();
       // As it is read back from the cache.
       dropDebugInfoVersion(**part);
-      writeCacheFile(**part, key, path);
+      if (cache.Write)
+        writeCacheFile(**part, key, path);
       parts.push_back(std::move(*part));
       continue;
     }

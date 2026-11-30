@@ -49,13 +49,15 @@ Status emitProgramC(const pir::Program &program, llvm::raw_ostream &os);
 /// (<module>.bc) when what is left of them is unchanged (why an entry was
 /// not used goes to @p verbose, when given), and the part of each module's
 /// @p compiled code (llvm_codegen::CompiledCode, in @p ctx) the program uses
-/// is linked in.
+/// is linked in.  The cache's entries are read only with @p readCache and
+/// written only with @p writeCache (backend::Input::ReadCache, WriteCache).
 StatusOr<std::unique_ptr<llvm::Module>> compileProgram(
     const pir::Program &program, llvm::LLVMContext &ctx,
     const std::string &moduleName, const std::string &projectRoot,
     const std::function<StatusOr<std::unique_ptr<llvm::Module>>(size_t)>
         &compiled = {},
-    std::ostream *verbose = nullptr);
+    std::ostream *verbose = nullptr, bool readCache = true,
+    bool writeCache = true);
 
 /// One module on its own in LLVM IR (not optimised): what a `.pkm`'s OBJ
 /// section holds of it, as bitcode.

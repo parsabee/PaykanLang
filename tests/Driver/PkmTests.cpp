@@ -244,6 +244,28 @@ struct Project {
         out.push_back(e.path().lexically_relative(cache()).string());
     return out;
   }
+  /// The files of the cache whose extension is @p extension ("": every
+  /// file), by their paths in it, each with its size and a hash of its
+  /// bytes (what a test compares, and prints when they differ).
+  std::vector<std::pair<std::string, std::string>>
+  cacheFiles(const std::string &extension = "") const {
+    std::vector<std::pair<std::string, std::string>> out;
+    std::error_code ec;
+    for (const auto &e : fs::recursive_directory_iterator(cache(), ec)) {
+      std::error_code kind;
+      if (!e.is_regular_file(kind) ||
+          (!extension.empty() && e.path().extension() != extension))
+        continue;
+      const std::string bytes = slurp(e.path());
+      std::ostringstream digest;
+      digest << bytes.size() << " bytes, hash " << std::hex
+             << std::hash<std::string>{}(bytes);
+      out.emplace_back(e.path().lexically_relative(cache()).string(),
+                       digest.str());
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+  }
 };
 
 const char *kExpected = "2\n120\n";
@@ -681,10 +703,19 @@ TEST(Pkm, CacheEntryDamagedPastItsHashesIsRebuilt) {
                  "from source\n");
 }
 
+// --rebuild-modules reads no entry, the backend's neither (the mlir
+// backend's bitcode, which it read: a good entry was used as it was, a
+// damaged one reported): the run goes as with an empty cache, and each
+// entry it makes is written again, the same.
 TEST(Pkm, RebuildModulesIgnoresTheEntries) {
   REQUIRE_BACKEND();
   Project p("rebuild");
   ASSERT_EQ(p.runMain().exitCode, 0);
+  const auto bitcode = p.cacheFiles(".bc");
+  ASSERT_FALSE(bitcode.empty());
+  const auto before = fs::file_time_type::clock::now() - std::chrono::hours(1);
+  for (const auto &entry : bitcode)
+    fs::last_write_time(p.cache() / entry.first, before);
   auto r = p.runMain("--rebuild-modules --verbose");
   ASSERT_EQ(r.exitCode, 0) << r.out;
   EXPECT_TRUE(contains(r.out, kExpected)) << r.out;
@@ -696,8 +727,44 @@ TEST(Pkm, RebuildModulesIgnoresTheEntries) {
       << r.out;
   EXPECT_TRUE(contains(r.out, "module base: wrote")) << r.out;
   EXPECT_TRUE(contains(r.out, "module mid: wrote")) << r.out;
+  EXPECT_EQ(p.cacheFiles(".bc"), bitcode);
+  for (const auto &entry : bitcode)
+    EXPECT_TRUE(fs::last_write_time(p.cache() / entry.first) > before)
+        << entry.first;
+  for (const auto &entry : bitcode)
+    writeFile(p.cache() / entry.first, "damaged");
+  r = p.runMain("--rebuild-modules --verbose");
+  ASSERT_EQ(r.exitCode, 0) << r.out;
+  EXPECT_TRUE(contains(r.out, kExpected)) << r.out;
+  EXPECT_FALSE(contains(r.out, "bitcode cache")) << r.out;
+  EXPECT_EQ(p.cacheFiles(".bc"), bitcode);
+  // As with an empty cache, a run writes only the entries it makes: a
+  // --check-only run none, and one that does not translate the program to
+  // LLVM IR (--emit-pir) the module files, not the bitcode.
+  const auto files = p.cacheFiles();
+  for (const auto &entry : files)
+    fs::last_write_time(p.cache() / entry.first, before);
+  const auto rewritten = [&](const std::string &path) {
+    return fs::last_write_time(p.cache() / path) >
+           before + std::chrono::minutes(30);
+  };
+  r = p.runMain("--rebuild-modules --check-only");
+  ASSERT_EQ(r.exitCode, 0) << r.out;
+  for (const auto &entry : files)
+    EXPECT_FALSE(rewritten(entry.first)) << "--check-only: " << entry.first;
+  r = p.runMain("--rebuild-modules --emit-pir");
+  ASSERT_EQ(r.exitCode, 0) << r.out;
+  for (const auto &entry : files)
+    EXPECT_EQ(rewritten(entry.first),
+              fs::path(entry.first).extension() == ".pkm")
+        << "--emit-pir: " << entry.first;
+  EXPECT_EQ(p.cacheFiles(), files);
 }
 
+// --no-module-cache reads and writes nothing of the cache: no module file
+// and none of the backend's entries (the mlir backend wrote its bitcode
+// there, which the next run found stale, and read it: a damaged entry was
+// reported and written again), so it makes no directory either.
 TEST(Pkm, NoModuleCacheNeverReadsOrWrites) {
   REQUIRE_BACKEND();
   Project p("nocache");
@@ -706,12 +773,22 @@ TEST(Pkm, NoModuleCacheNeverReadsOrWrites) {
   EXPECT_TRUE(contains(r.out, kExpected)) << r.out;
   EXPECT_TRUE(contains(r.out, "module base: cache not read")) << r.out;
   EXPECT_FALSE(contains(r.out, "wrote")) << r.out;
-  EXPECT_TRUE(p.pkmEntries().empty());
-  ASSERT_EQ(p.runMain().exitCode, 0);
+  EXPECT_FALSE(fs::exists(p.cache()));
+  r = p.runMain("--verbose");
+  ASSERT_EQ(r.exitCode, 0) << r.out;
+  EXPECT_FALSE(contains(r.out, "bitcode cache")) << r.out;
   EXPECT_EQ(p.pkmEntries().size(), 2u);
+  const auto bitcode = p.cacheFiles(".bc");
+  ASSERT_FALSE(bitcode.empty());
+  for (const auto &entry : bitcode)
+    writeFile(p.cache() / entry.first, "damaged");
+  const auto files = p.cacheFiles();
   r = p.runMain("--no-module-cache --verbose");
   ASSERT_EQ(r.exitCode, 0) << r.out;
+  EXPECT_TRUE(contains(r.out, kExpected)) << r.out;
   EXPECT_TRUE(contains(r.out, "module base: cache not read")) << r.out;
+  EXPECT_FALSE(contains(r.out, "bitcode cache")) << r.out;
+  EXPECT_EQ(p.cacheFiles(), files);
 }
 
 // A slice's elements copied to the heap are warned about when the code is

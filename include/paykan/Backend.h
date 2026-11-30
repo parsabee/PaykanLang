@@ -86,6 +86,13 @@ struct Input {
   /// --verbose: where a backend with a cache of its own says, one line
   /// each, why it did not use an entry it found (null: say nothing).
   std::ostream *Verbose = nullptr;
+  /// Whether a backend with a cache of its own reads its entries, as the
+  /// driver reads the module files of the cache: --rebuild-modules and
+  /// --no-module-cache clear it.
+  bool ReadCache = true;
+  /// Whether it writes them: --no-module-cache clears it, and nothing is
+  /// written to the cache.
+  bool WriteCache = true;
 };
 
 struct EmitOptions {

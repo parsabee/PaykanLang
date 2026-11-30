@@ -109,8 +109,9 @@ PAYKAN_PLUGIN_EXPORT const PaykanPlugin *paykan_plugin_init(const PaykanHost *h)
 
 [`plugins/pir-for-backends.md`](plugins/pir-for-backends.md) describes what
 arrives in `PaykanBackendInput`: the program as PIR text (every module, main
-module first, already verified), the input file, the project root and the
-optimisation level. The semantics of every item and instruction, the runtime
+module first, already verified), the input file, the project root, the
+optimisation level, and whether a cache of the backend's own is read and
+written. The semantics of every item and instruction, the runtime
 ABI the generated code calls into, and the ownership rules the lowering has
 already applied are in [`pir.md`](pir.md). A backend may rely on everything
 the verifier checks (§9 there). Generated code links `libpaykan_runtime.a`
@@ -250,6 +251,7 @@ public:
 | `Objects` | the object files and archives of `--object`, which define the program's `native fn`s (the `$c.` externs, [`pir.md`](pir.md) §3); a native backend links them |
 | `Compiled` | for a backend with `CompileModules`: by module name, the code `compileModule` made of each module the program's PIR declares (compiled declarations, [`pir.md`](pir.md) §3); the backend links what the program uses of it |
 | `Verbose` | `--verbose`: where a backend with a cache of its own says, one line each, why it did not use an entry it found; null otherwise |
+| `ReadCache`, `WriteCache` | whether a backend with a cache of its own reads its entries (`--rebuild-modules` and `--no-module-cache` clear it) and writes them (`--no-module-cache` clears it), as the driver does the module files of the cache: under `--no-module-cache` nothing in the cache is read or written |
 
 A PIR program is a plain data structure
 ([`include/paykan/pir/PIR.h`](../include/paykan/pir/PIR.h)): modules hold
