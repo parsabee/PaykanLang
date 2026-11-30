@@ -402,7 +402,7 @@ spelled so wherever it is in a type, `(int) -> async Task<int>`, as a class
 may be named `Task`), bit 3 for one that waits (a `lock` block cannot call
 it: it takes a lock, runs a `parallel for`, awaits a task or blocks on
 input, itself or through its calls, or it calls what its module could not
-resolve; docs/design/concurrency.md, "`locked` and `lock` blocks"); a reader
+resolve; docs/design/concurrency.md, "`mutex` and `lock` blocks"); a reader
 rejects any other bit,
 and a record without it is none of these.  It tells an importer
 what a call of the function does though another module compiles it: it

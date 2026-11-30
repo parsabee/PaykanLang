@@ -3,7 +3,7 @@
 // unique reference nothing writes; every qualifier adds something: `mutable`
 // writes through the owner, `shared` several owners, `shared mutable` several
 // owners with writes, `atomic shared` an object frozen for every thread,
-// `locked mutable` an object written under a lock.  The conversions between
+// `mutex` an object written under a lock.  The conversions between
 // them; a `view` parameter taking every form; a `shared mutable` field, which
 // keeps its writes under a `mutable` root and under an immutable one.
 // expect-stdout: a #1
@@ -57,7 +57,7 @@ fn main() -> int {
   let f: atomic shared = Node(5, "f");  // frozen for every thread: from a temporary or by `move`
   io::println(describe(f));
 
-  let l: locked mutable = Node(6, "l");     // written under its lock, in an `inout` block
+  let l: mutex = Node(6, "l");     // written under its lock, in an `inout` block
   lock l as c: inout {
     c.id = 66;
   }

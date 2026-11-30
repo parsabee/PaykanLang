@@ -8,7 +8,7 @@
 // graph, taken once every body and instantiation is checked, and importers
 // read it from the module's interface.
 //
-// The same scan answers for a `lock` block ("`locked` and `lock` blocks"):
+// The same scan answers for a `lock` block ("`mutex` and `lock` blocks"):
 // it calls nothing that may wait, a function that takes a lock, runs a
 // `parallel for`, awaits a task or blocks on input, itself or through its
 // calls, and nothing the compiler cannot resolve, which may do any of
@@ -43,7 +43,7 @@ bool isParSafeNative(const std::string &symbol) {
   // an error a Buffer reports; a panic, which ends the program whichever
   // thread makes it.
   for (const char *prefix :
-       {"PaykanString_", "PaykanBuffer_", "PaykanAtomic", "PaykanLocked_",
+       {"PaykanString_", "PaykanBuffer_", "PaykanAtomic", "PaykanMutex_",
         "Paykan_mem_", "Paykan_panic_", "Paykan_unreachable_", "Paykan_error_"})
     if (symbol.starts_with(prefix))
       return true;
@@ -296,7 +296,7 @@ struct Sema::ParSafety {
   /// Destroying an object runs its `__deinit__`s (#378).  An object dies in
   /// the code that made it or in what that code hands it to, so the ones a
   /// function may destroy are the ones it makes (makes), and what it can
-  /// write that was made anywhere (drops): the contents of a `locked mutable`
+  /// write that was made anywhere (drops): the contents of a `mutex`
   /// cell it has `inout`, and what a `parallel for` body writes of the
   /// enclosing function.
   ///

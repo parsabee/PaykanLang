@@ -94,9 +94,9 @@ bool Sema::checkParallelRead(const ast::Expr *node, const std::string &name,
   // counted by the body.
   if (ast::Type *elem = bufferElementType(ty); elem && value(elem))
     return true;
-  // A handle: a `locked` cell or an `atomic shared` object.
+  // A handle: a `mutex` cell or an `atomic shared` object.
   if (const ast::Qualifier q = qualifierOfVar(name);
-      q.Form == ast::QualForm::Locked || q.Form == ast::QualForm::AtomicShared)
+      q.Form == ast::QualForm::Mutex || q.Form == ast::QualForm::AtomicShared)
     return true;
   ast::Type *elem = nullptr;
   if (auto *a = ast::dyn_cast<ast::ArrayType>(ty))
@@ -839,7 +839,7 @@ bool Sema::isCopyablePart(ast::Type *ty, ast::Qualifier q, std::string *why) {
   if (ty && ast::isRefType(ty))
     return q.Form == ast::QualForm::Shared ||
            q.Form == ast::QualForm::AtomicShared ||
-           q.Form == ast::QualForm::Locked;
+           q.Form == ast::QualForm::Mutex;
   return isCopyable(ty, why);
 }
 
@@ -1244,7 +1244,7 @@ std::string Sema::uncrossable(ast::Type *ty, ast::Qualifier q,
     return (path.empty() && !held ? std::string()
                                   : at("'" + qualifiedName(q, ty) + "': ")) +
            "a 'shared' reference is aliased on its own thread";
-  if (q.Form == ast::QualForm::Locked || q.Form == ast::QualForm::AtomicShared)
+  if (q.Form == ast::QualForm::Mutex || q.Form == ast::QualForm::AtomicShared)
     return ""; // a handle: its contents were checked when it was made
   auto *ct = ast::dyn_cast<ast::ClassType>(ty);
   if (!ct || ct == Ctx.getStrTy())
@@ -1439,7 +1439,7 @@ bool Sema::checkAsyncMethodCall(const ast::MethodCallExpr *call,
   // unless it is frozen (a handle, which the task holds a reference of its
   // own to) nothing else may touch it meanwhile, which the caller's waiting
   // in place guarantees.  A conditional is each of its branches.  (The
-  // contents of a `locked` object are reached in a `lock` block only, a
+  // contents of a `mutex` object are reached in a `lock` block only, a
   // borrow there.)
   bool handles = true;
   const std::function<bool(const ast::Expr *)> crosses =
@@ -1536,7 +1536,7 @@ bool Sema::checkSendArgs(ast::SourceLocation loc,
                        ast::isa<ast::SubscriptExpr>(inner) ||
                        ast::isa<ast::TupleIndexExpr>(inner);
     const std::string text = placeText(inner);
-    // A handle (`locked`, `atomic shared`) is copied; a `shared`
+    // A handle (`mutex`, `atomic shared`) is copied; a `shared`
     // reference never crosses; a unique one (`mutable` or not) crosses by
     // `move`, or as a temporary of the caller's.
     if (ast::isRefType(ty)) {
@@ -1548,7 +1548,7 @@ bool Sema::checkSendArgs(ast::SourceLocation loc,
         ok = false;
         continue;
       }
-      if (q.Form == ast::QualForm::Locked ||
+      if (q.Form == ast::QualForm::Mutex ||
           q.Form == ast::QualForm::AtomicShared)
         continue; // a handle: another reference to the same cell or object
       if (place && !moved) {
@@ -1688,7 +1688,7 @@ bool Sema::checkBorrowQualifiers(const ast::ParamModes &modes,
     // a `mutable` T takes a unique one, a `view` of one any form.
     const ast::Qualifier want = i < quals.size() ? quals[i] : ast::Qualifier{};
     const bool copied =
-        want.isSharedForm() || want.Form == ast::QualForm::Locked;
+        want.isSharedForm() || want.Form == ast::QualForm::Mutex;
     if (want.FromArgument &&
         ((modes.mode(i) == ast::ParamMode::Inout && !want.isUnique()) ||
          (modes.mode(i) == ast::ParamMode::View && copied))) {
@@ -1724,11 +1724,13 @@ bool Sema::checkBorrowQualifiers(const ast::ParamModes &modes,
       ok = false;
       continue;
     }
-    if (q.Form == ast::QualForm::Locked) {
+    if (q.Form == ast::QualForm::Mutex) {
       std::string msg = "'";
       msg += text;
-      msg += "' is 'locked': a cell's contents are reached in a 'lock' "
-             "block, not borrowed by '";
+      msg += "' is a '";
+      msg += qualifiedName(q, ty);
+      msg += "': a cell's contents are reached in a 'lock' block, not "
+             "borrowed by '";
       msg += mode;
       msg += "' parameter '";
       msg += modes.name(i);
@@ -2755,31 +2757,21 @@ bool Sema::checkQualifierApplies(ast::Qualifier q, ast::Type *inner,
       return false;
     }
     return true;
-  case ast::QualForm::Locked:
+  case ast::QualForm::Mutex:
     if (!ast::isRefType(inner)) {
       error(loc, std::string("'") + q.spelling() +
                      "' holds an object for now, not '" + typeName(inner) +
                      "': wrap the value in a class");
       return false;
     }
-    // The lock buys the writes: without `mutable` it locks what nothing
-    // writes, which a frozen object gives with no lock.
-    if (!q.Mutable)
-      warning(loc, lockedUnwrittenWarning(typeName(inner)));
     return true;
   }
   return true;
 }
 
-std::string Sema::lockedUnwrittenWarning(const std::string &type) {
-  return "'locked " + type +
-         "' locks an object nothing writes; 'atomic shared " + type +
-         "' is read from every thread with no lock";
-}
-
 bool Sema::isArgumentForm(ast::Qualifier q, ast::Type *ty) const {
   if (!CurrentInstanceArgs || !ty || q.isUnique() ||
-      !(q.isSharedForm() || q.Form == ast::QualForm::Locked))
+      !(q.isSharedForm() || q.Form == ast::QualForm::Mutex))
     return false;
   for (const ast::Type *a : *CurrentInstanceArgs)
     if (const auto *qt = ast::dyn_cast<ast::QualifiedType>(a);
@@ -2821,7 +2813,7 @@ bool Sema::checkPartQualifier(ast::Qualifier q, PartKind kind,
   case PartKind::TypeArgument:
     // A template's code reaches its `T` as it is: a cell's contents are
     // reached in a `lock` block, which it does not know.
-    if (q.Form == ast::QualForm::Locked) {
+    if (q.Form == ast::QualForm::Mutex) {
       error(loc, spelled +
                      " cannot qualify a type argument yet: a cell's contents "
                      "are reached in a 'lock' block, which a template's code "
@@ -2846,7 +2838,7 @@ bool Sema::checkPartQualifier(ast::Qualifier q, PartKind kind,
     return true;
   case PartKind::FunctionPart:
     if (q.Form == ast::QualForm::AtomicShared ||
-        q.Form == ast::QualForm::Locked) {
+        q.Form == ast::QualForm::Mutex) {
       error(loc, spelled +
                      " cannot qualify a function type's parameter or result "
                      "yet: it takes 'mutable', 'shared' or 'shared mutable'");
@@ -2954,7 +2946,7 @@ bool Sema::checkQualifiedFlow(ast::Qualifier dst, ast::Expr *src,
     };
     branches(te);
     if (ok && materialize &&
-        (dst.Form == ast::QualForm::Locked ||
+        (dst.Form == ast::QualForm::Mutex ||
          dst.Form == ast::QualForm::AtomicShared) &&
         anyNew && anyForm) {
       error(loc, "a conditional flowing into " + what + " (" +
@@ -2999,18 +2991,18 @@ bool Sema::checkQualifiedFlow(ast::Qualifier dst, ast::Expr *src,
   const bool place = isCopyPlace(inner);
   const ast::Qualifier sq = qualifierOf(src);
   // The conversions: a unique reference flows into any form, and gains
-  // `mutable` only by `move` (or as a temporary, which nobody else holds); a
-  // `shared` reference, a frozen object and a cell convert only as they
-  // are.
+  // `mutable` only by `move` (or as a temporary, which nobody else holds),
+  // so becomes a `mutex`, which is mutable, only so; a `shared` reference, a
+  // frozen object and a cell convert only as they are.
   bool ok = value || sq == dst;
   if (!ok && sq.Form == ast::QualForm::Unique)
     ok = sq.Mutable || !dst.Mutable || moved || !place;
   if (!ok) {
     // The slot by its form: its type may be wider than the value's (an
     // `Obj`, a superclass).
-    // (A `locked` form is a cell's.)
+    // (A `mutex` form is a cell's.)
     auto noun = [](const ast::Qualifier &q) {
-      return q.Form == ast::QualForm::Locked ? "' cell" : "' reference";
+      return q.Form == ast::QualForm::Mutex ? "' cell" : "' reference";
     };
     const std::string slot =
         dst.isUnique() && !dst.Mutable
@@ -3018,10 +3010,14 @@ bool Sema::checkQualifiedFlow(ast::Qualifier dst, ast::Expr *src,
             : std::string("a '") + dst.spelling() + noun(dst);
     error(loc, "cannot store a '" + qualifiedName(sq, ty) + "' in " + what +
                    ", " + slot + ": " +
-                   (sq.Form == ast::QualForm::Unique
-                        ? "a reference gains 'mutable' only by 'move'"
-                        : std::string("a '") + sq.spelling() + noun(sq) +
-                              " is stored only as '" + sq.spelling() + "'"));
+                   (sq.Form != ast::QualForm::Unique
+                        ? std::string("a '") + sq.spelling() + noun(sq) +
+                              " is stored only as '" + sq.spelling() + "'"
+                    : dst.Form == ast::QualForm::Mutex
+                        ? std::string("a reference becomes a 'mutex' only by "
+                                      "'move'")
+                        : std::string("a reference gains 'mutable' only by "
+                                      "'move'")));
     return false;
   }
   if (materialize && !value && !materializeFlow(dst, src, loc))
@@ -3314,10 +3310,8 @@ static std::string immutableText(const std::string &what,
            "'; write 'shared mutable " + ty + "' to change it)";
   case ast::QualForm::AtomicShared:
     return what + " is frozen (an 'atomic shared " + ty + "')";
-  case ast::QualForm::Locked:
-    return what + " is 'locked " + ty +
-           "', whose contents are never written; declare it 'locked mutable " +
-           ty + "' to change them in a 'lock' block";
+  case ast::QualForm::Mutex: // mutable always
+    break;
   }
   return "";
 }
@@ -3372,8 +3366,8 @@ std::string Sema::constPlace(const ast::Expr *e) {
   // and so are the objects it holds.  A unique link that is immutable is
   // so because of its root, which is what to change, as is a `shared mutable`
   // field read under an immutable root: the walk reports the first link
-  // that is immutable by its own declaration, else the root.  A `locked`
-  // cell's contents are reached in a `lock` block (checkNotLocked).
+  // that is immutable by its own declaration, else the root.  A `mutex`
+  // cell's contents are reached in a `lock` block (checkNotMutex).
   bool throughObject = false; // an object reached from the value
   for (const ast::Expr *p = e;;) {
     ast::Type *ty = const_cast<ast::Expr *>(p)->getResolvedType();
@@ -3389,7 +3383,7 @@ std::string Sema::constPlace(const ast::Expr *e) {
         return "";
       }
       const ast::Qualifier q = qualifierOfVar(id->getName());
-      if (q.Form == ast::QualForm::Locked)
+      if (q.Form == ast::QualForm::Mutex)
         return "";
       return q.isConst()
                  ? immutableText("'" + id->getName() + "'", q, typeName(ty))
@@ -3399,7 +3393,7 @@ std::string Sema::constPlace(const ast::Expr *e) {
     if (ref) {
       throughObject = true;
       const ast::Qualifier q = qualifierOf(p);
-      if (!q.isConst() || q.Form == ast::QualForm::Locked)
+      if (!q.isConst() || q.Form == ast::QualForm::Mutex)
         return "";
       // A slot of a type argument's form, `value: T` with T = `shared Node`:
       // a template's `inout T` replaces the reference whole.
@@ -3461,7 +3455,7 @@ ast::Qualifier Sema::elementQualifier(const ast::Expr *e) {
   return {};
 }
 
-bool Sema::checkNotLocked(const ast::Expr *place, ast::SourceLocation loc) {
+bool Sema::checkNotMutex(const ast::Expr *place, ast::SourceLocation loc) {
   if (!place || place == LockOperand)
     return true;
   if (const auto *te =
@@ -3470,14 +3464,17 @@ bool Sema::checkNotLocked(const ast::Expr *place, ast::SourceLocation loc) {
       if (b == place)
         return true;
   // A conditional reaches each branch's contents (#368): qualifierOf holds
-  // it in its true branch's form, which a `locked` false branch is not.
+  // it in its true branch's form, which a `mutex` false branch is not.
   if (const auto *te = ast::dyn_cast<ast::TernaryExpr>(place))
-    return checkNotLocked(te->getTrueExpr(), loc) &&
-           checkNotLocked(te->getFalseExpr(), loc);
-  if (qualifierOf(place).Form != ast::QualForm::Locked)
+    return checkNotMutex(te->getTrueExpr(), loc) &&
+           checkNotMutex(te->getFalseExpr(), loc);
+  const ast::Qualifier q = qualifierOf(place);
+  if (q.Form != ast::QualForm::Mutex)
     return true;
   const std::string text = placeText(place);
-  error(loc, "'" + text + "' is 'locked': reach its contents in 'lock " + text +
+  error(loc, "'" + text + "' is a '" +
+                 qualifiedName(q.form(), place->getResolvedType()) +
+                 "': reach its contents in 'lock " + text +
                  " as c: view { }' (or 'inout')");
   return false;
 }

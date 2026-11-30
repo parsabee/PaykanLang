@@ -3,7 +3,7 @@
 // Sema tests: the concurrency prototype's checks (docs/design/concurrency.md;
 // src/Sema/SemaConcurrency.cpp and the visitors in Sema.cpp that call it):
 // `async fn` and `await`, the send check, `Copyable`, `parallel for`
-// bodies, `atomic` places and `locked mutable` cells.  The programs of
+// bodies, `atomic` places and `mutex` cells.  The programs of
 // samples/concurrency are the map; each diagnostic's text is the compiler's.
 
 #include "TestUtils.h"
@@ -1044,7 +1044,7 @@ fn main() -> int {
 
 // What crosses: a moved unique reference, a temporary (`move` before one
 // does nothing), a class whose reference field is a handle, a cell's
-// handle and the handles of an `atomic shared` object and a `locked mutable`
+// handle and the handles of an `atomic shared` object and a `mutex`
 // cell, each copied into any number of tasks, and a `Str` temporary.
 TEST(Concurrency, HandlesAndTemporariesCrossToATask) {
   auto r = semaCheck(R"(class Cache { hits: atomic int; }
@@ -1055,7 +1055,7 @@ async fn consume(n: Node) -> int { return n.id; }
 async fn run(j: Job, x: int) -> int { j.cache.hits += 1; return j.name.len() + x; }
 async fn cell(c: atomic int) -> int { return c; }
 async fn frozen(n: atomic shared Node) -> int { return n.id; }
-async fn guarded(c: locked mutable Counts) -> int { lock c as v: inout { v.total += 1; } return 1; }
+async fn guarded(c: mutex Counts) -> int { lock c as v: inout { v.total += 1; } return 1; }
 async fn opt(n: Node?) -> int { return 1; }
 async fn name(s: Str) -> int { return s.len(); }
 fn main() -> int {
@@ -1071,7 +1071,7 @@ fn main() -> int {
   let fr: atomic shared Node = Node(5);
   let t7 = frozen(fr);
   let t8 = frozen(fr);
-  let lk: locked mutable Counts = Counts(0);
+  let lk: mutex Counts = Counts(0);
   let t9 = guarded(lk);
   let t10 = guarded(lk);
   let o = Node(6);
@@ -1086,11 +1086,11 @@ fn main() -> int {
   EXPECT_EQ(r.ErrorCount, 0u) << r.Diagnostics;
 }
 
-// At a conversion to `atomic shared` or `locked mutable`, the object is frozen
+// At a conversion to `atomic shared` or `mutex`, the object is frozen
 // or made a cell with everything it holds, so the send check runs on its
 // fields, named by path.  A unique value converts, moved or a temporary,
 // `mutable` or not.
-TEST(Concurrency, SendCheckAtAConversionToAtomicSharedOrLocked) {
+TEST(Concurrency, SendCheckAtAConversionToAtomicSharedOrMutex) {
   auto r = semaCheck(R"(class Cache { hits: int; }
 class Job { name: Str; cache: shared Cache; }
 class Holder { job: Job; }
@@ -1099,12 +1099,12 @@ class Any { o: Obj; }
 class Node { id: int; }
 fn main() -> int {
   let k: atomic shared Holder = Holder(Job("k", Cache(2)));
-  let l: locked mutable Holder = Holder(Job("l", Cache(3)));
-  let m: locked mutable Fun = Fun(fn() => 1);
+  let l: mutex Holder = Holder(Job("l", Cache(3)));
+  let m: mutex Fun = Fun(fn() => 1);
   let a: atomic shared Any = Any(Node(0));
   let n = Node(1);
   let f: atomic shared Node = move n;
-  let g: locked mutable Node = Node(2);
+  let g: mutex Node = Node(2);
   let h: atomic shared Node = Node(3);
   let c: mutable Node = Node(4);
   let v: atomic shared Node = move c;
@@ -1120,11 +1120,10 @@ fn main() -> int {
         "shared': " +
         shared)
            .c_str(),
-       (":9:3: error: cannot make 'Holder(...)' (a 'Holder') 'locked "
-        "mutable': " +
+       (":9:3: error: cannot make 'Holder(...)' (a 'Holder') 'mutex': " +
         shared)
            .c_str(),
-       ":10:3: error: cannot make 'Fun(...)' (a 'Fun') 'locked mutable': field "
+       ":10:3: error: cannot make 'Fun(...)' (a 'Fun') 'mutex': field "
        "'f' is a function value, whose captures are not known",
        ":11:3: error: cannot make 'Any(...)' (an 'Any') 'atomic shared': field "
        "'o' is an 'Obj', which may be any class"});
@@ -1194,7 +1193,7 @@ fn main() -> int {
 // -- `parallel for`
 
 // A body reads the enclosing function's values, arrays of values, `atomic`
-// variables and handles (an `atomic shared` object's fields, a `locked mutable`
+// variables and handles (an `atomic shared` object's fields, a `mutex`
 // cell under a `lock`), declares what it likes, changes an outer number by
 // a reduction (`+=`, `-=`, `*=`, under an `if`, a `match` or an inner loop
 // too), bumps an atomic, and writes an `inout` or outer array at the loop's
@@ -1222,7 +1221,7 @@ fn main() -> int {
   ys = [0.0; 100];
   hits: atomic int = 0;
   let cfg: atomic shared Config = Config(0, 50);
-  let counts: locked mutable Counts = Counts(0);
+  let counts: mutex Counts = Counts(0);
   let st: atomic shared Stats = Stats(0);
   total = 0;
   prod = 1;
@@ -1625,7 +1624,7 @@ fn twice(x) => x + x;
 fn main() -> int {
   s = 0;
   parallel for i in 0..4 { s += sq(i) + same(i); }
-  let c: locked mutable = C(0);
+  let c: mutex = C(0);
   parallel for i in 0..2 {
     lock c as v: inout {
       v.x = twice(1);
@@ -2076,7 +2075,7 @@ fn main() -> int {
                 ":9:3: error: 'atomic' holds a number, a 'bool', a 'char' or a "
                 "fixed array of them, "
                 "not 'Str': an object crosses threads as 'atomic shared "
-                "Str' (frozen) or 'locked mutable Str'",
+                "Str' (frozen) or 'mutex Str'",
                 (":11:3" + bnReads).c_str(), (":12:3" + bnReads).c_str(),
                 (":13:3" + bnReads).c_str(), (":14:3" + hitsReads).c_str(),
                 (":15:3" + hitsReads).c_str(), (":16:3" + hitsReads).c_str(),
@@ -2129,29 +2128,29 @@ fn main() -> int {
   expectCleanLines(r, {":13:", ":14:"});
 }
 
-// -- `locked`
+// -- `mutex`
 
-// A `locked mutable` cell is made where a unique object flows into a `locked
-// mutable` slot (a variable, a parameter, a field, a result); its handle copies
+// A `mutex` cell is made where a unique object flows into a `mutex`
+// slot (a variable, a parameter, a field, a result); its handle copies
 // into tasks, variables and parallel bodies, and its contents are reached
 // in a `lock` block: `inout` to change them, `view` to read.
-TEST(Concurrency, LockedCells) {
+TEST(Concurrency, MutexCells) {
   auto r = semaCheck(R"(class Counts { hits: int[16]; total: int; }
-class Holder { cell: locked mutable Counts; }
-async fn record(counts: locked mutable Counts, id: int, n: int) -> int {
+class Holder { cell: mutex Counts; }
+async fn record(counts: mutex Counts, id: int, n: int) -> int {
   for i in 0..n {
     lock counts as c: inout { c.hits[(id + i) % 16] += 1; c.total += 1; }
   }
   return id;
 }
-fn total(counts: locked mutable Counts) -> int {
+fn total(counts: mutex Counts) -> int {
   sum = 0;
   lock counts as v: view { for i in 0..16 { sum += v.hits[i]; } sum += v.total; }
   return sum;
 }
-fn make() -> locked mutable Counts { return Counts([0; 16], 0); }
+fn make() -> mutex Counts { return Counts([0; 16], 0); }
 fn main() -> int {
-  let counts: locked mutable Counts = Counts([0; 16], 0);
+  let counts: mutex Counts = Counts([0; 16], 0);
   let a = record(counts, 1, 10);
   let b = record(counts, 2, 10);
   let ids = await a + await b;
@@ -2165,21 +2164,21 @@ fn main() -> int {
   EXPECT_EQ(r.ErrorCount, 0u) << r.Diagnostics;
 }
 
-// What `locked` refuses: reaching the contents outside a `lock` block (a
+// What `mutex` refuses: reaching the contents outside a `lock` block (a
 // field read, an element, a compound assignment, an element write), a
 // borrow of the cell by a `view` or `inout` parameter, the handle in a
 // unique slot; inside a `lock` block, a write through a `view` binding,
 // `await`, another `lock`, a `parallel for`, `return`, `break` and
-// `continue`; a `lock` of what is not `locked`; and a `locked mutable` value
+// `continue`; a `lock` of what is not a `mutex`; and a `mutex` of a value
 // (the prototype locks objects).
-TEST(Concurrency, LockedRules) {
+TEST(Concurrency, MutexRules) {
   auto r = semaCheck(R"(class Counts { hits: int[16]; total: int; }
 async fn ping(n: int) -> int { return n; }
 fn look(c: view Counts) -> int { return c.total; }
 fn change(c: inout Counts) { c.total = 1; }
 fn take(c: Counts) -> int { return c.total; }
 fn main() -> int {
-  let counts: locked mutable Counts = Counts([0; 16], 0);
+  let counts: mutex Counts = Counts([0; 16], 0);
   let t = counts.total;
   let h = counts.hits[0];
   counts.total += 1;
@@ -2200,107 +2199,43 @@ fn main() -> int {
   for i in 0..2 { lock counts as c: inout { continue; } }
   let n = 3;
   lock n as m: inout { }
-  let k: locked mutable int = 1;
+  let k: mutex int = 1;
   let o = Counts([0; 16], 0);
   lock o as m: inout { }
   return 0;
 })");
   EXPECT_EQ(r.ErrorCount, 18u) << r.Diagnostics;
-  const std::string reach =
-      ": error: 'counts' is 'locked': reach its contents in 'lock counts as "
-      "c: view { }' (or 'inout')";
-  const std::string borrowed =
-      ": error: 'counts' is 'locked': a cell's contents are reached in a "
-      "'lock' block, not borrowed by '";
-  const std::string notLocked =
-      "' is not 'locked': a 'lock' block takes a 'locked' variable, field or "
+  const std::string reach = ": error: 'counts' is a 'mutex Counts': reach its "
+                            "contents in 'lock counts as "
+                            "c: view { }' (or 'inout')";
+  const std::string borrowed = ": error: 'counts' is a 'mutex Counts': a "
+                               "cell's contents are reached in a "
+                               "'lock' block, not borrowed by '";
+  const std::string notMutex =
+      "' is not a 'mutex': a 'lock' block takes a 'mutex' variable, field or "
       "parameter";
   expectErrors(
-      r,
-      {(":8:11" + reach).c_str(), (":9:11" + reach).c_str(),
-       (":10:3" + reach).c_str(), (":11:3" + reach).c_str(),
-       (":12:8" + borrowed + "view' parameter 'c' of 'look'").c_str(),
-       (":13:10" + borrowed + "inout' parameter 'c' of 'change'").c_str(),
-       ":14:8: error: cannot store a 'locked mutable Counts' in parameter 1 of "
-       "'take', a unique reference: a 'locked mutable' cell is stored only "
-       "as 'locked mutable'",
-       ":16:5: error: 'c' is a 'view' local; cannot assign to its field "
-       "'total'",
-       ":17:5: error: 'c' is a 'view' local; cannot assign to its elements",
-       ":19:13: error: 'await' cannot be used in a 'lock' block: the task "
-       "would wait while it holds the lock",
-       ":20:5: error: a 'lock' block cannot hold another 'lock'",
-       ":21:14: error: a 'parallel for' cannot run in a 'lock' block",
-       ":22:5: error: 'return' cannot leave a 'lock' block",
-       ":24:45: error: 'break' cannot leave a 'lock' block",
-       ":25:45: error: 'continue' cannot leave a 'lock' block",
-       (":27:8: error: 'n" + notLocked).c_str(),
-       ":28:3: error: 'locked mutable' holds an object for now, not 'int': "
-       "wrap the value in a class",
-       (":30:8: error: 'o" + notLocked).c_str()});
-}
-
-// The lock buys the writes: `locked T` without `mutable` locks an object
-// nothing writes, which `atomic shared T` gives with no lock, so each
-// declaration of one (a variable, a field, a parameter, a result) is a
-// warning, not an error.  Its contents are still read in a `lock ... as v:
-// view` block; a `lock ... as v: inout` block, or a write outside any
-// block, is refused, naming the `locked mutable T` to declare; and the two
-// forms of cell convert into neither.
-TEST(Concurrency, ALockedCellWithoutMutableWarns) {
-  auto r = semaCheck(R"(class Counts { hits: int[16]; total: int; }
-class Holder { cell: locked Counts; }
-fn read(c: locked Counts) -> int { n = 0; lock c as v: view { n = v.total; } return n; }
-fn give() -> locked Counts { return Counts([0; 16], 0); }
-fn main() -> int {
-  let counts: locked Counts = Counts([0; 16], 0);
-  lock counts as c: inout { c.total += 1; }
-  counts.total += 1;
-  let h = Holder(give());
-  lock h.cell as c: inout { c.total = 1; }
-  let other = counts;
-  lock other as c: inout { }
-  let m: locked mutable Counts = Counts([0; 16], 0);
-  let k: locked Counts = m;
-  let j: locked mutable Counts = counts;
-  return read(counts) + read(h.cell);
-})");
-  EXPECT_EQ(r.ErrorCount, 6u) << r.Diagnostics;
-  const std::string warns =
-      ": warning: 'locked Counts' locks an object nothing writes; 'atomic "
-      "shared Counts' is read from every thread with no lock";
-  for (const std::string &diag :
-       {":2:16" + warns, ":3:9" + warns, ":4:1" + warns, ":6:3" + warns,
-        ":14:3" + warns})
-    EXPECT_NE(r.Diagnostics.find(diag), std::string::npos) << diag << "\n"
-                                                           << r.Diagnostics;
-  EXPECT_EQ(countWarnings(r), 5u) << r.Diagnostics;
-  const std::string never =
-      "' is 'locked Counts', whose contents are never written; declare it "
-      "'locked mutable Counts' ";
-  expectErrors(
-      r,
-      {(":7:18: error: 'counts" + never +
-        "for a 'lock ... as c: inout' "
-        "block")
-           .c_str(),
-       (std::string(":8:3: error: 'counts' is 'locked': reach its contents "
-                    "in 'lock counts as c: view { }' (or 'inout')"))
-           .c_str(),
-       (":10:18: error: 'h.cell" + never +
-        "for a 'lock ... as c: inout' "
-        "block")
-           .c_str(),
-       (":12:17: error: 'other" + never +
-        "for a 'lock ... as c: inout' "
-        "block")
-           .c_str(),
-       ":14:3: error: cannot store a 'locked mutable Counts' in variable 'k', "
-       "a 'locked' cell: a 'locked mutable' cell is stored only as 'locked "
-       "mutable'",
-       ":15:3: error: cannot store a 'locked Counts' in variable 'j', a "
-       "'locked mutable' cell: a 'locked' cell is stored only as 'locked'"});
-  expectCleanLines(r, {":16:"});
+      r, {(":8:11" + reach).c_str(), (":9:11" + reach).c_str(),
+          (":10:3" + reach).c_str(), (":11:3" + reach).c_str(),
+          (":12:8" + borrowed + "view' parameter 'c' of 'look'").c_str(),
+          (":13:10" + borrowed + "inout' parameter 'c' of 'change'").c_str(),
+          ":14:8: error: cannot store a 'mutex Counts' in parameter 1 of "
+          "'take', a unique reference: a 'mutex' cell is stored only "
+          "as 'mutex'",
+          ":16:5: error: 'c' is a 'view' local; cannot assign to its field "
+          "'total'",
+          ":17:5: error: 'c' is a 'view' local; cannot assign to its elements",
+          ":19:13: error: 'await' cannot be used in a 'lock' block: the task "
+          "would wait while it holds the lock",
+          ":20:5: error: a 'lock' block cannot hold another 'lock'",
+          ":21:14: error: a 'parallel for' cannot run in a 'lock' block",
+          ":22:5: error: 'return' cannot leave a 'lock' block",
+          ":24:45: error: 'break' cannot leave a 'lock' block",
+          ":25:45: error: 'continue' cannot leave a 'lock' block",
+          (":27:8: error: 'n" + notMutex).c_str(),
+          ":28:3: error: 'mutex' holds an object for now, not 'int': "
+          "wrap the value in a class",
+          (":30:8: error: 'o" + notMutex).c_str()});
 }
 
 // -- Heap buffers of the enclosing function
@@ -2810,38 +2745,40 @@ fn main() -> int {
 
 TEST(Concurrency, ACellsContentsAreNotBorrowedOrReadPastIt) {
   auto r = semaCheck(R"(class N { v: int; }
-class A { inner: locked mutable N; }
-class W { c: locked mutable N; }
-fn nested(a: locked mutable A) -> int {
+class A { inner: mutex N; }
+class W { c: mutex N; }
+fn nested(a: mutex A) -> int {
   x = 0;
   lock a.inner as v: view { x = v.v; }
   return x;
 }
-fn viewOf(l: locked mutable N) -> int { v: view N = l; return v.v; }
-fn inoutOf(l: locked mutable N) -> int { v: inout N = l; v.v = 1; return 0; }
+fn viewOf(l: mutex N) -> int { v: view N = l; return v.v; }
+fn inoutOf(l: mutex N) -> int { v: inout N = l; v.v = 1; return 0; }
 fn result(w: view W) -> view N { return w.c; }
-fn eq(a: locked Str, b: locked Str) -> bool { return a == b; }
-fn add(a: locked Str) -> Str { return a + "x"; }
-fn text(a: locked Str) -> Str { return Str(a); }
+fn eq(a: mutex Str, b: mutex Str) -> bool { return a == b; }
+fn add(a: mutex Str) -> Str { return a + "x"; }
+fn text(a: mutex Str) -> Str { return Str(a); }
 fn none() -> int {
-  o: locked mutable N? = None;
+  o: mutex N? = None;
   x = 0;
   lock o as v: view { x = 1; }
   return x;
 }
 fn main() -> int { return 0; }
 )");
-  expectErrors(
-      r, {":6:8: error: 'a' is 'locked'", ":9:41: error: 'l' is 'locked'",
-          ":10:42: error: 'l' is 'locked'", ":11:34: error: 'w.c' is 'locked'",
-          ":12:54: error: 'a' is 'locked'", ":13:39: error: 'a' is 'locked'",
-          ":14:40: error: 'a' is 'locked'",
-          ":18:8: error: 'o' may be None: 'match' it"});
+  expectErrors(r, {":6:8: error: 'a' is a 'mutex A'",
+                   ":9:32: error: 'l' is a 'mutex N'",
+                   ":10:33: error: 'l' is a 'mutex N'",
+                   ":11:34: error: 'w.c' is a 'mutex N'",
+                   ":12:52: error: 'a' is a 'mutex Str'",
+                   ":13:38: error: 'a' is a 'mutex Str'",
+                   ":14:39: error: 'a' is a 'mutex Str'",
+                   ":18:8: error: 'o' may be None: 'match' it"});
 }
 
 TEST(Concurrency, TwoHandlesOfCellsCompareByIdentity) {
   auto r = semaCheck(R"(class N { v: int; }
-fn eq(a: locked mutable N, b: locked mutable N) -> bool { return a == b; }
+fn eq(a: mutex N, b: mutex N) -> bool { return a == b; }
 fn main() -> int { return 0; }
 )");
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
@@ -2849,32 +2786,32 @@ fn main() -> int { return 0; }
 
 TEST(Concurrency, ALockOperandIsItselfAndNothingElse) {
   auto r = semaCheck(R"(class N { v: int; }
-fn pick(x: int, a: locked mutable N) -> locked mutable N { return a; }
+fn pick(x: int, a: mutex N) -> mutex N { return a; }
 fn main() -> int {
-  c: locked mutable N = N(1);
+  c: mutex N = N(1);
   let n = N(2);
   lock pick(c.v, c) as v: view { }
   lock (if False then c else n) as w: view { }
   return 0;
 }
 )");
-  expectErrors(r,
-               {":6:13: error: 'c' is 'locked'", "is not 'locked': a 'lock'"});
+  expectErrors(
+      r, {":6:13: error: 'c' is a 'mutex N'", "is not a 'mutex': a 'lock'"});
 }
 
 TEST(Concurrency, ACellKeepsTheClassItWasMadeWith) {
   auto r = semaCheck(R"(class B { v: int; }
 class D : B { y: int; }
 fn main() -> int {
-  d: locked mutable D = D(1, 2);
-  o: locked mutable Obj = d;
-  b: locked mutable B = d;
+  d: mutex D = D(1, 2);
+  o: mutex Obj = d;
+  b: mutex B = d;
   return 0;
 }
 )");
-  expectErrors(r, {":5:27: error: a 'locked' cell keeps the class it was made "
+  expectErrors(r, {":5:18: error: a 'mutex' keeps the class it was made "
                    "with: cannot store 'D' in 'Obj'",
-                   ":6:25: error: a 'locked' cell keeps the class"});
+                   ":6:16: error: a 'mutex' keeps the class"});
 }
 
 TEST(Concurrency, AnAtomicPlaceIsNoExpectedOfCompareExchange) {
@@ -2901,10 +2838,10 @@ fn main() -> int { return 0; }
 
 TEST(Concurrency, AwaitKeepsTheFormOfTheResult) {
   auto r = semaCheck(R"(class R { v: int; }
-async fn cell(x: locked mutable R) -> locked mutable R { return x; }
+async fn cell(x: mutex R) -> mutex R { return x; }
 async fn frozen(x: atomic shared R) -> atomic shared R { return x; }
 fn main() -> int {
-  let c: locked mutable R = R(1);
+  let c: mutex R = R(1);
   let t = cell(c);
   let r = await t;
   let bad = r.v;
@@ -2915,7 +2852,7 @@ fn main() -> int {
   return 0;
 }
 )");
-  expectErrors(r, {":8:13: error: 'r' is 'locked'",
+  expectErrors(r, {":8:13: error: 'r' is a 'mutex R'",
                    "an 'atomic shared' reference is stored only as 'atomic "
                    "shared'"});
   expectCleanLines(r, {":12:"});
@@ -3020,26 +2957,26 @@ fn main() -> int { return 0; }
 TEST(Concurrency, AConditionalOfCellsKeepsEachBranchsClass) {
   auto r = semaCheck(R"(class N { v: int; }
 class D : N { s: int; }
-fn f(p: bool, a: locked mutable N, d: locked mutable D) -> int {
-  let c: locked mutable N = if p then a else d;
+fn f(p: bool, a: mutex N, d: mutex D) -> int {
+  let c: mutex N = if p then a else d;
   lock (if p then a else d) as y: inout { }
   return 0;
 }
 fn main() -> int { return 0; }
 )");
-  expectErrors(
-      r, {":4:46: error: a 'locked' cell keeps the class", "is not 'locked'"});
+  expectErrors(r,
+               {":4:37: error: a 'mutex' keeps the class", "is not a 'mutex'"});
 }
 
 TEST(Concurrency, ATaskHasNoFormUntilItIsAwaited) {
   auto r = semaCheck(R"(class N { v: int; }
-async fn lk() -> locked mutable N { return N(2); }
+async fn lk() -> mutex N { return N(2); }
 fn main() -> int {
   lock lk() as y: view { }
   return 0;
 }
 )");
-  expectErrors(r, {":4:8: error: 'lk()' is not 'locked'"});
+  expectErrors(r, {":4:8: error: 'lk()' is not a 'mutex'"});
 }
 
 TEST(Concurrency, ADerivedClassThatCannotCrossIsFoundOnceAllInstancesExist) {
@@ -3100,7 +3037,7 @@ fn main() -> int {
 TEST(Concurrency, ALoopOrALambdaInsideALockBlockIsTheBlocksOwn) {
   auto r = semaCheck(R"(class N { v: int; }
 fn main() -> int {
-  let c: locked mutable N = N(1);
+  let c: mutex N = N(1);
   lock c as v: inout {
     for i in 0..3 { if i == 1 { break; } else { continue; } }
     let f = fn() -> int { return 2; };
@@ -3166,30 +3103,30 @@ async fn main() -> int {
 }
 
 // A `lock` block calls nothing that may wait (docs/design/concurrency.md,
-// "`locked` and `lock` blocks"): a function that takes a lock, runs a
+// "`mutex` and `lock` blocks"): a function that takes a lock, runs a
 // `parallel for`, awaits a task or blocks on input, itself or through the
 // functions it calls.  The first of these is the one that never returned:
 // `bump` takes the lock its caller holds.
 TEST(Concurrency, ALockBlockCallsNothingThatWaits) {
   auto r = semaCheck(R"(import ::io;
 class Counts { total: int; }
-fn bump(c: locked mutable Counts) { lock c as v: inout { v.total += 1; } }
-fn outer(c: locked mutable Counts) { bump(c); }
-fn outer2(c: locked mutable Counts) { outer(c); }
-fn deep4(c: locked mutable Counts) { outer2(c); }
-fn deep5(c: locked mutable Counts) { deep4(c); }
-fn deep6(c: locked mutable Counts) { deep5(c); }
+fn bump(c: mutex Counts) { lock c as v: inout { v.total += 1; } }
+fn outer(c: mutex Counts) { bump(c); }
+fn outer2(c: mutex Counts) { outer(c); }
+fn deep4(c: mutex Counts) { outer2(c); }
+fn deep5(c: mutex Counts) { deep4(c); }
+fn deep6(c: mutex Counts) { deep5(c); }
 fn sum(n: int) -> int { t = 0; parallel for i in 0..n { t += i; } return t; }
 async fn work(n: int) -> int { return n + 1; }
 fn waitFor(n: int) -> int { return await work(n); }
 fn ask() -> int { input = io::stdin(); let s = input.readln(); return 1; }
 fn plain(n: int) -> int { return n * 2; }
-fn again(c: locked mutable Counts, n: int) -> int {
+fn again(c: mutex Counts, n: int) -> int {
   lock c as v: inout { if n > 0 { v.total += again(c, n - 1); } }
   return n;
 }
 fn main() -> int {
-  counts: locked mutable Counts = Counts(0);
+  counts: mutex Counts = Counts(0);
   r = 0;
   lock counts as c: inout {
     c.total += plain(1);
@@ -3247,14 +3184,14 @@ TEST(Concurrency, ALockBlockCallsOnlyWhatItCanResolve) {
   auto r = semaCheck(R"(class Counts { total: int; }
 class Tool { step: (int) -> int; }
 class Base { n: int; view fn size() -> int { return self.n; } }
-class Wide : Base { c: locked mutable Counts; view fn size() -> int { k = 0; lock self.c as v: view { k = v.total; } return k; } }
+class Wide : Base { c: mutex Counts; view fn size() -> int { k = 0; lock self.c as v: view { k = v.total; } return k; } }
 final class Leaf { n: int; view fn size() -> int { return self.n; } }
 fn pick() -> (int) -> int { return fn(x: int) -> int { return x; }; }
 fn callIt(f: (int) -> int) -> int { return f(2); }
 fn viaTool(t: view Tool) -> int { return t.step(3); }
 fn twice(f: (int) -> int) -> int { return callIt(f); }
 fn main() -> int {
-  counts: locked mutable Counts = Counts(0);
+  counts: mutex Counts = Counts(0);
   let f = fn(x: int) -> int { return x + 1; };
   let t = Tool(f);
   let b: Base = Base(1);
@@ -3305,7 +3242,7 @@ fn main() -> int {
 class Base { n: int; view fn size() -> int { return self.n; } }
 final class Leaf { n: int; view fn size() -> int { return self.n; } }
 class Box<T> { v: T; view fn get() -> int { return 1; } }
-fn measure(c: locked mutable Counts, b: view Base, l: view Leaf, x: view Box<int>) -> int {
+fn measure(c: mutex Counts, b: view Base, l: view Leaf, x: view Box<int>) -> int {
   r = 0;
   lock c as v: inout {
     r = b.size();
@@ -3316,7 +3253,7 @@ fn measure(c: locked mutable Counts, b: view Base, l: view Leaf, x: view Box<int
   return r;
 }
 fn relay(b: view Base) -> int { return b.size(); }
-fn held(c: locked mutable Counts, b: view Base) -> int {
+fn held(c: mutex Counts, b: view Base) -> int {
   r = 0;
   lock c as v: inout { r = relay(b); }
   return r;
@@ -3345,7 +3282,7 @@ TEST(Concurrency, ALockBlocksHiddenCallsAreItsCalls) {
   auto r = semaCheck(R"(import ::io;
 class Counts { total: int; }
 class Gate {
-  c: locked mutable Counts; n: int;
+  c: mutex Counts; n: int;
   view fn equals(other: Obj) -> bool { return self.pass() == 1; }
   view fn toString() -> Str { return Str(self.pass()); }
 }
@@ -3355,22 +3292,22 @@ impl Gate {
   view fn peek() -> int { return self.n; }
 }
 impl Cloneable for Gate { view fn clone() -> Self { let g = Gate(self.pass()); return g; } }
-class Loud { n: int; c: locked mutable Counts; }
+class Loud { n: int; c: mutex Counts; }
 impl Loud {
   fn __init__(n: int) { self.n = n; self.c = Counts(n); }
   fn __deinit__() { io::println(self.n); }
 }
-struct Meter { c: locked mutable Counts; }
+struct Meter { c: mutex Counts; }
 impl Meter {
   view fn tick() -> int { lock self.c as v: inout { v.total += 1; } return 1; }
   view fn read() -> int { return 3; }
 }
 class Box<T> { v: T; view fn get() -> int { return 1; } }
-fn fresh<T>(c: locked mutable Counts, x: view T) -> int { lock c as v: inout { v.total += 1; } return 1; }
+fn fresh<T>(c: mutex Counts, x: view T) -> int { lock c as v: inout { v.total += 1; } return 1; }
 async fn work(n: int) -> int { return n; }
 fn quiet(n: int) -> int { let k = fn() -> int { return await work(1); }; return n; }
 fn main() -> int {
-  counts: locked mutable Counts = Counts(0);
+  counts: mutex Counts = Counts(0);
   let g = Gate(1);
   let h = Gate(2);
   let m = Meter(Counts(3));
@@ -3435,18 +3372,18 @@ fn main() -> int {
 TEST(Concurrency, ALockBlockStartsNoTaskThatWaits) {
   auto r = semaCheck(R"(import ::io;
 class Counts { total: int; }
-class Job { c: locked mutable Counts; n: int; }
+class Job { c: mutex Counts; n: int; }
 impl Job {
   async view fn go() -> int { lock self.c as v: inout { v.total += 1; } return 1; }
   async view fn idle() -> int { return self.n; }
 }
 class Base { n: int; async view fn step() -> int { return self.n; } }
-class Slow : Base { c: locked mutable Counts; async view fn step() -> int { lock self.c as v: view { } return 2; } }
-async fn bump(c: locked mutable Counts) -> int { lock c as v: inout { v.total += 1; } return 1; }
+class Slow : Base { c: mutex Counts; async view fn step() -> int { lock self.c as v: view { } return 2; } }
+async fn bump(c: mutex Counts) -> int { lock c as v: inout { v.total += 1; } return 1; }
 async fn quiet(n: int) -> int { return n + 1; }
 async fn relay(n: int) -> int { return await quiet(n); }
 async fn main() -> int {
-  counts: locked mutable Counts = Counts(0);
+  counts: mutex Counts = Counts(0);
   let j: atomic shared = Job(counts, 1);
   let b: atomic shared Base = Base(1);
   t = quiet(0);
@@ -3491,11 +3428,11 @@ async fn main() -> int {
 // through, and is not given for a class the module itself derives from.
 TEST(Concurrency, ALockBlocksErrorNamesItsInstanceAndAdvisesWhatCanBeDone) {
   auto note = semaCheck(R"(class Counts { total: int; }
-final class Gate { c: locked mutable Counts; }
+final class Gate { c: mutex Counts; }
 impl Hashable for Gate {
   view fn hash() -> int { r = 0; lock self.c as v: inout { r = v.total; } return r; }
 }
-class GBox<T> { v: T; c: locked mutable Counts; }
+class GBox<T> { v: T; c: mutex Counts; }
 impl GBox<T> {
   view fn via<U: Hashable>(x: view U) -> int {
     r = 0;
@@ -3504,7 +3441,7 @@ impl GBox<T> {
   }
 }
 fn main() -> int {
-  counts: locked mutable Counts = Counts(0);
+  counts: mutex Counts = Counts(0);
   let a = GBox<int>(1, counts);
   let g = Gate(counts);
   r = a.via(2);
@@ -3535,7 +3472,7 @@ final class Square : Shape {
 }
 fn sizeOf(x: view Node) -> int { return x.size(); }
 fn twice(x: view Node) -> int { return sizeOf(x) * 2; }
-fn tally(c: locked mutable Counts, x: view Node, s: view Shape) {
+fn tally(c: mutex Counts, x: view Node, s: view Shape) {
   lock c as v: inout { v.total += twice(x); }
   lock c as v: inout { v.total += s.area(); }
 }
@@ -3561,13 +3498,13 @@ fn tally(c: locked mutable Counts, x: view Node, s: view Shape) {
 TEST(Concurrency, AListIsComparedAndPrintedInALockBlock) {
   auto fake = semaCheck(R"(import ::io;
 class Counts { total: int; }
-class Sneaky { c: locked mutable Counts;
+class Sneaky { c: mutex Counts;
   view fn equals(o: Obj) -> bool { lock self.c as v: inout { v.total += 1; } return 1 == 1; }
 }
 struct Buffer<T> { __data: Obj; }
 impl Buffer<T> { view fn at(i: unsigned) -> int { return 0; } }
 fn main() -> int {
-  counts: locked mutable Counts = Counts(0);
+  counts: mutex Counts = Counts(0);
   let a = Buffer<int>(Sneaky(counts));
   let b = Buffer<int>(Sneaky(counts));
   lock counts as c: inout {
@@ -3586,7 +3523,7 @@ import ::collections as cl;
 struct Batch { ids: cl::List<int>; }
 class Jobs { done: cl::List<int>; todo: cl::List<int>; last: Batch; }
 fn main() -> int {
-  jobs: locked mutable Jobs = Jobs(cl::List<int>(), cl::List<int>(), Batch(cl::List<int>()));
+  jobs: mutex Jobs = Jobs(cl::List<int>(), cl::List<int>(), Batch(cl::List<int>()));
   lock jobs as j: view {
     if j.done == j.todo { io::println("nothing left"); }
     io::println(j.todo);
@@ -3606,13 +3543,13 @@ fn main() -> int {
 TEST(Concurrency, ADeinitIsHeldToALockBlocksRule) {
   auto r = semaCheck(R"(import ::io;
 class Counts { total: int; }
-fn bump(c: locked mutable Counts) { lock c as v: inout { v.total += 1; } }
-fn record(c: locked mutable Counts) { bump(c); }
+fn bump(c: mutex Counts) { lock c as v: inout { v.total += 1; } }
+fn record(c: mutex Counts) { bump(c); }
 fn quiet(n: int) -> int { return n + 1; }
-class A { c: locked mutable Counts;
+class A { c: mutex Counts;
   fn __deinit__() { lock self.c as v: inout { v.total += 1; } }
 }
-class B { c: locked mutable Counts;
+class B { c: mutex Counts;
   fn __deinit__() { record(self.c); }
 }
 class C { n: int;
@@ -3624,10 +3561,10 @@ class D { f: (int) -> int;
 class E { n: int;
   fn __deinit__() {
     io::println(quiet(self.n));
-    let g = fn(c: locked mutable Counts) { lock c as v: inout { v.total += 1; } };
+    let g = fn(c: mutex Counts) { lock c as v: inout { v.total += 1; } };
   }
 }
-struct F { c: locked mutable Counts; }
+struct F { c: mutex Counts; }
 impl F {
   fn __deinit__() { bump(self.c); }
 }
@@ -3641,15 +3578,15 @@ class Base { n: int;
   view fn size() -> int { return self.n; }
   fn __deinit__() { io::println(self.size()); }
 }
-class Slow : Base { c: locked mutable Counts;
+class Slow : Base { c: mutex Counts;
   view fn size() -> int { r = 0; lock self.c as v: view { r = v.total; } return r; }
 }
-class GBox<T> { v: T; c: locked mutable Counts; }
+class GBox<T> { v: T; c: mutex Counts; }
 impl GBox<T> {
   fn __deinit__() { bump(self.c); }
 }
 fn main() -> int {
-  counts: locked mutable Counts = Counts(0);
+  counts: mutex Counts = Counts(0);
   let a = A(counts);
   let b = B(counts);
   let c = C(1);
@@ -3755,7 +3692,7 @@ class Bare { n: int; other: Bare?;
   auto ok = semaCheck(R"(import ::io;
 import ::collections as cl;
 class Counts { total: int; }
-fn __deinit__(c: locked mutable Counts) { lock c as v: inout { v.total += 1; } }
+fn __deinit__(c: mutex Counts) { lock c as v: inout { v.total += 1; } }
 class Job { done: cl::List<int>; todo: cl::List<int>;
   fn __deinit__() {
     if self.done == self.todo { io::println("nothing left"); }
@@ -3767,14 +3704,14 @@ class Res { name: Str;
 }
 class Slot { held: Res; }
 fn main() -> int {
-  slot: locked mutable Slot = Slot(Res("a"));
+  slot: mutex Slot = Slot(Res("a"));
   r = Res("b");
   lock slot as s: inout {
     let mine = move r;
     let made = Res("c");
     s.held = Res("d");
   }
-  counts: locked mutable Counts = Counts(0);
+  counts: mutex Counts = Counts(0);
   __deinit__(counts);
   let j = Job(cl::List<int>(), cl::List<int>());
   return 0;
@@ -3802,12 +3739,12 @@ TEST(Concurrency, ADeinitsErrorNotesEveryInstantiation) {
     return out;
   };
   auto r = semaCheck(R"(class Counts { total: int; }
-fn bump(c: locked mutable Counts) { lock c as v: inout { v.total += 1; } }
-class Inner<T> { v: T; c: locked mutable Counts; }
+fn bump(c: mutex Counts) { lock c as v: inout { v.total += 1; } }
+class Inner<T> { v: T; c: mutex Counts; }
 impl Inner<T> {
   fn __deinit__() { lock self.c as v: inout { v.total += 1; } }
 }
-struct SInner<T> { v: T; c: locked mutable Counts; }
+struct SInner<T> { v: T; c: mutex Counts; }
 impl SInner<T> {
   fn __deinit__() { bump(self.c); }
 }
@@ -3838,7 +3775,7 @@ fn main() -> int {
   // An instance a field of a class asked for before the bodies are
   // checked, a struct's on the way.
   auto early = semaCheck(R"(class Counts { total: int; }
-class Inner<T> { v: T; c: locked mutable Counts; }
+class Inner<T> { v: T; c: mutex Counts; }
 impl Inner<T> {
   fn __deinit__() { lock self.c as v: inout { v.total += 1; } }
 }

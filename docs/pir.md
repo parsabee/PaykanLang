@@ -352,8 +352,8 @@ string as it is.  Those stores are:
   holder gains `mutable` by `move` with no flow of the string itself;
 - what an `inout` binding names, and a native function's by-value parameter,
   which is stored wherever the native stores it;
-- a slot of any other form (`shared`, `shared mutable`, `atomic shared`, `locked
-  mutable`): several names hold the string, a change shows through all of them,
+- a slot of any other form (`shared`, `shared mutable`, `atomic shared`, `mutex`
+  ): several names hold the string, a change shows through all of them,
   and a `weak` reference sees it go;
 - a temporary that is the receiver of `concat` (a result, `move s`, a
   literal).
@@ -1110,14 +1110,14 @@ CodeGen enforced, now in one place.
   the same operations reach with an index (`PaykanAtomicArray_load`,
   `_store`, `_add`, `_exchange`, `_compare_exchange`, and `f...` for a
   float).
-  A `locked T` place holds the handle of a locked cell, made by
-  `PaykanLocked_new` of the box flowing into the slot (handed over).  A
+  A `mutex T` place holds the handle of a mutex, made by
+  `PaykanMutex_new` of the box flowing into the slot (handed over).  A
   `lock c as v: inout { ... }` block (or `: view`) calls
-  `PaykanLocked_lock` on the unboxed handle, which takes the cell's mutex
+  `PaykanMutex_lock` on the unboxed handle, which takes the cell's mutex
   and returns the address of the slot holding the contents' box, keeps
   the address in the `ptr` local `v` names (the body reads the contents
   through it: `ptr.load box`, then `unbox`), and calls
-  `PaykanLocked_unlock` on the handle when the block ends; Sema keeps a
+  `PaykanMutex_unlock` on the handle when the block ends; Sema keeps a
   `return`, `break`, `continue` or `await` out of the block, so the unlock
   is reached.  A unique value flowing into an `atomic shared` slot is
   frozen there, `call @$rt.Paykan_freeze` of its `unbox`: the object and
@@ -1569,10 +1569,10 @@ PaykanAtomic_fnew(f64, i64) -> box      ; the same cell holding a float's bits (
 PaykanAtomic_fload(obj) -> f64          PaykanAtomic_fstore(obj, f64) -> void
 PaykanAtomic_fadd(obj, f64) -> f64      PaykanAtomic_fexchange(obj, f64) -> f64
 PaykanAtomic_fcompare_exchange(obj, f64, f64) -> i64
-; a `locked T` cell: an object's box behind a mutex, immortal as an atomic cell is
-PaykanLocked_new(box) -> box            ; a new cell taking the box (handed over)
-PaykanLocked_lock(obj) -> ptr           ; takes the mutex; the address of the slot holding the contents' box
-PaykanLocked_unlock(obj) -> void        ; releases the mutex
+; a `mutex T`: an object's box behind a mutex, immortal as an atomic cell is
+PaykanMutex_new(box) -> box            ; a new cell taking the box (handed over)
+PaykanMutex_lock(obj) -> ptr           ; takes the mutex; the address of the slot holding the contents' box
+PaykanMutex_unlock(obj) -> void        ; releases the mutex
 ; `atomic shared`: an object made immortal with everything it holds
 Paykan_freeze(obj) -> void              ; makes the object immortal and calls its walk slot (§5); null and an immortal: nothing
 Paykan_freeze_mem(ptr, ptr) -> void     ; freezes the references a value holds: its type descriptor (§4), its address

@@ -417,13 +417,13 @@ TEST(FreezeMem, FreezesWhatTheReferencesHold) {
 
 // A walk reaches a handle like any reference, and a cell is counted
 // atomically, so the freeze stops there: an `atomic` field of a frozen
-// object still changes, and a `locked` one keeps counting its contents.
-TEST(Freeze, StopsAtAnAtomicOrLockedCell) {
+// object still changes, and a `mutex` one keeps counting its contents.
+TEST(Freeze, StopsAtAnAtomicCellOrAMutex) {
   TrackingHeap heap;
   gWalks = 0;
   PaykanShared *hits = PaykanAtomic_new(0, PAYKAN_ATOMIC_INT);
   PaykanShared *payload = str("payload");
-  PaykanShared *counts = PaykanLocked_new(payload);
+  PaykanShared *counts = PaykanMutex_new(payload);
   PaykanShared *cfg = holder(hits, counts, {str("name"), nullptr});
   Paykan_freeze(obj(cfg));
   EXPECT_EQ(gWalks, 1);
@@ -434,7 +434,7 @@ TEST(Freeze, StopsAtAnAtomicOrLockedCell) {
   // The atomic field still changes.
   EXPECT_EQ(PaykanAtomic_add(PaykanShared_get(hits), 1), 0);
   EXPECT_EQ(PaykanAtomic_load(PaykanShared_get(hits)), 1);
-  // The locked cell's contents were not reached: still counted.
+  // The mutex's contents were not reached: still counted.
   EXPECT_EQ(payload->strong, 1);
   // Freezing a cell directly is a no-op too.
   Paykan_freeze(obj(hits));

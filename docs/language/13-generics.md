@@ -220,7 +220,7 @@ named; the block's sends are then refused in that instance (`'Base' does not imp
 first.
 
 A parameter sent to another thread is reported the same way, by its missing `T: Sendable`
-([Sendable](06-traits.md#sendable)): a `T` given to a task, made `atomic shared` or `locked`,
+([Sendable](06-traits.md#sendable)): a `T` given to a task, made `atomic shared` or `mutex`,
 returned from an `async fn` or handed to a template that needs `T: Sendable` (`'T' is not
 'Sendable': declare 'T: Sendable' to send it to a task`). A parameter bounded `Copyable` has
 no archetype, so what it sends is checked per instance.

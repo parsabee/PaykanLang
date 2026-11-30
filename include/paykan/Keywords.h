@@ -24,7 +24,7 @@ inline constexpr std::string_view kKeywords[] = {
     "True", "False", "None", "_", "view", "inout", "let", "weak", "impl",
     "static", "trait", "final",
     // The concurrency prototype (docs/design/concurrency.md).
-    "move", "async", "await", "parallel", "atomic", "shared", "locked", "lock",
+    "move", "async", "await", "parallel", "atomic", "shared", "mutex", "lock",
     "mutable"};
 
 /// Whether @p s is one of the grammar's keywords (kKeywords).

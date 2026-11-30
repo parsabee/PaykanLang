@@ -77,7 +77,7 @@ fn main() -> int {
   EXPECT_EQ(distinct.ErrorCount, 3u) << distinct.Diagnostics;
 }
 
-// What each part takes: a type argument every form but `locked`, an element
+// What each part takes: a type argument every form but `mutex`, an element
 // `shared` and `shared mutable` (it is written as its variable is, so no
 // `mutable`), and a function type's part the forms a parameter takes but the
 // handles; a borrow in a function type takes none, as a parameter does.
@@ -87,7 +87,7 @@ class Node { v: int; }
 fn main() -> int {
   a: (int, mutable Node) = (1, Node(1));
   b: (int, atomic shared Node) = (1, Node(1));
-  c: cl::List<locked mutable Node> = cl::List<locked mutable Node>();
+  c: cl::List<mutex Node> = cl::List<mutex Node>();
   d: (atomic shared Node) -> int = fn(n: atomic shared Node) => 1;
   e: (view shared Node) -> int = fn(n: view Node) => 1;
   g: cl::List<shared int> = cl::List<shared int>();
@@ -99,7 +99,7 @@ fn main() -> int {
           "variable "
           "is",
           ":5:3: error: 'atomic shared' cannot qualify an element yet",
-          ":6:3: error: 'locked mutable' cannot qualify a type argument yet: a "
+          ":6:3: error: 'mutex' cannot qualify a type argument yet: a "
           "cell's contents are reached in a 'lock' block",
           ":7:3: error: 'atomic shared' cannot qualify a function type's "
           "parameter or result yet",
@@ -599,8 +599,8 @@ enum E<T> { A(v: T), B }
 fn main() -> int {
   h: mutable H = H(Node(2));
   let c = h.slot();
-  l: locked mutable Node = Node(3);
-  let m: locked mutable Node = if c.v > 0 then l else Node(4);
+  l: mutex Node = Node(3);
+  let m: mutex Node = if c.v > 0 then l else Node(4);
   let e = E<shared mutable Node>::A(Node(5));
   total = 0;
   parallel for i in 0..4 {
@@ -615,8 +615,8 @@ fn main() -> int {
        "forms "
        "it does: its result is 'shared mutable Node', not 'Node'",
        ":11:3: error: cannot copy 'h.slot()' (a unique 'Node')",
-       "has a branch of that form and a new value: make the new value 'locked "
-       "mutable' first",
+       "has a branch of that form and a new value: make the new value 'mutex"
+       "' first",
        ":17:11: error: 'e' (an 'E<shared mutable Node>') cannot be used in a "
        "'parallel for' body"});
 }

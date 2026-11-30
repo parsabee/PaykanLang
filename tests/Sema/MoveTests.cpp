@@ -787,7 +787,7 @@ fn main() -> int {
     a: Job { n = n + keep(move a); }
     None { }
   }
-  let acct: locked mutable = Account(1);
+  let acct: mutex = Account(1);
   lock acct as a: view { n = n + a.balance; }
   let b = Job("b");
   n = n + keep(move b);

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Codegen / E2E tests for the concurrency prototype
 // (docs/design/concurrency.md, samples/concurrency/README.md): tasks
-// (`async fn`, `await`), `parallel for`, `atomic` and `locked` cells,
+// (`async fn`, `await`), `parallel for`, `atomic` and `mutex` cells,
 // `atomic shared` objects, `move` and the qualifiers at run time.  Each
 // test compiles and runs a small program through the mlir backend's JIT, which
 // loads MLIR's async runtime and LLVM's OpenMP runtime when a program uses
@@ -10,7 +10,7 @@
 //
 // Two things decide which tests check the heap:
 //
-// * An `atomic` cell, a `locked` cell and a frozen (`atomic shared`)
+// * An `atomic` cell, a `mutex` cell and a frozen (`atomic shared`)
 //   object are immortal in the prototype: their counts are PAYKAN_REF_MAX
 //   and they are never freed (the samples README, "What is not").  A
 //   program that makes one leaks it by design, so those tests run without
@@ -794,16 +794,16 @@ TEST(Concurrency, AtomicHandlesShareACell) {
   EXPECT_EQ(r.ExitCode, 0);
 }
 
-// -- locked
+// -- mutex
 
-// A unique value flowing into a `locked` slot becomes a cell; its contents
+// A unique value flowing into a `mutex` slot becomes a cell; its contents
 // are reached only in a `lock` block, `inout` to change them and `view` to
 // read them.  The handle copies into two tasks, which bump the counts under
 // the lock, so every increment lands.  The cell is immortal: no heap check.
-TEST(Concurrency, LockedCellIsReachedInLockBlocks) {
+TEST(Concurrency, MutexCellIsReachedInLockBlocks) {
   auto r = compileAndRun(R"(import ::io;
     class Counts { hits: int[4]; total: int; }
-    async fn record(counts: locked mutable Counts, id: int, n: int) -> int {
+    async fn record(counts: mutex Counts, id: int, n: int) -> int {
       for i in 0..n {
         lock counts as c: inout {
           c.hits[(id + i) % 4] += 1;
@@ -813,7 +813,7 @@ TEST(Concurrency, LockedCellIsReachedInLockBlocks) {
       return id;
     }
     fn main() -> int {
-      let counts: locked mutable Counts = Counts([0; 4], 0);
+      let counts: mutex Counts = Counts([0; 4], 0);
       lock counts as c: inout { c.total = 10; c.hits[1] = 2; }
       lock counts as v: view {
         io::println(Str(v.total) + " " + Str(v.hits[1]));
@@ -866,13 +866,13 @@ TEST(Concurrency, AtomicSharedObjectIsReadByTasks) {
 }
 
 // A unique object stored in an `atomic shared` field is frozen at the
-// store, with what it holds, and one stored in a `locked mutable` field becomes
+// store, with what it holds, and one stored in a `mutex` field becomes
 // a cell there: in `__init__` and in a later assignment through a `mutable`
 // reference, as in a variable or a parameter.  Tasks read the frozen field
 // and lock the cell; a `lock` block takes the field itself (`lock
 // self.account`, `lock b.account`).  The field stores once kept the object
 // as it was: a frozen field's object was counted from every thread and
-// freed with its holder, and a locked field held no cell.  The heap is
+// freed with its holder, and a `mutex` field held no cell.  The heap is
 // tracked (no task allocates): the three frozen items and the cell (its
 // mutex block and the account) are what stays live.
 TEST(Concurrency, AFieldStoreFreezesOrMakesACell) {
@@ -882,7 +882,7 @@ TEST(Concurrency, AFieldStoreFreezesOrMakesACell) {
     class Account { balance: int; }
     class Bank {
       catalog: atomic shared Item;
-      account: locked mutable Account;
+      account: mutex Account;
       view fn deposit(n: int) -> int {
         total = 0;
         lock self.account as a: inout { a.balance += n; total = a.balance; }
@@ -901,7 +901,7 @@ TEST(Concurrency, AFieldStoreFreezesOrMakesACell) {
         None { return c.v; }
       }
     }
-    async fn work(acct: locked mutable Account, n: int) -> int {
+    async fn work(acct: mutex Account, n: int) -> int {
       for i in 0..n { lock acct as a: inout { a.balance += 1; } }
       return n;
     }
@@ -1076,7 +1076,7 @@ TEST(Concurrency, CellsAndFrozenValuesAreFreedByTheirLastHandle) {
     fn bump(c: atomic int) { c += 1; }
     fn same(c: atomic int) -> atomic int { return c; }
     async fn read(c: atomic shared Item) -> int { return c.v; }
-    async fn add(l: locked mutable Item, n: int) -> int {
+    async fn add(l: mutex Item, n: int) -> int {
       for i in 0..n { lock l as a: inout { a.v += 1; } }
       return n;
     }
@@ -1090,7 +1090,7 @@ TEST(Concurrency, CellsAndFrozenValuesAreFreedByTheirLastHandle) {
       let f: atomic shared Item = Item(1, Item(2, None, "in"), "out");
       let t = read(f);
       let u = read(f);
-      l: locked mutable Item = Item(10, None, "cell");
+      l: mutex Item = Item(10, None, "cell");
       let w = add(l, 100);
       n = await t + await u + await w;
       lock l as v: view { n += v.v; }
@@ -1223,10 +1223,10 @@ TEST(Concurrency, ALockBlockHoldsItsCell) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     class K { v: int; }
-    class C { l: locked mutable K; }
-    fn mk() -> locked mutable K { return K(7); }
+    class C { l: mutex K; }
+    fn mk() -> mutex K { return K(7); }
     fn main() -> int {
-      c: locked mutable K = K(1);
+      c: mutex K = K(1);
       lock c as v: inout {
         c = K(2);
         v.v = 5;

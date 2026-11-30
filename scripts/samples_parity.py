@@ -9,7 +9,7 @@ heap blocks (which must be zero), and must produce the same stderr apart
 from the heap statistics.  A sample with `// expect-stdout: <line>`
 comments must print exactly those lines.  A sample with a
 `// expect-leaks: <why>` comment may end with live blocks (the concurrency
-prototype's atomic and locked cells and frozen objects are immortal,
+prototype's atomic cells, mutexes and frozen objects are immortal,
 samples/concurrency/README.md); it must still print a heap report, and at
 least one block must be live, or the line is stale.  Printed object
 addresses (`Foo@0x...`) are normalised before comparing.

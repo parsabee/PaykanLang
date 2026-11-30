@@ -337,7 +337,7 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// type gives one (#368): qualifierOf's, as a FunctionSig's ResultQual is
   /// for a call of a named function.
   std::unordered_map<const ast::Expr *, ast::Qualifier> ValueCallResultQuals;
-  /// Set while a `lock` statement's operand is checked, where a `locked`
+  /// Set while a `lock` statement's operand is checked, where a `mutex`
   /// place may be named.
   const ast::Expr *LockOperand = nullptr;
   /// The `lock` blocks being checked, innermost last (no `await`, `return`,
@@ -474,7 +474,7 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   std::string notSendableReason(ast::Type *ty);
   /// The borrowing parameters' arguments: a `view` takes every form of the
   /// object and an `inout` a unique or `shared` one, neither counting it,
-  /// and no borrow reaches a `locked` cell.
+  /// and no borrow reaches a `mutex` cell.
   /// A store of @p src into @p what, a weak reference of type @p slotTy in
   /// form @p want: a `weak` one (`shared`) names a `shared` object and a
   /// `weak mutable` one (`shared mutable`) a `shared mutable` object, so @p src
@@ -507,9 +507,9 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// is the borrowed object's form, and stands (#368).
   bool checkBorrowQualifier(ast::Qualifier q, ast::ParamMode mode,
                             const std::string &what, ast::SourceLocation loc);
-  /// Error (and false) when @p place is `locked`: its contents are reached
+  /// Error (and false) when @p place is a `mutex`: its contents are reached
   /// only in a `lock` block.
-  bool checkNotLocked(const ast::Expr *place, ast::SourceLocation loc);
+  bool checkNotMutex(const ast::Expr *place, ast::SourceLocation loc);
   /// The qualifier the type of @p e's array or tuple declares its element
   /// with (#368), for an element access; the bare form for anything else.
   ast::Qualifier elementQualifier(const ast::Expr *e);
@@ -3122,7 +3122,7 @@ private:
   /// are, in the order it looks: a part that names none, resolved (a copy)
   /// as every use resolves it (`(A, Other<Node>)`); a form no type
   /// argument takes (`A[]`, `A[4]`, `atomic (A, int)`, `atomic Other<A>`,
-  /// `locked mutable Gen<A>`, `locked A`); a template, by its name and
+  /// `mutex Gen<A>`, `mutex A`); a template, by its name and
   /// arity; and the bounds that the template's arguments naming no
   /// parameter, or an object, do not meet (`cl::HashMap<float, A>`,
   /// `Other<Gen<A>>`).  What a parameter decides, or what is said of it, is
@@ -3149,9 +3149,6 @@ private:
   /// (checkQualifierApplies).
   static std::string functionValueQualifierError(ast::Qualifier q,
                                                  const std::string &type);
-  /// The warning for `locked` without `mutable` on an object of @p type
-  /// (checkQualifierApplies).
-  static std::string lockedUnwrittenWarning(const std::string &type);
   /// @p part, a part of a bound's type argument that names no parameter,
   /// resolved (its copy) as each use resolves it: given @p flags, as a part
   /// of @p kind, its qualifier in @p qual.

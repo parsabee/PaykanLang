@@ -205,8 +205,8 @@ TEST(QualifiedPart, AFreshValueTakesTheBorrowsFormAtRunTime) {
   EXPECT_EQ(r.StdOut, "14 9\n");
 }
 
-// A new value assigned to a `locked mutable` variable becomes a cell there, as
-// one stored in a field does, and a conditional's None into a `locked mutable
+// A new value assigned to a `mutex` variable becomes a cell there, as
+// one stored in a field does, and a conditional's None into a `mutex
 // Node?` slot stays None, no cell around nothing.  A template's `parallel
 // for` is one in each instance.
 TEST(QualifiedPart, CellsAreMadeWhereValuesBecomeThem) {
@@ -218,12 +218,12 @@ TEST(QualifiedPart, CellsAreMadeWhereValuesBecomeThem) {
       return total;
     }
     fn main() -> int {
-      l: locked mutable Node = Node(1);
+      l: mutex Node = Node(1);
       l = Node(5);
       lock l as n: inout { n.v += 1; }
       lock l as n: view { io::print(Str(n.v)); }
       let c = False;
-      let o: locked mutable Node? = if c then Node(2) else None;
+      let o: mutex Node? = if c then Node(2) else None;
       match o { n: Node { io::print(" cell"); } None { io::print(" none"); } }
       io::println(" " + Str(sum<int>([1, 2, 3, 4])));
       return 0;
@@ -400,7 +400,7 @@ TEST(QualifiedPart, AnArmInALockBlockReadsTheContents) {
   auto r = compileAndRun(R"(import ::io;
     class Base { v: int; }
     class Dog : Base { w: int; }
-    class H { c: locked mutable Base; }
+    class H { c: mutex Base; }
     fn show(d: view Dog) -> int { return d.w; }
     fn peek(h: view H) -> int {
       t = 0;
@@ -408,11 +408,11 @@ TEST(QualifiedPart, AnArmInALockBlockReadsTheContents) {
       return t;
     }
     fn main() -> int {
-      let c: locked mutable Base = Dog(1, 2);
+      let c: mutex Base = Dog(1, 2);
       lock c as v: view {
         match v { d: Dog { io::print("dog " + Str(show(d)) + " "); } _ { } }
       }
-      o: locked mutable Base? = Dog(3, 4);
+      o: mutex Base? = Dog(3, 4);
       match o {
         b: Base {
           lock b as v: view { match v { d: view Dog { io::print(Str(d.w) + " "); } _ { } } }

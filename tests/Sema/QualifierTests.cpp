@@ -1,13 +1,13 @@
 // Copyright (c) 2026 Parsa Bagheri
 // SPDX-License-Identifier: Apache-2.0
 // Sema tests: the qualifiers of the concurrency prototype on places (the
-// bare type, `mutable`, `shared`, `shared mutable`, `atomic shared`, `locked
-// mutable`), the writes each one buys, the conversions between them, and the
+// bare type, `mutable`, `shared`, `shared mutable`, `atomic shared`, `mutex`),
+// the writes each one buys, the conversions between them, and the
 // copy rule (docs/design/concurrency.md, "Ownership";
 // samples/concurrency/README.md).  The bare type is immutable and costs
 // nothing; every word added buys one thing: `mutable` the writes through the
 // owner, `shared` several owners, `atomic shared` an object frozen for
-// every thread, `locked mutable` an object written under a lock.
+// every thread, `mutex` an object written under a lock.
 
 #include "TestUtils.h"
 #include <gtest/gtest.h>
@@ -41,7 +41,7 @@ void expectCleanLines(const SemaResult &r,
 /// is a unique reference: the bare type or `mutable T`.
 bool isUniqueForm(const std::string &ty) {
   return ty.rfind("shared ", 0) != 0 && ty.rfind("atomic ", 0) != 0 &&
-         ty.rfind("locked ", 0) != 0;
+         ty.rfind("mutex ", 0) != 0;
 }
 
 /// `a 'NAME'`, or `an 'NAME'` for a name that starts with a vowel, as the
@@ -61,7 +61,7 @@ std::string formOf(const std::string &ty) {
     const size_t end = ty.find(' ', at);
     const std::string word = ty.substr(at, end - at);
     if (end == std::string::npos || (word != "shared" && word != "mutable" &&
-                                     word != "atomic" && word != "locked"))
+                                     word != "atomic" && word != "mutex"))
       return form;
     form += (form.empty() ? "" : " ") + word;
     at = end + 1;
@@ -70,21 +70,24 @@ std::string formOf(const std::string &ty) {
 
 /// The one message of a refused conversion: `cannot store a 'FROM' in
 /// WHERE`, the slot by its form (`a 'mutable' reference`, `a unique reference`)
-/// and the reason, whatever the slot: a unique reference gains `mutable` only
-/// by `move`; every other form is stored only as it is.
+/// and the reason: a unique reference gains `mutable` only by `move`, and
+/// so becomes a `mutex` only by `move`; every other form is stored only as
+/// it is.
 std::string cannotStore(const std::string &from, const std::string &where,
                         const std::string &into) {
   const std::string src = formOf(from), dst = formOf(into);
-  // A `locked` form is a cell's.
+  // A `mutex` form is a cell's.
   auto noun = [](const std::string &form) {
-    return form.rfind("locked", 0) == 0 ? " cell" : " reference";
+    return form.rfind("mutex", 0) == 0 ? " cell" : " reference";
   };
   return "error: cannot store " + article(from) + " in " + where + ", " +
          (dst.empty() ? "a unique reference" : article(dst) + noun(dst)) +
          ": " +
-         (isUniqueForm(from)
-              ? "a reference gains 'mutable' only by 'move'"
-              : article(src) + noun(src) + " is stored only as '" + src + "'");
+         (!isUniqueForm(from)
+              ? article(src) + noun(src) + " is stored only as '" + src + "'"
+          : dst.rfind("mutex", 0) == 0
+              ? std::string("a reference becomes a 'mutex' only by 'move'")
+              : std::string("a reference gains 'mutable' only by 'move'"));
 }
 
 /// The head of a refused write through @p what (`'x'`, `field 'f'`), an
@@ -122,12 +125,12 @@ std::string noQualifierOnBorrow(const std::string &what,
 // The declared type converts, in every slot the same way.  A unique
 // reference flows into every form but gains `mutable` only by `move`, and
 // read from a place it flows only as `move x` (the copy rule): a `T` read
-// from a place is refused by `mutable T`, `shared mutable T` and `locked
-// mutable T` as a conversion and by every other form as a copy, a `mutable T`
+// from a place is refused by `mutable T`, `shared mutable T` and `mutex T`
+// as a conversion and by every other form as a copy, a `mutable T`
 // read from a place by every form as a copy, while `move x` of either goes
 // anywhere, `mutable` into the bare type included.  A `shared` reference
 // (`shared T`, `shared mutable T`), a frozen object (`atomic shared T`) and a
-// cell (`locked mutable T`) convert only as they are, as a copy.  Each of the
+// cell (`mutex T`) convert only as they are, as a copy.  Each of the
 // 48 pairs, in a variable.
 TEST(Qualifier, ConversionsBetweenForms) {
   struct From {
@@ -141,19 +144,14 @@ TEST(Qualifier, ConversionsBetweenForms) {
                         {"shared", "s"},
                         {"shared mutable", "sm"},
                         {"atomic shared", "ac"},
-                        {"locked mutable", "lm"}};
-  const char *const intos[] = {"",
-                               "mutable",
-                               "shared",
-                               "shared mutable",
-                               "atomic shared",
-                               "locked mutable"};
+                        {"mutex", "lm"}};
+  const char *const intos[] = {
+      "", "mutable", "shared", "shared mutable", "atomic shared", "mutex"};
   auto typeOf = [](const std::string &qual) {
     return qual.empty() ? std::string("Node") : qual + " Node";
   };
   auto hasMutable = [](const std::string &qual) {
-    return qual == "mutable" || qual == "shared mutable" ||
-           qual == "locked mutable";
+    return qual == "mutable" || qual == "shared mutable" || qual == "mutex";
   };
   for (const From &from : froms)
     for (const char *into : intos) {
@@ -172,7 +170,7 @@ fn main() -> int {
   let s: shared Node = Node(3);
   let sm: shared mutable Node = Node(4);
   let ac: atomic shared Node = Node(5);
-  let lm: locked mutable Node = Node(6);
+  let lm: mutex Node = Node(6);
   )" + decl + R"(
   return 0;
 })");
@@ -204,7 +202,7 @@ fn main() -> int {
   // A declaration writes the qualifier with its type, or alone with the
   // type inferred (`x: shared mutable = e`, `y: mutable = e`, `let z: shared =
   // e`); a moved `mutable T` flows into every form, a moved `T` into every form
-  // too, `mutable T`, `shared mutable T`, `locked mutable T` and `atomic shared
+  // too, `mutable T`, `shared mutable T`, `mutex T` and `atomic shared
   // T` included, and a temporary into `shared T` or `atomic shared T` as it is.
   auto ok = semaCheck(R"(class Node { id: int; }
 fn main() -> int {
@@ -218,7 +216,7 @@ fn main() -> int {
   let m4: mutable Node = Node(12);
   let ac: atomic shared Node = move m4;
   let m5: mutable Node = Node(13);
-  let l: locked mutable Node = move m5;
+  let l: mutex Node = move m5;
   let b = Node(2);
   let bm: mutable Node = move b;
   let c = Node(3);
@@ -226,7 +224,7 @@ fn main() -> int {
   let d = Node(4);
   let da: atomic shared Node = move d;
   let e = Node(5);
-  let el: locked mutable Node = move e;
+  let el: mutex Node = move e;
   let f = Node(6);
   let fs: shared Node = move f;
   let f2 = Node(14);
@@ -236,7 +234,7 @@ fn main() -> int {
   let s2: shared Node = s;
   let sm2: shared mutable Node = sm;
   let ac2: atomic shared Node = ac;
-  let l2: locked mutable Node = l;
+  let l2: mutex Node = l;
   x: shared mutable = Node(7);
   y: mutable = Node(8);
   let z: shared = move u;
@@ -257,13 +255,13 @@ fn main() -> int {
 // `mutable` only by `move` (`h.m = move u2`).
 TEST(Qualifier, ConversionsAtParametersFieldsAndResults) {
   auto r = semaCheck(R"(class Node { id: int; }
-class Holder { u: Node; m: mutable Node; s: shared Node; sm: shared mutable Node; ac: atomic shared Node; l: locked mutable Node; }
+class Holder { u: Node; m: mutable Node; s: shared Node; sm: shared mutable Node; ac: atomic shared Node; l: mutex Node; }
 fn uniq(n: Node) -> int { return n.id; }
 fn mt(n: mutable Node) -> int { return n.id; }
 fn shr(n: shared Node) -> int { return n.id; }
 fn shm(n: shared mutable Node) -> int { return n.id; }
 fn atc(n: atomic shared Node) -> int { return n.id; }
-fn lck(n: locked mutable Node) -> int { return 0; }
+fn lck(n: mutex Node) -> int { return 0; }
 fn giveU(m: mutable Node) -> Node { return m; }
 fn giveM(u: Node) -> mutable Node { return u; }
 fn giveMF(h: Holder) -> mutable Node { return h.u; }
@@ -272,14 +270,14 @@ fn giveT() -> mutable Node { return Node(0); }
 fn giveS(s: shared mutable Node) -> shared Node { return s; }
 fn giveSM(s: shared Node) -> shared mutable Node { return s; }
 fn giveAC(u: Node) -> atomic shared Node { return u; }
-fn giveL(s: shared Node) -> locked mutable Node { return s; }
+fn giveL(s: shared Node) -> mutex Node { return s; }
 fn main() -> int {
   let u = Node(1);
   let m: mutable Node = Node(2);
   let s: shared Node = Node(3);
   let sm: shared mutable Node = Node(4);
   let ac: atomic shared Node = Node(5);
-  let l: locked mutable Node = Node(6);
+  let l: mutex Node = Node(6);
   let h: mutable Holder = Holder(Node(0), Node(0), Node(0), Node(0), Node(0), Node(0));
   n = uniq(Node(0)) + mt(Node(0)) + shr(Node(0)) + shm(Node(0)) + atc(Node(0)) + lck(Node(0));
   let a1 = Node(1); let a2 = Node(1); let a3 = Node(1);
@@ -315,12 +313,12 @@ fn main() -> int {
   EXPECT_EQ(r.ErrorCount, 27u) << r.Diagnostics;
   const std::string u = "Node", m = "mutable Node", s = "shared Node",
                     sm = "shared mutable Node", ac = "atomic shared Node",
-                    l = "locked mutable Node";
+                    l = "mutex Node";
   expectErrors(
       r, {(":11:40: " + cannotStore(u, "the result", m)).c_str(),
           (":14:51: " + cannotStore(sm, "the result", s)).c_str(),
           (":15:52: " + cannotStore(s, "the result", sm)).c_str(),
-          (":17:51: " + cannotStore(s, "the result", l)).c_str(),
+          (":17:42: " + cannotStore(s, "the result", l)).c_str(),
           (":32:14: " + cannotStore(u, "parameter 1 of 'mt'", m)).c_str(),
           (":32:23: " + cannotStore(u, "parameter 1 of 'shm'", sm)).c_str(),
           (":32:32: " + cannotStore(u, "parameter 1 of 'lck'", l)).c_str(),
@@ -594,7 +592,7 @@ fn main() -> int {
 // qualifier, wherever it is declared: a variable, a parameter, a field or
 // a result.  `mutable` on a value is what `let` already decides (its storage
 // is rewritten by assignment); `shared`, `shared mutable` and `atomic shared`
-// qualify a reference; the prototype's `locked` holds an object.  A value
+// qualify a reference; the prototype's `mutex` holds an object.  A value
 // that holds a reference gets the hint to box it.  (`shared Node[2]` is an
 // array of two shared references, #368: `shared` binds to the elements;
 // `atomic shared` covers the whole type.)  A `Str`, an optional
@@ -620,9 +618,9 @@ fn main() -> int {
   let ta: atomic shared (int, int) = (1, 2);
   let arr: mutable int[2] = [1, 2];
   let aa: atomic shared int[2] = [1, 2];
-  let l: locked int = 1;
-  let lp: locked mutable P = P(1);
-  let lt: locked (int, int) = (1, 2);
+  let l: mutex int = 1;
+  let lp: mutex P = P(1);
+  let lt: mutex (int, int) = (1, 2);
   let bp: atomic shared Pair = Pair(Node(4), 1);
   let ct: mutable (int, Node) = (1, Node(2));
   let sm: shared mutable P = P(1);
@@ -638,9 +636,9 @@ fn main() -> int {
   const std::string kSharedMutable =
       "error: 'shared mutable' qualifies a reference; '";
   const std::string kAtomic = "error: 'atomic shared' qualifies a reference; '";
-  const std::string kLocked = "error: 'locked' holds an object for now, not '";
-  const std::string kLockedMutable =
-      "error: 'locked mutable' holds an object for now, not '";
+  const std::string kMutex = "error: 'mutex' holds an object for now, not '";
+  const std::string kMutexMutable =
+      "error: 'mutex' holds an object for now, not '";
   expectErrors(
       r,
       {(":4:11: " + kMutable + "int" + kLet).c_str(),
@@ -659,9 +657,9 @@ fn main() -> int {
        (":17:3: " + kAtomic + "(int, int)' is a value").c_str(),
        (":18:3: " + kMutable + "int[2]" + kLet).c_str(),
        (":19:3: " + kAtomic + "int[2]' is a value").c_str(),
-       (":20:3: " + kLocked + "int': wrap the value in a class").c_str(),
-       (":21:3: " + kLockedMutable + "P': wrap the value in a class").c_str(),
-       (":22:3: " + kLocked + "(int, int)': wrap the value in a class").c_str(),
+       (":20:3: " + kMutex + "int': wrap the value in a class").c_str(),
+       (":21:3: " + kMutexMutable + "P': wrap the value in a class").c_str(),
+       (":22:3: " + kMutex + "(int, int)': wrap the value in a class").c_str(),
        (":23:3: " + kAtomic +
         "Pair' is a value: box it ('mem::Box<Pair>') to share what it "
         "holds")
@@ -700,7 +698,7 @@ fn main() -> int {
 // `atomic T` is the cell of a number, a `bool` or a `char`, wherever it is
 // declared: `atomic int` stays the cell.  A class is not a cell's value: an
 // object crosses threads frozen (`atomic shared N`) or under a lock
-// (`locked mutable N`), and the message names both forms, with the class.
+// (`mutex N`), and the message names both forms, with the class.
 TEST(Qualifier, AtomicHoldsAValueNotAnObject) {
   auto ok = semaCheck(R"(class Box { n: atomic int; done: atomic bool; }
 fn f(c: atomic int) -> int { return c; }
@@ -733,13 +731,13 @@ fn main() -> int {
       "of "
       "them, not 'Node': an "
       "object crosses threads as 'atomic shared Node' (frozen) or "
-      "'locked mutable Node'";
+      "'mutex Node'";
   const std::string str =
       ": error: 'atomic' holds a number, a 'bool', a 'char' or a fixed array "
       "of "
       "them, not 'Str': an "
       "object crosses threads as 'atomic shared Str' (frozen) or "
-      "'locked mutable Str'";
+      "'mutex Str'";
   expectErrors(r, {(":2:16" + node).c_str(), (":3:6" + node).c_str(),
                    (":4:1" + node).c_str(), (":6:3" + node).c_str(),
                    (":7:3" + str).c_str()});
@@ -757,7 +755,7 @@ fn b(n: inout shared mutable Node) { }
 fn c(n: view shared Node) -> int { return n.id; }
 fn d(n: inout mutable Node) { }
 fn e(n: view atomic shared Node) -> int { return n.id; }
-fn f(n: inout locked mutable Node) { }
+fn f(n: inout mutex Node) { }
 fn g(n: view shared mutable Node) -> int { return n.id; }
 fn h(n: inout Node) -> inout shared mutable Node { return n; }
 fn i(n: view Node) -> view mutable Node { return n; }
@@ -780,8 +778,7 @@ fn main() -> int {
            .c_str(),
        (":6:6: " + noQualifierOnBorrow(param, "view atomic shared", "view"))
            .c_str(),
-       (":7:6: " + noQualifierOnBorrow(param, "inout locked mutable", "inout"))
-           .c_str(),
+       (":7:6: " + noQualifierOnBorrow(param, "inout mutex", "inout")).c_str(),
        (":8:6: " + noQualifierOnBorrow(param, "view shared mutable", "view"))
            .c_str(),
        (":9:1: " + noQualifierOnBorrow("the result of 'h'",
@@ -802,11 +799,11 @@ fn main() -> int {
 // A `mutable` or `shared mutable` object passes to `inout T` and to `view T`,
 // and is named by an `inout` or `view` local; the bare type, `shared T` and a
 // frozen object pass to `view T` (and are read through a `view` local) but
-// not to `inout T`, each refused with its own message.  A `locked` cell is
+// not to `inout T`, each refused with its own message.  A `mutex` cell is
 // never borrowed: not by a `view` or `inout` parameter, and its contents
 // are reached in a `lock` block only, not by a field read or a method
 // call, through the variable or a `view` of it.
-TEST(Qualifier, MutablePassesToInoutEveryFormToViewALockedCellToNeither) {
+TEST(Qualifier, MutablePassesToInoutEveryFormToViewAMutexToNeither) {
   auto r = semaCheck(
       R"(class Node { id: int; fn tick() { self.id += 1; } view fn get() -> int { return self.id; } }
 fn grow(n: inout Node) { n.id = 9; }
@@ -817,7 +814,7 @@ fn main() -> int {
   c = Node(3);
   sc: shared Node = Node(4);
   ac: atomic shared Node = Node(5);
-  l: locked mutable Node = Node(6);
+  l: mutex Node = Node(6);
   grow(u);
   grow(s);
   n = show(u) + show(s) + show(c) + show(sc) + show(ac) + show(Node(7));
@@ -846,19 +843,23 @@ fn main() -> int {
   EXPECT_EQ(r.ErrorCount, 9u) << r.Diagnostics;
   const std::string inout = "; it cannot be passed to 'inout' parameter 'n'";
   expectErrors(
-      r, {(":24:8: " + immutable("'c'", "Node") + inout).c_str(),
-          (":25:8: " + immutable("'sc'", "shared Node") + inout).c_str(),
-          (":26:8: " + frozen("'ac'", "Node") + inout).c_str(),
-          ":27:8: error: 'l' is 'locked': a cell's contents are reached in a "
-          "'lock' block, not borrowed by 'view' parameter 'n' of 'show'",
-          ":28:8: error: 'l' is 'locked': a cell's contents are reached in a "
-          "'lock' block, not borrowed by 'inout' parameter 'n' of 'grow'",
-          ":29:11: error: 'l' is 'locked': reach its contents in 'lock l as "
-          "c: view { }' (or 'inout')",
-          ":30:3: error: 'l' is 'locked': reach its contents in 'lock l as c: "
-          "view { }' (or 'inout')",
-          ":31:3: error: 'l' is 'locked': reach its contents in 'lock l as "
-          "c: view { }' (or 'inout')"});
+      r,
+      {(":24:8: " + immutable("'c'", "Node") + inout).c_str(),
+       (":25:8: " + immutable("'sc'", "shared Node") + inout).c_str(),
+       (":26:8: " + frozen("'ac'", "Node") + inout).c_str(),
+       ":27:8: error: 'l' is a 'mutex Node': a cell's contents are reached in "
+       "a "
+       "'lock' block, not borrowed by 'view' parameter 'n' of 'show'",
+       ":28:8: error: 'l' is a 'mutex Node': a cell's contents are reached in "
+       "a "
+       "'lock' block, not borrowed by 'inout' parameter 'n' of 'grow'",
+       ":29:11: error: 'l' is a 'mutex Node': reach its contents in 'lock l as "
+       "c: view { }' (or 'inout')",
+       ":30:3: error: 'l' is a 'mutex Node': reach its contents in 'lock l as "
+       "c: "
+       "view { }' (or 'inout')",
+       ":31:3: error: 'l' is a 'mutex Node': reach its contents in 'lock l as "
+       "c: view { }' (or 'inout')"});
   // The `mutable` and `shared mutable` objects borrowed every way, the other
   // forms viewed (lines 11 to 23), and the `lock` block (line 33).
   expectCleanLines(r, {":11:", ":12:", ":13:", ":14:", ":15:", ":16:", ":17:",
@@ -1022,7 +1023,7 @@ fn main() -> int {
   let k = ac;
   k.id = 1;
   let kk: Node = k;
-  let l: locked mutable Node = Node(9);
+  let l: mutex Node = Node(9);
   let n = l;
   lock n as nn: inout { nn.id = 5; }
   let nu: Node = n;
@@ -1045,7 +1046,7 @@ fn main() -> int {
        (":29:3: " + frozen("'k'", "Node") + field).c_str(),
        (":30:3: " + cannotStore("atomic shared Node", "variable 'kk'", "Node"))
            .c_str(),
-       (":34:3: " + cannotStore("locked mutable Node", "variable 'nu'", "Node"))
+       (":34:3: " + cannotStore("mutex Node", "variable 'nu'", "Node"))
            .c_str()});
   expectCleanLines(r, {":5:", ":6:", ":9:", ":10:", ":11:", ":16:", ":18:",
                        ":21:", ":22:", ":24:", ":25:", ":26:", ":33:"});
@@ -1222,7 +1223,7 @@ fn main() -> int {
   let sm2 = sm;
   let ac: atomic shared Node = Node(6);
   let ac2 = ac;
-  let l: locked mutable Node = Node(7);
+  let l: mutex Node = Node(7);
   let l2 = l;
   let p = Point(1, 2);
   let q = p;

@@ -87,7 +87,7 @@ samples/concurrency/README.md.
   built-in trait `Deinitializable`, whose name is reserved like the other built-in traits'.
   It needs no vtable slot (the generated `destroy` runs it), so no layout changes. Making an
   object counts as a call of its `__deinit__` in the par-safe check of a `parallel for` body,
-  and so does taking a `locked mutable` cell's contents `inout`. No field leaves by `move` an
+  and so does taking a `mutex` cell's contents `inout`. No field leaves by `move` an
   object that runs one (`cannot move 'c.name' out of 'c': a 'C' has a '__deinit__', which runs
   on the whole object`): its class's, a superclass's, or one of a class the module derives.
 - `__deinit__` for structs (#378; docs/language/11-structs.md, "Running code when a value is
@@ -106,7 +106,7 @@ samples/concurrency/README.md.
 - The built-in trait `Sendable` (#378; docs/language/06-traits.md, "Sendable"): the types whose
   ownership can move to another thread, which is what the send check finds. It has no methods and
   no `impl` block gives it. `T: Sendable` bounds a template that sends its value, makes it `atomic
-  shared` or `locked` or returns it from an `async fn`: the template is checked once, where it is
+  shared` or `mutex` or returns it from an `async fn`: the template is checked once, where it is
   written (`'T' is not 'Sendable': declare 'T: Sendable' to send it to a task`), and a type
   argument that does not meet the bound is refused with the reason (`'shared Node' does not
   implement trait 'Sendable', which 'total' requires of 'T': a 'shared' reference is aliased on
@@ -137,7 +137,7 @@ samples/concurrency/README.md.
   it (#368). A field, an `inout` argument or local, a struct's changing method, a destructuring and
   a `move` go by the same rule. A reduction cannot be read in the body, cannot mix `+=` with `*=`,
   and is folded in its own type, so a `u8` wraps as `+=` on it does.
-- Cells and frozen objects are freed (#368). An `atomic` or `locked` cell and every object of an
+- Cells and frozen objects are freed (#368). An `atomic` or `mutex` cell and every object of an
   `atomic shared` value are counted atomically, and the last reference to one, on any thread, frees
   it. A value made `atomic shared` while something else holds it stops the
   program: `a value made 'atomic shared' is still borrowed`.
@@ -155,7 +155,7 @@ samples/concurrency/README.md.
   over a move-only value's references, so such a value has one owner at once. A `view` or `inout`
   local's hold ends with its last use, an arm that binds nothing lets go of the subject as it
   begins, and a binding takes over a temporary subject.
-- The keywords `move`, `async`, `await`, `parallel`, `atomic`, `shared`, `mutable`, `locked`
+- The keywords `move`, `async`, `await`, `parallel`, `atomic`, `shared`, `mutable`, `mutex`
   and `lock` (docs/grammar.md).
 - Qualifiers on a reference, as a variable's, a parameter's, a field's or a result's type.
   The bare type is unique and immutable, the cheapest form, with zero overhead: through it
@@ -163,9 +163,9 @@ samples/concurrency/README.md.
   an `inout` parameter (`'x' is immutable (a 'T'; write 'mutable T' to change it); cannot assign
   to its field 'f'`). Every word added buys one thing at one cost: `mutable T` writes through the
   owner; `shared T` several owners on one thread, immutable, and `shared mutable T` several owners
-  with writes; `atomic shared T` an object frozen for every thread; `locked mutable T` an object
-  written under a lock, in `lock c as v: inout { }` (`locked T` alone is accepted with a
-  warning: it locks what nothing writes); `atomic T` the cell of a number, `bool` or `char`.
+  with writes; `atomic shared T` an object frozen for every thread; `mutex T` an object
+  written under a lock, in `lock c as v: inout { }`, and mutable already; `atomic T` the cell
+  of a number, `bool` or `char`.
   `self` is mutable in every method but a `view fn`; a unique field follows its root and is
   never written `mutable`, while a `shared mutable` field keeps its writes through any root; an
   object held in a struct, a tuple or an array follows the variable's `let` (`'p' is
@@ -176,9 +176,10 @@ samples/concurrency/README.md.
   `shared mutable T`, a frozen object and a cell convert only as they are. The rejected
   spellings: `mutable` on a value (`'mutable' applies to
   objects; 'int' is a value: its storage is rewritten by assignment, which 'let' fixes`),
-  `atomic shared mutable T` (freeze it as `atomic shared T`, or change it as `locked mutable T`),
-  `atomic mutable T` (a cell changes by its operations), `mutable shared T` and `mutable locked T`
-  (`'mutable shared' is spelled 'shared mutable': the form first, then the writes`), and a second
+  `atomic shared mutable T` (freeze it as `atomic shared T`, or change it as `mutex T`),
+  `atomic mutable T` (a cell changes by its operations), `mutable shared T` (`'mutable shared' is
+  spelled 'shared mutable': the form first, then the writes`), `mutex mutable T` and `mutable
+  mutex T` (`'mutex mutable' is spelled 'mutex': a mutex is mutable already`), and a second
   qualifier. A borrow (`view`, `inout`) takes none: `inout` is the borrow's writes, and it
   takes a `mutable` or `shared mutable` reference.
 - `move x` and `move x.f`, the explicit transfer: `x` ends at the move, and a later read is an
@@ -189,9 +190,8 @@ samples/concurrency/README.md.
   every path before its scope ends: the design's task-handle check, with `await` its one operation.
 - `parallel for i in a..b { }` on LLVM's OpenMP runtime (`libomp`): at most 256 chunks handed
   out one at a time, with reductions (`+=`, `-=`, `*=`) folded in chunk order.
-- `locked mutable T` cells and `lock cell as c: inout|view { }` blocks: an object behind a mutex,
-  reached only inside a `lock` block; a `locked T` is read in `: view` blocks only, and a
-  `: inout` block on it says to declare it `locked mutable T`.
+- `mutex T` cells and `lock cell as c: inout|view { }` blocks: an object behind a mutex,
+  reached only inside a `lock` block, written in `: inout` blocks and read in `: view` ones.
 - `atomic T` cells of a number type, `bool` or `char`: a read is a load, `=` a store, `+=` and
   `-=` one atomic operation; `exchange(v)` and `compareExchange(expected, desired) -> bool`.
   A `let` atomic is never assigned to and never changes through its name (`'n' is declared
@@ -203,9 +203,9 @@ samples/concurrency/README.md.
 - `atomic shared T`: an object frozen with everything it holds by `__walk`, the
   compiler-generated walk of a class's references in a slot of every vtable (*Changed*); read
   with no count, and immutable as every bare type is; `atomic shared mutable T` is a parse error
-  pointing to `atomic shared T` (frozen) or `locked mutable T` (changed under a lock).
+  pointing to `atomic shared T` (frozen) or `mutex T` (changed under a lock).
 - The send check, at an async call's arguments, an `async fn`'s result and every conversion to
-  `atomic shared` or `locked`: a `shared` or `weak` part, a function value or an `Obj`
+  `atomic shared` or `mutex`: a `shared` or `weak` part, a function value or an `Obj`
   cannot cross.
 - The built-in trait `Copyable` (docs/language/06-traits.md): structural, never implemented;
   numbers, `bool`, `char`, `shared` references, handles, and enums, structs, tuples, arrays
@@ -293,7 +293,7 @@ samples/concurrency/README.md.
   - A refused store names the slot by its form and the reason by the value's: `cannot
     store a 'shared Node' in variable 'u', a unique reference: a 'shared' reference is
     stored only as 'shared'`; `..., a 'mutable' reference: a reference gains 'mutable' only by
-    'move'`; `..., a 'locked' cell: a 'locked mutable' cell is stored only as 'locked mutable'`.
+    'move'`; `..., a unique reference: a 'mutex' cell is stored only as 'mutex'`.
     It read `in variable 'u', a 'Node': a 'shared' reference, a frozen object and a cell
     convert only as they are`, naming the slot by the value's type, which is wrong for a
     slot declared wider (an `Obj`, a superclass).
@@ -344,7 +344,7 @@ samples/concurrency/README.md.
     reported to find the reason.
   - Three messages said "the prototype": a task that is not awaited (`task 't' is never
     awaited: a task handle is spent by 'await' (or 'move') on every path before its scope
-    ends`), a `locked` cell of a value (`'locked mutable' holds an object for now, not 'int':
+    ends`), a `mutex` cell of a value (`'mutex' holds an object for now, not 'int':
     wrap the value in a class`) and an `atomic` field in a struct (`... yet (hold the
     cell in a class)`).
   - Smaller ones: `task 't' is not awaited on every path before this 'return'` (it read
@@ -462,7 +462,7 @@ samples/concurrency/README.md.
 - **Breaking:** every vtable's layout: `__walk` is the fourth slot of every class
   (`PAYKAN_SLOT_WALK` 3, after `equals`; `PAYKAN_OBJECT_SLOTS` 4), so `Str`'s `length` and
   `concat` are slots 4 and 5 and `File`'s 4 to 7 (src/Runtime/Runtime.h; docs/pir.md §5).
-- The runtime's deferred-destroy state is thread-local, and an `atomic` cell, a `locked` cell and
+- The runtime's deferred-destroy state is thread-local, and an `atomic` cell, a `mutex` cell and
   a frozen object are immortal (counts `PAYKAN_REF_MAX`), so a handle crosses threads with no count.
 - The runtime ABI version follows the release (`PAYKAN_RUNTIME_ABI_VERSION` is the version
   number): a `.pkm` built by 0.3.0 is rebuilt from source by 0.4.0, whose vtables differ.
@@ -530,7 +530,7 @@ samples/concurrency/README.md.
 - The generated `__init__` of a class or struct moves a move-only parameter into its field, so a
   type holding a `Str` or a unique reference needs no `__init__` of its own under the copy rule.
 - **Breaking:** a lambda captures by copy, so it captures only Copyable values (numbers, `shared`
-  and `shared mutable` references, `atomic shared` and `locked` handles, aggregates of those) or a
+  and `shared mutable` references, `atomic shared` and `mutex` handles, aggregates of those) or a
   `weak` local: a unique
   object, a `Str`, a container, or a value holding one, is `cannot capture 's' (a unique
   'Str'): a function captures by copy; declare it 'shared Str', or capture a 'weak' local
@@ -547,9 +547,9 @@ samples/concurrency/README.md.
   to the primary type) and a function type's parameter or result (`(shared Node) -> shared mutable
   Node`). The qualifier is part of the type: `List<shared Node>` is an instance of its own, a
   tuple or an array of `shared` references is Copyable, and function types match exactly.
-  - A type argument takes every form but `locked`; an element takes `shared` or `shared mutable`
+  - A type argument takes every form but `mutex`; an element takes `shared` or `shared mutable`
     (`an element takes no 'mutable': it is written as its variable is`; `atomic shared` and
-    `locked` are not yet); a function type's part takes `mutable`, `shared` or `shared mutable`.
+    `mutex` are not yet); a function type's part takes `mutable`, `shared` or `shared mutable`.
   - A qualifier written on `T` joins T's own: `mutable T` with T = `shared mutable Node` is `shared
     mutable Node`, `T?` with T = `shared Node` is `shared Node?`, and `mutable T` with T = `shared
     Node` is `'mutable' cannot qualify the type argument 'shared Node': a 'shared' reference is
@@ -789,7 +789,7 @@ samples/concurrency/README.md.
   changes, with no stand-in for a parameter: the trait, given as many type arguments as it
   takes; a part of a type argument that names no parameter, resolved as each use resolves it
   (`Conv<(A, Other<Node>)>`); a form no argument makes right (`Conv<A[]>`, `Conv<atomic (A,
-  int)>`, `Conv<locked A>`); and a bound that such a part, or an object, does not meet
+  int)>`, `Conv<mutex A>`); and a bound that such a part, or an object, does not meet
   (`Conv<cl::HashMap<float, A>>`, `Conv<Other<Gen<A>>>`). Each is one error where the bound is
   written, and its uses add none (one whose check waited for the impl blocks, `B:
   Conv<Other<Node>>`, was reported again at each use). The rest of a type argument that names
@@ -831,12 +831,12 @@ samples/concurrency/README.md.
   the classes its code sends to another thread, and a class derived from one in an importing
   module is checked there (`class 'Doubled' extends 'Shape', which is sent to another thread:
   ...`).
-- A cell's contents are reached only in a `lock` block: `lock a.inner` with `a` itself `locked`, a `view`
-  or `inout` local or a `view` result of a cell, and `==`, `+` or `Str(s)` of a `locked Str` read them
+- A cell's contents are reached only in a `lock` block: `lock a.inner` with `a` itself a `mutex`, a `view`
+  or `inout` local or a `view` result of a cell, and `==`, `+` or `Str(s)` of a `mutex Str` read them
   with no lock (the last three corrupted memory). `lock` of an optional cell is an error: it segfaulted
   on None (`'o' may be None: 'match' it, and lock the cell its arm binds`). A conditional is a cell
-  only if each branch is, and a `locked` cell keeps the class it was made with.
-- `await` of an `async fn` keeps the result's form: a `locked mutable R` or an `atomic shared R` result was
+  only if each branch is, and a mutex keeps the class it was made with.
+- `await` of an `async fn` keeps the result's form: a `mutex R` or an `atomic shared R` result was
   typed as a plain unique `R` (src/Sema/SemaConcurrency.cpp, `qualifierOf`).
 - A class that holds `weak` or `shared` links in a derived class no longer crosses threads as its base
   class (`of class 'D', derived from 'Base'`).
@@ -859,17 +859,17 @@ samples/concurrency/README.md.
   read as empty): `cannot move 'h.n': 'h' is a 'shared mutable H', which other references reach; write
   'mem::replace(h.n, v)'` (src/Sema/SemaConcurrency.cpp, `checkPartialMove`).
 - A cell's contents were reached outside a `lock` block in three ways. A type arm on a
-  `locked` subject tested the cell's class, not its contents', so `n: Node` on a `locked mutable
-  Base` holding a `Node` did not match. A value-mode `match` on a `locked Str` ran the
-  string comparison on the cell. A field write through a `locked` reference (`c.w = 8`)
+  `mutex` subject tested the cell's class, not its contents', so `n: Node` on a `mutex
+  Base` holding a `Node` did not match. A value-mode `match` on a `mutex Str` ran the
+  string comparison on the cell. A field write through a `mutex` reference (`c.w = 8`)
 wrote into the cell, which then aborted the next `lock`. All three are now `'c' is
-  'locked': reach its contents in 'lock c as c: view { }' (or 'inout')`, as a read is. A
-  conditional with a `locked` branch other than its first (`(if c then w else lw).b`)
+  a 'mutex Base': reach its contents in 'lock c as c: view { }' (or 'inout')`, as a read is. A
+  conditional with a `mutex` branch other than its first (`(if c then w else lw).b`)
   passed the check, which saw only the first branch's form, and read the cell as an
   object.
-- A new value assigned to an existing `locked mutable` or `atomic shared` variable or parameter
+- A new value assigned to an existing `mutex` or `atomic shared` variable or parameter
   was stored as a plain object, with no cell made or nothing frozen (a field's store made
-  them); and a `None` flowing into a `locked mutable T?` slot through a conditional or a result
+  them); and a `None` flowing into a `mutex T?` slot through a conditional or a result
   was wrapped in a cell, so it read as present.
 - A template's `parallel for` was a sequential `for` in its instances, which none of the
   loop's checks saw.
@@ -922,13 +922,13 @@ wrote into the cell, which then aborted the next `lock`. All three are now `'c' 
   (src/Sema: the states are keyed by name and declaring scope; tests/Sema/MoveTests.cpp,
   `AShadowingVariableIsAVariableOfItsOwn`).
 - A unique object stored in an `atomic shared` field is frozen at the store, and one stored in
-  a `locked mutable` field becomes a cell there, as in a variable or a parameter of that form: a
+  a `mutex` field becomes a cell there, as in a variable or a parameter of that form: a
   field assignment (`self.catalog = Catalog(items)` in `__init__`, `b.catalog = Item(4)`)
   stored the object as it was, so a "frozen" field's object was counted from every thread
-  that took its handle and freed with its holder, and a `locked` field held no cell
+  that took its handle and freed with its holder, and a `mutex` field held no cell
   (src/Lowering/LoweringClass.cpp). A `lock` block on a field (`lock self.account as a:
   inout { }`), which the chapter allows, was `PIR verification failed: argument 0 of
-  '@$rt.PaykanLocked_lock' has type box, expected obj` (src/Lowering/Lowering.cpp;
+  '@$rt.PaykanMutex_lock' has type box, expected obj` (src/Lowering/Lowering.cpp;
   tests/CodeGen/ConcurrencyTests.cpp, `AFieldStoreFreezesOrMakesACell`).
 - `--no-module-cache` still read and wrote the mlir backend's bitcode cache entries
   (`.paykan_cache/lib/m.bc`, `.paykan_cache/@system/io.bc`), so the next run found the ones

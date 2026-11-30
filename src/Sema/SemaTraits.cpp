@@ -464,16 +464,14 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
       error(loc, functionValueQualifierError(q, typeName(inner)));
       return false;
     case BoundShape::Object:
-      // An object takes each qualifier (`locked` alone locks what nothing
-      // writes), and one that qualifies a part is the part's to take.
-      if (q.Form == ast::QualForm::Locked && !q.Mutable)
-        warning(loc, lockedUnwrittenWarning(typeName(inner)));
+      // An object takes each qualifier, and one that qualifies a part is the
+      // part's to take.
       return checkPartQualifier(q, kind, loc);
     case BoundShape::Param:
       // A parameter's own form joins it: into the one written, or into no
       // form at all (joinQualifiers), but for `mutable`, which a `shared
       // mutable` argument's takes.  One no part of this kind takes is wrong
-      // whatever the argument is (`Conv<locked A>`).
+      // whatever the argument is (`Conv<mutex A>`).
       if (q.Form != ast::QualForm::Unique)
         return checkPartQualifier(q, kind, loc);
       return true;

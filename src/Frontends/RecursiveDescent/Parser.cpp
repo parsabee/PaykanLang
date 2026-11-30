@@ -759,7 +759,7 @@ VarDecl *Parser::parseVarDecl(const char *notWeak) {
 bool Parser::parseWeakAnnotation(Type *&ty) {
   SourceLocation start = consume().Loc; // "weak"
   const bool isMutable = accept(Tok::KwMutable);
-  if (at(Tok::KwMutable) || at(Tok::KwShared) || at(Tok::KwLocked) ||
+  if (at(Tok::KwMutable) || at(Tok::KwShared) || at(Tok::KwMutex) ||
       at(Tok::KwAtomic) || at(Tok::KwWeak)) {
     error(cur().Loc,
           "'weak' takes 'mutable' or nothing: 'weak Node?' names a "
@@ -2612,15 +2612,15 @@ Type *Parser::parsePrimaryType() {
 
 // typeAnnotation ::= qualifier? primaryType suffixes
 // qualifier      ::= "mutable" | "shared" "mutable"? | "atomic" "shared"
-//                  | "locked" "mutable"?
+//                  | "mutex"
 //                  | "atomic"                     -- a cell of a number
 //
 // The bare type is immutable and the cheapest form (docs/design/
 // concurrency.md); each word buys one thing at one cost: `mutable`, writes
 // through the owner; `shared`, several owners; `atomic shared`, an object
-// frozen for every thread; `locked mutable`, an object written under a lock.
-// `atomic shared mutable` and `atomic mutable` are errors naming the forms that
-// exist, and `locked` without `mutable` is a warning (Sema).
+// frozen for every thread; `mutex`, an object written under a lock, which is
+// mutable already.  `atomic shared mutable`, `atomic mutable`, `mutex mutable`
+// and `mutable mutex` are errors naming the forms that exist.
 //
 // A qualifier covers the whole type.  In a declaration it may stand alone,
 // with the type inferred (`x: shared = e;`).  A type takes one qualifier.
@@ -2628,14 +2628,21 @@ Type *Parser::parseTypeAnnotation() {
   SourceLocation start = cur().Loc;
   Qualifier qual;
   bool qualified = true;
+  auto mutexIsMutable = [&](const char *spelled) {
+    error(cur().Loc, std::string("'") + spelled +
+                         "' is spelled 'mutex': a mutex is mutable already");
+    return nullptr;
+  };
   auto cellTakesNoMutable = [&] {
     error(cur().Loc, "an 'atomic' cell takes no 'mutable': it changes by its "
                      "operations; an object crosses threads as 'atomic "
-                     "shared T' (frozen) or 'locked mutable T'");
+                     "shared T' (frozen) or 'mutex T'");
     return nullptr;
   };
   if (accept(Tok::KwMutable)) {
-    if (at(Tok::KwShared) || at(Tok::KwLocked)) {
+    if (at(Tok::KwMutex))
+      return mutexIsMutable("mutable mutex");
+    if (at(Tok::KwShared)) {
       const std::string form(cur().Text);
       error(cur().Loc, "'mutable " + form + "' is spelled '" + form +
                            " mutable': the form first, then the writes");
@@ -2647,9 +2654,11 @@ Type *Parser::parseTypeAnnotation() {
   } else if (accept(Tok::KwShared)) {
     qual.Form = QualForm::Shared;
     qual.Mutable = accept(Tok::KwMutable);
-  } else if (accept(Tok::KwLocked)) {
-    qual.Form = QualForm::Locked;
-    qual.Mutable = accept(Tok::KwMutable);
+  } else if (accept(Tok::KwMutex)) {
+    if (at(Tok::KwMutable))
+      return mutexIsMutable("mutex mutable");
+    qual.Form = QualForm::Mutex;
+    qual.Mutable = true;
   } else if (at(Tok::KwAtomic) && kind(1) == Tok::KwShared) {
     consume();
     consume();
@@ -2657,7 +2666,7 @@ Type *Parser::parseTypeAnnotation() {
       error(cur().Loc,
             "'atomic shared mutable T' would be written from several "
             "threads with no lock; write 'atomic shared T' to "
-            "freeze it, or 'locked mutable T' to change it under a "
+            "freeze it, or 'mutex T' to change it under a "
             "lock");
       return nullptr;
     }
@@ -2675,7 +2684,7 @@ Type *Parser::parseTypeAnnotation() {
     qualified = false;
   }
   if (qualified) {
-    if (at(Tok::KwMutable) || at(Tok::KwShared) || at(Tok::KwLocked) ||
+    if (at(Tok::KwMutable) || at(Tok::KwShared) || at(Tok::KwMutex) ||
         at(Tok::KwAtomic)) {
       error(cur().Loc, std::string("a type takes one qualifier: '") +
                            qual.spelling() + " " + std::string(cur().Text) +

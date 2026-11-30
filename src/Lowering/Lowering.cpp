@@ -1164,7 +1164,7 @@ Val ModuleLowering::visitAssignStmt(ast::AssignStmt *node) {
     emitMemAssign(dst, node->getValue());
     return Val();
   }
-  // A new value assigned to a `locked` or `atomic shared` variable becomes
+  // A new value assigned to a `mutex` or `atomic shared` variable becomes
   // a cell, or is frozen, at this use (Sema's mark), as it does stored in a
   // field: emitAsShared makes it so.
   if (node->getValue()->getMaterialize() != ast::QualForm::Unique &&
@@ -1610,7 +1610,7 @@ Val ModuleLowering::visitLockStmt(ast::LockStmt *node) {
   if (!cell)
     return Val();
   Val obj = B.unbox(cell, "cell.obj");
-  Val payload = callRuntime(names::kPaykanLockedLock, {obj}, "payload");
+  Val payload = callRuntime(names::kPaykanMutexLock, {obj}, "payload");
   {
     ScopeGuard guard(*this);
     const std::string &name = node->getBinding()->getName();
@@ -1621,7 +1621,7 @@ Val ModuleLowering::visitLockStmt(ast::LockStmt *node) {
     CurrentScope->markStable(name);
     visit(node->getBody());
   }
-  callRuntime(names::kPaykanLockedUnlock, {obj});
+  callRuntime(names::kPaykanMutexUnlock, {obj});
   emitRelease(cell);
   return Val();
 }
@@ -2682,12 +2682,12 @@ Val ModuleLowering::emitAsShared(ast::Expr *expr, bool lend) {
   // cell holding it.
   if (auto *at = ast::dyn_cast<ast::AtomicType>(expr->getNewAtomicCell()))
     return emitNewAtomicCell(at->getInnerType(), expr, "cell");
-  // A unique value flowing into a `locked` slot (the prototype): a new
+  // A unique value flowing into a `mutex` slot (the prototype): a new
   // cell holding it (the cell takes the +1 box).
-  if (expr->getMaterialize() == ast::QualForm::Locked) {
+  if (expr->getMaterialize() == ast::QualForm::Mutex) {
     Val box = emitAsSharedRaw(expr, /*lend=*/false);
     if (!box || !ast::isa<ast::OptionalType>(expr->getResolvedType()))
-      return box ? callRuntime(names::kPaykanLockedNew, {box}, "cell") : box;
+      return box ? callRuntime(names::kPaykanMutexNew, {box}, "cell") : box;
     // An optional's None stays None: no cell around nothing (a conditional's
     // None arm, a `T?` result).
     pir::LocalId out = B.addLocal("cell", Type::Box);
@@ -2698,7 +2698,7 @@ Val ModuleLowering::emitAsShared(ast::Expr *expr, bool lend) {
     B.store(out, Val::null(Type::Box));
     B.leave();
     B.enter(*s->Else);
-    B.store(out, callRuntime(names::kPaykanLockedNew, {box}, "cell"));
+    B.store(out, callRuntime(names::kPaykanMutexNew, {box}, "cell"));
     B.leave();
     return B.load(out, "cell");
   }

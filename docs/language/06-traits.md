@@ -112,7 +112,7 @@ You use a built-in trait every time you print: `io::println` is declared
   [ValueType](#valuetype)).
 - The built-in trait `Copyable` has no methods and is never implemented: a type is
   Copyable by what it holds. A number, `bool`, `char`, a `shared` reference (`shared T` or
-  `shared mutable T`) and an `atomic`, `atomic shared` or `locked` handle are, and so are a
+  `shared mutable T`) and an `atomic`, `atomic shared` or `mutex` handle are, and so are a
   struct, a tuple, a fixed-size array, an optional and an enum of such parts, and a
   function value (its copies share its closure); a unique reference, a `Str`, a container
   and a task are not. `T: Copyable`
@@ -125,7 +125,7 @@ You use a built-in trait every time you print: `io::println` is declared
   when its ownership can move to another thread, which is what the send check of a task's
   argument finds. A number, `bool`, `char`, a `Str`, a unique object, a struct, a tuple, an
   array, an optional and an enum whose parts are, and an `atomic`, `atomic shared` or
-  `locked` handle are; a `shared` or `weak` reference, a function value and an `Obj` are not,
+  `mutex` handle are; a `shared` or `weak` reference, a function value and an `Obj` are not,
   nor is what holds one. `T: Sendable` bounds a template that sends its value (see
   [Sendable](#sendable)).
 - `impl Name for S { ... }` declares that struct `S` implements `Name` too, with the same
@@ -340,7 +340,7 @@ The standard library's `memory::Box<T: ValueType>` holds one in a shared object 
 ([Ownership transfers](16-memory.md#ownership-transfers)). It is structural: a type is
 Copyable by what it holds, and no `impl` block gives it. A number, `bool`, `char`, a
 `shared` reference (`shared T` or `shared mutable T`) and an `atomic`, `atomic shared` or
-`locked` handle are Copyable, and so are a struct, a tuple, a fixed-size array and an
+`mutex` handle are Copyable, and so are a struct, a tuple, a fixed-size array and an
 optional whose every part is (a struct's `shared` field counts), and an enum whose every
 variant's fields are (`enum Color { Red, Green }` is; `enum Shape { Named(s: Str), Empty }`
 is not, `it holds move-only field 's' ('Str')`), and a function value is, its copies
@@ -557,13 +557,13 @@ exactly when that check finds nothing against it. Like `Copyable` it is structur
 - a number, `bool`, `char` and a `Str`;
 - a unique object (a `T` or a `mutable T`) whose fields, own and inherited, are Sendable;
 - a struct, a tuple, a fixed-size array, an optional and an enum whose parts are;
-- an `atomic`, `atomic shared` or `locked` handle, whose contents were checked when it was
+- an `atomic`, `atomic shared` or `mutex` handle, whose contents were checked when it was
   made;
 - not a `shared` or `weak` reference, whose object is aliased on its own thread, not a
   function value, whose captures are not known, and not an `Obj`, which may be any class.
 
 A task's argument, the receiver of an async method, the result of an `async fn` and a value
-made `atomic shared` or `locked` are Sendable. `T: Sendable` says so of a type parameter, so
+made `atomic shared` or `mutex` are Sendable. `T: Sendable` says so of a type parameter, so
 that a template is checked once, where it is written, and an instance that does not meet
 the bound is refused where it is asked for, with the reason:
 
@@ -630,7 +630,7 @@ thread`. A method that sends the type's `T` can instead go in a conditional `imp
 `impl Box<T: Sendable> { ... }`, which only the instances that meet the bound have.
 
 There is no second trait for sharing between threads: threads share an object only frozen
-(`atomic shared`), behind a lock (`locked mutable`) or as a single atomic value, and each of
+(`atomic shared`), behind a lock (`mutex`) or as a single atomic value, and each of
 those is made by a send.
 
 A type its structure makes Sendable may be tied to the thread that made it, a native handle
@@ -673,7 +673,7 @@ declares one; it cannot be implemented`. As a bound, `T: Deinitializable` takes 
 | `impl Copyable` | `impl Copyable for X`, for a class or a struct: `'Copyable' is built in: a type is Copyable by what it holds, and cannot be implemented` (see [Copyable](#copyable)) |
 | `impl Deinitializable` | `impl Deinitializable for X`: `'Deinitializable' is built in: ...` (see [Deinitializable](#deinitializable)) |
 | `impl Sendable`, `impl !Sendable` | `impl Sendable for X`: `'Sendable' is built in: a type is Sendable by what it holds, and cannot be implemented (...)`; `impl !Sendable for X {}` outside the standard library; `impl !Hashable for X {}` (`only 'Sendable' is opted out of`) (see [Sendable](#sendable)) |
-| Not Sendable | A type argument that fails `T: Sendable`; a template that sends a `T`, makes it `atomic shared` or `locked`, or returns it from an `async fn`, without the bound: `'T' is not 'Sendable': declare 'T: Sendable' to send it to a task` |
+| Not Sendable | A type argument that fails `T: Sendable`; a template that sends a `T`, makes it `atomic shared` or `mutex`, or returns it from an `async fn`, without the bound: `'T' is not 'Sendable': declare 'T: Sendable' to send it to a task` |
 | Not Cloneable | `x.clone()` of a class with no `impl Cloneable for` block, of a struct, tuple or array with a part that is not Cloneable, or of an enum whose payloads are not Copyable; a type argument that fails `T: Cloneable` (see [Cloneable](#cloneable)) |
 | `clone` not derived | `impl Cloneable for C {}` for a class with a unique field whose type is not Cloneable: `'impl Cloneable for C {}' cannot derive 'clone': its field ...` |
 | Inherited `clone` | A subclass of a Cloneable class with no `impl Cloneable for` block of its own: `class 'D' inherits 'Cloneable' from 'C', whose 'clone' makes a 'C': ...`; a `clone` returning another class: `'view fn clone() -> C' of class 'D' does not match 'view fn clone() -> D' of trait 'Cloneable'` |

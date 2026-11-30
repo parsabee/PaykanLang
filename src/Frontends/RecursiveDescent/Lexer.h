@@ -64,7 +64,7 @@ enum class Tok : uint8_t {
   KwAtomic,
   KwFinal,
   KwShared,
-  KwLocked,
+  KwMutex,
   KwMutable,
   KwLock,
   Underscore, // `_` (destructuring skip / match wildcard); `_x` is an Ident

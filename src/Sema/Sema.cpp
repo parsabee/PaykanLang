@@ -414,9 +414,9 @@ bool Sema::checkAssignable(ast::Type *dst, ast::Type *srcTy, ast::Expr *src) {
       if (ast::Type *bt = b->getResolvedType();
           dst && bt && ast::isRefType(ast::stripOptional(bt)) &&
           ast::stripOptional(dst) != ast::stripOptional(bt) &&
-          qualifierOf(b).Form == ast::QualForm::Locked) {
+          qualifierOf(b).Form == ast::QualForm::Mutex) {
         error(b->getLocation(),
-              "a 'locked' cell keeps the class it was made with: cannot store "
+              "a 'mutex' keeps the class it was made with: cannot store "
               "'" +
                   typeName(bt) + "' in '" + typeName(dst) + "'");
         return false;
@@ -424,9 +424,9 @@ bool Sema::checkAssignable(ast::Type *dst, ast::Type *srcTy, ast::Expr *src) {
   if (dst && srcTy && src &&
       ast::stripOptional(dst) != ast::stripOptional(srcTy) &&
       ast::isRefType(ast::stripOptional(srcTy)) &&
-      qualifierOf(src).Form == ast::QualForm::Locked) {
+      qualifierOf(src).Form == ast::QualForm::Mutex) {
     error(src->getLocation(),
-          "a 'locked' cell keeps the class it was made with: cannot store '" +
+          "a 'mutex' keeps the class it was made with: cannot store '" +
               typeName(srcTy) + "' in '" + typeName(dst) + "'");
     return false;
   }
@@ -1209,7 +1209,7 @@ std::string Sema::notAtomicContentsError(const std::string &type, bool object) {
     // An object crosses threads frozen or behind a lock.
     msg += ": an object crosses threads as 'atomic shared ";
     msg += type;
-    msg += "' (frozen) or 'locked mutable ";
+    msg += "' (frozen) or 'mutex ";
     msg += type;
     msg += "'";
   }
@@ -3054,12 +3054,12 @@ ast::Type *Sema::ExprChecker::visitBinaryExpr(ast::BinaryExpr *node) {
     rhsTy = visitOperand(node->getRHS(), lhsTy);
     S.ConditionalOperand -= someOnly;
   }
-  // A `locked Str`'s text is its contents, reached in a `lock` block.
+  // A `mutex Str`'s text is its contents, reached in a `lock` block.
   if (lhsTy == S.Ctx.getStrTy() &&
-      !S.checkNotLocked(node->getLHS(), node->getLocation()))
+      !S.checkNotMutex(node->getLHS(), node->getLocation()))
     return nullptr;
   if (rhsTy == S.Ctx.getStrTy() &&
-      !S.checkNotLocked(node->getRHS(), node->getLocation()))
+      !S.checkNotMutex(node->getRHS(), node->getLocation()))
     return nullptr;
   if (!lhsTy || !rhsTy)
     return nullptr;
@@ -3463,10 +3463,10 @@ ast::Type *Sema::ExprChecker::visitCallExpr(ast::CallExpr *node) {
                        i < expectedArgs.size() ? expectedArgs[i] : nullptr);
     S.WantAtomicHandle = false;
     S.WantArrayCellHandle = false;
-    // `Str(s)` of a `locked Str` is its contents.
+    // `Str(s)` of a `mutex Str` is its contents.
     if (ty == S.Ctx.getStrTy() &&
         node->getCalleeName() == S.Ctx.getStrTy()->getName() &&
-        !S.checkNotLocked(node->getArguments()[i], node->getLocation()))
+        !S.checkNotMutex(node->getArguments()[i], node->getLocation()))
       return nullptr;
     argTypes.push_back(ty);
   }
@@ -3797,7 +3797,7 @@ ast::Type *Sema::ExprChecker::checkMethodCall(ast::MethodCallExpr *node) {
             "'clone' of an optional 'atomic' handle is not supported yet");
     return nullptr;
   }
-  if (!S.checkNotLocked(node->getReceiver(), node->getLocation()))
+  if (!S.checkNotMutex(node->getReceiver(), node->getLocation()))
     return nullptr;
   // A `mem::Buffer<T>` of the enclosing function in a `parallel for` body
   // (the prototype): reads, and `set` at the loop's variable.
@@ -3808,7 +3808,7 @@ ast::Type *Sema::ExprChecker::checkMethodCall(ast::MethodCallExpr *node) {
       return nullptr;
 
   // `x.clone()` in a template's code of a reference whose form a type
-  // argument gave, `shared`, `atomic shared` or `locked` (#368: a `T` with
+  // argument gave, `shared`, `atomic shared` or `mutex` (#368: a `T` with
   // T = `shared Node`, an element of a `T[]`): T is Copyable, and a
   // Copyable type's clone is its copy, the same object.  A form the
   // template or the program writes (`s: shared Node`) is cloned by its
@@ -4238,7 +4238,7 @@ Sema::ExprChecker::visitMemberAccessExpr(ast::MemberAccessExpr *node) {
   auto *recvTy = visit(node->getReceiver());
   if (!recvTy)
     return nullptr;
-  if (!S.checkNotLocked(node->getReceiver(), node->getLocation()))
+  if (!S.checkNotMutex(node->getReceiver(), node->getLocation()))
     return nullptr;
 
   // A field cannot be read through an optional receiver (it may be None).
@@ -4571,7 +4571,7 @@ ast::Type *Sema::ExprChecker::visitSubscriptExpr(ast::SubscriptExpr *node) {
     return nullptr;
   if (!S.ParallelStack.empty())
     S.noteParallelElementRead(node);
-  if (!S.checkNotLocked(node->getArray(), node->getLocation()))
+  if (!S.checkNotMutex(node->getArray(), node->getLocation()))
     return nullptr;
   if (auto *at = ast::dyn_cast<ast::AtomicType>(arrayTy))
     if (auto *ft = ast::dyn_cast<ast::FixedArrayType>(at->getInnerType())) {
@@ -6164,7 +6164,7 @@ bool Sema::visitReturnStmt(ast::ReturnStmt *node) {
     if (!valTy)
       return false;
     if (CurrentResult.Mode != ast::ParamMode::Value &&
-        !checkNotLocked(node->getReturnValue(), node->getLocation()))
+        !checkNotMutex(node->getReturnValue(), node->getLocation()))
       return false;
     // A function that returns nothing returns no value, not one of `void`
     // (an inferred result reports it with its inference).
@@ -6197,7 +6197,7 @@ bool Sema::visitReturnStmt(ast::ReturnStmt *node) {
     // variable is (#368): `fn(n: shared Node) => n` gives a `shared Node`.
     if (!CurrentReturnType && CurrentResult.Mode == ast::ParamMode::Value)
       if (const ast::Qualifier q = qualifierOf(node->getReturnValue());
-          q.isSharedForm() || q.Form == ast::QualForm::Locked)
+          q.isSharedForm() || q.Form == ast::QualForm::Mutex)
         CurrentResultQual = q; // a type argument's mark too
     // The result is an owning slot of the caller's (the prototype).  A
     // returned local or by-value parameter leaves as by `move`: a `return`
@@ -6238,7 +6238,7 @@ bool Sema::visitReturnStmt(ast::ReturnStmt *node) {
       if (why.empty() && CurrentResult.Mode == ast::ParamMode::View &&
           CurrentResultQual.FromArgument &&
           (CurrentResultQual.isSharedForm() ||
-           CurrentResultQual.Form == ast::QualForm::Locked) &&
+           CurrentResultQual.Form == ast::QualForm::Mutex) &&
           ast::isRefType(valTy))
         for (const ast::Expr *b : conditionalBranches(node->getReturnValue())) {
           const ast::Qualifier have = qualifierOf(b);
@@ -6471,7 +6471,7 @@ bool Sema::visitForStmt(ast::ForStmt *node) {
 }
 
 // `lock c as v: inout|view { }` (the concurrency prototype): the cell is a
-// `locked` place; the binding is a local borrow of its contents for the
+// `mutex` place; the binding is a local borrow of its contents for the
 // block, which holds the lock to its end.
 bool Sema::visitLockStmt(ast::LockStmt *node) {
   if (LockDepth > 0) {
@@ -6486,16 +6486,16 @@ bool Sema::visitLockStmt(ast::LockStmt *node) {
   if (!cellTy)
     return false;
   const ast::Qualifier cellQ = qualifierOf(node->getCell());
-  bool isCell = cellQ.Form == ast::QualForm::Locked;
+  bool isCell = cellQ.Form == ast::QualForm::Mutex;
   if (const auto *te = ast::dyn_cast<ast::TernaryExpr>(node->getCell()))
     for (ast::Expr *b : conditionalBranches(te))
-      isCell = isCell && qualifierOf(b).Form == ast::QualForm::Locked &&
+      isCell = isCell && qualifierOf(b).Form == ast::QualForm::Mutex &&
                ast::stripOptional(b->getResolvedType()) ==
                    ast::stripOptional(cellTy);
   if (!isCell) {
     error(node->getCell()->getLocation(),
           "'" + placeText(node->getCell()) +
-              "' is not 'locked': a 'lock' block takes a 'locked' variable, "
+              "' is not a 'mutex': a 'lock' block takes a 'mutex' variable, "
               "field or parameter");
     return false;
   }
@@ -6509,16 +6509,6 @@ bool Sema::visitLockStmt(ast::LockStmt *node) {
   if (!checkBinderName(b->getName(), b->getLocation()) ||
       !checkNotSelf(b->getName(), b->getLocation()))
     return false;
-  // The lock buys the writes: an `inout` block takes a `locked mutable` cell.
-  if (b->getMode() == ast::ParamMode::Inout && !cellQ.Mutable) {
-    error(
-        b->getLocation(),
-        "'" + placeText(node->getCell()) + "' is 'locked " + typeName(cellTy) +
-            "', whose contents are never written; declare it 'locked mutable " +
-            typeName(cellTy) + "' for a 'lock ... as " + b->getName() +
-            ": inout' block");
-    return false;
-  }
   b->setType(cellTy);
   ScopeGuard guard(*this);
   CurrentScope->declare(b->getName(), cellTy);
@@ -7542,12 +7532,12 @@ bool Sema::visitVarDecl(ast::VarDecl *node) {
   // Node`, #368) takes that form, as a parameter of it does.
   // A borrow of a cell would reach its contents with no lock.
   if (node->getInitExpr() && node->getMode() != ast::ParamMode::Value &&
-      !checkNotLocked(node->getInitExpr(), node->getLocation()))
+      !checkNotMutex(node->getInitExpr(), node->getLocation()))
     viewOk = false;
   if (node->getInitExpr() && node->getMode() != ast::ParamMode::Value &&
       qual.FromArgument && ast::isRefType(declTy) &&
       ((node->getMode() == ast::ParamMode::Inout && !qual.isUnique()) ||
-       qual.isSharedForm() || qual.Form == ast::QualForm::Locked) &&
+       qual.isSharedForm() || qual.Form == ast::QualForm::Mutex) &&
       !checkBorrowForm(node->getInitExpr(), qual, node->getMode(),
                        "local '" + node->getName() + "'"))
     viewOk = false;
@@ -7681,8 +7671,8 @@ bool Sema::visitMemberAssignStmt(ast::MemberAssignStmt *node) {
   const bool recvFailed =
       Diags.getErrorCount() + SuppressedFollowOns != errorsBefore;
   // A cell's contents are written in a `lock` block (#368: `c.f = v` on a
-  // `locked mutable` cell wrote into the cell).
-  if (!checkNotLocked(node->getReceiver(), node->getLocation()))
+  // `mutex` cell wrote into the cell).
+  if (!checkNotMutex(node->getReceiver(), node->getLocation()))
     return false;
 
   // A field cannot be assigned through an optional receiver (it may be None).
@@ -7907,8 +7897,8 @@ bool Sema::visitImportDecl(ast::ImportDecl *) {
 // Value-mode match: the subject is a primitive (int/float/bool/char) or Str.
 // Every non-wildcard arm must be a literal whose type matches the subject.
 bool Sema::checkValueMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
-  // A `locked Str`'s contents are compared in a `lock` block (#368).
-  bool ok = checkNotLocked(node->getSubject(), node->getLocation());
+  // A `mutex Str`'s contents are compared in a `lock` block (#368).
+  bool ok = checkNotMutex(node->getSubject(), node->getLocation());
   bool seenWildcard = false;
 
   for (ast::MatchArm *arm : node->getArms()) {
@@ -8215,7 +8205,7 @@ bool Sema::visitMatchStmt(ast::MatchStmt *node) {
           // rely on.
           reportAbstractArm(arm, armCt);
           ok = false;
-        } else if (!checkNotLocked(node->getSubject(), arm->getLocation())) {
+        } else if (!checkNotMutex(node->getSubject(), arm->getLocation())) {
           // The exact-class test reads a cell's contents, which a `lock`
           // block reaches (#368: it tested the cell).  The binding's uses
           // in the body follow from it.
@@ -8355,7 +8345,7 @@ bool Sema::checkOptionalMatch(ast::MatchStmt *node,
             ok = false;
             bindTy = armCt;
           } else if (armCt != innerCt &&
-                     !checkNotLocked(node->getSubject(), arm->getLocation())) {
+                     !checkNotMutex(node->getSubject(), arm->getLocation())) {
             // The test reads a cell's contents (#368); the binding is
             // poisoned below.
             ok = false;

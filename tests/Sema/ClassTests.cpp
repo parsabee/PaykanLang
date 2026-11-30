@@ -2508,13 +2508,13 @@ fn main() -> int {
 }
 
 // Closing a file is I/O: a `parallel for` body that may destroy a File, the
-// one a `locked mutable` cell holds, is refused; one that only reads the cell
+// one a `mutex` cell holds, is refused; one that only reads the cell
 // destroys nothing.
 TEST(Deinit, DestroyingAFileIsNotParSafe) {
   auto r = semaCheck(R"(import ::io;
 class Desk { f: io::File?; n: int; }
 fn main() -> int {
-  let cell: locked mutable Desk = Desk(None, 0);
+  let cell: mutex Desk = Desk(None, 0);
   parallel for i in 0..4 { lock cell as d: inout { d.n = i; } }
   parallel for i in 0..4 { lock cell as d: view { let n = d.n; } }
   return 0;
@@ -2597,7 +2597,7 @@ fn main() -> int { return 0; }
 // Destroying an object runs its `__deinit__`.  An object dies in the code
 // that made it or in what that code hands it to, so making one is a call
 // of its `__deinit__`s in the par-safe check; and so is taking `inout` the
-// contents of a `locked mutable` cell, which were made anywhere.
+// contents of a `mutex` cell, which were made anywhere.
 TEST(Deinit, IsACallOfTheParSafeCheck) {
   auto r = semaCheck(R"(native fn shout(n: int) = "pk_test_shout";
 class Loud { n: int; fn __deinit__() { shout(self.n); } }
@@ -2617,7 +2617,7 @@ fn held(i: int) -> int { let h = Holder(Loud(i)); return h.l.n; }
 fn clear(s: inout Slot) { s.l = None; }
 fn main() -> int {
   total: atomic int = 0;
-  let cell: locked mutable Slot = Slot(Loud(1), Noisy(2));
+  let cell: mutex Slot = Slot(Loud(1), Noisy(2));
   parallel for i in 0..4 { let q = Quiet(i); total += q.n + quiet(i); }
   parallel for i in 0..4 { let l = Loud(i); total += l.n; }
   parallel for i in 0..4 { total += loud(i); }

@@ -122,15 +122,15 @@ TEST(Lexer, ParamModeAndLetKeywords) {
 // them; a word that starts with one is an identifier, and `mut` and `const`
 // are identifiers.
 TEST(Lexer, QualifierKeywords) {
-  auto d = dump("mutable shared locked atomic mutables mut const");
+  auto d = dump("mutable shared mutex atomic mutables mut const");
   ASSERT_EQ(d.Lines.size(), 8u);
   EXPECT_EQ(d.Lines[0], "1:1-1:8 KW_MUTABLE mutable");
   EXPECT_EQ(d.Lines[1], "1:9-1:15 KW_SHARED shared");
-  EXPECT_EQ(d.Lines[2], "1:16-1:22 KW_LOCKED locked");
-  EXPECT_EQ(d.Lines[3], "1:23-1:29 KW_ATOMIC atomic");
-  EXPECT_EQ(d.Lines[4], "1:30-1:38 IDENT mutables");
-  EXPECT_EQ(d.Lines[5], "1:39-1:42 IDENT mut");
-  EXPECT_EQ(d.Lines[6], "1:43-1:48 IDENT const");
+  EXPECT_EQ(d.Lines[2], "1:16-1:21 KW_MUTEX mutex");
+  EXPECT_EQ(d.Lines[3], "1:22-1:28 KW_ATOMIC atomic");
+  EXPECT_EQ(d.Lines[4], "1:29-1:37 IDENT mutables");
+  EXPECT_EQ(d.Lines[5], "1:38-1:41 IDENT mut");
+  EXPECT_EQ(d.Lines[6], "1:42-1:47 IDENT const");
 }
 
 TEST(Lexer, NumberLiterals) {

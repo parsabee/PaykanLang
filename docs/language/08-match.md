@@ -563,11 +563,11 @@ A conditional subject is held in one form, so each of its branches must have it.
 'n' binds part of a conditional whose branches have two forms, 'shared mutable Base' and 'atomic shared Base': a binding holds one
 ```
 
-A `locked` subject's class is its contents' class, and only a `lock` block reaches the
-contents ([`locked mutable` cells](19-concurrency.md#locked-mutable-cells-and-lock-blocks)). So a
-type arm on a cell is an error, and so is a value-mode `match` on a `locked Str`: `'c' is
-'locked': reach its contents in 'lock c as c: view { }' (or 'inout')`. Match the block's binding instead, `lock c as v: view { match v { … }
-}`. On an optional cell, `locked mutable Node?`, the arm naming `Node` binds the cell, a handle
+A `mutex` subject's class is its contents' class, and only a `lock` block reaches the
+contents ([`mutex` cells](19-concurrency.md#mutex-cells-and-lock-blocks)). So a
+type arm on a cell is an error, and so is a value-mode `match` on a `mutex Str`: `'c' is a
+'mutex Str': reach its contents in 'lock c as c: view { }' (or 'inout')`. Match the block's binding instead, `lock c as v: view { match v { … }
+}`. On an optional cell, `mutex Node?`, the arm naming `Node` binds the cell, a handle
 that a `lock` block opens.
 
 ### Borrowing the subject
@@ -940,7 +940,7 @@ match f.readln() {
 | Arm qualifier not the subject's form | A qualifier written on a type arm, with a binding or without, is not the subject's form, `mutable` included (`'d' binds part of a 'shared Animal': its type is 'shared Dog', not 'shared mutable Dog'`, `the arm matches part of ...`) |
 | Qualifier on a borrowing arm | A `view` or `inout` arm is written with a qualifier (`'view' arm 'd' takes no qualifier ('shared mutable'): a borrow binds the subject whatever its form`) |
 | Conditional subject of two forms | A binding's subject is a conditional whose branches are held in two forms (`'n' binds part of a conditional whose branches have two forms, 'shared mutable Base' and 'atomic shared Base': a binding holds one`) |
-| Cell's contents outside a `lock` | A type arm tests the class of a `locked` subject, or a value-mode `match` compares one (`'c' is 'locked': reach its contents in 'lock c as c: view { }' (or 'inout')`) |
+| Cell's contents outside a `lock` | A type arm tests the class of a `mutex` subject, or a value-mode `match` compares one (`'c' is a 'mutex Str': reach its contents in 'lock c as c: view { }' (or 'inout')`) |
 | `inout` binding of something else | A `name: inout T` arm's subject is not a variable, a field or a call's `inout` result, is `self`, a `let` local, a `view` or a `weak` reference, or is an optional primitive or enum; or the subject's variable is used while the binding is live |
 | Arm body type error | Any type error inside an arm body |
 | Wildcard not last | A `_` arm is followed by another arm |

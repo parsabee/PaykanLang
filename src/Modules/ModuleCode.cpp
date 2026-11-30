@@ -307,8 +307,7 @@ struct Held {
 /// part of it: `atomic int?[2]` is an array, of optional handles.
 bool isCell(std::string_view type) {
   static constexpr std::string_view kQualifiers[] = {
-      "atomic shared ", "shared mutable ", "locked mutable ",
-      "shared ",        "locked ",         "mutable "};
+      "atomic shared ", "shared mutable ", "mutex ", "shared ", "mutable "};
   for (bool qualified = true; qualified;) {
     qualified = false;
     // The `@` of a type argument's own qualifier.

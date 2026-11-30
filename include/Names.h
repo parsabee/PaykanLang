@@ -132,7 +132,7 @@ inline constexpr const char *kTraitCopyable = "Copyable";
 inline constexpr const char *kTraitCloneable = "Cloneable";
 /// No methods: the types whose ownership can move to another thread (#378;
 /// docs/design/concurrency.md, "The send check"): a value, a unique object
-/// or an aggregate whose parts are Sendable, a `locked`, `atomic` or `atomic
+/// or an aggregate whose parts are Sendable, a `mutex`, `atomic` or `atomic
 /// shared` handle; not a `shared` or `weak` reference, a function value or
 /// an `Obj`.  Structural, never implemented: what Sema::uncrossable finds
 /// nothing against.
@@ -361,10 +361,10 @@ inline constexpr const char *kPaykanAtomicFAdd = "PaykanAtomic_fadd";
 inline constexpr const char *kPaykanAtomicFExchange = "PaykanAtomic_fexchange";
 inline constexpr const char *kPaykanAtomicFCompareExchange =
     "PaykanAtomic_fcompare_exchange";
-// The prototype's `locked` cell (src/Runtime/Locked.c).
-inline constexpr const char *kPaykanLockedNew = "PaykanLocked_new";
-inline constexpr const char *kPaykanLockedLock = "PaykanLocked_lock";
-inline constexpr const char *kPaykanLockedUnlock = "PaykanLocked_unlock";
+// The prototype's `mutex` cell (src/Runtime/Mutex.c).
+inline constexpr const char *kPaykanMutexNew = "PaykanMutex_new";
+inline constexpr const char *kPaykanMutexLock = "PaykanMutex_lock";
+inline constexpr const char *kPaykanMutexUnlock = "PaykanMutex_unlock";
 
 // The standard library's ::io (stdlib/io.pkn): reached only through its
 // `native fn`s
@@ -591,9 +591,9 @@ inline constexpr const char *kCodeGenRequiredSymbols[] = {
     kPaykanAtomicFAdd,
     kPaykanAtomicFExchange,
     kPaykanAtomicFCompareExchange,
-    kPaykanLockedNew,
-    kPaykanLockedLock,
-    kPaykanLockedUnlock,
+    kPaykanMutexNew,
+    kPaykanMutexLock,
+    kPaykanMutexUnlock,
     kPaykanObjectWalk,
     kPaykanFreeze,
     kPaykanFreezeMem,
