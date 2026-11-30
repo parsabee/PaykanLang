@@ -378,8 +378,11 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// alone when it is no conditional.
   static std::vector<ast::Expr *> conditionalBranches(const ast::Expr *e);
   /// While a conditional's branches are checked against one slot's
-  /// location, the errors reported: another branch's identical one is not
-  /// reported again (Sema::error).
+  /// location, the errors reported: another branch's identical one (in the
+  /// same file, under the same instantiations) is not reported again
+  /// (Sema::error).  So are a use's bounds, made at its location for its
+  /// arguments (checkBounds), and the bound checks that waited for the
+  /// impl blocks (checkPendingBounds).
   std::unordered_set<std::string> *BranchErrors = nullptr;
   /// While alive, BranchErrors is set (the outermost conditional's).
   class BranchWalk {
@@ -1418,6 +1421,9 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   bool checkTypeArgs(const std::string &name,
                      const std::vector<ast::Type *> &args,
                      ast::SourceLocation loc);
+  /// checkTypeArgs of @p arg, type argument @p i (from 0) of @p name.
+  bool checkTypeArg(const std::string &name, size_t i, ast::Type *arg,
+                    ast::SourceLocation loc);
   /// False (after reporting it) for a `view` or `inout` result (@p mode) of
   /// a fixed-size array @p retTy, which is not supported yet.
   bool checkFixedResult(ast::Type *retTy, ast::ParamMode mode,
@@ -3017,6 +3023,78 @@ private:
   /// that does not is reported once, where it is written (at its template,
   /// once for two that read the same, where it has no place of its own).
   bool checkBoundDecls(ast::TranslationUnit *tu);
+  /// Check @p b, a bound of a template whose type parameters are @p params,
+  /// for what no use changes: it names a trait, given as many type
+  /// arguments as it takes, and no type argument is wrong whatever the
+  /// parameters are.  A type argument that names no parameter resolves (as
+  /// it does for each use); one that names a parameter is checked by
+  /// checkBoundArgument.  Reports at @p loc the first that is wrong.  What
+  /// a type argument that names a parameter is as a type is each use's,
+  /// with the arguments it gives (`Conv<Other<A>>` of an `Other<W:
+  /// Copyable>`): no stand-in is put for a parameter, and nothing is
+  /// instantiated for one.  @p block and @p method as for resolveTraitRef,
+  /// for the bound of a generic method or `static fn` of @p block.
+  bool checkBoundTrait(ast::Type *b, const StringSet &params,
+                       ast::SourceLocation loc,
+                       const ast::ImplDecl *block = nullptr,
+                       const ast::FuncDecl *method = nullptr);
+  /// Check @p ann, a bound's type argument or a part of one that names one
+  /// of @p params, for what resolveType finds wrong whatever the parameters
+  /// are, in the order it looks: a part that names none, resolved (a copy)
+  /// as every use resolves it (`(A, Other<Node>)`); a form no type
+  /// argument takes (`A[]`, `A[4]`, `atomic (A, int)`, `atomic Other<A>`,
+  /// `locked mutable Gen<A>`, `locked A`); a template, by its name and
+  /// arity; and the bounds that the template's arguments naming no
+  /// parameter, or an object, do not meet (`cl::HashMap<float, A>`,
+  /// `Other<Gen<A>>`).  What a parameter decides, or what is said of it, is
+  /// each use's (`Conv<atomic A>`, `Conv<shared (A, int)>`).
+  /// @p kind and @p flags are what resolveType is given for @p ann.
+  /// Reports at @p loc, as @p context, the first wrong; resolves and
+  /// instantiates nothing that names a parameter.
+  bool checkBoundArgument(ast::Type *ann, const StringSet &params,
+                          ast::SourceLocation loc, const TypeContext &context,
+                          PartKind kind, const TypeFlags &flags);
+  /// What a part of a bound's type argument that names a parameter is,
+  /// whatever the parameters are (checkBoundArgument): a parameter (or an
+  /// optional of one), an object (an instance of a generic class), a value
+  /// (a tuple, an instance of a generic struct or enum), a function value,
+  /// or another (an array, `atomic`), each the optional of one too.
+  enum class BoundShape { Param, Object, Value, Function, Other };
+  BoundShape boundShape(const ast::Type *ann) const;
+  /// The error for `atomic` of @p type, which is no number, `bool` or
+  /// `char`, nor a fixed array of them; with how an object crosses threads
+  /// when it is one (@p object).
+  static std::string notAtomicContentsError(const std::string &type,
+                                            bool object);
+  /// The error for a qualifier @p q written on a function value of @p type
+  /// (checkQualifierApplies).
+  static std::string functionValueQualifierError(ast::Qualifier q,
+                                                 const std::string &type);
+  /// The warning for `locked` without `mutable` on an object of @p type
+  /// (checkQualifierApplies).
+  static std::string lockedUnwrittenWarning(const std::string &type);
+  /// @p part, a part of a bound's type argument that names no parameter,
+  /// resolved (its copy) as each use resolves it: given @p flags, as a part
+  /// of @p kind, its qualifier in @p qual.
+  ast::Type *resolveBoundPart(ast::Type *part, ast::SourceLocation loc,
+                              const TypeContext &context, PartKind kind,
+                              const TypeFlags &flags, ast::Qualifier &qual);
+  /// Check @p gt, in a bound's type argument, an argument of which names a
+  /// parameter (null in @p args, which holds the others made), for what
+  /// its instance needs whatever the parameters are, as instantiateClass
+  /// (and the struct's and the enum's) checks it: a template of that name;
+  /// each argument made, one an instance takes (checkTypeArg); as many as
+  /// it takes; `Copyable` of a generic class's instance, which none is;
+  /// and the bounds of its parameters given an argument made, where they
+  /// name no parameter given another (checkBounds).
+  bool checkBoundInstance(const ast::GenericType *gt,
+                          const std::vector<ast::Type *> &args,
+                          ast::SourceLocation loc);
+  /// The parameters and bounds of the checks checkBoundInstance makes of
+  /// an instance's part, which a check waiting in PendingBoundChecks
+  /// points to.
+  std::deque<std::pair<std::vector<const std::string *>, ast::TypeParamBounds>>
+      PartialBounds;
   /// The archetype check (#368; docs/language/13-generics.md, "The
   /// archetype check"): each template of this module once more, with an
   /// archetype (a move-only class, `%T`) for each type parameter without
@@ -3106,6 +3184,44 @@ private:
                    const ast::TypeParamBounds &bounds,
                    const std::vector<ast::Type *> &args,
                    ast::SourceLocation loc);
+  /// The error for @p arg, given for @p param of template @p tmpl, which
+  /// does not implement @p trait, a bound of it, for the reason @p why
+  /// ("" for none) (checkBounds).
+  static std::string unmetBoundError(const std::string &arg,
+                                     const std::string &trait,
+                                     const std::string &tmpl,
+                                     const std::string &param,
+                                     const std::string &why);
+  /// checkBounds' first step: a bound of @p tmpl, another module's
+  /// template, that is not a built-in trait is that module's own trait,
+  /// never resolved here (#147), and is reported now
+  /// (reportForeignTraitBound), whatever the arguments are.  False after
+  /// reporting one.
+  bool checkForeignBounds(const ast::Decl *tmpl, const std::string &name,
+                          const std::vector<const std::string *> &params,
+                          const ast::TypeParamBounds &bounds,
+                          ast::SourceLocation loc);
+  /// The bound checks under way, innermost last, each a template and its
+  /// arguments (checkBounds).  A bound that names its own template's
+  /// instance (`class Other<W: Conv<Other<W>>>`) makes that instance while
+  /// the instance's bounds are checked: the check under way decides them.
+  std::vector<std::pair<const ast::Decl *, std::vector<ast::Type *>>>
+      BoundChecksUnderWay;
+  /// False, after reporting it, for a check of the bounds of @p tmpl's
+  /// instance with @p args inside checks of its own that it is too deep
+  /// in, or grew too long a name from (kMaxInstantiationDepth,
+  /// kMaxGrowingInstantiationName): its bounds name it with an ever-growing
+  /// type argument (`class G<W: Conv<G<(W, int)>>>`), and each check asks
+  /// for the next before any instance is made (checkBounds).  False, with
+  /// nothing reported, for one inside a first check of @p tmpl that such a
+  /// check inside was stopped in (StoppedBoundGrowth).
+  bool checkGrowingBounds(const ast::Decl *tmpl, const std::string &name,
+                          const std::vector<ast::Type *> &args,
+                          ast::SourceLocation loc);
+  /// Where in BoundChecksUnderWay the first check of a template is, under
+  /// way, that a check of that template inside it was stopped in at a
+  /// limit (checkGrowingBounds).
+  std::vector<size_t> StoppedBoundGrowth;
   bool checkPendingBounds();
   /// Report that @p tmpl, another module's template, requires its type
   /// parameter @p param to implement @p trait, a trait of that module,
@@ -3433,10 +3549,15 @@ private:
     /// Where it was asked for: the diagnostic's file and instantiation notes.
     const ModuleTemplates *Origin;
     std::vector<InstantiationFrame> Frames;
+    /// The template whose bounds asked for it (CheckingBoundsOf), if any:
+    /// a bound its check fails for is wrong for every use (BadBounds).
+    const ast::Decl *BoundOf = nullptr;
   };
   std::vector<PendingBoundCheck> PendingBoundChecks;
   /// Set while checkPendingBounds runs the checks that waited.
   bool CheckingPendingBounds = false;
+  /// The template whose bounds checkBoundDecls checks, while it does.
+  const ast::Decl *CheckingBoundsOf = nullptr;
   /// The send check of an `async fn`'s result (checkAsyncDecl).
   struct PendingAsyncResult {
     const ast::FuncDecl *Fn;

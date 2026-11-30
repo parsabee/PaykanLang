@@ -833,3 +833,79 @@ fn main() -> int {
 )",
                  "U", {":5:12", ":5:15"});
 }
+
+// A bound of `B` that applies a bounded template to another parameter
+// (`B: Conv<Other<A>>` of an `Other<W: Copyable>`, `B: Conv<atomic A>`) is
+// no type for `A`'s archetype, a class.  `B`'s archetype meets it, as it
+// meets every bound but `Copyable` and `Sendable`, whatever the bound is:
+// the template's copies of `B` are reported, used or not (here with a
+// struct that implements the bound).  (The bound was made for the
+// archetypes, made no type, and the template went unchecked: its copies
+// of `B` were accepted.)
+TEST(Archetype, ABoundAnArchetypeMakesNoTypeOfIsMetByOne) {
+  const char *decls =
+      "\ntrait Conv<Q> { view fn cv() -> int; }\n"
+      "class Other<W: Copyable> { w: W; }\n"
+      "struct HOther<W: Hashable> { w: W; }\n"
+      "struct S1 { n: int; }\n"
+      "impl Conv<Other<int>> for S1 { view fn cv() -> int { return 1; } }\n"
+      "struct S2 { n: int; }\n"
+      "impl Conv<HOther<int>> for S2 { view fn cv() -> int { return 2; } }\n"
+      "struct S3 { n: int; }\n"
+      "impl Conv<atomic int> for S3 { view fn cv() -> int { return 3; } }\n"
+      "struct S4 { n: int; }\n"
+      "impl Conv<Other<(int, bool)>> for S4 "
+      "{ view fn cv() -> int { return 4; } }\n"
+      "struct S5 { n: int; }\n"
+      "impl Conv<int> for S5 { view fn cv() -> int { return 5; } }\n";
+  struct Template {
+    const char *Text; // line 1: BOUND for the bound of `B`
+    const char *Copy; // where the copy is
+    const char *Use;  // IMPL for the struct that implements the bound
+    const char *Error;
+  };
+  const char *kDeclare = "'B' is not 'Copyable': declare 'B: Copyable' to "
+                         "copy it";
+  const std::vector<Template> templates = {
+      {"fn f<A, B: BOUND>(a: view A, b: view B) -> int { let y = b; return "
+       "1; }",
+       "b; return", "let u = f(1, IMPL(1));", kDeclare},
+      {"class Pair<A, B: BOUND> { a: A; b: B; view fn dup() -> int { let y "
+       "= self.b; return 1; } }",
+       "self.b", "let u = Pair<int, IMPL>(1, IMPL(1)).dup();",
+       "'B' is not 'Copyable': declare 'B: Copyable' to copy it, or put the "
+       "method in 'impl Pair<A, B: Copyable>'"},
+      {"class H { n: int; } impl H { view fn f<A, B: BOUND>(a: view A, b: "
+       "view B) -> int { let y = b; return 1; } }",
+       "b; return", "let u = H(1).f(1, IMPL(1));", kDeclare},
+  };
+  // Each bound with the struct that implements it with `int` for `A`.
+  const std::vector<std::pair<const char *, const char *>> bounds = {
+      {"Conv<Other<A>>", "S1"},
+      {"Conv<HOther<A>>", "S2"},
+      {"Conv<atomic A>", "S3"},
+      {"Conv<Other<(A, bool)>>", "S4"},
+      {"Conv<A>", "S5"}};
+  for (const Template &t : templates)
+    for (const auto &[bound, implementer] : bounds)
+      for (const std::string &use : {std::string(), std::string(t.Use)}) {
+        std::string line = t.Text;
+        line.replace(line.find("BOUND"), 5, bound);
+        std::string body = use;
+        for (size_t at = body.find("IMPL"); at != std::string::npos;
+             at = body.find("IMPL", at))
+          body.replace(at, 4, implementer);
+        std::string program = line;
+        program.append(decls)
+            .append("fn main() -> int { ")
+            .append(body)
+            .append(" return 0; }\n");
+        auto r = semaCheck(program);
+        EXPECT_FALSE(r.Ok) << program;
+        EXPECT_EQ(r.ErrorCount, 1u) << program << r.Diagnostics;
+        const std::string at =
+            ":1:" + std::to_string(line.find(t.Copy) + 1) + ": error: ";
+        EXPECT_EQ(count(r.Diagnostics, at + t.Error + "\n"), 1u)
+            << program << r.Diagnostics;
+      }
+}

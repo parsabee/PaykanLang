@@ -49,6 +49,44 @@ std::string fnSignature(bool async, bool shared, bool view,
   return s + typeName(ret);
 }
 
+/// Why a unique reference is not Copyable (isCopyable names no part of it).
+constexpr const char *kUniqueMoveOnly =
+    "a unique reference, a 'Str' or a task is move-only";
+
+/// Whether the type annotation @p ann names one of @p params, where an
+/// instance's copy puts its type arguments (ASTCloner::cloneType): a struct
+/// is named, and not made of its fields.
+bool namesParam(const ast::Type *ann, const StringSet &params) {
+  auto any = [&](const std::vector<ast::Type *> &parts) {
+    return std::any_of(parts.begin(), parts.end(), [&](const ast::Type *t) {
+      return namesParam(t, params);
+    });
+  };
+  if (!ann || ast::isa<ast::StructType>(ann))
+    return false;
+  if (const auto *ct = ast::dyn_cast<ast::ClassType>(ann))
+    return params.count(ct->getName()) != 0;
+  if (const auto *gt = ast::dyn_cast<ast::GenericType>(ann))
+    return any(gt->getArgs());
+  if (const auto *qt = ast::dyn_cast<ast::QualifiedType>(ann))
+    return namesParam(qt->getInnerType(), params);
+  if (const auto *at = ast::dyn_cast<ast::AtomicType>(ann))
+    return namesParam(at->getInnerType(), params);
+  if (const auto *tt = ast::dyn_cast<ast::TaskType>(ann))
+    return namesParam(tt->getInnerType(), params);
+  if (const auto *ot = ast::dyn_cast<ast::OptionalType>(ann))
+    return namesParam(ot->getInnerType(), params);
+  if (const auto *at = ast::dyn_cast<ast::ArrayType>(ann))
+    return namesParam(at->getElementType(), params);
+  if (const auto *ft = ast::dyn_cast<ast::FixedArrayType>(ann))
+    return namesParam(ft->getElementType(), params);
+  if (const auto *tt = ast::dyn_cast<ast::TupleType>(ann))
+    return any(tt->getElementTypes());
+  if (const auto *ft = ast::dyn_cast<ast::FunctionType>(ann))
+    return any(ft->getParamTypes()) || namesParam(ft->getReturnType(), params);
+  return false; // a built-in type, an enum
+}
+
 } // namespace
 
 void Sema::registerBuiltinTraits() {
@@ -361,6 +399,396 @@ bool Sema::checkImplTrait(const ast::ImplDecl *im) {
       return false;
   }
   return true;
+}
+
+bool Sema::checkBoundTrait(ast::Type *b, const StringSet &params,
+                           ast::SourceLocation loc, const ast::ImplDecl *block,
+                           const ast::FuncDecl *method) {
+  // A trait, with as many type arguments as it takes, for every use.
+  if (!lookUpTrait(b, loc, block))
+    return false;
+  const auto *gt = ast::dyn_cast<ast::GenericType>(b);
+  if (!gt)
+    return true;
+  ast::ASTCloner cloner(Ctx, {});
+  for (size_t i = 0; i < gt->getNumArgs(); ++i) {
+    ast::Type *arg = gt->getArgs()[i];
+    const std::string n = std::to_string(i + 1);
+    // Written where resolveTraitRef says it is: in the method, or in a
+    // block's trait.
+    TypeContext what({"type argument ", n, " of trait '", gt->getName(), "'"});
+    if (method)
+      what.setFunction(method);
+    else if (block)
+      what.setBlockTrait();
+    // A type argument that names no parameter is the same for every use:
+    // resolved here, once, as a use resolves it (resolveTraitRef).
+    if (!namesParam(arg, params)) {
+      if (!resolveTypeArgument(cloner.cloneType(arg), loc, what))
+        return false;
+      continue;
+    }
+    // One that names a parameter is what each use's arguments make it
+    // (checkBounds): `Conv<Other<A>>` of an `Other<W: Copyable>` is a bound
+    // for an `int` and an error for a `Str`, and `Conv<atomic A>` one for
+    // an `int` and an error for a class.  Here, only what no argument
+    // changes: no stand-in is put for a parameter, and nothing is
+    // instantiated for one.
+    if (!checkBoundArgument(arg, params, loc, what, PartKind::TypeArgument,
+                            {false, false, false, nullptr, 0}))
+      return false;
+  }
+  return true;
+}
+
+bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
+                              ast::SourceLocation loc,
+                              const TypeContext &context, PartKind kind,
+                              const TypeFlags &flags) {
+  // Looked at as resolveType looks at it, part by part (Sema.cpp), for
+  // what it finds whatever the parameters are.  A part that names no
+  // parameter is resolved as a use resolves it.
+  const TypeFlags none{false, false, false, nullptr, 0};
+  // A parameter: what each use gives.
+  if (ast::isa<ast::ClassType>(ann))
+    return true;
+  if (auto *qt = ast::dyn_cast<ast::QualifiedType>(ann)) {
+    // resolveQualifiedAnnotation: the inner type, then what the qualifier
+    // qualifies, as checkQualifierApplies and checkPartQualifier say.
+    ast::Type *inner = qt->getInnerType();
+    if (!checkBoundArgument(inner, params, loc, context, kind, flags))
+      return false;
+    const ast::Qualifier q = qt->getQualifier();
+    switch (boundShape(inner)) {
+    case BoundShape::Function:
+      error(loc, functionValueQualifierError(q, typeName(inner)));
+      return false;
+    case BoundShape::Object:
+      // An object takes each qualifier (`locked` alone locks what nothing
+      // writes), and one that qualifies a part is the part's to take.
+      if (q.Form == ast::QualForm::Locked && !q.Mutable)
+        warning(loc, lockedUnwrittenWarning(typeName(inner)));
+      return checkPartQualifier(q, kind, loc);
+    case BoundShape::Param:
+      // A parameter's own form joins it: into the one written, or into no
+      // form at all (joinQualifiers), but for `mutable`, which a `shared
+      // mutable` argument's takes.  One no part of this kind takes is wrong
+      // whatever the argument is (`Conv<locked A>`).
+      if (q.Form != ast::QualForm::Unique)
+        return checkPartQualifier(q, kind, loc);
+      return true;
+    default:
+      // What a value is told to do is each use's to say (box it, or not),
+      // and an array's elements take it as they are.
+      return true;
+    }
+  }
+  if (auto *at = ast::dyn_cast<ast::AtomicType>(ann)) {
+    // resolveAtomicAnnotation: what it holds (an array of it is the
+    // cell's contents), then a number, a `bool` or a `char`, or a fixed
+    // array of them.
+    ast::Type *inner = at->getInnerType();
+    const TypeFlags contents{ast::isa<ast::FixedArrayType>(inner), false, false,
+                             nullptr, 0};
+    if (!checkBoundArgument(inner, params, loc, context, kind, contents))
+      return false;
+    const ast::Type *element = inner;
+    if (const auto *ft = ast::dyn_cast<ast::FixedArrayType>(inner))
+      element = ft->getElementType();
+    // `atomic A`, `atomic A[4]`, `atomic A?`: a parameter's, or what is
+    // said of it.  (An `atomic` it holds is no number, whatever that holds:
+    // `atomic atomic A`.)
+    if (boundShape(element) == BoundShape::Param ||
+        ast::isa<ast::QualifiedType>(element))
+      return true;
+    error(loc,
+          notAtomicContentsError(typeName(inner),
+                                 !ast::isa<ast::FixedArrayType>(inner) &&
+                                     boundShape(inner) == BoundShape::Object));
+    return false;
+  }
+  if (auto *st = ast::dyn_cast<ast::ArrayType>(ann)) {
+    // resolveSliceAnnotation: a slice only where one may be, which is
+    // reported before its element is looked at; then its element, which
+    // may be a fixed array.
+    if (!flags.Slice) {
+      static_cast<void>(resolveSliceAnnotation(st, loc, context, flags));
+      return false;
+    }
+    const TypeContext element(context, {" element"});
+    return checkBoundArgument(st->getElementType(), params, loc, element,
+                              PartKind::Element,
+                              {true, false, false, nullptr, 0});
+  }
+  if (auto *ft = ast::dyn_cast<ast::FixedArrayType>(ann)) {
+    // resolveFixedArrayAnnotation: an array of arrays is one, its innermost
+    // element looked at first; then whether one may be here, a length `_`,
+    // and how many elements its lengths give (what it holds is each use's).
+    ast::Type *elem = ft;
+    ast::Qualifier held;
+    int64_t count = 1;
+    bool tooBig = false;
+    while (auto *f = ast::dyn_cast<ast::FixedArrayType>(elem)) {
+      held = f->getElemQual();
+      elem = f->getElementType();
+      // (As fixedElementBytes counts them; `_` is no length yet.)
+      if (f->isInferred() || tooBig)
+        continue;
+      if (f->getLength() > kMaxFixedArrayElements / count)
+        tooBig = true;
+      else
+        count *= f->getLength();
+    }
+    const TypeContext element(context, {" element"});
+    if (!checkBoundArgument(Ctx.getQualifiedType(held, elem), params, loc,
+                            element, PartKind::Element, none))
+      return false;
+    if (!flags.Fixed)
+      return errorFixedArrayHere(loc, ft, context.str());
+    if (hasInferredLength(ft)) {
+      if (flags.Inferred)
+        return true; // its size is checked once its lengths are inferred
+      error(loc, context.str() + " has type '" + typeName(ft) +
+                     "': a length can be '_' only in a variable declaration "
+                     "with an initializer, which gives it");
+      return false;
+    }
+    if (tooBig) {
+      error(loc, context.str() + " has type '" + typeName(ft) +
+                     "', which is too big: a fixed-size array holds at most " +
+                     std::to_string(kMaxFixedArrayElements) + " elements");
+      return false;
+    }
+    return true;
+  }
+  if (auto *gt = ast::dyn_cast<ast::GenericType>(ann)) {
+    // resolveGenericAnnotation: each argument, as a type argument, then the
+    // instance (checkBoundInstance).
+    std::vector<ast::Type *> args(gt->getNumArgs(), nullptr);
+    for (size_t i = 0; i < gt->getNumArgs(); ++i) {
+      const std::string n = std::to_string(i + 1);
+      const TypeContext argument(
+          context, {" type argument ", n, " of '", gt->getName(), "'"});
+      ast::Type *a = gt->getArgs()[i];
+      if (namesParam(a, params)) {
+        if (!checkBoundArgument(a, params, loc, argument,
+                                PartKind::TypeArgument, none))
+          return false;
+        continue;
+      }
+      ast::Qualifier q;
+      ast::Type *t =
+          resolveBoundPart(a, loc, argument, PartKind::TypeArgument, none, q);
+      if (!t)
+        return false;
+      args[i] = Ctx.getQualifiedType(q, t); // as resolveTypeArgument
+    }
+    return checkBoundInstance(gt, args, loc);
+  }
+  if (auto *ot = ast::dyn_cast<ast::OptionalType>(ann))
+    // resolveOptionalAnnotation: what it holds (whether that may be
+    // optional, and its size, are each use's).
+    return checkBoundArgument(ot->getInnerType(), params, loc, context, kind,
+                              none);
+  if (auto *fnt = ast::dyn_cast<ast::FunctionType>(ann)) {
+    // resolveFunctionAnnotation: each parameter, as a function's (a slice
+    // for a borrow, which takes no qualifier), then the result.
+    for (size_t i = 0; i < fnt->getNumParams(); ++i) {
+      const std::string n = std::to_string(i + 1);
+      const TypeContext what(context, {" parameter ", n});
+      const ast::ParamMode mode = fnt->getMode(i);
+      const TypeFlags part{true, false, mode != ast::ParamMode::Value, nullptr,
+                           0};
+      ast::Type *p =
+          Ctx.getQualifiedType(fnt->getParamQual(i), fnt->getParamType(i));
+      if (namesParam(p, params)) {
+        if (!checkBoundArgument(p, params, loc, what, PartKind::FunctionPart,
+                                part))
+          return false;
+        // The qualifier written on an object (on a parameter, its own form
+        // joins it).
+        const auto *qt = ast::dyn_cast<ast::QualifiedType>(p);
+        if (qt && boundShape(qt->getInnerType()) == BoundShape::Object &&
+            !checkBorrowQualifier(qt->getQualifier(), mode, what.str(), loc))
+          return false;
+        continue;
+      }
+      ast::Qualifier q;
+      ast::Type *t =
+          resolveBoundPart(p, loc, what, PartKind::FunctionPart, part, q);
+      if (!t)
+        return false;
+      if (t == Ctx.getVoidTy()) {
+        error(loc, what.str() + " cannot have type 'void'");
+        return false;
+      }
+      if (!checkBorrowQualifier(q, mode, what.str(), loc))
+        return false;
+    }
+    const TypeContext result(context, {" result"});
+    const TypeFlags fixed{true, false, false, nullptr, 0};
+    ast::Type *r =
+        Ctx.getQualifiedType(fnt->getResultQual(), fnt->getReturnType());
+    if (namesParam(r, params))
+      return checkBoundArgument(r, params, loc, result, PartKind::FunctionPart,
+                                fixed);
+    ast::Qualifier q;
+    return resolveBoundPart(r, loc, result, PartKind::FunctionPart, fixed, q) !=
+           nullptr;
+  }
+  if (auto *tt = ast::dyn_cast<ast::TupleType>(ann);
+      tt && !ast::isa<ast::StructType>(ann)) {
+    // resolveTupleAnnotation: each element, none an array or `void`.
+    const TypeFlags part{false, false, false, "a tuple element", 0};
+    for (size_t i = 0; i < tt->getArity(); ++i) {
+      const std::string n = std::to_string(i);
+      const TypeContext element(context, {" element ", n});
+      ast::Type *e =
+          Ctx.getQualifiedType(tt->getElemQual(i), tt->getElementType(i));
+      if (namesParam(e, params)) {
+        if (!checkBoundArgument(e, params, loc, element, PartKind::Element,
+                                part))
+          return false;
+        continue;
+      }
+      ast::Qualifier q;
+      ast::Type *t =
+          resolveBoundPart(e, loc, element, PartKind::Element, part, q);
+      if (!t)
+        return false;
+      if (t == Ctx.getVoidTy()) {
+        error(loc, element.str() + " cannot have type 'void'");
+        return false;
+      }
+    }
+    return true;
+  }
+  return true; // a task: what it holds is each use's
+}
+
+Sema::BoundShape Sema::boundShape(const ast::Type *ann) const {
+  if (ast::isa<ast::ClassType>(ann))
+    return BoundShape::Param; // (the part names a parameter)
+  if (const auto *gt = ast::dyn_cast<ast::GenericType>(ann))
+    // As resolveGenericAnnotation finds its template (one there is not was
+    // reported).
+    return StructTemplates.count(gt->getName()) ||
+                   EnumTemplates.count(gt->getName())
+               ? BoundShape::Value
+               : BoundShape::Object;
+  if (const auto *ot = ast::dyn_cast<ast::OptionalType>(ann))
+    return boundShape(ot->getInnerType()); // (ast::isRefType and the like)
+  if (ast::isa<ast::FunctionType>(ann))
+    return BoundShape::Function;
+  if (ast::isa<ast::TupleType>(ann))
+    return BoundShape::Value;
+  return BoundShape::Other; // an array, `atomic`, a qualified type
+}
+
+ast::Type *Sema::resolveBoundPart(ast::Type *part, ast::SourceLocation loc,
+                                  const TypeContext &context, PartKind kind,
+                                  const TypeFlags &flags,
+                                  ast::Qualifier &qual) {
+  // A copy, as resolveTraitRef resolves a copy; given what resolveType's
+  // caller gives the part (the one-shot flags it takes).
+  ast::ASTCloner cloner(Ctx, {});
+  ast::Type *copy = cloner.cloneType(part);
+  FixedArrayAllowed = flags.Fixed;
+  InferredLengthAllowed = flags.Inferred;
+  SliceAllowed = flags.Slice;
+  NoArrayHolder = flags.NoArray;
+  return resolvePart(copy, loc, context, kind, qual);
+}
+
+bool Sema::checkBoundInstance(const ast::GenericType *gt,
+                              const std::vector<ast::Type *> &args,
+                              ast::SourceLocation loc) {
+  const std::string &name = gt->getName();
+  // The template, as resolveGenericAnnotation finds it: a struct's, an
+  // enum's, or else a class's.
+  const ast::Decl *tmpl = nullptr;
+  const std::vector<const std::string *> *tparams = nullptr;
+  const ast::TypeParamBounds *tbounds = nullptr;
+  const char *kind = "class";
+  if (auto s = StructTemplates.find(name); s != StructTemplates.end()) {
+    tmpl = s->second;
+    tparams = &s->second->getTypeParams();
+    tbounds = &s->second->getTypeParamBounds();
+    kind = "struct";
+  } else if (auto e = EnumTemplates.find(name); e != EnumTemplates.end()) {
+    tmpl = e->second;
+    tparams = &e->second->getTypeParams();
+    tbounds = &e->second->getTypeParamBounds();
+    kind = "enum";
+  } else if (auto c = ClassTemplates.find(name); c != ClassTemplates.end()) {
+    tmpl = c->second;
+    tparams = &c->second->getTypeParams();
+    tbounds = &c->second->getTypeParamBounds();
+  } else {
+    reportNoClassTemplate(name, Ctx.lookupClassType(name) != nullptr, loc);
+    return false;
+  }
+  // The arguments made, each one an instance takes (an argument that names
+  // a parameter is none of what checkTypeArgs refuses), and their number.
+  for (size_t i = 0; i < args.size(); ++i)
+    if (args[i] && !checkTypeArg(name, i, args[i], loc))
+      return false;
+  if (args.size() != tparams->size()) {
+    error(loc, std::string("generic ") + kind + " '" + name + "' expects " +
+                   std::to_string(tparams->size()) + " type argument(s), got " +
+                   std::to_string(args.size()));
+    return false;
+  }
+  // Its bounds, as checkBounds checks them: another module's own trait,
+  // whatever the arguments are; `Copyable` of an instance of a generic
+  // class, a unique reference, which no argument makes Copyable
+  // (isCopyable); and each bound of a parameter given an argument made,
+  // unless it names one given an argument that names a parameter
+  // (`cl::HashMap<float, A>` is no instance: `float` is not Hashable).
+  if (!checkForeignBounds(tmpl, name, *tparams, *tbounds, loc))
+    return false;
+  for (size_t i = 0; i < args.size() && i < tbounds->size(); ++i) {
+    ast::Type *written = gt->getArgs()[i];
+    if (args[i] || boundShape(written) != BoundShape::Object)
+      continue;
+    for (ast::Type *b : (*tbounds)[i])
+      if (namesBuiltinTrait(b) &&
+          traitAnnotationName(b) == names::kTraitCopyable) {
+        error(loc, unmetBoundError(typeName(written), names::kTraitCopyable,
+                                   name, *(*tparams)[i], kUniqueMoveOnly));
+        return false;
+      }
+  }
+  StringSet open;
+  for (size_t i = 0; i < args.size(); ++i)
+    if (!args[i])
+      open.insert(*(*tparams)[i]);
+  // Each parameter given an argument made is replaced by it in the bounds
+  // asked, whether it has bounds of its own or not: `W: Conv<K>` of an
+  // `Other<int, A, N>` asks `N` for `Conv<int>`.
+  std::vector<const std::string *> given;
+  ast::TypeParamBounds theirs;
+  std::vector<ast::Type *> made;
+  bool asks = false;
+  for (size_t i = 0; i < args.size(); ++i) {
+    if (!args[i])
+      continue;
+    std::vector<ast::Type *> asked;
+    if (i < tbounds->size())
+      for (ast::Type *b : (*tbounds)[i])
+        if (!namesParam(b, open))
+          asked.push_back(b);
+    asks = asks || !asked.empty();
+    given.push_back((*tparams)[i]);
+    theirs.push_back(std::move(asked));
+    made.push_back(args[i]);
+  }
+  if (!asks)
+    return true;
+  // (Kept: a check that waits for the impl blocks points to them.)
+  const auto &kept =
+      PartialBounds.emplace_back(std::move(given), std::move(theirs));
+  return checkBounds(tmpl, name, kept.first, kept.second, made, loc);
 }
 
 bool Sema::namesTypes(ast::Type *ann, const StringSet &params,
@@ -847,9 +1275,14 @@ bool Sema::checkBoundDecls(ast::TranslationUnit *tu) {
                    const std::vector<const std::string *> &params,
                    const ast::TypeParamBounds &bounds,
                    const ast::ImplDecl *block = nullptr) {
-    Subst placeholders;
-    for (auto *p : params)
-      placeholders[*p] = Ctx.getObjTy();
+    // What a bound names is the template's to get right; what it is for
+    // the arguments a use gives is that use's (checkBounds).
+    StringSet names;
+    for (const std::string *p : params)
+      names.insert(*p);
+    // An instance a bound makes waits for the impl blocks, and is the
+    // template's when its bounds are not met (checkPendingBounds).
+    const ast::Decl *const savedOf = std::exchange(CheckingBoundsOf, tmpl);
     // The bounds reported at the template for want of a place of their own.
     std::vector<std::string> unplaced;
     for (const auto &traits : bounds)
@@ -862,16 +1295,16 @@ bool Sema::checkBoundDecls(ast::TranslationUnit *tu) {
         if (!placed &&
             std::find(unplaced.begin(), unplaced.end(), name) != unplaced.end())
           continue;
-        if (!resolveTraitRef(
-                b, placeholders,
-                placed ? b->getLocation() : tmpl->getLocation(), block,
-                block ? ast::cast<ast::FuncDecl>(tmpl) : nullptr)) {
+        if (!checkBoundTrait(
+                b, names, placed ? b->getLocation() : tmpl->getLocation(),
+                block, block ? ast::cast<ast::FuncDecl>(tmpl) : nullptr)) {
           BadBounds.insert(tmpl);
           ok = false;
           if (!placed)
             unplaced.push_back(name);
         }
       }
+    CheckingBoundsOf = savedOf;
   };
   for (auto *cd : tu->getGenericClassDecls())
     check(cd, cd->getTypeParams(), cd->getTypeParamBounds());
@@ -953,11 +1386,7 @@ bool Sema::checkImplForm(const ast::ImplDecl *im, const std::string &trait,
 }
 
 bool Sema::checkImplBounds(const ast::ImplDecl *im) {
-  // What a bound names is the same for every instance: the block's
-  // parameters stand for any type while it is looked up.
-  Subst placeholders;
-  for (auto *p : im->getTypeParams())
-    placeholders[*p] = Ctx.getObjTy();
+  // What a bound names is the same for every instance.
   bool ok = true;
   // The bounds reported at the block for want of a place of their own.
   std::vector<std::string> unplaced;
@@ -992,8 +1421,10 @@ bool Sema::checkImplBounds(const ast::ImplDecl *im) {
                        names::kTraitCopyable + "', ...), not '" + name + "'");
         continue;
       }
-      // And as the trait is written: `Copyable<int>` names none.
-      if (!resolveTraitRef(b, placeholders, loc))
+      // And as the trait is written: `Copyable<int>` names none.  A built-in
+      // trait takes no type arguments (implBound), so there is none to
+      // resolve, and no stand-in for a parameter of the block in one.
+      if (!lookUpTrait(b, loc))
         ok = false;
     }
   return ok;
@@ -1128,6 +1559,104 @@ bool Sema::archetypeMeets(const ast::Type *arg, const TraitRef &tr) const {
             tr.Trait->Decl->getName() == names::kTraitSendable));
 }
 
+bool Sema::checkForeignBounds(const ast::Decl *tmpl, const std::string &name,
+                              const std::vector<const std::string *> &params,
+                              const ast::TypeParamBounds &bounds,
+                              ast::SourceLocation loc) {
+  // A bound of another module's template that is not a built-in trait is
+  // that module's own trait (a module names no other module's traits):
+  // never resolved here, where a trait of that name is this module's own
+  // and another trait (#147).  Reported now: it waits for nothing.
+  const ModuleTemplates *from = foreignOrigin(tmpl);
+  if (!from)
+    return true;
+  bool ok = true;
+  for (size_t i = 0; i < bounds.size() && i < params.size(); ++i)
+    for (ast::Type *b : bounds[i])
+      if (!namesBuiltinTrait(b)) {
+        reportForeignTraitBound(name, *params[i], traitAnnotationName(b),
+                                from->Module, loc);
+        ok = false;
+      }
+  return ok;
+}
+
+bool Sema::checkGrowingBounds(const ast::Decl *tmpl, const std::string &name,
+                              const std::vector<ast::Type *> &args,
+                              ast::SourceLocation loc) {
+  // A bound that names an instance of its own template, directly or through
+  // another template's, with an ever-growing type argument (`class G<W:
+  // Conv<G<(W, int)>>>`) checks that instance's bounds first, which name a
+  // larger one, and so on, before any instance is made, which is what the
+  // instantiation limits count: held to the same limits, the depth and, for
+  // one that grows faster (`G<(W, W, W)>`), the length of a name grown from
+  // the first's.
+  const auto outer =
+      std::find_if(BoundChecksUnderWay.begin(), BoundChecksUnderWay.end(),
+                   [&](const auto &c) { return c.first == tmpl; });
+  if (outer == BoundChecksUnderWay.end())
+    return true;
+  // Once one is stopped, so is every other check of the template inside
+  // the same first one: each other bound that grows it (`G<W: Conv<G<(W,
+  // int)>> + Into<G<(W, bool)>>>`) would make a chain of its own at each
+  // step of the one stopped, twice as many checks for each bound more.
+  const auto first = static_cast<size_t>(outer - BoundChecksUnderWay.begin());
+  if (std::find(StoppedBoundGrowth.begin(), StoppedBoundGrowth.end(), first) !=
+      StoppedBoundGrowth.end()) {
+    ++SuppressedFollowOns; // reported where it was stopped
+    return false;
+  }
+  // Grown from the first: an argument nested more deeply than each of the
+  // first's (argumentNestings, as argumentsGrow takes one it cannot follow),
+  // not the first's own arguments repeated or swapped (`G<B, B>` in `G<A,
+  // B>`), which come back to a check under way however long they are.
+  const auto deepest = [](const std::string &instName) {
+    const std::vector<size_t> nestings = argumentNestings(instName);
+    return nestings.empty()
+               ? size_t{0}
+               : *std::max_element(nestings.begin(), nestings.end());
+  };
+  const std::string instName = instanceNameOf(tmpl, name, args);
+  std::string shown = displayName(instName);
+  const size_t length = shown.size();
+  const bool tooLong =
+      length > kMaxGrowingInstantiationName &&
+      deepest(instName) > deepest(instanceNameOf(tmpl, name, outer->second));
+  const auto checks = static_cast<size_t>(
+      std::count_if(outer, BoundChecksUnderWay.end(),
+                    [&](const auto &c) { return c.first == tmpl; }));
+  if (!tooLong && checks < kMaxInstantiationDepth)
+    return true;
+  // Shown cut short, at a character's first byte, when it is long.
+  if (length > kMaxGrowingInstantiationName) {
+    size_t cut = 60;
+    while ((static_cast<unsigned char>(shown[cut]) & 0xC0) == 0x80)
+      --cut;
+    shown.resize(cut);
+    shown += "...";
+  }
+  const char *kind = ast::isa<ast::ClassDecl>(tmpl)    ? "class"
+                     : ast::isa<ast::StructDecl>(tmpl) ? "struct"
+                     : ast::isa<ast::EnumDecl>(tmpl)   ? "enum"
+                                                       : "function";
+  const std::string advice = std::string("; a generic ") + kind +
+                             " may not name itself in its bounds with an "
+                             "ever-growing type argument";
+  if (tooLong)
+    error(loc, "checking the bounds of '" + shown +
+                   "' inside a check of the bounds of '" + displayName(name) +
+                   "' exceeds the maximum instantiation name length (" +
+                   std::to_string(kMaxGrowingInstantiationName) +
+                   " characters; this one has " + std::to_string(length) + ")" +
+                   advice);
+  else
+    error(loc, "checking the bounds of '" + shown +
+                   "' exceeds the maximum instantiation depth (" +
+                   std::to_string(kMaxInstantiationDepth) + ")" + advice);
+  StoppedBoundGrowth.push_back(first);
+  return false;
+}
+
 bool Sema::checkBounds(const ast::Decl *tmpl, const std::string &name,
                        const std::vector<const std::string *> &params,
                        const ast::TypeParamBounds &bounds,
@@ -1135,22 +1664,8 @@ bool Sema::checkBounds(const ast::Decl *tmpl, const std::string &name,
                        ast::SourceLocation loc) {
   if (bounds.empty())
     return true;
-  // A bound of another module's template that is not a built-in trait is
-  // that module's own trait (a module names no other module's traits):
-  // never resolved here, where a trait of that name is this module's own
-  // and another trait (#147).  Reported now: it waits for nothing.
-  if (const ModuleTemplates *from = foreignOrigin(tmpl)) {
-    bool ok = true;
-    for (size_t i = 0; i < bounds.size() && i < params.size(); ++i)
-      for (ast::Type *b : bounds[i])
-        if (!namesBuiltinTrait(b)) {
-          reportForeignTraitBound(name, *params[i], traitAnnotationName(b),
-                                  from->Module, loc);
-          ok = false;
-        }
-    if (!ok)
-      return false;
-  }
+  if (!checkForeignBounds(tmpl, name, params, bounds, loc))
+    return false;
   // What an argument implements is known once the module's `impl` blocks
   // are recorded, and once the argument is whole: a conformance it gets
   // from a bounded block may be waiting (joinLateImpls).
@@ -1159,16 +1674,60 @@ bool Sema::checkBounds(const ast::Decl *tmpl, const std::string &name,
        !std::all_of(args.begin(), args.end(),
                     [&](const ast::Type *a) { return isWhole(a); }))) {
     PendingBoundChecks.push_back({tmpl, &params, &bounds, name, args, loc,
-                                  CurrentOrigin, InstantiationStack});
+                                  CurrentOrigin, InstantiationStack,
+                                  CheckingBoundsOf});
     return true;
   }
   if (BadBounds.count(tmpl)) {
     ++SuppressedFollowOns; // its bounds were reported with the template
     return false;
   }
+  // A bound that names this very instance (`class Other<W: Conv<Other<W>>>`
+  // for an `Other<N>`) makes it while its bounds are checked, and would
+  // check them again: the check under way decides them.
+  if (std::any_of(
+          BoundChecksUnderWay.begin(), BoundChecksUnderWay.end(),
+          [&](const auto &c) { return c.first == tmpl && c.second == args; }))
+    return true;
+  if (!checkGrowingBounds(tmpl, name, args, loc))
+    return false;
+  BoundChecksUnderWay.emplace_back(tmpl, args);
+  struct UnderWay {
+    Sema &S;
+    explicit UnderWay(Sema &s) : S(s) {}
+    ~UnderWay() {
+      S.BoundChecksUnderWay.pop_back();
+      auto &stopped = S.StoppedBoundGrowth;
+      stopped.erase(std::remove(stopped.begin(), stopped.end(),
+                                S.BoundChecksUnderWay.size()),
+                    stopped.end());
+    }
+    UnderWay(const UnderWay &) = delete;
+    UnderWay &operator=(const UnderWay &) = delete;
+  } underWay(*this);
   Subst subst;
   for (size_t i = 0; i < params.size() && i < args.size(); ++i)
     subst[*params[i]] = args[i];
+  // An archetype (the archetype check's) meets every bound but `Copyable`
+  // and `Sendable` whatever the bound's type arguments are
+  // (archetypeMeets), so they are not made: another archetype in them may
+  // make no type (`Conv<Other<%A>>` of an `Other<W: Copyable>`) where each
+  // use's arguments do.
+  const auto archetype = [&](const ast::Type *a) {
+    if (const auto *qt = a ? ast::dyn_cast<ast::QualifiedType>(a) : nullptr)
+      a = qt->getInnerType();
+    return Archetypes && Archetypes->Classes.count(a) != 0;
+  };
+  const auto copiesOrSends = [&](const ast::Type *b) {
+    const std::string trait = traitAnnotationName(b);
+    return namesBuiltinTrait(b) &&
+           (trait == names::kTraitCopyable || trait == names::kTraitSendable);
+  };
+  // The bounds' type arguments are made for these arguments, all at `loc`:
+  // a type that two bounds, of one parameter or two, make and that does not
+  // resolve is one error there (`B: Conv<atomic A>, C: Into<(atomic A,
+  // int)>` of a class `A`), as a conditional's branches are (Sema::error).
+  BranchWalk once(*this);
   bool ok = true;
   for (size_t i = 0; i < bounds.size() && i < args.size(); ++i) {
     // A trait written twice (`G: Hashable + Hashable`) is one bound: an
@@ -1178,6 +1737,8 @@ bool Sema::checkBounds(const ast::Decl *tmpl, const std::string &name,
     std::vector<TraitRef> asked;
     std::vector<std::string> written;
     for (ast::Type *b : bounds[i]) {
+      if (archetype(args[i]) && !copiesOrSends(b))
+        continue;
       std::string spelled = typeName(b);
       if (std::find(written.begin(), written.end(), spelled) != written.end())
         continue;
@@ -1210,24 +1771,30 @@ bool Sema::checkBounds(const ast::Decl *tmpl, const std::string &name,
           else if (part.empty() && ast::holdsDeinit(args[i]))
             why = "it holds a struct with a '__deinit__', which is move-only";
           else
-            why = part.empty() ? "a unique reference, a 'Str' or a task is "
-                                 "move-only"
-                               : "it holds move-only " + part;
+            why = part.empty() ? kUniqueMoveOnly : "it holds move-only " + part;
         } else if (tr->Trait->IsBuiltin &&
                    tr->Trait->Decl->getName() == names::kTraitSendable) {
           noteArchetypeSend(loc, args[i],
                             "for '" + displayName(name) + "', which needs it");
           why = notSendableReason(args[i]);
         }
-        error(loc, "'" + typeName(args[i]) + "' does not implement trait '" +
-                       traitRefName(*tr) + "', which '" + displayName(name) +
-                       "' requires of '" + *params[i] + "'" +
-                       (why.empty() ? "" : ": " + why));
+        error(loc, unmetBoundError(typeName(args[i]), traitRefName(*tr), name,
+                                   *params[i], why));
         ok = false;
       }
     }
   }
   return ok;
+}
+
+std::string Sema::unmetBoundError(const std::string &arg,
+                                  const std::string &trait,
+                                  const std::string &tmpl,
+                                  const std::string &param,
+                                  const std::string &why) {
+  return "'" + arg + "' does not implement trait '" + trait + "', which '" +
+         displayName(tmpl) + "' requires of '" + param + "'" +
+         (why.empty() ? "" : ": " + why);
 }
 
 bool Sema::checkPendingBounds() {
@@ -1238,8 +1805,45 @@ bool Sema::checkPendingBounds() {
   std::vector<PendingBoundCheck> pending =
       std::exchange(PendingBoundChecks, {});
   const bool saved = std::exchange(CheckingPendingBounds, true);
+  // First those a template's bounds asked for (checkBoundDecls): one that
+  // fails is a bound wrong for every use, reported where it is written and
+  // by no use (BadBounds), the uses asked for before included.
+  std::stable_partition(
+      pending.begin(), pending.end(),
+      [](const PendingBoundCheck &pc) { return pc.BoundOf != nullptr; });
+  // One annotation that names an instance twice (`p: (Pair<Node, N>,
+  // Pair<Node, N>)?`) asks for the same check twice, at its one location,
+  // under the same instantiations: made where it is asked for, the first
+  // that fails ends the annotation; here, it is made once.  And two
+  // instances of one annotation that fail alike (`cl::HashMap<Pt, int>`
+  // and `cl::HashMap<Pt, float>` in an `impl` block's trait) are one error
+  // there, as a conditional's branches are (Sema::error).
+  BranchWalk once(*this);
+  std::unordered_set<std::string> made;
+  const auto at = [](ast::SourceLocation l) {
+    return std::to_string(l.getLineStart()) + ':' +
+           std::to_string(l.getColumnStart()) + '-' +
+           std::to_string(l.getLineEnd()) + ':' +
+           std::to_string(l.getColumnEnd());
+  };
   for (auto &pc : pending) {
     const std::string instName = instanceNameOf(pc.Template, pc.Name, pc.Args);
+    std::string asked = instName + '\0' + pc.Name + '\0' + at(pc.Loc) + '\0' +
+                        (pc.Origin ? pc.Origin->Module : std::string());
+    // With the parameters given the arguments: a check of an instance's
+    // part (checkBoundInstance) gives some only, and `X<int, A>` and `X<A,
+    // int>` give `int` to two.
+    for (const std::string *p : *pc.Params)
+      asked.append(1, '\0').append(*p);
+    for (const InstantiationFrame &f : pc.Frames)
+      asked.append(1, '\0')
+          .append(f.Name)
+          .append(1, '\0')
+          .append(at(f.RequestLoc))
+          .append(1, '\0')
+          .append(f.File);
+    if (!made.insert(std::move(asked)).second)
+      continue;
     // Asked for in an instantiation whose bounds failed: one a check made
     // at the request would not have made (KF-6).
     if (std::any_of(pc.Frames.begin(), pc.Frames.end(),
@@ -1249,6 +1853,8 @@ bool Sema::checkPendingBounds() {
       FailedBoundInstances.insert(instName);
       ++SuppressedFollowOns;
       ok = false;
+      if (pc.BoundOf)
+        BadBounds.insert(pc.BoundOf);
       continue;
     }
     // Checked as where it was asked for: in that module's file, under the
@@ -1261,6 +1867,8 @@ bool Sema::checkPendingBounds() {
                        pc.Loc)) {
         FailedBoundInstances.insert(instName);
         ok = false;
+        if (pc.BoundOf)
+          BadBounds.insert(pc.BoundOf);
       }
     }
     InstantiationStack = std::move(savedStack);

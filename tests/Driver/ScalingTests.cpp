@@ -466,6 +466,62 @@ TEST(Scaling, PolymorphicRecursionStopsAtTheNameLimit) {
   }
 }
 
+// A bound that names its own template with a tuple of two, three or four of
+// its argument (`class G<W: Conv<G<(W, W, W)>>>`) checks the bounds of ever
+// larger instances before any is made: a use stops once the name passes
+// 4,096 characters, as an instantiation does.  Held to the depth (16)
+// only, the second took 22 s, and the third longer still; held to neither,
+// each overflowed the stack or ran on.  Each runs only once the one before
+// it stopped in time.
+TEST(Scaling, ABoundThatGrowsItsOwnInstanceStopsAtTheNameLimit) {
+  ScratchDir dir("growing-bound");
+  for (const std::string tuple : {"(W, W)", "(W, W, W)", "(W, W, W, W)"}) {
+    std::string src = "trait Conv<Q> { view fn cv() -> int; }\nclass G<W: "
+                      "Conv<G<";
+    src.append(tuple).append(">>> { n: int; }\nclass N { n: int; }\nfn main() "
+                             "-> int { let g: G<N>? = None; return 0; }\n");
+    const std::string path = dir.write("g.pkn", src);
+    Timed t = timed(std::string(kPaykan) + " --check-only " + path + " 2>&1");
+    ASSERT_EQ(t.ExitCode, 1) << tuple << t.Out.substr(0, 2000);
+    ASSERT_NE(t.Out.find("exceeds the maximum instantiation name length"),
+              std::string::npos)
+        << t.Out.substr(0, 2000);
+    ASSERT_LT(t.Seconds, 0.5 * slowdown()) << tuple;
+  }
+}
+
+// Two, three and four bounds that each grow their template's instance
+// (`class G<W: Conv<G<(W, int)>> + Into<G<(W, bool)>>>`) stop together,
+// once the first chain of checks stops at the depth (16).  Each made a
+// chain of its own at each step of the others: 2^16 checks for two bounds
+// (4 s) and 3^16 for three, which ran for minutes.  Each runs only once the
+// one before it stopped in time.
+TEST(Scaling, BoundsThatGrowTheirOwnInstanceStopTogether) {
+  ScratchDir dir("growing-bounds");
+  const std::array<const char *, 4> traitNames = {"Conv", "Into", "Tr", "Uu"};
+  const std::array<const char *, 4> grownBy = {"int", "bool", "char", "float"};
+  for (size_t n = 2; n <= traitNames.size(); ++n) {
+    std::string src;
+    std::string bounds;
+    for (size_t i = 0; i < n; ++i) {
+      src.append("trait ").append(traitNames[i]).append("<Q> { view fn f");
+      src.append(std::to_string(i)).append("() -> int; }\n");
+      bounds.append(i ? " + " : "").append(traitNames[i]).append("<G<(W, ");
+      bounds.append(grownBy[i]).append(")>>");
+    }
+    src.append("class G<W: ").append(bounds).append("> { n: int; }\n");
+    src.append("class N { n: int; }\nfn main() -> int { let g: G<N>? = None; "
+               "return 0; }\n");
+    const std::string path = dir.write("g.pkn", src);
+    Timed t = timed(std::string(kPaykan) + " --check-only " + path + " 2>&1");
+    ASSERT_EQ(t.ExitCode, 1) << n << t.Out.substr(0, 2000);
+    ASSERT_NE(t.Out.find("exceeds the maximum instantiation depth"),
+              std::string::npos)
+        << t.Out.substr(0, 2000);
+    ASSERT_LT(t.Seconds, 0.5 * slowdown()) << n;
+  }
+}
+
 // Each enum here has three variants holding the one before it, so the
 // innermost of 20 is reached by 3^20 paths.  Whether a field holds its
 // struct in place was asked along each, which took 4 s at 15 enums and

@@ -2583,6 +2583,12 @@ std::string Sema::qualifiedName(ast::Qualifier q, ast::Type *ty) {
   return s + (ty ? typeName(ty) : std::string());
 }
 
+std::string Sema::functionValueQualifierError(ast::Qualifier q,
+                                              const std::string &type) {
+  return std::string("a function value takes no qualifier ('") + q.spelling() +
+         " " + type + "'): it is Copyable, and its copies share its closure";
+}
+
 bool Sema::checkQualifierApplies(ast::Qualifier q, ast::Type *inner,
                                  ast::SourceLocation loc) {
   if (q.isUnique() || !inner)
@@ -2599,9 +2605,7 @@ bool Sema::checkQualifierApplies(ast::Qualifier q, ast::Type *inner,
   // A function value is one kind of value: its closure, when it has one,
   // is shared by its copies, and nothing changes it.
   if (ast::isFunctionValue(inner)) {
-    error(loc, std::string("a function value takes no qualifier ('") +
-                   q.spelling() + " " + typeName(inner) +
-                   "'): it is Copyable, and its copies share its closure");
+    error(loc, functionValueQualifierError(q, typeName(inner)));
     return false;
   }
   // (No box holds a fixed-size array or a task yet.)
@@ -2644,13 +2648,16 @@ bool Sema::checkQualifierApplies(ast::Qualifier q, ast::Type *inner,
     // The lock buys the writes: without `mutable` it locks what nothing
     // writes, which a frozen object gives with no lock.
     if (!q.Mutable)
-      warning(loc, "'locked " + typeName(inner) +
-                       "' locks an object nothing writes; 'atomic shared " +
-                       typeName(inner) +
-                       "' is read from every thread with no lock");
+      warning(loc, lockedUnwrittenWarning(typeName(inner)));
     return true;
   }
   return true;
+}
+
+std::string Sema::lockedUnwrittenWarning(const std::string &type) {
+  return "'locked " + type +
+         "' locks an object nothing writes; 'atomic shared " + type +
+         "' is read from every thread with no lock";
 }
 
 bool Sema::isArgumentForm(ast::Qualifier q, ast::Type *ty) const {
