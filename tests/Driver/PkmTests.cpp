@@ -5890,15 +5890,15 @@ TEST(Pkm, WhatALockBlockMayCallOnEveryPath) {
   writeFile(p.Dir / "lib" / "gates.pkn",
             R"(class Counts { total: int; }
 final class Meter { n: int; view fn read() -> int { return self.n; } }
-struct Gate { c: locked mutable Counts; }
+struct Gate { c: mutex Counts; }
 impl Gate {
   view fn pass() -> int { lock self.c as v: inout { v.total += 1; } return 1; }
   view fn peek() -> int { return 2; }
 }
-fn bump(c: locked mutable Counts) { lock c as v: inout { v.total += 1; } }
-fn relay(c: locked mutable Counts) { bump(c); }
+fn bump(c: mutex Counts) { lock c as v: inout { v.total += 1; } }
+fn relay(c: mutex Counts) { bump(c); }
 fn twice(n: int) -> int { return n * 2; }
-fn guarded<T>(c: locked mutable Counts, x: view T) -> int {
+fn guarded<T>(c: mutex Counts, x: view T) -> int {
   r = 0;
   lock c as v: inout { r = twice(v.total); bump(c); }
   return r;
@@ -5907,7 +5907,7 @@ fn guarded<T>(c: locked mutable Counts, x: view T) -> int {
   writeFile(p.Dir / "main.pkn",
             R"(import lib::gates as g;
 fn main() -> int {
-  counts: locked mutable g::Counts = g::Counts(0);
+  counts: mutex g::Counts = g::Counts(0);
   let gate = g::Gate(g::Counts(1));
   r = 0;
   lock counts as c: inout {
@@ -5922,7 +5922,7 @@ fn main() -> int {
             R"(import ::io;
 import lib::gates as g;
 fn main() -> int {
-  counts: locked mutable g::Counts = g::Counts(0);
+  counts: mutex g::Counts = g::Counts(0);
   let gate = g::Gate(g::Counts(1));
   let m = g::Meter(2);
   r = 0;

@@ -13,7 +13,7 @@ ones in `errors/` show what Sema rejects (each line marked `error`).
 | `12_generic_async_methods.pkn` | a generic method that is `async`: each instantiation is a task of its own, and its own type parameter is what it bounds `Sendable` |
 | `err_03_first_checks.pkn` | the first checks: copying a unique reference into a task, use after `move`, sending a `shared` reference, writing anything but a reduction in a parallel body |
 | `04_qualifiers.pkn` | the qualifiers on places: the bare type (unique, immutable), `mutable`, `shared`, `shared mutable`; the conversions between them; a `view` parameter taking every form |
-| `05_locked.pkn` | a `locked mutable` cell shared by tasks, written in `lock c as v: inout { }` and read in `: view` blocks |
+| `05_mutex.pkn` | a `mutex` cell shared by tasks, written in `lock c as v: inout { }` and read in `: view` blocks |
 | `06_atomic_shared.pkn` | an `atomic shared` object frozen with everything it holds, read by every task without a count |
 | `07_atomic.pkn` | `atomic` on every number type, `bool` and `char`; `atomic` fields of a class; `exchange` and `compareExchange`; handles |
 | `08_moves.pkn` | precise moves: a move on one path, revival by assignment, moves in loops, `break`, a partial move `move h.job` |
@@ -22,12 +22,12 @@ ones in `errors/` show what Sema rejects (each line marked `error`).
 | `13_lock_calls.pkn` | what a `lock` block calls: plain functions, a `final` class's method, printing; the waits before and after it; a `__deinit__`, held to the same rule, run at a block's end |
 | `errors/err_qualifiers.pkn` | the conversions a qualifier refuses (`shared` into unique, `mutable` gained without `move`, `shared mutable` into `shared`), writes through an immutable reference and an immutable field, `mutable` on a value |
 | `errors/err_strict_copies.pkn` | the copy rule: a unique value read from a place moves, `[v; n]` copies |
-| `errors/err_locked.pkn` | reaching a `locked` cell outside a `lock` block, `await` and nested `lock` inside one |
+| `errors/err_mutex.pkn` | reaching a `mutex` cell outside a `lock` block or lending it as a borrow, writing through a `view` binding, `await` and nested `lock` inside a block, a `lock` of what is no mutex, a mutex of a value, a mutex made from a place without `move` |
 | `errors/err_lock_calls.pkn` | what a `lock` block cannot call: a function that takes a lock, runs a `parallel for`, awaits or reads input, directly or through what it calls, a task whose body waits, and a function value |
 | `errors/err_deinit_waits.pkn` | a `__deinit__` is held to a `lock` block's rule: no lock, no call of what takes one, no function value; an `atomic` count and printing are fine |
 | `errors/err_atomic_shared.pkn` | writing through a frozen `atomic shared` object, converting it back, qualifying a value |
 | `errors/err_atomic.pkn` | operations that would read and write a cell separately, `atomic` of a `Str`, a cell in a struct |
-| `errors/err_atomic_spellings.pkn` | the spellings the parser rejects: `const` in any form, `atomic shared mutable`, `atomic mutable`, `mutable shared`, a second qualifier |
+| `errors/err_atomic_spellings.pkn` | the spellings the parser rejects: `atomic shared mutable`, `atomic mutable`, `mutable shared`, `mutable mutex` and `mutex mutable`, a second qualifier |
 | `errors/err_moves.pkn` | "may have been moved" after an `if` or `match`, a loop that does not assign again, moving a viewed variable, a move beside a borrow in one call, a partial move of a `shared` field |
 | `errors/err_buffers.pkn` | a buffer written at another index than the loop's variable, or reshaped, in a parallel body |
 | `errors/err_parsafe.pkn` | what a `parallel for` body cannot call, directly or through what it calls |
@@ -36,18 +36,17 @@ ones in `errors/` show what Sema rejects (each line marked `error`).
 ## What is in the prototype
 
 * **Syntax**: keywords `move`, `async`, `await`, `parallel`, `atomic`,
-  `shared`, `mutable`, `locked` and `lock`.  `async fn f(...) -> T`, `await
+  `shared`, `mutable`, `mutex` and `lock`.  `async fn f(...) -> T`, `await
   e`, `move x`, `move x.f`, `parallel for i in a..b { }`, the qualifiers
   on any place's type (`let m: mutable Node`, `p: shared mutable Node` as a
   parameter, `hits: atomic int` or `cfg: atomic shared Config` as a
-  field, `-> locked mutable Counts` as a result; `n: mutable = e` and `x: shared
+  field, `-> mutex Counts` as a result; `n: mutable = e` and `x: shared
   = e` with the type inferred), and `lock cell as c: inout|view { }`.
 * **Qualifiers** (Sema): the bare type (unique, immutable), `mutable`,
-  `shared`, `shared mutable`, `atomic`, `atomic shared` and `locked mutable` on
+  `shared`, `shared mutable`, `atomic`, `atomic shared` and `mutex` on
   variables, parameters, fields and results, and on the parts of a type
   (#368: `List<shared Node>`, `(int, shared Node)`, `shared Node[3]`,
-  `(shared Node) -> int`); `locked` alone is accepted
-  with a warning, as it locks what nothing writes.  Every word added buys
+  `(shared Node) -> int`).  Every word added buys
   one thing, and the bare type costs nothing: a reference is immutable
   unless written `mutable`, so through it there is no field assignment, no
   method that is not a `view fn` and no passing to `inout`, and what it
@@ -65,24 +64,23 @@ ones in `errors/` show what Sema rejects (each line marked `error`).
   object.
   A borrow is written with no qualifier: a `view` parameter takes every
   form of the object, an `inout` a `mutable` or `shared mutable` one, neither
-  counting it, and no borrow reaches a `locked`
-  cell.  The copy rule holds: a move-only value read from a place (a
+  counting it, and no borrow reaches a mutex.  The copy rule holds: a move-only value read from a place (a
   unique reference, a `Str`, a container, or a struct, tuple or array
   holding one) flows into an owning slot only by `move` (or as a
   `.clone()`); a `shared` reference, a handle and a value of such parts
   are Copyable.
-* **`locked mutable T`**: a cell holding an object behind a mutex, made where a
-  unique value flows into a `locked mutable` slot; its handle copies into tasks
+* **`mutex T`**: a cell holding an object behind a mutex, made where a
+  unique value flows into a `mutex` slot; its handle copies into tasks
   and parallel bodies; its contents are reached only in a `lock` block,
   which may not `await`, `return`, `break`, `continue`, nest another
   `lock` or run a `parallel for`, nor call a function that does any of
   the waiting ones (`'record' may wait (it takes a lock, through 'bump');
   a 'lock' block cannot call it`) or that the compiler cannot resolve, a
   function value or a method another module may override.  The verdict on
-  each function is in its module's interface.  `locked T` alone is read in `: view`
-  blocks only, with the warning `'locked T' locks an object nothing
-  writes; 'atomic shared T' is read from every thread with no lock`; a
-  `: inout` block on it is an error that says to declare it `locked mutable T`.
+  each function is in its module's interface.  A mutex is mutable already:
+  `mutex mutable T` and `mutable mutex T` are the parse error `'mutex
+  mutable' is spelled 'mutex': a mutex is mutable already` (`'mutable
+  mutex'` for the second).
 * **`atomic shared T`**: a unique value flowing into such a slot is
   frozen with everything it holds (a vtable walk, `__walk`, visits every
   class's reference fields and every buffer's elements), after the send
@@ -93,12 +91,12 @@ ones in `errors/` show what Sema rejects (each line marked `error`).
   least; and the bare type, that nothing writes it.  `atomic shared mutable
   N` is the parse error `'atomic shared mutable T' would be written from
   several threads with no lock; write 'atomic shared T' to freeze it, or
-  'locked mutable T' to change it under a lock`, `atomic mutable N` is `an
+  'mutex T' to change it under a lock`, `atomic mutable N` is `an
   'atomic' cell takes no 'mutable': it changes by its operations; an object
-  crosses threads as 'atomic shared T' (frozen) or 'locked mutable T'`, and
+  crosses threads as 'atomic shared T' (frozen) or 'mutex T'`, and
   `atomic N` of a class is Sema's `'atomic' holds a number,
   a 'bool' or a 'char', not 'N': an object crosses threads as 'atomic
-  shared N' (frozen) or 'locked mutable N'`.
+  shared N' (frozen) or 'mutex N'`.
   A struct, a tuple or an array is a value wherever it is and
   takes no qualifier of its own (`shared Node[3]` is three shared
   references, its elements' form); to freeze one, box it: `let xs:
@@ -152,7 +150,7 @@ ones in `errors/` show what Sema rejects (each line marked `error`).
   handle stored in a field, an element or a tuple is not followed.
 * **The send check**: at an async call's arguments, at the declaration of
   an `async fn`'s result, and at every conversion to `atomic shared` or
-  `locked`.  A number, a `Str`, a cell, a handle and a unique class, bare
+  `mutex`.  A number, a `Str`, a cell, a handle and a unique class, bare
   or `mutable`, whose fields (own and inherited, through structs, tuples, arrays,
   optionals and enum payloads) are all crossable cross; a `shared` or
   `weak` part, a function value and an `Obj` do not, and the error names
@@ -208,7 +206,7 @@ ones in `errors/` show what Sema rejects (each line marked `error`).
   keeps that runtime; the finished feature needs Paykan's own, as the
   design's Runtime section describes.  The Paykan runtime's
   deferred-destroy state became thread-local; an `atomic` cell
-  (`src/Runtime/Atomic.c`), a `locked` cell (`Locked.c`) and a frozen
+  (`src/Runtime/Atomic.c`), a `mutex` cell (`Mutex.c`) and a frozen
   object (`Paykan_freeze`, `Object.c`) and what it holds are counted
   atomically, in the range of counts from `PAYKAN_REF_ATOMIC`, and freed
   by their last reference.
@@ -220,7 +218,7 @@ build/bin/paykan run samples/concurrency/01_parallel_for.pkn
 build/bin/paykan run samples/concurrency/07_atomic.pkn
 build/bin/paykan --check-only samples/concurrency/errors/err_moves.pkn
 build/bin/paykan --check-only samples/concurrency/errors/err_strict_copies.pkn
-build/bin/paykan --emit-pir samples/concurrency/05_locked.pkn
+build/bin/paykan --emit-pir samples/concurrency/05_mutex.pkn
 build/bin/paykan --emit-mlir=scf samples/concurrency/02_async_await.pkn
 build/bin/paykan --emit-mlir=llvm samples/concurrency/01_parallel_for.pkn
 build/bin/paykan build samples/concurrency/06_atomic_shared.pkn -o cfg
@@ -245,8 +243,8 @@ design's table, "Diagnostics", lists the messages of each of its situations
 that the language has, and tests/Sema/DiagnosticsTableTests.cpp has a
 program for each.
 
-A `locked` type argument and an `atomic
-shared` or `locked` tuple or array element are errors (`List<shared Node>`
+A `mutex` type argument and an `atomic
+shared` or `mutex` tuple or array element are errors (`List<shared Node>`
 and `(int, shared Node)` are there).
 Non-atomic
 reference counts are only safe because the checks keep references on one

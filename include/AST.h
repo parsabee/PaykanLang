@@ -204,21 +204,21 @@ public:
 /// (unwritten, immutable), `mutable` (written through its owner), `shared`
 /// (aliases on one thread, immutable; `shared mutable`, written through any),
 /// `atomic shared` (counted atomically, frozen, read by every thread) or
-/// `locked mutable` (a cell written in `lock` blocks; `locked` alone locks what
-/// nothing writes).  The bare type is the cheapest form; every word buys one
-/// thing at one cost.  A qualifier belongs to a place (a variable, parameter,
-/// field or result): the type it qualifies stays the plain type.
-enum class QualForm : uint8_t { Unique, Shared, AtomicShared, Locked };
+/// `mutex` (a cell written in `lock` blocks, mutable always).  The bare type
+/// is the cheapest form; every word buys one thing at one cost.  A qualifier
+/// belongs to a place (a variable, parameter, field or result): the type it
+/// qualifies stays the plain type.
+enum class QualForm : uint8_t { Unique, Shared, AtomicShared, Mutex };
 
 /// The form of a reference (docs/design/concurrency.md): the bare type is
 /// unique and immutable, the cheapest form; `mutable` adds writes through the
 /// owner, `shared` several owners (`shared mutable`, writes through any of
-/// them), `atomic shared` an object frozen for every thread, `locked mutable`
-/// an object written under a lock (`locked` alone locks what nothing
-/// writes).  A value takes none: `let` decides its storage.
+/// them), `atomic shared` an object frozen for every thread, `mutex` an
+/// object written under a lock (its Mutable is always true).  A value takes
+/// none: `let` decides its storage.
 struct Qualifier {
   QualForm Form = QualForm::Unique;
-  bool Mutable = false; // `mutable T`, `shared mutable T`, `locked mutable T`
+  bool Mutable = false; // `mutable T`, `shared mutable T`, `mutex T`
   /// Sema's mark on a declaration's qualifier that a template's type
   /// argument gave (#368: a `T` with T = `shared Node`), not one written on
   /// it: a borrow keeps it, and the clone of such a value is its copy (T's
@@ -235,8 +235,8 @@ struct Qualifier {
   }
   /// The form alone, without Sema's mark.
   Qualifier form() const { return {Form, Mutable}; }
-  /// The spelling: "", "mutable", "shared", "shared mutable", "atomic shared",
-  /// "locked" or "locked mutable".
+  /// The spelling: "", "mutable", "shared", "shared mutable", "atomic shared"
+  /// or "mutex".
   const char *spelling() const;
   /// A small number naming the form, for the keys that intern the types a
   /// qualified part belongs to (ASTContext).
@@ -279,7 +279,7 @@ class Expr : public ASTNode {
   // reads it where it is for the whole call (a value held in memory is
   // passed by its address and not copied).
   bool ViewedByCall = false;
-  // Set by Sema when a unique value flows into a `locked` or `atomic shared
+  // Set by Sema when a unique value flows into a `mutex` or `atomic shared
   // const` slot (the concurrency prototype): the lowering makes a cell of it,
   // or freezes it, at this use.
   QualForm Materialize = QualForm::Unique;
@@ -303,7 +303,7 @@ class Expr : public ASTNode {
   // stored in a place a string may be changed through or several names hold
   // (#363): a `mutable` slot, a field, an element or a payload, what an `inout`
   // binding names, a native function's parameter, a slot of any other form
-  // (`shared`, `shared mutable`, `atomic shared`, `locked mutable`), and a
+  // (`shared`, `shared mutable`, `atomic shared`, `mutex`), and a
   // temporary that is the receiver of `concat`.  Its value is not a literal's
   // shared static object there: the lowering makes a literal a new string, and
   // any other value its own (PaykanString_owned).  A `mutable` parameter is not
@@ -1384,7 +1384,7 @@ private:
   // (`obj.cb(1)` with `cb: (int) -> int`): a call through the field's value.
   bool FieldCall = false;
   // Set by Sema on `x.clone()` of a `T` whose type argument is a reference
-  // held `shared`, `atomic shared` or `locked` (#368): Copyable, so its clone
+  // held `shared`, `atomic shared` or `mutex` (#368): Copyable, so its clone
   // is the copy, the same object.
   bool CloneIsCopy = false;
   // Set by Sema on an awaited call of an async `view fn` of a struct whose
@@ -2234,7 +2234,7 @@ public:
 };
 
 /// A qualified type as written (the concurrency prototype): `mutable T`,
-/// `shared T`, `shared mutable T`, `atomic shared T`, `locked T`, or, in a
+/// `shared T`, `shared mutable T`, `atomic shared T`, `mutex T`, or, in a
 /// declaration, the qualifier alone (`x: shared = e;`, Inner null).  Sema
 /// resolves it to the inner type and records the qualifier on the place, or
 /// on the part of a type it is (#368: a tuple's element, an array's
@@ -2851,7 +2851,7 @@ public:
 // name with an explicit type annotation (always a fresh declaration, like
 // VarDecl), or `_` to skip the element.  At least two targets are required.
 /// `lock <cell> as <name>: inout|view { body }` (docs/design/concurrency.md,
-/// "locked and lock blocks", the prototype): the cell, a `locked` place, is
+/// "`mutex` and `lock` blocks", the prototype): the cell, a `mutex` place, is
 /// locked for the block, whose binding names its contents, a local borrow
 /// (`view`: read-only).  The block holds the lock to its end: it cannot be
 /// left by `return`, `break` or `continue`, and cannot `await`.

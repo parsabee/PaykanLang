@@ -225,7 +225,7 @@ void ModuleLowering::emitDerivedClone(pir::Function *fn, ast::ClassType *ct) {
       if (q.Form == ast::QualForm::Unique) {
         B.fieldStore(obj, cls, fname, emitCloneBox(box, fty));
       } else {
-        // `shared`, `atomic shared`, `locked`: the same object.
+        // `shared`, `atomic shared`, `mutex`: the same object.
         emitRetain(box, /*lend=*/false, fty);
         B.fieldStore(obj, cls, fname, box);
       }
@@ -261,7 +261,7 @@ bool ModuleLowering::isBuiltinClone(const ast::MethodCallExpr *node) const {
 Val ModuleLowering::ExprEmitter::emitBuiltinClone(ast::MethodCallExpr *node) {
   ast::Expr *recv = node->getReceiver();
   ast::Type *ty = recv->getResolvedType();
-  // A reference held `shared`, `atomic shared` or `locked` (#368): the
+  // A reference held `shared`, `atomic shared` or `mutex` (#368): the
   // same object, a reference of the call's own.
   if (node->cloneIsCopy())
     return L.emitAsShared(recv);

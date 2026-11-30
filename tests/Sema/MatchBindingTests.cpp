@@ -137,7 +137,7 @@ fn main() -> int {
   s: shared Base = Node(1, 2);
   match s { atomic shared Node { } _ { } }
   o: shared Node? = Node(3, 4);
-  match o { locked mutable Node { } None { } }
+  match o { mutex Node { } None { } }
   match s { shared Node { } _ { } }
   match o { shared Node { } None { } }
   return 0;
@@ -146,44 +146,46 @@ fn main() -> int {
   expectErrors(r, {":5:13: error: the arm matches part of a 'shared Base': its "
                    "type is 'shared Node', not 'atomic shared Node'",
                    ":7:13: error: the arm matches part of a 'shared Node?': "
-                   "its type is 'shared Node', not 'locked mutable Node'"});
+                   "its type is 'shared Node', not 'mutex Node'"});
   EXPECT_EQ(r.Diagnostics.find(":8:"), std::string::npos) << r.Diagnostics;
   EXPECT_EQ(r.Diagnostics.find(":9:"), std::string::npos) << r.Diagnostics;
 }
 
 // A cell's contents are reached in a `lock` block: a type arm's class test
-// on a `locked` subject reads them, and so does a field write through one
+// on a `mutex` subject reads them, and so does a field write through one
 // (both tested or wrote the cell).  An optional cell's arm naming its own
 // type binds the cell, a handle that a `lock` block opens.
 TEST(MatchBinding, ACellsContentsAreMatchedInALockBlock) {
   auto r = semaCheck(R"(class Base { v: int; }
 class Node : Base { w: int; }
 fn main() -> int {
-  let c: locked mutable Base = Node(5, 6);
+  let c: mutex Base = Node(5, 6);
   match c { n: Node { } _ { } }
-  o: locked mutable Base? = c;
+  o: mutex Base? = c;
   match o { n: Node { } _ { } }
-  let d: locked mutable Node = Node(7, 8);
+  let d: mutex Node = Node(7, 8);
   d.w = 9;
-  p: locked mutable Node? = d;
+  p: mutex Node? = d;
   match p { n: Node { n.w = 9; } None { } }
   return 0;
 }
 )");
   expectErrors(
-      r, {":5:13: error: 'c' is 'locked': reach its contents in 'lock c as c: "
-          "view { }' (or 'inout')",
-          ":7:13: error: 'o' is 'locked': reach its contents in 'lock o",
-          ":9:3: error: 'd' is 'locked': reach its contents in 'lock d",
-          ":11:23: error: 'n' is 'locked': reach its contents in 'lock n"});
+      r,
+      {":5:13: error: 'c' is a 'mutex Base': reach its contents in 'lock c as "
+       "c: "
+       "view { }' (or 'inout')",
+       ":7:13: error: 'o' is a 'mutex Base?': reach its contents in 'lock o",
+       ":9:3: error: 'd' is a 'mutex Node': reach its contents in 'lock d",
+       ":11:23: error: 'n' is a 'mutex Node': reach its contents in 'lock n"});
   auto fine = semaCheck(R"(class Base { v: int; }
 class Node : Base { w: int; }
 fn main() -> int {
-  let c: locked mutable Base = Node(5, 6);
+  let c: mutex Base = Node(5, 6);
   lock c as v: inout {
     match v { n: inout Node { n.w = 7; } _ { } }
   }
-  o: locked mutable Base? = c;
+  o: mutex Base? = c;
   match o {
     b: Base { lock b as v: view { match v { n: Node { } _ { } } } }
     None { }
@@ -198,7 +200,7 @@ fn main() -> int {
 // refused (a frozen object bound 'shared mutable', a unique place 'shared'),
 // a new object or a 'None' joins.  A binding of storage, a conditional of
 // places or an 'inout' result, is a borrow of it, never a copy; an 'inout'
-// result's storage takes a written 'mutable'.  A 'locked Str' is compared in a
+// result's storage takes a written 'mutable'.  A 'mutex Str' is compared in a
 // 'lock' block, and a refused arm's binding reports nothing more.
 TEST(MatchBinding, AConditionalOrAnInoutResultIsBoundAsItsStorage) {
   auto r = semaCheck(R"(class Base { v: int; }
@@ -220,9 +222,9 @@ fn main() -> int {
   match h.slot() { n: mutable Node { } _ { } }
   match (if c then s else Node(13, 14)) { n: Node { } _ { } }
   match (if c then sm else None) { n: Node { n.w = 1; } _ { } }
-  let ls: locked mutable Str = "a";
+  let ls: mutex Str = "a";
   match ls { "a" { } _ { } }
-  let lc: locked mutable Base = Node(15, 16);
+  let lc: mutex Base = Node(15, 16);
   match lc { n: Node { n.w = 2; n.v = 3; } _ { } }
   return 0;
 }
@@ -238,14 +240,15 @@ fn main() -> int {
        "names stays with its owner",
        ":16:38: error: cannot move 'n': it is a 'view' borrow, and what it "
        "names stays with its owner",
-       ":21:3: error: 'ls' is 'locked': reach its contents in 'lock ls",
-       ":23:14: error: 'lc' is 'locked': reach its contents in 'lock lc"});
+       ":21:3: error: 'ls' is a 'mutex Str': reach its contents in 'lock ls",
+       ":23:14: error: 'lc' is a 'mutex Base': reach its contents in 'lock "
+       "lc"});
   for (const char *line : {":17:", ":18:", ":19:", ":23:2", ":23:3"})
     EXPECT_EQ(r.Diagnostics.find(line), std::string::npos) << line << "\n"
                                                            << r.Diagnostics;
 }
 
-// A conditional reaches each branch's contents, so a `locked` branch in any
+// A conditional reaches each branch's contents, so a `mutex` branch in any
 // place is refused as the cell alone is; a conditional of `inout` results
 // and `mutable` places takes a written `mutable`, and one with a `None` branch
 // does not, its binding being immutable.
@@ -255,21 +258,21 @@ class Node : Base { w: int; }
 class W { b: mutable Base; }
 fn main() -> int {
   let fz: atomic shared Base = Node(1, 2);
-  let lc: locked mutable Base = Node(3, 4);
+  let lc: mutex Base = Node(3, 4);
   let wsm: shared mutable W = W(Node(5, 6));
-  let lw: locked mutable W = W(Node(7, 8));
+  let lw: mutex W = W(Node(7, 8));
   c = True;
   match (if c then fz else lc) { Node { } _ { } }
   match (if c then wsm else lw).b { n: Node { } _ { } }
-  let ls: locked mutable Str = "a";
+  let ls: mutex Str = "a";
   let s: shared Str = "b";
   match (if c then s else ls) { "a" { } _ { } }
   return 0;
 }
 )");
-  expectErrors(r, {":10:34: error: 'lc' is 'locked'",
-                   ":11:9: error: 'lw' is 'locked'",
-                   ":14:3: error: 'ls' is 'locked'"});
+  expectErrors(r, {":10:34: error: 'lc' is a 'mutex Base'",
+                   ":11:9: error: 'lw' is a 'mutex W'",
+                   ":14:3: error: 'ls' is a 'mutex Str'"});
   auto fine = semaCheck(R"(class Base { v: int; }
 class Node : Base { w: int; }
 class H { b: mutable Base; fn slot() -> inout Base { return self.b; } }

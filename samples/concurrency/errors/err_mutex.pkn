@@ -1,0 +1,33 @@
+// A `mutex` cell's contents are reached in a `lock` block only, and a `lock`
+// block neither waits nor nests.  Each line marked `error` is rejected by
+// Sema.
+import ::io;
+
+class Counts {
+  hits: int[16];
+  total: int;
+}
+
+async fn ping(n: int) -> int { return n; }
+
+fn look(c: view Counts) -> int {
+  return c.total;
+}
+
+fn main() -> int {
+  let counts: mutex = Counts([0; 16], 0);
+  let t = counts.total;                 // error: a 'mutex Counts': reach its contents in a lock block
+  look(counts);                         // error: a cell's contents are not borrowed
+  lock counts as c: view {
+    c.total = 5;                        // error: view binding is read-only
+    let p = ping(1);
+    let r = await p;                    // error: await in a lock block
+    lock counts as d: inout { }         // error: nested lock
+  }
+  let n = 3;
+  lock n as m: inout { }                // error: not a mutex
+  let k: mutex int = 1;                 // error: the prototype locks objects
+  let u = Counts([0; 16], 0);
+  let l: mutex Counts = u;              // error: a place's object becomes a mutex only by move
+  return 0;
+}

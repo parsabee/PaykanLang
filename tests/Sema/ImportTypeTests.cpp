@@ -1368,16 +1368,16 @@ TEST(Module, ALockBlockReadsWhatAnotherModulesFunctionsDo) {
 class Counts { total: int; }
 final class Meter { n: int; view fn read() -> int { return self.n; } }
 class Shape { n: int; view fn area() -> int { return self.n; } }
-struct Gate { c: locked mutable Counts; }
+struct Gate { c: mutex Counts; }
 impl Gate {
   view fn pass() -> int { lock self.c as v: inout { v.total += 1; } return 1; }
   view fn peek() -> int { return 2; }
 }
-fn bump(c: locked mutable Counts) { lock c as v: inout { v.total += 1; } }
-fn relay(c: locked mutable Counts) { bump(c); }
+fn bump(c: mutex Counts) { lock c as v: inout { v.total += 1; } }
+fn relay(c: mutex Counts) { bump(c); }
 fn twice(n: int) -> int { return n * 2; }
 fn apply(f: (int) -> int) -> int { return f(1); }
-fn guarded<T>(c: locked mutable Counts, x: view T) -> int {
+fn guarded<T>(c: mutex Counts, x: view T) -> int {
   r = 0;
   lock c as v: inout { r = twice(v.total); bump(c); }
   return r;
@@ -1385,7 +1385,7 @@ fn guarded<T>(c: locked mutable Counts, x: view T) -> int {
 )");
   auto main = writeFile(tmp, "main.pkn", R"(import gates as g;
 fn main() -> int {
-  counts: locked mutable g::Counts = g::Counts(0);
+  counts: mutex g::Counts = g::Counts(0);
   let gate = g::Gate(g::Counts(1));
   let m = g::Meter(2);
   let s = g::Shape(3);
@@ -1432,12 +1432,12 @@ TEST(Module, ALockBlockStartsAnotherModulesTaskThatWaitsForNothing) {
   auto tmp = (paykan::test::tempDir() / "pkn_ms_lock_tasks").string();
   std::filesystem::remove_all(tmp);
   writeFile(tmp, "jobs.pkn", R"(class Counts { total: int; }
-async fn bump(c: locked mutable Counts) -> int { lock c as v: inout { v.total += 1; } return 1; }
+async fn bump(c: mutex Counts) -> int { lock c as v: inout { v.total += 1; } return 1; }
 async fn quiet(n: int) -> int { return n + 1; }
 )");
   auto main = writeFile(tmp, "main.pkn", R"(import jobs as j;
 async fn main() -> int {
-  counts: locked mutable j::Counts = j::Counts(0);
+  counts: mutex j::Counts = j::Counts(0);
   t = j::quiet(0);
   n = await t;
   lock counts as c: inout { t = j::bump(counts); }
@@ -1672,6 +1672,83 @@ TEST(Module, ACellsExportedSpellingIsReadBack) {
         Sema::checkInterfaceTypes(Sema::toInterface(moduleOf({bad})));
     EXPECT_FALSE(s);
     EXPECT_EQ(s.message(), what);
+  }
+  std::filesystem::remove_all(tmp);
+}
+
+// A qualifier in a module's interface, read back by an importer: each of
+// the forms that write is the one the parameter takes, so a `Str` read from
+// a variable goes into none of them without `move`, and the reason names
+// the form.  A word that is no qualifier, or a second one, is no type.
+TEST(Module, AQualifiersExportedSpellingIsReadBack) {
+  auto tmp = paykan::test::tempDir() / "pkn_ms_qualifier_spelling";
+  std::filesystem::remove_all(tmp);
+  auto libPath =
+      writeFile(tmp.string(), "lib.pkn", "fn real() -> int { return 1; }\n");
+  auto key = std::filesystem::canonical(libPath).string();
+  using paykan::sema::Sema;
+  auto moduleOf = [](const std::vector<std::string> &types) {
+    Sema::ModuleInfo info;
+    for (size_t i = 0; i < types.size(); ++i)
+      info.ExportedFunctions.push_back(
+          {"p" + std::to_string(i), "void", {types[i]}, {}});
+    return info;
+  };
+  // Each function called with its own `Str` variable.
+  auto check = [&](const std::vector<std::string> &types) {
+    Sema::ModuleCache[key] = moduleOf(types);
+    std::string program = "import lib;\nfn main() -> int {\n";
+    for (size_t i = 0; i < types.size(); ++i) {
+      const std::string n = std::to_string(i);
+      program += "  s" + n + " = \"s\";\n";
+      program += "  lib::p" + n + "(s";
+      program += n + ");\n";
+    }
+    auto main =
+        writeFile(tmp.string(), "main.pkn", program + "  return 0;\n}\n");
+    auto r = semaCheckFile(main, tmp.string());
+    Sema::ModuleCache.erase(key);
+    EXPECT_FALSE(r.Ok);
+    return diagSummary(r.Diagnostics);
+  };
+
+  const std::vector<std::string> forms = {"mutable Str", "shared mutable Str",
+                                          "mutex Str"};
+  EXPECT_EQ(check(forms),
+            "main.pkn:4:11: error: cannot store a 'Str' in parameter 1 of "
+            "'lib::p0', a 'mutable' reference: a reference gains 'mutable' "
+            "only by 'move'\n"
+            "main.pkn:6:11: error: cannot store a 'Str' in parameter 1 of "
+            "'lib::p1', a 'shared mutable' reference: a reference gains "
+            "'mutable' only by 'move'\n"
+            "main.pkn:8:11: error: cannot store a 'Str' in parameter 1 of "
+            "'lib::p2', a 'mutex' cell: a reference becomes a 'mutex' only "
+            "by 'move'\n");
+  paykan::Status ok =
+      Sema::checkInterfaceTypes(Sema::toInterface(moduleOf(forms)));
+  EXPECT_TRUE(ok) << ok.message();
+
+  // The importer names the type after the qualifier it read, and the check
+  // of a module file the whole spelling.
+  struct Bad {
+    const char *Spelling, *Unknown;
+  };
+  for (const Bad &bad :
+       {Bad{"mut Str", "mut Str"}, Bad{"lock Str", "lock Str"},
+        Bad{"mutex mutable Str", "mutable Str"},
+        Bad{"mutable mutex Str", "mutex Str"},
+        Bad{"mutex shared Str", "shared Str"},
+        Bad{"shared mutex Str", "mutex Str"},
+        Bad{"mutex mutex Str", "mutex Str"}, Bad{"mutex", "mutex"}}) {
+    SCOPED_TRACE(bad.Spelling);
+    const std::string what = "parameter 1 of function 'p0' has unknown type '";
+    EXPECT_EQ(check({bad.Spelling}),
+              "main.pkn:1:1: error: import of module 'lib': " + what +
+                  bad.Unknown + "'\n");
+    paykan::Status s =
+        Sema::checkInterfaceTypes(Sema::toInterface(moduleOf({bad.Spelling})));
+    EXPECT_FALSE(s);
+    EXPECT_EQ(s.message(), what + bad.Spelling + "'");
   }
   std::filesystem::remove_all(tmp);
 }

@@ -1879,7 +1879,7 @@ TEST(Generics, ABoundThatNamesAParameterIsEachUsesAsItIsWritten) {
       {"Conv<atomic A>", "N3",
        "'atomic' holds a number, a 'bool', a 'char' or a fixed array of "
        "them, not 'Node': an object crosses threads as 'atomic shared Node' "
-       "(frozen) or 'locked mutable Node'"},
+       "(frozen) or 'mutex Node'"},
       {"Conv<Other<(A, bool)>>", "N4",
        "'(Node, bool)' does not implement trait 'Copyable', which 'Other' "
        "requires of 'W': it holds move-only element '.0' ('Node')"},
@@ -2004,15 +2004,10 @@ TEST(Generics, ABoundWrongWhateverItsParameterIsIsReportedWhereItIsWritten) {
     std::string Bound;
     std::string Error;
   };
-  // The warnings before one: `locked` alone locks what nothing writes.
-  const std::map<std::string, std::string> warnings = {
-      {"Conv<locked Other<A>>",
-       "'locked Other<A>' locks an object nothing writes; 'atomic shared "
-       "Other<A>' is read from every thread with no lock"}};
   const std::string nodeCopy =
       "'Node' does not implement trait 'Copyable', which 'Other' requires of "
       "'W': a unique reference, a 'Str' or a task is move-only";
-  const std::string lockedArg =
+  const std::string mutexArg =
       "cannot qualify a type argument yet: a cell's contents are reached in "
       "a 'lock' block, which a template's code does not write";
   const std::vector<Case> cases = {
@@ -2033,9 +2028,8 @@ TEST(Generics, ABoundWrongWhateverItsParameterIsIsReportedWhereItIsWritten) {
       {"Conv<atomic Other<A>>",
        "'atomic' holds a number, a 'bool', a 'char' or a fixed array of them, "
        "not 'Other<A>': an object crosses threads as 'atomic shared "
-       "Other<A>' (frozen) or 'locked mutable Other<A>'"},
-      {"Conv<locked mutable Other<A>>", "'locked mutable' " + lockedArg},
-      {"Conv<locked Other<A>>", "'locked' " + lockedArg},
+       "Other<A>' (frozen) or 'mutex Other<A>'"},
+      {"Conv<mutex Other<A>>", "'mutex' " + mutexArg},
       {"Conv<(mutable Other<A>, int)>",
        "an element takes no 'mutable': it is written as its variable is (a "
        "'let' variable's never), as a unique field is as its object is"},
@@ -2062,13 +2056,13 @@ TEST(Generics, ABoundWrongWhateverItsParameterIsIsReportedWhereItIsWritten) {
                                 "'Hashable', which 'HPair' requires of 'K'"},
       // A parameter's own form joins the qualifier into the one written, or
       // into none: one no part of its kind takes, whatever the argument is.
-      {"Conv<locked A>", "'locked' " + lockedArg},
+      {"Conv<mutex A>", "'mutex' " + mutexArg},
       {"Conv<(atomic shared A, int)>",
        "'atomic shared' cannot qualify an element yet: a tuple's or an "
        "array's element is 'shared' or 'shared mutable' (a frozen object or a "
        "cell goes in a struct's field)"},
-      {"Conv<(locked A) -> int>",
-       "'locked' cannot qualify a function type's parameter or result yet: it "
+      {"Conv<(mutex A) -> int>",
+       "'mutex' cannot qualify a function type's parameter or result yet: it "
        "takes 'mutable', 'shared' or 'shared mutable'"},
       // An instance of a generic class is a unique reference: no argument
       // makes it Copyable.
@@ -2112,7 +2106,6 @@ TEST(Generics, ABoundWrongWhateverItsParameterIsIsReportedWhereItIsWritten) {
           replacedIn(replacedIn(t.Use, "TA", "int"), "VA", "1"), "TB", "N1");
       const std::string at =
           ".pkn:1:" + std::to_string(columnOf(line, c.Bound)) + ": ";
-      const auto warning = warnings.find(c.Bound);
       for (const std::string &body :
            {std::string(), use,
             use + " " + replacedIn(use, "let u", "let w")}) {
@@ -2122,15 +2115,8 @@ TEST(Generics, ABoundWrongWhateverItsParameterIsIsReportedWhereItIsWritten) {
         EXPECT_EQ(r.ErrorCount, 1u) << program << r.Diagnostics;
         EXPECT_EQ(countOf(r.Diagnostics, at + "error: " + c.Error + "\n"), 1u)
             << program << r.Diagnostics;
-        EXPECT_EQ(countOf(r.Diagnostics, ": warning: "),
-                  warning == warnings.end() ? 0u : 1u)
+        EXPECT_EQ(countOf(r.Diagnostics, ": warning: "), 0u)
             << program << r.Diagnostics;
-        if (warning != warnings.end()) {
-          EXPECT_EQ(
-              countOf(r.Diagnostics, at + "warning: " + warning->second + "\n"),
-              1u)
-              << program << r.Diagnostics;
-        }
       }
     }
 }
@@ -3828,7 +3814,7 @@ TEST(Generics, AUseMakesEachTypeArgumentOfItsBoundsOnce) {
   const char *kAtomicNode =
       "'atomic' holds a number, a 'bool', a 'char' or a fixed array of them, "
       "not 'Node': an object crosses threads as 'atomic shared Node' (frozen) "
-      "or 'locked mutable Node'";
+      "or 'mutex Node'";
   const char *kOtherNode =
       "'Node' does not implement trait 'Copyable', which 'Other' requires of "
       "'W': a unique reference, a 'Str' or a task is move-only";
@@ -3895,7 +3881,7 @@ TEST(Generics, AnAnnotationThatNamesAFailingInstanceTwiceIsOneError) {
       {"Conv<atomic A>", "Node",
        "'atomic' holds a number, a 'bool', a 'char' or a fixed array of "
        "them, not 'Node': an object crosses threads as 'atomic shared Node' "
-       "(frozen) or 'locked mutable Node'"},
+       "(frozen) or 'mutex Node'"},
       {"Conv<shared A>", "int",
        "'shared' qualifies a reference; 'int' is a value"},
       {"Conv<Other<A>>", "Node",

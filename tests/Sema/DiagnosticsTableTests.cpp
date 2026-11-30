@@ -400,7 +400,7 @@ fn main() -> int {
      R"pkn(class Counts { total: int; }
 fn keep(n: Counts) -> int { return n.total; }
 fn main() -> int {
-  counts: locked mutable Counts = Counts(0);
+  counts: mutex Counts = Counts(0);
   r = 0;
   lock counts as c: inout {
     r = keep(move c);
@@ -556,10 +556,10 @@ fn main() -> int {
 )pkn"},
     {"two qualifiers, or `mutable` first (the parser)",
      By::Parser, "error",
-     "a type takes one qualifier: 'locked atomic' is two",
+     "a type takes one qualifier: 'mutex atomic' is two",
      R"pkn(class Config { key: int; }
 fn main() -> int {
-  let c: locked atomic shared Config = Config(1);
+  let c: mutex atomic shared Config = Config(1);
   return 0;
 }
 )pkn"},
@@ -583,7 +583,7 @@ fn main() -> int {
 )pkn"},
     {"`mutable` on a frozen object or a cell (the parser)",
      By::Parser, "error",
-     "'atomic shared mutable T' would be written from several threads with no lock; write 'atomic shared T' to freeze it, or 'locked mutable T' to change it under a lock",
+     "'atomic shared mutable T' would be written from several threads with no lock; write 'atomic shared T' to freeze it, or 'mutex T' to change it under a lock",
      R"pkn(class Node { key: int; }
 fn main() -> int {
   let c: atomic shared mutable Node = Node(1);
@@ -592,35 +592,34 @@ fn main() -> int {
 )pkn"},
     {"`mutable` on a frozen object or a cell (the parser)",
      By::Parser, "error",
-     "an 'atomic' cell takes no 'mutable': it changes by its operations; an object crosses threads as 'atomic shared T' (frozen) or 'locked mutable T'",
+     "an 'atomic' cell takes no 'mutable': it changes by its operations; an object crosses threads as 'atomic shared T' (frozen) or 'mutex T'",
      R"pkn(class Node { key: int; }
 fn main() -> int {
   let c: atomic mutable Node = Node(1);
   return 0;
 }
 )pkn"},
-    {"`locked T` without `mutable`: a warning where it is declared, an error at an `inout` block",
-     By::Sema, "warning",
-     "'locked Node' locks an object nothing writes; 'atomic shared Node' is read from every thread with no lock",
+    {"`mutable` on a frozen object or a cell (the parser)",
+     By::Parser, "error",
+     "'mutex mutable' is spelled 'mutex': a mutex is mutable already",
      R"pkn(class Node { key: int; }
 fn main() -> int {
-  let x: locked Node = Node(1);
+  let c: mutex mutable Node = Node(1);
   return 0;
 }
 )pkn"},
-    {"`locked T` without `mutable`: a warning where it is declared, an error at an `inout` block",
-     By::Sema, "error",
-     "'x' is 'locked Node', whose contents are never written; declare it 'locked mutable Node' for a 'lock ... as v: inout' block",
+    {"`mutable` on a frozen object or a cell (the parser)",
+     By::Parser, "error",
+     "'mutable mutex' is spelled 'mutex': a mutex is mutable already",
      R"pkn(class Node { key: int; }
 fn main() -> int {
-  let x: locked Node = Node(1);
-  lock x as v: inout { v.key = 2; }
+  let c: mutable mutex Node = Node(1);
   return 0;
 }
 )pkn"},
     {"what a cell holds",
      By::Sema, "error",
-     "'atomic' holds a number, a 'bool', a 'char' or a fixed array of them, not 'Node': an object crosses threads as 'atomic shared Node' (frozen) or 'locked mutable Node'",
+     "'atomic' holds a number, a 'bool', a 'char' or a fixed array of them, not 'Node': an object crosses threads as 'atomic shared Node' (frozen) or 'mutex Node'",
      R"pkn(class Node { key: int; }
 fn main() -> int {
   let o: atomic Node = Node(1);
@@ -629,9 +628,9 @@ fn main() -> int {
 )pkn"},
     {"what a cell holds",
      By::Sema, "error",
-     "'locked mutable' holds an object for now, not 'int': wrap the value in a class",
+     "'mutex' holds an object for now, not 'int': wrap the value in a class",
      R"pkn(fn main() -> int {
-  let c: locked mutable int = 1;
+  let c: mutex int = 1;
   return 0;
 }
 )pkn"},
@@ -659,9 +658,9 @@ fn main() -> int { return 0; }
 )pkn"},
     {"qualifier on a type argument that has a form already",
      By::Sema, "error",
-     "'locked mutable' cannot qualify the type argument 'shared Job': a type takes one qualifier, and 'locked mutable' and 'shared' are two",
+     "'mutex' cannot qualify the type argument 'shared Job': a type takes one qualifier, and 'mutex' and 'shared' are two",
      R"pkn(class Job { n: int; }
-fn hold<T>(x: locked mutable T) -> int { return 0; }
+fn hold<T>(x: mutex T) -> int { return 0; }
 fn main() -> int {
   let j: shared = Job(1);
   return hold<shared Job>(j);
@@ -679,12 +678,12 @@ fn main() -> int {
 )pkn"},
     {"qualifier on a type argument that has a form already",
      By::Sema, "error",
-     "'locked mutable' cannot qualify a type argument yet: a cell's contents are reached in a 'lock' block, which a template's code does not write",
+     "'mutex' cannot qualify a type argument yet: a cell's contents are reached in a 'lock' block, which a template's code does not write",
      R"pkn(class Job { n: int; }
 fn hold<T>(x: view T) -> int { return 0; }
 fn main() -> int {
-  let j: locked mutable = Job(1);
-  return hold<locked mutable Job>(j);
+  let j: mutex = Job(1);
+  return hold<mutex Job>(j);
 }
 )pkn"},
     {"conversion between forms",
@@ -744,6 +743,16 @@ fn main() -> int {
 fn main() -> int {
   let c = Node(1);
   let m: mutable Node = c;
+  return 0;
+}
+)pkn"},
+    {"gaining `mutable`",
+     By::Sema, "error",
+     "cannot store a 'Node' in variable 'm', a 'mutex' cell: a reference becomes a 'mutex' only by 'move'",
+     R"pkn(class Node { key: int; }
+fn main() -> int {
+  let c = Node(1);
+  let m: mutex Node = c;
   return 0;
 }
 )pkn"},
@@ -1086,11 +1095,11 @@ fn main() -> int {
   return 0;
 }
 )pkn"},
-    {"`locked` contents outside a `lock` block",
+    {"`mutex` contents outside a `lock` block",
      By::Sema, "error",
-     "'st.counts' is 'locked': reach its contents in 'lock st.counts as c: view { }' (or 'inout')",
+     "'st.counts' is a 'mutex Counts': reach its contents in 'lock st.counts as c: view { }' (or 'inout')",
      R"pkn(class Counts { total: int; }
-class State { counts: locked mutable Counts; }
+class State { counts: mutex Counts; }
 fn main() -> int {
   let st = State(Counts(0));
   return st.counts.total;
@@ -1098,7 +1107,7 @@ fn main() -> int {
 )pkn"},
     {"`lock` operand",
      By::Sema, "error",
-     "'o' is not 'locked': a 'lock' block takes a 'locked' variable, field or parameter",
+     "'o' is not a 'mutex': a 'lock' block takes a 'mutex' variable, field or parameter",
      R"pkn(class Counts { total: int; }
 fn main() -> int {
   o: mutable = Counts(0);
@@ -1111,8 +1120,8 @@ fn main() -> int {
      "a 'lock' block cannot hold another 'lock'",
      R"pkn(class Counts { total: int; }
 fn main() -> int {
-  let a: locked mutable = Counts(0);
-  let b: locked mutable = Counts(0);
+  let a: mutex = Counts(0);
+  let b: mutex = Counts(0);
   lock a as c: inout {
     lock b as d: inout { }
   }
@@ -1124,7 +1133,7 @@ fn main() -> int {
      "a 'parallel for' cannot run in a 'lock' block",
      R"pkn(class Counts { total: int; }
 fn main() -> int {
-  let a: locked mutable = Counts(0);
+  let a: mutex = Counts(0);
   lock a as c: inout {
     parallel for i in 0..4 { }
   }
@@ -1137,7 +1146,7 @@ fn main() -> int {
      R"pkn(class Counts { total: int; }
 async fn fib(n: int) -> int { return n; }
 async fn main() -> int {
-  let counts: locked mutable = Counts(0);
+  let counts: mutex = Counts(0);
   lock counts as c: inout {
     c.total = await fib(1);
   }
@@ -1148,9 +1157,9 @@ async fn main() -> int {
      By::Sema, "error",
      "'bump' may wait (it takes a lock); a 'lock' block cannot call it",
      R"pkn(class Counts { total: int; }
-fn bump(c: locked mutable Counts) { lock c as v: inout { v.total += 1; } }
+fn bump(c: mutex Counts) { lock c as v: inout { v.total += 1; } }
 fn main() -> int {
-  counts: locked mutable Counts = Counts(0);
+  counts: mutex Counts = Counts(0);
   lock counts as c: inout {
     bump(counts);
   }
@@ -1161,10 +1170,10 @@ fn main() -> int {
      By::Sema, "error",
      "'update' may wait (it takes a lock, through 'g'); a 'lock' block cannot call it",
      R"pkn(class Counts { total: int; }
-fn g(c: locked mutable Counts) { lock c as v: inout { v.total += 1; } }
-fn update(c: locked mutable Counts) { g(c); }
+fn g(c: mutex Counts) { lock c as v: inout { v.total += 1; } }
+fn update(c: mutex Counts) { g(c); }
 fn main() -> int {
-  counts: locked mutable Counts = Counts(0);
+  counts: mutex Counts = Counts(0);
   lock counts as c: inout {
     update(counts);
   }
@@ -1177,7 +1186,7 @@ fn main() -> int {
      R"pkn(class Counts { total: int; }
 fn sum(n: int) -> int { t = 0; parallel for i in 0..n { t += i; } return t; }
 fn main() -> int {
-  counts: locked mutable Counts = Counts(0);
+  counts: mutex Counts = Counts(0);
   lock counts as c: inout {
     c.total = sum(4);
   }
@@ -1191,7 +1200,7 @@ fn main() -> int {
 async fn work(n: int) -> int { return n + 1; }
 fn waitFor(n: int) -> int { return await work(n); }
 fn main() -> int {
-  counts: locked mutable Counts = Counts(0);
+  counts: mutex Counts = Counts(0);
   lock counts as c: inout {
     c.total = waitFor(1);
   }
@@ -1204,7 +1213,7 @@ fn main() -> int {
      R"pkn(import ::io;
 class Counts { total: int; }
 fn main() -> int {
-  counts: locked mutable Counts = Counts(0);
+  counts: mutex Counts = Counts(0);
   input = io::stdin();
   lock counts as c: inout {
     let line = input.readln();
@@ -1217,7 +1226,7 @@ fn main() -> int {
      "'f' may run code that takes a lock; a 'lock' block calls only functions it can resolve",
      R"pkn(class Counts { total: int; }
 fn main() -> int {
-  counts: locked mutable Counts = Counts(0);
+  counts: mutex Counts = Counts(0);
   let f = fn(n: int) -> int { return n + 1; };
   lock counts as c: inout {
     c.total = f(c.total);
@@ -1231,7 +1240,7 @@ fn main() -> int {
      R"pkn(class Counts { total: int; }
 fn callIt(f: (int) -> int) -> int { return f(2); }
 fn main() -> int {
-  counts: locked mutable Counts = Counts(0);
+  counts: mutex Counts = Counts(0);
   let f = fn(n: int) -> int { return n + 1; };
   lock counts as c: inout {
     c.total = callIt(f);
@@ -1244,7 +1253,7 @@ fn main() -> int {
      "'Base.size' may run code that takes a lock (a class derived from 'Base' may override it; a 'final class Base' has none); a 'lock' block calls only functions it can resolve",
      R"pkn(class Counts { total: int; }
 class Base { n: int; view fn size() -> int { return self.n; } }
-fn measure(c: locked mutable Counts, b: view Base) -> int {
+fn measure(c: mutex Counts, b: view Base) -> int {
   r = 0;
   lock c as v: inout {
     r = b.size();
@@ -1256,10 +1265,10 @@ fn measure(c: locked mutable Counts, b: view Base) -> int {
      By::Sema, "error",
      "'bump' may wait (it takes a lock); a 'lock' block cannot start it (a task may run where it is started)",
      R"pkn(class Counts { total: int; }
-async fn bump(c: locked mutable Counts) -> int { lock c as v: inout { v.total += 1; } return 1; }
+async fn bump(c: mutex Counts) -> int { lock c as v: inout { v.total += 1; } return 1; }
 async fn quiet(n: int) -> int { return n + 1; }
 async fn main() -> int {
-  counts: locked mutable Counts = Counts(0);
+  counts: mutex Counts = Counts(0);
   t = quiet(0);
   n = await t;
   lock counts as c: inout {
@@ -1273,11 +1282,11 @@ async fn main() -> int {
      By::Sema, "error",
      "a '__deinit__' cannot take a lock: it may run in a 'lock' block",
      R"pkn(class Counts { total: int; }
-class Session { c: locked mutable Counts;
+class Session { c: mutex Counts;
   fn __deinit__() { lock self.c as v: inout { v.total += 1; } }
 }
 fn main() -> int {
-  counts: locked mutable Counts = Counts(0);
+  counts: mutex Counts = Counts(0);
   let s = Session(counts);
   return 0;
 }
@@ -1302,13 +1311,13 @@ fn main() -> int {
      By::Sema, "error",
      "'record' may wait (it takes a lock, through 'bump'); a '__deinit__' cannot call it (it may run in a 'lock' block)",
      R"pkn(class Counts { total: int; }
-fn bump(c: locked mutable Counts) { lock c as v: inout { v.total += 1; } }
-fn record(c: locked mutable Counts) { bump(c); }
-class Session { c: locked mutable Counts;
+fn bump(c: mutex Counts) { lock c as v: inout { v.total += 1; } }
+fn record(c: mutex Counts) { bump(c); }
+class Session { c: mutex Counts;
   fn __deinit__() { record(self.c); }
 }
 fn main() -> int {
-  counts: locked mutable Counts = Counts(0);
+  counts: mutex Counts = Counts(0);
   let s = Session(counts);
   return 0;
 }
@@ -1324,7 +1333,7 @@ fn main() -> int {
   return 0;
 }
 )pkn"},
-    {"making a value `atomic shared` or `locked` (a `shared` field, a nested one, an `Obj`, through a type argument)",
+    {"making a value `atomic shared` or `mutex` (a `shared` field, a nested one, an `Obj`, through a type argument)",
      By::Sema, "error",
      "cannot make 'Settings(...)' (a 'Settings') 'atomic shared': field 'cache' is 'shared Cache': a 'shared' reference is aliased on its own thread",
      R"pkn(class Cache { hits: int; }
@@ -1334,17 +1343,17 @@ fn main() -> int {
   return 0;
 }
 )pkn"},
-    {"making a value `atomic shared` or `locked` (a `shared` field, a nested one, an `Obj`, through a type argument)",
+    {"making a value `atomic shared` or `mutex` (a `shared` field, a nested one, an `Obj`, through a type argument)",
      By::Sema, "error",
-     "cannot make 'Settings(...)' (a 'Settings') 'locked mutable': field 'cache' is 'shared Cache': a 'shared' reference is aliased on its own thread",
+     "cannot make 'Settings(...)' (a 'Settings') 'mutex': field 'cache' is 'shared Cache': a 'shared' reference is aliased on its own thread",
      R"pkn(class Cache { hits: int; }
 class Settings { name: Str; cache: shared Cache; }
 fn main() -> int {
-  let k: locked mutable = Settings("k", Cache(2));
+  let k: mutex = Settings("k", Cache(2));
   return 0;
 }
 )pkn"},
-    {"making a value `atomic shared` or `locked` (a `shared` field, a nested one, an `Obj`, through a type argument)",
+    {"making a value `atomic shared` or `mutex` (a `shared` field, a nested one, an `Obj`, through a type argument)",
      By::Sema, "error",
      "cannot make 'Outer(...)' (an 'Outer') 'atomic shared': field 's.cache' is 'shared Cache': a 'shared' reference is aliased on its own thread",
      R"pkn(class Cache { hits: int; }
@@ -1355,7 +1364,7 @@ fn main() -> int {
   return 0;
 }
 )pkn"},
-    {"making a value `atomic shared` or `locked` (a `shared` field, a nested one, an `Obj`, through a type argument)",
+    {"making a value `atomic shared` or `mutex` (a `shared` field, a nested one, an `Obj`, through a type argument)",
      By::Sema, "error",
      "cannot make 'o' (an 'Obj') 'atomic shared': it is an 'Obj', which may be any class",
      R"pkn(class Cache { hits: int; }
@@ -1365,12 +1374,12 @@ fn main() -> int {
   return 0;
 }
 )pkn"},
-    {"making a value `atomic shared` or `locked` (a `shared` field, a nested one, an `Obj`, through a type argument)",
+    {"making a value `atomic shared` or `mutex` (a `shared` field, a nested one, an `Obj`, through a type argument)",
      By::Sema, "error",
-     "cannot make 'x' (a 'Job') 'locked mutable': field 'cache' is 'shared Cache': a 'shared' reference is aliased on its own thread",
+     "cannot make 'x' (a 'Job') 'mutex': field 'cache' is 'shared Cache': a 'shared' reference is aliased on its own thread",
      R"pkn(class Cache { hits: int; }
 class Job { name: Str; cache: shared Cache; }
-fn hold<T>(x: T) -> int { let c: locked mutable T = move x; return 0; }
+fn hold<T>(x: T) -> int { let c: mutex T = move x; return 0; }
 fn main() -> int {
   return hold<Job>(Job("j", Cache(0)));
 }

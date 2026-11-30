@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Parsa Bagheri
 // SPDX-License-Identifier: Apache-2.0
-// The concurrency prototype's `locked T` cell (docs/design/concurrency.md,
-// "locked and lock blocks"): one heap object holding an object's box behind
+// The concurrency prototype's `mutex T` cell (docs/design/concurrency.md,
+// "`mutex` and `lock` blocks"): one heap object holding an object's box behind
 // a mutex, which a `lock` block takes for its length.  Counted atomically,
 // as the atomic cell is (Atomic.c); its contents are plain, under the mutex.
 
@@ -10,43 +10,43 @@
 
 #include <pthread.h>
 
-typedef struct PaykanLocked {
-  PaykanMethod *vtable; // points to PaykanLocked_vtable
+typedef struct PaykanMutex {
+  PaykanMethod *vtable; // points to PaykanMutex_vtable
   int32_t strong;       // object header (see PaykanObject)
   int32_t weak;
   pthread_mutex_t mutex;
   PaykanShared *payload; // the contents, owned by the cell
-} PaykanLocked;
+} PaykanMutex;
 
-static void PaykanLocked_destroy(PaykanObject *self) {
-  PaykanLocked *c = (PaykanLocked *)self;
+static void PaykanMutex_destroy(PaykanObject *self) {
+  PaykanMutex *c = (PaykanMutex *)self;
   Paykan_release(c->payload);
   pthread_mutex_destroy(&c->mutex);
 }
 
-static PaykanShared *PaykanLocked_toString(PaykanObject *self) {
+static PaykanShared *PaykanMutex_toString(PaykanObject *self) {
   (void)self;
-  return PaykanShared_new((PaykanObject *)PaykanString_new("locked", 6));
+  return PaykanShared_new((PaykanObject *)PaykanString_new("mutex", 5));
 }
 
 /// Two handles are equal when they name the same cell.
-static int64_t PaykanLocked_equals(PaykanObject *self, PaykanShared *other,
-                                   uint64_t owned) {
+static int64_t PaykanMutex_equals(PaykanObject *self, PaykanShared *other,
+                                  uint64_t owned) {
   PaykanObject *o = Paykan_equals_unbox_other(other);
   int64_t result = o && self == o;
   return Paykan_equals_drop_other(other, owned, result);
 }
 
-PaykanMethod PaykanLocked_vtable[PAYKAN_OBJECT_SLOTS] = {
-    [PAYKAN_SLOT_DESTROY] = (PaykanMethod)PaykanLocked_destroy,
-    [PAYKAN_SLOT_TO_STRING] = (PaykanMethod)PaykanLocked_toString,
-    [PAYKAN_SLOT_EQUALS] = (PaykanMethod)PaykanLocked_equals,
+PaykanMethod PaykanMutex_vtable[PAYKAN_OBJECT_SLOTS] = {
+    [PAYKAN_SLOT_DESTROY] = (PaykanMethod)PaykanMutex_destroy,
+    [PAYKAN_SLOT_TO_STRING] = (PaykanMethod)PaykanMutex_toString,
+    [PAYKAN_SLOT_EQUALS] = (PaykanMethod)PaykanMutex_equals,
     [PAYKAN_SLOT_WALK] = (PaykanMethod)PaykanObject_walk,
 };
 
-PaykanShared *PaykanLocked_new(PaykanShared *payload) {
-  PaykanLocked *c = (PaykanLocked *)Paykan_malloc(sizeof(PaykanLocked));
-  c->vtable = PaykanLocked_vtable;
+PaykanShared *PaykanMutex_new(PaykanShared *payload) {
+  PaykanMutex *c = (PaykanMutex *)Paykan_malloc(sizeof(PaykanMutex));
+  c->vtable = PaykanMutex_vtable;
   c->strong = PAYKAN_REF_ATOMIC + 1;
   c->weak = 0;
   if (pthread_mutex_init(&c->mutex, NULL) != 0)
@@ -64,11 +64,11 @@ PaykanShared *PaykanLocked_new(PaykanShared *payload) {
 // itself: that is a panic, where the program stopped answering.  (The cells
 // past the first kHeldCells are held without being remembered.)
 enum { kHeldCells = 8 };
-static _Thread_local PaykanLocked *g_held[kHeldCells];
+static _Thread_local PaykanMutex *g_held[kHeldCells];
 static _Thread_local int g_held_count;
 
-void *PaykanLocked_lock(PaykanObject *cell) {
-  PaykanLocked *c = (PaykanLocked *)cell;
+void *PaykanMutex_lock(PaykanObject *cell) {
+  PaykanMutex *c = (PaykanMutex *)cell;
   for (int i = 0; i < g_held_count && i < kHeldCells; ++i)
     if (g_held[i] == c)
       Paykan_runtime_panic("lock taken twice: code that a 'lock' block ran "
@@ -82,8 +82,8 @@ void *PaykanLocked_lock(PaykanObject *cell) {
   return &c->payload;
 }
 
-void PaykanLocked_unlock(PaykanObject *cell) {
-  PaykanLocked *c = (PaykanLocked *)cell;
+void PaykanMutex_unlock(PaykanObject *cell) {
+  PaykanMutex *c = (PaykanMutex *)cell;
   // (Blocks end innermost first.)
   --g_held_count;
   if (pthread_mutex_unlock(&c->mutex) != 0)

@@ -1,9 +1,9 @@
 // The spellings the parser refuses.  The bare type is immutable, and `mutable`
-// adds the writes (`mutable T`, `shared mutable T`, `locked mutable T`), the form
-// first, then the writes.  A frozen object (`atomic
-// shared T`) and a cell (`atomic T`) take no `mutable`.  Every line marked
-// `error` is a parse error, reported in one run, so this file gets no
-// Sema errors.
+// adds the writes (`mutable T`, `shared mutable T`), the form first, then the
+// writes.  A mutex (`mutex T`) is written under its lock, mutable already, and
+// a frozen object (`atomic shared T`) and a cell (`atomic T`) take no
+// `mutable` either.  Every line marked `error` is a parse error, reported in
+// one run, so this file gets no Sema errors.
 import ::io;
 
 class Node {
@@ -14,7 +14,8 @@ fn main() -> int {
   let d: atomic shared mutable Node = Node(4);    // error: written from several threads with no lock
   let e: atomic mutable Node = Node(5);           // error: a cell takes no 'mutable'
   let f: mutable shared Node = Node(6);           // error: spelled 'shared mutable'
-  let g: mutable locked Node = Node(7);           // error: spelled 'locked mutable'
-  let h: shared mutable shared Node = Node(8);    // error: a type takes one qualifier
+  let g: mutable mutex Node = Node(7);            // error: a mutex is mutable already
+  let h: mutex mutable Node = Node(8);            // error: a mutex is mutable already
+  let i: shared mutable shared Node = Node(9);    // error: a type takes one qualifier
   return 0;
 }

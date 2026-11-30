@@ -613,11 +613,11 @@ Val ModuleLowering::lowerMemberAssignStmt(ast::MemberAssignStmt *node) {
     // The slot owns a box (or, for a `weak` field, a weak reference):
     // retain/steal the new one, release the old one.
     Val newShared;
-    // A unique value flowing into an `atomic shared` or `locked` field (the
+    // A unique value flowing into an `atomic shared` or `mutex` field (the
     // prototype) is frozen, or made a cell, at this store, as one flowing
     // into a variable or a parameter of that form is (emitAsShared).
     const ast::QualForm made = node->getValue()->getMaterialize();
-    if (made == ast::QualForm::AtomicShared || made == ast::QualForm::Locked) {
+    if (made == ast::QualForm::AtomicShared || made == ast::QualForm::Mutex) {
       newShared = emitAsShared(node->getValue(), /*lend=*/false);
       if (!newShared)
         return Val();

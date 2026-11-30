@@ -41,7 +41,7 @@ namespace sema {
 ///
 ///   type  := qual? base suffix*
 ///   qual  := 'mutable ' | 'shared ' | 'shared mutable ' | 'atomic shared '
-///          | 'locked ' | 'locked mutable '       -- a part's form (#368)
+///          | 'mutex '                         -- a part's form (#368)
 ///   base  := '(' type (', ' type)+ ')'        -- tuple (arity >= 2)
 ///          | 'atomic ' name ('[' INT ']')?    -- a cell, or one of an array
 ///          | name                             -- builtin / class / enum
@@ -81,9 +81,8 @@ static ast::Qualifier readExportedQualifier(const std::string &text,
   static const Spelled kQualifiers[] = {
       {"atomic shared ", {ast::QualForm::AtomicShared, false}},
       {"shared mutable ", {ast::QualForm::Shared, true}},
-      {"locked mutable ", {ast::QualForm::Locked, true}},
+      {"mutex ", {ast::QualForm::Mutex, true}},
       {"shared ", {ast::QualForm::Shared, false}},
-      {"locked ", {ast::QualForm::Locked, false}},
       {"mutable ", {ast::QualForm::Unique, true}},
   };
   for (const Spelled &sp : kQualifiers) {

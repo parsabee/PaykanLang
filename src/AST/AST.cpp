@@ -109,8 +109,8 @@ const char *Qualifier::spelling() const {
     return Mutable ? "shared mutable" : "shared";
   case QualForm::AtomicShared:
     return "atomic shared";
-  case QualForm::Locked:
-    return Mutable ? "locked mutable" : "locked";
+  case QualForm::Mutex:
+    return "mutex";
   }
   return "";
 }

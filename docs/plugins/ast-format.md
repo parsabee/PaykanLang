@@ -123,7 +123,7 @@ is otherwise a name too.
 | `(fn-type LOC (params (param TYPE QUAL?)...) TYPE)` | a function type ([`../language/14-function-types.md`](../language/14-function-types.md)): `(int, view Str) -> bool` is `(fn-type (params (param (named-type "int")) (param (named-type "Str") (qual view))) (named-type "bool"))`; the result type is never `_` (`void` is `(named-type "void")`) |
 | `(generic-type LOC NAME TYPE TYPE...)` | `Box<int>`, `Pair<Str, int>`, `m::Box<int>` |
 | `(atomic-type LOC TYPE)` | `atomic T` (the concurrency prototype, [`../design/concurrency.md`](../design/concurrency.md)), the type of a place that is an atomic cell: `let hits: atomic int = 0;` has `(atomic-type (named-type "int"))`, and a class's field `n: atomic float;` the same with no initialiser. Sema checks that `T` is a number type, `bool` or `char` |
-| `(qualified-type LOC STR TYPE?)` | a qualifier on a place's type, or on a part of a type (a type argument, a tuple's element, an array's element, a function type's parameter or result: [`../language/19-concurrency.md`](../language/19-concurrency.md#qualifiers-in-a-type)) (the concurrency prototype): `STR` is the qualifier as spelled, `"mutable"`, `"shared"`, `"shared mutable"`, `"atomic shared"`, `"locked"` or `"locked mutable"` (the bare type, immutable and unique, is unwritten, and `atomic T` is an `atomic-type`; any other spelling is refused: `unknown qualifier "mut" (mutable, shared, shared mutable, atomic shared, locked, locked mutable)`), then the type it qualifies, which is absent when the declaration infers it: `p: shared mutable Node` is `(param "p" (qualified-type "shared mutable" (named-type "Node")))`, and `x: mutable = e;` has `(qualified-type "mutable")` |
+| `(qualified-type LOC STR TYPE?)` | a qualifier on a place's type, or on a part of a type (a type argument, a tuple's element, an array's element, a function type's parameter or result: [`../language/19-concurrency.md`](../language/19-concurrency.md#qualifiers-in-a-type)) (the concurrency prototype): `STR` is the qualifier as spelled, `"mutable"`, `"shared"`, `"shared mutable"`, `"atomic shared"` or `"mutex"` (the bare type, immutable and unique, is unwritten, and `atomic T` is an `atomic-type`; any other spelling is refused: `unknown qualifier "mut" (mutable, shared, shared mutable, atomic shared, mutex)`), then the type it qualifies, which is absent when the declaration infers it: `p: shared mutable Node` is `(param "p" (qualified-type "shared mutable" (named-type "Node")))`, and `x: mutable = e;` has `(qualified-type "mutable")` |
 | `(task-type LOC TYPE)` | the type of a task, an `async fn`'s result before `await`. No source spells it (a task is what a call of an `async fn` is), so the writer never meets one; the reader accepts it so that a tree holding one reads back |
 
 A `named-type` is resolved the way the recursive-descent frontend resolves a
@@ -146,7 +146,7 @@ to resolve, which reports unknown names.
 | `(return LOC EXPR?)` | `return;` / `return e;` |
 | `(if LOC EXPR BLOCK ELSE)` | `ELSE` is a `block`, another `if` (`elif`), or `_` |
 | `(while LOC EXPR BLOCK)` | |
-| `(lock LOC EXPR VAR BLOCK)` | `lock cell as v: inout { ... }` (the concurrency prototype): the cell, an expression naming a `locked` place; the binding, a `var` with no type, no initialiser and `(qual inout)` or `(qual view)`, the one borrow written without an initialiser (`v: view` is `(var "v" _ _ (qual view))`); then the body |
+| `(lock LOC EXPR VAR BLOCK)` | `lock cell as v: inout { ... }` (the concurrency prototype): the cell, an expression naming a `mutex` place; the binding, a `var` with no type, no initialiser and `(qual inout)` or `(qual view)`, the one borrow written without an initialiser (`v: view` is `(var "v" _ _ (qual view))`); then the body |
 | `(for LOC VAR EXPR EXPR EXPR BLOCK (inclusive)? (parallel)?)` | `for i in a..b step s { ... }`: the loop's variable as a `var` with no initialiser (`(var "i" TYPE _)`, `TYPE` its annotation or `_`; the name is `""` for `for _ in ...`), the range's start and end, the step or `_` (none written), the body, a trailing `(inclusive)` for `..=`, and `(parallel)` after it for `parallel for` (the concurrency prototype) |
 | `(break LOC)`, `(continue LOC)` | |
 | `(match LOC EXPR ARM...)` | `match e { ... }`, at least one `ARM` |
@@ -223,7 +223,7 @@ initialiser that is not `weak`, a `value-arm` whose pattern is not a
 literal, an `enum` without a variant, a `match` without an arm, a binding on
 a `value-arm` or a `wildcard-arm`, a `lock` whose binding is not a `view`
 or `inout` without an initialiser, a `qualified-type` whose qualifier is
-not one of its six spellings or whose type is a `qualified-type` (`a type
+not one of its five spellings or whose type is a `qualified-type` (`a type
 takes one qualifier`), and a `NAME` the grammar does not write
 where it stands: `"a b"`, a keyword, or a qualified `"io::x"` as a
 variable's name). A module's templates in a `.pkm` (its TMPL section,

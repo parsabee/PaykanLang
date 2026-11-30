@@ -501,7 +501,7 @@ add_executable(runtime_tests
     Runtime/AtomicTests.cpp
     Runtime/BufferTests.cpp
     Runtime/FreezeTests.cpp
-    Runtime/LockedTests.cpp
+    Runtime/MutexTests.cpp
     Runtime/DeferredDestroyTests.cpp
     Runtime/EqualsNullTests.cpp
     Runtime/ObjectTests.cpp

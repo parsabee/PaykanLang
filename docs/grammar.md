@@ -58,11 +58,9 @@ Keywords (reserved; never identifiers):
 ```
 import  as  class  struct  enum  match  fn  native  return  if  then  else
 elif  while  for  break  continue  True  False  None  _  view  inout  let  weak  impl
-static  trait  move  async  await  parallel  atomic  shared  const  locked  lock  mutable
+static  trait  move  async  await  parallel  atomic  shared  mutex  lock  mutable
 final
 ```
-
-`const` is reserved and spells nothing: every type that writes it is a syntax error (§5).
 
 `_` alone is the `UNDERSCORE` token (destructuring skip, match wildcard);
 `_x` is an identifier. `True`/`False` are the `BOOL` literals and `None` the
@@ -371,7 +369,7 @@ typeAnnotation ::= qualifier plainType
                  | qualifier                    -- alone: the type is inferred (§6)
                  | "atomic" typeAnnotation      -- a cell holding a number
                  | plainType
-qualifier      ::= "mutable" | "shared" "mutable"? | "atomic" "shared" | "locked" "mutable"?
+qualifier      ::= "mutable" | "shared" "mutable"? | "atomic" "shared" | "mutex"
 plainType      ::= primaryType ( "[" "]" | "[" ( INT | "_" ) "]" | "?" )*
 primaryType    ::= IDENT
                  | modulePath "::" IDENT
@@ -430,33 +428,34 @@ typeArgList    ::= typeAnnotation ( "," typeAnnotation )*
   that never writes the object, and each word buys one thing: `mutable T` (one
   owner, who writes it), `shared T` and `shared mutable T` (aliases on one
   thread, writing or not), `atomic shared T` (frozen, shared across
-  threads) and `locked mutable T` (a cell written in `lock` blocks, §6; `locked
-  T` alone is a cell nothing writes, which Sema accepts with a warning).  It
-  is a `QualifiedType` node (the `Qualifier`, its form and its `mutable`, and
+  threads) and `mutex T` (a cell written in `lock` blocks, §6, mutable
+  already).  It is a `QualifiedType` node (the `Qualifier`, its form and its `mutable`, and
   the inner type) around the whole annotation, suffixes included: `shared
   N?` and `atomic shared Str?` are a `QualifiedType` over an
   `OptionalType`, and `shared N[3]` one over a `FixedArrayType`.  `shared`
   and `shared mutable` bind to the primary type, so on an array of references
   Sema reads them as its elements' (`shared N[3]` is three shared
   references, `shared N?[2]` two optional ones), while `atomic shared` and
-  `locked` cover the whole type.  Sema rejects a qualifier on a value type,
+  `mutex` cover the whole type.  Sema rejects a qualifier on a value type,
   an array of values and an `atomic shared` array included (`'atomic
   shared' qualifies a reference; 'N[3]' is a value: hold it in a class to share what it holds`, `'shared' qualifies a
   reference; 'int[2]' is a value`, `'shared mutable' qualifies a reference;
   'int' is a value`, `'mutable' applies to objects; 'int' is a value: its
   storage is rewritten by assignment, which 'let' fixes`).  A reference is
   immutable unless written `mutable`.  The writes come after the form: `mutable shared N` is `'mutable shared' is spelled
-  'shared mutable': the form first, then the writes`, and `mutable locked N` the
-  same with `locked`.  What nothing writes takes no `mutable`: `atomic shared
+  'shared mutable': the form first, then the writes`.  A mutex is written
+  under its lock, so it takes no `mutable`: `mutex mutable N` is `'mutex
+  mutable' is spelled 'mutex': a mutex is mutable already`, and `mutable mutex
+  N` the same with `'mutable mutex'`.  What nothing writes takes no `mutable`: `atomic shared
   mutable N` is `'atomic shared mutable T' would be written from several threads
-  with no lock; write 'atomic shared T' to freeze it, or 'locked mutable T' to
+  with no lock; write 'atomic shared T' to freeze it, or 'mutex T' to
   change it under a lock`, at the `mutable`, and `atomic mutable int` or `mutable
   atomic int` is `an 'atomic' cell takes no 'mutable': it changes by its
   operations; an object crosses threads as 'atomic shared T' (frozen) or
-  'locked mutable T'`.  A type takes one qualifier: a second one, or `atomic`,
+  'mutex T'`.  A type takes one qualifier: a second one, or `atomic`,
   after it is a syntax error at the second (`a type takes one qualifier:
-  'shared mutable shared' is two`, `... 'shared atomic' is two`, `... 'locked
-  atomic' is two` for `locked atomic shared C`, `... 'mutable mutable' is two`).
+  'shared mutable shared' is two`, `... 'shared atomic' is two`, `... 'mutex
+  atomic' is two` for `mutex atomic shared C`, `... 'mutable mutable' is two`).
   `atomic shared` is one qualifier of two words, so a qualifier after it
   is the second: `atomic shared shared N` is `a type takes one qualifier:
   'atomic shared shared' is two`, at the second `shared`.  A qualifier
@@ -475,7 +474,7 @@ typeArgList    ::= typeAnnotation ( "," typeAnnotation )*
   `char` (`'atomic' holds a number, a 'bool', a 'char' or a fixed array of them, not
   'int?'`, and for a class `'atomic' holds a
   number, a 'bool' or a 'char', not 'N': an object crosses threads as
-  'atomic shared N' (frozen) or 'locked mutable N'`).  `atomic` followed by
+  'atomic shared N' (frozen) or 'mutex N'`).  `atomic` followed by
   `shared` is the qualifier `atomic shared`, never a cell: each of its
   words says one thing (`atomic`, the reference crosses threads; `shared`,
   the object has several owners), and nothing writes the frozen object,
@@ -590,7 +589,7 @@ stringLiteral ::= STRING+                  -- adjacent pieces, joined (§1)
   qualifier and no type (a `QualifiedType` with no inner type, §5): the
   type is the initializer's, which Sema infers, as for a borrow.  Every
   qualifier has the form (`y: shared mutable = e;`, `z: atomic shared = e;`,
-  `w: locked mutable = e;`); `atomic` alone has not (`x: atomic = 0;` is
+  `w: mutex = e;`); `atomic` alone has not (`x: atomic = 0;` is
   `unexpected '='; expected a type`).
 - A condition is not parenthesised (`if x > 0 {`, `while i < n {`); it ends
   at the block's `{`, which no expression consumes outside brackets except a
@@ -620,7 +619,7 @@ stringLiteral ::= STRING+                  -- adjacent pieces, joined (§1)
   still starts at `for`.  `parallel` before anything else is a syntax error
   at the token found (`parallel while`: `unexpected 'while'; expected 'for'
   after 'parallel'`).  What the body may do is Sema's.
-- A `lockStmt` (`LockStmt`) locks a `locked` cell (§5) for its block and
+- A `lockStmt` (`LockStmt`) locks a `mutex` cell (§5) for its block and
   names the cell's contents: the cell is an expression, which ends at the
   keyword `as`; the binding is a local borrow of the contents (`view`
   reads them, `inout` changes them), a `VarDecl` with the mode and no type
@@ -630,8 +629,8 @@ stringLiteral ::= STRING+                  -- adjacent pieces, joined (§1)
   `expected a name for the cell's contents after 'as'`, `expected ':'
   after the name`, `expected 'view' or 'inout': how the block reaches the
   cell's contents` and `expected '{' to open the 'lock' block`.  Sema takes
-  only a `locked` place as the cell (`'n' is not 'locked': a 'lock' block
-  takes a 'locked' variable, field or parameter`) and holds the block to
+  only a `mutex` place as the cell (`'n' is not a 'mutex': a 'lock' block
+  takes a 'mutex' variable, field or parameter`) and holds the block to
   the design's rules (no `await`, `return`, `break`, `continue` or nested
   `lock` in it).
 - Match arms: a wildcard `_`, a literal pattern, a type with an optional
@@ -1016,8 +1015,9 @@ specification does not. Every frontend must reject them (the
   space or a newline between its two tokens (`a > > b`, `x > >= 1;`), a
   `>>>` (`a >>> b`), and a chain of shifts (`a << b << c`).
 - A run of qualifiers on one type, or `atomic` after one (§5): `shared mutable
-  shared N`, `shared atomic int`, `locked atomic shared C`, `mutable mutable N`;
-  `mutable` before the form, `mutable shared N` and `mutable locked N`; `mutable` on what
-  nothing writes, `atomic shared mutable N`, `atomic mutable int` and `mutable atomic
-  int`; and `const` anywhere in a type: `const N`, `shared const N`,
+  shared N`, `shared atomic int`, `mutex atomic shared C`, `mutable mutable N`;
+  `mutable` before the form, `mutable shared N`; `mutable` on a mutex, `mutex
+  mutable N` and `mutable mutex N`; `mutable` on what nothing writes, `atomic
+  shared mutable N`, `atomic mutable int` and `mutable atomic int`; and
+  `const` anywhere in a type: `const N`, `shared const N`,
   `atomic shared const N`, `atomic const N`.

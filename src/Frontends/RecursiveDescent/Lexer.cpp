@@ -110,7 +110,7 @@ constexpr Keyword kKeywords[] = {
     {"atomic", Tok::KwAtomic},
     {"final", Tok::KwFinal},
     {"shared", Tok::KwShared},
-    {"locked", Tok::KwLocked},
+    {"mutex", Tok::KwMutex},
     {"lock", Tok::KwLock},
     {"mutable", Tok::KwMutable},
 };
@@ -203,8 +203,8 @@ const char *describe(Tok k) {
     return "'final'";
   case Tok::KwShared:
     return "'shared'";
-  case Tok::KwLocked:
-    return "'locked'";
+  case Tok::KwMutex:
+    return "'mutex'";
   case Tok::KwLock:
     return "'lock'";
   case Tok::KwMutable:
@@ -387,8 +387,8 @@ const char *tokenKindName(Tok k) {
     return "KW_FINAL";
   case Tok::KwShared:
     return "KW_SHARED";
-  case Tok::KwLocked:
-    return "KW_LOCKED";
+  case Tok::KwMutex:
+    return "KW_MUTEX";
   case Tok::KwLock:
     return "KW_LOCK";
   case Tok::KwMutable:

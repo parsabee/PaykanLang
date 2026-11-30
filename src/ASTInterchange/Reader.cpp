@@ -1408,15 +1408,12 @@ private:
         qual = {QualForm::Shared, true};
       else if (*spelling == "atomic shared")
         qual = {QualForm::AtomicShared, false};
-      else if (*spelling == "locked")
-        qual = {QualForm::Locked, false};
-      else if (*spelling == "locked mutable")
-        qual = {QualForm::Locked, true};
+      else if (*spelling == "mutex")
+        qual = {QualForm::Mutex, true};
       else
         return fail(e, "unknown qualifier \"" + *spelling +
                            "\" (mutable, shared, shared mutable, atomic "
-                           "shared, locked, "
-                           "locked mutable)"),
+                           "shared, mutex)"),
                nullptr;
       // No level of its own, as the parser counts none (docs/grammar.md
       // section 9): the type it qualifies is never another qualified one.
@@ -1625,7 +1622,7 @@ private:
     } else if (t == "lock") {
       // (lock LOC CELL (var ...) BLOCK): the concurrency prototype's
       // `lock cell as v: inout|view { }`.
-      Expr *cell = expr(f, "the locked cell");
+      Expr *cell = expr(f, "the mutex");
       const SExpr *v = cell ? f.list("var") : nullptr;
       VarDecl *binding = v ? varDecl(*v, false, true) : nullptr;
       CompoundStmt *body =

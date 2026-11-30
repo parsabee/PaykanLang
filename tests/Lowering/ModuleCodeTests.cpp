@@ -668,7 +668,7 @@ fn @scale(%p.1: box, %by.2: i64, %xs.3: ptr, %n.4: i64, %acc.5: ptr) -> box {
   for (const char *cell :
        {"atomic shared atomic int[2]", "@shared atomic int[2]",
         "@mutable atomic int[2]", "@atomic shared atomic u8[2]?",
-        "locked mutable atomic bool[3]"})
+        "mutex atomic bool[3]"})
     EXPECT_EQ(param(cell), scale + "(box, box, ptr, i64, ptr) -> box by its "
                                    "types in IFACE")
         << cell;

@@ -280,7 +280,7 @@ To learn PaykanLang:
   an arithmetic calculator with variables, a hash map and a REPL.
   [`samples/concurrency/`](samples/concurrency/README.md) is the concurrency prototype:
   `async`/`await`, `parallel for` and the ownership qualifiers (`mutable`, `shared`, `atomic`,
-  `locked`) with explicit `move`, described in
+  `mutex`) with explicit `move`, described in
   [`docs/language/19-concurrency.md`](docs/language/19-concurrency.md).
 
 A taste:

@@ -798,20 +798,20 @@ double PaykanAtomicArray_fexchange(PaykanObject *array, int64_t i,
 int64_t PaykanAtomicArray_fcompare_exchange(PaykanObject *array, int64_t i,
                                             double *expected, double desired);
 
-// -- Locked cell (the concurrency prototype, docs/design/concurrency.md)
+// -- Mutex (the concurrency prototype, docs/design/concurrency.md)
 //
-// `locked T`: one heap cell holding an object's box behind a mutex, reached
+// `mutex T`: one heap cell holding an object's box behind a mutex, reached
 // only in `lock` blocks.  Immortal, as an atomic cell is (src/Runtime/
-// Locked.c).
+// Mutex.c).
 
 /// A new cell holding @p payload (an owned box the cell takes), as an
 /// owned box.
-PaykanShared *PaykanLocked_new(PaykanShared *payload);
+PaykanShared *PaykanMutex_new(PaykanShared *payload);
 /// Takes the cell's mutex; the address of its payload slot (a box).  Panics
 /// ("lock taken twice") when the thread holds this cell's mutex already.
-void *PaykanLocked_lock(PaykanObject *cell);
+void *PaykanMutex_lock(PaykanObject *cell);
 /// Releases the cell's mutex.
-void PaykanLocked_unlock(PaykanObject *cell);
+void PaykanMutex_unlock(PaykanObject *cell);
 
 // -- Buffer
 //

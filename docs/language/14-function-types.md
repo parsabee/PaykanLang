@@ -198,7 +198,7 @@ Each one it uses is **captured by copy when the lambda expression is evaluated**
 closure holds a copy of the variable's value as it was then, as a struct's field would.  So
 a lambda captures only values that copy freely, [Copyable](06-traits.md#copyable) ones: a
 number, a `bool`, a `char`, a `shared` or `shared mutable` reference (retained, so the closure
-and the variable share the object), an `atomic shared` or `locked` handle, and a struct, a
+and the variable share the object), an `atomic shared` or `mutex` handle, and a struct, a
 tuple, a fixed-size array or an optional made only of such parts (copied, with their
 references retained).  Later assignments to the variable do not reach the closure, and the closure
 does not change the variable.  A closure is an object: one that captures an object and is
@@ -509,7 +509,7 @@ Output:
 | Assigning a captured name | `n = 1; g = fn() { n = 2; };`; `bump(n)` inside the lambda; `p.x = 2` for a captured struct |
 | Capturing a move-only value | `s = "a"; fn() => s.len()`; a unique object, a container, or a value holding one |
 | Capturing a borrow or `self` | a `view` or `inout` parameter or local, a borrowing `match` binding, `self` in a method that is not a `shared fn`, a struct method's `self` |
-| A qualified function value | `f: shared (int) -> int`; `mutable`, `atomic shared`, `locked` likewise |
+| A qualified function value | `f: shared (int) -> int`; `mutable`, `atomic shared`, `mutex` likewise |
 | Capturing a borrowed variable | `x: inout = k;` then `fn() -> int { return k; }` while `x` is live; a reference a live `view` local views |
 | A lambda body's rule | `break` outside its own loop, a missing `return`, a duplicate parameter |
 | A closure as an object | `io::println(f)`, `o: Obj = f`, `f.toString()`, `show(f)` with `T: Showable`; the same for a tuple, struct or enum holding `f` |

@@ -5,12 +5,12 @@ which runs on a pool of worker threads while the caller goes on, and `parallel f
 iterations of a loop on that pool. What keeps this safe is that every reference says how its
 object is held and whether it is written: by one owner, immutable unless `mutable` (the bare
 type, the default), by aliases on one thread (`shared`, `shared mutable`), or by handles that any
-thread may use (`atomic`, `locked mutable` and `atomic shared`). A reference reaches another
+thread may use (`atomic`, `mutex` and `atomic shared`). A reference reaches another
 thread only by `move` or as a handle, and the compiler checks every crossing, so two threads
 never count or change one object at once. This chapter shows the qualifiers, `move`, tasks,
 `parallel for` and the cells that threads share, then gives the precise rules. The model is
 the one in [the design document](../design/concurrency.md); this version implements its
-qualifiers, `move`, the send check, `atomic`, `locked` and `parallel for`, and runs tasks on
+qualifiers, `move`, the send check, `atomic`, `mutex` and `parallel for`, and runs tasks on
 MLIR's async runtime and parallel loops on LLVM's OpenMP runtime ([Runtime](#runtime)).
 
 ## Who holds an object: the qualifiers
@@ -60,7 +60,7 @@ a #1, a #1, s #22
 
 A unique reference converts into every other form, since nothing else holds its object:
 `move a`, or a new object (`Node(2, "m")`, unique until it is stored), into a `shared`,
-`shared mutable`, `atomic shared` or `locked` slot. `mutable T` flows into a `T` freely: giving up
+`shared mutable`, `atomic shared` or `mutex` slot. `mutable T` flows into a `T` freely: giving up
 the writes costs nothing. A `T` gains `mutable` only by `move`, or straight from a temporary
 such as a constructor call, so that no reference writes an object that another one holds as
 immutable. A `shared` reference stays what it is, since other aliases hold the object under
@@ -374,7 +374,7 @@ Output:
 15 2
 ```
 
-- **What a part takes.** A type argument takes every form but `locked`, whose contents are
+- **What a part takes.** A type argument takes every form but `mutex`, whose contents are
   reached in a `lock` block, which a template's code does not write. A tuple's or an
   array's element takes `shared` or `shared mutable`: it is written as its variable is, so it
   takes no `mutable`, and a frozen object or a cell as an element is not in this version (a
@@ -585,7 +585,7 @@ paykan: a value moved out of 'q.jobs' is still borrowed
 ```
 
 The check follows the moved value and everything it holds uniquely, and needs every count it
-finds to be 1. It stops at a `shared`, `atomic shared`, `locked` or `weak` link and at a
+finds to be 1. It stops at a `shared`, `atomic shared`, `mutex` or `weak` link and at a
 function value, whose other holders are expected, and costs one load per object moved.
 
 - It runs on `mem::replace`, `mem::take`, a `List`'s `pop` and `removeAt`, a `LinkedList`'s
@@ -832,7 +832,7 @@ A task runs on another thread, so what it takes must be safe to use there. The *
 check** runs at an async call's arguments and at the declaration of an `async fn`'s result.
 What passes it is `Sendable`, a built-in trait a template bounds its type parameter by
 ([Sendable](06-traits.md#sendable)).
-A number, a `bool`, a `char`, a `Str`, a handle ([below](#locked-mutable-cells-and-lock-blocks))
+A number, a `bool`, a `char`, a `Str`, a handle ([below](#mutex-cells-and-lock-blocks))
 and a unique object (a `T` or a `mutable T`) whose fields all cross (own and inherited, through
 structs, tuples, arrays, optionals and enum payloads) cross; a unique object crosses by
 `move` or as a temporary, so the caller's variable ends. A `shared` or `weak` reference
@@ -979,7 +979,7 @@ ys[7] = 15
 ```
 
 A body may read values of the enclosing function (numbers, `bool`, `char`, enums, and
-arrays of them, `view` or `inout`), its cells and frozen objects (`atomic`, `locked mutable` and
+arrays of them, `view` or `inout`), its cells and frozen objects (`atomic`, `mutex` and
 `atomic shared` variables); a reference, a `Str` or a function value of the enclosing function
 cannot be used, since reading one would count its object from several threads. A reduction
 variable is only accumulated: an iteration sees just its own part of it, so reading it in the
@@ -1173,7 +1173,7 @@ Destroying an object runs its `__deinit__` ([Classes](05-classes.md#deinitialize
 is a call like any other. An object dies in the code that made it or in what that code hands
 it to, so making one counts as a call of its `__deinit__` and of its superclasses' (`a
 'parallel for' body cannot destroy a 'Loud': it runs 'Loud.__deinit__', which calls ...`).
-A body can also destroy what it did not make, where it can write it: what a `locked mutable`
+A body can also destroy what it did not make, where it can write it: what a `mutex`
 cell holds, taken `inout`, and an element of an array of the enclosing function at the
 loop's variable, which it may assign over (`xs[i] = None`) or hand to an `inout` parameter
 (`mem::take(xs[i])`). Each counts for every object that may be there, of the classes the
@@ -1182,11 +1182,11 @@ struct with a `__deinit__`
 ([Structs](11-structs.md#running-code-when-a-value-is-destroyed-__deinit__)) counts the
 same way: where it is made, and where a body can write one it did not make.
 
-## `locked mutable` cells and `lock` blocks
+## `mutex` cells and `lock` blocks
 
-State that several threads change goes in a **`locked mutable` cell**: an object held behind a
-mutex. A unique object becomes a cell where it flows into a `locked mutable` slot (`let counts:
-locked mutable Counts = Counts(...)`), after the send check of what it holds. The cell's
+State that several threads change goes in a **`mutex` cell**: an object held behind a
+mutex. A unique object becomes a cell where it flows into a `mutex` slot (`let counts:
+mutex Counts = Counts(...)`), after the send check of what it holds. The cell's
 **handle** copies anywhere, into tasks included, and its contents are reached only in a
 `lock` block, which takes the mutex, names the contents `inout` or `view`, and releases the
 mutex at its end:
@@ -1200,7 +1200,7 @@ class Counts {
 }
 
 // The cell crosses as a handle; each task changes the counts under its lock.
-async fn record(counts: locked mutable Counts, id: int, n: int) -> int {
+async fn record(counts: mutex Counts, id: int, n: int) -> int {
   for i in 0..n {
     lock counts as c: inout {
       c.hits[(id + i) % 4] += 1;
@@ -1211,7 +1211,7 @@ async fn record(counts: locked mutable Counts, id: int, n: int) -> int {
 }
 
 fn main() -> int {
-  let counts: locked mutable Counts = Counts([0; 4], 0);   // a unique value becomes a cell
+  let counts: mutex Counts = Counts([0; 4], 0);         // a unique value becomes a cell
   let a = record(counts, 1, 1000);                      // a handle copied into each task
   let b = record(counts, 2, 1000);
   let ids = await a + await b;
@@ -1230,35 +1230,15 @@ Output:
 total 2000, sum 2000, ids 3
 ```
 
-Here too `mutable` buys the writes. `locked T` without it is a cell whose contents nothing
-writes: the compiler accepts it with a warning, since a lock on an object nothing writes
-buys nothing that `atomic shared T` ([below](#atomic-shared-frozen-objects)) does not give
-for free, and its contents are reached in `view` blocks only.
-
-```pkn
-import ::io;
-
-class Counts {
-  total: int;
-}
-
-fn main() -> int {
-  let counts: locked Counts = Counts(5);
-  lock counts as v: view { io::println(Str(v.total)); }
-  return 0;
-}
-```
-
-```text
-$ paykan --check-only readers.pkn
-readers.pkn:8:3: warning: 'locked Counts' locks an object nothing writes; 'atomic shared Counts' is read from every thread with no lock
-```
+The lock buys the writes, so a mutex is mutable already and takes no `mutable`: `mutex
+mutable T` and `mutable mutex T` are syntax errors (`'mutex mutable' is spelled 'mutex': a
+mutex is mutable already`). What nothing writes needs no lock: `atomic shared T`
+([below](#atomic-shared-frozen-objects)) reads it from every thread.
 
 A `lock` block holds the mutex for its whole length, so nothing in it may wait for anything
 else: no `await`, no nested `lock`, no `parallel for`, and no `return`, `break` or `continue`
 leaves it. The cell's contents cannot be reached outside a block (a field write and a
-`match` arm's class test included), a `view` binding is read-only, and an `inout` block
-needs a `locked mutable` cell:
+`match` arm's class test included), and a `view` binding is read-only:
 
 ```pkn
 class Counts {
@@ -1268,7 +1248,7 @@ class Counts {
 async fn ping(n: int) -> int { return n; }
 
 fn main() -> int {
-  let counts: locked mutable Counts = Counts(0);
+  let counts: mutex Counts = Counts(0);
   let t = counts.total;
   lock counts as c: view {
     c.total = 5;
@@ -1276,9 +1256,7 @@ fn main() -> int {
     let r = await p;
     lock counts as d: inout { }
   }
-  let k: locked int = 1;
-  let ro: locked Counts = Counts(1);
-  lock ro as e: inout { e.total = 2; }
+  let k: mutex int = 1;
   return 0;
 }
 ```
@@ -1286,17 +1264,15 @@ fn main() -> int {
 Error:
 
 ```
-'counts' is 'locked': reach its contents in 'lock counts as c: view { }' (or 'inout')
+'counts' is a 'mutex Counts': reach its contents in 'lock counts as c: view { }' (or 'inout')
 'c' is a 'view' local; cannot assign to its field 'total'
 'await' cannot be used in a 'lock' block: the task would wait while it holds the lock
 a 'lock' block cannot hold another 'lock'
-'locked' holds an object for now, not 'int': wrap the value in a class
-'ro' is 'locked Counts', whose contents are never written; declare it 'locked mutable Counts' for a 'lock ... as e: inout' block
+'mutex' holds an object for now, not 'int': wrap the value in a class
 ```
 
-(`ro`'s declaration gets the warning as well.) A `lock` block takes a `locked` variable,
-field or parameter. A handle may also be used in a `parallel for` body, where each iteration
-takes the lock for its own block.
+A `lock` block takes a `mutex` variable, field or parameter. A handle may also be used in a
+`parallel for` body, where each iteration takes the lock for its own block.
 
 ### What a `lock` block calls
 
@@ -1314,16 +1290,16 @@ class Counts {
   total: int;
 }
 
-fn bump(c: locked mutable Counts) {
+fn bump(c: mutex Counts) {
   lock c as v: inout { v.total += 1; }
 }
 
-fn record(c: locked mutable Counts) { bump(c); }
+fn record(c: mutex Counts) { bump(c); }
 
 fn double(n: int) -> int { return n * 2; }
 
 fn main() -> int {
-  let counts: locked mutable Counts = Counts(0);
+  let counts: mutex Counts = Counts(0);
   let f = fn(n: int) -> int { return n + 1; };
   lock counts as c: inout {
     c.total = double(c.total);    // fine: `double` waits for nothing
@@ -1384,7 +1360,7 @@ block what reads and writes the contents.
 one atomic operation at a time. `T` is any number type (`int`, `float`, `u8`, `f32`, ...),
 `bool`, `char` or a [fixed array of them](#atomic-arrays), never a class: an object crosses
 threads frozen, as `atomic shared T`
-([below](#atomic-shared-frozen-objects)), or `locked mutable`. A read of the place is an
+([below](#atomic-shared-frozen-objects)), or `mutex`. A read of the place is an
 atomic load and `=` an atomic store; `+=` and `-=` are one atomic add or subtract (an
 integer wraps like `+`, a float adds by a compare-and-swap loop); `x.exchange(v)` stores
 `v` and returns the value found; `x.compareExchange(expected, desired)` stores `desired`
@@ -1482,7 +1458,7 @@ Error:
 field 'c' in struct 'P' has type 'atomic int': a struct cannot hold an 'atomic' field yet (hold the cell in a class)
 'hits' is 'atomic': 'hits = ...' reads and writes it separately; write 'hits += e', or use 'exchange' or 'compareExchange'
 'hits' is 'atomic': this operator reads and writes it separately; its atomic operations are '+=', '-=', 'exchange' and 'compareExchange'
-'atomic' holds a number, a 'bool', a 'char' or a fixed array of them, not 'Str': an object crosses threads as 'atomic shared Str' (frozen) or 'locked mutable Str'
+'atomic' holds a number, a 'bool', a 'char' or a fixed array of them, not 'Str': an object crosses threads as 'atomic shared Str' (frozen) or 'mutex Str'
 'atomic shared' qualifies a reference; 'int' is a value
 ```
 
@@ -1650,7 +1626,7 @@ object has several owners, one on each thread at least. Nothing writes a frozen 
 `mutable` has no place on it: `atomic shared mutable T` would be written from several threads with
 no lock, and the parser rejects it naming the two forms an object crosses in. The parser
 also holds the other spellings to their one form: the writes come after the form (`shared
-mutable`, `locked mutable`, never `mutable shared`), a cell takes no `mutable`, and a type takes one
+mutable`, `mutex`, never `mutable shared`), a cell takes no `mutable`, and a type takes one
 qualifier.
 
 ```pkn
@@ -1670,9 +1646,9 @@ fn main() -> int {
 Error:
 
 ```
-'atomic shared mutable T' would be written from several threads with no lock; write 'atomic shared T' to freeze it, or 'locked mutable T' to change it under a lock
+'atomic shared mutable T' would be written from several threads with no lock; write 'atomic shared T' to freeze it, or 'mutex T' to change it under a lock
 'mutable shared' is spelled 'shared mutable': the form first, then the writes
-an 'atomic' cell takes no 'mutable': it changes by its operations; an object crosses threads as 'atomic shared T' (frozen) or 'locked mutable T'
+an 'atomic' cell takes no 'mutable': it changes by its operations; an object crosses threads as 'atomic shared T' (frozen) or 'mutex T'
 a type takes one qualifier: 'shared mutable shared' is two
 ```
 
@@ -1699,7 +1675,7 @@ fn main() -> int {
 Error:
 
 ```
-'atomic' holds a number, a 'bool', a 'char' or a fixed array of them, not 'Node': an object crosses threads as 'atomic shared Node' (frozen) or 'locked mutable Node'
+'atomic' holds a number, a 'bool', a 'char' or a fixed array of them, not 'Node': an object crosses threads as 'atomic shared Node' (frozen) or 'mutex Node'
 cannot store a 'shared Node' in variable 'f', an 'atomic shared' reference: a 'shared' reference is stored only as 'shared'
 ```
 
@@ -1802,11 +1778,10 @@ that the finished feature needs; what `parallel for` costs, and why, is in
 - A reference's **qualifier** says how its object is held, and each word costs something:
   none (`T`: unique, one owner, nothing writes it; the cheapest), `mutable T` (one owner, who
   writes it), `shared T` (aliases on one thread, none writing), `shared mutable T` (aliases that
-  write), `atomic T` (a cell holding a number, `bool` or `char`), `locked mutable T` (a cell
-  holding an object written under its mutex; `locked T` alone is a warning), `atomic shared
-  T` (a frozen object). A struct, a tuple or an array takes none, and so does a number;
-  `mem::Box<T>` does. A part of a type takes one, as part of the type: a type argument
-  (`List<shared Node>`, every form but `locked`), a tuple's or an array's element (`shared`
+  write), `atomic T` (a cell holding a number, `bool` or `char`), `mutex T` (a cell
+  holding an object written under its mutex), `atomic shared T` (a frozen object). A
+  struct, a tuple or an array takes none, and so does a number; `mem::Box<T>` does. A part of a type takes one, as part of the type: a type argument
+  (`List<shared Node>`, every form but `mutex`), a tuple's or an array's element (`shared`
   or `shared mutable`: `shared Node[4]` is four shared references) and a function type's
   parameter or result (`mutable`, `shared`, `shared mutable`). A `shared` argument binds a by-value
   or `inout` `T` to its form, which is Copyable.
@@ -1832,9 +1807,8 @@ that the finished feature needs; what `parallel for` costs, and why, is in
   values and handles of the enclosing function, changes its variables only by `+=`, `-=` and
   `*=` reductions and writes an `inout` array at the loop's index only. A light body under
   4096 iterations runs inline.
-- `locked mutable T`: contents reached in `lock c as v: inout { }` or `: view { }`, with no
-  `await`, nested `lock`, `parallel for`, `return`, `break` or `continue` inside; `locked T`
-  takes `view` blocks only.
+- `mutex T`: contents reached in `lock c as v: inout { }` or `: view { }`, with no
+  `await`, nested `lock`, `parallel for`, `return`, `break` or `continue` inside.
 - `atomic T`: a read is a load, `=` a store, `+=` and `-=` atomic; `exchange(v)` and
   `compareExchange(expected, desired) -> bool`. A copy of an atomic place is another handle
   (`let m = n` a read-only copy of the value); a value makes a new cell. A cell takes no
@@ -1843,9 +1817,10 @@ that the finished feature needs; what `parallel for` costs, and why, is in
   access; its `atomic` fields still change; `atomic shared mem::Box<mem::Buffer<T>>`
   is a frozen buffer a `parallel for` reads through `value()`.
 - The parser holds every qualifier to its form: `atomic shared mutable T`, `mutable shared T`,
-  `atomic mutable T`, two qualifiers on one type and any `const` are syntax errors, and `atomic
+  `atomic mutable T`, `mutex mutable T`, `mutable mutex T`, two qualifiers on one type and
+  any `const` are syntax errors, and `atomic
   N` with `N` a class is an error that names the two forms an object crosses in, `atomic
-  shared N` and `locked mutable N`.
+  shared N` and `mutex N`.
 - `Copyable` is a built-in, structural trait: numbers, `bool`, `char`, `shared` references,
   handles and values of such parts. `T: Copyable` bounds a template; `impl Copyable for X`
   is an error. A move-only value read from a place flows into an owning slot by `move`, a
@@ -1862,8 +1837,7 @@ that the finished feature needs; what `parallel for` costs, and why, is in
 | `shared T` | an object | aliases on one thread | never | never | a unique reference, moved or new |
 | `shared mutable T` | an object | aliases on one thread | by every alias | never | a `mutable T`, or `move` of a `T`, or a new object |
 | `atomic T` | a cell of a number, `bool` or `char` | handles on any thread | by its atomic operations | as a handle | a value (a new cell); another handle (the same cell) |
-| `locked mutable T` | a cell of an object behind a mutex | handles on any thread | in `lock ... as v: inout` blocks | as a handle | a `mutable T`, or `move` of a `T`, or a new object, after the send check |
-| `locked T` | a cell of an object nothing writes (a warning) | handles on any thread | never (`view` blocks only) | as a handle | a unique reference, moved or new, after the send check |
+| `mutex T` | a cell of an object behind a mutex | handles on any thread | in `lock ... as v: inout` blocks | as a handle | a `mutable T`, or `move` of a `T`, or a new object, after the send check |
 | `atomic shared T` | a frozen object | handles on any thread | never | as a handle | a unique reference, moved or new, after the send check |
 
 A qualifier is written before the type of a variable (`let n: mutable Node = ...`, or alone,
@@ -1874,39 +1848,37 @@ function type's parameter or result (`List<shared Node>`, `(int, shared Node)`, 
 Node[4]`, `(shared Node) -> int`, [Qualifiers in a type](#qualifiers-in-a-type)). Each
 word buys one thing: `mutable`, the writes through the owner; `shared`, several owners;
 `atomic shared`, an object frozen for every thread (`atomic`, the reference crosses threads;
-`shared`, the object has several owners, one on each thread at least); `locked mutable`, an
-object written under a lock. A type takes one qualifier (`a type takes one qualifier:
+`shared`, the object has several owners, one on each thread at least); `mutex`, an
+object written under a lock, which is mutable already (`'mutex mutable' is spelled 'mutex': a
+mutex is mutable already`). A type takes one qualifier (`a type takes one qualifier:
 'shared mutable shared' is two`), the writes are written after the form (`'mutable shared' is
 spelled 'shared mutable': the form first, then the writes`), and what nothing writes takes no
 `mutable`: `atomic shared mutable T` is `'atomic shared mutable T' would be written from several threads
-with no lock; write 'atomic shared T' to freeze it, or 'locked mutable T' to change it under a
+with no lock; write 'atomic shared T' to freeze it, or 'mutex T' to change it under a
 lock`, and `atomic mutable T` or `mutable atomic T` is `an 'atomic' cell takes no 'mutable': it changes
-by its operations; an object crosses threads as 'atomic shared T' (frozen) or 'locked mutable
+by its operations; an object crosses threads as 'atomic shared T' (frozen) or 'mutex
 T'`. Those are syntax errors. `shared`, `shared mutable` and `atomic shared` qualify a reference: on a value
 (`shared int`, `shared mutable Point`, `shared int[2]`, `atomic shared Pair`) each is an error,
 and so is `mutable` on one (`'mutable' applies to objects; 'int' is a value: its storage is
 rewritten by assignment, which 'let' fixes`). `atomic` takes a number, `bool` or `char`
 only: on a class it is an error that names the two forms an object crosses in (`'atomic'
 holds a number, a 'bool' or a 'char', not 'N': an object crosses threads as 'atomic shared
-N' (frozen) or 'locked mutable N'`). `locked` holds an object in this version (`locked int` is
-an error: wrap the value in a class), and without `mutable` it is a warning (`warning: 'locked
-T' locks an object nothing writes; 'atomic shared T' is read from every thread with no
-lock`).
+N' (frozen) or 'mutex N'`). `mutex` holds an object in this version (`mutex int` is
+an error: wrap the value in a class).
 
 ## Conversions
 
 The declared type of the destination converts, in every declaration, assignment, argument,
 return and store:
 
-| Into \ from | a new object, or `move` of a `T` or `mutable T` | `shared` | `shared mutable` | `atomic shared` | `atomic`, `locked`, `locked mutable` |
+| Into \ from | a new object, or `move` of a `T` or `mutable T` | `shared` | `shared mutable` | `atomic shared` | `atomic`, `mutex` |
 |---|---|---|---|---|---|
 | `T` | moves | error | error | error | error |
 | `mutable T` | moves | error | error | error | error |
 | `shared` | converts | copies | error | error | error |
 | `shared mutable` | converts | error | copies | error | error |
 | `atomic shared` | send check, then frozen | error | error | copies | error |
-| `locked` | send check, then a new cell | error | error | error | copies, the same form |
-| `locked mutable` | send check, then a new cell | error | error | error | copies, the same form |
+| `mutex` | send check, then a new cell | error | error | error | copies, the same form |
 
 A unique reference converts into every form, and gains `mutable` only by `move` or as a
 temporary. A `T` or a `mutable T` read from a place (a variable, a parameter, a field) without
@@ -1917,7 +1889,7 @@ it 'shared Node'`, [Ownership transfers](16-memory.md#ownership-transfers)), and
 'mutable' only by 'move'`. Every other form is stored only as it is: `cannot store a 'shared mutable
 Node' in variable 'r', a 'shared' reference: a 'shared mutable' reference is stored only as
 'shared mutable'`, and the same for a `shared Node` into a `Node` or an `atomic shared
-Node`, an `atomic shared Config` into a `Config`, a `locked Node` into a `locked mutable Node`.
+Node`, an `atomic shared Config` into a `Config`, a `mutex Node` into a `Node`.
 A `view T` parameter takes every form of `T`; an `inout T` takes a `mutable` or `shared mutable`
 one.
 
@@ -1988,7 +1960,7 @@ one.
   (`'async fn main' is a program's entry point: a module that others import cannot declare
   one`). In this version `await` is allowed in an ordinary function too, and blocks the thread.
 - The send check at an async call's arguments: a number, a `bool`, a `char`, a `Str`, a
-  handle (`atomic`, `locked`, `atomic shared`) and a unique object, a `T` or a `mutable T`,
+  handle (`atomic`, `mutex`, `atomic shared`) and a unique object, a `T` or a `mutable T`,
   whose fields, own and inherited and through structs, tuples, arrays, optionals and enum
   payloads, all cross. A unique object crosses by `move` or as a temporary; copying one into
   a task is an error (`cannot copy 'a' (a unique 'Node') into a task: write 'move a' to
@@ -2001,8 +1973,8 @@ one.
 - `parallel for i in a..b { }` runs the iterations on the pool and finishes before the next
   statement. `..=` and `step` are allowed; the range is evaluated once, as for `for`.
 - A body uses, of the enclosing function: values (numbers, `bool`, `char`, enums, and arrays
-  of them, a `view` or `inout` slice too), read only unless a reduction; `atomic`, `locked`,
-  `locked mutable` and `atomic shared` variables and parameters. A
+  of them, a `view` or `inout` slice too), read only unless a reduction; `atomic`, `mutex`
+  and `atomic shared` variables and parameters. A
   reference, a `Str`, a function value or an array of references is an error (`'nodes' (a
   'Node[2]') cannot be used in a 'parallel for' body: an iteration uses only values, arrays
   of values and 'atomic' variables of the enclosing function`).
@@ -2050,24 +2022,19 @@ one.
 
 ## Cells
 
-- **`locked mutable T`.** A unique object flowing into a `locked mutable` slot becomes a cell, after
+- **`mutex T`.** A unique object flowing into a `mutex` slot becomes a cell, after
   the send check of what it holds; the handle copies into tasks and parallel bodies. `lock x
   as c: inout { }` and `lock x as c: view { }` take the mutex for the block, where `x` is a
-  `locked` variable, field or parameter (`'n' is not 'locked': a 'lock' block takes a
-  'locked' variable, field or parameter`). Outside a block the contents cannot be reached
-  (`'counts' is 'locked': reach its contents in 'lock counts as c: view { }' (or 'inout')`),
+  `mutex` variable, field or parameter (`'n' is not a 'mutex': a 'lock' block takes a
+  'mutex' variable, field or parameter`). Outside a block the contents cannot be reached
+  (`'counts' is a 'mutex Counts': reach its contents in 'lock counts as c: view { }' (or 'inout')`),
   and inside one `await` (`'await' cannot be used in a 'lock' block: the task would wait while it holds the lock`), another `lock` (`a 'lock' block cannot hold another 'lock'`), a `parallel for`,
   `return`, `break` and `continue` are errors, and so is a call of what may wait or of what
   the compiler cannot resolve ([What a `lock` block calls](#what-a-lock-block-calls)).
-  `locked T` without `mutable` is a cell nothing
-  writes: its declaration is a warning (`'locked Counts' locks an object nothing writes;
-  'atomic shared Counts' is read from every thread with no lock`), it takes `view` blocks
-  only, and an `inout` block on it is an error (`'c' is 'locked Counts', whose contents are
-  never written; declare it 'locked mutable Counts' for a 'lock ... as v: inout' block`).
 - **`atomic T`.** `T` is a number type, `bool`, `char` or a fixed array of them (`'atomic'
   holds a number, a 'bool', a 'char' or a fixed array of them, not 'int?'`; for a class,
   `'atomic' holds a number, a 'bool', a 'char' or a fixed array of them, not 'N': an object
-  crosses threads as 'atomic shared N' (frozen) or 'locked mutable N'`). A cell takes no `mutable` (`atomic mutable int` is a syntax
+  crosses threads as 'atomic shared N' (frozen) or 'mutex N'`). A cell takes no `mutable` (`atomic mutable int` is a syntax
   error, [The qualifiers](#the-qualifiers)). A read is an atomic load, `=` an atomic store,
   `+=` and `-=` one atomic operation (integers wrap; `f32` and `f16` round on every store;
   narrow integers wrap on reads); `x.exchange(v)` returns the value found;
@@ -2082,7 +2049,7 @@ one.
   threads; `shared`, the object has several owners, one on each thread at least. Nothing
   writes it, so `mutable` has no place on it: `atomic shared mutable T` is a syntax error (`'atomic
   shared mutable T' would be written from several threads with no lock; write 'atomic shared T'
-  to freeze it, or 'locked mutable T' to change it under a lock`). A unique object, a `T` or a
+  to freeze it, or 'mutex T' to change it under a lock`). A unique object, a `T` or a
   `mutable T`, flowing into an `atomic shared` slot is send-checked (`cannot make 'Holder(...)'
   (a 'Holder') 'atomic shared': field 'cache' is 'shared Cache'`) and frozen: a walk visits
   every object it holds through its fields, arrays and buffers; a `shared` reference does
@@ -2104,17 +2071,17 @@ one.
   handle in a variable to be awaited (or moved) before its scope ends, so that no task is
   dropped while it runs, and does not follow one stored in a field, an element or a tuple.
 - An async method's receiver that is not frozen (`atomic shared`) has to be awaited where the
-  call is written. The contents of a `locked` object are reached only in a `lock` block, where
+  call is written. The contents of a `mutex` object are reached only in a `lock` block, where
   `await` is not allowed, so no async method runs on them.
 - A part of a type takes some forms only ([Qualifiers in a type](#qualifiers-in-a-type)):
-  a `locked` type argument, an `atomic shared` or `locked` element of a tuple or an array,
-  and an `atomic shared` or `locked` parameter or result of a function type are errors
+  a `mutex` type argument, an `atomic shared` or `mutex` element of a tuple or an array,
+  and an `atomic shared` or `mutex` parameter or result of a function type are errors
   (`'atomic shared' cannot qualify an element yet`); a struct's field holds a frozen object
   or a cell.
 - A struct cannot hold an `atomic` field, and an optional `atomic` handle cannot be matched or
   cloned.
 - A task is held by a variable: not in a tuple or an array, and not as a type argument.
-- `locked` holds an object, not a value: wrap a value in a class.
+- `mutex` holds an object, not a value: wrap a value in a class.
 - An object held in a struct, a tuple or an array is reached through the value, which takes
   no `mutable`: the variable's `let` fixes the value's own storage and the objects it holds
   (`'p' is declared with 'let', and so are the objects it holds; drop 'let' to change
@@ -2126,14 +2093,13 @@ one.
 
 | Error | Trigger |
 |-------|---------|
-| Conversion refused | `let u: Node = s` with `s: shared Node`; `let m: mutable Node = a` with `a` a `Node` read from a place (`a reference gains 'mutable' only by 'move'`); a `shared mutable` into a `shared` slot or back; a `shared` into an `atomic shared` slot; an `atomic shared` into anything but `atomic shared`; a `locked` into a `locked mutable` slot |
+| Conversion refused | `let u: Node = s` with `s: shared Node`; `let m: mutable Node = a` with `a` a `Node` read from a place (`a reference gains 'mutable' only by 'move'`), and `let l: mutex Node = a` likewise (`a reference becomes a 'mutex' only by 'move'`); a `shared mutable` into a `shared` slot or back; a `shared` into an `atomic shared` slot; an `atomic shared` into anything but `atomic shared`; a `mutex` into anything but `mutex` |
 | Qualifier on a value | `shared int`, `shared mutable Point`, `shared int[2]`, `atomic shared Pair`; `mutable int`, `mutable (int, int)` (`'mutable' applies to objects; ... which 'let' fixes`) |
-| Qualifier on a part of a type | `(int, mutable Node)` (`an element takes no 'mutable'`); `(int, atomic shared Node)`, `List<locked mutable Node>`, `(atomic shared Node) -> int`; `(view shared Node) -> int` (a borrow); `mutable T` with T = `shared Node`, `shared T` with T = `shared mutable Node`; a `shared Node` into a `Node` element (`let t: (int, Node) = (1, s)`); an array literal of `shared` and `shared mutable` elements |
+| Qualifier on a part of a type | `(int, mutable Node)` (`an element takes no 'mutable'`); `(int, atomic shared Node)`, `List<mutex Node>`, `(atomic shared Node) -> int`; `(view shared Node) -> int` (a borrow); `mutable T` with T = `shared Node`, `shared T` with T = `shared mutable Node`; a `shared Node` into a `Node` element (`let t: (int, Node) = (1, s)`); an array literal of `shared` and `shared mutable` elements |
 | Qualifier on a borrow | `n: view mutable Node`, `n: inout shared Node` |
-| Spelling (syntax errors) | `atomic shared mutable N`; `mutable shared N`, `mutable locked N`; `atomic mutable int`, `mutable atomic int`; `shared mutable shared N` and any second qualifier; `atomic N` with `N` a class (Sema's) |
+| Spelling (syntax errors) | `atomic shared mutable N`; `mutable shared N`; `mutex mutable N`, `mutable mutex N`; `atomic mutable int`, `mutable atomic int`; `shared mutable shared N` and any second qualifier; `atomic N` with `N` a class (Sema's) |
 | Write through an immutable reference | `cfg.name = "x"` with `cfg` a `Config` (`'cfg' is immutable (a 'Config'; write 'mutable Config' to change it); cannot assign to its field 'name'`); `c.xs[0] = 1` (`cannot assign to its elements`); through a `shared` field (`field 'cache' is immutable (a 'shared Cache'; write 'shared mutable Cache' to change it)`), a frozen object (`'cfg' is frozen (an 'atomic shared Config')`); `mark(cfg)` to an `inout` parameter (`it cannot be passed to 'inout' parameter 'n'`); a `match` binding |
 | Non-`view` method on an immutable reference | `cfg.rename("y")`, `ro.get()`, `s.concat("b")` with `s` a `Str` (`'s' is immutable (a 'Str'; write 'mutable Str' to change it); 'concat' is not a 'view fn'`) |
-| `locked` without `mutable` | `let c: locked Counts = ...` (a warning); `lock c as v: inout { }` on it (`'c' is 'locked Counts', whose contents are never written; declare it 'locked mutable Counts' for a 'lock ... as v: inout' block`) |
 | Copy into a task | `consume(a)` with `a` a unique `Node` |
 | Task handle | `let t = fib(5);` with no `await` before the scope ends or a `return`; `await t` twice; `await t` in one branch only; `t = fib(4)` before `await t` |
 | Part that cannot cross | `move j` with a `shared`, `weak`, function-value or `Obj` part; a `shared` result of an `async fn` |
@@ -2144,7 +2110,7 @@ one.
 | Body of a `parallel for` | a reference, a `Str` or a function value of the enclosing function; a write that is not a reduction; an `inout` array written at another index; `break`, `continue`, `return`, `await`, a task started |
 | Buffer in a `parallel for` body | `ys.set(unsigned(i + 1), v)` with `ys` a `mem::Buffer<float>` of the enclosing function; `ys.reserve(32)` or `ys.grow(1)` in the body |
 | Atomic read and write | `hits = hits * 2 + 1`, `hits *= 2`, `hits.load()`, `atomic Str`, an `atomic` field in a struct, `hits += 1.5` on an `atomic int` |
-| Locked contents | `counts.total` outside a `lock`; `await` or a `lock` in a `lock` block; `lock n` of what is not `locked`; `locked int` |
+| A mutex's contents | `counts.total` outside a `lock`; `await` or a `lock` in a `lock` block; `lock n` of what is not a `mutex`; `mutex int` |
 | Calls in a `lock` block | `record(counts)` where `record` takes a lock, runs a `parallel for`, awaits or reads input, itself or through its calls; `f(1)` with `f` a function value; `b.size()` on a class another module may extend |
 | `Copyable` | `impl Copyable for X`; `twice(Node(2))` with `twice<T: Copyable>` |
 | Copy rule ([Ownership transfers](16-memory.md#ownership-transfers)) | `let b = a` with `a` a unique `Node`; `take(a)`; `let s: shared Node = a`; `[Node(1); 3]` |

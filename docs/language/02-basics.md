@@ -214,7 +214,7 @@ on objects, strings included (`s: mutable Str` for a `concat`); a value, a numbe
 `char`, struct, tuple or fixed-size array, is rewritten by assignment, which `let` decides,
 so `mutable` on one is an error (`'mutable' applies to objects; 'int' is a value: its storage is
 rewritten by assignment, which 'let' fixes`). The bare type costs nothing; each qualifier
-an object takes, `mutable`, `shared`, `shared mutable`, `atomic shared` or `locked mutable`, buys
+an object takes, `mutable`, `shared`, `shared mutable`, `atomic shared` or `mutex`, buys
 something, writes, several owners or a crossing between threads
 ([Concurrency](19-concurrency.md)).
 

@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Parsa Bagheri
 // SPDX-License-Identifier: Apache-2.0
 //
-// Unit tests for the concurrency prototype's `locked T` cell (PaykanLocked_*,
-// src/Runtime/Locked.c): one heap object holding an object's box behind a
+// Unit tests for the concurrency prototype's `mutex T` cell (PaykanMutex_*,
+// src/Runtime/Mutex.c): one heap object holding an object's box behind a
 // mutex, which a `lock` block takes for its length.  Its count is atomic, as
 // an atomic cell's is, and the last handle frees it and the box it holds.
 
@@ -43,8 +43,8 @@ PaykanObject *cell(PaykanShared *handle) { return PaykanShared_get(handle); }
 /// What a lock gives: the address of the cell's payload slot, a box.
 PaykanShared **slot(void *p) { return static_cast<PaykanShared **>(p); }
 
-/// An object with a number in it, standing in for the class a `locked`
-/// holds (`Counts` in samples/concurrency/05_locked.pkn).  Counted as any
+/// An object with a number in it, standing in for the class a `mutex`
+/// holds (`Counts` in samples/concurrency/05_mutex.pkn).  Counted as any
 /// object, so a test sees the cell take its box and keep it.
 struct Counter {
   PaykanMethod *vtable;
@@ -101,9 +101,9 @@ void discard(PaykanShared *handle) { Paykan_release(handle); }
 
 // -- The cell is counted atomically
 
-TEST(LockedCell, IsCountedAtomicallyAndFreesItsContentsWithItsLastHandle) {
+TEST(MutexCell, IsCountedAtomicallyAndFreesItsContentsWithItsLastHandle) {
   TrackingHeap heap;
-  PaykanShared *c = PaykanLocked_new(counter(1));
+  PaykanShared *c = PaykanMutex_new(counter(1));
   EXPECT_EQ(c->strong, PAYKAN_REF_ATOMIC + 1);
   EXPECT_EQ(c->weak, 0);
   const int64_t blocks = Paykan_heap_live_blocks(); // the cell, its payload
@@ -121,16 +121,16 @@ TEST(LockedCell, IsCountedAtomicallyAndFreesItsContentsWithItsLastHandle) {
   Paykan_release_nonnull_inline(c);
   Paykan_release(c);
   EXPECT_EQ(Paykan_heap_live_blocks(), blocks);
-  PaykanShared **p = slot(PaykanLocked_lock(cell(c)));
+  PaykanShared **p = slot(PaykanMutex_lock(cell(c)));
   EXPECT_EQ(count(*p), 1);
-  PaykanLocked_unlock(cell(c));
+  PaykanMutex_unlock(cell(c));
   Paykan_release(c);
   EXPECT_EQ(Paykan_heap_live_blocks(), 0);
 }
 
-TEST(LockedCell, HasOneVTableWhoseWalkIsNothing) {
-  PaykanShared *a = PaykanLocked_new(counter(1));
-  PaykanShared *b = PaykanLocked_new(nullptr);
+TEST(MutexCell, HasOneVTableWhoseWalkIsNothing) {
+  PaykanShared *a = PaykanMutex_new(counter(1));
+  PaykanShared *b = PaykanMutex_new(nullptr);
   EXPECT_EQ(Paykan_vtable_of(a), Paykan_vtable_of(b));
   EXPECT_NE(Paykan_vtable_of(a), PaykanObject_vtable);
   // A freeze stops at a cell: its walk is Obj's, nothing, so what the cell
@@ -142,64 +142,64 @@ TEST(LockedCell, HasOneVTableWhoseWalkIsNothing) {
 
 // -- new, lock and unlock
 
-TEST(LockedCell, NewTakesTheBoxAndLockGivesItsSlot) {
+TEST(MutexCell, NewTakesTheBoxAndLockGivesItsSlot) {
   TrackingHeap heap;
   PaykanShared *payload = counter(7);
   EXPECT_EQ(payload->strong, 1);
-  PaykanShared *c = PaykanLocked_new(payload);
+  PaykanShared *c = PaykanMutex_new(payload);
   // The cell takes the box it is given: no retain.
   EXPECT_EQ(payload->strong, 1);
-  PaykanShared **p = slot(PaykanLocked_lock(cell(c)));
+  PaykanShared **p = slot(PaykanMutex_lock(cell(c)));
   EXPECT_EQ(*p, payload);
   EXPECT_EQ(count(*p), 7);
   // What a `lock ... inout` block writes stays, and the next lock gives
   // the same slot.
   count(*p) = 8;
-  PaykanLocked_unlock(cell(c));
-  PaykanShared **again = slot(PaykanLocked_lock(cell(c)));
+  PaykanMutex_unlock(cell(c));
+  PaykanShared **again = slot(PaykanMutex_lock(cell(c)));
   EXPECT_EQ(again, p);
   EXPECT_EQ(*again, payload);
   EXPECT_EQ(count(*again), 8);
-  PaykanLocked_unlock(cell(c));
+  PaykanMutex_unlock(cell(c));
   discard(c);
 }
 
-// The slot holds whatever box it is given, NULL included (a `locked T?`
+// The slot holds whatever box it is given, NULL included (a `mutex T?`
 // holding None): replacing the contents is a store into the slot, the old
 // box released and the new one the cell's.
-TEST(LockedCell, TheSlotHoldsTheBoxItIsGiven) {
+TEST(MutexCell, TheSlotHoldsTheBoxItIsGiven) {
   TrackingHeap heap;
-  PaykanShared *c = PaykanLocked_new(nullptr);
-  PaykanShared **p = slot(PaykanLocked_lock(cell(c)));
+  PaykanShared *c = PaykanMutex_new(nullptr);
+  PaykanShared **p = slot(PaykanMutex_lock(cell(c)));
   EXPECT_EQ(*p, nullptr);
   *p = counter(1);
-  PaykanLocked_unlock(cell(c));
+  PaykanMutex_unlock(cell(c));
   EXPECT_EQ(Paykan_heap_live_blocks(), 2);
-  p = slot(PaykanLocked_lock(cell(c)));
+  p = slot(PaykanMutex_lock(cell(c)));
   EXPECT_EQ(count(*p), 1);
   PaykanShared *old = *p;
   *p = counter(2);
   Paykan_release(old);
-  PaykanLocked_unlock(cell(c));
+  PaykanMutex_unlock(cell(c));
   EXPECT_EQ(Paykan_heap_live_blocks(), 2);
-  p = slot(PaykanLocked_lock(cell(c)));
+  p = slot(PaykanMutex_lock(cell(c)));
   EXPECT_EQ(count(*p), 2);
-  PaykanLocked_unlock(cell(c));
+  PaykanMutex_unlock(cell(c));
   discard(c);
 }
 
 // -- toString and equals
 
-TEST(LockedCell, ToStringIsLocked) {
-  PaykanShared *c = PaykanLocked_new(counter(3));
-  EXPECT_EQ(toString(c), "locked");
+TEST(MutexCell, ToStringIsMutex) {
+  PaykanShared *c = PaykanMutex_new(counter(3));
+  EXPECT_EQ(toString(c), "mutex");
   discard(c);
 }
 
-TEST(LockedCell, EqualsIsIdentity) {
+TEST(MutexCell, EqualsIsIdentity) {
   TrackingHeap heap;
-  PaykanShared *a = PaykanLocked_new(counter(1));
-  PaykanShared *b = PaykanLocked_new(counter(1));
+  PaykanShared *a = PaykanMutex_new(counter(1));
+  PaykanShared *b = PaykanMutex_new(counter(1));
   const int64_t blocks = Paykan_heap_live_blocks();
   EXPECT_EQ(equalsLent(a, a), 1);
   // The same contents in another cell is another cell.
@@ -223,16 +223,16 @@ TEST(LockedCell, EqualsIsIdentity) {
 
 // A thread that locks while another holds the lock waits for the unlock:
 // what it reads under the lock is what the holder wrote before unlocking.
-TEST(LockedCell, ALockWaitsForTheUnlock) {
-  PaykanShared *c = PaykanLocked_new(counter(0));
-  PaykanShared **p = slot(PaykanLocked_lock(cell(c)));
+TEST(MutexCell, ALockWaitsForTheUnlock) {
+  PaykanShared *c = PaykanMutex_new(counter(0));
+  PaykanShared **p = slot(PaykanMutex_lock(cell(c)));
   std::atomic<bool> locking{false};
   int64_t seen = -1;
   std::thread other([&] {
     locking = true;
-    PaykanShared **q = slot(PaykanLocked_lock(cell(c)));
+    PaykanShared **q = slot(PaykanMutex_lock(cell(c)));
     seen = count(*q);
-    PaykanLocked_unlock(cell(c));
+    PaykanMutex_unlock(cell(c));
   });
   while (!locking)
     std::this_thread::yield();
@@ -243,7 +243,7 @@ TEST(LockedCell, ALockWaitsForTheUnlock) {
   std::this_thread::sleep_for(std::chrono::milliseconds(20));
   EXPECT_EQ(seen, -1);
   count(*p) = 1;
-  PaykanLocked_unlock(cell(c));
+  PaykanMutex_unlock(cell(c));
   other.join();
   EXPECT_EQ(seen, 1);
   discard(c);
@@ -251,8 +251,8 @@ TEST(LockedCell, ALockWaitsForTheUnlock) {
 
 // Increments under the lock from several threads are all kept: each
 // lock/increment/unlock excludes the others.
-TEST(LockedCell, IncrementsUnderTheLockFromThreadsAreAllKept) {
-  PaykanShared *c = PaykanLocked_new(counter(0));
+TEST(MutexCell, IncrementsUnderTheLockFromThreadsAreAllKept) {
+  PaykanShared *c = PaykanMutex_new(counter(0));
   constexpr int kThreads = 4;
   constexpr int kIncrements = 20000;
   std::vector<std::thread> threads;
@@ -260,16 +260,16 @@ TEST(LockedCell, IncrementsUnderTheLockFromThreadsAreAllKept) {
   for (int t = 0; t < kThreads; ++t)
     threads.emplace_back([c] {
       for (int i = 0; i < kIncrements; ++i) {
-        PaykanShared **p = slot(PaykanLocked_lock(cell(c)));
+        PaykanShared **p = slot(PaykanMutex_lock(cell(c)));
         count(*p) += 1;
-        PaykanLocked_unlock(cell(c));
+        PaykanMutex_unlock(cell(c));
       }
     });
   for (std::thread &t : threads)
     t.join();
-  PaykanShared **p = slot(PaykanLocked_lock(cell(c)));
+  PaykanShared **p = slot(PaykanMutex_lock(cell(c)));
   EXPECT_EQ(count(*p), kThreads * kIncrements);
-  PaykanLocked_unlock(cell(c));
+  PaykanMutex_unlock(cell(c));
   discard(c);
 }
 
@@ -279,31 +279,31 @@ TEST(LockedCell, IncrementsUnderTheLockFromThreadsAreAllKept) {
 // itself for ever: a panic.  The compiler lets no `lock` block run code
 // that takes a lock; this is the backstop for code it did not check.  The
 // lock of another cell is taken as any is.
-TEST(LockedCellDeathTest, ACellLockedAgainByItsHolderIsAPanic) {
+TEST(MutexCellDeathTest, ACellLockedAgainByItsHolderIsAPanic) {
   ::testing::FLAGS_gtest_death_test_style = "threadsafe";
-  PaykanShared *a = PaykanLocked_new(counter(1));
-  PaykanShared *b = PaykanLocked_new(counter(2));
+  PaykanShared *a = PaykanMutex_new(counter(1));
+  PaykanShared *b = PaykanMutex_new(counter(2));
   EXPECT_DEATH(
       {
-        PaykanLocked_lock(cell(a));
-        PaykanLocked_lock(cell(a));
+        PaykanMutex_lock(cell(a));
+        PaykanMutex_lock(cell(a));
       },
       "lock taken twice: code that a 'lock' block ran");
   // Under another cell's lock too, and after one was released.
   EXPECT_DEATH(
       {
-        PaykanLocked_lock(cell(a));
-        PaykanLocked_lock(cell(b));
-        PaykanLocked_lock(cell(a));
+        PaykanMutex_lock(cell(a));
+        PaykanMutex_lock(cell(b));
+        PaykanMutex_lock(cell(a));
       },
       "lock taken twice");
   EXPECT_DEATH(
       {
-        PaykanLocked_lock(cell(a));
-        PaykanLocked_lock(cell(b));
-        PaykanLocked_unlock(cell(b));
-        PaykanLocked_lock(cell(b));
-        PaykanLocked_lock(cell(b));
+        PaykanMutex_lock(cell(a));
+        PaykanMutex_lock(cell(b));
+        PaykanMutex_unlock(cell(b));
+        PaykanMutex_lock(cell(b));
+        PaykanMutex_lock(cell(b));
       },
       "lock taken twice");
   discard(a);
@@ -313,52 +313,52 @@ TEST(LockedCellDeathTest, ACellLockedAgainByItsHolderIsAPanic) {
 // One cell's lock inside another's is taken and released, innermost first,
 // and the cells are free for the next block; so are a block after another,
 // on one thread and on several: what a thread holds is its own.
-TEST(LockedCell, AnotherCellsLockIsTakenInsideOne) {
-  PaykanShared *a = PaykanLocked_new(counter(0));
-  PaykanShared *b = PaykanLocked_new(counter(0));
+TEST(MutexCell, AnotherCellsLockIsTakenInsideOne) {
+  PaykanShared *a = PaykanMutex_new(counter(0));
+  PaykanShared *b = PaykanMutex_new(counter(0));
   for (int i = 0; i < 3; ++i) {
-    PaykanShared **p = slot(PaykanLocked_lock(cell(a)));
-    PaykanShared **q = slot(PaykanLocked_lock(cell(b)));
+    PaykanShared **p = slot(PaykanMutex_lock(cell(a)));
+    PaykanShared **q = slot(PaykanMutex_lock(cell(b)));
     count(*p) += 1;
     count(*q) += 1;
-    PaykanLocked_unlock(cell(b));
-    PaykanLocked_unlock(cell(a));
+    PaykanMutex_unlock(cell(b));
+    PaykanMutex_unlock(cell(a));
     // Each alone, in the other order.
-    q = slot(PaykanLocked_lock(cell(b)));
+    q = slot(PaykanMutex_lock(cell(b)));
     count(*q) += 1;
-    PaykanLocked_unlock(cell(b));
-    p = slot(PaykanLocked_lock(cell(a)));
+    PaykanMutex_unlock(cell(b));
+    p = slot(PaykanMutex_lock(cell(a)));
     count(*p) += 1;
-    PaykanLocked_unlock(cell(a));
+    PaykanMutex_unlock(cell(a));
   }
   // More cells deep than the runtime remembers: taken and released all the
   // same.
   std::vector<PaykanShared *> many;
   many.reserve(12);
   for (int i = 0; i < 12; ++i)
-    many.push_back(PaykanLocked_new(counter(i)));
+    many.push_back(PaykanMutex_new(counter(i)));
   for (PaykanShared *c : many)
-    PaykanLocked_lock(cell(c));
+    PaykanMutex_lock(cell(c));
   for (auto it = many.rbegin(); it != many.rend(); ++it)
-    PaykanLocked_unlock(cell(*it));
+    PaykanMutex_unlock(cell(*it));
   for (PaykanShared *c : many) {
-    PaykanLocked_lock(cell(c));
-    PaykanLocked_unlock(cell(c));
+    PaykanMutex_lock(cell(c));
+    PaykanMutex_unlock(cell(c));
     discard(c);
   }
   // Another thread takes a lock while this one holds one: each holds one.
-  PaykanShared **p = slot(PaykanLocked_lock(cell(a)));
+  PaykanShared **p = slot(PaykanMutex_lock(cell(a)));
   std::thread other([&] {
-    PaykanShared **q = slot(PaykanLocked_lock(cell(b)));
+    PaykanShared **q = slot(PaykanMutex_lock(cell(b)));
     count(*q) += 1;
-    PaykanLocked_unlock(cell(b));
+    PaykanMutex_unlock(cell(b));
   });
   other.join();
   EXPECT_EQ(count(*p), 6);
-  PaykanLocked_unlock(cell(a));
-  PaykanShared **q = slot(PaykanLocked_lock(cell(b)));
+  PaykanMutex_unlock(cell(a));
+  PaykanShared **q = slot(PaykanMutex_lock(cell(b)));
   EXPECT_EQ(count(*q), 7);
-  PaykanLocked_unlock(cell(b));
+  PaykanMutex_unlock(cell(b));
   discard(a);
   discard(b);
 }

@@ -499,7 +499,7 @@ another does.
 
 - **Copyable** values copy freely: numbers, `bool`, `char`, `shared T` and `shared mutable T`
   references (a copy is another owner of the same object, and is counted), `atomic`,
-  `atomic shared` and `locked` handles, function values (a copy shares the closure and
+  `atomic shared` and `mutex` handles, function values (a copy shares the closure and
   counts it; one with no captures is just a function's address), and a struct, a tuple, a
   fixed-size array, an optional or an enum made only of those
   ([Copyable](06-traits.md#copyable)).
@@ -1044,7 +1044,7 @@ concurrency and heterogeneous execution, and is on the roadmap rather than in th
 Do not assume that sharing a reference-counted object across threads is safe today.
 The concurrency prototype's checks keep each counted reference on one thread at a time: a
 plain or `mutable` reference crosses by `move`; an object every thread reads is frozen first, as
-an `atomic shared T`, and one several threads write is a `locked mutable T`, written under its
+an `atomic shared T`, and one several threads write is a `mutex T`, written under its
 lock; an `atomic` cell and a frozen object are not counted. [Concurrency](19-concurrency.md)
 describes which references may cross a thread.
 

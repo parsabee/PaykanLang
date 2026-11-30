@@ -4,9 +4,8 @@
 // (docs/design/concurrency.md, samples/concurrency/README.md): `async fn`,
 // `await` and `move`, `parallel for`, the `lock` block, and the qualifiers
 // in a type annotation (`mutable`, `shared`, `shared mutable`, `atomic shared`,
-// `locked`, `locked mutable`).  What the forms mean is
-// Sema's (tests/Sema); here is what the parser takes, the AST it builds
-// and the error it gives.
+// `mutex`).  What the forms mean is Sema's (tests/Sema); here is what the
+// parser takes, the AST it builds and the error it gives.
 
 #include "TestUtils.h"
 #include <gtest/gtest.h>
@@ -352,7 +351,7 @@ TEST(Lock, Errors) {
 
 // A qualifier goes after the colon (or the arrow), before the type, and
 // covers the whole type: `mutable`, `shared`, `shared mutable`, `atomic
-// shared`, `locked` and `locked mutable` make a QualifiedType around it,
+// shared` and `mutex` make a QualifiedType around it,
 // `atomic T` an AtomicType; the bare type, unique and immutable, has none. In a
 // local declaration the qualifier may stand alone, with the type inferred.  The
 // parser records the qualifier in the type only; Sema moves it to the place
@@ -364,23 +363,23 @@ TEST(Qualifiers, OnFieldsParametersLocalsAndResults) {
   left: mutable Node;
   both: shared mutable Node;
   cfg: atomic shared Node;
-  counts: locked mutable Node;
-  cold: locked Node;
+  counts: mutex Node;
+  cold: mutex Node;
   hits: atomic int;
 }
 struct Pair {
   left: shared Node;
 }
 fn f(a: mutable Node, b: shared Node, c: shared mutable Node,
-     d: atomic shared Node, e: locked mutable Node, h: atomic float, n: int)
-    -> locked mutable Node { return e; }
+     d: atomic shared Node, e: mutex Node, h: atomic float, n: int)
+    -> mutex Node { return e; }
 fn g() -> shared Node { return a; }
 fn h() -> atomic int { return 1; }
 fn main() -> int {
   let a: mutable Node = Node();
   b: shared = a;
   c: shared mutable = a;
-  let d: locked = a;
+  let d: mutex = a;
   e: atomic shared = a;
   f: mutable = a;
   let g: atomic int = 1;
@@ -388,7 +387,7 @@ fn main() -> int {
   i: mutable Node? = None;
   let k: List<shared Node> = a;
   l: (shared Node, int) = b;
-  m: locked mutable = a;
+  m: mutex = a;
   return 0;
 })");
   ASSERT_TRUE(ok);
@@ -401,12 +400,12 @@ fn main() -> int {
         "QualifiedType <4:9-4:21> 'mutable'\n",
         "QualifiedType <5:9-5:28> 'shared mutable'\n",
         "QualifiedType <6:8-6:26> 'atomic shared'\n",
-        "QualifiedType <7:11-7:30> 'locked mutable'\n",
-        "QualifiedType <8:9-8:20> 'locked'\n",
+        "QualifiedType <7:11-7:21> 'mutex'\n",
+        "QualifiedType <8:9-8:19> 'mutex'\n",
         "VarDecl <9:3-9:19> 'hits' type\n", "AtomicType <9:9-9:19>\n",
         "QualifiedType <12:9-12:20> 'shared'\n",
         // results
-        "QualifiedType <16:8-16:27> 'locked mutable'\n",
+        "QualifiedType <16:8-16:18> 'mutex'\n",
         "QualifiedType <17:11-17:22> 'shared'\n", "AtomicType <18:11-18:21>\n",
         // locals, with the type written
         "VarDecl <20:3-20:31> 'a' let type\n",
@@ -416,11 +415,11 @@ fn main() -> int {
         "VarDecl <21:3-21:16> 'b' type\n",
         "QualifiedType <21:6-21:12> 'shared'\n",
         "QualifiedType <22:6-22:20> 'shared mutable'\n",
-        "VarDecl <23:3-23:20> 'd' let type\n",
-        "QualifiedType <23:10-23:16> 'locked'\n",
+        "VarDecl <23:3-23:19> 'd' let type\n",
+        "QualifiedType <23:10-23:15> 'mutex'\n",
         "QualifiedType <24:6-24:19> 'atomic shared'\n",
         "QualifiedType <25:6-25:13> 'mutable'\n",
-        "QualifiedType <31:6-31:20> 'locked mutable'\n",
+        "QualifiedType <31:6-31:11> 'mutex'\n",
         // the qualifier covers an array, an optional, and goes inside a
         // generic's argument or a tuple's element
         "QualifiedType <27:6-27:19> 'shared'\n", "ArrayType <27:13-27:19>\n",
@@ -440,7 +439,7 @@ fn main() -> int {
   EXPECT_STREQ(qualifierOf(params[1].ParamType), "shared");
   EXPECT_STREQ(qualifierOf(params[2].ParamType), "shared mutable");
   EXPECT_STREQ(qualifierOf(params[3].ParamType), "atomic shared");
-  EXPECT_STREQ(qualifierOf(params[4].ParamType), "locked mutable");
+  EXPECT_STREQ(qualifierOf(params[4].ParamType), "mutex");
   EXPECT_TRUE(ast::isa<ast::AtomicType>(params[5].ParamType));
   EXPECT_EQ(qualifierOf(params[6].ParamType), nullptr);
   for (const ast::Param &p : params) {
@@ -458,8 +457,8 @@ fn main() -> int {
   EXPECT_EQ(qualifier(1), (ast::Qualifier{ast::QualForm::Shared, false}));
   EXPECT_EQ(qualifier(2), (ast::Qualifier{ast::QualForm::Shared, true}));
   EXPECT_EQ(qualifier(3), (ast::Qualifier{ast::QualForm::AtomicShared, false}));
-  EXPECT_EQ(qualifier(4), (ast::Qualifier{ast::QualForm::Locked, true}));
-  EXPECT_STREQ(qualifierOf(fns[0]->getReturnType()), "locked mutable");
+  EXPECT_EQ(qualifier(4), (ast::Qualifier{ast::QualForm::Mutex, true}));
+  EXPECT_STREQ(qualifierOf(fns[0]->getReturnType()), "mutex");
   EXPECT_EQ(fns[0]->getResultMode(), ast::ParamMode::Value);
   EXPECT_TRUE(fns[0]->getResultQual().isUnique()); // Sema fills it in
   EXPECT_STREQ(qualifierOf(fns[1]->getReturnType()), "shared");
@@ -467,7 +466,7 @@ fn main() -> int {
   const auto &fields = driver->getRoot()->getClassDecls()[0]->getFields();
   ASSERT_EQ(fields.size(), 8u);
   EXPECT_EQ(ast::cast<ast::QualifiedType>(fields[6]->getType())->getQualifier(),
-            (ast::Qualifier{ast::QualForm::Locked, false}));
+            (ast::Qualifier{ast::QualForm::Mutex, true}));
 
   const auto &stmts = fns[3]->getBody()->getStatements();
   auto localType = [&](size_t i) {
@@ -490,7 +489,7 @@ fn main() -> int {
   EXPECT_EQ(ast::cast<ast::QualifiedType>(localType(5))->getQualifier(),
             (ast::Qualifier{ast::QualForm::Unique, true}));
   EXPECT_EQ(ast::cast<ast::QualifiedType>(localType(11))->getQualifier(),
-            (ast::Qualifier{ast::QualForm::Locked, true}));
+            (ast::Qualifier{ast::QualForm::Mutex, true}));
   EXPECT_TRUE(ast::isa<ast::BuiltinType>(
       ast::cast<ast::AtomicType>(localType(6))->getInnerType()));
 }
@@ -543,10 +542,10 @@ fn main() -> int {
 }
 
 // A type takes one qualifier, written before it: `mutable` is part of `shared
-// mutable` and `locked mutable`, not a qualifier of its own after another, and
-// no word repeats; the qualifier alone is a local declaration's, and needs the
-// initializer; `atomic` alone names no type; a qualifier is not an operator or
-// a prefix of a name.
+// mutable`, not a qualifier of its own after another, `mutex` joins no other
+// word, and no word repeats; the qualifier alone is a local declaration's, and
+// needs the initializer; `atomic` alone names no type; a qualifier is not an
+// operator or a prefix of a name.
 TEST(Qualifiers, OneQualifierBeforeTheType) {
   const char *const cases[][2] = {
       {"x: shared shared Node = a;",
@@ -557,20 +556,22 @@ TEST(Qualifiers, OneQualifierBeforeTheType) {
        "a type takes one qualifier: 'shared mutable shared' is two"},
       {"x: shared mutable mutable Node = a;",
        "a type takes one qualifier: 'shared mutable mutable' is two"},
-      {"x: locked mutable mutable Node = a;",
-       "a type takes one qualifier: 'locked mutable mutable' is two"},
-      {"x: locked mutable locked Node = a;",
-       "a type takes one qualifier: 'locked mutable locked' is two"},
-      {"x: locked atomic int = a;",
-       "a type takes one qualifier: 'locked atomic' is two"},
+      {"x: mutex mutex Node = a;",
+       "a type takes one qualifier: 'mutex mutex' is two"},
+      {"x: mutex shared Node = a;",
+       "a type takes one qualifier: 'mutex shared' is two"},
+      {"x: shared mutex Node = a;",
+       "a type takes one qualifier: 'shared mutex' is two"},
+      {"x: shared mutable mutex Node = a;",
+       "a type takes one qualifier: 'shared mutable mutex' is two"},
+      {"x: mutex atomic int = a;",
+       "a type takes one qualifier: 'mutex atomic' is two"},
       {"x: shared atomic int = a;",
        "a type takes one qualifier: 'shared atomic' is two"},
-      {"x: locked mutable atomic int = a;",
-       "a type takes one qualifier: 'locked mutable atomic' is two"},
       {"x: atomic shared shared Node = a;",
        "a type takes one qualifier: 'atomic shared shared' is two"},
-      {"x: atomic shared locked Node = a;",
-       "a type takes one qualifier: 'atomic shared locked' is two"},
+      {"x: atomic shared mutex Node = a;",
+       "a type takes one qualifier: 'atomic shared mutex' is two"},
       {"x: atomic shared atomic int = a;",
        "a type takes one qualifier: 'atomic shared atomic' is two"},
       {"x: atomic = 1;", "unexpected '='; expected a type"},
@@ -580,7 +581,7 @@ TEST(Qualifiers, OneQualifierBeforeTheType) {
                       "needs an initial value)"},
       {"x: shared mutable;", "unexpected ';'; expected '=' (a variable "
                              "declaration needs an initial value)"},
-      {"x: locked = ;", "unexpected ';'; expected an expression"},
+      {"x: mutex = ;", "unexpected ';'; expected an expression"},
       {"x: shared = a, b;", "unexpected ','; expected ';' after the "
                             "declaration"},
       {"shared x = a;", "unexpected 'shared'; expected an expression"},
@@ -615,28 +616,46 @@ TEST(Qualifiers, OneQualifierBeforeTheType) {
     expectRejected(atTopLevel(c[0]), c[1]);
 }
 
-// `mutable` comes after the form it adds writes to: `shared mutable`, `locked
-// mutable`.  Written first, it is rejected at `mutable` with the spelling to
-// write, wherever the type is written.
+// `mutable` comes after the form it adds writes to: `shared mutable`.
+// Written first, it is rejected at `mutable` with the spelling to write,
+// wherever the type is written.
 TEST(Qualifiers, MutableFollowsTheForm) {
   const char *const kMutableShared =
       "'mutable shared' is spelled 'shared mutable': the form first, then the "
-      "writes";
-  const char *const kMutableLocked =
-      "'mutable locked' is spelled 'locked mutable': the form first, then the "
       "writes";
   for (const char *stmt :
        {"x: mutable shared Node = a;", "let x: mutable shared Node = a;",
         "x: mutable shared = a;", "x: mutable shared mutable Node = a;"})
     expectRejected(inMain(stmt), kMutableShared);
-  for (const char *stmt :
-       {"x: mutable locked Node = a;", "let x: mutable locked Node = a;",
-        "x: mutable locked = a;"})
-    expectRejected(inMain(stmt), kMutableLocked);
   const char *const topLevel[][2] = {
       {"fn f(x: mutable shared Node) { }", kMutableShared},
-      {"fn f() -> mutable locked Node { }", kMutableLocked},
       {"class C { n: mutable shared Node; }", kMutableShared},
+  };
+  for (const auto &c : topLevel)
+    expectRejected(atTopLevel(c[0]), c[1]);
+}
+
+// A mutex is written under its lock, so it takes no `mutable`, before it or
+// after it: either spelling is rejected at the second word with the one to
+// write, wherever the type is written.
+TEST(Qualifiers, AMutexTakesNoMutable) {
+  const char *const kMutexMutable =
+      "'mutex mutable' is spelled 'mutex': a mutex is mutable already";
+  const char *const kMutableMutex =
+      "'mutable mutex' is spelled 'mutex': a mutex is mutable already";
+  for (const char *stmt :
+       {"x: mutex mutable Node = a;", "let x: mutex mutable Node = a;",
+        "x: mutex mutable = a;"})
+    expectRejected(inMain(stmt), kMutexMutable);
+  for (const char *stmt :
+       {"x: mutable mutex Node = a;", "let x: mutable mutex Node = a;",
+        "x: mutable mutex = a;"})
+    expectRejected(inMain(stmt), kMutableMutex);
+  const char *const topLevel[][2] = {
+      {"fn f(x: mutex mutable Node) { }", kMutexMutable},
+      {"fn f() -> mutable mutex Node { }", kMutableMutex},
+      {"class C { n: mutex mutable Node; }", kMutexMutable},
+      {"class C { n: mutable mutex Node; }", kMutableMutex},
   };
   for (const auto &c : topLevel)
     expectRejected(atTopLevel(c[0]), c[1]);
@@ -694,11 +713,11 @@ fn main() -> int {
 
   const char *const kAtomicSharedMutable =
       "'atomic shared mutable T' would be written from several threads with no "
-      "lock; write 'atomic shared T' to freeze it, or 'locked mutable T' to "
+      "lock; write 'atomic shared T' to freeze it, or 'mutex T' to "
       "change it under a lock";
   const char *const kCell =
       "an 'atomic' cell takes no 'mutable': it changes by its operations; an "
-      "object crosses threads as 'atomic shared T' (frozen) or 'locked mutable "
+      "object crosses threads as 'atomic shared T' (frozen) or 'mutex "
       "T'";
   for (const char *stmt : {"x: atomic shared mutable Node = a;",
                            "let x: atomic shared mutable Node = a;",
@@ -723,12 +742,12 @@ fn main() -> int {
 // -- The keywords
 
 // `move`, `async`, `await`, `parallel`, `atomic`, `shared`, `mutable`,
-// `locked` and `lock` are reserved: none names a variable, a function, a
+// `mutex` and `lock` are reserved: none names a variable, a function, a
 // parameter, a field, a class or a type.
 TEST(ConcurrencyKeywords, AreNotIdentifiers) {
   const char *const keywords[] = {"move",     "async",  "await",
                                   "parallel", "atomic", "shared",
-                                  "mutable",  "locked", "lock"};
+                                  "mutable",  "mutex",  "lock"};
   for (const char *kw : keywords) {
     const std::string k(kw);
     const std::string cases[] = {
@@ -769,8 +788,8 @@ TEST(ConcurrencyKeywords, AreNotIdentifiers) {
       {"class C { mutable: int; }\nfn main() -> int { return 0; }",
        "unexpected 'mutable'; expected a field ('name: Type;') or a method "
        "('fn') in the class body"},
-      {"class locked { n: int; }\nfn main() -> int { return 0; }",
-       "unexpected 'locked'; expected a class name after 'class'"},
+      {"class mutex { n: int; }\nfn main() -> int { return 0; }",
+       "unexpected 'mutex'; expected a class name after 'class'"},
       {"class C { n: int; }\nfn main() -> int { return C(1).lock; }",
        "unexpected 'lock'; expected a field or method name after '.'"},
       // `parallel` and `lock` start a statement, `await` and `move` an
@@ -797,4 +816,10 @@ TEST(Qualifiers, MutIsNoQualifier) {
   expectRejected("fn main() -> int {\n  let mutable = 2;\n  return 0;\n}\n",
                  "2:7: error: unexpected 'mutable'; expected a variable name "
                  "after 'let'");
+}
+
+// `mutex` is a keyword, and names nothing.
+TEST(Qualifiers, MutexIsNoName) {
+  expectRejected(inMain("let mutex = 2;"),
+                 "unexpected 'mutex'; expected a variable name after 'let'");
 }
