@@ -3,8 +3,8 @@
 // A Result<T, E> is the value an operation made, `Ok(value)`, or the error
 // saying why it could not, `Err(error)`: a tagged union
 // (docs/language/07-enums.md), taken apart with `match`.  A function of the
-// standard library that can fail returns a `Result<T, Error>`, its error an
-// ::error Error.
+// standard library that can fail returns a `Result<T, Status>`, its error an
+// ::error Status.
 //
 //   import ::io;
 //   ...
@@ -14,7 +14,7 @@
 //   }
 //
 // `ok` makes the Result of an operation that made a value, as `Result::Ok`
-// does, and `fail` one that failed with an ::error Error, as `Result::Err`
+// does, and `fail` one that failed with an ::error Status, as `Result::Err`
 // does.
 
 import ::error as err;
@@ -27,14 +27,14 @@ enum Result<T, E> {
 
 /// The Result of an operation that made @p value.  `E` is taken from the
 /// type the Result flows into (`return res::ok(n);` in a function returning a
-/// `Result<int, Error>`).
+/// `Result<int, Status>`).
 fn ok<T, E>(value: T) -> Result<T, E> {
   return Result::Ok(move value);
 }
 
 /// The Result of an operation that failed with @p error.  `T` is taken from
 /// the type the Result flows into (`return res::fail(e);` in a function
-/// returning a `Result<int, err::Error>`).
-fn fail<T>(error: err::Error) -> Result<T, err::Error> {
+/// returning a `Result<int, err::Status>`).
+fn fail<T>(error: err::Status) -> Result<T, err::Status> {
   return Result::Err(move error);
 }

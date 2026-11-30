@@ -875,7 +875,7 @@ counts as definitely assigned.
 
 ### Matching a `Result`
 
-`io::open()` returns a `res::Result<io::File, err::Error>` (module `::result`, see
+`io::open()` returns a `res::Result<io::File, err::Status>` (module `::result`, see
 [Result](../stdlib/result.md)): a [tagged union](07-enums.md#generic-enums) that is `Ok`,
 holding the file as its `value`, or `Err`, holding the `error` that says why the open
 failed. Match it in variant mode, binding each variant's fields:
@@ -908,7 +908,7 @@ match s.toInt() {
 
 ### Detecting end of input
 
-`readln()` returns a `res::Result<Str, err::Error>` that is `Err` at EOF (its error's code
+`readln()` returns a `res::Result<Str, err::Status>` that is `Err` at EOF (its error's code
 is then `EndOfFile`); the `Err` is matched by falling through to `_` (or an `Err` arm):
 
 ```pkn

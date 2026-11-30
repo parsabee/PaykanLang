@@ -1124,7 +1124,7 @@ Error:
 A buffer's `at`, `get` and `len` on a number type are read in place by the compiler, a bounds
 check and a load, with no call into the memory module and no count on the buffer's object,
 whether the buffer is the function's own or frozen in a box; `set` is still a call of the
-memory module's method (it checks the index and returns an `err::Error`).
+memory module's method (it checks the index and returns an `err::Status`).
 
 ### What a body can call
 

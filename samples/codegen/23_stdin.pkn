@@ -1,7 +1,7 @@
 // Sample 23 — Stdin
 //
 // io::stdin() is an io::File wrapping C's stdin.
-// Its reads are those of any File, each a res::Result<Str, err::Error>:
+// Its reads are those of any File, each a res::Result<Str, err::Status>:
 //   readln()        (`Ok` with the next line, `Err` with EndOfFile at EOF)
 //   readbytes(n)    (`Ok` with up to n bytes, `Err` with EndOfFile at EOF)
 //   read()          (`Ok` with all remaining input, `Err` with EndOfFile at EOF)

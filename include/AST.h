@@ -2704,12 +2704,11 @@ public:
 // type (counting a suppressed follow-on) and every enclosing check already
 // stays quiet for an operand in error.  Only the original error is reported.
 //
-// It is not a type a program can name (the standard library's error::Error
-// is a struct): a poisoned variable never type-checks as a valid value.  It has
-// no spelling, so it can never be named in source; it lives only in Sema's
-// symbol table and is never written into the AST, so it cannot reach the
-// lowering (a program with a poisoned binder always has an error).  One
-// canonical instance per ASTContext (ASTContext::getPoisonTy).
+// It is not a type a program can name: a poisoned variable never type-checks
+// as a valid value.  It has no spelling, so it can never be named in source;
+// it lives only in Sema's symbol table and is never written into the AST, so
+// it cannot reach the lowering (a program with a poisoned binder always has an
+// error).  One canonical instance per ASTContext (ASTContext::getPoisonTy).
 class PoisonType : public Type {
 public:
   explicit PoisonType(SourceLocation loc) : Type(NK_PoisonType, loc) {}

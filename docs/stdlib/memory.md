@@ -6,7 +6,7 @@ is the runtime's (the [containers](collections.md) keep their elements in buffer
 `take`](#moving-values-out-of-places-swap-replace-and-take), which move a value out of a
 field or another place that `move` does not take. A program imports the module with
 `import ::memory;` (or `import ::memory as mem;`). A buffer reports what goes wrong as an [`::error`](error.md)
-`Error` (in a [`::result`](result.md) `Result` when the operation makes a value), so a
+`Status` (in a [`::result`](result.md) `Result` when the operation makes a value), so a
 program that looks at the errors imports `::error` too (`import ::error as err;`).
 
 ```pkn
@@ -147,7 +147,7 @@ a a b 2 n
 ```
 
 What can go wrong is reported as an `::error` value, not a panic: the methods that can fail
-return an `err::Error` (or a `res::Result<T, err::Error>`) and leave the buffer unchanged
+return an `err::Status` (or a `res::Result<T, err::Status>`) and leave the buffer unchanged
 when they do.
 The errors are:
 
@@ -169,14 +169,14 @@ slot as a `view` and `get` hands over a clone, as a [container's](collections.md
 | `view fn len() -> unsigned` | The number of slots | |
 | `view fn at(i: unsigned) -> view T` | Slot `i` itself, read in place, nothing copied | panics `buffer index <i> out of bounds (len=<n>)`, or `buffer value <i> was never set` for an unset slot |
 | `view fn get(i: unsigned) -> T` | A clone of slot `i`'s value, to keep (Cloneable `T` only) | panics as `at` does |
-| `view fn copy(i: unsigned) -> res::Result<T, err::Error>` | A clone of slot `i`'s value, to keep (Cloneable `T` only) | `OutOfRange`, `NotFound` |
-| `fn set(i: unsigned, v: T) -> err::Error` | Stores `v`, which moves in, in slot `i`, dropping what it held | `OutOfRange` (and `v` is dropped) |
-| `fn push(v: T) -> err::Error` | Adds a slot at the end holding `v`, which moves in | `OutOfMemory` (and `v` is dropped) |
+| `view fn copy(i: unsigned) -> res::Result<T, err::Status>` | A clone of slot `i`'s value, to keep (Cloneable `T` only) | `OutOfRange`, `NotFound` |
+| `fn set(i: unsigned, v: T) -> err::Status` | Stores `v`, which moves in, in slot `i`, dropping what it held | `OutOfRange` (and `v` is dropped) |
+| `fn push(v: T) -> err::Status` | Adds a slot at the end holding `v`, which moves in | `OutOfMemory` (and `v` is dropped) |
 | `fn pop() -> T` | Removes the last slot and returns its value, which moves out | panics on an empty buffer (`buffer index 18446744073709551615 out of bounds (len=0)`: the index `len() - 1` wraps) or an unset last slot (`buffer value <i> was never set`) |
-| `fn grow(by: unsigned) -> err::Error` | Adds `by` new slots at the end | `OutOfMemory` |
-| `fn reserve(n: unsigned) -> err::Error` | Makes the buffer at least `n` slots long, adding new slots at the end (a buffer already that long is unchanged) | `OutOfMemory` |
-| `fn shrink(by: unsigned) -> err::Error` | Drops the last `by` slots | `InvalidArgument` |
-| `fn swap(i: unsigned, j: unsigned) -> err::Error` | Exchanges slots `i` and `j`: each value moves to the other's slot | `OutOfRange`, then `NotFound` |
+| `fn grow(by: unsigned) -> err::Status` | Adds `by` new slots at the end | `OutOfMemory` |
+| `fn reserve(n: unsigned) -> err::Status` | Makes the buffer at least `n` slots long, adding new slots at the end (a buffer already that long is unchanged) | `OutOfMemory` |
+| `fn shrink(by: unsigned) -> err::Status` | Drops the last `by` slots | `InvalidArgument` |
+| `fn swap(i: unsigned, j: unsigned) -> err::Status` | Exchanges slots `i` and `j`: each value moves to the other's slot | `OutOfRange`, then `NotFound` |
 | `view fn clone() -> Buffer<T>` | A new buffer of clones of the values (Cloneable `T` only) | panics `out of memory: ...` when the slots cannot be allocated |
 
 `reserve(n)` changes `len()`: it is `grow(n - len())` when `n > len()`, not a request for

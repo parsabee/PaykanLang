@@ -13,7 +13,7 @@ import ::result as res;
 // one ended.
 
 /// The name of the code of @p r's error, `Ok` when it made a value.
-fn codeOf<T>(r: view res::Result<T, err::Error>) -> Str {
+fn codeOf<T>(r: view res::Result<T, err::Status>) -> Str {
   match r {
     v: Ok { return "Ok"; }
     e: Err { return err::name(e.error.code); }

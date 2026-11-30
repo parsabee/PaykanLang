@@ -4107,7 +4107,7 @@ private:
   /// (`Tmpl<...>(...)` by default).  The type parameters the arguments
   /// leave open are taken from @p expected, the type the call's value flows
   /// into, matched against the template's result type @p resultPattern
-  /// (`r: Result<int, Error> = ok(1)` gives `ok`'s `E`).  The arguments
+  /// (`r: Result<int, Status> = ok(1)` gives `ok`'s `E`).  The arguments
   /// @p argExprs, when given, are those the types are of: a cell of an
   /// array one gives as its handle goes to a parameter that is a cell
   /// (checkArrayCellArg).

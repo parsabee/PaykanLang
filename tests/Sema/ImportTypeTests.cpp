@@ -436,35 +436,35 @@ fn main() -> int { k = K(); f = Fine(); return 0; }
 // The import fails at its first clash, each clashing type reported, and the
 // module injects nothing: its functions, methods and aliases would name the
 // other module's type (`e::mk().code + 1` was "operator '+' is not defined
-// for types 'ErrorCode' and 'int'", `::error`'s `Error` field), so every
+// for types 'Code' and 'int'", `::error`'s `Status` field), so every
 // `e::` use is a follow-on of the import's errors.
 
 TEST(Module, AnImportWhoseTypeClashesInjectsNothing) {
   auto tmp = (paykan::test::tempDir() / "pkn_ms_clash_inject").string();
   std::filesystem::remove_all(tmp);
   writeFile(tmp, "lib/e.pkn",
-            "class Error { code: int; }\n"
-            "enum ErrorCode { X }\n"
+            "class Status { code: int; }\n"
+            "enum Code { X }\n"
             "class Fine { n: int; }\n"
-            "fn mk() -> Error { return Error(3); }\n"
+            "fn mk() -> Status { return Status(3); }\n"
             "fn fine() -> Fine { return Fine(1); }\n");
   auto main = writeFile(tmp, "main.pkn", R"(import ::io;
 import lib::e;
 fn main() -> int {
   x: int = e::mk().code + 1;
-  y = e::Error(4);
+  y = e::Status(4);
   io::println(Str(y.code) + Str(e::fine().n + e::Fine(2).n));
-  z: e::ErrorCode = e::ErrorCode::X;
+  z: e::Code = e::Code::X;
   return x;
 }
 )");
   auto r = semaCheckFile(main, tmp);
   EXPECT_FALSE(r.Ok);
   EXPECT_EQ(diagSummary(r.Diagnostics),
-            "main.pkn:2:1: error: import of module 'lib::e': enum 'ErrorCode' "
+            "main.pkn:2:1: error: import of module 'lib::e': enum 'Code' "
             "conflicts with a type of the same name declared by module "
             "'::error' (type names are global across imports)\n"
-            "main.pkn:2:1: error: import of module 'lib::e': class 'Error' "
+            "main.pkn:2:1: error: import of module 'lib::e': class 'Status' "
             "conflicts with a type of the same name declared by module "
             "'::error' (type names are global across imports)\n")
       << r.Diagnostics;

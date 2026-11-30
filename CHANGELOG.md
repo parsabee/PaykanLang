@@ -272,6 +272,20 @@ samples/concurrency/README.md.
   `paykan-logo-dark.svg` (the wordmark), `paykan-mark.svg` (the arrow alone) and
   `paykan-icon.svg` (the arrow on a tile, for avatars and icons); `paykan-logo.png` is a
   raster of the new wordmark.
+- **Breaking:** `::error`'s types are renamed, ahead of the builtin error results (#396):
+  `err::Error` is `err::Status` and `err::ErrorCode` is `err::Code`. Nothing else about them changes: the codes and their order, the
+  fields, `isOk()` and `message()`, and `none()`, `name(code)` and `fromErrno(errno)`, which
+  take and return the new types. The standard library's signatures follow (`io::open`
+  returns a `res::Result<io::File, err::Status>`, `f.write(s)` and `memory::Buffer`'s `set`,
+  `push` and the rest an `err::Status`), and a printed one reads `Status(code: NotFound,
+  msg: No such file or directory)`. The old names are simply unknown, with no message of
+  their own. Type names are global across an import graph, so where a program imports
+  `::error`, `::io`, `::memory`, `::collections` or `::result`, neither the program nor a
+  module it imports can declare its own `Status` or `Code`, as neither could declare an
+  `Error` or an `ErrorCode` (docs/stdlib/index.md). A library that declares a `Status` or
+  a `Code` and imports nothing compiles, and a program that imports it next to `::io`
+  does not (`import of module 'lib::st': struct 'Status' conflicts with a type of the same
+  name declared by module '::error'`).
 - The wording of the ownership and concurrency diagnostics is settled (#368). The table of
   docs/design/concurrency.md, "Diagnostics", is rewritten from what the compiler prints:
   each situation of the design that the language has, with its messages, 176 of them

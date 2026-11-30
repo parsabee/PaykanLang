@@ -3072,7 +3072,7 @@ void Sema::reportInstantiationClash(const ast::Decl *tmpl,
   auto site = InstantiationSites.find(instName);
   if (site == InstantiationSites.end() || site->second.Template == tmpl) {
     // A type an import gave the program, an instantiation of a template of
-    // another module (::io's `Result<Str, Error>`, of ::result's).
+    // another module (::io's `Result<Str, Status>`, of ::result's).
     const char *kind = Ctx.lookupClassType(instName)    ? "class"
                        : Ctx.lookupStructType(instName) ? "struct"
                        : Ctx.lookupEnumType(instName)   ? "enum"
