@@ -263,7 +263,7 @@ generic: ...`, `frontend::kGenericSuperclass`), after which the class body is
 still parsed.
 A method of an `impl` block and a `static fn` may have `typeParams` of their
 own, next to their type's: a generic method
-([language/13-generics.md](language/13-generics.md#generic-methods)).  Three
+([language/13-generics.md](language/13-generics.md#generic-methods)).  Four
 places take none, and `<` after the name is a syntax error there, each a
 text of `include/paykan/Frontend.h` that every frontend reports:
 
@@ -273,9 +273,15 @@ text of `include/paykan/Frontend.h` that every frontend reports:
   called directly`, `frontend::kGenericMethod`);
 - `__init__` (`'__init__' cannot have type parameters of its own: a type's
   constructor takes the type's`, `frontend::kGenericInit`);
+- `__deinit__` (`'__deinit__' cannot have type parameters of its own: it
+  runs when its object or value is destroyed, and no call gives it type
+  arguments`, `frontend::kGenericDeinit`);
 - a method of an `impl ... for` block (`a method of an 'impl ... for' block
   cannot have type parameters of its own: a trait's requirements have none`,
   `frontend::kGenericTraitImplMethod`).
+
+A type's `__init__` and `__deinit__` are told by their names wherever they
+are declared, in a class body and in an `impl ... for` block too.
 
 A trait's method takes none either (`a trait method cannot be generic`).
 A type parameter's bounds (`T: Showable + Into<int>`) name the traits its type

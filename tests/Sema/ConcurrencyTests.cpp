@@ -8,6 +8,7 @@
 
 #include "TestUtils.h"
 #include <gtest/gtest.h>
+#include <sstream>
 
 using namespace paykan::test;
 
@@ -3659,4 +3660,78 @@ fn main() -> int {
 }
 )");
   EXPECT_TRUE(ok.Ok) << ok.Diagnostics;
+}
+
+// A generic type's `__deinit__` reached through the fields of other
+// templates' instances: its error names each instantiation on the way, as
+// an error in the type's signature does, where it named the innermost
+// alone (its body is checked after the instantiations it was asked for
+// in).  A class's and a struct's, asked for from a body and from a field
+// of a class that is not generic.
+TEST(Concurrency, ADeinitsErrorNotesEveryInstantiation) {
+  // The errors and notes, one per line, without the file's name and the
+  // source shown under each.
+  auto summary = [](const std::string &diags) {
+    std::istringstream in(diags);
+    std::string out;
+    for (std::string line; std::getline(in, line);)
+      if (line.find(": error: ") != std::string::npos ||
+          line.find(": note: ") != std::string::npos)
+        out += line.substr(line.find(".pkn:") + 4) + "\n";
+    return out;
+  };
+  auto r = semaCheck(R"(class Counts { total: int; }
+fn bump(c: locked mutable Counts) { lock c as v: inout { v.total += 1; } }
+class Inner<T> { v: T; c: locked mutable Counts; }
+impl Inner<T> {
+  fn __deinit__() { lock self.c as v: inout { v.total += 1; } }
+}
+struct SInner<T> { v: T; c: locked mutable Counts; }
+impl SInner<T> {
+  fn __deinit__() { bump(self.c); }
+}
+class Mid<T> { i: Inner<T>?; s: SInner<T>?; }
+class Outer<T> { m: Mid<T>?; }
+fn main() -> int {
+  let o = Outer<int>(None);
+  return 0;
+}
+)");
+  EXPECT_FALSE(r.Ok);
+  const std::string chain =
+      ":12:18: note: in instantiation of 'Mid<int>' requested here\n"
+      ":14:11: note: in instantiation of 'Outer<int>' requested here\n";
+  EXPECT_EQ(summary(r.Diagnostics),
+            ":9:21: error: 'bump' may wait (it takes a lock); a '__deinit__' "
+            "cannot call it (it may run in a 'lock' block)\n"
+            ":11:30: note: in instantiation of 'SInner<int>' requested "
+            "here\n" +
+                chain +
+                ":5:21: error: a '__deinit__' cannot take a lock: it may run "
+                "in a 'lock' block\n"
+                ":11:16: note: in instantiation of 'Inner<int>' requested "
+                "here\n" +
+                chain)
+      << r.Diagnostics;
+
+  // An instance a field of a class asked for before the bodies are
+  // checked, a struct's on the way.
+  auto early = semaCheck(R"(class Counts { total: int; }
+class Inner<T> { v: T; c: locked mutable Counts; }
+impl Inner<T> {
+  fn __deinit__() { lock self.c as v: inout { v.total += 1; } }
+}
+class Mid<T> { i: Inner<T>?; }
+struct Outer<T> { m: Mid<T>?; }
+class Holder { o: Outer<int>?; }
+fn main() -> int { return 0; }
+)");
+  EXPECT_FALSE(early.Ok);
+  EXPECT_EQ(summary(early.Diagnostics),
+            ":4:21: error: a '__deinit__' cannot take a lock: it may run in a "
+            "'lock' block\n"
+            ":6:16: note: in instantiation of 'Inner<int>' requested here\n"
+            ":7:19: note: in instantiation of 'Mid<int>' requested here\n"
+            ":8:16: note: in instantiation of 'Outer<int>' requested here\n")
+      << early.Diagnostics;
 }

@@ -1198,13 +1198,16 @@ private:
       return fail(*shared, "(shared) takes no fields"), nullptr;
     // A free function, an `impl` block's method and a `static fn` are
     // generic, as the grammar has it (#353): a class body's method, a
-    // constructor and an `impl ... for` block's method are not.
+    // constructor, a deinitializer and an `impl ... for` block's method are
+    // not, the constructor and the deinitializer told by name first.
     if (!tparams.empty()) {
       std::string_view why;
-      if (kind == FuncKind::ClassMethod)
-        why = frontend::kGenericMethod;
-      else if (kind != FuncKind::Free && *name == names::kMethodInit)
+      if (kind != FuncKind::Free && *name == names::kMethodInit)
         why = frontend::kGenericInit;
+      else if (kind != FuncKind::Free && *name == names::kMethodDeinit)
+        why = frontend::kGenericDeinit;
+      else if (kind == FuncKind::ClassMethod)
+        why = frontend::kGenericMethod;
       else if (kind == FuncKind::TraitImplMethod && !isStatic)
         why = frontend::kGenericTraitImplMethod;
       if (!why.empty())

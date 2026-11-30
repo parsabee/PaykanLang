@@ -1402,14 +1402,21 @@ FuncDecl *Parser::parseFuncDecl(FuncKind kind) {
       return nullptr;
     // A free function, a method of an `impl` block and a `static fn` are
     // generic (#353).  A class body's method is virtual, a constructor
-    // takes its type's parameters, and an `impl ... for` block's methods
-    // are its trait's requirements: an error at the `<`.
+    // takes its type's parameters, a deinitializer runs where its value is
+    // destroyed, by no call, and an `impl ... for` block's methods are its
+    // trait's requirements: an error at the `<`.  The constructor and the
+    // deinitializer are told by name first: in a class body too, where
+    // the advice to move the method to an `impl` block would not do.  (A
+    // trait's requirement of the deinitializer's name is told it cannot be
+    // generic, below, as the AST reader tells it.)
+    const bool member = kind != FuncKind::Free && kind != FuncKind::Native;
     std::string_view why;
-    if (kind == FuncKind::ClassMethod)
-      why = kGenericMethod;
-    else if (name == names::kMethodInit && kind != FuncKind::Free &&
-             kind != FuncKind::Native)
+    if (member && name == names::kMethodInit)
       why = kGenericInit;
+    else if (member && !requirement && name == names::kMethodDeinit)
+      why = kGenericDeinit;
+    else if (kind == FuncKind::ClassMethod)
+      why = kGenericMethod;
     else if (kind == FuncKind::TraitImplMethod)
       why = kGenericTraitImplMethod;
     if (!why.empty()) {

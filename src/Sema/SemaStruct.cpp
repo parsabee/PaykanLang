@@ -652,7 +652,7 @@ ast::StructType *Sema::instantiateStruct(const std::string &name,
     if (!ok || !im->getTrait())
       continue;
     if (!ImplsChecked)
-      PendingTraitImpls.push_back({im, st, request, origin});
+      PendingTraitImpls.push_back({im, st, InstantiationStack, origin});
     else if (!checkTraitImpl(im, st))
       ok = false;
   }
@@ -669,6 +669,9 @@ ast::StructType *Sema::instantiateStruct(const std::string &name,
     pending.TypeParams.insert(*p);
   pending.Args = args;
   pending.Templates = InstantiatingTemplates;
+  // (Its own request is on the stack still.)
+  pending.Frames.assign(InstantiationStack.begin(),
+                        InstantiationStack.end() - 1);
   // Its blocks that wait are its own from here: before the outermost
   // instance is whole (making), which joins them.
   if (ok)

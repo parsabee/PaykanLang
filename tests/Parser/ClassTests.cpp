@@ -420,6 +420,25 @@ TEST(Class, MethodsAreNotGeneric) {
   EXPECT_TRUE(ok);
 }
 
+// A class body's `__init__` and `__deinit__` with type parameters are told
+// by their names, as in an `impl` block: a class body's method's error
+// would have them declared in an `impl` block, which takes them no more.
+TEST(Class, AnInitOrDeinitIsNotGenericByItsName) {
+  auto r = parseWithDiags("class A {\n"
+                          "  fn __init__<T>(x: int) {}\n"
+                          "  fn __deinit__<T: Showable>() {}\n"
+                          "}\n"
+                          "fn main() -> int { return 0; }\n");
+  EXPECT_FALSE(r.Ok);
+  ASSERT_EQ(r.Diags.size(), 2u) << r.Text;
+  EXPECT_EQ(r.Diags[0].Message, paykan::frontend::kGenericInit) << r.Text;
+  EXPECT_EQ(r.Diags[0].Loc.getLineStart(), 2u);
+  EXPECT_EQ(r.Diags[0].Loc.getColumnStart(), 14u);
+  EXPECT_EQ(r.Diags[1].Message, paykan::frontend::kGenericDeinit) << r.Text;
+  EXPECT_EQ(r.Diags[1].Loc.getLineStart(), 3u);
+  EXPECT_EQ(r.Diags[1].Loc.getColumnStart(), 16u);
+}
+
 // `final class Name { ... }` is a class no class extends; `final` goes
 // before `class` only, and is a keyword.
 TEST(Class, FinalGoesBeforeClassOnly) {

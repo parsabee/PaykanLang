@@ -176,3 +176,49 @@ TEST(Impl, MethodsAndStaticFnsAreGeneric) {
   EXPECT_EQ(r.Diags[1].Loc.getLineStart(), 5u);
   EXPECT_EQ(r.Diags[1].Loc.getColumnStart(), 19u);
 }
+
+// A `__deinit__` takes no type parameters, as a constructor takes none: it
+// runs when its object or value is destroyed, and no call gives it type
+// arguments.  An error at the `<` wherever one is declared: a method, a
+// `view fn` or a `static fn` of an `impl` block, a generic type's block,
+// bounded or not, an `impl ... for` block (said by name, as `__init__`),
+// with bounds of its own or none.  It was taken for a generic method, which
+// no call named, and never ran.  A trait's requirement of the name is told
+// it cannot be generic, as any; a free function of the name is a function
+// as any other.
+TEST(Impl, ADeinitHasNoTypeParameters) {
+  auto r = parseWithDiags("impl A {\n"
+                          "  fn __deinit__<T>() {}\n"
+                          "}\n"
+                          "impl Box<T> {\n"
+                          "  view fn __deinit__<U: Showable>() {}\n"
+                          "}\n"
+                          "impl Box<T: Hashable> {\n"
+                          "  static fn __deinit__<U>() {}\n"
+                          "}\n"
+                          "impl Showable for A {\n"
+                          "  fn __deinit__<T>() {}\n"
+                          "}\n"
+                          "trait Tr {\n"
+                          "  fn __deinit__<T>();\n"
+                          "}\n"
+                          "fn main() -> int { return 0; }\n");
+  EXPECT_FALSE(r.Ok);
+  ASSERT_EQ(r.Diags.size(), 5u) << r.Text;
+  const unsigned lines[] = {2, 5, 8, 11, 14}, columns[] = {16, 21, 23, 16, 3};
+  for (size_t i = 0; i < r.Diags.size(); ++i) {
+    EXPECT_EQ(r.Diags[i].Message, i < 4 ? paykan::frontend::kGenericDeinit
+                                        : "a trait method cannot be generic")
+        << r.Text;
+    EXPECT_EQ(r.Diags[i].Loc.getLineStart(), lines[i]) << r.Text;
+    EXPECT_EQ(r.Diags[i].Loc.getColumnStart(), columns[i]) << r.Text;
+  }
+  auto [ok, driver] = parse("impl A {\n"
+                            "  fn __deinit__() {}\n"
+                            "}\n"
+                            "fn __deinit__<T>(x: T) {}\n"
+                            "fn main() -> int { return 0; }\n");
+  ASSERT_TRUE(ok);
+  const auto &methods = driver->getRoot()->getImplDecls()[0]->getMethods();
+  EXPECT_TRUE(methods[0]->getTypeParams().empty());
+}

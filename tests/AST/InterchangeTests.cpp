@@ -2095,11 +2095,14 @@ TEST(Interchange, NativeAndStaticOnlyWhereTheGrammarHasThem) {
 
 // A free function, an `impl` block's method and a `static fn` are generic,
 // as the grammar has it (#353).  A class body's method (pure virtual or
-// not), a constructor and a method of an `impl ... for` block with type
-// parameters of their own get the recursive-descent frontend's errors.
+// not), a constructor, a deinitializer and a method of an `impl ... for`
+// block with type parameters of their own get the recursive-descent
+// frontend's errors, the constructor's and the deinitializer's wherever
+// they are declared.
 TEST(Interchange, WhichFunctionsAreGeneric) {
   const std::string method(paykan::frontend::kGenericMethod);
   const std::string init(paykan::frontend::kGenericInit);
+  const std::string deinit(paykan::frontend::kGenericDeinit);
   const std::string traitImpl(paykan::frontend::kGenericTraitImplMethod);
   struct Case {
     const char *Text;
@@ -2119,6 +2122,24 @@ TEST(Interchange, WhichFunctionsAreGeneric) {
        "(methods (fn \"toString\" (type-params \"T\") (params) "
        "(named-type \"Str\") (block) (qual view))))))",
        traitImpl},
+      {"(paykan-ast 1 (unit (impl \"A\" (methods (fn \"__deinit__\" "
+       "(type-params \"T\") (params) _ (block))))))",
+       deinit},
+      {"(paykan-ast 1 (unit (impl \"A\" (methods (fn \"__deinit__\" "
+       "(type-params \"T\") (params) _ (block) (qual static))))))",
+       deinit},
+      {"(paykan-ast 1 (unit (impl \"A\" (for (named-type \"Showable\")) "
+       "(methods (fn \"__deinit__\" (type-params \"T\") (params) _ "
+       "(block))))))",
+       deinit},
+      {"(paykan-ast 1 (unit (class \"A\" \"\" (type-params) (fields) "
+       "(methods (fn \"__deinit__\" (type-params \"T\") (params) _ "
+       "(block))))))",
+       deinit},
+      {"(paykan-ast 1 (unit (class \"A\" \"\" (type-params) (fields) "
+       "(methods (fn \"__init__\" (type-params \"T\") (params) _ "
+       "(block))))))",
+       init},
   };
   for (const Case &c : cases) {
     ast::ASTContext ctx;
@@ -2155,6 +2176,13 @@ TEST(Interchange, WhichFunctionsAreGeneric) {
   EXPECT_EQ(*methods[1]->getTypeParams()[0], "U");
   ASSERT_EQ(methods[2]->getTypeParams().size(), 1u);
   EXPECT_TRUE(methods[2]->isStatic());
+  // A free function of the deinitializer's name is any function.
+  ast::ASTContext freeCtx;
+  EXPECT_NE(read("(paykan-ast 1 (unit (fn \"__deinit__\" (type-params "
+                 "\"T\") (params) _ (block))))",
+                 freeCtx, error),
+            nullptr)
+      << error;
 }
 
 // A class's superclass with type arguments, which the grammar does not

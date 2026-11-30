@@ -7134,8 +7134,7 @@ bool Sema::inferResultOf(const std::string &name, ast::SourceLocation loc) {
   fn.State = Inference::InProgress;
   bool ok;
   if (const PendingInstantiation *p = fn.Instance.get()) {
-    InstantiationStack.push_back(
-        {p->Name, p->RequestLoc, p->RequestFile, p->RequestLines});
+    const size_t outer = enterPendingBody(*p);
     InstanceFrames[fn.Decl] = InstantiationStack;
     CurrentTypeParams = &p->TypeParams;
     CurrentInstantiationDepth = p->Depth;
@@ -7147,7 +7146,7 @@ bool Sema::inferResultOf(const std::string &name, ast::SourceLocation loc) {
       ok = visitFuncDecl(fn.Decl);
     }
     InstantiatingTemplates = std::move(savedTemplates);
-    InstantiationStack.pop_back();
+    InstantiationStack.resize(outer);
   } else {
     InstanceCode program(*this, nullptr); // the program's own function
     ok = visitFuncDecl(fn.Decl);
