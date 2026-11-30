@@ -949,6 +949,34 @@ wrote into the cell, which then aborted the next `lock`. All three are now `'c' 
   `ErrorsInAnImportedTemplateNameEveryNameByItsModule`,
   `AdviceInAnImportedTemplateIsCodeItsModuleCanWrite`; tests/Sema/ImportTypeTests.cpp,
   `AHiddenQualifierIsShownAsTheModulesPath`).
+- A program's generic function named like an imported template (`fn Buffer<T>` next to
+  `::memory`'s `Buffer`), instantiated with the same arguments before the template was,
+  stopped the compiler at the template's instance with an assertion (`constructor would
+  overwrite a registered function`), also when the archetype check made the two, for
+  templates nothing instantiates (such a module could not be compiled at all); an enum's
+  instance (`res::Result<int, int>`) was accepted there; and a type the function's own
+  signature made (`fn Buffer<T>(x: T) -> mem::Buffer<T>`) had its constructor replaced by the
+  function, which gave unrelated errors or none. Either way round it is one error now, as it
+  was with the template's instance first: `instantiation 'Buffer<int>' of '::memory::Buffer'
+  conflicts with the instantiation 'Buffer<int>' of the generic function 'Buffer'`, and `function
+  'Buffer<int>' conflicts with an imported type of the same name` for the signature's. A type
+  instance that failed, this way or another (`... conflicts with an imported enum of the same
+  name`), asked for again no longer adds `cannot determine type of initializer for variable
+  'c'`. The archetype check takes the function's instances apart from the template's: after a
+  template naming `mem::Buffer<T>` in its signature or a field, or after the template's
+  instance in the same body, the function's instance failed there, so a copy of an unbounded
+  `T` in the function, or in that call, was accepted. A `Copyable` parameter's stand-in whose
+  instance is named like one of the program's (`mem::Box<int>` beside the call `Box<int>(3)`,
+  or the function's `Box<int>` beside `mem::Box<int>(3)`) makes an instance of the check's own,
+  under a name of its own, in a signature, a body, a field or an `impl` block alike: a
+  struct's or a class's stopped the compiler, the function's failed and left the template
+  unchecked, and an enum's was made under the function's name, which a module then exported
+  in place of the function, so that an importer failed (`the fields of variant 'Ok' of enum
+  'Result<int, int>' are missing`) (src/Sema/SemaStruct.cpp, SemaClass.cpp, Sema.cpp;
+  tests/Sema/GenericsTests.cpp, `AFunctionNamedLikeAnImportedTemplateIsOneErrorEitherWay`;
+  tests/Sema/ArchetypeTests.cpp, `AFunctionNamedLikeAnImportedTemplateIsCheckedApart` and
+  `AStandInNamedLikeOneOfTheProgramsInstancesIsTheChecks`; tests/Driver/PkmTests.cpp,
+  `AStandInNamedLikeAFunctionLeavesTheFunction`).
 
 ### Removed
 

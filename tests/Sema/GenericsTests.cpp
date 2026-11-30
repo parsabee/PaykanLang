@@ -2559,12 +2559,14 @@ TEST(Generics, AnInstantiationNamedLikeAnotherTemplatesIsOneError) {
                   "int>' of '::collections::_Table'"))
       << table.Diagnostics;
   // An instantiation an import gives the program: the note is at the
-  // import, and at the template when the program sees it.
+  // import, and at the template when the program sees it.  Asked for again,
+  // it adds nothing (it was 'cannot determine type of initializer').
   const std::string result =
       "enum Result<T, E> { Ok(value: T), Err(error: E) }\n"
       "fn main() -> int {\n"
       "  let r = Result<Str, err::Error>::Ok(\"x\");\n"
       "  match r { v: Ok { io::println(v.value); } e: Err { } }\n"
+      "  let s = Result<Str, err::Error>::Ok(\"y\");\n"
       "  return 0;\n"
       "}\n";
   const std::string imported =
@@ -2587,6 +2589,231 @@ TEST(Generics, AnInstantiationNamedLikeAnotherTemplatesIsOneError) {
                 "result.pkn: note: '::result::Result' is declared here\n" +
                 through)
       << r.Diagnostics;
+  std::filesystem::remove_all(dir);
+}
+
+namespace {
+/// The errors and notes of @p diags, each with its file's last component.
+std::string diagSummary(const std::string &diags) {
+  std::istringstream in(diags);
+  std::string out;
+  for (std::string line; std::getline(in, line);) {
+    size_t kind = line.find(": error: ");
+    if (kind == std::string::npos)
+      kind = line.find(": note: ");
+    if (kind == std::string::npos)
+      continue;
+    const size_t slash = line.rfind('/', kind);
+    out += (slash == std::string::npos ? line : line.substr(slash + 1)) + "\n";
+  }
+  return out;
+}
+} // namespace
+
+// A program's generic function named like an imported template (`fn
+// Buffer<T>` and `::memory`'s `Buffer`) may be declared, but the two
+// instantiated with the same arguments are both `Buffer<int>`: a struct's or
+// a class's constructor goes by its name, and a function may not be named
+// like a type.  It is one error in either order, however often the second is
+// asked for.  With the function's first, the constructor stopped the
+// compiler (an assertion in declareConstructor), and an enum's instance,
+// which has no constructor, was accepted; each later request of the failed
+// type was 'cannot determine type of initializer' too.
+TEST(Generics, AFunctionNamedLikeAnImportedTemplateIsOneErrorEitherWay) {
+  auto dir = paykan::test::tempDir() / "pkn_sema_fn_inst_clash";
+  std::filesystem::remove_all(dir);
+  auto check = [&](const std::string &src) {
+    return semaCheckFile(writeProjectFile(dir, "input.pkn", src));
+  };
+  struct Named {
+    const char *Import, *Fn, *Call, *Use, *Inst, *Base, *Tmpl;
+  };
+  for (const Named &n :
+       {Named{"import ::memory as mem;\n", "fn Buffer<T>(x: T) -> T",
+              "Buffer<int>(5)", "mem::Buffer<int>()", "Buffer<int>", "Buffer",
+              "::memory::Buffer"},
+        Named{"import ::memory as mem;\n", "fn Box<T>(x: T) -> T",
+              "Box<int>(5)", "mem::Box(7)", "Box<int>", "Box", "::memory::Box"},
+        Named{"import ::result as res;\n", "fn Result<T, E>(x: T, y: E) -> T",
+              "Result<int, int>(5, 6)", "res::Result<int, int>::Ok(1)",
+              "Result<int, int>", "Result", "::result::Result"}}) {
+    auto program = [&](const char *first, const char *second) {
+      return std::string(n.Import) + n.Fn +
+             " { return x; }\n"
+             "fn main() -> int {\n"
+             "  let a = " +
+             first + ";\n  let b = " + second + ";\n  let c = " + second +
+             ";\n  return 0;\n}\n";
+    };
+    // The function's instance first: the type's request is the error.
+    auto r = check(program(n.Call, n.Use));
+    EXPECT_EQ(r.ErrorCount, 1u) << r.Diagnostics;
+    EXPECT_EQ(diagSummary(r.Diagnostics),
+              std::string("input.pkn:5:11: error: instantiation '") + n.Inst +
+                  "' of '" + n.Tmpl + "' conflicts with the instantiation '" +
+                  n.Inst + "' of the generic function '" + n.Base + "'\n")
+        << r.Diagnostics;
+    // The type's instance first: the function's is the error, its name taken
+    // by the constructor or the enum.
+    r = check(program(n.Use, n.Call));
+    EXPECT_EQ(r.ErrorCount, 1u) << r.Diagnostics;
+    EXPECT_EQ(diagSummary(r.Diagnostics),
+              std::string(n.Base) == "Result"
+                  ? std::string("input.pkn:2:1: error: function '") + n.Inst +
+                        "' conflicts with an imported type of the same "
+                        "name\ninput.pkn:5:11: note: in instantiation of '" +
+                        n.Inst + "' requested here\n"
+                  : std::string("input.pkn:5:11: error: instantiation '") +
+                        n.Inst +
+                        "' conflicts with an imported function of the same "
+                        "name\n")
+        << r.Diagnostics;
+  }
+
+  // The function's own signature makes the type: the function, registered
+  // after it, replaced the constructor (and an enum's instance was
+  // accepted).
+  struct Signature {
+    const char *Import, *Fn, *Call, *Inst;
+  };
+  for (const Signature &s :
+       {Signature{"import ::memory as mem;\n",
+                  "fn Buffer<T>(x: T) -> mem::Buffer<T> { return "
+                  "mem::Buffer<T>(); }\n",
+                  "Buffer<int>(1)", "Buffer<int>"},
+        Signature{"import ::memory as mem;\n",
+                  "fn Box<T: ValueType>(x: T) -> mem::Box<T> { return "
+                  "mem::Box<T>(move x); }\n",
+                  "Box<int>(1)", "Box<int>"},
+        Signature{"import ::result as res;\n",
+                  "fn Result<T, E>(x: T, y: E) -> res::Result<T, E> { "
+                  "return res::Result<T, E>::Ok(move x); }\n",
+                  "Result<int, int>(1, 2)", "Result<int, int>"}}) {
+    auto r = check(std::string(s.Import) + s.Fn +
+                   "fn main() -> int {\n  let b = " + s.Call +
+                   ";\n  return 0;\n}\n");
+    EXPECT_EQ(r.ErrorCount, 1u) << r.Diagnostics;
+    EXPECT_EQ(diagSummary(r.Diagnostics),
+              std::string("input.pkn:2:1: error: function '") + s.Inst +
+                  "' conflicts with an imported type of the same name\n"
+                  "input.pkn:4:11: note: in instantiation of '" +
+                  s.Inst + "' requested here\n")
+        << r.Diagnostics;
+  }
+
+  // The type made after the function's instance, in a signature or a body
+  // checked later: an instance's signature, a generic class's field, an
+  // instance's body.
+  const std::string box = "import ::memory as mem;\n"
+                          "fn Box<T>(x: T) -> T { return x; }\n";
+  const std::string clash =
+      ": error: instantiation 'Box<int>' of '::memory::Box' conflicts with the "
+      "instantiation 'Box<int>' of the generic function 'Box'\n";
+  struct Later {
+    const char *Decl, *Error, *Request, *Note;
+  };
+  for (const Later &l :
+       {Later{"fn make<T: ValueType>(v: T) -> mem::Box<T> { return "
+              "mem::Box(move v); }\n",
+              "input.pkn:3:1", "make<int>", "input.pkn:6:11"},
+        Later{"class Holder<T: ValueType> { b: mem::Box<T>; }\n"
+              "impl Holder<T> { fn __init__(v: T) { self.b = "
+              "mem::Box(move v); } }\n",
+              "input.pkn:3:30", "Holder<int>", "input.pkn:7:11"},
+        Later{"fn make<T: ValueType>(v: T) -> int { let b = "
+              "mem::Box<T>(move v); return 0; }\n",
+              "input.pkn:3:46", "make<int>", "input.pkn:6:11"}}) {
+    auto r = check(box + l.Decl +
+                   "fn main() -> int {\n"
+                   "  let a = Box<int>(5);\n"
+                   "  let h = " +
+                   l.Request + "(1);\n  return a;\n}\n");
+    EXPECT_EQ(r.ErrorCount, 1u) << r.Diagnostics;
+    EXPECT_EQ(diagSummary(r.Diagnostics), l.Error + clash + l.Note +
+                                              ": note: in instantiation of '" +
+                                              l.Request + "' requested here\n")
+        << r.Diagnostics;
+  }
+  // The failed type asked for again in another instance's signature: that
+  // instance fails with it, and reports nothing of its own.
+  auto r = check(box + "fn make<T: ValueType>(v: T) -> mem::Box<T>? { return "
+                       "None; }\n"
+                       "fn main() -> int {\n"
+                       "  let a = Box<int>(5);\n"
+                       "  let b = mem::Box<int>(2);\n"
+                       "  let c = make<int>(3);\n"
+                       "  return a;\n}\n");
+  EXPECT_EQ(r.ErrorCount, 1u) << r.Diagnostics;
+  EXPECT_EQ(diagSummary(r.Diagnostics), "input.pkn:6:11" + clash)
+      << r.Diagnostics;
+  std::filesystem::remove_all(dir);
+}
+
+// What a generic function named like an imported template may do: be
+// instantiated with other arguments than the template, sit with the
+// template's instance in a template of the program's that nothing
+// instantiates (the archetype check made both there, and stopped the
+// compiler in declareConstructor), or be another module's, whose instances
+// are that module's (`fns::Buffer<int>`).
+TEST(Generics, AFunctionNamedLikeAnImportedTemplateCoexistsApart) {
+  auto dir = paykan::test::tempDir() / "pkn_sema_fn_inst_apart";
+  std::filesystem::remove_all(dir);
+  auto check = [&](const std::string &src) {
+    return semaCheckFile(writeProjectFile(dir, "input.pkn", src));
+  };
+  const std::string memory = "import ::io;\nimport ::memory as mem;\n";
+  for (const std::string &src :
+       {// Other arguments.
+        memory + "fn Buffer<T>(x: T) -> T { return x; }\n"
+                 "fn main() -> int {\n"
+                 "  let a = Buffer<int>(5);\n"
+                 "  b = mem::Buffer<float>();\n"
+                 "  b.push(2.5);\n"
+                 "  io::println(Str(a) + \" \" + Str(b.len()));\n"
+                 "  return 0;\n}\n",
+        // Both in a template no one instantiates, either way round.
+        memory + "fn Buffer<T>(x: T) -> T { return x; }\n"
+                 "fn both<T>(x: T) -> T {\n"
+                 "  let b = mem::Buffer<T>();\n"
+                 "  return Buffer<T>(move x);\n}\n"
+                 "fn main() -> int { return 0; }\n",
+        memory + "fn Box<T>(x: T) -> T { return x; }\n"
+                 "fn both<T: ValueType>(x: T) -> T {\n"
+                 "  let a = Box<T>(move x);\n"
+                 "  let b = mem::Box<T>(a.clone());\n"
+                 "  return a;\n}\n"
+                 "fn main() -> int { return 0; }\n",
+        // The check stands `int` in for a `Copyable` parameter: its
+        // `mem::Buffer<int>` is named like the program's own `Buffer<int>`.
+        memory + "fn Buffer<T>(x: T) -> T { return x; }\n"
+                 "fn both<T: Copyable, U>(x: T, u: U) -> U {\n"
+                 "  let b = mem::Buffer<T>();\n"
+                 "  return u;\n}\n"
+                 "fn main() -> int {\n"
+                 "  io::println(Str(Buffer<int>(5)));\n"
+                 "  return 0;\n}\n",
+        memory + "fn Box<T>(x: T) -> T { return x; }\n"
+                 "fn both<T: Copyable + ValueType, U>(x: T, u: U) -> U {\n"
+                 "  let b = mem::Box<T>(x);\n"
+                 "  return u;\n}\n"
+                 "fn main() -> int {\n"
+                 "  io::println(Str(Box<int>(5)));\n"
+                 "  return 0;\n}\n"}) {
+    auto r = check(src);
+    EXPECT_TRUE(r.Ok) << src << "\n" << r.Diagnostics;
+  }
+  // Another module's `Buffer<T>`, either way round.
+  writeProjectFile(dir, "lib/fns.pkn",
+                   "fn Buffer<T>(x: T) -> T { return x; }\n");
+  for (const char *body : {"  let a = fns::Buffer<int>(5);\n"
+                           "  let b = mem::Buffer<int>();\n",
+                           "  let b = mem::Buffer<int>();\n"
+                           "  let a = fns::Buffer<int>(5);\n"}) {
+    auto r = check(memory + "import lib::fns;\nfn main() -> int {\n" + body +
+                   "  io::println(Str(a) + \" \" + Str(b.len()));\n"
+                   "  return 0;\n}\n");
+    EXPECT_TRUE(r.Ok) << body << "\n" << r.Diagnostics;
+  }
   std::filesystem::remove_all(dir);
 }
 

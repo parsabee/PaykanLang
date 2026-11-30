@@ -288,6 +288,14 @@ reached through any of its imports (`enum 'Node' conflicts with an imported type
 name`); the name then means that declaration, whose uses in the file (`n: Node`,
 `Node::Leaf`) are not reported again either. A generic type is not reached by its name: its instantiations are
 (`Box<int>`), spelled through its module (`m::Box<int>`), so a file may declare its own `Box`.
+A generic function `Box<T>` of its own is an error only where it and `m::Box` are instantiated
+with the same arguments, both `Box<int>`, and the one asked for second is the error:
+`m::Box<int>` after the function's (`instantiation 'Box<int>' of 'm::Box' conflicts with the
+instantiation 'Box<int>' of the generic function 'Box'`); the function's after a class's or a
+struct's, whose constructor has the name (`instantiation 'Box<int>' conflicts with an imported
+function of the same name`); and the function's after an enum's, as every instance of a
+function whose own signature names `m::Box<T>` is (`function 'Box<int>' conflicts with an
+imported type of the same name`).
 
 ```pkn
 // file: geometry/point.pkn

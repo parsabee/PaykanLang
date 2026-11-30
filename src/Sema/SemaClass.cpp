@@ -2753,6 +2753,21 @@ std::string Sema::instantiationName(const std::string &templateName,
   return s + ">";
 }
 
+std::string Sema::typeInstanceName(const std::string &templateName,
+                                   const std::vector<ast::Type *> &args) const {
+  std::string name = instantiationName(templateName, args);
+  // A stand-in of the archetype check may ask for an instance named like
+  // one of the module's function instances (`res::Result<int, int>` beside
+  // the call `Result<int, int>(1, 2)` of `fn Result<T, E>`), which no
+  // instance of the template that asks need be: the check's goes by a name
+  // of its own, under a qualifier no source can spell, as its own instances
+  // of the functions do (instantiateFunction).  (A type's constructor has
+  // the type's name: that is the instance itself, made already.)
+  if (Archetypes && lookupFunction(name) && !Ctx.lookupType(name))
+    name.insert(0, std::string(names::kArchetypePrefix) + names::kQualSep);
+  return name;
+}
+
 const Sema::ModuleTemplates *Sema::foreignOrigin(const ast::Decl *tmpl) const {
   auto it = ForeignTemplates.find(tmpl);
   return it == ForeignTemplates.end() ? nullptr : it->second;
@@ -3105,6 +3120,29 @@ void Sema::reportInstantiationClash(const ast::Decl *tmpl,
   Diags.setSourceInfo(file, lines);
 }
 
+void Sema::reportFunctionClash(const ast::Decl *tmpl,
+                               const std::string &instName,
+                               ast::SourceLocation loc) {
+  if (!ReportedInstantiationClashes.insert(instName).second) {
+    ++SuppressedFollowOns;
+    return;
+  }
+  const ModuleTemplates *origin = foreignOrigin(tmpl);
+  const std::string shown =
+      origin ? origin->Module + names::kQualSep + templateDeclName(tmpl)
+             : templateDeclName(tmpl);
+  // Another module's generic function is instantiated under its hidden
+  // qualifier (instantiateFunction): the function is this module's.
+  auto fn = FuncInstantiations.find(instName);
+  const std::string other =
+      fn != FuncInstantiations.end() && fn->second
+          ? "the instantiation '" + instName + "' of the generic function '" +
+                instName.substr(0, instName.find('<')) + "'"
+          : std::string("a function of the same name");
+  error(loc, "instantiation '" + instName + "' of '" + shown +
+                 "' conflicts with " + other);
+}
+
 void Sema::reportNoClassTemplate(const std::string &name, bool isClass,
                                  ast::SourceLocation loc) {
   if (ErroneousNames.count(name) || isFailedImportUse(name))
@@ -3154,7 +3192,7 @@ ast::ClassType *Sema::instantiateClass(const std::string &name,
   // Class names are global across imports, so an instantiation is named by
   // its template's own name, however it was spelled here.
   const ModuleTemplates *origin = foreignOrigin(tmpl);
-  const std::string instName = instantiationName(tmpl->getName(), args);
+  const std::string instName = typeInstanceName(tmpl->getName(), args);
   noteInstantiationRequest(instName);
   if (auto cIt = ClassInstantiations.find(instName);
       cIt != ClassInstantiations.end()) {
@@ -3162,8 +3200,11 @@ ast::ClassType *Sema::instantiateClass(const std::string &name,
     // template's of the same name.
     auto info = cIt->second ? ClassInstantiationInfo.find(cIt->second)
                             : ClassInstantiationInfo.end();
-    if (info == ClassInstantiationInfo.end() || info->second.Template == tmpl)
+    if (info == ClassInstantiationInfo.end() || info->second.Template == tmpl) {
+      if (!cIt->second)
+        ++SuppressedFollowOns; // reported at its first request
       return cIt->second;
+    }
     reportInstantiationClash(tmpl, instName, loc);
     return nullptr;
   }
@@ -3199,6 +3240,14 @@ ast::ClassType *Sema::instantiateClass(const std::string &name,
     // A struct (or another type) of that name, from a template of another
     // module or declared outright: the same rule as for a struct template.
     reportInstantiationClash(tmpl, instName, loc);
+    ClassInstantiations[instName] = nullptr;
+    return nullptr;
+  }
+  if (lookupFunction(instName)) {
+    // The module's own generic function of the template's name, instantiated
+    // with these arguments (`fn Box<T>` and `mem::Box<int>`): the
+    // constructor would take its place.
+    reportFunctionClash(tmpl, instName, loc);
     ClassInstantiations[instName] = nullptr;
     return nullptr;
   }
@@ -3449,6 +3498,17 @@ std::string Sema::instantiateFunction(const std::string &name,
                                       names::kQualSep +
                                       instantiationName(tmpl->getName(), args)
                                 : instantiationName(name, args);
+  // The archetype check's instance of one of the module's own templates
+  // goes by a name of its own when it holds an archetype (`Buffer<%T>`, as
+  // another template's `mem::Buffer<T>` is there too) or a type has its
+  // name (`Buffer<int>`, a stand-in's, beside the program's
+  // `mem::Buffer<int>`): no instance of the program need be both, and the
+  // second would fail, leaving its template unchecked.  The check's type
+  // instances give way likewise (typeInstanceName).
+  if (Archetypes && !origin &&
+      (instName.find(names::kArchetypePrefix) != std::string::npos ||
+       Ctx.lookupType(instName)))
+    instName.insert(0, names::kArchetypePrefix);
   noteInstantiationRequest(instName);
   if (auto fIt = FuncInstantiations.find(instName);
       fIt != FuncInstantiations.end()) {
