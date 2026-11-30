@@ -651,6 +651,7 @@ Val ModuleLowering::visitStructDecl(ast::StructDecl *node) {
   return lowerStructDecl(node);
 }
 Val ModuleLowering::visitTraitDecl(ast::TraitDecl *) { return Val(); }
+Val ModuleLowering::visitErrorSetDecl(ast::ErrorSetDecl *) { return Val(); }
 Val ModuleLowering::visitMethodDecl(ast::MethodDecl *) { return Val(); }
 Val ModuleLowering::visitImportDecl(ast::ImportDecl *) { return Val(); }
 Val ModuleLowering::visitClassDecl(ast::ClassDecl *node) {
@@ -665,6 +666,12 @@ Val ModuleLowering::emitExpr(ast::Expr *expr) { return Emitter.visit(expr); }
 // -- Ownership predicates
 
 bool ModuleLowering::exprAlreadyShared(ast::Expr *expr) const {
+  // `try e` of the result `e` is a +1 box (emitCovered); any other is its
+  // operand's value.
+  if (auto *t = ast::dyn_cast<ast::TryExpr>(expr))
+    return unwrapsOperand(t) ? expr->getResolvedType() &&
+                                   ast::isCountedRef(expr->getResolvedType())
+                             : exprAlreadyShared(t->getOperand());
   // An optional of a value type is a value, never a box.
   if (valueOptionalType(expr))
     return false;
@@ -709,6 +716,9 @@ bool ModuleLowering::exprAlreadyShared(ast::Expr *expr) const {
 }
 
 bool ModuleLowering::exprProducesFreshBox(ast::Expr *expr) const {
+  if (auto *t = ast::dyn_cast<ast::TryExpr>(expr))
+    return unwrapsOperand(t) ? exprAlreadyShared(expr)
+                             : exprProducesFreshBox(t->getOperand());
   if (valueOptionalType(expr))
     return false;
   // A held read of a reference is retained (noteHeldReads,
@@ -756,6 +766,9 @@ bool ModuleLowering::exprProducesFreshBox(ast::Expr *expr) const {
       else
         break;
     }
+    // The success a `try` takes out is a temporary's (emitCovered).
+    if (ast::isa<ast::TryExpr>(root))
+      return exprAlreadyShared(expr);
     if (auto *ma = ast::dyn_cast<ast::MemberAccessExpr>(root))
       return exprAlreadyShared(expr) && exprProducesFreshBox(ma->getReceiver());
     if (root->isInoutResult())
@@ -1150,8 +1163,12 @@ Val ModuleLowering::visitAssignStmt(ast::AssignStmt *node) {
     return Val();
   }
   // A value held in memory: a new variable holding a copy, or its bytes
-  // replaced.
-  if (ast::Type *ty = node->getValue()->getResolvedType(); ast::isMemType(ty)) {
+  // replaced.  (A value converted into a result, or into the optional of
+  // one, is the carrier made of it.)
+  ast::Expr *value = node->getValue();
+  if (ast::Type *ty =
+          isResultWrap(value) ? memTypeOf(value) : value->getResolvedType();
+      ast::isMemType(ty)) {
     const std::string &name = node->getVarName();
     if (!CurrentScope->findOwner(name)) {
       declareMemVar(name, ty, node->getValue());
@@ -1247,6 +1264,31 @@ Val ModuleLowering::visitReturnStmt(ast::ReturnStmt *node) {
     const ast::Expr *Saved;
     ~RestoreTail() { Slot = Saved; }
   } restoreTail{TailReturn, savedTail};
+  // `return;` of a `! E` function: the success, with no value.
+  if (!node->getReturnValue() && returnsNoValueResult()) {
+    emitSuccessNoValue(/*cleanup=*/true);
+    return Val();
+  }
+  // A result whose value holds a `try`: built where the failure edge, which
+  // writes the result, cannot reach, then moved there (LoweringErrors.cpp).
+  if (node->getReturnValue() && isResultType(CurrentFuncReturnASTType) &&
+      containsTry(node->getReturnValue())) {
+    TryHoldMark holds(*this);
+    const MemLayout l = memLayout(CurrentFuncReturnASTType);
+    pir::LocalId tmp = B.addMemLocal("returned", l.Size, l.Align);
+    Val built = B.localAddr(tmp, "returned.addr");
+    // (Zeros: what a failing `try` finds written is held where it was
+    // built, a literal's or a variant's storage, an argument.)
+    B.memZero(built, Val::i64(l.Size));
+    emitMemInit(node->getReturnValue(), built);
+    if (B.isTerminated())
+      return Val();
+    const Val dst = resultDestination();
+    B.memCopy(dst, built, Val::i64(l.Size));
+    B.memZero(built, Val::i64(l.Size));
+    emitResultExit(dst);
+    return Val();
+  }
   // A task's result held in memory, or an optional value: on the heap, which
   // its `await` frees, as the task's result has only 64 bits.
   if (B.function()->IsAsync && node->getReturnValue() &&
@@ -1321,11 +1363,30 @@ Val ModuleLowering::visitIfStmt(ast::IfStmt *node) {
 Val ModuleLowering::visitWhileStmt(ast::WhileStmt *node) {
   pir::While *w = B.openWhile();
   LoopStack.push_back({CurrentScope});
+  // A condition with a `try` in it may leave the function, which a loop's
+  // condition region cannot: it is the body's first step instead,
+  // `while True { if !COND { break; } BODY }` (a `continue` runs it
+  // again).
+  const bool leaves = containsTry(node->getCondition());
   B.enter(*w->CondBlock);
-  Val cond = emitExpr(node->getCondition());
+  Val cond = leaves ? Val::boolean(true) : emitExpr(node->getCondition());
   B.setWhileCond(w, cond);
   B.leave();
   B.enterLoopBody(*w->Body);
+  if (leaves) {
+    Val more = emitExpr(node->getCondition());
+    if (!more || B.isTerminated()) {
+      B.leaveLoopBody();
+      LoopStack.pop_back();
+      return Val();
+    }
+    pir::If *done =
+        B.openIf(B.unary(pir::Opcode::Not, more, "while.done"), false);
+    B.enter(*done->Then);
+    emitLoopScopesCleanup();
+    B.emitBreak();
+    B.leave();
+  }
   visit(node->getBody());
   B.leaveLoopBody();
   LoopStack.pop_back();
@@ -2028,6 +2089,11 @@ Val ModuleLowering::visitVarDecl(ast::VarDecl *node) {
 void ModuleLowering::emitImplicitReturn(const pir::Signature &sig) {
   if (B.isTerminated())
     return;
+  // The end of a `! E` body: the success (LoweringErrors.cpp).
+  if (returnsNoValueResult()) {
+    emitSuccessNoValue(/*cleanup=*/false);
+    return;
+  }
   switch (sig.Ret) {
   case Type::Void:
     B.emitRetVoid();
@@ -2353,7 +2419,7 @@ Val ModuleLowering::emitTypeDescriptor(ast::Type *ty) {
   }
   notUnique = notUnique || ast::isFunctionValue(ty);
   const bool optional =
-      ast::isa<ast::OptionalType>(ty) || ast::isPayloadEnum(ty);
+      ast::isa<ast::OptionalType>(ty) || ast::isTaggedUnion(ty);
   std::vector<int64_t> unset = unsetWords(ty, 0);
   ty = memShapeOf(ty);
   const Type slot = toPIRType(ty);
@@ -2376,7 +2442,7 @@ Val ModuleLowering::emitTypeDescriptor(ast::Type *ty) {
           }
           handle = handle || ast::isFunctionValue(e);
           const bool maybeNull = nullable || ast::isa<ast::OptionalType>(e) ||
-                                 ast::isPayloadEnum(e);
+                                 ast::isTaggedUnion(e);
           ast::Type *shape = memShapeOf(e);
           if (auto *st = ast::dyn_cast<ast::StructType>(shape)) {
             // Before the tuple case, which a struct is too: its fields
@@ -2434,8 +2500,7 @@ std::vector<int64_t> ModuleLowering::unsetWords(ast::Type *ty, int64_t base) {
     return {};
   if (ast::isFunctionValue(ty))
     return {base + functionCodeOffset()};
-  if (ast::isPayloadEnum(ty)) {
-    auto *et = ast::cast<ast::EnumType>(ty);
+  if (ast::EnumType *et = payloadEnum(ty)) {
     ast::StructType *first = et->getPayload(0);
     if (!first)
       return {};
@@ -2508,8 +2573,14 @@ bool ModuleLowering::isOptionalWrap(const ast::Expr *expr) {
 }
 
 bool ModuleLowering::isMemOptionalWrap(const ast::Expr *expr) {
+  // (A value converted into a result or a set value whose optional it is
+  // the present value of: the conversion, then the wrap.)
   return ast::isMemOptional(expr->getCoercedType()) &&
-         ast::wrapsInOptional(expr->getCoercedType(), expr->getResolvedType());
+         (ast::wrapsInOptional(expr->getCoercedType(),
+                               expr->getResolvedType()) ||
+          (expr->getResultCoercion() &&
+           ast::stripOptional(expr->getCoercedType()) ==
+               expr->getResultCoercion()));
 }
 
 ast::Type *ModuleLowering::valueOptionalType(ast::Expr *expr) {

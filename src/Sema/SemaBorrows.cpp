@@ -22,6 +22,7 @@
 
 #include "Names.h"
 #include "Sema.h"
+#include "SemaInternal.h"
 
 #include <algorithm>
 #include <optional>
@@ -61,6 +62,9 @@ template <typename F> void eachPart(const ast::Expr *e, F f) {
   switch (e->getKind()) {
   case ast::ASTNode::NK_UnaryExpr:
     f(ast::cast<ast::UnaryExpr>(e)->getOperand());
+    break;
+  case ast::ASTNode::NK_TryExpr:
+    f(ast::cast<ast::TryExpr>(e)->getOperand());
     break;
   case ast::ASTNode::NK_BinaryExpr:
     f(ast::cast<ast::BinaryExpr>(e)->getLHS());
@@ -154,6 +158,8 @@ bool mentions(const ast::Expr *e, const std::string &name) {
     return false;
   case ast::ASTNode::NK_UnaryExpr:
     return mentions(ast::cast<ast::UnaryExpr>(e)->getOperand(), name);
+  case ast::ASTNode::NK_TryExpr:
+    return mentions(ast::cast<ast::TryExpr>(e)->getOperand(), name);
   case ast::ASTNode::NK_BinaryExpr: {
     const auto *b = ast::cast<ast::BinaryExpr>(e);
     // A number, a `bool` or a `char` on the left is read before the right
@@ -270,6 +276,8 @@ bool mentions(const ast::Stmt *s, const std::string &name) {
     return mentions(ast::cast<ast::CompoundStmt>(s)->getStatements(), name);
   case ast::ASTNode::NK_ReturnStmt:
     return mentions(ast::cast<ast::ReturnStmt>(s)->getReturnValue(), name);
+  case ast::ASTNode::NK_RaiseStmt:
+    return mentions(ast::cast<ast::RaiseStmt>(s)->getError(), name);
   case ast::ASTNode::NK_AssignStmt: {
     const auto *a = ast::cast<ast::AssignStmt>(s);
     return a->getVarName() == name || mentions(a->getValue(), name);
@@ -340,6 +348,10 @@ bool mentions(const ast::Stmt *s, const std::string &name) {
 
 } // namespace
 
+bool detail::stmtMentions(const ast::Stmt *s, const std::string &name) {
+  return mentions(s, name);
+}
+
 bool Sema::visitStatements(const std::vector<ast::Stmt *> &stmts) {
   bool ok = true;
   StmtCursor.emplace_back(&stmts, 0);
@@ -354,7 +366,8 @@ bool Sema::visitStatements(const std::vector<ast::Stmt *> &stmts) {
       ok = false;
     // Nothing after a `return` runs: its path's moves join nothing (the
     // prototype's move analysis; `break` and `continue` say so themselves).
-    if (ast::isa<ast::ReturnStmt>(stmts[i]))
+    if (ast::isa<ast::ReturnStmt>(stmts[i]) ||
+        ast::isa<ast::RaiseStmt>(stmts[i]))
       FlowEnded = true;
     if (const auto *ds = ast::dyn_cast<ast::DeclStmt>(stmts[i]))
       if (const auto *vd = ast::dyn_cast<ast::VarDecl>(ds->getDecl()))
@@ -430,6 +443,7 @@ viewHoldEnds(const std::vector<ast::Stmt *> &stmts) {
   std::vector<std::vector<const ast::VarDecl *>> ends(stmts.size());
   for (const Local &l : locals)
     if (l.End + 1 < stmts.size() && !ast::isa<ast::ReturnStmt>(stmts[l.End]) &&
+        !ast::isa<ast::RaiseStmt>(stmts[l.End]) &&
         !ast::isa<ast::BreakStmt>(stmts[l.End]) &&
         !ast::isa<ast::ContinueStmt>(stmts[l.End]))
       ends[l.End].push_back(l.Decl);
@@ -620,7 +634,7 @@ bool isLoop(const ast::Stmt *s) {
 /// How the statement @p s leaves its block for good.
 enum class Leaves { No, Return, Break, Continue };
 Leaves leaves(const ast::Stmt *s) {
-  if (ast::isa<ast::ReturnStmt>(s))
+  if (ast::isa<ast::ReturnStmt>(s) || ast::isa<ast::RaiseStmt>(s))
     return Leaves::Return;
   if (ast::isa<ast::BreakStmt>(s))
     return Leaves::Break;

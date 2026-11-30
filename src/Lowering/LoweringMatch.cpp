@@ -100,6 +100,10 @@ Val ModuleLowering::visitMatchStmt(ast::MatchStmt *node) {
   if (ast::Type *t = node->getSubject()->getResolvedType();
       ast::isFunctionValue(t) || ast::isMemOptional(t))
     return emitMemOptionalMatch(node);
+  // A result or a set value: a switch on its carrier's tag
+  // (LoweringErrors.cpp).
+  if (isResultType(node->getSubject()->getResolvedType()))
+    return emitResultMatch(node);
   // A tagged union: a switch on its tag (LoweringEnum.cpp).
   if (ast::isPayloadEnum(node->getSubject()->getResolvedType()))
     return emitPayloadEnumMatch(node);

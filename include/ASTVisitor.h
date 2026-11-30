@@ -30,6 +30,7 @@ namespace ast {
   NODE(NK_EnumDecl, EnumDecl, EnumDecl)                                        \
   NODE(NK_ImplDecl, ImplDecl, ImplDecl)                                        \
   NODE(NK_TraitDecl, TraitDecl, TraitDecl)                                     \
+  NODE(NK_ErrorSetDecl, ErrorSetDecl, ErrorSetDecl)                            \
   NODE(NK_StructDecl, StructDecl, StructDecl)
 
 #define PAYKAN_STMT_NODES(NODE)                                                \
@@ -47,6 +48,7 @@ namespace ast {
   NODE(NK_MatchStmt, MatchStmt, MatchStmt)                                     \
   NODE(NK_SubscriptAssignStmt, SubscriptAssignStmt, SubscriptAssignStmt)       \
   NODE(NK_LockStmt, LockStmt, LockStmt)                                        \
+  NODE(NK_RaiseStmt, RaiseStmt, RaiseStmt)                                     \
   NODE(NK_DestructureStmt, DestructureStmt, DestructureStmt)
 
 #define PAYKAN_EXPR_NODES(NODE)                                                \
@@ -69,6 +71,7 @@ namespace ast {
   NODE(NK_TupleLiteralExpr, TupleLiteralExpr, TupleLiteralExpr)                \
   NODE(NK_TupleIndexExpr, TupleIndexExpr, TupleIndexExpr)                      \
   NODE(NK_CallValueExpr, CallValueExpr, CallValueExpr)                         \
+  NODE(NK_TryExpr, TryExpr, TryExpr)                                           \
   NODE(NK_LambdaExpr, LambdaExpr, LambdaExpr)
 
 #define PAYKAN_TYPE_NODES(NODE)                                                \
@@ -87,6 +90,8 @@ namespace ast {
   NODE(NK_PoisonType, PoisonType, PoisonType)                                  \
   NODE(NK_NoneType, NoneType, NoneType)                                        \
   NODE(NK_FunctionType, FunctionType, FunctionType)                            \
+  NODE(NK_FallibleType, FallibleType, FallibleType)                            \
+  NODE(NK_ErrorSetType, ErrorSetType, ErrorSetType)                            \
   NODE(NK_GenericType, GenericType, GenericType)
 
 #define PAYKAN_TOPLEVEL_NODES(NODE)                                            \

@@ -72,12 +72,18 @@ void ASTPrinter::visitTranslationUnit(TranslationUnit *node) {
       node->getGenericStructDecls().size() + node->getStructDecls().size() +
       node->getClassDecls().size() + node->getFuncDecls().size() +
       node->getGenericClassDecls().size() + node->getGenericFuncDecls().size() +
-      node->getTraitDecls().size() + node->getImplDecls().size();
+      node->getTraitDecls().size() + node->getImplDecls().size() +
+      node->getErrorSetDecls().size();
   size_t idx = 0;
   for (auto *imp : node->getImports()) {
     ++idx;
     ChildScope cs(*this, idx == total);
     visitImportDecl(imp);
+  }
+  for (auto *es : node->getErrorSetDecls()) {
+    ++idx;
+    ChildScope cs(*this, idx == total);
+    visitErrorSetDecl(es);
   }
   for (auto *en : node->getGenericEnumDecls()) {
     ++idx;
@@ -162,6 +168,13 @@ void ASTPrinter::visitReturnStmt(ReturnStmt *node) {
     ChildScope cs(*this, true);
     visit(node->getReturnValue());
   }
+}
+
+void ASTPrinter::visitRaiseStmt(RaiseStmt *node) {
+  header("RaiseStmt", node);
+  OS << "\n";
+  ChildScope cs(*this, true);
+  visit(node->getError());
 }
 
 void ASTPrinter::visitAssignStmt(AssignStmt *node) {
@@ -358,6 +371,13 @@ void ASTPrinter::visitUnaryExpr(UnaryExpr *node) {
   }
 }
 
+void ASTPrinter::visitTryExpr(TryExpr *node) {
+  header("TryExpr", node);
+  OS << "\n";
+  ChildScope cs(*this, true);
+  visit(node->getOperand());
+}
+
 void ASTPrinter::visitBinaryExpr(BinaryExpr *node) {
   header("BinaryExpr", node);
   OS << " '" << node->getOpcodeStr() << "'\n";
@@ -511,6 +531,39 @@ void ASTPrinter::visitFunctionType(FunctionType *node) {
   }
   ChildScope cs(*this, true);
   visit(node->getReturnType());
+}
+
+void ASTPrinter::visitFallibleType(FallibleType *node) {
+  // "FallibleType 2 errors": the success type, then the error types.
+  header("FallibleType", node);
+  OS << " " << node->getNumErrors() << " errors\n";
+  {
+    ChildScope cs(*this, false);
+    visit(node->getSuccessType());
+  }
+  for (size_t i = 0; i < node->getNumErrors(); ++i) {
+    ChildScope cs(*this, i + 1 == node->getNumErrors());
+    visit(node->getErrorTypes()[i]);
+  }
+}
+
+void ASTPrinter::visitErrorSetType(ErrorSetType *node) {
+  header("ErrorSetType", node);
+  OS << " " << node->getMembers().size() << " types\n";
+  for (size_t i = 0; i < node->getMembers().size(); ++i) {
+    ChildScope cs(*this, i + 1 == node->getMembers().size());
+    visit(node->getMembers()[i]);
+  }
+}
+
+void ASTPrinter::visitErrorSetDecl(ErrorSetDecl *node) {
+  header("ErrorSetDecl", node);
+  OS << " '" << node->getName() << "' " << node->getMembers().size()
+     << " types\n";
+  for (size_t i = 0; i < node->getMembers().size(); ++i) {
+    ChildScope cs(*this, i + 1 == node->getMembers().size());
+    visit(node->getMembers()[i]);
+  }
 }
 
 void ASTPrinter::visitStructType(StructType *node) {

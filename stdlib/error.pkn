@@ -63,6 +63,9 @@ impl Status {
   }
 }
 
+/// A `Status` is an error a function may raise (`-> T ! err::Status`).
+impl Raisable for Status {}
+
 /// No error.
 fn none() -> Status {
   return Status(Code::Ok, None);

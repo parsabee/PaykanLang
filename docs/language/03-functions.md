@@ -658,6 +658,12 @@ fn nothing() {
   `return` (`non-void function 'g' does not always return a value`). A `while True` loop
   with no `break` out of it never falls through, so a function it ends needs no `return`
   after it; a `break` in a loop nested inside it leaves only that loop.
+- A function that can fail writes its errors after a `!`: `-> int ! ParseError` returns
+  an `int` or leaves with a `ParseError`, which `raise ParseError(...)` does, and `-> !
+  ParseError` makes no value but may fail. Such a function ends with success at the end of
+  its body or at `return;`, as a `void` one does. Every error that can leave a function is
+  in its declared set, and its caller handles the result or passes the error up with `try`
+  (see [Errors](20-errors.md)).
 
 ### Borrowed results
 
@@ -1277,7 +1283,9 @@ backend](../c-backend.md)).
 | Argument type mismatch | Argument type incompatible with parameter type |
 | Non-void return without value | `return;` in non-void function |
 | Return type mismatch | Returned expression type ≠ declared return type |
-| Missing return | A path through a non-void function that does not end in a `return` |
+| Missing return | A path through a non-void function that does not end in a `return` (or a `raise`) |
+| An error the function does not declare | A `raise` or a `try` that may leave with an error the result's set does not hold (see [Errors](20-errors.md#rule-1-every-error-that-leaves-a-function-is-declared)) |
+| A result dropped | A call whose result (`T ! E`) is the value of an expression statement (see [Errors](20-errors.md#rule-2-a-result-is-not-dropped)) |
 | Bad entry point | `main` that does not return `int`, or takes anything but `args: view Str[]` |
 | Write to a `view` parameter | Assigning or destructuring into it |
 | A `view` changed, passed on or kept | Writing a field or element of what it holds, calling a method on it that is not a `view fn`, passing it to a parameter that is not `view`, or storing or returning one that shares what it holds |

@@ -41,6 +41,7 @@ add_executable(parser_tests
     Parser/StructTests.cpp
     Parser/FunctionTypeTests.cpp
     Parser/EnumTests.cpp
+    Parser/ErrorResultTests.cpp
 )
 target_include_directories(parser_tests
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
@@ -67,6 +68,7 @@ paykan_test_suite(sema PAYKAN_TEST_SUITE_sema)
 if(PAYKAN_TEST_SUITE_sema)
 add_executable(sema_tests
     Sema/ArithTests.cpp
+    Sema/ErrorResultTests.cpp
     Sema/ConcurrencyTests.cpp
     Sema/DiagnosticsTableTests.cpp
     Sema/MoveTests.cpp
@@ -154,6 +156,7 @@ add_executable(codegen_tests
     CodeGen/StrOfValueTests.cpp
     CodeGen/ArgsTests.cpp
     CodeGen/EnumTests.cpp
+    CodeGen/ErrorResultTests.cpp
     CodeGen/OwnershipTests.cpp
     CodeGen/GenericsTests.cpp
     CodeGen/OptionalTests.cpp

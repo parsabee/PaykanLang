@@ -430,6 +430,7 @@ Val ModuleLowering::ExprEmitter::emitStructMethodCall(ast::MethodCallExpr *node,
   InoutPlaces places;
   if (node->isInoutResult())
     places.emplace_back(self, st);
+  TryHoldMark tryHolds(L);
   if (!emitMethodArgs(node, method, fn->Sig, /*userDefined=*/true, args,
                       ownedArgs, keep, places))
     return Val();

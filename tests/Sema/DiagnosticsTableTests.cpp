@@ -125,6 +125,61 @@ fn main() -> int {
   return 0;
 }
 )pkn"},
+    {"`raise` of a borrow (a `view` parameter, a borrowing `match` binding)",
+     By::Sema, "error",
+     "'v' is a 'view' parameter; it cannot be raised",
+     R"pkn(class Bad {}
+impl Bad { view fn message() -> Str { return "bad"; } }
+impl Raisable for Bad {}
+fn give(v: view Bad) -> ! Bad { raise v; }
+fn main() -> int { return 0; }
+)pkn"},
+    {"`raise` of a borrow (a `view` parameter, a borrowing `match` binding)",
+     By::Sema, "error",
+     "'e' is a 'match' binding, a borrow of 'r' ('match move r' binds what it owns); it cannot be raised",
+     R"pkn(class Bad {}
+impl Bad { view fn message() -> Str { return "bad"; } }
+impl Raisable for Bad {}
+fn found() -> int ! Bad { raise Bad(); }
+fn pass() -> ! Bad {
+  let r = found();
+  match r {
+    n: int { }
+    e: Bad { raise e; }
+  }
+}
+fn main() -> int { return 0; }
+)pkn"},
+    {"`try` of a borrow (a `view` parameter, a `view fn`'s `self`, a borrowing `match` binding)",
+     By::Sema, "error",
+     "'r' is a 'view' parameter; 'try' cannot take its value",
+     R"pkn(class Bad {}
+impl Bad { view fn message() -> Str { return "bad"; } }
+impl Raisable for Bad {}
+fn take(r: view Str ! Bad) -> Str ! Bad { return try r; }
+fn main() -> int { return 0; }
+)pkn"},
+    {"`try` of a borrow (a `view` parameter, a `view fn`'s `self`, a borrowing `match` binding)",
+     By::Sema, "error",
+     "'self' is read-only in 'view fn peek'; 'try' cannot take its value",
+     R"pkn(class Bad {}
+impl Bad { view fn message() -> Str { return "bad"; } }
+impl Raisable for Bad {}
+struct W { r: Str ! Bad; }
+impl W { view fn peek() -> Str ! Bad { return try self.r; } }
+fn main() -> int { return 0; }
+)pkn"},
+    {"`try` of a borrow (a `view` parameter, a `view fn`'s `self`, a borrowing `match` binding)",
+     By::Sema, "error",
+     "'r' is a 'match' binding, a borrow of 'o' ('match move o' binds what it owns); 'try' cannot take its value",
+     R"pkn(class Bad {}
+impl Bad { view fn message() -> Str { return "bad"; } }
+impl Raisable for Bad {}
+fn take(o: (Str ! Bad)?) -> Str ! Bad {
+  match o { r: Str ! Bad { return try r; } None { return "none"; } }
+}
+fn main() -> int { return 0; }
+)pkn"},
     {"`[v; n]` of a place",
      By::Sema, "error",
      "'[v; n]' evaluates its value for each of its 3 elements, and 'node' (a 'Node') is not Copyable: write a value made for each",
@@ -1115,6 +1170,31 @@ fn main() -> int {
   return 0;
 }
 )pkn"},
+    {"`raise` or `try` in a `lock` block",
+     By::Sema, "error",
+     "'raise' cannot leave a 'lock' block",
+     R"pkn(class Bad {}
+impl Bad { view fn message() -> Str { return "bad"; } }
+impl Raisable for Bad {}
+class Counts { total: int; }
+fn bump(c: mutex Counts) -> ! Bad {
+  lock c as v: inout { raise Bad(); }
+}
+fn main() -> int { return 0; }
+)pkn"},
+    {"`raise` or `try` in a `lock` block",
+     By::Sema, "error",
+     "'try' cannot pass an error out of a 'lock' block: handle it with 'match' inside it",
+     R"pkn(class Bad {}
+impl Bad { view fn message() -> Str { return "bad"; } }
+impl Raisable for Bad {}
+class Counts { total: int; }
+fn check(n: int) -> int ! Bad { return n; }
+fn bump(c: mutex Counts) -> ! Bad {
+  lock c as v: inout { v.total = try check(v.total); }
+}
+fn main() -> int { return 0; }
+)pkn"},
     {"nested `lock`",
      By::Sema, "error",
      "a 'lock' block cannot hold another 'lock'",
@@ -1660,6 +1740,34 @@ fn main() -> int {
   return await t;
 }
 )pkn"},
+    {"task handle not awaited before a `raise` or a `try`",
+     By::Sema, "error",
+     "task 't' is not awaited before this 'raise': a task handle is spent by 'await' (or 'move') on every path before its scope ends",
+     R"pkn(class Bad {}
+impl Bad { view fn message() -> Str { return "bad"; } }
+impl Raisable for Bad {}
+async fn fib(n: int) -> int { return n; }
+fn run() -> ! Bad {
+  let t = fib(5);
+  raise Bad();
+}
+fn main() -> int { return 0; }
+)pkn"},
+    {"task handle not awaited before a `raise` or a `try`",
+     By::Sema, "error",
+     "task 't' is not awaited before this 'try', which may pass an error up: a task handle is spent by 'await' (or 'move') on every path before its scope ends",
+     R"pkn(class Bad {}
+impl Bad { view fn message() -> Str { return "bad"; } }
+impl Raisable for Bad {}
+async fn fib(n: int) -> int { return n; }
+fn check(n: int) -> int ! Bad { return n; }
+fn run() -> int ! Bad {
+  let t = fib(5);
+  let n = try check(1);
+  return n + await t;
+}
+fn main() -> int { return 0; }
+)pkn"},
     {"task handle awaited twice",
      By::Sema, "error",
      "'t' was awaited at 4:11; a task handle is spent by its 'await'",
@@ -1807,6 +1915,16 @@ fn main() -> int { return 0; }
      By::Sema, "error",
      "the result of 'async fn' 'give' (an 'Obj') cannot cross to the task's awaiter: it is an 'Obj', which may be any class",
      R"pkn(async fn give() -> Obj { return "x"; }
+fn main() -> int { return 0; }
+)pkn"},
+    {"async result that cannot cross",
+     By::Sema, "error",
+     "the result of 'async fn' 'f' (an 'int ! Bad') cannot cross to the task's awaiter: field 's' is 'shared N': a 'shared' reference is aliased on its own thread",
+     R"pkn(class N { k: int; }
+class Bad { s: shared N; }
+impl Bad { view fn message() -> Str { return "bad"; } }
+impl Raisable for Bad {}
+async fn f() -> int ! Bad { return 1; }
 fn main() -> int { return 0; }
 )pkn"},
     {"borrowed parameter of an `async fn`",
@@ -2051,6 +2169,29 @@ fn main() -> int {
   parallel for i in 0..4 { return 1; }
   return 0;
 }
+)pkn"},
+    {"`raise`, `try`",
+     By::Sema, "error",
+     "'raise' cannot leave a 'parallel for' body",
+     R"pkn(class Bad {}
+impl Bad { view fn message() -> Str { return "bad"; } }
+impl Raisable for Bad {}
+fn run() -> ! Bad {
+  parallel for i in 0..4 { raise Bad(); }
+}
+fn main() -> int { return 0; }
+)pkn"},
+    {"`raise`, `try`",
+     By::Sema, "error",
+     "'try' cannot pass an error out of a 'parallel for' body: handle it with 'match' inside it",
+     R"pkn(class Bad {}
+impl Bad { view fn message() -> Str { return "bad"; } }
+impl Raisable for Bad {}
+fn check(n: int) -> int ! Bad { return n; }
+fn run() -> ! Bad {
+  parallel for i in 0..4 { let n = try check(i); }
+}
+fn main() -> int { return 0; }
 )pkn"},
     {"call that is not par-safe",
      By::Sema, "error",

@@ -30,6 +30,8 @@ public:
     // sorts the declarations into the lists by kind again.
     for (auto *d : tu.getImports())
       importDecl(*d);
+    for (auto *d : tu.getErrorSetDecls())
+      errorsDecl(*d);
     for (auto *d : tu.getGenericEnumDecls())
       enumDecl(*d);
     for (auto *d : tu.getEnumDecls())
@@ -301,6 +303,15 @@ private:
     close();
   }
 
+  /// `errors X = A | B;`: (errors LOC NAME TYPE TYPE...).
+  void errorsDecl(const ErrorSetDecl &d) {
+    open("errors", &d);
+    str(d.getName());
+    for (const Type *t : d.getMembers())
+      type(t);
+    close();
+  }
+
   // -- Types
 
   void optionalType(const Type *t) {
@@ -379,6 +390,13 @@ private:
       close();
       type(fnt->getReturnType());
       close();
+    } else if (const auto *ft = dyn_cast<FallibleType>(t)) {
+      // The success (`void` for `! E`), then the error types.
+      open("fallible-type", ft);
+      type(ft->getSuccessType());
+      for (const Type *e : ft->getErrorTypes())
+        type(e);
+      close();
     } else if (const auto *gt = dyn_cast<GenericType>(t)) {
       open("generic-type", gt);
       str(gt->getName());
@@ -419,6 +437,11 @@ private:
     case ASTNode::NK_ReturnStmt:
       open("return", s);
       optionalExpr(cast<ReturnStmt>(s)->getReturnValue());
+      close();
+      return;
+    case ASTNode::NK_RaiseStmt:
+      open("raise", s);
+      expr(cast<RaiseStmt>(s)->getError());
       close();
       return;
     case ASTNode::NK_AssignStmt: {
@@ -711,6 +734,11 @@ private:
       close();
       return;
     }
+    case ASTNode::NK_TryExpr:
+      open("try", e);
+      expr(cast<TryExpr>(e)->getOperand());
+      close();
+      return;
     case ASTNode::NK_BinaryExpr: {
       const auto *b = cast<BinaryExpr>(e);
       open("binary", b);

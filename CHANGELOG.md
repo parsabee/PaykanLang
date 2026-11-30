@@ -13,6 +13,43 @@ samples/concurrency/README.md.
 
 ### Added
 
+- Error results (#396; docs/language/20-errors.md, "Errors"). A function that can fail
+  declares the errors it may end with after a `!` in its result type: `fn parse(s: view
+  Str) -> int ! ParseError`, `-> Config ! Missing | BadNumber`, and `-> ! ReadOnly` for one
+  that makes no value. `raise e;` leaves the function with an error, as a `return` does;
+  `try f()`, a prefix operator like `await`, gives the success of the call it covers or
+  passes its error up; and a `match` on a result, in the new result mode, names the success
+  type and the error types, with `e: _` binding what the arms above leave. `errors
+  ConfigErrors = Missing | BadNumber;` names a set at a module's top level. The compiler
+  checks four rules: every error that can leave a function is in its declared set (`'B' from
+  'fab' is not handled, and 'g' does not return it ('-> int ! A'): handle it with 'match', or
+  declare it ('-> int ! A | B')`), with the places that cannot fail (`main`, `__init__`,
+  `__deinit__`, a `lock` block, a `parallel for` body, a borrowed result) and those whose set
+  is fixed (a trait implementation, an override, a lambda passed as a function type); a
+  call's result is never dropped on the spot (`the result of 'f' ('int ! A') is not used:
+  ...`); `raise` takes only errors; and error sets are part of every signature: function
+  types (compared exactly), lambdas, trait requirements (an implementation may declare
+  fewer errors) and `async fn`s, whose task's result is the `T ! E`. An error is a class or
+  a struct that implements the new builtin trait `Raisable` (`view fn message() -> Str`),
+  and like every builtin trait's, its name cannot be given to a class, struct, enum,
+  function or trait (no program in the repository used it). `err::Status` implements it.
+  A result is a value: it is stored, passed, held in a field, a tuple, an array, an
+  optional or a `cl::List<int ! E>`, is a type argument, written or inferred, and
+  compares with `==` and `!=` against a result of the same type, as a tagged union; in a
+  template's instance a dropped result is the error only where the template's code writes
+  it with `!`, and a call through a bound has the trait's signature. There are no
+  exceptions: a `raise` and a failing `try` clean up as a `return` does, a failing `try`
+  first releasing what its statement holds, and every task a function started is awaited
+  before them (`task 't' is not awaited before this 'try', which may pass an error up:
+  ...`). A result is laid out as a tagged union (docs/pir.md, "Results"), and a module's
+  interface spells its results and records its named sets (`ERRORS`, docs/design/pkm.md).
+  Not yet: enum errors, type parameters in error sets, a fallible `main` and the methods
+  `.or`, `.orElse`, `.isOk` and `.err`; the standard library still returns
+  `res::Result`. **Breaking**: `raise` and `try` are keywords and no longer identifiers.
+  `errors` stays an identifier: it starts a declaration only at a module's top level,
+  before a name and `=`. The one expression that parses otherwise, `g(a < b, !c > (d))`,
+  is now the generic call `a<b, !c>(d)`, which no valid program wrote (`>` is not defined
+  on `bool`).
 - A `lock` block's calls are checked (#368; docs/language/19-concurrency.md, "What a
   `lock` block calls"). A block calls no function that may wait: one that takes a lock,
   runs a `parallel for`, awaits a task or reads input, itself or through the functions it

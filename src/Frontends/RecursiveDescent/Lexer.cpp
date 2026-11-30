@@ -113,6 +113,8 @@ constexpr Keyword kKeywords[] = {
     {"mutex", Tok::KwMutex},
     {"lock", Tok::KwLock},
     {"mutable", Tok::KwMutable},
+    {"raise", Tok::KwRaise},
+    {"try", Tok::KwTry},
 };
 
 // The table spells the grammar's keywords, frontend::kKeywords, each once
@@ -209,6 +211,10 @@ const char *describe(Tok k) {
     return "'lock'";
   case Tok::KwMutable:
     return "'mutable'";
+  case Tok::KwRaise:
+    return "'raise'";
+  case Tok::KwTry:
+    return "'try'";
   case Tok::Underscore:
     return "'_'";
   case Tok::Assign:
@@ -393,6 +399,10 @@ const char *tokenKindName(Tok k) {
     return "KW_LOCK";
   case Tok::KwMutable:
     return "KW_MUTABLE";
+  case Tok::KwRaise:
+    return "KW_RAISE";
+  case Tok::KwTry:
+    return "KW_TRY";
   case Tok::Underscore:
     return "UNDERSCORE";
   case Tok::Assign:

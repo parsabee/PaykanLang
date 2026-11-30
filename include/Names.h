@@ -142,6 +142,12 @@ inline constexpr const char *kTraitSendable = "Sendable";
 /// `__deinit__` doing nothing unless it declares one.  Never implemented
 /// with a block.
 inline constexpr const char *kTraitDeinitializable = "Deinitializable";
+/// `view fn message() -> Str`: the types a `raise` takes and an error set
+/// holds (docs/language/20-errors.md).  A class or a struct implements it
+/// with an `impl Raisable for` block; an error-set value implements it
+/// through its members.  No other type does.
+inline constexpr const char *kTraitRaisable = "Raisable";
+inline constexpr const char *kMethodMessage = "message";
 inline constexpr const char *kMethodClone = "clone";
 inline constexpr const char *kMethodHash = "hash";
 /// What a module interface records for `impl !Sendable for T {}` (#378),
@@ -161,8 +167,8 @@ inline constexpr const char *kImplCrosses = "crosses";
 /// rest follow from a type's structure (src/Sema/SemaTraits.cpp,
 /// traitImplOwner).
 inline bool isImplBuiltinTrait(std::string_view n) {
-  return n == kTraitHashable || n == kTraitCloneable || n == kImplCrosses ||
-         n == kImplNotSendable;
+  return n == kTraitHashable || n == kTraitCloneable || n == kTraitRaisable ||
+         n == kImplCrosses || n == kImplNotSendable;
 }
 inline constexpr const char *kSelfType = "Self"; ///< The implementing type
 inline constexpr const char *kMethodLength = "len";

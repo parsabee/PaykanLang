@@ -978,7 +978,8 @@ dot = 49995000
 ys[7] = 15
 ```
 
-A body may read values of the enclosing function (numbers, `bool`, `char`, enums, and
+A body may read values of the enclosing function (numbers, `bool`, `char`, enums, results
+whose success and errors are such values ([Errors](20-errors.md#results-are-values)), and
 arrays of them, `view` or `inout`), its cells and frozen objects (`atomic`, `mutex` and
 `atomic shared` variables); a reference, a `Str` or a function value of the enclosing function
 cannot be used, since reading one would count its object from several threads. A reduction
@@ -1237,7 +1238,9 @@ mutex is mutable already`). What nothing writes needs no lock: `atomic shared T`
 
 A `lock` block holds the mutex for its whole length, so nothing in it may wait for anything
 else: no `await`, no nested `lock`, no `parallel for`, and no `return`, `break` or `continue`
-leaves it. The cell's contents cannot be reached outside a block (a field write and a
+leaves it, nor does an error: a `raise` (`'raise' cannot leave a 'lock' block`) or a `try`
+that could pass one up (`'try' cannot pass an error out of a 'lock' block: handle it with
+'match' inside it`, [Errors](20-errors.md)). The cell's contents cannot be reached outside a block (a field write and a
 `match` arm's class test included), and a `view` binding is read-only:
 
 ```pkn
@@ -1808,7 +1811,8 @@ that the finished feature needs; what `parallel for` costs, and why, is in
   `*=` reductions and writes an `inout` array at the loop's index only. A light body under
   4096 iterations runs inline.
 - `mutex T`: contents reached in `lock c as v: inout { }` or `: view { }`, with no
-  `await`, nested `lock`, `parallel for`, `return`, `break` or `continue` inside.
+  `await`, nested `lock`, `parallel for`, `return`, `break`, `continue`, `raise` or a `try`
+  that may pass an error up inside.
 - `atomic T`: a read is a load, `=` a store, `+=` and `-=` atomic; `exchange(v)` and
   `compareExchange(expected, desired) -> bool`. A copy of an atomic place is another handle
   (`let m = n` a read-only copy of the value); a value makes a new cell. A cell takes no
@@ -1956,6 +1960,14 @@ one.
   is lent a copy, and is an error when it is not Copyable, unless nothing writes that storage
   (an `atomic shared` or a `shared` object's). A read in use across an `await` takes a
   reference of its own. A call of an ordinary function that waits is not followed.
+- An `async fn` may fail: `async fn f() -> T ! E` makes a `Task<T ! E>`, its `raise` and
+  failing `try` end the task with the error, and `await` gives the result, which `try await`
+  passes up ([Errors](20-errors.md#errors-in-tasks)). A `raise` and a `try` that may fail
+  leave a function as a `return` does, so a task is awaited (or moved) before them too
+  (`task 't' is not awaited before this 'raise': ...`, `task 't' is not awaited before this
+  'try', which may pass an error up: ...`); a `try` is checked where each expression it covers
+  is evaluated, so `use(await t, try g())` compiles and `use(try g(), await t)` does not. A
+  result crosses to the awaiter when its success and its errors do.
 - `async fn main() -> int` is allowed in the program's own file, not in a module others import
   (`'async fn main' is a program's entry point: a module that others import cannot declare
   one`). In this version `await` is allowed in an ordinary function too, and blocks the thread.
@@ -1998,7 +2010,10 @@ one.
   `continue`. A `break` of the `parallel for` itself, `return`, `await` and starting a task
   are errors in the body (`'break' cannot be used in a 'parallel for' body`, `'return' cannot
   leave a 'parallel for' body`, `'await' cannot be used in a 'parallel for' body`, `a task
-  cannot be started in a 'parallel for' body`).
+  cannot be started in a 'parallel for' body`), and so are a `raise` and a `try` that may
+  pass an error up (`'raise' cannot leave a 'parallel for' body`, `'try' cannot pass an error
+  out of a 'parallel for' body: handle it with 'match' inside it`). A `try` in the loop's
+  range is the enclosing function's.
 - A body calls only [par-safe](#what-a-body-can-call) functions: no printing or I/O, no
   `native fn` outside `::math` and the `Str`, buffer and cell runtime, no task started, no
   function value and no virtual call the compiler cannot resolve, in what it calls either
@@ -2101,16 +2116,16 @@ one.
 | Write through an immutable reference | `cfg.name = "x"` with `cfg` a `Config` (`'cfg' is immutable (a 'Config'; write 'mutable Config' to change it); cannot assign to its field 'name'`); `c.xs[0] = 1` (`cannot assign to its elements`); through a `shared` field (`field 'cache' is immutable (a 'shared Cache'; write 'shared mutable Cache' to change it)`), a frozen object (`'cfg' is frozen (an 'atomic shared Config')`); `mark(cfg)` to an `inout` parameter (`it cannot be passed to 'inout' parameter 'n'`); a `match` binding |
 | Non-`view` method on an immutable reference | `cfg.rename("y")`, `ro.get()`, `s.concat("b")` with `s` a `Str` (`'s' is immutable (a 'Str'; write 'mutable Str' to change it); 'concat' is not a 'view fn'`) |
 | Copy into a task | `consume(a)` with `a` a unique `Node` |
-| Task handle | `let t = fib(5);` with no `await` before the scope ends or a `return`; `await t` twice; `await t` in one branch only; `t = fib(4)` before `await t` |
+| Task handle | `let t = fib(5);` with no `await` before the scope ends, a `return`, a `raise` or a `try` that may pass an error up; `await t` twice; `await t` in one branch only; `t = fib(4)` before `await t` |
 | Part that cannot cross | `move j` with a `shared`, `weak`, function-value or `Obj` part; a `shared` result of an `async fn` |
 | Async method | `let t = c.read();` with `c` a unique `Counter` (not awaited where it is called); an override of the other colour; `async fn __init__`; a `view` or `inout` parameter of an `async fn` |
 | Borrow across an `await` | `c: inout = self.n;` used after an `await`; an `inout` arm of `match self.s` with an `await` in it; `await self.pos.bump()` with `pos` a struct field; `await self.nm.size()` with `nm` a struct that is not Copyable |
 | Use after move | `move a` then `a.name`; a move in one branch; a move in a loop with no assignment before the next iteration |
 | Move of what is not a unique part | `move h.other` with `other: shared Job`; a move of a viewed variable; a move beside a borrow in one call |
-| Body of a `parallel for` | a reference, a `Str` or a function value of the enclosing function; a write that is not a reduction; an `inout` array written at another index; `break`, `continue`, `return`, `await`, a task started |
+| Body of a `parallel for` | a reference, a `Str` or a function value of the enclosing function; a write that is not a reduction; an `inout` array written at another index; `break`, `continue`, `return`, `await`, a task started; `raise`, or a `try` that may pass an error up |
 | Buffer in a `parallel for` body | `ys.set(unsigned(i + 1), v)` with `ys` a `mem::Buffer<float>` of the enclosing function; `ys.reserve(32)` or `ys.grow(1)` in the body |
 | Atomic read and write | `hits = hits * 2 + 1`, `hits *= 2`, `hits.load()`, `atomic Str`, an `atomic` field in a struct, `hits += 1.5` on an `atomic int` |
-| A mutex's contents | `counts.total` outside a `lock`; `await` or a `lock` in a `lock` block; `lock n` of what is not a `mutex`; `mutex int` |
+| A mutex's contents | `counts.total` outside a `lock`; `await` or a `lock` in a `lock` block; `raise`, or a `try` that may pass an error up, in a `lock` block; `lock n` of what is not a `mutex`; `mutex int` |
 | Calls in a `lock` block | `record(counts)` where `record` takes a lock, runs a `parallel for`, awaits or reads input, itself or through its calls; `f(1)` with `f` a function value; `b.size()` on a class another module may extend |
 | `Copyable` | `impl Copyable for X`; `twice(Node(2))` with `twice<T: Copyable>` |
 | Copy rule ([Ownership transfers](16-memory.md#ownership-transfers)) | `let b = a` with `a` a unique `Node`; `take(a)`; `let s: shared Node = a`; `[Node(1); 3]` |

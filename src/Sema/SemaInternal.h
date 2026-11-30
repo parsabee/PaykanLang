@@ -43,6 +43,13 @@ bool matchIsExhaustive(ast::MatchStmt *ms);
 /// not those in the body of a lambda in it, which moves its own variables.
 std::vector<const ast::UnaryExpr *> movesIn(const ast::Expr *e);
 
+/// Whether @p s uses the variable @p name (SemaBorrows.cpp's walk).
+bool stmtMentions(const ast::Stmt *s, const std::string &name);
+
+/// Whether @p e is a call or an `await`: what a `try` unwraps inside its
+/// operand (docs/language/20-errors.md).
+bool isCallish(const ast::Expr *e);
+
 } // namespace detail
 } // namespace sema
 } // namespace paykan
