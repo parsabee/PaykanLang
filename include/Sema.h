@@ -1762,6 +1762,24 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
     /// A method call, checked: visitMethodCallExpr's work but for the
     /// type arguments no method took.
     ast::Type *checkMethodCall(ast::MethodCallExpr *node);
+    /// visitCallExpr's work before it types the arguments of @p node: a
+    /// call this settles (a variant's, a call through a function value, or
+    /// an error, null) is its type; std::nullopt is a call whose arguments
+    /// are typed next, against @p expectedArgs (empty: none known), and
+    /// @p inferred is whether its type arguments are inferred from them.
+    /// visitCallExpr recurses a level per call nested in an argument, and
+    /// this work, and checkCallAfterArgs', is not in its frame: neither is
+    /// inlined there.
+    [[gnu::noinline]] std::optional<ast::Type *>
+    checkCallBeforeArgs(ast::CallExpr *node, ast::Type *expected,
+                        std::vector<ast::Type *> &expectedArgs, bool &inferred);
+    /// visitCallExpr's work once it has typed the arguments of @p node,
+    /// @p argTypes (null for an error, reported): the call checked, its
+    /// type; a generic one's instance made (@p inferred), after
+    /// @p expected, the type its value flows into.
+    [[gnu::noinline]] ast::Type *
+    checkCallAfterArgs(ast::CallExpr *node, ast::Type *expected,
+                       std::vector<ast::Type *> &argTypes, bool inferred);
     /// visit(@p operand) of a binary operator whose other operand has type
     /// @p otherTy: a numeric literal takes the other operand's sized type,
     /// and a generic enum's variant its type arguments (`m ==
