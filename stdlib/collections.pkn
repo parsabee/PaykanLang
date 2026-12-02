@@ -1097,7 +1097,7 @@ impl _Heap<T is Cloneable> {
 }
 
 // A clone has clones of the elements, in the same order.
-impl Cloneable for _Heap<T is Cloneable> {}
+impl Cloneable for _Heap<T is Cloneable>;
 
 // A priority queue that pops the element of lowest priority first, and of
 // equal priorities the one pushed first.  push and pop are O(log n).

@@ -15,9 +15,11 @@ The layout:
 - A class's or struct's fields are on lines of their own.
 - An enum is on one line when it fits in COL (40) characters, else one
   variant per line (a variant's fields, `B(x: int, s: Str)`, on its line).
-- A class's, struct's or enum's header with an `is` list, and a class's
-  without a body, is spaced one way, `class X<T is A> : Base is N and B {`
-  and `class B : A is T;`; one that does not fit breaks before an `and`.
+- A class's, struct's or enum's header with an `is` list, and a class's,
+  trait's or impl block's without a body, is spaced one way, `class X<T is
+  A> : Base is N and B {`, `class B : A is T;`, `trait Tag;` and `impl
+  Cloneable for Box<T is Cloneable>;`; one that does not fit breaks before
+  an `and`.
 - A declaration or statement with a comment inside, or with a string
   literal split across lines (adjacent pieces, `"one "` then `"literal"` on
   the next line: docs/grammar.md), is kept as it was written.
@@ -621,8 +623,9 @@ class Formatter:
         return self.with_trail(self.expanded(item, ind, kind, ctx), item)
 
     def simple(self, item, ind, kind):
-        if kind == "type":
-            # A class without a body, `class B : A is T;`.
+        if kind in ("type", "impl"):
+            # A declaration without a body: `class B : A is T;`, `trait
+            # Tag;`, `impl Cloneable for Box<T is Cloneable>;`.
             return best_rows(header(self.span(item)), ind, ind + CONT)
         flat = flatten(self.span(item))
         if ind + len(flat) <= WIDTH:

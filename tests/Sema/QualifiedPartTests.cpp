@@ -519,7 +519,7 @@ fn main() -> int {
 // as its copy.  A trait's type argument keeps its form.
 TEST(QualifiedPart, ATemplatesOwnFormsCloneByTheirClass) {
   auto r = semaCheck(R"(class Node { id: int; }
-impl Cloneable for Node {}
+impl Cloneable for Node;
 class Box1<T> {
   item: shared T;
   view fn fresh() -> T { return self.item.clone(); }

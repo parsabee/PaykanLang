@@ -1,2 +1,2 @@
 // Module: shapes/base
-class Shape {}
+class Shape;

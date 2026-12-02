@@ -314,7 +314,7 @@ TEST(Archetype, ATemplateIsCheckedWhateverItsStandIns) {
   auto r =
       semaCheck(R"(class Box<T> { v: T; view fn get() -> T { return self.v; } }
 impl Box<T> { fn __init__(v: T) { self.v = move v; } }
-impl Cloneable for Box<T> {}
+impl Cloneable for Box<T>;
 fn keys<K is Hashable, V>(k: shared K, v: V) -> (V, V) { return (v, v); }
 fn main() -> int { return 0; }
 )");
@@ -494,7 +494,7 @@ fn main() -> int {
 TEST(Archetype, AnArchetypeIsWhatItStandsForInEveryPart) {
   auto r = semaCheck(R"(class Box<T is Cloneable> { v: T?; }
 impl Box<T> { fn __init__(v: T) { self.v = move v; } }
-impl Cloneable for Box<T> {}
+impl Cloneable for Box<T>;
 impl Box<T> { fn dup(x: T) -> (T, T) { return (x, x); } }
 class Need<U is Hashable> { u: U; }
 fn f<T is Hashable>(n: view Need<shared T>, x: T) -> (T, T) { return (x, x); }

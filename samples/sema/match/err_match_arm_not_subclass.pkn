@@ -1,6 +1,6 @@
 // ERROR: Car is not a subclass of Animal — cannot appear in a match on Animal
-class Animal {}
-class Car {}
+class Animal;
+class Car;
 
 fn main() -> int {
   let a = Animal();

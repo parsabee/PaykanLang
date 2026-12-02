@@ -580,14 +580,14 @@ TEST(Scaling, AnIsListIsAsCheapAsItsBlocks) {
     const std::string path = dir.write("lists.pkn", src);
     return timed(std::string(kPaykan) + " --check-only " + path + " 2>&1");
   };
-  const std::string traits = "trait Tag { }\n"
+  const std::string traits = "trait Tag;\n"
                              "trait Named { view fn name() -> Str; }\n";
   const std::string named =
       "impl Named for C# { view fn name() -> Str { return \"c\"; } }\n";
   std::string listed = traits, blocks = traits;
   for (int k = 0; k < n; ++k) {
-    listed += numbered("class C# is Tag { }\n", k) + numbered(named.c_str(), k);
-    blocks += numbered("class C# { }\nimpl Tag for C# {}\n", k) +
+    listed += numbered("class C# is Tag;\n", k) + numbered(named.c_str(), k);
+    blocks += numbered("class C#;\nimpl Tag for C#;\n", k) +
               numbered(named.c_str(), k);
   }
   const std::string main = "fn main() -> int { return 0; }\n";
@@ -600,14 +600,14 @@ TEST(Scaling, AnIsListIsAsCheapAsItsBlocks) {
   // One class that lists them all, and the same class with a block each.
   std::string many, manyBlocks;
   for (int k = 0; k < n; ++k)
-    many += numbered("trait T# { }\n", k);
-  manyBlocks = many + "class C { }\n";
+    many += numbered("trait T#;\n", k);
+  manyBlocks = many + "class C;\n";
   many += "class C is T0";
   for (int k = 1; k < n; ++k)
     many += numbered(" and T#", k);
-  many += " { }\n";
+  many += ";\n";
   for (int k = 0; k < n; ++k)
-    manyBlocks += numbered("impl T# for C {}\n", k);
+    manyBlocks += numbered("impl T# for C;\n", k);
   Timed oneBlocks = check(manyBlocks + main);
   ASSERT_EQ(oneBlocks.ExitCode, 0) << oneBlocks.Out.substr(0, 2000);
   Timed oneList = check(many + main);

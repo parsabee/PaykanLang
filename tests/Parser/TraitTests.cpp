@@ -33,8 +33,8 @@ TEST(Trait, DeclarationParses) {
 TEST(Trait, ImplForParses) {
   auto [ok, driver] = parse(R"(
     impl Showable for A { view fn toString() -> Str { return "A"; } }
-    impl Into<int> for geo::Point {}
-    impl A {}
+    impl Into<int> for geo::Point;
+    impl A { fn f() {} }
   )");
   ASSERT_TRUE(ok);
   const auto &impls = driver->getRoot()->getImplDecls();
@@ -76,9 +76,9 @@ TEST(Trait, MalformedDeclarationsAreRejected) {
            "trait S { fn f<T>(); }",             // a generic method
            "trait S<T is Showable> { fn f(); }", // a bound on its own
            "trait S { fn f(); ",                 // unclosed
-           "impl Showable for { }",              // no type after for
-           "impl Showable for Box<int> { }",     // a type, not a parameter
-           "impl Showable for Box? { }",
+           "impl Showable for;",                 // no type after for
+           "impl Showable for Box<int>;",        // a type, not a parameter
+           "impl Showable for Box?;",
            "fn f<T is >(x: T) {}",           // an empty bound
            "fn f<T is Showable +>(x: T) {}", // a dangling '+'
        }) {

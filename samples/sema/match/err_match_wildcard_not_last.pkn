@@ -1,5 +1,5 @@
 // ERROR: wildcard '_' is not the last arm — Dog arm after it is unreachable
-class Dog {}
+class Dog;
 
 fn main() -> int {
   let x: Obj = Dog();

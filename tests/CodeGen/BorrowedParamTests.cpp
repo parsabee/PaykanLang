@@ -539,8 +539,7 @@ impl Parent {
   }
 }
 
-class Child: Parent {
-}
+class Child: Parent;
 
 impl Child {
   fn __init__(h: shared mutable Holder) {

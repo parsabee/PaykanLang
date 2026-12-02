@@ -453,8 +453,8 @@ TEST(FixedArray, SliceParameters) {
 // else is.
 TEST(FixedArray, InferredLengths) {
   auto r = semaCheck(R"(
-    class A {}
-    class B : A {}
+    class A;
+    class B : A;
     fn fill<T is Copyable>(v: T) -> T[3] { return [v, v, v]; }
     fn main() -> int {
       x: int[_][_] = [[1, 2, 3], [4, 5, 6]];

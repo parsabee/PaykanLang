@@ -550,8 +550,8 @@ impl S {
   fn plain() -> int { return self.n; }
 }
 class Base { n: int; fn name() -> int { return self.n; } fn other() -> int { return self.n; } }
-class Kid : Base { }
-impl Named for Kid { }
+class Kid : Base;
+impl Named for Kid;
 class Two<T> { v: T; n: int; }
 impl Two<T is Copyable> {
   fn name() -> int { self.n = self.n + 1; return self.n; }
@@ -572,7 +572,7 @@ impl Named for Pair<T is Hashable> {
 }
 class Root { n: int; fn name() -> int { return self.n; } }
 class Leaf<T> : Root { v: T; }
-impl Named for Leaf<T> { }
+impl Named for Leaf<T>;
 fn main() -> int {
   c: mutable = C(1);
   s = S(2);

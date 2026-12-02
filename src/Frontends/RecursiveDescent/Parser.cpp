@@ -30,6 +30,21 @@ constexpr const char *kOnlyFreeFunctionsUntyped =
 // well inside the 8 MiB main-thread stack even with a sanitizer's larger
 // frames.
 
+/// `<T is Named and Into<int>, U>`, the type parameters @p params with their
+/// @p bounds as they are written, or nothing when there are none: a
+/// declaration's header in a message.
+std::string typeParamsSpelling(const std::vector<const std::string *> &params,
+                               const TypeParamBounds &bounds) {
+  std::string out;
+  for (size_t i = 0; i < params.size(); ++i) {
+    (out += i ? ", " : "<") += *params[i];
+    if (i < bounds.size())
+      for (size_t j = 0; j < bounds[i].size(); ++j)
+        (out += j ? " and " : " is ") += typeName(bounds[i][j]);
+  }
+  return params.empty() ? out : out + ">";
+}
+
 /// Build the ImportDecl for `import [::]a::b::name [as alias];`.  The path is
 /// split at its last "::" into the base path ("a::b", empty when there is no
 /// separator) and the module name ("name").
@@ -729,8 +744,11 @@ ImportDecl *Parser::parseImportDecl() {
 // -- Classes and enums
 //
 // classDecl ::= "final"? "class" IDENT ( "<" typeParamList ">" )?
-//               ( ":" modulePath )? traitList? ( "{" classMember* "}" | ";" )
+//               ( ":" modulePath )? traitList? ( "{" classMember+ "}" | ";" )
 // classMember ::= varDecl ";" | funcDecl
+//
+// A class with no fields and no methods is written with `;` in place of its
+// body: an empty body, `{}` or one of comments only, is an error.
 // typeParamList ::= typeParam ( "," typeParam )*
 // typeParam ::= IDENT ( "is" typeAnnotation ( "and" typeAnnotation )* )?
 //
@@ -921,7 +939,8 @@ ClassDecl *Parser::parseClassDecl() {
                      superName + "' before 'is'");
     ok = false;
   }
-  // `class B : A;`: a class with no body of its own, `class B : A {}`.
+  // `class B : A;`: a class with no fields and no methods, which is written
+  // without a body (an empty one, `{}`, is an error below).
   if (at(Tok::Semi)) {
     consume();
     if (!ok)
@@ -942,6 +961,23 @@ ClassDecl *Parser::parseClassDecl() {
                                : "to open the class body, 'and' before another "
                                  "trait, or ';' for a class without a body"))
     return nullptr;
+  // `class B : A {}`, or a body of comments only: a class with nothing in
+  // it is written `class B : A;`, its header as written.
+  if (at(Tok::RBrace)) {
+    consume();
+    if (!ok)
+      return nullptr; // reported
+    std::string header = final ? "final class " : "class ";
+    header += name + typeParamsSpelling(typeParams, bounds);
+    if (!superName.empty())
+      header += " : " + superName;
+    for (size_t i = 0; i < traits.size(); ++i)
+      (header += i ? " and " : " is ") += typeName(traits[i]);
+    error(open, "class '" + std::string(name) +
+                    "' has no fields or methods: write '" + header +
+                    ";' without a body");
+    return nullptr;
+  }
   if (!enterNesting())
     return nullptr;
 
@@ -1219,17 +1255,21 @@ EnumDecl *Parser::parseEnumDecl() {
 }
 
 // implDecl ::= "impl" ( "!"? typeAnnotation "for" )? modulePath
-//              "{" implMember* "}"
+//              ( "{" implMember+ "}" | ";" )
+//
+// `;` in place of the block is a block of a trait that adds no methods,
+// `impl Cloneable for Box<T>;`.  An empty block is an error: `impl T for X
+// {}` is written with `;`, and `impl X {}` (or `impl X;`) adds nothing.
 // implMember ::= ( "shared"? "view"? | "static" ) "fn" ... ( block | "=>" expr
 // ";" )
 ImplDecl *Parser::parseImplDecl() {
   SourceLocation start = consume().Loc; // "impl"
-  // `impl !Sendable for A {}` (#378): the type does not implement the
+  // `impl !Sendable for A;` (#378): the type does not implement the
   // trait.
   const bool negative = accept(Tok::Not);
   if (!at(Tok::Ident)) {
     errorAtCurrent(negative ? "expected a trait's name after 'impl !' ('impl "
-                              "!Sendable for T {}')"
+                              "!Sendable for T;')"
                             : "expected a type name after 'impl'");
     return nullptr;
   }
@@ -1270,7 +1310,7 @@ ImplDecl *Parser::parseImplDecl() {
   const char *after = "after 'impl'";
   if (negative && boundedTarget()) {
     errorAtCurrent("expected a trait's name after 'impl !' ('impl !Sendable "
-                   "for T {}')");
+                   "for T;')");
     return nullptr;
   }
   if (boundedTarget()) {
@@ -1288,7 +1328,7 @@ ImplDecl *Parser::parseImplDecl() {
       return nullptr;
     if (negative && !at(Tok::KwFor)) {
       errorAtCurrent("expected 'for' after the trait of 'impl !' ('impl "
-                     "!Sendable for T {}')");
+                     "!Sendable for T;')");
       return nullptr;
     }
     if (accept(Tok::KwFor)) {
@@ -1340,8 +1380,39 @@ ImplDecl *Parser::parseImplDecl() {
     return nullptr;
   }
 
+  // `impl Cloneable for Box<T>;`: a trait's block that adds no methods.  An
+  // empty block is written so; an empty inherent block adds nothing at all.
+  if (at(Tok::Semi) || (at(Tok::LBrace) && kind(1) == Tok::RBrace)) {
+    const bool semi = at(Tok::Semi);
+    SourceLocation where = consume().Loc;
+    if (!semi)
+      consume(); // "}"
+    // The block as its header is written: `impl !Sendable for Box<T>`.
+    std::string spelled = "impl ";
+    if (trait)
+      spelled += (negative ? "!" : "") + ast::typeName(trait) + " for ";
+    spelled += target ? ast::typeName(target)
+                      : typeName + typeParamsSpelling(typeParams, bounds);
+    if (!trait) {
+      error(where, "'" + spelled + "' adds nothing: remove it");
+      return nullptr;
+    }
+    if (!semi) {
+      error(where, "'" + spelled + "' adds no methods: write '" + spelled +
+                       ";' without a body");
+      return nullptr;
+    }
+    auto *im = Ctx.make<ImplDecl>(span(start), intern(typeName),
+                                  std::vector<FuncDecl *>{}, trait,
+                                  std::move(typeParams));
+    im->setTypeParamBounds(std::move(bounds));
+    im->setNegative(negative);
+    return im;
+  }
   SourceLocation open = cur().Loc;
-  if (!expect(Tok::LBrace, "to open the impl block"))
+  if (!expect(Tok::LBrace, trait ? "to open the impl block, or ';' for one "
+                                   "that adds no methods"
+                                 : "to open the impl block"))
     return nullptr;
   if (!enterNesting())
     return nullptr;
@@ -1385,7 +1456,11 @@ ImplDecl *Parser::parseImplDecl() {
   return im;
 }
 
-// traitDecl ::= "trait" IDENT ( "<" typeParamList ">" )? "{" traitMember* "}"
+// traitDecl ::= "trait" IDENT ( "<" typeParamList ">" )?
+//               ( "{" traitMember+ "}" | ";" )
+//
+// A trait with no methods (a marker) is written `trait Tag;`; an empty body
+// is an error.
 // traitMember ::= "shared"? "view"? "fn" IDENT "(" paramList ")"
 //                 ( "->" ( "view" | "inout" )? typeAnnotation )? ";"
 TraitDecl *Parser::parseTraitDecl() {
@@ -1402,9 +1477,23 @@ TraitDecl *Parser::parseTraitDecl() {
       return nullptr;
   }
 
+  // `trait Tag;`: a trait with no methods, a marker.
+  if (accept(Tok::Semi))
+    return Ctx.make<TraitDecl>(span(start), name, std::move(typeParams),
+                               std::vector<FuncDecl *>{});
   SourceLocation open = cur().Loc;
-  if (!expect(Tok::LBrace, "to open the trait body"))
+  if (!expect(Tok::LBrace,
+              "to open the trait body, or ';' for a trait without methods"))
     return nullptr;
+  // `trait Tag {}`, or a body of comments only: written `trait Tag;`.
+  if (at(Tok::RBrace)) {
+    consume();
+    error(open, "trait '" + std::string(name) + "' has no methods: write '" +
+                    "trait " + name +
+                    typeParamsSpelling(typeParams, TypeParamBounds{}) +
+                    ";' without a body");
+    return nullptr;
+  }
   if (!enterNesting())
     return nullptr;
 

@@ -2026,14 +2026,14 @@ TEST(Pkm, ParSafeOfWhatAClassInherits) {
       fs::temp_directory_path() / ("pkm_parinh_" + std::to_string(getpid()));
   fs::remove_all(dir);
   writeFile(dir / "a.pkn", "import ::io;\n"
-                           "class C { }\n"
+                           "class C;\n"
                            "class Box<T> { v: int; }\n"
                            "fn mk() -> Box<int> { return Box<int>(1); }\n"
                            "fn each<T>(x: T) {\n"
                            "  parallel for i in 0..4 { io::println(\"h\"); }\n"
                            "}\n");
   writeFile(dir / "main.pkn", "import a;\n"
-                              "class D : a::C { }\n"
+                              "class D : a::C;\n"
                               "fn main() -> int {\n"
                               "  parallel for i in 0..4 {\n"
                               "    let d = D();\n"
@@ -2121,9 +2121,9 @@ TEST(Pkm, AnOptOutOfSendableIsInTheModuleFile) {
   writeFile(dir / "pinned.pkn",
             "struct Handle { id: int; }\n"
             "impl Handle { fn __init__(id: int) { self.id = id; } }\n"
-            "impl !Sendable for Handle {}\n"
+            "impl !Sendable for Handle;\n"
             "class Loop { n: int; }\n"
-            "impl !Sendable for Loop {}\n"
+            "impl !Sendable for Loop;\n"
             "struct Free { id: int; }\n"
             "fn open(id: int) -> Handle { return Handle(id); }\n");
   // The module's own async method cannot hand one out, wherever in the
@@ -2134,7 +2134,7 @@ TEST(Pkm, AnOptOutOfSendableIsInTheModuleFile) {
             "  async view fn mk() -> Handle { return Handle(self.n); }\n"
             "}\n"
             "struct Handle { id: int; }\n"
-            "impl !Sendable for Handle {}\n");
+            "impl !Sendable for Handle;\n");
   // Nor do a parallel loop's threads read one.
   writeFile(dir / "par.pkn", "import ::pinned;\n"
                              "struct Wrap { h: pinned::Handle; n: int; }\n"
@@ -5291,7 +5291,7 @@ TEST(Pkm, AConformanceEditRebuildsTheImporter) {
   const std::string v1 =
       "struct Key { a: int; b: int; }\n"
       "impl Key { view fn hash() -> int { return self.a * 31 + self.b; } }\n";
-  const std::string v2 = v1 + "impl Hashable for Key {}\n";
+  const std::string v2 = v1 + "impl Hashable for Key;\n";
   writeFile(dir / "keys.pkn", v1);
   writeFile(dir / "mid.pkn", "import keys;\n"
                              "fn mk() -> keys::Key { return keys::Key(1, 2); "
@@ -5695,7 +5695,7 @@ TEST(Pkm, AForeignTraitBoundIsReportedOnEveryPath) {
   writeFile(p.Dir / "lib" / "pets.pkn",
             R"(trait Named { view fn name() -> Str; }
 class Dog { view fn name() -> Str { return "Rex"; } }
-impl Named for Dog {}
+impl Named for Dog;
 fn greet<T is Named>(x: view T) -> Str { return "hello, " + x.name(); }
 fn wrap<T>(x: T) -> Str { return greet(Dog()); }
 fn wrapn() -> Str { return greet(Dog()); }
@@ -5763,7 +5763,7 @@ impl NBox<T> { fn __init__(v: T) { self.v = move v; } }
 impl Named for NBox<T> { view fn name() -> Str { return self.v.name(); } }
 class SBox<T> { v: T; }
 impl SBox<T> { fn __init__(v: T) { self.v = move v; } }
-impl Showable for SBox<T> {}
+impl Showable for SBox<T>;
 class CK { v: int; }
 impl CK { fn __init__(v: int) { self.v = v; } }
 impl Hashable for CK { view fn hash() -> int { return self.v; } }
@@ -5787,15 +5787,15 @@ impl Hashable for CK { view fn hash() -> int { return self.v; } }
             "fn g<T is Named>(x: view T) -> Str { return x.name(); }\n"
             "fn main() -> int { s = g(gb::Box<Str>(\"s\")); return 0; }\n");
   writeFile(p.Dir / "sub.pkn", "import lib::gb;\n"
-                               "class Sub : gb::CK {}\n"
-                               "impl Hashable for Sub {}\n"
+                               "class Sub : gb::CK;\n"
+                               "impl Hashable for Sub;\n"
                                "fn main() -> int { return 0; }\n");
   writeFile(p.Dir / "ok.pkn",
             R"(import ::io;
 import lib::gb;
 import lib::mk;
 fn h<T is Hashable>(x: view T) -> int { return x.hash(); }
-class Sub : gb::CK {}
+class Sub : gb::CK;
 impl Sub { fn __init__(v: int) { __super__(v); } }
 fn main() -> int {
   io::println(gb::Box<Str>("s").name() + " " + gb::NBox<gb::Box<int>>(gb::Box<int>(1)).name());
@@ -6297,10 +6297,10 @@ TEST(Pkm, ErrorResultsAcrossModules) {
             "impl NotFound {\n"
             "  view fn message() -> Str { return \"not found: \" + "
             "self.what; } }\n"
-            "impl Raisable for NotFound {}\n"
-            "class Denied {}\n"
+            "impl Raisable for NotFound;\n"
+            "class Denied;\n"
             "impl Denied { view fn message() -> Str { return \"denied\"; } }\n"
-            "impl Raisable for Denied {}\n"
+            "impl Raisable for Denied;\n"
             "errors FileErrors = NotFound | Denied;\n"
             "fn open(k: int) -> int ! FileErrors {\n"
             "  if k == 1 { raise NotFound(\"x\"); }\n"
@@ -6315,9 +6315,9 @@ TEST(Pkm, ErrorResultsAcrossModules) {
             "  return x;\n}\n");
   writeFile(dir / "main.pkn",
             "import ::io;\nimport files;\n"
-            "class Mine {}\n"
+            "class Mine;\n"
             "impl Mine { view fn message() -> Str { return \"mine\"; } }\n"
-            "impl Raisable for Mine {}\n"
+            "impl Raisable for Mine;\n"
             "fn use(k: int) -> int ! files::Denied | Mine | files::NotFound "
             "{\n"
             "  if k == 9 { raise Mine(); }\n"
@@ -6412,24 +6412,24 @@ TEST(Pkm, TraitListsReachAnImporter) {
   writeFile(dir / "blocks" / "shapes.pkn",
             "trait Named { view fn name() -> Str; }\n"
             "class IoError { code: int; }\n"
-            "impl Raisable for IoError {}\n"
+            "impl Raisable for IoError;\n"
             "impl IoError {\n"
             "  view fn message() -> Str => \"io \" + Str(self.code);\n}\n"
-            "class NotFound : IoError {}\n"
+            "class NotFound : IoError;\n"
             "struct Point { x: int; y: int; }\n"
-            "impl Named for Point {}\n"
+            "impl Named for Point;\n"
             "impl Point {\n  view fn name() -> Str => \"point\";\n}\n"
             "class Node { key: int; }\n"
-            "impl Cloneable for Node {}\n"
-            "impl Named for Node {}\n"
+            "impl Cloneable for Node;\n"
+            "impl Named for Node;\n"
             "impl Node {\n"
             "  view fn name() -> Str => \"node \" + Str(self.key);\n}\n"
             "class Box<T is Showable> { v: T; }\n"
-            "impl Named for Box<T is Showable> {}\n"
+            "impl Named for Box<T is Showable>;\n"
             "impl Box<T is Showable> {\n"
             "  view fn name() -> Str => \"box \" + Str(self.v);\n}\n"
             "struct Pair<T> { a: T; b: T; }\n"
-            "impl Named for Pair<T> {}\n"
+            "impl Named for Pair<T>;\n"
             "impl Pair<T> {\n  view fn name() -> Str => \"pair\";\n}\n"
             "enum Color { Red, Green }\n" +
                 tail);

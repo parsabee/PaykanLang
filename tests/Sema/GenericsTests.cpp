@@ -152,7 +152,7 @@ TEST(Generics, BoxIntNotAssignableToBoxStr) {
 
 TEST(Generics, InstantiationAsFieldParamReturnAndArray) {
   auto r = semaCheck(withMain(std::string(kBox) + R"(
-    impl Cloneable for Box<T> {}
+    impl Cloneable for Box<T>;
     class Pair<K, V> {
       k: K; v: V;
       fn key() -> K { return self.k.clone(); }
@@ -228,7 +228,7 @@ TEST(Generics, ArmNamingAnOptionalTypeArgument) {
       semaCheck(withMain(R"(
     class Animal { n: int; }
     impl Animal { fn __init__(n: int) { self.n = n; } }
-    class Dog : Animal {}
+    class Dog : Animal;
     impl Dog { fn __init__(n: int) { __super__(n); } }
     fn swapIn<T>(a: inout Animal, d: T) {
       match a { v: inout T { v = move d; } _ { } }
@@ -697,7 +697,7 @@ TEST(Generics, DuplicateTypeParam) {
 
 TEST(Generics, TypeParamShadowsType) {
   auto r = semaCheck(withMain(R"(
-    class Foo {}
+    class Foo;
     class Bar<Foo> { x: Foo; }
     impl Bar<Foo> { fn __init__(x: Foo) { self.x = x; } }
   )",
@@ -715,7 +715,7 @@ TEST(Generics, TypeParamShadowsType) {
 }
 
 TEST(Generics, TemplateNameCollisions) {
-  auto r = semaCheck(withMain(std::string(kBox) + "\nclass Box {}", ""));
+  auto r = semaCheck(withMain(std::string(kBox) + "\nclass Box;", ""));
   EXPECT_FALSE(r.Ok);
   EXPECT_TRUE(
       has(r.Diagnostics, "'Box' is already declared as a generic class"))
@@ -729,7 +729,7 @@ TEST(Generics, TemplateNameCollisions) {
       has(r2.Diagnostics, "'f' is already declared as a generic function"))
       << r2.Diagnostics;
 
-  auto r3 = semaCheck(withMain("class Str<T> {}", ""));
+  auto r3 = semaCheck(withMain("class Str<T>;", ""));
   EXPECT_FALSE(r3.Ok);
   EXPECT_TRUE(has(r3.Diagnostics, "builtin class")) << r3.Diagnostics;
 }
@@ -1076,7 +1076,7 @@ TEST(Generics, ConstructorArgumentInference) {
                                     "c: Box<Str> = Box(\"s\");"));
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
 
-  auto r2 = semaCheck(withMain("class E<T> {}\n"
+  auto r2 = semaCheck(withMain("class E<T>;\n"
                                "impl E<T> { fn __init__() {} }",
                                "e = E();"));
   EXPECT_FALSE(r2.Ok);
@@ -2656,15 +2656,15 @@ fn main() -> int { let b = Box<Key>(Key(Node(1))); return b.f() - 1; }
   // A derived `clone` is told of its fields once they are whole.
   auto derive = semaCheck(R"(struct Box<T> { v: T; }
 class Other { kids: Box<Box<Tree>>; }
-impl Cloneable for Other {}
+impl Cloneable for Other;
 class Tree { kids: Box<Box<Leaf>>; }
-impl Cloneable for Tree {}
+impl Cloneable for Tree;
 class Leaf { n: int; }
 fn main() -> int { return 0; }
 )");
   EXPECT_EQ(derive.ErrorCount, 1u) << derive.Diagnostics;
   EXPECT_NE(derive.Diagnostics.find(
-                ":5:1: error: 'impl Cloneable for Tree {}' cannot derive "
+                ":5:1: error: 'impl Cloneable for Tree;' cannot derive "
                 "'clone': its field 'kids' ('Box<Box<Leaf>>') has no clone"),
             std::string::npos)
       << derive.Diagnostics;
@@ -2720,7 +2720,7 @@ TEST(Generics, ABlockThatLaysOutAnInstanceJoinsItLater) {
        "Cloneable for Bx<T is Cloneable>', and 'Plain' is not 'Cloneable'\n"},
       {"a class's derived clone",
        "class Bx<T> { v: T; w: int; }\n"
-       "impl Cloneable for Bx<T is Cloneable> {}\n",
+       "impl Cloneable for Bx<T is Cloneable>;\n",
        "let b = Bx<@>(@(1), 1).clone(); return b.v.n + b.w - 3;",
        "error: no method 'clone' on type 'Bx<Plain>': 'clone' is in 'impl "
        "Cloneable for Bx<T is Cloneable>', and 'Plain' is not 'Cloneable'\n"},
@@ -2831,7 +2831,7 @@ fn main() -> int { let w = W<int>(None, 3); let b = Bx<W<int>>(); return w.n + b
            R"(class Bx<T> { v: T; }
 impl Cloneable for Bx<T is Cloneable> { view fn clone() -> Self { return Bx<T>(self.v.clone()); } }
 class Holder { a: Bx<Late>?; }
-impl Cloneable for Holder {}
+impl Cloneable for Holder;
 class Late { n: int; }
 impl Cloneable for Late { view fn clone() -> Self { return Late(self.n + 1); } }
 fn main() -> int { let c = Holder(Bx<Late>(Late(1))).clone(); return 0; }
@@ -2875,13 +2875,13 @@ fn main() -> int { let b = Bx<Late>(Late(1)); return b.v.n + b.k - 8; }
   auto derive = semaCheck(R"(class Bx<T> { v: T; }
 impl Cloneable for Bx<T is Cloneable> { view fn clone() -> Self { return Bx<T>(self.v.clone()); } }
 class Holder { a: Bx<Plain>?; }
-impl Cloneable for Holder {}
+impl Cloneable for Holder;
 class Plain { n: int; }
 fn main() -> int { return 0; }
 )");
   EXPECT_EQ(derive.ErrorCount, 1u) << derive.Diagnostics;
   EXPECT_TRUE(has(derive.Diagnostics,
-                  ":4:1: error: 'impl Cloneable for Holder {}' cannot derive "
+                  ":4:1: error: 'impl Cloneable for Holder;' cannot derive "
                   "'clone': its field 'a' ('Bx<Plain>?') has no clone: "
                   "'clone' is in 'impl Cloneable for Bx<T is Cloneable>', and "
                   "'Plain' is not 'Cloneable'; write the 'clone' instead\n"))
@@ -3034,7 +3034,7 @@ impl List<T is Sendable> { view fn get() -> int { return 2; } }
 impl Named for List<T is Copyable> { view fn name() -> Str { return "list"; } }
 impl List<T> { view fn size() -> int { return 1; } }
 impl List<T is Copyable> { static fn size() -> int { return 2; } }
-impl Cloneable for List<T is Cloneable> {}
+impl Cloneable for List<T is Cloneable>;
 fn main() -> int {
   let l = List<Node>(Node(1));
   let j = List<Job>(Job(Node(3)));
@@ -3488,7 +3488,7 @@ TEST(GenericsTypes, TupleAndOptionalBodiesInstantiate) {
   auto r = semaCheck(R"(
     class Node { v: int; }
     impl Node { fn __init__(x: int) { self.v = x; } }
-    impl Cloneable for Node {}
+    impl Cloneable for Node;
     class Pair<A, B> {
       p: (A, B);
       fn first() -> A { x, _ = self.p.clone(); return x; }
@@ -3615,7 +3615,7 @@ TEST(GenericsTypes, OptionalOfPrimitiveArgumentIsAccepted) {
 
 TEST(GenericsTypes, TupleAndOptionalTypeArgs) {
   auto r = semaCheck(withMain(std::string(kBox) +
-                                  "class Node {}\n"
+                                  "class Node;\n"
                                   "impl Node { fn __init__() { } }\n",
                               R"(
     a: mutable Box<(int, Str)> = Box<(int, Str)>((1, "a"));

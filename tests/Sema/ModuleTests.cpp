@@ -335,10 +335,10 @@ fn main() -> int { return math::add(1.0, 2); }
 TEST(Module, ClassInheritBadQualifierErr) {
   auto tmp = (paykan::test::tempDir() / "pkn_ms_inh_badq").string();
   std::filesystem::remove_all(tmp);
-  writeFile(tmp, "shapes/base.pkn", "class Shape {}\n");
+  writeFile(tmp, "shapes/base.pkn", "class Shape;\n");
   auto main = writeFile(tmp, "main.pkn", R"(
 import shapes::base;
-class Circle : shapes::Shape {}
+class Circle : shapes::Shape;
 fn main() -> int { return 0; }
 )");
   auto r = semaCheckFile(main, tmp);
@@ -676,7 +676,7 @@ fn main() -> int { return add(1) + math::add(1, 2); }
 TEST(Module, LocalFunctionNamedLikeImportedClassErr) {
   auto tmp = (paykan::test::tempDir() / "pkn_ms_fn_vs_impcls").string();
   std::filesystem::remove_all(tmp);
-  writeFile(tmp, "shapes.pkn", "class Box {}\nimpl Box { fn __init__() {} }\n");
+  writeFile(tmp, "shapes.pkn", "class Box;\nimpl Box { fn __init__() {} }\n");
   auto main = writeFile(tmp, "main.pkn", R"(
 import shapes;
 fn Box() -> int { return 0; }
@@ -857,7 +857,7 @@ TEST(Module, MissingModuleUsesAreSilent) {
   std::filesystem::remove_all(tmp);
   auto main = writeFile(tmp, "main.pkn", R"(import ::io;
 import lib::nothere;
-class Sub : nothere::Base { }
+class Sub : nothere::Base;
 fn take(t: nothere::T) -> int { return 0; }
 fn main() -> int {
   n: int = nothere::f(1);

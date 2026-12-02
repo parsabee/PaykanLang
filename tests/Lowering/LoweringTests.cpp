@@ -1726,7 +1726,7 @@ TEST(Lowering, TheMainModuleOfAProgramKnowsItsClassesOverrides) {
 TEST(Lowering, AFieldStoredOnlyAtConstructionNeedsNoHold) {
   const std::string source = R"(
     class Item { name: Str; }
-    class Special : Item { }
+    class Special : Item;
     impl Special { fn __init__(n: Str) { __super__(move n); } }
     struct P { name: Str; }
     fn bump(s: inout Str) { s = s + "!"; }
@@ -2917,9 +2917,9 @@ TEST(Lowering, StringMatchSubjectIsAStrReleasedOnEveryExit) {
 
 TEST(Lowering, ClassMatchComparesVTablesAndBindsAnOwnedVariable) {
   auto l = lower(R"(import ::io;
-    class A {}
+    class A;
     impl A { fn __init__() {} }
-    class B : A {}
+    class B : A;
     impl B { fn __init__() { __super__(); } }
     fn mk() -> A { return B(); }
     fn main() -> int {
@@ -3098,7 +3098,7 @@ TEST(Lowering, AssigningAnObjectElementEvaluatesTheIndexOnce) {
   auto l = lower(R"(import ::io;
     class C { v: int; }
     impl C { fn __init__(v: int) { self.v = v; } }
-    impl Cloneable for C {}
+    impl Cloneable for C;
     fn idx() -> int { io::println("idx called"); return 0; }
     fn mk() -> C[1] { return [C(3)]; }
     fn main() -> int {
@@ -3131,7 +3131,7 @@ TEST(Lowering, SideEffectingReceiversAreEvaluatedOnce) {
   auto l = lower(R"(import ::io;
     class C { v: int; }
     impl C { fn __init__(v: int) { self.v = v; } }
-    impl Cloneable for C {}
+    impl Cloneable for C;
     class H { c: shared C; }
     impl H { fn __init__(c: shared C) { self.c = c; } }
     fn idx() -> int { io::println("idx"); return 0; }
@@ -3220,7 +3220,7 @@ TEST(Lowering, PrintedOrComparedTupleUsesALayout) {
 // None.
 TEST(Lowering, AnAbsentReferencesTextIsNone) {
   auto l = lower(R"(
-    class N {}
+    class N;
     impl N { fn __init__() {} }
     fn find() -> N? { return None; }
     fn main() -> int { s = find().toString(); return 0; }
@@ -5235,7 +5235,7 @@ TEST(LoweringLend, NoKindOfCallIsLentAReadItMayLetGo) {
     impl Parent {
       fn __init__(m: shared Node, h: shared mutable Holder) { h.n = Node("z"); self.m = m; }
     }
-    class Child : Parent {}
+    class Child : Parent;
     impl Child { fn __init__(h: shared mutable Holder) { __super__(h.n, h); } }
     struct S { k: int; }
     impl S { view fn meth(m: shared Node, h: shared mutable Holder) { h.n = Node("z"); } }
@@ -5878,12 +5878,12 @@ TEST(Lowering, AReadInUseAcrossAnAwaitIsHeld) {
 namespace {
 
 /// Two errors and the functions that raise, `try` and widen them.
-const char *kResults = R"pkn(class A {}
+const char *kResults = R"pkn(class A;
 impl A { view fn message() -> Str { return "A"; } }
-impl Raisable for A {}
-class B {}
+impl Raisable for A;
+class B;
 impl B { view fn message() -> Str { return "B"; } }
-impl Raisable for B {}
+impl Raisable for B;
 fn f(c: bool) -> int ! A {
   let s = "held";
   if c { raise A(); }
@@ -5990,9 +5990,9 @@ TEST(Lowering, AResultsDropFunctionIsNamedByItsType) {
   std::string exits;
   for (int i = 0; i < 100; ++i)
     exits += "  if k == " + std::to_string(i) + " { return 0; }\n";
-  Lowered l = lower(R"pkn(class A {}
+  Lowered l = lower(R"pkn(class A;
 impl A { view fn message() -> Str { return "A"; } }
-impl Raisable for A {}
+impl Raisable for A;
 fn len(r: (Str, Str, Str, Str, Str) ! A, k: int) -> int {
 )pkn" + exits + R"pkn(  return 1;
 }

@@ -353,8 +353,8 @@ Things to know about inheritance:
   A [trait](06-traits.md) (`trait Named { view fn name() -> Str; }`) lists methods that a
   class can declare it has by naming it in its header, `class Animal is Named { ... }`, but
   it is not a type: generic code requires it of a type parameter.
-- A subclass whose body would be empty, with no fields and no methods, may have `;` in place
-  of it: `class Puppy : Dog;` ([A class without a body](#a-class-without-a-body)).
+- A subclass with no fields and no methods of its own is written with `;` in place of its
+  body: `class Puppy : Dog;` ([A class without a body](#a-class-without-a-body)).
 - An overriding method cannot call the base class's version of itself (`__super__(...)` can
   only be called in `__init__`), so put shared logic in a separate method (like `speak`
   above) or a free function.
@@ -599,7 +599,7 @@ the form `name: Class` binds the object with that type:
 ```pkn
 import ::io;
 
-class Shape {}
+class Shape;
 impl Shape { fn __init__() {} }
 class Circle : Shape {
   r: float;
@@ -734,9 +734,9 @@ The rest of this chapter gives the precise rules.
   automatically when the object is created, and must assign every field. A class without
   one gets the default `__init__`, which takes the fields as arguments.
 - A class may list the [traits](06-traits.md) it implements in its header, `class Dog :
-  Animal is Named { ... }`, and may have `;` in place of its body, `class NotFound :
-  IoError;` or `class B : A is Raisable;`: a class whose body would be empty
-  ([A class without a body](#a-class-without-a-body)).
+  Animal is Named { ... }`. A class with no fields and no methods has `;` in place of its
+  body, `class NotFound : IoError;` or `class B : A is Raisable;`, and an empty body is an
+  error ([A class without a body](#a-class-without-a-body)).
 - A value with named fields but no vtable, inheritance or identity is a **struct**
   ([Structs](11-structs.md)): held in place like a tuple, with `impl` blocks for its methods.
 - **`__deinit__` runs when the object is destroyed**, before what it holds is released: the
@@ -772,13 +772,17 @@ The rest of this chapter gives the precise rules.
 
 ### A class without a body
 
-A class whose body would be empty, with no fields and no methods, may have `;` in place of
-it: `class NotFound : IoError;` is `class NotFound : IoError {}`, and `class Denied : IoError is
-Raisable;` adds its list. It is a class like any other: it gets the default `__init__`, which
-takes the superclass constructor's arguments ([The default `__init__`](#the-default-__init__)),
-it may have `impl` blocks, and it may be `final`. A struct always has a body, since it has at
-least one field (`struct 'S' has no fields: a struct has at least one, in its body ('{ ...
-}'); only a class can be declared without one`), and so does an enum.
+A class with no fields and no methods has `;` in place of its body, and this is the only way
+to write it: `class NotFound : IoError;`, and `class Denied : IoError is Raisable;` with its
+list. An empty body is an error, and so is one that holds only comments: `class NotFound :
+IoError {}` is `class 'NotFound' has no fields or methods: write 'class NotFound : IoError;'
+without a body`, its advice the header as written. A class without a body is a class like
+any other: it gets the default `__init__`, which takes the superclass constructor's
+arguments ([The default `__init__`](#the-default-__init__)), it may have `impl` blocks, and it
+may be `final`. A struct always has a body, since it has at least one field (`struct 'S' has
+no fields: a struct has at least one, in its body ('{ ... }'); only a class can be declared
+without one`), and so does an enum. A trait with no methods and an `impl ... for` block that
+adds none are written with `;` too ([Traits](06-traits.md#marker-traits)).
 
 ```pkn
 import ::io;
@@ -1590,6 +1594,7 @@ created for that argument list. See [Generics](13-generics.md).
 | `__` on a top-level declaration | `fn __f()`, `class __C`: `function '__f': the '__' prefix makes a member private to its class or struct; a module's own function is spelled '_f'` |
 | Assigning `self` | `self = C(1)` in a method: `self` names the object the method was called on (`cannot assign to 'self'`) |
 | Binding `self` | A declaration, `for` loop variable, `match` binding (`self: C { … }`) or destructuring target named `self` in a method's body (`'self' cannot be used as a variable name in method 'm' of class 'C'; it is the implicit receiver`) |
+| Empty class body | `class B : A {}`, or a body that holds only comments: `class 'B' has no fields or methods: write 'class B : A;' without a body`, with the header as written (`final`, type parameters and bounds, the superclass, the `is` list), at the `{` (a syntax error) |
 | `__init__` in the class body | `class A { fn __init__() { … } }`; it goes in `impl A { … }` |
 | Generic method in a class body | A class body's method declares type parameters of its own, `view fn map<U>(x: U) -> U` (a syntax error): `a class body's method cannot have type parameters of its own: its methods are virtual, and a generic method has no vtable slot; declare it in an 'impl' block, whose methods are called directly`; `__init__` and `__deinit__` take none either, in a class body or an `impl` block, each told by its own error (`'__init__' cannot have type parameters of its own: ...`) ([Generic Methods](13-generics.md#generic-methods)) |
 | `impl` method name taken | An `impl` method or `static fn` has the name of a method of the class or a superclass, or a subclass declares one with an `impl` method's name |

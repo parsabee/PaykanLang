@@ -36,12 +36,12 @@ class A {
 impl A {
   fn __init__(n: int) { self.n = n; }
 }
-impl Named for A {}
+impl Named for A;
 impl Into<int> for A { view fn into() -> int { return self.n; } }
 impl Same for A {
   view fn same(other: view Self) -> bool { return self.n == other.n; }
 }
-class B : A {}
+class B : A;
 impl B { fn __init__() { __super__(1); } }
 fn main() -> int {
   b = B();
@@ -65,9 +65,9 @@ class Job { name: Str; cache: shared Cache; }
 struct Pair { a: int; n: Node; }
 struct Mine { id: int; }
 fn need<T is Sendable>(x: T) -> int { return 1; }
-impl Sendable for Node {}
-impl !Sendable for Mine {}
-impl !Hashable for Mine {}
+impl Sendable for Node;
+impl !Sendable for Mine;
+impl !Hashable for Mine;
 fn main() -> int {
   let f: atomic shared = Node(3);
   let s: shared = Node(5);
@@ -94,7 +94,7 @@ fn main() -> int {
        ":9:1: error: only the standard library opts a type out of "
        "'Sendable': struct 'Mine' is Sendable by what it holds",
        ":10:1: error: 'impl !Hashable for': only 'Sendable' is opted out of "
-       "('impl !Sendable for T {}')",
+       "('impl !Sendable for T;')",
        ":19:11: error: 'shared Node' does not implement trait 'Sendable', "
        "which 'need' requires of 'T': a 'shared' reference is aliased on its "
        "own thread",
@@ -254,19 +254,19 @@ fn main() -> int {
 // the block, whether or not the template is ever instantiated.
 TEST(Traits, ATemplatesImplBlockIsCheckedWhereItIsWritten) {
   auto r = semaCheck(R"(struct Box<T> { v: T; }
-impl !Sendable for Box<T> {}
+impl !Sendable for Box<T>;
 class Cell<T> { n: int; }
-impl !Hashable for Cell<T> {}
+impl !Hashable for Cell<T>;
 struct B<T> { v: T; }
-impl Sendable for B<T> {}
-impl Copyable for B<T> {}
+impl Sendable for B<T>;
+impl Copyable for B<T>;
 fn main() -> int { return 0; }
 )");
   EXPECT_EQ(r.ErrorCount, 4) << r.Diagnostics;
   expectAll(r, {":2:1: error: only the standard library opts a type out of "
                 "'Sendable': struct 'Box<T>' is Sendable by what it holds",
                 ":4:1: error: 'impl !Hashable for': only 'Sendable' is opted "
-                "out of ('impl !Sendable for T {}')",
+                "out of ('impl !Sendable for T;')",
                 ":6:1: error: 'Sendable' is built in",
                 ":7:1: error: 'Copyable' is built in"});
 }
@@ -351,8 +351,8 @@ TEST(Traits, DeclarationsAreChecked) {
 trait Named { fn x(); }
 trait Shape { fn __init__(); fn area() -> int; fn area() -> int; }
 trait Bad { fn f() -> Nope; }
-class Showable {}
-class Named {}
+class Showable;
+class Named;
 fn main() -> int { return 0; }
 )");
   EXPECT_FALSE(r.Ok);
@@ -371,7 +371,7 @@ TEST(Traits, ImplsAreChecked) {
 trait Into<T> { view fn into() -> T; }
 class A { n: int; view fn name() -> int { return 1; } }
 impl A { fn __init__() { self.n = 0; } }
-impl Named for A {}
+impl Named for A;
 impl Into<int> for A {
   fn into() -> int { return 1; }
   fn extra() {}
@@ -379,12 +379,12 @@ impl Into<int> for A {
 }
 class C { n: int; }
 impl C { fn __init__() { self.n = 0; } }
-impl Named for C {}
-impl Into for C {}
-impl Showable for C {}
-impl Nope for C {}
-impl Str for C {}
-impl Named for int {}
+impl Named for C;
+impl Into for C;
+impl Showable for C;
+impl Nope for C;
+impl Str for C;
+impl Named for int;
 fn main() -> int { return 0; }
 )");
   EXPECT_FALSE(r.Ok);
@@ -409,7 +409,7 @@ fn main() -> int { return 0; }
 TEST(Traits, RequirementParametersAreChecked) {
   auto r = semaCheck(R"(trait T { fn m(x: int, x: int); }
 trait U { fn n(u8: int); }
-class A {}
+class A;
 trait V { view fn k(a: int, Str: int) -> int; fn j(A: int); }
 fn main() -> int { return 0; }
 )");
@@ -430,7 +430,7 @@ impl A {
   fn m(x: int, y: int) -> int { return x + y; }
   fn n(v: int) {}
 }
-impl T for A {}
+impl T for A;
 fn f() {}
 fn main() -> int { return A().m(1, 2); }
 )");
@@ -697,8 +697,8 @@ class Keeper { b: Box<A>; }
 impl Keeper { fn __init__() { self.b = Box<A>(A()); } }
 class A { n: int; view fn name() -> Str { return "A"; } }
 impl A { fn __init__() { self.n = 0; } }
-impl Named for A {}
-class B : A {}
+impl Named for A;
+class B : A;
 impl B { fn __init__() { __super__(); } }
 class C { n: int; }
 impl C { fn __init__() { self.n = 0; } }
@@ -1053,8 +1053,8 @@ fn main() -> int {
 TEST(Traits, AStructWithoutATextCannotImplementShow) {
   auto r = semaCheck(R"(struct S { f: (int) -> int; }
 struct P { x: int; }
-impl Showable for S {}
-impl Showable for P {}
+impl Showable for S;
+impl Showable for P;
 fn main() -> int { return 0; }
 )");
   EXPECT_FALSE(r.Ok);
@@ -1113,7 +1113,7 @@ fn main() -> int { return 0; }
 TEST(Traits, BuiltinValueType) {
   auto r = semaCheck(R"(enum Color { Red }
 class P { x: int; }
-impl ValueType for P {}
+impl ValueType for P;
 fn v<T is ValueType>(x: view T) -> int { return 1; }
 fn main() -> int {
   n: int? = 1;

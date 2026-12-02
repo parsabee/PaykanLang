@@ -2581,7 +2581,7 @@ class ImplDecl : public Decl {
   // `impl List<T is Cloneable>`: the block is part of an instance only when
   // its type arguments meet these bounds (#369); empty when none.
   TypeParamBounds Bounds;
-  // `impl !Sendable for T {}` (#378): the type does not implement the
+  // `impl !Sendable for T;` (#378): the type does not implement the
   // trait, which its structure would give it.
   bool Negative = false;
   // The block an entry of a class's or struct's `is` list stands for
@@ -2607,7 +2607,7 @@ public:
   void setTypeParamBounds(TypeParamBounds b) { Bounds = std::move(b); }
   bool isNegative() const { return Negative; }
   void setNegative(bool v) { Negative = v; }
-  /// Whether it is the empty `impl Trait for Type {}` an entry of the type's
+  /// Whether it is the bodiless `impl Trait for Type;` an entry of the type's
   /// `is` list stands for, located at the entry (listImpls): what the
   /// written block would be, but that a trait the type has by its
   /// structure, built in or from a superclass is a claim Sema checks.
@@ -2667,7 +2667,7 @@ public:
 // -- `is` lists (docs/language/06-traits.md)
 //
 // `class B : A is Named and Into<int> { ... }` declares the traits in the
-// type's header.  Each entry means what an empty `impl Named for B {}`
+// type's header.  Each entry means what a bodiless `impl Named for B;`
 // written right after the declaration means, and a class's or struct's is
 // that block (ImplDecl::isListEntry), which Sema adds to the unit's blocks
 // (listImpls); an enum's, which has no blocks, Sema checks itself.  The

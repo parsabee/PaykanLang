@@ -510,7 +510,7 @@ TEST(ErrorResult, RaiseAndTryAreKeywords) {
   EXPECT_FALSE(parse("fn f() { try = 1; }\n").Ok);
   EXPECT_FALSE(parse("fn raise() { }\n").Ok);
   EXPECT_FALSE(parse("fn f(try: int) { }\n").Ok);
-  EXPECT_FALSE(parse("class raise { }\n").Ok);
+  EXPECT_FALSE(parse("class raise;\n").Ok);
   // `errors` is a word of the top level only.
   EXPECT_TRUE(parse("fn f(errors: int) { errors = errors + 1; }\n").Ok);
   EXPECT_TRUE(parse("import samples::errors::m;\n").Ok);

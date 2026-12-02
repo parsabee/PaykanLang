@@ -239,7 +239,7 @@ TEST(ParamMode, InoutReferenceArguments) {
 impl Counter {
   fn __init__() { self.n = 0; }
 }
-class Fast : Counter {}
+class Fast : Counter;
 impl Fast { fn __init__() { __super__(); } }
 class Holder { c: Counter; }
 impl Holder { fn __init__() { self.c = Counter(); } }
@@ -860,7 +860,7 @@ fn main() -> int { return base::twice(3); })"));
   auto key = std::filesystem::canonical(lib).string();
   paykan::sema::Sema::ModuleCache[key] = info;
   r = semaCheckPath(writeModule(dir, "uses.pkn", R"(import lib;
-class Mine : lib::Box {}
+class Mine : lib::Box;
 impl Mine { fn __init__(n: view int) { __super__(n); } }
 class Other : lib::Box {
   fn put(n: int) { }
@@ -940,7 +940,7 @@ TEST(LocalBorrow, InoutLocals) {
 impl Counter {
   fn __init__() { self.n = 0; }
 }
-class Fast : Counter {}
+class Fast : Counter;
 impl Fast { fn __init__() { __super__(); } }
 fn bump(n: inout int) { n = n + 1; }
 fn main() -> int {
@@ -1494,7 +1494,7 @@ TEST(LocalBorrow, ViewArms) {
 impl Animal {
   fn __init__() { self.n = 0; }
 }
-class Dog : Animal {}
+class Dog : Animal;
 impl Dog { fn __init__() { __super__(); } }
 fn keep(a: Animal) { }
 fn show(a: view Animal) { }
@@ -1546,7 +1546,7 @@ TEST(LocalBorrow, InoutArms) {
 impl Animal {
   fn __init__(n: int) { self.n = n; }
 }
-class Dog : Animal {}
+class Dog : Animal;
 impl Dog { fn __init__(n: int) { __super__(n); } }
 fn make() -> Animal { return Dog(1); }
 fn look(v: view Animal) {

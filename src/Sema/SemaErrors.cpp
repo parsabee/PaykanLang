@@ -523,7 +523,7 @@ Sema::ErrorExit Sema::errorExit() {
     return x;
   // A trait implementation's method: its set fits the requirement's. The
   // method meets it in the trait's own block, or in another block of the
-  // type (`impl F { ... }` beside `impl Source for F {}`).
+  // type (`impl F { ... }` beside `impl Source for F;`).
   const ast::FuncDecl *decl = nullptr;
   const ast::ImplDecl *block = blockOfFunction(fn, decl);
   std::vector<const ast::ImplDecl *> traitBlocks;

@@ -94,7 +94,7 @@ TEST(Buffer, HoldsReferences) {
     impl P {
       fn __init__(x: int) { self.x = x; }
     }
-    impl Cloneable for P {}
+    impl Cloneable for P;
     fn main() -> int {
       s: mutable = Buffer<Str>();
       s.set(0, "a");

@@ -3361,7 +3361,7 @@ private:
   /// class, a superclass); nullptr if it does not implement it.
   const ast::Type *traitImplOwner(ast::Type *ty, const TraitRef &tr);
   /// What an `impl TRAIT for` block may say whatever its type is: only
-  /// `Sendable` is opted out of (`impl !Sendable for T {}`), by the standard
+  /// `Sendable` is opted out of (`impl !Sendable for T;`), by the standard
   /// library and with no methods, and neither `Copyable` nor `Sendable` is
   /// implemented.  @p trait is the trait as written, @p builtin whether it
   /// is a built-in one, and @p what the type ("struct 'Handle'").
@@ -4228,7 +4228,7 @@ private:
   /// the instances made before them, are recorded (checkImplDecls): what a
   /// type implements can be told from then on.
   bool ConformancesKnown = false;
-  /// An empty `impl Cloneable for C {}` whose class has a field that was
+  /// An `impl Cloneable for C;` whose class has a field that was
   /// not whole when the block was read: whether `clone` can be derived is
   /// checked once it is (checkPendingCloneDerives).
   struct PendingCloneDerive {
@@ -4240,7 +4240,7 @@ private:
     std::vector<InstantiationFrame> Frames;
   };
   std::vector<PendingCloneDerive> PendingCloneDerives;
-  /// Whether the `clone` of `impl Cloneable for @p name {}` can be derived
+  /// Whether the `clone` of `impl Cloneable for @p name;` can be derived
   /// from the fields of @p ct: reported at @p loc when one has no clone.
   /// @p listed: the block is an `is` entry's, which the message does not
   /// quote.

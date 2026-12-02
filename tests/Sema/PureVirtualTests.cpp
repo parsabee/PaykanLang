@@ -638,7 +638,7 @@ fn main() -> int {
 
   auto bad = writeModuleFile(dir, "bad.pkn", R"(
 import geo::shapes;
-class Half : shapes::Polygon { }
+class Half : shapes::Polygon;
 class Wrong : shapes::Polygon { view fn area() -> int { return 1; } }
 fn f(o: Obj) -> int {
   match o {

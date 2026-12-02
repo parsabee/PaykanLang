@@ -1,5 +1,5 @@
 // ERROR: binding name 'd' is redeclared inside the same arm body
-class Dog {}
+class Dog;
 
 fn main() -> int {
   let x: Obj = Dog();

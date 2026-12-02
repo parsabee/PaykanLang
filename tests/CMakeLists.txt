@@ -43,6 +43,7 @@ add_executable(parser_tests
     Parser/EnumTests.cpp
     Parser/ErrorResultTests.cpp
     Parser/TraitListTests.cpp
+    Parser/EmptyBodyTests.cpp
 )
 target_include_directories(parser_tests
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
@@ -99,6 +100,7 @@ add_executable(sema_tests
     Sema/ImplTests.cpp
     Sema/TraitTests.cpp
     Sema/TraitListTests.cpp
+    Sema/EmptyBodyTests.cpp
     Sema/BorrowedResultTests.cpp
     Sema/StructTests.cpp
     Sema/GenericStructTests.cpp

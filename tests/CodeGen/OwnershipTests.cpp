@@ -1823,7 +1823,7 @@ TEST(Ownership, WhatAnInitReplacesDiesWhereItIsReplaced) {
   paykan::pir::Statistics stats;
   auto r = compilePassesAndRun(R"(import ::io;
     class Node { name: Str; }
-    impl Cloneable for Node {}
+    impl Cloneable for Node;
     class Watcher { target: weak Node?; }
     fn report(w: view Watcher, tag: view Str) {
       match w.target {

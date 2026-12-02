@@ -443,9 +443,9 @@ impl A {
   static fn x() -> int { return 1; }
   static fn m() -> int { return 2; }
 }
-impl Showable for A {}
-impl ValueType for A {}
-impl Hashable for A {}
+impl Showable for A;
+impl ValueType for A;
+impl Hashable for A;
 impl int { fn f() {} }
 impl Missing { fn f() {} }
 impl A<T> { fn g() {} }

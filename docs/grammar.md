@@ -198,7 +198,7 @@ name; for the list form the whole path is the base path.
 
 ```
 classDecl   ::= "final"? "class" IDENT typeParams? ( ":" modulePath )? traitList?
-                ( "{" classMember* "}" | ";" )      -- `final`: no class extends it
+                ( "{" classMember+ "}" | ";" )      -- `final`: no class extends it
 classMember ::= fieldDecl ";" | funcDecl      -- funcDecl without typeParams
               | "async"? "shared"? "view"? "fn" IDENT "(" paramList? ")"
                 ( "->" ( "view" | "inout" )? typeAnnotation )? ";"   -- pure virtual
@@ -214,12 +214,13 @@ enumDecl    ::= "enum" IDENT typeParams? traitList?
 variant     ::= IDENT ( "(" varDecl ( "," varDecl )* ")" )?   -- its fields
 
 traitDecl   ::= "trait" IDENT ( "<" IDENT ( "," IDENT )* ">" )?
-                "{" traitMember* "}"
+                ( "{" traitMember+ "}" | ";" )      -- ";": a marker
 traitMember ::= "async"? "shared"? "view"? "fn" IDENT "(" paramList? ")"
                 ( "->" ( "view" | "inout" )? typeAnnotation )? ";"
 
 implDecl    ::= "impl" ( "!"? typeAnnotation "for" )? modulePath
-                typeParams? "{" implMember* "}"      -- bounds: built-in traits
+                typeParams? ( "{" implMember+ "}" | ";" )   -- bounds: built-in traits
+                                                  -- ";": a trait's block only
 implMember  ::= funcDecl                          -- typeParams: a generic method
               | "static" "async"? "fn" IDENT typeParams? "(" paramList? ")"
                 ( "->" ( "view" | "inout" )? typeAnnotation )?
@@ -305,17 +306,30 @@ A class's, struct's or enum's `traitList` names the traits it declares,
 the declaration keeps the list as written (`ClassDecl::getTraits`, and the
 struct's and the enum's), each entry a type annotation at its position; a
 name that is a builtin type (`is int`) is a class type stub there, which
-Sema says is no trait.  Each entry of a class's or struct's list means an
-empty `impl Named for B {}` written right after the declaration, which Sema
-adds to the unit's blocks (`ImplDecl::isListEntry`, `ast::listImpls`).  A
-class may have `;` in place of its body, `class B : A;` being `class B : A
-{}`, with or without a list; a struct may not, as it has a field (`struct
-'S' has no fields: a struct has at least one, in its body ('{ ... }'); only
-a class can be declared without one`), and an enum always has its body.
-`impl !Sendable for A {}` opts `A` out of a trait its structure gives it
+Sema says is no trait.  Each entry of a class's or struct's list means
+`impl Named for B;` written right after the declaration, which Sema adds to
+the unit's blocks (`ImplDecl::isListEntry`, `ast::listImpls`).
+
+A declaration with nothing in it has `;` in place of its body: a class with
+no fields and no methods, `class B : A;` (with or without a list), a trait
+with no methods, `trait Tag;`, and an `impl ... for` block that adds no
+methods, `impl Cloneable for Box<T is Cloneable>;`.  Each is the node an
+empty body would be, and an empty body, `{}` or one that holds only
+comments (which the lexer drops), is a syntax error at its `{` that gives
+the form to write with the header as written (`class 'B' has no fields or
+methods: write 'class B : A;' without a body`, `trait 'Tag' has no methods:
+write 'trait Tag;' without a body`, `'impl Tag for A' adds no methods: write
+'impl Tag for A;' without a body`).  An inherent block that adds nothing,
+`impl A {}` or `impl A;`, is an error too (`'impl A' adds nothing: remove
+it`).  A struct always has a body, as it has a field (`struct 'S' has no
+fields: a struct has at least one, in its body ('{ ... }'); only a class
+can be declared without one`), and an enum always has its variants.  A
+function's body is no declaration's: `fn f() {}` is a function that does
+nothing.
+`impl !Sendable for A;` opts `A` out of a trait its structure gives it
 (`ImplDecl::isNegative`; Sema takes it for `Sendable`, in the standard
 library): the `!` goes before a trait, which `for` follows (`unexpected ...;
-expected a trait's name after 'impl !' ('impl !Sendable for T {}')`).
+expected a trait's name after 'impl !' ('impl !Sendable for T;')`).
 A function or method written `=> expression ;` has for its body a block of one
 `return` spanning the expression (`fn double(x: int) -> int => x * 2;` is
 `fn double(x: int) -> int { return x * 2; }`); without a result type, `fn

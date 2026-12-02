@@ -333,7 +333,7 @@ fn main() -> int {
 TEST(BorrowedResult, InoutResults) {
   auto r = semaCheck(R"(class Animal { n: int; }
 impl Animal { fn __init__(n: int) { self.n = n; } }
-class Dog : Animal {}
+class Dog : Animal;
 impl Dog { fn __init__(n: int) { __super__(n); } }
 class Box {
   a: Animal; d: Dog; xs: int[1]; k: int;

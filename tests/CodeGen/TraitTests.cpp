@@ -26,12 +26,12 @@ TEST(Traits, ImplForMethodsRun) {
     impl A {
       fn __init__(n: int) { self.n = n; }
     }
-    impl Named for A {}
+    impl Named for A;
     impl Into<int> for A { view fn into() -> int { return self.n; } }
     impl Same for A {
       view fn same(other: view Self) -> bool { return self.n == other.n; }
     }
-    class B : A {}
+    class B : A;
     impl B { fn __init__() { __super__(7); } }
     fn main() -> int {
       a = A(1);
@@ -59,12 +59,12 @@ TEST(Traits, BoundedGenericsRun) {
     impl A {
       fn __init__(n: int) { self.n = n; }
     }
-    impl Named for A {}
+    impl Named for A;
     impl Into<int> for A { view fn into() -> int { return self.n; } }
     impl Same for A {
       view fn same(other: view Self) -> bool { return self.n == other.n; }
     }
-    class B : A {}
+    class B : A;
     impl B { fn __init__() { __super__(7); } }
     fn greet<T is Named>(x: view T) -> Str { return "hi " + x.name(); }
     fn total<T is Into<int>>(xs: view T[]) -> int {
@@ -178,7 +178,7 @@ fn mkKeyed() -> Keyed<int> { return Keyed<int>(7); }
 fn mkBox() -> GBox<int> { return GBox<int>(1); }
 class CK2 { n: int; view fn hash() -> int { return self.n; } }
 impl CK2 { fn __init__(n: int) { self.n = n; } }
-impl Hashable for CK2 {}
+impl Hashable for CK2;
 )pkn";
   std::ofstream(dir / "lib" / "mid.pkn") << R"pkn(import lib::keys;
 fn mk() -> keys::Key { return keys::Key(1, 2); }

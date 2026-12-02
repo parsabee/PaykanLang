@@ -146,7 +146,7 @@ class D : C {
   async view fn plain() -> int { return 1; }
 }
 impl D { fn __init__(n: int) { __super__(n); } }
-class E { }
+class E;
 impl E { async fn __init__() { } }
 class F {
   s: shared C;
@@ -416,7 +416,7 @@ class F {
   n: int;
   async view fn amake() -> mutable Node { return Node(4); }
 }
-impl AMaker for F {}
+impl AMaker for F;
 fn main() -> int {
   t = fresh(1);
   let a = await t;
@@ -1166,7 +1166,7 @@ fn main() -> int {
 class Named { tag: Str; n: int; }
 struct Pair { left: Node; n: int; }
 fn twice<T is Copyable>(x: T) -> (T, T) { return (x, x); }
-impl Copyable for Named {}
+impl Copyable for Named;
 fn main() -> int {
   let d = twice(Named("d", 2));
   let e = twice(Pair(Node(2), 1));
@@ -1838,9 +1838,9 @@ impl Cloneable for Inner {
   }
 }
 class Outer { x: Inner; }
-impl Cloneable for Outer {}
+impl Cloneable for Outer;
 class Plain { x: int; }
-impl Cloneable for Plain {}
+impl Cloneable for Plain;
 fn main() -> int {
   parallel for i in 0..2 {
     let a = Plain(i).clone();
@@ -3005,7 +3005,7 @@ TEST(Concurrency, DerivedClassesThatCannotCrossAreReportedInSourceOrder) {
   auto r = semaCheck(R"(class In { v: int; }
 class B1 { n: int; }
 class B2 { n: int; }
-class B3 : B2 { }
+class B3 : B2;
 class D1<T> : B1 { c: T; }
 class D3<T> : B3 { c: T; }
 class D2<T> : B2 { c: T; }

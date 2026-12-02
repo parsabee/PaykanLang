@@ -279,7 +279,7 @@ TEST(Struct, FieldsOfTemporariesAndElementsAreReleased) {
   LeakGuard g;
   auto r = compileAndRun(R"(
     class Node { n: int; }
-    impl Cloneable for Node {}
+    impl Cloneable for Node;
     struct P { node: Node; name: Str; }
     fn mk(i: int) -> P { return P(Node(i), "p" + Str(i)); }
     fn main() -> int {
@@ -364,7 +364,7 @@ TEST(Struct, GenericStructsHoldingReferencesAreReleased) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     class Node { n: int; view fn toString() -> Str { return "N" + Str(self.n); } }
-    impl Cloneable for Node {}
+    impl Cloneable for Node;
     struct Slot<T> { v: T; label: Str; }
     impl Slot<T> { fn put(v: T) { self.v = move v; } }
     struct Two<A, B> { a: Slot<A>; b: Slot<B>; }
@@ -688,7 +688,7 @@ impl Cloneable for Guard {
   view fn clone() -> Self { return Guard(self.id + 100, None); }
 }
 class Owner { g: Guard; gs: (Guard, int); }
-impl Cloneable for Owner {}
+impl Cloneable for Owner;
 fn show(s: view Str, n: int) -> int { io::println(s + " / " + Str(n)); return n; }
 fn eat(g: Guard) -> int { return g.id; }
 fn mk(b: shared mutable Board, i: int) -> Guard { return Guard(i, b); }

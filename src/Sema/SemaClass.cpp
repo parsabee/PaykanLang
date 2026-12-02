@@ -1259,7 +1259,7 @@ bool Sema::populateImplMethods(ast::ClassDecl *cd, ast::ClassType *ct,
         ok = false;
       }
     }
-    // An empty `impl Cloneable for C {}` derives `clone`: the lowering
+    // An `impl Cloneable for C;` derives `clone`: the lowering
     // builds a new object from the class's fields (a unique one cloned, a
     // Copyable, `shared` or `weak` one the same).
     if (cloneable && !hasClone) {
@@ -1547,7 +1547,7 @@ bool Sema::checkCloneDerive(const std::string &name, const ast::ClassType *ct,
         std::string msg = listed ? "class '" : "'impl Cloneable for ";
         msg += name;
         msg += listed ? "' cannot derive 'clone': its field '"
-                      : " {}' cannot derive 'clone': its field '";
+                      : ";' cannot derive 'clone': its field '";
         msg += fname;
         msg += "' ('";
         msg += qualifiedName(ct->findFieldQualifier(fname), fty);

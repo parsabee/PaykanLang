@@ -16,8 +16,8 @@ samples/concurrency/README.md.
 - Traits in a type's header (docs/language/06-traits.md, "Listing traits: `is`"). A class,
   a struct or an enum lists the traits it implements after its name, type parameters and
   superclass: `class Box<T> : Base is Named and Into<int> { ... }`, `struct Status is
-  Raisable { ... }`, `enum Suit is Copyable { ... }`. Each entry means what an empty `impl
-  Named for Box<T> {}` means: every method the trait requires is found in the body, an
+  Raisable { ... }`, `enum Suit is Copyable { ... }`. Each entry means what `impl Named for
+  Box<T>;` means: every method the trait requires is found in the body, an
   `impl` block or a superclass and checked as the block's would be, per instance for a
   generic type, and a missing one is reported at its entry with the method to write (`'B'
   is 'Named' but has no method 'name': add 'view fn name() -> Str' in an 'impl B' block`).
@@ -28,7 +28,7 @@ samples/concurrency/README.md.
   writing its `clone`. `impl Trait for X { ... }` stays, the way to add a trait after the
   declaration or keep its methods together, and a trait declared both ways is declared
   once; with a bounded block, which declares it for some instances only, it is an error. A
-  class whose body would be empty may have `;` in place of it, with or without a list:
+  class with no fields and no methods has `;` in place of its body, with or without a list:
   `class NotFound : IoError;`, `class B : A is Raisable;` (docs/language/05-classes.md, "A
   class without a body"). `is` is contextual: a word of a declaration's header and of a
   type parameter's bounds only, and an identifier everywhere else. A program's PIR, a
@@ -173,7 +173,7 @@ samples/concurrency/README.md.
   written (`'T' is not 'Sendable': declare 'T is Sendable' to send it to a task`), and a type
   argument that does not meet the bound is refused with the reason (`'shared Node' does not
   implement trait 'Sendable', which 'total' requires of 'T': a 'shared' reference is aliased on
-  its own thread`). The standard library opts a type out with `impl !Sendable for T {}`, which
+  its own thread`). The standard library opts a type out with `impl !Sendable for T;`, which
   is in its module's interface. `Sendable` is a built-in trait's name now: a trait, a class, a
   struct, an enum or a function of that name is an error. An async method's result is
   send-checked once the module's types are known, so a class declared after the method no
@@ -282,8 +282,8 @@ samples/concurrency/README.md.
   an `atomic` field a new cell holding the current value), or the block writes it. `clone`
   is virtual, and a subclass of a Cloneable class has its own, derived or written, returning
   its own class (`class 'D' inherits 'Cloneable' from 'C', whose 'clone' makes a 'C': write
-  'impl Cloneable for D {}' to derive its own, or a 'clone' of its own`); a derived clone of
-  a class with a field that is not Cloneable is `'impl Cloneable for C {}' cannot derive
+  'impl Cloneable for D;' to derive its own, or a 'clone' of its own`); a derived clone of
+  a class with a field that is not Cloneable is `'impl Cloneable for C;' cannot derive
   'clone': its field ...`. An enum whose payloads are not Copyable is not Cloneable yet.
   The copy error offers the clone when the type has one (`... 's.clone()' to copy it ...`).
 - `mem::swap<T>(a: inout T, b: inout T)`, `mem::replace<T>(slot: inout T, v: T) -> T` and
@@ -335,9 +335,25 @@ samples/concurrency/README.md.
   `paykan-logo-dark.svg` (the wordmark), `paykan-mark.svg` (the arrow alone) and
   `paykan-icon.svg` (the arrow on a tile, for avatars and icons); `paykan-logo.png` is a
   raster of the new wordmark.
+- **Breaking:** a declaration with nothing in it is written with `;` in place of its body,
+  the only way to write one: a class with no fields and no methods, `class NotFound :
+  IoError;`, a trait with no methods (a marker), `trait Tag;`, and an `impl ... for` block
+  that adds no methods, `impl Cloneable for _Heap<T is Cloneable>;`, `impl !Sendable for
+  Handle;` (docs/language/06-traits.md, "Marker traits"). An empty body, `{}` or one that
+  holds only comments, is a syntax error at its `{` that gives the form to write, with the
+  header as written (`class 'B' has no fields or methods: write 'class B : A;' without a
+  body`, `trait 'Tag' has no methods: write 'trait Tag;' without a body`, `'impl Cloneable
+  for Box<T>' adds no methods: write 'impl Cloneable for Box<T>;' without a body`), and an
+  inherent `impl X {}` or `impl X;`, which adds nothing, is `'impl X' adds nothing: remove
+  it`. A struct still needs a field and an enum its variants, and a function's body is
+  unchanged (`fn f() {}`). The AST, a program's PIR, a module's interface and the AST
+  interchange format are those of the empty body. The messages that quoted an empty block
+  write the new form (`'impl Cloneable for C;' cannot derive 'clone': ...`), pkfmt writes
+  `trait Tag;` and `impl T for X;` as it writes `class B : A;`, and the standard library,
+  the samples, the tests and the documentation use it.
 - **Breaking:** a type parameter's bounds are written after `is`, joined by `and` as a
   type's `is` list is: `fn greet<T is Named>(x: view T)`, `class HashMap<K is Hashable,
-  V>`, `fn f<T is Showable and Into<int>>`, `impl Cloneable for _Heap<T is Cloneable> {}`,
+  V>`, `fn f<T is Showable and Into<int>>`, `impl Cloneable for _Heap<T is Cloneable>;`,
   the same wherever type parameters are declared. `<T: A>` no longer parses: it is a
   syntax error at the `:`. The messages that advise a bound write it the new way (`'T' is
   not 'Copyable': declare 'T is Copyable' to copy it`, `use a type parameter bounded by

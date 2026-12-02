@@ -229,7 +229,7 @@ impl Conn {
   static fn open(h: int) -> Conn { return Conn(h); }
   view fn h() -> int { return self.__h; }
 }
-class Sub : Conn {}
+class Sub : Conn;
 impl Sub { fn __init__() { __super__(9); } }
 class Pool { c: Conn; }
 impl Pool { fn __init__() { self.c = Conn(1); } fn renew() { self.c = Conn(2); } }

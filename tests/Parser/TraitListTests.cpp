@@ -104,7 +104,8 @@ fn main() -> int { return 0; }
       << dump;
 }
 
-// `class B : A;` is `class B : A {}`, with or without a list, `final` too.
+// `class B : A;`, a class with no fields and no methods, with or without a
+// list, `final` too.
 TEST(TraitList, ClassWithoutABody) {
   auto [ok, driver] = parse(R"(
 class A { n: int; }
@@ -131,15 +132,14 @@ fn main() -> int { return 0; }
   EXPECT_FALSE(classes[4]->hasSuperClass());
   const auto *f = driver->getRoot()->getGenericClassDecls()[0];
   EXPECT_EQ(spelled(f->getTraits()), (Names{"Into<T>"}));
-  // The same tree as the empty body's.
-  auto [same, other] = parse(R"(
-class A { n: int; }
-class B : A {}
-fn main() -> int { return 0; }
-)");
-  ASSERT_TRUE(same);
-  const auto *b = other->getRoot()->getClassDecls()[1];
-  EXPECT_TRUE(b->getFields().empty() && b->getMethods().empty());
+  // An empty body is an error (EmptyBodyTests), with or without a list.
+  auto r = parseWithDiags("class A { n: int; }\nclass C : A is Raisable {}\n"
+                          "fn main() -> int { return 0; }\n");
+  EXPECT_FALSE(r.Ok);
+  EXPECT_NE(r.Text.find("2:25: error: class 'C' has no fields or methods: "
+                        "write 'class C : A is Raisable;' without a body"),
+            std::string::npos)
+      << r.Text;
 }
 
 // `is` is a keyword only in a type declaration's header and a type
@@ -179,26 +179,26 @@ TEST(TraitList, StructWithoutABodyIsRejected) {
 
 TEST(TraitList, MalformedListsAreRejected) {
   for (const char *src : {
-           "class A is {}",           // no trait
-           "class A is Named and {}", // a trailing 'and'
-           "class A is and Named {}",
-           "class A is Named and and Hashable {}",
+           "class A is;",           // no trait
+           "class A is Named and;", // a trailing 'and'
+           "class A is and Named;",
+           "class A is Named and and Hashable;",
            "class A is Named + Hashable {}",
-           "class A is Named Hashable {}",
-           "class A is Named : B {}", // the superclass first
-           "class A is (Named) {}",
+           "class A is Named Hashable;",
+           "class A is Named : B;", // the superclass first
+           "class A is (Named);",
            "class A is Named", // no body, no `;`
            "struct S is { x: int; }",
            "enum E;", // an enum has a body
            "enum E is Named;",
            "enum E is { X }",
-           "class A<T> is Named<T {}",
+           "class A<T> is Named<T;",
        }) {
     auto [ok, _] =
         parse(std::string(src) + "\nfn main() -> int { return 0; }\n");
     EXPECT_FALSE(ok) << src;
   }
-  auto r = parseWithDiags("class A is {}\nfn main() -> int { return 0; }\n");
+  auto r = parseWithDiags("class A is;\nfn main() -> int { return 0; }\n");
   EXPECT_NE(r.Text.find("expected a trait's name in the 'is' list"),
             std::string::npos)
       << r.Text;
@@ -224,7 +224,7 @@ fn main() -> int { return 0; }
     const char *Error;
   };
   for (const Case &c : {
-           Case{"class A is Named, Raisable {}",
+           Case{"class A is Named, Raisable;",
                 "1:17: error: unexpected ','; expected '{' to open the class "
                 "body, 'and' before another trait, or ';' for a class without "
                 "a body"},
@@ -248,11 +248,11 @@ fn main() -> int { return 0; }
            Case{"enum E is Copyable + Showable { X }",
                 "1:20: error: unexpected '+'; expected '{' to open the enum "
                 "body, or 'and' before another trait"},
-           Case{"class A is Named Raisable {}",
+           Case{"class A is Named Raisable;",
                 "1:18: error: unexpected identifier 'Raisable'; expected '{' "
                 "to open the class body, 'and' before another trait, or ';'"},
            // Without a list, a class's body may be `;` too.
-           Case{"class A : B\nclass C {}",
+           Case{"class A : B\nclass C;",
                 "2:1: error: unexpected 'class'; expected '{' to open the "
                 "class body, or ';' for a class without one"},
        }) {

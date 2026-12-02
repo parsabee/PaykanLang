@@ -3,7 +3,7 @@
 //
 // Sema: the traits a type declares in its header, `class B : A is Named
 // and Into<int> { ... }` (docs/language/06-traits.md).  An entry of a class's
-// or struct's list is the empty `impl Named for B {}` it means
+// or struct's list is the bodiless `impl Named for B;` it means
 // (ast::listImpls), checked as that block is (checkTraitImpl) once every
 // method of the type is known, with two differences: a missing method is
 // reported at the entry, with the method to write; and a trait the type has

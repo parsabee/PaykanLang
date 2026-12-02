@@ -22,7 +22,7 @@ static std::string withFns(const std::string &fns, const std::string &body) {
 // A class with no fields and no __init__ can be instantiated without crashing.
 TEST(Class, EmptyClassInstantiate) {
   auto r = compileAndRun(withFns(R"(
-    class Empty {}
+    class Empty;
   )",
                                  R"(
     e: Empty = Empty();
@@ -284,7 +284,7 @@ TEST(Class, InheritedField) {
     impl Animal {
       fn __init__(n: Str) { self.name = move n; }
     }
-    class Dog : Animal {}
+    class Dog : Animal;
 
     impl Dog {
       fn __init__(n: Str) { __super__(move n); }
@@ -386,12 +386,12 @@ TEST(Class, ThreeLevelInheritance) {
     impl A {
       fn __init__(v: int) { self.val = v; }
     }
-    class B : A {}
+    class B : A;
 
     impl B {
       fn __init__(v: int) { __super__(v); }
     }
-    class C : B {}
+    class C : B;
 
     impl C {
       fn __init__(v: int) { __super__(v); }
@@ -416,7 +416,7 @@ TEST(Class, InheritedMethod) {
     impl Base {
       fn __init__(v: int) { self.n = v; }
     }
-    class Sub : Base {}
+    class Sub : Base;
 
     impl Sub {
       fn __init__(v: int) { __super__(v); }
@@ -624,7 +624,7 @@ TEST(MatchCodeGen, WildcardOnly) {
 // Binding introduces a narrowed alias; int field is accessible.
 TEST(MatchCodeGen, BindingIntField) {
   auto r = compileAndRun(withFns(R"(
-    class Shape {}
+    class Shape;
     impl Shape { fn __init__() {} }
     class Rect : Shape {
       w: int;
@@ -745,7 +745,7 @@ TEST(MatchCodeGen, MultipleMatchStmts) {
 // Arm body with control flow (if/else inside a match arm).
 TEST(MatchCodeGen, ControlFlowInArm) {
   auto r = compileAndRun(withFns(R"(
-    class Node {}
+    class Node;
     impl Node { fn __init__() {} }
     class Leaf : Node {
       val: int;
@@ -799,11 +799,11 @@ TEST(MatchCodeGen, SubjectIsCallExpr) {
 // Three-level hierarchy: exact-type dispatch at every level.
 TEST(MatchCodeGen, DeepInheritanceExactType) {
   auto r = compileAndRun(withFns(R"(
-    class A {}
+    class A;
     impl A { fn __init__() {} }
-    class B : A {}
+    class B : A;
     impl B { fn __init__() { __super__(); } }
-    class C : B {}
+    class C : B;
     impl C { fn __init__() { __super__(); } }
   )",
                                  R"(
@@ -1055,7 +1055,7 @@ TEST(Class, CallTemporaryNotEqualsNone) {
 // Two distinct call temporaries are distinct objects under identity `==`.
 TEST(Class, TwoCallTemporariesDistinct) {
   auto r = compileAndRun(R"(import ::io;
-    class Thing {}
+    class Thing;
     fn make() -> Obj { return Thing(); }
     fn main() -> int {
       if make() == make() { io::println("same"); } else { io::println("diff"); }

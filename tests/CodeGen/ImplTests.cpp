@@ -126,7 +126,7 @@ impl Bag {
 )";
   std::ofstream(dir / "main.pkn") << R"(import ::io;
 import shapes;
-class Tagged : shapes::Bag {}
+class Tagged : shapes::Bag;
 impl Tagged { fn __init__() { __super__(); } }
 fn main() -> int {
   b: mutable = shapes::Bag::of("a", "b");

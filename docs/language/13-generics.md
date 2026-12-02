@@ -222,7 +222,7 @@ Whether an instance has a conditional block is decided from its type arguments, 
 instance is first named: an argument declared later in the file, one that is itself an
 instance, or one that holds the instance (`class Tree { kids: Box<Tree>?; }`), is judged
 once its fields and its `impl` blocks are known. A bound on a field's type (`kids:
-Set<Box<Node<T>>>`) and the `clone` that listing `Cloneable` (or an empty `impl Cloneable for`
+Set<Box<Node<T>>>`) and the `clone` that listing `Cloneable` (or a bodiless `impl Cloneable for`
 block) derives wait for the same. So do the two blocks that lay a type out: a generic class's
 `Cloneable`, listed or in an `impl Cloneable for` block, whose `clone` is virtual, and a block that declares `__init__`, which replaces the
 default one.
@@ -467,7 +467,7 @@ impl Box<T> {
 }
 
 trait Keyed<K> { fn key() -> K; }
-impl Keyed<K> for Pair<K, V> {}   // met by Pair's own key()
+impl Keyed<K> for Pair<K, V>;   // met by Pair's own key()
 ```
 
 - The block names as many type parameters as the class has (`impl Pair<K, V>`), and

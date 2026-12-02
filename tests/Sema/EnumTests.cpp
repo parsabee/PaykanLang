@@ -43,7 +43,7 @@ TEST(Enum, DuplicateEnumNameRejected) {
 
 TEST(Enum, NameClashesWithClassRejected) {
   auto r =
-      semaCheck("class Color {}\nenum Color { Red }\n" + wrapMain("return 0;"));
+      semaCheck("class Color;\nenum Color { Red }\n" + wrapMain("return 0;"));
   EXPECT_FALSE(r.Ok);
 }
 
@@ -663,7 +663,7 @@ TEST(Enum, GenericEnumDeclarationsChecked) {
   for (const Case &c : {
            Case{"enum M<T> { A(x: T) }\nenum M<U> { B }",
                 "redefinition of generic enum 'M'"},
-           Case{"enum M<T> { A(x: T) }\nclass M { }",
+           Case{"enum M<T> { A(x: T) }\nclass M;",
                 "'M' is already declared as a generic enum"},
            Case{"enum M<T, T> { A(x: T) }",
                 "duplicate type parameter 'T' in generic enum 'M'"},

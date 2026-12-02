@@ -354,7 +354,7 @@ TEST(Tuple, ClassInstanceElements) {
 TEST(Tuple, EqualityIsElementWise) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
-    class Thing {}
+    class Thing;
     impl Thing { fn __init__() {} }
     fn main() -> int {
       a = (1, "s");

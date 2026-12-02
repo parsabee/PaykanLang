@@ -28,12 +28,12 @@ TEST(Impl, BlockParses) {
   EXPECT_EQ(impls[1]->getTypeName(), "geo::Point");
 }
 
-// `impl !Sendable for A {}` (#378): the block of a trait a type is opted
+// `impl !Sendable for A;` (#378): the block of a trait a type is opted
 // out of.  The `!` goes before a trait, which `for` follows.
 TEST(Impl, NegativeBlockParses) {
   auto [ok, driver] = parse(R"(
     class A { n: int; }
-    impl !Sendable for A {}
+    impl !Sendable for A;
     impl Hashable for A { view fn hash() -> int { return 1; } }
   )");
   ASSERT_TRUE(ok);
@@ -44,8 +44,8 @@ TEST(Impl, NegativeBlockParses) {
   EXPECT_EQ(impls[0]->getTypeName(), "A");
   EXPECT_FALSE(impls[1]->isNegative());
   for (const char *src :
-       {"impl !A {}", "impl ! for A {}", "impl !Box<T is Sendable> {}",
-        "impl !!Sendable for A {}"}) {
+       {"impl !A;", "impl ! for A;", "impl !Box<T is Sendable>;",
+        "impl !!Sendable for A;"}) {
     auto [bad, _] =
         parse(std::string(src) + "\nfn main() -> int { return 0; }");
     EXPECT_FALSE(bad) << src;
@@ -81,11 +81,11 @@ TEST(Impl, TypeInPlaceOfAParameterIsLocated) {
     const char *Type;
   };
   for (const Case &c :
-       {Case{"impl Box<int> { }", 10, "int"},
-        Case{"impl Box<Str> { }", 10, "Str"},
-        Case{"impl Box<T[2]> { }", 10, "T[2]"},
-        Case{"impl Showable for Box<T, float> { }", 26, "float"},
-        Case{"impl Box<List<int>> { }", 10, "List<int>"}}) {
+       {Case{"impl Box<int> { fn f() {} }", 10, "int"},
+        Case{"impl Box<Str> { fn f() {} }", 10, "Str"},
+        Case{"impl Box<T[2]> { fn f() {} }", 10, "T[2]"},
+        Case{"impl Showable for Box<T, float>;", 26, "float"},
+        Case{"impl Box<List<int>> { fn f() {} }", 10, "List<int>"}}) {
     auto r = parseWithDiags(std::string("class Box<T> { v: T; }\n") + c.Src +
                             "\nfn main() -> int => 0;\n");
     EXPECT_FALSE(r.Ok) << c.Src;

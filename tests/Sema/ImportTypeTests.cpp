@@ -194,7 +194,7 @@ static const char *const kLeafModule =
     "class Thing { v: int; "
     "view fn val() -> int { return self.v; } }\n"
     "impl Thing { fn __init__(v: int) { self.v = v; } }\n"
-    "impl Cloneable for Thing {}\n"
+    "impl Cloneable for Thing;\n"
     "enum Mode { Fast, Slow }\n"
     "fn made() -> Thing { return Thing(5); }\n";
 
@@ -412,11 +412,11 @@ TEST(Module, UnknownExportedTypeOfANestedModuleIsReportedOnce) {
 TEST(Module, LocalClassClashingWithImportReportedOnce) {
   auto tmp = (paykan::test::tempDir() / "pkn_ms_clash_class").string();
   std::filesystem::remove_all(tmp);
-  writeFile(tmp, "lib.pkn", "class K {}\nimpl K { fn __init__() { } }\n");
+  writeFile(tmp, "lib.pkn", "class K;\nimpl K { fn __init__() { } }\n");
   auto main = writeFile(tmp, "main.pkn", R"(
 import lib;
-class K { }
-class Fine {}
+class K;
+class Fine;
 impl Fine { fn __init__() { } }
 fn main() -> int { k = K(); f = Fine(); return 0; }
 )");
@@ -490,7 +490,7 @@ TEST(Module, ASubclassOfAFailedModulesClassMismatchesNoClass) {
             "fn broken() -> int { return \"x\"; }\n");
   auto main = writeFile(tmp, "main.pkn", R"(import lib::a;
 import lib::d;
-class Puppy : d::Dog {}
+class Puppy : d::Dog;
 fn pet(x: a::Animal) -> Str => x.sound();
 fn main() -> int {
   x: a::Animal = Puppy();
@@ -536,9 +536,9 @@ fn boxOf(v: int) -> Box<int> { return Box<int>(v); }
 )");
   auto main = writeFile(tmp, "main.pkn", R"(
 import lib;
-class Sub : lib::Conn {}
+class Sub : lib::Conn;
 impl Sub { fn __init__() { __super__(2); } }
-class Sub2 : lib::Conn {}
+class Sub2 : lib::Conn;
 fn main() -> int {
   a = lib::Conn(1);
   b = lib::Conn::open(2);
@@ -724,8 +724,8 @@ TEST(Module, RedeclaredThroughImportedSuperclassErr) {
   std::filesystem::remove_all(tmp);
   writeFile(tmp, "lib/keys.pkn", kKeysLibModule);
   auto main = writeFile(tmp, "main.pkn", R"(import lib::keys;
-class Sub : keys::CK {}
-impl Hashable for Sub {}
+class Sub : keys::CK;
+impl Hashable for Sub;
 fn main() -> int { return 0; }
 )");
   auto r = semaCheckFile(main, tmp);
@@ -742,12 +742,11 @@ fn main() -> int { return 0; }
 TEST(Module, ImportedStructAsSuperclassErr) {
   auto tmp = (paykan::test::tempDir() / "pkn_ms_struct_super").string();
   std::filesystem::remove_all(tmp);
-  writeFile(tmp, "lib/m.pkn",
-            "struct S { x: int; }\nenum E { X }\nclass K {}\n");
+  writeFile(tmp, "lib/m.pkn", "struct S { x: int; }\nenum E { X }\nclass K;\n");
   auto main = writeFile(tmp, "main.pkn", R"(import lib::m;
-class A : m::S {}
-class B : m::E {}
-class D : m::K {}
+class A : m::S;
+class B : m::E;
+class D : m::K;
 fn main() -> int { d = D(); return 0; }
 )");
   auto r = semaCheckFile(main, tmp);
@@ -802,7 +801,7 @@ impl NBox<T> { fn __init__(v: T) { self.v = move v; } }
 impl Named for NBox<T> { view fn name() -> Str { return self.v.name(); } }
 class SBox<T> { v: T; }
 impl SBox<T> { fn __init__(v: T) { self.v = move v; } }
-impl Showable for SBox<T> {}
+impl Showable for SBox<T>;
 )");
   auto main = writeFile(tmp, "main.pkn", R"(import gb;
 fn main() -> int { b = gb::Box<float>(1.5); return 0; }
@@ -910,7 +909,7 @@ TEST(Module, ForeignTraitBound) {
   const std::string cap = (tmp / "cap").string();
   const std::string kTraitLib = R"(trait Named { view fn name() -> Str; }
 class Dog { view fn name() -> Str { return "Rex"; } }
-impl Named for Dog {}
+impl Named for Dog;
 fn greet<T is Named>(x: view T) -> Str { return "hello, " + x.name(); }
 fn wrap<T>(x: T) -> Str { return greet(Dog()); }
 fn wrapn() -> Str { return greet(Dog()); }
@@ -922,7 +921,7 @@ fn shw<T>(x: T) -> Str { return sh(x); }
   writeFile(t27, "lib.pkn", kTraitLib);
   writeFile(defer, "lib.pkn", R"(trait Named { view fn name() -> Str; }
 class Dog { view fn name() -> Str { return "Rex"; } }
-impl Named for Dog {}
+impl Named for Dog;
 class Gen<T is Named> { v: int; }
 impl Gen<T> { fn __init__() { self.v = 1; } }
 class Holder<T> {
@@ -934,7 +933,7 @@ class Outer<T> { m: Mid<T>; }
 )");
   writeFile(deep, "lib.pkn", R"(trait Named { view fn name() -> Str; }
 class Dog { view fn name() -> Str { return "Rex"; } }
-impl Named for Dog {}
+impl Named for Dog;
 fn greet<T is Named>(x: view T) -> Str { return "hello, " + x.name(); }
 fn w2<T>(x: T) -> Str { return greet(Dog()); }
 fn w1<T>(x: T) -> Str { return w2(move x); }
@@ -954,7 +953,7 @@ fn two<A is Named, B is Named>(a: view A, b: view B) -> Str { return a.name() + 
 import lib;
 trait Named { view fn name() -> Str; }
 class Cat { view fn name() -> Str { return "Tom"; } }
-impl Named for Cat {}
+impl Named for Cat;
 fn main() -> int { io::println(lib::greet(Cat())); return 0; }
 )";
   // An unrelated trait of the same name is not that one either.
@@ -962,7 +961,7 @@ fn main() -> int { io::println(lib::greet(Cat())); return 0; }
 import lib;
 trait Named { view fn other() -> int; }
 class Cat { view fn name() -> Str { return "Tom"; } view fn other() -> int { return 1; } }
-impl Named for Cat {}
+impl Named for Cat;
 fn main() -> int { io::println(lib::greet(Cat())); return 0; }
 )";
   struct Case {
@@ -1064,7 +1063,7 @@ fn main() -> int { io::println(lib::greet(Cat())); return 0; }
       {cap, "c1.pkn",
        "import lib;\ntrait Named { view fn name() -> Str; }\n"
        "class Cat { view fn name() -> Str { return \"Tom\"; } }\n"
-       "impl Named for Cat {}\nclass Hold { a: lib::Gen<Cat>; }\n"
+       "impl Named for Cat;\nclass Hold { a: lib::Gen<Cat>; }\n"
        "fn main() -> int {\n  s = lib::SW<Cat>(Cat());\n"
        "  e = lib::EW<Cat>::B;\n  t = lib::two(Cat(), Cat());\n"
        "  return 0;\n}\n",
@@ -1078,7 +1077,7 @@ fn main() -> int { io::println(lib::greet(Cat())); return 0; }
       {cap, "c2.pkn",
        "import lib;\ntrait Conv<U> { view fn conv() -> U; }\n"
        "class Cat { view fn conv() -> int { return 3; } }\n"
-       "impl Conv<int> for Cat {}\n"
+       "impl Conv<int> for Cat;\n"
        "fn main() -> int { return lib::cv(Cat()); }\n",
        "c2.pkn:5:27: error: 'lib::cv' " + needs("T", "Conv") +
            "c2.pkn:2:1: note: this module's trait 'Conv' is a different "

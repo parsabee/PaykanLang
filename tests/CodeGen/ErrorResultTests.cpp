@@ -16,19 +16,19 @@ namespace {
 /// Errors of each kind the programs raise: classes, a struct, a class and
 /// its subclass.
 const char *kErrors = R"pkn(import ::io;
-class A {}
+class A;
 impl A { view fn message() -> Str { return "A"; } }
-impl Raisable for A {}
-class B {}
+impl Raisable for A;
+class B;
 impl B { view fn message() -> Str { return "B"; } }
-impl Raisable for B {}
-class Cc {}
+impl Raisable for B;
+class Cc;
 impl Cc { view fn message() -> Str { return "C"; } }
-impl Raisable for Cc {}
-class Base {}
+impl Raisable for Cc;
+class Base;
 impl Base { view fn message() -> Str { return "Base"; } }
-impl Raisable for Base {}
-class Sub : Base {}
+impl Raisable for Base;
+class Sub : Base;
 )pkn";
 
 /// Run kErrors and then @p program with the heap tracked: its output, and
@@ -50,10 +50,10 @@ impl NotFound {
   fn __init__(name: Str) { self.name = move name; }
   view fn message() -> Str { return "not found: " + self.name; }
 }
-impl Raisable for NotFound {}
+impl Raisable for NotFound;
 struct BadPort { port: int; }
 impl BadPort { view fn message() -> Str { return "bad port"; } }
-impl Raisable for BadPort {}
+impl Raisable for BadPort;
 fn find(k: int) -> Str ! NotFound {
   if k < 0 { raise NotFound("neg"); }
   return "found " + Str(k);
@@ -182,7 +182,7 @@ impl Fail {
   fn __deinit__() { io::println("fail dies"); }
   view fn message() -> Str { return self.why.clone(); }
 }
-impl Raisable for Fail {}
+impl Raisable for Fail;
 struct Config { name: Str; port: int; }
 enum Pair { Two(a: Res, b: int), Empty }
 fn mk(id: int) -> Res { return Res(id); }
@@ -277,7 +277,7 @@ TEST(ErrorResultCodeGen, AFailingTryInADeclarationsOrAReturnsValue) {
   // result holds the error alone.
   EXPECT_EQ(runCleanup(R"pkn(class Wrapped { msg: Str; at: Res; }
 impl Wrapped { view fn message() -> Str { return self.msg.clone(); } }
-impl Raisable for Wrapped {}
+impl Raisable for Wrapped;
 fn where(c: bool) -> Res ! Fail { if c { raise Fail("where failed"); } return Res(5); }
 fn config(name: Str, c: bool) -> Config ! Fail {
   let cfg = Config(move name, try g(c));
@@ -361,14 +361,14 @@ impl Errno {
   fn __deinit__() { io::println("errno dies " + Str(self.n)); }
   view fn message() -> Str { return "errno " + Str(self.n); }
 }
-impl Raisable for Errno {}
-class Other {}
+impl Raisable for Errno;
+class Other;
 impl Other { view fn message() -> Str { return "other"; } }
-impl Raisable for Other {}
+impl Raisable for Other;
 class Node { v: int; }
 struct Tag { s: shared Node; }
 impl Tag { view fn message() -> Str { return "tag " + Str(self.s.v); } }
-impl Raisable for Tag {}
+impl Raisable for Tag;
 errors Mixed = Errno | Other;
 fn code(k: int) -> int ! Mixed {
   if k == 1 { raise Errno(1); }
@@ -514,10 +514,10 @@ impl Miss {
   fn __init__(n: int) { self.n = n; }
   view fn message() -> Str { return "Miss " + Str(self.n); }
 }
-impl Raisable for Miss {}
+impl Raisable for Miss;
 struct Bad { n: int; }
 impl Bad { view fn message() -> Str { return "Bad " + Str(self.n); } }
-impl Raisable for Bad {}
+impl Raisable for Bad;
 class K { v: int; }
 impl K { fn __init__(v: int) { self.v = v; } }
 enum Suit { Hearts, Spades }
@@ -587,8 +587,8 @@ impl Gone {
   fn __init__(n: int) { self.n = n; }
   view fn message() -> Str { return "Gone " + Str(self.n); }
 }
-impl Raisable for Gone {}
-class Late : Gone {}
+impl Raisable for Gone;
+class Late : Gone;
 impl Late { fn __init__(n: int) { __super__(n); } }
 struct Dd { n: int; }
 impl Dd {
@@ -596,7 +596,7 @@ impl Dd {
   view fn message() -> Str { return "Dd " + Str(self.n); }
   fn __deinit__() { io::println("deinit Dd " + Str(self.n)); }
 }
-impl Raisable for Dd {}
+impl Raisable for Dd;
 errors GoneDd = Gone | Dd;
 fn three(k: int) -> int ! Gone | B | Dd {
   if k == 1 { raise Gone(1); }
@@ -651,7 +651,7 @@ impl Miss {
   fn __init__(n: int) { self.n = n; }
   view fn message() -> Str { return "Miss " + Str(self.n); }
 }
-impl Raisable for Miss {}
+impl Raisable for Miss;
 class K { v: int; }
 impl K { fn __init__(v: int) { self.v = v; } }
 class Holder { r: K? ! Miss; arr: (int ! Miss)[2]; }
@@ -718,10 +718,10 @@ TEST(ErrorResultCodeGen, AParallelForChangesAnArrayOfValueResults) {
   // own element 'inout', and the elements go back as their cases.
   EXPECT_EQ(run(R"pkn(struct S { n: int; }
 impl S { view fn message() -> Str { return "S" + Str(self.n); } }
-impl Raisable for S {}
+impl Raisable for S;
 struct T { k: int; }
 impl T { view fn message() -> Str { return "T" + Str(self.k); } }
-impl Raisable for T {}
+impl Raisable for T;
 fn mkS(n: int) -> int ! S | T { raise S(n); }
 fn mkT(k: int) -> int ! S | T { raise T(k); }
 fn errV(n: int) -> ! S { raise S(n); }
@@ -776,7 +776,7 @@ impl Miss {
   fn __init__(n: int) { self.n = n; }
   view fn message() -> Str { return "Miss " + Str(self.n); }
 }
-impl Raisable for Miss {}
+impl Raisable for Miss;
 fn fail(c: bool) -> int ! B { if c { raise B(); } return 1; }
 fn missS(n: int) -> Str ! Miss { raise Miss(n); }
 fn show(r: view (Str ! Miss)) {
@@ -929,7 +929,7 @@ TEST(ErrorResultCodeGen, ComparedInATemplateAndCloned) {
   EXPECT_EQ(run(R"pkn(import ::collections as cl;
 struct Bad { n: int; }
 impl Bad { view fn message() -> Str { return "bad " + Str(self.n); } }
-impl Raisable for Bad {}
+impl Raisable for Bad;
 fn f(k: int) -> int ! Bad { if k < 0 { raise Bad(k); } return k; }
 fn main() -> int {
   xs = cl::List<int ! Bad>();
@@ -993,11 +993,11 @@ TEST(ErrorResultCodeGen, ACallThroughABoundConvertsTheImplementationsResult) {
   // A call through a bound: an implementation with no set, one with a smaller
   // set, one raising a subclass of the requirement's member.
   EXPECT_EQ(run(R"pkn(trait Source { view fn read() -> Str ! A | Base; }
-class F {}
+class F;
 impl Source for F { view fn read() -> Str { return "f"; } }
-class G {}
+class G;
 impl Source for G { view fn read() -> Str ! A { raise A(); } }
-class H {}
+class H;
 impl Source for H { view fn read() -> Str ! Sub { raise Sub(); } }
 fn load<S is Source>(s: S) -> Str ! A | Base {
   match s.read() {
@@ -1177,7 +1177,7 @@ impl C {
   view fn message() -> Str { return "C" + self.s; }
   fn __deinit__() { io::println("drop C" + self.s); }
 }
-impl Raisable for C {}
+impl Raisable for C;
 fn mk(k: int) -> Str ! A | C {
   if k == 1 { raise A(); }
   if k == 3 { raise C(Str(k)); }
@@ -1329,7 +1329,7 @@ TEST(ErrorResultCodeGen, ATryInAWhileConditionLeaves) {
   // that reaches it included, and a `continue` runs it again.
   EXPECT_EQ(run(R"pkn(class Bad { n: int; }
 impl Bad { view fn message() -> Str { return "Bad " + Str(self.n); } }
-impl Raisable for Bad {}
+impl Raisable for Bad;
 struct T { s: Str; }
 impl T { fn __deinit__() { io::println("drop " + self.s); } }
 fn check(n: int) -> bool ! Bad {
@@ -1392,13 +1392,13 @@ impl SB {
   view fn message() -> Str { return "SB " + self.tag; }
   fn __deinit__() { io::println("drop SB " + self.tag); }
 }
-impl Raisable for SB {}
+impl Raisable for SB;
 struct SC { tag: Str; }
 impl SC {
   view fn message() -> Str { return "SC " + self.tag; }
   fn __deinit__() { io::println("drop SC " + self.tag); }
 }
-impl Raisable for SC {}
+impl Raisable for SC;
 struct D { s: Str; }
 impl D { fn __deinit__() { io::println("drop D " + self.s); } }
 errors BC = SB | SC;
@@ -1456,7 +1456,7 @@ impl D {
   view fn message() -> Str { return "D " + self.s; }
   fn __deinit__() { io::println("drop " + self.s); }
 }
-impl Raisable for D {}
+impl Raisable for D;
 fn showB(r: (bool ! Cc)? ! A) {
   match r {
     o: (bool ! Cc)? { match o { None { io::println("none"); } x: bool ! Cc { match x { v: bool { io::println(v); } _ { io::println("C"); } } } } }
@@ -1555,10 +1555,10 @@ TEST(ErrorResultCodeGen, AListOfNestedResultsCompares) {
   EXPECT_EQ(run(R"pkn(import ::collections as cl;
 struct E { n: int; }
 impl E { view fn message() -> Str { return "E"; } }
-impl Raisable for E {}
+impl Raisable for E;
 struct F { n: int; }
 impl F { view fn message() -> Str { return "F"; } }
-impl Raisable for F {}
+impl Raisable for F;
 fn inner(k: int) -> int ! F { if k < 0 { raise F(k); } return k; }
 fn nested(k: int) -> (int ! F) ! E { if k > 100 { raise E(k); } return inner(k); }
 fn opt(k: int) -> (Str ! F)? ! E {
@@ -1604,7 +1604,7 @@ impl D {
   view fn message() -> Str { return "D" + Str(self.n); }
   fn __deinit__() { io::println("drop D" + Str(self.n)); }
 }
-impl Raisable for D {}
+impl Raisable for D;
 class Ce {
   code: int;
   view fn equals(other: Obj) -> bool {
@@ -1618,7 +1618,7 @@ impl Ce {
   fn __init__(code: int) { self.code = code; }
   view fn message() -> Str { return "Ce" + Str(self.code); }
 }
-impl Raisable for Ce {}
+impl Raisable for Ce;
 class K {
   v: int;
   view fn equals(other: Obj) -> bool {
@@ -1631,7 +1631,7 @@ class K {
 impl K { fn __init__(v: int) { self.v = v; } }
 struct P { n: int; }
 impl P { view fn message() -> Str { return "P" + Str(self.n); } }
-impl Raisable for P {}
+impl Raisable for P;
 fn pi(n: int) -> int ! P { if n < 0 { raise P(0 - n); } return n; }
 errors DC = D | Ce;
 fn di(n: int) -> int ! D { if n < 0 { raise D(0 - n); } return n; }
@@ -1764,7 +1764,7 @@ impl Ce {
   fn __init__(code: int) { self.code = code; }
   view fn message() -> Str { return "Ce" + Str(self.code); }
 }
-impl Raisable for Ce {}
+impl Raisable for Ce;
 class K {
   v: int;
   view fn equals(other: Obj) -> bool {
@@ -1817,10 +1817,10 @@ impl D {
   view fn message() -> Str { return "D" + Str(self.n); }
   fn __deinit__() { io::println("drop D" + Str(self.n)); }
 }
-impl Raisable for D {}
+impl Raisable for D;
 struct F { n: int; }
 impl F { view fn message() -> Str { return "F"; } }
-impl Raisable for F {}
+impl Raisable for F;
 fn ss(n: int) -> Str ! D { if n < 0 { raise D(0 - n); } return "s" + Str(n); }
 fn inner(n: int) -> (Str ! D) ! F { if n < 0 { raise F(n); } return ss(n); }
 fn t(n: int) -> bool ! F { return ss(1) == try inner(n); }

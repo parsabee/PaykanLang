@@ -90,7 +90,7 @@ bool namesParam(const ast::Type *ann, const StringSet &params) {
 } // namespace
 
 void Sema::registerBuiltinTraits() {
-  // `trait <name> { view fn <method>() -> <ret>; }`, or `trait <name> {}`
+  // `trait <name> { view fn <method>() -> <ret>; }`, or `trait <name>;`
   // without a method, implemented by @p impls.
   auto builtin = [&](const char *name, const char *method, ast::Type *ret,
                      const std::vector<ast::Type *> &impls) {
@@ -1115,7 +1115,7 @@ bool Sema::checkTraitImpl(ast::ImplDecl *im, ast::Type *ty) {
                             kind + " '" + name + "'")) {
     return false;
   }
-  // `impl !Sendable for T {}` (#378): a type its structure would make
+  // `impl !Sendable for T;` (#378): a type its structure would make
   // Sendable is tied to the thread that made it.
   if (im->isNegative()) {
     NotSendable.insert(ty);
@@ -1400,13 +1400,13 @@ bool Sema::checkBoundDecls(ast::TranslationUnit *tu) {
 bool Sema::checkImplForm(const ast::ImplDecl *im, const std::string &trait,
                          bool builtin, const std::string &what) {
   const bool sendable = builtin && trait == names::kTraitSendable;
-  // `impl !Sendable for T {}` (#378): the standard library's to say, of
+  // `impl !Sendable for T;` (#378): the standard library's to say, of
   // its native types.
   if (im->isNegative()) {
     if (!sendable) {
       error(im->getLocation(), "'impl !" + trait +
                                    " for': only 'Sendable' is opted out of "
-                                   "('impl !Sendable for T {}')");
+                                   "('impl !Sendable for T;')");
       return false;
     }
     const bool system =

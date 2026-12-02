@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Parsa Bagheri
 // SPDX-License-Identifier: Apache-2.0
 // Sema tests: the traits a type declares in its header, `class B : A is
-// Named { ... }` (docs/language/06-traits.md).  Each entry means an empty
-// `impl Named for B {}`: its methods are found in the class body, an `impl`
+// Named { ... }` (docs/language/06-traits.md).  Each entry means
+// `impl Named for B;`: its methods are found in the class body, an `impl`
 // block, an `impl ... for` block or a superclass, and a missing one is
 // reported at the entry with the method to write, which compiles when
 // written.  A trait the type has by its structure, built in or from a
@@ -124,7 +124,7 @@ TEST(TraitList, TheAdviceCompilesWhenWritten) {
        "view fn get() -> view Str", "S", "{ return self.s; }"},
       {"class Bad { n: int; }\n"
        "impl Bad { view fn message() -> Str { return \"bad\"; } }\n"
-       "impl Raisable for Bad {}\n"
+       "impl Raisable for Bad;\n"
        "trait Try { fn run(n: int) -> int ! Bad; }\n"
        "struct S is Try { n: int; }",
        "fn run(n: int) -> int ! Bad", "S",
@@ -194,7 +194,7 @@ TEST(TraitList, TrueClaimsCompile) {
   expectOk(semaCheck(R"(trait Named { view fn name() -> Str; }
 class Bad { n: int; }
 impl Bad { view fn message() -> Str => "bad"; }
-impl Raisable for Bad {}
+impl Raisable for Bad;
 class Worse : Bad is Raisable and Showable and Deinitializable and Sendable;
 class Base is Named { view fn name() -> Str => "base"; }
 class Derived : Base is Named;
@@ -263,8 +263,8 @@ TEST(TraitList, FalseClaimsSayWhy) {
 // Only the list takes a claim: `impl ... for` keeps its errors.
 TEST(TraitList, ImplForKeepsItsErrors) {
   auto r = semaCheck(R"(struct S { a: int; }
-impl Copyable for S {}
-impl Showable for S {}
+impl Copyable for S;
+impl Showable for S;
 fn main() -> int { return 0; }
 )");
   expectErrors(r, 2);
@@ -329,7 +329,7 @@ fn main() -> int { return 0; }
 TEST(TraitList, AnEntryAndABoundedBlockOfItsTraitIsAnError) {
   auto r = semaCheck(R"(class Node { v: int; }
 class Box<T> is Cloneable { v: T; }
-impl Cloneable for Box<T is Cloneable> {}
+impl Cloneable for Box<T is Cloneable>;
 impl Box<T> { fn __init__(v: T) { self.v = move v; } }
 fn main() -> int { let a = Box(1).clone(); let b = Box(Node(1)); return 0; }
 )");
@@ -342,7 +342,7 @@ trait Named { view fn name() -> Str; }
 impl Named for Box<T> { view fn name() -> Str => "box"; }
 impl Conv<U> for Box<U is Copyable> { view fn cv() -> int => 1; }
 struct S<T> is Cloneable { v: T; }
-impl Cloneable for S<T is Copyable> {}
+impl Cloneable for S<T is Copyable>;
 fn main() -> int { return 0; }
 )");
   expectErrors(r, 2);
@@ -351,7 +351,7 @@ fn main() -> int { return 0; }
                 ":6:16: error: struct 'S' lists 'Cloneable' and also has a "
                 "bounded block for it: drop one"});
   expectOk(semaCheck(R"(class Box<T> is Cloneable { v: T; }
-impl Cloneable for Box<T> {}
+impl Cloneable for Box<T>;
 impl Box<T> { fn __init__(v: T) { self.v = move v; } }
 fn main() -> int { let a = Box(1).clone(); return 0; }
 )"));
@@ -379,7 +379,7 @@ fn main() -> int { return 0; }
 // An enum has no `impl` blocks: its built-in traits are claims, a trait
 // without methods it implements, and one with methods it cannot meet.
 TEST(TraitList, EnumLists) {
-  expectOk(semaCheck(R"(trait Marker {}
+  expectOk(semaCheck(R"(trait Marker;
 enum Color is Marker and Copyable and Showable { Red, Green }
 enum Maybe<T> is Marker and Copyable { Just(v: T), Nothing }
 fn mark<T is Marker>(t: T) -> int => 1;
@@ -416,7 +416,7 @@ impl Bad {
   fn __init__(code: int) { self.code = code; }
   view fn message() -> Str => "bad";
 }
-impl Raisable for Bad {}
+impl Raisable for Bad;
 class NotFound : Bad;
 final class Denied : Bad is Raisable;
 impl Denied {
@@ -532,10 +532,10 @@ fn main() -> int {
   // An `impl Cloneable for` block the program wrote is quoted as before.
   r = semaCheck(R"(class Node { v: int; }
 class Holder { n: Node; }
-impl Cloneable for Holder {}
+impl Cloneable for Holder;
 fn main() -> int { return 0; }
 )");
-  expectAll(r, {":3:1: error: 'impl Cloneable for Holder {}' cannot derive "
+  expectAll(r, {":3:1: error: 'impl Cloneable for Holder;' cannot derive "
                 "'clone': its field 'n' ('Node') has no clone"});
   // The advice, applied as written, compiles.
   expectOk(semaCheck(R"(trait Named { view fn name() -> Str; }
@@ -570,7 +570,7 @@ fn main() -> int {
 // generic class's is: with no instance, and not again for each one.
 TEST(TraitList, AGenericEnumsNamesAreCheckedOnce) {
   const char *decls = R"(trait Conv<U> { view fn conv() -> U; }
-trait Tag {}
+trait Tag;
 enum K<T> is Nope and int and Tag<int> and Conv and Conv<Nope2> and Tag { X(v: T) }
 )";
   const std::string errors[] = {
@@ -623,7 +623,7 @@ impl G<T> { fn __init__(v: T) { self.v = move v; } }
 // An entry that repeats another by what it resolves to names both.
 TEST(TraitList, TwiceByResolutionNamesBothEntries) {
   auto r = semaCheck(R"(trait Into<U> { view fn into() -> U; }
-trait Tag<U> {}
+trait Tag<U>;
 class Box<T> is Into<T> and Into<int> { v: T; }
 impl Box<T> { view fn into() -> int => 1; }
 enum F<T> is Tag<T> and Tag<int> { A(v: T) }

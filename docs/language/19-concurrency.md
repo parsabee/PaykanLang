@@ -1733,7 +1733,7 @@ class Node {
   id: int;
 }
 
-impl Copyable for Node {}
+impl Copyable for Node;
 
 fn twice<T is Copyable>(v: T) -> (T, T) { return (v, v); }
 

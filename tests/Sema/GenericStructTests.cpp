@@ -225,7 +225,7 @@ trait Named { view fn name() -> Str; }
 struct Tag<T> { v: T; }
 impl Named for Tag<T> { view fn name() -> Str { return "tag"; } }
 struct NoName<T> { v: T; }
-impl Named for NoName<T> {}
+impl Named for NoName<T>;
 fn greet<T is Named>(x: view T) -> Str { return x.name(); }
 fn hashOf<T is Hashable>(x: view T) -> int { return x.hash(); }
 fn show<T is Showable>(x: view T) -> Str { return x.toString(); }

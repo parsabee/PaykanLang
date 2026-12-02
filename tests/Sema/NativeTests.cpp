@@ -102,7 +102,7 @@ TEST(Native, SizedTypesCrossByValue) {
   )");
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
 
-  r = semaCheck("class A {}\n"
+  r = semaCheck("class A;\n"
                 "native fn g(a: A?) -> int = \"pk_g\";\n"
                 "fn main() -> int { return 0; }");
   EXPECT_FALSE(r.Ok);

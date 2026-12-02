@@ -337,10 +337,10 @@ class Box<T> { v: T; }
 impl Box<T> {
   view fn map<U>(u: view U) -> int { return 1; }
 }
-impl Mapper for Box<T> {}
+impl Mapper for Box<T>;
 class Q { x: int; }
 impl Q { view fn map<U>(u: view U) -> int { return 1; } }
-impl Mapper for Q {}
+impl Mapper for Q;
 fn use<M is Mapper>(m: view M) -> int { return m.map(1); }
 fn main() -> int { let b = Box<int>(1); return 0; }
 )pkn");
@@ -762,7 +762,7 @@ impl Table<V> {
 // A bound of a method's own parameter may name its type's.
 trait Keyed<Q> { view fn key() -> Q; }
 class It { n: int; view fn key() -> int { return self.n; } }
-impl Keyed<int> for It {}
+impl Keyed<int> for It;
 class Slot<T is Copyable> { v: T; }
 impl Slot<T> {
   view fn of<U is Keyed<T>>(u: view U) -> T { return u.key(); }

@@ -273,7 +273,7 @@ TEST(Poison, DestructuringRedeclaresAPoisonedVariable) {
 // -- Other binders
 
 TEST(Poison, MatchArmWithUnknownTypeBindsItsName) {
-  expectOnly("class A { }\n" +
+  expectOnly("class A;\n" +
                  wrapMain("o: Obj = A();\n"
                           " match o { q: Nope { io::println(q); } _ { } }"),
              "match arm has unknown class type 'Nope'");
@@ -281,7 +281,7 @@ TEST(Poison, MatchArmWithUnknownTypeBindsItsName) {
 
 TEST(Poison, OptionalMatchArmInErrorBindsItsName) {
   expectOnly(
-      "class A { }\n" +
+      "class A;\n" +
           wrapMain("m: A? = None;\n"
                    " match m { r: Str { io::println(r.len()); } _ { } }"),
       "is not a subclass of 'A'");
@@ -339,7 +339,7 @@ TEST(Poison, UsesOfADeclarationNamedLikeAnImportedTypeAreSilent) {
              "}\n",
              "enum 'Code'"},
         Case{"class Status { code: int; }\n",
-             "class Sub : Status {}\n"
+             "class Sub : Status;\n"
              "fn f(e: Status) -> int { return e.code + 1; }\n"
              "fn main() -> int { x = Status(3); return f(x) + x.code; }\n",
              "class 'Status'"},
@@ -386,7 +386,7 @@ TEST(Poison, AClassThatLostItsSuperclassMismatchesNoClass) {
   const std::string decls =
       "import ::collections;\n"
       "class Animal { view fn sound() -> Str { return \"?\"; } }\n"
-      "class Puppy : Nope {}\n"
+      "class Puppy : Nope;\n"
       "fn adopt(a: Animal) -> int { return 1; }\n";
   expectOnly(decls + "fn make() -> Animal { return Puppy(); }\n"
                      "fn main() -> int {\n"

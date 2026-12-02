@@ -621,7 +621,7 @@ The check has a name, the built-in trait `Sendable` (#378): `T is Sendable`
 exactly when the check finds nothing against `T`
 (`Sema::isSendable` is `Sema::uncrossable`).  It is structural and no
 `impl` block gives it; the standard library opts a native type out with
-`impl !Sendable for T {}`, which its module's interface records.  A
+`impl !Sendable for T;`, which its module's interface records.  A
 template's own check (#373) gives a type parameter that is not bounded
 `Sendable` an archetype that does not cross, so what the template sends is
 reported once, at the template.  There is no `Sync`: threads share an object
@@ -744,7 +744,7 @@ Copyable, so `twice<T is ValueType>` (docs/language/06-traits.md:288) becomes
 ```pkn
 fn twice<T is Copyable>(x: T) -> (T, T) { return (x, x); }
 fn dup<T>(x: T) -> (T, T) { return (x, x); }   // error: 'T' is not 'Copyable': declare 'T is Copyable' to copy it
-impl Copyable for Job {}   // error: 'Copyable' is built in: a type is Copyable by what it holds, and cannot be implemented
+impl Copyable for Job;   // error: 'Copyable' is built in: a type is Copyable by what it holds, and cannot be implemented
 ```
 
 Templates are checked per instantiation (docs/language/13-generics.md:105-145),

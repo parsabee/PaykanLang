@@ -487,8 +487,8 @@ A class or a struct is an error when it lists `Raisable` in its header, `struct 
 Raisable { ... }`, and has `message()` in its body or an `impl` block; an `impl Raisable for X`
 block that holds `message()` declares it too. A class's subclasses are errors through it, and
 a generic class or struct that lists it, `class Wrapped<T> is Raisable`, makes each of its
-instances one. A subclass that adds nothing needs no body: `class NotFound : IoError;`
-([A class without a body](05-classes.md#a-class-without-a-body)).
+instances one. A subclass that adds nothing is written without a body, `class NotFound :
+IoError;` ([A class without a body](05-classes.md#a-class-without-a-body)).
 The standard library's `err::Status` ([`::error`](../stdlib/error.md)) implements `Raisable`,
 so a program can raise and handle it like its own errors.
 

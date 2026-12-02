@@ -1480,7 +1480,7 @@ entity. Declaring a function, class, or enum whose name is a builtin class (`Obj
 spellings) is a compile-time error, reported at the declaration:
 
 ```pkn
-class Obj {}                       // error: 'Obj' is a builtin class and cannot be redeclared
+class Obj;                         // error: 'Obj' is a builtin class and cannot be redeclared
 fn Str() -> int { ... }            // error: 'Str' is a builtin class and cannot be redeclared
 struct u8 { v: int; }              // error: 'u8' is a builtin type and cannot be redeclared
 fn float(x: int) -> int { ... }    // error: 'float' is a builtin type and cannot be redeclared

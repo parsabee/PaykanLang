@@ -42,7 +42,7 @@ TEST(Generics, GenericClassDecl) {
 
 TEST(Generics, GenericClassMultipleParamsAndSuperclass) {
   auto [ok, driver] = parse(R"(
-    class Base {}
+    class Base;
     class Pair<K, V> : Base { k: K; v: V; }
     fn main() -> int { return 0; }
   )");
@@ -81,7 +81,7 @@ TEST(Generics, GenericFuncDecl) {
 }
 
 TEST(Generics, EmptyTypeParamListIsSyntaxError) {
-  auto [ok, _] = parse("class Box<> {}\nfn main() -> int { return 0; }");
+  auto [ok, _] = parse("class Box<>;\nfn main() -> int { return 0; }");
   EXPECT_FALSE(ok);
 }
 
@@ -529,7 +529,7 @@ impl Box<T> {
   static fn s<U is Copyable>(u: U) -> int { return 0; }
   async fn am<U is Sendable>(u: U) -> int { return 0; }
 }
-impl Cloneable for Box<T is Cloneable> {}
+impl Cloneable for Box<T is Cloneable>;
 impl S<K is Copyable, V> { view fn k2() -> K { return self.k; } }
 fn main() -> int { return 0; }
 )");
@@ -693,7 +693,7 @@ TEST(Generics, AColonBoundIsASyntaxError) {
   }
   // An `impl` block's type reads its arguments as a type's: the `:` closes
   // nothing there either.
-  auto r = parseWithDiags("impl Cloneable for Box<T: Cloneable> {}\nfn "
+  auto r = parseWithDiags("impl Cloneable for Box<T: Cloneable>;\nfn "
                           "main() -> int { return 0; }\n");
   EXPECT_FALSE(r.Ok);
   EXPECT_NE(r.Text.find("1:25: error: unexpected ':'; expected '>' to close "
@@ -727,14 +727,14 @@ TEST(Generics, MalformedBoundsAreRejected) {
                 "1:20: error: unexpected '+'; expected '>' to close the type "
                 "parameter list, ',' before another type parameter, or 'and' "
                 "before another trait"},
-           Case{"impl Cloneable for Box<T is Named Showable> {}",
+           Case{"impl Cloneable for Box<T is Named Showable>;",
                 "1:35: error: unexpected identifier 'Showable'; expected '>' "
                 "to close the type parameter list, ',' before another type "
                 "parameter, or 'and' before another trait"},
            Case{"fn f<T is Named, >() {}",
                 "1:18: error: unexpected '>'; expected a type parameter "
                 "name"},
-           Case{"impl Box<T is Named> for C {}",
+           Case{"impl Box<T is Named> for C;",
                 "1:22: error: unexpected 'for'; the bounds go on the type "
                 "after 'for' ('impl Trait for Box<T is Bound>')"},
        }) {

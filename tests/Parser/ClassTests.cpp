@@ -11,7 +11,7 @@ using namespace paykan::test;
 
 TEST(Class, EmptyClass) {
   auto [ok, _] = parse(R"(
-    class A {}
+    class A;
     fn main() -> int { return 0; }
   )");
   EXPECT_TRUE(ok);
@@ -62,8 +62,8 @@ TEST(Class, ClassWithInitAndMethod) {
 
 TEST(Class, ClassWithSuperclass) {
   auto [ok, _] = parse(R"(
-    class Animal {}
-    class Dog : Animal {}
+    class Animal;
+    class Dog : Animal;
     fn main() -> int { return 0; }
   )");
   EXPECT_TRUE(ok);
@@ -358,7 +358,7 @@ TEST(Class, BodilessFunctionsOutsideAClassBodyAreRejected) {
         Case{"static fn destroy();", "2:17: error: 'destroy' is reserved for "
                                      "the compiler-generated destructor and "
                                      "cannot be declared"}}) {
-    auto impl = parseWithDiags(std::string("class A {}\nimpl A { ") + c.Member +
+    auto impl = parseWithDiags(std::string("class A;\nimpl A { ") + c.Member +
                                " }\nfn main() -> int { return 0; }\n");
     EXPECT_FALSE(impl.Ok) << c.Member;
     EXPECT_NE(impl.Text.find(c.Error), std::string::npos) << c.Member << "\n"
@@ -479,9 +479,9 @@ TEST(Class, FinalGoesBeforeClassOnly) {
 // plain one.
 TEST(Class, ASuperclassIsNotGeneric) {
   auto r = parseWithDiags("class Half<T> { v: T; }\n"
-                          "class Full : Half<int> {}\n"
+                          "class Full : Half<int>;\n"
                           "class Wrap<T> : Half<T> { w: T; }\n"
-                          "class Deep : m::Half<Half<int>, Str> {}\n"
+                          "class Deep : m::Half<Half<int>, Str>;\n"
                           "fn main() -> int { return 0; }\n");
   EXPECT_FALSE(r.Ok);
   ASSERT_EQ(r.Diags.size(), 3u) << r.Text;
@@ -493,7 +493,7 @@ TEST(Class, ASuperclassIsNotGeneric) {
   EXPECT_EQ(r.Diags[1].Loc.getColumnStart(), 21u);
   EXPECT_EQ(r.Diags[2].Loc.getLineStart(), 4u);
   EXPECT_EQ(r.Diags[2].Loc.getColumnStart(), 21u);
-  auto [ok, _] = parse("class Base {}\n"
+  auto [ok, _] = parse("class Base;\n"
                        "class Wrap<T> : Base { w: T; }\n"
                        "fn main() -> int { return 0; }\n");
   EXPECT_TRUE(ok);

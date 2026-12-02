@@ -23,7 +23,7 @@ static const char *const kNode = R"pkn(
     impl Node {
       fn __init__(x: int) { self.v = x; }
     }
-    class Leaf : Node {}
+    class Leaf : Node;
 
     impl Leaf {
       fn __init__(x: int) { __super__(x); }
@@ -502,7 +502,7 @@ TEST(Optional, ObjOptionalIsAnOrdinaryOptional) {
   auto r = compileAndRun(R"pkn(import ::io;
     class Animal { name: Str; }
     impl Animal { fn __init__(n: Str) { self.name = move n; } }
-    class Dog : Animal { }
+    class Dog : Animal;
     impl Dog { fn __init__(n: Str) { __super__(move n); } }
     fn what(o: view Obj?) -> Str {
       match o {
@@ -578,7 +578,7 @@ TEST(Optional, NoneOfTheOptionalWritten) {
 TEST(Optional, ObjSubjectMatchUnchanged) {
   LeakGuard g;
   auto r = compileAndRun(R"pkn(import ::io;
-    class Thing { }
+    class Thing;
     impl Thing { fn __init__() { } }
     fn main() -> int {
       o: Obj = Thing();
@@ -682,7 +682,7 @@ TEST(OptionalTuple, TupleWithOptionalElements) {
   auto r = compileAndRun(R"pkn(import ::io;
     class Node { v: int; }
     impl Node { fn __init__(x: int) { self.v = x; } }
-    impl Cloneable for Node {}
+    impl Cloneable for Node;
     fn pick(n: Node?, k: int) -> (Node?, int) { return (move n, k); }
     fn show(t: (Node?, int)) -> Str {
       x, k = move t;
@@ -868,7 +868,7 @@ TEST(Optional, NoneOfAStructWithReferencesInABuffer) {
     import ::memory;
     class Node { n: int; }
     impl Node { fn __init__(n: int) { self.n = n; } }
-    impl Cloneable for Node {}
+    impl Cloneable for Node;
     struct Item { name: Str; node: Node; }
     fn main() -> int {
       l = collections::List<(int, Str)?>();

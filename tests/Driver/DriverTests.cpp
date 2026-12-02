@@ -5253,7 +5253,7 @@ TEST(Driver, ASecondSuperCallIsASemaError) {
   std::ofstream(src)
       << "class A { s: Str; }\n"
          "impl A { fn __init__() { self.s = \"v\" + Str(1); } }\n"
-         "class C : A {}\n"
+         "class C : A;\n"
          "impl C { fn __init__() { __super__(); __super__(); } }\n"
          "fn main() -> int { let c = C(); return 0; }\n";
   const std::string exe = (dir / "prog").string();

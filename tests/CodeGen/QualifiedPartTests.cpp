@@ -151,7 +151,7 @@ TEST(QualifiedPart, ATemplatesSharedValuesCloneAsTheirCopy) {
   auto r = compileAndRun(R"(import ::io;
     import ::collections as cl;
     class Node { id: int; }
-    impl Cloneable for Node {}
+    impl Cloneable for Node;
     fn viaVar<T is Cloneable>(v: T) -> T { x: T = move v; return x.clone(); }
     fn viaTuple<T is Cloneable>(p: (T, int)) -> T { return p.0.clone(); }
     fn viaArray<T is Cloneable>(v: T) -> T { xs: T[2] = [v.clone(), move v]; return xs[1].clone(); }
@@ -360,7 +360,7 @@ TEST(QualifiedPart, ABorrowedArmIsLentAsItsSubjectIs) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     class Animal { n: int; }
-    class Dog : Animal { }
+    class Dog : Animal;
     class H { a: Animal; }
     fn show(x: view Animal) -> int { return x.n; }
     fn viaParam(p: view Animal, k: int) -> int {

@@ -174,7 +174,7 @@ TEST(Regression, InferredTupleOptionalTernary) {
     impl Point {
       fn __init__(x: int) { self.x = x; }
     }
-    impl Cloneable for Point {}
+    impl Cloneable for Point;
     fn run(c: bool) -> int {
       p = Point(1);
       q = Point(2);
@@ -411,7 +411,7 @@ fn main() -> int {
 TEST(Regression, SubclassDeclaredBeforeBase) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
-    class Square : Rect {}
+    class Square : Rect;
 
     impl Square {
       fn __init__(s: int) { __super__(s, s, "square"); }
@@ -469,12 +469,12 @@ impl Unit {
 )");
   auto mainPath = writeProjectFile(dir, "main.pkn", R"(
 import shapes::rect;
-class Square : rect::Rect {}
+class Square : rect::Rect;
 
 impl Square {
   fn __init__(s: int) { __super__(s, s, "sq"); }
 }
-class One : rect::Unit {}
+class One : rect::Unit;
 
 impl One {
   fn __init__() { __super__(); }
@@ -515,7 +515,7 @@ TEST(Regression, SuperLiteralArgumentsTakeTheParameterTypes) {
         self.q = q;
       }
     }
-    class Derived : Base {}
+    class Derived : Base;
     impl Derived {
       fn __init__() { __super__([1, 2], None, (None, 3), 4); }
     }
@@ -542,7 +542,7 @@ TEST(Regression, SuperArgumentsAreBoxed) {
     impl Point {
       fn __init__(x: int) { self.x = x; }
     }
-    impl Cloneable for Point {}
+    impl Cloneable for Point;
     class Base {
       p: Point;
       name: Str;
@@ -557,17 +557,17 @@ TEST(Regression, SuperArgumentsAreBoxed) {
       }
     }
     fn two(a: int, b: int) -> int[2] { return [a, b]; }
-    class Lit : Base {}
+    class Lit : Base;
 
     impl Lit {
       fn __init__() { __super__(Point(1), "literal", two(1, 2)); }
     }
-    class Cat : Base {}
+    class Cat : Base;
 
     impl Cat {
       fn __init__(n: Str) { __super__(Point(2), n + "!", two(3, 4)); }
     }
-    class Fwd : Base {}
+    class Fwd : Base;
 
     impl Fwd {
       fn __init__(p: Point, n: Str, xs: int[2]) { __super__(move p, move n, xs); }

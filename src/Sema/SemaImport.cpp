@@ -1705,7 +1705,7 @@ bool Sema::injectModule(const ModuleInfo &info, const std::string &qualifier,
           CrossedClasses.insert(ct);
         continue;
       }
-      // `impl !Sendable for T {}`: no conformance, an opt-out (#378).
+      // `impl !Sendable for T;`: no conformance, an opt-out (#378).
       if (ii.Trait == names::kImplNotSendable) {
         NotSendable.insert(ty);
         continue;
