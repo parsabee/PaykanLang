@@ -51,7 +51,7 @@ TEST(Lexer, KeywordsPunctuationAndLocations) {
 }
 
 TEST(Lexer, LongestMatchOperators) {
-  auto d = dump(":: : -> - <<= << <= < >= > == = != ! && &= & || |= | ^= ^");
+  auto d = dump(":: : -> - <<= << <= < >= > == = != ! and &= & or |= | ^= ^");
   std::vector<std::string> kinds;
   kinds.reserve(d.Lines.size());
   for (const auto &l : d.Lines)
@@ -60,8 +60,8 @@ TEST(Lexer, LongestMatchOperators) {
   std::vector<std::string> expected = {
       "COLON_COLON",  "COLON",   "ARROW",  "MINUS",       "LESS_LESS_ASSIGN",
       "LESS_LESS",    "LESS_EQ", "LESS",   "GREATER_EQ",  "GREATER",
-      "EQ_EQ",        "ASSIGN",  "NOT_EQ", "NOT",         "AND_AND",
-      "AMP_ASSIGN",   "AMP",     "OR_OR",  "PIPE_ASSIGN", "PIPE",
+      "EQ_EQ",        "ASSIGN",  "NOT_EQ", "NOT",         "KW_AND",
+      "AMP_ASSIGN",   "AMP",     "KW_OR",  "PIPE_ASSIGN", "PIPE",
       "CARET_ASSIGN", "CARET",   "EOF"};
   EXPECT_EQ(kinds, expected);
   EXPECT_EQ(d.Errors, 0u);
@@ -71,7 +71,7 @@ TEST(Lexer, BitwiseOperatorTokens) {
   // `>>` and `>>=` are no tokens: two `>`, and a `>` then a `>=`, which the
   // parser reads as one when they are written together
   // (docs/design/bitwise.md).
-  auto d = dump("& | ^ ~ << &= |= ^= <<= && || >> >>= a<<b~c");
+  auto d = dump("& | ^ ~ << &= |= ^= <<= >> >>= a<<b~c");
   std::vector<std::string> kinds;
   kinds.reserve(d.Lines.size());
   for (const auto &l : d.Lines)
@@ -81,18 +81,18 @@ TEST(Lexer, BitwiseOperatorTokens) {
       "AMP",         "PIPE",         "CARET",
       "TILDE",       "LESS_LESS",    "AMP_ASSIGN",
       "PIPE_ASSIGN", "CARET_ASSIGN", "LESS_LESS_ASSIGN",
-      "AND_AND",     "OR_OR",        "GREATER",
-      "GREATER",     "GREATER",      "GREATER_EQ",
-      "IDENT",       "LESS_LESS",    "IDENT",
-      "TILDE",       "IDENT",        "EOF"};
+      "GREATER",     "GREATER",      "GREATER",
+      "GREATER_EQ",  "IDENT",        "LESS_LESS",
+      "IDENT",       "TILDE",        "IDENT",
+      "EOF"};
   EXPECT_EQ(kinds, expected);
   EXPECT_EQ(d.Errors, 0u) << d.Diags;
   // The two `>` of `>>` are adjacent; their spellings are their own.
-  ASSERT_GE(d.Lines.size(), 15u);
-  EXPECT_EQ(d.Lines[11], "1:31-1:32 GREATER >");
-  EXPECT_EQ(d.Lines[12], "1:32-1:33 GREATER >");
-  EXPECT_EQ(d.Lines[13], "1:34-1:35 GREATER >");
-  EXPECT_EQ(d.Lines[14], "1:35-1:37 GREATER_EQ >=");
+  ASSERT_GE(d.Lines.size(), 13u);
+  EXPECT_EQ(d.Lines[9], "1:25-1:26 GREATER >");
+  EXPECT_EQ(d.Lines[10], "1:26-1:27 GREATER >");
+  EXPECT_EQ(d.Lines[11], "1:28-1:29 GREATER >");
+  EXPECT_EQ(d.Lines[12], "1:29-1:31 GREATER_EQ >=");
 }
 
 TEST(Lexer, KeywordVersusIdentifier) {

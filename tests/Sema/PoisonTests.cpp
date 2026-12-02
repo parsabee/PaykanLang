@@ -85,7 +85,7 @@ TEST(Poison, EveryUseOfAPoisonedVariableIsSilent) {
       "while a < 3 { io::println(\"w\"); }",          // while condition
       "k = if a then 1 else 2; io::println(Str(k));", // ternary condition
       "q = -a; r = !a; io::println(Str(q)); io::println(Str(r));", // unary ops
-      "t = a * 2 + 1 == 3 && a; io::println(Str(t));",             // binary ops
+      "t = a * 2 + 1 == 3 and a; io::println(Str(t));",            // binary ops
       "e = a == None; io::println(Str(e));",                       // comparison
       "a.x = 3;",                              // member assignment
       "a[1] = 2;",                             // subscript assignment

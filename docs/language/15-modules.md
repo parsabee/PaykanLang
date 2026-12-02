@@ -404,7 +404,7 @@ impl Task {
 ```pkn
 // file: tasks/text.pkn
 fn isSpace(c: char) -> bool {
-  return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+  return c == ' ' or c == '\t' or c == '\n' or c == '\r';
 }
 
 fn slice(s: view Str, from: int, to: int) -> Str {
@@ -420,15 +420,15 @@ fn slice(s: view Str, from: int, to: int) -> Str {
 fn trim(s: view Str) -> Str {
   start = 0;
   end = s.len();
-  while start < end && isSpace(s[start]) { start = start + 1; }
-  while end > start && isSpace(s[end - 1]) { end = end - 1; }
+  while start < end and isSpace(s[start]) { start = start + 1; }
+  while end > start and isSpace(s[end - 1]) { end = end - 1; }
   return slice(s, start, end);
 }
 
 // Splits at the first `sep`: (s, "") when there is none.
 fn splitOnce(s: view Str, sep: char) -> (Str, Str) {
   i = 0;
-  while i < s.len() && s[i] != sep { i = i + 1; }
+  while i < s.len() and s[i] != sep { i = i + 1; }
   if i == s.len() { return (s.clone(), ""); }
   return (slice(s, 0, i), slice(s, i + 1, s.len()));
 }
@@ -454,7 +454,7 @@ class TaskList {
   }
 
   fn complete(n: int) -> bool {
-    if n < 1 || n > self.count { return False; }
+    if n < 1 or n > self.count { return False; }
     self.tasks[n - 1].done = True;
     return True;
   }

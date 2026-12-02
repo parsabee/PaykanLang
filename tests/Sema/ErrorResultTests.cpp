@@ -264,11 +264,11 @@ fn main() -> int {
   ys = cl::List<int ! A | B>();
   ys.push(fab());
   x: AB = A();
-  let b = r == s && r != fab() && fa() == fa() && fv() != fv() &&
-          nest() == nest() && opt() != opt() && m == k && sh != k &&
-          eqv(m, k) && same(r, s) && xs[0] == xs[1] && h.r == fa() &&
-          ys.at(0) == fab() && x == ab() && ab() != ab() && k == k &&
-          ys.contains(fab()) && ys.indexOf(s) != None;
+  let b = r == s and r != fab() and fa() == fa() and fv() != fv() and
+          nest() == nest() and opt() != opt() and m == k and sh != k and
+          eqv(m, k) and same(r, s) and xs[0] == xs[1] and h.r == fa() and
+          ys.at(0) == fab() and x == ab() and ab() != ab() and k == k and
+          ys.contains(fab()) and ys.indexOf(s) != None;
   return 0;
 }
 )pkn"));

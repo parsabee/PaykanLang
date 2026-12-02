@@ -59,7 +59,7 @@ Keywords (reserved; never identifiers):
 import  as  class  struct  enum  match  fn  native  return  if  then  else
 elif  while  for  break  continue  True  False  None  _  view  inout  let  weak  impl
 static  trait  move  async  await  parallel  atomic  shared  mutex  lock  mutable
-final  raise  try
+final  raise  try  and  or
 ```
 
 `_` alone is the `UNDERSCORE` token (destructuring skip, match wildcard);
@@ -80,7 +80,7 @@ Punctuation and operators:
 
 ```
 =  -  +  *  /  %  <  >  <=  >=  ==  !=  !  ?  :  ::  .  ..  ..=  ;  ,
-(  )  {  }  [  ]  ->  =>  &&  ||  &  |  ^  ~  <<  +=  -=  *=  /=  %=
+(  )  {  }  [  ]  ->  =>  &  |  ^  ~  <<  +=  -=  *=  /=  %=
 &=  |=  ^=  <<=
 ```
 
@@ -810,8 +810,8 @@ expression ::= ternary
 ternary    ::= "if" logicalOr "then" expression "else" ternary
              | logicalOr
 
-logicalOr      ::= logicalAnd ( "||" logicalAnd )*
-logicalAnd     ::= relational ( "&&" relational )*
+logicalOr      ::= logicalAnd ( "or" logicalAnd )*
+logicalAnd     ::= relational ( "and" relational )*
 relational     ::= additive ( relOp additive )?
 relOp          ::= "<" | ">" | "<=" | ">=" | "==" | "!="
 additive       ::= multiplicative ( ( "+" | "-" | "|" | "^" ) multiplicative )*
@@ -896,13 +896,13 @@ own node (it is control flow, and Sema records on it what it covers),
 spanning `try` and its operand, a prefix operator at the level of `move`
 and `await`: its operand extends over its postfix suffixes and no
 further.  `try db.find(id).profile().name()` covers the whole chain and its
-argument lists; `try a() + b()` is `(try a()) + b()`, `try a() && b()` is
-`(try a()) && b()`, and `try (a() + b())` covers both calls.  It nests with
+argument lists; `try a() + b()` is `(try a()) + b()`, `try a() and b()` is
+`(try a()) and b()`, and `try (a() + b())` covers both calls.  It nests with
 the other prefix operators in any order (`try await t`, `!try ok()`, `-try
 n()`), and `try f();` and `return try f();` are statements as any
 expression's are.  How far a `try` reaches inside its operand is Sema's.
 
-Precedence, lowest to highest: ternary; `||`; `&&`; relational; `+ - | ^`;
+Precedence, lowest to highest: ternary; `or`; `and`; relational; `+ - | ^`;
 `* / % &`; the shifts `<< >>`; unary `! - ~ move await try`; postfix. This is
 Swift's grouping, not C's: `a + b << 2` is `a + (b << 2)`, `a & b * c` is
 `(a & b) * c`, and `x & m == 0` is `(x & m) == 0`
@@ -923,7 +923,7 @@ Evaluation is left to right, whatever the precedence: a binary
 expression's left operand before its right one, a call's callee and then
 its arguments in order, a method's receiver before its arguments, a
 subscript's base before its index, a tuple or array literal's elements in
-order, and an assignment's target place before its value; `&&` and `||`
+order, and an assignment's target place before its value; `and` and `or`
 evaluate their right operand only when needed, and a ternary only the
 branch it chooses ([Evaluation order](language/02-basics.md#evaluation-order)).
 
@@ -977,7 +977,7 @@ before results.
 
 A method call's name follows the same rule: `.name <` opens type arguments
 exactly when a `typeArgList` followed by `>` `(` fits (`b.map<float>(f)`),
-and is a field compared otherwise (`x.m < y`, `x.f < a && b > (c)`).  One
+and is a field compared otherwise (`x.m < y`, `x.f < a and b > (c)`).  One
 shape is a call by both rules: `g(a.b < c, d > (e))` is `g` given the one
 argument `a.b<c, d>(e)`, as `g(a < b, c > (d))` is `g` given `a<b, c>(d)`.
 

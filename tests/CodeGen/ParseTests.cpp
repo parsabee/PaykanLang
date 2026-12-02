@@ -331,7 +331,7 @@ TEST(StrParse, SizedFloatRounding) {
     match "9223372586610589697".toF32() {
       v: f32 {
         match "9223372586610589697".toUnsigned() {
-          u: unsigned { io::println(v == f32(u) && float(v) == 9223373136366403584.0); }
+          u: unsigned { io::println(v == f32(u) and float(v) == 9223373136366403584.0); }
           None { }
         }
       }
@@ -522,7 +522,7 @@ TEST(StrParse, LiteralsAndParsesAgree) {
     // Equal, and the same text, which tells -0 from 0.
     helpers += std::string("fn same_") + t.Name + "(x: " + t.Name +
                ", o: " + t.Name + "?) -> Str {\n  match o {\n    v: " + t.Name +
-               " { if v == x && Str(v) == Str(x) { return \"same\"; } return "
+               " { if v == x and Str(v) == Str(x) { return \"same\"; } return "
                "Str(v) + \" is not \" + Str(x); }\n    None { return "
                "\"None\"; }\n  }\n}\n";
     for (const char *text : floatTexts)

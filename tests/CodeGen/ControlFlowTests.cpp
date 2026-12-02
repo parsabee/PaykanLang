@@ -202,7 +202,7 @@ TEST(ControlFlow, NestedWhile) {
 
 TEST(ControlFlow, LogicalAndTrueTrue) {
   auto r = compileAndRun(wrapMain(R"(
-    a: bool = True && True;
+    a: bool = True and True;
     io::println(Str<bool>(a));
   )"));
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
@@ -211,7 +211,7 @@ TEST(ControlFlow, LogicalAndTrueTrue) {
 
 TEST(ControlFlow, LogicalAndTrueFalse) {
   auto r = compileAndRun(wrapMain(R"(
-    a: bool = True && False;
+    a: bool = True and False;
     io::println(Str<bool>(a));
   )"));
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
@@ -220,7 +220,7 @@ TEST(ControlFlow, LogicalAndTrueFalse) {
 
 TEST(ControlFlow, LogicalAndFalseShortCircuit) {
   auto r = compileAndRun(wrapMain(R"(
-    a: bool = False && True;
+    a: bool = False and True;
     io::println(Str<bool>(a));
   )"));
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
@@ -229,7 +229,7 @@ TEST(ControlFlow, LogicalAndFalseShortCircuit) {
 
 TEST(ControlFlow, LogicalOrFalseFalse) {
   auto r = compileAndRun(wrapMain(R"(
-    a: bool = False || False;
+    a: bool = False or False;
     io::println(Str<bool>(a));
   )"));
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
@@ -238,7 +238,7 @@ TEST(ControlFlow, LogicalOrFalseFalse) {
 
 TEST(ControlFlow, LogicalOrTrueShortCircuit) {
   auto r = compileAndRun(wrapMain(R"(
-    a: bool = True || False;
+    a: bool = True or False;
     io::println(Str<bool>(a));
   )"));
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
@@ -247,7 +247,7 @@ TEST(ControlFlow, LogicalOrTrueShortCircuit) {
 
 TEST(ControlFlow, LogicalOrFalseTrue) {
   auto r = compileAndRun(wrapMain(R"(
-    a: bool = False || True;
+    a: bool = False or True;
     io::println(Str<bool>(a));
   )"));
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
@@ -257,9 +257,9 @@ TEST(ControlFlow, LogicalOrFalseTrue) {
 TEST(ControlFlow, LogicalWithRelational) {
   auto r = compileAndRun(wrapMain(R"(
     x: int = 5;
-    a: bool = x > 0 && x < 10;
+    a: bool = x > 0 and x < 10;
     io::println(Str<bool>(a));
-    b: bool = x < 0 || x > 3;
+    b: bool = x < 0 or x > 3;
     io::println(Str<bool>(b));
   )"));
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
@@ -270,7 +270,7 @@ TEST(ControlFlow, LogicalInIfCondition) {
   auto r = compileAndRun(wrapMain(R"(
     x: int = 5;
     y: int = 10;
-    if x > 0 && y > 0 {
+    if x > 0 and y > 0 {
       io::println("both positive");
     } else {
       io::println("not both positive");
@@ -284,7 +284,7 @@ TEST(ControlFlow, LogicalInWhileCondition) {
   auto r = compileAndRun(wrapMain(R"(
     i: int = 0;
     j: int = 10;
-    while i < 5 && j > 5 {
+    while i < 5 and j > 5 {
       i = i + 1;
       j = j - 1;
     }
@@ -296,9 +296,9 @@ TEST(ControlFlow, LogicalInWhileCondition) {
 
 TEST(ControlFlow, LogicalChained) {
   auto r = compileAndRun(wrapMain(R"(
-    a: bool = True && True || False;
+    a: bool = True and True or False;
     io::println(Str<bool>(a));
-    b: bool = False || False && True;
+    b: bool = False or False and True;
     io::println(Str<bool>(b));
   )"));
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
@@ -307,9 +307,9 @@ TEST(ControlFlow, LogicalChained) {
 
 TEST(ControlFlow, LogicalNot) {
   auto r = compileAndRun(wrapMain(R"(
-    a: bool = !True && False;
+    a: bool = !True and False;
     io::println(Str<bool>(a));
-    b: bool = !False || False;
+    b: bool = !False or False;
     io::println(Str<bool>(b));
   )"));
   ASSERT_TRUE(r.CompileOk) << r.StdErr;

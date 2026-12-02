@@ -2311,9 +2311,9 @@ std::string bitwiseHint(const ast::BinaryExpr *node, ast::Type *lhsTy,
   if (!shift && (l == BitOperand::Bool || r == BitOperand::Bool)) {
     switch (op) {
     case ast::BinaryOpcode::BitAnd:
-      return " (for a logical and, write '&&')";
+      return " (for a logical and, write 'and')";
     case ast::BinaryOpcode::BitOr:
-      return " (for a logical or, write '||')";
+      return " (for a logical or, write 'or')";
     default:
       return " (for a logical exclusive or, write '!=')";
     }

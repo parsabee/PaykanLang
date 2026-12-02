@@ -17,7 +17,7 @@ import ::result as res;
 fn parsePort(s: view Str) -> res::Result<int, err::Status> {
   match s.toInt() {
     n: int {
-      if n > 0 && n < 65536 { return res::ok(n); }
+      if n > 0 and n < 65536 { return res::ok(n); }
       return res::fail(err::Status(err::Code::InvalidArgument, "out of range: " + s));
     }
     None { return res::fail(err::Status(err::Code::InvalidArgument, None)); }

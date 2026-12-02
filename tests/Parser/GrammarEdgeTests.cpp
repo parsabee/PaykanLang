@@ -115,7 +115,7 @@ TEST(GrammarEdge, ANegationInAnArgumentListIsAResultTypeArgument) {
   ASSERT_NE(lt, nullptr);
   EXPECT_EQ(lt->getOpcode(), BinaryOpcode::Lt);
   EXPECT_TRUE(
-      parse("fn main() -> int { x = g(a < b, !c || d > (e)); return 0; }").Ok);
+      parse("fn main() -> int { x = g(a < b, !c or d > (e)); return 0; }").Ok);
 }
 
 // Before a `,`, `!c` is a negation passed on its own, as it was before
@@ -412,8 +412,8 @@ TEST(GrammarEdge, ChainLimitIsTheSameOnEveryFrontend) {
   expectChainLimit("+ chains", [](int n) {
     return inMain("x = " + joined("1", " + ", n + 1) + ";");
   });
-  expectChainLimit("&& chains", [](int n) {
-    return inMain("x = " + joined("a", " && ", n + 1) + ";");
+  expectChainLimit("and chains", [](int n) {
+    return inMain("x = " + joined("a", " and ", n + 1) + ";");
   });
   for (const char *op : {" & ", " | ", " ^ "})
     expectChainLimit(op, [op](int n) {

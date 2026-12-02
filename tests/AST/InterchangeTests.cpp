@@ -635,9 +635,9 @@ TEST(ASTInterchange, NestingLimitIsTheFrontends) {
                              n) +
                         ")");
        }},
-      {"right operands of &&",
+      {"right operands of and",
        [](int n) {
-         return mainOf("x = " + nest("a && (", "a && a", ")", n) + ";");
+         return mainOf("x = " + nest("a and (", "a and a", ")", n) + ";");
        },
        [](int n) {
          return mainAst("(assign (ident \"x\") " +

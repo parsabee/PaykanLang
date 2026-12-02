@@ -300,7 +300,8 @@ chained conditional expression:
   fn parseTerm() -> float {
     result = self.parseFactor();
     self.skipWs();
-    while !self.done() && (self.atIs('*') || self.atIs('/') || self.atIs('%')) {
+    while !self.done() and (self.atIs('*') or self.atIs('/') or self.atIs('%'))
+        {
       let op = if self.atIs('*') then Op::Mul else if self.atIs('/')
           then Op::Div else Op::Mod;
       self.advance();
@@ -509,14 +510,14 @@ fn main(args: view Str[]) -> int {
   i = 1;
   while i < args.len() {
     a: view = args[i];
-    if a.equals("-h") || a.equals("--help") {
+    if a.equals("-h") or a.equals("--help") {
       printUsage();
       return 0;
-    } elif a.equals("-q") || a.equals("--quiet") {
+    } elif a.equals("-q") or a.equals("--quiet") {
       quiet = True;
     } elif a.equals("--no-demo") {
       runDemo = False;
-    } elif a.equals("-e") || a.equals("--eval") {
+    } elif a.equals("-e") or a.equals("--eval") {
       if i + 1 < args.len() {
         i = i + 1;
         nexprs = nexprs + 1;
@@ -537,7 +538,7 @@ history can keep:
   if nexprs > 0 {
     j = 1;
     while j < args.len() {
-      if args[j].equals("-e") || args[j].equals("--eval") {
+      if args[j].equals("-e") or args[j].equals("--eval") {
         j = j + 1;
         evalStatement(args[j].toString(), env, history, quiet);
       } elif !isOption(args[j]) {

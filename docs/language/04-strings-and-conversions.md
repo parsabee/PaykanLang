@@ -179,7 +179,7 @@ chars: `c < 100` is an error, and `int(c) < 100` compares the byte value:
 import ::io;
 
 fn isDigit(c: char) -> bool {
-  return c >= '0' && c <= '9';
+  return c >= '0' and c <= '9';
 }
 
 fn countDigits(s: Str) -> int {
@@ -726,7 +726,7 @@ fn padRight(s: Str, width: int) -> Str {
 }
 
 fn isSpace(c: char) -> bool {
-  return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+  return c == ' ' or c == '\t' or c == '\n' or c == '\r';
 }
 
 // The characters of `s` from index `from` up to (not including) `to`.
@@ -743,15 +743,15 @@ fn slice(s: view Str, from: int, to: int) -> Str {
 fn trim(s: Str) -> Str {
   start = 0;
   end = s.len();
-  while start < end && isSpace(s[start]) { start = start + 1; }
-  while end > start && isSpace(s[end - 1]) { end = end - 1; }
+  while start < end and isSpace(s[start]) { start = start + 1; }
+  while end > start and isSpace(s[end - 1]) { end = end - 1; }
   return slice(s, start, end);
 }
 
 fn capitalize(s: Str) -> Str {
   if s.len() == 0 { return s; }
   c = s[0];
-  if c >= 'a' && c <= 'z' {
+  if c >= 'a' and c <= 'z' {
     c = char(int(c) - 32);
   }
   return Str(c) + slice(s, 1, s.len());

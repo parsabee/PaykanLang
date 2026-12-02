@@ -253,7 +253,7 @@ TEST(Enum, VariantsMadeAndMatched) {
       _ { io::println(f.toString()); }
     }
     io::println(e);
-    same = e == f || e != g;
+    same = e == f or e != g;
   )"));
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
 }

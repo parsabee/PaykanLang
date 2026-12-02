@@ -26,7 +26,7 @@ fn main(args: view Str[]) -> int {
     }
     let dt = bench::now() - t0;
     total += dt;
-    if best == 0 || dt < best { best = dt; }
+    if best == 0 or dt < best { best = dt; }
   }
   let cpu = bench::cpu() - c0;
   let wall = bench::now() - w0;

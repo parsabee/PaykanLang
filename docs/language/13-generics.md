@@ -338,7 +338,7 @@ class TaskList {
 
   // Removes task number `n`, moving the ones after it down.
   fn remove(n: int) {
-    if n < 1 || n > self.count { return; }
+    if n < 1 or n > self.count { return; }
     self.removed.push(mem::replace(self.tasks[n - 1], Task("")));
     i = n;
     while i < self.count {

@@ -1531,7 +1531,7 @@ class Config {
 
 // A frozen configuration, read by every task without a count.
 async fn score(cfg: atomic shared Config, x: int) -> int {
-  if x < cfg.limits.lo || x > cfg.limits.hi { return 0; }
+  if x < cfg.limits.lo or x > cfg.limits.hi { return 0; }
   return x * cfg.name.len() + int(cfg.weights[x % 4]);
 }
 
@@ -1949,7 +1949,7 @@ one.
   move it) first`). A `while` loop's condition runs before every iteration, so a task awaited
   there is awaited in the loop (`'t' is awaited in the loop at 7:3 and not assigned again
   before the next iteration`). An operand that runs on some paths only (a branch of `if ... then ... else`,
-  the right of `&&` or `||`) cannot spend one (`task 't' would be awaited on some paths only:
+  the right of `and` or `or`) cannot spend one (`task 't' would be awaited on some paths only:
   'await' it before the condition`, `task 't' would be moved on some paths only: move it before
   the condition`).
 - An `inout` local or `match` binding live across an `await` names storage the function owns

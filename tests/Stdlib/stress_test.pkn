@@ -42,14 +42,14 @@ fn main() -> int {
     if op == 0 {
       l.pushFront(v);
       model.insert(0, v);
-    } elif op == 1 || op == 2 {
+    } elif op == 1 or op == 2 {
       l.pushBack(v);
       model.push(v);
-    } elif op == 3 && !model.isEmpty() {
+    } elif op == 3 and !model.isEmpty() {
       if l.popFront() != model.removeAt(0) {
         ok = False;
       }
-    } elif op == 4 && !model.isEmpty() {
+    } elif op == 4 and !model.isEmpty() {
       if l.popBack() != model.pop() {
         ok = False;
       }
@@ -58,12 +58,12 @@ fn main() -> int {
         ok = False;
       }
     }
-    if step % 100 == 0 && !same(l, model) {
+    if step % 100 == 0 and !same(l, model) {
       ok = False;
     }
     step = step + 1;
   }
-  io::println("linked list " + Str(ok && same(l, model)) + " len "
+  io::println("linked list " + Str(ok and same(l, model)) + " len "
       + Str(l.len()));
 
   m = collections::HashMap<int, int>();
@@ -110,7 +110,7 @@ fn main() -> int {
     }
     i = i + 1;
   }
-  io::println("hash map " + Str(ok && m.len() == keys.len()) + " len "
+  io::println("hash map " + Str(ok and m.len() == keys.len()) + " len "
       + Str(m.len()));
   return 0;
 }

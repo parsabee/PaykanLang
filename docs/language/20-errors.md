@@ -188,7 +188,7 @@ fn number(text: Str) -> int ! BadNumber {
 
 fn port(key: Str) -> int ! ConfigErrors {
   let n = try number(try lookup(move key));
-  if n < 1 || n > 65535 { raise OutOfRange(n); }
+  if n < 1 or n > 65535 { raise OutOfRange(n); }
   return n;
 }
 
@@ -370,7 +370,7 @@ await`:
 ```pkn
 // from: samples/concurrency/14_async_errors.pkn
 async fn fetch(name: Str) -> Str ! NoFile {
-  if name == "missing" || name == "gone" || name == "lost" {
+  if name == "missing" or name == "gone" or name == "lost" {
     raise NoFile(move name);
   }
   return name + name + name;

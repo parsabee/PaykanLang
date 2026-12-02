@@ -194,19 +194,19 @@ TEST(ControlFlow, BreakAndContinueInFor) {
 // -- Logical operators && ||
 
 TEST(ControlFlow, LogicalAndBool) {
-  auto r = semaCheck(wrapMain("a: bool = True && False;"));
+  auto r = semaCheck(wrapMain("a: bool = True and False;"));
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
 }
 
 TEST(ControlFlow, LogicalOrBool) {
-  auto r = semaCheck(wrapMain("a: bool = True || False;"));
+  auto r = semaCheck(wrapMain("a: bool = True or False;"));
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
 }
 
 TEST(ControlFlow, LogicalAndWithRelational) {
   auto r = semaCheck(wrapMain(R"(
     x: int = 5;
-    a: bool = x > 0 && x < 10;
+    a: bool = x > 0 and x < 10;
   )"));
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
 }
@@ -214,19 +214,19 @@ TEST(ControlFlow, LogicalAndWithRelational) {
 TEST(ControlFlow, LogicalOrWithRelational) {
   auto r = semaCheck(wrapMain(R"(
     x: int = 5;
-    a: bool = x < 0 || x > 0;
+    a: bool = x < 0 or x > 0;
   )"));
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
 }
 
 TEST(ControlFlow, LogicalAndNonBoolLhsRejected) {
-  auto r = semaCheck(wrapMain("a: bool = 42 && True;"));
+  auto r = semaCheck(wrapMain("a: bool = 42 and True;"));
   EXPECT_FALSE(r.Ok);
   EXPECT_NE(r.Diagnostics.find("bool"), std::string::npos);
 }
 
 TEST(ControlFlow, LogicalOrNonBoolRhsRejected) {
-  auto r = semaCheck(wrapMain("a: bool = True || 42;"));
+  auto r = semaCheck(wrapMain("a: bool = True or 42;"));
   EXPECT_FALSE(r.Ok);
   EXPECT_NE(r.Diagnostics.find("bool"), std::string::npos);
 }
@@ -234,7 +234,7 @@ TEST(ControlFlow, LogicalOrNonBoolRhsRejected) {
 TEST(ControlFlow, LogicalChained) {
   auto r = semaCheck(wrapMain(R"(
     x: int = 5;
-    a: bool = x > 0 && x < 10 || x == 0;
+    a: bool = x > 0 and x < 10 or x == 0;
   )"));
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
 }
@@ -243,7 +243,7 @@ TEST(ControlFlow, LogicalInIfCondition) {
   auto r = semaCheck(wrapMain(R"(
     x: int = 5;
     y: int = 10;
-    if x > 0 && y > 0 { io::println("both positive"); }
+    if x > 0 and y > 0 { io::println("both positive"); }
   )"));
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
 }
@@ -252,7 +252,7 @@ TEST(ControlFlow, LogicalInWhileCondition) {
   auto r = semaCheck(wrapMain(R"(
     i: int = 0;
     j: int = 10;
-    while i < 5 && j > 0 { i = i + 1; j = j - 1; }
+    while i < 5 and j > 0 { i = i + 1; j = j - 1; }
   )"));
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
 }

@@ -218,7 +218,7 @@ fn main() -> int {
   x: shared = Node("x" + "name");
   wx = Watch(x);
   c = wx.target != None;
-  f(x.name, c && g(move x), wx);
+  f(x.name, c and g(move x), wx);
   io::println("after f: x is " + state(wx));
   return 0;
 }
@@ -266,7 +266,7 @@ fn main() -> int {
   x: shared = Node("x" + "name");
   wx = Watch(x);
   c = wx.target != None;
-  f(x, c && g(x), wx);
+  f(x, c and g(x), wx);
   io::println("after f: " + state(wx));
   return 0;
 }

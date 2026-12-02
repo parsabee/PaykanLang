@@ -186,7 +186,7 @@ TEST(Arith, CharComparesWithACharOnly) {
   EXPECT_EQ(r.ErrorCount, 8u) << r.Diagnostics;
   auto ok = semaCheck(wrapMain(R"(
     c = 'a';
-    a: bool = c < 'd' && 'z' >= c && int(c) < 100 && 100 > int(c);
+    a: bool = c < 'd' and 'z' >= c and int(c) < 100 and 100 > int(c);
   )"));
   EXPECT_TRUE(ok.Ok) << ok.Diagnostics;
 }

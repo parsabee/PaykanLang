@@ -75,7 +75,7 @@ fn main() -> int {
   cs = [char(200), 'A', char(255), char(0), char(128), char(127), char(1)];
   for i in 1..7 {
     j = i;
-    while j > 0 && cs[j] < cs[j - 1] {
+    while j > 0 and cs[j] < cs[j - 1] {
       let t = cs[j];
       cs[j] = cs[j - 1];
       cs[j - 1] = t;

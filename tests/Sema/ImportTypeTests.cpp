@@ -155,7 +155,7 @@ fn main() -> int {
   a: shapes::Alpha = shapes::Alpha();
   k: shapes::Kind = a.kindOf();
   f: shapes::Kind = a.kind;
-  if k == shapes::Kind::Round && f == shapes::Kind::Round { return 0; }
+  if k == shapes::Kind::Round and f == shapes::Kind::Round { return 0; }
   return 1;
 }
 )");

@@ -73,7 +73,7 @@ TEST(Weak, NoneInfersNoClass) {
       d: weak N? = None;
       e: weak Obj? = None;
       f: weak = if c then None else s;
-      if a == None && b == None && d == None && e == None && f == None {
+      if a == None and b == None and d == None and e == None and f == None {
         return 1;
       }
       return 0;

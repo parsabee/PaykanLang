@@ -120,7 +120,7 @@ fn raised(fail: bool) -> int ! Wrapped | Fail {
 }
 
 fn short(c: bool, fail: bool) -> int ! Fail {
-  let ok = c && use3(Res(70), try g(fail), Res(71)) > 0;
+  let ok = c and use3(Res(70), try g(fail), Res(71)) > 0;
   return 0;
 }
 

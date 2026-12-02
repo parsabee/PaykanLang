@@ -330,7 +330,7 @@ TEST(ErrorResultCodeGen, ShortCircuitsAndConditionalsReleaseTheirOwnPath) {
   // `c && use3(mk(), try g(), mk())` with `c` false, then a `return`; a
   // conditional with each `c`.
   EXPECT_EQ(runCleanup(R"pkn(fn short(c: bool, d: bool) -> int ! Fail {
-  let ok = c && use3(mk(50), try g(d), mk(51)) > 0;
+  let ok = c and use3(mk(50), try g(d), mk(51)) > 0;
   if !ok { return 0; }
   return 1;
 }
@@ -1340,7 +1340,7 @@ fn check(n: int) -> bool ! Bad {
 fn limit(n: int) -> int ! Bad { if n > 3 { raise Bad(n); } return 3; }
 fn shortCircuit() -> int ! Bad {
   n = 0;
-  while n < 2 || try check(n) { n = n + 1; if n > 5 { break; } }
+  while n < 2 or try check(n) { n = n + 1; if n > 5 { break; } }
   return n;
 }
 fn whole(k: int) -> int ! Bad {

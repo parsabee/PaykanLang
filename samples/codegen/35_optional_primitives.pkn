@@ -33,7 +33,7 @@ import ::io;
 // ---- int? as a fallible result ---------------------------------------------
 
 fn digit(c: char) -> int? {
-  if c < '0' || c > '9' { return None; }
+  if c < '0' or c > '9' { return None; }
   return digitValue(c);
 }
 
@@ -86,7 +86,7 @@ fn firstVowel(s: Str) -> char? {
   i = 0;
   while i < s.len() {
     let c = s[i];
-    if c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u' {
+    if c == 'a' or c == 'e' or c == 'i' or c == 'o' or c == 'u' {
       return c;
     }
     i = i + 1;

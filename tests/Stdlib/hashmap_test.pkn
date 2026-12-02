@@ -10,7 +10,7 @@ class Point {
   view fn equals(other: Obj) -> bool {
     match other {
       p: Point {
-        return p.x == self.x && p.y == self.y;
+        return p.x == self.x and p.y == self.y;
       }
       _ { return False; }
     }
@@ -27,7 +27,7 @@ fn sortedKeys(m: view collections::HashMap<Str, int>) -> Str {
   i: unsigned = 1;
   while i < ks.len() {
     j: unsigned = i;
-    while j > 0 && ks.get(j - 1).len() > ks.get(j).len() {
+    while j > 0 and ks.get(j - 1).len() > ks.get(j).len() {
       ks.swap(j - 1, j);
       j = j - 1;
     }

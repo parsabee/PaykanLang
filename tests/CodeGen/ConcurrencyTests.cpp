@@ -845,7 +845,7 @@ TEST(Concurrency, AtomicSharedObjectIsReadByTasks) {
     class Limits { lo: int; hi: int; }
     class Config { name: Str; limits: Limits; weights: float[4]; }
     async fn score(cfg: atomic shared Config, x: int) -> int {
-      if x < cfg.limits.lo || x > cfg.limits.hi { return 0; }
+      if x < cfg.limits.lo or x > cfg.limits.hi { return 0; }
       return x * cfg.name.len() + int(cfg.weights[x % 4]);
     }
     fn main() -> int {

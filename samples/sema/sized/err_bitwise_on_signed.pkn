@@ -15,7 +15,7 @@ fn main() -> int {
   let m: u32 = 1 << 5;             // error: operator '<<' is not defined for types 'int' and 'int' (two literals are 'int': give one a type, as in 'unsigned(1) << 5')
   let p = True;
   let q = False;
-  let g = p & q;                   // error: operator '&' is not defined for types 'bool' and 'bool' (for a logical and, write '&&')
+  let g = p & q;                   // error: operator '&' is not defined for types 'bool' and 'bool' (for a logical and, write 'and')
   let y: u16 = 2;
   let h = x & y;                   // error: operator '&' is not defined for types 'u8' and 'u16' (the operands must have one type: convert one with 'u8(...)' or 'u16(...)')
   let r = 1.5;

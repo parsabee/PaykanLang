@@ -21,7 +21,7 @@ fn main(args: view Str[]) -> int {
     parallel for i in 0..n { s += xs[i % 16384]; }
     let dt = bench::now() - t0;
     total += dt;
-    if best == 0 || dt < best { best = dt; }
+    if best == 0 or dt < best { best = dt; }
   }
   let cpu = bench::cpu() - c0;
   let wall = bench::now() - w0;

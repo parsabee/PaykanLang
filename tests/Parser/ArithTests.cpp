@@ -489,7 +489,7 @@ TEST(Arith, BitwisePrecedenceIsSwifts) {
       {"a ^ b | c & d", "((a ^ b) | (c & d))"},
       {"a & b & c", "((a & b) & c)"},
       {"~~a", "~~a"},
-      {"x & ~0 != 0 && y | z == w", "(((x & ~0) != 0) && ((y | z) == w))"},
+      {"x & ~0 != 0 and y | z == w", "(((x & ~0) != 0) and ((y | z) == w))"},
       {"(a << b) << c", "((a << b) << c)"},
       {"a << (b << c)", "(a << (b << c))"},
   };

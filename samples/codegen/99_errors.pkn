@@ -62,7 +62,7 @@ fn number(text: Str) -> int ! BadNumber {
 
 fn port(key: view Str, text: Str) -> int ! Missing | ParseErrors {
   let n = try number(try lookup(key, move text));
-  if n < 1 || n > 65535 { raise OutOfRange(n); }
+  if n < 1 or n > 65535 { raise OutOfRange(n); }
   return n;
 }
 
