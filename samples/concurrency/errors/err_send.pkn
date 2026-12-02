@@ -28,7 +28,7 @@ async fn any(o: Obj) -> int { return 1; }
 async fn call(f: () -> int) -> int { return f(); }
 async fn give() -> shared Job { return Job("x", Cache(0)); }   // error: result cannot cross
 
-fn twice<T: Copyable>(x: T) -> (T, T) {
+fn twice<T is Copyable>(x: T) -> (T, T) {
   return (x, x);
 }
 fn grow(n: inout Job) { }

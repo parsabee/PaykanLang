@@ -565,7 +565,7 @@ ParamModes paramModes(const std::vector<Param> &params);
 // Forward declaration for FuncDecl body.
 class CompoundStmt;
 
-/// The traits each type parameter must implement (`<T: Showable + Eq>`), as
+/// The traits each type parameter must implement (`<T is Showable + Eq>`), as
 /// written: empty, or one (possibly empty) list per type parameter.
 using TypeParamBounds = std::vector<std::vector<Type *>>;
 
@@ -2578,7 +2578,7 @@ class ImplDecl : public Decl {
   std::vector<FuncDecl *> Methods;
   Type *Trait;
   std::vector<const std::string *> TypeParams; // `impl Box<T>`
-  // `impl List<T: Cloneable>`: the block is part of an instance only when
+  // `impl List<T is Cloneable>`: the block is part of an instance only when
   // its type arguments meet these bounds (#369); empty when none.
   TypeParamBounds Bounds;
   // `impl !Sendable for T {}` (#378): the type does not implement the

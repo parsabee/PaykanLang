@@ -492,7 +492,7 @@ TEST(Scaling, PolymorphicRecursionStopsAtTheNameLimit) {
 }
 
 // A bound that names its own template with a tuple of two, three or four of
-// its argument (`class G<W: Conv<G<(W, W, W)>>>`) checks the bounds of ever
+// its argument (`class G<W is Conv<G<(W, W, W)>>>`) checks the bounds of ever
 // larger instances before any is made: a use stops once the name passes
 // 4,096 characters, as an instantiation does.  Held to the depth (16)
 // only, the second took 22 s, and the third longer still; held to neither,
@@ -501,7 +501,7 @@ TEST(Scaling, PolymorphicRecursionStopsAtTheNameLimit) {
 TEST(Scaling, ABoundThatGrowsItsOwnInstanceStopsAtTheNameLimit) {
   ScratchDir dir("growing-bound");
   for (const std::string tuple : {"(W, W)", "(W, W, W)", "(W, W, W, W)"}) {
-    std::string src = "trait Conv<Q> { view fn cv() -> int; }\nclass G<W: "
+    std::string src = "trait Conv<Q> { view fn cv() -> int; }\nclass G<W is "
                       "Conv<G<";
     src.append(tuple).append(">>> { n: int; }\nclass N { n: int; }\nfn main() "
                              "-> int { let g: G<N>? = None; return 0; }\n");
@@ -516,7 +516,7 @@ TEST(Scaling, ABoundThatGrowsItsOwnInstanceStopsAtTheNameLimit) {
 }
 
 // Two, three and four bounds that each grow their template's instance
-// (`class G<W: Conv<G<(W, int)>> + Into<G<(W, bool)>>>`) stop together,
+// (`class G<W is Conv<G<(W, int)>> + Into<G<(W, bool)>>>`) stop together,
 // once the first chain of checks stops at the depth (16).  Each made a
 // chain of its own at each step of the others: 2^16 checks for two bounds
 // (4 s) and 3^16 for three, which ran for minutes.  Each runs only once the
@@ -534,7 +534,7 @@ TEST(Scaling, BoundsThatGrowTheirOwnInstanceStopTogether) {
       bounds.append(i ? " + " : "").append(traitNames[i]).append("<G<(W, ");
       bounds.append(grownBy[i]).append(")>>");
     }
-    src.append("class G<W: ").append(bounds).append("> { n: int; }\n");
+    src.append("class G<W is ").append(bounds).append("> { n: int; }\n");
     src.append("class N { n: int; }\nfn main() -> int { let g: G<N>? = None; "
                "return 0; }\n");
     const std::string path = dir.write("g.pkn", src);

@@ -3,7 +3,7 @@
 // class, a private struct and two generic types an `impl Hashable for`
 // block; lib::mid returns keys' types and declares a subclass of CK, and
 // lib::m2 instantiates keys' generic types. Here they are HashMap and
-// HashSet keys and arguments of a `T: Hashable` function: reached directly
+// HashSet keys and arguments of a `T is Hashable` function: reached directly
 // and through mid, as instantiations keys made (Keyed<int>, GBox<int>), m2
 // made (Keyed<Key>, GBox<bool>) and ones made here (Keyed<Str>, GBox<Str>),
 // through a subclass of CK here and in mid, and as the type arguments of
@@ -39,11 +39,11 @@ impl Sub {
   fn __init__(v: int) { __super__(v); }
 }
 
-fn h<T: Hashable>(x: view T) -> int {
+fn h<T is Hashable>(x: view T) -> int {
   return x.hash();
 }
 
-enum Opt<T: Hashable> {
+enum Opt<T is Hashable> {
   Some(v: T),
   No
 }

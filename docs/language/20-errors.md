@@ -911,7 +911,7 @@ rules keep a template's meaning the same in every instance:
   statement is the error only when its callee's declaration writes its result with `!`. So
   `self.items.pop();` in `cl::List<int ! E>`'s own code drops a `T` and is not reported, and a
   template's `f(x);` whose `f` is declared `-> U ! E` is.
-- **A call through a bound has the trait's signature.** In `fn load<S: Source>(s: S) -> Str !
+- **A call through a bound has the trait's signature.** In `fn load<S is Source>(s: S) -> Str !
   A | B` with `trait Source { view fn read() -> Str ! A | B; }`, `s.read()` is a `Str ! A | B`
   in every instance, even with an `S` whose `read()` declares fewer errors or none: its result
   converts to the trait's. The template's `try`, `match` and arms mean in every instance what

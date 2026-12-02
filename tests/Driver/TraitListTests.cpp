@@ -95,8 +95,8 @@ impl Sized for B {
   view fn size() -> int => self.n;
 }
 final class C : B;
-fn nameOf<T: Named>(t: view T) -> Str => t.name();
-fn sizeOf<T: Sized>(t: view T) -> int => t.size();
+fn nameOf<T is Named>(t: view T) -> Str => t.name();
+fn sizeOf<T is Sized>(t: view T) -> int => t.size();
 fn main() -> int {
   let b = B(3);
   let c = C(4);
@@ -120,8 +120,8 @@ impl Sized for B {
   view fn size() -> int => self.n;
 }
 final class C : B {}
-fn nameOf<T: Named>(t: view T) -> Str => t.name();
-fn sizeOf<T: Sized>(t: view T) -> int => t.size();
+fn nameOf<T is Named>(t: view T) -> Str => t.name();
+fn sizeOf<T is Sized>(t: view T) -> int => t.size();
 fn main() -> int {
   let b = B(3);
   let c = C(4);
@@ -143,7 +143,7 @@ impl D {
   fn __deinit__() { io::println("bye " + self.s); }
   view fn name() -> Str => "d";
 }
-fn nameOf<T: Named>(t: view T) -> Str => t.name();
+fn nameOf<T is Named>(t: view T) -> Str => t.name();
 fn main() -> int {
   let p = P(1, 2);
   let q = p;
@@ -164,7 +164,7 @@ impl D {
   fn __deinit__() { io::println("bye " + self.s); }
   view fn name() -> Str => "d";
 }
-fn nameOf<T: Named>(t: view T) -> Str => t.name();
+fn nameOf<T is Named>(t: view T) -> Str => t.name();
 fn main() -> int {
   let p = P(1, 2);
   let q = p;
@@ -201,8 +201,8 @@ fn main() -> int {
 const Pair kGenerics{"generics", R"(import ::io;
 trait Named { view fn name() -> Str; }
 trait Conv<T> { view fn conv(x: T) -> Self; }
-class Box<T: Showable> is Named + Conv<T> { v: T; }
-impl Box<T: Showable> {
+class Box<T is Showable> is Named + Conv<T> { v: T; }
+impl Box<T is Showable> {
   view fn name() -> Str => "box " + Str(self.v);
   view fn conv(x: T) -> Box<T> => Box<T>(move x);
 }
@@ -210,7 +210,7 @@ struct Pair<A, B> is Named + Copyable { a: A; b: B; }
 impl Pair<A, B> {
   view fn name() -> Str => "pair";
 }
-fn nameOf<T: Named>(t: view T) -> Str => t.name();
+fn nameOf<T is Named>(t: view T) -> Str => t.name();
 fn main() -> int {
   let b = Box<int>(1);
   let s = Box<Str>("s");
@@ -223,10 +223,10 @@ fn main() -> int {
                      R"(import ::io;
 trait Named { view fn name() -> Str; }
 trait Conv<T> { view fn conv(x: T) -> Self; }
-class Box<T: Showable> { v: T; }
-impl Named for Box<T: Showable> {}
-impl Conv<T> for Box<T: Showable> {}
-impl Box<T: Showable> {
+class Box<T is Showable> { v: T; }
+impl Named for Box<T is Showable> {}
+impl Conv<T> for Box<T is Showable> {}
+impl Box<T is Showable> {
   view fn name() -> Str => "box " + Str(self.v);
   view fn conv(x: T) -> Box<T> => Box<T>(move x);
 }
@@ -235,7 +235,7 @@ impl Named for Pair<A, B> {}
 impl Pair<A, B> {
   view fn name() -> Str => "pair";
 }
-fn nameOf<T: Named>(t: view T) -> Str => t.name();
+fn nameOf<T is Named>(t: view T) -> Str => t.name();
 fn main() -> int {
   let b = Box<int>(1);
   let s = Box<Str>("s");
@@ -257,7 +257,7 @@ struct Bag is Cloneable { r: Raw; }
 impl Bag {
   view fn clone() -> Bag => Bag(Raw(self.r.n));
 }
-fn copyOf<T: Cloneable>(t: view T) -> T => t.clone();
+fn copyOf<T is Cloneable>(t: view T) -> T => t.clone();
 fn main() -> int {
   let a = copyOf(Leaf(1, "leaf"));
   let t = copyOf(Tag("t", 2));
@@ -278,7 +278,7 @@ impl Cloneable for Bag {}
 impl Bag {
   view fn clone() -> Bag => Bag(Raw(self.r.n));
 }
-fn copyOf<T: Cloneable>(t: view T) -> T => t.clone();
+fn copyOf<T is Cloneable>(t: view T) -> T => t.clone();
 fn main() -> int {
   let a = copyOf(Leaf(1, "leaf"));
   let t = copyOf(Tag("t", 2));

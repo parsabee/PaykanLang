@@ -81,13 +81,13 @@ class Shape {
   at: Point;           // a struct field of a class: assigned in place
 }
 
-fn show<T: Showable>(x: view T) -> Str {
+fn show<T is Showable>(x: view T) -> Str {
   return x.toString();
 }
-fn twice<T: ValueType + Copyable>(x: T) -> (T, T) {
+fn twice<T is ValueType + Copyable>(x: T) -> (T, T) {
   return (x, x);
 }
-fn hashOf<T: Hashable>(x: view T) -> int {
+fn hashOf<T is Hashable>(x: view T) -> int {
   return x.hash();
 }
 

@@ -184,9 +184,11 @@ private:
   ast::ErrorSetDecl *parseErrorsDecl();
   /// At `errors IDENT =`: an `errors` declaration starts here.
   bool atErrorsDecl();
-  /// At `is` in a type declaration's header, where it starts the list of
-  /// the traits the type declares (`class B : A is Named { ... }`).
-  bool atTraitList();
+  /// At the word `is`: in a type declaration's header it starts the list
+  /// of the traits the type declares (`class B : A is Named { ... }`), and
+  /// after a type parameter's name its bounds (`<T is Named>`).  It is an
+  /// identifier everywhere else.
+  bool atWordIs();
   /// `is Trait + Trait<Arg>...` into @p out (at `is`).
   bool parseTraitList(std::vector<ast::Type *> &out);
   /// Where a function is declared, which decides what follows its signature.
@@ -202,7 +204,8 @@ private:
     StaticFn, ///< an `impl` block's `static fn`: a body
   };
   ast::FuncDecl *parseFuncDecl(FuncKind kind = FuncKind::Free);
-  /// Type parameters and, given @p bounds, their bounds (`T: Showable + Eq`).
+  /// Type parameters and, given @p bounds, their bounds (`T is Showable +
+  /// Eq`).
   bool parseTypeParamList(std::vector<const std::string *> &out,
                           ast::TypeParamBounds *bounds);
   /// @p untyped: null when a parameter may leave out its type (a named

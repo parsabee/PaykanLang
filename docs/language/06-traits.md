@@ -2,7 +2,7 @@
 
 A trait names the methods a type must have. A class, a struct or an enum lists the traits it
 implements in its header, `class Dog is Named`, an `impl Trait for Type` block adds one after
-the declaration, and a type parameter's bounds (`<T: Showable>`) say which traits its type
+the declaration, and a type parameter's bounds (`<T is Showable>`) say which traits its type
 argument must implement. This chapter shows how to declare and use a trait, then gives
 the rules, including the built-in traits `Showable`, `Hashable`, `ValueType`, `Copyable`,
 `Cloneable` and `Sendable`.
@@ -32,7 +32,7 @@ impl Named for Planet {
   view fn name() -> Str { return "planet " + self.title; }
 }
 
-fn greet<T: Named>(x: view T) -> Str { return "hello, " + x.name(); }
+fn greet<T is Named>(x: view T) -> Str { return "hello, " + x.name(); }
 
 fn main() -> int {
   io::println(greet(Dog()));
@@ -59,7 +59,7 @@ trait cannot be used as a type:
 ```pkn
 trait Named { view fn name() -> Str; }
 
-fn greet<T: Named>(x: view T) -> Str { return "hello, " + x.name(); }
+fn greet<T is Named>(x: view T) -> Str { return "hello, " + x.name(); }
 
 fn main() -> int {
   let s = greet("world");
@@ -72,11 +72,11 @@ Error:
 
 ```
 'Str' does not implement trait 'Named', which 'greet' requires of 'T'
-variable 'n' names trait 'Named', which is not a type (use a type parameter bounded by it: '<T: Named>')
+variable 'n' names trait 'Named', which is not a type (use a type parameter bounded by it: '<T is Named>')
 ```
 
 You use a built-in trait every time you print: `io::println` is declared
-`io::println<T: Showable>`, and every class, every number and every string implements `Showable`.
+`io::println<T is Showable>`, and every class, every number and every string implements `Showable`.
 [Generics](13-generics.md) has more on how bounded generic code is checked.
 
 ---
@@ -108,7 +108,7 @@ You use a built-in trait every time you print: `io::println` is declared
   -> int; }` is not `Showable` (`'S' does not implement trait 'Showable', which 'io::println'
   requires of 'T': its field 'f' has type '(int) -> int', which does not implement it`, and
   `s.toString()` is an error), nor is `(1, f)` or an enum with such a variant. The
-  standard library's print functions (`io::println<T: Showable>`) take any `Showable` value, and
+  standard library's print functions (`io::println<T is Showable>`) take any `Showable` value, and
   `Str(x)` gives the text `x.toString()` gives for every `Showable` value `x` (see
   [To a string](04-strings-and-conversions.md#to-a-string): `Str(s)` of a `Str` is a new
   string with `s`'s text, and takes no `view` of one).
@@ -125,7 +125,7 @@ You use a built-in trait every time you print: `io::println` is declared
   `shared mutable T`) and an `atomic`, `atomic shared` or `mutex` handle are, and so are a
   struct, a tuple, a fixed-size array, an optional and an enum of such parts, and a
   function value (its copies share its closure); a unique reference, a `Str`, a container
-  and a task are not. `T: Copyable`
+  and a task are not. `T is Copyable`
   bounds a template (see [Copyable](#copyable)).
 - The built-in trait `Cloneable` (`view fn clone() -> Self`) is the explicit copy of a
   value. Every Copyable type implements it, and so do `Str`, a struct, a tuple, a
@@ -137,14 +137,14 @@ You use a built-in trait every time you print: `io::println` is declared
   argument finds. A number, `bool`, `char`, a `Str`, a unique object, a struct, a tuple, an
   array, an optional and an enum whose parts are, and an `atomic`, `atomic shared` or
   `mutex` handle are; a `shared` or `weak` reference, a function value and an `Obj` are not,
-  nor is what holds one. `T: Sendable` bounds a template that sends its value (see
+  nor is what holds one. `T is Sendable` bounds a template that sends its value (see
   [Sendable](#sendable)).
 - The built-in trait `Raisable` (`view fn message() -> Str`) is the trait of errors: a class
   or a struct that lists it (`struct ParseError is Raisable`) can be raised and named in a result's error
   set, `-> int ! ParseError` (see [Raisable](#raisable) and [Errors](20-errors.md)).
 - `struct S is Name` and `impl Name for S { ... }` declare that struct `S` implements `Name`
   too, with the same rules (see [Structs](11-structs.md)).
-- `fn f<T: Showable + Into<int>>(...)` and `class Box<T: Named>` bound their type
+- `fn f<T is Showable + Into<int>>(...)` and `class Box<T is Named>` bound their type
   parameters. Each instantiation checks its type arguments against the bounds.
 - A trait is not a type: `x: Named` is an error.
 
@@ -190,9 +190,11 @@ instantiation (`Box<int>`) implements it, checked when it is instantiated (see
 
 A class's header may end with `is` and the traits the class implements, after its name, its
 type parameters and its superclass: `class Box<T> : Base is Named + Into<int> { ... }`, the
-traits joined by `+` as a type parameter's bounds are. A struct's header takes a list in the same place (`struct Status is Raisable { ... }`), and so
-does an enum's (`enum Suit is Copyable { ... }`). `is` is a word of a declaration's header
-only, and an ordinary name everywhere else (`fn is()`, `let is = 1`).
+traits joined by `+` as a type parameter's bounds are. A struct's header takes a list in the
+same place (`struct Status is Raisable { ... }`), and so does an enum's (`enum Suit is
+Copyable { ... }`). `is` is a word of a declaration's header and of a type parameter's
+bounds only (see [Bounds](#bounds)), and an ordinary name everywhere else (`fn is()`, `let is
+= 1`).
 
 ```pkn
 import ::io;
@@ -213,8 +215,8 @@ struct Point is Copyable + Showable {
 
 enum Suit is Copyable { Hearts, Spades }
 
-fn greet<T: Named>(x: view T) -> Str { return "hello, " + x.name(); }
-fn twice<T: Copyable>(v: T) -> (T, T) { return (v, v); }
+fn greet<T is Named>(x: view T) -> Str { return "hello, " + x.name(); }
+fn twice<T is Copyable>(v: T) -> (T, T) { return (v, v); }
 
 fn main() -> int {
   io::println(greet(Bird(2)));
@@ -252,7 +254,7 @@ Spades
 - `Cloneable` keeps its rule: listed by a class without a `clone`, it has the compiler write
   one, as an empty `impl Cloneable for` block does ([Cloneable](#cloneable)).
 - A trait may be declared both ways, in the list and by an `impl ... for` block that holds
-  its methods, and is then declared once. A bounded block (`impl Cloneable for Box<T:
+  its methods, and is then declared once. A bounded block (`impl Cloneable for Box<T is
   Cloneable> {}`) declares it for some instances only, so listing its trait as well is an
   error at the entry: `class 'Box' lists 'Cloneable' and also has a bounded block for it:
   drop one`. Named twice in one list, a trait is an error too.
@@ -307,11 +309,16 @@ unknown trait 'Nope'
 
 ## Bounds
 
-```pkn
-fn greet<T: Named>(x: view T) -> Str { return "hi " + x.name(); }
-fn show<T: Showable>(x: view T) -> Str { return x.toString(); }   // show(42), show(a), show("s")
+A type parameter's bounds follow `is` after its name and name the traits its type argument
+must implement. Several traits are joined by `+`, as in an `is` list, and a comma always
+separates type parameters: `<T is Named + Showable, U>`.
 
-class Holder<T: Named> {
+```pkn
+fn greet<T is Named>(x: view T) -> Str { return "hi " + x.name(); }
+fn show<T is Showable>(x: view T) -> Str { return x.toString(); }   // show(42), show(a), show("s")
+fn tag<T is Named + Showable, U>(x: view T, u: view U) -> Str { return x.name() + x.toString(); }
+
+class Holder<T is Named> {
   v: T;
 }
 
@@ -326,11 +333,11 @@ greet("s");           // error: 'Str' does not implement trait 'Named', which 'g
 
 Bounds are checked where a template is instantiated. The body is still checked once per
 instantiation (see [Generics](13-generics.md)), so it may call what the bound requires. A
-bound may name another type parameter: `<T, C: Into<T>>`. Such a bound is what each
-instantiation's arguments make it: `<A, B: Into<Other<A>>>`, with a `class Other<W:
+bound may name another type parameter: `<T, C is Into<T>>`. Such a bound is what each
+instantiation's arguments make it: `<A, B is Into<Other<A>>>`, with a `class Other<W is
 Copyable>`, takes an `int` for `A`, and is an error where it is instantiated with a `Str`.
-One that no argument makes right (`<A, B: Into<A[]>>`, `<A, B: Into<(A, Other<Str>)>>`) is an
-error where it is written.
+One that no argument makes right (`<A, B is Into<A[]>>`, `<A, B is Into<(A, Other<Str>)>>`)
+is an error where it is written.
 
 ## Hashable
 
@@ -367,7 +374,7 @@ impl Hashable for Point {
   view fn hash() -> int { return (self.x * 31 + self.y).hash(); }
 }
 
-fn sameHash<T: Hashable>(a: view T, b: view T) -> bool { return a.hash() == b.hash(); }
+fn sameHash<T is Hashable>(a: view T, b: view T) -> bool { return a.hash() == b.hash(); }
 
 fn main() -> int {
   io::println(Str(sameHash(Point(1, 2), Point(1, 2))) + " " + Str(sameHash("ab", "ab")) +
@@ -382,7 +389,7 @@ Output:
 True True False
 ```
 
-The standard library's `HashMap<K, V>` and `HashSet<K>` require `K: Hashable` (see
+The standard library's `HashMap<K, V>` and `HashSet<K>` require `K is Hashable` (see
 [Collections](../stdlib/collections.md)). Declaring a trait named `Hashable` is an
 error, as for `Showable`.
 
@@ -447,7 +454,7 @@ import ::io;
 
 enum Suit { Hearts, Spades }
 
-fn twice<T: ValueType + Cloneable>(x: T) -> (T, T) { return (x.clone(), move x); }
+fn twice<T is ValueType + Cloneable>(x: T) -> (T, T) { return (x.clone(), move x); }
 
 fn main() -> int {
   let p = twice((1, "one"));
@@ -463,7 +470,7 @@ Output:
 2 one True
 ```
 
-The standard library's `memory::Box<T: ValueType>` holds one in a shared object (see
+The standard library's `memory::Box<T is ValueType>` holds one in a shared object (see
 [Memory utilities](../stdlib/memory.md)).
 
 ## Copyable
@@ -479,7 +486,7 @@ is not, `it holds move-only field 's' ('Str')`), and a function value is, its co
 sharing its closure. A unique reference, a `Str`, a container and a task are not: they are
 move-only, and reach another owner by
 [`move`](19-concurrency.md#move-an-explicit-transfer), or a copy of them is made with
-[`clone()`](#cloneable). `T: Copyable` bounds a type parameter that copies its value:
+[`clone()`](#cloneable). `T is Copyable` bounds a type parameter that copies its value:
 
 ```pkn
 import ::io;
@@ -497,7 +504,7 @@ struct Ref {
   n: shared mutable Node;
 }
 
-fn twice<T: Copyable>(v: T) -> (T, T) { return (v, v); }
+fn twice<T is Copyable>(v: T) -> (T, T) { return (v, v); }
 
 fn main() -> int {
   let p = twice(Point(1, 2));
@@ -530,7 +537,7 @@ class Node {
 
 impl Copyable for Node {}
 
-fn twice<T: Copyable>(v: T) -> (T, T) { return (v, v); }
+fn twice<T is Copyable>(v: T) -> (T, T) { return (v, v); }
 
 fn main() -> int {
   let d = twice(Node(2));
@@ -553,7 +560,7 @@ binds `T` to `shared mutable Node`, which is Copyable: its copies are the same n
 copies of `Ref` are. A value that is not Copyable flows into an owning slot only by `move`,
 by `clone()` or to a borrow ([Ownership transfers](16-memory.md#ownership-transfers)).
 A template that copies its `T` without the bound is reported at the template, even if it
-is only ever used with `int`: `'T' is not 'Copyable': declare 'T: Copyable' to copy it`
+is only ever used with `int`: `'T' is not 'Copyable': declare 'T is Copyable' to copy it`
 ([The archetype check](13-generics.md#the-archetype-check)).
 
 ## Cloneable
@@ -569,7 +576,7 @@ one, a `shared` one, a frozen `atomic shared` one and a `view`. It returns a new
 one owner, which a `mutable` variable takes as it takes a temporary (`m: mutable = n.clone();`).
 
 - Every Copyable type is Cloneable: its clone is the copy. So a template bounded by
-  `T: Cloneable` takes numbers and `shared` references as well as `Str`: a `T` whose
+  `T is Cloneable` takes numbers and `shared` references as well as `Str`: a `T` whose
   argument is `shared Node` clones to the same node. A variable declared `shared Node` is
   cloned by its class, into a new unique object
   ([Qualifiers in a type](19-concurrency.md#qualifiers-in-a-type)).
@@ -607,7 +614,7 @@ class Note is Cloneable {
   owner: shared mutable Tag;
 }
 
-fn twoOf<T: Cloneable>(v: view T) -> (T, T) { return (v.clone(), v.clone()); }
+fn twoOf<T is Cloneable>(v: view T) -> (T, T) { return (v.clone(), v.clone()); }
 
 fn main() -> int {
   let s = "text";
@@ -690,7 +697,7 @@ exactly when that check finds nothing against it. Like `Copyable` it is structur
   function value, whose captures are not known, and not an `Obj`, which may be any class.
 
 A task's argument, the receiver of an async method, the result of an `async fn` and a value
-made `atomic shared` or `mutex` are Sendable. `T: Sendable` says so of a type parameter, so
+made `atomic shared` or `mutex` are Sendable. `T is Sendable` says so of a type parameter, so
 that a template is checked once, where it is written, and an instance that does not meet
 the bound is refused where it is asked for, with the reason:
 
@@ -702,11 +709,11 @@ class Node {
   v: int;
 }
 
-async fn total<T: Sendable>(xs: cl::List<T>) -> unsigned {
+async fn total<T is Sendable>(xs: cl::List<T>) -> unsigned {
   return xs.len();
 }
 
-fn publish<T: Sendable>(x: T) -> atomic shared T {
+fn publish<T is Sendable>(x: T) -> atomic shared T {
   return move x;
 }
 
@@ -747,14 +754,14 @@ fn main() -> int {
 Error:
 
 ```
-'T' is not 'Sendable': declare 'T: Sendable' to send it to a task
+'T' is not 'Sendable': declare 'T is Sendable' to send it to a task
 ```
 
 A type argument that is not Sendable is refused where the instance is asked for: `await
 total(move xs)` with `xs` a `cl::List<shared Node>` is `'shared Node' does not implement
 trait 'Sendable', which 'total' requires of 'T': a 'shared' reference is aliased on its own
 thread`. A method that sends the type's `T` can instead go in a conditional `impl` block,
-`impl Box<T: Sendable> { ... }`, which only the instances that meet the bound have.
+`impl Box<T is Sendable> { ... }`, which only the instances that meet the bound have.
 
 There is no second trait for sharing between threads: threads share an object only frozen
 (`atomic shared`), behind a lock (`mutex`) or as a single atomic value, and each of
@@ -809,7 +816,7 @@ struct without one, also when a field of it has one, nor a tuple, an enum or an 
 The trait has no method a bound can call (`__deinit__` is never called by name), and no
 block implements it: `impl Deinitializable for C` is `'Deinitializable' is built in: every
 class is Deinitializable, by the '__deinit__' it declares or by none, and a struct that
-declares one; it cannot be implemented`. As a bound, `T: Deinitializable` takes `Node`,
+declares one; it cannot be implemented`. As a bound, `T is Deinitializable` takes `Node`,
 `shared Node`, `Str` and a struct with a `__deinit__`, and not `int` or a plain struct.
 
 ## Semantic Checks
@@ -824,20 +831,20 @@ declares one; it cannot be implemented`. As a bound, `T: Deinitializable` takes 
 | Extra method | An `impl ... for` block has a method, or a `static fn`, its trait does not require |
 | Implemented twice | An `impl ... for` block of a trait the class, or a superclass (also one of another module), already implements (every class implements `Showable`); in an `is` list such a trait is a claim, and an entry an `impl ... for` block also declares is declared once |
 | Listed twice | One trait twice in an `is` list: `class 'A' lists 'Named' twice: a trait is named once in an 'is' list` |
-| Listed and bounded | An entry of an `is` list whose trait a bounded `impl ... for` block of the type also declares (`class Box<T> is Cloneable` with `impl Cloneable for Box<T: Cloneable> {}`): `class 'Box' lists 'Cloneable' and also has a bounded block for it: drop one` |
+| Listed and bounded | An entry of an `is` list whose trait a bounded `impl ... for` block of the type also declares (`class Box<T> is Cloneable` with `impl Cloneable for Box<T is Cloneable> {}`): `class 'Box' lists 'Cloneable' and also has a bounded block for it: drop one` |
 | A claim that is not true | A trait of an `is` list the type does not have by its structure: `struct 'P' is not 'Copyable': its field 'name' has type 'Str', which is not Copyable`; `class 'A' is not 'Copyable': a unique reference is not Copyable`; `class 'A' is not 'ValueType': a class is shared by reference, not held in place`; likewise `Sendable`, `Deinitializable`, `Showable` and an enum's `Cloneable` (see [Listing traits](#listing-traits-is)) |
-| Not a trait | An `impl ... for`, an entry of an `is` list (`'A' is not a trait`, `unknown trait 'Nope'`) or a bound names a class, a built-in type or an unknown name, or gives the wrong number of type arguments; a generic type's `impl` block names its own type parameter where a trait goes, as its trait (`impl T for Box<T>`, also when a trait is named `T`: each instance has its type argument there) or as the bound of a generic method where no trait is named like it (`view fn m<U: T>`): `'T' is a type parameter of the 'impl' block for 'Box', not a trait`, and for an entry of its `is` list (`class Box<T> is T`) `'T' is a type parameter of 'Box', not a trait`. With type arguments, the block's trait is a trait of the name if there is one (`impl Item<int> for Bag<Item>`): a type parameter takes none |
+| Not a trait | An `impl ... for`, an entry of an `is` list (`'A' is not a trait`, `unknown trait 'Nope'`) or a bound names a class, a built-in type or an unknown name, or gives the wrong number of type arguments; a generic type's `impl` block names its own type parameter where a trait goes, as its trait (`impl T for Box<T>`, also when a trait is named `T`: each instance has its type argument there) or as the bound of a generic method where no trait is named like it (`view fn m<U is T>`): `'T' is a type parameter of the 'impl' block for 'Box', not a trait`, and for an entry of its `is` list (`class Box<T> is T`) `'T' is a type parameter of 'Box', not a trait`. With type arguments, the block's trait is a trait of the name if there is one (`impl Item<int> for Bag<Item>`): a type parameter takes none |
 | `impl Copyable` | `impl Copyable for X`, for a class or a struct: `'Copyable' is built in: a type is Copyable by what it holds, and cannot be implemented` (see [Copyable](#copyable)) |
 | `impl Deinitializable` | `impl Deinitializable for X`: `'Deinitializable' is built in: ...` (see [Deinitializable](#deinitializable)) |
 | `impl Sendable`, `impl !Sendable` | `impl Sendable for X`: `'Sendable' is built in: a type is Sendable by what it holds, and cannot be implemented (...)`; `impl !Sendable for X {}` outside the standard library; `impl !Hashable for X {}` (`only 'Sendable' is opted out of`) (see [Sendable](#sendable)) |
-| Not Sendable | A type argument that fails `T: Sendable`; a template that sends a `T`, makes it `atomic shared` or `mutex`, or returns it from an `async fn`, without the bound: `'T' is not 'Sendable': declare 'T: Sendable' to send it to a task` |
-| Not Cloneable | `x.clone()` of a class that neither lists `Cloneable` nor has an `impl Cloneable for` block, of a struct, tuple or array with a part that is not Cloneable, or of an enum whose payloads are not Copyable; a type argument that fails `T: Cloneable` (see [Cloneable](#cloneable)). For a class of the program, the message advises its list (`class 'Node' is not Cloneable: declare it 'class Node is Cloneable' to derive its 'clone', or write one`, or `add 'Cloneable' to Node's 'is' list` when it has one), or says why no `clone` could be derived (`it cannot derive a 'clone' (its field 'n' ('Item') has no clone): write one`) |
+| Not Sendable | A type argument that fails `T is Sendable`; a template that sends a `T`, makes it `atomic shared` or `mutex`, or returns it from an `async fn`, without the bound: `'T' is not 'Sendable': declare 'T is Sendable' to send it to a task` |
+| Not Cloneable | `x.clone()` of a class that neither lists `Cloneable` nor has an `impl Cloneable for` block, of a struct, tuple or array with a part that is not Cloneable, or of an enum whose payloads are not Copyable; a type argument that fails `T is Cloneable` (see [Cloneable](#cloneable)). For a class of the program, the message advises its list (`class 'Node' is not Cloneable: declare it 'class Node is Cloneable' to derive its 'clone', or write one`, or `add 'Cloneable' to Node's 'is' list` when it has one), or says why no `clone` could be derived (`it cannot derive a 'clone' (its field 'n' ('Item') has no clone): write one`) |
 | `clone` not derived | `class C is Cloneable` or `impl Cloneable for C {}` for a class with a unique field whose type is not Cloneable: `class 'C' cannot derive 'clone': its field ...` at the entry, `'impl Cloneable for C {}' cannot derive 'clone': its field ...` at the block |
 | Inherited `clone` | A subclass of a Cloneable class that neither lists `Cloneable` nor has an `impl Cloneable for` block of its own: `class 'D' inherits 'Cloneable' from 'C', whose 'clone' makes a 'C': ...`; a `clone` returning another class: `'view fn clone() -> C' of class 'D' does not match 'view fn clone() -> D' of trait 'Cloneable'` |
 | Unmet bound | A type argument does not implement a trait its parameter is bounded by; the instantiation's body, the bounds of the templates it uses and the bodies of the instantiations only it uses are not checked, so it is the one error |
 | Trait of another module | A template of another module is bounded, directly or through a template it uses, by that module's own trait ([#147](https://github.com/parsabee/PaykanLang/issues/147); see below) |
 | Aggregate without a text | `io::println(s)`, `s.toString()` or `impl Showable for S {}` for a tuple, struct, enum or optional holding a function value (the message names the part) |
-| Trait as a type | A trait is used where a type is expected (`variable 'n' names trait 'Named', which is not a type (use a type parameter bounded by it: '<T: Named>')`); in a method or `static fn` of a generic type's `impl` block, and in a lambda in one, the advice names a parameter the method can declare, one neither the block nor the method has (`'<U: Named>'` in `impl Box<T>`); in a type argument of an `impl` block's trait, `impl Conv<Named> for Box<T>`, in a method of an `impl ... for` block and in a block's `__init__` and `__deinit__`, without the advice: a block has no type parameters of its own, and bounds its type's by built-in traits only, the methods of an `impl ... for` block have none of their own, an `__init__` takes its type's and a `__deinit__` takes nothing |
+| Trait as a type | A trait is used where a type is expected (`variable 'n' names trait 'Named', which is not a type (use a type parameter bounded by it: '<T is Named>')`); in a method or `static fn` of a generic type's `impl` block, and in a lambda in one, the advice names a parameter the method can declare, one neither the block nor the method has (`'<U is Named>'` in `impl Box<T>`); in a type argument of an `impl` block's trait, `impl Conv<Named> for Box<T>`, in a method of an `impl ... for` block and in a block's `__init__` and `__deinit__`, without the advice: a block has no type parameters of its own, and bounds its type's by built-in traits only, the methods of an `impl ... for` block have none of their own, an `__init__` takes its type's and a `__deinit__` takes nothing |
 | Trait as a superclass | `class C : T` for a trait `T`: `superclass 'T' of class 'C' is a trait, not a class: a class implements a trait with 'impl T for C { ... }'` |
 
 ## Not Supported Yet
@@ -845,7 +852,7 @@ declares one; it cannot be implemented`. As a bound, `T: Deinitializable` takes 
 Traits of another module. An importer cannot name one, in a bound, an `is` list or an `impl ... for`,
 and a type's conformance to one is not in the module interface. A template of that module
 bounded by one, directly or through a template it uses (an unbounded `fn wrap<T>` calling
-`greet<T: Named>`, or a method of a generic class that does), cannot be instantiated from
+`greet<T is Named>`, or a method of a generic class that does), cannot be instantiated from
 the importer ([#147](https://github.com/parsabee/PaykanLang/issues/147)). The error is
 reported where the importer asks for the instantiation, with a note at the use:
 
@@ -855,7 +862,7 @@ trait Named { view fn name() -> Str; }
 
 class Dog is Named { view fn name() -> Str { return "Rex"; } }
 
-fn greet<T: Named>(x: view T) -> Str { return "hello, " + x.name(); }
+fn greet<T is Named>(x: view T) -> Str { return "hello, " + x.name(); }
 
 fn wrap<T>(x: T) -> Str { return greet(Dog()); }
 ```

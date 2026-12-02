@@ -890,7 +890,7 @@ private:
     if (!typeName)
       return nullptr;
     // `impl Box<T>`: (type-params NAME...) after the type's name, a bounded
-    // one (`impl List<T: Cloneable>`) as (bound NAME TRAIT...).
+    // one (`impl List<T is Cloneable>`) as (bound NAME TRAIT...).
     std::vector<const std::string *> params;
     TypeParamBounds bounds;
     if (f.nextIsList("type-params")) {

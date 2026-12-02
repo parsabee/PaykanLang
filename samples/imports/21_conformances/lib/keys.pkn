@@ -52,7 +52,7 @@ trait Named {
   view fn name() -> Str;
 }
 
-struct Keyed<K: Hashable> {
+struct Keyed<K is Hashable> {
   k: K;
 }
 
@@ -80,7 +80,7 @@ impl Named for GBox<T> {
 
 // A key, or none: its bound is checked once the conformances are known, for
 // a class field's type too.
-enum Maybe<T: Hashable> {
+enum Maybe<T is Hashable> {
   Just(v: T),
   Nothing
 }

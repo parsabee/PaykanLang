@@ -44,7 +44,7 @@ TEST(Impl, NegativeBlockParses) {
   EXPECT_EQ(impls[0]->getTypeName(), "A");
   EXPECT_FALSE(impls[1]->isNegative());
   for (const char *src :
-       {"impl !A {}", "impl ! for A {}", "impl !Box<T: Sendable> {}",
+       {"impl !A {}", "impl ! for A {}", "impl !Box<T is Sendable> {}",
         "impl !!Sendable for A {}"}) {
     auto [bad, _] =
         parse(std::string(src) + "\nfn main() -> int { return 0; }");
@@ -137,7 +137,7 @@ TEST(Impl, StaticCallParsesAsAQualifiedCall) {
 TEST(Impl, MethodsAndStaticFnsAreGeneric) {
   auto [ok, driver] = parse("impl A {\n"
                             "  fn f<T>(x: T) {}\n"
-                            "  static fn id<T: Showable, U>(y: T) -> T { "
+                            "  static fn id<T is Showable, U>(y: T) -> T { "
                             "return y; }\n"
                             "  view fn g() -> int => 1;\n"
                             "}\n"
@@ -191,9 +191,9 @@ TEST(Impl, ADeinitHasNoTypeParameters) {
                           "  fn __deinit__<T>() {}\n"
                           "}\n"
                           "impl Box<T> {\n"
-                          "  view fn __deinit__<U: Showable>() {}\n"
+                          "  view fn __deinit__<U is Showable>() {}\n"
                           "}\n"
-                          "impl Box<T: Hashable> {\n"
+                          "impl Box<T is Hashable> {\n"
                           "  static fn __deinit__<U>() {}\n"
                           "}\n"
                           "impl Showable for A {\n"

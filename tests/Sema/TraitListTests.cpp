@@ -76,7 +76,7 @@ impl S {
   view fn name() -> Str => "s";
   view fn conv(x: view Str) -> S => S(x.len());
 }
-fn name<T: Named>(t: view T) -> Str => t.name();
+fn name<T is Named>(t: view T) -> Str => t.name();
 fn main() -> int {
   let b = B(1);
   return name(b).len() + name(S(1)).len() + b.size();
@@ -164,7 +164,7 @@ TEST(TraitList, TheAdviceCompilesWhenWritten) {
 TEST(TraitList, AGenericTypesListIsCheckedPerInstance) {
   const char *decls = R"(trait Shown { view fn shown() -> Str; }
 struct Pair<T> is Copyable + Shown { a: T; }
-impl Pair<T: Showable> {
+impl Pair<T is Showable> {
   view fn shown() -> Str => "pair";
 }
 )";
@@ -329,7 +329,7 @@ fn main() -> int { return 0; }
 TEST(TraitList, AnEntryAndABoundedBlockOfItsTraitIsAnError) {
   auto r = semaCheck(R"(class Node { v: int; }
 class Box<T> is Cloneable { v: T; }
-impl Cloneable for Box<T: Cloneable> {}
+impl Cloneable for Box<T is Cloneable> {}
 impl Box<T> { fn __init__(v: T) { self.v = move v; } }
 fn main() -> int { let a = Box(1).clone(); let b = Box(Node(1)); return 0; }
 )");
@@ -340,9 +340,9 @@ fn main() -> int { let a = Box(1).clone(); let b = Box(Node(1)); return 0; }
 class Box<T> is Named + Conv<T> { v: T; }
 trait Named { view fn name() -> Str; }
 impl Named for Box<T> { view fn name() -> Str => "box"; }
-impl Conv<U> for Box<U: Copyable> { view fn cv() -> int => 1; }
+impl Conv<U> for Box<U is Copyable> { view fn cv() -> int => 1; }
 struct S<T> is Cloneable { v: T; }
-impl Cloneable for S<T: Copyable> {}
+impl Cloneable for S<T is Copyable> {}
 fn main() -> int { return 0; }
 )");
   expectErrors(r, 2);
@@ -382,7 +382,7 @@ TEST(TraitList, EnumLists) {
   expectOk(semaCheck(R"(trait Marker {}
 enum Color is Marker + Copyable + Showable { Red, Green }
 enum Maybe<T> is Marker + Copyable { Just(v: T), Nothing }
-fn mark<T: Marker>(t: T) -> int => 1;
+fn mark<T is Marker>(t: T) -> int => 1;
 fn main() -> int {
   let m: Maybe<int> = Maybe::Just(1);
   return mark(Color::Red) + mark(m);
@@ -473,7 +473,7 @@ class Holder is Cloneable { n: Node; }
 class Shape is Cloneable { v: int; }
 class Circle : Shape;
 class Sq : Shape is Named { view fn name() -> Str => "sq"; }
-final class Fin<T: Showable> : Shape { w: T; }
+final class Fin<T is Showable> : Shape { w: T; }
 impl Fin<T> { fn __init__(w: T) { __super__(0); self.w = move w; } }
 class Q { v: int; }
 struct R { v: int; }
@@ -502,7 +502,7 @@ fn main() -> int {
        "'clone' makes a 'Shape': add 'Cloneable' to Sq's 'is' list to derive "
        "its own, or write a 'clone' of its own",
        ":7:1: error: class 'Fin<int>' inherits 'Cloneable' from 'Shape', "
-       "whose 'clone' makes a 'Shape': declare it 'final class Fin<T: "
+       "whose 'clone' makes a 'Shape': declare it 'final class Fin<T is "
        "Showable> : Shape is Cloneable' to derive its own",
        ":3:17: error: class 'Holder' cannot derive 'clone': its field 'n' "
        "('Node') has no clone: a class is Cloneable only when declared so: "
@@ -544,7 +544,7 @@ class Holder is Cloneable { n: Node; }
 class Shape is Cloneable { v: int; }
 class Circle : Shape is Cloneable;
 class Sq : Shape is Named + Cloneable { view fn name() -> Str => "sq"; }
-final class Fin<T: Showable> : Shape is Cloneable { w: T; }
+final class Fin<T is Showable> : Shape is Cloneable { w: T; }
 impl Fin<T> { fn __init__(w: T) { __super__(0); self.w = move w; } }
 class Q is Raisable { v: int; }
 impl Q { view fn message() -> Str => "q"; }
@@ -670,7 +670,7 @@ fn main() -> int {
   for (const char *fields :
        {"g: G<K<T>>?; s: shared Obj?;", "s: shared Obj?; g: G<K<T>>?;"}) {
     SCOPED_TRACE(fields);
-    r = semaCheck(std::string(R"(fn need<T: Sendable>() -> int { return 1; }
+    r = semaCheck(std::string(R"(fn need<T is Sendable>() -> int { return 1; }
 struct G<T> is Sendable { v: T?; }
 class K<T> { )") + fields +
                   R"( }
@@ -692,7 +692,7 @@ fn main() -> int { let k: K<int>? = None; return 0; }
 }
 
 // A struct's `Cloneable` claim sees the blocks its fields' types get from
-// their bounded blocks (`impl Cloneable for List<T: Cloneable>`), which join
+// their bounded blocks (`impl Cloneable for List<T is Cloneable>`), which join
 // once the module's blocks are known.
 TEST(TraitList, AStructsCloneableClaimSeesItsFieldsBoundedBlocks) {
   expectOk(semaCheck(R"(import ::collections as cl;

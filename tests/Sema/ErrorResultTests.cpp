@@ -139,7 +139,7 @@ fn main() -> int {
 
 TEST(ErrorResult, NamedSetsAreNotTraitsOrConstructors) {
   expectErrors(check(R"pkn(errors FE = A | B;
-fn g<T: FE>(x: T) -> int { return 0; }
+fn g<T is FE>(x: T) -> int { return 0; }
 fn main() -> int { let x = FE(); return 0; }
 )pkn"),
                {"'FE' is an error set, not a trait",
@@ -1766,7 +1766,7 @@ impl Source for G { view fn read() -> Str ! A { raise A(); } }
 class H {}
 impl Source for H { view fn read() -> Str ! Sub { raise Sub(); } }
 fn keep(r: view Str ! A | Base) -> int { return 0; }
-fn load<S: Source>(s: S) -> Str ! A | Base {
+fn load<S is Source>(s: S) -> Str ! A | Base {
   let x = try s.read();
   match s.read() {
     v: Str { }
@@ -1777,7 +1777,7 @@ fn load<S: Source>(s: S) -> Str ! A | Base {
   keep(r);
   return x;
 }
-fn twice<S: Source>(s: S, g: F) -> int {
+fn twice<S is Source>(s: S, g: F) -> int {
   match g.read() {
     v: Str { return 1; }
     _ { return 0; }
@@ -1933,12 +1933,12 @@ fn main() -> int { return 0; }
 }
 
 TEST(ErrorResult, AResultAsABoundsTypeArgument) {
-  // `T: Into<int ! E>`: the requirement's result is a result, which a
+  // `T is Into<int ! E>`: the requirement's result is a result, which a
   // `try` passes up.
   expectOk(check(R"pkn(trait Into<T> { fn into() -> T; }
 class Conv {}
 impl Into<int ! A> for Conv { fn into() -> int ! A { return 1; } }
-fn k<T: Into<int ! A>>(x: mutable T) -> int ! A { return try x.into(); }
+fn k<T is Into<int ! A>>(x: mutable T) -> int ! A { return try x.into(); }
 fn main() -> int {
   match k(Conv()) { n: int { return n; } a: A { return 0; } }
 }

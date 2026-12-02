@@ -143,7 +143,8 @@ void ASTPrinter::visitTranslationUnit(TranslationUnit *node) {
   }
 }
 
-// Render `<T: Showable + Eq, U>` for a generic declaration's type parameters.
+// Render `<T is Showable + Eq, U>` for a generic declaration's type
+// parameters.
 static void printTypeParams(std::ostream &os,
                             const std::vector<const std::string *> &params,
                             const TypeParamBounds &bounds = {}) {
@@ -154,7 +155,7 @@ static void printTypeParams(std::ostream &os,
     os << (i ? ", " : "") << *params[i];
     if (i < bounds.size())
       for (size_t j = 0; j < bounds[i].size(); ++j)
-        os << (j ? " + " : ": ") << typeName(bounds[i][j]);
+        os << (j ? " + " : " is ") << typeName(bounds[i][j]);
   }
   os << ">";
 }
@@ -847,7 +848,7 @@ void ASTPrinter::visitImplDecl(ImplDecl *node) {
   printTypeParams(OS, node->getTypeParams());
   for (size_t i = 0; i < node->getTypeParamBounds().size(); ++i)
     for (Type *b : node->getTypeParamBounds()[i])
-      OS << " " << *node->getTypeParams()[i] << ": '" << typeName(b) << "'";
+      OS << " " << *node->getTypeParams()[i] << " is '" << typeName(b) << "'";
   OS << "\n";
   const auto &methods = node->getMethods();
   for (size_t i = 0; i < methods.size(); ++i) {

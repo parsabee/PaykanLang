@@ -4,7 +4,7 @@
 //            (`Pair(1, "one")`, from the fields or from an `__init__` of an
 //            `impl` block), `impl Pair<A, B>` blocks whose methods every
 //            instantiation gets, `impl Trait for Pair<A, B>`, bounds
-//            (`struct Keyed<K: Hashable>`), instantiations as fields,
+//            (`struct Keyed<K is Hashable>`), instantiations as fields,
 //            parameters, results, array and tuple elements and type
 //            arguments, inference through a `Pair<A, B>` parameter, and
 //            `toString` rendering the instantiation's name.
@@ -45,7 +45,7 @@ impl Box<T> {
   view fn get() -> view T { return self.v; }
 }
 
-struct Keyed<K: Hashable> {
+struct Keyed<K is Hashable> {
   key: K;
   n: int;
 }
@@ -71,13 +71,13 @@ fn firstOf<A, B>(p: view Pair<A, B>) -> view A {
 fn boxed<T>(v: T) -> Box<T> {
   return Box(move v);
 }
-fn greet<T: Named>(x: view T) -> Str {
+fn greet<T is Named>(x: view T) -> Str {
   return x.name();
 }
-fn show<T: Showable>(x: view T) -> Str {
+fn show<T is Showable>(x: view T) -> Str {
   return x.toString();
 }
-fn sameHash<T: Hashable>(a: view T, b: view T) -> bool {
+fn sameHash<T is Hashable>(a: view T, b: view T) -> bool {
   return a.hash() == b.hash();
 }
 

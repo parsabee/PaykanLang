@@ -592,7 +592,7 @@ TEST(Conversion, StrOfAStrReadsAView) {
              inMain(""));
   }
   // A generic `view T` at `T` = `Str` reads it the same way.
-  expectOk("fn show<T: Showable>(x: view T) -> Str => Str(x);\n" +
+  expectOk("fn show<T is Showable>(x: view T) -> Str => Str(x);\n" +
            inMain("a = show(1); b = show(\"s\");"));
 }
 

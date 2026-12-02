@@ -69,11 +69,12 @@ start one (`raise(x);`, `try(x);` would be calls).  `errors` is not a
 keyword: it is a word of the top level only, an `errorsDecl` (§4) where an
 identifier `errors` is followed by an identifier and `=`, and an ordinary
 name everywhere else (a variable, a module path's part).  Nor is `is`: it is
-a word of a type declaration's header only, a `traitList` (§4) between a
-class's, struct's or enum's name, type parameters and superclass and its
-`{` (or a class's `;`), and an ordinary name everywhere else (`fn is()`,
-`let is = 1`). `True`/`False` are the `BOOL` literals and `None` the
-`NONE` literal.
+a word of two places only, a type declaration's header, a `traitList` (§4)
+between a class's, struct's or enum's name, type parameters and superclass
+and its `{` (or a class's `;`), and a `typeParam` after its name, where it
+starts the parameter's bounds (`<T is Showable + Eq>`); it is an ordinary
+name everywhere else (`fn is()`, `let is = 1`).  `True`/`False` are the
+`BOOL` literals and `None` the `NONE` literal.
 
 Punctuation and operators:
 
@@ -202,7 +203,7 @@ classMember ::= fieldDecl ";" | funcDecl      -- funcDecl without typeParams
               | "async"? "shared"? "view"? "fn" IDENT "(" paramList? ")"
                 ( "->" ( "view" | "inout" )? typeAnnotation )? ";"   -- pure virtual
 typeParams  ::= "<" typeParam ( "," typeParam )* ">"
-typeParam   ::= IDENT ( ":" typeAnnotation ( "+" typeAnnotation )* )?
+typeParam   ::= IDENT ( "is" typeAnnotation ( "+" typeAnnotation )* )?   -- its bounds
 
 traitList   ::= "is" typeAnnotation ( "+" typeAnnotation )*   -- the traits it declares
 
@@ -218,7 +219,7 @@ traitMember ::= "async"? "shared"? "view"? "fn" IDENT "(" paramList? ")"
                 ( "->" ( "view" | "inout" )? typeAnnotation )? ";"
 
 implDecl    ::= "impl" ( "!"? typeAnnotation "for" )? modulePath
-                ( "<" IDENT ( "," IDENT )* ">" )? "{" implMember* "}"
+                typeParams? "{" implMember* "}"      -- bounds: built-in traits
 implMember  ::= funcDecl                          -- typeParams: a generic method
               | "static" "async"? "fn" IDENT typeParams? "(" paramList? ")"
                 ( "->" ( "view" | "inout" )? typeAnnotation )?
@@ -295,8 +296,10 @@ A type's `__init__` and `__deinit__` are told by their names wherever they
 are declared, in a class body and in an `impl ... for` block too.
 
 A trait's method takes none either (`a trait method cannot be generic`).
-A type parameter's bounds (`T: Showable + Into<int>`) name the traits its type
-argument must implement.  `impl Showable for A` implements trait `Showable` for `A`.
+A type parameter's bounds (`T is Showable + Into<int>`), written after `is`
+and joined by `+` as a `traitList`'s entries are, name the traits its type
+argument must implement; a comma always separates type parameters
+(`<T is Named, U>`).  `impl Showable for A` implements trait `Showable` for `A`.
 A class's, struct's or enum's `traitList` names the traits it declares,
 `class B : A is Named + Into<int> { ... }` ([language/06-traits.md](language/06-traits.md)):
 the declaration keeps the list as written (`ClassDecl::getTraits`, and the
@@ -1133,7 +1136,7 @@ A)>`, whose own is itself), or holding none of its own (an `X<…>` reached
 from `X<int>` through a field `L0<int>`).
 The bounds of an instance are checked before it is made, and a check of
 them inside checks of its own template's, which a bound that names its
-template with an ever-growing argument makes (`class G<W: Conv<G<(W,
+template with an ever-growing argument makes (`class G<W is Conv<G<(W,
 int)>>>`), is held to the same limits: at most 16 deep (`checking the bounds
 of 'G<…>' exceeds the maximum instantiation depth (16)`), and a name of at
 most 4,096 characters where one of its arguments is nested more deeply than
@@ -1143,7 +1146,7 @@ length (4096 characters; this one has 8748)`); the first's own arguments
 repeated or swapped (`G<B, B>` in `G<A, B>`) come back to a check under
 way, however long their names are.  Once one is stopped, so is every other
 check of its template inside the same first one, which another bound that
-grows it makes (`class G<W: Conv<G<(W, int)>> + Into<G<(W, bool)>>>`): one
+grows it makes (`class G<W is Conv<G<(W, int)>> + Into<G<(W, bool)>>>`): one
 error.
 
 A chain of more than 2048 links is rejected with `nesting too deep (more

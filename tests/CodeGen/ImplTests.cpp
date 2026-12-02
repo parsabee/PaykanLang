@@ -75,7 +75,7 @@ TEST(Impl, GenericBlocks) {
         return self.describe() + "(" + self.get().toString() + ")";
       }
     }
-    fn label<T: Named>(x: view T) -> Str { return x.name(); }
+    fn label<T is Named>(x: view T) -> Str { return x.name(); }
     class Holder { b: Box<Str>; }
     impl Holder { fn __init__() { self.b = Box("s"); } }
     fn main() -> int {

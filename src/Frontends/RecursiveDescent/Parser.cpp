@@ -732,7 +732,10 @@ ImportDecl *Parser::parseImportDecl() {
 //               ( ":" modulePath )? traitList? ( "{" classMember* "}" | ";" )
 // classMember ::= varDecl ";" | funcDecl
 // typeParamList ::= typeParam ( "," typeParam )*
-// typeParam ::= IDENT ( ":" typeAnnotation ( "+" typeAnnotation )* )?
+// typeParam ::= IDENT ( "is" typeAnnotation ( "+" typeAnnotation )* )?
+//
+// `is` after a type parameter's name starts its bounds, as it starts a type
+// declaration's list after its header: a word of these two places only.
 
 bool Parser::parseTypeParamList(std::vector<const std::string *> &out,
                                 TypeParamBounds *bounds) {
@@ -744,7 +747,7 @@ bool Parser::parseTypeParamList(std::vector<const std::string *> &out,
     }
     out.push_back(&intern(consume().Text));
     std::vector<Type *> traits;
-    if (at(Tok::Colon)) {
+    if (atWordIs()) {
       if (!bounds) {
         errorAtCurrent("a trait's type parameters cannot have bounds");
         return false;
@@ -899,7 +902,7 @@ ClassDecl *Parser::parseClassDecl() {
   }
 
   std::vector<Type *> traits;
-  if (atTraitList() && !parseTraitList(traits))
+  if (atWordIs() && !parseTraitList(traits))
     return nullptr;
   // `class B is Named : A`: the superclass is read, and reported.
   if (!traits.empty() && superName.empty() && at(Tok::Colon)) {
@@ -997,10 +1000,12 @@ ClassDecl *Parser::parseClassDecl() {
 
 // traitList ::= "is" typeAnnotation ( "+" typeAnnotation )*
 //
-// `is` is a word of a type declaration's header only, between its name,
-// type parameters and superclass and its `{` (or a class's `;`), as
-// `errors` is of the top level: an identifier everywhere else.
-bool Parser::atTraitList() { return at(Tok::Ident) && cur().Text == "is"; }
+// `is` is a word of two places only, as `errors` is of the top level: a
+// type declaration's header, between its name, type parameters and
+// superclass and its `{` (or a class's `;`), where it starts the list of
+// the traits the type declares, and a type parameter after its name, where
+// it starts the parameter's bounds.  It is an identifier everywhere else.
+bool Parser::atWordIs() { return at(Tok::Ident) && cur().Text == "is"; }
 
 bool Parser::parseTraitList(std::vector<Type *> &out) {
   consume(); // "is"
@@ -1052,7 +1057,7 @@ StructDecl *Parser::parseStructDecl() {
   }
 
   std::vector<Type *> traits;
-  if (atTraitList() && !parseTraitList(traits))
+  if (atWordIs() && !parseTraitList(traits))
     return nullptr;
   // `struct S;`: a class may be bodiless, a struct has a field.
   if (at(Tok::Semi)) {
@@ -1137,7 +1142,7 @@ EnumDecl *Parser::parseEnumDecl() {
       return nullptr;
   }
   std::vector<Type *> traits;
-  if (atTraitList() && !parseTraitList(traits))
+  if (atWordIs() && !parseTraitList(traits))
     return nullptr;
   if (!expect(Tok::LBrace, traits.empty() ? "to open the enum body"
                                           : "to open the enum body, or '+' "
@@ -1221,9 +1226,10 @@ ImplDecl *Parser::parseImplDecl() {
                             : "expected a type name after 'impl'");
     return nullptr;
   }
-  // `impl List<T: Cloneable>`: a generic type whose parameters carry bounds
-  // (a `:` inside its angle brackets), read as a type parameter list.  The
-  // block is part of the instances whose arguments meet them (#369).
+  // `impl List<T is Cloneable>`: a generic type whose parameters carry
+  // bounds (a name and `is` inside its angle brackets), read as a type
+  // parameter list.  The block is part of the instances whose arguments meet
+  // them (#369).
   auto boundedTarget = [&] {
     if (!at(Tok::Ident) || kind(1) != Tok::Less)
       return false;
@@ -1236,7 +1242,8 @@ ImplDecl *Parser::parseImplDecl() {
         ++depth;
       else if (t == Tok::Greater && --depth == 0)
         return false;
-      else if (depth == 1 && t == Tok::Colon && kind(k - 1) == Tok::Ident)
+      else if (depth == 1 && t == Tok::Ident && peek(k).Text == "is" &&
+               kind(k - 1) == Tok::Ident)
         return true;
     }
   };
@@ -1265,7 +1272,7 @@ ImplDecl *Parser::parseImplDecl() {
     if (at(Tok::KwFor)) {
       errorAtCurrent("the bounds go on the type after 'for' ('impl Trait "
                      "for " +
-                     typeName + "<T: Bound>')");
+                     typeName + "<T is Bound>')");
       return nullptr;
     }
   } else {

@@ -999,7 +999,7 @@ class G {}
 impl Source for G { view fn read() -> Str ! A { raise A(); } }
 class H {}
 impl Source for H { view fn read() -> Str ! Sub { raise Sub(); } }
-fn load<S: Source>(s: S) -> Str ! A | Base {
+fn load<S is Source>(s: S) -> Str ! A | Base {
   match s.read() {
     v: Str { io::println("value " + v); }
     b: Base { io::println("base"); }

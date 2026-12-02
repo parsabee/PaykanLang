@@ -100,7 +100,7 @@ error.
 ### `>>`, `>>=` and type arguments
 
 Nested type arguments close with two `>` tokens: `Box<Box<int>>`,
-`id<Box<Box<int>>>(a)`, `fn best<T: Cmp<T>>`, `Option<Box<int>>::Nothing`.
+`id<Box<Box<int>>>(a)`, `fn best<T is Cmp<T>>`, `Option<Box<int>>::Nothing`.
 Seven places close a type argument or parameter list (the class, struct,
 enum, trait and function parameter lists, `parsePrimaryType`, and the
 speculative `tryGenericCallArgs`), and the generic-call speculation rewinds
@@ -125,7 +125,7 @@ comparison.
 
 | Source | Parse |
 |--------|-------|
-| `Box<Box<int>>`, `id<Box<Box<int>>>(a)`, `fn best<T: Cmp<T>>`, `x: List<List<u8>> = l`, `Option<Box<int>>::Nothing` | as today |
+| `Box<Box<int>>`, `id<Box<Box<int>>>(a)`, `fn best<T is Cmp<T>>`, `x: List<List<u8>> = l`, `Option<Box<int>>::Nothing` | as today |
 | `id<Box<u8>>(x) >> 2` | a generic call, then a shift |
 | `a < b >> c` | `a < (b >> c)`: the speculation finds `>` where it needs `(` or `::`, and rewinds |
 | `f<a>>(b)`, `a<b>>c` | `f < (a >> b)`, a comparison Sema types (today a syntax error) |

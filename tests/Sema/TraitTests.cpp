@@ -64,7 +64,7 @@ class Cache { hits: int; }
 class Job { name: Str; cache: shared Cache; }
 struct Pair { a: int; n: Node; }
 struct Mine { id: int; }
-fn need<T: Sendable>(x: T) -> int { return 1; }
+fn need<T is Sendable>(x: T) -> int { return 1; }
 impl Sendable for Node {}
 impl !Sendable for Mine {}
 impl !Hashable for Mine {}
@@ -116,13 +116,13 @@ fn main() -> int {
 
 // A template is checked once against its bounds (#373): what it sends, makes
 // `atomic shared` or `mutex`, returns from an `async fn` or gives to a
-// template that needs it is a `T: Sendable`, the template's or its `impl`
+// template that needs it is a `T is Sendable`, the template's or its `impl`
 // block's.
 TEST(Traits, ATemplateSendsWhatItsBoundsSay) {
   auto r = semaCheck(R"(import ::collections as cl;
-fn need<T: Sendable>(x: view T) -> int { return 1; }
-async fn total<T: Sendable>(xs: cl::List<T>) -> int { return xs.len(); }
-fn publish<T: Sendable>(x: T) -> atomic shared T { return move x; }
+fn need<T is Sendable>(x: view T) -> int { return 1; }
+async fn total<T is Sendable>(xs: cl::List<T>) -> int { return xs.len(); }
+fn publish<T is Sendable>(x: T) -> atomic shared T { return move x; }
 async fn eat<T>(x: T) -> int { return 1; }
 async fn back<T>(x: T) -> T { return move x; }
 fn relay<T>(x: T) -> int { return await eat(move x); }
@@ -130,9 +130,9 @@ fn freeze<T>(x: T) -> int { let f: atomic shared T = move x; return 1; }
 fn cell<T>(x: T) -> int { let c: mutex T = move x; return 1; }
 fn ask<T>(x: view T) -> int { return need(x); }
 fn list<T>(xs: cl::List<T>) -> int { return await total(move xs); }
-fn fine<T: Sendable>(x: T) -> int { return await eat(move x) + need(1); }
+fn fine<T is Sendable>(x: T) -> int { return await eat(move x) + need(1); }
 struct Box<T> { v: T; }
-impl Box<T: Sendable> {
+impl Box<T is Sendable> {
   fn send(x: T) -> int { return await eat(move x); }
 }
 impl Box<U> {
@@ -142,20 +142,21 @@ fn main() -> int { return fine(1); }
 )");
   EXPECT_EQ(r.ErrorCount, 7) << r.Diagnostics;
   expectAll(
-      r, {":6:1: error: 'T' is not 'Sendable': declare 'T: Sendable' to "
-          "return it from an 'async fn'",
-          ":7:45: error: 'T' is not 'Sendable': declare 'T: Sendable' to send "
-          "it to a task",
-          ":8:29: error: 'T' is not 'Sendable': declare 'T: Sendable' to make "
-          "it 'atomic shared'",
-          ":9:27: error: 'T' is not 'Sendable': declare 'T: Sendable' to make "
-          "it 'mutex'",
-          ":10:38: error: 'T' is not 'Sendable': declare 'T: Sendable' for "
-          "'need', which needs it",
-          ":11:51: error: 'T' is not 'Sendable': declare 'T: Sendable' for "
-          "'total', which needs it",
-          ":18:43: error: 'U' is not 'Sendable': declare 'U: Sendable' to send "
-          "it to a task"});
+      r,
+      {":6:1: error: 'T' is not 'Sendable': declare 'T is Sendable' to "
+       "return it from an 'async fn'",
+       ":7:45: error: 'T' is not 'Sendable': declare 'T is Sendable' to send "
+       "it to a task",
+       ":8:29: error: 'T' is not 'Sendable': declare 'T is Sendable' to make "
+       "it 'atomic shared'",
+       ":9:27: error: 'T' is not 'Sendable': declare 'T is Sendable' to make "
+       "it 'mutex'",
+       ":10:38: error: 'T' is not 'Sendable': declare 'T is Sendable' for "
+       "'need', which needs it",
+       ":11:51: error: 'T' is not 'Sendable': declare 'T is Sendable' for "
+       "'total', which needs it",
+       ":18:43: error: 'U' is not 'Sendable': declare 'U is Sendable' to send "
+       "it to a task"});
 }
 
 // A generic type's async method returns its `T` in every instance, so an
@@ -163,7 +164,7 @@ fn main() -> int { return fine(1); }
 // lets the others have the method: a conditional `impl` bounded `Sendable`.
 TEST(Traits, AnAsyncMethodOfTheSendableInstances) {
   auto bad = semaCheck(R"(class Node { id: int; }
-class Cell<T: Copyable> {
+class Cell<T is Copyable> {
   v: T;
   async view fn later() -> T { return self.v; }
 }
@@ -182,12 +183,12 @@ fn main() -> int {
              "block that bounds the parameter 'Sendable', which only the "
              "instances that meet the bound have"});
   auto good = semaCheck(R"(class Node { id: int; }
-class Cell<T: Copyable> {
+class Cell<T is Copyable> {
   v: T;
   view fn now() -> T { return self.v; }
 }
 impl Cell<T> { fn __init__(v: T) { self.v = v; } }
-impl Cell<T: Sendable> {
+impl Cell<T is Sendable> {
   async view fn later() -> T { return self.v; }
 }
 fn main() -> int {
@@ -209,7 +210,7 @@ TEST(Traits, AnAsyncMethodsResultIsCheckedOnceTypesAreWhole) {
 class A { n: int; async view fn mk() -> Job { return Job(Node(self.n)); } }
 class Job { s: shared Node; }
 struct Cell<T> { n: int; }
-impl Cell<T: Sendable> { async view fn bad() -> Obj? { return None; } }
+impl Cell<T is Sendable> { async view fn bad() -> Obj? { return None; } }
 struct Wrap<T> { v: T; }
 impl Wrap<T> { async view fn get() -> T { return self.v; } }
 class Late { c: Cell<int>?; w: Wrap<shared Node>?; }
@@ -220,7 +221,7 @@ fn main() -> int { return 0; }
       r,
       {":2:19: error: the result of 'async fn' 'mk' (a 'Job') cannot "
        "cross to the task's awaiter: field 's' is 'shared Node'",
-       ":5:26: error: the result of 'async fn' 'bad' (an 'Obj?') cannot cross "
+       ":5:28: error: the result of 'async fn' 'bad' (an 'Obj?') cannot cross "
        "to the task's awaiter: it is an 'Obj', which may be any class\n",
        ":7:16: error: the result of 'async fn' 'get' (a 'shared Node') cannot "
        "cross to the task's awaiter: a 'shared' reference is aliased on its "
@@ -235,11 +236,11 @@ TEST(Traits, AskingWhetherATypeIsSendableSendsNothing) {
 class Base { s: shared Node; }
 class Der : Base { k: int; }
 struct Box<T> { v: T; }
-impl Box<T: Sendable> { view fn f() -> int { return 1; } }
+impl Box<T is Sendable> { view fn f() -> int { return 1; } }
 class Many<T> { one: T?; }
 struct Rec { kids: Many<Rec>; n: int; }
 enum Tree { Leaf, Fork(kids: Many<Tree>) }
-fn need<T: Sendable>(x: view T) -> int { return 1; }
+fn need<T is Sendable>(x: view T) -> int { return 1; }
 fn main() -> int {
   let b: Box<Base>? = None;
   let r = Rec(Many<Rec>(None), 1);
@@ -270,7 +271,7 @@ fn main() -> int { return 0; }
                 ":7:1: error: 'Copyable' is built in"});
 }
 
-// A template that copies its `T` into a task needs `T: Copyable`, as one
+// A template that copies its `T` into a task needs `T is Copyable`, as one
 // that copies it anywhere else does.
 TEST(Traits, ATemplateThatCopiesIntoATask) {
   auto r = semaCheck(R"(async fn eat<U>(y: U) -> int { return 1; }
@@ -278,7 +279,7 @@ fn pass<T>(x: T) -> int { return await eat(x); }
 fn main() -> int { return pass(1) - 1; }
 )");
   EXPECT_EQ(r.ErrorCount, 1) << r.Diagnostics;
-  expectAll(r, {":2:44: error: 'T' is not 'Copyable': declare 'T: Copyable' "
+  expectAll(r, {":2:44: error: 'T' is not 'Copyable': declare 'T is Copyable' "
                 "to copy it into a task"});
 }
 
@@ -289,17 +290,17 @@ fn main() -> int { return pass(1) - 1; }
 TEST(Traits, TheOldNameOfShowable) {
   auto r = semaCheck(R"(class A { n: int; }
 struct P { x: int; }
-fn show<T: Show>(v: view T) -> Str { return v.toString(); }
-fn both<T: Hashable + Show>(v: view T) -> Str { return v.toString(); }
-fn ok<T: Showable>(v: view T) -> Str { return v.toString(); }
+fn show<T is Show>(v: view T) -> Str { return v.toString(); }
+fn both<T is Hashable + Show>(v: view T) -> Str { return v.toString(); }
+fn ok<T is Showable>(v: view T) -> Str { return v.toString(); }
 impl Show for P { view fn text() -> Str { return "p"; } }
 class Box<T> { v: T; }
-impl Box<T: Show> { view fn text() -> Str { return "b"; } }
-impl Box<T: Hashable + Show<int>> { view fn more() -> Str { return "c"; } }
+impl Box<T is Show> { view fn text() -> Str { return "b"; } }
+impl Box<T is Hashable + Show<int>> { view fn more() -> Str { return "c"; } }
 fn main() -> int { return ok(A(1)).len(); }
 )");
   EXPECT_EQ(r.ErrorCount, 5) << r.Diagnostics;
-  for (const char *at : {":3:12:", ":4:23:", ":6:1:", ":8:13:", ":9:24:"})
+  for (const char *at : {":3:14:", ":4:25:", ":6:1:", ":8:15:", ":9:26:"})
     EXPECT_NE(r.Diagnostics.find(std::string(at) +
                                  " error: 'Show' is now 'Showable'\n"),
               std::string::npos)
@@ -308,7 +309,7 @@ fn main() -> int { return ok(A(1)).len(); }
   auto own = semaCheck(R"(trait Show { view fn text() -> Str; }
 class A { n: int; }
 impl Show for A { view fn text() -> Str { return "a"; } }
-fn t<T: Show>(v: view T) -> Str { return v.text(); }
+fn t<T is Show>(v: view T) -> Str { return v.text(); }
 fn main() -> int { return t(A(1)).len(); }
 )");
   EXPECT_TRUE(own.Ok) << own.Diagnostics;
@@ -321,20 +322,20 @@ fn main() -> int { return t(A(1)).len(); }
         "trait Show { view fn text() -> Str; }"}) {
     const bool trait = std::string(decl).starts_with("trait");
     auto ty = semaCheck(std::string(decl) + R"(
-fn t<T: Show>(v: view T) -> int { return 0; }
+fn t<T is Show>(v: view T) -> int { return 0; }
 class Box<T> { v: T; }
-impl Box<T: Show> { view fn n() -> int { return 1; } }
+impl Box<T is Show> { view fn n() -> int { return 1; } }
 fn main() -> int { return 0; }
 )");
     EXPECT_EQ(ty.ErrorCount, trait ? 1 : 2) << decl << "\n" << ty.Diagnostics;
     if (!trait) {
-      EXPECT_NE(ty.Diagnostics.find(":2:9: error: 'Show' is not a trait"),
+      EXPECT_NE(ty.Diagnostics.find(":2:11: error: 'Show' is not a trait"),
                 std::string::npos)
           << decl << "\n"
           << ty.Diagnostics;
     }
     EXPECT_NE(ty.Diagnostics.find(
-                  ":4:13: error: the bounds of an 'impl' block name built-in "
+                  ":4:15: error: the bounds of an 'impl' block name built-in "
                   "traits ('Cloneable', 'Copyable', ...), not 'Show'\n"),
               std::string::npos)
         << decl << "\n"
@@ -454,7 +455,7 @@ fn main() -> int { return 0; }
   EXPECT_FALSE(r.Ok);
   EXPECT_EQ(r.ErrorCount, 4) << r.Diagnostics;
   expectAll(r, {":3:6: error: parameter 'n' names trait 'Named', which is not "
-                "a type (use a type parameter bounded by it: '<T: Named>')\n",
+                "a type (use a type parameter bounded by it: '<T is Named>')\n",
                 "'Into' is a trait, not a type",
                 ":6:1: error: type argument 1 of trait 'Into' names trait "
                 "'Named', which is not a type\n",
@@ -485,30 +486,32 @@ TEST(Traits, ATraitAsATypeInABlocksMethodIsToldOfAParameterItCanDeclare) {
       {box + "impl Box<T> { view fn f(n: Named) -> int { return 0; } }\n"
              "fn main() -> int { let b = Box<int>(1); return 0; }\n",
        "parameter 'n' of method 'f' in 'Box<int>' names trait 'Named', which "
-       "is not a type (use a type parameter bounded by it: '<U: Named>')\n",
-       box + "impl Box<T> { view fn f<U: Named>(n: U) -> int { return 0; } }\n"
-             "fn main() -> int { let b = Box<int>(1); return b.f(Nm(\"a\")); "
-             "}\n"},
+       "is not a type (use a type parameter bounded by it: '<U is Named>')\n",
+       box +
+           "impl Box<T> { view fn f<U is Named>(n: U) -> int { return 0; } }\n"
+           "fn main() -> int { let b = Box<int>(1); return b.f(Nm(\"a\")); "
+           "}\n"},
       {box + "impl Box<T> { view fn f() -> Named? { return None; } }\n"
              "fn main() -> int { let b = Box<int>(1); return 0; }\n",
        "method 'f' in 'Box<int>' names trait 'Named', which is not a type (use "
-       "a type parameter bounded by it: '<U: Named>')\n",
+       "a type parameter bounded by it: '<U is Named>')\n",
        box +
-           "impl Box<T> { view fn f<U: Named>() -> U? { return None; } }\n"
+           "impl Box<T> { view fn f<U is Named>() -> U? { return None; } }\n"
            "fn main() -> int { let b = Box<int>(1); let r = b.f<Nm>(); return "
            "0; }\n"},
       {box + "impl Box<T> { static fn mk(n: Named) -> int { return 0; } }\n"
              "fn main() -> int { let b = Box<int>(1); return 0; }\n",
        "parameter 'n' names trait 'Named', which is not a type (use a type "
-       "parameter bounded by it: '<U: Named>')\n",
-       box + "impl Box<T> { static fn mk<U: Named>(n: U) -> int { return 0; } "
-             "}\nfn main() -> int { return Box<int>::mk(Nm(\"a\")); }\n"},
+       "parameter bounded by it: '<U is Named>')\n",
+       box +
+           "impl Box<T> { static fn mk<U is Named>(n: U) -> int { return 0; } "
+           "}\nfn main() -> int { return Box<int>::mk(Nm(\"a\")); }\n"},
       {box +
            "impl Box<T> { view fn f() -> int { let n: Named? = None; return "
            "0; } }\nfn main() -> int { let b = Box<int>(1); return b.f(); }\n",
        "variable 'n' names trait 'Named', which is not a type (use a type "
-       "parameter bounded by it: '<U: Named>')\n",
-       box + "impl Box<T> { view fn f<U: Named>() -> int { let n: U? = None; "
+       "parameter bounded by it: '<U is Named>')\n",
+       box + "impl Box<T> { view fn f<U is Named>() -> int { let n: U? = None; "
              "return 0; } }\nfn main() -> int { let b = Box<int>(1); return "
              "b.f<Nm>(); }\n"},
       // A generic member's own parameter is taken too.
@@ -516,35 +519,36 @@ TEST(Traits, ATraitAsATypeInABlocksMethodIsToldOfAParameterItCanDeclare) {
              "0; } }\nfn main() -> int { let b = Box<int>(1); return "
              "b.f<int>(1, 2); }\n",
        "parameter 'n' of method 'f<int>' in 'Box<int>' names trait 'Named', "
-       "which is not a type (use a type parameter bounded by it: '<V: "
+       "which is not a type (use a type parameter bounded by it: '<V is "
        "Named>')\n",
-       box + "impl Box<T> { view fn f<U, V: Named>(u: view U, n: V) -> int { "
+       box + "impl Box<T> { view fn f<U, V is Named>(u: view U, n: V) -> int { "
              "return 0; } }\nfn main() -> int { let b = Box<int>(1); return "
              "b.f(1, Nm(\"a\")); }\n"},
       {"class Pair<T, U> { a: T; b: U; }\nimpl Pair<T, U> { view fn f(n: "
        "Named) -> int { return 0; } }\nfn main() -> int { let p = Pair<int, "
        "int>(1, 2); return 0; }\n",
        "parameter 'n' of method 'f' in 'Pair<int, int>' names trait 'Named', "
-       "which is not a type (use a type parameter bounded by it: '<V: "
+       "which is not a type (use a type parameter bounded by it: '<V is "
        "Named>')\n",
-       "class Pair<T, U> { a: T; b: U; }\nimpl Pair<T, U> { view fn f<V: "
+       "class Pair<T, U> { a: T; b: U; }\nimpl Pair<T, U> { view fn f<V is "
        "Named>(n: V) -> int { return 0; } }\nfn main() -> int { let p = "
        "Pair<int, int>(1, 2); return p.f(Nm(\"a\")); }\n"},
       // And a type's name.
-      {"class U { n: int; }\nstruct SB<T> { v: T; }\nimpl SB<T: Copyable> { "
+      {"class U { n: int; }\nstruct SB<T> { v: T; }\nimpl SB<T is Copyable> { "
        "view fn f(n: Named) -> int { return 0; } }\nfn main() -> int { let b = "
        "SB<int>(1); return 0; }\n",
        "parameter 'n' of method 'f' in 'SB<int>' names trait 'Named', which is "
-       "not a type (use a type parameter bounded by it: '<V: Named>')\n",
-       "class U { n: int; }\nstruct SB<T> { v: T; }\nimpl SB<T: Copyable> { "
-       "view fn f<V: Named>(n: V) -> int { return 0; } }\nfn main() -> int { "
+       "not a type (use a type parameter bounded by it: '<V is Named>')\n",
+       "class U { n: int; }\nstruct SB<T> { v: T; }\nimpl SB<T is Copyable> { "
+       "view fn f<V is Named>(n: V) -> int { return 0; } }\nfn main() -> int { "
        "let b = SB<int>(1); return b.f(Nm(\"a\")); }\n"},
       // A generic member's bound.
-      {box + "impl Box<T> { view fn m<U: Into<Named>>(u: view U) -> int { "
+      {box + "impl Box<T> { view fn m<U is Into<Named>>(u: view U) -> int { "
              "return 1; } }\nfn main() -> int { return 0; }\n",
        "type argument 1 of trait 'Into' names trait 'Named', which is not a "
-       "type (use a type parameter bounded by it: '<V: Named>')\n",
-       box + "impl Box<T> { view fn m<V: Named, U: Into<V>>(u: view U) -> int "
+       "type (use a type parameter bounded by it: '<V is Named>')\n",
+       box + "impl Box<T> { view fn m<V is Named, U is Into<V>>(u: view U) -> "
+             "int "
              "{ return 1; } }\nfn main() -> int { return 0; }\n"},
       // A lambda's signature and body, at any depth, are the method's, which
       // declares the parameter: a lambda has none of its own.
@@ -552,16 +556,16 @@ TEST(Traits, ATraitAsATypeInABlocksMethodIsToldOfAParameterItCanDeclare) {
              "{ return 0; }; return 0; } }\nfn main() -> int { let b = "
              "Box<int>(1); return b.f(); }\n",
        "parameter 'n' names trait 'Named', which is not a type (use a type "
-       "parameter bounded by it: '<U: Named>')\n",
-       box + "impl Box<T> { view fn f<U: Named>() -> int { let g = fn(n: U) "
+       "parameter bounded by it: '<U is Named>')\n",
+       box + "impl Box<T> { view fn f<U is Named>() -> int { let g = fn(n: U) "
              "-> int { return 0; }; return 0; } }\nfn main() -> int { let b = "
              "Box<int>(1); return b.f<Nm>(); }\n"},
       {box + "impl Box<T> { static fn s() -> int { let g = fn() -> int { let "
              "h = fn() -> Named? { return None; }; return 0; }; return 0; } }\n"
              "fn main() -> int { return Box<int>::s(); }\n",
        "the lambda's result names trait 'Named', which is not a type (use a "
-       "type parameter bounded by it: '<U: Named>')\n",
-       box + "impl Box<T> { static fn s<U: Named>() -> int { let g = fn() -> "
+       "type parameter bounded by it: '<U is Named>')\n",
+       box + "impl Box<T> { static fn s<U is Named>() -> int { let g = fn() -> "
              "int { let h = fn() -> U? { return None; }; return 0; }; return "
              "0; } }\nfn main() -> int { return Box<int>::s<Nm>(); }\n"},
       {box +
@@ -569,9 +573,9 @@ TEST(Traits, ATraitAsATypeInABlocksMethodIsToldOfAParameterItCanDeclare) {
            "int { let n: Named? = None; return 0; }; return 0; } }\nfn main() "
            "-> int { let b = Box<int>(1); return b.f(1); }\n",
        "variable 'n' names trait 'Named', which is not a type (use a type "
-       "parameter bounded by it: '<V: Named>')\n",
+       "parameter bounded by it: '<V is Named>')\n",
        box +
-           "impl Box<T> { view fn f<U, V: Named>(u: view U) -> int { let g = "
+           "impl Box<T> { view fn f<U, V is Named>(u: view U) -> int { let g = "
            "fn() -> int { let n: V? = None; return 0; }; return 0; } }\nfn "
            "main() -> int { let b = Box<int>(1); return b.f<int, Nm>(1); }\n"},
       // So are the type arguments its body writes, and its match arms.
@@ -580,9 +584,9 @@ TEST(Traits, ATraitAsATypeInABlocksMethodIsToldOfAParameterItCanDeclare) {
            "return 0; } }\nfn main() -> int { let b = Box<int>(1); return "
            "b.f(); }\n",
        "type argument 1 of 'id' names trait 'Named', which is not a type (use "
-       "a type parameter bounded by it: '<U: Named>')\n",
+       "a type parameter bounded by it: '<U is Named>')\n",
        "fn id<X>(x: X) -> X { return x; }\n" + box +
-           "impl Box<T> { view fn f<U: Named>(u: U) -> int { let x = "
+           "impl Box<T> { view fn f<U is Named>(u: U) -> int { let x = "
            "id<U>(move u); return 0; } }\nfn main() -> int { let b = "
            "Box<int>(1); return b.f(Nm(\"a\")); }\n"},
       {box + "impl Box<T> { static fn of(v: T) -> Box<T> { return Box<T>(move "
@@ -590,37 +594,39 @@ TEST(Traits, ATraitAsATypeInABlocksMethodIsToldOfAParameterItCanDeclare) {
              "return 0; } }\nfn main() -> int { let b = Box<int>(1); return "
              "b.f(); }\n",
        "type argument 1 of 'Box' names trait 'Named', which is not a type (use "
-       "a type parameter bounded by it: '<U: Named>')\n",
+       "a type parameter bounded by it: '<U is Named>')\n",
        box + "impl Box<T> { static fn of(v: T) -> Box<T> { return Box<T>(move "
-             "v); } view fn f<U: Named>(u: U) -> int { let c = "
+             "v); } view fn f<U is Named>(u: U) -> int { let c = "
              "Box<U>::of(move u); return 0; } }\nfn main() -> int { let b = "
              "Box<int>(1); return b.f(Nm(\"a\")); }\n"},
       {box + "impl Box<T> { view fn g<V>(v: view V) -> int { return 0; } view "
              "fn f() -> int { return self.g<Named>(Nm(\"a\")); } }\nfn main() "
              "-> int { let b = Box<int>(1); return b.f(); }\n",
        "type argument 1 of 'Box<int>.g' names trait 'Named', which is not a "
-       "type (use a type parameter bounded by it: '<U: Named>')\n",
-       box + "impl Box<T> { view fn g<V>(v: view V) -> int { return 0; } view "
-             "fn f<U: Named>(u: view U) -> int { return self.g<U>(u); } }\nfn "
-             "main() -> int { let b = Box<int>(1); return b.f(Nm(\"a\")); }\n"},
+       "type (use a type parameter bounded by it: '<U is Named>')\n",
+       box +
+           "impl Box<T> { view fn g<V>(v: view V) -> int { return 0; } view "
+           "fn f<U is Named>(u: view U) -> int { return self.g<U>(u); } }\nfn "
+           "main() -> int { let b = Box<int>(1); return b.f(Nm(\"a\")); }\n"},
       {"enum Maybe<X> { Just(v: X), Nope }\n" + box +
            "impl Box<T> { view fn f() -> int { let m = Maybe<Named>::Nope; "
            "return 0; } }\nfn main() -> int { let b = Box<int>(1); return "
            "b.f(); }\n",
        "type argument 1 of 'Maybe::Nope' names trait 'Named', which is not a "
-       "type (use a type parameter bounded by it: '<U: Named>')\n",
+       "type (use a type parameter bounded by it: '<U is Named>')\n",
        "enum Maybe<X> { Just(v: X), Nope }\n" + box +
-           "impl Box<T> { view fn f<U: Named>() -> int { let m = "
+           "impl Box<T> { view fn f<U is Named>() -> int { let m = "
            "Maybe<U>::Nope; return 0; } }\nfn main() -> int { let b = "
            "Box<int>(1); return b.f<Nm>(); }\n"},
       {box + "impl Box<T> { view fn f(o: Obj) -> int { match o { Named { "
              "return 1; } _ { return 0; } } } }\nfn main() -> int { let b = "
              "Box<int>(1); return b.f(Nm(\"a\")); }\n",
        "match arm names trait 'Named', which is not a type (use a type "
-       "parameter bounded by it: '<U: Named>')\n",
-       box + "impl Box<T> { view fn f<U: Named>(o: Obj) -> int { match o { U { "
-             "return 1; } _ { return 0; } } } }\nfn main() -> int { let b = "
-             "Box<int>(1); return b.f<Nm>(Nm(\"a\")); }\n"},
+       "parameter bounded by it: '<U is Named>')\n",
+       box +
+           "impl Box<T> { view fn f<U is Named>(o: Obj) -> int { match o { U { "
+           "return 1; } _ { return 0; } } } }\nfn main() -> int { let b = "
+           "Box<int>(1); return b.f<Nm>(Nm(\"a\")); }\n"},
       // None in a block's `__init__`, which takes its type's parameters, nor
       // in its `__deinit__`, which takes nothing (nor in a lambda there).
       {box + "impl Box<T> { fn __init__(v: T, n: Named) { self.v = v; } }\n"
@@ -650,19 +656,19 @@ TEST(Traits, ATraitAsATypeInABlocksMethodIsToldOfAParameterItCanDeclare) {
       {"class A { n: int; }\nimpl A { view fn g(n: Named) -> int { return 0; "
        "} }\nfn main() -> int { return 0; }\n",
        "parameter 'n' of method 'g' in 'A' names trait 'Named', which is not a "
-       "type (use a type parameter bounded by it: '<T: Named>')\n",
-       "class A { n: int; }\nimpl A { view fn g<T: Named>(n: T) -> int { "
+       "type (use a type parameter bounded by it: '<T is Named>')\n",
+       "class A { n: int; }\nimpl A { view fn g<T is Named>(n: T) -> int { "
        "return 0; } }\nfn main() -> int { return A(1).g(Nm(\"a\")); }\n"},
       {"fn f(n: Named) -> int { return 0; }\nfn main() -> int { return 0; }\n",
        "parameter 'n' names trait 'Named', which is not a type (use a type "
-       "parameter bounded by it: '<T: Named>')\n",
-       "fn f<T: Named>(n: T) -> int { return 0; }\nfn main() -> int { return "
+       "parameter bounded by it: '<T is Named>')\n",
+       "fn f<T is Named>(n: T) -> int { return 0; }\nfn main() -> int { return "
        "f(Nm(\"a\")); }\n"},
       {"fn f() -> int { let g = fn(n: Named) -> int { return 0; }; return 0; "
        "}\nfn main() -> int { return f(); }\n",
        "parameter 'n' names trait 'Named', which is not a type (use a type "
-       "parameter bounded by it: '<T: Named>')\n",
-       "fn f<T: Named>() -> int { let g = fn(n: T) -> int { return 0; }; "
+       "parameter bounded by it: '<T is Named>')\n",
+       "fn f<T is Named>() -> int { let g = fn(n: T) -> int { return 0; }; "
        "return 0; }\nfn main() -> int { return f<Nm>(); }\n"},
   };
   for (const Case &c : cases) {
@@ -685,7 +691,7 @@ TEST(Traits, ATraitAsATypeInABlocksMethodIsToldOfAParameterItCanDeclare) {
 TEST(Traits, BoundsAreChecked) {
   auto r = semaCheck(R"(trait Named { view fn name() -> Str; }
 trait Into<T> { view fn into() -> T; }
-class Box<T: Named> { v: T; }
+class Box<T is Named> { v: T; }
 impl Box<T> { fn __init__(v: T) { self.v = v; } }
 class Keeper { b: Box<A>; }
 impl Keeper { fn __init__() { self.b = Box<A>(A()); } }
@@ -696,9 +702,9 @@ class B : A {}
 impl B { fn __init__() { __super__(); } }
 class C { n: int; }
 impl C { fn __init__() { self.n = 0; } }
-fn greet<T: Named + Showable>(x: view T) -> Str { return x.name() + x.toString(); }
-fn conv<T, S: Into<T>>(s: view S) -> T { return s.into(); }
-fn bad<T: Nope>(x: T) {}
+fn greet<T is Named + Showable>(x: view T) -> Str { return x.name() + x.toString(); }
+fn conv<T, S is Into<T>>(s: view S) -> T { return s.into(); }
+fn bad<T is Nope>(x: T) {}
 fn main() -> int {
   ok = greet(B()) + Box<B>(B()).v.name();
   greet(C());
@@ -723,7 +729,7 @@ fn main() -> int {
 // field.
 TEST(Traits, BoundedGenericEnumDeferred) {
   auto ok = semaCheck(R"(// A key, or none.
-enum Maybe<T: Hashable> { Nothing, Just(v: T) }
+enum Maybe<T is Hashable> { Nothing, Just(v: T) }
 class C { m: Maybe<int>; }
 impl C { fn __init__() { self.m = Maybe<int>::Nothing; } }
 fn main() -> int { c = C(); return 0; }
@@ -732,7 +738,7 @@ fn main() -> int { c = C(); return 0; }
   EXPECT_EQ(ok.ErrorCount, 0) << ok.Diagnostics;
 
   auto r = semaCheck(R"(// A key, or none.
-enum Maybe<T: Hashable> { Nothing, Just(v: T) }
+enum Maybe<T is Hashable> { Nothing, Just(v: T) }
 class C { m: Maybe<float>; }
 fn main() -> int { return 0; }
 )");
@@ -751,23 +757,24 @@ TEST(Traits, DeferredBoundErrorHasTheInstantiationNote) {
     const char *Source, *Error, *Note;
   };
   const Case cases[] = {
-      {"class Gen<T: Hashable> { v: T; }\nclass Holder<T> { g: Gen<float>; "
+      {"class Gen<T is Hashable> { v: T; }\nclass Holder<T> { g: Gen<float>; "
        "}\nclass M { h: Holder<int>; }\nfn main() -> int { return 0; }\n",
        ":2:19: error: 'float' does not implement trait 'Hashable', which "
        "'Gen' requires of 'T'",
        ":3:11: note: in instantiation of 'Holder<int>' requested here"},
-      {"trait Named { view fn name() -> Str; }\nclass Gen<T: Named> { v: T; "
+      {"trait Named { view fn name() -> Str; }\nclass Gen<T is Named> { v: T; "
        "}\nclass Holder<T> { g: Gen<T>; }\nclass M { h: Holder<int>; }\nfn "
        "main() -> int { return 0; }\n",
        ":3:19: error: 'int' does not implement trait 'Named', which 'Gen' "
        "requires of 'T'",
        ":4:11: note: in instantiation of 'Holder<int>' requested here"},
-      {"struct S<T: Hashable> { v: T; }\nstruct W<T> { s: S<T>; }\nclass M { "
+      {"struct S<T is Hashable> { v: T; }\nstruct W<T> { s: S<T>; }\nclass M { "
        "w: W<float>; }\nfn main() -> int { return 0; }\n",
        ":2:15: error: 'float' does not implement trait 'Hashable', which 'S' "
        "requires of 'T'",
        ":3:11: note: in instantiation of 'W<float>' requested here"},
-      {"enum Maybe<T: Hashable> { Just(v: T), Nothing }\nclass Holder<T> { m: "
+      {"enum Maybe<T is Hashable> { Just(v: T), Nothing }\nclass Holder<T> { "
+       "m: "
        "Maybe<T>; }\nclass M { h: Holder<float>; }\nfn main() -> int { "
        "return 0; }\n",
        ":2:19: error: 'float' does not implement trait 'Hashable', which "
@@ -800,14 +807,14 @@ TEST(Traits, AFailedDeferredBoundIsTheOneError) {
   };
   const Case cases[] = {
       {"trait Named { view fn name() -> Str; }\n"
-       "struct Box<T: Named> { v: T; }\n"
+       "struct Box<T is Named> { v: T; }\n"
        "impl Box<T> { view fn label() -> Str => self.v.name(); }\n"
        "class Holder { b: Box<int>; }\n"
        "fn main() -> int { return 0; }\n",
        ":4:16: error: 'int' does not implement trait 'Named', which 'Box' "
        "requires of 'T'"},
       {"trait Named { view fn name() -> Str; }\n"
-       "class Box<T: Named> {\n"
+       "class Box<T is Named> {\n"
        "  v: T;\n"
        "  view fn label() -> Str { return self.v.name() + \"!\"; }\n"
        "}\n"
@@ -830,9 +837,9 @@ TEST(Traits, AFailedDeferredBoundIsTheOneError) {
   }
   auto r = semaCheck(
       "trait Named { view fn name() -> Str; }\n"
-      "struct Inner<T: Named> { v: T; }\n"
+      "struct Inner<T is Named> { v: T; }\n"
       "impl Inner<T> { view fn label() -> Str => self.v.name(); }\n"
-      "struct Outer<T: Named> { i: Inner<T>; }\n"
+      "struct Outer<T is Named> { i: Inner<T>; }\n"
       "impl Outer<T> {\n"
       "  view fn label() -> Str => self.i.label() + self.i.v.name();\n"
       "}\n"
@@ -848,7 +855,7 @@ TEST(Traits, AFailedDeferredBoundIsTheOneError) {
       "trait H { view fn h() -> int; }\n"
       "class Inner<T> { v: T; }\n"
       "impl Inner<T> { view fn get() -> int { return self.v.h(); } }\n"
-      "class Outer<T: H> { i: Inner<T>?; }\n"
+      "class Outer<T is H> { i: Inner<T>?; }\n"
       "impl Outer<T> { view fn g() -> int { return 1; } }\n"
       "class Foo { x: int; }\n";
   const char *bound =
@@ -891,7 +898,7 @@ TEST(Traits, AFailedDeferredBoundIsTheOneError) {
 // does an enum: its variant's name.
 TEST(Traits, ScalarsImplementShow) {
   auto r = semaCheck(R"(enum Color { Red }
-fn show<T: Showable>(x: view T) -> Str { return x.toString(); }
+fn show<T is Showable>(x: view T) -> Str { return x.toString(); }
 fn main() -> int {
   n = 3;
   s: Str = n.toString() + 2.5.toString() + True.toString() + 'c'.toString();
@@ -909,8 +916,8 @@ fn main() -> int {
 // A tuple, struct, enum or optional shows itself when every part does.  A
 // function value does not, so one holding a function value (directly, as an
 // optional, or inside another aggregate) does not implement `Showable`: no
-// print function, no `T: Showable` bound and no `toString()` takes it, and the
-// message names the part.  They implemented it and printed the closure's
+// print function, no `T is Showable` bound and no `toString()` takes it, and
+// the message names the part.  They implemented it and printed the closure's
 // code address and environment.
 TEST(Traits, AnAggregateHoldingAFunctionValueIsNotShow) {
   auto r = semaCheck(R"(import ::io;
@@ -919,7 +926,7 @@ struct Outer { n: int; s: S; }
 struct O { g: ((int) -> int)?; }
 enum E { F(h: (int) -> int), N }
 enum Maybe<X> { Just(v: X), Nothing }
-fn show<X: Showable>(x: view X) -> Str { return x.toString(); }
+fn show<X is Showable>(x: view X) -> Str { return x.toString(); }
 fn main() -> int {
   k = 5;
   s = S(fn(x: int) => x + k);
@@ -1008,7 +1015,7 @@ fn main() -> int {
 }
 
 // The aggregates whose parts all show themselves do, through every form:
-// printed, `toString()`, an optional of one, a `T: Showable` bound, nested.  A
+// printed, `toString()`, an optional of one, a `T is Showable` bound, nested. A
 // function value inside a class does not matter: an object shows itself
 // through `Obj`.
 TEST(Traits, AnAggregateOfShowPartsIsShow) {
@@ -1019,7 +1026,7 @@ struct P { x: int; name: Str; h: Handler; }
 struct Q { p: P; at: (float, char?); }
 enum E { A(q: Q), B(n: int?), N }
 enum Maybe<X> { Just(v: X), Nothing }
-fn show<X: Showable>(x: view X) -> Str { return x.toString(); }
+fn show<X is Showable>(x: view X) -> Str { return x.toString(); }
 fn mkQ(n: int) -> Q { return Q(P(n, "p", Handler()), (2.5, None)); }
 fn main() -> int {
   p = P(1, "p", Handler());
@@ -1067,7 +1074,7 @@ TEST(Traits, BuiltinHashable) {
 class Key { id: int; }
 impl Hashable for Key { view fn hash() -> int { return self.id; } }
 class Plain { n: int; }
-fn h<T: Hashable>(x: view T) -> int { return x.hash(); }
+fn h<T is Hashable>(x: view T) -> int { return x.hash(); }
 fn main() -> int {
   n = 3;
   s = "s";
@@ -1107,7 +1114,7 @@ TEST(Traits, BuiltinValueType) {
   auto r = semaCheck(R"(enum Color { Red }
 class P { x: int; }
 impl ValueType for P {}
-fn v<T: ValueType>(x: view T) -> int { return 1; }
+fn v<T is ValueType>(x: view T) -> int { return 1; }
 fn main() -> int {
   n: int? = 1;
   k: int = v(1) + v(2.5) + v(True) + v('c') + v(Color::Red) + v((1, "s"));

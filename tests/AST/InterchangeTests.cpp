@@ -1960,8 +1960,8 @@ TEST(Interchange, TraitsRoundTrip) {
                            "impl Into<int> for A {\n"
                            "  view fn into() -> int { return 1; }\n"
                            "}\n"
-                           "fn show<T: Showable + Into<int>, U>(x: T) {}\n"
-                           "class Box<T: Showable> { v: T; }\n";
+                           "fn show<T is Showable + Into<int>, U>(x: T) {}\n"
+                           "class Box<T is Showable> { v: T; }\n";
   }
   ASSERT_EQ(driver.parseFile(path.string()), 0);
   std::filesystem::remove(path);
@@ -2522,7 +2522,7 @@ TEST(ASTInterchange, TraitListsRoundTrip) {
                   "trait Conv<T> { view fn conv(x: T) -> Self; }\n"
                   "class A is Named { view fn name() -> Str => \"a\"; }\n"
                   "class B : A is Named + Conv<int> + int;\n"
-                  "final class C<T: Showable> : A is Conv<T>;\n"
+                  "final class C<T is Showable> : A is Conv<T>;\n"
                   "struct S is Copyable + Showable { x: int; }\n"
                   "struct P<T> is Conv<(T, int)> { v: T; }\n"
                   "enum E is Copyable { X, Y }\n"

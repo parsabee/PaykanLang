@@ -402,7 +402,7 @@ TEST(Class, MethodWithoutBodyOrSemicolon) {
 TEST(Class, MethodsAreNotGeneric) {
   auto r = parseWithDiags("class A {\n"
                           "  fn f<T>(x: int) -> int { return x; }\n"
-                          "  view fn g<T: Showable>() -> Str;\n"
+                          "  view fn g<T is Showable>() -> Str;\n"
                           "  fn h() -> int => 1;\n"
                           "}\n"
                           "fn main() -> int { return 0; }\n");
@@ -426,7 +426,7 @@ TEST(Class, MethodsAreNotGeneric) {
 TEST(Class, AnInitOrDeinitIsNotGenericByItsName) {
   auto r = parseWithDiags("class A {\n"
                           "  fn __init__<T>(x: int) {}\n"
-                          "  fn __deinit__<T: Showable>() {}\n"
+                          "  fn __deinit__<T is Showable>() {}\n"
                           "}\n"
                           "fn main() -> int { return 0; }\n");
   EXPECT_FALSE(r.Ok);

@@ -115,7 +115,7 @@ fn main() -> int {
 // mutable Node` holds that form, so its clone is the copy, the same object.
 TEST(MatchBinding, ATemplatesBindingKeepsItsTypeArgumentsForm) {
   auto r = semaCheck(R"(class Node { v: int; }
-fn first<T: Cloneable>(o: view T?) -> T? {
+fn first<T is Cloneable>(o: view T?) -> T? {
   match o { v: T { return v.clone(); } None { return None; } }
 }
 fn main() -> int {

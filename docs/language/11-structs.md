@@ -633,17 +633,18 @@ struct's name and each field's name and value as its own `toString()` shows it:
 `println`, `printerr` and `printerrln` take a struct as they take a tuple (it is `Showable`).
 
 Every struct implements the built-in traits `Showable` (its `toString`) and `ValueType` (it
-is held in place), so it meets `T: Showable` and `T: ValueType` bounds ([Traits](06-traits.md)), and
-`impl Showable for A {}` or `impl ValueType for A {}` is an error (`struct 'A' already
-implements 'Showable'`), while listing one, `struct A is Showable + ValueType { ... }`, is a
-claim, which holds.  A struct with a field that does not implement `Showable`, a function
-value or an aggregate holding one, does not either, and cannot, since its `toString` is
-built in: `io::println(s)` and `s.toString()` are errors naming the field (`its field 'f'
-has type '(int) -> int', which does not implement it`), and so is `impl Showable for S {}`.
-A `ValueType` is not always Copyable (a struct holding a unique object moves), so a template
-that copies one declares `T: Copyable` too, as `twice` below does
-([The archetype check](13-generics.md#the-archetype-check)). `Hashable` and user traits are
-listed in the header or implemented with `impl Trait for Name` blocks, as for a class:
+is held in place), so it meets `T is Showable` and `T is ValueType` bounds
+([Traits](06-traits.md)), and `impl Showable for A {}` or `impl ValueType for A {}` is an
+error (`struct 'A' already implements 'Showable'`), while listing one, `struct A is
+Showable + ValueType { ... }`, is a claim, which holds.  A struct with a field that does
+not implement `Showable`, a function value or an aggregate holding one, does not either,
+and cannot, since its `toString` is built in: `io::println(s)` and `s.toString()` are
+errors naming the field (`its field 'f' has type '(int) -> int', which does not implement
+it`), and so is `impl Showable for S {}`. A `ValueType` is not always Copyable (a struct
+holding a unique object moves), so a template that copies one declares `T is Copyable` too,
+as `twice` below does ([The archetype check](13-generics.md#the-archetype-check)).
+`Hashable` and user traits are listed in the header or implemented with `impl Trait for
+Name` blocks, as for a class:
 
 ```pkn
 import ::io;
@@ -657,10 +658,10 @@ impl Hashable for Point {
 trait Named { view fn name() -> Str; }
 impl Named for Point { view fn name() -> Str { return "Point"; } }
 
-fn show<T: Showable>(x: view T) -> Str { return x.toString(); }
-fn twice<T: ValueType + Copyable>(x: T) -> (T, T) { return (x, x); }
-fn greet<T: Named>(x: view T) -> Str { return x.name(); }
-fn sameHash<T: Hashable>(a: view T, b: view T) -> bool { return a.hash() == b.hash(); }
+fn show<T is Showable>(x: view T) -> Str { return x.toString(); }
+fn twice<T is ValueType + Copyable>(x: T) -> (T, T) { return (x, x); }
+fn greet<T is Named>(x: view T) -> Str { return x.name(); }
+fn sameHash<T is Hashable>(a: view T, b: view T) -> bool { return a.hash() == b.hash(); }
 
 fn main() -> int {
   let p = Point(1, 2);
@@ -724,7 +725,7 @@ An instantiation is written with its arguments (`p: Pair<int, Str>`,
 fields, or the parameters of the `__init__` of an `impl` block, with the arguments.  Its
 `impl` blocks name the type parameters after the struct's name (`impl Pair<A, B>`; the
 names are the block's own), and every instantiation gets their methods; `impl Trait for
-Pair<A, B>` makes every instantiation implement the trait; a bound (`struct Keyed<K:
+Pair<A, B>` makes every instantiation implement the trait; a bound (`struct Keyed<K is
 Hashable>`) is checked at each instantiation.
 
 ```pkn
@@ -749,7 +750,7 @@ impl Box<T> {
   view fn get() -> view T { return self.v; }
 }
 
-struct Keyed<K: Hashable> { key: K; n: int; }   // a bound, checked per instantiation
+struct Keyed<K is Hashable> { key: K; n: int; }   // a bound, checked per instantiation
 
 impl Hashable for Keyed<K> {
   view fn hash() -> int { return self.key.hash(); }
@@ -757,7 +758,7 @@ impl Hashable for Keyed<K> {
 
 fn sumInts(p: view Pair<int, int>) -> int { return p.a + p.b; }
 fn firstOf<A, B>(p: view Pair<A, B>) -> view A { return p.a; }   // A, B inferred
-fn sameHash<T: Hashable>(a: view T, b: view T) -> bool { return a.hash() == b.hash(); }
+fn sameHash<T is Hashable>(a: view T, b: view T) -> bool { return a.hash() == b.hash(); }
 
 fn main() -> int {
   p = Pair(1, "one");                    // Pair<int, Str>, inferred
@@ -804,7 +805,7 @@ in a generic struct's `impl` block is the instantiation's, called as
 `Pair<int, Str>::make(1, "a")`, like a generic class's.  A method or a `static fn` of the
 block may add type parameters of its own to the struct's (`view fn fold<U>(seed: U, f: (U,
 view A) -> U) -> U`, `Pair<int, Str>::keyed<K>(...)`), bounded like a free function's
-(`K: Hashable`): see [Generic Methods](13-generics.md#generic-methods).
+(`K is Hashable`): see [Generic Methods](13-generics.md#generic-methods).
 
 ---
 

@@ -278,7 +278,7 @@ TEST(Concurrency, DeadCodeAfterAContinueIsDiscarded) {
 
 TEST(Concurrency, AGenericAsyncFunctionIsAwaited) {
   auto r = compileAndRun(R"(import ::io;
-    async fn t<T: Copyable>(x: T) -> T { return x; }
+    async fn t<T is Copyable>(x: T) -> T { return x; }
     async fn m() -> int {
       let h = t(7);
       return await h;

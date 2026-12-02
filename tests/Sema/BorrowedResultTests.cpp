@@ -741,7 +741,7 @@ class D { x: int; }
 struct P { x: int; }
 fn deep<T>(n: inout T) -> inout Str { return n.c.k; }
 class Node { c: C; }
-class Two<T: Slotted> { v: T; fn e() -> inout Str { return self.v.slot(); } }
+class Two<T is Slotted> { v: T; fn e() -> inout Str { return self.v.slot(); } }
 fn main() -> int {
   p = Pair<int>(C("a"), 1);
   d = Wrap<D>(D(1));
@@ -772,7 +772,7 @@ fn main() -> int {
            into(":11:46:", "deep<Node>", "n.c"),
            std::string(":19:14: note: in instantiation of 'deep<Node>' "
                        "requested here"),
-           std::string(":13:60: error: 'e' returns the 'inout' result of "
+           std::string(":13:62: error: 'e' returns the 'inout' result of "
                        "'slot', which can point into 'self.v', a separate "
                        "object") +
                rule + "self.v' directly",

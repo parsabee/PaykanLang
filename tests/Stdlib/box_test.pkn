@@ -1,4 +1,4 @@
-// ::memory Box<T: ValueType>: one value shared through an object, written
+// ::memory Box<T is ValueType>: one value shared through an object, written
 // through get() by an `inout` local, an `inout` argument or a field of it.
 import ::io;
 import ::memory;

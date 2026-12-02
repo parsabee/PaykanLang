@@ -54,7 +54,7 @@ TEST(QualifiedPart, ContainersHoldSharedReferences) {
   auto r = compileAndRun(R"(import ::io;
     import ::collections as cl;
     class Node { v: int; }
-    fn twice<T: Copyable>(x: T) -> (T, T) { return (x, x); }
+    fn twice<T is Copyable>(x: T) -> (T, T) { return (x, x); }
     fn main() -> int {
       s: shared mutable Node = Node(1);
       l = cl::List<shared mutable Node>();
@@ -152,9 +152,9 @@ TEST(QualifiedPart, ATemplatesSharedValuesCloneAsTheirCopy) {
     import ::collections as cl;
     class Node { id: int; }
     impl Cloneable for Node {}
-    fn viaVar<T: Cloneable>(v: T) -> T { x: T = move v; return x.clone(); }
-    fn viaTuple<T: Cloneable>(p: (T, int)) -> T { return p.0.clone(); }
-    fn viaArray<T: Cloneable>(v: T) -> T { xs: T[2] = [v.clone(), move v]; return xs[1].clone(); }
+    fn viaVar<T is Cloneable>(v: T) -> T { x: T = move v; return x.clone(); }
+    fn viaTuple<T is Cloneable>(p: (T, int)) -> T { return p.0.clone(); }
+    fn viaArray<T is Cloneable>(v: T) -> T { xs: T[2] = [v.clone(), move v]; return xs[1].clone(); }
     fn main() -> int {
       s: shared mutable Node = Node(0);
       viaVar(s).id = 1;
@@ -186,7 +186,7 @@ TEST(QualifiedPart, AFreshValueTakesTheBorrowsFormAtRunTime) {
   auto r = compileAndRun(R"(import ::io;
     class Node { id: int; }
     class Cell<T> { value: T; }
-    fn dup<T: Cloneable>(x: view T) -> T { return x.clone(); }
+    fn dup<T is Cloneable>(x: view T) -> T { return x.clone(); }
     fn take<T>(c: Cell<T>) -> T { return move c.value; }
     async fn read(n: atomic shared Node) -> int { return n.id; }
     fn main() -> int {
@@ -243,7 +243,7 @@ TEST(QualifiedPart, MatchBindingsHoldTheirSubjectsForm) {
     import ::memory as mem;
     class Base { v: int; }
     class Node : Base { w: int; }
-    fn first<T: Cloneable>(o: view T?) -> T? {
+    fn first<T is Cloneable>(o: view T?) -> T? {
       match o { v: T { return v.clone(); } None { return None; } }
     }
     fn peek(o: view Base) -> int {
@@ -280,10 +280,10 @@ TEST(QualifiedPart, AnUncountedBindingIsCountedWhereItLands) {
     import ::collections as cl;
     class Base { v: int; }
     class Node : Base { w: int; }
-    fn keepAll<T: Cloneable>(o: view T?, l: inout cl::List<T>) {
+    fn keepAll<T is Cloneable>(o: view T?, l: inout cl::List<T>) {
       match o { v: T { l.push(v.clone()); } None { } }
     }
-    fn grab<T: Cloneable>(o: view T?) -> T? {
+    fn grab<T is Cloneable>(o: view T?) -> T? {
       match o { v: T { let k = v.clone(); return k; } None { return None; } }
     }
     impl Base {
@@ -429,7 +429,7 @@ TEST(QualifiedPart, AnArmInALockBlockReadsTheContents) {
   EXPECT_EQ(liveBlocksAfterRun(), 0);
 }
 
-// A template's `T: Copyable` copies a `view` of a type argument's form as
+// A template's `T is Copyable` copies a `view` of a type argument's form as
 // the argument copies (#368): with T = `shared mutable Node`, a `view fn`'s
 // field, a `view` slice's element and a `view` parameter come out as the
 // same object, counted.
@@ -437,10 +437,10 @@ TEST(QualifiedPart, ACopyableArgumentsFormIsCopiedOutOfABorrow) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     class Node { v: int; }
-    class Box<T: Copyable> { v: T; view fn get() -> T { return self.v; } }
-    impl Box<T: Copyable> { fn __init__(v: T) { self.v = move v; } }
-    fn first<T: Copyable>(xs: view T[]) -> T { return xs[0]; }
-    fn keep<T: Copyable>(x: view T) -> T { let k = x; return k; }
+    class Box<T is Copyable> { v: T; view fn get() -> T { return self.v; } }
+    impl Box<T is Copyable> { fn __init__(v: T) { self.v = move v; } }
+    fn first<T is Copyable>(xs: view T[]) -> T { return xs[0]; }
+    fn keep<T is Copyable>(x: view T) -> T { let k = x; return k; }
     fn main() -> int {
       s: shared mutable Node = Node(1);
       let b = Box<shared mutable Node>(s);

@@ -3,7 +3,8 @@
 // Parser tests: the traits a type declares in its header, `class B : A is
 // Named + Into<int> { ... }`, and the class without a body, `class B : A;`
 // (docs/grammar.md section 4).  `is` is a word of a type declaration's
-// header only, an identifier everywhere else.
+// header and of a type parameter's bounds only, an identifier everywhere
+// else.
 
 #include "TestUtils.h"
 #include <gtest/gtest.h>
@@ -37,7 +38,7 @@ class B : A is Named + Into<int> {
 }
 struct S is Copyable { x: int; }
 enum E is Showable + Hashable { X, Y }
-class Box<T: Showable> is Named + Into<T> { v: T; }
+class Box<T is Showable> is Named + Into<T> { v: T; }
 struct Pair<A, B> is Conv<(A, B)> { a: A; b: B; }
 enum M<T> is Copyable { Just(v: T), Nothing }
 class Plain { n: int; }
@@ -141,8 +142,8 @@ fn main() -> int { return 0; }
   EXPECT_TRUE(b->getFields().empty() && b->getMethods().empty());
 }
 
-// `is` is a keyword only in a type declaration's header, as `errors` is
-// one only at the top level.
+// `is` is a keyword only in a type declaration's header and a type
+// parameter's bounds, as `errors` is one only at the top level.
 TEST(TraitList, IsIsAnIdentifierElsewhere) {
   auto [ok, driver] = parse(R"(
 class Is { is: int; }

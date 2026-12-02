@@ -153,7 +153,7 @@ impl Box<U> {
 }
 trait Named { view fn name() -> Str; }
 impl Named for Box<T> { view fn name() -> Str { return self.v.toString(); } }
-fn label<T: Named>(x: view T) -> Str { return x.name(); }
+fn label<T is Named>(x: view T) -> Str { return x.name(); }
 class Holder { b: Box<Str>; }
 impl Holder { fn __init__() { self.b = Box("s"); } }
 fn main() -> int {

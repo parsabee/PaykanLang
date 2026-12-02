@@ -1960,7 +1960,7 @@ TEST(Deinit, EveryClassIsDeinitializable) {
   auto r = semaCheck(R"(class A { n: int; }
 class B { n: int; fn __deinit__() { self.n = 0; } }
 struct S { n: int; }
-fn need<T: Deinitializable>(x: view T) -> int { return 1; }
+fn need<T is Deinitializable>(x: view T) -> int { return 1; }
 fn main() -> int {
   let a = A(1);
   let b: shared B = B(2);
@@ -2086,8 +2086,8 @@ impl Res { fn __deinit__() { } }
 impl Cloneable for Res { view fn clone() -> Self { return Res(self.id); } }
 fn keep(g: Guard) -> int { return g.id; }
 async fn tick() -> int { return 1; }
-fn need<T: Deinitializable>(x: view T) -> int { return 1; }
-fn copies<T: Copyable>(x: view T) -> int { return 1; }
+fn need<T is Deinitializable>(x: view T) -> int { return 1; }
+fn copies<T is Copyable>(x: view T) -> int { return 1; }
 fn uses() -> int {
   let g = Guard(1, "a");
   let h = g;
@@ -2163,9 +2163,9 @@ impl Guard {
 struct Pair { g: Guard; n: int; }
 enum Slot { Full(g: Guard), Empty }
 struct Cond<T> { v: T; }
-impl Cond<T: Showable> { fn __deinit__() { } }
+impl Cond<T is Showable> { fn __deinit__() { } }
 class Late<T> { v: T; }
-impl Late<T: Copyable> { fn __deinit__() { } }
+impl Late<T is Copyable> { fn __deinit__() { } }
 fn eat(g: Guard) -> int { return g.id; }
 fn look(g: view Guard) -> int { return g.id; }
 fn uses() -> int {
@@ -2195,10 +2195,10 @@ fn moves() -> int {
 fn main() -> int { return 0; }
 )");
   for (const char *want :
-       {":9:26: error: '__deinit__' cannot be in a conditional 'impl' block: "
+       {":9:28: error: '__deinit__' cannot be in a conditional 'impl' block: "
         "every 'Cond<T>' is destroyed the same way; declare it in 'impl "
         "Cond<T>'",
-        ":11:26: error: '__deinit__' cannot be in a conditional 'impl' "
+        ":11:28: error: '__deinit__' cannot be in a conditional 'impl' "
         "block: every 'Late<T>' is destroyed the same way; declare it in "
         "'impl Late<T>'",
         ":4:24: error: cannot copy 'self' (a 'Guard'); a method borrows its "
@@ -2446,8 +2446,8 @@ fn drain(f: inout io::File) -> int {
   match f.readln() { l: Ok { return 1; } _ { return 0; } }
 }
 async fn send(f: io::File) -> int { return drain(f); }
-fn need<T: Sendable + Deinitializable>(x: view T) -> int { return 1; }
-fn copies<T: Copyable>(x: view T) -> int { return 1; }
+fn need<T is Sendable + Deinitializable>(x: view T) -> int { return 1; }
+fn copies<T is Copyable>(x: view T) -> int { return 1; }
 fn main() -> int {
   a = io::stdin();
   let b = a;

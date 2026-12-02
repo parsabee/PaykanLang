@@ -163,7 +163,7 @@ TEST(FunctionType, CapturedValuesAreReadAsValues) {
   auto r = compileAndRun(R"(import ::io;
     struct P { name: shared Str; }
     enum Shape { Circle(r: int), Named(label: shared Str) }
-    fn constant<T: Copyable>(x: T) -> () -> T { return fn() -> T { return x; }; }
+    fn constant<T is Copyable>(x: T) -> () -> T { return fn() -> T { return x; }; }
     fn show(p: P) -> Str { return p.name.clone(); }
     fn describe(s: Shape) -> Str {
       match s { n: Named { return n.label.clone(); } _ { return "circle"; } }
@@ -330,7 +330,7 @@ TEST(FunctionType, FunctionValuesAreValues) {
     fn cube(x: int) -> int { return x * x * x; }
     fn same() -> (int) -> int { return fn(x: int) -> int { return x + 1; }; }
     fn adder(n: int) -> (int) -> int { return fn(x: int) -> int { return x + n; }; }
-    fn keep<T: ValueType>(x: T) -> T { return x; }
+    fn keep<T is ValueType>(x: T) -> T { return x; }
     fn pick(c: bool) -> ((int) -> int)? { return if c then square else None; }
     fn swapIn(f: inout (int) -> int) { f = cube; }
     fn callView(f: view (int) -> int) -> int { return f(5); }

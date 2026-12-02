@@ -651,7 +651,7 @@ ast::StructType *Sema::instantiateStruct(const std::string &name,
   const size_t late = LateImpls.size();
   if (auto it = TemplateImpls.find(tmpl); it != TemplateImpls.end())
     for (auto *im : it->second) {
-      // A block bounded on its parameters (`impl List<T: Cloneable>`) joins
+      // A block bounded on its parameters (`impl List<T is Cloneable>`) joins
       // only the instances whose arguments meet the bounds (#369): now, or
       // once what the bounds ask can be told (joinLateImpls).  One that
       // lays the type out joins now if they hold already.

@@ -30,14 +30,15 @@ samples/concurrency/README.md.
   once; with a bounded block, which declares it for some instances only, it is an error. A
   class whose body would be empty may have `;` in place of it, with or without a list:
   `class NotFound : IoError;`, `class B : A is Raisable;` (docs/language/05-classes.md, "A
-  class without a body"). `is` is contextual: a word of a declaration's header only, and
-  an identifier everywhere else. A program's PIR, a module's interface and its code are
-  those of the same program written with empty `impl ... for` blocks; the AST interchange
-  format has an `(is ...)` list. The standard library, the samples and the documentation
-  now use the lists, and the messages that told how to make a class Cloneable or a type
-  Raisable advise its list instead of an empty block (`class 'Node' is not Cloneable:
-  declare it 'class Node is Cloneable' to derive its 'clone', or write one`; `'Q' in error
-  set 'E' does not implement trait 'Raisable': add 'Raisable' to Q's 'is' list`).
+  class without a body"). `is` is contextual: a word of a declaration's header and of a
+  type parameter's bounds only, and an identifier everywhere else. A program's PIR, a
+  module's interface and its code are those of the same program written with empty `impl
+  ... for` blocks; the AST interchange format has an `(is ...)` list. The standard
+  library, the samples and the documentation now use the lists, and the messages that told
+  how to make a class Cloneable or a type Raisable advise its list instead of an empty
+  block (`class 'Node' is not Cloneable: declare it 'class Node is Cloneable' to derive
+  its 'clone', or write one`; `'Q' in error set 'E' does not implement trait 'Raisable':
+  add 'Raisable' to Q's 'is' list`).
 - Error results (#396; docs/language/20-errors.md, "Errors"). A function that can fail
   declares the errors it may end with after a `!` in its result type: `fn parse(s: view
   Str) -> int ! ParseError`, `-> Config ! Missing | BadNumber`, and `-> ! ReadOnly` for one
@@ -167,9 +168,9 @@ samples/concurrency/README.md.
   destroying what may be there, an object or a value, in the par-safe check.
 - The built-in trait `Sendable` (#378; docs/language/06-traits.md, "Sendable"): the types whose
   ownership can move to another thread, which is what the send check finds. It has no methods and
-  no `impl` block gives it. `T: Sendable` bounds a template that sends its value, makes it `atomic
+  no `impl` block gives it. `T is Sendable` bounds a template that sends its value, makes it `atomic
   shared` or `mutex` or returns it from an `async fn`: the template is checked once, where it is
-  written (`'T' is not 'Sendable': declare 'T: Sendable' to send it to a task`), and a type
+  written (`'T' is not 'Sendable': declare 'T is Sendable' to send it to a task`), and a type
   argument that does not meet the bound is refused with the reason (`'shared Node' does not
   implement trait 'Sendable', which 'total' requires of 'T': a 'shared' reference is aliased on
   its own thread`). The standard library opts a type out with `impl !Sendable for T {}`, which
@@ -334,6 +335,16 @@ samples/concurrency/README.md.
   `paykan-logo-dark.svg` (the wordmark), `paykan-mark.svg` (the arrow alone) and
   `paykan-icon.svg` (the arrow on a tile, for avatars and icons); `paykan-logo.png` is a
   raster of the new wordmark.
+- **Breaking:** a type parameter's bounds are written after `is`, joined by `+` as a type's
+  `is` list is: `fn greet<T is Named>(x: view T)`, `class HashMap<K is Hashable, V>`, `fn
+  f<T is Showable + Into<int>>`, `impl Cloneable for _Heap<T is Cloneable> {}`, the same
+  wherever type parameters are declared. `<T: A>` no longer parses: it is a syntax error at
+  the `:`. The messages that advise a bound write it the new way (`'T' is not 'Copyable':
+  declare 'T is Copyable' to copy it`, `use a type parameter bounded by it: '<T is
+  Named>'`), and so do the AST dump and pkfmt; the AST interchange format and a module's
+  `.pkm` store bounds by their structure and do not change. The standard library, the
+  samples and the documentation use the new spelling (docs/language/13-generics.md,
+  docs/grammar.md).
 - **Breaking:** `::error`'s types are renamed, ahead of the builtin error results (#396):
   `err::Error` is `err::Status` and `err::ErrorCode` is `err::Code`. Nothing else about them changes: the codes and their order, the
   fields, `isOk()` and `message()`, and `none()`, `name(code)` and `fromErrno(errno)`, which
@@ -411,9 +422,9 @@ samples/concurrency/README.md.
     (`task 'v' is not awaited before this 'return'`).
   - A method or a `static fn` an instance lacks because its conditional `impl` block's
     bound is not met says so, naming each block that has it as it is written: `no method
-    'get' on type 'List<Node>': 'get' is in 'impl List<T: Copyable>', and 'Node' is not
+    'get' on type 'List<Node>': 'get' is in 'impl List<T is Copyable>', and 'Node' is not
     'Copyable'`; `'List<Node>' has no static function 'pair': 'pair' is in ...`; for a
-    block of a trait, `'name' is in 'impl Named for Box<T: Copyable>', ...`, and for a
+    block of a trait, `'name' is in 'impl Named for Box<T is Copyable>', ...`, and for a
     derived `clone`, where it advised an `impl Cloneable for` block that cannot be
     written. A generic `static fn` of such a block called with type arguments was `not
     generic`. Only the methods a block writes count, and nothing is instantiated or
@@ -631,7 +642,7 @@ samples/concurrency/README.md.
     Node` is `'mutable' cannot qualify the type argument 'shared Node': a 'shared' reference is
     never written through`.
   - A by-value or `inout` `T` parameter binds T to a `shared` argument's form (`twice(s)` with
-    `s: shared Node` is `twice<shared Node>`, which meets `T: Copyable`), and so does a part
+    `s: shared Node` is `twice<shared Node>`, which meets `T is Copyable`), and so does a part
     of a slice, a tuple or a function type; a literal's elements take their own `shared` form
     when no slot gives one (`(1, s)` is an `(int, shared Node)`), and an inferred result its
     value's.
@@ -676,22 +687,22 @@ samples/concurrency/README.md.
 - The archetype check of templates (#368; docs/language/13-generics.md, "The archetype
   check"). Each template of a module is checked once more with an archetype, a move-only
   class of its own, for each type parameter without bounds. A copy of one is reported at
-  the template, used or not: `'T' is not 'Copyable': declare 'T: Copyable' to copy it`
+  the template, used or not: `'T' is not 'Copyable': declare 'T is Copyable' to copy it`
   (`to return a copy`, `to pass a copy`, `for 'twice', which needs it`; a method's adds
-  `, or put the method in 'impl Box<T: Copyable>'`). A template used only with `int` hid
+  `, or put the method in 'impl Box<T is Copyable>'`). A template used only with `int` hid
   it, and a class's instance found it per instance. Only copies are reported, when the
   module has no other error, and nothing the check makes reaches the lowering or the
   module's interface.
-  - A parameter bounded by another trait (`K: Hashable`, `T: ValueType`) is an archetype
+  - A parameter bounded by another trait (`K is Hashable`, `T is ValueType`) is an archetype
     too, which meets the bound; one bounded `Copyable` takes `int`, `float`, `bool` or `Str`.
     A copy is also `[v; n]`, a lambda's capture, and a `Copyable` bound a field's or a
     signature's type needs; a conditional block's methods, a static fn's and an enum's payload
     are checked too.
   - **Breaking:** a template that copies a `T` not bounded `Copyable` is an error even if no
-    instance is move-only, `twice<T: ValueType>` included. Write `move` where the value
-    leaves (`self.v = move v` in an `__init__`), `T: Copyable` where it is copied, or put the
-    method in `impl Box<T: Copyable>`.
-  - In a template's code, `T: Copyable` copies a `view` of a type argument's form as the
+    instance is move-only, `twice<T is ValueType>` included. Write `move` where the value
+    leaves (`self.v = move v` in an `__init__`), `T is Copyable` where it is copied, or put the
+    method in `impl Box<T is Copyable>`.
+  - In a template's code, `T is Copyable` copies a `view` of a type argument's form as the
     argument copies. With T = `shared Node`, a `view fn`'s field returned, a `view T`
     stored or returned, or passed by value, is the same object. Only `clone()` copied it. A
     `-> view T` result of a shared form or a cell lends exactly T's form (`a 'view' result of
@@ -736,7 +747,7 @@ samples/concurrency/README.md.
   `peek`, `atOr`); `pop`, `removeAt`, `popFront`, `popBack` and `dequeue` move the element
   out. The copying methods (`get`, `getFront`, `getBack`, `getOr`, `keys`, `values`, `toList`,
   `mem::Buffer`'s `get` and `copy(i)`, and `listOf`) clone, and exist only where the elements
-  are Cloneable (`impl X<T: Cloneable>` blocks: `no method 'get' on type 'List<Node>'` for a
+  are Cloneable (`impl X<T is Cloneable>` blocks: `no method 'get' on type 'List<Node>'` for a
   class `Node` that is not); they are `view fn`s now. `LinkedList` keeps node objects, now
   `shared mutable`: each owns the next, and the next one's `prev` and the list's tail reach it by
   `weak mutable` references, so either end is O(1) and a node is changed through any link. The
@@ -800,13 +811,13 @@ samples/concurrency/README.md.
 - A write through a local that borrowed an `inout` arm's binding (`o: inout Open { x: inout =
   o.balance; x = x + 5; }`) was lost: the binding went back to the subject after its own last
   mention, before the write. A borrow of the binding keeps it in use.
-- A conditional `impl` block (`impl Box<T: Hashable>`) was decided where its instance was first
+- A conditional `impl` block (`impl Box<T is Hashable>`) was decided where its instance was first
   named. When that was a field of a class declared before the type argument (or the argument
   held the instance itself), the argument's own `impl` blocks and fields were not known yet:
   the instance lost a block it should have (`no method 'h' on type 'Box<Key>'`) or got one it
   should not, and an enum that held a `cl::List` of itself did not compile. The block now
   joins the instance once the argument is known.
-- A bound of an `impl` block that names a built-in trait with type arguments (`impl Box<T:
+- A bound of an `impl` block that names a built-in trait with type arguments (`impl Box<T is
   Copyable<int>>`) was looked up each time an instance asked whether it met it. A template
   without instances was accepted, and one with two reported `trait 'Copyable' expects 0 type
   argument(s), got 1` twice at the block, which a debug build of the compiler aborts on; for
@@ -825,19 +836,19 @@ samples/concurrency/README.md.
   joins the instance once its argument is known, as the others do: its `clone` takes its
   slot then, and its `__init__` replaces the default one and the constructor. An argument
   that does not meet the bound is named: `(it has no '__init__': '__init__' is in 'impl
-  Bx<T: Cloneable>', and 'Plain' is not 'Cloneable', so it takes v: Plain, w: int)`, and in
+  Bx<T is Cloneable>', and 'Plain' is not 'Cloneable', so it takes v: Plain, w: int)`, and in
   a derived `clone` of the class that holds the instance, `has no clone: 'clone' is in 'impl
-  Cloneable for Bx<T: Cloneable>', and 'Plain' is not 'Cloneable'` (src/Sema: `laysOut`,
+  Cloneable for Bx<T is Cloneable>', and 'Plain' is not 'Cloneable'` (src/Sema: `laysOut`,
   `joinLateImpls`; tests/Sema/GenericsTests.cpp, `ABlockThatLaysOutAnInstanceJoinsItLater`;
   samples/codegen/98_laid_out_blocks_of_later_types.pkn).
 - A bound of a template's own parameter that names no trait was reported at the template's
-  first column, so two of them that read the same (`class Pair<A: Copyable<int>, B:
-  Copyable<int>>`, `fn f<A: Nope, B: Nope>`, the same in a generic method) were one diagnostic
+  first column, so two of them that read the same (`class Pair<A is Copyable<int>, B is
+  Copyable<int>>`, `fn f<A is Nope, B is Nope>`, the same in a generic method) were one diagnostic
   said twice, which a debug build of the compiler aborts on. Each is reported where it is
-  written; one with no place of its own (`A: int`) at its template, once for two that read
+  written; one with no place of its own (`A is int`) at its template, once for two that read
   the same (src/Sema: `checkBoundDecls`; tests/Sema/GenericsTests.cpp,
   `ABadBoundOfATemplateIsReportedOnceWhereItIsWritten`).
-- A trait written twice in a parameter's bounds (`fn f<G: Hashable + Hashable>`) was checked
+- A trait written twice in a parameter's bounds (`fn f<G is Hashable + Hashable>`) was checked
   twice where the template was used: an argument that did not implement it was one error said
   twice, the same abort. The trait is one bound, and an argument that does not meet it one
   error at the use (src/Sema: `checkBounds`; tests/Sema/GenericsTests.cpp,
@@ -850,17 +861,17 @@ samples/concurrency/README.md.
   given as many type arguments as it takes, each made of types there are) is now checked where
   the block is declared: one error at the block, in the file that declares it, and the block
   joins no instance. Nothing is resolved there, so nothing is instantiated; what a type
-  argument is as a type (`Conv<Other<T>>` for an `Other<W: Copyable>`) is still each
+  argument is as a type (`Conv<Other<T>>` for an `Other<W is Copyable>`) is still each
   instance's. **Breaking**: a program that was accepted only because the template had no
   instance is now an error (src/Sema: `checkImplTrait`; tests/Sema/GenericsTests.cpp,
   `ABadTraitOfABlockIsReportedOnceAtTheBlock`).
-- A bound whose trait's type argument names a parameter of its template (`fn f<A, B:
-  Conv<Other<A>>>` of a `class Other<W: Copyable>`, `B: Conv<atomic A>`, in a class, struct,
-  enum or generic method too) was rejected where it was written, used or not, and with `A:
+- A bound whose trait's type argument names a parameter of its template (`fn f<A, B is
+  Conv<Other<A>>>` of a `class Other<W is Copyable>`, `B is Conv<atomic A>`, in a class, struct,
+  enum or generic method too) was rejected where it was written, used or not, and with `A is
   Copyable` declared: it was resolved there with `Obj` for every parameter, and reported what
   `Obj` cannot be (`'Obj' does not implement trait 'Copyable', which 'Other' requires of
-  'W'`). One that names its own template (`class Other<W: Conv<Other<W>>>`), or names it with
-  an ever-growing type argument (`class G<W: Conv<G<(W, int)>>>`, `G<(W, W)>`), overflowed the
+  'W'`). One that names its own template (`class Other<W is Conv<Other<W>>>`), or names it with
+  an ever-growing type argument (`class G<W is Conv<G<(W, int)>>>`, `G<(W, W)>`), overflowed the
   stack or ran without end, used or not. The template now checks there what no argument
   changes, with no stand-in for a parameter: the trait, given as many type arguments as it
   takes; a part of a type argument that names no parameter, resolved as each use resolves it
@@ -879,7 +890,7 @@ samples/concurrency/README.md.
   makes of it, so a template's copy of `B` is reported, used or not, where the template went
   unchecked. Two checks of one annotation that fail alike (`p: (Pair<Node, N>, Pair<Node,
   N>)?`, an `impl` block's trait `(HPair<Pt, int>, HPair<Pt, bool>)`), and two bounds of a use
-  that make one failing type (`B: Conv<atomic A> + Into<atomic A>`), are one error, where they
+  that make one failing type (`B is Conv<atomic A> + Into<atomic A>`), are one error, where they
   were the same diagnostic twice, which a debug build of the compiler aborts on (src/Sema:
   `checkBoundDecls`, `checkBoundTrait`, `checkBoundArgument`, `checkBounds`,
   `checkGrowingBounds`, `checkPendingBounds`; tests/Sema/GenericsTests.cpp,
@@ -1028,7 +1039,7 @@ wrote into the cell, which then aborted the next `lock`. All three are now `'c' 
   another thread: ...`, and one for a class derived from two classes that are sent named
   either. Both come out in source order (file, line, column, then name), and such a class is
   reported of its nearest ancestor that is sent. Of two `impl` blocks that give one method
-  name under different bounds (`impl Two<T: Copyable>`, `impl Two<T: Hashable>`), the method
+  name under different bounds (`impl Two<T is Copyable>`, `impl Two<T is Hashable>`), the method
   of one was not warned about when the other's changes `self`; each is now warned about on
   its own. A method that meets a requirement of a trait that is not a `view fn` (`fn name()
   -> int` of `trait Named`) was warned about too, and following the advice was an error
@@ -1039,7 +1050,7 @@ wrote into the cell, which then aborted the next `lock`. All three are now `'c' 
   `EachBlockGivingANameIsWarnedAboutOnItsOwn`, `AMethodThatMeetsARequirementKeepsItsMarker`;
   tests/Sema/ConcurrencyTests.cpp, `DerivedClassesThatCannotCrossAreReportedInSourceOrder`).
 - The messages about a generic type's `impl` blocks say what is true. A trait named as a type
-  in a block was told to use a type parameter bounded by it, `'<T: Named>'`, which the block
+  in a block was told to use a type parameter bounded by it, `'<T is Named>'`, which the block
   could not follow. In a type argument of a block's trait (`impl Conv<Named> for Box<T>`, and
   of a type that is not generic), in a method of an `impl ... for` block and in a block's
   `__init__` and `__deinit__` it is not a type, as before, but without the advice: a block
@@ -1047,13 +1058,13 @@ wrote into the cell, which then aborted the next `lock`. All three are now `'c' 
   for` block's methods have none of their own, an `__init__` takes its type's and a
   `__deinit__` takes nothing. In a method or `static fn` of a generic type's block, its
   signature, bounds and body, and the lambdas and type arguments written in it, the advice
-  names a parameter neither the block nor the method has (`'<U: Named>'` in `impl Box<T>`).
+  names a parameter neither the block nor the method has (`'<U is Named>'` in `impl Box<T>`).
   The block's own type parameter where a trait goes, as its trait (`impl T for Box<T>`) or as
-  a generic method's bound (`view fn m<U: T>`), is `'T' is a type parameter of the 'impl'
+  a generic method's bound (`view fn m<U is T>`), is `'T' is a type parameter of the 'impl'
   block for 'Box', not a trait`, not `unknown trait 'T'`, and as its trait written bare also
   when a trait is named `T`, once at the block, not `'int' is not a trait` at each instance
   (with type arguments, `impl Item<int> for Bag<Item>`, it is the trait, as before); `Show`
-  in a block's bounds (`impl Box<T: Show>`) is `'Show' is now 'Showable'`, as in a template's
+  in a block's bounds (`impl Box<T is Show>`) is `'Show' is now 'Showable'`, as in a template's
   bounds; and `Box<int>::nope<int>(1)`, for a `static fn` the instance does not have, is
   `'Box<int>' has no static function 'nope'`, as without the type arguments, not
   `'Box<int>::nope' is not generic and takes no type arguments` (src/Sema/SemaTraits.cpp,
@@ -1061,7 +1072,7 @@ wrote into the cell, which then aborted the next `lock`. All three are now `'c' 
 - An error at an importer's instance of another module's template showed the compiler's
   hidden qualifier in the names of that module and of the modules it imports, wherever the
   message spelled one by itself: the trait of a block whose bound the instance does not meet
-  (`'cv' is in 'impl Conv<$::collections::List<$lib::gen::Node>> for Box<T: Hashable>'`), a
+  (`'cv' is in 'impl Conv<$::collections::List<$lib::gen::Node>> for Box<T is Hashable>'`), a
   template in a field's type (`type argument 1 of '$::collections::List'`), a function the body
   calls (`'$lib::gen::helper' is not generic and takes no type arguments`). Each such name is
   its module's path now (`::collections::List<lib::gen::Node>`), wherever in a message it is,

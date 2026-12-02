@@ -1600,17 +1600,17 @@ async fn main() -> int {
 )pkn"},
     {"copy of `T`",
      By::Sema, "error",
-     "'T' is not 'Copyable': declare 'T: Copyable' to copy it",
+     "'T' is not 'Copyable': declare 'T is Copyable' to copy it",
      R"pkn(fn keep<T>(x: T) -> T { let k = x; return k; }
 fn main() -> int { return 0; }
 )pkn"},
     {"method or `static fn` of an `impl` block whose bound the instance does not meet (a method, a `static fn`, a method of two blocks, of a trait's block, a derived `clone`)",
      By::Sema, "error",
-     "no method 'get' on type 'List<Node>': 'get' is in 'impl List<T: Copyable>', and 'Node' is not 'Copyable'",
+     "no method 'get' on type 'List<Node>': 'get' is in 'impl List<T is Copyable>', and 'Node' is not 'Copyable'",
      R"pkn(class Node { key: int; }
 class List<T> { v: T; }
 impl List<T> { fn __init__(v: T) { self.v = move v; } }
-impl List<T: Copyable> { view fn get() -> T { return self.v; } }
+impl List<T is Copyable> { view fn get() -> T { return self.v; } }
 fn main() -> int {
   let l = List<Node>(Node(1));
   let n = l.get();
@@ -1619,11 +1619,11 @@ fn main() -> int {
 )pkn"},
     {"method or `static fn` of an `impl` block whose bound the instance does not meet (a method, a `static fn`, a method of two blocks, of a trait's block, a derived `clone`)",
      By::Sema, "error",
-     "'List<Node>' has no static function 'pair': 'pair' is in 'impl List<T: Copyable>', and 'Node' is not 'Copyable'",
+     "'List<Node>' has no static function 'pair': 'pair' is in 'impl List<T is Copyable>', and 'Node' is not 'Copyable'",
      R"pkn(class Node { key: int; }
 class List<T> { v: T; }
 impl List<T> { fn __init__(v: T) { self.v = move v; } }
-impl List<T: Copyable> { static fn pair(v: T) -> (T, T) { return (v, v); } }
+impl List<T is Copyable> { static fn pair(v: T) -> (T, T) { return (v, v); } }
 fn main() -> int {
   let p = List<Node>::pair(Node(1));
   return 0;
@@ -1631,12 +1631,12 @@ fn main() -> int {
 )pkn"},
     {"method or `static fn` of an `impl` block whose bound the instance does not meet (a method, a `static fn`, a method of two blocks, of a trait's block, a derived `clone`)",
      By::Sema, "error",
-     "no method 'get' on type 'List<Job>': 'get' is in 'impl List<T: Copyable>', and 'Job' is not 'Copyable'; and in 'impl List<T: Sendable>', and 'Job' is not 'Sendable'",
+     "no method 'get' on type 'List<Job>': 'get' is in 'impl List<T is Copyable>', and 'Job' is not 'Copyable'; and in 'impl List<T is Sendable>', and 'Job' is not 'Sendable'",
      R"pkn(class Node { key: int; }
 class Job { n: shared Node; }
 class List<T> { v: T; }
-impl List<T: Copyable> { view fn get() -> int { return 1; } }
-impl List<T: Sendable> { view fn get() -> int { return 2; } }
+impl List<T is Copyable> { view fn get() -> int { return 1; } }
+impl List<T is Sendable> { view fn get() -> int { return 2; } }
 fn main() -> int {
   let l = List<Node>(Node(1));
   let j = List<Job>(Job(Node(3)));
@@ -1645,12 +1645,12 @@ fn main() -> int {
 )pkn"},
     {"method or `static fn` of an `impl` block whose bound the instance does not meet (a method, a `static fn`, a method of two blocks, of a trait's block, a derived `clone`)",
      By::Sema, "error",
-     "no method 'name' on type 'Box<Node>': 'name' is in 'impl Named for Box<T: Copyable>', and 'Node' is not 'Copyable'",
+     "no method 'name' on type 'Box<Node>': 'name' is in 'impl Named for Box<T is Copyable>', and 'Node' is not 'Copyable'",
      R"pkn(class Node { key: int; }
 trait Named { view fn name() -> Str; }
 class Box<T> { v: T; }
 impl Box<T> { fn __init__(v: T) { self.v = move v; } }
-impl Named for Box<T: Copyable> { view fn name() -> Str { return "box"; } }
+impl Named for Box<T is Copyable> { view fn name() -> Str { return "box"; } }
 fn main() -> int {
   let a = Box<int>(1);
   let b = Box<Node>(Node(1));
@@ -1659,10 +1659,10 @@ fn main() -> int {
 )pkn"},
     {"method or `static fn` of an `impl` block whose bound the instance does not meet (a method, a `static fn`, a method of two blocks, of a trait's block, a derived `clone`)",
      By::Sema, "error",
-     "no method 'clone' on type 'List<Node>': 'clone' is in 'impl Cloneable for List<T: Cloneable>', and 'Node' is not 'Cloneable'",
+     "no method 'clone' on type 'List<Node>': 'clone' is in 'impl Cloneable for List<T is Cloneable>', and 'Node' is not 'Cloneable'",
      R"pkn(class Node { key: int; }
 class List<T> { v: T; }
-impl Cloneable for List<T: Cloneable> {}
+impl Cloneable for List<T is Cloneable> {}
 fn main() -> int {
   let l = List<Node>(Node(1));
   let c = l.clone();
@@ -1684,7 +1684,7 @@ fn main() -> int {
      By::Sema, "error",
      "'Node' does not implement trait 'Copyable', which 'twice' requires of 'T': a unique reference, a 'Str' or a task is move-only",
      R"pkn(class Node { key: int; }
-fn twice<T: Copyable>(x: T) -> (T, T) { return (x, x); }
+fn twice<T is Copyable>(x: T) -> (T, T) { return (x, x); }
 fn main() -> int {
   let d = twice(Node(2));
   return 0;

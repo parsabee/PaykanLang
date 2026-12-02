@@ -4,7 +4,7 @@ Generic classes and functions are written once for any type. A `Stack<T>` works 
 `Stack<int>`, a `Stack<Str>` or a `Stack<Task>`, each fully type-checked. This chapter
 shows how to declare and use them, gives `tasks` an undo history built on a generic stack,
 and then states the rules: type arguments, inference, how generic bodies are checked, and
-generics across modules. A type parameter's bounds (`<T: Showable>`) are covered in
+generics across modules. A type parameter's bounds (`<T is Showable>`) are covered in
 [Traits](06-traits.md); variance is not supported.
 
 ## Generic classes
@@ -72,7 +72,7 @@ fn indexOf<T>(xs: view T[], x: view T) -> int? {
   return None;
 }
 
-fn three<T: Cloneable>(x: T) -> T[3] {
+fn three<T is Cloneable>(x: T) -> T[3] {
   return [x.clone(), x.clone(), move x];
 }
 
@@ -103,14 +103,14 @@ A slice parameter (`view T[]`, see [Slices](09-arrays.md#slices)) takes `T` from
 array's elements, so `lastOf` works on an array of any type and length. `lastOf` returns a
 `view` of the caller's element, and `indexOf` an `int?` that is `None` when the value is
 not there. `three` makes its elements with `clone()`, which every `Cloneable` type has
-([Cloneable](06-traits.md#cloneable)), and requires it with a bound, `T: Cloneable`
+([Cloneable](06-traits.md#cloneable)), and requires it with a bound, `T is Cloneable`
 ([below](#how-generic-code-is-checked)): `[x; 3]` copies `x`, which a `Str` does not allow.
 [Inference](#inference) below gives the exact rules.
 
 ## How generic code is checked
 
 A type parameter can name the traits its type argument must implement, as a **bound**:
-`fn show<T: Showable>(x: T)` accepts only types with a `toString()`, and `io::println` is
+`fn show<T is Showable>(x: T)` accepts only types with a `toString()`, and `io::println` is
 declared just so. A trait such as `Showable` or `Hashable` is built in, and a program declares
 its own with `trait` (see [Traits](06-traits.md)). A call with a type that lacks the trait
 is an error at the call (`'Task' does not implement trait 'Named', which 'f' requires of
@@ -169,7 +169,7 @@ and two rules keep the template's meaning
   statement is the error `the result of 'f' (...) is not used` only when its callee's
   declaration writes its result with `!`. `self.items.pop();` in `cl::List<int ! E>`'s own
   code drops a `T` and is fine; `xs.pop();` in `main` drops an `int ! E` and is the error.
-- **A call through a bound has the trait's signature.** With `S: Source` and `trait Source {
+- **A call through a bound has the trait's signature.** With `S is Source` and `trait Source {
   view fn read() -> Str ! A | B; }`, `s.read()` is a `Str ! A | B` in every instance, also for
   an `S` whose `read()` declares fewer errors or none: its result converts to the trait's.
 
@@ -194,7 +194,7 @@ fn main() -> int {
 Error:
 
 ```
-error: 'T' is not 'Copyable': declare 'T: Copyable' to copy it
+error: 'T' is not 'Copyable': declare 'T is Copyable' to copy it
 ```
 
 A copy is any of these:
@@ -202,19 +202,19 @@ A copy is any of these:
 - a value read out of a borrow: a `view fn`'s field returned, or a `view` parameter's
   element returned, stored or passed by value (`... to return a copy`, `... to pass a
   copy`);
-- a `T` handed to a template that needs `T: Copyable` (`... for 'twice', which needs it`).
+- a `T` handed to a template that needs `T is Copyable` (`... for 'twice', which needs it`).
 
 Fix it where the value goes:
 - `move` it where it leaves, which works for every `T` (`self.v = move v;` in an
   `__init__`, `Res::Ok(move v)`);
-- declare `T: Copyable` where it is copied;
-- or put a copying method in a conditional `impl Box<T: Copyable>` block, which only the
-  instances meeting the bound have (`..., or put the method in 'impl Box<T: Copyable>'`).
+- declare `T is Copyable` where it is copied;
+- or put a copying method in a conditional `impl Box<T is Copyable>` block, which only the
+  instances meeting the bound have (`..., or put the method in 'impl Box<T is Copyable>'`).
   A call of it on another instance says which bound is not met: `no method 'get' on type
-  'Box<Node>': 'get' is in 'impl Box<T: Copyable>', and 'Node' is not 'Copyable'`, and for a
-  `static fn`, `'Box<Node>' has no static function 'of': 'of' is in 'impl Box<T:
+  'Box<Node>': 'get' is in 'impl Box<T is Copyable>', and 'Node' is not 'Copyable'`, and for a
+  `static fn`, `'Box<Node>' has no static function 'of': 'of' is in 'impl Box<T is
   Copyable>', ...`. A method that several conditional blocks have names each of them, and
-  so does one of a trait's block (`... is in 'impl Named for Box<T: Copyable>', ...`).
+  so does one of a trait's block (`... is in 'impl Named for Box<T is Copyable>', ...`).
 
 The message names the parameter as the code does, an `impl R<U>` block's `U` included.
 
@@ -234,34 +234,34 @@ named; the block's sends are then refused in that instance (`'Base' does not imp
 'Sendable' ... (of class 'Sub<Node>', derived from 'Base')`). Name the subclass's instance
 first.
 
-A parameter sent to another thread is reported the same way, by its missing `T: Sendable`
+A parameter sent to another thread is reported the same way, by its missing `T is Sendable`
 ([Sendable](06-traits.md#sendable)): a `T` given to a task, made `atomic shared` or `mutex`,
-returned from an `async fn` or handed to a template that needs `T: Sendable` (`'T' is not
-'Sendable': declare 'T: Sendable' to send it to a task`). A parameter bounded `Copyable` has
+returned from an `async fn` or handed to a template that needs `T is Sendable` (`'T' is not
+'Sendable': declare 'T is Sendable' to send it to a task`). A parameter bounded `Copyable` has
 no archetype, so what it sends is checked per instance.
 
 Only copies and sends are reported. Everything else an archetype lacks (`+`, `Str(x)`, a
 method) is checked per instance, as before. The check runs only when the module has no other
 error.
 
-A parameter bounded by a trait other than `Copyable` (`K: Hashable`, `T: Showable`,
-`T: ValueType`) is an archetype too, which meets the bound, whatever another archetype makes
-of its type arguments (`B: Into<Other<A>>` of an `Other<W: Copyable>`). Its copies are
+A parameter bounded by a trait other than `Copyable` (`K is Hashable`, `T is Showable`,
+`T is ValueType`) is an archetype too, which meets the bound, whatever another archetype makes
+of its type arguments (`B is Into<Other<A>>` of an `Other<W is Copyable>`). Its copies are
 checked the same way: a value type that holds a unique object is move-only, so
-`twice<T: ValueType>` copies only with `T: ValueType + Copyable`.
+`twice<T is ValueType>` copies only with `T is ValueType + Copyable`.
 
 A parameter bounded `Copyable` copies, so it is given a type that meets its bounds instead
 (`int`, `float`, `bool` or `Str`). A template whose `Copyable` parameter none of these meets is
-not checked. A conditional block bounded `Copyable` on a parameter (`impl Pair<A: Copyable,
+not checked. A conditional block bounded `Copyable` on a parameter (`impl Pair<A is Copyable,
 B>`) is checked with such a type there, and the archetypes elsewhere.
 
 A generic method or generic `static fn` ([Generic Methods](#generic-methods)) is checked
 once too, with an archetype for each of its own parameters and, in a generic type, for each
-of the type's: `view fn twice<U>(u: U) -> (U, U) { return (u, u); }` needs `U: Copyable`
+of the type's: `view fn twice<U>(u: U) -> (U, U) { return (u, u); }` needs `U is Copyable`
 whether or not anything calls it.
 
 What a copy needs is the code's own: a method's, its signature's, and a lambda's in it, a
-static fn's, a field's type, an enum's payload. A `T: Copyable` instance copies a `view` of
+static fn's, a field's type, an enum's payload. A `T is Copyable` instance copies a `view` of
 its type argument's form as the argument copies: with `T` = `shared Node`, the copy is the
 same object.
 
@@ -419,7 +419,7 @@ In [Modules and imports](15-modules.md), `tasks` is split into several files.
 ## Declaring a Generic Class
 
 ```pkn
-class Box<T: Copyable> {
+class Box<T is Copyable> {
   v: T;
   fn get() -> T      { return self.v; }
   fn set(v: T)       { self.v = v; }
@@ -429,7 +429,7 @@ impl Box<T> {
   fn __init__(v: T) { self.v = v; }
 }
 
-class Pair<K: Copyable, V: Copyable> {
+class Pair<K is Copyable, V is Copyable> {
   k: K;
   v: V;
   fn key() -> K   { return self.k; }
@@ -475,8 +475,8 @@ impl Keyed<K> for Pair<K, V> {}   // met by Pair's own key()
 - Its methods are checked when the class is instantiated, like the class body's: a
   method name already in the class is reported for `Box<int>`, the instantiation.
 - `impl Keyed<K> for Pair<K, V>` makes every instantiation implement the trait:
-  `Pair<Str, int>` implements `Keyed<Str>`, and meets a `T: Keyed<Str>` bound. Listed in
-  the class's header, `class Pair<K: Copyable, V: Copyable> is Keyed<K>`, it means the same.
+  `Pair<int, bool>` implements `Keyed<int>`, and meets a `T is Keyed<int>` bound. Listed in
+  the class's header, `class Pair<K is Copyable, V is Copyable> is Keyed<K>`, it means the same.
 - The class's `__init__` goes in one (it cannot be in the class body, see
   [Classes](05-classes.md)): `Box(3)` infers `T` from it.
 - A generic class's `impl` block can have `static fn`s; one is called on an
@@ -569,8 +569,8 @@ n=21 2.5 7 seven
   `Box::withTag<Str>(7, "seven")` is an error that asks for `Box`'s (`'Box::withTag' is a
   function of the generic class 'Box': write 'Box<...>::withTag(...)' with its type
   arguments`).
-- **Bounds** work as on a free function: `view fn slot<K: Hashable>(k: view K) -> int`.
-  One may name the type's parameters: `view fn of<U: Keyed<T>>(u: view U) -> T` in an
+- **Bounds** work as on a free function: `view fn slot<K is Hashable>(k: view K) -> int`.
+  One may name the type's parameters: `view fn of<U is Keyed<T>>(u: view U) -> T` in an
   `impl Slot<T>` block.
 - **Names.** A method's own type parameter may not be named like a type or like a type
   parameter of its `impl` block (`type parameter 'T' of generic method 'map' shadows type
@@ -659,7 +659,7 @@ generic`). No requirement is generic, so a generic method meets none: `method 'm
   function; a generic function cannot be a function value yet (wrap a call to it in a
   lambda)`. A method is never a value.
 - **A way to bound the type's own parameters.** A method adds type parameters; a bound on
-  `T` goes on the type or on a conditional `impl` block (`impl Box<T: Showable>`), whose
+  `T` goes on the type or on a conditional `impl` block (`impl Box<T is Showable>`), whose
   generic methods are on the instances that meet it. Two blocks may give one name under
   different bounds, as for any method; an instance that meets both reports the clash
   (`class 'Two<int>' already has a method 'which'`).
@@ -768,7 +768,7 @@ parameter name` (`T = 3;` in a body `... as a variable`), for each instantiation
 Tuples and optionals work inside templates and as type arguments:
 
 ```pkn
-class Pair<A: Copyable, B: Copyable> {
+class Pair<A is Copyable, B is Copyable> {
   p: (A, B);
   fn swap() -> (B, A) { return (self.p.1, self.p.0); }
 }
@@ -788,7 +788,7 @@ m = ident<Node?>(n);               // optional type argument
 
 A tuple type argument is a value like any tuple: `Box<(int, Str)>`'s field
 holds the tuple's elements in place, a `T` parameter is a copy of one, and a
-tuple meets a `T: Showable` bound when its elements do (`(int, Str)` does, a tuple
+tuple meets a `T is Showable` bound when its elements do (`(int, Str)` does, a tuple
 holding a function value does not).
 
 Because each instantiation is checked separately, a `T?` in a template is
@@ -1003,13 +1003,13 @@ d = gen::Box<int>(1);     // the same class as c's
 | Error inside an instantiation | any ordinary error in a body, reported with the instantiation note |
 | A result dropped in an instance | an expression statement whose callee writes its result with `!` (`-> U ! E`): `the result of 'f' ('int ! E') is not used: ...`, with the instantiation note; one whose callee writes a `T` bound to a result is not reported ([Errors](20-errors.md#rule-2-a-result-is-not-dropped)) |
 | A type parameter in an error set | `-> U ! E` with `E` a type parameter: `an error set cannot name a type parameter ('E') yet` |
-| A conditional block's method on another instance | a method or `static fn` of an `impl Box<T: Copyable>` block, called on a `Box<Node>`: `no method 'get' on type 'Box<Node>': 'get' is in 'impl Box<T: Copyable>', and 'Node' is not 'Copyable'` |
-| Copy of a parameter without bounds | a template's copy of an unbounded `T`, used or not: `'T' is not 'Copyable': declare 'T: Copyable' to copy it` ([The archetype check](#the-archetype-check)) |
-| Send of a parameter without bounds | a template's send of a `T` not bounded `Sendable`, used or not: `'T' is not 'Sendable': declare 'T: Sendable' to send it to a task` ([The archetype check](#the-archetype-check)) |
+| A conditional block's method on another instance | a method or `static fn` of an `impl Box<T is Copyable>` block, called on a `Box<Node>`: `no method 'get' on type 'Box<Node>': 'get' is in 'impl Box<T is Copyable>', and 'Node' is not 'Copyable'` |
+| Copy of a parameter without bounds | a template's copy of an unbounded `T`, used or not: `'T' is not 'Copyable': declare 'T is Copyable' to copy it` ([The archetype check](#the-archetype-check)) |
+| Send of a parameter without bounds | a template's send of a `T` not bounded `Sendable`, used or not: `'T' is not 'Sendable': declare 'T is Sendable' to send it to a task` ([The archetype check](#the-archetype-check)) |
 | Inference failure / ambiguity | see [Inference](#inference) |
 | Instantiation depth exceeded | self-instantiation with a growing argument, 17 deep: `instantiating 'Bad<…>' exceeds the maximum instantiation depth (16); a generic class may not instantiate itself with an ever-growing type argument` |
 | Instantiation name too long | an instantiation inside one of its own template's that grows its type arguments from that one's, and a name over 4,096 characters, `n: C<(T, T, T)>?`: `instantiating 'C<((((((int, …' inside an instantiation of 'C' exceeds the maximum instantiation name length (4096 characters; this one has 4374); a generic class may not instantiate itself with an ever-growing type argument` |
-| Bounds that grow their own instance | a bound that names an instance of its own template with a growing argument, checked before the instance is made, at a use: `class G<W: Conv<G<(W, int)>>>`, `checking the bounds of 'G<…>' exceeds the maximum instantiation depth (16); a generic class may not name itself in its bounds with an ever-growing type argument`; growing faster, `G<(W, W, W)>`, a name over 4,096 characters with an argument nested more deeply than the first's: `checking the bounds of 'G<(((((((N, N, N), …' inside a check of the bounds of 'G' exceeds the maximum instantiation name length (4096 characters; this one has 8748); …` |
+| Bounds that grow their own instance | a bound that names an instance of its own template with a growing argument, checked before the instance is made, at a use: `class G<W is Conv<G<(W, int)>>>`, `checking the bounds of 'G<…>' exceeds the maximum instantiation depth (16); a generic class may not name itself in its bounds with an ever-growing type argument`; growing faster, `G<(W, W, W)>`, a name over 4,096 characters with an argument nested more deeply than the first's: `checking the bounds of 'G<(((((((N, N, N), …' inside a check of the bounds of 'G' exceeds the maximum instantiation name length (4096 characters; this one has 8748); …` |
 | Instantiation name clash | this module's `Box<Str>` and an imported template's (also one a library's private template makes, `::collections`' `_Table<int, int>`), or an imported class `Box<int>`: one error, at this module's own instantiation, with notes at the other template's declaration and instantiation, or at the import |
 | Instantiation named like a function | this module's generic function named like an imported template, both instantiated with the same arguments (`fn Buffer<T>` and `mem::Buffer<int>`): one error, either way round: `instantiation 'Buffer<int>' of '::memory::Buffer' conflicts with the instantiation 'Buffer<int>' of the generic function 'Buffer'` at the type's request when the function's instance comes first, `instantiation 'Buffer<int>' conflicts with an imported function of the same name` at the function's request after a struct's or a class's, and `function 'Buffer<int>' conflicts with an imported type of the same name` at the function after an enum's or when its own signature makes the type (`fn Buffer<T>(x: T) -> mem::Buffer<T>`) |
 

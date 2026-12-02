@@ -217,10 +217,10 @@ TEST(Struct, ImplBlocksTraitsAndGenerics) {
     impl Hashable for Point { view fn hash() -> int { return (self.x * 31 + self.y).hash(); } }
     trait Named { view fn name() -> Str; }
     impl Named for Point { view fn name() -> Str { return "Point"; } }
-    fn show<T: Showable>(x: view T) -> Str { return x.toString(); }
-    fn twice<T: ValueType + Copyable>(x: T) -> (T, T) { return (x, x); }
-    fn greet<T: Named>(x: view T) -> Str { return x.name(); }
-    fn hashOf<T: Hashable>(x: view T) -> bool { return x.hash() == x.hash(); }
+    fn show<T is Showable>(x: view T) -> Str { return x.toString(); }
+    fn twice<T is ValueType + Copyable>(x: T) -> (T, T) { return (x, x); }
+    fn greet<T is Named>(x: view T) -> Str { return x.name(); }
+    fn hashOf<T is Hashable>(x: view T) -> bool { return x.hash() == x.hash(); }
     class Box<T> { v: T; view fn get() -> view T { return self.v; } fn set(v: T) { self.v = move v; } }
     impl Box<T> { fn __init__(v: T) { self.v = move v; } }
     fn pick<T>(first: bool, a: T, b: T) -> T { return if first then a else b; }
@@ -326,8 +326,8 @@ TEST(Struct, GenericStructsInstantiateLikeClasses) {
     fn sumInts(p: view Pair<int, int>) -> int { return p.a + p.b; }
     fn firstOf<A, B>(p: view Pair<A, B>) -> view A { return p.a; }
     fn mkBox<T>(v: T) -> Box<T> { return Box(move v); }
-    fn greet<T: Named>(x: view T) -> Str { return x.name(); }
-    fn show<T: Showable>(x: view T) -> Str { return x.toString(); }
+    fn greet<T is Named>(x: view T) -> Str { return x.name(); }
+    fn show<T is Showable>(x: view T) -> Str { return x.toString(); }
     fn main() -> int {
       p = Pair(1, "one");               // inferred Pair<int, Str>
       q: Pair<int, Str> = Pair<int, Str>(2, "two");

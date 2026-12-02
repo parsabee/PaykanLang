@@ -389,7 +389,7 @@ std::string Sema::isListFix(const std::string &type,
   const auto *cd = ast::dyn_cast<ast::ClassDecl>(d);
   if (!ast::traitListOf(d).empty())
     return "add '" + trait + "' to " + nameOf(d) + "'s 'is' list";
-  // The header as written, with the list: `class Box<T: Showable> : Base is
+  // The header as written, with the list: `class Box<T is Showable> : Base is
   // Cloneable`.
   std::string h = cd && cd->isFinal() ? "final " : "";
   h += std::string(declKindWord(d)) + " " + nameOf(d);
@@ -401,7 +401,7 @@ std::string Sema::isListFix(const std::string &type,
     (h += i ? ", " : "<") += *params[i];
     if (i < bounds.size())
       for (size_t j = 0; j < bounds[i].size(); ++j)
-        (h += j ? " + " : ": ") += typeName(bounds[i][j]);
+        (h += j ? " + " : " is ") += typeName(bounds[i][j]);
   }
   if (!params.empty())
     h += ">";

@@ -685,7 +685,7 @@ TEST(Enum, GenericEnumDeclarationsChecked) {
   }
   // A bound is checked where the enum is instantiated.
   auto r = semaCheck("trait Named { view fn name() -> Str; }\n"
-                     "enum Tagged<T: Named> { One(v: T) }\n" +
+                     "enum Tagged<T is Named> { One(v: T) }\n" +
                      wrapMain("t = Tagged::One(3);"));
   EXPECT_NE(r.Diagnostics.find("'int' does not implement trait 'Named', which "
                                "'Tagged' requires of 'T'"),

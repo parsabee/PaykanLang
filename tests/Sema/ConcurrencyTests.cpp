@@ -1135,7 +1135,7 @@ fn main() -> int {
 // `Copyable` is structural: numbers, `bool`, `char`, an `atomic` handle's
 // value, a function value (its copies share its closure), and an enum,
 // tuple or struct of Copyable parts (a struct's `shared` field counts) meet
-// a `T: Copyable` bound, and so does a `shared` reference, which binds `T`
+// a `T is Copyable` bound, and so does a `shared` reference, which binds `T`
 // to its form (#368, tests/Sema/QualifiedPartTests.cpp).  A unique class, a
 // `Str`, and a struct holding a unique reference do not, with the reason;
 // and `impl Copyable for X` is an error.
@@ -1144,7 +1144,7 @@ TEST(Concurrency, CopyableIsAStructuralBound) {
 struct Point { x: int; y: int; }
 struct Alias { s: shared Node; n: int; }
 enum Color { Red, Green }
-fn twice<T: Copyable>(x: T) -> (T, T) { return (x, x); }
+fn twice<T is Copyable>(x: T) -> (T, T) { return (x, x); }
 fn main() -> int {
   let a = twice(1);
   let b = twice(Point(1, 2));
@@ -1165,7 +1165,7 @@ fn main() -> int {
   auto r = semaCheck(R"(class Node { id: int; }
 class Named { tag: Str; n: int; }
 struct Pair { left: Node; n: int; }
-fn twice<T: Copyable>(x: T) -> (T, T) { return (x, x); }
+fn twice<T is Copyable>(x: T) -> (T, T) { return (x, x); }
 impl Copyable for Named {}
 fn main() -> int {
   let d = twice(Named("d", 2));
@@ -1619,7 +1619,7 @@ TEST(Concurrency, ParallelForReductionsAreOnlyAccumulated) {
 TEST(Concurrency, ABodyCheckedAtItsFirstUseIsItsOwn) {
   auto r = semaCheck(R"(class C { x: int; }
 fn sq(x) => x * x;
-fn same<T: Copyable>(x: T) => x;
+fn same<T is Copyable>(x: T) => x;
 fn twice(x) => x + x;
 fn main() -> int {
   s = 0;
@@ -1672,7 +1672,7 @@ TEST(Concurrency, ParallelForAtomicWarningComesBeforeAContinue) {
 
 // An instantiation of a generic `async fn` is `async`.
 TEST(Concurrency, AGenericAsyncFunctionStartsATask) {
-  auto r = semaCheck(R"(async fn t<T: Copyable>(x: T) -> int { return 1; }
+  auto r = semaCheck(R"(async fn t<T is Copyable>(x: T) -> int { return 1; }
 fn main() -> int {
   parallel for i in 0..2 {
     let a = t(i);
@@ -2597,7 +2597,7 @@ TEST(Concurrency, AnInferredCallGivesACellOfAnArrayToACellOnly) {
   auto r = semaCheck(
       R"(fn total<T>(tag: T, c: atomic int[2]) -> int { return c[0] + c[1]; }
 fn id<T>(x: T) -> T { return x; }
-fn show<T: Showable>(x: view T) -> Str { return x.toString(); }
+fn show<T is Showable>(x: view T) -> Str { return x.toString(); }
 fn three<T>(tag: T, c: atomic int[3]) -> int { return c[2]; }
 class Box<T> { v: T; }
 impl Box<T> {
@@ -3063,7 +3063,7 @@ fn main() -> int {
 }
 
 TEST(Concurrency, AnOptionalHandleIsNotMatchedOrClonedYet) {
-  auto r = semaCheck(R"(fn none<T: Copyable>() -> T? { return None; }
+  auto r = semaCheck(R"(fn none<T is Copyable>() -> T? { return None; }
 fn main() -> int {
   v = none<atomic int>();
   x = v.clone();
@@ -3434,7 +3434,7 @@ impl Hashable for Gate {
 }
 class GBox<T> { v: T; c: mutex Counts; }
 impl GBox<T> {
-  view fn via<U: Hashable>(x: view U) -> int {
+  view fn via<U is Hashable>(x: view U) -> int {
     r = 0;
     lock self.c as k: inout { r = x.hash(); }
     return r;

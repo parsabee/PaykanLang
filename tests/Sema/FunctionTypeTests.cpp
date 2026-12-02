@@ -374,8 +374,8 @@ fn main() -> int {
 
 TEST(FunctionType, NotAnObjectNorShowNorHashable) {
   auto r = semaCheck(R"(import ::io;
-fn show<T: Showable>(x: view T) -> Str { return x.toString(); }
-fn hashOf<T: Hashable>(x: view T) -> int { return x.hash(); }
+fn show<T is Showable>(x: view T) -> Str { return x.toString(); }
+fn hashOf<T is Hashable>(x: view T) -> int { return x.hash(); }
 fn main() -> int {
   f = fn() -> int { return 1; };
   g = f;
@@ -513,14 +513,14 @@ fn main() -> int {
 
 // A function value is Copyable (#369): its copies share its closure, so it is
 // copied, captured, stored and cloned as a number is, and meets a
-// `T: Copyable` bound, alone or in a struct, a tuple or an array.  A
+// `T is Copyable` bound, alone or in a struct, a tuple or an array.  A
 // function type takes no qualifier.
 TEST(FunctionType, ValuesAreCopyable) {
   auto ok = semaCheck(R"(
 struct Op { name: int; f: (int) -> int; }
 fn square(x: int) -> int { return x * x; }
 fn twice(f: (int) -> int) -> (int) -> int { return fn(x: int) -> int { return f(f(x)); }; }
-fn both<T: Copyable>(x: T) -> (T, T) { return (x, x); }
+fn both<T is Copyable>(x: T) -> (T, T) { return (x, x); }
 fn main() -> int {
   n = 2;
   let add = fn(x: int) -> int { return x + n; };

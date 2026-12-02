@@ -352,7 +352,7 @@ import ::collections as cl;
 
 class Node { id: int; }
 
-fn twice<T: Copyable>(x: T) -> (T, T) { return (x, x); }
+fn twice<T is Copyable>(x: T) -> (T, T) { return (x, x); }
 
 fn main() -> int {
   let s: shared mutable Node = Node(1);
@@ -405,7 +405,7 @@ Output:
   arguments also come from the slot's type (`h: Box<shared Node> = Box(Node(1))`).
 - **A borrow of a type argument's form** (`view T`, `inout T` with T = `shared Node`) reads as
   that form, so the template's code may keep a copy of it or trade it for another
-  (`mem::replace`). Under `T: Copyable` the copy is the reference itself: a `view fn`'s
+  (`mem::replace`). Under `T is Copyable` the copy is the reference itself: a `view fn`'s
   field returned, a `view T` stored or returned, and its clone are the same object
   ([The archetype check](13-generics.md#the-archetype-check)). it takes a reference of exactly that form, through each
   branch of a conditional, or, for a `view`, a fresh unique value (`Node(1)`, a unique
@@ -1706,7 +1706,7 @@ struct Ref {
   n: shared mutable Node;
 }
 
-fn twice<T: Copyable>(v: T) -> (T, T) { return (v, v); }
+fn twice<T is Copyable>(v: T) -> (T, T) { return (v, v); }
 
 fn main() -> int {
   let p = twice(Point(1, 2));
@@ -1735,7 +1735,7 @@ class Node {
 
 impl Copyable for Node {}
 
-fn twice<T: Copyable>(v: T) -> (T, T) { return (v, v); }
+fn twice<T is Copyable>(v: T) -> (T, T) { return (v, v); }
 
 fn main() -> int {
   let d = twice(Node(2));
@@ -1826,7 +1826,7 @@ that the finished feature needs; what `parallel for` costs, and why, is in
   N` with `N` a class is an error that names the two forms an object crosses in, `atomic
   shared N` and `mutex N`.
 - `Copyable` is a built-in, structural trait: numbers, `bool`, `char`, `shared` references,
-  handles and values of such parts. `T: Copyable` bounds a template; `impl Copyable for X`
+  handles and values of such parts. `T is Copyable` bounds a template; `impl Copyable for X`
   is an error. A move-only value read from a place flows into an owning slot by `move`, a
   `clone()` or a borrow only ([Ownership transfers](16-memory.md#ownership-transfers)).
 
@@ -2127,5 +2127,5 @@ one.
 | Atomic read and write | `hits = hits * 2 + 1`, `hits *= 2`, `hits.load()`, `atomic Str`, an `atomic` field in a struct, `hits += 1.5` on an `atomic int` |
 | A mutex's contents | `counts.total` outside a `lock`; `await` or a `lock` in a `lock` block; `raise`, or a `try` that may pass an error up, in a `lock` block; `lock n` of what is not a `mutex`; `mutex int` |
 | Calls in a `lock` block | `record(counts)` where `record` takes a lock, runs a `parallel for`, awaits or reads input, itself or through its calls; `f(1)` with `f` a function value; `b.size()` on a class another module may extend |
-| `Copyable` | `impl Copyable for X`; `twice(Node(2))` with `twice<T: Copyable>` |
+| `Copyable` | `impl Copyable for X`; `twice(Node(2))` with `twice<T is Copyable>` |
 | Copy rule ([Ownership transfers](16-memory.md#ownership-transfers)) | `let b = a` with `a` a unique `Node`; `take(a)`; `let s: shared Node = a`; `[Node(1); 3]` |

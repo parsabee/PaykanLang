@@ -1,5 +1,5 @@
 // ERROR: 'float' does not implement trait 'Hashable', which 'H' requires of 'T'
-struct H<T: Hashable> {
+struct H<T is Hashable> {
   v: T;
 }
 fn main() -> int {

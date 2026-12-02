@@ -33,7 +33,7 @@ fn sum(p: view Pair<int, int>) -> int {
 fn firstOf<A, B>(p: view Pair<A, B>) -> view A {
   return p.a;
 }
-fn hashOf<T: Hashable>(x: view T) -> int {
+fn hashOf<T is Hashable>(x: view T) -> int {
   return x.hash();
 }
 

@@ -25,7 +25,7 @@ struct Pixel {
   a: f32;
 }
 
-class Box<T: Copyable> {
+class Box<T is Copyable> {
   v: T;
 }
 impl Box<T> {

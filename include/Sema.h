@@ -1333,7 +1333,7 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// not a type, advises after it: a type parameter bounded by the trait,
   /// named as the function the type is written in can declare one (in a
   /// method or `static fn` of an `impl` block, a name neither the block
-  /// nor the method uses, `<U: Named>` in `impl Box<T>`); "" where none
+  /// nor the method uses, `<U is Named>` in `impl Box<T>`); "" where none
   /// can be declared, in a block's trait, in a method of an `impl ... for`
   /// block, and in a block's `__init__` and `__deinit__`.  It changes
   /// nothing.
@@ -2970,7 +2970,7 @@ private:
   /// Why the instance @p instName has no method @p member (no `static fn`,
   /// with @p statics) although its template declares one: each `impl` block
   /// that has it, a trait's too, has a bound the instance's arguments do not
-  /// meet (`get` of `impl List<T: Copyable>` on a `List<Node>`).  The text
+  /// meet (`get` of `impl List<T is Copyable>` on a `List<Node>`).  The text
   /// after "no method ... on type ...": "" when no block has the member, or
   /// one that has it is the instance's.  Reports nothing.
   std::string unmetBlockOf(const std::string &instName,
@@ -3387,7 +3387,7 @@ private:
   bool namesTemplate(const std::string &name, size_t args,
                      ast::SourceLocation loc);
   /// Check the bounds of @p im, an `impl` block of a template
-  /// (`impl List<T: Cloneable>`): each is a built-in trait, as that trait is
+  /// (`impl List<T is Cloneable>`): each is a built-in trait, as that trait is
   /// written.  No instance changes what a bound names, so one that names
   /// nothing is reported here, once, however many instances there are; its
   /// block is no part of the template, and joins none of them.
@@ -3397,7 +3397,7 @@ private:
   /// Reports nothing.
   std::optional<TraitRef> implBound(const ast::Type *b) const;
   /// Whether the type arguments @p args of an instance meet the bounds of
-  /// its template's `impl` block @p im (`impl List<T: Cloneable>`), which
+  /// its template's `impl` block @p im (`impl List<T is Cloneable>`), which
   /// is part of the instance only then.  Reports nothing: it is asked once
   /// for each instance.
   bool implBoundsHold(const ast::ImplDecl *im,
@@ -3554,7 +3554,7 @@ private:
   /// it does for each use); one that names a parameter is checked by
   /// checkBoundArgument.  Reports at @p loc the first that is wrong.  What
   /// a type argument that names a parameter is as a type is each use's,
-  /// with the arguments it gives (`Conv<Other<A>>` of an `Other<W:
+  /// with the arguments it gives (`Conv<Other<A>>` of an `Other<W is
   /// Copyable>`): no stand-in is put for a parameter, and nothing is
   /// instantiated for one.  @p block and @p method as for resolveTraitRef,
   /// for the bound of a generic method or `static fn` of @p block.
@@ -3620,7 +3620,7 @@ private:
   /// archetype check"): each template of this module once more, with an
   /// archetype (a move-only class, `%T`) for each type parameter without
   /// bounds and a type meeting them for each with bounds.  A copy of an
-  /// archetype in the template's own code is a missing `T: Copyable`, which
+  /// archetype in the template's own code is a missing `T is Copyable`, which
   /// an instance with `int` never shows.  Everything else it finds, and
   /// everything it makes, is dropped (src/Sema/SemaArchetypes.cpp).
   /// Returns false after reporting a copy.
@@ -3642,11 +3642,11 @@ private:
   /// an archetype, and those with a stand-in no other code asked for): none
   /// is in the module's code, so none is in its interface.
   StringSet ArchetypeMade;
-  /// In the archetype check, a copy of @p ty at @p loc that only `T:
+  /// In the archetype check, a copy of @p ty at @p loc that only `T is
   /// Copyable` would allow, when @p ty holds the archetype of a type
   /// parameter `T` of the template whose code is being checked: recorded
-  /// as "'T' is not 'Copyable': declare 'T: Copyable' " + @p what.
-  /// @p view: the copy is of a value read out of a borrow, which `T:
+  /// as "'T' is not 'Copyable': declare 'T is Copyable' " + @p what.
+  /// @p view: the copy is of a value read out of a borrow, which `T is
   /// Copyable` allows when T is what shares storage.
   void noteArchetypeCopy(ast::SourceLocation loc, const ast::Type *ty,
                          const std::string &what, bool view = false);
@@ -3669,7 +3669,7 @@ private:
   bool MemoryModule = false;
   /// In the archetype check, @p ty does not cross at @p loc because it
   /// holds such an archetype, of a type parameter `T`: recorded as "'T' is
-  /// not 'Sendable': declare 'T: Sendable' " + @p what.
+  /// not 'Sendable': declare 'T is Sendable' " + @p what.
   void noteArchetypeSend(ast::SourceLocation loc, ast::Type *ty,
                          const std::string &what);
   /// The instantiations being made (their fields, signatures and `impl`
@@ -3724,7 +3724,7 @@ private:
                           ast::SourceLocation loc);
   /// The bound checks under way, innermost last, each a template and its
   /// arguments (checkBounds).  A bound that names its own template's
-  /// instance (`class Other<W: Conv<Other<W>>>`) makes that instance while
+  /// instance (`class Other<W is Conv<Other<W>>>`) makes that instance while
   /// the instance's bounds are checked: the check under way decides them.
   std::vector<std::pair<const ast::Decl *, std::vector<ast::Type *>>>
       BoundChecksUnderWay;
@@ -3732,7 +3732,7 @@ private:
   /// instance with @p args inside checks of its own that it is too deep
   /// in, or grew too long a name from (kMaxInstantiationDepth,
   /// kMaxGrowingInstantiationName): its bounds name it with an ever-growing
-  /// type argument (`class G<W: Conv<G<(W, int)>>>`), and each check asks
+  /// type argument (`class G<W is Conv<G<(W, int)>>>`), and each check asks
   /// for the next before any instance is made (checkBounds).  False, with
   /// nothing reported, for one inside a first check of @p tmpl that such a
   /// check inside was stopped in (StoppedBoundGrowth).
@@ -4205,7 +4205,7 @@ private:
   };
   std::vector<BufferElementCheck> BufferElementChecks;
   bool checkBufferElements();
-  /// A bounded `impl` block (`impl Box<T: Cloneable>`) of an instance made
+  /// A bounded `impl` block (`impl Box<T is Cloneable>`) of an instance made
   /// before what its bounds ask could be told: before the module's `impl`
   /// blocks were recorded, or while another instance was being made, its
   /// fields not all known.  The block joins the instance, when its bounds
@@ -4369,7 +4369,7 @@ private:
   /// passed by value), is a copy a type argument allows (#368): in a
   /// template's code, a reference held in a Copyable form a type argument
   /// gave (T = `shared Node`), or a value of a Copyable type argument.  The
-  /// template's `T: Copyable` copies it, for every instance.
+  /// template's `T is Copyable` copies it, for every instance.
   bool copiesArgumentForm(const ast::Expr *e, ast::Type *ty);
   /// While alive, CurrentTypeParams is @p params: a template's declarations
   /// (its fields, its parameters, its methods' and `static fn`s') are

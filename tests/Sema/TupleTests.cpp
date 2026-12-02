@@ -257,8 +257,8 @@ TEST(Tuple, PrintedAndShown) {
 
 TEST(Tuple, SatisfiesAShowBound) {
   auto r = semaCheck(R"(
-    fn show<T: Showable>(x: view T) -> Str { return x.toString(); }
-    class Box<T: Showable> {
+    fn show<T is Showable>(x: view T) -> Str { return x.toString(); }
+    class Box<T is Showable> {
       item: T;
       view fn text() -> Str { return self.item.toString(); }
     }

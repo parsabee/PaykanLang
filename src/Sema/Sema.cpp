@@ -1402,7 +1402,7 @@ std::string Sema::traitTypeAdvice(const std::string &trait,
     for (size_t n = 1; taken(param); ++n)
       param = n < 4 ? std::string(1, "TUVW"[n]) : "T" + std::to_string(n - 3);
   }
-  return " (use a type parameter bounded by it: '<" + param + ": " + trait +
+  return " (use a type parameter bounded by it: '<" + param + " is " + trait +
          ">')";
 }
 
@@ -5933,7 +5933,7 @@ bool Sema::visitTranslationUnit(ast::TranslationUnit *node) {
     ok = false;
 
   // Each of the module's templates once more, with a move-only class for
-  // each parameter without bounds: its copies need `T: Copyable` (#368).
+  // each parameter without bounds: its copies need `T is Copyable` (#368).
   if (ok && !hasErrors() && !checkCrossedClasses(node))
     ok = false;
   if (ok && !hasErrors() && !checkArchetypes())

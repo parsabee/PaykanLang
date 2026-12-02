@@ -189,13 +189,13 @@ fn main() -> int {
 }
 
 // A by-value `T` (or `T?`) parameter binds T to a `shared` argument's form,
-// so a shared reference meets `T: Copyable`; a unique argument beside it
+// so a shared reference meets `T is Copyable`; a unique argument beside it
 // joins that form; a borrow binds the plain type.
 TEST(QualifiedPart, InferenceBindsASharedForm) {
   auto r = semaCheck(R"(class Node { v: int; }
-fn twice<T: Copyable>(x: T) -> (T, T) { return (x, x); }
+fn twice<T is Copyable>(x: T) -> (T, T) { return (x, x); }
 fn pick<T>(a: T, b: T) -> T { return a; }
-fn maybe<T: Copyable>(x: T?) -> (T?, T?) { return (x, x); }
+fn maybe<T is Copyable>(x: T?) -> (T?, T?) { return (x, x); }
 fn look<T>(x: view T) -> int { return 0; }
 fn main() -> int {
   s: shared Node = Node(1);
@@ -210,7 +210,7 @@ fn main() -> int {
 )");
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
   auto bad = semaCheck(R"(class Node { v: int; }
-fn twice<T: Copyable>(x: T) -> (T, T) { return (x, x); }
+fn twice<T is Copyable>(x: T) -> (T, T) { return (x, x); }
 fn main() -> int {
   p = twice(Node(1));
   return 0;
@@ -300,7 +300,7 @@ fn main() -> int {
 // object, which Node cannot.
 TEST(QualifiedPart, TheCloneOfASharedTypeArgumentIsItsCopy) {
   auto r = semaCheck(R"(class Node { v: int; }
-fn dup<T: Cloneable>(x: view T) -> T { return x.clone(); }
+fn dup<T is Cloneable>(x: view T) -> T { return x.clone(); }
 fn main() -> int {
   s: shared mutable Node = Node(1);
   c = dup<shared mutable Node>(s);
@@ -356,7 +356,7 @@ TEST(QualifiedPart, ABorrowOfATypeArgumentsFormTakesThatForm) {
 class Node { id: int; }
 fn grab<T>(a: T, x: inout T) -> T { return x; }
 fn put<T>(slot: inout T, v: T) { slot = v; }
-fn dup<T: Cloneable>(x: view T) -> T { return x.clone(); }
+fn dup<T is Cloneable>(x: view T) -> T { return x.clone(); }
 fn main() -> int {
   s: shared mutable Node = Node(1);
   u: mutable Node = Node(2);
@@ -388,7 +388,7 @@ fn main() -> int {
        "mutable'"});
   auto fine = semaCheck(R"(import ::memory as mem;
 class Node { id: int; }
-fn dup<T: Cloneable>(x: view T) -> T { return x.clone(); }
+fn dup<T is Cloneable>(x: view T) -> T { return x.clone(); }
 fn main() -> int {
   m: shared mutable Node = Node(5);
   let back = mem::replace(m, Node(6));
@@ -442,8 +442,8 @@ fn main() -> int {
 // type, and an inferred result keeps its value's form.
 TEST(QualifiedPart, InferenceSeesThePartsForms) {
   auto r = semaCheck(R"(class Node { id: int; }
-fn head<T: Cloneable>(xs: view T[]) -> T { return xs[0].clone(); }
-fn first<T: Copyable>(t: (T, int)) -> T { return t.0; }
+fn head<T is Cloneable>(xs: view T[]) -> T { return xs[0].clone(); }
+fn first<T is Copyable>(t: (T, int)) -> T { return t.0; }
 fn call<T>(f: (T) -> int, x: T) -> int { return f(move x); }
 fn read(n: shared Node) -> int { return n.id; }
 fn same(n: shared Node) => n;
@@ -469,7 +469,7 @@ fn main() -> int {
 TEST(QualifiedPart, OnlyAFreshValueTakesABorrowsForm) {
   auto r = semaCheck(R"(class Node { id: int; }
 class H { n: Node; m: shared mutable Node; }
-fn dup<T: Cloneable>(x: view T) -> T { return x.clone(); }
+fn dup<T is Cloneable>(x: view T) -> T { return x.clone(); }
 fn giveRO(r: shared Node) -> shared Node { return r; }
 fn getH(h: shared mutable H) -> shared mutable H { return h; }
 fn slot(xs: inout shared Node[2]) -> inout Node { return xs[0]; }
@@ -500,7 +500,7 @@ fn main() -> int {
        "change "
        "it); its field 'm' cannot be passed to 'inout' parameter 's'"});
   auto fine = semaCheck(R"(class Node { id: int; }
-fn dup<T: Cloneable>(x: view T) -> T { return x.clone(); }
+fn dup<T is Cloneable>(x: view T) -> T { return x.clone(); }
 fn make() -> Node { return Node(1); }
 fn main() -> int {
   a = dup<shared mutable Node>(Node(1));
@@ -528,7 +528,7 @@ fn gen<T>(x: T, s: shared mutable Node) -> mutable Node { return s.clone(); }
 trait Src<T> { view fn count() -> int; }
 class Bag<T> { item: T; }
 impl Src<T> for Bag<T> { view fn count() -> int { return 1; } }
-fn need<S: Src<U>, U>(s: view S) -> int { return 1; }
+fn need<S is Src<U>, U>(s: view S) -> int { return 1; }
 fn main() -> int {
   s: shared mutable Node = Node(1);
   b = Box1<Node>(Node(2));
@@ -543,7 +543,7 @@ fn main() -> int {
 trait Src<T> { view fn count() -> int; }
 class Bag<T> { item: T; }
 impl Src<T> for Bag<T> { view fn count() -> int { return 1; } }
-fn need<S: Src<U>, U>(s: view S) -> int { return 1; }
+fn need<S is Src<U>, U>(s: view S) -> int { return 1; }
 fn main() -> int {
   s: shared mutable Node = Node(1);
   let bag = Bag<shared mutable Node>(s);
@@ -634,7 +634,7 @@ fn pair(s: shared Node) -> (int, shared Node) {
   return u;
 }
 async fn make() -> Node { return Node(9); }
-fn keep<T: Cloneable>(x: view T) -> T { return x.clone(); }
+fn keep<T is Cloneable>(x: view T) -> T { return x.clone(); }
 fn main() -> int {
   s: shared mutable Node = Node(1);
   let b = bump(s);
@@ -664,7 +664,7 @@ class Base {
 class Copier<T> : Base {
   view fn alias(x: view T) -> int { return 1; }
 }
-fn poke<T: Cloneable>(n: view Node, w: T) -> T {
+fn poke<T is Cloneable>(n: view Node, w: T) -> T {
   v: view T = n;
   return v.clone();
 }

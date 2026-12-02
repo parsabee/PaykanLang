@@ -423,9 +423,9 @@ Two function values are `==` when they run the same code with the same closure:
 Each evaluation of a lambda that captures something makes a new closure, so `adder(1) ==
 adder(1)` is `False`, and two different lambdas are never equal, even with the same body.
 
-A function type is a [`ValueType`](06-traits.md#valuetype) (`fn keep<T: ValueType>(x: T)`
+A function type is a [`ValueType`](06-traits.md#valuetype) (`fn keep<T is ValueType>(x: T)`
 takes `square`).  It is not an `Obj`: it cannot be printed, converted to a `Str`, stored
-in an `Obj` slot, matched by class, or given to a `T: Showable` or `T: Hashable` bound.  Nor
+in an `Obj` slot, matched by class, or given to a `T is Showable` or `T is Hashable` bound.  Nor
 can a tuple, struct, enum or optional holding one, which does not implement `Showable` either
 (`io::println((1, f))` is an error naming the element).  An
 optional function value, `((int) -> int)?`, takes the same 16 bytes: `None` is the value
@@ -525,7 +525,7 @@ Output:
 | A qualified function value | `f: shared (int) -> int`; `mutable`, `atomic shared`, `mutex` likewise |
 | Capturing a borrowed variable | `x: inout = k;` then `fn() -> int { return k; }` while `x` is live; a reference a live `view` local views |
 | A lambda body's rule | `break` outside its own loop, a missing `return`, a duplicate parameter |
-| A closure as an object | `io::println(f)`, `o: Obj = f`, `f.toString()`, `show(f)` with `T: Showable`; the same for a tuple, struct or enum holding `f` |
+| A closure as an object | `io::println(f)`, `o: Obj = f`, `f.toString()`, `show(f)` with `T is Showable`; the same for a tuple, struct or enum holding `f` |
 
 ## Not Yet Supported
 

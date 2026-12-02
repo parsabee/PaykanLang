@@ -2300,7 +2300,7 @@ bool Sema::registerGenericTemplates(ast::TranslationUnit *tu) {
     }
     // And what its trait names (`impl Conv<int> for Box<T>`): here, and not
     // each time an instance resolves it (checkTraitImpl); so is what its
-    // bounds name (`impl List<T: Cloneable>`), not each time an instance
+    // bounds name (`impl List<T is Cloneable>`), not each time an instance
     // asks whether it meets them (implBoundsHold).  Both are said: a block
     // with a bad trait may have bad bounds too.
     const bool traitNames = !im->getTrait() || checkImplTrait(im);
@@ -2637,7 +2637,7 @@ Sema::instantiateMember(const FoundMethodTemplate &found,
               " type argument(s), got " + std::to_string(args.size()));
     return nullptr;
   }
-  // Its own bounds, which may name its block's parameters (`U: Keyed<T>`):
+  // Its own bounds, which may name its block's parameters (`U is Keyed<T>`):
   // resolved with both lists.  (The owner's held where the owner was made,
   // and its block's where the block joined.)
   const MethodTemplateNames &names = MethodTemplateParams.at(tmpl);
@@ -3388,7 +3388,7 @@ ast::ClassType *Sema::instantiateClass(const std::string &name,
   const size_t late = LateImpls.size();
   if (auto it = TemplateImpls.find(tmpl); it != TemplateImpls.end())
     for (auto *im : it->second) {
-      // A block bounded on its parameters (`impl List<T: Cloneable>`) joins
+      // A block bounded on its parameters (`impl List<T is Cloneable>`) joins
       // only the instances whose arguments meet the bounds (#369): now, or
       // once what the bounds ask can be told (joinLateImpls).  One that
       // lays the type out joins now if they hold already.

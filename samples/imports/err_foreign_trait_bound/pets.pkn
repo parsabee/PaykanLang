@@ -9,7 +9,7 @@ class Dog is Named {
   view fn name() -> Str { return "Rex"; }
 }
 
-fn greet<T: Named>(x: view T) -> Str {
+fn greet<T is Named>(x: view T) -> Str {
   return "hello, " + x.name();
 }
 

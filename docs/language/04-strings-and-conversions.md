@@ -222,7 +222,7 @@ imported with `import ::io;`.
 | `io::printerr(v)`    | Print to stderr, no newline             |
 | `io::printerrln(v)`  | Print to stderr, then a newline         |
 
-Each is `fn print<T: Showable>(value: view T)`: it takes **exactly one** argument of any type
+Each is `fn print<T is Showable>(value: view T)`: it takes **exactly one** argument of any type
 that implements `Showable` (an object, a `Str`, a number, a `bool`, a `char`, and a tuple, a
 struct, an enum or an optional whose parts all do, so not one holding a function value)
 and writes its `toString()`. Paykan has no variadic functions or

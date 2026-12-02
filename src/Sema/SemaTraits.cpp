@@ -7,7 +7,7 @@
 // and a requirement may also be met by a method A already has.  A class
 // implements what its superclasses implement, and every class implements the
 // builtin `Showable` through `Obj`.  The bounds of a template's type parameters
-// (`<T: Showable>`) are checked when it is instantiated: once the module's
+// (`<T is Showable>`) are checked when it is instantiated: once the module's
 // `impl ... for` blocks are recorded, so an instantiation an annotation asks
 // for before that is checked then.
 
@@ -393,7 +393,7 @@ bool Sema::checkImplTrait(const ast::ImplDecl *im) {
     return true;
   // Its type arguments by their names: what they are as types is each
   // instance's (checkTraitImpl), as `Conv<T[]>` or `Conv<Other<T>>` (of an
-  // `Other<W: Copyable>`) is for `Box<int>`.  Nothing is resolved here, so
+  // `Other<W is Copyable>`) is for `Box<int>`.  Nothing is resolved here, so
   // nothing is instantiated, and the module's classes, which are declared
   // after its templates, are known by their names.
   StringSet params;
@@ -437,7 +437,7 @@ bool Sema::checkBoundTrait(ast::Type *b, const StringSet &params,
       continue;
     }
     // One that names a parameter is what each use's arguments make it
-    // (checkBounds): `Conv<Other<A>>` of an `Other<W: Copyable>` is a bound
+    // (checkBounds): `Conv<Other<A>>` of an `Other<W is Copyable>` is a bound
     // for an `int` and an error for a `Str`, and `Conv<atomic A>` one for
     // an `int` and an error for a class.  Here, only what no argument
     // changes: no stand-in is put for a parameter, and nothing is
@@ -770,7 +770,7 @@ bool Sema::checkBoundInstance(const ast::GenericType *gt,
     if (!args[i])
       open.insert(*(*tparams)[i]);
   // Each parameter given an argument made is replaced by it in the bounds
-  // asked, whether it has bounds of its own or not: `W: Conv<K>` of an
+  // asked, whether it has bounds of its own or not: `W is Conv<K>` of an
   // `Other<int, A, N>` asks `N` for `Conv<int>`.
   std::vector<const std::string *> given;
   ast::TypeParamBounds theirs;
@@ -1356,7 +1356,7 @@ bool Sema::checkBoundDecls(ast::TranslationUnit *tu) {
     std::vector<std::string> unplaced;
     for (const auto &traits : bounds)
       for (ast::Type *b : traits) {
-        // Each where it is written.  A built-in type's name (`A: int`) has
+        // Each where it is written.  A built-in type's name (`A is int`) has
         // no place in the source: it is reported at its template, once,
         // where two bounds read the same.
         const bool placed = b->getLocation().isValid();
@@ -1384,7 +1384,7 @@ bool Sema::checkBoundDecls(ast::TranslationUnit *tu) {
   for (auto *fn : tu->getGenericFuncDecls())
     check(fn, fn->getTypeParams(), fn->getTypeParamBounds());
   // A generic method's and a generic `static fn`'s (#353), which may name
-  // their block's parameters too (`U: Keyed<T>`).
+  // their block's parameters too (`U is Keyed<T>`).
   for (auto *im : tu->getImplDecls())
     for (auto *fn : im->getMethods()) {
       if (fn->getTypeParams().empty())
@@ -1469,7 +1469,7 @@ bool Sema::checkImplBounds(const ast::ImplDecl *im) {
       if (!namesBuiltinTrait(b)) {
         ok = false;
         // By the name a trait would have, or the type as it is written
-        // where the bound is no name (`T: int`, `T: Copyable?`).
+        // where the bound is no name (`T is int`, `T is Copyable?`).
         std::string name = traitAnnotationName(b);
         if (name.empty())
           name = typeName(b);
@@ -1589,7 +1589,7 @@ std::string Sema::unmetBlockOf(const std::string &instName,
         continue;
       for (size_t j = 0; j < bounds[i].size(); ++j) {
         ast::Type *b = bounds[i][j];
-        header.append(j ? " + " : ": ").append(typeName(b));
+        header.append(j ? " + " : " is ").append(typeName(b));
         // (A built-in trait a bound may name takes no type arguments.)
         auto tr = namesBuiltinTrait(b) && !ast::isa<ast::GenericType>(b)
                       ? resolveTraitRef(b, subst, im->getLocation())
@@ -1654,7 +1654,7 @@ bool Sema::checkGrowingBounds(const ast::Decl *tmpl, const std::string &name,
                               const std::vector<ast::Type *> &args,
                               ast::SourceLocation loc) {
   // A bound that names an instance of its own template, directly or through
-  // another template's, with an ever-growing type argument (`class G<W:
+  // another template's, with an ever-growing type argument (`class G<W is
   // Conv<G<(W, int)>>>`) checks that instance's bounds first, which name a
   // larger one, and so on, before any instance is made, which is what the
   // instantiation limits count: held to the same limits, the depth and, for
@@ -1666,7 +1666,7 @@ bool Sema::checkGrowingBounds(const ast::Decl *tmpl, const std::string &name,
   if (outer == BoundChecksUnderWay.end())
     return true;
   // Once one is stopped, so is every other check of the template inside
-  // the same first one: each other bound that grows it (`G<W: Conv<G<(W,
+  // the same first one: each other bound that grows it (`G<W is Conv<G<(W,
   // int)>> + Into<G<(W, bool)>>>`) would make a chain of its own at each
   // step of the one stopped, twice as many checks for each bound more.
   const auto first = static_cast<size_t>(outer - BoundChecksUnderWay.begin());
@@ -1751,7 +1751,7 @@ bool Sema::checkBounds(const ast::Decl *tmpl, const std::string &name,
     ++SuppressedFollowOns; // its bounds were reported with the template
     return false;
   }
-  // A bound that names this very instance (`class Other<W: Conv<Other<W>>>`
+  // A bound that names this very instance (`class Other<W is Conv<Other<W>>>`
   // for an `Other<N>`) makes it while its bounds are checked, and would
   // check them again: the check under way decides them.
   if (std::any_of(
@@ -1780,7 +1780,7 @@ bool Sema::checkBounds(const ast::Decl *tmpl, const std::string &name,
   // An archetype (the archetype check's) meets every bound but `Copyable`
   // and `Sendable` whatever the bound's type arguments are
   // (archetypeMeets), so they are not made: another archetype in them may
-  // make no type (`Conv<Other<%A>>` of an `Other<W: Copyable>`) where each
+  // make no type (`Conv<Other<%A>>` of an `Other<W is Copyable>`) where each
   // use's arguments do.
   const auto archetype = [&](const ast::Type *a) {
     if (const auto *qt = a ? ast::dyn_cast<ast::QualifiedType>(a) : nullptr)
@@ -1794,14 +1794,14 @@ bool Sema::checkBounds(const ast::Decl *tmpl, const std::string &name,
   };
   // The bounds' type arguments are made for these arguments, all at `loc`:
   // a type that two bounds, of one parameter or two, make and that does not
-  // resolve is one error there (`B: Conv<atomic A>, C: Into<(atomic A,
+  // resolve is one error there (`B is Conv<atomic A>, C is Into<(atomic A,
   // int)>` of a class `A`), as a conditional's branches are (Sema::error).
   BranchWalk once(*this);
   bool ok = true;
   for (size_t i = 0; i < bounds.size() && i < args.size(); ++i) {
-    // A trait written twice (`G: Hashable + Hashable`) is one bound: an
+    // A trait written twice (`G is Hashable + Hashable`) is one bound: an
     // argument meets it or not once.  So is a bound written twice that does
-    // not resolve for the argument (`B: Conv<shared A> + Conv<shared A>`
+    // not resolve for the argument (`B is Conv<shared A> + Conv<shared A>`
     // with A = int): resolved once, it is reported once.
     std::vector<TraitRef> asked;
     std::vector<std::string> written;

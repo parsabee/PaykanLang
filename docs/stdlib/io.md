@@ -593,7 +593,7 @@ The module declares four print functions, two functions that make a `File`, and 
 #### `print`
 
 ```pkn
-fn print<T: Showable>(value: view T)
+fn print<T is Showable>(value: view T)
 ```
 
 Writes `value.toString()` to standard output, with no newline after it.
@@ -601,7 +601,7 @@ Writes `value.toString()` to standard output, with no newline after it.
 #### `println`
 
 ```pkn
-fn println<T: Showable>(value: view T)
+fn println<T is Showable>(value: view T)
 ```
 
 Writes `value.toString()` and a newline to standard output.
@@ -609,7 +609,7 @@ Writes `value.toString()` and a newline to standard output.
 #### `printerr`
 
 ```pkn
-fn printerr<T: Showable>(value: view T)
+fn printerr<T is Showable>(value: view T)
 ```
 
 Writes `value.toString()` to standard error, with no newline after it.
@@ -617,7 +617,7 @@ Writes `value.toString()` to standard error, with no newline after it.
 #### `printerrln`
 
 ```pkn
-fn printerrln<T: Showable>(value: view T)
+fn printerrln<T is Showable>(value: view T)
 ```
 
 Writes `value.toString()` and a newline to standard error.

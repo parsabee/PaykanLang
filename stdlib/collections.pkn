@@ -34,7 +34,7 @@
 // reads with them); moved out, by the operations that remove it (`pop`,
 // `removeAt`, `popFront`, `popBack`, `dequeue`); or as a clone the caller
 // keeps (`get`, `getFront`, `getBack`, `getOr`, `toList`, `keys`,
-// `values`).  The copying methods are in `impl X<T: Cloneable>` blocks, so
+// `values`).  The copying methods are in `impl X<T is Cloneable>` blocks, so
 // they exist only where the elements are Cloneable: a `List<int>` or a
 // `List<Str>` has `get`, and a `List<Node>` of a class Node that is not
 // Cloneable has none (it lends with `at` and moves out with `pop`).  A
@@ -233,7 +233,7 @@ impl List<T> {
   }
 }
 
-impl List<T: Cloneable> {
+impl List<T is Cloneable> {
   // A clone of element `i`, for i < len(), to keep.
   view fn get(i: unsigned) -> T { return self.at(i).clone(); }
 }
@@ -243,7 +243,7 @@ impl List<T: Cloneable> {
 // So are the other struct containers below, through the object each holds.
 
 // A list of clones of the elements of `xs`.
-fn listOf<T: Cloneable>(xs: view T[]) -> List<T> {
+fn listOf<T is Cloneable>(xs: view T[]) -> List<T> {
   out = List<T>();
   i = 0;
   while i < xs.len() {
@@ -257,7 +257,7 @@ fn listOf<T: Cloneable>(xs: view T[]) -> List<T> {
 // with `concat`, which grows it in place; `out = out + ...` would copy the
 // string so far for each element.  `out` is a string of its own (each use
 // of a literal is a new one), so the appends change no other.
-fn listToString<T: Showable>(xs: view List<T>) -> Str {
+fn listToString<T is Showable>(xs: view List<T>) -> Str {
   let out: mutable = "[";
   i: unsigned = 0;
   while i < xs.len() {
@@ -437,7 +437,7 @@ impl LinkedList<T> {
   }
 }
 
-impl LinkedList<T: Cloneable> {
+impl LinkedList<T is Cloneable> {
   // A clone of the first element, to keep.
   view fn getFront() -> T {
     if self.__len == 0 {
@@ -473,7 +473,7 @@ impl LinkedList<T: Cloneable> {
 
 // A clone has clones of the elements, in order, in nodes of its own: a
 // derived clone would share the nodes, which are `shared`.
-impl Cloneable for LinkedList<T: Cloneable> {
+impl Cloneable for LinkedList<T is Cloneable> {
   view fn clone() -> LinkedList<T> {
     let out: mutable = LinkedList<T>();
     cur: weak mutable = self.__head; // the cursor: no reference copied out of self
@@ -528,7 +528,7 @@ impl Stack<T> {
   fn clear()                { self.__list.clear(); }
 }
 
-impl Stack<T: Cloneable> {
+impl Stack<T is Cloneable> {
   // A clone of the top element, to keep.
   view fn get() -> T {
     if self.__list.isEmpty() {
@@ -577,7 +577,7 @@ impl Queue<T> {
   fn clear()                { self.__list.clear(); }
 }
 
-impl Queue<T: Cloneable> {
+impl Queue<T is Cloneable> {
   // A clone of the front element, to keep.
   view fn get() -> T {
     if self.__list.isEmpty() {
@@ -604,7 +604,7 @@ class _Entry<K, V> {
 
 // The table of a HashMap or a HashSet: its buckets, each the first entry of
 // its chain or None, and its number of keys.
-class _Table<K: Hashable, V> {
+class _Table<K is Hashable, V> {
   __buckets: mem::Buffer<shared mutable _Entry<K, V>?>;
   __size: unsigned;
 }
@@ -783,7 +783,7 @@ impl _Table<K, V> {
   }
 }
 
-impl _Table<K: Cloneable, V> {
+impl _Table<K is Cloneable, V> {
   // Clones of the keys, in a new list.
   view fn keys() -> List<K> {
     out = List<K>();
@@ -806,7 +806,7 @@ impl _Table<K: Cloneable, V> {
   }
 }
 
-impl _Table<K, V: Cloneable> {
+impl _Table<K, V is Cloneable> {
   // A clone of the value of `k`, which must be a key, to keep.
   view fn get(k: view K) -> V {
     match self.__find(k, k.hash()) {
@@ -847,7 +847,7 @@ impl _Table<K, V: Cloneable> {
 
 // A clone has clones of the keys and the values, in entries of its own: a
 // derived clone would share the entries, which are `shared`.
-impl Cloneable for _Table<K: Cloneable, V: Cloneable> {
+impl Cloneable for _Table<K is Cloneable, V is Cloneable> {
   view fn clone() -> _Table<K, V> {
     let out: mutable = _Table<K, V>();
     i: unsigned = 0;
@@ -881,7 +881,7 @@ fn _bucket(h: int, n: unsigned) -> unsigned {
 // `put`, `at`, `get`, `containsKey` and `remove` are O(1) on average.  The table
 // keeps at most 3 entries for every 4 buckets, doubling when it would hold
 // more.  The order of keys() is the table's, not the insertion order.
-struct HashMap<K: Hashable, V> {
+struct HashMap<K is Hashable, V> {
   __table: _Table<K, V>;
 }
 
@@ -919,12 +919,12 @@ impl HashMap<K, V> {
   fn clear()                             { self.__table.clear(); }
 }
 
-impl HashMap<K: Cloneable, V> {
+impl HashMap<K is Cloneable, V> {
   // Clones of the keys, in a new list.
   view fn keys() -> List<K> { return self.__table.keys(); }
 }
 
-impl HashMap<K, V: Cloneable> {
+impl HashMap<K, V is Cloneable> {
   // A clone of the value of `k`, which must be a key, to keep.
   view fn get(k: view K) -> V { return self.__table.get(k); }
 
@@ -938,7 +938,7 @@ impl HashMap<K, V: Cloneable> {
 
 // A set of Hashable keys, compared with == (see HashMap): the keys of a
 // _Table.
-struct HashSet<K: Hashable> {
+struct HashSet<K is Hashable> {
   __table: _Table<K, bool>;
 }
 
@@ -966,7 +966,7 @@ impl HashSet<K> {
   fn clear()                          { self.__table.clear(); }
 }
 
-impl HashSet<K: Cloneable> {
+impl HashSet<K is Cloneable> {
   // Clones of the keys, in a new list.
   view fn toList() -> List<K> { return self.__table.keys(); }
 }
@@ -1089,7 +1089,7 @@ impl _Heap<T> {
   }
 }
 
-impl _Heap<T: Cloneable> {
+impl _Heap<T is Cloneable> {
   view fn get() -> T {
     self.__nonEmpty("get");
     return self.__values.at(0).clone();
@@ -1097,7 +1097,7 @@ impl _Heap<T: Cloneable> {
 }
 
 // A clone has clones of the elements, in the same order.
-impl Cloneable for _Heap<T: Cloneable> {}
+impl Cloneable for _Heap<T is Cloneable> {}
 
 // A priority queue that pops the element of lowest priority first, and of
 // equal priorities the one pushed first.  push and pop are O(log n).
@@ -1130,7 +1130,7 @@ impl MinPriorityQueue<T> {
   fn clear()                   { self.__heap.clear(); }
 }
 
-impl MinPriorityQueue<T: Cloneable> {
+impl MinPriorityQueue<T is Cloneable> {
   // A clone of the element of lowest priority, to keep.
   view fn get() -> T { return self.__heap.get(); }
 }
@@ -1166,7 +1166,7 @@ impl MaxPriorityQueue<T> {
   fn clear()                   { self.__heap.clear(); }
 }
 
-impl MaxPriorityQueue<T: Cloneable> {
+impl MaxPriorityQueue<T is Cloneable> {
   // A clone of the element of highest priority, to keep.
   view fn get() -> T { return self.__heap.get(); }
 }

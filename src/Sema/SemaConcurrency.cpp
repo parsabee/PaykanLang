@@ -1324,7 +1324,7 @@ std::string Sema::uncrossable(ast::Type *ty, ast::Qualifier q,
     if (std::string why = pinned(c, c->getName()); !why.empty())
       return why;
   // A type parameter in its template's own check (#373): what its bounds
-  // say, `T: Sendable` (#378).
+  // say, `T is Sendable` (#378).
   if (Archetypes && Archetypes->Classes.count(ct)) {
     const std::string *param = unsendableArchetype(ct);
     if (!param)

@@ -236,7 +236,7 @@ class Square : Shape {
 impl Square {
   fn __init__() { __super__(); }
 }
-class Box<T: Copyable> { v: T; n: int; fn get() -> T { return self.v; } fn count() -> int { return self.n; } }
+class Box<T is Copyable> { v: T; n: int; fn get() -> T { return self.v; } fn count() -> int { return self.n; } }
 impl Box<T> { fn __init__(v: T) { self.v = move v; self.n = 1; } }
 fn main() -> int {
   b: mutable = Box<int>(1);
@@ -253,7 +253,7 @@ fn twiceOf(n: int) -> int { return 2 * n; }
             std::string::npos)
       << r.Diagnostics;
   for (const char *loc : {":3:3: warning: 'area' ", ":4:3: warning: 'twice' ",
-                          ":21:73: warning: 'count' "})
+                          ":21:75: warning: 'count' "})
     EXPECT_NE(r.Diagnostics.find(std::string(loc) + kSuffix), std::string::npos)
         << loc << "\n"
         << r.Diagnostics;
@@ -299,7 +299,7 @@ fn main() -> int {
 
 // A generic type's method is one declaration for all its instances: it is
 // warned about only when it could be a `view fn` in every one.  `get`, which
-// returns a copy of `self.v` (so `Box` declares `T: Copyable`), is not warned
+// returns a copy of `self.v` (so `Box` declares `T is Copyable`), is not warned
 // about: a copy of a type argument's value is a `view fn`'s to hand out only
 // while the argument is a value (`int`, `Pt`); one that is a `shared mutable`
 // reference (`Box<shared mutable Node>`, #368) is Copyable too, but could be
@@ -310,10 +310,10 @@ fn main() -> int {
 TEST(ViewFn, AGenericMethodIsWarnedAboutForEveryInstance) {
   const std::string boxes =
       "import ::io;\n"
-      "struct Box<T: Copyable> { v: T; n: int; }\n"
+      "struct Box<T is Copyable> { v: T; n: int; }\n"
       "impl Box<T> { fn get() -> T => self.v; fn count() -> int => self.n; "
       "fn first() -> T => self.get(); }\n"
-      "class Cell<T: Copyable> { v: T; fn get() -> T { return self.v; } }\n"
+      "class Cell<T is Copyable> { v: T; fn get() -> T { return self.v; } }\n"
       "impl Cell<T> { fn __init__(v: T) { self.v = move v; } }\n"
       "struct Pt { x: int; }\n";
   const std::string warning = "never changes 'self': make it a 'view fn'";
@@ -351,7 +351,7 @@ TEST(ViewFn, AGenericMethodIsWarnedAboutForEveryInstance) {
   // `view fn` could not for an argument that is a reference ("'self' is
   // read-only in 'view fn kept'; it cannot be stored").
   auto stores = semaCheck(
-      "struct Box<T: Copyable> { v: T; n: int; }\n"
+      "struct Box<T is Copyable> { v: T; n: int; }\n"
       "impl Box<T> {\n"
       "  fn kept() -> T { let x = self.v; return x; }\n"
       "  fn put() -> T { x = self.v; return x; }\n"
@@ -381,7 +381,7 @@ TEST(ViewFn, AGenericMethodIsWarnedAboutForEveryInstance) {
   auto dir = tempDir() / "view_fn_template_modules";
   std::filesystem::remove_all(dir);
   writeModule(dir, "box.pkn",
-              "struct Box<T: Copyable> { v: T; n: int; }\n"
+              "struct Box<T is Copyable> { v: T; n: int; }\n"
               "impl Box<T> { fn get() -> T => self.v; "
               "fn count() -> int => self.n; }\n"
               "fn useIt() -> int { b = Box<int>(1, 2); "
@@ -403,7 +403,7 @@ TEST(ViewFn, AGenericMethodIsWarnedAboutForEveryInstance) {
       << r.Diagnostics;
   // Likewise for a `get` that keeps it in a local first.
   writeModule(dir, "kept.pkn",
-              "struct Box<T: Copyable> { v: T; }\n"
+              "struct Box<T is Copyable> { v: T; }\n"
               "impl Box<T> { fn get() -> T { let x = self.v; return x; } }\n"
               "fn useIt() -> int { b = Box<int>(1); return b.get(); }\n");
   r = semaCheckPath(
@@ -469,23 +469,23 @@ fn main() -> int {
 // the first `peek` is a `view fn` already.
 TEST(ViewFn, EachBlockGivingANameIsWarnedAboutOnItsOwn) {
   auto r = semaCheck(R"(class Two<T> { v: T; n: int; }
-impl Two<T: Copyable> {
+impl Two<T is Copyable> {
   fn which() -> int { return self.n; }
   fn tick() -> int { self.n = self.n + 1; return self.n; }
   fn size<U>(u: view U) -> int { return self.n; }
   view fn peek() -> int { return self.n; }
 }
-impl Two<T: Hashable> {
+impl Two<T is Hashable> {
   fn which() -> int { return self.n + 1; }
   fn tick() -> int { return self.n; }
   fn size<U>(u: view U) -> int { return self.n + 1; }
   fn peek() -> int { return self.n + 1; }
 }
 struct Pair<T> { v: T; n: int; }
-impl Pair<T: Copyable> {
+impl Pair<T is Copyable> {
   fn which() -> int { return self.n; }
 }
-impl Pair<T: Hashable> {
+impl Pair<T is Hashable> {
   fn which() -> int { return self.n + 1; }
 }
 struct Pt { x: int; }
@@ -553,21 +553,21 @@ class Base { n: int; fn name() -> int { return self.n; } fn other() -> int { ret
 class Kid : Base { }
 impl Named for Kid { }
 class Two<T> { v: T; n: int; }
-impl Two<T: Copyable> {
+impl Two<T is Copyable> {
   fn name() -> int { self.n = self.n + 1; return self.n; }
   fn label() -> int { return self.n; }
 }
-impl Named for Two<T: Hashable> {
+impl Named for Two<T is Hashable> {
   fn name() -> int { return self.n; }
 }
-impl Two<T: Hashable> {
+impl Two<T is Hashable> {
   fn label() -> int { return self.name(); }
 }
 struct Pair<T> { v: T; n: int; }
-impl Pair<T: Copyable> {
+impl Pair<T is Copyable> {
   fn name() -> int { return self.n; }
 }
-impl Named for Pair<T: Hashable> {
+impl Named for Pair<T is Hashable> {
   fn name() -> int { return self.n + 1; }
 }
 class Root { n: int; fn name() -> int { return self.n; } }

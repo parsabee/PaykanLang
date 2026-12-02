@@ -617,7 +617,7 @@ Fields](#variants-with-fields) describes. So `enum List<T> { Nil, Cons(head: T, 
 }` is an error at its first instantiation (`enum 'List<int>' contains itself: variant 'Cons'
 holds it in field 'tail'`), and a recursive one goes through a class, as `Expr` does above.
 
-- A type parameter may have bounds (`enum Sorted<T: Ord>`), checked at each instantiation
+- A type parameter may have bounds (`enum Sorted<T is Ord>`), checked at each instantiation
   ([Traits](06-traits.md)).
 - An imported generic enum is spelled with its module's qualifier: `opt::Maybe<int>`,
   `opt::Maybe::Just(1)`. Type names are global across imports, so `Maybe<int>` is one enum

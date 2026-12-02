@@ -16,7 +16,7 @@ The layout:
 - An enum is on one line when it fits in COL (40) characters, else one
   variant per line (a variant's fields, `B(x: int, s: Str)`, on its line).
 - A class's, struct's or enum's header with an `is` list, and a class's
-  without a body, is spaced one way, `class X<T: A> : Base is Named + B {`
+  without a body, is spaced one way, `class X<T is A> : Base is Named + B {`
   and `class B : A is T;`; one that does not fit breaks before a `+`.
 - A declaration or statement with a comment inside, or with a string
   literal split across lines (adjacent pieces, `"one "` then `"literal"` on
@@ -135,11 +135,10 @@ HEADER_OPS = HEADER_TIGHT_BEFORE | HEADER_TIGHT_AFTER | {":", "+", "->"}
 
 def header(toks):
     """A type declaration's header @p toks (no comments) on one line:
-    `class X<T: A + B> : Base is Named + Into<int>`, a superclass's `:`
-    spaced and a bound's not, nothing inside a type argument list's angle
-    brackets, a space after each comma and around each `+`."""
+    `class X<T is A + B> : Base is Named + Into<int>`, a superclass's `:`
+    spaced, nothing inside a type argument list's angle brackets, a space
+    after each comma and around each `is` and `+`."""
     out = ""
-    angles = 0
     prev = None
     for t in toks:
         x = t.text
@@ -152,15 +151,9 @@ def header(toks):
                 pass
             elif x == "<" and prev.kind == "word":
                 pass
-            elif x == ":" and angles:
-                pass
             else:
                 out += " "
         out += x
-        if x == "<":
-            angles += 1
-        elif x == ">":
-            angles -= 1
         prev = t
     return out
 
