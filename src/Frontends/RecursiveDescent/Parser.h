@@ -180,6 +180,10 @@ private:
   ast::EnumDecl *parseEnumDecl();
   ast::ImplDecl *parseImplDecl();
   ast::TraitDecl *parseTraitDecl();
+  /// `errors Name = A | B;` (at `errors`, the top level's only).
+  ast::ErrorSetDecl *parseErrorsDecl();
+  /// At `errors IDENT =`: an `errors` declaration starts here.
+  bool atErrorsDecl();
   /// Where a function is declared, which decides what follows its signature.
   enum class FuncKind {
     Free,        ///< a top-level `fn`: a body
@@ -226,6 +230,10 @@ private:
   ast::Stmt *assignment(ast::SourceLocation loc, ast::Expr *lhs,
                         ast::Expr *value);
   bool parseReturnStmt(ast::Stmt *&out);
+  bool parseRaiseStmt(ast::Stmt *&out);
+  /// At `raise` where an expression is expected: the error saying it is a
+  /// statement (null).
+  ast::Expr *raiseIsAStatement();
   bool parseTypedDecl(ast::Stmt *&out);
   bool parseLetDecl(ast::Stmt *&out);
   bool parseWeakDecl(ast::Stmt *&out);
@@ -243,8 +251,26 @@ private:
   bool ifStartsStatement();
 
   // -- Types
+  /// A type, with an error set after its `!` (`int ! E`, `! E`): every
+  /// place a type is written takes one.
   ast::Type *parseTypeAnnotation();
+  /// A type without an error set: a qualifier's and `atomic`'s inner type,
+  /// a trait and an `impl` block's type.
+  ast::Type *parsePlainAnnotation();
   ast::Type *parsePrimaryType();
+  /// After the success @p success of a result (null for `! E`, whose
+  /// success is `void`), written from @p start, at its `!`: the error set,
+  /// and the result.
+  ast::Type *parseErrorSet(ast::SourceLocation start, ast::Type *success);
+  /// The members of an error set, after @p after (`'!'`, `'='`), at least
+  /// one, separated by `|`, into @p out.
+  bool parseErrorMembers(std::vector<ast::Type *> &out, const char *after);
+  /// One member of an error set, after @p after: a name, qualified or with
+  /// type arguments.
+  ast::Type *parseErrorMember(const char *after);
+  /// The source text from the current token up to the next `|` or the end
+  /// of the type, brackets balanced: what a bad member wrote.
+  std::string errorMemberText();
   bool parseTypeArgList(std::vector<ast::Type *> &out,
                         std::vector<ast::SourceLocation> *starts = nullptr);
   /// The first token of each type argument of the generic type parsed last
@@ -295,6 +321,9 @@ private:
   /// argument list followed by `> (` fits (#353), as `name <` does for a
   /// call; `a.b < c` is otherwise a comparison.
   bool tryMethodTypeArgs(std::vector<ast::Type *> &out);
+  /// Whether a speculated type argument list @p args may be one: a result
+  /// without a value (`! c`) only as its last argument.
+  bool speculatedTypeArgs(const std::vector<ast::Type *> &args) const;
 };
 
 } // namespace paykan::frontend::recursive_descent

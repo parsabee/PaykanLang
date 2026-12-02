@@ -29,6 +29,8 @@ std::vector<const ast::UnaryExpr *> detail::movesIn(const ast::Expr *e) {
       if (u->getOpcode() == ast::UnaryOpcode::Move)
         found.push_back(u);
       walk(u->getOperand());
+    } else if (const auto *te = ast::dyn_cast<ast::TryExpr>(x)) {
+      walk(te->getOperand());
     } else if (const auto *b = ast::dyn_cast<ast::BinaryExpr>(x)) {
       walk(b->getLHS());
       walk(b->getRHS());
@@ -197,6 +199,9 @@ void callsIn(const ast::Expr *e, std::vector<const ast::Expr *> &out) {
   case ast::ASTNode::NK_UnaryExpr:
     callsIn(ast::cast<ast::UnaryExpr>(e)->getOperand(), out);
     break;
+  case ast::ASTNode::NK_TryExpr:
+    callsIn(ast::cast<ast::TryExpr>(e)->getOperand(), out);
+    break;
   case ast::ASTNode::NK_BinaryExpr:
     callsIn(ast::cast<ast::BinaryExpr>(e)->getLHS(), out);
     callsIn(ast::cast<ast::BinaryExpr>(e)->getRHS(), out);
@@ -321,10 +326,13 @@ std::string Sema::inoutPlaceError(const ast::Expr *place,
              "temporary, which dies with the statement) cannot be " +
              use;
     // An element declared `shared` (#368) is its object's form: an
-    // immutable one is never changed, nor a frozen one.
+    // immutable one is never changed, nor a frozen one.  A result's form is
+    // its success's: an arm binding one of its errors changes that error,
+    // which takes no qualifier.
     if (const ast::Qualifier q =
             ast::cast<ast::FixedArrayType>(arrTy)->getElemQual();
-        !q.isUnique() && !(q.Form == ast::QualForm::Shared && q.Mutable))
+        !q.isUnique() && !(q.Form == ast::QualForm::Shared && q.Mutable) &&
+        !InoutArmBindsError)
       return "element '" + placeText(place) + "' is a '" +
              qualifiedName(q, se->getResolvedType()) +
              "', which nothing changes, so it cannot be " + use;
@@ -594,6 +602,20 @@ bool Sema::checkInoutArgs(const ast::Expr *call, const ast::ParamModes &modes,
         ok = false;
         continue;
       }
+    }
+    if (modes.mode(i) == ast::ParamMode::View && argTy &&
+        (ast::isa<ast::FallibleType>(paramTys[i]) ||
+         ast::isa<ast::ErrorSetType>(paramTys[i])) &&
+        !typesEqual(argTy, paramTys[i])) {
+      // A borrow of a result or a set value names storage of its own
+      // layout: no widening on the way (docs/language/20-errors.md).
+      error(arg->getLocation(),
+            "argument " + std::to_string(i + 1) + " of '" + callee +
+                "' has type '" + typeName(argTy) + "', but 'view' parameter '" +
+                modes.name(i) + "' has type '" + typeName(paramTys[i]) + "'");
+      reported.push_back(i);
+      ok = false;
+      continue;
     }
     if (modes.mode(i) == ast::ParamMode::View) {
       // The lowering keeps what the argument is part of alive for the call

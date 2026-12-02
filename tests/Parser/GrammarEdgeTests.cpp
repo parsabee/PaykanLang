@@ -83,6 +83,74 @@ TEST(GrammarEdge, GenericCallInsideArgumentListStillParses) {
   EXPECT_EQ(a->getTypeArgs().size(), 2u);
 }
 
+// A type argument may be a result (`f<int ! E>(x)`, `Box<! A>(...)`,
+// docs/language/20-errors.md), so `g(a < b, !c > (d))` has the shape of the
+// generic call a<b, ! c>(d), with `! c` a result without a value: it is one
+// (Sema rejects `c`, no error type).  No program changes meaning: `>` is not
+// defined on the `bool` that `!c` would be.
+TEST(GrammarEdge, ANegationInAnArgumentListIsAResultTypeArgument) {
+  auto [ok, driver] =
+      parse("fn main() -> int { x = g(a < b, !c > (d)); return 0; }");
+  ASSERT_TRUE(ok);
+  auto *body = driver->getRoot()->getFuncDecls()[0]->getBody();
+  auto *g =
+      cast<CallExpr>(cast<AssignStmt>(body->getStatements()[0])->getValue());
+  ASSERT_EQ(g->getNumArguments(), 1u);
+  auto *a = dyn_cast<CallExpr>(g->getArguments()[0]);
+  ASSERT_NE(a, nullptr);
+  EXPECT_EQ(a->getCalleeName(), "a");
+  ASSERT_EQ(a->getTypeArgs().size(), 2u);
+  EXPECT_TRUE(isa<FallibleType>(a->getTypeArgs()[1]));
+  EXPECT_EQ(typeName(a->getTypeArgs()[1]), "! c");
+  // `|` separates a set's members only after a type's `!`: these stay
+  // comparisons.
+  auto [ok2, driver2] =
+      parse("fn main() -> int { x = g(a < b | c, d > (e)); return 0; }");
+  ASSERT_TRUE(ok2);
+  auto *body2 = driver2->getRoot()->getFuncDecls()[0]->getBody();
+  auto *g2 =
+      cast<CallExpr>(cast<AssignStmt>(body2->getStatements()[0])->getValue());
+  ASSERT_EQ(g2->getNumArguments(), 2u);
+  auto *lt = dyn_cast<BinaryExpr>(g2->getArguments()[0]);
+  ASSERT_NE(lt, nullptr);
+  EXPECT_EQ(lt->getOpcode(), BinaryOpcode::Lt);
+  EXPECT_TRUE(
+      parse("fn main() -> int { x = g(a < b, !c || d > (e)); return 0; }").Ok);
+}
+
+// Before a `,`, `!c` is a negation passed on its own, as it was before
+// results: a result without a value is a type argument in an expression
+// only as the last one (docs/grammar.md).
+TEST(GrammarEdge, ANegationBeforeACommaStaysAnArgument) {
+  for (const char *call : {"g(a < b, !c, d > (e))", "g(a < b, !c, !c > (e))",
+                           "o.m(a < b, !c, d > (e))"}) {
+    auto [ok, driver] =
+        parse(std::string("fn main() -> int { x = ") + call + "; return 0; }");
+    ASSERT_TRUE(ok) << call;
+    auto *body = driver->getRoot()->getFuncDecls()[0]->getBody();
+    auto *value = cast<AssignStmt>(body->getStatements()[0])->getValue();
+    const std::vector<Expr *> &args =
+        isa<CallExpr>(value) ? cast<CallExpr>(value)->getArguments()
+                             : cast<MethodCallExpr>(value)->getArguments();
+    ASSERT_EQ(args.size(), 3u) << call;
+    auto *lt = dyn_cast<BinaryExpr>(args[0]);
+    ASSERT_NE(lt, nullptr) << call;
+    EXPECT_EQ(lt->getOpcode(), BinaryOpcode::Lt) << call;
+    auto *neg = dyn_cast<UnaryExpr>(args[1]);
+    ASSERT_NE(neg, nullptr) << call;
+    EXPECT_EQ(neg->getOpcode(), UnaryOpcode::Not) << call;
+  }
+  // Last, it is the result `! E`.
+  auto [ok, driver] =
+      parse("fn main() -> int { x = pair<int, ! E>(1); return 0; }");
+  ASSERT_TRUE(ok);
+  auto *body = driver->getRoot()->getFuncDecls()[0]->getBody();
+  auto *call =
+      cast<CallExpr>(cast<AssignStmt>(body->getStatements()[0])->getValue());
+  ASSERT_EQ(call->getTypeArgs().size(), 2u);
+  EXPECT_EQ(typeName(call->getTypeArgs()[1]), "! E");
+}
+
 TEST(GrammarEdge, SubscriptComparisonIsNotAGenericCall) {
   EXPECT_TRUE(
       parse("fn main() -> int { x: bool = xs[a < b] > (d); return 0; }").Ok);
@@ -228,6 +296,22 @@ TEST(GrammarEdge, NestingLimitIsTheSameOnEveryFrontend) {
               [](int n) { return inMain("x = " + repeat("!", n) + "a;"); });
   expectLimit("complements",
               [](int n) { return inMain("x = " + repeat("~", n) + "a;"); });
+  // `try` is a prefix operator; a result is a level over its success and
+  // over its members, and an `errors` declaration's members are a level in.
+  expectLimit("try prefixes",
+              [](int n) { return inMain("x = " + repeat("try ", n) + "a;"); });
+  expectLimit("error set members", [](int n) {
+    return inMain("x: int ! " + repeat("B<", n - 1) + "int" +
+                  repeat(">", n - 1) + " = 1;");
+  });
+  expectLimit("results of type applications", [](int n) {
+    return inMain("x: " + repeat("B<", n - 1) + "int" + repeat(">", n - 1) +
+                  " ! A = 1;");
+  });
+  expectLimit("error set declarations", [](int n) {
+    return "errors X = " + repeat("B<", n) + "int" + repeat(">", n) + ";\n" +
+           inMain("");
+  });
   // A shift as a shift's operand is in parentheses, a level, as a
   // comparison of a comparison is (neither chains).
   expectLimit("shifts of shifts", [](int n) {
@@ -636,4 +720,33 @@ TEST(GrammarEdge, ShiftFormsOfOtherLanguagesAreRejected) {
           << c.Statement << "\n"
           << d;
   }
+}
+
+// Error results (docs/grammar.md sections 5, 6 and 10): the forms another
+// language's error sets use, or a generated grammar accepts by accident.
+TEST(GrammarEdge, ErrorSetFormsOfOtherLanguagesAreRejected) {
+  for (const char *type :
+       {"int ! A || B", "int ! A |= B", "int ! A |", "int ! A ! B", "int ! E?",
+        "int ! E[3]", "int ! E[]", "int !", "void ! E", "int ! shared E",
+        "int ! (A, B)", "int ! void", "A | B", "! A | ", "int ! (A)"}) {
+    EXPECT_FALSE(parse(std::string("fn f() -> ") + type + " { }").Ok) << type;
+    EXPECT_FALSE(parse(std::string("fn f(x: ") + type + ") { }").Ok) << type;
+  }
+  for (const char *arm : {"_: NotFound { }", "e: view _ { }", "e: inout _ { }",
+                          "e: _ ", "_: _ { }"})
+    EXPECT_FALSE(parse(std::string("fn f() { match g() { ") + arm + " } }").Ok)
+        << arm;
+  // `raise` is a statement; its error is required.
+  EXPECT_FALSE(parse("fn f() { raise; }").Ok);
+  EXPECT_FALSE(parse("fn f() { x = raise e; }").Ok);
+  EXPECT_FALSE(parse("fn f() { g = fn() -> ! E => raise e; }").Ok);
+  // `errors` declares a set at the top level only, of names.
+  EXPECT_FALSE(parse("fn f() { errors X = A; }").Ok);
+  EXPECT_FALSE(parse("errors X = A ! B;").Ok);
+  EXPECT_FALSE(parse("errors X;").Ok);
+  EXPECT_FALSE(parse("errors <T> X = A;").Ok);
+  // The forms that are written so parse.
+  EXPECT_TRUE(parse("fn f(x: int ! A | B, y: ! A, z: (int ! A)?) -> int? ! "
+                    "A { match g() { e: _ { } } }")
+                  .Ok);
 }

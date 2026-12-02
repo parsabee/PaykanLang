@@ -1,0 +1,166 @@
+// What a `raise` and a failing `try` let go of (docs/language/20-errors.md,
+// "Ownership and cleanup"): a raise's cleanup is a `return`'s, and a failing
+// `try` also lets go of what its statement holds at that point: the
+// arguments evaluated before it, the elements of a literal or a variant
+// written before it, what a declaration, a `return` or a `raise` was
+// building.  Each object and value prints when it dies; the error dies once,
+// where it is handled.
+// expect-stdout: -- arguments
+// expect-stdout: free 10
+// expect-stdout: lease 1 returned
+// expect-stdout: handled: g failed
+// expect-stdout: error dies
+// expect-stdout: -- literal
+// expect-stdout: free 20
+// expect-stdout: free 21
+// expect-stdout: handled: g failed
+// expect-stdout: error dies
+// expect-stdout: -- variant
+// expect-stdout: free 30
+// expect-stdout: handled: g failed
+// expect-stdout: error dies
+// expect-stdout: -- declaration
+// expect-stdout: free 40
+// expect-stdout: handled: g failed
+// expect-stdout: error dies
+// expect-stdout: -- return
+// expect-stdout: free 50
+// expect-stdout: handled: g failed
+// expect-stdout: error dies
+// expect-stdout: -- raise
+// expect-stdout: free 60
+// expect-stdout: handled: g failed
+// expect-stdout: error dies
+// expect-stdout: -- short circuit
+// expect-stdout: handled: none
+// expect-stdout: free 70
+// expect-stdout: handled: g failed
+// expect-stdout: error dies
+// expect-stdout: -- success
+// expect-stdout: free 81
+// expect-stdout: free 80
+// expect-stdout: lease 2 returned
+// expect-stdout: handled: 249
+import ::io;
+
+class Res {
+  id: int;
+}
+impl Res {
+  fn __deinit__() { io::println("free " + Str(self.id)); }
+}
+
+struct Lease {
+  id: int;
+}
+impl Lease {
+  fn __deinit__() { io::println("lease " + Str(self.id) + " returned"); }
+}
+
+class Fail {
+  why: Str;
+}
+impl Fail {
+  fn __deinit__()          { io::println("error dies"); }
+  view fn message() -> Str { return self.why.clone(); }
+}
+impl Raisable for Fail {}
+
+class Wrapped {
+  at: Res;
+  cause: Str;
+}
+impl Wrapped {
+  view fn message() -> Str { return self.cause.clone(); }
+}
+impl Raisable for Wrapped {}
+
+struct Held {
+  r: Res;
+  n: int;
+}
+enum Slot {
+  Two(r: Res, n: int),
+  Empty
+}
+
+fn g(fail: bool) -> int ! Fail {
+  if fail { raise Fail("g failed"); }
+  return 7;
+}
+
+fn use3(a: Res, n: int, b: Res) -> int {
+  return a.id + n + b.id;
+}
+
+fn arguments(fail: bool) -> int ! Fail {
+  let l = Lease(1);
+  return use3(Res(10), try g(fail), Res(11));
+}
+
+fn literal(fail: bool) -> int ! Fail {
+  let xs = [Res(20), Res(21), Res(try g(fail))];
+  return xs.len();
+}
+
+fn variant(fail: bool) -> int ! Fail {
+  let s = Slot::Two(Res(30), try g(fail));
+  return 0;
+}
+
+fn declaration(fail: bool) -> int ! Fail {
+  let h = Held(Res(40), try g(fail));
+  return h.n;
+}
+
+fn returned(fail: bool) -> Held ! Fail {
+  return Held(Res(50), try g(fail));
+}
+
+fn raised(fail: bool) -> int ! Wrapped | Fail {
+  raise Wrapped(Res(60), "wrapped " + Str(try g(fail)));
+}
+
+fn short(c: bool, fail: bool) -> int ! Fail {
+  let ok = c && use3(Res(70), try g(fail), Res(71)) > 0;
+  return 0;
+}
+
+fn success() -> int ! Fail {
+  let l = Lease(2);
+  return use3(Res(80), try g(False), Res(81)) + 81;
+}
+
+fn report(r: int ! Fail) {
+  match r {
+    n: int { io::println("handled: " + (if n == 0 then "none" else Str(n))); }
+    e: Fail { io::println("handled: " + e.message()); }
+  }
+}
+
+fn main() -> int {
+  io::println("-- arguments");
+  report(arguments(True));
+  io::println("-- literal");
+  report(literal(True));
+  io::println("-- variant");
+  report(variant(True));
+  io::println("-- declaration");
+  report(declaration(True));
+  io::println("-- return");
+  match returned(True) {
+    h: Held { }
+    e: Fail { io::println("handled: " + e.message()); }
+  }
+  io::println("-- raise");
+  match raised(True) {
+    n: int { }
+    e: _ { io::println("handled: " + e.message()); }
+  }
+  io::println("-- short circuit");
+  report(short(False, True));
+  report(short(True, True));
+  io::println("-- success");
+  report(success());
+  return 0;
+}

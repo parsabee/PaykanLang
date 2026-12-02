@@ -107,8 +107,10 @@ defaults:
     values: { title: "Appendix: a calculator", parent: Language reference, nav_order: 18 }
   - scope: { path: language/19-concurrency.md }
     values: { title: 19. Concurrency and ownership, parent: Language reference, nav_order: 19 }
+  - scope: { path: language/20-errors.md }
+    values: { title: 20. Errors, parent: Language reference, nav_order: 20 }
   - scope: { path: grammar.md }
-    values: { title: Grammar, parent: Language reference, nav_order: 20 }
+    values: { title: Grammar, parent: Language reference, nav_order: 21 }
 
   # The standard library
   - scope: { path: stdlib/index.md }

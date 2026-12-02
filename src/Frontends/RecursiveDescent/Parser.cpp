@@ -84,6 +84,10 @@ unsigned typeLevels(const Type *ty) {
   if (auto *f = dyn_cast<FunctionType>(ty))
     return 1 + std::max(deepest(f->getParamTypes()),
                         typeLevels(f->getReturnType()));
+  // A result is a level over its success and over each member.
+  if (auto *f = dyn_cast<FallibleType>(ty))
+    return 1 + std::max(typeLevels(f->getSuccessType()),
+                        deepest(f->getErrorTypes()));
   if (auto *q = dyn_cast<QualifiedType>(ty))
     return q->getInnerType() ? typeLevels(q->getInnerType()) : 0;
   if (auto *a = dyn_cast<AtomicType>(ty))
@@ -335,6 +339,11 @@ void Parser::skipToTopLevelBoundary() {
       if (depth == 0)
         return;
       break;
+    case Tok::Ident:
+      // `errors X =`: an `errors` declaration.
+      if (depth == 0 && atErrorsDecl())
+        return;
+      break;
     case Tok::LBrace:
       ++depth;
       break;
@@ -486,6 +495,7 @@ TranslationUnit *Parser::parseTranslationUnit() {
   std::vector<ImplDecl *> impls;
   std::vector<TraitDecl *> traits;
   std::vector<StructDecl *> structs, genericStructs;
+  std::vector<ErrorSetDecl *> errorSets;
   // The unit's location starts at 1:1 and ends with its last declaration;
   // an empty unit is <1:1-1:1>.
   SourceLocation loc(1, 1, 1, 1);
@@ -579,8 +589,16 @@ TranslationUnit *Parser::parseTranslationUnit() {
       ok = false;
       break;
     default:
+      // `errors X = A | B;`: `errors` is a word of the top level only.
+      if (atErrorsDecl()) {
+        if (auto *d = parseErrorsDecl())
+          errorSets.push_back(d);
+        else
+          ok = false;
+        break;
+      }
       errorAtCurrent("expected 'import', 'class', 'struct', 'enum', 'trait', "
-                     "'impl', 'fn' or 'native' at top level");
+                     "'impl', 'fn', 'native' or 'errors' at top level");
       ok = false;
       break;
     }
@@ -597,7 +615,31 @@ TranslationUnit *Parser::parseTranslationUnit() {
       loc, std::move(imports), std::move(classes), std::move(funcs),
       std::move(enums), std::move(genericClasses), std::move(genericFuncs),
       std::move(impls), std::move(traits), std::move(structs),
-      std::move(genericStructs), std::move(genericEnums));
+      std::move(genericStructs), std::move(genericEnums), std::move(errorSets));
+}
+
+// -- Error sets
+//
+// errorsDecl ::= "errors" IDENT "=" errorType ( "|" errorType )* ";"
+
+bool Parser::atErrorsDecl() {
+  return at(Tok::Ident) && cur().Text == "errors" && kind(1) == Tok::Ident &&
+         kind(2) == Tok::Assign;
+}
+
+ErrorSetDecl *Parser::parseErrorsDecl() {
+  SourceLocation start = consume().Loc; // "errors"
+  const std::string &name = intern(consume().Text);
+  consume(); // '='
+  // The members are a level in, as a result's are.
+  if (!enterNesting())
+    return nullptr;
+  std::vector<Type *> members;
+  const bool ok = parseErrorMembers(members, "'='");
+  leaveNesting();
+  if (!ok || !expect(Tok::Semi, "after the error set"))
+    return nullptr;
+  return Ctx.make<ErrorSetDecl>(span(start), name, std::move(members));
 }
 
 // -- Imports
@@ -709,7 +751,7 @@ bool Parser::parseTypeParamList(std::vector<const std::string *> &out,
       }
       consume();
       do {
-        Type *t = parseTypeAnnotation();
+        Type *t = parsePlainAnnotation();
         if (!t)
           return false;
         traits.push_back(t);
@@ -769,7 +811,7 @@ bool Parser::parseWeakAnnotation(Type *&ty) {
   Type *inner = nullptr;
   if (!at(Tok::Assign) && !at(Tok::Semi) && !at(Tok::Comma) &&
       !at(Tok::RParen)) {
-    inner = parseTypeAnnotation();
+    inner = parsePlainAnnotation();
     if (!inner)
       return false;
   }
@@ -1143,7 +1185,7 @@ ImplDecl *Parser::parseImplDecl() {
       return nullptr;
     }
   } else {
-    target = parseTypeAnnotation();
+    target = parsePlainAnnotation();
     if (!target)
       return nullptr;
     if (negative && !at(Tok::KwFor)) {
@@ -1163,7 +1205,7 @@ ImplDecl *Parser::parseImplDecl() {
         if (!parseBounded())
           return nullptr;
       } else {
-        target = parseTypeAnnotation();
+        target = parsePlainAnnotation();
         if (!target)
           return nullptr;
       }
@@ -1374,6 +1416,8 @@ FuncDecl *Parser::parseFuncDecl(FuncKind kind) {
   const bool implMethod =
       kind == FuncKind::ImplMethod || kind == FuncKind::TraitImplMethod;
   SourceLocation start = cur().Loc;
+  // The declaration's first token, its `static` included (the caller's).
+  const size_t declFrom = kind == FuncKind::StaticFn && Pos > 0 ? Pos - 1 : Pos;
   // `async fn` (the concurrency prototype): a call of it starts a task.
   const bool async = !native && accept(Tok::KwAsync);
   // `shared fn`, `shared view fn` (a method whose `self` is shared; Sema).
@@ -1572,11 +1616,43 @@ FuncDecl *Parser::parseFuncDecl(FuncKind kind) {
   CompoundStmt *body = nullptr;
   const bool expressionBody = at(Tok::FatArrow);
   if (expressionBody) {
+    const size_t arrow = Pos;
     consume();
     SourceLocation from = cur().Loc;
     // A level of nesting, as the block `{ return ...; }` it stands for is.
     if (!enterNesting())
       return nullptr;
+    if (at(Tok::KwRaise)) {
+      // `fn f() -> ! E => raise E();`: `raise` is a statement, which the
+      // body in braces holds.  Without a result type, no set is inferred:
+      // the advice names none.
+      const SourceLocation raiseLoc = consume().Loc;
+      const size_t operandFrom = Pos;
+      Expr *raised = parseExpression();
+      leaveNesting();
+      if (!raised)
+        return nullptr;
+      const char *what = kind == FuncKind::Free || kind == FuncKind::Native
+                             ? "function"
+                             : "method";
+      std::string msg = std::string("'raise' is a statement: write the ") +
+                        what + " with a block";
+      if (retTy) {
+        // The declaration as written up to `=>`, and the operand.
+        auto text = [&](size_t a, size_t b) {
+          // Views into one source buffer, as sourceText's.
+          const char *first = Buf[a].Text.data();
+          const char *last = Buf[b].Text.data() + Buf[b].Text.size();
+          return std::string(first, last);
+        };
+        msg += ", '" + text(declFrom, arrow - 1) + " { raise " +
+               text(operandFrom, Pos - 1) + "; }'";
+      } else {
+        msg += " and its result type";
+      }
+      error(raiseLoc, msg);
+      return nullptr;
+    }
     Expr *value = parseExpression();
     leaveNesting();
     if (!value)
@@ -1665,6 +1741,9 @@ bool Parser::parseStatement(Stmt *&out) {
 
   case Tok::KwReturn:
     return parseReturnStmt(out);
+
+  case Tok::KwRaise:
+    return parseRaiseStmt(out);
 
   case Tok::KwBreak:
     consume();
@@ -1776,6 +1855,24 @@ bool Parser::parseReturnStmt(Stmt *&out) {
   if (!expect(Tok::Semi, "after the return statement"))
     return false;
   out = Ctx.make<ReturnStmt>(span(start), value);
+  return true;
+}
+
+// "raise" expression ";" (parseStatement): the function leaves with the
+// error, as a `return` leaves with a value.
+bool Parser::parseRaiseStmt(Stmt *&out) {
+  SourceLocation start = consume().Loc; // "raise"
+  if (at(Tok::Semi) || at(Tok::RBrace) || at(Tok::Eof)) {
+    errorAtCurrent("expected an expression after 'raise' (the error it "
+                   "leaves with)");
+    return false;
+  }
+  Expr *error = parseExpression();
+  if (!error)
+    return false;
+  if (!expect(Tok::Semi, "after the raise statement"))
+    return false;
+  out = Ctx.make<RaiseStmt>(span(start), error);
   return true;
 }
 
@@ -2412,6 +2509,8 @@ Stmt *Parser::parseMatchStmt() {
 
 // matchArm ::= typeAnnotation "{" stmts "}"
 //            | IDENT ":" ( "view" | "inout" )? typeAnnotation "{" stmts "}"
+//            | IDENT ":" "_" "{" stmts "}"     -- binds what the arms above
+//                                                  leave (20-errors.md)
 //            | literal "{" stmts "}" | "-" ( INT | FLOAT ) "{" stmts "}"
 //            | "_" "{" stmts "}"
 MatchArm *Parser::parseMatchArm() {
@@ -2421,6 +2520,18 @@ MatchArm *Parser::parseMatchArm() {
   Expr *pattern = nullptr;
   ParamMode mode = ParamMode::Value;
 
+  if (at(Tok::Underscore) && kind(1) == Tok::Colon) {
+    // `_: NotFound { }`: an arm that binds nothing names its type alone.
+    const Token underscore = consume();
+    consume();     // ':'
+    ++Speculating; // a bad type is not reported on its own
+    Type *ty = parseTypeAnnotation();
+    --Speculating;
+    error(underscore.Loc,
+          "an arm without a binding names its type alone: write the arm as '" +
+              (ty ? typeName(ty) : std::string("T")) + "'");
+    return nullptr;
+  }
   if (accept(Tok::Underscore)) {
     // wildcard
   } else if (isLiteralToken(kind())) {
@@ -2455,9 +2566,23 @@ MatchArm *Parser::parseMatchArm() {
     if (at(Tok::Ident) && kind(1) == Tok::Colon) {
       binding = &intern(consume().Text);
       consume(); // ':'
+      if ((at(Tok::KwView) || at(Tok::KwInout)) && kind(1) == Tok::Underscore) {
+        error(cur().Loc,
+              "a '_' binding takes no mode: write '" + *binding + ": _'");
+        return nullptr;
+      }
       if (at(Tok::KwView) || at(Tok::KwInout))
         mode =
             consume().Kind == Tok::KwView ? ParamMode::View : ParamMode::Inout;
+    }
+    // `e: _ { }`: the wildcard arm, binding what the arms above leave.
+    if (!binding->empty() && mode == ParamMode::Value &&
+        accept(Tok::Underscore)) {
+      CompoundStmt *body = parseBlock();
+      if (!body)
+        return nullptr;
+      return Ctx.make<MatchArm>(span(start), *binding,
+                                static_cast<Type *>(nullptr), body);
     }
     armType = parseTypeAnnotation();
     if (!armType)
@@ -2540,8 +2665,10 @@ Type *Parser::parsePrimaryType() {
                             "-> int')");
         return nullptr;
       }
-      // `((int) -> int)[3]`: a function type takes a suffix in parentheses.
+      // `((int) -> int)[3]`: a function type takes a suffix in parentheses,
+      // and so does a result: `(int ! E)?`, `(int ! A) ! B`.
       if (elems.size() == 1 && !isa<FunctionType>(elems[0]) &&
+          !isa<FallibleType>(elems[0]) &&
           !expect(Tok::Comma,
                   "(a tuple type needs at least two element types; there "
                   "are no parenthesised types)"))
@@ -2610,7 +2737,195 @@ Type *Parser::parsePrimaryType() {
   return Ctx.make<ClassType>(span(start), intern(name), nullptr);
 }
 
-// typeAnnotation ::= qualifier? primaryType suffixes
+// typeAnnotation ::= plainAnnotation ( "!" errorSet )?
+//                  | "!" errorSet                    -- no value: `! E`
+// errorSet       ::= errorType ( "|" errorType )*
+// errorType      ::= IDENT | modulePath "::" IDENT
+//                  | IDENT "<" typeArgList ">" | modulePath "::" IDENT "<"
+//                  typeArgList ">"
+//
+// A result (docs/language/20-errors.md).  `!` binds loosest: the suffixes
+// and a qualifier are the success's (`int? ! E`, `mutable C ! E`), and a
+// result is made optional, an array or another result's success in
+// parentheses (`(int ! E)?`, `(int ! A) ! B`).  `|` separates the members
+// only here, after a type's `!`.
+Type *Parser::parseTypeAnnotation() {
+  SourceLocation start = cur().Loc;
+  if (at(Tok::Not))
+    return parseErrorSet(start, nullptr);
+  Type *ty = parsePlainAnnotation();
+  if (!ty || !at(Tok::Not))
+    return ty;
+  return parseErrorSet(start, ty);
+}
+
+std::string Parser::errorMemberText() {
+  // Up to a `|` or a token that ends a type where one is written (`{ => ;
+  // , ) > = in`), with `()` and `[]` balanced.
+  size_t k = 0;
+  unsigned depth = 0;
+  for (;; ++k) {
+    const Tok t = kind(k);
+    if (t == Tok::Eof)
+      break;
+    if (t == Tok::LParen || t == Tok::LBracket) {
+      ++depth;
+      continue;
+    }
+    if (t == Tok::RParen || t == Tok::RBracket) {
+      if (depth == 0)
+        break;
+      --depth;
+      continue;
+    }
+    if (depth > 0)
+      continue;
+    if (t == Tok::Pipe || t == Tok::OrOr || t == Tok::LBrace ||
+        t == Tok::FatArrow || t == Tok::Semi || t == Tok::Comma ||
+        t == Tok::Greater || t == Tok::Assign ||
+        (t == Tok::Ident && peek(k).Text == "in"))
+      break;
+  }
+  return k == 0 ? std::string(cur().Text) : sourceText(0, k - 1);
+}
+
+Type *Parser::parseErrorMember(const char *after) {
+  // A name: an error type, or a set named by an `errors` declaration.
+  if (at(Tok::Ident) && cur().Text != names::kTypeVoid)
+    return parsePrimaryType();
+  // What else starts a type is a type that cannot be a member.
+  if (at(Tok::Ident) || at(Tok::LParen) || at(Tok::KwMutable) ||
+      at(Tok::KwShared) || at(Tok::KwMutex) || at(Tok::KwAtomic) ||
+      at(Tok::KwView) || at(Tok::KwInout)) {
+    error(cur().Loc, "an error set's member is the name of an error type, "
+                     "not '" +
+                         errorMemberText() + "'");
+    return nullptr;
+  }
+  errorAtCurrent(std::string("expected an error type after ") + after);
+  return nullptr;
+}
+
+bool Parser::parseErrorMembers(std::vector<Type *> &out, const char *after) {
+  for (;;) {
+    Type *member = parseErrorMember(after);
+    if (!member)
+      return false;
+    out.push_back(member);
+    if (at(Tok::OrOr) || at(Tok::PipeAssign)) {
+      // `A || B`, `A |= B`: the separator is `|`.
+      const SourceLocation loc = cur().Loc;
+      std::string set;
+      for (const Type *t : out)
+        set += typeName(const_cast<Type *>(t)) + " | ";
+      Type *next = nullptr;
+      if (kind(1) == Tok::Ident) {
+        const size_t saved = Pos;
+        const SourceLocation savedEnd = PrevEnd;
+        consume();
+        ++Speculating;
+        next = parseErrorMember(after);
+        --Speculating;
+        Pos = saved;
+        PrevEnd = savedEnd;
+      }
+      if (next)
+        error(loc, "an error set separates its types with '|': '" + set +
+                       typeName(next) + "'");
+      else
+        error(loc, "an error set separates its types with '|'");
+      return false;
+    }
+    if (!accept(Tok::Pipe))
+      return true;
+    after = "'|'";
+  }
+}
+
+Type *Parser::parseErrorSet(SourceLocation start, Type *success) {
+  const bool written = success != nullptr;
+  if (!written)
+    success = Ctx.getVoidTy();
+  if (auto *bt = dyn_cast<BuiltinType>(success);
+      written && bt && bt->getTypeKind() == BuiltinType::Void) {
+    error(start, "a result without a value is written '! E', not 'void ! E'");
+    return nullptr;
+  }
+  // A level over the success (with the levels inside it), as a suffix is;
+  // the members are one level in.
+  const unsigned outer = Depth;
+  SavedDepth savedDepth(*this);
+  Depth += typeLevels(success);
+  if (!enterNesting())
+    return nullptr;
+  Depth = outer + 1;
+  consume(); // '!'
+  std::vector<Type *> errors;
+  if (!parseErrorMembers(errors, "'!'"))
+    return nullptr;
+  auto *result = Ctx.make<FallibleType>(span(start), success, errors);
+  // `int ! E?`, `int ! E[3]`: a suffix after the set.
+  if (at(Tok::Question) || at(Tok::LBracket)) {
+    const SourceLocation where = cur().Loc;
+    const std::string spelled = typeName(result);
+    if (kind() == Tok::Question) {
+      std::string msg = "an error set takes no suffix: write '(" + spelled +
+                        ")?' for an optional result";
+      if (written && !isa<OptionalType>(success)) {
+        std::string members;
+        for (size_t i = 0; i < errors.size(); ++i)
+          members += (i ? " | " : "") + typeName(errors[i]);
+        msg += ", or '" + typeName(Ctx.make<OptionalType>(where, success)) +
+               " ! " + members + "' for a result whose value is optional";
+      }
+      error(where, msg);
+      return nullptr;
+    }
+    // The suffix as written: `[3]`, `[]`, `[2][3]` (its closed brackets).
+    size_t end = 0; // one past the last `]`
+    for (size_t k = 0; kind(k) == Tok::LBracket;) {
+      ++k;
+      while (kind(k) != Tok::RBracket && kind(k) != Tok::Eof &&
+             kind(k) != Tok::Semi && kind(k) != Tok::LBrace)
+        ++k;
+      if (kind(k) != Tok::RBracket)
+        break;
+      end = ++k;
+    }
+    const std::string suffix = end ? sourceText(0, end - 1) : std::string("[]");
+    error(where, "an error set takes no suffix: write '(" + spelled + ")" +
+                     suffix + "' for an array of results");
+    return nullptr;
+  }
+  // `int ! A ! B`: one set, or a result whose value is a result.
+  if (at(Tok::Not)) {
+    const SourceLocation where = cur().Loc;
+    const size_t saved = Pos;
+    const SourceLocation savedEnd = PrevEnd;
+    consume(); // '!'
+    std::vector<Type *> more;
+    ++Speculating;
+    const bool ok = parseErrorMembers(more, "'!'");
+    --Speculating;
+    Pos = saved;
+    PrevEnd = savedEnd;
+    if (!ok) {
+      error(where, "a type has one error set");
+      return nullptr;
+    }
+    std::vector<Type *> all = errors;
+    all.insert(all.end(), more.begin(), more.end());
+    error(where, "a type has one error set: write '" +
+                     typeName(Ctx.make<FallibleType>(where, success, all)) +
+                     "', or '" +
+                     typeName(Ctx.make<FallibleType>(where, result, more)) +
+                     "' for a result whose value is a result");
+    return nullptr;
+  }
+  return result;
+}
+
+// plainAnnotation ::= qualifier? primaryType suffixes
 // qualifier      ::= "mutable" | "shared" "mutable"? | "atomic" "shared"
 //                  | "mutex"
 //                  | "atomic"                     -- a cell of a number
@@ -2624,7 +2939,7 @@ Type *Parser::parsePrimaryType() {
 //
 // A qualifier covers the whole type.  In a declaration it may stand alone,
 // with the type inferred (`x: shared = e;`).  A type takes one qualifier.
-Type *Parser::parseTypeAnnotation() {
+Type *Parser::parsePlainAnnotation() {
   SourceLocation start = cur().Loc;
   Qualifier qual;
   bool qualified = true;
@@ -2676,7 +2991,7 @@ Type *Parser::parseTypeAnnotation() {
     return cellTakesNoMutable();
   } else if (accept(Tok::KwAtomic)) {
     // `atomic T`: a cell holding a number.
-    Type *inner = parseTypeAnnotation();
+    Type *inner = parsePlainAnnotation();
     if (!inner)
       return nullptr;
     return Ctx.make<AtomicType>(span(start), inner);
@@ -2694,7 +3009,7 @@ Type *Parser::parseTypeAnnotation() {
     // The qualifier alone, in a declaration: the type is inferred.
     if (at(Tok::Assign) || at(Tok::Semi) || at(Tok::Comma) || at(Tok::RParen))
       return Ctx.make<QualifiedType>(span(start), qual, nullptr);
-    Type *inner = parseTypeAnnotation();
+    Type *inner = parsePlainAnnotation();
     if (!inner)
       return nullptr;
     return Ctx.make<QualifiedType>(span(start), qual, inner);
@@ -2926,8 +3241,22 @@ Expr *Parser::parseBinary(int minPrec) {
   }
 }
 
-// unary ::= ( "!" | "-" | "~" | "move" | "await" ) unary | postfix
+// unary ::= ( "!" | "-" | "~" | "move" | "await" | "try" ) unary | postfix
+//
+// `try` (docs/language/20-errors.md) is a prefix operator as `await` is:
+// it extends over its operand's postfix suffixes and no further, so `try
+// a() + b()` is `(try a()) + b()`.
 Expr *Parser::parseUnary() {
+  if (at(Tok::KwTry)) {
+    if (!enterNesting())
+      return nullptr;
+    const SourceLocation tryLoc = consume().Loc;
+    Expr *operand = parseUnary();
+    leaveNesting();
+    if (!operand)
+      return operand;
+    return Ctx.make<TryExpr>(span(tryLoc), operand);
+  }
   if (at(Tok::Not) || at(Tok::Minus) || at(Tok::Tilde) || at(Tok::KwMove) ||
       at(Tok::KwAwait)) {
     if (!enterNesting())
@@ -3059,6 +3388,17 @@ Expr *Parser::parseDotSuffix(Expr *e, SourceLocation start) {
   return Ctx.make<MemberAccessExpr>(span(start), e, name);
 }
 
+bool Parser::speculatedTypeArgs(const std::vector<Type *> &args) const {
+  // `! c` before a `,` is a negation passed as an argument of its own (`g(a
+  // < b, !c, d > (e))`): only as the last type argument is it a result
+  // without a value, where `!c > (...)` would compare a `bool`.
+  for (size_t i = 0; i + 1 < args.size(); ++i)
+    if (const auto *ft = dyn_cast<FallibleType>(args[i]);
+        ft && ft->getSuccessType() == Ctx.getVoidTy())
+      return false;
+  return true;
+}
+
 bool Parser::tryMethodTypeArgs(std::vector<Type *> &out) {
   size_t saved = Pos;
   SourceLocation savedEnd = PrevEnd;
@@ -3066,7 +3406,8 @@ bool Parser::tryMethodTypeArgs(std::vector<Type *> &out) {
   consume(); // '<'
   bool ok = enterNesting();
   if (ok) {
-    ok = parseTypeArgList(out) && accept(Tok::Greater) && at(Tok::LParen);
+    ok = parseTypeArgList(out) && speculatedTypeArgs(out) &&
+         accept(Tok::Greater) && at(Tok::LParen);
     leaveNesting();
   }
   --Speculating;
@@ -3148,7 +3489,8 @@ bool Parser::tryGenericCallArgs(std::vector<Type *> &out, std::string &member,
   consume(); // '<'
   bool ok = enterNesting();
   if (ok) {
-    ok = parseTypeArgList(out) && accept(Tok::Greater);
+    ok = parseTypeArgList(out) && speculatedTypeArgs(out) &&
+         accept(Tok::Greater);
     if (ok && at(Tok::ColonColon) && kind(1) == Tok::Ident) {
       consume(); // '::'
       member = std::string(consume().Text);
@@ -3159,8 +3501,8 @@ bool Parser::tryGenericCallArgs(std::vector<Type *> &out, std::string &member,
         const size_t before = Pos;
         const SourceLocation beforeEnd = PrevEnd;
         consume(); // '<'
-        if (!(parseTypeArgList(memberArgs) && accept(Tok::Greater) &&
-              at(Tok::LParen))) {
+        if (!(parseTypeArgList(memberArgs) && speculatedTypeArgs(memberArgs) &&
+              accept(Tok::Greater) && at(Tok::LParen))) {
           Pos = before;
           PrevEnd = beforeEnd;
           memberArgs.clear();
@@ -3202,9 +3544,39 @@ Expr *Parser::parsePrimary() {
     return parseLambda();
   case Tok::LBracket:
     return parseArrayLiteral();
+  case Tok::KwRaise:
+    return raiseIsAStatement();
   default:
     return expressionExpected();
   }
+}
+
+// `raise` where an expression is expected (parsePrimary): a raise leaves the
+// function, and has no value.
+Expr *Parser::raiseIsAStatement() {
+  const SourceLocation loc = cur().Loc;
+  const size_t saved = Pos;
+  const SourceLocation savedEnd = PrevEnd;
+  consume(); // "raise"
+  const size_t from = Pos;
+  ++Speculating;
+  Expr *operand = at(Tok::Semi) || at(Tok::RBrace) || at(Tok::Eof)
+                      ? nullptr
+                      : parseExpression();
+  --Speculating;
+  const size_t to = Pos;
+  std::string text;
+  if (operand && to > from) {
+    Pos = from;
+    text = sourceText(0, to - from - 1);
+  }
+  Pos = saved;
+  PrevEnd = savedEnd;
+  error(loc, text.empty() ? std::string("'raise' is a statement")
+                          : "'raise' is a statement: write it on its own, "
+                            "'raise " +
+                                text + ";'");
+  return nullptr;
 }
 
 // The error of a token that cannot start an expression (parsePrimary), in a
@@ -3318,6 +3690,7 @@ Expr *Parser::parseParenPrimary() {
 // (parsePrimary).
 Expr *Parser::parseLambda() {
   SourceLocation start = cur().Loc;
+  const size_t lambdaStart = Pos;
   consume();
   if (!expect(Tok::LParen, "after 'fn' (a lambda has no name: 'fn(x: int) "
                            "-> int { ... }')"))
@@ -3350,11 +3723,44 @@ Expr *Parser::parseLambda() {
     return nullptr;
   }
   if (at(Tok::FatArrow)) {
+    const size_t arrow = Pos;
     consume();
     SourceLocation from = cur().Loc;
     // A level of nesting, as the block it stands for is.
     if (!enterNesting())
       return nullptr;
+    if (at(Tok::KwRaise)) {
+      // `fn(x: int) => raise E()`: `raise` is a statement.  Without a
+      // result type the lambda is kept, its body the raise, for Sema to say
+      // so: the advice names the result type, which only its context gives
+      // (docs/language/20-errors.md).
+      const SourceLocation raiseLoc = consume().Loc;
+      const size_t operandFrom = Pos;
+      Expr *raised = parseExpression();
+      leaveNesting();
+      if (!raised)
+        return nullptr;
+      if (retTy) {
+        // The lambda as written up to `=>`, and the operand.
+        auto text = [&](size_t a, size_t b) {
+          // Views into one source buffer, as sourceText's.
+          const char *first = Buf[a].Text.data();
+          const char *last = Buf[b].Text.data() + Buf[b].Text.size();
+          return std::string(first, last);
+        };
+        error(raiseLoc, "'raise' is a statement: write the lambda with a "
+                        "block, '" +
+                            text(lambdaStart, arrow - 1) + " { raise " +
+                            text(operandFrom, Pos - 1) + "; }'");
+        return nullptr;
+      }
+      std::vector<Stmt *> raise{Ctx.make<RaiseStmt>(span(from), raised)};
+      auto *body = Ctx.make<CompoundStmt>(span(from), std::move(raise));
+      auto *lambda =
+          Ctx.make<LambdaExpr>(span(start), std::move(params), retTy, body);
+      lambda->setInferredResult(true);
+      return lambda;
+    }
     Expr *value = parseExpression();
     leaveNesting();
     if (!value)

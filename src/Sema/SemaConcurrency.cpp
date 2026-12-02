@@ -21,7 +21,7 @@ std::string at(ast::SourceLocation loc) {
          std::to_string(loc.getColumnStart());
 }
 
-/// A value of plain parts: a number, bool, char, or an enum whose
+/// A value of plain parts: a number, bool, char, a result or an enum whose
 /// variants' fields are plain (a payload's reference would be counted from
 /// every iteration's thread, `E<shared mutable Node>`).
 bool isPlainValue(ast::Type *ty) {
@@ -34,6 +34,25 @@ bool isPlainValue(ast::Type *ty) {
   if (auto *tt = ast::dyn_cast<ast::TupleType>(ty)) { // a struct too
     for (ast::Type *e : tt->getElementTypes())
       if (!isPlainValue(e))
+        return false;
+    return true;
+  }
+  // A result or a set value, as a tagged union: its success (none for
+  // `! E`) and every member (docs/language/20-errors.md).
+  if (auto *ft = ast::dyn_cast<ast::FallibleType>(ty)) {
+    ast::Type *success = ft->getSuccessType();
+    auto *bt = ast::dyn_cast<ast::BuiltinType>(success);
+    if (!(bt && bt->getTypeKind() == ast::BuiltinType::Void) &&
+        !isPlainValue(success))
+      return false;
+    for (ast::Type *m : ft->getErrorTypes())
+      if (!isPlainValue(m))
+        return false;
+    return true;
+  }
+  if (auto *st = ast::dyn_cast<ast::ErrorSetType>(ty)) {
+    for (ast::Type *m : st->getMembers())
+      if (!isPlainValue(m))
         return false;
     return true;
   }
@@ -575,6 +594,8 @@ bool Sema::readsPlace(const ast::Expr *e, const ast::Expr *place) {
     return readsPlace(be->getLHS(), place) || readsPlace(be->getRHS(), place);
   if (const auto *ue = ast::dyn_cast<ast::UnaryExpr>(e))
     return readsPlace(ue->getOperand(), place);
+  if (const auto *te = ast::dyn_cast<ast::TryExpr>(e))
+    return readsPlace(te->getOperand(), place);
   if (const auto *te = ast::dyn_cast<ast::TernaryExpr>(e))
     return readsPlace(te->getCondition(), place) ||
            readsPlace(te->getTrueExpr(), place) ||
@@ -901,6 +922,17 @@ bool Sema::isCopyable(ast::Type *ty, std::string *why) {
         return false;
     return true;
   }
+  // A result or a set value, as a tagged union: its success and every
+  // member (docs/language/20-errors.md).
+  if (ast::isa<ast::FallibleType>(ty) || ast::isa<ast::ErrorSetType>(ty)) {
+    auto *ft = ast::dyn_cast<ast::FallibleType>(ty);
+    if (ft && !isCopyable(ft->getSuccessType(), why))
+      return false;
+    for (ast::Type *m : errorsOf(ty))
+      if (!isCopyable(m, why))
+        return false;
+    return true;
+  }
   // A function value: its closure, when it has one, is shared by its
   // copies (a copy counts it), and holds copies of Copyable captures and
   // `weak` references.  One with no captures is a function's address.
@@ -1019,6 +1051,15 @@ bool Sema::isCloneable(ast::Type *ty, std::string *why) {
   if (ast::isa<ast::EnumType>(ty)) {
     if (why && why->empty())
       *why = "an enum whose payloads are not Copyable is not Cloneable yet";
+    return false;
+  }
+  // As a tagged union (docs/language/20-errors.md).
+  if (ast::isa<ast::FallibleType>(ty) || ast::isa<ast::ErrorSetType>(ty)) {
+    if (why && why->empty())
+      *why = ast::isa<ast::FallibleType>(ty)
+                 ? "a result whose parts are not Copyable is not Cloneable yet"
+                 : "an error set whose members are not Copyable is not "
+                   "Cloneable yet";
     return false;
   }
   if (why && why->empty())
@@ -1236,6 +1277,21 @@ std::string Sema::uncrossable(ast::Type *ty, ast::Qualifier q,
       if (ast::StructType *p = et->getPayload(i))
         if (std::string why = uncrossable(p, {}, path, held); !why.empty())
           return why;
+    return "";
+  }
+  // A result or a set value, walked as a tagged union: its success and
+  // each member (docs/language/20-errors.md).
+  if (ast::isa<ast::FallibleType>(ty) || ast::isa<ast::ErrorSetType>(ty)) {
+    if (already(ty))
+      return "";
+    const OnTheWay walking(ty);
+    if (auto *ft = ast::dyn_cast<ast::FallibleType>(ty))
+      if (std::string why = uncrossable(ft->getSuccessType(), q, path, held);
+          !why.empty())
+        return why;
+    for (ast::Type *m : errorsOf(ty))
+      if (std::string why = uncrossable(m, {}, path, held); !why.empty())
+        return why;
     return "";
   }
   // A reference: by its qualifier, then by what the object holds.
@@ -1764,6 +1820,10 @@ bool Sema::isFreshValue(const ast::Expr *e) {
     return true;
   if (const auto *u = ast::dyn_cast<ast::UnaryExpr>(e))
     return u->getOpcode() == ast::UnaryOpcode::Move;
+  // A `try`'s value is its operand's success, moved out of it.
+  if (const auto *t = ast::dyn_cast<ast::TryExpr>(e))
+    return isFreshValue(t->getOperand()) ||
+           !ast::isa<ast::Identifier>(t->getOperand());
   // A local or a by-value parameter a `return` hands on (its last use).
   if (e == ImplicitMoveSource && isOwnedBinder(e))
     return true;
@@ -2523,8 +2583,13 @@ void Sema::checkTasksAwaited(const Scope *s, const char *exit,
     const ast::SourceLocation where = exit                       ? loc
                                       : decl != TaskLocals.end() ? decl->second
                                                                  : loc;
-    const std::string when =
-        exit ? std::string(" before this '") + exit + "'" : "";
+    // A `try` leaves only when what it covers fails
+    // (docs/language/20-errors.md).
+    const std::string when = exit ? std::string(" before this '") + exit + "'" +
+                                        (std::string_view(exit) == "try"
+                                             ? ", which may pass an error up"
+                                             : "")
+                                  : "";
     if (moved == MovedVars.end())
       error(where, "task '" + name + "' is " +
                        (exit ? "not awaited" + when : "never awaited") +
@@ -2543,6 +2608,18 @@ void Sema::checkTasksAwaitedUpTo(const Scope *stop, const char *exit,
                                  ast::SourceLocation loc) {
   for (const Scope *s = CurrentScope; s && s != stop; s = s->Parent)
     checkTasksAwaited(s, exit, loc);
+}
+
+bool Sema::tasksPendingUpTo(const Scope *stop) {
+  for (const Scope *s = CurrentScope; s && s != stop; s = s->Parent)
+    for (const auto &[name, ty] : s->Locals) {
+      if (!ty || !ast::isa<ast::TaskType>(ty))
+        continue;
+      auto moved = MovedVars.find(varKey(s, name));
+      if (moved == MovedVars.end() || moved->second.Maybe)
+        return true;
+    }
+  return false;
 }
 
 // -- Qualifiers on places (docs/design/concurrency.md, "The qualifiers")
@@ -3296,20 +3373,52 @@ bool Sema::checkCopyRule(ast::Expr *src, ast::SourceLocation loc,
   return false;
 }
 
+/// Sema::formName's: a result's form is its success's, so the qualifier
+/// goes on the innermost success, through results and optionals: 'mutable
+/// K ! N', '(mutable K ! N) ! B2', '(mutable K ! N)?'.
+static std::string formText(const ast::Qualifier &q, ast::Type *ty) {
+  const std::string form = q.spelling();
+  if (form.empty())
+    return typeName(ty);
+  if (auto *ot = ast::dyn_cast<ast::OptionalType>(ty);
+      ot && ast::isa<ast::FallibleType>(ot->getInnerType()))
+    return "(" + formText(q, ot->getInnerType()) + ")?";
+  auto *ft = ast::dyn_cast<ast::FallibleType>(ty);
+  auto *bt =
+      ft ? ast::dyn_cast<ast::BuiltinType>(ft->getSuccessType()) : nullptr;
+  if (!ft || (bt && bt->getTypeKind() == ast::BuiltinType::Void))
+    return form + " " + typeName(ty);
+  std::string members;
+  for (ast::Type *m : ft->getErrorTypes())
+    members += (members.empty() ? "" : " | ") + typeName(m);
+  const std::string success = formText(q, ft->getSuccessType());
+  return (ast::isa<ast::FallibleType>(ft->getSuccessType())
+              ? "(" + success + ")"
+              : success) +
+         " ! " + members;
+}
+
+std::string Sema::formName(ast::Qualifier q, ast::Type *ty) {
+  return formText(q, ty);
+}
+
 /// Why @p what (a variable, a field) cannot be written: its form @p q, of
 /// an object of type @p ty, is immutable, with the form that would allow it.
 static std::string immutableText(const std::string &what,
-                                 const ast::Qualifier &q,
-                                 const std::string &ty) {
+                                 const ast::Qualifier &q, ast::Type *ty) {
+  const auto in = [&](ast::QualForm form, bool writes) {
+    return formText(ast::Qualifier{form, writes}, ty);
+  };
   switch (q.Form) {
   case ast::QualForm::Unique:
-    return what + " is immutable (a '" + ty + "'; write 'mutable " + ty +
-           "' to change it)";
+    return what + " is immutable (a '" + typeName(ty) + "'; write '" +
+           in(ast::QualForm::Unique, true) + "' to change it)";
   case ast::QualForm::Shared:
-    return what + " is immutable (a 'shared " + ty +
-           "'; write 'shared mutable " + ty + "' to change it)";
+    return what + " is immutable (a '" + in(ast::QualForm::Shared, false) +
+           "'; write '" + in(ast::QualForm::Shared, true) + "' to change it)";
   case ast::QualForm::AtomicShared:
-    return what + " is frozen (an 'atomic shared " + ty + "')";
+    return what + " is frozen (an '" + in(ast::QualForm::AtomicShared, false) +
+           "')";
   case ast::QualForm::Mutex: // mutable always
     break;
   }
@@ -3369,9 +3478,34 @@ std::string Sema::constPlace(const ast::Expr *e) {
   // that is immutable by its own declaration, else the root.  A `mutex`
   // cell's contents are reached in a `lock` block (checkNotMutex).
   bool throughObject = false; // an object reached from the value
+  // A result whose success is a reference is changed as an optional of
+  // that reference is: through a `mutable` success (`mutable K ! E`), and
+  // its form is the success's (docs/language/20-errors.md).  So is one
+  // whose success holds a reference so in turn, a result or an optional of
+  // one (`(mutable K ! E) ! F`, `(mutable K ! E)?`): its form is the
+  // innermost success's.  Errors take no qualifier: an arm binding one
+  // changes it whatever the form.  (The walk goes down a type's tree, into
+  // no class, so it ends.)
+  const auto holdsRef = [&](ast::Type *ty) {
+    while (ty) {
+      if (ast::isRefType(ast::stripOptional(ty)))
+        return true;
+      if (InoutArmBindsError)
+        return false;
+      if (const auto *qt = ast::dyn_cast<ast::QualifiedType>(ty))
+        ty = qt->getInnerType();
+      const auto *ft =
+          ty ? ast::dyn_cast<ast::FallibleType>(ast::stripOptional(ty))
+             : nullptr;
+      if (!ft)
+        return false;
+      ty = ft->getSuccessType();
+    }
+    return false;
+  };
   for (const ast::Expr *p = e;;) {
     ast::Type *ty = const_cast<ast::Expr *>(p)->getResolvedType();
-    const bool ref = ty && ast::isRefType(ast::stripOptional(ty));
+    const bool ref = holdsRef(ty);
     if (const auto *id = ast::dyn_cast<ast::Identifier>(p)) {
       if (!ref) {
         // The value's own storage is `let`'s business (letValueRoot); the
@@ -3385,9 +3519,20 @@ std::string Sema::constPlace(const ast::Expr *e) {
       const ast::Qualifier q = qualifierOfVar(id->getName());
       if (q.Form == ast::QualForm::Mutex)
         return "";
-      return q.isConst()
-                 ? immutableText("'" + id->getName() + "'", q, typeName(ty))
-                 : "";
+      if (!q.isConst())
+        return "";
+      // An arm's own error: no qualifier can be written on it, so it
+      // changes in a variable it is moved into.
+      for (const Scope *s = CurrentScope; s; s = s->Parent)
+        if (s->contains(id->getName())) {
+          if (s->OwnedErrors.count(id->getName()))
+            return "'" + id->getName() + "' is immutable (a '" + typeName(ty) +
+                   "' error, which takes no qualifier; move it into a '" +
+                   formName(ast::Qualifier{ast::QualForm::Unique, true}, ty) +
+                   "' variable to change it)";
+          break;
+        }
+      return immutableText("'" + id->getName() + "'", q, ty);
     }
     const auto *ma = ast::dyn_cast<ast::MemberAccessExpr>(p);
     if (ref) {
@@ -3409,8 +3554,7 @@ std::string Sema::constPlace(const ast::Expr *e) {
         else if (const auto *st = ast::dyn_cast<ast::StructType>(rt))
           declared = st->findFieldQualifier(ma->getFieldName());
         if (!declared.Mutable)
-          return immutableText("field '" + ma->getFieldName() + "'", q,
-                               typeName(ty));
+          return immutableText("field '" + ma->getFieldName() + "'", q, ty);
       } else if (q.Form != ast::QualForm::Unique &&
                  (ast::isa<ast::SubscriptExpr>(p) ||
                   ast::isa<ast::TupleIndexExpr>(p))) {
@@ -3418,13 +3562,12 @@ std::string Sema::constPlace(const ast::Expr *e) {
         // declaration, as a field is; a unique one follows its root.
         if (const ast::Qualifier declared = elementQualifier(p);
             !declared.isUnique() && !declared.Mutable)
-          return immutableText("element '" + placeText(p) + "'", q,
-                               typeName(ty));
+          return immutableText("element '" + placeText(p) + "'", q, ty);
       } else if (q.Form != ast::QualForm::Unique &&
                  !ast::isa<ast::Identifier>(p) && !ma) {
         // What a call gives held `shared` or frozen (a template's `T`'s
         // form, #368): its own form, through no root.
-        return immutableText("'" + placeText(p) + "'", q, typeName(ty));
+        return immutableText("'" + placeText(p) + "'", q, ty);
       }
     }
     if (ma)

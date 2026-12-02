@@ -8,6 +8,7 @@ add_library(paykan_lowering STATIC
     LoweringClass.cpp
     LoweringStruct.cpp
     LoweringEnum.cpp
+    LoweringErrors.cpp
     LoweringClosure.cpp
     LoweringClone.cpp
     LoweringMem.cpp

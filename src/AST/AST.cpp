@@ -499,6 +499,10 @@ uint64_t ASTCloner::paramsNamed(const Type *ty) const {
     for (const Type *p : fnt->getParamTypes())
       named |= paramsNamed(p);
     named |= paramsNamed(fnt->getReturnType());
+  } else if (const auto *ft = dyn_cast<FallibleType>(ty)) {
+    named |= paramsNamed(ft->getSuccessType());
+    for (const Type *e : ft->getErrorTypes())
+      named |= paramsNamed(e);
   }
   return named;
 }
@@ -644,6 +648,46 @@ Type *ASTCloner::cloneType(Type *ty) {
                                   fnt->getModes(), ret, fnt->getParamQuals(),
                                   fnt->getResultQual());
   }
+  if (auto *ft = dyn_cast<FallibleType>(ty)) {
+    // `T ! E` keeps its shape: the copy of a result written with `!` is one
+    // written with `!` (its success and its set with the arguments put in,
+    // nothing merged), whatever the arguments are; Sema canonicalises it.
+    Type *success = cloneType(ft->getSuccessType());
+    bool changed = Foreign || success != ft->getSuccessType();
+    std::vector<Type *> errors;
+    std::vector<const std::string *> params = ft->getParamMembers();
+    errors.reserve(ft->getNumErrors());
+    for (auto *e : ft->getErrorTypes()) {
+      Type *c = cloneType(e);
+      changed |= c != e;
+      errors.push_back(c);
+      // A member naming a type parameter: remembered, for Sema (a set
+      // cannot name one yet).
+      if (const auto *ct = dyn_cast<ClassType>(e);
+          ct && Subst.count(ct->getName()))
+        params.push_back(&in(ct->getName()));
+    }
+    if (!changed)
+      return ty;
+    auto *copy =
+        Ctx.make<FallibleType>(ft->getLocation(), success, std::move(errors));
+    for (const std::string *p : params)
+      copy->addParamMember(&in(*p));
+    return copy;
+  }
+  if (auto *st = dyn_cast<ErrorSetType>(ty)) {
+    bool changed = Foreign;
+    std::vector<Type *> members;
+    members.reserve(st->getMembers().size());
+    for (auto *m : st->getMembers()) {
+      Type *c = cloneType(m);
+      changed |= c != m;
+      members.push_back(c);
+    }
+    if (!changed)
+      return ty;
+    return Ctx.make<ErrorSetType>(st->getLocation(), std::move(members));
+  }
   // Nothing else is written in a template.
   return ty;
 }
@@ -727,6 +771,8 @@ Expr *ASTCloner::cloneExpr(Expr *e) {
     auto *u = cast<UnaryExpr>(e);
     return Ctx.make<UnaryExpr>(loc, u->getOpcode(), cloneExpr(u->getOperand()));
   }
+  case ASTNode::NK_TryExpr:
+    return Ctx.make<TryExpr>(loc, cloneExpr(cast<TryExpr>(e)->getOperand()));
   case ASTNode::NK_Identifier:
     return Ctx.make<Identifier>(loc, in(cast<Identifier>(e)->getName()));
   case ASTNode::NK_CallExpr: {
@@ -822,6 +868,8 @@ Stmt *ASTCloner::cloneStmt(Stmt *s) {
   case ASTNode::NK_ReturnStmt:
     return Ctx.make<ReturnStmt>(
         loc, cloneExpr(cast<ReturnStmt>(s)->getReturnValue()));
+  case ASTNode::NK_RaiseStmt:
+    return Ctx.make<RaiseStmt>(loc, cloneExpr(cast<RaiseStmt>(s)->getError()));
   case ASTNode::NK_AssignStmt: {
     auto *a = cast<AssignStmt>(s);
     auto *lhs = Ctx.make<Identifier>(a->getLHS()->getLocation(),

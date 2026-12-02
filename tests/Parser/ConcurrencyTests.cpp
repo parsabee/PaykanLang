@@ -270,8 +270,8 @@ TEST(ParallelFor, OnlyBeforeFor) {
     expectRejected(inMain(c[0]), c[1]);
   expectRejected(atTopLevel("parallel for i in 0..10 { }"),
                  "unexpected 'parallel'; expected 'import', 'class', "
-                 "'struct', 'enum', 'trait', 'impl', 'fn' or 'native' at top "
-                 "level");
+                 "'struct', 'enum', 'trait', 'impl', 'fn', 'native' or "
+                 "'errors' at top level");
 }
 
 // -- lock

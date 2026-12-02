@@ -156,6 +156,11 @@ void Sema::registerBuiltinTraits() {
   // Deinitializable (#378): every class, by the `__deinit__` it declares
   // or by none (traitImplOwner).  The method is nothing a bound calls.
   builtin(names::kTraitDeinitializable, nullptr, nullptr, {});
+  // Raisable (docs/language/20-errors.md): what `raise` takes and an error
+  // set holds.  A class or a struct implements it with an `impl Raisable
+  // for` block, an error-set value through its members (traitImplOwner);
+  // nothing by default.
+  builtin(names::kTraitRaisable, names::kMethodMessage, Ctx.getStrTy(), {});
   std::vector<ast::Type *> cloneable = values;
   cloneable.push_back(Ctx.getStrTy());
   builtin(names::kTraitCloneable, names::kMethodClone,
@@ -311,6 +316,8 @@ const Sema::TraitInfo *Sema::lookUpTrait(ast::Type *ref,
                       StructTemplates.count(name) || EnumTemplates.count(name);
     if (type)
       error(loc, "'" + name + "' is not a trait");
+    else if (isErrorSetName(name))
+      error(loc, "'" + name + "' is an error set, not a trait");
     else if (param)
       error(loc, "'" + name +
                      "' is a type parameter of the 'impl' block for '" +
@@ -942,6 +949,20 @@ const ast::Type *Sema::traitImplOwner(ast::Type *ty, const TraitRef &tr) {
         return c;
     return nullptr;
   }
+  // A result or a set value (docs/language/20-errors.md) answers as a
+  // tagged union: a ValueType, Copyable and Cloneable by its parts; a set
+  // value is Raisable through its members; neither is Showable or Hashable.
+  if (ast::isa<ast::FallibleType>(ty) || ast::isa<ast::ErrorSetType>(ty)) {
+    if (isBuiltinTrait(names::kTraitValueType))
+      return ty;
+    if (isBuiltinTrait(names::kTraitCopyable))
+      return isCopyable(ty) ? ty : nullptr;
+    if (isBuiltinTrait(names::kTraitCloneable))
+      return isCloneable(ty) ? ty : nullptr;
+    if (isBuiltinTrait(names::kTraitRaisable))
+      return ast::isa<ast::ErrorSetType>(ty) ? ty : nullptr;
+    return nullptr;
+  }
   // A qualified type argument (#368): Copyable and Cloneable by its form
   // (a `shared Node` copies), never a ValueType, and any other trait as its
   // type has it.
@@ -993,6 +1014,9 @@ bool Sema::hasText(ast::Type *ty, std::string *why) {
 }
 
 bool Sema::hasText(ast::Type *ty, std::string *why, TextQuery &query) {
+  // A result or a set value has none: `try` or `match` it first.
+  if (ast::isa<ast::FallibleType>(ty) || ast::isa<ast::ErrorSetType>(ty))
+    return false;
   // An optional has its value's text, and "None".
   if (auto *ot = ast::dyn_cast<ast::OptionalType>(ty))
     return hasText(ot->getInnerType(), why, query);
@@ -1207,6 +1231,17 @@ bool Sema::checkTraitImpl(ast::ImplDecl *im, ast::Type *ty) {
       msg += "' of trait '";
       msg += trait;
       msg += "'";
+      // Only the sets differ: a larger one (docs/language/20-errors.md,
+      // rule 4).
+      if (auto *rf = ast::dyn_cast<ast::FallibleType>(sig.Ret))
+        if (auto *mf = ast::dyn_cast<ast::FallibleType>(m->getReturnType());
+            mf && mf->getSuccessType() == rf->getSuccessType())
+          if (std::vector<ast::Type *> added =
+                  unfitMembers(mf->getErrorTypes(), rf->getErrorTypes());
+              !added.empty())
+            msg += ": an implementation may leave errors out of the trait's "
+                   "set, not add any (" +
+                   quotedList(added) + ")";
       error(m->getLocation().isValid() ? m->getLocation() : im->getLocation(),
             msg);
       ok = false;
@@ -1223,9 +1258,24 @@ bool Sema::checkTraitImpl(ast::ImplDecl *im, ast::Type *ty) {
 
 bool Sema::sameSignature(const ast::MethodDecl *m, const ast::FuncDecl *req,
                          const RequiredSig &sig) {
+  // An implementation's result may leave errors out of the requirement's
+  // set (docs/language/20-errors.md, rule 4): its success is the same, its
+  // set fits (none at all, too).
+  auto resultMeets = [&](ast::Type *have, ast::Type *want) {
+    if (typesEqual(have, want))
+      return true;
+    auto *wf = ast::dyn_cast<ast::FallibleType>(want);
+    if (!wf)
+      return false;
+    if (have == wf->getSuccessType())
+      return true;
+    auto *hf = ast::dyn_cast<ast::FallibleType>(have);
+    return hf && hf->getSuccessType() == wf->getSuccessType() &&
+           unfitMembers(hf->getErrorTypes(), wf->getErrorTypes()).empty();
+  };
   bool same = m->isView() == req->isView() &&
               m->isShared() == req->isShared() &&
-              typesEqual(m->getReturnType(), sig.Ret) &&
+              resultMeets(m->getReturnType(), sig.Ret) &&
               m->getParamTypes().size() == sig.Params.size() &&
               m->getParamModes().Result == sig.Modes.Result;
   for (size_t i = 0; same && i < sig.Params.size(); ++i)

@@ -59,6 +59,22 @@ bool holdsRef(const ast::Type *ty) {
     for (const ast::Type *e : tt->getElementTypes())
       if (holdsRef(e))
         return true;
+  // A result or a set value holds its success and its errors (its
+  // carrier's variants).
+  if (const auto *ft = ast::dyn_cast<ast::FallibleType>(ty)) {
+    if (holdsRef(ft->getSuccessType()))
+      return true;
+    for (const ast::Type *m : ft->getErrorTypes())
+      if (holdsRef(m))
+        return true;
+    return false;
+  }
+  if (const auto *st = ast::dyn_cast<ast::ErrorSetType>(ty)) {
+    for (const ast::Type *m : st->getMembers())
+      if (holdsRef(m))
+        return true;
+    return false;
+  }
   // A tagged union holds each variant's fields.
   if (const auto *et = ast::dyn_cast<ast::EnumType>(ty))
     for (size_t i = 0; i < et->getNumVariants(); ++i)
@@ -121,6 +137,17 @@ int64_t ModuleLowering::deinitFlagOffset(const ast::StructType *st) {
 }
 
 ModuleLowering::MemLayout ModuleLowering::memLayout(ast::Type *ty) {
+  // A type's layout is asked for at each of its parts' offsets, and a
+  // value nests (a chain of instances of `(T, T, T)`, or of results of
+  // them): each one's is worked out once.
+  if (auto it = MemLayouts.find(ty); it != MemLayouts.end())
+    return it->second;
+  const MemLayout l = computeMemLayout(ty);
+  MemLayouts.emplace(ty, l);
+  return l;
+}
+
+ModuleLowering::MemLayout ModuleLowering::computeMemLayout(ast::Type *ty) {
   if (ast::Type *shape = memShapeOf(ty); shape != ty)
     return memLayout(shape);
   if (auto *ft = ast::dyn_cast<ast::FixedArrayType>(ty)) {
@@ -156,6 +183,12 @@ int64_t ModuleLowering::tupleElementOffset(const ast::TupleType *tt, size_t i) {
 }
 
 ast::Type *ModuleLowering::memTypeOf(ast::Expr *e) {
+  // A value converted into a result or a set value is the carrier made of
+  // it (emitResultConvert), or the optional that carrier is the present
+  // value of.
+  if (isResultWrap(e))
+    return wrapsBeforeConverting(e) ? e->getCoercedType()
+                                    : e->getResultCoercion();
   ast::Type *coerced = e->getCoercedType();
   if (coerced && ast::isMemType(coerced) &&
       (isMemOptionalWrap(e) || ast::isa<ast::NoneLiteral>(e)))
@@ -175,6 +208,15 @@ void ModuleLowering::emitMemOptionalWrap(ast::Expr *e, const Val &dst) {
   emitMemInit(e, B.ptrAdd(dst, Val::i64(memOptionalPayloadOffset(optTy)),
                           "opt.value.addr"));
   UnwrappedExpr = saved;
+}
+
+bool ModuleLowering::wrapsBeforeConverting(const ast::Expr *e) const {
+  if (!isMemOptionalWrap(e) || e == UnwrappedExpr)
+    return false;
+  const auto *ft =
+      isResultWrap(e) ? ast::dyn_cast<ast::FallibleType>(e->getResultCoercion())
+                      : nullptr;
+  return !ft || ft->getSuccessType() != e->getCoercedType();
 }
 
 namespace {
@@ -236,6 +278,21 @@ void ModuleLowering::releaseSliceCopy(const Val &copy, const Val &len,
 }
 
 ModuleLowering::MemValue ModuleLowering::emitMemRead(ast::Expr *e) {
+  // A value converted into a result or a set value: the carrier, in a
+  // temporary (wrapped first when it is an optional's present value).
+  if (isResultWrap(e) && !wrapsBeforeConverting(e)) {
+    ast::Type *ty = e->getResultCoercion();
+    MemLayout l = memLayout(ty);
+    pir::LocalId tmp = B.addMemLocal("res.conv", l.Size, l.Align);
+    Val addr = B.localAddr(tmp, "res.conv.addr");
+    emitResultConvert(e, ty, addr);
+    return {addr, /*Temp=*/true};
+  }
+  // The success a `try` takes out of a result (emitCovered): a temporary's.
+  if (isCoveredNow(e)) {
+    Val addr = emitCovered(e);
+    return {addr, /*Temp=*/true};
+  }
   // `move v` of a value held in memory (the prototype): the value where it
   // is, as emitMemAddress reads it; Sema has ended `v`, whose teardown
   // still drops its own references (a copy of the bytes retains the
@@ -254,6 +311,19 @@ ModuleLowering::MemValue ModuleLowering::emitMemRead(ast::Expr *e) {
     Val addr = B.localAddr(tmp, "opt.addr");
     emitMemOptionalWrap(e, addr);
     return {addr, /*Temp=*/true};
+  }
+  // `try e`: its operand's value, with the expressions it covers unwrapped
+  // (visitTryExpr), a success held in memory in the temporary emitCovered
+  // gives over.
+  if (auto *t = ast::dyn_cast<ast::TryExpr>(e)) {
+    const auto &covered = t->getCovered();
+    const auto &types = t->getCoveredTypes();
+    for (size_t i = 0; i < covered.size() && i < types.size(); ++i)
+      CoveredNow[covered[i]] = types[i];
+    MemValue v = emitMemRead(t->getOperand());
+    for (const ast::Expr *c : covered)
+      CoveredNow.erase(c);
+    return v;
   }
   // None of an optional held in memory: all zeros.
   if (ast::isa<ast::NoneLiteral>(e)) {
@@ -370,6 +440,8 @@ ModuleLowering::MemValue ModuleLowering::emitMemRead(ast::Expr *e) {
 
 ast::Expr *ModuleLowering::memValueVisitsFirst(ast::Expr *e) {
   // As emitMemValue, branch by branch.
+  if (isResultWrap(e) || isCoveredNow(e))
+    return nullptr;
   if (isMemOptionalWrap(e) || ast::isa<ast::NoneLiteral>(e) ||
       isFunctionValueExpr(e) || isVariantExpr(e) ||
       ast::isa<ast::Identifier>(e))
@@ -573,9 +645,8 @@ void ModuleLowering::emitMemReleaseByTag(const Val &addr, ast::Type *ty,
     emitMemReleaseByTag(addr, qt->getInnerType(), movedOut);
     return;
   }
-  if (ast::isPayloadEnum(ty)) {
+  if (ast::EnumType *et = payloadEnum(ty)) {
     // The tag's variant only: every other one's fields are zeros.
-    auto *et = ast::cast<ast::EnumType>(ty);
     pir::Switch *s = B.openSwitch(B.ptrLoad(addr, Type::I64, "tag"));
     for (size_t i = 0; i < et->getNumVariants(); ++i) {
       ast::StructType *payload = et->getPayload(i);
@@ -735,6 +806,12 @@ Val ModuleLowering::ownElementRead(ast::Expr *node, const Val &elem,
 }
 
 void ModuleLowering::emitMemInit(ast::Expr *e, const Val &dst) {
+  // A value converted into a result or a set value: the carrier is built
+  // in place (wrapped first when it is an optional's present value).
+  if (isResultWrap(e) && !wrapsBeforeConverting(e)) {
+    emitResultConvert(e, e->getResultCoercion(), dst);
+    return;
+  }
   // `move v` of a value held in memory (the prototype): the value as it
   // is; Sema has ended `v`.
   if (isMemOptionalWrap(e) && e != UnwrappedExpr) {
@@ -755,10 +832,7 @@ void ModuleLowering::emitMemInit(ast::Expr *e, const Val &dst) {
   // A local a `return` hands on (Sema: its last use) leaves with its
   // bytes when it holds a struct with a `__deinit__` (#378): the result is
   // the value, and the local's teardown finds zeros.
-  if (const auto *id = ast::dyn_cast<ast::Identifier>(e);
-      id && ast::holdsDeinit(ty) && isTailReturnLeaf(e) && CurrentScope &&
-      CurrentScope->findOwner(id->getName()) &&
-      CurrentScope->inoutType(id->getName()) == Type::Void) {
+  if (ast::holdsDeinit(ty) && leavesAtTail(e)) {
     MemValue from = emitMemRead(e);
     if (from.Addr && !from.Temp) {
       const Val size = Val::i64(memLayout(ty).Size);
@@ -770,6 +844,8 @@ void ModuleLowering::emitMemInit(ast::Expr *e, const Val &dst) {
   // A tagged union's variant: its tag, then its fields, in place.
   if (auto *call = ast::dyn_cast<ast::CallExpr>(e);
       call && call->getVariantEnum()) {
+    TryHoldMark holds(*this);
+    holdInPlace(e, ty, dst);
     emitVariantInit(call, dst);
     return;
   }
@@ -779,6 +855,10 @@ void ModuleLowering::emitMemInit(ast::Expr *e, const Val &dst) {
     B.ptrStore(dst, Val::i64(ev->getValue()));
     return;
   }
+  // A literal whose elements hold a `try` is built in held storage.
+  TryHoldMark holds(*this);
+  if (ast::isa<ast::TupleLiteralExpr>(e) || ast::isa<ast::ArrayLiteralExpr>(e))
+    holdInPlace(e, ty, dst);
   if (auto *tl = ast::dyn_cast<ast::TupleLiteralExpr>(e)) {
     auto *tt = ast::cast<ast::TupleType>(ty);
     for (size_t i = 0; i < tl->getNumElements(); ++i) {
@@ -1078,7 +1158,8 @@ void ModuleLowering::appendTupleLayout(std::vector<int64_t> &words,
     const int64_t off = tupleElementOffset(t, i);
     if (st)
       appendName(words, st->getFieldName(i));
-    if (auto *et = ast::dyn_cast<ast::EnumType>(e)) {
+    if (auto *et = isResultType(e) ? resultCarrier(e)
+                                   : ast::dyn_cast<ast::EnumType>(e)) {
       words.push_back(names::kNativeKindEnum);
       words.push_back(off);
       appendEnumLayout(words, et);
@@ -1087,10 +1168,14 @@ void ModuleLowering::appendTupleLayout(std::vector<int64_t> &words,
     // An optional enum: the presence flag at the entry's offset, then a
     // whole entry for the value (Runtime.h, "Tuples"), as an optional
     // struct's is; an enum without fields is the payload of an inline
-    // optional (8 bytes in).
-    if (auto *et = ast::isa<ast::OptionalType>(e)
-                       ? ast::dyn_cast<ast::EnumType>(ast::stripOptional(e))
-                       : nullptr) {
+    // optional (8 bytes in).  An optional result or set value is one of
+    // its carrier.
+    ast::Type *optValue =
+        ast::isa<ast::OptionalType>(e) ? ast::stripOptional(e) : nullptr;
+    if (auto *et = !optValue ? nullptr
+                   : isResultType(optValue)
+                       ? resultCarrier(optValue)
+                       : ast::dyn_cast<ast::EnumType>(optValue)) {
       words.push_back(names::kNativeKindOptional);
       words.push_back(off);
       words.push_back(names::kNativeKindEnum);

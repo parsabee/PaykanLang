@@ -69,27 +69,49 @@ namespace {
 
 /// The names of the structs a value of the annotation @p ty holds in place:
 /// a struct named outright, as an element of a tuple or a fixed-size array,
-/// or as the value of an optional (`P?` holds its P in place; a slice, a
-/// class and a type argument hold nothing in place).  An enum holds the
-/// structs of its variants' fields (@p enumPayloads).  @p ty is a parser
-/// annotation: a struct is a ClassType stub.
-void heldStructNames(const ast::Type *ty, const StringSet &structs,
-                     const StringMap<std::vector<std::string>> &enumPayloads,
-                     std::vector<std::string> &out) {
+/// as the value of an optional (`P?` holds its P in place; a slice, a class
+/// and a type argument hold nothing in place), or as a result's success or
+/// error (`int ! P`, and a named set's members, @p setMembers).  An enum
+/// holds the structs of its variants' fields (@p enumPayloads).  @p ty is a
+/// parser annotation: a struct, an enum or a named set is a ClassType stub.
+/// @p seenSets: the named sets looked into already, met again through
+/// another set.
+void heldStructNames(
+    const ast::Type *ty, const StringSet &structs,
+    const StringMap<std::vector<std::string>> &enumPayloads,
+    const StringMap<const std::vector<ast::Type *> *> &setMembers,
+    std::vector<std::string> &seenSets, std::vector<std::string> &out) {
+  const auto held = [&](const ast::Type *part) {
+    heldStructNames(part, structs, enumPayloads, setMembers, seenSets, out);
+  };
   if (const auto *ct = ast::dyn_cast<ast::ClassType>(ty)) {
     if (structs.count(ct->getName()))
       out.push_back(ct->getName());
     if (auto it = enumPayloads.find(ct->getName()); it != enumPayloads.end())
       out.insert(out.end(), it->second.begin(), it->second.end());
+    if (auto it = setMembers.find(ct->getName());
+        it != setMembers.end() && std::find(seenSets.begin(), seenSets.end(),
+                                            ct->getName()) == seenSets.end()) {
+      seenSets.push_back(ct->getName());
+      for (const ast::Type *m : *it->second)
+        held(m);
+    }
   } else if (const auto *st = ast::dyn_cast<ast::StructType>(ty)) {
     out.push_back(st->getName());
   } else if (const auto *tt = ast::dyn_cast<ast::TupleType>(ty)) {
     for (const ast::Type *e : tt->getElementTypes())
-      heldStructNames(e, structs, enumPayloads, out);
+      held(e);
   } else if (const auto *ft = ast::dyn_cast<ast::FixedArrayType>(ty)) {
-    heldStructNames(ft->getElementType(), structs, enumPayloads, out);
+    held(ft->getElementType());
   } else if (const auto *ot = ast::dyn_cast<ast::OptionalType>(ty)) {
-    heldStructNames(ot->getInnerType(), structs, enumPayloads, out);
+    held(ot->getInnerType());
+  } else if (const auto *rt = ast::dyn_cast<ast::FallibleType>(ty)) {
+    held(rt->getSuccessType());
+    for (const ast::Type *e : rt->getErrorTypes())
+      held(e);
+  } else if (const auto *es = ast::dyn_cast<ast::ErrorSetType>(ty)) {
+    for (const ast::Type *m : es->getMembers())
+      held(m);
   }
 }
 
@@ -115,6 +137,12 @@ bool Sema::populateStructs() {
   // first, so its size is known when the holder's is computed.  A struct
   // that holds itself, through other structs or not, has no size: it is
   // reported once, where the cycle closes, and left without fields.
+  // A named set's members as written (resolveErrorSets resolves them
+  // later): a value of the set holds its struct members in place.
+  StringMap<const std::vector<ast::Type *> *> setMembers;
+  for (const auto &[setName, info] : ErrorSets)
+    if (info.Decl)
+      setMembers[setName] = &info.Decl->getMembers();
   StringMap<uint8_t> color; // 0 = white, 1 = in progress, 2 = done
   std::vector<std::string> path;
   StringSet reported;
@@ -168,7 +196,9 @@ bool Sema::populateStructs() {
     path.push_back(name);
     for (auto *field : sd->getFields()) {
       std::vector<std::string> held;
-      heldStructNames(field->getType(), names, EnumPayloadStructs, held);
+      std::vector<std::string> seenSets;
+      heldStructNames(field->getType(), names, EnumPayloadStructs, setMembers,
+                      seenSets, held);
       for (const std::string &h : held)
         if (auto it = byName.find(h); it != byName.end())
           visit(it->second);
@@ -481,6 +511,21 @@ bool Sema::holdsStruct(const ast::Type *ty, const ast::StructType *target,
   // An optional struct or tuple holds its value in place.
   if (const auto *ot = ast::dyn_cast<ast::OptionalType>(ty))
     return holdsStruct(ot->getInnerType(), target, seen);
+  // A result holds its success and its errors in place, a set value its
+  // members.
+  if (ast::isa<ast::FallibleType>(ty) || ast::isa<ast::ErrorSetType>(ty)) {
+    if (!seen.insert(ty).second)
+      return false; // looked into by another path
+    const auto *ft = ast::dyn_cast<ast::FallibleType>(ty);
+    if (ft && holdsStruct(ft->getSuccessType(), target, seen))
+      return true;
+    for (const ast::Type *m :
+         ft ? ft->getErrorTypes()
+            : ast::cast<ast::ErrorSetType>(ty)->getMembers())
+      if (holdsStruct(m, target, seen))
+        return true;
+    return false;
+  }
   // An enum holds its variants' fields (those resolved so far: an
   // instantiation of a generic enum is populated as it is made).
   if (const auto *et = ast::dyn_cast<ast::EnumType>(ty)) {
@@ -953,6 +998,7 @@ bool Sema::visitStructDecl(ast::StructDecl *node) {
       std::unordered_map<std::string, unsigned> savedDeclDepths =
           std::exchange(DeclLoopDepth, {});
       const unsigned savedLoopDepth = std::exchange(LoopDepth, 0u);
+      TryBarrier ownCalls(*this); // checked in the middle of another body
       bool bodyOk = visitBody(method->getBody()->getStatements());
       if (bodyOk && !FlowEnded)
         checkTasksAwaited(CurrentScope, nullptr, method->getLocation());
@@ -968,7 +1014,7 @@ bool Sema::visitStructDecl(ast::StructDecl *node) {
       if (!bodyOk) {
         ok = false;
       } else {
-        if (retTy != Ctx.getVoidTy() &&
+        if (!returnsNoValue(retTy) &&
             !detail::blockAlwaysReturns(method->getBody()->getStatements())) {
           error(method->getLocation(), "non-void method '" + method->getName() +
                                            "' in struct '" + node->getName() +
@@ -1064,6 +1110,25 @@ ValueLayout valueLayout(const ast::Type *ty) {
       }
     return {alignUp(l.Size, l.Align), l.Align};
   }
+  // A result or a set value: its carrier, a tagged union whose variant 0
+  // is the success (none for `! E` and a set value) and variant i the i-th
+  // member, each a one-field payload (docs/language/20-errors.md).
+  if (ast::isa<ast::FallibleType>(ty) || ast::isa<ast::ErrorSetType>(ty)) {
+    ValueLayout l{8, 8};
+    auto add = [&](const ast::Type *part) {
+      const ValueLayout el = valueLayout(part);
+      l.Size = alignUp(l.Size, el.Align) + el.Size;
+      l.Align = std::max(l.Align, el.Align);
+    };
+    const auto *ft = ast::dyn_cast<ast::FallibleType>(ty);
+    if (ft)
+      add(ft->getSuccessType());
+    for (const ast::Type *m :
+         ft ? ft->getErrorTypes()
+            : ast::cast<ast::ErrorSetType>(ty)->getMembers())
+      add(m);
+    return {alignUp(l.Size, l.Align), l.Align};
+  }
   return {8, 8}; // a reference or an enum
 }
 
@@ -1082,8 +1147,9 @@ bool Sema::checkOptionalValueSize(ast::Type *inner, ast::SourceLocation loc,
     ++SuppressedFollowOns; // reported at its first use
     return false;
   }
-  error(loc, context.str() + " has type '" + name +
-                 "?': an optional holds a value of up to " +
+  error(loc, context.str() + " has type '" +
+                 ast::typeName(Ctx.getOptionalType(inner)) +
+                 "': an optional holds a value of up to " +
                  std::to_string(kOptionalValueLimit) +
                  " bytes in place, and '" + name + "' is " +
                  std::to_string(size) + " bytes; use 'Box<" + name +

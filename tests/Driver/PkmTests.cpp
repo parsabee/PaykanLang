@@ -5229,7 +5229,8 @@ TEST(Pkm, ConformancesAcrossModules) {
   }
 
   // keys' interface records the conformances of its types, its private
-  // struct's and those of the instantiations it made, not a user trait's;
+  // struct's, those of the instantiations it made and of the types it
+  // describes again (`err::Status`'s Raisable), not a user trait's;
   // mid's records those of the types it describes again, and none of its
   // subclass of CK; m2's those of the instantiations it made.
   auto keys = p.paykan(kPaykan, "pkm dump --section=iface pk/lib/keys.pkm");
@@ -5238,6 +5239,7 @@ TEST(Pkm, ConformancesAcrossModules) {
                                  "  impl Hashable for GBox<int>\n"
                                  "  impl Hashable for Key\n"
                                  "  impl Hashable for Keyed<int>\n"
+                                 "  impl Raisable for Status\n"
                                  "  impl Hashable for _Priv\n"))
       << keys.out;
   EXPECT_FALSE(contains(keys.out, "Named")) << keys.out;
@@ -6274,5 +6276,101 @@ fn main() -> int {
     EXPECT_EQ(r.exitCode, 0) << args << "\n" << r.out;
     EXPECT_EQ(r.out, "3 7 8\n3 7 8\n2 1.5\n") << args;
   }
+  fs::remove_all(dir);
+}
+
+// Error results across modules (docs/language/20-errors.md): a module
+// exports `fn open() -> int ! Denied | NotFound`, a class error, a named set
+// and a template whose body names it; an importer whose own set orders the
+// errors otherwise (its tags differ) `try`s and `match`es them, from the
+// source, the cache entry and a prebuilt module file.
+TEST(Pkm, ErrorResultsAcrossModules) {
+  REQUIRE_BACKEND();
+  const fs::path dir =
+      fs::temp_directory_path() / ("pkm_errors_" + std::to_string(getpid()));
+  fs::remove_all(dir);
+  writeFile(dir / "files.pkn",
+            "class NotFound { what: Str; }\n"
+            "impl NotFound {\n"
+            "  view fn message() -> Str { return \"not found: \" + "
+            "self.what; } }\n"
+            "impl Raisable for NotFound {}\n"
+            "class Denied {}\n"
+            "impl Denied { view fn message() -> Str { return \"denied\"; } }\n"
+            "impl Raisable for Denied {}\n"
+            "errors FileErrors = NotFound | Denied;\n"
+            "fn open(k: int) -> int ! FileErrors {\n"
+            "  if k == 1 { raise NotFound(\"x\"); }\n"
+            "  if k == 2 { raise Denied(); }\n"
+            "  return k;\n}\n"
+            "fn nested(k: int) -> (int ! Denied) ! NotFound {\n"
+            "  if k == 1 { raise NotFound(\"n\"); }\n"
+            "  return 5;\n}\n"
+            "fn check(c: bool) -> ! Denied { if c { raise Denied(); } }\n"
+            "fn first<T>(x: T, k: int) -> T ! FileErrors {\n"
+            "  if k == 1 { raise Denied(); }\n"
+            "  return x;\n}\n");
+  writeFile(dir / "main.pkn",
+            "import ::io;\nimport files;\n"
+            "class Mine {}\n"
+            "impl Mine { view fn message() -> Str { return \"mine\"; } }\n"
+            "impl Raisable for Mine {}\n"
+            "fn use(k: int) -> int ! files::Denied | Mine | files::NotFound "
+            "{\n"
+            "  if k == 9 { raise Mine(); }\n"
+            "  return try files::open(k) * 10;\n}\n"
+            "fn named(e: files::FileErrors) -> Str { return e.message(); }\n"
+            "fn main() -> int {\n"
+            "  for k in 0..3 {\n"
+            "    match use(k) {\n"
+            "      n: int { io::println(\"value \" + Str(n)); }\n"
+            "      e: files::NotFound { io::println(e.message()); }\n"
+            "      e: _ { io::println(\"other \" + e.message()); }\n"
+            "    }\n  }\n"
+            "  match use(9) { n: int { } e: _ { io::println(e.message()); } }\n"
+            "  match files::nested(0) {\n"
+            "    r: int ! files::Denied { match r { n: int { "
+            "io::println(\"nested \" + Str(n)); } e: files::Denied { } } }\n"
+            "    e: files::NotFound { }\n  }\n"
+            "  match files::check(True) { void { } e: files::Denied { "
+            "io::println(\"checked\"); } }\n"
+            "  match files::first(\"s\", 1) {\n"
+            "    s: Str { }\n"
+            "    e: files::FileErrors { io::println(\"first \" + "
+            "e.message()); }\n  }\n"
+            "  io::println(named(files::Denied()));\n"
+            "  return 0;\n}\n");
+  const char *kOutput = "value 0\nnot found: x\nother denied\nmine\nnested 5\n"
+                        "checked\nfirst denied\ndenied\n";
+  auto paykan = [&](const std::string &args) {
+    return run("cd " + dir.string() + " && " + paykanCmd() + " " + args);
+  };
+  auto runs = [&](const std::string &flags, const std::string &how) {
+    auto r = paykan(flags + " --track-heap main.pkn");
+    EXPECT_EQ(r.exitCode, 0) << how << ":\n" << r.out;
+    EXPECT_TRUE(contains(r.out, kOutput)) << how << ":\n" << r.out;
+    EXPECT_TRUE(contains(r.out, "live blocks       : 0")) << how << ":\n"
+                                                          << r.out;
+    return r.out;
+  };
+  runs("", "source");
+  const std::string warm = runs("--verbose", "cache");
+  EXPECT_TRUE(contains(warm, "module files: cache ")) << warm;
+  // The interface: the signatures with their sets, the named set, and the
+  // errors' conformances.
+  auto dump = paykan("pkm dump --section=iface .paykan_cache/files.pkm");
+  for (const char *line :
+       {"  func open(int) -> int ! Denied | NotFound",
+        "  func nested(int) -> (int ! Denied) ! NotFound",
+        "  func check(bool) -> ! Denied",
+        "  errors FileErrors = Denied | NotFound", "  impl Raisable for Denied",
+        "  impl Raisable for NotFound"})
+    EXPECT_TRUE(contains(dump.out, line)) << line << "\n" << dump.out;
+  // Prebuilt, its source gone.
+  ASSERT_EQ(paykan("--emit-pkm files.pkn").exitCode, 0);
+  fs::remove(dir / "files.pkn");
+  fs::remove_all(dir / ".paykan_cache");
+  const std::string pre = runs("--verbose", "prebuilt");
+  EXPECT_TRUE(contains(pre, "module files: prebuilt files.pkm usable")) << pre;
   fs::remove_all(dir);
 }

@@ -269,24 +269,52 @@ bool Sema::checkMethodReceiver(const ast::MethodCallExpr *call,
   return checkChangeable(call->getReceiver(), what, call->getLocation());
 }
 
-bool Sema::sharesStorage(const ast::Type *ty) {
+namespace {
+
+/// Sema::sharesStorage, with @p seen: the results and set values looked into
+/// already (`(T ! E, T ! E)` is looked into once).
+bool sharesStorageIn(const ast::Type *ty,
+                     std::vector<const ast::Type *> &seen) {
+  const auto shares = [&](const ast::Type *part) {
+    return sharesStorageIn(part, seen);
+  };
   // A tagged union shares what its variants' fields do.
   if (const auto *et = ty ? ast::dyn_cast<ast::EnumType>(ty) : nullptr) {
     for (size_t i = 0; i < et->getNumVariants(); ++i)
-      if (const ast::StructType *p = et->getPayload(i); p && sharesStorage(p))
+      if (const ast::StructType *p = et->getPayload(i); p && shares(p))
         return true;
     return false;
   }
   if (!ty || ast::isa<ast::PoisonType>(ty) || ast::isa<ast::BuiltinType>(ty))
     return false;
+  // A result or a set value shares what its parts do.
+  if (ast::isa<ast::FallibleType>(ty) || ast::isa<ast::ErrorSetType>(ty)) {
+    if (std::find(seen.begin(), seen.end(), ty) != seen.end())
+      return false;
+    seen.push_back(ty);
+  }
+  if (const auto *ft = ast::dyn_cast<ast::FallibleType>(ty)) {
+    if (shares(ft->getSuccessType()))
+      return true;
+    for (const ast::Type *m : ft->getErrorTypes())
+      if (shares(m))
+        return true;
+    return false;
+  }
+  if (const auto *st = ast::dyn_cast<ast::ErrorSetType>(ty)) {
+    for (const ast::Type *m : st->getMembers())
+      if (shares(m))
+        return true;
+    return false;
+  }
   if (const auto *ot = ast::dyn_cast<ast::OptionalType>(ty))
-    return sharesStorage(ot->getInnerType());
+    return shares(ot->getInnerType());
   if (const auto *qt = ast::dyn_cast<ast::QualifiedType>(ty))
-    return sharesStorage(qt->getInnerType());
+    return shares(qt->getInnerType());
   // A fixed-size array or a tuple is a value: a copy of it shares what its
   // elements do.
   if (const auto *ft = ast::dyn_cast<ast::FixedArrayType>(ty))
-    return sharesStorage(ft->getElementType());
+    return shares(ft->getElementType());
   if (const auto *tt = ast::dyn_cast<ast::TupleType>(ty)) {
     // A struct that runs a `__deinit__` is one value however plain its
     // fields: a copy of it would be a second one to destroy (#378).  (In
@@ -296,11 +324,18 @@ bool Sema::sharesStorage(const ast::Type *ty) {
         st && st->getDeinitMethod())
       return true;
     for (const ast::Type *e : tt->getElementTypes())
-      if (sharesStorage(e))
+      if (shares(e))
         return true;
     return false;
   }
   return true;
+}
+
+} // namespace
+
+bool Sema::sharesStorage(const ast::Type *ty) {
+  std::vector<const ast::Type *> seen;
+  return sharesStorageIn(ty, seen);
 }
 
 std::string Sema::viewOf(const ast::Expr *e, bool borrows) {

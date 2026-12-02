@@ -16,6 +16,7 @@
 #include "ParserDriver.h"
 #include "Sema.h"
 #include "paykan/ast/Interchange.h"
+#include "paykan/pkm/Templates.h"
 
 #include <algorithm>
 #include <cctype>
@@ -287,10 +288,10 @@ TEST(ASTInterchange, RejectsMalformedInput) {
       {"(paykan-ast 1 (block))", "1:15: expected (unit ...)"},
       {"(paykan-ast 1 (unit \"x\"))",
        "1:21: expected a declaration: (import ...), (enum ...), (class ...), "
-       "(struct ...), (fn ...), (trait ...) or (impl ...)"},
+       "(struct ...), (fn ...), (trait ...), (impl ...) or (errors ...)"},
       {"(paykan-ast 1 (unit (var \"x\" _ _)))",
        "1:21: (var ...) is not a top-level declaration (import, enum, class, "
-       "struct, fn, trait, impl)"},
+       "struct, fn, trait, impl, errors)"},
       {"(paykan-ast 1 (unit (import false \"\")))",
        "1:21: (import ...) names no module"},
       {"(paykan-ast 1 (unit (import maybe \"\")))",
@@ -330,7 +331,8 @@ TEST(ASTInterchange, RejectsMalformedInput) {
       {"(paykan-ast 1 (unit (fn \"f\" (type-params) (params) (int) "
        "(block))))",
        "1:52: (int ...) is not a type (named-type, array-type, "
-       "fixed-array-type, optional-type, tuple-type, fn-type, generic-type)"},
+       "fixed-array-type, optional-type, tuple-type, fn-type, generic-type, "
+       "fallible-type)"},
       {"(paykan-ast 1 (unit (fn \"f\" (type-params) (params) (optional-type "
        "(named-type \"void\")) (block))))",
        "1:52: optional type 'void?' is not supported"},
@@ -375,7 +377,8 @@ TEST(ASTInterchange, RejectsMalformedInput) {
        "1:67: (frob ...) is not an expression"},
       {"(paykan-ast 1 (unit (fn \"f\" (type-params) (params) _ (block "
        "(expr (unary minus (int 1)))))))",
-       "1:74: unknown unary operator 'minus' (neg, not, bitnot)"},
+       "1:74: unknown unary operator 'minus' (neg, not, bitnot, move, "
+       "await)"},
       {"(paykan-ast 1 (unit (fn \"f\" (type-params) (params) _ (block "
        "(expr (binary plus (int 1) (int 2)))))))",
        "1:75: unknown binary operator 'plus'"},
@@ -666,6 +669,41 @@ TEST(ASTInterchange, NestingLimitIsTheFrontends) {
                              " (ident \"b\"))", n) +
                         ")");
        }},
+      // Error results (docs/language/20-errors.md): `try` is a prefix
+      // operator; a result is a level over its success and its members,
+      // and an `errors` declaration's members are a level in.
+      {"try prefixes",
+       [](int n) { return mainOf("x = " + repeat("try ", n) + "a;"); },
+       [](int n) {
+         return mainAst("(assign (ident \"x\") " +
+                        nest("(try ", "(ident \"a\")", ")", n) + ")");
+       }},
+      {"error set members",
+       [](int n) {
+         return mainOf("x: int ! " + nest("B<", "int", ">", n - 1) + " = y;");
+       },
+       [](int n) {
+         return mainAst("(decl (var \"x\" (fallible-type " + kInt + " " +
+                        nest("(generic-type \"B\" ", kInt, ")", n - 1) +
+                        ") (ident \"y\")))");
+       }},
+      {"results of type applications",
+       [](int n) {
+         return mainOf("x: " + nest("B<", "int", ">", n - 1) + " ! A = y;");
+       },
+       [](int n) {
+         return mainAst("(decl (var \"x\" (fallible-type " +
+                        nest("(generic-type \"B\" ", kInt, ")", n - 1) +
+                        " (named-type \"A\")) (ident \"y\")))");
+       }},
+      {"error set declarations",
+       [](int n) {
+         return "errors X = " + nest("B<", "int", ">", n) + ";\n" + mainOf("");
+       },
+       [](int n) {
+         return "(paykan-ast 1 (unit (errors \"X\" " +
+                nest("(generic-type \"B\" ", kInt, ")", n) + ")))";
+       }},
       {"complements",
        [](int n) { return mainOf("x = " + repeat("~", n) + "a;"); },
        [](int n) {
@@ -729,6 +767,156 @@ TEST(ASTInterchange, NestingLimitIsTheFrontends) {
               std::string::npos)
         << k.What << ": " << error;
   }
+}
+
+// Error results (docs/language/20-errors.md): every new form, written and
+// read back, is the same AST; `--emit-ast` writes the documented tags.
+TEST(Interchange, ErrorResultsRoundTrip) {
+  parser::ParserDriver driver("recursive-descent");
+  auto path = std::filesystem::temp_directory_path() /
+              ("paykan_interchange_err_" + std::to_string(::getpid()) + ".pkn");
+  {
+    std::ofstream(path)
+        << "errors FileErrors = NotFound | io::Denied | Wrap<int>;\n"
+           "class NotFound { }\n"
+           "fn f(a: int? ! A, b: (int ! A)?, c: (int ! A) ! B, "
+           "d: (int) -> int ! A, e: ((int) -> int) ! A, g: mutable C ! A, "
+           "h: (int ! A, Str)) -> ! FileErrors {\n"
+           "  x = try a.m() + 1;\n"
+           "  y = try await t;\n"
+           "  if x > 0 { raise NotFound(); }\n"
+           "  k = fn(z: int) => raise NotFound();\n"
+           "  l = Box<! A>(f<int ! E>(1));\n"
+           "  match g() { v: int { } e: _ { raise e; } }\n"
+           "  return;\n"
+           "}\n";
+  }
+  ASSERT_EQ(driver.parseFile(path.string()), 0);
+  std::filesystem::remove(path);
+  std::string text = write(*driver.getRoot());
+  for (const char *tag : {"(errors @1:1-1:55 \"FileErrors\"", "(fallible-type",
+                          "(raise", "(try", "(wildcard-arm @9:26-9:43 \"e\""})
+    EXPECT_NE(text.find(tag), std::string::npos) << tag << "\n" << text;
+  // `! E`'s success is `void`; a nested result's is a result.
+  EXPECT_NE(text.find("(fallible-type @3:136-3:148\n"
+                      "        (named-type \"void\")"),
+            std::string::npos)
+      << text;
+  ast::ASTContext ctx;
+  std::string error;
+  ast::TranslationUnit *back = read(text, ctx, error);
+  ASSERT_NE(back, nullptr) << error;
+  ASSERT_EQ(back->getErrorSetDecls().size(), 1u);
+  EXPECT_EQ(dump(back), dump(driver.getRoot()));
+  EXPECT_EQ(write(*back), text);
+}
+
+// The reader makes the checks the grammar makes of the new forms.
+TEST(Interchange, ErrorResultChecks) {
+  struct Case {
+    const char *Type;
+    const char *Error;
+  };
+  const std::string pre = "(paykan-ast 1 (unit (fn \"f\" (type-params) "
+                          "(params (param \"x\" ";
+  for (const Case &c : {
+           Case{"(fallible-type (named-type \"int\"))",
+                "an error set needs at least one error type"},
+           Case{"(fallible-type)", "(fallible-type ...) is missing the "
+                                   "success type"},
+           Case{"(fallible-type (named-type \"int\") (named-type \"void\"))",
+                "an error set's member is the name of an error type, not "
+                "'void'"},
+           Case{"(fallible-type (named-type \"int\") (tuple-type (named-type "
+                "\"A\") (named-type \"B\")))",
+                "an error set's member is the name of an error type "
+                "(named-type, generic-type), not (tuple-type ...)"},
+           Case{"(fallible-type (named-type \"int\") (fallible-type "
+                "(named-type \"int\") (named-type \"A\")))",
+                "an error set's member is the name of an error type "
+                "(named-type, generic-type), not (fallible-type ...)"},
+           Case{"(fallible-type (named-type \"int\") (qualified-type "
+                "\"shared\" (named-type \"A\")))",
+                "an error set's member is the name of an error type "
+                "(named-type, generic-type), not (qualified-type ...)"},
+           Case{"(fallible-type (named-type \"int\") (fn-type (params) "
+                "(named-type \"int\")))",
+                "an error set's member is the name of an error type "
+                "(named-type, generic-type), not (fn-type ...)"},
+           Case{"(fallible-type (qualified-type \"shared\") (named-type "
+                "\"A\"))",
+                "a result's success type is a type, not a qualifier alone"},
+           Case{"(qualified-type \"mutable\" (fallible-type (named-type "
+                "\"C\") (named-type \"A\")))",
+                "a qualifier covers a result's success type, not the result: "
+                "\"mutable\" qualifies a fallible type"},
+           Case{"(atomic-type (fallible-type (named-type \"int\") "
+                "(named-type \"A\")))",
+                "'atomic' covers a result's success type, not the result"},
+       }) {
+    ast::ASTContext ctx;
+    std::string error;
+    EXPECT_EQ(read(pre + c.Type + ")) _ (block))))", ctx, error), nullptr)
+        << c.Type;
+    EXPECT_NE(error.find(c.Error), std::string::npos)
+        << c.Type << ": " << error;
+  }
+  // A nested result and an optional one read.
+  for (const char *good :
+       {"(fallible-type (fallible-type (named-type \"int\") (named-type "
+        "\"A\")) (named-type \"B\"))",
+        "(optional-type (fallible-type (named-type \"int\") (named-type "
+        "\"A\")))",
+        "(fallible-type (named-type \"void\") (generic-type \"W\" (named-type "
+        "\"int\")) (named-type \"m::E\"))"}) {
+    ast::ASTContext ctx;
+    std::string error;
+    EXPECT_NE(read(pre + good + ")) _ (block))))", ctx, error), nullptr)
+        << good << ": " << error;
+  }
+  ast::ASTContext ctx;
+  std::string error;
+  EXPECT_EQ(read("(paykan-ast 1 (unit (errors \"X\")))", ctx, error), nullptr);
+  EXPECT_EQ(error, "1:21: an error set needs at least one error type");
+  EXPECT_EQ(read("(paykan-ast 1 (unit (errors \"a b\" (named-type \"A\"))))",
+                 ctx, error),
+            nullptr);
+  EXPECT_NE(error.find("expected an identifier: the error set's name"),
+            std::string::npos)
+      << error;
+  EXPECT_EQ(read("(paykan-ast 1 (unit (fn \"f\" (type-params) (params) _ "
+                 "(block (raise)))))",
+                 ctx, error),
+            nullptr);
+  EXPECT_NE(error.find("(raise ...) is missing the raised error"),
+            std::string::npos)
+      << error;
+  EXPECT_EQ(read("(paykan-ast 1 (unit (fn \"f\" (type-params) (params) _ "
+                 "(block (expr (try))))))",
+                 ctx, error),
+            nullptr);
+  EXPECT_NE(error.find("(try ...) is missing the operand"), std::string::npos)
+      << error;
+  // An inferred lambda's body is one `return` of a value, or one `raise`
+  // (`fn() => raise E()`, which Sema reports).
+  EXPECT_NE(read("(paykan-ast 1 (unit (fn \"f\" (type-params) (params) _ "
+                 "(block (expr (lambda (params) _ (block (raise (ident "
+                 "\"e\"))) (inferred)))))))",
+                 ctx, error),
+            nullptr)
+      << error;
+}
+
+// A module's templates (its TMPL section) hold templates only: an `errors`
+// declaration there is refused as the other declarations are.
+TEST(Interchange, TemplatesHoldNoErrorSets) {
+  pkm::Templates t;
+  t.File = "m.pkn";
+  t.Ast = kReal + " (unit (errors \"X\" (named-type \"A\"))))\n";
+  auto decoded = sema::Sema::decodeTemplates(pkm::writeTemplates(t), "m");
+  ASSERT_FALSE(decoded);
+  EXPECT_EQ(decoded.status().message(),
+            "TMPL: the bodies hold more than templates");
 }
 
 // The reader holds the AST to the frontends' chain limit too, counting the
@@ -1237,25 +1425,29 @@ TEST(ASTInterchange, AnEnumHasAVariantAndAMatchAnArm) {
   EXPECT_EQ(error, "1:61: a match needs at least one arm");
 }
 
-// Only a type arm binds the subject: the binding of a value or a wildcard
-// arm is "".  The one on a wildcard arm was dropped (`use of undeclared
-// variable 'w'` where it was used).
-TEST(ASTInterchange, OnlyATypeArmHasABinding) {
+// Only a type arm and a wildcard arm bind the subject: the binding of a
+// value arm is "".  A wildcard arm's, `e: _ { }`, binds what the arms above
+// leave (docs/language/20-errors.md).
+TEST(ASTInterchange, OnlyATypeArmAndAWildcardArmHaveABinding) {
   const std::string pre = "(paykan-ast 1 (unit (fn \"f\" (type-params) "
                           "(params) _ (block (match (ident \"x\") ";
-  struct Case {
-    const char *Arm;
-    const char *Error;
-  };
-  for (const Case &c :
-       {Case{"(value-arm \"b\" (int 1) (block))",
-             "1:91: (value-arm ...) has no binding: its binding is \"\""},
-        Case{"(wildcard-arm \"w\" (block))",
-             "1:94: (wildcard-arm ...) has no binding: its binding is \"\""}}) {
+  {
     ast::ASTContext ctx;
     std::string error;
-    EXPECT_EQ(read(pre + c.Arm + ")))))", ctx, error), nullptr) << c.Arm;
-    EXPECT_EQ(error, c.Error) << c.Arm;
+    EXPECT_EQ(read(pre + "(value-arm \"b\" (int 1) (block)))))))", ctx, error),
+              nullptr);
+    EXPECT_EQ(error,
+              "1:91: (value-arm ...) has no binding: its binding is \"\"");
+  }
+  {
+    ast::ASTContext ctx;
+    std::string error;
+    auto *tu = read(pre + "(wildcard-arm \"w\" (block)))))))", ctx, error);
+    ASSERT_NE(tu, nullptr) << error;
+    auto *m = ast::cast<ast::MatchStmt>(
+        tu->getFuncDecls()[0]->getBody()->getStatements()[0]);
+    EXPECT_TRUE(m->getArms()[0]->isWildcard());
+    EXPECT_EQ(m->getArms()[0]->getBinding(), "w");
   }
   ast::ASTContext ctx;
   std::string error;

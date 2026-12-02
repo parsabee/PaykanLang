@@ -646,10 +646,10 @@ void ModuleLowering::BorrowedReads::binary(ast::BinaryExpr *be) {
   if (eq &&
       (ast::isa<ast::OptionalType>(lt) || ast::isa<ast::OptionalType>(rt) ||
        ast::isa<ast::TupleType>(lt) || ast::isFunctionValue(lt) ||
-       ast::isFunctionValue(rt) || ast::isPayloadEnum(lt))) {
+       ast::isFunctionValue(rt) || ast::isTaggedUnion(lt))) {
     const bool none =
         ast::isa<ast::NoneLiteral>(lhs) || ast::isa<ast::NoneLiteral>(rhs);
-    if (ast::isa<ast::TupleType>(lt) || ast::isPayloadEnum(lt) ||
+    if (ast::isa<ast::TupleType>(lt) || ast::isTaggedUnion(lt) ||
         (!none && (ast::isFunctionValue(lt) || ast::isMemOptional(lt)))) {
       Use a = eval(lhs);
       const size_t pending = Pending.size();
@@ -723,7 +723,7 @@ std::vector<const ast::Expr *> ModuleLowering::BorrowedReads::arguments(
     mayReplace = mayReplace || gives(arg, callee);
     reaches = reaches || (callee != Callee::Native &&
                           reachesObject(arg->getResolvedType()));
-    const bool mem = ast::isMemType(arg->getResolvedType()) || isSliceArg(arg);
+    const bool mem = L.isMemArg(arg) || isSliceArg(arg);
     Use u = eval(arg, /*place=*/arg->isChangedByCall());
     if (arg->isChangedByCall())
       changed.push_back(arg);

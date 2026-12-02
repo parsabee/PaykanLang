@@ -43,6 +43,9 @@ Val ModuleLowering::ExprEmitter::visit(ast::Expr *node) {
       return v;
     }
   }
+  // The value a `try` takes out of a covered expression's result.
+  if (L.isCoveredNow(node))
+    return L.emitCovered(node);
   emitChainBelow(node);
   Val v = ast::ExprVisitor<ExprEmitter, Val>::visit(node);
   assert(!ChainValues.count(visitedFirst(node)) &&
@@ -672,10 +675,12 @@ Val ModuleLowering::ExprEmitter::visitBinaryExpr(ast::BinaryExpr *node) {
     // against None, or as the same code and closure.
     if (ast::isa<ast::OptionalType>(lt) || ast::isa<ast::OptionalType>(rt) ||
         ast::isa<ast::TupleType>(lt) || ast::isFunctionValue(lt) ||
-        ast::isFunctionValue(rt) || ast::isPayloadEnum(lt)) {
+        ast::isFunctionValue(rt) || ast::isTaggedUnion(lt)) {
+      // (A result or a set value compares as its carrier: the same case,
+      // then equal values.)
       Val eq = ast::isa<ast::TupleType>(lt)
                    ? L.emitTupleEquals(node->getLHS(), node->getRHS())
-               : ast::isPayloadEnum(lt)
+               : ast::isTaggedUnion(lt)
                    ? L.emitEnumEquals(node->getLHS(), node->getRHS())
                    : L.emitOptionalEquality(node);
       if (!eq)
@@ -699,6 +704,12 @@ Val ModuleLowering::ExprEmitter::visitBinaryExpr(ast::BinaryExpr *node) {
   }
 
   Val lhs = visit(node->getLHS());
+  // A failing `try` in the right operand lets go of an owned left one (a
+  // string temporary, a fresh box) as it leaves (LoweringErrors.cpp).
+  TryHoldMark tryHolds(L);
+  if (lhs && L.containsTry(node->getRHS()))
+    if (ExprValue ev = L.classifyExpr(node->getLHS(), lhs); ev.isOwned())
+      L.TryHolds.push_back({ev.V, nullptr, L.isTrackedStringTemp(ev.V)});
   Val rhs = visit(node->getRHS());
   if (!lhs || !rhs)
     return Val();
@@ -1148,8 +1159,7 @@ Val ModuleLowering::ExprEmitter::visitCallExpr(ast::CallExpr *node) {
       Type paramTy = initArgs.size() < superFn->Sig.Params.size()
                          ? superFn->Sig.Params[initArgs.size()]
                          : Type::Void;
-      if (ast::isMemType(argExpr->getResolvedType()) &&
-          !argExpr->getNewAtomicCell()) {
+      if (L.isMemArg(argExpr) && !argExpr->getNewAtomicCell()) {
         Val p = L.emitMemAddress(argExpr); // passed by address
         if (!p)
           return Val();
@@ -1202,7 +1212,7 @@ Val ModuleLowering::ExprEmitter::visitCallExpr(ast::CallExpr *node) {
       ast::Expr *arg = node->getArguments()[i];
       Type paramTy = callee->Sig.Params[i];
       Val v;
-      if (ast::isMemType(arg->getResolvedType()))
+      if (L.isMemArg(arg))
         v = L.emitMemAddress(arg); // a value held in memory: its address
       else if (paramTy == Type::Ptr)
         v = L.emitInoutArg(arg, keep);
@@ -1231,7 +1241,19 @@ Val ModuleLowering::ExprEmitter::visitCallExpr(ast::CallExpr *node) {
   }
   size_t fixedMark = L.MemTemps.size();
   InoutPlaces places;
+  // What a failing `try` in a later argument lets go of (LoweringErrors.cpp).
+  TryHoldMark tryHolds(L);
   for (auto *arg : node->getArguments()) {
+    const size_t kept = keep.size();
+    struct HoldKept {
+      ModuleLowering &L;
+      std::vector<Val> &Keep;
+      size_t From;
+      ~HoldKept() {
+        for (size_t k = From; k < Keep.size(); ++k)
+          L.TryHolds.push_back({Keep[k]});
+      }
+    } holdKept{L, keep, kept};
     if (L.isSliceArg(arg)) {
       if (!L.emitSliceArg(arg, args))
         return Val();
@@ -1240,7 +1262,7 @@ Val ModuleLowering::ExprEmitter::visitCallExpr(ast::CallExpr *node) {
     Type paramTy = args.size() < callee->Sig.Params.size()
                        ? callee->Sig.Params[args.size()]
                        : Type::Void;
-    if (ast::isMemType(arg->getResolvedType()) && !arg->getNewAtomicCell()) {
+    if (L.isMemArg(arg) && !arg->getNewAtomicCell()) {
       Val p = L.emitMemAddress(arg); // passed by address
       if (!p)
         return Val();
@@ -1265,6 +1287,7 @@ Val ModuleLowering::ExprEmitter::visitCallExpr(ast::CallExpr *node) {
       if (!v)
         return Val();
       args.push_back(v);
+      L.TryHolds.push_back({v});
       continue;
     }
     Val v = visit(arg);
@@ -1306,6 +1329,12 @@ Val ModuleLowering::ExprEmitter::visitMethodCallExpr(
   // `obj.cb(args)` with `cb` a field of function type.
   if (node->isFieldCall())
     return emitFieldCall(node);
+  // A set value's `message()`: its member's (LoweringErrors.cpp).
+  if (recvResolved && ast::isa<ast::ErrorSetType>(recvResolved))
+    return L.emitSetMessage(node);
+  // A call through a bound, of an implementation with another result.
+  if (ast::Type *own = L.implResultOf(node))
+    return L.emitBoundCall(node, own);
   // `x.exchange(v)` / `x.compareExchange(e, d)` on an `atomic` place.
   if (auto *at = ast::dyn_cast<ast::AtomicType>(recvResolved))
     return emitAtomicMethodCall(node, at);
@@ -2095,6 +2124,11 @@ Val ModuleLowering::ExprEmitter::emitClassMethodCall(ast::MethodCallExpr *node,
     return Val();
   Val recv = receiver.Raw;
   const ExprValue &recvOwned = receiver.Owned;
+  // What a failing `try` in an argument lets go of (LoweringErrors.cpp).
+  TryHoldMark tryHolds(L);
+  if (recvOwned.isOwned())
+    L.TryHolds.push_back(
+        {recvOwned.V, nullptr, L.isTrackedStringTemp(recvOwned.V)});
 
   // Resolve the receiver's AST type (identifiers, self, self.field, or the
   // expression's own resolved type).
@@ -2234,8 +2268,7 @@ bool ModuleLowering::ExprEmitter::emitMethodArgs(
         return false;
       continue;
     }
-    if (ast::isMemType(argExpr->getResolvedType()) &&
-        !argExpr->getNewAtomicCell()) {
+    if (L.isMemArg(argExpr) && !argExpr->getNewAtomicCell()) {
       Val p = L.emitMemAddress(argExpr); // passed by address
       if (!p)
         return false;
@@ -2268,13 +2301,16 @@ bool ModuleLowering::ExprEmitter::emitMethodArgs(
       if (!v)
         return false;
       args.push_back(v);
+      L.TryHolds.push_back({v});
       continue;
     }
     Val v = visit(argExpr);
     if (!v)
       return false;
-    if (ExprValue ev = L.classifyExpr(argExpr, v); ev.isOwned())
+    if (ExprValue ev = L.classifyExpr(argExpr, v); ev.isOwned()) {
       ownedArgs.push_back(ev);
+      L.TryHolds.push_back({ev.V, nullptr, L.isTrackedStringTemp(ev.V)});
+    }
     Type paramTy = at < sig.Params.size() ? sig.Params[at] : Type::Void;
     // A builtin method borrowing a ref argument (File.write(s)) takes the
     // raw object.

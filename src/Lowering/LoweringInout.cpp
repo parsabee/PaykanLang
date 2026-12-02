@@ -791,6 +791,58 @@ void ModuleLowering::emitWriteBack(const Scope::WriteBack &wb) {
   // A value held in memory: the whole value is built around the binding,
   // as a variant or an optional is made, then assigned like any value.
   MemLayout l = memLayout(wb.PlaceTy);
+  if (!ast::isMemType(wb.BindTy)) {
+    // A scalar or a reference, a variant's one field (a result's, a set
+    // value's): the place takes a reference of its own.
+    pir::LocalId whole = B.addMemLocal("arm.value", l.Size, l.Align);
+    Val value = B.localAddr(whole, "arm.value.addr");
+    B.memZero(value, Val::i64(l.Size));
+    B.ptrStore(value, wb.Header);
+    Val at = B.ptrAdd(value, Val::i64(wb.Offset), "arm.part.addr");
+    if (ast::isCountedRef(wb.BindTy)) {
+      Val box = B.load(wb.Binding, "arm.box");
+      emitRetain(box, /*lend=*/false, wb.BindTy);
+      B.ptrStore(at, box);
+    } else {
+      B.ptrStore(at, B.load(wb.Binding, "arm.value"));
+    }
+    const Val old = emitMemSetAside(place, wb.PlaceTy);
+    B.memCopy(place, value, Val::i64(l.Size));
+    if (old)
+      emitMemRelease(old, wb.PlaceTy);
+    return;
+  }
+  if (!wb.Tags.empty()) {
+    // A tagged union of several of the place's cases: each of its cases
+    // moved to the place's variant, the references retained first.
+    ast::EnumType *bet = payloadEnum(wb.BindTy);
+    ast::EnumType *pet = payloadEnum(wb.PlaceTy);
+    pir::LocalId whole = B.addMemLocal("arm.value", l.Size, l.Align);
+    Val value = B.localAddr(whole, "arm.value.addr");
+    B.memZero(value, Val::i64(l.Size));
+    Val bound = B.localAddr(wb.Binding, "arm.addr");
+    emitMemRetain(bound, wb.BindTy);
+    pir::Switch *s = B.openSwitch(B.ptrLoad(bound, Type::I64, "arm.tag"));
+    for (auto [from, to] : wb.Tags) {
+      B.enter(B.addCase(s, Val::i64(from)));
+      B.ptrStore(value, Val::i64(to));
+      if (ast::StructType *pl = bet->getPayload(static_cast<size_t>(from))) {
+        const int64_t into = variantPayloadOffset(pet, static_cast<size_t>(to));
+        const int64_t at = variantPayloadOffset(bet, static_cast<size_t>(from));
+        B.memCopy(B.ptrAdd(value, Val::i64(into), "arm.part.addr"),
+                  B.ptrAdd(bound, Val::i64(at), "arm.from.addr"),
+                  Val::i64(memLayout(pl).Size));
+      }
+      B.leave();
+    }
+    const Val old = emitMemSetAside(place, wb.PlaceTy);
+    B.memCopy(place, value, Val::i64(l.Size));
+    // The value is the place's again (as below).
+    emitMemMovedOut(bound, wb.BindTy);
+    if (old)
+      emitMemRelease(old, wb.PlaceTy);
+    return;
+  }
   Val part = B.localAddr(wb.Binding, "arm.addr");
   Val value = part;
   if (wb.Header) {
