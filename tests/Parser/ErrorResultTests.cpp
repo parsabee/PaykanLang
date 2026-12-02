@@ -456,7 +456,7 @@ TEST(ErrorResult, TryReach) {
   auto r = parse("fn f() -> int ! E {\n"
                  "  a = try db.find(id).profile().name();\n"
                  "  b = try a() + b();\n"
-                 "  c = try a() && b();\n"
+                 "  c = try a() and b();\n"
                  "  d = try (a() + b());\n"
                  "  e = try await t;\n"
                  "  g = !try ok();\n"

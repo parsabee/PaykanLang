@@ -50,7 +50,7 @@ fn isPositive(n: int) -> bool {
   return n > 0;
 }
 fn inRange(v: int, lo: int, hi: int) -> bool {
-  return v >= lo && v <= hi;
+  return v >= lo and v <= hi;
 }
 
 // ---- Float functions -------------------------------------------------------

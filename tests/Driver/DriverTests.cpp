@@ -1258,7 +1258,7 @@ static std::string everyChainKind(int links) {
   };
   const Kind kinds[] = {
       {"c_sum", chainOf(links, "1", {" + 1"}, " + 1")},
-      {"c_and", chainOf(links, "True", {" && True"}, " && True")},
+      {"c_and", chainOf(links, "True", {" and True"}, " and True")},
       {"c_str",
        chainOf(links, "\"a\"", {".toString()"}, ".toString()", ".len()")},
       {"c_chr", chainOf(links, "\"ab\"", {"[0]", ".toString()"}, ".toString()",

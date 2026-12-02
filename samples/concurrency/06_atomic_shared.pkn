@@ -19,7 +19,7 @@ class Config {
 
 // A frozen configuration, shared read-only by every task: no counts inside.
 async fn score(cfg: atomic shared Config, x: int) -> int {
-  if x < cfg.limits.lo || x > cfg.limits.hi { return 0; }
+  if x < cfg.limits.lo or x > cfg.limits.hi { return 0; }
   return x * cfg.name.len() + int(cfg.weights[x % 4]);
 }
 

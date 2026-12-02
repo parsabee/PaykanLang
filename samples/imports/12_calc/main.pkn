@@ -216,11 +216,11 @@ fn listHistory(history: view Ring<(Str, float)>) {
 fn splitCommand(s: view Str) -> (Str, Str) {
   word = "";
   i = 1;
-  while i < s.len() && s[i] != ' ' {
+  while i < s.len() and s[i] != ' ' {
     word = word + Str(s[i]);
     i = i + 1;
   }
-  while i < s.len() && s[i] == ' ' {
+  while i < s.len() and s[i] == ' ' {
     i = i + 1;
   }
   arg = "";
@@ -236,10 +236,10 @@ fn runCommand(s: view Str, env: shared mutable hashmap::HashMap,
               history: view Ring<(Str, float)>, quiet: bool) -> bool {
   word, arg = splitCommand(s);
 
-  if word.equals("quit") || word.equals("q") || word.equals("exit") {
+  if word.equals("quit") or word.equals("q") or word.equals("exit") {
     return False;
   }
-  if word.equals("help") || word.equals("h") {
+  if word.equals("help") or word.equals("h") {
     printHelp();
     return True;
   }
@@ -353,7 +353,7 @@ fn printUsage() {
 
 // True for an option such as `-q` (a lone `-` is not one).
 fn isOption(a: view Str) -> bool {
-  return utils::startsWith(a, "-") && a.len() > 1;
+  return utils::startsWith(a, "-") and a.len() > 1;
 }
 
 fn main(args: view Str[]) -> int {
@@ -365,14 +365,14 @@ fn main(args: view Str[]) -> int {
   i = 1;
   while i < args.len() {
     a: view = args[i];
-    if a.equals("-h") || a.equals("--help") {
+    if a.equals("-h") or a.equals("--help") {
       printUsage();
       return 0;
-    } elif a.equals("-q") || a.equals("--quiet") {
+    } elif a.equals("-q") or a.equals("--quiet") {
       quiet = True;
     } elif a.equals("--no-demo") {
       runDemo = False;
-    } elif a.equals("-e") || a.equals("--eval") {
+    } elif a.equals("-e") or a.equals("--eval") {
       if i + 1 < args.len() {
         i = i + 1;
         nexprs = nexprs + 1;
@@ -401,7 +401,7 @@ fn main(args: view Str[]) -> int {
   if nexprs > 0 {
     j = 1;
     while j < args.len() {
-      if args[j].equals("-e") || args[j].equals("--eval") {
+      if args[j].equals("-e") or args[j].equals("--eval") {
         j = j + 1;
         evalStatement(args[j].toString(), env, history, quiet);
       } elif !isOption(args[j]) {

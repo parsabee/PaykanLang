@@ -75,7 +75,7 @@ std::vector<std::string> loadCorpus() {
     fn main() -> int {
       p: (int, Str) = (1, "one"); a, b = p; x: Box<int>? = None;
       match x { Box<int> { } y: Str { } 1 { } "s" { } None { } _ { } }
-      if (a < 2 && !b) { a = if a then 1 else 2; } else if (a == 3) { } else { }
+      if (a < 2 and !b) { a = if a then 1 else 2; } else if (a == 3) { } else { }
       while (True) { break; continue; }
       xs: int[3] = [1, 2, 3]; xs[0] = a; p.0.len(); c: Color = Color::Red;
       zs: int[2][4] = [[0; 4]; 2]; zs[1][3] = xs.len();
@@ -93,7 +93,7 @@ const char *const kFragments[] = {
     "(",     ")",     "{",      "}",
     "[",     "]",     ";",      ",",
     ".",     ".0",    "?",      "=",
-    "==",    "&&",    "||",     "!",
+    "==",    "and",   "or",     "!",
     "-",     "x",     "T",      "int",
     "Str",   "1",     "1.5",    "\"s\"",
     "'c'",   "None",  "True",   "_",

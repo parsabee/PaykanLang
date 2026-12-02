@@ -73,7 +73,7 @@ fn sync() -> int {
   let b: bool = await flag();
   let c: char = await letter();
   let n = await name("lit");
-  return k + n + j.name.len() + (if b && c == 'c' then 1 else 0);
+  return k + n + j.name.len() + (if b and c == 'c' then 1 else 0);
 }
 async fn main() -> int { return sync(); })");
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
@@ -224,7 +224,7 @@ fn main() -> int {
   let g = f;
   f();
   let t = f();
-  let a = True && await t == 1;
+  let a = True and await t == 1;
   let u = f();
   let b = if True then await u else 2;
   let h: atomic shared = C(1);
@@ -240,7 +240,7 @@ fn main() -> int {
           "inferred",
           ":11:11: error: async function 'f' is not a value: call it",
           ":12:3: error: this task is never awaited",
-          ":14:19: error: task 't' would be awaited on some paths only",
+          ":14:20: error: task 't' would be awaited on some paths only",
           ":16:24: error: task 'u' would be awaited on some paths only",
           ":19:11: error: '(if ... then h else c).get()' lends"});
 }
@@ -337,12 +337,12 @@ fn main() -> int {
   let t = work(1);
   let b = if c then await move t else 2;
   let u = work(2);
-  let d = c && await move u == 3;
+  let d = c and await move u == 3;
   let v = work(3);
   let w = if c then move v else work(4);
   let n = 3;
   let e = if c then await n else 2;
-  let ok = c && apply(fn(x: int) -> int { let k = work(x); return await k; },
+  let ok = c and apply(fn(x: int) -> int { let k = work(x); return await k; },
                       2) == 3;
   return await w;
 }
@@ -351,7 +351,7 @@ fn main() -> int {
   expectErrors(
       r, {":6:21: error: task 't' would be awaited on some paths only: "
           "'await' it before the condition",
-          ":8:16: error: task 'u' would be awaited on some paths only",
+          ":8:17: error: task 'u' would be awaited on some paths only",
           ":10:21: error: task 'v' would be moved on some paths only: move it "
           "before the condition",
           ":12:21: error: 'await' takes a task (the result of calling an "
@@ -446,9 +446,9 @@ fn eat(j: Job) -> int { return j.n; }
 fn main() -> int {
   let t = f(10);
   n = 0;
-  while await t > 5 && n < 2 { n += 1; }
+  while await t > 5 and n < 2 { n += 1; }
   let j = Job(1);
-  while eat(move j) > 0 && n < 4 { n += 1; }
+  while eat(move j) > 0 and n < 4 { n += 1; }
   while await f(n) < 9 { n += 1; }
   return n;
 }
@@ -1231,7 +1231,7 @@ fn main() -> int {
     total += i * k + local.x + node.lo;
     prod *= 1;
     if i % 10 == 0 { hits += 1; }
-    if flag && i > cfg.lo && i < cfg.hi { st.served += 1; }
+    if flag and i > cfg.lo and i < cfg.hi { st.served += 1; }
     if i == n - 1 { lock counts as v: inout { v.total += 1; } }
     ys[i] = xs[i] + 1.0;
     match c { Red { total -= 1; } _ { } }
@@ -1383,7 +1383,7 @@ fn main() -> int {
     let c: C = D(i);
     let d = c.get() + c.direct();
     let e = Str(i) + "x";
-    if even(i) && e == "1x" { continue; }
+    if even(i) and e == "1x" { continue; }
     let o = mem::Box<int>(i);
     let v = o.value();
   }
@@ -1967,8 +1967,8 @@ fn main() -> int {
   let sum = n + m + plain + v + k + hn;
   e1 = 9;
   e2 = 2;
-  let r = n.compareExchange(e1, 1) && st.served.compareExchange(e2, 0);
-  return sum + ids + (if was || old == 'a' || swapped || r then 1 else 0);
+  let r = n.compareExchange(e1, 1) and st.served.compareExchange(e2, 0);
+  return sum + ids + (if was or old == 'a' or swapped or r then 1 else 0);
 })");
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
   EXPECT_EQ(r.ErrorCount, 0u) << r.Diagnostics;

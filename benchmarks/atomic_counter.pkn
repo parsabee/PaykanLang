@@ -23,7 +23,7 @@ fn main(args: view Str[]) -> int {
     }
     let dt = bench::now() - t0;
     total += dt;
-    if best == 0 || dt < best { best = dt; }
+    if best == 0 or dt < best { best = dt; }
     last = hits;
   }
   let cpu = bench::cpu() - c0;

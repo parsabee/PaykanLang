@@ -60,7 +60,7 @@ fn main() -> int {
         }
         None { }
       }
-    } elif keys[k] == "verbose" || keys[k] == "color" {
+    } elif keys[k] == "verbose" or keys[k] == "color" {
       match vals[k].toBool() {
         x: bool { text = Str<bool>(x); }
         None { }

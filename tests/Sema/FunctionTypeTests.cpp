@@ -384,7 +384,7 @@ fn main() -> int {
   s = f.toString();
   a = show(f);
   b = hashOf(f);
-  return if f == g && f != f then 1 else 0;
+  return if f == g and f != f then 1 else 0;
 }
 )");
   EXPECT_FALSE(r.Ok);

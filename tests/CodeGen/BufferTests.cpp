@@ -482,9 +482,9 @@ impl Tracked {
       h: Holder {
         io::println("drop " + Str(self.id) + " act " + Str(self.act) + " len " + Str(h.items.len()));
         if self.act == 1 { e = h.items.push(Tracked(self.id * 10, 0, None)); }
-        if self.act == 2 && h.items.len() > 0 { e = h.items.set(0, Tracked(self.id * 10, 0, None)); }
-        if self.act == 3 && h.items.len() > 1 { let p = h.items.pop(); io::println("popped " + Str(p.id)); }
-        if self.act == 4 && h.items.len() > 1 { e = h.items.swap(0, h.items.len() - 1); }
+        if self.act == 2 and h.items.len() > 0 { e = h.items.set(0, Tracked(self.id * 10, 0, None)); }
+        if self.act == 3 and h.items.len() > 1 { let p = h.items.pop(); io::println("popped " + Str(p.id)); }
+        if self.act == 4 and h.items.len() > 1 { e = h.items.swap(0, h.items.len() - 1); }
         if self.act == 5 { for k in 0..20 { e = h.items.push(Tracked(self.id * 100 + k, 0, None)); } }
         if self.act == 6 { e = h.items.shrink(h.items.len()); }
         if self.act == 7 { h.items = mem::Buffer<Tracked>(); }

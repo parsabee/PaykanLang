@@ -228,7 +228,7 @@ class Point {
   y: int;
   view fn equals(other: Obj) -> bool {
     match other {
-      p: Point { return p.x == self.x && p.y == self.y; }
+      p: Point { return p.x == self.x and p.y == self.y; }
       _ { return False; }
     }
   }

@@ -137,7 +137,7 @@ protected:
                 const std::string &bin = kPaykan) const {
     fs::path err = Scratch / "stderr.txt";
     std::string cmd = "cd " + quote(Cwd().string()) +
-                      " && env -u PAYKAN_NO_PLUGINS -u PAYKAN_PLUGIN_PATH "
+                      " and env -u PAYKAN_NO_PLUGINS -u PAYKAN_PLUGIN_PATH "
                       "-u PAYKAN_PLUGIN_DEBUG -u PAYKAN_TEST_PLUGIN_FAIL "
                       "-u PAYKAN_TEST_PLUGIN_RUN -u PAYKAN_TEST_PLUGIN_CACHE "
                       "HOME=" +

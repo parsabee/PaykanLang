@@ -25,7 +25,7 @@ stability sweep's chunk A.  Everything else below is this design's choice.
 | Operators | `a & b`, `a \| b`, `a ^ b` (and, or, exclusive or), `~a` (complement), `a << n`, `a >> n` (shift left, logical shift right); the compound assignments `&=`, `\|=`, `^=`, `<<=` and `>>=`.  There is no `>>>`, no rotate and no masking shift (`&<<`) |
 | Types | defined on `u8`, `u16`, `u32` and `unsigned` only.  `& \| ^` take one type for both operands, the one-type rule of `+`.  A shift's value is any unsigned type T and its count any unsigned type, of any width; the result is T.  `~a` has `a`'s type |
 | Literal operands | the existing rule: only a literal adapts to its context.  A literal operand of `& \| ^` takes the other operand's type; a literal shift count is an `unsigned`; a literal shifted value takes no type from its count; `~literal` takes an unsigned context's type, as `-literal` takes a signed one's.  Two literals are `int`, which has no bitwise operator: an error with a hint |
-| Errors | every rejected operand type names its fix: the unsigned type of the same width, `&&`, `\|\|`, `!=` or `!` for a `bool`, `unsigned(...)` for a signed count |
+| Errors | every rejected operand type names its fix: the unsigned type of the same width, `and`, `or`, `!=` or `!` for a `bool`, `unsigned(...)` for a signed count |
 | Overshift | `x << n` and `x >> n` are 0 for every `n` at or above the width (8, 16, 32 or 64), up to 2^64-1.  A literal count at or above the width also gives a warning |
 | Precedence | Swift's: `<< >>` above `* / % &`, above `+ - \| ^`, above the comparisons.  Shifts do not associate (`a << b << c` is an error); `& \| ^` are left-associative |
 | `>>` | not a token: two `>` with nothing between them.  `>>=` is a `>` followed directly by `>=`.  Type argument lists keep closing with single `>` tokens.  `<<` and `<<=` are tokens |
@@ -87,10 +87,11 @@ expression.  Its target is evaluated twice, as for `+=`.
 | `^=` | `CaretAssign` | `CARET_ASSIGN` |
 | `<<=` | `LessLessAssign` | `LESS_LESS_ASSIGN` |
 
-The lexer takes the longest match: `&&` `&=` `&`; `||` `|=` `|`; `^=` `^`;
+The lexer takes the longest match: `&=` `&`; `|=` `|`; `^=` `^`;
 `~`; `<<=` `<<` `<=` `<`.  `>` lexes as today, `>=` or `>`, so `>>` is two
 `GREATER` tokens and `>>=` is `GREATER GREATER_EQ`.  A lone `&` or `|` is no
-longer `invalid character`, nor are `^` and `~`.
+longer `invalid character`, nor are `^` and `~`.  The logical `and` and `or`
+are keywords, not symbols, so there is no `&&` or `||` to lex.
 
 No program that is valid today changes meaning.  `& | ^ ~` alone were
 invalid characters; `1 << 2` was `unexpected '<'`, since no expression or
@@ -167,8 +168,8 @@ Highest first:
 | 4 | `*`, `/`, `%`, `&` | left | 5 |
 | 5 | `+`, `-`, `\|`, `^` | left | 4 |
 | 6 | `<`, `>`, `<=`, `>=`, `==`, `!=` | **none** | 3 |
-| 7 | `&&` | left | 2 |
-| 8 | `\|\|` | left | 1 |
+| 7 | `and` | left | 2 |
+| 8 | `or` | left | 1 |
 | 9 | `if ... then ... else` | right | |
 
 Shifts do not associate, as Swift's `BitwiseShiftPrecedence` declares no
@@ -372,7 +373,7 @@ operator adds the first hint that applies:
 
 | Operands | Hint |
 |----------|------|
-| a `bool` with `&`, `\|`, `^` | ` (for a logical and, write '&&')`, ` (for a logical or, write '\|\|')`, ` (for a logical exclusive or, write '!=')` |
+| a `bool` with `&`, `\|`, `^` | ` (for a logical and, write 'and')`, ` (for a logical or, write 'or')`, ` (for a logical exclusive or, write '!=')` |
 | a shift whose value is unsigned and whose count is a signed integer or a `char` | ` (a shift count is unsigned: convert it with 'unsigned(...)')` |
 | a shift whose value is a literal and whose count is unsigned | ` (the value shifted takes no type from the count: write its type, as in 'unsigned(1)')`, with the literal's value |
 | two literals | ` (two literals are 'int': give one a type, as in 'unsigned(1) << 5')`, with the operator and the values |
@@ -398,7 +399,7 @@ same-width conversion, not the count's type: `i << n` with `i: i32` and
 | `m: u32 = 1 << 5` | `operator '<<' is not defined for types 'int' and 'int' (two literals are 'int': give one a type, as in 'unsigned(1) << 5')` |
 | `1 << n`, `n: u8` | `operator '<<' is not defined for types 'int' and 'u8' (the value shifted takes no type from the count: write its type, as in 'unsigned(1)')` |
 | `x << i`, `x: u32`, `i: int` | `operator '<<' is not defined for types 'u32' and 'int' (a shift count is unsigned: convert it with 'unsigned(...)')` |
-| `p & q`, both `bool` | `operator '&' is not defined for types 'bool' and 'bool' (for a logical and, write '&&')` |
+| `p & q`, both `bool` | `operator '&' is not defined for types 'bool' and 'bool' (for a logical and, write 'and')` |
 | `~i`, `i: int` | `unary '~' is not defined for type 'int' (the bitwise operators take unsigned operands: convert with 'unsigned(...)')` |
 | `~b`, `b: bool` | `unary '~' is not defined for type 'bool' (for a logical not, write '!')` |
 | `f ^ 2.0`, `f: float` | `operator '^' is not defined for types 'float' and 'float' ('^' is exclusive or, not a power)` |

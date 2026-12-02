@@ -109,6 +109,8 @@ constexpr Keyword kKeywords[] = {
     {"parallel", Tok::KwParallel},
     {"atomic", Tok::KwAtomic},
     {"final", Tok::KwFinal},
+    {"and", Tok::KwAnd},
+    {"or", Tok::KwOr},
     {"shared", Tok::KwShared},
     {"mutex", Tok::KwMutex},
     {"lock", Tok::KwLock},
@@ -295,10 +297,10 @@ const char *describe(Tok k) {
     return "'->'";
   case Tok::FatArrow:
     return "'=>'";
-  case Tok::AndAnd:
-    return "'&&'";
-  case Tok::OrOr:
-    return "'||'";
+  case Tok::KwAnd:
+    return "'and'";
+  case Tok::KwOr:
+    return "'or'";
   case Tok::Amp:
     return "'&'";
   case Tok::Pipe:
@@ -483,10 +485,10 @@ const char *tokenKindName(Tok k) {
     return "ARROW";
   case Tok::FatArrow:
     return "FAT_ARROW";
-  case Tok::AndAnd:
-    return "AND_AND";
-  case Tok::OrOr:
-    return "OR_OR";
+  case Tok::KwAnd:
+    return "KW_AND";
+  case Tok::KwOr:
+    return "KW_OR";
   case Tok::Amp:
     return "AMP";
   case Tok::Pipe:
@@ -602,14 +604,10 @@ bool Lexer::lexToken(Token &t) {
         k = n == '=' ? (len = 2, Tok::NotEq) : Tok::Not;
         break;
       case '&':
-        k = n == '&'   ? (len = 2, Tok::AndAnd)
-            : n == '=' ? (len = 2, Tok::AmpAssign)
-                       : Tok::Amp;
+        k = n == '=' ? (len = 2, Tok::AmpAssign) : Tok::Amp;
         break;
       case '|':
-        k = n == '|'   ? (len = 2, Tok::OrOr)
-            : n == '=' ? (len = 2, Tok::PipeAssign)
-                       : Tok::Pipe;
+        k = n == '=' ? (len = 2, Tok::PipeAssign) : Tok::Pipe;
         break;
       case '^':
         k = n == '=' ? (len = 2, Tok::CaretAssign) : Tok::Caret;

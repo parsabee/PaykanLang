@@ -97,10 +97,10 @@ TEST(Bitwise, SignedOperandsNameTheConversion) {
 TEST(Bitwise, BoolAndFloatOperands) {
   expectError(inMain("let p = True; let q = False; let c = p & q;"),
               "operator '&' is not defined for types 'bool' and 'bool' (for "
-              "a logical and, write '&&')");
+              "a logical and, write 'and')");
   expectError(inMain("let p = True; let q = False; let c = p | q;"),
               "operator '|' is not defined for types 'bool' and 'bool' (for "
-              "a logical or, write '||')");
+              "a logical or, write 'or')");
   expectError(inMain("let p = True; let q = False; let c = p ^ q;"),
               "operator '^' is not defined for types 'bool' and 'bool' (for "
               "a logical exclusive or, write '!=')");

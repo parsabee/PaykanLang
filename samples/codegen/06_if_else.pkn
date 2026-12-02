@@ -60,10 +60,10 @@ fn main() -> int {
 
   io::println("=== if with complex condition ===");
   let p = 8;
-  if p > 0 && p % 2 == 0 {
+  if p > 0 and p % 2 == 0 {
     io::println("even positive");   // printed
   }
-  if p < 0 || p > 100 {
+  if p < 0 or p > 100 {
     io::println("out of range");    // NOT printed
   }
 

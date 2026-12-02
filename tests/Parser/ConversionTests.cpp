@@ -69,7 +69,7 @@ TEST(Conversion, NestedAndInsideExpressions) {
       m = Str<int>(n).len();
       t = (int<u8>(1), char<int>(65));
       xs = [int<float>(1.0), a < b];
-      if a < b && b > a { }
+      if a < b and b > a { }
       return 0;
     }
   )");

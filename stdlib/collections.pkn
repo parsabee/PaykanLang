@@ -671,7 +671,7 @@ impl _Table<K, V> {
     while True {
       match cur {
         e: _Entry<K, V> {
-          if e.hash == h && e.key == k {
+          if e.hash == h and e.key == k {
             return True;
           }
           cur = e.next;
@@ -691,7 +691,7 @@ impl _Table<K, V> {
     while True {
       match cur {
         e: _Entry<K, V> {
-          if e.hash == h && e.key == k {
+          if e.hash == h and e.key == k {
             match prev {
               p: _Entry<K, V> { p.next = e.next; }
               None { _check(self.__buckets.set(b, e.next)); }
@@ -721,7 +721,7 @@ impl _Table<K, V> {
     while True {
       match cur {
         e: _Entry<K, V> {
-          if e.hash == h && e.key == k {
+          if e.hash == h and e.key == k {
             return e;
           }
           cur = e.next;
@@ -734,7 +734,7 @@ impl _Table<K, V> {
 
   // The value of `k`, in the chain from `e`, which has it.
   view fn __valueIn(e: view _Entry<K, V>, k: view K, h: int) -> view V {
-    if e.hash == h && e.key == k {
+    if e.hash == h and e.key == k {
       return e.value;
     }
     match e.next {
@@ -749,7 +749,7 @@ impl _Table<K, V> {
   // The value of `k` in the chain from `e`, or `otherwise`.
   view fn __valueOr(e: view _Entry<K, V>, k: view K, h: int, otherwise: view V)
                     -> view V {
-    if e.hash == h && e.key == k {
+    if e.hash == h and e.key == k {
       return e.value;
     }
     match e.next {
@@ -1070,10 +1070,10 @@ impl _Heap<T> {
       best = k;
       let l = 2 * k + 1;
       let r = l + 1;
-      if l < n && self.__before(l, best) {
+      if l < n and self.__before(l, best) {
         best = l;
       }
-      if r < n && self.__before(r, best) {
+      if r < n and self.__before(r, best) {
         best = r;
       }
       if best == k { return; }
@@ -1194,7 +1194,7 @@ native fn _find(s: view Str, needle: view Str, from: unsigned)
 // Whether `c` is ASCII whitespace: a space, or a tab, a line feed, a vertical
 // tab, a form feed or a carriage return (the codes 9 to 13).
 fn _isSpace(c: char) -> bool {
-  return c == ' ' || (c >= '\t' && c <= '\r');
+  return c == ' ' or (c >= '\t' and c <= '\r');
 }
 
 // Whether `part` is in `s` at index `at`, which leaves room for it.
@@ -1300,7 +1300,7 @@ fn lines(s: view Str) -> List<Str> {
   while from < n {
     let at = _find(s, newline, unsigned(from));
     let stop = if at < 0 then n else at;
-    let end = if stop > from && s[stop - 1] == '\r' then stop - 1 else stop;
+    let end = if stop > from and s[stop - 1] == '\r' then stop - 1 else stop;
     out.push(_slice(s, unsigned(from), unsigned(end)));
     from = stop + 1;
   }
@@ -1317,7 +1317,7 @@ fn words(s: view Str) -> List<Str> {
       i = i + 1;
     } else {
       let start = i;
-      while i < n && !_isSpace(s[i]) {
+      while i < n and !_isSpace(s[i]) {
         i = i + 1;
       }
       out.push(_slice(s, unsigned(start), unsigned(i)));
@@ -1343,12 +1343,12 @@ fn contains(s: view Str, needle: view Str) -> bool {
 
 // Whether `s` starts with `prefix`.
 fn startsWith(s: view Str, prefix: view Str) -> bool {
-  return prefix.len() <= s.len() && _isAt(s, prefix, 0);
+  return prefix.len() <= s.len() and _isAt(s, prefix, 0);
 }
 
 // Whether `s` ends with `suffix`.
 fn endsWith(s: view Str, suffix: view Str) -> bool {
-  return suffix.len() <= s.len() && _isAt(s, suffix, s.len() - suffix.len());
+  return suffix.len() <= s.len() and _isAt(s, suffix, s.len() - suffix.len());
 }
 
 // The bytes of `s` from index `from` up to, not including, `to`, as a new
@@ -1362,10 +1362,10 @@ fn substring(s: view Str, from: unsigned, to: unsigned) -> Str {
 fn trim(s: view Str) -> Str {
   start = 0;
   end = s.len();
-  while start < end && _isSpace(s[start]) {
+  while start < end and _isSpace(s[start]) {
     start = start + 1;
   }
-  while end > start && _isSpace(s[end - 1]) {
+  while end > start and _isSpace(s[end - 1]) {
     end = end - 1;
   }
   return _slice(s, unsigned(start), unsigned(end));
