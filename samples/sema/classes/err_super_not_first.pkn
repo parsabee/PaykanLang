@@ -7,7 +7,7 @@ impl Base {
   fn __init__(v: int) { self.val = v; }
 }
 
-class Derived : Base {
+class Derived extends Base {
   y: int;
 }
 

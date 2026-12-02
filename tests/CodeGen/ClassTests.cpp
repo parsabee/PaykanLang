@@ -77,9 +77,9 @@ TEST(Class, DefaultInitChainsAndStoresEveryField) {
   auto r = compileAndRun(R"(import ::io;
     class Vehicle { speed: int; }
     impl Vehicle { fn __init__(s: int) { self.speed = s * 10; } }
-    class Car : Vehicle { name: Str; }
+    class Car extends Vehicle { name: Str; }
     class Node { label: Str; next: Node?; }
-    class Bag : Car { xs: int[2]; pair: (int, Str); n: int?; }
+    class Bag extends Car { xs: int[2]; pair: (int, Str); n: int?; }
     class Box<T> { v: T; }
     fn main() -> int {
       c = Car(5, "car");
@@ -284,7 +284,7 @@ TEST(Class, InheritedField) {
     impl Animal {
       fn __init__(n: Str) { self.name = move n; }
     }
-    class Dog : Animal;
+    class Dog extends Animal;
 
     impl Dog {
       fn __init__(n: Str) { __super__(move n); }
@@ -308,7 +308,7 @@ TEST(Class, SubclassOwnField) {
     impl Base {
       fn __init__(v: int) { self.x = v; }
     }
-    class Child : Base {
+    class Child extends Base {
       y: int;
     }
 
@@ -334,7 +334,7 @@ TEST(Class, MethodOverride) {
     class Shape {
       view fn describe() -> Str { return "shape"; }
     }
-    class Circle : Shape {
+    class Circle extends Shape {
       view fn describe() -> Str { return "circle"; }
     }
   )",
@@ -356,7 +356,7 @@ TEST(Class, SuperInit) {
     impl Vehicle {
       fn __init__(s: int) { self.speed = s; }
     }
-    class Car : Vehicle {
+    class Car extends Vehicle {
       brand: Str;
     }
 
@@ -386,12 +386,12 @@ TEST(Class, ThreeLevelInheritance) {
     impl A {
       fn __init__(v: int) { self.val = v; }
     }
-    class B : A;
+    class B extends A;
 
     impl B {
       fn __init__(v: int) { __super__(v); }
     }
-    class C : B;
+    class C extends B;
 
     impl C {
       fn __init__(v: int) { __super__(v); }
@@ -416,7 +416,7 @@ TEST(Class, InheritedMethod) {
     impl Base {
       fn __init__(v: int) { self.n = v; }
     }
-    class Sub : Base;
+    class Sub extends Base;
 
     impl Sub {
       fn __init__(v: int) { __super__(v); }
@@ -536,28 +536,28 @@ static const std::string kMatchHierarchy = R"(
   impl Animal {
     fn __init__() {}
   }
-  class Dog : Animal {
+  class Dog extends Animal {
     view fn speak() -> Str { return "Woof"; }
   }
 
   impl Dog {
     fn __init__() { __super__(); }
   }
-  class Cat : Animal {
+  class Cat extends Animal {
     view fn speak() -> Str { return "Meow"; }
   }
 
   impl Cat {
     fn __init__() { __super__(); }
   }
-  class Bird : Animal {
+  class Bird extends Animal {
     view fn speak() -> Str { return "Tweet"; }
   }
 
   impl Bird {
     fn __init__() { __super__(); }
   }
-  class Labrador : Dog {
+  class Labrador extends Dog {
     name: Str;
   }
 
@@ -626,7 +626,7 @@ TEST(MatchCodeGen, BindingIntField) {
   auto r = compileAndRun(withFns(R"(
     class Shape;
     impl Shape { fn __init__() {} }
-    class Rect : Shape {
+    class Rect extends Shape {
       w: int;
       h: int;
     }
@@ -747,7 +747,7 @@ TEST(MatchCodeGen, ControlFlowInArm) {
   auto r = compileAndRun(withFns(R"(
     class Node;
     impl Node { fn __init__() {} }
-    class Leaf : Node {
+    class Leaf extends Node {
       val: int;
     }
 
@@ -801,9 +801,9 @@ TEST(MatchCodeGen, DeepInheritanceExactType) {
   auto r = compileAndRun(withFns(R"(
     class A;
     impl A { fn __init__() {} }
-    class B : A;
+    class B extends A;
     impl B { fn __init__() { __super__(); } }
-    class C : B;
+    class C extends B;
     impl C { fn __init__() { __super__(); } }
   )",
                                  R"(
@@ -1267,8 +1267,8 @@ class Base {
                 Str(self.area()));
   }
 }
-class Mid : Base { m: int; }
-class Leaf : Mid {
+class Mid extends Base { m: int; }
+class Leaf extends Mid {
   fn area() -> int { return self.m * 2; }
   fn __deinit__() {
     self.n = self.n + 1;
@@ -1417,4 +1417,36 @@ fn main() -> int {
   EXPECT_EQ(r.StdOut, "a label long enough for the heap 1\nnew32 7\nnew5 3\n"
                       "new4\n");
   g.expectNoLeaks("DeinitMayReplaceWhatACallerReads");
+}
+
+// `extends` names a superclass in a class's header only: elsewhere it is an
+// ordinary name, of a field, a method, a parameter and a local, in the same
+// program as headers that use it (docs/grammar.md section 4).
+TEST(Class, ExtendsIsAWordOfTheHeaderOnly) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+trait Named { view fn name() -> Str; }
+class Animal { extends: int; }
+impl Animal {
+  view fn extends() -> int => self.extends + 1;
+}
+class Dog extends Animal is Named {
+  view fn name() -> Str => "dog";
+}
+final class Puppy extends Dog;
+fn twice(extends: int) -> int {
+  let extends2 = extends * 2;
+  return extends2;
+}
+fn main() -> int {
+  let extends = 20;
+  p = Puppy(extends);
+  io::println(p.name() + " " + Str(p.extends) + " " + Str(p.extends()) + " " +
+              Str(twice(extends)));
+  return 0;
+}
+)");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "dog 20 21 40\n");
+  g.expectNoLeaks("ExtendsIsAWordOfTheHeaderOnly");
 }

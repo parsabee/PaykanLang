@@ -2,7 +2,7 @@
 struct Base {
   n: int;
 }
-struct X : Base {
+struct X extends Base {
   m: int;
 }
 fn main() -> int {

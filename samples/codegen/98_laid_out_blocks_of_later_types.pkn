@@ -48,7 +48,7 @@ impl Cloneable for Base {
   view fn clone() -> Self { return Base(self.tag); }
 }
 
-class Sub<T> : Base {
+class Sub<T> extends Base {
   v: T;
 }
 

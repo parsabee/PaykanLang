@@ -439,7 +439,7 @@ TEST(Class, MethodMissingReturn) {
 TEST(Class, Inheritance) {
   auto r = semaCheck(withClasses(R"(
     class Animal { name: Str; }
-    class Dog : Animal { breed: Str; }
+    class Dog extends Animal { breed: Str; }
   )"));
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
 }
@@ -447,28 +447,28 @@ TEST(Class, Inheritance) {
 TEST(Class, InheritedFieldAccess) {
   auto r = semaCheck(withClasses(R"(
     class Animal { name: Str; }
-    class Dog : Animal { fn getName() -> Str { return self.name.clone(); } }
+    class Dog extends Animal { fn getName() -> Str { return self.name.clone(); } }
   )"));
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
 }
 
 TEST(Class, UndefinedSuperclass) {
-  auto r = semaCheck(withClasses("class Dog : Animal;"));
+  auto r = semaCheck(withClasses("class Dog extends Animal;"));
   EXPECT_FALSE(r.Ok);
 }
 
 TEST(Class, CyclicInheritance) {
-  auto r = semaCheck(withClasses("class A : B;\nclass B : A;"));
+  auto r = semaCheck(withClasses("class A extends B;\nclass B extends A;"));
   EXPECT_FALSE(r.Ok);
 }
 
 TEST(Class, ExplicitObjSuperclassAllowed) {
-  auto r = semaCheck(withClasses("class A: Obj;"));
+  auto r = semaCheck(withClasses("class A extends Obj;"));
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
 }
 
 TEST(Class, InheritFromStrRejected) {
-  auto r = semaCheck(withClasses("class MyStr: Str;"));
+  auto r = semaCheck(withClasses("class MyStr extends Str;"));
   EXPECT_FALSE(r.Ok);
   EXPECT_NE(r.Diagnostics.find("class is final"), std::string::npos);
 }
@@ -476,14 +476,14 @@ TEST(Class, InheritFromStrRejected) {
 TEST(Class, FieldShadowingSuperclass) {
   auto r = semaCheck(withClasses(R"(
     class Animal { name: Str; }
-    class Dog : Animal { name: Str; }
+    class Dog extends Animal { name: Str; }
   )"));
   EXPECT_FALSE(r.Ok);
 }
 
 TEST(Class, ForwardReference) {
   auto r = semaCheck(withClasses(R"(
-    class Dog : Animal { fn getName() -> Str { return self.name.clone(); } }
+    class Dog extends Animal { fn getName() -> Str { return self.name.clone(); } }
     class Animal { name: Str; }
   )"));
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
@@ -500,7 +500,7 @@ TEST(Class, SuperCallValid) {
     impl Animal {
       fn __init__(n: Str) { self.name = move n; }
     }
-    class Dog : Animal {
+    class Dog extends Animal {
       breed: Str;
     }
 
@@ -515,7 +515,7 @@ TEST(Class, SuperCallMissing) {
   auto r = semaCheck(withClasses(R"(
     class Animal { name: Str; }
     impl Animal { fn __init__(n: Str) { self.name = n; } }
-    class Dog : Animal { breed: Str; }
+    class Dog extends Animal { breed: Str; }
     impl Dog { fn __init__(n: Str, b: Str) { self.breed = b; } }
   )"));
   EXPECT_FALSE(r.Ok);
@@ -525,7 +525,7 @@ TEST(Class, SuperCallWrongArgType) {
   auto r = semaCheck(withClasses(R"(
     class Animal;
     impl Animal { fn __init__(x: int) {} }
-    class Dog : Animal;
+    class Dog extends Animal;
     impl Dog { fn __init__() { __super__(True); } }
   )"));
   EXPECT_FALSE(r.Ok);
@@ -541,7 +541,7 @@ TEST(Class, SuperCallLiteralsTakeTheParameterTypes) {
       fn __init__(xs: float[2], link: Node?, pair: (Node?, int), q: int?,
                   names: Str?[2]) {}
     }
-    class Derived : Base;
+    class Derived extends Base;
     impl Derived {
       fn __init__() { __super__([1, 2], None, (None, 3), 4, [None, "b"]); }
     }
@@ -550,7 +550,7 @@ TEST(Class, SuperCallLiteralsTakeTheParameterTypes) {
   auto bad = semaCheck(withClasses(R"(
     class Base;
     impl Base { fn __init__(xs: float[2]) {} }
-    class Derived : Base;
+    class Derived extends Base;
     impl Derived { fn __init__() { __super__([1, 2, 3]); } }
   )"));
   EXPECT_FALSE(bad.Ok);
@@ -739,8 +739,8 @@ TEST(Class, MatchArmBodyTypechecked) {
 TEST(Class, MatchDeepInheritance) {
   auto r = semaCheck(R"(
     class Animal;
-    class Dog : Animal;
-    class Labrador : Dog;
+    class Dog extends Animal;
+    class Labrador extends Dog;
     fn main() -> int {
       x: Animal = Animal();
       match x { Labrador {} Dog {} _ {} }
@@ -784,7 +784,7 @@ TEST(Class, OverrideReturnTypeMismatchRejected) {
     impl Animal {
       fn __init__() {}
     }
-    class Dog : Animal {
+    class Dog extends Animal {
       fn describe() -> Str { return "dog"; }
     }
 
@@ -807,7 +807,7 @@ TEST(Class, OverrideParamTypeMismatchRejected) {
     impl Base {
       fn __init__() {}
     }
-    class Derived : Base {
+    class Derived extends Base {
       fn take(x: Str) -> int { return 0; }
     }
 
@@ -830,7 +830,7 @@ TEST(Class, OverrideParamCountMismatchRejected) {
     impl Base {
       fn __init__() {}
     }
-    class Derived : Base {
+    class Derived extends Base {
       fn f() -> int { return 0; }
     }
 
@@ -851,7 +851,7 @@ TEST(Class, OverrideMatchingSignatureAccepted) {
     impl Animal {
       fn __init__() {}
     }
-    class Dog : Animal {
+    class Dog extends Animal {
       fn describe() -> int { return 2; }
     }
 
@@ -884,9 +884,9 @@ TEST(Class, OverrideThreeLevelMismatchRejected) {
   auto r = semaCheck(R"(
     class A { fn kind() -> int { return 0; } }
     impl A { fn __init__() {} }
-    class B : A { fn kind() -> int { return 1; } }
+    class B extends A { fn kind() -> int { return 1; } }
     impl B { fn __init__() { __super__(); } }
-    class C : B { fn kind() -> Str { return "c"; } }
+    class C extends B { fn kind() -> Str { return "c"; } }
     impl C { fn __init__() { __super__(); } }
     fn main() -> int { return 0; }
   )");
@@ -904,7 +904,7 @@ TEST(Class, SuperRequiredForParameterizedBase) {
     impl Base {
       fn __init__(v: int) { self.val = v; }
     }
-    class Derived : Base;
+    class Derived extends Base;
 
     impl Derived {
       fn __init__() { }
@@ -922,7 +922,7 @@ TEST(Class, SuperRequiredForZeroParamBase) {
   auto r = semaCheck(R"(
     class Base;
     impl Base { fn __init__() {} }
-    class Child : Base {
+    class Child extends Base {
       x: int;
     }
 
@@ -945,7 +945,7 @@ TEST(Class, SuperMustBeFirstStatement) {
     impl Base {
       fn __init__(v: int) { self.val = v; }
     }
-    class Derived : Base {
+    class Derived extends Base {
       y: int;
     }
 
@@ -972,8 +972,8 @@ TEST(Class, SuperIsCalledOnceAsTheFirstStatement) {
                               "impl A { fn __init__(n: int) { self.s = "
                               "\"v\" + Str(n); } }\n"
                               "class E;\n"
-                              "class C : A { n: int; }\n"
-                              "class F : E { n: int; }\n";
+                              "class C extends A { n: int; }\n"
+                              "class F extends E { n: int; }\n";
   struct Case {
     const char *Impl; // line 6
     unsigned Column;  // of the rejected call
@@ -1025,7 +1025,7 @@ TEST(Class, DerivedWithoutInitPassesTheBaseInitsArguments) {
     impl Base {
       fn __init__(v: int) { self.val = v; }
     }
-    class Derived : Base {
+    class Derived extends Base {
       y: Str;
     }
     fn main() -> int {
@@ -1042,10 +1042,10 @@ TEST(Class, DerivedWithoutInitPassesTheBaseInitsArguments) {
 TEST(Class, DefaultInitTakesTheFields) {
   auto r = semaCheck(R"(
     class Point { x: int; y: int; }
-    class Named : Point { name: Str; }
+    class Named extends Point { name: Str; }
     class Empty;
     class Box<T> { v: T; }
-    class Tagged<T> : Named { tag: T; }
+    class Tagged<T> extends Named { tag: T; }
     fn main() -> int {
       p = Point(1, 2);
       n = Named(3, 4, "n");
@@ -1088,13 +1088,13 @@ TEST(Class, DefaultInitNeedsEveryField) {
 TEST(Class, DefaultInitNamesTheSuperclassParameters) {
   auto r = semaCheck(R"(
     class Point { x: int; y: int; }
-    class Named : Point { name: Str; }
-    class Tagged : Named { tag: int; }
+    class Named extends Point { name: Str; }
+    class Tagged extends Named { tag: int; }
     class Base { n: int; }
     impl Base { fn __init__(start: int, label: Str) { self.n = start; } }
-    class Derived : Base { label: int; }
-    class Square : Base;
-    class Cube : Square { d: int; }
+    class Derived extends Base { label: int; }
+    class Square extends Base;
+    class Cube extends Square { d: int; }
     impl Cube { fn __init__(w: int) { self.d = w; } }
     fn main() -> int {
       a = Named(1, 2);
@@ -1124,17 +1124,17 @@ TEST(Class, DefaultInitNamesTheSuperclassParameters) {
 TEST(Class, SuperCallOfADefaultInit) {
   auto r = semaCheck(R"(
     class Shape;
-    class Rect : Shape { w: int; }
+    class Rect extends Shape { w: int; }
     impl Rect { fn __init__(w: int) { self.w = w; } }
-    class Square : Rect;
-    class Cube : Square { d: int; }
+    class Square extends Rect;
+    class Cube extends Square { d: int; }
     impl Cube { fn __init__(w: int) { __super__(w); self.d = w; } }
     fn main() -> int { return Rect(1).w + Cube(2).d; }
   )");
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
   r = semaCheck(R"(
     class Base { v: int; }
-    class Derived : Base { y: int; }
+    class Derived extends Base { y: int; }
     impl Derived { fn __init__(y: int) { self.y = y; } }
     fn main() -> int { return 0; }
   )");
@@ -1151,7 +1151,7 @@ TEST(Class, SuperFirstStatementAccepted) {
   auto r = semaCheck(R"(
     class Base;
     impl Base { fn __init__() {} }
-    class Child : Base {
+    class Child extends Base {
       x: int;
     }
 
@@ -1172,7 +1172,7 @@ TEST(Class, SuperWithArgsFirstStatementAccepted) {
     impl Base {
       fn __init__(v: int) { self.val = v; }
     }
-    class Derived : Base {
+    class Derived extends Base {
       y: int;
     }
 
@@ -1324,7 +1324,7 @@ TEST(Class, InitDerivedOwnFieldAloneAccepted) {
     impl Base {
       fn __init__(a: int) { self.a = a; }
     }
-    class Derived : Base {
+    class Derived extends Base {
       b: int;
     }
 
@@ -1364,7 +1364,7 @@ impl C {
 }
 class B { a: int; }
 impl B { fn __init__(a: int) { self.a = a; } }
-class D : B { d: int; }
+class D extends B { d: int; }
 impl D {
   fn __init__() {
     __super__(self.a);
@@ -1403,7 +1403,7 @@ TEST(Class, InitReadsWhatIsAssignedAndThenUsesSelf) {
   auto r = semaCheck(R"(import ::io;
 class B { a: int; }
 impl B { fn __init__(a: int) { self.a = a; } }
-class C : B {
+class C extends B {
   name: Str;
   next: C?;
   n: int;
@@ -1445,7 +1445,7 @@ impl C { fn __init__() { self.f = fn(x: int) => x + 1; self.n = self.f(1); } }
 struct S { f: (int) -> int; n: int; }
 impl S { fn __init__() { self.f = fn(x: int) => x * 3; self.n = self.f(2); } }
 class B { f: (int) -> int; }
-class D : B { n: int; }
+class D extends B { n: int; }
 impl D { fn __init__() { __super__(fn(x: int) => x + 1); self.n = self.f(1); } }
 fn main() -> int { return C().n + S().n + D().n; }
 )");
@@ -1455,7 +1455,7 @@ fn main() -> int { return C().n + S().n + D().n; }
 class C { f: (int) -> int; n: int; }
 impl C { fn __init__() { self.n = self.f(1); self.f = fn(x: int) => x; } }
 class B { f: (int) -> int; k: int; }
-class D : B { n: int; }
+class D extends B { n: int; }
 impl D { fn __init__() { __super__(fn(x: int) => x, self.f(1)); self.n = 1; } }
 fn main() -> int { return C().n + D().n; }
 )");
@@ -1756,9 +1756,9 @@ TEST(ClassRecovery, UndefinedSuperclassStillDeclaresTheClass) {
   // C is registered (on Obj), so constructing it and using its own members
   // is fine, and an inherited member that may be missing is not reported.
   auto r = semaCheck(withClasses(
-      "class C : Missing { y: int; }\n"
+      "class C extends Missing { y: int; }\n"
       "impl C { fn __init__() { self.y = 1; } }\n"
-      "class D : C {\n"
+      "class D extends C {\n"
       "  view fn get() -> int { return self.y + self.z; } }\n"
       "impl D { fn __init__() { __super__(); } }\n"
       "class Ok;\n"
@@ -1786,19 +1786,19 @@ TEST(ClassRecovery, ASuperclassThatIsNoClassSaysWhatItIs) {
                      "class GC<U> { v: U; }\n"
                      "fn fun() -> int { return 1; }\n"
                      "fn gfun<U>(u: U) -> U { return u; }\n"
-                     "class A : S;\n"             // 9
-                     "class B : E;\n"             // 10
-                     "class C : T;\n"             // 11
-                     "class D : int;\n"           // 12
-                     "class F : GS;\n"            // 13
-                     "class G : GE;\n"            // 14
-                     "class H : GC;\n"            // 15
-                     "class I : fun;\n"           // 16
-                     "class J : gfun;\n"          // 17
-                     "class K<U> : U { v: U; }\n" // 18
-                     "class L<U> : T { v: U; }\n" // 19
-                     "class M<U> : S { v: U; }\n" // 20
-                     "class N : Nope;\n"          // 21
+                     "class A extends S;\n"             // 9
+                     "class B extends E;\n"             // 10
+                     "class C extends T;\n"             // 11
+                     "class D extends int;\n"           // 12
+                     "class F extends GS;\n"            // 13
+                     "class G extends GE;\n"            // 14
+                     "class H extends GC;\n"            // 15
+                     "class I extends fun;\n"           // 16
+                     "class J extends gfun;\n"          // 17
+                     "class K<U> extends U { v: U; }\n" // 18
+                     "class L<U> extends T { v: U; }\n" // 19
+                     "class M<U> extends S { v: U; }\n" // 20
+                     "class N extends Nope;\n"          // 21
                      "fn main() -> int {\n"
                      "  k = K<int>(1); l = L<int>(1); m = M<int>(1);\n"
                      "  a = A(); return 0;\n"
@@ -1838,7 +1838,7 @@ TEST(ClassRecovery, BadMemberTypeIsReportedOnce) {
       withClasses("class A { x: Nope;\n"
                   "          view fn get() -> int { return self.x; } }\n"
                   "impl A { fn __init__(v: int) { self.x = v; } }\n"
-                  "class B : A;\n"
+                  "class B extends A;\n"
                   "impl B { fn __init__() { __super__(1); } }\n"
                   "class E;\n"
                   "impl E { fn __init__(n: int) { } }",
@@ -1857,12 +1857,12 @@ TEST(ClassRecovery, BadMemberTypeIsReportedOnce) {
 }
 
 TEST(ClassRecovery, InheritanceCycleIsReportedOnce) {
-  auto r =
-      semaCheck(withClasses("class P : Q;\n"
-                            "class Q : P { view fn f() -> int { return 1; } }\n"
-                            "class R : R;",
-                            "q = Q();\np = P();\nr = R();\n"
-                            "return q.f() + p.f();"));
+  auto r = semaCheck(
+      withClasses("class P extends Q;\n"
+                  "class Q extends P { view fn f() -> int { return 1; } }\n"
+                  "class R extends R;",
+                  "q = Q();\np = P();\nr = R();\n"
+                  "return q.f() + p.f();"));
   EXPECT_FALSE(r.Ok);
   EXPECT_NE(r.Diagnostics.find("cyclic inheritance involving class 'P'"),
             std::string::npos)
@@ -1909,7 +1909,7 @@ class E { n: int; fn __deinit__() { let x = await tick(); } }
 class F { n: int; fn __deinit__() { } fn __deinit__() { } }
 class G { n: int; }
 impl G { fn __deinit__() { self.n = 0; } }
-class H : G { fn __deinit__() { self.n = 1; } }
+class H extends G { fn __deinit__() { self.n = 1; } }
 struct S { n: int; }
 impl S { fn __deinit__() { } }
 class I { n: int; }
@@ -2000,10 +2000,10 @@ TEST(Deinit, NoFieldLeavesAnObjectThatRunsOne) {
   auto r = semaCheck(R"(import ::memory as mem;
 class Own { name: Str; fn __deinit__() { } }
 class Base { name: Str; }
-class Mid : Base { n: int; }
-class Leaf : Mid { fn __deinit__() { } }
+class Mid extends Base { n: int; }
+class Leaf extends Mid { fn __deinit__() { } }
 class Top { name: Str; fn __deinit__() { } }
-class Under : Top { n: int; }
+class Under extends Top { n: int; }
 class Plain { name: Str; }
 class Holder { o: Own; p: Plain; }
 fn own(c: Own) -> Str { return move c.name; }
@@ -2040,10 +2040,10 @@ fn main() -> int { return 0; }
 // class, or between it and the class named, keeps the fields as well.
 TEST(Deinit, NoFieldLeavesAnObjectAGenericSubclassMayBe) {
   auto r = semaCheck(R"(class Base { name: Str; }
-class Sub<T> : Base { v: T; }
+class Sub<T> extends Base { v: T; }
 impl Sub<T> { fn __deinit__() { } }
 class Other { name: Str; }
-class Quiet<T> : Other { v: T; }
+class Quiet<T> extends Other { v: T; }
 fn base(c: Base) -> Str { return move c.name; }
 fn other(c: Other) -> Str { return move c.name; }
 fn main() -> int {
@@ -2534,8 +2534,8 @@ fn main() -> int {
 // and a `parallel for` body's virtual call on a final class is resolved.
 TEST(Final, AClassNothingExtends) {
   auto r = semaCheck(R"(final class Leaf { name: Str; }
-class Sub : Leaf { n: int; }
-class Text : Str { n: int; }
+class Sub extends Leaf { n: int; }
+class Text extends Str { n: int; }
 fn main() -> int { return 0; }
 )");
   for (const char *want :
@@ -2604,7 +2604,7 @@ class Loud { n: int; fn __deinit__() { shout(self.n); } }
 class Quiet { n: int; fn __deinit__() { self.n = 0; } }
 class Holder { l: Loud; }
 class Base { n: int; }
-class Noisy : Base { fn __deinit__() { shout(1); } }
+class Noisy extends Base { fn __deinit__() { shout(1); } }
 class Slot { l: Loud?; b: Base; }
 struct Guard { n: int; }
 impl Guard { fn __deinit__() { shout(self.n); } }

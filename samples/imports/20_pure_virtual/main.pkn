@@ -13,7 +13,7 @@
 import ::io;
 import geometry::shapes;
 
-class Triangle : shapes::Polygon {
+class Triangle extends shapes::Polygon {
   b: float;
   h: float;
   view fn area() -> float { return self.b * self.h / 2.0; }
@@ -28,7 +28,7 @@ impl Triangle {
 }
 
 // Only roughly a circle: pi is 3 here.
-class Circle : shapes::Shape {
+class Circle extends shapes::Shape {
   r: float;
   view fn area() -> float { return 3.0 * self.r * self.r; }
   view fn kind() -> Str   { return "circle"; }

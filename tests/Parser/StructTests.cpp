@@ -194,16 +194,34 @@ struct Point {
 TEST(Struct, SuperclassRejected) {
   auto r = parseWithDiags(R"(
 class Base { n: int; }
-struct Point : Base {
+struct Point extends Base {
   x: int;
 }
 )");
   EXPECT_FALSE(r.Ok);
-  EXPECT_NE(r.Text.find("a struct has no superclass: 'struct Point { ... }' "
-                        "(a struct is a value, not an object; use a class to "
-                        "inherit)"),
+  EXPECT_NE(r.Text.find("3:14: error: a struct has no superclass: 'struct "
+                        "Point { ... }' (a struct is a value, not an object; "
+                        "use a class to inherit)"),
             std::string::npos)
       << r.Text;
+}
+
+// `struct Point : Base`, the old spelling, is an ordinary syntax error.
+TEST(Struct, ColonAfterTheNameIsASyntaxError) {
+  auto r = parseWithDiags(R"(
+class Base { n: int; }
+struct Point : Base {
+  x: int;
+}
+fn main() -> int { return 0; }
+)");
+  EXPECT_FALSE(r.Ok);
+  EXPECT_NE(r.Text.find("3:14: error: unexpected ':'; expected '{' to open "
+                        "the struct body"),
+            std::string::npos)
+      << r.Text;
+  EXPECT_EQ(r.Text.find("superclass"), std::string::npos) << r.Text;
+  EXPECT_EQ(r.Text.find("note:"), std::string::npos) << r.Text;
 }
 
 TEST(Struct, EmptyBodyRejected) {

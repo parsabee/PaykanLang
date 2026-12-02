@@ -41,7 +41,7 @@ impl Into<int> for A { view fn into() -> int { return self.n; } }
 impl Same for A {
   view fn same(other: view Self) -> bool { return self.n == other.n; }
 }
-class B : A;
+class B extends A;
 impl B { fn __init__() { __super__(1); } }
 fn main() -> int {
   b = B();
@@ -234,7 +234,7 @@ fn main() -> int { return 0; }
 TEST(Traits, AskingWhetherATypeIsSendableSendsNothing) {
   auto r = semaCheck(R"(class Node { v: int; }
 class Base { s: shared Node; }
-class Der : Base { k: int; }
+class Der extends Base { k: int; }
 struct Box<T> { v: T; }
 impl Box<T is Sendable> { view fn f() -> int { return 1; } }
 class Many<T> { one: T?; }
@@ -698,7 +698,7 @@ impl Keeper { fn __init__() { self.b = Box<A>(A()); } }
 class A { n: int; view fn name() -> Str { return "A"; } }
 impl A { fn __init__() { self.n = 0; } }
 impl Named for A;
-class B : A;
+class B extends A;
 impl B { fn __init__() { __super__(); } }
 class C { n: int; }
 impl C { fn __init__() { self.n = 0; } }

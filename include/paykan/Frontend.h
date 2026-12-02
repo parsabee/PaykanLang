@@ -85,7 +85,7 @@ inline constexpr std::string_view kGenericTraitImplMethod =
     "own: a trait's requirements have none";
 
 /// The diagnostic every frontend reports for a superclass with type
-/// arguments, `class Full : Half<int>` (docs/language/13-generics.md): no
+/// arguments, `class Full extends Half<int>` (docs/language/13-generics.md): no
 /// class extends an instantiation of a generic class.
 inline constexpr std::string_view kGenericSuperclass =
     "a superclass cannot be generic: a class, generic or not, extends a "

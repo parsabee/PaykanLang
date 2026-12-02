@@ -26,7 +26,7 @@ import lib::m2;
 
 // Hashable through CK. Its own `equals`: a class pattern matches the exact
 // class.
-class Sub : keys::CK {
+class Sub extends keys::CK {
   view fn equals(other: Obj) -> bool {
     match other {
       p: Sub { return p.v == self.v; }

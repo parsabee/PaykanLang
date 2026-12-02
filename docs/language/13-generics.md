@@ -227,12 +227,12 @@ block) derives wait for the same. So do the two blocks that lay a type out: a ge
 `Cloneable`, listed or in an `impl Cloneable for` block, whose `clone` is virtual, and a block that declares `__init__`, which replaces the
 default one.
 
-A class is Sendable when no class derived from it holds what does not cross, and an instance
-of a generic class is derived where it is first named. So a block bounded `Sendable` may
-have joined `Box<Base>` before a `Sub<T> : Base` that holds a `shared` reference is first
-named; the block's sends are then refused in that instance (`'Base' does not implement trait
-'Sendable' ... (of class 'Sub<Node>', derived from 'Base')`). Name the subclass's instance
-first.
+A class is Sendable when no class derived from it holds what does not cross, and an
+instance of a generic class is derived where it is first named. So a block bounded
+`Sendable` may have joined `Box<Base>` before a `Sub<T> extends Base` that holds a
+`shared` reference is first named; the block's sends are then refused in that instance
+(`'Base' does not implement trait 'Sendable' ... (of class 'Sub<Node>', derived from
+'Base')`). Name the subclass's instance first.
 
 A parameter sent to another thread is reported the same way, by its missing `T is Sendable`
 ([Sendable](06-traits.md#sendable)): a `T` given to a task, made `atomic shared` or `mutex`,
@@ -449,9 +449,9 @@ impl Pair<K, V> {
   works; single capital letters are the convention.
 - A parameter may not be repeated (`class P<T, T>`) and may not reuse the name
   of a type in scope (`class Bar<Foo>` when `Foo` is a class, `fn f<Str>`).
-- A generic class may extend a **concrete** class: `class Wrap<T> : Base { … }`.
-  The superclass itself cannot be generic: `class Full : Half<int>` and
-  `class Full<T> : Half<T>` are syntax errors at the `<`.
+- A generic class may extend a **concrete** class: `class Wrap<T> extends Base { … }`.
+  The superclass itself cannot be generic: `class Full extends Half<int>` and
+  `class Full<T> extends Half<T>` are syntax errors at the `<`.
 - A generic class may mention its own instantiation in signatures
   (`fn link(n: Node<T>)`).
 
@@ -604,7 +604,7 @@ impl Shape {
   }
 }
 
-class Square : Shape {
+class Square extends Shape {
   side: float;
   view fn area() -> float { return self.side * self.side; }
 }
@@ -992,7 +992,7 @@ d = gen::Box<int>(1);     // the same class as c's
 | Type parameter as a name | A field, a parameter (of a function, a method, a `static fn` or a lambda), a local or a `for` variable named like a type parameter of its declaration: `class D<T> { T: int; … }`, `fn g<T>(T: int, y: T)`, `T = 3;`: `'T' is a type name and cannot be used as a field name` (`... as a parameter name`, `... as a variable`) |
 | Duplicate / shadowing type parameter | `class P<T, T>`, `class Bar<Foo>` when `Foo` is a type, `impl Box<Foo>` |
 | `impl` type parameters | `impl Box` or `impl Box<T, U>` for a one-parameter `Box`, `impl A<T>` for a non-generic `A` |
-| Generic superclass | `class Full : Half<int> { … }`, `class Full<T> : Half<T> { … }` (a syntax error, at the `<`; the class body is still parsed): `a superclass cannot be generic: a class, generic or not, extends a class that has no type parameters`; the generic class named without type arguments, `class H : GC { … }`: `superclass 'GC' of class 'H' is a generic class: a superclass cannot be generic` |
+| Generic superclass | `class Full extends Half<int> { … }`, `class Full<T> extends Half<T> { … }` (a syntax error, at the `<`; the class body is still parsed): `a superclass cannot be generic: a class, generic or not, extends a class that has no type parameters`; the generic class named without type arguments, `class H extends GC { … }`: `superclass 'GC' of class 'H' is a generic class: a superclass cannot be generic` |
 | Generic method outside an `impl` block | A class body's method with type parameters of its own, `view fn map<U>(x: U) -> U` (a syntax error): `a class body's method cannot have type parameters of its own: its methods are virtual, and a generic method has no vtable slot; declare it in an 'impl' block, whose methods are called directly`; `fn __init__<U>(...)`: `'__init__' cannot have type parameters of its own: a type's constructor takes the type's`; `fn __deinit__<U>()`: `'__deinit__' cannot have type parameters of its own: it runs when its object or value is destroyed, and no call gives it type arguments` (each in a class body too); in an `impl Trait for` block: `a method of an 'impl ... for' block cannot have type parameters of its own: a trait's requirements have none` ([Generic Methods](#generic-methods)) |
 | A generic method's type parameters | `fn map<U, U>(...)`: `duplicate type parameter 'U' in generic method 'map'`; `fn map<Str>(...)`: `type parameter 'Str' of generic method 'map' shadows a type of the same name`; `fn map<T>(...)` in `impl Box<T>`: `type parameter 'T' of generic method 'map' shadows type parameter 'T' of the 'impl' block for 'Box'` (a `static fn`'s say `generic function 'Box::of'`) |
 | Type arguments of a generic method | `b.map<int, int>(f)`: `generic method 'Box<int>.map' expects 1 type argument(s), got 2`; on a method that is not generic, `p.get<int>()`: `method 'get' of 'Point' is not generic and takes no type arguments`; on a builtin method, `n.toString<int>()`: `method 'toString' of 'int' is not generic and takes no type arguments`; on a field of function type, `p.cb<int>(2)`: `'cb' is a field of function type; a call through it takes no type arguments`; on a `static fn` that is not generic: `'Point::zero' is not generic and takes no type arguments`; on one an instance does not have, `Box<int>::nope<int>(1)`: `'Box<int>' has no static function 'nope'`, as without the type arguments |

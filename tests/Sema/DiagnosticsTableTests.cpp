@@ -985,7 +985,7 @@ fn main() -> int {
   n: int;
   shared fn add() -> shared mutable Node { self.n = self.n + 1; return self; }
 }
-class Leaf : Node {
+class Leaf extends Node {
   fn add() -> shared mutable Node { return Node(1); }
 }
 fn main() -> int {
@@ -999,7 +999,7 @@ fn main() -> int {
   n: int;
   fn add() { self.n = self.n + 1; }
 }
-class Leaf : Node {
+class Leaf extends Node {
   shared fn add() { }
 }
 fn main() -> int {
@@ -1075,7 +1075,7 @@ fn main() -> int {
      By::Sema, "error",
      "'n' binds part of a conditional whose branches have two forms, 'shared mutable Base' and 'atomic shared Base': a binding holds one",
      R"pkn(class Base { v: int; }
-class Node : Base { w: int; }
+class Node extends Base { w: int; }
 fn main() -> int {
   let sm: shared mutable Base = Node(1, 2);
   let fz: atomic shared Base = Node(3, 4);
@@ -1575,7 +1575,7 @@ async fn main() -> int {
      "cannot send 'w' (a 'Widget'): field 'onClick' is 'shared Handler': a 'shared' reference is aliased on its own thread (of class 'Button', derived from 'Widget')",
      R"pkn(class Handler { n: int; }
 class Widget { id: int; }
-class Button : Widget { onClick: shared Handler; }
+class Button extends Widget { onClick: shared Handler; }
 async fn show(w: Widget) -> int { return w.id; }
 async fn main() -> int {
   let w = Widget(1);
@@ -1588,7 +1588,7 @@ async fn main() -> int {
      "class 'Button<shared Handler>' extends 'Widget', which is sent to another thread: field 'onClick' is 'shared Handler': a 'shared' reference is aliased on its own thread",
      R"pkn(class Handler { n: int; }
 class Widget { id: int; }
-class Button<T> : Widget { onClick: T; }
+class Button<T> extends Widget { onClick: T; }
 async fn show(w: Widget) -> int { return w.id; }
 async fn main() -> int {
   let w = Widget(1);
@@ -1881,7 +1881,7 @@ fn main() -> int {
   n: int;
   async fn run() -> int { return self.n; }
 }
-class Der : Base {
+class Der extends Base {
   fn run() -> int { return 1; }
 }
 fn main() -> int { return 0; }
@@ -1893,7 +1893,7 @@ fn main() -> int { return 0; }
   n: int;
   fn run() -> int { return self.n; }
 }
-class Der : Base {
+class Der extends Base {
   async fn run() -> int { return 1; }
 }
 fn main() -> int { return 0; }

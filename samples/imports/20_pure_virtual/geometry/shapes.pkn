@@ -14,12 +14,12 @@ impl Shape {
   view fn report() -> Str { return self.label() + ": " + Str(self.area()); }
 }
 
-class Polygon : Shape {
+class Polygon extends Shape {
   sides: int;
   view fn kind() -> Str { return "polygon"; }
 }
 
-class Square : Polygon {
+class Square extends Polygon {
   side: float;
   view fn area() -> float { return self.side * self.side; }
 }

@@ -158,7 +158,7 @@ class Shown { p: P; x: int; }
 struct Made { p: P; x: int; }
 class Base { p: P; }
 impl Base { fn __init__(p: P, x: int) { self.p = p; } }
-class Derived : Base { y: int; }
+class Derived extends Base { y: int; }
 impl Derived {
   fn __init__(c: shared mutable C) {
     __super__(c.p, reset(c));

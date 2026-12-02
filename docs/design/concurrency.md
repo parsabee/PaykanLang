@@ -655,7 +655,7 @@ subclasses in its own module, and a subclass in another module keeps it
 class record (docs/design/pkm.md:363).
 
 ```pkn
-class Button : ui::Widget { onClick: shared () -> void; }
+class Button extends ui::Widget { onClick: shared () -> void; }
 // error: class 'Button' cannot hold 'shared' field 'onClick': it extends 'Widget', which can be sent to another thread
 ```
 

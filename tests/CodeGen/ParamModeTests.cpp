@@ -109,7 +109,7 @@ TEST(ParamMode, ViewParametersArePassedByValue) {
     impl Counter {
       fn __init__(start: view int) { self.n = start; }
     }
-    class Twice : Counter {
+    class Twice extends Counter {
       fn add(k: view int) -> int { self.n = self.n + 2 * k; return self.n; }
     }
 
@@ -200,7 +200,7 @@ TEST(ParamMode, InoutParametersOfMethodsAndConstructors) {
     impl Counter {
       fn __init__(start: inout int) { self.n = start; start = 0; }
     }
-    class Twice : Counter {
+    class Twice extends Counter {
       view fn take(to: inout int) { to = to + 2 * self.n; }
     }
 
@@ -294,7 +294,7 @@ TEST(ParamMode, ViewParametersOfReferenceTypes) {
     impl Counter {
       fn __init__(n: int) { self.n = n; }
     }
-    class Fast : Counter;
+    class Fast extends Counter;
     impl Fast { fn __init__(n: int) { __super__(n); } }
     fn sum(c: view Counter, xs: view int[], s: view Str) -> int {
       return c.n + xs.len() + s.len() + xs[0];
@@ -339,7 +339,7 @@ TEST(ParamMode, InoutParametersOfReferenceTypes) {
     impl Counter {
       fn __init__(n: int) { self.n = n; }
     }
-    class Fast : Counter {
+    class Fast extends Counter {
       fn adopt(c: inout Counter) { c = Fast(10 * self.n); }
     }
 
@@ -442,7 +442,7 @@ TEST(LocalBorrow, ViewLocalsOfReferenceTypes) {
     impl Counter {
       fn __init__(n: int) { self.n = n; }
     }
-    class Fast : Counter;
+    class Fast extends Counter;
     impl Fast { fn __init__(n: int) { __super__(n); } }
     fn main() -> int {
       c: Counter = Fast(3);
@@ -581,7 +581,7 @@ TEST(LocalBorrow, ViewArms) {
     impl Animal {
       fn __init__() { self.n = 4; }
     }
-    class Dog : Animal;
+    class Dog extends Animal;
     impl Dog { fn __init__() { __super__(); } }
     fn show(a: view Animal) -> int { return a.get(); }
     fn main() -> int {
@@ -624,7 +624,7 @@ TEST(LocalBorrow, InoutArmsWriteThrough) {
     impl Animal {
       fn __init__(n: int) { self.n = n; }
     }
-    class Dog : Animal;
+    class Dog extends Animal;
     impl Dog { fn __init__(n: int) { __super__(n); } }
     class Home { pet: Animal; }
     impl Home { fn __init__() { self.pet = Dog(1); } }
@@ -684,7 +684,7 @@ TEST(LocalBorrow, InoutArmsSurviveAChangeThroughAnotherReference) {
     struct P { y: Str; }
     class A { n: int; }
     impl A { fn __init__(n: int) { self.n = n; } }
-    class B : A { x: Str; }
+    class B extends A { x: Str; }
     impl B { fn __init__(n: int, x: Str) { __super__(n); self.x = move x; } }
     class H {
       s: Sh;
@@ -857,7 +857,7 @@ TEST(LocalBorrow, InoutArmsFindTheirSubjectOnce) {
     enum Sh { E, L(s: Str) }
     class Animal { n: int; }
     impl Animal { fn __init__(n: int) { self.n = n; } }
-    class Dog : Animal;
+    class Dog extends Animal;
     impl Dog { fn __init__(n: int) { __super__(n); } }
     struct Q { y: Str; }
     struct W { s: Sh; a: Animal; q: Q?; }
@@ -908,7 +908,7 @@ TEST(LocalBorrow, InoutArmsMatchAnInoutResult) {
     enum E { A, R(w: int, s: Str) }
     class Animal { n: int; }
     impl Animal { fn __init__(n: int) { self.n = n; } }
-    class Dog : Animal;
+    class Dog extends Animal;
     impl Dog { fn __init__(n: int) { __super__(n); } }
     struct Q { y: Str; }
     class B {

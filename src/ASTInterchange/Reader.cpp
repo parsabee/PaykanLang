@@ -1112,7 +1112,7 @@ private:
     Fields f(*this, e);
     SourceLocation loc = f.location();
     const std::string *name = f.name("the class's name");
-    // `class Full : Half<int>`, which the grammar does not have: the
+    // `class Full extends Half<int>`, which the grammar does not have: the
     // recursive-descent frontend's error.
     if (const SExpr *at = name && !f.atEnd() ? f.peekList() : nullptr;
         at && From == Origin::Frontend && at->K == SExpr::String &&

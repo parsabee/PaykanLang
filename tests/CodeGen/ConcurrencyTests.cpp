@@ -459,7 +459,7 @@ TEST(Concurrency, AsyncMethodsAndValuesInMemory) {
       fn __init__(n: int) { self.n = n; }
       async view fn twice() -> int { return 2 * await self.get(0); }
     }
-    class D : C {
+    class D extends C {
       async view fn get(k: int) -> int { return self.n * 10 + k; }
     }
     impl D { fn __init__(n: int) { __super__(n); } }

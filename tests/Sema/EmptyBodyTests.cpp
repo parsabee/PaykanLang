@@ -4,8 +4,8 @@
 // (docs/language/06-traits.md, "Marker traits"; docs/language/05-classes.md,
 // "A class without a body").  A trait with no methods, `trait Tag;`, an
 // `impl ... for` block that adds none, `impl Tag for A;`, and a class with no
-// fields and no methods, `class B : A;`, are checked as the empty bodies they
-// stand for were.
+// fields and no methods, `class B extends A;`, are checked as the empty bodies
+// they stand for were.
 
 #include "TestUtils.h"
 #include <gtest/gtest.h>
@@ -25,8 +25,8 @@ class A {
   n: int;
   view fn name() -> Str => "a";
 }
-class B : A;
-final class C : A is Keyed<Str>;
+class B extends A;
+final class C extends A is Keyed<Str>;
 impl Tag for A;
 impl Named for A;
 impl Keyed<int> for B;

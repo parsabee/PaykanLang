@@ -533,7 +533,7 @@ TEST(Ownership, AssignNarrowsBaseVar) {
     impl Animal {
       fn __init__() {}
     }
-    class Dog : Animal {
+    class Dog extends Animal {
       view fn speak() -> Str { return "woof"; }
     }
 
@@ -1320,7 +1320,7 @@ TEST(Ownership, AReleaseInACalleesCalleeStillHoldsTheRead) {
       n: int;
       fn virt(h: shared mutable H) -> Str { return self.s.clone(); }
     }
-    class D : B {
+    class D extends B {
       fn virt(h: shared mutable H) -> Str { return clear(h) + self.s; }
     }
     impl B {
@@ -1426,11 +1426,11 @@ TEST(Ownership, AReadACallReplacesThroughANarrowedPlaceLivesThroughIt) {
       view fn m(x: int) -> int { return self.n + x; }
     }
     impl Base { fn __init__(n: int) { self.n = n; } }
-    class Derived<X> : Base { v: X; }
+    class Derived<X> extends Base { v: X; }
     impl Derived<X> {
       fn __init__(n: int, v: X) { __super__(n); self.v = move v; }
     }
-    class Plain : Base {
+    class Plain extends Base {
       tag: Str;
       view fn m(x: int) -> int { return self.n + x + self.tag.len(); }
     }
@@ -1605,9 +1605,9 @@ TEST(Ownership, AProgramsVirtualCallsHoldOnlyWhatTheirOverridesMayLetGo) {
       }
     }
     class Quiet { view fn run(h: view Holder) -> int { return 1; } }
-    class Hush : Quiet { view fn run(h: view Holder) -> int { return 2; } }
+    class Hush extends Quiet { view fn run(h: view Holder) -> int { return 2; } }
     class Loud { fn run(it: inout Item) -> int; }
-    class Shout : Loud {
+    class Shout extends Loud {
       fn run(it: inout Item) -> int {
         it = Item("new" + Str(1));
         return 3;
@@ -1621,7 +1621,7 @@ TEST(Ownership, AProgramsVirtualCallsHoldOnlyWhatTheirOverridesMayLetGo) {
       fn viaLoud() -> Str { return self.item.name + Str(self.loud.run(self.item)); }
     }
     class Shape { view fn area() -> int; }
-    class Square : Shape {
+    class Square extends Shape {
       s: int;
       view fn area() -> int { return self.s * self.s; }
     }
@@ -1687,7 +1687,7 @@ TEST(Ownership, AProgramsStableReadKeepsTheHandOffsTiming) {
       }
     }
     class Sink { last: Str; fn offer(v: shared Pet) { self.last = "seen"; } }
-    class Loud : Sink { fn offer(v: shared Pet) { self.last = v.name.clone(); } }
+    class Loud extends Sink { fn offer(v: shared Pet) { self.last = v.name.clone(); } }
     struct Pile { sink: Sink; }
     impl Pile {
       fn push(v: shared Pet, probe: view Probe) -> Str {
@@ -1850,7 +1850,7 @@ TEST(Ownership, WhatAnInitReplacesDiesWhereItIsReplaced) {
       }
     }
     class Base { s: shared Node; }
-    class Kid : Base { t: shared Node; }
+    class Kid extends Base { t: shared Node; }
     impl Kid {
       fn __init__(a: shared Node, b: shared Node, w: view Watcher) {
         __super__(move a);

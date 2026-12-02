@@ -508,7 +508,7 @@ class Base {
   }
 }
 
-class Derived: Base {
+class Derived extends Base {
   view fn take(m: shared Node, h: shared mutable Holder) {
     h.n = Node("z");
     io::println("vcall: " + m.name);
@@ -539,7 +539,7 @@ impl Parent {
   }
 }
 
-class Child: Parent;
+class Child extends Parent;
 
 impl Child {
   fn __init__(h: shared mutable Holder) {
@@ -651,7 +651,7 @@ fn destructure(n: shared mutable Node, w: view Watch) {
   io::println("  destructure: old is " + state(w) + ", n = " + n.name);
 }
 
-class Sub: Node {
+class Sub extends Node {
   extra: int;
 }
 

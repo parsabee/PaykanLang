@@ -28,7 +28,7 @@ impl Animal {
   fn __init__() { }
 }
 
-class Dog : Animal {
+class Dog extends Animal {
   view fn speak() -> Str { return "Woof"; }
 }
 
@@ -36,7 +36,7 @@ impl Dog {
   fn __init__() { __super__(); }
 }
 
-class Cat : Animal {
+class Cat extends Animal {
   view fn speak() -> Str { return "Meow"; }
 }
 
@@ -44,7 +44,7 @@ impl Cat {
   fn __init__() { __super__(); }
 }
 
-class Bird : Animal {
+class Bird extends Animal {
   view fn speak() -> Str { return "Tweet"; }
 }
 
@@ -52,7 +52,7 @@ impl Bird {
   fn __init__() { __super__(); }
 }
 
-class Labrador : Dog {
+class Labrador extends Dog {
   name: Str;
 }
 

@@ -1,5 +1,5 @@
 // OK: inheriting from Obj explicitly is allowed
-class A : Obj;
+class A extends Obj;
 
 fn main() -> int {
   return 0;

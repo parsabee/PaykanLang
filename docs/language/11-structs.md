@@ -132,11 +132,11 @@ have no size (`struct 'A' contains itself (through 'B'); a struct is held in pla
 cannot hold one of its own (hold it in a class instead)`).  A class may hold a struct that
 holds the class: a reference is not containment.
 
-A struct has no superclass: `struct X : Base { ... }` is a syntax error (`a struct has no
-superclass: 'struct X { ... }' (a struct is a value, not an object; use a class to
+A struct has no superclass: `struct X extends Base { ... }` is a syntax error (`a struct
+has no superclass: 'struct X { ... }' (a struct is a value, not an object; use a class to
 inherit)`), and so is a method in the body (`a struct body holds fields only ('name:
-Type;'); a method goes in an 'impl' block: 'impl X { fn ... }'`).  A struct can be
-generic (`struct Pair<A, B> { a: A; b: B; }`, see [Generic structs](#generic-structs)).
+Type;'); a method goes in an 'impl' block: 'impl X { fn ... }'`).  A struct can be generic
+(`struct Pair<A, B> { a: A; b: B; }`, see [Generic structs](#generic-structs)).
 
 After its name and type parameters, the header may end with `is` and the traits the struct
 implements, `struct OutOfRange is Raisable { port: int; }`: each means `impl Raisable for
@@ -856,7 +856,7 @@ Point(x: 4, y: 2) 6 True
 |-------|---------|
 | No fields | `struct A { }`; `struct A;` and `struct A is T;`, a struct without a body: `... a struct has at least one, in its body ('{ ... }'); only a class can be declared without one` |
 | Private member used outside the struct | `p.__n` or `p.__m()` outside the struct's methods: `'__n' is private to 'P': it is reachable only from its own methods` |
-| Superclass | `struct A : B { ... }`; a struct named as a class's superclass, `class C : A;`: `superclass 'A' of class 'C' is a struct, not a class` |
+| Superclass | `struct A extends B { ... }`; a struct named as a class's superclass, `class C extends A;`: `superclass 'A' of class 'C' is a struct, not a class` |
 | Method in the body | `struct A { x: int; fn f() {} }` |
 | Duplicate field | `struct A { x: int; x: int; }` |
 | Field named like a type | `struct A { u8: int; }` or `struct A { Str: int; }`, with or without an `__init__`: `'u8' is a type name and cannot be used as a field name` |

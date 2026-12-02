@@ -138,7 +138,7 @@ TEST(Leak, ClassInherit) {
     impl Animal {
       fn __init__(n: Str) { self.name = move n; }
     }
-    class Dog : Animal;
+    class Dog extends Animal;
 
     impl Dog {
       fn __init__(n: Str) { __super__(move n); }

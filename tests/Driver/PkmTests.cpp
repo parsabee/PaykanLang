@@ -1471,9 +1471,9 @@ struct Hierarchy {
               "return self.v; } }\n");
     writeFile(Dir / "lib" / "b.pkn",
               "import lib::a;\n"
-              "class Line : a::Shape { k: int;\n"
+              "class Line extends a::Shape { k: int;\n"
               "  view fn extra() -> int { return self.k; } }\n"
-              "class Seg : Line { z: int;\n"
+              "class Seg extends Line { z: int;\n"
               "  view fn area() -> int { return self.z; } }\n"
               "struct S { q: int; }\n"
               "impl S { view fn get() -> int { return self.q; } }\n"
@@ -1805,7 +1805,7 @@ struct ModesProject {
     writeFile(
         Dir / "main.pkn",
         "import ::io; import base;\n"
-        "class Fast : base::Counter {\n"
+        "class Fast extends base::Counter {\n"
         "  fn add(k: view int) -> int { self.n = self.n + 10 * k;\n"
         "    return self.n; }\n"
         "  view fn take(to: inout int) { to = to * 100; } }\n"
@@ -1824,7 +1824,7 @@ struct ModesProject {
         "          Str(k) + \" \" + Str(j) + \" \" + Str(cell.v));\n"
         "  return 0;\n}\n");
     writeFile(Dir / "bad.pkn", "import base;\n"
-                               "class Slow : base::Counter {\n"
+                               "class Slow extends base::Counter {\n"
                                "  fn add(k: int) -> int { return k; } }\n"
                                "impl Slow {\n"
                                "  fn __init__(s: int) { __super__(s); } }\n"
@@ -1908,7 +1908,7 @@ TEST(Pkm, ViewFnAcrossModules) {
                               "  io::println(Str(p.get()));\n"
                               "  return 0;\n}\n");
   writeFile(dir / "bad.pkn", "import base;\n"
-                             "class Q : base::P {\n"
+                             "class Q extends base::P {\n"
                              "  fn get() -> int { return 1; } }\n"
                              "impl Q { fn __init__() { __super__(); } }\n"
                              "fn main() -> int { return 0; }\n");
@@ -2033,7 +2033,7 @@ TEST(Pkm, ParSafeOfWhatAClassInherits) {
                            "  parallel for i in 0..4 { io::println(\"h\"); }\n"
                            "}\n");
   writeFile(dir / "main.pkn", "import a;\n"
-                              "class D : a::C;\n"
+                              "class D extends a::C;\n"
                               "fn main() -> int {\n"
                               "  parallel for i in 0..4 {\n"
                               "    let d = D();\n"
@@ -2321,25 +2321,26 @@ TEST(Pkm, ADeinitIsInTheModuleFile) {
             "class Quiet { n: int; fn __deinit__() { self.n = 0; } }\n"
             "class Box<T> { v: T; }\n"
             "impl Box<T> { fn __deinit__() { io::println(\"box\"); } }\n");
-  writeFile(dir / "main.pkn",
-            "import shapes;\n"
-            "import ::io;\n"
-            "class Sq : shapes::Shape {\n"
-            "  s: int;\n"
-            "  fn area() -> int { return self.s * self.s; }\n"
-            "  fn __deinit__() {\n"
-            "    io::println(\"sq \" + Str(self.s));\n"
-            "    self.s = self.s + 1;\n"
-            "    self.size = self.area();\n"
-            "  }\n"
-            "}\n"
-            "class Plain : shapes::Shape { fn area() -> int { return 7; } }\n"
-            "fn main() -> int {\n"
-            "  let a: shapes::Shape = Sq(shapes::Res(\"a\"), 0, 3);\n"
-            "  let p = Plain(shapes::Res(\"p\"), 7);\n"
-            "  let b = shapes::Box<Sq>(Sq(shapes::Res(\"in\"), 0, 2));\n"
-            "  io::println(\"made\");\n"
-            "  return 0;\n}\n");
+  writeFile(
+      dir / "main.pkn",
+      "import shapes;\n"
+      "import ::io;\n"
+      "class Sq extends shapes::Shape {\n"
+      "  s: int;\n"
+      "  fn area() -> int { return self.s * self.s; }\n"
+      "  fn __deinit__() {\n"
+      "    io::println(\"sq \" + Str(self.s));\n"
+      "    self.s = self.s + 1;\n"
+      "    self.size = self.area();\n"
+      "  }\n"
+      "}\n"
+      "class Plain extends shapes::Shape { fn area() -> int { return 7; } }\n"
+      "fn main() -> int {\n"
+      "  let a: shapes::Shape = Sq(shapes::Res(\"a\"), 0, 3);\n"
+      "  let p = Plain(shapes::Res(\"p\"), 7);\n"
+      "  let b = shapes::Box<Sq>(Sq(shapes::Res(\"in\"), 0, 2));\n"
+      "  io::println(\"made\");\n"
+      "  return 0;\n}\n");
   writeFile(dir / "par.pkn", "import shapes;\n"
                              "fn main() -> int {\n"
                              "  total: atomic int = 0;\n"
@@ -2423,7 +2424,7 @@ TEST(Pkm, AClassWithADeinitIsImportedFromItsModuleFileAlone) {
             "  n: int;\n"
             "  fn __deinit__() { io::println(\"only \" + Str(self.n)); }\n"
             "}\n"
-            "class Sub : Res {\n"
+            "class Sub extends Res {\n"
             "  view fn twice() -> int { return 2 * self.n; }\n"
             "  fn __deinit__() { io::println(\"sub\"); }\n"
             "}\n"
@@ -2435,10 +2436,10 @@ TEST(Pkm, AClassWithADeinitIsImportedFromItsModuleFileAlone) {
   writeFile(dir / "use" / "main.pkn",
             "import res as r;\n"
             "import ::io;\n"
-            "class Mine : r::Res {\n"
+            "class Mine extends r::Res {\n"
             "  fn __deinit__() { io::println(\"mine\"); }\n"
             "}\n"
-            "class Quiet : r::Sub {\n"
+            "class Quiet extends r::Sub {\n"
             "  view fn thrice() -> int { return 3 * self.n; }\n"
             "}\n"
             "fn main() -> int {\n"
@@ -2519,7 +2520,7 @@ TEST(Pkm, AFinalClassIsFinalForAnImporter) {
             "  return 0;\n}\n");
   writeFile(dir / "bad.pkn",
             "import shapes;\n"
-            "class Sub : shapes::Leaf { n: int; }\n"
+            "class Sub extends shapes::Leaf { n: int; }\n"
             "fn open(c: shapes::Open) -> Str { return move c.name; }\n"
             "fn main() -> int { return 0; }\n");
   auto paykan = [&](const std::string &args) {
@@ -2640,7 +2641,7 @@ import ::io;
 import geo;
 import other;
 
-class Square : geo::Point {
+class Square extends geo::Point {
   side: float;
   view fn area() -> float { return self.side * self.side; }
 }
@@ -2674,10 +2675,10 @@ fn main() -> int {
 )pkn");
   writeFile(dir / "bad.pkn",
             "import geo;\n"
-            "class Sub : geo::Point {\n"
+            "class Sub extends geo::Point {\n"
             "  view fn scaled(k: int) -> int { return k; }\n"
             "}\n"
-            "class Low : geo::Point { n: int; }\n"
+            "class Low extends geo::Point { n: int; }\n"
             "impl Low {\n"
             "  view fn weighed() -> int { return 1; }\n"
             "}\n"
@@ -2773,7 +2774,7 @@ TEST(Pkm, AGenericMethodOfATypeAnImportGives) {
             "}\n");
   writeFile(dir / "b.pkn",
             "import a;\n"
-            "class Circle : a::Point { r: int; }\n"
+            "class Circle extends a::Point { r: int; }\n"
             "fn mkCircle() -> Circle { return Circle(1, 2); }\n"
             "fn mkPair() -> a::Pair<int, Str> { return "
             "a::Pair<int, Str>(1, \"p\"); }\n"
@@ -2790,7 +2791,7 @@ TEST(Pkm, AGenericMethodOfATypeAnImportGives) {
       "      + \" \" + b::mkPair().tagged(7));\n"
       "  return 0;\n}\n");
   writeFile(dir / "bad.pkn", "import b;\n"
-                             "class Mine : b::Circle {\n"
+                             "class Mine extends b::Circle {\n"
                              "  view fn scaled() -> Str { return \"mine\"; }\n"
                              "}\n"
                              "fn main() -> int {\n"
@@ -2971,7 +2972,7 @@ TEST(Pkm, AnImportersChecksOfAnAsyncFn) {
             "async fn eat(o: Node) -> int { return o.v; }\n");
   writeFile(dir / "main.pkn",
             "import lib;\n"
-            "class D : lib::C { view fn get() -> int { return 1; } }\n"
+            "class D extends lib::C { view fn get() -> int { return 1; } }\n"
             "impl D { fn __init__(n: int) { __super__(n); } }\n"
             "fn main() -> int {\n"
             "  let nd = lib::Node(1);\n"
@@ -3081,14 +3082,14 @@ TEST(Pkm, AnImportersSubclassOfAClassAModuleSends) {
       dir / "main.pkn",
       "import lib;\n"
       "class Cache { name: Str; }\n"
-      "class Doubled : lib::Shape {\n"
+      "class Doubled extends lib::Shape {\n"
       "  cache: shared mutable Cache;\n"
       "}\n"
       "impl Doubled {\n"
       "  fn __init__(c: shared mutable Cache) { __super__(1); self.cache = c; "
       "}\n}\n"
-      "class Local : lib::Kept { cache: shared mutable Cache; }\n"
-      "class Plain : lib::Shape { extra: int; }\n"
+      "class Local extends lib::Kept { cache: shared mutable Cache; }\n"
+      "class Plain extends lib::Shape { extra: int; }\n"
       "fn main() -> int {\n"
       "  let c: shared mutable = Cache(\"c\");\n"
       "  return lib::during(Doubled(c));\n}\n");
@@ -3226,10 +3227,10 @@ TEST(Pkm, PureVirtualMethodsAcrossModules) {
             "  view fn report() -> Str { return self.name + \" \" + "
             "Str(self.area()); }\n"
             "}\n"
-            "class Half : Shape { fn grow() { } }\n");
+            "class Half extends Shape { fn grow() { } }\n");
   writeFile(dir / "main.pkn",
             "import ::io; import base;\n"
-            "class Square : base::Half {\n"
+            "class Square extends base::Half {\n"
             "  side: float;\n"
             "  view fn area() -> float {\n"
             "    return self.side * self.side; }\n"
@@ -3284,11 +3285,11 @@ TEST(Pkm, DefaultInitAcrossModules) {
       fs::temp_directory_path() / ("pkm_definit_" + std::to_string(getpid()));
   fs::remove_all(dir);
   writeFile(dir / "geo.pkn", "class Point { x: int; y: int; }\n"
-                             "class Named : Point { name: Str; }\n");
+                             "class Named extends Point { name: Str; }\n");
   writeFile(
       dir / "main.pkn",
       "import ::io; import geo;\n"
-      "class P3 : geo::Point { z: int; }\n"
+      "class P3 extends geo::Point { z: int; }\n"
       "fn main() -> int {\n"
       "  p = geo::Point(1, 2);\n"
       "  n = geo::Named(3, 4, \"n\");\n"
@@ -3475,7 +3476,7 @@ TEST(Pkm, BorrowedResultsAcrossModules) {
   // no `int`, so `s.num()` is in its storage.
   writeFile(dir / "slots.pkn",
             "class C { fn slot() -> inout Str; }\n"
-            "class D : C { k: Str;\n"
+            "class D extends C { k: Str;\n"
             "  fn slot() -> inout Str { return self.k; } }\n"
             "struct S { c: C; n: int; }\n"
             "impl S { fn get() -> inout Str { return self.c.slot(); }\n"
@@ -5073,7 +5074,7 @@ fn mkBox() -> GBox<int> { return GBox<int>(1); }
     writeFile(Dir / "lib" / "mid.pkn", R"(import lib::keys;
 fn mk() -> keys::Key { return keys::Key(1, 2); }
 fn mkc() -> keys::CK { return keys::CK(4); }
-class MSub : keys::CK {
+class MSub extends keys::CK {
   view fn equals(other: Obj) -> bool { match other { p: MSub { return p.v == self.v; } _ { return False; } } }
 }
 impl MSub { fn __init__(v: int) { __super__(v); } }
@@ -5096,7 +5097,7 @@ import lib::keys;
 import lib::mid;
 import lib::m2;
 import lib::lib2;
-class Sub : keys::CK {
+class Sub extends keys::CK {
   view fn equals(other: Obj) -> bool { match other { p: Sub { return p.v == self.v; } _ { return False; } } }
 }
 impl Sub { fn __init__(v: int) { __super__(v); } }
@@ -5435,14 +5436,15 @@ TEST(Pkm, AnInterfaceThatDoesNotMatchItsCodeIsRejected) {
   auto dir = fs::temp_directory_path() /
              ("pkm_iface_code_" + std::to_string(getpid()));
   fs::remove_all(dir);
-  writeFile(dir / "geo.pkn",
-            "class Shape { name: Str; view fn kind() -> Str { return "
-            "\"shape\"; } }\n"
-            "class Circle : Shape { r: int; d: int; view fn kind() -> Str { "
-            "return \"circle\"; } }\n"
-            "impl Circle { fn __init__(r: int) { __super__(\"c\"); self.r = "
-            "r; self.d = 2 * r; } }\n"
-            "fn area(c: view Circle) -> int { return 3 * c.r * c.r; }\n");
+  writeFile(
+      dir / "geo.pkn",
+      "class Shape { name: Str; view fn kind() -> Str { return "
+      "\"shape\"; } }\n"
+      "class Circle extends Shape { r: int; d: int; view fn kind() -> Str { "
+      "return \"circle\"; } }\n"
+      "impl Circle { fn __init__(r: int) { __super__(\"c\"); self.r = "
+      "r; self.d = 2 * r; } }\n"
+      "fn area(c: view Circle) -> int { return 3 * c.r * c.r; }\n");
   writeFile(dir / "main.pkn", "import geo;\n"
                               "fn main() -> int {\n"
                               "  let c = geo::Circle(2);\n"
@@ -5787,7 +5789,7 @@ impl Hashable for CK { view fn hash() -> int { return self.v; } }
             "fn g<T is Named>(x: view T) -> Str { return x.name(); }\n"
             "fn main() -> int { s = g(gb::Box<Str>(\"s\")); return 0; }\n");
   writeFile(p.Dir / "sub.pkn", "import lib::gb;\n"
-                               "class Sub : gb::CK;\n"
+                               "class Sub extends gb::CK;\n"
                                "impl Hashable for Sub;\n"
                                "fn main() -> int { return 0; }\n");
   writeFile(p.Dir / "ok.pkn",
@@ -5795,7 +5797,7 @@ impl Hashable for CK { view fn hash() -> int { return self.v; } }
 import lib::gb;
 import lib::mk;
 fn h<T is Hashable>(x: view T) -> int { return x.hash(); }
-class Sub : gb::CK;
+class Sub extends gb::CK;
 impl Sub { fn __init__(v: int) { __super__(v); } }
 fn main() -> int {
   io::println(gb::Box<Str>("s").name() + " " + gb::NBox<gb::Box<int>>(gb::Box<int>(1)).name());
@@ -5838,7 +5840,7 @@ TEST(Pkm, ASentClassesGenericSubclassIsReportedOnEveryPath) {
   fs::remove_all(p.Dir);
   writeFile(p.Dir / "lib" / "widgets.pkn",
             R"(class Widget { id: int; }
-class Button<T> : Widget { onClick: T; }
+class Button<T> extends Widget { onClick: T; }
 fn label(w: view Widget) -> int { return w.id; }
 )");
   writeFile(p.Dir / "main.pkn",
@@ -6029,7 +6031,7 @@ fn main() -> int {
 import lib::cells as c;
 import lib::pool;
 
-class Timed : c::Session {
+class Timed extends c::Session {
   ticks: atomic int;
   fn close(by: atomic int) -> atomic int {
     self.id += 1;
@@ -6131,7 +6133,7 @@ impl Session { fn __deinit__() { self.closed += 1; } }
   writeFile(p.Dir / "main.pkn",
             R"(import ::io;
 import lib::sessions as x;
-class Logged : x::Session { seen: atomic int; }
+class Logged extends x::Session { seen: atomic int; }
 impl Logged { fn __deinit__() { self.seen += self.id; } }
 fn main() -> int {
   n: atomic int = 0;
@@ -6396,7 +6398,7 @@ TEST(Pkm, TraitListsReachAnImporter) {
             "class IoError is Raisable { code: int; }\n"
             "impl IoError {\n"
             "  view fn message() -> Str => \"io \" + Str(self.code);\n}\n"
-            "class NotFound : IoError;\n"
+            "class NotFound extends IoError;\n"
             "struct Point is Copyable and Named { x: int; y: int; }\n"
             "impl Point {\n  view fn name() -> Str => \"point\";\n}\n"
             "class Node is Cloneable and Named { key: int; }\n"
@@ -6415,7 +6417,7 @@ TEST(Pkm, TraitListsReachAnImporter) {
             "impl Raisable for IoError;\n"
             "impl IoError {\n"
             "  view fn message() -> Str => \"io \" + Str(self.code);\n}\n"
-            "class NotFound : IoError;\n"
+            "class NotFound extends IoError;\n"
             "struct Point { x: int; y: int; }\n"
             "impl Named for Point;\n"
             "impl Point {\n  view fn name() -> Str => \"point\";\n}\n"

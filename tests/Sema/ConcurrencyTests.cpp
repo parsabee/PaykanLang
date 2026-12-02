@@ -141,7 +141,7 @@ impl C {
   fn __init__(n: int) { self.n = n; }
   async fn __nope() -> int { return 1; }
 }
-class D : C {
+class D extends C {
   view fn get() -> int { return 1; }
   async view fn plain() -> int { return 1; }
 }
@@ -408,7 +408,7 @@ class Base {
   async view fn toString() -> Str { return "b"; }
 }
 impl Base { fn __init__(k: int) { self.k = k; } }
-class Der : Base {
+class Der extends Base {
   async view fn amake() -> mutable Node { return Node(2); }
 }
 impl Der { fn __init__() { __super__(0); } }
@@ -1361,7 +1361,7 @@ impl C {
   fn __init__(n: int) { self.n = n; }
   view fn direct() -> int { return self.n; }
 }
-class D : C { view fn get() -> int { return self.n + 1; } }
+class D extends C { view fn get() -> int { return self.n + 1; } }
 impl D { fn __init__(n: int) { __super__(n); } }
 fn fib(n: int) -> int {
   if n < 2 { return n; }
@@ -1408,7 +1408,7 @@ class H { cb: (int) -> int; }
 impl H { fn __init__() { self.cb = fn(x: int) -> int { return x; }; } }
 class Base { view fn m() -> int { return 1; } }
 impl Base { fn __init__() { } }
-class Over : Base { view fn m() -> int { io::println("o"); return 2; } }
+class Over extends Base { view fn m() -> int { io::println("o"); return 2; } }
 impl Over { fn __init__() { __super__(); } }
 native fn sysAbs(x: int) -> int = "abs";
 fn ring(x: int) -> int {
@@ -2801,7 +2801,7 @@ fn main() -> int {
 
 TEST(Concurrency, ACellKeepsTheClassItWasMadeWith) {
   auto r = semaCheck(R"(class B { v: int; }
-class D : B { y: int; }
+class D extends B { y: int; }
 fn main() -> int {
   d: mutex D = D(1, 2);
   o: mutex Obj = d;
@@ -2861,7 +2861,7 @@ fn main() -> int {
 TEST(Concurrency, ADerivedClassThatCannotCrossKeepsItsBaseFromCrossing) {
   auto r = semaCheck(R"(class K { v: int; }
 class Base { v: int; }
-class D : Base { w: weak K?; }
+class D extends Base { w: weak K?; }
 fn f(b: Base) { let r: atomic shared Base = move b; }
 fn main() -> int { return 0; }
 )");
@@ -2956,7 +2956,7 @@ fn main() -> int { return 0; }
 
 TEST(Concurrency, AConditionalOfCellsKeepsEachBranchsClass) {
   auto r = semaCheck(R"(class N { v: int; }
-class D : N { s: int; }
+class D extends N { s: int; }
 fn f(p: bool, a: mutex N, d: mutex D) -> int {
   let c: mutex N = if p then a else d;
   lock (if p then a else d) as y: inout { }
@@ -2982,7 +2982,7 @@ fn main() -> int {
 TEST(Concurrency, ADerivedClassThatCannotCrossIsFoundOnceAllInstancesExist) {
   auto r = semaCheck(R"(class In { v: int; }
 class Base { n: int; }
-class D<T> : Base { c: T; }
+class D<T> extends Base { c: T; }
 fn share(b: Base) -> atomic shared Base { return move b; }
 fn main() -> int {
   s: shared In = In(1);
@@ -3005,10 +3005,10 @@ TEST(Concurrency, DerivedClassesThatCannotCrossAreReportedInSourceOrder) {
   auto r = semaCheck(R"(class In { v: int; }
 class B1 { n: int; }
 class B2 { n: int; }
-class B3 : B2;
-class D1<T> : B1 { c: T; }
-class D3<T> : B3 { c: T; }
-class D2<T> : B2 { c: T; }
+class B3 extends B2;
+class D1<T> extends B1 { c: T; }
+class D3<T> extends B3 { c: T; }
+class D2<T> extends B2 { c: T; }
 fn share1(b: B1) -> atomic shared B1 { return move b; }
 fn share2(b: B2) -> atomic shared B2 { return move b; }
 fn share3(b: B3) -> atomic shared B3 { return move b; }
@@ -3184,7 +3184,7 @@ TEST(Concurrency, ALockBlockCallsOnlyWhatItCanResolve) {
   auto r = semaCheck(R"(class Counts { total: int; }
 class Tool { step: (int) -> int; }
 class Base { n: int; view fn size() -> int { return self.n; } }
-class Wide : Base { c: mutex Counts; view fn size() -> int { k = 0; lock self.c as v: view { k = v.total; } return k; } }
+class Wide extends Base { c: mutex Counts; view fn size() -> int { k = 0; lock self.c as v: view { k = v.total; } return k; } }
 final class Leaf { n: int; view fn size() -> int { return self.n; } }
 fn pick() -> (int) -> int { return fn(x: int) -> int { return x; }; }
 fn callIt(f: (int) -> int) -> int { return f(2); }
@@ -3378,7 +3378,7 @@ impl Job {
   async view fn idle() -> int { return self.n; }
 }
 class Base { n: int; async view fn step() -> int { return self.n; } }
-class Slow : Base { c: mutex Counts; async view fn step() -> int { lock self.c as v: view { } return 2; } }
+class Slow extends Base { c: mutex Counts; async view fn step() -> int { lock self.c as v: view { } return 2; } }
 async fn bump(c: mutex Counts) -> int { lock c as v: inout { v.total += 1; } return 1; }
 async fn quiet(n: int) -> int { return n + 1; }
 async fn relay(n: int) -> int { return await quiet(n); }
@@ -3467,7 +3467,7 @@ class Node { n: int;
 class Shape { n: int;
   view fn area() -> int { return self.n; }
 }
-final class Square : Shape {
+final class Square extends Shape {
   view fn area() -> int { return self.n * self.n; }
 }
 fn sizeOf(x: view Node) -> int { return x.size(); }
@@ -3578,7 +3578,7 @@ class Base { n: int;
   view fn size() -> int { return self.n; }
   fn __deinit__() { io::println(self.size()); }
 }
-class Slow : Base { c: mutex Counts;
+class Slow extends Base { c: mutex Counts;
   view fn size() -> int { r = 0; lock self.c as v: view { r = v.total; } return r; }
 }
 class GBox<T> { v: T; c: mutex Counts; }

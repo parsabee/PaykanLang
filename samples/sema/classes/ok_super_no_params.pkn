@@ -7,7 +7,7 @@ impl Base {
   fn __init__() { }
 }
 
-class Child : Base {
+class Child extends Base {
   x: int;
 }
 

@@ -316,7 +316,7 @@ TEST(Generics, GenericWithConcreteSuperclassVirtualDispatch) {
     impl Base {
       fn __init__(n: int) { self.n = n; }
     }
-    class Wrap<T> : Base {
+    class Wrap<T> extends Base {
       v: T;
       view fn name() -> Str { return "wrap"; }
       view fn get() -> view T { return self.v; }
@@ -690,7 +690,7 @@ impl Shape {
   }
 }
 
-class Square : Shape {
+class Square extends Shape {
   side: float;
   view fn area() -> float { return self.side * self.side; }
 }
@@ -871,7 +871,7 @@ impl Took<T> { fn __init__(v: T, c: atomic int[2]) { self.v = move v; c[0] += 1;
 struct Snap<T> { v: T; }
 impl Snap<T> { fn __init__(v: T, c: atomic int[2]) { self.v = move v; c[0] += 1; } }
 class Base { c: atomic int[2]; }
-class Kid<T> : Base { v: T; }
+class Kid<T> extends Base { v: T; }
 // An instance whose type argument is the cell: its `T` parameter is one.
 class Box<T> { v: T; }
 impl Box<T> {

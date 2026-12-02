@@ -43,7 +43,7 @@ TEST(Generics, GenericClassDecl) {
 TEST(Generics, GenericClassMultipleParamsAndSuperclass) {
   auto [ok, driver] = parse(R"(
     class Base;
-    class Pair<K, V> : Base { k: K; v: V; }
+    class Pair<K, V> extends Base { k: K; v: V; }
     fn main() -> int { return 0; }
   )");
   ASSERT_TRUE(ok);
@@ -608,10 +608,10 @@ fn main() -> int { return 0; }
 TEST(Generics, BoundsBesideTheHeadersList) {
   auto [ok, driver] = parse(R"(
 class Base<T> { n: int; }
-class Box<T is Named and Showable> : Base is Showable and Into<T> { v: T; }
+class Box<T is Named and Showable> extends Base is Showable and Into<T> { v: T; }
 struct P<A is Copyable, B> is Copyable and Conv<A> { a: A; b: B; }
 enum M<T is Copyable> is Copyable { Just(v: T), Nothing }
-class Bare<T is Named> : Base is Named;
+class Bare<T is Named> extends Base is Named;
 fn main() -> int { return 0; }
 )");
   ASSERT_TRUE(ok);
@@ -668,7 +668,7 @@ TEST(Generics, AColonBoundIsASyntaxError) {
            Case{"native fn nf<T: Named>(x: view T) -> int = \"nf\";", "1:15"},
            Case{"async fn af<T: Sendable>(x: T) -> int { return 0; }", "1:14"},
            Case{"class Box<T: Named> { v: T; }", "1:12"},
-           Case{"class Box<T: Named> : A is Named { v: T; }", "1:12"},
+           Case{"class Box<T: Named> extends A is Named { v: T; }", "1:12"},
            Case{"struct S<K, V: Hashable> { k: K; v: V; }", "1:14"},
            Case{"enum M<T: Copyable> { Just(v: T), Nothing }", "1:9"},
            Case{"trait Tr<T: Named> { fn f() -> T; }", "1:11"},

@@ -744,11 +744,16 @@ ImportDecl *Parser::parseImportDecl() {
 // -- Classes and enums
 //
 // classDecl ::= "final"? "class" IDENT ( "<" typeParamList ">" )?
-//               ( ":" modulePath )? traitList? ( "{" classMember+ "}" | ";" )
+//               ( "extends" modulePath )? traitList?
+//               ( "{" classMember+ "}" | ";" )
 // classMember ::= varDecl ";" | funcDecl
 //
 // A class with no fields and no methods is written with `;` in place of its
 // body: an empty body, `{}` or one of comments only, is an error.
+//
+// `extends` is a word of one place only, as `is` is: a class's header,
+// between its name and type parameters and its `is` list, `{` or `;`, where
+// it names the superclass.  It is an identifier everywhere else.
 // typeParamList ::= typeParam ( "," typeParam )*
 // typeParam ::= IDENT ( "is" typeAnnotation ( "and" typeAnnotation )* )?
 //
@@ -908,11 +913,11 @@ ClassDecl *Parser::parseClassDecl() {
 
   std::string superName;
   bool ok = true;
-  if (accept(Tok::Colon)) {
-    if (!parseModulePath(superName))
+  if (atWordExtends()) {
+    if (!parseSuperclass(superName))
       return nullptr;
-    // `class Full : Half<int>`: an error at the `<`, and the type arguments
-    // are read past so that the body is still parsed.
+    // `class Full extends Half<int>`: an error at the `<`, and the type
+    // arguments are read past so that the body is still parsed.
     if (at(Tok::Less)) {
       error(consume().Loc, std::string(kGenericSuperclass));
       ok = false;
@@ -929,18 +934,18 @@ ClassDecl *Parser::parseClassDecl() {
   std::vector<Type *> traits;
   if (atWordIs() && !parseTraitList(traits))
     return nullptr;
-  // `class B is Named : A`: the superclass is read, and reported.
-  if (!traits.empty() && superName.empty() && at(Tok::Colon)) {
-    SourceLocation colon = consume().Loc;
-    if (!parseModulePath(superName))
+  // `class B is Named extends A`: the superclass is read, and reported.
+  if (!traits.empty() && superName.empty() && atWordExtends()) {
+    SourceLocation word = cur().Loc;
+    if (!parseSuperclass(superName))
       return nullptr;
-    error(colon, "a class names its superclass before its 'is' list: write "
-                 "': " +
-                     superName + "' before 'is'");
+    error(word, "a class names its superclass before its 'is' list: write "
+                "'extends " +
+                    superName + "' before 'is'");
     ok = false;
   }
-  // `class B : A;`: a class with no fields and no methods, which is written
-  // without a body (an empty one, `{}`, is an error below).
+  // `class B extends A;`: a class with no fields and no methods, which is
+  // written without a body (an empty one, `{}`, is an error below).
   if (at(Tok::Semi)) {
     consume();
     if (!ok)
@@ -961,8 +966,8 @@ ClassDecl *Parser::parseClassDecl() {
                                : "to open the class body, 'and' before another "
                                  "trait, or ';' for a class without a body"))
     return nullptr;
-  // `class B : A {}`, or a body of comments only: a class with nothing in
-  // it is written `class B : A;`, its header as written.
+  // `class B extends A {}`, or a body of comments only: a class with
+  // nothing in it is written `class B extends A;`, its header as written.
   if (at(Tok::RBrace)) {
     consume();
     if (!ok)
@@ -970,7 +975,7 @@ ClassDecl *Parser::parseClassDecl() {
     std::string header = final ? "final class " : "class ";
     header += name + typeParamsSpelling(typeParams, bounds);
     if (!superName.empty())
-      header += " : " + superName;
+      header += " extends " + superName;
     for (size_t i = 0; i < traits.size(); ++i)
       (header += i ? " and " : " is ") += typeName(traits[i]);
     error(open, "class '" + std::string(name) +
@@ -1050,6 +1055,19 @@ ClassDecl *Parser::parseClassDecl() {
 // it starts the parameter's bounds.  It is an identifier everywhere else.
 bool Parser::atWordIs() { return at(Tok::Ident) && cur().Text == "is"; }
 
+bool Parser::atWordExtends() {
+  return at(Tok::Ident) && cur().Text == "extends";
+}
+
+bool Parser::parseSuperclass(std::string &out) {
+  consume(); // "extends"
+  if (!at(Tok::Ident)) {
+    errorAtCurrent("expected a superclass name after 'extends'");
+    return false;
+  }
+  return parseModulePath(out);
+}
+
 bool Parser::parseTraitList(std::vector<Type *> &out) {
   consume(); // "is"
   do {
@@ -1091,7 +1109,7 @@ StructDecl *Parser::parseStructDecl() {
         !expect(Tok::Greater, "to close the type parameter list"))
       return nullptr;
   }
-  if (at(Tok::Colon)) {
+  if (atWordExtends()) {
     error(cur().Loc, "a struct has no superclass: 'struct " +
                          std::string(name) +
                          " { ... }' (a struct is a value, "

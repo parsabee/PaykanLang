@@ -242,7 +242,7 @@ TEST(QualifiedPart, MatchBindingsHoldTheirSubjectsForm) {
   auto r = compileAndRun(R"(import ::io;
     import ::memory as mem;
     class Base { v: int; }
-    class Node : Base { w: int; }
+    class Node extends Base { w: int; }
     fn first<T is Cloneable>(o: view T?) -> T? {
       match o { v: T { return v.clone(); } None { return None; } }
     }
@@ -279,7 +279,7 @@ TEST(QualifiedPart, AnUncountedBindingIsCountedWhereItLands) {
   auto r = compileAndRun(R"(import ::io;
     import ::collections as cl;
     class Base { v: int; }
-    class Node : Base { w: int; }
+    class Node extends Base { w: int; }
     fn keepAll<T is Cloneable>(o: view T?, l: inout cl::List<T>) {
       match o { v: T { l.push(v.clone()); } None { } }
     }
@@ -318,7 +318,7 @@ TEST(QualifiedPart, ASharedFnsSelfBindingIsACountedCopy) {
   auto r = compileAndRun(R"(import ::io;
     import ::memory as mem;
     class Base { v: int; }
-    class Node : Base { w: int; }
+    class Node extends Base { w: int; }
     fn take(x: shared mutable Node) -> int { return x.w; }
     impl Base {
       shared fn swapOut() -> int {
@@ -360,7 +360,7 @@ TEST(QualifiedPart, ABorrowedArmIsLentAsItsSubjectIs) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     class Animal { n: int; }
-    class Dog : Animal;
+    class Dog extends Animal;
     class H { a: Animal; }
     fn show(x: view Animal) -> int { return x.n; }
     fn viaParam(p: view Animal, k: int) -> int {
@@ -399,7 +399,7 @@ TEST(QualifiedPart, AnArmInALockBlockReadsTheContents) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     class Base { v: int; }
-    class Dog : Base { w: int; }
+    class Dog extends Base { w: int; }
     class H { c: mutex Base; }
     fn show(d: view Dog) -> int { return d.w; }
     fn peek(h: view H) -> int {

@@ -123,7 +123,7 @@ TEST(ViewFn, Declarations) {
   fn get() -> int { return 1; }
   view fn show() -> Str { return "b"; }
 }
-class Sub : Base {
+class Sub extends Base {
   view fn get() -> int { return 2; }
   fn show() -> Str { return "s"; }
 }
@@ -188,7 +188,7 @@ TEST(ViewFn, CallableOnAView) {
 impl Counter {
   fn __init__() { self.n = 0; }
 }
-class Fast : Counter {
+class Fast extends Counter {
   view fn get() -> int { return 2 * self.n; }
 }
 
@@ -229,7 +229,7 @@ TEST(ViewFn, WarnsWhenSelfNeverChanges) {
 impl Shape {
   fn __init__() { self.w = 2; }
 }
-class Square : Shape {
+class Square extends Shape {
   fn hook() -> int { self.w = 0; return 1; }
 }
 
@@ -550,7 +550,7 @@ impl S {
   fn plain() -> int { return self.n; }
 }
 class Base { n: int; fn name() -> int { return self.n; } fn other() -> int { return self.n; } }
-class Kid : Base;
+class Kid extends Base;
 impl Named for Kid;
 class Two<T> { v: T; n: int; }
 impl Two<T is Copyable> {
@@ -571,7 +571,7 @@ impl Named for Pair<T is Hashable> {
   fn name() -> int { return self.n + 1; }
 }
 class Root { n: int; fn name() -> int { return self.n; } }
-class Leaf<T> : Root { v: T; }
+class Leaf<T> extends Root { v: T; }
 impl Named for Leaf<T>;
 fn main() -> int {
   c: mutable = C(1);
@@ -619,7 +619,7 @@ TEST(ViewFn, AcrossModules) {
               "  fn set(v: int) { self.n = v; } }\n"
               "impl P { fn __init__() { self.n = 0; } }\n");
   auto r = semaCheckPath(writeModule(dir, "main.pkn", R"(import base;
-class Q : base::P { fn get() -> int { return 1; } }
+class Q extends base::P { fn get() -> int { return 1; } }
 impl Q { fn __init__() { __super__(); } }
 fn main() -> int {
   let p: mutable base::P = base::P();
@@ -627,7 +627,7 @@ fn main() -> int {
   return p.get();
 })"));
   EXPECT_EQ(r.ErrorCount, 1u) << r.Diagnostics;
-  expectAll(r, {":2:21: error: override of 'get' must be a 'view fn', like "
+  expectAll(r, {":2:27: error: override of 'get' must be a 'view fn', like "
                 "the method it overrides"});
   std::filesystem::remove_all(dir);
 }
@@ -653,7 +653,7 @@ class Board { last: shared mutable Counter?; fn keep(c: shared mutable Counter) 
 fn look(c: shared Counter) -> int { return c.n; }
 trait Giver { shared fn give() -> shared mutable Counter; }
 impl Giver for Counter { shared fn give() -> shared mutable Counter { return self; } }
-class Fast : Counter { shared fn add(by: int) -> shared mutable Counter { self.n = self.n + 2 * by; return self; } }
+class Fast extends Counter { shared fn add(by: int) -> shared mutable Counter { self.n = self.n + 2 * by; return self; } }
 fn main() -> int {
   let c: shared mutable = Counter(1);
   c.add(2).twice();
@@ -712,7 +712,7 @@ fn main() -> int {
   // that is not one (or the reverse), a struct's method, a free function.
   auto decls = semaCheck(
       R"(class C { n: int; shared fn give() -> shared mutable C { return self; } fn plain() {} }
-class D : C { fn give() -> shared mutable C { return C(1); } shared fn plain() {} }
+class D extends C { fn give() -> shared mutable C { return C(1); } shared fn plain() {} }
 impl C { shared fn __init__(n: int) { self.n = n; } }
 struct P { x: int; }
 impl P { shared fn s() {} }
@@ -748,7 +748,7 @@ TEST(ViewFn, SharedFnMarkersAcrossModules) {
               "self.n + by; return self; }\n"
               "  view fn value() -> int { return self.n; } }\n");
   auto r = semaCheckPath(writeModule(dir, "main.pkn", R"(import counter;
-class Slow : counter::Counter { fn add(by: int) -> shared mutable counter::Counter { return counter::Counter(by); } }
+class Slow extends counter::Counter { fn add(by: int) -> shared mutable counter::Counter { return counter::Counter(by); } }
 fn main() -> int {
   let c: shared mutable = counter::Counter(1);
   c.add(2).add(3);
@@ -757,7 +757,7 @@ fn main() -> int {
   return c.value();
 })"));
   EXPECT_FALSE(r.Ok);
-  expectAll(r, {":2:33: error: override of 'add' must be a 'shared fn'",
+  expectAll(r, {":2:39: error: override of 'add' must be a 'shared fn'",
                 ":7:3: error: 'add' is a 'shared fn', which takes its receiver "
                 "as a 'shared mutable Counter'; 'u' is a 'mutable Counter'"});
   EXPECT_EQ(r.ErrorCount, 2u) << r.Diagnostics;

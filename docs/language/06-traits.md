@@ -88,10 +88,10 @@ You use a built-in trait every time you print: `io::println` is declared
   that implements it. A trait with no methods is written `trait Tag;` (see [Marker
   traits](#marker-traits)).
 - `class A is Name and Other { ... }` declares that class `A` implements the traits it
-  lists, after its name, type parameters and superclass (`class B : A is Name;`, a class
-  without a body, too). A struct's header takes a list (`struct S is Name { ... }`) and so
-  does an enum's. Each entry means what `impl Name for A;` means: every method
-  the trait requires is found in the body, an `impl` block or a superclass (see [Listing
+  lists, after its name, type parameters and superclass (`class B extends A is Name;`, a
+  class without a body, too). A struct's header takes a list (`struct S is Name { ... }`)
+  and so does an enum's. Each entry means what `impl Name for A;` means: every method the
+  trait requires is found in the body, an `impl` block or a superclass (see [Listing
   traits: `is`](#listing-traits-is)). A built-in trait the type has by its structure
   (`struct P is Copyable`) may be listed too, as a claim the compiler checks.
 - `impl Name for A { ... }` declares that `A` implements `Name` after the declaration. The
@@ -208,7 +208,7 @@ class Animal {
   view fn name() -> Str { return "an animal"; }
 }
 
-class Bird : Animal;
+class Bird extends Animal;
 
 impl Named for Animal;   // Animal's own 'name' meets it
 impl Tag for Bird;
@@ -238,7 +238,7 @@ class Animal {
   legs: int;
 }
 
-class Bird : Animal is Tag {
+class Bird extends Animal is Tag {
   // nothing yet
 }
 
@@ -254,7 +254,7 @@ Error:
 
 ```
 trait 'Tag' has no methods: write 'trait Tag;' without a body
-class 'Bird' has no fields or methods: write 'class Bird : Animal is Tag;' without a body
+class 'Bird' has no fields or methods: write 'class Bird extends Animal is Tag;' without a body
 'impl Tag for Animal' adds no methods: write 'impl Tag for Animal;' without a body
 'impl Animal' adds nothing: remove it
 ```
@@ -262,12 +262,12 @@ class 'Bird' has no fields or methods: write 'class Bird : Animal is Tag;' witho
 ## Listing traits: `is`
 
 A class's header may end with `is` and the traits the class implements, after its name,
-its type parameters and its superclass:
-`class Box<T> : Base is Named and Into<int> { ... }`, the traits joined by `and` as a type
-parameter's bounds are. A struct's header takes a list in the same place (`struct Status
-is Raisable { ... }`), and so does an enum's (`enum Suit is Copyable { ... }`). `is` is a
-word of a declaration's header and of a type parameter's bounds only (see
-[Bounds](#bounds)), and an ordinary name everywhere else (`fn is()`, `let is = 1`).
+its type parameters and its superclass: `class Box<T> extends Base is Named and Into<int>
+{ ... }`, the traits joined by `and` as a type parameter's bounds are. A struct's header
+takes a list in the same place (`struct Status is Raisable { ... }`), and so does an
+enum's (`enum Suit is Copyable { ... }`). `is` is a word of a declaration's header and of
+a type parameter's bounds only (see [Bounds](#bounds)), and an ordinary name everywhere
+else (`fn is()`, `let is = 1`).
 
 ```pkn
 import ::io;
@@ -279,7 +279,7 @@ class Animal is Named {
   view fn name() -> Str { return "an animal"; }
 }
 
-class Bird : Animal is Named;       // a claim: Animal is Named already
+class Bird extends Animal is Named;       // a claim: Animal is Named already
 
 struct Point is Copyable and Showable {
   x: int;
@@ -346,7 +346,7 @@ class Animal {
   legs: int;
 }
 
-class Bird : Animal is Named;
+class Bird extends Animal is Named;
 
 struct Person is Copyable {
   name: Str;
@@ -711,15 +711,15 @@ text text one
 done todo us
 ```
 
-A derived `clone` clones every unique field, so each field's type must be Cloneable, a class
-field's by a list or a block of its own. `clone` is virtual: called through a reference to a
-superclass, it runs the clone of the object's own class. So a subclass of a Cloneable class
-has a clone of its own, derived by listing `Cloneable` itself (`class Circle : Shape is
-Cloneable { ... }`) or written in an `impl Cloneable for` block, and returns
-its own class (`view fn clone() -> Circle`); one without is an error, rather than a clone
-that would make an object of the superclass. The error that rejects a copy of a Cloneable
-value offers the clone (`cannot copy 's' (a unique 'Str'); write 'move s' to transfer it,
-'s.clone()' to copy it, or declare it 'shared Str'`).
+A derived `clone` clones every unique field, so each field's type must be Cloneable, a
+class field's by a list or a block of its own. `clone` is virtual: called through a
+reference to a superclass, it runs the clone of the object's own class. So a subclass of a
+Cloneable class has a clone of its own, derived by listing `Cloneable` itself (`class
+Circle extends Shape is Cloneable { ... }`) or written in an `impl Cloneable for` block,
+and returns its own class (`view fn clone() -> Circle`); one without is an error, rather
+than a clone that would make an object of the superclass. The error that rejects a copy of
+a Cloneable value offers the clone (`cannot copy 's' (a unique 'Str'); write 'move s' to
+transfer it, 's.clone()' to copy it, or declare it 'shared Str'`).
 
 ```pkn
 class Node {
@@ -734,7 +734,7 @@ class Shape is Cloneable {
   name: Str;
 }
 
-class Circle : Shape {
+class Circle extends Shape {
   r: int;
 }
 
@@ -749,7 +749,7 @@ Error:
 
 ```
 class 'Holder' cannot derive 'clone': its field 'node' ('Node') has no clone: a class is Cloneable only when declared so: declare it 'class Node is Cloneable'; write the 'clone' instead
-class 'Circle' inherits 'Cloneable' from 'Shape', whose 'clone' makes a 'Shape': declare it 'class Circle : Shape is Cloneable' to derive its own, or write a 'clone' of its own
+class 'Circle' inherits 'Cloneable' from 'Shape', whose 'clone' makes a 'Shape': declare it 'class Circle extends Shape is Cloneable' to derive its own, or write a 'clone' of its own
 class 'Node' is not Cloneable: declare it 'class Node is Cloneable' to derive its 'clone', or write one
 ```
 
@@ -919,7 +919,7 @@ declares one; it cannot be implemented`. As a bound, `T is Deinitializable` take
 | Trait of another module | A template of another module is bounded, directly or through a template it uses, by that module's own trait ([#147](https://github.com/parsabee/PaykanLang/issues/147); see below) |
 | Aggregate without a text | `io::println(s)`, `s.toString()` or `impl Showable for S;` for a tuple, struct, enum or optional holding a function value (the message names the part) |
 | Trait as a type | A trait is used where a type is expected (`variable 'n' names trait 'Named', which is not a type (use a type parameter bounded by it: '<T is Named>')`); in a method or `static fn` of a generic type's `impl` block, and in a lambda in one, the advice names a parameter the method can declare, one neither the block nor the method has (`'<U is Named>'` in `impl Box<T>`); in a type argument of an `impl` block's trait, `impl Conv<Named> for Box<T>`, in a method of an `impl ... for` block and in a block's `__init__` and `__deinit__`, without the advice: a block has no type parameters of its own, and bounds its type's by built-in traits only, the methods of an `impl ... for` block have none of their own, an `__init__` takes its type's and a `__deinit__` takes nothing |
-| Trait as a superclass | `class C : T` for a trait `T`: `superclass 'T' of class 'C' is a trait, not a class: a class implements a trait with 'impl T for C { ... }'` |
+| Trait as a superclass | `class C extends T` for a trait `T`: `superclass 'T' of class 'C' is a trait, not a class: a class implements a trait with 'impl T for C { ... }'` |
 
 ## Not Supported Yet
 

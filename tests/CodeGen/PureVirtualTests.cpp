@@ -55,7 +55,7 @@ impl Shape {
   }
 }
 
-class Polygon : Shape {
+class Polygon extends Shape {
   sides: int;
   side: float;
   view fn perimeter() -> float { return float<int>(self.sides) * self.side; }
@@ -69,7 +69,7 @@ impl Polygon {
   }
 }
 
-class Square : Polygon {
+class Square extends Polygon {
   view fn area() -> float { return self.side * self.side; }
   view fn kind() -> Str { return "square"; }
 }
@@ -78,7 +78,7 @@ impl Square {
   fn __init__(name: Str, side: float) { __super__(move name, 4, side); }
 }
 
-class Rect : Shape {
+class Rect extends Shape {
   w: float;
   h: float;
   view fn area() -> float { return self.w * self.h; }
@@ -164,10 +164,10 @@ impl Counter {
   }
   static fn twice(c: mutable Counter) -> int { return c.run(2); }
 }
-class ByTwo : Counter {
+class ByTwo extends Counter {
   fn step() -> int { return 2; }
 }
-class ByTen : Counter {
+class ByTen extends Counter {
   fn step() -> int { return 10; }
 }
 fn main() -> int {
@@ -197,7 +197,7 @@ impl Shape {
     self.tag = "made as a " + self.kind();
   }
 }
-class Square : Shape {
+class Square extends Shape {
   side: float;
   name: Str;
   view fn kind() -> Str { return self.name + ""; }
@@ -211,7 +211,7 @@ impl Square {
     self.tag = self.tag + ", then a " + self.kind();
   }
 }
-class Tile : Square {
+class Tile extends Square {
   view fn kind() -> Str { return "tile of " + Str(self.area()); }
 }
 fn main() -> int {
@@ -280,7 +280,7 @@ class Shape {
 impl Shape {
   fn __init__() { self.n = 0; self.n = self.sides(); }
 }
-class Square : Shape {
+class Square extends Shape {
   label: Str;
   view fn sides() -> int { return self.label.len(); }
 }
@@ -362,7 +362,7 @@ fn main() -> int {
 TEST(PureVirtual, GenericSubclassImplementsThem) {
   expectRunsOnEveryFrontend("Generic", R"(import ::io;
 class Named { view fn name() -> Str; }
-class Tagged<T> : Named {
+class Tagged<T> extends Named {
   tag: T;
   view fn name() -> Str { return "tag " + self.tag.toString(); }
 }

@@ -590,7 +590,7 @@ fn main() -> int {
 TEST(QualifiedPart, FormsThatMustAgree) {
   auto r = semaCheck(R"(class Node { v: int; }
 class Base { fn make() -> Node { return Node(1); } }
-class Der : Base {
+class Der extends Base {
   s: shared mutable Node;
   fn make() -> shared mutable Node { return self.s; }
 }
@@ -661,7 +661,7 @@ TEST(QualifiedPart, ABorrowsFormHoldsEverywhere) {
 class Base {
   view fn alias(x: view Node) -> int { return 0; }
 }
-class Copier<T> : Base {
+class Copier<T> extends Base {
   view fn alias(x: view T) -> int { return 1; }
 }
 fn poke<T is Cloneable>(n: view Node, w: T) -> T {

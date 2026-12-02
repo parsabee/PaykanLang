@@ -23,7 +23,7 @@ static const char *const kNode = R"pkn(
     impl Node {
       fn __init__(x: int) { self.v = x; }
     }
-    class Leaf : Node;
+    class Leaf extends Node;
 
     impl Leaf {
       fn __init__(x: int) { __super__(x); }
@@ -502,7 +502,7 @@ TEST(Optional, ObjOptionalIsAnOrdinaryOptional) {
   auto r = compileAndRun(R"pkn(import ::io;
     class Animal { name: Str; }
     impl Animal { fn __init__(n: Str) { self.name = move n; } }
-    class Dog : Animal;
+    class Dog extends Animal;
     impl Dog { fn __init__(n: Str) { __super__(move n); } }
     fn what(o: view Obj?) -> Str {
       match o {

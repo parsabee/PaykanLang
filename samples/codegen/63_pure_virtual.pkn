@@ -40,7 +40,7 @@ impl Shape {
 }
 
 // Abstract too: it implements `perimeter`, not `area` or `kind`.
-class Polygon : Shape {
+class Polygon extends Shape {
   sides: int;
   side: float;
 
@@ -55,7 +55,7 @@ impl Polygon {
   }
 }
 
-class Square : Polygon {
+class Square extends Polygon {
   view fn area() -> float { return self.side * self.side; }
   view fn kind() -> Str   { return "square"; }
 }
@@ -69,7 +69,7 @@ impl Square {
 
 // An equilateral triangle would need a square root; this one is 3-4-5, so
 // its `perimeter` is its own.
-class Triangle : Polygon {
+class Triangle extends Polygon {
   view fn area() -> float      { return 6.0; }
   view fn perimeter() -> float { return 12.0; }
   view fn kind() -> Str        { return "triangle"; }
@@ -79,7 +79,7 @@ impl Triangle {
   fn __init__() { __super__(3, 4.0); self.title = "a " + self.kind(); }
 }
 
-class Rect : Shape {
+class Rect extends Shape {
   w: float;
   h: float;
 

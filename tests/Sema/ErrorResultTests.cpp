@@ -28,7 +28,7 @@ impl Raisable for C;
 class Base;
 impl Base { view fn message() -> Str { return "Base"; } }
 impl Raisable for Base;
-class Sub : Base;
+class Sub extends Base;
 fn fa() -> int ! A { raise A(); }
 fn fb() -> int ! B { raise B(); }
 fn fab() -> int ! A | B { return 1; }
@@ -876,13 +876,13 @@ impl K { view fn read() -> Str ! A { raise C(); } }
 class P {
   fn m() -> int ! A { return 1; }
 }
-class Q : P {
+class Q extends P {
   fn m() -> int { return 2; }
 }
 class P2 {
   fn n() -> int ! A { let x = try fab(); return x; }
 }
-class Q2 : P2 {
+class Q2 extends P2 {
   fn n() -> int ! A { return 1; }
 }
 fn main() -> int { return 0; }

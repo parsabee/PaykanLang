@@ -15,30 +15,30 @@ samples/concurrency/README.md.
 
 - Traits in a type's header (docs/language/06-traits.md, "Listing traits: `is`"). A class,
   a struct or an enum lists the traits it implements after its name, type parameters and
-  superclass: `class Box<T> : Base is Named and Into<int> { ... }`, `struct Status is
-  Raisable { ... }`, `enum Suit is Copyable { ... }`. Each entry means what `impl Named for
-  Box<T>;` means: every method the trait requires is found in the body, an
-  `impl` block or a superclass and checked as the block's would be, per instance for a
-  generic type, and a missing one is reported at its entry with the method to write (`'B'
-  is 'Named' but has no method 'name': add 'view fn name() -> Str' in an 'impl B' block`).
-  A trait the type has by its structure (`Copyable`, `Sendable`, `ValueType`,
+  superclass: `class Box<T> extends Base is Named and Into<int> { ... }`, `struct Status
+  is Raisable { ... }`, `enum Suit is Copyable { ... }`. Each entry means what `impl Named
+  for Box<T>;` means: every method the trait requires is found in the body, an `impl`
+  block or a superclass and checked as the block's would be, per instance for a generic
+  type, and a missing one is reported at its entry with the method to write (`'B' is
+  'Named' but has no method 'name': add 'view fn name() -> Str' in an 'impl B' block`). A
+  trait the type has by its structure (`Copyable`, `Sendable`, `ValueType`,
   `Deinitializable`), built in or from a superclass may be listed as a claim, which the
   compiler checks (`struct 'Person' is not 'Copyable': its field 'name' has type 'Str',
   which is not Copyable`); `Cloneable` listed by a class keeps its rule, the compiler
   writing its `clone`. `impl Trait for X { ... }` stays, the way to add a trait after the
   declaration or keep its methods together, and a trait declared both ways is declared
   once; with a bounded block, which declares it for some instances only, it is an error. A
-  class with no fields and no methods has `;` in place of its body, with or without a list:
-  `class NotFound : IoError;`, `class B : A is Raisable;` (docs/language/05-classes.md, "A
-  class without a body"). `is` is contextual: a word of a declaration's header and of a
-  type parameter's bounds only, and an identifier everywhere else. A program's PIR, a
-  module's interface and its code are those of the same program written with empty `impl
-  ... for` blocks; the AST interchange format has an `(is ...)` list. The standard
-  library, the samples and the documentation now use the lists, and the messages that told
-  how to make a class Cloneable or a type Raisable advise its list instead of an empty
-  block (`class 'Node' is not Cloneable: declare it 'class Node is Cloneable' to derive
-  its 'clone', or write one`; `'Q' in error set 'E' does not implement trait 'Raisable':
-  add 'Raisable' to Q's 'is' list`).
+  class with no fields and no methods has `;` in place of its body, with or without a
+  list: `class NotFound extends IoError;`, `class B extends A is Raisable;`
+  (docs/language/05-classes.md, "A class without a body"). `is` is contextual: a word of a
+  declaration's header and of a type parameter's bounds only, and an identifier everywhere
+  else. A program's PIR, a module's interface and its code are those of the same program
+  written with empty `impl ... for` blocks; the AST interchange format has an `(is ...)`
+  list. The standard library, the samples and the documentation now use the lists, and the
+  messages that told how to make a class Cloneable or a type Raisable advise its list
+  instead of an empty block (`class 'Node' is not Cloneable: declare it 'class Node is
+  Cloneable' to derive its 'clone', or write one`; `'Q' in error set 'E' does not
+  implement trait 'Raisable': add 'Raisable' to Q's 'is' list`).
 - Error results (#396; docs/language/20-errors.md, "Errors"). A function that can fail
   declares the errors it may end with after a `!` in its result type: `fn parse(s: view
   Str) -> int ! ParseError`, `-> Config ! Missing | BadNumber`, and `-> ! ReadOnly` for one
@@ -335,22 +335,37 @@ samples/concurrency/README.md.
   `paykan-logo-dark.svg` (the wordmark), `paykan-mark.svg` (the arrow alone) and
   `paykan-icon.svg` (the arrow on a tile, for avatars and icons); `paykan-logo.png` is a
   raster of the new wordmark.
+- **Breaking:** a class names its superclass with `extends`: `class Dog extends Animal is
+  Named { ... }`, `final class NotFound extends IoError is Raisable;`, `class B extends
+  lib::A;` (docs/language/05-classes.md, "Inheritance and virtual methods"). `class Dog :
+  Animal` no longer parses: it is a syntax error at the `:`, which now means only "has
+  type". `extends` is contextual, a word of a class's header only, after its name and type
+  parameters and before its `is` list, and an identifier everywhere else (`fn extends()`);
+  a struct with one is `a struct has no superclass: ...`, and a superclass after the list,
+  `class B is Named extends A`, is `a class names its superclass before its 'is' list:
+  write 'extends A' before 'is'`. The messages that write a header use it (`declare it
+  'class Circle extends Shape is Cloneable'`, `write 'class B extends A;' without a body`),
+  and so do the AST dump and pkfmt, which breaks a long header before its `extends`, its
+  `is` or an `and`; the AST interchange format and a module's `.pkm` name the superclass
+  by its place and do not change. The samples, the tests and the documentation use the new
+  spelling (docs/grammar.md); the standard library has no subclass.
 - **Breaking:** a declaration with nothing in it is written with `;` in place of its body,
-  the only way to write one: a class with no fields and no methods, `class NotFound :
-  IoError;`, a trait with no methods (a marker), `trait Tag;`, and an `impl ... for` block
-  that adds no methods, `impl Cloneable for _Heap<T is Cloneable>;`, `impl !Sendable for
-  Handle;` (docs/language/06-traits.md, "Marker traits"). An empty body, `{}` or one that
-  holds only comments, is a syntax error at its `{` that gives the form to write, with the
-  header as written (`class 'B' has no fields or methods: write 'class B : A;' without a
-  body`, `trait 'Tag' has no methods: write 'trait Tag;' without a body`, `'impl Cloneable
-  for Box<T>' adds no methods: write 'impl Cloneable for Box<T>;' without a body`), and an
-  inherent `impl X {}` or `impl X;`, which adds nothing, is `'impl X' adds nothing: remove
-  it`. A struct still needs a field and an enum its variants, and a function's body is
-  unchanged (`fn f() {}`). The AST, a program's PIR, a module's interface and the AST
-  interchange format are those of the empty body. The messages that quoted an empty block
-  write the new form (`'impl Cloneable for C;' cannot derive 'clone': ...`), pkfmt writes
-  `trait Tag;` and `impl T for X;` as it writes `class B : A;`, and the standard library,
-  the samples, the tests and the documentation use it.
+  the only way to write one: a class with no fields and no methods, `class NotFound
+  extends IoError;`, a trait with no methods (a marker), `trait Tag;`, and an `impl ...
+  for` block that adds no methods, `impl Cloneable for _Heap<T is Cloneable>;`, `impl
+  !Sendable for Handle;` (docs/language/06-traits.md, "Marker traits"). An empty body,
+  `{}` or one that holds only comments, is a syntax error at its `{` that gives the form
+  to write, with the header as written (`class 'B' has no fields or methods: write 'class
+  B extends A;' without a body`, `trait 'Tag' has no methods: write 'trait Tag;' without a
+  body`, `'impl Cloneable for Box<T>' adds no methods: write 'impl Cloneable for Box<T>;'
+  without a body`), and an inherent `impl X {}` or `impl X;`, which adds nothing, is
+  `'impl X' adds nothing: remove it`. A struct still needs a field and an enum its
+  variants, and a function's body is unchanged (`fn f() {}`). The AST, a program's PIR, a
+  module's interface and the AST interchange format are those of the empty body. The
+  messages that quoted an empty block write the new form (`'impl Cloneable for C;' cannot
+  derive 'clone': ...`), pkfmt writes `trait Tag;` and `impl T for X;` as it writes `class
+  B extends A;`, and the standard library, the samples, the tests and the documentation
+  use it.
 - **Breaking:** a type parameter's bounds are written after `is`, joined by `and` as a
   type's `is` list is: `fn greet<T is Named>(x: view T)`, `class HashMap<K is Hashable,
   V>`, `fn f<T is Showable and Into<int>>`, `impl Cloneable for _Heap<T is Cloneable>;`,

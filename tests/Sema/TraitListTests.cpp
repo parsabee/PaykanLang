@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Parsa Bagheri
 // SPDX-License-Identifier: Apache-2.0
-// Sema tests: the traits a type declares in its header, `class B : A is
+// Sema tests: the traits a type declares in its header, `class B extends A is
 // Named { ... }` (docs/language/06-traits.md).  Each entry means
 // `impl Named for B;`: its methods are found in the class body, an `impl`
 // block, an `impl ... for` block or a superclass, and a missing one is
@@ -70,7 +70,7 @@ impl A {
 impl Sized for A {
   view fn size() -> int => self.n;
 }
-class B : A is Named and Sized;
+class B extends A is Named and Sized;
 struct S is Named and Conv<Str> { n: int; }
 impl S {
   view fn name() -> Str => "s";
@@ -88,12 +88,12 @@ fn main() -> int {
 TEST(TraitList, MissingMethodIsReportedAtTheEntry) {
   const char *src = R"(trait Named { view fn name() -> Str; }
 class A { n: int; }
-class B : A is Named;
+class B extends A is Named;
 fn main() -> int { return 0; }
 )";
   auto r = semaCheck(src);
   expectErrors(r, 1);
-  expectAll(r, {":3:16: error: 'B' is 'Named' but has no method 'name': add "
+  expectAll(r, {":3:22: error: 'B' is 'Named' but has no method 'name': add "
                 "'view fn name() -> Str' in an 'impl B' block"});
 }
 
@@ -195,9 +195,9 @@ TEST(TraitList, TrueClaimsCompile) {
 class Bad { n: int; }
 impl Bad { view fn message() -> Str => "bad"; }
 impl Raisable for Bad;
-class Worse : Bad is Raisable and Showable and Deinitializable and Sendable;
+class Worse extends Bad is Raisable and Showable and Deinitializable and Sendable;
 class Base is Named { view fn name() -> Str => "base"; }
-class Derived : Base is Named;
+class Derived extends Base is Named;
 struct S is Copyable and Showable and ValueType and Sendable and Cloneable { a: int; }
 struct U is Cloneable and Sendable { s: Str; n: int; }
 struct D is Deinitializable { a: int; }
@@ -278,7 +278,7 @@ fn main() -> int { return 0; }
 // built in; any other struct writes one.
 TEST(TraitList, CloneableKeepsItsRule) {
   expectOk(semaCheck(R"(class Node is Cloneable { key: int; name: Str; }
-class Leaf : Node is Cloneable;
+class Leaf extends Node is Cloneable;
 struct T is Cloneable { s: Str; }
 fn main() -> int {
   let n = Node(1, "a");
@@ -417,8 +417,8 @@ impl Bad {
   view fn message() -> Str => "bad";
 }
 impl Raisable for Bad;
-class NotFound : Bad;
-final class Denied : Bad is Raisable;
+class NotFound extends Bad;
+final class Denied extends Bad is Raisable;
 impl Denied {
   view fn twice() -> int => self.code * 2;
 }
@@ -442,7 +442,7 @@ fn main() -> int {
 }
 )"));
   auto r = semaCheck(R"(final class A;
-class B : A;
+class B extends A;
 fn main() -> int { return 0; }
 )");
   EXPECT_FALSE(r.Ok);
@@ -471,9 +471,9 @@ TEST(TraitList, AdviceNamesTheList) {
 class Node { v: int; }
 class Holder is Cloneable { n: Node; }
 class Shape is Cloneable { v: int; }
-class Circle : Shape;
-class Sq : Shape is Named { view fn name() -> Str => "sq"; }
-final class Fin<T is Showable> : Shape { w: T; }
+class Circle extends Shape;
+class Sq extends Shape is Named { view fn name() -> Str => "sq"; }
+final class Fin<T is Showable> extends Shape { w: T; }
 impl Fin<T> { fn __init__(w: T) { __super__(0); self.w = move w; } }
 class Q { v: int; }
 struct R { v: int; }
@@ -496,14 +496,14 @@ fn main() -> int {
   expectAll(
       r,
       {":5:1: error: class 'Circle' inherits 'Cloneable' from 'Shape', whose "
-       "'clone' makes a 'Shape': declare it 'class Circle : Shape is "
+       "'clone' makes a 'Shape': declare it 'class Circle extends Shape is "
        "Cloneable' to derive its own, or write a 'clone' of its own",
        ":6:1: error: class 'Sq' inherits 'Cloneable' from 'Shape', whose "
        "'clone' makes a 'Shape': add 'Cloneable' to Sq's 'is' list to derive "
        "its own, or write a 'clone' of its own",
        ":7:1: error: class 'Fin<int>' inherits 'Cloneable' from 'Shape', "
        "whose 'clone' makes a 'Shape': declare it 'final class Fin<T is "
-       "Showable> : Shape is Cloneable' to derive its own",
+       "Showable> extends Shape is Cloneable' to derive its own",
        ":3:17: error: class 'Holder' cannot derive 'clone': its field 'n' "
        "('Node') has no clone: a class is Cloneable only when declared so: "
        "declare it 'class Node is Cloneable'; write the 'clone' instead",
@@ -542,9 +542,9 @@ fn main() -> int { return 0; }
 class Node is Cloneable { v: int; }
 class Holder is Cloneable { n: Node; }
 class Shape is Cloneable { v: int; }
-class Circle : Shape is Cloneable;
-class Sq : Shape is Named and Cloneable { view fn name() -> Str => "sq"; }
-final class Fin<T is Showable> : Shape is Cloneable { w: T; }
+class Circle extends Shape is Cloneable;
+class Sq extends Shape is Named and Cloneable { view fn name() -> Str => "sq"; }
+final class Fin<T is Showable> extends Shape is Cloneable { w: T; }
 impl Fin<T> { fn __init__(w: T) { __super__(0); self.w = move w; } }
 class Q is Raisable { v: int; }
 impl Q { view fn message() -> Str => "q"; }

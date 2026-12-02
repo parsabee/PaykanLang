@@ -21,7 +21,7 @@ impl K {
   fn __init__(name: Str) { self.name = move name; }
 }
 
-class D : K {
+class D extends K {
   view fn vtable() -> int { return 20; }
 }
 

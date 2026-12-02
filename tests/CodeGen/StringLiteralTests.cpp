@@ -287,7 +287,7 @@ class K {
   }
 }
 class B { view fn take(s: Str) -> Str { return s; } }
-class D : B { view fn take(s: mutable Str) -> Str { s.concat("!"); return move s; } }
+class D extends B { view fn take(s: mutable Str) -> Str { s.concat("!"); return move s; } }
 class C { name: Str; }
 impl C { static fn make(s: mutable Str) -> Str { s.concat("s"); return move s; } }
 struct Ops { f: (Str) -> Str; }

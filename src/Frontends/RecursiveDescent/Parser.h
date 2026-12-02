@@ -185,12 +185,19 @@ private:
   /// At `errors IDENT =`: an `errors` declaration starts here.
   bool atErrorsDecl();
   /// At the word `is`: in a type declaration's header it starts the list
-  /// of the traits the type declares (`class B : A is Named { ... }`), and
-  /// after a type parameter's name its bounds (`<T is Named>`).  It is an
-  /// identifier everywhere else.
+  /// of the traits the type declares (`class B extends A is Named { ... }`),
+  /// and after a type parameter's name its bounds (`<T is Named>`).  It is
+  /// an identifier everywhere else.
   bool atWordIs();
   /// `is Trait and Trait<Arg>...` into @p out (at `is`).
   bool parseTraitList(std::vector<ast::Type *> &out);
+  /// At the word `extends`: in a class's header, after its name and type
+  /// parameters, it names the superclass (`class B extends A { ... }`).  It
+  /// is an identifier everywhere else.
+  bool atWordExtends();
+  /// `extends lib::A`: the superclass's name, module path and all, into
+  /// @p out (at `extends`).
+  bool parseSuperclass(std::string &out);
   /// Where a function is declared, which decides what follows its signature.
   enum class FuncKind {
     Free,        ///< a top-level `fn`: a body

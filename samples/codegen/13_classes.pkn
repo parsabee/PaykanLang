@@ -48,7 +48,7 @@ class Shape {
   view fn describe() -> Str  { return "shape"; }
 }
 
-class Rectangle : Shape {
+class Rectangle extends Shape {
   w: int;
   h: int;
 
@@ -61,7 +61,7 @@ impl Rectangle {
   fn __init__(width: int, height: int) { self.w = width; self.h = height; }
 }
 
-class Square : Rectangle {
+class Square extends Rectangle {
   view fn describe() -> Str { return "square"; }
 }
 
@@ -81,7 +81,7 @@ impl Animal {
   fn __init__() { }
 }
 
-class Dog : Animal {
+class Dog extends Animal {
   view fn sound() -> Str { return "woof"; }
 }
 
@@ -89,7 +89,7 @@ impl Dog {
   fn __init__() { __super__(); }
 }
 
-class Cat : Animal {
+class Cat extends Animal {
   view fn sound() -> Str { return "meow"; }
 }
 
@@ -157,7 +157,7 @@ impl Vehicle {
   fn __init__(s: int) { self.speed = s; }
 }
 
-class Car : Vehicle {
+class Car extends Vehicle {
   view fn kind() -> Str { return "car"; }
 }
 
@@ -165,7 +165,7 @@ impl Car {
   fn __init__(s: int) { __super__(s); }
 }
 
-class SportsCar : Car {
+class SportsCar extends Car {
   boost: int;
   view fn kind() -> Str     { return "sports car"; }
   view fn topSpeed() -> int { return self.speed + self.boost; }

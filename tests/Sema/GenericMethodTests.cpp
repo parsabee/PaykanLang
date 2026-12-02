@@ -173,17 +173,17 @@ impl Shape {
   view fn measured<U>(unit: view U) -> float { return self.area(); }
   static fn unit<U>(u: view U) -> int { return 1; }
 }
-class Square : Shape {
+class Square extends Shape {
   side: float;
   view fn area() -> float { return self.side; }
   view fn measured(k: int) -> int { return k; }
   view fn unit() -> int { return 1; }
 }
-class Round : Shape { view fn area() -> float { return 1.0; } }
+class Round extends Shape { view fn area() -> float { return 1.0; } }
 impl Round {
   fn measured() -> int { return 1; }
 }
-class Tri : Shape { view fn area() -> float { return 1.0; } }
+class Tri extends Shape { view fn area() -> float { return 1.0; } }
 impl Tri {
   fn measured<V>(v: view V) -> int { return 1; }
 }
@@ -744,7 +744,7 @@ impl Shape {
   view fn me() -> view Shape { return self; }
   static fn empty<U>() -> U? { return None; }
 }
-class Square : Shape {
+class Square extends Shape {
   side: float;
   view fn area() -> float { return self.side * self.side; }
   view fn twice() -> Str { return self.measured(2, fn(a: float, n: view int) => Str(a * float(n))); }

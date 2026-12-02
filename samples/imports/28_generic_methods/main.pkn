@@ -12,7 +12,7 @@ import ::io;
 import geo;
 import other;
 
-class Square : geo::Point {
+class Square extends geo::Point {
   side: float;
   view fn area() -> float { return self.side * self.side; }
 }

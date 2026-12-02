@@ -485,12 +485,12 @@ TEST(Module, ASubclassOfAFailedModulesClassMismatchesNoClass) {
             "class Animal { view fn sound() -> Str { return \"?\"; } }\n");
   writeFile(tmp, "lib/d.pkn",
             "import lib::a;\n"
-            "class Dog : a::Animal { view fn sound() -> Str { return "
+            "class Dog extends a::Animal { view fn sound() -> Str { return "
             "\"woof\"; } }\n"
             "fn broken() -> int { return \"x\"; }\n");
   auto main = writeFile(tmp, "main.pkn", R"(import lib::a;
 import lib::d;
-class Puppy : d::Dog;
+class Puppy extends d::Dog;
 fn pet(x: a::Animal) -> Str => x.sound();
 fn main() -> int {
   x: a::Animal = Puppy();
@@ -536,9 +536,9 @@ fn boxOf(v: int) -> Box<int> { return Box<int>(v); }
 )");
   auto main = writeFile(tmp, "main.pkn", R"(
 import lib;
-class Sub : lib::Conn;
+class Sub extends lib::Conn;
 impl Sub { fn __init__() { __super__(2); } }
-class Sub2 : lib::Conn;
+class Sub2 extends lib::Conn;
 fn main() -> int {
   a = lib::Conn(1);
   b = lib::Conn::open(2);
@@ -616,7 +616,7 @@ fn mkBox() -> GBox<int> { return GBox<int>(1); }
 static const char *const kKeysMidModule = R"(import lib::keys;
 fn mk() -> keys::Key { return keys::Key(1, 2); }
 fn mkc() -> keys::CK { return keys::CK(4); }
-class MSub : keys::CK {
+class MSub extends keys::CK {
   view fn equals(other: Obj) -> bool { match other { p: MSub { return p.v == self.v; } _ { return False; } } }
 }
 impl MSub { fn __init__(v: int) { __super__(v); } }
@@ -649,7 +649,7 @@ import ::collections;
 import lib::keys;
 import lib::mid;
 import lib::m2;
-class Sub : keys::CK {
+class Sub extends keys::CK {
   view fn equals(other: Obj) -> bool { match other { p: Sub { return p.v == self.v; } _ { return False; } } }
 }
 impl Sub { fn __init__(v: int) { __super__(v); } }
@@ -724,7 +724,7 @@ TEST(Module, RedeclaredThroughImportedSuperclassErr) {
   std::filesystem::remove_all(tmp);
   writeFile(tmp, "lib/keys.pkn", kKeysLibModule);
   auto main = writeFile(tmp, "main.pkn", R"(import lib::keys;
-class Sub : keys::CK;
+class Sub extends keys::CK;
 impl Hashable for Sub;
 fn main() -> int { return 0; }
 )");
@@ -744,9 +744,9 @@ TEST(Module, ImportedStructAsSuperclassErr) {
   std::filesystem::remove_all(tmp);
   writeFile(tmp, "lib/m.pkn", "struct S { x: int; }\nenum E { X }\nclass K;\n");
   auto main = writeFile(tmp, "main.pkn", R"(import lib::m;
-class A : m::S;
-class B : m::E;
-class D : m::K;
+class A extends m::S;
+class B extends m::E;
+class D extends m::K;
 fn main() -> int { d = D(); return 0; }
 )");
   auto r = semaCheckFile(main, tmp);
@@ -1487,7 +1487,7 @@ TEST(Module, AtomicTypesCrossAnImport) {
   std::filesystem::remove_all(tmp);
   writeFile(tmp, "cells.pkn", kCellsModule);
   auto main = writeFile(tmp, "main.pkn", R"(import cells as x;
-class Timed : x::Session { ticks: atomic int; }
+class Timed extends x::Session { ticks: atomic int; }
 async fn main() -> int {
   n: atomic int = 0;
   x::bump(n);

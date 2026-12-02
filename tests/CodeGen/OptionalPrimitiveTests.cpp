@@ -391,7 +391,7 @@ TEST(OptionalPrimitive, InoutAndViewOptionals) {
     impl Base {
       fn __init__() { }
     }
-    class Derived : Base {
+    class Derived extends Base {
       view fn pick(c: bool) -> char? { if (c) { return 'd'; } return None; }
     }
 

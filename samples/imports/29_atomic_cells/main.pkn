@@ -16,7 +16,7 @@
 import ::io;
 import sessions as x;
 
-class Logged : x::Session {
+class Logged extends x::Session {
   seen: atomic int;
 }
 

@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Parser tests: a declaration with nothing in it has `;` in place of its body
 // (docs/grammar.md section 4): a class with no fields and no methods, `class
-// B : A;`, a trait with no methods, `trait Tag;`, and an `impl ... for` block
-// that adds no methods, `impl Tag for A;`.  An empty body, `{}` or one of
+// B extends A;`, a trait with no methods, `trait Tag;`, and an `impl ... for`
+// block that adds no methods, `impl Tag for A;`.  An empty body, `{}` or one of
 // comments only, is an error at its `{` that gives the form to write, and an
 // inherent block that adds nothing is an error too.
 
@@ -38,25 +38,29 @@ struct Case {
 
 const std::vector<Case> &cases() {
   static const std::vector<Case> kCases = {
-      {"class B : A {}", 7, 13,
-       "class 'B' has no fields or methods: write 'class B : A;' without a "
+      {"class B extends A {}", 7, 19,
+       "class 'B' has no fields or methods: write 'class B extends A;' without "
+       "a "
        "body"},
-      {"class B : A { }", 7, 13,
-       "class 'B' has no fields or methods: write 'class B : A;' without a "
+      {"class B extends A { }", 7, 19,
+       "class 'B' has no fields or methods: write 'class B extends A;' without "
+       "a "
        "body"},
       // A body of comments only is empty.
-      {"class B : A {\n  // nothing yet\n}", 7, 13,
-       "class 'B' has no fields or methods: write 'class B : A;' without a "
+      {"class B extends A {\n  // nothing yet\n}", 7, 19,
+       "class 'B' has no fields or methods: write 'class B extends A;' without "
+       "a "
        "body"},
       {"class E {}", 7, 9,
        "class 'E' has no fields or methods: write 'class E;' without a body"},
       // The header as written: `final`, the type parameters and their
       // bounds, the superclass and the list.
-      {"final class B<T is Showable and Copyable, U> : A is Named and "
+      {"final class B<T is Showable and Copyable, U> extends A is Named and "
        "Cloneable {}",
-       7, 73,
+       7, 79,
        "class 'B' has no fields or methods: write 'final class B<T is "
-       "Showable and Copyable, U> : A is Named and Cloneable;' without a "
+       "Showable and Copyable, U> extends A is Named and Cloneable;' without "
+       "a "
        "body"},
       {"trait Tag {}", 7, 11,
        "trait 'Tag' has no methods: write 'trait Tag;' without a body"},
@@ -104,9 +108,9 @@ TEST(EmptyBody, DeclarationsWithoutABody) {
 trait Tag;
 trait Keyed<K, V>;
 class A { n: int; }
-class B : A;
-final class C : A is Tag;
-class D<T is Showable> : A;
+class B extends A;
+final class C extends A is Tag;
+class D<T is Showable> extends A;
 impl Tag for A;
 impl Keyed<int, Str> for B;
 impl !Sendable for A;
@@ -124,7 +128,7 @@ fn main() -> int { return 0; }
   ASSERT_EQ(traits[1]->getTypeParams().size(), 2u);
   // Its span takes in the `;`, as a bodiless class's does.
   EXPECT_EQ(traits[0]->getLocation().getColumnEnd(), 11u);
-  EXPECT_EQ(tu->getClassDecls().at(1)->getLocation().getColumnEnd(), 13u);
+  EXPECT_EQ(tu->getClassDecls().at(1)->getLocation().getColumnEnd(), 19u);
   const auto &classes = tu->getClassDecls();
   ASSERT_EQ(classes.size(), 3u);
   for (const ast::ClassDecl *cd : classes) {
@@ -185,7 +189,7 @@ TEST(EmptyBody, TheAdviceCompiles) {
 TEST(EmptyBody, EachIsReportedOnce) {
   auto r = parseWithDiags("trait Tag {}\n"                  // 1
                           "class A { n: int; }\n"           // 2
-                          "class B : A is Tag {\n"          // 3
+                          "class B extends A is Tag {\n"    // 3
                           "  // nothing yet\n"              //
                           "}\n"                             //
                           "impl Tag for A {}\n"             // 6

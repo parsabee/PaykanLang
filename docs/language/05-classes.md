@@ -280,11 +280,13 @@ method (its `self` is the receiver's storage, a value), nor a free function.
 
 ## Inheritance and virtual methods
 
-A class can extend one other class with `class Derived : Base`. The derived class inherits
-the base's fields and methods, may add its own, and may **override** a method by declaring
-one with the same name and the same signature. Every method declared in a class is
-virtual: the call runs the version of the object's actual class, even through a variable of
-the base type.
+A class can extend one other class with `class Derived extends Base`. The derived class
+inherits the base's fields and methods, may add its own, and may **override** a method by
+declaring one with the same name and the same signature. Every method declared in a class
+is virtual: the call runs the version of the object's actual class, even through a
+variable of the base type. `extends` is a word of a class's header only, after its name
+and type parameters and before its `is` list: everywhere else it is an ordinary name (`fn
+extends()`, `let extends = 1`).
 
 The derived constructor must call the base constructor with `__super__(...)` as its first
 statement, and only there:
@@ -302,7 +304,7 @@ impl Animal {
   fn __init__(name: Str) { self.name = move name; }
 }
 
-class Dog : Animal {
+class Dog extends Animal {
   view fn sound() -> Str { return "woof"; }
 }
 
@@ -310,7 +312,7 @@ impl Dog {
   fn __init__(name: Str) { __super__(move name); }
 }
 
-class Cat : Animal {
+class Cat extends Animal {
   lives: int;
   view fn sound() -> Str { return "meow"; }
 }
@@ -354,7 +356,7 @@ Things to know about inheritance:
   class can declare it has by naming it in its header, `class Animal is Named { ... }`, but
   it is not a type: generic code requires it of a type parameter.
 - A subclass with no fields and no methods of its own is written with `;` in place of its
-  body: `class Puppy : Dog;` ([A class without a body](#a-class-without-a-body)).
+  body: `class Puppy extends Dog;` ([A class without a body](#a-class-without-a-body)).
 - An overriding method cannot call the base class's version of itself (`__super__(...)` can
   only be called in `__init__`), so put shared logic in a separate method (like `speak`
   above) or a free function.
@@ -387,7 +389,7 @@ impl Shape {
   fn __init__(name: Str) { self.name = move name; }
 }
 
-class Square : Shape {
+class Square extends Shape {
   side: float;
   view fn area() -> float { return self.side * self.side; }
 }
@@ -399,7 +401,7 @@ impl Square {
   }
 }
 
-class Rect : Shape {
+class Rect extends Shape {
   w: float;
   h: float;
   view fn area() -> float { return self.w * self.h; }
@@ -452,7 +454,7 @@ class Shape {
   view fn perimeter() -> float;
 }
 
-class Line : Shape {
+class Line extends Shape {
   length: float;
   view fn perimeter() -> float { return 2.0 * self.length; }
 }
@@ -491,7 +493,7 @@ class Connection {
   fn __deinit__() { io::println("closing " + self.name); }
 }
 
-class Pooled : Connection {
+class Pooled extends Connection {
   slot: int;
   fn __deinit__() { io::println("freeing slot " + Str(self.slot)); }
 }
@@ -601,14 +603,14 @@ import ::io;
 
 class Shape;
 impl Shape { fn __init__() {} }
-class Circle : Shape {
+class Circle extends Shape {
   r: float;
 }
 
 impl Circle {
   fn __init__(r: float) { __super__(); self.r = r; }
 }
-class Rect : Shape {
+class Rect extends Shape {
   w: float;
   h: float;
 }
@@ -676,7 +678,7 @@ impl Task {
   }
 }
 
-class DeadlineTask : Task {
+class DeadlineTask extends Task {
   due: Str;
 
   view fn toString() -> Str {
@@ -733,10 +735,10 @@ The rest of this chapter gives the precise rules.
 - **`__init__` is the constructor.** It goes in the class's `impl` block, is called
   automatically when the object is created, and must assign every field. A class without
   one gets the default `__init__`, which takes the fields as arguments.
-- A class may list the [traits](06-traits.md) it implements in its header, `class Dog :
-  Animal is Named { ... }`. A class with no fields and no methods has `;` in place of its
-  body, `class NotFound : IoError;` or `class B : A is Raisable;`, and an empty body is an
-  error ([A class without a body](#a-class-without-a-body)).
+- A class may list the [traits](06-traits.md) it implements in its header, `class Dog
+  extends Animal is Named { ... }`. A class with no fields and no methods has `;` in place
+  of its body, `class NotFound extends IoError;` or `class B extends A is Raisable;`, and
+  an empty body is an error ([A class without a body](#a-class-without-a-body)).
 - A value with named fields but no vtable, inheritance or identity is a **struct**
   ([Structs](11-structs.md)): held in place like a tuple, with `impl` blocks for its methods.
 - **`__deinit__` runs when the object is destroyed**, before what it holds is released: the
@@ -767,22 +769,23 @@ The rest of this chapter gives the precise rules.
   its own, whose parameters may take the name.
 - Construct with `ClassName(args)`, the arguments of its `__init__`.
 - After its name, type parameters and superclass, a class's header may end with `is` and the
-  traits it implements, `class Dog : Animal is Named and Cloneable { ... }` (see
+  traits it implements, `class Dog extends Animal is Named and Cloneable { ... }` (see
   [Listing traits](06-traits.md#listing-traits-is)).
 
 ### A class without a body
 
-A class with no fields and no methods has `;` in place of its body, and this is the only way
-to write it: `class NotFound : IoError;`, and `class Denied : IoError is Raisable;` with its
-list. An empty body is an error, and so is one that holds only comments: `class NotFound :
-IoError {}` is `class 'NotFound' has no fields or methods: write 'class NotFound : IoError;'
-without a body`, its advice the header as written. A class without a body is a class like
-any other: it gets the default `__init__`, which takes the superclass constructor's
-arguments ([The default `__init__`](#the-default-__init__)), it may have `impl` blocks, and it
-may be `final`. A struct always has a body, since it has at least one field (`struct 'S' has
-no fields: a struct has at least one, in its body ('{ ... }'); only a class can be declared
-without one`), and so does an enum. A trait with no methods and an `impl ... for` block that
-adds none are written with `;` too ([Traits](06-traits.md#marker-traits)).
+A class with no fields and no methods has `;` in place of its body, and this is the only
+way to write it: `class NotFound extends IoError;`, and `class Denied extends IoError is
+Raisable;` with its list. An empty body is an error, and so is one that holds only
+comments: `class NotFound extends IoError {}` is `class 'NotFound' has no fields or
+methods: write 'class NotFound extends IoError;' without a body`, its advice the header as
+written. A class without a body is a class like any other: it gets the default `__init__`,
+which takes the superclass constructor's arguments ([The default
+`__init__`](#the-default-__init__)), it may have `impl` blocks, and it may be `final`. A
+struct always has a body, since it has at least one field (`struct 'S' has no fields: a
+struct has at least one, in its body ('{ ... }'); only a class can be declared without
+one`), and so does an enum. A trait with no methods and an `impl ... for` block that adds
+none are written with `;` too ([Traits](06-traits.md#marker-traits)).
 
 ```pkn
 import ::io;
@@ -796,8 +799,8 @@ impl IoError {
   view fn message() -> Str { return self.path + ": error " + Str(self.code); }
 }
 
-class NotFound : IoError is Raisable;
-final class Denied : IoError is Raisable;
+class NotFound extends IoError is Raisable;
+final class Denied extends IoError is Raisable;
 
 impl Denied {
   view fn retry() -> bool { return False; }
@@ -924,7 +927,7 @@ impl Animal {
   }
 }
 
-class Dog : Animal {
+class Dog extends Animal {
   loud: bool;
   view fn sound() -> Str { return if self.loud then "WOOF" else "woof"; }
 }
@@ -988,10 +991,10 @@ Output:
 ```
 
 `c.__count` or `c.__bump(1)` in `main`, or in a method of another class, is an error:
-`'__count' is private to 'Counter': it is reachable only from its own methods`. The same holds
-in a subclass: `self.__count` inside `class Sub : Counter` is rejected. A subclass cannot
-declare a field of the same name either, private or not: `field '__count' in class 'Sub'
-shadows a field in superclass 'Counter'`.
+`'__count' is private to 'Counter': it is reachable only from its own methods`. The same
+holds in a subclass: `self.__count` inside `class Sub extends Counter` is rejected. A
+subclass cannot declare a field of the same name either, private or not: `field '__count'
+in class 'Sub' shadows a field in superclass 'Counter'`.
 
 A field or method whose name starts with **one** underscore (`_cache`, `_rebuild()`, `static fn
 _make()`) is **private to its module** instead: every function and class of the module that
@@ -1028,7 +1031,7 @@ class Point {
   y: int;
 }
 
-class Named : Point {
+class Named extends Point {
   name: Str;
 }
 
@@ -1294,7 +1297,8 @@ destroyed the same way; declare it in 'impl Box<T>'`).
 
 ## Inheritance
 
-- Inheritance is declared with `:`: `class Derived : Base { … }`.
+- Inheritance is declared with `extends`: `class Derived extends Base { … }`, the
+  superclass before the `is` list (`class Dog extends Animal is Named { … }`).
 - A class may extend at most one base (no multiple inheritance).
 - An `__init__` that a derived class writes **must call `__super__(args…)` as its first
   statement**, also when the base's takes no arguments. Only when the base's constructor is the
@@ -1322,11 +1326,11 @@ impl Vehicle {
   fn __init__(s: int) { self.speed = s; }
 }
 
-class Car : Vehicle {                  // the default __init__(s: int) calls __super__(s)
+class Car extends Vehicle {            // the default __init__(s: int) calls __super__(s)
   fn kind() -> Str    { return "car"; }
 }
 
-class SportsCar : Car {
+class SportsCar extends Car {
   boost: int;
   fn kind() -> Str    { return "sports car"; }
   fn topSpeed() -> int { return self.speed + self.boost; }
@@ -1401,7 +1405,7 @@ impl SportsCar {
   superclass cannot be generic ([Generics](13-generics.md#declaring-a-generic-class)), so
   nothing can implement them: a generic class with one is abstract in every instantiation,
   a type no object has. A generic class can implement a non-generic class's pure virtual
-  methods (`class Wrap<T> : Shape { ... }`).
+  methods (`class Wrap<T> extends Shape { ... }`).
 - A module's pure virtual methods are part of its interface, from its source or its `.pkm`
   file; an importer works out which of its classes are abstract itself. A subclass in
   another module is concrete once it implements them.
@@ -1430,7 +1434,7 @@ impl Shape {
   }
 }
 
-class Square : Shape {
+class Square extends Shape {
   side: float;
   view fn kind() -> Str { return "square"; }
   view fn area() -> float { return self.side * self.side; }
@@ -1525,7 +1529,7 @@ and `a != b` its negation, dispatched through the vtable. So overriding `equals`
 
 ## Subtyping
 
-- `Derived <: Base` whenever `class Derived : Base`.
+- `Derived <: Base` whenever `class Derived extends Base`.
 - A `Derived` instance may be stored in a variable of type `Base` or `Obj`.
 - `Derived[n]` is **not** a `Base[n]`, and a `view Base[]` parameter does not take one
   (an array's element type is exact).
@@ -1558,7 +1562,7 @@ created for that argument list. See [Generics](13-generics.md).
 | `__deinit__` called or waiting | `x.__deinit__()`: `'__deinit__' cannot be called directly; it runs when the object is destroyed`; an `await` in its body; a `lock` block, a `parallel for`, or a call that a `lock` block cannot make: `a '__deinit__' cannot take a lock: it may run in a 'lock' block` |
 | A field moved out of an object that runs a `__deinit__` | `move c.name` where `c`'s class, a superclass, or a class the module derives from it declares one: `cannot move 'c.name' out of 'c': a 'C' has a '__deinit__', which runs on the whole object; write 'mem::replace(c.name, v)'` |
 | A field moved out of an object another module may extend | In a module that others import, `move c.name` where `c`'s class is not final: `cannot move 'c.name' out of 'c': a class another module derives from 'Open' may declare a '__deinit__', which runs on the whole object; declare 'Open' a 'final class', or write 'mem::replace(c.name, v)'` |
-| Extending a final class | `class Sub : Token` for a `final class Token`, or `: Str`: `cannot inherit from 'Token': class is final` |
+| Extending a final class | `class Sub extends Token` for a `final class Token`, or `extends Str`: `cannot inherit from 'Token': class is final` |
 | `final` before anything but `class` | `final struct S`, `final fn f()`: `expected 'class' after 'final': only a class can be 'final' (one no class extends)` |
 | Default `__init__` arguments | A class without an `__init__` is constructed with other than its superclass constructor's arguments followed by its fields (`Point()` for `class Point { x: int; }`) |
 | `__super__(…)` missing | A derived `__init__` whose base has one (other than the default one of a class with no fields) does not begin with `__super__(…)`: `'__init__' in class 'Dog' must call '__super__' as its first statement because its superclass 'Animal' has an '__init__'` |
@@ -1585,8 +1589,9 @@ created for that argument list. See [Generics](13-generics.md).
 | Override changes `shared fn` | An override is a `shared fn` exactly when the method it overrides is |
 | `shared fn` on `__init__`, a struct's method or a free function | The new object is the constructor's; a struct's `self` is a value; a free function has no `self` |
 | `self` changed in a `view fn` | A `view fn` assigns `self`'s fields or elements, calls a method on `self` that is not a `view fn`, passes them to `inout`, or passes on or stores a reference reached through `self` |
-| Multiple bases | More than one `:` clause |
-| Superclass that is not a class | `class A : S` with `S` a struct, an enum, a builtin type, a function, a generic struct, enum or function named without type arguments or a generic class's own type parameter: `superclass 'S' of class 'A' is a struct, not a class` (`is a generic struct, not a class`, and so on); a generic class named without type arguments: `superclass 'GC' of class 'H' is a generic class: a superclass cannot be generic`; a trait: `superclass 'T' of class 'C' is a trait, not a class: a class implements a trait with 'impl T for C { ... }'`; a name that is none of these: `superclass 'Nope' of class 'A' is not defined`. The class is still declared, without the superclass: where it, or a subclass of it, is given for another class, one that can have subclasses (`x: Animal = A()`, an argument, a return value, an array element), the mismatch is not reported again. One it could not have kept its superclass for still is: given for a type that is not a class or for a final one (`s: Str = A()`), the other way round (`a: A = Animal()`), or an `A?` given for a class. A superclass of a module whose import failed (`class P : m::Dog`) is a follow-on of the import's error, and so are those mismatches of `P` |
+| Multiple bases | More than one superclass (`class C extends A, B`, a syntax error) |
+| Superclass after the `is` list | `class B is Named extends A`: `a class names its superclass before its 'is' list: write 'extends A' before 'is'` (a syntax error) |
+| Superclass that is not a class | `class A extends S` with `S` a struct, an enum, a builtin type, a function, a generic struct, enum or function named without type arguments or a generic class's own type parameter: `superclass 'S' of class 'A' is a struct, not a class` (`is a generic struct, not a class`, and so on); a generic class named without type arguments: `superclass 'GC' of class 'H' is a generic class: a superclass cannot be generic`; a trait: `superclass 'T' of class 'C' is a trait, not a class: a class implements a trait with 'impl T for C { ... }'`; a name that is none of these: `superclass 'Nope' of class 'A' is not defined`. The class is still declared, without the superclass: where it, or a subclass of it, is given for another class, one that can have subclasses (`x: Animal = A()`, an argument, a return value, an array element), the mismatch is not reported again. One it could not have kept its superclass for still is: given for a type that is not a class or for a final one (`s: Str = A()`), the other way round (`a: A = Animal()`), or an `A?` given for a class. A superclass of a module whose import failed (`class P extends m::Dog`) is a follow-on of the import's error, and so are those mismatches of `P` |
 | `self` in parameter list | Writing `self` as an explicit method parameter |
 | Private member used outside its class | `c.__count`, `c.__bump()`, `self.__count` in a subclass, or in a free function: `'__count' is private to 'Counter': it is reachable only from its own methods` |
 | Module-private member used by an importer | `c._cache` or `m::Counter::_make()` outside the module that declares `Counter`: `'_cache' of 'Counter' is private to module 'm'` |
@@ -1594,7 +1599,7 @@ created for that argument list. See [Generics](13-generics.md).
 | `__` on a top-level declaration | `fn __f()`, `class __C`: `function '__f': the '__' prefix makes a member private to its class or struct; a module's own function is spelled '_f'` |
 | Assigning `self` | `self = C(1)` in a method: `self` names the object the method was called on (`cannot assign to 'self'`) |
 | Binding `self` | A declaration, `for` loop variable, `match` binding (`self: C { … }`) or destructuring target named `self` in a method's body (`'self' cannot be used as a variable name in method 'm' of class 'C'; it is the implicit receiver`) |
-| Empty class body | `class B : A {}`, or a body that holds only comments: `class 'B' has no fields or methods: write 'class B : A;' without a body`, with the header as written (`final`, type parameters and bounds, the superclass, the `is` list), at the `{` (a syntax error) |
+| Empty class body | `class B extends A {}`, or a body that holds only comments: `class 'B' has no fields or methods: write 'class B extends A;' without a body`, with the header as written (`final`, type parameters and bounds, the superclass, the `is` list), at the `{` (a syntax error) |
 | `__init__` in the class body | `class A { fn __init__() { … } }`; it goes in `impl A { … }` |
 | Generic method in a class body | A class body's method declares type parameters of its own, `view fn map<U>(x: U) -> U` (a syntax error): `a class body's method cannot have type parameters of its own: its methods are virtual, and a generic method has no vtable slot; declare it in an 'impl' block, whose methods are called directly`; `__init__` and `__deinit__` take none either, in a class body or an `impl` block, each told by its own error (`'__init__' cannot have type parameters of its own: ...`) ([Generic Methods](13-generics.md#generic-methods)) |
 | `impl` method name taken | An `impl` method or `static fn` has the name of a method of the class or a superclass, or a subclass declares one with an `impl` method's name |

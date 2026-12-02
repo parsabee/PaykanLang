@@ -278,7 +278,7 @@ TEST(Tuple, RefElementCovariance) {
   auto r = semaCheck(R"(
     class A;
     impl A { fn __init__() {} }
-    class B : A;
+    class B extends A;
     impl B { fn __init__() { __super__(); } }
     fn main() -> int {
       t: (int, A) = (1, B());
@@ -295,7 +295,7 @@ TEST(Tuple, NestedRefElementCovariance) {
   auto r = semaCheck(R"(
     class A;
     impl A { fn __init__() {} }
-    class B : A;
+    class B extends A;
     impl B { fn __init__() { __super__(); } }
     fn take(t: ((Obj, int), int)) -> int { return t.1; }
     fn main() -> int {
