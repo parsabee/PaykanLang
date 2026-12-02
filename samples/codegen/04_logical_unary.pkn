@@ -1,4 +1,4 @@
-// 04 — Logical operators && || ! and unary negation
+// 04 — Logical operators (and, or), logical not, and unary negation
 // Exercises: visitBinaryExpr (And/Or short-circuit), visitUnaryExpr (Not/Neg),
 //            bool short-circuit semantics, combined logical expressions
 
@@ -6,43 +6,43 @@ import ::io;
 
 fn main() -> int {
   io::println("=== AND truth table ===");
-  io::println("T&&T=" + Str(True && True));    // True
-  io::println("T&&F=" + Str(True && False));  // False
-  io::println("F&&T=" + Str(False && True));   // False
-  io::println("F&&F=" + Str(False && False));  // False
+  io::println("T and T=" + Str(True and True));    // True
+  io::println("T and F=" + Str(True and False));   // False
+  io::println("F and T=" + Str(False and True));   // False
+  io::println("F and F=" + Str(False and False));  // False
 
   io::println("=== OR truth table ===");
-  io::println("T||T=" + Str(True || True));    // True
-  io::println("T||F=" + Str(True || False));  // True
-  io::println("F||T=" + Str(False || True));   // True
-  io::println("F||F=" + Str(False || False));  // False
+  io::println("T or T=" + Str(True or True));    // True
+  io::println("T or F=" + Str(True or False));   // True
+  io::println("F or T=" + Str(False or True));   // True
+  io::println("F or F=" + Str(False or False));  // False
 
   io::println("=== NOT ===");
   io::println("!T=" + Str(!True));            // False
   io::println("!F=" + Str(!False));           // True
   io::println("!!T=" + Str(!!True));          // True
 
-  io::println("=== short-circuit && ===");
+  io::println("=== short-circuit and ===");
   // The side effect counter verifies RHS is skipped when LHS is False.
   let counter = 0;
-  let flag = False && (counter == 0);      // RHS never executed
-  io::println("F&&(c==0)=" + Str(flag));   // False
+  let flag = False and (counter == 0);      // RHS never executed
+  io::println("F and (c==0)=" + Str(flag)); // False
   // counter stays 0 whether or not RHS ran (no side-effect possible in
   // this language without a call), but the path still exercises the
   // correct codegen branch structure.
 
-  io::println("=== short-circuit || ===");
-  let flag2 = True || False;       // RHS skipped
-  io::println("T||F=" + Str(flag2));  // True
+  io::println("=== short-circuit or ===");
+  let flag2 = True or False;          // RHS skipped
+  io::println("T or F=" + Str(flag2));  // True
 
-  io::println("=== precedence && before || ===");
-  // && binds tighter than ||
-  let a = True || False && False;        // True || (False && False) = True || F = True
-  let b = False && True || True;         // (False && True) || True = False || True = True
-  let c = False && True || False;        // (False && True) || False = False
-  io::println("T||F&&F=" + Str(a));      // True
-  io::println("F&&T||T=" + Str(b));      // True
-  io::println("F&&T||F=" + Str(c));      // False
+  io::println("=== precedence and before or ===");
+  // and binds tighter than or
+  let a = True or False and False;        // True or (False and False) = True or F = True
+  let b = False and True or True;         // (False and True) or True = False or True = True
+  let c = False and True or False;        // (False and True) or False = False
+  io::println("T or F and F=" + Str(a));  // True
+  io::println("F and T or T=" + Str(b));  // True
+  io::println("F and T or F=" + Str(c));  // False
 
   io::println("=== unary negation (int) ===");
   let x = 5;
@@ -55,9 +55,9 @@ fn main() -> int {
 
   io::println("=== combined ===");
   let v = 7;
-  let result = v > 0 && v < 10 && v != 5;
+  let result = v > 0 and v < 10 and v != 5;
   io::println("7 in (0,10) and !=5:" + Str(result));  // True
-  let result2 = v < 0 || v > 5 && v < 10;
+  let result2 = v < 0 or v > 5 and v < 10;
   io::println("7<0 or in (5,10):" + Str(result2));  // True
 
   return 0;

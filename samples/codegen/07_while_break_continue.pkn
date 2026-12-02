@@ -84,7 +84,7 @@ fn main() -> int {
   io::println("=== loop with complex condition ===");
   a = 0;
   b = 100;
-  while a < 10 && b > 90 {
+  while a < 10 and b > 90 {
     a = a + 1;
     b = b - 1;
   }

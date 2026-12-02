@@ -23,9 +23,9 @@ fn caesar(s: Str, shift: int) -> Str {
   i = 0;
   while i < s.len() {
     c = int<char>(s[i]);
-    if c >= int('a') && c <= int<char>('z') {
+    if c >= int('a') and c <= int<char>('z') {
       c = int('a') + (c - int<char>('a') + shift) % 26;
-    } elif c >= int('A') && c <= int<char>('Z') {
+    } elif c >= int('A') and c <= int<char>('Z') {
       c = int('A') + (c - int<char>('A') + shift) % 26;
     }
     out = out + Str<char>(char(c));

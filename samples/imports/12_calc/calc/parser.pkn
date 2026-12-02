@@ -46,31 +46,31 @@ class Parser {
   view fn done() -> bool { return self.pos >= self.input.len(); }
 
   view fn atIs(ch: char) -> bool
-                         { return !self.done() && self.input[self.pos] == ch; }
+                         { return !self.done() and self.input[self.pos] == ch; }
 
   view fn atIsOr(a: char, b: char) -> bool {
     if self.done() { return False; }
     let c = self.input[self.pos];
-    return c == a || c == b;
+    return c == a or c == b;
   }
 
   view fn atIsDigit() -> bool {
     if self.done() { return False; }
     let c = self.input[self.pos];
-    return c >= '0' && c <= '9';
+    return c >= '0' and c <= '9';
   }
 
   view fn atIsIdentStart() -> bool {
     if self.done() { return False; }
     let c = self.input[self.pos];
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+    return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or c == '_';
   }
 
   view fn atIsIdentChar() -> bool {
     if self.done() { return False; }
     let c = self.input[self.pos];
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-        || (c >= '0' && c <= '9') || c == '_';
+    return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z')
+        or (c >= '0' and c <= '9') or c == '_';
   }
 
   // Current char is '=' and it is NOT the start of '=='.
@@ -103,7 +103,7 @@ class Parser {
   fn advance()           { self.pos = self.pos + 1; }
 
   fn skipWs() {
-    while !self.done() && self.atIs(' ') { self.advance(); }
+    while !self.done() and self.atIs(' ') { self.advance(); }
   }
 
   fn parseIdent() -> Str {
@@ -183,7 +183,7 @@ class Parser {
   fn parseTerm() -> float {
     result = self.parseFactor();
     self.skipWs();
-    while !self.done() && (self.atIs('*') || self.atIs('/') || self.atIs('%')) {
+    while !self.done() and (self.atIs('*') or self.atIs('/') or self.atIs('%')) {
       let op = if self.atIs('*') then Op::Mul else if self.atIs('/')
           then Op::Div else Op::Mod;
       self.advance();

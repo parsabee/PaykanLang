@@ -124,7 +124,7 @@ fn main() -> int {
   t = (Pair(1.5, 'c'), Box(True));
   n: int = firstOf(f).len();
   return sumInts(b.get()) + p.first() + bs[0].v + h.p.a + mkBox(1).v + n +
-         (if p == q || t.1 == Box(False) then 1 else 0);
+         (if p == q or t.1 == Box(False) then 1 else 0);
 }
 )");
   EXPECT_TRUE(r.Ok) << r.Diagnostics;

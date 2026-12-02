@@ -184,7 +184,7 @@ fn main() -> int {
         // drop the trailing newline before parsing
         digits = "";
         i = 0;
-        while i < line.len() && line[i] != '\n' {
+        while i < line.len() and line[i] != '\n' {
           digits = digits + Str(line[i]);
           i = i + 1;
         }
@@ -329,7 +329,7 @@ impl Task {
 ```pkn
 // file: tasks/text.pkn
 fn isSpace(c: char) -> bool {
-  return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+  return c == ' ' or c == '\t' or c == '\n' or c == '\r';
 }
 
 fn slice(s: view Str, from: int, to: int) -> Str {
@@ -345,15 +345,15 @@ fn slice(s: view Str, from: int, to: int) -> Str {
 fn trim(s: view Str) -> Str {
   start = 0;
   end = s.len();
-  while start < end && isSpace(s[start]) { start = start + 1; }
-  while end > start && isSpace(s[end - 1]) { end = end - 1; }
+  while start < end and isSpace(s[start]) { start = start + 1; }
+  while end > start and isSpace(s[end - 1]) { end = end - 1; }
   return slice(s, start, end);
 }
 
 // Splits at the first `sep`: (s, "") when there is none.
 fn splitOnce(s: view Str, sep: char) -> (Str, Str) {
   i = 0;
-  while i < s.len() && s[i] != sep { i = i + 1; }
+  while i < s.len() and s[i] != sep { i = i + 1; }
   if i == s.len() { return (s.clone(), ""); }
   return (slice(s, 0, i), slice(s, i + 1, s.len()));
 }
@@ -384,7 +384,7 @@ class TaskList {
   }
 
   fn complete(n: int) -> bool {
-    if n < 1 || n > self.count { return False; }
+    if n < 1 or n > self.count { return False; }
     self.tasks[n - 1].done = True;
     return True;
   }
@@ -449,7 +449,7 @@ fn load(path: view Str) -> list::TaskList {
 fn addLine(tasks: inout list::TaskList, line: view Str) {
   done, rest = text::splitOnce(line, '|');
   priority, title = text::splitOnce(rest, '|');
-  if title == "" || (done != "0" && done != "1") {
+  if title == "" or (done != "0" and done != "1") {
     io::printerrln("skipping bad line: " + line);
     return;
   }
@@ -502,7 +502,7 @@ fn usage() -> int {
 fn titleFrom(args: view Str[], from: int) -> (Str, task::Priority) {
   last = args.len();
   priority = task::Priority::Normal;
-  if last - from > 1 && (args[last - 1] == "high" || args[last - 1] == "low") {
+  if last - from > 1 and (args[last - 1] == "high" or args[last - 1] == "low") {
     priority = if args[last - 1] == "high" then task::Priority::High else task::Priority::Low;
     last = last - 1;
   }
@@ -546,7 +546,7 @@ fn main(args: view Str[]) -> int {
     "list" { }
     _ { return usage(); }
   }
-  if changed && !store::save(tasks, path) { return 1; }
+  if changed and !store::save(tasks, path) { return 1; }
   tasks.show();
   return 0;
 }

@@ -72,7 +72,7 @@ TEST(SizedTypes, ALiteralTakesTheTypeItsContextExpects) {
     n: (u8, f16) = (3, 0.5);
     o: u8? = 7;
     q: i8 = -(-5);
-    if a == 0 && b < 0 && 1 < c && g > 1 && 0.5 <= h { }
+    if a == 0 and b < 0 and 1 < c and g > 1 and 0.5 <= h { }
     r: u8 = a + 1;  s: i8 = 1 - b;  t: f32 = g * 2;
     match a { 0 { } 255 { } _ { } }
   )"));
@@ -423,7 +423,7 @@ fn main() -> int {
   let i: int = 0x7FFF_FFFF_FFFF_FFFF;
   let l: u8 = 0b1111_1111;
   let o: unsigned? = 0x8000_0000_0000_0000;
-  let t: bool = d == 0x8000_0000_0000_0000 && 0xFFFF_FFFF_FFFF_FFFF != e;
+  let t: bool = d == 0x8000_0000_0000_0000 and 0xFFFF_FFFF_FFFF_FFFF != e;
   let m: unsigned = takes(0xFFFF_FFFF_FFFF_FFFF) + top();
   let w = W(0x8000_0000_0000_0000);
   return 0;

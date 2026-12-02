@@ -275,7 +275,7 @@ class TaskList {
 
   // Marks task number `n` (counting from 1) done; False if there is none.
   fn complete(n: int) -> bool {
-    if n < 1 || n > self.count { return False; }
+    if n < 1 or n > self.count { return False; }
     self.tasks[n - 1].done = True;
     return True;
   }
@@ -550,7 +550,7 @@ fn main() -> int {
   divisors: int[16] = [0; 16];   // room for 16
   count = 0;                     // divisors[0] to divisors[count - 1] are in use
   d = 1;
-  while d <= 36 && count < divisors.len() {
+  while d <= 36 and count < divisors.len() {
     if 36 % d == 0 {
       divisors[count] = d;
       count = count + 1;

@@ -652,7 +652,7 @@ fn main() -> int {
   s: Str = a.toString();
   t = (a.clone(), 1);
   io::println(t);
-  return if a == b && !(a != b) && t == (b.clone(), 1) then 0 else 1;
+  return if a == b and !(a != b) and t == (b.clone(), 1) then 0 else 1;
 }
 )");
   EXPECT_TRUE(r.Ok) << r.Diagnostics;

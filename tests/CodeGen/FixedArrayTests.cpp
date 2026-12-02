@@ -319,7 +319,7 @@ TEST(FixedArray, TemporariesAndScopesLetGoOfTheirElements) {
     fn main() -> int {
       i = 0;
       hits = 0;
-      while names()[0] == "ann" && i < 3 {
+      while names()[0] == "ann" and i < 3 {
         pair: Str[2] = [Str(i), "x"];
         i = i + 1;
         if i == 2 {
@@ -505,7 +505,7 @@ TEST(FixedArray, OptionalElements) {
       io::println(fs[1]);
       io::println(bs[1]);
       io::println(cs[0]);
-      if os[1] == None && copy[1] != None { io::println("eq ok"); }
+      if os[1] == None and copy[1] != None { io::println("eq ok"); }
       return 0;
     }
   )");

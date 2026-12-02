@@ -827,7 +827,7 @@ the result has the value's type: `x << n` with `x: u8` and `n: unsigned` is a `u
 literal count is an `unsigned`, so `x << 3` needs no conversion.
 
 A signed, `char`, `bool` or float operand is an error whose hint names the fix: the
-unsigned type of the same width, `&&`, `||`, `!=` or `!` for a `bool`, `unsigned(...)` for a
+unsigned type of the same width, `and`, `or`, `!=` or `!` for a `bool`, `unsigned(...)` for a
 shift count.
 
 ```pkn
@@ -928,26 +928,26 @@ is `True`, and `<`, `>`, `<=`, `>=` with a NaN operand are `False`), and `-0.0 =
 (`(1, nan) == (1, nan)`) are unequal, and a tuple holding a NaN is unequal to every tuple,
 itself included (`t == t` is `False`, `t != t` is `True`), consistent with float semantics.
 
-Comparisons do not chain: `1 < x < 10` is a syntax error, so write `1 < x && x < 10`
+Comparisons do not chain: `1 < x < 10` is a syntax error, so write `1 < x and x < 10`
 ([Operator Precedence](#operator-precedence-highest---lowest)).
 
 ### Logical
 
 | Op     | Meaning     | Short-circuits |
 |--------|-------------|----------------|
-| `&&`   | Logical AND | Yes (stops if left is `False`) |
-| `\|\|` | Logical OR  | Yes (stops if left is `True`)  |
+| `and`  | Logical AND | Yes (stops if left is `False`) |
+| `or`   | Logical OR  | Yes (stops if left is `True`)  |
 
-`&&` and `||` evaluate their right side only when it is needed:
+`and` and `or` evaluate their right side only when it is needed:
 
 ```pkn
 import ::io;
 
 fn main() -> int {
   let x = 7;
-  let inRange = 1 < x && x < 10;
+  let inRange = 1 < x and x < 10;
   let odd = x % 2 != 0;
-  io::println(Str(inRange) + " " + Str(odd) + " " + Str(!odd || x > 100));
+  io::println(Str(inRange) + " " + Str(odd) + " " + Str(!odd or x > 100));
   return 0;
 }
 ```
@@ -1009,8 +1009,8 @@ field, an argument or a literal only by `move`, by a `clone()` or to a borrow (a
 | 4     | `*`, `/`, `%`, `&`                     | Left           |
 | 5     | `+`, `-`, `\|`, `^`                    | Left           |
 | 6     | `<`, `>`, `<=`, `>=`, `==`, `!=`       | **Non-associative** |
-| 7     | `&&`                                   | Left           |
-| 8     | `\|\|`                                 | Left           |
+| 7     | `and`                                  | Left           |
+| 8     | `or`                                   | Left           |
 | 9     | `if…then…else` (ternary)               | Right          |
 
 Comparison and equality operators do **not** chain: `1 < 2 < 3` and `1 < 2 == True` are syntax
@@ -1024,7 +1024,7 @@ differ). Parenthesise whenever in doubt.
 
 An expression is evaluated left to right, whatever the precedence of its operators:
 
-- a binary operator's left operand before its right one; `&&` and `||` evaluate their right
+- a binary operator's left operand before its right one; `and` and `or` evaluate their right
   one only when it is needed ([Logical](#logical));
 - a call's arguments in order, after the function it calls (`pick()(a, b)` calls `pick`
   first), and a method's receiver before its arguments;

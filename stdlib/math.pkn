@@ -32,10 +32,10 @@ fn isNaN(x: float) -> bool {
   return x != x;
 }
 fn isInf(x: float) -> bool {
-  return x == 1.0 / 0.0 || x == -1.0 / 0.0;
+  return x == 1.0 / 0.0 or x == -1.0 / 0.0;
 }
 fn isFinite(x: float) -> bool {
-  return x == x && !isInf(x);
+  return x == x and !isInf(x);
 }
 
 // -- Powers, roots, exponentials and logarithms -------------------------------

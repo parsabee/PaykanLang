@@ -29,7 +29,7 @@ impl Timeout {
 impl Raisable for Timeout {}
 
 async fn fetch(name: Str) -> Str ! NoFile {
-  if name == "missing" || name == "gone" || name == "lost" {
+  if name == "missing" or name == "gone" or name == "lost" {
     raise NoFile(move name);
   }
   return name + name + name;

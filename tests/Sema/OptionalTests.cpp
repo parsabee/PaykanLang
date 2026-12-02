@@ -621,7 +621,7 @@ TEST(OptionalNone, ObjOptionalIsAnOrdinaryOptional) {
       b: mutable = Box();
       b.any = Node(3);
       b.any = None;
-      eq = y == None || z != None || b.any == None || b.w == None;
+      eq = y == None or z != None or b.any == None or b.w == None;
       n = what(y) + what(z) + what(None) + what(pick(True));
       ok = present(move y);
       xs: Obj?[2] = [None, "s"];
@@ -885,7 +885,7 @@ TEST(Optional, OptionalEnumTupleAndStructAreAccepted) {
       match t { v: (int, Str) { n = v.0; } None { } }
       match c { k: Color { b = k == Color::Red; } None { } }
       match find(True) { s: S { n = s.x; } None { } }
-      e = p.s == None || t != None;
+      e = p.s == None or t != None;
       txt = t.toString() + p.s.toString();
       return 0;
     }

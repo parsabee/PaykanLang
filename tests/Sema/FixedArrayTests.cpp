@@ -365,7 +365,7 @@ TEST(FixedArray, ElementsAndSize) {
   expectOk("  os: int?[2] = [None, 1];\n"
            "  bs: bool?[3] = [True, None, False];\n"
            "  os[0] = os[1];\n"
-           "  b: bool = os[0] == None && bs[1] != None;");
+           "  b: bool = os[0] == None and bs[1] != None;");
   auto atMost =
       semaCheck("fn f(a: view int?[16384], b: view char[128][128]) {}\n"
                 "fn main() -> int { return 0; }");

@@ -159,7 +159,7 @@ impl Task {
 fn splitOnce(s: view Str, sep: char) -> (Str, Str) {
   left = "";
   i = 0;
-  while i < s.len() && s[i] != sep {
+  while i < s.len() and s[i] != sep {
     left = left + Str(s[i]);
     i = i + 1;
   }

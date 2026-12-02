@@ -2780,10 +2780,9 @@ std::string Parser::errorMemberText() {
     }
     if (depth > 0)
       continue;
-    if (t == Tok::Pipe || t == Tok::OrOr || t == Tok::LBrace ||
-        t == Tok::FatArrow || t == Tok::Semi || t == Tok::Comma ||
-        t == Tok::Greater || t == Tok::Assign ||
-        (t == Tok::Ident && peek(k).Text == "in"))
+    if (t == Tok::Pipe || t == Tok::LBrace || t == Tok::FatArrow ||
+        t == Tok::Semi || t == Tok::Comma || t == Tok::Greater ||
+        t == Tok::Assign || (t == Tok::Ident && peek(k).Text == "in"))
       break;
   }
   return k == 0 ? std::string(cur().Text) : sourceText(0, k - 1);
@@ -2812,17 +2811,21 @@ bool Parser::parseErrorMembers(std::vector<Type *> &out, const char *after) {
     if (!member)
       return false;
     out.push_back(member);
-    if (at(Tok::OrOr) || at(Tok::PipeAssign)) {
-      // `A || B`, `A |= B`: the separator is `|`.
+    const bool doublePipe = at(Tok::Pipe) && kind(1) == Tok::Pipe;
+    if (doublePipe || at(Tok::PipeAssign)) {
+      // `A || B`, `A |= B`: the separator is `|`.  The bad separator is two
+      // tokens for `||` (a `|` then a `|`) and one for `|=`.
+      const size_t sep = doublePipe ? 2 : 1;
       const SourceLocation loc = cur().Loc;
       std::string set;
       for (const Type *t : out)
         set += typeName(const_cast<Type *>(t)) + " | ";
       Type *next = nullptr;
-      if (kind(1) == Tok::Ident) {
+      if (kind(sep) == Tok::Ident) {
         const size_t saved = Pos;
         const SourceLocation savedEnd = PrevEnd;
-        consume();
+        for (size_t i = 0; i < sep; ++i)
+          consume();
         ++Speculating;
         next = parseErrorMember(after);
         --Speculating;
@@ -3140,9 +3143,9 @@ Parser::OpInfo Parser::binaryOperatorAt() {
                   .EndsExpression = false};
   };
   switch (kind()) {
-  case Tok::OrOr:
+  case Tok::KwOr:
     return op(1, BinaryOpcode::Or);
-  case Tok::AndAnd:
+  case Tok::KwAnd:
     return op(2, BinaryOpcode::And);
   case Tok::Less:
     return op(3, BinaryOpcode::Lt);

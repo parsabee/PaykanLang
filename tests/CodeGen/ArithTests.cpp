@@ -173,7 +173,7 @@ TEST(FloatCompare, NaNNotEqualAsAConditionAndANegation) {
     io::println(Str<bool>(!(n != n)));
     io::println(Str<bool>(!(n == n)));
     i = 0;
-    while n != n && i < 3 { i = i + 1; }
+    while n != n and i < 3 { i = i + 1; }
     io::println(Str<int>(i));
   )"));
   ASSERT_TRUE(r.CompileOk) << r.StdErr;

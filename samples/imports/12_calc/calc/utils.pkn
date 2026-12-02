@@ -12,7 +12,7 @@ fn trimFloat(s: Str) -> Str {
   if dot == -1 { return s; }
 
   end = s.len() - 1;
-  while end > dot && s[end] == '0' {
+  while end > dot and s[end] == '0' {
     end = end - 1;
   }
   if end == dot {
@@ -32,7 +32,7 @@ fn trimFloat(s: Str) -> Str {
 // Used to clean up input from io::stdin().readln().
 fn stripLine(s: view Str) -> Str {
   end = s.len() - 1;
-  while end >= 0 && (s[end] == '\n' || s[end] == '\r' || s[end] == ' ') {
+  while end >= 0 and (s[end] == '\n' or s[end] == '\r' or s[end] == ' ') {
     end = end - 1;
   }
   result = "";

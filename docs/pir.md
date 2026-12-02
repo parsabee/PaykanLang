@@ -2126,7 +2126,7 @@ went with its retain) and lends `%v` when:
   result, a `select`, a `weak.load` or a `mem` local is no read to lend;
 - and the **window**, the statements of the block from the root's load to
   the call, the call included, and every statement nested in them (the
-  `if`s and `switch`es `&&`, `||`, `?:` and a `match` lower to, a loop), has
+  `if`s and `switch`es `and`, `or`, `?:` and a `match` lower to, a loop), has
   none that may let the root's object go: a `store` into the root (a
   reassignment, or the null the moves store at a hand-off), its address
   (`local.addr`) or a use of one, a `release` of a load of it, a load of it
@@ -2143,8 +2143,8 @@ cleared and the copy stays a plain `retain`.  So `f(x)`, `f(x.name)`,
 `f(x, x)` and `f(x.name, g(x))` lend where `x` is read again after the
 call, and at `x`'s last use, where the moves hand `x` itself over,
 `f(x, x)` keeps the first copy, `f(x.name, x)` and `f(x.name, g(x))` keep
-the read's, and so does `f(x.name, c && g(x))`, whose move into `g` is in
-the `if` the `&&` lowers to.  The counters are `lending marks` (the marks
+the read's, and so does `f(x.name, c and g(x))`, whose move into `g` is in
+the `if` the `and` lowers to.  The counters are `lending marks` (the marks
 found), `lending arguments lent` and `lending copies kept for the window`.
 
 *Why it is right.*  The root is a local, a parameter's slot, or what an

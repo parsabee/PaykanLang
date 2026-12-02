@@ -136,10 +136,10 @@ impl Buffer<T> {
   // slot.
   fn swap(i: unsigned, j: unsigned) -> err::Status {
     let n = _len<T>(self.__data);
-    if i >= n || j >= n {
+    if i >= n or j >= n {
       return _errorOf(err::Code::OutOfRange);
     }
-    if _isSet<T>(self.__data, i) == 0 || _isSet<T>(self.__data, j) == 0 {
+    if _isSet<T>(self.__data, i) == 0 or _isSet<T>(self.__data, j) == 0 {
       return _errorOf(err::Code::NotFound);
     }
     _swap<T>(self.__data, i, j);

@@ -19,7 +19,7 @@ fn main() -> int {
     }
     None { io::println("odd"); }
   }
-  if b == None && a != None {
+  if b == None and a != None {
     io::println("ok");
   }
   return 0;

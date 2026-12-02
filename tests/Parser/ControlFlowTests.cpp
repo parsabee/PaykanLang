@@ -287,7 +287,7 @@ TEST(ControlFlow, BitwiseCompoundAssignments) {
 TEST(ControlFlow, LogicalAnd) {
   auto [ok, _] = parse(R"(
     fn main() -> int {
-      a: bool = True && False;
+      a: bool = True and False;
       return 0;
     }
   )");
@@ -297,7 +297,7 @@ TEST(ControlFlow, LogicalAnd) {
 TEST(ControlFlow, LogicalOr) {
   auto [ok, _] = parse(R"(
     fn main() -> int {
-      a: bool = True || False;
+      a: bool = True or False;
       return 0;
     }
   )");
@@ -308,7 +308,7 @@ TEST(ControlFlow, LogicalPrecedence) {
   // && binds tighter than ||
   auto [ok, _] = parse(R"(
     fn main() -> int {
-      a: bool = True || False && True;
+      a: bool = True or False and True;
       return 0;
     }
   )");
@@ -320,8 +320,8 @@ TEST(ControlFlow, LogicalWithRelational) {
     fn main() -> int {
       x: int = 5;
       y: int = 10;
-      a: bool = x > 0 && y < 20;
-      b: bool = x == 5 || y != 10;
+      a: bool = x > 0 and y < 20;
+      b: bool = x == 5 or y != 10;
       return 0;
     }
   )");
@@ -422,7 +422,7 @@ TEST(ControlFlow, ParenthesisedConditionIsAParenthesisedExpression) {
   auto [ok, driver] = parse(R"(
     fn main() -> int {
       x = 2;
-      if x > 1 { x = 0; } elif (x == 1) && (x < 3) { x = 1; }
+      if x > 1 { x = 0; } elif (x == 1) and (x < 3) { x = 1; }
       while x < 3 { x = x + 1; }
       return x;
     }

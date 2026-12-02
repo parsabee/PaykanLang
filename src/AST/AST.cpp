@@ -35,9 +35,9 @@ const char *BinaryExpr::getOpcodeStr() const {
   case BinaryOpcode::Ne:
     return "!=";
   case BinaryOpcode::And:
-    return "&&";
+    return "and";
   case BinaryOpcode::Or:
-    return "||";
+    return "or";
   case BinaryOpcode::BitAnd:
     return "&";
   case BinaryOpcode::BitOr:

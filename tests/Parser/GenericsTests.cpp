@@ -272,7 +272,7 @@ TEST(Generics, LessThanStaysRelational) {
       i: int = 0; n: int = 3;
       while i < n { i = i + 1; }
       b: bool = i < n;
-      c: bool = (i < n) && (n > i);
+      c: bool = (i < n) and (n > i);
       if i < n { return 1; }
       return 0;
     }
@@ -405,7 +405,7 @@ TEST(Generics, MethodAndStaticFnTypeArguments) {
       a = x.m<int>(1);
       b = x.m<A, B>(1).n<Box<u8>>(y) >> 2;
       c = x.m < y;
-      d = x.f < a && b > (c);
+      d = x.f < a and b > (c);
       e = g(a.b < c, d > (e));
       return 0;
     }
