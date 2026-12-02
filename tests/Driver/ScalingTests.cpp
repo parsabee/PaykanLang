@@ -444,6 +444,31 @@ TEST(Scaling, AnInstantiationChainResolvesEachArgumentOnce) {
   EXPECT_LT(t.Seconds, 2 * slowdown());
 }
 
+// The same chain with `is Sendable` at each link: each claim walked the
+// whole instance it was made in again, the tuples down to the last link's,
+// so the claims took six times what the chain took.  The claims checked
+// together walk a type found Sendable once.
+TEST(Scaling, ClaimsOfAnInstantiationChainWalkEachLinkOnce) {
+  ScratchDir dir("claim-chain");
+  auto chain = [&](const char *list) {
+    std::string src = "import ::io;\n";
+    for (int k = 0; k < 11; ++k)
+      src += "class L" + std::to_string(k) + "<T>" + list + " { v: T; n: L" +
+             std::to_string(k + 1) + "<(T, T, T)>?; }\n";
+    src += std::string("class L11<T>") + list +
+           " { v: T; }\nfn main() -> int { let c = L0<int>(1, None); "
+           "io::println(c.v); return 0; }\n";
+    const std::string path = dir.write("chain.pkn", src);
+    return timed(std::string(kPaykan) + " --check-only " + path + " 2>&1");
+  };
+  Timed plain = chain("");
+  ASSERT_EQ(plain.ExitCode, 0) << plain.Out;
+  Timed claims = chain(" is Sendable");
+  ASSERT_EQ(claims.ExitCode, 0) << claims.Out;
+  EXPECT_LT(claims.Seconds, 2 * plain.Seconds + 0.2 * slowdown())
+      << plain.Seconds;
+}
+
 // A template that instantiates itself with a tuple of two or three of its
 // argument stops once the name passes 4,096 characters (SW-04).  The depth
 // limit (16) stopped the first after 1.5 s, with 900 KB of names in its

@@ -2534,6 +2534,7 @@ checks of the language chapters, docs/language/, with tests of their own.
 | `clone` of an instance of a generic class with no `impl Cloneable for` block | `class 'List<Node>' is not Cloneable: its generic class 'List' has no 'impl Cloneable for' block (an empty one derives 'clone')` |
 | `Copyable` bound not met | `'Node' does not implement trait 'Copyable', which 'twice' requires of 'T': a unique reference, a 'Str' or a task is move-only` |
 | `impl Copyable` | `'Copyable' is built in: a type is Copyable by what it holds, and cannot be implemented` |
+| `is Copyable` or `is Sendable` that is not true (a class, a field that is not Copyable, a field that is not Sendable) | `class 'Named' is not 'Copyable': a unique reference is not Copyable`; `struct 'Person' is not 'Copyable': its field 'name' has type 'Str', which is not Copyable`; `struct 'Job' is not 'Sendable': field 'cache' is 'shared Cache': a 'shared' reference is aliased on its own thread` |
 
 **Tasks**
 

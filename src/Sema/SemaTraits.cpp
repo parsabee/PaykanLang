@@ -319,8 +319,9 @@ const Sema::TraitInfo *Sema::lookUpTrait(ast::Type *ref,
     else if (isErrorSetName(name))
       error(loc, "'" + name + "' is an error set, not a trait");
     else if (param)
-      error(loc, "'" + name +
-                     "' is a type parameter of the 'impl' block for '" +
+      // (An `is` entry's block is not one the program wrote.)
+      error(loc, "'" + name + "' is a type parameter of " +
+                     (block->isListEntry() ? "'" : "the 'impl' block for '") +
                      block->getTypeName() + "', not a trait");
     else if (!reportPrivateImport(name, loc))
       error(loc, "unknown trait '" + name + "'");
@@ -1003,7 +1004,8 @@ const ast::Type *Sema::traitImplOwner(ast::Type *ty, const TraitRef &tr) {
        ast::isa<ast::FixedArrayType>(ty) || ast::isa<ast::FunctionType>(ty)) &&
       isBuiltinTrait(names::kTraitValueType))
     return ty;
-  if (ast::isa<ast::TupleType>(ty) || ast::isa<ast::EnumType>(ty))
+  // An enum's `is` list may name a trait without methods (checkEnumTraits).
+  if (ast::isa<ast::TupleType>(ty))
     return nullptr;
   return has(ty) ? ty : nullptr;
 }
@@ -1103,8 +1105,16 @@ bool Sema::checkTraitImpl(ast::ImplDecl *im, ast::Type *ty) {
   const std::string trait = traitRefName(*tr);
   const std::string kind = typeKindWord(ty);
   const std::string name = typeName(ty);
-  if (!checkImplForm(im, trait, tr->Trait->IsBuiltin, kind + " '" + name + "'"))
+  // An `is` entry's block may claim a trait no block implements, which is
+  // checked and adds nothing (SemaTraitLists.cpp).
+  const bool listed = im->isListEntry();
+  if (listed) {
+    if (std::optional<bool> claim = checkListClaim(im, ty, *tr))
+      return *claim;
+  } else if (!checkImplForm(im, trait, tr->Trait->IsBuiltin,
+                            kind + " '" + name + "'")) {
     return false;
+  }
   // `impl !Sendable for T {}` (#378): a type its structure would make
   // Sendable is tied to the thread that made it.
   if (im->isNegative()) {
@@ -1144,8 +1154,11 @@ bool Sema::checkTraitImpl(ast::ImplDecl *im, ast::Type *ty) {
       return false;
     }
   }
-  if (const ast::Type *owner = traitImplOwner(ty, *tr);
-      owner && !structClone && !(ownClone && owner != ty)) {
+  const ast::Type *owner = traitImplOwner(ty, *tr);
+  const bool already = owner && !structClone && !(ownClone && owner != ty);
+  // A trait an `is` entry declares, which a block declares too: once.
+  const bool declaredTwice = already && owner == ty && listedAlready(ty, *tr);
+  if (already && !declaredTwice) {
     error(im->getLocation(),
           kind + " '" + name + "' already implements '" + trait + "'" +
               (owner == ty
@@ -1165,7 +1178,10 @@ bool Sema::checkTraitImpl(ast::ImplDecl *im, ast::Type *ty) {
   }
   // Recorded even if a requirement is not met, which is reported here, so
   // the bounds it satisfies are not reported again.
-  TraitImpls[ty].push_back(*tr);
+  if (!declaredTwice)
+    TraitImpls[ty].push_back(*tr);
+  if (listed)
+    ListedConformances.push_back({ty, *tr, writtenTrait(im)});
   if (tr->Trait->Erroneous) {
     ++SuppressedFollowOns; // its requirements were reported with it
     return false;
@@ -1203,6 +1219,11 @@ bool Sema::checkTraitImpl(ast::ImplDecl *im, ast::Type *ty) {
       msg += trait;
       msg += "'";
       error(im->getLocation(), msg);
+      ok = false;
+      continue;
+    }
+    if (!m && listed) {
+      error(im->getLocation(), missingListMethod(im, ty, *tr, req));
       ok = false;
       continue;
     }

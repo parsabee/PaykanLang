@@ -1697,6 +1697,25 @@ fn main() -> int {
 impl Copyable for Named {}
 fn main() -> int { return 0; }
 )pkn"},
+    {"`is Copyable` or `is Sendable` that is not true (a class, a field that is not Copyable, a field that is not Sendable)",
+     By::Sema, "error",
+     "class 'Named' is not 'Copyable': a unique reference is not Copyable",
+     R"pkn(class Named is Copyable { tag: Str; n: int; }
+fn main() -> int { return 0; }
+)pkn"},
+    {"`is Copyable` or `is Sendable` that is not true (a class, a field that is not Copyable, a field that is not Sendable)",
+     By::Sema, "error",
+     "struct 'Person' is not 'Copyable': its field 'name' has type 'Str', which is not Copyable",
+     R"pkn(struct Person is Copyable { name: Str; age: int; }
+fn main() -> int { return 0; }
+)pkn"},
+    {"`is Copyable` or `is Sendable` that is not true (a class, a field that is not Copyable, a field that is not Sendable)",
+     By::Sema, "error",
+     "struct 'Job' is not 'Sendable': field 'cache' is 'shared Cache': a 'shared' reference is aliased on its own thread",
+     R"pkn(class Cache { n: int; }
+struct Job is Sendable { cache: shared Cache; }
+fn main() -> int { return 0; }
+)pkn"},
     {"task handle not awaited (never, before a `return`, on some paths, replaced)",
      By::Sema, "error",
      "task 't' is never awaited: a task handle is spent by 'await' (or 'move') on every path before its scope ends",

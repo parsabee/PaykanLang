@@ -959,7 +959,14 @@ bool Sema::hasBuiltinTraitImpl(const ast::Type *ty, const char *trait) {
       return false;
     for (const ast::ImplDecl *im : it->second)
       if (im->getTrait() && namesBuiltinTrait(im->getTrait()) &&
-          traitAnnotationName(im->getTrait()) == trait)
+          traitAnnotationName(im->getTrait()) == trait &&
+          // A struct's `Cloneable` entry is a claim when its parts are
+          // Cloneable, which it adds nothing to (checkListClaim): it counts
+          // once it is checked, and a block (recorded above), or when the
+          // struct writes its own `clone`.
+          !(st && im->isListEntry() &&
+            traitAnnotationName(im->getTrait()) == names::kTraitCloneable &&
+            !st->findMethod(names::kMethodClone)))
         return true;
     return false;
   };
@@ -1227,7 +1234,10 @@ std::string Sema::uncrossable(ast::Type *ty, ast::Qualifier q,
     OnTheWay &operator=(const OnTheWay &) = delete;
   };
   auto already = [&](const ast::Type *t) {
-    return std::find(onTheWay.begin(), onTheWay.end(), t) != onTheWay.end();
+    return std::find(onTheWay.begin(), onTheWay.end(), t) != onTheWay.end() ||
+           // Found Sendable by itself (isSendable), nothing on the way
+           // assumed.
+           (SendableTypes && !RecordCrossings && SendableTypes->count(t));
   };
   // A type its module keeps on the thread that made it (#378).
   auto pinned = [&](const ast::Type *t, const std::string &name) {
@@ -1357,7 +1367,15 @@ std::string Sema::uncrossable(ast::Type *ty, ast::Qualifier q,
   return why;
 }
 
-bool Sema::isSendable(ast::Type *ty) { return uncrossable(ty, {}, "").empty(); }
+bool Sema::isSendable(ast::Type *ty) {
+  const bool memo = SendableTypes && !RecordCrossings;
+  if (memo && SendableTypes->count(ty))
+    return true;
+  const bool yes = uncrossable(ty, {}, "").empty();
+  if (yes && memo)
+    SendableTypes->insert(ty);
+  return yes;
+}
 
 std::string Sema::notSendableReason(ast::Type *ty) {
   ast::Qualifier q;

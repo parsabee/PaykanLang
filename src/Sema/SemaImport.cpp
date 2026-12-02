@@ -2143,6 +2143,10 @@ std::vector<uint8_t> Sema::encodeTemplates(const ModuleTemplates &mt,
                      uint32_t index) {
     if (auto it = mt.Impls.find(d); it != mt.Impls.end())
       for (auto *im : it->second) {
+        // A block an `is` entry stands for is its template's list, which
+        // the file keeps (decodeTemplates makes the block again).
+        if (im->isListEntry())
+          continue;
         impls.push_back(im);
         t.Impls.push_back({kind, index});
       }
@@ -2223,6 +2227,16 @@ Sema::decodeTemplates(std::span<const uint8_t> bytes,
                 : mt->Structs[owner.Owner];
     mt->Impls[d].push_back(impls[i]);
   }
+  // The blocks the templates' `is` lists stand for, where the module had
+  // them (encodeTemplates left them out).
+  auto remake = [&](const ast::Decl *d) {
+    if (!ast::traitListOf(d).empty())
+      mt->Impls[d] = ast::listImpls(*ctx, mt->Impls[d], {d});
+  };
+  for (const ast::ClassDecl *cd : mt->Classes)
+    remake(cd);
+  for (const ast::StructDecl *sd : mt->Structs)
+    remake(sd);
   mt->File = std::move(t->File);
   mt->Owner = std::move(ctx);
   return mt;

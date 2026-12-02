@@ -1434,7 +1434,10 @@ bool Sema::checkImplDecls(ast::TranslationUnit *tu) {
     } else if (!target && isErrorSetName(name))
       why = "'impl' for error set '" + name +
             "': an error set is its errors, which have their own blocks";
-    else if (!target && !isFailedImportUse(name))
+    else if (!target && !isFailedImportUse(name) &&
+             // An `is` entry's type was declared: what kept it from being
+             // registered was reported there.
+             !im->isListEntry())
       why = "'impl' for undefined class '" + name + "'";
     if (!why.empty())
       error(im->getLocation(), why);
@@ -1509,6 +1512,11 @@ bool Sema::checkImplDecls(ast::TranslationUnit *tu) {
   if (!joinLateImpls())
     ok = false;
   if (!checkPendingCloneDerives())
+    ok = false;
+  // And the claims of the `is` lists, and the enums' lists, that waited.
+  if (!checkPendingClaims())
+    ok = false;
+  if (!checkEnumTraitLists())
     ok = false;
   return ok;
 }
@@ -1705,6 +1713,8 @@ void Sema::instancesMade() {
     return;
   joinLateImpls();
   checkPendingCloneDerives();
+  checkPendingClaims();
+  checkEnumTraitLists();
   if (TraitImplsKnown) {
     checkPendingBounds();
     checkPendingAsyncResults();
@@ -2129,6 +2139,12 @@ bool Sema::registerGenericTemplates(ast::TranslationUnit *tu) {
       }
     EnumTemplates[ed->getName()] = ed;
   }
+  // What a generic enum's `is` list names is the same for every instance:
+  // said once, here, as a generic class's entries are (checkImplTrait).
+  // (Its traits are known: declareTraits ran.)
+  for (auto *ed : tu->getGenericEnumDecls())
+    if (EnumTemplates.count(ed->getName()) && !checkEnumTraitNames(ed))
+      ok = false;
 
   for (auto *fn : tu->getGenericFuncDecls()) {
     if (FuncTemplates.count(fn->getName())) {
@@ -2214,8 +2230,9 @@ bool Sema::registerGenericTemplates(ast::TranslationUnit *tu) {
       ok = false;
       continue;
     }
-    // What no instance changes is said once, of the template.
-    if (im->getTrait()) {
+    // What no instance changes is said once, of the template.  (An `is`
+    // entry's claim is each instance's: checkListClaim.)
+    if (im->getTrait() && !im->isListEntry()) {
       std::string what = std::string(kind) + " '" + name;
       for (size_t i = 0; i < params.size(); ++i)
         (what += i ? ", " : "<") += *params[i];
@@ -2225,6 +2242,27 @@ bool Sema::registerGenericTemplates(ast::TranslationUnit *tu) {
         ok = false;
         continue;
       }
+    } else if (im->getTrait() && im->isListEntry() &&
+               ast::isa<ast::ClassDecl>(tmpl) &&
+               namesBuiltinTrait(im->getTrait()) &&
+               (traitAnnotationName(im->getTrait()) == names::kTraitCopyable ||
+                traitAnnotationName(im->getTrait()) ==
+                    names::kTraitValueType)) {
+      // No class is Copyable or a ValueType, whatever its type arguments:
+      // a claim said once, of the template, and of no instance.
+      std::string what = std::string(kind) + " '" + name;
+      for (size_t i = 0; i < params.size(); ++i)
+        (what += i ? ", " : "<") += *params[i];
+      what += ">'";
+      const bool copyable =
+          traitAnnotationName(im->getTrait()) == names::kTraitCopyable;
+      error(loc,
+            what + " is not '" + traitAnnotationName(im->getTrait()) + "': " +
+                (copyable
+                     ? "a unique reference is not Copyable"
+                     : "a class is shared by reference, not held in place"));
+      FalseTemplateClaims.insert(im);
+      ok = false;
     }
     // And what its trait names (`impl Conv<int> for Box<T>`): here, and not
     // each time an instance resolves it (checkTraitImpl); so is what its

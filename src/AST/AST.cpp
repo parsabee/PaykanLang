@@ -5,6 +5,9 @@
 #include "ASTClone.h"
 #include "Names.h"
 
+#include <algorithm>
+#include <unordered_map>
+
 namespace paykan {
 namespace ast {
 
@@ -1060,6 +1063,7 @@ StructDecl *ASTCloner::cloneTemplate(StructDecl *sd) {
   for (auto *m : copy->getMethods())
     out->addMethod(m);
   out->setTypeParamBounds(cloneBounds(sd->getTypeParamBounds()));
+  out->setTraits(cloneTraits(sd->getTraits()));
   return out;
 }
 
@@ -1091,6 +1095,7 @@ EnumDecl *ASTCloner::cloneTemplate(EnumDecl *ed) {
                                  copy->getVariants(), std::move(payloads),
                                  std::move(params));
   out->setTypeParamBounds(cloneBounds(ed->getTypeParamBounds()));
+  out->setTraits(cloneTraits(ed->getTraits()));
   return out;
 }
 
@@ -1107,6 +1112,7 @@ ImplDecl *ASTCloner::cloneImplDecl(ImplDecl *im, const std::string &newTypeName,
                                  std::move(methods), cloneType(im->getTrait()));
   out->setTypeParamBounds(cloneBounds(im->getTypeParamBounds()));
   out->setNegative(im->isNegative());
+  out->setListEntry(im->isListEntry());
   return out;
 }
 
@@ -1120,6 +1126,7 @@ ImplDecl *ASTCloner::cloneTemplate(ImplDecl *im) {
                                  std::move(params));
   out->setTypeParamBounds(copy->getTypeParamBounds());
   out->setNegative(copy->isNegative());
+  out->setListEntry(copy->isListEntry());
   return out;
 }
 
@@ -1154,6 +1161,15 @@ ClassDecl *ASTCloner::cloneTemplate(ClassDecl *cd) {
                                   copy->getSuperClassName(), copy->getFields(),
                                   copy->getMethods(), std::move(params));
   out->setTypeParamBounds(cloneBounds(cd->getTypeParamBounds()));
+  out->setTraits(cloneTraits(cd->getTraits()));
+  return out;
+}
+
+std::vector<Type *> ASTCloner::cloneTraits(const std::vector<Type *> &traits) {
+  std::vector<Type *> out;
+  out.reserve(traits.size());
+  for (Type *t : traits)
+    out.push_back(cloneType(t));
   return out;
 }
 
@@ -1164,6 +1180,124 @@ TypeParamBounds ASTCloner::cloneBounds(const TypeParamBounds &bounds) {
     for (Type *t : traits)
       cloned.push_back(cloneType(t));
   }
+  return out;
+}
+
+} // namespace ast
+} // namespace paykan
+
+namespace paykan {
+namespace ast {
+
+// -- `is` lists
+
+const std::vector<Type *> &traitListOf(const Decl *d) {
+  static const std::vector<Type *> kNone;
+  if (const auto *cd = dyn_cast<ClassDecl>(d))
+    return cd->getTraits();
+  if (const auto *sd = dyn_cast<StructDecl>(d))
+    return sd->getTraits();
+  if (const auto *ed = dyn_cast<EnumDecl>(d))
+    return ed->getTraits();
+  return kNone;
+}
+
+bool sameTraitSpelling(ASTContext &ctx, Type *a,
+                       const std::vector<const std::string *> &aParams, Type *b,
+                       const std::vector<const std::string *> &bParams) {
+  // Each type parameter by its position, `#1`, which no name spells.
+  auto spelled = [&](Type *t, const std::vector<const std::string *> &ps) {
+    std::unordered_map<std::string, Type *> subst;
+    for (size_t i = 0; i < ps.size(); ++i)
+      subst[*ps[i]] = ctx.make<ClassType>(
+          t->getLocation(), ctx.intern("#" + std::to_string(i + 1)), nullptr);
+    return typeName(ASTCloner(ctx, std::move(subst)).cloneType(t));
+  };
+  return spelled(a, aParams) == spelled(b, bParams);
+}
+
+std::vector<ImplDecl *> listImpls(ASTContext &ctx,
+                                  const std::vector<ImplDecl *> &impls,
+                                  const std::vector<const Decl *> &decls) {
+  auto before = [](SourceLocation a, SourceLocation b) {
+    return std::pair(a.getLineStart(), a.getColumnStart()) <
+           std::pair(b.getLineStart(), b.getColumnStart());
+  };
+  // The declarations with a list, by where they are written; one without a
+  // position after them, in the order given.
+  std::vector<size_t> byPosition;
+  for (size_t i = 0; i < decls.size(); ++i)
+    if (!traitListOf(decls[i]).empty())
+      byPosition.push_back(i);
+  std::stable_sort(byPosition.begin(), byPosition.end(),
+                   [&](size_t i, size_t j) {
+                     const SourceLocation a = decls[i]->getLocation();
+                     const SourceLocation b = decls[j]->getLocation();
+                     if (a.isValid() != b.isValid())
+                       return a.isValid();
+                     return a.isValid() && before(a, b);
+                   });
+  std::vector<const Decl *> order;
+  order.reserve(byPosition.size());
+  for (size_t i : byPosition)
+    order.push_back(decls[i]);
+  auto blocksOf = [&](const Decl *d, std::vector<ImplDecl *> &out) {
+    const std::string *name = nullptr;
+    const std::vector<const std::string *> *params = nullptr;
+    if (const auto *cd = dyn_cast<ClassDecl>(d)) {
+      name = &cd->getName();
+      params = &cd->getTypeParams();
+    } else if (const auto *sd = dyn_cast<StructDecl>(d)) {
+      name = &sd->getName();
+      params = &sd->getTypeParams();
+    } else {
+      return; // an enum has no blocks
+    }
+    // An `impl ... for` block of the type, bounded or not (Sema reports a
+    // bounded one: the entry would declare the trait for every instance).
+    auto declared = [&](Type *entry) {
+      return std::any_of(impls.begin(), impls.end(), [&](ImplDecl *im) {
+        if (!im->getTrait() || im->isNegative() || im->isListEntry() ||
+            im->getTypeName() != *name ||
+            im->getTypeParams().size() != params->size())
+          return false;
+        return sameTraitSpelling(ctx, entry, *params, im->getTrait(),
+                                 im->getTypeParams());
+      });
+    };
+    const std::vector<Type *> &list = traitListOf(d);
+    for (size_t i = 0; i < list.size(); ++i) {
+      bool repeated = false;
+      for (size_t j = 0; j < i && !repeated; ++j)
+        repeated = sameTraitSpelling(ctx, list[i], *params, list[j], *params);
+      if (repeated || declared(list[i]))
+        continue;
+      auto *im =
+          ctx.make<ImplDecl>(list[i]->getLocation(), *name,
+                             std::vector<FuncDecl *>{}, list[i], *params);
+      im->setListEntry(true);
+      out.push_back(im);
+    }
+  };
+  std::vector<ImplDecl *> out;
+  size_t next = 0;
+  auto flushBefore = [&](const ImplDecl *im) {
+    for (; next < order.size(); ++next) {
+      const SourceLocation at = order[next]->getLocation();
+      if (!at.isValid() || !before(at, im->getLocation()))
+        return;
+      blocksOf(order[next], out);
+    }
+  };
+  for (ImplDecl *im : impls) {
+    if (im->isListEntry())
+      continue; // made again here
+    if (im->getLocation().isValid())
+      flushBefore(im);
+    out.push_back(im);
+  }
+  for (; next < order.size(); ++next)
+    blocksOf(order[next], out);
   return out;
 }
 

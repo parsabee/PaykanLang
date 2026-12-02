@@ -728,8 +728,8 @@ ImportDecl *Parser::parseImportDecl() {
 
 // -- Classes and enums
 //
-// classDecl ::= "class" IDENT ( "<" typeParamList ">" )? ( ":" modulePath )?
-//               "{" classMember* "}"
+// classDecl ::= "final"? "class" IDENT ( "<" typeParamList ">" )?
+//               ( ":" modulePath )? traitList? ( "{" classMember* "}" | ";" )
 // classMember ::= varDecl ";" | funcDecl
 // typeParamList ::= typeParam ( "," typeParam )*
 // typeParam ::= IDENT ( ":" typeAnnotation ( "+" typeAnnotation )* )?
@@ -898,8 +898,39 @@ ClassDecl *Parser::parseClassDecl() {
     }
   }
 
+  std::vector<Type *> traits;
+  if (atTraitList() && !parseTraitList(traits))
+    return nullptr;
+  // `class B is Named : A`: the superclass is read, and reported.
+  if (!traits.empty() && superName.empty() && at(Tok::Colon)) {
+    SourceLocation colon = consume().Loc;
+    if (!parseModulePath(superName))
+      return nullptr;
+    error(colon, "a class names its superclass before its 'is' list: write "
+                 "': " +
+                     superName + "' before 'is'");
+    ok = false;
+  }
+  // `class B : A;`: a class with no body of its own, `class B : A {}`.
+  if (at(Tok::Semi)) {
+    consume();
+    if (!ok)
+      return nullptr;
+    auto *cd = Ctx.make<ClassDecl>(
+        span(start), name, intern(superName), std::vector<VarDecl *>{},
+        std::vector<FuncDecl *>{}, std::move(typeParams));
+    cd->setTypeParamBounds(std::move(bounds));
+    cd->setFinal(final);
+    cd->setTraits(std::move(traits));
+    return cd;
+  }
+
   SourceLocation open = cur().Loc;
-  if (!expect(Tok::LBrace, "to open the class body"))
+  if (!expect(Tok::LBrace, traits.empty()
+                               ? "to open the class body, or ';' for a class "
+                                 "without one"
+                               : "to open the class body, '+' before another "
+                                 "trait, or ';' for a class without a body"))
     return nullptr;
   if (!enterNesting())
     return nullptr;
@@ -960,10 +991,40 @@ ClassDecl *Parser::parseClassDecl() {
       std::move(body.Methods), std::move(typeParams));
   cd->setTypeParamBounds(std::move(bounds));
   cd->setFinal(final);
+  cd->setTraits(std::move(traits));
   return cd;
 }
 
-// structDecl ::= "struct" IDENT typeParams? "{" ( varDecl ";" )+ "}"
+// traitList ::= "is" typeAnnotation ( "+" typeAnnotation )*
+//
+// `is` is a word of a type declaration's header only, between its name,
+// type parameters and superclass and its `{` (or a class's `;`), as
+// `errors` is of the top level: an identifier everywhere else.
+bool Parser::atTraitList() { return at(Tok::Ident) && cur().Text == "is"; }
+
+bool Parser::parseTraitList(std::vector<Type *> &out) {
+  consume(); // "is"
+  do {
+    if (!at(Tok::Ident)) {
+      errorAtCurrent("expected a trait's name in the 'is' list");
+      return false;
+    }
+    SourceLocation start = cur().Loc;
+    Type *t = parsePlainAnnotation();
+    if (!t)
+      return false;
+    // An entry is where it is written: a name that is a type of the
+    // compiler's own (`is int`, which Sema says is no trait) is a node of
+    // its own, not the canonical type, which has no position.
+    if (!t->getLocation().isValid())
+      t = Ctx.make<ClassType>(span(start), intern(ast::typeName(t)), nullptr);
+    out.push_back(t);
+  } while (accept(Tok::Plus));
+  return true;
+}
+
+// structDecl ::= "struct" IDENT typeParams? traitList? "{" ( varDecl ";" )+
+//                "}"
 //
 // A struct body holds fields only: a method goes in an `impl` block, and a
 // struct has no superclass.  Both are reported where they are written.
@@ -990,8 +1051,23 @@ StructDecl *Parser::parseStructDecl() {
     return nullptr;
   }
 
+  std::vector<Type *> traits;
+  if (atTraitList() && !parseTraitList(traits))
+    return nullptr;
+  // `struct S;`: a class may be bodiless, a struct has a field.
+  if (at(Tok::Semi)) {
+    error(span(start), "struct '" + std::string(name) +
+                           "' has no fields: a struct has at least one, in "
+                           "its body ('{ ... }'); only a class can be "
+                           "declared without one");
+    consume();
+    return nullptr;
+  }
+
   SourceLocation open = cur().Loc;
-  if (!expect(Tok::LBrace, "to open the struct body"))
+  if (!expect(Tok::LBrace, traits.empty() ? "to open the struct body"
+                                          : "to open the struct body, or "
+                                            "'+' before another trait"))
     return nullptr;
   if (!enterNesting())
     return nullptr;
@@ -1037,10 +1113,12 @@ StructDecl *Parser::parseStructDecl() {
   auto *sd = Ctx.make<StructDecl>(span(start), name, std::move(fields),
                                   std::move(typeParams));
   sd->setTypeParamBounds(std::move(bounds));
+  sd->setTraits(std::move(traits));
   return sd;
 }
 
-// enumDecl ::= "enum" IDENT "{" variant ( "," variant )* ","? "}"
+// enumDecl ::= "enum" IDENT typeParams? traitList?
+//              "{" variant ( "," variant )* ","? "}"
 // variant  ::= IDENT ( "(" variantField ( "," variantField )* ")" )?
 // variantField ::= IDENT ":" typeAnnotation
 EnumDecl *Parser::parseEnumDecl() {
@@ -1058,7 +1136,12 @@ EnumDecl *Parser::parseEnumDecl() {
         !expect(Tok::Greater, "to close the type parameter list"))
       return nullptr;
   }
-  if (!expect(Tok::LBrace, "to open the enum body"))
+  std::vector<Type *> traits;
+  if (atTraitList() && !parseTraitList(traits))
+    return nullptr;
+  if (!expect(Tok::LBrace, traits.empty() ? "to open the enum body"
+                                          : "to open the enum body, or '+' "
+                                            "before another trait"))
     return nullptr;
 
   std::vector<const std::string *> variants;
@@ -1119,6 +1202,7 @@ EnumDecl *Parser::parseEnumDecl() {
   auto *ed = Ctx.make<EnumDecl>(span(start), name, std::move(variants),
                                 std::move(payloads), std::move(typeParams));
   ed->setTypeParamBounds(std::move(bounds));
+  ed->setTraits(std::move(traits));
   return ed;
 }
 

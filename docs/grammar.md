@@ -68,7 +68,11 @@ are reserved because each starts a statement where an identifier can also
 start one (`raise(x);`, `try(x);` would be calls).  `errors` is not a
 keyword: it is a word of the top level only, an `errorsDecl` (§4) where an
 identifier `errors` is followed by an identifier and `=`, and an ordinary
-name everywhere else (a variable, a module path's part). `True`/`False` are the `BOOL` literals and `None` the
+name everywhere else (a variable, a module path's part).  Nor is `is`: it is
+a word of a type declaration's header only, a `traitList` (§4) between a
+class's, struct's or enum's name, type parameters and superclass and its
+`{` (or a class's `;`), and an ordinary name everywhere else (`fn is()`,
+`let is = 1`). `True`/`False` are the `BOOL` literals and `None` the
 `NONE` literal.
 
 Punctuation and operators:
@@ -192,17 +196,20 @@ name; for the list form the whole path is the base path.
 ## 4. Declarations
 
 ```
-classDecl   ::= "final"? "class" IDENT typeParams? ( ":" modulePath )?
-                "{" classMember* "}"                -- `final`: no class extends it
+classDecl   ::= "final"? "class" IDENT typeParams? ( ":" modulePath )? traitList?
+                ( "{" classMember* "}" | ";" )      -- `final`: no class extends it
 classMember ::= fieldDecl ";" | funcDecl      -- funcDecl without typeParams
               | "async"? "shared"? "view"? "fn" IDENT "(" paramList? ")"
                 ( "->" ( "view" | "inout" )? typeAnnotation )? ";"   -- pure virtual
 typeParams  ::= "<" typeParam ( "," typeParam )* ">"
 typeParam   ::= IDENT ( ":" typeAnnotation ( "+" typeAnnotation )* )?
 
-structDecl  ::= "struct" IDENT typeParams? "{" ( varDecl ";" )+ "}"
+traitList   ::= "is" typeAnnotation ( "+" typeAnnotation )*   -- the traits it declares
 
-enumDecl    ::= "enum" IDENT typeParams? "{" variant ( "," variant )* ","? "}"
+structDecl  ::= "struct" IDENT typeParams? traitList? "{" ( varDecl ";" )+ "}"
+
+enumDecl    ::= "enum" IDENT typeParams? traitList?
+                "{" variant ( "," variant )* ","? "}"
 variant     ::= IDENT ( "(" varDecl ( "," varDecl )* ")" )?   -- its fields
 
 traitDecl   ::= "trait" IDENT ( "<" IDENT ( "," IDENT )* ">" )?
@@ -290,6 +297,18 @@ are declared, in a class body and in an `impl ... for` block too.
 A trait's method takes none either (`a trait method cannot be generic`).
 A type parameter's bounds (`T: Showable + Into<int>`) name the traits its type
 argument must implement.  `impl Showable for A` implements trait `Showable` for `A`.
+A class's, struct's or enum's `traitList` names the traits it declares,
+`class B : A is Named + Into<int> { ... }` ([language/06-traits.md](language/06-traits.md)):
+the declaration keeps the list as written (`ClassDecl::getTraits`, and the
+struct's and the enum's), each entry a type annotation at its position; a
+name that is a builtin type (`is int`) is a class type stub there, which
+Sema says is no trait.  Each entry of a class's or struct's list means an
+empty `impl Named for B {}` written right after the declaration, which Sema
+adds to the unit's blocks (`ImplDecl::isListEntry`, `ast::listImpls`).  A
+class may have `;` in place of its body, `class B : A;` being `class B : A
+{}`, with or without a list; a struct may not, as it has a field (`struct
+'S' has no fields: a struct has at least one, in its body ('{ ... }'); only
+a class can be declared without one`), and an enum always has its body.
 `impl !Sendable for A {}` opts `A` out of a trait its structure gives it
 (`ImplDecl::isNegative`; Sema takes it for `Sendable`, in the standard
 library): the `!` goes before a trait, which `for` follows (`unexpected ...;

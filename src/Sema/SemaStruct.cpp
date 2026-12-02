@@ -888,6 +888,14 @@ ast::EnumType *Sema::instantiateEnum(const std::string &name,
       }
   }
   HalfMade.erase(et);
+  // Its template's `is` list, of this instance: reported at the entries,
+  // the instance is made all the same (as a class's whose block fails).
+  if (ok) {
+    Subst params;
+    for (size_t i = 0; i < args.size(); ++i)
+      params[*tmpl->getTypeParams()[i]] = args[i];
+    noteEnumTraits(tmpl, et, std::move(params));
+  }
   making.reset();
   InstantiatingTemplates.pop_back();
   InstantiationStack.pop_back();

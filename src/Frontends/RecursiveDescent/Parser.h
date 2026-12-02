@@ -184,6 +184,11 @@ private:
   ast::ErrorSetDecl *parseErrorsDecl();
   /// At `errors IDENT =`: an `errors` declaration starts here.
   bool atErrorsDecl();
+  /// At `is` in a type declaration's header, where it starts the list of
+  /// the traits the type declares (`class B : A is Named { ... }`).
+  bool atTraitList();
+  /// `is Trait + Trait<Arg>...` into @p out (at `is`).
+  bool parseTraitList(std::vector<ast::Type *> &out);
   /// Where a function is declared, which decides what follows its signature.
   enum class FuncKind {
     Free,        ///< a top-level `fn`: a body

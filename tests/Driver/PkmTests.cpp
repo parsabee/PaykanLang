@@ -6374,3 +6374,136 @@ TEST(Pkm, ErrorResultsAcrossModules) {
   EXPECT_TRUE(contains(pre, "module files: prebuilt files.pkm usable")) << pre;
   fs::remove_all(dir);
 }
+
+// A module whose types declare their traits in their headers
+// (docs/grammar.md section 4): imported from its source, from the cache
+// and prebuilt, it gives the importer what the module written with empty
+// `impl ... for` blocks gives (the same interface and code), and a generic
+// type's list is checked per instance where the importer makes one, from
+// its templates whichever way the module came.
+TEST(Pkm, TraitListsReachAnImporter) {
+  REQUIRE_BACKEND();
+  auto dir = fs::temp_directory_path() / ("pkm_is_" + std::to_string(getpid()));
+  fs::remove_all(dir);
+  const std::string tail =
+      "fn find(n: int) -> int ! NotFound {\n"
+      "  if n == 0 {\n    raise NotFound(404);\n  }\n  return n;\n}\n";
+  writeFile(dir / "shapes.pkn",
+            "trait Named { view fn name() -> Str; }\n"
+            "class IoError is Raisable { code: int; }\n"
+            "impl IoError {\n"
+            "  view fn message() -> Str => \"io \" + Str(self.code);\n}\n"
+            "class NotFound : IoError;\n"
+            "struct Point is Copyable + Named { x: int; y: int; }\n"
+            "impl Point {\n  view fn name() -> Str => \"point\";\n}\n"
+            "class Node is Cloneable + Named { key: int; }\n"
+            "impl Node {\n"
+            "  view fn name() -> Str => \"node \" + Str(self.key);\n}\n"
+            "class Box<T: Showable> is Named { v: T; }\n"
+            "impl Box<T: Showable> {\n"
+            "  view fn name() -> Str => \"box \" + Str(self.v);\n}\n"
+            "struct Pair<T> is Copyable + Named { a: T; b: T; }\n"
+            "impl Pair<T> {\n  view fn name() -> Str => \"pair\";\n}\n"
+            "enum Color is Copyable + Showable { Red, Green }\n" +
+                tail);
+  writeFile(dir / "blocks" / "shapes.pkn",
+            "trait Named { view fn name() -> Str; }\n"
+            "class IoError { code: int; }\n"
+            "impl Raisable for IoError {}\n"
+            "impl IoError {\n"
+            "  view fn message() -> Str => \"io \" + Str(self.code);\n}\n"
+            "class NotFound : IoError {}\n"
+            "struct Point { x: int; y: int; }\n"
+            "impl Named for Point {}\n"
+            "impl Point {\n  view fn name() -> Str => \"point\";\n}\n"
+            "class Node { key: int; }\n"
+            "impl Cloneable for Node {}\n"
+            "impl Named for Node {}\n"
+            "impl Node {\n"
+            "  view fn name() -> Str => \"node \" + Str(self.key);\n}\n"
+            "class Box<T: Showable> { v: T; }\n"
+            "impl Named for Box<T: Showable> {}\n"
+            "impl Box<T: Showable> {\n"
+            "  view fn name() -> Str => \"box \" + Str(self.v);\n}\n"
+            "struct Pair<T> { a: T; b: T; }\n"
+            "impl Named for Pair<T> {}\n"
+            "impl Pair<T> {\n  view fn name() -> Str => \"pair\";\n}\n"
+            "enum Color { Red, Green }\n" +
+                tail);
+  writeFile(
+      dir / "main.pkn",
+      "import ::io;\nimport shapes;\n"
+      "fn main() -> int {\n"
+      "  let p = shapes::Point(1, 2);\n"
+      "  let q = p;\n"
+      "  let pair = shapes::Pair<int>(1, 2);\n"
+      "  let copy = pair;\n"
+      "  io::println(q.name() + \" \" + shapes::Node(3).clone().name() + "
+      "\" \" + shapes::Box<int>(4).name() + \" \" + copy.name() + \" \" + "
+      "Str(shapes::Color::Green));\n"
+      "  match shapes::find(0) {\n"
+      "    v: int { io::println(Str(v)); }\n"
+      "    e: shapes::NotFound { io::println(e.message()); }\n"
+      "  }\n"
+      "  return 0;\n}\n");
+  writeFile(dir / "bad.pkn", "import shapes;\n"
+                             "fn main() -> int {\n"
+                             "  let pair = shapes::Pair<Str>(\"a\", \"b\");\n"
+                             "  return 0;\n}\n");
+  auto paykan = [&](const std::string &args) {
+    return run("cd " + dir.string() + " && " + paykanCmd() + " " + args);
+  };
+  const std::string expected = "point node 3 box 4 pair Green\nio 404\n";
+  const std::string claim =
+      "shapes.pkn:19:19: error: struct 'Pair<Str>' is not 'Copyable': its "
+      "field 'a' has type 'Str', which is not Copyable";
+  auto source = paykan("--verbose main.pkn");
+  ASSERT_EQ(source.exitCode, 0) << source.out;
+  EXPECT_TRUE(builtFromSource(source.out, "shapes")) << source.out;
+  EXPECT_TRUE(contains(source.out, expected)) << source.out;
+  auto bad = paykan("--check-only bad.pkn");
+  EXPECT_NE(bad.exitCode, 0);
+  EXPECT_TRUE(contains(bad.out, claim)) << bad.out;
+  auto cached = paykan("--verbose main.pkn");
+  ASSERT_EQ(cached.exitCode, 0) << cached.out;
+  EXPECT_TRUE(contains(cached.out,
+                       "module shapes: cache .paykan_cache/shapes.pkm "
+                       "usable"))
+      << cached.out;
+  EXPECT_TRUE(contains(cached.out, expected)) << cached.out;
+  bad = paykan("--check-only bad.pkn");
+  EXPECT_NE(bad.exitCode, 0);
+  EXPECT_TRUE(contains(bad.out, claim)) << bad.out;
+  // The module file has the interface and code of the module written with
+  // blocks.
+  fs::create_directories(dir / "lib");
+  auto made = paykan("--emit-pkm --module-name=shapes -o lib/shapes.pkm "
+                     "shapes.pkn");
+  ASSERT_EQ(made.exitCode, 0) << made.out;
+  made = paykan("--emit-pkm --module-name=shapes -o blocks/shapes.pkm "
+                "blocks/shapes.pkn");
+  ASSERT_EQ(made.exitCode, 0) << made.out;
+  auto hashes = [&](const std::string &file) {
+    std::string out;
+    std::istringstream lines(paykan("pkm dump " + file).out);
+    for (std::string line; std::getline(lines, line);)
+      if (line.starts_with("iface_hash") || line.starts_with("code_hash"))
+        out += line + "\n";
+    return out;
+  };
+  EXPECT_NE(hashes("lib/shapes.pkm"), "");
+  EXPECT_EQ(hashes("lib/shapes.pkm"), hashes("blocks/shapes.pkm"));
+  // Prebuilt, the source gone.
+  fs::remove(dir / "shapes.pkn");
+  fs::remove_all(dir / ".paykan_cache");
+  auto prebuilt = paykan("--verbose --module-path=lib main.pkn");
+  ASSERT_EQ(prebuilt.exitCode, 0) << prebuilt.out;
+  EXPECT_TRUE(
+      contains(prebuilt.out, "module shapes: prebuilt lib/shapes.pkm usable"))
+      << prebuilt.out;
+  EXPECT_TRUE(contains(prebuilt.out, expected)) << prebuilt.out;
+  bad = paykan("--check-only --module-path=lib bad.pkn");
+  EXPECT_NE(bad.exitCode, 0);
+  EXPECT_TRUE(contains(bad.out, claim)) << bad.out;
+  fs::remove_all(dir);
+}

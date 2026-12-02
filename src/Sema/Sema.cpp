@@ -5779,6 +5779,10 @@ bool Sema::visitTranslationUnit(ast::TranslationUnit *node) {
   if (!rejectBodyInits(node))
     ok = false;
 
+  // The blocks the `is` lists stand for join the unit's, where each
+  // declaration is written (SemaTraitLists.cpp).
+  if (!addListImpls(node))
+    ok = false;
   // Traits by name first: no other declaration may take one's name.
   if (!declareTraits(node))
     ok = false;
@@ -5797,6 +5801,7 @@ bool Sema::visitTranslationUnit(ast::TranslationUnit *node) {
 
   // Register enum types first so that class fields, parameters, and variable
   // declarations can reference them by name during the passes that follow.
+  const std::vector<ast::EnumDecl *> enums = node->getEnumDecls();
   for (auto *ed : node->getEnumDecls())
     if (!visitEnumDecl(ed))
       ok = false;
@@ -5866,6 +5871,11 @@ bool Sema::visitTranslationUnit(ast::TranslationUnit *node) {
     ok = false;
   if (!checkImplDecls(node))
     ok = false;
+  // The enums' `is` lists, which no block stands for.
+  for (const ast::EnumDecl *ed : enums)
+    if (auto *et = Ctx.lookupEnumType(ed->getName());
+        et && !noteEnumTraits(ed, et, {}))
+      ok = false;
   // What implements Raisable is known: the error sets' members are checked.
   if (!checkPendingRaisables())
     ok = false;

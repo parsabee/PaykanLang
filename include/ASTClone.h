@@ -153,7 +153,9 @@ public:
   /// copy has no type parameters.
   EnumDecl *cloneEnumDecl(EnumDecl *ed, const std::string &newName);
 
-  /// Copy a template as a template: same name, same type parameters.
+  /// Copy a template as a template: same name, same type parameters, and
+  /// its `is` list (an instance's copy, above, has none: its template's is
+  /// its blocks).
   FuncDecl *cloneTemplate(FuncDecl *fn);
   ClassDecl *cloneTemplate(ClassDecl *cd);
   StructDecl *cloneTemplate(StructDecl *sd);
@@ -161,6 +163,8 @@ public:
   EnumDecl *cloneTemplate(EnumDecl *ed);
   /// The type parameters' bounds of a template, cloned.
   TypeParamBounds cloneBounds(const TypeParamBounds &bounds);
+  /// A declaration's `is` list, cloned.
+  std::vector<Type *> cloneTraits(const std::vector<Type *> &traits);
 };
 
 } // namespace ast

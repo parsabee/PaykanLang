@@ -42,6 +42,7 @@ add_executable(parser_tests
     Parser/FunctionTypeTests.cpp
     Parser/EnumTests.cpp
     Parser/ErrorResultTests.cpp
+    Parser/TraitListTests.cpp
 )
 target_include_directories(parser_tests
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
@@ -97,6 +98,7 @@ add_executable(sema_tests
     Sema/ViewFnTests.cpp
     Sema/ImplTests.cpp
     Sema/TraitTests.cpp
+    Sema/TraitListTests.cpp
     Sema/BorrowedResultTests.cpp
     Sema/StructTests.cpp
     Sema/GenericStructTests.cpp
@@ -544,6 +546,7 @@ if(PAYKAN_TEST_SUITE_driver)
 add_executable(driver_tests
     Driver/DriverTests.cpp
     Driver/PkmTests.cpp
+    Driver/TraitListTests.cpp
     Driver/ScalingTests.cpp
 )
 target_compile_definitions(driver_tests

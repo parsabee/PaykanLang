@@ -2000,6 +2000,9 @@ private:
   TypeParamBounds Bounds;
   // `final class Name { ... }`: no class extends it.
   bool Final = false;
+  // `class B : A is Named + Into<int>`: the traits of its `is` list, as
+  // written.
+  std::vector<Type *> Traits;
 
 public:
   ClassDecl(SourceLocation loc, const std::string &internedName,
@@ -2035,6 +2038,9 @@ public:
   void setTypeParamBounds(TypeParamBounds b) { Bounds = std::move(b); }
   bool isFinal() const { return Final; }
   void setFinal(bool v = true) { Final = v; }
+  /// The traits its `is` list names, in order (empty for none).
+  const std::vector<Type *> &getTraits() const { return Traits; }
+  void setTraits(std::vector<Type *> traits) { Traits = std::move(traits); }
 
   static bool classof(const ASTNode *N) { return N->getKind() == NK_ClassDecl; }
 };
@@ -2055,6 +2061,7 @@ class StructDecl : public Decl {
   std::vector<FuncDecl *> Methods; // the `impl` blocks' (Sema)
   std::vector<const std::string *> TypeParams;
   TypeParamBounds Bounds;
+  std::vector<Type *> Traits; // its `is` list, as written
 
 public:
   StructDecl(SourceLocation loc, const std::string &internedName,
@@ -2082,6 +2089,9 @@ public:
   bool isGeneric() const { return !TypeParams.empty(); }
   const TypeParamBounds &getTypeParamBounds() const { return Bounds; }
   void setTypeParamBounds(TypeParamBounds b) { Bounds = std::move(b); }
+  /// The traits its `is` list names, in order (empty for none).
+  const std::vector<Type *> &getTraits() const { return Traits; }
+  void setTraits(std::vector<Type *> traits) { Traits = std::move(traits); }
 
   static bool classof(const ASTNode *N) {
     return N->getKind() == NK_StructDecl;
@@ -2166,6 +2176,11 @@ public:
 
   /// Append an instantiated function (Sema).
   void addFuncDecl(FuncDecl *fn) { FuncDecls.push_back(fn); }
+  /// Replace the `impl` blocks (Sema: with those of the `is` lists,
+  /// listImpls).
+  void setImplDecls(std::vector<ImplDecl *> impls) {
+    ImplDecls = std::move(impls);
+  }
   /// Replace the concrete class list (Sema: hand-written classes plus the
   /// instantiations, ordered for the lowering; see Sema::injectInstantiations).
   void setClassDecls(std::vector<ClassDecl *> decls) {
@@ -2508,6 +2523,7 @@ class EnumDecl : public Decl {
   std::vector<std::vector<VarDecl *>> Payloads;
   std::vector<const std::string *> TypeParams; // a generic enum's, interned
   TypeParamBounds Bounds;
+  std::vector<Type *> Traits; // its `is` list, as written
 
 public:
   EnumDecl(SourceLocation loc, const std::string &internedName,
@@ -2528,6 +2544,10 @@ public:
   bool isGeneric() const { return !TypeParams.empty(); }
   const TypeParamBounds &getTypeParamBounds() const { return Bounds; }
   void setTypeParamBounds(TypeParamBounds b) { Bounds = std::move(b); }
+  /// The traits its `is` list names, in order (empty for none): an enum
+  /// has no `impl` blocks, so Sema checks them itself (checkEnumTraits).
+  const std::vector<Type *> &getTraits() const { return Traits; }
+  void setTraits(std::vector<Type *> traits) { Traits = std::move(traits); }
 
   const std::string &getName() const { return *Name; }
   const std::vector<const std::string *> &getVariants() const {
@@ -2564,6 +2584,9 @@ class ImplDecl : public Decl {
   // `impl !Sendable for T {}` (#378): the type does not implement the
   // trait, which its structure would give it.
   bool Negative = false;
+  // The block an entry of a class's or struct's `is` list stands for
+  // (listImpls): no source writes it.
+  bool ListEntry = false;
 
 public:
   ImplDecl(SourceLocation loc, const std::string &internedTypeName,
@@ -2584,6 +2607,12 @@ public:
   void setTypeParamBounds(TypeParamBounds b) { Bounds = std::move(b); }
   bool isNegative() const { return Negative; }
   void setNegative(bool v) { Negative = v; }
+  /// Whether it is the empty `impl Trait for Type {}` an entry of the type's
+  /// `is` list stands for, located at the entry (listImpls): what the
+  /// written block would be, but that a trait the type has by its
+  /// structure, built in or from a superclass is a claim Sema checks.
+  bool isListEntry() const { return ListEntry; }
+  void setListEntry(bool v) { ListEntry = v; }
 
   static bool classof(const ASTNode *N) { return N->getKind() == NK_ImplDecl; }
 };
@@ -2634,6 +2663,40 @@ public:
     return N->getKind() == NK_ErrorSetDecl;
   }
 };
+
+// -- `is` lists (docs/language/06-traits.md)
+//
+// `class B : A is Named + Into<int> { ... }` declares the traits in the
+// type's header.  Each entry means what an empty `impl Named for B {}`
+// written right after the declaration means, and a class's or struct's is
+// that block (ImplDecl::isListEntry), which Sema adds to the unit's blocks
+// (listImpls); an enum's, which has no blocks, Sema checks itself.  The
+// declaration keeps the list as written, for the printer, the interchange
+// format and the formatter.
+
+/// The `is` list of a class, struct or enum declaration; empty for any
+/// other declaration.
+const std::vector<Type *> &traitListOf(const Decl *d);
+
+/// Whether trait annotations @p a, of a block or declaration whose type
+/// parameters are @p aParams, and @p b, of one whose are @p bParams, are
+/// spelled the same, each type parameter by its position (`Into<T>` of a
+/// `class Box<T>` is `Into<U>` of an `impl ... for Box<U>`).
+bool sameTraitSpelling(ASTContext &ctx, Type *a,
+                       const std::vector<const std::string *> &aParams, Type *b,
+                       const std::vector<const std::string *> &bParams);
+
+/// @p impls, the unit's blocks in source order, with the blocks the `is`
+/// lists of @p decls (classes and structs) stand for, each located at its
+/// entry and placed where its declaration is written: the unit as it would
+/// be with each list written as empty `impl ... for` blocks right after the
+/// declaration.  An entry that names the trait an `impl ... for` block of
+/// the type names (sameTraitSpelling) stands for none, as the trait is
+/// declared once (Sema reports it when the block is bounded), and so does
+/// one that repeats an earlier entry of its list (Sema reports it).
+std::vector<ImplDecl *> listImpls(ASTContext &ctx,
+                                  const std::vector<ImplDecl *> &impls,
+                                  const std::vector<const Decl *> &decls);
 
 // Array literal expression: `[a, b, c]`, or `[v; n]`, `n` copies of one
 // value (`n` an integer literal).

@@ -15,6 +15,9 @@ The layout:
 - A class's or struct's fields are on lines of their own.
 - An enum is on one line when it fits in COL (40) characters, else one
   variant per line (a variant's fields, `B(x: int, s: Str)`, on its line).
+- A class's, struct's or enum's header with an `is` list, and a class's
+  without a body, is spaced one way, `class X<T: A> : Base is Named + B {`
+  and `class B : A is T;`; one that does not fit breaks before a `+`.
 - A declaration or statement with a comment inside, or with a string
   literal split across lines (adjacent pieces, `"one "` then `"literal"` on
   the next line: docs/grammar.md), is kept as it was written.
@@ -121,6 +124,62 @@ def flatten(toks):
         out.append(t.text)
         prev = t
     return "".join(out)
+
+
+HEADER_TIGHT_BEFORE = {",", ";", ">", ")", "]", "?", "::"}
+HEADER_TIGHT_AFTER = {"<", "(", "[", "::"}
+# What a header is made of; any other token keeps the spaces it was written
+# with.
+HEADER_OPS = HEADER_TIGHT_BEFORE | HEADER_TIGHT_AFTER | {":", "+", "->"}
+
+
+def header(toks):
+    """A type declaration's header @p toks (no comments) on one line:
+    `class X<T: A + B> : Base is Named + Into<int>`, a superclass's `:`
+    spaced and a bound's not, nothing inside a type argument list's angle
+    brackets, a space after each comma and around each `+`."""
+    out = ""
+    angles = 0
+    prev = None
+    for t in toks:
+        x = t.text
+        if prev is not None:
+            if any(u.kind == "op" and u.text not in HEADER_OPS
+                   for u in (t, prev)):
+                if t.ws or t.nl:
+                    out += " "
+            elif x in HEADER_TIGHT_BEFORE or prev.text in HEADER_TIGHT_AFTER:
+                pass
+            elif x == "<" and prev.kind == "word":
+                pass
+            elif x == ":" and angles:
+                pass
+            else:
+                out += " "
+        out += x
+        if x == "<":
+            angles += 1
+        elif x == ">":
+            angles -= 1
+        prev = t
+    return out
+
+
+def has_trait_list(toks):
+    """Whether the header @p toks of a type declaration has an `is` list:
+    `is` after its name, outside angle brackets."""
+    words = [t for t in toks if t.kind != "com"]
+    name = next((k + 1 for k, t in enumerate(words)
+                 if t.text in ("class", "struct", "enum")), len(words))
+    angles = 0
+    for k, t in enumerate(words):
+        if t.text == "<":
+            angles += 1
+        elif t.text == ">":
+            angles -= 1
+        elif k > name and not angles and t.text == "is":
+            return True
+    return False
 
 
 def verbatim(toks, ind):
@@ -564,6 +623,9 @@ class Formatter:
         return self.with_trail(self.expanded(item, ind, kind, ctx), item)
 
     def simple(self, item, ind, kind):
+        if kind == "type":
+            # A class without a body, `class B : A is T;`.
+            return best_rows(header(self.span(item)), ind, ind + CONT)
         flat = flatten(self.span(item))
         if ind + len(flat) <= WIDTH:
             return [" " * ind + flat]
@@ -623,6 +685,9 @@ class Formatter:
                 cur = "}"
             else:
                 text = self.flat_run(p)
+                if kind == "type" and p is item.parts[0] and \
+                        has_trait_list([self.tok(i) for i in p]):
+                    text = header([self.tok(i) for i in p])
                 if cur and not text.startswith((";", ".")):
                     cur += " "
                 cur += text
@@ -634,8 +699,10 @@ class Formatter:
         """One line when it fits in a column and holds no comment, else a
         variant per line."""
         b = next(p for p in item.parts if isinstance(p, Block))
-        head = flatten([self.tok(i) for r in item.parts
-                        if not isinstance(r, Block) for i in r])
+        head_toks = [self.tok(i) for r in item.parts
+                     if not isinstance(r, Block) for i in r]
+        head = header(head_toks) if has_trait_list(head_toks) \
+            else flatten(head_toks)
         inner = self.toks[b.first + 1:b.last]
         if not any(t.kind == "com" for t in inner):
             one = " " * ind + head + " { " + flatten(inner) + " }"

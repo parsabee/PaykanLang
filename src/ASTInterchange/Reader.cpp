@@ -810,13 +810,45 @@ private:
     return true;
   }
 
+  /// A declaration's `(is TYPE...)`, when it has one, into @p out: at least
+  /// one trait.  An entry is where it is written, as the recursive-descent
+  /// frontend makes it: a name, a builtin type's too (`is int`, which Sema
+  /// says is no trait), is a class type stub at its location.
+  bool traitList(Fields &f, std::vector<Type *> &out) {
+    const SExpr *l = f.optionalList("is");
+    if (!l)
+      return true;
+    if (l->Items.empty())
+      return fail(*l, "(is) needs at least one trait"), false;
+    Nested inner(*this, *l);
+    if (!inner.ok())
+      return false;
+    for (const SExpr &item : l->Items) {
+      if (item.K != SExpr::List)
+        return fail(item, "expected a trait: (named-type ...) or "
+                          "(generic-type ...)"),
+               false;
+      Type *t = type(item);
+      if (!t)
+        return false;
+      if (item.Text == "named-type" && !t->getLocation().isValid()) {
+        Fields nf(*this, item);
+        SourceLocation at = nf.location();
+        t = Ctx.make<ClassType>(at, intern(typeName(t)), nullptr);
+      }
+      out.push_back(t);
+    }
+    return true;
+  }
+
   StructDecl *structDecl(const SExpr &e) {
     Fields f(*this, e);
     SourceLocation loc = f.location();
     const std::string *name = f.name("the struct's name");
     std::vector<const std::string *> params;
     TypeParamBounds bounds;
-    if (!name || !typeParams(f, params, bounds))
+    std::vector<Type *> traits;
+    if (!name || !typeParams(f, params, bounds) || !traitList(f, traits))
       return nullptr;
     std::vector<VarDecl *> fields;
     const SExpr *fl = f.list("fields");
@@ -847,6 +879,7 @@ private:
     auto *sd =
         Ctx.make<StructDecl>(loc, *name, std::move(fields), std::move(params));
     sd->setTypeParamBounds(std::move(bounds));
+    sd->setTraits(std::move(traits));
     return sd;
   }
 
@@ -985,6 +1018,9 @@ private:
       if (params.empty())
         return fail(tl, "(type-params) of an enum needs a name"), nullptr;
     }
+    std::vector<Type *> traits;
+    if (!traitList(f, traits))
+      return nullptr;
     std::vector<const std::string *> variants;
     std::vector<std::vector<VarDecl *>> payloads;
     while (!f.atEnd()) {
@@ -1025,6 +1061,7 @@ private:
     auto *ed = Ctx.make<EnumDecl>(loc, *name, std::move(variants),
                                   std::move(payloads), std::move(params));
     ed->setTypeParamBounds(std::move(bounds));
+    ed->setTraits(std::move(traits));
     return ed;
   }
 
@@ -1086,7 +1123,8 @@ private:
         name ? f.optionalName("the superclass", NameKind::Path) : nullptr;
     std::vector<const std::string *> params;
     TypeParamBounds bounds;
-    if (!super || !typeParams(f, params, bounds))
+    std::vector<Type *> traits;
+    if (!super || !typeParams(f, params, bounds) || !traitList(f, traits))
       return nullptr;
     std::vector<VarDecl *> fields;
     std::vector<FuncDecl *> methods;
@@ -1120,6 +1158,7 @@ private:
                                    std::move(methods), std::move(params));
     cd->setTypeParamBounds(std::move(bounds));
     cd->setFinal(final != nullptr);
+    cd->setTraits(std::move(traits));
     return cd;
   }
 
