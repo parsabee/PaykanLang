@@ -248,7 +248,7 @@ A parameter bounded by a trait other than `Copyable` (`K is Hashable`, `T is Sho
 `T is ValueType`) is an archetype too, which meets the bound, whatever another archetype makes
 of its type arguments (`B is Into<Other<A>>` of an `Other<W is Copyable>`). Its copies are
 checked the same way: a value type that holds a unique object is move-only, so
-`twice<T is ValueType>` copies only with `T is ValueType + Copyable`.
+`twice<T is ValueType>` copies only with `T is ValueType and Copyable`.
 
 A parameter bounded `Copyable` copies, so it is given a type that meets its bounds instead
 (`int`, `float`, `bool` or `Str`). A template whose `Copyable` parameter none of these meets is

@@ -4095,7 +4095,7 @@ TEST(Pkm, AStandInNamedLikeAFunctionLeavesTheFunction) {
       dir / "lib" / "fns.pkn",
       "import ::result as res;\n"
       "fn Result<T, E>(x: T, e: E) -> T { return x; }\n"
-      "fn other<T is Copyable + ValueType, U>(r: view res::Result<T, int>, "
+      "fn other<T is Copyable and ValueType, U>(r: view res::Result<T, int>, "
       "u: U) -> U { return u; }\n"
       "fn one() -> int { return Result<int, int>(1, 2); }\n");
   auto paykan = [&](const std::string &args) {
@@ -6397,17 +6397,17 @@ TEST(Pkm, TraitListsReachAnImporter) {
             "impl IoError {\n"
             "  view fn message() -> Str => \"io \" + Str(self.code);\n}\n"
             "class NotFound : IoError;\n"
-            "struct Point is Copyable + Named { x: int; y: int; }\n"
+            "struct Point is Copyable and Named { x: int; y: int; }\n"
             "impl Point {\n  view fn name() -> Str => \"point\";\n}\n"
-            "class Node is Cloneable + Named { key: int; }\n"
+            "class Node is Cloneable and Named { key: int; }\n"
             "impl Node {\n"
             "  view fn name() -> Str => \"node \" + Str(self.key);\n}\n"
             "class Box<T is Showable> is Named { v: T; }\n"
             "impl Box<T is Showable> {\n"
             "  view fn name() -> Str => \"box \" + Str(self.v);\n}\n"
-            "struct Pair<T> is Copyable + Named { a: T; b: T; }\n"
+            "struct Pair<T> is Copyable and Named { a: T; b: T; }\n"
             "impl Pair<T> {\n  view fn name() -> Str => \"pair\";\n}\n"
-            "enum Color is Copyable + Showable { Red, Green }\n" +
+            "enum Color is Copyable and Showable { Red, Green }\n" +
                 tail);
   writeFile(dir / "blocks" / "shapes.pkn",
             "trait Named { view fn name() -> Str; }\n"

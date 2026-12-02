@@ -117,7 +117,7 @@ enum Signal { Only }   // a single-variant enum is valid
 - An enum cannot have an `impl` block (`an 'impl' block for an enum is not supported yet`).
 - A variant may have fields: `Circle(r: float)` ([Variants With Fields](#variants-with-fields)).
 - After its name and type parameters, the header may end with `is` and a list of traits,
-  `enum Suit is Copyable + Showable { ... }` ([Listing traits](06-traits.md#listing-traits-is)).
+  `enum Suit is Copyable and Showable { ... }` ([Listing traits](06-traits.md#listing-traits-is)).
   A built-in trait there is a claim, which compiles when it is true and is otherwise an error
   naming the reason (`enum 'Shape' is not 'Copyable': its field 's' of variant 'Named' has
   type 'Str', which is not Copyable`); a generic enum's is checked per instance. A trait

@@ -476,11 +476,12 @@ TEST(Generics, MemberWithoutTheCallIsAVariant) {
                    .Ok);
 }
 
-// ─── bounds: `<T is A + B>` ─────────────────────────────────────────────────
+// ─── bounds: `<T is A and B>`
+// ─────────────────────────────────────────────────
 
 namespace {
 
-/// Each parameter's bounds as spelled: "T is A + B", or "T".
+/// Each parameter's bounds as spelled: "T is A and B", or "T".
 std::vector<std::string> boundsOf(const std::vector<const std::string *> &ps,
                                   const TypeParamBounds &bs) {
   std::vector<std::string> out;
@@ -488,7 +489,7 @@ std::vector<std::string> boundsOf(const std::vector<const std::string *> &ps,
     std::string s = *ps[i];
     if (i < bs.size())
       for (size_t j = 0; j < bs[i].size(); ++j)
-        s += (j ? " + " : " is ") + typeName(bs[i][j]);
+        s += (j ? " and " : " is ") + typeName(bs[i][j]);
     out.push_back(s);
   }
   return out;
@@ -576,13 +577,13 @@ fn main() -> int { return 0; }
             (Spelled{"K is Copyable", "V"}));
 }
 
-// Several traits are joined by `+`, a comma always separates parameters,
+// Several traits are joined by `and`, a comma always separates parameters,
 // and a bound may name another parameter of the same list.
-TEST(Generics, BoundsJoinedByPlusAndNamingAnotherParameter) {
+TEST(Generics, BoundsJoinedByAndNamingAnotherParameter) {
   auto [ok, driver] = parse(R"(
-fn f<T is Showable + Into<int> + Hashable, U>(x: view T) -> int { return 0; }
+fn f<T is Showable and Into<int> and Hashable, U>(x: view T) -> int { return 0; }
 fn g<T, C is Into<T>>(c: view C) -> int { return 0; }
-fn h<A, B is Into<Other<A>> + Showable, C is Conv<(A, B)>>() {}
+fn h<A, B is Into<Other<A>> and Showable, C is Conv<(A, B)>>() {}
 fn main() -> int { return 0; }
 )");
   ASSERT_TRUE(ok);
@@ -594,21 +595,21 @@ fn main() -> int { return 0; }
   ASSERT_NE(g, nullptr);
   ASSERT_NE(h, nullptr);
   EXPECT_EQ(boundsOf(f->getTypeParams(), f->getTypeParamBounds()),
-            (Spelled{"T is Showable + Into<int> + Hashable", "U"}));
+            (Spelled{"T is Showable and Into<int> and Hashable", "U"}));
   EXPECT_EQ(boundsOf(g->getTypeParams(), g->getTypeParamBounds()),
             (Spelled{"T", "C is Into<T>"}));
   EXPECT_EQ(
       boundsOf(h->getTypeParams(), h->getTypeParamBounds()),
-      (Spelled{"A", "B is Into<Other<A>> + Showable", "C is Conv<(A, B)>"}));
+      (Spelled{"A", "B is Into<Other<A>> and Showable", "C is Conv<(A, B)>"}));
 }
 
 // The `is` inside `<...>` bounds a parameter; the one after the header is
-// the type's own list, joined by `+` the same way.
+// the type's own list, joined by `and` the same way.
 TEST(Generics, BoundsBesideTheHeadersList) {
   auto [ok, driver] = parse(R"(
 class Base<T> { n: int; }
-class Box<T is Named + Showable> : Base is Showable + Into<T> { v: T; }
-struct P<A is Copyable, B> is Copyable + Conv<A> { a: A; b: B; }
+class Box<T is Named and Showable> : Base is Showable and Into<T> { v: T; }
+struct P<A is Copyable, B> is Copyable and Conv<A> { a: A; b: B; }
 enum M<T is Copyable> is Copyable { Just(v: T), Nothing }
 class Bare<T is Named> : Base is Named;
 fn main() -> int { return 0; }
@@ -618,7 +619,7 @@ fn main() -> int { return 0; }
   ASSERT_EQ(tu->getGenericClassDecls().size(), 3u);
   const ClassDecl *box = tu->getGenericClassDecls()[1];
   EXPECT_EQ(boundsOf(box->getTypeParams(), box->getTypeParamBounds()),
-            (Spelled{"T is Named + Showable"}));
+            (Spelled{"T is Named and Showable"}));
   EXPECT_EQ(box->getSuperClassName(), "Base");
   ASSERT_EQ(box->getTraits().size(), 2u);
   EXPECT_EQ(typeName(box->getTraits()[0]), "Showable");
@@ -703,7 +704,8 @@ TEST(Generics, AColonBoundIsASyntaxError) {
 }
 
 // A trait's type parameters take no bounds, and `is` there says so; a
-// bound needs a trait after `is` and after each `+`.
+// bound needs a trait after `is` and after each `and`, and `+` does not
+// join traits.
 TEST(Generics, MalformedBoundsAreRejected) {
   struct Case {
     const char *Src;
@@ -715,8 +717,20 @@ TEST(Generics, MalformedBoundsAreRejected) {
                 "parameters cannot have bounds"},
            Case{"fn f<T is>() {}", "1:10: error: unexpected '>'; expected a "
                                    "type"},
-           Case{"fn f<T is Named +>() {}",
-                "1:18: error: unexpected '>'; expected a type"},
+           Case{"fn f<T is Named and>() {}",
+                "1:20: error: unexpected '>'; expected a type"},
+           Case{"fn f<T is Named + Showable>() {}",
+                "1:17: error: unexpected '+'; expected '>' to close the type "
+                "parameter list, ',' before another type parameter, or 'and' "
+                "before another trait"},
+           Case{"class B<T is Named + Showable, U> { v: T; }",
+                "1:20: error: unexpected '+'; expected '>' to close the type "
+                "parameter list, ',' before another type parameter, or 'and' "
+                "before another trait"},
+           Case{"impl Cloneable for Box<T is Named Showable> {}",
+                "1:35: error: unexpected identifier 'Showable'; expected '>' "
+                "to close the type parameter list, ',' before another type "
+                "parameter, or 'and' before another trait"},
            Case{"fn f<T is Named, >() {}",
                 "1:18: error: unexpected '>'; expected a type parameter "
                 "name"},

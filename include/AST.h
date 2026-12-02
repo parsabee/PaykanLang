@@ -565,7 +565,7 @@ ParamModes paramModes(const std::vector<Param> &params);
 // Forward declaration for FuncDecl body.
 class CompoundStmt;
 
-/// The traits each type parameter must implement (`<T is Showable + Eq>`), as
+/// The traits each type parameter must implement (`<T is Showable and Eq>`), as
 /// written: empty, or one (possibly empty) list per type parameter.
 using TypeParamBounds = std::vector<std::vector<Type *>>;
 
@@ -2000,7 +2000,7 @@ private:
   TypeParamBounds Bounds;
   // `final class Name { ... }`: no class extends it.
   bool Final = false;
-  // `class B : A is Named + Into<int>`: the traits of its `is` list, as
+  // `class B : A is Named and Into<int>`: the traits of its `is` list, as
   // written.
   std::vector<Type *> Traits;
 
@@ -2666,7 +2666,7 @@ public:
 
 // -- `is` lists (docs/language/06-traits.md)
 //
-// `class B : A is Named + Into<int> { ... }` declares the traits in the
+// `class B : A is Named and Into<int> { ... }` declares the traits in the
 // type's header.  Each entry means what an empty `impl Named for B {}`
 // written right after the declaration means, and a class's or struct's is
 // that block (ImplDecl::isListEntry), which Sema adds to the unit's blocks

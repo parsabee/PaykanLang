@@ -732,7 +732,7 @@ ImportDecl *Parser::parseImportDecl() {
 //               ( ":" modulePath )? traitList? ( "{" classMember* "}" | ";" )
 // classMember ::= varDecl ";" | funcDecl
 // typeParamList ::= typeParam ( "," typeParam )*
-// typeParam ::= IDENT ( "is" typeAnnotation ( "+" typeAnnotation )* )?
+// typeParam ::= IDENT ( "is" typeAnnotation ( "and" typeAnnotation )* )?
 //
 // `is` after a type parameter's name starts its bounds, as it starts a type
 // declaration's list after its header: a word of these two places only.
@@ -758,8 +758,15 @@ bool Parser::parseTypeParamList(std::vector<const std::string *> &out,
         if (!t)
           return false;
         traits.push_back(t);
-      } while (accept(Tok::Plus));
+      } while (accept(Tok::KwAnd));
       anyBound = true;
+      // What may follow a bound, as after an `is` list's entry.
+      if (!at(Tok::Comma) && !at(Tok::Greater)) {
+        errorAtCurrent("expected '>' to close the type parameter list, ',' "
+                       "before another type parameter, or 'and' before "
+                       "another trait");
+        return false;
+      }
     }
     if (bounds)
       bounds->push_back(std::move(traits));
@@ -932,7 +939,7 @@ ClassDecl *Parser::parseClassDecl() {
   if (!expect(Tok::LBrace, traits.empty()
                                ? "to open the class body, or ';' for a class "
                                  "without one"
-                               : "to open the class body, '+' before another "
+                               : "to open the class body, 'and' before another "
                                  "trait, or ';' for a class without a body"))
     return nullptr;
   if (!enterNesting())
@@ -998,7 +1005,7 @@ ClassDecl *Parser::parseClassDecl() {
   return cd;
 }
 
-// traitList ::= "is" typeAnnotation ( "+" typeAnnotation )*
+// traitList ::= "is" typeAnnotation ( "and" typeAnnotation )*
 //
 // `is` is a word of two places only, as `errors` is of the top level: a
 // type declaration's header, between its name, type parameters and
@@ -1024,7 +1031,7 @@ bool Parser::parseTraitList(std::vector<Type *> &out) {
     if (!t->getLocation().isValid())
       t = Ctx.make<ClassType>(span(start), intern(ast::typeName(t)), nullptr);
     out.push_back(t);
-  } while (accept(Tok::Plus));
+  } while (accept(Tok::KwAnd));
   return true;
 }
 
@@ -1072,7 +1079,7 @@ StructDecl *Parser::parseStructDecl() {
   SourceLocation open = cur().Loc;
   if (!expect(Tok::LBrace, traits.empty() ? "to open the struct body"
                                           : "to open the struct body, or "
-                                            "'+' before another trait"))
+                                            "'and' before another trait"))
     return nullptr;
   if (!enterNesting())
     return nullptr;
@@ -1145,7 +1152,7 @@ EnumDecl *Parser::parseEnumDecl() {
   if (atWordIs() && !parseTraitList(traits))
     return nullptr;
   if (!expect(Tok::LBrace, traits.empty() ? "to open the enum body"
-                                          : "to open the enum body, or '+' "
+                                          : "to open the enum body, or 'and' "
                                             "before another trait"))
     return nullptr;
 

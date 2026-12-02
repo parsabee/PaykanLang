@@ -86,11 +86,11 @@ const Pair kClasses{"classes", R"(import ::io;
 trait Named { view fn name() -> Str; }
 trait Sized { view fn size() -> int; }
 trait Conv<T> { view fn conv(x: view T) -> Self; }
-class A is Named + Showable + Conv<int> { n: int; view fn name() -> Str => "a"; }
+class A is Named and Showable and Conv<int> { n: int; view fn name() -> Str => "a"; }
 impl A {
   view fn conv(x: view int) -> A => A(x);
 }
-class B : A is Named + Sized + Sendable;
+class B : A is Named and Sized and Sendable;
 impl Sized for B {
   view fn size() -> int => self.n;
 }
@@ -134,11 +134,11 @@ fn main() -> int {
 // Structs: a trait met by an `impl` block, and the claims.
 const Pair kStructs{"structs", R"(import ::io;
 trait Named { view fn name() -> Str; }
-struct P is Named + Copyable + Showable + ValueType + Sendable { x: int; y: int; }
+struct P is Named and Copyable and Showable and ValueType and Sendable { x: int; y: int; }
 impl P {
   view fn name() -> Str => "p";
 }
-struct D is Deinitializable + Named { s: Str; }
+struct D is Deinitializable and Named { s: Str; }
 impl D {
   fn __deinit__() { io::println("bye " + self.s); }
   view fn name() -> Str => "d";
@@ -175,7 +175,7 @@ fn main() -> int {
 
 // Enums: their lists are claims.
 const Pair kEnums{"enums", R"(import ::io;
-enum Color is Copyable + Showable + Cloneable + Sendable { Red, Green }
+enum Color is Copyable and Showable and Cloneable and Sendable { Red, Green }
 enum Maybe<T> is Showable { Just(v: T), Nothing }
 fn main() -> int {
   let c = Color::Green;
@@ -201,12 +201,12 @@ fn main() -> int {
 const Pair kGenerics{"generics", R"(import ::io;
 trait Named { view fn name() -> Str; }
 trait Conv<T> { view fn conv(x: T) -> Self; }
-class Box<T is Showable> is Named + Conv<T> { v: T; }
+class Box<T is Showable> is Named and Conv<T> { v: T; }
 impl Box<T is Showable> {
   view fn name() -> Str => "box " + Str(self.v);
   view fn conv(x: T) -> Box<T> => Box<T>(move x);
 }
-struct Pair<A, B> is Named + Copyable { a: A; b: B; }
+struct Pair<A, B> is Named and Copyable { a: A; b: B; }
 impl Pair<A, B> {
   view fn name() -> Str => "pair";
 }

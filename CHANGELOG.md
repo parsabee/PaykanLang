@@ -15,7 +15,7 @@ samples/concurrency/README.md.
 
 - Traits in a type's header (docs/language/06-traits.md, "Listing traits: `is`"). A class,
   a struct or an enum lists the traits it implements after its name, type parameters and
-  superclass: `class Box<T> : Base is Named + Into<int> { ... }`, `struct Status is
+  superclass: `class Box<T> : Base is Named and Into<int> { ... }`, `struct Status is
   Raisable { ... }`, `enum Suit is Copyable { ... }`. Each entry means what an empty `impl
   Named for Box<T> {}` means: every method the trait requires is found in the body, an
   `impl` block or a superclass and checked as the block's would be, per instance for a
@@ -335,15 +335,15 @@ samples/concurrency/README.md.
   `paykan-logo-dark.svg` (the wordmark), `paykan-mark.svg` (the arrow alone) and
   `paykan-icon.svg` (the arrow on a tile, for avatars and icons); `paykan-logo.png` is a
   raster of the new wordmark.
-- **Breaking:** a type parameter's bounds are written after `is`, joined by `+` as a type's
-  `is` list is: `fn greet<T is Named>(x: view T)`, `class HashMap<K is Hashable, V>`, `fn
-  f<T is Showable + Into<int>>`, `impl Cloneable for _Heap<T is Cloneable> {}`, the same
-  wherever type parameters are declared. `<T: A>` no longer parses: it is a syntax error at
-  the `:`. The messages that advise a bound write it the new way (`'T' is not 'Copyable':
-  declare 'T is Copyable' to copy it`, `use a type parameter bounded by it: '<T is
-  Named>'`), and so do the AST dump and pkfmt; the AST interchange format and a module's
-  `.pkm` store bounds by their structure and do not change. The standard library, the
-  samples and the documentation use the new spelling (docs/language/13-generics.md,
+- **Breaking:** a type parameter's bounds are written after `is`, joined by `and` as a
+  type's `is` list is: `fn greet<T is Named>(x: view T)`, `class HashMap<K is Hashable,
+  V>`, `fn f<T is Showable and Into<int>>`, `impl Cloneable for _Heap<T is Cloneable> {}`,
+  the same wherever type parameters are declared. `<T: A>` no longer parses: it is a
+  syntax error at the `:`. The messages that advise a bound write it the new way (`'T' is
+  not 'Copyable': declare 'T is Copyable' to copy it`, `use a type parameter bounded by
+  it: '<T is Named>'`), and so do the AST dump and pkfmt; the AST interchange format and a
+  module's `.pkm` store bounds by their structure and do not change. The standard library,
+  the samples and the documentation use the new spelling (docs/language/13-generics.md,
   docs/grammar.md).
 - **Breaking:** `::error`'s types are renamed, ahead of the builtin error results (#396):
   `err::Error` is `err::Status` and `err::ErrorCode` is `err::Code`. Nothing else about them changes: the codes and their order, the
@@ -848,10 +848,10 @@ samples/concurrency/README.md.
   written; one with no place of its own (`A is int`) at its template, once for two that read
   the same (src/Sema: `checkBoundDecls`; tests/Sema/GenericsTests.cpp,
   `ABadBoundOfATemplateIsReportedOnceWhereItIsWritten`).
-- A trait written twice in a parameter's bounds (`fn f<G is Hashable + Hashable>`) was checked
-  twice where the template was used: an argument that did not implement it was one error said
-  twice, the same abort. The trait is one bound, and an argument that does not meet it one
-  error at the use (src/Sema: `checkBounds`; tests/Sema/GenericsTests.cpp,
+- A trait written twice in a parameter's bounds (`fn f<G is Hashable and Hashable>`) was
+  checked twice where the template was used: an argument that did not implement it was one
+  error said twice, the same abort. The trait is one bound, and an argument that does not
+  meet it one error at the use (src/Sema: `checkBounds`; tests/Sema/GenericsTests.cpp,
   `ARepeatedBoundIsMetOrNotOnce`).
 - The trait of a template's `impl` block was resolved once for each instance: a trait that
   names nothing (`impl Hashable<int> for Box<T>`, `impl Unknown for Box<T>`, `impl
@@ -890,9 +890,9 @@ samples/concurrency/README.md.
   makes of it, so a template's copy of `B` is reported, used or not, where the template went
   unchecked. Two checks of one annotation that fail alike (`p: (Pair<Node, N>, Pair<Node,
   N>)?`, an `impl` block's trait `(HPair<Pt, int>, HPair<Pt, bool>)`), and two bounds of a use
-  that make one failing type (`B is Conv<atomic A> + Into<atomic A>`), are one error, where they
-  were the same diagnostic twice, which a debug build of the compiler aborts on (src/Sema:
-  `checkBoundDecls`, `checkBoundTrait`, `checkBoundArgument`, `checkBounds`,
+  that make one failing type (`B is Conv<atomic A> and Into<atomic A>`), are one error,
+  where they were the same diagnostic twice, which a debug build of the compiler aborts on
+  (src/Sema: `checkBoundDecls`, `checkBoundTrait`, `checkBoundArgument`, `checkBounds`,
   `checkGrowingBounds`, `checkPendingBounds`; tests/Sema/GenericsTests.cpp,
   `ABoundThatNamesAParameterIsEachUsesAsItIsWritten`,
   `ABoundWrongWhateverItsParameterIsIsReportedWhereItIsWritten`,

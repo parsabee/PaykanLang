@@ -16,8 +16,8 @@ The layout:
 - An enum is on one line when it fits in COL (40) characters, else one
   variant per line (a variant's fields, `B(x: int, s: Str)`, on its line).
 - A class's, struct's or enum's header with an `is` list, and a class's
-  without a body, is spaced one way, `class X<T is A> : Base is Named + B {`
-  and `class B : A is T;`; one that does not fit breaks before a `+`.
+  without a body, is spaced one way, `class X<T is A> : Base is N and B {`
+  and `class B : A is T;`; one that does not fit breaks before an `and`.
 - A declaration or statement with a comment inside, or with a string
   literal split across lines (adjacent pieces, `"one "` then `"literal"` on
   the next line: docs/grammar.md), is kept as it was written.
@@ -130,14 +130,14 @@ HEADER_TIGHT_BEFORE = {",", ";", ">", ")", "]", "?", "::"}
 HEADER_TIGHT_AFTER = {"<", "(", "[", "::"}
 # What a header is made of; any other token keeps the spaces it was written
 # with.
-HEADER_OPS = HEADER_TIGHT_BEFORE | HEADER_TIGHT_AFTER | {":", "+", "->"}
+HEADER_OPS = HEADER_TIGHT_BEFORE | HEADER_TIGHT_AFTER | {":", "->"}
 
 
 def header(toks):
     """A type declaration's header @p toks (no comments) on one line:
-    `class X<T is A + B> : Base is Named + Into<int>`, a superclass's `:`
-    spaced, nothing inside a type argument list's angle brackets, a space
-    after each comma and around each `is` and `+`."""
+    `class X<T is A and B> : Base is Named and Into<int>`, a superclass's
+    `:` spaced, nothing inside a type argument list's angle brackets, a
+    space after each comma and around each `is` and `and`."""
     out = ""
     prev = None
     for t in toks:
@@ -336,7 +336,8 @@ def type_list_spaces(toks):
     """The indices of the spaces of @p toks (kind, text pairs) inside a type
     argument list (`pick<Str, int>(...)`, `Box<Pair<A, B>>`): a `<` right
     after a name, up to the `>` that closes it, with only types between.  A
-    line never breaks there."""
+    line never breaks there.  An `and` is no type: a bound's traits
+    (`<T is A and B>`) may break before it."""
     inside = set()
     k = 0
     while k < len(toks):
@@ -352,7 +353,8 @@ def type_list_spaces(toks):
                 angles += 1
             elif kind == "op" and text == ">":
                 angles -= 1
-            elif kind not in ("word", "num") and text not in TYPE_LIST_OPS:
+            elif kind not in ("word", "num") and text not in TYPE_LIST_OPS \
+                    or text == "and":
                 break
             j += 1
         if angles == 0:
@@ -365,9 +367,10 @@ def type_list_spaces(toks):
 
 def break_points(code):
     """(index, depth, priority) of each space of @p code where it may
-    break: 0 after a comma or `=`/`->`/`=>`, 1 before a binary operator, 2 any
-    other space, 9 after a keyword or a type annotation's `:`.  None inside
-    a type argument list."""
+    break: 0 after a comma or `=`/`->`/`=>`, 1 before a binary operator or
+    an `and` that joins traits (after an `is`: `<T is A and B>`, `is A and
+    B`), 2 any other space, 9 after a keyword or a type annotation's `:`.
+    None inside a type argument list."""
     toks = []   # (start, text, kind, depth)
     pos = depth = 0
     lexed = line_tokens(code)
@@ -379,6 +382,8 @@ def break_points(code):
             depth -= 1
         pos += len(text)
     typed = type_list_spaces(lexed)
+    first_is = next((k for k, t in enumerate(toks)
+                     if t[1] == "is" and t[2] == "word"), len(toks))
     out = []
     for k, (start, text, kind, d) in enumerate(toks):
         if kind != "ws" or k in typed:
@@ -391,7 +396,7 @@ def break_points(code):
             prio = 9
         elif prev[1] in AFTER:
             prio = 0
-        elif nxt[1] in BINARY:
+        elif nxt[1] in BINARY or nxt[1] == "and" and k > first_is:
             prio = 1
         else:
             prio = 2

@@ -674,7 +674,7 @@ impl Box<T> {
   }
 
   // What crosses into the task is the method's own to bound.
-  async view fn later<U is Sendable + Showable>(u: U) -> Str {
+  async view fn later<U is Sendable and Showable>(u: U) -> Str {
     return u.toString();
   }
 }

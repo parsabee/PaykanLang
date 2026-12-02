@@ -189,7 +189,7 @@ private:
   /// after a type parameter's name its bounds (`<T is Named>`).  It is an
   /// identifier everywhere else.
   bool atWordIs();
-  /// `is Trait + Trait<Arg>...` into @p out (at `is`).
+  /// `is Trait and Trait<Arg>...` into @p out (at `is`).
   bool parseTraitList(std::vector<ast::Type *> &out);
   /// Where a function is declared, which decides what follows its signature.
   enum class FuncKind {
@@ -204,8 +204,8 @@ private:
     StaticFn, ///< an `impl` block's `static fn`: a body
   };
   ast::FuncDecl *parseFuncDecl(FuncKind kind = FuncKind::Free);
-  /// Type parameters and, given @p bounds, their bounds (`T is Showable +
-  /// Eq`).
+  /// Type parameters and, given @p bounds, their bounds (`T is Showable
+  /// and Eq`).
   bool parseTypeParamList(std::vector<const std::string *> &out,
                           ast::TypeParamBounds *bounds);
   /// @p untyped: null when a parameter may leave out its type (a named

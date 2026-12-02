@@ -767,7 +767,7 @@ The rest of this chapter gives the precise rules.
   its own, whose parameters may take the name.
 - Construct with `ClassName(args)`, the arguments of its `__init__`.
 - After its name, type parameters and superclass, a class's header may end with `is` and the
-  traits it implements, `class Dog : Animal is Named + Cloneable { ... }` (see
+  traits it implements, `class Dog : Animal is Named and Cloneable { ... }` (see
   [Listing traits](06-traits.md#listing-traits-is)).
 
 ### A class without a body
