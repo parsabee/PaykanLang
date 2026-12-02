@@ -1202,18 +1202,58 @@ const std::vector<Type *> &traitListOf(const Decl *d) {
   return kNone;
 }
 
-bool sameTraitSpelling(ASTContext &ctx, Type *a,
-                       const std::vector<const std::string *> &aParams, Type *b,
-                       const std::vector<const std::string *> &bParams) {
+std::string traitSpelling(ASTContext &ctx, Type *t,
+                          const std::vector<const std::string *> &params) {
   // Each type parameter by its position, `#1`, which no name spells.
-  auto spelled = [&](Type *t, const std::vector<const std::string *> &ps) {
-    std::unordered_map<std::string, Type *> subst;
-    for (size_t i = 0; i < ps.size(); ++i)
-      subst[*ps[i]] = ctx.make<ClassType>(
-          t->getLocation(), ctx.intern("#" + std::to_string(i + 1)), nullptr);
-    return typeName(ASTCloner(ctx, std::move(subst)).cloneType(t));
-  };
-  return spelled(a, aParams) == spelled(b, bParams);
+  std::unordered_map<std::string, Type *> subst;
+  for (size_t i = 0; i < params.size(); ++i)
+    subst[*params[i]] = ctx.make<ClassType>(
+        t->getLocation(), ctx.intern("#" + std::to_string(i + 1)), nullptr);
+  return typeName(ASTCloner(ctx, std::move(subst)).cloneType(t));
+}
+
+std::vector<bool>
+repeatedEntries(ASTContext &ctx, const std::vector<Type *> &list,
+                const std::vector<const std::string *> &params) {
+  std::vector<bool> out;
+  out.reserve(list.size());
+  std::unordered_set<std::string> seen;
+  for (Type *t : list)
+    out.push_back(!seen.insert(traitSpelling(ctx, t, params)).second);
+  return out;
+}
+
+namespace {
+
+std::string arityAndSpelling(size_t arity, const std::string &spelling) {
+  return std::to_string(arity) + " " + spelling;
+}
+
+} // namespace
+
+TraitBlockIndex::TraitBlockIndex(ASTContext &ctx,
+                                 const std::vector<ImplDecl *> &impls) {
+  for (const ImplDecl *im : impls) {
+    if (!im->getTrait() || im->isNegative() || im->isListEntry())
+      continue;
+    const bool bounded = std::any_of(
+        im->getTypeParamBounds().begin(), im->getTypeParamBounds().end(),
+        [](const auto &bs) { return !bs.empty(); });
+    bool &any = Blocks[im->getTypeName()][arityAndSpelling(
+        im->getTypeParams().size(),
+        traitSpelling(ctx, im->getTrait(), im->getTypeParams()))];
+    any = any || bounded;
+  }
+}
+
+bool TraitBlockIndex::declares(const std::string &name, size_t arity,
+                               const std::string &spelling,
+                               bool boundedOnly) const {
+  auto of = Blocks.find(name);
+  if (of == Blocks.end())
+    return false;
+  auto it = of->second.find(arityAndSpelling(arity, spelling));
+  return it != of->second.end() && (!boundedOnly || it->second);
 }
 
 std::vector<ImplDecl *> listImpls(ASTContext &ctx,
@@ -1241,6 +1281,7 @@ std::vector<ImplDecl *> listImpls(ASTContext &ctx,
   order.reserve(byPosition.size());
   for (size_t i : byPosition)
     order.push_back(decls[i]);
+  const TraitBlockIndex blocks(ctx, impls);
   auto blocksOf = [&](const Decl *d, std::vector<ImplDecl *> &out) {
     const std::string *name = nullptr;
     const std::vector<const std::string *> *params = nullptr;
@@ -1255,22 +1296,12 @@ std::vector<ImplDecl *> listImpls(ASTContext &ctx,
     }
     // An `impl ... for` block of the type, bounded or not (Sema reports a
     // bounded one: the entry would declare the trait for every instance).
-    auto declared = [&](Type *entry) {
-      return std::any_of(impls.begin(), impls.end(), [&](ImplDecl *im) {
-        if (!im->getTrait() || im->isNegative() || im->isListEntry() ||
-            im->getTypeName() != *name ||
-            im->getTypeParams().size() != params->size())
-          return false;
-        return sameTraitSpelling(ctx, entry, *params, im->getTrait(),
-                                 im->getTypeParams());
-      });
-    };
     const std::vector<Type *> &list = traitListOf(d);
+    const std::vector<bool> repeated = repeatedEntries(ctx, list, *params);
     for (size_t i = 0; i < list.size(); ++i) {
-      bool repeated = false;
-      for (size_t j = 0; j < i && !repeated; ++j)
-        repeated = sameTraitSpelling(ctx, list[i], *params, list[j], *params);
-      if (repeated || declared(list[i]))
+      if (repeated[i] ||
+          blocks.declares(*name, params->size(),
+                          traitSpelling(ctx, list[i], *params), false))
         continue;
       auto *im =
           ctx.make<ImplDecl>(list[i]->getLocation(), *name,

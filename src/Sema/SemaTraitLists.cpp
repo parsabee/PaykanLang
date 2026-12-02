@@ -72,15 +72,13 @@ bool Sema::addListImpls(ast::TranslationUnit *tu) {
   // reported here too, and stands for no block either: the entry would
   // declare the trait for every instance, the block only for some.
   bool ok = true;
+  const ast::TraitBlockIndex blocks(Ctx, tu->getImplDecls());
   for (const ast::Decl *d : all) {
     const std::vector<ast::Type *> &list = ast::traitListOf(d);
     const auto &params = typeParamsOf(d);
+    const std::vector<bool> repeated = ast::repeatedEntries(Ctx, list, params);
     for (size_t i = 0; i < list.size(); ++i) {
-      bool repeated = false;
-      for (size_t j = 0; j < i && !repeated; ++j)
-        repeated =
-            ast::sameTraitSpelling(Ctx, list[i], params, list[j], params);
-      if (repeated) {
+      if (repeated[i]) {
         error(list[i]->getLocation(),
               std::string(declKindWord(d)) + " '" + nameOf(d) + "' lists '" +
                   typeName(list[i]) +
@@ -90,19 +88,8 @@ bool Sema::addListImpls(ast::TranslationUnit *tu) {
       }
       if (ast::isa<ast::EnumDecl>(d))
         continue; // an enum has no blocks
-      const bool bounded = std::any_of(
-          tu->getImplDecls().begin(), tu->getImplDecls().end(),
-          [&](const ast::ImplDecl *im) {
-            return im->getTrait() && !im->isNegative() && !im->isListEntry() &&
-                   im->getTypeName() == nameOf(d) &&
-                   im->getTypeParams().size() == params.size() &&
-                   std::any_of(im->getTypeParamBounds().begin(),
-                               im->getTypeParamBounds().end(),
-                               [](const auto &bs) { return !bs.empty(); }) &&
-                   ast::sameTraitSpelling(Ctx, list[i], params, im->getTrait(),
-                                          im->getTypeParams());
-          });
-      if (bounded) {
+      if (blocks.declares(nameOf(d), params.size(),
+                          ast::traitSpelling(Ctx, list[i], params), true)) {
         error(list[i]->getLocation(),
               std::string(declKindWord(d)) + " '" + nameOf(d) + "' lists '" +
                   typeName(list[i]) +
@@ -415,18 +402,16 @@ bool Sema::checkEnumTraits(const ast::EnumDecl *ed, ast::EnumType *et,
   bool ok = true;
   const auto &params = ed->getTypeParams();
   const std::vector<ast::Type *> &list = ed->getTraits();
+  // One that repeats an entry by its spelling was reported (addListImpls).
+  const std::vector<bool> repeated = ast::repeatedEntries(Ctx, list, params);
   for (size_t i = 0; i < list.size(); ++i) {
     ast::Type *entry = list[i];
     if (which != EnumEntries::All &&
         isEnumClaim(entry) != (which == EnumEntries::Claims))
       continue;
-    // One that repeats an entry by its spelling was reported (addListImpls).
-    bool repeated = false;
-    for (size_t j = 0; j < i && !repeated; ++j)
-      repeated = ast::sameTraitSpelling(Ctx, entry, params, list[j], params);
     // One that names no trait was reported, of its template
     // (checkEnumTraitNames).
-    if (repeated || BadEnumEntries.count(entry))
+    if (repeated[i] || BadEnumEntries.count(entry))
       continue;
     // Another module's own trait, which no importer resolves (#147), as
     // checkTraitImpl leaves an imported template's block.
@@ -482,11 +467,9 @@ bool Sema::checkEnumTraitNames(const ast::EnumDecl *ed) {
   bool ok = true;
   const auto &params = ed->getTypeParams();
   const std::vector<ast::Type *> &list = ed->getTraits();
+  const std::vector<bool> repeated = ast::repeatedEntries(Ctx, list, params);
   for (size_t i = 0; i < list.size(); ++i) {
-    bool repeated = false;
-    for (size_t j = 0; j < i && !repeated; ++j)
-      repeated = ast::sameTraitSpelling(Ctx, list[i], params, list[j], params);
-    if (repeated)
+    if (repeated[i])
       continue;
     // The block the entry would be, for checkImplTrait.
     auto *im = Ctx.make<ast::ImplDecl>(list[i]->getLocation(), ed->getName(),

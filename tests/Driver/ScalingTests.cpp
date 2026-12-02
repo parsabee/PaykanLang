@@ -566,3 +566,52 @@ TEST(Scaling, AnEnumReachedByManyPathsIsLookedIntoOnce) {
   ASSERT_EQ(t.ExitCode, 0) << t.Out;
   EXPECT_LT(t.Seconds, 1 * slowdown());
 }
+
+// An `is` list's entries were each compared with every `impl ... for` block
+// of the module, and with every entry before them, spelling both each time:
+// 4,000 listed classes with a block each took 1.05 s against the blocks'
+// 0.29 s, and one class listing 4,000 traits 5 s.  The blocks are indexed
+// by their type and the entries by their spelling now, each spelled once,
+// and a list takes what the blocks it stands for take.
+TEST(Scaling, AnIsListIsAsCheapAsItsBlocks) {
+  ScratchDir dir("lists");
+  const int n = 4000;
+  auto check = [&](const std::string &src) {
+    const std::string path = dir.write("lists.pkn", src);
+    return timed(std::string(kPaykan) + " --check-only " + path + " 2>&1");
+  };
+  const std::string traits = "trait Tag { }\n"
+                             "trait Named { view fn name() -> Str; }\n";
+  const std::string named =
+      "impl Named for C# { view fn name() -> Str { return \"c\"; } }\n";
+  std::string listed = traits, blocks = traits;
+  for (int k = 0; k < n; ++k) {
+    listed += numbered("class C# is Tag { }\n", k) + numbered(named.c_str(), k);
+    blocks += numbered("class C# { }\nimpl Tag for C# {}\n", k) +
+              numbered(named.c_str(), k);
+  }
+  const std::string main = "fn main() -> int { return 0; }\n";
+  Timed byBlocks = check(blocks + main);
+  ASSERT_EQ(byBlocks.ExitCode, 0) << byBlocks.Out.substr(0, 2000);
+  Timed byList = check(listed + main);
+  ASSERT_EQ(byList.ExitCode, 0) << byList.Out.substr(0, 2000);
+  EXPECT_LT(byList.Seconds, 1.5 * byBlocks.Seconds + 0.2 * slowdown())
+      << byBlocks.Seconds;
+  // One class that lists them all, and the same class with a block each.
+  std::string many, manyBlocks;
+  for (int k = 0; k < n; ++k)
+    many += numbered("trait T# { }\n", k);
+  manyBlocks = many + "class C { }\n";
+  many += "class C is T0";
+  for (int k = 1; k < n; ++k)
+    many += numbered(" and T#", k);
+  many += " { }\n";
+  for (int k = 0; k < n; ++k)
+    manyBlocks += numbered("impl T# for C {}\n", k);
+  Timed oneBlocks = check(manyBlocks + main);
+  ASSERT_EQ(oneBlocks.ExitCode, 0) << oneBlocks.Out.substr(0, 2000);
+  Timed oneList = check(many + main);
+  ASSERT_EQ(oneList.ExitCode, 0) << oneList.Out.substr(0, 2000);
+  EXPECT_LT(oneList.Seconds, 1.5 * oneBlocks.Seconds + 0.2 * slowdown())
+      << oneBlocks.Seconds;
+}

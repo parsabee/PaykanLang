@@ -2678,20 +2678,46 @@ public:
 /// other declaration.
 const std::vector<Type *> &traitListOf(const Decl *d);
 
-/// Whether trait annotations @p a, of a block or declaration whose type
-/// parameters are @p aParams, and @p b, of one whose are @p bParams, are
-/// spelled the same, each type parameter by its position (`Into<T>` of a
-/// `class Box<T>` is `Into<U>` of an `impl ... for Box<U>`).
-bool sameTraitSpelling(ASTContext &ctx, Type *a,
-                       const std::vector<const std::string *> &aParams, Type *b,
-                       const std::vector<const std::string *> &bParams);
+/// Trait annotation @p t, of a block or declaration whose type parameters
+/// are @p params, spelled with each type parameter by its position: two
+/// annotations are spelled the same when their spellings are equal
+/// (`Into<T>` of a `class Box<T>` is `Into<U>` of an `impl ... for
+/// Box<U>`).
+std::string traitSpelling(ASTContext &ctx, Type *t,
+                          const std::vector<const std::string *> &params);
+
+/// For each entry of @p list, an `is` list whose declaration's type
+/// parameters are @p params, whether an entry before it is spelled the same
+/// (traitSpelling).
+std::vector<bool>
+repeatedEntries(ASTContext &ctx, const std::vector<Type *> &list,
+                const std::vector<const std::string *> &params);
+
+/// The `impl ... for` blocks of a unit (not the ones an `is` list stands
+/// for, nor a negative one), by the type they are for, their number of type
+/// parameters and their trait's spelling (traitSpelling): what an `is`
+/// list's entry is compared with, each block spelled once.
+class TraitBlockIndex {
+public:
+  TraitBlockIndex(ASTContext &ctx, const std::vector<ImplDecl *> &impls);
+
+  /// Whether a block for type @p name with @p arity type parameters
+  /// declares a trait spelled @p spelling; only a bounded one (one whose
+  /// type parameters have bounds) when @p boundedOnly.
+  bool declares(const std::string &name, size_t arity,
+                const std::string &spelling, bool boundedOnly) const;
+
+private:
+  // Type name, then "ARITY SPELLING": whether a block of them is bounded.
+  std::unordered_map<std::string, std::unordered_map<std::string, bool>> Blocks;
+};
 
 /// @p impls, the unit's blocks in source order, with the blocks the `is`
 /// lists of @p decls (classes and structs) stand for, each located at its
 /// entry and placed where its declaration is written: the unit as it would
 /// be with each list written as empty `impl ... for` blocks right after the
 /// declaration.  An entry that names the trait an `impl ... for` block of
-/// the type names (sameTraitSpelling) stands for none, as the trait is
+/// the type names (traitSpelling) stands for none, as the trait is
 /// declared once (Sema reports it when the block is bounded), and so does
 /// one that repeats an earlier entry of its list (Sema reports it).
 std::vector<ImplDecl *> listImpls(ASTContext &ctx,
