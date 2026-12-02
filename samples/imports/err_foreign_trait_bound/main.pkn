@@ -5,7 +5,7 @@
 //   main.pkn:14:15: error: 'pets::wrap<int>' cannot be instantiated here: it
 //   uses 'pets::greet', which requires 'T' to implement trait 'Named' of
 //   module 'pets', and another module's traits are not supported yet (#147)
-//   pets.pkn:19:10: note: 'pets::greet' is used here
+//   pets.pkn:17:10: note: 'pets::greet' is used here
 import ::io;
 import pets;
 

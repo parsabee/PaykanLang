@@ -1000,17 +1000,20 @@ bool Sema::isCloneable(ast::Type *ty, std::string *why) {
   if (auto *ot = ast::dyn_cast<ast::OptionalType>(ty))
     return isCloneable(ot->getInnerType(), why);
   if (auto *ct = ast::dyn_cast<ast::ClassType>(ty)) {
-    if (hasBuiltinTraitImpl(ct, names::kTraitCloneable))
+    if (hasBuiltinTraitImpl(ct, names::kTraitCloneable) ||
+        ct == AssumedCloneable)
       return true;
     if (why && why->empty()) {
       // An instance whose template is Cloneable under a bound it does not
       // meet says so: there is no block to write for it.
       const std::string unmet =
           unmetBlockOf(ct->getName(), names::kMethodClone);
-      *why = !unmet.empty()
-                 ? unmet.substr(2) // past its ": "
-                 : "a class is Cloneable only with an 'impl Cloneable for " +
-                       ct->getName() + "' block";
+      std::string fix = isListFix(ct->getName(), names::kTraitCloneable);
+      if (!underivableField(ct).empty())
+        fix.clear(); // declared so, it could not derive its `clone`
+      *why = !unmet.empty() ? unmet.substr(2) // past its ": "
+                            : "a class is Cloneable only when declared so" +
+                                  (fix.empty() ? "" : ": " + fix);
     }
     return false;
   }

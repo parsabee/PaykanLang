@@ -1272,8 +1272,10 @@ bool Sema::populateImplMethods(ast::ClassDecl *cd, ast::ClassType *ct,
       // Reported, the method is still declared: its uses are not errors too.
       if (!whole)
         PendingCloneDerives.push_back({cd->getName(), ct, im->getLocation(),
-                                       CurrentOrigin, InstantiationStack});
-      else if (!checkCloneDerive(cd->getName(), ct, im->getLocation()))
+                                       im->isListEntry(), CurrentOrigin,
+                                       InstantiationStack});
+      else if (!checkCloneDerive(cd->getName(), ct, im->getLocation(),
+                                 im->isListEntry()))
         ok = false;
       auto *fn = Ctx.make<ast::FuncDecl>(
           im->getLocation(), Ctx.intern(names::kMethodClone),
@@ -1306,11 +1308,16 @@ bool Sema::checkOwnClone(const ast::ClassDecl *cd, ast::ClassType *ct) {
     if (LateImpls[i].Inst == ct->getName() &&
         isCloneableBlock(LateImpls[i].Impl))
       return true;
-  error(cd->getLocation(),
-        "class '" + cd->getName() + "' inherits 'Cloneable' from '" +
-            from->getName() + "', whose 'clone' makes a '" + from->getName() +
-            "': write 'impl Cloneable for " + cd->getName() +
-            " {}' to derive its own, or a 'clone' of its own");
+  std::string msg = "class '" + cd->getName() +
+                    "' inherits 'Cloneable' from '" + from->getName() +
+                    "', whose 'clone' makes a '" + from->getName() + "': ";
+  std::string fix = isListFix(cd->getName(), names::kTraitCloneable);
+  if (std::string field = underivableField(ct); !field.empty())
+    msg += "write a 'clone' of its own (it cannot derive one: " + field + ")";
+  else
+    msg += (fix.empty() ? "list 'Cloneable' in its declaration" : fix) +
+           " to derive its own, or write a 'clone' of its own";
+  error(cd->getLocation(), msg);
   return false;
 }
 
@@ -1522,7 +1529,7 @@ bool Sema::checkImplDecls(ast::TranslationUnit *tu) {
 }
 
 bool Sema::checkCloneDerive(const std::string &name, const ast::ClassType *ct,
-                            ast::SourceLocation loc) {
+                            ast::SourceLocation loc, bool listed) {
   // Every field, the superclasses' too, has a clone, or is the same object
   // (`shared`, `weak`) or a value (an `atomic` field gets a cell of its
   // own).
@@ -1536,9 +1543,11 @@ bool Sema::checkCloneDerive(const std::string &name, const ast::ClassType *ct,
             typeName(fty).find(names::kArchetypePrefix) != std::string::npos)) {
         std::string inner;
         isCloneable(fty, &inner);
-        std::string msg = "'impl Cloneable for ";
+        // An `is` entry's block is not one the program wrote.
+        std::string msg = listed ? "class '" : "'impl Cloneable for ";
         msg += name;
-        msg += " {}' cannot derive 'clone': its field '";
+        msg += listed ? "' cannot derive 'clone': its field '"
+                      : " {}' cannot derive 'clone': its field '";
         msg += fname;
         msg += "' ('";
         msg += qualifiedName(ct->findFieldQualifier(fname), fty);
@@ -1554,6 +1563,31 @@ bool Sema::checkCloneDerive(const std::string &name, const ast::ClassType *ct,
   return true;
 }
 
+std::string Sema::underivableField(const ast::ClassType *ct) {
+  // Undecided while a field's type is not whole (checkCloneDerive waits).
+  for (const ast::ClassType *c = ct; c; c = c->getSuperClass())
+    for (const auto &field : c->getFields())
+      if (!isWhole(field.second))
+        return "";
+  // As checkCloneDerive asks, with the class itself Cloneable.
+  const ast::ClassType *saved = std::exchange(AssumedCloneable, ct);
+  std::string why;
+  for (const ast::ClassType *c = ct; c && why.empty(); c = c->getSuperClass())
+    for (const auto &[fname, fty] : c->getFields()) {
+      const ast::Qualifier q = ct->findFieldQualifier(fname);
+      if (!ct->isWeakField(fname) && !ast::isa<ast::AtomicType>(fty) &&
+          !isCloneablePart(fty, q) &&
+          !(Archetypes &&
+            typeName(fty).find(names::kArchetypePrefix) != std::string::npos)) {
+        why = "its field '" + fname + "' ('" + qualifiedName(q, fty) +
+              "') has no clone";
+        break;
+      }
+    }
+  AssumedCloneable = saved;
+  return why;
+}
+
 bool Sema::checkPendingCloneDerives() {
   bool ok = true;
   std::vector<PendingCloneDerive> pending =
@@ -1563,7 +1597,7 @@ bool Sema::checkPendingCloneDerives() {
         std::exchange(InstantiationStack, std::move(p.Frames));
     {
       OriginSource inOrigin(*this, p.Origin);
-      if (!checkCloneDerive(p.Name, p.Class, p.Loc))
+      if (!checkCloneDerive(p.Name, p.Class, p.Loc, p.Listed))
         ok = false;
     }
     InstantiationStack = std::move(saved);

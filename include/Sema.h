@@ -444,6 +444,14 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// whose payloads are not Copyable is not yet.  When not, @p why (if
   /// given) names the part that is not.
   bool isCloneable(ast::Type *ty, std::string *why = nullptr);
+  /// The class whose `clone` underivableField asks about, Cloneable while it
+  /// asks: a field that holds the class itself has the clone being derived.
+  const ast::ClassType *AssumedCloneable = nullptr;
+  /// Why @p ct could not derive its `clone` if it were declared Cloneable:
+  /// "its field 'n' ('Node') has no clone"; empty when it could, or when a
+  /// field's type is not whole yet.  What decides whether listing
+  /// `Cloneable` is advice that compiles.
+  std::string underivableField(const ast::ClassType *ct);
   /// isCloneable of a part held with qualifier @p q: a `shared` reference
   /// or a handle is the same object in the clone.
   bool isCloneablePart(ast::Type *ty, ast::Qualifier q,
@@ -3488,6 +3496,19 @@ private:
   /// The declaration of @p req that @p block, an entry's (a template's, for
   /// an instance), would write: `view fn into(x: int) -> T`.
   std::string listAdvice(const ast::ImplDecl *block, const ast::FuncDecl *req);
+  /// The declaration of @p req with @p subst (`Self`, the trait's type
+  /// parameters) substituted: `view fn into(x: int) -> T`.
+  std::string signatureAdvice(const ast::FuncDecl *req, Subst subst);
+  /// The declaration of this unit's class or struct @p type, or of the
+  /// generic one whose instance it is (`Box<int>`); null for another
+  /// module's type or one the compiler declares.
+  const ast::Decl *ownTypeDecl(const std::string &type) const;
+  /// How to declare that @p type implements @p trait, advice that compiles
+  /// when applied literally: "declare it 'class B : A is Cloneable'", or
+  /// "add 'Cloneable' to B's 'is' list" when it has a list; empty when it is
+  /// not this unit's type (ownTypeDecl).
+  std::string isListFix(const std::string &type,
+                        const std::string &trait) const;
   /// Check the `is` list of enum @p ed for @p et, its enum (an instance of
   /// it, @p subst its type arguments): an enum has no `impl` blocks, so a
   /// built-in trait is a claim, a trait without methods is implemented, and
@@ -4214,14 +4235,17 @@ private:
     std::string Name;
     const ast::ClassType *Class;
     ast::SourceLocation Loc;
+    bool Listed; ///< the block of an `is` entry
     const ModuleTemplates *Origin;
     std::vector<InstantiationFrame> Frames;
   };
   std::vector<PendingCloneDerive> PendingCloneDerives;
   /// Whether the `clone` of `impl Cloneable for @p name {}` can be derived
   /// from the fields of @p ct: reported at @p loc when one has no clone.
+  /// @p listed: the block is an `is` entry's, which the message does not
+  /// quote.
   bool checkCloneDerive(const std::string &name, const ast::ClassType *ct,
-                        ast::SourceLocation loc);
+                        ast::SourceLocation loc, bool listed);
   bool checkPendingCloneDerives();
   /// How many of LateImpls joinLateImpls has done.
   size_t LateImplsDone = 0;

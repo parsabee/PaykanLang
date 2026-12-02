@@ -2894,9 +2894,9 @@ fn main() -> int { return 0; }
   EXPECT_EQ(inherits.ErrorCount, 1u) << inherits.Diagnostics;
   EXPECT_EQ(countOf(inherits.Diagnostics,
                     ":3:1: error: class 'Bx<Plain>' inherits 'Cloneable' from "
-                    "'Base', whose 'clone' makes a 'Base': write 'impl "
-                    "Cloneable for Bx<Plain> {}' to derive its own, or a "
-                    "'clone' of its own\n"),
+                    "'Base', whose 'clone' makes a 'Base': write a 'clone' of "
+                    "its own (it cannot derive one: its field 'v' ('Plain') "
+                    "has no clone)\n"),
             1u)
       << inherits.Diagnostics;
   EXPECT_TRUE(

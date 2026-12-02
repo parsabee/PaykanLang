@@ -14,19 +14,17 @@
 // expect-stdout: done
 import ::io;
 
-class NoFile {
+class NoFile is Raisable {
   name: Str;
 }
 impl NoFile {
   view fn message() -> Str { return "no file '" + self.name + "'"; }
 }
-impl Raisable for NoFile {}
 
-class Timeout {}
+class Timeout is Raisable;
 impl Timeout {
   view fn message() -> Str { return "timed out"; }
 }
-impl Raisable for Timeout {}
 
 async fn fetch(name: Str) -> Str ! NoFile {
   if name == "missing" || name == "gone" || name == "lost" {

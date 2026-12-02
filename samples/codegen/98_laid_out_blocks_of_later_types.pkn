@@ -79,11 +79,9 @@ impl Cloneable for Node<T: Cloneable> {
   view fn clone() -> Self { return Node<T>(None, self.v.clone()); }
 }
 
-class Shelf {
+class Shelf is Cloneable {
   k: Box<Key>?;
 }
-
-impl Cloneable for Shelf {}
 
 fn main() -> int {
   let b = Box<Key>(Key(1)).clone().clone();

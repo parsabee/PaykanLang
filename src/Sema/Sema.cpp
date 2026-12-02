@@ -4196,21 +4196,22 @@ ast::Type *Sema::ExprChecker::checkMethodCall(ast::MethodCallExpr *node) {
     // meet says so: there is no block to write for it.
     const std::string unmet =
         S.unmetBlockOf(ct->getName(), names::kMethodClone);
-    // (An instance has no block of its own: the block is its generic
-    // class's.)
+    // (An instance is declared by its generic class, whose list it has.)
     const size_t lt = ct->getName().find('<');
-    S.error(
-        node->getLocation(),
-        !unmet.empty()
-            ? "no method 'clone' on type '" + ct->getName() + "'" + unmet
-            : "class '" + ct->getName() + "' is not Cloneable: " +
-                  (lt == std::string::npos
-                       ? "write 'impl Cloneable for " + ct->getName() +
-                             " {}' to derive its 'clone', or write one"
-                       : "its generic class '" +
-                             Sema::displayName(ct->getName().substr(0, lt)) +
-                             "' has no 'impl Cloneable for' block (an "
-                             "empty one derives 'clone')"));
+    const std::string fix = S.isListFix(ct->getName(), names::kTraitCloneable);
+    const std::string field = S.underivableField(ct);
+    std::string why =
+        !field.empty() ? "it cannot derive a 'clone' (" + field + "): write one"
+        : !fix.empty() ? fix + " to derive its 'clone', or write one"
+        : lt == std::string::npos
+            ? "it is not declared Cloneable and has no 'clone'"
+            : "its generic class '" +
+                  Sema::displayName(ct->getName().substr(0, lt)) +
+                  "' is not declared Cloneable";
+    S.error(node->getLocation(),
+            !unmet.empty()
+                ? "no method 'clone' on type '" + ct->getName() + "'" + unmet
+                : "class '" + ct->getName() + "' is not Cloneable: " + why);
     return nullptr;
   }
   if (!method) {

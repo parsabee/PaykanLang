@@ -13,6 +13,31 @@ samples/concurrency/README.md.
 
 ### Added
 
+- Traits in a type's header (docs/language/06-traits.md, "Listing traits: `is`"). A class,
+  a struct or an enum lists the traits it implements after its name, type parameters and
+  superclass: `class Box<T> : Base is Named + Into<int> { ... }`, `struct Status is
+  Raisable { ... }`, `enum Suit is Copyable { ... }`. Each entry means what an empty `impl
+  Named for Box<T> {}` means: every method the trait requires is found in the body, an
+  `impl` block or a superclass and checked as the block's would be, per instance for a
+  generic type, and a missing one is reported at its entry with the method to write (`'B'
+  is 'Named' but has no method 'name': add 'view fn name() -> Str' in an 'impl B' block`).
+  A trait the type has by its structure (`Copyable`, `Sendable`, `ValueType`,
+  `Deinitializable`), built in or from a superclass may be listed as a claim, which the
+  compiler checks (`struct 'Person' is not 'Copyable': its field 'name' has type 'Str',
+  which is not Copyable`); `Cloneable` listed by a class keeps its rule, the compiler
+  writing its `clone`. `impl Trait for X { ... }` stays, the way to add a trait after the
+  declaration or keep its methods together, and a trait declared both ways is declared
+  once; with a bounded block, which declares it for some instances only, it is an error. A
+  class whose body would be empty may have `;` in place of it, with or without a list:
+  `class NotFound : IoError;`, `class B : A is Raisable;` (docs/language/05-classes.md, "A
+  class without a body"). `is` is contextual: a word of a declaration's header only, and
+  an identifier everywhere else. A program's PIR, a module's interface and its code are
+  those of the same program written with empty `impl ... for` blocks; the AST interchange
+  format has an `(is ...)` list. The standard library, the samples and the documentation
+  now use the lists, and the messages that told how to make a class Cloneable or a type
+  Raisable advise its list instead of an empty block (`class 'Node' is not Cloneable:
+  declare it 'class Node is Cloneable' to derive its 'clone', or write one`; `'Q' in error
+  set 'E' does not implement trait 'Raisable': add 'Raisable' to Q's 'is' list`).
 - Error results (#396; docs/language/20-errors.md, "Errors"). A function that can fail
   declares the errors it may end with after a `!` in its result type: `fn parse(s: view
   Str) -> int ! ParseError`, `-> Config ! Missing | BadNumber`, and `-> ! ReadOnly` for one

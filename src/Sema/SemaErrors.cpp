@@ -413,14 +413,29 @@ bool Sema::checkMemberRaisable(const PendingRaisable &p) {
   const std::string name = typeName(p.Member);
   std::string msg = "'" + name + "' in " + p.SetText +
                     " does not implement trait '" + names::kTraitRaisable + "'";
-  // The program's own class or struct can be given the block.
+  // The program's own class or struct can list the trait, and be given
+  // the methods it has not.
   if ((ast::isa<ast::ClassType>(p.Member) ||
        ast::isa<ast::StructType>(p.Member)) &&
       p.Member != Ctx.getStrTy() && p.Member != Ctx.getObjTy() &&
-      name.find(names::kQualSep) == std::string::npos &&
-      name.find('<') == std::string::npos && !ImportedTypeOrigins.count(name))
-    msg += std::string(": give it an 'impl ") + names::kTraitRaisable +
-           " for " + name + "' block";
+      name.find('<') == std::string::npos) {
+    const std::string fix = isListFix(name, names::kTraitRaisable);
+    auto t = Traits.find(names::kTraitRaisable);
+    if (!fix.empty() && t != Traits.end()) {
+      msg += ": " + fix;
+      auto *ct = ast::dyn_cast<ast::ClassType>(p.Member);
+      auto *st = ast::dyn_cast<ast::StructType>(p.Member);
+      std::string missing;
+      for (const ast::FuncDecl *req : t->second.Decl->getMethods())
+        if (!(ct ? ct->findMethod(req->getName())
+                 : st->findMethod(req->getName())))
+          missing +=
+              std::string(missing.empty() ? "" : "' and '") +
+              signatureAdvice(req, {{std::string(names::kSelfType), p.Member}});
+      if (!missing.empty())
+        msg += ", and add '" + missing + "' in an 'impl " + name + "' block";
+    }
+  }
   error(p.Loc, msg);
   return false;
 }

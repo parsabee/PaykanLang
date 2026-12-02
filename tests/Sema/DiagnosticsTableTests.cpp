@@ -1669,10 +1669,10 @@ fn main() -> int {
   return 0;
 }
 )pkn"},
-    {"`clone` of an instance of a generic class with no `impl Cloneable for` block",
+    {"`clone` of an instance of a generic class not declared Cloneable",
      By::Sema, "error",
-     "class 'List<Node>' is not Cloneable: its generic class 'List' has no 'impl Cloneable for' block (an empty one derives 'clone')",
-     R"pkn(class Node { key: int; }
+     "class 'List<Node>' is not Cloneable: declare it 'class List<T> is Cloneable' to derive its 'clone', or write one",
+     R"pkn(class Node is Cloneable { key: int; }
 class List<T> { v: T; }
 fn main() -> int {
   let l = List<Node>(Node(1));

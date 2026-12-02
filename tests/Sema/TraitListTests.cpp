@@ -462,6 +462,110 @@ fn main() -> int {
 )"));
 }
 
+// A message that tells how to make a type Cloneable or Raisable advises its
+// `is` list, keeping its header as written (a bodiless class's too), or
+// adding to the list it has; an `is` entry's block is never quoted as a
+// block the program wrote.
+TEST(TraitList, AdviceNamesTheList) {
+  auto r = semaCheck(R"(trait Named { view fn name() -> Str; }
+class Node { v: int; }
+class Holder is Cloneable { n: Node; }
+class Shape is Cloneable { v: int; }
+class Circle : Shape;
+class Sq : Shape is Named { view fn name() -> Str => "sq"; }
+final class Fin<T: Showable> : Shape { w: T; }
+impl Fin<T> { fn __init__(w: T) { __super__(0); self.w = move w; } }
+class Q { v: int; }
+struct R { v: int; }
+impl R { view fn message() -> Str => "r"; }
+class W is Named { view fn name() -> Str => "w"; }
+errors E = Q | R | W;
+class Gen<T> { v: T; }
+impl Gen<T> { fn __init__(v: T) { self.v = move v; } }
+class Bad { n: Node; }
+class Link { next: Link?; }
+fn main() -> int {
+  let m = Node(1).clone();
+  let g = Gen(1).clone();
+  let b = Bad(Node(1)).clone();
+  let l = Link(None).clone();
+  let f = Fin<int>(1);
+  return 0;
+}
+)");
+  expectAll(
+      r,
+      {":5:1: error: class 'Circle' inherits 'Cloneable' from 'Shape', whose "
+       "'clone' makes a 'Shape': declare it 'class Circle : Shape is "
+       "Cloneable' to derive its own, or write a 'clone' of its own",
+       ":6:1: error: class 'Sq' inherits 'Cloneable' from 'Shape', whose "
+       "'clone' makes a 'Shape': add 'Cloneable' to Sq's 'is' list to derive "
+       "its own, or write a 'clone' of its own",
+       ":7:1: error: class 'Fin<int>' inherits 'Cloneable' from 'Shape', "
+       "whose 'clone' makes a 'Shape': declare it 'final class Fin<T: "
+       "Showable> : Shape is Cloneable' to derive its own",
+       ":3:17: error: class 'Holder' cannot derive 'clone': its field 'n' "
+       "('Node') has no clone: a class is Cloneable only when declared so: "
+       "declare it 'class Node is Cloneable'; write the 'clone' instead",
+       ":13:12: error: 'Q' in error set 'E' does not implement trait "
+       "'Raisable': declare it 'class Q is Raisable', and add 'view fn "
+       "message() -> Str' in an 'impl Q' block",
+       ":13:16: error: 'R' in error set 'E' does not implement trait "
+       "'Raisable': declare it 'struct R is Raisable'\n",
+       ":13:20: error: 'W' in error set 'E' does not implement trait "
+       "'Raisable': add 'Raisable' to W's 'is' list, and add 'view fn "
+       "message() -> Str' in an 'impl W' block",
+       ":19:11: error: class 'Node' is not Cloneable: declare it 'class Node "
+       "is Cloneable' to derive its 'clone', or write one",
+       ":20:11: error: class 'Gen<int>' is not Cloneable: declare it 'class "
+       "Gen<T> is Cloneable' to derive its 'clone', or write one",
+       // Declared so, it could not derive one.
+       ":21:11: error: class 'Bad' is not Cloneable: it cannot derive a "
+       "'clone' (its field 'n' ('Node') has no clone): write one",
+       // Its own field is the clone being derived.
+       ":22:11: error: class 'Link' is not Cloneable: declare it 'class Link "
+       "is Cloneable' to derive its 'clone', or write one"});
+  EXPECT_EQ(r.Diagnostics.find("impl Cloneable for"), std::string::npos)
+      << r.Diagnostics;
+  EXPECT_EQ(r.Diagnostics.find("impl Raisable for"), std::string::npos)
+      << r.Diagnostics;
+  // An `impl Cloneable for` block the program wrote is quoted as before.
+  r = semaCheck(R"(class Node { v: int; }
+class Holder { n: Node; }
+impl Cloneable for Holder {}
+fn main() -> int { return 0; }
+)");
+  expectAll(r, {":3:1: error: 'impl Cloneable for Holder {}' cannot derive "
+                "'clone': its field 'n' ('Node') has no clone"});
+  // The advice, applied as written, compiles.
+  expectOk(semaCheck(R"(trait Named { view fn name() -> Str; }
+class Node is Cloneable { v: int; }
+class Holder is Cloneable { n: Node; }
+class Shape is Cloneable { v: int; }
+class Circle : Shape is Cloneable;
+class Sq : Shape is Named + Cloneable { view fn name() -> Str => "sq"; }
+final class Fin<T: Showable> : Shape is Cloneable { w: T; }
+impl Fin<T> { fn __init__(w: T) { __super__(0); self.w = move w; } }
+class Q is Raisable { v: int; }
+impl Q { view fn message() -> Str => "q"; }
+struct R is Raisable { v: int; }
+impl R { view fn message() -> Str => "r"; }
+class W is Named + Raisable { view fn name() -> Str => "w"; }
+impl W { view fn message() -> Str => "w"; }
+errors E = Q | R | W;
+class Gen<T> is Cloneable { v: T; }
+impl Gen<T> { fn __init__(v: T) { self.v = move v; } }
+class Link is Cloneable { next: Link?; }
+fn main() -> int {
+  let m = Node(1).clone();
+  let g = Gen(1).clone();
+  let l = Link(None).clone();
+  let f = Fin<int>(1).clone();
+  return m.v;
+}
+)"));
+}
+
 // What a generic enum's list names is checked once, of the template, as a
 // generic class's is: with no instance, and not again for each one.
 TEST(TraitList, AGenericEnumsNamesAreCheckedOnce) {

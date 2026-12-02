@@ -351,8 +351,10 @@ Things to know about inheritance:
   provides a body, as `Animal.sound` does; one whose subclasses must each supply their own
   declares it without a body, as the next section shows.
   A [trait](06-traits.md) (`trait Named { view fn name() -> Str; }`) lists methods that a
-  class can declare it has with `impl Named for Animal {}`, but it is not a type: generic
-  code requires it of a type parameter.
+  class can declare it has by naming it in its header, `class Animal is Named { ... }`, but
+  it is not a type: generic code requires it of a type parameter.
+- A subclass whose body would be empty, with no fields and no methods, may have `;` in place
+  of it: `class Puppy : Dog;` ([A class without a body](#a-class-without-a-body)).
 - An overriding method cannot call the base class's version of itself (`__super__(...)` can
   only be called in `__init__`), so put shared logic in a separate method (like `speak`
   above) or a free function.
@@ -731,6 +733,10 @@ The rest of this chapter gives the precise rules.
 - **`__init__` is the constructor.** It goes in the class's `impl` block, is called
   automatically when the object is created, and must assign every field. A class without
   one gets the default `__init__`, which takes the fields as arguments.
+- A class may list the [traits](06-traits.md) it implements in its header, `class Dog :
+  Animal is Named { ... }`, and may have `;` in place of its body, `class NotFound :
+  IoError;` or `class B : A is Raisable;`: a class whose body would be empty
+  ([A class without a body](#a-class-without-a-body)).
 - A value with named fields but no vtable, inheritance or identity is a **struct**
   ([Structs](11-structs.md)): held in place like a tuple, with `impl` blocks for its methods.
 - **`__deinit__` runs when the object is destroyed**, before what it holds is released: the
@@ -760,6 +766,65 @@ The rest of this chapter gives the precise rules.
   'Counter'; it is the implicit receiver`). A lambda written in a method is a function of
   its own, whose parameters may take the name.
 - Construct with `ClassName(args)`, the arguments of its `__init__`.
+- After its name, type parameters and superclass, a class's header may end with `is` and the
+  traits it implements, `class Dog : Animal is Named + Cloneable { ... }` (see
+  [Listing traits](06-traits.md#listing-traits-is)).
+
+### A class without a body
+
+A class whose body would be empty, with no fields and no methods, may have `;` in place of
+it: `class NotFound : IoError;` is `class NotFound : IoError {}`, and `class Denied : IoError is
+Raisable;` adds its list. It is a class like any other: it gets the default `__init__`, which
+takes the superclass constructor's arguments ([The default `__init__`](#the-default-__init__)),
+it may have `impl` blocks, and it may be `final`. A struct always has a body, since it has at
+least one field (`struct 'S' has no fields: a struct has at least one, in its body ('{ ...
+}'); only a class can be declared without one`), and so does an enum.
+
+```pkn
+import ::io;
+
+class IoError {
+  path: Str;
+  code: int;
+}
+
+impl IoError {
+  view fn message() -> Str { return self.path + ": error " + Str(self.code); }
+}
+
+class NotFound : IoError is Raisable;
+final class Denied : IoError is Raisable;
+
+impl Denied {
+  view fn retry() -> bool { return False; }
+}
+
+fn open(path: Str) -> int ! NotFound | Denied {
+  if path == "/root" { raise Denied(move path, 13); }
+  raise NotFound(move path, 2);
+}
+
+fn main() -> int {
+  match open("/tmp/x") {
+    n: int { io::println(Str(n)); }
+    e: NotFound { io::println("not found: " + e.message()); }
+    d: Denied { io::println("denied: " + Str(d.retry())); }
+  }
+  match open("/root") {
+    n: int { io::println(Str(n)); }
+    e: NotFound { io::println("not found: " + e.message()); }
+    d: Denied { io::println(d.message() + ", retry: " + Str(d.retry())); }
+  }
+  return 0;
+}
+```
+
+Output:
+
+```
+not found: /tmp/x: error 2
+/root: error 13, retry: False
+```
 
 ---
 
@@ -1148,7 +1213,7 @@ fn main() -> int {
   `view fn measured<U>(unit: view U, ...)`, called as `s.measured("m2", ...)` or
   `s.measured<Str>("m2", ...)`. A class body's method may not: it is virtual, and a generic
   method has no vtable slot (see [Generic Methods](13-generics.md#generic-methods)).
-- `__init__` goes in an `impl` block, not the class body: it is the class's constructor,
+- `__init__` goes in an `impl` block, not the class body: it is the class's constructor, 
   not a virtual method, and a class has one.
 - An `impl` block can only add to a class of its own module; built-in types and enums
   cannot have one. A generic class's names its type parameters: `impl Box<T> { … }`

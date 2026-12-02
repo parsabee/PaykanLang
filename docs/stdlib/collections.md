@@ -56,9 +56,9 @@ None
   and `ys = xs;` is an error; a `view` or `inout` parameter borrows it.
 - **`xs.clone()` copies a container** whose elements are
   [Cloneable](../language/06-traits.md#cloneable) (a number, a `Str`, a struct or a tuple
-  of Cloneable parts, a class with an `impl Cloneable for` block): a new container of clones
-  of the elements, as a struct's clone is of its fields. A container of elements that are not
-  Cloneable is not Cloneable either (`'List<Node>' is not Cloneable: its field '__items'
+  of Cloneable parts, a class declared Cloneable, `class Node is Cloneable`): a new
+  container of clones of the elements, as a struct's clone is of its fields. A container of
+  elements that are not Cloneable is not Cloneable either (`'List<Node>' is not Cloneable: its field '__items'
   ('Buffer<Node>') is not Cloneable`). A `HashMap` clones when its keys and its values are
   Cloneable. (`List`'s `copy()` is gone: `clone()` replaces it.)
 - **A container is a struct**, so the rules of [structs](../language/11-structs.md) apply:
@@ -96,8 +96,8 @@ None
     `List<Str>` has `get`, and a `List<Node>` of a class `Node` that is not Cloneable has
     none (`no method 'get' on type 'List<Node>': 'get' is in 'impl List<T: Cloneable>', and
     'Node' is not 'Cloneable'`). It lends with `at` and
-    moves out with `pop`, or the class opts in with `impl Cloneable for Node {}` where
-    cloning fits.
+    moves out with `pop`, or the class opts in by listing the trait, `class Node is Cloneable`,
+    where cloning fits.
 - **Elements are compared with `==`**, so a class compares by its `equals` (the
   identity, unless it overrides `equals`).
 - **Every index and size is an `unsigned`**: `len()` returns one, `at(i)`, `get(i)`, `set(i, v)`,
@@ -117,8 +117,9 @@ None
   it.
 - The keys of a `HashMap` or `HashSet` implement the builtin trait
   [`Hashable`](../language/06-traits.md#hashable): `int`, `bool`, `char`, `Str`, a sized
-  integer type (`u32`, `unsigned`, ...), or a class or a struct with an `impl Hashable for`
-  block in its own module, also when it is imported. A `float` key is rejected (`'float'
+  integer type (`u32`, `unsigned`, ...), or a class or a struct declared Hashable in its
+  own module (`struct Key is Hashable` with its `hash`, or an `impl Hashable for` block),
+  also when it is imported. A `float` key is rejected (`'float'
   does not implement trait 'Hashable', which 'collections::HashMap' requires of 'K'`).
 
 ```pkn

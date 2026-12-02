@@ -87,8 +87,9 @@ fn main() -> int { return 0; }
                 "error set 'X' names itself",
                 "'A' is named twice in 'int ! A | A'",
                 "'Str' in 'int ! Str' does not implement trait 'Raisable'",
-                "'Q' in 'int ! Q' does not implement trait 'Raisable': give "
-                "it an 'impl Raisable for Q' block",
+                "'Q' in 'int ! Q' does not implement trait 'Raisable': "
+                "declare it 'class Q is Raisable', and add 'view fn "
+                "message() -> Str' in an 'impl Q' block",
                 "'Sub' and 'Base' are both in 'int ! Base | Sub', and 'Sub' "
                 "is a subclass of 'Base': 'int ! Base' carries it, and a "
                 "'Sub' arm matches it"});

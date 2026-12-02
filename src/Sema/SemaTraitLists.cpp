@@ -309,6 +309,10 @@ std::string Sema::listAdvice(const ast::ImplDecl *block,
     for (size_t i = 0; i < tps.size() && i < gt->getNumArgs(); ++i)
       subst[*tps[i]] = gt->getArgs()[i];
   }
+  return signatureAdvice(req, std::move(subst));
+}
+
+std::string Sema::signatureAdvice(const ast::FuncDecl *req, Subst subst) {
   ast::ASTCloner cloner(Ctx, std::move(subst));
   std::string s = req->isAsync() ? "async " : "";
   s += req->isShared() ? "shared " : "";
@@ -350,6 +354,60 @@ std::string Sema::missingListMethod(const ast::ImplDecl *im, ast::Type *ty,
   msg += listAdvice(block, req);
   msg += "' in an 'impl " + where + "' block";
   return msg;
+}
+
+const ast::Decl *Sema::ownTypeDecl(const std::string &type) const {
+  if (!Unit || type.find(names::kQualSep) != std::string::npos ||
+      ImportedTypeOrigins.count(type))
+    return nullptr;
+  // An instance, `Box<int>`, is declared by its generic type.
+  const size_t lt = type.find('<');
+  const std::string name = type.substr(0, lt);
+  if (lt == std::string::npos) {
+    for (const ast::ClassDecl *cd : Unit->getClassDecls())
+      if (cd->getName() == name)
+        return cd;
+    for (const ast::StructDecl *sd : Unit->getStructDecls())
+      if (sd->getName() == name)
+        return sd;
+    return nullptr;
+  }
+  for (const ast::ClassDecl *cd : Unit->getGenericClassDecls())
+    if (cd->getName() == name)
+      return cd;
+  for (const ast::StructDecl *sd : Unit->getGenericStructDecls())
+    if (sd->getName() == name)
+      return sd;
+  return nullptr;
+}
+
+std::string Sema::isListFix(const std::string &type,
+                            const std::string &trait) const {
+  const ast::Decl *d = ownTypeDecl(type);
+  if (!d)
+    return "";
+  const auto *cd = ast::dyn_cast<ast::ClassDecl>(d);
+  if (!ast::traitListOf(d).empty())
+    return "add '" + trait + "' to " + nameOf(d) + "'s 'is' list";
+  // The header as written, with the list: `class Box<T: Showable> : Base is
+  // Cloneable`.
+  std::string h = cd && cd->isFinal() ? "final " : "";
+  h += std::string(declKindWord(d)) + " " + nameOf(d);
+  const auto &params = typeParamsOf(d);
+  const ast::TypeParamBounds &bounds =
+      cd ? cd->getTypeParamBounds()
+         : ast::cast<ast::StructDecl>(d)->getTypeParamBounds();
+  for (size_t i = 0; i < params.size(); ++i) {
+    (h += i ? ", " : "<") += *params[i];
+    if (i < bounds.size())
+      for (size_t j = 0; j < bounds[i].size(); ++j)
+        (h += j ? " + " : ": ") += typeName(bounds[i][j]);
+  }
+  if (!params.empty())
+    h += ">";
+  if (cd && !cd->getSuperClassName().empty())
+    h += " : " + cd->getSuperClassName();
+  return "declare it '" + h + " is " + trait + "'";
 }
 
 bool Sema::checkEnumTraits(const ast::EnumDecl *ed, ast::EnumType *et,

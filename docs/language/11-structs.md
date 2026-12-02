@@ -65,7 +65,8 @@ copied around like a number. A struct can be generic, like a class
 ## Quick Summary
 
 - Declaration: `struct Name { field: Type; ... }`, at the top level, with at least one
-  field.  The body holds fields only; methods go in an `impl Name { ... }` block.
+  field.  The body holds fields only; methods go in an `impl Name { ... }` block.  The
+  header may list the traits the struct implements, `struct Status is Raisable { ... }`.
 - Construction: `Point(1, 2)` takes the fields in declaration order, or the parameters
   of an `__init__` declared in an `impl` block, which must assign every field.
 - Fields: `p.x` reads a field, `p.x = v` assigns it **in place**, in the variable, field
@@ -86,8 +87,8 @@ copied around like a number. A struct can be generic, like a class
 - `==` / `!=` compare **field by field**; `toString()` (and `io::println`) renders
   `Point(x: 1, y: 2)`.  Every struct implements `ValueType`, and `Showable` when each field
   does (not one holding a function value);
-  `impl Hashable for` and user traits work as for classes; a struct's `Hashable` crosses
-  modules with it (a user trait's does not yet, #147).
+  an `is` list, `impl Hashable for` and user traits work as for classes; a struct's
+  `Hashable` crosses modules with it (a user trait's does not yet, #147).
 - Parameter modes work as for tuples: a plain parameter is a copy, `view` reads the
   caller's struct, `inout` is the caller's struct.  A field of a struct variable or field
   is an `inout` place (`bump(p.x)`).
@@ -136,6 +137,15 @@ superclass: 'struct X { ... }' (a struct is a value, not an object; use a class 
 inherit)`), and so is a method in the body (`a struct body holds fields only ('name:
 Type;'); a method goes in an 'impl' block: 'impl X { fn ... }'`).  A struct can be
 generic (`struct Pair<A, B> { a: A; b: B; }`, see [Generic structs](#generic-structs)).
+
+After its name and type parameters, the header may end with `is` and the traits the struct
+implements, `struct OutOfRange is Raisable { port: int; }`: each means an empty `impl
+Raisable for OutOfRange {}`, and a trait it has by its fields (`Copyable`, `Showable`,
+`Cloneable`, ...) is a claim the compiler checks
+([Listing traits](06-traits.md#listing-traits-is)).
+Unlike a class, a struct always has a body: `struct S;` and `struct S is Raisable;` are
+`struct 'S' has no fields: a struct has at least one, in its body ('{ ... }'); only a class
+can be declared without one`.
 
 ---
 
@@ -625,14 +635,15 @@ struct's name and each field's name and value as its own `toString()` shows it:
 Every struct implements the built-in traits `Showable` (its `toString`) and `ValueType` (it
 is held in place), so it meets `T: Showable` and `T: ValueType` bounds ([Traits](06-traits.md)), and
 `impl Showable for A {}` or `impl ValueType for A {}` is an error (`struct 'A' already
-implements 'Showable'`).  A struct with a field that does not implement `Showable`, a function
+implements 'Showable'`), while listing one, `struct A is Showable + ValueType { ... }`, is a
+claim, which holds.  A struct with a field that does not implement `Showable`, a function
 value or an aggregate holding one, does not either, and cannot, since its `toString` is
 built in: `io::println(s)` and `s.toString()` are errors naming the field (`its field 'f'
 has type '(int) -> int', which does not implement it`), and so is `impl Showable for S {}`.
 A `ValueType` is not always Copyable (a struct holding a unique object moves), so a template
 that copies one declares `T: Copyable` too, as `twice` below does
 ([The archetype check](13-generics.md#the-archetype-check)). `Hashable` and user traits are
-implemented with `impl Trait for Name` blocks, as for a class:
+listed in the header or implemented with `impl Trait for Name` blocks, as for a class:
 
 ```pkn
 import ::io;
@@ -842,7 +853,7 @@ Point(x: 4, y: 2) 6 True
 
 | Error | Trigger |
 |-------|---------|
-| No fields | `struct A { }` |
+| No fields | `struct A { }`; `struct A;` and `struct A is T;`, a struct without a body: `... a struct has at least one, in its body ('{ ... }'); only a class can be declared without one` |
 | Private member used outside the struct | `p.__n` or `p.__m()` outside the struct's methods: `'__n' is private to 'P': it is reachable only from its own methods` |
 | Superclass | `struct A : B { ... }`; a struct named as a class's superclass, `class C : A {}`: `superclass 'A' of class 'C' is a struct, not a class` |
 | Method in the body | `struct A { x: int; fn f() {} }` |
@@ -880,6 +891,7 @@ Point(x: 4, y: 2) 6 True
 | Field of a struct in a tuple | `t.1.x = 3` |
 | Field of a temporary as `inout` | `bump(mk().x)` |
 | Built-in trait | `impl Showable for A {}`; `impl ValueType for A {}` |
+| A claim that is not true | `struct P is Copyable { name: Str; }`: `struct 'P' is not 'Copyable': its field 'name' has type 'Str', which is not Copyable`; `struct S is Deinitializable` without a `__deinit__` (see [Listing traits](06-traits.md#listing-traits-is)) |
 | Another module's struct | `impl other::A { ... }` |
 | Crossing into C | `native fn f(a: view A)` |
 

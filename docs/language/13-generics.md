@@ -222,9 +222,9 @@ Whether an instance has a conditional block is decided from its type arguments, 
 instance is first named: an argument declared later in the file, one that is itself an
 instance, or one that holds the instance (`class Tree { kids: Box<Tree>?; }`), is judged
 once its fields and its `impl` blocks are known. A bound on a field's type (`kids:
-Set<Box<Node<T>>>`) and the `clone` an empty `impl Cloneable for` block derives wait for the
-same. So do the two blocks that lay a type out: an `impl Cloneable for` block of a generic
-class, whose `clone` is virtual, and a block that declares `__init__`, which replaces the
+Set<Box<Node<T>>>`) and the `clone` that listing `Cloneable` (or an empty `impl Cloneable for`
+block) derives wait for the same. So do the two blocks that lay a type out: a generic class's
+`Cloneable`, listed or in an `impl Cloneable for` block, whose `clone` is virtual, and a block that declares `__init__`, which replaces the
 default one.
 
 A class is Sendable when no class derived from it holds what does not cross, and an instance
@@ -475,7 +475,8 @@ impl Keyed<K> for Pair<K, V> {}   // met by Pair's own key()
 - Its methods are checked when the class is instantiated, like the class body's: a
   method name already in the class is reported for `Box<int>`, the instantiation.
 - `impl Keyed<K> for Pair<K, V>` makes every instantiation implement the trait:
-  `Pair<Str, int>` implements `Keyed<Str>`, and meets a `T: Keyed<Str>` bound.
+  `Pair<Str, int>` implements `Keyed<Str>`, and meets a `T: Keyed<Str>` bound. Listed in
+  the class's header, `class Pair<K: Copyable, V: Copyable> is Keyed<K>`, it means the same.
 - The class's `__init__` goes in one (it cannot be in the class body, see
   [Classes](05-classes.md)): `Box(3)` infers `T` from it.
 - A generic class's `impl` block can have `static fn`s; one is called on an

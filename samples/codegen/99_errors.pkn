@@ -18,23 +18,21 @@
 import ::io;
 import ::collections as cl;
 
-class Missing {
+class Missing is Raisable {
   key: Str;
 }
 impl Missing {
   view fn message() -> Str { return "no such key '" + self.key + "'"; }
 }
-impl Raisable for Missing {}
 
-class BadNumber {
+class BadNumber is Raisable {
   text: Str;
 }
 impl BadNumber {
   view fn message() -> Str { return "'" + self.text + "' is not a number"; }
 }
-impl Raisable for BadNumber {}
 
-struct OutOfRange {
+struct OutOfRange is Raisable {
   port: int;
 }
 impl OutOfRange {
@@ -42,13 +40,11 @@ impl OutOfRange {
     return "port " + Str(self.port) + " is out of range";
   }
 }
-impl Raisable for OutOfRange {}
 
-class ReadOnly {}
+class ReadOnly is Raisable;
 impl ReadOnly {
   view fn message() -> Str { return "read-only"; }
 }
-impl Raisable for ReadOnly {}
 
 errors ParseErrors = BadNumber | OutOfRange;
 
