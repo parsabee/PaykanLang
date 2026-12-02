@@ -436,6 +436,18 @@ or a constructor; it is local when the enum is), written only when there
 are any, so an enum without fields has the record it had before.  The
 interface minor version is bumped for them at the next release.
 
+A result (docs/language/20-errors.md) is spelled in a signature as
+`ast::typeName` spells it: `int ! A | B` with its errors in canonical
+order, `! A` for one with no value, an error set's value `A | B`, and
+parentheses where a suffix follows one (`(int ! A)?`, `(int ! A) ! B`); a
+function type's result is not parenthesised (`(Str) -> int ! A`).  A named
+error set is an `ERRORS` record (tag 10, after the `STRUCT` records): its
+name and its members, which an importer registers under the module's
+qualifiers, and which a template body that names the set (by the hidden
+qualifier, §4.2) finds there.  A class or struct implementing `Raisable`
+has an `IMPL` record with that trait.  Both are new in 0.4.0, versioned by
+the release (§11): nothing is bumped.
+
 An `IMPL` record (tag 4), a type's conformance to a trait, is written in a
 prototype form, `Str for; Str trait`: `for` is a type the blob describes
 with a `CLASS` or `STRUCT` record, spelled as that record names it (`Key`,
@@ -485,7 +497,7 @@ through `T_CLASS` by name, not by index).
 | tag | entry | payload | meaning |
 |---|---|---|---|
 | 1–5 | `T_INT`, `T_FLOAT`, `T_BOOL`, `T_CHAR`, `T_VOID` | — | primitives (`void` for returns only) |
-| 6 | `T_BUILTIN_CLASS` | `u8 kind` | 0 `Obj`, 1 `Str`: bootstrapped by every `ASTContext`, never described. 2 and 3 were the builtin classes `File` and `Error`, which are gone (`io::File` and `err::Error` are ordinary types of the standard library's modules); the codes stay reserved and unused while the format is frozen |
+| 6 | `T_BUILTIN_CLASS` | `u8 kind` | 0 `Obj`, 1 `Str`: bootstrapped by every `ASTContext`, never described. 2 and 3 were the builtin classes `File` and `Error`, which are gone (`io::File` and `err::Status` are ordinary types of the standard library's modules); the codes stay reserved and unused while the format is frozen |
 | 7 | `T_CLASS` | `Mod, Str name` | a user class; `mod` 0 → described by a `CLASS` record here, else by that module's blob |
 | 8 | `T_ENUM` | `Mod, Str name` | likewise |
 | 9 | `T_OPAQUE` | `Mod, uleb id` | a module-private class seen only as the type of a private field of a public class (#19): an object reference with no name or members; `id` = position among the module's private classes sorted by name |
@@ -525,6 +537,7 @@ Records, sorted by `(tag, name)`:
 | 7 | `TEMPLATE_CLASS` | `Str name; Vis (0/3); Attrs; TypeParams; u8 tflags (bit0 ERASABLE, §4.5); Ty super (concrete); fields[] { Str name; Vis; Ty }; methods[] { Str name; Vis; MFlags; Sig }; u8 has_init; Sig init; Tmpl body` |
 | 8 | `TEMPLATE_FUNC` | `Str name; Vis; Attrs; TypeParams; u8 tflags; Sig; Tmpl body` |
 | 9 | `STRUCT` | `Str name; Vis; Attrs; Ty self;` fields in declaration order `fields[] { Str name; Vis; Ty; Attrs }`; `methods[] { Str name; Vis; MFlags; Sig }` (`__init__` and the `impl` block's methods, statically dispatched: a struct has no vtable); the constructor is a `FUNC` record of the struct's name (docs/language/11-structs.md) |
+| 10 | `ERRORS` | `Str name; uleb n; Str members[n]`: a named error set (`errors FileErrors = NotFound \| Denied;`, docs/language/20-errors.md), its members expanded and in canonical order, spelled as types are; every member named once. New in 0.4.0 |
 
 `Str`, `Obj`, arrays, tuples and optionals are never written: every context bootstraps them. Static fields in generic classes
 are rejected at definition (#170), so templates carry none.

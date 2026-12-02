@@ -604,10 +604,10 @@ fn find(head: Node?, key: int) -> Node? { ... }
 
 `Obj` and `Str` are the only builtin classes. Files, standard input and errors come from
 the standard library: `io::File` is an open file, `io::stdin()` the program's standard
-input, and `err::Error` (module `::error`) says what went wrong when an operation fails,
-inside a `res::Result<T, err::Error>` (module `::result`) when the operation makes a value
+input, and `err::Status` (module `::error`) says what went wrong when an operation fails,
+inside a `res::Result<T, err::Status>` (module `::result`) when the operation makes a value
 (see [`::io`](../stdlib/io.md), [`::error`](../stdlib/error.md) and
-[`::result`](../stdlib/result.md)). A read returns a `res::Result<Str, err::Error>`, an
+[`::result`](../stdlib/result.md)). A read returns a `res::Result<Str, err::Status>`, an
 [enum](07-enums.md#generic-enums) that is `Ok` with the line or `Err` at the end of the
 input, so `match` on it to tell the two apart:
 
@@ -1486,16 +1486,16 @@ struct u8 { v: int; }              // error: 'u8' is a builtin type and cannot b
 fn float(x: int) -> int { ... }    // error: 'float' is a builtin type and cannot be redeclared
 ```
 
-The names of the standard library (`print`, `println`, `open`, `File`, `Error`, ...) are
+The names of the standard library (`print`, `println`, `open`, `File`, `Status`, ...) are
 not builtins: a program may declare its own `fn print` or `class File`. Type names are
 global across an import graph, though ([Modules](15-modules.md)), so a program that imports
-`::io` cannot also declare a class, struct, enum, trait or function named `File`, `Error`
-or `ErrorCode` (`class 'File' conflicts with an imported type of the same name`, `enum
-'ErrorCode' ...`). A generic type of a module, such as `Result` or `List`, is named through
+`::io` cannot also declare a class, struct, enum, trait or function named `File`, `Status`
+or `Code` (`class 'File' conflicts with an imported type of the same name`, `enum
+'Code' ...`). A generic type of a module, such as `Result` or `List`, is named through
 its module (`res::Result<int, Str>`) and leaves its name free: a program may declare its
 own `Result`. The names of instantiations are global too, though: `::io` brings in
-`Result<Str, Error>`, so a program's own `Result<Str, err::Error>` is an error
-(`instantiation 'Result<Str, Error>' of 'Result' conflicts with an imported enum of the
+`Result<Str, Status>`, so a program's own `Result<Str, err::Status>` is an error
+(`instantiation 'Result<Str, Status>' of 'Result' conflicts with an imported enum of the
 same name`), and so is its own `List<int>` next to `collections::List<int>` ([the standard
 library](../stdlib/index.md#quick-summary)).
 

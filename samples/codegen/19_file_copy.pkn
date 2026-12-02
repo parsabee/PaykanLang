@@ -3,8 +3,8 @@
 //               on its variants (`Ok` with the value on success, `Err` with
 //               the error on failure), and File.write().
 //
-// open()   -> Result<File, Error> : the File, or the Error saying why not
-// readln() -> Result<Str, Error>  : a line, or EndOfFile at the end
+// open()   -> Result<File, Status> : the File, or the Status saying why not
+// readln() -> Result<Str, Status>  : a line, or EndOfFile at the end
 //
 // args: {tmpdir}
 

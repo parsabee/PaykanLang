@@ -718,11 +718,12 @@ private:
     std::vector<ImplDecl *> impls;
     std::vector<TraitDecl *> traits;
     std::vector<StructDecl *> structs, genericStructs;
+    std::vector<ErrorSetDecl *> errorSets;
     for (const SExpr *d : f.rest()) {
       if (d->K != SExpr::List) {
         fail(*d, "expected a declaration: (import ...), (enum ...), "
-                 "(class ...), (struct ...), (fn ...), (trait ...) or "
-                 "(impl ...)");
+                 "(class ...), (struct ...), (fn ...), (trait ...), "
+                 "(impl ...) or (errors ...)");
         return nullptr;
       }
       if (d->Text == "import") {
@@ -746,10 +747,13 @@ private:
       } else if (d->Text == "trait") {
         if (auto *t = traitDecl(*d))
           traits.push_back(t);
+      } else if (d->Text == "errors") {
+        if (auto *es = errorsDecl(*d))
+          errorSets.push_back(es);
       } else {
         fail(*d, "(" + d->Text +
                      " ...) is not a top-level declaration (import, enum, "
-                     "class, struct, fn, trait, impl)");
+                     "class, struct, fn, trait, impl, errors)");
       }
       if (failed())
         return nullptr;
@@ -758,7 +762,52 @@ private:
         loc, std::move(imports), std::move(classes), std::move(funcs),
         std::move(enums), std::move(genericClasses), std::move(genericFuncs),
         std::move(impls), std::move(traits), std::move(structs),
-        std::move(genericStructs), std::move(genericEnums));
+        std::move(genericStructs), std::move(genericEnums),
+        std::move(errorSets));
+  }
+
+  /// `(errors LOC NAME TYPE TYPE...)`: `errors X = A | B;`.
+  ErrorSetDecl *errorsDecl(const SExpr &e) {
+    Fields f(*this, e);
+    SourceLocation loc = f.location();
+    const std::string *name = f.name("the error set's name");
+    if (!name)
+      return nullptr;
+    std::vector<Type *> members;
+    if (!errorMembers(f, e, members))
+      return nullptr;
+    return Ctx.make<ErrorSetDecl>(loc, *name, std::move(members));
+  }
+
+  /// The members of an error set, the remaining fields of @p f, one level
+  /// in: at least one, each a named or a generic type, never `void`.  The
+  /// checks the grammar makes (docs/grammar.md section 5).
+  bool errorMembers(Fields &f, const SExpr &parent, std::vector<Type *> &out) {
+    Nested inner(*this, parent);
+    if (!inner.ok())
+      return false;
+    while (!f.atEnd()) {
+      const SExpr *m = f.anyList("an error type");
+      if (!m)
+        return false;
+      if (m->Text != "named-type" && m->Text != "generic-type")
+        return fail(*m, "an error set's member is the name of an error type "
+                        "(named-type, generic-type), not (" +
+                            m->Text + " ...)"),
+               false;
+      Type *t = type(*m);
+      if (!t)
+        return false;
+      if (auto *bt = dyn_cast<BuiltinType>(t);
+          bt && bt->getTypeKind() == BuiltinType::Void)
+        return fail(*m, "an error set's member is the name of an error type, "
+                        "not 'void'"),
+               false;
+      out.push_back(t);
+    }
+    if (out.empty())
+      return fail(parent, "an error set needs at least one error type"), false;
+    return true;
   }
 
   StructDecl *structDecl(const SExpr &e) {
@@ -1391,6 +1440,11 @@ private:
       }
       if (!inner || !f.done())
         return nullptr;
+      // As the parser builds `atomic int ! E`: the cell is the success.
+      if (e.Text == "atomic-type" && isa<FallibleType>(inner))
+        return fail(e, "'atomic' covers a result's success type, not the "
+                       "result"),
+               nullptr;
       if (e.Text == "atomic-type")
         return Ctx.make<AtomicType>(loc, inner);
       return Ctx.make<TaskType>(loc, inner);
@@ -1423,6 +1477,11 @@ private:
         if (!inner)
           return nullptr;
         // As the parser refuses `shared shared N` and `shared atomic int`.
+        if (isa<FallibleType>(inner))
+          return fail(e, "a qualifier covers a result's success type, not the "
+                         "result: \"" +
+                             *spelling + "\" qualifies a fallible type"),
+                 nullptr;
         if (isa<QualifiedType>(inner) || isa<AtomicType>(inner))
           return fail(e, "a type takes one qualifier: \"" + *spelling +
                              "\" qualifies " +
@@ -1494,6 +1553,28 @@ private:
       return Ctx.make<FunctionType>(loc, std::move(params), std::move(modes),
                                     ret);
     }
+    if (e.Text == "fallible-type") {
+      // The success (`void` for `! E`), then the error types: each a level
+      // in, as the parser counts them.
+      Type *success = nullptr;
+      {
+        Nested level(*this, e);
+        success = level.ok() ? type(f, "the success type") : nullptr;
+      }
+      if (!success)
+        return nullptr;
+      // As the parser builds it: a qualifier covers the success alone, and
+      // a qualifier alone infers the whole type.
+      if (auto *qt = dyn_cast<QualifiedType>(success);
+          qt && !qt->getInnerType())
+        return fail(e, "a result's success type is a type, not a qualifier "
+                       "alone"),
+               nullptr;
+      std::vector<Type *> errors;
+      if (!errorMembers(f, e, errors))
+        return nullptr;
+      return Ctx.make<FallibleType>(loc, success, std::move(errors));
+    }
     if (e.Text == "generic-type") {
       const std::string *name =
           f.name("the generic type's name", NameKind::Path);
@@ -1514,7 +1595,7 @@ private:
     return fail(e, "(" + e.Text +
                        " ...) is not a type (named-type, array-type, "
                        "fixed-array-type, optional-type, tuple-type, "
-                       "fn-type, generic-type)"),
+                       "fn-type, generic-type, fallible-type)"),
            nullptr;
   }
 
@@ -1563,6 +1644,11 @@ private:
           return nullptr;
       }
       out = Ctx.make<ReturnStmt>(loc, v);
+    } else if (t == "raise") {
+      Expr *v = expr(f, "the raised error");
+      if (!v)
+        return nullptr;
+      out = Ctx.make<RaiseStmt>(loc, v);
     } else if (t == "assign") {
       const SExpr *target = f.list("ident");
       if (!target)
@@ -1768,9 +1854,9 @@ private:
         f.optionalName("the arm's binding (\"\" for none)");
     if (!binding)
       return nullptr;
-    // The checks the grammar makes (docs/grammar.md): only a type arm binds
-    // the subject.
-    if (!binding->empty() && e.Text != "type-arm")
+    // The checks the grammar makes (docs/grammar.md): only a type arm and
+    // a wildcard arm (`e: _ { }`) bind the subject.
+    if (!binding->empty() && e.Text != "type-arm" && e.Text != "wildcard-arm")
       return fail(f.last(), "(" + e.Text +
                                 " ...) has no binding: its "
                                 "binding is \"\""),
@@ -1895,7 +1981,7 @@ private:
       return (where == Operand::Left || where == Operand::Receiver) &&
              !e.Items.empty() && e.Items.back().K == SExpr::List &&
              e.Items.back().Text == "inferred";
-    if (e.Text == "unary")
+    if (e.Text == "unary" || e.Text == "try")
       return where == Operand::Receiver;
     const int q = binaryPrecedenceOf(e);
     if (!q)
@@ -2105,7 +2191,8 @@ private:
         return nullptr;
       out = Ctx.make<StringLiteral>(loc, *v);
     } else if (t == "unary") {
-      const SExpr *op = f.symbol("the operator (neg, not or bitnot)");
+      const SExpr *op =
+          f.symbol("the operator (neg, not, bitnot, move or await)");
       if (!op)
         return nullptr;
       UnaryOpcode uop{};
@@ -2121,7 +2208,7 @@ private:
         uop = UnaryOpcode::Await;
       else
         return fail(*op, "unknown unary operator '" + op->Text +
-                             "' (neg, not, bitnot)"),
+                             "' (neg, not, bitnot, move, await)"),
                nullptr;
       Nested inner(*this, e);
       Expr *x =
@@ -2129,6 +2216,14 @@ private:
       if (!x)
         return nullptr;
       out = Ctx.make<UnaryExpr>(loc, uop, x);
+    } else if (t == "try") {
+      // `try e`: a prefix operator, as `unary`'s.
+      Nested inner(*this, e);
+      Expr *x =
+          inner.ok() ? operand(f, e, "the operand", Operand::Prefix) : nullptr;
+      if (!x)
+        return nullptr;
+      out = Ctx.make<TryExpr>(loc, x);
     } else if (t == "binary") {
       const SExpr *op = f.symbol("the operator");
       BinaryOpcode bop{};
@@ -2266,15 +2361,17 @@ private:
       if (!body)
         return nullptr;
       // `fn(x: int) => x * 2`: a trailing (inferred), no result type, and a
-      // body that is one `return` of a value.
+      // body that is one `return` of a value (or one `raise`, `fn() =>
+      // raise E()`, which Sema reports: a raise is a statement).
       const SExpr *inferred = f.optionalList("inferred");
       if (inferred) {
         const auto &stmts = body->getStatements();
         const auto *r =
             stmts.size() == 1 ? dyn_cast<ReturnStmt>(stmts[0]) : nullptr;
+        const bool raise = stmts.size() == 1 && isa<RaiseStmt>(stmts[0]);
         if (!inferred->Items.empty())
           return fail(*inferred, "(inferred) takes no fields"), nullptr;
-        if (ret || !r || !r->getReturnValue())
+        if (ret || ((!r || !r->getReturnValue()) && !raise))
           return fail(*inferred,
                       "an inferred result needs no result type and a body "
                       "that is one return of a value"),

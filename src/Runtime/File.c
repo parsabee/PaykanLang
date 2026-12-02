@@ -193,7 +193,7 @@ static void file_leave(const PaykanFile *f) {
 //
 // An io::File holds the address of its file as an `int`, which the natives
 // bound to these functions take.  Each reports a failure as C's errno,
-// which ::error turns into an Error: a write returns it (0 when it
+// which ::error turns into a Status: a write returns it (0 when it
 // succeeded), a read returns NULL with it in `*err` (an int64_t, the
 // native's `inout int`), 0 there meaning the end of the file.
 

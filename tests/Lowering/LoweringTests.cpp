@@ -5872,3 +5872,140 @@ TEST(Lowering, AReadInUseAcrossAnAwaitIsHeld) {
       << recv;
   EXPECT_LT(recv.find("await i64"), recv.find("release " + worker)) << recv;
 }
+
+// -- Error results (docs/language/20-errors.md, docs/pir.md §7)
+
+namespace {
+
+/// Two errors and the functions that raise, `try` and widen them.
+const char *kResults = R"pkn(class A {}
+impl A { view fn message() -> Str { return "A"; } }
+impl Raisable for A {}
+class B {}
+impl B { view fn message() -> Str { return "B"; } }
+impl Raisable for B {}
+fn f(c: bool) -> int ! A {
+  let s = "held";
+  if c { raise A(); }
+  return s.len();
+}
+fn g(c: bool) -> int ! A | B {
+  let s = "held";
+  let n = try f(c);
+  return n + s.len();
+}
+fn w() -> int ! A | B {
+  let r: int ! B = 2;
+  return r;
+}
+fn h(c: bool) -> ! A {
+  if c { return; }
+}
+async fn t() -> int ! A { raise A(); }
+fn main() -> int { return 0; }
+)pkn";
+
+} // namespace
+
+TEST(Lowering, ARaiseWritesTheResultThenLeavesAsAReturn) {
+  Lowered l = lower(kResults);
+  ASSERT_TRUE(l.Ok) << l.Error;
+  const std::string f = function(l.Text, "f");
+  // The result slot is the last parameter: zeros, A's tag (1), the error at
+  // its variant's offset; then the scope's releases, then `ret`.
+  EXPECT_NE(f.find("fn @f(%c.1: bool, %result.2: ptr) -> void {"),
+            std::string::npos)
+      << f;
+  const size_t raise = f.find("    mem.zero %result.2, 24\n"
+                              "    ptr.store %result.2, 1\n"
+                              "    %err.addr.");
+  ASSERT_NE(raise, std::string::npos) << f;
+  const size_t store = f.find("ptr.store %err.addr.", raise);
+  const size_t release = f.find("release ", raise);
+  const size_t ret = f.find("    ret\n", raise);
+  EXPECT_LT(store, release) << f;
+  EXPECT_LT(release, ret) << f;
+}
+
+TEST(Lowering, ATryBranchesOnTheTagAndItsFailureEdgeIsAReturn) {
+  Lowered l = lower(kResults);
+  ASSERT_TRUE(l.Ok) << l.Error;
+  const std::string g = function(l.Text, "g");
+  const size_t failed = g.find("cmp ne %try.tag.");
+  ASSERT_NE(failed, std::string::npos) << g;
+  const size_t edge = g.find("  if %try.failed.", failed);
+  ASSERT_NE(edge, std::string::npos) << g;
+  // The failure edge: A (tag 1 of `int ! A`) moves to tag 1 of `int ! A |
+  // B`, its payload zeroed in the temporary; the statement's scope is
+  // released; `ret`.
+  const size_t end = g.find("\n  }\n", edge);
+  const std::string fail = g.substr(edge, end - edge);
+  EXPECT_NE(fail.find("switch %widen.tag."), std::string::npos) << fail;
+  EXPECT_NE(fail.find("mem.zero %result.2, 32\n        ptr.store %result.2, "
+                      "1\n"),
+            std::string::npos)
+      << fail;
+  EXPECT_EQ(count(fail, "release "), 1u) << fail;
+  EXPECT_NE(fail.find("    ret"), std::string::npos) << fail;
+  // The success edge takes the value out of variant 0.
+  EXPECT_NE(g.find("%try.value.addr.", end), std::string::npos) << g;
+}
+
+TEST(Lowering, AWideningSwitchRemapsEachTag) {
+  Lowered l = lower(kResults);
+  ASSERT_TRUE(l.Ok) << l.Error;
+  const std::string w = function(l.Text, "w");
+  // `int ! B` into `int ! A | B`: the success to variant 0, B (tag 1) to
+  // tag 2, at its offset.
+  EXPECT_NE(w.find("switch %widen.tag."), std::string::npos) << w;
+  EXPECT_EQ(count(w, "      mem.zero %result.1, 32\n"), 2u) << w;
+  EXPECT_NE(w.find("ptr.store %result.1, 2\n"), std::string::npos) << w;
+  EXPECT_NE(w.find("ptr.add %result.1, 24\n"), std::string::npos) << w;
+}
+
+TEST(Lowering, AReturnOfANoValueResultWritesTheSuccess) {
+  Lowered l = lower(kResults);
+  ASSERT_TRUE(l.Ok) << l.Error;
+  const std::string h = function(l.Text, "h");
+  // `return;` and the end of the body: zeros, the success of `! A`.
+  EXPECT_EQ(count(h, "mem.zero %result.2, 16\n"), 2u) << h;
+  EXPECT_EQ(count(h, "ret\n"), 2u) << h;
+}
+
+TEST(Lowering, ARaiseInAnAsyncFunctionWritesAHeapBlock) {
+  Lowered l = lower(kResults);
+  ASSERT_TRUE(l.Ok) << l.Error;
+  const std::string t = function(l.Text, "t$task");
+  EXPECT_NE(t.find("%result.1 = call @$rt.Paykan_malloc(24)\n"
+                   "  mem.zero %result.1, 24\n"
+                   "  ptr.store %result.1, 1\n"),
+            std::string::npos)
+      << t;
+  EXPECT_NE(t.find("ret %result.1\n"), std::string::npos) << t;
+}
+
+TEST(Lowering, AResultsDropFunctionIsNamedByItsType) {
+  // A result of many references, released at a hundred ways out: by its
+  // drop function, `.drop.<type>`, its name quoted.
+  std::string exits;
+  for (int i = 0; i < 100; ++i)
+    exits += "  if k == " + std::to_string(i) + " { return 0; }\n";
+  Lowered l = lower(R"pkn(class A {}
+impl A { view fn message() -> Str { return "A"; } }
+impl Raisable for A {}
+fn len(r: (Str, Str, Str, Str, Str) ! A, k: int) -> int {
+)pkn" + exits + R"pkn(  return 1;
+}
+fn main() -> int { return 0; }
+)pkn");
+  ASSERT_TRUE(l.Ok) << l.Error;
+  const std::string drop =
+      fullFunction(l.Text, "\".drop.(Str, Str, Str, Str, Str) ! A\"");
+  ASSERT_FALSE(drop.empty()) << l.Text.substr(0, 4000);
+  // A switch on the tag: the success's five references, or A's one.
+  EXPECT_EQ(count(drop, "switch "), 1u) << drop;
+  EXPECT_EQ(count(drop, "release "), 6u) << drop;
+  EXPECT_NE(function(l.Text, "len")
+                .find("call @\".drop.(Str, Str, Str, Str, Str) ! A\"("),
+            std::string::npos);
+}

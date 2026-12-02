@@ -9,6 +9,7 @@ add_library(paykan_sema STATIC
     SemaViewFn.cpp
     SemaViews.cpp
     SemaBorrows.cpp
+    SemaErrors.cpp
     SemaTraits.cpp
     SemaStruct.cpp
     SemaLambda.cpp

@@ -162,7 +162,7 @@ void ModuleLowering::cloneMemParts(const Val &addr, ast::Type *ty) {
   }
   // A tagged union is Cloneable only when Copyable: every reference in it
   // is held in a Copyable form, which the copy retained.
-  if (ast::isPayloadEnum(ty))
+  if (ast::isTaggedUnion(ty))
     return;
   reportInternalError("a clone of a '" + ast::typeName(ty) +
                       "' held in memory");

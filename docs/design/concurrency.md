@@ -4,7 +4,9 @@ Status: proposal, on the owner's decisions of 2026-10-28 (32 numbered
 decisions and the defaults after them), of 2026-10-29 (decisions 33-35,
 which revise several earlier ones) and of 2026-11-02 (decisions 36 and 37,
 which revise 33): decisions 1-37 in all.  It supersedes issue #26.  Line
-references are to the v0.3.0 tree.  A detail the decisions leave open is
+references are to the v0.3.0 tree.  The names are today's: `err::Status`
+and `err::Code` were `err::Error` and `err::ErrorCode` in that tree and in
+the owner's decisions recorded below (#396).  A detail the decisions leave open is
 this design's choice: it is marked "(proposed; owner may change)" and listed
 under [Open questions](#open-questions).  The qualifiers themselves are the
 owner's: `atomic` and `mutex` in place of the first draft's cross-thread
@@ -666,7 +668,7 @@ class Job { name: Str; }
 class Queue { jobs: cl::List<Job>; }
 fn hand(j: view Job, q: shared Queue, lp: task::Loop) -> int {
   let k = q.jobs.pop();                        // the Job that 'j' names
-  let t = task::spawnOn(lp, consume(move k));  // async fn consume(j: Job) -> err::Error
+  let t = task::spawnOn(lp, consume(move k));  // async fn consume(j: Job) -> err::Status
   t.detach();
   return j.name.len();
 }
@@ -886,8 +888,8 @@ is `'[v; n]' evaluates its value for each of its 3 elements, and 'n' (a
 'Node') is not Copyable`.  The lowering's hidden copies for evaluation order
 (docs/language/16-memory.md:663-682) never copy a move-only value: on owned
 paths they become the exclusivity errors above, elsewhere holds released
-after the call.  `err::Error.msg` (stdlib/error.pkn:49-52) becomes `atomic shared
-const Str?` (the mutable model: `atomic shared Str?`), so `Error` and `res::Result<T, err::Error>` stay Copyable when
+after the call.  `err::Status.msg` (stdlib/error.pkn:49-52) becomes `atomic shared
+const Str?` (the mutable model: `atomic shared Str?`), so `Status` and `res::Result<T, err::Status>` stay Copyable when
 `T` is and cross threads (decision 37).
 
 ### Lambdas
@@ -1073,7 +1075,7 @@ import ::task;
 import ::sync;
 import ::error as err;
 
-async fn produce(ch: sync::Channel<int>, n: int) -> err::Error {
+async fn produce(ch: sync::Channel<int>, n: int) -> err::Status {
   for i in 0..n {
     let e = await ch.send(i * i);
     if !e.isOk() { return e; }
@@ -1113,9 +1115,9 @@ async fn main() -> int {
   retain.  A callee with `view` or `inout` parameters cannot be spawned; a
   spawned method's receiver is kept by the task: `shared`, `shared` or
   `atomic shared` for `spawn`, `atomic shared` for `spawnOn`.
-* A spawned function returns `res::Result<T, err::Error>` or `err::Error`
+* A spawned function returns `res::Result<T, err::Status>` or `err::Status`
   (decision 8), so a cancelled wait is a value (proposed; owner may change).
-* `task::newLoop() -> res::Result<task::Loop, err::Error>` starts a thread
+* `task::newLoop() -> res::Result<task::Loop, err::Status>` starts a thread
   whose loop runs until exit; making a thread can fail (proposed; owner may
   change).
 
@@ -1137,7 +1139,7 @@ fn start() {
 
 `cancel()` decides a task handle without spending it, and dropping a
 cancelled one detaches it (proposed; owner may change).  One stored in a field
-or a container (a `List<task::Task<err::Error>>` of workers) leaves the
+or a container (a `List<task::Task<err::Status>>` of workers) leaves the
 compile-time check: it panics if dropped undecided (`task handle dropped
 without join, cancel or detach`), and at exit `Paykan_tasks_finish` reports
 every undecided task handle still alive in a leaked cycle (`paykan: 2 task
@@ -1180,7 +1182,7 @@ and the update would be lost:
 ```pkn
 class Counter { n: int; }
 impl Counter {
-  async fn add(k: int) -> err::Error {
+  async fn add(k: int) -> err::Status {
     c: inout = self.n;   // error: 'self.n' is reached through 'self'; it cannot be borrowed 'inout' across an 'await': another task may change it there
     let e = await time::sleep(10);
     c = c + k;
@@ -1229,14 +1231,14 @@ a CPU-bound task sees a cancel from another thread at its next check.  On a
 pinned thread a CPU-bound task starves its own loop, so only another thread
 or exit can cancel it.  The cancellation points are channel `send` and
 `recv`, `time::sleep`, file operations and `await t`.  They return the new
-`err::ErrorCode::Cancelled`, after `OutOfRange` and before `Other`
+`err::Code::Cancelled`, after `OutOfRange` and before `Other`
 (stdlib/error.pkn:44-45, src/Runtime/Runtime.h:373-395) (proposed; owner may
 change).
 
 ```pkn
 class Job { name: Str; }
 fn handle(j: Job) { }
-async fn serve(ch: sync::Channel<Job>) -> err::Error {
+async fn serve(ch: sync::Channel<Job>) -> err::Status {
   while True {
     match await ch.recv() {
       j: Ok { handle(move j.value); }   // the payload moves out; 'j' ends
@@ -1307,11 +1309,11 @@ uncontended.
 | Operation | Result |
 |---|---|
 | `sync::Channel<T>(n)`, `n: unsigned` | capacity `n >= 1` |
-| `await ch.send(move v) -> err::Error` | waits while full; `BrokenPipe` after `close`; `Cancelled` |
-| `await ch.recv() -> res::Result<T, err::Error>` | the next value; after `close` the rest, then `EndOfFile`; `Cancelled` |
+| `await ch.send(move v) -> err::Status` | waits while full; `BrokenPipe` after `close`; `Cancelled` |
+| `await ch.recv() -> res::Result<T, err::Status>` | the next value; after `close` the rest, then `EndOfFile`; `Cancelled` |
 | `ch.close()` | idempotent; wakes every waiter |
-| `ch.tryRecv() -> res::Result<T, err::Error>` | the next value, or `WouldBlock` |
-| `ch.trySend(slot: inout T?) -> err::Error` | takes the value from `slot` on success (MovesOut); `WouldBlock` |
+| `ch.tryRecv() -> res::Result<T, err::Status>` | the next value, or `WouldBlock` |
+| `ch.trySend(slot: inout T?) -> err::Status` | takes the value from `slot` on success (MovesOut); `WouldBlock` |
 
 Decision 9 replaces decision 4's `recv() -> T?`, and decision 30 its
 unbounded channels.  A literal capacity 0 is an error, a computed 0 a panic.
@@ -1574,10 +1576,10 @@ interior, each count back to 1, and runs the ordinary destroy.
 
 **Taking it back.**  `sync::take(move h)` is compiler-known, as
 `task::spawn` is: on an `atomic shared T` it returns `res::Result<const T,
-err::Error>` (the mutable model, owner 2026-11-03: `res::Result<T,
-err::Error>`, the bare immutable `T`; whether a thawed value may come back
+err::Status>` (the mutable model, owner 2026-11-03: `res::Result<T,
+err::Status>`, the bare immutable `T`; whether a thawed value may come back
 `mutable` is the owner's), the value thawed, when `h` is the last reference (decision
-37), and on a `mutex T` a `res::Result<T, err::Error>`, the cell's
+37), and on a `mutex T` a `res::Result<T, err::Status>`, the cell's
 contents; otherwise it releases `h` and returns `Err(Busy)` (proposed; owner
 may change).  One acquire-release subtract decides: the call that brings
 the count to zero takes the value, and every other gets `Busy`: of two
@@ -1633,7 +1635,7 @@ may be (the owner's default, as decision 33 extends it; parameters, channels
 and handles inside values are this design's, proposed; owner may change):
 
 * a value of plain parts (numbers, `bool`, `char`, enums, handles, and
-  optionals, tuples, structs and fixed arrays of them, so an `err::Error`
+  optionals, tuples, structs and fixed arrays of them, so an `err::Status`
   too), read only, unless a reduction;
 * a `view` or `inout` array or slice of plain elements;
 * an `atomic`, `atomic shared` or `mutex` local or parameter (an `atomic`
@@ -1868,7 +1870,7 @@ an acquire-release counter orders writes before the fold.
 inbox (a mutex plus `EVFILT_USER` or `eventfd`) and a timer heap on the
 monotonic clock.  Each turn drains the inbox, polls ready tasks, completes
 finished ones and waits in `kevent` or `epoll_wait` until the next deadline;
-a timer never fires early.  `time::sleep(ms: int) -> err::Error` takes
+a timer never fires early.  `time::sleep(ms: int) -> err::Status` takes
 milliseconds, and `sleep(ms <= 0)` yields (proposed; owner may change).
 
 **Async files.**  Four helper threads, started on first use, never touch
@@ -1878,7 +1880,7 @@ the `Str`.  One operation per file runs at a time, and it owns the
 descriptor: dropping an `fs::File` with an operation in flight closes it
 when the operation completes, so an abandoned write never lands in a reused
 descriptor.  The API is `await fs::open(path, mode) ->
-res::Result<fs::File, err::Error>`, with async `read`, `readln`, `readbytes`
+res::Result<fs::File, err::Status>`, with async `read`, `readln`, `readbytes`
 and `write` (proposed; owner may change).
 
 **Task objects.**  A poll returns 0 (pending) or 1 (ready) through the first
@@ -2186,7 +2188,7 @@ themselves.
     a Buffer; LinkedList uncrossable.
 25. **What does `Str(s)` of a `Str` do?**  Copies; the alternative keeps the
     identity with the argument's qualifier.
-26. **What is `err::Error.msg`?**  **Answered by decision 37.**  `atomic shared
+26. **What is `err::Status.msg`?**  **Answered by decision 37.**  `atomic shared
     const Str?` (the mutable model: `atomic shared Str?`), so errors cross.
 27. **How does a native return an alias?**  A `shared` or borrowed result,
     only the latter aliasing a `view` argument, or a runtime object that
@@ -2206,7 +2208,7 @@ themselves.
 
 32. **Is `spawn` a function or a keyword?**  A compiler-known function taking
     an async call in place.
-33. **What may a spawned function return?**  `Result` or `Error`, so a
+33. **What may a spawned function return?**  `Result` or `Status`, so a
     cancelled wait is a value.
 34. **What does `task::newLoop` return?**  A `res::Result`, since making a
     thread can fail; the thread runs until exit.
@@ -2446,6 +2448,8 @@ checks of the language chapters, docs/language/, with tests of their own.
 | copy of a task handle | `cannot copy 't' (a 'Task<int>'); write 'move t' to transfer it` |
 | copy of a value that holds a unique part (a struct, a tuple, an array) | `cannot copy 'p': 'Person' holds unique field 'name' ('Str'); write 'move p' to transfer it, or 'p.clone()' to copy it`; `cannot copy 't': '(int, Node)' holds unique element '.1' ('Node'); write 'move t' to transfer it`; `cannot copy 't': 'Node[2]' holds unique elements ('Node'); write 'move t' to transfer it` |
 | copy of a borrow (a `view` parameter, a `view` local, an `inout` parameter, an `inout` local) | `'n' is a 'view' parameter; it cannot be stored, only read or passed to a 'view' parameter`; `'v' is a 'view' local; it cannot be stored, only read or passed to a 'view' parameter`; `cannot copy 'n' (a unique 'mutable Node'); it is an 'inout' borrow, and what it names stays with its owner`; `cannot copy 'x' (a unique 'mutable Node'); it is an 'inout' borrow, and what it names stays with its owner` |
+| `raise` of a borrow (a `view` parameter, a borrowing `match` binding) | `'v' is a 'view' parameter; it cannot be raised`; `'e' is a 'match' binding, a borrow of 'r' ('match move r' binds what it owns); it cannot be raised` |
+| `try` of a borrow (a `view` parameter, a `view fn`'s `self`, a borrowing `match` binding) | `'r' is a 'view' parameter; 'try' cannot take its value`; `'self' is read-only in 'view fn peek'; 'try' cannot take its value`; `'r' is a 'match' binding, a borrow of 'o' ('match move o' binds what it owns); 'try' cannot take its value` |
 | `[v; n]` of a place | `'[v; n]' evaluates its value for each of its 3 elements, and 'node' (a 'Node') is not Copyable: write a value made for each` |
 | use after `move` | `'a' was moved at 5:8; it cannot be used after the move` |
 | use after a `move` on some paths | `'a' may have been moved (by the 'if' at 5:3, at 5:23); it cannot be used after a move` |
@@ -2505,6 +2509,7 @@ checks of the language chapters, docs/language/, with tests of their own.
 | lending an `atomic` | `'seen[3]' is an element of an 'atomic bool[64]': it has no handle and cannot be passed to 'inout' parameter 'b'`; `'hits' is 'atomic': it has no address and cannot be passed to 'inout' parameter 'n'`; `'hits' is 'atomic': it has no address and cannot be named by 'inout' local 'x'`; `'seen[3]' is an element of an 'atomic bool[64]': it has no handle to share; declare 'h' with its type to read it` |
 | `mutex` contents outside a `lock` block | `'st.counts' is a 'mutex Counts': reach its contents in 'lock st.counts as c: view { }' (or 'inout')` |
 | `lock` operand | `'o' is not a 'mutex': a 'lock' block takes a 'mutex' variable, field or parameter` |
+| `raise` or `try` in a `lock` block | `'raise' cannot leave a 'lock' block`; `'try' cannot pass an error out of a 'lock' block: handle it with 'match' inside it` |
 | nested `lock` | `a 'lock' block cannot hold another 'lock'` |
 | `parallel for` or `await` in a `lock` block | `a 'parallel for' cannot run in a 'lock' block`; `'await' cannot be used in a 'lock' block: the task would wait while it holds the lock` |
 | a call in a `lock` block of what may wait (it takes a lock, through another function, it runs a `parallel for`, it awaits a task, another module's function) | `'bump' may wait (it takes a lock); a 'lock' block cannot call it`; `'update' may wait (it takes a lock, through 'g'); a 'lock' block cannot call it`; `'sum' may wait (it runs a 'parallel for'); a 'lock' block cannot call it`; `'waitFor' may wait (it awaits a task); a 'lock' block cannot call it`; `'File.readln' may wait; a 'lock' block cannot call it` |
@@ -2535,6 +2540,7 @@ checks of the language chapters, docs/language/, with tests of their own.
 | Situation | Message |
 |---|---|
 | task handle not awaited (never, before a `return`, on some paths, replaced) | `task 't' is never awaited: a task handle is spent by 'await' (or 'move') on every path before its scope ends`; `task 't' is not awaited before this 'return': a task handle is spent by 'await' (or 'move') on every path before its scope ends`; `task 't' is not awaited on every path before this 'return': it is spent on some paths only (by the 'if' at 6:3, at 6:14); every path awaits it, or moves it`; `task 't' is replaced before it is awaited: await it (or move it) first` |
+| task handle not awaited before a `raise` or a `try` | `task 't' is not awaited before this 'raise': a task handle is spent by 'await' (or 'move') on every path before its scope ends`; `task 't' is not awaited before this 'try', which may pass an error up: a task handle is spent by 'await' (or 'move') on every path before its scope ends` |
 | task handle awaited twice | `'t' was awaited at 4:11; a task handle is spent by its 'await'` |
 | task handle borrowed by a local (a variable's, a call's) | `'view' local 'v' cannot name a task: a task handle is spent by 'await' or 'move', and a borrow does neither`; `'inout' local 'x' cannot name a task: a task handle is spent by 'await' or 'move', and a borrow does neither` |
 | task handle qualified, or given to a template | `'shared' qualifies a reference; 'Task<int>' is a value`; `type argument 1 of 'peek' cannot be a task yet: a task is held by a variable` |
@@ -2545,7 +2551,7 @@ checks of the language chapters, docs/language/, with tests of their own.
 | override of an `async fn`, or by one | `override of 'run' must be an 'async fn', like the method it overrides`; `override of 'run' cannot be an 'async fn': the method it overrides is not` |
 | async `__init__` | `'__init__' cannot be 'async': constructing gives the object at once` |
 | async borrowed result | `an 'async fn' returns a value: its result cannot be 'view' or 'inout'` |
-| async result that cannot cross | `the result of 'async fn' 'give' (a 'shared Job') cannot cross to the task's awaiter: a 'shared' reference is aliased on its own thread`; `the result of 'async fn' 'give' (a 'Job') cannot cross to the task's awaiter: field 'cache' is 'shared Cache': a 'shared' reference is aliased on its own thread`; `the result of 'async fn' 'give' (an 'Obj') cannot cross to the task's awaiter: it is an 'Obj', which may be any class` |
+| async result that cannot cross | `the result of 'async fn' 'give' (a 'shared Job') cannot cross to the task's awaiter: a 'shared' reference is aliased on its own thread`; `the result of 'async fn' 'give' (a 'Job') cannot cross to the task's awaiter: field 'cache' is 'shared Cache': a 'shared' reference is aliased on its own thread`; `the result of 'async fn' 'give' (an 'Obj') cannot cross to the task's awaiter: it is an 'Obj', which may be any class`; `the result of 'async fn' 'f' (an 'int ! Bad') cannot cross to the task's awaiter: field 's' is 'shared N': a 'shared' reference is aliased on its own thread` |
 | borrowed parameter of an `async fn` | `parameter 'xs' of 'async fn' 'f' cannot be 'view': a task outlives the call that starts it` |
 | receiver of an async method (borrowed by the task, or of a form that cannot cross) | `'w.run()' lends 'w' to the task it starts: 'await' it where it is called`; `the receiver of 'async fn' 'run' ('w', a 'shared Worker') cannot cross to its task: a 'shared' reference is aliased on its own thread` |
 | `inout` across a wait | `'self.n' is reached through 'self'; it cannot be borrowed 'inout' across an 'await': another task may change it there`; `'s.n' is reached through 'shared mutable' reference 's'; it cannot be borrowed 'inout' across an 'await': another task may change it there` |
@@ -2563,6 +2569,7 @@ checks of the language chapters, docs/language/, with tests of their own.
 | read of a written array | `'ys' is written in a 'parallel for' body and cannot be read there except at the place written: another iteration could be writing what it reads` |
 | reduction read | `'s' is a reduction of this 'parallel for' and cannot be read in its body: an iteration sees only part of it` |
 | `break`, `return` | `'break' cannot be used in a 'parallel for' body`; `'return' cannot leave a 'parallel for' body` |
+| `raise`, `try` | `'raise' cannot leave a 'parallel for' body`; `'try' cannot pass an error out of a 'parallel for' body: handle it with 'match' inside it` |
 | call that is not par-safe | `a 'parallel for' body cannot call 'log', which calls 'g', which calls '::io::println<Str>', which calls '::io::_println', which is not par-safe` |
 | virtual call another module may override | `a 'parallel for' body cannot call 'Shape.area', which a class derived from 'Shape' may override` |
 
@@ -2592,7 +2599,7 @@ function, where it blocks the thread, and so in a lambda.
 | `join` through calls | `'helper' may wait in 'join()' (through 'g'); async code cannot block its thread: await the task instead` |
 | `join` in a lock block | `'join' cannot be called in a 'lock' block` |
 | spawn argument | `'task::spawn' takes a call of an async function, written in place` |
-| spawned result | `a spawned function returns 'res::Result<T, err::Error>' or 'err::Error'; 'f' returns 'int'` |
+| spawned result | `a spawned function returns 'res::Result<T, err::Status>' or 'err::Status'; 'f' returns 'int'` |
 | spawning a borrower | `cannot spawn 'f': parameter 'xs' is 'view'; a task owns its inputs (a 'parallel' loop may borrow)` |
 | spawned receiver | `cannot spawn 'w.run': the receiver of a spawned method is 'shared mutable', 'shared' or 'atomic shared'` |
 | `spawnOn` receiver | `'task::spawnOn' runs 'w.run' on another thread: its receiver must be 'atomic shared', and 'w' is a 'shared Worker'` |

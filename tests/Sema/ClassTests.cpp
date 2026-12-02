@@ -209,14 +209,14 @@ TEST(Class, DuplicateMethod) {
 // constructor, so it may not reuse a builtin function, builtin class, or enum.
 
 // Regression: `class print` used to silently replace the builtin `print`.
-// The standard library's names (io::print, io::File, err::Error) are not
+// The standard library's names (io::print, io::File, err::Status) are not
 // reserved: a program may name its own classes so.  (Type names are still
 // global across an import graph, so one that imports ::io cannot also
 // declare a `File`: docs/design/pkm.md, module-local type names.)
 TEST(Class, TheStandardLibrarysNamesAreNotReserved) {
   auto r = semaCheck("class print {}\n"
                      "impl print { fn __init__() {} }\n"
-                     "class File {}\nclass Error {}\n"
+                     "class File {}\nclass Status {}\n"
                      "fn main() -> int { p = print(); return 0; }\n");
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
   r = semaCheck("import ::io;\nclass File {}\n"
@@ -230,15 +230,15 @@ TEST(Class, TheStandardLibrarysNamesAreNotReserved) {
 
 // Finding 44: a declaration of any kind named like a type an import reached
 // conflicts with it, in the words of the class case above, an enum's too
-// (it was "redefinition of enum 'ErrorCode'", and a struct or enum named
-// like an imported type of the other kind "'Error' is already declared as a
-// struct").  Two enums of the program stay a redefinition.  A generic type
+// (it was "redefinition of enum 'Code'", and a struct or enum named
+// like an imported type of the other kind "'Status' is already declared as
+// a struct").  Two enums of the program stay a redefinition.  A generic type
 // of a module (`Result`) leaves its name free: the program's own `Result`
 // is a class of its own, next to `res::Result<T, E>`.
 TEST(Class, ADeclarationNamedLikeAnImportedTypeConflictsWithIt) {
   auto r = semaCheck(R"(import ::io;
-enum ErrorCode { A }
-enum Error { B }
+enum Code { A }
+enum Status { B }
 trait File {}
 enum E { X }
 enum E { Y }
@@ -246,10 +246,10 @@ fn main() -> int { return 0; }
 )");
   EXPECT_FALSE(r.Ok);
   for (const char *d :
-       {"2:1: error: enum 'ErrorCode' conflicts with an imported type of the "
+       {"2:1: error: enum 'Code' conflicts with an imported type of the "
         "same name",
-        "3:1: error: enum 'Error' conflicts with an imported type of the same "
-        "name",
+        "3:1: error: enum 'Status' conflicts with an imported type of the "
+        "same name",
         "4:1: error: trait 'File' conflicts with an imported type of the "
         "same name",
         "6:1: error: redefinition of enum 'E'"})
@@ -258,16 +258,16 @@ fn main() -> int { return 0; }
   EXPECT_EQ(r.ErrorCount, 4) << r.Diagnostics;
 
   auto kinds = semaCheck(R"(import ::io;
-struct ErrorCode { x: int; }
-fn Error() -> int { return 1; }
+struct Code { x: int; }
+fn Status() -> int { return 1; }
 fn main() -> int { return 0; }
 )");
   EXPECT_FALSE(kinds.Ok);
   for (const char *d :
-       {"2:1: error: struct 'ErrorCode' conflicts with an imported type of "
+       {"2:1: error: struct 'Code' conflicts with an imported type of "
         "the same name",
-        "3:1: error: function 'Error' conflicts with an imported type of the "
-        "same name"})
+        "3:1: error: function 'Status' conflicts with an imported type of "
+        "the same name"})
     EXPECT_NE(kinds.Diagnostics.find(d), std::string::npos)
         << d << "\n"
         << kinds.Diagnostics;

@@ -52,7 +52,7 @@ struct Handler {
 // swap() is not a `view fn`, so the buffer is passed `inout`.
 fn probe<T>(b: inout memory::Buffer<T>, i: int) -> Str {
   let e = b.swap(unsigned(i), unsigned(i));
-  return if e.code == err::ErrorCode::Ok then "set" else err::name(e.code);
+  return if e.code == err::Code::Ok then "set" else err::name(e.code);
 }
 
 fn main() -> int {

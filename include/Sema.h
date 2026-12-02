@@ -213,6 +213,9 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
     /// The qualifier of each reference bound here (the prototype); absent
     /// for unique.
     StringMap<ast::Qualifier> Quals;
+    /// The arms' bindings here that own an error (of a temporary, or with
+    /// `match move`): unique and immutable, as an error takes no qualifier.
+    StringSet OwnedErrors;
     /// The scope's number, unique in the program (ScopeGuard): with a name,
     /// the key of a variable's state (varKey).
     unsigned Id = 0;
@@ -515,6 +518,10 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   ast::Qualifier elementQualifier(const ast::Expr *e);
   /// The spelling of a slot: "shared Node", "Node".
   static std::string qualifiedName(ast::Qualifier q, ast::Type *ty);
+  /// The spelling of @p ty in form @p q, the qualifier on the innermost
+  /// success of a result (through results and optionals), a result's form
+  /// being its success's: "(mutable K ! N) ! B2"; qualifiedName's otherwise.
+  static std::string formName(ast::Qualifier q, ast::Type *ty);
   /// The source text of a place, for diagnostics: `x`, `x.f`, `xs[i]`.
   static std::string placeText(const ast::Expr *e);
   /// How a `move` ended a variable: where, and whether on some paths only
@@ -561,6 +568,10 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// including, @p stop.
   void checkTasksAwaitedUpTo(const Scope *stop, const char *exit,
                              ast::SourceLocation loc);
+  /// Whether a task handle of a scope from the current one up to, not
+  /// including, @p stop is not spent on every path: what
+  /// checkTasksAwaitedUpTo would report, unreported.
+  bool tasksPendingUpTo(const Scope *stop);
   /// Whether @p name may be spent (moved, awaited: @p what) at @p loc: a
   /// variable of the function's own, not a borrow, not a `weak` or a
   /// capture; an error otherwise.
@@ -1041,6 +1052,9 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
     /// The parameters' and the result's qualifiers (the prototype).
     std::vector<ast::Qualifier> ParamQuals;
     ast::Qualifier ResultQual;
+    /// An instance's function whose result is a result its template wrote
+    /// as a type parameter, not with `!` (rule 2 in an instance's body).
+    bool ResultWrittenPlain = false;
   };
 
   /// Maps function names to their signatures.
@@ -1104,7 +1118,7 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   void queueInstantiation(PendingInstantiation p);
 
   /// The kind of top-level entity being declared, for checkDeclNameAvailable.
-  enum class DeclKind { Function, Class, Enum, Trait, Struct };
+  enum class DeclKind { Function, Class, Enum, Trait, Struct, ErrorSet };
 
   /// Top-level declarations — functions, classes and structs (whose
   /// constructors are called by their name), and enums — share one namespace
@@ -1693,6 +1707,12 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
       ast::Type *ty = ast::ExprVisitor<ExprChecker, ast::Type *>::visit(e);
       assert(!ChainTypes.count(ast::chainOperand(e)) &&
              "a chain link's visitor visits its operand");
+      // In a `try`'s operand, a call or an `await` of a result is covered:
+      // its value is the success (docs/language/20-errors.md).
+      if (ty && S.inInstanceCode() && ast::isa<ast::MethodCallExpr>(e))
+        ty = S.throughBound(e, ty);
+      if (ty && !S.TryStack.empty())
+        ty = S.coverResult(e, ty);
       if (ty) {
         e->setResolvedType(ty);
         S.noteMovedFrom(e);
@@ -1722,6 +1742,9 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
     /// without type arguments takes the slot's (`Maybe::Nothing` into a
     /// `Maybe<int>`), in a conditional expression's arms too.
     ast::Type *visitExpecting(ast::Expr *e, ast::Type *expected) {
+      // A `try` passes a call into a result-typed slot as it is.
+      if (expected || !S.TryStack.empty())
+        S.noteExpectation(e, expected);
       if (expected && (ast::isa<ast::ArrayLiteralExpr>(e) ||
                        ast::isa<ast::TupleLiteralExpr>(e)))
         S.LiteralExpectation = expected;
@@ -2094,6 +2117,16 @@ public:
       bool operator==(const ImplInfo &) const = default;
     };
     std::vector<ImplInfo> ExportedImpls;
+    /// The module's `errors` declarations (docs/language/20-errors.md),
+    /// private ones too (its templates' bodies may name them): each name
+    /// and its members, expanded and in canonical order, spelled as types
+    /// are.  Sorted by name.
+    struct ErrorSetExport {
+      std::string Name;
+      std::vector<std::string> Members;
+      bool operator==(const ErrorSetExport &) const = default;
+    };
+    std::vector<ErrorSetExport> ExportedErrorSets;
     /// The module's generic classes and functions; null when it has none.
     std::shared_ptr<const ModuleTemplates> Templates;
     bool operator==(const ModuleInfo &) const = default;
@@ -2341,6 +2374,10 @@ private:
   /// While a `match` arm binds a name: whether the subject is a `view`, so
   /// that the name is one too.
   bool MatchSubjectIsView = false;
+  /// While an `inout` arm of a result binds one of its errors: a set member
+  /// takes no qualifier, so the success's form does not decide whether the
+  /// arm may change it (constPlace).
+  bool InoutArmBindsError = false;
   /// The variable a place starts from: `c` for `c`, `c.a.n`, `c.xs[i]` and
   /// `c.t.0`; null for anything else (a call).
   static const ast::Identifier *placeRoot(const ast::Expr *e);
@@ -2984,6 +3021,288 @@ private:
   ast::Type *SelfType = nullptr;
 
   /// Register the builtin trait `Showable`, which `Obj` implements.
+  // -- Error results (docs/language/20-errors.md, SemaErrors.cpp)
+
+  /// A named error set, `errors FileErrors = NotFound | Denied;`: an alias
+  /// of its members, expanded and canonical once resolved.
+  struct ErrorSetInfo {
+    ast::ErrorSetDecl *Decl = nullptr;
+    enum class State : uint8_t { Pending, InProgress, Done, Failed };
+    State St = State::Pending;
+    /// The canonical members (ASTContext::canonicalMembers), when Done.
+    std::vector<ast::Type *> Members;
+  };
+  StringMap<ErrorSetInfo> ErrorSets;
+  /// Register the module's `errors` declarations by name (a name taken by
+  /// a type, a function or a trait is the existing "conflicts" error).
+  bool declareErrorSets(ast::TranslationUnit *tu);
+  /// Resolve each of the module's `errors` declarations (those no type
+  /// named yet), and check that a public one names no private type.
+  bool resolveErrorSets(ast::TranslationUnit *tu);
+  /// The named set @p name, resolved now if it was not (null when @p name
+  /// names no set; Failed after an error, reported once).
+  const ErrorSetInfo *resolveErrorSet(const std::string &name);
+  /// Whether @p name names an error set.
+  bool isErrorSetName(const std::string &name) const {
+    return ErrorSets.count(name) != 0;
+  }
+  /// `T ! E`, `! E`: the canonical result of the annotation @p ft.
+  ast::Type *resolveFallibleAnnotation(ast::FallibleType *ft,
+                                       ast::SourceLocation loc,
+                                       const TypeContext &context);
+  /// The members written in @p written (a result's or an `errors`
+  /// declaration's) resolved and checked: an error type each, a named set
+  /// expanded, none named twice and no two related by inheritance; the
+  /// canonical list, or false after an error.  @p setText says where, as
+  /// messages quote it ("'int ! A | B'", "error set 'X'").
+  bool resolveErrorMembers(const std::vector<ast::Type *> &written,
+                           const std::string &setText, bool named,
+                           ast::SourceLocation loc, const TypeContext &context,
+                           std::vector<ast::Type *> &out);
+  /// A member's check that it implements Raisable, which needs the
+  /// program's `impl` blocks: run now when they are known, else when they
+  /// are (checkPendingRaisables).
+  struct PendingRaisable {
+    ast::Type *Member;
+    std::string SetText;
+    bool Named;
+    ast::SourceLocation Loc;
+  };
+  std::vector<PendingRaisable> PendingRaisables;
+  bool RaisablesKnown = false;
+  bool checkMemberRaisable(const PendingRaisable &p);
+  bool checkPendingRaisables();
+  /// Whether @p ty implements Raisable: a class or a struct with an `impl
+  /// Raisable for` block (a class through a superclass's too), or an
+  /// error-set value.
+  bool isRaisable(ast::Type *ty);
+  /// The errors a value of @p ty may be: a result's members, a set value's,
+  /// or @p ty itself (a single error type).
+  static std::vector<ast::Type *> errorsOf(ast::Type *ty);
+  /// The member of @p set an error of type @p x goes into: itself, or a
+  /// superclass of it (at most one: no two members are related); null when
+  /// none.
+  static ast::Type *memberInto(ast::Type *x,
+                               const std::vector<ast::Type *> &set);
+  /// The members of @p src that do not go into @p dst, in @p src's order.
+  static std::vector<ast::Type *>
+  unfitMembers(const std::vector<ast::Type *> &src,
+               const std::vector<ast::Type *> &dst);
+  /// The set @p set with the errors @p added in: one a member takes adds
+  /// nothing, and one a member derives from replaces that member, so that
+  /// no two members are related (an advised set compiles).
+  static std::vector<ast::Type *>
+  withMembers(std::vector<ast::Type *> set,
+              const std::vector<ast::Type *> &added);
+  /// Whether @p src is a result or a set value that converts into @p dst
+  /// (docs/language/20-errors.md, "Conversions"), or @p dst a result whose
+  /// success @p src converts to.  Called by isAssignable.
+  bool resultAssignable(ast::Type *dst, ast::Type *src) const;
+  /// Whether a function of result type @p ty returns no value: `void`, or
+  /// `! E`, whose success has none (a `return;` or the end of its body is
+  /// the success).
+  bool returnsNoValue(const ast::Type *ty) const {
+    if (const auto *ft = ty ? ast::dyn_cast<ast::FallibleType>(ty) : nullptr)
+      ty = ft->getSuccessType();
+    return ty == Ctx.getVoidTy();
+  }
+  /// No two members of @p members related by inheritance; @p success is
+  /// a result's (null for a named set), for the advice.
+  bool checkUnrelatedMembers(const std::vector<ast::Type *> &members,
+                             const std::string &setText, ast::Type *success,
+                             ast::SourceLocation loc);
+  /// `'A' and 'B'` (a list of quoted type names).
+  static std::string quotedList(const std::vector<ast::Type *> &types);
+
+  /// What an error that leaves the code being checked meets: the declared
+  /// set of the function, method or lambda, and how messages name it.
+  struct ErrorExit {
+    enum class Kind : uint8_t {
+      Outside,  ///< no function (a module-level `let`)
+      Function, ///< a function, method or lambda that may declare it
+      Main,     ///< `main` (core: cannot fail)
+      Init,     ///< `__init__`
+      Deinit,   ///< `__deinit__`
+      Fixed,    ///< its set is fixed elsewhere: Reason says where
+    };
+    Kind K = Kind::Outside;
+    /// `'load'`, `the lambda`.
+    std::string Who;
+    /// The result as written in messages: `-> Config ! IoError`, or empty
+    /// when it returns nothing.
+    std::string Arrow;
+    /// The declared set (empty when the result is not a result).
+    std::vector<ast::Type *> Declared;
+    /// The success type (void when it returns nothing).
+    ast::Type *Success = nullptr;
+    /// For Fixed: `it implements 'Source.read' ('-> Str ! A | B')`.
+    std::string Reason;
+    /// For a trait implementation's method: the requirement's set, which
+    /// the method may declare up to.
+    std::vector<ast::Type *> Ceiling;
+    /// Its result is inferred from its expression (`fn f() => e;`): the
+    /// success is that expression's type, known once it is checked.
+    bool Inferred = false;
+  };
+  ErrorExit errorExit();
+  /// The function or lambda whose body is being checked (errorExit's).
+  const void *exitOwner() const;
+  /// Rule 1's errors in an expression whose type is the inferred result of
+  /// the function or lambda Owner (ErrorExit::Inferred), reported once that
+  /// type is known (reportInferredExits), with the result it advises.
+  struct InferredExitError {
+    const void *Owner;
+    ast::SourceLocation Loc;
+    std::string Head; ///< `'A' from 'g' is not handled, and 'f' `
+    std::vector<ast::Type *> Unfit;
+  };
+  std::vector<InferredExitError> InferredExitErrors;
+  /// Report the InferredExitErrors of the function or lambda being checked,
+  /// whose inferred result is @p result (null after an error: no advice).
+  void reportInferredExits(ast::Type *result);
+  /// Where a `raise` or a `try` cannot leave the code it is in (a `lock`
+  /// block, a `parallel for` body): the block's word, or nullptr.
+  const char *closedExit() const;
+  /// The expected function type a lambda being checked has (its argument's
+  /// parameter, an annotated `let`'s or field's type) and how a message
+  /// says so; set by the callers that pass one.
+  struct LambdaExpectation {
+    ast::FunctionType *Type = nullptr;
+    std::string How; ///< `passed as a '...' (parameter 'f' of 'apply')`
+  };
+  std::unordered_map<const ast::LambdaExpr *, LambdaExpectation>
+      LambdaExpectations;
+  /// Rule 1 for errors @p errs leaving from @p source (`'parseInt'`, the
+  /// set's source) at @p loc; false after reporting the ones the exit does
+  /// not take.
+  bool checkErrorsLeave(const std::vector<ast::Type *> &errs,
+                        const std::string &source, ast::SourceLocation loc);
+
+  /// A `try` being checked: what it covers so far.  A lambda's body pushes
+  /// a barrier (Try null): its calls are its own.
+  struct TryFrame {
+    ast::TryExpr *Try = nullptr;
+    std::vector<ast::Expr *> Covered;
+    std::vector<ast::Type *> CoveredTypes;
+    /// It cannot leave where it is (reported at the `try`).
+    bool Closed = false;
+    /// A task not awaited before it was reported.
+    bool TasksReported = false;
+  };
+  std::vector<TryFrame> TryStack;
+  /// While alive, the code checked is a body of its own (a lambda's, or a
+  /// function's checked in the middle of another, an instance's): no `try`
+  /// around it covers its calls.
+  class TryBarrier {
+    Sema &S;
+
+  public:
+    explicit TryBarrier(Sema &s) : S(s) { S.TryStack.emplace_back(); }
+    ~TryBarrier() { S.TryStack.pop_back(); }
+    TryBarrier(const TryBarrier &) = delete;
+    TryBarrier &operator=(const TryBarrier &) = delete;
+  };
+  /// The slot types visitExpecting passed for the expressions about to be
+  /// visited, which a covered call reads (a call passed to a result-typed
+  /// parameter is not unwrapped).
+  std::unordered_map<const ast::Expr *, ast::Type *> CoverExpectations;
+  /// ExprChecker::visit's hook: @p e of type @p ty in a `try`'s operand,
+  /// a call or an `await` of a result whose value is used where a result is
+  /// not expected, is covered: the success type, after rule 1 and the task
+  /// check of its failure edge.
+  ast::Type *coverResult(ast::Expr *e, ast::Type *ty);
+  /// The source text @p loc spans, when it is on one line of the file
+  /// being checked; "" otherwise.
+  std::string sourceText(ast::SourceLocation loc) const;
+  /// The message for a lambda `fn(x: int) => raise E();` whose body is
+  /// the raise @p node, of an error of type @p ty; false after it.
+  bool reportRaiseLambda(const ast::RaiseStmt *node, ast::LambdaExpr *lambda,
+                         ast::Type *ty);
+  /// The `try` of the place @p p that compiles, in parentheses: `(try p)`
+  /// when its value is Copyable, `(try move p)` when it is a local or a
+  /// by-value parameter that nothing after the statement uses (its last
+  /// use), and empty otherwise.
+  std::string tryOfPlaceText(const ast::Expr *p);
+  // Out of line (SemaErrors.cpp), so that the recursive visitors that call
+  // them keep their frames small (docs/grammar.md section 9's limits).
+  /// visitExpecting's: a `try`'s operand passes a call into a result-typed
+  /// slot as it is; a lambda in a function-typed slot is that type.
+  void noteExpectation(ast::Expr *e, ast::Type *expected);
+  /// visitCallExpr's: the lambdas passed to @p sig's function-typed
+  /// parameters, each with its parameter for rule 1's reason.
+  void noteLambdaArgs(const ast::CallExpr *node, const FunctionSig *sig,
+                      const std::vector<ast::Type *> &paramTys);
+  /// visitVarDecl's: a lambda stored in a variable of a function type.
+  void noteLambdaStored(const ast::VarDecl *node, ast::Type *declTy);
+  /// `==` and `!=` with a result or a set value on either side: true when
+  /// it decides them, with @p out bool for two of one type (a tagged
+  /// union's) and null after reporting any other pair; false otherwise.
+  bool resultEquality(const ast::BinaryExpr *node, ast::Type *lhs,
+                      ast::Type *rhs, ast::Type *&out);
+  /// Whether a result or a set value of type @p ty compares by @p op as
+  /// its carrier: its success and its errors do, nested ones included.
+  bool comparesAsCarrier(ast::Type *ty, ast::BinaryOpcode op);
+  /// Whether values of types @p a and @p b compare by @p op (`==`, `!=`),
+  /// as visitBinaryExpr allows them: of one type (a result or a set value's
+  /// carrier comparing), numbers that promote, parts differing only in
+  /// their forms, related classes, two optionals of such; @p bExpr, of
+  /// type @p b, a numeric literal that takes a number's type.
+  bool valuesCompare(ast::Type *a, ast::Type *b, const ast::Expr *bExpr,
+                     ast::BinaryOpcode op);
+  /// A conditional's arms of which one is a result or a set value the other
+  /// converts into: that type, else null.
+  ast::Type *joinResultArms(ast::Type *a, ast::Type *b);
+  /// A method call on a result or a set value: @p out its type (null after
+  /// an error) when it is one, and true; false for any other receiver.
+  bool resultMethodCall(ast::MethodCallExpr *node, ast::Type *recvTy,
+                        ast::Type *&out);
+  /// A call of a named error set's name: reported; true when it is one.
+  bool reportSetCall(const ast::CallExpr *node);
+  /// resolveType of a result or a set value annotation.
+  ast::Type *resolveResultAnnotation(ast::Type *ty, ast::SourceLocation loc,
+                                     const TypeContext &context);
+  /// visitReturnStmt's rule 1 for a returned result whose set is larger:
+  /// true when it reported one.
+  bool reportReturnedSet(const ast::ReturnStmt *node, ast::Type *valTy);
+  /// A call through a bound (docs/language/20-errors.md, "Generic code"): in an
+  /// instance's body, a method call @p e of type @p ty whose receiver's type is
+  /// the argument of a type parameter bounded by a trait with that method has
+  /// the requirement's result, which the implementation's converts to.
+  ast::Type *throughBound(ast::Expr *e, ast::Type *ty);
+  /// How rule 1 names the source of a covered expression: `'parseInt'`.
+  std::string errorSource(const ast::Expr *e) const;
+  /// The source a set value bound by `e: _` came from (its match's subject's
+  /// source), by binding variable key.
+  std::unordered_map<std::string, std::string> SetValueSources;
+
+  /// Rule 2's check of an expression statement of type @p ty.
+  bool checkResultUsed(ast::Expr *e, ast::Type *ty);
+  /// Whether the callee of @p e (a call) writes its result type with `!`,
+  /// as rule 2 reads it in a template instance's body.
+  bool resultWrittenFallible(const ast::Expr *e) const;
+  /// Function declarations whose result type is a result not written with
+  /// `!` (a `T` bound to one, in an instance).
+  std::unordered_set<const ast::FuncDecl *> PlainWrittenResults;
+  /// Record whether @p fn's result is written with `!` (before Sema writes
+  /// the canonical type back).
+  void noteWrittenResult(const ast::FuncDecl *fn);
+
+  /// The well-formedness of a declared result @p ret (resolved) of @p fn.
+  bool checkResultWellFormed(const ast::FuncDecl *fn, ast::Type *ret,
+                             bool native);
+  /// The result-mode match: a subject of a result or a set value.
+  bool checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy);
+
+  /// The pending `e: _` arms' binding types (rule 3 reads whether one may
+  /// hold the success), by binding variable key.
+  std::unordered_map<std::string, ast::Type *> WildcardSuccess;
+  /// The private types a public `errors` declaration was reported for
+  /// naming: not reported again at each signature that names the set.
+  StringSet ReportedPrivateMembers;
+  /// Set by privateTypeIn: the private type it found is a member of an
+  /// error set (a message says "its error set").
+  bool PrivateInErrorSet = false;
+
   void registerBuiltinTraits();
   /// Register the module's traits by name (their signatures are checked by
   /// checkTraitDecls, once classes can be named).
@@ -4125,7 +4444,7 @@ private:
   /// (`Tmpl<...>(...)` by default).  The type parameters the arguments
   /// leave open are taken from @p expected, the type the call's value flows
   /// into, matched against the template's result type @p resultPattern
-  /// (`r: Result<int, Error> = ok(1)` gives `ok`'s `E`).  The arguments
+  /// (`r: Result<int, Status> = ok(1)` gives `ok`'s `E`).  The arguments
   /// @p argExprs, when given, are those the types are of: a cell of an
   /// array one gives as its handle goes to a parameter that is a cell
   /// (checkArrayCellArg).

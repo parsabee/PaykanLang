@@ -1053,6 +1053,34 @@ CodeGen enforced, now in one place.
   address and the `.enumN` layout to
   `PaykanEnum_toString` and `PaykanEnum_equals`, with the conventions of
   the tuple calls; an enum without fields is first stored to a local.
+* **Results** (docs/language/20-errors.md): `T ! E`, `! E` and an error
+  set's value `A | B` are held in `mem` as a **carrier**, a tagged union
+  laid out as an enum's: variant 0 is the success, its one field the value
+  (none for `! E` or a set value), and variant *i* the *i*-th error of the
+  canonical set (sorted by the type's spelling), one field of the error's
+  type.  The tags are the ABI: an error's is its index plus one, which
+  every module computes alike from the type.  All zeros is the success of
+  `! E`, and releases nothing.  A function returning a result writes it
+  through its last `ptr` parameter (`%result`), an `async fn`'s task in a
+  heap block it returns, as for any value in memory.  A value converts
+  into a result by zeros and its success's field; a result widens into a
+  larger set by a `switch` on its tag, each case zeroing the destination,
+  storing the destination's tag of that error and moving the payload's
+  bytes (the source's are zeroed).  `raise e;` writes the result as `e`'s
+  variant (or widens a set value into it), then leaves as a `return`
+  does: every scope's releases, then `ret`.  A `try` writes each result it
+  covers to a temporary and `br`s on its tag: the failure edge widens the
+  error into the function's result, releases what the statement holds at
+  that point (the arguments evaluated before it, the elements written of a
+  literal or a variant it is in, the statement's temporaries) and then
+  leaves as a `return`; the success edge takes the value out of variant 0.
+  A value a `return` or a `raise` builds with a `try` in it is built in a
+  temporary and moved into the result once complete.  A `match` on a
+  result `switch`es on the tag, each arm binding its payload's field (an
+  arm naming a strict subclass of a class error tests the object's exact
+  class first; `e: _` of several cases binds a narrower set value or
+  result built from the subject's payloads).  A result's drop function is
+  `.drop.<type>`, its name quoted in the text (`@".drop.int ! A | B"`).
 * **Function values** (docs/language/14-function-types.md,
   docs/design/function-types.md) are held in memory, 16 bytes laid out as
   the tuple `(i64, box)`: the code's address cast to `i64`, then the box of
@@ -1759,7 +1787,8 @@ Comments start with `;` and run to the end of the line.  Identifiers after `@`
 and `%`, class names and field names may contain any character except
 whitespace, `(`, `)`, `,`, `[`, `]`, `{`, `}`, `:` and `"` (so `@Box<int>` and
 `@first<int>` are valid); a name containing those characters is written quoted:
-`@"helper::add"`, `"helper::Adder".n`.  A named value or local keeps its
+`@"helper::add"`, `"helper::Adder".n`, and a drop function whose type's
+spelling has a space, such as a result's (`@".drop.int ! A | B"`, §7).  A named value or local keeps its
 `.N` index outside the quotes: `%"Pair<Str, int>.shared".4`.  The printer
 (`paykan::pir::print`) emits exactly this format and the parser (`paykan::pir::parseProgram`) reads
 it back; `paykan::pir::verify` checks §9.  A printed module separates its

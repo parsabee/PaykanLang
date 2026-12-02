@@ -1,0 +1,122 @@
+// 99 — error results: `T ! E`, `raise`, `try` and `match` by type
+// Exercises: a function that fails returns a result (docs/language/
+//            20-errors.md); `raise` leaves with an error of its set, `try`
+//            passes an error up into a larger set (the tags of the two sets
+//            differ), `match` takes the value or each error, a named set's
+//            arm takes its members, and `e: _` binds what is left; `! E`
+//            has no value; results are kept in a variable, a list and an
+//            optional, and widened into a larger set.
+// expect-stdout: port 8080
+// expect-stdout: no such key 'host'
+// expect-stdout: 'x80' is not a number
+// expect-stdout: port 70000 is out of range
+// expect-stdout: saved
+// expect-stdout: cannot save: read-only
+// expect-stdout: kept 3 results, 1 failed
+// expect-stdout: first: port 80
+// expect-stdout: none yet
+import ::io;
+import ::collections as cl;
+
+class Missing {
+  key: Str;
+}
+impl Missing {
+  view fn message() -> Str { return "no such key '" + self.key + "'"; }
+}
+impl Raisable for Missing {}
+
+class BadNumber {
+  text: Str;
+}
+impl BadNumber {
+  view fn message() -> Str { return "'" + self.text + "' is not a number"; }
+}
+impl Raisable for BadNumber {}
+
+struct OutOfRange {
+  port: int;
+}
+impl OutOfRange {
+  view fn message() -> Str {
+    return "port " + Str(self.port) + " is out of range";
+  }
+}
+impl Raisable for OutOfRange {}
+
+class ReadOnly {}
+impl ReadOnly {
+  view fn message() -> Str { return "read-only"; }
+}
+impl Raisable for ReadOnly {}
+
+errors ParseErrors = BadNumber | OutOfRange;
+
+fn lookup(key: view Str, text: Str) -> Str ! Missing {
+  if key != "port" { raise Missing(key.clone()); }
+  return text;
+}
+
+fn number(text: Str) -> int ! BadNumber {
+  match text.toInt() {
+    n: int { return n; }
+    _ { raise BadNumber(move text); }
+  }
+}
+
+fn port(key: view Str, text: Str) -> int ! Missing | ParseErrors {
+  let n = try number(try lookup(key, move text));
+  if n < 1 || n > 65535 { raise OutOfRange(n); }
+  return n;
+}
+
+fn save(readOnly: bool) -> ! ReadOnly {
+  if readOnly { raise ReadOnly(); }
+}
+
+fn show(r: int ! Missing | ParseErrors) {
+  match r {
+    n: int { io::println("port " + Str(n)); }
+    e: Missing { io::println(e.message()); }
+    e: ParseErrors { io::println(e.message()); }
+  }
+}
+
+fn main() -> int {
+  show(port("port", "8080"));
+  show(port("host", "8080"));
+  show(port("port", "x80"));
+  show(port("port", "70000"));
+  match save(False) {
+    void { io::println("saved"); }
+    e: ReadOnly { io::println("cannot save: " + e.message()); }
+  }
+  match save(True) {
+    void { io::println("saved"); }
+    e: _ { io::println("cannot save: " + e.message()); }
+  }
+  // Results are values: kept, and matched later.
+  kept = cl::List<int ! Missing | ParseErrors>();
+  kept.push(port("port", "80"));
+  kept.push(port("port", "0"));
+  kept.push(port("port", "443"));
+  failed = 0;
+  for i in 0..kept.len() {
+    match kept.at(i) {
+      n: int { }
+      _ { failed = failed + 1; }
+    }
+  }
+  io::println("kept " + Str(kept.len()) + " results, " + Str(failed)
+      + " failed");
+  match kept.at(0) {
+    n: int { io::println("first: port " + Str(n)); }
+    _ { }
+  }
+  let later: (int ! Missing)? = None;
+  match later {
+    r: int ! Missing { }
+    _ { io::println("none yet"); }
+  }
+  return 0;
+}

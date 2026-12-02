@@ -2,7 +2,8 @@
 
 `match` takes a value and runs the first **arm** whose pattern fits it. It is PaykanLang's
 structured branching construct: it tells enum variants apart, compares a number or a string
-against literals, checks the runtime class of an object, and unwraps an optional. This
+against literals, checks the runtime class of an object, unwraps an optional, and handles
+the errors of a result. This
 chapter introduces each of these modes, gives tasks in `tasks` a priority, and then gives the
 precise rules.
 
@@ -15,6 +16,7 @@ by the static type of the subject; you do not select it explicitly:
 | An `enum` | **variant mode** | the enum's **variants** (and binds a variant's fields) |
 | A builtin (`int`, `float`, `bool`, `char`, `Str`, a sized numeric type) | **value mode** | **literal** values |
 | An optional `T?` | **optional mode** | **present** (`T` arm) vs **absent** (`None` arm) |
+| A result `T ! E`, or an error set's value | **result mode** | the **success** (a `T` arm, or `void` for `! E`) and **each error** (an arm naming its type) |
 
 ## Matching enum variants
 
@@ -167,6 +169,13 @@ This is how a parsed number is unwrapped
 ([Strings and conversions](04-strings-and-conversions.md)); [Optionals](12-optionals.md)
 covers it, and [Optional Mode](#optional-mode--unwrapping-a-t) below gives the rules.
 
+## Matching results
+
+On a result of a function that can fail (`int ! ParseError`, see [Errors](20-errors.md)),
+the arms name the success type and the error types, and `e: _` binds whatever the arms above
+it leave. Such a `match` must handle every case; [Result Mode](#result-mode--handling-a-t--e)
+below gives the rules.
+
 ## Project: task priorities
 
 Each task gets a priority. The enum has three variants; `priorityName` turns one into text,
@@ -259,6 +268,8 @@ The rest of this chapter gives the precise rules.
     b { 255 { … } }` with `b: u8`, and one that does not fit it is an error, `-1` on an
     `unsigned` as when assigned).
   - `_ { … }`: wildcard catch-all.
+  - `name: _ { … }`: in result mode only, binds what the arms above leave
+    ([Result Mode](#result-mode--handling-a-t--e)).
 - The first matching arm wins, and only that one runs; there is no fallthrough.
 - `_` must be the **last** arm. Any arm after it is unreachable and rejected.
 - Each arm body is its own scope and is fully type-checked.
@@ -804,6 +815,41 @@ match found {                    // found: Obj?
 
 ---
 
+## Result Mode — handling a `T ! E`
+
+When the subject is a result `T ! E` (or `! E`), or an error set's value, the arms tell the
+success apart from each error ([Errors](20-errors.md)):
+
+```pkn
+match parse(text) {
+  n: int        { io::println("got " + Str(n)); }
+  e: ParseError { io::println(e.message()); }
+}
+```
+
+- **The success arm** names the success type and takes the success whatever its runtime
+  class, as an optional's `T` arm does. On `! E` it is `void { … }`, which binds nothing.
+- **An error arm** names an error of the set, or an `errors` declaration whose members are
+  all in it; it binds the error (or the named set's value).
+- **An arm naming a strict subclass of a class error** is an exact runtime test, as in type
+  mode, and comes before the arm of the error it derives from.
+- **`e: _ { … }`** binds what the arms above leave: one error as itself, several as an error
+  set's value (`A | B`), the success alone as the success type, the success and some errors as
+  a smaller result. **`_ { … }`** drops it. Either is the last arm. On a subject of another
+  mode, `e: _` is an error: `'e: _' binds what the arms above leave of a result or an error
+  set; on an 'Animal' write '_', or name a type`.
+- **The arms must handle every case**, the success and each error, or a `_` or `e: _` must
+  take what is left: `the 'match' on 'int ! A | B' does not handle 'B': add a 'B' arm, or an
+  'e: _' or '_' arm`. A `match` on an error set's value need not be exhaustive.
+- **Bindings** follow variant mode ([Bindings](#bindings)): on a variable, a parameter or a
+  field, a move-only part is borrowed; on a temporary, or with `match move r`, the arm owns
+  it. An `inout` arm on a result goes back into its subject as the case it binds, whatever
+  that is, as in variant mode. A reference success is changed through it only when the
+  result is `mutable` (`mutable K ! E`), as an optional's value is; an error, which takes no
+  qualifier, always is ([Errors](20-errors.md#matching-a-result-result-mode)).
+
+---
+
 ## The Wildcard `_`
 
 `_` matches anything and is the catch-all. It must appear as the **last** arm; anything after
@@ -875,7 +921,7 @@ counts as definitely assigned.
 
 ### Matching a `Result`
 
-`io::open()` returns a `res::Result<io::File, err::Error>` (module `::result`, see
+`io::open()` returns a `res::Result<io::File, err::Status>` (module `::result`, see
 [Result](../stdlib/result.md)): a [tagged union](07-enums.md#generic-enums) that is `Ok`,
 holding the file as its `value`, or `Err`, holding the `error` that says why the open
 failed. Match it in variant mode, binding each variant's fields:
@@ -908,7 +954,7 @@ match s.toInt() {
 
 ### Detecting end of input
 
-`readln()` returns a `res::Result<Str, err::Error>` that is `Err` at EOF (its error's code
+`readln()` returns a `res::Result<Str, err::Status>` that is `Err` at EOF (its error's code
 is then `EndOfFile`); the `Err` is matched by falling through to `_` (or an `Err` arm):
 
 ```pkn
@@ -947,3 +993,8 @@ match f.readln() {
 | Non-exhaustive match | A `match` leaves cases uncovered where every path must produce a value |
 | `None` arm outside optional mode | A `None` literal arm on a non-optional subject |
 | Unreachable arm after the `T` arm | A type arm follows the `T` arm of an optional-mode `match` |
+| Not an error of the result | A result-mode arm names a type that is neither the success nor an error of the set: `'C' is not an error of 'int ! A \| B': an arm names the value type ('int') or one of its errors` |
+| Unhandled case of a result | A result-mode `match` leaves the success or an error to no arm: `the 'match' on 'int ! A \| B' does not handle 'B': add a 'B' arm, or an 'e: _' or '_' arm` |
+| Ambiguous arm | A result-mode arm names a type that is both the success and an error: `an arm cannot name 'A', which is both the value and an error of 'A ! A': a 'match' tells them apart by type` |
+| `void` arm with a binding | `v: void { … }` on a `! E`: `a 'void' arm binds nothing: write the arm as 'void'` |
+| `e: _` with nothing to bind | `e: _` where only the success of a `! E` is left (`'e' would bind the success of '! A', which has no value: write the arm as '_'`), or on a subject that is not a result or an error set's value |

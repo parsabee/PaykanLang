@@ -183,6 +183,25 @@ TEST(Dump, Impls) {
       << d;
 }
 
+TEST(Dump, ErrorSets) {
+  Writer w;
+  w.add(Kind::Manifest, kFlagRequired, encodeManifest(minimalManifest("m")));
+  Interface i;
+  i.Module = "m";
+  i.Functions.push_back({"open", "int ! Denied | NotFound", {}, {}, false});
+  i.ErrorSets = {{"FileErrors", {"Denied", "NotFound"}}};
+  w.add(Kind::Iface, kFlagRequired, writeInterface(i));
+  StatusOr<std::vector<uint8_t>> out = w.finish();
+  ASSERT_TRUE(out) << out.status().message();
+  DumpOptions o;
+  o.Which = DumpOptions::Section::Iface;
+  std::string d = dumpOf(*out, o);
+  EXPECT_NE(d.find("  func open() -> int ! Denied | NotFound\n"
+                   "  errors FileErrors = Denied | NotFound\n"),
+            std::string::npos)
+      << d;
+}
+
 TEST(Dump, CorruptInterfaceIsReported) {
   Writer w;
   w.add(Kind::Manifest, kFlagRequired, encodeManifest(minimalManifest()));

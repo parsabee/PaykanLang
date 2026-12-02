@@ -64,9 +64,10 @@ ast::Type *ModuleLowering::memShapeOf(ast::Type *ty) {
   if (ast::isMemOptional(ty))
     return ASTCtx.getTupleType(
         {ASTCtx.getBoolTy(), ast::cast<ast::OptionalType>(ty)->getInnerType()});
-  // A tagged union: its tag, then each variant's fields.
-  if (ast::isPayloadEnum(ty))
-    return enumCarrier(ast::cast<ast::EnumType>(ty));
+  // A tagged union: its tag, then each variant's fields (a result's or a
+  // set value's carrier's).
+  if (ast::EnumType *et = payloadEnum(ty))
+    return enumCarrier(et);
   return ty;
 }
 
@@ -395,6 +396,7 @@ Val ModuleLowering::emitClosureCall(const Val &addr, ast::FunctionType *fnt,
   std::vector<Val> args{emitSharedGet(box, "closure.obj")};
   std::vector<Val> keep;
   size_t fixedMark = MemTemps.size();
+  TryHoldMark tryHolds(*this);
   for (ast::Expr *arg : argExprs) {
     if (isSliceArg(arg)) {
       if (!emitSliceArg(arg, args))
@@ -403,7 +405,7 @@ Val ModuleLowering::emitClosureCall(const Val &addr, ast::FunctionType *fnt,
     }
     Type paramTy =
         args.size() < sig.Params.size() ? sig.Params[args.size()] : Type::Void;
-    if (ast::isMemType(arg->getResolvedType())) {
+    if (isMemArg(arg)) {
       Val p = emitMemAddress(arg); // passed by address
       if (!p)
         return Val();
@@ -424,6 +426,7 @@ Val ModuleLowering::emitClosureCall(const Val &addr, ast::FunctionType *fnt,
       if (!v)
         return Val();
       args.push_back(v);
+      TryHolds.push_back({v});
       continue;
     }
     Val v = emitExpr(arg);

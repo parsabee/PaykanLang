@@ -186,7 +186,7 @@ elements of a buffer the function owns from a frozen one and itself:
   off, a 0.12 ms loop paying for its fork and join and the efficiency
   cores.
 - **A store is still a call.**  `saxpy_buf`'s `set` is the memory module's
-  method (an index check, the runtime's store, an `err::Error` made and
+  method (an index check, the runtime's store, an `err::Status` made and
   dropped): 8 ns per element on one thread, so it scales like the
   compute-bound kernel (12.5x on 16 threads) instead of hitting memory.
   A `set` emitted in place would make it memory bound too.

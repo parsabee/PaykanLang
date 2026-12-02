@@ -67,6 +67,9 @@ enum class Tok : uint8_t {
   KwMutex,
   KwMutable,
   KwLock,
+  // Error results (docs/language/20-errors.md).
+  KwRaise,
+  KwTry,
   Underscore, // `_` (destructuring skip / match wildcard); `_x` is an Ident
   // Punctuation and operators
   Assign, // =

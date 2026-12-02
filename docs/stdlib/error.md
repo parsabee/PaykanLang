@@ -1,11 +1,11 @@
 # `::error`
 
-What went wrong, as a value. An `Error` says what went wrong: a code from the standard
-set, `ErrorCode`, and, when there is more to say, a message. A function of the standard
-library that can fail returns a [`::result`](result.md) `Result<T, Error>`, the value it
-made or the `Error` saying why it could not, or just an `Error` when it makes no value, and
+What went wrong, as a value. A `Status` says what went wrong: a code from the standard
+set, `Code`, and, when there is more to say, a message. A function of the standard
+library that can fail returns a [`::result`](result.md) `Result<T, Status>`, the value it
+made or the `Status` saying why it could not, or just a `Status` when it makes no value, and
 a program can use the same types for its own errors. The module is imported by convention
-as `import ::error as err;`, and its names are written `err::Error`, `err::none()`.
+as `import ::error as err;`, and its names are written `err::Status`, `err::none()`.
 
 ```pkn
 import ::io;
@@ -14,9 +14,9 @@ import ::math;
 import ::result as res;
 
 // The square root of a number that has one.
-fn root(x: float) -> res::Result<float, err::Error> {
+fn root(x: float) -> res::Result<float, err::Status> {
   if x < 0.0 {
-    return res::fail(err::Error(err::ErrorCode::InvalidArgument, "negative: " + Str(x)));
+    return res::fail(err::Status(err::Code::InvalidArgument, "negative: " + Str(x)));
   }
   return res::ok(math::sqrt(x));
 }
@@ -40,7 +40,7 @@ Output:
 
 ```
 InvalidArgument: negative: -4
-Error(code: NotFound, msg: No such file or directory)
+Status(code: NotFound, msg: No such file or directory)
 True Ok
 ```
 
@@ -48,16 +48,16 @@ True Ok
 
 ## Using an error
 
-`Error` is a [struct](../language/11-structs.md), a value held in place. It holds its
+`Status` is a [struct](../language/11-structs.md), a value held in place. It holds its
 message, a `Str?`, so it is move-only, as a struct holding a `Str` is: assigning one moves it,
 and `e.clone()` copies it ([Cloneable](../language/06-traits.md#cloneable)). Its `code`
-is an enum, so one code is tested by comparing it, `e.code == err::ErrorCode::NotFound`, or
+is an enum, so one code is tested by comparing it, `e.code == err::Code::NotFound`, or
 several with `match e.code { NotFound { ... } PermissionDenied { ... } _ { ... } }`.
 `message()` is the text meant for people: the message, or the code's name when there is
-none. Printing an `Error` with `io::println` shows its fields, `Error(code: NotFound, msg:
+none. Printing a `Status` with `io::println` shows its fields, `Status(code: NotFound, msg:
 No such file or directory)`, and two errors are `==` when their codes and messages are.
 
-An operation that makes no value returns just its `Error`: [`none`](#none) when it did not
+An operation that makes no value returns just its `Status`: [`none`](#none) when it did not
 fail, whose code is `Ok`, so `isOk()` tells the two apart (`if !f.write(s).isOk() { ...
 }`). One that makes a value returns a `Result`, and `::result`'s [`fail`](result.md#fail)
 makes the result of one that failed.
@@ -66,10 +66,10 @@ makes the result of one that failed.
 
 ## API
 
-### `ErrorCode`
+### `Code`
 
 ```pkn
-enum ErrorCode { Ok, NotFound, PermissionDenied, ... }
+enum Code { Ok, NotFound, PermissionDenied, ... }
 ```
 
 What went wrong; `Ok` is no error. The variants, in their order, with the C `errno` values
@@ -99,21 +99,25 @@ that [`fromErrno`](#fromerrno) maps to each:
 | `OutOfRange` | an index or a count past the end | (none: made by `::memory`) |
 | `Other` | any other error | every other `errno` |
 
-### `Error`
+### `Status`
 
 ```pkn
-struct Error {
-  code: ErrorCode;
+struct Status {
+  code: Code;
   msg: Str?;
 }
 ```
 
 An error: what went wrong, and a message saying more, or `None`. It is made with the
-struct's initializer, `err::Error(err::ErrorCode::InvalidArgument, "out of range")` (a
+struct's initializer, `err::Status(err::Code::InvalidArgument, "out of range")` (a
 `Str` literal for `msg` is fine, or `None`), or by [`none`](#none) and
 [`fromErrno`](#fromerrno). Two errors are `==` when their codes and messages are.
 
-#### `Error.isOk`
+`Status` implements the builtin trait `Raisable` (`impl Raisable for Status {}`), so a
+program's function can raise one and declare it in its result, `-> int ! err::Status`, and
+its callers `try` or `match` it like any error ([Errors](../language/20-errors.md)).
+
+#### `Status.isOk`
 
 ```pkn
 view fn isOk() -> bool
@@ -121,7 +125,7 @@ view fn isOk() -> bool
 
 Whether this is no error: its code is `Ok`.
 
-#### `Error.message`
+#### `Status.message`
 
 ```pkn
 view fn message() -> Str
@@ -132,28 +136,28 @@ The message, or the code's name ([`name`](#name)) when `msg` is `None`: `"Invali
 ### `none`
 
 ```pkn
-fn none() -> Error
+fn none() -> Status
 ```
 
-No error: `Error(ErrorCode::Ok, None)`. A function that returns an `Error` returns this when
+No error: `Status(Code::Ok, None)`. A function that returns a `Status` returns this when
 it succeeded.
 
 ### `name`
 
 ```pkn
-fn name(code: ErrorCode) -> Str
+fn name(code: Code) -> Str
 ```
 
-The code's name, as it is spelled in `ErrorCode`: `"NotFound"` for `ErrorCode::NotFound`.
+The code's name, as it is spelled in `Code`: `"NotFound"` for `Code::NotFound`.
 
 ### `fromErrno`
 
 ```pkn
-fn fromErrno(errno: int) -> Error
+fn fromErrno(errno: int) -> Status
 ```
 
-The `Error` of a C library failure whose `errno` is `errno`: its code by the table under
-[`ErrorCode`](#errorcode), and C's `strerror` text as its message (`No such file or
+The `Status` of a C library failure whose `errno` is `errno`: its code by the table under
+[`Code`](#code), and C's `strerror` text as its message (`No such file or
 directory` for `ENOENT`; for a number C does not know, the code `Other` and C's text for
 it, `Unknown error 99999` with glibc, and for one outside C's `int`, which `strerror`
 cannot take, `Other` and `Unknown error <errno>` on every platform). `fromErrno(0)` is

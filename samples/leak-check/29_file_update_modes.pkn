@@ -57,7 +57,7 @@ fn scratchPath(args: view Str[], name: Str) -> Str {
 }
 
 /// The text @p r read, or the name of its error's code.
-fn text(r: res::Result<Str, err::Error>) -> Str {
+fn text(r: res::Result<Str, err::Status>) -> Str {
   match move r {
     s: Ok { return move s.value; }
     e: Err { return err::name(e.error.code); }

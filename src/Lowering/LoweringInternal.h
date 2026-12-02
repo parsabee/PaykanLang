@@ -16,6 +16,7 @@
 #include "paykan/pir/Builder.h"
 #include "paykan/pir/PIR.h"
 
+#include <algorithm>
 #include <deque>
 #include <functional>
 #include <map>
@@ -251,6 +252,10 @@ private:
     /// `Place` holds and whose type is `PlaceTy`.  For a value held in
     /// memory, n is the part at `Offset`, after the word `Header` (a
     /// variant's tag, an optional's presence flag; none for the whole).
+    /// A scalar or a reference n is stored there.  An n that is itself a
+    /// tagged union of several of the subject's cases (a set value, a
+    /// narrower result) goes back as the case its tag names: `Tags` maps
+    /// each of n's tags to the subject's.
     struct WriteBack {
       const ast::MatchArm *Arm;
       pir::LocalId Place;
@@ -259,6 +264,7 @@ private:
       ast::Type *BindTy;
       int64_t Offset;
       Val Header;
+      std::vector<std::pair<int64_t, int64_t>> Tags = {};
     };
     std::vector<WriteBack> WriteBacks;
 
@@ -661,7 +667,8 @@ private:
   /// The result @p v of the call or `move` @p e, once checked when it may
   /// have come out of borrowed storage and its caller does not check it.
   Val emitMoveOutCheck(ast::Expr *e, Val v);
-  /// The expression the `return` being lowered returns.
+  /// The expression the `return` being lowered returns, or the error the
+  /// `raise` being lowered raises.
   const ast::Expr *TailReturn = nullptr;
   /// Whether @p e is TailReturn, or a branch of the conditional it is.
   bool isTailReturnLeaf(const ast::Expr *e) const;
@@ -958,6 +965,11 @@ private:
   /// The expression whose value emitMemOptionalWrap is writing, which is
   /// not wrapped again.
   const ast::Expr *UnwrappedExpr = nullptr;
+  /// Whether @p e is wrapped in its optional here, before any conversion
+  /// into a result: the present value of a `(T ! E)?` is the converted
+  /// value, while a `T? ! E` is converted from the value, its success
+  /// wrapped inside (emitResultConvert).
+  bool wrapsBeforeConverting(const ast::Expr *e) const;
   /// The optional type of @p expr's value when that is an optional of a
   /// value type (`int?` & co.): its own type, or the one it is wrapped into.
   /// nullptr otherwise.
@@ -1371,6 +1383,9 @@ private:
   /// fixed-size array's are its elements', one after another, a tuple's its
   /// elements' at their alignments, like a C struct's fields.
   MemLayout memLayout(ast::Type *ty);
+  /// memLayout's answers, by type.
+  std::unordered_map<const ast::Type *, MemLayout> MemLayouts;
+  MemLayout computeMemLayout(ast::Type *ty);
   /// The byte offset of element @p i of a value of the tuple type @p tt.
   int64_t tupleElementOffset(const ast::TupleType *tt, size_t i);
   /// True when letting go of a value of @p ty (isMemType) does something:
@@ -1618,6 +1633,147 @@ private:
   /// `match` on a tagged union: a switch on its tag, each arm's binding the
   /// variant's fields.
   Val emitPayloadEnumMatch(ast::MatchStmt *node);
+  // -- Error results (LoweringErrors.cpp, docs/language/20-errors.md)
+  //
+  // A result (`T ! E`, `! E`) or an error set's value (`A | B`) is held in
+  // memory as its carrier, a tagged union laid out as an enum's: variant 0
+  // is the success (its value the one field, none for `! E` or a set
+  // value), variant i the i-th error of the canonical set.  A raise and a
+  // failing `try` write the function's result as a `return` does, then
+  // leave by a `return`'s way out.
+
+  /// Whether @p ty is a result or a set value.
+  static bool isResultType(const ast::Type *ty) {
+    return ty &&
+           (ast::isa<ast::FallibleType>(ty) || ast::isa<ast::ErrorSetType>(ty));
+  }
+  /// The errors of the result or set value @p ty, in canonical order.
+  static const std::vector<ast::Type *> &errorsOf(const ast::Type *ty);
+  /// The carrier of the result or set value @p ty, made once.
+  ast::EnumType *resultCarrier(ast::Type *ty);
+  std::unordered_map<const ast::Type *, ast::EnumType *> ResultCarriers;
+  /// The tagged union a value of @p ty is held as: a payload enum itself,
+  /// the carrier of a result or a set value, or null for any other type.
+  ast::EnumType *payloadEnum(ast::Type *ty);
+  /// The tag an error of type @p err has in the result or set value @p ty:
+  /// its member's index plus one, the member equal to it or else the class
+  /// member it derives from (docs/language/20-errors.md, "Error sets"); -1 when
+  /// there is none.
+  int64_t errorTag(ast::Type *ty, ast::Type *err);
+  /// Whether @p e converts into a result or a set value where it is used
+  /// (Expr::getResultCoercion), and is not the value being converted.
+  bool isResultWrap(const ast::Expr *e) const {
+    return e->getResultCoercion() && e != ResultUnwrapped;
+  }
+  /// The value whose conversion emitResultConvert is writing.
+  const ast::Expr *ResultUnwrapped = nullptr;
+  /// The type of @p e's value where it is passed: the result it converts
+  /// into, or its own.
+  ast::Type *argType(ast::Expr *e) const {
+    return isResultWrap(e) ? e->getResultCoercion() : e->getResolvedType();
+  }
+  /// Whether an argument @p e is passed as a value held in memory.
+  bool isMemArg(ast::Expr *e) const { return ast::isMemType(argType(e)); }
+  /// Write @p e converted into the result or set value @p dstTy at @p dst,
+  /// fresh storage: a value as the success, an error as its member, a
+  /// result or a set value widened; @p raised, an error or a set value
+  /// raised into the function's result.
+  void emitResultConvert(ast::Expr *e, ast::Type *dstTy, const Val &dst,
+                         bool raised = false);
+  /// Widen the result or set value of type @p srcTy at @p src, a temporary
+  /// whose payload moves (its region is zeroed), into fresh storage of type
+  /// @p dstTy at @p dst.  With @p errorsOnly the success is never there.
+  void emitWiden(const Val &src, ast::Type *srcTy, ast::Type *dstTy,
+                 const Val &dst, bool errorsOnly = false);
+  /// @p v as a temporary the caller may move out of: a temporary as it is,
+  /// a place copied (its references retained).
+  Val ownedTemporary(const MemValue &v, ast::Type *ty, const std::string &name);
+  /// Whether @p e is a local or a by-value parameter that the `return` or
+  /// the `raise` being lowered hands on (its last use): its bytes leave
+  /// it, and its teardown finds zeros.
+  bool leavesAtTail(const ast::Expr *e);
+  /// The storage a `return`, a `raise` or a failing `try` writes the
+  /// function's result to: the caller's slot, or in a task a new heap block.
+  Val resultDestination();
+  /// Leave the function once its result is written at @p dst
+  /// (resultDestination): the scopes' releases, then `ret`.
+  void emitResultExit(const Val &dst);
+  /// `return;` or the end of the body of a `! E` function: the success.
+  /// @p cleanup: the scopes are still to be released (a `return;`).
+  void emitSuccessNoValue(bool cleanup);
+  /// Whether the function being emitted returns `! E`.
+  bool returnsNoValueResult() const;
+  /// Whether @p e holds a `try` (not counting a lambda's body).
+  bool containsTry(const ast::Expr *e);
+  std::unordered_map<const ast::Expr *, bool> ContainsTry;
+  /// The covered expressions of the `try`s being emitted, with their result
+  /// types (ast::TryExpr::getCovered).
+  std::unordered_map<const ast::Expr *, ast::Type *> CoveredNow;
+  /// The covered expression whose result is being emitted.
+  const ast::Expr *EmittingCovered = nullptr;
+  /// Whether @p e is a covered expression to unwrap here.
+  bool isCoveredNow(const ast::Expr *e) const {
+    return e != EmittingCovered && !CoveredNow.empty() && CoveredNow.count(e);
+  }
+  /// The covered expression @p e: its result in a temporary, the failure
+  /// edge leaving with its error, and on success its value as @p e's
+  /// success type gives it (a scalar, a +1 box, the address of a value
+  /// held in memory that the caller takes over).
+  Val emitCovered(ast::Expr *e);
+  /// Whether the `try` @p t gives its operand's success as emitCovered
+  /// does: its operand is the expression it covers.
+  static bool unwrapsOperand(const ast::TryExpr *t) {
+    const auto &covered = t->getCovered();
+    return std::find(covered.begin(), covered.end(), t->getOperand()) !=
+           covered.end();
+  }
+  /// What a statement holds that a failing `try` lets go of on its way out:
+  /// a +1 box, a string temporary, or a value held in memory (Ty).
+  struct TryHold {
+    Val V;
+    ast::Type *Ty = nullptr;
+    bool String = false;
+  };
+  std::vector<TryHold> TryHolds;
+  /// Release what TryHolds and MemTemps hold, as a failing `try` leaves.
+  void releaseTryHolds();
+  /// Whether the storage at @p v is held for a failing `try` already.
+  bool isTryHeld(const Val &v) const {
+    for (const TryHold &h : TryHolds)
+      if (h.V.isValue() && v.isValue() && h.V.id() == v.id())
+        return true;
+    return false;
+  }
+  /// Before a literal or a variant whose elements hold a `try` is built in
+  /// place at @p dst: zeros there, held for a failing `try`, so such a
+  /// `try` lets go of exactly the elements written.
+  void holdInPlace(ast::Expr *e, ast::Type *ty, const Val &dst);
+  /// The elements of the literals and variants holdInPlace held: each is
+  /// built in its whole's storage.
+  std::unordered_set<const ast::Expr *> HeldElements;
+  /// TryHolds back to @p mark once what it holds past it is handed on.
+  struct TryHoldMark {
+    ModuleLowering &L;
+    size_t Mark;
+    explicit TryHoldMark(ModuleLowering &l) : L(l), Mark(l.TryHolds.size()) {}
+    ~TryHoldMark() { L.TryHolds.resize(Mark); }
+    TryHoldMark(const TryHoldMark &) = delete;
+    TryHoldMark &operator=(const TryHoldMark &) = delete;
+  };
+  /// `match` on a result or a set value (result mode).
+  Val emitResultMatch(ast::MatchStmt *node);
+  /// A set value's `message()`: its member's.
+  Val emitSetMessage(ast::MethodCallExpr *node);
+  /// The result type the method @p mc calls declares, when a call through
+  /// a bound gives it the requirement's result instead
+  /// (docs/language/20-errors.md, "Generic code"): the implementation's own,
+  /// which converts into it.  Null otherwise.
+  ast::Type *implResultOf(ast::MethodCallExpr *mc);
+  /// A call through a bound whose implementation declares @p own: the call
+  /// as the implementation's, converted into a temporary of the
+  /// requirement's result, whose address is the value.
+  Val emitBoundCall(ast::MethodCallExpr *mc, ast::Type *own);
+
   /// True when @p arg is passed for a slice parameter: a fixed-size array
   /// Sema took for one, or a slice passed on.
   static bool isSliceArg(const ast::Expr *arg);

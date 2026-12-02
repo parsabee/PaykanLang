@@ -758,6 +758,8 @@ void Sema::ParSafety::stmt(ast::Stmt *s) {
       stmt(t);
   } else if (auto *x = ast::dyn_cast<ast::ReturnStmt>(s)) {
     expr(x->getReturnValue());
+  } else if (auto *x = ast::dyn_cast<ast::RaiseStmt>(s)) {
+    expr(x->getError());
   } else if (auto *x = ast::dyn_cast<ast::ExprStmt>(s)) {
     expr(x->getExpr());
   } else if (auto *x = ast::dyn_cast<ast::DeclStmt>(s)) {
@@ -848,6 +850,8 @@ void Sema::ParSafety::expr(ast::Expr *e) {
     // (In a `__deinit__` it is an error before this pass.)
     if (x->getOpcode() == ast::UnaryOpcode::Await)
       waits(x->getLocation(), "awaits a task", "await a task");
+  } else if (auto *x = ast::dyn_cast<ast::TryExpr>(e)) {
+    expr(x->getOperand());
   } else if (auto *x = ast::dyn_cast<ast::BinaryExpr>(e)) {
     expr(x->getLHS());
     expr(x->getRHS());

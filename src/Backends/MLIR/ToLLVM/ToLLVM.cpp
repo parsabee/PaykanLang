@@ -880,7 +880,7 @@ struct InlineReferenceCountsPass
 /// box, and an object whose count is not the immortal one, is the value
 /// itself; only an immortal object makes the call.  So a store of a string
 /// that is no literal's costs a load and a compare, and one of a None that
-/// LLVM sees (`Error(code, None)`) nothing.  At every -O.
+/// LLVM sees (`Status(code, None)`) nothing.  At every -O.
 struct InlineStringOwnedPass
     : public PassWrapper<InlineStringOwnedPass, OperationPass<ModuleOp>> {
   MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(InlineStringOwnedPass)

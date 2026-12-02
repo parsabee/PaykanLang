@@ -52,6 +52,7 @@ class EnumDecl;
 class ImplDecl;
 class TraitDecl;
 class StructDecl;
+class ErrorSetDecl;
 class StructType;
 class EnumType;
 
@@ -68,6 +69,7 @@ public:
     NK_EnumDecl,
     NK_ImplDecl,
     NK_TraitDecl,
+    NK_ErrorSetDecl, // `errors X = A | B;` (docs/language/20-errors.md)
     NK_StructDecl,
 
     // Statements
@@ -85,7 +87,8 @@ public:
     NK_MemberAssignStmt,
     NK_MatchStmt,
     NK_SubscriptAssignStmt,
-    NK_LockStmt, // `lock c as v: inout { }` (the concurrency prototype)
+    NK_LockStmt,  // `lock c as v: inout { }` (the concurrency prototype)
+    NK_RaiseStmt, // `raise e;` (docs/language/20-errors.md)
     NK_DestructureStmt,
     NK_StmtEnd = NK_DestructureStmt,
 
@@ -109,6 +112,7 @@ public:
     NK_TupleLiteralExpr,
     NK_TupleIndexExpr,
     NK_CallValueExpr,
+    NK_TryExpr,    // `try e` (docs/language/20-errors.md)
     NK_LambdaExpr, // must stay the last Expr kind (see Expr::classof)
 
     // Types
@@ -127,7 +131,9 @@ public:
     NK_PoisonType,
     NK_NoneType, // a `None` not yet given its optional type (Sema-internal)
     NK_FunctionType,
-    NK_GenericType, // must stay the last Type kind (see Type::classof)
+    NK_FallibleType, // `T ! E`, `! E` (docs/language/20-errors.md)
+    NK_ErrorSetType, // `A | B`, a set's value (Sema-internal)
+    NK_GenericType,  // must stay the last Type kind (see Type::classof)
 
     // Match arm (child of MatchStmt, not a Stmt itself)
     NK_MatchArm,
@@ -268,6 +274,13 @@ class Expr : public ASTNode {
   // `int?`: the coerced type is the optional and the lowering makes the
   // value its present value, see wrapsInOptional).  nullptr = no conversion.
   Type *CoercedType = nullptr;
+  // Set by Sema when the value converts into a result or an error set's
+  // value at its use (docs/language/20-errors.md, "Conversions"): a value
+  // into a result as its success, a result into one with a larger set, an
+  // error into a set value, a set value into a larger one.  The type is the
+  // destination's; the lowering builds the destination's carrier from the
+  // value.  nullptr = no such conversion.
+  Type *ResultCoercion = nullptr;
   // Set by Sema on a call of a function or method with an `inout` result
   // (`-> inout T`): its value is the storage it names, not a temporary.
   bool InoutResult = false;
@@ -343,6 +356,9 @@ public:
 
   void setCoercedType(Type *ty) { CoercedType = ty; }
   Type *getCoercedType() const { return CoercedType; }
+
+  void setResultCoercion(Type *ty) { ResultCoercion = ty; }
+  Type *getResultCoercion() const { return ResultCoercion; }
 
   void setInoutResult(bool inout) { InoutResult = inout; }
   bool isInoutResult() const { return InoutResult; }
@@ -715,6 +731,24 @@ public:
   static bool classof(const ASTNode *N) {
     return N->getKind() == NK_ReturnStmt;
   }
+};
+
+// `raise e;` (docs/language/20-errors.md): the function leaves with the error
+// @p error, as a `return` leaves with a value.  A statement of its own, not a
+// flag on ReturnStmt: whatever takes a ReturnStmt for a success must not take
+// a raise for one.
+class RaiseStmt : public Stmt {
+private:
+  Expr *Error;
+
+public:
+  RaiseStmt(SourceLocation loc, Expr *error)
+      : Stmt(NK_RaiseStmt, loc), Error(error) {}
+
+  /// The error the function leaves with.
+  Expr *getError() const { return Error; }
+
+  static bool classof(const ASTNode *N) { return N->getKind() == NK_RaiseStmt; }
 };
 
 // Forward declaration — Identifier is defined below with the other Expr nodes.
@@ -1196,6 +1230,38 @@ public:
   static bool classof(const ASTNode *N) { return N->getKind() == NK_UnaryExpr; }
 };
 
+// `try e` (docs/language/20-errors.md): a prefix operator at the level of
+// `!`, `-`, `move` and `await`, whose operand is a unary operand (it extends
+// over its postfix suffixes and no further).  Its value is the success of
+// what it covers; an error leaves the function, as a raise of it.  Its own
+// node, not a UnaryOpcode: it is control flow, and Sema records on it what
+// it covers.
+class TryExpr : public Expr {
+private:
+  Expr *Operand;
+  /// Set by Sema: the expressions inside the operand whose results the
+  /// `try` unwraps, in evaluation order, and the result type of each (the
+  /// expression's own resolved type is then its success type: what its
+  /// value is where it is used).  The operand itself is the last one when
+  /// it is a result that is not a call (`try r`).
+  std::vector<Expr *> Covered;
+  std::vector<Type *> CoveredTypes;
+
+public:
+  TryExpr(SourceLocation loc, Expr *operand)
+      : Expr(NK_TryExpr, loc), Operand(operand) {}
+
+  Expr *getOperand() const { return Operand; }
+  const std::vector<Expr *> &getCovered() const { return Covered; }
+  const std::vector<Type *> &getCoveredTypes() const { return CoveredTypes; }
+  void setCovered(std::vector<Expr *> covered, std::vector<Type *> types) {
+    Covered = std::move(covered);
+    CoveredTypes = std::move(types);
+  }
+
+  static bool classof(const ASTNode *N) { return N->getKind() == NK_TryExpr; }
+};
+
 // Identifier expression
 class Identifier : public Expr {
 private:
@@ -1576,6 +1642,10 @@ private:
   uint8_t MethodFlags;
   ParamModes Modes;               // `n: inout int`
   bool ModulePrivateInit = false; // the type's `___init__` (Names.h)
+  // An instance's method whose result is a result its template wrote as a
+  // type parameter (`-> T` with `T = int ! E`), not with `!`: rule 2 does
+  // not read it in an instance's body (docs/language/20-errors.md).
+  bool ResultWrittenPlain = false;
   // The parameters' names as the declaration writes them, for diagnostics
   // (the calling convention is the Modes'): empty for a method declared
   // without them, a builtin's or an imported class's.
@@ -1635,6 +1705,8 @@ public:
   void setWaits(bool v) {
     MethodFlags = v ? MethodFlags | Waits : MethodFlags & ~Waits;
   }
+  bool isResultWrittenPlain() const { return ResultWrittenPlain; }
+  void setResultWrittenPlain(bool v) { ResultWrittenPlain = v; }
   /// The type's `___init__`: constructed, and extended, by its module only
   /// (Sema::checkConstructible).
   bool isModulePrivateInit() const { return ModulePrivateInit; }
@@ -2036,6 +2108,7 @@ private:
   std::vector<StructDecl *> StructDecls;
   std::vector<StructDecl *> GenericStructDecls;
   std::vector<EnumDecl *> GenericEnumDecls;
+  std::vector<ErrorSetDecl *> ErrorSetDecls;
 
 public:
   TranslationUnit(SourceLocation loc, std::vector<ImportDecl *> imports,
@@ -2048,7 +2121,8 @@ public:
                   std::vector<TraitDecl *> traits = {},
                   std::vector<StructDecl *> structs = {},
                   std::vector<StructDecl *> genericStructs = {},
-                  std::vector<EnumDecl *> genericEnums = {})
+                  std::vector<EnumDecl *> genericEnums = {},
+                  std::vector<ErrorSetDecl *> errorSets = {})
       : ASTNode(NK_TranslationUnit, loc), Imports(std::move(imports)),
         ClassDecls(std::move(classes)), FuncDecls(std::move(funcs)),
         EnumDecls(std::move(enums)),
@@ -2056,7 +2130,8 @@ public:
         GenericFuncDecls(std::move(genericFuncs)), ImplDecls(std::move(impls)),
         TraitDecls(std::move(traits)), StructDecls(std::move(structs)),
         GenericStructDecls(std::move(genericStructs)),
-        GenericEnumDecls(std::move(genericEnums)) {}
+        GenericEnumDecls(std::move(genericEnums)),
+        ErrorSetDecls(std::move(errorSets)) {}
 
   const std::vector<ImportDecl *> &getImports() const { return Imports; }
   const std::vector<ClassDecl *> &getClassDecls() const { return ClassDecls; }
@@ -2080,6 +2155,10 @@ public:
   /// instantiation of which Sema makes an enum of its own.
   const std::vector<EnumDecl *> &getGenericEnumDecls() const {
     return GenericEnumDecls;
+  }
+  /// The named error sets (`errors FileErrors = NotFound | Denied;`).
+  const std::vector<ErrorSetDecl *> &getErrorSetDecls() const {
+    return ErrorSetDecls;
   }
   /// Append an instantiated struct (Sema).
   void addStructDecl(StructDecl *sd) { StructDecls.push_back(sd); }
@@ -2262,6 +2341,58 @@ public:
 
   static bool classof(const ASTNode *N) {
     return N->getKind() == NK_QualifiedType;
+  }
+};
+
+/// A result (docs/language/20-errors.md): `T ! E`, `T ! A | B`, or `! E`,
+/// which has no value (its success is the shared `void`).  Either the
+/// success, a value of the success type, or one of the error types.  A parsed
+/// one holds the error types as written, stubs with their locations; the
+/// canonical one holds the canonical set (sorted, expanded, no duplicates).
+/// A success that is itself a result stays one: `(int ! A) ! B` is never
+/// `int ! A | B`.
+class FallibleType : public Type {
+  Type *Success;
+  std::vector<Type *> Errors;
+  /// On an instantiation's copy (ASTCloner): the type parameters its
+  /// template wrote as members, which the copy holds substituted.  Sema
+  /// reports them (a set cannot name a type parameter yet).
+  std::vector<const std::string *> ParamMembers;
+
+public:
+  FallibleType(SourceLocation loc, Type *success, std::vector<Type *> errors)
+      : Type(NK_FallibleType, loc), Success(success),
+        Errors(std::move(errors)) {}
+
+  /// The success type: `void` for `! E`.
+  Type *getSuccessType() const { return Success; }
+  const std::vector<Type *> &getErrorTypes() const { return Errors; }
+  size_t getNumErrors() const { return Errors.size(); }
+  const std::vector<const std::string *> &getParamMembers() const {
+    return ParamMembers;
+  }
+  void addParamMember(const std::string *name) { ParamMembers.push_back(name); }
+
+  static bool classof(const ASTNode *N) {
+    return N->getKind() == NK_FallibleType;
+  }
+};
+
+/// A value of one of several error types, `A | B` (docs/language/20-errors.md):
+/// what an `e: _` arm binds when the arms above leave more than one.  Only
+/// Sema makes one, canonical, with at least two members; no program writes
+/// one (a set with several members is named by an `errors` declaration).
+class ErrorSetType : public Type {
+  std::vector<Type *> Members;
+
+public:
+  ErrorSetType(SourceLocation loc, std::vector<Type *> members)
+      : Type(NK_ErrorSetType, loc), Members(std::move(members)) {}
+
+  const std::vector<Type *> &getMembers() const { return Members; }
+
+  static bool classof(const ASTNode *N) {
+    return N->getKind() == NK_ErrorSetType;
   }
 };
 
@@ -2479,6 +2610,29 @@ public:
   const std::vector<FuncDecl *> &getMethods() const { return Methods; }
 
   static bool classof(const ASTNode *N) { return N->getKind() == NK_TraitDecl; }
+};
+
+// `errors FileErrors = NotFound | Denied;` (docs/language/20-errors.md): a
+// name for an error set, at the top level only.  A member may name another
+// set, which Sema expands; a reference to the set (`T ! FileErrors`) is an
+// ordinary class type stub that Sema resolves to it.
+class ErrorSetDecl : public Decl {
+  const std::string *Name; // interned
+  std::vector<Type *> Members;
+
+public:
+  ErrorSetDecl(SourceLocation loc, const std::string &internedName,
+               std::vector<Type *> members)
+      : Decl(NK_ErrorSetDecl, loc), Name(&internedName),
+        Members(std::move(members)) {}
+
+  const std::string &getName() const { return *Name; }
+  /// The members as written, at least one.
+  const std::vector<Type *> &getMembers() const { return Members; }
+
+  static bool classof(const ASTNode *N) {
+    return N->getKind() == NK_ErrorSetDecl;
+  }
 };
 
 // Array literal expression: `[a, b, c]`, or `[v; n]`, `n` copies of one
@@ -2704,12 +2858,11 @@ public:
 // type (counting a suppressed follow-on) and every enclosing check already
 // stays quiet for an operand in error.  Only the original error is reported.
 //
-// It is not a type a program can name (the standard library's error::Error
-// is a struct): a poisoned variable never type-checks as a valid value.  It has
-// no spelling, so it can never be named in source; it lives only in Sema's
-// symbol table and is never written into the AST, so it cannot reach the
-// lowering (a program with a poisoned binder always has an error).  One
-// canonical instance per ASTContext (ASTContext::getPoisonTy).
+// It is not a type a program can name: a poisoned variable never type-checks
+// as a valid value.  It has no spelling, so it can never be named in source;
+// it lives only in Sema's symbol table and is never written into the AST, so
+// it cannot reach the lowering (a program with a poisoned binder always has an
+// error).  One canonical instance per ASTContext (ASTContext::getPoisonTy).
 class PoisonType : public Type {
 public:
   explicit PoisonType(SourceLocation loc) : Type(NK_PoisonType, loc) {}
@@ -2931,6 +3084,14 @@ inline bool isPayloadEnum(const Type *ty) {
   return et && et->hasPayloads();
 }
 
+/// Returns true for a value held as a tagged union: a payload enum, a result
+/// (`T ! E`, `! E`) or an error-set value (`A | B`), whose carrier is laid out
+/// as an enum's (docs/language/20-errors.md).
+inline bool isTaggedUnion(const Type *ty) {
+  return ty &&
+         (isPayloadEnum(ty) || isa<FallibleType>(ty) || isa<ErrorSetType>(ty));
+}
+
 /// Returns true for an optional of a scalar, `int?`, `float?`, `bool?`,
 /// `char?` (#96) or an enum's (`Suit?`, its ordinal): a value, the payload and
 /// a presence flag held inline (PIR `opt_i64` & co.), with no box and no
@@ -2949,7 +3110,7 @@ inline bool isValueOptional(const Type *ty) {
 inline bool isMemOptional(const Type *ty) {
   auto *ot = dyn_cast<OptionalType>(ty);
   return ot && (isa<TupleType>(ot->getInnerType()) ||
-                isPayloadEnum(ot->getInnerType()));
+                isTaggedUnion(ot->getInnerType()));
 }
 
 /// Returns true for a function value (docs/design/function-types.md): a
@@ -2985,7 +3146,7 @@ inline bool isCountedRef(const Type *ty) {
 /// references among them.
 inline bool isMemType(const Type *ty) {
   return ty && (isa<FixedArrayType>(ty) || isa<TupleType>(ty) ||
-                isFunctionValue(ty) || isMemOptional(ty) || isPayloadEnum(ty));
+                isFunctionValue(ty) || isMemOptional(ty) || isTaggedUnion(ty));
 }
 
 namespace detail {
@@ -3002,6 +3163,20 @@ inline bool holdsDeinitIn(const Type *ty, std::vector<const Type *> &seen) {
     return holdsDeinitIn(ft->getElementType(), seen);
   if (const auto *st = dyn_cast<StructType>(ty); st && st->getDeinitMethod())
     return true;
+  // A result or a set value holds its success and its members in place.
+  if (isa<FallibleType>(ty) || isa<ErrorSetType>(ty)) {
+    if (std::find(seen.begin(), seen.end(), ty) != seen.end())
+      return false;
+    seen.push_back(ty);
+    const auto *ft = dyn_cast<FallibleType>(ty);
+    if (ft && holdsDeinitIn(ft->getSuccessType(), seen))
+      return true;
+    for (const Type *m :
+         ft ? ft->getErrorTypes() : cast<ErrorSetType>(ty)->getMembers())
+      if (holdsDeinitIn(m, seen))
+        return true;
+    return false;
+  }
   const auto *tt = dyn_cast<TupleType>(ty);
   const auto *et = tt ? nullptr : dyn_cast<EnumType>(ty);
   if (!tt && !et)
@@ -3064,7 +3239,7 @@ inline bool wrapsInOptional(const Type *dst, const Type *src) {
     return false;
   if (isValueOptional(dst))
     return isa<BuiltinType>(src) || isa<EnumType>(src);
-  return isMemOptional(dst) && (isa<TupleType>(src) || isPayloadEnum(src));
+  return isMemOptional(dst) && (isa<TupleType>(src) || isTaggedUnion(src));
 }
 
 } // namespace ast

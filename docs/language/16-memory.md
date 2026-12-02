@@ -634,6 +634,13 @@ returns a `clone()`, or a `view` of the field (`view fn name() -> view Str`,
 for each of its elements: `return (left, right);` of two `Str` locals writes `return (move
 left, move right);`.
 
+`raise e;` ([Errors](20-errors.md)) moves what it raises as `return` does: a raise is always
+the last use of its error, and its cleanup is a `return`'s. Every scope from the `raise` out
+releases its variables and runs their `__deinit__`s as for a `return`, and a failing `try`
+does the same after releasing what its statement holds (the arguments it already evaluated,
+the elements already made of a literal it is in). There is no unwinding: an error leaves
+through the function's ordinary exit.
+
 A literal's element takes its slot's form, or with none its own `shared` one: `(1, s)` with
 `s` a `shared Node` is an `(int, shared Node)` and `[s; 3]` a `shared Node[3]`, while into
 a `Node` element it is `cannot store a 'shared Node' in an element of the tuple, a unique
@@ -1007,7 +1014,7 @@ copied.
 ## `None`
 
 `None` is not an object: it is what an optional holds when it holds nothing (the `msg` of
-an `Error` that has no message, say), distinguished with `match` (see
+a `Status` that has no message, say), distinguished with `match` (see
 [Optionals](12-optionals.md#unwrapping-with-match)). It allocates nothing, and there is
 nothing to retain, release or destroy. A read like `readln` at end of input
 holds no `None`: it returns an `Err` whose code is `EndOfFile`

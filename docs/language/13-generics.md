@@ -158,6 +158,21 @@ that `main` makes, has a note for each of the three. A function whose result is 
 it is first used, and its errors also name the instantiations that use is in, after the
 ones it was asked for in.
 
+A type argument may be a result, `cl::List<int ! ParseError>` or `id(parse(s))` binding `T`
+to `int ! ParseError` ([Errors](20-errors.md#results-are-values)). The instance is checked
+with it as with any type, so a `T?` there is an optional result and a `match` on a `T` is in
+result mode, `==` on two `T`s compares results (so `cl::List<int ! E>`'s `indexOf` works),
+and two rules keep the template's meaning
+([Generic code](20-errors.md#generic-code)):
+
+- **A dropped result is read as the template writes it.** In an instance's code an expression
+  statement is the error `the result of 'f' (...) is not used` only when its callee's
+  declaration writes its result with `!`. `self.items.pop();` in `cl::List<int ! E>`'s own
+  code drops a `T` and is fine; `xs.pop();` in `main` drops an `int ! E` and is the error.
+- **A call through a bound has the trait's signature.** With `S: Source` and `trait Source {
+  view fn read() -> Str ! A | B; }`, `s.read()` is a `Str ! A | B` in every instance, also for
+  an `S` whose `read()` declares fewer errors or none: its result converts to the trait's.
+
 ### The archetype check
 
 Checked per instantiation, a template used only with `int` would hide a copy of its `T`:
@@ -727,7 +742,7 @@ first, and what they determine stays theirs:
 ```pkn
 fn none<T>() -> T? { return None; }
 s: Str? = none();                       // T = Str, from the variable
-r: res::Result<int, err::Error> = res::ok(1);   // T = int from 1, E from the variable
+r: res::Result<int, err::Status> = res::ok(1);   // T = int from 1, E from the variable
 x = none();               // error: cannot infer type parameter 'T' of 'none' from the call arguments
 ```
 
@@ -985,6 +1000,8 @@ d = gen::Box<int>(1);     // the same class as c's
 | A generic method's name | declared again, generic or not, in the type or a class derived from it: `class 'Square' already has a method 'measured' (from 'Shape')`; in a subclass's body: `method 'measured' of 'Shape' is declared in an 'impl' block and cannot be overridden` |
 | Name reuse | a class or function named like a generic declaration |
 | Error inside an instantiation | any ordinary error in a body, reported with the instantiation note |
+| A result dropped in an instance | an expression statement whose callee writes its result with `!` (`-> U ! E`): `the result of 'f' ('int ! E') is not used: ...`, with the instantiation note; one whose callee writes a `T` bound to a result is not reported ([Errors](20-errors.md#rule-2-a-result-is-not-dropped)) |
+| A type parameter in an error set | `-> U ! E` with `E` a type parameter: `an error set cannot name a type parameter ('E') yet` |
 | A conditional block's method on another instance | a method or `static fn` of an `impl Box<T: Copyable>` block, called on a `Box<Node>`: `no method 'get' on type 'Box<Node>': 'get' is in 'impl Box<T: Copyable>', and 'Node' is not 'Copyable'` |
 | Copy of a parameter without bounds | a template's copy of an unbounded `T`, used or not: `'T' is not 'Copyable': declare 'T: Copyable' to copy it` ([The archetype check](#the-archetype-check)) |
 | Send of a parameter without bounds | a template's send of a `T` not bounded `Sendable`, used or not: `'T' is not 'Sendable': declare 'T: Sendable' to send it to a task` ([The archetype check](#the-archetype-check)) |
@@ -998,7 +1015,7 @@ d = gen::Box<int>(1);     // the same class as c's
 ## Not Supported Yet
 
 Variance, default type arguments, explicit specialisation, generic superclasses, generic
-trait requirements, generic methods in a class body (a virtual method has one vtable slot),
+trait requirements, type parameters as an error set's members ([Errors](20-errors.md#not-supported-yet)), generic methods in a class body (a virtual method has one vtable slot),
 and a generic method or function as a function value. Each instantiation is compiled on its
 own, also over class-type arguments; sharing one compiled copy among those would be an
 optimisation a program cannot observe.

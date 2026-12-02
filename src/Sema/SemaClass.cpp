@@ -199,6 +199,10 @@ bool Sema::checkInitFieldsAssigned(
           checkUses(ast::cast<ast::UnaryExpr>(e)->getOperand(), assigned,
                     inSuper);
           return;
+        case ast::ASTNode::NK_TryExpr:
+          checkUses(ast::cast<ast::TryExpr>(e)->getOperand(), assigned,
+                    inSuper);
+          return;
         case ast::ASTNode::NK_BinaryExpr: {
           const auto *b = ast::cast<ast::BinaryExpr>(e);
           checkUses(b->getLHS(), assigned, inSuper);
@@ -308,6 +312,11 @@ bool Sema::checkInitFieldsAssigned(
       // Every field must be assigned before any return.
       reportMissing(in, ret->getLocation());
       return {in, true};
+    }
+    // A `raise` leaves too (one in `__init__` is reported where it is).
+    if (auto *rs = ast::dyn_cast<ast::RaiseStmt>(s)) {
+      checkUses(rs->getError(), in, false);
+      return {full, true};
     }
     if (auto *cs = ast::dyn_cast<ast::CompoundStmt>(s))
       return analyzeBlock(cs->getStatements(), in);
@@ -895,7 +904,8 @@ ast::MethodDecl *Sema::declareMethod(ast::FuncDecl *method, ast::Type *owner,
               "nothing");
     return nullptr;
   }
-  // Resolve return type.
+  // Resolve return type (whether it is written with `!` noted first).
+  noteWrittenResult(method);
   ast::Type *retTy = Ctx.getVoidTy();
   if (method->getReturnType()) {
     FixedArrayAllowed = true; // a result may be a fixed-size array
@@ -912,6 +922,8 @@ ast::MethodDecl *Sema::declareMethod(ast::FuncDecl *method, ast::Type *owner,
         return nullptr;
       method->setResultQual(q);
     }
+    if (!checkResultWellFormed(method, retTy, /*native=*/false))
+      return nullptr;
     method->setReturnType(retTy);
   }
   // Resolve parameter types.
@@ -1095,6 +1107,9 @@ ast::MethodDecl *Sema::declareMethod(ast::FuncDecl *method, ast::Type *owner,
   mdecl->setParamQuals(std::move(quals));
   mdecl->setResultQual(method->getResultQual());
   mdecl->setModulePrivateInit(method->isModulePrivateInit());
+  mdecl->setResultWrittenPlain(
+      ast::isa<ast::FallibleType>(ast::stripOptional(retTy)) &&
+      PlainWrittenResults.count(method));
   return mdecl;
 }
 
@@ -1416,7 +1431,10 @@ bool Sema::checkImplDecls(ast::TranslationUnit *tu) {
       why = "'" + name + "' is not a generic " + typeKindWord(target) +
             ": write 'impl ";
       why += name + "'";
-    } else if (!target && !isFailedImportUse(name))
+    } else if (!target && isErrorSetName(name))
+      why = "'impl' for error set '" + name +
+            "': an error set is its errors, which have their own blocks";
+    else if (!target && !isFailedImportUse(name))
       why = "'impl' for undefined class '" + name + "'";
     if (!why.empty())
       error(im->getLocation(), why);
@@ -1915,6 +1933,7 @@ bool Sema::visitClassDecl(ast::ClassDecl *node) {
       std::unordered_map<std::string, unsigned> savedDeclDepths =
           std::exchange(DeclLoopDepth, {});
       const unsigned savedLoopDepth = std::exchange(LoopDepth, 0u);
+      TryBarrier ownCalls(*this); // checked in the middle of another body
       bool bodyOk = visitBody(method->getBody()->getStatements());
       if (bodyOk && !FlowEnded)
         checkTasksAwaited(CurrentScope, nullptr, method->getLocation());
@@ -1930,7 +1949,7 @@ bool Sema::visitClassDecl(ast::ClassDecl *node) {
       if (!bodyOk) {
         ok = false;
       } else {
-        if (retTy != Ctx.getVoidTy() &&
+        if (!returnsNoValue(retTy) &&
             !detail::blockAlwaysReturns(method->getBody()->getStatements())) {
           error(method->getLocation(), "non-void method '" + method->getName() +
                                            "' in class '" + node->getName() +
@@ -3072,7 +3091,7 @@ void Sema::reportInstantiationClash(const ast::Decl *tmpl,
   auto site = InstantiationSites.find(instName);
   if (site == InstantiationSites.end() || site->second.Template == tmpl) {
     // A type an import gave the program, an instantiation of a template of
-    // another module (::io's `Result<Str, Error>`, of ::result's).
+    // another module (::io's `Result<Str, Status>`, of ::result's).
     const char *kind = Ctx.lookupClassType(instName)    ? "class"
                        : Ctx.lookupStructType(instName) ? "struct"
                        : Ctx.lookupEnumType(instName)   ? "enum"
@@ -3661,6 +3680,20 @@ bool Sema::unifyTypes(ast::Type *pattern, ast::Type *actual,
         aq && aq->getQualifier() == qt->getQualifier())
       actual = aq->getInnerType();
     return unifyTypes(qt->getInnerType(), actual, typeParams, bindings,
+                      conflict);
+  }
+
+  // `T ! S` against a result `U ! S'` binds T to U (a nested result's
+  // success is the inner result), and against a value U (it converts into
+  // the result as its success) binds T to U; the argument check then widens
+  // the set, or refuses a borrow (docs/language/20-errors.md).
+  if (auto *pf = ast::dyn_cast<ast::FallibleType>(pattern)) {
+    if (auto *af = ast::dyn_cast<ast::FallibleType>(actual))
+      return unifyTypes(pf->getSuccessType(), af->getSuccessType(), typeParams,
+                        bindings, conflict);
+    if (ast::isa<ast::ErrorSetType>(actual))
+      return true; // no value: left to the argument check
+    return unifyTypes(pf->getSuccessType(), actual, typeParams, bindings,
                       conflict);
   }
 

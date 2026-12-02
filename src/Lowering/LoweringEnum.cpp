@@ -130,7 +130,7 @@ Val ModuleLowering::emitEnumEquals(ast::Expr *a, ast::Expr *b) {
   Val pb = pa ? emitMemAddress(b) : Val();
   if (!pb)
     return Val();
-  auto *et = ast::cast<ast::EnumType>(a->getResolvedType());
+  ast::EnumType *et = payloadEnum(a->getResolvedType());
   Val eq =
       callRuntime(kPaykanEnumEquals, {pa, pb, emitEnumLayout(et)}, "enum.eq");
   releaseMemTemps(mark);

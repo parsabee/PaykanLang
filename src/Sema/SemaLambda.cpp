@@ -344,6 +344,7 @@ ast::Type *Sema::checkLambda(ast::LambdaExpr *node) {
       CurrentScope->Quals[p.getName()] = q;
     }
     CurrentResult = {ast::ParamMode::Value, nullptr, CurrentScope};
+    TryBarrier ownCalls(*this); // a `try` around the lambda covers none
     bodyOk = visitBody(node->getBody()->getStatements());
     if (bodyOk && !FlowEnded)
       checkTasksAwaited(CurrentScope, nullptr, node->getLocation());
@@ -353,7 +354,7 @@ ast::Type *Sema::checkLambda(ast::LambdaExpr *node) {
       retTy = inferredResult(node);
     if (!retTy)
       bodyOk = false;
-    if (bodyOk && retTy != Ctx.getVoidTy() &&
+    if (bodyOk && !returnsNoValue(retTy) &&
         !detail::blockAlwaysReturns(node->getBody()->getStatements())) {
       error(node->getLocation(),
             "the lambda does not always return a value (its result type is '" +

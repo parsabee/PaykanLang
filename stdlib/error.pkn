@@ -1,10 +1,10 @@
 // ::error: what went wrong, as a value.
 //
-// An Error is a value, like a struct: an ErrorCode saying what went wrong,
+// A Status is a value, like a struct: a Code saying what went wrong,
 // from the standard set below, and a message, when there is more to say.  A
 // function of the standard library that can fail returns a
-// `Result<T, Error>` (::result): the value it made, or the Error saying why
-// it could not; one that makes no value returns just its Error, `none()`
+// `Result<T, Status>` (::result): the value it made, or the Status saying why
+// it could not; one that makes no value returns just its Status, `none()`
 // when it did not fail.
 //
 //   import ::io;
@@ -17,11 +17,11 @@
 //
 // The codes are the language's standard set: a library or a program uses
 // them for its own errors too.  `none` makes no error, and `fromErrno` the
-// Error of a C library failure (Runtime.h, "Errors": the codes' order is the
-// runtime's); ::result's `fail` makes a Result that failed with an Error.
+// Status of a C library failure (Runtime.h, "Errors": the codes' order is the
+// runtime's); ::result's `fail` makes a Result that failed with a Status.
 
 /// What went wrong.  `Ok` is no error.
-enum ErrorCode {
+enum Code {
   Ok,               // no error
   NotFound,         // there is no such file or entry
   PermissionDenied, // not allowed
@@ -46,14 +46,14 @@ enum ErrorCode {
 }
 
 /// An error: what went wrong, and a message saying more, when there is one.
-struct Error {
-  code: ErrorCode;
+struct Status {
+  code: Code;
   msg: Str?;
 }
 
-impl Error {
+impl Status {
   /// Whether this is no error: its code is `Ok`.
-  view fn isOk() -> bool { return self.code == ErrorCode::Ok; }
+  view fn isOk() -> bool { return self.code == Code::Ok; }
   /// The message, or the code's name when there is none.
   view fn message() -> Str {
     match self.msg {
@@ -63,13 +63,16 @@ impl Error {
   }
 }
 
+/// A `Status` is an error a function may raise (`-> T ! err::Status`).
+impl Raisable for Status {}
+
 /// No error.
-fn none() -> Error {
-  return Error(ErrorCode::Ok, None);
+fn none() -> Status {
+  return Status(Code::Ok, None);
 }
 
-/// The name of @p code: "NotFound" for `ErrorCode::NotFound`.
-fn name(code: ErrorCode) -> Str {
+/// The name of @p code: "NotFound" for `Code::NotFound`.
+fn name(code: Code) -> Str {
   match code {
     Ok { return "Ok"; }
     NotFound { return "NotFound"; }
@@ -113,13 +116,13 @@ fn name(code: ErrorCode) -> Str {
   }
 }
 
-native fn _code(errno: int) -> ErrorCode = "Paykan_error_code";
+native fn _code(errno: int) -> Code = "Paykan_error_code";
 native fn _text(errno: int) -> Str = "Paykan_error_text";
 
-/// The Error of a C library failure whose `errno` is @p errno: its code and
+/// The Status of a C library failure whose `errno` is @p errno: its code and
 /// C's `strerror` text (`Unknown error <errno>` for one outside C's int), or
 /// `none()` for 0.
-fn fromErrno(errno: int) -> Error {
+fn fromErrno(errno: int) -> Status {
   if errno == 0 { return none(); }
-  return Error(_code(errno), _text(errno));
+  return Status(_code(errno), _text(errno));
 }

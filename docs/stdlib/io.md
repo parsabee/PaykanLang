@@ -4,7 +4,7 @@ Printing, files, the standard input and standard error. Printing is not built in
 language: a program that prints imports the module (`import ::io;`, by convention without
 an alias) and calls `io::println(...)`. Opening and reading a file can fail, and `::io`
 reports that as a [`::result`](result.md) `Result`, which holds an [`::error`](error.md)
-`Error` when it failed, so a program that looks at the errors imports `::error` too (`import
+`Status` when it failed, so a program that looks at the errors imports `::error` too (`import
 ::error as err;`). This page teaches files, the standard
 streams and the command-line arguments, finishes the `tasks` project, and then documents
 [every function and method](#api) of the module.
@@ -48,7 +48,7 @@ NotFound: No such file or directory
 
 `io::open(path, mode)` opens a file. The mode is `"r"` to read, `"w"` to write (creating the
 file, or emptying an existing one) or `"a"` to append. Opening can fail, so `open` returns a
-**result**: a `Result<io::File, Error>` from the `::result` module. It is a [tagged
+**result**: a `Result<io::File, Status>` from the `::result` module. It is a [tagged
 union](../language/07-enums.md#variants-with-fields), either `Ok`, whose `value` is the file,
 or `Err`, whose `error` says why it could not be opened, and you tell the two apart with
 `match`:
@@ -81,13 +81,13 @@ Output:
 error: NotFound: No such file or directory
 ```
 
-An `Err`'s `error` is an `err::Error` ([`::error`](error.md)): a `code`, one of the standard
-`err::ErrorCode`s (`NotFound`, `PermissionDenied`, `EndOfFile` and the rest), and a message.
+An `Err`'s `error` is an `err::Status` ([`::error`](error.md)): a `code`, one of the standard
+`err::Code`s (`NotFound`, `PermissionDenied`, `EndOfFile` and the rest), and a message.
 `error.message()` is the message, here the operating system's, and `err::name(code)` is the
 code's name. Relative paths are relative to the directory the program runs in, not to the
 source file.
 
-`f.write(s)` makes no value, so it reports failure with an `err::Error` alone, whose code is
+`f.write(s)` makes no value, so it reports failure with an `err::Status` alone, whose code is
 `Ok` when it wrote. The example ignores it; `if !f.write(s).isOk() { ... }` checks it.
 
 There is no `close`: an `io::File` is a struct whose `__deinit__` closes the file
@@ -106,7 +106,7 @@ is given takes it `inout` (`fn load(f: inout io::File)`), not `view`.
 
 ## Reading
 
-An `io::File` has three reading methods. Each returns a `Result<Str, Error>`: `Ok` with the
+An `io::File` has three reading methods. Each returns a `Result<Str, Status>`: `Ok` with the
 data read as its `value`, or `Err` when there is nothing more to read (the error's code is
 then `EndOfFile`) or the read failed.
 
@@ -643,7 +643,7 @@ ahead of the panic's message when both go to the same file or pipe.
 #### `open`
 
 ```pkn
-fn open(path: view Str, mode: view Str) -> res::Result<File, err::Error>
+fn open(path: view Str, mode: view Str) -> res::Result<File, err::Status>
 ```
 
 Opens the file at `path` with C's `fopen` and the mode `mode`: `"r"` to read, `"w"` to
@@ -658,7 +658,7 @@ the file could not be opened; then its `error` has the code of C's `errno` and C
 `strerror` text as its message: `NotFound` (`No such file or directory`),
 `PermissionDenied`, `IsADirectory` (a directory opened to write), `InvalidArgument` (a mode
 `fopen` does not take, or a path or a mode holding a NUL byte, `"\0"`, which C would read
-only up to it), and the rest of [the mapping](error.md#errorcode). Opening a directory to read succeeds on Linux; its
+only up to it), and the rest of [the mapping](error.md#code). Opening a directory to read succeeds on Linux; its
 reads then fail with `IsADirectory`.
 
 #### `stdin`
@@ -698,7 +698,7 @@ A `File` is a struct with a `__deinit__`, which closes the file
 - `write`, `readln`, `readbytes` and `read` are plain `fn`s: each changes the file, so none
   can be called through a `view` (`'f' is a 'view' parameter; 'readln' is not a 'view
   fn'`). A function that reads or writes a file it does not keep takes it `inout`.
-- Each reports failure with an [`::error`](error.md) `Error`: a write's alone, a read's in
+- Each reports failure with an [`::error`](error.md) `Status`: a write's alone, a read's in
   its `Result`.
 - `==` and `toString()` are a struct's built-in ones: two `File`s are equal when they name
   the same open file, which only two `stdin()`s do, and `toString()` shows the handle
@@ -708,7 +708,7 @@ A `File` is a struct with a `__deinit__`, which closes the file
 #### `File.write`
 
 ```pkn
-fn write(s: view Str) -> err::Error
+fn write(s: view Str) -> err::Status
 ```
 
 Writes `s` to the file. The error is `Ok` when it wrote, `InvalidArgument` (`Bad file
@@ -717,7 +717,7 @@ descriptor`) when the file is not open for writing (`stdin()`, a file opened wit
 #### `File.readln`
 
 ```pkn
-fn readln() -> res::Result<Str, err::Error>
+fn readln() -> res::Result<Str, err::Status>
 ```
 
 The next line, with its `\n` when it has one (the last line of a file may not).
@@ -725,7 +725,7 @@ The next line, with its `\n` when it has one (the last line of a file may not).
 #### `File.readbytes`
 
 ```pkn
-fn readbytes(n: int) -> res::Result<Str, err::Error>
+fn readbytes(n: int) -> res::Result<Str, err::Status>
 ```
 
 The next `n` bytes, or fewer at the end of the file. `InvalidArgument` when `n` is not
@@ -736,7 +736,7 @@ as much memory as there is left to read.
 #### `File.read`
 
 ```pkn
-fn read() -> res::Result<Str, err::Error>
+fn read() -> res::Result<Str, err::Status>
 ```
 
 Everything that is left of the file.
@@ -773,4 +773,4 @@ file is closed, it is not reported to the program.
 | `write` to a file not open for writing (`stdin()`, a `"r"` file) | `InvalidArgument` |
 | a read of a directory opened with `"r"` | `IsADirectory` |
 | a read after a write whose data cannot be written out (a full disk) | the code of its `errno` (`NoSpace`, ...) |
-| any other failure | the code of its `errno` ([`ErrorCode`](error.md#errorcode)) |
+| any other failure | the code of its `errno` ([`Code`](error.md#code)) |

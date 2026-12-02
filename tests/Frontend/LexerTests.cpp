@@ -133,6 +133,19 @@ TEST(Lexer, QualifierKeywords) {
   EXPECT_EQ(d.Lines[6], "1:42-1:47 IDENT const");
 }
 
+// `raise` and `try` are keywords (docs/language/20-errors.md); `errors`
+// is an identifier, a word of the top level only.
+TEST(Lexer, ErrorResultKeywords) {
+  auto d = dump("raise try raises trying errors !");
+  ASSERT_EQ(d.Lines.size(), 7u);
+  EXPECT_EQ(d.Lines[0], "1:1-1:6 KW_RAISE raise");
+  EXPECT_EQ(d.Lines[1], "1:7-1:10 KW_TRY try");
+  EXPECT_EQ(d.Lines[2], "1:11-1:17 IDENT raises");
+  EXPECT_EQ(d.Lines[3], "1:18-1:24 IDENT trying");
+  EXPECT_EQ(d.Lines[4], "1:25-1:31 IDENT errors");
+  EXPECT_EQ(d.Lines[5], "1:32-1:33 NOT !");
+}
+
 TEST(Lexer, NumberLiterals) {
   auto d = dump("1 1.5 1. 1e5 1.e5 1E+2 2e-3 1e 1.5e");
   std::vector<std::string> expected = {

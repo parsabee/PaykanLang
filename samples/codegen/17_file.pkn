@@ -1,5 +1,5 @@
 // 17_file.pkn — io::File: open, write, readln, ==
-// Exercises: io::open() returning a res::Result<io::File, err::Error> (`Ok`
+// Exercises: io::open() returning a res::Result<io::File, err::Status> (`Ok`
 //            with the file on success, `Err` with the error on failure),
 //            File.write(), File.readln() returning a Result too (`Err` at
 //            the end), `==` on two Files, the file closed where its File
