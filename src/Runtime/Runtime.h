@@ -395,8 +395,8 @@ int64_t Paykan_io_stdin(void);
 // An error is a value of the standard library's ::error, which its Paykan
 // code makes; the runtime only says what a C library failure means.
 
-// The codes of the standard library's ErrorCode (stdlib/error.pkn), by its
-// variants' ordinals: the two must list them in the same order.
+// The codes of the standard library's ::error Code (stdlib/error.pkn), by
+// its variants' ordinals: the two must list them in the same order.
 enum {
   PAYKAN_ERROR_OK = 0,
   PAYKAN_ERROR_NOT_FOUND,
@@ -421,8 +421,8 @@ enum {
   PAYKAN_ERROR_OTHER,
 };
 
-/// The ErrorCode (its ordinal) of the C `errno` @p err; 0 is `Ok`, and an
-/// errno with no code of its own is `Other`.
+/// The ::error Code (its ordinal) of the C `errno` @p err; 0 is `Ok`, and
+/// an errno with no code of its own is `Other`.
 int64_t Paykan_error_code(int64_t err);
 /// C's `strerror` text for @p err, as a fresh Str (owned +1), or for a value
 /// outside C's int, which strerror cannot take, `Unknown error <err>`.
@@ -890,7 +890,7 @@ void Paykan_mem_move_out(void *t, void *out, void *slot);
 /// PaykanBuffer_grow and PaykanBuffer_reserve that report a failure
 /// instead of panicking: 0, or ENOMEM (the memory, or the size, is not
 /// there) with the buffer unchanged.  The standard library's memory::Buffer
-/// turns it into an Error.
+/// turns it into a Status.
 int64_t PaykanBuffer_tryGrow(void *t, void *b, int64_t by);
 int64_t PaykanBuffer_tryReserve(void *t, void *b, int64_t n);
 

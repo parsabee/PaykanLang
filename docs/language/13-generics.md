@@ -727,7 +727,7 @@ first, and what they determine stays theirs:
 ```pkn
 fn none<T>() -> T? { return None; }
 s: Str? = none();                       // T = Str, from the variable
-r: res::Result<int, err::Error> = res::ok(1);   // T = int from 1, E from the variable
+r: res::Result<int, err::Status> = res::ok(1);   // T = int from 1, E from the variable
 x = none();               // error: cannot infer type parameter 'T' of 'none' from the call arguments
 ```
 

@@ -57,10 +57,10 @@ TEST(Enum, NameShadowsBuiltinClassRejected) {
       << r.Diagnostics;
 }
 
-// The standard library's names are not reserved: a program's own `Error`
-// and `open` live beside err::Error and io::open.
+// The standard library's names are not reserved: a program's own `Status`
+// and `open` live beside err::Status and io::open.
 TEST(Enum, TheStandardLibrarysNamesAreNotReserved) {
-  auto r = semaCheck("enum Error { NotFound }\nenum open { Read }\n"
+  auto r = semaCheck("enum Status { NotFound }\nenum open { Read }\n"
                      "fn main() -> int { return 0; }\n");
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
 }

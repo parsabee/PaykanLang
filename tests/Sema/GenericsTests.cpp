@@ -3124,7 +3124,7 @@ fn main() -> int {
 
 // Instantiation names are global (OD-9 b): a program's own `_Heap<int>`
 // clashes with the one `::collections` makes of its private `_Heap<T>`, and
-// its own `Result<Str, Error>` with the one `::io` brings in.  The clash is
+// its own `Result<Str, Status>` with the one `::io` brings in.  The clash is
 // one error, in the program's file, at its own instantiation, with notes at
 // the other template's declaration and at its instantiation and the
 // requests that led there (SW-28).  Base reported it in collections.pkn,
@@ -3221,17 +3221,17 @@ TEST(Generics, AnInstantiationNamedLikeAnotherTemplatesIsOneError) {
   const std::string result =
       "enum Result<T, E> { Ok(value: T), Err(error: E) }\n"
       "fn main() -> int {\n"
-      "  let r = Result<Str, err::Error>::Ok(\"x\");\n"
+      "  let r = Result<Str, err::Status>::Ok(\"x\");\n"
       "  match r { v: Ok { io::println(v.value); } e: Err { } }\n"
-      "  let s = Result<Str, err::Error>::Ok(\"y\");\n"
+      "  let s = Result<Str, err::Status>::Ok(\"y\");\n"
       "  return 0;\n"
       "}\n";
   const std::string imported =
-      ": error: instantiation 'Result<Str, Error>' of 'Result' conflicts with "
+      ": error: instantiation 'Result<Str, Status>' of 'Result' conflicts with "
       "an imported enum of the same name (type names are global across "
       "imports)\n";
   const std::string through =
-      "input.pkn:1:1: note: the enum 'Result<Str, Error>' of module "
+      "input.pkn:1:1: note: the enum 'Result<Str, Status>' of module "
       "'::result' comes in through this import\n";
   auto r = check("import ::io;\nimport ::error as err;\n" + result);
   EXPECT_EQ(r.ErrorCount, 1u) << r.Diagnostics;

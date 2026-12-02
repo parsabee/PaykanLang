@@ -1623,7 +1623,7 @@ TEST(Driver, StatsCountTheReferenceCountElimination) {
 // the lending pass, whose marks and prologues then stay in what --emit-pir
 // prints, and the reference-count elimination.  It leaves them out of the
 // code the run lowers only: code a `.pkm` holds went through them when it
-// was written, as the shared `ok<Str, Error>` the standard library's io
+// was written, as the shared `ok<Str, Status>` the standard library's io
 // made did (the program's own `println<Str>` keeps its prologue).  A name
 // no pass has, and --emit-pkm, are refused.
 TEST(Driver, PirSkipLeavesPassesOut) {
@@ -1683,7 +1683,7 @@ TEST(Driver, PirSkipLeavesPassesOut) {
   std::filesystem::remove(reads);
   EXPECT_EQ(imported.exitCode, 0) << imported.out;
   const size_t ok =
-      imported.out.find("shared fn @\"$::result::ok<Str, Error>\"(");
+      imported.out.find("shared fn @\"$::result::ok<Str, Status>\"(");
   const size_t println =
       imported.out.find("shared fn @\"$::io::println<Str>\"(");
   ASSERT_NE(ok, std::string::npos) << imported.out;
@@ -2139,7 +2139,7 @@ TEST(Driver, AdviceInAnImportedTemplateIsCodeItsModuleCanWrite) {
   const std::string advised =
       imports + "fn noargs<T>(x: T) -> int { let l: cl::List = 1; return 1; }\n"
                 "fn fields<T>(x: T) -> int { let e = "
-                "err::ErrorCode::NotFound(1); return 1; }\n"
+                "err::Code::NotFound(1); return 1; }\n"
                 "fn typed<T>(x: T) -> int { let r = res::Result::Ok<int>(1); "
                 "return 1; }\n"
                 "fn open<T>(x: T) -> int { let r = res::ok(1); return 1; }\n";
@@ -2147,7 +2147,7 @@ TEST(Driver, AdviceInAnImportedTemplateIsCodeItsModuleCanWrite) {
       imports + "fn noargs<T>(x: T) -> int { let l: collections::List<int>? = "
                 "None; return 1; }\n"
                 "fn fields<T>(x: T) -> int { let e = "
-                "error::ErrorCode::NotFound; return 1; }\n"
+                "error::Code::NotFound; return 1; }\n"
                 "fn typed<T>(x: T) -> int { let r = result::Result<int, "
                 "int>::Ok(1); return 1; }\n"
                 "fn open<T>(x: T) -> int { let r = result::ok<int, int>(1); "
@@ -2184,8 +2184,8 @@ TEST(Driver, AdviceInAnImportedTemplateIsCodeItsModuleCanWrite) {
            {"lib/g.pkn:4:29: error: variable 'l' names generic struct "
             "'::collections::List' without type arguments (write "
             "'collections::List<...>')\n",
-            "lib/g.pkn:5:37: error: variant 'NotFound' of enum 'ErrorCode' has "
-            "no fields: write 'error::ErrorCode::NotFound' without arguments\n",
+            "lib/g.pkn:5:37: error: variant 'NotFound' of enum 'Code' has "
+            "no fields: write 'error::Code::NotFound' without arguments\n",
             "lib/g.pkn:6:36: error: '::result::Result::Ok' is a variant of the "
             "generic enum '::result::Result': write 'result::Result<...>::Ok("
             "...)' with its type arguments\n",
@@ -3227,7 +3227,7 @@ TEST(Driver, FileUpdateModesKeepEveryWrite) {
   auto src = (dir / "update.pkn").string();
   std::ofstream(src)
       << "import ::io; import ::error as err; import ::result as res;\n"
-         "fn shown(r: res::Result<Str, err::Error>) -> Str {\n"
+         "fn shown(r: res::Result<Str, err::Status>) -> Str {\n"
          "  match r {\n"
          "    s: Ok { return \"<\" + s.value + \">\"; }\n"
          "    e: Err { return \"<\" + err::name(e.error.code) + \">\"; }\n"
@@ -4498,14 +4498,14 @@ TEST(Driver, AStringLiteralAllocatesNothing) {
 // A string stored where it may be changed in place is tested in place for
 // being a literal's static object (#363): the runtime's PaykanString_owned
 // is called only for an immortal one, so a `None` stored in a `Str?` field
-// calls nothing (every `Error(code, None)` the standard library returns on
+// calls nothing (every `Status(code, None)` the standard library returns on
 // success), and the C path calls Runtime.h's PaykanString_owned_inline.
 TEST(Driver, AStoredStringIsTestedInPlaceForALiteral) {
   REQUIRE_BACKEND();
   auto src = writeTmp(R"(import ::io;
-struct Status { code: int; message: Str?; }
-fn ok() -> Status { return Status(0, None); }
-fn failed(why: Str) -> Status { return Status(1, move why); }
+struct Outcome { code: int; message: Str?; }
+fn ok() -> Outcome { return Outcome(0, None); }
+fn failed(why: Str) -> Outcome { return Outcome(1, move why); }
 fn main() -> int {
   let a = ok();
   let b = failed("a literal");

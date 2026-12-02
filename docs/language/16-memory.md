@@ -1007,7 +1007,7 @@ copied.
 ## `None`
 
 `None` is not an object: it is what an optional holds when it holds nothing (the `msg` of
-an `Error` that has no message, say), distinguished with `match` (see
+a `Status` that has no message, say), distinguished with `match` (see
 [Optionals](12-optionals.md#unwrapping-with-match)). It allocates nothing, and there is
 nothing to retain, release or destroy. A read like `readln` at end of input
 holds no `None`: it returns an `Err` whose code is `EndOfFile`

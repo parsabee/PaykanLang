@@ -133,7 +133,7 @@ TEST(FileOpen, FailureReturnsNoFileAndErrno) {
   PaykanObject *pathStr = strObj("/no/such/path/that/exists");
   PaykanObject *modeStr = strObj("r");
 
-  // open failure: no file, with C's errno for the standard library's Error.
+  // open failure: no file, with C's errno for the standard library's Status.
   int64_t err = 0;
   EXPECT_EQ(Paykan_io_open(pathStr, modeStr, &err), 0);
   EXPECT_EQ(err, ENOENT);

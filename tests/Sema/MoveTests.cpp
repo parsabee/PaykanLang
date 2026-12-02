@@ -488,8 +488,8 @@ fn tup(j: view Job) -> (int, int) { return (j.n, 1); }
 fn tupMove(j: Job) -> (int, int) { return (j.n, 1); }
 fn left(j: view Job) -> Pair<int, Str> { return Pair::Left(j.n); }
 fn leftMove(j: Job) -> Pair<int, Str> { return Pair::Left(j.n); }
-fn okOf(j: view Job) -> res::Result<int, err::Error> { return res::ok(j.n); }
-fn okMove(j: Job) -> res::Result<int, err::Error> { return res::ok(j.n); }
+fn okOf(j: view Job) -> res::Result<int, err::Status> { return res::ok(j.n); }
+fn okMove(j: Job) -> res::Result<int, err::Status> { return res::ok(j.n); }
 fn yes(b: bool) -> (bool, int) { return (b, 1); }
 fn main() -> int {
   a = Job(1);

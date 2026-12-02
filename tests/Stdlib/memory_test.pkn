@@ -8,12 +8,12 @@ import ::memory as mem;
 import ::result as res;
 
 /// The name of @p e's code.
-fn code(e: view err::Error) -> Str {
+fn code(e: view err::Status) -> Str {
   return err::name(e.code);
 }
 
 /// The name of the code of @p r's error, `Ok` when it made a value.
-fn codeOf<T>(r: view res::Result<T, err::Error>) -> Str {
+fn codeOf<T>(r: view res::Result<T, err::Status>) -> Str {
   match r {
     v: Ok { return "Ok"; }
     e: Err { return code(e.error); }
@@ -21,7 +21,7 @@ fn codeOf<T>(r: view res::Result<T, err::Error>) -> Str {
 }
 
 /// The text of @p r's value, or the name of its error's code.
-fn shown<T: Showable>(r: view res::Result<T, err::Error>) -> Str {
+fn shown<T: Showable>(r: view res::Result<T, err::Status>) -> Str {
   match r {
     v: Ok { return v.value.toString(); }
     e: Err { return code(e.error); }

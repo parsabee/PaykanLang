@@ -75,7 +75,7 @@ native fn _unreachableView<T>(owner: view Obj)
 // panic here.
 
 /// @p e, which is no error unless memory ran out.
-fn _check(e: err::Error) {
+fn _check(e: err::Status) {
   if !e.isOk() {
     _panic("out of memory: " + e.message());
   }

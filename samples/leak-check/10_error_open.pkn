@@ -1,4 +1,4 @@
-// Isolates: the Result of a failing io::open(): its Error's message, a Str
+// Isolates: the Result of a failing io::open(): its Status's message, a Str
 // the runtime makes (Paykan_error_text, Error.c), is released with the
 // Result, whether the Result is a variable, a temporary, or matched.
 //

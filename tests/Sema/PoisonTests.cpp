@@ -98,7 +98,7 @@ TEST(Poison, EveryUseOfAPoisonedVariableIsSilent) {
       "m = a; io::println(m);",                // copy
       "match a { _ { io::println(\"m\"); } }", // match subject
       "o: Obj = a; io::println(o);",           // typed declaration
-      "e: Error = a; io::println(e);", // not the user-visible `Error` class
+      "e: Status = a; io::println(e);",        // a type of the standard library
       "u, v = a; io::println(u); io::println(v);", // destructuring source
       "io::println(a.toString().len());",          // chained calls
   };
@@ -319,54 +319,55 @@ TEST(Poison, ColliderDoesNotSilenceTheOriginal) {
 // A declaration named like a type an import reached is rejected, and a use
 // of its name here means it, so the uses are follow-ons of that error
 // (SW-33).  Each was taken for the imported type of the name (`::error`'s,
-// which `::io` imports) and reported again: "enum 'ErrorCode' has no
-// variant 'A'", "operator '+' is not defined for types 'ErrorCode' and
-// 'int'", "call to undeclared function 'Error::A'".  The imported type is
+// which `::io` imports) and reported again: "enum 'Code' has no
+// variant 'A'", "operator '+' is not defined for types 'Code' and
+// 'int'", "call to undeclared function 'Status::A'".  The imported type is
 // still named through its module.
 TEST(Poison, UsesOfADeclarationNamedLikeAnImportedTypeAreSilent) {
   struct Case {
     const char *Decl, *Uses, *Declared;
   };
   for (const Case &c :
-       {Case{"enum ErrorCode { A, B }\n",
-             "fn f(e: ErrorCode) -> int {\n"
+       {Case{"enum Code { A, B }\n",
+             "fn f(e: Code) -> int {\n"
              "  match e { A { return 1; } B { return 2; } }\n"
              "}\n"
              "fn main() -> int {\n"
-             "  io::println(Str(ErrorCode::A == ErrorCode::B));\n"
-             "  y: ErrorCode = ErrorCode::A;\n"
+             "  io::println(Str(Code::A == Code::B));\n"
+             "  y: Code = Code::A;\n"
              "  return f(y);\n"
              "}\n",
-             "enum 'ErrorCode'"},
-        Case{"class Error { code: int; }\n",
-             "class Sub : Error {}\n"
-             "fn f(e: Error) -> int { return e.code + 1; }\n"
-             "fn main() -> int { x = Error(3); return f(x) + x.code; }\n",
-             "class 'Error'"},
-        Case{"struct Error { code: int; }\n",
-             "impl Error {\n"
-             "  static fn make() -> Error => Error(1);\n"
+             "enum 'Code'"},
+        Case{"class Status { code: int; }\n",
+             "class Sub : Status {}\n"
+             "fn f(e: Status) -> int { return e.code + 1; }\n"
+             "fn main() -> int { x = Status(3); return f(x) + x.code; }\n",
+             "class 'Status'"},
+        Case{"struct Status { code: int; }\n",
+             "impl Status {\n"
+             "  static fn make() -> Status => Status(1);\n"
              "  fn twice() -> int => 2 * self.code;\n"
              "}\n"
              "fn main() -> int {\n"
-             "  x = Error::make();\n"
-             "  return x.twice() + Error(2).code;\n"
+             "  x = Status::make();\n"
+             "  return x.twice() + Status(2).code;\n"
              "}\n",
-             "struct 'Error'"},
-        Case{"fn Error(x: int) -> int { return x; }\n",
-             "fn main() -> int { return Error(3) + 1; }\n", "function 'Error'"},
-        Case{"enum Error { A(x: int), B }\n",
+             "struct 'Status'"},
+        Case{"fn Status(x: int) -> int { return x; }\n",
+             "fn main() -> int { return Status(3) + 1; }\n",
+             "function 'Status'"},
+        Case{"enum Status { A(x: int), B }\n",
              "fn main() -> int {\n"
-             "  e = Error::A(3);\n"
+             "  e = Status::A(3);\n"
              "  match e { a: A { return a.x; } B { return 0; } }\n"
              "}\n",
-             "enum 'Error'"}})
+             "enum 'Status'"}})
     expectOnly(std::string("import ::io;\n") + c.Decl + c.Uses,
                std::string("2:1: error: ") + c.Declared +
                    " conflicts with an imported type of the same name");
   auto r = semaCheck("import ::error as err;\n"
-                     "class Error { code: int; }\n"
-                     "fn f(e: err::Error) -> err::ErrorCode => e.code;\n"
+                     "class Status { code: int; }\n"
+                     "fn f(e: err::Status) -> err::Code => e.code;\n"
                      "fn main() -> int { x = f(err::none()); return 0; }\n");
   EXPECT_EQ(r.ErrorCount, 1u) << r.Diagnostics;
 }
