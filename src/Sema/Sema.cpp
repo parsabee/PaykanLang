@@ -3460,6 +3460,44 @@ ast::Type *Sema::ExprChecker::visitShift(ast::BinaryExpr *node) {
 
 ast::Type *Sema::ExprChecker::visitCallExpr(ast::CallExpr *node) {
   ast::Type *expected = std::exchange(S.VariantExpectation, nullptr);
+  // A call nested in an argument recurses through this frame, which holds
+  // only what typing the arguments takes: the rest of the check is in frames
+  // of its own (checkCallBeforeArgs, checkCallAfterArgs), not on the stack
+  // a level per call (nesting at the limit fits a quarter of it).
+  std::vector<ast::Type *> expectedArgs;
+  bool inferred = false;
+  if (std::optional<ast::Type *> settled =
+          checkCallBeforeArgs(node, expected, expectedArgs, inferred))
+    return *settled;
+  std::vector<ast::Type *> argTypes;
+  for (size_t i = 0; i < node->getNumArguments(); ++i) {
+    // An `atomic` parameter takes an `atomic` place's handle (the
+    // prototype); any other value makes a new cell (checkAssignable).
+    S.WantAtomicHandle = i < expectedArgs.size() &&
+                         ast::isa<ast::AtomicType>(expectedArgs[i]) &&
+                         Sema::isPlaceChain(node->getArguments()[i]);
+    S.WantArrayCellHandle = inferred &&
+                            !S.isConversionTarget(node->getCalleeName()) &&
+                            Sema::isPlaceChain(node->getArguments()[i]);
+    auto *ty =
+        visitExpecting(node->getArguments()[i],
+                       i < expectedArgs.size() ? expectedArgs[i] : nullptr);
+    S.WantAtomicHandle = false;
+    S.WantArrayCellHandle = false;
+    // `Str(s)` of a `mutex Str` is its contents.
+    if (ty == S.Ctx.getStrTy() &&
+        node->getCalleeName() == S.Ctx.getStrTy()->getName() &&
+        !S.checkNotMutex(node->getArguments()[i], node->getLocation()))
+      return nullptr;
+    argTypes.push_back(ty);
+  }
+  return checkCallAfterArgs(node, expected, argTypes, inferred);
+}
+
+std::optional<ast::Type *>
+Sema::ExprChecker::checkCallBeforeArgs(ast::CallExpr *node, ast::Type *expected,
+                                       std::vector<ast::Type *> &expectedArgs,
+                                       bool &inferred) {
   // `E::V(a, b)`: an enum's variant, made with its fields; `G<int>::V(a)`
   // or `G::V(a)` a generic enum's.
   if (const std::string &callee = node->getCalleeName();
@@ -3558,7 +3596,6 @@ ast::Type *Sema::ExprChecker::visitCallExpr(ast::CallExpr *node) {
     if (const auto *sig = S.lookupFunction(node->getCalleeName());
         sig && sig->ParamTypes.size() == node->getNumArguments())
       known = sig;
-  std::vector<ast::Type *> expectedArgs;
   // `unsigned(0xFFFF_FFFF_FFFF_FFFF)`, `Str(0x8000_0000_0000_0000)`: an
   // inferred conversion of a literal above INT64_MAX converts it as the
   // `unsigned` it is (docs/design/bitwise.md).
@@ -3590,36 +3627,20 @@ ast::Type *Sema::ExprChecker::visitCallExpr(ast::CallExpr *node) {
   // of an array, which is never read whole, is its handle there, which the
   // inference gives to a parameter that is a cell or refuses
   // (inferTypeArgs).
-  const bool inferred = !explicitInstance &&
-                        (node->hasTypeArgs() || node->hasOwnerTypeArgs() ||
-                         genericStatic || S.isTemplate(node->getCalleeName()) ||
-                         S.isTemplateStatic(node->getCalleeName()));
-  std::vector<ast::Type *> argTypes;
+  inferred = !explicitInstance &&
+             (node->hasTypeArgs() || node->hasOwnerTypeArgs() ||
+              genericStatic || S.isTemplate(node->getCalleeName()) ||
+              S.isTemplateStatic(node->getCalleeName()));
   // A lambda passed as a function type is that type (rule 1's reason).
   if (known)
     S.noteLambdaArgs(node, known, expectedArgs);
-  for (size_t i = 0; i < node->getNumArguments(); ++i) {
-    // An `atomic` parameter takes an `atomic` place's handle (the
-    // prototype); any other value makes a new cell (checkAssignable).
-    S.WantAtomicHandle = i < expectedArgs.size() &&
-                         ast::isa<ast::AtomicType>(expectedArgs[i]) &&
-                         Sema::isPlaceChain(node->getArguments()[i]);
-    S.WantArrayCellHandle = inferred &&
-                            !S.isConversionTarget(node->getCalleeName()) &&
-                            Sema::isPlaceChain(node->getArguments()[i]);
-    auto *ty =
-        visitExpecting(node->getArguments()[i],
-                       i < expectedArgs.size() ? expectedArgs[i] : nullptr);
-    S.WantAtomicHandle = false;
-    S.WantArrayCellHandle = false;
-    // `Str(s)` of a `mutex Str` is its contents.
-    if (ty == S.Ctx.getStrTy() &&
-        node->getCalleeName() == S.Ctx.getStrTy()->getName() &&
-        !S.checkNotMutex(node->getArguments()[i], node->getLocation()))
-      return nullptr;
-    argTypes.push_back(ty);
-  }
+  return std::nullopt;
+}
 
+ast::Type *
+Sema::ExprChecker::checkCallAfterArgs(ast::CallExpr *node, ast::Type *expected,
+                                      std::vector<ast::Type *> &argTypes,
+                                      bool inferred) {
   // -- __super__(args): superclass initializer call
   if (node->getCalleeName() == names::kMethodSuper) {
     if (!S.CurrentClassCtx ||
