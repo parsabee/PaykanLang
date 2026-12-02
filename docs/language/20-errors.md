@@ -411,7 +411,7 @@ async fn either(a: Str) -> int ! NoFile {
   match await fetch(move a) {
     s: Str { return s.len() + await t; }
     e: NoFile {
-      let n = await t;
+      _ = await t;
       raise e;
     }
   }

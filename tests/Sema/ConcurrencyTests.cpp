@@ -359,6 +359,36 @@ fn main() -> int {
   expectCleanLines(r, {":13:", ":14:"});
 }
 
+// A discard `_ = await t;` spends the task: awaiting it counts, so the task
+// is not abandoned when the function leaves (e.g. before a `raise`).
+TEST(Concurrency, DiscardOfAnAwaitSpendsTheTask) {
+  auto r = semaCheck(R"(async fn count() -> int { return 1; }
+async fn f() -> int {
+  let t = count();
+  _ = await t;
+  return 0;
+}
+async fn main() -> int { return await f(); }
+)");
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+}
+
+// Discarding a task without awaiting does not spend it: the handle is still
+// never awaited.
+TEST(Concurrency, DiscardOfABareTaskIsStillNeverAwaited) {
+  auto r = semaCheck(R"(async fn count() -> int { return 1; }
+async fn f() -> int {
+  let t = count();
+  _ = t;
+  return 0;
+}
+async fn main() -> int { return await f(); }
+)");
+  EXPECT_FALSE(r.Ok);
+  EXPECT_NE(r.Diagnostics.find("never awaited"), std::string::npos)
+      << r.Diagnostics;
+}
+
 // What the call of an async method says: an `await` of something else than
 // the call names the call, a unique argument copied is copied into a task,
 // and a `mutable` result stays `mutable` through the `await`.

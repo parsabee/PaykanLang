@@ -316,14 +316,16 @@ TEST(Tuple, DestructureDoesNotStealPlainAssignment) {
   EXPECT_NE(dump.find("VarDecl"), std::string::npos);
 }
 
-TEST(Tuple, DestructureSingleTargetIsSyntaxError) {
+// `_ = e;` is a discard statement, not a single-target destructuring: it
+// evaluates the value and drops it (docs/grammar.md, discardStmt).
+TEST(Tuple, DiscardIsNotASingleTargetDestructure) {
   auto [ok, _] = parse(R"(
     fn main() -> int {
       _ = (1, 2);
       return 0;
     }
   )");
-  EXPECT_FALSE(ok);
+  EXPECT_TRUE(ok);
 }
 
 TEST(Tuple, DestructureNestedPatternIsSyntaxError) {

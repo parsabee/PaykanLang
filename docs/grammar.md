@@ -62,8 +62,9 @@ static  trait  move  async  await  parallel  atomic  shared  mutex  lock  mutabl
 final  raise  try  and  or
 ```
 
-`_` alone is the `UNDERSCORE` token (destructuring skip, match wildcard);
-`_x` is an identifier.  `raise` and `try` ([Errors](language/20-errors.md))
+`_` alone is the `UNDERSCORE` token (destructuring skip, match wildcard,
+`for` loop variable, and the discard statement `_ = e;`); `_x` is an
+identifier.  `raise` and `try` ([Errors](language/20-errors.md))
 are reserved because each starts a statement where an identifier can also
 start one (`raise(x);`, `try(x);` would be calls).  `errors` is not a
 keyword: it is a word of the top level only, an `errorsDecl` (§4) where an
@@ -605,6 +606,7 @@ statement ::= ";"
             | letDecl
             | weakDecl
             | borrowDecl
+            | discardStmt
             | destructureTargets "=" expression ";"
             | "return" expression? ";"
             | "raise" expression ";"
@@ -620,6 +622,7 @@ statement ::= ";"
 assignOp  ::= "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<="
             | ">" ">="                   -- the two adjacent: ">>="
 letDecl   ::= "let" IDENT ( ":" typeAnnotation )? "=" expression ";"
+discardStmt ::= "let"? "_" "=" expression ";"
 weakDecl  ::= IDENT ":" "weak" "mutable"? typeAnnotation? ( "=" expression )? ";"
 borrowDecl ::= IDENT ":" ( "view" | "inout" ) typeAnnotation? "=" expression ";"
 

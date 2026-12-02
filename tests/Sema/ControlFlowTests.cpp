@@ -507,3 +507,35 @@ TEST(ControlFlow, ValueArmPatternIsALiteral) {
     EXPECT_NE(r.Diagnostics.find(diag), std::string::npos) << diag << "\n"
                                                            << r.Diagnostics;
 }
+
+// -- discard statement `_ = e;` / `let _ = e;`
+
+TEST(ControlFlow, DiscardDropsAValue) {
+  auto r = semaCheck(R"(
+    fn g() -> int { return 7; }
+    fn main() -> int {
+      _ = g();
+      let _ = g() + 1;
+      return 0;
+    }
+  )");
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+}
+
+// A discard is an expression statement, so it does not let an error escape:
+// an unhandled result is rejected just as a bare `mayFail();` would be.
+TEST(ControlFlow, DiscardStillRejectsAnUnhandledResult) {
+  auto r = semaCheck(R"(
+    class E {}
+    impl E { view fn message() -> Str { return "e"; } }
+    impl Raisable for E {}
+    fn mayFail() -> int ! E { return 1; }
+    fn main() -> int {
+      _ = mayFail();
+      return 0;
+    }
+  )");
+  EXPECT_FALSE(r.Ok);
+  EXPECT_NE(r.Diagnostics.find("is not used"), std::string::npos)
+      << r.Diagnostics;
+}

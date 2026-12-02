@@ -494,3 +494,19 @@ TEST(ControlFlow, EachFormRejectsTheOthersElseIf) {
   EXPECT_FALSE(parse("fn main() -> int { elif = 1; return 0; }").Ok);
   EXPECT_FALSE(parse("fn main() -> int { elif True { } return 0; }").Ok);
 }
+
+// `_ = e;` and `let _ = e;` discard one value (docs/grammar.md, discardStmt).
+TEST(ControlFlow, DiscardStatement) {
+  EXPECT_TRUE(parse("fn g() -> int { return 1; } "
+                    "fn main() -> int { _ = g(); return 0; }")
+                  .Ok);
+  EXPECT_TRUE(parse("fn g() -> int { return 1; } "
+                    "fn main() -> int { let _ = g(); return 0; }")
+                  .Ok);
+  // Any expression is discardable, not only a call.
+  EXPECT_TRUE(parse("fn main() -> int { _ = 1 + 2; return 0; }").Ok);
+  // A lone `_` that is neither a discard (`_ =`) nor a destructuring (`_,`)
+  // is still an error.
+  EXPECT_FALSE(parse("fn main() -> int { _; return 0; }").Ok);
+  EXPECT_FALSE(parse("fn main() -> int { let _; return 0; }").Ok);
+}
