@@ -19,9 +19,10 @@
 // library failure's `errno` into a Status, its code and its text
 // (Runtime.h, "Errors": the codes' order is the runtime's).
 
-/// What went wrong.  `Ok` is no error.
+/// What went wrong.  `Other` comes first: it is the zero value, and the
+/// code of errno 0 and of an errno with no code of its own.
 enum Code {
-  Ok,               // no error
+  Other,            // any other error
   NotFound,         // there is no such file or entry
   PermissionDenied, // not allowed
   AlreadyExists,    // it exists already
@@ -41,7 +42,6 @@ enum Code {
   Io,               // a low-level input or output error
   EndOfFile,        // a read found nothing left
   OutOfRange,       // an index or a count past the end
-  Other,            // any other error
 }
 
 /// An error: what went wrong, and a message saying more, when there is one.
@@ -52,8 +52,6 @@ struct Status is Raisable {
 }
 
 implement Status {
-  /// Whether this is no error: its code is `Ok`.
-  view fn isOk() -> bool { return self.code == Code::Ok; }
   /// The message, or the code's name when there is none.
   view fn message() -> Str {
     match self.msg {
@@ -63,15 +61,10 @@ implement Status {
   }
 }
 
-/// No error.
-fn none() -> Status {
-  return Status(Code::Ok, None);
-}
-
 /// The name of @p code: "NotFound" for `Code::NotFound`.
 fn name(code: Code) -> Str {
   match code {
-    Ok { return "Ok"; }
+    Other { return "Other"; }
     NotFound { return "NotFound"; }
     PermissionDenied {
       return "PermissionDenied";
@@ -109,20 +102,11 @@ fn name(code: Code) -> Str {
     Io { return "Io"; }
     EndOfFile { return "EndOfFile"; }
     OutOfRange { return "OutOfRange"; }
-    Other { return "Other"; }
   }
 }
 
 native fn _code(errno: int) -> Code = "Paykan_error_code";
 native fn _text(errno: int) -> Str = "Paykan_error_text";
-
-/// The Status of a C library failure whose `errno` is @p errno: its code and
-/// C's `strerror` text (`Unknown error <errno>` for one outside C's int), or
-/// `none()` for 0.
-fn fromErrno(errno: int) -> Status {
-  if errno == 0 { return none(); }
-  return Status(_code(errno), _text(errno));
-}
 
 /// Success when @p errno is 0; otherwise fails with its Status: the code
 /// `codeOf(errno)` and the text `textOf(errno)`.
@@ -133,12 +117,11 @@ fn check(errno: int) -> ! Status {
 /// The Code of the C `errno` @p errno: `Other` for 0 and for one with no
 /// code of its own.
 fn codeOf(errno: int) -> Code {
-  if errno == 0 { return Code::Other; }
   return _code(errno);
 }
 
-/// C's `strerror` text for @p errno (`Unknown error <errno>` for one outside
-/// C's int).
+/// C's `strerror` text for @p errno: `Unknown error <errno>` for 0 and for
+/// one outside C's int, on every platform.
 fn textOf(errno: int) -> Str {
   return _text(errno);
 }

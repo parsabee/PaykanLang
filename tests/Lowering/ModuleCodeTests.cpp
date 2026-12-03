@@ -913,8 +913,8 @@ fn @Brick(%b.1: i64) -> box {
 TEST(ModuleCode, LoweringStopsAtAnImportItCannotLower) {
   auto [parseOk, driver] = test::parse(R"(import ::error;
 fn main() -> int {
-  e = error::none();
-  if e.isOk() {
+  c = error::codeOf(0);
+  if c == error::Code::Other {
     return 0;
   }
   return 1;

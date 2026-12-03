@@ -77,15 +77,17 @@ fn write(s: view Str) -> ! err::Status { try err::check(_write(self.__handle, s)
 ### `Code`
 
 ```pkn
-enum Code { Ok, NotFound, PermissionDenied, ... }
+enum Code { Other, NotFound, PermissionDenied, ... }
 ```
 
-What went wrong; `Ok` is no error. The variants, in their order, with the C `errno` values
-that [`codeOf`](#codeof) maps to each:
+What went wrong. Every code is an error: there is no code for success, which a function
+shows by not failing. `Other` comes first, so it is a `Code`'s zero value, which a
+[`mem::Buffer`](memory.md) slot that was never set reads as. The variants, in their order,
+with the C `errno` values that [`codeOf`](#codeof) maps to each:
 
 | Variant | Meaning | From `errno` |
 |---------|---------|--------------|
-| `Ok` | no error | `0` |
+| `Other` | any other error | `0`, and every `errno` with no code of its own |
 | `NotFound` | there is no such file or entry | `ENOENT` |
 | `PermissionDenied` | not allowed | `EACCES`, `EPERM` |
 | `AlreadyExists` | it exists already | `EEXIST` |
@@ -105,7 +107,6 @@ that [`codeOf`](#codeof) maps to each:
 | `Io` | a low-level input or output error | `EIO` |
 | `EndOfFile` | a read found nothing left | (none: made by `::io`'s reads) |
 | `OutOfRange` | an index or a count past the end | (none: made by `::memory`) |
-| `Other` | any other error | every other `errno` |
 
 ### `Status`
 
@@ -118,20 +119,12 @@ struct Status {
 
 An error: what went wrong, and a message saying more, or `None`. It is made with the
 struct's initializer, `err::Status(err::Code::InvalidArgument, "out of range")` (a
-`Str` literal for `msg` is fine, or `None`), or by [`check`](#check), [`none`](#none) and
-[`fromErrno`](#fromerrno). Two errors are `==` when their codes and messages are.
+`Str` literal for `msg` is fine, or `None`), and [`check`](#check) raises one. Two errors
+are `==` when their codes and messages are.
 
 `Status` implements the builtin trait `Raisable` (`struct Status is Raisable`), so a
 program's function can raise one and declare it in its result, `-> int ! err::Status`, and
 its callers `try` or `match` it like any error ([Errors](../language/20-errors.md)).
-
-#### `Status.isOk`
-
-```pkn
-view fn isOk() -> bool
-```
-
-Whether this is no error: its code is `Ok`.
 
 #### `Status.message`
 
@@ -141,15 +134,6 @@ view fn message() -> Str
 
 The message, or the code's name ([`name`](#name)) when `msg` is `None`: `"InvalidArgument"`.
 
-### `none`
-
-```pkn
-fn none() -> Status
-```
-
-No error: `Status(Code::Ok, None)`. A function that returns a `Status` returns this when
-it succeeded.
-
 ### `name`
 
 ```pkn
@@ -157,20 +141,6 @@ fn name(code: Code) -> Str
 ```
 
 The code's name, as it is spelled in `Code`: `"NotFound"` for `Code::NotFound`.
-
-### `fromErrno`
-
-```pkn
-fn fromErrno(errno: int) -> Status
-```
-
-The `Status` of a C library failure whose `errno` is `errno`: its code by the table under
-[`Code`](#code), and C's `strerror` text as its message (`No such file or
-directory` for `ENOENT`; for a number C does not know, the code `Other` and C's text for
-it, `Unknown error 99999` with glibc, and for one outside C's `int`, which `strerror`
-cannot take, `Other` and `Unknown error <errno>` on every platform). `fromErrno(0)` is
-`none()`. It is for code that calls C through
-[native functions](../language/03-functions.md#native-functions), as `::io` does.
 
 ### `check`
 
@@ -200,6 +170,7 @@ fn textOf(errno: int) -> Str
 ```
 
 C's `strerror` text for `errno` (`No such file or directory` for `ENOENT`; for a number C
-does not know, C's text for it, `Unknown error 99999` with glibc), and for one outside C's
-`int`, which `strerror` cannot take, `Unknown error <errno>` on every platform. A function
+does not know, C's text for it, `Unknown error 99999` with glibc), and for 0, which is no
+error and whose text C spells differently on each platform, and for one outside C's `int`,
+which `strerror` cannot take, `Unknown error <errno>` on every platform. A function
 that knows its call failed raises `err::Status(err::codeOf(n), err::textOf(n))`.

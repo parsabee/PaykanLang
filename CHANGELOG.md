@@ -79,7 +79,9 @@ samples/concurrency/README.md.
   docs/stdlib/error.md): what a call of C reports as an `errno` becomes an error result.
   `check` raises an `err::Status` of the errno's code and text, or succeeds for 0
   (`try err::check(_write(h, s));`); `codeOf` is the errno's `Code` (`Other` for 0) and
-  `textOf` the C library's text for it, to raise a `Status` of one's own.
+  `textOf` the C library's text for it, to raise a `Status` of one's own. The text of 0,
+  which C spells differently on each platform (`Success`, `Undefined error: 0`), is
+  `Unknown error 0` on every platform.
 - A `lock` block's calls are checked (#368; docs/language/19-concurrency.md, "What a
   `lock` block calls"). A block calls no function that may wait: one that takes a lock,
   runs a `parallel for`, awaits a task or reads input, itself or through the functions it
@@ -395,9 +397,10 @@ samples/concurrency/README.md.
   samples and the documentation use the new spelling (docs/language/13-generics.md,
   docs/grammar.md).
 - **Breaking:** `::error`'s types are renamed, ahead of the builtin error results (#396):
-  `err::Error` is `err::Status` and `err::ErrorCode` is `err::Code`. Nothing else about them changes: the codes and their order, the
-  fields, `isOk()` and `message()`, and `none()`, `name(code)` and `fromErrno(errno)`, which
-  take and return the new types. The standard library's signatures follow (`io::open`
+  `err::Error` is `err::Status` and `err::ErrorCode` is `err::Code`. Nothing else about them
+  changes with the rename: the fields, `message()` and `name(code)` take and return the new
+  types (`Code::Ok`, `isOk()`, `none()` and `fromErrno(errno)` are removed, and `Other` is
+  the first code: see Removed). The standard library's signatures follow (`io::open`
   returns a `res::Result<io::File, err::Status>`, `f.write(s)` and `memory::Buffer`'s `set`,
   `push` and the rest an `err::Status`), and a printed one reads `Status(code: NotFound,
   msg: No such file or directory)`. The old names are simply unknown, with no message of
@@ -1254,6 +1257,15 @@ wrote into the cell, which then aborted the next `lock`. All three are now `'c' 
   enum declares its own (docs/language/07-enums.md, "Generic Enums"). `import ::result`
   is now `system module '::result' not found (tried ...)`, and the next build of a tree
   that staged the module's `.pkm` removes it.
+- **Breaking:** `err::Code::Ok`, `err::none()`, `Status.isOk()` and `err::fromErrno(errno)`
+  (#396; docs/stdlib/error.md). Every `Code` is an error: a function succeeds by not
+  failing, so one that returned `err::none()` declares `-> ! err::Status` and returns, and
+  its caller matches `void` where it tested `isOk()`. `fromErrno(n)` is `try
+  err::check(n);` where `n` may be 0, and `raise err::Status(err::codeOf(n),
+  err::textOf(n));` where the call failed. `Other` is now the first code, its zero value,
+  so the codes' ordinals change: errno 0, an errno with no code of its own and a `Code`
+  never set (a new `mem::Buffer<err::Code>` slot) are all `Other`. The runtime's
+  `PAYKAN_ERROR_OK` is gone, and `PAYKAN_ERROR_OTHER` is 0.
 - `List<T>.copy()`: `clone()` copies a list whose elements are Cloneable.
 - The `mov` keyword, reserved since 0.2.0 removed it: `mov` is an ordinary identifier now, and
   the explicit transfer is `move` (docs/language/19-concurrency.md, "`move`: an explicit transfer").

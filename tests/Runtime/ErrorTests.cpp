@@ -15,7 +15,6 @@ extern "C" {
 }
 
 TEST(ErrorCode, EveryErrnoMapsToItsCode) {
-  EXPECT_EQ(Paykan_error_code(0), PAYKAN_ERROR_OK);
   EXPECT_EQ(Paykan_error_code(ENOENT), PAYKAN_ERROR_NOT_FOUND);
   EXPECT_EQ(Paykan_error_code(EACCES), PAYKAN_ERROR_PERMISSION_DENIED);
   EXPECT_EQ(Paykan_error_code(EPERM), PAYKAN_ERROR_PERMISSION_DENIED);
@@ -43,6 +42,13 @@ TEST(ErrorCode, EveryErrnoMapsToItsCode) {
 TEST(ErrorCode, AnUnknownErrnoIsOther) {
   EXPECT_EQ(Paykan_error_code(-1), PAYKAN_ERROR_OTHER);
   EXPECT_EQ(Paykan_error_code(1000000), PAYKAN_ERROR_OTHER);
+}
+
+// 0 is no errno: its code is Other, the first code, so the zero value of a
+// ::error Code is Other too.
+TEST(ErrorCode, ZeroIsOtherTheFirstCode) {
+  EXPECT_EQ(PAYKAN_ERROR_OTHER, 0);
+  EXPECT_EQ(Paykan_error_code(0), PAYKAN_ERROR_OTHER);
 }
 
 TEST(ErrorText, IsStrerror) {
@@ -81,4 +87,10 @@ TEST(ErrorText, AValueOutsideCIntIsAnUnknownError) {
   EXPECT_EQ(errorText(INT_MAX), intMax);
   const std::string intMin = strerror(INT_MIN);
   EXPECT_EQ(errorText(INT_MIN), intMin);
+}
+
+// C's text for 0 differs by platform ("Success" in glibc, "Undefined error:
+// 0" on macOS); the runtime's is the same everywhere.
+TEST(ErrorText, ZeroIsAnUnknownErrorOnEveryPlatform) {
+  EXPECT_EQ(errorText(0), "Unknown error 0");
 }

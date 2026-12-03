@@ -111,7 +111,6 @@ fn main() -> int {
   io::println(codeOf(io::open("io_test_nul", "r")));
   io::println(codeOf(io::open("io_test_mode.txt", "w\0x")));
   io::println(codeOf(io::open("io_test_mode.txt", "r")));
-  io::println(err::fromErrno(0).message());
   update("io_test_update.txt", "w+");
   update("io_test_update.txt", "r+");
   update("io_test_update.txt", "a+");

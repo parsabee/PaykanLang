@@ -8,11 +8,14 @@ references are to the v0.3.0 tree.  The names are today's: `err::Status`
 and `err::Code` were `err::Error` and `err::ErrorCode` in that tree and in
 the owner's decisions recorded below (#396), and what was a
 `res::Result<T, err::Status>` of the removed `::result` is the error result
-`T ! err::Status`.  A detail the decisions leave open is
-this design's choice: it is marked "(proposed; owner may change)" and listed
-under [Open questions](#open-questions).  The qualifiers themselves are the
-owner's: `atomic` and `mutex` in place of the first draft's cross-thread
-qualifier and types, with no `mutex view` (33); `const` and `shared
+`T ! err::Status`.  `err::none()`, `Status.isOk()` and `Code::Ok`, which
+some examples below use for a function returning `err::Status`, are
+removed too: such a function now declares `-> ! err::Status`.  A detail
+the decisions leave open is this design's choice: it is marked "(proposed;
+owner may change)" and listed under [Open questions](#open-questions).
+The qualifiers themselves are the owner's: `atomic` and `mutex` in place
+of the first draft's cross-thread qualifier and types, with no `mutex
+view` (33); `const` and `shared
 const`, apart from `let` and `view` (36); `atomic shared` for read-only
 sharing across threads, with no `atomic shared` and `atomic` only on
 numbers (37); and, on 2026-11-03, the mutable model: the draft's `const` is
@@ -1233,8 +1236,8 @@ a CPU-bound task sees a cancel from another thread at its next check.  On a
 pinned thread a CPU-bound task starves its own loop, so only another thread
 or exit can cancel it.  The cancellation points are channel `send` and
 `recv`, `time::sleep`, file operations and `await t`.  They return the new
-`err::Code::Cancelled`, after `OutOfRange` and before `Other`
-(stdlib/error.pkn:44-45, src/Runtime/Runtime.h:373-395) (proposed; owner may
+`err::Code::Cancelled`, after `OutOfRange`, the last code (`Other` is now
+the first) (stdlib/error.pkn:44-45, src/Runtime/Runtime.h:373-395) (proposed; owner may
 change).
 
 ```pkn
@@ -2332,7 +2335,7 @@ themselves.
     thread drops the last reference; it panics only on a held object.  One vtable walk slot
     and one walker serve the move-out check, the freeze and the thaw.
 85. **What does an error message cost?**  Its string, counted atomically,
-    with nothing inside to freeze and no cell; `err::none()` makes none.
+    with nothing inside to freeze and no cell; success makes none.
 86. **Which function values cross threads?**  None in v0.4; an `atomic shared
     const` lambda (`atomic shared`, in the mutable model) written in place could come later.
 87. **Will `parallel` apply to other statements?**  Not in v0.4; perhaps

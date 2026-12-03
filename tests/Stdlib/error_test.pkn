@@ -1,12 +1,13 @@
 import ::io;
 import ::error as err;
+import ::memory as mem;
 
 // ::error's errno functions: check() succeeds for 0 and otherwise fails
 // with the errno's Status; codeOf() is Other for 0 and the code of an
-// errno; textOf() is C's text, and for a value outside C's int (no errno,
-// and one strerror cannot take) `Unknown error <value>`, not the text of
-// the int it would be truncated to (ENOENT's, 0's).  fromErrno: none() for
-// 0, and the code and text of the others.
+// errno; textOf() is C's text, and for 0 and a value outside C's int (no
+// errno, and one strerror cannot take) `Unknown error <value>` on every
+// platform, not C's text for 0 or the text of the int it would be truncated
+// to (ENOENT's, 0's).  Other is the first code: a Code never set is Other.
 
 /// "succeeded" for @p r that did not fail, or its Status.
 fn checked(r: ! err::Status) -> Str {
@@ -14,6 +15,11 @@ fn checked(r: ! err::Status) -> Str {
     void { return "succeeded"; }
     e: _ { return e.toString(); }
   }
+}
+
+/// A buffer of one Code slot, grown and never set.
+fn unset(b: inout mem::Buffer<err::Code>) -> ! err::Status {
+  try b.grow(1);
 }
 
 fn main() -> int {
@@ -24,10 +30,17 @@ fn main() -> int {
   io::println(err::name(err::codeOf(4294967298)) + " "
       + err::name(err::codeOf(4294967296)));
   io::println(checked(err::check(-4294967296)));
-  io::println(err::fromErrno(0) == err::none());
-  io::println(err::name(err::fromErrno(2).code));
-  io::println(err::fromErrno(4294967298));
-  io::println(err::fromErrno(4294967296));
-  io::println(err::fromErrno(-4294967296));
+  io::println(err::textOf(0));
+  io::println(err::Status(err::codeOf(0), err::textOf(0)));
+  io::println(err::Status(err::codeOf(2), None).message());
+  b = mem::Buffer<err::Code>();
+  match unset(b) {
+    void { }
+    e: _ { io::println(e.message()); }
+  }
+  match b.copy(0) {
+    c: err::Code { io::println(err::name(c)); }
+    e: _ { io::println(e.message()); }
+  }
   return 0;
 }
