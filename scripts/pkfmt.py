@@ -112,25 +112,46 @@ NO_SPACE_AFTER = {"(", "["}
 NO_SPACE_BEFORE = {")", "]", ",", ";", "."}
 
 
+# The words a declaration's name follows, possibly through a module path:
+# `fn f<...>`, `class X<...>`, `impl a::Box<...>`, `impl T for Box<...>`.
+DECL_NAME_AFTER = {"fn", "class", "struct", "enum", "impl", "for"}
+
+
+def declares(words, k):
+    """Whether the `<` at @p k in @p words (no comments) opens a
+    declaration's type parameter list: it follows the declared name, a
+    module path's last name, which follows one of DECL_NAME_AFTER."""
+    j = k - 1
+    if j < 0 or words[j].kind != "word":
+        return False
+    while j >= 2 and words[j - 1].text == "::" and \
+            words[j - 2].kind == "word":
+        j -= 2
+    return j >= 1 and words[j - 1].text in DECL_NAME_AFTER
+
+
 def trait_joins(toks):
     """The indices of @p toks that are a `&` joining a type parameter's
-    bounds, `<T is A & B, U>`: in angle brackets right after a name, after
-    an `is` that follows a parameter's name, up to its `,` or `>`."""
+    bounds, `<T is A & B, U>`: in a declaration's type parameter list,
+    after an `is` that follows a parameter's name, up to its `,` or `>`.
+    A `<` anywhere else (a comparison, a type argument list) holds no
+    bounds, so a `&` there keeps its spacing."""
     out = set()
     stack = []  # per open `<`: whether it is a type parameter list, bounded
-    for k, t in enumerate(toks):
-        if t.kind == "com":
-            continue
+    idx = [k for k, t in enumerate(toks) if t.kind != "com"]
+    words = [toks[k] for k in idx]
+    for n, k in enumerate(idx):
+        t = toks[k]
         if t.text == "<":
-            stack.append([k and toks[k - 1].kind == "word", False])
+            stack.append([declares(words, n), False])
         elif t.text == ">" and stack:
             stack.pop()
         elif stack and stack[-1][0]:
             if t.text == ",":
                 stack[-1][1] = False
-            elif t.kind == "word" and t.text == "is" and k >= 2 and \
-                    toks[k - 1].kind == "word" and \
-                    toks[k - 2].text in ("<", ","):
+            elif t.kind == "word" and t.text == "is" and n >= 2 and \
+                    words[n - 1].kind == "word" and \
+                    words[n - 2].text in ("<", ","):
                 stack[-1][1] = True
             elif t.text == "&" and stack[-1][1]:
                 out.add(k)

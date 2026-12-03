@@ -1,0 +1,45 @@
+// 100 — `is` and `&` outside a declaration's header
+// Exercises: `is` is a keyword only between a declaration's header and its
+//            body (docs/grammar.md); elsewhere it is an ordinary name, here
+//            a variable, and `&` between two values is bitwise and, also
+//            right after a bounded generic function and a type with an `is`
+//            list.  pkfmt spaces only a `&` that joins traits; a `&` in an
+//            expression keeps the spacing it was written with, even inside
+//            a call whose first argument is a comparison (`b < a, move
+//            is&a` is not a type parameter list).
+// expect-stdout: 12
+// expect-stdout: 4
+// expect-stdout: 0
+// expect-stdout: tag 6
+import ::io;
+
+trait Named {
+  view fn name() -> Str;
+}
+
+struct Tag is Showable & Copyable {
+  v: unsigned;
+}
+impl Named for Tag {
+  view fn name() -> Str { return "tag " + self.v.toString(); }
+}
+
+fn label<T is Named & Copyable>(x: T) -> Str {
+  return x.name();
+}
+
+fn pick(c: bool, v: unsigned) -> unsigned {
+  if c { return v; }
+  return 0;
+}
+
+fn main() -> int {
+  let a: unsigned = 12;
+  let b: unsigned = 10;
+  let is: unsigned = 6;
+  io::println(is & a | b & a);
+  io::println(pick(b < a, is&a));
+  io::println(pick(a < b, move is&a));
+  io::println(label(Tag(6)));
+  return 0;
+}
