@@ -186,7 +186,8 @@ a a b 2 n
 
 What can go wrong is reported as an `::error` error, not a panic: the methods that can fail
 raise an `err::Status` (they return `! err::Status`, or `T ! err::Status` for `copy`) and
-leave the buffer unchanged when they do. Their results are never dropped: a function that
+leave the buffer unchanged when they do. A call whose result is not used is an error
+([Rule 2](../language/20-errors.md#rule-2-a-result-is-not-dropped)): a function that
 declares `! err::Status` passes one up with `try`, and a `match` handles it in place
 ([Errors](../language/20-errors.md)). In a `parallel for` body, which cannot pass an error
 up, `match b.set(i, v) { _ { } }` drops it in plain view.

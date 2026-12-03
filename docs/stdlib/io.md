@@ -91,7 +91,7 @@ err::Status` names it. Relative paths are relative to the directory the program 
 not to the source file.
 
 `f.write(s)` makes no value, so it returns a `! err::Status`: nothing when it wrote, or the
-error. Its result is never dropped ([Rule 2](../language/20-errors.md#rule-2-a-result-is-not-dropped)):
+error. A call whose result is not used is an error ([Rule 2](../language/20-errors.md#rule-2-a-result-is-not-dropped)):
 `writeNotes` passes it up with `try`, and `match f.write(s) { void { ... } e: _ { ... } }`
 handles it in place. `main` cannot fail, so it matches what `writeNotes` raises.
 
