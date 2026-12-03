@@ -402,7 +402,7 @@ samples/concurrency/README.md.
   `push` and the rest an `err::Status`), and a printed one reads `Status(code: NotFound,
   msg: No such file or directory)`. The old names are simply unknown, with no message of
   their own. Type names are global across an import graph, so where a program imports
-  `::error`, `::io`, `::memory`, `::collections` or `::result`, neither the program nor a
+  `::error`, `::io`, `::memory` or `::collections`, neither the program nor a
   module it imports can declare its own `Status` or `Code`, as neither could declare an
   `Error` or an `ErrorCode` (docs/stdlib/index.md). A library that declares a `Status` or
   a `Code` and imports nothing compiles, and a program that imports it next to `::io`
@@ -422,8 +422,8 @@ samples/concurrency/README.md.
   ('! Status') is not used: ...`), where the `err::Status` it returned was dropped before.
   `main` cannot fail, so the samples and the documentation pass errors up to a helper
   (`fn fill(b: inout mem::Buffer<float>) -> ! err::Status`) and match its result in
-  `main`. `::io` no longer imports `::result`. The containers of `::collections` still
-  panic when a buffer cannot grow (`out of memory: ...`).
+  `main`. The containers of `::collections` still panic when a buffer cannot grow (`out of
+  memory: ...`).
 - The wording of the ownership and concurrency diagnostics is settled (#368). The table of
   docs/design/concurrency.md, "Diagnostics", is rewritten from what the compiler prints:
   each situation of the design that the language has, with its messages, 176 of them
@@ -1245,6 +1245,15 @@ wrote into the cell, which then aborted the next `lock`. All three are now `'c' 
 
 ### Removed
 
+- **Breaking:** the module `::result` (#396): `Result<T, E>`, `ok` and `fail`, with
+  docs/stdlib/result.md. A function that can fail returns an error result in its place,
+  `T ! E` (docs/language/20-errors.md), as the standard library's functions now do:
+  `return v;` makes the success `res::ok(v)` made, `raise e;` the failure of
+  `res::fail(e)`, and a `match` takes the result apart by type (`n: int { ... } e:
+  err::Status { ... }`) where it had the arms `Ok` and `Err`. A program that wants the
+  enum declares its own (docs/language/07-enums.md, "Generic Enums"). `import ::result`
+  is now `system module '::result' not found (tried ...)`, and the next build of a tree
+  that staged the module's `.pkm` removes it.
 - `List<T>.copy()`: `clone()` copies a list whose elements are Cloneable.
 - The `mov` keyword, reserved since 0.2.0 removed it: `mov` is an ordinary identifier now, and
   the explicit transfer is `move` (docs/language/19-concurrency.md, "`move`: an explicit transfer").

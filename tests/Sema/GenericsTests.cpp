@@ -3323,6 +3323,9 @@ std::string diagSummary(const std::string &diags) {
 TEST(Generics, AFunctionNamedLikeAnImportedTemplateIsOneErrorEitherWay) {
   auto dir = paykan::test::tempDir() / "pkn_sema_fn_inst_clash";
   std::filesystem::remove_all(dir);
+  // An imported generic enum.
+  writeProjectFile(dir, "result.pkn",
+                   "enum Result<T, E> { Ok(value: T), Err(error: E) }\n");
   auto check = [&](const std::string &src) {
     return semaCheckFile(writeProjectFile(dir, "input.pkn", src));
   };
@@ -3335,9 +3338,9 @@ TEST(Generics, AFunctionNamedLikeAnImportedTemplateIsOneErrorEitherWay) {
               "::memory::Buffer"},
         Named{"import ::memory as mem;\n", "fn Box<T>(x: T) -> T",
               "Box<int>(5)", "mem::Box(7)", "Box<int>", "Box", "::memory::Box"},
-        Named{"import ::result as res;\n", "fn Result<T, E>(x: T, y: E) -> T",
+        Named{"import result as res;\n", "fn Result<T, E>(x: T, y: E) -> T",
               "Result<int, int>(5, 6)", "res::Result<int, int>::Ok(1)",
-              "Result<int, int>", "Result", "::result::Result"}}) {
+              "Result<int, int>", "Result", "result::Result"}}) {
     auto program = [&](const char *first, const char *second) {
       return std::string(n.Import) + n.Fn +
              " { return x; }\n"
@@ -3386,7 +3389,7 @@ TEST(Generics, AFunctionNamedLikeAnImportedTemplateIsOneErrorEitherWay) {
                   "fn Box<T is ValueType>(x: T) -> mem::Box<T> { return "
                   "mem::Box<T>(move x); }\n",
                   "Box<int>(1)", "Box<int>"},
-        Signature{"import ::result as res;\n",
+        Signature{"import result as res;\n",
                   "fn Result<T, E>(x: T, y: E) -> res::Result<T, E> { "
                   "return res::Result<T, E>::Ok(move x); }\n",
                   "Result<int, int>(1, 2)", "Result<int, int>"}}) {

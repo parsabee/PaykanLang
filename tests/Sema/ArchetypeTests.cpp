@@ -35,11 +35,10 @@ size_t count(const std::string &text, const std::string &what) {
   return n;
 }
 
-/// Checks that @p src has the errors "'P' is not 'Copyable'" of @p param
-/// at the `:line:col`s @p at, and no other.
-void expectCopiesAt(const char *src, const char *param,
+/// Checks that @p r, the check of @p src, has the errors "'P' is not
+/// 'Copyable'" of @p param at the `:line:col`s @p at, and no other.
+void expectCopiesIn(const SemaResult &r, const char *src, const char *param,
                     std::initializer_list<const char *> at) {
-  auto r = semaCheck(src);
   EXPECT_EQ(r.ErrorCount, at.size()) << src << r.Diagnostics;
   const std::string copy = std::string(": error: '") + param +
                            "' is not 'Copyable': declare '" + param +
@@ -48,6 +47,22 @@ void expectCopiesAt(const char *src, const char *param,
     EXPECT_NE(r.Diagnostics.find(a + copy), std::string::npos)
         << a << "\n"
         << src << r.Diagnostics;
+}
+
+/// Checks that @p src has the errors "'P' is not 'Copyable'" of @p param
+/// at the `:line:col`s @p at, and no other.
+void expectCopiesAt(const char *src, const char *param,
+                    std::initializer_list<const char *> at) {
+  expectCopiesIn(semaCheck(src), src, param, at);
+}
+
+/// As expectCopiesAt, with @p src beside a module `result` that declares a
+/// generic enum, `Result<T, E>`, which @p src imports (`import result as
+/// res;`) and names like one of its own templates.
+void expectCopiesBesideResultAt(const char *src, const char *param,
+                                std::initializer_list<const char *> at) {
+  expectCopiesIn(semaCheckBeside({{"result.pkn", kResultModule}}, src), src,
+                 param, at);
 }
 
 } // namespace
@@ -674,19 +689,19 @@ implement Holder<T> { view fn dup(x: T) -> (T, T) { return (x, x); } }
 fn main() -> int { return 0; }
 )",
                  "T", {":4:61", ":4:64"});
-  expectCopiesAt(R"(import ::result as res;
+  expectCopiesBesideResultAt(R"(import result as res;
 fn Result<T, E>(x: T, e: E) -> T { return x; }
 fn other<T, E>(r: view res::Result<T, E>, x: T) -> (T, T) { return (x, x); }
 fn main() -> int { return 0; }
 )",
-                 "T", {":3:69", ":3:72"});
+                             "T", {":3:69", ":3:72"});
   expectCopiesAt(R"(import ::memory as mem;
 fn other<T>(b: view mem::Buffer<T>) -> int { return 0; }
 fn Buffer<T>(x: T) -> (T, T) { return (x, x); }
 fn main() -> int { return 0; }
 )",
                  "T", {":3:40", ":3:43"});
-  expectCopiesAt(R"(import ::result as res;
+  expectCopiesBesideResultAt(R"(import result as res;
 fn Result<T, E>(x: T, y: E) -> T { return x; }
 fn both<T>(x: T) -> T {
   let r = res::Result<T, int>::Err(2);
@@ -695,7 +710,7 @@ fn both<T>(x: T) -> T {
 }
 fn main() -> int { return 0; }
 )",
-                 "T", {":5:26"});
+                             "T", {":5:26"});
 }
 
 // A `Copyable` parameter's stand-in may ask for an instance named like one
@@ -708,14 +723,14 @@ fn main() -> int { return 0; }
 // `AStandInNamedLikeAFunctionLeavesTheFunction`).
 TEST(Archetype, AStandInNamedLikeOneOfTheProgramsInstancesIsTheChecks) {
   // In a signature, with no `shared Str` to try (`ValueType`).
-  expectCopiesAt(R"(import ::result as res;
+  expectCopiesBesideResultAt(R"(import result as res;
 fn Result<T, E>(x: T, e: E) -> T { return x; }
 fn other<T is Copyable and ValueType, U>(r: view res::Result<T, int>, u: U) -> (U, U) { return (u, u); }
 fn main() -> int { return Result<int, int>(1, 2); }
 )",
-                 "U", {":3:97", ":3:100"});
+                             "U", {":3:97", ":3:100"});
   // In a body.
-  expectCopiesAt(R"(import ::result as res;
+  expectCopiesBesideResultAt(R"(import result as res;
 fn Result<T, E>(x: T, e: E) -> T { return x; }
 fn other<T is Copyable, U>(t: T, u: U) -> int {
   let w = (res::Result<T, int>::Ok(t), move u);
@@ -724,7 +739,7 @@ fn other<T is Copyable, U>(t: T, u: U) -> int {
 }
 fn main() -> int { return Result<int, int>(3, 4); }
 )",
-                 "U", {":5:12", ":5:15"});
+                             "U", {":5:12", ":5:15"});
   // In a field, the class's own or an `implement` block's bounded `Copyable`.
   expectCopiesAt(R"(import ::memory as mem;
 fn Box<T>(x: T) -> T { return x; }
@@ -740,13 +755,13 @@ implement Holder<T is Copyable, U> { view fn two() -> (U, U) { return (self.u, s
 fn main() -> int { return Buffer<int>(3); }
 )",
                  "U", {":4:72", ":4:80"});
-  expectCopiesAt(R"(import ::result as res;
+  expectCopiesBesideResultAt(R"(import result as res;
 fn Result<T, E>(x: T, e: E) -> T { return x; }
 struct Holder<T, U> { r: res::Result<T, int>?; u: U; }
 implement Holder<T is Copyable, U> { view fn two() -> (U, U) { return (self.u, self.u); } }
 fn main() -> int { return Result<int, int>(0, 1); }
 )",
-                 "U", {":4:72", ":4:80"});
+                             "U", {":4:72", ":4:80"});
   // Two templates asking for the one instance, directly or in a type that
   // holds it, which the second finds made.
   expectCopiesAt(R"(import ::memory as mem;
@@ -764,14 +779,14 @@ fn two<T is Copyable and ValueType, U>(h: view Holder<T>, u: U) -> (U, U) { retu
 fn main() -> int { return Box<int>(3); }
 )",
                  "U", {":5:85", ":5:88"});
-  expectCopiesAt(R"(import ::result as res;
+  expectCopiesBesideResultAt(R"(import result as res;
 fn Result<T, E>(x: T, e: E) -> T { return x; }
 struct Holder<T> { r: res::Result<T, int>?; }
 fn one<T is Copyable and ValueType, U>(h: view Holder<T>, u: U) -> U { return u; }
 fn two<T is Copyable and ValueType, U>(h: view Holder<T>, u: U) -> (U, U) { return (u, u); }
 fn main() -> int { return Result<int, int>(3, 4); }
 )",
-                 "U", {":5:85", ":5:88"});
+                             "U", {":5:85", ":5:88"});
   // A generic method's, in its own signature or in its owner's field.
   expectCopiesAt(R"(import ::memory as mem;
 fn Box<T>(x: T) -> T { return x; }
@@ -788,7 +803,7 @@ fn main() -> int { return Box<int>(3); }
 )",
                  "U", {":4:62", ":4:65"});
   // Every stand-in named like one of the program's instances.
-  expectCopiesAt(R"(import ::result as res;
+  expectCopiesBesideResultAt(R"(import result as res;
 fn Result<T, E>(x: T, e: E) -> T { return x; }
 struct K { k: int; }
 implement K { view fn m<T is Copyable, U>(r: view res::Result<T, int>, u: U) -> (U, U) { return (u, u); } }
@@ -799,7 +814,7 @@ fn main() -> int {
   return a;
 }
 )",
-                 "U", {":4:98", ":4:101"});
+                             "U", {":4:98", ":4:101"});
   expectCopiesAt(R"(import ::memory as mem;
 fn Box<T>(x: T) -> T { return x; }
 fn other<T is Copyable, U>(b: view mem::Box<T>, u: U) -> (U, U) { return (u, u); }
@@ -826,7 +841,7 @@ fn main() -> int {
 }
 )",
                  "U", {":5:12", ":5:15"});
-  expectCopiesAt(R"(import ::result as res;
+  expectCopiesBesideResultAt(R"(import result as res;
 fn Result<T, E>(x: T, e: E) -> T { return x; }
 fn other<T is Copyable, U>(t: T, u: U) -> int {
   let w = (Result<T, int>(t, 1), move u);
@@ -838,7 +853,7 @@ fn main() -> int {
   return 0;
 }
 )",
-                 "U", {":5:12", ":5:15"});
+                             "U", {":5:12", ":5:15"});
 }
 
 // A bound of `B` that applies a bounded template to another parameter

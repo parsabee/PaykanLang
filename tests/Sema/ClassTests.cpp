@@ -274,8 +274,8 @@ fn main() -> int { return 0; }
   EXPECT_EQ(kinds.Diagnostics.find("already declared"), std::string::npos)
       << kinds.Diagnostics;
 
-  auto own = semaCheck(R"(import ::io;
-import ::result as res;
+  auto own = semaCheckBeside({{"result.pkn", kResultModule}}, R"(import ::io;
+import result as res;
 class Result { v: int; }
 fn half(n: int) -> res::Result<int, Str> {
   return if n % 2 == 0 then res::Result::Ok(n / 2) else res::Result::Err("odd");

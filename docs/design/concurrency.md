@@ -6,7 +6,9 @@ which revise several earlier ones) and of 2026-11-02 (decisions 36 and 37,
 which revise 33): decisions 1-37 in all.  It supersedes issue #26.  Line
 references are to the v0.3.0 tree.  The names are today's: `err::Status`
 and `err::Code` were `err::Error` and `err::ErrorCode` in that tree and in
-the owner's decisions recorded below (#396).  A detail the decisions leave open is
+the owner's decisions recorded below (#396), and what was a
+`res::Result<T, err::Status>` of the removed `::result` is the error result
+`T ! err::Status`.  A detail the decisions leave open is
 this design's choice: it is marked "(proposed; owner may change)" and listed
 under [Open questions](#open-questions).  The qualifiers themselves are the
 owner's: `atomic` and `mutex` in place of the first draft's cross-thread
@@ -889,7 +891,7 @@ is `'[v; n]' evaluates its value for each of its 3 elements, and 'n' (a
 (docs/language/16-memory.md:663-682) never copy a move-only value: on owned
 paths they become the exclusivity errors above, elsewhere holds released
 after the call.  `err::Status.msg` (stdlib/error.pkn:49-52) becomes `atomic shared
-const Str?` (the mutable model: `atomic shared Str?`), so `Status` and `res::Result<T, err::Status>` stay Copyable when
+const Str?` (the mutable model: `atomic shared Str?`), so `Status` and `T ! err::Status` stay Copyable when
 `T` is and cross threads (decision 37).
 
 ### Lambdas
@@ -1115,9 +1117,9 @@ async fn main() -> int {
   retain.  A callee with `view` or `inout` parameters cannot be spawned; a
   spawned method's receiver is kept by the task: `shared`, `shared` or
   `atomic shared` for `spawn`, `atomic shared` for `spawnOn`.
-* A spawned function returns `res::Result<T, err::Status>` or `err::Status`
+* A spawned function returns `T ! err::Status` or `err::Status`
   (decision 8), so a cancelled wait is a value (proposed; owner may change).
-* `task::newLoop() -> res::Result<task::Loop, err::Status>` starts a thread
+* `task::newLoop() -> task::Loop ! err::Status` starts a thread
   whose loop runs until exit; making a thread can fail (proposed; owner may
   change).
 
@@ -1310,9 +1312,9 @@ uncontended.
 |---|---|
 | `sync::Channel<T>(n)`, `n: unsigned` | capacity `n >= 1` |
 | `await ch.send(move v) -> err::Status` | waits while full; `BrokenPipe` after `close`; `Cancelled` |
-| `await ch.recv() -> res::Result<T, err::Status>` | the next value; after `close` the rest, then `EndOfFile`; `Cancelled` |
+| `await ch.recv() -> T ! err::Status` | the next value; after `close` the rest, then `EndOfFile`; `Cancelled` |
 | `ch.close()` | idempotent; wakes every waiter |
-| `ch.tryRecv() -> res::Result<T, err::Status>` | the next value, or `WouldBlock` |
+| `ch.tryRecv() -> T ! err::Status` | the next value, or `WouldBlock` |
 | `ch.trySend(slot: inout T?) -> err::Status` | takes the value from `slot` on success (MovesOut); `WouldBlock` |
 
 Decision 9 replaces decision 4's `recv() -> T?`, and decision 30 its
@@ -1575,12 +1577,12 @@ acquire-release subtract, after every reader's last read) thaws the
 interior, each count back to 1, and runs the ordinary destroy.
 
 **Taking it back.**  `sync::take(move h)` is compiler-known, as
-`task::spawn` is: on an `atomic shared T` it returns `res::Result<const T,
-err::Status>` (the mutable model, owner 2026-11-03: `res::Result<T,
-err::Status>`, the bare immutable `T`; whether a thawed value may come back
+`task::spawn` is: on an `atomic shared T` it returns `const T !
+err::Status` (the mutable model, owner 2026-11-03: `T !
+err::Status`, the bare immutable `T`; whether a thawed value may come back
 `mutable` is the owner's), the value thawed, when `h` is the last reference (decision
-37), and on a `mutex T` a `res::Result<T, err::Status>`, the cell's
-contents; otherwise it releases `h` and returns `Err(Busy)` (proposed; owner
+37), and on a `mutex T` a `T ! err::Status`, the cell's
+contents; otherwise it releases `h` and raises `Busy` (proposed; owner
 may change).  One acquire-release subtract decides: the call that brings
 the count to zero takes the value, and every other gets `Busy`: of two
 racing takes on the last two references, exactly one gets it.
@@ -1880,7 +1882,7 @@ the `Str`.  One operation per file runs at a time, and it owns the
 descriptor: dropping an `fs::File` with an operation in flight closes it
 when the operation completes, so an abandoned write never lands in a reused
 descriptor.  The API is `await fs::open(path, mode) ->
-res::Result<fs::File, err::Status>`, with async `read`, `readln`, `readbytes`
+fs::File ! err::Status`, with async `read`, `readln`, `readbytes`
 and `write` (proposed; owner may change).
 
 **Task objects.**  A poll returns 0 (pending) or 1 (ready) through the first
@@ -2210,7 +2212,7 @@ themselves.
     an async call in place.
 33. **What may a spawned function return?**  `Result` or `Status`, so a
     cancelled wait is a value.
-34. **What does `task::newLoop` return?**  A `res::Result`, since making a
+34. **What does `task::newLoop` return?**  An error result, since making a
     thread can fail; the thread runs until exit.
 35. **What may a task handle be?**  Unique, by value, with `t.isDone()`.
 36. **Does `cancel()` spend a task handle?**  No; it decides it, and
@@ -2600,7 +2602,7 @@ function, where it blocks the thread, and so in a lambda.
 | `join` through calls | `'helper' may wait in 'join()' (through 'g'); async code cannot block its thread: await the task instead` |
 | `join` in a lock block | `'join' cannot be called in a 'lock' block` |
 | spawn argument | `'task::spawn' takes a call of an async function, written in place` |
-| spawned result | `a spawned function returns 'res::Result<T, err::Status>' or 'err::Status'; 'f' returns 'int'` |
+| spawned result | `a spawned function returns 'T ! err::Status' or 'err::Status'; 'f' returns 'int'` |
 | spawning a borrower | `cannot spawn 'f': parameter 'xs' is 'view'; a task owns its inputs (a 'parallel' loop may borrow)` |
 | spawned receiver | `cannot spawn 'w.run': the receiver of a spawned method is 'shared mutable', 'shared' or 'atomic shared'` |
 | `spawnOn` receiver | `'task::spawnOn' runs 'w.run' on another thread: its receiver must be 'atomic shared', and 'w' is a 'shared Worker'` |

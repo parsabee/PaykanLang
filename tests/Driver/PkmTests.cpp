@@ -4095,9 +4095,11 @@ TEST(Pkm, AStandInNamedLikeAFunctionLeavesTheFunction) {
   fs::path dir = fs::temp_directory_path() /
                  ("pkm_standin_fn_" + std::to_string(getpid()));
   fs::remove_all(dir);
+  writeFile(dir / "lib" / "result.pkn",
+            "enum Result<T, E> { Ok(value: T), Err(error: E) }\n");
   writeFile(
       dir / "lib" / "fns.pkn",
-      "import ::result as res;\n"
+      "import lib::result as res;\n"
       "fn Result<T, E>(x: T, e: E) -> T { return x; }\n"
       "fn other<T is Copyable and ValueType, U>(r: view res::Result<T, int>, "
       "u: U) -> U { return u; }\n"
@@ -4118,7 +4120,7 @@ TEST(Pkm, AStandInNamedLikeAFunctionLeavesTheFunction) {
   EXPECT_FALSE(contains(all.out, "%::")) << all.out;
   EXPECT_FALSE(contains(all.out, "%Result")) << all.out;
   writeFile(dir / "main.pkn",
-            "import ::result as res;\n"
+            "import lib::result as res;\n"
             "import lib::fns;\n"
             "fn main() -> int {\n"
             "  let r = res::Result<int, int>::Ok(40);\n"

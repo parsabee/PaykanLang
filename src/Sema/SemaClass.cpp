@@ -2869,8 +2869,8 @@ std::string Sema::typeInstanceName(const std::string &templateName,
                                    const std::vector<ast::Type *> &args) const {
   std::string name = instantiationName(templateName, args);
   // A stand-in of the archetype check may ask for an instance named like
-  // one of the module's function instances (`res::Result<int, int>` beside
-  // the call `Result<int, int>(1, 2)` of `fn Result<T, E>`), which no
+  // one of the module's function instances (`mem::Box<int>` beside the
+  // call `Box<int>(1)` of `fn Box<T>`), which no
   // instance of the template that asks need be: the check's goes by a name
   // of its own, under a qualifier no source can spell, as its own instances
   // of the functions do (instantiateFunction).  (A type's constructor has
@@ -3165,7 +3165,7 @@ void Sema::reportInstantiationClash(const ast::Decl *tmpl,
   auto site = InstantiationSites.find(instName);
   if (site == InstantiationSites.end() || site->second.Template == tmpl) {
     // A type an import gave the program, an instantiation of a template of
-    // another module (::io's `Result<Str, Status>`, of ::result's).
+    // another module (::collections' `Buffer<Str>`, of ::memory's).
     const char *kind = Ctx.lookupClassType(instName)    ? "class"
                        : Ctx.lookupStructType(instName) ? "struct"
                        : Ctx.lookupEnumType(instName)   ? "enum"
@@ -4086,7 +4086,7 @@ bool Sema::inferTypeArgs(const std::string &templateName,
       for (auto &[name, ty] : fromResult) {
         auto [it, fresh] = bindings.try_emplace(name, ty);
         // An argument's plain type takes the form the slot gives it
-        // (#368): `res::ok(n)` into a `Result<mutable Node>`, `Box(Node(1))`
+        // (#368): `wrap(n)` into a `Maybe<mutable Node>`, `Box(Node(1))`
         // into a `Box<shared Node>`; the argument flows into that form.
         if (fresh)
           continue;

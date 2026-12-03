@@ -22,6 +22,16 @@ if(stale_sources)
     file(REMOVE ${stale_sources})
 endif()
 
+# A staged .pkm whose source is gone (a module that was removed) would still
+# be found by `import`, so it is removed too.
+file(GLOB staged_modules "${PAYKAN_STDLIB_STAGE_DIR}/*.pkm")
+foreach(pkm IN LISTS staged_modules)
+    get_filename_component(module ${pkm} NAME_WE)
+    if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${module}.pkn")
+        file(REMOVE ${pkm})
+    endif()
+endforeach()
+
 # The environment `paykan` runs in here: the staged library, no plugins, and
 # for an instrumented build the settings the test jobs give it (an ASan
 # `paykan`, which links LLVM, reports container-overflow in LLVM's

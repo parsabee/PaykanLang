@@ -3109,7 +3109,7 @@ Sema::ExprChecker::needsOtherSide(const ast::Expr *e) const {
   }
   if (call->hasOwnerTypeArgs())
     return OtherSide::NotNeeded;
-  // `none()`, `res::ok(1)`: a generic function's type parameters that its
+  // `none()`, `paired(1)`: a generic function's type parameters that its
   // parameters leave open come from the type its result flows into.
   if (auto fn = S.FuncTemplates.find(callee); fn != S.FuncTemplates.end()) {
     std::vector<ast::Type *> paramTypes;
@@ -3155,7 +3155,7 @@ ast::Type *Sema::ExprChecker::visitBinaryExpr(ast::BinaryExpr *node) {
   // with `x: u8` adds two `u8`), so the non-literal operand is typed first,
   // and so is the operand of `==` or `!=` a generic enum's variant or a
   // generic function's call without type arguments takes them from
-  // (`Maybe::Nothing == m`, `res::ok(1) == r`; needsOtherSide).  The left
+  // (`Maybe::Nothing == m`, `none() == s`; needsOtherSide).  The left
   // operand runs first all the same (docs/language/02-basics.md,
   // "Evaluation order"): a literal reads and moves nothing, and the moves
   // of the others are checked in the order they run (`Maybe::Just(move a)

@@ -2136,11 +2136,24 @@ TEST(Driver, ErrorsInAnImportedTemplateNameEveryNameByItsModule) {
 // What such an error advises to write is code the module can write: a
 // system module's name by its path without the `::` (`collections::List`),
 // which no code can write before a name.  The module with the advice
-// followed checks, from its source and from its module file.
+// followed checks, from its source and from its module file.  The standard
+// library has no generic enum and no generic function whose type arguments
+// cannot be inferred, so the test's copy of it adds `::result`, which has
+// both.
 TEST(Driver, AdviceInAnImportedTemplateIsCodeItsModuleCanWrite) {
   auto dir = std::filesystem::temp_directory_path() /
              ("drv_hidden_advice_" + std::to_string(getpid()));
-  std::filesystem::remove_all(dir);
+  auto stdlib = std::filesystem::temp_directory_path() /
+                ("drv_hidden_advice_std_" + std::to_string(getpid()));
+  std::filesystem::remove_all(stdlib);
+  std::filesystem::create_directories(stdlib);
+  for (const auto &e :
+       std::filesystem::directory_iterator(PAYKAN_TEST_STDLIB_DIR))
+    std::filesystem::copy_file(e.path(), stdlib / e.path().filename());
+  std::ofstream(stdlib / "result.pkn")
+      << "enum Result<T, E> { Ok(value: T), Err(error: E) }\n"
+         "fn ok<T, E>(value: T) -> Result<T, E> { return Result::Ok(move "
+         "value); }\n";
   const std::string imports = "import ::collections as cl;\n"
                               "import ::error as err;\n"
                               "import ::result as res;\n";
@@ -2160,7 +2173,8 @@ TEST(Driver, AdviceInAnImportedTemplateIsCodeItsModuleCanWrite) {
                 "int>::Ok(1); return 1; }\n"
                 "fn open<T>(x: T) -> int { let r = result::ok<int, int>(1); "
                 "return 1; }\n";
-  const std::string paykan = std::string(kPaykan) + " --no-module-cache ";
+  const std::string paykan = "PAYKAN_STDLIB=" + stdlib.string() + " " +
+                             kPaykan + " --no-module-cache ";
   for (const std::string *module : {&advised, &followed}) {
     std::filesystem::remove_all(dir);
     std::filesystem::create_directories(dir / "lib");
@@ -2205,6 +2219,7 @@ TEST(Driver, AdviceInAnImportedTemplateIsCodeItsModuleCanWrite) {
     }
   }
   std::filesystem::remove_all(dir);
+  std::filesystem::remove_all(stdlib);
 }
 
 namespace {
