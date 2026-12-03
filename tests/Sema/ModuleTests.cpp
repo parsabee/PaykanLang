@@ -177,7 +177,7 @@ TEST(Module, ClassInheritShortQualOk) {
             "class Shape { fn area() -> int { return 0; } }\n");
   auto main = writeFile(tmp, "main.pkn", R"(
 import shapes::base;
-class Circle extends base::Shape { fn area() -> int { return 1; } }
+class Circle extn base::Shape { fn area() -> int { return 1; } }
 fn main() -> int { return 0; }
 )");
   auto r = semaCheckFile(main, tmp);
@@ -192,7 +192,7 @@ TEST(Module, ClassInheritFullQualOk) {
             "class Shape { fn area() -> int { return 0; } }\n");
   auto main = writeFile(tmp, "main.pkn", R"(
 import shapes::base;
-class Circle extends shapes::base::Shape { fn area() -> int { return 1; } }
+class Circle extn shapes::base::Shape { fn area() -> int { return 1; } }
 fn main() -> int { return 0; }
 )");
   auto r = semaCheckFile(main, tmp);
@@ -207,7 +207,7 @@ TEST(Module, ClassInheritAliasOk) {
             "class Shape { fn area() -> int { return 0; } }\n");
   auto main = writeFile(tmp, "main.pkn", R"(
 import shapes::base as sh;
-class Circle extends sh::Shape { fn area() -> int { return 1; } }
+class Circle extn sh::Shape { fn area() -> int { return 1; } }
 fn main() -> int { return 0; }
 )");
   auto r = semaCheckFile(main, tmp);
@@ -338,7 +338,7 @@ TEST(Module, ClassInheritBadQualifierErr) {
   writeFile(tmp, "shapes/base.pkn", "class Shape;\n");
   auto main = writeFile(tmp, "main.pkn", R"(
 import shapes::base;
-class Circle extends shapes::Shape;
+class Circle extn shapes::Shape;
 fn main() -> int { return 0; }
 )");
   auto r = semaCheckFile(main, tmp);
@@ -857,7 +857,7 @@ TEST(Module, MissingModuleUsesAreSilent) {
   std::filesystem::remove_all(tmp);
   auto main = writeFile(tmp, "main.pkn", R"(import ::io;
 import lib::nothere;
-class Sub extends nothere::Base;
+class Sub extn nothere::Base;
 fn take(t: nothere::T) -> int { return 0; }
 fn main() -> int {
   n: int = nothere::f(1);

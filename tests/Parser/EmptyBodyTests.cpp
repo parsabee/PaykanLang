@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Parser tests: a declaration with nothing in it has `;` in place of its body
 // (docs/grammar.md section 4): a class with no fields and no methods, `class
-// B extends A;`, a trait with no methods, `trait Tag;`, and an `impl ... for`
+// B extn A;`, a trait with no methods, `trait Tag;`, and an `impl ... for`
 // block that adds no methods, `impl Tag for A;`.  An empty body, `{}` or one of
 // comments only, is an error at its `{` that gives the form to write, and an
 // inherent block that adds nothing is an error too.
@@ -38,29 +38,25 @@ struct Case {
 
 const std::vector<Case> &cases() {
   static const std::vector<Case> kCases = {
-      {"class B extends A {}", 7, 19,
-       "class 'B' has no fields or methods: write 'class B extends A;' without "
-       "a "
+      {"class B extn A {}", 7, 16,
+       "class 'B' has no fields or methods: write 'class B extn A;' without a "
        "body"},
-      {"class B extends A { }", 7, 19,
-       "class 'B' has no fields or methods: write 'class B extends A;' without "
-       "a "
+      {"class B extn A { }", 7, 16,
+       "class 'B' has no fields or methods: write 'class B extn A;' without a "
        "body"},
       // A body of comments only is empty.
-      {"class B extends A {\n  // nothing yet\n}", 7, 19,
-       "class 'B' has no fields or methods: write 'class B extends A;' without "
-       "a "
+      {"class B extn A {\n  // nothing yet\n}", 7, 16,
+       "class 'B' has no fields or methods: write 'class B extn A;' without a "
        "body"},
       {"class E {}", 7, 9,
        "class 'E' has no fields or methods: write 'class E;' without a body"},
       // The header as written: `final`, the type parameters and their
       // bounds, the superclass and the list.
-      {"final class B<T is Showable and Copyable, U> extends A is Named and "
+      {"final class B<T is Showable and Copyable, U> extn A is Named and "
        "Cloneable {}",
-       7, 79,
+       7, 76,
        "class 'B' has no fields or methods: write 'final class B<T is "
-       "Showable and Copyable, U> extends A is Named and Cloneable;' without "
-       "a "
+       "Showable and Copyable, U> extn A is Named and Cloneable;' without a "
        "body"},
       {"trait Tag {}", 7, 11,
        "trait 'Tag' has no methods: write 'trait Tag;' without a body"},
@@ -108,9 +104,9 @@ TEST(EmptyBody, DeclarationsWithoutABody) {
 trait Tag;
 trait Keyed<K, V>;
 class A { n: int; }
-class B extends A;
-final class C extends A is Tag;
-class D<T is Showable> extends A;
+class B extn A;
+final class C extn A is Tag;
+class D<T is Showable> extn A;
 impl Tag for A;
 impl Keyed<int, Str> for B;
 impl !Sendable for A;
@@ -128,7 +124,7 @@ fn main() -> int { return 0; }
   ASSERT_EQ(traits[1]->getTypeParams().size(), 2u);
   // Its span takes in the `;`, as a bodiless class's does.
   EXPECT_EQ(traits[0]->getLocation().getColumnEnd(), 11u);
-  EXPECT_EQ(tu->getClassDecls().at(1)->getLocation().getColumnEnd(), 19u);
+  EXPECT_EQ(tu->getClassDecls().at(1)->getLocation().getColumnEnd(), 16u);
   const auto &classes = tu->getClassDecls();
   ASSERT_EQ(classes.size(), 3u);
   for (const ast::ClassDecl *cd : classes) {
@@ -189,7 +185,7 @@ TEST(EmptyBody, TheAdviceCompiles) {
 TEST(EmptyBody, EachIsReportedOnce) {
   auto r = parseWithDiags("trait Tag {}\n"                  // 1
                           "class A { n: int; }\n"           // 2
-                          "class B extends A is Tag {\n"    // 3
+                          "class B extn A is Tag {\n"       // 3
                           "  // nothing yet\n"              //
                           "}\n"                             //
                           "impl Tag for A {}\n"             // 6
@@ -206,7 +202,7 @@ TEST(EmptyBody, EachIsReportedOnce) {
 
 // A body left unclosed before later declarations is reported once, where
 // the first of them starts, and once at the end of the file, as before
-// `;` stood for a body: the recovery steps over `class B extends A;`,
+// `;` stood for a body: the recovery steps over `class B extn A;`,
 // `trait T;` and an `impl` line whole, and never reads `impl` as
 // a field's or an expression's name.
 TEST(EmptyBody, AnUnclosedBodyIsReportedOnce) {
@@ -217,8 +213,8 @@ TEST(EmptyBody, AnUnclosedBodyIsReportedOnce) {
         lines.push_back(d.Loc.getLineStart());
     return lines;
   };
-  const std::string later = "class B extends A;\n"              // 2
-                            "final class C extends A is Tag;\n" // 3
+  const std::string later = "class B extn A;\n"                 // 2
+                            "final class C extn A is Tag;\n"    // 3
                             "trait Mark;\n"                     // 4
                             "impl Tag for B;\n"                 // 5
                             "impl !Sendable for C;\n"           // 6
@@ -260,7 +256,7 @@ TEST(EmptyBody, AnUnclosedBodyIsReportedOnce) {
     SCOPED_TRACE(u.Open);
     auto r =
         parseWithDiags("trait Tag; class A { n: int; } " + std::string(u.Open) +
-                       "\nimpl Tag for A;\nclass B extends A;\n"
+                       "\nimpl Tag for A;\nclass B extn A;\n"
                        "fn main() -> int { return 0; }\n");
     EXPECT_EQ(errorLines(r), u.Errors) << r.Text;
     EXPECT_NE(r.Text.find("2:1: error: unexpected identifier 'impl'"),

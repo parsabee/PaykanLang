@@ -17,9 +17,9 @@ The layout:
   variant per line (a variant's fields, `B(x: int, s: Str)`, on its line).
 - A class's, struct's or enum's header with an `is` list, and a class's,
   trait's or impl block's without a body, is spaced one way, `class X<T is
-  A> extends Base is N and B {`, `class B extends A is T;`, `trait Tag;` and
+  A> extn Base is N and B {`, `class B extn A is T;`, `trait Tag;` and
   `impl Cloneable for Box<T is Cloneable>;`; one that does not fit breaks
-  before its `extends`, its `is` or an `and`.
+  before its `extn`, its `is` or an `and`.
 - A declaration or statement with a comment inside, or with a string
   literal split across lines (adjacent pieces, `"one "` then `"literal"` on
   the next line: docs/grammar.md), is kept as it was written.
@@ -137,9 +137,9 @@ HEADER_OPS = HEADER_TIGHT_BEFORE | HEADER_TIGHT_AFTER | {"->"}
 
 def header(toks):
     """A type declaration's header @p toks (no comments) on one line:
-    `class X<T is A and B> extends Base is Named and Into<int>`, nothing
+    `class X<T is A and B> extn Base is Named and Into<int>`, nothing
     inside a type argument list's angle brackets, a space after each comma
-    and around each word (`extends`, `is`, `and`)."""
+    and around each word (`extn`, `is`, `and`)."""
     out = ""
     prev = None
     for t in toks:
@@ -371,9 +371,9 @@ def break_points(code):
     """(index, depth, priority) of each space of @p code where it may
     break: 0 after a comma or `=`/`->`/`=>`, 1 before a binary operator, an
     `and` that joins traits (after an `is`: `<T is A and B>`, `is A and B`)
-    or a class header's `extends` or `is` (`class B<T is A> extends Base is
+    or a class header's `extn` or `is` (`class B<T is A> extn Base is
     Named`), 2 any other space, 9 after a keyword, a type annotation's `:`
-    or a header's `extends`.  None inside a type argument list."""
+    or a header's `extn`.  None inside a type argument list."""
     toks = []   # (start, text, kind, depth)
     pos = depth = 0
     lexed = line_tokens(code)
@@ -387,7 +387,7 @@ def break_points(code):
     typed = type_list_spaces(lexed)
     first_is = next((k for k, t in enumerate(toks)
                      if t[1] == "is" and t[2] == "word"), len(toks))
-    # A type declaration's header: its `extends`, and its own `is` (outside
+    # A type declaration's header: its `extn`, and its own `is` (outside
     # angle brackets, where a type parameter's bounds are).
     words = [t[1] for t in toks if t[2] == "word"]
     decl = words[:1] in (["class"], ["struct"], ["enum"]) or \
@@ -402,7 +402,7 @@ def break_points(code):
                 angles -= 1
             elif kind == "op" and text == "{":
                 break
-            elif kind == "word" and not angles and text in ("extends", "is"):
+            elif kind == "word" and not angles and text in ("extn", "is"):
                 header_words.add(k)
     out = []
     for k, (start, text, kind, d) in enumerate(toks):
@@ -415,7 +415,7 @@ def break_points(code):
         ahead = next(j for j in range(k + 1, len(toks)) if toks[j][2] != "ws")
         behind = next(j for j in range(k - 1, -1, -1) if toks[j][2] != "ws")
         if prev[1] in LAST_RESORT or prev[1] == ":" or \
-                behind in header_words and prev[1] == "extends":
+                behind in header_words and prev[1] == "extn":
             prio = 9
         elif prev[1] in AFTER:
             prio = 0
@@ -655,7 +655,7 @@ class Formatter:
 
     def simple(self, item, ind, kind):
         if kind in ("type", "impl"):
-            # A declaration without a body: `class B extends A is T;`,
+            # A declaration without a body: `class B extn A is T;`,
             # `trait Tag;`, `impl Cloneable for Box<T is Cloneable>;`.
             return best_rows(header(self.span(item)), ind, ind + CONT)
         flat = flatten(self.span(item))

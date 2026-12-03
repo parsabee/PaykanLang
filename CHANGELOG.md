@@ -15,7 +15,7 @@ samples/concurrency/README.md.
 
 - Traits in a type's header (docs/language/06-traits.md, "Listing traits: `is`"). A class,
   a struct or an enum lists the traits it implements after its name, type parameters and
-  superclass: `class Box<T> extends Base is Named and Into<int> { ... }`, `struct Status
+  superclass: `class Box<T> extn Base is Named and Into<int> { ... }`, `struct Status
   is Raisable { ... }`, `enum Suit is Copyable { ... }`. Each entry means what `impl Named
   for Box<T>;` means: every method the trait requires is found in the body, an `impl`
   block or a superclass and checked as the block's would be, per instance for a generic
@@ -29,7 +29,7 @@ samples/concurrency/README.md.
   declaration or keep its methods together, and a trait declared both ways is declared
   once; with a bounded block, which declares it for some instances only, it is an error. A
   class with no fields and no methods has `;` in place of its body, with or without a
-  list: `class NotFound extends IoError;`, `class B extends A is Raisable;`
+  list: `class NotFound extn IoError;`, `class B extn A is Raisable;`
   (docs/language/05-classes.md, "A class without a body"). `is` is contextual: a word of a
   declaration's header and of a type parameter's bounds only, and an identifier everywhere
   else. A program's PIR, a module's interface and its code are those of the same program
@@ -338,28 +338,28 @@ samples/concurrency/README.md.
 - `impl` is no longer a reserved word: it is contextual, a word where a declaration starts
   (`impl Dog { ... }`, `impl Named for Dog { ... }`, `impl !Sendable for Handle;`) and an
   identifier everywhere else (`fn impl()`, `let impl = 1`) (docs/grammar.md).
-- **Breaking:** a class names its superclass with `extends`: `class Dog extends Animal is
-  Named { ... }`, `final class NotFound extends IoError is Raisable;`, `class B extends
-  lib::A;` (docs/language/05-classes.md, "Inheritance and virtual methods"). `class Dog :
-  Animal` no longer parses: it is a syntax error at the `:`, which now means only "has
-  type". `extends` is contextual, a word of a class's header only, after its name and type
-  parameters and before its `is` list, and an identifier everywhere else (`fn extends()`);
-  a struct with one is `a struct has no superclass: ...`, and a superclass after the list,
-  `class B is Named extends A`, is `a class names its superclass before its 'is' list:
-  write 'extends A' before 'is'`. The messages that write a header use it (`declare it
-  'class Circle extends Shape is Cloneable'`, `write 'class B extends A;' without a body`),
-  and so do the AST dump and pkfmt, which breaks a long header before its `extends`, its
-  `is` or an `and`; the AST interchange format and a module's `.pkm` name the superclass
-  by its place and do not change. The samples, the tests and the documentation use the new
-  spelling (docs/grammar.md); the standard library has no subclass.
+- **Breaking:** a class names its superclass with `extn`: `class Dog extn Animal is Named {
+  ... }`, `final class NotFound extn IoError is Raisable;`, `class B extn lib::A;`
+  (docs/language/05-classes.md, "Inheritance and virtual methods"). `class Dog : Animal` no
+  longer parses: it is a syntax error at the `:`, which now means only "has type". `extn` is
+  contextual, a word of a class's header only, after its name and type parameters and
+  before its `is` list, and an identifier everywhere else (`fn extn()`); a struct with one
+  is `a struct has no superclass: ...`, and a superclass after the list, `class B is Named
+  extn A`, is `a class names its superclass before its 'is' list: write 'extn A' before
+  'is'`. The messages that write a header use it (`declare it 'class Circle extn Shape is
+  Cloneable'`, `write 'class B extn A;' without a body`), and so do the AST dump and pkfmt,
+  which breaks a long header before its `extn`, its `is` or an `and`; the AST interchange
+  format and a module's `.pkm` name the superclass by its place and do not change. The
+  samples, the tests and the documentation use the new spelling (docs/grammar.md); the
+  standard library has no subclass.
 - **Breaking:** a declaration with nothing in it is written with `;` in place of its body,
   the only way to write one: a class with no fields and no methods, `class NotFound
-  extends IoError;`, a trait with no methods (a marker), `trait Tag;`, and an `impl ...
+  extn IoError;`, a trait with no methods (a marker), `trait Tag;`, and an `impl ...
   for` block that adds no methods, `impl Cloneable for _Heap<T is Cloneable>;`, `impl
   !Sendable for Handle;` (docs/language/06-traits.md, "Marker traits"). An empty body,
   `{}` or one that holds only comments, is a syntax error at its `{` that gives the form
   to write, with the header as written (`class 'B' has no fields or methods: write 'class
-  B extends A;' without a body`, `trait 'Tag' has no methods: write 'trait Tag;' without a
+  B extn A;' without a body`, `trait 'Tag' has no methods: write 'trait Tag;' without a
   body`, `'impl Cloneable for Box<T>' adds no methods: write 'impl Cloneable for Box<T>;'
   without a body`), and an inherent `impl X {}` or `impl X;`, which adds nothing, is
   `'impl X' adds nothing: remove it`. A struct still needs a field and an enum its
@@ -367,7 +367,7 @@ samples/concurrency/README.md.
   module's interface and the AST interchange format are those of the empty body. The
   messages that quoted an empty block write the new form (`'impl Cloneable for C;' cannot
   derive 'clone': ...`), pkfmt writes `trait Tag;` and `impl T for X;` as it writes `class
-  B extends A;`, and the standard library, the samples, the tests and the documentation
+  B extn A;`, and the standard library, the samples, the tests and the documentation
   use it.
 - **Breaking:** a type parameter's bounds are written after `is`, joined by `and` as a
   type's `is` list is: `fn greet<T is Named>(x: view T)`, `class HashMap<K is Hashable,
@@ -798,7 +798,7 @@ samples/concurrency/README.md.
 
 ### Fixed
 
-- The error for an instance of a generic class that extends a class sent to another thread
+- The error for an instance of a generic class that extn a class sent to another thread
   had no file, line or source text (`error: class 'Button<shared Handler>' extends
   'Widget', which is sent to another thread: ...`). It is reported at the class's template,
   in its module's file, with a note of where the instance was asked for

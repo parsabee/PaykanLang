@@ -576,7 +576,7 @@ n = apply(square, 3);               // 9: apply borrows square
 
 ### Class Types (vtable-bearing, heap-allocated, reference-counted)
 
-`Obj` is the root of the class hierarchy. Every class transitively extends it
+`Obj` is the root of the class hierarchy. Every class transitively extn it
 ([Classes](05-classes.md)). It defines:
 
 | Slot       | Signature                       | Default              |

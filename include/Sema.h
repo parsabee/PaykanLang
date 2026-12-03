@@ -3504,7 +3504,7 @@ private:
   /// module's type or one the compiler declares.
   const ast::Decl *ownTypeDecl(const std::string &type) const;
   /// How to declare that @p type implements @p trait, advice that compiles
-  /// when applied literally: "declare it 'class B extends A is Cloneable'", or
+  /// when applied literally: "declare it 'class B extn A is Cloneable'", or
   /// "add 'Cloneable' to B's 'is' list" when it has a list; empty when it is
   /// not this unit's type (ownTypeDecl).
   std::string isListFix(const std::string &type,

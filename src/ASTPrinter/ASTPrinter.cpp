@@ -483,7 +483,7 @@ void ASTPrinter::visitClassType(ClassType *node) {
   header("ClassType", node);
   OS << " '" << node->getName() << "'";
   if (node->getSuperClass())
-    OS << " extends '" << node->getSuperClass()->getName() << "'";
+    OS << " extn '" << node->getSuperClass()->getName() << "'";
   OS << "\n";
 }
 
@@ -802,7 +802,7 @@ void ASTPrinter::visitClassDecl(ClassDecl *node) {
   if (node->isFinal())
     OS << " final";
   if (node->hasSuperClass())
-    OS << " extends " << node->getSuperClassName();
+    OS << " extn " << node->getSuperClassName();
   printTraitList(OS, node->getTraits());
   OS << "\n";
   size_t total = node->getNumFields() + node->getNumMethods();

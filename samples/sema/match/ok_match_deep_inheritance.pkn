@@ -2,8 +2,8 @@ import ::io;
 
 // OK: deep inheritance — Labrador is a valid arm when matching an Animal
 class Animal;
-class Dog extends Animal;
-class Labrador extends Dog;
+class Dog extn Animal;
+class Labrador extn Dog;
 
 fn main() -> int {
   let a: Animal = Labrador();

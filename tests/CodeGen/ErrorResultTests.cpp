@@ -28,7 +28,7 @@ impl Raisable for Cc;
 class Base;
 impl Base { view fn message() -> Str { return "Base"; } }
 impl Raisable for Base;
-class Sub extends Base;
+class Sub extn Base;
 )pkn";
 
 /// Run kErrors and then @p program with the heap tracked: its output, and
@@ -588,7 +588,7 @@ impl Gone {
   view fn message() -> Str { return "Gone " + Str(self.n); }
 }
 impl Raisable for Gone;
-class Late extends Gone;
+class Late extn Gone;
 impl Late { fn __init__(n: int) { __super__(n); } }
 struct Dd { n: int; }
 impl Dd {

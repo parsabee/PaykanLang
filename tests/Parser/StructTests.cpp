@@ -194,7 +194,7 @@ struct Point {
 TEST(Struct, SuperclassRejected) {
   auto r = parseWithDiags(R"(
 class Base { n: int; }
-struct Point extends Base {
+struct Point extn Base {
   x: int;
 }
 )");

@@ -778,14 +778,14 @@ ImportDecl *Parser::parseImportDecl() {
 // -- Classes and enums
 //
 // classDecl ::= "final"? "class" IDENT ( "<" typeParamList ">" )?
-//               ( "extends" modulePath )? traitList?
+//               ( "extn" modulePath )? traitList?
 //               ( "{" classMember+ "}" | ";" )
 // classMember ::= varDecl ";" | funcDecl
 //
 // A class with no fields and no methods is written with `;` in place of its
 // body: an empty body, `{}` or one of comments only, is an error.
 //
-// `extends` is a word of one place only, as `is` is: a class's header,
+// `extn` is a word of one place only, as `is` is: a class's header,
 // between its name and type parameters and its `is` list, `{` or `;`, where
 // it names the superclass.  It is an identifier everywhere else.
 // typeParamList ::= typeParam ( "," typeParam )*
@@ -950,7 +950,7 @@ ClassDecl *Parser::parseClassDecl() {
   if (atWordExtends()) {
     if (!parseSuperclass(superName))
       return nullptr;
-    // `class Full extends Half<int>`: an error at the `<`, and the type
+    // `class Full extn Half<int>`: an error at the `<`, and the type
     // arguments are read past so that the body is still parsed.
     if (at(Tok::Less)) {
       error(consume().Loc, std::string(kGenericSuperclass));
@@ -968,17 +968,17 @@ ClassDecl *Parser::parseClassDecl() {
   std::vector<Type *> traits;
   if (atWordIs() && !parseTraitList(traits))
     return nullptr;
-  // `class B is Named extends A`: the superclass is read, and reported.
+  // `class B is Named extn A`: the superclass is read, and reported.
   if (!traits.empty() && superName.empty() && atWordExtends()) {
     SourceLocation word = cur().Loc;
     if (!parseSuperclass(superName))
       return nullptr;
     error(word, "a class names its superclass before its 'is' list: write "
-                "'extends " +
+                "'extn " +
                     superName + "' before 'is'");
     ok = false;
   }
-  // `class B extends A;`: a class with no fields and no methods, which is
+  // `class B extn A;`: a class with no fields and no methods, which is
   // written without a body (an empty one, `{}`, is an error below).
   if (at(Tok::Semi)) {
     consume();
@@ -1000,8 +1000,8 @@ ClassDecl *Parser::parseClassDecl() {
                                : "to open the class body, 'and' before another "
                                  "trait, or ';' for a class without a body"))
     return nullptr;
-  // `class B extends A {}`, or a body of comments only: a class with
-  // nothing in it is written `class B extends A;`, its header as written.
+  // `class B extn A {}`, or a body of comments only: a class with
+  // nothing in it is written `class B extn A;`, its header as written.
   if (at(Tok::RBrace)) {
     consume();
     if (!ok)
@@ -1009,7 +1009,7 @@ ClassDecl *Parser::parseClassDecl() {
     std::string header = final ? "final class " : "class ";
     header += name + typeParamsSpelling(typeParams, bounds);
     if (!superName.empty())
-      header += " extends " + superName;
+      header += " extn " + superName;
     for (size_t i = 0; i < traits.size(); ++i)
       (header += i ? " and " : " is ") += typeName(traits[i]);
     error(open, "class '" + std::string(name) +
@@ -1091,9 +1091,7 @@ ClassDecl *Parser::parseClassDecl() {
 // it starts the parameter's bounds.  It is an identifier everywhere else.
 bool Parser::atWordIs() { return at(Tok::Ident) && cur().Text == "is"; }
 
-bool Parser::atWordExtends() {
-  return at(Tok::Ident) && cur().Text == "extends";
-}
+bool Parser::atWordExtends() { return at(Tok::Ident) && cur().Text == "extn"; }
 
 bool Parser::atWordImpl(bool strict) {
   return at(Tok::Ident) && cur().Text == "impl" &&
@@ -1101,9 +1099,9 @@ bool Parser::atWordImpl(bool strict) {
 }
 
 bool Parser::parseSuperclass(std::string &out) {
-  consume(); // "extends"
+  consume(); // "extn"
   if (!at(Tok::Ident)) {
-    errorAtCurrent("expected a superclass name after 'extends'");
+    errorAtCurrent("expected a superclass name after 'extn'");
     return false;
   }
   return parseModulePath(out);

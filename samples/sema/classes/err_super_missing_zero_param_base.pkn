@@ -6,7 +6,7 @@ impl Base {
   fn __init__() { }
 }
 
-class Derived extends Base {
+class Derived extn Base {
   x: int;
 }
 

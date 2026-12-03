@@ -306,9 +306,9 @@ subclass does **not** match a base-class arm:
 ```pkn
 class Animal;
 impl Animal { fn __init__() {} }
-class Dog extends Animal;
+class Dog extn Animal;
 impl Dog { fn __init__() { __super__(); } }
-class Labrador extends Dog;
+class Labrador extn Dog;
 impl Labrador { fn __init__() { __super__(); } }
 
 e: Animal = Labrador();
@@ -347,7 +347,7 @@ only run in that moment. Name the concrete subclasses instead, or call a virtual
 
 ```pkn
 class Shape { view fn area() -> float; }
-class Square extends Shape {
+class Square extn Shape {
   side: float;
   view fn area() -> float { return self.side * self.side; }
 }
@@ -416,7 +416,7 @@ subject's object in place, match on a `mutable` variable or field with an `inout
 import ::io;
 
 class Animal { n: int; }
-class Dog extends Animal;
+class Dog extn Animal;
 
 fn keep(d: Dog) -> int { return d.n; }
 fn show(d: view Dog) -> int { return d.n; }
@@ -444,7 +444,7 @@ Output:
 
 ```pkn
 class Animal { n: int; }
-class Dog extends Animal;
+class Dog extn Animal;
 
 fn keep(d: Dog) -> int { return d.n; }
 
@@ -503,7 +503,7 @@ Dog'`).
 import ::io;
 
 class Animal { n: int; }
-class Dog extends Animal;
+class Dog extn Animal;
 
 fn main() -> int {
   let s: shared Animal = Dog(1);
@@ -532,7 +532,7 @@ Output:
 
 ```pkn
 class Animal { n: int; }
-class Dog extends Animal;
+class Dog extn Animal;
 
 fn main() -> int {
   let s: shared Animal = Dog(1);
@@ -618,7 +618,7 @@ import ::io;
 
 class Animal { n: int; }
 impl Animal { fn __init__(n: int) { self.n = n; } }
-class Dog extends Animal;
+class Dog extn Animal;
 impl Dog { fn __init__(n: int) { __super__(n); } }
 
 fn main() -> int {

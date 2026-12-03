@@ -2521,8 +2521,8 @@ TEST(ASTInterchange, TraitListsRoundTrip) {
       parseSource("trait Named { view fn name() -> Str; }\n"
                   "trait Conv<T> { view fn conv(x: T) -> Self; }\n"
                   "class A is Named { view fn name() -> Str => \"a\"; }\n"
-                  "class B extends A is Named and Conv<int> and int;\n"
-                  "final class C<T is Showable> extends A is Conv<T>;\n"
+                  "class B extn A is Named and Conv<int> and int;\n"
+                  "final class C<T is Showable> extn A is Conv<T>;\n"
                   "struct S is Copyable and Showable { x: int; }\n"
                   "struct P<T> is Conv<(T, int)> { v: T; }\n"
                   "enum E is Copyable { X, Y }\n"
@@ -2532,11 +2532,11 @@ TEST(ASTInterchange, TraitListsRoundTrip) {
   ASSERT_NE(parsed, nullptr);
   const std::string text = write(*parsed->getRoot());
   for (const char *form :
-       {"(class @4:1-4:50 \"B\" \"A\"\n      (type-params)\n      (is\n"
-        "        (named-type @4:22-4:27 \"Named\")\n"
-        "        (generic-type @4:32-4:41 \"Conv\"\n",
+       {"(class @4:1-4:47 \"B\" \"A\"\n      (type-params)\n      (is\n"
+        "        (named-type @4:19-4:24 \"Named\")\n"
+        "        (generic-type @4:29-4:38 \"Conv\"\n",
         // A builtin type's name keeps its position, for Sema's message.
-        "        (named-type @4:46-4:49 \"int\"))\n      (fields)\n"
+        "        (named-type @4:43-4:46 \"int\"))\n      (fields)\n"
         "      (methods))",
         "(struct @6:1-6:46 \"S\"\n      (type-params)\n      (is\n"
         "        (named-type @6:13-6:21 \"Copyable\")\n"
@@ -2558,7 +2558,7 @@ TEST(ASTInterchange, TraitListsRoundTrip) {
   EXPECT_EQ(write(*back), text);
   const auto &list = back->getClassDecls()[1]->getTraits();
   ASSERT_EQ(list.size(), 3u);
-  EXPECT_EQ(list[2]->getLocation().getColumnStart(), 46u);
+  EXPECT_EQ(list[2]->getLocation().getColumnStart(), 43u);
   EXPECT_EQ(ast::typeName(list[2]), "int");
 }
 
@@ -2569,7 +2569,7 @@ TEST(ASTInterchange, DeclarationsWithoutABodyRoundTrip) {
   auto parsed = parseSource("trait Tag;\n"
                             "trait Keyed<K>;\n"
                             "class A { n: int; }\n"
-                            "class B extends A;\n"
+                            "class B extn A;\n"
                             "class Box<T> { v: T; }\n"
                             "impl Tag for B;\n"
                             "impl Keyed<int> for A;\n"
@@ -2581,7 +2581,7 @@ TEST(ASTInterchange, DeclarationsWithoutABodyRoundTrip) {
        {"(trait @1:1-1:11 \"Tag\"\n      (type-params)\n      (methods))",
         "(trait @2:1-2:16 \"Keyed\"\n      (type-params \"K\")\n"
         "      (methods))",
-        "(class @4:1-4:19 \"B\" \"A\"\n      (type-params)\n      (fields)\n"
+        "(class @4:1-4:16 \"B\" \"A\"\n      (type-params)\n      (fields)\n"
         "      (methods))",
         "(impl @6:1-6:16 \"B\"\n      (for\n"
         "        (named-type @6:6-6:9 \"Tag\"))\n      (methods))"})

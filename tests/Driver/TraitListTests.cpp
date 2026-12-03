@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Parsa Bagheri
 // SPDX-License-Identifier: Apache-2.0
 //
-// The traits a type declares in its header, `class B extends A is Named;`
+// The traits a type declares in its header, `class B extn A is Named;`
 // (docs/grammar.md section 4), through the driver: each entry means an
 // `impl Named for B;` right after the declaration, so a program
 // written with lists compiles to the PIR of the same program written with
@@ -90,11 +90,11 @@ class A is Named and Showable and Conv<int> { n: int; view fn name() -> Str => "
 impl A {
   view fn conv(x: view int) -> A => A(x);
 }
-class B extends A is Named and Sized and Sendable;
+class B extn A is Named and Sized and Sendable;
 impl Sized for B {
   view fn size() -> int => self.n;
 }
-final class C extends B;
+final class C extn B;
 fn nameOf<T is Named>(t: view T) -> Str => t.name();
 fn sizeOf<T is Sized>(t: view T) -> int => t.size();
 fn main() -> int {
@@ -115,11 +115,11 @@ impl Conv<int> for A;
 impl A {
   view fn conv(x: view int) -> A => A(x);
 }
-class B extends A;
+class B extn A;
 impl Sized for B {
   view fn size() -> int => self.n;
 }
-final class C extends B;
+final class C extn B;
 fn nameOf<T is Named>(t: view T) -> Str => t.name();
 fn sizeOf<T is Sized>(t: view T) -> int => t.size();
 fn main() -> int {
@@ -250,7 +250,7 @@ fn main() -> int {
 // fields are Cloneable has its own; another struct writes one.
 const Pair kCloneable{"cloneable", R"(import ::io;
 class Node is Cloneable { key: int; name: Str; }
-class Leaf extends Node is Cloneable;
+class Leaf extn Node is Cloneable;
 struct Tag is Cloneable { s: Str; n: int; }
 class Raw { n: int; }
 struct Bag is Cloneable { r: Raw; }
@@ -269,7 +269,7 @@ fn main() -> int {
                       R"(import ::io;
 class Node { key: int; name: Str; }
 impl Cloneable for Node;
-class Leaf extends Node;
+class Leaf extn Node;
 impl Cloneable for Leaf;
 struct Tag { s: Str; n: int; }
 class Raw { n: int; }
@@ -295,8 +295,8 @@ class IoError is Raisable { code: int; }
 impl IoError {
   view fn message() -> Str => "io " + Str(self.code);
 }
-class NotFound extends IoError;
-final class Denied extends IoError is Raisable;
+class NotFound extn IoError;
+final class Denied extn IoError is Raisable;
 struct Parse is Raisable { at: int; }
 impl Parse {
   view fn message() -> Str => "parse at " + Str(self.at);
@@ -335,8 +335,8 @@ impl Raisable for IoError;
 impl IoError {
   view fn message() -> Str => "io " + Str(self.code);
 }
-class NotFound extends IoError;
-final class Denied extends IoError;
+class NotFound extn IoError;
+final class Denied extn IoError;
 struct Parse { at: int; }
 impl Raisable for Parse;
 impl Parse {

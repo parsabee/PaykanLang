@@ -41,7 +41,7 @@ impl Shape {
   }
 }
 
-class Square extends Shape {
+class Square extn Shape {
   side: float;
   view fn area() -> float { return self.side * self.side; }
 }

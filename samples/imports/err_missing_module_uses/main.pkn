@@ -4,7 +4,7 @@
 import ::io;
 import lib::nothere;
 
-class Shape extends nothere::Base;
+class Shape extn nothere::Base;
 
 fn main() -> int {
   let n: int = nothere::f(1);

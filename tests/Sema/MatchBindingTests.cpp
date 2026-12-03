@@ -32,7 +32,7 @@ void expectErrors(const SemaResult &r,
 // written `mutable` must be the subject's too.
 TEST(MatchBinding, ABindingHoldsItsSubjectsForm) {
   auto r = semaCheck(R"(class Base { v: int; }
-class Node extends Base { w: int; }
+class Node extn Base { w: int; }
 fn main() -> int {
   s: shared Base = Node(1, 2);
   m: shared mutable Base = Node(3, 4);
@@ -46,7 +46,7 @@ fn main() -> int {
 )");
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
   auto bad = semaCheck(R"(class Base { v: int; }
-class Node extends Base { w: int; }
+class Node extn Base { w: int; }
 fn main() -> int {
   s: shared Base = Node(1, 2);
   match s { n: Node { n.w = 3; } _ { } }
@@ -132,7 +132,7 @@ fn main() -> int {
 // as a binding's arm does.
 TEST(MatchBinding, AnArmWithoutABindingIsInItsSubjectsForm) {
   auto r = semaCheck(R"(class Base { v: int; }
-class Node extends Base { w: int; }
+class Node extn Base { w: int; }
 fn main() -> int {
   s: shared Base = Node(1, 2);
   match s { atomic shared Node { } _ { } }
@@ -157,7 +157,7 @@ fn main() -> int {
 // type binds the cell, a handle that a `lock` block opens.
 TEST(MatchBinding, ACellsContentsAreMatchedInALockBlock) {
   auto r = semaCheck(R"(class Base { v: int; }
-class Node extends Base { w: int; }
+class Node extn Base { w: int; }
 fn main() -> int {
   let c: mutex Base = Node(5, 6);
   match c { n: Node { } _ { } }
@@ -179,7 +179,7 @@ fn main() -> int {
        ":9:3: error: 'd' is a 'mutex Node': reach its contents in 'lock d",
        ":11:23: error: 'n' is a 'mutex Node': reach its contents in 'lock n"});
   auto fine = semaCheck(R"(class Base { v: int; }
-class Node extends Base { w: int; }
+class Node extn Base { w: int; }
 fn main() -> int {
   let c: mutex Base = Node(5, 6);
   lock c as v: inout {
@@ -204,7 +204,7 @@ fn main() -> int {
 // 'lock' block, and a refused arm's binding reports nothing more.
 TEST(MatchBinding, AConditionalOrAnInoutResultIsBoundAsItsStorage) {
   auto r = semaCheck(R"(class Base { v: int; }
-class Node extends Base { w: int; }
+class Node extn Base { w: int; }
 class H { b: mutable Base; fn slot() -> inout Base { return self.b; } }
 fn main() -> int {
   let sm: shared mutable Base = Node(1, 2);
@@ -254,7 +254,7 @@ fn main() -> int {
 // does not, its binding being immutable.
 TEST(MatchBinding, AConditionalsCellBranchIsReachedInALockBlock) {
   auto r = semaCheck(R"(class Base { v: int; }
-class Node extends Base { w: int; }
+class Node extn Base { w: int; }
 class W { b: mutable Base; }
 fn main() -> int {
   let fz: atomic shared Base = Node(1, 2);
@@ -274,7 +274,7 @@ fn main() -> int {
                    ":11:9: error: 'lw' is a 'mutex W'",
                    ":14:3: error: 'ls' is a 'mutex Str'"});
   auto fine = semaCheck(R"(class Base { v: int; }
-class Node extends Base { w: int; }
+class Node extn Base { w: int; }
 class H { b: mutable Base; fn slot() -> inout Base { return self.b; } }
 fn main() -> int {
   h: mutable H = H(Node(1, 2));
@@ -288,7 +288,7 @@ fn main() -> int {
 )");
   EXPECT_TRUE(fine.Ok) << fine.Diagnostics;
   auto none = semaCheck(R"(class Base { v: int; }
-class Node extends Base { w: int; }
+class Node extn Base { w: int; }
 fn mk(i: int) -> mutable Base { return Node(i, i); }
 fn main() -> int {
   c = True;

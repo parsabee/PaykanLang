@@ -339,7 +339,7 @@ TEST(Poison, UsesOfADeclarationNamedLikeAnImportedTypeAreSilent) {
              "}\n",
              "enum 'Code'"},
         Case{"class Status { code: int; }\n",
-             "class Sub extends Status;\n"
+             "class Sub extn Status;\n"
              "fn f(e: Status) -> int { return e.code + 1; }\n"
              "fn main() -> int { x = Status(3); return f(x) + x.code; }\n",
              "class 'Status'"},
@@ -386,7 +386,7 @@ TEST(Poison, AClassThatLostItsSuperclassMismatchesNoClass) {
   const std::string decls =
       "import ::collections;\n"
       "class Animal { view fn sound() -> Str { return \"?\"; } }\n"
-      "class Puppy extends Nope;\n"
+      "class Puppy extn Nope;\n"
       "fn adopt(a: Animal) -> int { return 1; }\n";
   expectOnly(decls + "fn make() -> Animal { return Puppy(); }\n"
                      "fn main() -> int {\n"
@@ -400,27 +400,26 @@ TEST(Poison, AClassThatLostItsSuperclassMismatchesNoClass) {
                      "  return n;\n"
                      "}\n",
              "3:1: error: superclass 'Nope' of class 'Puppy' is not defined");
-  auto r =
-      semaCheck(decls + "class Cat { view fn sound() -> Str { return "
-                        "\"meow\"; } }\n"
-                        "class Kit extends Animal { view fn sound() -> int { "
-                        "return 1; } }\n"
-                        "fn feed(c: Cat) -> int { return 1; }\n"
-                        "fn main() -> int {\n"
-                        "  n: int = Puppy();\n"
-                        "  w: Animal = 3;\n"
-                        "  s: Str = Puppy();\n"
-                        "  p: Puppy = Cat();\n"
-                        "  q: Puppy = Animal();\n"
-                        "  o: Puppy? = \"str\";\n"
-                        "  m: Puppy? = None;\n"
-                        "  z: Animal = m;\n"
-                        "  c: Cat = Kit();\n"
-                        "  return n + feed(Kit());\n"
-                        "}\n");
+  auto r = semaCheck(decls + "class Cat { view fn sound() -> Str { return "
+                             "\"meow\"; } }\n"
+                             "class Kit extn Animal { view fn sound() -> int { "
+                             "return 1; } }\n"
+                             "fn feed(c: Cat) -> int { return 1; }\n"
+                             "fn main() -> int {\n"
+                             "  n: int = Puppy();\n"
+                             "  w: Animal = 3;\n"
+                             "  s: Str = Puppy();\n"
+                             "  p: Puppy = Cat();\n"
+                             "  q: Puppy = Animal();\n"
+                             "  o: Puppy? = \"str\";\n"
+                             "  m: Puppy? = None;\n"
+                             "  z: Animal = m;\n"
+                             "  c: Cat = Kit();\n"
+                             "  return n + feed(Kit());\n"
+                             "}\n");
   EXPECT_EQ(r.ErrorCount, 11u) << r.Diagnostics;
   for (const char *d :
-       {"6:28: error: override of 'Animal.sound() -> Str' has incompatible "
+       {"6:25: error: override of 'Animal.sound() -> Str' has incompatible "
         "signature 'Kit.sound() -> int'",
         "9:3: error: initializer of type 'Puppy' does not match declared type "
         "'int' for variable 'n'",
@@ -538,9 +537,9 @@ TEST(BinderName, FieldsRejectReservedNames) {
                            wrapMain("e = E::B(1, 2);"),
                        "1:23: " + u8Field);
   expectOneBinderError(
-      "class Base { n: int; }\nclass D extends Base { u8: int; }\n" +
+      "class Base { n: int; }\nclass D extn Base { u8: int; }\n" +
           wrapMain("d = D(1, 2);"),
-      "2:24: " + u8Field);
+      "2:21: " + u8Field);
   auto generic =
       semaCheck("struct Box<T> { int: T; }\n" + wrapMain("b = Box<int>(1);"));
   EXPECT_FALSE(generic.Ok);

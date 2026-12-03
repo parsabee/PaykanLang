@@ -1785,7 +1785,7 @@ TEST(Driver, EmitMLIRPrintsEachStage) {
 TEST(Driver, EmitCVTablesArePaykanMethodArrays) {
   REQUIRE_BACKEND();
   auto src = writeTmp("class A { view fn f() -> int { return 1; } }"
-                      "class B extends A { view fn f() -> int { return 2; } }"
+                      "class B extn A { view fn f() -> int { return 2; } }"
                       "fn g(a: A) -> int { return a.f(); }"
                       "fn main() -> int { return g(B()); }");
   auto [rc, out] = run(std::string(kPaykan) + " --emit-c " + src + " 2>&1");
@@ -5253,7 +5253,7 @@ TEST(Driver, ASecondSuperCallIsASemaError) {
   std::ofstream(src)
       << "class A { s: Str; }\n"
          "impl A { fn __init__() { self.s = \"v\" + Str(1); } }\n"
-         "class C extends A;\n"
+         "class C extn A;\n"
          "impl C { fn __init__() { __super__(); __super__(); } }\n"
          "fn main() -> int { let c = C(); return 0; }\n";
   const std::string exe = (dir / "prog").string();

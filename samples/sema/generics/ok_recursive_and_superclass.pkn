@@ -9,7 +9,7 @@ impl Base {
   fn __init__(n: int) { self.n = n; }
 }
 
-class Wrap<T> extends Base {
+class Wrap<T> extn Base {
   v: T;
   view fn get() -> view T { return self.v; }
 }

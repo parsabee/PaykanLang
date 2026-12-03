@@ -21,7 +21,7 @@ static const char *const kNodeClass =
     "impl Node {\n"
     "  fn __init__(x: int) { self.v = x; }\n"
     "}\n"
-    "class Leaf extends Node;\n"
+    "class Leaf extn Node;\n"
     "impl Leaf {\n"
     "  fn __init__(x: int) { __super__(x); }\n"
     "}\n";

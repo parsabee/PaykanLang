@@ -5,7 +5,7 @@ impl Animal {
   fn __init__(x: int) { }
 }
 
-class Dog extends Animal;
+class Dog extn Animal;
 
 impl Dog {
   fn __init__() {

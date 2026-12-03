@@ -74,7 +74,7 @@ class Counter {
   fn __secret() -> int { return self.__count; }
 }
 impl Counter { static fn __make() -> Counter { return Counter(0); } }
-class Sub extends Counter {
+class Sub extn Counter {
   fn peek() -> int { return self.__count; }
   fn poke() { self.__secret(); }
 }
@@ -158,7 +158,7 @@ impl C {
   fn __init__(x: int) { self._x = x; self.__y = x; }
   fn __repr() -> int { return self.__y; }
 }
-class D extends C { view fn x() -> int { return self._x + self._half(); } }
+class D extn C { view fn x() -> int { return self._x + self._half(); } }
 impl C { view fn _half() -> int { return self._x / 2; } static fn _one() -> C { return C(1); } }
 impl D { fn __init__() { __super__(7); } }
 struct S { _n: int; }
@@ -229,7 +229,7 @@ impl Conn {
   static fn open(h: int) -> Conn { return Conn(h); }
   view fn h() -> int { return self.__h; }
 }
-class Sub extends Conn;
+class Sub extn Conn;
 impl Sub { fn __init__() { __super__(9); } }
 class Pool { c: Conn; }
 impl Pool { fn __init__() { self.c = Conn(1); } fn renew() { self.c = Conn(2); } }

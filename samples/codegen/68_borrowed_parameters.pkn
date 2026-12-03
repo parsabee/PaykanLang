@@ -294,7 +294,7 @@ class Base {
   }
 }
 
-class Derived extends Base {
+class Derived extn Base {
   view fn take(m: shared mutable Node, h: shared mutable Cell) {
     h.n = Node("z");
     io::println("vcall: " + m.name);
@@ -325,7 +325,7 @@ impl Parent {
   }
 }
 
-class Child extends Parent;
+class Child extn Parent;
 
 impl Child {
   fn __init__(h: shared mutable Cell) { __super__(h.n, h); }

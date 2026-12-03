@@ -23,7 +23,7 @@ class Point {
   view fn show() -> Str { return "(" + Str(self.x) + ", " + Str(self.y) + ")"; }
 }
 
-class Labeled extends Point {
+class Labeled extn Point {
   label: Str;
 }
 
@@ -35,7 +35,7 @@ impl Vehicle {
   fn __init__(s: int) { self.speed = s * 10; }
 }
 
-class Car extends Vehicle {
+class Car extn Vehicle {
   kind: Str;
 }
 
@@ -54,7 +54,7 @@ class Shape {
   view fn area() -> int { return 0; }
 }
 
-class Square extends Shape {
+class Square extn Shape {
   side: int;
   view fn area() -> int { return self.side * self.side; }
 }

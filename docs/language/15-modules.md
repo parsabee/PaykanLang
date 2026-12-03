@@ -237,7 +237,7 @@ one class however many modules use it, so the values pass freely between them (s
 A top-level function, class, struct, enum or trait whose name starts with one underscore
 (`_bucket`, `_Entry`) is **private to its module**: inside the module it is an ordinary
 declaration, used anywhere; an importer cannot name it. `m::_bucket(1, 2)`, a `m::_Entry`
-annotation, `m::_Entry<int, Str>(...)`, `class C extends m::_Base` and `impl m::_Trait for
+annotation, `m::_Entry<int, Str>(...)`, `class C extn m::_Base` and `impl m::_Trait for
 C` are all rejected with `'m::_bucket' is private to module 'm'`. A field or method of a
 class or struct whose name starts with one underscore is the module's own the same way:
 any code of the module reaches it, an importer does not (`'_w' of 'Pub' is private to

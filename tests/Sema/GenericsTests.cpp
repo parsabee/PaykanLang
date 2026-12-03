@@ -228,7 +228,7 @@ TEST(Generics, ArmNamingAnOptionalTypeArgument) {
       semaCheck(withMain(R"(
     class Animal { n: int; }
     impl Animal { fn __init__(n: int) { self.n = n; } }
-    class Dog extends Animal;
+    class Dog extn Animal;
     impl Dog { fn __init__(n: int) { __super__(n); } }
     fn swapIn<T>(a: inout Animal, d: T) {
       match a { v: inout T { v = move d; } _ { } }
@@ -265,7 +265,7 @@ TEST(Generics, GenericClassWithConcreteSuperclass) {
   auto r = semaCheck(withMain(R"(
     class Base { n: int; view fn num() -> int { return self.n; } }
     impl Base { fn __init__(n: int) { self.n = n; } }
-    class Wrap<T> extends Base {
+    class Wrap<T> extn Base {
       v: T;
       view fn get() -> view T { return self.v; }
     }
@@ -2838,7 +2838,7 @@ fn main() -> int { let c = Holder(Bx<Late>(Late(1))).clone(); return 0; }
 )",
            R"(class Base { k: int; }
 impl Cloneable for Base { view fn clone() -> Self { return Base(self.k); } }
-class Bx<T> extends Base { v: T; }
+class Bx<T> extn Base { v: T; }
 impl Cloneable for Bx<T is Cloneable> {
   view fn clone() -> Self { return Bx<T>(self.k, self.v.clone()); }
 }
@@ -2849,7 +2849,7 @@ fn main() -> int { let b = Bx<Late>(5, Late(1)).clone(); return b.v.n + b.k - 7;
 )",
            R"(class Base { k: int; }
 impl Cloneable for Base { view fn clone() -> Self { return Base(self.k); } }
-class Bx<T> extends Base { v: T?; }
+class Bx<T> extn Base { v: T?; }
 impl Cloneable for Bx<T is Cloneable> { view fn clone() -> Self { return Bx<T>(self.k, None); } }
 class W<T> { b: Bx<W<T>>?; n: T; }
 impl Cloneable for W<T is Cloneable> {
@@ -2859,7 +2859,7 @@ fn main() -> int { let w = W<int>(None, 3); let b = Bx<W<int>>(4, None).clone();
 )",
            R"(class Base { k: int; }
 impl Base { fn __init__(k: int) { self.k = k; } }
-class Bx<T> extends Base { v: T; }
+class Bx<T> extn Base { v: T; }
 impl Bx<T is Cloneable> { fn __init__(v: T) { __super__(7); self.v = move v; } }
 class Holder { a: Bx<Late>?; }
 class Late { n: int; }
@@ -2890,7 +2890,7 @@ fn main() -> int { return 0; }
   // block is known not to join, at its template, as where it is first named.
   auto inherits = semaCheck(R"(class Base { k: int; }
 impl Cloneable for Base { view fn clone() -> Self { return Base(self.k); } }
-class Bx<T> extends Base { v: T; }
+class Bx<T> extn Base { v: T; }
 impl Cloneable for Bx<T is Cloneable> { view fn clone() -> Self { return Bx<T>(self.k, self.v); } }
 class Holder { a: Bx<Plain>?; }
 class Plain { n: int; }

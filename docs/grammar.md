@@ -73,13 +73,14 @@ a word of two places only, a type declaration's header, a `traitList` (§4)
 between a class's, struct's or enum's name, type parameters and superclass
 and its `{` (or a class's `;`), and a `typeParam` after its name, where it
 starts the parameter's bounds (`<T is Showable and Eq>`); it is an ordinary
-name everywhere else (`fn is()`, `let is = 1`).  Nor is `extends`: it is a
+name everywhere else (`fn is()`, `let is = 1`).  Nor is `extn`: it is a
 word of a class's header only, after its name and type parameters, where it
-names the superclass (`class Dog extends Animal`), and an ordinary name
-everywhere else (`fn extends()`, `let extends = 1`).  Nor is `impl`: it is a
-word where a declaration starts only, an `implDecl` (§4), and an ordinary name
-everywhere else (`fn impl()`, `let impl = 1`); `implement` is an ordinary name
-too.  `True`/`False` are the `BOOL` literals and `None` the `NONE` literal.
+names the superclass (`class Dog extn Animal`), and an ordinary name
+everywhere else (`fn extn()`, `let extn = 1`); `extends` is an ordinary name
+too.  Nor is `impl`: it is a word where a declaration starts only, an
+`implDecl` (§4), and an ordinary name everywhere else (`fn impl()`, `let impl
+= 1`); `implement` is an ordinary name too.  `True`/`False` are the `BOOL`
+literals and `None` the `NONE` literal.
 
 Punctuation and operators:
 
@@ -202,7 +203,7 @@ name; for the list form the whole path is the base path.
 ## 4. Declarations
 
 ```
-classDecl   ::= "final"? "class" IDENT typeParams? ( "extends" modulePath )?
+classDecl   ::= "final"? "class" IDENT typeParams? ( "extn" modulePath )?
                 traitList? ( "{" classMember+ "}" | ";" )
                                               -- `final`: no class extends it
 classMember ::= fieldDecl ";" | funcDecl      -- funcDecl without typeParams
@@ -270,7 +271,7 @@ does not change `self`, and one whose `self` is a shared reference
 ([language/05-classes.md](language/05-classes.md#methods-that-hand-on-self-shared-fn));
 on a free function either parses and is a semantic error.
 A struct body holds fields only, at least one: a method goes in an `impl`
-block, and a struct has no superclass (`struct S extends T`)
+block, and a struct has no superclass (`struct S extn T`)
 ([language/11-structs.md](language/11-structs.md)); both are syntax errors
 (`a struct body holds fields only ('name: Type;'); a method goes in an 'impl'
 block`, `a struct has no superclass`), and so is an empty body (`struct 'S'
@@ -280,10 +281,10 @@ Sema instantiates); the superclass of any class is a plain class name, and type
 arguments after it are a syntax error at the `<` (`a superclass cannot be
 generic: ...`, `frontend::kGenericSuperclass`), after which the class body is
 still parsed.  The superclass comes before the `traitList`: `class B is Named
-extends A` is a syntax error at `extends` (`a class names its superclass
-before its 'is' list: write 'extends A' before 'is'`).  `:` after a class's
-name is an ordinary syntax error; it means only "has type" (a field, a
-parameter, a local, a `match` binding).
+extn A` is a syntax error at `extn` (`a class names its superclass
+before its 'is' list: write 'extn A' before 'is'`).  `:` or `extends` after a
+class's name is an ordinary syntax error; `:` means only "has type" (a field,
+a parameter, a local, a `match` binding).
 A method of an `impl` block and a `static fn` may have `typeParams` of their
 own, next to their type's: a generic method
 ([language/13-generics.md](language/13-generics.md#generic-methods)).  Four
@@ -312,7 +313,7 @@ and joined by `and` as a `traitList`'s entries are, name the traits its type
 argument must implement; a comma always separates type parameters
 (`<T is Named, U>`).  `impl Showable for A` implements trait `Showable` for `A`.
 A class's, struct's or enum's `traitList` names the traits it declares,
-`class B extends A is Named and Into<int> { ... }`
+`class B extn A is Named and Into<int> { ... }`
 ([language/06-traits.md](language/06-traits.md)): the declaration keeps the list
 as written (`ClassDecl::getTraits`, and the struct's and the enum's), each entry
 a type annotation at its position; a name that is a builtin type (`is int`) is a
@@ -322,13 +323,13 @@ which Sema adds to the unit's blocks (`ImplDecl::isListEntry`,
 `ast::listImpls`).
 
 A declaration with nothing in it has `;` in place of its body: a class with
-no fields and no methods, `class B extends A;` (with or without a list), a
+no fields and no methods, `class B extn A;` (with or without a list), a
 trait with no methods, `trait Tag;`, and an `impl ... for` block that adds no
 methods, `impl Cloneable for Box<T is Cloneable>;`.  Each is the node an
 empty body would be, and an empty body, `{}` or one that holds only
 comments (which the lexer drops), is a syntax error at its `{` that gives
 the form to write with the header as written (`class 'B' has no fields or
-methods: write 'class B extends A;' without a body`, `trait 'Tag' has no
+methods: write 'class B extn A;' without a body`, `trait 'Tag' has no
 methods: write 'trait Tag;' without a body`, `'impl Tag for A' adds no methods:
 write 'impl Tag for A;' without a body`).  An inherent block that adds nothing,
 `impl A {}` or `impl A;`, is an error too (`'impl A' adds nothing: remove

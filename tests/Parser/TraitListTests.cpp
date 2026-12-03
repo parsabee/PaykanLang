@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Parsa Bagheri
 // SPDX-License-Identifier: Apache-2.0
-// Parser tests: the traits a type declares in its header, `class B extends A is
-// Named and Into<int> { ... }`, and the class without a body, `class B extends
+// Parser tests: the traits a type declares in its header, `class B extn A is
+// Named and Into<int> { ... }`, and the class without a body, `class B extn
 // A;` (docs/grammar.md section 4).  `is` is a word of a type declaration's
 // header and of a type parameter's bounds only, an identifier everywhere
 // else.
@@ -33,7 +33,7 @@ using Names = std::vector<std::string>;
 TEST(TraitList, ClassStructAndEnumListTraits) {
   auto [ok, driver] = parse(R"(
 class A { n: int; }
-class B extends A is Named and Into<int> {
+class B extn A is Named and Into<int> {
   view fn name() -> Str => "b";
 }
 struct S is Copyable { x: int; }
@@ -86,7 +86,7 @@ TEST(TraitList, EntriesAreLocated) {
 
 TEST(TraitList, TheListIsPrinted) {
   auto [ok, driver] = parse(R"(
-class B extends A is Named and Into<int> { n: int; }
+class B extn A is Named and Into<int> { n: int; }
 struct S is Copyable { x: int; }
 enum E<T> is Showable { X(v: T) }
 fn main() -> int { return 0; }
@@ -94,7 +94,7 @@ fn main() -> int { return 0; }
   ASSERT_TRUE(ok);
   const std::string dump = dumpAST(*driver);
   EXPECT_NE(
-      dump.find("ClassDecl <2:1-2:53> 'B' extends A is Named and Into<int>\n"),
+      dump.find("ClassDecl <2:1-2:50> 'B' extn A is Named and Into<int>\n"),
       std::string::npos)
       << dump;
   EXPECT_NE(dump.find("StructDecl <3:1-3:33> 'S' is Copyable\n"),
@@ -105,16 +105,16 @@ fn main() -> int { return 0; }
       << dump;
 }
 
-// `class B extends A;`, a class with no fields and no methods, with or without
+// `class B extn A;`, a class with no fields and no methods, with or without
 // a list, `final` too.
 TEST(TraitList, ClassWithoutABody) {
   auto [ok, driver] = parse(R"(
 class A { n: int; }
-class B extends A;
-class C extends A is Raisable;
-final class D extends A is Named and Raisable;
+class B extn A;
+class C extn A is Raisable;
+final class D extn A is Named and Raisable;
 class E;
-class F<T> extends A is Into<T>;
+class F<T> extn A is Into<T>;
 fn main() -> int { return 0; }
 )");
   ASSERT_TRUE(ok);
@@ -134,14 +134,12 @@ fn main() -> int { return 0; }
   const auto *f = driver->getRoot()->getGenericClassDecls()[0];
   EXPECT_EQ(spelled(f->getTraits()), (Names{"Into<T>"}));
   // An empty body is an error (EmptyBodyTests), with or without a list.
-  auto r =
-      parseWithDiags("class A { n: int; }\nclass C extends A is Raisable {}\n"
-                     "fn main() -> int { return 0; }\n");
+  auto r = parseWithDiags("class A { n: int; }\nclass C extn A is Raisable {}\n"
+                          "fn main() -> int { return 0; }\n");
   EXPECT_FALSE(r.Ok);
-  EXPECT_NE(
-      r.Text.find("2:31: error: class 'C' has no fields or methods: "
-                  "write 'class C extends A is Raisable;' without a body"),
-      std::string::npos)
+  EXPECT_NE(r.Text.find("2:28: error: class 'C' has no fields or methods: "
+                        "write 'class C extn A is Raisable;' without a body"),
+            std::string::npos)
       << r.Text;
 }
 
@@ -188,7 +186,7 @@ TEST(TraitList, MalformedListsAreRejected) {
            "class A is Named and and Hashable;",
            "class A is Named + Hashable {}",
            "class A is Named Hashable;",
-           "class A is Named extends B;", // the superclass first
+           "class A is Named extn B;", // the superclass first
            "class A is (Named);",
            "class A is Named", // no body, no `;`
            "struct S is { x: int; }",
@@ -214,7 +212,7 @@ TEST(TraitList, EntriesAreJoinedByAnd) {
 class A is Named and Into<int> and Raisable { n: int; }
 struct S is Copyable and Showable { x: int; }
 enum E is Copyable and Showable { X }
-class B extends A is Named and Hashable;
+class B extn A is Named and Hashable;
 fn main() -> int { return 0; }
 )");
   ASSERT_TRUE(ok);
@@ -231,8 +229,8 @@ fn main() -> int { return 0; }
                 "1:17: error: unexpected ','; expected '{' to open the class "
                 "body, 'and' before another trait, or ';' for a class without "
                 "a body"},
-           Case{"class A extends B is Named, Raisable;",
-                "1:27: error: unexpected ','"},
+           Case{"class A extn B is Named, Raisable;",
+                "1:24: error: unexpected ','"},
            Case{"struct S is Copyable, Showable { x: int; }",
                 "1:21: error: unexpected ','; expected '{' to open the struct "
                 "body, or 'and' before another trait"},
@@ -243,8 +241,8 @@ fn main() -> int { return 0; }
                 "1:18: error: unexpected '+'; expected '{' to open the class "
                 "body, 'and' before another trait, or ';' for a class without "
                 "a body"},
-           Case{"class A extends B is Named + Raisable;",
-                "1:28: error: unexpected '+'"},
+           Case{"class A extn B is Named + Raisable;",
+                "1:25: error: unexpected '+'"},
            Case{"struct S is Copyable + Showable { x: int; }",
                 "1:22: error: unexpected '+'; expected '{' to open the struct "
                 "body, or 'and' before another trait"},
@@ -255,7 +253,7 @@ fn main() -> int { return 0; }
                 "1:18: error: unexpected identifier 'Raisable'; expected '{' "
                 "to open the class body, 'and' before another trait, or ';'"},
            // Without a list, a class's body may be `;` too.
-           Case{"class A extends B\nclass C;",
+           Case{"class A extn B\nclass C;",
                 "2:1: error: unexpected 'class'; expected '{' to open the "
                 "class body, or ';' for a class without one"},
        }) {
@@ -272,8 +270,8 @@ fn main() -> int { return 0; }
 // declarations after it are read.
 TEST(TraitList, ASuperclassAfterTheListSaysWhereItGoes) {
   for (const char *src :
-       {"class B is Cloneable extends A;",
-        "class B<T> is Named and Cloneable extends io::A { v: T; }"}) {
+       {"class B is Cloneable extn A;",
+        "class B<T> is Named and Cloneable extn io::A { v: T; }"}) {
     SCOPED_TRACE(src);
     auto r = parseWithDiags(std::string("class A { n: int; }\n") + src +
                             "\nclass C is Named and ;\nfn main() -> int { "
@@ -282,7 +280,7 @@ TEST(TraitList, ASuperclassAfterTheListSaysWhereItGoes) {
     const std::string super =
         std::string(src).find("io::A") == std::string::npos ? "A" : "io::A";
     EXPECT_NE(r.Text.find("error: a class names its superclass before its "
-                          "'is' list: write 'extends " +
+                          "'is' list: write 'extn " +
                           super + "' before 'is'"),
               std::string::npos)
         << r.Text;

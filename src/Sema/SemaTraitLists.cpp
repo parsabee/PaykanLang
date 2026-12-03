@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Parsa Bagheri
 // SPDX-License-Identifier: Apache-2.0
 //
-// Sema: the traits a type declares in its header, `class B extends A is Named
+// Sema: the traits a type declares in its header, `class B extn A is Named
 // and Into<int> { ... }` (docs/language/06-traits.md).  An entry of a class's
 // or struct's list is the bodiless `impl Named for B;` it means
 // (ast::listImpls), checked as that block is (checkTraitImpl) once every
@@ -376,7 +376,7 @@ std::string Sema::isListFix(const std::string &type,
   const auto *cd = ast::dyn_cast<ast::ClassDecl>(d);
   if (!ast::traitListOf(d).empty())
     return "add '" + trait + "' to " + nameOf(d) + "'s 'is' list";
-  // The header as written, with the list: `class Box<T is Showable> extends
+  // The header as written, with the list: `class Box<T is Showable> extn
   // Base is Cloneable`.
   std::string h = cd && cd->isFinal() ? "final " : "";
   h += std::string(declKindWord(d)) + " " + nameOf(d);
@@ -393,7 +393,7 @@ std::string Sema::isListFix(const std::string &type,
   if (!params.empty())
     h += ">";
   if (cd && !cd->getSuperClassName().empty())
-    h += " extends " + cd->getSuperClassName();
+    h += " extn " + cd->getSuperClassName();
   return "declare it '" + h + " is " + trait + "'";
 }
 

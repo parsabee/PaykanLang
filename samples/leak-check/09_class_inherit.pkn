@@ -10,7 +10,7 @@ impl Base {
   fn __init__() { }
 }
 
-class Derived extends Base;
+class Derived extn Base;
 
 impl Derived {
   fn __init__() { __super__(); }

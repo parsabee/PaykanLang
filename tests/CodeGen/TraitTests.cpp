@@ -31,7 +31,7 @@ TEST(Traits, ImplForMethodsRun) {
     impl Same for A {
       view fn same(other: view Self) -> bool { return self.n == other.n; }
     }
-    class B extends A;
+    class B extn A;
     impl B { fn __init__() { __super__(7); } }
     fn main() -> int {
       a = A(1);
@@ -64,7 +64,7 @@ TEST(Traits, BoundedGenericsRun) {
     impl Same for A {
       view fn same(other: view Self) -> bool { return self.n == other.n; }
     }
-    class B extends A;
+    class B extn A;
     impl B { fn __init__() { __super__(7); } }
     fn greet<T is Named>(x: view T) -> Str { return "hi " + x.name(); }
     fn total<T is Into<int>>(xs: view T[]) -> int {
@@ -188,11 +188,11 @@ fn mkc() -> keys::CK { return keys::CK(4); }
 import ::collections;
 import lib::keys;
 import lib::mid;
-class Sub extends keys::CK {
+class Sub extn keys::CK {
   view fn equals(other: Obj) -> bool { match other { p: Sub { return p.v == self.v; } _ { return False; } } }
 }
 impl Sub { fn __init__(v: int) { __super__(v); } }
-class Sub2 extends keys::CK2 { view fn hash() -> int { return 99; } }
+class Sub2 extn keys::CK2 { view fn hash() -> int { return 99; } }
 impl Sub2 { fn __init__(n: int) { __super__(n); } }
 fn h<T is Hashable>(x: view T) -> int { return x.hash(); }
 fn main() -> int {

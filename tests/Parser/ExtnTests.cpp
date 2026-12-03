@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Parsa Bagheri
 // SPDX-License-Identifier: Apache-2.0
-// Parser tests: a class names its superclass with `extends`, `class Dog
-// extends Animal is Named { ... }` (docs/grammar.md section 4).  `extends`
-// is a word of a class's header only, between its name and type parameters
-// and its `is` list, `{` or `;`; it is an identifier everywhere else.  The
-// old spelling, `class Dog : Animal`, is an ordinary syntax error.
+// Parser tests: a class names its superclass with `extn`, `class Dog extn
+// Animal is Named { ... }` (docs/grammar.md section 4).  `extn` is a word
+// of a class's header only, between its name and type parameters and its
+// `is` list, `{` or `;`; it is an identifier everywhere else.  `class Dog :
+// Animal` and `class Dog extends Animal` are ordinary syntax errors, and
+// `extends` is an identifier.
 
 #include "TestUtils.h"
 #include <gtest/gtest.h>
@@ -35,16 +36,16 @@ const char *const kMain = "\nfn main() -> int { return 0; }\n";
 // Every shape of a header: with a body or without, `final`, generic with
 // bounds, a superclass of another module, an `is` list, and the header
 // written across lines.
-TEST(Extends, EveryHeaderShape) {
+TEST(Extn, EveryHeaderShape) {
   auto [ok, driver] = parse(R"(
 class A { n: int; }
-class B extends A { m: int; }
-final class F extends A;
-class G<T is Showable, U> extends A is Named and Into<T> { v: T; u: U; }
-class M extends lib::A;
-class N extends a::b::C is Named and Into<int>;
+class B extn A { m: int; }
+final class F extn A;
+class G<T is Showable, U> extn A is Named and Into<T> { v: T; u: U; }
+class M extn lib::A;
+class N extn a::b::C is Named and Into<int>;
 final class P
-    extends A
+    extn A
     is Named;
 class Q is Named;
 fn main() -> int { return 0; }
@@ -75,60 +76,68 @@ fn main() -> int { return 0; }
   EXPECT_TRUE(g->getTypeParamBounds()[1].empty());
 }
 
-// The AST dump writes the word: `ClassDecl 'B' extends A is Named`.
-TEST(Extends, TheDumpWritesExtends) {
+// The AST dump writes the word: `ClassDecl 'B' extn A is Named`.
+TEST(Extn, TheDumpWritesExtn) {
   auto [ok, driver] = parse(R"(
 class A { n: int; }
-final class B extends A is Named;
-class G<T is Showable> extends lib::A { v: T; }
+final class B extn A is Named;
+class G<T is Showable> extn lib::A { v: T; }
 fn main() -> int { return 0; }
 )");
   ASSERT_TRUE(ok);
   const std::string dump = dumpAST(*driver);
-  EXPECT_NE(dump.find("ClassDecl <3:1-3:34> 'B' final extends A is Named\n"),
+  EXPECT_NE(dump.find("ClassDecl <3:1-3:31> 'B' final extn A is Named\n"),
             std::string::npos)
       << dump;
-  EXPECT_NE(dump.find("ClassDecl <4:1-4:48> 'G' <T is Showable> extends "
+  EXPECT_NE(dump.find("ClassDecl <4:1-4:45> 'G' <T is Showable> extn "
                       "lib::A\n"),
             std::string::npos)
       << dump;
   EXPECT_EQ(dump.find(" : "), std::string::npos) << dump;
 }
 
-// `extends` is an identifier everywhere but a class's header: a function,
-// a parameter, a local, a field, a method, a module alias, and a class's
-// name, which `extends` then names as a superclass.
-TEST(Extends, ExtendsIsAnIdentifierElsewhere) {
+// `extn` is an identifier everywhere but a class's header, and `extends`
+// everywhere: a function, a parameter, a local, a field, a method, a module
+// alias, and a class's name, which `extn` then names as a superclass.
+TEST(Extn, ExtnAndExtendsAreIdentifiersElsewhere) {
   auto [ok, driver] = parse(R"(
-import ::io as extends;
-class Holder { extends: int; }
+import ::io as extn;
+import ::math as extends;
+class Holder { extn: int; extends: int; }
 impl Holder {
+  view fn extn() -> int => self.extn;
   view fn extends() -> int => self.extends;
 }
+class extn { n: int; }
 class extends { n: int; }
-class Sub extends extends;
-fn extends(extends: int) -> int {
-  let extends2 = extends;
-  return extends2;
+class Sub extn extn;
+class Sub2 extn extends;
+fn extn(extn: int, extends: int) -> int {
+  let extn2 = extn + extends;
+  return extn2;
 }
 fn main() -> int {
-  extends = 1;
-  let h = Holder(extends);
-  return h.extends() + extends(extends);
+  extn = 1;
+  let h = Holder(extn, 2);
+  return h.extn() + h.extends() + extn(extn, 2);
 }
 )");
   ASSERT_TRUE(ok);
   const auto &classes = driver->getRoot()->getClassDecls();
-  ASSERT_EQ(classes.size(), 3u);
-  EXPECT_EQ(classes[1]->getName(), "extends");
+  ASSERT_EQ(classes.size(), 5u);
+  EXPECT_EQ(classes[1]->getName(), "extn");
   EXPECT_FALSE(classes[1]->hasSuperClass());
-  EXPECT_EQ(classes[2]->getSuperClassName(), "extends");
+  EXPECT_EQ(classes[2]->getName(), "extends");
+  EXPECT_FALSE(classes[2]->hasSuperClass());
+  EXPECT_EQ(classes[3]->getSuperClassName(), "extn");
+  EXPECT_EQ(classes[4]->getSuperClassName(), "extends");
 }
 
-// `class Dog : Animal`, the old spelling, is an ordinary syntax error at
-// the `:`, with no note, and the declarations after it are read: the second
-// error of each program is reported where it is.
-TEST(Extends, TheColonIsAnOrdinarySyntaxError) {
+// `class Dog : Animal` and `class Dog extends Animal` are ordinary syntax
+// errors at the `:` or the `extends`, with no note, and the declarations
+// after them are read: the second error of each program is reported where
+// it is.
+TEST(Extn, TheColonAndExtendsAreOrdinarySyntaxErrors) {
   struct Case {
     const char *Decl;
     unsigned Column;
@@ -143,6 +152,13 @@ TEST(Extends, TheColonIsAnOrdinarySyntaxError) {
            Case{"class B<T is Showable> : A { v: T; }", 24, "unexpected ':'; "},
            Case{"class B : lib::A is Named;", 9, "unexpected ':'; "},
            Case{"class B: A { m: int; }", 8, "unexpected ':'; "},
+           Case{"class B extends A { m: int; }", 9,
+                "unexpected identifier 'extends'; "},
+           Case{"class B extends A;", 9, "unexpected identifier 'extends'; "},
+           Case{"final class B extends A;", 15,
+                "unexpected identifier 'extends'; "},
+           Case{"class B<T is Showable> extends A { v: T; }", 24,
+                "unexpected identifier 'extends'; "},
        }) {
     SCOPED_TRACE(c.Decl);
     auto r = parseWithDiags(std::string("class A { n: int; }\n") + c.Decl +
@@ -155,40 +171,39 @@ TEST(Extends, TheColonIsAnOrdinarySyntaxError) {
     EXPECT_EQ(r.Diags[1].Loc.getLineStart(), 3u) << r.Text;
     EXPECT_EQ(r.Diags[1].Loc.getColumnStart(), 12u) << r.Text;
     EXPECT_EQ(r.Text.find("note:"), std::string::npos) << r.Text;
-    EXPECT_EQ(r.Text.find("extends"), std::string::npos) << r.Text;
+    EXPECT_EQ(r.Text.find("extn"), std::string::npos) << r.Text;
   }
 }
 
-// What may follow `extends`, and what may not: each is one error where it
-// is written.
-TEST(Extends, MalformedHeadersAreRejected) {
+// What may follow `extn`, and what may not: each is one error where it is
+// written.
+TEST(Extn, MalformedHeadersAreRejected) {
   struct Case {
     const char *Src;
     const char *Error;
   };
   for (const Case &c : {
-           Case{"class B extends;",
-                "1:16: error: unexpected ';'; expected a superclass name "
-                "after 'extends'"},
-           Case{"class B extends { m: int; }",
-                "1:17: error: unexpected '{'; expected a superclass name "
-                "after 'extends'"},
-           Case{"class B extends A extends C;",
-                "1:19: error: unexpected identifier 'extends'; expected '{' "
+           Case{"class B extn;",
+                "1:13: error: unexpected ';'; expected a superclass name "
+                "after 'extn'"},
+           Case{"class B extn { m: int; }",
+                "1:14: error: unexpected '{'; expected a superclass name "
+                "after 'extn'"},
+           Case{"class B extn A extn C;",
+                "1:16: error: unexpected identifier 'extn'; expected '{' "
                 "to open the class body, or ';' for a class without one"},
-           Case{"class B extends A, C;",
-                "1:18: error: unexpected ','; expected '{' to open the class "
+           Case{"class B extn A, C;",
+                "1:15: error: unexpected ','; expected '{' to open the class "
                 "body, or ';' for a class without one"},
-           Case{"class B extends A is Named extends C;",
-                "1:28: error: unexpected identifier 'extends'; expected '{' "
+           Case{"class B extn A is Named extn C;",
+                "1:25: error: unexpected identifier 'extn'; expected '{' "
                 "to open the class body, 'and' before another trait, or ';' "
                 "for a class without a body"},
-           Case{"enum E extends A { X }",
-                "1:8: error: unexpected identifier 'extends'; expected '{' to "
+           Case{"enum E extn A { X }",
+                "1:8: error: unexpected identifier 'extn'; expected '{' to "
                 "open the enum body"},
-           Case{"trait T extends U;",
-                "1:9: error: unexpected identifier 'extends'"},
-           Case{"struct S extends A { x: int; }",
+           Case{"trait T extn U;", "1:9: error: unexpected identifier 'extn'"},
+           Case{"struct S extn A { x: int; }",
                 "1:10: error: a struct has no superclass: 'struct S { ... }' "
                 "(a struct is a value, not an object; use a class to "
                 "inherit)"},
