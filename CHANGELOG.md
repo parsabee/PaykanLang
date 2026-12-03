@@ -400,10 +400,10 @@ samples/concurrency/README.md.
   `err::Error` is `err::Status` and `err::ErrorCode` is `err::Code`. Nothing else about them
   changes with the rename: the fields, `message()` and `name(code)` take and return the new
   types (`Code::Ok`, `isOk()`, `none()` and `fromErrno(errno)` are removed, and `Other` is
-  the first code: see Removed). The standard library's signatures follow (`io::open`
-  returns a `res::Result<io::File, err::Status>`, `f.write(s)` and `memory::Buffer`'s `set`,
-  `push` and the rest an `err::Status`), and a printed one reads `Status(code: NotFound,
-  msg: No such file or directory)`. The old names are simply unknown, with no message of
+  the first code: see Removed). The standard library's signatures follow (they are now
+  error results, `io::File ! err::Status` and `! err::Status`: see the `::io` and
+  `::memory` entry below), and a printed one reads `Status(code: NotFound, msg: No such
+  file or directory)`. The old names are simply unknown, with no message of
   their own. Type names are global across an import graph, so where a program imports
   `::error`, `::io`, `::memory` or `::collections`, neither the program nor a
   module it imports can declare its own `Status` or `Code`, as neither could declare an

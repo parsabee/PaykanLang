@@ -64,7 +64,7 @@ None);`, and its caller passes it up with `try` or handles it with `match` ([Err
 `match f.write(s) { void { ... } e: err::Status { ... } }`. A function that calls C
 through a [native function](../language/03-functions.md#native-functions) turns the
 `errno` it gets into a `Status` with [`check`](#check), or with [`codeOf`](#codeof) and
-[`textOf`](#textof) when it knows the call failed, as `::io` does:
+[`textOf`](#textof) when it knows the call failed, as `::io`'s method `File.write` does:
 
 ```pkn
 fn write(s: view Str) -> ! err::Status { try err::check(_write(self.__handle, s)); }
