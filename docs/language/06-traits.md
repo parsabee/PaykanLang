@@ -87,7 +87,7 @@ You use a built-in trait every time you print: `io::println` is declared
   A trait can be generic (`trait Into<T>`), and `Self` in its signatures is the type
   that implements it. A trait with no methods is written `trait Tag;` (see [Marker
   traits](#marker-traits)).
-- `class A is Name and Other { ... }` declares that class `A` implements the traits it
+- `class A is Name & Other { ... }` declares that class `A` implements the traits it
   lists, after its name, type parameters and superclass (`class B extn A is Name;`, a
   class without a body, too). A struct's header takes a list (`struct S is Name { ... }`)
   and so does an enum's. Each entry means what `impl Name for A;` means: every method the
@@ -146,7 +146,7 @@ You use a built-in trait every time you print: `io::println` is declared
   set, `-> int ! ParseError` (see [Raisable](#raisable) and [Errors](20-errors.md)).
 - `struct S is Name` and `impl Name for S { ... }` declare that struct `S` implements `Name`
   too, with the same rules (see [Structs](11-structs.md)).
-- `fn f<T is Showable and Into<int>>(...)` and `class Box<T is Named>` bound their type
+- `fn f<T is Showable & Into<int>>(...)` and `class Box<T is Named>` bound their type
   parameters. Each instantiation checks its type arguments against the bounds.
 - A trait is not a type: `x: Named` is an error.
 
@@ -213,7 +213,7 @@ class Bird extn Animal;
 impl Named for Animal;   // Animal's own 'name' meets it
 impl Tag for Bird;
 
-fn tagged<T is Tag and Named>(x: view T) -> Str { return "tagged: " + x.name(); }
+fn tagged<T is Tag & Named>(x: view T) -> Str { return "tagged: " + x.name(); }
 
 fn main() -> int {
   io::println(tagged(Bird(2)));
@@ -262,8 +262,8 @@ class 'Bird' has no fields or methods: write 'class Bird extn Animal is Tag;' wi
 ## Listing traits: `is`
 
 A class's header may end with `is` and the traits the class implements, after its name,
-its type parameters and its superclass: `class Box<T> extn Base is Named and Into<int>
-{ ... }`, the traits joined by `and` as a type parameter's bounds are. A struct's header
+its type parameters and its superclass: `class Box<T> extn Base is Named & Into<int>
+{ ... }`, the traits joined by `&` as a type parameter's bounds are. A struct's header
 takes a list in the same place (`struct Status is Raisable { ... }`), and so does an
 enum's (`enum Suit is Copyable { ... }`). `is` is a word of a declaration's header and of
 a type parameter's bounds only (see [Bounds](#bounds)), and an ordinary name everywhere
@@ -281,7 +281,7 @@ class Animal is Named {
 
 class Bird extn Animal is Named;       // a claim: Animal is Named already
 
-struct Point is Copyable and Showable {
+struct Point is Copyable & Showable {
   x: int;
   y: int;
 }
@@ -356,11 +356,11 @@ class Node is Copyable {
   id: int;
 }
 
-class Cat is Named and Showable and Named {
+class Cat is Named & Showable & Named {
   view fn name() -> Str { return "Tom"; }
 }
 
-class Tag is Animal and Nope {
+class Tag is Animal & Nope {
   s: Str;
 }
 
@@ -383,13 +383,13 @@ unknown trait 'Nope'
 ## Bounds
 
 A type parameter's bounds follow `is` after its name and name the traits its type argument
-must implement. Several traits are joined by `and`, as in an `is` list, and a comma always
-separates type parameters: `<T is Named and Showable, U>`.
+must implement. Several traits are joined by `&`, as in an `is` list, and a comma always
+separates type parameters: `<T is Named & Showable, U>`.
 
 ```pkn
 fn greet<T is Named>(x: view T) -> Str { return "hi " + x.name(); }
 fn show<T is Showable>(x: view T) -> Str { return x.toString(); }   // show(42), show(a), show("s")
-fn tag<T is Named and Showable, U>(x: view T, u: view U) -> Str { return x.name() + x.toString(); }
+fn tag<T is Named & Showable, U>(x: view T, u: view U) -> Str { return x.name() + x.toString(); }
 
 class Holder<T is Named> {
   v: T;
@@ -527,7 +527,7 @@ import ::io;
 
 enum Suit { Hearts, Spades }
 
-fn twice<T is ValueType and Cloneable>(x: T) -> (T, T) { return (x.clone(), move x); }
+fn twice<T is ValueType & Cloneable>(x: T) -> (T, T) { return (x.clone(), move x); }
 
 fn main() -> int {
   let p = twice((1, "one"));

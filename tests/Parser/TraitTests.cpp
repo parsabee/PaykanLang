@@ -48,7 +48,7 @@ TEST(Trait, ImplForParses) {
 
 TEST(Trait, BoundsParse) {
   auto [ok, driver] = parse(R"(
-    fn show<T is Showable and Into<int>, U>(x: view T) -> Str { return ""; }
+    fn show<T is Showable & Into<int>, U>(x: view T) -> Str { return ""; }
     class Box<T is Showable> { v: T; }
     fn plain<T>(x: T) -> T { return x; }
   )");

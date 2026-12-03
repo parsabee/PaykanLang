@@ -1960,7 +1960,7 @@ TEST(Interchange, TraitsRoundTrip) {
                            "impl Into<int> for A {\n"
                            "  view fn into() -> int { return 1; }\n"
                            "}\n"
-                           "fn show<T is Showable and Into<int>, U>(x: T) {}\n"
+                           "fn show<T is Showable & Into<int>, U>(x: T) {}\n"
                            "class Box<T is Showable> { v: T; }\n";
   }
   ASSERT_EQ(driver.parseFile(path.string()), 0);
@@ -2521,9 +2521,9 @@ TEST(ASTInterchange, TraitListsRoundTrip) {
       parseSource("trait Named { view fn name() -> Str; }\n"
                   "trait Conv<T> { view fn conv(x: T) -> Self; }\n"
                   "class A is Named { view fn name() -> Str => \"a\"; }\n"
-                  "class B extn A is Named and Conv<int> and int;\n"
+                  "class B extn A is Named & Conv<int> & int;\n"
                   "final class C<T is Showable> extn A is Conv<T>;\n"
-                  "struct S is Copyable and Showable { x: int; }\n"
+                  "struct S is Copyable & Showable { x: int; }\n"
                   "struct P<T> is Conv<(T, int)> { v: T; }\n"
                   "enum E is Copyable { X, Y }\n"
                   "enum M<T> is Showable { Just(v: T), Nothing }\n"
@@ -2532,15 +2532,15 @@ TEST(ASTInterchange, TraitListsRoundTrip) {
   ASSERT_NE(parsed, nullptr);
   const std::string text = write(*parsed->getRoot());
   for (const char *form :
-       {"(class @4:1-4:47 \"B\" \"A\"\n      (type-params)\n      (is\n"
+       {"(class @4:1-4:43 \"B\" \"A\"\n      (type-params)\n      (is\n"
         "        (named-type @4:19-4:24 \"Named\")\n"
-        "        (generic-type @4:29-4:38 \"Conv\"\n",
+        "        (generic-type @4:27-4:36 \"Conv\"\n",
         // A builtin type's name keeps its position, for Sema's message.
-        "        (named-type @4:43-4:46 \"int\"))\n      (fields)\n"
+        "        (named-type @4:39-4:42 \"int\"))\n      (fields)\n"
         "      (methods))",
-        "(struct @6:1-6:46 \"S\"\n      (type-params)\n      (is\n"
+        "(struct @6:1-6:44 \"S\"\n      (type-params)\n      (is\n"
         "        (named-type @6:13-6:21 \"Copyable\")\n"
-        "        (named-type @6:26-6:34 \"Showable\"))\n",
+        "        (named-type @6:24-6:32 \"Showable\"))\n",
         "(enum @8:1-8:28 \"E\"\n      (is\n"
         "        (named-type @8:11-8:19 \"Copyable\")) \"X\" \"Y\")",
         "(enum @9:1-9:46 \"M\"\n      (type-params \"T\")\n      (is\n"})
@@ -2558,7 +2558,7 @@ TEST(ASTInterchange, TraitListsRoundTrip) {
   EXPECT_EQ(write(*back), text);
   const auto &list = back->getClassDecls()[1]->getTraits();
   ASSERT_EQ(list.size(), 3u);
-  EXPECT_EQ(list[2]->getLocation().getColumnStart(), 43u);
+  EXPECT_EQ(list[2]->getLocation().getColumnStart(), 39u);
   EXPECT_EQ(ast::typeName(list[2]), "int");
 }
 
@@ -2603,9 +2603,9 @@ TEST(ASTInterchange, DeclarationsWithoutABodyRoundTrip) {
 TEST(ASTInterchange, TheListsBlocksAreNotWritten) {
   auto parsed = parseSource("trait Named { view fn name() -> Str; }\n"
                             "trait Marker;\n"
-                            "class A is Named and Marker { n: int; }\n"
+                            "class A is Named & Marker { n: int; }\n"
                             "impl A { view fn name() -> Str => \"a\"; }\n"
-                            "struct S is Marker and Copyable { x: int; }\n"
+                            "struct S is Marker & Copyable { x: int; }\n"
                             "impl Marker for A;\n"
                             "fn main() -> int { return 0; }\n");
   ASSERT_NE(parsed, nullptr);

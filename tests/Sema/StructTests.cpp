@@ -372,7 +372,7 @@ impl Hashable for Point {
 trait Named { view fn name() -> Str; }
 impl Named for Point { view fn name() -> Str { return "Point"; } }
 fn show<T is Showable>(x: view T) -> Str { return x.toString(); }
-fn twice<T is ValueType and Copyable>(x: T) -> (T, T) { return (x, x); }
+fn twice<T is ValueType & Copyable>(x: T) -> (T, T) { return (x, x); }
 fn hashOf<T is Hashable>(x: view T) -> int { return x.hash(); }
 fn greet<T is Named>(x: view T) -> Str { return x.name(); }
 fn bump(n: inout int) { n = n + 1; }

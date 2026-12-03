@@ -636,7 +636,7 @@ Every struct implements the built-in traits `Showable` (its `toString`) and `Val
 is held in place), so it meets `T is Showable` and `T is ValueType` bounds
 ([Traits](06-traits.md)), and `impl Showable for A;` or `impl ValueType for A;` is an
 error (`struct 'A' already implements 'Showable'`), while listing one, `struct A is
-Showable and ValueType { ... }`, is a claim, which holds.  A struct with a field that does
+Showable & ValueType { ... }`, is a claim, which holds.  A struct with a field that does
 not implement `Showable`, a function value or an aggregate holding one, does not either,
 and cannot, since its `toString` is built in: `io::println(s)` and `s.toString()` are
 errors naming the field (`its field 'f' has type '(int) -> int', which does not implement
@@ -659,7 +659,7 @@ trait Named { view fn name() -> Str; }
 impl Named for Point { view fn name() -> Str { return "Point"; } }
 
 fn show<T is Showable>(x: view T) -> Str { return x.toString(); }
-fn twice<T is ValueType and Copyable>(x: T) -> (T, T) { return (x, x); }
+fn twice<T is ValueType & Copyable>(x: T) -> (T, T) { return (x, x); }
 fn greet<T is Named>(x: view T) -> Str { return x.name(); }
 fn sameHash<T is Hashable>(a: view T, b: view T) -> bool { return a.hash() == b.hash(); }
 

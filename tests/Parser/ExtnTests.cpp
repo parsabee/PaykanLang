@@ -41,9 +41,9 @@ TEST(Extn, EveryHeaderShape) {
 class A { n: int; }
 class B extn A { m: int; }
 final class F extn A;
-class G<T is Showable, U> extn A is Named and Into<T> { v: T; u: U; }
+class G<T is Showable, U> extn A is Named & Into<T> { v: T; u: U; }
 class M extn lib::A;
-class N extn a::b::C is Named and Into<int>;
+class N extn a::b::C is Named & Into<int>;
 final class P
     extn A
     is Named;
@@ -197,7 +197,7 @@ TEST(Extn, MalformedHeadersAreRejected) {
                 "body, or ';' for a class without one"},
            Case{"class B extn A is Named extn C;",
                 "1:25: error: unexpected identifier 'extn'; expected '{' "
-                "to open the class body, 'and' before another trait, or ';' "
+                "to open the class body, '&' before another trait, or ';' "
                 "for a class without a body"},
            Case{"enum E extn A { X }",
                 "1:8: error: unexpected identifier 'extn'; expected '{' to "

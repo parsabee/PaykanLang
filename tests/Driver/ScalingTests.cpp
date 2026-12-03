@@ -516,7 +516,7 @@ TEST(Scaling, ABoundThatGrowsItsOwnInstanceStopsAtTheNameLimit) {
 }
 
 // Two, three and four bounds that each grow their template's instance
-// (`class G<W is Conv<G<(W, int)>> and Into<G<(W, bool)>>>`) stop together,
+// (`class G<W is Conv<G<(W, int)>> & Into<G<(W, bool)>>>`) stop together,
 // once the first chain of checks stops at the depth (16).  Each made a
 // chain of its own at each step of the others: 2^16 checks for two bounds
 // (4 s) and 3^16 for three, which ran for minutes.  Each runs only once the
@@ -531,7 +531,7 @@ TEST(Scaling, BoundsThatGrowTheirOwnInstanceStopTogether) {
     for (size_t i = 0; i < n; ++i) {
       src.append("trait ").append(traitNames[i]).append("<Q> { view fn f");
       src.append(std::to_string(i)).append("() -> int; }\n");
-      bounds.append(i ? " and " : "").append(traitNames[i]).append("<G<(W, ");
+      bounds.append(i ? " & " : "").append(traitNames[i]).append("<G<(W, ");
       bounds.append(grownBy[i]).append(")>>");
     }
     src.append("class G<W is ").append(bounds).append("> { n: int; }\n");
@@ -604,7 +604,7 @@ TEST(Scaling, AnIsListIsAsCheapAsItsBlocks) {
   manyBlocks = many + "class C;\n";
   many += "class C is T0";
   for (int k = 1; k < n; ++k)
-    many += numbered(" and T#", k);
+    many += numbered(" & T#", k);
   many += ";\n";
   for (int k = 0; k < n; ++k)
     manyBlocks += numbered("impl T# for C;\n", k);

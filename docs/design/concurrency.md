@@ -142,7 +142,7 @@ nativeFuncDecl ::= "native" "async"? "fn" ...           -- as today after "fn"
 implMember     ::= funcDecl | "static" "async"? "fn" ...
 implDecl       ::= "impl" ( typeAnnotation "for" )? modulePath
                    ( "<" implParam ( "," implParam )* ">" )? "{" implMember* "}"
-implParam      ::= IDENT ( "is" typeAnnotation ( "and" typeAnnotation )* )?
+implParam      ::= IDENT ( "is" typeAnnotation ( "&" typeAnnotation )* )?
 statement      ::= ... | qualDecl | lockStmt
 qualDecl       ::= IDENT ":" qualifier "=" expression ";"
 letDecl        ::= "let" IDENT ( ":" ( typeAnnotation | qualifier ) )? "=" expression ";"

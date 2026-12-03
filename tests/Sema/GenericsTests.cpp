@@ -1385,7 +1385,7 @@ TEST(Generics, ABadBoundOfABlockIsReportedOnceAtTheBlock) {
   const std::vector<Block> blocks = {
       {"impl Box<T is Copyable<int>> { view fn get() -> int { return 1; } }",
        "Copyable<int>", "trait 'Copyable' expects 0 type argument(s), got 1"},
-      {"impl Box<T is Sendable and Cloneable<int, Str>> "
+      {"impl Box<T is Sendable & Cloneable<int, Str>> "
        "{ static fn of() -> int { return 1; } }",
        "Cloneable<int, Str>",
        "trait 'Cloneable' expects 0 type argument(s), got 2"},
@@ -1457,8 +1457,8 @@ TEST(Generics, ABoundThatIsATypeIsReportedOnceAsItIsWritten) {
   const std::vector<Case> cases = {
       {"A is int, B is bool", {{"2:1", "int"}, {"2:1", "bool"}}},
       {"A is int, B is int", {{"2:1", "int"}}},
-      {"A is Obj and Obj, B", {{"2:1", "Obj"}}},
-      {"A is Str, B is Str and void", {{"2:1", "Str"}, {"2:1", "void"}}},
+      {"A is Obj & Obj, B", {{"2:1", "Obj"}}},
+      {"A is Str, B is Str & void", {{"2:1", "Str"}, {"2:1", "void"}}},
       {"A is Copyable?, B is Copyable?",
        {{"2:16", "Copyable?"}, {"2:32", "Copyable?"}}},
       {"A is Copyable[4], B is (Copyable, int)",
@@ -1487,7 +1487,7 @@ TEST(Generics, ABoundThatIsATypeIsReportedOnceAsItIsWritten) {
 // Each bad bound of a block is its own error, and each block's are its own.
 TEST(Generics, EachBadBoundOfABlockIsReportedOnce) {
   auto r = semaCheck(R"(class Pair<A, B> { a: A; b: B; }
-impl Pair<A is Copyable<int>, B is Hashable and Sendable<A, B>> { view fn one() -> int { return 1; } }
+impl Pair<A is Copyable<int>, B is Hashable & Sendable<A, B>> { view fn one() -> int { return 1; } }
 impl Pair<A is Copyable<int>, B> { view fn two() -> int { return 2; } }
 impl Pair<A is Copyable, B is Hashable> { view fn three() -> int { return 3; } }
 fn main() -> int {
@@ -1500,7 +1500,7 @@ fn main() -> int {
   EXPECT_EQ(r.ErrorCount, 3u) << r.Diagnostics;
   for (const char *want :
        {":2:16: error: trait 'Copyable' expects 0 type argument(s), got 1\n",
-        ":2:49: error: trait 'Sendable' expects 0 type argument(s), got 2\n",
+        ":2:47: error: trait 'Sendable' expects 0 type argument(s), got 2\n",
         ":3:16: error: trait 'Copyable' expects 0 type argument(s), got 1\n"})
     EXPECT_EQ(countOf(r.Diagnostics, want), 1u) << want << "\n"
                                                 << r.Diagnostics;
@@ -1608,14 +1608,14 @@ TEST(Generics, ABadBoundOfATemplateIsReportedOnceWhereItIsWritten) {
       {"A is Nope, B is Nope",
        {{"Nope", 0, "unknown trait 'Nope'"},
         {"Nope", 1, "unknown trait 'Nope'"}}},
-      {"A is Hashable and Sendable<A>, B",
+      {"A is Hashable & Sendable<A>, B",
        {{"Sendable<A>", 0,
          "trait 'Sendable' expects 0 type argument(s), got 1"}}},
       {"A is Copyable?, B is Copyable?",
        {{"Copyable?", 0, "'Copyable?' is not a trait"},
         {"Copyable?", 1, "'Copyable?' is not a trait"}}},
       {"A is int, B is int", {{nullptr, 0, "'int' is not a trait"}}},
-      {"A is int and Obj, B is Obj and bool",
+      {"A is int & Obj, B is Obj & bool",
        {{nullptr, 0, "'int' is not a trait"},
         {nullptr, 0, "'Obj' is not a trait"},
         {nullptr, 0, "'bool' is not a trait"}}},
@@ -1720,12 +1720,12 @@ TEST(Generics, ARepeatedBoundIsMetOrNotOnce) {
     std::vector<const char *> Unmet; // each with what follows its name
   };
   const std::vector<Case> cases = {
-      {"Hashable and Hashable", {"Hashable'"}},
-      {"Hashable and Cloneable and Hashable and Cloneable",
+      {"Hashable & Hashable", {"Hashable'"}},
+      {"Hashable & Cloneable & Hashable & Cloneable",
        {"Hashable'", "Cloneable'"}},
-      {"Copyable and Copyable", {"Copyable'"}},
-      {"Conv<int> and Conv<int>", {"Conv<int>'"}},
-      {"Conv<int> and Showable and Conv<bool>", {"Conv<int>'", "Conv<bool>'"}},
+      {"Copyable & Copyable", {"Copyable'"}},
+      {"Conv<int> & Conv<int>", {"Conv<int>'"}},
+      {"Conv<int> & Showable & Conv<bool>", {"Conv<int>'", "Conv<bool>'"}},
   };
   for (const Template &t : templates)
     for (const Case &c : cases) {
@@ -1756,10 +1756,10 @@ TEST(Generics, ARepeatedBoundIsMetOrNotOnce) {
 class Node { n: int; }
 impl Hashable for Node { view fn hash() -> int { return self.n; } }
 impl Conv<int> for Node { view fn conv() -> int { return self.n + 1; } }
-fn f<G is Hashable and Conv<int> and Hashable and Conv<int>>(x: view G) -> int {
+fn f<G is Hashable & Conv<int> & Hashable & Conv<int>>(x: view G) -> int {
   return x.hash() + x.conv();
 }
-class Box<G is Hashable and Hashable> { v: G; }
+class Box<G is Hashable & Hashable> { v: G; }
 fn main() -> int { let b = Box<Node>(Node(2)); return f(Node(1)) + f(b.v); }
 )");
   EXPECT_TRUE(ok.Ok) << ok.Diagnostics;
@@ -2304,7 +2304,7 @@ TEST(Generics, ABlocksParameterWhereATraitIsNamedIsSaidToBeOne) {
        ":2:32: error: 'T' is a type parameter of the 'impl' block for 'Box', "
        "not a trait\n"},
       {"struct SB<T> { v: T; }\n"
-       "impl SB<T is Copyable> { view fn m<U is T and Hashable>(u: view U) -> "
+       "impl SB<T is Copyable> { view fn m<U is T & Hashable>(u: view U) -> "
        "int { "
        "return 1; } }\n"
        "fn main() -> int { let s = SB<int>(1); return 0; }\n",
@@ -3456,7 +3456,7 @@ TEST(Generics, AFunctionNamedLikeAnImportedTemplateCoexistsApart) {
                  "  io::println(Str(Buffer<int>(5)));\n"
                  "  return 0;\n}\n",
         memory + "fn Box<T>(x: T) -> T { return x; }\n"
-                 "fn both<T is Copyable and ValueType, U>(x: T, u: U) -> U {\n"
+                 "fn both<T is Copyable & ValueType, U>(x: T, u: U) -> U {\n"
                  "  let b = mem::Box<T>(x);\n"
                  "  return u;\n}\n"
                  "fn main() -> int {\n"
@@ -3789,10 +3789,10 @@ TEST(Generics, ABoundedBlocksStaticInitIsNoInitializer) {
 // for each time it was written: the same diagnostic twice.)
 TEST(Generics, ARepeatedBoundThatDoesNotResolveIsReportedOnce) {
   for (const char *use :
-       {"fn f<A, B is Conv<shared A> and Conv<shared A>>(a: view A, b: view B) "
+       {"fn f<A, B is Conv<shared A> & Conv<shared A>>(a: view A, b: view B) "
         "-> int { return 0; }\n"
         "fn main() -> int { return f(1, Node(2)); }\n",
-        "class Box<A, B is Conv<shared A> and Conv<shared A>> { a: A; b: B; }\n"
+        "class Box<A, B is Conv<shared A> & Conv<shared A>> { a: A; b: B; }\n"
         "fn main() -> int { let x = Box<int, Node>(1, Node(2)); return 0; "
         "}\n"}) {
     const std::string program =
@@ -3830,7 +3830,7 @@ TEST(Generics, AUseMakesEachTypeArgumentOfItsBoundsOnce) {
     const char *Error;
   };
   const std::vector<Case> cases = {
-      {"fn f<A, B is Conv<atomic A> and Into<atomic A>>(a: view A, b: view B) "
+      {"fn f<A, B is Conv<atomic A> & Into<atomic A>>(a: view A, b: view B) "
        "-> "
        "int { return 1; }",
        "f(Node(1), Node(2))", kAtomicNode},
@@ -3838,14 +3838,14 @@ TEST(Generics, AUseMakesEachTypeArgumentOfItsBoundsOnce) {
        "B, "
        "c: view C) -> int { return 1; }",
        "f(Node(1), Node(2), Node(3))", kAtomicNode},
-      {"fn f<A, B is Conv<(atomic A, int)> and Into<(atomic A, bool)>>(a: view "
+      {"fn f<A, B is Conv<(atomic A, int)> & Into<(atomic A, bool)>>(a: view "
        "A, b: view B) -> int { return 1; }",
        "f(Node(1), Node(2))", kAtomicNode},
-      {"fn f<A, C, B is Conv<Other<A>> and Conv<Other<C>>>(a: view A, c: view "
+      {"fn f<A, C, B is Conv<Other<A>> & Conv<Other<C>>>(a: view A, c: view "
        "C, "
        "b: view B) -> int { return 1; }",
        "f(Node(1), Node(2), Node(3))", kOtherNode},
-      {"class Pair<A, B is Conv<(Other<A>, int)> and Into<Other<A>?>> { a: A; "
+      {"class Pair<A, B is Conv<(Other<A>, int)> & Into<Other<A>?>> { a: A; "
        "b: "
        "B; }",
        "Pair<Node, Node>(Node(1), Node(2))", kOtherNode},
@@ -4071,10 +4071,10 @@ TEST(Generics, ABoundThatGrowsItsOwnInstanceIsHeldToTheInstantiationLimits) {
        "ever-growing type argument",
        1},
       // `G<int>` does not meet the first, nor each `G` on the way its own.
-      {"class G<W is Conv<atomic W> and Conv<G<(W, int)>>> { n: int; }",
+      {"class G<W is Conv<atomic W> & Conv<G<(W, int)>>> { n: int; }",
        "let g: G<int>? = None;", depth(deep("G", "int"), "class"), 17},
       {"trait Into<Q> { view fn iv() -> int; } class G<W is Conv<G<(W, int)>> "
-       "and Into<G<(W, bool)>>> { n: int; }",
+       "& Into<G<(W, bool)>>> { n: int; }",
        "let g: G<N>? = None;", depth(deep("G", "N"), "class"), 1},
       {"trait Into<Q> { view fn iv() -> int; } class G<V is Conv<G<(V, int), "
        "W>>, W is Into<G<V, (W, bool)>>> { n: int; }",
@@ -4118,7 +4118,7 @@ TEST(Generics, ABoundThatGrowsItsOwnInstanceIsHeldToTheInstantiationLimits) {
 TEST(Generics, ABlocksBadTraitAndBadBoundsAreEachReported) {
   auto r = semaCheck(R"(trait Conv<Q> { view fn cv() -> int; }
 class Box<T> { v: T; }
-impl Conv<Undefined> for Box<T is Nope and Copyable<int>> { view fn cv() -> int { return 1; } }
+impl Conv<Undefined> for Box<T is Nope & Copyable<int>> { view fn cv() -> int { return 1; } }
 fn main() -> int { let a = Box<int>(1); let b = Box<bool>(True); return 0; }
 )");
   EXPECT_FALSE(r.Ok);
@@ -4128,6 +4128,6 @@ fn main() -> int { let a = Box<int>(1); let b = Box<bool>(True); return 0; }
         "'Undefined'\n",
         ":3:35: error: the bounds of an 'impl' block name built-in traits "
         "('Cloneable', 'Copyable', ...), not 'Nope'\n",
-        ":3:44: error: trait 'Copyable' expects 0 type argument(s), got 1\n"})
+        ":3:42: error: trait 'Copyable' expects 0 type argument(s), got 1\n"})
     EXPECT_EQ(countOf(r.Diagnostics, want), 1u) << want << r.Diagnostics;
 }

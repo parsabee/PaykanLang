@@ -244,10 +244,9 @@ void Sema::noteArchetypeCopy(ast::SourceLocation loc, const ast::Type *ty,
         if (had && j < had->size())
           for (ast::Type *b : (*had)[j])
             if (j != i || traitAnnotationName(b) != names::kTraitCopyable)
-              bs += (bs.empty() ? "" : " and ") + typeName(b);
+              bs += (bs.empty() ? "" : " & ") + typeName(b);
         if (j == i)
-          bs +=
-              (bs.empty() ? "" : " and ") + std::string(names::kTraitCopyable);
+          bs += (bs.empty() ? "" : " & ") + std::string(names::kTraitCopyable);
         msg +=
             (j ? ", " : "") + *(*params)[j] + (bs.empty() ? "" : " is " + bs);
       }

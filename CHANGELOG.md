@@ -15,7 +15,7 @@ samples/concurrency/README.md.
 
 - Traits in a type's header (docs/language/06-traits.md, "Listing traits: `is`"). A class,
   a struct or an enum lists the traits it implements after its name, type parameters and
-  superclass: `class Box<T> extn Base is Named and Into<int> { ... }`, `struct Status
+  superclass: `class Box<T> extn Base is Named & Into<int> { ... }`, `struct Status
   is Raisable { ... }`, `enum Suit is Copyable { ... }`. Each entry means what `impl Named
   for Box<T>;` means: every method the trait requires is found in the body, an `impl`
   block or a superclass and checked as the block's would be, per instance for a generic
@@ -348,7 +348,7 @@ samples/concurrency/README.md.
   extn A`, is `a class names its superclass before its 'is' list: write 'extn A' before
   'is'`. The messages that write a header use it (`declare it 'class Circle extn Shape is
   Cloneable'`, `write 'class B extn A;' without a body`), and so do the AST dump and pkfmt,
-  which breaks a long header before its `extn`, its `is` or an `and`; the AST interchange
+  which breaks a long header before its `extn`, its `is` or a `&`; the AST interchange
   format and a module's `.pkm` name the superclass by its place and do not change. The
   samples, the tests and the documentation use the new spelling (docs/grammar.md); the
   standard library has no subclass.
@@ -369,9 +369,9 @@ samples/concurrency/README.md.
   derive 'clone': ...`), pkfmt writes `trait Tag;` and `impl T for X;` as it writes `class
   B extn A;`, and the standard library, the samples, the tests and the documentation
   use it.
-- **Breaking:** a type parameter's bounds are written after `is`, joined by `and` as a
+- **Breaking:** a type parameter's bounds are written after `is`, joined by `&` as a
   type's `is` list is: `fn greet<T is Named>(x: view T)`, `class HashMap<K is Hashable,
-  V>`, `fn f<T is Showable and Into<int>>`, `impl Cloneable for _Heap<T is Cloneable>;`,
+  V>`, `fn f<T is Showable & Into<int>>`, `impl Cloneable for _Heap<T is Cloneable>;`,
   the same wherever type parameters are declared. `<T: A>` no longer parses: it is a
   syntax error at the `:`. The messages that advise a bound write it the new way (`'T' is
   not 'Copyable': declare 'T is Copyable' to copy it`, `use a type parameter bounded by
@@ -882,7 +882,7 @@ samples/concurrency/README.md.
   written; one with no place of its own (`A is int`) at its template, once for two that read
   the same (src/Sema: `checkBoundDecls`; tests/Sema/GenericsTests.cpp,
   `ABadBoundOfATemplateIsReportedOnceWhereItIsWritten`).
-- A trait written twice in a parameter's bounds (`fn f<G is Hashable and Hashable>`) was
+- A trait written twice in a parameter's bounds (`fn f<G is Hashable & Hashable>`) was
   checked twice where the template was used: an argument that did not implement it was one
   error said twice, the same abort. The trait is one bound, and an argument that does not
   meet it one error at the use (src/Sema: `checkBounds`; tests/Sema/GenericsTests.cpp,
@@ -924,7 +924,7 @@ samples/concurrency/README.md.
   makes of it, so a template's copy of `B` is reported, used or not, where the template went
   unchecked. Two checks of one annotation that fail alike (`p: (Pair<Node, N>, Pair<Node,
   N>)?`, an `impl` block's trait `(HPair<Pt, int>, HPair<Pt, bool>)`), and two bounds of a use
-  that make one failing type (`B is Conv<atomic A> and Into<atomic A>`), are one error,
+  that make one failing type (`B is Conv<atomic A> & Into<atomic A>`), are one error,
   where they were the same diagnostic twice, which a debug build of the compiler aborts on
   (src/Sema: `checkBoundDecls`, `checkBoundTrait`, `checkBoundArgument`, `checkBounds`,
   `checkGrowingBounds`, `checkPendingBounds`; tests/Sema/GenericsTests.cpp,

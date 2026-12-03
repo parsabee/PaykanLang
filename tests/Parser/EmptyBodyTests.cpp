@@ -52,11 +52,11 @@ const std::vector<Case> &cases() {
        "class 'E' has no fields or methods: write 'class E;' without a body"},
       // The header as written: `final`, the type parameters and their
       // bounds, the superclass and the list.
-      {"final class B<T is Showable and Copyable, U> extn A is Named and "
+      {"final class B<T is Showable & Copyable, U> extn A is Named & "
        "Cloneable {}",
-       7, 76,
+       7, 72,
        "class 'B' has no fields or methods: write 'final class B<T is "
-       "Showable and Copyable, U> extn A is Named and Cloneable;' without a "
+       "Showable & Copyable, U> extn A is Named & Cloneable;' without a "
        "body"},
       {"trait Tag {}", 7, 11,
        "trait 'Tag' has no methods: write 'trait Tag;' without a body"},

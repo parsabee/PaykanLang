@@ -30,7 +30,7 @@ final class C extn A is Keyed<Str>;
 impl Tag for A;
 impl Named for A;
 impl Keyed<int> for B;
-fn tagged<T is Tag and Named>(x: view T) -> Str => x.name();
+fn tagged<T is Tag & Named>(x: view T) -> Str => x.name();
 fn keyed<T is Keyed<int>>(x: view T) -> int => 1;
 fn byName<T is Keyed<Str>>(x: view T) -> int => 2;
 fn main() -> int {

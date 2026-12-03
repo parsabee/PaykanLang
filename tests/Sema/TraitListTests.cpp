@@ -60,7 +60,7 @@ TEST(TraitList, MethodsAreFoundWhereABlocksAre) {
   expectOk(semaCheck(R"(trait Named { view fn name() -> Str; }
 trait Conv<T> { view fn conv(x: view T) -> Self; }
 trait Sized { view fn size() -> int; }
-class A is Named and Conv<int> and Sized {
+class A is Named & Conv<int> & Sized {
   n: int;
   view fn name() -> Str => "a";
 }
@@ -70,8 +70,8 @@ impl A {
 impl Sized for A {
   view fn size() -> int => self.n;
 }
-class B extn A is Named and Sized;
-struct S is Named and Conv<Str> { n: int; }
+class B extn A is Named & Sized;
+struct S is Named & Conv<Str> { n: int; }
 impl S {
   view fn name() -> Str => "s";
   view fn conv(x: view Str) -> S => S(x.len());
@@ -163,7 +163,7 @@ TEST(TraitList, TheAdviceCompilesWhenWritten) {
 // blocks are: an instance that meets it, and one that does not.
 TEST(TraitList, AGenericTypesListIsCheckedPerInstance) {
   const char *decls = R"(trait Shown { view fn shown() -> Str; }
-struct Pair<T> is Copyable and Shown { a: T; }
+struct Pair<T> is Copyable & Shown { a: T; }
 impl Pair<T is Showable> {
   view fn shown() -> Str => "pair";
 }
@@ -183,7 +183,7 @@ impl Pair<T is Showable> {
                 "fn main() -> int { let p = Pair<(int) -> int>(inc); return 0; "
                 "}\n");
   expectErrors(r, 1);
-  expectAll(r, {":2:32: error: 'Pair<(int) -> int>' is 'Shown' but has no "
+  expectAll(r, {":2:30: error: 'Pair<(int) -> int>' is 'Shown' but has no "
                 "method 'shown': add 'view fn shown() -> Str' in an 'impl "
                 "Pair<T>' block"});
 }
@@ -195,15 +195,15 @@ TEST(TraitList, TrueClaimsCompile) {
 class Bad { n: int; }
 impl Bad { view fn message() -> Str => "bad"; }
 impl Raisable for Bad;
-class Worse extn Bad is Raisable and Showable and Deinitializable and Sendable;
+class Worse extn Bad is Raisable & Showable & Deinitializable & Sendable;
 class Base is Named { view fn name() -> Str => "base"; }
 class Derived extn Base is Named;
-struct S is Copyable and Showable and ValueType and Sendable and Cloneable { a: int; }
-struct U is Cloneable and Sendable { s: Str; n: int; }
+struct S is Copyable & Showable & ValueType & Sendable & Cloneable { a: int; }
+struct U is Cloneable & Sendable { s: Str; n: int; }
 struct D is Deinitializable { a: int; }
 impl D { fn __deinit__() {} }
-enum E is Copyable and Showable and Cloneable and Sendable and ValueType { X(n: int), Y }
-struct P<T> is Copyable and ValueType { a: T; }
+enum E is Copyable & Showable & Cloneable & Sendable & ValueType { X(n: int), Y }
+struct P<T> is Copyable & ValueType { a: T; }
 fn main() -> int {
   let p = P<int>(1);
   let q = p;
@@ -302,7 +302,7 @@ fn main() -> int { return 0; }
 // is an error.
 TEST(TraitList, BothWaysOnceButNotTwiceInAList) {
   expectOk(semaCheck(R"(trait Named { view fn name() -> Str; }
-class A is Named and Cloneable { n: int; }
+class A is Named & Cloneable { n: int; }
 impl Named for A { view fn name() -> Str => "a"; }
 impl Cloneable for A { view fn clone() -> A => A(self.n); }
 struct S is Raisable { n: int; }
@@ -310,14 +310,14 @@ impl Raisable for S { view fn message() -> Str => "s"; }
 fn main() -> int { return A(1).clone().name().len(); }
 )"));
   auto r = semaCheck(R"(trait Named { view fn name() -> Str; }
-class A is Named and Showable and Named { view fn name() -> Str => "a"; }
-enum E is Copyable and Copyable { X }
+class A is Named & Showable & Named { view fn name() -> Str => "a"; }
+enum E is Copyable & Copyable { X }
 fn main() -> int { return 0; }
 )");
   expectErrors(r, 2);
-  expectAll(r, {":2:35: error: class 'A' lists 'Named' twice: a trait is "
+  expectAll(r, {":2:31: error: class 'A' lists 'Named' twice: a trait is "
                 "named once in an 'is' list",
-                ":3:24: error: enum 'E' lists 'Copyable' twice: a trait is "
+                ":3:22: error: enum 'E' lists 'Copyable' twice: a trait is "
                 "named once in an 'is' list"});
 }
 
@@ -337,7 +337,7 @@ fn main() -> int { let a = Box(1).clone(); let b = Box(Node(1)); return 0; }
   expectAll(r, {":2:17: error: class 'Box' lists 'Cloneable' and also has a "
                 "bounded block for it: drop one"});
   r = semaCheck(R"(trait Conv<Q> { view fn cv() -> int; }
-class Box<T> is Named and Conv<T> { v: T; }
+class Box<T> is Named & Conv<T> { v: T; }
 trait Named { view fn name() -> Str; }
 impl Named for Box<T> { view fn name() -> Str => "box"; }
 impl Conv<U> for Box<U is Copyable> { view fn cv() -> int => 1; }
@@ -346,7 +346,7 @@ impl Cloneable for S<T is Copyable>;
 fn main() -> int { return 0; }
 )");
   expectErrors(r, 2);
-  expectAll(r, {":2:27: error: class 'Box' lists 'Conv<T>' and also has a "
+  expectAll(r, {":2:25: error: class 'Box' lists 'Conv<T>' and also has a "
                 "bounded block for it: drop one",
                 ":6:16: error: struct 'S' lists 'Cloneable' and also has a "
                 "bounded block for it: drop one"});
@@ -363,25 +363,25 @@ TEST(TraitList, OnlyTraitsAreListed) {
   auto r = semaCheck(R"(class A { n: int; }
 struct S { n: int; }
 enum E { X }
-class B is A and S and E and Nope and int and Str and Box<int>;
+class B is A & S & E & Nope & int & Str & Box<int>;
 fn main() -> int { return 0; }
 )");
   expectErrors(r, 7);
   expectAll(r, {":4:12: error: 'A' is not a trait",
-                ":4:18: error: 'S' is not a trait",
-                ":4:24: error: 'E' is not a trait",
-                ":4:30: error: unknown trait 'Nope'",
-                ":4:39: error: 'int' is not a trait",
-                ":4:47: error: 'Str' is not a trait",
-                ":4:55: error: unknown trait 'Box'"});
+                ":4:16: error: 'S' is not a trait",
+                ":4:20: error: 'E' is not a trait",
+                ":4:24: error: unknown trait 'Nope'",
+                ":4:31: error: 'int' is not a trait",
+                ":4:37: error: 'Str' is not a trait",
+                ":4:43: error: unknown trait 'Box'"});
 }
 
 // An enum has no `impl` blocks: its built-in traits are claims, a trait
 // without methods it implements, and one with methods it cannot meet.
 TEST(TraitList, EnumLists) {
   expectOk(semaCheck(R"(trait Marker;
-enum Color is Marker and Copyable and Showable { Red, Green }
-enum Maybe<T> is Marker and Copyable { Just(v: T), Nothing }
+enum Color is Marker & Copyable & Showable { Red, Green }
+enum Maybe<T> is Marker & Copyable { Just(v: T), Nothing }
 fn mark<T is Marker>(t: T) -> int => 1;
 fn main() -> int {
   let m: Maybe<int> = Maybe::Just(1);
@@ -389,14 +389,14 @@ fn main() -> int {
 }
 )"));
   auto r = semaCheck(R"(trait Named { view fn name() -> Str; }
-enum Color is Named and Hashable { Red }
+enum Color is Named & Hashable { Red }
 fn main() -> int { return 0; }
 )");
   expectErrors(r, 2);
   expectAll(r, {":2:15: error: 'Color' is 'Named' but has no method 'name': "
                 "an enum has no methods yet (an 'impl' block is a class's or "
                 "a struct's)",
-                ":2:25: error: 'Color' is 'Hashable' but has no method "
+                ":2:23: error: 'Color' is 'Hashable' but has no method "
                 "'hash': an enum has no methods yet"});
   // Per instance.
   r = semaCheck(R"(enum Maybe<T> is Copyable { Just(v: T), Nothing }
@@ -543,14 +543,14 @@ class Node is Cloneable { v: int; }
 class Holder is Cloneable { n: Node; }
 class Shape is Cloneable { v: int; }
 class Circle extn Shape is Cloneable;
-class Sq extn Shape is Named and Cloneable { view fn name() -> Str => "sq"; }
+class Sq extn Shape is Named & Cloneable { view fn name() -> Str => "sq"; }
 final class Fin<T is Showable> extn Shape is Cloneable { w: T; }
 impl Fin<T> { fn __init__(w: T) { __super__(0); self.w = move w; } }
 class Q is Raisable { v: int; }
 impl Q { view fn message() -> Str => "q"; }
 struct R is Raisable { v: int; }
 impl R { view fn message() -> Str => "r"; }
-class W is Named and Raisable { view fn name() -> Str => "w"; }
+class W is Named & Raisable { view fn name() -> Str => "w"; }
 impl W { view fn message() -> Str => "w"; }
 errors E = Q | R | W;
 class Gen<T> is Cloneable { v: T; }
@@ -571,14 +571,14 @@ fn main() -> int {
 TEST(TraitList, AGenericEnumsNamesAreCheckedOnce) {
   const char *decls = R"(trait Conv<U> { view fn conv() -> U; }
 trait Tag;
-enum K<T> is Nope and int and Tag<int> and Conv and Conv<Nope2> and Tag { X(v: T) }
+enum K<T> is Nope & int & Tag<int> & Conv & Conv<Nope2> & Tag { X(v: T) }
 )";
   const std::string errors[] = {
       ":3:14: error: unknown trait 'Nope'",
-      ":3:23: error: 'int' is not a trait",
-      ":3:31: error: trait 'Tag' expects 0 type argument(s), got 1",
-      ":3:44: error: trait 'Conv' expects 1 type argument(s), got 0",
-      std::string(":3:53: error: type argument 1 of trait 'Conv' has ") +
+      ":3:21: error: 'int' is not a trait",
+      ":3:27: error: trait 'Tag' expects 0 type argument(s), got 1",
+      ":3:38: error: trait 'Conv' expects 1 type argument(s), got 0",
+      std::string(":3:45: error: type argument 1 of trait 'Conv' has ") +
           "unknown class type 'Nope2'",
   };
   for (const char *main :
@@ -604,7 +604,7 @@ enum K<T> is Nope and int and Tag<int> and Conv and Conv<Nope2> and Tag { X(v: T
 // arguments: listing one is said once, of the template.
 TEST(TraitList, AGenericClassClaimThatNoInstanceMeetsIsSaidOnce) {
   const char *decls =
-      R"(class G<T> is Copyable and ValueType and Sendable { v: T; }
+      R"(class G<T> is Copyable & ValueType & Sendable { v: T; }
 impl G<T> { fn __init__(v: T) { self.v = move v; } }
 )";
   for (const char *main :
@@ -615,7 +615,7 @@ impl G<T> { fn __init__(v: T) { self.v = move v; } }
     expectErrors(r, 2);
     expectAll(r, {":1:15: error: class 'G<T>' is not 'Copyable': a unique "
                   "reference is not Copyable",
-                  ":1:28: error: class 'G<T>' is not 'ValueType': a class is "
+                  ":1:26: error: class 'G<T>' is not 'ValueType': a class is "
                   "shared by reference, not held in place"});
   }
 }
@@ -624,15 +624,15 @@ impl G<T> { fn __init__(v: T) { self.v = move v; } }
 TEST(TraitList, TwiceByResolutionNamesBothEntries) {
   auto r = semaCheck(R"(trait Into<U> { view fn into() -> U; }
 trait Tag<U>;
-class Box<T> is Into<T> and Into<int> { v: T; }
+class Box<T> is Into<T> & Into<int> { v: T; }
 impl Box<T> { view fn into() -> int => 1; }
-enum F<T> is Tag<T> and Tag<int> { A(v: T) }
+enum F<T> is Tag<T> & Tag<int> { A(v: T) }
 fn main() -> int { let b = Box<int>(1); let f = F::A(1); return 0; }
 )");
-  expectAll(r, {":3:29: error: class 'Box<int>' lists 'Into<int>' twice "
+  expectAll(r, {":3:27: error: class 'Box<int>' lists 'Into<int>' twice "
                 "('Into<T>' and 'Into<int>'): a trait is named once in an "
                 "'is' list",
-                ":5:25: error: enum 'F<int>' lists 'Tag<int>' twice ('Tag<T>' "
+                ":5:23: error: enum 'F<int>' lists 'Tag<int>' twice ('Tag<T>' "
                 "and 'Tag<int>'): a trait is named once in an 'is' list"});
 }
 

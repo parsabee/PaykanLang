@@ -291,16 +291,16 @@ TEST(Traits, TheOldNameOfShowable) {
   auto r = semaCheck(R"(class A { n: int; }
 struct P { x: int; }
 fn show<T is Show>(v: view T) -> Str { return v.toString(); }
-fn both<T is Hashable and Show>(v: view T) -> Str { return v.toString(); }
+fn both<T is Hashable & Show>(v: view T) -> Str { return v.toString(); }
 fn ok<T is Showable>(v: view T) -> Str { return v.toString(); }
 impl Show for P { view fn text() -> Str { return "p"; } }
 class Box<T> { v: T; }
 impl Box<T is Show> { view fn text() -> Str { return "b"; } }
-impl Box<T is Hashable and Show<int>> { view fn more() -> Str { return "c"; } }
+impl Box<T is Hashable & Show<int>> { view fn more() -> Str { return "c"; } }
 fn main() -> int { return ok(A(1)).len(); }
 )");
   EXPECT_EQ(r.ErrorCount, 5) << r.Diagnostics;
-  for (const char *at : {":3:14:", ":4:27:", ":6:1:", ":8:15:", ":9:28:"})
+  for (const char *at : {":3:14:", ":4:25:", ":6:1:", ":8:15:", ":9:26:"})
     EXPECT_NE(r.Diagnostics.find(std::string(at) +
                                  " error: 'Show' is now 'Showable'\n"),
               std::string::npos)
@@ -702,7 +702,7 @@ class B extn A;
 impl B { fn __init__() { __super__(); } }
 class C { n: int; }
 impl C { fn __init__() { self.n = 0; } }
-fn greet<T is Named and Showable>(x: view T) -> Str { return x.name() + x.toString(); }
+fn greet<T is Named & Showable>(x: view T) -> Str { return x.name() + x.toString(); }
 fn conv<T, S is Into<T>>(s: view S) -> T { return s.into(); }
 fn bad<T is Nope>(x: T) {}
 fn main() -> int {

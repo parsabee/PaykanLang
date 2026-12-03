@@ -199,7 +199,7 @@ private:
   /// and after a type parameter's name its bounds (`<T is Named>`).  It is
   /// an identifier everywhere else.
   bool atWordIs();
-  /// `is Trait and Trait<Arg>...` into @p out (at `is`).
+  /// `is Trait & Trait<Arg>...` into @p out (at `is`).
   bool parseTraitList(std::vector<ast::Type *> &out);
   /// At the word `extn`: in a class's header, after its name and type
   /// parameters, it names the superclass (`class B extn A { ... }`).  It
@@ -229,7 +229,7 @@ private:
   };
   ast::FuncDecl *parseFuncDecl(FuncKind kind = FuncKind::Free);
   /// Type parameters and, given @p bounds, their bounds (`T is Showable
-  /// and Eq`).
+  /// & Eq`).
   bool parseTypeParamList(std::vector<const std::string *> &out,
                           ast::TypeParamBounds *bounds);
   /// @p untyped: null when a parameter may leave out its type (a named

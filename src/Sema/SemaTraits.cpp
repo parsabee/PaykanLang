@@ -1589,7 +1589,7 @@ std::string Sema::unmetBlockOf(const std::string &instName,
         continue;
       for (size_t j = 0; j < bounds[i].size(); ++j) {
         ast::Type *b = bounds[i][j];
-        header.append(j ? " and " : " is ").append(typeName(b));
+        header.append(j ? " & " : " is ").append(typeName(b));
         // (A built-in trait a bound may name takes no type arguments.)
         auto tr = namesBuiltinTrait(b) && !ast::isa<ast::GenericType>(b)
                       ? resolveTraitRef(b, subst, im->getLocation())
@@ -1799,9 +1799,9 @@ bool Sema::checkBounds(const ast::Decl *tmpl, const std::string &name,
   BranchWalk once(*this);
   bool ok = true;
   for (size_t i = 0; i < bounds.size() && i < args.size(); ++i) {
-    // A trait written twice (`G is Hashable and Hashable`) is one bound: an
+    // A trait written twice (`G is Hashable & Hashable`) is one bound: an
     // argument meets it or not once.  So is a bound written twice that does
-    // not resolve for the argument (`B is Conv<shared A> and Conv<shared A>`
+    // not resolve for the argument (`B is Conv<shared A> & Conv<shared A>`
     // with A = int): resolved once, it is reported once.
     std::vector<TraitRef> asked;
     std::vector<std::string> written;

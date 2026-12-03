@@ -30,7 +30,7 @@ constexpr const char *kOnlyFreeFunctionsUntyped =
 // well inside the 8 MiB main-thread stack even with a sanitizer's larger
 // frames.
 
-/// `<T is Named and Into<int>, U>`, the type parameters @p params with their
+/// `<T is Named & Into<int>, U>`, the type parameters @p params with their
 /// @p bounds as they are written, or nothing when there are none: a
 /// declaration's header in a message.
 std::string typeParamsSpelling(const std::vector<const std::string *> &params,
@@ -40,7 +40,7 @@ std::string typeParamsSpelling(const std::vector<const std::string *> &params,
     (out += i ? ", " : "<") += *params[i];
     if (i < bounds.size())
       for (size_t j = 0; j < bounds[i].size(); ++j)
-        (out += j ? " and " : " is ") += typeName(bounds[i][j]);
+        (out += j ? " & " : " is ") += typeName(bounds[i][j]);
   }
   return params.empty() ? out : out + ">";
 }
@@ -789,7 +789,7 @@ ImportDecl *Parser::parseImportDecl() {
 // between its name and type parameters and its `is` list, `{` or `;`, where
 // it names the superclass.  It is an identifier everywhere else.
 // typeParamList ::= typeParam ( "," typeParam )*
-// typeParam ::= IDENT ( "is" typeAnnotation ( "and" typeAnnotation )* )?
+// typeParam ::= IDENT ( "is" typeAnnotation ( "&" typeAnnotation )* )?
 //
 // `is` after a type parameter's name starts its bounds, as it starts a type
 // declaration's list after its header: a word of these two places only.
@@ -815,13 +815,13 @@ bool Parser::parseTypeParamList(std::vector<const std::string *> &out,
         if (!t)
           return false;
         traits.push_back(t);
-      } while (accept(Tok::KwAnd));
+      } while (accept(Tok::Amp));
       anyBound = true;
       // What may follow a bound, as after an `is` list's entry.
       if (!at(Tok::Comma) && !at(Tok::Greater)) {
         errorAtCurrent("expected '>' to close the type parameter list, ',' "
-                       "before another type parameter, or 'and' before "
-                       "another trait");
+                       "before another type parameter, or '&' before another "
+                       "trait");
         return false;
       }
     }
@@ -997,7 +997,7 @@ ClassDecl *Parser::parseClassDecl() {
   if (!expect(Tok::LBrace, traits.empty()
                                ? "to open the class body, or ';' for a class "
                                  "without one"
-                               : "to open the class body, 'and' before another "
+                               : "to open the class body, '&' before another "
                                  "trait, or ';' for a class without a body"))
     return nullptr;
   // `class B extn A {}`, or a body of comments only: a class with
@@ -1011,7 +1011,7 @@ ClassDecl *Parser::parseClassDecl() {
     if (!superName.empty())
       header += " extn " + superName;
     for (size_t i = 0; i < traits.size(); ++i)
-      (header += i ? " and " : " is ") += typeName(traits[i]);
+      (header += i ? " & " : " is ") += typeName(traits[i]);
     error(open, "class '" + std::string(name) +
                     "' has no fields or methods: write '" + header +
                     ";' without a body");
@@ -1082,7 +1082,7 @@ ClassDecl *Parser::parseClassDecl() {
   return cd;
 }
 
-// traitList ::= "is" typeAnnotation ( "and" typeAnnotation )*
+// traitList ::= "is" typeAnnotation ( "&" typeAnnotation )*
 //
 // `is` is a word of two places only, as `errors` is of the top level: a
 // type declaration's header, between its name, type parameters and
@@ -1124,7 +1124,7 @@ bool Parser::parseTraitList(std::vector<Type *> &out) {
     if (!t->getLocation().isValid())
       t = Ctx.make<ClassType>(span(start), intern(ast::typeName(t)), nullptr);
     out.push_back(t);
-  } while (accept(Tok::KwAnd));
+  } while (accept(Tok::Amp));
   return true;
 }
 
@@ -1172,7 +1172,7 @@ StructDecl *Parser::parseStructDecl() {
   SourceLocation open = cur().Loc;
   if (!expect(Tok::LBrace, traits.empty() ? "to open the struct body"
                                           : "to open the struct body, or "
-                                            "'and' before another trait"))
+                                            "'&' before another trait"))
     return nullptr;
   if (!enterNesting())
     return nullptr;
@@ -1245,7 +1245,7 @@ EnumDecl *Parser::parseEnumDecl() {
   if (atWordIs() && !parseTraitList(traits))
     return nullptr;
   if (!expect(Tok::LBrace, traits.empty() ? "to open the enum body"
-                                          : "to open the enum body, or 'and' "
+                                          : "to open the enum body, or '&' "
                                             "before another trait"))
     return nullptr;
 

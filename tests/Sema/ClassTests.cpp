@@ -2446,7 +2446,7 @@ fn drain(f: inout io::File) -> int {
   match f.readln() { l: Ok { return 1; } _ { return 0; } }
 }
 async fn send(f: io::File) -> int { return drain(f); }
-fn need<T is Sendable and Deinitializable>(x: view T) -> int { return 1; }
+fn need<T is Sendable & Deinitializable>(x: view T) -> int { return 1; }
 fn copies<T is Copyable>(x: view T) -> int { return 1; }
 fn main() -> int {
   a = io::stdin();

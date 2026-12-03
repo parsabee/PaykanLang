@@ -143,7 +143,7 @@ void ASTPrinter::visitTranslationUnit(TranslationUnit *node) {
   }
 }
 
-// Render `<T is Showable and Eq, U>` for a generic declaration's type
+// Render `<T is Showable & Eq, U>` for a generic declaration's type
 // parameters.
 static void printTypeParams(std::ostream &os,
                             const std::vector<const std::string *> &params,
@@ -155,15 +155,15 @@ static void printTypeParams(std::ostream &os,
     os << (i ? ", " : "") << *params[i];
     if (i < bounds.size())
       for (size_t j = 0; j < bounds[i].size(); ++j)
-        os << (j ? " and " : " is ") << typeName(bounds[i][j]);
+        os << (j ? " & " : " is ") << typeName(bounds[i][j]);
   }
   os << ">";
 }
 
-// Render ` is Named and Into<int>` for a declaration's `is` list.
+// Render ` is Named & Into<int>` for a declaration's `is` list.
 static void printTraitList(std::ostream &os, const std::vector<Type *> &list) {
   for (size_t i = 0; i < list.size(); ++i)
-    os << (i ? " and " : " is ") << typeName(list[i]);
+    os << (i ? " & " : " is ") << typeName(list[i]);
 }
 
 // -- Statements

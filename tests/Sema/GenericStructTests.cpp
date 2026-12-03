@@ -229,7 +229,7 @@ impl Named for NoName<T>;
 fn greet<T is Named>(x: view T) -> Str { return x.name(); }
 fn hashOf<T is Hashable>(x: view T) -> int { return x.hash(); }
 fn show<T is Showable>(x: view T) -> Str { return x.toString(); }
-fn twice<T is ValueType and Copyable>(x: T) -> (T, T) { return (x, x); }
+fn twice<T is ValueType & Copyable>(x: T) -> (T, T) { return (x, x); }
 fn main() -> int {
   h = H(2.5);
   g = H("s");

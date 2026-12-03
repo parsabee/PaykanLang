@@ -17,9 +17,11 @@ The layout:
   variant per line (a variant's fields, `B(x: int, s: Str)`, on its line).
 - A class's, struct's or enum's header with an `is` list, and a class's,
   trait's or impl block's without a body, is spaced one way, `class X<T is
-  A> extn Base is N and B {`, `class B extn A is T;`, `trait Tag;` and
+  A> extn Base is N & B {`, `class B extn A is T;`, `trait Tag;` and
   `impl Cloneable for Box<T is Cloneable>;`; one that does not fit breaks
-  before its `extn`, its `is` or an `and`.
+  before its `extn`, its `is` or a `&`.  A `&` that joins traits, in a
+  header or a type parameter's bounds (`<T is A & B>`), has a space on
+  each side.
 - A declaration or statement with a comment inside, or with a string
   literal split across lines (adjacent pieces, `"one "` then `"literal"` on
   the next line: docs/grammar.md), is kept as it was written.
@@ -110,14 +112,43 @@ NO_SPACE_AFTER = {"(", "["}
 NO_SPACE_BEFORE = {")", "]", ",", ";", "."}
 
 
+def trait_joins(toks):
+    """The indices of @p toks that are a `&` joining a type parameter's
+    bounds, `<T is A & B, U>`: in angle brackets right after a name, after
+    an `is` that follows a parameter's name, up to its `,` or `>`."""
+    out = set()
+    stack = []  # per open `<`: whether it is a type parameter list, bounded
+    for k, t in enumerate(toks):
+        if t.kind == "com":
+            continue
+        if t.text == "<":
+            stack.append([k and toks[k - 1].kind == "word", False])
+        elif t.text == ">" and stack:
+            stack.pop()
+        elif stack and stack[-1][0]:
+            if t.text == ",":
+                stack[-1][1] = False
+            elif t.kind == "word" and t.text == "is" and k >= 2 and \
+                    toks[k - 1].kind == "word" and \
+                    toks[k - 2].text in ("<", ","):
+                stack[-1][1] = True
+            elif t.text == "&" and stack[-1][1]:
+                out.add(k)
+    return out
+
+
 def flatten(toks):
     """@p toks (no comments) on one line: a single space where they had
-    spaces, or a line break between them where one belongs."""
+    spaces, or a line break between them where one belongs; and one on
+    each side of a `&` that joins a bound's traits."""
     out = []
     prev = None
-    for t in toks:
+    joins = trait_joins(toks)
+    for k, t in enumerate(toks):
         if prev is not None:
-            if t.nl:
+            if k in joins or k - 1 in joins:
+                out.append(" ")
+            elif t.nl:
                 if prev.text not in NO_SPACE_AFTER and \
                         t.text not in NO_SPACE_BEFORE:
                     out.append(" ")
@@ -137,15 +168,17 @@ HEADER_OPS = HEADER_TIGHT_BEFORE | HEADER_TIGHT_AFTER | {"->"}
 
 def header(toks):
     """A type declaration's header @p toks (no comments) on one line:
-    `class X<T is A and B> extn Base is Named and Into<int>`, nothing
+    `class X<T is A & B> extn Base is Named & Into<int>`, nothing
     inside a type argument list's angle brackets, a space after each comma
-    and around each word (`extn`, `is`, `and`)."""
+    and around each word (`extn`, `is`) and each `&`."""
     out = ""
     prev = None
     for t in toks:
         x = t.text
         if prev is not None:
-            if any(u.kind == "op" and u.text not in HEADER_OPS
+            if "&" in (x, prev.text):
+                out += " "
+            elif any(u.kind == "op" and u.text not in HEADER_OPS
                    for u in (t, prev)):
                 if t.ws or t.nl:
                     out += " "
@@ -331,15 +364,15 @@ LAST_RESORT = {"return", "if", "elif", "while", "for", "in", "match", "fn",
                "let", "view", "inout", ":", "native", "static", "pub"}
 
 
-TYPE_LIST_OPS = {",", "?", "(", ")", "[", "]", "->", "::", "<", ">", ";", "&"}
+TYPE_LIST_OPS = {",", "?", "(", ")", "[", "]", "->", "::", "<", ">", ";"}
 
 
 def type_list_spaces(toks):
     """The indices of the spaces of @p toks (kind, text pairs) inside a type
     argument list (`pick<Str, int>(...)`, `Box<Pair<A, B>>`): a `<` right
     after a name, up to the `>` that closes it, with only types between.  A
-    line never breaks there.  An `and` is no type: a bound's traits
-    (`<T is A and B>`) may break before it."""
+    line never breaks there.  An `and` or a `&` is no type: a bound's
+    traits (`<T is A & B>`) may break before their `&`."""
     inside = set()
     k = 0
     while k < len(toks):
@@ -369,11 +402,11 @@ def type_list_spaces(toks):
 
 def break_points(code):
     """(index, depth, priority) of each space of @p code where it may
-    break: 0 after a comma or `=`/`->`/`=>`, 1 before a binary operator, an
-    `and` that joins traits (after an `is`: `<T is A and B>`, `is A and B`)
-    or a class header's `extn` or `is` (`class B<T is A> extn Base is
-    Named`), 2 any other space, 9 after a keyword, a type annotation's `:`
-    or a header's `extn`.  None inside a type argument list."""
+    break: 0 after a comma or `=`/`->`/`=>`, 1 before a binary operator
+    (a `&` that joins traits among them: `<T is A & B>`, `is A & B`) or a
+    class header's `extn` or `is` (`class B<T is A> extn Base is Named`), 2
+    any other space, 9 after a keyword, a type annotation's `:` or a
+    header's `extn`.  None inside a type argument list."""
     toks = []   # (start, text, kind, depth)
     pos = depth = 0
     lexed = line_tokens(code)
@@ -385,8 +418,6 @@ def break_points(code):
             depth -= 1
         pos += len(text)
     typed = type_list_spaces(lexed)
-    first_is = next((k for k, t in enumerate(toks)
-                     if t[1] == "is" and t[2] == "word"), len(toks))
     # A type declaration's header: its `extn`, and its own `is` (outside
     # angle brackets, where a type parameter's bounds are).
     words = [t[1] for t in toks if t[2] == "word"]
@@ -419,8 +450,7 @@ def break_points(code):
             prio = 9
         elif prev[1] in AFTER:
             prio = 0
-        elif nxt[1] in BINARY or nxt[1] == "and" and k > first_is or \
-                ahead in header_words:
+        elif nxt[1] in BINARY or ahead in header_words:
             prio = 1
         else:
             prio = 2

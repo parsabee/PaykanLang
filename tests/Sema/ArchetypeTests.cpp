@@ -499,14 +499,14 @@ impl Box<T> { fn dup(x: T) -> (T, T) { return (x, x); } }
 class Need<U is Hashable> { u: U; }
 fn f<T is Hashable>(n: view Need<shared T>, x: T) -> (T, T) { return (x, x); }
 fn g<T is Cloneable>(xs: view T[]) -> (T, T) { let c = xs[0].clone(); return (c, c); }
-fn keys<K is Hashable and Copyable, V>(k: shared K, v: V) -> (V, V) { return (v, v); }
+fn keys<K is Hashable & Copyable, V>(k: shared K, v: V) -> (V, V) { return (v, v); }
 fn main() -> int { return 0; }
 )");
   expectErrors(r, {":4:48: error: 'T' is not 'Copyable'",
                    ":6:71: error: 'T' is not "
                    "'Copyable'",
                    ":7:79: error: 'T' is not 'Copyable'",
-                   ":8:79: error: 'V' is not 'Copyable'"});
+                   ":8:77: error: 'V' is not 'Copyable'"});
 }
 
 // An `impl` block's names are its own methods': another template's instance
@@ -709,10 +709,10 @@ TEST(Archetype, AStandInNamedLikeOneOfTheProgramsInstancesIsTheChecks) {
   // In a signature, with no `shared Str` to try (`ValueType`).
   expectCopiesAt(R"(import ::result as res;
 fn Result<T, E>(x: T, e: E) -> T { return x; }
-fn other<T is Copyable and ValueType, U>(r: view res::Result<T, int>, u: U) -> (U, U) { return (u, u); }
+fn other<T is Copyable & ValueType, U>(r: view res::Result<T, int>, u: U) -> (U, U) { return (u, u); }
 fn main() -> int { return Result<int, int>(1, 2); }
 )",
-                 "U", {":3:97", ":3:100"});
+                 "U", {":3:95", ":3:98"});
   // In a body.
   expectCopiesAt(R"(import ::result as res;
 fn Result<T, E>(x: T, e: E) -> T { return x; }
@@ -758,19 +758,19 @@ fn main() -> int { return Box<int>(3); }
   expectCopiesAt(R"(import ::memory as mem;
 fn Box<T>(x: T) -> T { return x; }
 class Holder<T is ValueType> { b: mem::Box<T>?; }
-fn one<T is Copyable and ValueType, U>(h: view Holder<T>, u: U) -> U { return u; }
-fn two<T is Copyable and ValueType, U>(h: view Holder<T>, u: U) -> (U, U) { return (u, u); }
+fn one<T is Copyable & ValueType, U>(h: view Holder<T>, u: U) -> U { return u; }
+fn two<T is Copyable & ValueType, U>(h: view Holder<T>, u: U) -> (U, U) { return (u, u); }
 fn main() -> int { return Box<int>(3); }
 )",
-                 "U", {":5:85", ":5:88"});
+                 "U", {":5:83", ":5:86"});
   expectCopiesAt(R"(import ::result as res;
 fn Result<T, E>(x: T, e: E) -> T { return x; }
 struct Holder<T> { r: res::Result<T, int>?; }
-fn one<T is Copyable and ValueType, U>(h: view Holder<T>, u: U) -> U { return u; }
-fn two<T is Copyable and ValueType, U>(h: view Holder<T>, u: U) -> (U, U) { return (u, u); }
+fn one<T is Copyable & ValueType, U>(h: view Holder<T>, u: U) -> U { return u; }
+fn two<T is Copyable & ValueType, U>(h: view Holder<T>, u: U) -> (U, U) { return (u, u); }
 fn main() -> int { return Result<int, int>(3, 4); }
 )",
-                 "U", {":5:85", ":5:88"});
+                 "U", {":5:83", ":5:86"});
   // A generic method's, in its own signature or in its owner's field.
   expectCopiesAt(R"(import ::memory as mem;
 fn Box<T>(x: T) -> T { return x; }
