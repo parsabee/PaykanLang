@@ -28,7 +28,7 @@ class Stats {
   }
 }
 
-impl Stats {
+implement Stats {
   fn __init__() { self.hits = 0; self.last = 0; }
 }
 
@@ -44,7 +44,7 @@ class Meter {
   }
 }
 
-impl Meter {
+implement Meter {
   fn __init__(start: inout int) {
     self.stats = Stats();
     self.step = start;

@@ -124,7 +124,7 @@ void Sema::warnMissingViewFns() {
   };
   // The declaration a family's method is, one for all the instances of a
   // template: the template's method of that name, of the class body or of
-  // the `impl` block that gives it, since two blocks with different bounds
+  // the `implement` block that gives it, since two blocks with different bounds
   // may each give one name, to the instances that meet them
   // (docs/language/13-generics.md).
   using Declared = std::tuple<const void *, std::string, const ast::ImplDecl *>;

@@ -11,7 +11,7 @@ class Box<T> {
   v: T;
 }
 
-impl Box<T> {
+implement Box<T> {
   fn __init__(v: T) { self.v = move v; }
 
   async view fn later<U is Sendable and Showable>(u: U) -> Str {
@@ -23,7 +23,7 @@ class Meter {
   base: int;
 }
 
-impl Meter {
+implement Meter {
   async view fn sized<U is Sendable and Showable>(u: U) -> int {
     return u.toString().len() + self.base;
   }

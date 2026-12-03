@@ -95,16 +95,16 @@ async fn same<T>(x: T) -> T { return x; }
     EXPECT_NE(dump.find(fn), std::string::npos) << fn << "\n" << dump;
 }
 
-// A method of a class or an `impl` block, a `static` one and a requirement of
-// a trait can be `async`.
+// A method of a class or an `implement` block, a `static` one and a requirement
+// of a trait can be `async`.
 TEST(AsyncFn, Methods) {
   const std::string c = "class C { n: int; }\n";
   for (const std::string &src :
        {std::string("class C { n: int; async fn f() -> int { return 1; } }\n"),
         std::string(
             "class C { n: int; async view fn f() -> int { return 1; } }\n"),
-        c + "impl C { async fn f() -> int { return 1; } }\n",
-        c + "impl C { static async fn f() -> int { return 1; } }\n",
+        c + "implement C { async fn f() -> int { return 1; } }\n",
+        c + "implement C { static async fn f() -> int { return 1; } }\n",
         std::string("trait T { async fn f() -> int; }\n")})
     EXPECT_TRUE(parse(src).Ok) << src;
 }
@@ -117,7 +117,7 @@ TEST(AsyncFn, WhereAsyncCanBeWritten) {
        "unexpected 'async'; expected 'fn' after 'async'"},
       {"view async fn f() -> int { return 1; }",
        "unexpected 'view'; expected 'import', 'class', 'struct', 'enum', "
-       "'trait', 'impl' or 'fn' at top level"},
+       "'trait', 'implement' or 'fn' at top level"},
       {"async class C;", "unexpected 'async'; expected 'fn' after 'async'"},
       {"async native fn f() -> int = \"f\";",
        "unexpected 'async'; expected 'fn' after 'async'"},
@@ -126,7 +126,7 @@ TEST(AsyncFn, WhereAsyncCanBeWritten) {
       {"async fn<T> f(x: T) -> T { return x; }",
        "unexpected '<'; expected a function name after 'fn'"},
       {"class C { n: int; }\n"
-       "impl C { async static fn f() -> int { return 1; } }",
+       "implement C { async static fn f() -> int { return 1; } }",
        "unexpected 'async'; expected 'static async fn': 'static' comes first"},
       {"class C { n: int; shared async fn f() -> int { return 1; } }",
        "unexpected 'shared'; expected a field ('name: Type;') or a method "
@@ -270,7 +270,7 @@ TEST(ParallelFor, OnlyBeforeFor) {
     expectRejected(inMain(c[0]), c[1]);
   expectRejected(atTopLevel("parallel for i in 0..10 { }"),
                  "unexpected 'parallel'; expected 'import', 'class', "
-                 "'struct', 'enum', 'trait', 'impl', 'fn', 'native' or "
+                 "'struct', 'enum', 'trait', 'implement', 'fn', 'native' or "
                  "'errors' at top level");
 }
 

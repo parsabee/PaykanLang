@@ -310,7 +310,7 @@ bool Sema::rejectTopLevelTypePrivate(ast::TranslationUnit *tu) {
       error(fn->getLocation(),
             std::string("'") + names::kMethodInitModulePrivate +
                 "' is the initializer of a class or a struct, private to its "
-                "module; it goes in an 'impl' block");
+                "module; it goes in an 'implement' block");
       ok = false;
       return;
     }

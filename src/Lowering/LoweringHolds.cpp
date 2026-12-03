@@ -1584,7 +1584,7 @@ void ModuleLowering::EffectScan::methodCall(ast::MethodCallExpr *mc) {
       unknown();
     return;
   }
-  // A class's method: an `impl` one is the one the call runs.
+  // A class's method: an `implement` one is the one the call runs.
   const ast::MethodDecl *md = ct->findMethod(name);
   if (md && md->isImpl()) {
     ast::ClassType *owner = ct->implOwner(name);

@@ -146,6 +146,23 @@ TEST(Lexer, ErrorResultKeywords) {
   EXPECT_EQ(d.Lines[5], "1:32-1:33 NOT !");
 }
 
+// `impl` is no keyword, and `implement`, which spells a block, is a word
+// where a declaration starts only: both are identifiers, and so are `is`
+// and `extends`.
+TEST(Lexer, BlockAndHeaderWordsAreIdentifiers) {
+  auto d = dump("impl implement implements is extends");
+  ASSERT_EQ(d.Lines.size(), 6u);
+  EXPECT_EQ(d.Lines[0], "1:1-1:5 IDENT impl");
+  EXPECT_EQ(d.Lines[1], "1:6-1:15 IDENT implement");
+  EXPECT_EQ(d.Lines[2], "1:16-1:26 IDENT implements");
+  EXPECT_EQ(d.Lines[3], "1:27-1:29 IDENT is");
+  EXPECT_EQ(d.Lines[4], "1:30-1:37 IDENT extends");
+  for (const char *w : {"impl", "implement", "is", "extends"}) {
+    EXPECT_FALSE(paykan::frontend::isKeyword(w)) << w;
+    EXPECT_TRUE(paykan::frontend::isIdentifier(w)) << w;
+  }
+}
+
 TEST(Lexer, NumberLiterals) {
   auto d = dump("1 1.5 1. 1e5 1.e5 1E+2 2e-3 1e 1.5e");
   std::vector<std::string> expected = {

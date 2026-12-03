@@ -58,8 +58,8 @@ fn twice(f: (int) -> int) -> (int) -> int { return fn(x: int) -> int { return f(
 class Button { label: Str; onClick: (Str) -> void; }
 struct Op { name: Str; run: (int, int) -> int; }
 class Box<T> { v: T; view fn get() -> view T { return self.v; } }
-impl Box<T> { fn __init__(v: T) { self.v = move v; } }
-impl Op { static fn plus() -> (int, int) -> int { return fn(a: int, b: int) -> int { return a + b; }; } }
+implement Box<T> { fn __init__(v: T) { self.v = move v; } }
+implement Op { static fn plus() -> (int, int) -> int { return fn(a: int, b: int) -> int { return a + b; }; } }
 fn bump(n: inout int) { n = n + 1; }
 fn main() -> int {
   n = 10;
@@ -147,7 +147,7 @@ TEST(FunctionType, QualifiedNamesThatAreNotValues) {
   auto r = semaCheck(R"(import ::io;
 import ::collections as col;
 class C { x: int; }
-impl C { static fn make() -> C { return C(1); } }
+implement C { static fn make() -> C { return C(1); } }
 fn g<T>(x: T) -> T => x;
 fn main() -> int {
   a = io::println;
@@ -268,7 +268,7 @@ class C {
   fn good() -> () -> int { return fn() -> int { return self.x; }; }
   fn change() -> () -> void { return fn() { self.x = self.x + 1; }; }
 }
-impl P { fn m() -> () -> int { return fn() -> int { return self.x; }; } }
+implement P { fn m() -> () -> int { return fn() -> int { return self.x; }; } }
 fn f(v: view Str, k: inout int, xs: view int[]) -> () -> int {
   loc: view = v;
   g = fn() -> int { return v.len(); };
@@ -425,9 +425,9 @@ fn mapAll<T, U>(xs: view T[], f: (view T) -> U) -> U {
   return f(xs[0]);
 }
 class Handler<T> { on: (T) -> T; }
-impl Handler<T> { fn __init__(on: (T) -> T) { self.on = move on; } view fn run(x: T) -> T { return self.on(move x); } }
+implement Handler<T> { fn __init__(on: (T) -> T) { self.on = move on; } view fn run(x: T) -> T { return self.on(move x); } }
 class Box<T> { v: T; view fn same(o: view T) -> bool { return self.v == o; } }
-impl Box<T> { fn __init__(v: T) { self.v = move v; } }
+implement Box<T> { fn __init__(v: T) { self.v = move v; } }
 fn main() -> int {
   n = mapAll([1, 2], fn(x: view int) -> int { return x + 1; });
   h = Handler(fn(s: Str) -> Str { return s + "!"; });

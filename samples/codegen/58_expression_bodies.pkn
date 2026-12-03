@@ -26,7 +26,7 @@ struct V {
   y: int;
 }
 
-impl V {
+implement V {
   static fn origin() => V(0, 0);
   fn shifted(dy: int) -> V => V(self.x, self.y + dy);
   view fn sum() -> int => self.x + self.y;

@@ -17,7 +17,7 @@ class Box {
   view fn total() -> int { return self.origin.sum(); }
 }
 
-impl Box {
+implement Box {
   fn __init__(p: point::Point) { self.origin = move p; }
 }
 

@@ -7,19 +7,19 @@ The layout:
   spills onto the next rows, CONT deeper.
 - A function's declaration is on one line (one that does not fit has its
   parameters aligned after its `(`), its body on the lines that follow.
-- In a class, struct, impl or trait, a method whose whole definition fits
-  on one line is written there, its body aligned with the others' at the
-  column after the longest such declaration.  One whose body would fit
+- In a class, struct, `implement` block or trait, a method whose whole
+  definition fits on one line is written there, its body aligned with the
+  others' at the column after the longest such declaration.  One whose body would fit
   there but not beside its declaration has the body on the next line, at
   that column.  Any other method is written out on the lines that follow.
 - A class's or struct's fields are on lines of their own.
 - An enum is on one line when it fits in COL (40) characters, else one
   variant per line (a variant's fields, `B(x: int, s: Str)`, on its line).
 - A class's, struct's or enum's header with an `is` list, and a class's,
-  trait's or impl block's without a body, is spaced one way, `class X<T is
-  A> extends Base is N and B {`, `class B extends A is T;`, `trait Tag;` and
-  `impl Cloneable for Box<T is Cloneable>;`; one that does not fit breaks
-  before its `extends`, its `is` or an `and`.
+  trait's or `implement` block's without a body, is spaced one way, `class
+  X<T is A> extends Base is N and B {`, `class B extends A is T;`, `trait
+  Tag;` and `implement Cloneable for Box<T is Cloneable>;`; one that does not
+  fit breaks before its `extends`, its `is` or an `and`.
 - A declaration or statement with a comment inside, or with a string
   literal split across lines (adjacent pieces, `"one "` then `"literal"` on
   the next line: docs/grammar.md), is kept as it was written.
@@ -529,11 +529,12 @@ class Formatter:
             self.tok(i + 1).kind == "str" and self.tok(i + 1).nl > 0
 
     def kind(self, item):
-        """fn, type (struct/class), enum, impl (impl/trait) or stmt."""
+        """fn, type (struct/class), enum, impl (an `implement` block or a
+        trait) or stmt."""
         for p in item.parts:
             if isinstance(p, Block):
                 break
-            for i in p:
+            for k, i in enumerate(p):
                 w = self.tok(i).text
                 if w in MODIFIERS:
                     continue
@@ -543,10 +544,19 @@ class Formatter:
                     return "type"
                 if w == "enum":
                     return "enum"
-                if w in ("impl", "trait"):
+                if w == "trait" or (w == "implement" and self.starts_block(p, k)):
                     return "impl"
                 return "stmt"
         return "stmt"
+
+    def starts_block(self, run, k):
+        """Whether the word `implement` at @p k of @p run starts a block, as
+        the parser reads it where a declaration starts: a type's name or `!`
+        follows (anywhere else `implement` is a name)."""
+        if k + 1 >= len(run):
+            return False
+        t = self.tok(run[k + 1])
+        return t.text == "!" or t.kind == "word"
 
     def flat_run(self, run):
         return flatten([self.tok(i) for i in run])
@@ -647,7 +657,7 @@ class Formatter:
     def simple(self, item, ind, kind):
         if kind in ("type", "impl"):
             # A declaration without a body: `class B extends A is T;`,
-            # `trait Tag;`, `impl Cloneable for Box<T is Cloneable>;`.
+            # `trait Tag;`, `implement Cloneable for Box<T is Cloneable>;`.
             return best_rows(header(self.span(item)), ind, ind + CONT)
         flat = flatten(self.span(item))
         if ind + len(flat) <= WIDTH:

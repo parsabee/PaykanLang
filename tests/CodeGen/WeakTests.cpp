@@ -19,7 +19,7 @@ TEST(Weak, LocalsReadNoneOnceTheObjectIsGone) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     class Node { value: int; }
-    impl Node { fn __init__(v: int) { self.value = v; } }
+    implement Node { fn __init__(v: int) { self.value = v; } }
     fn show(w: view Node?) -> Str {
       match w { p: Node { return Str(p.value); } None { return "gone"; } }
     }
@@ -66,7 +66,7 @@ TEST(Weak, FieldsBreakCycles) {
       first: shared mutable Node?;
       next: shared mutable Node?;
     }
-    impl Node {
+    implement Node {
       fn __init__(name: Str) {
         self.name = move name; self.parent = None; self.first = None; self.next = None;
       }
@@ -114,7 +114,7 @@ TEST(Weak, LambdasCaptureWeakly) {
       label: Str;
       onClick: () -> Str;
     }
-    impl Button {
+    implement Button {
       fn __init__(label: Str) {
         self.label = move label;
         self.onClick = fn() -> Str { return "unwired"; };
@@ -186,12 +186,12 @@ TEST(Weak, PassedReturnedAndStored) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     class P { v: int; }
-    impl P { fn __init__(v: int) { self.v = v; } }
+    implement P { fn __init__(v: int) { self.v = v; } }
     fn take(p: shared P?) -> Str { match p { q: P { return Str(q.v); } None { return "none"; } } }
     fn look(p: view P?) -> Str { match p { q: P { return Str(q.v); } None { return "none"; } } }
     fn pass(p: shared P?) -> shared P? { return p; }
     class Holder { item: shared P?; peek: weak P?; }
-    impl Holder { fn __init__() { self.item = None; self.peek = None; } }
+    implement Holder { fn __init__() { self.item = None; self.peek = None; } }
     fn main() -> int {
       x: shared = P(5);
       w: weak = x;
@@ -223,11 +223,11 @@ TEST(Weak, InheritedAndGenericFields) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     class Base { owner: weak Base?; }
-    impl Base { fn __init__() { self.owner = None; } }
+    implement Base { fn __init__() { self.owner = None; } }
     class Derived extends Base { tag: Str; }
-    impl Derived { fn __init__(t: Str) { __super__(); self.tag = move t; } }
+    implement Derived { fn __init__(t: Str) { __super__(); self.tag = move t; } }
     class Cell<T> { value: T; next: weak Cell<T>?; }
-    impl Cell<T> { fn __init__(v: T) { self.value = move v; self.next = None; } }
+    implement Cell<T> { fn __init__(v: T) { self.value = move v; self.next = None; } }
     fn main() -> int {
       d: mutable = Derived("d");
       e: shared = Derived("e");
@@ -257,7 +257,7 @@ TEST(Weak, LoopsAndEarlyExits) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     class P { v: int; }
-    impl P { fn __init__(v: int) { self.v = v; } }
+    implement P { fn __init__(v: int) { self.v = v; } }
     fn find(limit: int) -> shared P? {
       i = 0;
       while i < 10 {
@@ -291,7 +291,7 @@ TEST(Weak, CursorInAViewMethod) {
   auto r = compileAndRun(R"(import ::io;
     class Node { v: int; next: shared Node?; }
     class Chain { head: shared Node?; }
-    impl Chain {
+    implement Chain {
       fn __init__() { self.head = None; }
       fn push(v: int) { self.head = Node(v, self.head); }
       view fn sum() -> int {

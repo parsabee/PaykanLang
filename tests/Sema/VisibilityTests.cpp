@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Sema tests: private names (docs/design/visibility.md).  A `__` field or
 // method is its class's or struct's own, reachable from that type's
-// methods, `impl` blocks, trait impls and `static fn`s only; a `_` name is
+// methods, `implement` blocks, trait impls and `static fn`s only; a `_` name is
 // its module's own, and a public declaration cannot name a `_` type.  Module
 // privacy across an import is tested through the driver
 // (tests/Driver/PkmTests.cpp, Pkm.PrivateNamesAreTheModulesOwn).
@@ -29,16 +29,16 @@ class Counter {
   view fn value() -> int { return self.__count; }
   fn __bump(by: int) { self.__count = self.__count + by; }
 }
-impl Counter {
+implement Counter {
   static fn make(n: int) -> Counter { c: mutable = Counter(0, n); c.__count = 1; c.__bump(1); return c; }
   fn reset() { self.__count = 0; }
   fn copyFrom(o: view Counter) { self.__count = o.__count; }
   shared view fn later() -> (int) -> int { me: weak = self; return fn(d: int) -> int { match me { m: Counter { return m.__count + d; } None { return d; } } }; }
 }
 trait Named { view fn name() -> Str; }
-impl Named for Counter { view fn name() -> Str { return "C" + Str(self.__count); } }
+implement Named for Counter { view fn name() -> Str { return "C" + Str(self.__count); } }
 struct P { __x: int; y: int; }
-impl P {
+implement P {
   fn __set(v: int) { self.__x = v; }
   fn bump() { self.__set(self.__x + 1); }
   view fn x() -> int { return self.__x; }
@@ -47,7 +47,7 @@ impl P {
 class _Node { v: int; next: _Node?; }
 fn _helper(n: view _Node) -> int { return n.v; }
 class Box<T is Copyable> { __v: T; view fn get() -> T { return self.__v; } fn set(v: T) { self.__v = v; } }
-impl Box<T> { fn __init__(v: T) { self.__v = v; } fn take(o: Box<T>) { self.__v = o.__v; } }
+implement Box<T> { fn __init__(v: T) { self.__v = v; } fn take(o: Box<T>) { self.__v = o.__v; } }
 fn main() -> int {
   c: mutable = Counter::make(3);
   c.tick();
@@ -73,7 +73,7 @@ class Counter {
   fn tick() { self.__count = self.__count + 1; }
   fn __secret() -> int { return self.__count; }
 }
-impl Counter { static fn __make() -> Counter { return Counter(0); } }
+implement Counter { static fn __make() -> Counter { return Counter(0); } }
 class Sub extends Counter {
   fn peek() -> int { return self.__count; }
   fn poke() { self.__secret(); }
@@ -123,7 +123,7 @@ class Pub {
   fn get() -> _Hidden { return self.h; }
   fn __peek() -> _Hidden { return self.h; }
 }
-impl Pub { fn __init__(h: _Hidden) { self.h = h; self.__mine = h; } }
+implement Pub { fn __init__(h: _Hidden) { self.h = h; self.__mine = h; } }
 fn _mk() -> _Hidden { return _Hidden(2); }
 class _Holder { h: _Hidden; fn get() -> _Hidden { return self.h; } }
 fn main() -> int { return take(make(), 1).len(); }
@@ -154,13 +154,13 @@ TEST(Visibility, ReservedNamesAreNotPrivateAndUnderscoreMembersAreTheModules) {
   // `_x` is reachable anywhere in its module: a subclass, a free function.
   auto r = semaCheck(R"(
 class C { _x: int; __y: int; }
-impl C {
+implement C {
   fn __init__(x: int) { self._x = x; self.__y = x; }
   fn __repr() -> int { return self.__y; }
 }
 class D extends C { view fn x() -> int { return self._x + self._half(); } }
-impl C { view fn _half() -> int { return self._x / 2; } static fn _one() -> C { return C(1); } }
-impl D { fn __init__() { __super__(7); } }
+implement C { view fn _half() -> int { return self._x / 2; } static fn _one() -> C { return C(1); } }
+implement D { fn __init__() { __super__(7); } }
 struct S { _n: int; }
 fn main() -> int {
   c = C::_one();
@@ -181,7 +181,7 @@ TEST(Visibility, AnInstantiationsMethodsAreTheTemplates) {
   // methods: both are the template's code.
   auto r = semaCheck(R"(
 class Box<T> { __v: T; }
-impl Box<T> {
+implement Box<T> {
   fn __init__(v: T) { self.__v = move v; }
   fn get() -> T { return self.__v.clone(); }
   view fn sameAs(o: view Box<int>) -> bool { return o.__v == 1; }
@@ -224,22 +224,22 @@ fn main() -> int { return 0; }
 TEST(Visibility, ModulePrivateInitializerIsTheModulesOwn) {
   auto r = semaCheck(R"(
 class Conn { __h: int; }
-impl Conn {
+implement Conn {
   fn ___init__(h: int) { self.__h = h; }
   static fn open(h: int) -> Conn { return Conn(h); }
   view fn h() -> int { return self.__h; }
 }
 class Sub extends Conn;
-impl Sub { fn __init__() { __super__(9); } }
+implement Sub { fn __init__() { __super__(9); } }
 class Pool { c: Conn; }
-impl Pool { fn __init__() { self.c = Conn(1); } fn renew() { self.c = Conn(2); } }
+implement Pool { fn __init__() { self.c = Conn(1); } fn renew() { self.c = Conn(2); } }
 struct P { x: int; }
-impl P {
+implement P {
   fn ___init__(x: int) { self.x = x; }
   static fn origin() -> P { return P(0); }
 }
 class Box<T> { v: T; }
-impl Box<T> { fn ___init__(v: T) { self.v = move v; } }
+implement Box<T> { fn ___init__(v: T) { self.v = move v; } }
 fn boxOf(v: Str) -> Box<Str> { return Box<Str>(move v); }
 fn mk() -> Conn { return Conn(3); }
 fn main() -> int {
@@ -258,7 +258,7 @@ fn main() -> int {
 
   auto bad = semaCheck(R"(
 class Twice { n: int; }
-impl Twice {
+implement Twice {
   fn __init__(n: int) { self.n = n; }
   fn ___init__(n: int) { self.n = n; }
 }
@@ -267,5 +267,5 @@ fn main() -> int { return 0; })");
   EXPECT_FALSE(bad.Ok);
   expectAll(bad, {"class 'Twice' already has a method '__init__'",
                   "'___init__' is the initializer of a class or a struct, "
-                  "private to its module; it goes in an 'impl' block"});
+                  "private to its module; it goes in an 'implement' block"});
 }

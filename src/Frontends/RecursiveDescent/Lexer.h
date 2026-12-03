@@ -36,7 +36,6 @@ enum class Tok : uint8_t {
   KwMatch,
   KwFn,
   KwNative,
-  KwImpl,
   KwStatic,
   KwTrait,
   KwStruct,

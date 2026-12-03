@@ -151,7 +151,7 @@ class Task {
   done: bool;
 }
 
-impl Task {
+implement Task {
   fn __init__(title: Str, done: bool) { self.title = move title; self.done = done; }
 }
 
@@ -311,7 +311,7 @@ class Range {
   view fn get() -> (int, int) { return self.bounds; }   // returned as a copy
 }
 
-impl Range {
+implement Range {
   fn __init__(lo: int, hi: int) { self.bounds = (lo, hi); }
 }
 
@@ -320,7 +320,7 @@ class Box<T> {
   view fn get() -> view T { return self.v; }
 }
 
-impl Box<T> {
+implement Box<T> {
   fn __init__(v: T) { self.v = move v; }
 }
 

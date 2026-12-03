@@ -80,7 +80,7 @@ final class Entry {
   }
 }
 
-impl Entry {
+implement Entry {
   fn __init__(k: Str, v: float) { self.key = move k; self.value = v; }
 }
 
@@ -164,6 +164,6 @@ class HashMap {
   }
 }
 
-impl HashMap {
+implement HashMap {
   fn __init__() { self.buckets = heads(); self.size = 0; }
 }

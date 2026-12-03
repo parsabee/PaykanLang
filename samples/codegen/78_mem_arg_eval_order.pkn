@@ -55,7 +55,7 @@ struct Pair {
   q: P;
 }
 
-impl Pair {
+implement Pair {
   fn bumpQ() -> int { self.q = P(7); return 0; }
 }
 
@@ -63,7 +63,7 @@ struct Counter {
   k: int;
 }
 
-impl Counter {
+implement Counter {
   view fn get(x: int) -> int => self.k;
 }
 
@@ -108,7 +108,7 @@ class Base {
   p: P;
 }
 
-impl Base {
+implement Base {
   fn __init__(p: P, x: int) { self.p = p; }
 }
 
@@ -116,7 +116,7 @@ class Derived extends Base {
   y: int;
 }
 
-impl Derived {
+implement Derived {
   fn __init__(h: shared mutable Holder) {
     __super__(h.p, reset(h));
     self.y = 0;
@@ -132,7 +132,7 @@ struct Slot {
   q: P;
 }
 
-impl Slot {
+implement Slot {
   fn slot() -> inout P { return self.p; }
 }
 
@@ -168,7 +168,7 @@ class Kept {
   s: Str;
 }
 
-impl Kept {
+implement Kept {
   fn __init__(ss: view Str[], x: int) { self.s = ss[1] + ""; }
 }
 
@@ -191,7 +191,7 @@ class Boxed {
   w: Wrap;
 }
 
-impl Boxed {
+implement Boxed {
   fn viaLocal() -> int { q: inout = self.p; q = P(9); return 0; }
   fn viaArm() -> int {
     match self.e {
@@ -207,7 +207,7 @@ class Ticker {
   t: int;
 }
 
-impl Ticker {
+implement Ticker {
   fn next() -> int { self.t = self.t + 1; return self.t; }
 }
 

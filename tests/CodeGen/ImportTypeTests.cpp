@@ -31,9 +31,9 @@ TEST(Module, MethodReturnsModuleLocalClass) {
 
   writeTempFile(tmpDir.string(), "lib.pkn", R"(
 class A { v: int; }
-impl A { fn __init__() { self.v = 7; } }
+implement A { fn __init__() { self.v = 7; } }
 class B { view fn make() -> A { return A(); } }
-impl B { fn __init__() {} }
+implement B { fn __init__() {} }
 fn mk() -> A { return A(); }
 )");
   auto mainPath = writeTempFile(tmpDir.string(), "main.pkn", R"(
@@ -61,7 +61,7 @@ TEST(Module, MethodSignaturesWithEnumAndArrayOfLocalClass) {
   writeTempFile(tmpDir.string(), "lib.pkn", R"(
 enum Kind { Small, Big }
 class Item { v: int; }
-impl Item { fn __init__(v: int) { self.v = v; } }
+implement Item { fn __init__(v: int) { self.v = v; } }
 class Bag {
   kind: Kind;
   first: Item;
@@ -69,7 +69,7 @@ class Bag {
   view fn kindOf() -> Kind { return self.kind; }
 }
 
-impl Bag {
+implement Bag {
   fn __init__() { self.kind = Kind::Big; self.first = Item(10); }
 }
 fn total(xs: view Item[]) -> int {
@@ -107,8 +107,8 @@ TEST(Module, TransitiveClassFlowsThroughSignature) {
 
   writeTempFile(tmpDir.string(), "leaf.pkn", R"(
 class Thing { v: int; view fn twice() -> int { return self.v + self.v; } }
-impl Thing { fn __init__(v: int) { self.v = v; } }
-impl Cloneable for Thing;
+implement Thing { fn __init__(v: int) { self.v = v; } }
+implement Cloneable for Thing;
 )");
   writeTempFile(tmpDir.string(), "mid.pkn", R"(
 import leaf;
@@ -117,7 +117,7 @@ class Wrap {
   fn get() -> leaf::Thing { return self.t.clone(); }
 }
 
-impl Wrap {
+implement Wrap {
   fn __init__() { self.t = leaf::Thing(21); }
 }
 )");

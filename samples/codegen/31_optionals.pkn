@@ -19,7 +19,7 @@ class Node {
   next: shared Node?;          // implicitly None — no assignment in __init__
 }
 
-impl Node {
+implement Node {
   fn __init__(x: int) { self.v = x; }
 }
 

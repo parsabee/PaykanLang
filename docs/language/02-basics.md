@@ -8,7 +8,7 @@ manager that the following chapters build up.
 ## Program Structure
 
 - A Paykan program is a list of **top-level declarations**: imports, classes, structs,
-  enums, traits, `impl` blocks and functions (`native fn`s included). There are no top-level
+  enums, traits, `implement` blocks and functions (`native fn`s included). There are no top-level
   statements.
 - Execution begins at `main`, which must return `int`. Its return value becomes the process
   exit code. `main` may optionally take the command-line arguments as
@@ -284,7 +284,7 @@ class Account {
   balance: int;
 }
 
-impl Account {
+implement Account {
   fn __init__() { self.balance = 0; }
 }
 
@@ -549,7 +549,7 @@ first: int = p.0;                   // element access
 `struct Name { field: Type; ... }` declares a value type with named fields. Like a tuple,
 a struct is held in its variable (or field, or array element) and copied on assignment
 (moved when it holds a move-only value); unlike a tuple's elements, its fields are named and can be assigned in place. A struct has
-no superclass and no vtable; its methods come from `impl` blocks. See
+no superclass and no vtable; its methods come from `implement` blocks. See
 [Structs](11-structs.md).
 
 ```pkn

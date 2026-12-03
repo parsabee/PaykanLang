@@ -3,9 +3,9 @@
 // Sema tests: declarations written with `;` in place of their body
 // (docs/language/06-traits.md, "Marker traits"; docs/language/05-classes.md,
 // "A class without a body").  A trait with no methods, `trait Tag;`, an
-// `impl ... for` block that adds none, `impl Tag for A;`, and a class with no
-// fields and no methods, `class B extends A;`, are checked as the empty bodies
-// they stand for were.
+// `implement ... for` block that adds none, `implement Tag for A;`, and a class
+// with no fields and no methods, `class B extends A;`, are checked as the empty
+// bodies they stand for were.
 
 #include "TestUtils.h"
 #include <gtest/gtest.h>
@@ -27,9 +27,9 @@ class A {
 }
 class B extends A;
 final class C extends A is Keyed<Str>;
-impl Tag for A;
-impl Named for A;
-impl Keyed<int> for B;
+implement Tag for A;
+implement Named for A;
+implement Keyed<int> for B;
 fn tagged<T is Tag and Named>(x: view T) -> Str => x.name();
 fn keyed<T is Keyed<int>>(x: view T) -> int => 1;
 fn byName<T is Keyed<Str>>(x: view T) -> int => 2;
@@ -59,7 +59,7 @@ fn main() -> int { return tagged(D(1)); }
   r = semaCheck(R"(
 trait Named { view fn name() -> Str; }
 class D { n: int; }
-impl Named for D;
+implement Named for D;
 fn main() -> int { return 0; }
 )");
   EXPECT_FALSE(r.Ok);
@@ -69,14 +69,14 @@ fn main() -> int { return 0; }
       << r.Diagnostics;
 }
 
-// `impl Cloneable for X;` derives `clone`, for the instances a bounded
+// `implement Cloneable for X;` derives `clone`, for the instances a bounded
 // block names only; one that cannot derive it says so in the `;` form.
 TEST(EmptyBody, CloneableWithoutABody) {
   auto r = semaCheck(R"(
 class Box<T> { v: T; }
-impl Cloneable for Box<T is Cloneable>;
+implement Cloneable for Box<T is Cloneable>;
 class Note { text: Str; }
-impl Cloneable for Note;
+implement Cloneable for Note;
 fn main() -> int {
   let b = Box(1).clone();
   let n = Note("x").clone();
@@ -86,7 +86,7 @@ fn main() -> int {
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
   r = semaCheck(R"(
 class Box<T> { v: T; }
-impl Cloneable for Box<T is Cloneable>;
+implement Cloneable for Box<T is Cloneable>;
 class Plain { n: int; }
 fn main() -> int {
   let b = Box(Plain(1)).clone();
@@ -94,41 +94,43 @@ fn main() -> int {
 }
 )");
   EXPECT_FALSE(r.Ok);
-  EXPECT_NE(r.Diagnostics.find("no method 'clone' on type 'Box<Plain>': "
-                               "'clone' is in 'impl Cloneable for Box<T is "
-                               "Cloneable>', and 'Plain' is not 'Cloneable'"),
-            std::string::npos)
+  EXPECT_NE(
+      r.Diagnostics.find("no method 'clone' on type 'Box<Plain>': "
+                         "'clone' is in 'implement Cloneable for Box<T is "
+                         "Cloneable>', and 'Plain' is not 'Cloneable'"),
+      std::string::npos)
       << r.Diagnostics;
   r = semaCheck(R"(
 class Plain { n: int; }
 class Holder { p: Plain; }
-impl Cloneable for Holder;
+implement Cloneable for Holder;
 fn main() -> int { return 0; }
 )");
   EXPECT_FALSE(r.Ok);
-  EXPECT_NE(r.Diagnostics.find("'impl Cloneable for Holder;' cannot derive "
-                               "'clone': its field 'p' ('Plain') has no "
-                               "clone"),
-            std::string::npos)
+  EXPECT_NE(
+      r.Diagnostics.find("'implement Cloneable for Holder;' cannot derive "
+                         "'clone': its field 'p' ('Plain') has no "
+                         "clone"),
+      std::string::npos)
       << r.Diagnostics;
 }
 
-// `impl !Sendable for X;` is the standard library's; another trait is not
+// `implement !Sendable for X;` is the standard library's; another trait is not
 // opted out of, and the advice shows the `;` form.
 TEST(EmptyBody, NegativeBlocksWithoutABody) {
   auto r = semaCheck(R"(
 class A { n: int; }
-impl !Hashable for A;
+implement !Hashable for A;
 fn main() -> int { return 0; }
 )");
   EXPECT_FALSE(r.Ok);
-  EXPECT_NE(r.Diagnostics.find("'impl !Hashable for': only 'Sendable' is "
-                               "opted out of ('impl !Sendable for T;')"),
+  EXPECT_NE(r.Diagnostics.find("'implement !Hashable for': only 'Sendable' is "
+                               "opted out of ('implement !Sendable for T;')"),
             std::string::npos)
       << r.Diagnostics;
   r = semaCheck(R"(
 class A { n: int; }
-impl !Sendable for A;
+implement !Sendable for A;
 fn main() -> int { return 0; }
 )");
   EXPECT_FALSE(r.Ok);

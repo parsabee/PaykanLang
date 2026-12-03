@@ -317,7 +317,7 @@ class Task {
   }
 }
 
-impl Task {
+implement Task {
   fn __init__(title: Str, priority: Priority) {
     self.title = move title;
     self.done = False;
@@ -409,7 +409,7 @@ class TaskList {
   }
 }
 
-impl TaskList {
+implement TaskList {
   fn __init__() {
     let blank = task::Priority::Normal;
     self.tasks = [task::Task("", blank), task::Task("", blank), task::Task("", blank),

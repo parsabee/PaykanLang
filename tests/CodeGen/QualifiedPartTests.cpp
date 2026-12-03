@@ -151,7 +151,7 @@ TEST(QualifiedPart, ATemplatesSharedValuesCloneAsTheirCopy) {
   auto r = compileAndRun(R"(import ::io;
     import ::collections as cl;
     class Node { id: int; }
-    impl Cloneable for Node;
+    implement Cloneable for Node;
     fn viaVar<T is Cloneable>(v: T) -> T { x: T = move v; return x.clone(); }
     fn viaTuple<T is Cloneable>(p: (T, int)) -> T { return p.0.clone(); }
     fn viaArray<T is Cloneable>(v: T) -> T { xs: T[2] = [v.clone(), move v]; return xs[1].clone(); }
@@ -286,7 +286,7 @@ TEST(QualifiedPart, AnUncountedBindingIsCountedWhereItLands) {
     fn grab<T is Cloneable>(o: view T?) -> T? {
       match o { v: T { let k = v.clone(); return k; } None { return None; } }
     }
-    impl Base {
+    implement Base {
       view fn kind() -> int {
         match self { n: Node { return n.w; } _ { return 0; } }
       }
@@ -320,7 +320,7 @@ TEST(QualifiedPart, ASharedFnsSelfBindingIsACountedCopy) {
     class Base { v: int; }
     class Node extends Base { w: int; }
     fn take(x: shared mutable Node) -> int { return x.w; }
-    impl Base {
+    implement Base {
       shared fn swapOut() -> int {
         match self {
           n: Node {
@@ -438,7 +438,7 @@ TEST(QualifiedPart, ACopyableArgumentsFormIsCopiedOutOfABorrow) {
   auto r = compileAndRun(R"(import ::io;
     class Node { v: int; }
     class Box<T is Copyable> { v: T; view fn get() -> T { return self.v; } }
-    impl Box<T is Copyable> { fn __init__(v: T) { self.v = move v; } }
+    implement Box<T is Copyable> { fn __init__(v: T) { self.v = move v; } }
     fn first<T is Copyable>(xs: view T[]) -> T { return xs[0]; }
     fn keep<T is Copyable>(x: view T) -> T { let k = x; return k; }
     fn main() -> int {

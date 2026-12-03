@@ -231,7 +231,7 @@ TEST(OptionalPrimitive, FieldsStartAsNoneAndAreReleased) {
       }
     }
 
-    impl Reading {
+    implement Reading {
       fn __init__() { }
     }
     fn main() -> int {
@@ -388,18 +388,18 @@ TEST(OptionalPrimitive, InoutAndViewOptionals) {
       view fn pick(c: bool) -> char? { return None; }
     }
 
-    impl Base {
+    implement Base {
       fn __init__() { }
     }
     class Derived extends Base {
       view fn pick(c: bool) -> char? { if (c) { return 'd'; } return None; }
     }
 
-    impl Derived {
+    implement Derived {
       fn __init__() { __super__(); }
     }
     class Box2 { n: int?; f: float?; }
-    impl Box2 { fn __init__() { } }
+    implement Box2 { fn __init__() { } }
     fn main() -> int {
       x: int? = None;
       bump(x); bump(x);
@@ -434,7 +434,7 @@ TEST(OptionalPrimitive, GenericArgumentsAndOptionalOfTypeParameter) {
       fn get() -> T { return self.v; }
     }
 
-    impl Cell<T> {
+    implement Cell<T> {
       fn __init__(x: T) { self.v = x; }
     }
     class Slot<T is Copyable> {
@@ -443,7 +443,7 @@ TEST(OptionalPrimitive, GenericArgumentsAndOptionalOfTypeParameter) {
       fn take() -> T? { r = self.v; self.v = None; return r; }
     }
 
-    impl Slot<T> {
+    implement Slot<T> {
       fn __init__() { }
     }
     fn wrap<T>(x: T) -> T? { return x; }
@@ -560,7 +560,7 @@ TEST(OptionalPrimitive, GenericStackPopsAnOptional) {
       }
     }
 
-    impl Stack<T> {
+    implement Stack<T> {
       fn __init__(fill: T) {
         self.items = [fill; 8];
         self.n = 0;
@@ -572,7 +572,7 @@ TEST(OptionalPrimitive, GenericStackPopsAnOptional) {
       fn get(i: int) -> T? { return self.s[i]; }
     }
 
-    impl Slots<T> {
+    implement Slots<T> {
       fn __init__() { self.s = [None, None, None]; }
     }
     fn main() -> int {

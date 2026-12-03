@@ -1,13 +1,13 @@
 // 51 — structs: values held in place with named fields
 // Exercises: `struct` declarations, the constructor `Point(1, 2)` (the
-//            fields in order, or an `__init__` from an `impl` block), field
+//            fields in order, or an `__init__` from an `implement` block), field
 //            reads `p.x` and assignments `p.x = 5` in place, copies (`q = p`
 //            copies the fields; `item.clone()` copies a struct holding a
 //            `Str`, and the clone's `shared mutable` field names the same
 //            object), structs as fields / parameters / results /
-//            array elements / tuple elements / type arguments, `impl` blocks
+//            array elements / tuple elements / type arguments, `implement` blocks
 //            (methods whose `self` is the receiver's storage, `view fn`,
-//            `static fn`, an `inout` result), `impl Trait for`, field-wise
+//            `static fn`, an `inout` result), `implement Trait for`, field-wise
 //            `==` / `!=`, `toString` rendering `Point(x: 1, y: 2)`, and the
 //            `view` / `inout` parameter modes.
 // A struct is a value held in place, like a tuple: its fields sit side by
@@ -23,7 +23,7 @@ struct Point {
   y: int;
 }
 
-impl Point {
+implement Point {
   static fn origin() -> Point { return Point(0, 0); }
   view fn sum() -> int        { return self.x + self.y; }
   fn shift(dx: int, dy: int)  { self.x = self.x + dx; self.y = self.y + dy; }
@@ -32,7 +32,7 @@ impl Point {
   fn xSlot() -> inout int     { return self.x; }
 }
 
-impl Hashable for Point {
+implement Hashable for Point {
   view fn hash() -> int { return (self.x * 31 + self.y).hash(); }
 }
 
@@ -55,7 +55,7 @@ struct Line {
   label: Str;
 }
 
-impl Line {
+implement Line {
   fn __init__(a: Point, b: Point) {
     self.a = a;
     self.b = b;
@@ -73,7 +73,7 @@ class Box<T> {
   view fn get() -> view T { return self.v; }
 }
 
-impl Box<T> {
+implement Box<T> {
   fn __init__(v: T) { self.v = move v; }
 }
 

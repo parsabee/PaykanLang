@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Parsa Bagheri
 // SPDX-License-Identifier: Apache-2.0
 // Sema tests: generic structs (docs/language/11-structs.md, "Generic
-// structs") — templates and their `impl` blocks, instantiation by type and
+// structs") — templates and their `implement` blocks, instantiation by type and
 // by constructor call (explicit and inferred), bounds, nominal instances,
 // errors inside an instantiation, self-containment through an instantiation,
 // imports, and the diagnostics of a template's declaration.
@@ -25,7 +25,7 @@ void expectAll(const SemaResult &r, std::initializer_list<const char *> diags) {
 
 const char *kPair = R"(import ::memory as mem;
 struct Pair<A, B> { a: A; b: B; }
-impl Pair<A, B> {
+implement Pair<A, B> {
   view fn first() -> view A { return self.a; }
   fn swapWith(other: inout Pair<A, B>) { mem::swap(self.a, other.a); }
   view fn flipped() -> Pair<B, A> { return Pair<B, A>(self.b.clone(), self.a.clone()); }
@@ -100,13 +100,13 @@ fn main() -> int { return 0; }
 TEST(GenericStruct, InstantiatedByTypeAndByCall) {
   auto r = semaCheck(std::string(kPair) + R"(
 struct Box<T> { v: T; }
-impl Box<T> {
+implement Box<T> {
   fn __init__(v: T) { self.v = move v; }
   fn set(v: T) { self.v = move v; }
   view fn get() -> view T { return self.v; }
 }
 class Holder<T> { p: Pair<T, Str>; }
-impl Holder<T> { fn __init__(x: T) { self.p = Pair<T, Str>(move x, "h"); } }
+implement Holder<T> { fn __init__(x: T) { self.p = Pair<T, Str>(move x, "h"); } }
 fn sumInts(p: view Pair<int, int>) -> int { return p.a + p.b; }
 fn firstOf<A, B>(p: view Pair<A, B>) -> view A { return p.a; }
 fn mkBox<T>(v: T) -> Box<T> { return Box(move v); }
@@ -197,7 +197,7 @@ TEST(GenericStruct, Inference) {
 struct E<T> { x: int; }
 struct Same<T> { a: T; b: T; }
 struct Init<T> { v: T; n: int; }
-impl Init<T> { fn __init__(v: T) { self.v = move v; self.n = 0; } }
+implement Init<T> { fn __init__(v: T) { self.v = move v; self.n = 0; } }
 struct Nested<T> { inner: Same<T>; }
 fn main() -> int {
   e = E(1);
@@ -220,12 +220,12 @@ fn main() -> int {
 TEST(GenericStruct, BoundsAndTraits) {
   auto r = semaCheck(R"(import ::io;
 struct H<T is Hashable> { v: T; }
-impl Hashable for H<T> { view fn hash() -> int { return self.v.hash(); } }
+implement Hashable for H<T> { view fn hash() -> int { return self.v.hash(); } }
 trait Named { view fn name() -> Str; }
 struct Tag<T> { v: T; }
-impl Named for Tag<T> { view fn name() -> Str { return "tag"; } }
+implement Named for Tag<T> { view fn name() -> Str { return "tag"; } }
 struct NoName<T> { v: T; }
-impl Named for NoName<T>;
+implement Named for NoName<T>;
 fn greet<T is Named>(x: view T) -> Str { return x.name(); }
 fn hashOf<T is Hashable>(x: view T) -> int { return x.hash(); }
 fn show<T is Showable>(x: view T) -> Str { return x.toString(); }
@@ -250,7 +250,7 @@ fn main() -> int {
 TEST(GenericStruct, ErrorInsideInstantiationNamesIt) {
   auto r = semaCheck(R"(
 struct Box<T> { v: T; }
-impl Box<T> { view fn bad() -> int { return self.v; } }
+implement Box<T> { view fn bad() -> int { return self.v; } }
 fn main() -> int {
   b = Box("s");
   return b.bad();
@@ -265,7 +265,7 @@ fn main() -> int {
 TEST(GenericStruct, UninstantiatedTemplateIsNotChecked) {
   auto r = semaCheck(R"(
 struct Box<T> { v: T; }
-impl Box<T> { view fn bad() -> int { return self.v + undefinedName; } }
+implement Box<T> { view fn bad() -> int { return self.v + undefinedName; } }
 fn main() -> int { return 0; }
 )");
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
@@ -305,7 +305,7 @@ fn main() -> int { b: Bad<int> = Bad<int>(b); return 0; }
 
   auto r2 = semaCheck(R"(
 struct Deep<T> { v: T; }
-impl Deep<T> { fn go() { d = Deep<Deep<T>>(self); d.go(); } }
+implement Deep<T> { fn go() { d = Deep<Deep<T>>(self); d.go(); } }
 fn main() -> int { d = Deep<int>(1); d.go(); return 0; }
 )");
   EXPECT_FALSE(r2.Ok);
@@ -319,7 +319,7 @@ fn main() -> int { d = Deep<int>(); d.go(); return 0; }
   expectAll(r3, {"exceeds the maximum instantiation depth"});
 }
 
-// -- Declarations and impl blocks
+// -- Declarations and `implement` blocks
 
 TEST(GenericStruct, TemplateDeclarationErrors) {
   auto r = semaCheck(R"(
@@ -348,26 +348,27 @@ fn main() -> int { return 0; }
 TEST(GenericStruct, ImplBlockRules) {
   auto r = semaCheck(R"(
 struct Pair<A, B> { a: A; b: B; }
-impl Pair { fn f() {} }
-impl Pair<A> { fn g() {} }
-impl Pair<A, B> { static fn mk() -> int { return 1; } }
-impl Pair<X, Y> { fn h() {} }
+implement Pair { fn f() {} }
+implement Pair<A> { fn g() {} }
+implement Pair<A, B> { static fn mk() -> int { return 1; } }
+implement Pair<X, Y> { fn h() {} }
 fn main() -> int { return 0; }
 )");
   EXPECT_FALSE(r.Ok);
-  // (A `static fn` in `impl Pair<A, B>` is fine: the instantiation's.)
-  expectAll(r, {"'Pair' is a generic struct: write 'impl Pair<A, B>'",
-                "'impl Pair' names 1 type parameter(s); generic struct 'Pair' "
-                "has 2"});
+  // (A `static fn` in `implement Pair<A, B>` is fine: the instantiation's.)
+  expectAll(
+      r, {"'Pair' is a generic struct: write 'implement Pair<A, B>'",
+          "'implement Pair' names 1 type parameter(s); generic struct 'Pair' "
+          "has 2"});
   EXPECT_EQ(r.ErrorCount, 2u) << r.Diagnostics;
 }
 
 TEST(GenericStruct, ImplMethodsAreCheckedPerInstantiation) {
   auto r = semaCheck(R"(
 struct Pair<A, B> { a: A; b: B; }
-impl Pair<A, B> { fn __init__(a: A, b: B) { self.a = a; self.b = b; } }
-impl Pair<X, Y> { fn __init__(x: X, y: Y) { self.a = x; self.b = y; } }
-impl Pair<A, B> { view fn toString() -> Str { return "p"; } }
+implement Pair<A, B> { fn __init__(a: A, b: B) { self.a = a; self.b = b; } }
+implement Pair<X, Y> { fn __init__(x: X, y: Y) { self.a = x; self.b = y; } }
+implement Pair<A, B> { view fn toString() -> Str { return "p"; } }
 fn main() -> int { p = Pair(1, 2); return 0; }
 )");
   EXPECT_FALSE(r.Ok);
@@ -402,12 +403,12 @@ fn main() -> int {
 namespace {
 const char *kGenLib = R"(
 struct Pair<A, B> { a: A; b: B; }
-impl Pair<A, B> {
+implement Pair<A, B> {
   view fn first() -> view A { return self.a; }
   fn bump(d: A) { self.a = move d; }
 }
 struct Box<T> { v: T; }
-impl Box<T> { fn __init__(v: T) { self.v = move v; } view fn get() -> view T { return self.v; } }
+implement Box<T> { fn __init__(v: T) { self.v = move v; } view fn get() -> view T { return self.v; } }
 fn mk() -> Pair<int, Str> { return Pair<int, Str>(41, "x"); }
 fn boxed<T>(v: T) -> Box<T> { return Box<T>(move v); }
 )";
@@ -435,38 +436,38 @@ TEST(GenericStruct, ImportedTemplates) {
              "fn main() -> int { b: lib::gen::Box<int> = g::Box<int>(1); "
              "return b.get(); }"},
       // Inside this module's own templates.
-      {"t4",
-       "import lib::gen;\n"
-       "struct W<T> { b: gen::Box<T>; }\n"
-       "impl W<T> { fn __init__(x: T) { self.b = gen::Box<T>(move x); } }\n"
-       "fn wrap<T is Copyable>(x: T) -> gen::Pair<T, T> { return "
-       "gen::Pair<T, T>(x, x); }\n"
-       "fn main() -> int { w = W<int>(1); s = W<Str>(\"a\"); "
-       "return wrap(2).b + w.b.get(); }"},
+      {"t4", "import lib::gen;\n"
+             "struct W<T> { b: gen::Box<T>; }\n"
+             "implement W<T> { fn __init__(x: T) { self.b = gen::Box<T>(move "
+             "x); } }\n"
+             "fn wrap<T is Copyable>(x: T) -> gen::Pair<T, T> { return "
+             "gen::Pair<T, T>(x, x); }\n"
+             "fn main() -> int { w = W<int>(1); s = W<Str>(\"a\"); "
+             "return wrap(2).b + w.b.get(); }"},
   };
   for (const auto &[name, src] : cases) {
     auto r = semaCheckFile(writeProjectFile(dir, name + ".pkn", src));
     EXPECT_TRUE(r.Ok) << name << ":\n" << r.Diagnostics;
     EXPECT_EQ(r.Diagnostics, "") << name;
   }
-  // An `impl` block for another module's generic struct is not supported.
+  // An `implement` block for another module's generic struct is not supported.
   auto bad =
       semaCheckFile(writeProjectFile(dir, "bad.pkn",
                                      "import lib::gen;\n"
-                                     "impl gen::Pair<A, B> { fn f() {} }\n"
+                                     "implement gen::Pair<A, B> { fn f() {} }\n"
                                      "fn main() -> int { return 0; }\n"));
   EXPECT_FALSE(bad.Ok);
-  expectAll(bad, {"an 'impl' block for a struct of another module is not "
+  expectAll(bad, {"an 'implement' block for a struct of another module is not "
                   "supported yet"});
   std::filesystem::remove_all(dir);
 }
 
-// -- static fn of a generic struct's impl block (`Pair<int, Str>::make`)
+// -- static fn of a generic struct's `implement` block (`Pair<int, Str>::make`)
 
 TEST(GenericStruct, StaticFnOfAnInstantiation) {
   auto r = semaCheck(R"(
 struct Pair<A, B> { a: A; b: B; }
-impl Pair<A, B> {
+implement Pair<A, B> {
   static fn make(a: A, b: B) -> Pair<A, B> { return Pair<A, B>(move a, move b); }
   static fn swapped(p: Pair<B, A>) -> Pair<A, B> { return Pair<A, B>(p.b.clone(), p.a.clone()); }
 }
@@ -482,7 +483,7 @@ fn main() -> int {
 TEST(GenericStruct, StaticFnWithoutTypeArgs) {
   auto r = semaCheck(R"(
 struct Pair<A, B> { a: A; b: B; }
-impl Pair<A, B> {
+implement Pair<A, B> {
   static fn make(a: A, b: B) -> Pair<A, B> { return Pair<A, B>(a, b); }
 }
 fn main() -> int { p = Pair::make(1, "a"); return 0; }

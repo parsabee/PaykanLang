@@ -228,7 +228,7 @@ class Person {
   friend: shared mutable Person?;
 }
 
-impl Person {
+implement Person {
   fn __init__(name: Str) { self.name = move name; }
 }
 
@@ -268,7 +268,7 @@ class Person {
   friend: weak mutable Person?;
 }
 
-impl Person {
+implement Person {
   fn __init__(name: Str) { self.name = move name; self.friend = None; }
   view fn friendName() -> Str {
     match self.friend {
@@ -340,7 +340,7 @@ class Node {
   next: shared mutable Node?;
 }
 
-impl Node {
+implement Node {
   fn __init__(name: Str) {
     self.name = move name;
     self.parent = None;
@@ -408,7 +408,7 @@ class Node {
   tail: weak mutable Node?;
 }
 
-impl Node {
+implement Node {
   fn link(n: shared mutable Node) { n.tail = self; }
 }
 

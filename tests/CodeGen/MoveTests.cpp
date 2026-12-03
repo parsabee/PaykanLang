@@ -33,7 +33,7 @@ class Towers {
   piles: Disk?[3];
   moves: int;
 }
-impl Towers {
+implement Towers {
   fn pushDisk(disk: mutable Disk, pile: int) {
     let top = mem::take(self.piles[pile]);
     disk.next = move top;

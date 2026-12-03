@@ -660,14 +660,15 @@ bool Sema::populateClassType(ast::ClassDecl *cd, ast::ClassType *ct) {
         ct->getSuperClass())
       overridden = ct->getSuperClass()->findMethod(method->getName());
     if (overridden && overridden->isImpl()) {
-      error(method->getLocation(),
-            "method '" + method->getName() + "' of '" +
-                ct->implOwner(method->getName())->getName() +
-                "' is declared in an 'impl' block and cannot be overridden");
+      error(
+          method->getLocation(),
+          "method '" + method->getName() + "' of '" +
+              ct->implOwner(method->getName())->getName() +
+              "' is declared in an 'implement' block and cannot be overridden");
       ok = false;
       continue;
     }
-    // A generic method (#353) is an `impl` block's: its name is taken, in
+    // A generic method (#353) is an `implement` block's: its name is taken, in
     // the class and below it.
     if (std::string has; method->getName() != names::kMethodInit && !deinit &&
                          methodTemplateOwner(ct, method->getName(), has)) {
@@ -676,7 +677,7 @@ bool Sema::populateClassType(ast::ClassDecl *cd, ast::ClassType *ct) {
                 ? "class '" + cd->getName() + "' already has a method '" +
                       method->getName() + "'"
                 : "method '" + method->getName() + "' of '" + has +
-                      "' is declared in an 'impl' block and cannot be "
+                      "' is declared in an 'implement' block and cannot be "
                       "overridden");
       ok = false;
       continue;
@@ -743,7 +744,7 @@ void Sema::reportUndefinedSuperclass(const std::string &super,
     return;
   const std::string head = "superclass '" + super + "' of class '" + cls + "' ";
   if (Traits.count(super)) {
-    // How a class takes a trait: `impl T for A`, `impl T for Box<T>`.
+    // How a class takes a trait: `implement T for A`, `implement T for Box<T>`.
     std::string target = cls;
     if (tmpl) {
       target = tmpl->getName() + "<";
@@ -753,7 +754,7 @@ void Sema::reportUndefinedSuperclass(const std::string &super,
     }
     error(loc, head +
                    "is a trait, not a class: a class implements a trait "
-                   "with 'impl " +
+                   "with 'implement " +
                    super + " for " + target + " { ... }'");
     return;
   }
@@ -1151,9 +1152,9 @@ void Sema::reportAbstractConstruction(const ast::ClassType *ct,
   error(loc, msg);
 }
 
-// -- impl blocks
+// -- `implement` blocks
 //
-// An `impl` block's methods join its class: checked like the class body's,
+// An `implement` block's methods join its class: checked like the class body's,
 // but called directly instead of through the vtable, so a subclass cannot
 // override one, and none may take a name the class or a superclass already
 // has.  Its `static fn`s become the module's functions `Type::name`.
@@ -1184,7 +1185,7 @@ bool Sema::populateImplMethods(ast::ClassDecl *cd, ast::ClassType *ct,
         of != ImplCopyOf.end() && !joinGenericMembers(ct, of->second))
       ok = false;
     // A `Cloneable` block's `clone` is virtual, not final like the other
-    // methods of an `impl` block: each class clones as its own type, so a
+    // methods of an `implement` block: each class clones as its own type, so a
     // subclass's overrides its superclass's (#369).
     const bool cloneable = isCloneableBlock(im);
     const ast::MethodDecl *superClone =
@@ -1259,7 +1260,7 @@ bool Sema::populateImplMethods(ast::ClassDecl *cd, ast::ClassType *ct,
         ok = false;
       }
     }
-    // An `impl Cloneable for C;` derives `clone`: the lowering
+    // An `implement Cloneable for C;` derives `clone`: the lowering
     // builds a new object from the class's fields (a unique one cloned, a
     // Copyable, `shared` or `weak` one the same).
     if (cloneable && !hasClone) {
@@ -1386,7 +1387,8 @@ bool Sema::rejectBodyInits(ast::TranslationUnit *tu) {
           impl += ">";
         std::string msg = "'";
         msg += names::kMethodInit;
-        msg += "' goes in an 'impl' block, not the class body: write 'impl ";
+        msg += "' goes in an 'implement' block, not the class body: write "
+               "'implement ";
         msg += impl;
         msg += " { fn ";
         msg += names::kMethodInit;
@@ -1425,27 +1427,27 @@ bool Sema::checkImplDecls(ast::TranslationUnit *tu) {
     std::string why;
     if ((ct && ct->isBuiltin()) || (named && ast::isa<ast::BuiltinType>(named)))
       why = "'" + name +
-            "' is a built-in type; an 'impl' block cannot add "
+            "' is a built-in type; an 'implement' block cannot add "
             "methods to it";
     else if ((target && !localTypes.count(name)) ||
              ClassTemplates.count(name) || StructTemplates.count(name))
-      why = std::string("an 'impl' block for a ") +
+      why = std::string("an 'implement' block for a ") +
             (st || StructTemplates.count(name) ? "struct" : "class") +
             " of another module is not supported yet";
     else if (Ctx.lookupEnumType(name) || EnumTemplates.count(name))
-      why = "an 'impl' block for an enum is not supported yet";
+      why = "an 'implement' block for an enum is not supported yet";
     else if (target && !im->getTypeParams().empty()) {
       why = "'" + name + "' is not a generic " + typeKindWord(target) +
-            ": write 'impl ";
+            ": write 'implement ";
       why += name + "'";
     } else if (!target && isErrorSetName(name))
-      why = "'impl' for error set '" + name +
+      why = "'implement' for error set '" + name +
             "': an error set is its errors, which have their own blocks";
     else if (!target && !isFailedImportUse(name) &&
              // An `is` entry's type was declared: what kept it from being
              // registered was reported there.
              !im->isListEntry())
-      why = "'impl' for undefined class '" + name + "'";
+      why = "'implement' for undefined class '" + name + "'";
     if (!why.empty())
       error(im->getLocation(), why);
     if (!target || !why.empty()) {
@@ -1544,7 +1546,7 @@ bool Sema::checkCloneDerive(const std::string &name, const ast::ClassType *ct,
         std::string inner;
         isCloneable(fty, &inner);
         // An `is` entry's block is not one the program wrote.
-        std::string msg = listed ? "class '" : "'impl Cloneable for ";
+        std::string msg = listed ? "class '" : "'implement Cloneable for ";
         msg += name;
         msg += listed ? "' cannot derive 'clone': its field '"
                       : ";' cannot derive 'clone': its field '";
@@ -1649,10 +1651,10 @@ bool Sema::isWhole(const ast::Type *ty) const {
   }
   if (!name)
     return true; // a number, a function value: nothing waits
-  // Until the module's `impl` blocks are recorded, a type of the module may
-  // get a field or a conformance yet, and so may any instance: its own
-  // `impl ... for` blocks are checked with the module's, and its template's
-  // fields may name a class that has none of its own yet.
+  // Until the module's `implement` blocks are recorded, a type of the module
+  // may get a field or a conformance yet, and so may any instance: its own
+  // `implement ... for` blocks are checked with the module's, and its
+  // template's fields may name a class that has none of its own yet.
   if (!ConformancesKnown)
     return !args && ImportedTypeOrigins.count(*name) != 0;
   if (!args)
@@ -2215,7 +2217,7 @@ bool Sema::registerGenericTemplates(ast::TranslationUnit *tu) {
     FuncTemplates[fn->getName()] = fn;
   }
 
-  // The `impl` blocks of the generic classes and structs: each
+  // The `implement` blocks of the generic classes and structs: each
   // instantiation gets a copy (instantiateClass, instantiateStruct).  One of
   // another module's is checkImplDecls's to reject.
   for (auto *im : tu->getImplDecls()) {
@@ -2242,13 +2244,13 @@ bool Sema::registerGenericTemplates(ast::TranslationUnit *tu) {
       why += name;
       why += "' is a generic ";
       why += kind;
-      why += ": write 'impl ";
+      why += ": write 'implement ";
       why += name;
       for (size_t i = 0; i < want->size(); ++i)
         (why += i ? ", " : "<") += *(*want)[i];
       why += ">'";
     } else if (params.size() != want->size()) {
-      why = "'impl ";
+      why = "'implement ";
       why += name;
       why += "' names " + std::to_string(params.size());
       why += " type parameter(s); generic ";
@@ -2259,8 +2261,8 @@ bool Sema::registerGenericTemplates(ast::TranslationUnit *tu) {
     }
     if (!why.empty())
       error(loc, why);
-    if (!why.empty() ||
-        !checkTypeParams(params, "'impl' block for", name, im->getLocation())) {
+    if (!why.empty() || !checkTypeParams(params, "'implement' block for", name,
+                                         im->getLocation())) {
       ok = false;
       continue;
     }
@@ -2298,9 +2300,9 @@ bool Sema::registerGenericTemplates(ast::TranslationUnit *tu) {
       FalseTemplateClaims.insert(im);
       ok = false;
     }
-    // And what its trait names (`impl Conv<int> for Box<T>`): here, and not
-    // each time an instance resolves it (checkTraitImpl); so is what its
-    // bounds name (`impl List<T is Cloneable>`), not each time an instance
+    // And what its trait names (`implement Conv<int> for Box<T>`): here, and
+    // not each time an instance resolves it (checkTraitImpl); so is what its
+    // bounds name (`implement List<T is Cloneable>`), not each time an instance
     // asks whether it meets them (implBoundsHold).  Both are said: a block
     // with a bad trait may have bad bounds too.
     const bool traitNames = !im->getTrait() || checkImplTrait(im);
@@ -2324,9 +2326,9 @@ bool Sema::registerGenericTemplates(ast::TranslationUnit *tu) {
           plain += ">";
           std::string msg = "'";
           msg += names::kMethodDeinit;
-          msg += "' cannot be in a conditional 'impl' block: every '";
+          msg += "' cannot be in a conditional 'implement' block: every '";
           msg += plain;
-          msg += "' is destroyed the same way; declare it in 'impl ";
+          msg += "' is destroyed the same way; declare it in 'implement ";
           msg += plain;
           msg += "'";
           error(fn->getLocation(), msg);
@@ -2412,8 +2414,8 @@ bool Sema::checkMethodTemplate(const std::string &ownerName,
                            im->getTypeParams().end(),
                            [&](const std::string *b) { return *b == *p; })) {
       msg = "type parameter '" + *p + "' of " + what +
-            " shadows type parameter '" + *p + "' of the 'impl' block for '" +
-            im->getTypeName() + "'";
+            " shadows type parameter '" + *p +
+            "' of the 'implement' block for '" + im->getTypeName() + "'";
     } else if (Ctx.lookupType(*p) || LocalClassNames.count(*p) ||
                ClassTemplates.count(*p) || StructTemplates.count(*p) ||
                EnumTemplates.count(*p)) {
@@ -3383,15 +3385,15 @@ ast::ClassType *Sema::instantiateClass(const std::string &name,
   ast::ASTCloner cloner(Ctx, std::move(subst), nullptr, origin != nullptr);
   cloner.recordTypeArgs(WrittenTypeArgs, tmpl->getTypeParams(), instName);
   ast::ClassDecl *clone = cloner.cloneClassDecl(tmpl, instName);
-  // And its `impl` blocks, each by its own names for the type parameters.
+  // And its `implement` blocks, each by its own names for the type parameters.
   const InstantiationFrame request = frameAt(instName, loc);
   const size_t late = LateImpls.size();
   if (auto it = TemplateImpls.find(tmpl); it != TemplateImpls.end())
     for (auto *im : it->second) {
-      // A block bounded on its parameters (`impl List<T is Cloneable>`) joins
-      // only the instances whose arguments meet the bounds (#369): now, or
-      // once what the bounds ask can be told (joinLateImpls).  One that
-      // lays the type out joins now if they hold already.
+      // A block bounded on its parameters (`implement List<T is Cloneable>`)
+      // joins only the instances whose arguments meet the bounds (#369): now,
+      // or once what the bounds ask can be told (joinLateImpls).  One that lays
+      // the type out joins now if they hold already.
       const bool later = joinsLater(im, args);
       if ((!later || laysOut(im, /*ofClass=*/true)) &&
           implBoundsHold(im, args)) {
@@ -4181,7 +4183,7 @@ bool Sema::resolveGenericCall(ast::CallExpr *node,
     if (typeArgs.empty()) {
       // Constructor-argument inference: `Box(3)` unifies __init__'s
       // parameter types with the argument types, by the type parameters'
-      // names in the class body or the `impl` block it is in.
+      // names in the class body or the `implement` block it is in.
       const ast::FuncDecl *init = nullptr;
       const std::vector<const std::string *> *params = &tmpl->getTypeParams();
       for (auto *m : tmpl->getMethods())
@@ -4238,7 +4240,7 @@ bool Sema::resolveGenericCall(ast::CallExpr *node,
     ast::StructDecl *tmpl = it->second;
     if (typeArgs.empty()) {
       // Constructor-argument inference: `Pair(1, "a")` unifies the
-      // parameters of the `__init__` of an `impl` block (by that block's
+      // parameters of the `__init__` of an `implement` block (by that block's
       // names for the type parameters), or the fields of the default one,
       // with the argument types.
       const ast::FuncDecl *init = nullptr;
@@ -4305,7 +4307,7 @@ bool Sema::resolveGenericCall(ast::CallExpr *node,
     return true;
   }
 
-  // `Box<int>::of(1)`: a `static fn` of the `impl` block of a class or
+  // `Box<int>::of(1)`: a `static fn` of the `implement` block of a class or
   // struct template is the function `Box<int>::of` of the instantiation
   // (declareInstantiationStatics).
   if (const size_t sep = callee.rfind(names::kQualSep);

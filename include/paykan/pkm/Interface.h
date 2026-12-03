@@ -43,7 +43,7 @@ enum class PartTag : uint32_t {
 /// DECLS record tags (§3.5); TRAIT, CONST and TEMPLATE_* are not written by
 /// the prototype.  IMPL is written in its prototype form, `Str for; Str
 /// trait`, for a CLASS or STRUCT record's conformance to a built-in trait an
-/// `impl` block implements (names::isImplBuiltinTrait).  STRUCT (9) is the
+/// `implement` block implements (names::isImplBuiltinTrait).  STRUCT (9) is the
 /// prototype's record for a struct type (docs/language/11-structs.md): a
 /// name, fields and methods, like a CLASS without a superclass or a vtable.
 /// ERRORS (10) is a named error set (docs/language/20-errors.md): `Str
@@ -76,12 +76,13 @@ inline constexpr uint8_t kModeInout = 2;
 /// A method record's flags byte (ast::MethodDecl's flags).
 inline constexpr uint8_t kMethodPrivate = 1 << 0;
 inline constexpr uint8_t kMethodView = 1 << 1; ///< a `view fn`
-inline constexpr uint8_t kMethodImpl = 1 << 2; ///< an `impl` block's method
+inline constexpr uint8_t kMethodImpl = 1
+                                       << 2; ///< an `implement` block's method
 /// A `shared fn`: its `self` is a shared reference, so only a receiver
 /// held `shared` calls it.
 inline constexpr uint8_t kMethodShared = 1 << 3;
 /// A pure virtual method: a class's vtable slot with no definition (§3.5's
-/// PURE bit).  Never an `impl` method's, a struct's, an initializer's or
+/// PURE bit).  Never an `implement` method's, a struct's, an initializer's or
 /// `destroy`'s (readInterface rejects it there).
 inline constexpr uint8_t kMethodPure = 1 << 4;
 /// A `parallel for` body may call it (ast::MethodDecl::ParSafe).
@@ -162,7 +163,7 @@ struct ClassRec {
 };
 
 /// ModuleInfo::StructInfo: the fields in declaration order and the methods
-/// (`__init__` first, then the `impl` methods), encoded as a ClassRec's.
+/// (`__init__` first, then the `implement` methods), encoded as a ClassRec's.
 struct StructRec {
   std::string Name;
   bool IsLocal = true;
@@ -172,7 +173,7 @@ struct StructRec {
   bool operator==(const StructRec &) const = default;
 };
 
-/// ModuleInfo::ImplInfo: `impl Trait for TypeName`, a conformance recorded
+/// ModuleInfo::ImplInfo: `implement Trait for TypeName`, a conformance recorded
 /// on the type itself (a subclass has its superclass's).
 struct ImplRec {
   std::string TypeName; ///< a CLASS or STRUCT record of the blob
@@ -226,7 +227,7 @@ std::vector<uint8_t> writeInterface(const Interface &iface);
 /// function and method flags known, kMethodPure only on a class's virtual
 /// method (not `__init__`, `___init__` or `destroy`), and an IMPL record
 /// naming a CLASS or STRUCT record of the blob and a built-in trait an
-/// `impl` block implements, with (type, trait) sorted and unique, and an
+/// `implement` block implements, with (type, trait) sorted and unique, and an
 /// ERRORS record naming at least one member, none empty or named twice.
 StatusOr<Interface> readInterface(std::span<const uint8_t> bytes,
                                   std::string_view expectedModule);

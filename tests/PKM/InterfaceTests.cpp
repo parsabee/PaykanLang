@@ -412,7 +412,7 @@ TEST(Interface, AsyncFunctionsAndMethods) {
 
 // A method's flags byte carries its pure virtual bit (§3.5's PURE, 0x10):
 // a CLASS record of a pure method round-trips; the bit on a struct's method,
-// an `impl` block's, an initializer or `destroy`, or a bit the format does
+// an `implement` block's, an initializer or `destroy`, or a bit the format does
 // not know, is rejected.
 TEST(Interface, PureVirtualMethods) {
   Interface i;
@@ -437,7 +437,7 @@ TEST(Interface, PureVirtualMethods) {
   Interface bad = i;
   bad.Classes[0].Methods[2].Flags |= kMethodPure;
   EXPECT_NE(readError(writeInterface(bad), "shapes")
-                .find("method 'report' of an 'impl' block is marked pure "
+                .find("method 'report' of an 'implement' block is marked pure "
                       "virtual"),
             std::string::npos);
   for (const char *slotless : {"__init__", "___init__", "destroy"}) {
@@ -475,7 +475,7 @@ TEST(Interface, PureVirtualMethods) {
             std::string::npos);
 }
 
-// A type's conformance to a built-in trait an `impl` block implements is
+// A type's conformance to a built-in trait an `implement` block implements is
 // an IMPL record (§3.2, §3.5), `Str for; Str trait`, after the CLASS
 // records and sorted by (type, trait), so the bytes do not depend on the
 // order the writer is given them.  An interface without one writes no IMPL
@@ -520,12 +520,12 @@ TEST(Interface, Impls) {
   EXPECT_NE(writeInterface(one), b);
 }
 
-// The reader's IMPL checks (§3.7): a built-in trait an `impl` block
+// The reader's IMPL checks (§3.7): a built-in trait an `implement` block
 // implements, a type the blob describes with a CLASS or STRUCT record, and
 // (type, trait) sorted and unique; a truncated record or a string index out
 // of range is the byte reader's error.  Bytes after the two strings are a
 // later field's (#147's trait module and arguments) and are ignored.
-// `impl !Sendable for T;` (#378) is an IMPL record whose trait is
+// `implement !Sendable for T;` (#378) is an IMPL record whose trait is
 // `!Sendable`: a type's opt-out, which an importer's send check reads.
 TEST(Interface, OptOutsOfSendable) {
   Interface i = implSample();
@@ -543,9 +543,10 @@ TEST(Interface, OptOutsOfSendable) {
   for (const char *trait : {"!Hashable", "Sendable", "!"}) {
     Interface bad = implSample();
     bad.Impls = {{"Key", trait}};
-    EXPECT_NE(readError(writeInterface(bad))
-                  .find("is not a built-in trait an 'impl' block implements"),
-              std::string::npos)
+    EXPECT_NE(
+        readError(writeInterface(bad))
+            .find("is not a built-in trait an 'implement' block implements"),
+        std::string::npos)
         << trait;
   }
 }
@@ -558,10 +559,11 @@ TEST(Interface, ImplRecordsAreChecked) {
     return readError(writeInterface(bad));
   };
   for (const char *trait : {"Named", "Showable", "ValueType", ""})
-    EXPECT_EQ(rejects({{"Key", trait}}),
-              "DECLS: 'impl " + std::string(trait) + " for Key': '" + trait +
-                  "' is not a built-in trait an 'impl' block implements (at "
-                  "byte 2)")
+    EXPECT_EQ(
+        rejects({{"Key", trait}}),
+        "DECLS: 'implement " + std::string(trait) + " for Key': '" + trait +
+            "' is not a built-in trait an 'implement' block implements (at "
+            "byte 2)")
         << trait;
   EXPECT_EQ(rejects({{"", "Hashable"}}),
             "DECLS: an IMPL record names no type (at byte 2)");
@@ -569,13 +571,13 @@ TEST(Interface, ImplRecordsAreChecked) {
   // or STRUCT record of the blob.
   for (const char *type : {"Ghost", "Color", "int"})
     EXPECT_EQ(rejects({{type, "Hashable"}}),
-              "DECLS: 'impl Hashable for " + std::string(type) +
+              "DECLS: 'implement Hashable for " + std::string(type) +
                   "': the interface describes no class or struct '" + type +
                   "'")
         << type;
   EXPECT_EQ(rejects({{"Key", "Hashable"}, {"Key", "Hashable"}}),
             "DECLS: records are not sorted by (tag, name) with unique names "
-            "('impl Hashable for Key')");
+            "('implement Hashable for Key')");
 
   // Hand-built: the records out of order, a record cut after its type, a
   // type index out of range, and trailing bytes.
@@ -597,7 +599,7 @@ TEST(Interface, ImplRecordsAreChecked) {
     EXPECT_EQ(readError(withPart(b, static_cast<uint32_t>(PartTag::Decls),
                                  declsPart(r))),
               "DECLS: records are not sorted by (tag, name) with unique "
-              "names ('impl Hashable for CK')");
+              "names ('implement Hashable for CK')");
   }
   const std::vector<uint8_t> &key = recs[at[1]].second;
   ASSERT_EQ(key.size(), 2u); // two one-byte string indices

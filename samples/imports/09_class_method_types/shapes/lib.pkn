@@ -12,7 +12,7 @@ class Pair {
   view fn sum() -> int         { return self.a.v + self.b.v; }
 }
 
-impl Pair {
+implement Pair {
   fn __init__(a: Cell, b: Cell) { self.a = move a; self.b = move b; }
 }
 
@@ -24,7 +24,7 @@ class Cell is Cloneable {
   view fn pairWith(o: Cell) -> Pair { return Pair(self.clone(), move o); }
 }
 
-impl Cell {
+implement Cell {
   fn __init__(v: int) {
     self.v = v;
     self.kind = Kind::Even;
@@ -40,7 +40,7 @@ class Splitter {
   }
 }
 
-impl Splitter {
+implement Splitter {
   fn __init__() { }
 }
 

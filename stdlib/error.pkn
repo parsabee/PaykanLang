@@ -52,7 +52,7 @@ struct Status is Raisable {
   msg: Str?;
 }
 
-impl Status {
+implement Status {
   /// Whether this is no error: its code is `Ok`.
   view fn isOk() -> bool { return self.code == Code::Ok; }
   /// The message, or the code's name when there is none.

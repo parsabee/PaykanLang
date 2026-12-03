@@ -8,7 +8,7 @@ class Point {
   x: int;
 }
 
-impl Point {
+implement Point {
   fn __init__(x: int) { self.x = x; }
 }
 

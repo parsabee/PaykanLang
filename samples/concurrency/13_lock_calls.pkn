@@ -24,7 +24,7 @@ class Session {
   id: int;
 }
 
-impl Session {
+implement Session {
   fn __deinit__() { self.closed += 1; }   // no lock: it may run in a block
 }
 

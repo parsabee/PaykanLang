@@ -73,7 +73,7 @@ StatusOr<Templates> readTemplates(std::span<const uint8_t> bytes) {
     if (kind < 1 || kind > 3)
       return fail("bad impl owner kind " + std::to_string(kind));
     if (kind == 3 && im.Owner != 0)
-      return fail("an impl block of a type names template " +
+      return fail("an 'implement' block of a type names template " +
                   std::to_string(im.Owner));
     im.Kind = static_cast<Templates::OwnerKind>(kind);
   }

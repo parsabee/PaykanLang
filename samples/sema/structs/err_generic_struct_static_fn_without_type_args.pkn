@@ -4,7 +4,7 @@ struct Pair<A, B> {
   a: A;
   b: B;
 }
-impl Pair<A, B> {
+implement Pair<A, B> {
   static fn mk(a: A, b: B) -> Pair<A, B> { return Pair<A, B>(a, b); }
 }
 fn main() -> int {

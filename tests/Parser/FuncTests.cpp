@@ -75,7 +75,7 @@ fn main() -> int { return 0; }
              onlyFree.c_str()},
         Case{"class A {\n  v: int;\n  fn get(x) -> int => 1;\n}\n",
              onlyFree.c_str()},
-        Case{"struct S { v: int; }\nimpl S {\n  static fn mk(x) -> int => "
+        Case{"struct S { v: int; }\nimplement S {\n  static fn mk(x) -> int => "
              "1;\n}\n",
              onlyFree.c_str()},
         Case{"trait T { fn f(x) -> int; }\n", onlyFree.c_str()},

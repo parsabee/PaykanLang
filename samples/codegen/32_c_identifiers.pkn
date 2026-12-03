@@ -28,14 +28,14 @@ class Box<T is Copyable> {
   v: T;
   view fn get() -> T { return self.v; }
 }
-impl Box<T> {
+implement Box<T> {
   fn __init__(v: T) { self.v = v; }
 }
 class Box_3Cint_3E {
   w: Str;
   view fn get() -> view Str { return self.w; }
 }
-impl Box_3Cint_3E {
+implement Box_3Cint_3E {
   fn __init__() { self.w = "plain"; }
 }
 
@@ -48,7 +48,7 @@ class P {
   view fn EOF() -> int { return self.errno + self.vtable + self.strong; }
 }
 
-impl P {
+implement P {
   fn __init__(e: int) {
     self.errno = e;
     self.stdout = "s";

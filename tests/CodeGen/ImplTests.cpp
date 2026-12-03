@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Parsa Bagheri
 // SPDX-License-Identifier: Apache-2.0
-// Codegen tests: `impl` blocks.  Their methods are called directly (no
+// Codegen tests: `implement` blocks.  Their methods are called directly (no
 // vtable slot), subclasses inherit them, their `static fn`s are called as
 // `Type::name()`, also from another module, and they can hold `__init__`.
 
@@ -20,7 +20,7 @@ TEST(Impl, MethodsStaticFnsAndSubclasses) {
         return "Point(" + Str(self.x) + ", " + Str(self.y) + ")";
       }
     }
-    impl Point {
+    implement Point {
       fn __init__(x: int, y: int) { self.x = x; self.y = y; }
       static fn origin() -> Point { return Point(0, 0); }
       view fn sum() -> int { return self.x + self.y; }
@@ -33,7 +33,7 @@ TEST(Impl, MethodsStaticFnsAndSubclasses) {
         return "Point3(" + Str(self.sum()) + ", " + Str(self.z) + ")";
       }
     }
-    impl Point3 {
+    implement Point3 {
       fn __init__(x: int, y: int, z: int) { __super__(x, y); self.z = z; }
       static fn unit() -> Point3 { return Point3(1, 1, 1); }
       view fn volume() -> int { return self.x * self.y * self.z; }
@@ -52,11 +52,11 @@ TEST(Impl, MethodsStaticFnsAndSubclasses) {
   )pkn");
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
   EXPECT_EQ(r.StdOut, "p=Point(2, 2) 4\nq=Point3(4, 1) 4 4\n");
-  guard.expectNoLeaks("impl methods");
+  guard.expectNoLeaks("implement methods");
 }
 
-// A generic class's `impl` blocks give each instantiation their methods and
-// traits, also one made for a field type.
+// A generic class's `implement` blocks give each instantiation their methods
+// and traits, also one made for a field type.
 TEST(Impl, GenericBlocks) {
   LeakGuard guard;
   auto r = compileAndRun(R"pkn(import ::io;
@@ -64,20 +64,20 @@ TEST(Impl, GenericBlocks) {
       v: T;
       view fn describe() -> Str { return "Box"; }
     }
-    impl Box<U> {
+    implement Box<U> {
       fn __init__(v: U) { self.v = move v; }
       view fn get() -> view U { return self.v; }
       fn set(v: U) { self.v = move v; }
     }
     trait Named { view fn name() -> Str; }
-    impl Named for Box<T> {
+    implement Named for Box<T> {
       view fn name() -> Str {
         return self.describe() + "(" + self.get().toString() + ")";
       }
     }
     fn label<T is Named>(x: view T) -> Str { return x.name(); }
     class Holder { b: Box<Str>; }
-    impl Holder { fn __init__() { self.b = Box("s"); } }
+    implement Holder { fn __init__() { self.b = Box("s"); } }
     fn main() -> int {
       b: mutable = Box(1);
       b.set(b.get() + 1);
@@ -89,12 +89,12 @@ TEST(Impl, GenericBlocks) {
   )pkn");
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
   EXPECT_EQ(r.StdOut, "Box(2) Box(t)\n");
-  guard.expectNoLeaks("generic impl blocks");
+  guard.expectNoLeaks("generic 'implement' blocks");
 }
 
-// An importer calls the `impl` methods of a class of another module, also
+// An importer calls the `implement` methods of a class of another module, also
 // on its own subclass of it, and its `static fn`s as `mod::Type::name()`;
-// the subclass's `__super__` reaches an `__init__` declared in `impl`.
+// the subclass's `__super__` reaches an `__init__` declared in `implement`.
 TEST(Impl, AcrossModules) {
   LeakGuard guard;
   auto dir = tempDir() / "pkn_impl_modules";
@@ -106,7 +106,7 @@ class Bag {
   n: int;
   view fn size() -> int { return self.n; }
 }
-impl Bag {
+implement Bag {
   fn __init__() {
     self.items = ["", "", "", ""];
     self.n = 0;
@@ -127,7 +127,7 @@ impl Bag {
   std::ofstream(dir / "main.pkn") << R"(import ::io;
 import shapes;
 class Tagged extends shapes::Bag;
-impl Tagged { fn __init__() { __super__(); } }
+implement Tagged { fn __init__() { __super__(); } }
 fn main() -> int {
   b: mutable = shapes::Bag::of("a", "b");
   b.add("c");
@@ -140,11 +140,11 @@ fn main() -> int {
   auto r = compileAndRunFile((dir / "main.pkn").string());
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
   EXPECT_EQ(r.StdOut, "a 3 x\n");
-  guard.expectNoLeaks("impl across modules");
+  guard.expectNoLeaks("implement across modules");
   std::filesystem::remove_all(dir);
 }
 
-// A generic class's `impl` methods go with its template to an importer,
+// A generic class's `implement` methods go with its template to an importer,
 // which instantiates them, and come with the module's own instantiations.
 TEST(Impl, GenericBlocksAcrossModules) {
   LeakGuard guard;
@@ -153,7 +153,7 @@ TEST(Impl, GenericBlocksAcrossModules) {
   std::filesystem::create_directories(dir);
   std::ofstream(dir / "gen.pkn") << R"(
 class Box<T> { v: T; }
-impl Box<T> {
+implement Box<T> {
   fn __init__(v: T) { self.v = move v; }
   view fn get() -> view T { return self.v; }
   fn set(v: T) { self.v = _pick(move v, self.v); }
@@ -175,6 +175,6 @@ fn main() -> int {
   auto r = compileAndRunFile((dir / "main.pkn").string());
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
   EXPECT_EQ(r.StdOut, "t 42\n");
-  guard.expectNoLeaks("generic impl across modules");
+  guard.expectNoLeaks("generic implement across modules");
   std::filesystem::remove_all(dir);
 }

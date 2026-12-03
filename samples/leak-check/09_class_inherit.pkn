@@ -6,13 +6,13 @@
 
 class Base;
 
-impl Base {
+implement Base {
   fn __init__() { }
 }
 
 class Derived extends Base;
 
-impl Derived {
+implement Derived {
   fn __init__() { __super__(); }
 }
 

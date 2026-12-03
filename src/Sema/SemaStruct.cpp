@@ -3,14 +3,14 @@
 //
 // Semantic analysis: struct declarations and their method bodies
 // (docs/language/11-structs.md).  A struct is a value type with named,
-// mutable fields and the methods of its `impl` blocks, which are called
+// mutable fields and the methods of its `implement` blocks, which are called
 // directly: it has no vtable, no superclass and no subclasses.  Its type is
 // an ast::StructType, which is a TupleType of its field types by its name,
 // so the lowering treats it as a tuple; Sema keeps it nominal.
 //
 // A struct's declaration goes through the phases a class's does, in step
 // with the classes: its name and a stub come first (declareStructs), so a
-// class field or a signature can name it; its fields, `impl` methods,
+// class field or a signature can name it; its fields, `implement` methods,
 // `__init__` and constructor function come after the classes
 // (populateStructs), so a field can name a class; its method bodies last
 // (checkStructBodies), when every function of the module is declared.
@@ -640,7 +640,7 @@ ast::StructType *Sema::instantiateStruct(const std::string &name,
   }
 
   // Clone the template with the type parameters substituted, and its
-  // `impl` blocks, each by its own names for the type parameters.
+  // `implement` blocks, each by its own names for the type parameters.
   Subst subst;
   for (size_t i = 0; i < args.size(); ++i)
     subst[*tmpl->getTypeParams()[i]] = args[i];
@@ -651,10 +651,10 @@ ast::StructType *Sema::instantiateStruct(const std::string &name,
   const size_t late = LateImpls.size();
   if (auto it = TemplateImpls.find(tmpl); it != TemplateImpls.end())
     for (auto *im : it->second) {
-      // A block bounded on its parameters (`impl List<T is Cloneable>`) joins
-      // only the instances whose arguments meet the bounds (#369): now, or
-      // once what the bounds ask can be told (joinLateImpls).  One that
-      // lays the type out joins now if they hold already.
+      // A block bounded on its parameters (`implement List<T is Cloneable>`)
+      // joins only the instances whose arguments meet the bounds (#369): now,
+      // or once what the bounds ask can be told (joinLateImpls).  One that lays
+      // the type out joins now if they hold already.
       const bool later = joinsLater(im, args);
       if ((!later || laysOut(im, /*ofClass=*/false)) &&
           implBoundsHold(im, args)) {

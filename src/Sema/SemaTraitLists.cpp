@@ -3,12 +3,12 @@
 //
 // Sema: the traits a type declares in its header, `class B extends A is Named
 // and Into<int> { ... }` (docs/language/06-traits.md).  An entry of a class's
-// or struct's list is the bodiless `impl Named for B;` it means
+// or struct's list is the bodiless `implement Named for B;` it means
 // (ast::listImpls), checked as that block is (checkTraitImpl) once every
 // method of the type is known, with two differences: a missing method is
 // reported at the entry, with the method to write; and a trait the type has
 // by its structure, built in or from a superclass may be listed, a claim
-// that is checked and adds nothing.  An enum has no `impl` blocks, so its
+// that is checked and adds nothing.  An enum has no `implement` blocks, so its
 // list is checked here (checkEnumTraits).
 
 #include "ASTClone.h"
@@ -68,7 +68,7 @@ bool Sema::addListImpls(ast::TranslationUnit *tu) {
   // An entry that repeats one before it, by its spelling, is reported here
   // and stands for no block; one that repeats it by what it resolves to is
   // reported where the claims are checked (checkListClaim).  An entry whose
-  // trait a bounded `impl ... for` block of the type also declares is
+  // trait a bounded `implement ... for` block of the type also declares is
   // reported here too, and stands for no block either: the entry would
   // declare the trait for every instance, the block only for some.
   bool ok = true;
@@ -180,7 +180,7 @@ bool Sema::checkClaim(const ast::ImplDecl *im, ast::Type *ty,
 }
 
 bool Sema::claimsWait() const {
-  // What a type holds is known once the module's blocks are (an `impl
+  // What a type holds is known once the module's blocks are (an `implement
   // !Sendable` one, below the entry, and the bounded blocks that join its
   // parts' instances), and once every instance being made is whole: the
   // fields of one whose fields are being resolved are not all there.
@@ -217,7 +217,7 @@ std::optional<bool> Sema::checkListClaim(ast::ImplDecl *im, ast::Type *ty,
   if (builtin && trait == names::kTraitCloneable) {
     // A struct whose every field is Cloneable has its `clone` built in; any
     // other struct writes one, and a class derives one (#369), as an empty
-    // `impl Cloneable for` block says today.
+    // `implement Cloneable for` block says today.
     if (!st || st->getDeinitMethod())
       return std::nullopt;
     for (size_t i = 0; i < st->getNumFields(); ++i)
@@ -339,7 +339,7 @@ std::string Sema::missingListMethod(const ast::ImplDecl *im, ast::Type *ty,
   std::string msg = "'" + typeName(ty) + "' is '" + traitRefName(tr) +
                     "' but has no method '" + req->getName() + "': add '";
   msg += listAdvice(block, req);
-  msg += "' in an 'impl " + where + "' block";
+  msg += "' in an 'implement " + where + "' block";
   return msg;
 }
 
@@ -451,7 +451,7 @@ bool Sema::checkEnumTraits(const ast::EnumDecl *ed, ast::EnumType *et,
     if (!reqs.empty()) {
       error(loc, "'" + typeName(et) + "' is '" + traitRefName(*tr) +
                      "' but has no method '" + reqs.front()->getName() +
-                     "': an enum has no methods yet (an 'impl' block is a "
+                     "': an enum has no methods yet (an 'implement' block is a "
                      "class's or a struct's)");
       ok = false;
       continue;

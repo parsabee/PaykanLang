@@ -6,7 +6,7 @@ class Adder<T> {
   fn twice() -> T { return self.v + self.v; }
 }
 
-impl Adder<T> {
+implement Adder<T> {
   fn __init__(v: T) { self.v = v; }
 }
 

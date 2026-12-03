@@ -200,7 +200,7 @@ class City {
   people: int;
 }
 
-impl City {
+implement City {
   fn __init__(name: Str, people: int) { self.name = move name; self.people = people; }
 }
 
@@ -257,7 +257,7 @@ class Task {
   }
 }
 
-impl Task {
+implement Task {
   fn __init__(title: Str) { self.title = move title; self.done = False; }
 }
 
@@ -316,7 +316,7 @@ class TaskList {
   }
 }
 
-impl TaskList {
+implement TaskList {
   fn __init__() {
     self.tasks = [Task(""); 8];
     self.count = 0;

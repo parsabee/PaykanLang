@@ -91,13 +91,13 @@ None
   - As a clone the caller keeps (`-> T`): the `get` of `List`, `HashMap`, `Stack`, `Queue`
     and the priority queues, `HashMap`'s `getOr`, `keys()` and `values()`, `LinkedList`'s
     `getFront` and `getBack`, and the `toList()` of `LinkedList`, `Stack`, `Queue` and
-    `HashSet`. These copying methods are in `impl X<T is Cloneable>` blocks, so they exist
-    only where the elements are Cloneable (a Copyable type is): a `List<int>` or a
+    `HashSet`. These copying methods are in `implement X<T is Cloneable>` blocks, so they
+    exist only where the elements are Cloneable (a Copyable type is): a `List<int>` or a
     `List<Str>` has `get`, and a `List<Node>` of a class `Node` that is not Cloneable has
-    none (`no method 'get' on type 'List<Node>': 'get' is in 'impl List<T is Cloneable>', and
-    'Node' is not 'Cloneable'`). It lends with `at` and
-    moves out with `pop`, or the class opts in by listing the trait, `class Node is Cloneable`,
-    where cloning fits.
+    none (`no method 'get' on type 'List<Node>': 'get' is in 'implement List<T is
+    Cloneable>', and 'Node' is not 'Cloneable'`). It lends with `at` and moves out with
+    `pop`, or the class opts in by listing the trait, `class Node is Cloneable`, where
+    cloning fits.
 - **Elements are compared with `==`**, so a class compares by its `equals` (the
   identity, unless it overrides `equals`).
 - **Every index and size is an `unsigned`**: `len()` returns one, `at(i)`, `get(i)`, `set(i, v)`,
@@ -118,9 +118,9 @@ None
 - The keys of a `HashMap` or `HashSet` implement the builtin trait
   [`Hashable`](../language/06-traits.md#hashable): `int`, `bool`, `char`, `Str`, a sized
   integer type (`u32`, `unsigned`, ...), or a class or a struct declared Hashable in its
-  own module (`struct Key is Hashable` with its `hash`, or an `impl Hashable for` block),
-  also when it is imported. A `float` key is rejected (`'float'
-  does not implement trait 'Hashable', which 'collections::HashMap' requires of 'K'`).
+  own module (`struct Key is Hashable` with its `hash`, or an `implement Hashable for`
+  block), also when it is imported. A `float` key is rejected (`'float' does not implement
+  trait 'Hashable', which 'collections::HashMap' requires of 'K'`).
 
 ```pkn
 import ::io;
@@ -167,7 +167,7 @@ fn main() -> int {
 Error:
 
 ```
-no method 'get' on type 'List<Node>': 'get' is in 'impl List<T is Cloneable>', and 'Node' is not 'Cloneable'
+no method 'get' on type 'List<Node>': 'get' is in 'implement List<T is Cloneable>', and 'Node' is not 'Cloneable'
 'List<Node>' is not Cloneable: its field '__items' ('Buffer<Node>') is not Cloneable
 ```
 

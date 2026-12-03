@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Parsa Bagheri
 // SPDX-License-Identifier: Apache-2.0
-// Parser tests: traits, `impl Trait for Type` and type parameter bounds
+// Parser tests: traits, `implement Trait for Type` and type parameter bounds
 // (#216).
 
 #include "TestUtils.h"
@@ -32,9 +32,9 @@ TEST(Trait, DeclarationParses) {
 
 TEST(Trait, ImplForParses) {
   auto [ok, driver] = parse(R"(
-    impl Showable for A { view fn toString() -> Str { return "A"; } }
-    impl Into<int> for geo::Point;
-    impl A { fn f() {} }
+    implement Showable for A { view fn toString() -> Str { return "A"; } }
+    implement Into<int> for geo::Point;
+    implement A { fn f() {} }
   )");
   ASSERT_TRUE(ok);
   const auto &impls = driver->getRoot()->getImplDecls();
@@ -76,9 +76,9 @@ TEST(Trait, MalformedDeclarationsAreRejected) {
            "trait S { fn f<T>(); }",             // a generic method
            "trait S<T is Showable> { fn f(); }", // a bound on its own
            "trait S { fn f(); ",                 // unclosed
-           "impl Showable for;",                 // no type after for
-           "impl Showable for Box<int>;",        // a type, not a parameter
-           "impl Showable for Box?;",
+           "implement Showable for;",            // no type after for
+           "implement Showable for Box<int>;",   // a type, not a parameter
+           "implement Showable for Box?;",
            "fn f<T is >(x: T) {}",           // an empty bound
            "fn f<T is Showable +>(x: T) {}", // a dangling '+'
        }) {

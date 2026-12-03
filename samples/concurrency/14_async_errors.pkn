@@ -17,12 +17,12 @@ import ::io;
 class NoFile is Raisable {
   name: Str;
 }
-impl NoFile {
+implement NoFile {
   view fn message() -> Str { return "no file '" + self.name + "'"; }
 }
 
 class Timeout is Raisable;
-impl Timeout {
+implement Timeout {
   view fn message() -> Str { return "timed out"; }
 }
 

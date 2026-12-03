@@ -273,7 +273,7 @@ class K {
 }
 class H { k: K; }
 struct S { e: E; }
-impl S {
+implement S {
   fn slot() -> inout E { return self.e; }
 }
 fn pick(x: inout E, y: inout E, first: bool) -> inout E {
@@ -671,9 +671,10 @@ TEST(Enum, GenericEnumDeclarationsChecked) {
                                      "'M' shadows a type of the same name"},
            Case{"enum M<T> { A(x: T), A }",
                 "duplicate variant 'A' in enum 'M'"},
-           Case{"enum M<T> { A(x: T) }\nimpl M<T> { fn f() -> int { return "
-                "1; } }",
-                "an 'impl' block for an enum is not supported yet"},
+           Case{
+               "enum M<T> { A(x: T) }\nimplement M<T> { fn f() -> int { return "
+               "1; } }",
+               "an 'implement' block for an enum is not supported yet"},
            Case{"enum Color { Red }\nfn f(c: Color<int>) { }",
                 "'Color' is not a generic enum and takes no type arguments"},
        }) {

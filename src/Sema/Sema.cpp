@@ -1381,7 +1381,7 @@ std::string Sema::traitTypeAdvice(const std::string &trait,
   if (const ast::ImplDecl *block =
           context.function() ? blockOfFunction(context.function(), decl)
                              : nullptr) {
-    // Nor has a method of an `impl ... for` block: a trait's requirements
+    // Nor has a method of an `implement ... for` block: a trait's requirements
     // have none.  Nor has a type's `__init__`, which takes the type's, or
     // its `__deinit__`, which takes nothing.
     if (block->getTrait() || decl->getName() == names::kMethodInit ||
@@ -4150,11 +4150,11 @@ ast::Type *Sema::ExprChecker::checkMethodCall(ast::MethodCallExpr *node) {
   // The name as the call wrote it: a generic method's call is rebound to
   // its instantiation's below.
   const std::string writtenName = node->getMethodName();
-  // A struct's methods are those of its `impl` blocks, called directly.
+  // A struct's methods are those of its `implement` blocks, called directly.
   ast::MethodDecl *method = ct ? ct->findMethod(node->getMethodName())
                                : st->findMethod(node->getMethodName());
   std::string ownerName = ct ? ct->getName() : st->getName();
-  // A generic method of an `impl` block (#353): the call names one of its
+  // A generic method of an `implement` block (#353): the call names one of its
   // instantiations, by the type arguments written or inferred from the
   // arguments, which are typed first for that.
   // Written type arguments name the instance before the arguments are
@@ -5791,7 +5791,7 @@ bool Sema::visitTranslationUnit(ast::TranslationUnit *node) {
   // annotation may name from here on; each is resolved when first named.
   if (!declareErrorSets(node))
     ok = false;
-  // `impl` blocks by their class or struct, whose methods they join in
+  // `implement` blocks by their class or struct, whose methods they join in
   // checkClassDecls / populateStructs (a generic class's, in
   // registerGenericTemplates, when instantiated).
   for (auto *im : node->getImplDecls())
@@ -5866,7 +5866,7 @@ bool Sema::visitTranslationUnit(ast::TranslationUnit *node) {
   for (const ast::Decl *tmpl : templates)
     checkTemplateFieldNames(tmpl);
   // Then the traits' signatures, which may name the classes, and the
-  // `impl` blocks, which record what implements a trait; only then can a
+  // `implement` blocks, which record what implements a trait; only then can a
   // template's bounds be checked (SemaTraits.cpp).
   if (!checkTraitDecls(node))
     ok = false;

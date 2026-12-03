@@ -291,7 +291,7 @@ struct Sema::ParSafety {
   /// @p ty runs: the method @p name of each object it holds.
   void valueMethod(ast::Type *ty, const std::string &name,
                    ast::SourceLocation loc, ast::Qualifier held = {});
-  /// What the `clone` an empty `impl Cloneable for` block derives runs.
+  /// What the `clone` an empty `implement Cloneable for` block derives runs.
   void derivedClone(ast::ClassType *ct, ast::SourceLocation loc);
   /// Destroying an object runs its `__deinit__`s (#378).  An object dies in
   /// the code that made it or in what that code hands it to, so the ones a

@@ -3,7 +3,7 @@
 //
 // The traits a type declares in its header, `class B extends A is Named;`
 // (docs/grammar.md section 4), through the driver: each entry means an
-// `impl Named for B;` right after the declaration, so a program
+// `implement Named for B;` right after the declaration, so a program
 // written with lists compiles to the PIR of the same program written with
 // those blocks, and runs the same.  A claim (a trait the type has by its
 // structure, built in or from a superclass) adds nothing: its program is
@@ -77,21 +77,21 @@ struct Program {
 struct Pair {
   const char *What;
   const char *Listed; ///< written with `is` lists
-  const char *Blocks; ///< written with bodiless `impl ... for` blocks
+  const char *Blocks; ///< written with bodiless `implement ... for` blocks
 };
 
-// Classes: a list entry met by the body, an `impl` block, an `impl ... for`
-// block and a superclass; a bodiless class; a class's claims.
+// Classes: a list entry met by the body, an `implement` block, an `implement
+// ... for` block and a superclass; a bodiless class; a class's claims.
 const Pair kClasses{"classes", R"(import ::io;
 trait Named { view fn name() -> Str; }
 trait Sized { view fn size() -> int; }
 trait Conv<T> { view fn conv(x: view T) -> Self; }
 class A is Named and Showable and Conv<int> { n: int; view fn name() -> Str => "a"; }
-impl A {
+implement A {
   view fn conv(x: view int) -> A => A(x);
 }
 class B extends A is Named and Sized and Sendable;
-impl Sized for B {
+implement Sized for B {
   view fn size() -> int => self.n;
 }
 final class C extends B;
@@ -110,13 +110,13 @@ trait Named { view fn name() -> Str; }
 trait Sized { view fn size() -> int; }
 trait Conv<T> { view fn conv(x: view T) -> Self; }
 class A { n: int; view fn name() -> Str => "a"; }
-impl Named for A;
-impl Conv<int> for A;
-impl A {
+implement Named for A;
+implement Conv<int> for A;
+implement A {
   view fn conv(x: view int) -> A => A(x);
 }
 class B extends A;
-impl Sized for B {
+implement Sized for B {
   view fn size() -> int => self.n;
 }
 final class C extends B;
@@ -131,15 +131,15 @@ fn main() -> int {
 }
 )"};
 
-// Structs: a trait met by an `impl` block, and the claims.
+// Structs: a trait met by an `implement` block, and the claims.
 const Pair kStructs{"structs", R"(import ::io;
 trait Named { view fn name() -> Str; }
 struct P is Named and Copyable and Showable and ValueType and Sendable { x: int; y: int; }
-impl P {
+implement P {
   view fn name() -> Str => "p";
 }
 struct D is Deinitializable and Named { s: Str; }
-impl D {
+implement D {
   fn __deinit__() { io::println("bye " + self.s); }
   view fn name() -> Str => "d";
 }
@@ -154,13 +154,13 @@ fn main() -> int {
                     R"(import ::io;
 trait Named { view fn name() -> Str; }
 struct P { x: int; y: int; }
-impl Named for P;
-impl P {
+implement Named for P;
+implement P {
   view fn name() -> Str => "p";
 }
 struct D { s: Str; }
-impl Named for D;
-impl D {
+implement Named for D;
+implement D {
   fn __deinit__() { io::println("bye " + self.s); }
   view fn name() -> Str => "d";
 }
@@ -202,12 +202,12 @@ const Pair kGenerics{"generics", R"(import ::io;
 trait Named { view fn name() -> Str; }
 trait Conv<T> { view fn conv(x: T) -> Self; }
 class Box<T is Showable> is Named and Conv<T> { v: T; }
-impl Box<T is Showable> {
+implement Box<T is Showable> {
   view fn name() -> Str => "box " + Str(self.v);
   view fn conv(x: T) -> Box<T> => Box<T>(move x);
 }
 struct Pair<A, B> is Named and Copyable { a: A; b: B; }
-impl Pair<A, B> {
+implement Pair<A, B> {
   view fn name() -> Str => "pair";
 }
 fn nameOf<T is Named>(t: view T) -> Str => t.name();
@@ -224,15 +224,15 @@ fn main() -> int {
 trait Named { view fn name() -> Str; }
 trait Conv<T> { view fn conv(x: T) -> Self; }
 class Box<T is Showable> { v: T; }
-impl Named for Box<T is Showable>;
-impl Conv<T> for Box<T is Showable>;
-impl Box<T is Showable> {
+implement Named for Box<T is Showable>;
+implement Conv<T> for Box<T is Showable>;
+implement Box<T is Showable> {
   view fn name() -> Str => "box " + Str(self.v);
   view fn conv(x: T) -> Box<T> => Box<T>(move x);
 }
 struct Pair<A, B> { a: A; b: B; }
-impl Named for Pair<A, B>;
-impl Pair<A, B> {
+implement Named for Pair<A, B>;
+implement Pair<A, B> {
   view fn name() -> Str => "pair";
 }
 fn nameOf<T is Named>(t: view T) -> Str => t.name();
@@ -254,7 +254,7 @@ class Leaf extends Node is Cloneable;
 struct Tag is Cloneable { s: Str; n: int; }
 class Raw { n: int; }
 struct Bag is Cloneable { r: Raw; }
-impl Bag {
+implement Bag {
   view fn clone() -> Bag => Bag(Raw(self.r.n));
 }
 fn copyOf<T is Cloneable>(t: view T) -> T => t.clone();
@@ -268,14 +268,14 @@ fn main() -> int {
 )",
                       R"(import ::io;
 class Node { key: int; name: Str; }
-impl Cloneable for Node;
+implement Cloneable for Node;
 class Leaf extends Node;
-impl Cloneable for Leaf;
+implement Cloneable for Leaf;
 struct Tag { s: Str; n: int; }
 class Raw { n: int; }
 struct Bag { r: Raw; }
-impl Cloneable for Bag;
-impl Bag {
+implement Cloneable for Bag;
+implement Bag {
   view fn clone() -> Bag => Bag(Raw(self.r.n));
 }
 fn copyOf<T is Cloneable>(t: view T) -> T => t.clone();
@@ -292,13 +292,13 @@ fn main() -> int {
 // them, raised, propagated with `try` and matched.
 const Pair kRaisable{"raisable", R"(import ::io;
 class IoError is Raisable { code: int; }
-impl IoError {
+implement IoError {
   view fn message() -> Str => "io " + Str(self.code);
 }
 class NotFound extends IoError;
 final class Denied extends IoError is Raisable;
 struct Parse is Raisable { at: int; }
-impl Parse {
+implement Parse {
   view fn message() -> Str => "parse at " + Str(self.at);
 }
 fn open(n: int) -> int ! NotFound | Denied {
@@ -331,15 +331,15 @@ fn main() -> int {
 )",
                      R"(import ::io;
 class IoError { code: int; }
-impl Raisable for IoError;
-impl IoError {
+implement Raisable for IoError;
+implement IoError {
   view fn message() -> Str => "io " + Str(self.code);
 }
 class NotFound extends IoError;
 final class Denied extends IoError;
 struct Parse { at: int; }
-impl Raisable for Parse;
-impl Parse {
+implement Raisable for Parse;
+implement Parse {
   view fn message() -> Str => "parse at " + Str(self.at);
 }
 fn open(n: int) -> int ! NotFound | Denied {

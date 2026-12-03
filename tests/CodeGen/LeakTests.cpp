@@ -93,7 +93,7 @@ TEST(Leak, ClassEmpty) {
   auto r = compileAndRun(R"(
     class Box;
 
-    impl Box {
+    implement Box {
       fn __init__() {}
     }
     fn main() -> int {
@@ -114,7 +114,7 @@ TEST(Leak, ClassStrField) {
       name: Str;
     }
 
-    impl Person {
+    implement Person {
       fn __init__(n: Str) { self.name = move n; }
     }
     fn main() -> int {
@@ -135,12 +135,12 @@ TEST(Leak, ClassInherit) {
       name: Str;
     }
 
-    impl Animal {
+    implement Animal {
       fn __init__(n: Str) { self.name = move n; }
     }
     class Dog extends Animal;
 
-    impl Dog {
+    implement Dog {
       fn __init__(n: Str) { __super__(move n); }
     }
     fn main() -> int {
@@ -228,7 +228,7 @@ TEST(Leak, ClassObjectTransfer) {
     class Box { v: Str;
     }
 
-    impl Box {
+    implement Box {
       fn __init__(s: Str) { self.v = move s; }
     }
     fn main() -> int {
@@ -354,7 +354,7 @@ TEST(Leak, CallTemporaryInEquality) {
     class Thing { n: int;
     }
 
-    impl Thing {
+    implement Thing {
       fn __init__(x: int) { self.n = x; }
     }
     fn process() -> Obj? { return Thing(5); }
@@ -393,7 +393,7 @@ TEST(Leak, CallRootedMemberChainAsValue) {
     class H { a: Str;
     }
 
-    impl H {
+    implement H {
       fn __init__() { self.a = "hello"; }
     }
     fn makeH() -> H { return H(); }
@@ -413,7 +413,7 @@ TEST(Leak, CallRootedMemberChainAsReceiver) {
     class H { a: Str;
     }
 
-    impl H {
+    implement H {
       fn __init__() { self.a = "hello"; }
     }
     fn makeH() -> H { return H(); }
@@ -433,13 +433,13 @@ TEST(Leak, CallRootedNestedMemberChain) {
     class H { a: Str;
     }
 
-    impl H {
+    implement H {
       fn __init__() { self.a = "deep"; }
     }
     class O { h: H;
     }
 
-    impl O {
+    implement O {
       fn __init__() { self.h = H(); }
     }
     fn makeO() -> O { return O(); }
@@ -464,7 +464,7 @@ TEST(Leak, MemberReadIntoImplicitVarRetains) {
     class H { a: shared Str;
     }
 
-    impl H {
+    implement H {
       fn __init__() { self.a = "hello"; }
     }
     fn main() -> int {
@@ -485,7 +485,7 @@ TEST(Leak, MemberReadRebindAndFieldToField) {
     class H { a: shared Str;
     }
 
-    impl H {
+    implement H {
       fn __init__(s: Str) { self.a = move s; }
     }
     fn main() -> int {
@@ -514,7 +514,7 @@ TEST(Leak, MatchOnBorrowedFieldBox) {
     class H { a: Obj;
     }
 
-    impl H {
+    implement H {
       fn __init__() { self.a = "hello"; }
     }
     fn main() -> int {
@@ -565,7 +565,7 @@ TEST(Leak, RefTypedArgsToUserMethods) {
       view fn own() -> int { return self.sum(self.xs); }     // field argument
     }
 
-    impl Bag {
+    implement Bag {
       fn __init__() { self.xs = [1, 2]; }
     }
     fn mk() -> int[2] { return [10, 20]; }

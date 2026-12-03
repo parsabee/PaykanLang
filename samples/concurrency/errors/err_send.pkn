@@ -19,7 +19,7 @@ struct Point {
   y: int;
 }
 
-impl Copyable for Named;                          // error: Copyable is built in
+implement Copyable for Named;                          // error: Copyable is built in
 
 async fn run(j: Job) -> int { return j.name.len(); }
 async fn take(nm: Named) -> int { return nm.n; }

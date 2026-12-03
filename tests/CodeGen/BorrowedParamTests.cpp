@@ -399,7 +399,7 @@ struct S {
   w: Watch;
 }
 
-impl S {
+implement S {
   fn set(s: shared Str, v: shared Node) {
     self.n = Node("z");
     io::println("in set, old node is " + state(self.w) + "; s = " + s + ", v = " + v.name);
@@ -519,7 +519,7 @@ class Keeper {
   m: shared Node;
 }
 
-impl Keeper {
+implement Keeper {
   fn __init__(m: shared Node, h: shared mutable Holder) {
     h.n = Node("z");
     self.m = m;
@@ -531,7 +531,7 @@ class Parent {
   m: shared Node;
 }
 
-impl Parent {
+implement Parent {
   fn __init__(m: shared Node, h: shared mutable Holder) {
     h.n = Node("z");
     self.m = m;
@@ -541,7 +541,7 @@ impl Parent {
 
 class Child extends Parent;
 
-impl Child {
+implement Child {
   fn __init__(h: shared mutable Holder) {
     __super__(h.n, h);
   }
@@ -551,7 +551,7 @@ struct S {
   k: int;
 }
 
-impl S {
+implement S {
   view fn meth(m: shared Node, h: shared mutable Holder) {
     h.n = Node("z");
     io::println("struct method: " + m.name);

@@ -26,7 +26,7 @@ class Vec<E> {
   storage: cl::List<E>;
 }
 
-impl Vec<E> {
+implement Vec<E> {
   fn __init__()   { self.storage = cl::List<E>(); }
 
   fn append(e: E) { self.storage.push(move e); }

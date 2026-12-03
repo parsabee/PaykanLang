@@ -433,7 +433,8 @@ bool Sema::checkMemberRaisable(const PendingRaisable &p) {
               std::string(missing.empty() ? "" : "' and '") +
               signatureAdvice(req, {{std::string(names::kSelfType), p.Member}});
       if (!missing.empty())
-        msg += ", and add '" + missing + "' in an 'impl " + name + "' block";
+        msg +=
+            ", and add '" + missing + "' in an 'implement " + name + "' block";
     }
   }
   error(p.Loc, msg);
@@ -523,7 +524,7 @@ Sema::ErrorExit Sema::errorExit() {
     return x;
   // A trait implementation's method: its set fits the requirement's. The
   // method meets it in the trait's own block, or in another block of the
-  // type (`impl F { ... }` beside `impl Source for F;`).
+  // type (`implement F { ... }` beside `implement Source for F;`).
   const ast::FuncDecl *decl = nullptr;
   const ast::ImplDecl *block = blockOfFunction(fn, decl);
   std::vector<const ast::ImplDecl *> traitBlocks;
@@ -766,7 +767,7 @@ ast::Type *Sema::throughBound(ast::Expr *e, ast::Type *ty) {
         if (!resolveRequirement(req, subst, t->first, sig) || !sig.Ret)
           return ty;
         // The requirement's result, when the implementation's converts to
-        // it (its own set is no larger: checked at its `impl` block).
+        // it (its own set is no larger: checked at its `implement` block).
         if (sig.Ret != ty && ast::isa<ast::FallibleType>(sig.Ret) &&
             resultAssignable(sig.Ret, ty)) {
           e->setResolvedType(sig.Ret);

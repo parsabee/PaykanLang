@@ -6,7 +6,7 @@ class Animal {
   view fn equals(other: Obj) -> bool { return True; }
 }
 
-impl Animal {
+implement Animal {
   fn __init__() { }
 }
 
@@ -15,7 +15,7 @@ class Dog extends Animal {
   view fn toString() -> Str { return "dog"; }  // valid Obj override
 }
 
-impl Dog {
+implement Dog {
   fn __init__() { __super__(); }
 }
 

@@ -1,5 +1,5 @@
 // Structs (docs/language/11-structs.md) in the collections: a struct is an
-// element of a List<T>, and one with `impl Hashable for` is a key of a
+// element of a List<T>, and one with `implement Hashable for` is a key of a
 // HashMap<K, V> and a HashSet<K>.  Equality of elements and keys is a
 // struct's field-wise `==`.
 import ::io;
@@ -9,10 +9,10 @@ struct P {
   x: int;
   y: int;
 }
-impl P {
+implement P {
   view fn sum() -> int { return self.x + self.y; }
 }
-impl Hashable for P {
+implement Hashable for P {
   view fn hash() -> int { return (self.x * 31 + self.y).hash(); }
 }
 

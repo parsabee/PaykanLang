@@ -367,7 +367,7 @@ static const char *const kPointModule =
     "  x: int; y: int;\n"
     "  view fn getX() -> int { return self.x; }\n"
     "}\n"
-    "impl Point {\n"
+    "implement Point {\n"
     "  fn __init__(x: int, y: int) { self.x = x; self.y = y; }\n"
     "}\n";
 
@@ -423,7 +423,7 @@ class Box {
   view fn x() -> int { return self.origin.getX(); }
 }
 
-impl Box {
+implement Box {
   fn __init__() { self.origin = point::Point(0, 0); }
 }
 fn main() -> int { b = Box(); return b.x(); }
@@ -612,7 +612,7 @@ class Widget {
   view fn tintName() -> Str { return color::name(self.tint); }
 }
 
-impl Widget {
+implement Widget {
   fn __init__(t: color::Color) { self.tint = t; }
 }
 fn makeBlue() -> Widget { return Widget(color::Color::Blue); }
@@ -676,7 +676,8 @@ fn main() -> int { return add(1) + math::add(1, 2); }
 TEST(Module, LocalFunctionNamedLikeImportedClassErr) {
   auto tmp = (paykan::test::tempDir() / "pkn_ms_fn_vs_impcls").string();
   std::filesystem::remove_all(tmp);
-  writeFile(tmp, "shapes.pkn", "class Box;\nimpl Box { fn __init__() {} }\n");
+  writeFile(tmp, "shapes.pkn",
+            "class Box;\nimplement Box { fn __init__() {} }\n");
   auto main = writeFile(tmp, "main.pkn", R"(
 import shapes;
 fn Box() -> int { return 0; }
@@ -1024,10 +1025,10 @@ TEST(Module, TypeClashNamesModulesCanonically) {
   std::filesystem::remove_all(tmp);
   writeFile(tmp, "data/list.pkn",
             "class Node { v: int; }\n"
-            "impl Node { fn __init__() { self.v = 1; } }\n");
+            "implement Node { fn __init__() { self.v = 1; } }\n");
   writeFile(tmp, "data/tree.pkn",
             "class Node { l: int; }\n"
-            "impl Node { fn __init__() { self.l = 0; } }\n");
+            "implement Node { fn __init__() { self.l = 0; } }\n");
   auto main = writeFile(tmp, "main.pkn", R"(
 import data::list;
 import data::tree as t;

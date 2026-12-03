@@ -15,7 +15,7 @@ class A {
   x: int;
 }
 
-impl A {
+implement A {
   fn __init__() { self.x = 5; }
 }
 
@@ -23,7 +23,7 @@ class Holder {
   a: shared A;
 }
 
-impl Holder {
+implement Holder {
   fn __init__(a0: shared A) { self.a = a0; }
 }
 

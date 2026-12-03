@@ -20,7 +20,7 @@ class Logged extends x::Session {
   seen: atomic int;
 }
 
-impl Logged {
+implement Logged {
   fn __deinit__() { self.seen += self.id; }
 }
 

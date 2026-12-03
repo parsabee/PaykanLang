@@ -129,8 +129,8 @@ fn main() -> int {
      By::Sema, "error",
      "'v' is a 'view' parameter; it cannot be raised",
      R"pkn(class Bad;
-impl Bad { view fn message() -> Str { return "bad"; } }
-impl Raisable for Bad;
+implement Bad { view fn message() -> Str { return "bad"; } }
+implement Raisable for Bad;
 fn give(v: view Bad) -> ! Bad { raise v; }
 fn main() -> int { return 0; }
 )pkn"},
@@ -138,8 +138,8 @@ fn main() -> int { return 0; }
      By::Sema, "error",
      "'e' is a 'match' binding, a borrow of 'r' ('match move r' binds what it owns); it cannot be raised",
      R"pkn(class Bad;
-impl Bad { view fn message() -> Str { return "bad"; } }
-impl Raisable for Bad;
+implement Bad { view fn message() -> Str { return "bad"; } }
+implement Raisable for Bad;
 fn found() -> int ! Bad { raise Bad(); }
 fn pass() -> ! Bad {
   let r = found();
@@ -154,8 +154,8 @@ fn main() -> int { return 0; }
      By::Sema, "error",
      "'r' is a 'view' parameter; 'try' cannot take its value",
      R"pkn(class Bad;
-impl Bad { view fn message() -> Str { return "bad"; } }
-impl Raisable for Bad;
+implement Bad { view fn message() -> Str { return "bad"; } }
+implement Raisable for Bad;
 fn take(r: view Str ! Bad) -> Str ! Bad { return try r; }
 fn main() -> int { return 0; }
 )pkn"},
@@ -163,18 +163,18 @@ fn main() -> int { return 0; }
      By::Sema, "error",
      "'self' is read-only in 'view fn peek'; 'try' cannot take its value",
      R"pkn(class Bad;
-impl Bad { view fn message() -> Str { return "bad"; } }
-impl Raisable for Bad;
+implement Bad { view fn message() -> Str { return "bad"; } }
+implement Raisable for Bad;
 struct W { r: Str ! Bad; }
-impl W { view fn peek() -> Str ! Bad { return try self.r; } }
+implement W { view fn peek() -> Str ! Bad { return try self.r; } }
 fn main() -> int { return 0; }
 )pkn"},
     {"`try` of a borrow (a `view` parameter, a `view fn`'s `self`, a borrowing `match` binding)",
      By::Sema, "error",
      "'r' is a 'match' binding, a borrow of 'o' ('match move o' binds what it owns); 'try' cannot take its value",
      R"pkn(class Bad;
-impl Bad { view fn message() -> Str { return "bad"; } }
-impl Raisable for Bad;
+implement Bad { view fn message() -> Str { return "bad"; } }
+implement Raisable for Bad;
 fn take(o: (Str ! Bad)?) -> Str ! Bad {
   match o { r: Str ! Bad { return try r; } None { return "none"; } }
 }
@@ -1028,7 +1028,7 @@ fn main() -> int { return 0; }
      By::Sema, "error",
      "cannot copy 'self': 'P' holds unique field 'name' ('Str'); a method borrows its receiver: write 'self.clone()' to copy it",
      R"pkn(struct P { name: Str; }
-impl P {
+implement P {
   fn me() -> int { let s = self; return 0; }
 }
 fn main() -> int { return 0; }
@@ -1174,8 +1174,8 @@ fn main() -> int {
      By::Sema, "error",
      "'raise' cannot leave a 'lock' block",
      R"pkn(class Bad;
-impl Bad { view fn message() -> Str { return "bad"; } }
-impl Raisable for Bad;
+implement Bad { view fn message() -> Str { return "bad"; } }
+implement Raisable for Bad;
 class Counts { total: int; }
 fn bump(c: mutex Counts) -> ! Bad {
   lock c as v: inout { raise Bad(); }
@@ -1186,8 +1186,8 @@ fn main() -> int { return 0; }
      By::Sema, "error",
      "'try' cannot pass an error out of a 'lock' block: handle it with 'match' inside it",
      R"pkn(class Bad;
-impl Bad { view fn message() -> Str { return "bad"; } }
-impl Raisable for Bad;
+implement Bad { view fn message() -> Str { return "bad"; } }
+implement Raisable for Bad;
 class Counts { total: int; }
 fn check(n: int) -> int ! Bad { return n; }
 fn bump(c: mutex Counts) -> ! Bad {
@@ -1604,65 +1604,65 @@ async fn main() -> int {
      R"pkn(fn keep<T>(x: T) -> T { let k = x; return k; }
 fn main() -> int { return 0; }
 )pkn"},
-    {"method or `static fn` of an `impl` block whose bound the instance does not meet (a method, a `static fn`, a method of two blocks, of a trait's block, a derived `clone`)",
+    {"method or `static fn` of an `implement` block whose bound the instance does not meet (a method, a `static fn`, a method of two blocks, of a trait's block, a derived `clone`)",
      By::Sema, "error",
-     "no method 'get' on type 'List<Node>': 'get' is in 'impl List<T is Copyable>', and 'Node' is not 'Copyable'",
+     "no method 'get' on type 'List<Node>': 'get' is in 'implement List<T is Copyable>', and 'Node' is not 'Copyable'",
      R"pkn(class Node { key: int; }
 class List<T> { v: T; }
-impl List<T> { fn __init__(v: T) { self.v = move v; } }
-impl List<T is Copyable> { view fn get() -> T { return self.v; } }
+implement List<T> { fn __init__(v: T) { self.v = move v; } }
+implement List<T is Copyable> { view fn get() -> T { return self.v; } }
 fn main() -> int {
   let l = List<Node>(Node(1));
   let n = l.get();
   return 0;
 }
 )pkn"},
-    {"method or `static fn` of an `impl` block whose bound the instance does not meet (a method, a `static fn`, a method of two blocks, of a trait's block, a derived `clone`)",
+    {"method or `static fn` of an `implement` block whose bound the instance does not meet (a method, a `static fn`, a method of two blocks, of a trait's block, a derived `clone`)",
      By::Sema, "error",
-     "'List<Node>' has no static function 'pair': 'pair' is in 'impl List<T is Copyable>', and 'Node' is not 'Copyable'",
+     "'List<Node>' has no static function 'pair': 'pair' is in 'implement List<T is Copyable>', and 'Node' is not 'Copyable'",
      R"pkn(class Node { key: int; }
 class List<T> { v: T; }
-impl List<T> { fn __init__(v: T) { self.v = move v; } }
-impl List<T is Copyable> { static fn pair(v: T) -> (T, T) { return (v, v); } }
+implement List<T> { fn __init__(v: T) { self.v = move v; } }
+implement List<T is Copyable> { static fn pair(v: T) -> (T, T) { return (v, v); } }
 fn main() -> int {
   let p = List<Node>::pair(Node(1));
   return 0;
 }
 )pkn"},
-    {"method or `static fn` of an `impl` block whose bound the instance does not meet (a method, a `static fn`, a method of two blocks, of a trait's block, a derived `clone`)",
+    {"method or `static fn` of an `implement` block whose bound the instance does not meet (a method, a `static fn`, a method of two blocks, of a trait's block, a derived `clone`)",
      By::Sema, "error",
-     "no method 'get' on type 'List<Job>': 'get' is in 'impl List<T is Copyable>', and 'Job' is not 'Copyable'; and in 'impl List<T is Sendable>', and 'Job' is not 'Sendable'",
+     "no method 'get' on type 'List<Job>': 'get' is in 'implement List<T is Copyable>', and 'Job' is not 'Copyable'; and in 'implement List<T is Sendable>', and 'Job' is not 'Sendable'",
      R"pkn(class Node { key: int; }
 class Job { n: shared Node; }
 class List<T> { v: T; }
-impl List<T is Copyable> { view fn get() -> int { return 1; } }
-impl List<T is Sendable> { view fn get() -> int { return 2; } }
+implement List<T is Copyable> { view fn get() -> int { return 1; } }
+implement List<T is Sendable> { view fn get() -> int { return 2; } }
 fn main() -> int {
   let l = List<Node>(Node(1));
   let j = List<Job>(Job(Node(3)));
   return l.get() + j.get();
 }
 )pkn"},
-    {"method or `static fn` of an `impl` block whose bound the instance does not meet (a method, a `static fn`, a method of two blocks, of a trait's block, a derived `clone`)",
+    {"method or `static fn` of an `implement` block whose bound the instance does not meet (a method, a `static fn`, a method of two blocks, of a trait's block, a derived `clone`)",
      By::Sema, "error",
-     "no method 'name' on type 'Box<Node>': 'name' is in 'impl Named for Box<T is Copyable>', and 'Node' is not 'Copyable'",
+     "no method 'name' on type 'Box<Node>': 'name' is in 'implement Named for Box<T is Copyable>', and 'Node' is not 'Copyable'",
      R"pkn(class Node { key: int; }
 trait Named { view fn name() -> Str; }
 class Box<T> { v: T; }
-impl Box<T> { fn __init__(v: T) { self.v = move v; } }
-impl Named for Box<T is Copyable> { view fn name() -> Str { return "box"; } }
+implement Box<T> { fn __init__(v: T) { self.v = move v; } }
+implement Named for Box<T is Copyable> { view fn name() -> Str { return "box"; } }
 fn main() -> int {
   let a = Box<int>(1);
   let b = Box<Node>(Node(1));
   return a.name().len() + b.name().len();
 }
 )pkn"},
-    {"method or `static fn` of an `impl` block whose bound the instance does not meet (a method, a `static fn`, a method of two blocks, of a trait's block, a derived `clone`)",
+    {"method or `static fn` of an `implement` block whose bound the instance does not meet (a method, a `static fn`, a method of two blocks, of a trait's block, a derived `clone`)",
      By::Sema, "error",
-     "no method 'clone' on type 'List<Node>': 'clone' is in 'impl Cloneable for List<T is Cloneable>', and 'Node' is not 'Cloneable'",
+     "no method 'clone' on type 'List<Node>': 'clone' is in 'implement Cloneable for List<T is Cloneable>', and 'Node' is not 'Cloneable'",
      R"pkn(class Node { key: int; }
 class List<T> { v: T; }
-impl Cloneable for List<T is Cloneable>;
+implement Cloneable for List<T is Cloneable>;
 fn main() -> int {
   let l = List<Node>(Node(1));
   let c = l.clone();
@@ -1690,11 +1690,11 @@ fn main() -> int {
   return 0;
 }
 )pkn"},
-    {"`impl Copyable`",
+    {"`implement Copyable`",
      By::Sema, "error",
      "'Copyable' is built in: a type is Copyable by what it holds, and cannot be implemented",
      R"pkn(class Named { tag: Str; n: int; }
-impl Copyable for Named;
+implement Copyable for Named;
 fn main() -> int { return 0; }
 )pkn"},
     {"`is Copyable` or `is Sendable` that is not true (a class, a field that is not Copyable, a field that is not Sendable)",
@@ -1763,8 +1763,8 @@ fn main() -> int {
      By::Sema, "error",
      "task 't' is not awaited before this 'raise': a task handle is spent by 'await' (or 'move') on every path before its scope ends",
      R"pkn(class Bad;
-impl Bad { view fn message() -> Str { return "bad"; } }
-impl Raisable for Bad;
+implement Bad { view fn message() -> Str { return "bad"; } }
+implement Raisable for Bad;
 async fn fib(n: int) -> int { return n; }
 fn run() -> ! Bad {
   let t = fib(5);
@@ -1776,8 +1776,8 @@ fn main() -> int { return 0; }
      By::Sema, "error",
      "task 't' is not awaited before this 'try', which may pass an error up: a task handle is spent by 'await' (or 'move') on every path before its scope ends",
      R"pkn(class Bad;
-impl Bad { view fn message() -> Str { return "bad"; } }
-impl Raisable for Bad;
+implement Bad { view fn message() -> Str { return "bad"; } }
+implement Raisable for Bad;
 async fn fib(n: int) -> int { return n; }
 fn check(n: int) -> int ! Bad { return n; }
 fn run() -> int ! Bad {
@@ -1902,7 +1902,7 @@ fn main() -> int { return 0; }
      By::Sema, "error",
      "'__init__' cannot be 'async': constructing gives the object at once",
      R"pkn(class E { n: int; }
-impl E { async fn __init__() { self.n = 1; } }
+implement E { async fn __init__() { self.n = 1; } }
 fn main() -> int { return 0; }
 )pkn"},
     {"async borrowed result",
@@ -1941,8 +1941,8 @@ fn main() -> int { return 0; }
      "the result of 'async fn' 'f' (an 'int ! Bad') cannot cross to the task's awaiter: field 's' is 'shared N': a 'shared' reference is aliased on its own thread",
      R"pkn(class N { k: int; }
 class Bad { s: shared N; }
-impl Bad { view fn message() -> Str { return "bad"; } }
-impl Raisable for Bad;
+implement Bad { view fn message() -> Str { return "bad"; } }
+implement Raisable for Bad;
 async fn f() -> int ! Bad { return 1; }
 fn main() -> int { return 0; }
 )pkn"},
@@ -1982,7 +1982,7 @@ fn main() -> int {
      "'self.n' is reached through 'self'; it cannot be borrowed 'inout' across an 'await': another task may change it there",
      R"pkn(class Counter { n: int; }
 async fn tick(k: int) -> int { return k; }
-impl Counter {
+implement Counter {
   async fn add(k: int) -> int {
     c: inout = self.n;
     let e = await tick(10);
@@ -2009,7 +2009,7 @@ fn main() -> int { return 0; }
      By::Sema, "error",
      "'s.meta' is reached through 'shared mutable' reference 's' and is not Copyable; it cannot be lent to an awaited call: another task may change it there",
      R"pkn(struct Meta { name: Str; n: int; }
-impl Meta {
+implement Meta {
   async view fn size() -> int { return self.name.len() + self.n; }
 }
 class Holder { meta: Meta; }
@@ -2022,11 +2022,11 @@ fn main() -> int { return 0; }
      By::Sema, "error",
      "'self.meta' is reached through 'self' and is not Copyable; it cannot be lent to an awaited call: another task may change it there",
      R"pkn(struct Meta { name: Str; n: int; }
-impl Meta {
+implement Meta {
   async view fn size() -> int { return self.name.len() + self.n; }
 }
 class Holder { meta: Meta; }
-impl Holder {
+implement Holder {
   async fn work() -> int {
     return await self.meta.size();
   }
@@ -2037,7 +2037,7 @@ fn main() -> int { return 0; }
      By::Sema, "error",
      "'h.meta' is reached through 'view' parameter 'h' and is not Copyable; it cannot be lent to an awaited call: another task may change it there",
      R"pkn(struct Meta { name: Str; n: int; }
-impl Meta {
+implement Meta {
   async view fn size() -> int { return self.name.len() + self.n; }
 }
 class Holder { meta: Meta; }
@@ -2193,8 +2193,8 @@ fn main() -> int {
      By::Sema, "error",
      "'raise' cannot leave a 'parallel for' body",
      R"pkn(class Bad;
-impl Bad { view fn message() -> Str { return "bad"; } }
-impl Raisable for Bad;
+implement Bad { view fn message() -> Str { return "bad"; } }
+implement Raisable for Bad;
 fn run() -> ! Bad {
   parallel for i in 0..4 { raise Bad(); }
 }
@@ -2204,8 +2204,8 @@ fn main() -> int { return 0; }
      By::Sema, "error",
      "'try' cannot pass an error out of a 'parallel for' body: handle it with 'match' inside it",
      R"pkn(class Bad;
-impl Bad { view fn message() -> Str { return "bad"; } }
-impl Raisable for Bad;
+implement Bad { view fn message() -> Str { return "bad"; } }
+implement Raisable for Bad;
 fn check(n: int) -> int ! Bad { return n; }
 fn run() -> ! Bad {
   parallel for i in 0..4 { let n = try check(i); }
@@ -2229,7 +2229,7 @@ fn main() -> int {
      By::Sema, "error",
      "a 'parallel for' body cannot call 'Shape.area', which a class derived from 'Shape' may override",
      R"pkn(class Shape { view fn area() -> int { return 1; } }
-impl Shape { fn __init__() { } }
+implement Shape { fn __init__() { } }
 fn total() -> int {
   s = 0;
   parallel for i in 0..2 {

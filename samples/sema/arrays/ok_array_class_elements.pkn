@@ -4,7 +4,7 @@ class Point {
   y: int;
 }
 
-impl Point {
+implement Point {
   fn __init__(px: int, py: int) { self.x = px; self.y = py; }
 }
 

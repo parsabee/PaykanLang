@@ -34,7 +34,7 @@ class Sensor {
   view fn level() -> u16? { return self.label.toU16(); }
 }
 
-impl Sensor {
+implement Sensor {
   fn __init__(label: Str) { self.label = move label; }
 }
 

@@ -19,7 +19,7 @@ class Triangle extends shapes::Polygon {
   view fn area() -> float { return self.b * self.h / 2.0; }
 }
 
-impl Triangle {
+implement Triangle {
   fn __init__(name: Str, b: float, h: float) {
     __super__(move name, 3);
     self.b = b;

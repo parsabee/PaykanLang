@@ -3,7 +3,7 @@
 struct A {
   x: int;
 }
-impl A {
+implement A {
   view fn toString() -> Str { return "A"; }
 }
 fn main() -> int {

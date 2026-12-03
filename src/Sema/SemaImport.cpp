@@ -616,7 +616,7 @@ Sema::ModuleInfo Sema::exportModuleInfo(ast::TranslationUnit *tu,
     return mi;
   };
   // The conformances of @p ty, which the CLASS or STRUCT record @p name
-  // describes, to the built-in traits an `impl` block gives.  Called from
+  // describes, to the built-in traits an `implement` block gives.  Called from
   // the record loops, so an IMPL record always names a record of its blob,
   // and never for a builtin type (registerBuiltinTraits gave those theirs).
   auto exportImpls = [&](const ast::Type *ty, const std::string &name) {
@@ -664,10 +664,10 @@ Sema::ModuleInfo Sema::exportModuleInfo(ast::TranslationUnit *tu,
       ci.Fields.push_back({fname,
                            exportedTypeName(ct->findFieldQualifier(fname), fty),
                            ct->isWeakField(fname)});
-    // __init__ and the `impl` methods have no vtable slot but are part of
+    // __init__ and the `implement` methods have no vtable slot but are part of
     // the class's interface: a subclass in the importing module must call
     // __init__ through `__super__` with the right arguments, and importers
-    // call the `impl` methods directly (addMethod files both back).
+    // call the `implement` methods directly (addMethod files both back).
     std::vector<ast::MethodDecl *> methods = ct->getVTable();
     if (auto *init = ct->findMethod(names::kMethodInit))
       methods.push_back(init);
@@ -689,7 +689,7 @@ Sema::ModuleInfo Sema::exportModuleInfo(ast::TranslationUnit *tu,
   }
 
   // Struct types: fields in declaration order, then `__init__` and the
-  // `impl` methods, which importers call directly (canonical entries only,
+  // `implement` methods, which importers call directly (canonical entries only,
   // as for classes).
   for (auto &[name, st] : Ctx.getStructTypes()) {
     if (name != st->getName() || isArchetypeName(name))
@@ -1705,15 +1705,16 @@ bool Sema::injectModule(const ModuleInfo &info, const std::string &qualifier,
           CrossedClasses.insert(ct);
         continue;
       }
-      // `impl !Sendable for T;`: no conformance, an opt-out (#378).
+      // `implement !Sendable for T;`: no conformance, an opt-out (#378).
       if (ii.Trait == names::kImplNotSendable) {
         NotSendable.insert(ty);
         continue;
       }
       if (t == Traits.end() || !t->second.IsBuiltin ||
           !names::isImplBuiltinTrait(ii.Trait)) {
-        error(loc, says + ", which is not a built-in trait an 'impl' block "
-                          "implements");
+        error(loc, says +
+                       ", which is not a built-in trait an 'implement' block "
+                       "implements");
         ok = false;
         continue;
       }
@@ -1979,7 +1980,7 @@ Sema::enumInstantiationInfo(ast::EnumType *et) {
 
 std::shared_ptr<Sema::ModuleTemplates>
 Sema::exportTemplates(ast::TranslationUnit *tu, const std::string &canonical) {
-  // The `impl` blocks of its types that are not generic, each with its
+  // The `implement` blocks of its types that are not generic, each with its
   // generic methods and generic `static fn`s (#353).
   std::vector<std::pair<ast::ImplDecl *, std::vector<ast::FuncDecl *>>> members;
   for (ast::ImplDecl *im : tu->getImplDecls()) {
@@ -2137,7 +2138,7 @@ std::vector<uint8_t> Sema::encodeTemplates(const ModuleTemplates &mt,
   t.File = file;
   for (size_t i = 1; i < mt.Uses.size(); ++i)
     t.Uses.push_back(mt.Uses[i].first);
-  // The `impl` blocks after the templates, each with the index of its own.
+  // The `implement` blocks after the templates, each with the index of its own.
   std::vector<ast::ImplDecl *> impls;
   auto implsOf = [&](const ast::Decl *d, pkm::Templates::OwnerKind kind,
                      uint32_t index) {
@@ -2199,8 +2200,8 @@ Sema::decodeTemplates(std::span<const uint8_t> bytes,
   const auto &impls = tu->getImplDecls();
   if (impls.size() != t->Impls.size())
     return Status::error("TMPL: " + std::to_string(impls.size()) +
-                         " impl blocks for " + std::to_string(t->Impls.size()) +
-                         " owners");
+                         " 'implement' blocks for " +
+                         std::to_string(t->Impls.size()) + " owners");
   for (size_t i = 0; i < impls.size(); ++i) {
     const pkm::Templates::Impl &owner = t->Impls[i];
     if (owner.Kind == pkm::Templates::OwnerKind::Type) {
@@ -2211,7 +2212,7 @@ Sema::decodeTemplates(std::span<const uint8_t> bytes,
                       [](const ast::FuncDecl *fn) {
                         return fn->getTypeParams().empty();
                       }))
-        return Status::error("TMPL: impl block " + std::to_string(i) +
+        return Status::error("TMPL: 'implement' block " + std::to_string(i) +
                              " of a type holds more than its generic methods");
       mt->MemberImpls.push_back(impls[i]);
       continue;
@@ -2219,7 +2220,7 @@ Sema::decodeTemplates(std::span<const uint8_t> bytes,
     const bool isClass = owner.Kind == pkm::Templates::OwnerKind::Class;
     const size_t n = isClass ? mt->Classes.size() : mt->Structs.size();
     if (owner.Owner >= n)
-      return Status::error("TMPL: impl block " + std::to_string(i) +
+      return Status::error("TMPL: 'implement' block " + std::to_string(i) +
                            " names template " + std::to_string(owner.Owner) +
                            " of " + std::to_string(n));
     const ast::Decl *d =

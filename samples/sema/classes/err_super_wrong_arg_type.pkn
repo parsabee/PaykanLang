@@ -1,13 +1,13 @@
 // ERROR: __super__ called with wrong argument type
 class Animal;
 
-impl Animal {
+implement Animal {
   fn __init__(x: int) { }
 }
 
 class Dog extends Animal;
 
-impl Dog {
+implement Dog {
   fn __init__() {
     __super__(True);  // bool is not assignable to int
   }

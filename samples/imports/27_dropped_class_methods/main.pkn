@@ -1,4 +1,4 @@
-// OK: the methods of an `impl` block that an import's file dropped from a
+// OK: the methods of an `implement` block that an import's file dropped from a
 // generic class's instance.  `makes` instantiates `Box<int>` and `Pair<int,
 // bool>` for itself and calls only `Pair.first`, so its compiled code has
 // none of the other methods; this program and `bumps` call them (`plain`,

@@ -8,13 +8,13 @@ class Animal {
   name: Str;
 }
 
-impl Animal {
+implement Animal {
   fn __init__(n: Str) { self.name = move n; }
 }
 
 class Dog extends Animal;
 
-impl Dog {
+implement Dog {
   fn __init__(n: Str) { __super__(move n); }
 }
 

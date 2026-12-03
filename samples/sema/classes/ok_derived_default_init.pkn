@@ -4,7 +4,7 @@ class Base {
   val: int;
 }
 
-impl Base {
+implement Base {
   fn __init__(v: int) { self.val = v; }
 }
 

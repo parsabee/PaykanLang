@@ -17,7 +17,7 @@ class Point {
   }
 }
 
-impl Hashable for Point {
+implement Hashable for Point {
   view fn hash() -> int { return (self.x * 31 + self.y).hash(); }
 }
 

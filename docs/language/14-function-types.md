@@ -448,7 +448,7 @@ import ::collections;
 fn mapFirst<T, U>(xs: view T[], f: (view T) -> U) -> U { return f(xs[0]); }
 
 class Handler<T> { on: (T) -> T; }
-impl Handler<T> {
+implement Handler<T> {
   fn __init__(on: (T) -> T) { self.on = move on; }
   view fn run(x: T) -> T { return self.on(move x); }
 }
