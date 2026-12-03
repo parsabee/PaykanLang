@@ -137,7 +137,7 @@ TEST(Concurrency, AsyncMethodRules) {
   async view fn get() -> int { return self.n; }
   view fn plain() -> int { return self.n; }
 }
-implement C {
+impl C {
   fn __init__(n: int) { self.n = n; }
   async fn __nope() -> int { return 1; }
 }
@@ -145,9 +145,9 @@ class D extends C {
   view fn get() -> int { return 1; }
   async view fn plain() -> int { return 1; }
 }
-implement D { fn __init__(n: int) { __super__(n); } }
+impl D { fn __init__(n: int) { __super__(n); } }
 class E;
-implement E { async fn __init__() { } }
+impl E { async fn __init__() { } }
 class F {
   s: shared C;
   async view fn get() -> int { return 1; }
@@ -174,7 +174,7 @@ fn main() -> int {
        "method it overrides",
        ":12:3: error: override of 'plain' cannot be an 'async fn': the "
        "method it overrides is not",
-       ":16:15: error: '__init__' cannot be 'async': constructing gives the "
+       ":16:10: error: '__init__' cannot be 'async': constructing gives the "
        "object at once",
        ":23:11: error: 'c.get()' lends 'c' to the task it starts: 'await' it "
        "where it is called",
@@ -215,9 +215,9 @@ TEST(Concurrency, AsyncFnLimits) {
   n: int;
   async view fn get() -> int { return self.n; }
 }
-implement C { fn __init__(n: int) { self.n = n; } }
+impl C { fn __init__(n: int) { self.n = n; } }
 struct S { n: int; }
-implement S { async view fn clone() -> S { return S(1); } }
+impl S { async view fn clone() -> S { return S(1); } }
 async fn inferred() => 1;
 async fn f() -> int { return 1; }
 fn main() -> int {
@@ -234,7 +234,7 @@ fn main() -> int {
 }
 )");
   expectErrors(
-      r, {":7:15: error: 'clone' cannot be 'async': the compiler calls it, and "
+      r, {":7:10: error: 'clone' cannot be 'async': the compiler calls it, and "
           "waits for no task",
           ":8:1: error: the result type of 'async fn' 'inferred' is not "
           "inferred",
@@ -248,7 +248,7 @@ fn main() -> int {
 // A `move` inside an argument writes what it moves, as a direct one does.
 TEST(Concurrency, AMoveInsideAnArgumentConflictsWithTheReceiver) {
   auto r = semaCheck(R"(struct S { name: Str; }
-implement S { view fn eat(o: S) -> int { return 1; } }
+impl S { view fn eat(o: S) -> int { return 1; } }
 fn id(s: S) -> S { return s; }
 fn main() -> int {
   s = S("a");
@@ -291,13 +291,13 @@ trait AGen<T> { async fn agen() -> T; }
 trait Maker { async view fn make() -> atomic shared Node; }
 trait Count { async view fn count() -> int; }
 class B { h: atomic shared Node; }
-implement AGen<atomic shared Node> for B {
+impl AGen<atomic shared Node> for B {
   async fn agen() -> atomic shared Node { return self.h; }
 }
-implement Maker for B {
+impl Maker for B {
   async view fn make() -> atomic shared Node { return Node(1); }
 }
-implement Count for B {
+impl Count for B {
   view fn count() -> int { return 1; }
 }
 trait Bad {
@@ -306,7 +306,7 @@ trait Bad {
   async shared fn keep() -> int;
 }
 class K { n: int; }
-implement K { async shared fn keep() -> int { return 1; } }
+impl K { async shared fn keep() -> int { return 1; } }
 fn main() -> int { return 0; }
 )");
   EXPECT_EQ(r.ErrorCount, 5u) << r.Diagnostics;
@@ -321,7 +321,7 @@ fn main() -> int { return 0; }
        ":18:3: error: 'keep' cannot be both 'async' and a 'shared fn': a "
        "'shared' receiver is aliased on its own thread, and cannot cross to "
        "the task",
-       ":21:15: error: 'keep' cannot be both 'async' and a 'shared fn'"});
+       ":21:10: error: 'keep' cannot be both 'async' and a 'shared fn'"});
   expectCleanLines(r, {":6:", ":7:", ":9:", ":10:"});
 }
 
@@ -407,16 +407,16 @@ class Base {
   async view fn clone(depth: int) -> Base { return Base(self.k); }
   async view fn toString() -> Str { return "b"; }
 }
-implement Base { fn __init__(k: int) { self.k = k; } }
+impl Base { fn __init__(k: int) { self.k = k; } }
 class Der extends Base {
   async view fn amake() -> mutable Node { return Node(2); }
 }
-implement Der { fn __init__() { __super__(0); } }
+impl Der { fn __init__() { __super__(0); } }
 class F {
   n: int;
   async view fn amake() -> mutable Node { return Node(4); }
 }
-implement AMaker for F;
+impl AMaker for F;
 fn main() -> int {
   t = fresh(1);
   let a = await t;
@@ -471,7 +471,7 @@ TEST(Concurrency, AnInoutBorrowAcrossAnAwait) {
 struct Pair { a: int; b: int; }
 class Holder { p: Pair; c: Counter; }
 async fn tick(k: int) -> int { return k; }
-implement Counter {
+impl Counter {
   async fn add(k: int) -> int {
     c: inout = self.n;
     let e = await tick(10);
@@ -485,7 +485,7 @@ implement Counter {
     return e;
   }
 }
-implement Holder {
+impl Holder {
   async fn arm() -> int {
     match self.c {
       k: inout Counter {
@@ -552,18 +552,18 @@ fn main() -> int { return 0; }
 // copy, which a value that is not Copyable has none of.
 TEST(Concurrency, AStructLentToAnAwaitedCall) {
   auto r = semaCheck(R"(struct Pair { a: int; b: int; }
-implement Pair {
+impl Pair {
   async view fn sum() -> int { return self.a + self.b; }
   async fn bump() -> int { self.a = self.a + 1; return self.a; }
   async view fn twice() -> int { return 2 * await self.sum(); }
   async fn grow() -> int { return await self.bump() + await self.sum(); }
 }
 struct Named { name: Str; n: int; }
-implement Named {
+impl Named {
   async view fn size() -> int { return self.name.len() + self.n; }
 }
 class Holder { p: Pair; nm: Named; }
-implement Holder {
+impl Holder {
   async fn work() -> int {
     let s = await self.p.sum();
     let a = await self.p.bump();
@@ -605,8 +605,8 @@ TEST(Concurrency, HowABorrowedPlaceIsReached) {
   auto r = semaCheck(R"(class Counter { n: int; }
 class Holder { c: Counter; d: Counter; sh: shared mutable Counter; }
 class Outer { h: Holder; }
-implement Outer { fn slot() -> inout Holder { return self.h; } }
-implement Holder { fn get() -> shared mutable Counter { return self.sh; } }
+impl Outer { fn slot() -> inout Holder { return self.h; } }
+impl Holder { fn get() -> shared mutable Counter { return self.sh; } }
 async fn tick(k: int) -> int { return k; }
 fn pick(a: inout int, b: inout int, first: bool) -> inout int {
   return if first then a else b;
@@ -618,7 +618,7 @@ fn viaResult(c: shared mutable Counter) -> int {
   x = x + e;
   return e;
 }
-implement Holder {
+impl Holder {
   fn viaCall(k: int) -> int {
     x: inout = self.get().n;
     let e = await tick(10);
@@ -676,7 +676,7 @@ TEST(Concurrency, ABorrowsUsesAfterAWait) {
   auto r = semaCheck(R"(class Counter { n: int; }
 async fn tick(k: int) -> int { return k; }
 fn incr(x: inout int) -> int { x = x + 1; return x; }
-implement Counter {
+impl Counter {
   async fn two(k: int) -> int {
     c: inout = self.n;
     let r = await tick(c) + await tick(1);
@@ -732,7 +732,7 @@ fn main() -> int { return 0; }
 // method's own `self`, which its caller checked or copied.
 TEST(Concurrency, WhatAnAwaitedViewFnIsLentInPlace) {
   auto r = semaCheck(R"(struct Named { name: Str; n: int; }
-implement Named {
+impl Named {
   async view fn size() -> int { return self.name.len() + self.n; }
   async view fn twice() -> int { return 2 * await self.size(); }
 }
@@ -768,7 +768,7 @@ TEST(Concurrency, AnInoutArmIsWrittenBackAfterAWait) {
 class Counter { n: int; }
 class Bank { a: Account; c: Counter?; }
 async fn tick(k: int) -> int { return k; }
-implement Bank {
+impl Bank {
   async fn inOperand() -> int {
     match self.a {
       o: inout Open { let e = await tick(o.balance); }
@@ -835,7 +835,7 @@ TEST(Concurrency, WhatRunsAfterAWait) {
 async fn tick(k: int) -> int { return k; }
 async fn mk(k: int) -> Counter { return Counter(k, [0, 0, 0]); }
 fn incr(x: inout int) -> int { x = x + 1; return x; }
-implement Counter {
+impl Counter {
   async fn leaves(k: int) -> int {
     c: inout = self.n;
     if c > 100 { return await tick(c); }
@@ -923,7 +923,7 @@ fn main() -> int { return 0; }
 // awaited call, as the storage itself is.
 TEST(Concurrency, AViewOfTheFramesOwnStorageIsLentInPlace) {
   auto r = semaCheck(R"(struct Named { name: Str; n: int; }
-implement Named {
+impl Named {
   async view fn size() -> int { return self.name.len() + self.n; }
 }
 class Holder { nm: Named; on: Named?; }
@@ -1138,7 +1138,7 @@ fn main() -> int {
 // a `T is Copyable` bound, and so does a `shared` reference, which binds `T`
 // to its form (#368, tests/Sema/QualifiedPartTests.cpp).  A unique class, a
 // `Str`, and a struct holding a unique reference do not, with the reason;
-// and `implement Copyable for X` is an error.
+// and `impl Copyable for X` is an error.
 TEST(Concurrency, CopyableIsAStructuralBound) {
   auto ok = semaCheck(R"(class Node { id: int; }
 struct Point { x: int; y: int; }
@@ -1166,7 +1166,7 @@ fn main() -> int {
 class Named { tag: Str; n: int; }
 struct Pair { left: Node; n: int; }
 fn twice<T is Copyable>(x: T) -> (T, T) { return (x, x); }
-implement Copyable for Named;
+impl Copyable for Named;
 fn main() -> int {
   let d = twice(Named("d", 2));
   let e = twice(Pair(Node(2), 1));
@@ -1349,20 +1349,20 @@ TEST(Concurrency, ParallelForContinueAndItsInnerLoops) {
 
 // A body calls what is par-safe: its own functions, to a fixed point over
 // recursion; `::math`; `Str` and buffers; constructors; methods the compiler
-// can resolve (a struct's, an `implement` block's, of a generic class; in a
+// can resolve (a struct's, an `impl` block's, of a generic class; in a
 // program, of a class with every override known).
 TEST(Concurrency, ParallelForCallsParSafeFunctions) {
   auto r = semaCheck(R"(import ::math as m;
 import ::memory as mem;
 struct P { x: int; }
-implement P { view fn twice() -> int { return self.x * 2; } }
+impl P { view fn twice() -> int { return self.x * 2; } }
 class C { n: int; view fn get() -> int { return self.n; } }
-implement C {
+impl C {
   fn __init__(n: int) { self.n = n; }
   view fn direct() -> int { return self.n; }
 }
 class D extends C { view fn get() -> int { return self.n + 1; } }
-implement D { fn __init__(n: int) { __super__(n); } }
+impl D { fn __init__(n: int) { __super__(n); } }
 fn fib(n: int) -> int {
   if n < 2 { return n; }
   return fib(n - 1) + fib(n - 2);
@@ -1405,11 +1405,11 @@ fn apply(x: int) -> int {
   return g(x);
 }
 class H { cb: (int) -> int; }
-implement H { fn __init__() { self.cb = fn(x: int) -> int { return x; }; } }
+impl H { fn __init__() { self.cb = fn(x: int) -> int { return x; }; } }
 class Base { view fn m() -> int { return 1; } }
-implement Base { fn __init__() { } }
+impl Base { fn __init__() { } }
 class Over extends Base { view fn m() -> int { io::println("o"); return 2; } }
-implement Over { fn __init__() { __super__(); } }
+impl Over { fn __init__() { __super__(); } }
 native fn sysAbs(x: int) -> int = "abs";
 fn ring(x: int) -> int {
   if x > 0 { return back(x); }
@@ -1465,17 +1465,17 @@ fn main() -> int {
 
 // A module that others may import does not know what is derived from its
 // classes: a virtual call cannot be resolved, one on a generic instance and
-// an `implement` block's can.  A lambda's body is judged only where it is
-// called; its own `parallel for` is checked.
+// an `impl` block's can.  A lambda's body is judged only where it is called;
+// its own `parallel for` is checked.
 TEST(Concurrency, ParallelForInAModuleThatMayBeImported) {
   auto r = semaCheck(R"(import ::io;
 class C { view fn m() -> int { return 1; } }
-implement C {
+impl C {
   fn __init__() { }
   view fn direct() -> int { return 2; }
 }
 class G<T> { view fn m() -> int { return 1; } }
-implement G<T> { fn __init__() { } }
+impl G<T> { fn __init__() { } }
 fn f() {
   parallel for i in 0..2 {
     let o = C();
@@ -1518,7 +1518,7 @@ class C {
   }
 }
 struct S { c: C; }
-implement S { view fn equals(q: view S) -> bool { return True; } }
+impl S { view fn equals(q: view S) -> bool { return True; } }
 fn main() -> int {
   parallel for i in 0..2 {
     let a = S(C()) == S(C());
@@ -1534,7 +1534,7 @@ fn main() -> int {
                         "'C.equals'"});
   auto declared = semaCheck(R"(import ::io;
 struct S { x: int; }
-implement S {
+impl S {
   view fn equals(q: view S) -> bool {
     io::println("never run by ==");
     return False;
@@ -1690,7 +1690,7 @@ fn main() -> int {
 // method, a destructuring or a `move`.
 TEST(Concurrency, ParallelForRefusesWritesToWhatTheFunctionHolds) {
   auto r = semaCheck(R"(struct P { x: int; }
-implement P { fn bump() { self.x = self.x + 1; } }
+impl P { fn bump() { self.x = self.x + 1; } }
 fn nudge(v: inout int) { v += 1; }
 fn fill(v: inout int[]) { v[0] = 1; }
 fn main() -> int {
@@ -1768,7 +1768,7 @@ TEST(Concurrency, ParallelForArrayWritesAreAtEachLoopsVariable) {
                    "and cannot be read there except at the place written",
                    ":14:5: error: 'v' is bound 'inout'"});
   auto fine = semaCheck(R"(struct P { x: int; }
-implement P { fn bump() { self.x = self.x + 1; } }
+impl P { fn bump() { self.x = self.x + 1; } }
 fn nudge(v: inout int) { v += 1; }
 fn main() -> int {
   ys = [0; 4];
@@ -1831,16 +1831,16 @@ fn main() -> int {
 TEST(Concurrency, ParallelForFollowsADerivedClone) {
   auto r = semaCheck(R"(import ::io;
 class Inner { n: int; }
-implement Cloneable for Inner {
+impl Cloneable for Inner {
   view fn clone() -> Inner {
     io::println("clone");
     return Inner(self.n);
   }
 }
 class Outer { x: Inner; }
-implement Cloneable for Outer;
+impl Cloneable for Outer;
 class Plain { x: int; }
-implement Cloneable for Plain;
+impl Cloneable for Plain;
 fn main() -> int {
   parallel for i in 0..2 {
     let a = Plain(i).clone();
@@ -1917,7 +1917,7 @@ fn main() -> int {
 TEST(Concurrency, AtomicPlaces) {
   auto r = semaCheck(
       R"(class Stats { name: Str; served: atomic int; bytes: atomic float; done: atomic bool; }
-implement Stats {
+impl Stats {
   fn __init__(name: Str, served: atomic int) {
     self.name = move name; self.served = served; self.bytes = 0.0; self.done = False;
   }
@@ -2340,7 +2340,7 @@ TEST(Concurrency, ASharedMethodsReceiverIsNoTemporaryWhenBorrowed) {
   auto r = semaCheck(R"(
 import ::collections as cl;
 class C { v: int; }
-implement C { shared view fn share() -> shared C { return self; } }
+impl C { shared view fn share() -> shared C { return self; } }
 class W { c: C; }
 fn f(w: inout W) -> inout W { return w; }
 fn fromView(l: view cl::List<C>) -> int {
@@ -2368,7 +2368,7 @@ fn main() -> int { return 0; }
 TEST(Concurrency, ASharedMethodOnATemporaryOrASharedBranchIsAccepted) {
   auto r = semaCheck(R"(
 class C { v: int; }
-implement C { shared view fn share() -> shared C { return self; } }
+impl C { shared view fn share() -> shared C { return self; } }
 fn g(a: shared C, b: shared C, p: bool) -> int {
   let s = (if p then a else b).share();
   let t = C(1).share();
@@ -2396,7 +2396,7 @@ TEST(Concurrency, APartOfAConditionalIsAPartOfItsBranches) {
   auto r = semaCheck(R"(
 class N { v: int; }
 class W { c: mutable N; }
-implement N { shared view fn share() -> shared N { return self; } }
+impl N { shared view fn share() -> shared N { return self; } }
 fn f(w: inout W) -> inout W { return w; }
 fn copied(a: mutable W, b: mutable W, p: bool) -> int {
   s = (if p then a else b).c;
@@ -2433,7 +2433,7 @@ fn main() -> int { return 0; }
 TEST(Concurrency, AViewResultLendsTheFormOfWhatItWasGiven) {
   auto r = semaCheck(R"(
 class C { v: int; }
-implement C { shared view fn share() -> shared C { return self; } }
+impl C { shared view fn share() -> shared C { return self; } }
 fn pick<T>(x: view T) -> view T { return x; }
 fn main() -> int {
   a: shared C = C(1);
@@ -2447,7 +2447,7 @@ fn main() -> int {
 TEST(Concurrency, AViewResultOfAUniqueArgumentLendsNoShare) {
   auto r = semaCheck(R"(
 class C { v: int; }
-implement C { shared view fn share() -> shared C { return self; } }
+impl C { shared view fn share() -> shared C { return self; } }
 fn pick<T>(x: view T) -> view T { return x; }
 fn main() -> int {
   a: C = C(1);
@@ -2462,7 +2462,7 @@ TEST(Concurrency, AnArityErrorInACallOfAMoveOutMethodIsAnErrorAlone) {
   auto r = semaCheck(R"(
 class N { v: int; }
 class K { v: int; }
-implement K { fn t(a: inout N) -> N { return N(1); } }
+impl K { fn t(a: inout N) -> N { return N(1); } }
 fn main() -> int {
   k: mutable K = K(1);
   a: N[1] = [N(1)];
@@ -2476,7 +2476,7 @@ fn main() -> int {
 TEST(Concurrency, APartPastATemporaryHandleIsAPlace) {
   auto r = semaCheck(R"(
 class N { v: int; }
-implement N { shared view fn me() -> shared N { return self; } }
+impl N { shared view fn me() -> shared N { return self; } }
 class H { n: mutable N; }
 struct P { n: N; }
 class B { p: P; }
@@ -2515,7 +2515,7 @@ fn main() -> int { return 0; }
 TEST(Concurrency, AViewResultThatMayBeInsideAnArgumentLendsNothing) {
   auto r = semaCheck(R"(
 class C { v: int; }
-implement C { shared view fn me() -> shared C { return self; } }
+impl C { shared view fn me() -> shared C { return self; } }
 class Holder { c: C; }
 fn first(l: view Holder, x: view C) -> view C { return l.c; }
 fn main() -> int {
@@ -2532,7 +2532,7 @@ fn main() -> int {
 
 TEST(Concurrency, AnAtomicArrayIsUsedByElement) {
   auto r = semaCheck(R"(class C { hits: atomic int[2]; }
-implement C { fn __init__() { self.hits = [0, 0]; } }
+impl C { fn __init__() { self.hits = [0, 0]; } }
 fn total(a: atomic int[2]) -> int { return a[0] + a[1]; }
 fn main() -> int {
   a: atomic int[2] = [1, 2];
@@ -2600,7 +2600,7 @@ fn id<T>(x: T) -> T { return x; }
 fn show<T is Showable>(x: view T) -> Str { return x.toString(); }
 fn three<T>(tag: T, c: atomic int[3]) -> int { return c[2]; }
 class Box<T> { v: T; }
-implement Box<T> {
+impl Box<T> {
   view fn put<U>(x: T, u: U) -> int { return 1; }
   view fn take<U>(x: U) -> int { return 1; }
 }
@@ -3286,19 +3286,19 @@ class Gate {
   view fn equals(other: Obj) -> bool { return self.pass() == 1; }
   view fn toString() -> Str { return Str(self.pass()); }
 }
-implement Gate {
+impl Gate {
   fn __init__(n: int) { self.c = Counts(n); self.n = n; lock self.c as v: inout { v.total = n; } }
   view fn pass() -> int { lock self.c as v: inout { v.total += 1; } return 1; }
   view fn peek() -> int { return self.n; }
 }
-implement Cloneable for Gate { view fn clone() -> Self { let g = Gate(self.pass()); return g; } }
+impl Cloneable for Gate { view fn clone() -> Self { let g = Gate(self.pass()); return g; } }
 class Loud { n: int; c: mutex Counts; }
-implement Loud {
+impl Loud {
   fn __init__(n: int) { self.n = n; self.c = Counts(n); }
   fn __deinit__() { io::println(self.n); }
 }
 struct Meter { c: mutex Counts; }
-implement Meter {
+impl Meter {
   view fn tick() -> int { lock self.c as v: inout { v.total += 1; } return 1; }
   view fn read() -> int { return 3; }
 }
@@ -3373,7 +3373,7 @@ TEST(Concurrency, ALockBlockStartsNoTaskThatWaits) {
   auto r = semaCheck(R"(import ::io;
 class Counts { total: int; }
 class Job { c: mutex Counts; n: int; }
-implement Job {
+impl Job {
   async view fn go() -> int { lock self.c as v: inout { v.total += 1; } return 1; }
   async view fn idle() -> int { return self.n; }
 }
@@ -3429,11 +3429,11 @@ async fn main() -> int {
 TEST(Concurrency, ALockBlocksErrorNamesItsInstanceAndAdvisesWhatCanBeDone) {
   auto note = semaCheck(R"(class Counts { total: int; }
 final class Gate { c: mutex Counts; }
-implement Hashable for Gate {
+impl Hashable for Gate {
   view fn hash() -> int { r = 0; lock self.c as v: inout { r = v.total; } return r; }
 }
 class GBox<T> { v: T; c: mutex Counts; }
-implement GBox<T> {
+impl GBox<T> {
   view fn via<U is Hashable>(x: view U) -> int {
     r = 0;
     lock self.c as k: inout { r = x.hash(); }
@@ -3502,7 +3502,7 @@ class Sneaky { c: mutex Counts;
   view fn equals(o: Obj) -> bool { lock self.c as v: inout { v.total += 1; } return 1 == 1; }
 }
 struct Buffer<T> { __data: Obj; }
-implement Buffer<T> { view fn at(i: unsigned) -> int { return 0; } }
+impl Buffer<T> { view fn at(i: unsigned) -> int { return 0; } }
 fn main() -> int {
   counts: mutex Counts = Counts(0);
   let a = Buffer<int>(Sneaky(counts));
@@ -3565,7 +3565,7 @@ class E { n: int;
   }
 }
 struct F { c: mutex Counts; }
-implement F {
+impl F {
   fn __deinit__() { bump(self.c); }
 }
 class G { n: atomic int;
@@ -3582,7 +3582,7 @@ class Slow extends Base { c: mutex Counts;
   view fn size() -> int { r = 0; lock self.c as v: view { r = v.total; } return r; }
 }
 class GBox<T> { v: T; c: mutex Counts; }
-implement GBox<T> {
+impl GBox<T> {
   fn __deinit__() { bump(self.c); }
 }
 fn main() -> int {
@@ -3643,17 +3643,17 @@ fn main() -> int {
 
   // In a module that others import, a class's `__deinit__` calls no method
   // an importer's class may override, a `toString` or an `equals` it does
-  // not declare too: one of an `implement` block, or of a `final` class.
+  // not declare too: one of an `impl` block, or of a `final` class.
   auto lib = semaCheck(R"(import ::io;
 class Shape { n: int;
   view fn area() -> int { return self.n; }
   fn __deinit__() { io::println(self.area()); }
 }
-implement Shape { view fn side() -> int { return self.n; } }
+impl Shape { view fn side() -> int { return self.n; } }
 class Plain { n: int;
   fn __deinit__() { io::println(self.side()); }
 }
-implement Plain { view fn side() -> int { return self.n; } }
+impl Plain { view fn side() -> int { return self.n; } }
 final class Leaf { n: int;
   view fn area() -> int { return self.n; }
   fn __deinit__() { io::println(self.area()); io::println(self); }
@@ -3741,11 +3741,11 @@ TEST(Concurrency, ADeinitsErrorNotesEveryInstantiation) {
   auto r = semaCheck(R"(class Counts { total: int; }
 fn bump(c: mutex Counts) { lock c as v: inout { v.total += 1; } }
 class Inner<T> { v: T; c: mutex Counts; }
-implement Inner<T> {
+impl Inner<T> {
   fn __deinit__() { lock self.c as v: inout { v.total += 1; } }
 }
 struct SInner<T> { v: T; c: mutex Counts; }
-implement SInner<T> {
+impl SInner<T> {
   fn __deinit__() { bump(self.c); }
 }
 class Mid<T> { i: Inner<T>?; s: SInner<T>?; }
@@ -3776,7 +3776,7 @@ fn main() -> int {
   // checked, a struct's on the way.
   auto early = semaCheck(R"(class Counts { total: int; }
 class Inner<T> { v: T; c: mutex Counts; }
-implement Inner<T> {
+impl Inner<T> {
   fn __deinit__() { lock self.c as v: inout { v.total += 1; } }
 }
 class Mid<T> { i: Inner<T>?; }

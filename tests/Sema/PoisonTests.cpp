@@ -70,7 +70,7 @@ TEST(Poison, PoisonPropagatesThroughDerivedVariables) {
 TEST(Poison, EveryUseOfAPoisonedVariableIsSilent) {
   const std::string classes =
       "class P {\n  x: int;\n}\n"
-      "implement P {\n  fn __init__(x: int) { self.x = x; }\n}\n"
+      "impl P {\n  fn __init__(x: int) { self.x = x; }\n}\n"
       "fn f(v: int) -> int { return v; }\n";
   const std::vector<std::string> uses = {
       "a.foo();",                                     // method call
@@ -344,7 +344,7 @@ TEST(Poison, UsesOfADeclarationNamedLikeAnImportedTypeAreSilent) {
              "fn main() -> int { x = Status(3); return f(x) + x.code; }\n",
              "class 'Status'"},
         Case{"struct Status { code: int; }\n",
-             "implement Status {\n"
+             "impl Status {\n"
              "  static fn make() -> Status => Status(1);\n"
              "  fn twice() -> int => 2 * self.code;\n"
              "}\n"
@@ -461,9 +461,8 @@ const std::string kStrMsg =
     "'Str' is a type name and cannot be used as a variable";
 const std::string kPointMsg =
     "'Point' is a type name and cannot be used as a variable";
-const std::string kPoint =
-    "class Point { x: int; }\n"
-    "implement Point { fn __init__() { self.x = 0; } }\n";
+const std::string kPoint = "class Point { x: int; }\n"
+                           "impl Point { fn __init__() { self.x = 0; } }\n";
 
 } // namespace
 
@@ -510,9 +509,9 @@ TEST(BinderName, MethodParametersRejectReservedNames) {
                            wrapMain("c = C(); n = c.m(1);"),
                        "1:16: error: " + kStrParamMsg);
   expectOneBinderError("struct S { n: int; }\n"
-                       "implement S { fn m(n: int, Str: int) {} }\n" +
+                       "impl S { fn m(n: int, Str: int) {} }\n" +
                            wrapMain("s = S(1);"),
-                       "2:28: error: " + kStrParamMsg);
+                       "2:23: error: " + kStrParamMsg);
 }
 
 // A field is checked itself, so whether or not its type writes `__init__`
@@ -526,16 +525,15 @@ TEST(BinderName, FieldsRejectReservedNames) {
   expectOneBinderError("class C { u8: int; }\n" + wrapMain(""),
                        "1:11: " + u8Field);
   expectOneBinderError("class C { u8: int; }\n"
-                       "implement C { fn __init__() { self.u8 = 1; } }\n" +
+                       "impl C { fn __init__() { self.u8 = 1; } }\n" +
                            wrapMain("c = C(); io::println(c.u8);"),
                        "1:11: " + u8Field);
-  expectOneBinderError(
-      kPoint +
-          "struct S {\n  Point: int;\n}\n"
-          "implement S { fn __init__() { self.Point = 2; } }\n" +
-          wrapMain("s = S(); io::println(s.Point);"),
-      "4:3: error: 'Point' is a type name and cannot be used "
-      "as a field name");
+  expectOneBinderError(kPoint +
+                           "struct S {\n  Point: int;\n}\n"
+                           "impl S { fn __init__() { self.Point = 2; } }\n" +
+                           wrapMain("s = S(); io::println(s.Point);"),
+                       "4:3: error: 'Point' is a type name and cannot be used "
+                       "as a field name");
   expectOneBinderError("enum E { A, B(n: int, u8: int) }\n" +
                            wrapMain("e = E::B(1, 2);"),
                        "1:23: " + u8Field);
@@ -697,7 +695,7 @@ TEST(BinderName, ParametersAndBindingsRejectFunctionNames) {
                        "1:16: error: " + paramMsg);
   expectOneBinderError(
       "struct S { a: int; }\n"
-      "implement S { view fn m(func: int) -> int { return func; } }\n" +
+      "impl S { view fn m(func: int) -> int { return func; } }\n" +
           kFunc + wrapMain("n = func(2);"),
       paramMsg);
   expectOneBinderError(

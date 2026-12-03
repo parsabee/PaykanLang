@@ -6,7 +6,7 @@
 
 class Box;
 
-implement Box {
+impl Box {
   fn __init__() { }
 }
 

@@ -70,7 +70,7 @@ TEST(Optional, ClassFieldAndMethodSignature) {
       fn link(n: Node?) { self.next = n; }
     }
 
-    implement Node {
+    impl Node {
       fn __init__() {}
     }
     fn main() -> int { return 0; }
@@ -128,7 +128,7 @@ TEST(Optional, OptionalPrimitivesParse) {
   // primitive match arm over an `int?` subject.
   auto [ok, _] = parse(R"(import ::io;
     class H { n: int?; }
-    implement H { fn __init__() {} }
+    impl H { fn __init__() {} }
     fn f(x: float?, b: bool?) -> char? { return None; }
     fn main() -> int {
       x: int? = None;

@@ -22,7 +22,7 @@ const char *kBox = R"(
     fn set(v: T) { self.v = move v; }
   }
 
-  implement Box<T> {
+  impl Box<T> {
     fn __init__(v: T) { self.v = move v; }
   }
 )";
@@ -74,7 +74,7 @@ TEST(Generics, PairStrInt) {
       view fn toString() -> Str { return self.k + "=" + Str<int>(self.v); }
     }
 
-    implement Pair<K, V> {
+    impl Pair<K, V> {
       fn __init__(k: K, v: V) { self.k = move k; self.v = move v; }
     }
   )",
@@ -128,7 +128,7 @@ TEST(Generics, StackOfStrAndInt) {
       view fn empty() -> bool { return self.n == 0; }
     }
 
-    implement Stack<T> {
+    impl Stack<T> {
       fn __init__(fill: T) {
         self.items = [fill.clone(), fill.clone(), fill.clone(), move fill];
         self.n = 0;
@@ -241,7 +241,7 @@ TEST(Generics, EqualityDispatchesToEquals) {
       }
     }
 
-    implement Box<T> {
+    impl Box<T> {
       fn __init__(v: T) { self.v = move v; }
     }
   )",
@@ -268,7 +268,7 @@ TEST(Generics, ArrayOfInstantiationsAndFieldOfInstantiation) {
       view fn get() -> view Box<int> { return self.b; }
     }
 
-    implement Holder {
+    impl Holder {
       fn __init__(n: int) { self.b = Box<int>(n); }
     }
   )",
@@ -313,7 +313,7 @@ TEST(Generics, GenericWithConcreteSuperclassVirtualDispatch) {
       view fn name() -> Str { return "base"; }
     }
 
-    implement Base {
+    impl Base {
       fn __init__(n: int) { self.n = n; }
     }
     class Wrap<T> extends Base {
@@ -322,7 +322,7 @@ TEST(Generics, GenericWithConcreteSuperclassVirtualDispatch) {
       view fn get() -> view T { return self.v; }
     }
 
-    implement Wrap<T> {
+    impl Wrap<T> {
       fn __init__(v: T, n: int) { __super__(n); self.v = move v; }
     }
   )",
@@ -346,7 +346,7 @@ TEST(Generics, ExportedInstantiationAcrossModules) {
     std::ofstream lib(dir / "lib" / "gen.pkn");
     lib << R"(
 class Box<T is Copyable> { v: T; fn get() -> T { return self.v; } }
-implement Box<T> { fn __init__(v: T) { self.v = move v; } }
+impl Box<T> { fn __init__(v: T) { self.v = move v; } }
 fn mk() -> Box<int> { return Box<int>(41); }
 )";
   }
@@ -377,7 +377,7 @@ TEST(GenericsTypes, TupleFieldLiteralIndexAndDestructuring) {
       fn swap() -> (B, A) { return (self.p.1.clone(), self.p.0.clone()); }
     }
 
-    implement Pair<A, B> {
+    impl Pair<A, B> {
       fn __init__(a: A, b: B) { self.p = (move a, move b); }
     }
     fn firstOf<A is Copyable, B>(p: (A, B)) -> A { return p.0; }
@@ -406,14 +406,14 @@ TEST(GenericsTypes, OptionalFieldsAndUnwrapInTemplates) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     class Node { v: int; }
-    implement Node { fn __init__(x: int) { self.v = x; } }
+    impl Node { fn __init__(x: int) { self.v = x; } }
     class Slot<T> {
       v: T?;
       fn set(x: T) { self.v = move x; }
       view fn get() -> view T? { return self.v; }
     }
 
-    implement Slot<T> {
+    impl Slot<T> {
       fn __init__() { }
     }
     fn orElse<T>(x: view T?, d: view T) -> view T {
@@ -449,14 +449,14 @@ TEST(GenericsTypes, UnwrapArmOfAnOptionalTypeArgument) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     class Node { v: Str; }
-    implement Node { fn __init__(x: Str) { self.v = move x; } }
+    impl Node { fn __init__(x: Str) { self.v = move x; } }
     class Slot<T> {
       v: T?;
       view fn describe() -> Str {
         match self.v { x: T { return "has"; } None { return "empty"; } }
       }
     }
-    implement Slot<T> {
+    impl Slot<T> {
       fn __init__(v: T?) { self.v = move v; }
     }
     fn orElse<T>(x: T?, d: T) -> T {
@@ -569,9 +569,9 @@ TEST(GenericsTypes, ExportedInstantiationNamesWithCommasAndTuples) {
     std::ofstream lib(dir / "lib.pkn");
     lib << R"(
 class Pair<A, B> { a: A; b: B; view fn first() -> view A { return self.a; } }
-implement Pair<A, B> { fn __init__(a: A, b: B) { self.a = move a; self.b = move b; } }
+impl Pair<A, B> { fn __init__(a: A, b: B) { self.a = move a; self.b = move b; } }
 class Box<T> { v: T; view fn get() -> view T { return self.v; } }
-implement Box<T> { fn __init__(v: T) { self.v = move v; } }
+impl Box<T> { fn __init__(v: T) { self.v = move v; } }
 fn mkPair() -> Pair<Str, int> { return Pair<Str, int>("k", 1); }
 fn mkBoxTuple() -> Box<(Str, int)> { return Box<(Str, int)>(("t", 3)); }
 )";
@@ -597,13 +597,13 @@ fn main() -> int {
   g.expectNoLeaks("ExportedInstantiationNamesWithCommasAndTuples");
 }
 
-// A `static fn` of a generic class's or struct's `implement` block is the
+// A `static fn` of a generic class's or struct's `impl` block is the
 // instantiation's function: `Box<int>::of(1)`.
 TEST(Generics, StaticFnOfAnInstantiation) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
 class Box<T> { __v: T; }
-implement Box<T> {
+impl Box<T> {
   fn __init__(v: T) { self.__v = move v; }
   view fn get() -> view T { return self.__v; }
   static fn of(v: T) -> Box<T> { return Box<T>(move v); }
@@ -614,7 +614,7 @@ implement Box<T> {
   }
 }
 struct Pair<A, B> { a: A; b: B; }
-implement Pair<A, B> {
+impl Pair<A, B> {
   static fn make(a: A, b: B) -> Pair<A, B> { return Pair<A, B>(move a, move b); }
   static fn swapped(p: Pair<B, A>) -> Pair<A, B> { return Pair<A, B>(p.b.clone(), p.a.clone()); }
 }
@@ -636,16 +636,16 @@ fn main() -> int {
 }
 
 // Generic methods and generic `static fn`s (#353): each instantiation is an
-// `implement` method of its owner or a function of it, called directly; a
+// `impl` method of its owner or a function of it, called directly; a
 // subclass inherits one, a struct's changes `self`, and an `async` one
 // starts a task.
 TEST(Generics, MethodsAndStaticFnsWithTypeParametersOfTheirOwn) {
   LeakGuard g;
   auto r = compileAndRun(
       R"pkn(// OK: generic methods and generic `static fn`s (#353).  A method of an
-// `implement` block, and a `static fn`, may have type parameters of its own next
+// `impl` block, and a `static fn`, may have type parameters of its own next
 // to its type's: written after its name at a call, or inferred.  Each
-// instantiation is an `implement` method of its owner (`Box<int>.map<Str>`) or a
+// instantiation is an `impl` method of its owner (`Box<int>.map<Str>`) or a
 // function of it (`Box<int>::withTag<Str>`), called directly; a subclass
 // inherits a generic method and nothing overrides it.
 // expect-stdout: n=21 2.5 7 seven
@@ -660,7 +660,7 @@ class Box<T> {
   v: T;
 }
 
-implement Box<T> {
+impl Box<T> {
   fn __init__(v: T) { self.v = move v; }
 
   // `U` is the method's own type parameter; `T` is the class's.
@@ -683,7 +683,7 @@ class Shape {
   view fn area() -> float;     // virtual: a vtable slot
 }
 
-implement Shape {
+impl Shape {
   // Called directly; a subclass inherits it and cannot override it.
   view fn measured<U>(unit: view U, show: (float, view U) -> Str) -> Str {
     return show(self.area(), unit);
@@ -698,7 +698,7 @@ class Square extends Shape {
 // A struct's generic method changes `self` like any method of it.
 struct Tally { n: int; }
 
-implement Tally {
+impl Tally {
   fn add<U>(by: U, weigh: (U) -> int) -> int {
     self.n = self.n + weigh(move by);
     return self.n;
@@ -760,7 +760,7 @@ class Shelf<T> {
   b: T;
 }
 
-implement Shelf<T> {
+impl Shelf<T> {
   // `f` of each item.
   view fn both<U>(f: (view T) -> U) -> (U, U) {
     return (f(self.a), f(self.b));
@@ -801,17 +801,17 @@ TEST(Generics, AnInferredGenericCallTakesAnAtomicPlacesHandle) {
   LeakGuard g;
   auto r = compileAndRun(R"pkn(import ::io;
 class K { n: int; }
-implement K {
+impl K {
   view fn bump<U is Showable>(c: atomic int, by: view U) -> Str { c += 10; return by.toString(); }
   static fn sbump<U is Showable>(c: atomic int, by: view U) -> Str { c += 100; return by.toString(); }
 }
 struct S { n: int; }
-implement S {
+impl S {
   view fn bump<U is Showable>(c: atomic int, by: view U) -> Str { c += 10000; return by.toString(); }
 }
 fn fbump<U is Showable>(c: atomic int, by: view U) -> Str { c += 1000; return by.toString(); }
 // A struct's own generic `clone` is the one its call names.
-implement S { view fn clone<U>() -> int { return 7; } }
+impl S { view fn clone<U>() -> int { return 7; } }
 fn main() -> int {
   let k = K(1);
   let s = S(1);
@@ -848,12 +848,12 @@ TEST(Generics, AnInferredGenericCallTakesACellOfAnArraysHandle) {
   LeakGuard g;
   auto r = compileAndRun(R"pkn(import ::io;
 class K { n: int; }
-implement K {
+impl K {
   view fn bump<U is Showable>(c: atomic int[2], by: view U) -> Str { c[0] += 1; return by.toString(); }
   static fn sbump<U is Showable>(c: atomic int[2], by: view U) -> Str { c[0] += 1; return by.toString(); }
 }
 struct S { n: int; }
-implement S {
+impl S {
   view fn bump<U is Showable>(c: atomic int[2], by: view U) -> Str { c[0] += 1; return by.toString(); }
 }
 fn fbump<U is Showable>(c: atomic int[2], by: view U) -> Str { c[0] += 1; return by.toString(); }
@@ -867,14 +867,14 @@ fn mark<U is Showable>(tag: view U, c: atomic bool[3]) -> Str { c[1] = True; ret
 // struct's, a superclass's field.
 class Held<T> { v: T; c: atomic int[2]; }
 class Took<T> { v: T; }
-implement Took<T> { fn __init__(v: T, c: atomic int[2]) { self.v = move v; c[0] += 1; } }
+impl Took<T> { fn __init__(v: T, c: atomic int[2]) { self.v = move v; c[0] += 1; } }
 struct Snap<T> { v: T; }
-implement Snap<T> { fn __init__(v: T, c: atomic int[2]) { self.v = move v; c[0] += 1; } }
+impl Snap<T> { fn __init__(v: T, c: atomic int[2]) { self.v = move v; c[0] += 1; } }
 class Base { c: atomic int[2]; }
 class Kid<T> extends Base { v: T; }
 // An instance whose type argument is the cell: its `T` parameter is one.
 class Box<T> { v: T; }
-implement Box<T> {
+impl Box<T> {
   view fn put<U is Showable>(x: T, by: view U) -> Str { x[0] += 1; return by.toString(); }
 }
 class Pocket { cells: atomic int[2]; }
@@ -924,14 +924,14 @@ fn first<T>(c: atomic T[2]) -> T { return c[0]; }
 fn wrap<T>(c: atomic T[2]) -> atomic T[2] { return c; }
 fn fill<T>(c: atomic T[2], v: T) -> T { c[1] = v; return c[0]; }
 class K { n: int; }
-implement K {
+impl K {
   view fn at<T>(c: atomic T[3], i: int) -> T { return c[i]; }
   static fn last<T>(c: atomic T[2]) -> T { return c[1]; }
 }
 class Ring<T> { slots: atomic T[2]; }
-implement Ring<T> { view fn at(i: int) -> T { return self.slots[i]; } }
+impl Ring<T> { view fn at(i: int) -> T { return self.slots[i]; } }
 struct Snap<T> { v: T; }
-implement Snap<T> { fn __init__(c: atomic T[2]) { self.v = c[1]; } }
+impl Snap<T> { fn __init__(c: atomic T[2]) { self.v = c[1]; } }
 fn main() -> int {
   a: atomic int[2] = [7, 8];
   w = wrap(a);

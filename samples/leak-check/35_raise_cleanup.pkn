@@ -46,21 +46,21 @@ import ::io;
 class Res {
   id: int;
 }
-implement Res {
+impl Res {
   fn __deinit__() { io::println("free " + Str(self.id)); }
 }
 
 struct Lease {
   id: int;
 }
-implement Lease {
+impl Lease {
   fn __deinit__() { io::println("lease " + Str(self.id) + " returned"); }
 }
 
 class Fail is Raisable {
   why: Str;
 }
-implement Fail {
+impl Fail {
   fn __deinit__()          { io::println("error dies"); }
   view fn message() -> Str { return self.why.clone(); }
 }
@@ -69,7 +69,7 @@ class Wrapped is Raisable {
   at: Res;
   cause: Str;
 }
-implement Wrapped {
+impl Wrapped {
   view fn message() -> Str { return self.cause.clone(); }
 }
 

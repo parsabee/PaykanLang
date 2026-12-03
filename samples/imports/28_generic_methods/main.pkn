@@ -17,7 +17,7 @@ class Square extends geo::Point {
   view fn area() -> float { return self.side * self.side; }
 }
 
-implement Square {
+impl Square {
   fn __init__(s: float) { __super__(0); self.side = s; }
 }
 

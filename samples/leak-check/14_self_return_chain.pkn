@@ -19,7 +19,7 @@ class Counter {
   }
 }
 
-implement Counter {
+impl Counter {
   fn __init__() { self.n = 0; }
 }
 

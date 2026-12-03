@@ -102,7 +102,7 @@ TEST(Extends, ExtendsIsAnIdentifierElsewhere) {
   auto [ok, driver] = parse(R"(
 import ::io as extends;
 class Holder { extends: int; }
-implement Holder {
+impl Holder {
   view fn extends() -> int => self.extends;
 }
 class extends { n: int; }

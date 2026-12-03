@@ -4,7 +4,7 @@ class Animal {
   fn describe() -> int { return 1; }
 }
 
-implement Animal {
+impl Animal {
   fn __init__() { }
 }
 
@@ -12,7 +12,7 @@ class Dog extends Animal {
   fn describe() -> Str { return "dog"; }  // return type mismatch
 }
 
-implement Dog {
+impl Dog {
   fn __init__() { __super__(); }
 }
 

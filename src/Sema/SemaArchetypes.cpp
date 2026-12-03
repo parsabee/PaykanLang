@@ -164,8 +164,7 @@ void Sema::noteArchetypeCopy(ast::SourceLocation loc, const ast::Type *ty,
   if (view ? shares(ty) : !copies(ty, {}))
     return;
   // The code's own names: a method's, its signature's and the lambdas'
-  // in it, are its `implement` block's (`implement R<U>`), whose names are
-  // open.
+  // in it, are its `impl` block's (`impl R<U>`), whose names are open.
   const ast::FuncDecl *method = ImplScopeMethod;
   if (!method)
     method = CurrentMethodUse ? CurrentMethodUse->Decl : CurrentResult.Fn;
@@ -226,7 +225,7 @@ void Sema::noteArchetypeCopy(ast::SourceLocation loc, const ast::Type *ty,
       msg += " is Copyable' ";
       msg += what;
     }
-    // A method's copy may instead go in a conditional `implement` block, whose
+    // A method's copy may instead go in a conditional `impl` block, whose
     // methods exist only on the instances meeting its bounds; not a trait
     // method's, which every instance has.
     const std::string *name = nullptr;
@@ -235,11 +234,11 @@ void Sema::noteArchetypeCopy(ast::SourceLocation loc, const ast::Type *ty,
     else if (const auto *sd = ast::dyn_cast<ast::StructDecl>(tmpl))
       name = &sd->getName();
     if (name && method && !(block && block->getTrait())) {
-      // The block's own bounds stay (`implement Pair<A is Hashable, B is
+      // The block's own bounds stay (`impl Pair<A is Hashable, B is
       // Copyable>`).
       const ast::TypeParamBounds *had =
           block ? &block->getTypeParamBounds() : nullptr;
-      msg += ", or put the method in 'implement " + *name + "<";
+      msg += ", or put the method in 'impl " + *name + "<";
       for (size_t j = 0; j < params->size(); ++j) {
         std::string bs;
         if (had && j < had->size())
@@ -284,7 +283,7 @@ const std::string *Sema::unsendableArchetype(const ast::ClassType *archetype) {
   }
   if (!params)
     return nullptr;
-  // A method's names and bounds are also its `implement` block's.
+  // A method's names and bounds are also its `impl` block's.
   const ast::FuncDecl *method = ImplScopeMethod;
   if (!method)
     method = CurrentMethodUse ? CurrentMethodUse->Decl : CurrentResult.Fn;
@@ -517,7 +516,7 @@ bool Sema::checkArchetypes() {
     const ast::Decl *Tmpl;
     std::vector<ast::Type *> Args, Again;
     std::vector<std::vector<ast::Type *>>
-        Blocks; // `implement` blocks bounded Copyable
+        Blocks; // `impl` blocks bounded Copyable
   };
   std::vector<Plan> plans;
   for (const auto &[name, tmpl] : templates) {
@@ -530,8 +529,7 @@ bool Sema::checkArchetypes() {
     if (argsFor(tmpl, params, bounds, references, again) && again != plan.Args)
       plan.Again = std::move(again);
     // A class's or a struct's block bounded `Copyable` on a parameter
-    // (`implement Pair<A is Copyable, B>`) joins an instance with a stand-in
-    // there.
+    // (`impl Pair<A is Copyable, B>`) joins an instance with a stand-in there.
     if (auto it = TemplateImpls.find(tmpl); it != TemplateImpls.end())
       for (const ast::ImplDecl *im : it->second) {
         const ast::TypeParamBounds &ib = im->getTypeParamBounds();

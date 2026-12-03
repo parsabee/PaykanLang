@@ -16,7 +16,7 @@ import ::io;
 class A {
   s: Str;
 }
-implement A {
+impl A {
   fn __init__(s: Str) { self.s = move s; }
 }
 

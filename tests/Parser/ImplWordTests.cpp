@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Parsa Bagheri
 // SPDX-License-Identifier: Apache-2.0
 // Parser tests: a block that adds methods or a trait to a type is spelled
-// `implement`, `implement Dog { ... }`, `implement Named for Dog { ... }`
-// (docs/grammar.md section 4).  `implement` is a word where a declaration
-// starts only; it is an identifier everywhere else.  `impl` is no keyword:
-// it is an ordinary identifier, and the old spelling, `impl X { ... }`, is
-// an ordinary syntax error.
+// `impl`, `impl Dog { ... }`, `impl Named for Dog { ... }` (docs/grammar.md
+// section 4).  `impl` is a word where a declaration starts only; it is an
+// identifier everywhere else.  `implement` is no word at all: it is an
+// ordinary identifier, and `implement X { ... }` is an ordinary syntax
+// error.
 
 #include "TestUtils.h"
 #include <gtest/gtest.h>
@@ -21,34 +21,34 @@ namespace {
 const char *const kMain = "\nfn main() -> int { return 0; }\n";
 
 const char *const kTopLevel =
-    "expected 'import', 'class', 'struct', 'enum', 'trait', 'implement', "
+    "expected 'import', 'class', 'struct', 'enum', 'trait', 'impl', "
     "'fn', 'native' or 'errors' at top level";
 
 } // namespace
 
 // Every form of a block: inherent, of a trait, with `!`, bounded, without a
 // body, with generic methods, and of another module's type.
-TEST(Implement, EveryBlockForm) {
+TEST(ImplWord, EveryBlockForm) {
   auto [ok, driver] = parse(R"(
 trait Named { view fn name() -> Str; }
 trait Tag;
 class Dog { n: int; }
 class Box<T> { v: T; }
 struct P { x: int; }
-implement Dog {
+impl Dog {
   fn __init__(n: int) { self.n = n; }
   static fn make() -> Dog { return Dog(1); }
 }
-implement Named for Dog { view fn name() -> Str => "dog"; }
-implement !Sendable for Dog;
-implement Cloneable for Box<T is Cloneable>;
-implement Tag for P;
-implement Box<T> {
+impl Named for Dog { view fn name() -> Str => "dog"; }
+impl !Sendable for Dog;
+impl Cloneable for Box<T is Cloneable>;
+impl Tag for P;
+impl Box<T> {
   view fn map<U>(f: (view T) -> U) -> U { return f(self.v); }
   static fn of<U>(u: U) -> Box<U> { return Box<U>(u); }
 }
-implement Box<T is Hashable> { view fn h() -> int { return self.v.hash(); } }
-implement lib::Point { fn f() {} }
+impl Box<T is Hashable> { view fn h() -> int { return self.v.hash(); } }
+impl lib::Point { fn f() {} }
 )" + std::string(kMain));
   ASSERT_TRUE(ok);
   const auto &impls = driver->getRoot()->getImplDecls();
@@ -73,29 +73,29 @@ implement lib::Point { fn f() {} }
   EXPECT_EQ(impls[5]->getMethods()[1]->getTypeParams().size(), 1u);
   ASSERT_EQ(impls[6]->getTypeParamBounds().size(), 1u);
   EXPECT_EQ(impls[7]->getTypeName(), "lib::Point");
-  // A block's span starts at `implement`.
+  // A block's span starts at `impl`.
   EXPECT_EQ(impls[1]->getLocation().getColumnStart(), 1u);
-  EXPECT_EQ(impls[1]->getLocation().getColumnEnd(), 60u);
-  EXPECT_EQ(impls[2]->getLocation().getColumnEnd(), 29u);
+  EXPECT_EQ(impls[1]->getLocation().getColumnEnd(), 55u);
+  EXPECT_EQ(impls[2]->getLocation().getColumnEnd(), 24u);
 }
 
-// `implement` is an identifier everywhere a declaration does not start, and
-// so is `impl`: a function, a parameter, a local, a field, a method, a
+// `impl` is an identifier everywhere a declaration does not start, and so
+// is `implement`: a function, a parameter, a local, a field, a method, a
 // module alias, a type parameter and a class's name, which a block then
 // names.
-TEST(Implement, ImplementAndImplAreIdentifiersElsewhere) {
+TEST(ImplWord, ImplAndImplementAreIdentifiersElsewhere) {
   auto [ok, driver] = parse(R"(
 import ::io as implement;
 import ::math as impl;
 class Holder { implement: int; impl: int; }
-implement Holder {
+impl Holder {
   view fn implement() -> int => self.implement;
   view fn impl() -> int => self.impl;
 }
 class implement { n: int; }
 class impl { n: int; }
-implement implement { fn get() -> int => self.n; }
-implement impl { fn get() -> int => self.n; }
+impl implement { fn get() -> int => self.n; }
+impl impl { fn get() -> int => self.n; }
 fn id<implement, impl>(a: implement, b: impl) -> implement { return a; }
 fn implement(implement: int, impl: int) -> int {
   let implement2 = implement + impl;
@@ -122,19 +122,19 @@ fn main() -> int {
   EXPECT_EQ(tu->getImports().size(), 2u);
 }
 
-// The old spelling, `impl` where a declaration starts, is an ordinary
-// syntax error at `impl`, with no note, in every form of a block, and the
+// `implement` where a declaration starts is an ordinary syntax error at
+// `implement`, with no note, in every form of a block, and the
 // declarations after it are read: the second error of each program is
 // reported where it is.
-TEST(Implement, TheOldSpellingIsAnOrdinarySyntaxError) {
+TEST(ImplWord, ImplementIsAnOrdinarySyntaxError) {
   for (const char *decl : {
-           "impl A { fn f() {} }",
-           "impl A {\n  fn f() {}\n}",
-           "impl Named for A { view fn name() -> Str => \"a\"; }",
-           "impl Cloneable for A;",
-           "impl !Sendable for A;",
-           "impl Cloneable for Box<T is Cloneable>;",
-           "impl Box<T> { view fn map<U>(u: U) -> U { return u; } }",
+           "implement A { fn f() {} }",
+           "implement A {\n  fn f() {}\n}",
+           "implement Named for A { view fn name() -> Str => \"a\"; }",
+           "implement Cloneable for A;",
+           "implement !Sendable for A;",
+           "implement Cloneable for Box<T is Cloneable>;",
+           "implement Box<T> { view fn map<U>(u: U) -> U { return u; } }",
        }) {
     SCOPED_TRACE(decl);
     auto r = parseWithDiags(std::string("class A { n: int; }\n"
@@ -143,7 +143,7 @@ TEST(Implement, TheOldSpellingIsAnOrdinarySyntaxError) {
     EXPECT_FALSE(r.Ok);
     ASSERT_EQ(r.Diags.size(), 2u) << r.Text;
     EXPECT_EQ(r.Diags[0].Message,
-              std::string("unexpected identifier 'impl'; ") + kTopLevel)
+              std::string("unexpected identifier 'implement'; ") + kTopLevel)
         << r.Text;
     EXPECT_EQ(r.Diags[0].Loc.getLineStart(), 3u) << r.Text;
     EXPECT_EQ(r.Diags[0].Loc.getColumnStart(), 1u) << r.Text;
@@ -156,41 +156,41 @@ TEST(Implement, TheOldSpellingIsAnOrdinarySyntaxError) {
   }
 }
 
-// What may follow `implement`, and what may not: each is one error where it
-// is written.  A parameter or a field named `implement` after a broken
-// declaration starts no block: recovery reads on to the next declaration.
-TEST(Implement, MalformedBlocksAreRejected) {
+// What may follow `impl`, and what may not: each is one error where it is
+// written.  A parameter or a field named `impl` after a broken declaration
+// starts no block: recovery reads on to the next declaration.
+TEST(ImplWord, MalformedBlocksAreRejected) {
   struct Case {
     const char *Src;
     const char *Error;
     bool AtEnd = false; // the source ends there, with no `main`
   };
   for (const Case &c : {
-           Case{"implement { fn f() {} }",
-                "1:11: error: unexpected '{'; expected a type name after "
-                "'implement'"},
-           Case{"implement;", "1:10: error: unexpected ';'; expected a type "
-                              "name after 'implement'"},
-           Case{"implement !;",
-                "1:12: error: unexpected ';'; expected a trait's name after "
-                "'implement !' ('implement !Sendable for T;')"},
-           Case{"implement !Sendable A;",
-                "1:21: error: unexpected identifier 'A'; expected 'for' after "
-                "the trait of 'implement !' ('implement !Sendable for T;')"},
-           Case{"implement Named for { }",
-                "1:21: error: unexpected '{'; expected a type name after "
+           Case{"impl { fn f() {} }",
+                "1:6: error: unexpected '{'; expected a type name after "
+                "'impl'"},
+           Case{"impl;", "1:5: error: unexpected ';'; expected a type "
+                         "name after 'impl'"},
+           Case{"impl !;",
+                "1:7: error: unexpected ';'; expected a trait's name after "
+                "'impl !' ('impl !Sendable for T;')"},
+           Case{"impl !Sendable A;",
+                "1:16: error: unexpected identifier 'A'; expected 'for' after "
+                "the trait of 'impl !' ('impl !Sendable for T;')"},
+           Case{"impl Named for { }",
+                "1:16: error: unexpected '{'; expected a type name after "
                 "'for'"},
-           Case{"implement A",
-                "unexpected end of file; expected '{' to open the 'implement' "
+           Case{"impl A",
+                "unexpected end of file; expected '{' to open the 'impl' "
                 "block",
                 true},
-           Case{"implement Named for A",
-                "unexpected end of file; expected '{' to open the 'implement' "
+           Case{"impl Named for A",
+                "unexpected end of file; expected '{' to open the 'impl' "
                 "block, or ';' for one that adds no methods",
                 true},
-           Case{"fn g(x: , implement: int) {}",
+           Case{"fn g(x: , impl: int) {}",
                 "1:9: error: unexpected ','; expected a type"},
-           Case{"class K { n: ; implement: int; }",
+           Case{"class K { n: ; impl: int; }",
                 "1:14: error: unexpected ';'; expected a type"},
        }) {
     SCOPED_TRACE(c.Src);

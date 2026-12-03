@@ -121,7 +121,7 @@ TEST(FixedArray, ParametersAndResults) {
     fn zero(xs: inout int[3]) { xs = [0, 0, 0]; }
     fn unit() -> float[2][2] { return [[1, 0], [0, 1]]; }
     class C { n: int; }
-    implement C {
+    impl C {
       fn __init__(xs: view int[3]) { self.n = total(xs); }
       view fn row(i: int) -> int[3] { return [i, self.n, i]; }
     }
@@ -155,7 +155,7 @@ TEST(FixedArray, ParametersAndResults) {
 TEST(FixedArray, Fields) {
   auto r = semaCheck(R"(
     class Grid { cells: int[2][3]; tags: Str[2]; }
-    implement Grid {
+    impl Grid {
       fn set(c: int, v: int) { self.cells[1][c] = v; }
       view fn at(c: int) -> int { return self.cells[1][c]; }
     }
@@ -171,7 +171,7 @@ TEST(FixedArray, Fields) {
   )");
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
   expectError("class G { c: int[2]; }\n"
-              "implement G { view fn f() { self.c[0] = 1; } }\n"
+              "impl G { view fn f() { self.c[0] = 1; } }\n"
               "fn main() -> int { return 0; }",
               "'self' is read-only in 'view fn f'; cannot assign to its "
               "elements");
@@ -180,7 +180,7 @@ TEST(FixedArray, Fields) {
               "fn main() -> int { return 0; }",
               "'g' is a 'view' parameter; cannot assign to its elements");
   expectError("class G { c: int[2]; n: int; }\n"
-              "implement G { fn __init__() { self.n = 1; } }\n"
+              "impl G { fn __init__() { self.n = 1; } }\n"
               "fn main() -> int { return 0; }",
               "field 'c' of class 'G' is not assigned on every path through "
               "'__init__'");
@@ -298,7 +298,7 @@ TEST(FixedArray, AnElementIsAnInoutPlace) {
   auto ok = semaCheck(R"(import ::memory as mem;
 struct P { s: Str; n: int; }
 class Bag { items: Str[2]; fn at(i: int) -> inout Str { return self.items[i]; } }
-implement Bag { fn __init__() { self.items = ["a", "b"]; } }
+impl Bag { fn __init__() { self.items = ["a", "b"]; } }
 fn bump(n: inout int) { n = n + 1; }
 fn main() -> int {
   xs: Node?[2] = [None, None];
@@ -394,7 +394,7 @@ TEST(FixedArray, SliceParameters) {
     fn bump(xs: inout int[]) { xs[0] = sum(xs); }
     fn count<T>(xs: view T[]) -> int { return xs.len(); }
     class C { n: int; }
-    implement C { fn __init__(xs: view Str[]) { self.n = xs[0].len(); } }
+    impl C { fn __init__(xs: view Str[]) { self.n = xs[0].len(); } }
     fn main() -> int {
       a: int[3] = [1, 2, 3];
       g: int[2][2] = [[1, 2], [3, 4]];
@@ -509,7 +509,7 @@ TEST(FixedArray, RepeatLiterals) {
   auto r = semaCheck(R"(
     class Node { v: int; }
     class Board { cells: char[3][3]; }
-    implement Board { fn __init__() { self.cells = [['.'; 3]; 3]; } }
+    impl Board { fn __init__() { self.cells = [['.'; 3]; 3]; } }
     fn sum(xs: view int[]) -> int { return xs[0] + xs.len(); }
     fn first(xs: view float[]) -> float { return xs[0]; }
     fn count(xs: view int?[]) -> int { return xs.len(); }

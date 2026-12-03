@@ -1,6 +1,6 @@
 // Module: lib/keys
 // Keys of every kind: a struct, a class, a private struct its template
-// uses, and generic types, each `Hashable` through an `implement` block here.
+// uses, and generic types, each `Hashable` through an `impl` block here.
 import ::collections;
 
 struct Key {
@@ -8,7 +8,7 @@ struct Key {
   b: int;
 }
 
-implement Hashable for Key {
+impl Hashable for Key {
   view fn hash() -> int { return (self.a * 31 + self.b).hash(); }
 }
 
@@ -22,11 +22,11 @@ class CK {
   }
 }
 
-implement CK {
+impl CK {
   fn __init__(v: int) { self.v = v; }
 }
 
-implement Hashable for CK {
+impl Hashable for CK {
   view fn hash() -> int { return self.v.hash(); }
 }
 
@@ -34,7 +34,7 @@ struct _Priv {
   n: int;
 }
 
-implement Hashable for _Priv {
+impl Hashable for _Priv {
   view fn hash() -> int { return self.n.hash(); }
 }
 
@@ -56,7 +56,7 @@ struct Keyed<K is Hashable> {
   k: K;
 }
 
-implement Hashable for Keyed<K> {
+impl Hashable for Keyed<K> {
   view fn hash() -> int { return self.k.hash(); }
 }
 
@@ -64,17 +64,17 @@ class GBox<T> {
   v: T;
 }
 
-implement GBox<T> {
+impl GBox<T> {
   fn __init__(v: T) { self.v = move v; }
 }
 
-implement Hashable for GBox<T> {
+impl Hashable for GBox<T> {
   view fn hash() -> int { return 3; }
 }
 
 // This module's own trait: an importer's GBox<Str> gets the method, not
 // the trait (another module's traits are not supported yet).
-implement Named for GBox<T> {
+impl Named for GBox<T> {
   view fn name() -> Str { return "box"; }
 }
 

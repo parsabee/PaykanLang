@@ -14,7 +14,7 @@ class Shape {
   }
 }
 
-implement Shape {
+impl Shape {
   fn __init__(size: int) { self.size = size; }
 }
 

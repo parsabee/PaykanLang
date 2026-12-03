@@ -22,7 +22,7 @@ class Counter {
   view fn describe() -> Str { return "counter"; }
 }
 
-implement Counter {
+impl Counter {
   fn __init__() { self.ticks = 0; }
 }
 
@@ -31,7 +31,7 @@ class Fast extends Counter {
   view fn describe() -> Str { return "fast"; }
 }
 
-implement Fast {
+impl Fast {
   fn __init__() { __super__(); }
 }
 
@@ -40,7 +40,7 @@ class Box<T is Copyable> {
   view fn get() -> T { return self.value; }
 }
 
-implement Box<T> {
+impl Box<T> {
   fn __init__(value: T) { self.value = value; }
 }
 

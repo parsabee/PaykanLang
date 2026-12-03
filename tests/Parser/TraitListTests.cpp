@@ -150,7 +150,7 @@ fn main() -> int { return 0; }
 TEST(TraitList, IsIsAnIdentifierElsewhere) {
   auto [ok, driver] = parse(R"(
 class Is { is: int; }
-implement Is {
+impl Is {
   view fn is() -> int => self.is;
 }
 fn is(is: int) -> int {

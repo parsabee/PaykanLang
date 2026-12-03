@@ -63,7 +63,7 @@ TEST(Ownership, ReturnSelf) {
       shared fn me() -> shared mutable B { return self; }
     }
 
-    implement B {
+    impl B {
       fn __init__() { self.x = 1; }
     }
     fn main() -> int {
@@ -97,7 +97,7 @@ TEST(Ownership, ReturnSelfChained) {
       shared fn bump() -> shared mutable B { self.x = self.x + 1; return self; }
     }
 
-    implement B {
+    impl B {
       fn __init__() { self.x = 0; }
     }
     fn main() -> int {
@@ -131,7 +131,7 @@ TEST(Ownership, PassSelfAsArgument) {
       shared fn send() { probe(self); }
     }
 
-    implement B {
+    impl B {
       fn __init__() { self.x = 1; }
     }
     fn probe(b: shared mutable B) { io::println(Str(b.x)); }
@@ -168,7 +168,7 @@ TEST(Ownership, AssignSelfToLocal) {
       }
     }
 
-    implement A {
+    impl A {
       fn __init__() { self.x = 7; }
     }
     fn main() -> int {
@@ -208,7 +208,7 @@ TEST(Ownership, MatchBindingPassedOwnedSubject) {
       x: int;
     }
 
-    implement A {
+    impl A {
       fn __init__() { self.x = 5; }
     }
     fn probe(a: A) { io::println(Str<int>(a.x)); }
@@ -236,7 +236,7 @@ TEST(Ownership, MatchBindingVarDecls) {
       x: int;
     }
 
-    implement A {
+    impl A {
       fn __init__() { self.x = 5; }
     }
     fn main() -> int {
@@ -267,7 +267,7 @@ TEST(Ownership, MatchBindingCallSubjectImplicitDecl) {
       x: int;
     }
 
-    implement A {
+    impl A {
       fn __init__() { self.x = 5; }
     }
     fn make() -> Obj { return A(); }
@@ -298,14 +298,14 @@ TEST(Ownership, MatchBindingMemberAssign) {
       x: int;
     }
 
-    implement A {
+    impl A {
       fn __init__() { self.x = 5; }
     }
     class Holder {
       a: A;
     }
 
-    implement Holder {
+    impl Holder {
       fn __init__(a0: A) { self.a = move a0; }
     }
     fn main() -> int {
@@ -334,7 +334,7 @@ TEST(Ownership, MatchBindingCopied) {
       x: int;
     }
 
-    implement A {
+    impl A {
       fn __init__() { self.x = 5; }
     }
     fn main() -> int {
@@ -364,7 +364,7 @@ TEST(Ownership, MatchBindingBackedControl) {
       x: int;
     }
 
-    implement A {
+    impl A {
       fn __init__() { self.x = 5; }
     }
     fn make() -> Obj { return A(); }
@@ -397,7 +397,7 @@ TEST(Ownership, ArrayFieldStoreAndRead) {
       arr: Str[3];
     }
 
-    implement H {
+    impl H {
       fn __init__(a: Str[3]) { self.arr = move a; }
     }
     fn main() -> int {
@@ -422,7 +422,7 @@ TEST(Ownership, ArrayFieldReassign) {
       arr: Str[2];
     }
 
-    implement H {
+    impl H {
       fn __init__(a: Str[2]) { self.arr = move a; }
     }
     fn main() -> int {
@@ -467,7 +467,7 @@ TEST(Ownership, ImplicitDeclFromObjectArrayElement) {
       x: int;
     }
 
-    implement A {
+    impl A {
       fn __init__(n: int) { self.x = n; }
     }
     fn main() -> int {
@@ -494,14 +494,14 @@ TEST(Ownership, NestedMemberAccessUnwrapsBox) {
       x: int;
     }
 
-    implement A {
+    impl A {
       fn __init__() { self.x = 5; }
     }
     class H {
       a: A;
     }
 
-    implement H {
+    impl H {
       fn __init__(a0: A) { self.a = move a0; }
     }
     fn main() -> int {
@@ -530,14 +530,14 @@ TEST(Ownership, AssignNarrowsBaseVar) {
       view fn speak() -> Str { return "..."; }
     }
 
-    implement Animal {
+    impl Animal {
       fn __init__() {}
     }
     class Dog extends Animal {
       view fn speak() -> Str { return "woof"; }
     }
 
-    implement Dog {
+    impl Dog {
       fn __init__() { __super__(); }
     }
     fn main() -> int {
@@ -688,7 +688,7 @@ TEST(Ownership, StorageInAnObjectACallReplacesStaysAlive) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     struct S { v: Str; }
-    implement S {
+    impl S {
       view fn take(h: shared mutable H) -> Str {
         swap(h);
         return self.v + "";
@@ -840,7 +840,7 @@ TEST(Ownership, CallersStorageACallReplacesStaysAlive) {
     }
     struct S { v: Str; }
     class G { s: S; }
-    implement S {
+    impl S {
       view fn both(g: shared mutable G) -> Str { return self.v + reset(g); }
     }
     fn reset(g: shared mutable G) -> Str {
@@ -1000,7 +1000,7 @@ TEST(Ownership, AnInoutResultInAnObjectAValueHoldsStaysAlive) {
       b: B;
       n: int;
     }
-    implement S {
+    impl S {
       fn slot() -> inout Str { return self.b.k; }
     }
     class H {
@@ -1142,7 +1142,7 @@ TEST(Ownership, AnAccessorOfTheObjectItselfKeepsItAlive) {
       c: C;
       n: int;
     }
-    implement S {
+    impl S {
       fn slot() -> inout Str { return self.c.k; }
     }
     class H {
@@ -1226,14 +1226,14 @@ TEST(Ownership, AnInoutResultOfATypeNoObjectHoldsStaysInItsStorage) {
       c: C;
       n: int;
     }
-    implement S {
+    impl S {
       fn me() -> inout S { return self; }
       fn ref() -> inout C { return self.c; }
     }
     struct W<T> {
       v: T;
     }
-    implement W<T> {
+    impl W<T> {
       fn get() -> inout T { return self.v; }
     }
     class H {
@@ -1323,7 +1323,7 @@ TEST(Ownership, AReleaseInACalleesCalleeStillHoldsTheRead) {
     class D extends B {
       fn virt(h: shared mutable H) -> Str { return clear(h) + self.s; }
     }
-    implement B {
+    impl B {
       view fn count() -> int { return self.n; }
       fn bump() -> int {
         self.n = self.n + 1;
@@ -1359,7 +1359,7 @@ TEST(Ownership, AReleaseInACalleesCalleeStillHoldsTheRead) {
     struct S {
       b: B;
     }
-    implement S {
+    impl S {
       fn reset() -> Str {
         self.b = B("other" + Str(9), 9);
         y = B("reuse" + Str(1), 1);
@@ -1425,20 +1425,20 @@ TEST(Ownership, AReadACallReplacesThroughANarrowedPlaceLivesThroughIt) {
       n: int;
       view fn m(x: int) -> int { return self.n + x; }
     }
-    implement Base { fn __init__(n: int) { self.n = n; } }
+    impl Base { fn __init__(n: int) { self.n = n; } }
     class Derived<X> extends Base { v: X; }
-    implement Derived<X> {
+    impl Derived<X> {
       fn __init__(n: int, v: X) { __super__(n); self.v = move v; }
     }
     class Plain extends Base {
       tag: Str;
       view fn m(x: int) -> int { return self.n + x + self.tag.len(); }
     }
-    implement Plain {
+    impl Plain {
       fn __init__(n: int, t: Str) { __super__(n); self.tag = move t; }
     }
     class Holder { b: shared mutable Base; w: weak mutable Base?; }
-    implement Holder {
+    impl Holder {
       fn __init__() { self.b = Derived<int>(100, 9); self.w = self.b; }
       fn state() -> Str {
         match self.w {
@@ -1544,7 +1544,7 @@ TEST(Ownership, AStableReadKeepsTheHandOffsTiming) {
   auto r = compileMoveAndRun(R"(import ::io;
     class Pet<X> { name: Str; }
     class Probe { p: weak Pet<int>?; }
-    implement Probe {
+    impl Probe {
       view fn state() -> Str {
         match self.p {
           Pet<int> { return "alive"; }
@@ -1554,11 +1554,11 @@ TEST(Ownership, AStableReadKeepsTheHandOffsTiming) {
     }
     class Tag { p: shared Pet<int>; }
     class Sink<T> { last: Str; }
-    implement Sink<T> {
+    impl Sink<T> {
       fn offer(v: T) { self.last = "seen"; }
     }
     struct Pile { sink: Sink<Tag>; }
-    implement Pile {
+    impl Pile {
       fn push(v: Tag, probe: view Probe) -> Str {
         self.sink.offer(move v);
         return probe.state();
@@ -1596,7 +1596,7 @@ TEST(Ownership, AProgramsVirtualCallsHoldOnlyWhatTheirOverridesMayLetGo) {
     import ::collections as c;
     class Item { name: Str; }
     class Probe { it: weak mutable Item?; }
-    implement Probe {
+    impl Probe {
       view fn state() -> Str {
         match self.it {
           Item { return "alive"; }
@@ -1633,7 +1633,7 @@ TEST(Ownership, AProgramsVirtualCallsHoldOnlyWhatTheirOverridesMayLetGo) {
     class Dog { name: Str; }
     struct Kennel { dog: shared Dog; }
     class Watch { d: weak Dog?; }
-    implement Watch {
+    impl Watch {
       view fn state() -> Str {
         match self.d {
           Dog { return "alive"; }
@@ -1678,7 +1678,7 @@ TEST(Ownership, AProgramsStableReadKeepsTheHandOffsTiming) {
   auto r = compileMoveAndRun(R"(import ::io;
     class Pet { name: Str; }
     class Probe { p: weak Pet?; }
-    implement Probe {
+    impl Probe {
       view fn state() -> Str {
         match self.p {
           Pet { return "alive"; }
@@ -1689,7 +1689,7 @@ TEST(Ownership, AProgramsStableReadKeepsTheHandOffsTiming) {
     class Sink { last: Str; fn offer(v: shared Pet) { self.last = "seen"; } }
     class Loud extends Sink { fn offer(v: shared Pet) { self.last = v.name.clone(); } }
     struct Pile { sink: Sink; }
-    implement Pile {
+    impl Pile {
       fn push(v: shared Pet, probe: view Probe) -> Str {
         self.sink.offer(move v);
         return probe.state();
@@ -1721,7 +1721,7 @@ TEST(Ownership, AFieldStoredOnlyAtConstructionIsReadInPlace) {
   auto r = compileAndRun(R"(import ::io;
     class Item { name: Str; }
     class Probe { it: weak mutable Item?; }
-    implement Probe {
+    impl Probe {
       view fn state() -> Str {
         match self.it {
           Item { return "alive"; }
@@ -1738,7 +1738,7 @@ TEST(Ownership, AFieldStoredOnlyAtConstructionIsReadInPlace) {
       view fn viaMoving(f: view () -> int) -> Str { return self.moving.name + Str(f()); }
       view fn viaArg(f: view () -> int) -> Str { return self.byArg.name + Str(f()); }
     }
-    implement Holder {
+    impl Holder {
       fn __init__() {
         self.fixed = Item("fix" + Str(0));
         self.moving = Item("old" + Str(1));
@@ -1779,12 +1779,12 @@ TEST(Ownership, AnInitsStoreIntoAnotherObjectIsNoConstruction) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     class Item { s: Str; }
-    implement Item {
+    impl Item {
       fn __init__(s: Str) { self.s = move s; }
       view fn tag(x: int) -> Str { return self.s + Str(x); }
     }
     class A { f: Item; }
-    implement A {
+    impl A {
       fn __init__(other: shared mutable A?) {
         self.f = Item("original" + Str(100));
         match other {
@@ -1823,7 +1823,7 @@ TEST(Ownership, WhatAnInitReplacesDiesWhereItIsReplaced) {
   paykan::pir::Statistics stats;
   auto r = compilePassesAndRun(R"(import ::io;
     class Node { name: Str; }
-    implement Cloneable for Node;
+    impl Cloneable for Node;
     class Watcher { target: weak Node?; }
     fn report(w: view Watcher, tag: view Str) {
       match w.target {
@@ -1833,7 +1833,7 @@ TEST(Ownership, WhatAnInitReplacesDiesWhereItIsReplaced) {
     }
     class Pair { a: shared Node; b: shared Node?; c: weak Node?; }
     class Twice { n: shared Node; }
-    implement Twice {
+    impl Twice {
       fn __init__(first: shared Node, second: shared Node, w: view Watcher) {
         self.n = move first;
         self.n = move second;
@@ -1841,7 +1841,7 @@ TEST(Ownership, WhatAnInitReplacesDiesWhereItIsReplaced) {
       }
     }
     class Late { a: int; o: shared Node?; }
-    implement Late {
+    impl Late {
       fn fill(n: shared Node) -> Node { self.o = move n; return Node("result"); }
       fn __init__(n: shared Node, w: view Watcher) {
         self.a = 1;
@@ -1851,7 +1851,7 @@ TEST(Ownership, WhatAnInitReplacesDiesWhereItIsReplaced) {
     }
     class Base { s: shared Node; }
     class Kid extends Base { t: shared Node; }
-    implement Kid {
+    impl Kid {
       fn __init__(a: shared Node, b: shared Node, w: view Watcher) {
         __super__(move a);
         self.t = b.clone();
@@ -1951,7 +1951,7 @@ TEST(Ownership, ALentParameterTheCalleeKeepsLivesAsLongAsItsKeeper) {
   auto r = compilePassesAndRun(R"(import ::io;
     class Node { name: Str; }
     class Probe { p: weak Node?; }
-    implement Probe {
+    impl Probe {
       view fn state() -> Str {
         match self.p {
           Node { return "alive"; }
@@ -1960,7 +1960,7 @@ TEST(Ownership, ALentParameterTheCalleeKeepsLivesAsLongAsItsKeeper) {
       }
     }
     class Holder { n: shared Node?; }
-    implement Holder {
+    impl Holder {
       fn take(n: shared Node) { self.n = n; }
       view fn relay(n: shared Node, other: inout Holder) { other.take(n); }
     }

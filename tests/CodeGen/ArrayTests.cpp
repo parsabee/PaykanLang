@@ -130,13 +130,13 @@ TEST(ArraySubscript, StringIndexBuildResult) {
 TEST(RefField, SubscriptObjectArrayField) {
   auto r = compileAndRun(R"(import ::io;
 class Foo { v: int; }
-implement Foo { fn __init__(x: int){ self.v = x; } }
+impl Foo { fn __init__(x: int){ self.v = x; } }
 class Box {
   items: Foo[2];
   view fn second() -> int { return self.items[1].v; }   // subscript a member-access array
 }
 
-implement Box {
+impl Box {
   fn __init__(){ self.items = [Foo(41), Foo(42)]; }
 }
 fn main() -> int {
@@ -162,7 +162,7 @@ class Grid {
   }
 }
 
-implement Grid {
+impl Grid {
   fn __init__() {
     self.rows = [[0; 3]; 3];
     i: int = 0;
@@ -223,14 +223,14 @@ TEST(RefField, MemberAccessPassedAsClassArg) {
   // object is freed one time too many and a later use reads freed memory.
   auto r = compileAndRun(R"(import ::io;
 class Named { name: Str; }
-implement Named { fn __init__(n: Str){ self.name = move n; } }
+impl Named { fn __init__(n: Str){ self.name = move n; } }
 class Store {
   saved: Str;
   fn keep(s: Str) { self.saved = move s; }
   fn get() -> Str { return self.saved.clone(); }
 }
 
-implement Store {
+impl Store {
   fn __init__(){ self.saved = ""; }
 }
 fn stash(st: inout Store) {
@@ -255,14 +255,14 @@ TEST(RefField, ObjectElementFieldSubscriptAssign) {
   // derived from the array expression, not just bare identifiers).
   auto r = compileAndRun(R"(import ::io;
 class Foo { v: int; }
-implement Foo { fn __init__(x: int){ self.v = x; } }
+impl Foo { fn __init__(x: int){ self.v = x; } }
 class Box {
   items: Foo[2];
   fn set1(f: Foo) { self.items[1] = move f; }
   fn get1() -> int { return self.items[1].v; }
 }
 
-implement Box {
+impl Box {
   fn __init__(){ self.items = [Foo(1), Foo(2)]; }
 }
 fn main() -> int {
@@ -287,7 +287,7 @@ TEST(ArrayPromotion, IntElementsIntoFloatArray) {
       view fn sum(ys: view float[]) -> float { return ys[0] + ys[1]; }
     }
 
-    implement C {
+    impl C {
       fn __init__() { self.fs = [1, 2]; }
     }
     fn total(zs: view float[]) -> float { return zs[0] + zs[1]; }

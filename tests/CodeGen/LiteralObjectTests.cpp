@@ -130,7 +130,7 @@ TEST(LiteralObject, ExpressionStatementAndFields) {
       tag: Str?;
     }
 
-    implement K {
+    impl K {
       fn __init__() { self.name = "k"; self.tag = "t"; }
     }
     fn main() -> int {

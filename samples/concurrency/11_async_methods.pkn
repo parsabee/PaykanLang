@@ -15,7 +15,7 @@ class Shape {
   }
 }
 
-implement Shape {
+impl Shape {
   fn __init__(size: int) { self.size = size; }
 }
 
@@ -25,7 +25,7 @@ class Doubled extends Shape {
   }
 }
 
-implement Doubled {
+impl Doubled {
   fn __init__(size: int) { __super__(size); }
 }
 

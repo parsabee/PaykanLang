@@ -1,7 +1,7 @@
-// 92 — a conditional `implement` block of an instance named before its argument
-// Exercises: a block bounded on its type parameter (`implement Box<T is Hashable>`)
+// 92 — a conditional `impl` block of an instance named before its argument
+// Exercises: a block bounded on its type parameter (`impl Box<T is Hashable>`)
 //            joins the instances whose arguments meet the bound, and whether
-//            one does is known once the argument's fields and `implement` blocks
+//            one does is known once the argument's fields and `impl` blocks
 //            are: `Box<Key>` is first named in a class declared before
 //            `Key`, `Box<Tree>` in `Tree` itself, and `cl::List<Rose>` in
 //            the enum it holds.  `Box<Key>` had no `h`, and `Rose` did not
@@ -16,17 +16,17 @@ struct Box<T> {
   v: T;
 }
 
-implement Box<T is Hashable> {
+impl Box<T is Hashable> {
   view fn h() -> int             { return self.v.hash(); }
 
   static fn make(v: T) -> Box<T> { return Box<T>(move v); }
 }
 
-implement Hashable for Box<T is Hashable> {
+impl Hashable for Box<T is Hashable> {
   view fn hash() -> int { return self.v.hash() + 1; }
 }
 
-implement Box<T is Cloneable> {
+impl Box<T is Cloneable> {
   view fn dup() -> Box<T> { return Box<T>(self.v.clone()); }
 }
 
@@ -39,7 +39,7 @@ class Key {
   n: int;
 }
 
-implement Hashable for Key {
+impl Hashable for Key {
   view fn hash() -> int { return self.n; }
 }
 
@@ -48,7 +48,7 @@ class Tree {
   n: int;
 }
 
-implement Cloneable for Tree {
+impl Cloneable for Tree {
   view fn clone() -> Self { return Tree(None, self.n + 1); }
 }
 

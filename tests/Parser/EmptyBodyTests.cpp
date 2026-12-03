@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Parser tests: a declaration with nothing in it has `;` in place of its body
 // (docs/grammar.md section 4): a class with no fields and no methods, `class
-// B extends A;`, a trait with no methods, `trait Tag;`, and an `implement ...
-// for` block that adds no methods, `implement Tag for A;`.  An empty body, `{}`
-// or one of comments only, is an error at its `{` that gives the form to write,
-// and an inherent block that adds nothing is an error too.
+// B extends A;`, a trait with no methods, `trait Tag;`, and an `impl ... for`
+// block that adds no methods, `impl Tag for A;`.  An empty body, `{}` or one of
+// comments only, is an error at its `{` that gives the form to write, and an
+// inherent block that adds nothing is an error too.
 
 #include "TestUtils.h"
 #include <gtest/gtest.h>
@@ -67,23 +67,20 @@ const std::vector<Case> &cases() {
       {"trait Keyed<K, V> {\n  // later\n}", 7, 19,
        "trait 'Keyed' has no methods: write 'trait Keyed<K, V>;' without a "
        "body"},
-      {"implement Cloneable for A {}", 7, 27,
-       "'implement Cloneable for A' adds no methods: write 'implement "
-       "Cloneable for "
+      {"impl Cloneable for A {}", 7, 22,
+       "'impl Cloneable for A' adds no methods: write 'impl Cloneable for "
        "A;' without a body"},
-      {"implement Cloneable for Box<T is Cloneable> { }", 7, 45,
-       "'implement Cloneable for Box<T is Cloneable>' adds no methods: write "
-       "'implement Cloneable for Box<T is Cloneable>;' without a body"},
-      {"implement Named for Box<T> {}", 7, 28,
-       "'implement Named for Box<T>' adds no methods: write 'implement Named "
-       "for "
+      {"impl Cloneable for Box<T is Cloneable> { }", 7, 40,
+       "'impl Cloneable for Box<T is Cloneable>' adds no methods: write "
+       "'impl Cloneable for Box<T is Cloneable>;' without a body"},
+      {"impl Named for Box<T> {}", 7, 23,
+       "'impl Named for Box<T>' adds no methods: write 'impl Named for "
        "Box<T>;' without a body"},
-      {"implement A {}", 7, 13, "'implement A' adds nothing: remove it"},
-      {"implement A;", 7, 12, "'implement A' adds nothing: remove it"},
-      {"implement Box<T is Showable> {\n}", 7, 30,
-       "'implement Box<T is Showable>' adds nothing: remove it"},
-      {"implement Box<T>;", 7, 17,
-       "'implement Box<T>' adds nothing: remove it"},
+      {"impl A {}", 7, 8, "'impl A' adds nothing: remove it"},
+      {"impl A;", 7, 7, "'impl A' adds nothing: remove it"},
+      {"impl Box<T is Showable> {\n}", 7, 25,
+       "'impl Box<T is Showable>' adds nothing: remove it"},
+      {"impl Box<T>;", 7, 12, "'impl Box<T>' adds nothing: remove it"},
   };
   return kCases;
 }
@@ -114,10 +111,10 @@ class A { n: int; }
 class B extends A;
 final class C extends A is Tag;
 class D<T is Showable> extends A;
-implement Tag for A;
-implement Keyed<int, Str> for B;
-implement !Sendable for A;
-implement Cloneable for Box<T is Cloneable>;
+impl Tag for A;
+impl Keyed<int, Str> for B;
+impl !Sendable for A;
+impl Cloneable for Box<T is Cloneable>;
 fn main() -> int { return 0; }
 )");
   ASSERT_TRUE(ok);
@@ -195,8 +192,8 @@ TEST(EmptyBody, EachIsReportedOnce) {
                           "class B extends A is Tag {\n"    // 3
                           "  // nothing yet\n"              //
                           "}\n"                             //
-                          "implement Tag for A {}\n"        // 6
-                          "implement A { }\n"               // 7
+                          "impl Tag for A {}\n"             // 6
+                          "impl A { }\n"                    // 7
                           "fn main() -> int { x: int = ; }" // 8
   );
   EXPECT_FALSE(r.Ok);
@@ -210,7 +207,7 @@ TEST(EmptyBody, EachIsReportedOnce) {
 // A body left unclosed before later declarations is reported once, where
 // the first of them starts, and once at the end of the file, as before
 // `;` stood for a body: the recovery steps over `class B extends A;`,
-// `trait T;` and an `implement` line whole, and never reads `implement` as
+// `trait T;` and an `impl` line whole, and never reads `impl` as
 // a field's or an expression's name.
 TEST(EmptyBody, AnUnclosedBodyIsReportedOnce) {
   const auto errorLines = [](const DiagParseResult &r) {
@@ -220,13 +217,13 @@ TEST(EmptyBody, AnUnclosedBodyIsReportedOnce) {
         lines.push_back(d.Loc.getLineStart());
     return lines;
   };
-  const std::string later = "class B extends A;\n"                  // 2
-                            "final class C extends A is Tag;\n"     // 3
-                            "trait Mark;\n"                         // 4
-                            "implement Tag for B;\n"                // 5
-                            "implement !Sendable for C;\n"          // 6
-                            "implement A { fn g() -> int => 2; }\n" // 7
-                            "fn main() -> int { return 0; }\n";     // 8
+  const std::string later = "class B extends A;\n"              // 2
+                            "final class C extends A is Tag;\n" // 3
+                            "trait Mark;\n"                     // 4
+                            "impl Tag for B;\n"                 // 5
+                            "impl !Sendable for C;\n"           // 6
+                            "impl A { fn g() -> int => 2; }\n"  // 7
+                            "fn main() -> int { return 0; }\n"; // 8
   struct Unclosed {
     const char *Open;             // on line 1, after the prelude
     std::vector<unsigned> Errors; // the lines of the errors
@@ -235,7 +232,7 @@ TEST(EmptyBody, AnUnclosedBodyIsReportedOnce) {
            // Line 2, then the end of the file (line 9).
            Unclosed{"class D { n: int;", {2, 9}},
            Unclosed{"class D { n: int", {2, 9}},
-           Unclosed{"implement A { fn h() -> int => 1;", {2, 9}},
+           Unclosed{"impl A { fn h() -> int => 1;", {2, 9}},
            Unclosed{"fn f() -> int { let x = 1;", {2, 9}},
            Unclosed{"fn f(b: bool) -> int { if b { return 1;", {2, 9}},
            Unclosed{"fn f() -> int { let x = g(1,", {2, 9}},
@@ -254,7 +251,7 @@ TEST(EmptyBody, AnUnclosedBodyIsReportedOnce) {
     EXPECT_EQ(r.Text.find("after the name"), std::string::npos) << r.Text;
     EXPECT_EQ(r.Text.find("after the expression"), std::string::npos) << r.Text;
   }
-  // Starting with an `implement` line, the error is at its `implement`.
+  // Starting with an `impl` line, the error is at its `impl`.
   for (const Unclosed &u : {
            Unclosed{"class D { n: int;", {2, 5}},
            Unclosed{"struct D { n: int;", {2, 4, 5}},
@@ -263,10 +260,10 @@ TEST(EmptyBody, AnUnclosedBodyIsReportedOnce) {
     SCOPED_TRACE(u.Open);
     auto r =
         parseWithDiags("trait Tag; class A { n: int; } " + std::string(u.Open) +
-                       "\nimplement Tag for A;\nclass B extends A;\n"
+                       "\nimpl Tag for A;\nclass B extends A;\n"
                        "fn main() -> int { return 0; }\n");
     EXPECT_EQ(errorLines(r), u.Errors) << r.Text;
-    EXPECT_NE(r.Text.find("2:1: error: unexpected identifier 'implement'"),
+    EXPECT_NE(r.Text.find("2:1: error: unexpected identifier 'impl'"),
               std::string::npos)
         << r.Text;
   }
@@ -282,12 +279,12 @@ TEST(EmptyBody, AMissingBodySaysWhatMayFollow) {
            Missing{"trait Tag\n",
                    "2:1: error: unexpected 'fn'; expected '{' to open the "
                    "trait body, or ';' for a trait without methods"},
-           Missing{"class A { n: int; }\nimplement Named for A\n",
+           Missing{"class A { n: int; }\nimpl Named for A\n",
                    "3:1: error: unexpected 'fn'; expected '{' to open the "
-                   "'implement' block, or ';' for one that adds no methods"},
-           Missing{"class A { n: int; }\nimplement A\n",
+                   "'impl' block, or ';' for one that adds no methods"},
+           Missing{"class A { n: int; }\nimpl A\n",
                    "3:1: error: unexpected 'fn'; expected '{' to open the "
-                   "'implement' block\n"},
+                   "'impl' block\n"},
        }) {
     SCOPED_TRACE(m.Src);
     auto r =
@@ -304,9 +301,8 @@ TEST(EmptyBody, StructsEnumsAndFunctionsAreUnchanged) {
     auto [bad, _] = parse(std::string(src) + kMain);
     EXPECT_FALSE(bad) << src;
   }
-  auto [ok, driver] =
-      parse("fn f() {}\nclass A { n: int; }\n"
-            "implement A { fn g() {} }\nfn main() -> int { f(); "
-            "return 0; }\n");
+  auto [ok, driver] = parse("fn f() {}\nclass A { n: int; }\n"
+                            "impl A { fn g() {} }\nfn main() -> int { f(); "
+                            "return 0; }\n");
   EXPECT_TRUE(ok);
 }

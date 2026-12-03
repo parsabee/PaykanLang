@@ -6,7 +6,7 @@ class Dog {
   view fn bark() -> Str { return "woof"; }
 }
 
-implement Dog {
+impl Dog {
   fn __init__(n: Str) { self.name = move n; }
 }
 

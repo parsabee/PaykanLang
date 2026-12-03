@@ -7,12 +7,12 @@ class Node {
   v: int;
 }
 
-implement Node {
+impl Node {
   fn __init__(x: int) { self.v = x; }
 }
 class Leaf extends Node;
 
-implement Leaf {
+impl Leaf {
   fn __init__(x: int) { __super__(x); }
 }
 

@@ -31,7 +31,7 @@ class Rect {
   w: int; h: int;
   view fn area() -> int { return util::twice(self.w * self.h) / 2; }
 }
-implement Rect { fn __init__(w: int, h: int) { self.w = w; self.h = h; } }
+impl Rect { fn __init__(w: int, h: int) { self.w = w; self.h = h; } }
 fn describe(r: view Rect) -> Str { return "rect " + Str(r.area()); }
 """
 MAIN = """import ::io;

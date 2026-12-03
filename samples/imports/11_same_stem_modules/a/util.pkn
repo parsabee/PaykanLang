@@ -4,7 +4,7 @@ class Counter {
   fn next() -> int { self.n = self.n + 1; return self.n; }
 }
 
-implement Counter {
+impl Counter {
   fn __init__(n: int) { self.n = n; }
 }
 

@@ -27,7 +27,7 @@ class Node {
   next: shared mutable Node?;
 }
 
-implement Node {
+impl Node {
   fn __init__(name: Str) {
     self.name = move name;
     self.parent = None;
@@ -54,7 +54,7 @@ class Button {
   onClick: () -> Str;
 }
 
-implement Button {
+impl Button {
   fn __init__(label: Str) {
     self.label = move label;
     self.onClick = fn() -> Str {

@@ -15,7 +15,7 @@ using namespace paykan::test;
 
 namespace {
 
-/// A hierarchy with an abstract root (fields, an `__init__`, an `implement`
+/// A hierarchy with an abstract root (fields, an `__init__`, an `impl`
 /// method calling a pure one), an abstract middle class implementing one of
 /// its three pure methods, and a concrete leaf.
 const char *kShapes = R"(
@@ -29,7 +29,7 @@ class Shape {
   view fn label() -> Str { return self.kind() + " " + self.name; }
 }
 
-implement Shape {
+impl Shape {
   fn __init__(name: Str) { self.name = move name; }
   view fn report() -> Str { return self.label() + " " + Str(self.area()); }
   static fn unit() -> Shape { return Square("unit", 1.0); }
@@ -41,7 +41,7 @@ class Polygon extends Shape {
   view fn perimeter() -> float { return float<int>(self.sides) * self.side; }
 }
 
-implement Polygon {
+impl Polygon {
   fn __init__(name: Str, sides: int, side: float) {
     __super__(move name);
     self.sides = sides;
@@ -54,7 +54,7 @@ class Square extends Polygon {
   view fn kind() -> Str { return "square"; }
 }
 
-implement Square {
+impl Square {
   fn __init__(name: Str, side: float) { __super__(move name, 4, side); }
 }
 )";
@@ -143,7 +143,7 @@ class Holder {
   s: Shape;
   maybe: Shape?;
 }
-implement Holder {
+impl Holder {
   fn __init__() {
     self.s = Polygon("field", 3, 1.0);
     self.maybe = None;
@@ -447,10 +447,9 @@ fn main() -> int {
 }
 )");
   EXPECT_FALSE(r.Ok);
-  EXPECT_NE(
-      r.Diagnostics.find("'__init__' goes in an 'implement' block, not the "
-                         "class body"),
-      std::string::npos)
+  EXPECT_NE(r.Diagnostics.find("'__init__' goes in an 'impl' block, not the "
+                               "class body"),
+            std::string::npos)
       << r.Diagnostics;
   EXPECT_NE(
       r.Diagnostics.find("'destroy' is reserved for the compiler-generated "
@@ -496,14 +495,14 @@ class Shape {
   view fn kind() -> Str;
   view fn name() -> Str { return "shape"; }
 }
-implement Shape {
+impl Shape {
   fn __init__() { self.tag = "made a " + self.kind(); }
 }
 class Box {
   tag: Str;
   view fn kind() -> Str;
 }
-implement Box {
+impl Box {
   fn __init__() { self.tag = ""; self.tag = self.kind(); }
 }
 fn main() -> int { return 0; }
@@ -613,7 +612,7 @@ class Shape {
   view fn area() -> float;
   view fn kind() -> Str;
 }
-implement Shape {
+impl Shape {
   fn __init__(name: Str) { self.name = move name; }
   view fn report() -> Str { return self.kind() + " " + Str(self.area()); }
 }

@@ -1279,7 +1279,7 @@ static std::string everyChainKind(int links) {
   std::string src =
       "import ::io;\n"
       "struct P { x: int; }\n"
-      "implement P {\n"
+      "impl P {\n"
       "  view fn m() -> P { return P(self.x + 1); }\n"
       "  view fn t() -> (P, int) { return (P(self.x + 1), 0); }\n"
       "  view fn a() -> P[1] { return [P(self.x + 1)]; }\n"
@@ -1288,7 +1288,7 @@ static std::string everyChainKind(int links) {
       "  view fn c() -> C { return mk(self.x + 1); }\n"
       "}\n"
       "struct G<T is Copyable> { x: T; }\n"
-      "implement G<T> { view fn m() -> G<T> { return G<T>(self.x); } }\n"
+      "impl G<T> { view fn m() -> G<T> { return G<T>(self.x); } }\n"
       "struct S { f: () -> S; x: int; }\n"
       "class C { x: int; f: () -> C; p: P;\n"
       "  view fn m() -> C { return mk(self.x + 1); }\n"
@@ -1721,7 +1721,7 @@ TEST(Driver, PirSkipLeavesPassesOut) {
 TEST(Driver, EmitCPrintsCSource) {
   REQUIRE_BACKEND();
   auto src = writeTmp("class P { x: int; }\n"
-                      "implement P { fn __init__(x: int) { self.x = x; } }\n"
+                      "impl P { fn __init__(x: int) { self.x = x; } }\n"
                       "fn main() -> int { p = P(3); return p.x; }");
   auto [rc, out] = run(std::string(kPaykan) + " --emit-c " + src + " 2>&1");
   std::filesystem::remove(src);
@@ -2075,7 +2075,7 @@ TEST(Driver, ErrorsInAnImportedTemplateNameEveryNameByItsModule) {
          "trait Conv<Q> { view fn cv() -> int; }\n"
          "class Node { n: int; }\n"
          "class Box<T> { v: T; }\n"
-         "implement Conv<cl::List<Node>> for Box<T is Hashable> {\n"
+         "impl Conv<cl::List<Node>> for Box<T is Hashable> {\n"
          "  view fn cv() -> int { return 1; }\n"
          "}\n"
          "class Hold<T> { m: cl::List<T[]>; }\n"
@@ -2108,7 +2108,7 @@ TEST(Driver, ErrorsInAnImportedTemplateNameEveryNameByItsModule) {
     EXPECT_EQ(r.exitCode, 1) << cmd << "\n" << r.out;
     for (const char *message :
          {"main.pkn:6:10: error: no method 'cv' on type 'Box<Mine>': 'cv' is "
-          "in 'implement Conv<::collections::List<lib::g::Node>> for Box<T is "
+          "in 'impl Conv<::collections::List<lib::g::Node>> for Box<T is "
           "Hashable>', and 'Mine' is not 'Hashable'\n",
           "lib/g.pkn:8:17: error: field 'm' in class 'Hold<int>' type "
           "argument 1 of '::collections::List' has type 'int[]': a slice can "
@@ -2300,7 +2300,7 @@ TEST(Driver, WarningsAndNotesDoNotCountAgainstTheErrorLimit) {
   EXPECT_EQ(countOf(r.out, "note: "), 21u) << r.out;
   std::filesystem::remove(src);
 
-  std::string methods = "struct P { x: int; }\nimplement P {\n";
+  std::string methods = "struct P { x: int; }\nimpl P {\n";
   for (int i = 0; i < 25; ++i)
     methods += "  fn g" + std::to_string(i) + "() -> int { return self.x; }\n";
   src = writeTmp(methods + "}\nfn main() -> int { return 0; }\n");
@@ -2765,7 +2765,7 @@ class Towers {
   piles: Disk?[3];
   moves: int;
 }
-implement Towers {
+impl Towers {
   fn pushDisk(disk: mutable Disk, pile: int) {
     let top = mem::take(self.piles[pile]);
     disk.next = move top;
@@ -2920,7 +2920,7 @@ TEST(Driver, BuildProducesAStandaloneExecutable) {
   {
     std::ofstream ofs(src);
     ofs << "import ::io; class Box { v: int; }\n"
-           "implement Box { fn __init__(v: int) { self.v = v; } }\n"
+           "impl Box { fn __init__(v: int) { self.v = v; } }\n"
            "fn main(args: view Str[]) -> int { b = Box(40); "
            "io::println(args[1]); return b.v + args.len(); }";
   }
@@ -3634,7 +3634,7 @@ void writeZooProject(const std::filesystem::path &dir) {
   std::ofstream(dir / "geometry" / "shapes.pkn")
       << "class Rect { w: int; h: int;\n"
          "  view fn area() -> int { return self.w * self.h; } }\n"
-         "implement Rect {\n"
+         "impl Rect {\n"
          "  fn __init__(w: int, h: int) { self.w = w; self.h = h; } }\n"
          "fn describe(r: view Rect) -> Str { return \"rect\"; }\n";
   std::ofstream(dir / "a" / "util.pkn") << "fn tag() -> int { return 1; }\n";
@@ -3748,7 +3748,7 @@ TEST(Driver, RunOptimisesUnderTheHostLayout) {
   fs::create_directories(dir);
   std::ofstream(dir / "lay.pkn")
       << "import ::io; class P {\n  c: char;\n  n: int;\n}\n"
-         "implement P { fn __init__() { self.c = 'x'; self.n = 7; } }\n"
+         "impl P { fn __init__() { self.c = 'x'; self.n = 7; } }\n"
          "fn main() -> int { p = P(); io::println(Str(p.c) + Str(p.n)); "
          "return 0; }\n";
   std::string src = (dir / "lay.pkn").string();
@@ -5252,9 +5252,9 @@ TEST(Driver, ASecondSuperCallIsASemaError) {
   const auto src = (dir / "prog.pkn").string();
   std::ofstream(src)
       << "class A { s: Str; }\n"
-         "implement A { fn __init__() { self.s = \"v\" + Str(1); } }\n"
+         "impl A { fn __init__() { self.s = \"v\" + Str(1); } }\n"
          "class C extends A;\n"
-         "implement C { fn __init__() { __super__(); __super__(); } }\n"
+         "impl C { fn __init__() { __super__(); __super__(); } }\n"
          "fn main() -> int { let c = C(); return 0; }\n";
   const std::string exe = (dir / "prog").string();
   for (const std::string &mode :
@@ -5263,7 +5263,7 @@ TEST(Driver, ASecondSuperCallIsASemaError) {
     auto r = run(paykanRun() + mode + shellWord(src) + " 2>&1 >/dev/null");
     EXPECT_EQ(r.exitCode, 1) << mode << r.out;
     EXPECT_EQ(countErrors(r.out), 1u) << mode << r.out;
-    EXPECT_NE(r.out.find("prog.pkn:4:44: error: '__super__' may be called "
+    EXPECT_NE(r.out.find("prog.pkn:4:39: error: '__super__' may be called "
                          "only once, as the first statement of '__init__'"),
               std::string::npos)
         << mode << r.out;

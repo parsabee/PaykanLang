@@ -380,7 +380,7 @@ void ModuleLowering::lowerClassMethod(ast::ClassDecl *node, ast::ClassType *ct,
     emitPureVirtualTrap(fn, ct, funcDecl->getName());
     return;
   }
-  // The `clone` an empty `implement Cloneable for` block derives (#369).
+  // The `clone` an empty `impl Cloneable for` block derives (#369).
   if (funcDecl->isDerivedClone()) {
     emitDerivedClone(fn, ct);
     return;

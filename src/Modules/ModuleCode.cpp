@@ -255,7 +255,7 @@ namespace {
 
 /// The names of the slots of the vtable of the class @p c describes, in
 /// order: IFACE lists them, then the initializer, the `__deinit__` and the
-/// `implement` methods, which have none (ast::ClassType::addMethod).
+/// `impl` methods, which have none (ast::ClassType::addMethod).
 std::vector<std::string> slotNames(const pkm::ClassRec &c) {
   std::vector<std::string> slots;
   for (const pkm::ClassRec::Method &m : c.Methods)
@@ -761,7 +761,7 @@ Status checkCodeMatchesInterface(const pir::Module &code,
                              " of its vtable is '" + cls->VTable[i].Slot +
                              "' in CODE, '" + slots[i] + "' in IFACE");
     // A class the module compiles has its initializer, its `__deinit__`
-    // and each `implement` method, which an importer calls by name (a
+    // and each `impl` method, which an importer calls by name (a
     // subclass's initializer calls its superclass's, its `destroy` each
     // ancestor's `__deinit__`); a copy has those of them its module uses.
     const bool compiled = !cls->Shared;

@@ -1,11 +1,11 @@
 # Structs
 
-A struct is a value with named fields: `struct Point { x: int; y: int; }` declares a type
-whose values hold an `x` and a `y` side by side, like a tuple `(int, int)` whose elements
-have names and can be assigned.  A struct is held in place and copied by assignment, as a
-tuple is; it has no superclass, no vtable and no identity, and its methods come from
-`implement` blocks.  This chapter introduces structs with the statistics of the `tasks`
-project, then gives the precise rules.
+A struct is a value with named fields: `struct Point { x: int; y: int; }` declares a
+type whose values hold an `x` and a `y` side by side, like a tuple `(int, int)` whose
+elements have names and can be assigned.  A struct is held in place and copied by
+assignment, as a tuple is; it has no superclass, no vtable and no identity, and its
+methods come from `impl` blocks.  This chapter introduces structs with the statistics of
+the `tasks` project, then gives the precise rules.
 
 ## Structs: named fields
 
@@ -20,7 +20,7 @@ struct Stats {
   pending: int;
 }
 
-implement Stats {
+impl Stats {
   view fn total() -> int { return self.done + self.pending; }
   fn count(isDone: bool) {
     if isDone { self.done = self.done + 1; } else { self.pending = self.pending + 1; }
@@ -48,12 +48,11 @@ Stats(done: 2, pending: 11)
 13 11 False
 ```
 
-`Stats(0, 0)` builds a struct from its fields in order, and the `implement` block holds
-its methods, as a class's does. `t = s` copies the struct, so `t.done = 0` leaves `s`
-alone; unlike a tuple's elements, its fields have names and can be assigned, and in a
-method `self` is the variable the method was called on, so `s.count(True)` changes `s`.
-`==` compares two structs field by field, and `io::println` prints the struct's name with
-each field.
+`Stats(0, 0)` builds a struct from its fields in order, and the `impl` block holds its
+methods, as a class's does. `t = s` copies the struct, so `t.done = 0` leaves `s` alone;
+unlike a tuple's elements, its fields have names and can be assigned, and in a method `self`
+is the variable the method was called on, so `s.count(True)` changes `s`. `==` compares two
+structs field by field, and `io::println` prints the struct's name with each field.
 
 Use a class when values must share one object that several names refer to, or when
 subclasses and `match` are needed; use a struct for a small group of fields that is
@@ -66,11 +65,10 @@ copied around like a number. A struct can be generic, like a class
 ## Quick Summary
 
 - Declaration: `struct Name { field: Type; ... }`, at the top level, with at least one
-  field.  The body holds fields only; methods go in an `implement Name { ... }` block.
-  The header may list the traits the struct implements, `struct Status is Raisable { ...
-  }`.
+  field.  The body holds fields only; methods go in an `impl Name { ... }` block.  The
+  header may list the traits the struct implements, `struct Status is Raisable { ... }`.
 - Construction: `Point(1, 2)` takes the fields in declaration order, or the parameters
-  of an `__init__` declared in an `implement` block, which must assign every field.
+  of an `__init__` declared in an `impl` block, which must assign every field.
 - Fields: `p.x` reads a field, `p.x = v` assigns it **in place**, in the variable, field
   or array element that holds the struct (the field of an object through a `mutable` reference
   to it).  Chains work: `line.a.x = 0`, `shape.at.y`, `ps[1].x = 2`.
@@ -80,23 +78,23 @@ copied around like a number. A struct can be generic, like a class
   object names the same object.  A struct is not an `Obj`.
 - Nominal: two structs with the same fields are different types, and a struct is not the
   tuple of its fields.
-- Methods: `implement Point { fn shift(d: int) { self.x = self.x + d; } }`.  In a method
+- Methods: `impl Point { fn shift(d: int) { self.x = self.x + d; } }`.  In a method
   `self` **is the receiver's storage**: `p.shift(1)` changes `p`.  A `view fn` reads
   `self` only; a `static fn` is called as `Point::origin()`.
-- `fn __deinit__() { ... }` in an `implement` block runs once when a value of the struct
-  is destroyed ([below](#running-code-when-a-value-is-destroyed-__deinit__)).  A struct
-  that declares one is **move-only**, whatever its fields are.
+- `fn __deinit__() { ... }` in an `impl` block runs once when a value of the struct is
+  destroyed ([below](#running-code-when-a-value-is-destroyed-__deinit__)).  A struct that
+  declares one is **move-only**, whatever its fields are.
 - `==` / `!=` compare **field by field**; `toString()` (and `io::println`) renders
   `Point(x: 1, y: 2)`.  Every struct implements `ValueType`, and `Showable` when each field
   does (not one holding a function value);
-  an `is` list, `implement Hashable for` and user traits work as for classes; a struct's
+  an `is` list, `impl Hashable for` and user traits work as for classes; a struct's
   `Hashable` crosses modules with it (a user trait's does not yet, #147).
 - Parameter modes work as for tuples: a plain parameter is a copy, `view` reads the
   caller's struct, `inout` is the caller's struct.  A field of a struct variable or field
   is an `inout` place (`bump(p.x)`).
 - Generic: `struct Pair<A, B> { a: A; b: B; }` is a template, instantiated by its type
   arguments (`Pair<int, Str>`) or inferred from a constructor call (`Pair(1, "a")`),
-  with `implement Pair<A, B>` blocks, as a generic class is ([Generics](13-generics.md)).
+  with `impl Pair<A, B>` blocks, as a generic class is ([Generics](13-generics.md)).
 - A struct of at most 64 bytes has an optional (`Point?`), held in place like the tuple
   `(bool, Point)` and unwrapped with `match p { q: Point { … } None { … } }` ([Optionals](12-optionals.md#optional-enums-tuples-and-structs)).
 - Not yet: `match` on a struct itself, a fixed-size array field, a struct that contains
@@ -137,16 +135,17 @@ holds the class: a reference is not containment.
 A struct has no superclass: `struct X extends Base { ... }` is a syntax error (`a struct
 has no superclass: 'struct X { ... }' (a struct is a value, not an object; use a class to
 inherit)`), and so is a method in the body (`a struct body holds fields only ('name:
-Type;'); a method goes in an 'implement' block: 'implement X { fn ... }'`).  A struct can
-be generic (`struct Pair<A, B> { a: A; b: B; }`, see [Generic structs](#generic-structs)).
+Type;'); a method goes in an 'impl' block: 'impl X { fn ... }'`).  A struct can be generic
+(`struct Pair<A, B> { a: A; b: B; }`, see [Generic structs](#generic-structs)).
 
 After its name and type parameters, the header may end with `is` and the traits the struct
-implements, `struct OutOfRange is Raisable { port: int; }`: each means `implement Raisable
-for OutOfRange;`, and a trait it has by its fields (`Copyable`, `Showable`, `Cloneable`,
-...) is a claim the compiler checks ([Listing traits](06-traits.md#listing-traits-is)).
+implements, `struct OutOfRange is Raisable { port: int; }`: each means `impl Raisable for
+OutOfRange;`, and a trait it has by its fields (`Copyable`, `Showable`,
+`Cloneable`, ...) is a claim the compiler checks
+([Listing traits](06-traits.md#listing-traits-is)).
 Unlike a class, a struct always has a body: `struct S;` and `struct S is Raisable;` are
-`struct 'S' has no fields: a struct has at least one, in its body ('{ ... }'); only a
-class can be declared without one`.
+`struct 'S' has no fields: a struct has at least one, in its body ('{ ... }'); only a class
+can be declared without one`.
 
 ---
 
@@ -154,10 +153,9 @@ class can be declared without one`.
 
 A struct is constructed by calling its name.  Without an `__init__`, the constructor takes
 the fields in declaration order (`function 'Point' expects 2 argument(s), got 1 (it has no
-'__init__', so it takes x: int, y: int)`).  An `__init__` in an `implement` block replaces
-it: its parameters are the constructor's, and it must assign every field on every path
-(`field 'y' of struct 'A' is not assigned on every path through '__init__'`), as a class's
-does.
+'__init__', so it takes x: int, y: int)`).  An `__init__` in an `impl` block replaces it:
+its parameters are the constructor's, and it must assign every field on every path (`field
+'y' of struct 'A' is not assigned on every path through '__init__'`), as a class's does.
 
 ```pkn
 import ::io;
@@ -170,7 +168,7 @@ struct Line {
   label: Str;
 }
 
-implement Line {
+impl Line {
   fn __init__(a: Point, b: Point) {
     self.a = a;
     self.b = b;
@@ -262,7 +260,7 @@ field (`no field 'z' in struct 'A'`).
 
 A field or a method whose name starts with two underscores is private to the struct, exactly
 as for a class ([Classes](05-classes.md#private-fields-and-methods)): `self.__n` is read and
-assigned only in the struct's own methods, in its body or its `implement` blocks and trait impls;
+assigned only in the struct's own methods, in its body or its `impl` blocks and trait impls;
 `p.__n` elsewhere is `'__n' is private to 'P': it is reachable only from its own methods`.
 The default constructor still takes every field, private ones included. A field or method
 with one underscore (`_n`) is private to the module instead, as for a class: any code of the
@@ -374,9 +372,9 @@ variable or a field (a temporary, which dies with the statement) cannot be passe
 
 ## Methods
 
-An `implement` block gives a struct methods, an `__init__` and `static fn`s, with the rules of a
-class's `implement` block ([`implement` Blocks](05-classes.md#implement-blocks)): a struct may have several, in
-its own module only (`an 'implement' block for a struct of another module is not supported
+An `impl` block gives a struct methods, an `__init__` and `static fn`s, with the rules of a
+class's `impl` block ([`impl` Blocks](05-classes.md#impl-blocks)): a struct may have several, in
+its own module only (`an 'impl' block for a struct of another module is not supported
 yet`), and a method name is declared once (`struct 'A' already has a method 'm'`).  A
 struct has no vtable: every call is resolved at compile time.
 
@@ -402,7 +400,7 @@ struct Counter {
   name: Str;
 }
 
-implement Counter {
+impl Counter {
   fn __init__(name: Str) { self.n = 0; self.name = move name; }
   fn tick() { self.n = self.n + 1; }
   fn tickTwice() { self.tick(); self.tick(); }
@@ -448,7 +446,7 @@ struct's; `toString` is built in and cannot be declared (`struct 'A' already has
 'toString'`), and `equals` is not a method of a struct (`no method 'equals' on type 'A'`:
 compare with `==`).  A method's parameter `other: view Self` names the struct itself.
 
-A struct's methods are all `implement` methods, called directly, so any of them, and any
+A struct's methods are all `impl` methods, called directly, so any of them, and any
 `static fn`, may have type parameters of its own: `fn add<U>(by: U, weigh: (U) -> int)`,
 called as `tally.add("abc", f)` or `tally.add<int>(4, f)`, and
 `Tally::of<Str>("xyz", f)` ([Generic Methods](13-generics.md#generic-methods)).  A generic
@@ -458,13 +456,12 @@ method that changes `self` needs a receiver it can change, like any method.
 
 ## Running code when a value is destroyed: `__deinit__`
 
-A struct that has something to do when a value of it goes away, such as giving back what
-it took, declares `fn __deinit__()` in an `implement` block. It takes nothing, no type
-parameters either, and returns nothing, as a class's does
-([Classes](05-classes.md#deinitializers)), and runs once for each value, where the value's
-storage ends, while its fields are still alive. Like a class's it waits for nothing: it
-takes no lock, runs no `parallel for`, and calls only what a `lock` block may call, since
-a value may end inside one.
+A struct that has something to do when a value of it goes away, such as giving back what it
+took, declares `fn __deinit__()` in an `impl` block. It takes nothing, no type parameters
+either, and returns nothing, as a class's does ([Classes](05-classes.md#deinitializers)),
+and runs once for each value, where the value's storage ends, while its fields are still
+alive. Like a class's it waits for nothing: it takes no lock, runs no `parallel for`, and
+calls only what a `lock` block may call, since a value may end inside one.
 
 ```pkn
 import ::io;
@@ -472,7 +469,7 @@ import ::memory as mem;
 
 struct Lock { name: Str; }
 
-implement Lock {
+impl Lock {
   fn __deinit__() { io::println("unlock " + self.name); }
 }
 
@@ -520,11 +517,11 @@ up, not where it was. The struct is not `Copyable`, and it is `Cloneable` only w
 ```pkn
 struct Slot { id: int; }
 
-implement Slot {
+impl Slot {
   fn __deinit__() { }
 }
 
-implement Cloneable for Slot {
+impl Cloneable for Slot {
   view fn clone() -> Self { return Slot(self.id + 1); }
 }
 
@@ -596,11 +593,11 @@ A `__deinit__` runs on the whole value, so a field does not leave a struct that 
 `move` (`cannot move 'g.name' out of 'g': a 'Guard' has a '__deinit__', which runs on the
 whole value; write 'mem::replace(g.name, v)'`).
 
-A generic struct's `__deinit__` goes in a block of every instance, `implement Holder<T>`:
-one in a conditional block is an error (`'__deinit__' cannot be in a conditional
-'implement' block: every 'Holder<T>' is destroyed the same way; declare it in 'implement
-Holder<T>'`), also when the block's bounds only repeat the struct's own. An enum has none
-of its own; it runs those of the structs in its payloads.
+A generic struct's `__deinit__` goes in a block of every instance, `impl Holder<T>`: one in
+a conditional block is an error (`'__deinit__' cannot be in a conditional 'impl' block:
+every 'Holder<T>' is destroyed the same way; declare it in 'impl Holder<T>'`), also when
+the block's bounds only repeat the struct's own. An enum has none of its own; it runs those
+of the structs in its payloads.
 
 A struct with a `__deinit__` implements the built-in trait `Deinitializable`
 ([Traits](06-traits.md#deinitializable)).
@@ -635,31 +632,31 @@ struct's name and each field's name and value as its own `toString()` shows it:
 `Point(x: 1, y: 2)`, `Item(name: a, node: Node2, pos: (7, 8))`.  `::io`'s `print`,
 `println`, `printerr` and `printerrln` take a struct as they take a tuple (it is `Showable`).
 
-Every struct implements the built-in traits `Showable` (its `toString`) and `ValueType`
-(it is held in place), so it meets `T is Showable` and `T is ValueType` bounds
-([Traits](06-traits.md)), and `implement Showable for A;` or `implement ValueType for A;`
-is an error (`struct 'A' already implements 'Showable'`), while listing one, `struct A is
+Every struct implements the built-in traits `Showable` (its `toString`) and `ValueType` (it
+is held in place), so it meets `T is Showable` and `T is ValueType` bounds
+([Traits](06-traits.md)), and `impl Showable for A;` or `impl ValueType for A;` is an
+error (`struct 'A' already implements 'Showable'`), while listing one, `struct A is
 Showable and ValueType { ... }`, is a claim, which holds.  A struct with a field that does
 not implement `Showable`, a function value or an aggregate holding one, does not either,
 and cannot, since its `toString` is built in: `io::println(s)` and `s.toString()` are
 errors naming the field (`its field 'f' has type '(int) -> int', which does not implement
-it`), and so is `implement Showable for S;`. A `ValueType` is not always Copyable (a
-struct holding a unique object moves), so a template that copies one declares `T is
-Copyable` too, as `twice` below does ([The archetype
-check](13-generics.md#the-archetype-check)). `Hashable` and user traits are listed in the
-header or implemented with `implement Trait for Name` blocks, as for a class:
+it`), and so is `impl Showable for S;`. A `ValueType` is not always Copyable (a struct
+holding a unique object moves), so a template that copies one declares `T is Copyable` too,
+as `twice` below does ([The archetype check](13-generics.md#the-archetype-check)).
+`Hashable` and user traits are listed in the header or implemented with `impl Trait for
+Name` blocks, as for a class:
 
 ```pkn
 import ::io;
 
 struct Point { x: int; y: int; }
 
-implement Hashable for Point {
+impl Hashable for Point {
   view fn hash() -> int { return (self.x * 31 + self.y).hash(); }
 }
 
 trait Named { view fn name() -> Str; }
-implement Named for Point { view fn name() -> Str { return "Point"; } }
+impl Named for Point { view fn name() -> Str { return "Point"; } }
 
 fn show<T is Showable>(x: view T) -> Str { return x.toString(); }
 fn twice<T is ValueType and Copyable>(x: T) -> (T, T) { return (x, x); }
@@ -693,7 +690,7 @@ import ::io;
 import ::collections;
 
 struct Point { x: int; y: int; }
-implement Hashable for Point {
+impl Hashable for Point {
   view fn hash() -> int { return (self.x * 31 + self.y).hash(); }
 }
 
@@ -720,16 +717,16 @@ east False True 1
 
 ## Generic structs
 
-A struct can have type parameters, like a class ([Generics](13-generics.md)): `struct
-Pair<A, B> { a: A; b: B; }` is a template, and each use with distinct type arguments
-instantiates it into a struct of its own, `Pair<int, Str>`, which has everything a written
-struct has. An instantiation is written with its arguments (`p: Pair<int, Str>`,
+A struct can have type parameters, like a class ([Generics](13-generics.md)): `struct Pair<A, B> {
+a: A; b: B; }` is a template, and each use with distinct type arguments instantiates it
+into a struct of its own, `Pair<int, Str>`, which has everything a written struct has.
+An instantiation is written with its arguments (`p: Pair<int, Str>`,
 `Pair<int, Str>(1, "a")`) or inferred from a constructor call: `Pair(1, "a")` unifies the
-fields, or the parameters of the `__init__` of an `implement` block, with the arguments.
-Its `implement` blocks name the type parameters after the struct's name (`implement
-Pair<A, B>`; the names are the block's own), and every instantiation gets their methods;
-`implement Trait for Pair<A, B>` makes every instantiation implement the trait; a bound
-(`struct Keyed<K is Hashable>`) is checked at each instantiation.
+fields, or the parameters of the `__init__` of an `impl` block, with the arguments.  Its
+`impl` blocks name the type parameters after the struct's name (`impl Pair<A, B>`; the
+names are the block's own), and every instantiation gets their methods; `impl Trait for
+Pair<A, B>` makes every instantiation implement the trait; a bound (`struct Keyed<K is
+Hashable>`) is checked at each instantiation.
 
 ```pkn
 import ::io;
@@ -740,7 +737,7 @@ struct Pair<A, B> {
   b: B;
 }
 
-implement Pair<A, B> {
+impl Pair<A, B> {
   view fn first() -> view A { return self.a; }
   fn swapWith(other: inout Pair<A, B>) { mem::swap(self.a, other.a); }
   view fn flipped() -> Pair<B, A> { return Pair<B, A>(self.b.clone(), self.a.clone()); }
@@ -748,14 +745,14 @@ implement Pair<A, B> {
 
 struct Box<T> { v: T; }
 
-implement Box<T> {
+impl Box<T> {
   fn __init__(v: T) { self.v = move v; }
   view fn get() -> view T { return self.v; }
 }
 
 struct Keyed<K is Hashable> { key: K; n: int; }   // a bound, checked per instantiation
 
-implement Hashable for Keyed<K> {
+impl Hashable for Keyed<K> {
   view fn hash() -> int { return self.key.hash(); }
 }
 
@@ -804,7 +801,7 @@ holds its generic structs for its importers to instantiate, as it does its gener
 What a struct cannot hold, an instantiation cannot either: `struct Node<T> { v: T; next:
 Node<T>; }` is reported when it is instantiated (`struct 'Node<int>' contains itself:
 field 'next' holds a 'Node<int>'`), as is a fixed-size array type argument.  A `static fn`
-in a generic struct's `implement` block is the instantiation's, called as
+in a generic struct's `impl` block is the instantiation's, called as
 `Pair<int, Str>::make(1, "a")`, like a generic class's.  A method or a `static fn` of the
 block may add type parameters of its own to the struct's (`view fn fold<U>(seed: U, f: (U,
 view A) -> U) -> U`, `Pair<int, Str>::keyed<K>(...)`), bounded like a free function's
@@ -815,15 +812,15 @@ view A) -> U) -> U`, `Pair<int, Str>::keyed<K>(...)`), bounded like a free funct
 ## Modules
 
 A struct declared in a module is used from an importer as `mod::Name`: its constructor
-`mod::Point(1, 2)`, its static functions `mod::Point::origin()`, and its fields and
-methods on a value as usual.  A prebuilt module (`.pkm`, see [Prebuilt
-modules](15-modules.md#prebuilt-modules)) keeps a struct's fields, methods and
-constructor.  An `implement` block for a struct of another module is not supported yet.
+`mod::Point(1, 2)`, its static functions `mod::Point::origin()`, and its fields and methods
+on a value as usual.  A prebuilt module (`.pkm`, see [Prebuilt modules](15-modules.md#prebuilt-modules)) keeps a struct's
+fields, methods and constructor.  An `impl` block for a struct of another module is not
+supported yet.
 
 ```pkn
 // file: geo.pkn
 struct Point { x: int; y: int; }
-implement Point {
+impl Point {
   static fn origin() -> Point { return Point(0, 0); }
   view fn sum() -> int { return self.x + self.y; }
   fn shift(d: int) { self.x = self.x + d; }
@@ -866,7 +863,7 @@ Point(x: 4, y: 2) 6 True
 | Taken name | `struct A` next to a class, enum, function or trait `A`; `struct Str` |
 | Contains itself | `struct A { b: B; } struct B { a: A; }`; `struct C { c: (int, C); }` |
 | Array field | `struct A { xs: int[3]; }` |
-| Generic struct misuse | `Pair<int>` for two parameters; `p: Pair` without arguments; `A<int>` for a plain struct; `implement Pair { ... }`; `Pair::make(1, "a")` without the type arguments; `Same(1, "a")` for `Same<T> { a: T; b: T; }` |
+| Generic struct misuse | `Pair<int>` for two parameters; `p: Pair` without arguments; `A<int>` for a plain struct; `impl Pair { ... }`; `Pair::make(1, "a")` without the type arguments; `Same(1, "a")` for `Same<T> { a: T; b: T; }` |
 | Nominal mismatch | `b: B = a`; `t: (int, int) = a`; `a == b` across types |
 | Not an `Obj` | `o: Obj = a` |
 | Tuple index | `a.0` |
@@ -878,32 +875,32 @@ Point(x: 4, y: 2) 6 True
 | `__init__` reads a field, or uses `self`, before every field is assigned | `self.x = self.y;` before `self.y = ...`: `field 'y' is read before it is assigned` |
 | `__super__` | in a struct's `__init__` |
 | Assigning `self` | `self = A(1)` in a method |
-| Duplicate method | two `fn m()` across `implement` blocks; `fn toString()` |
-| `__deinit__` declared otherwise | One with a parameter, a result type or no body, or declared `static`, `view`, `shared` or `async`: `'__deinit__' takes no parameters ('fn __deinit__() { ... }' runs when the value is destroyed)`; two of them; one in a conditional `implement` block of a generic struct; one with type parameters of its own, `fn __deinit__<T>()` (a syntax error): `'__deinit__' cannot have type parameters of its own: it runs when its object or value is destroyed, and no call gives it type arguments` (see [`__deinit__`](#running-code-when-a-value-is-destroyed-__deinit__)) |
+| Duplicate method | two `fn m()` across `impl` blocks; `fn toString()` |
+| `__deinit__` declared otherwise | One with a parameter, a result type or no body, or declared `static`, `view`, `shared` or `async`: `'__deinit__' takes no parameters ('fn __deinit__() { ... }' runs when the value is destroyed)`; two of them; one in a conditional `impl` block of a generic struct; one with type parameters of its own, `fn __deinit__<T>()` (a syntax error): `'__deinit__' cannot have type parameters of its own: it runs when its object or value is destroyed, and no call gives it type arguments` (see [`__deinit__`](#running-code-when-a-value-is-destroyed-__deinit__)) |
 | `__deinit__` called or waiting | `g.__deinit__()`; an `await` in its body |
-| Copying a struct with a `__deinit__` | `q = p` or `f(p)`: `cannot copy 'p' (a 'Lock'); write 'move p' to transfer it`; a capture of `p`: `cannot capture 'p' (a unique 'Lock'): a function captures by copy`; `p.clone()` without an `implement Cloneable for Lock` block: `a struct with a '__deinit__' is Cloneable only with an 'implement Cloneable for Lock' block` |
+| Copying a struct with a `__deinit__` | `q = p` or `f(p)`: `cannot copy 'p' (a 'Lock'); write 'move p' to transfer it`; a capture of `p`: `cannot capture 'p' (a unique 'Lock'): a function captures by copy`; `p.clone()` without an `impl Cloneable for Lock` block: `a struct with a '__deinit__' is Cloneable only with an 'impl Cloneable for Lock' block` |
 | Moving a field out of a struct with a `__deinit__` | `n = move g.name`: write `mem::replace(g.name, v)` |
 | `self` lent `inout` whole in a struct with a `__deinit__` | `mem::replace(self, v)`, `x: inout = self`, `fn me() -> inout Lock { return self; }` in one of its methods: `'self' cannot be passed to 'inout' parameter 'slot': a 'Lock' has a '__deinit__', and what a method is called on stays the value it is (lend its fields)` |
 | Replacing what a `match` binding reads | `match o { l: Lock { o = None; } None { } }`: `'o' cannot be assigned here: 'match' binding 'l' reads a value of it that runs a '__deinit__' where it is replaced, until its arm ends` |
 | A look into a temporary that ends first | `v: view = make().o;` for a `Lock?` part; a branch of a conditional `match` subject reading a part of a shared temporary object: `a branch of a 'match' subject cannot read 'make(...).o': it is in a temporary, which is destroyed before the arms run` |
 | A part leaving a temporary object that runs a `__deinit__` | `let g = makeObject().g;` where the object's class has one: `cannot move 'makeObject(...).g' out of 'makeObject(...)': a 'Loud' has a '__deinit__', which runs on the whole object` |
 | A buffer of structs with a `__deinit__` | `mem::Buffer<Lock>`, `cl::List<Lock>`: `a buffer cannot hold a 'Lock' yet` |
-| A method named `destroy` | `fn destroy()` or `static fn destroy()` in an `implement` block: `'destroy' is reserved for the compiler-generated destructor and cannot be declared in struct 'P' (a struct has none)` |
+| A method named `destroy` | `fn destroy()` or `static fn destroy()` in an `impl` block: `'destroy' is reserved for the compiler-generated destructor and cannot be declared in struct 'P' (a struct has none)` |
 | `let` field assignment | `let a = A(1); a.x = 2;` |
 | Field of a struct in an object that is not `mutable` | `let s = Shape(Point(0, 0)); s.at.x = 7;`: `'s' is immutable (a 'Shape'; write 'mutable Shape' to change it); cannot assign to its field 'x'` |
 | `view` field assignment | `fn f(a: view A) { a.x = 1; }`; in a `view fn` |
 | Field of a struct in a tuple | `t.1.x = 3` |
 | Field of a temporary as `inout` | `bump(mk().x)` |
-| Built-in trait | `implement Showable for A;`; `implement ValueType for A;` |
+| Built-in trait | `impl Showable for A;`; `impl ValueType for A;` |
 | A claim that is not true | `struct P is Copyable { name: Str; }`: `struct 'P' is not 'Copyable': its field 'name' has type 'Str', which is not Copyable`; `struct S is Deinitializable` without a `__deinit__` (see [Listing traits](06-traits.md#listing-traits-is)) |
-| Another module's struct | `implement other::A { ... }` |
+| Another module's struct | `impl other::A { ... }` |
 | Crossing into C | `native fn f(a: view A)` |
 
 ---
 
 ## Not Yet Supported
 
-`match` on a struct (other than unwrapping a `Point?`), a fixed-size array field, an `implement`
+`match` on a struct (other than unwrapping a `Point?`), a fixed-size array field, an `impl`
 block for a struct of another module, a
 field of an array element as an `inout` place, and a struct crossing into C other than as
 a type argument of a generic native function ([Generic native

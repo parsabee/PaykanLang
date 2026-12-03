@@ -6,7 +6,7 @@ struct Counter {
   k: int;
 }
 
-implement Counter {
+impl Counter {
   view fn get(x: int) -> int => self.k;
 }
 

@@ -3,7 +3,7 @@ class Box<T> {
   v: T;
 }
 
-implement Box<T> {
+impl Box<T> {
   fn __init__(v: T) { self.v = v; }
 }
 

@@ -47,7 +47,7 @@ TEST(Regression, MethodObjectArrayParam) {
       x: int;
     }
 
-    implement P {
+    impl P {
       fn __init__(x: int) { self.x = x; }
     }
     class Bag {
@@ -106,7 +106,7 @@ TEST(Regression, MethodEqualsOverride) {
       view fn equals(o: Obj) -> bool { return True; }
     }
 
-    implement Bag {
+    impl Bag {
       fn __init__(n: int) { self.n = n; }
     }
     fn main() -> int {
@@ -134,7 +134,7 @@ TEST(Regression, InferredClassTernaryReceiver) {
       view fn sum() -> int { return self.x + self.y; }
     }
 
-    implement Point {
+    impl Point {
       fn __init__(x: int, y: int) { self.x = x; self.y = y; }
     }
     class Animal { view fn sound() -> Str { return "..."; } }
@@ -171,10 +171,10 @@ TEST(Regression, InferredTupleOptionalTernary) {
       view fn get() -> int { return self.x; }
     }
 
-    implement Point {
+    impl Point {
       fn __init__(x: int) { self.x = x; }
     }
-    implement Cloneable for Point;
+    impl Cloneable for Point;
     fn run(c: bool) -> int {
       p = Point(1);
       q = Point(2);
@@ -206,7 +206,7 @@ TEST(Regression, CharArrayElements) {
       view fn first() -> char { return self.cs[0]; }
     }
 
-    implement Word {
+    impl Word {
       fn __init__() { self.cs = ['h', 'i']; }
     }
     fn isA(c: char) -> bool { return c == 'a'; }
@@ -249,14 +249,14 @@ TEST(Regression, CallRootedObjectSubscript) {
       view fn get() -> int { return self.x; }
     }
 
-    implement Point {
+    impl Point {
       fn __init__(x: int) { self.x = x; }
     }
     class Holder {
       items: Point[1];
     }
 
-    implement Holder {
+    impl Holder {
       fn __init__() { self.items = [Point(7)]; }
     }
     fn mk() -> Point[2] { return [Point(1), Point(2)]; }
@@ -301,7 +301,7 @@ TEST(Regression, CallRootedSubscriptAssign) {
       x: int;
     }
 
-    implement Point {
+    impl Point {
       fn __init__(x: int) { self.x = x; }
     }
     fn mk() -> Point[2] { return [Point(1), Point(2)]; }
@@ -355,7 +355,7 @@ TEST(Regression, MethodConstructsOwnAndLaterClass) {
       view fn wrap() -> Box { return Box(self.v * 2); }
     }
 
-    implement Cell {
+    impl Cell {
       fn __init__(v: int) { self.v = v; }
     }
     class Box {
@@ -363,7 +363,7 @@ TEST(Regression, MethodConstructsOwnAndLaterClass) {
       fn cell() -> Cell { return Cell(self.n); }
     }
 
-    implement Box {
+    impl Box {
       fn __init__(n: int) { self.n = n; }
     }
     fn main() -> int {
@@ -388,7 +388,7 @@ class Cell {
   view fn clone() -> Cell { return Cell(self.v + 1); }
 }
 
-implement Cell {
+impl Cell {
   fn __init__(v: int) { self.v = v; }
 }
 )");
@@ -413,7 +413,7 @@ TEST(Regression, SubclassDeclaredBeforeBase) {
   auto r = compileAndRun(R"(import ::io;
     class Square extends Rect;
 
-    implement Square {
+    impl Square {
       fn __init__(s: int) { __super__(s, s, "square"); }
     }
     class Rect {
@@ -423,7 +423,7 @@ TEST(Regression, SubclassDeclaredBeforeBase) {
       view fn area() -> int { return self.w * self.h; }
     }
 
-    implement Rect {
+    impl Rect {
       fn __init__(w: int, h: int, tag: Str) {
         self.w = w;
         self.h = h;
@@ -452,7 +452,7 @@ class Rect {
   view fn area() -> int { return self.w * self.h; }
 }
 
-implement Rect {
+impl Rect {
   fn __init__(w: int, h: int, tag: Str) {
     self.w = w;
     self.h = h;
@@ -463,7 +463,7 @@ class Unit {
   n: int;
 }
 
-implement Unit {
+impl Unit {
   fn __init__() { self.n = 7; }
 }
 )");
@@ -471,12 +471,12 @@ implement Unit {
 import shapes::rect;
 class Square extends rect::Rect;
 
-implement Square {
+impl Square {
   fn __init__(s: int) { __super__(s, s, "sq"); }
 }
 class One extends rect::Unit;
 
-implement One {
+impl One {
   fn __init__() { __super__(); }
 }
 fn main() -> int {
@@ -507,7 +507,7 @@ TEST(Regression, SuperLiteralArgumentsTakeTheParameterTypes) {
       pair: (Node?, int);
       q: int?;
     }
-    implement Base {
+    impl Base {
       fn __init__(xs: float[2], link: Node?, pair: (Node?, int), q: int?) {
         self.xs = xs;
         self.link = move link;
@@ -516,7 +516,7 @@ TEST(Regression, SuperLiteralArgumentsTakeTheParameterTypes) {
       }
     }
     class Derived extends Base;
-    implement Derived {
+    impl Derived {
       fn __init__() { __super__([1, 2], None, (None, 3), 4); }
     }
     fn main() -> int {
@@ -539,17 +539,17 @@ TEST(Regression, SuperArgumentsAreBoxed) {
       x: int;
     }
 
-    implement Point {
+    impl Point {
       fn __init__(x: int) { self.x = x; }
     }
-    implement Cloneable for Point;
+    impl Cloneable for Point;
     class Base {
       p: Point;
       name: Str;
       xs: int[2];
     }
 
-    implement Base {
+    impl Base {
       fn __init__(p: Point, name: Str, xs: int[2]) {
         self.p = move p;
         self.name = move name;
@@ -559,17 +559,17 @@ TEST(Regression, SuperArgumentsAreBoxed) {
     fn two(a: int, b: int) -> int[2] { return [a, b]; }
     class Lit extends Base;
 
-    implement Lit {
+    impl Lit {
       fn __init__() { __super__(Point(1), "literal", two(1, 2)); }
     }
     class Cat extends Base;
 
-    implement Cat {
+    impl Cat {
       fn __init__(n: Str) { __super__(Point(2), n + "!", two(3, 4)); }
     }
     class Fwd extends Base;
 
-    implement Fwd {
+    impl Fwd {
       fn __init__(p: Point, n: Str, xs: int[2]) { __super__(move p, move n, xs); }
     }
     fn main() -> int {
@@ -597,13 +597,13 @@ TEST(Regression, SubscriptObjectArrayFieldIsLeakFree) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
 class Foo { v: int; }
-implement Foo { fn __init__(x: int){ self.v = x; } }
+impl Foo { fn __init__(x: int){ self.v = x; } }
 class Box {
   items: Foo[2];
   view fn second() -> int { return self.items[1].v; }   // subscript a member-access array
 }
 
-implement Box {
+impl Box {
   fn __init__(){ self.items = [Foo(41), Foo(42)]; }
 }
 fn main() -> int {
@@ -630,7 +630,7 @@ class Grid {
   }
 }
 
-implement Grid {
+impl Grid {
   fn __init__() {
     self.rows = [[0; 3]; 3];
     i: int = 0;
@@ -743,14 +743,14 @@ TEST(Regression, DestructorAndUserFunctionWithTheOldMangledName) {
       view fn vtable() -> int { return 10; }
     }
 
-    implement K {
+    impl K {
       fn __init__(name: Str) { self.name = move name; }
     }
     class D extends K {
       view fn vtable() -> int { return 20; }
     }
 
-    implement D {
+    impl D {
       fn __init__() { __super__("d"); }
     }
     fn K_destroy(k: view K) -> Str { return "user " + k.name; }
@@ -802,7 +802,7 @@ class Cell {
   view fn clone() -> Cell { return Cell(self.v + 1); }
 }
 
-implement Cell {
+impl Cell {
   fn __init__(v: int) { self.v = v; }
 }
 )");

@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Parsa Bagheri
 // SPDX-License-Identifier: Apache-2.0
 // Sema tests: structs (docs/language/11-structs.md) — declarations and their
-// fields, nominal typing, construction, field access and assignment,
-// `implement` blocks (methods, `__init__`, `static fn`, traits), `self` in a
-// method, the `view` / `inout` / `let` rules, and what is not supported yet.
+// fields, nominal typing, construction, field access and assignment, `impl`
+// blocks (methods, `__init__`, `static fn`, traits), `self` in a method, the
+// `view` / `inout` / `let` rules, and what is not supported yet.
 
 #include "TestUtils.h"
 #include <gtest/gtest.h>
@@ -36,7 +36,7 @@ TEST(Struct, MutatingMethodsNeedAChangeablePlace) {
   // cannot; a `view fn` reads anything.
   auto r = semaCheck(R"(
 struct P { x: int; y: int; }
-implement P {
+impl P {
   fn shift(d: int) { self.x = self.x + d; }
   view fn sum() -> int { return self.x + self.y; }
 }
@@ -105,7 +105,7 @@ fn main() -> int {
 TEST(Struct, InitIsNotCalledByName) {
   auto r = semaCheck(R"(
 struct P { x: int; }
-implement P { fn __init__(x: int) { self.x = x; } }
+impl P { fn __init__(x: int) { self.x = x; } }
 class C { n: int; }
 fn main() -> int {
   p = P(1);
@@ -171,7 +171,7 @@ TEST(Struct, StructInEveryTypePosition) {
 struct P { x: int; }
 class Holder { p: P; ps: P[2]; view fn get() -> P { return self.p; } }
 class Box<T> { v: T; }
-implement Box<T> { fn __init__(v: T) { self.v = move v; } }
+impl Box<T> { fn __init__(v: T) { self.v = move v; } }
 fn f(a: P, b: view P, c: inout P) -> P { c.x = b.x; return a; }
 fn g() -> (P, int) { return (P(1), 2); }
 fn h(xs: view P[]) -> int { return xs[0].x + xs.len(); }
@@ -351,12 +351,12 @@ fn main() -> int {
                 "no field 'z' in struct 'A'"});
 }
 
-// -- `implement` blocks
+// -- `impl` blocks
 
 TEST(Struct, ImplMethodsInitStaticAndTraits) {
   auto r = semaCheck(R"(import ::io;
 struct Point { x: int; y: int; }
-implement Point {
+impl Point {
   fn __init__(x: int, y: int) { self.x = x; self.y = y; }
   static fn origin() -> Point { return Point(0, 0); }
   view fn sum() -> int { return self.x + self.y; }
@@ -365,12 +365,12 @@ implement Point {
   fn slot() -> inout int { return self.x; }
   view fn same(other: view Self) -> bool { return self.x == other.x; }
 }
-implement Point { fn reset() { self.shift(-self.x); } }
-implement Hashable for Point {
+impl Point { fn reset() { self.shift(-self.x); } }
+impl Hashable for Point {
   view fn hash() -> int { return (self.x * 31 + self.y).hash(); }
 }
 trait Named { view fn name() -> Str; }
-implement Named for Point { view fn name() -> Str { return "Point"; } }
+impl Named for Point { view fn name() -> Str { return "Point"; } }
 fn show<T is Showable>(x: view T) -> Str { return x.toString(); }
 fn twice<T is ValueType and Copyable>(x: T) -> (T, T) { return (x, x); }
 fn hashOf<T is Hashable>(x: view T) -> int { return x.hash(); }
@@ -395,9 +395,9 @@ fn main() -> int {
 TEST(Struct, MethodBodyRules) {
   auto r = semaCheck(R"(
 struct A { x: int; y: int; }
-implement A { fn __init__(x: int) { self.x = x; } }
+impl A { fn __init__(x: int) { self.x = x; } }
 struct B { x: int; }
-implement B {
+impl B {
   fn __init__(x: int) { self.x = x; __super__(); }
   fn r() { self = B(1); }
 }
@@ -417,7 +417,7 @@ fn main() -> int { return 0; }
 TEST(Struct, SelfCannotBeBoundInAMethod) {
   auto r = semaCheck(R"(
 struct P { n: int; }
-implement P {
+impl P {
   fn m(o: P?) {
     match o {
       self: P { self.n = 1; }
@@ -436,39 +436,38 @@ fn main() -> int { return 0; }
 TEST(Struct, ImplRules) {
   auto r = semaCheck(R"(
 struct A { x: int; y: int; }
-implement A {
+impl A {
   fn m() {}
   fn m() {}
   view fn toString() -> Str { return "a"; }
   static fn x() -> int { return 1; }
   static fn m() -> int { return 2; }
 }
-implement Showable for A;
-implement ValueType for A;
-implement Hashable for A;
-implement int { fn f() {} }
-implement Missing { fn f() {} }
-implement A<T> { fn g() {} }
+impl Showable for A;
+impl ValueType for A;
+impl Hashable for A;
+impl int { fn f() {} }
+impl Missing { fn f() {} }
+impl A<T> { fn g() {} }
 fn main() -> int { return A::x(); }
 )");
   EXPECT_FALSE(r.Ok);
-  expectAll(
-      r, {"struct 'A' already has a method 'm'",
-          "struct 'A' already has a method 'toString'",
-          "struct 'A' already implements 'Showable'",
-          "struct 'A' already implements 'ValueType'",
-          "struct 'A' does not implement 'view fn hash() -> int' of "
-          "trait 'Hashable'",
-          "'int' is a built-in type; an 'implement' block cannot add methods "
-          "to it",
-          "'implement' for undefined class 'Missing'",
-          "'A' is not a generic struct: write 'implement A'"});
+  expectAll(r, {"struct 'A' already has a method 'm'",
+                "struct 'A' already has a method 'toString'",
+                "struct 'A' already implements 'Showable'",
+                "struct 'A' already implements 'ValueType'",
+                "struct 'A' does not implement 'view fn hash() -> int' of "
+                "trait 'Hashable'",
+                "'int' is a built-in type; an 'impl' block cannot add methods "
+                "to it",
+                "'impl' for undefined class 'Missing'",
+                "'A' is not a generic struct: write 'impl A'"});
 }
 
 TEST(Struct, ViewFnRules) {
   auto r = semaCheck(R"(
 struct A { x: int; s: Str; }
-implement A {
+impl A {
   view fn bad() { self.x = 1; }
   fn ok() { self.x = 1; }
   view fn name() -> Str { return self.s; }
@@ -502,7 +501,7 @@ TEST(Struct, SelfOfValuesIsCopiedOutOfAViewFn) {
   // A struct of value types shares nothing: a `view fn` may copy `self`.
   auto r = semaCheck(R"(
 struct P { x: int; y: int; }
-implement P {
+impl P {
   view fn moved(d: int) -> P { q = self; q.x = q.x + d; return q; }
   view fn itself() -> P { return self; }
 }
@@ -516,7 +515,7 @@ TEST(Struct, SelfInAMethodIsTheReceiversStorage) {
 struct A { x: int; }
 fn bump(a: inout A) { a.x = a.x + 1; }
 fn bumpi(n: inout int) { n = n + 1; }
-implement A {
+impl A {
   fn go() { bump(self); bumpi(self.x); }
   fn take(m: inout int) { self.x = m; }
 }
@@ -536,7 +535,7 @@ fn main() -> int {
 TEST(Struct, WarnsAboutAMethodThatNeverChangesSelf) {
   auto r = semaCheck(R"(
 struct A { x: int; }
-implement A { fn get() -> int { return self.x; } }
+impl A { fn get() -> int { return self.x; } }
 fn main() -> int { return A(1).get(); }
 )");
   EXPECT_TRUE(r.Ok) << r.Diagnostics;

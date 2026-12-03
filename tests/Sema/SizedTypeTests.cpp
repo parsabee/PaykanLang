@@ -345,7 +345,7 @@ TEST(SizedTypes, BuiltinMethodsAndTraits) {
 
 TEST(SizedTypes, SizedTypesAreTypeArgumentsOptionalsAndMatchSubjects) {
   expectOk("class Box<T is Copyable> { v: T; }\n"
-           "implement Box<T> { fn __init__(v: T) { self.v = move v; } "
+           "impl Box<T> { fn __init__(v: T) { self.v = move v; } "
            "view fn get() -> T { return self.v; } }\n"
            "struct Pair<A, B> { a: A; b: B; }\n" +
            inMain(R"(

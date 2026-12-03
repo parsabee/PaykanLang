@@ -41,11 +41,11 @@ struct Lease {
   id: int;
 }
 
-implement Lease {
+impl Lease {
   fn __deinit__() { io::println("return " + Str(self.id)); }
 }
 
-implement Cloneable for Lease {
+impl Cloneable for Lease {
   view fn clone() -> Self { return Lease(self.id + 100); }
 }
 
@@ -54,7 +54,7 @@ struct Pair {
   second: Lease;
 }
 
-implement Pair {
+impl Pair {
   fn __deinit__() { io::println("pair of " + Str(self.first.id)); }
 }
 
@@ -63,7 +63,7 @@ struct Tagged<T> {
   tag: Str;
 }
 
-implement Tagged<T> {
+impl Tagged<T> {
   fn __deinit__() { io::println("untag " + self.tag); }
 }
 

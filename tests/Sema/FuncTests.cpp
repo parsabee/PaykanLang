@@ -47,7 +47,7 @@ TEST(Func, MethodCallsFreeFunction) {
       fn get() -> int { return helper(); }
     }
 
-    implement C {
+    impl C {
       fn __init__() {}
     }
     fn helper() -> int { return 7; }
@@ -62,7 +62,7 @@ TEST(Func, FunctionClassNameCollision) {
   auto r = semaCheck(R"(
     fn Foo() -> int { return 1; }
     class Foo;
-    implement Foo { fn __init__() {} }
+    impl Foo { fn __init__() {} }
     fn main() -> int { return 0; }
   )");
   EXPECT_FALSE(r.Ok);
@@ -72,7 +72,7 @@ TEST(Func, FunctionClassNameCollision) {
 
   r = semaCheck(R"(
     class Foo;
-    implement Foo { fn __init__() {} }
+    impl Foo { fn __init__() {} }
     fn Foo() -> int { return 1; }
     fn main() -> int { return 0; }
   )");
@@ -353,7 +353,7 @@ fn later() => quad;
 fn twice<T>(x: T) => x + x;
 fn both<T>(x: T) => twice(twice(x));
 struct V { x: int; y: int; }
-implement V { static fn origin() => V(0, 0); }
+impl V { static fn origin() => V(0, 0); }
 fn main() => useEarly(1) + Str(half(9)).len() + later()(1) + V::origin().x
     + twice(3) + twice("ab").len() + both(1);
 )");
@@ -392,7 +392,7 @@ class G<T> {
   fn get() => self.v;
 }
 struct S { a: int; }
-implement S { view fn a2() => self.a * 2; }
+impl S { view fn a2() => self.a * 2; }
 fn main() -> int {
   d = deep(1);
   b = twice(True);

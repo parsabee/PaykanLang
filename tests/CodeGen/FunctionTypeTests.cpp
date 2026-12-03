@@ -291,7 +291,7 @@ TEST(FunctionType, EqualWhenTheCodeAndTheClosureAre) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     class Box<T> { v: T; view fn get() -> view T { return self.v; } fn set(v: T) { self.v = move v; } }
-    implement Box<T> { fn __init__(v: T) { self.v = move v; } }
+    impl Box<T> { fn __init__(v: T) { self.v = move v; } }
     fn main() -> int {
       f = fn(x: int) -> int { return x + 1; };
       g = f;                           // the same closure

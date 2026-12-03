@@ -9,7 +9,7 @@ class Holder {
   view fn first() -> int           { return self.pair.0; }
 }
 
-implement Holder {
+impl Holder {
   fn __init__(p: (int, Str)) { self.pair = move p; }
 }
 

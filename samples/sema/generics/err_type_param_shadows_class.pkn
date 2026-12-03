@@ -6,7 +6,7 @@ class Bar<Foo> {
   x: Foo;
 }
 
-implement Bar<Foo> {
+impl Bar<Foo> {
   fn __init__(x: Foo) { self.x = x; }
 }
 
@@ -14,7 +14,7 @@ class Pair<T, T> {
   a: T;
 }
 
-implement Pair<T, T> {
+impl Pair<T, T> {
   fn __init__(a: T) { self.a = a; }
 }
 

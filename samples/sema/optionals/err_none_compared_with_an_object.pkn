@@ -4,7 +4,7 @@ class Node {
   v: int;
 }
 
-implement Node {
+impl Node {
   fn __init__(x: int) { self.v = x; }
 }
 

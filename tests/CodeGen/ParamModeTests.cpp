@@ -106,14 +106,14 @@ TEST(ParamMode, ViewParametersArePassedByValue) {
       fn add(k: view int) -> int { self.n = self.n + k; return self.n; }
     }
 
-    implement Counter {
+    impl Counter {
       fn __init__(start: view int) { self.n = start; }
     }
     class Twice extends Counter {
       fn add(k: view int) -> int { self.n = self.n + 2 * k; return self.n; }
     }
 
-    implement Twice {
+    impl Twice {
       fn __init__(s: view int) { __super__(s); }
     }
     fn scale(x: view float, by: view float) -> float { y = x * by; return y; }
@@ -197,14 +197,14 @@ TEST(ParamMode, InoutParametersOfMethodsAndConstructors) {
       view fn take(to: inout int) { to = to + self.n; }
     }
 
-    implement Counter {
+    impl Counter {
       fn __init__(start: inout int) { self.n = start; start = 0; }
     }
     class Twice extends Counter {
       view fn take(to: inout int) { to = to + 2 * self.n; }
     }
 
-    implement Twice {
+    impl Twice {
       fn __init__(s: inout int) { __super__(s); s = 7; }
     }
     fn main() -> int {
@@ -237,7 +237,7 @@ TEST(ParamMode, InoutFieldsArePassedByAddress) {
       view fn addTo(t: inout int) { t = t + 1; }
     }
 
-    implement Inner {
+    impl Inner {
       fn __init__() { self.n = 0; }
     }
     class Holder {
@@ -245,7 +245,7 @@ TEST(ParamMode, InoutFieldsArePassedByAddress) {
       fn selfBump() { bump(self.total); self.inner.addTo(self.total); }
     }
 
-    implement Holder {
+    impl Holder {
       fn __init__() { self.inner = Inner(); self.total = 0; self.f = 0.5; }
     }
     fn bump(n: inout int) { n = n + 1; }
@@ -291,11 +291,11 @@ TEST(ParamMode, ViewParametersOfReferenceTypes) {
       fn tick() { self.n = self.n + 1; }
     }
 
-    implement Counter {
+    impl Counter {
       fn __init__(n: int) { self.n = n; }
     }
     class Fast extends Counter;
-    implement Fast { fn __init__(n: int) { __super__(n); } }
+    impl Fast { fn __init__(n: int) { __super__(n); } }
     fn sum(c: view Counter, xs: view int[], s: view Str) -> int {
       return c.n + xs.len() + s.len() + xs[0];
     }
@@ -336,20 +336,20 @@ TEST(ParamMode, InoutParametersOfReferenceTypes) {
       fn adopt(c: inout Counter) { c = Counter(self.n); }
     }
 
-    implement Counter {
+    impl Counter {
       fn __init__(n: int) { self.n = n; }
     }
     class Fast extends Counter {
       fn adopt(c: inout Counter) { c = Fast(10 * self.n); }
     }
 
-    implement Fast {
+    impl Fast {
       fn __init__(n: int) { __super__(n); }
     }
-    implement Cloneable for Counter;
-    implement Cloneable for Fast;
+    impl Cloneable for Counter;
+    impl Cloneable for Fast;
     class Holder { c: Counter; }
-    implement Holder { fn __init__() { self.c = Counter(100); } }
+    impl Holder { fn __init__() { self.c = Counter(100); } }
     fn same(c: inout Counter) { c = c.clone(); c.tick(); }
     fn keep(c: inout Counter) -> Counter { return c.clone(); }
     fn pass(c: inout Counter) { same(c); reset(c); }
@@ -439,11 +439,11 @@ TEST(LocalBorrow, ViewLocalsOfReferenceTypes) {
       view fn toString() -> Str { return "counter " + Str(self.n); }
     }
 
-    implement Counter {
+    impl Counter {
       fn __init__(n: int) { self.n = n; }
     }
     class Fast extends Counter;
-    implement Fast { fn __init__(n: int) { __super__(n); } }
+    impl Fast { fn __init__(n: int) { __super__(n); } }
     fn main() -> int {
       c: Counter = Fast(3);
       v: view = c;
@@ -471,9 +471,9 @@ TEST(LocalBorrow, LiteralsHoldTheirElements) {
   LeakGuard guard;
   auto r = compileAndRun(R"(import ::io;
     class Node { n: int; }
-    implement Cloneable for Node;
+    impl Cloneable for Node;
     class Named { name: Str; n: int; }
-    implement Named {
+    impl Named {
       view fn pair() -> (Str, int) { return (self.name + "!", self.n); }
       view fn sizes() -> int[2] { return [self.name.len(), self.n]; }
     }
@@ -514,7 +514,7 @@ TEST(LocalBorrow, InoutLocalsWriteThrough) {
       view fn get() -> int { return self.n; }
     }
 
-    implement Counter {
+    impl Counter {
       fn __init__(n: int) { self.n = n; }
     }
     class Holder {
@@ -522,7 +522,7 @@ TEST(LocalBorrow, InoutLocalsWriteThrough) {
       fn addTo(k: int) { t: inout = self.total; t = t + k; }
     }
 
-    implement Holder {
+    impl Holder {
       fn __init__() { self.c = Counter(100); self.total = 0; }
     }
     fn bump(n: inout int) { n = n + 1; }
@@ -578,11 +578,11 @@ TEST(LocalBorrow, ViewArms) {
       view fn get() -> int { return self.n; }
     }
 
-    implement Animal {
+    impl Animal {
       fn __init__() { self.n = 4; }
     }
     class Dog extends Animal;
-    implement Dog { fn __init__() { __super__(); } }
+    impl Dog { fn __init__() { __super__(); } }
     fn show(a: view Animal) -> int { return a.get(); }
     fn main() -> int {
       a: Animal = Dog();
@@ -621,13 +621,13 @@ TEST(LocalBorrow, InoutArmsWriteThrough) {
       view fn get() -> int { return self.n; }
     }
 
-    implement Animal {
+    impl Animal {
       fn __init__(n: int) { self.n = n; }
     }
     class Dog extends Animal;
-    implement Dog { fn __init__(n: int) { __super__(n); } }
+    impl Dog { fn __init__(n: int) { __super__(n); } }
     class Home { pet: Animal; }
-    implement Home { fn __init__() { self.pet = Dog(1); } }
+    impl Home { fn __init__() { self.pet = Dog(1); } }
     fn adopt(p: inout Animal) {
       match p {
         d: inout Dog { d = Dog(d.get() + 30); }
@@ -683,9 +683,9 @@ TEST(LocalBorrow, InoutArmsSurviveAChangeThroughAnotherReference) {
     enum Sh { E, L(s: Str) }
     struct P { y: Str; }
     class A { n: int; }
-    implement A { fn __init__(n: int) { self.n = n; } }
+    impl A { fn __init__(n: int) { self.n = n; } }
     class B extends A { x: Str; }
-    implement B { fn __init__(n: int, x: Str) { __super__(n); self.x = move x; } }
+    impl B { fn __init__(n: int, x: Str) { __super__(n); self.x = move x; } }
     class H {
       s: Sh;
       p: P?;
@@ -694,7 +694,7 @@ TEST(LocalBorrow, InoutArmsSurviveAChangeThroughAnotherReference) {
         match self.s { l: inout L { other.s = Sh::E; io::print(l.s + " "); } _ { } }
       }
     }
-    implement H {
+    impl H {
       fn __init__() { self.s = Sh::L("x" + "y"); self.p = P("a" + "b"); self.a = B(1, "b" + "x"); }
     }
     fn f(x: inout Sh, o: shared mutable H) {
@@ -856,9 +856,9 @@ TEST(LocalBorrow, InoutArmsFindTheirSubjectOnce) {
   auto r = compileAndRun(R"(import ::io;
     enum Sh { E, L(s: Str) }
     class Animal { n: int; }
-    implement Animal { fn __init__(n: int) { self.n = n; } }
+    impl Animal { fn __init__(n: int) { self.n = n; } }
     class Dog extends Animal;
-    implement Dog { fn __init__(n: int) { __super__(n); } }
+    impl Dog { fn __init__(n: int) { __super__(n); } }
     struct Q { y: Str; }
     struct W { s: Sh; a: Animal; q: Q?; }
     class B {
@@ -907,9 +907,9 @@ TEST(LocalBorrow, InoutArmsMatchAnInoutResult) {
   auto r = compileAndRun(R"(import ::io;
     enum E { A, R(w: int, s: Str) }
     class Animal { n: int; }
-    implement Animal { fn __init__(n: int) { self.n = n; } }
+    impl Animal { fn __init__(n: int) { self.n = n; } }
     class Dog extends Animal;
-    implement Dog { fn __init__(n: int) { __super__(n); } }
+    impl Dog { fn __init__(n: int) { __super__(n); } }
     struct Q { y: Str; }
     class B {
       e: E; a: Animal; q: Q?; calls: int;
@@ -919,7 +919,7 @@ TEST(LocalBorrow, InoutArmsMatchAnInoutResult) {
     }
     class Cell<T> { v: T; fn slot() -> inout T { return self.v; } }
     struct S { e: E; }
-    implement S { fn slot() -> inout E { return self.e; } }
+    impl S { fn slot() -> inout E { return self.e; } }
     class H { b: B; s: S; }
     fn pick(x: inout E, y: inout E, first: bool) -> inout E {
       return if first then x else y;
@@ -983,7 +983,7 @@ TEST(BorrowedResult, ViewResultsAreRead) {
       view fn get() -> int { return self.n; }
     }
 
-    implement Counter {
+    impl Counter {
       fn __init__(n: int) { self.n = n; }
     }
     class Box {
@@ -992,7 +992,7 @@ TEST(BorrowedResult, ViewResultsAreRead) {
       view fn first() -> view int { return self.xs[0]; }
     }
 
-    implement Box {
+    impl Box {
       fn __init__() { self.c = Counter(4); self.xs = [7, 8]; }
     }
     fn longer(a: view Str, b: view Str) -> view Str {
@@ -1026,7 +1026,7 @@ TEST(BorrowedResult, InoutResultsWriteThrough) {
       view fn get() -> int { return self.n; }
     }
 
-    implement Counter {
+    impl Counter {
       fn __init__(n: int) { self.n = n; }
     }
     class Box {
@@ -1035,7 +1035,7 @@ TEST(BorrowedResult, InoutResultsWriteThrough) {
       fn num() -> inout int { return self.k; }
     }
 
-    implement Box {
+    impl Box {
       fn __init__() { self.c = Counter(1); self.k = 3; }
     }
     fn pick(a: inout int, b: inout int, first: bool) -> inout int {

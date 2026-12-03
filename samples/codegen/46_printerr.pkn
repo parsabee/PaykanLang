@@ -16,7 +16,7 @@ class Step {
   view fn toString() -> Str { return "step " + Str(self.n); }
 }
 
-implement Step {
+impl Step {
   fn __init__(n: int) { self.n = n; }
 }
 

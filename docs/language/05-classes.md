@@ -8,7 +8,7 @@ rules: declarations, fields, methods, construction, inheritance and the `Obj` ro
 ## Declaring a class
 
 A class lists its **fields** (each with a type) and its **methods**, usually the fields
-first. Its constructor, the method called `__init__`, goes in an `implement` block for the class;
+first. Its constructor, the method called `__init__`, goes in an `impl` block for the class;
 it runs when an object is created and must give every field a value. Inside methods, `self`
 is the object the method was called on. You never write `self` in a parameter list:
 
@@ -28,7 +28,7 @@ class Counter {
   }
 }
 
-implement Counter {
+impl Counter {
   fn __init__(name: Str) {
     self.name = move name;   // the parameter's string becomes the field's
     self.count = 0;
@@ -65,7 +65,7 @@ Create an object by calling the class name with the constructor's arguments, as 
   and returns nothing`): constructing gives the object.
 - A class has exactly one `__init__`, and method names are unique within a class: there is
   no overloading. A class that leaves out `__init__` gets one that takes a value for each
-  field, in the order they are declared: without its `implement` block, `Counter` would be
+  field, in the order they are declared: without its `impl` block, `Counter` would be
   built as `Counter("visitors", 0)` (see [The default `__init__`](#the-default-__init__)).
 - A field or method is public unless its name says otherwise. A name starting with two
   underscores (`__count`) is private to its class: only the class's own methods reach it. A
@@ -96,7 +96,7 @@ class Account {
   view fn report() -> Str { return "balance " + Str(self.balance); }
 }
 
-implement Account {
+impl Account {
   fn __init__(start: int) { self.balance = start; }
 }
 
@@ -128,7 +128,7 @@ class Account {
   view fn report() -> Str { self.balance = 0; return "empty"; }
 }
 
-implement Account {
+impl Account {
   fn __init__(start: int) { self.balance = start; }
 }
 
@@ -182,7 +182,7 @@ class Box {
   value: int;
 }
 
-implement Box {
+impl Box {
   fn __init__(v: int) { self.value = v; }
 }
 
@@ -241,7 +241,7 @@ class Board {
   fn keep(c: shared mutable Counter) { self.last = c; }
 }
 
-implement Counter {
+impl Counter {
   shared fn post(b: inout Board) { b.keep(self); }
 }
 
@@ -300,7 +300,7 @@ class Animal {
   view fn speak() -> Str { return self.name + " says " + self.sound(); }
 }
 
-implement Animal {
+impl Animal {
   fn __init__(name: Str) { self.name = move name; }
 }
 
@@ -308,7 +308,7 @@ class Dog extends Animal {
   view fn sound() -> Str { return "woof"; }
 }
 
-implement Dog {
+impl Dog {
   fn __init__(name: Str) { __super__(move name); }
 }
 
@@ -317,7 +317,7 @@ class Cat extends Animal {
   view fn sound() -> Str { return "meow"; }
 }
 
-implement Cat {
+impl Cat {
   fn __init__(name: Str) {
     __super__(move name);
     self.lives = 9;
@@ -385,7 +385,7 @@ class Shape {
   }
 }
 
-implement Shape {
+impl Shape {
   fn __init__(name: Str) { self.name = move name; }
 }
 
@@ -394,7 +394,7 @@ class Square extends Shape {
   view fn area() -> float { return self.side * self.side; }
 }
 
-implement Square {
+impl Square {
   fn __init__(side: float) {
     __super__("square");
     self.side = side;
@@ -407,7 +407,7 @@ class Rect extends Shape {
   view fn area() -> float { return self.w * self.h; }
 }
 
-implement Rect {
+impl Rect {
   fn __init__(w: float, h: float) {
     __super__("rectangle");
     self.w = w;
@@ -567,7 +567,7 @@ class Point {
   }
 }
 
-implement Point {
+impl Point {
   fn __init__(x: int, y: int) { self.x = x; self.y = y; }
 }
 
@@ -602,12 +602,12 @@ the form `name: Class` binds the object with that type:
 import ::io;
 
 class Shape;
-implement Shape { fn __init__() {} }
+impl Shape { fn __init__() {} }
 class Circle extends Shape {
   r: float;
 }
 
-implement Circle {
+impl Circle {
   fn __init__(r: float) { __super__(); self.r = r; }
 }
 class Rect extends Shape {
@@ -615,7 +615,7 @@ class Rect extends Shape {
   h: float;
 }
 
-implement Rect {
+impl Rect {
   fn __init__(w: float, h: float) { __super__(); self.w = w; self.h = h; }
 }
 
@@ -671,7 +671,7 @@ class Task {
   }
 }
 
-implement Task {
+impl Task {
   fn __init__(title: Str) {
     self.title = move title;
     self.done = False;
@@ -686,7 +686,7 @@ class DeadlineTask extends Task {
   }
 }
 
-implement DeadlineTask {
+impl DeadlineTask {
   fn __init__(title: Str, due: Str) {
     __super__(move title);
     self.due = move due;
@@ -721,9 +721,9 @@ The rest of this chapter gives the precise rules.
 - Every class transitively extends `Obj`. There is no multiple inheritance. A `final class`
   is extended by none ([Final classes](#final-classes)).
 - **All methods declared inside a class are virtual**: dispatched through the vtable.
-  Methods of an `implement` block are called directly (see [`implement`
-  Blocks](#implement-blocks)), and one of those may have type parameters of its own, `view
-  fn map<U>(...)` ([Generic Methods](13-generics.md#generic-methods)).
+  Methods of an `impl` block are called directly (see [`impl` Blocks](#impl-blocks)), and
+  one of those may have type parameters of its own, `view fn map<U>(...)`
+  ([Generic Methods](13-generics.md#generic-methods)).
 - A method **borrows** its object: it cannot return, pass, store or capture `self`. A
   **`shared fn`** can: its `self` is `shared mutable` (a `shared view fn`'s is `shared`), and it
   is called on a receiver held that way or on a new object (see
@@ -732,7 +732,7 @@ The rest of this chapter gives the precise rules.
   **pure virtual**. A class with a pure virtual method that it does not implement is
   **abstract** and cannot be constructed; a subclass implements the method by overriding it
   (see [Pure virtual methods and abstract classes](#pure-virtual-methods-and-abstract-classes)).
-- **`__init__` is the constructor.** It goes in the class's `implement` block, is called
+- **`__init__` is the constructor.** It goes in the class's `impl` block, is called
   automatically when the object is created, and must assign every field. A class without
   one gets the default `__init__`, which takes the fields as arguments.
 - A class may list the [traits](06-traits.md) it implements in its header, `class Dog
@@ -740,20 +740,19 @@ The rest of this chapter gives the precise rules.
   of its body, `class NotFound extends IoError;` or `class B extends A is Raisable;`, and
   an empty body is an error ([A class without a body](#a-class-without-a-body)).
 - A value with named fields but no vtable, inheritance or identity is a **struct**
-  ([Structs](11-structs.md)): held in place like a tuple, with `implement` blocks for its methods.
+  ([Structs](11-structs.md)): held in place like a tuple, with `impl` blocks for its methods.
 - **`__deinit__` runs when the object is destroyed**, before what it holds is released: the
   class's own, then each superclass's ([Deinitializers](#deinitializers)).
-- **`destroy` is the destructor.** Generated by the compiler and run automatically when
-  the reference count drops to zero, it runs the `__deinit__`s, releases the object's
-  fields and frees it. `destroy` is **final**: a class cannot define, override, or call
-  it. The name is reserved: a method or `static fn` named `destroy`, in a class body or an
-  `implement` block, is `'destroy' is reserved for the compiler-generated destructor and
-  cannot be declared in class 'A'` (and in a struct's `implement` block `... in struct 'P'
-  (a struct has none)`). `__walk` is reserved the same way: the compiler-generated walk of
-  a class's references, which freezing an object as `atomic shared` runs
-  ([Concurrency](19-concurrency.md#atomic-shared-frozen-objects)); a method or `static fn`
-  named `__walk` is `'__walk' is reserved for the compiler-generated walk and cannot be
-  declared in class 'C'`.
+- **`destroy` is the destructor.** Generated by the compiler and run automatically when the
+  reference count drops to zero, it runs the `__deinit__`s, releases the object's fields and
+  frees it. `destroy` is **final**: a class cannot define, override, or call it. The name is reserved: a method or
+  `static fn` named `destroy`, in a class body or an `impl` block, is `'destroy' is reserved
+  for the compiler-generated destructor and cannot be declared in class 'A'` (and in a
+  struct's `impl` block `... in struct 'P' (a struct has none)`). `__walk` is reserved the
+  same way: the compiler-generated walk of a class's references, which freezing an object as
+  `atomic shared` runs ([Concurrency](19-concurrency.md#atomic-shared-frozen-objects)); a
+  method or `static fn` named `__walk` is `'__walk' is reserved for the compiler-generated
+  walk and cannot be declared in class 'C'`.
 
 ---
 
@@ -782,11 +781,11 @@ comments: `class NotFound extends IoError {}` is `class 'NotFound' has no fields
 methods: write 'class NotFound extends IoError;' without a body`, its advice the header as
 written. A class without a body is a class like any other: it gets the default `__init__`,
 which takes the superclass constructor's arguments ([The default
-`__init__`](#the-default-__init__)), it may have `implement` blocks, and it may be
-`final`. A struct always has a body, since it has at least one field (`struct 'S' has no
-fields: a struct has at least one, in its body ('{ ... }'); only a class can be declared
-without one`), and so does an enum. A trait with no methods and an `implement ... for`
-block that adds none are written with `;` too ([Traits](06-traits.md#marker-traits)).
+`__init__`](#the-default-__init__)), it may have `impl` blocks, and it may be `final`. A
+struct always has a body, since it has at least one field (`struct 'S' has no fields: a
+struct has at least one, in its body ('{ ... }'); only a class can be declared without
+one`), and so does an enum. A trait with no methods and an `impl ... for` block that adds
+none are written with `;` too ([Traits](06-traits.md#marker-traits)).
 
 ```pkn
 import ::io;
@@ -796,14 +795,14 @@ class IoError {
   code: int;
 }
 
-implement IoError {
+impl IoError {
   view fn message() -> Str { return self.path + ": error " + Str(self.code); }
 }
 
 class NotFound extends IoError is Raisable;
 final class Denied extends IoError is Raisable;
 
-implement Denied {
+impl Denied {
   view fn retry() -> bool { return False; }
 }
 
@@ -864,7 +863,7 @@ class User {
   scores: int[3];
 }
 
-implement User {
+impl User {
   fn __init__(id: int, name: Str) {
     self.id = id;
     self.name = move name;
@@ -920,7 +919,7 @@ class Animal {
   view fn sound() -> Str { return "..."; }
 }
 
-implement Animal {
+impl Animal {
   fn __init__(name: Str) {
     self.name = move name;
     self.greeting = "";
@@ -933,7 +932,7 @@ class Dog extends Animal {
   view fn sound() -> Str { return if self.loud then "WOOF" else "woof"; }
 }
 
-implement Dog {
+impl Dog {
   fn __init__(name: Str, loud: bool) {
     __super__(move name);
     self.loud = loud;
@@ -959,7 +958,7 @@ WOOF
 
 A field or method whose name starts with two underscores is **private to its class**: it can
 be read, assigned or called only from the class's own methods (the ones in its body, in its
-`implement` blocks and in its trait impls), and nowhere else: not from a subclass, not from a free
+`impl` blocks and in its trait impls), and nowhere else: not from a subclass, not from a free
 function or another class in the same module, not from an importer. `__init__` and `__super__`
 keep their special meaning. The default `__init__` still takes every field in order, private
 ones included, since a constructor is the class's own code:
@@ -1006,16 +1005,16 @@ declaring module, because an importer would receive a value it cannot name; see
 [Modules](15-modules.md#private-to-the-module).
 
 An initializer written `___init__` (three underscores) is **private to the module**. It is
-the class's `__init__` in every other way (the one initializer, in an `implement` block,
-what a subclass's `__super__` calls), but `Counter(...)`, and `__super__(...)` into it
-from a subclass, are allowed only in the module that declares the class: its functions,
-its other types' methods, and its templates wherever they are instantiated. An importer
-gets `'m::Counter' cannot be constructed here: its initializer '___init__' is private to
-module 'm'` (`cannot be extended here` from a subclass), and makes one through a function
-the module provides, as `io::open` and `io::stdin` make an `io::File`. Privacy does not
-hide a field from what the compiler generates: a struct's `toString` and `==` include its
-private fields ([Structs](11-structs.md)). The rules are in [the visibility
-design](../design/visibility.md).
+the class's `__init__` in every other way (the one initializer, in an `impl` block, what a
+subclass's `__super__` calls), but `Counter(...)`, and `__super__(...)` into it from a
+subclass, are allowed only in the module that declares the class: its functions, its other
+types' methods, and its templates wherever they are instantiated. An importer gets
+`'m::Counter' cannot be constructed here: its initializer '___init__' is private to module
+'m'` (`cannot be extended here` from a subclass), and makes one through a function the module
+provides, as `io::open` and `io::stdin` make an `io::File`.
+Privacy does not hide a field from what the compiler generates: a struct's `toString` and
+`==` include its private fields ([Structs](11-structs.md)). The rules are in
+[the visibility design](../design/visibility.md).
 
 ### The default `__init__`
 
@@ -1092,11 +1091,10 @@ different parameter lists are not supported.
 
 ### Methods that hand on self
 
-A method's `self` is a borrow of its receiver. A `shared fn` (`shared fn name(...)`, in
-the class body or an `implement` block) has a `shared mutable` `self`, and a `shared view
-fn` a `shared` one, which the body may return, pass, store or capture like any `shared`
-reference ([Methods that hand on self: `shared
-fn`](#methods-that-hand-on-self-shared-fn)).
+A method's `self` is a borrow of its receiver. A `shared fn` (`shared fn name(...)`, in the
+class body or an `impl` block) has a `shared mutable` `self`, and a `shared view fn` a
+`shared` one, which the body may return, pass, store or capture like any `shared`
+reference ([Methods that hand on self: `shared fn`](#methods-that-hand-on-self-shared-fn)).
 
 - It is called on a receiver of exactly that form, or a temporary: `'add' is a 'shared
   fn', which takes its receiver as a 'shared mutable Counter'; 'u' is a 'mutable Counter': declare
@@ -1184,13 +1182,13 @@ holding a type argument in a local, an array or a tuple (`let x = self.v;`, `[se
 only a `Box<int>`, whose importers may make other instances. The warning is
 not given while the program has errors.
 
-### `implement` Blocks
+### `impl` Blocks
 
-An `implement` block adds methods to a class of the same module, outside its declaration.
+An `impl` block adds methods to a class of the same module, outside its declaration.
 Its methods are **statically dispatched**: called directly, not through the vtable. A
-class may have several `implement` blocks, and its subclasses inherit their methods.
-`implement` is a word only where a declaration starts: anywhere else it is an ordinary
-name (`fn implement()`, `let implement = 1`), and so is `impl`.
+class may have several `impl` blocks, and its subclasses inherit their methods.
+`impl` is a word only where a declaration starts: anywhere else it is an ordinary
+name (`fn impl()`, `let impl = 1`), and so is `implement`.
 
 ```pkn
 class Point {
@@ -1198,7 +1196,7 @@ class Point {
   y: int;
 }
 
-implement Point {
+impl Point {
   fn __init__(x: int, y: int) { self.x = x; self.y = y; }
   static fn origin() -> Point { return Point(0, 0); }      // Point::origin()
   view fn lengthSquared() -> int { return self.x * self.x + self.y * self.y; }
@@ -1217,25 +1215,24 @@ fn main() -> int {
 - A `static fn` has no `self`. It is called as `Type::name(...)`, or `mod::Type::name(...)`
   from a module that imports it; one of a generic class is called on an instantiation,
   `Box<int>::of(1)` (see [Generics](13-generics.md)).
-- No method may reuse a name that the class or one of its superclasses already has, and a
-  subclass cannot override an `implement` method (`method 'g' of 'A' is declared in an
-  'implement' block and cannot be overridden`).
-- A method of an `implement` block, and a `static fn`, may have type parameters of its
-  own: `view fn measured<U>(unit: view U, ...)`, called as `s.measured("m2", ...)` or
-  `s.measured<Str>("m2", ...)`. A class body's method may not: it is virtual, and a
-  generic method has no vtable slot (see [Generic
-  Methods](13-generics.md#generic-methods)).
-- `__init__` goes in an `implement` block, not the class body: it is the class's
-  constructor, not a virtual method, and a class has one.
-- An `implement` block can only add to a class of its own module; built-in types and enums
-  cannot have one. A generic class's names its type parameters: `implement Box<T> { … }`
+- No method may reuse a name that the class or one of its superclasses already has, and
+  a subclass cannot override an `impl` method (`method 'g' of 'A' is declared in an 'impl'
+  block and cannot be overridden`).
+- A method of an `impl` block, and a `static fn`, may have type parameters of its own:
+  `view fn measured<U>(unit: view U, ...)`, called as `s.measured("m2", ...)` or
+  `s.measured<Str>("m2", ...)`. A class body's method may not: it is virtual, and a generic
+  method has no vtable slot (see [Generic Methods](13-generics.md#generic-methods)).
+- `__init__` goes in an `impl` block, not the class body: it is the class's constructor, 
+  not a virtual method, and a class has one.
+- An `impl` block can only add to a class of its own module; built-in types and enums
+  cannot have one. A generic class's names its type parameters: `impl Box<T> { … }`
   (see [Generics](13-generics.md)).
 
 ---
 
 ### Deinitializers
 
-`fn __deinit__() { ... }` in a class body (or in an `implement` block of the class) is the
+`fn __deinit__() { ... }` in a class body (or in an `impl` block of the class) is the
 class's deinitializer. It is a plain `fn` with no parameters, no result and a body: not
 `static`, `view`, `shared` or `async`, and with no type parameters of its own:
 `fn __deinit__<T>()` is a syntax error (`'__deinit__' cannot have type parameters of its
@@ -1272,7 +1269,7 @@ In a module that others import, an importer's class may override a method of the
 body, and `toString` and `equals`, which every class has. The `__deinit__` of a class that
 is not `final` calls none of them on such an object, by name or through `Str(self)`,
 `io::println(self)` or `==`: `'Shape.area' may run code that takes a lock (a class derived
-from 'Shape' may override it; a 'final class Shape' has none)`. A method of an `implement` block
+from 'Shape' may override it; a 'final class Shape' has none)`. A method of an `impl` block
 is called as it is, and in a program's main module so is every method, where the compiler
 follows each override. What a `__deinit__` itself lets go of is held to the same rule, so
 no object's end waits.
@@ -1296,9 +1293,9 @@ Every class implements the built-in trait `Deinitializable`
 ([Traits](06-traits.md#deinitializable)). A struct declares a `__deinit__` too, which runs
 where a value of it is destroyed
 ([Structs](11-structs.md#running-code-when-a-value-is-destroyed-__deinit__)); an enum has
-none. A generic class's goes in a block of every instance, `implement Box<T>`, not in a
-conditional one (`'__deinit__' cannot be in a conditional 'implement' block: every
-'Box<T>' is destroyed the same way; declare it in 'implement Box<T>'`).
+none. A generic class's goes in a block of every instance, `impl Box<T>`, not in a
+conditional one (`'__deinit__' cannot be in a conditional 'impl' block: every 'Box<T>' is
+destroyed the same way; declare it in 'impl Box<T>'`).
 
 ## Inheritance
 
@@ -1327,7 +1324,7 @@ class Vehicle {
   fn kind() -> Str    { return "vehicle"; }
 }
 
-implement Vehicle {
+impl Vehicle {
   fn __init__(s: int) { self.speed = s; }
 }
 
@@ -1341,7 +1338,7 @@ class SportsCar extends Car {
   fn topSpeed() -> int { return self.speed + self.boost; }
 }
 
-implement SportsCar {
+impl SportsCar {
   fn __init__(s: int, b: int) {
     __super__(s);
     self.boost = b;
@@ -1352,19 +1349,18 @@ implement SportsCar {
 ### Pure virtual methods and abstract classes
 
 - A method of a class body whose signature ends with `;` instead of a body (`fn area() ->
-  float;`, `view fn name() -> Str;`, with parameters as usual) is **pure virtual**: it has
-  a vtable slot and no definition. There is no keyword for it. Only a class body's method
-  can be one: a free function, an `implement` block's method or `static fn`, and so a
-  struct's method, written that way is a syntax error (`function 'f' has no body: only a
-  method in a class body can end its signature with ';' (a pure virtual method)`; in an
-  `implement` block `'f' in an 'implement' block has no body: an 'implement' block's
-  methods are called directly, so only a method in a class body can end its signature with
-  ';' (a pure virtual method)`, or `'f' has no body: a 'static fn' needs one`). `__init__`
-  is not a virtual method and goes in an `implement` block with its body (`'__init__' has
-  no body: an initializer needs one`), and `destroy` cannot be written at all (`'destroy'
-  is reserved for the compiler-generated destructor and cannot be declared`), nor
-  `__walk`, the walk the compiler generates (`'__walk' is reserved for the
-  compiler-generated walk and cannot be declared`).
+  float;`, `view fn name() -> Str;`, with parameters as usual) is **pure virtual**: it has a
+  vtable slot and no definition. There is no keyword for it. Only a class body's method can
+  be one: a free function, an `impl` block's method or `static fn`, and so a struct's
+  method, written that way is a syntax error (`function 'f' has no body: only a method in a
+  class body can end its signature with ';' (a pure virtual method)`; in an `impl` block
+  `'f' in an 'impl' block has no body: an 'impl' block's methods are called directly, so
+  only a method in a class body can end its signature with ';' (a pure virtual method)`, or
+  `'f' has no body: a 'static fn' needs one`). `__init__` is not a virtual method and goes
+  in an `impl` block with its body (`'__init__' has no body: an initializer needs one`),
+  and `destroy` cannot be written at all (`'destroy' is reserved for the compiler-generated
+  destructor and cannot be declared`), nor `__walk`, the walk the compiler generates
+  (`'__walk' is reserved for the compiler-generated walk and cannot be declared`).
 - A class is **abstract** when a slot of its vtable is pure virtual: declared without a body
   in the class or a superclass, and implemented by none of them. Abstractness is never
   declared; the compiler works it out from the vtable. A subclass implements a pure virtual
@@ -1382,11 +1378,11 @@ implement SportsCar {
 - Otherwise an abstract class is an ordinary class: the type of variables, parameters,
   results, fields, arrays (`Shape[3]`, `view Shape[]`), optionals (`Shape?`) and type
   arguments (`Box<Shape>`), and a subtype of `Obj`. It may have fields, an `__init__`, which
-  its subclasses run with `__super__(...)` (or the default one), `implement` methods and `static
+  its subclasses run with `__super__(...)` (or the default one), `impl` methods and `static
   fn`s.
 - A call of a pure virtual method is always dispatched through the vtable, `self.area()`
-  in an `implement` method of the declaring class included, so it runs the object's
-  class's implementation.
+  in an `impl` method of the declaring class included, so it runs the object's class's
+  implementation.
 - While a class's `__init__` runs, the object is one of that class
   ([Every field before `self`](#every-field-before-self)): a superclass's `__init__` that
   calls a virtual method runs the superclass's implementation, and one that calls a pure
@@ -1418,7 +1414,7 @@ implement SportsCar {
 - A pure virtual method gets no `never changes 'self'` warning: whether it does is up to
   its implementations. Make it a `view fn` when none of them should.
 
-An `implement` method that calls a pure virtual method, and a superclass's `__init__` that calls
+An `impl` method that calls a pure virtual method, and a superclass's `__init__` that calls
 a virtual one:
 
 ```pkn
@@ -1430,7 +1426,7 @@ class Shape {
   view fn area() -> float;
 }
 
-implement Shape {
+impl Shape {
   fn __init__() {
     self.label = "";
     self.label = "made as a " + self.kind();            // Shape's kind: a Shape so far
@@ -1446,7 +1442,7 @@ class Square extends Shape {
   view fn area() -> float { return self.side * self.side; }
 }
 
-implement Square {
+impl Square {
   fn __init__(side: float) {
     __super__();
     self.side = side;
@@ -1490,9 +1486,9 @@ fn main() -> int {
   'Token': class is final`), in the module that declares it and in every module that
   imports it: the module's interface says the class is final. `Str` is final.
 - `final` goes before `class` only (`expected 'class' after 'final': only a class can be
-  'final' (one no class extends)`): a struct and an enum have no subclasses, and a method
-  of an `implement` block is never overridden as it is. `final` is a keyword, so it names
-  nothing else.
+  'final' (one no class extends)`): a struct and an enum have no subclasses, and a method of
+  an `impl` block is never overridden as it is. `final` is a keyword, so it names nothing
+  else.
 - An instance of a generic class is extended by no class either
   ([Generics](13-generics.md)); `final class Box<T>` says so, and changes nothing.
 
@@ -1564,7 +1560,7 @@ created for that argument list. See [Generics](13-generics.md).
 | Field read before it is assigned | `self.count = self.start;` in `__init__` before `self.start` is assigned on every path: `field 'start' is read before it is assigned` |
 | `self` used before every field is assigned | A method called on `self`, `self` passed, stored, returned or captured in `__init__` before every field is assigned, or in `__super__(...)`'s arguments: `'self' is used before every field is assigned: 'start' is not assigned yet` |
 | `__init__` with a result type | `fn __init__() -> Str`: `'__init__' cannot have a result type: it sets up 'self' and returns nothing` |
-| `__deinit__` declared otherwise | One with a parameter, a result type, no body, or declared `static`, `view`, `shared` or `async`; one in a conditional `implement` block of a generic class; a trait's requirement (`a trait cannot require '__deinit__'`): `'__deinit__' takes no parameters ('fn __deinit__() { ... }' runs when the object is destroyed)`; one with type parameters of its own, `fn __deinit__<T>()` (a syntax error): `'__deinit__' cannot have type parameters of its own: it runs when its object or value is destroyed, and no call gives it type arguments` (see [Deinitializers](#deinitializers)) |
+| `__deinit__` declared otherwise | One with a parameter, a result type, no body, or declared `static`, `view`, `shared` or `async`; one in a conditional `impl` block of a generic class; a trait's requirement (`a trait cannot require '__deinit__'`): `'__deinit__' takes no parameters ('fn __deinit__() { ... }' runs when the object is destroyed)`; one with type parameters of its own, `fn __deinit__<T>()` (a syntax error): `'__deinit__' cannot have type parameters of its own: it runs when its object or value is destroyed, and no call gives it type arguments` (see [Deinitializers](#deinitializers)) |
 | `__deinit__` called or waiting | `x.__deinit__()`: `'__deinit__' cannot be called directly; it runs when the object is destroyed`; an `await` in its body; a `lock` block, a `parallel for`, or a call that a `lock` block cannot make: `a '__deinit__' cannot take a lock: it may run in a 'lock' block` |
 | A field moved out of an object that runs a `__deinit__` | `move c.name` where `c`'s class, a superclass, or a class the module derives from it declares one: `cannot move 'c.name' out of 'c': a 'C' has a '__deinit__', which runs on the whole object; write 'mem::replace(c.name, v)'` |
 | A field moved out of an object another module may extend | In a module that others import, `move c.name` where `c`'s class is not final: `cannot move 'c.name' out of 'c': a class another module derives from 'Open' may declare a '__deinit__', which runs on the whole object; declare 'Open' a 'final class', or write 'mem::replace(c.name, v)'` |
@@ -1580,12 +1576,12 @@ created for that argument list. See [Generics](13-generics.md).
 | Store of another form in a `weak` field | A `weak` field takes a `shared T` and a `weak mutable` one a `shared mutable T` (or `None`), assigned or passed to the generated `__init__`: `cannot store 'a' (a 'mutable Node') in field 'tail', a 'weak mutable Node?': a 'weak mutable' reference names a 'shared mutable' object; declare 'a' 'shared mutable Node'`, `cannot pass 'b' (a 'shared Node') to parameter 'tail' of 'Node', a 'weak mutable' field's: ...`; for `self` in a plain method, `...; a 'shared fn' has a 'shared mutable' 'self'` |
 | `weak` before the field's name | `weak parent: Node?;`, the spelling of earlier releases: `'weak' goes after the colon, before the type: write 'parent: weak Node?' (a weak reference names a 'shared' object, 'weak mutable' a 'shared mutable' one)` |
 | A qualifier after `weak` but `mutable` | `parent: weak shared Node?;`: `'weak' takes 'mutable' or nothing: 'weak Node?' names a 'shared' object, 'weak mutable Node?' a 'shared mutable' one` |
-| Override of `destroy` | A class declares its own `fn destroy()` or `static fn destroy()`, in its body or an `implement` block: `'destroy' is reserved for the compiler-generated destructor and cannot be declared in class 'A'` |
-| Declaration of `__walk` | A class declares a method or `static fn` named `__walk`, in its body or an `implement` block: `'__walk' is reserved for the compiler-generated walk and cannot be declared in class 'C'` (the walk freezes what an `atomic shared` object holds, [Concurrency](19-concurrency.md#atomic-shared-frozen-objects)) |
+| Override of `destroy` | A class declares its own `fn destroy()` or `static fn destroy()`, in its body or an `impl` block: `'destroy' is reserved for the compiler-generated destructor and cannot be declared in class 'A'` |
+| Declaration of `__walk` | A class declares a method or `static fn` named `__walk`, in its body or an `impl` block: `'__walk' is reserved for the compiler-generated walk and cannot be declared in class 'C'` (the walk freezes what an `atomic shared` object holds, [Concurrency](19-concurrency.md#atomic-shared-frozen-objects)) |
 | Override signature mismatch | Override has a different parameter or return type than the base method |
 | Constructing an abstract class | `Shape()` where a pure virtual method of `Shape` has no implementation: `cannot instantiate abstract class 'Shape': 'Shape.area' has no implementation` |
 | Pure virtual over an implementation | A subclass declares without a body a method its superclass implements |
-| Bodiless function outside a class body | `fn f();` at the top level: `function 'f' has no body: ...`; in an `implement` block: `'f' in an 'implement' block has no body: ...`, `'f' has no body: a 'static fn' needs one` or `'__init__' has no body: an initializer needs one` (syntax errors) |
+| Bodiless function outside a class body | `fn f();` at the top level: `function 'f' has no body: ...`; in an `impl` block: `'f' in an 'impl' block has no body: ...`, `'f' has no body: a 'static fn' needs one` or `'__init__' has no body: an initializer needs one` (syntax errors) |
 | `match` arm naming an abstract class | `s: Shape { ... }`: `a 'match' arm cannot name abstract class 'Shape': an object is of it only while it is being constructed` |
 | Override changes a parameter mode | Override drops, adds or changes a parameter's `view` / `inout` |
 | Override changes `view fn` | Override of a `view fn` is not one, or an override of another method is one |
@@ -1597,7 +1593,7 @@ created for that argument list. See [Generics](13-generics.md).
 | `self` changed in a `view fn` | A `view fn` assigns `self`'s fields or elements, calls a method on `self` that is not a `view fn`, passes them to `inout`, or passes on or stores a reference reached through `self` |
 | Multiple bases | More than one superclass (`class C extends A, B`, a syntax error) |
 | Superclass after the `is` list | `class B is Named extends A`: `a class names its superclass before its 'is' list: write 'extends A' before 'is'` (a syntax error) |
-| Superclass that is not a class | `class A extends S` with `S` a struct, an enum, a builtin type, a function, a generic struct, enum or function named without type arguments or a generic class's own type parameter: `superclass 'S' of class 'A' is a struct, not a class` (`is a generic struct, not a class`, and so on); a generic class named without type arguments: `superclass 'GC' of class 'H' is a generic class: a superclass cannot be generic`; a trait: `superclass 'T' of class 'C' is a trait, not a class: a class implements a trait with 'implement T for C { ... }'`; a name that is none of these: `superclass 'Nope' of class 'A' is not defined`. The class is still declared, without the superclass: where it, or a subclass of it, is given for another class, one that can have subclasses (`x: Animal = A()`, an argument, a return value, an array element), the mismatch is not reported again. One it could not have kept its superclass for still is: given for a type that is not a class or for a final one (`s: Str = A()`), the other way round (`a: A = Animal()`), or an `A?` given for a class. A superclass of a module whose import failed (`class P extends m::Dog`) is a follow-on of the import's error, and so are those mismatches of `P` |
+| Superclass that is not a class | `class A extends S` with `S` a struct, an enum, a builtin type, a function, a generic struct, enum or function named without type arguments or a generic class's own type parameter: `superclass 'S' of class 'A' is a struct, not a class` (`is a generic struct, not a class`, and so on); a generic class named without type arguments: `superclass 'GC' of class 'H' is a generic class: a superclass cannot be generic`; a trait: `superclass 'T' of class 'C' is a trait, not a class: a class implements a trait with 'impl T for C { ... }'`; a name that is none of these: `superclass 'Nope' of class 'A' is not defined`. The class is still declared, without the superclass: where it, or a subclass of it, is given for another class, one that can have subclasses (`x: Animal = A()`, an argument, a return value, an array element), the mismatch is not reported again. One it could not have kept its superclass for still is: given for a type that is not a class or for a final one (`s: Str = A()`), the other way round (`a: A = Animal()`), or an `A?` given for a class. A superclass of a module whose import failed (`class P extends m::Dog`) is a follow-on of the import's error, and so are those mismatches of `P` |
 | `self` in parameter list | Writing `self` as an explicit method parameter |
 | Private member used outside its class | `c.__count`, `c.__bump()`, `self.__count` in a subclass, or in a free function: `'__count' is private to 'Counter': it is reachable only from its own methods` |
 | Module-private member used by an importer | `c._cache` or `m::Counter::_make()` outside the module that declares `Counter`: `'_cache' of 'Counter' is private to module 'm'` |
@@ -1606,7 +1602,7 @@ created for that argument list. See [Generics](13-generics.md).
 | Assigning `self` | `self = C(1)` in a method: `self` names the object the method was called on (`cannot assign to 'self'`) |
 | Binding `self` | A declaration, `for` loop variable, `match` binding (`self: C { … }`) or destructuring target named `self` in a method's body (`'self' cannot be used as a variable name in method 'm' of class 'C'; it is the implicit receiver`) |
 | Empty class body | `class B extends A {}`, or a body that holds only comments: `class 'B' has no fields or methods: write 'class B extends A;' without a body`, with the header as written (`final`, type parameters and bounds, the superclass, the `is` list), at the `{` (a syntax error) |
-| `__init__` in the class body | `class A { fn __init__() { … } }`; it goes in `implement A { … }` |
-| Generic method in a class body | A class body's method declares type parameters of its own, `view fn map<U>(x: U) -> U` (a syntax error): `a class body's method cannot have type parameters of its own: its methods are virtual, and a generic method has no vtable slot; declare it in an 'implement' block, whose methods are called directly`; `__init__` and `__deinit__` take none either, in a class body or an `implement` block, each told by its own error (`'__init__' cannot have type parameters of its own: ...`) ([Generic Methods](13-generics.md#generic-methods)) |
-| `implement` method name taken | An `implement` method or `static fn` has the name of a method of the class or a superclass, or a subclass declares one with an `implement` method's name |
-| `implement` for another type | The block names a built-in type, an enum, or a class of another module |
+| `__init__` in the class body | `class A { fn __init__() { … } }`; it goes in `impl A { … }` |
+| Generic method in a class body | A class body's method declares type parameters of its own, `view fn map<U>(x: U) -> U` (a syntax error): `a class body's method cannot have type parameters of its own: its methods are virtual, and a generic method has no vtable slot; declare it in an 'impl' block, whose methods are called directly`; `__init__` and `__deinit__` take none either, in a class body or an `impl` block, each told by its own error (`'__init__' cannot have type parameters of its own: ...`) ([Generic Methods](13-generics.md#generic-methods)) |
+| `impl` method name taken | An `impl` method or `static fn` has the name of a method of the class or a superclass, or a subclass declares one with an `impl` method's name |
+| `impl` for another type | The block names a built-in type, an enum, or a class of another module |

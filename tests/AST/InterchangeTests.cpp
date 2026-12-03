@@ -1097,7 +1097,7 @@ TEST(ASTInterchange, ParamModes) {
   {
     std::ofstream(path) << "fn bump(n: inout int, by: view int, k: int) { }\n"
                            "class C;\n"
-                           "implement C { fn __init__(n: view int) { } }\n";
+                           "impl C { fn __init__(n: view int) { } }\n";
   }
   ASSERT_EQ(driver.parseFile(path.string()), 0);
   std::filesystem::remove(path);
@@ -1461,7 +1461,7 @@ TEST(ASTInterchange, OnlyATypeArmAndAWildcardArmHaveABinding) {
 
 // A NAME is what the grammar writes where it stands (docs/grammar.md
 // sections 1 and 5): an identifier, not a keyword; a qualified name only
-// for a callee, a type, an enum, a superclass, an `implement`'s type and an
+// for a callee, a type, an enum, a superclass, an `impl`'s type and an
 // import's base; `typeof(x)` only as an untyped parameter's type; and a
 // tuple index only as an assigned field.  `a b`, `io::x` and `../..` were
 // read, and a plugin could name what no program can (`$::m::_f`).  The
@@ -1850,7 +1850,7 @@ TEST(ASTInterchange, WriteRefusesACheckedAST) {
 
 } // namespace
 
-// An `implement` block (#216) is (impl "Type" (methods FN...)); a `static fn`
+// An `impl` block (#216) is (impl "Type" (methods FN...)); a `static fn`
 // ends with (qual static), as a `view fn` ends with (qual view).
 // Function types (`fn-type`, with each parameter's mode), lambdas
 // (`lambda`) and calls of function values that are not named
@@ -1957,7 +1957,7 @@ TEST(Interchange, TraitsRoundTrip) {
       ("paykan_interchange_trait_" + std::to_string(::getpid()) + ".pkn");
   {
     std::ofstream(path) << "trait Into<T> { view fn into() -> T; fn f(); }\n"
-                           "implement Into<int> for A {\n"
+                           "impl Into<int> for A {\n"
                            "  view fn into() -> int { return 1; }\n"
                            "}\n"
                            "fn show<T is Showable and Into<int>, U>(x: T) {}\n"
@@ -2022,12 +2022,12 @@ TEST(Interchange, ImplBlockRoundTrips) {
       ("paykan_interchange_impl_" + std::to_string(::getpid()) + ".pkn");
   {
     std::ofstream(path) << "class A { n: int; }\n"
-                           "implement A {\n"
+                           "impl A {\n"
                            "  view fn read() -> int { return self.n; }\n"
                            "  static fn make() -> A { return A(); }\n"
                            "}\n"
-                           "implement Showable for Pair<K, V>;\n"
-                           "implement !Sendable for A;\n";
+                           "impl Showable for Pair<K, V>;\n"
+                           "impl !Sendable for A;\n";
   }
   ASSERT_EQ(driver.parseFile(path.string()), 0);
   std::filesystem::remove(path);
@@ -2035,7 +2035,7 @@ TEST(Interchange, ImplBlockRoundTrips) {
   EXPECT_NE(text.find("(impl @2:1-5:2 \"A\"\n      (methods"),
             std::string::npos)
       << text;
-  // `implement !Sendable for A;` (#378): (not TRAIT) where (for TRAIT) goes.
+  // `impl !Sendable for A;` (#378): (not TRAIT) where (for TRAIT) goes.
   EXPECT_NE(text.find("\"A\"\n      (not"), std::string::npos) << text;
   EXPECT_NE(text.find("(qual static)"), std::string::npos) << text;
   EXPECT_NE(text.find("\"Pair\"\n      (type-params \"K\" \"V\")\n      (for"),
@@ -2099,7 +2099,7 @@ TEST(Interchange, ModulePrivateInitializerRoundTrips) {
       ("paykan_interchange_init_" + std::to_string(::getpid()) + ".pkn");
   {
     std::ofstream(path) << "class A { n: int; }\n"
-                           "implement A {\n"
+                           "impl A {\n"
                            "  fn ___init__(n: int) { self.n = n; }\n"
                            "}\n";
   }
@@ -2231,7 +2231,7 @@ TEST(Interchange, NativeSymbolIsACIdentifier) {
 }
 
 // As in the recursive-descent grammar, only a top-level function is native
-// and only an `implement` block's method is a `static fn`: a class body's
+// and only an `impl` block's method is a `static fn`: a class body's
 // method with either is not read as a pure virtual or a virtual method.
 TEST(Interchange, NativeAndStaticOnlyWhereTheGrammarHasThem) {
   struct Case {
@@ -2240,7 +2240,7 @@ TEST(Interchange, NativeAndStaticOnlyWhereTheGrammarHasThem) {
   };
   const char *const kNative = "function 'g' has (native ...) for its body: "
                               "only a top-level function can (a 'native fn')";
-  const char *const kStatic = "has (qual static): only an 'implement' block's "
+  const char *const kStatic = "has (qual static): only an 'impl' block's "
                               "method can (a 'static fn')";
   const Case cases[] = {
       {"(paykan-ast 1 (unit (class \"A\" \"\" (type-params) (fields) "
@@ -2285,9 +2285,9 @@ TEST(Interchange, NativeAndStaticOnlyWhereTheGrammarHasThem) {
       << error;
 }
 
-// A free function, an `implement` block's method and a `static fn` are generic,
+// A free function, an `impl` block's method and a `static fn` are generic,
 // as the grammar has it (#353).  A class body's method (pure virtual or
-// not), a constructor, a deinitializer and a method of an `implement ... for`
+// not), a constructor, a deinitializer and a method of an `impl ... for`
 // block with type parameters of their own get the recursive-descent
 // frontend's errors, the constructor's and the deinitializer's wherever
 // they are declared.
@@ -2340,7 +2340,7 @@ TEST(Interchange, WhichFunctionsAreGeneric) {
     EXPECT_NE(error.find(c.Error), std::string::npos) << c.Text << "\n"
                                                       << error;
   }
-  // An `implement` block's method and `static fn` have their own, next to a
+  // An `impl` block's method and `static fn` have their own, next to a
   // generic type's; a free function's are its own.
   ast::ASTContext ctx;
   std::string error;
@@ -2571,9 +2571,9 @@ TEST(ASTInterchange, DeclarationsWithoutABodyRoundTrip) {
                             "class A { n: int; }\n"
                             "class B extends A;\n"
                             "class Box<T> { v: T; }\n"
-                            "implement Tag for B;\n"
-                            "implement Keyed<int> for A;\n"
-                            "implement Cloneable for Box<T is Cloneable>;\n"
+                            "impl Tag for B;\n"
+                            "impl Keyed<int> for A;\n"
+                            "impl Cloneable for Box<T is Cloneable>;\n"
                             "fn main() -> int { return 0; }\n");
   ASSERT_NE(parsed, nullptr);
   const std::string text = write(*parsed->getRoot());
@@ -2583,8 +2583,8 @@ TEST(ASTInterchange, DeclarationsWithoutABodyRoundTrip) {
         "      (methods))",
         "(class @4:1-4:19 \"B\" \"A\"\n      (type-params)\n      (fields)\n"
         "      (methods))",
-        "(impl @6:1-6:21 \"B\"\n      (for\n"
-        "        (named-type @6:11-6:14 \"Tag\"))\n      (methods))"})
+        "(impl @6:1-6:16 \"B\"\n      (for\n"
+        "        (named-type @6:6-6:9 \"Tag\"))\n      (methods))"})
     EXPECT_NE(text.find(form), std::string::npos) << form << "\n" << text;
   ast::ASTContext ctx;
   std::string error;
@@ -2604,9 +2604,9 @@ TEST(ASTInterchange, TheListsBlocksAreNotWritten) {
   auto parsed = parseSource("trait Named { view fn name() -> Str; }\n"
                             "trait Marker;\n"
                             "class A is Named and Marker { n: int; }\n"
-                            "implement A { view fn name() -> Str => \"a\"; }\n"
+                            "impl A { view fn name() -> Str => \"a\"; }\n"
                             "struct S is Marker and Copyable { x: int; }\n"
-                            "implement Marker for A;\n"
+                            "impl Marker for A;\n"
                             "fn main() -> int { return 0; }\n");
   ASSERT_NE(parsed, nullptr);
   std::ostringstream diags;

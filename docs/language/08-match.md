@@ -218,7 +218,7 @@ class Task {
   }
 }
 
-implement Task {
+impl Task {
   fn __init__(title: Str, priority: Priority) {
     self.title = move title;
     self.done = False;
@@ -305,11 +305,11 @@ subclass does **not** match a base-class arm:
 
 ```pkn
 class Animal;
-implement Animal { fn __init__() {} }
+impl Animal { fn __init__() {} }
 class Dog extends Animal;
-implement Dog { fn __init__() { __super__(); } }
+impl Dog { fn __init__() { __super__(); } }
 class Labrador extends Dog;
-implement Labrador { fn __init__() { __super__(); } }
+impl Labrador { fn __init__() { __super__(); } }
 
 e: Animal = Labrador();
 match e {
@@ -617,9 +617,9 @@ binding's last use in the arm, or when the arm ends before then, whichever way i
 import ::io;
 
 class Animal { n: int; }
-implement Animal { fn __init__(n: int) { self.n = n; } }
+impl Animal { fn __init__(n: int) { self.n = n; } }
 class Dog extends Animal;
-implement Dog { fn __init__(n: int) { __super__(n); } }
+impl Dog { fn __init__(n: int) { __super__(n); } }
 
 fn main() -> int {
   a: mutable Animal = Dog(1);

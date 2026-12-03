@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Parsa Bagheri
 // SPDX-License-Identifier: Apache-2.0
 // Codegen / E2E tests for structs (docs/language/11-structs.md): values held
-// in place with named fields, assigned in place, with methods from an
-// `implement` block whose `self` is the receiver's storage.  Every runtime test
-// runs under the tracking allocator and asserts zero live heap blocks
-// afterwards, so each case checks both the observable output and that every
-// reference a struct holds is released exactly once.
+// in place with named fields, assigned in place, with methods from an `impl`
+// block whose `self` is the receiver's storage.  Every runtime test runs
+// under the tracking allocator and asserts zero live heap blocks afterwards,
+// so each case checks both the observable output and that every reference a
+// struct holds is released exactly once.
 
 #include "CodeGenTestUtils.h"
 #include "Names.h"
@@ -158,7 +158,7 @@ TEST(Struct, MethodsChangeTheReceiverInPlace) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     struct Counter { n: int; name: Str; }
-    implement Counter {
+    impl Counter {
       fn __init__(name: Str) { self.n = 0; self.name = move name; }
       fn tick() { self.n = self.n + 1; }
       view fn get() -> int { return self.n; }
@@ -207,22 +207,22 @@ TEST(Struct, ImplBlocksTraitsAndGenerics) {
   auto r = compileAndRun(R"(import ::io;
     struct Point { x: int; y: int; }
     class Holder { p: Point; }
-    implement Point {
+    impl Point {
       fn __init__(x: int, y: int) { self.x = x; self.y = y; }
       static fn origin() -> Point { return Point(0, 0); }
       view fn sum() -> int { return self.x + self.y; }
       fn shift(d: int) { self.x = self.x + d; self.y = self.y + d; }
       view fn moved(d: int) -> Point { q = self; q.shift(d); return q; }
     }
-    implement Hashable for Point { view fn hash() -> int { return (self.x * 31 + self.y).hash(); } }
+    impl Hashable for Point { view fn hash() -> int { return (self.x * 31 + self.y).hash(); } }
     trait Named { view fn name() -> Str; }
-    implement Named for Point { view fn name() -> Str { return "Point"; } }
+    impl Named for Point { view fn name() -> Str { return "Point"; } }
     fn show<T is Showable>(x: view T) -> Str { return x.toString(); }
     fn twice<T is ValueType and Copyable>(x: T) -> (T, T) { return (x, x); }
     fn greet<T is Named>(x: view T) -> Str { return x.name(); }
     fn hashOf<T is Hashable>(x: view T) -> bool { return x.hash() == x.hash(); }
     class Box<T> { v: T; view fn get() -> view T { return self.v; } fn set(v: T) { self.v = move v; } }
-    implement Box<T> { fn __init__(v: T) { self.v = move v; } }
+    impl Box<T> { fn __init__(v: T) { self.v = move v; } }
     fn pick<T>(first: bool, a: T, b: T) -> T { return if first then a else b; }
     fn main() -> int {
       p = Point(1, 2);
@@ -279,7 +279,7 @@ TEST(Struct, FieldsOfTemporariesAndElementsAreReleased) {
   LeakGuard g;
   auto r = compileAndRun(R"(
     class Node { n: int; }
-    implement Cloneable for Node;
+    impl Cloneable for Node;
     struct P { node: Node; name: Str; }
     fn mk(i: int) -> P { return P(Node(i), "p" + Str(i)); }
     fn main() -> int {
@@ -307,22 +307,22 @@ TEST(Struct, GenericStructsInstantiateLikeClasses) {
   auto r = compileAndRun(R"(import ::io;
     import ::memory as mem;
     struct Pair<A, B> { a: A; b: B; }
-    implement Pair<A, B> {
+    impl Pair<A, B> {
       view fn first() -> view A { return self.a; }
       fn swapWith(other: inout Pair<A, B>) { mem::swap(self.a, other.a); }
       fn flipped() -> Pair<B, A> { return Pair<B, A>(self.b.clone(), self.a.clone()); }
     }
     struct Box<T> { v: T; }
-    implement Box<T> {
+    impl Box<T> {
       fn __init__(v: T) { self.v = move v; }
       fn set(v: T) { self.v = move v; }
       view fn get() -> view T { return self.v; }
     }
-    implement Hashable for Box<T> { view fn hash() -> int { return 7; } }
+    impl Hashable for Box<T> { view fn hash() -> int { return 7; } }
     trait Named { view fn name() -> Str; }
-    implement Named for Pair<A, B> { view fn name() -> Str { return "pair"; } }
+    impl Named for Pair<A, B> { view fn name() -> Str { return "pair"; } }
     class Holder<T> { p: Pair<T, Str>; }
-    implement Holder<T> { fn __init__(x: T) { self.p = Pair<T, Str>(move x, "h"); } }
+    impl Holder<T> { fn __init__(x: T) { self.p = Pair<T, Str>(move x, "h"); } }
     fn sumInts(p: view Pair<int, int>) -> int { return p.a + p.b; }
     fn firstOf<A, B>(p: view Pair<A, B>) -> view A { return p.a; }
     fn mkBox<T>(v: T) -> Box<T> { return Box(move v); }
@@ -364,9 +364,9 @@ TEST(Struct, GenericStructsHoldingReferencesAreReleased) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     class Node { n: int; view fn toString() -> Str { return "N" + Str(self.n); } }
-    implement Cloneable for Node;
+    impl Cloneable for Node;
     struct Slot<T> { v: T; label: Str; }
-    implement Slot<T> { fn put(v: T) { self.v = move v; } }
+    impl Slot<T> { fn put(v: T) { self.v = move v; } }
     struct Two<A, B> { a: Slot<A>; b: Slot<B>; }
     fn mk(i: int) -> Slot<Node> { return Slot<Node>(Node(i), "s" + Str(i)); }
     fn main() -> int {
@@ -402,12 +402,12 @@ TEST(Struct, GenericStructsImportedFromAnotherModule) {
   std::filesystem::create_directories(tmpDir);
   writeTempFile(tmpDir, "lib/gen.pkn", R"(
 struct Pair<A, B> { a: A; b: B; }
-implement Pair<A, B> {
+impl Pair<A, B> {
   view fn first() -> view A { return self.a; }
   fn bump(d: int) { self.a = self.a.clone(); }
 }
 struct Box<T> { v: T; }
-implement Box<T> { fn __init__(v: T) { self.v = move v; } view fn get() -> view T { return self.v; } }
+impl Box<T> { fn __init__(v: T) { self.v = move v; } view fn get() -> view T { return self.v; } }
 fn mk() -> Pair<int, Str> { return Pair<int, Str>(41, "x"); }
 fn boxed<T>(v: T) -> Box<T> { return Box<T>(move v); }
 )");
@@ -441,7 +441,7 @@ TEST(Struct, ImportedFromAnotherModule) {
   std::filesystem::create_directories(tmpDir);
   writeTempFile(tmpDir, "geo/shapes.pkn", R"(
 struct Point { x: int; y: int; }
-implement Point {
+impl Point {
   fn __init__(x: int, y: int) { self.x = x; self.y = y; }
   static fn origin() -> Point { return Point(0, 0); }
   view fn sum() -> int { return self.x + self.y; }
@@ -484,11 +484,11 @@ TEST(Struct, DeinitRunsWhereAValueIsDestroyed) {
   auto r = compileAndRun(R"(
 import ::io;
 struct Guard { id: int; tag: Str; }
-implement Guard {
+impl Guard {
   fn __deinit__() { io::println("release " + Str(self.id) + self.tag); }
 }
 struct Pair { a: Guard; b: Guard; }
-implement Pair { fn __deinit__() { io::println("pair of " + Str(self.a.id)); } }
+impl Pair { fn __deinit__() { io::println("pair of " + Str(self.a.id)); } }
 class Holder { g: Guard; o: Guard?; }
 fn make(i: int) -> Guard { return Guard(i, "!"); }
 fn main() -> int {
@@ -537,7 +537,7 @@ TEST(Struct, DeinitFollowsAMovedValue) {
 import ::io;
 import ::memory as mem;
 struct Guard { id: int; }
-implement Guard { fn __deinit__() { io::println("release " + Str(self.id)); } }
+impl Guard { fn __deinit__() { io::println("release " + Str(self.id)); } }
 class Holder { g: Guard; o: Guard?; }
 enum Slot { Empty, Full(g: Guard, n: int) }
 fn make(i: int) -> Guard { let g = Guard(i); return g; }
@@ -597,7 +597,7 @@ TEST(Struct, DeinitOrderIsTheReverseOfDeclaration) {
 import ::io;
 class Loud { name: Str; fn __deinit__() { io::println("object " + self.name); } }
 struct Val { name: Str; }
-implement Val { fn __deinit__() { io::println("value " + self.name); } }
+impl Val { fn __deinit__() { io::println("value " + self.name); } }
 fn main() -> int {
   let a = Loud("a");
   let b = Val("b");
@@ -627,7 +627,7 @@ TEST(Struct, DeinitAndMatchBindings) {
   auto r = compileAndRun(R"(
 import ::io;
 struct Guard { id: int; }
-implement Guard { fn __deinit__() { io::println("release " + Str(self.id)); } }
+impl Guard { fn __deinit__() { io::println("release " + Str(self.id)); } }
 class Holder { o: Guard?; }
 enum Slot { Empty, Full(g: Guard, n: int) }
 fn bump(g: inout Guard) { g.id = g.id + 100; }
@@ -675,7 +675,7 @@ TEST(Struct, DeinitClonesAndWhatItReaches) {
 import ::io;
 class Board { top: Str; }
 struct Guard { id: int; b: shared mutable Board?; }
-implement Guard {
+impl Guard {
   fn __deinit__() {
     io::println("release " + Str(self.id));
     match self.b {
@@ -684,11 +684,11 @@ implement Guard {
     }
   }
 }
-implement Cloneable for Guard {
+impl Cloneable for Guard {
   view fn clone() -> Self { return Guard(self.id + 100, None); }
 }
 class Owner { g: Guard; gs: (Guard, int); }
-implement Cloneable for Owner;
+impl Cloneable for Owner;
 fn show(s: view Str, n: int) -> int { io::println(s + " / " + Str(n)); return n; }
 fn eat(g: Guard) -> int { return g.id; }
 fn mk(b: shared mutable Board, i: int) -> Guard { return Guard(i, b); }
@@ -722,7 +722,7 @@ TEST(Struct, DeinitFollowsAPartThatLeavesATemporary) {
   auto r = compileAndRun(R"pkn(
 import ::io;
 struct G { id: int; }
-implement G { fn __deinit__() { io::println("release " + Str(self.id)); } }
+impl G { fn __deinit__() { io::println("release " + Str(self.id)); } }
 struct H { g: G; n: int; }
 struct O { o: G?; n: int; }
 class C { f: G; }
@@ -777,7 +777,7 @@ import ::io;
 import ::memory as mem;
 class Reg { slot: G?; spare: G?; }
 struct G { r: shared mutable Reg; id: int; }
-implement G {
+impl G {
   fn __deinit__() {
     io::println("deinit " + Str(self.id));
     if self.id == 1 {
@@ -840,10 +840,10 @@ TEST(Struct, DeinitWaitsForAMatchThatLooksAtIt) {
   auto r = compileAndRun(R"pkn(
 import ::io;
 struct Lock { name: Str; }
-implement Lock { fn __deinit__() { io::println("unlock " + self.name); } }
+impl Lock { fn __deinit__() { io::println("unlock " + self.name); } }
 struct H { o: Lock?; n: int; }
 class Session { held: Lock?; }
-implement Session { view fn me() -> view Session { return self; } }
+impl Session { view fn me() -> view Session { return self; } }
 fn mkh(s: Str) -> H { return H(Lock(move s), 0); }
 fn mks(s: Str) -> shared mutable Session { return Session(Lock(move s)); }
 fn part(h: view H) -> view Lock? { return h.o; }
@@ -921,7 +921,7 @@ TEST(Struct, AFileIsClosedWhereItIsDestroyed) {
   LeakGuard g;
   auto r = runWithScratchFiles(std::string(kFileText) + R"(
 class Log { out: io::File; lines: int; }
-implement Log {
+impl Log {
   fn add(s: view Str) { self.out.write(s); self.lines = self.lines + 1; }
 }
 

@@ -57,7 +57,7 @@ TEST(ViewFn, SelfIsReadOnly) {
   fn tick() { self.k = self.k + 1; }
 }
 
-implement Child {
+impl Child {
   fn __init__() { self.k = 0; }
 }
 class Counter {
@@ -80,7 +80,7 @@ class Counter {
   }
 }
 
-implement Counter {
+impl Counter {
   fn __init__() { self.n = 0; self.c = Child(); self.xs = [1]; }
 }
 fn bump(n: inout int) { n = n + 1; }
@@ -128,7 +128,7 @@ class Sub extends Base {
   fn show() -> Str { return "s"; }
 }
 class Pt { x: int; }
-implement Pt { view fn __init__() { self.x = 0; } }
+impl Pt { view fn __init__() { self.x = 0; } }
 view fn free() { }
 class Shape { view fn toString() -> Str { return "s"; } }
 class Bad { fn toString() -> Str { return "b"; } }
@@ -141,7 +141,7 @@ fn main() -> int { return 0; }
                 "method it overrides may change 'self'",
                 ":7:3: error: override of 'show' must be a 'view fn', like "
                 "the method it overrides",
-                ":10:16: error: '__init__' cannot be a 'view fn': it sets up "
+                ":10:11: error: '__init__' cannot be a 'view fn': it sets up "
                 "'self'",
                 ":11:1: error: only a method can be a 'view fn': 'free' is a "
                 "free function, with no 'self'",
@@ -159,7 +159,7 @@ TEST(ViewFn, LetCanCallAnyMethod) {
   view fn get() -> int { return self.n; }
 }
 
-implement Counter {
+impl Counter {
   fn __init__() { self.n = 0; }
 }
 fn main() -> int {
@@ -185,14 +185,14 @@ TEST(ViewFn, CallableOnAView) {
   view fn toString() -> Str { return "c" + Str(self.n); }
 }
 
-implement Counter {
+impl Counter {
   fn __init__() { self.n = 0; }
 }
 class Fast extends Counter {
   view fn get() -> int { return 2 * self.n; }
 }
 
-implement Fast {
+impl Fast {
   fn __init__() { __super__(); }
 }
 fn show(c: view Counter, f: view Fast) -> int {
@@ -226,18 +226,18 @@ TEST(ViewFn, WarnsWhenSelfNeverChanges) {
   view fn done() -> int { return self.w; } fn sized() -> int { return twiceOf(self.w); }
 }
 
-implement Shape {
+impl Shape {
   fn __init__() { self.w = 2; }
 }
 class Square extends Shape {
   fn hook() -> int { self.w = 0; return 1; }
 }
 
-implement Square {
+impl Square {
   fn __init__() { __super__(); }
 }
 class Box<T is Copyable> { v: T; n: int; fn get() -> T { return self.v; } fn count() -> int { return self.n; } }
-implement Box<T> { fn __init__(v: T) { self.v = move v; self.n = 1; } }
+impl Box<T> { fn __init__(v: T) { self.v = move v; self.n = 1; } }
 fn main() -> int {
   b: mutable = Box<int>(1);
   c: mutable = Box<bool>(True);
@@ -273,12 +273,12 @@ fn twiceOf(n: int) -> int { return 2 * n; }
 // method's instance, made in a body, as well).
 TEST(ViewFn, TheWarningsComeInTheOrderOfTheSource) {
   auto r = semaCheck(R"(class C { n: int; }
-implement C {
+impl C {
   fn b() -> int { return self.n; }
   fn a() -> int { return self.b(); }
 }
 class Box<T> { v: T; }
-implement Box<T> { fn size<U>(u: view U) -> int { return 1; } }
+impl Box<T> { fn size<U>(u: view U) -> int { return 1; } }
 fn main() -> int {
   x: mutable = C(1);
   b: mutable = Box<int>(1);
@@ -289,7 +289,7 @@ fn main() -> int {
   size_t at = 0;
   for (const char *warned : {":3:3: warning: 'b' never changes 'self'",
                              ":4:3: warning: 'a' never changes 'self'",
-                             ":7:20: warning: 'size' never changes 'self'"}) {
+                             ":7:15: warning: 'size' never changes 'self'"}) {
     const size_t next = r.Diagnostics.find(warned);
     ASSERT_NE(next, std::string::npos) << warned << "\n" << r.Diagnostics;
     EXPECT_GE(next, at) << warned << "\n" << r.Diagnostics;
@@ -311,11 +311,10 @@ TEST(ViewFn, AGenericMethodIsWarnedAboutForEveryInstance) {
   const std::string boxes =
       "import ::io;\n"
       "struct Box<T is Copyable> { v: T; n: int; }\n"
-      "implement Box<T> { fn get() -> T => self.v; fn count() -> int => "
-      "self.n; "
+      "impl Box<T> { fn get() -> T => self.v; fn count() -> int => self.n; "
       "fn first() -> T => self.get(); }\n"
       "class Cell<T is Copyable> { v: T; fn get() -> T { return self.v; } }\n"
-      "implement Cell<T> { fn __init__(v: T) { self.v = move v; } }\n"
+      "impl Cell<T> { fn __init__(v: T) { self.v = move v; } }\n"
       "struct Pt { x: int; }\n";
   const std::string warning = "never changes 'self': make it a 'view fn'";
   auto both = semaCheck(
@@ -329,7 +328,7 @@ TEST(ViewFn, AGenericMethodIsWarnedAboutForEveryInstance) {
   EXPECT_TRUE(both.Ok) << both.Diagnostics;
   EXPECT_EQ(both.Diagnostics.find("'get' " + warning), std::string::npos)
       << both.Diagnostics;
-  EXPECT_NE(both.Diagnostics.find(":3:45: warning: 'count' " + warning),
+  EXPECT_NE(both.Diagnostics.find(":3:40: warning: 'count' " + warning),
             std::string::npos)
       << both.Diagnostics;
   EXPECT_EQ(both.Diagnostics.find("'count' never"),
@@ -345,7 +344,7 @@ TEST(ViewFn, AGenericMethodIsWarnedAboutForEveryInstance) {
     EXPECT_EQ(ints.Diagnostics.find(quiet + warning), std::string::npos)
         << quiet << "\n"
         << ints.Diagnostics;
-  EXPECT_NE(ints.Diagnostics.find(":3:45: warning: 'count' " + warning),
+  EXPECT_NE(ints.Diagnostics.find(":3:40: warning: 'count' " + warning),
             std::string::npos)
       << ints.Diagnostics;
   // Nor when it keeps that part in a local, an array or a tuple, which a
@@ -353,7 +352,7 @@ TEST(ViewFn, AGenericMethodIsWarnedAboutForEveryInstance) {
   // read-only in 'view fn kept'; it cannot be stored").
   auto stores = semaCheck(
       "struct Box<T is Copyable> { v: T; n: int; }\n"
-      "implement Box<T> {\n"
+      "impl Box<T> {\n"
       "  fn kept() -> T { let x = self.v; return x; }\n"
       "  fn put() -> T { x = self.v; return x; }\n"
       "  fn both() -> int { let a = [self.v, self.v]; return 2; }\n"
@@ -383,7 +382,7 @@ TEST(ViewFn, AGenericMethodIsWarnedAboutForEveryInstance) {
   std::filesystem::remove_all(dir);
   writeModule(dir, "box.pkn",
               "struct Box<T is Copyable> { v: T; n: int; }\n"
-              "implement Box<T> { fn get() -> T => self.v; "
+              "impl Box<T> { fn get() -> T => self.v; "
               "fn count() -> int => self.n; }\n"
               "fn useIt() -> int { b = Box<int>(1, 2); "
               "return b.get() + b.count(); }\n");
@@ -399,15 +398,14 @@ TEST(ViewFn, AGenericMethodIsWarnedAboutForEveryInstance) {
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
   EXPECT_EQ(r.Diagnostics.find("'get' " + warning), std::string::npos)
       << r.Diagnostics;
-  EXPECT_NE(r.Diagnostics.find("box.pkn:2:45: warning: 'count' " + warning),
+  EXPECT_NE(r.Diagnostics.find("box.pkn:2:40: warning: 'count' " + warning),
             std::string::npos)
       << r.Diagnostics;
   // Likewise for a `get` that keeps it in a local first.
-  writeModule(
-      dir, "kept.pkn",
-      "struct Box<T is Copyable> { v: T; }\n"
-      "implement Box<T> { fn get() -> T { let x = self.v; return x; } }\n"
-      "fn useIt() -> int { b = Box<int>(1); return b.get(); }\n");
+  writeModule(dir, "kept.pkn",
+              "struct Box<T is Copyable> { v: T; }\n"
+              "impl Box<T> { fn get() -> T { let x = self.v; return x; } }\n"
+              "fn useIt() -> int { b = Box<int>(1); return b.get(); }\n");
   r = semaCheckPath(
       writeModule(dir, "main2.pkn",
                   "import ::io;\nimport kept;\n"
@@ -430,15 +428,15 @@ TEST(ViewFn, AGenericMethodIsWarnedAboutForEveryInstance) {
 TEST(ViewFn, TheWarningsComeInSourceOrder) {
   auto r = semaCheck(R"(class Late { n: int; }
 class Early { n: int; }
-implement Early {
+impl Early {
   fn zeta() -> int { return self.n; }
   fn alpha() -> int { return self.n; }
 }
 class Bag<T> { v: T; n: int; }
-implement Bag<T> {
+impl Bag<T> {
   fn size<U>(u: view U) -> int { return self.n; }
 }
-implement Late {
+impl Late {
   fn mid() -> int { return self.n; }
 }
 fn main() -> int {
@@ -463,7 +461,7 @@ fn main() -> int {
       << r.Diagnostics;
 }
 
-// Two `implement` blocks may give one name under different bounds: two
+// Two `impl` blocks may give one name under different bounds: two
 // declarations, each warned about once for the instances that have it
 // (`Two<float>` and `Two<Pt>` the first `which`, `Two<Str>` the second),
 // whichever instance is made first, and each on its own: the second `tick`
@@ -471,23 +469,23 @@ fn main() -> int {
 // the first `peek` is a `view fn` already.
 TEST(ViewFn, EachBlockGivingANameIsWarnedAboutOnItsOwn) {
   auto r = semaCheck(R"(class Two<T> { v: T; n: int; }
-implement Two<T is Copyable> {
+impl Two<T is Copyable> {
   fn which() -> int { return self.n; }
   fn tick() -> int { self.n = self.n + 1; return self.n; }
   fn size<U>(u: view U) -> int { return self.n; }
   view fn peek() -> int { return self.n; }
 }
-implement Two<T is Hashable> {
+impl Two<T is Hashable> {
   fn which() -> int { return self.n + 1; }
   fn tick() -> int { return self.n; }
   fn size<U>(u: view U) -> int { return self.n + 1; }
   fn peek() -> int { return self.n + 1; }
 }
 struct Pair<T> { v: T; n: int; }
-implement Pair<T is Copyable> {
+impl Pair<T is Copyable> {
   fn which() -> int { return self.n; }
 }
-implement Pair<T is Hashable> {
+impl Pair<T is Hashable> {
   fn which() -> int { return self.n + 1; }
 }
 struct Pt { x: int; }
@@ -537,44 +535,44 @@ TEST(ViewFn, AMethodThatMeetsARequirementKeepsItsMarker) {
   auto r = semaCheck(R"(trait Named { fn name() -> int; }
 trait Conv<U> { fn conv() -> U; }
 class C { n: int; }
-implement Named for C {
+impl Named for C {
   fn name() -> int { return self.n; }
 }
 struct S { n: int; }
-implement Named for S {
+impl Named for S {
   fn name() -> int { return self.n; }
 }
-implement Conv<int> for S {
+impl Conv<int> for S {
   fn conv() -> int { return self.n; }
 }
-implement S {
+impl S {
   fn extra() -> int { return self.name() + self.n; }
   fn plain() -> int { return self.n; }
 }
 class Base { n: int; fn name() -> int { return self.n; } fn other() -> int { return self.n; } }
 class Kid extends Base;
-implement Named for Kid;
+impl Named for Kid;
 class Two<T> { v: T; n: int; }
-implement Two<T is Copyable> {
+impl Two<T is Copyable> {
   fn name() -> int { self.n = self.n + 1; return self.n; }
   fn label() -> int { return self.n; }
 }
-implement Named for Two<T is Hashable> {
+impl Named for Two<T is Hashable> {
   fn name() -> int { return self.n; }
 }
-implement Two<T is Hashable> {
+impl Two<T is Hashable> {
   fn label() -> int { return self.name(); }
 }
 struct Pair<T> { v: T; n: int; }
-implement Pair<T is Copyable> {
+impl Pair<T is Copyable> {
   fn name() -> int { return self.n; }
 }
-implement Named for Pair<T is Hashable> {
+impl Named for Pair<T is Hashable> {
   fn name() -> int { return self.n + 1; }
 }
 class Root { n: int; fn name() -> int { return self.n; } }
 class Leaf<T> extends Root { v: T; }
-implement Named for Leaf<T>;
+impl Named for Leaf<T>;
 fn main() -> int {
   c: mutable = C(1);
   s = S(2);
@@ -619,10 +617,10 @@ TEST(ViewFn, AcrossModules) {
               "class P { n: int;\n"
               "  view fn get() -> int { return self.n; }\n"
               "  fn set(v: int) { self.n = v; } }\n"
-              "implement P { fn __init__() { self.n = 0; } }\n");
+              "impl P { fn __init__() { self.n = 0; } }\n");
   auto r = semaCheckPath(writeModule(dir, "main.pkn", R"(import base;
 class Q extends base::P { fn get() -> int { return 1; } }
-implement Q { fn __init__() { __super__(); } }
+impl Q { fn __init__() { __super__(); } }
 fn main() -> int {
   let p: mutable base::P = base::P();
   p.set(2);
@@ -654,7 +652,7 @@ TEST(ViewFn, ASharedFnHandsOnSelf) {
 class Board { last: shared mutable Counter?; fn keep(c: shared mutable Counter) { self.last = c; } }
 fn look(c: shared Counter) -> int { return c.n; }
 trait Giver { shared fn give() -> shared mutable Counter; }
-implement Giver for Counter { shared fn give() -> shared mutable Counter { return self; } }
+impl Giver for Counter { shared fn give() -> shared mutable Counter { return self; } }
 class Fast extends Counter { shared fn add(by: int) -> shared mutable Counter { self.n = self.n + 2 * by; return self; } }
 fn main() -> int {
   let c: shared mutable = Counter(1);
@@ -715,9 +713,9 @@ fn main() -> int {
   auto decls = semaCheck(
       R"(class C { n: int; shared fn give() -> shared mutable C { return self; } fn plain() {} }
 class D extends C { fn give() -> shared mutable C { return C(1); } shared fn plain() {} }
-implement C { shared fn __init__(n: int) { self.n = n; } }
+impl C { shared fn __init__(n: int) { self.n = n; } }
 struct P { x: int; }
-implement P { shared fn s() {} }
+impl P { shared fn s() {} }
 shared fn free() {}
 fn main() -> int { return 0; })");
   EXPECT_FALSE(decls.Ok);
@@ -732,9 +730,8 @@ fn main() -> int { return 0; })");
              "override of 'plain' cannot be a 'shared fn': the method it "
              "overrides is not (a call of either takes its receiver as the "
              "overridden method says)"});
-  auto strct =
-      semaCheck("struct P { x: int; }\nimplement P { shared fn s() {} }\n"
-                "fn main() -> int { return 0; }");
+  auto strct = semaCheck("struct P { x: int; }\nimpl P { shared fn s() {} }\n"
+                         "fn main() -> int { return 0; }");
   EXPECT_FALSE(strct.Ok);
   expectAll(strct, {"a struct's method cannot be a 'shared fn': its 'self' is "
                     "the receiver's storage, a value, which is never shared"});

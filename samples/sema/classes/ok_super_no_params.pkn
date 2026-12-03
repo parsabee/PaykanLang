@@ -3,7 +3,7 @@
 // __init__ whenever the base declares an __init__ at all.
 class Base;
 
-implement Base {
+impl Base {
   fn __init__() { }
 }
 
@@ -11,7 +11,7 @@ class Child extends Base {
   x: int;
 }
 
-implement Child {
+impl Child {
   fn __init__(x: int) { __super__(); self.x = x; }
 }
 

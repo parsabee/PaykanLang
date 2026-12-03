@@ -165,10 +165,10 @@ private:
   // such a declaration's first token for the skip to consume.
   void skipToMemberBoundary();
   void skipToStatementBoundary();
-  /// At `class`, `trait` or a block's `implement`: a declaration that may
+  /// At `class`, `trait` or a block's `impl`: a declaration that may
   /// end in `;` in place of its body.
   bool atBodilessDeclStart();
-  /// At the start of such a declaration, or just after its `implement`.
+  /// At the start of such a declaration, or just after its `impl`.
   bool inBodilessDecl();
   /// Inside a block whose '{' was consumed: skip through its matching '}'.
   void skipPastMatchingBrace();
@@ -208,24 +208,24 @@ private:
   /// `extends lib::A`: the superclass's name, module path and all, into
   /// @p out (at `extends`).
   bool parseSuperclass(std::string &out);
-  /// At the word `implement`, where a declaration starts: it starts a block
-  /// that adds methods or a trait to a type (`implement Dog { ... }`,
-  /// `implement Named for Dog { ... }`).  It is an identifier everywhere
+  /// At the word `impl`, where a declaration starts: it starts a block
+  /// that adds methods or a trait to a type (`impl Dog { ... }`,
+  /// `impl Named for Dog { ... }`).  It is an identifier everywhere
   /// else.  With @p strict, only when a type's name or `!` follows, as
   /// error recovery wants it: a broken declaration's parameter or field
-  /// named `implement` is no block.
-  bool atWordImplement(bool strict = false);
+  /// named `impl` is no block.
+  bool atWordImpl(bool strict = false);
   /// Where a function is declared, which decides what follows its signature.
   enum class FuncKind {
     Free,        ///< a top-level `fn`: a body
     Native,      ///< `native fn`: `=` and its C symbol
     Requirement, ///< a trait's method: `;` instead of a body
     ClassMethod, ///< a class body's: a body, or `;` for a pure virtual one
-    ImplMethod,  ///< an `implement` block's method: a body
-    /// A method of an `implement Trait for` block: as ImplMethod, with no type
+    ImplMethod,  ///< an `impl` block's method: a body
+    /// A method of an `impl Trait for` block: as ImplMethod, with no type
     /// parameters of its own.
     TraitImplMethod,
-    StaticFn, ///< an `implement` block's `static fn`: a body
+    StaticFn, ///< an `impl` block's `static fn`: a body
   };
   ast::FuncDecl *parseFuncDecl(FuncKind kind = FuncKind::Free);
   /// Type parameters and, given @p bounds, their bounds (`T is Showable
@@ -287,7 +287,7 @@ private:
   /// place a type is written takes one.
   ast::Type *parseTypeAnnotation();
   /// A type without an error set: a qualifier's and `atomic`'s inner type,
-  /// a trait and an `implement` block's type.
+  /// a trait and an `impl` block's type.
   ast::Type *parsePlainAnnotation();
   ast::Type *parsePrimaryType();
   /// After the success @p success of a result (null for `! E`, whose

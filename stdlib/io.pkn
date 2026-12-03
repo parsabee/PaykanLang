@@ -83,7 +83,7 @@ struct File {
   __handle: int;
 }
 
-implement File {
+impl File {
   /// Made by `open` and `stdin` only: the initializer is the module's.
   fn ___init__(handle: int) { self.__handle = handle; }
   /// Closes the file (the process's standard input stays open).

@@ -4,7 +4,7 @@
 // (docs/language/05-classes.md, "Pure virtual methods").  A pure virtual
 // method is a vtable slot that the object's class fills: every call goes
 // through the vtable, from a variable of the abstract type, an array of
-// mixed subclasses and an `implement` method of the abstract class.  While a
+// mixed subclasses and an `impl` method of the abstract class.  While a
 // class's `__init__` runs the object is one of that class, so the abstract
 // class's `__init__` reaches the slot's own target, the trap.  Each program
 // runs with every frontend, prints what it should and leaves zero live heap
@@ -47,7 +47,7 @@ class Shape {
   view fn label() -> Str { return self.kind() + " " + self.name; }
 }
 
-implement Shape {
+impl Shape {
   fn __init__(name: Str) { self.name = move name; }
   view fn report() -> Str {
     return self.label() + ": " + Str(self.area()) + " / " +
@@ -61,7 +61,7 @@ class Polygon extends Shape {
   view fn perimeter() -> float { return float<int>(self.sides) * self.side; }
 }
 
-implement Polygon {
+impl Polygon {
   fn __init__(name: Str, sides: int, side: float) {
     __super__(move name);
     self.sides = sides;
@@ -74,7 +74,7 @@ class Square extends Polygon {
   view fn kind() -> Str { return "square"; }
 }
 
-implement Square {
+impl Square {
   fn __init__(name: Str, side: float) { __super__(move name, 4, side); }
 }
 
@@ -86,7 +86,7 @@ class Rect extends Shape {
   view fn kind() -> Str { return "rect"; }
 }
 
-implement Rect {
+impl Rect {
   fn __init__(name: Str, w: float, h: float) {
     __super__(move name);
     self.w = w;
@@ -143,8 +143,8 @@ fn main() -> int {
                             "square a\nrect b\nsquare c\ntotal 11\n");
 }
 
-// `report`, an `implement` method of the abstract class, and `label`, one of
-// its own virtual methods, call the pure ones through the vtable; so does a
+// `report`, an `impl` method of the abstract class, and `label`, one of its
+// own virtual methods, call the pure ones through the vtable; so does a
 // static function of the abstract class.
 TEST(PureVirtual, ImplMethodOfTheAbstractClassCallsPureOnes) {
   expectRunsOnEveryFrontend("Impl", R"(import ::io;
@@ -152,7 +152,7 @@ class Counter {
   n: int;
   fn step() -> int;
 }
-implement Counter {
+impl Counter {
   fn __init__() { self.n = 0; }
   fn run(times: int) -> int {
     i = 0;
@@ -191,7 +191,7 @@ class Shape {
   view fn kind() -> Str { return "shape"; }
   view fn area() -> float;
 }
-implement Shape {
+impl Shape {
   fn __init__() {
     self.tag = "";
     self.tag = "made as a " + self.kind();
@@ -203,7 +203,7 @@ class Square extends Shape {
   view fn kind() -> Str { return self.name + ""; }
   view fn area() -> float { return self.side * self.side; }
 }
-implement Square {
+impl Square {
   fn __init__(side: float) {
     __super__();
     self.side = side;
@@ -235,7 +235,7 @@ TEST(PureVirtual, AnInitCannotGiveSelfAway) {
   auto weak = compileAndRun(R"(
 class Panel { kid: weak Widget?; }
 class Widget { id: int; }
-implement Widget {
+impl Widget {
   fn __init__(p: shared mutable Panel) { self.id = 1; p.kid = self; }
 }
 fn main() -> int { p: shared mutable = Panel(None); w = Widget(p); return 0; }
@@ -249,9 +249,9 @@ fn main() -> int { p: shared mutable = Panel(None); w = Widget(p); return 0; }
       << weak.StdErr;
   auto r = compileAndRun(R"(
 class Panel { kid: Widget?; }
-implement Panel { fn add(w: Widget) { self.kid = move w; } }
+impl Panel { fn add(w: Widget) { self.kid = move w; } }
 class Widget { id: int; }
-implement Widget {
+impl Widget {
   fn __init__(p: shared mutable Panel) { self.id = 1; p.add(self); }
 }
 fn main() -> int { p: shared mutable = Panel(None); w = Widget(p); return 0; }
@@ -277,14 +277,14 @@ class Shape {
   n: int;
   view fn sides() -> int;
 }
-implement Shape {
+impl Shape {
   fn __init__() { self.n = 0; self.n = self.sides(); }
 }
 class Square extends Shape {
   label: Str;
   view fn sides() -> int { return self.label.len(); }
 }
-implement Square {
+impl Square {
   fn __init__() { __super__(); self.label = "four"; }
 }
 fn main() -> int { s = Square(); return s.n; }
@@ -310,7 +310,7 @@ class Shape {
   n: int;
   view fn sides() -> int;
 }
-implement Shape {
+impl Shape {
   fn __init__(b: shared mutable Board) { self.n = 0; b.s = self; }
 }
 fn main() -> int { return 0; }

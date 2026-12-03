@@ -889,8 +889,8 @@ private:
     const std::string *typeName = f.name("the type's name", NameKind::Path);
     if (!typeName)
       return nullptr;
-    // `implement Box<T>`: (type-params NAME...) after the type's name, a
-    // bounded one (`implement List<T is Cloneable>`) as (bound NAME TRAIT...).
+    // `impl Box<T>`: (type-params NAME...) after the type's name, a bounded
+    // one (`impl List<T is Cloneable>`) as (bound NAME TRAIT...).
     std::vector<const std::string *> params;
     TypeParamBounds bounds;
     if (f.nextIsList("type-params")) {
@@ -899,8 +899,8 @@ private:
       if (!typeParams(f, params, bounds))
         return nullptr;
     }
-    // `implement Showable for A`: (for TRAIT) after the type's name.
-    // `implement !Sendable for A`: (not TRAIT) in its place.
+    // `impl Showable for A`: (for TRAIT) after the type's name.
+    // `impl !Sendable for A`: (not TRAIT) in its place.
     Type *trait = nullptr;
     const bool negative = f.nextIsList("not");
     if (const SExpr *fl = f.optionalList(negative ? "not" : "for")) {
@@ -952,8 +952,8 @@ private:
   /// body goes and whether it may be a `static fn`.
   enum class FuncKind {
     Free,       ///< a top-level function: a block, or a native's C symbol
-    ImplMethod, ///< an `implement` block's method or `static fn`: a block
-    /// A method of an `implement ... for` block: as ImplMethod, with no type
+    ImplMethod, ///< an `impl` block's method or `static fn`: a block
+    /// A method of an `impl ... for` block: as ImplMethod, with no type
     /// parameters of its own.
     TraitImplMethod,
     Requirement, ///< a trait's method: `_`
@@ -1186,7 +1186,7 @@ private:
   /// A function declared as @p kind says.  Its body, and its `(qual
   /// static)`, are checked as the grammar's are (docs/grammar.md): only a
   /// top-level function is native, only a class's or a trait's method has
-  /// no body and only an `implement` block's method is a `static fn`.
+  /// no body and only an `impl` block's method is a `static fn`.
   FuncDecl *funcDecl(const SExpr &e, FuncKind kind = FuncKind::Free) {
     Fields f(*this, e);
     SourceLocation loc = f.location();
@@ -1272,7 +1272,7 @@ private:
     if (isStatic && kind != FuncKind::ImplMethod &&
         kind != FuncKind::TraitImplMethod)
       return fail(e, "function '" + *name +
-                         "' has (qual static): only an 'implement' block's "
+                         "' has (qual static): only an 'impl' block's "
                          "method can (a 'static fn')"),
              nullptr;
     // An `async fn` ends with `(async)` (the concurrency prototype).
@@ -1284,10 +1284,10 @@ private:
     const SExpr *shared = f.optionalList("shared");
     if (shared && !shared->Items.empty())
       return fail(*shared, "(shared) takes no fields"), nullptr;
-    // A free function, an `implement` block's method and a `static fn` are
+    // A free function, an `impl` block's method and a `static fn` are
     // generic, as the grammar has it (#353): a class body's method, a
-    // constructor, a deinitializer and an `implement ... for` block's method
-    // are not, the constructor and the deinitializer told by name first.
+    // constructor, a deinitializer and an `impl ... for` block's method are
+    // not, the constructor and the deinitializer told by name first.
     if (!tparams.empty()) {
       std::string_view why;
       if (kind != FuncKind::Free && *name == names::kMethodInit)

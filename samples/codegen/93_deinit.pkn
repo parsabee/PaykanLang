@@ -4,7 +4,7 @@
 //            own class first, then each superclass that declares one,
 //            while every field is still alive (a field's object is
 //            destroyed after); a class that declares none runs its
-//            superclass's; one in an `implement` block of a generic class; a
+//            superclass's; one in an `impl` block of a generic class; a
 //            `weak` reference to the object reads `None` there; an object
 //            dropped by an assignment runs it at the assignment.
 // expect-stdout: open log
@@ -62,7 +62,7 @@ class Cell<T> {
   v: T;
 }
 
-implement Cell<T> {
+impl Cell<T> {
   fn __deinit__() { io::println("cell"); }
 }
 

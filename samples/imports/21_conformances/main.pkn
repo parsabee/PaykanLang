@@ -1,6 +1,6 @@
 // OK: a type's conformance to `Hashable` crosses modules with it
 // (docs/language/06-traits.md, "Hashable"). lib::keys gives a struct, a
-// class, a private struct and two generic types an `implement Hashable for`
+// class, a private struct and two generic types an `impl Hashable for`
 // block; lib::mid returns keys' types and declares a subclass of CK, and
 // lib::m2 instantiates keys' generic types. Here they are HashMap and
 // HashSet keys and arguments of a `T is Hashable` function: reached directly
@@ -35,7 +35,7 @@ class Sub extends keys::CK {
   }
 }
 
-implement Sub {
+impl Sub {
   fn __init__(v: int) { __super__(v); }
 }
 
@@ -54,7 +54,7 @@ class Slots {
   o: Opt<keys::CK>;
 }
 
-implement Slots {
+impl Slots {
   fn __init__() {
     self.m = keys::Maybe::Just(keys::Key(4, 0));
     self.o = Opt::Some(keys::CK(5));

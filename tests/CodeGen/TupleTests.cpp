@@ -291,7 +291,7 @@ TEST(Tuple, TupleFieldInClass) {
       fn reset() { self.pair = (0, "zero"); }
     }
 
-    implement Holder {
+    impl Holder {
       fn __init__(p: (int, Str)) { self.pair = move p; }
     }
     fn main() -> int {
@@ -329,7 +329,7 @@ TEST(Tuple, ClassInstanceElements) {
       }
     }
 
-    implement Point {
+    impl Point {
       fn __init__(x: int, y: int) { self.x = x; self.y = y; }
     }
     struct PointRef { p: shared mutable Point; }
@@ -355,7 +355,7 @@ TEST(Tuple, EqualityIsElementWise) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     class Thing;
-    implement Thing { fn __init__() {} }
+    impl Thing { fn __init__() {} }
     fn main() -> int {
       a = (1, "s");
       b = (1, "s");
@@ -430,13 +430,13 @@ TEST(Tuple, LiteralsTakeTheDestinationsOptionalElementTypes) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     class Node { v: int; }
-    implement Node { fn __init__(v: int) { self.v = v; } }
+    impl Node { fn __init__(v: int) { self.v = v; } }
     class Holder {
       t: (Str, int?)[3];
       fn put(xs: (Str, int?)[3]) { self.t = move xs; }
     }
 
-    implement Holder {
+    impl Holder {
       fn __init__() { self.t = [("", None), ("", None), ("", None)]; }
     }
     fn which(n: view Node?) -> Str { match n { x: Node { return "node"; } None { return "none"; } } }
@@ -511,7 +511,7 @@ const char *const kNode = R"(
     v: int;
     view fn toString() -> Str { return "N" + Str<int>(self.v); }
   }
-  implement Node { fn __init__(v: int) { self.v = v; } }
+  impl Node { fn __init__(v: int) { self.v = v; } }
 )";
 } // namespace
 
@@ -583,7 +583,7 @@ TEST(Tuple, TupleFieldIsReleasedWithItsObject) {
       t: (Str, Node?);
       n: int;
     }
-    implement Holder { fn __init__(s: Str) { self.t = (move s, Node(1)); self.n = 0; } }
+    impl Holder { fn __init__(s: Str) { self.t = (move s, Node(1)); self.n = 0; } }
     fn make(s: Str) -> Holder {
       h: mutable = Holder(s + "!");
       h.t = (h.t.0 + "?", None);
@@ -725,7 +725,7 @@ TEST(Tuple, GenericClassOfATuple) {
       view fn get() -> view T { return self.item; }
       fn put(v: T) { self.item = move v; }
     }
-    implement Box<T> { fn __init__(v: T) { self.item = move v; } }
+    impl Box<T> { fn __init__(v: T) { self.item = move v; } }
     fn main() -> int {
       b: mutable = Box<(Str, int)>(("a" + "b", 1));
       io::println(b.get());
@@ -819,7 +819,7 @@ TEST(Tuple, ReturnedFromAMethod) {
         return (self.n, self.name + Str<int>(self.n));
       }
     }
-    implement Counter { fn __init__(name: Str) { self.n = 0; self.name = move name; } }
+    impl Counter { fn __init__(name: Str) { self.n = 0; self.name = move name; } }
     fn main() -> int {
       c: mutable = Counter("c");
       i, s = c.next();

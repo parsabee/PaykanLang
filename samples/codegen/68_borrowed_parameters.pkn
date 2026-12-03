@@ -305,7 +305,7 @@ class Keeper {
   m: shared mutable Node;
 }
 
-implement Keeper {
+impl Keeper {
   fn __init__(m: shared mutable Node, h: shared mutable Cell) {
     h.n = Node("z");
     self.m = m;
@@ -317,7 +317,7 @@ class Parent {
   m: shared mutable Node;
 }
 
-implement Parent {
+impl Parent {
   fn __init__(m: shared mutable Node, h: shared mutable Cell) {
     h.n = Node("z");
     self.m = m;
@@ -327,7 +327,7 @@ implement Parent {
 
 class Child extends Parent;
 
-implement Child {
+impl Child {
   fn __init__(h: shared mutable Cell) { __super__(h.n, h); }
 }
 
@@ -335,7 +335,7 @@ struct S {
   k: int;
 }
 
-implement S {
+impl S {
   view fn meth(m: shared mutable Node, h: shared mutable Cell) {
     h.n = Node("z");
     io::println("struct method: " + m.name);

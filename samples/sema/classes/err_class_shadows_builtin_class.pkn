@@ -1,7 +1,7 @@
 // ERROR: builtin class names (Obj, Str) are reserved
 class Str; // sema error: 'Str' is a builtin class and cannot be redeclared
 
-implement Str {
+impl Str {
   fn __init__() { }
 }
 

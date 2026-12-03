@@ -4,7 +4,7 @@
 struct Box<T> {
   v: T;
 }
-implement Box<T> {
+impl Box<T> {
   view fn bad() -> int { return self.v; }
 }
 fn main() -> int {

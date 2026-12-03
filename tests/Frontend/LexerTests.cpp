@@ -146,9 +146,9 @@ TEST(Lexer, ErrorResultKeywords) {
   EXPECT_EQ(d.Lines[5], "1:32-1:33 NOT !");
 }
 
-// `impl` is no keyword, and `implement`, which spells a block, is a word
-// where a declaration starts only: both are identifiers, and so are `is`
-// and `extends`.
+// `impl`, which spells a block, is a word where a declaration starts
+// only, and `implement` is no word at all: both are identifiers, and so are
+// `is` and `extends`.
 TEST(Lexer, BlockAndHeaderWordsAreIdentifiers) {
   auto d = dump("impl implement implements is extends");
   ASSERT_EQ(d.Lines.size(), 6u);

@@ -31,7 +31,7 @@ class Vehicle {
   speed: int;
 }
 
-implement Vehicle {
+impl Vehicle {
   fn __init__(s: int) { self.speed = s * 10; }
 }
 
@@ -59,7 +59,7 @@ class Square extends Shape {
   view fn area() -> int { return self.side * self.side; }
 }
 
-implement Square {
+impl Square {
   fn __init__(side: int) { self.side = side; }  // Shape's does nothing
 }
 

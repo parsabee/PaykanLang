@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Parsa Bagheri
 // SPDX-License-Identifier: Apache-2.0
 // Parser tests: struct declarations (docs/language/11-structs.md): fields,
-// generic structs, the `implement` blocks that give them methods, and the forms
+// generic structs, the `impl` blocks that give them methods, and the forms
 // the grammar rejects (methods in the body, a superclass, no fields).
 
 #include "ASTPrinter.h"
@@ -111,16 +111,16 @@ fn main() -> int {
 }
 
 TEST(Struct, ImplBlockForAStruct) {
-  // An `implement` block is parsed the same for a struct and a class.
+  // An `impl` block is parsed the same for a struct and a class.
   auto dump = dumpAST(R"(
 struct Point { x: int; y: int; }
-implement Point {
+impl Point {
   fn __init__(x: int, y: int) { self.x = x; self.y = y; }
   static fn origin() -> Point { return Point(0, 0); }
   view fn sum() -> int { return self.x + self.y; }
   fn shift(d: int) { self.x = self.x + d; }
 }
-implement Hashable for Point {
+impl Hashable for Point {
   view fn hash() -> int { return self.x; }
 }
 fn main() -> int { return 0; }
@@ -163,11 +163,10 @@ struct Point {
 fn main() -> int { return 0; }
 )");
   EXPECT_FALSE(r.Ok);
-  EXPECT_NE(
-      r.Text.find("a struct body holds fields only ('name: Type;'); a "
-                  "method goes in an 'implement' block: 'implement Point { fn "
-                  "... }'"),
-      std::string::npos)
+  EXPECT_NE(r.Text.find("a struct body holds fields only ('name: Type;'); a "
+                        "method goes in an 'impl' block: 'impl Point { fn "
+                        "... }'"),
+            std::string::npos)
       << r.Text;
 }
 
