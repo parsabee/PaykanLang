@@ -3277,6 +3277,14 @@ private:
   /// visitReturnStmt's rule 1 for a returned result whose set is larger:
   /// true when it reported one.
   bool reportReturnedSet(const ast::ReturnStmt *node, ast::Type *valTy);
+  /// visitReturnStmt's advice for an error of the function's result
+  /// returned as a value (an error leaves only by `raise`): true when it
+  /// reported one.
+  bool reportReturnedError(const ast::ReturnStmt *node, ast::Type *valTy);
+  /// The declaration from @p from up to the `=>` before @p value, as
+  /// written, without the `=>`; "" when the source is not at hand.
+  std::string textBeforeArrow(ast::SourceLocation from,
+                              ast::SourceLocation value) const;
   /// A call through a bound (docs/language/20-errors.md, "Generic code"): in an
   /// instance's body, a method call @p e of type @p ty whose receiver's type is
   /// the argument of a type parameter bounded by a trait with that method has

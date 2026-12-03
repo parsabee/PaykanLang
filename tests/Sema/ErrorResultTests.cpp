@@ -559,10 +559,136 @@ fn main() -> int { return 0; }
                 "'A' from 'fa' is not handled, and 'k' does not return it "
                 "('-> int'): handle it with 'match', or declare it ('-> int ! "
                 "A')",
-                "return value of type 'A' does not match function return type "
-                "'int ! A'",
+                "'A' is an error of 'int ! A': raise it, 'raise e;'",
                 "argument 1 of 'v' has type 'int ! A', but 'view' parameter "
                 "'r' has type 'int ! A | B'"});
+}
+
+TEST(ErrorResult, AnErrorReturnedIntoAResultIsAdvisedToRaise) {
+  // An error of the function's result leaves only by `raise`: a `return`
+  // of one is advised the `raise`, for a function, a method, a lambda and
+  // a `=>` body, a member of a set and a subclass of one.
+  expectErrors(check(R"pkn(errors AB = A | B;
+class K {
+  n: int;
+  view fn m() -> int ! A => A();
+  view fn v() -> int ! A { return self.make(); }
+  view fn make() -> A => A();
+}
+implement K {
+  static fn s(x: int) -> int ! A => A();
+}
+fn f(n: int) -> int ! A {
+  if n < 0 { return A(); }
+  return n;
+}
+fn g() -> int ! A | B { return B(); }
+fn h() -> int ! Base { return Sub(); }
+fn nothing() -> ! A { return A(); }
+fn arrow() -> int ! A => A();
+fn split(x: int)
+    -> int ! A
+    => A();
+fn set(e: AB) -> int ! A | B | C { return e; }
+fn moved() -> int ! A {
+  let e = A();
+  return move e;
+}
+fn later() -> int ! A {
+  return
+    A();
+}
+fn lambdas() -> int {
+  let l = fn(x: int) -> int ! A { if x > 0 { return x; } return A(); };
+  let m = fn() -> ! A => A();
+  return 0;
+}
+fn main() -> int { return 0; }
+)pkn"),
+               {"'A' is an error of 'int ! A': raise it, which is a "
+                "statement: write the method with a block, 'view fn m() -> "
+                "int ! A { raise A(); }'",
+                "'A' is an error of 'int ! A': raise it, 'raise "
+                "self.make();'",
+                "'A' is an error of 'int ! A': raise it, which is a "
+                "statement: write the method with a block, 'static fn s(x: "
+                "int) -> int ! A { raise A(); }'",
+                "'A' is an error of 'int ! A': raise it, 'raise A();'",
+                "'B' is an error of 'int ! A | B': raise it, 'raise B();'",
+                "'Sub' is an error of 'int ! Base' (a subclass of 'Base'): "
+                "raise it, 'raise Sub();'",
+                "'A' is an error of '! A': raise it, 'raise A();'",
+                "'A' is an error of 'int ! A': raise it, which is a "
+                "statement: write the function with a block, 'fn arrow() -> "
+                "int ! A { raise A(); }'",
+                "'A' is an error of 'int ! A': raise it, which is a "
+                "statement: write the function with a block, 'fn split(x: "
+                "int) -> int ! A { raise A(); }'",
+                "'A | B' holds an error of 'int ! A | B | C': raise it, "
+                "'raise e;'",
+                "'A' is an error of 'int ! A': raise it, 'raise move e;'",
+                "'A' is an error of 'int ! A': raise it, 'raise A();'",
+                "'A' is an error of 'int ! A': raise it, 'raise A();'",
+                "'A' is an error of '! A': raise it, which is a statement: "
+                "write the lambda with a block, 'fn() -> ! A { raise A(); "
+                "}'"});
+  // Applied literally, each advice compiles.
+  expectOk(check(R"pkn(errors AB = A | B;
+class K {
+  n: int;
+  view fn m() -> int ! A { raise A(); }
+  view fn v() -> int ! A { raise self.make(); }
+  view fn make() -> A => A();
+}
+implement K {
+  static fn s(x: int) -> int ! A { raise A(); }
+}
+fn f(n: int) -> int ! A {
+  if n < 0 { raise A(); }
+  return n;
+}
+fn g() -> int ! A | B { raise B(); }
+fn h() -> int ! Base { raise Sub(); }
+fn nothing() -> ! A { raise A(); }
+fn arrow() -> int ! A { raise A(); }
+fn split(x: int) -> int ! A { raise A(); }
+fn set(e: AB) -> int ! A | B | C { raise e; }
+fn moved() -> int ! A {
+  let e = A();
+  raise move e;
+}
+fn later() -> int ! A {
+  raise A();
+}
+fn lambdas() -> int {
+  let l = fn(x: int) -> int ! A { if x > 0 { return x; } raise A(); };
+  let m = fn() -> ! A { raise A(); };
+  return 0;
+}
+fn main() -> int { return 0; }
+)pkn"));
+  // Where `raise` would not take the operand as written, the advice names
+  // no code; an error the result does not declare, and an error of a
+  // nested result's value, are a plain mismatch.
+  expectErrors(check(R"pkn(errors AB = A | B;
+fn borrowed(e: view A) -> int ! A { return e; }
+fn held() -> int ! A {
+  let e: shared A = A();
+  return e;
+}
+fn undeclared() -> int ! A { return C(); }
+fn smaller(e: AB) -> int ! A { return e; }
+fn nested() -> (int ! A) ! B { return A(); }
+fn main() -> int { return 0; }
+)pkn"),
+               {"'A' is an error of 'int ! A': raise it with 'raise'",
+                "'A' is an error of 'int ! A': raise it with 'raise'",
+                "return value of type 'C' does not match function return "
+                "type 'int ! A'",
+                "return value of type 'A | B' does not match function return "
+                "type 'int ! A'",
+                "return value of type 'A' does not match function return "
+                "type '(int ! A) ! B'"});
 }
 
 TEST(ErrorResult, AnOptionalConvertsOnlyAPresentValue) {

@@ -427,6 +427,16 @@ samples/concurrency/README.md.
   (`fn fill(b: inout mem::Buffer<float>) -> ! err::Status`) and match its result in
   `main`. The containers of `::collections` still panic when a buffer cannot grow (`out of
   memory: ...`).
+- A `return` of an error in a function that can fail with it is advised the `raise`
+  (#396; docs/language/20-errors.md, "Conversions"): in a function returning `int !
+  NotFound`, an error leaves only by `raise` and a value only by `return`, and `return
+  NotFound();` there, which said `return value of type 'NotFound' does not match function
+  return type 'int ! NotFound'`, now says `'NotFound' is an error of 'int ! NotFound':
+  raise it, 'raise NotFound();'`. So does a subclass of a member (`(a subclass of
+  'Base')`) and a set value of members (`'A | B' holds an error of ...`), in a function, a
+  method or a lambda; a `=>` body is advised a block (`write the function with a block,
+  'fn f() -> int ! NotFound { raise NotFound(); }'`). An error the result does not declare
+  is still a type mismatch.
 - The wording of the ownership and concurrency diagnostics is settled (#368). The table of
   docs/design/concurrency.md, "Diagnostics", is rewritten from what the compiler prints:
   each situation of the design that the language has, with its messages, 176 of them

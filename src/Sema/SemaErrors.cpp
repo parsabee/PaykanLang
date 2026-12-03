@@ -31,6 +31,7 @@
 #include "SemaInternal.h"
 
 #include <algorithm>
+#include <cctype>
 
 namespace paykan {
 namespace sema {
@@ -1458,6 +1459,132 @@ bool Sema::reportReturnedSet(const ast::ReturnStmt *node, ast::Type *valTy) {
     return false;
   checkErrorsLeave(vf->getErrorTypes(), errorSource(node->getReturnValue()),
                    node->getReturnValue()->getLocation());
+  return true;
+}
+
+std::string Sema::textBeforeArrow(ast::SourceLocation from,
+                                  ast::SourceLocation value) const {
+  const std::vector<std::string> *lines = Diags.getSourceLines();
+  if (!lines || !from.isValid() || !value.isValid() ||
+      from.getLineStart() == 0 || from.getColumnStart() == 0 ||
+      value.getColumnStart() == 0 || value.getLineStart() > lines->size() ||
+      from.getLineStart() > value.getLineStart() ||
+      (from.getLineStart() == value.getLineStart() &&
+       from.getColumnStart() >= value.getColumnStart()))
+    return "";
+  auto trim = [](const std::string &s) {
+    const size_t a = s.find_first_not_of(" \t");
+    if (a == std::string::npos)
+      return std::string();
+    const size_t b = s.find_last_not_of(" \t\r");
+    return s.substr(a, b - a + 1);
+  };
+  // The lines it spans, each trimmed and joined by a space.
+  std::string text;
+  for (unsigned l = from.getLineStart(); l <= value.getLineStart(); ++l) {
+    const std::string &line = (*lines)[l - 1];
+    const size_t a = l == from.getLineStart() ? from.getColumnStart() - 1 : 0;
+    const size_t b =
+        l == value.getLineStart() ? value.getColumnStart() - 1 : line.size();
+    if (a > line.size() || b > line.size() || a > b)
+      return "";
+    const std::string part = trim(line.substr(a, b - a));
+    if (part.find("//") != std::string::npos ||
+        part.find("/*") != std::string::npos)
+      return ""; // a comment would end up inside the advised code
+    if (part.empty())
+      continue;
+    if (!text.empty())
+      text += " ";
+    text += part;
+  }
+  if (text.size() < 2 || text.compare(text.size() - 2, 2, "=>") != 0)
+    return "";
+  return trim(text.substr(0, text.size() - 2));
+}
+
+bool Sema::reportReturnedError(const ast::ReturnStmt *node, ast::Type *valTy) {
+  auto *rf = CurrentReturnType
+                 ? ast::dyn_cast<ast::FallibleType>(CurrentReturnType)
+                 : nullptr;
+  if (!rf || CurrentResult.Mode != ast::ParamMode::Value)
+    return false;
+  // An error of the declared set, a subclass of one, or a set value of
+  // them; any other error is a plain mismatch.
+  const std::vector<ast::Type *> &declared = rf->getErrorTypes();
+  std::string msg;
+  if (const auto *set = ast::dyn_cast<ast::ErrorSetType>(valTy)) {
+    for (ast::Type *m : set->getMembers())
+      if (!memberInto(m, declared))
+        return false;
+    msg = "'" + typeName(valTy) + "' holds an error of '" + typeName(rf) + "'";
+  } else {
+    ast::Type *member = memberInto(valTy, declared);
+    if (!member)
+      return false;
+    msg = "'" + typeName(valTy) + "' is an error of '" + typeName(rf) + "'";
+    if (member != valTy)
+      msg += " (a subclass of '" + typeName(member) + "')";
+  }
+  // The operand as written, where `raise` takes it as it stands: a call's
+  // result, or a variable the function owns.
+  const ast::Expr *value = node->getReturnValue();
+  const ast::Expr *named = value;
+  if (const auto *u = ast::dyn_cast<ast::UnaryExpr>(value);
+      u && u->getOpcode() == ast::UnaryOpcode::Move)
+    named = u->getOperand();
+  const bool raisable =
+      isCallish(value) ||
+      (isOwnedBinder(named) && !qualifierOf(named).isSharedForm());
+  const std::string operand =
+      raisable ? sourceText(value->getLocation()) : std::string();
+  // A written `return` starts with its keyword; a `=> e` body's does not.
+  bool arrowBody = false;
+  if (const std::vector<std::string> *lines = Diags.getSourceLines()) {
+    const ast::SourceLocation at = node->getLocation();
+    if (at.isValid() && at.getLineStart() >= 1 &&
+        at.getLineStart() <= lines->size() && at.getColumnStart() >= 1) {
+      const std::string &line = (*lines)[at.getLineStart() - 1];
+      const size_t col = at.getColumnStart() - 1;
+      if (col < line.size()) {
+        const bool keyword =
+            line.compare(col, 6, "return") == 0 &&
+            (col + 6 == line.size() ||
+             !(std::isalnum(static_cast<unsigned char>(line[col + 6])) ||
+               line[col + 6] == '_'));
+        arrowBody = !keyword;
+      }
+    }
+  }
+  if (!arrowBody) {
+    msg += operand.empty() ? ": raise it with 'raise'"
+                           : ": raise it, 'raise " + operand + ";'";
+    error(node->getLocation(), msg);
+    return true;
+  }
+  // `=> e`: `raise` is a statement, which a block holds.
+  const bool lambda = !CurrentResult.Fn && !LambdaStack.empty();
+  const bool method = CurrentClassCtx && !CurrentClassCtx->MethodName.empty();
+  std::string decl;
+  if (lambda) {
+    decl = textBeforeArrow(LambdaStack.back().Node->getLocation(),
+                           value->getLocation());
+  } else if (CurrentResult.Fn) {
+    decl =
+        textBeforeArrow(CurrentResult.Fn->getLocation(), value->getLocation());
+    // A `static fn`'s declaration starts at its `fn`.
+    if (!decl.empty() && CurrentResult.Fn->isStatic())
+      decl = "static " + decl;
+  }
+  msg += ": raise it, which is a statement: write the ";
+  msg += lambda ? "lambda"
+         : method || (CurrentResult.Fn && CurrentResult.Fn->isStatic())
+             ? "method"
+             : "function";
+  msg += " with a block";
+  if (!decl.empty() && !operand.empty())
+    msg += ", '" + decl + " { raise " + operand + "; }'";
+  error(node->getLocation(), msg);
   return true;
 }
 

@@ -661,9 +661,11 @@ Each applies to the present value of an optional too: `True` goes into a `(bool 
 into a `(bool ! E)? ! F` as its success. An optional converts only to an optional of its own
 type: a `bool?` is not a `(bool ! E)?`, nor an `(int ! A)?` an `(int ! A | B)?`.
 
-Nothing else converts. An error is never a result by itself: `return e;` of a `NotFound` from
-a function returning `Str ! NotFound` is a type mismatch, since an error leaves only by
-`raise`. A result never converts to its success: that is `try` or `match`.
+Nothing else converts. An error is never a result by itself: in a function returning `Str !
+NotFound`, an error leaves only by `raise`, and a value only by `return`. So `return e;` of a
+`NotFound` there is an error that advises the `raise`: `'NotFound' is an error of 'Str !
+NotFound': raise it, 'raise e;'`. A result never converts to its success: that is `try` or
+`match`.
 
 Three places compare types exactly, sets included:
 
@@ -1049,6 +1051,7 @@ cannot grow panics (`out of memory: ...`).
 | `'try' covers no result: 'fetch' returns a task ('Task<int ! A>'); write 'try await' before the call` | a `try` of a task |
 | `'try' does not unwrap the variable 'r' ('Str ! A') inside its operand: write '(try move r).len()'` | a method call on a result variable inside a `try`: `(try r)` when the result is Copyable, `(try move r)` at a local's last use, and no code where neither compiles or an argument is not a name or a number (`'match' it, and call 'len' on the value in its success arm`) |
 | `the result of 'f' ('int ! A') is not used: pass its error up with 'try', handle it with 'match', or store it` | rule 2 |
+| `'NotFound' is an error of 'int ! NotFound': raise it, 'raise NotFound();'` (`... (a subclass of 'Base')`; `'A \| B' holds an error of ...` for a set value) | a `return` of an error of the result's set, a subclass of one, or a set value of them: an error leaves only by `raise`. A `=>` body is advised a block (`raise it, which is a statement: write the function with a block, 'fn f() -> int ! NotFound { raise NotFound(); }'`, or the method or the lambda); where `raise` would not take the operand as written (a borrow, a `shared` variable), the advice is `raise it with 'raise'` |
 | `'raise' takes an error, and 'int' does not implement trait 'Raisable'` | rule 3: raising what is not an error |
 | `'raise' takes an error, and 'r' is a result ('int ! A'): 'match' it, and raise in its error arm` | rule 3: raising a result |
 | `'e' may be the value ('int'); 'raise' takes only errors: add an 'int' arm before 'e: _'` | rule 3: raising an `e: _` that may hold the success |

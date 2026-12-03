@@ -6404,8 +6404,10 @@ bool Sema::visitReturnStmt(ast::ReturnStmt *node) {
         !CurrentReturnType ||
         checkAssignable(CurrentReturnType, valTy, node->getReturnValue());
     ImplicitMoveSource = savedImplicit;
-    // A result whose set is larger than the function's (rule 1).
-    if (!assignable && reportReturnedSet(node, valTy))
+    // A result whose set is larger than the function's (rule 1), or one of
+    // its errors, which leaves only by `raise`.
+    if (!assignable &&
+        (reportReturnedSet(node, valTy) || reportReturnedError(node, valTy)))
       return false;
     if (!assignable) {
       if (!diagnoseOptionalNarrowing(node->getLocation(), CurrentReturnType,
