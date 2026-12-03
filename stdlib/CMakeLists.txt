@@ -75,5 +75,28 @@ endforeach()
 
 add_custom_target(paykan_stdlib ALL DEPENDS ${module_files})
 
+# Installing over a library of the same version removes the modules this one
+# no longer has: a .pkm there whose module is gone would still be found by
+# `import`, as in the stage directory above.
+set(module_names)
+foreach(pkm IN LISTS module_files)
+    get_filename_component(module ${pkm} NAME_WE)
+    list(APPEND module_names ${module})
+endforeach()
+install(CODE "set(paykan_stdlib_modules \"${module_names}\")
+set(paykan_stdlib_dir \"${PAYKAN_INSTALL_STDLIBDIR}\")")
+install(CODE [[
+if(NOT IS_ABSOLUTE "${paykan_stdlib_dir}")
+    set(paykan_stdlib_dir "${CMAKE_INSTALL_PREFIX}/${paykan_stdlib_dir}")
+endif()
+file(GLOB paykan_installed_modules "$ENV{DESTDIR}${paykan_stdlib_dir}/*.pkm")
+foreach(pkm IN LISTS paykan_installed_modules)
+    get_filename_component(module "${pkm}" NAME_WE)
+    if(NOT module IN_LIST paykan_stdlib_modules)
+        message(STATUS "Removing: ${pkm}")
+        file(REMOVE "${pkm}")
+    endif()
+endforeach()
+]])
 install(FILES ${module_files}
     DESTINATION ${PAYKAN_INSTALL_STDLIBDIR})

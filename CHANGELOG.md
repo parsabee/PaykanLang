@@ -1268,7 +1268,8 @@ wrote into the cell, which then aborted the next `lock`. All three are now `'c' 
   err::Status { ... }`) where it had the arms `Ok` and `Err`. A program that wants the
   enum declares its own (docs/language/07-enums.md, "Generic Enums"). `import ::result`
   is now `system module '::result' not found (tried ...)`, and the next build of a tree
-  that staged the module's `.pkm` removes it.
+  that staged the module's `.pkm` removes it, as `cmake --install` does over an installed
+  library of the same version.
 - **Breaking:** `err::Code::Ok`, `err::none()`, `Status.isOk()` and `err::fromErrno(errno)`
   (#396; docs/stdlib/error.md). Every `Code` is an error: a function succeeds by not
   failing, so one that returned `err::none()` declares `-> ! err::Status` and returns, and
