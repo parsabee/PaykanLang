@@ -284,7 +284,7 @@ class TaskList {
     count = 0;
     i = 0;
     while i < self.count {
-      if !self.tasks[i].done { count = count + 1; }
+      if not self.tasks[i].done { count = count + 1; }
       i = i + 1;
     }
     return count;
@@ -295,7 +295,7 @@ class TaskList {
     kept = 0;
     i = 0;
     while i < self.count {
-      if !self.tasks[i].done {
+      if not self.tasks[i].done {
         self.tasks[kept] = mem::replace(self.tasks[i], Task(""));
         kept = kept + 1;
       }
@@ -329,7 +329,7 @@ fn main() -> int {
   list.add("fix the leak");
   list.add("call mum");
   list.complete(2);
-  if !list.complete(7) { io::println("there is no task 7"); }
+  if not list.complete(7) { io::println("there is no task 7"); }
   list.show();
   io::println("cleared " + Str(list.clearDone()));
   list.show();

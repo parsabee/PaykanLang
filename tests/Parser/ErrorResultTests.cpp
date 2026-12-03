@@ -459,7 +459,7 @@ TEST(ErrorResult, TryReach) {
                  "  c = try a() and b();\n"
                  "  d = try (a() + b());\n"
                  "  e = try await t;\n"
-                 "  g = !try ok();\n"
+                 "  g = not try ok();\n"
                  "  h = -try n();\n"
                  "  try f();\n"
                  "  return try f();\n"

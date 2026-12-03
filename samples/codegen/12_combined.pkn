@@ -116,7 +116,7 @@ fn main() -> int {
   io::println("7 in [1,10]: " + Str(x >= 1 and x <= 10));  // True
   io::println("7 prime:     " + Str(isPrime(x)));  // True
   io::println("7 even:      " + Str(x % 2 == 0));   // False
-  io::println("!prime(4):   " + Str(!isPrime(4)));  // True
+  io::println("!prime(4):   " + Str(not isPrime(4)));  // True
 
   // ---------- Float ---------------------------------------------------------
   io::println("\n--- Float ---");

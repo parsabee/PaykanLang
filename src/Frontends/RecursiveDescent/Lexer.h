@@ -114,6 +114,7 @@ enum class Tok : uint8_t {
   FatArrow,   // =>: an expression body (`fn double(x: int) => x * 2;`)
   KwAnd,      // and
   KwOr,       // or
+  KwNot,      // not (`!` stays the result-type separator and part of `!=`)
   Amp,        // &
   Pipe,       // |
   Caret,      // ^

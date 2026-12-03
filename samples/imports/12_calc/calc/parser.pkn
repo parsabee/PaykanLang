@@ -45,8 +45,9 @@ class Parser {
 
   view fn done() -> bool { return self.pos >= self.input.len(); }
 
-  view fn atIs(ch: char) -> bool
-                         { return !self.done() and self.input[self.pos] == ch; }
+  view fn atIs(ch: char) -> bool {
+    return not self.done() and self.input[self.pos] == ch;
+  }
 
   view fn atIsOr(a: char, b: char) -> bool {
     if self.done() { return False; }
@@ -75,7 +76,7 @@ class Parser {
 
   // Current char is '=' and it is NOT the start of '=='.
   view fn atAssign() -> bool {
-    if !self.atIs('=') { return False; }
+    if not self.atIs('=') { return False; }
     if self.pos + 1 >= self.input.len() {
       return True;
     }
@@ -103,7 +104,7 @@ class Parser {
   fn advance()           { self.pos = self.pos + 1; }
 
   fn skipWs() {
-    while !self.done() and self.atIs(' ') { self.advance(); }
+    while not self.done() and self.atIs(' ') { self.advance(); }
   }
 
   fn parseIdent() -> Str {
@@ -173,7 +174,7 @@ class Parser {
         }
       }
     }
-    if !self.atIsDigit() {
+    if not self.atIsDigit() {
       self.fail("expected a number, variable, or '('");
       return 0.0;
     }
@@ -183,8 +184,8 @@ class Parser {
   fn parseTerm() -> float {
     result = self.parseFactor();
     self.skipWs();
-    while !self.done() and (self.atIs('*') or self.atIs('/') or self.atIs('%'))
-        {
+    while not self.done() and
+        (self.atIs('*') or self.atIs('/') or self.atIs('%')) {
       let op = if self.atIs('*') then Op::Mul else if self.atIs('/')
           then Op::Div else Op::Mod;
       self.advance();

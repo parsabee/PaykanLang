@@ -67,7 +67,7 @@ stability sweep's chunk A.  Everything else below is this design's choice.
 | `a >> n` | logical shift right, zeros shifted in | `a`: an unsigned T; `n`: any unsigned type | T |
 | `t &= v`, `t \|= v`, `t ^= v`, `t <<= v`, `t >>= v` | `t = t op v` | as the operator | |
 
-The complement is `~`; `!` stays the `bool` negation.  A compound
+The complement is `~`; `not` is the `bool` negation.  A compound
 assignment is the parser's desugaring that `+=` already uses
 (Parser.cpp, `parseExprOrAssignStatement`): `t op= v` becomes the
 assignment of `t op v` to `t`, the first `t` a copy of the target's
@@ -151,7 +151,7 @@ additive       ::= multiplicative ( ( "+" | "-" | "|" | "^" ) multiplicative )*
 multiplicative ::= shift ( ( "*" | "/" | "%" | "&" ) shift )*
 shift          ::= unary ( shiftOp unary )?          -- does not associate
 shiftOp        ::= "<<" | ">" ">"                     -- the two '>' adjacent
-unary          ::= ( "!" | "-" | "~" ) unary | postfix
+unary          ::= ( "not" | "-" | "~" ) unary | postfix
 assignOp       ::= "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<="
                  | ">" ">="                           -- the two adjacent: ">>="
 ```
@@ -163,7 +163,7 @@ Highest first:
 | Level | Operators | Associativity | Parser and reader precedence |
 |-------|-----------|---------------|------------------------------|
 | 1 | postfix: `.method()`, `.field`, `f()`, `[i]`, `.0` | left | |
-| 2 | prefix `!`, `-`, `~` | right | |
+| 2 | prefix `not`, `-`, `~` | right | |
 | 3 | `<<`, `>>` | **none** | 6 |
 | 4 | `*`, `/`, `%`, `&` | left | 5 |
 | 5 | `+`, `-`, `\|`, `^` | left | 4 |
@@ -384,7 +384,7 @@ operator adds the first hint that applies:
 
 With `^` and numeric operands that are not unsigned, the hint ends in `;
 '^' is exclusive or, not a power`.  `~` takes ` (for a logical not, write
-'!')` for a `bool`, the same-width conversion for a signed integer or
+'not')` for a `bool`, the same-width conversion for a signed integer or
 `char`, and the float text for a float.  A shift's count never decides its
 result's type, so a signed value with an unsigned count takes the
 same-width conversion, not the count's type: `i << n` with `i: i32` and
@@ -401,7 +401,7 @@ same-width conversion, not the count's type: `i << n` with `i: i32` and
 | `x << i`, `x: u32`, `i: int` | `operator '<<' is not defined for types 'u32' and 'int' (a shift count is unsigned: convert it with 'unsigned(...)')` |
 | `p & q`, both `bool` | `operator '&' is not defined for types 'bool' and 'bool' (for a logical and, write 'and')` |
 | `~i`, `i: int` | `unary '~' is not defined for type 'int' (the bitwise operators take unsigned operands: convert with 'unsigned(...)')` |
-| `~b`, `b: bool` | `unary '~' is not defined for type 'bool' (for a logical not, write '!')` |
+| `~b`, `b: bool` | `unary '~' is not defined for type 'bool' (for a logical not, write 'not')` |
 | `f ^ 2.0`, `f: float` | `operator '^' is not defined for types 'float' and 'float' ('^' is exclusive or, not a power)` |
 
 A compound assignment's error is the binary operator's, located at the
@@ -539,7 +539,7 @@ move at last use, RC elimination, dead code) treat any instruction on
 `and`, `or` and `not` are the logical operators' names, so the bitwise ones
 are prefixed.  The writer names the unary operators with a switch: a
 fall-through that wrote every operator but `neg` as `not` would have turned
-a template's `~` into `!`.  The reader parses `(int ...)` as an `int64`, or
+a template's `~` into `not`.  The reader parses `(int ...)` as an `int64`, or
 a value without a sign as a `uint64`, which sets the flag; the other
 integer fields (a `char`, an `array-repeat` count, a `tuple-index`) stay
 `int64`.

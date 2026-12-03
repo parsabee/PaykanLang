@@ -170,8 +170,8 @@ TEST(FloatCompare, NaNNotEqualAsAConditionAndANegation) {
     if n != n { io::println("ne"); } else { io::println("eq"); }
     b: bool = n != n;
     io::println(Str<bool>(b));
-    io::println(Str<bool>(!(n != n)));
-    io::println(Str<bool>(!(n == n)));
+    io::println(Str<bool>(not (n != n)));
+    io::println(Str<bool>(not (n == n)));
     i = 0;
     while n != n and i < 3 { i = i + 1; }
     io::println(Str<int>(i));

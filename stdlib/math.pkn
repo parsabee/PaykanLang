@@ -35,7 +35,7 @@ fn isInf(x: float) -> bool {
   return x == 1.0 / 0.0 or x == -1.0 / 0.0;
 }
 fn isFinite(x: float) -> bool {
-  return x == x and !isInf(x);
+  return x == x and not isInf(x);
 }
 
 // -- Powers, roots, exponentials and logarithms -------------------------------

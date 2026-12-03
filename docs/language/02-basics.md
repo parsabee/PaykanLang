@@ -789,7 +789,7 @@ under [Conversions](04-strings-and-conversions.md#conversions)).
 
 The bitwise operators are defined on the unsigned types only, `u8`, `u16`, `u32` and
 `unsigned` (`u64`), and each has a compound assignment: `&=`, `|=`, `^=`, `<<=` and `>>=`
-([Compound assignment](#compound-assignment)). `~` is the complement; `!` stays the `bool`
+([Compound assignment](#compound-assignment)). `~` is the complement; `not` is the `bool`
 negation. Hexadecimal and binary literals ([Literals](#literals)) are the natural spelling
 of their operands.
 
@@ -827,7 +827,7 @@ the result has the value's type: `x << n` with `x: u8` and `n: unsigned` is a `u
 literal count is an `unsigned`, so `x << 3` needs no conversion.
 
 A signed, `char`, `bool` or float operand is an error whose hint names the fix: the
-unsigned type of the same width, `and`, `or`, `!=` or `!` for a `bool`, `unsigned(...)` for a
+unsigned type of the same width, `and`, `or`, `!=` or `not` for a `bool`, `unsigned(...)` for a
 shift count.
 
 ```pkn
@@ -899,7 +899,7 @@ error; write `(a << b) << c`). The grouping differs from C's:
 | Op  | Meaning     | Type          |
 |-----|-------------|---------------|
 | `-` | Negation    | `int`, `float` and the signed sized types (not `unsigned`, `u8`, `u16`, `u32`) |
-| `!` | Logical NOT | `bool`        |
+| `not` | Logical NOT | `bool`        |
 | `~` | Complement  | `u8`, `u16`, `u32`, `unsigned` ([Bitwise operators](#bitwise-operators)) |
 
 ### Relational & Equality
@@ -947,7 +947,7 @@ fn main() -> int {
   let x = 7;
   let inRange = 1 < x and x < 10;
   let odd = x % 2 != 0;
-  io::println(Str(inRange) + " " + Str(odd) + " " + Str(!odd or x > 100));
+  io::println(Str(inRange) + " " + Str(odd) + " " + Str(not odd or x > 100));
   return 0;
 }
 ```
@@ -1004,7 +1004,7 @@ field, an argument or a literal only by `move`, by a `clone()` or to a borrow (a
 | Level | Operators                              | Associativity  |
 |-------|----------------------------------------|----------------|
 | 1     | postfix: `.method()`, `.field`, `f()`, `[i]`, `.0` | Left |
-| 2     | `!`, `-`, `~` (unary)                  | Right (prefix) |
+| 2     | `not`, `-`, `~` (unary)                | Right (prefix) |
 | 3     | `<<`, `>>`                             | **Non-associative** |
 | 4     | `*`, `/`, `%`, `&`                     | Left           |
 | 5     | `+`, `-`, `\|`, `^`                    | Left           |

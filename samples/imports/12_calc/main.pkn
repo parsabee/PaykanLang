@@ -145,7 +145,7 @@ fn evalStatement(src: Str, env: shared mutable hashmap::HashMap,
     }
     None { }
   }
-  if !p.done() {
+  if not p.done() {
     io::printerrln("error: unexpected '" + p.rest() + "'");
     return;
   }
@@ -254,7 +254,7 @@ fn runCommand(s: view Str, env: shared mutable hashmap::HashMap,
   if word.equals("clear") {
     env.clear();
     defineConstants(env);
-    if !quiet {
+    if not quiet {
       io::println("cleared all variables");
     }
     return True;
@@ -265,7 +265,7 @@ fn runCommand(s: view Str, env: shared mutable hashmap::HashMap,
       return True;
     }
     if env.remove(arg) {
-      if !quiet {
+      if not quiet {
         io::println("deleted '" + arg + "'");
       }
     } else {
@@ -292,13 +292,13 @@ fn handle(line: view Str, env: shared mutable hashmap::HashMap,
 // Read-evaluate-print loop over standard input.
 fn repl(env: shared mutable hashmap::HashMap, history: inout Ring<(Str, float)>,
         quiet: bool) -> int {
-  if !quiet {
+  if not quiet {
     io::println("calc — arithmetic with variables.  :help for commands, :quit to exit.");
   }
   while True {
     match io::stdin().readln() {
       line: Ok {
-        if !handle(line.value, env, history, quiet) {
+        if not handle(line.value, env, history, quiet) {
           return 0;
         }
       }
@@ -404,7 +404,7 @@ fn main(args: view Str[]) -> int {
       if args[j].equals("-e") or args[j].equals("--eval") {
         j = j + 1;
         evalStatement(args[j].toString(), env, history, quiet);
-      } elif !isOption(args[j]) {
+      } elif not isOption(args[j]) {
         evalStatement(args[j].toString(), env, history, quiet);
       }
       j = j + 1;

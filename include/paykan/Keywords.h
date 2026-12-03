@@ -24,7 +24,7 @@ inline constexpr std::string_view kKeywords[] = {
     "True", "False", "None", "_", "view", "inout", "let", "weak", "static",
     "trait", "final",
     // Logical operators (docs/grammar.md section 3).
-    "and", "or",
+    "and", "or", "not",
     // The concurrency prototype (docs/design/concurrency.md).
     "move", "async", "await", "parallel", "atomic", "shared", "mutex", "lock",
     "mutable",

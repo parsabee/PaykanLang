@@ -54,7 +54,7 @@ fn main() -> int {
   let flag: bool = True;
   s = if flag then "yes" else "no";
   io::println(s);               // yes
-  s = if !flag then "yes" else "no";
+  s = if not flag then "yes" else "no";
   io::println(s);               // no
 
   io::println("=== method: length() ===");

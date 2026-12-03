@@ -38,7 +38,7 @@ TEST(FixedArray, ElementsOfEveryScalarType) {
     es: Color[2] = [Color::Blue, Color::Red];
     xs[1] = xs[0] + xs[2];
     fs[0] = fs[0] / 4.0;
-    bs[1] = !bs[1];
+    bs[1] = not bs[1];
     cs[0] = 'z';
     io::println(Str(xs[0]) + " " + Str(xs[1]) + " " + Str(xs[2]));
     io::println(Str(fs[0]) + " " + Str(fs[1]));
