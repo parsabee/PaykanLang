@@ -1390,6 +1390,57 @@ TEST(Lowering, AReadIsHeldAcrossACallThatMayRunADeinit) {
   }
 }
 
+// What a call does is read through the `raise`s and `try`s of what it runs
+// (docs/language/20-errors.md): a function that raises a struct of numbers
+// and one that tries it let go of nothing, so a read of a field is not held
+// across a call of them.  A result that holds no object reaches none, so a
+// function handed one does nothing to the caller's objects.
+TEST(Lowering, ARaiseAndATryLetGoOfNothingTheirErrorDoesNotHold) {
+  auto l = lower(R"(
+    class Label { text: Str; }
+    class Board { top: Label; }
+    struct Empty { n: int; }
+    implement Empty { view fn message() -> Str { return "empty"; } }
+    implement Raisable for Empty;
+    fn show(l: view Label, n: int) -> int { return n + l.text.len(); }
+    fn check(l: view Label) -> ! Empty {
+      if l.text.len() == 0 { raise Empty(0); }
+    }
+    fn count(l: view Label) -> int ! Empty {
+      try check(l);
+      return l.text.len();
+    }
+    fn settle(l: view Label) -> int {
+      match count(l) {
+        n: int { return n; }
+        _ { return 0; }
+      }
+    }
+    fn drop(r: ! Empty) {
+      match r { _ { } }
+    }
+    fn read(board: shared mutable Board) -> int {
+      return show(board.top, settle(board.top));
+    }
+    fn handed(board: shared mutable Board) -> int {
+      return show(board.top, dropped(board.top));
+    }
+    fn dropped(l: view Label) -> int {
+      drop(check(l));
+      return 1;
+    }
+    fn main() -> int { return 0; }
+  )",
+                 "", lowering::Copies::Shared, lowering::World::Closed);
+  ASSERT_TRUE(l.Ok) << l.Error;
+  for (const char *fn : {"read", "handed"}) {
+    std::string f = function(l.Text, fn);
+    const std::string read = defined(f, ", Board.top");
+    ASSERT_FALSE(read.empty()) << fn << "\n" << f;
+    EXPECT_EQ(findRetain(f, read), std::string::npos) << fn << "\n" << f;
+  }
+}
+
 // A call that replaces a slot through a narrowed `inout` arm (`d: inout
 // Derived<int>` on a `Base` field) lets go of a reference of the field's
 // class, not of the arm's: a read of the field is held across it, though

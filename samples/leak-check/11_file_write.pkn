@@ -20,7 +20,12 @@ fn scratchPath(args: view Str[], name: Str) -> Str {
 
 fn main(args: view Str[]) -> int {
   match io::open(scratchPath(args, "pkn_leakcheck_write.txt"), "w") {
-    f: Ok { f.value.write("hello"); }
+    f: io::File {
+      match f.write("hello") {
+        void { }
+        e: _ { io::printerrln(e.message()); }
+      }
+    }
     _ { }
   }
   return 0;

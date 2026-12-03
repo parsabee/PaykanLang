@@ -1148,9 +1148,9 @@ TEST(Driver, PanicFlushesOpenFiles) {
   std::filesystem::remove(out);
   auto src = writeTmp(
       "import ::io; fn main() -> int { match io::open(\"" + out.string() +
-      "\", \"w\") { e: Err { return 1; } "
-      "f: Ok { f.value.write(\"kept\\n\"); xs = [1]; i: int = 3; "
-      "io::println(Str<int>(xs[i])); } } return 0; }");
+      "\", \"w\") { f: io::File { match f.write(\"kept\\n\") { _ { } } "
+      "xs = [1]; i: int = 3; io::println(Str<int>(xs[i])); } "
+      "_ { return 1; } } return 0; }");
   auto [rc, msg] = run(paykanRun() + " " + src + " 2>&1");
   std::filesystem::remove(src);
   EXPECT_EQ(rc, 128 + SIGABRT) << msg;
@@ -1623,8 +1623,9 @@ TEST(Driver, StatsCountTheReferenceCountElimination) {
 // the lending pass, whose marks and prologues then stay in what --emit-pir
 // prints, and the reference-count elimination.  It leaves them out of the
 // code the run lowers only: code a `.pkm` holds went through them when it
-// was written, as the shared `ok<Str, Status>` the standard library's io
-// made did (the program's own `println<Str>` keeps its prologue).  A name
+// was written, as the shared `List<Str>.push` the standard library's
+// collections made did (the program's own `println<Str>` keeps its
+// prologue).  A name
 // no pass has, and --emit-pkm, are refused.
 TEST(Driver, PirSkipLeavesPassesOut) {
   REQUIRE_BACKEND();
@@ -1672,9 +1673,15 @@ TEST(Driver, PirSkipLeavesPassesOut) {
       << skip.out;
   EXPECT_EQ(run(paykanRun() + " --pir-skip=lending " + src).exitCode, 14);
   auto reads = writeTmp("import ::io;\n"
+                        "import ::collections as cl;\n"
                         "fn main() -> int {\n"
                         "  match io::stdin().readln() {\n"
-                        "    line: Ok { io::println(line.value); return 1; }\n"
+                        "    line: Str {\n"
+                        "      io::println(line);\n"
+                        "      words = cl::split(line, \" \");\n"
+                        "      words.push(move line);\n"
+                        "      return 1;\n"
+                        "    }\n"
                         "    _ { return 0; }\n"
                         "  }\n"
                         "}\n");
@@ -1682,20 +1689,18 @@ TEST(Driver, PirSkipLeavesPassesOut) {
       run(paykan + " --pir-skip=lending --emit-pir " + reads + " 2>&1");
   std::filesystem::remove(reads);
   EXPECT_EQ(imported.exitCode, 0) << imported.out;
-  const size_t ok =
-      imported.out.find("shared fn @\"$::result::ok<Str, Status>\"(");
+  const size_t push = imported.out.find("\nshared fn @List<Str>.push(%");
   const size_t println =
       imported.out.find("shared fn @\"$::io::println<Str>\"(");
-  ASSERT_NE(ok, std::string::npos) << imported.out;
+  ASSERT_NE(push, std::string::npos) << imported.out;
   ASSERT_NE(println, std::string::npos) << imported.out;
-  const std::string okBody =
-      imported.out.substr(ok, imported.out.find("\n}\n", ok) - ok);
+  const std::string pushBody =
+      imported.out.substr(push, imported.out.find("\n}\n", push) - push);
   const std::string printlnBody = imported.out.substr(
       println, imported.out.find("\n}\n", println) - println);
-  EXPECT_EQ(okBody.find("    retain %value.1\n"), std::string::npos) << okBody;
-  EXPECT_NE(okBody.find("  if %value.lent.4 {\n    retain %value.6\n  }\n"),
-            std::string::npos)
-      << okBody;
+  EXPECT_EQ(pushBody.find("    retain %v.2\n"), std::string::npos) << pushBody;
+  EXPECT_NE(pushBody.find(", owned(%v.own.3) %v."), std::string::npos)
+      << pushBody;
   EXPECT_NE(printlnBody.find("  if %value.lent.3 {\n    retain %value.1\n"),
             std::string::npos)
       << printlnBody;
@@ -1959,9 +1964,12 @@ TEST(Driver, AFunctionEmittedInPlaceStillBindsItsSymbol) {
          "\"PaykanBuffer_isSet\";\n"
          "fn has(b: view Obj, i: int) -> bool { return oIsSet<Str>(b, i); }\n";
   std::ofstream(dir / "main.pkn")
-      << "import ::io;\nimport ::memory as mem;\nimport odd;\n"
-         "fn main() -> int {\n  b = mem::Buffer<Str>();\n  b.push(\"a\");\n"
-         "  b.push(\"b\");\n  b.swap(0, 1);\n  io::println(b.at(0));\n"
+      << "import ::io;\nimport ::error as err;\nimport ::memory as mem;\n"
+         "import odd;\n"
+         "fn fill(b: inout mem::Buffer<Str>) -> ! err::Status {\n"
+         "  try b.push(\"a\");\n  try b.push(\"b\");\n  try b.swap(0, 1);\n}\n"
+         "fn main() -> int {\n  b = mem::Buffer<Str>();\n"
+         "  match fill(b) { _ { } }\n  io::println(b.at(0));\n"
          "  return 0;\n}\n";
   auto r = run(paykanRun() + " --no-module-cache " +
                (dir / "main.pkn").string() + " 2>&1");
@@ -2640,6 +2648,7 @@ fn main() -> int {
 TEST(Driver, ABufferOfObjectsIsReadStoredAndMovedInPlace) {
   REQUIRE_BACKEND();
   auto src = writeTmp(R"(import ::io;
+import ::error as err;
 import ::memory as mem;
 class Node { id: int; }
 struct Pair { name: Str; node: Node; }
@@ -2652,27 +2661,38 @@ fn sum(items: view mem::Buffer<Node>) -> int {
   }
   return total;
 }
-fn relocate(src: inout mem::Buffer<Node>, dst: inout mem::Buffer<Node>) {
-  dst.grow(src.len());
+fn relocate(src: inout mem::Buffer<Node>, dst: inout mem::Buffer<Node>)
+    -> ! err::Status {
+  try dst.grow(src.len());
   i: unsigned = src.len();
   while i > 0 {
     i = i - 1;
-    dst.set(i, src.pop());
+    try dst.set(i, src.pop());
   }
+}
+fn fill(a: inout mem::Buffer<Node>, b: inout mem::Buffer<Node>,
+        pairs: inout mem::Buffer<Pair>) -> ! err::Status {
+  for i in 0..100 {
+    try a.push(Node(i));
+  }
+  try a.swap(0, 99);
+  try relocate(a, b);
+  try pairs.push(Pair("p" + Str(1), Node(7)));
+  try pairs.push(Pair("q", Node(8)));
+  try pairs.set(1, Pair("s", Node(9)));
+  try pairs.swap(0, 1);
 }
 fn main() -> int {
   a = mem::Buffer<Node>();
   b = mem::Buffer<Node>();
-  for i in 0..100 {
-    a.push(Node(i));
-  }
-  a.swap(0, 99);
-  relocate(a, b);
   pairs = mem::Buffer<Pair>();
-  pairs.push(Pair("p" + Str(1), Node(7)));
-  pairs.push(Pair("q", Node(8)));
-  pairs.set(1, Pair("s", Node(9)));
-  pairs.swap(0, 1);
+  match fill(a, b, pairs) {
+    void { }
+    e: err::Status {
+      io::println(e.message());
+      return 1;
+    }
+  }
   let last = pairs.pop();
   io::println(Str(sum(b)) + " " + Str(b.at(0).id) + " " + Str(a.len()) + " " +
               last.name + Str(last.node.id) + " " + pairs.at(0).name);
@@ -3226,28 +3246,27 @@ TEST(Driver, FileUpdateModesKeepEveryWrite) {
   std::filesystem::create_directories(dir);
   auto src = (dir / "update.pkn").string();
   std::ofstream(src)
-      << "import ::io; import ::error as err; import ::result as res;\n"
-         "fn shown(r: res::Result<Str, err::Status>) -> Str {\n"
+      << "import ::io; import ::error as err;\n"
+         "fn shown(r: Str ! err::Status) -> Str {\n"
          "  match r {\n"
-         "    s: Ok { return \"<\" + s.value + \">\"; }\n"
-         "    e: Err { return \"<\" + err::name(e.error.code) + \">\"; }\n"
+         "    s: Str { return \"<\" + s + \">\"; }\n"
+         "    e: err::Status { return \"<\" + err::name(e.code) + \">\"; }\n"
          "  }\n"
          "}\n"
+         "fn fill(path: view Str) -> ! err::Status {\n"
+         "  f = try io::open(path, \"w\");\n"
+         "  try f.write(\"abc\\ndef\\nghi\\n\");\n"
+         "}\n"
+         "fn change(path: view Str, mode: view Str) -> ! err::Status {\n"
+         "  f = try io::open(path, mode);\n"
+         "  try f.write(\"one\\n\");\n"
+         "  try f.write(shown(f.readbytes(2)));\n"
+         "  try f.write(shown(f.read()));\n"
+         "  try f.write(\"two\\n\");\n"
+         "}\n"
          "fn update(path: Str, mode: Str) {\n"
-         "  match io::open(path, \"w\") {\n"
-         "    f: Ok { f.value.write(\"abc\\ndef\\nghi\\n\"); }\n"
-         "    _ { }\n"
-         "  }\n"
-         "  match io::open(path, mode) {\n"
-         "    u: Ok {\n"
-         "      f = move u.value;\n"
-         "      f.write(\"one\\n\");\n"
-         "      f.write(shown(f.readbytes(2)));\n"
-         "      f.write(shown(f.read()));\n"
-         "      f.write(\"two\\n\");\n"
-         "    }\n"
-         "    _ { }\n"
-         "  }\n"
+         "  match fill(path) { _ { } }\n"
+         "  match change(path, mode) { _ { } }\n"
          "}\n"
          "fn main(args: view Str[]) -> int {\n"
          "  update(args[1] + \"/w.txt\", \"w+\");\n"
@@ -3302,7 +3321,7 @@ TEST(Driver, AStdinFileLeavesTheInputOpen) {
                         "fn line() -> Str {\n"
                         "  input = io::stdin();\n"
                         "  match input.readln() {\n"
-                        "    l: Ok { return move l.value; }\n"
+                        "    l: Str { return move l; }\n"
                         "    _ { return \"(end)\\n\"; }\n"
                         "  }\n"
                         "}\n"
@@ -3310,7 +3329,7 @@ TEST(Driver, AStdinFileLeavesTheInputOpen) {
                         "  io::print(line());\n"
                         "  io::print(line());\n"
                         "  match io::stdin().read() {\n"
-                        "    r: Ok { io::print(r.value); }\n"
+                        "    r: Str { io::print(r); }\n"
                         "    _ { }\n"
                         "  }\n"
                         "  io::print(line());\n"
@@ -3343,31 +3362,30 @@ TEST(Driver, TwoTasksReadTheInputLineByLine) {
              ("drv_stdin_tasks_" + std::to_string(getpid()));
   std::filesystem::create_directories(dir);
   auto src = (dir / "tasks.pkn").string();
-  std::ofstream(src)
-      << "import ::io;\n"
-         "async fn count() -> int {\n"
-         "  input = io::stdin();\n"
-         "  n = 0;\n"
-         "  while True {\n"
-         "    match input.readln() {\n"
-         "      l: Ok {\n"
-         "        if l.value != \"abcde\\n\" { return -100000; }\n"
-         "        n = n + 1;\n"
-         "      }\n"
-         "      _ { break; }\n"
-         "    }\n"
-         "  }\n"
-         "  return n;\n"
-         "}\n"
-         "async fn both() -> int {\n"
-         "  let a = count();\n"
-         "  let b = count();\n"
-         "  return await a + await b;\n"
-         "}\n"
-         "fn main() -> int {\n"
-         "  io::println(await both());\n"
-         "  return 0;\n"
-         "}\n";
+  std::ofstream(src) << "import ::io;\n"
+                        "async fn count() -> int {\n"
+                        "  input = io::stdin();\n"
+                        "  n = 0;\n"
+                        "  while True {\n"
+                        "    match input.readln() {\n"
+                        "      l: Str {\n"
+                        "        if l != \"abcde\\n\" { return -100000; }\n"
+                        "        n = n + 1;\n"
+                        "      }\n"
+                        "      _ { break; }\n"
+                        "    }\n"
+                        "  }\n"
+                        "  return n;\n"
+                        "}\n"
+                        "async fn both() -> int {\n"
+                        "  let a = count();\n"
+                        "  let b = count();\n"
+                        "  return await a + await b;\n"
+                        "}\n"
+                        "fn main() -> int {\n"
+                        "  io::println(await both());\n"
+                        "  return 0;\n"
+                        "}\n";
   auto runAt = [&](const std::string &opt) {
     auto r = run("yes abcde | head -20000 | " + paykanRun() + " " + opt + " " +
                  src + " 2>&1");
@@ -3399,16 +3417,19 @@ TEST(Driver, ABufferSlotNeverSetPanicsOnEveryPath) {
                         "fn main(args: view Str[]) -> int {\n"
                         "  io::println(\"start\");\n"
                         "  if args[1] == \"union\" {\n"
-                        "    b = memory::Buffer<Shape>(); b.grow(1);\n"
+                        "    b = memory::Buffer<Shape>();\n"
+                        "    match b.grow(1) { _ { } }\n"
                         "    io::println(b.at(0));\n"
                         "  }\n"
                         "  if args[1] == \"function\" {\n"
                         "    b = memory::Buffer<() -> int>();\n"
-                        "    b.push(fn() => 1); b.grow(1);\n"
+                        "    match b.push(fn() => 1) { _ { } }\n"
+                        "    match b.grow(1) { _ { } }\n"
                         "    io::println(b.at(1)());\n"
                         "  }\n"
                         "  if args[1] == \"struct\" {\n"
-                        "    b = memory::Buffer<Handler>(); b.grow(1);\n"
+                        "    b = memory::Buffer<Handler>();\n"
+                        "    match b.grow(1) { _ { } }\n"
                         "    io::println(b.at(0).run());\n"
                         "  }\n"
                         "  return 0;\n"

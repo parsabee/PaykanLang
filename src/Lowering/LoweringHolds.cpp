@@ -260,6 +260,15 @@ bool ModuleLowering::reachesObject(const ast::Type *ty) {
         return true;
     return false;
   }
+  // A result holds its success or one of its errors.
+  if (const auto *rt = ast::dyn_cast<ast::FallibleType>(ty);
+      rt && rt->getParamMembers().empty())
+    return reachesObject(rt->getSuccessType()) ||
+           std::any_of(rt->getErrorTypes().begin(), rt->getErrorTypes().end(),
+                       [&](const ast::Type *e) { return reachesObject(e); });
+  if (const auto *set = ast::dyn_cast<ast::ErrorSetType>(ty))
+    return std::any_of(set->getMembers().begin(), set->getMembers().end(),
+                       [&](const ast::Type *e) { return reachesObject(e); });
   // A function value (its closure holds what it captured), or a type the
   // lowering does not know here.
   return true;
@@ -987,6 +996,9 @@ ModuleLowering::BorrowedReads::eval(ast::Expr *e, bool place) {
     eval(ue->getOperand());
     return {};
   }
+  // A `try` gives its operand's success, or leaves with its error.
+  if (auto *te = ast::dyn_cast<ast::TryExpr>(e))
+    return eval(te->getOperand());
   if (auto *te = ast::dyn_cast<ast::TernaryExpr>(e)) {
     // The branch taken gives a reference or a copy of its own.
     eval(te->getCondition());
@@ -1024,6 +1036,8 @@ void ModuleLowering::BorrowedReads::statement(ast::Stmt *s) {
   };
   if (auto *x = ast::dyn_cast<ast::ReturnStmt>(s)) {
     eval(x->getReturnValue());
+  } else if (auto *x = ast::dyn_cast<ast::RaiseStmt>(s)) {
+    eval(x->getError());
   } else if (auto *x = ast::dyn_cast<ast::AssignStmt>(s)) {
     eval(x->getValue());
   } else if (auto *x = ast::dyn_cast<ast::DeclStmt>(s)) {
@@ -1334,6 +1348,8 @@ void ModuleLowering::EffectScan::stmt(ast::Stmt *s) {
       stmt(t);
   } else if (auto *x = ast::dyn_cast<ast::ReturnStmt>(s)) {
     expr(x->getReturnValue());
+  } else if (auto *x = ast::dyn_cast<ast::RaiseStmt>(s)) {
+    expr(x->getError()); // the function leaves with it, as with a return
   } else if (auto *x = ast::dyn_cast<ast::ExprStmt>(s)) {
     expr(x->getExpr());
   } else if (auto *x = ast::dyn_cast<ast::DeclStmt>(s)) {
@@ -1426,6 +1442,9 @@ void ModuleLowering::EffectScan::expr(ast::Expr *e) {
       return unknown();
     return expr(x->getOperand());
   }
+  // A `try` leaves with its operand's error as a raise does.
+  if (auto *x = ast::dyn_cast<ast::TryExpr>(e))
+    return expr(x->getOperand());
   if (auto *x = ast::dyn_cast<ast::BinaryExpr>(e)) {
     expr(x->getLHS());
     expr(x->getRHS());
@@ -1782,6 +1801,15 @@ const ModuleLowering::Effect &ModuleLowering::dropEffect(ast::Type *ty) {
                   tt->getElementTypes().end());
     } else if (auto *ft = ast::dyn_cast<ast::FixedArrayType>(t)) {
       work.push_back(ft->getElementType());
+    } else if (auto *rt = ast::dyn_cast<ast::FallibleType>(t);
+               rt && rt->getParamMembers().empty()) {
+      // A result holds its success or one of its errors.
+      work.push_back(rt->getSuccessType());
+      work.insert(work.end(), rt->getErrorTypes().begin(),
+                  rt->getErrorTypes().end());
+    } else if (auto *set = ast::dyn_cast<ast::ErrorSetType>(t)) {
+      work.insert(work.end(), set->getMembers().begin(),
+                  set->getMembers().end());
     } else if (auto *ct = ast::dyn_cast<ast::ClassType>(t);
                ct && (isExactClass(ct) || isClosedClass(ct))) {
       // An object that dies runs the `__deinit__`s its class and its
@@ -1886,6 +1914,16 @@ const ModuleLowering::Effect &ModuleLowering::deinitEffect(ast::Type *ty,
         work.push_back({elem, false});
     } else if (auto *ft = ast::dyn_cast<ast::FixedArrayType>(t)) {
       work.push_back({ft->getElementType(), false});
+    } else if (auto *rt = ast::dyn_cast<ast::FallibleType>(t);
+               rt && rt->getParamMembers().empty()) {
+      // A result holds its success or one of its errors, of a class derived
+      // from the one it names, perhaps.
+      work.push_back({rt->getSuccessType(), false});
+      for (ast::Type *error : rt->getErrorTypes())
+        work.push_back({error, false});
+    } else if (auto *set = ast::dyn_cast<ast::ErrorSetType>(t)) {
+      for (ast::Type *member : set->getMembers())
+        work.push_back({member, false});
     } else if (auto *ct = ast::dyn_cast<ast::ClassType>(t)) {
       if (ct->isBuiltin() && ct->getName() == names::kString)
         continue;
@@ -2079,6 +2117,8 @@ void ModuleLowering::BufferUses::stmt(ast::Stmt *s) {
       stmt(t);
   } else if (auto *x = ast::dyn_cast<ast::ReturnStmt>(s)) {
     expr(x->getReturnValue());
+  } else if (auto *x = ast::dyn_cast<ast::RaiseStmt>(s)) {
+    expr(x->getError());
   } else if (auto *x = ast::dyn_cast<ast::ExprStmt>(s)) {
     expr(x->getExpr());
   } else if (auto *x = ast::dyn_cast<ast::DeclStmt>(s)) {
@@ -2172,6 +2212,8 @@ void ModuleLowering::BufferUses::expr(ast::Expr *e) {
   } else if (auto *x = ast::dyn_cast<ast::MemberAccessExpr>(e)) {
     expr(x->getReceiver());
   } else if (auto *x = ast::dyn_cast<ast::UnaryExpr>(e)) {
+    expr(x->getOperand());
+  } else if (auto *x = ast::dyn_cast<ast::TryExpr>(e)) {
     expr(x->getOperand());
   } else if (auto *x = ast::dyn_cast<ast::BinaryExpr>(e)) {
     expr(x->getLHS());
@@ -2325,6 +2367,8 @@ void ModuleLowering::FieldStoreScan::stmt(ast::Stmt *s) {
       place(x->getReturnValue());
     else
       expr(x->getReturnValue());
+  } else if (auto *x = ast::dyn_cast<ast::RaiseStmt>(s)) {
+    expr(x->getError());
   } else if (auto *x = ast::dyn_cast<ast::ExprStmt>(s)) {
     expr(x->getExpr());
   } else if (auto *x = ast::dyn_cast<ast::DeclStmt>(s)) {
@@ -2407,6 +2451,8 @@ void ModuleLowering::FieldStoreScan::parts(ast::Expr *e) {
       ast::isa<ast::StringLiteral>(e) || ast::isa<ast::EnumValueExpr>(e))
     return;
   if (auto *x = ast::dyn_cast<ast::UnaryExpr>(e)) {
+    expr(x->getOperand());
+  } else if (auto *x = ast::dyn_cast<ast::TryExpr>(e)) {
     expr(x->getOperand());
   } else if (auto *x = ast::dyn_cast<ast::BinaryExpr>(e)) {
     expr(x->getLHS());

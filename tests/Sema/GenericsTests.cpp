@@ -3168,7 +3168,7 @@ fn main() -> int {
 
 // Instantiation names are global (OD-9 b): a program's own `_Heap<int>`
 // clashes with the one `::collections` makes of its private `_Heap<T>`, and
-// its own `Result<Str, Status>` with the one `::io` brings in.  The clash is
+// its own `Buffer<Str>` with the one `::collections` brings in.  The clash is
 // one error, in the program's file, at its own instantiation, with notes at
 // the other template's declaration and at its instantiation and the
 // requests that led there (SW-28).  Base reported it in collections.pkn,
@@ -3198,7 +3198,7 @@ TEST(Generics, AnInstantiationNamedLikeAnotherTemplatesIsOneError) {
   };
   // The library's files' line numbers are left out.
   auto lineless = [](std::string s) {
-    for (std::string_view file : {"collections.pkn", "result.pkn"})
+    for (std::string_view file : {"collections.pkn", "memory.pkn"})
       for (size_t at = 0;
            (at = s.find(std::string(file) + ":", at)) != std::string::npos;) {
         at += file.size();
@@ -3259,36 +3259,36 @@ TEST(Generics, AnInstantiationNamedLikeAnotherTemplatesIsOneError) {
                   "'_Table' conflicts with the instantiation '_Table<int, "
                   "int>' of '::collections::_Table'"))
       << table.Diagnostics;
-  // An instantiation an import gives the program: the note is at the
-  // import, and at the template when the program sees it.  Asked for again,
-  // it adds nothing (it was 'cannot determine type of initializer').
-  const std::string result =
-      "enum Result<T, E> { Ok(value: T), Err(error: E) }\n"
-      "fn main() -> int {\n"
-      "  let r = Result<Str, err::Status>::Ok(\"x\");\n"
-      "  match r { v: Ok { io::println(v.value); } e: Err { } }\n"
-      "  let s = Result<Str, err::Status>::Ok(\"y\");\n"
-      "  return 0;\n"
-      "}\n";
+  // An instantiation an import gives the program (`::collections`' lists of
+  // strings hold a `Buffer<Str>`): the note is at the import, and at the
+  // template.  Asked for again, it adds nothing (it was 'cannot determine
+  // type of initializer').
+  const std::string buffer = "struct Buffer<T> { value: T; }\n"
+                             "fn main() -> int {\n"
+                             "  let r = Buffer<Str>(\"x\");\n"
+                             "  io::println(r.value);\n"
+                             "  let s = Buffer<Str>(\"y\");\n"
+                             "  return 0;\n"
+                             "}\n";
   const std::string imported =
-      ": error: instantiation 'Result<Str, Status>' of 'Result' conflicts with "
-      "an imported enum of the same name (type names are global across "
-      "imports)\n";
+      ": error: instantiation 'Buffer<Str>' of 'Buffer' conflicts with an "
+      "imported struct of the same name (type names are global across "
+      "imports)\n"
+      "memory.pkn: note: '::memory::Buffer' is declared here\n";
   const std::string through =
-      "input.pkn:1:1: note: the enum 'Result<Str, Status>' of module "
-      "'::result' comes in through this import\n";
-  auto r = check("import ::io;\nimport ::error as err;\n" + result);
-  EXPECT_EQ(r.ErrorCount, 1u) << r.Diagnostics;
-  EXPECT_EQ(summary(r.Diagnostics), "input.pkn:5:11" + imported + through)
-      << r.Diagnostics;
-  r = check("import ::io;\nimport ::error as err;\n"
-            "import ::result as res;\n" +
-            result);
+      "input.pkn:1:1: note: the struct 'Buffer<Str>' of module '::memory' "
+      "comes in through this import\n";
+  auto r = check("import ::collections;\nimport ::io;\n" + buffer);
   EXPECT_EQ(r.ErrorCount, 1u) << r.Diagnostics;
   EXPECT_EQ(lineless(summary(r.Diagnostics)),
-            "input.pkn:6:11" + imported +
-                "result.pkn: note: '::result::Result' is declared here\n" +
-                through)
+            "input.pkn:5:11" + imported + through)
+      << r.Diagnostics;
+  r = check("import ::collections;\nimport ::io;\n"
+            "import ::memory as mem;\n" +
+            buffer);
+  EXPECT_EQ(r.ErrorCount, 1u) << r.Diagnostics;
+  EXPECT_EQ(lineless(summary(r.Diagnostics)),
+            "input.pkn:6:11" + imported + through)
       << r.Diagnostics;
   std::filesystem::remove_all(dir);
 }
@@ -3469,7 +3469,7 @@ TEST(Generics, AFunctionNamedLikeAnImportedTemplateCoexistsApart) {
                  "fn main() -> int {\n"
                  "  let a = Buffer<int>(5);\n"
                  "  b = mem::Buffer<float>();\n"
-                 "  b.push(2.5);\n"
+                 "  match b.push(2.5) { _ { } }\n"
                  "  io::println(Str(a) + \" \" + Str(b.len()));\n"
                  "  return 0;\n}\n",
         // Both in a template no one instantiates, either way round.

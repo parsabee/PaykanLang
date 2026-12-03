@@ -1017,6 +1017,13 @@ missing. A broken assumption of the program itself still **panics**: it prints `
 an integer division by zero, a float converted to an integer that does not fit it, running out
 of memory and a `cl::List`'s `pop` on an empty list stay panics.
 
+The standard library raises `err::Status` for what can go wrong in the world: `io::open`, a
+`File`'s reads and writes, and a `mem::Buffer`'s operations that allocate, which is where
+running out of memory is reported (`grow`, `reserve`, `push`). A `Buffer` is the layer the
+containers are built on, so it also raises for an index past its end where it would store
+(`set`, `swap` and `copy` raise `OutOfRange`; `at` and `get` still panic); a `cl::List` that
+cannot grow panics (`out of memory: ...`).
+
 ---
 
 ## Semantic Checks
@@ -1088,7 +1095,4 @@ The syntax errors (`int ! A ! B`, `int ! E?`, `void ! E`, `_: T` and others) are
   of one written set.
 - **Methods of a result** (`.or`, `.orElse`, `.isOk`, `.err`) and **a fallible `main`**: `main`
   cannot fail, so a program handles every error before it returns.
-- **The standard library** still reports its failures with `res::Result<T, err::Status>`
-  ([`::result`](../stdlib/result.md)); its fallible functions move to `T ! err::Status` in a
-  later release.
 - **Widening a function value's set** and a Showable result.

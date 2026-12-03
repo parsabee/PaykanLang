@@ -70,14 +70,16 @@ native fn _unreachableView<T>(owner: view Obj)
 // -- Buffers ------------------------------------------------------------------
 //
 // The containers keep their elements in mem::Buffers, whose operations
-// say when they fail (::error).  A container checks its own preconditions
-// first, so what is left is a buffer that cannot grow: out of memory, a
-// panic here.
+// raise an ::error Status when they fail.  A container checks its own
+// preconditions first, so what is left is a buffer that cannot grow: out of
+// memory, a panic here.
 
-/// @p e, which is no error unless memory ran out.
-fn _check(e: err::Status) {
-  if !e.isOk() {
-    _panic("out of memory: " + e.message());
+/// The result @p r of a buffer operation, which fails only when memory ran
+/// out.
+fn _check(r: ! err::Status) {
+  match r {
+    void { }
+    e: err::Status { _panic("out of memory: " + e.message()); }
   }
 }
 

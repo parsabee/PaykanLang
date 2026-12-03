@@ -1,12 +1,29 @@
 import ::io;
 import ::error as err;
 
-// ::error's fromErrno: none() for 0, the code of an errno, and for a value
-// outside C's int (no errno, and one strerror cannot take) the code Other
-// with the text `Unknown error <value>`, not the text of the int it would
-// be truncated to (ENOENT's, 0's).
+// ::error's errno functions: check() succeeds for 0 and otherwise fails
+// with the errno's Status; codeOf() is Other for 0 and the code of an
+// errno; textOf() is C's text, and for a value outside C's int (no errno,
+// and one strerror cannot take) `Unknown error <value>`, not the text of
+// the int it would be truncated to (ENOENT's, 0's).  fromErrno: none() for
+// 0, and the code and text of the others.
+
+/// "succeeded" for @p r that did not fail, or its Status.
+fn checked(r: ! err::Status) -> Str {
+  match r {
+    void { return "succeeded"; }
+    e: _ { return e.toString(); }
+  }
+}
 
 fn main() -> int {
+  io::println(checked(err::check(0)));
+  io::println(checked(err::check(2)));
+  io::println(err::name(err::codeOf(0)) + " " + err::name(err::codeOf(2)));
+  io::println(err::textOf(4294967298));
+  io::println(err::name(err::codeOf(4294967298)) + " "
+      + err::name(err::codeOf(4294967296)));
+  io::println(checked(err::check(-4294967296)));
   io::println(err::fromErrno(0) == err::none());
   io::println(err::name(err::fromErrno(2).code));
   io::println(err::fromErrno(4294967298));

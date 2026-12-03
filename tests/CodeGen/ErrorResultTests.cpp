@@ -1044,6 +1044,34 @@ fn main() -> int {
       "g\ngA\n");
 }
 
+TEST(ErrorResultCodeGen, ATypeParameterArmTakesAnOptionalValueWhole) {
+  // A template's `v: T` arm on a `T ! A`, with an optional for T: the arm
+  // names the optional, the result's value, and binds it as it is (an arm
+  // on an optional subject takes only the optional's present value).
+  EXPECT_EQ(run(R"pkn(fn shown<T is Showable>(r: view T ! A) -> Str {
+  match r {
+    v: T { return v.toString(); }
+    e: _ { return e.message(); }
+  }
+}
+fn taken<T is Showable>(r: T ! A) -> Str {
+  match move r {
+    v: T { return v.toString(); }
+    e: A { return e.message(); }
+  }
+}
+fn some(c: bool) -> Str? ! A { if c { raise A(); } return "x"; }
+fn none() -> int? ! A { return None; }
+fn main() -> int {
+  io::println(shown(some(False)) + " " + shown(some(True)) + " "
+      + shown(none()) + " " + taken(some(False)) + " " + taken(none()));
+  return 0;
+}
+)pkn",
+                "OptionalTypeParameterArm"),
+            "x A None x None\n");
+}
+
 TEST(ErrorResultCodeGen, AFailingTryLetsGoOfAnOwnedLeftOperand) {
   // The string a concatenation's left operand made is released when the
   // right operand's `try` fails.

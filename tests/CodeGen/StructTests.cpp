@@ -894,18 +894,26 @@ RunResult runWithScratchFiles(std::string source) {
 const char *const kFileText = R"pkn(
 import ::io;
 import ::collections as cl;
+import ::error as err;
 import ::memory as mem;
 
 fn text(path: view Str) -> Str {
   match io::open(path, "r") {
-    r: Ok {
-      f = move r.value;
+    f: io::File {
       match f.read() {
-        s: Ok { return move s.value; }
+        s: Str { return move s; }
         _ { return "(empty)"; }
       }
     }
-    e: Err { return "(none)"; }
+    e: _ { return "(none)"; }
+  }
+}
+
+/// A write @p r that does not fail here: it prints one that did.
+fn must(r: ! err::Status) {
+  match r {
+    void { }
+    e: _ { io::println(e.message()); }
   }
 }
 )pkn";
@@ -922,48 +930,48 @@ TEST(Struct, AFileIsClosedWhereItIsDestroyed) {
   auto r = runWithScratchFiles(std::string(kFileText) + R"(
 class Log { out: io::File; lines: int; }
 implement Log {
-  fn add(s: view Str) { self.out.write(s); self.lines = self.lines + 1; }
+  fn add(s: view Str) { must(self.out.write(s)); self.lines = self.lines + 1; }
 }
 
-fn append(f: inout io::File, s: view Str) { f.write(s); }
+fn append(f: inout io::File, s: view Str) { must(f.write(s)); }
 
 fn main() -> int {
   let a = "PATH_A";
   let b = "PATH_B";
   match io::open(a, "w") {
-    w: Ok {
-      f = move w.value;
-      f.write("scope");
+    w: io::File {
+      f = move w;
+      must(f.write("scope"));
       append(f, "+inout");
       io::println("in scope: " + text(a));
     }
-    e: Err { return 1; }
+    e: _ { return 1; }
   }
   io::println("after scope: " + text(a));
 
   match io::open(a, "w") {
-    w: Ok {
-      f = move w.value;
-      f.write("first");
+    w: io::File {
+      f = move w;
+      must(f.write("first"));
       match io::open(b, "w") {
-        o: Ok { f = move o.value; }
-        e: Err { return 1; }
+        o: io::File { f = move o; }
+        e: _ { return 1; }
       }
       io::println("assigned over: " + text(a));
-      f.write("second");
+      must(f.write("second"));
     }
-    e: Err { return 1; }
+    e: _ { return 1; }
   }
   io::println("then: " + text(b));
 
   match io::open(a, "w") {
-    w: Ok {
-      let log: mutable = Log(move w.value, 0);
+    w: io::File {
+      let log: mutable = Log(move w, 0);
       log.add("one,");
       log.add("two");
       io::println("lines " + Str(log.lines) + ": " + text(a));
     }
-    e: Err { return 1; }
+    e: _ { return 1; }
   }
   io::println("object gone: " + text(a));
   return 0;
@@ -984,31 +992,31 @@ TEST(Struct, AFileIsSharedInABoxAndMovesIntoATask) {
   LeakGuard g;
   auto r = runWithScratchFiles(std::string(kFileText) + R"(
 async fn fill(f: io::File, s: Str) -> int {
-  f.write(s);
+  must(f.write(s));
   return 1;
 }
 
 fn main() -> int {
   let a = "PATH_A";
   match io::open(a, "w") {
-    w: Ok {
+    w: io::File {
       {
-        let box: shared mutable = mem::Box(move w.value);
+        let box: shared mutable = mem::Box(move w);
         let other = box;
-        other.get().write("boxed");
-        box.get().write(" twice");
+        must(other.get().write("boxed"));
+        must(box.get().write(" twice"));
         io::println("boxed: " + text(a));
       }
       io::println("box gone: " + text(a));
     }
-    e: Err { return 1; }
+    e: _ { return 1; }
   }
   match io::open(a, "w") {
-    w: Ok {
-      let n = await fill(move w.value, "task");
+    w: io::File {
+      let n = await fill(move w, "task");
       io::println("task " + Str(n) + ": " + text(a));
     }
-    e: Err { return 1; }
+    e: _ { return 1; }
   }
   let x = io::stdin();
   let y = io::stdin();

@@ -434,8 +434,8 @@ match maybe {
   call result, an array element.
 
 A `None` arm is only valid on an optional subject: a subject of a class type, `Obj`
-included, is never `None`. A read's result is a `Result`, an enum, not an optional: `match io::stdin().readln() {
-line: Ok { … } _ { … } }` is a variant-mode match (see [Input and output](../stdlib/io.md)).
+included, is never `None`. A read's result is an error result, not an optional: `match io::stdin().readln() {
+line: Str { … } _ { … } }` is a [result-mode](08-match.md#result-mode--handling-a-t--e) match.
 
 ---
 

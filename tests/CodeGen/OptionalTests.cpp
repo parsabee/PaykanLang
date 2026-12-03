@@ -877,13 +877,16 @@ TEST(Optional, NoneOfAStructWithReferencesInABuffer) {
       io::println(l.get(0));
       io::println(l.get(1));
       b = memory::Buffer<Item?>();
-      io::println(err::name(b.push(None).code));
+      match b.push(None) {
+        void { io::println("Ok"); }
+        e: _ { io::println(err::name(e.code)); }
+      }
       match b.copy(0) {
-        c: Ok {
+        c: Item? {
           io::println("Ok");
-          io::println(c.value == None);
+          io::println(c == None);
         }
-        e: Err { io::println(err::name(e.error.code)); }
+        e: _ { io::println(err::name(e.code)); }
       }
       return 0;
     }

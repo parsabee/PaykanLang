@@ -1534,6 +1534,13 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
                                     "patterns");
       ok = false;
     } else {
+      // An arm of a template naming a type parameter `T` that is an optional
+      // `X?` is copied as the arm on `X`, for an optional subject (ASTCloner).
+      // A result's value is matched whole: the arm names the `X?` itself.
+      if (arm->getBindType() != arm->getArmType()) {
+        arm->setArmType(arm->getBindType());
+        arm->setBindType(nullptr);
+      }
       TypeContext what("match arm");
       what.setFunction(enclosingFunction());
       ast::Type *armTy =

@@ -1,3 +1,9 @@
+succeeded
+Status(code: NotFound, msg: No such file or directory)
+Other NotFound
+Unknown error 4294967298
+Other Other
+Status(code: Other, msg: Unknown error -4294967296)
 True
 NotFound
 Status(code: Other, msg: Unknown error 4294967298)

@@ -3,21 +3,36 @@
 // any index and written at the loop's variable only; a frozen one, boxed
 // (`atomic shared mem::Box<mem::Buffer<T>>`), is read by every thread with
 // no reference counting.  Element reads are a bounds check and a load.
+// A `set` in a `parallel for` body is dropped with `_ { }`: the body cannot
+// pass an error up, and its index is in range.
 // expect-stdout: sum 1.49998e+10 of 100000 elements
 
 import ::io;
+import ::error as err;
 import ::memory as mem;
+
+// Grows @p xs to @p n elements, each its index, and @p ys to @p n.
+fn fill(xs: inout mem::Buffer<float>, ys: inout mem::Buffer<float>, n: int)
+        -> ! err::Status {
+  try xs.grow(unsigned(n));
+  for i in 0..n { try xs.set(unsigned(i), float(i)); }
+  try ys.grow(unsigned(n));
+}
 
 fn main() -> int {
   let n = 100000;
   xs = mem::Buffer<float>();
-  let grown = xs.grow(unsigned(n));
-  for i in 0..n { let e = xs.set(unsigned(i), float(i)); }
   ys = mem::Buffer<float>();
-  let grown2 = ys.grow(unsigned(n));
+  match fill(xs, ys, n) {
+    void { }
+    e: _ {
+      io::printerrln(e.message());
+      return 1;
+    }
+  }
   // Written at the loop's variable: no two iterations touch one element.
   parallel for i in 0..n {
-    let e = ys.set(unsigned(i), xs.at(unsigned(i)) * 2.0);
+    match ys.set(unsigned(i), xs.at(unsigned(i)) * 2.0) { _ { } }
   }
   // Frozen in a box: a handle every thread reads.
   let frozen: atomic shared = mem::Box(move xs);

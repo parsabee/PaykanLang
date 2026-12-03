@@ -4353,8 +4353,7 @@ TEST(Pkm, StandardLibraryIsPkmFilesOnly) {
                " --verbose --no-module-cache main.pkn");
   EXPECT_EQ(r.exitCode, 2) << r.out;
   EXPECT_TRUE(contains(r.out, "b\n")) << r.out;
-  for (const char *m :
-       {"::io", "::error", "::result", "::memory", "::collections"})
+  for (const char *m : {"::io", "::error", "::memory", "::collections"})
     EXPECT_TRUE(contains(r.out, std::string("module ") + m + ": prebuilt "))
         << m << "\n"
         << r.out;

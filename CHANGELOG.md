@@ -69,12 +69,17 @@ samples/concurrency/README.md.
   ...`). A result is laid out as a tagged union (docs/pir.md, "Results"), and a module's
   interface spells its results and records its named sets (`ERRORS`, docs/design/pkm.md).
   Not yet: enum errors, type parameters in error sets, a fallible `main` and the methods
-  `.or`, `.orElse`, `.isOk` and `.err`; the standard library still returns
-  `res::Result`. **Breaking**: `raise` and `try` are keywords and no longer identifiers.
+  `.or`, `.orElse`, `.isOk` and `.err`. `::io` and `::memory` raise `err::Status` (see
+  Changed). **Breaking**: `raise` and `try` are keywords and no longer identifiers.
   `errors` stays an identifier: it starts a declaration only at a module's top level,
   before a name and `=`. The one expression that parses otherwise, `g(a < b, !c > (d))`,
   is now the generic call `a<b, !c>(d)`, which no valid program wrote (`>` is not defined
   on `bool`).
+- `err::check(errno)`, `err::codeOf(errno)` and `err::textOf(errno)` (#396;
+  docs/stdlib/error.md): what a call of C reports as an `errno` becomes an error result.
+  `check` raises an `err::Status` of the errno's code and text, or succeeds for 0
+  (`try err::check(_write(h, s));`); `codeOf` is the errno's `Code` (`Other` for 0) and
+  `textOf` the C library's text for it, to raise a `Status` of one's own.
 - A `lock` block's calls are checked (#368; docs/language/19-concurrency.md, "What a
   `lock` block calls"). A block calls no function that may wait: one that takes a lock,
   runs a `parallel for`, awaits a task or reads input, itself or through the functions it
@@ -403,6 +408,22 @@ samples/concurrency/README.md.
   a `Code` and imports nothing compiles, and a program that imports it next to `::io`
   does not (`import of module 'lib::st': struct 'Status' conflicts with a type of the same
   name declared by module '::error'`).
+- **Breaking:** `::io` and `::memory` report a failure as an error result (#396;
+  docs/language/20-errors.md): a function that makes a value and can fail returns
+  `T ! err::Status`, and one that makes none `! err::Status`, in place of a
+  `res::Result<T, err::Status>` or an `err::Status` whose code may be `Ok`. `io::open`
+  returns `io::File ! err::Status`; a `File`'s `readln`, `readbytes` and `read` return
+  `Str ! err::Status` (the end of the input is still the error `EndOfFile`) and `write`
+  `! err::Status`; `memory::Buffer`'s `set`, `reserve`, `grow`, `shrink`, `push` and
+  `swap` return `! err::Status` and `copy` `T ! err::Status`. A program matches the result
+  in result mode (`f: io::File { ... }`, `line: Str { ... }`, `e: err::Status { ... }`),
+  passes it up with `try` from a function that declares the error, or drops it with
+  `match r { _ { } }`; a call whose result is not used is an error (`the result of 'push'
+  ('! Status') is not used: ...`), where the `err::Status` it returned was dropped before.
+  `main` cannot fail, so the samples and the documentation pass errors up to a helper
+  (`fn fill(b: inout mem::Buffer<float>) -> ! err::Status`) and match its result in
+  `main`. `::io` no longer imports `::result`. The containers of `::collections` still
+  panic when a buffer cannot grow (`out of memory: ...`).
 - The wording of the ownership and concurrency diagnostics is settled (#368). The table of
   docs/design/concurrency.md, "Diagnostics", is rewritten from what the compiler prints:
   each situation of the design that the language has, with its messages, 176 of them
@@ -808,6 +829,16 @@ samples/concurrency/README.md.
 
 ### Fixed
 
+- A `match` on a result in a generic function whose type-parameter arm is given an
+  optional (`v: T` with `T` = `Str?`, on a `T ! E`) was rejected: `'Str' is not an error of
+  'Str? ! Status'`. The arm takes the success whole, `Str?`, as a type-parameter arm does
+  on a plain value of an optional type.
+- A function that raises or tries, or is given a result, was taken by the lowering's
+  analysis of what a call may let go of (docs/pir.md) to do anything: a read of a field
+  across a call of it was copied and counted, where the same function returning an
+  `err::Status` was not. A `raise` and a `try` are read as what they evaluate, a result
+  reaches what its success and its errors reach, and one dropped lets go of what they
+  hold, so a container's methods over a buffer read its state in place again.
 - The error for an instance of a generic class that extends a class sent to another thread
   had no file, line or source text (`error: class 'Button<shared Handler>' extends
   'Widget', which is sent to another thread: ...`). It is reported at the class's template,

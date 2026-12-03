@@ -919,24 +919,23 @@ counts as definitely assigned.
 
 ## Common Patterns
 
-### Matching a `Result`
+### Matching an error result
 
-`io::open()` returns a `res::Result<io::File, err::Status>` (module `::result`, see
-[Result](../stdlib/result.md)): a [tagged union](07-enums.md#generic-enums) that is `Ok`,
-holding the file as its `value`, or `Err`, holding the `error` that says why the open
-failed. Match it in variant mode, binding each variant's fields:
+`io::open()` returns an `io::File ! err::Status` ([Errors](20-errors.md)): the file, or the
+`err::Status` that says why the open failed. Match it in [result mode](#result-mode--handling-a-t--e), an arm for the
+success's type and one for the error's:
 
 ```pkn
 match io::open("/tmp/data.txt", "r") {
-  r: Ok {
+  f: io::File {
     while True {
-      match r.value.readln() {
-        line: Ok { io::print(line.value); }
-        _        { break; }      // Err — the end of the file
+      match f.readln() {
+        line: Str { io::print(line); }
+        _         { break; }      // the error: the end of the file
       }
     }
   }
-  e: Err { io::printerrln("open failed: " + e.error.message()); }
+  e: err::Status { io::printerrln("open failed: " + e.message()); }
 }
 ```
 
@@ -954,13 +953,13 @@ match s.toInt() {
 
 ### Detecting end of input
 
-`readln()` returns a `res::Result<Str, err::Status>` that is `Err` at EOF (its error's code
-is then `EndOfFile`); the `Err` is matched by falling through to `_` (or an `Err` arm):
+`readln()` returns a `Str ! err::Status` whose error at EOF has the code `EndOfFile`; the
+error is matched by falling through to `_` (or an `e: err::Status` arm):
 
 ```pkn
 match f.readln() {
-  line: Ok { process(line.value); }
-  _        { break; }   // Err
+  line: Str { process(line); }
+  _         { break; }   // the error
 }
 ```
 

@@ -475,19 +475,19 @@ fn evalStatement(src: Str, env: shared mutable hashmap::HashMap,
 ### The REPL
 
 The interactive loop is the standard-input idiom from [Files and I/O](../stdlib/io.md).
-`readln` returns a `Result` that is `Ok` with the line, or `Err` at the end of the input,
-which the `_` arm catches; `handle` returns `False` for `:quit`:
+`readln` returns a `Str ! err::Status`: the line, or the error `EndOfFile` at the end of the
+input, which the `_` arm catches; `handle` returns `False` for `:quit`:
 
 ```pkn
 // from: samples/imports/12_calc/main.pkn
   while True {
     match io::stdin().readln() {
-      line: Ok {
-        if !handle(line.value, env, history, quiet) {
+      line: Str {
+        if !handle(line, env, history, quiet) {
           return 0;
         }
       }
-      _ { break; } // Err — the end of the input
+      _ { break; } // the error EndOfFile — the end of the input
     }
   }
 ```

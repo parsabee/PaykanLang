@@ -241,7 +241,14 @@ TEST(Buffer, HoldsTuples) {
 TEST(Buffer, ValuesOfEveryShapeMoveInAndOut) {
   LeakGuard g;
   auto r = compileAndRun(R"pkn(import ::io;
+import ::error as err;
 import ::memory as mem;
+fn must(r: ! err::Status) {
+  match r {
+    void { }
+    e: _ { io::println(e.message()); }
+  }
+}
 class Node { id: int; }
 struct Pair { name: Str; node: Node; }
 enum Shape { Named(s: Str), Sized(n: int), Empty }
@@ -256,26 +263,26 @@ fn main() -> int {
   // objects: stores over a value, a pop to empty and a growth from nothing
   nodes = mem::Buffer<Node>();
   for i in 0..40 {
-    nodes.push(Node(i));
+    must(nodes.push(Node(i)));
   }
-  nodes.set(3, Node(300));
-  nodes.swap(0, 39);
-  nodes.swap(7, 7);
+  must(nodes.set(3, Node(300)));
+  must(nodes.swap(0, 39));
+  must(nodes.swap(7, 7));
   total = 0;
   while nodes.len() > 0 {
     let n = nodes.pop();
     total = total + n.id;
   }
   for i in 0..3 {
-    nodes.push(Node(i + 1));
+    must(nodes.push(Node(i + 1)));
   }
   io::println(Str(total) + " " + Str(nodes.len()) + " " + Str(nodes.at(2).id));
   // optional objects: None is a value, and a slot grown is None
   opts = mem::Buffer<Node?>();
-  opts.grow(2);
-  opts.set(1, Node(5));
-  opts.push(None);
-  opts.swap(0, 1);
+  must(opts.grow(2));
+  must(opts.set(1, Node(5)));
+  must(opts.push(None));
+  must(opts.swap(0, 1));
   let o = opts.pop();
   match opts.at(0) {
     n: Node { io::println("some " + Str(n.id) + " " + Str(o == None) + " " + Str(opts.at(1) == None)); }
@@ -283,53 +290,53 @@ fn main() -> int {
   }
   // strings: a literal, a string built, a clone read out
   strs = mem::Buffer<Str>();
-  strs.push("lit");
-  strs.push("built " + Str(1));
-  strs.set(0, "set");
-  strs.swap(0, 1);
+  must(strs.push("lit"));
+  must(strs.push("built " + Str(1)));
+  must(strs.set(0, "set"));
+  must(strs.swap(0, 1));
   let got = strs.get(1);
   let top = strs.pop();
   io::println(strs.at(0) + "|" + got + "|" + top + "|" + Str(strs.len()));
   // values held in memory: a struct, a tuple, a tagged union, a function value
   pairs = mem::Buffer<Pair>();
-  pairs.push(Pair("p" + Str(1), Node(7)));
-  pairs.push(Pair("q", Node(8)));
-  pairs.set(0, Pair("r", Node(9)));
-  pairs.swap(0, 1);
+  must(pairs.push(Pair("p" + Str(1), Node(7))));
+  must(pairs.push(Pair("q", Node(8))));
+  must(pairs.set(0, Pair("r", Node(9))));
+  must(pairs.swap(0, 1));
   let last = pairs.pop();
   io::println(last.name + Str(last.node.id) + " " + pairs.at(0).name + Str(pairs.at(0).node.id));
   tuples = mem::Buffer<(Str, int)>();
-  tuples.push(("one", 1));
-  tuples.push(("two", 2));
-  tuples.swap(0, 1);
+  must(tuples.push(("one", 1)));
+  must(tuples.push(("two", 2)));
+  must(tuples.swap(0, 1));
   let t = tuples.pop();
   io::println(t.0 + Str(t.1) + " " + tuples.at(0).0);
   shapes = mem::Buffer<Shape>();
-  shapes.push(Shape::Named("a name"));
-  shapes.push(Shape::Sized(4));
-  shapes.push(Shape::Empty);
-  shapes.set(1, Shape::Named("renamed"));
-  shapes.swap(0, 2);
+  must(shapes.push(Shape::Named("a name")));
+  must(shapes.push(Shape::Sized(4)));
+  must(shapes.push(Shape::Empty));
+  must(shapes.set(1, Shape::Named("renamed")));
+  must(shapes.swap(0, 2));
   let s = shapes.pop();
   io::println(show(s) + ", " + show(shapes.at(0)) + ", " + show(shapes.at(1)));
   base = 10;
   fns = mem::Buffer<(int) -> int>();
-  fns.push(fn(x: int) => x + base);
-  fns.push(fn(x: int) => x * 2);
-  fns.swap(0, 1);
+  must(fns.push(fn(x: int) => x + base));
+  must(fns.push(fn(x: int) => x * 2));
+  must(fns.swap(0, 1));
   let f = fns.pop();
   io::println(Str(f(1)) + " " + Str(fns.at(0)(4)));
   // numbers and flags
   ints = mem::Buffer<int>();
   for i in 0..20 {
-    ints.push(i * i);
+    must(ints.push(i * i));
   }
-  ints.set(2, -4);
-  ints.swap(2, 19);
+  must(ints.set(2, -4));
+  must(ints.swap(2, 19));
   flags = mem::Buffer<bool>();
-  flags.push(True);
-  flags.push(False);
-  flags.swap(0, 1);
+  must(flags.push(True));
+  must(flags.push(False));
+  must(flags.swap(0, 1));
   io::println(Str(ints.pop()) + " " + Str(ints.at(2)) + " " + Str(ints.len()) + " " + Str(flags.pop()) + " " + Str(flags.at(0)));
   // a clone holds clones
   copy = strs.clone();
@@ -359,7 +366,14 @@ fn main() -> int {
 TEST(Buffer, AValueDroppedHasLeftItsBuffer) {
   LeakGuard g;
   auto r = compileAndRun(R"pkn(import ::io;
+import ::error as err;
 import ::memory as mem;
+fn must(r: ! err::Status) {
+  match r {
+    void { }
+    e: _ { io::println(e.message()); }
+  }
+}
 class Holder { items: mem::Buffer<Tracked>; }
 class Tracked {
   id: int;
@@ -375,11 +389,11 @@ implement Tracked {
 }
 fn main() -> int {
   let h: shared mutable Holder = Holder(mem::Buffer<Tracked>());
-  h.items.push(Tracked(1, h));
-  h.items.set(0, Tracked(2, h));
-  h.items.push(Tracked(3, h));
-  h.items.swap(0, 1);
-  h.items.shrink(1);
+  must(h.items.push(Tracked(1, h)));
+  must(h.items.set(0, Tracked(2, h)));
+  must(h.items.push(Tracked(3, h)));
+  must(h.items.swap(0, 1));
+  must(h.items.shrink(1));
   io::println("end " + Str(h.items.len()));
   return 0;
 }
