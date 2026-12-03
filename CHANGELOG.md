@@ -435,8 +435,10 @@ samples/concurrency/README.md.
   raise it, 'raise NotFound();'`. So does a subclass of a member (`(a subclass of
   'Base')`) and a set value of members (`'A | B' holds an error of ...`), in a function, a
   method or a lambda; a `=>` body is advised a block (`write the function with a block,
-  'fn f() -> int ! NotFound { raise NotFound(); }'`). An error the result does not declare
-  is still a type mismatch.
+  'fn f() -> int ! NotFound { raise NotFound(); }'`). A borrow or a field, which `raise`
+  cannot take as written, is advised a copy (`raise a copy of it, 'raise e.clone();'`) or,
+  when its type is not Cloneable, a new error. An error the result does not declare is
+  still a type mismatch.
 - The wording of the ownership and concurrency diagnostics is settled (#368). The table of
   docs/design/concurrency.md, "Diagnostics", is rewritten from what the compiler prints:
   each situation of the design that the language has, with its messages, 176 of them

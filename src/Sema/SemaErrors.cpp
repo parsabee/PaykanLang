@@ -1527,17 +1527,48 @@ bool Sema::reportReturnedError(const ast::ReturnStmt *node, ast::Type *valTy) {
       msg += " (a subclass of '" + typeName(member) + "')";
   }
   // The operand as written, where `raise` takes it as it stands: a call's
-  // result, or a variable the function owns.
+  // result, a variable the function owns, or a place whose value shares
+  // nothing (a copy).  A place `raise` cannot take (a borrow, a field, a
+  // `shared` variable) is raised as a copy when its type is Cloneable, and
+  // otherwise only a new error can be raised.
   const ast::Expr *value = node->getReturnValue();
-  const ast::Expr *named = value;
-  if (const auto *u = ast::dyn_cast<ast::UnaryExpr>(value);
-      u && u->getOpcode() == ast::UnaryOpcode::Move)
-    named = u->getOperand();
-  const bool raisable =
-      isCallish(value) ||
-      (isOwnedBinder(named) && !qualifierOf(named).isSharedForm());
-  const std::string operand =
-      raisable ? sourceText(value->getLocation()) : std::string();
+  auto isPlace = [](const ast::Expr *e) {
+    return ast::isa<ast::Identifier>(e) || ast::isa<ast::MemberAccessExpr>(e) ||
+           ast::isa<ast::SubscriptExpr>(e) || ast::isa<ast::TupleIndexExpr>(e);
+  };
+  auto owns = [&](const ast::Expr *e) {
+    const ast::Expr *n = e;
+    if (const auto *u = ast::dyn_cast<ast::UnaryExpr>(e);
+        u && u->getOpcode() == ast::UnaryOpcode::Move)
+      n = u->getOperand();
+    return isCallish(e) || (isOwnedBinder(n) && !qualifierOf(n).isSharedForm());
+  };
+  const bool place = isPlace(value);
+  const bool shares = sharesStorage(valTy);
+  const bool raisable = owns(value) || (place && !shares);
+  // A place the function cannot raise (also as a branch of a conditional),
+  // and whether a copy of it can be.
+  bool borrowed = place && !raisable;
+  if (ast::isa<ast::TernaryExpr>(value) && shares)
+    for (const ast::Expr *b : conditionalBranches(value))
+      borrowed = borrowed || (isPlace(b) && !owns(b));
+  const bool copy = borrowed && isCloneable(valTy);
+  const std::string written = sourceText(value->getLocation());
+  std::string operand;
+  if (raisable)
+    operand = written;
+  else if (copy && place && !written.empty())
+    operand = written + ".clone()";
+  // What to raise, before its code.
+  std::string what = "raise it";
+  if (copy)
+    what = "raise a copy of it";
+  else if (borrowed)
+    what = std::string("raise a new ") +
+           (ast::isa<ast::ErrorSetType>(valTy) ? "error"
+                                               : "'" + typeName(valTy) + "'") +
+           " (" + (written.empty() || !place ? "it" : "'" + written + "'") +
+           " cannot be raised as it is)";
   // A written `return` starts with its keyword; a `=> e` body's does not.
   bool arrowBody = false;
   if (const std::vector<std::string> *lines = Diags.getSourceLines()) {
@@ -1557,8 +1588,14 @@ bool Sema::reportReturnedError(const ast::ReturnStmt *node, ast::Type *valTy) {
     }
   }
   if (!arrowBody) {
-    msg += operand.empty() ? ": raise it with 'raise'"
-                           : ": raise it, 'raise " + operand + ";'";
+    if (!operand.empty())
+      msg += ": " + what + ", 'raise " + operand + ";'";
+    else if (copy)
+      msg += ": " + what + ", made with 'clone()'";
+    else if (borrowed)
+      msg += ": " + what;
+    else
+      msg += ": raise it with 'raise'";
     error(node->getLocation(), msg);
     return true;
   }
@@ -1576,7 +1613,7 @@ bool Sema::reportReturnedError(const ast::ReturnStmt *node, ast::Type *valTy) {
     if (!decl.empty() && CurrentResult.Fn->isStatic())
       decl = "static " + decl;
   }
-  msg += ": raise it, which is a statement: write the ";
+  msg += ": " + what + ", which is a statement: write the ";
   msg += lambda ? "lambda"
          : method || (CurrentResult.Fn && CurrentResult.Fn->isStatic())
              ? "method"

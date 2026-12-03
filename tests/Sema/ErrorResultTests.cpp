@@ -667,9 +667,9 @@ fn lambdas() -> int {
 }
 fn main() -> int { return 0; }
 )pkn"));
-  // Where `raise` would not take the operand as written, the advice names
-  // no code; an error the result does not declare, and an error of a
-  // nested result's value, are a plain mismatch.
+  // Where `raise` would not take the operand as written and its type is
+  // not Cloneable, the advice is a new error; an error the result does not
+  // declare, and an error of a nested result's value, are a plain mismatch.
   expectErrors(check(R"pkn(errors AB = A | B;
 fn borrowed(e: view A) -> int ! A { return e; }
 fn held() -> int ! A {
@@ -681,14 +681,98 @@ fn smaller(e: AB) -> int ! A { return e; }
 fn nested() -> (int ! A) ! B { return A(); }
 fn main() -> int { return 0; }
 )pkn"),
-               {"'A' is an error of 'int ! A': raise it with 'raise'",
-                "'A' is an error of 'int ! A': raise it with 'raise'",
+               {"'A' is an error of 'int ! A': raise a new 'A' ('e' cannot "
+                "be raised as it is)",
+                "'A' is an error of 'int ! A': raise a new 'A' ('e' cannot "
+                "be raised as it is)",
                 "return value of type 'C' does not match function return "
                 "type 'int ! A'",
                 "return value of type 'A | B' does not match function return "
                 "type 'int ! A'",
                 "return value of type 'A' does not match function return "
                 "type '(int ! A) ! B'"});
+}
+
+TEST(ErrorResult, ABorrowedErrorReturnedIntoAResultIsAdvisedACopy) {
+  // `raise` takes no borrow, field or `shared` variable of a type that
+  // shares storage: such a place is advised a copy where its type is
+  // Cloneable, and a new error where it is not.  A place of a type that
+  // shares nothing is raised as a copy as it is.
+  const char *errors = R"pkn(class D is Raisable and Cloneable {
+  view fn message() -> Str => "D";
+}
+struct S is Raisable { c: int; }
+implement S { view fn message() -> Str => "S"; }
+struct T is Raisable { text: Str; }
+implement T { view fn message() -> Str => self.text.clone(); }
+errors AB = A | B;
+)pkn";
+  expectErrors(check(std::string(errors) + R"pkn(class H {
+  d: D;
+  b: B;
+  s: S;
+  view fn f() -> int ! D { return self.d; }
+  fn g() -> int ! B { return self.b; }
+  view fn h() -> int ! S { return self.s; }
+}
+fn param(e: view D) -> int ! D { return e; }
+fn arrow(e: view D) -> int ! D => e;
+fn plain(e: view B) -> int ! B => e;
+fn held() -> int ! D {
+  let e: shared D = D();
+  return e;
+}
+fn element(xs: view D[]) -> int ! D { return xs[0]; }
+fn copied(e: view S) -> int ! S { return e; }
+fn text(e: view T) -> int ! T { return e; }
+fn set(e: view AB) -> int ! A | B { return e; }
+fn either(c: bool, a: view D, b: view D) -> int ! D {
+  return if c then a else b;
+}
+fn main() -> int { return 0; }
+)pkn"),
+               {"'D' is an error of 'int ! D': raise a copy of it, 'raise "
+                "self.d.clone();'",
+                "'B' is an error of 'int ! B': raise a new 'B' ('self.b' "
+                "cannot be raised as it is)",
+                "'S' is an error of 'int ! S': raise it, 'raise self.s;'",
+                "'D' is an error of 'int ! D': raise a copy of it, 'raise "
+                "e.clone();'",
+                "'D' is an error of 'int ! D': raise a copy of it, which is a "
+                "statement: write the function with a block, 'fn arrow(e: "
+                "view D) -> int ! D { raise e.clone(); }'",
+                "'B' is an error of 'int ! B': raise a new 'B' ('e' cannot be "
+                "raised as it is), which is a statement: write the function "
+                "with a block",
+                "'D' is an error of 'int ! D': raise a copy of it, 'raise "
+                "e.clone();'",
+                "'D' is an error of 'int ! D': raise a copy of it, 'raise "
+                "xs[0].clone();'",
+                "'S' is an error of 'int ! S': raise it, 'raise e;'",
+                "'T' is an error of 'int ! T': raise a copy of it, 'raise "
+                "e.clone();'",
+                "'A | B' holds an error of 'int ! A | B': raise a new error "
+                "('e' cannot be raised as it is)",
+                "'D' is an error of 'int ! D': raise a copy of it, made with "
+                "'clone()'"});
+  // Applied literally, each advice that gives code compiles.
+  expectOk(check(std::string(errors) + R"pkn(class H {
+  d: D;
+  s: S;
+  view fn f() -> int ! D { raise self.d.clone(); }
+  view fn h() -> int ! S { raise self.s; }
+}
+fn param(e: view D) -> int ! D { raise e.clone(); }
+fn arrow(e: view D) -> int ! D { raise e.clone(); }
+fn held() -> int ! D {
+  let e: shared D = D();
+  raise e.clone();
+}
+fn element(xs: view D[]) -> int ! D { raise xs[0].clone(); }
+fn copied(e: view S) -> int ! S { raise e; }
+fn text(e: view T) -> int ! T { raise e.clone(); }
+fn main() -> int { return 0; }
+)pkn"));
 }
 
 TEST(ErrorResult, AnOptionalConvertsOnlyAPresentValue) {
