@@ -1529,19 +1529,25 @@ bool Sema::reportReturnedError(const ast::ReturnStmt *node, ast::Type *valTy) {
   // The operand as written, where `raise` takes it as it stands: a call's
   // result, a variable the function owns, or a place whose value shares
   // nothing (a copy).  A place `raise` cannot take (a borrow, a field, a
-  // `shared` variable) is raised as a copy when its type is Cloneable, and
-  // otherwise only a new error can be raised.
+  // `shared` variable, a call's `view` or `inout` result) is raised as a
+  // copy when its type is Cloneable, and otherwise only a new error can be
+  // raised.
   const ast::Expr *value = node->getReturnValue();
-  auto isPlace = [](const ast::Expr *e) {
+  auto borrowedCall = [&](const ast::Expr *e) {
+    return isCallish(e) && (e->isInoutResult() || borrowResultOf(e));
+  };
+  auto isPlace = [&](const ast::Expr *e) {
     return ast::isa<ast::Identifier>(e) || ast::isa<ast::MemberAccessExpr>(e) ||
-           ast::isa<ast::SubscriptExpr>(e) || ast::isa<ast::TupleIndexExpr>(e);
+           ast::isa<ast::SubscriptExpr>(e) ||
+           ast::isa<ast::TupleIndexExpr>(e) || borrowedCall(e);
   };
   auto owns = [&](const ast::Expr *e) {
     const ast::Expr *n = e;
     if (const auto *u = ast::dyn_cast<ast::UnaryExpr>(e);
         u && u->getOpcode() == ast::UnaryOpcode::Move)
       n = u->getOperand();
-    return isCallish(e) || (isOwnedBinder(n) && !qualifierOf(n).isSharedForm());
+    return (isCallish(e) && !borrowedCall(e)) ||
+           (isOwnedBinder(n) && !qualifierOf(n).isSharedForm());
   };
   const bool place = isPlace(value);
   const bool shares = sharesStorage(valTy);

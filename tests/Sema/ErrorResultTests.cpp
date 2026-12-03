@@ -775,6 +775,68 @@ fn main() -> int { return 0; }
 )pkn"));
 }
 
+TEST(ErrorResult, ABorrowedCallResultReturnedIntoAResultIsAdvisedACopy) {
+  // A call's `view` or `inout` result is a borrow, which `raise` takes no
+  // more than a `view` parameter: it is advised a copy where its type is
+  // Cloneable and a new error where it is not.  One of a type that shares
+  // nothing is raised as a copy as it is.
+  const char *decls = R"pkn(class D is Raisable and Cloneable {
+  view fn message() -> Str => "D";
+}
+struct S is Raisable { c: int; }
+implement S { view fn message() -> Str => "S"; }
+class H {
+  d: D;
+  b: B;
+  s: S;
+  view fn at() -> view D { return self.d; }
+  view fn bee() -> view B { return self.b; }
+  view fn ess() -> view S { return self.s; }
+}
+fn see(h: view H) -> view D { return h.d; }
+fn pick(h: inout H) -> inout D { return h.d; }
+)pkn";
+  expectErrors(check(std::string(decls) +
+                     R"pkn(fn method(h: view H) -> int ! D { return h.at(); }
+fn call(h: view H) -> int ! D { return see(h); }
+fn lent(h: inout H) -> int ! D { return pick(h); }
+fn plain(h: view H) -> int ! B { return h.bee(); }
+fn copied(h: view H) -> int ! S { return h.ess(); }
+fn arrow(h: view H) -> int ! D => h.at();
+fn either(c: bool, h: view H) -> int ! D {
+  return if c then h.at() else D();
+}
+fn owned() -> int ! D { return D().clone(); }
+fn main() -> int { return 0; }
+)pkn"),
+               {"'D' is an error of 'int ! D': raise a copy of it, 'raise "
+                "h.at().clone();'",
+                "'D' is an error of 'int ! D': raise a copy of it, 'raise "
+                "see(h).clone();'",
+                "'D' is an error of 'int ! D': raise a copy of it, 'raise "
+                "pick(h).clone();'",
+                "'B' is an error of 'int ! B': raise a new 'B' ('h.bee()' "
+                "cannot be raised as it is)",
+                "'S' is an error of 'int ! S': raise it, 'raise h.ess();'",
+                "'D' is an error of 'int ! D': raise a copy of it, which is a "
+                "statement: write the function with a block, 'fn arrow(h: "
+                "view H) -> int ! D { raise h.at().clone(); }'",
+                "'D' is an error of 'int ! D': raise a copy of it, made with "
+                "'clone()'",
+                "'D' is an error of 'int ! D': raise it, 'raise "
+                "D().clone();'"});
+  // Applied literally, each advice that gives code compiles.
+  expectOk(check(std::string(decls) +
+                 R"pkn(fn method(h: view H) -> int ! D { raise h.at().clone(); }
+fn call(h: view H) -> int ! D { raise see(h).clone(); }
+fn lent(h: inout H) -> int ! D { raise pick(h).clone(); }
+fn copied(h: view H) -> int ! S { raise h.ess(); }
+fn arrow(h: view H) -> int ! D { raise h.at().clone(); }
+fn owned() -> int ! D { raise D().clone(); }
+fn main() -> int { return 0; }
+)pkn"));
+}
+
 TEST(ErrorResult, AnOptionalConvertsOnlyAPresentValue) {
   // A value or an error into the optional of a result or a set value is
   // its present value, converted; an optional into one converts only to
