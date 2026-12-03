@@ -798,7 +798,7 @@ samples/concurrency/README.md.
 
 ### Fixed
 
-- The error for an instance of a generic class that extn a class sent to another thread
+- The error for an instance of a generic class that extends a class sent to another thread
   had no file, line or source text (`error: class 'Button<shared Handler>' extends
   'Widget', which is sent to another thread: ...`). It is reported at the class's template,
   in its module's file, with a note of where the instance was asked for

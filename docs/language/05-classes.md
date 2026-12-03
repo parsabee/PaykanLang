@@ -718,7 +718,7 @@ The rest of this chapter gives the precise rules.
 
 - Class instances are **heap-allocated** with a leading vtable pointer; layout is
   `{ vptr, strong count, weak count, fields… }` (see [Memory](16-memory.md) for the counts).
-- Every class transitively extn `Obj`. There is no multiple inheritance. A `final class`
+- Every class transitively extends `Obj`. There is no multiple inheritance. A `final class`
   is extended by none ([Final classes](#final-classes)).
 - **All methods declared inside a class are virtual**: dispatched through the vtable.
   Methods of an `impl` block are called directly (see [`impl` Blocks](#impl-blocks)), and
@@ -1507,7 +1507,7 @@ exactly that class.
 
 ## The `Obj` Root
 
-Every class transitively extn `Obj`. It is the root of the hierarchy and nothing else:
+Every class transitively extends `Obj`. It is the root of the hierarchy and nothing else:
 every `Obj` value is an object of a class (or a `Str`), `Obj()` is an error (`cannot make an
 'Obj': it is the root of the class hierarchy, and every object is one of a class`), and
 `None` is not an `Obj` but the absent value of an optional, `Obj?` included. `Obj` defines:
