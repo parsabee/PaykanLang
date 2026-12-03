@@ -1315,10 +1315,12 @@ EnumDecl *Parser::parseEnumDecl() {
 //              ( "{" implMember+ "}" | ";" )
 //
 // `;` in place of the block is a block of a trait that adds no methods,
-// `impl Cloneable for Box<T>;`.  An empty block is an error: `impl T for X
-// {}` is written with `;`, and `impl X {}` (or `impl X;`) adds nothing.
-// implMember ::= ( "shared"? "view"? | "static" ) "fn" ... ( block | "=>" expr
-// ";" )
+// `impl Cloneable for Box<T>;`.  An empty block is an error:
+// `impl T for X {}` is written with `;`, and `impl X {}` (or `impl X;`)
+// adds nothing.
+//
+// implMember ::= ( "shared"? "view"? | "static" ) "fn" ...
+//                ( block | "=>" expr ";" )
 ImplDecl *Parser::parseImplDecl() {
   SourceLocation start = consume().Loc; // "impl"
   // `impl !Sendable for A;` (#378): the type does not implement the
