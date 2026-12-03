@@ -459,7 +459,7 @@ samples/concurrency/README.md.
     borrow: `write it without 'shared'`, where it said `write 'inout T'`. `clone()` on
     an instance of a generic class with no `implement Cloneable for` block says `its generic
     class 'List' has no 'implement Cloneable for' block (an empty one derives 'clone')`: it
-    advised `implement Cloneable for List<Node> {}`, which is no block.
+    advised `impl Cloneable for List<Node> {}`, which is no block.
   - A `view` or `inout` local of a task handle is refused where it is declared: `'view'
     local 'v' cannot name a task: a task handle is spent by 'await' or 'move', and a
     borrow does neither`. It was reported as a task of its own that is never awaited
