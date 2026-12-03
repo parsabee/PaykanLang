@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Parsa Bagheri
 // SPDX-License-Identifier: Apache-2.0
-// Parser tests: `impl` blocks and `static fn` (#216).
+// Parser tests: `implement` blocks and `static fn` (#216).
 
 #include "TestUtils.h"
 #include <gtest/gtest.h>
@@ -10,12 +10,12 @@ using namespace paykan::test;
 TEST(Impl, BlockParses) {
   auto [ok, driver] = parse(R"(
     class A { n: int; }
-    impl A {
+    implement A {
       view fn read() -> int { return self.n; }
       fn bump() { self.n = self.n + 1; }
       static fn make() -> A { return A(); }
     }
-    impl geo::Point { view fn norm() -> float { return 0.0; } }
+    implement geo::Point { view fn norm() -> float { return 0.0; } }
   )");
   ASSERT_TRUE(ok);
   const auto &impls = driver->getRoot()->getImplDecls();
@@ -28,13 +28,13 @@ TEST(Impl, BlockParses) {
   EXPECT_EQ(impls[1]->getTypeName(), "geo::Point");
 }
 
-// `impl !Sendable for A {}` (#378): the block of a trait a type is opted
+// `implement !Sendable for A;` (#378): the block of a trait a type is opted
 // out of.  The `!` goes before a trait, which `for` follows.
 TEST(Impl, NegativeBlockParses) {
   auto [ok, driver] = parse(R"(
     class A { n: int; }
-    impl !Sendable for A {}
-    impl Hashable for A { view fn hash() -> int { return 1; } }
+    implement !Sendable for A;
+    implement Hashable for A { view fn hash() -> int { return 1; } }
   )");
   ASSERT_TRUE(ok);
   const auto &impls = driver->getRoot()->getImplDecls();
@@ -44,8 +44,8 @@ TEST(Impl, NegativeBlockParses) {
   EXPECT_EQ(impls[0]->getTypeName(), "A");
   EXPECT_FALSE(impls[1]->isNegative());
   for (const char *src :
-       {"impl !A {}", "impl ! for A {}", "impl !Box<T: Sendable> {}",
-        "impl !!Sendable for A {}"}) {
+       {"implement !A;", "implement ! for A;", "implement !Box<T is Sendable>;",
+        "implement !!Sendable for A;"}) {
     auto [bad, _] =
         parse(std::string(src) + "\nfn main() -> int { return 0; }");
     EXPECT_FALSE(bad) << src;
@@ -54,16 +54,16 @@ TEST(Impl, NegativeBlockParses) {
 
 TEST(Impl, MalformedBlocksAreRejected) {
   for (const char *src : {
-           "impl { fn f() {} }",               // no type
-           "impl A { x: int; }",               // a field
-           "impl A { static view fn f() {} }", // static and view
-           "impl A { fn f() {} ",              // unclosed
-           "impl Box<int> { fn f() {} }",      // a type, not a parameter
-           "impl Box<T[2]> { fn f() {} }",
-           "impl Box<Str> { fn f() {} }",
-           "impl Box<a::T> { fn f() {} }",
-           "impl Box? { fn f() {} }",
-           "static fn f() {}",             // outside an impl
+           "implement { fn f() {} }",               // no type
+           "implement A { x: int; }",               // a field
+           "implement A { static view fn f() {} }", // static and view
+           "implement A { fn f() {} ",              // unclosed
+           "implement Box<int> { fn f() {} }",      // a type, not a parameter
+           "implement Box<T[2]> { fn f() {} }",
+           "implement Box<Str> { fn f() {} }",
+           "implement Box<a::T> { fn f() {} }",
+           "implement Box? { fn f() {} }",
+           "static fn f() {}",             // outside an `implement` block
            "class A { static fn f() {} }", // in a class body
        }) {
     auto [ok, _] = parse(std::string(src) + "\nfn main() -> int { return 0; }");
@@ -81,19 +81,20 @@ TEST(Impl, TypeInPlaceOfAParameterIsLocated) {
     const char *Type;
   };
   for (const Case &c :
-       {Case{"impl Box<int> { }", 10, "int"},
-        Case{"impl Box<Str> { }", 10, "Str"},
-        Case{"impl Box<T[2]> { }", 10, "T[2]"},
-        Case{"impl Showable for Box<T, float> { }", 26, "float"},
-        Case{"impl Box<List<int>> { }", 10, "List<int>"}}) {
+       {Case{"implement Box<int> { fn f() {} }", 15, "int"},
+        Case{"implement Box<Str> { fn f() {} }", 15, "Str"},
+        Case{"implement Box<T[2]> { fn f() {} }", 15, "T[2]"},
+        Case{"implement Showable for Box<T, float>;", 31, "float"},
+        Case{"implement Box<List<int>> { fn f() {} }", 15, "List<int>"}}) {
     auto r = parseWithDiags(std::string("class Box<T> { v: T; }\n") + c.Src +
                             "\nfn main() -> int => 0;\n");
     EXPECT_FALSE(r.Ok) << c.Src;
     ASSERT_EQ(r.Diags.size(), 1u) << c.Src << r.Text;
-    EXPECT_EQ(r.Diags[0].Message,
-              std::string("expected a type parameter name in 'impl Box<...>', "
-                          "not the type '") +
-                  c.Type + "'")
+    EXPECT_EQ(
+        r.Diags[0].Message,
+        std::string("expected a type parameter name in 'implement Box<...>', "
+                    "not the type '") +
+            c.Type + "'")
         << c.Src;
     const paykan::ast::SourceLocation &loc = r.Diags[0].Loc;
     EXPECT_EQ(loc.getLineStart(), 2u) << c.Src;
@@ -104,12 +105,12 @@ TEST(Impl, TypeInPlaceOfAParameterIsLocated) {
   }
 }
 
-// A generic type's `impl` block names its type parameters, in either form.
+// A generic type's `implement` block names its type parameters, in either form.
 TEST(Impl, GenericBlockNamesItsTypeParameters) {
   auto [ok, driver] = parse(R"(
-    impl Box<T> { view fn get() -> T { return self.v; } }
-    impl Showable for Pair<K, V> { view fn toString() -> Str { return ""; } }
-    impl Into<T> for gen::Box<T> { view fn into() -> T { return self.v; } }
+    implement Box<T> { view fn get() -> T { return self.v; } }
+    implement Showable for Pair<K, V> { view fn toString() -> Str { return ""; } }
+    implement Into<T> for gen::Box<T> { view fn into() -> T { return self.v; } }
   )");
   ASSERT_TRUE(ok);
   const auto &impls = driver->getRoot()->getImplDecls();
@@ -131,17 +132,17 @@ TEST(Impl, StaticCallParsesAsAQualifiedCall) {
   ASSERT_TRUE(ok);
 }
 
-// An `impl` block's method and a `static fn` can have type parameters of
+// An `implement` block's method and a `static fn` can have type parameters of
 // their own (#353), with bounds, next to the block's.  A constructor and a
-// method of an `impl ... for` block cannot: an error at the `<`.
+// method of an `implement ... for` block cannot: an error at the `<`.
 TEST(Impl, MethodsAndStaticFnsAreGeneric) {
-  auto [ok, driver] = parse("impl A {\n"
+  auto [ok, driver] = parse("implement A {\n"
                             "  fn f<T>(x: T) {}\n"
-                            "  static fn id<T: Showable, U>(y: T) -> T { "
+                            "  static fn id<T is Showable, U>(y: T) -> T { "
                             "return y; }\n"
                             "  view fn g() -> int => 1;\n"
                             "}\n"
-                            "impl Box<T> {\n"
+                            "implement Box<T> {\n"
                             "  view fn map<U>(f: (view T) -> U) -> Box<U> { "
                             "return Box<U>(f(self.v)); }\n"
                             "}\n"
@@ -160,10 +161,10 @@ TEST(Impl, MethodsAndStaticFnsAreGeneric) {
   ASSERT_EQ(impls[1]->getMethods()[0]->getTypeParams().size(), 1u);
   EXPECT_EQ(*impls[1]->getMethods()[0]->getTypeParams()[0], "U");
 
-  auto r = parseWithDiags("impl A {\n"
+  auto r = parseWithDiags("implement A {\n"
                           "  fn __init__<T>(x: T) {}\n"
                           "}\n"
-                          "impl Showable for A {\n"
+                          "implement Showable for A {\n"
                           "  view fn toString<T>() -> Str { return \"\"; }\n"
                           "}\n"
                           "fn main() -> int { return 0; }\n");
@@ -180,23 +181,23 @@ TEST(Impl, MethodsAndStaticFnsAreGeneric) {
 // A `__deinit__` takes no type parameters, as a constructor takes none: it
 // runs when its object or value is destroyed, and no call gives it type
 // arguments.  An error at the `<` wherever one is declared: a method, a
-// `view fn` or a `static fn` of an `impl` block, a generic type's block,
-// bounded or not, an `impl ... for` block (said by name, as `__init__`),
+// `view fn` or a `static fn` of an `implement` block, a generic type's block,
+// bounded or not, an `implement ... for` block (said by name, as `__init__`),
 // with bounds of its own or none.  It was taken for a generic method, which
 // no call named, and never ran.  A trait's requirement of the name is told
 // it cannot be generic, as any; a free function of the name is a function
 // as any other.
 TEST(Impl, ADeinitHasNoTypeParameters) {
-  auto r = parseWithDiags("impl A {\n"
+  auto r = parseWithDiags("implement A {\n"
                           "  fn __deinit__<T>() {}\n"
                           "}\n"
-                          "impl Box<T> {\n"
-                          "  view fn __deinit__<U: Showable>() {}\n"
+                          "implement Box<T> {\n"
+                          "  view fn __deinit__<U is Showable>() {}\n"
                           "}\n"
-                          "impl Box<T: Hashable> {\n"
+                          "implement Box<T is Hashable> {\n"
                           "  static fn __deinit__<U>() {}\n"
                           "}\n"
-                          "impl Showable for A {\n"
+                          "implement Showable for A {\n"
                           "  fn __deinit__<T>() {}\n"
                           "}\n"
                           "trait Tr {\n"
@@ -213,7 +214,7 @@ TEST(Impl, ADeinitHasNoTypeParameters) {
     EXPECT_EQ(r.Diags[i].Loc.getLineStart(), lines[i]) << r.Text;
     EXPECT_EQ(r.Diags[i].Loc.getColumnStart(), columns[i]) << r.Text;
   }
-  auto [ok, driver] = parse("impl A {\n"
+  auto [ok, driver] = parse("implement A {\n"
                             "  fn __deinit__() {}\n"
                             "}\n"
                             "fn __deinit__<T>(x: T) {}\n"

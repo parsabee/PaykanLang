@@ -24,39 +24,39 @@ class Animal {
   view fn speak() -> Str { return "..."; }
 }
 
-impl Animal {
+implement Animal {
   fn __init__() { }
 }
 
-class Dog : Animal {
+class Dog extends Animal {
   view fn speak() -> Str { return "Woof"; }
 }
 
-impl Dog {
+implement Dog {
   fn __init__() { __super__(); }
 }
 
-class Cat : Animal {
+class Cat extends Animal {
   view fn speak() -> Str { return "Meow"; }
 }
 
-impl Cat {
+implement Cat {
   fn __init__() { __super__(); }
 }
 
-class Bird : Animal {
+class Bird extends Animal {
   view fn speak() -> Str { return "Tweet"; }
 }
 
-impl Bird {
+implement Bird {
   fn __init__() { __super__(); }
 }
 
-class Labrador : Dog {
+class Labrador extends Dog {
   name: Str;
 }
 
-impl Labrador {
+implement Labrador {
   fn __init__() { __super__(); self.name = "Rex"; }
 }
 

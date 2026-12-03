@@ -1381,7 +1381,7 @@ std::string Sema::traitTypeAdvice(const std::string &trait,
   if (const ast::ImplDecl *block =
           context.function() ? blockOfFunction(context.function(), decl)
                              : nullptr) {
-    // Nor has a method of an `impl ... for` block: a trait's requirements
+    // Nor has a method of an `implement ... for` block: a trait's requirements
     // have none.  Nor has a type's `__init__`, which takes the type's, or
     // its `__deinit__`, which takes nothing.
     if (block->getTrait() || decl->getName() == names::kMethodInit ||
@@ -1402,7 +1402,7 @@ std::string Sema::traitTypeAdvice(const std::string &trait,
     for (size_t n = 1; taken(param); ++n)
       param = n < 4 ? std::string(1, "TUVW"[n]) : "T" + std::to_string(n - 3);
   }
-  return " (use a type parameter bounded by it: '<" + param + ": " + trait +
+  return " (use a type parameter bounded by it: '<" + param + " is " + trait +
          ">')";
 }
 
@@ -4150,11 +4150,11 @@ ast::Type *Sema::ExprChecker::checkMethodCall(ast::MethodCallExpr *node) {
   // The name as the call wrote it: a generic method's call is rebound to
   // its instantiation's below.
   const std::string writtenName = node->getMethodName();
-  // A struct's methods are those of its `impl` blocks, called directly.
+  // A struct's methods are those of its `implement` blocks, called directly.
   ast::MethodDecl *method = ct ? ct->findMethod(node->getMethodName())
                                : st->findMethod(node->getMethodName());
   std::string ownerName = ct ? ct->getName() : st->getName();
-  // A generic method of an `impl` block (#353): the call names one of its
+  // A generic method of an `implement` block (#353): the call names one of its
   // instantiations, by the type arguments written or inferred from the
   // arguments, which are typed first for that.
   // Written type arguments name the instance before the arguments are
@@ -4196,21 +4196,22 @@ ast::Type *Sema::ExprChecker::checkMethodCall(ast::MethodCallExpr *node) {
     // meet says so: there is no block to write for it.
     const std::string unmet =
         S.unmetBlockOf(ct->getName(), names::kMethodClone);
-    // (An instance has no block of its own: the block is its generic
-    // class's.)
+    // (An instance is declared by its generic class, whose list it has.)
     const size_t lt = ct->getName().find('<');
-    S.error(
-        node->getLocation(),
-        !unmet.empty()
-            ? "no method 'clone' on type '" + ct->getName() + "'" + unmet
-            : "class '" + ct->getName() + "' is not Cloneable: " +
-                  (lt == std::string::npos
-                       ? "write 'impl Cloneable for " + ct->getName() +
-                             " {}' to derive its 'clone', or write one"
-                       : "its generic class '" +
-                             Sema::displayName(ct->getName().substr(0, lt)) +
-                             "' has no 'impl Cloneable for' block (an "
-                             "empty one derives 'clone')"));
+    const std::string fix = S.isListFix(ct->getName(), names::kTraitCloneable);
+    const std::string field = S.underivableField(ct);
+    std::string why =
+        !field.empty() ? "it cannot derive a 'clone' (" + field + "): write one"
+        : !fix.empty() ? fix + " to derive its 'clone', or write one"
+        : lt == std::string::npos
+            ? "it is not declared Cloneable and has no 'clone'"
+            : "its generic class '" +
+                  Sema::displayName(ct->getName().substr(0, lt)) +
+                  "' is not declared Cloneable";
+    S.error(node->getLocation(),
+            !unmet.empty()
+                ? "no method 'clone' on type '" + ct->getName() + "'" + unmet
+                : "class '" + ct->getName() + "' is not Cloneable: " + why);
     return nullptr;
   }
   if (!method) {
@@ -5779,6 +5780,10 @@ bool Sema::visitTranslationUnit(ast::TranslationUnit *node) {
   if (!rejectBodyInits(node))
     ok = false;
 
+  // The blocks the `is` lists stand for join the unit's, where each
+  // declaration is written (SemaTraitLists.cpp).
+  if (!addListImpls(node))
+    ok = false;
   // Traits by name first: no other declaration may take one's name.
   if (!declareTraits(node))
     ok = false;
@@ -5786,7 +5791,7 @@ bool Sema::visitTranslationUnit(ast::TranslationUnit *node) {
   // annotation may name from here on; each is resolved when first named.
   if (!declareErrorSets(node))
     ok = false;
-  // `impl` blocks by their class or struct, whose methods they join in
+  // `implement` blocks by their class or struct, whose methods they join in
   // checkClassDecls / populateStructs (a generic class's, in
   // registerGenericTemplates, when instantiated).
   for (auto *im : node->getImplDecls())
@@ -5797,6 +5802,7 @@ bool Sema::visitTranslationUnit(ast::TranslationUnit *node) {
 
   // Register enum types first so that class fields, parameters, and variable
   // declarations can reference them by name during the passes that follow.
+  const std::vector<ast::EnumDecl *> enums = node->getEnumDecls();
   for (auto *ed : node->getEnumDecls())
     if (!visitEnumDecl(ed))
       ok = false;
@@ -5860,12 +5866,17 @@ bool Sema::visitTranslationUnit(ast::TranslationUnit *node) {
   for (const ast::Decl *tmpl : templates)
     checkTemplateFieldNames(tmpl);
   // Then the traits' signatures, which may name the classes, and the
-  // `impl` blocks, which record what implements a trait; only then can a
+  // `implement` blocks, which record what implements a trait; only then can a
   // template's bounds be checked (SemaTraits.cpp).
   if (!checkTraitDecls(node))
     ok = false;
   if (!checkImplDecls(node))
     ok = false;
+  // The enums' `is` lists, which no block stands for.
+  for (const ast::EnumDecl *ed : enums)
+    if (auto *et = Ctx.lookupEnumType(ed->getName());
+        et && !noteEnumTraits(ed, et, {}))
+      ok = false;
   // What implements Raisable is known: the error sets' members are checked.
   if (!checkPendingRaisables())
     ok = false;
@@ -5922,7 +5933,7 @@ bool Sema::visitTranslationUnit(ast::TranslationUnit *node) {
     ok = false;
 
   // Each of the module's templates once more, with a move-only class for
-  // each parameter without bounds: its copies need `T: Copyable` (#368).
+  // each parameter without bounds: its copies need `T is Copyable` (#368).
   if (ok && !hasErrors() && !checkCrossedClasses(node))
     ok = false;
   if (ok && !hasErrors() && !checkArchetypes())

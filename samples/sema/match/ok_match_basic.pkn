@@ -1,6 +1,6 @@
 // OK: basic match on Obj subject with valid subclass arms
-class Dog {}
-class Cat {}
+class Dog;
+class Cat;
 
 fn main() -> int {
   let x: Obj = Dog();

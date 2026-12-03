@@ -42,7 +42,7 @@ Sema::ModuleInfo sampleInfo() {
   solid.Name = "Fill::Solid";
   solid.OriginModule = "geometry::shapes";
   solid.Fields = {{"rgb", "int"}};
-  // `impl Hashable for Point`.
+  // `implement Hashable for Point`.
   Sema::ModuleInfo::StructInfo point;
   point.Name = "Point";
   point.OriginModule = "geometry::shapes";

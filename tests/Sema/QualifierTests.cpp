@@ -406,8 +406,8 @@ fn main() -> int {
   let nm = cfg.name.clone();
   return n + sc.get() + lim.hi + lc.lo + nm.len() + cfg.limits.lo;
 }
-impl Cloneable for Inner {}
-impl Cloneable for Limits {})");
+implement Cloneable for Inner;
+implement Cloneable for Limits;)");
   EXPECT_EQ(r.ErrorCount, 16u) << r.Diagnostics;
   const std::string c = immutable("'c'", "Node"),
                     sc = immutable("'sc'", "shared Node"),
@@ -1068,7 +1068,7 @@ class Node {
   view fn peek() -> int { return self.inner.x; }
   view fn bad() -> int { self.id = 1; self.inner.x = 2; self.tick(); bump(self.id); grow(self.inner); return self.get(); }
 }
-impl Node { fn __init__(id: int) { self.id = id; self.inner = Inner(0); self.inner.x = id; self.tick(); } }
+implement Node { fn __init__(id: int) { self.id = id; self.inner = Inner(0); self.inner.x = id; self.tick(); } }
 fn bump(n: inout int) { n += 1; }
 fn grow(i: inout Inner) { i.x += 1; }
 fn main() -> int {
@@ -1204,7 +1204,7 @@ fn main() -> int {
 TEST(Qualifier, CopyRule) {
   auto ok = semaCheck(R"(class Node { id: int; }
 class Owned { left: Node; }
-impl Owned { fn __init__(l: Node) { self.left = move l; } }
+implement Owned { fn __init__(l: Node) { self.left = move l; } }
 struct Point { x: int; y: int; }
 fn make() -> Node { let n = Node(1); return move n; }
 fn make2() -> mutable Node { let n = Node(1); return n; }
@@ -1245,7 +1245,7 @@ fn main() -> int {
 
   const std::string copies = R"(class Node { id: int; }
 struct Holder { n: Node; k: int; }
-impl Holder { fn __init__(n: Node, k: int) { self.n = move n; self.k = k; } }
+implement Holder { fn __init__(n: Node, k: int) { self.n = move n; self.k = k; } }
 fn make() -> Node { let n = Node(1); return n; }
 fn take(n: Node) -> int { return n.id; }
 fn main() -> int {

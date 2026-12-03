@@ -30,7 +30,7 @@
 // they are given.  It comes out lent, by at() (the slot itself, a `view`,
 // nothing copied), moved, by pop(), or as a clone the caller keeps, by get()
 // and copy(), which only a buffer of Cloneable values has (they are in an
-// `impl Buffer<T: Cloneable>` block).  A value is dropped when its slot is
+// `implement Buffer<T is Cloneable>` block).  A value is dropped when its slot is
 // overwritten or shrunk away, or the buffer dies.
 //
 // Names starting with `_` are private (docs/language/15-modules.md,
@@ -66,7 +66,7 @@ struct Buffer<T> {
   __data: Obj;
 }
 
-impl Buffer<T> {
+implement Buffer<T> {
   // An empty buffer: no slots, nothing allocated for them.
   fn __init__()                     { self.__data = _new<T>(0); }
 
@@ -148,7 +148,7 @@ impl Buffer<T> {
 }
 
 // The copying reads, of a buffer whose values are Cloneable.
-impl Buffer<T: Cloneable> {
+implement Buffer<T is Cloneable> {
   // A clone of slot `i`'s value, to keep, for i < len(): panicking on a bad
   // index or an unset slot, as at() does (copy() reports them instead).
   view fn get(i: unsigned) -> T { return _get<T>(self.__data, i).clone(); }
@@ -166,7 +166,7 @@ impl Buffer<T: Cloneable> {
   }
 }
 
-impl Cloneable for Buffer<T: Cloneable> {
+implement Cloneable for Buffer<T is Cloneable> {
   // A new buffer of as many slots, each holding a clone of this one's value
   // (an unset slot stays unset).  Running out of memory for its slots
   // panics: a clone has no error to report it with.
@@ -217,11 +217,11 @@ fn take<T>(slot: inout T?) -> T? {
 // through one shows through every other.  get() is the value's storage,
 // which the caller reads, assigns through an `inout` local or passes to an
 // `inout` parameter.
-class Box<T: ValueType> {
+class Box<T is ValueType> {
   __data: T;
 }
 
-impl Box<T> {
+implement Box<T> {
   fn __init__(v: T)         { self.__data = move v; }
   fn get() -> inout T       { return self.__data; }
   /// The value, read only: what a `const` or `atomic shared` box gives

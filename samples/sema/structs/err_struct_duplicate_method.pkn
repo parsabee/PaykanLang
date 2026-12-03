@@ -2,10 +2,10 @@
 struct A {
   x: int;
 }
-impl A {
+implement A {
   view fn get() -> int { return self.x; }
 }
-impl A {
+implement A {
   view fn get() -> int { return self.x + 1; }
 }
 fn main() -> int {

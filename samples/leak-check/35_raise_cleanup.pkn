@@ -46,34 +46,32 @@ import ::io;
 class Res {
   id: int;
 }
-impl Res {
+implement Res {
   fn __deinit__() { io::println("free " + Str(self.id)); }
 }
 
 struct Lease {
   id: int;
 }
-impl Lease {
+implement Lease {
   fn __deinit__() { io::println("lease " + Str(self.id) + " returned"); }
 }
 
-class Fail {
+class Fail is Raisable {
   why: Str;
 }
-impl Fail {
+implement Fail {
   fn __deinit__()          { io::println("error dies"); }
   view fn message() -> Str { return self.why.clone(); }
 }
-impl Raisable for Fail {}
 
-class Wrapped {
+class Wrapped is Raisable {
   at: Res;
   cause: Str;
 }
-impl Wrapped {
+implement Wrapped {
   view fn message() -> Str { return self.cause.clone(); }
 }
-impl Raisable for Wrapped {}
 
 struct Held {
   r: Res;

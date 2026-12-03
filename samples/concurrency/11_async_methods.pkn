@@ -15,17 +15,17 @@ class Shape {
   }
 }
 
-impl Shape {
+implement Shape {
   fn __init__(size: int) { self.size = size; }
 }
 
-class Doubled : Shape {
+class Doubled extends Shape {
   async view fn area() -> int {
     return 2 * self.size;
   }
 }
 
-impl Doubled {
+implement Doubled {
   fn __init__(size: int) { __super__(size); }
 }
 

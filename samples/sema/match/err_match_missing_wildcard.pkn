@@ -1,7 +1,7 @@
 // ERROR: match has no wildcard '_' arm and no fallthrough return —
 // the function does not always return a value.
-class Dog {}
-class Cat {}
+class Dog;
+class Cat;
 
 fn main() -> int {
   let x: Obj = Dog();

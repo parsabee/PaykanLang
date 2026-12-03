@@ -4,15 +4,15 @@ class Animal {
   name: Str;
 }
 
-impl Animal {
+implement Animal {
   fn __init__(n: Str) { self.name = move n; }
 }
 
-class Dog : Animal {
+class Dog extends Animal {
   breed: Str;
 }
 
-impl Dog {
+implement Dog {
   fn __init__(n: Str, b: Str) {
     // missing: __super__(n);
     self.breed = move b;

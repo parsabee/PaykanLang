@@ -24,7 +24,7 @@ struct Buffer<T> {
   __data: Obj;
 }
 
-impl Buffer<T> {
+implement Buffer<T> {
   view fn at(i: unsigned) -> int  { return 7; }
   view fn get(i: unsigned) -> int { return 8; }
   view fn len() -> unsigned       { return 3; }
@@ -38,7 +38,7 @@ class Box<T> {
   __data: mem::Buffer<T>;
 }
 
-impl Box<T> {
+implement Box<T> {
   /// The buffer, one element shorter at each call.
   fn get() -> inout mem::Buffer<T> {
     let e = self.__data.shrink(1);

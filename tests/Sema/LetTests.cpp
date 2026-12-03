@@ -38,7 +38,7 @@ TEST(Let, CannotBeReassigned) {
 TEST(Let, IsAnOrdinaryLocalOtherwise) {
   auto ok = semaCheck(R"(
     class Point { x: int; }
-    impl Point { fn __init__(x: int) { self.x = x; } }
+    implement Point { fn __init__(x: int) { self.x = x; } }
     fn main() -> int {
       let n = 3;
       let f: float = 2;

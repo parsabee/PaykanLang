@@ -1,5 +1,5 @@
 // OK: empty class is valid
-class Empty {}
+class Empty;
 
 fn main() -> int {
   return 0;

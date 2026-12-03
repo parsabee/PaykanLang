@@ -34,7 +34,7 @@ TEST(Func, VoidFunction) {
 // Only a free function's parameters may leave out their types.
 TEST(Func, UntypedParameters) {
   auto [ok, driver] = parse(R"(fn add(a, b) => a + b;
-fn pick<T: Showable>(a: T, b) -> T { return a; }
+fn pick<T is Showable>(a: T, b) -> T { return a; }
 fn show(label: Str, v) { }
 fn twice(x, x) => 1;
 fn main() -> int { return 0; }
@@ -44,7 +44,7 @@ fn main() -> int { return 0; }
   for (const char *e :
        {"FuncDecl <1:1-1:23> 'add' <typeof(a), typeof(b)> "
         "inferred\n",
-        "FuncDecl <2:1-2:49> 'pick' <T: Showable, typeof(b)> ->\n",
+        "FuncDecl <2:1-2:51> 'pick' <T is Showable, typeof(b)> ->\n",
         "FuncDecl <3:1-3:27> 'show' <typeof(v)>\n",
         "FuncDecl <4:1-4:21> 'twice' <typeof(x)> inferred\n"})
     EXPECT_NE(d.find(e), std::string::npos) << e << "\n" << d;
@@ -75,7 +75,7 @@ fn main() -> int { return 0; }
              onlyFree.c_str()},
         Case{"class A {\n  v: int;\n  fn get(x) -> int => 1;\n}\n",
              onlyFree.c_str()},
-        Case{"struct S { v: int; }\nimpl S {\n  static fn mk(x) -> int => "
+        Case{"struct S { v: int; }\nimplement S {\n  static fn mk(x) -> int => "
              "1;\n}\n",
              onlyFree.c_str()},
         Case{"trait T { fn f(x) -> int; }\n", onlyFree.c_str()},

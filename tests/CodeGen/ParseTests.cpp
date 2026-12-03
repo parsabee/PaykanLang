@@ -374,7 +374,7 @@ TEST(StrParse, EveryKindOfReceiver) {
       text: Str;
       view fn parsed() -> int? { return self.text.toInt(); }
     }
-    impl Holder {
+    implement Holder {
       fn __init__(t: Str) { self.text = move t; }
     }
     fn fromView(s: view Str) -> u8? { return s.toU8(); }

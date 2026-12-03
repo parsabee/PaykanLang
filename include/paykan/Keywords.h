@@ -21,8 +21,8 @@ namespace paykan::frontend {
 inline constexpr std::string_view kKeywords[] = {
     "import", "as", "class", "struct", "enum", "match", "fn", "native",
     "return", "if", "then", "else", "elif", "while", "for", "break", "continue",
-    "True", "False", "None", "_", "view", "inout", "let", "weak", "impl",
-    "static", "trait", "final",
+    "True", "False", "None", "_", "view", "inout", "let", "weak", "static",
+    "trait", "final",
     // Logical operators (docs/grammar.md section 3).
     "and", "or",
     // The concurrency prototype (docs/design/concurrency.md).

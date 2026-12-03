@@ -1,7 +1,7 @@
 // The inferred form picks the specialization for the argument's exact type;
 // a user class has none of a primitive's.
-class A {}
-impl A {
+class A;
+implement A {
   fn __init__() { }
 }
 fn main() -> int {

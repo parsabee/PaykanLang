@@ -1,5 +1,5 @@
 // ERROR: arm body contains a type error — assigning float to int
-class Dog {}
+class Dog;
 
 fn main() -> int {
   let x: Obj = Dog();

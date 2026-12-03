@@ -25,13 +25,13 @@ class Animal {
   n: int;
 }
 
-impl Animal {
+implement Animal {
   fn __init__(n: int) { self.n = n; }
 }
 
-class Dog : Animal {}
+class Dog extends Animal;
 
-impl Dog {
+implement Dog {
   fn __init__(n: int) { __super__(n); }
 }
 
@@ -62,7 +62,7 @@ struct S {
   e: E;
 }
 
-impl S {
+implement S {
   fn slot() -> inout E { return self.e; }
 }
 

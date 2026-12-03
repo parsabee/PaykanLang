@@ -31,7 +31,7 @@ struct Holder {
   n: Node;
 }
 
-impl Holder {
+implement Holder {
   fn reset() -> Str { self.n = Node("reset" + Str(0)); return "!"; }
 }
 

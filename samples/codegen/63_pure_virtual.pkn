@@ -2,7 +2,7 @@
 // Exercises: a method declared without a body, `view fn area() -> float;`,
 //            is pure virtual (docs/language/05-classes.md): an abstract
 //            Shape with a field, an __init__ and three pure methods, called
-//            through the vtable from its virtual `describe`, which an `impl`
+//            through the vtable from its virtual `describe`, which an `implement`
 //            method calls, and from the concrete classes' __init__ once
 //            their own fields are assigned (while Shape's own __init__ runs,
 //            the object is a Shape, which has no `kind`); an abstract Polygon
@@ -33,21 +33,21 @@ class Shape {
   }
 }
 
-impl Shape {
+implement Shape {
   fn __init__()           { self.title = "a shape"; }
 
   view fn report() -> Str { return self.describe(); }
 }
 
 // Abstract too: it implements `perimeter`, not `area` or `kind`.
-class Polygon : Shape {
+class Polygon extends Shape {
   sides: int;
   side: float;
 
   view fn perimeter() -> float { return float(self.sides) * self.side; }
 }
 
-impl Polygon {
+implement Polygon {
   fn __init__(sides: int, side: float) {
     __super__();
     self.sides = sides;
@@ -55,12 +55,12 @@ impl Polygon {
   }
 }
 
-class Square : Polygon {
+class Square extends Polygon {
   view fn area() -> float { return self.side * self.side; }
   view fn kind() -> Str   { return "square"; }
 }
 
-impl Square {
+implement Square {
   fn __init__(side: float) {
     __super__(4, side);
     self.title = "a " + self.kind();
@@ -69,17 +69,17 @@ impl Square {
 
 // An equilateral triangle would need a square root; this one is 3-4-5, so
 // its `perimeter` is its own.
-class Triangle : Polygon {
+class Triangle extends Polygon {
   view fn area() -> float      { return 6.0; }
   view fn perimeter() -> float { return 12.0; }
   view fn kind() -> Str        { return "triangle"; }
 }
 
-impl Triangle {
+implement Triangle {
   fn __init__() { __super__(3, 4.0); self.title = "a " + self.kind(); }
 }
 
-class Rect : Shape {
+class Rect extends Shape {
   w: float;
   h: float;
 
@@ -88,7 +88,7 @@ class Rect : Shape {
   view fn kind() -> Str        { return "rect"; }
 }
 
-impl Rect {
+implement Rect {
   fn __init__(w: float, h: float) {
     __super__();
     self.w = w;

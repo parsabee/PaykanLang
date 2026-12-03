@@ -5,12 +5,12 @@
 //            function `first<T>` with explicit and inferred type arguments,
 //            constructor-argument inference (`Box(5)`), an instantiation as a
 //            field / parameter / return / array element type, `match` on an
-//            instantiation, an instantiation cloned (`impl Cloneable for
-//            Box<T>`) and one moved into a new local, and `==` via `equals`.
+//            instantiation, an instantiation cloned (`class Box<T> is
+//            Cloneable`) and one moved into a new local, and `==` via `equals`.
 
 import ::io;
 
-class Box<T> {
+class Box<T> is Cloneable {
   v: T;
   view fn get() -> view T { return self.v; }
   fn set(v: T)            { self.v = move v; }
@@ -24,20 +24,18 @@ class Box<T> {
   }
 }
 
-impl Cloneable for Box<T> {}
-
-impl Box<T> {
+implement Box<T> {
   fn __init__(v: T) { self.v = move v; }
 }
 
-class Pair<K, V: Copyable> {
+class Pair<K, V is Copyable> {
   k: K;
   v: V;
   view fn key() -> view K { return self.k; }
   view fn value() -> V    { return self.v; }
 }
 
-impl Pair<K, V> {
+implement Pair<K, V> {
   fn __init__(k: K, v: V) { self.k = move k; self.v = move v; }
 }
 
@@ -55,7 +53,7 @@ class Stack<T> {
   view fn empty() -> bool { return self.count == 0; }
 }
 
-impl Stack<T> {
+implement Stack<T> {
   // Up to four items; each free slot holds its own clone of `blank`.
   fn __init__(blank: T) { self.items = [blank.clone(); 4]; self.count = 0; }
 }
@@ -65,7 +63,7 @@ class Holder {
   view fn get() -> view Box<int> { return self.b; }
 }
 
-impl Holder {
+implement Holder {
   fn __init__(n: int) { self.b = Box<int>(n); }
 }
 
@@ -73,7 +71,7 @@ fn first<T>(xs: view T[]) -> view T {
   return xs[0];
 }
 
-fn unbox<T: Copyable>(b: Box<T>) -> T {
+fn unbox<T is Copyable>(b: Box<T>) -> T {
   return b.get();
 }
 

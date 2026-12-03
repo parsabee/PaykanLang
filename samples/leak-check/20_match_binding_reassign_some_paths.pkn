@@ -14,7 +14,7 @@ import ::io;
 class A {
   v: int;
 }
-impl A {
+implement A {
   fn __init__(v: int) { self.v = v; }
 }
 

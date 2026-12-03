@@ -28,7 +28,7 @@ class Point {
   view fn sum() -> int { return self.x + self.y; }
 }
 
-impl Point {
+implement Point {
   fn __init__(px: int, py: int) { self.x = px; self.y = py; }
 }
 
@@ -39,7 +39,7 @@ class Labeled {
   view fn describe() -> Str { return self.label + "=" + Str<int>(self.value); }
 }
 
-impl Labeled {
+implement Labeled {
   fn __init__(l: Str, v: int) { self.label = move l; self.value = v; }
 }
 

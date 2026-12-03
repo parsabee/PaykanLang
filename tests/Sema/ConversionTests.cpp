@@ -415,8 +415,8 @@ TEST(Conversion, UnlistedTypeArgumentsNameTheClosedSet) {
 TEST(Conversion, CustomTypesAreNeverSpecializations) {
   // A user type can't add specializations to a primitive; `Str` takes it
   // as its text (StrTakesEveryTypeWithAText).
-  const std::string point = "class Point {}\n"
-                            "impl Point { fn __init__() { } }\n";
+  const std::string point = "class Point;\n"
+                            "implement Point { fn __init__() { } }\n";
   expectError(point + "fn main() -> int { x = int<Point>(Point()); return 0; }",
               "no specialization of 'int' for 'Point'; its specializations "
               "are int, float, i8, i16, i32, u8, u16, u32, f16, f32, bool, "
@@ -513,8 +513,8 @@ TEST(Conversion, InferredFormNeedsAnExactSource) {
 }
 
 TEST(Conversion, InferredFormRejectsEveryOtherType) {
-  const std::string decls = "class A {}\n"
-                            "impl A { fn __init__() { } }\n"
+  const std::string decls = "class A;\n"
+                            "implement A { fn __init__() { } }\n"
                             "enum Color { Red }\n";
   auto prog = [&](const std::string &body) {
     return decls + "import ::io; fn main() -> int {\n" + body +
@@ -544,7 +544,7 @@ TEST(Conversion, InferredFormTakesExactlyOneArgument) {
 TEST(Conversion, InferredFormInsideGenericsAndCalls) {
   expectOk(R"(
     class Box<T> { v: T; }
-    impl Box<T> { fn __init__(x: T) { self.v = move x; } }
+    implement Box<T> { fn __init__(x: T) { self.v = move x; } }
     fn ident<T>(x: T) -> T { return x; }
     fn show<T>(x: T) -> Str { return "?"; }
     fn main() -> int {
@@ -592,7 +592,7 @@ TEST(Conversion, StrOfAStrReadsAView) {
              inMain(""));
   }
   // A generic `view T` at `T` = `Str` reads it the same way.
-  expectOk("fn show<T: Showable>(x: view T) -> Str => Str(x);\n" +
+  expectOk("fn show<T is Showable>(x: view T) -> Str => Str(x);\n" +
            inMain("a = show(1); b = show(\"s\");"));
 }
 
@@ -606,7 +606,7 @@ TEST(Conversion, StrOfAStrReadsAView) {
 TEST(Conversion, StrTakesEveryTypeWithAText) {
   const std::string decls = R"(
     class P { x: int; view fn toString() -> Str { return "P"; } }
-    class Q { }
+    class Q;
     struct S { a: int; b: Str; }
     enum E { A, B(n: int) }
     enum Color { Red, Green }
@@ -721,7 +721,7 @@ TEST(Conversion, RemovedNamesAreOrdinaryIdentifiersAgain) {
 TEST(Conversion, GenericCallsAreStillGenericCalls) {
   expectOk(R"(
     class Box<T> { v: T; }
-    impl Box<T> { fn __init__(x: T) { self.v = move x; } }
+    implement Box<T> { fn __init__(x: T) { self.v = move x; } }
     fn ident<T>(x: T) -> T { return x; }
     fn main() -> int {
       b = Box<int>(int<float>(1.5));
@@ -769,7 +769,7 @@ TEST(Conversion, StrPlusANumberNeedsStr) {
 
 // So does any other value with a text; a value without one gets no hint.
 TEST(Conversion, StrPlusAValueWithATextNeedsStr) {
-  const std::string p = "class P { }\n";
+  const std::string p = "class P;\n";
   expectOneErrorIn(p + inMain("x = \"a\" + P();"),
                    "operator '+' is not defined for types 'Str' and 'P' "
                    "(convert the 'P' with 'Str(...)')");
@@ -835,7 +835,7 @@ TEST(StrParse, AnOptionalReceiverIsUnwrappedFirst) {
 TEST(StrParse, OnlyAStrHasThem) {
   expectError(inMain("o = (3).toInt();"),
               "method call on non-class type 'int'");
-  expectError("class P { }\n" + inMain("p = P(); o = p.toInt();"),
+  expectError("class P;\n" + inMain("p = P(); o = p.toInt();"),
               "no method 'toInt' on type 'P'");
   // A class of the program may have its own method of that name.
   expectOk("class P { view fn toInt() -> int { return 1; } }\n" +

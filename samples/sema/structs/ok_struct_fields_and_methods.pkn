@@ -1,15 +1,15 @@
 import ::io;
 
 // OK: a struct is a value with named fields, constructed from its fields in
-// order (or through an `__init__` from an `impl` block), read with `p.x`,
+// order (or through an `__init__` from an `implement` block), read with `p.x`,
 // assigned in place with `p.x = v`, copied by assignment, and given methods,
-// `static fn`s and traits by `impl` blocks.
+// `static fn`s and traits by `implement` blocks.
 struct Point {
   x: int;
   y: int;
 }
 
-impl Point {
+implement Point {
   static fn origin() -> Point    { return Point(0, 0); }
   view fn sum() -> int           { return self.x + self.y; }
   fn shift(d: int)               { self.x = self.x + d; self.y = self.y + d; }
@@ -17,7 +17,7 @@ impl Point {
   fn xSlot() -> inout int        { return self.x; }
 }
 
-impl Hashable for Point {
+implement Hashable for Point {
   view fn hash() -> int { return (self.x * 31 + self.y).hash(); }
 }
 
@@ -27,7 +27,7 @@ struct Line {
   label: Str;
 }
 
-impl Line {
+implement Line {
   fn __init__(a: Point, b: Point) {
     self.a = a;
     self.b = b;
@@ -42,10 +42,10 @@ class Shape {
 fn bump(n: inout int) {
   n = n + 1;
 }
-fn show<T: Showable>(x: view T) -> Str {
+fn show<T is Showable>(x: view T) -> Str {
   return x.toString();
 }
-fn twice<T: ValueType + Copyable>(x: T) -> (T, T) {
+fn twice<T is ValueType and Copyable>(x: T) -> (T, T) {
   return (x, x);
 }
 

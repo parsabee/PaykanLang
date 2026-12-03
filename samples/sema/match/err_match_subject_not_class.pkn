@@ -1,6 +1,6 @@
 // ERROR: a primitive subject selects value-mode matching, where arms must be
 // literal patterns — a type-name arm is rejected.
-class Animal {}
+class Animal;
 fn main() -> int {
   let x = 42;
   match x {

@@ -6,7 +6,7 @@ class Cell<T> {
   v: T;
 }
 
-impl Cell<T> {
+implement Cell<T> {
   // Stores `x` in place of what the cell held, which it lets go of.
   fn put(x: T) -> int { self.v = move x; return 0; }
 
@@ -17,7 +17,7 @@ struct Slot<T> {
   v: T;
 }
 
-impl Slot<T> {
+implement Slot<T> {
   // Stores `x` in place of what the slot held, which it lets go of.
   fn set(x: T) -> int { self.v = move x; return 0; }
 

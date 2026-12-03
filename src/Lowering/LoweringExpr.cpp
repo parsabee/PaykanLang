@@ -2113,8 +2113,8 @@ Val ModuleLowering::ExprEmitter::emitShowCall(ast::MethodCallExpr *node) {
   return L.emitSharedNew(str, "str.shared");
 }
 
-// A method of a class, `Str`'s and `Obj`'s included: its slot, or an `impl`
-// method directly (visitMethodCallExpr).
+// A method of a class, `Str`'s and `Obj`'s included: its slot, or an
+// `implement` method directly (visitMethodCallExpr).
 Val ModuleLowering::ExprEmitter::emitClassMethodCall(ast::MethodCallExpr *node,
                                                      bool wantAddress) {
   // A fresh temporary receiver is released after the call (the method
@@ -2176,7 +2176,7 @@ Val ModuleLowering::ExprEmitter::emitClassMethodCall(ast::MethodCallExpr *node,
 
   ast::MethodDecl *method =
       ct ? ct->findMethod(node->getMethodName()) : nullptr;
-  // An `impl` method has no vtable slot: it is called directly.
+  // An `implement` method has no vtable slot: it is called directly.
   pir::Function *implFn =
       method && method->isImpl()
           ? L.lookupOwnMethodFunction(ct->implOwner(mname), mname)

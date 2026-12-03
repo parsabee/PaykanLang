@@ -23,7 +23,7 @@ class Counter {
   view fn value() -> int { return self.count; }
 }
 
-impl Counter {
+implement Counter {
   fn __init__(start: int) { self.count = start; }
 }
 
@@ -36,7 +36,7 @@ class Greeter {
   fn rename(n: Str)      { self.name = move n; }
 }
 
-impl Greeter {
+implement Greeter {
   fn __init__(n: Str) { self.name = move n; }
 }
 
@@ -48,7 +48,7 @@ class Shape {
   view fn describe() -> Str  { return "shape"; }
 }
 
-class Rectangle : Shape {
+class Rectangle extends Shape {
   w: int;
   h: int;
 
@@ -57,15 +57,15 @@ class Rectangle : Shape {
   view fn describe() -> Str  { return "rectangle"; }
 }
 
-impl Rectangle {
+implement Rectangle {
   fn __init__(width: int, height: int) { self.w = width; self.h = height; }
 }
 
-class Square : Rectangle {
+class Square extends Rectangle {
   view fn describe() -> Str { return "square"; }
 }
 
-impl Square {
+implement Square {
   fn __init__(side: int) { __super__(side, side); }
 }
 
@@ -77,23 +77,23 @@ class Animal {
   view fn describe() -> Str { return "animal: " + self.sound(); }
 }
 
-impl Animal {
+implement Animal {
   fn __init__() { }
 }
 
-class Dog : Animal {
+class Dog extends Animal {
   view fn sound() -> Str { return "woof"; }
 }
 
-impl Dog {
+implement Dog {
   fn __init__() { __super__(); }
 }
 
-class Cat : Animal {
+class Cat extends Animal {
   view fn sound() -> Str { return "meow"; }
 }
 
-impl Cat {
+implement Cat {
   fn __init__() { __super__(); }
 }
 
@@ -112,7 +112,7 @@ class Summer {
   fn reset() { self.total = 0; }
 }
 
-impl Summer {
+implement Summer {
   fn __init__() { self.total = 0; }
 }
 
@@ -141,7 +141,7 @@ class Person {
   fn birthday() { self.age = self.age + 1; }
 }
 
-impl Person {
+implement Person {
   fn __init__(n: Str, a: int) { self.name = move n; self.age = a; }
 }
 
@@ -153,25 +153,25 @@ class Vehicle {
   view fn topSpeed() -> int { return self.speed; }
 }
 
-impl Vehicle {
+implement Vehicle {
   fn __init__(s: int) { self.speed = s; }
 }
 
-class Car : Vehicle {
+class Car extends Vehicle {
   view fn kind() -> Str { return "car"; }
 }
 
-impl Car {
+implement Car {
   fn __init__(s: int) { __super__(s); }
 }
 
-class SportsCar : Car {
+class SportsCar extends Car {
   boost: int;
   view fn kind() -> Str     { return "sports car"; }
   view fn topSpeed() -> int { return self.speed + self.boost; }
 }
 
-impl SportsCar {
+implement SportsCar {
   fn __init__(s: int, b: int) { __super__(s); self.boost = b; }
 }
 

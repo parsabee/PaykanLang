@@ -15,7 +15,7 @@ class H {
   a: Str;
 }
 
-impl H {
+implement H {
   fn __init__() { self.a = "hello"; }
 }
 
@@ -23,7 +23,7 @@ class O {
   h: H;
 }
 
-impl O {
+implement O {
   fn __init__() { self.h = H(); }
 }
 

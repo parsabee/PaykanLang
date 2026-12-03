@@ -1,7 +1,7 @@
 // 54 — private members: the `__` and `_` prefixes
 // Exercises: `__` fields and methods of classes and structs read, assigned
-//            and called from the type's own methods, `impl` blocks, trait
-//            impls, `static fn`s and a lambda inside a `shared fn` (and
+//            and called from the type's own methods, `implement` blocks (a
+//            trait's or not), `static fn`s and a lambda inside a `shared fn` (and
 //            from the type's other instances); `_` fields and methods, the
 //            module's own, used from a free function; a `_` free function
 //            and a `_` class used anywhere in the module; a generic class
@@ -32,7 +32,7 @@ class Counter {
   }
 }
 
-impl Counter {
+implement Counter {
   static fn make(n: int) -> Counter {
     let c: mutable = Counter(0, n);
     c.__count = 10;
@@ -44,7 +44,7 @@ impl Counter {
 trait Named {
   view fn name() -> Str;
 }
-impl Named for Counter {
+implement Named for Counter {
   view fn name() -> Str { return "Counter(" + Str(self.__count) + ")"; }
 }
 
@@ -53,7 +53,7 @@ struct P {
   y: int;
 }
 
-impl P {
+implement P {
   fn __set(v: int)        { self.__x = v; }
   fn bump()               { self.__set(self.__x + 1); }
   view fn x() -> int      { return self.__x; }
@@ -64,7 +64,7 @@ class _Node {
   v: int;
   next: _Node?;
 }
-impl _Node {
+implement _Node {
   view fn _len() -> int {
     match self.next {
       m: _Node { return 1 + m._len(); }
@@ -84,7 +84,7 @@ class Box<T> {
   view fn get() -> view T { return self.__v; }
   fn set(v: T)            { self.__v = move v; }
 }
-impl Box<T> {
+implement Box<T> {
   fn __init__(v: T)  { self.__v = move v; }
   // Another instance's private field.
   fn take(o: Box<T>) { self.__v = move o.__v; }

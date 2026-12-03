@@ -70,7 +70,7 @@ TEST(Poison, PoisonPropagatesThroughDerivedVariables) {
 TEST(Poison, EveryUseOfAPoisonedVariableIsSilent) {
   const std::string classes =
       "class P {\n  x: int;\n}\n"
-      "impl P {\n  fn __init__(x: int) { self.x = x; }\n}\n"
+      "implement P {\n  fn __init__(x: int) { self.x = x; }\n}\n"
       "fn f(v: int) -> int { return v; }\n";
   const std::vector<std::string> uses = {
       "a.foo();",                                     // method call
@@ -273,7 +273,7 @@ TEST(Poison, DestructuringRedeclaresAPoisonedVariable) {
 // -- Other binders
 
 TEST(Poison, MatchArmWithUnknownTypeBindsItsName) {
-  expectOnly("class A { }\n" +
+  expectOnly("class A;\n" +
                  wrapMain("o: Obj = A();\n"
                           " match o { q: Nope { io::println(q); } _ { } }"),
              "match arm has unknown class type 'Nope'");
@@ -281,7 +281,7 @@ TEST(Poison, MatchArmWithUnknownTypeBindsItsName) {
 
 TEST(Poison, OptionalMatchArmInErrorBindsItsName) {
   expectOnly(
-      "class A { }\n" +
+      "class A;\n" +
           wrapMain("m: A? = None;\n"
                    " match m { r: Str { io::println(r.len()); } _ { } }"),
       "is not a subclass of 'A'");
@@ -339,12 +339,12 @@ TEST(Poison, UsesOfADeclarationNamedLikeAnImportedTypeAreSilent) {
              "}\n",
              "enum 'Code'"},
         Case{"class Status { code: int; }\n",
-             "class Sub : Status {}\n"
+             "class Sub extends Status;\n"
              "fn f(e: Status) -> int { return e.code + 1; }\n"
              "fn main() -> int { x = Status(3); return f(x) + x.code; }\n",
              "class 'Status'"},
         Case{"struct Status { code: int; }\n",
-             "impl Status {\n"
+             "implement Status {\n"
              "  static fn make() -> Status => Status(1);\n"
              "  fn twice() -> int => 2 * self.code;\n"
              "}\n"
@@ -386,7 +386,7 @@ TEST(Poison, AClassThatLostItsSuperclassMismatchesNoClass) {
   const std::string decls =
       "import ::collections;\n"
       "class Animal { view fn sound() -> Str { return \"?\"; } }\n"
-      "class Puppy : Nope {}\n"
+      "class Puppy extends Nope;\n"
       "fn adopt(a: Animal) -> int { return 1; }\n";
   expectOnly(decls + "fn make() -> Animal { return Puppy(); }\n"
                      "fn main() -> int {\n"
@@ -400,26 +400,27 @@ TEST(Poison, AClassThatLostItsSuperclassMismatchesNoClass) {
                      "  return n;\n"
                      "}\n",
              "3:1: error: superclass 'Nope' of class 'Puppy' is not defined");
-  auto r = semaCheck(decls + "class Cat { view fn sound() -> Str { return "
-                             "\"meow\"; } }\n"
-                             "class Kit : Animal { view fn sound() -> int { "
-                             "return 1; } }\n"
-                             "fn feed(c: Cat) -> int { return 1; }\n"
-                             "fn main() -> int {\n"
-                             "  n: int = Puppy();\n"
-                             "  w: Animal = 3;\n"
-                             "  s: Str = Puppy();\n"
-                             "  p: Puppy = Cat();\n"
-                             "  q: Puppy = Animal();\n"
-                             "  o: Puppy? = \"str\";\n"
-                             "  m: Puppy? = None;\n"
-                             "  z: Animal = m;\n"
-                             "  c: Cat = Kit();\n"
-                             "  return n + feed(Kit());\n"
-                             "}\n");
+  auto r =
+      semaCheck(decls + "class Cat { view fn sound() -> Str { return "
+                        "\"meow\"; } }\n"
+                        "class Kit extends Animal { view fn sound() -> int { "
+                        "return 1; } }\n"
+                        "fn feed(c: Cat) -> int { return 1; }\n"
+                        "fn main() -> int {\n"
+                        "  n: int = Puppy();\n"
+                        "  w: Animal = 3;\n"
+                        "  s: Str = Puppy();\n"
+                        "  p: Puppy = Cat();\n"
+                        "  q: Puppy = Animal();\n"
+                        "  o: Puppy? = \"str\";\n"
+                        "  m: Puppy? = None;\n"
+                        "  z: Animal = m;\n"
+                        "  c: Cat = Kit();\n"
+                        "  return n + feed(Kit());\n"
+                        "}\n");
   EXPECT_EQ(r.ErrorCount, 11u) << r.Diagnostics;
   for (const char *d :
-       {"6:22: error: override of 'Animal.sound() -> Str' has incompatible "
+       {"6:28: error: override of 'Animal.sound() -> Str' has incompatible "
         "signature 'Kit.sound() -> int'",
         "9:3: error: initializer of type 'Puppy' does not match declared type "
         "'int' for variable 'n'",
@@ -460,8 +461,9 @@ const std::string kStrMsg =
     "'Str' is a type name and cannot be used as a variable";
 const std::string kPointMsg =
     "'Point' is a type name and cannot be used as a variable";
-const std::string kPoint = "class Point { x: int; }\n"
-                           "impl Point { fn __init__() { self.x = 0; } }\n";
+const std::string kPoint =
+    "class Point { x: int; }\n"
+    "implement Point { fn __init__() { self.x = 0; } }\n";
 
 } // namespace
 
@@ -508,9 +510,9 @@ TEST(BinderName, MethodParametersRejectReservedNames) {
                            wrapMain("c = C(); n = c.m(1);"),
                        "1:16: error: " + kStrParamMsg);
   expectOneBinderError("struct S { n: int; }\n"
-                       "impl S { fn m(n: int, Str: int) {} }\n" +
+                       "implement S { fn m(n: int, Str: int) {} }\n" +
                            wrapMain("s = S(1);"),
-                       "2:23: error: " + kStrParamMsg);
+                       "2:28: error: " + kStrParamMsg);
 }
 
 // A field is checked itself, so whether or not its type writes `__init__`
@@ -524,21 +526,23 @@ TEST(BinderName, FieldsRejectReservedNames) {
   expectOneBinderError("class C { u8: int; }\n" + wrapMain(""),
                        "1:11: " + u8Field);
   expectOneBinderError("class C { u8: int; }\n"
-                       "impl C { fn __init__() { self.u8 = 1; } }\n" +
+                       "implement C { fn __init__() { self.u8 = 1; } }\n" +
                            wrapMain("c = C(); io::println(c.u8);"),
                        "1:11: " + u8Field);
-  expectOneBinderError(kPoint +
-                           "struct S {\n  Point: int;\n}\n"
-                           "impl S { fn __init__() { self.Point = 2; } }\n" +
-                           wrapMain("s = S(); io::println(s.Point);"),
-                       "4:3: error: 'Point' is a type name and cannot be used "
-                       "as a field name");
+  expectOneBinderError(
+      kPoint +
+          "struct S {\n  Point: int;\n}\n"
+          "implement S { fn __init__() { self.Point = 2; } }\n" +
+          wrapMain("s = S(); io::println(s.Point);"),
+      "4:3: error: 'Point' is a type name and cannot be used "
+      "as a field name");
   expectOneBinderError("enum E { A, B(n: int, u8: int) }\n" +
                            wrapMain("e = E::B(1, 2);"),
                        "1:23: " + u8Field);
-  expectOneBinderError("class Base { n: int; }\nclass D : Base { u8: int; }\n" +
-                           wrapMain("d = D(1, 2);"),
-                       "2:18: " + u8Field);
+  expectOneBinderError(
+      "class Base { n: int; }\nclass D extends Base { u8: int; }\n" +
+          wrapMain("d = D(1, 2);"),
+      "2:24: " + u8Field);
   auto generic =
       semaCheck("struct Box<T> { int: T; }\n" + wrapMain("b = Box<int>(1);"));
   EXPECT_FALSE(generic.Ok);
@@ -693,7 +697,7 @@ TEST(BinderName, ParametersAndBindingsRejectFunctionNames) {
                        "1:16: error: " + paramMsg);
   expectOneBinderError(
       "struct S { a: int; }\n"
-      "impl S { view fn m(func: int) -> int { return func; } }\n" +
+      "implement S { view fn m(func: int) -> int { return func; } }\n" +
           kFunc + wrapMain("n = func(2);"),
       paramMsg);
   expectOneBinderError(

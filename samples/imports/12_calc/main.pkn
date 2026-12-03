@@ -108,7 +108,7 @@ class Ring<T> {
   }
 }
 
-impl Ring<T> {
+implement Ring<T> {
   // Every slot starts as a clone of `blank`, until an item is added there.
   fn __init__(blank: T) {
     self.items = [blank.clone(), blank.clone(), blank.clone(), blank.clone(),

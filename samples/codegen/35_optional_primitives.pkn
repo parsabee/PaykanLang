@@ -99,19 +99,19 @@ class Question {
   answer: bool?;               // implicitly None
 }
 
-impl Question {
+implement Question {
   fn __init__(t: Str) { self.text = move t; }
 }
 
 // ---- generics: T? with T = int ---------------------------------------------
 
-class Cache<T: Copyable> {
+class Cache<T is Copyable> {
   slot: T?;
   view fn get() -> T? { return self.slot; }
   fn put(v: T)        { self.slot = v; }
 }
 
-impl Cache<T> {
+implement Cache<T> {
   fn __init__() { }
 }
 

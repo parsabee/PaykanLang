@@ -1,4 +1,4 @@
-// ERROR: a struct body holds fields only ('name: Type;'); a method goes in an 'impl' block: 'impl X { fn ... }'
+// ERROR: a struct body holds fields only ('name: Type;'); a method goes in an 'implement' block: 'implement X { fn ... }'
 struct X {
   n: int;
   fn get() -> int { return self.n; }

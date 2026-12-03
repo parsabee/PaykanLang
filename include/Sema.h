@@ -385,7 +385,7 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// same file, under the same instantiations) is not reported again
   /// (Sema::error).  So are a use's bounds, made at its location for its
   /// arguments (checkBounds), and the bound checks that waited for the
-  /// impl blocks (checkPendingBounds).
+  /// `implement` blocks (checkPendingBounds).
   std::unordered_set<std::string> *BranchErrors = nullptr;
   /// While alive, BranchErrors is set (the outermost conditional's).
   class BranchWalk {
@@ -438,18 +438,26 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   bool isCopyablePart(ast::Type *ty, ast::Qualifier q,
                       std::string *why = nullptr);
   /// Whether a value of @p ty has a `clone()` (the built-in `Cloneable`,
-  /// #369): every Copyable type, `Str`, a class with an `impl Cloneable
+  /// #369): every Copyable type, `Str`, a class with an `implement Cloneable
   /// for` block (its own or a superclass's), a struct with one, and a
   /// struct, tuple, fixed array or optional of Cloneable parts.  An enum
   /// whose payloads are not Copyable is not yet.  When not, @p why (if
   /// given) names the part that is not.
   bool isCloneable(ast::Type *ty, std::string *why = nullptr);
+  /// The class whose `clone` underivableField asks about, Cloneable while it
+  /// asks: a field that holds the class itself has the clone being derived.
+  const ast::ClassType *AssumedCloneable = nullptr;
+  /// Why @p ct could not derive its `clone` if it were declared Cloneable:
+  /// "its field 'n' ('Node') has no clone"; empty when it could, or when a
+  /// field's type is not whole yet.  What decides whether listing
+  /// `Cloneable` is advice that compiles.
+  std::string underivableField(const ast::ClassType *ct);
   /// isCloneable of a part held with qualifier @p q: a `shared` reference
   /// or a handle is the same object in the clone.
   bool isCloneablePart(ast::Type *ty, ast::Qualifier q,
                        std::string *why = nullptr);
-  /// Whether an `impl` block of @p ty, or of a superclass of a class @p ty,
-  /// implements the built-in trait named @p trait.
+  /// Whether an `implement` block of @p ty, or of a superclass of a class @p
+  /// ty, implements the built-in trait named @p trait.
   bool hasBuiltinTraitImpl(const ast::Type *ty, const char *trait);
   /// Why a value of @p ty, held with qualifier @p q, cannot cross to
   /// another thread (the design's send check): a `shared` or `weak` part, a
@@ -472,6 +480,11 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// Whether @p ty implements the built-in trait `Sendable` (#378): the
   /// send check finds nothing against it.
   bool isSendable(ast::Type *ty);
+  /// While the claims that waited are checked (checkPendingClaims): the
+  /// types isSendable found Sendable, which uncrossable does not walk
+  /// again.  Each claim walks its whole type, and a chain of instances
+  /// claims at each link.
+  std::unordered_set<const ast::Type *> *SendableTypes = nullptr;
   /// Why @p ty, a type argument, is not Sendable, as the end of a
   /// diagnostic that has named it.
   std::string notSendableReason(ast::Type *ty);
@@ -1289,8 +1302,8 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
     TypeContext(const TypeContext &) = delete;
     TypeContext &operator=(const TypeContext &) = delete;
     std::string str() const;
-    /// Whether the type is a type argument of an `impl` block's trait, or
-    /// a part of one (`Named` in `impl Conv<Named> for Box<T>`): no type
+    /// Whether the type is a type argument of an `implement` block's trait, or
+    /// a part of one (`Named` in `implement Conv<Named> for Box<T>`): no type
     /// parameter bounded by a trait can stand there, as a block has no
     /// parameters of its own and bounds its type's by built-in traits only.
     bool inBlockTrait() const { return BlockTrait; }
@@ -1319,14 +1332,14 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// What a message saying that @p context names trait @p trait, which is
   /// not a type, advises after it: a type parameter bounded by the trait,
   /// named as the function the type is written in can declare one (in a
-  /// method or `static fn` of an `impl` block, a name neither the block
-  /// nor the method uses, `<U: Named>` in `impl Box<T>`); "" where none
-  /// can be declared, in a block's trait, in a method of an `impl ... for`
+  /// method or `static fn` of an `implement` block, a name neither the block
+  /// nor the method uses, `<U is Named>` in `implement Box<T>`); "" where none
+  /// can be declared, in a block's trait, in a method of an `implement ... for`
   /// block, and in a block's `__init__` and `__deinit__`.  It changes
   /// nothing.
   std::string traitTypeAdvice(const std::string &trait,
                               const TypeContext &context) const;
-  /// The `impl` block (the template's, for an instance's copy of one)
+  /// The `implement` block (the template's, for an instance's copy of one)
   /// whose method or `static fn` @p fn is, as written or as an instance's;
   /// null for a function of no block.  @p decl is set to the declaration
   /// whose type parameters are @p fn's own (a generic member's, for an
@@ -2079,7 +2092,7 @@ public:
     std::vector<ClassInfo> ExportedClasses;
 
     // Serialised struct-type descriptions: the fields in declaration order
-    // and the methods (`__init__` first, then the `impl` methods), as a
+    // and the methods (`__init__` first, then the `implement` methods), as a
     // ClassInfo's.
     struct StructInfo {
       std::string Name;
@@ -2105,9 +2118,9 @@ public:
     };
     std::vector<EnumInfo> ExportedEnums;
     /// The conformances of ExportedClasses and ExportedStructs to the
-    /// built-in traits an `impl ... for` block gives
+    /// built-in traits an `implement ... for` block gives
     /// (names::isImplBuiltinTrait), each recorded on its type itself (a
-    /// subclass has its superclass's): `impl Hashable for Key`.  Local or
+    /// subclass has its superclass's): `implement Hashable for Key`.  Local or
     /// reached, private or not, instantiations too: an importer reconstructs
     /// the type from this interface alone and needs them for bounds.  Sorted
     /// by (TypeName, Trait).
@@ -2143,13 +2156,13 @@ public:
     std::vector<ast::FuncDecl *> Functions;
     std::vector<ast::StructDecl *> Structs;
     std::vector<ast::EnumDecl *> Enums;
-    /// The `impl` blocks of each of Classes and Structs, `impl Trait for`
-    /// blocks too: a built-in trait's gives an importer's instantiation the
-    /// trait, a block of the module's own trait only its methods (#147,
+    /// The `implement` blocks of each of Classes and Structs, `implement Trait
+    /// for` blocks too: a built-in trait's gives an importer's instantiation
+    /// the trait, a block of the module's own trait only its methods (#147,
     /// checkTraitImpl).
     std::unordered_map<const ast::Decl *, std::vector<ast::ImplDecl *>> Impls;
     /// The generic methods and generic `static fn`s (#353) of the module's
-    /// classes and structs that are not generic: `impl` blocks by the
+    /// classes and structs that are not generic: `implement` blocks by the
     /// type's name, holding those alone.
     std::vector<ast::ImplDecl *> MemberImpls;
     /// The modules the bodies name, the module itself first: canonical
@@ -2734,8 +2747,8 @@ private:
                                  const ast::MethodDecl *overridden,
                                  uint8_t flags, bool &ok);
 
-  /// Phase 4 for the `impl` blocks of @p cd's class: their methods join it.
-  /// Those of the block @p only alone, when given.
+  /// Phase 4 for the `implement` blocks of @p cd's class: their methods join
+  /// it. Those of the block @p only alone, when given.
   bool populateImplMethods(ast::ClassDecl *cd, ast::ClassType *ct,
                            const ast::ImplDecl *only = nullptr);
   /// Whether @p fn, a `__deinit__` of @p owner, is declared as one is (#378):
@@ -2767,12 +2780,12 @@ private:
   /// `x: int, s: Str`: the parameters of @p fn, for a diagnostic.
   static std::string paramList(const ast::FuncDecl *fn);
 
-  /// Reject an `__init__` in a class body: it goes in an `impl` block.
+  /// Reject an `__init__` in a class body: it goes in an `implement` block.
   bool rejectBodyInits(ast::TranslationUnit *tu);
 
   /// `destroy` names a class's compiler-generated destructor, and a struct
   /// has none: a method or `static fn` @p fn of @p owner (its class body's
-  /// or an `impl` block's) named so is reported, and true returned.
+  /// or an `implement` block's) named so is reported, and true returned.
   bool rejectReservedDestroy(const ast::FuncDecl *fn, ast::Type *owner);
 
   /// Report each field of this module's generic class, struct or enum
@@ -2790,28 +2803,28 @@ private:
   /// The templates checkTemplateFieldNames looked at.
   std::unordered_set<const ast::Decl *> TemplateFieldsChecked;
 
-  /// Check that every `impl` block names a class or a struct of this
+  /// Check that every `implement` block names a class or a struct of this
   /// module, and make its `static fn`s the module's functions `Type::name`.
   bool checkImplDecls(ast::TranslationUnit *tu);
 
   // -- Structs (SemaStruct.cpp, docs/language/11-structs.md)
   //
-  // A struct is a value type with named fields and the methods of its `impl`
-  // blocks; its type is an ast::StructType, a TupleType by its name.  Its
-  // declaration goes through the same phases as a class's: the name, a
-  // registered stub (so that class fields and signatures can name it), its
+  // A struct is a value type with named fields and the methods of its
+  // `implement` blocks; its type is an ast::StructType, a TupleType by its
+  // name.  Its declaration goes through the same phases as a class's: the name,
+  // a registered stub (so that class fields and signatures can name it), its
   // fields and methods, its constructor, and last its method bodies.
 
   /// Phases 1-2: check the struct names and register a stub for each.
   bool declareStructs(ast::TranslationUnit *tu);
   /// Phases 3-4: resolve the fields (in an order where every struct a field
   /// holds comes first, so a struct that contains itself is reported), the
-  /// `impl` methods, the `__init__` (the default one when none is written)
+  /// `implement` methods, the `__init__` (the default one when none is written)
   /// and the constructor function.
   bool populateStructs();
   bool populateStructType(ast::StructDecl *sd, ast::StructType *st);
-  /// Phase 4 for the `impl` blocks of @p sd's struct: their methods join it.
-  /// Those of the block @p only alone, when given.
+  /// Phase 4 for the `implement` blocks of @p sd's struct: their methods join
+  /// it. Those of the block @p only alone, when given.
   bool populateImplMethods(ast::StructDecl *sd, ast::StructType *st,
                            const ast::ImplDecl *only = nullptr);
   /// Give @p sd, which declares no `__init__`, the default one: one
@@ -2860,7 +2873,7 @@ private:
   /// any other struct.
   const StructInstantiationInfo *structInstantiationInfo(ast::StructType *st);
   /// Instantiate struct template @p name with canonical @p args, or return
-  /// the cached instantiation.  Registers the struct (stub, fields, `impl`
+  /// the cached instantiation.  Registers the struct (stub, fields, `implement`
   /// methods, constructor) immediately and queues its bodies.  Returns
   /// nullptr after reporting an error.  @p written is the type application
   /// whose written arguments @p args are (writtenArgParams), if any.
@@ -2929,8 +2942,8 @@ private:
     return ClassTemplates.count(name) || StructTemplates.count(name) ||
            FuncTemplates.count(name);
   }
-  /// Whether @p name is `Tmpl::member`, a function of the `impl` block of a
-  /// class or struct template (`Box<int>::of(1)`, resolveGenericCall).
+  /// Whether @p name is `Tmpl::member`, a function of the `implement` block of
+  /// a class or struct template (`Box<int>::of(1)`, resolveGenericCall).
   bool isTemplateStatic(const std::string &name) const {
     const size_t sep = name.rfind("::");
     if (sep == std::string::npos)
@@ -2955,35 +2968,35 @@ private:
   bool parseInstantiationName(const std::string &name, std::string &base,
                               std::vector<ast::Type *> &args);
   /// Why the instance @p instName has no method @p member (no `static fn`,
-  /// with @p statics) although its template declares one: each `impl` block
-  /// that has it, a trait's too, has a bound the instance's arguments do not
-  /// meet (`get` of `impl List<T: Copyable>` on a `List<Node>`).  The text
-  /// after "no method ... on type ...": "" when no block has the member, or
-  /// one that has it is the instance's.  Reports nothing.
+  /// with @p statics) although its template declares one: each `implement`
+  /// block that has it, a trait's too, has a bound the instance's arguments do
+  /// not meet (`get` of `implement List<T is Copyable>` on a `List<Node>`). The
+  /// text after "no method ... on type ...": "" when no block has the member,
+  /// or one that has it is the instance's.  Reports nothing.
   std::string unmetBlockOf(const std::string &instName,
                            const std::string &member, bool statics = false);
   /// The method @p name of @p ty, a class (its own or inherited, vtable or
-  /// `impl`) or a struct (`impl`); nullptr for any other type.
+  /// `implement`) or a struct (`implement`); nullptr for any other type.
   static ast::MethodDecl *methodOf(ast::Type *ty, const std::string &name);
   /// "class" or "struct", for a diagnostic about @p ty.
   static const char *typeKindWord(const ast::Type *ty);
 
-  /// The `impl` blocks by the name of the class they add to: an
+  /// The `implement` blocks by the name of the class they add to: an
   /// instantiation's are copies of its template's.
   StringMap<std::vector<ast::ImplDecl *>> ImplsByClass;
-  /// The `impl` blocks of the module's generic classes and structs, by
+  /// The `implement` blocks of the module's generic classes and structs, by
   /// template.
   std::unordered_map<const ast::Decl *, std::vector<ast::ImplDecl *>>
       TemplateImpls;
-  /// The type parameters of the `impl` block an instantiation's method or
-  /// `static fn` was copied from, by that block's own names (`impl Box<U>`):
-  /// its declaration and its body are checked with those.
+  /// The type parameters of the `implement` block an instantiation's method or
+  /// `static fn` was copied from, by that block's own names (`implement
+  /// Box<U>`): its declaration and its body are checked with those.
   std::unordered_map<const ast::FuncDecl *,
                      const std::vector<const std::string *> *>
       ImplMethodTypeParams;
   /// Record the methods of @p copy, an instantiation's copy of @p im, there.
   void noteImplTypeParams(const ast::ImplDecl *im, const ast::ImplDecl *copy);
-  /// The `impl` block (the template's) each instance method came from.
+  /// The `implement` block (the template's) each instance method came from.
   std::unordered_map<const ast::FuncDecl *, const ast::ImplDecl *>
       ImplMethodBlocks;
   /// Set once checkImplDecls has run (see PendingTraitImpls).
@@ -3060,7 +3073,7 @@ private:
                            ast::SourceLocation loc, const TypeContext &context,
                            std::vector<ast::Type *> &out);
   /// A member's check that it implements Raisable, which needs the
-  /// program's `impl` blocks: run now when they are known, else when they
+  /// program's `implement` blocks: run now when they are known, else when they
   /// are (checkPendingRaisables).
   struct PendingRaisable {
     ast::Type *Member;
@@ -3072,7 +3085,7 @@ private:
   bool RaisablesKnown = false;
   bool checkMemberRaisable(const PendingRaisable &p);
   bool checkPendingRaisables();
-  /// Whether @p ty implements Raisable: a class or a struct with an `impl
+  /// Whether @p ty implements Raisable: a class or a struct with an `implement
   /// Raisable for` block (a class through a superclass's too), or an
   /// error-set value.
   bool isRaisable(ast::Type *ty);
@@ -3314,12 +3327,12 @@ private:
                           const std::string &traitName, RequiredSig &out);
   /// The trait the annotation @p ref names, given as many type arguments
   /// as it takes; nullptr after reporting at @p loc why not.  Resolves no
-  /// type argument.  @p block is the `impl` block whose type parameters
+  /// type argument.  @p block is the `implement` block whose type parameters
   /// are named where @p ref is written, as its trait or a bound of one of
   /// its methods: a type parameter of the block that no trait is named like
-  /// is reported as one, and as the block's trait written bare (`impl T for
-  /// Box<T>`, not `impl T<int> for Box<T>`), one that a trait is named like
-  /// too.
+  /// is reported as one, and as the block's trait written bare (`implement T
+  /// for Box<T>`, not `implement T<int> for Box<T>`), one that a trait is named
+  /// like too.
   const TraitInfo *lookUpTrait(ast::Type *ref, ast::SourceLocation loc,
                                const ast::ImplDecl *block = nullptr);
   /// Whether @p name, as a trait, is a built-in trait's name of 0.3 (`Show`)
@@ -3347,15 +3360,15 @@ private:
   /// The type whose implementation of @p tr @p ty has (itself or, for a
   /// class, a superclass); nullptr if it does not implement it.
   const ast::Type *traitImplOwner(ast::Type *ty, const TraitRef &tr);
-  /// What an `impl TRAIT for` block may say whatever its type is: only
-  /// `Sendable` is opted out of (`impl !Sendable for T {}`), by the standard
+  /// What an `implement TRAIT for` block may say whatever its type is: only
+  /// `Sendable` is opted out of (`implement !Sendable for T;`), by the standard
   /// library and with no methods, and neither `Copyable` nor `Sendable` is
   /// implemented.  @p trait is the trait as written, @p builtin whether it
   /// is a built-in one, and @p what the type ("struct 'Handle'").
   bool checkImplForm(const ast::ImplDecl *im, const std::string &trait,
                      bool builtin, const std::string &what);
-  /// Check the trait of @p im, an `impl Trait for` block of a template
-  /// (`impl Conv<int> for Box<T>`): it names a trait, with as many type
+  /// Check the trait of @p im, an `implement Trait for` block of a template
+  /// (`implement Conv<int> for Box<T>`): it names a trait, with as many type
   /// arguments as it takes, and each argument names types there are.  No
   /// instance changes that, so a block that fails is reported here, once,
   /// at the block; it is no part of the template, and joins none of its
@@ -3373,20 +3386,20 @@ private:
   /// type arguments; reports at @p loc why not.  Instantiates nothing.
   bool namesTemplate(const std::string &name, size_t args,
                      ast::SourceLocation loc);
-  /// Check the bounds of @p im, an `impl` block of a template
-  /// (`impl List<T: Cloneable>`): each is a built-in trait, as that trait is
-  /// written.  No instance changes what a bound names, so one that names
-  /// nothing is reported here, once, however many instances there are; its
-  /// block is no part of the template, and joins none of them.
+  /// Check the bounds of @p im, an `implement` block of a template
+  /// (`implement List<T is Cloneable>`): each is a built-in trait, as that
+  /// trait is written.  No instance changes what a bound names, so one that
+  /// names nothing is reported here, once, however many instances there are;
+  /// its block is no part of the template, and joins none of them.
   bool checkImplBounds(const ast::ImplDecl *im);
-  /// The built-in trait that @p b, a bound of an `impl` block, names;
+  /// The built-in trait that @p b, a bound of an `implement` block, names;
   /// nullopt for any other annotation, which checkImplBounds reports.
   /// Reports nothing.
   std::optional<TraitRef> implBound(const ast::Type *b) const;
   /// Whether the type arguments @p args of an instance meet the bounds of
-  /// its template's `impl` block @p im (`impl List<T: Cloneable>`), which
-  /// is part of the instance only then.  Reports nothing: it is asked once
-  /// for each instance.
+  /// its template's `implement` block @p im (`implement List<T is Cloneable>`),
+  /// which is part of the instance only then.  Reports nothing: it is asked
+  /// once for each instance.
   bool implBoundsHold(const ast::ImplDecl *im,
                       const std::vector<ast::Type *> &args);
   /// Whether @p ty has a text: implements the builtin `Showable`, whose
@@ -3417,7 +3430,7 @@ private:
   /// implement it", naming the part that has none (hasText); "" for a type
   /// without parts.
   std::string noTextReason(ast::Type *ty);
-  /// Record `impl Trait for A` (@p ty, a class or a struct) and check that
+  /// Record `implement Trait for A` (@p ty, a class or a struct) and check that
   /// A has every method the trait requires, with its signature.
   bool checkTraitImpl(ast::ImplDecl *im, ast::Type *ty);
   /// Whether method @p m has the signature @p sig of requirement @p req.
@@ -3428,8 +3441,103 @@ private:
   /// 'view fn hash() -> Str' does not match 'view fn hash() -> int'".
   std::string unmetRequirement(ast::Type *ty, const TraitRef &tr);
 
+  // -- `is` lists (SemaTraitLists.cpp)
+
+  /// Add the blocks the `is` lists of @p tu's classes and structs stand for
+  /// to its `implement` blocks (ast::listImpls), and report an entry of any
+  /// list that repeats an earlier one, and one of a class's or struct's whose
+  /// trait a bounded `implement ... for` block of the type also declares.
+  bool addListImpls(ast::TranslationUnit *tu);
+  /// The conformances the `is` entries recorded, each with its type: what
+  /// tells an `implement ... for` block of the same trait (declared both ways,
+  /// once) from a repeated entry.
+  struct ListedConformance {
+    const ast::Type *Type;
+    TraitRef Ref;
+    std::string Written; ///< the entry as written (its template's)
+  };
+  std::vector<ListedConformance> ListedConformances;
+  /// The entry, as written, that listed @p tr for @p ty already; or null.
+  const std::string *listedAs(const ast::Type *ty, const TraitRef &tr) const;
+  bool listedAlready(const ast::Type *ty, const TraitRef &tr) const {
+    return listedAs(ty, tr) != nullptr;
+  }
+  /// @p im's trait as written: its template's block's, for an instance's.
+  std::string writtenTrait(const ast::ImplDecl *im) const;
+  /// " ('Into<T>' and 'Into<int>')" for a repeated entry @p im whose
+  /// earlier one was written @p before, when the two are spelled apart.
+  std::string twiceSpellings(const std::string &before,
+                             const ast::ImplDecl *im) const;
+  /// For @p im, the block of an `is` entry of @p ty naming @p tr: true or
+  /// false when the entry is a claim, decided (reported when false); nullopt
+  /// when it is an ordinary block, which checkTraitImpl checks.  A claim is
+  /// a trait the type has by its structure (`Copyable`, `Sendable`,
+  /// `ValueType`, `Deinitializable`), built in (a struct's `Showable`, its
+  /// `Cloneable` when every field is) or from a superclass, or that a block
+  /// declares too.
+  std::optional<bool> checkListClaim(ast::ImplDecl *im, ast::Type *ty,
+                                     const TraitRef &tr);
+  /// Whether @p ty has @p tr, which an entry at @p im claims; reports why
+  /// not (claimReason).
+  bool checkClaim(const ast::ImplDecl *im, ast::Type *ty, const TraitRef &tr);
+  /// Why @p ty does not have the built-in trait @p tr: "its field 'name'
+  /// has type 'Str', which is not Copyable".
+  std::string claimReason(ast::Type *ty, const TraitRef &tr);
+  /// Whether a claim waits: until the module's blocks are checked and
+  /// every instance being made is whole (instancesMade).
+  bool claimsWait() const;
+  /// The entries whose claims waited (PendingClaims), checked.
+  bool checkPendingClaims();
+  /// The error for requirement @p req of @p tr that @p ty, whose `is` entry
+  /// @p im names @p tr, has no method for: "'X' is 'Named' but has no method
+  /// 'name': add 'view fn name() -> Str' in an 'implement X' block".
+  std::string missingListMethod(const ast::ImplDecl *im, ast::Type *ty,
+                                const TraitRef &tr, const ast::FuncDecl *req);
+  /// The declaration of @p req that @p block, an entry's (a template's, for
+  /// an instance), would write: `view fn into(x: int) -> T`.
+  std::string listAdvice(const ast::ImplDecl *block, const ast::FuncDecl *req);
+  /// The declaration of @p req with @p subst (`Self`, the trait's type
+  /// parameters) substituted: `view fn into(x: int) -> T`.
+  std::string signatureAdvice(const ast::FuncDecl *req, Subst subst);
+  /// The declaration of this unit's class or struct @p type, or of the
+  /// generic one whose instance it is (`Box<int>`); null for another
+  /// module's type or one the compiler declares.
+  const ast::Decl *ownTypeDecl(const std::string &type) const;
+  /// How to declare that @p type implements @p trait, advice that compiles
+  /// when applied literally: "declare it 'class B extends A is Cloneable'", or
+  /// "add 'Cloneable' to B's 'is' list" when it has a list; empty when it is
+  /// not this unit's type (ownTypeDecl).
+  std::string isListFix(const std::string &type,
+                        const std::string &trait) const;
+  /// Check the `is` list of enum @p ed for @p et, its enum (an instance of
+  /// it, @p subst its type arguments): an enum has no `implement` blocks, so a
+  /// built-in trait is a claim, a trait without methods is implemented, and
+  /// one with methods is not met.
+  /// Which entries of an enum's list checkEnumTraits checks: its claims
+  /// (isEnumClaim), the rest, or all.
+  enum class EnumEntries { All, Claims, Rest };
+  bool checkEnumTraits(const ast::EnumDecl *ed, ast::EnumType *et,
+                       const Subst &subst, EnumEntries which);
+  /// Whether the enum's entry @p entry names a built-in trait an enum has
+  /// by what it holds or is, which the entry claims.
+  bool isEnumClaim(const ast::Type *entry) const;
+  /// Check what the `is` list of generic enum @p ed names, once for every
+  /// instance: a trait, with as many type arguments as it takes, each made
+  /// of types the module has (checkImplTrait).  A bad entry is reported
+  /// here, and left out of each instance's check (BadEnumEntries).
+  bool checkEnumTraitNames(const ast::EnumDecl *ed);
+  std::unordered_set<const ast::Type *> BadEnumEntries;
+  /// The `is` entries of generic classes that claim `Copyable` or
+  /// `ValueType`, false of every instance: reported once, of the template
+  /// (registerGenericTemplates), and of no instance (checkListClaim).
+  std::unordered_set<const ast::ImplDecl *> FalseTemplateClaims;
+  /// checkEnumTraits once the module's blocks are checked: now, or then.
+  bool noteEnumTraits(const ast::EnumDecl *ed, ast::EnumType *et, Subst subst);
+  /// The lists noteEnumTraits deferred (PendingEnumLists), checked.
+  bool checkEnumTraitLists();
+
   // A type parameter's bounds are checked when its template is instantiated,
-  // once the `impl ... for` blocks are recorded (TraitImplsKnown); until
+  // once the `implement ... for` blocks are recorded (TraitImplsKnown); until
   // then the check waits in PendingBoundChecks.
   bool TraitImplsKnown = false;
   /// Templates with a bound that names no trait (reported with them).
@@ -3446,7 +3554,7 @@ private:
   /// it does for each use); one that names a parameter is checked by
   /// checkBoundArgument.  Reports at @p loc the first that is wrong.  What
   /// a type argument that names a parameter is as a type is each use's,
-  /// with the arguments it gives (`Conv<Other<A>>` of an `Other<W:
+  /// with the arguments it gives (`Conv<Other<A>>` of an `Other<W is
   /// Copyable>`): no stand-in is put for a parameter, and nothing is
   /// instantiated for one.  @p block and @p method as for resolveTraitRef,
   /// for the bound of a generic method or `static fn` of @p block.
@@ -3512,7 +3620,7 @@ private:
   /// archetype check"): each template of this module once more, with an
   /// archetype (a move-only class, `%T`) for each type parameter without
   /// bounds and a type meeting them for each with bounds.  A copy of an
-  /// archetype in the template's own code is a missing `T: Copyable`, which
+  /// archetype in the template's own code is a missing `T is Copyable`, which
   /// an instance with `int` never shows.  Everything else it finds, and
   /// everything it makes, is dropped (src/Sema/SemaArchetypes.cpp).
   /// Returns false after reporting a copy.
@@ -3521,7 +3629,7 @@ private:
     std::unordered_set<const ast::Type *> Classes; // the archetypes
     /// The module's templates checked, each with the type arguments of its
     /// own instances (an archetype, or a stand-in, for each parameter; one
-    /// more for each `impl` block bounded `Copyable`): only those
+    /// more for each `implement` block bounded `Copyable`): only those
     /// instances' code reports, in its own parameters' names.
     std::unordered_map<const ast::Decl *, std::vector<std::vector<ast::Type *>>>
         Own;
@@ -3534,22 +3642,22 @@ private:
   /// an archetype, and those with a stand-in no other code asked for): none
   /// is in the module's code, so none is in its interface.
   StringSet ArchetypeMade;
-  /// In the archetype check, a copy of @p ty at @p loc that only `T:
+  /// In the archetype check, a copy of @p ty at @p loc that only `T is
   /// Copyable` would allow, when @p ty holds the archetype of a type
   /// parameter `T` of the template whose code is being checked: recorded
-  /// as "'T' is not 'Copyable': declare 'T: Copyable' " + @p what.
-  /// @p view: the copy is of a value read out of a borrow, which `T:
+  /// as "'T' is not 'Copyable': declare 'T is Copyable' " + @p what.
+  /// @p view: the copy is of a value read out of a borrow, which `T is
   /// Copyable` allows when T is what shares storage.
   void noteArchetypeCopy(ast::SourceLocation loc, const ast::Type *ty,
                          const std::string &what, bool view = false);
   /// In the archetype check, the type parameter of the template whose own
   /// code is being checked that @p archetype stands for, when neither the
-  /// template nor the `impl` block of the method being checked bounds it
+  /// template nor the `implement` block of the method being checked bounds it
   /// `Sendable` (#378); null when one does, and in any other code.
   const std::string *unsendableArchetype(const ast::ClassType *archetype);
   /// The archetype uncrossable last refused for that.
   const ast::ClassType *UnsentArchetype = nullptr;
-  /// The classes and structs a module opted out of `Sendable` (`impl
+  /// The classes and structs a module opted out of `Sendable` (`implement
   /// !Sendable for T {}`, the standard library's only): its own, and those
   /// its imports' interfaces say.
   std::unordered_set<const ast::Type *> NotSendable;
@@ -3561,10 +3669,10 @@ private:
   bool MemoryModule = false;
   /// In the archetype check, @p ty does not cross at @p loc because it
   /// holds such an archetype, of a type parameter `T`: recorded as "'T' is
-  /// not 'Sendable': declare 'T: Sendable' " + @p what.
+  /// not 'Sendable': declare 'T is Sendable' " + @p what.
   void noteArchetypeSend(ast::SourceLocation loc, ast::Type *ty,
                          const std::string &what);
-  /// The instantiations being made (their fields, signatures and `impl`
+  /// The instantiations being made (their fields, signatures and `implement`
   /// blocks resolved), innermost last, each with its type arguments:
   /// beside InstantiatingTemplates, for the archetype check, as
   /// CurrentInstanceArgs is for the bodies.
@@ -3616,7 +3724,7 @@ private:
                           ast::SourceLocation loc);
   /// The bound checks under way, innermost last, each a template and its
   /// arguments (checkBounds).  A bound that names its own template's
-  /// instance (`class Other<W: Conv<Other<W>>>`) makes that instance while
+  /// instance (`class Other<W is Conv<Other<W>>>`) makes that instance while
   /// the instance's bounds are checked: the check under way decides them.
   std::vector<std::pair<const ast::Decl *, std::vector<ast::Type *>>>
       BoundChecksUnderWay;
@@ -3624,7 +3732,7 @@ private:
   /// instance with @p args inside checks of its own that it is too deep
   /// in, or grew too long a name from (kMaxInstantiationDepth,
   /// kMaxGrowingInstantiationName): its bounds name it with an ever-growing
-  /// type argument (`class G<W: Conv<G<(W, int)>>>`), and each check asks
+  /// type argument (`class G<W is Conv<G<(W, int)>>>`), and each check asks
   /// for the next before any instance is made (checkBounds).  False, with
   /// nothing reported, for one inside a first check of @p tmpl that such a
   /// check inside was stopped in (StoppedBoundGrowth).
@@ -3683,11 +3791,11 @@ private:
   /// other class.
   const InstantiationInfo *instantiationInfo(ast::ClassType *ct);
 
-  // -- Generic methods (#353): a method or a `static fn` of an `impl` block
-  // with type parameters of its own.  It is a template of its owner: of the
-  // type, for a class or struct that is not generic, and of the type's
+  // -- Generic methods (#353): a method or a `static fn` of an `implement`
+  // block with type parameters of its own.  It is a template of its owner: of
+  // the type, for a class or struct that is not generic, and of the type's
   // template for a generic one (one template for every instance).  A call
-  // instantiates it once per type argument list: a method as the `impl`
+  // instantiates it once per type argument list: a method as the `implement`
   // method `name<args>` of its owner, called directly, and a `static fn` as
   // the function `Owner::name<args>`.
 
@@ -3701,7 +3809,7 @@ private:
   /// block joins the instances that meet its bounds, joinGenericMembers).
   StringMap<StringMap<MethodTemplate>> MethodTemplates;
   /// A generic class's or struct's, by its template: every generic member
-  /// of its `impl` blocks, in order.
+  /// of its `implement` blocks, in order.
   std::unordered_map<const ast::Decl *, std::vector<MethodTemplate>>
       TemplateMethodTemplates;
   /// The block of a template each instance's copy of one was made from
@@ -3798,7 +3906,7 @@ private:
   /// See SemaContext::ForeignMethodClasses.
   std::vector<ast::ClassDecl *> ForeignMethodClassDecls;
   std::vector<ast::StructDecl *> ForeignMethodStructDecls;
-  /// Instantiate @p found with the type arguments @p args: the `impl`
+  /// Instantiate @p found with the type arguments @p args: the `implement`
   /// method `name<args>` of its owner or the function `Owner::name<args>`,
   /// declared now and its body queued.  Null, with an error, when it cannot
   /// be.
@@ -3894,7 +4002,7 @@ private:
   /// inferred result's is checked, at its first use (inferResultOf).
   /// Returns the stack's size before, to cut it back to after.
   size_t enterPendingBody(const PendingInstantiation &p);
-  /// Declare the `static fn`s of the `impl` blocks of the instantiation
+  /// Declare the `static fn`s of the `implement` blocks of the instantiation
   /// @p instName of @p type (ImplsByClass) as the functions `Inst::name`,
   /// their bodies pending like @p base, the instantiation's own entry.
   /// Those of the block @p only alone, when given.
@@ -3984,11 +4092,11 @@ private:
     std::vector<InstantiationFrame> Frames;
   };
   /// The ones declared before what their types hold was known: a method of
-  /// a class declared before the module's `impl` blocks were recorded, or
+  /// a class declared before the module's `implement` blocks were recorded, or
   /// of an instance made while another was.
   std::vector<PendingAsyncResult> PendingAsyncResults;
   bool checkAsyncResult(const PendingAsyncResult &check);
-  /// Check those, once the module's types and `impl` blocks are known and
+  /// Check those, once the module's types and `implement` blocks are known and
   /// no instance is being made.
   bool checkPendingAsyncResults();
   /// The instantiations whose deferred bound check failed (KF-6): made
@@ -4055,8 +4163,8 @@ private:
       frames += f.NotesOnly ? 0 : 1;
     return CurrentInstantiationDepth + frames;
   }
-  /// The `impl Trait for` copies of instantiations made before the module's
-  /// `impl` blocks are checked (ImplsChecked): checked with them.
+  /// The `implement Trait for` copies of instantiations made before the
+  /// module's `implement` blocks are checked (ImplsChecked): checked with them.
   struct PendingTraitImpl {
     ast::ImplDecl *Impl;
     ast::Type *Type; // the class (or struct) implementing the trait
@@ -4066,10 +4174,30 @@ private:
     const ModuleTemplates *Origin;
   };
   std::vector<PendingTraitImpl> PendingTraitImpls;
+  /// The block of an `is` entry whose claim waited (claimsWait), checked
+  /// again once the claim can be told (checkListClaim).
+  struct PendingClaim {
+    ast::ImplDecl *Impl;
+    ast::Type *Type;
+    std::vector<InstantiationFrame> Frames;
+    const ModuleTemplates *Origin;
+  };
+  std::vector<PendingClaim> PendingClaims;
+  /// An enum's `is` list noted before the module's blocks were checked
+  /// (noteEnumTraits).
+  struct PendingEnumTraits {
+    const ast::EnumDecl *Decl;
+    ast::EnumType *Type;
+    Subst Args;
+    EnumEntries Which;
+    std::vector<InstantiationFrame> Frames;
+    const ModuleTemplates *Origin;
+  };
+  std::vector<PendingEnumTraits> PendingEnumLists;
   /// A `mem::Buffer<T>` made for the element type Elem.  A buffer's
   /// elements are the runtime's to destroy, which runs no `__deinit__`
   /// (#378): whether Elem holds a struct with one is known once the
-  /// module's `impl` blocks are, so the check waits (checkBufferElements).
+  /// module's `implement` blocks are, so the check waits (checkBufferElements).
   struct BufferElementCheck {
     ast::Type *Elem;
     /// The instantiations that asked for it, the buffer's own last.
@@ -4077,11 +4205,11 @@ private:
   };
   std::vector<BufferElementCheck> BufferElementChecks;
   bool checkBufferElements();
-  /// A bounded `impl` block (`impl Box<T: Cloneable>`) of an instance made
-  /// before what its bounds ask could be told: before the module's `impl`
-  /// blocks were recorded, or while another instance was being made, its
-  /// fields not all known.  The block joins the instance, when its bounds
-  /// hold, once that is known (joinLateImpls).
+  /// A bounded `implement` block (`implement Box<T is Cloneable>`) of an
+  /// instance made before what its bounds ask could be told: before the
+  /// module's `implement` blocks were recorded, or while another instance was
+  /// being made, its fields not all known.  The block joins the instance, when
+  /// its bounds hold, once that is known (joinLateImpls).
   struct LateImpl {
     const ast::Decl *Template;
     ast::ImplDecl *Impl; // the template's block
@@ -4096,25 +4224,28 @@ private:
     std::optional<PendingInstantiation> Base;
   };
   std::vector<LateImpl> LateImpls;
-  /// Set once the module's `impl` blocks, and the `impl ... for` copies of
-  /// the instances made before them, are recorded (checkImplDecls): what a
-  /// type implements can be told from then on.
+  /// Set once the module's `implement` blocks, and the `implement ... for`
+  /// copies of the instances made before them, are recorded (checkImplDecls):
+  /// what a type implements can be told from then on.
   bool ConformancesKnown = false;
-  /// An empty `impl Cloneable for C {}` whose class has a field that was
+  /// An `implement Cloneable for C;` whose class has a field that was
   /// not whole when the block was read: whether `clone` can be derived is
   /// checked once it is (checkPendingCloneDerives).
   struct PendingCloneDerive {
     std::string Name;
     const ast::ClassType *Class;
     ast::SourceLocation Loc;
+    bool Listed; ///< the block of an `is` entry
     const ModuleTemplates *Origin;
     std::vector<InstantiationFrame> Frames;
   };
   std::vector<PendingCloneDerive> PendingCloneDerives;
-  /// Whether the `clone` of `impl Cloneable for @p name {}` can be derived
+  /// Whether the `clone` of `implement Cloneable for @p name;` can be derived
   /// from the fields of @p ct: reported at @p loc when one has no clone.
+  /// @p listed: the block is an `is` entry's, which the message does not
+  /// quote.
   bool checkCloneDerive(const std::string &name, const ast::ClassType *ct,
-                        ast::SourceLocation loc);
+                        ast::SourceLocation loc, bool listed);
   bool checkPendingCloneDerives();
   /// How many of LateImpls joinLateImpls has done.
   size_t LateImplsDone = 0;
@@ -4123,7 +4254,7 @@ private:
   std::unordered_set<const ast::Type *> HalfMade;
   /// Whether what @p ty holds and implements can be told: not when it is,
   /// or names, a type of this module or an instance before the module's
-  /// `impl` blocks are recorded (ConformancesKnown), an instance being
+  /// `implement` blocks are recorded (ConformancesKnown), an instance being
   /// made, or one a block of LateImpls may still join.
   bool isWhole(const ast::Type *ty) const;
   /// Whether the bounded block @p im of an instance asked for with @p args
@@ -4132,13 +4263,13 @@ private:
   bool joinsLater(const ast::ImplDecl *im,
                   const std::vector<ast::Type *> &args) const;
   /// Whether the block @p im lays out the instance it joins (of a class
-  /// when @p ofClass): a class's `impl Cloneable for`, whose `clone` is
+  /// when @p ofClass): a class's `implement Cloneable for`, whose `clone` is
   /// virtual, and a block that declares `__init__`, which replaces the
   /// default one and so the constructor.  One joins where the instance is
   /// made when its bounds hold there, among the instance's other members;
   /// else it waits, like any other (joinLateImpls).
   bool laysOut(const ast::ImplDecl *im, bool ofClass) const;
-  /// Whether @p im is an `impl Cloneable for` block.
+  /// Whether @p im is an `implement Cloneable for` block.
   bool isCloneableBlock(const ast::ImplDecl *im) const;
   /// Whether the `clone` of @p ct (declared by @p cd) is its own when its
   /// superclass is Cloneable: false, reported, when it inherits it, unless
@@ -4238,7 +4369,7 @@ private:
   /// passed by value), is a copy a type argument allows (#368): in a
   /// template's code, a reference held in a Copyable form a type argument
   /// gave (T = `shared Node`), or a value of a Copyable type argument.  The
-  /// template's `T: Copyable` copies it, for every instance.
+  /// template's `T is Copyable` copies it, for every instance.
   bool copiesArgumentForm(const ast::Expr *e, ast::Type *ty);
   /// While alive, CurrentTypeParams is @p params: a template's declarations
   /// (its fields, its parameters, its methods' and `static fn`s') are
@@ -4259,12 +4390,12 @@ private:
     TypeParamScope(const TypeParamScope &) = delete;
     TypeParamScope &operator=(const TypeParamScope &) = delete;
   };
-  /// Open in @p scope a TypeParamScope of the names of the `impl` block
+  /// Open in @p scope a TypeParamScope of the names of the `implement` block
   /// @p fn was copied from, when it is an instantiation's (see
   /// ImplMethodTypeParams); otherwise leave it empty.
   void implTypeParamScope(std::optional<TypeParamScope> &scope,
                           const ast::FuncDecl *fn);
-  /// The instance method whose `impl` block's names are open
+  /// The instance method whose `implement` block's names are open
   /// (implTypeParamScope): its signature, its body and the lambdas in it
   /// are in those names.  Null outside one.
   const ast::FuncDecl *ImplScopeMethod = nullptr;
@@ -4324,7 +4455,7 @@ private:
   void copyImportedParts(ast::Type *type, ast::SourceLocation loc);
   /// The methods of the copy of the imported instantiation @p type of
   /// @p tmpl with @p args: @p methods, its class body's (cloned with it),
-  /// then the copies of its template's `impl` blocks' and, when none is an
+  /// then the copies of its template's `implement` blocks' and, when none is an
   /// `__init__`, its default one, which this appends.  Each signature is
   /// resolved, as an instantiation's are; the type's own methods are the
   /// ones the exporting module's interface gave it.  False, after which

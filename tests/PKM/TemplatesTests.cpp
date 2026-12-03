@@ -86,6 +86,6 @@ TEST(Templates, RejectsABadImplOwner) {
   ASSERT_EQ(type[at + 2], 2);
   ASSERT_EQ(type[at + 3], 1);
   type[at + 2] = 3;
-  EXPECT_NE(error(type).find("an impl block of a type names template 1"),
+  EXPECT_NE(error(type).find("an 'implement' block of a type names template 1"),
             std::string::npos);
 }

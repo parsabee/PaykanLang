@@ -1197,7 +1197,7 @@ CodeGen enforced, now in one place.
 
   What a call given more may let go of is read from the code it runs, when
   the module lowers it (its own functions, a struct's method, a class's
-  `impl` method, a virtual method of an exact class or, in the main module
+  `implement` method, a virtual method of an exact class or, in the main module
   of a program, of one of its classes, an instantiation it emits) or has
   its template (a method of an instantiation an imported module's
   interface gives, the `List<Str>` of `collections::split`, whose code

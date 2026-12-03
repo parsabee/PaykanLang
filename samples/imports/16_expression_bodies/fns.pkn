@@ -12,10 +12,10 @@ fn adder(n: int) -> (int) -> int {
   return fn(x: int) => x + n;
 }
 
-fn scale<T: Copyable>(by: T) -> (T) -> T {
+fn scale<T is Copyable>(by: T) -> (T) -> T {
   return fn(x: T) => x * by;
 }
 
-fn labeler<T: Showable>(prefix: shared Str) -> (view T) -> Str {
+fn labeler<T is Showable>(prefix: shared Str) -> (view T) -> Str {
   return fn(x: view T) -> Str => prefix + x.toString();
 }

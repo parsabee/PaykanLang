@@ -444,6 +444,31 @@ TEST(Scaling, AnInstantiationChainResolvesEachArgumentOnce) {
   EXPECT_LT(t.Seconds, 2 * slowdown());
 }
 
+// The same chain with `is Sendable` at each link: each claim walked the
+// whole instance it was made in again, the tuples down to the last link's,
+// so the claims took six times what the chain took.  The claims checked
+// together walk a type found Sendable once.
+TEST(Scaling, ClaimsOfAnInstantiationChainWalkEachLinkOnce) {
+  ScratchDir dir("claim-chain");
+  auto chain = [&](const char *list) {
+    std::string src = "import ::io;\n";
+    for (int k = 0; k < 11; ++k)
+      src += "class L" + std::to_string(k) + "<T>" + list + " { v: T; n: L" +
+             std::to_string(k + 1) + "<(T, T, T)>?; }\n";
+    src += std::string("class L11<T>") + list +
+           " { v: T; }\nfn main() -> int { let c = L0<int>(1, None); "
+           "io::println(c.v); return 0; }\n";
+    const std::string path = dir.write("chain.pkn", src);
+    return timed(std::string(kPaykan) + " --check-only " + path + " 2>&1");
+  };
+  Timed plain = chain("");
+  ASSERT_EQ(plain.ExitCode, 0) << plain.Out;
+  Timed claims = chain(" is Sendable");
+  ASSERT_EQ(claims.ExitCode, 0) << claims.Out;
+  EXPECT_LT(claims.Seconds, 2 * plain.Seconds + 0.2 * slowdown())
+      << plain.Seconds;
+}
+
 // A template that instantiates itself with a tuple of two or three of its
 // argument stops once the name passes 4,096 characters (SW-04).  The depth
 // limit (16) stopped the first after 1.5 s, with 900 KB of names in its
@@ -467,7 +492,7 @@ TEST(Scaling, PolymorphicRecursionStopsAtTheNameLimit) {
 }
 
 // A bound that names its own template with a tuple of two, three or four of
-// its argument (`class G<W: Conv<G<(W, W, W)>>>`) checks the bounds of ever
+// its argument (`class G<W is Conv<G<(W, W, W)>>>`) checks the bounds of ever
 // larger instances before any is made: a use stops once the name passes
 // 4,096 characters, as an instantiation does.  Held to the depth (16)
 // only, the second took 22 s, and the third longer still; held to neither,
@@ -476,7 +501,7 @@ TEST(Scaling, PolymorphicRecursionStopsAtTheNameLimit) {
 TEST(Scaling, ABoundThatGrowsItsOwnInstanceStopsAtTheNameLimit) {
   ScratchDir dir("growing-bound");
   for (const std::string tuple : {"(W, W)", "(W, W, W)", "(W, W, W, W)"}) {
-    std::string src = "trait Conv<Q> { view fn cv() -> int; }\nclass G<W: "
+    std::string src = "trait Conv<Q> { view fn cv() -> int; }\nclass G<W is "
                       "Conv<G<";
     src.append(tuple).append(">>> { n: int; }\nclass N { n: int; }\nfn main() "
                              "-> int { let g: G<N>? = None; return 0; }\n");
@@ -491,7 +516,7 @@ TEST(Scaling, ABoundThatGrowsItsOwnInstanceStopsAtTheNameLimit) {
 }
 
 // Two, three and four bounds that each grow their template's instance
-// (`class G<W: Conv<G<(W, int)>> + Into<G<(W, bool)>>>`) stop together,
+// (`class G<W is Conv<G<(W, int)>> and Into<G<(W, bool)>>>`) stop together,
 // once the first chain of checks stops at the depth (16).  Each made a
 // chain of its own at each step of the others: 2^16 checks for two bounds
 // (4 s) and 3^16 for three, which ran for minutes.  Each runs only once the
@@ -506,10 +531,10 @@ TEST(Scaling, BoundsThatGrowTheirOwnInstanceStopTogether) {
     for (size_t i = 0; i < n; ++i) {
       src.append("trait ").append(traitNames[i]).append("<Q> { view fn f");
       src.append(std::to_string(i)).append("() -> int; }\n");
-      bounds.append(i ? " + " : "").append(traitNames[i]).append("<G<(W, ");
+      bounds.append(i ? " and " : "").append(traitNames[i]).append("<G<(W, ");
       bounds.append(grownBy[i]).append(")>>");
     }
-    src.append("class G<W: ").append(bounds).append("> { n: int; }\n");
+    src.append("class G<W is ").append(bounds).append("> { n: int; }\n");
     src.append("class N { n: int; }\nfn main() -> int { let g: G<N>? = None; "
                "return 0; }\n");
     const std::string path = dir.write("g.pkn", src);
@@ -540,4 +565,53 @@ TEST(Scaling, AnEnumReachedByManyPathsIsLookedIntoOnce) {
   Timed t = timed(std::string(kPaykan) + " --check-only " + path + " 2>&1");
   ASSERT_EQ(t.ExitCode, 0) << t.Out;
   EXPECT_LT(t.Seconds, 1 * slowdown());
+}
+
+// An `is` list's entries were each compared with every `implement ... for`
+// block of the module, and with every entry before them, spelling both each
+// time: 4,000 listed classes with a block each took 1.05 s against the blocks'
+// 0.29 s, and one class listing 4,000 traits 5 s.  The blocks are indexed
+// by their type and the entries by their spelling now, each spelled once,
+// and a list takes what the blocks it stands for take.
+TEST(Scaling, AnIsListIsAsCheapAsItsBlocks) {
+  ScratchDir dir("lists");
+  const int n = 4000;
+  auto check = [&](const std::string &src) {
+    const std::string path = dir.write("lists.pkn", src);
+    return timed(std::string(kPaykan) + " --check-only " + path + " 2>&1");
+  };
+  const std::string traits = "trait Tag;\n"
+                             "trait Named { view fn name() -> Str; }\n";
+  const std::string named =
+      "implement Named for C# { view fn name() -> Str { return \"c\"; } }\n";
+  std::string listed = traits, blocks = traits;
+  for (int k = 0; k < n; ++k) {
+    listed += numbered("class C# is Tag;\n", k) + numbered(named.c_str(), k);
+    blocks += numbered("class C#;\nimplement Tag for C#;\n", k) +
+              numbered(named.c_str(), k);
+  }
+  const std::string main = "fn main() -> int { return 0; }\n";
+  Timed byBlocks = check(blocks + main);
+  ASSERT_EQ(byBlocks.ExitCode, 0) << byBlocks.Out.substr(0, 2000);
+  Timed byList = check(listed + main);
+  ASSERT_EQ(byList.ExitCode, 0) << byList.Out.substr(0, 2000);
+  EXPECT_LT(byList.Seconds, 1.5 * byBlocks.Seconds + 0.2 * slowdown())
+      << byBlocks.Seconds;
+  // One class that lists them all, and the same class with a block each.
+  std::string many, manyBlocks;
+  for (int k = 0; k < n; ++k)
+    many += numbered("trait T#;\n", k);
+  manyBlocks = many + "class C;\n";
+  many += "class C is T0";
+  for (int k = 1; k < n; ++k)
+    many += numbered(" and T#", k);
+  many += ";\n";
+  for (int k = 0; k < n; ++k)
+    manyBlocks += numbered("implement T# for C;\n", k);
+  Timed oneBlocks = check(manyBlocks + main);
+  ASSERT_EQ(oneBlocks.ExitCode, 0) << oneBlocks.Out.substr(0, 2000);
+  Timed oneList = check(many + main);
+  ASSERT_EQ(oneList.ExitCode, 0) << oneList.Out.substr(0, 2000);
+  EXPECT_LT(oneList.Seconds, 1.5 * oneBlocks.Seconds + 0.2 * slowdown())
+      << oneBlocks.Seconds;
 }

@@ -9,12 +9,12 @@ import ::io;
 import containers::box;
 import counter;
 
-class Holder<T: Copyable> {
+class Holder<T is Copyable> {
   b: box::Box<T>;
   view fn peek() -> T { return self.b.get(); }
 }
 
-impl Holder<T> {
+implement Holder<T> {
   fn __init__(x: T) { self.b = box::Box<T>(move x); }
 }
 

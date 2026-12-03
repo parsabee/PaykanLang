@@ -810,13 +810,45 @@ private:
     return true;
   }
 
+  /// A declaration's `(is TYPE...)`, when it has one, into @p out: at least
+  /// one trait.  An entry is where it is written, as the recursive-descent
+  /// frontend makes it: a name, a builtin type's too (`is int`, which Sema
+  /// says is no trait), is a class type stub at its location.
+  bool traitList(Fields &f, std::vector<Type *> &out) {
+    const SExpr *l = f.optionalList("is");
+    if (!l)
+      return true;
+    if (l->Items.empty())
+      return fail(*l, "(is) needs at least one trait"), false;
+    Nested inner(*this, *l);
+    if (!inner.ok())
+      return false;
+    for (const SExpr &item : l->Items) {
+      if (item.K != SExpr::List)
+        return fail(item, "expected a trait: (named-type ...) or "
+                          "(generic-type ...)"),
+               false;
+      Type *t = type(item);
+      if (!t)
+        return false;
+      if (item.Text == "named-type" && !t->getLocation().isValid()) {
+        Fields nf(*this, item);
+        SourceLocation at = nf.location();
+        t = Ctx.make<ClassType>(at, intern(typeName(t)), nullptr);
+      }
+      out.push_back(t);
+    }
+    return true;
+  }
+
   StructDecl *structDecl(const SExpr &e) {
     Fields f(*this, e);
     SourceLocation loc = f.location();
     const std::string *name = f.name("the struct's name");
     std::vector<const std::string *> params;
     TypeParamBounds bounds;
-    if (!name || !typeParams(f, params, bounds))
+    std::vector<Type *> traits;
+    if (!name || !typeParams(f, params, bounds) || !traitList(f, traits))
       return nullptr;
     std::vector<VarDecl *> fields;
     const SExpr *fl = f.list("fields");
@@ -847,6 +879,7 @@ private:
     auto *sd =
         Ctx.make<StructDecl>(loc, *name, std::move(fields), std::move(params));
     sd->setTypeParamBounds(std::move(bounds));
+    sd->setTraits(std::move(traits));
     return sd;
   }
 
@@ -856,8 +889,8 @@ private:
     const std::string *typeName = f.name("the type's name", NameKind::Path);
     if (!typeName)
       return nullptr;
-    // `impl Box<T>`: (type-params NAME...) after the type's name, a bounded
-    // one (`impl List<T: Cloneable>`) as (bound NAME TRAIT...).
+    // `implement Box<T>`: (type-params NAME...) after the type's name, a
+    // bounded one (`implement List<T is Cloneable>`) as (bound NAME TRAIT...).
     std::vector<const std::string *> params;
     TypeParamBounds bounds;
     if (f.nextIsList("type-params")) {
@@ -866,8 +899,8 @@ private:
       if (!typeParams(f, params, bounds))
         return nullptr;
     }
-    // `impl Showable for A`: (for TRAIT) after the type's name.
-    // `impl !Sendable for A`: (not TRAIT) in its place.
+    // `implement Showable for A`: (for TRAIT) after the type's name.
+    // `implement !Sendable for A`: (not TRAIT) in its place.
     Type *trait = nullptr;
     const bool negative = f.nextIsList("not");
     if (const SExpr *fl = f.optionalList(negative ? "not" : "for")) {
@@ -919,8 +952,8 @@ private:
   /// body goes and whether it may be a `static fn`.
   enum class FuncKind {
     Free,       ///< a top-level function: a block, or a native's C symbol
-    ImplMethod, ///< an `impl` block's method or `static fn`: a block
-    /// A method of an `impl ... for` block: as ImplMethod, with no type
+    ImplMethod, ///< an `implement` block's method or `static fn`: a block
+    /// A method of an `implement ... for` block: as ImplMethod, with no type
     /// parameters of its own.
     TraitImplMethod,
     Requirement, ///< a trait's method: `_`
@@ -985,6 +1018,9 @@ private:
       if (params.empty())
         return fail(tl, "(type-params) of an enum needs a name"), nullptr;
     }
+    std::vector<Type *> traits;
+    if (!traitList(f, traits))
+      return nullptr;
     std::vector<const std::string *> variants;
     std::vector<std::vector<VarDecl *>> payloads;
     while (!f.atEnd()) {
@@ -1025,6 +1061,7 @@ private:
     auto *ed = Ctx.make<EnumDecl>(loc, *name, std::move(variants),
                                   std::move(payloads), std::move(params));
     ed->setTypeParamBounds(std::move(bounds));
+    ed->setTraits(std::move(traits));
     return ed;
   }
 
@@ -1075,7 +1112,7 @@ private:
     Fields f(*this, e);
     SourceLocation loc = f.location();
     const std::string *name = f.name("the class's name");
-    // `class Full : Half<int>`, which the grammar does not have: the
+    // `class Full extends Half<int>`, which the grammar does not have: the
     // recursive-descent frontend's error.
     if (const SExpr *at = name && !f.atEnd() ? f.peekList() : nullptr;
         at && From == Origin::Frontend && at->K == SExpr::String &&
@@ -1086,7 +1123,8 @@ private:
         name ? f.optionalName("the superclass", NameKind::Path) : nullptr;
     std::vector<const std::string *> params;
     TypeParamBounds bounds;
-    if (!super || !typeParams(f, params, bounds))
+    std::vector<Type *> traits;
+    if (!super || !typeParams(f, params, bounds) || !traitList(f, traits))
       return nullptr;
     std::vector<VarDecl *> fields;
     std::vector<FuncDecl *> methods;
@@ -1120,6 +1158,7 @@ private:
                                    std::move(methods), std::move(params));
     cd->setTypeParamBounds(std::move(bounds));
     cd->setFinal(final != nullptr);
+    cd->setTraits(std::move(traits));
     return cd;
   }
 
@@ -1147,7 +1186,7 @@ private:
   /// A function declared as @p kind says.  Its body, and its `(qual
   /// static)`, are checked as the grammar's are (docs/grammar.md): only a
   /// top-level function is native, only a class's or a trait's method has
-  /// no body and only an `impl` block's method is a `static fn`.
+  /// no body and only an `implement` block's method is a `static fn`.
   FuncDecl *funcDecl(const SExpr &e, FuncKind kind = FuncKind::Free) {
     Fields f(*this, e);
     SourceLocation loc = f.location();
@@ -1233,7 +1272,7 @@ private:
     if (isStatic && kind != FuncKind::ImplMethod &&
         kind != FuncKind::TraitImplMethod)
       return fail(e, "function '" + *name +
-                         "' has (qual static): only an 'impl' block's "
+                         "' has (qual static): only an 'implement' block's "
                          "method can (a 'static fn')"),
              nullptr;
     // An `async fn` ends with `(async)` (the concurrency prototype).
@@ -1245,10 +1284,10 @@ private:
     const SExpr *shared = f.optionalList("shared");
     if (shared && !shared->Items.empty())
       return fail(*shared, "(shared) takes no fields"), nullptr;
-    // A free function, an `impl` block's method and a `static fn` are
+    // A free function, an `implement` block's method and a `static fn` are
     // generic, as the grammar has it (#353): a class body's method, a
-    // constructor, a deinitializer and an `impl ... for` block's method are
-    // not, the constructor and the deinitializer told by name first.
+    // constructor, a deinitializer and an `implement ... for` block's method
+    // are not, the constructor and the deinitializer told by name first.
     if (!tparams.empty()) {
       std::string_view why;
       if (kind != FuncKind::Free && *name == names::kMethodInit)

@@ -9,7 +9,7 @@ class Box<T> {
   view fn get() -> view T { return self.v; }
 }
 
-impl Box<T> {
+implement Box<T> {
   fn __init__(v: T) { self.v = move v; }
 }
 
@@ -19,7 +19,7 @@ class Pair<K, V> {
   view fn key() -> view K { return self.k; }
 }
 
-impl Pair<K, V> {
+implement Pair<K, V> {
   fn __init__(k: K, v: V) { self.k = move k; self.v = move v; }
 }
 
@@ -29,14 +29,14 @@ class Holder {
   view fn get() -> view Box<int> { return self.b; }
 }
 
-impl Holder {
+implement Holder {
   fn __init__() { self.b = Box<int>(1); self.ps = [Pair<Str, int>("p", 0)]; }
 }
 
 fn first<T>(xs: view T[]) -> view T {
   return xs[0];
 }
-fn unbox<T: Copyable>(b: view Box<T>) -> T {
+fn unbox<T is Copyable>(b: view Box<T>) -> T {
   return b.get();
 }
 

@@ -7,7 +7,7 @@ class Point {
   view fn area() -> float { return 0.0; }
 }
 
-impl Point {
+implement Point {
   view fn scaled<U>(k: U, f: (int, U) -> int) -> Point {
     return Point(f(self.x, move k));
   }
@@ -34,7 +34,7 @@ struct Pair<A, B> {
   b: B;
 }
 
-impl Pair<A, B> {
+implement Pair<A, B> {
   view fn fold<U>(seed: U, f: (U, view A) -> U) -> U {
     let step = fn(u: U, a: view A) => f(move u, a);
     return step(move seed, self.a);

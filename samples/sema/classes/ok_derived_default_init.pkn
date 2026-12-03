@@ -4,11 +4,11 @@ class Base {
   val: int;
 }
 
-impl Base {
+implement Base {
   fn __init__(v: int) { self.val = v; }
 }
 
-class Derived : Base {
+class Derived extends Base {
   y: int;
 }
 

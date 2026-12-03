@@ -151,7 +151,7 @@ class Task {
   done: bool;
 }
 
-impl Task {
+implement Task {
   fn __init__(title: Str, done: bool) { self.title = move title; self.done = done; }
 }
 
@@ -311,7 +311,7 @@ class Range {
   view fn get() -> (int, int) { return self.bounds; }   // returned as a copy
 }
 
-impl Range {
+implement Range {
   fn __init__(lo: int, hi: int) { self.bounds = (lo, hi); }
 }
 
@@ -320,7 +320,7 @@ class Box<T> {
   view fn get() -> view T { return self.v; }
 }
 
-impl Box<T> {
+implement Box<T> {
   fn __init__(v: T) { self.v = move v; }
 }
 
@@ -388,9 +388,9 @@ int)'`).
 
 A tuple's `toString()` shows each element through its own `toString()`:
 `None` for an absent optional, an object through its class's `toString`.  A
-tuple meets a `Showable` bound (`fn show<T: Showable>(x: view T)`, see
+tuple meets a `Showable` bound (`fn show<T is Showable>(x: view T)`, see
 [Traits](06-traits.md)), as `int` does, so `::io`'s `print`, `println`, `printerr`
-and `printerrln` (each `fn println<T: Showable>(value: view T)`) print one.  A tuple
+and `printerrln` (each `fn println<T is Showable>(value: view T)`) print one.  A tuple
 with an element that does not implement `Showable`, a function value, does not
 either: `io::println((1, f))` and `(1, f).toString()` are errors naming the
 element (`its element 1 has type '(int) -> int', which does not implement it`).

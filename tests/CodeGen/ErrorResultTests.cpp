@@ -16,19 +16,19 @@ namespace {
 /// Errors of each kind the programs raise: classes, a struct, a class and
 /// its subclass.
 const char *kErrors = R"pkn(import ::io;
-class A {}
-impl A { view fn message() -> Str { return "A"; } }
-impl Raisable for A {}
-class B {}
-impl B { view fn message() -> Str { return "B"; } }
-impl Raisable for B {}
-class Cc {}
-impl Cc { view fn message() -> Str { return "C"; } }
-impl Raisable for Cc {}
-class Base {}
-impl Base { view fn message() -> Str { return "Base"; } }
-impl Raisable for Base {}
-class Sub : Base {}
+class A;
+implement A { view fn message() -> Str { return "A"; } }
+implement Raisable for A;
+class B;
+implement B { view fn message() -> Str { return "B"; } }
+implement Raisable for B;
+class Cc;
+implement Cc { view fn message() -> Str { return "C"; } }
+implement Raisable for Cc;
+class Base;
+implement Base { view fn message() -> Str { return "Base"; } }
+implement Raisable for Base;
+class Sub extends Base;
 )pkn";
 
 /// Run kErrors and then @p program with the heap tracked: its output, and
@@ -46,14 +46,14 @@ std::string run(const std::string &program, const char *label) {
 
 TEST(ErrorResultCodeGen, RaiseTryAndMatch) {
   EXPECT_EQ(run(R"pkn(class NotFound { name: Str; }
-impl NotFound {
+implement NotFound {
   fn __init__(name: Str) { self.name = move name; }
   view fn message() -> Str { return "not found: " + self.name; }
 }
-impl Raisable for NotFound {}
+implement Raisable for NotFound;
 struct BadPort { port: int; }
-impl BadPort { view fn message() -> Str { return "bad port"; } }
-impl Raisable for BadPort {}
+implement BadPort { view fn message() -> Str { return "bad port"; } }
+implement Raisable for BadPort;
 fn find(k: int) -> Str ! NotFound {
   if k < 0 { raise NotFound("neg"); }
   return "found " + Str(k);
@@ -168,21 +168,21 @@ namespace {
 /// What the cleanup tests share: objects and values whose `__deinit__`s
 /// print, and a call that fails on request.
 const char *kCleanup = R"pkn(class Res { id: int; }
-impl Res {
+implement Res {
   fn __init__(id: int) { self.id = id; }
   fn __deinit__() { io::println("free " + Str(self.id)); }
 }
 struct Lease { id: int; }
-impl Lease {
+implement Lease {
   fn __deinit__() { io::println("return " + Str(self.id)); }
 }
 class Fail { why: Str; }
-impl Fail {
+implement Fail {
   fn __init__(why: Str) { self.why = move why; }
   fn __deinit__() { io::println("fail dies"); }
   view fn message() -> Str { return self.why.clone(); }
 }
-impl Raisable for Fail {}
+implement Raisable for Fail;
 struct Config { name: Str; port: int; }
 enum Pair { Two(a: Res, b: int), Empty }
 fn mk(id: int) -> Res { return Res(id); }
@@ -276,8 +276,8 @@ TEST(ErrorResultCodeGen, AFailingTryInADeclarationsOrAReturnsValue) {
   // `raise Wrapped(msg, try where());`: what was built is released, and the
   // result holds the error alone.
   EXPECT_EQ(runCleanup(R"pkn(class Wrapped { msg: Str; at: Res; }
-impl Wrapped { view fn message() -> Str { return self.msg.clone(); } }
-impl Raisable for Wrapped {}
+implement Wrapped { view fn message() -> Str { return self.msg.clone(); } }
+implement Raisable for Wrapped;
 fn where(c: bool) -> Res ! Fail { if c { raise Fail("where failed"); } return Res(5); }
 fn config(name: Str, c: bool) -> Config ! Fail {
   let cfg = Config(move name, try g(c));
@@ -357,18 +357,18 @@ TEST(ErrorResultCodeGen, ErrorsThatRunADeinit) {
   // zeroed variant; a Copyable result with a `shared` field widened from a
   // variable keeps its value and its count.
   EXPECT_EQ(run(R"pkn(struct Errno { n: int; }
-impl Errno {
+implement Errno {
   fn __deinit__() { io::println("errno dies " + Str(self.n)); }
   view fn message() -> Str { return "errno " + Str(self.n); }
 }
-impl Raisable for Errno {}
-class Other {}
-impl Other { view fn message() -> Str { return "other"; } }
-impl Raisable for Other {}
+implement Raisable for Errno;
+class Other;
+implement Other { view fn message() -> Str { return "other"; } }
+implement Raisable for Other;
 class Node { v: int; }
 struct Tag { s: shared Node; }
-impl Tag { view fn message() -> Str { return "tag " + Str(self.s.v); } }
-impl Raisable for Tag {}
+implement Tag { view fn message() -> Str { return "tag " + Str(self.s.v); } }
+implement Raisable for Tag;
 errors Mixed = Errno | Other;
 fn code(k: int) -> int ! Mixed {
   if k == 1 { raise Errno(1); }
@@ -510,16 +510,16 @@ TEST(ErrorResultCodeGen, AnInoutArmWritesBackWhateverItBinds) {
   // released, the new one retained) or changed, a struct error; an
   // assignment of the subject after the binding's last use stays.
   EXPECT_EQ(run(R"pkn(class Miss { n: int; }
-impl Miss {
+implement Miss {
   fn __init__(n: int) { self.n = n; }
   view fn message() -> Str { return "Miss " + Str(self.n); }
 }
-impl Raisable for Miss {}
+implement Raisable for Miss;
 struct Bad { n: int; }
-impl Bad { view fn message() -> Str { return "Bad " + Str(self.n); } }
-impl Raisable for Bad {}
+implement Bad { view fn message() -> Str { return "Bad " + Str(self.n); } }
+implement Raisable for Bad;
 class K { v: int; }
-impl K { fn __init__(v: int) { self.v = v; } }
+implement K { fn __init__(v: int) { self.v = v; } }
 enum Suit { Hearts, Spades }
 errors MissBad = Miss | Bad;
 fn miss(n: int) -> int ! Miss { raise Miss(n); }
@@ -583,20 +583,20 @@ TEST(ErrorResultCodeGen, AnInoutArmOfANamedSetGoesBackAsItsCase) {
   // its tag names; a struct error with a `__deinit__` runs it once, when it
   // is replaced.  A strict subclass's arm, and its base's, write back too.
   EXPECT_EQ(run(R"pkn(class Gone { n: int; }
-impl Gone {
+implement Gone {
   fn __init__(n: int) { self.n = n; }
   view fn message() -> Str { return "Gone " + Str(self.n); }
 }
-impl Raisable for Gone {}
-class Late : Gone {}
-impl Late { fn __init__(n: int) { __super__(n); } }
+implement Raisable for Gone;
+class Late extends Gone;
+implement Late { fn __init__(n: int) { __super__(n); } }
 struct Dd { n: int; }
-impl Dd {
+implement Dd {
   fn __init__(n: int) { self.n = n; }
   view fn message() -> Str { return "Dd " + Str(self.n); }
   fn __deinit__() { io::println("deinit Dd " + Str(self.n)); }
 }
-impl Raisable for Dd {}
+implement Raisable for Dd;
 errors GoneDd = Gone | Dd;
 fn three(k: int) -> int ! Gone | B | Dd {
   if k == 1 { raise Gone(1); }
@@ -647,15 +647,15 @@ TEST(ErrorResultCodeGen, AnInoutArmOnAResultInAnyPlace) {
   // parameter or of a `shared mutable` object, an array's element, and a
   // result nested in a result.
   EXPECT_EQ(run(R"pkn(class Miss { n: int; }
-impl Miss {
+implement Miss {
   fn __init__(n: int) { self.n = n; }
   view fn message() -> Str { return "Miss " + Str(self.n); }
 }
-impl Raisable for Miss {}
+implement Raisable for Miss;
 class K { v: int; }
-impl K { fn __init__(v: int) { self.v = v; } }
+implement K { fn __init__(v: int) { self.v = v; } }
 class Holder { r: K? ! Miss; arr: (int ! Miss)[2]; }
-impl Holder { fn __init__() { self.r = None; self.arr = [1, 2]; } }
+implement Holder { fn __init__() { self.r = None; self.arr = [1, 2]; } }
 fn miss(n: int) -> int ! Miss { raise Miss(n); }
 fn missOuter(n: int) -> (int ! Miss) ! B { return miss(n); }
 fn show(r: view (int ! Miss)) {
@@ -717,11 +717,11 @@ TEST(ErrorResultCodeGen, AParallelForChangesAnArrayOfValueResults) {
   // A result whose parts are values is a value: each iteration binds its
   // own element 'inout', and the elements go back as their cases.
   EXPECT_EQ(run(R"pkn(struct S { n: int; }
-impl S { view fn message() -> Str { return "S" + Str(self.n); } }
-impl Raisable for S {}
+implement S { view fn message() -> Str { return "S" + Str(self.n); } }
+implement Raisable for S;
 struct T { k: int; }
-impl T { view fn message() -> Str { return "T" + Str(self.k); } }
-impl Raisable for T {}
+implement T { view fn message() -> Str { return "T" + Str(self.k); } }
+implement Raisable for T;
 fn mkS(n: int) -> int ! S | T { raise S(n); }
 fn mkT(k: int) -> int ! S | T { raise T(k); }
 fn errV(n: int) -> ! S { raise S(n); }
@@ -772,11 +772,11 @@ TEST(ErrorResultCodeGen, AnInoutArmGoesBackOnEveryWayOut) {
   // An `inout` arm's binding goes back when the arm leaves early: by a
   // `raise`, a failing `try`, a `return`, a `break` or a `continue`.
   EXPECT_EQ(run(R"pkn(class Miss { n: int; }
-impl Miss {
+implement Miss {
   fn __init__(n: int) { self.n = n; }
   view fn message() -> Str { return "Miss " + Str(self.n); }
 }
-impl Raisable for Miss {}
+implement Raisable for Miss;
 fn fail(c: bool) -> int ! B { if c { raise B(); } return 1; }
 fn missS(n: int) -> Str ! Miss { raise Miss(n); }
 fn show(r: view (Str ! Miss)) {
@@ -928,8 +928,8 @@ TEST(ErrorResultCodeGen, ComparedInATemplateAndCloned) {
   // instance's `T` be compared); a Copyable result is cloned.
   EXPECT_EQ(run(R"pkn(import ::collections as cl;
 struct Bad { n: int; }
-impl Bad { view fn message() -> Str { return "bad " + Str(self.n); } }
-impl Raisable for Bad {}
+implement Bad { view fn message() -> Str { return "bad " + Str(self.n); } }
+implement Raisable for Bad;
 fn f(k: int) -> int ! Bad { if k < 0 { raise Bad(k); } return k; }
 fn main() -> int {
   xs = cl::List<int ! Bad>();
@@ -993,13 +993,13 @@ TEST(ErrorResultCodeGen, ACallThroughABoundConvertsTheImplementationsResult) {
   // A call through a bound: an implementation with no set, one with a smaller
   // set, one raising a subclass of the requirement's member.
   EXPECT_EQ(run(R"pkn(trait Source { view fn read() -> Str ! A | Base; }
-class F {}
-impl Source for F { view fn read() -> Str { return "f"; } }
-class G {}
-impl Source for G { view fn read() -> Str ! A { raise A(); } }
-class H {}
-impl Source for H { view fn read() -> Str ! Sub { raise Sub(); } }
-fn load<S: Source>(s: S) -> Str ! A | Base {
+class F;
+implement Source for F { view fn read() -> Str { return "f"; } }
+class G;
+implement Source for G { view fn read() -> Str ! A { raise A(); } }
+class H;
+implement Source for H { view fn read() -> Str ! Sub { raise Sub(); } }
+fn load<S is Source>(s: S) -> Str ! A | Base {
   match s.read() {
     v: Str { io::println("value " + v); }
     b: Base { io::println("base"); }
@@ -1048,7 +1048,7 @@ TEST(ErrorResultCodeGen, AFailingTryLetsGoOfAnOwnedLeftOperand) {
   // The string a concatenation's left operand made is released when the
   // right operand's `try` fails.
   EXPECT_EQ(run(R"pkn(class Res { id: int; }
-impl Res {
+implement Res {
   fn __deinit__() { io::println("free " + Str(self.id)); }
   view fn name() -> Str { return "res" + Str(self.id); }
 }
@@ -1077,7 +1077,7 @@ TEST(ErrorResultCodeGen, MethodsStaticFunctionsAndLambdas) {
   EXPECT_EQ(
       run(R"pkn(fn fa(c: bool) -> int ! A { if c { raise A(); } return 1; }
 class Counter { n: int; }
-impl Counter {
+implement Counter {
   view fn get(c: bool) -> int ! A {
     let k = try fa(c);
     return self.n + k;
@@ -1090,7 +1090,7 @@ impl Counter {
   static fn make(c: bool) -> Counter ! A { return Counter(try fa(c)); }
 }
 struct Pt { x: int; }
-impl Pt {
+implement Pt {
   view fn twice(c: bool) -> int ! A { return self.x * 2 + try fa(c); }
 }
 fn apply(f: (int) -> int ! A, x: int) -> int ! A { return try f(x); }
@@ -1123,7 +1123,7 @@ TEST(ErrorResultCodeGen, TryGivesAValueHeldInMemory) {
   // field read and a `match`, from a call and from a task.
   EXPECT_EQ(run(R"pkn(struct P { s: int; t: Str; }
 struct D { n: int; }
-impl D { fn __deinit__() { io::println("drop D" + Str(self.n)); } }
+implement D { fn __deinit__() { io::println("drop D" + Str(self.n)); } }
 enum K { V(s: Str), N }
 class H { p: P; }
 fn mk(k: int) -> P ! A {
@@ -1173,11 +1173,11 @@ TEST(ErrorResultCodeGen, AResultPassedByValueMovesIntoItsParameter) {
   // a parameter, a struct's field, a class's field and an `__init__`: it
   // runs once, when its last holder goes.
   EXPECT_EQ(run(R"pkn(struct C { s: Str; }
-impl C {
+implement C {
   view fn message() -> Str { return "C" + self.s; }
   fn __deinit__() { io::println("drop C" + self.s); }
 }
-impl Raisable for C {}
+implement Raisable for C;
 fn mk(k: int) -> Str ! A | C {
   if k == 1 { raise A(); }
   if k == 3 { raise C(Str(k)); }
@@ -1189,7 +1189,7 @@ fn takeOk(r: C ! A) { io::println("in takeOk"); }
 struct SH { r: Str ! A | C; }
 class H1 { r: Str ! A | C; }
 class H2 { r: Str ! A | C; }
-impl H2 { fn __init__(r: Str ! A | C) { self.r = move r; } }
+implement H2 { fn __init__(r: Str ! A | C) { self.r = move r; } }
 fn main() -> int {
   take(mk(3));
   takeOk(ok());
@@ -1211,7 +1211,7 @@ TEST(ErrorResultCodeGen, TryOfAPlaceGivesItsReference) {
   // success is a reference: the `try` holds the one it gives, which its
   // reader takes or lets go of.
   EXPECT_EQ(run(R"pkn(class W { n: int; }
-impl W { view fn get() -> int { return self.n; } }
+implement W { view fn get() -> int { return self.n; } }
 fn sw(k: int) -> shared W ! A {
   if k == 1 { raise A(); }
   return W(k);
@@ -1328,10 +1328,10 @@ TEST(ErrorResultCodeGen, ATryInAWhileConditionLeaves) {
   // the body's first step, so its failure edge returns, a short circuit
   // that reaches it included, and a `continue` runs it again.
   EXPECT_EQ(run(R"pkn(class Bad { n: int; }
-impl Bad { view fn message() -> Str { return "Bad " + Str(self.n); } }
-impl Raisable for Bad {}
+implement Bad { view fn message() -> Str { return "Bad " + Str(self.n); } }
+implement Raisable for Bad;
 struct T { s: Str; }
-impl T { fn __deinit__() { io::println("drop " + self.s); } }
+implement T { fn __deinit__() { io::println("drop " + self.s); } }
 fn check(n: int) -> bool ! Bad {
   io::println("check " + Str(n));
   if n >= 2 { raise Bad(n); }
@@ -1388,19 +1388,19 @@ TEST(ErrorResultCodeGen, AVariableRaisedLeavesWithItsBytes) {
   // into a larger set, moves into the result: its `__deinit__` runs once,
   // after the handler, not as the raiser's scope ends.
   EXPECT_EQ(run(R"pkn(struct SB { tag: Str; }
-impl SB {
+implement SB {
   view fn message() -> Str { return "SB " + self.tag; }
   fn __deinit__() { io::println("drop SB " + self.tag); }
 }
-impl Raisable for SB {}
+implement Raisable for SB;
 struct SC { tag: Str; }
-impl SC {
+implement SC {
   view fn message() -> Str { return "SC " + self.tag; }
   fn __deinit__() { io::println("drop SC " + self.tag); }
 }
-impl Raisable for SC {}
+implement Raisable for SC;
 struct D { s: Str; }
-impl D { fn __deinit__() { io::println("drop D " + self.s); } }
+implement D { fn __deinit__() { io::println("drop D " + self.s); } }
 errors BC = SB | SC;
 fn param(x: SB) -> ! SB { raise x; }
 fn local() -> int ! SB { let x = SB("local"); raise x; }
@@ -1452,11 +1452,11 @@ TEST(ErrorResultCodeGen, AValueConvertsThroughAnOptionalResult) {
   // another success, widened into the optional's (`Str ! D` into `(Str ! Cc
   // | D)? ! A`), and a tuple literal's element.
   EXPECT_EQ(run(R"pkn(struct D { s: Str; }
-impl D {
+implement D {
   view fn message() -> Str { return "D " + self.s; }
   fn __deinit__() { io::println("drop " + self.s); }
 }
-impl Raisable for D {}
+implement Raisable for D;
 fn showB(r: (bool ! Cc)? ! A) {
   match r {
     o: (bool ! Cc)? { match o { None { io::println("none"); } x: bool ! Cc { match x { v: bool { io::println(v); } _ { io::println("C"); } } } } }
@@ -1554,11 +1554,11 @@ TEST(ErrorResultCodeGen, AListOfNestedResultsCompares) {
   // one, compare by case and value at every level.
   EXPECT_EQ(run(R"pkn(import ::collections as cl;
 struct E { n: int; }
-impl E { view fn message() -> Str { return "E"; } }
-impl Raisable for E {}
+implement E { view fn message() -> Str { return "E"; } }
+implement Raisable for E;
 struct F { n: int; }
-impl F { view fn message() -> Str { return "F"; } }
-impl Raisable for F {}
+implement F { view fn message() -> Str { return "F"; } }
+implement Raisable for F;
 fn inner(k: int) -> int ! F { if k < 0 { raise F(k); } return k; }
 fn nested(k: int) -> (int ! F) ! E { if k > 100 { raise E(k); } return inner(k); }
 fn opt(k: int) -> (Str ! F)? ! E {
@@ -1600,11 +1600,11 @@ TEST(ErrorResultCodeGen, ResultsCompareAsTaggedUnions) {
   // a compared variable is still there.
   EXPECT_EQ(run(R"pkn(import ::collections as cl;
 struct D { n: int; }
-impl D {
+implement D {
   view fn message() -> Str { return "D" + Str(self.n); }
   fn __deinit__() { io::println("drop D" + Str(self.n)); }
 }
-impl Raisable for D {}
+implement Raisable for D;
 class Ce {
   code: int;
   view fn equals(other: Obj) -> bool {
@@ -1614,11 +1614,11 @@ class Ce {
     }
   }
 }
-impl Ce {
+implement Ce {
   fn __init__(code: int) { self.code = code; }
   view fn message() -> Str { return "Ce" + Str(self.code); }
 }
-impl Raisable for Ce {}
+implement Raisable for Ce;
 class K {
   v: int;
   view fn equals(other: Obj) -> bool {
@@ -1628,10 +1628,10 @@ class K {
     }
   }
 }
-impl K { fn __init__(v: int) { self.v = v; } }
+implement K { fn __init__(v: int) { self.v = v; } }
 struct P { n: int; }
-impl P { view fn message() -> Str { return "P" + Str(self.n); } }
-impl Raisable for P {}
+implement P { view fn message() -> Str { return "P" + Str(self.n); } }
+implement Raisable for P;
 fn pi(n: int) -> int ! P { if n < 0 { raise P(0 - n); } return n; }
 errors DC = D | Ce;
 fn di(n: int) -> int ! D { if n < 0 { raise D(0 - n); } return n; }
@@ -1760,11 +1760,11 @@ TEST(ErrorResultCodeGen, AComparisonBorrowsItsOperands) {
     }
   }
 }
-impl Ce {
+implement Ce {
   fn __init__(code: int) { self.code = code; }
   view fn message() -> Str { return "Ce" + Str(self.code); }
 }
-impl Raisable for Ce {}
+implement Raisable for Ce;
 class K {
   v: int;
   view fn equals(other: Obj) -> bool {
@@ -1774,7 +1774,7 @@ class K {
     }
   }
 }
-impl K { fn __init__(v: int) { self.v = v; } }
+implement K { fn __init__(v: int) { self.v = v; } }
 fn ks(n: int) -> K ! Ce { if n < 0 { raise Ce(0 - n); } return K(n); }
 fn same<T>(a: view T, b: view T) -> bool { return a == b; }
 fn eqv(a: view (K ! Ce), b: view (K ! Ce)) -> bool { return a == b; }
@@ -1813,14 +1813,14 @@ TEST(ErrorResultCodeGen, ATryInAComparisonLetsGoOfTheLeftOperand) {
   // A failing `try` in an operand of `==` leaves after the left operand's
   // temporary is let go.
   EXPECT_EQ(run(R"pkn(struct D { n: int; }
-impl D {
+implement D {
   view fn message() -> Str { return "D" + Str(self.n); }
   fn __deinit__() { io::println("drop D" + Str(self.n)); }
 }
-impl Raisable for D {}
+implement Raisable for D;
 struct F { n: int; }
-impl F { view fn message() -> Str { return "F"; } }
-impl Raisable for F {}
+implement F { view fn message() -> Str { return "F"; } }
+implement Raisable for F;
 fn ss(n: int) -> Str ! D { if n < 0 { raise D(0 - n); } return "s" + Str(n); }
 fn inner(n: int) -> (Str ! D) ! F { if n < 0 { raise F(n); } return ss(n); }
 fn t(n: int) -> bool ! F { return ss(1) == try inner(n); }

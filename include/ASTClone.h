@@ -135,13 +135,13 @@ public:
   /// copy has no type parameters.
   ClassDecl *cloneClassDecl(ClassDecl *cd, const std::string &newName);
 
-  /// Copy a struct under a new name (fields, and the `impl` methods Sema
+  /// Copy a struct under a new name (fields, and the `implement` methods Sema
   /// added).  The copy has no type parameters.
   StructDecl *cloneStructDecl(StructDecl *sd, const std::string &newName);
 
-  /// Copy an `impl` block for the type named @p newTypeName.  The copy has
+  /// Copy an `implement` block for the type named @p newTypeName.  The copy has
   /// no type parameters.
-  /// Copy an `impl` block for the type @p newTypeName.  A generic method
+  /// Copy an `implement` block for the type @p newTypeName.  A generic method
   /// (one with type parameters of its own, #353) is left out of an
   /// instantiation's copy, whose methods are concrete: its instantiations
   /// are made from the template.  With @p keepGeneric (a template's copy)
@@ -153,7 +153,9 @@ public:
   /// copy has no type parameters.
   EnumDecl *cloneEnumDecl(EnumDecl *ed, const std::string &newName);
 
-  /// Copy a template as a template: same name, same type parameters.
+  /// Copy a template as a template: same name, same type parameters, and
+  /// its `is` list (an instance's copy, above, has none: its template's is
+  /// its blocks).
   FuncDecl *cloneTemplate(FuncDecl *fn);
   ClassDecl *cloneTemplate(ClassDecl *cd);
   StructDecl *cloneTemplate(StructDecl *sd);
@@ -161,6 +163,8 @@ public:
   EnumDecl *cloneTemplate(EnumDecl *ed);
   /// The type parameters' bounds of a template, cloned.
   TypeParamBounds cloneBounds(const TypeParamBounds &bounds);
+  /// A declaration's `is` list, cloned.
+  std::vector<Type *> cloneTraits(const std::vector<Type *> &traits);
 };
 
 } // namespace ast

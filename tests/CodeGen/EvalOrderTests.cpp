@@ -147,7 +147,7 @@ TEST(EvalOrder, MethodsConstructorsAndReceivers) {
   view fn first(p: P, x: int) -> int => p.a + self.base;
 }
 struct Counter { k: int; }
-impl Counter {
+implement Counter {
   view fn get(x: int) -> int => self.k;
   fn take(x: int) -> int => self.k;
 }
@@ -157,16 +157,16 @@ fn recount(c: shared mutable Counted) -> int { c.k = Counter(9); return 0; }
 class Shown { p: P; x: int; }
 struct Made { p: P; x: int; }
 class Base { p: P; }
-impl Base { fn __init__(p: P, x: int) { self.p = p; } }
-class Derived : Base { y: int; }
-impl Derived {
+implement Base { fn __init__(p: P, x: int) { self.p = p; } }
+class Derived extends Base { y: int; }
+implement Derived {
   fn __init__(c: shared mutable C) {
     __super__(c.p, reset(c));
     self.y = 0;
   }
 }
 struct Pair { p: P; q: P; }
-impl Pair { fn bumpQ() -> int { self.q = P(7); return 0; } }
+implement Pair { fn bumpQ() -> int { self.q = P(7); return 0; } }
 fn main() -> int {
   r = Reader(0);
   c: shared mutable = fresh();
@@ -199,7 +199,7 @@ class Arr { a: int[3]; }
 fn resetArr(h: shared mutable Arr) -> int { h.a = [9, 9, 9]; return 0; }
 fn apply(f: () -> int) -> int => f();
 struct Slot { p: P; q: P; }
-impl Slot { fn slot() -> inout P { return self.p; } }
+implement Slot { fn slot() -> inout P { return self.p; } }
 fn main() -> int {
   c: shared mutable = fresh();
   io::println(Str(look(c.p, reset(c))));
@@ -227,7 +227,7 @@ class K {
   view fn pick(ss: view Str[], x: int) -> Str => ss[2] + "";
 }
 class Kept { s: Str; }
-impl Kept { fn __init__(ss: view Str[], x: int) { self.s = ss[1] + ""; } }
+implement Kept { fn __init__(ss: view Str[], x: int) { self.s = ss[1] + ""; } }
 fn total(xs: view int[], x: int) -> int => xs[0] + xs[1] + xs[2];
 fn names(ss: view Str[], x: int) -> Str => ss[0] + ss[2];
 fn resetA(a: shared mutable A) -> int {

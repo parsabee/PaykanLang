@@ -7,14 +7,19 @@ The layout:
   spills onto the next rows, CONT deeper.
 - A function's declaration is on one line (one that does not fit has its
   parameters aligned after its `(`), its body on the lines that follow.
-- In a class, struct, impl or trait, a method whose whole definition fits
-  on one line is written there, its body aligned with the others' at the
-  column after the longest such declaration.  One whose body would fit
+- In a class, struct, `implement` block or trait, a method whose whole
+  definition fits on one line is written there, its body aligned with the
+  others' at the column after the longest such declaration.  One whose body would fit
   there but not beside its declaration has the body on the next line, at
   that column.  Any other method is written out on the lines that follow.
 - A class's or struct's fields are on lines of their own.
 - An enum is on one line when it fits in COL (40) characters, else one
   variant per line (a variant's fields, `B(x: int, s: Str)`, on its line).
+- A class's, struct's or enum's header with an `is` list, and a class's,
+  trait's or `implement` block's without a body, is spaced one way, `class
+  X<T is A> extends Base is N and B {`, `class B extends A is T;`, `trait
+  Tag;` and `implement Cloneable for Box<T is Cloneable>;`; one that does not
+  fit breaks before its `extends`, its `is` or an `and`.
 - A declaration or statement with a comment inside, or with a string
   literal split across lines (adjacent pieces, `"one "` then `"literal"` on
   the next line: docs/grammar.md), is kept as it was written.
@@ -121,6 +126,55 @@ def flatten(toks):
         out.append(t.text)
         prev = t
     return "".join(out)
+
+
+HEADER_TIGHT_BEFORE = {",", ";", ">", ")", "]", "?", "::"}
+HEADER_TIGHT_AFTER = {"<", "(", "[", "::"}
+# What a header is made of; any other token keeps the spaces it was written
+# with.
+HEADER_OPS = HEADER_TIGHT_BEFORE | HEADER_TIGHT_AFTER | {"->"}
+
+
+def header(toks):
+    """A type declaration's header @p toks (no comments) on one line:
+    `class X<T is A and B> extends Base is Named and Into<int>`, nothing
+    inside a type argument list's angle brackets, a space after each comma
+    and around each word (`extends`, `is`, `and`)."""
+    out = ""
+    prev = None
+    for t in toks:
+        x = t.text
+        if prev is not None:
+            if any(u.kind == "op" and u.text not in HEADER_OPS
+                   for u in (t, prev)):
+                if t.ws or t.nl:
+                    out += " "
+            elif x in HEADER_TIGHT_BEFORE or prev.text in HEADER_TIGHT_AFTER:
+                pass
+            elif x == "<" and prev.kind == "word":
+                pass
+            else:
+                out += " "
+        out += x
+        prev = t
+    return out
+
+
+def has_trait_list(toks):
+    """Whether the header @p toks of a type declaration has an `is` list:
+    `is` after its name, outside angle brackets."""
+    words = [t for t in toks if t.kind != "com"]
+    name = next((k + 1 for k, t in enumerate(words)
+                 if t.text in ("class", "struct", "enum")), len(words))
+    angles = 0
+    for k, t in enumerate(words):
+        if t.text == "<":
+            angles += 1
+        elif t.text == ">":
+            angles -= 1
+        elif k > name and not angles and t.text == "is":
+            return True
+    return False
 
 
 def verbatim(toks, ind):
@@ -284,7 +338,8 @@ def type_list_spaces(toks):
     """The indices of the spaces of @p toks (kind, text pairs) inside a type
     argument list (`pick<Str, int>(...)`, `Box<Pair<A, B>>`): a `<` right
     after a name, up to the `>` that closes it, with only types between.  A
-    line never breaks there."""
+    line never breaks there.  An `and` is no type: a bound's traits
+    (`<T is A and B>`) may break before it."""
     inside = set()
     k = 0
     while k < len(toks):
@@ -300,7 +355,8 @@ def type_list_spaces(toks):
                 angles += 1
             elif kind == "op" and text == ">":
                 angles -= 1
-            elif kind not in ("word", "num") and text not in TYPE_LIST_OPS:
+            elif kind not in ("word", "num") and text not in TYPE_LIST_OPS \
+                    or text == "and":
                 break
             j += 1
         if angles == 0:
@@ -313,9 +369,11 @@ def type_list_spaces(toks):
 
 def break_points(code):
     """(index, depth, priority) of each space of @p code where it may
-    break: 0 after a comma or `=`/`->`/`=>`, 1 before a binary operator, 2 any
-    other space, 9 after a keyword or a type annotation's `:`.  None inside
-    a type argument list."""
+    break: 0 after a comma or `=`/`->`/`=>`, 1 before a binary operator, an
+    `and` that joins traits (after an `is`: `<T is A and B>`, `is A and B`)
+    or a class header's `extends` or `is` (`class B<T is A> extends Base is
+    Named`), 2 any other space, 9 after a keyword, a type annotation's `:`
+    or a header's `extends`.  None inside a type argument list."""
     toks = []   # (start, text, kind, depth)
     pos = depth = 0
     lexed = line_tokens(code)
@@ -327,6 +385,25 @@ def break_points(code):
             depth -= 1
         pos += len(text)
     typed = type_list_spaces(lexed)
+    first_is = next((k for k, t in enumerate(toks)
+                     if t[1] == "is" and t[2] == "word"), len(toks))
+    # A type declaration's header: its `extends`, and its own `is` (outside
+    # angle brackets, where a type parameter's bounds are).
+    words = [t[1] for t in toks if t[2] == "word"]
+    decl = words[:1] in (["class"], ["struct"], ["enum"]) or \
+        words[:2] == ["final", "class"]
+    header_words = set()
+    if decl:
+        angles = 0
+        for k, (_, text, kind, _) in enumerate(toks):
+            if kind == "op" and text == "<":
+                angles += 1
+            elif kind == "op" and text == ">":
+                angles -= 1
+            elif kind == "op" and text == "{":
+                break
+            elif kind == "word" and not angles and text in ("extends", "is"):
+                header_words.add(k)
     out = []
     for k, (start, text, kind, d) in enumerate(toks):
         if kind != "ws" or k in typed:
@@ -335,11 +412,15 @@ def break_points(code):
         nxt = next((t for t in toks[k + 1:] if t[2] != "ws"), None)
         if not prev or not nxt:
             continue
-        if prev[1] in LAST_RESORT or prev[1] == ":":
+        ahead = next(j for j in range(k + 1, len(toks)) if toks[j][2] != "ws")
+        behind = next(j for j in range(k - 1, -1, -1) if toks[j][2] != "ws")
+        if prev[1] in LAST_RESORT or prev[1] == ":" or \
+                behind in header_words and prev[1] == "extends":
             prio = 9
         elif prev[1] in AFTER:
             prio = 0
-        elif nxt[1] in BINARY:
+        elif nxt[1] in BINARY or nxt[1] == "and" and k > first_is or \
+                ahead in header_words:
             prio = 1
         else:
             prio = 2
@@ -448,11 +529,12 @@ class Formatter:
             self.tok(i + 1).kind == "str" and self.tok(i + 1).nl > 0
 
     def kind(self, item):
-        """fn, type (struct/class), enum, impl (impl/trait) or stmt."""
+        """fn, type (struct/class), enum, impl (an `implement` block or a
+        trait) or stmt."""
         for p in item.parts:
             if isinstance(p, Block):
                 break
-            for i in p:
+            for k, i in enumerate(p):
                 w = self.tok(i).text
                 if w in MODIFIERS:
                     continue
@@ -462,10 +544,19 @@ class Formatter:
                     return "type"
                 if w == "enum":
                     return "enum"
-                if w in ("impl", "trait"):
+                if w == "trait" or (w == "implement" and self.starts_block(p, k)):
                     return "impl"
                 return "stmt"
         return "stmt"
+
+    def starts_block(self, run, k):
+        """Whether the word `implement` at @p k of @p run starts a block, as
+        the parser reads it where a declaration starts: a type's name or `!`
+        follows (anywhere else `implement` is a name)."""
+        if k + 1 >= len(run):
+            return False
+        t = self.tok(run[k + 1])
+        return t.text == "!" or t.kind == "word"
 
     def flat_run(self, run):
         return flatten([self.tok(i) for i in run])
@@ -564,6 +655,10 @@ class Formatter:
         return self.with_trail(self.expanded(item, ind, kind, ctx), item)
 
     def simple(self, item, ind, kind):
+        if kind in ("type", "impl"):
+            # A declaration without a body: `class B extends A is T;`,
+            # `trait Tag;`, `implement Cloneable for Box<T is Cloneable>;`.
+            return best_rows(header(self.span(item)), ind, ind + CONT)
         flat = flatten(self.span(item))
         if ind + len(flat) <= WIDTH:
             return [" " * ind + flat]
@@ -623,6 +718,9 @@ class Formatter:
                 cur = "}"
             else:
                 text = self.flat_run(p)
+                if kind == "type" and p is item.parts[0] and \
+                        has_trait_list([self.tok(i) for i in p]):
+                    text = header([self.tok(i) for i in p])
                 if cur and not text.startswith((";", ".")):
                     cur += " "
                 cur += text
@@ -634,8 +732,10 @@ class Formatter:
         """One line when it fits in a column and holds no comment, else a
         variant per line."""
         b = next(p for p in item.parts if isinstance(p, Block))
-        head = flatten([self.tok(i) for r in item.parts
-                        if not isinstance(r, Block) for i in r])
+        head_toks = [self.tok(i) for r in item.parts
+                     if not isinstance(r, Block) for i in r]
+        head = header(head_toks) if has_trait_list(head_toks) \
+            else flatten(head_toks)
         inner = self.toks[b.first + 1:b.last]
         if not any(t.kind == "com" for t in inner):
             one = " " * ind + head + " { " + flatten(inner) + " }"

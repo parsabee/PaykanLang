@@ -5,7 +5,7 @@
 //            (`[(0, "k"); 3]` included) / generic type arguments,
 //            multiple return with destructuring `q, r = divmod(7, 2);`
 //            (`_` skips an element), element-wise `==` / `!=`, `toString`
-//            rendering `(1, a)`, a tuple meeting a `T: Showable` bound, and
+//            rendering `(1, a)`, a tuple meeting a `T is Showable` bound, and
 //            covariant elements (`(int, Str)` where `(int, Obj)` is expected).
 // A tuple is a value held in place, like `T[n]`: its elements sit side by side
 // in the variable, field or array slot that holds it.  A tuple with a
@@ -23,7 +23,7 @@ class Point {
   }
 }
 
-impl Point {
+implement Point {
   fn __init__(x: int, y: int) { self.x = x; self.y = y; }
 }
 
@@ -33,7 +33,7 @@ class Range {
   view fn get() -> view (int, int) { return self.bounds; }
 }
 
-impl Range {
+implement Range {
   fn __init__(lo: int, hi: int) { self.bounds = (lo, hi); }
 }
 
@@ -51,11 +51,11 @@ class Box<T> {
   view fn get() -> view T { return self.v; }
 }
 
-impl Box<T> {
+implement Box<T> {
   fn __init__(v: T) { self.v = move v; }
 }
 
-fn bracket<T: Showable>(x: view T) -> Str {
+fn bracket<T is Showable>(x: view T) -> Str {
   return "[" + x.toString() + "]";
 }
 

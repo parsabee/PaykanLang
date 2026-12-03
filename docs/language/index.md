@@ -41,14 +41,15 @@ managed by automatic reference counting: there is no garbage collector.
    converting between types.
 5. [Classes and inheritance](05-classes.md): fields, methods, constructors, overriding,
    pure virtual methods and abstract classes, `toString` and `equals`, and the `Obj` root.
-6. [Traits](06-traits.md): traits, `impl Trait for Type` and bounds on type parameters.
+6. [Traits](06-traits.md): traits, `implement Trait for Type` and bounds on type
+   parameters.
 7. [Enums](07-enums.md): closed sets of values, variants and equality.
 8. [Match statements](08-match.md): type, variant, value and optional mode.
 9. [Arrays](09-arrays.md): `T[n]`, literals and inferred lengths, indexing, copying,
    nested arrays, fields and parameters, slices (`view T[]`).
 10. [Tuples](10-tuples.md): returning several values, destructuring, tuples as values.
 11. [Structs](11-structs.md): values with named fields, held in place like tuples, with
-    `impl` blocks for their methods.
+    `implement` blocks for their methods.
 12. [Optionals and `None`](12-optionals.md): `T?`, values that may be absent, and
     unwrapping.
 13. [Generics](13-generics.md): generic classes and functions, and inference.

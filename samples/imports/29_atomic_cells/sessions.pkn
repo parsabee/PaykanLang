@@ -7,7 +7,7 @@ class Session {
   id: int;
 }
 
-impl Session {
+implement Session {
   fn __deinit__() { self.closed += 1; }
 }
 
@@ -35,6 +35,6 @@ class Slot<T> {
   v: T;
 }
 
-impl Slot<T: Copyable> {
+implement Slot<T is Copyable> {
   view fn get() -> T { return self.v; }
 }

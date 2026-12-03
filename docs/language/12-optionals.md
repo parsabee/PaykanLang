@@ -120,7 +120,7 @@ class Person {
   }
 }
 
-impl Person {
+implement Person {
   fn __init__(name: Str) { self.name = move name; }
 }
 
@@ -155,7 +155,7 @@ class Node {
   next: shared Node?;
 }
 
-impl Node {
+implement Node {
   fn __init__(v: int, next: shared Node?) { self.value = v; self.next = next; }
 }
 
@@ -235,7 +235,7 @@ class Task {
   }
 }
 
-impl Task {
+implement Task {
   fn __init__(title: Str) {
     self.title = move title;
     self.done = False;
@@ -264,7 +264,7 @@ class TaskList {
   }
 }
 
-impl TaskList {
+implement TaskList {
   fn __init__() {
     self.tasks = [Task(""), Task(""), Task(""), Task(""),
                   Task(""), Task(""), Task(""), Task("")];
@@ -643,7 +643,7 @@ An optional is a value that may be absent, not an object: a `T?` never converts 
 `o: Obj = maybe` (and passing, returning or storing it where an `Obj` is expected) is an error,
 `cannot use optional 'Node?' as 'Obj': an optional is not an object; unwrap it with match`. It
 still shows itself: an optional of a `Showable` type implements `Showable` (its `toString()` is
-`"None"` or the value's text), so `io::println` and any other `T: Showable` function take one as
+`"None"` or the value's text), so `io::println` and any other `T is Showable` function take one as
 it is:
 
 ```pkn

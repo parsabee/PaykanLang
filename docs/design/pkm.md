@@ -416,12 +416,12 @@ docs/design/weak-references.md); a `STRUCT` record's fields have none.  A
 method of a `CLASS` or `STRUCT` record carries one after its signature,
 `ast::MethodDecl`'s flags (`kMethod*` in `include/paykan/pkm/Interface.h`:
 bit 0 `Private`, which nothing sets (a member's privacy is its name's,
-docs/design/visibility.md), bit 1 a `view fn`, bit 2 an `impl` block's
+docs/design/visibility.md), bit 1 a `view fn`, bit 2 an `implement` block's
 method, bit 3 a `shared fn` (its `self` is shared, so only a receiver held
 `shared` calls it, docs/language/05-classes.md), bit 4 a pure virtual
 method, docs/language/05-classes.md, the value §3.5 gives `PURE`, bit 5
 par-safe, bit 6 an `async fn`, bit 7 one that waits, as a `FUNC` record's
-bit 3); every bit has a meaning, and a reader rejects the pure bit on a struct's method, an `impl` block's,
+bit 3); every bit has a meaning, and a reader rejects the pure bit on a struct's method, an `implement` block's,
 an initializer (`__init__`, `___init__`) or `destroy`, and the shared bit on
 a struct's method, an initializer or `destroy`.  A `CLASS` record lists the complete vtable, so
 an importer works out from the pure bits which classes are abstract; that
@@ -448,30 +448,27 @@ qualifier, §4.2) finds there.  A class or struct implementing `Raisable`
 has an `IMPL` record with that trait.  Both are new in 0.4.0, versioned by
 the release (§11): nothing is bumped.
 
-An `IMPL` record (tag 4), a type's conformance to a trait, is written in a
-prototype form, `Str for; Str trait`: `for` is a type the blob describes
-with a `CLASS` or `STRUCT` record, spelled as that record names it (`Key`,
-`GBox<int>`), and `trait` a built-in trait an `impl ... for` block
-implements, which is only `Hashable` (`names::isImplBuiltinTrait`: every
-class has `Showable` through `Obj`, and `ValueType` follows from a type's
-structure).  A record is written for a conformance the type has itself,
-never for one a subclass has through its superclass, and lists no
-methods: they are in the type's record, with the `impl` bit.  The records
-are sorted by `(for, trait)` and unique, after the `CLASS` records and
-before the `FUNC` records, so a module without a conformance has the
-records it had before.  #147 appends `Str traitModule; uleb k; Str
-args[k]`; a record without them names a built-in trait with no arguments,
-so #147's record extends this one rather than replacing it.  One name in
-the trait's place is no trait: `crosses` (`names::kImplCrosses`) marks a
-class whose objects the module's code sends to another thread (a task's
-argument or receiver, a frozen value, a cell's), its own class or one it
-imports.  An importer's class derived from it crosses with it, so the
-importer's send check is of that class too (`Sema::checkCrossedClasses`:
-`class 'Doubled' extends 'Shape', which is sent to another thread: ...`).
-`!Sendable` (`names::kImplNotSendable`) is a class's or a struct's opt-out
-of `Sendable`, the standard library's `impl !Sendable for T {}` (#378): an
-importer's send check refuses the type, and what holds it.  Nothing is
-recorded for `Sendable` itself, which follows from a type's structure.
+An `IMPL` record (tag 4), a type's conformance to a trait, is written in a prototype form,
+`Str for; Str trait`: `for` is a type the blob describes with a `CLASS` or `STRUCT`
+record, spelled as that record names it (`Key`, `GBox<int>`), and `trait` a built-in trait
+an `implement ... for` block implements, which is only `Hashable`
+(`names::isImplBuiltinTrait`: every class has `Showable` through `Obj`, and `ValueType`
+follows from a type's structure).  A record is written for a conformance the type has
+itself, never for one a subclass has through its superclass, and lists no methods: they
+are in the type's record, with the bit of an `implement` block's method.  The records are
+sorted by `(for, trait)` and unique, after the `CLASS` records and before the `FUNC`
+records, so a module without a conformance has the records it had before.  #147 appends
+`Str traitModule; uleb k; Str args[k]`; a record without them names a built-in trait with
+no arguments, so #147's record extends this one rather than replacing it.  One name in the
+trait's place is no trait: `crosses` (`names::kImplCrosses`) marks a class whose objects
+the module's code sends to another thread (a task's argument or receiver, a frozen value,
+a cell's), its own class or one it imports.  An importer's class derived from it crosses
+with it, so the importer's send check is of that class too (`Sema::checkCrossedClasses`:
+`class 'Doubled' extends 'Shape', which is sent to another thread: ...`). `!Sendable`
+(`names::kImplNotSendable`) is a class's or a struct's opt-out of `Sendable`, the standard
+library's `implement !Sendable for T;` (#378): an importer's send check refuses the type,
+and what holds it.  Nothing is recorded for `Sendable` itself, which follows from a type's
+structure.
 
 Every part but `STRS` is `uleb count` then records `uleb tag, uleb len,
 payload[len]`. A reader parses the fields it knows and ignores trailing
@@ -531,12 +528,12 @@ Records, sorted by `(tag, name)`:
 | 1 | `ENUM` | `Str name; Vis; Attrs; Ty self; uleb n; variants[n] { Str name; Attrs }` (variant value = index) |
 | 2 | `CLASS` | `Str name; Vis (0 or 3); Attrs; u8 cflags (bit0 FINAL class); Ty self; Ty super;` own fields in declaration order `fields[] { Str name; Vis; Ty; Attrs }`; the **complete vtable** in slot order, inherited slots included, `slots[] { Str name; Vis; MFlags; Sig; Ty owner }` (`owner` = the class whose method fills the slot); non-virtual own methods `direct[] { Str name; Vis; MFlags; Sig }` (private #19 and static #167); `u8 has_init; Sig init`; class statics `statics[] { Str name; Vis; u8 sflags(bit0 LET, bit1 MUT); Ty; Attrs; Const value }` (#170); `impls[] Decl` (#147). Abstractness is **not** stored: importers recompute it from `PURE` slots (#18) |
 | 3 | `TRAIT` | `Str name; Vis; Attrs; TypeParams; methods[] { Str name; MFlags; Sig; Tmpl body }` (#147; `body` valid iff `DEFAULT`, a template over the trait's parameters plus implicit `Self` = `T_PARAM n`) |
-| 4 | `IMPL` | `trait { Mod; Str; uleb k; Ty[k] }; Ty for; provided[] { Str name; Sig }` (#147; orphan rule enforced by the exporter). As implemented: the §3.2 prototype record, for built-in traits only; the orphan rule is the language's (an `impl ... for` lives in its type's module), so a conformance is written by its type's module and copied by every module that describes the type |
+| 4 | `IMPL` | `trait { Mod; Str; uleb k; Ty[k] }; Ty for; provided[] { Str name; Sig }` (#147; orphan rule enforced by the exporter). As implemented: the §3.2 prototype record, for built-in traits only; the orphan rule is the language's (an `implement ... for` lives in its type's module), so a conformance is written by its type's module and copied by every module that describes the type |
 | 5 | `FUNC` | `Str name; Vis; Attrs; Sig` — only functions declared by this module; imports are never re-exported |
 | 6 | `CONST` | `Str name; Vis; Attrs; Ty; Const value` (#170 module-level `let`; `value` tag 0 for object initialisers, reached through the module's accessor in `CODE`) |
 | 7 | `TEMPLATE_CLASS` | `Str name; Vis (0/3); Attrs; TypeParams; u8 tflags (bit0 ERASABLE, §4.5); Ty super (concrete); fields[] { Str name; Vis; Ty }; methods[] { Str name; Vis; MFlags; Sig }; u8 has_init; Sig init; Tmpl body` |
 | 8 | `TEMPLATE_FUNC` | `Str name; Vis; Attrs; TypeParams; u8 tflags; Sig; Tmpl body` |
-| 9 | `STRUCT` | `Str name; Vis; Attrs; Ty self;` fields in declaration order `fields[] { Str name; Vis; Ty; Attrs }`; `methods[] { Str name; Vis; MFlags; Sig }` (`__init__` and the `impl` block's methods, statically dispatched: a struct has no vtable); the constructor is a `FUNC` record of the struct's name (docs/language/11-structs.md) |
+| 9 | `STRUCT` | `Str name; Vis; Attrs; Ty self;` fields in declaration order `fields[] { Str name; Vis; Ty; Attrs }`; `methods[] { Str name; Vis; MFlags; Sig }` (`__init__` and the `implement` block's methods, statically dispatched: a struct has no vtable); the constructor is a `FUNC` record of the struct's name (docs/language/11-structs.md) |
 | 10 | `ERRORS` | `Str name; uleb n; Str members[n]`: a named error set (`errors FileErrors = NotFound \| Denied;`, docs/language/20-errors.md), its members expanded and in canonical order, spelled as types are; every member named once. New in 0.4.0 |
 
 `Str`, `Obj`, arrays, tuples and optionals are never written: every context bootstraps them. Static fields in generic classes
@@ -590,7 +587,7 @@ with its superclass's prefix (the cross-module `reinheritVTable`),
 `PURE` slot not private, `STATIC` never on a slot, `IMPL.provided` names
 trait methods with equal signatures (the §3.2 prototype `IMPL` record names
 the type of a `CLASS` or `STRUCT` record of the blob and a built-in trait
-an `impl` block implements, and the records are sorted by `(for, trait)`
+an `implement` block implements, and the records are sorted by `(for, trait)`
 and unique; an importer also checks that the type has the trait's methods,
 with their signatures), `CONST.value` kind matches its type;
 `INST` records reference existing templates with matching arity, concrete
@@ -645,13 +642,13 @@ manifest's `HAS_TEMPLATES` bit.
 of the source imports of §4.8, already resolved by renaming, so they need no
 node codec of their own. The section frames the [AST interchange
 format](../plugins/ast-format.md) text of a unit holding the module's
-generic classes, structs, enums and functions and their `impl` blocks,
-`impl Trait for` blocks too (§4.8), as
-`Sema::exportTemplates` produced them (an enum has no `impl` block, and its
+generic classes, structs, enums and functions and their `implement` blocks,
+`implement Trait for` blocks too (§4.8), as
+`Sema::exportTemplates` produced them (an enum has no `implement` block, and its
 instantiations no code: an importer's `Maybe<int>` is an `ENUM` record of
 its own `IFACE` like any enum).  A generic type's generic methods and
 generic `static fn`s (docs/language/13-generics.md, "Generic Methods") are
-in its `impl` blocks, with their own type parameters.  Those of a class or
+in its `implement` blocks, with their own type parameters.  Those of a class or
 struct that is not generic are in a block of kind 3, named by the type's own
 name, which holds nothing else; a module with only such blocks has a `TMPL`
 section too:
@@ -662,7 +659,7 @@ TmplSection
   Str file                                the module's source, as diagnostics name it
   uleb n ; Str uses[n]                    the other modules the bodies name (§4.8 Uses)
   uleb n ; { u8 kind (1 class, 2 struct, 3 type); uleb index }[n]
-                                          the template each impl block of the unit belongs to;
+                                          the template each implement block of the unit belongs to;
                                           kind 3: none (index 0), the block is of the class or
                                           struct it names and holds its generic methods
   Str ast                                 the interchange text of the unit
@@ -811,7 +808,7 @@ without erasure or `INST` (§4.5 stays the plan for erased copies):
   made from (`Sema::instantiationInfo`, which also resolves an instantiation
   an import's interface gave); for a class or struct that is not generic, by
   the type's name, which is one type program-wide.  An instantiation is the
-  `impl` method `Box<int>.map<Str>` or the function `Point::make<int>`: its
+  `implement` method `Box<int>.map<Str>` or the function `Point::make<int>`: its
   owner's name and its own type arguments, with no module qualifier, so it
   is one function whichever module asks for it.  `IFACE` lists none of them:
   a module's importers make the ones they call.  Each is emitted as a shared
@@ -819,10 +816,10 @@ without erasure or `INST` (§4.5 stays the plan for erased copies):
   (below), also on a type another module defines: Sema hands the lowering
   those in `SemaContext::ForeignMethodClasses` and `ForeignMethodStructs`,
   and the type itself and its other methods stay the defining module's.
-- **`impl Trait for` blocks.** A generic class's or struct's trait blocks
+- **`implement Trait for` blocks.** A generic class's or struct's trait blocks
   go with its template, their trait names not renamed: a built-in trait is
   the same in every module, and a module names no other module's traits.
-  An importer's instantiation checks a built-in trait's block (`impl
+  An importer's instantiation checks a built-in trait's block (`implement
   Hashable for Box<T>`) as the module would check it and records the
   conformance; an instantiation the module made carries it in `IFACE`
   instead (§3.5 row 4). A block of the module's own trait gives the
@@ -1620,7 +1617,7 @@ rebuilt and a prebuilt file is an error at the import, under
   and checked against `IFACE`
   (`modules::checkCodeMatchesInterface`): each class the module defines,
   with its superclass, its own fields in the order an importer lays them
-  out, its vtable's slots, its initializer, its `__deinit__` and its `impl`
+  out, its vtable's slots, its initializer, its `__deinit__` and its `implement`
   methods (which have no slot and an importer calls by their names: a
   subclass's initializer its superclass's, a subclass's `destroy` each
   ancestor's `__deinit__`), and its constructor, which takes what its

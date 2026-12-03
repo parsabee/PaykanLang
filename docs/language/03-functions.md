@@ -109,7 +109,7 @@ class P {
   x: int;
 }
 
-impl P {
+implement P {
   fn __init__() { self.x = 0; }
 }
 
@@ -263,7 +263,7 @@ class Counter {
   fn tick() { self.n = self.n + 1; }
 }
 
-impl Counter {
+implement Counter {
   fn __init__() { self.n = 0; }
 }
 
@@ -320,8 +320,8 @@ or passed to a 'view' parameter`, and so is `[self]` in a `view fn`). That holds
 the literal goes, a `view` parameter included: with `l` a `List<(Str, Node)>`,
 `l.contains(("ab", l.at(0).1))` is `the result of 'at' is a 'view'; it cannot be stored,
 only read or passed to a 'view' parameter`. A clone gives the literal an element of its
-own, when the element is [Cloneable](06-traits.md#cloneable): with `impl Cloneable for Node
-{}`, `l.contains(("ab", l.at(0).1.clone()))`, or the copying accessor,
+own, when the element is [Cloneable](06-traits.md#cloneable): with `class Node is
+Cloneable`, `l.contains(("ab", l.at(0).1.clone()))`, or the copying accessor,
 `l.contains(("ab", l.get(0).1))`, which a list of Cloneable elements has.
 
 A `match` arm's name for a `view` is a `view` too: in `match v { k: Fast { k.tick(); } }`,
@@ -404,7 +404,7 @@ class Counter {
   hits: int;
 }
 
-impl Counter {
+implement Counter {
   fn __init__() { self.hits = 0; }
 }
 
@@ -679,7 +679,7 @@ class Counter {
   view fn get() -> int { return self.n; }
 }
 
-impl Counter {
+implement Counter {
   fn __init__(n: int) { self.n = n; }
 }
 
@@ -688,7 +688,7 @@ class Box {
   view fn peek() -> view Counter { return self.c; }
 }
 
-impl Box {
+implement Box {
   fn __init__() { self.c = Counter(4); }
 }
 
@@ -751,7 +751,7 @@ class Box {
   fn num() -> inout int { return self.k; }
 }
 
-impl Box {
+implement Box {
   fn __init__() { self.k = 3; }
 }
 
@@ -935,7 +935,7 @@ fn half(n: int) => n / 2;                  // used above, declared after
 fn twice<T>(x: T) => x + x;                // inferred for each type it is used at
 
 struct Size { w: int; h: int; }
-impl Size {
+implement Size {
   static fn square(n: int) => Size(n, n);
   view fn area() -> int => self.w * self.h;  // a method writes its result type
 }
@@ -967,8 +967,8 @@ area 12, half 6
   of 'say' is the value of its expression, which has none`); write a body in braces.
 - A method takes the `=>` form with its result type written (`view fn area() -> int =>
   self.w * self.h;`): its signature is part of its class before any body is checked, so
-  `fn area() => ...` in a class or an `impl` block is an error (`the result type of method
-  'area' is not inferred: write it`). A `static fn` is a function, and infers.
+  `fn area() => ...` in a class or an `implement` block is an error (`the result type of
+  method 'area' is not inferred: write it`). A `static fn` is a function, and infers.
 - Everything else is a body's: the expression is the one `return`, checked as one, and a
   public function's inferred result must be a type an importer can name, as a written one.
 - Lambdas take the same forms ([Expression-bodied lambdas](14-function-types.md#expression-bodied-lambdas)).

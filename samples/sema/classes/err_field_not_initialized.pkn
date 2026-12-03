@@ -7,7 +7,7 @@ class Bad {
   }
 }
 
-impl Bad {
+implement Bad {
   fn __init__(a: int) {
     self.x = a;
     // missing: self.y = ...

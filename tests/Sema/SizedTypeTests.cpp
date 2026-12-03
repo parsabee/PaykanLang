@@ -326,9 +326,9 @@ TEST(SizedTypes, TheConversionSetIsClosedAndListed) {
 // -- methods, traits, generics
 
 TEST(SizedTypes, BuiltinMethodsAndTraits) {
-  expectOk("fn show<T: Showable>(v: T) -> Str { return v.toString(); }\n"
-           "fn key<T: Hashable>(v: T) -> int { return v.hash(); }\n"
-           "fn copy<T: ValueType>(v: T) -> T { return v; }\n" +
+  expectOk("fn show<T is Showable>(v: T) -> Str { return v.toString(); }\n"
+           "fn key<T is Hashable>(v: T) -> int { return v.hash(); }\n"
+           "fn copy<T is ValueType>(v: T) -> T { return v; }\n" +
            inMain(R"(
     a: u8 = 1;  u: unsigned = 2;  k: f32 = 1.5;  h: f16 = 0.5;  c: i32 = -3;
     s: Str = a.toString() + u.toString() + k.toString() + h.toString();
@@ -338,14 +338,14 @@ TEST(SizedTypes, BuiltinMethodsAndTraits) {
     b: u8 = copy(a);  f: f16 = copy(h);
   )"));
   expectError(inMain("k: f32 = 1.5; n = k.hash();"), "f32");
-  expectError("fn key<T: Hashable>(v: T) -> int { return v.hash(); }\n" +
+  expectError("fn key<T is Hashable>(v: T) -> int { return v.hash(); }\n" +
                   inMain("h: f16 = 0.5; n = key(h);"),
               "Hashable");
 }
 
 TEST(SizedTypes, SizedTypesAreTypeArgumentsOptionalsAndMatchSubjects) {
-  expectOk("class Box<T: Copyable> { v: T; }\n"
-           "impl Box<T> { fn __init__(v: T) { self.v = move v; } "
+  expectOk("class Box<T is Copyable> { v: T; }\n"
+           "implement Box<T> { fn __init__(v: T) { self.v = move v; } "
            "view fn get() -> T { return self.v; } }\n"
            "struct Pair<A, B> { a: A; b: B; }\n" +
            inMain(R"(

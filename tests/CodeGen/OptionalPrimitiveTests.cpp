@@ -231,7 +231,7 @@ TEST(OptionalPrimitive, FieldsStartAsNoneAndAreReleased) {
       }
     }
 
-    impl Reading {
+    implement Reading {
       fn __init__() { }
     }
     fn main() -> int {
@@ -388,18 +388,18 @@ TEST(OptionalPrimitive, InoutAndViewOptionals) {
       view fn pick(c: bool) -> char? { return None; }
     }
 
-    impl Base {
+    implement Base {
       fn __init__() { }
     }
-    class Derived : Base {
+    class Derived extends Base {
       view fn pick(c: bool) -> char? { if (c) { return 'd'; } return None; }
     }
 
-    impl Derived {
+    implement Derived {
       fn __init__() { __super__(); }
     }
     class Box2 { n: int?; f: float?; }
-    impl Box2 { fn __init__() { } }
+    implement Box2 { fn __init__() { } }
     fn main() -> int {
       x: int? = None;
       bump(x); bump(x);
@@ -429,25 +429,25 @@ TEST(OptionalPrimitive, InoutAndViewOptionals) {
 TEST(OptionalPrimitive, GenericArgumentsAndOptionalOfTypeParameter) {
   LeakGuard g;
   auto r = compileAndRun(R"pkn(import ::io;
-    class Cell<T: Copyable> {
+    class Cell<T is Copyable> {
       v: T;
       fn get() -> T { return self.v; }
     }
 
-    impl Cell<T> {
+    implement Cell<T> {
       fn __init__(x: T) { self.v = x; }
     }
-    class Slot<T: Copyable> {
+    class Slot<T is Copyable> {
       v: T?;
       fn put(x: T) { self.v = x; }
       fn take() -> T? { r = self.v; self.v = None; return r; }
     }
 
-    impl Slot<T> {
+    implement Slot<T> {
       fn __init__() { }
     }
     fn wrap<T>(x: T) -> T? { return x; }
-    fn orElse<T: Copyable>(o: T?, d: T) -> T { match o { v: T { return v; } None { return d; } } }
+    fn orElse<T is Copyable>(o: T?, d: T) -> T { match o { v: T { return v; } None { return d; } } }
     fn main() -> int {
       c: mutable = Cell<int?>(None);
       io::println(c.get());
@@ -546,7 +546,7 @@ TEST(OptionalPrimitive, TuplesHoldOptionalsInline) {
 TEST(OptionalPrimitive, GenericStackPopsAnOptional) {
   LeakGuard g;
   auto r = compileAndRun(R"pkn(import ::io;
-    class Stack<T: Copyable> {
+    class Stack<T is Copyable> {
       items: T[8];
       n: int;
       fn push(x: T) {
@@ -560,19 +560,19 @@ TEST(OptionalPrimitive, GenericStackPopsAnOptional) {
       }
     }
 
-    impl Stack<T> {
+    implement Stack<T> {
       fn __init__(fill: T) {
         self.items = [fill; 8];
         self.n = 0;
       }
     }
-    class Slots<T: Copyable> {
+    class Slots<T is Copyable> {
       s: T?[3];
       fn put(i: int, x: T) { self.s[i] = x; }
       fn get(i: int) -> T? { return self.s[i]; }
     }
 
-    impl Slots<T> {
+    implement Slots<T> {
       fn __init__() { self.s = [None, None, None]; }
     }
     fn main() -> int {

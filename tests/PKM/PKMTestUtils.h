@@ -89,8 +89,9 @@ inline Interface sampleInterface() {
   vec.OriginModule = "geometry::vec";
   i.Classes = {vec, shape};
   i.Enums.push_back({"Color", {"Red", "Green"}, true, "geometry::shapes", {}});
-  // A struct: its fields, its `__init__` and its `impl` methods (`sum` a
-  // `view fn` from an `impl` block: flags 0x6), and its constructor function.
+  // A struct: its fields, its `__init__` and its `implement` methods (`sum` a
+  // `view fn` from an `implement` block: flags 0x6), and its constructor
+  // function.
   StructRec point;
   point.Name = "Point";
   point.OriginModule = "geometry::shapes";

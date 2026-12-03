@@ -218,7 +218,7 @@ class Task {
   }
 }
 
-impl Task {
+implement Task {
   fn __init__(title: Str, priority: Priority) {
     self.title = move title;
     self.done = False;
@@ -304,12 +304,12 @@ A type arm matches **only** when the object's runtime class is *exactly* that cl
 subclass does **not** match a base-class arm:
 
 ```pkn
-class Animal {}
-impl Animal { fn __init__() {} }
-class Dog : Animal {}
-impl Dog { fn __init__() { __super__(); } }
-class Labrador : Dog {}
-impl Labrador { fn __init__() { __super__(); } }
+class Animal;
+implement Animal { fn __init__() {} }
+class Dog extends Animal;
+implement Dog { fn __init__() { __super__(); } }
+class Labrador extends Dog;
+implement Labrador { fn __init__() { __super__(); } }
 
 e: Animal = Labrador();
 match e {
@@ -347,7 +347,7 @@ only run in that moment. Name the concrete subclasses instead, or call a virtual
 
 ```pkn
 class Shape { view fn area() -> float; }
-class Square : Shape {
+class Square extends Shape {
   side: float;
   view fn area() -> float { return self.side * self.side; }
 }
@@ -416,7 +416,7 @@ subject's object in place, match on a `mutable` variable or field with an `inout
 import ::io;
 
 class Animal { n: int; }
-class Dog : Animal { }
+class Dog extends Animal;
 
 fn keep(d: Dog) -> int { return d.n; }
 fn show(d: view Dog) -> int { return d.n; }
@@ -444,7 +444,7 @@ Output:
 
 ```pkn
 class Animal { n: int; }
-class Dog : Animal { }
+class Dog extends Animal;
 
 fn keep(d: Dog) -> int { return d.n; }
 
@@ -503,7 +503,7 @@ Dog'`).
 import ::io;
 
 class Animal { n: int; }
-class Dog : Animal { }
+class Dog extends Animal;
 
 fn main() -> int {
   let s: shared Animal = Dog(1);
@@ -532,7 +532,7 @@ Output:
 
 ```pkn
 class Animal { n: int; }
-class Dog : Animal { }
+class Dog extends Animal;
 
 fn main() -> int {
   let s: shared Animal = Dog(1);
@@ -617,9 +617,9 @@ binding's last use in the arm, or when the arm ends before then, whichever way i
 import ::io;
 
 class Animal { n: int; }
-impl Animal { fn __init__(n: int) { self.n = n; } }
-class Dog : Animal {}
-impl Dog { fn __init__(n: int) { __super__(n); } }
+implement Animal { fn __init__(n: int) { self.n = n; } }
+class Dog extends Animal;
+implement Dog { fn __init__(n: int) { __super__(n); } }
 
 fn main() -> int {
   a: mutable Animal = Dog(1);

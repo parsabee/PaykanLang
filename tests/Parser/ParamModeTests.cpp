@@ -35,7 +35,7 @@ TEST(ParamMode, ModesOnFunctionsMethodsAndConstructors) {
       fn add(to: inout int, k: view int) -> int { return k; }
     }
 
-    impl Counter {
+    implement Counter {
       fn __init__(start: view int) { self.n = start; }
     }
     fn main() -> int { return 0; }
@@ -101,7 +101,7 @@ TEST(ParamMode, ModeBeforeTheNameShowsTheFix) {
       {"fn f(inout x: int) { }", "write 'x: inout int'"},
       {"fn f(n: int, view p: Point) { }", "write 'p: view Point'"},
       {"fn f(view xs: int[]) { }", "write 'xs: view int[]'"},
-      {"class C {}\nimpl C { fn __init__(inout s: int) { } }",
+      {"class C;\nimplement C { fn __init__(inout s: int) { } }",
        "write 's: inout int'"},
       {"fn f(inout) { }", "write 'x: inout int'"},
   };
@@ -191,7 +191,7 @@ TEST(ViewFn, MarksAMethod) {
   EXPECT_NE(ast.find("FuncDecl <4:7-4:46> view 'get' ->\n"), std::string::npos)
       << ast;
 
-  for (const char *src : {"view class C { }\nfn main() -> int { return 0; }",
+  for (const char *src : {"view class C;\nfn main() -> int { return 0; }",
                           "class C { view n: int; }\nfn main() -> int { "
                           "return 0; }"}) {
     auto [bad, _] = parse(src);

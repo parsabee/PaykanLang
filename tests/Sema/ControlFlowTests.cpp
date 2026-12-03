@@ -429,8 +429,8 @@ TEST(ControlFlow, WhileTrueWithoutBreakAlwaysReturns) {
         n += 1;
       }
     }
-    class C {}
-    impl C {
+    class C;
+    implement C {
       fn __init__() {}
       view fn m(n: int) -> int { while True { if n > 0 { return n; } n += 1; } }
     }

@@ -58,8 +58,8 @@ fn twice(f: (int) -> int) -> (int) -> int { return fn(x: int) -> int { return f(
 class Button { label: Str; onClick: (Str) -> void; }
 struct Op { name: Str; run: (int, int) -> int; }
 class Box<T> { v: T; view fn get() -> view T { return self.v; } }
-impl Box<T> { fn __init__(v: T) { self.v = move v; } }
-impl Op { static fn plus() -> (int, int) -> int { return fn(a: int, b: int) -> int { return a + b; }; } }
+implement Box<T> { fn __init__(v: T) { self.v = move v; } }
+implement Op { static fn plus() -> (int, int) -> int { return fn(a: int, b: int) -> int { return a + b; }; } }
 fn bump(n: inout int) { n = n + 1; }
 fn main() -> int {
   n = 10;
@@ -147,7 +147,7 @@ TEST(FunctionType, QualifiedNamesThatAreNotValues) {
   auto r = semaCheck(R"(import ::io;
 import ::collections as col;
 class C { x: int; }
-impl C { static fn make() -> C { return C(1); } }
+implement C { static fn make() -> C { return C(1); } }
 fn g<T>(x: T) -> T => x;
 fn main() -> int {
   a = io::println;
@@ -268,7 +268,7 @@ class C {
   fn good() -> () -> int { return fn() -> int { return self.x; }; }
   fn change() -> () -> void { return fn() { self.x = self.x + 1; }; }
 }
-impl P { fn m() -> () -> int { return fn() -> int { return self.x; }; } }
+implement P { fn m() -> () -> int { return fn() -> int { return self.x; }; } }
 fn f(v: view Str, k: inout int, xs: view int[]) -> () -> int {
   loc: view = v;
   g = fn() -> int { return v.len(); };
@@ -374,8 +374,8 @@ fn main() -> int {
 
 TEST(FunctionType, NotAnObjectNorShowNorHashable) {
   auto r = semaCheck(R"(import ::io;
-fn show<T: Showable>(x: view T) -> Str { return x.toString(); }
-fn hashOf<T: Hashable>(x: view T) -> int { return x.hash(); }
+fn show<T is Showable>(x: view T) -> Str { return x.toString(); }
+fn hashOf<T is Hashable>(x: view T) -> int { return x.hash(); }
 fn main() -> int {
   f = fn() -> int { return 1; };
   g = f;
@@ -425,9 +425,9 @@ fn mapAll<T, U>(xs: view T[], f: (view T) -> U) -> U {
   return f(xs[0]);
 }
 class Handler<T> { on: (T) -> T; }
-impl Handler<T> { fn __init__(on: (T) -> T) { self.on = move on; } view fn run(x: T) -> T { return self.on(move x); } }
+implement Handler<T> { fn __init__(on: (T) -> T) { self.on = move on; } view fn run(x: T) -> T { return self.on(move x); } }
 class Box<T> { v: T; view fn same(o: view T) -> bool { return self.v == o; } }
-impl Box<T> { fn __init__(v: T) { self.v = move v; } }
+implement Box<T> { fn __init__(v: T) { self.v = move v; } }
 fn main() -> int {
   n = mapAll([1, 2], fn(x: view int) -> int { return x + 1; });
   h = Handler(fn(s: Str) -> Str { return s + "!"; });
@@ -513,14 +513,14 @@ fn main() -> int {
 
 // A function value is Copyable (#369): its copies share its closure, so it is
 // copied, captured, stored and cloned as a number is, and meets a
-// `T: Copyable` bound, alone or in a struct, a tuple or an array.  A
+// `T is Copyable` bound, alone or in a struct, a tuple or an array.  A
 // function type takes no qualifier.
 TEST(FunctionType, ValuesAreCopyable) {
   auto ok = semaCheck(R"(
 struct Op { name: int; f: (int) -> int; }
 fn square(x: int) -> int { return x * x; }
 fn twice(f: (int) -> int) -> (int) -> int { return fn(x: int) -> int { return f(f(x)); }; }
-fn both<T: Copyable>(x: T) -> (T, T) { return (x, x); }
+fn both<T is Copyable>(x: T) -> (T, T) { return (x, x); }
 fn main() -> int {
   n = 2;
   let add = fn(x: int) -> int { return x + n; };

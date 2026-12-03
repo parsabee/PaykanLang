@@ -43,7 +43,7 @@ class Holder {
   node: shared Node?;
 }
 
-impl Node {
+implement Node {
   /// Lends `self` on, and returns it: neither takes a reference of its own.
   view fn relay() -> view Node { io::print(label(self) + " "); return self; }
 }
@@ -75,7 +75,7 @@ class Walker {
   log: Str;
 }
 
-impl Walker {
+implement Walker {
   fn note(n: shared Node)      { self.log = self.log + n.name + ";"; }
 
   fn go(n: shared Node) -> Str { self.at = n; return " -> " + self.at.name; }

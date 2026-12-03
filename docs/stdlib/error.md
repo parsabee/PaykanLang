@@ -113,7 +113,7 @@ struct's initializer, `err::Status(err::Code::InvalidArgument, "out of range")` 
 `Str` literal for `msg` is fine, or `None`), or by [`none`](#none) and
 [`fromErrno`](#fromerrno). Two errors are `==` when their codes and messages are.
 
-`Status` implements the builtin trait `Raisable` (`impl Raisable for Status {}`), so a
+`Status` implements the builtin trait `Raisable` (`struct Status is Raisable`), so a
 program's function can raise one and declare it in its result, `-> int ! err::Status`, and
 its callers `try` or `match` it like any error ([Errors](../language/20-errors.md)).
 

@@ -36,7 +36,7 @@ class Buffer<T> {
   fn shrink(by: int) { _bufferShrink<T>(self.__data, by); }
 }
 
-impl Buffer<T> {
+implement Buffer<T> {
   fn __init__() { self.__data = _bufferNew<T>(3); }
 }
 )";
@@ -91,10 +91,10 @@ TEST(Buffer, HoldsReferences) {
       x: int;
     }
 
-    impl P {
+    implement P {
       fn __init__(x: int) { self.x = x; }
     }
-    impl Cloneable for P {}
+    implement Cloneable for P;
     fn main() -> int {
       s: mutable = Buffer<Str>();
       s.set(0, "a");
@@ -198,7 +198,7 @@ TEST(Buffer, HoldsTuples) {
       v: int;
       view fn toString() -> Str { return "N" + Str<int>(self.v); }
     }
-    impl Node { fn __init__(v: int) { self.v = v; } }
+    implement Node { fn __init__(v: int) { self.v = v; } }
     fn opt(o: view int?) -> Str {
       match o { v: int { return Str<int>(v); } None { return "-"; } }
     }
@@ -365,7 +365,7 @@ class Tracked {
   id: int;
   home: weak mutable Holder?;
 }
-impl Tracked {
+implement Tracked {
   fn __deinit__() {
     match self.home {
       h: Holder { io::println("drop " + Str(self.id) + ": slot 0 holds " + Str(h.items.at(0).id) + " of " + Str(h.items.len())); }
@@ -436,7 +436,7 @@ TEST(Buffer, AStructWithADeinitIsTheRuntimesToStore) {
 native fn bNew<T>(n: int) -> Obj = "PaykanBuffer_new";
 native fn bSet<T>(b: inout Obj, i: int, v: view T) = "PaykanBuffer_set";
 struct Guard { id: int; }
-impl Guard {
+implement Guard {
   fn __deinit__() { io::println("guard " + Str(self.id)); }
 }
 fn main() -> int {
@@ -476,7 +476,7 @@ class Tracked {
   act: int;
   home: weak mutable Holder?;
 }
-impl Tracked {
+implement Tracked {
   fn __deinit__() {
     match self.home {
       h: Holder {
@@ -578,7 +578,7 @@ TEST(Buffer, AStructOfTheNameAndShapeIsTheProgramsOwn) {
   auto r = compileAndRun(R"pkn(import ::io;
 class Thing { n: int; }
 struct Buffer<T> { __data: Obj; }
-impl Buffer<T> {
+implement Buffer<T> {
   view fn at(i: unsigned) -> int { return 7; }
   view fn get(i: unsigned) -> int { return 8; }
   view fn len() -> unsigned { return 3; }
@@ -609,7 +609,7 @@ TEST(Buffer, AStructOfAModuleOfTheProgramIsTheProgramsOwn) {
   std::ofstream(dir / "memory.pkn") << R"pkn(
 class Thing { n: int; }
 struct Buffer<T> { __data: Obj; }
-impl Buffer<T> {
+implement Buffer<T> {
   view fn at(i: unsigned) -> int { return 7; }
   view fn get(i: unsigned) -> int { return 8; }
   view fn len() -> unsigned { return 3; }
@@ -655,12 +655,12 @@ class Holder {
   __data: mem::Buffer<int>;
   other: mem::Buffer<int>;
 }
-impl Holder {
+implement Holder {
   view fn value() -> view mem::Buffer<int> { return self.other; }
   fn get() -> inout mem::Buffer<int> { return self.other; }
 }
 class Box<T> { __data: mem::Buffer<T>; }
-impl Box<T> {
+implement Box<T> {
   fn get() -> inout mem::Buffer<T> {
     let e = self.__data.shrink(1);
     return self.__data;
@@ -717,7 +717,7 @@ TEST(Buffer, AnIndexThatReplacesTheBufferReadsTheOneItHad) {
   auto r = compileAndRun(R"pkn(import ::io;
 import ::memory as mem;
 class Own { buf: mem::Buffer<int>; }
-impl Own {
+implement Own {
   fn reset(n: unsigned) -> unsigned {
     nb = mem::Buffer<int>();
     let e = nb.push(7);
@@ -727,7 +727,7 @@ impl Own {
   view fn readVia(other: shared mutable Own) -> int { return self.buf.get(other.reset(1)); }
 }
 class Holder { bx: mem::Box<mem::Buffer<int>>; }
-impl Holder {
+implement Holder {
   fn replace() -> unsigned {
     nb = mem::Buffer<int>();
     let e = nb.push(7);
@@ -862,7 +862,7 @@ TEST(Buffer, AParallelForsReadsOfItsBufferLoseNoCount) {
   auto r = compileAndRun(R"pkn(import ::io;
 import ::memory as mem;
 class Own { buf: mem::Buffer<int>; }
-impl Own {
+implement Own {
   fn reset() -> unsigned {
     nb = mem::Buffer<int>();
     let e = nb.push(7);

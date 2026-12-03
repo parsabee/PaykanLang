@@ -44,7 +44,7 @@ TEST(OptionalPrimitive, EveryPrimitiveWidensAndTakesNone) {
 TEST(OptionalPrimitive, ParamsReturnsFieldsArraysTuples) {
   expectOk(R"(
     class H { n: int?; c: char?; }
-    impl H { fn __init__() { } }
+    implement H { fn __init__() { } }
     fn half(n: int) -> int? { if n % 2 != 0 { return None; } return n / 2; }
     fn take(x: float?) -> bool { return x == None; }
     fn main() -> int {
@@ -119,8 +119,8 @@ TEST(OptionalPrimitive, ViewIsNotConvertedToAnOptional) {
               "'v' is a 'view' parameter; a 'view' is not converted, and 'o' "
               "is a 'view int?'");
   expectError(R"(
-    class N {}
-    impl N { fn __init__() { } }
+    class N;
+    implement N { fn __init__() { } }
     fn take(o: view N?) { }
     fn pass(n: view N) { take(n); }
     fn main() -> int { return 0; }
@@ -144,9 +144,9 @@ TEST(OptionalPrimitive, ViewIsNotConvertedToAnOptional) {
 TEST(OptionalPrimitive, GenericsInstantiateWithOptionalPrimitives) {
   expectOk(R"(
     class Cell<T> { v: T; }
-    impl Cell<T> { fn __init__(x: T) { self.v = move x; } }
+    implement Cell<T> { fn __init__(x: T) { self.v = move x; } }
     class Slot<T> { v: T?; fn put(x: T) { self.v = move x; } }
-    impl Slot<T> { fn __init__() { } }
+    implement Slot<T> { fn __init__() { } }
     fn wrap<T>(x: T) -> T? { return x; }
     fn main() -> int {
       c: mutable = Cell<int?>(None);

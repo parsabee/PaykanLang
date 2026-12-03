@@ -50,8 +50,10 @@ public:
       funcDecl(*d);
     for (auto *d : tu.getTraitDecls())
       traitDecl(*d);
+    // The blocks of the `is` lists, which Sema adds, are their lists'.
     for (auto *d : tu.getImplDecls())
-      implDecl(*d);
+      if (!d->isListEntry())
+        implDecl(*d);
     close();
     OS << ")\n";
     return Error.empty();
@@ -130,6 +132,7 @@ private:
     // A generic enum's type parameters, `enum Option<T> { ... }`.
     if (d.isGeneric())
       typeParams(d.getTypeParams(), d.getTypeParamBounds());
+    traitList(d.getTraits());
     for (size_t i = 0; i < d.getNumVariants(); ++i) {
       // A variant with fields is (variant "Name" (var ...)...).
       if (d.getPayload(i).empty()) {
@@ -163,11 +166,22 @@ private:
     close();
   }
 
+  /// A declaration's `is` list, `(is TYPE...)`, when it has one.
+  void traitList(const std::vector<Type *> &list) {
+    if (list.empty())
+      return;
+    open("is");
+    for (const Type *t : list)
+      type(t);
+    close();
+  }
+
   void classDecl(const ClassDecl &d) {
     open("class", &d);
     str(d.getName());
     str(d.getSuperClassName());
     typeParams(d.getTypeParams(), d.getTypeParamBounds());
+    traitList(d.getTraits());
     open("fields");
     for (const VarDecl *f : d.getFields())
       varDecl(*f);
@@ -188,6 +202,7 @@ private:
     open("struct", &d);
     str(d.getName());
     typeParams(d.getTypeParams(), d.getTypeParamBounds());
+    traitList(d.getTraits());
     open("fields");
     for (const VarDecl *f : d.getFields())
       varDecl(*f);

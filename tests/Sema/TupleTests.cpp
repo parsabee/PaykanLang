@@ -257,12 +257,12 @@ TEST(Tuple, PrintedAndShown) {
 
 TEST(Tuple, SatisfiesAShowBound) {
   auto r = semaCheck(R"(
-    fn show<T: Showable>(x: view T) -> Str { return x.toString(); }
-    class Box<T: Showable> {
+    fn show<T is Showable>(x: view T) -> Str { return x.toString(); }
+    class Box<T is Showable> {
       item: T;
       view fn text() -> Str { return self.item.toString(); }
     }
-    impl Box<T> { fn __init__(v: T) { self.item = move v; } }
+    implement Box<T> { fn __init__(v: T) { self.item = move v; } }
     fn main() -> int {
       s: Str = show((1, "a"));
       s2: Str = show(((1, 'c'), 2.5));
@@ -276,10 +276,10 @@ TEST(Tuple, SatisfiesAShowBound) {
 
 TEST(Tuple, RefElementCovariance) {
   auto r = semaCheck(R"(
-    class A {}
-    impl A { fn __init__() {} }
-    class B : A {}
-    impl B { fn __init__() { __super__(); } }
+    class A;
+    implement A { fn __init__() {} }
+    class B extends A;
+    implement B { fn __init__() { __super__(); } }
     fn main() -> int {
       t: (int, A) = (1, B());
       u: (int, Obj) = (1, "s");
@@ -293,10 +293,10 @@ TEST(Tuple, RefElementCovariance) {
 // Covariance goes through nested tuples element by element.
 TEST(Tuple, NestedRefElementCovariance) {
   auto r = semaCheck(R"(
-    class A {}
-    impl A { fn __init__() {} }
-    class B : A {}
-    impl B { fn __init__() { __super__(); } }
+    class A;
+    implement A { fn __init__() {} }
+    class B extends A;
+    implement B { fn __init__() { __super__(); } }
     fn take(t: ((Obj, int), int)) -> int { return t.1; }
     fn main() -> int {
       nn: ((Str, int), int) = (("a", 1), 2);
@@ -421,7 +421,7 @@ TEST(Tuple, AsFieldParamReturnAndArrayElement) {
       fn get() -> (int, Str) { return self.pair.clone(); }
     }
 
-    impl Holder {
+    implement Holder {
       fn __init__(p: (int, Str)) { self.pair = move p; }
     }
     fn swap(p: (int, Str)) -> (Str, int) { return (p.1.clone(), p.0); }
@@ -488,7 +488,7 @@ TEST(Tuple, MatchArmOnTupleRejected) {
 TEST(Tuple, TupleIsAnOrdinaryClassName) {
   auto r = semaCheck(R"(
     class Tuple { x: int; }
-    impl Tuple { fn __init__() { self.x = 1; } }
+    implement Tuple { fn __init__() { self.x = 1; } }
     fn main() -> int {
       t: Tuple = Tuple();
       p: (Tuple, int) = (move t, 1);
@@ -519,11 +519,11 @@ TEST(Tuple, ViewOfPlainValuesCanBeCopiedOut) {
 
 TEST(Tuple, ViewHoldingReferencesCannotBeStored) {
   const std::string decls = R"(
-    class Node {}
-    impl Node { fn __init__() {} }
+    class Node;
+    implement Node { fn __init__() {} }
     fn first<T>(xs: view T[]) -> view T { return xs[0]; }
     class H { t: (Str, Node); }
-    impl H { fn __init__() { self.t = ("a", Node()); } }
+    implement H { fn __init__() { self.t = ("a", Node()); } }
   )";
   const std::string refs = "refs: (Str, Node)[2] = [(\"a\", Node()), "
                            "(\"b\", Node())];\n";
@@ -589,14 +589,14 @@ TEST(Tuple, ModuleRoundTripOfTupleSignatures) {
   std::filesystem::remove_all(tmp);
   writeFile(tmp, "geo.pkn", R"(
 class Pt { x: int; y: int; }
-impl Pt { fn __init__(x: int, y: int) { self.x = x; self.y = y; } }
+implement Pt { fn __init__(x: int, y: int) { self.x = x; self.y = y; } }
 class Bag {
   pair: (int, Str);
   fn get() -> (int, Str) { return self.pair.clone(); }
   fn nested() -> (Pt, (int, Str)) { return (Pt(1, 2), self.pair.clone()); }
 }
 
-impl Bag {
+implement Bag {
   fn __init__() { self.pair = (1, "one"); }
 }
 fn divmod(a: int, b: int) -> (int, int) { return (a / b, a % b); }

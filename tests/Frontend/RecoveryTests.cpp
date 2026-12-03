@@ -301,13 +301,13 @@ TEST(Recovery, UnclosedBlocksAtEndOfFileAreOneError) {
 // is.  The parse stopped at the `<`, so the body's errors went unreported.
 TEST(Recovery, AGenericSuperclassStillParsesTheBody) {
   auto r = parse("class Half<T> { v: T; }\n"
-                 "class Full : Half<int> {\n" // 2
-                 "  w int;\n"                 // 3
+                 "class Full extends Half<int> {\n" // 2
+                 "  w int;\n"                       // 3
                  "  fn f() -> int { return ; }\n"
                  "  fn g( { }\n" // 5
                  "}\n"
-                 "class Wrap<T> : Half<(T, T)> { w: T; }\n" // 7
-                 "fn main() -> int { x = ; return 0; }\n"); // 8
+                 "class Wrap<T> extends Half<(T, T)> { w: T; }\n" // 7
+                 "fn main() -> int { x = ; return 0; }\n");       // 8
   EXPECT_EQ(r.Errors, 5u) << r.Text;
   EXPECT_EQ(errorLines(r), (std::vector<size_t>{2, 3, 5, 7, 8})) << r.Text;
   EXPECT_EQ(r.Diags[0].Message, paykan::frontend::kGenericSuperclass);

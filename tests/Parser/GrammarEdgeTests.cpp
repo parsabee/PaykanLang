@@ -161,7 +161,7 @@ TEST(GrammarEdge, SubscriptComparisonIsNotAGenericCall) {
 // expression parser sees them; where the speculation for a generic call
 // finds no `(` or `::` after its `>`, it rewinds, and the `>>` is a shift.
 TEST(GrammarEdge, ShiftRightNextToGenerics) {
-  auto [ok, driver] = parse("fn best<T: Cmp<T>>(x: T) -> T { return x; }\n"
+  auto [ok, driver] = parse("fn best<T is Cmp<T>>(x: T) -> T { return x; }\n"
                             "fn main() -> int {\n"
                             "  b: Box<Box<int>> = mk();\n"
                             "  c = id<Box<Box<int>>>(a);\n"

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Parsa Bagheri
 // SPDX-License-Identifier: Apache-2.0
 // Sema tests: generic methods and generic `static fn`s (#353): a method of
-// an `impl` block, or a `static fn`, with type parameters of its own.
+// an `implement` block, or a `static fn`, with type parameters of its own.
 
 #include "TestUtils.h"
 #include <gtest/gtest.h>
@@ -9,45 +9,45 @@
 using namespace paykan::test;
 
 // A generic method's or generic `static fn`'s type parameters are its own:
-// no name twice, none a type's, none its `impl` block's.  Their bounds are
+// no name twice, none a type's, none its `implement` block's.  Their bounds are
 // checked where they are declared, and may name the block's parameters.  A
 // public one's written signature names no type private to the module.
 TEST(GenericMethods, TypeParametersAreTheMembersOwn) {
   auto r = semaCheck(R"pkn(class Box<T> { v: T; }
-impl Box<T> {
+implement Box<T> {
   fn a<U, U>(x: U) -> int { return 1; }
   fn b<Str>(x: Str) -> int { return 1; }
   fn c<T>(x: T) -> int { return 1; }
   static fn d<T>(x: T) -> int { return 1; }
 }
 class P { x: int; }
-impl P {
+implement P {
   fn a<U, U>(x: U) -> int { return 1; }
   fn b<P>(x: int) -> int { return 1; }
   static fn c<V, V>(x: V) -> int { return 1; }
 }
 struct S { x: int; }
-impl S {
+implement S {
   fn a<S>(x: int) -> int { return 1; }
 }
 trait Keyed<Q> { view fn key() -> Q; }
 class W<T> { v: T; }
-impl W<T> {
-  view fn a<U: Nope>(x: view U) -> int { return 1; }
-  static fn b<U: P>(x: view U) -> int { return 1; }
-  view fn c<U: Keyed<T>>(x: view U) -> T { return x.key(); }
+implement W<T> {
+  view fn a<U is Nope>(x: view U) -> int { return 1; }
+  static fn b<U is P>(x: view U) -> int { return 1; }
+  view fn c<U is Keyed<T>>(x: view U) -> T { return x.key(); }
 }
 struct _Loc { n: int; }
 class _Own { n: int; }
 class Pub { n: int; }
-impl Pub {
+implement Pub {
   view fn leak<U>(u: view U) -> _Loc { return _Loc(self.n); }
   view fn take<U>(u: view U, l: (_Loc, int)) -> int { return self.n; }
   static fn made<U>(u: view U) -> _Loc? { return None; }
   view fn __hidden<U>(u: view U) -> _Loc { return _Loc(self.n); }
   view fn fine<_U>(u: view _U) -> int { return self.n; }
 }
-impl _Own {
+implement _Own {
   view fn fine<U>(u: view U) -> _Loc { return _Loc(self.n); }
 }
 fn main() -> int { return 0; }
@@ -59,9 +59,9 @@ fn main() -> int { return 0; }
            ":4:3: error: type parameter 'Str' of generic method 'b' shadows a "
            "type of the same name",
            ":5:3: error: type parameter 'T' of generic method 'c' shadows type "
-           "parameter 'T' of the 'impl' block for 'Box'",
+           "parameter 'T' of the 'implement' block for 'Box'",
            ":6:10: error: type parameter 'T' of generic function 'Box::d' "
-           "shadows type parameter 'T' of the 'impl' block for 'Box'",
+           "shadows type parameter 'T' of the 'implement' block for 'Box'",
            ":10:3: error: duplicate type parameter 'U' in generic method 'a'",
            ":11:3: error: type parameter 'P' of generic method 'b' shadows a "
            "type of the same name",
@@ -78,12 +78,12 @@ fn main() -> int { return 0; }
            ":31:10: error: function 'Pub::made' is public but its result names "
            "the private type '_Loc'; make the function private or the type "
            "public",
-           ":21:16: error: unknown trait 'Nope'",
-           ":22:18: error: 'P' is not a trait",
+           ":21:18: error: unknown trait 'Nope'",
+           ":22:20: error: 'P' is not a trait",
        })
     EXPECT_NE(r.Diagnostics.find(want), std::string::npos) << want << "\n"
                                                            << r.Diagnostics;
-  // `U: Keyed<T>` names the block's `T`; a private member, a type
+  // `U is Keyed<T>` names the block's `T`; a private member, a type
   // parameter named like a private type and a private type's member
   // are no public surface.
   for (const char *line : {":23:", ":32:", ":33:", ":36:"})
@@ -96,7 +96,7 @@ fn main() -> int { return 0; }
 TEST(GenericMethods, ACallNamesAnInstantiation) {
   auto r = semaCheck(R"pkn(import ::io;
 class P { x: int; cb: (int) -> int; }
-impl P {
+implement P {
   fn get() -> int { return self.x; }
   view fn map<U>(f: (view int) -> U) -> U { return f(self.x); }
   view fn same<A>(a: view A, b: view A) -> int { return 1; }
@@ -164,31 +164,31 @@ fn main() -> int {
                                                            << r.Diagnostics;
 }
 
-// A generic method is an `impl` method: nothing overrides it, and its name
+// A generic method is an `implement` method: nothing overrides it, and its name
 // is taken in its type and in the classes derived from it, whichever of
 // the two is declared first.
 TEST(GenericMethods, TheNameIsTakenLikeAnImplMethods) {
   auto r = semaCheck(R"pkn(class Shape { view fn area() -> float; }
-impl Shape {
+implement Shape {
   view fn measured<U>(unit: view U) -> float { return self.area(); }
   static fn unit<U>(u: view U) -> int { return 1; }
 }
-class Square : Shape {
+class Square extends Shape {
   side: float;
   view fn area() -> float { return self.side; }
   view fn measured(k: int) -> int { return k; }
   view fn unit() -> int { return 1; }
 }
-class Round : Shape { view fn area() -> float { return 1.0; } }
-impl Round {
+class Round extends Shape { view fn area() -> float { return 1.0; } }
+implement Round {
   fn measured() -> int { return 1; }
 }
-class Tri : Shape { view fn area() -> float { return 1.0; } }
-impl Tri {
+class Tri extends Shape { view fn area() -> float { return 1.0; } }
+implement Tri {
   fn measured<V>(v: view V) -> int { return 1; }
 }
 class One { n: int; }
-impl One {
+implement One {
   view fn m<U>(u: view U) -> int { return 1; }
   view fn m() -> int { return 2; }
   view fn k() -> int { return 2; }
@@ -202,13 +202,13 @@ impl One {
   static fn t<U>(u: view U) -> int { return 1; }
 }
 struct V { n: int; }
-impl V {
+implement V {
   view fn m<U>(u: view U) -> int { return 1; }
   view fn m() -> int { return 2; }
   view fn toString<U>(u: view U) -> Str { return ""; }
 }
 class G<T> { v: T; view fn body() -> int { return 1; } }
-impl G<T> {
+implement G<T> {
   view fn body<U>(u: view U) -> int { return 1; }
   view fn twice<U>(u: view U) -> int { return 1; }
   view fn twice() -> int { return 1; }
@@ -218,7 +218,8 @@ fn main() -> int { let g = G<int>(1); return 0; }
   EXPECT_FALSE(r.Ok);
   EXPECT_EQ(r.ErrorCount, 13u) << r.Diagnostics;
   for (const char *want : {
-           ":9:3: error: method 'measured' of 'Shape' is declared in an 'impl' "
+           ":9:3: error: method 'measured' of 'Shape' is declared in an "
+           "'implement' "
            "block and cannot be overridden",
            ":14:3: error: class 'Round' already has a method 'measured' (from "
            "'Shape')",
@@ -247,12 +248,12 @@ fn main() -> int { let g = G<int>(1); return 0; }
 // by 'Obj'.
 TEST(GenericMethods, AReservedNameIsRefusedInEachInstance) {
   auto r = semaCheck(R"pkn(struct S<T> { v: T; }
-impl S<T> {
+implement S<T> {
   fn destroy<U>() {}
   static fn __walk<U>() {}
 }
 class C<T> { v: T; }
-impl C<T> {
+implement C<T> {
   fn __walk<U>() {}
   static fn destroy<U>() {}
 }
@@ -296,11 +297,11 @@ fn main() -> int {
 // generic.  One that was not generic is `not generic` with them, as before.
 TEST(GenericMethods, AReservedNameOfABlockThatJoinsLateIsRefusedToo) {
   auto r = semaCheck(R"pkn(class H<T> { n: T?; }
-impl H<T: Sendable> { static fn destroy<U>() {} }
+implement H<T is Sendable> { static fn destroy<U>() {} }
 struct S<T> { n: int; }
-impl S<T: Sendable> { static fn destroy<U>() {} }
+implement S<T is Sendable> { static fn destroy<U>() {} }
 class K<T> { n: T?; }
-impl K<T: Sendable> { static fn destroy() {} }
+implement K<T is Sendable> { static fn destroy() {} }
 class Node<T> { k: int; h: H<Node<T>>?; s: S<Node<T>>?; c: K<Node<T>>?; }
 fn main() -> int {
   let n = Node<int>(1, None, None, None);
@@ -319,10 +320,10 @@ fn main() -> int {
       "' is reserved for the compiler-generated destructor and cannot be "
       "declared in ";
   for (const std::string &want : {
-           ":2:30: error: 'destroy" + destroy + "class 'H<Node<int>>'\n",
-           ":4:30: error: 'destroy" + destroy +
+           ":2:37: error: 'destroy" + destroy + "class 'H<Node<int>>'\n",
+           ":4:37: error: 'destroy" + destroy +
                "struct 'S<Node<int>>' (a struct has none)\n",
-           ":6:30: error: 'destroy" + destroy + "class 'K<Node<int>>'\n",
+           ":6:37: error: 'destroy" + destroy + "class 'K<Node<int>>'\n",
            std::string(":14:3: error: 'K<Node<int>>::destroy' is not generic "
                        "and takes no type arguments\n"),
        })
@@ -334,14 +335,14 @@ fn main() -> int {
 TEST(GenericMethods, MeetNoTraitRequirement) {
   auto r = semaCheck(R"pkn(trait Mapper { view fn map(n: int) -> int; }
 class Box<T> { v: T; }
-impl Box<T> {
+implement Box<T> {
   view fn map<U>(u: view U) -> int { return 1; }
 }
-impl Mapper for Box<T> {}
+implement Mapper for Box<T>;
 class Q { x: int; }
-impl Q { view fn map<U>(u: view U) -> int { return 1; } }
-impl Mapper for Q {}
-fn use<M: Mapper>(m: view M) -> int { return m.map(1); }
+implement Q { view fn map<U>(u: view U) -> int { return 1; } }
+implement Mapper for Q;
+fn use<M is Mapper>(m: view M) -> int { return m.map(1); }
 fn main() -> int { let b = Box<int>(1); return 0; }
 )pkn");
   EXPECT_FALSE(r.Ok);
@@ -363,7 +364,7 @@ fn main() -> int { let b = Box<int>(1); return 0; }
 TEST(GenericMethods, ABodyIsCheckedPerInstantiation) {
   auto r = semaCheck(R"pkn(import ::io;
 class Box<T> { v: T; }
-impl Box<T> {
+implement Box<T> {
   view fn bad<U>(u: view U) -> int { y = U; let z = U(); return u.nope(); }
   view fn never<U>(u: view U) -> int { return u.nope(); }
   view fn nest<U>(u: view U) -> int { return self.nest<(U, U)>((u, u)); }
@@ -400,12 +401,12 @@ fn main() -> int {
 TEST(GenericMethods, StaticFnsAreGenericToo) {
   auto r = semaCheck(R"pkn(import ::io;
 class Box<T> { v: T; }
-impl Box<T> {
+implement Box<T> {
   static fn of(v: T) -> Box<T> { return Box<T>(move v); }
   static fn withTag<U>(v: T, tag: U) -> (Box<T>, U) { return (Box<T>(move v), move tag); }
 }
 class Point { x: int; }
-impl Point {
+implement Point {
   static fn make<U>(v: U, f: (U) -> int) -> Point { return Point(f(move v)); }
   static fn zero() -> Point { return Point(0); }
   fn make2() -> int { return 1; }
@@ -459,14 +460,14 @@ fn main() -> int {
 // name, on a type that is generic too.
 TEST(GenericMethods, PrivateOnesAreTheirTypesOwn) {
   auto r = semaCheck(R"pkn(class C { n: int; }
-impl C {
+implement C {
   view fn __secret<U>(u: view U) -> int { return self.n; }
   view fn open<U>(u: view U) -> int { return self.__secret(u); }
   static fn __hidden<U>(u: view U) -> int { return 1; }
   static fn shown<U>(u: view U) -> int { return C::__hidden(u); }
 }
 class Box<T> { v: T; }
-impl Box<T> {
+implement Box<T> {
   static fn __mk<U>(u: view U) -> int { return 42; }
   static fn __plain() -> int { return 41; }
   static fn open<U>(u: view U) -> int { return Box<T>::__mk(u) + Box<T>::__plain(); }
@@ -506,63 +507,68 @@ fn main() -> int {
 // where two bounded blocks give one name.
 TEST(GenericMethods, TheArchetypeCheckReadsTheirCode) {
   auto r = semaCheck(R"pkn(class Box<T> { v: T; }
-impl Box<T> {
+implement Box<T> {
   fn __init__(v: T) { self.v = move v; }
   view fn twice<U>(u: U) -> (U, U) { return (u, u); }
   view fn both<U>(u: U) -> (T, U) { return (self.v, move u); }
-  view fn ok<U: Copyable>(u: U) -> (U, U) { return (u, u); }
+  view fn ok<U is Copyable>(u: U) -> (U, U) { return (u, u); }
   static fn dup<U>(u: U) -> (U, U) { return (u, u); }
 }
 class P { x: int; }
-impl P {
+implement P {
   view fn twice<U>(u: U) -> (U, U) { return (u, u); }
   static fn dup<U>(u: U) -> (U, U) { return (u, u); }
-  view fn fine<U: Copyable>(u: U) -> (U, U) { return (u, u); }
+  view fn fine<U is Copyable>(u: U) -> (U, U) { return (u, u); }
   async fn send<U>(u: U) -> int { return 1; }
 }
-struct S<T: Copyable> { v: T; }
-impl S<T> {
+struct S<T is Copyable> { v: T; }
+implement S<T> {
   view fn pair<U>(u: U) -> (T, U) { return (self.v, move u); }
 }
 class Two<T> { v: T; }
-impl Two<T> { view fn dupT() -> (T, T) { return (self.v, self.v); } }
-impl Two<T: Hashable> { view fn which<U>(u: U) -> (U, U) { return (u, u); } }
-impl Two<T: Cloneable> { view fn which<U>(u: U) -> int { return 2; } }
+implement Two<T> { view fn dupT() -> (T, T) { return (self.v, self.v); } }
+implement Two<T is Hashable> { view fn which<U>(u: U) -> (U, U) { return (u, u); } }
+implement Two<T is Cloneable> { view fn which<U>(u: U) -> int { return 2; } }
 fn main() -> int { return 0; }
 )pkn");
   EXPECT_FALSE(r.Ok);
   EXPECT_EQ(r.ErrorCount, 13u) << r.Diagnostics;
   for (const char *want : {
-           ":4:46: error: 'U' is not 'Copyable': declare 'U: Copyable' to copy "
+           ":4:46: error: 'U' is not 'Copyable': declare 'U is Copyable' to "
+           "copy "
            "it",
-           ":4:49: error: 'U' is not 'Copyable': declare 'U: Copyable' to copy "
+           ":4:49: error: 'U' is not 'Copyable': declare 'U is Copyable' to "
+           "copy "
            "it",
-           ":5:45: error: 'T' is not 'Copyable': declare 'T: Copyable' to copy "
+           ":5:45: error: 'T' is not 'Copyable': declare 'T is Copyable' to "
+           "copy "
            "it",
-           ":7:46: error: 'U' is not 'Copyable': declare 'U: Copyable' to copy "
+           ":7:46: error: 'U' is not 'Copyable': declare 'U is Copyable' to "
+           "copy "
            "it",
-           ":7:49: error: 'U' is not 'Copyable': declare 'U: Copyable' to copy "
+           ":7:49: error: 'U' is not 'Copyable': declare 'U is Copyable' to "
+           "copy "
            "it",
-           ":11:46: error: 'U' is not 'Copyable': declare 'U: Copyable' to "
+           ":11:46: error: 'U' is not 'Copyable': declare 'U is Copyable' to "
            "copy it",
-           ":11:49: error: 'U' is not 'Copyable': declare 'U: Copyable' to "
+           ":11:49: error: 'U' is not 'Copyable': declare 'U is Copyable' to "
            "copy it",
-           ":12:46: error: 'U' is not 'Copyable': declare 'U: Copyable' to "
+           ":12:46: error: 'U' is not 'Copyable': declare 'U is Copyable' to "
            "copy it",
-           ":12:49: error: 'U' is not 'Copyable': declare 'U: Copyable' to "
+           ":12:49: error: 'U' is not 'Copyable': declare 'U is Copyable' to "
            "copy it",
-           ":21:50: error: 'T' is not 'Copyable': declare 'T: Copyable' to "
-           "copy it, or put the method in 'impl Two<T: Copyable>'",
-           ":21:58: error: 'T' is not 'Copyable': declare 'T: Copyable' to "
-           "copy it, or put the method in 'impl Two<T: Copyable>'",
-           ":22:68: error: 'U' is not 'Copyable': declare 'U: Copyable' to "
+           ":21:55: error: 'T' is not 'Copyable': declare 'T is Copyable' to "
+           "copy it, or put the method in 'implement Two<T is Copyable>'",
+           ":21:63: error: 'T' is not 'Copyable': declare 'T is Copyable' to "
+           "copy it, or put the method in 'implement Two<T is Copyable>'",
+           ":22:75: error: 'U' is not 'Copyable': declare 'U is Copyable' to "
            "copy it",
-           ":22:71: error: 'U' is not 'Copyable': declare 'U: Copyable' to "
+           ":22:78: error: 'U' is not 'Copyable': declare 'U is Copyable' to "
            "copy it",
        })
     EXPECT_NE(r.Diagnostics.find(want), std::string::npos) << want << "\n"
                                                            << r.Diagnostics;
-  // A parameter bounded `Copyable` copies; so does the `T: Copyable` of the
+  // A parameter bounded `Copyable` copies; so does the `T is Copyable` of the
   // struct.
   for (const char *line : {":6:", ":13:", ":18:"})
     EXPECT_EQ(r.Diagnostics.find(line), std::string::npos) << r.Diagnostics;
@@ -575,29 +581,29 @@ fn main() -> int { return 0; }
 TEST(GenericMethods, ABoundedBlocksAreOnTheInstancesThatMeetIt) {
   auto r = semaCheck(R"pkn(import ::io;
 class Box<T> { v: T; }
-impl Box<T: Copyable> {
-  view fn show<U: Showable>(u: view U) -> Str { return u.toString(); }
-  static fn tag<U: Showable>(u: view U) -> Str { return u.toString(); }
+implement Box<T is Copyable> {
+  view fn show<U is Showable>(u: view U) -> Str { return u.toString(); }
+  static fn tag<U is Showable>(u: view U) -> Str { return u.toString(); }
 }
 // The same name under two bounds: an instance has the one it meets.
 class Two<T> { v: T; }
-impl Two<T: Copyable> {
-  view fn which<U: Showable>(u: view U) -> Str { return "copyable " + u.toString(); }
+implement Two<T is Copyable> {
+  view fn which<U is Showable>(u: view U) -> Str { return "copyable " + u.toString(); }
 }
-impl Two<T: Hashable> {
-  view fn which<U: Showable>(u: view U) -> Str { return "hashable " + u.toString(); }
+implement Two<T is Hashable> {
+  view fn which<U is Showable>(u: view U) -> Str { return "hashable " + u.toString(); }
 }
 // A plain method and a bounded block's generic one of its name: a clash on
 // the instances that meet the bound, wherever the instance is first named.
 class Bag<T> { v: T; }
-impl Bag<T> {
+implement Bag<T> {
   view fn dup() -> Str { return "plain"; }
 }
-impl Bag<T: Cloneable> {
-  view fn dup<U: Showable>(u: view U) -> Str { return "generic"; }
+implement Bag<T is Cloneable> {
+  view fn dup<U is Showable>(u: view U) -> Str { return "generic"; }
 }
 class Item { n: int; }
-impl Cloneable for Item { view fn clone() -> Self { return Item(self.n); } }
+implement Cloneable for Item { view fn clone() -> Self { return Item(self.n); } }
 class Opaque { n: int; }
 class Holder { b: Bag<Item>; o: Bag<Opaque>; }
 fn main() -> int {
@@ -639,14 +645,14 @@ fn main() -> int {
 TEST(GenericMethods, TheViewFnSuggestionIsOnePerMethod) {
   auto r = semaCheck(R"pkn(import ::io;
 class C { n: int; }
-impl C {
+implement C {
   fn a<U>(u: view U) -> int { return self.n; }
   fn b<U>(u: view U) -> int { return self.a(u); }
   fn c<U>(u: view U) -> int { self.n = self.n + 1; return self.n; }
   fn d<U>(u: view U) -> int { return self.c(u); }
 }
 class Box<T> { v: T; }
-impl Box<T> {
+implement Box<T> {
   fn size<U>(u: view U) -> int { return 1; }
 }
 fn main() -> int {
@@ -679,7 +685,7 @@ fn main() -> int {
 TEST(GenericMethods, ALambdaCapturesAsInAnyMethod) {
   auto r = semaCheck(R"pkn(import ::io;
 class Counter { n: int; }
-impl Counter {
+implement Counter {
   shared fn each<U>(xs: view U[], f: (view U) -> int) -> int {
     let add = fn(k: int) { self.n = self.n + k; };
     for i in 0..xs.len() { add(f(xs[i])); }
@@ -691,7 +697,7 @@ impl Counter {
   }
 }
 struct V { x: int; }
-impl V {
+implement V {
   view fn peek<U>(u: view U) -> int {
     let get = fn() => self.x;
     return get();
@@ -731,7 +737,7 @@ fn main() -> int {
 TEST(GenericMethods, AreInheritedInferredAndBounded) {
   auto r = semaCheck(R"pkn(import ::io;
 class Shape { view fn area() -> float; }
-impl Shape {
+implement Shape {
   view fn measured<U>(unit: view U, show: (float, view U) -> Str) -> Str {
     return show(self.area(), unit);
   }
@@ -739,54 +745,54 @@ impl Shape {
   view fn me() -> view Shape { return self; }
   static fn empty<U>() -> U? { return None; }
 }
-class Square : Shape {
+class Square extends Shape {
   side: float;
   view fn area() -> float { return self.side * self.side; }
   view fn twice() -> Str { return self.measured(2, fn(a: float, n: view int) => Str(a * float(n))); }
 }
 class Holder { map: (int) -> int; n: int; }
-impl Holder {
+implement Holder {
   view fn apply<U>(u: U, f: (U) -> int) -> int { return f(move u) + self.n; }
 }
 struct Table<V> { v: V; }
-impl Table<V> {
-  view fn slot<K: Hashable>(k: view K) -> int { return k.hash() % 8; }
-  fn put<K: Hashable>(k: view K, v: V) -> int { self.v = move v; return k.hash() % 8; }
+implement Table<V> {
+  view fn slot<K is Hashable>(k: view K) -> int { return k.hash() % 8; }
+  fn put<K is Hashable>(k: view K, v: V) -> int { self.v = move v; return k.hash() % 8; }
   view fn peek<U>(u: view U) -> view V { return self.v; }
 }
 // A bound of a method's own parameter may name its type's.
 trait Keyed<Q> { view fn key() -> Q; }
 class It { n: int; view fn key() -> int { return self.n; } }
-impl Keyed<int> for It {}
-class Slot<T: Copyable> { v: T; }
-impl Slot<T> {
-  view fn of<U: Keyed<T>>(u: view U) -> T { return u.key(); }
-  static fn from<U: Keyed<T>>(u: view U) -> T { return u.key(); }
+implement Keyed<int> for It;
+class Slot<T is Copyable> { v: T; }
+implement Slot<T> {
+  view fn of<U is Keyed<T>>(u: view U) -> T { return u.key(); }
+  static fn from<U is Keyed<T>>(u: view U) -> T { return u.key(); }
 }
 // The block may call the type's parameters by other names than the type does.
 trait Conv<X> { view fn conv() -> X; }
 class N { n: int; }
-impl Conv<int> for N { view fn conv() -> int { return self.n; } }
-class M<K, V: Conv<K>> { k: K; v: V; }
-impl M<A, B> {
-  view fn show<U: Showable>(u: view U) -> Str { return u.toString() + Str(self.v.conv()); }
+implement Conv<int> for N { view fn conv() -> int { return self.n; } }
+class M<K, V is Conv<K>> { k: K; v: V; }
+implement M<A, B> {
+  view fn show<U is Showable>(u: view U) -> Str { return u.toString() + Str(self.v.conv()); }
 }
 class Wide<T> { v: T; }
-impl Wide<T> { static fn empty<U>() -> U? { return None; } }
+implement Wide<T> { static fn empty<U>() -> U? { return None; } }
 fn gone(s: Square) -> Str { return Str(s.side); }
 // A `static fn` named like a builtin method is no method.
 struct Copy { n: int; }
-impl Copy {
+implement Copy {
   static fn clone<U>(u: U) -> U { return move u; }
   static fn toString<U>(u: view U) -> int { return 1; }
 }
 struct CopyOf<T> { n: T; }
-impl CopyOf<T> { static fn toString<U>(u: view U) -> int { return 2; } }
+implement CopyOf<T> { static fn toString<U>(u: view U) -> int { return 2; } }
 // A type private to the module is a type argument like any.
 struct _Loc { n: int; }
 // A struct's own generic `clone` is the one called.
 struct Once { n: int; }
-impl Once { view fn clone<U>() -> int { return 7; } }
+implement Once { view fn clone<U>() -> int { return 7; } }
 fn first() -> int { return 0; }
 fn main() -> int {
   let s = Square(1.5);
@@ -839,12 +845,12 @@ fn main() -> int {
 TEST(GenericMethods, TheExpectedTypeIsTheCallsOwn) {
   auto r = semaCheck(R"pkn(import ::io;
 class K { n: int; }
-impl K {
+implement K {
   view fn none<U>() -> U? { return None; }
 }
 struct Maker { n: int; }
 struct Outer<T> { m: Maker; v: T?; }
-impl Maker { view fn again() -> Outer<int> { return Outer<int>(Maker(2), 7); } }
+implement Maker { view fn again() -> Outer<int> { return Outer<int>(Maker(2), 7); } }
 fn outer<T>() -> Outer<T> { return Outer<T>(Maker(1), None); }
 fn main() -> int {
   let k = K(1);

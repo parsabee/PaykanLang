@@ -95,7 +95,7 @@ bool Sema::checkParallelRead(const ast::Expr *node, const std::string &name,
   forEachParallelOutside(owner, [&](ParallelContext &loop) {
     loop.Reads.push_back({node, name});
   });
-  // A plain value its module keeps on the thread that made it (`impl
+  // A plain value its module keeps on the thread that made it (`implement
   // !Sendable`) is not the pool's threads' to read.
   ast::Type *pinned = nullptr;
   auto value = [&](ast::Type *t) {
@@ -959,7 +959,14 @@ bool Sema::hasBuiltinTraitImpl(const ast::Type *ty, const char *trait) {
       return false;
     for (const ast::ImplDecl *im : it->second)
       if (im->getTrait() && namesBuiltinTrait(im->getTrait()) &&
-          traitAnnotationName(im->getTrait()) == trait)
+          traitAnnotationName(im->getTrait()) == trait &&
+          // A struct's `Cloneable` entry is a claim when its parts are
+          // Cloneable, which it adds nothing to (checkListClaim): it counts
+          // once it is checked, and a block (recorded above), or when the
+          // struct writes its own `clone`.
+          !(st && im->isListEntry() &&
+            traitAnnotationName(im->getTrait()) == names::kTraitCloneable &&
+            !st->findMethod(names::kMethodClone)))
         return true;
     return false;
   };
@@ -993,17 +1000,20 @@ bool Sema::isCloneable(ast::Type *ty, std::string *why) {
   if (auto *ot = ast::dyn_cast<ast::OptionalType>(ty))
     return isCloneable(ot->getInnerType(), why);
   if (auto *ct = ast::dyn_cast<ast::ClassType>(ty)) {
-    if (hasBuiltinTraitImpl(ct, names::kTraitCloneable))
+    if (hasBuiltinTraitImpl(ct, names::kTraitCloneable) ||
+        ct == AssumedCloneable)
       return true;
     if (why && why->empty()) {
       // An instance whose template is Cloneable under a bound it does not
       // meet says so: there is no block to write for it.
       const std::string unmet =
           unmetBlockOf(ct->getName(), names::kMethodClone);
-      *why = !unmet.empty()
-                 ? unmet.substr(2) // past its ": "
-                 : "a class is Cloneable only with an 'impl Cloneable for " +
-                       ct->getName() + "' block";
+      std::string fix = isListFix(ct->getName(), names::kTraitCloneable);
+      if (!underivableField(ct).empty())
+        fix.clear(); // declared so, it could not derive its `clone`
+      *why = !unmet.empty() ? unmet.substr(2) // past its ": "
+                            : "a class is Cloneable only when declared so" +
+                                  (fix.empty() ? "" : ": " + fix);
     }
     return false;
   }
@@ -1013,7 +1023,7 @@ bool Sema::isCloneable(ast::Type *ty, std::string *why) {
     part("elements", ft->getElementType(), ft->getElemQual());
     return false;
   }
-  // A struct with an `impl Cloneable for` block clones as it says; else a
+  // A struct with an `implement Cloneable for` block clones as it says; else a
   // struct's fields carry qualifiers.  Before the tuple case.
   if (auto *st = ast::dyn_cast<ast::StructType>(ty)) {
     if (hasBuiltinTraitImpl(st, names::kTraitCloneable))
@@ -1023,9 +1033,10 @@ bool Sema::isCloneable(ast::Type *ty, std::string *why) {
     // how to make (#378).
     if (st->getDeinitMethod()) {
       if (why && why->empty())
-        *why = "a struct with a '__deinit__' is Cloneable only with an 'impl "
-               "Cloneable for " +
-               st->getName() + "' block";
+        *why =
+            "a struct with a '__deinit__' is Cloneable only with an 'implement "
+            "Cloneable for " +
+            st->getName() + "' block";
       return false;
     }
     const auto &types = st->getElementTypes();
@@ -1227,14 +1238,17 @@ std::string Sema::uncrossable(ast::Type *ty, ast::Qualifier q,
     OnTheWay &operator=(const OnTheWay &) = delete;
   };
   auto already = [&](const ast::Type *t) {
-    return std::find(onTheWay.begin(), onTheWay.end(), t) != onTheWay.end();
+    return std::find(onTheWay.begin(), onTheWay.end(), t) != onTheWay.end() ||
+           // Found Sendable by itself (isSendable), nothing on the way
+           // assumed.
+           (SendableTypes && !RecordCrossings && SendableTypes->count(t));
   };
   // A type its module keeps on the thread that made it (#378).
   auto pinned = [&](const ast::Type *t, const std::string &name) {
     return NotSendable.count(t)
                ? at("'" + name +
                     "', which its module keeps on the thread that made it "
-                    "('impl !Sendable')")
+                    "('implement !Sendable')")
                : std::string();
   };
   if (auto *st = ast::dyn_cast<ast::StructType>(ty)) {
@@ -1311,7 +1325,7 @@ std::string Sema::uncrossable(ast::Type *ty, ast::Qualifier q,
     if (std::string why = pinned(c, c->getName()); !why.empty())
       return why;
   // A type parameter in its template's own check (#373): what its bounds
-  // say, `T: Sendable` (#378).
+  // say, `T is Sendable` (#378).
   if (Archetypes && Archetypes->Classes.count(ct)) {
     const std::string *param = unsendableArchetype(ct);
     if (!param)
@@ -1357,7 +1371,15 @@ std::string Sema::uncrossable(ast::Type *ty, ast::Qualifier q,
   return why;
 }
 
-bool Sema::isSendable(ast::Type *ty) { return uncrossable(ty, {}, "").empty(); }
+bool Sema::isSendable(ast::Type *ty) {
+  const bool memo = SendableTypes && !RecordCrossings;
+  if (memo && SendableTypes->count(ty))
+    return true;
+  const bool yes = uncrossable(ty, {}, "").empty();
+  if (yes && memo)
+    SendableTypes->insert(ty);
+  return yes;
+}
 
 std::string Sema::notSendableReason(ast::Type *ty) {
   ast::Qualifier q;
@@ -1393,8 +1415,8 @@ bool Sema::checkAsyncDecl(const ast::FuncDecl *fn, ast::Type *result) {
     if (check.Owner && args)
       check.Args = *args;
   }
-  // What a type holds is known once the module's types and its `impl`
-  // blocks are (an `impl !Sendable` block, a class declared later), and an
+  // What a type holds is known once the module's types and its `implement`
+  // blocks are (an `implement !Sendable` block, a class declared later), and an
   // instance being made, once it is whole: the check waits for that.  The
   // archetype check runs after both.
   if (!Archetypes && (!TraitImplsKnown || MakingInstances.size() > 1)) {
@@ -1416,7 +1438,7 @@ bool Sema::checkAsyncResult(const PendingAsyncResult &check) {
   if (check.Owner &&
       std::any_of(check.Args.begin(), check.Args.end(),
                   [&](ast::Type *arg) { return !isSendable(arg); }))
-    where = "; put the method in an 'impl " + *check.Owner +
+    where = "; put the method in an 'implement " + *check.Owner +
             "<...>' block that bounds the parameter 'Sendable', which only "
             "the instances that meet the bound have";
   error(fn->getLocation(),

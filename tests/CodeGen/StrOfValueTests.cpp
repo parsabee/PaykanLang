@@ -22,7 +22,7 @@ const char *const kShapes = R"(
     x: int;
     view fn toString() -> Str { return "P" + Str(self.x); }
   }
-  class Q : P { }
+  class Q extends P;
   class Plain { n: int; }
   struct S { a: int; b: Str; }
   enum E { A, B(n: int, s: Str) }

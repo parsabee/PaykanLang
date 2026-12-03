@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Parsa Bagheri
 // SPDX-License-Identifier: Apache-2.0
 // Parser tests: struct declarations (docs/language/11-structs.md): fields,
-// generic structs, the `impl` blocks that give them methods, and the forms
+// generic structs, the `implement` blocks that give them methods, and the forms
 // the grammar rejects (methods in the body, a superclass, no fields).
 
 #include "ASTPrinter.h"
@@ -77,14 +77,14 @@ TEST(Struct, OneFieldOnOneLine) {
 
 TEST(Struct, GenericStruct) {
   auto dump = dumpAST(R"(
-struct Pair<A, B: Showable> {
+struct Pair<A, B is Showable> {
   first: A;
   second: B;
 }
 fn main() -> int { return 0; }
 )");
   ASSERT_FALSE(dump.empty());
-  EXPECT_NE(dump.find("StructDecl <2:1-5:2> 'Pair' <A, B: Showable>"),
+  EXPECT_NE(dump.find("StructDecl <2:1-5:2> 'Pair' <A, B is Showable>"),
             std::string::npos)
       << dump;
 }
@@ -111,16 +111,16 @@ fn main() -> int {
 }
 
 TEST(Struct, ImplBlockForAStruct) {
-  // An `impl` block is parsed the same for a struct and a class.
+  // An `implement` block is parsed the same for a struct and a class.
   auto dump = dumpAST(R"(
 struct Point { x: int; y: int; }
-impl Point {
+implement Point {
   fn __init__(x: int, y: int) { self.x = x; self.y = y; }
   static fn origin() -> Point { return Point(0, 0); }
   view fn sum() -> int { return self.x + self.y; }
   fn shift(d: int) { self.x = self.x + d; }
 }
-impl Hashable for Point {
+implement Hashable for Point {
   view fn hash() -> int { return self.x; }
 }
 fn main() -> int { return 0; }
@@ -163,10 +163,11 @@ struct Point {
 fn main() -> int { return 0; }
 )");
   EXPECT_FALSE(r.Ok);
-  EXPECT_NE(r.Text.find("a struct body holds fields only ('name: Type;'); a "
-                        "method goes in an 'impl' block: 'impl Point { fn "
-                        "... }'"),
-            std::string::npos)
+  EXPECT_NE(
+      r.Text.find("a struct body holds fields only ('name: Type;'); a "
+                  "method goes in an 'implement' block: 'implement Point { fn "
+                  "... }'"),
+      std::string::npos)
       << r.Text;
 }
 
@@ -194,16 +195,34 @@ struct Point {
 TEST(Struct, SuperclassRejected) {
   auto r = parseWithDiags(R"(
 class Base { n: int; }
-struct Point : Base {
+struct Point extends Base {
   x: int;
 }
 )");
   EXPECT_FALSE(r.Ok);
-  EXPECT_NE(r.Text.find("a struct has no superclass: 'struct Point { ... }' "
-                        "(a struct is a value, not an object; use a class to "
-                        "inherit)"),
+  EXPECT_NE(r.Text.find("3:14: error: a struct has no superclass: 'struct "
+                        "Point { ... }' (a struct is a value, not an object; "
+                        "use a class to inherit)"),
             std::string::npos)
       << r.Text;
+}
+
+// `struct Point : Base`, the old spelling, is an ordinary syntax error.
+TEST(Struct, ColonAfterTheNameIsASyntaxError) {
+  auto r = parseWithDiags(R"(
+class Base { n: int; }
+struct Point : Base {
+  x: int;
+}
+fn main() -> int { return 0; }
+)");
+  EXPECT_FALSE(r.Ok);
+  EXPECT_NE(r.Text.find("3:14: error: unexpected ':'; expected '{' to open "
+                        "the struct body"),
+            std::string::npos)
+      << r.Text;
+  EXPECT_EQ(r.Text.find("superclass"), std::string::npos) << r.Text;
+  EXPECT_EQ(r.Text.find("note:"), std::string::npos) << r.Text;
 }
 
 TEST(Struct, EmptyBodyRejected) {

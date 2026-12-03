@@ -1,8 +1,8 @@
 import ::io;
 
 // OK: wildcard arm as the last arm is valid
-class Dog {}
-class Cat {}
+class Dog;
+class Cat;
 
 fn main() -> int {
   let x: Obj = Cat();

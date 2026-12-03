@@ -140,7 +140,7 @@ TEST(FixedArray, ParametersAndResults) {
     }
     fn unit() -> float[2][2] { return [[1, 0], [0, 1]]; }
     class Stats { n: int; }
-    impl Stats {
+    implement Stats {
       fn __init__(xs: view int[3]) { self.n = total(xs); }
       view fn doubled(xs: int[3]) -> int[3] {
         return [xs[0] * 2, xs[1] * 2, self.n];
@@ -179,7 +179,7 @@ TEST(FixedArray, AnElementIsAnInoutPlace) {
     class Node { v: int; }
     struct P { s: Str; n: int; }
     class Bag { items: Str[3]; }
-    impl Bag {
+    implement Bag {
       fn __init__() { self.items = ["a", "b", "c"]; }
       fn at(i: int) -> inout Str { return self.items[i]; }
     }
@@ -285,17 +285,17 @@ TEST(FixedArray, TemporariesAndScopesLetGoOfTheirElements) {
       name: Str;
       view fn speak() -> Str { return "it " + self.name; }
     }
-    impl Animal {
+    implement Animal {
       fn __init__(n: Str) { self.name = move n; }
     }
-    class Dog : Animal {
+    class Dog extends Animal {
       view fn speak() -> Str { return "woof " + self.name; }
     }
-    impl Dog {
+    implement Dog {
       fn __init__(n: Str) { __super__(move n); }
     }
     class Kennel { first: Str; }
-    impl Kennel {
+    implement Kennel {
       fn __init__(dogs: view Animal[2]) { self.first = dogs[0].speak(); }
       fn pair(extra: Str[2]) -> Str[2] { return [self.first.clone(), extra[1].clone()]; }
     }
@@ -363,18 +363,18 @@ TEST(FixedArray, Fields) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     class Grid { cells: int[2][3]; tags: Str[2]; }
-    impl Grid {
+    implement Grid {
       fn set(r: int, c: int, v: int) { self.cells[r][c] = v; }
       view fn at(r: int, c: int) -> int { return self.cells[r][c]; }
       fn rename(i: int, s: Str) { self.tags[i] = move s; }
       view fn row(r: int) -> int[3] { return self.cells[r]; }
     }
     class Named { names: Str[6]; }
-    impl Named {
+    implement Named {
       fn __init__() { self.names = ["a", "b", "c", "d", "e", "f"]; }
     }
-    class More : Named { extra: Str[1]; }
-    impl More {
+    class More extends Named { extra: Str[1]; }
+    implement More {
       fn __init__() {
         __super__();
         self.extra = ["x"];
@@ -423,7 +423,7 @@ TEST(FixedArray, SliceParameters) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     class Counter { n: int; tags: Str[2]; }
-    impl Counter {
+    implement Counter {
       fn __init__(xs: view int[]) {
         self.n = xs.len();
         self.tags = ["a", "b"];
@@ -525,16 +525,16 @@ TEST(FixedArray, InferredLengths) {
       n: int;
       view fn tag() -> Str { return "A" + Str(self.n); }
     }
-    impl A {
+    implement A {
       fn __init__(n: int) { self.n = n; }
     }
-    class B : A {
+    class B extends A {
       view fn tag() -> Str { return "B" + Str(self.n); }
     }
-    impl B {
+    implement B {
       fn __init__(n: int) { __super__(n); }
     }
-    fn fill<T: Copyable>(v: T) -> T[3] { return [v, v, v]; }
+    fn fill<T is Copyable>(v: T) -> T[3] { return [v, v, v]; }
     fn rows() -> int[2][3] { return [[1, 2, 3], [4, 5, 6]]; }
     fn main() -> int {
       x: int[_][_] = [[1, 2, 3], [4, 5, 6]];
@@ -621,7 +621,7 @@ TEST(FixedArray, RepeatLiteralsOfReferences) {
   auto r = compileAndRun(R"(import ::io;
     import ::memory as mem;
     class Node { v: int; }
-    impl Node { fn __init__(v: int) { self.v = v; } }
+    implement Node { fn __init__(v: int) { self.v = v; } }
     struct Ref { n: shared mutable Node; }
     class Counter {
       n: int;

@@ -4,7 +4,7 @@ class Bad<T> {
   inner: Bad<Bad<T>>;
 }
 
-impl Bad<T> {
+implement Bad<T> {
   fn __init__() { }
 }
 

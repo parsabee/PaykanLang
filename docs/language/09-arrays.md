@@ -200,7 +200,7 @@ class City {
   people: int;
 }
 
-impl City {
+implement City {
   fn __init__(name: Str, people: int) { self.name = move name; self.people = people; }
 }
 
@@ -257,7 +257,7 @@ class Task {
   }
 }
 
-impl Task {
+implement Task {
   fn __init__(title: Str) { self.title = move title; self.done = False; }
 }
 
@@ -316,7 +316,7 @@ class TaskList {
   }
 }
 
-impl TaskList {
+implement TaskList {
   fn __init__() {
     self.tasks = [Task(""); 8];
     self.count = 0;
@@ -427,7 +427,7 @@ of a nested `_`. Anything else gives the lengths of the array it is.
 ```pkn
 import ::io;
 
-fn fill<T: Copyable>(v: T) -> T[3] { return [v; 3]; }
+fn fill<T is Copyable>(v: T) -> T[3] { return [v; 3]; }
 
 fn main() -> int {
   let x: int[_][_] = [[1, 2, 3], [4, 5, 6]];   // an int[2][3]
