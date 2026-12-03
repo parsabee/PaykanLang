@@ -158,8 +158,18 @@ private:
 
   // -- Error recovery
   void skipToTopLevelBoundary();
+  // A member's or a statement's skip steps over a declaration that may end
+  // in `;` in place of its body (atBodilessDeclStart) whole, so that a body
+  // left unclosed before `class B extends A;` reports one error, as it does
+  // before `class B extends A { ... }`.  The loop that calls it then leaves
+  // such a declaration's first token for the skip to consume.
   void skipToMemberBoundary();
   void skipToStatementBoundary();
+  /// At `class`, `trait` or a block's `implement`: a declaration that may
+  /// end in `;` in place of its body.
+  bool atBodilessDeclStart();
+  /// At the start of such a declaration, or just after its `implement`.
+  bool inBodilessDecl();
   /// Inside a block whose '{' was consumed: skip through its matching '}'.
   void skipPastMatchingBrace();
   /// After an if-statement's block: skip the `elif` and `else` branches

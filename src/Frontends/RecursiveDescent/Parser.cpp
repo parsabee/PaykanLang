@@ -372,9 +372,28 @@ void Parser::skipToTopLevelBoundary() {
   }
 }
 
+bool Parser::atBodilessDeclStart() {
+  return at(Tok::KwClass) || at(Tok::KwTrait) || atWordImplement(true);
+}
+
+// An expression reads a block's `implement` as a name, and reports the
+// error at the type's name after it (`g(1,` left unclosed before
+// `implement Tag for A;`): the skip then starts inside the declaration.
+bool Parser::inBodilessDecl() {
+  if (atBodilessDeclStart())
+    return true;
+  if (Pos == 0 || (!at(Tok::Ident) && !at(Tok::Not)))
+    return false;
+  const Token &prev = Buf[Pos - 1];
+  return prev.Kind == Tok::Ident && prev.Text == "implement";
+}
+
 void Parser::skipToMemberBoundary() {
   unsigned depth = 0;
+  bool decl = inBodilessDecl(); // in a declaration that may end in `;`
   for (;;) {
+    if (depth == 0 && atBodilessDeclStart())
+      decl = true;
     switch (kind()) {
     case Tok::Eof:
       return;
@@ -391,10 +410,15 @@ void Parser::skipToMemberBoundary() {
     case Tok::Semi:
       if (depth == 0) {
         consume();
-        return;
+        if (!decl)
+          return;
+        decl = false;
+        continue;
       }
       break;
     case Tok::LBrace:
+      if (depth == 0)
+        decl = false; // its body: the braces delimit it
       ++depth;
       break;
     case Tok::RBrace:
@@ -474,17 +498,25 @@ void Parser::skipElseTail() {
 
 void Parser::skipToStatementBoundary() {
   unsigned depth = 0;
+  bool decl = inBodilessDecl(); // in a declaration that may end in `;`
   for (;;) {
+    if (depth == 0 && atBodilessDeclStart())
+      decl = true;
     switch (kind()) {
     case Tok::Eof:
       return;
     case Tok::Semi:
       if (depth == 0) {
         consume();
-        return;
+        if (!decl)
+          return;
+        decl = false;
+        continue;
       }
       break;
     case Tok::LBrace:
+      if (depth == 0)
+        decl = false; // its body: the braces delimit it
       ++depth;
       break;
     case Tok::RBrace:
@@ -997,9 +1029,11 @@ ClassDecl *Parser::parseClassDecl() {
         body.Methods.push_back(m);
         continue;
       }
-    } else if (at(Tok::Ident) || (at(Tok::KwWeak) && kind(1) == Tok::Ident)) {
+    } else if ((at(Tok::Ident) && !atWordImplement(true)) ||
+               (at(Tok::KwWeak) && kind(1) == Tok::Ident)) {
       // `next: weak Node?;`: a field holding a weak reference.  The old
-      // spelling, `weak next: Node?;`, is an error, and parsed on.
+      // spelling, `weak next: Node?;`, is an error, and parsed on.  A
+      // block's `implement` (after a body left unclosed) is no field.
       bool oldWeak = false;
       if (at(Tok::KwWeak)) {
         weakPrefixError();
@@ -1034,7 +1068,7 @@ ClassDecl *Parser::parseClassDecl() {
                      "the class body");
     }
     ok = false;
-    if (Pos == before)
+    if (Pos == before && !atBodilessDeclStart())
       consume(); // guarantee progress
     skipToMemberBoundary();
   }
@@ -1151,7 +1185,7 @@ StructDecl *Parser::parseStructDecl() {
   bool ok = true;
   while (!at(Tok::RBrace) && !at(Tok::Eof)) {
     size_t before = Pos;
-    if (at(Tok::Ident)) {
+    if (at(Tok::Ident) && !atWordImplement(true)) {
       if (auto *f = parseVarDecl(
               "a struct field cannot be 'weak': a weak reference is a field "
               "of a class or a local (a struct is a value, copied with its "
@@ -1173,7 +1207,7 @@ StructDecl *Parser::parseStructDecl() {
       errorAtCurrent("expected a field ('name: Type;') in the struct body");
     }
     ok = false;
-    if (Pos == before)
+    if (Pos == before && !atBodilessDeclStart())
       consume(); // guarantee progress
     skipToMemberBoundary();
   }
@@ -1475,7 +1509,7 @@ ImplDecl *Parser::parseImplDecl() {
           "the 'implement' block; fields go in the type's declaration");
     }
     ok = false;
-    if (Pos == before)
+    if (Pos == before && !atBodilessDeclStart())
       consume(); // guarantee progress
     skipToMemberBoundary();
   }
@@ -1545,7 +1579,7 @@ TraitDecl *Parser::parseTraitDecl() {
           "expected a method signature ('fn' or 'view fn') in the trait");
     }
     ok = false;
-    if (Pos == before)
+    if (Pos == before && !atBodilessDeclStart())
       consume(); // guarantee progress
     skipToMemberBoundary();
   }
@@ -1943,7 +1977,7 @@ void Parser::parseStatementsUntilBrace(CompoundStmt *into) {
         into->addStatement(s);
       continue;
     }
-    if (Pos == before)
+    if (Pos == before && !atBodilessDeclStart())
       consume(); // guarantee progress
     skipToStatementBoundary();
   }
@@ -2049,7 +2083,12 @@ bool Parser::parseStatement(Stmt *&out) {
     // After a leading name the next token decides: `,` starts a
     // destructuring statement, `:` a typed declaration (which may itself be
     // the first destructuring target) or, with `view` / `inout` after it, a
-    // local borrow, anything else an expression.
+    // local borrow, anything else an expression.  A block's `implement`
+    // (after a body left unclosed) is a declaration, as `class` is.
+    if (atWordImplement(true)) {
+      errorAtCurrent("expected an expression");
+      return false;
+    }
     if (kind(1) == Tok::Comma)
       return parseDestructureStatement(start, {}, out);
     if (kind(1) == Tok::Colon &&
@@ -2719,7 +2758,7 @@ Stmt *Parser::parseMatchStmt() {
       continue;
     }
     ok = false;
-    if (Pos == before)
+    if (Pos == before && !atBodilessDeclStart())
       consume();
     skipToMemberBoundary(); // next arm: a `}`-balanced skip is what we need
   }
@@ -2752,6 +2791,12 @@ MatchArm *Parser::parseMatchArm() {
     error(underscore.Loc,
           "an arm without a binding names its type alone: write the arm as '" +
               (ty ? typeName(ty) : std::string("T")) + "'");
+    return nullptr;
+  }
+  if (atWordImplement(true)) {
+    // A block's `implement` (after a match left unclosed) is a
+    // declaration, as `class` is, and no arm's type.
+    errorAtCurrent("expected a type");
     return nullptr;
   }
   if (accept(Tok::Underscore)) {

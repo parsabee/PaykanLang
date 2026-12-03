@@ -207,6 +207,71 @@ TEST(EmptyBody, EachIsReportedOnce) {
   EXPECT_EQ(lines, (std::vector<unsigned>{1, 3, 6, 7, 8})) << r.Text;
 }
 
+// A body left unclosed before later declarations is reported once, where
+// the first of them starts, and once at the end of the file, as before
+// `;` stood for a body: the recovery steps over `class B extends A;`,
+// `trait T;` and an `implement` line whole, and never reads `implement` as
+// a field's or an expression's name.
+TEST(EmptyBody, AnUnclosedBodyIsReportedOnce) {
+  const auto errorLines = [](const DiagParseResult &r) {
+    std::vector<unsigned> lines;
+    for (const auto &d : r.Diags)
+      if (d.Level == sema::Diagnostic::Error)
+        lines.push_back(d.Loc.getLineStart());
+    return lines;
+  };
+  const std::string later = "class B extends A;\n"                  // 2
+                            "final class C extends A is Tag;\n"     // 3
+                            "trait Mark;\n"                         // 4
+                            "implement Tag for B;\n"                // 5
+                            "implement !Sendable for C;\n"          // 6
+                            "implement A { fn g() -> int => 2; }\n" // 7
+                            "fn main() -> int { return 0; }\n";     // 8
+  struct Unclosed {
+    const char *Open;             // on line 1, after the prelude
+    std::vector<unsigned> Errors; // the lines of the errors
+  };
+  for (const Unclosed &u : {
+           // Line 2, then the end of the file (line 9).
+           Unclosed{"class D { n: int;", {2, 9}},
+           Unclosed{"class D { n: int", {2, 9}},
+           Unclosed{"implement A { fn h() -> int => 1;", {2, 9}},
+           Unclosed{"fn f() -> int { let x = 1;", {2, 9}},
+           Unclosed{"fn f(b: bool) -> int { if b { return 1;", {2, 9}},
+           Unclosed{"fn f() -> int { let x = g(1,", {2, 9}},
+           // `fn main` is no member of these, and the statement has an
+           // error of its own.
+           Unclosed{"struct D { n: int;", {2, 8, 9}},
+           Unclosed{"trait D { fn m() -> int;", {2, 8, 9}},
+           Unclosed{"fn f(e: E) -> int { match e { X { return 1; }", {2, 8, 9}},
+           Unclosed{"fn f() -> int { let x = ;", {1, 2, 9}},
+       }) {
+    SCOPED_TRACE(u.Open);
+    auto r = parseWithDiags("trait Tag; class A { n: int; } enum E { X, Y } " +
+                            std::string(u.Open) + "\n" + later);
+    EXPECT_FALSE(r.Ok);
+    EXPECT_EQ(errorLines(r), u.Errors) << r.Text;
+    EXPECT_EQ(r.Text.find("after the name"), std::string::npos) << r.Text;
+    EXPECT_EQ(r.Text.find("after the expression"), std::string::npos) << r.Text;
+  }
+  // Starting with an `implement` line, the error is at its `implement`.
+  for (const Unclosed &u : {
+           Unclosed{"class D { n: int;", {2, 5}},
+           Unclosed{"struct D { n: int;", {2, 4, 5}},
+           Unclosed{"fn f() -> int { let x = 1;", {2, 5}},
+       }) {
+    SCOPED_TRACE(u.Open);
+    auto r =
+        parseWithDiags("trait Tag; class A { n: int; } " + std::string(u.Open) +
+                       "\nimplement Tag for A;\nclass B extends A;\n"
+                       "fn main() -> int { return 0; }\n");
+    EXPECT_EQ(errorLines(r), u.Errors) << r.Text;
+    EXPECT_NE(r.Text.find("2:1: error: unexpected identifier 'implement'"),
+              std::string::npos)
+        << r.Text;
+  }
+}
+
 // The form a `{` is expected in names `;` where it may stand for the body.
 TEST(EmptyBody, AMissingBodySaysWhatMayFollow) {
   struct Missing {
