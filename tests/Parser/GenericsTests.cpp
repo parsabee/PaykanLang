@@ -579,7 +579,7 @@ fn main() -> int { return 0; }
 
 // Several traits are joined by `&`, a comma always separates parameters,
 // and a bound may name another parameter of the same list.
-TEST(Generics, BoundsJoinedByAndNamingAnotherParameter) {
+TEST(Generics, BoundsJoinedByAmpersandNamingAnotherParameter) {
   auto [ok, driver] = parse(R"(
 fn f<T is Showable & Into<int> & Hashable, U>(x: view T) -> int { return 0; }
 fn g<T, C is Into<T>>(c: view C) -> int { return 0; }
