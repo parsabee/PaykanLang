@@ -45,11 +45,11 @@ fn main() -> int {
     } elif op == 1 or op == 2 {
       l.pushBack(v);
       model.push(v);
-    } elif op == 3 and !model.isEmpty() {
+    } elif op == 3 and not model.isEmpty() {
       if l.popFront() != model.removeAt(0) {
         ok = False;
       }
-    } elif op == 4 and !model.isEmpty() {
+    } elif op == 4 and not model.isEmpty() {
       if l.popBack() != model.pop() {
         ok = False;
       }
@@ -58,7 +58,7 @@ fn main() -> int {
         ok = False;
       }
     }
-    if step % 100 == 0 and !same(l, model) {
+    if step % 100 == 0 and not same(l, model) {
       ok = False;
     }
     step = step + 1;
@@ -93,7 +93,7 @@ fn main() -> int {
       }
     } else {
       added: bool = m.put(k, step);
-      if added != !found { ok = False; }
+      if added != not found { ok = False; }
       if found {
         vals.set(at, step);
       } else {

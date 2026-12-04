@@ -2477,7 +2477,7 @@ TEST(ASTInterchange, IntegersSpanSixtyFourBits) {
 // compound assignments as the binary operators they are.
 TEST(Interchange, BitwiseOperatorsRoundTrip) {
   auto parsed = parseSource(mainOf("x = (~a & b | c ^ d) << 1;\n"
-                                   "  y = !p;\n"
+                                   "  y = not p;\n"
                                    "  y = (a >> b) > c;\n"
                                    "  z &= 1; z |= 2; z ^= 3; z <<= 4; "
                                    "z >>= 5;"));

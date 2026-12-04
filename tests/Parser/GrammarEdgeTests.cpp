@@ -115,15 +115,17 @@ TEST(GrammarEdge, ANegationInAnArgumentListIsAResultTypeArgument) {
   ASSERT_NE(lt, nullptr);
   EXPECT_EQ(lt->getOpcode(), BinaryOpcode::Lt);
   EXPECT_TRUE(
-      parse("fn main() -> int { x = g(a < b, !c or d > (e)); return 0; }").Ok);
+      parse("fn main() -> int { x = g(a < b, not c or d > (e)); return 0; }")
+          .Ok);
 }
 
 // Before a `,`, `!c` is a negation passed on its own, as it was before
 // results: a result without a value is a type argument in an expression
 // only as the last one (docs/grammar.md).
 TEST(GrammarEdge, ANegationBeforeACommaStaysAnArgument) {
-  for (const char *call : {"g(a < b, !c, d > (e))", "g(a < b, !c, !c > (e))",
-                           "o.m(a < b, !c, d > (e))"}) {
+  for (const char *call :
+       {"g(a < b, not c, d > (e))", "g(a < b, not c, not c > (e))",
+        "o.m(a < b, not c, d > (e))"}) {
     auto [ok, driver] =
         parse(std::string("fn main() -> int { x = ") + call + "; return 0; }");
     ASSERT_TRUE(ok) << call;
@@ -293,7 +295,7 @@ TEST(GrammarEdge, NestingLimitIsTheSameOnEveryFrontend) {
     return inMain("x = " + repeat("a[", n) + "1" + repeat("]", n) + ";");
   });
   expectLimit("prefix operators",
-              [](int n) { return inMain("x = " + repeat("!", n) + "a;"); });
+              [](int n) { return inMain("x = " + repeat("not ", n) + "a;"); });
   expectLimit("complements",
               [](int n) { return inMain("x = " + repeat("~", n) + "a;"); });
   // `try` is a prefix operator; a result is a level over its success and

@@ -125,7 +125,7 @@ const char *UnaryExpr::getOpcodeStr() const {
   case UnaryOpcode::Neg:
     return "-";
   case UnaryOpcode::Not:
-    return "!";
+    return "not";
   case UnaryOpcode::BitNot:
     return "~";
   case UnaryOpcode::Move:

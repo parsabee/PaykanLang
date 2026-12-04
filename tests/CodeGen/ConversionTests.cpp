@@ -224,7 +224,7 @@ TEST(Conversion, ToBoolParsesExactlyTrueAndFalse) {
       // The round trip with Str<bool>.
       t = 1 < 2;
       match Str<bool>(t).toBool() { b: bool { io::println(Str<bool>(b == t)); } None { } }
-      match Str<bool>(!t).toBool() { b: bool { io::println(Str<bool>(b == !t)); } None { } }
+      match Str<bool>(not t).toBool() { b: bool { io::println(Str<bool>(b == not t)); } None { } }
       io::println("True".toBool());
       io::println("maybe".toBool());
       return 0;

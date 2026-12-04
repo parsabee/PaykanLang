@@ -141,12 +141,12 @@ TEST(Generics, StackOfStrAndInt) {
     s.push("b");
     s.push("c");
     io::println(Str<int>(s.size()));
-    while !s.empty() { io::println(s.pop()); }
+    while not s.empty() { io::println(s.pop()); }
     n: mutable Stack<int> = Stack<int>(0);
     n.push(1);
     n.push(2);
     total: int = 0;
-    while !n.empty() { total = total + n.pop(); }
+    while not n.empty() { total = total + n.pop(); }
     io::println(Str<int>(total));
     s.push("left");               // released with the stack
   )"));

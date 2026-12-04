@@ -331,7 +331,7 @@ TEST(ErrorResultCodeGen, ShortCircuitsAndConditionalsReleaseTheirOwnPath) {
   // conditional with each `c`.
   EXPECT_EQ(runCleanup(R"pkn(fn short(c: bool, d: bool) -> int ! Fail {
   let ok = c and use3(mk(50), try g(d), mk(51)) > 0;
-  if !ok { return 0; }
+  if not ok { return 0; }
   return 1;
 }
 fn cond(c: bool, d: bool) -> int ! Fail {

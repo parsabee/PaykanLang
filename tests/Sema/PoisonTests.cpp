@@ -84,11 +84,12 @@ TEST(Poison, EveryUseOfAPoisonedVariableIsSilent) {
       "if a { io::println(\"t\"); }",                 // if condition
       "while a < 3 { io::println(\"w\"); }",          // while condition
       "k = if a then 1 else 2; io::println(Str(k));", // ternary condition
-      "q = -a; r = !a; io::println(Str(q)); io::println(Str(r));", // unary ops
-      "t = a * 2 + 1 == 3 and a; io::println(Str(t));",            // binary ops
-      "e = a == None; io::println(Str(e));",                       // comparison
-      "a.x = 3;",                              // member assignment
-      "a[1] = 2;",                             // subscript assignment
+      "q = -a; r = not a; io::println(Str(q)); io::println(Str(r));", // unary
+                                                                      // ops
+      "t = a * 2 + 1 == 3 and a; io::println(Str(t));", // binary ops
+      "e = a == None; io::println(Str(e));",            // comparison
+      "a.x = 3;",                                       // member assignment
+      "a[1] = 2;",                                      // subscript assignment
       "xs = [1]; xs[0] = a;",                  // assigned into an array
       "pp: mutable = P(1); pp.x = a;",         // assigned into a field
       "t = (a, 1); io::println(t.0);",         // tuple element

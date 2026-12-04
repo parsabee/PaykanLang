@@ -45,7 +45,7 @@ fn main() -> int {
   ch = 'z';
   flag: mutable = memory::Box(False);
   on: inout bool = flag.get();
-  on = !on;
+  on = not on;
   io::println(Str(f.get()) + " " + Str(c.get()) + " " + Str(flag.get()));
 
   light: mutable = memory::Box(Light::Red);
