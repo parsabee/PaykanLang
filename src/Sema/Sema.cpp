@@ -8384,14 +8384,9 @@ bool Sema::visitMatchStmt(ast::MatchStmt *node) {
   bool unmarked = true;
   for (const ast::MatchArm *arm : node->getArms())
     if (arm->hasErrorMark()) {
-      const std::string subj = typeName(subjectTy);
       error(arm->getLocation(),
             "a '!' arm takes an error of a result or an error set; on " +
-                (std::string_view("aeiouAEIOU").find(subj.front()) !=
-                         std::string_view::npos
-                     ? std::string("an '")
-                     : std::string("a '")) +
-                subj + "' drop the '!'");
+                detail::article(typeName(subjectTy)) + " drop the '!'");
       unmarked = false;
     }
   if (!unmarked)

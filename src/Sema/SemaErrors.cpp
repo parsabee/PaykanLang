@@ -43,16 +43,6 @@ std::string writtenName(const std::string &shown) {
   return shown.substr(0, shown.find('<'));
 }
 
-/// `a 'X'` or `an 'X'`, by the spelling's first letter.
-std::string article(const std::string &spelling) {
-  const char c = spelling.empty() ? 'x' : spelling.front();
-  return std::string(std::string_view("aeiouAEIOU").find(c) !=
-                             std::string_view::npos
-                         ? "an '"
-                         : "a '") +
-         spelling + "'";
-}
-
 /// Whether @p ty, an annotation, is a result written with `!` (a parsed
 /// FallibleType, or an instance's copy of one), not a canonical result a
 /// type argument put there.
@@ -61,6 +51,15 @@ bool writtenFallible(const ast::ASTContext &ctx, const ast::Type *ty) {
 }
 
 } // namespace
+
+std::string detail::article(const std::string &spelling) {
+  const char c = spelling.empty() ? 'x' : spelling.front();
+  return std::string(std::string_view("aeiouAEIOU").find(c) !=
+                             std::string_view::npos
+                         ? "an '"
+                         : "a '") +
+         spelling + "'";
+}
 
 bool detail::isCallish(const ast::Expr *e) {
   if (ast::isa<ast::CallExpr>(e) || ast::isa<ast::MethodCallExpr>(e) ||
@@ -71,6 +70,7 @@ bool detail::isCallish(const ast::Expr *e) {
 }
 
 namespace {
+using detail::article;
 using detail::isCallish;
 } // namespace
 
