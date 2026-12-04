@@ -973,14 +973,26 @@ rules keep a template's meaning the same in every instance:
   (`v: T`) it takes the value; written without one (`e: err::Status`) it takes the error where
   the template writes the subject's value type with a type parameter, and the value where it
   writes it without one (where the template's own subject is an `err::Status ! err::Status`).
-  The subject's value type is read from the declaration it names: a parameter's or a local's
-  annotation (an inferred local's initializer's), a field of `self`, a call's result type
-  (the callee's written type parameters are its own, not the template's). Where none says, the
-  other arms do: a `!` arm of the type makes an unmarked one the value, an arm written with a
-  type parameter makes it the error. Where nothing says, the instance is an error that asks
-  for the mark: `'err::Status' is both the value and an error of 'err::Status ! err::Status' in
-  this instance, and the template's types do not say which this arm takes: mark the error's
-  arm with '!' ('! e: err::Status')`.
+  The subject's value type is read from what the template writes:
+  - a parameter's or a local's annotation (an inferred local's initializer's), a field of
+    `self`, and a call's or a method's result type where the template names the callee (a
+    function, or a method of a value the template writes the class of, as `h.get()` with `h:
+    Holder<T>`), not where a type argument picks it (`t.get()` or `t.r` with `t: T` read
+    the argument's declarations);
+  - a subject whose whole type no type argument reaches is written as it is, so the template
+    has `err::Status ! err::Status` too and an unmarked arm takes the value: `b.copy(0)` with a
+    local `b = mem::Buffer<err::Status>()`, a call of a function that is no template's, of
+    this module or another (`s::mk()`), and an element of a written tuple or array (`p.0` with
+    `p: (err::Status ! err::Status, T)`). The instance decides this by the spellings of its
+    type arguments, so it is sure only where none of them is spelled in the subject's type: at
+    `T = int`, not at `T = err::Status`.
+
+  Where none says, the other arms do: a `!` arm of the type makes an unmarked one the value,
+  an arm written with a type parameter makes it the error. Where nothing says, the instance is
+  an error that asks for the mark, either way: `'Status' is both the value and an error of
+  'Status ! Status' in this instance, and the template's types do not say which this arm
+  takes: write '! e: Status' if it takes the error, or add a '! e: Status' arm for the error if
+  it takes the value`.
 
 ```pkn
 import ::io;
@@ -1164,7 +1176,7 @@ cannot grow panics (`out of memory: ...`).
 | `'int' is the value of 'int ! A', not an error: drop the '!'` (`'void' is the success of '! A', ...`) | a `!` arm naming the success |
 | `'B' is not an error of 'int ! A': a '!' arm names one of its errors` | a `!` arm naming another type |
 | `a '!' arm takes an error of a result or an error set; on an 'Animal' drop the '!'` | a `!` arm in another mode |
-| `'A' is both the value and an error of 'A ! A' in this instance, and the template's types do not say which this arm takes: mark the error's arm with '!' ('! e: A')` | an unmarked arm of a template whose side no written type gives, in an instance that makes it both ([Generic code](#generic-code)) |
+| `'A' is both the value and an error of 'A ! A' in this instance, and the template's types do not say which this arm takes: write '! e: A' if it takes the error, or add a '! e: A' arm for the error if it takes the value` | an unmarked arm of a template whose side no written type gives, in an instance that makes it both ([Generic code](#generic-code)) |
 | `a 'void' arm binds nothing: write the arm as 'void'` | `v: void { }` |
 | `'e' would bind the success of '! A', which has no value: write the arm as '_'` | `e: _` with only the success of `! E` left |
 | `'e: _' binds what the arms above leave of a result or an error set; on an 'Obj' write '_', or name a type` | `e: _` in another mode |

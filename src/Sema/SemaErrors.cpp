@@ -1735,6 +1735,22 @@ void Sema::noteWrittenSuccess(const std::string &name,
     VarWrittenSuccess.erase(key);
   else
     VarWrittenSuccess[key] = side;
+  // A written type made with a type parameter spells its argument; an
+  // inferred one is its initializer's.
+  if (annotation ? !spellsInstanceArg(
+                       ast::typeName(const_cast<ast::Type *>(annotation)))
+                 : init && asWritten(init))
+    VarAsWritten.insert(key);
+  else
+    VarAsWritten.erase(key);
+  if (annotation ? !isInstanceArg(annotation) : init && headWritten(init))
+    VarHeadWritten.insert(key);
+  else
+    VarHeadWritten.erase(key);
+  if (annotation)
+    VarAnnotated.insert(key);
+  else
+    VarAnnotated.erase(key);
 }
 
 void Sema::noteParamWrittenSuccess(const ast::Param &p) {
@@ -1746,8 +1762,175 @@ void Sema::noteParamWrittenSuccess(const ast::Param &p) {
 void Sema::declareParamWrittenSuccess(const ast::Param &p) {
   if (!inInstanceCode())
     return;
+  const std::string key = varKey(CurrentScope, p.getName());
   if (auto it = ParamWrittenSuccess.find(&p); it != ParamWrittenSuccess.end())
-    VarWrittenSuccess[varKey(CurrentScope, p.getName())] = it->second;
+    VarWrittenSuccess[key] = it->second;
+  if (p.ParamType && !spellsInstanceArg(ast::typeName(p.ParamType)))
+    VarAsWritten.insert(key);
+  else
+    VarAsWritten.erase(key);
+  if (p.ParamType && !isInstanceArg(p.ParamType))
+    VarHeadWritten.insert(key);
+  else
+    VarHeadWritten.erase(key);
+  VarAnnotated.insert(key);
+}
+
+bool Sema::partOfWritten(const ast::Expr *e) const {
+  auto stripped = [](const ast::Expr *x) {
+    ast::Type *t = x->getResolvedType();
+    if (auto *qt = t ? ast::dyn_cast<ast::QualifiedType>(t) : nullptr)
+      t = qt->getInnerType();
+    return t;
+  };
+  // A loop, not a recursion: a chain of any length costs no stack.
+  for (;;) {
+    ast::Type *ty = e ? e->getResolvedType() : nullptr;
+    if (!ty || isInstanceArg(ty))
+      return false;
+    if (const auto *id = ast::dyn_cast<ast::Identifier>(e))
+      return VarAnnotated.count(varKey(id->getName())) != 0;
+    if (const auto *u = ast::dyn_cast<ast::UnaryExpr>(e);
+        u && u->getOpcode() == ast::UnaryOpcode::Move) {
+      e = u->getOperand();
+      continue;
+    }
+    // A struct's field is its declaration's, not a part of the annotation.
+    if (const auto *t = ast::dyn_cast<ast::TupleIndexExpr>(e)) {
+      ast::Type *of = stripped(t->getTuple());
+      if (!of || !ast::isa<ast::TupleType>(of) || ast::isa<ast::StructType>(of))
+        return false;
+      e = t->getTuple();
+      continue;
+    }
+    if (const auto *x = ast::dyn_cast<ast::SubscriptExpr>(e)) {
+      ast::Type *of = stripped(x->getArray());
+      if (!of ||
+          !(ast::isa<ast::ArrayType>(of) || ast::isa<ast::FixedArrayType>(of) ||
+            ast::isa<ast::SliceType>(of)))
+        return false;
+      e = x->getArray();
+      continue;
+    }
+    return false;
+  }
+}
+
+bool Sema::isInstanceArg(const ast::Type *ty) const {
+  if (!CurrentInstanceArgs)
+    return false;
+  // `t: T`, `t: view T`, `t: T?`: the argument, whatever it is.
+  auto bare = [](const ast::Type *t) {
+    auto *plain = const_cast<ast::Type *>(t);
+    if (auto *qt = plain ? ast::dyn_cast<ast::QualifiedType>(plain) : nullptr)
+      plain = qt->getInnerType();
+    if (auto *ot = plain ? ast::dyn_cast<ast::OptionalType>(plain) : nullptr)
+      plain = ot->getInnerType();
+    return plain ? ast::typeName(plain) : std::string();
+  };
+  const std::string name = bare(ty);
+  return std::any_of(
+      CurrentInstanceArgs->begin(), CurrentInstanceArgs->end(),
+      [&](const ast::Type *arg) { return !arg || bare(arg) == name; });
+}
+
+bool Sema::headWritten(const ast::Expr *e) const {
+  if (const auto *id = e ? ast::dyn_cast<ast::Identifier>(e) : nullptr)
+    return id->getName() == names::kSelf ||
+           VarHeadWritten.count(varKey(id->getName())) != 0 || asWritten(e);
+  return asWritten(e);
+}
+
+bool Sema::spellsInstanceArg(const std::string &spelling) const {
+  if (!CurrentInstanceArgs)
+    return false;
+  // ast::typeName spells a type the same way wherever it is a part
+  // (`Box<int>`, `(int, Str)`, `int?`).
+  auto isNameChar = [](char ch) {
+    return std::isalnum(static_cast<unsigned char>(ch)) || ch == '_';
+  };
+  for (ast::Type *arg : *CurrentInstanceArgs) {
+    if (auto *qt = arg ? ast::dyn_cast<ast::QualifiedType>(arg) : nullptr)
+      arg = qt->getInnerType();
+    const std::string part = arg ? ast::typeName(arg) : std::string();
+    if (part.empty())
+      continue;
+    for (size_t at = spelling.find(part); at != std::string::npos;
+         at = spelling.find(part, at + 1)) {
+      const size_t end = at + part.size();
+      if ((at == 0 || !isNameChar(spelling[at - 1])) &&
+          (end == spelling.size() || !isNameChar(spelling[end])))
+        return true;
+    }
+  }
+  return false;
+}
+
+bool Sema::asWritten(const ast::Expr *e) const {
+  // A loop, not a recursion: a chain of any length costs no stack.  An
+  // element that is a part of a written type makes the elements around it
+  // parts too, so a run of elements is asked about once, at its outside.
+  bool inElements = false;
+  for (;;) {
+    if (!e)
+      return false;
+    if (const auto *id = ast::dyn_cast<ast::Identifier>(e)) {
+      if (id->getName() == names::kSelf)
+        return id->getResolvedType() &&
+               !spellsInstanceArg(ast::typeName(id->getResolvedType()));
+      return VarAsWritten.count(varKey(id->getName())) != 0;
+    }
+    if (const auto *u = ast::dyn_cast<ast::UnaryExpr>(e);
+        u && u->getOpcode() == ast::UnaryOpcode::Move) {
+      e = u->getOperand();
+      continue;
+    }
+    // A field or a method of a value whose type is fixed: fixed, unless the
+    // method has type parameters of its own (`m<int>`, inferred).
+    if (const auto *m = ast::dyn_cast<ast::MemberAccessExpr>(e)) {
+      inElements = false;
+      e = m->getReceiver();
+      continue;
+    }
+    if (const auto *m = ast::dyn_cast<ast::MethodCallExpr>(e)) {
+      if (m->getMethodName().find('<') != std::string::npos)
+        return false;
+      inElements = false;
+      e = m->getReceiver();
+      continue;
+    }
+    // An element: of a value whose type is fixed, or a part of a written
+    // type that names no type parameter.
+    if (ast::isa<ast::TupleIndexExpr>(e) || ast::isa<ast::SubscriptExpr>(e)) {
+      if (!inElements && partOfWritten(e) && e->getResolvedType() &&
+          !spellsInstanceArg(ast::typeName(e->getResolvedType())))
+        return true;
+      inElements = true;
+      e = ast::isa<ast::TupleIndexExpr>(e)
+              ? ast::cast<ast::TupleIndexExpr>(e)->getTuple()
+              : ast::cast<ast::SubscriptExpr>(e)->getArray();
+      continue;
+    }
+    if (const auto *c = ast::dyn_cast<ast::CallExpr>(e)) {
+      if (c->calleeIsValue())
+        return false;
+      // Type arguments written without a type parameter
+      // (`Buffer<Status>()`).
+      if (c->hasTypeArgs() || c->hasOwnerTypeArgs()) {
+        auto plain = [&](const std::vector<ast::Type *> &args) {
+          return std::none_of(args.begin(), args.end(), [&](ast::Type *t) {
+            return !t || spellsInstanceArg(ast::typeName(t));
+          });
+        };
+        return plain(c->getTypeArgs()) && plain(c->getOwnerTypeArgs());
+      }
+      // A function that is no template's instance: inferred ones are named
+      // with their arguments (`first<int>`).
+      return c->getCalleeName().find('<') == std::string::npos &&
+             lookupFunction(c->getCalleeName()) != nullptr;
+    }
+    return false;
+  }
 }
 
 Sema::WrittenSuccess Sema::writtenSuccessSide(const ast::Expr *e) const {
@@ -1768,6 +1951,10 @@ Sema::WrittenSuccess Sema::writtenSuccessSide(const ast::Expr *e) const {
   if (const auto *u = ast::dyn_cast<ast::UnaryExpr>(e);
       u && u->getOpcode() == ast::UnaryOpcode::Move)
     return writtenSuccessSide(u->getOperand());
+  // A value whose type is the same in every instance: the template wrote
+  // the success as it is.
+  if (asWritten(e))
+    return WrittenSuccess::Concrete;
   if (const auto *m = ast::dyn_cast<ast::MemberAccessExpr>(e)) {
     ast::Type *recv = m->getReceiver()->getResolvedType();
     if (const auto *qt =
@@ -1779,8 +1966,10 @@ Sema::WrittenSuccess Sema::writtenSuccessSide(const ast::Expr *e) const {
     else if (const auto *st =
                  recv ? ast::dyn_cast<ast::StructType>(recv) : nullptr)
       owner = st->getName();
+    // Of a value a type argument reaches (`t.r` with `t: T`), the field is
+    // the argument's, not the template's: only `self`'s counts.
     auto it = FieldWrittenSuccess.find(owner + "." + m->getFieldName());
-    return it == FieldWrittenSuccess.end()
+    return it == FieldWrittenSuccess.end() || !headWritten(m->getReceiver())
                ? WrittenSuccess::Unknown
                : ours(it->second, isSelf(m->getReceiver()));
   }
@@ -1796,7 +1985,7 @@ Sema::WrittenSuccess Sema::writtenSuccessSide(const ast::Expr *e) const {
     const ast::MethodDecl *md =
         recv ? methodOf(ast::stripOptional(recv), m->getMethodName()) : nullptr;
     auto it = md ? MethodWrittenSuccess.find(md) : MethodWrittenSuccess.end();
-    return it == MethodWrittenSuccess.end()
+    return it == MethodWrittenSuccess.end() || !headWritten(m->getReceiver())
                ? WrittenSuccess::Unknown
                : ours(it->second, isSelf(m->getReceiver()));
   }
@@ -1860,13 +2049,19 @@ bool Sema::instanceArmSides(ast::MatchStmt *node, ast::Type *subjectTy,
       }
     }
     if (!decided) {
+      // Either side may be the template's: the advice gives both.
+      const std::string marked =
+          "! " +
+          (arm->hasBinding() ? arm->getBinding() + ": " : std::string()) +
+          typeName(success);
       error(arm->getLocation(),
             "'" + typeName(success) + "' is both the value and an error of '" +
                 typeName(subjectTy) +
                 "' in this instance, and the template's types do not say "
-                "which this arm takes: mark the error's arm with '!' ('! " +
-                (arm->hasBinding() ? arm->getBinding() + ": " : std::string()) +
-                typeName(success) + "')");
+                "which this arm takes: write '" +
+                marked +
+                "' if it takes the error, or add a '! e: " + typeName(success) +
+                "' arm for the error if it takes the value");
       ok = false;
     }
   }

@@ -2042,7 +2042,8 @@ fn main() -> int { return others(A()) + marked<int>(1); }
 )pkn");
   expectErrors(r, {"'A' is both the value and an error of 'A ! A' in this "
                    "instance, and the template's types do not say which this "
-                   "arm takes: mark the error's arm with '!' ('! e: A')",
+                   "arm takes: write '! e: A' if it takes the error, or add "
+                   "a '! e: A' arm for the error if it takes the value",
                    "'int' is the value of 'int ! A', not an error: drop the "
                    "'!'"});
   EXPECT_NE(r.Diagnostics.find("in instantiation of 'others<A>'"),
@@ -2057,6 +2058,118 @@ fn others<T>(x: T) -> int {
 }
 fn main() -> int { return others(A()) + others(1); }
 )pkn"));
+}
+
+TEST(ErrorResult, AnInstanceReadsTheTypesItsTemplateWrites) {
+  // A value whose type no type argument reaches is written as it is in the
+  // template, which has `A ! A` too: an unmarked `A` arm takes the value,
+  // as outside a template.  So does a field or a method of a `Holder<T>`
+  // written without `T`, and an element of a written tuple or array.  An
+  // element written with `T` takes the error.
+  expectOk(check(R"pkn(fn aa() -> A ! A { return A(); }
+class Holder<T> {
+  r: A ! A;
+  t: T;
+  view fn get() -> A ! A { return A(); }
+}
+impl Holder<T> {
+  view fn each<U>(u: U) -> A ! A { return A(); }
+}
+class Plain { view fn get() -> A ! A { return A(); } }
+fn local<T>(x: T) -> int {
+  p = Plain();
+  match p.get() {
+    a: A { return 1; }
+    ! e: A { return 2; }
+  }
+}
+fn call<T>(x: T) -> int {
+  r = aa();
+  match r {
+    a: A { return 1; }
+    e: _ { return 2; }
+  }
+}
+fn field<T>(h: view Holder<T>) -> int {
+  match h.r {
+    a: A { return 1; }
+    e: _ { return 2; }
+  }
+}
+fn method<T>(h: view Holder<T>, x: T) -> int {
+  match h.get() {
+    a: A { return 1; }
+    e: _ { return 2; }
+  }
+  match h.each(move x) {
+    a: A { return 1; }
+    e: _ { return 2; }
+  }
+}
+fn element<T>(p: view (A ! A, T), xs: view (A ! A)[]) -> int {
+  match p.0 {
+    a: A { return 1; }
+    e: _ { return 2; }
+  }
+  match xs[0] {
+    a: A { return 1; }
+    e: _ { return 2; }
+  }
+}
+fn written<T>(p: view (T ! A, int)) -> int {
+  match p.0 {
+    v: T { return 1; }
+    e: A { return 2; }
+  }
+}
+fn main() -> int {
+  h = Holder(aa(), 1);
+  g = Holder(aa(), A());
+  n = local(1) + local(A()) + call(1) + call(A()) + field(h) + field(g);
+  n = n + method(h, 1) + method(g, A());
+  xs = [aa()];
+  n = n + element((aa(), 1), xs);
+  q: (A ! A, int) = (aa(), 1);
+  return n + written(q);
+}
+)pkn"));
+  // A value a type argument reaches (`t.get()`, `t.r` with `t: T`) has
+  // the argument's type, which no written type of the template says.
+  const char *both =
+      "'A' is both the value and an error of 'A ! A | B' in this instance, "
+      "and the template's types do not say which this arm takes: write '! "
+      "a: A' if it takes the error, or add a '! e: A' arm for the error if "
+      "it takes the value";
+  const std::string w = R"pkn(class W {
+  r: A ! A | B;
+  view fn get() -> A ! A | B { return A(); }
+}
+)pkn";
+  const std::string viaW = R"pkn(fn method<T>(t: view T) -> int {
+  match t.get() {
+    ARMS
+  }
+}
+fn field<T>(t: view T) -> int {
+  match t.r {
+    ARMS
+  }
+}
+fn main() -> int { w = W(A()); return method(w) + field(w); }
+)pkn";
+  auto with = [&](const std::string &arms) {
+    std::string program = w + viaW;
+    for (size_t at = program.find("ARMS"); at != std::string::npos;
+         at = program.find("ARMS"))
+      program.replace(at, 4, arms);
+    return program;
+  };
+  expectErrors(check(with("a: A { return 1; }\n    _ { return 2; }")),
+               {both, both});
+  // Either advice compiles.
+  expectOk(check(with("! a: A { return 1; }\n    _ { return 2; }")));
+  expectOk(check(with("a: A { return 1; }\n    ! e: A { return 3; }\n"
+                      "    _ { return 2; }")));
 }
 
 TEST(ErrorResult, InoutArmsBindEveryCaseOfAResult) {

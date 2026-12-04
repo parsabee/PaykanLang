@@ -3331,8 +3331,38 @@ private:
   /// parameter's or a local's (an inferred one's initializer's), a field's
   /// of `self`, a call's.  Param only where the parameter is the one of
   /// the template being checked: a callee's or another value's is not
-  /// known.
+  /// known.  Concrete also where no type argument reaches the value's
+  /// type (asWritten).
   WrittenSuccess writtenSuccessSide(const ast::Expr *e) const;
+  /// Whether the type of @p e, in an instance's code, is the same in every
+  /// instance of its template: built from written types that name none of
+  /// its type parameters, through locals, fields, calls of functions that
+  /// are no template's and methods that are none.  A value reached through
+  /// a type argument (`t.get()` with `t: T`) is not, whatever its type.
+  bool asWritten(const ast::Expr *e) const;
+  /// Whether the type spelled @p spelling holds one of the instance's type
+  /// arguments (a written type made with a type parameter does).
+  bool spellsInstanceArg(const std::string &spelling) const;
+  /// By varKey: the locals and parameters of an instance's code whose type
+  /// is the same in every instance (asWritten).
+  std::unordered_set<std::string> VarAsWritten;
+  /// Whether the class or struct of @p e's type, in an instance's code, is
+  /// the template's choice, its type arguments aside: `self`, a value
+  /// asWritten, or a local or a parameter written with it (`r: Holder<T>`,
+  /// not `t: T`).  Its fields and methods are then the ones the template
+  /// names.
+  bool headWritten(const ast::Expr *e) const;
+  /// By varKey: the locals and parameters headWritten.
+  std::unordered_set<std::string> VarHeadWritten;
+  /// Whether @p e is a parameter or a local written with a type, or an
+  /// element of a tuple or an array one is (`p.0`, `xs[i].1`), none of
+  /// them a type argument: its type is a part of the written type.
+  bool partOfWritten(const ast::Expr *e) const;
+  /// By varKey: the parameters and the locals written with a type.
+  std::unordered_set<std::string> VarAnnotated;
+  /// Whether the type @p ty, a qualifier and an optional aside, is one of
+  /// the instance's type arguments.
+  bool isInstanceArg(const ast::Type *ty) const;
   /// Record what the local @p name, declared here with the annotation
   /// @p annotation (or none, with the initializer @p init), writes for its
   /// result's success: in an instance's code only.

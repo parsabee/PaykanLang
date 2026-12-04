@@ -6407,9 +6407,17 @@ TEST(Pkm, ErrorArmsReachAnImporter) {
             "fn both(r: Failed ! Failed) -> Str {\n"
             "  match r {\n"
             "    f: Failed { return \"value\"; }\n"
-            "    ! e: Failed { return \"both \" + e.message(); }\n  }\n}\n");
+            "    ! e: Failed { return \"both \" + e.message(); }\n  }\n}\n"
+            "fn made<T>(x: T, k: int) -> Str {\n"
+            "  match make(k) {\n"
+            "    f: Failed { return \"value\"; }\n"
+            "    e: _ { return \"rest \" + e.message(); }\n  }\n}\n");
   writeFile(dir / "main.pkn",
             "import ::io;\nimport holds;\n"
+            "fn mine<T>(x: T, k: int) -> Str {\n"
+            "  match holds::make(k) {\n"
+            "    f: holds::Failed { return \"value\"; }\n"
+            "    e: _ { return \"rest \" + e.message(); }\n  }\n}\n"
             "fn main() -> int {\n"
             "  for k in 0..2 {\n"
             "    io::println(holds::side(holds::make(k)) + \", \" +\n"
@@ -6418,10 +6426,16 @@ TEST(Pkm, ErrorArmsReachAnImporter) {
             "  }\n"
             "  io::println(holds::side<int>(1) + \", \" + "
             "holds::marked<int>(2));\n"
+            "  io::println(holds::made(1, 0) + \", \" +\n"
+            "              holds::made(holds::Failed(5), 1) + \", \" +\n"
+            "              mine(1, 0) + \", \" + mine(holds::Failed(5), 1));\n"
             "  return 0;\n}\n");
+  // A call of the module's function is written as it is, in the module's
+  // template and in the importer's: the value, at `T = Failed` too.
   const char *kOutput = "value, value, value\n"
                         "failed 1, marked failed 1, both failed 1\n"
-                        "value, value\n";
+                        "value, value\n"
+                        "value, rest failed 1, value, rest failed 1\n";
   auto paykan = [&](const std::string &args) {
     return run("cd " + dir.string() + " && " + paykanCmd() + " " + args);
   };

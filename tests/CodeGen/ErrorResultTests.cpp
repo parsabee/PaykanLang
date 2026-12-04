@@ -2040,6 +2040,86 @@ fn main() -> int {
             "value, error\n");
 }
 
+TEST(ErrorResultCodeGen, AnInstanceReadsTheTypesItsTemplateWrites) {
+  // A subject no type argument reaches is the same in the template, which
+  // has `N ! N` too: its unmarked `N` arm takes the value in every
+  // instance, `T = N` included, as it does outside a template.  An element
+  // written with `T` is the error.
+  EXPECT_EQ(run(R"pkn(import ::error as err;
+import ::memory as mem;
+class N { n: int; }
+impl N {
+  fn __init__(n: int) { self.n = n; }
+  view fn message() -> Str { return "N" + Str(self.n); }
+}
+impl Raisable for N;
+fn make(fail: bool) -> N ! N {
+  if fail { raise N(2); }
+  return N(1);
+}
+class Holder<T> {
+  r: N ! N;
+  t: T;
+  view fn get(fail: bool) -> N ! N { return make(fail); }
+}
+fn kept<T>(x: T) -> Str {
+  b = mem::Buffer<err::Status>();
+  match b.push(err::Status(err::Code::NotFound, "kept")) { _ { } }
+  match b.copy(0) {
+    s: err::Status { return "value " + s.message(); }
+    e: _ { return "rest " + e.message(); }
+  }
+}
+fn plain() -> Str {
+  b = mem::Buffer<err::Status>();
+  match b.push(err::Status(err::Code::NotFound, "kept")) { _ { } }
+  match b.copy(0) {
+    s: err::Status { return "value " + s.message(); }
+    e: _ { return "rest " + e.message(); }
+  }
+}
+fn held<T>(h: view Holder<T>, fail: bool) -> Str {
+  match h.get(fail) {
+    v: N { return "value " + v.message(); }
+    e: _ { return "rest " + e.message(); }
+  }
+}
+fn field<T>(h: view Holder<T>) -> Str {
+  match h.r {
+    v: N { return "value " + v.message(); }
+    e: _ { return "rest " + e.message(); }
+  }
+}
+fn first<T>(p: view (N ! N, T)) -> Str {
+  match p.0 {
+    v: N { return "value " + v.message(); }
+    e: _ { return "rest " + e.message(); }
+  }
+}
+fn written<T>(p: view (T ! N, int)) -> Str {
+  match p.0 {
+    v: T { return "value"; }
+    e: N { return "error " + e.message(); }
+  }
+}
+fn main() -> int {
+  io::println(plain() + ", " + kept(1) + ", " + kept(N(5)));
+  h = Holder(make(False), 1);
+  g = Holder(make(True), N(5));
+  io::println(held(h, False) + ", " + held(g, True) + ", " + field(h) + ", " +
+              field(g));
+  io::println(first((make(False), 1)) + ", " + first((make(True), 2)));
+  q: (N ! N, int) = (make(True), 1);
+  io::println(written(q));
+  return 0;
+}
+)pkn",
+                "instance types"),
+            "value kept, value kept, value kept\n"
+            "value N1, rest N2, value N1, rest N2\n"
+            "value N1, rest N2\nerror N2\n");
+}
+
 TEST(ErrorResultCodeGen, AnErrorMovedOutOfAMatchOrATupleIsRaised) {
   // The advice for a borrow returned into a result, applied: `match move`
   // owns the subject's error and raises it, and destructuring takes an

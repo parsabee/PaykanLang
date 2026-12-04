@@ -89,8 +89,10 @@ samples/concurrency/README.md.
   the error`) where it said only that an arm could not name it. A template's arms keep
   their side in every instance: an arm written with a type parameter takes the value (an
   error set names none yet), an unmarked arm of a concrete type takes the error where the
-  template wrote the value with a parameter, and an arm whose side no written type tells
-  is an error that asks for the mark. A `!` on a value (`! n: int`
+  template wrote the value with a parameter, the value where no type argument reaches
+  the subject's type (a call of a function that is no template's, `b.copy(0)` on a
+  `mem::Buffer<err::Status>` local), and an arm whose side no written type tells (as
+  `t.get()` with `t: T`) is an error that offers either mark. A `!` on a value (`! n: int`
   on `int ! A`), on `_`, twice, or outside result mode is an error with the fix. The AST
   interchange format marks an error arm with a trailing `(error)` (docs/plugins/ast-format.md),
   which a module's file carries in its templates; a text or a module without it reads as
