@@ -823,7 +823,8 @@ A `match` on a result, or on an error set value, is in **result mode**
 - **An arm naming a strict subclass of a class error** (`s: Sub { }` on an `int ! Base`) is an
   exact runtime test of the error's class, as in type mode, and comes before the `Base` arm
   (after it, `unreachable arm: the 'Base' arm above already matches it`). It does not count
-  towards handling `Base`.
+  towards handling `Base`. On a `Base ! Base` it is still an error arm, since `Sub` is not
+  exactly the success type: no arm tests the class of the value.
 - **`e: _ { }`** binds what the arms above leave, and **`_ { }`** drops it. Either is last.
 - A `match` on a result **must handle every case**: `the 'match' on 'int ! A | B' does not
   handle 'B': add a 'B' arm, or an 'e: _' or '_' arm` (or `does not handle the value
