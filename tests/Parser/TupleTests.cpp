@@ -317,15 +317,22 @@ TEST(Tuple, DestructureDoesNotStealPlainAssignment) {
 }
 
 // `_ = e;` is a discard statement, not a single-target destructuring: it
-// evaluates the value and drops it (docs/grammar.md, discardStmt).
+// evaluates the value and drops it (docs/grammar.md, discardStmt).  Both
+// spellings build a plain expression statement whose span starts at the
+// `_` or the `let`, as docs/plugins/ast-format.md promises plugins.
 TEST(Tuple, DiscardIsNotASingleTargetDestructure) {
-  auto [ok, _] = parse(R"(
+  auto dump = dumpAST(R"(
     fn main() -> int {
       _ = (1, 2);
+      let _ = (3, 4);
       return 0;
     }
   )");
-  EXPECT_TRUE(ok);
+  ASSERT_FALSE(dump.empty());
+  EXPECT_EQ(dump.find("DestructureStmt"), std::string::npos);
+  EXPECT_EQ(dump.find("DeclStmt"), std::string::npos);
+  EXPECT_NE(dump.find("ExprStmt <3:7-3:18>"), std::string::npos) << dump;
+  EXPECT_NE(dump.find("ExprStmt <4:7-4:22>"), std::string::npos) << dump;
 }
 
 TEST(Tuple, DestructureNestedPatternIsSyntaxError) {
