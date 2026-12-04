@@ -1976,7 +1976,7 @@ void Parser::parseStatementsUntilBrace(CompoundStmt *into) {
 // statement ::= ";" | expression ";" | expression "=" expression ";"
 //             | varDecl "=" expression ";" | letDecl | destructure
 //             | "return" expr? ";" | block | ifStmt | whileStmt | "break" ";"
-//             | "continue" ";" | matchStmt
+//             | "continue" ";" | matchStmt | discardStmt
 bool Parser::parseStatement(Stmt *&out) {
   out = nullptr;
   SourceLocation start = cur().Loc;
@@ -2252,6 +2252,7 @@ void Parser::prefixBorrowError() {
 }
 
 // letDecl ::= "let" IDENT ( ":" typeAnnotation )? "=" expression ";"
+//           | "let" "_" "=" expression ";"   -- parseDiscardStatement
 bool Parser::parseLetDecl(Stmt *&out) {
   SourceLocation start = consume().Loc; // "let"
   // `let _ = e;` discards the value, as `_ = e;` does.
