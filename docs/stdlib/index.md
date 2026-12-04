@@ -103,7 +103,7 @@ fn main() -> int {
   todo.push("plan", 1);
   todo.push("ship", 3);
   out = collections::List<Str>();
-  while !todo.isEmpty() { out.push(todo.pop()); }
+  while not todo.isEmpty() { out.push(todo.pop()); }
   io::println(collections::listToString(out));
   return 0;
 }

@@ -187,7 +187,7 @@ the binding of a temporary, and `move n.next` hands the rest of the chain back t
   fn unlink(key: view Str) -> bool {
     match self.next {
       n: inout Entry {
-        if !n.key.equals(key) {
+        if not n.key.equals(key) {
           return n.unlink(key);
         }
       }
@@ -201,7 +201,7 @@ the binding of a temporary, and `move n.next` hands the rest of the chain back t
   }
 // ...
   fn remove(key: view Str) -> bool {
-    if !self.buckets[self.indexFor(key)].unlink(key) {
+    if not self.buckets[self.indexFor(key)].unlink(key) {
       return False;
     }
     self.size = self.size - 1;
@@ -300,8 +300,8 @@ chained conditional expression:
   fn parseTerm() -> float {
     result = self.parseFactor();
     self.skipWs();
-    while !self.done() and (self.atIs('*') or self.atIs('/') or self.atIs('%'))
-        {
+    while not self.done() and
+        (self.atIs('*') or self.atIs('/') or self.atIs('%')) {
       let op = if self.atIs('*') then Op::Mul else if self.atIs('/')
           then Op::Div else Op::Mod;
       self.advance();
@@ -445,7 +445,7 @@ fn evalStatement(src: Str, env: shared mutable hashmap::HashMap,
     }
     None { }
   }
-  if !p.done() {
+  if not p.done() {
     io::printerrln("error: unexpected '" + p.rest() + "'");
     return;
   }
@@ -483,7 +483,7 @@ input, which the `_` arm catches; `handle` returns `False` for `:quit`:
   while True {
     match io::stdin().readln() {
       line: Str {
-        if !handle(line, env, history, quiet) {
+        if not handle(line, env, history, quiet) {
           return 0;
         }
       }
@@ -541,7 +541,7 @@ history can keep:
       if args[j].equals("-e") or args[j].equals("--eval") {
         j = j + 1;
         evalStatement(args[j].toString(), env, history, quiet);
-      } elif !isOption(args[j]) {
+      } elif not isOption(args[j]) {
         evalStatement(args[j].toString(), env, history, quiet);
       }
       j = j + 1;

@@ -106,7 +106,7 @@ TEST(Bitwise, BoolAndFloatOperands) {
               "a logical exclusive or, write '!=')");
   expectError(inMain("let b = True; let c = ~b;"),
               "unary '~' is not defined for type 'bool' (for a logical not, "
-              "write '!')");
+              "write 'not')");
   expectError(inMain("let f = 1.5; let c = f ^ 2.0;"),
               "operator '^' is not defined for types 'float' and 'float' "
               "('^' is exclusive or, not a power)");

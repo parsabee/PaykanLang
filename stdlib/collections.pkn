@@ -767,7 +767,7 @@ impl _Table<K, V> {
     while i < self.__buckets.len() {
       cur = self.__buckets.get(i);
       done = False;
-      while !done {
+      while not done {
         match cur {
           e: _Entry<K, V> {
             let next = e.next;
@@ -793,7 +793,7 @@ impl _Table<K is Cloneable, V> {
     while i < self.__buckets.len() {
       cur: weak mutable = self.__buckets.at(i);
       done = False;
-      while !done {
+      while not done {
         match cur {
           e: _Entry<K, V> {
             out.push(e.key.clone());
@@ -832,7 +832,7 @@ impl _Table<K, V is Cloneable> {
     while i < self.__buckets.len() {
       cur: weak mutable = self.__buckets.at(i);
       done = False;
-      while !done {
+      while not done {
         match cur {
           e: _Entry<K, V> {
             out.push(e.value.clone());
@@ -856,7 +856,7 @@ impl Cloneable for _Table<K is Cloneable, V is Cloneable> {
     while i < self.__buckets.len() {
       cur: weak mutable = self.__buckets.at(i);
       done = False;
-      while !done {
+      while not done {
         match cur {
           e: _Entry<K, V> {
             out.put(e.key.clone(), e.value.clone());
@@ -1057,7 +1057,7 @@ impl _Heap<T> {
     k = i;
     while k > 0 {
       let parent = (k - 1) / 2;
-      if !self.__before(k, parent) {
+      if not self.__before(k, parent) {
         return;
       }
       self.__swap(k, parent);
@@ -1250,7 +1250,7 @@ impl _Pieces {
   // empty.
   fn take() -> Str {
     out = "";
-    while !self.__stack.isEmpty() {
+    while not self.__stack.isEmpty() {
       out = self.__stack.pop() + out;
     }
     return out;
@@ -1319,7 +1319,7 @@ fn words(s: view Str) -> List<Str> {
       i = i + 1;
     } else {
       let start = i;
-      while i < n and !_isSpace(s[i]) {
+      while i < n and not _isSpace(s[i]) {
         i = i + 1;
       }
       out.push(_slice(s, unsigned(start), unsigned(i)));

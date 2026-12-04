@@ -52,7 +52,7 @@ fn render(head: shared Node?) -> Str {
   while cur != None {
     match cur {
       n: Node {
-        if !first { out = out + ", "; }
+        if not first { out = out + ", "; }
         out = out + Str(n.v);
         first = False;
         cur = n.next;

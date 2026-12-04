@@ -56,7 +56,7 @@ fn main() -> int {
   io::println("stack " + collections::listToString(s.toList()) + " peek="
       + Str(s.peek()));
   out: Str = "";
-  while !s.isEmpty() {
+  while not s.isEmpty() {
     out = out + Str(s.pop());
   }
   io::println("popped " + out + " len=" + Str(s.len()));

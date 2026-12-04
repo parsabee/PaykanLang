@@ -396,7 +396,7 @@ class TaskList {
     count = 0;
     i = 0;
     while i < self.count {
-      if !self.tasks[i].done { count = count + 1; }
+      if not self.tasks[i].done { count = count + 1; }
       i = i + 1;
     }
     return count;
@@ -459,7 +459,7 @@ fn addLine(tasks: inout list::TaskList, line: view Str) {
   }
   let t: mutable = task::Task(move title, task::parsePriority(priority));
   t.done = done == "1";
-  if !tasks.addTask(move t) { io::printerrln("the list is full, skipping: " + line); }
+  if not tasks.addTask(move t) { io::printerrln("the list is full, skipping: " + line); }
 }
 
 // Writes each task to `f`, one line each, or raises why it could not.
@@ -537,7 +537,7 @@ fn main(args: view Str[]) -> int {
     "add" {
       if args.len() < 3 { return usage(); }
       title, priority = titleFrom(args, 2);
-      if !tasks.add(move title, priority) {
+      if not tasks.add(move title, priority) {
         io::printerrln("the list is full");
         return 1;
       }
@@ -547,7 +547,7 @@ fn main(args: view Str[]) -> int {
       if args.len() != 3 { return usage(); }
       match args[2].toInt() {
         n: int {
-          if !tasks.complete(n) {
+          if not tasks.complete(n) {
             io::printerrln("no task " + args[2]);
             return 1;
           }
@@ -559,7 +559,7 @@ fn main(args: view Str[]) -> int {
     "list" { }
     _ { return usage(); }
   }
-  if changed and !store::save(tasks, path) { return 1; }
+  if changed and not store::save(tasks, path) { return 1; }
   tasks.show();
   return 0;
 }

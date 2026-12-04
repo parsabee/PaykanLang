@@ -18,9 +18,9 @@ fn main() -> int {
   io::println("F or F=" + Str(False or False));  // False
 
   io::println("=== NOT ===");
-  io::println("!T=" + Str(!True));            // False
-  io::println("!F=" + Str(!False));           // True
-  io::println("!!T=" + Str(!!True));          // True
+  io::println("not T=" + Str(not True));        // False
+  io::println("not F=" + Str(not False));       // True
+  io::println("not not T=" + Str(not not True));  // True
 
   io::println("=== short-circuit and ===");
   // The side effect counter verifies RHS is skipped when LHS is False.

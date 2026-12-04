@@ -136,7 +136,7 @@ docs/grammar.md changes first, then the frontends (docs/grammar.md:12-13):
 ```
 typeAnnotation ::= qualifier* primaryType ( "[" "]" | "[" ( INT | "_" ) "]" | "?" )*
 qualifier      ::= "mutable" | "shared" "mutable"? | "atomic" "shared"? | "mutex"   -- the mutable model (owner, 2026-11-03)
-unary          ::= ( "!" | "-" | "~" | "move" | "await" ) unary | postfix
+unary          ::= ( "not" | "-" | "~" | "move" | "await" ) unary | postfix
 funcDecl       ::= "async"? receiver? "fn" IDENT typeParams? "(" paramList? ")"
                    ( "->" ( "view" | "inout" )? typeAnnotation )?
                    ( block | "=>" expression ";" )
@@ -1083,7 +1083,7 @@ import ::error as err;
 async fn produce(ch: sync::Channel<int>, n: int) -> err::Status {
   for i in 0..n {
     let e = await ch.send(i * i);
-    if !e.isOk() { return e; }
+    if not e.isOk() { return e; }
   }
   ch.close();
   return err::none();
@@ -1094,7 +1094,7 @@ async fn main() -> int {
   let p = task::spawn(produce(ch, 100));
   total = 0;
   done = False;
-  while !done {
+  while not done {
     match await ch.recv() {
       v: Ok { total += v.value; }
       e: Err { done = True; }      // EndOfFile once closed and drained

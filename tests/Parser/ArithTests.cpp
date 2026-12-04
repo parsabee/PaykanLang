@@ -74,7 +74,7 @@ TEST(Arith, UnaryOperators) {
   auto [ok, _] = parse(R"(
     fn main() -> int {
       x: int = -42;
-      b: bool = !True;
+      b: bool = not True;
       return 0;
     }
   )");

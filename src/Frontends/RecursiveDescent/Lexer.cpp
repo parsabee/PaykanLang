@@ -75,27 +75,28 @@ struct Keyword {
 // Keywords in docs/grammar.md.  `_` on its own is the UNDERSCORE token; any
 // longer identifier starting with `_` is an ordinary identifier.
 constexpr Keyword kKeywords[] = {
-    {"import", Tok::KwImport}, {"as", Tok::KwAs},
-    {"class", Tok::KwClass},   {"enum", Tok::KwEnum},
-    {"match", Tok::KwMatch},   {"fn", Tok::KwFn},
-    {"native", Tok::KwNative}, {"static", Tok::KwStatic},
-    {"return", Tok::KwReturn}, {"if", Tok::KwIf},
-    {"then", Tok::KwThen},     {"else", Tok::KwElse},
+    {"import", Tok::KwImport},   {"as", Tok::KwAs},
+    {"class", Tok::KwClass},     {"enum", Tok::KwEnum},
+    {"match", Tok::KwMatch},     {"fn", Tok::KwFn},
+    {"native", Tok::KwNative},   {"static", Tok::KwStatic},
+    {"return", Tok::KwReturn},   {"if", Tok::KwIf},
+    {"then", Tok::KwThen},       {"else", Tok::KwElse},
     {"elif", Tok::KwElif}, // an if-statement's `else if`
-    {"while", Tok::KwWhile},   {"for", Tok::KwFor},
-    {"break", Tok::KwBreak},   {"continue", Tok::KwContinue},
-    {"True", Tok::KwTrue},     {"False", Tok::KwFalse},
-    {"None", Tok::KwNone},     {"_", Tok::Underscore},
-    {"view", Tok::KwView},     {"inout", Tok::KwInout},
-    {"let", Tok::KwLet},       {"weak", Tok::KwWeak},
-    {"trait", Tok::KwTrait},   {"struct", Tok::KwStruct},
-    {"move", Tok::KwMove},     {"async", Tok::KwAsync},
-    {"await", Tok::KwAwait},   {"parallel", Tok::KwParallel},
-    {"atomic", Tok::KwAtomic}, {"final", Tok::KwFinal},
-    {"and", Tok::KwAnd},       {"or", Tok::KwOr},
-    {"shared", Tok::KwShared}, {"mutex", Tok::KwMutex},
-    {"lock", Tok::KwLock},     {"mutable", Tok::KwMutable},
-    {"raise", Tok::KwRaise},   {"try", Tok::KwTry},
+    {"while", Tok::KwWhile},     {"for", Tok::KwFor},
+    {"break", Tok::KwBreak},     {"continue", Tok::KwContinue},
+    {"True", Tok::KwTrue},       {"False", Tok::KwFalse},
+    {"None", Tok::KwNone},       {"_", Tok::Underscore},
+    {"view", Tok::KwView},       {"inout", Tok::KwInout},
+    {"let", Tok::KwLet},         {"weak", Tok::KwWeak},
+    {"trait", Tok::KwTrait},     {"struct", Tok::KwStruct},
+    {"move", Tok::KwMove},       {"async", Tok::KwAsync},
+    {"await", Tok::KwAwait},     {"parallel", Tok::KwParallel},
+    {"atomic", Tok::KwAtomic},   {"final", Tok::KwFinal},
+    {"and", Tok::KwAnd},         {"or", Tok::KwOr},
+    {"not", Tok::KwNot},         {"shared", Tok::KwShared},
+    {"mutex", Tok::KwMutex},     {"lock", Tok::KwLock},
+    {"mutable", Tok::KwMutable}, {"raise", Tok::KwRaise},
+    {"try", Tok::KwTry},
 };
 
 // The table spells the grammar's keywords, frontend::kKeywords, each once
@@ -278,6 +279,8 @@ const char *describe(Tok k) {
     return "'and'";
   case Tok::KwOr:
     return "'or'";
+  case Tok::KwNot:
+    return "'not'";
   case Tok::Amp:
     return "'&'";
   case Tok::Pipe:
@@ -464,6 +467,8 @@ const char *tokenKindName(Tok k) {
     return "KW_AND";
   case Tok::KwOr:
     return "KW_OR";
+  case Tok::KwNot:
+    return "KW_NOT";
   case Tok::Amp:
     return "AMP";
   case Tok::Pipe:

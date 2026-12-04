@@ -44,7 +44,7 @@ fn main() -> int {
   io::println("=== rebind bool ===");
   flag: bool = False;
   flag = True;
-  flag = !flag;
+  flag = not flag;
   io::println(Str<bool>(flag)); // False
 
   io::println("=== int->float promotion on rebind ===");

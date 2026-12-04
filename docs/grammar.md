@@ -59,7 +59,7 @@ Keywords (reserved; never identifiers):
 import  as  class  struct  enum  match  fn  native  return  if  then  else
 elif  while  for  break  continue  True  False  None  _  view  inout  let  weak
 static  trait  move  async  await  parallel  atomic  shared  mutex  lock  mutable
-final  raise  try  and  or
+final  raise  try  and  or  not
 ```
 
 `_` alone is the `UNDERSCORE` token (destructuring skip, match wildcard);
@@ -855,7 +855,7 @@ additive       ::= multiplicative ( ( "+" | "-" | "|" | "^" ) multiplicative )*
 multiplicative ::= shift ( ( "*" | "/" | "%" | "&" ) shift )*
 shift          ::= unary ( shiftOp unary )?       -- does not associate
 shiftOp        ::= "<<" | ">" ">"                  -- the two '>' adjacent
-unary          ::= ( "!" | "-" | "~" | "move" | "await" | "try" ) unary
+unary          ::= ( "not" | "-" | "~" | "move" | "await" | "try" ) unary
                  | postfix
 
 postfix ::= primary postfixOp*
@@ -918,10 +918,10 @@ far as an expression can, so `fn(x: int) => fn(y: int) => x + y` nests.
 a task's result ([design/concurrency.md](design/concurrency.md), the
 concurrency prototype).  Each is a `UnaryExpr` (`UnaryOpcode::Move`,
 `UnaryOpcode::Await`) spanning the keyword and its operand, a prefix
-operator at the level of `!`, `-` and `~`: the operand extends over its
+operator at the level of `not`, `-` and `~`: the operand extends over its
 postfix suffixes and no further, so `move h.f` moves the field `h.f`,
 `await t.get()` awaits the call's result, `await t + 1` is `(await t) + 1`,
-and the operators nest in any order (`-move m`, `move -a`, `!await t`,
+and the operators nest in any order (`-move m`, `move -a`, `not await t`,
 `await move t`).  Without an operand each is a syntax error (`await;`:
 `unexpected ';'; expected an expression`).  `move x;` is an expression
 statement.  What `move` may take (a variable, a unique field of an owned
@@ -935,12 +935,12 @@ and `await`: its operand extends over its postfix suffixes and no
 further.  `try db.find(id).profile().name()` covers the whole chain and its
 argument lists; `try a() + b()` is `(try a()) + b()`, `try a() and b()` is
 `(try a()) and b()`, and `try (a() + b())` covers both calls.  It nests with
-the other prefix operators in any order (`try await t`, `!try ok()`, `-try
+the other prefix operators in any order (`try await t`, `not try ok()`, `-try
 n()`), and `try f();` and `return try f();` are statements as any
 expression's are.  How far a `try` reaches inside its operand is Sema's.
 
 Precedence, lowest to highest: ternary; `or`; `and`; relational; `+ - | ^`;
-`* / % &`; the shifts `<< >>`; unary `! - ~ move await try`; postfix. This is
+`* / % &`; the shifts `<< >>`; unary `not - ~ move await try`; postfix. This is
 Swift's grouping, not C's: `a + b << 2` is `a + (b << 2)`, `a & b * c` is
 `(a & b) * c`, and `x & m == 0` is `(x & m) == 0`
 ([`design/bitwise.md`](design/bitwise.md)). Binary operators are
@@ -1007,9 +1007,9 @@ A result as a type argument gives one shape a new reading: `g(a < b, !c >
 (d))` is `g` given the one argument `a<b, ! c>(d)`, a generic call whose
 second type argument is the result `! c` (which Sema rejects, `c` being no
 error type).  No program changes meaning, since `>` is not defined on the
-`bool` that `!c` would be.  A result without a value is a type argument
-there only as the last one: before a `,`, `!c` is a negation passed on its
-own, so `g(a < b, !c, d > (e))` is `g` given three arguments, as it was
+`bool` that `not c` would be.  A result without a value is a type argument
+there only as the last one: before a `,`, `not c` is a negation passed on its
+own, so `g(a < b, not c, d > (e))` is `g` given three arguments, as it was
 before results.
 
 A method call's name follows the same rule: `.name <` opens type arguments
@@ -1116,7 +1116,7 @@ an `if` takes at most 510 `elif`s in a function's body, and the C of
 `impl` or trait body; the arms of a `match`; a parenthesised expression or
 a tuple's elements; the arguments
 of a call and the elements of an array literal; a subscript's index; the
-operand of a prefix operator (`!`, `-`, `~`, `move`, `await`, `try`); a
+operand of a prefix operator (`not`, `-`, `~`, `move`, `await`, `try`); a
 conditional expression; a
 type application's arguments; a tuple type's elements; a function type's
 parameters and its result, and a lambda's result type; each type
