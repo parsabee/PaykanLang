@@ -2056,6 +2056,12 @@ bool Parser::parseStatement(Stmt *&out) {
       consume(); // `_`
       return parseDiscardStatement(start, out);
     }
+    if (kind(1) != Tok::Comma) {
+      consume(); // `_`
+      errorAtCurrent("expected '=' (a discard, '_ = f();') or ',' (a "
+                     "destructuring, '_, b = t;')");
+      return false;
+    }
     return parseDestructureStatement(start, {}, out);
 
   case Tok::KwLet:
@@ -2249,9 +2255,18 @@ void Parser::prefixBorrowError() {
 bool Parser::parseLetDecl(Stmt *&out) {
   SourceLocation start = consume().Loc; // "let"
   // `let _ = e;` discards the value, as `_ = e;` does.
-  if (at(Tok::Underscore) && kind(1) == Tok::Assign) {
+  if (at(Tok::Underscore)) {
+    if (kind(1) == Tok::Assign) {
+      consume(); // `_`
+      return parseDiscardStatement(start, out);
+    }
     consume(); // `_`
-    return parseDiscardStatement(start, out);
+    if (at(Tok::Comma))
+      error(cur().Loc, "'let' declares one variable; destructuring with "
+                       "'let' is not supported yet");
+    else
+      errorAtCurrent("expected '=' after 'let _' (a discard, 'let _ = f();')");
+    return false;
   }
   if (!at(Tok::Ident)) {
     errorAtCurrent("expected a variable name after 'let'");
@@ -2302,11 +2317,9 @@ bool Parser::parseLetDecl(Stmt *&out) {
 // its effect and discarded.  It is an expression statement, so the same rules
 // hold (visitExprStmt): a task must still be awaited and a result still
 // handled.  @p start is the `_` (or the `let`); the caller has consumed up to
-// and including the `_`, so the `=` is next.
+// and including the `_`, and seen that the `=` is next.
 bool Parser::parseDiscardStatement(SourceLocation start, Stmt *&out) {
-  if (!expect(Tok::Assign,
-              "(a discard '_' needs a value: '_ = <expression>;')"))
-    return false;
+  consume(); // `=`
   Expr *value = parseExpression();
   if (!value)
     return false;
