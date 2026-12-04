@@ -2,9 +2,9 @@
 // `area` and `kind` without a body, so it is abstract; Polygon implements
 // `kind` only, so it is abstract too; Square implements `area` and can be
 // constructed. The abstract classes are ordinary types: of a variable, a
-// parameter, a field, an array, an optional and a type argument. The
-// `implement` block's method `report` and Shape's own `label` call the pure
-// methods through the vtable.
+// parameter, a field, an array, an optional and a type argument. The impl
+// method `report` and Shape's own `label` call the pure methods through the
+// vtable.
 class Shape {
   name: Str;
   view fn area() -> float;
@@ -12,16 +12,16 @@ class Shape {
   view fn label() -> Str { return self.kind() + " " + self.name; }
 }
 
-implement Shape {
+impl Shape {
   fn __init__(name: Str)    { self.name = move name; }
   view fn report() -> float { return self.area(); }
 }
 
-class Polygon extends Shape {
+class Polygon extn Shape {
   view fn kind() -> Str { return "polygon"; }
 }
 
-class Square extends Polygon {
+class Square extn Polygon {
   side: float;
   view fn area() -> float { return self.side * self.side; }
 }

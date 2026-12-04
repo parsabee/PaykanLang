@@ -19,7 +19,7 @@ class Node {
   next: Node?;
 }
 
-implement Node {
+impl Node {
   fn __init__(x: int) { self.v = x; }
 }
 

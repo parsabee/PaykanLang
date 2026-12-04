@@ -151,7 +151,7 @@ TEST(QualifiedPart, ATemplatesSharedValuesCloneAsTheirCopy) {
   auto r = compileAndRun(R"(import ::io;
     import ::collections as cl;
     class Node { id: int; }
-    implement Cloneable for Node;
+    impl Cloneable for Node;
     fn viaVar<T is Cloneable>(v: T) -> T { x: T = move v; return x.clone(); }
     fn viaTuple<T is Cloneable>(p: (T, int)) -> T { return p.0.clone(); }
     fn viaArray<T is Cloneable>(v: T) -> T { xs: T[2] = [v.clone(), move v]; return xs[1].clone(); }
@@ -242,7 +242,7 @@ TEST(QualifiedPart, MatchBindingsHoldTheirSubjectsForm) {
   auto r = compileAndRun(R"(import ::io;
     import ::memory as mem;
     class Base { v: int; }
-    class Node extends Base { w: int; }
+    class Node extn Base { w: int; }
     fn first<T is Cloneable>(o: view T?) -> T? {
       match o { v: T { return v.clone(); } None { return None; } }
     }
@@ -279,14 +279,14 @@ TEST(QualifiedPart, AnUncountedBindingIsCountedWhereItLands) {
   auto r = compileAndRun(R"(import ::io;
     import ::collections as cl;
     class Base { v: int; }
-    class Node extends Base { w: int; }
+    class Node extn Base { w: int; }
     fn keepAll<T is Cloneable>(o: view T?, l: inout cl::List<T>) {
       match o { v: T { l.push(v.clone()); } None { } }
     }
     fn grab<T is Cloneable>(o: view T?) -> T? {
       match o { v: T { let k = v.clone(); return k; } None { return None; } }
     }
-    implement Base {
+    impl Base {
       view fn kind() -> int {
         match self { n: Node { return n.w; } _ { return 0; } }
       }
@@ -318,9 +318,9 @@ TEST(QualifiedPart, ASharedFnsSelfBindingIsACountedCopy) {
   auto r = compileAndRun(R"(import ::io;
     import ::memory as mem;
     class Base { v: int; }
-    class Node extends Base { w: int; }
+    class Node extn Base { w: int; }
     fn take(x: shared mutable Node) -> int { return x.w; }
-    implement Base {
+    impl Base {
       shared fn swapOut() -> int {
         match self {
           n: Node {
@@ -360,7 +360,7 @@ TEST(QualifiedPart, ABorrowedArmIsLentAsItsSubjectIs) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     class Animal { n: int; }
-    class Dog extends Animal;
+    class Dog extn Animal;
     class H { a: Animal; }
     fn show(x: view Animal) -> int { return x.n; }
     fn viaParam(p: view Animal, k: int) -> int {
@@ -399,7 +399,7 @@ TEST(QualifiedPart, AnArmInALockBlockReadsTheContents) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     class Base { v: int; }
-    class Dog extends Base { w: int; }
+    class Dog extn Base { w: int; }
     class H { c: mutex Base; }
     fn show(d: view Dog) -> int { return d.w; }
     fn peek(h: view H) -> int {
@@ -438,7 +438,7 @@ TEST(QualifiedPart, ACopyableArgumentsFormIsCopiedOutOfABorrow) {
   auto r = compileAndRun(R"(import ::io;
     class Node { v: int; }
     class Box<T is Copyable> { v: T; view fn get() -> T { return self.v; } }
-    implement Box<T is Copyable> { fn __init__(v: T) { self.v = move v; } }
+    impl Box<T is Copyable> { fn __init__(v: T) { self.v = move v; } }
     fn first<T is Copyable>(xs: view T[]) -> T { return xs[0]; }
     fn keep<T is Copyable>(x: view T) -> T { let k = x; return k; }
     fn main() -> int {

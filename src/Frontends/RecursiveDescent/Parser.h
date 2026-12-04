@@ -160,15 +160,15 @@ private:
   void skipToTopLevelBoundary();
   // A member's or a statement's skip steps over a declaration that may end
   // in `;` in place of its body (atBodilessDeclStart) whole, so that a body
-  // left unclosed before `class B extends A;` reports one error, as it does
-  // before `class B extends A { ... }`.  The loop that calls it then leaves
+  // left unclosed before `class B extn A;` reports one error, as it does
+  // before `class B extn A { ... }`.  The loop that calls it then leaves
   // such a declaration's first token for the skip to consume.
   void skipToMemberBoundary();
   void skipToStatementBoundary();
-  /// At `class`, `trait` or a block's `implement`: a declaration that may
+  /// At `class`, `trait` or a block's `impl`: a declaration that may
   /// end in `;` in place of its body.
   bool atBodilessDeclStart();
-  /// At the start of such a declaration, or just after its `implement`.
+  /// At the start of such a declaration, or just after its `impl`.
   bool inBodilessDecl();
   /// Inside a block whose '{' was consumed: skip through its matching '}'.
   void skipPastMatchingBrace();
@@ -195,41 +195,41 @@ private:
   /// At `errors IDENT =`: an `errors` declaration starts here.
   bool atErrorsDecl();
   /// At the word `is`: in a type declaration's header it starts the list
-  /// of the traits the type declares (`class B extends A is Named { ... }`),
+  /// of the traits the type declares (`class B extn A is Named { ... }`),
   /// and after a type parameter's name its bounds (`<T is Named>`).  It is
   /// an identifier everywhere else.
   bool atWordIs();
-  /// `is Trait and Trait<Arg>...` into @p out (at `is`).
+  /// `is Trait & Trait<Arg>...` into @p out (at `is`).
   bool parseTraitList(std::vector<ast::Type *> &out);
-  /// At the word `extends`: in a class's header, after its name and type
-  /// parameters, it names the superclass (`class B extends A { ... }`).  It
+  /// At the word `extn`: in a class's header, after its name and type
+  /// parameters, it names the superclass (`class B extn A { ... }`).  It
   /// is an identifier everywhere else.
   bool atWordExtends();
-  /// `extends lib::A`: the superclass's name, module path and all, into
-  /// @p out (at `extends`).
+  /// `extn lib::A`: the superclass's name, module path and all, into
+  /// @p out (at `extn`).
   bool parseSuperclass(std::string &out);
-  /// At the word `implement`, where a declaration starts: it starts a block
-  /// that adds methods or a trait to a type (`implement Dog { ... }`,
-  /// `implement Named for Dog { ... }`).  It is an identifier everywhere
+  /// At the word `impl`, where a declaration starts: it starts a block
+  /// that adds methods or a trait to a type (`impl Dog { ... }`,
+  /// `impl Named for Dog { ... }`).  It is an identifier everywhere
   /// else.  With @p strict, only when a type's name or `!` follows, as
   /// error recovery wants it: a broken declaration's parameter or field
-  /// named `implement` is no block.
-  bool atWordImplement(bool strict = false);
+  /// named `impl` is no block.
+  bool atWordImpl(bool strict = false);
   /// Where a function is declared, which decides what follows its signature.
   enum class FuncKind {
     Free,        ///< a top-level `fn`: a body
     Native,      ///< `native fn`: `=` and its C symbol
     Requirement, ///< a trait's method: `;` instead of a body
     ClassMethod, ///< a class body's: a body, or `;` for a pure virtual one
-    ImplMethod,  ///< an `implement` block's method: a body
-    /// A method of an `implement Trait for` block: as ImplMethod, with no type
+    ImplMethod,  ///< an `impl` block's method: a body
+    /// A method of an `impl Trait for` block: as ImplMethod, with no type
     /// parameters of its own.
     TraitImplMethod,
-    StaticFn, ///< an `implement` block's `static fn`: a body
+    StaticFn, ///< an `impl` block's `static fn`: a body
   };
   ast::FuncDecl *parseFuncDecl(FuncKind kind = FuncKind::Free);
   /// Type parameters and, given @p bounds, their bounds (`T is Showable
-  /// and Eq`).
+  /// & Eq`).
   bool parseTypeParamList(std::vector<const std::string *> &out,
                           ast::TypeParamBounds *bounds);
   /// @p untyped: null when a parameter may leave out its type (a named
@@ -287,7 +287,7 @@ private:
   /// place a type is written takes one.
   ast::Type *parseTypeAnnotation();
   /// A type without an error set: a qualifier's and `atomic`'s inner type,
-  /// a trait and an `implement` block's type.
+  /// a trait and an `impl` block's type.
   ast::Type *parsePlainAnnotation();
   ast::Type *parsePrimaryType();
   /// After the success @p success of a result (null for `! E`, whose

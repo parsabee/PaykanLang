@@ -19,7 +19,7 @@ class Holder {
   view fn get() -> view (int, Str) { return self.pair; }
 }
 
-implement Holder {
+impl Holder {
   fn __init__(p: (int, Str)) { self.pair = move p; }
 }
 

@@ -29,7 +29,7 @@ class Node {
   view fn toString() -> Str { return "N" + Str(self.v); }
 }
 
-implement Node {
+impl Node {
   fn __init__(v: int) { self.v = v; }
 }
 
@@ -37,7 +37,7 @@ class Slot {
   p: (Node?, int);
 }
 
-implement Slot {
+impl Slot {
   fn __init__() { self.p = (None, 0); }
 }
 

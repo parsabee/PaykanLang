@@ -945,9 +945,9 @@ TEST(Lowering, InoutParameterIsAPointer) {
 TEST(Lowering, InoutFieldIsPassedByAddress) {
   auto l = lower(R"(
     class Inner { n: int; }
-    implement Inner { fn __init__() { self.n = 0; } }
+    impl Inner { fn __init__() { self.n = 0; } }
     class Holder { inner: Inner; }
-    implement Holder { fn __init__() { self.inner = Inner(); } }
+    impl Holder { fn __init__() { self.inner = Inner(); } }
     fn bump(n: inout int) { n = n + 1; }
     fn main() -> int {
       i: mutable = Inner();
@@ -981,7 +981,7 @@ TEST(Lowering, AReadACallMayReplaceHasAReferenceOfItsOwn) {
   auto l = lower(R"(
     class Node { name: Str; view fn greet(s: Str) -> Str { return self.name + s; } }
     struct H { n: Node; }
-    implement H { fn reset() -> Str { self.n = Node("r"); return "!"; } }
+    impl H { fn reset() -> Str { self.n = Node("r"); return "!"; } }
     fn repl(x: inout Str) -> Str { x = "b"; return "!"; }
     fn replNode(x: inout Node) -> Str { x = Node("c"); return "?"; }
     fn joined(s: mutable Str) -> Str { return s + repl(s); }
@@ -1090,7 +1090,7 @@ TEST(Lowering, ACallOfAFunctionThatReleasesNothingHoldsNoRead) {
       n: int;
       fn virt() -> int { return self.n; }
     }
-    implement B {
+    impl B {
       fn count() -> int { return self.n; }
       fn bump() -> int {
         self.n = self.n + 1;
@@ -1123,7 +1123,7 @@ TEST(Lowering, ACallOfAFunctionThatReleasesNothingHoldsNoRead) {
       fn viaObj(o: shared mutable Obj) -> int { return o.toString().len(); }
     }
     struct S { b: B; }
-    implement S {
+    impl S {
       fn reset() -> int {
         self.b = B("r", 0);
         return 0;
@@ -1205,9 +1205,9 @@ TEST(Lowering, ACallHoldsOnlyTheReadsOfTheClassesItMayLetGo) {
     class Box<T is Copyable> { v: T; view fn at(k: int) -> T { return self.v; } }
     class Cell<T> { v: T; name: Str; }
     class Par { name: Str; }
-    implement Par { fn __init__(n: Str) { self.name = move n; } }
-    class Kid<T> extends Par { v: T; }
-    implement Kid<T> { fn __init__(v: T) { __super__("p"); self.v = move v; } }
+    impl Par { fn __init__(n: Str) { self.name = move n; } }
+    class Kid<T> extn Par { v: T; }
+    impl Kid<T> { fn __init__(v: T) { __super__("p"); self.v = move v; } }
     class Tag<T> {
       v: T;
       s: Str;
@@ -1227,7 +1227,7 @@ TEST(Lowering, ACallHoldsOnlyTheReadsOfTheClassesItMayLetGo) {
       c: Cell<int>;
       o: B?;
     }
-    implement B {
+    impl B {
       fn setS() -> int {
         self.s = "r";
         return 0;
@@ -1285,7 +1285,7 @@ TEST(Lowering, ACallHoldsOnlyTheReadsOfTheClassesItMayLetGo) {
       }
     }
     struct S { b: B; }
-    implement S { fn receiver() -> int { return self.b.setS(); } }
+    impl S { fn receiver() -> int { return self.b.setS(); } }
     fn byInout(x: inout B) -> int { return x.setS(); }
     fn byView(h: view H, k: mutable H) -> int { return h.b.note(move k); }
     fn bySlice(xs: inout B[]) -> int { return xs[0].setS(); }
@@ -1403,20 +1403,20 @@ TEST(Lowering, AReadIsHeldAcrossACallThatMayRunADeinit) {
 TEST(Lowering, AReadACallMayReplaceThroughANarrowedArmIsHeld) {
   const std::string source = R"(
     class Base { n: int; }
-    implement Base {
+    impl Base {
       fn __init__(n: int) { self.n = n; }
       view fn m(x: int) -> int { return self.n + x; }
     }
-    class Derived<X> extends Base { v: X; }
-    implement Derived<X> {
+    class Derived<X> extn Base { v: X; }
+    impl Derived<X> {
       fn __init__(n: int, v: X) { __super__(n); self.v = move v; }
     }
-    class Plain extends Base { tag: Str; }
-    implement Plain {
+    class Plain extn Base { tag: Str; }
+    impl Plain {
       fn __init__(n: int, t: Str) { __super__(n); self.tag = move t; }
     }
     class Holder { b: Base; }
-    implement Holder {
+    impl Holder {
       fn run() -> int { return self.b.m(self.reset()); }
       fn runPlain() -> int { return self.b.m(self.resetPlain()); }
       fn reset() -> int {
@@ -1640,9 +1640,9 @@ TEST(Lowering, TheMainModuleOfAProgramKnowsItsClassesOverrides) {
   const std::string source = R"(import ::collections as c;
     class Item { name: Str; }
     class Quiet { view fn run(h: view Holder) -> int { return 1; } }
-    class Hush extends Quiet { view fn run(h: view Holder) -> int { return 2; } }
+    class Hush extn Quiet { view fn run(h: view Holder) -> int { return 2; } }
     class Loud { fn run() -> int; }
-    class Shout extends Loud {
+    class Shout extn Loud {
       holder: Holder;
       fn run() -> int {
         self.holder.item = Item("new");
@@ -1657,7 +1657,7 @@ TEST(Lowering, TheMainModuleOfAProgramKnowsItsClassesOverrides) {
       fn viaLoud() -> Str { return self.item.name + Str(self.loud.run()); }
     }
     class Shape { view fn area() -> int; }
-    class Square extends Shape {
+    class Square extn Shape {
       s: int;
       view fn area() -> int { return self.s * self.s; }
     }
@@ -1668,7 +1668,7 @@ TEST(Lowering, TheMainModuleOfAProgramKnowsItsClassesOverrides) {
     }
     class Dog { name: Str; }
     class Cat { name: Str; }
-    class Lion extends Cat { pride: c::HashMap<Str, Cat>; }
+    class Lion extn Cat { pride: c::HashMap<Str, Cat>; }
     fn main() -> int {
       d = c::HashMap<Str, Dog>();
       d.put("d", Dog("rex"));
@@ -1726,8 +1726,8 @@ TEST(Lowering, TheMainModuleOfAProgramKnowsItsClassesOverrides) {
 TEST(Lowering, AFieldStoredOnlyAtConstructionNeedsNoHold) {
   const std::string source = R"(
     class Item { name: Str; }
-    class Special extends Item;
-    implement Special { fn __init__(n: Str) { __super__(move n); } }
+    class Special extn Item;
+    impl Special { fn __init__(n: Str) { __super__(move n); } }
     struct P { name: Str; }
     fn bump(s: inout Str) { s = s + "!"; }
     fn setTag<T>(x: mutable T) { x.generic = "g"; }
@@ -1763,7 +1763,7 @@ TEST(Lowering, AFieldStoredOnlyAtConstructionNeedsNoHold) {
       view fn childInitRead(f: () -> int) -> Str { return self.childInit + Str(f()); }
       view fn posRead(f: () -> int) -> Str { return self.pos.name + Str(f()); }
     }
-    implement Holder {
+    impl Holder {
       fn __init__(f: () -> int) {
         self.fixed = Item("f");
         self.assigned = "a";
@@ -1787,10 +1787,10 @@ TEST(Lowering, AFieldStoredOnlyAtConstructionNeedsNoHold) {
       k = fn() { h.byLambda = "k"; };
       k();
     }
-    class Child extends Holder {
+    class Child extn Holder {
       fn poke() { self.inherited = "p"; }
     }
-    implement Child {
+    impl Child {
       fn __init__(f: () -> int) { __super__(move f); self.childInit = "child"; }
     }
     fn outside(h: Holder, f: () -> int) -> Str { return h.fixed.name + Str(f()); }
@@ -1815,7 +1815,7 @@ TEST(Lowering, AFieldStoredOnlyAtConstructionNeedsNoHold) {
       view fn openRead(f: () -> int) -> Str { return self.open + Str(f()); }
       view fn spoiledRead(f: () -> int) -> Str { return self._spoiled + Str(f()); }
     }
-    implement Vault {
+    impl Vault {
       fn __init__() {
         self.__secret = "s";
         self._shared = "m";
@@ -1828,7 +1828,7 @@ TEST(Lowering, AFieldStoredOnlyAtConstructionNeedsNoHold) {
       tag: Str;
       view fn tagRead(f: () -> int) -> Str { return self.tag + Str(f()); }
     }
-    implement Link {
+    impl Link {
       fn __init__(prev: mutable Link?) {
         self.tag = "t";
         match prev {
@@ -1892,7 +1892,7 @@ TEST(Lowering, AFieldStoredOnlyAtConstructionNeedsNoHold) {
 TEST(Lowering, StorageInAnObjectACallMayReplaceKeepsTheObject) {
   auto l = lower(R"(
     struct S { v: Str; }
-    implement S { fn take(h: shared mutable H) { self.v = "t"; } }
+    impl S { fn take(h: shared mutable H) { self.v = "t"; } }
     class A {
       s: S; arr: Str[2]; k: Str; n: int[2];
       fn slot(h: shared mutable H) -> inout Str { return self.k; }
@@ -1963,7 +1963,7 @@ TEST(Lowering, AReadOfTheCallersStorageACallMayReplaceIsHeld) {
     class H { k: Str; fn slot(h: shared mutable H) -> inout Str { return self.k; } }
     class G { h: shared mutable H; }
     struct S { v: Str; }
-    implement S { fn both(h: shared mutable H) -> Str { return self.v + g(h); } }
+    impl S { fn both(h: shared mutable H) -> Str { return self.v + g(h); } }
     fn g(h: shared mutable H) -> Str {
       h.k = "g";
       return "!";
@@ -2059,7 +2059,7 @@ TEST(Lowering, AValueReadWhereItIsIsCopiedOnlyWhenALaterOperandMayWriteIt) {
   const std::string decls = R"(
     struct P { a: int; }
     struct Pair { p: P; q: P; }
-    implement Pair {
+    impl Pair {
       fn bumpQ() -> int { self.q = P(7); return 0; }
       view fn get(x: int) -> int => self.p.a;
     }
@@ -2125,11 +2125,11 @@ TEST(Lowering, AValueReadWhereItIsIsCopiedOnlyWhenALaterOperandMayWriteIt) {
 TEST(Lowering, ACallStoringAnotherFieldWritesNoValueReadWhereItIs) {
   const std::string decls = R"(
     struct P { a: shared Str; n: int; }
-    implement P { view fn plus(k: int) -> int => self.n + k; }
+    impl P { view fn plus(k: int) -> int => self.n + k; }
     struct Wrap { p: P; m: int; }
     enum Two { A(p: P), B }
     class C { p: P; n: int; w: Wrap; two: Two; }
-    implement C {
+    impl C {
       fn resetP() -> int { self.p = P("z", 9); return 0; }
       fn viaLocal() -> int { q: inout = self.p; q = P("z", 9); return 0; }
       fn viaLocalN() -> int { k: inout = self.n; k = 9; return 0; }
@@ -2140,7 +2140,7 @@ TEST(Lowering, ACallStoringAnotherFieldWritesNoValueReadWhereItIs) {
       fn resetW() -> int { self.w = Wrap(P("z", 9), 9); return 0; }
     }
     class Counter { v: int; }
-    implement Counter { fn next() -> int { self.v = self.v + 1; return self.v; } }
+    impl Counter { fn next() -> int { self.v = self.v + 1; return self.v; } }
     class Log { n: int; }
     fn logit(l: mutable Log, i: int) -> int { l.n = l.n + i; return 0; }
     fn first(p: P, x: int) -> int => p.n;
@@ -2309,7 +2309,7 @@ TEST(Lowering, AHiddenHeapCopyOfASliceIsWarnedAboutWhereTheSliceIsPassed) {
     class C { p: P; a: int[3]; }
     class D { c: C; }
     class W { view fn touch(c: shared mutable C) -> int => 0; }
-    class X extends W { view fn touch(c: shared mutable C) -> int { c.a = [7, 7, 7]; return 1; } }
+    class X extn W { view fn touch(c: shared mutable C) -> int { c.a = [7, 7, 7]; return 1; } }
     class Ticker { t: int; fn next() -> int { self.t += 1; return self.t; } }
     fn look(p: view P, x: int) -> int => p.a;
     fn first(p: P, x: int) -> int => p.a;
@@ -2495,16 +2495,16 @@ TEST(Lowering, ClassItemCarriesFlattenedLayoutAndVTable) {
       fn describe() -> Str { return self.name.clone(); }
     }
 
-    implement Base {
+    impl Base {
       fn __init__(name: Str) { self.name = move name; }
     }
-    class Derived extends Base {
+    class Derived extn Base {
       n: int;
       fn describe() -> Str { return "derived"; }
       fn extra() -> int { return self.n; }
     }
 
-    implement Derived {
+    impl Derived {
       fn __init__(name: Str, n: int) { __super__(move name); self.n = n; }
     }
     fn main() -> int { d: mutable = Derived("d", 1); return d.extra(); }
@@ -2564,14 +2564,14 @@ TEST(Lowering, PureVirtualSlotsAreTrapsAndAbstractClassesHaveNoConstructor) {
       view fn area() -> float;
       view fn kind() -> Str;
     }
-    implement Shape {
+    impl Shape {
       fn __init__(name: Str) { self.name = move name; }
       view fn report() -> float { return self.area(); }
     }
-    class Polygon extends Shape {
+    class Polygon extn Shape {
       view fn kind() -> Str { return "polygon"; }
     }
-    class Square extends Polygon {
+    class Square extn Polygon {
       side: float;
       view fn area() -> float { return self.side * self.side; }
     }
@@ -2614,7 +2614,7 @@ TEST(Lowering, PureVirtualSlotsAreTrapsAndAbstractClassesHaveNoConstructor) {
             std::string::npos)
       << t;
   EXPECT_NE(function(t, "Shape.destroy"), "") << t;
-  // The `implement` block's method calls the pure one through the vtable.
+  // The `impl` block's method calls the pure one through the vtable.
   EXPECT_NE(function(t, "Shape.report").find("vcall %"), std::string::npos)
       << t;
 }
@@ -2627,16 +2627,16 @@ TEST(Lowering, PureVirtualSlotsAreTrapsAndAbstractClassesHaveNoConstructor) {
 TEST(Lowering, InitMakesTheObjectOneOfItsClassOnceItsFieldsAreAssigned) {
   auto l = lower(R"(
     class A { a: int; }
-    implement A { fn __init__() { self.a = 1; } }
-    class B extends A { b: int; c: int; }
-    implement B {
+    impl A { fn __init__() { self.a = 1; } }
+    class B extn A { b: int; c: int; }
+    impl B {
       fn __init__(f: bool) {
         __super__();
         if f { self.b = 1; self.c = 2; } else { self.c = 3; }
         self.b = 4;
       }
     }
-    class C extends B { d: C?; }
+    class C extn B { d: C?; }
     fn main() -> int { c = C(True, None); return c.b; }
   )");
   ASSERT_TRUE(l.Ok) << l.Error;
@@ -2676,8 +2676,8 @@ TEST(Lowering, InitMakesTheObjectOneOfItsClassOnceItsFieldsAreAssigned) {
 TEST(Lowering, RedeclaredPureVirtualTrapNamesTheDeclaringClass) {
   auto l = lower(R"(
     class Shape { view fn area() -> float; }
-    class Mid extends Shape { view fn area() -> float; }
-    class Square extends Mid {
+    class Mid extn Shape { view fn area() -> float; }
+    class Square extn Mid {
       side: float;
       view fn area() -> float { return self.side * self.side; }
     }
@@ -2696,7 +2696,7 @@ TEST(Lowering, RedeclaredPureVirtualTrapNamesTheDeclaringClass) {
 TEST(Lowering, FieldStoreRetainsNewAndReleasesOldValue) {
   auto l = lower(R"(
     class H { s: shared Str; }
-    implement H { fn __init__() { self.s = "a"; } }
+    impl H { fn __init__() { self.s = "a"; } }
     fn main() -> int {
       h: mutable = H();
       x: shared Str = "b";
@@ -2728,20 +2728,20 @@ TEST(Lowering, AnInitsFirstAssignmentOfAFieldReleasesNoOldValue) {
     class Node { name: Str; }
     class Pair { a: Node; b: Node?; c: weak Node?; }
     class Twice { n: Node; }
-    implement Twice {
+    impl Twice {
       fn __init__(first: Node, second: Node) {
         self.n = move first;
         self.n = move second;
       }
     }
     class Late { a: int; o: Node?; }
-    implement Late {
+    impl Late {
       fn __init__() { self.a = 1; self.o = self.fill(); }
       fn fill() -> Node { self.o = Node("f"); return Node("r"); }
     }
     class Base { s: shared Node; }
-    class Kid extends Base { t: shared Node; }
-    implement Kid {
+    class Kid extn Base { t: shared Node; }
+    impl Kid {
       fn __init__(a: shared Node, b: shared Node) { __super__(a); self.t = b; self.s = b; }
     }
     fn main() -> int {
@@ -2775,7 +2775,7 @@ TEST(Lowering, AnInitsFirstAssignmentOfAFieldReleasesNoOldValue) {
 TEST(Lowering, CallRootedFieldReadRetainsTheFieldAndReleasesTheReceiver) {
   auto l = lower(R"(
     class H { s: shared Str; }
-    implement H { fn __init__() { self.s = "a"; } }
+    impl H { fn __init__() { self.s = "a"; } }
     fn mk() -> H { return H(); }
     fn main() -> int {
       t: shared Str = mk().s;
@@ -2918,9 +2918,9 @@ TEST(Lowering, StringMatchSubjectIsAStrReleasedOnEveryExit) {
 TEST(Lowering, ClassMatchComparesVTablesAndBindsAnOwnedVariable) {
   auto l = lower(R"(import ::io;
     class A;
-    implement A { fn __init__() {} }
-    class B extends A;
-    implement B { fn __init__() { __super__(); } }
+    impl A { fn __init__() {} }
+    class B extn A;
+    impl B { fn __init__() { __super__(); } }
     fn mk() -> A { return B(); }
     fn main() -> int {
       match mk() {
@@ -2954,7 +2954,7 @@ TEST(Lowering, ClassMatchComparesVTablesAndBindsAnOwnedVariable) {
 TEST(Lowering, MatchBindingOnAVariableSubjectAcquiresItsBox) {
   auto l = lower(R"(import ::io;
     class A { v: int; }
-    implement A { fn __init__(v: int) { self.v = v; } }
+    impl A { fn __init__(v: int) { self.v = v; } }
     fn main() -> int {
       x: A = A(1);
       match x {
@@ -2980,7 +2980,7 @@ TEST(Lowering, MatchBindingOnAVariableSubjectAcquiresItsBox) {
 TEST(Lowering, ReassigningAMatchBindingIsAnOrdinaryRebind) {
   auto l = lower(R"(import ::io;
     class A { v: int; }
-    implement A { fn __init__(v: int) { self.v = v; } }
+    impl A { fn __init__(v: int) { self.v = v; } }
     fn main() -> int {
       o: A? = A(7);
       k: int = 0;
@@ -3007,9 +3007,9 @@ TEST(Lowering, ReassigningAMatchBindingIsAnOrdinaryRebind) {
 TEST(Lowering, ReassigningTheSubjectInsideAnArmKeepsTheBindingAlive) {
   auto l = lower(R"(import ::io;
     class A { view fn name() -> Str { return "A"; } }
-    implement A { fn __init__() {} }
-    class B extends A { view fn name() -> Str { return "B"; } }
-    implement B { fn __init__() { __super__(); } }
+    impl A { fn __init__() {} }
+    class B extn A { view fn name() -> Str { return "B"; } }
+    impl B { fn __init__() { __super__(); } }
     fn main() -> int {
       x: A = B();
       match x {
@@ -3033,7 +3033,7 @@ TEST(Lowering, ReassigningTheSubjectInsideAnArmKeepsTheBindingAlive) {
 TEST(Lowering, OptionalMatchTestsNullBeforeTheVTable) {
   auto l = lower(R"(import ::io;
     class N { v: int; }
-    implement N { fn __init__(v: int) { self.v = v; } }
+    impl N { fn __init__(v: int) { self.v = v; } }
     fn find(f: bool) -> N? { if f { return N(1); } return None; }
     fn main() -> int {
       match find(True) {
@@ -3097,8 +3097,8 @@ TEST(Lowering, AssigningAnObjectElementEvaluatesTheIndexOnce) {
   // written yet).
   auto l = lower(R"(import ::io;
     class C { v: int; }
-    implement C { fn __init__(v: int) { self.v = v; } }
-    implement Cloneable for C;
+    impl C { fn __init__(v: int) { self.v = v; } }
+    impl Cloneable for C;
     fn idx() -> int { io::println("idx called"); return 0; }
     fn mk() -> C[1] { return [C(3)]; }
     fn main() -> int {
@@ -3130,10 +3130,10 @@ TEST(Lowering, SideEffectingReceiversAreEvaluatedOnce) {
   // clone, the receiver evaluated once).
   auto l = lower(R"(import ::io;
     class C { v: int; }
-    implement C { fn __init__(v: int) { self.v = v; } }
-    implement Cloneable for C;
+    impl C { fn __init__(v: int) { self.v = v; } }
+    impl Cloneable for C;
     class H { c: shared C; }
-    implement H { fn __init__(c: shared C) { self.c = c; } }
+    impl H { fn __init__(c: shared C) { self.c = c; } }
     fn idx() -> int { io::println("idx"); return 0; }
     fn mkh() -> H { return H(C(5)); }
     fn take(c: view C) -> int { return c.v; }
@@ -3221,7 +3221,7 @@ TEST(Lowering, PrintedOrComparedTupleUsesALayout) {
 TEST(Lowering, AnAbsentReferencesTextIsNone) {
   auto l = lower(R"(
     class N;
-    implement N { fn __init__() {} }
+    impl N { fn __init__() {} }
     fn find() -> N? { return None; }
     fn main() -> int { s = find().toString(); return 0; }
   )");
@@ -3252,7 +3252,7 @@ TEST(Lowering, AnAbsentReferencesTextIsNone) {
 TEST(Lowering, OptionalValuesAreNotBoxed) {
   auto l = lower(R"(
     class C { n: int?; }
-    implement C { fn __init__() { } }
+    impl C { fn __init__() { } }
     fn half(n: int) -> int? {
       if n % 2 != 0 { return None; }
       return n / 2;
@@ -3619,7 +3619,7 @@ TEST(Lowering, ImportedFunctionsAndClassesAreExternItems) {
     std::ofstream lib(dir / "lib.pkn");
     lib << "class Adder { n: int; "
            "fn add(x: int) -> int { return self.n + x; } }\n"
-           "implement Adder { fn __init__(n: int) { self.n = n; } }\n"
+           "impl Adder { fn __init__(n: int) { self.n = n; } }\n"
            "fn twice(x: int) -> int { return x * 2; }\n";
   }
   auto l = lower("import lib;\n"
@@ -3672,7 +3672,7 @@ TEST(Lowering, AReadIsHeldAcrossAMethodAnotherModuleCompiles) {
          "view fn sum() -> int { return self.x + self.y; } }\n";
   const std::string source =
       "import point;\n"
-      "class Mine extends point::Point { tag: Str; }\n"
+      "class Mine extn point::Point { tag: Str; }\n"
       "class Box {\n"
       "  origin: point::Point;\n"
       "  mine: Mine;\n"
@@ -3717,7 +3717,7 @@ TEST(Lowering, ModulesAreNamedByTheirCanonicalModuleName) {
   std::ofstream(dir / "a" / "util.pkn") << "fn tag() -> int { return 1; }\n";
   std::ofstream(dir / "b" / "c" / "util.pkn")
       << "class K { v: int; }\n"
-         "implement K { fn __init__() { self.v = 2; } }\n"
+         "impl K { fn __init__() { self.v = 2; } }\n"
          "fn tag() -> int { return 2; }\n";
   auto l = lower("import a::util; import b::c::util as bu;\n"
                  "import a::util as again;\n"
@@ -3756,7 +3756,7 @@ TEST(Lowering, ImportedInstantiationsAreEmittedOnce) {
   std::ofstream(dir / "lib" / "gen.pkn")
       << "class Box<T> { v: T; "
          "view fn n() -> int { return _h(); } }\n"
-         "implement Box<T> { fn __init__(v: T) { self.v = move v; } }\n"
+         "impl Box<T> { fn __init__(v: T) { self.v = move v; } }\n"
          "fn _h() -> int { return 1; }\n"
          "fn first<T is Copyable>(xs: view T[]) -> T { return xs[0]; }\n";
   for (const char *m : {"a", "b"})
@@ -3802,7 +3802,7 @@ TEST(Lowering, EveryModuleLowersItsOwnCopiesUntilShared) {
   std::ofstream(dir / "lib" / "gen.pkn")
       << "class Box<T> { v: T; "
          "view fn n() -> int { return 1; } }\n"
-         "implement Box<T> { fn __init__(v: T) { self.v = move v; } }\n"
+         "impl Box<T> { fn __init__(v: T) { self.v = move v; } }\n"
          "fn first<T is Copyable>(xs: view T[]) -> T { return xs[0]; }\n";
   for (const char *m : {"a", "b"})
     std::ofstream(dir / (std::string(m) + ".pkn"))
@@ -4617,7 +4617,7 @@ TEST(LoweringMoves, SelfIsNeverHandedOn) {
   const std::string src = R"(
     fn peek(n: view Node) -> int { return n.n; }
     fn keep(n: shared mutable Node) -> int { return n.n; }
-    implement Node {
+    impl Node {
       fn look() -> int { return peek(self); }
       shared fn give() -> int { return keep(self); }
       shared fn same() -> shared mutable Node { return self; }
@@ -4638,7 +4638,7 @@ TEST(LoweringMoves, SelfIsNeverHandedOn) {
   }
   for (const char *method : {"fn give() -> int { return take(self); }",
                              "fn same() -> Node { return self; }"}) {
-    auto plain = lower(std::string(kTake) + "implement Node { " + method +
+    auto plain = lower(std::string(kTake) + "impl Node { " + method +
                        " }\nfn main() -> int { return 0; }\n");
     EXPECT_FALSE(plain.Ok) << method;
     EXPECT_NE(
@@ -4704,7 +4704,7 @@ TEST(LoweringMoves, AMethodKeepsACopyWhileItStillUsesSelf) {
   auto l = lowerMoved(R"(
     class Named { name: Str; }
     class Pair2 { a: shared Named; b: shared Named; }
-    implement Pair2 {
+    impl Pair2 {
       fn __init__(a: shared Named, b: shared Named) { self.a = a; self.b = b; }
       fn swap(n: shared Named) -> Str {
         old = self.a;
@@ -4713,7 +4713,7 @@ TEST(LoweringMoves, AMethodKeepsACopyWhileItStillUsesSelf) {
       }
     }
     fn takeName(n: shared Named) -> Str { return n.name.clone(); }
-    implement Named {
+    impl Named {
       fn give(n: shared Named) -> Str { return takeName(n) + self.name; }
     }
     fn main() -> int { return 0; }
@@ -4950,7 +4950,7 @@ std::string argCopy(const std::string &f, const std::string &call,
 // Every body the lowering makes of a function that lends (docs/pir.md §3)
 // starts with its box parameters' prologue, before it stores them: a
 // function, a native function's body, an instance of a generic one, a
-// class's method, `implement` method, `__init__` and constructor, a struct's
+// class's method, `impl` method, `__init__` and constructor, a struct's
 // method, `__init__` and constructor, a lambda's code and the code of a
 // function used as a value.  Each owns its parameters whether the caller
 // handed them over or lent them.  A function without a box parameter
@@ -4963,12 +4963,12 @@ TEST(LoweringLend, EveryBodyThatLendsStartsWithItsParametersPrologue) {
       n: shared Node;
       view fn virt(m: shared Node) -> int { return 1; }
     }
-    implement C {
+    impl C {
       fn __init__(n: shared Node) { self.n = n; }
       view fn meth(m: shared Node) -> int { return 2; }
     }
     struct S { n: shared Node; }
-    implement S {
+    impl S {
       fn __init__(n: shared Node) { self.n = n; }
       view fn meth(m: shared Node) -> int { return 3; }
     }
@@ -5224,28 +5224,28 @@ TEST(LoweringLend, NoKindOfCallIsLentAReadItMayLetGo) {
       io::println(m.name);
     }
     class Base { view fn take(m: shared Node, h: shared mutable Holder) { io::println("base"); } }
-    class Derived extends Base {
+    class Derived extn Base {
       view fn take(m: shared Node, h: shared mutable Holder) { h.n = Node("z"); }
     }
     class Keeper { m: shared Node; }
-    implement Keeper {
+    impl Keeper {
       fn __init__(m: shared Node, h: shared mutable Holder) { h.n = Node("z"); self.m = m; }
     }
     class Parent { m: shared Node; }
-    implement Parent {
+    impl Parent {
       fn __init__(m: shared Node, h: shared mutable Holder) { h.n = Node("z"); self.m = m; }
     }
-    class Child extends Parent;
-    implement Child { fn __init__(h: shared mutable Holder) { __super__(h.n, h); } }
+    class Child extn Parent;
+    impl Child { fn __init__(h: shared mutable Holder) { __super__(h.n, h); } }
     struct S { k: int; }
-    implement S { view fn meth(m: shared Node, h: shared mutable Holder) { h.n = Node("z"); } }
+    impl S { view fn meth(m: shared Node, h: shared mutable Holder) { h.n = Node("z"); } }
     fn gen<T>(m: view T, h: shared mutable Holder) -> Str {
       h.n = Node("z");
       return "g";
     }
     fn f(s: shared Str, n: inout Node) { n = Node("other"); }
     struct Q { n: shared Node; }
-    implement Q { fn set(s: shared Str, v: shared Node) { self.n = Node("z"); } }
+    impl Q { fn set(s: shared Str, v: shared Node) { self.n = Node("z"); } }
     fn main() -> int {
       h: shared mutable Holder = Holder(Node("a"));
       direct(h.n, h);
@@ -5406,7 +5406,7 @@ fn main() -> int {
 TEST(Lowering, ABufferReadHoldsItsBufferAcrossAnIndexThatMayWriteIt) {
   Lowered l = lower(R"(import ::memory as mem;
 class Own { buf: mem::Buffer<int>; }
-implement Own {
+impl Own {
   fn reset() -> unsigned {
     self.buf = mem::Buffer<int>();
     return 0;
@@ -5448,14 +5448,14 @@ fn main() -> int {
 TEST(Lowering, ABufferAParallelForReadsIsCountedOnlyAtomically) {
   Lowered l = lower(R"(import ::memory as mem;
 class Own { buf: mem::Buffer<int>; }
-implement Own {
+impl Own {
   fn reset() -> unsigned {
     self.buf = mem::Buffer<int>();
     return 0;
   }
 }
 struct Tick { n: int; }
-implement Tick { fn inc() -> unsigned { self.n += 1; return 0; } }
+impl Tick { fn inc() -> unsigned { self.n += 1; return 0; } }
 fn bump(x: inout int) -> unsigned { x += 1; return 0; }
 fn readIt(b: view mem::Buffer<int>, y: inout int) -> int { return b.at(bump(y)); }
 fn resetIt(b: view mem::Buffer<int>, p: shared mutable Own) -> int { return b.at(p.reset()); }
@@ -5497,7 +5497,7 @@ fn main() -> int {
 // `self`, whose binding is a copy the arm may assign or move.
 TEST(Lowering, AnArmOverABorrowBindsWithoutCounting) {
   Lowered l = lower(R"(class Base { v: int; }
-class Node extends Base { w: int; }
+class Node extn Base { w: int; }
 class Holder {
   o: Base;
   view fn kind() -> int {
@@ -5514,7 +5514,7 @@ fn own() -> int {
   b: Base = Node(1, 2);
   match b { n: Node { return n.w; } _ { return 0; } }
 }
-implement Base {
+impl Base {
   shared fn m() -> int { match self { n: Node { return n.w; } _ { return 0; } } }
 }
 fn main() -> int {
@@ -5821,7 +5821,7 @@ TEST(Lowering, AReadInUseAcrossAnAwaitIsHeld) {
   auto l = lower(R"(
     class Box { name: Str; }
     struct Pair { a: int; b: int; }
-    implement Pair { async view fn sum() -> int { return self.a + self.b; } }
+    impl Pair { async view fn sum() -> int { return self.a + self.b; } }
     class Holder { p: Pair; }
     async fn tick(k: int) -> int { return k; }
     fn use(a: view Str, n: int) -> int { return a.len() + n; }
@@ -5879,11 +5879,11 @@ namespace {
 
 /// Two errors and the functions that raise, `try` and widen them.
 const char *kResults = R"pkn(class A;
-implement A { view fn message() -> Str { return "A"; } }
-implement Raisable for A;
+impl A { view fn message() -> Str { return "A"; } }
+impl Raisable for A;
 class B;
-implement B { view fn message() -> Str { return "B"; } }
-implement Raisable for B;
+impl B { view fn message() -> Str { return "B"; } }
+impl Raisable for B;
 fn f(c: bool) -> int ! A {
   let s = "held";
   if c { raise A(); }
@@ -5991,8 +5991,8 @@ TEST(Lowering, AResultsDropFunctionIsNamedByItsType) {
   for (int i = 0; i < 100; ++i)
     exits += "  if k == " + std::to_string(i) + " { return 0; }\n";
   Lowered l = lower(R"pkn(class A;
-implement A { view fn message() -> Str { return "A"; } }
-implement Raisable for A;
+impl A { view fn message() -> Str { return "A"; } }
+impl Raisable for A;
 fn len(r: (Str, Str, Str, Str, Str) ! A, k: int) -> int {
 )pkn" + exits + R"pkn(  return 1;
 }

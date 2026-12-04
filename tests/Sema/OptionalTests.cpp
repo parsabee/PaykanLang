@@ -18,11 +18,11 @@ static const char *const kNodeClass =
     "  next: Node?;\n"
     "  view fn val() -> int { return self.v; }\n"
     "}\n"
-    "implement Node {\n"
+    "impl Node {\n"
     "  fn __init__(x: int) { self.v = x; }\n"
     "}\n"
-    "class Leaf extends Node;\n"
-    "implement Leaf {\n"
+    "class Leaf extn Node;\n"
+    "impl Leaf {\n"
     "  fn __init__(x: int) { __super__(x); }\n"
     "}\n";
 
@@ -101,7 +101,7 @@ TEST(Optional, OptionalIsNotAnObj) {
   expectError(
       std::string(kNodeClass) +
           "class H { o: Obj; }\n"
-          "implement H { fn __init__() { self.o = \"o\"; } }\n"
+          "impl H { fn __init__() { self.o = \"o\"; } }\n"
           "fn main() -> int { h: mutable = H(); n: Node? = None; h.o = n; "
           "return 0; }\n",
       msg);
@@ -517,7 +517,7 @@ TEST(OptionalNone, IsNoObj) {
               "fn main() -> int { return 0; }\n",
               noObj);
   expectError("class H { o: Obj; }\n"
-              "implement H { fn __init__() { self.o = None; } }\n"
+              "impl H { fn __init__() { self.o = None; } }\n"
               "fn main() -> int { return 0; }\n",
               noObj);
   expectError(withNode("xs: Obj[2] = [None, Node(1)];"), noObj);
@@ -594,7 +594,7 @@ TEST(OptionalNone, ArrayLiteralTakesTheOthersOptional) {
 TEST(OptionalNone, ObjOptionalIsAnOrdinaryOptional) {
   expectOk(std::string(kNodeClass) + R"(
     class Box { any: Obj?; w: weak Obj?; }
-    implement Box { fn __init__() { self.any = None; } }
+    impl Box { fn __init__() { self.any = None; } }
     fn pick(c: bool) -> Obj? { return if c then None else Node(1); }
     fn what(o: view Obj?) -> int {
       match o {
@@ -721,7 +721,7 @@ TEST(OptionalNone, ATemplatesArchetypeCheckReportsNoNone) {
     fn show<T>(x: T, fill: int?) -> int { return 1; }
     fn calls<T>(x: T) -> int { return show(x.size(), None); }
     class Sized { n: int; view fn size() -> int { return self.n; } }
-    implement Sized { fn __init__(n: int) { self.n = n; } }
+    impl Sized { fn __init__(n: int) { self.n = n; } }
     fn main() -> int {
       io::println(twice(2));
       io::println(calls(Sized(3)));
@@ -779,7 +779,7 @@ TEST(Optional, NonOptionalFieldStillMustBeAssigned) {
       b: Str?;
     }
 
-    implement Pair {
+    impl Pair {
       fn __init__() { self.b = None; }
     }
     fn main() -> int { return 0; }
@@ -874,7 +874,7 @@ TEST(Optional, OptionalEnumTupleAndStructAreAccepted) {
     enum Color { Red, Green }
     struct S { x: int; }
     class P { c: Color?; t: (int, Str)?; s: S?; }
-    implement P { fn __init__() {} }
+    impl P { fn __init__() {} }
     fn find(ok: bool) -> S? { return if ok then S(1) else None; }
     fn main() -> int {
       c: Color? = None;
@@ -941,7 +941,7 @@ static const char *const kListModule =
     "  fn tail() -> Node? { return mem::take(self.next); }\n"
     "  fn link(n: Node?) { self.next = move n; }\n"
     "}\n"
-    "implement Node {\n"
+    "impl Node {\n"
     "  fn __init__(x: int) { self.v = x; }\n"
     "}\n"
     "fn find(head: Node?, key: int) -> Node? { return head; }\n"
@@ -1092,7 +1092,7 @@ TEST(OptionalTuple, NoneInTupleLiteralTakesTheSlotsOptional) {
   expectOk(std::string(kNodeClass) + R"(
     class Box { p: (Node?, int);
                 view fn set(p: (int?, Str)) -> Str { return p.1.clone(); } }
-    implement Box { fn __init__() { self.p = (None, 0); } }
+    impl Box { fn __init__() { self.p = (None, 0); } }
     fn take(p: (int?, Str)) -> Str { return p.1.clone(); }
     fn mk() -> (Node?, int) { return (None, 2); }
     fn main() -> int {
@@ -1193,7 +1193,7 @@ TEST(OptionalTupleModule, TupleAndOptionalSignaturesRoundTrip) {
   std::filesystem::remove_all(tmp);
   writeFile(tmp, "lib.pkn",
             "class Node { v: int; }\n"
-            "implement Node { fn __init__(x: int) { self.v = x; } }\n"
+            "impl Node { fn __init__(x: int) { self.v = x; } }\n"
             "fn wrap(xs: (Node?, int)[2]) -> (Node?, int)[2] { return xs; }\n"
             "fn count(xs: view (Node?, Str?)[]) -> int { return xs.len(); }\n"
             "fn pairs() -> (Node?, Str?)[1] { return [(None, None)]; }\n"
@@ -1285,12 +1285,11 @@ TEST(OptionalLimit, VariableParameterAndResult) {
 TEST(OptionalLimit, FieldsAndSignaturesOfClassesAndStructs) {
   // A class's fields and method signatures are resolved before the structs'
   // sizes are known: they are checked once they are.
-  expectError(std::string(kEightNine) +
-                  "class C { n: Nine?; }\n"
-                  "implement C { fn __init__() { self.n = None; } }\n"
-                  "fn main() -> int { return 0; }",
-              std::string("field 'n' in class 'C' has type 'Nine?': ") +
-                  kNineLimit);
+  expectError(
+      std::string(kEightNine) + "class C { n: Nine?; }\n"
+                                "impl C { fn __init__() { self.n = None; } }\n"
+                                "fn main() -> int { return 0; }",
+      std::string("field 'n' in class 'C' has type 'Nine?': ") + kNineLimit);
   expectError(std::string(kEightNine) + "class C { fn f(x: Nine?) {} }\n"
                                         "fn main() -> int { return 0; }",
               std::string("parameter 'x' of method 'f' in 'C' has type "

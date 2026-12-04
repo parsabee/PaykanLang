@@ -15,7 +15,7 @@ using namespace paykan::test;
 
 namespace {
 
-/// A hierarchy with an abstract root (fields, an `__init__`, an `implement`
+/// A hierarchy with an abstract root (fields, an `__init__`, an `impl`
 /// method calling a pure one), an abstract middle class implementing one of
 /// its three pure methods, and a concrete leaf.
 const char *kShapes = R"(
@@ -29,19 +29,19 @@ class Shape {
   view fn label() -> Str { return self.kind() + " " + self.name; }
 }
 
-implement Shape {
+impl Shape {
   fn __init__(name: Str) { self.name = move name; }
   view fn report() -> Str { return self.label() + " " + Str(self.area()); }
   static fn unit() -> Shape { return Square("unit", 1.0); }
 }
 
-class Polygon extends Shape {
+class Polygon extn Shape {
   sides: int;
   side: float;
   view fn perimeter() -> float { return float<int>(self.sides) * self.side; }
 }
 
-implement Polygon {
+impl Polygon {
   fn __init__(name: Str, sides: int, side: float) {
     __super__(move name);
     self.sides = sides;
@@ -49,12 +49,12 @@ implement Polygon {
   }
 }
 
-class Square extends Polygon {
+class Square extn Polygon {
   view fn area() -> float { return self.side * self.side; }
   view fn kind() -> Str { return "square"; }
 }
 
-implement Square {
+impl Square {
   fn __init__(name: Str, side: float) { __super__(move name, 4, side); }
 }
 )";
@@ -100,8 +100,8 @@ fn main() -> int {
 TEST(PureVirtual, RedeclaredPureStaysPureUntilImplemented) {
   auto r = semaCheck(R"(
 class A { view fn f() -> int; }
-class B extends A { view fn f() -> int; }
-class C extends B { view fn f() -> int { return 1; } }
+class B extn A { view fn f() -> int; }
+class C extn B { view fn f() -> int { return 1; } }
 fn main() -> int {
   b = B();
   c = C();
@@ -143,7 +143,7 @@ class Holder {
   s: Shape;
   maybe: Shape?;
 }
-implement Holder {
+impl Holder {
   fn __init__() {
     self.s = Polygon("field", 3, 1.0);
     self.maybe = None;
@@ -225,7 +225,7 @@ class Named {
   name: Str;
   view fn greet() -> Str;
 }
-class Hello extends Named {
+class Hello extn Named {
   view fn greet() -> Str { return "hello " + self.name; }
 }
 fn main() -> int {
@@ -369,7 +369,7 @@ fn main() -> int { return 0; }
 // that implements it, which need not be the direct superclass.
 TEST(PureVirtual, ImplementedMethodCannotBecomePureAgain) {
   auto r = semaCheck(withShapes(R"(
-class Tile extends Square {
+class Tile extn Square {
   view fn area() -> float;
   view fn perimeter() -> float;
   view fn label() -> Str;
@@ -378,7 +378,7 @@ class Thing {
   view fn toString() -> Str;
 }
 class Plain { n: int; }
-class Below extends Plain {
+class Below extn Plain {
   view fn equals(o: Obj) -> bool;
 }
 fn main() -> int { return 0; }
@@ -414,9 +414,9 @@ fn main() -> int { return 0; }
 TEST(PureVirtual, ImplementationKeepsTheSignature) {
   auto r = semaCheck(R"(
 class A { view fn f(x: int) -> int; }
-class B extends A { view fn f(x: float) -> int { return 1; } }
-class C extends A { fn f(x: int) -> int { return x; } }
-class D extends A { view fn f(x: inout int) -> int { return x; } }
+class B extn A { view fn f(x: float) -> int { return 1; } }
+class C extn A { fn f(x: int) -> int { return x; } }
+class D extn A { view fn f(x: inout int) -> int { return x; } }
 fn main() -> int { return 0; }
 )");
   EXPECT_FALSE(r.Ok);
@@ -447,10 +447,9 @@ fn main() -> int {
 }
 )");
   EXPECT_FALSE(r.Ok);
-  EXPECT_NE(
-      r.Diagnostics.find("'__init__' goes in an 'implement' block, not the "
-                         "class body"),
-      std::string::npos)
+  EXPECT_NE(r.Diagnostics.find("'__init__' goes in an 'impl' block, not the "
+                               "class body"),
+            std::string::npos)
       << r.Diagnostics;
   EXPECT_NE(
       r.Diagnostics.find("'destroy' is reserved for the compiler-generated "
@@ -496,14 +495,14 @@ class Shape {
   view fn kind() -> Str;
   view fn name() -> Str { return "shape"; }
 }
-implement Shape {
+impl Shape {
   fn __init__() { self.tag = "made a " + self.kind(); }
 }
 class Box {
   tag: Str;
   view fn kind() -> Str;
 }
-implement Box {
+impl Box {
   fn __init__() { self.tag = ""; self.tag = self.kind(); }
 }
 fn main() -> int { return 0; }
@@ -521,7 +520,7 @@ fn main() -> int { return 0; }
 TEST(PureVirtual, NoViewFnWarningForAPureMethod) {
   auto r = semaCheck(R"(
 class A { fn f() -> int; }
-class B extends A { fn f() -> int { return 1; } }
+class B extn A { fn f() -> int { return 1; } }
 fn main() -> int { return B().f(); }
 )");
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
@@ -540,11 +539,11 @@ class Source<T> {
   view fn next() -> T;
   view fn peek() -> T;
 }
-class Tagged<T> extends Shape {
+class Tagged<T> extn Shape {
   tag: T;
   view fn area() -> float { return 1.0; }
 }
-class Labelled<T> extends Shape { label: T; }
+class Labelled<T> extn Shape { label: T; }
 fn wrap<T>(x: T) -> Shape { return Labelled<T>(x); }
 fn main() -> int {
   t: Shape = Tagged<int>(1);
@@ -613,18 +612,18 @@ class Shape {
   view fn area() -> float;
   view fn kind() -> Str;
 }
-implement Shape {
+impl Shape {
   fn __init__(name: Str) { self.name = move name; }
   view fn report() -> Str { return self.kind() + " " + Str(self.area()); }
 }
-class Polygon extends Shape {
+class Polygon extn Shape {
   view fn kind() -> Str { return "polygon"; }
 }
 )");
   auto good = writeModuleFile(dir, "good.pkn", R"(
 import ::io;
 import geo::shapes;
-class Square extends shapes::Polygon {
+class Square extn shapes::Polygon {
   side: float;
   view fn area() -> float { return self.side * self.side; }
 }
@@ -639,8 +638,8 @@ fn main() -> int {
 
   auto bad = writeModuleFile(dir, "bad.pkn", R"(
 import geo::shapes;
-class Half extends shapes::Polygon;
-class Wrong extends shapes::Polygon { view fn area() -> int { return 1; } }
+class Half extn shapes::Polygon;
+class Wrong extn shapes::Polygon { view fn area() -> int { return 1; } }
 fn f(o: Obj) -> int {
   match o {
     shapes::Polygon { return 1; }

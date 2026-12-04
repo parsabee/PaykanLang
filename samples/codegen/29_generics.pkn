@@ -24,7 +24,7 @@ class Box<T> is Cloneable {
   }
 }
 
-implement Box<T> {
+impl Box<T> {
   fn __init__(v: T) { self.v = move v; }
 }
 
@@ -35,7 +35,7 @@ class Pair<K, V is Copyable> {
   view fn value() -> V    { return self.v; }
 }
 
-implement Pair<K, V> {
+impl Pair<K, V> {
   fn __init__(k: K, v: V) { self.k = move k; self.v = move v; }
 }
 
@@ -53,7 +53,7 @@ class Stack<T> {
   view fn empty() -> bool { return self.count == 0; }
 }
 
-implement Stack<T> {
+impl Stack<T> {
   // Up to four items; each free slot holds its own clone of `blank`.
   fn __init__(blank: T) { self.items = [blank.clone(); 4]; self.count = 0; }
 }
@@ -63,7 +63,7 @@ class Holder {
   view fn get() -> view Box<int> { return self.b; }
 }
 
-implement Holder {
+impl Holder {
   fn __init__(n: int) { self.b = Box<int>(n); }
 }
 

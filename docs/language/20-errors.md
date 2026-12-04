@@ -23,7 +23,7 @@ import ::io;
 class ParseError is Raisable {
   text: Str;
 }
-implement ParseError {
+impl ParseError {
   view fn message() -> Str { return "'" + self.text + "' is not a number"; }
 }
 
@@ -72,7 +72,7 @@ import ::io;
 class ParseError is Raisable {
   text: Str;
 }
-implement ParseError {
+impl ParseError {
   view fn message() -> Str { return "'" + self.text + "' is not a number"; }
 }
 
@@ -114,7 +114,7 @@ error at compile time:
 
 ```pkn
 class ParseError is Raisable;
-implement ParseError {
+impl ParseError {
   view fn message() -> Str { return "not a number"; }
 }
 
@@ -152,21 +152,21 @@ import ::io;
 class Missing is Raisable {
   key: Str;
 }
-implement Missing {
+impl Missing {
   view fn message() -> Str { return "no key '" + self.key + "'"; }
 }
 
 class BadNumber is Raisable {
   text: Str;
 }
-implement BadNumber {
+impl BadNumber {
   view fn message() -> Str { return "'" + self.text + "' is not a number"; }
 }
 
 struct OutOfRange is Raisable {
   port: int;
 }
-implement OutOfRange {
+impl OutOfRange {
   view fn message() -> Str { return "port " + Str(self.port) + " is out of range"; }
 }
 
@@ -246,7 +246,7 @@ success at the end of its body or at `return;`, and a `match` names its success 
 import ::io;
 
 class ReadOnly is Raisable;
-implement ReadOnly {
+impl ReadOnly {
   view fn message() -> Str { return "the file is read-only"; }
 }
 
@@ -295,7 +295,7 @@ import ::collections as cl;
 class BadNumber is Raisable {
   text: Str;
 }
-implement BadNumber {
+impl BadNumber {
   view fn message() -> Str { return "'" + self.text + "' is not a number"; }
 }
 
@@ -337,7 +337,7 @@ goes in. A function that drops a result where it is made, on the other hand, is 
 
 ```pkn
 class BadNumber is Raisable;
-implement BadNumber {
+impl BadNumber {
   view fn message() -> Str { return "not a number"; }
 }
 
@@ -415,8 +415,8 @@ async fn either(a: Str) -> int ! NoFile {
 ## Quick Summary
 
 - **An error** is a class or a struct that lists `Raisable` in its header, `class X is
-  Raisable { ... }` (or has an `implement Raisable for X` block): the builtin trait
-  `Raisable` requires `view fn message() -> Str`.
+  Raisable { ... }` (or has an `impl Raisable for X` block): the builtin trait `Raisable`
+  requires `view fn message() -> Str`.
 - **A result** is written `T ! E`: the success type `T`, then after `!` its **error set**,
   one error type or several separated by `|` (`int ! ParseError`, `Str ! Missing |
   BadNumber`). `! E` is a result without a value. The order of a set's members does not
@@ -484,19 +484,19 @@ trait Raisable {
 ```
 
 A class or a struct is an error when it lists `Raisable` in its header, `struct NotFound
-is Raisable { ... }`, and has `message()` in its body or an `implement` block; an
-`implement Raisable for X` block that holds `message()` declares it too. A class's
-subclasses are errors through it, and a generic class or struct that lists it, `class
-Wrapped<T> is Raisable`, makes each of its instances one. A subclass that adds nothing is
-written without a body, `class NotFound extends IoError;` ([A class without a
+is Raisable { ... }`, and has `message()` in its body or an `impl` block; an `impl
+Raisable for X` block that holds `message()` declares it too. A class's subclasses are
+errors through it, and a generic class or struct that lists it, `class Wrapped<T> is
+Raisable`, makes each of its instances one. A subclass that adds nothing is written
+without a body, `class NotFound extn IoError;` ([A class without a
 body](05-classes.md#a-class-without-a-body)). The standard library's `err::Status`
 ([`::error`](../stdlib/error.md)) implements `Raisable`, so a program can raise and handle
 it like its own errors.
 
-Nothing else is an error: no builtin type, tuple, optional, function type, array or
-result, and not an enum yet (an enum has no `implement` blocks: wrap it, `struct
-ParseError { kind: ParseKind; }`). An error set value implements `Raisable` itself: its
-`message()` is the message of the error it holds.
+Nothing else is an error: no builtin type, tuple, optional, function type, array or result,
+and not an enum yet (an enum has no `impl` blocks: wrap it, `struct ParseError { kind:
+ParseKind; }`). An error set value implements `Raisable` itself: its `message()` is the
+message of the error it holds.
 
 Like every builtin trait's, the name `Raisable` cannot be given to a class, a struct, an enum,
 a function or a trait (`'Raisable' is a builtin trait and cannot be redeclared`). The name
@@ -529,7 +529,7 @@ module, [Modules](15-modules.md)). A public set may not name a private error, an
 public function, method or field through its result: an importer never receives an error it
 cannot name. A named set is neither a trait (`'FileErrors' is an error set, not a trait`) nor
 a constructor (`'FileErrors' is an error set; make one of its errors: 'NotFound(...)'`), and
-takes no `implement` block.
+takes no `impl` block.
 
 ## Results are values
 
@@ -576,7 +576,7 @@ and stays usable.
 import ::io;
 
 struct NotFound is Raisable { key: Str; }
-implement NotFound { view fn message() -> Str { return "no " + self.key; } }
+impl NotFound { view fn message() -> Str { return "no " + self.key; } }
 
 fn find(key: Str) -> int ! NotFound {
   if key == "a" { return 1; }
@@ -873,7 +873,7 @@ named set's arm) after its last use or on a way out of the arm, a `raise`, a fai
 import ::io;
 
 class Missing is Raisable { tries: int; }
-implement Missing {
+impl Missing {
   fn __init__(tries: int) { self.tries = tries; }
   view fn message() -> Str { return "missing after " + Str(self.tries); }
 }
@@ -954,12 +954,12 @@ import ::io;
 class Res {
   name: Str;
 }
-implement Res {
+impl Res {
   fn __deinit__() { io::println("released " + self.name); }
 }
 
 class Bad is Raisable;
-implement Bad {
+impl Bad {
   view fn message() -> Str { return "bad"; }
 }
 
@@ -1025,11 +1025,11 @@ of memory and a `cl::List`'s `pop` on an empty list stay panics.
 |-------|---------|
 | `'A' is named twice in 'int ! A \| A'` (`... in error set 'X'`) | a member written twice in one set |
 | `error set 'X' names itself` | an `errors` declaration that names itself, directly or through another |
-| `'Str' in 'int ! Str' does not implement trait 'Raisable'` (`... in error set 'W' ...`) | a member that is not an error; for a type of the program, its list: `...: declare it 'class Q is Raisable'` (`add 'Raisable' to Q's 'is' list` when it has one), with `, and add 'view fn message() -> Str' in an 'implement Q' block` when it has no `message` |
+| `'Str' in 'int ! Str' does not implement trait 'Raisable'` (`... in error set 'W' ...`) | a member that is not an error; for a type of the program, its list: `...: declare it 'class Q is Raisable'` (`add 'Raisable' to Q's 'is' list` when it has one), with `, and add 'view fn message() -> Str' in an 'impl Q' block` when it has no `message` |
 | `'Sub' and 'Base' are both in 'int ! Base \| Sub', and 'Sub' is a subclass of 'Base': 'int ! Base' carries it, and a 'Sub' arm matches it` | two members related by inheritance |
 | `the error set of 'int ! Raisable' names trait 'Raisable', which is not a type` | the trait named as a member |
 | `'Raisable' is a builtin trait and cannot be redeclared` | a class, struct, enum, function or trait named `Raisable` |
-| `'FE' is an error set, not a trait`; `'FE' is an error set; make one of its errors: 'A(...)'`; `'implement' for error set 'FE': an error set is its errors, which have their own blocks` | a named set used as a bound, called, or given an `implement` block |
+| `'FE' is an error set, not a trait`; `'FE' is an error set; make one of its errors: 'A(...)'`; `'impl' for error set 'FE': an error set is its errors, which have their own blocks` | a named set used as a bound, called, or given an `impl` block |
 | `error set 'FE' is public but names the private type '_Bad'; make the error set private or the type public` | a public set naming a private error (likewise a public function, field or method: `... its error set names the private type ...`) |
 | `a borrowed result cannot fail: return the value ('-> Str ! E')` | `-> view T ! E`, `-> inout T ! E` |
 | `a 'native fn' cannot fail: C has no error results; return a code, and raise in a Paykan function that calls it` | a `native fn` whose result is written with `!` |
@@ -1080,7 +1080,7 @@ The syntax errors (`int ! A ! B`, `int ! E?`, `void ! E`, `_: T` and others) are
 
 ## Not supported yet
 
-- **Enum errors**: an enum has no `implement` blocks yet, so it cannot implement `Raisable`; wrap
+- **Enum errors**: an enum has no `impl` blocks yet, so it cannot implement `Raisable`; wrap
   it in a struct.
 - **Generic error sets**: a type parameter as a set's member (`fn map<T, U, E>(..., f: (T) ->
   U ! E) -> cl::List<U> ! E`) is `an error set cannot name a type parameter ('E') yet`, and

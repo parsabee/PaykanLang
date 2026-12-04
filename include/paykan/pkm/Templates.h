@@ -6,7 +6,7 @@
 // instantiate without the module's source.
 //
 // The bodies are the AST interchange text (docs/plugins/ast-format.md) of a
-// unit that holds the templates and their `implement` blocks, every name the
+// unit that holds the templates and their `impl` blocks, every name the
 // module declares or imports spelled `$<canonical module>::name`
 // (Sema::exportTemplates); this library only frames them and never parses
 // them.  Sema turns the blob into its ModuleTemplates and back.
@@ -27,7 +27,7 @@ namespace paykan::pkm {
 inline constexpr uint32_t kTmplVersion = kVersionNumber;
 
 struct Templates {
-  /// Which template an `implement` block of the unit belongs to; Type: none,
+  /// Which template an `impl` block of the unit belongs to; Type: none,
   /// but the class or struct the block names, which is not generic, and
   /// the block holds its generic methods and generic `static fn`s only.
   enum class OwnerKind : uint8_t { Class = 1, Struct = 2, Type = 3 };
@@ -45,7 +45,7 @@ struct Templates {
   /// order the module met them; the importer registers each under its
   /// hidden qualifier.
   std::vector<std::string> Uses;
-  /// One per `implement` block of the unit, in the unit's order.
+  /// One per `impl` block of the unit, in the unit's order.
   std::vector<Impl> Impls;
   /// The interchange text of the unit.
   std::string Ast;

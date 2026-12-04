@@ -14,7 +14,7 @@ TEST(Let, LocalsHoldValuesAndReferences) {
   LeakGuard guard;
   auto r = compileAndRun(R"(import ::io;
     class Point { x: int; }
-    implement Point { fn __init__(x: int) { self.x = x; } }
+    impl Point { fn __init__(x: int) { self.x = x; } }
     fn main() -> int {
       let n = 3;
       let f: float = 2;

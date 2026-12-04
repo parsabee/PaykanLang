@@ -30,7 +30,7 @@ class Circle {
   r: float;
 }
 
-implement Circle {
+impl Circle {
   fn __init__(r: float) { self.r = r; }
 }
 
@@ -190,17 +190,16 @@ primitive types) need no import.
 ## What Can Be Imported
 
 A module exposes its top-level **function** (`fn`), **class**, **struct** and **enum**
-declarations. There is no explicit `export` keyword: everything declared at the top level
-is importable under the chosen qualifier or alias, except the names that start with an
-underscore, which are [private to the module](#private-to-the-module). A module's
-**traits** are not exported yet: an importer cannot name `m::Trait` in a bound or an
-`implement ... for` (`unknown trait 'm::Trait'`), and a template of `m` bounded by one,
-directly or through a template it uses, cannot be instantiated there (`... another
-module's traits are not supported yet (#147)`; see
-[Traits](06-traits.md#not-supported-yet)). A type's conformance to a built-in trait is
-exported with it: `struct Key is Hashable` with its `hash` (or an `implement Hashable for
-Key` block) in the module makes `m::Key` a `HashMap` key in its importers
-([Traits](06-traits.md#hashable)).
+declarations. There is no explicit `export` keyword: everything declared at the top
+level is importable under the chosen qualifier or alias, except the names that start with an
+underscore, which are [private to the module](#private-to-the-module). A module's **traits**
+are not exported yet: an importer cannot name `m::Trait` in a bound or an `impl ... for`
+(`unknown trait 'm::Trait'`), and a template of `m` bounded by one, directly or through a
+template it uses, cannot be instantiated there (`... another module's traits are not
+supported yet (#147)`; see [Traits](06-traits.md#not-supported-yet)). A type's
+conformance to a built-in trait is exported with it: `struct Key is Hashable` with its `hash`
+(or an `impl Hashable for Key` block) in the module makes `m::Key` a `HashMap` key in its
+importers ([Traits](06-traits.md#hashable)).
 
 An imported enum is named like any other qualified type. Use `mod::Enum` (or `Alias::Enum`, or
 the full `path::to::mod::Enum`) wherever a type is expected, and `mod::Enum::Variant` to name a
@@ -238,12 +237,12 @@ one class however many modules use it, so the values pass freely between them (s
 A top-level function, class, struct, enum or trait whose name starts with one underscore
 (`_bucket`, `_Entry`) is **private to its module**: inside the module it is an ordinary
 declaration, used anywhere; an importer cannot name it. `m::_bucket(1, 2)`, a `m::_Entry`
-annotation, `m::_Entry<int, Str>(...)`, `class C extends m::_Base` and `implement
-m::_Trait for C` are all rejected with `'m::_bucket' is private to module 'm'`. A field or
-method of a class or struct whose name starts with one underscore is the module's own the
-same way: any code of the module reaches it, an importer does not (`'_w' of 'Pub' is
-private to module 'm'`). An initializer written `___init__` is the module's too: only the
-module's code constructs the type, or extends it (`'m::T' cannot be constructed here: its
+annotation, `m::_Entry<int, Str>(...)`, `class C extn m::_Base` and `impl m::_Trait for
+C` are all rejected with `'m::_bucket' is private to module 'm'`. A field or method of a
+class or struct whose name starts with one underscore is the module's own the same way:
+any code of the module reaches it, an importer does not (`'_w' of 'Pub' is private to
+module 'm'`). An initializer written `___init__` is the module's too: only the module's
+code constructs the type, or extends it (`'m::T' cannot be constructed here: its
 initializer '___init__' is private to module 'm'`, and `'T' cannot be extended here: ...`
 for a subclass's `__super__(...)`); an importer makes one through the module's functions
 ([Classes](05-classes.md#private-fields-and-methods)). Two underscores (`__count`) are for
@@ -305,7 +304,7 @@ class Point {
   x: int; y: int;
 }
 
-implement Point {
+impl Point {
   fn __init__(x: int, y: int) { self.x = x; self.y = y; }
 }
 
@@ -315,7 +314,7 @@ class Segment {
   a: point::Point; b: point::Point;
 }
 
-implement Segment {
+impl Segment {
   fn __init__(a: point::Point, b: point::Point) { self.a = a; self.b = b; }
 }
 
@@ -391,7 +390,7 @@ class Task {
   }
 }
 
-implement Task {
+impl Task {
   fn __init__(title: Str, priority: Priority) {
     self.title = move title;
     self.done = False;
@@ -480,7 +479,7 @@ class TaskList {
   }
 }
 
-implement TaskList {
+impl TaskList {
   fn __init__() {
     let blank = task::Priority::Normal;
     self.tasks = [task::Task("", blank), task::Task("", blank), task::Task("", blank),

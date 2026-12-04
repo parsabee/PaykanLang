@@ -114,7 +114,7 @@ TEST(StringLiterals, ASharedStringIsItsHoldersOwn) {
   LeakGuard g;
   auto r = compileAndRun(R"pkn(import ::io;
 class Box<T> { v: T; }
-implement Box<T> { fn __init__(v: T) { self.v = move v; } }
+impl Box<T> { fn __init__(v: T) { self.v = move v; } }
 class K { name: shared mutable Str; }
 struct S { name: shared mutable Str; n: int; }
 fn lit() -> Str { return "lit"; }
@@ -193,7 +193,7 @@ TEST(StringLiterals, NothingTellsALiteralsStringFromAnother) {
 import ::memory as mem;
 enum Maybe { Just(text: Str), Nothing }
 class C { name: Str; }
-implement C {
+impl C {
   fn bang() -> Str { self.name.concat("!"); return "|"; }
   fn reset() -> Str { self.name = "a-new-and-rather-long-name-" + Str(1); return "+x"; }
 }
@@ -275,7 +275,7 @@ TEST(StringLiterals, AMutableParameterIsItsFunctionsOwn) {
   LeakGuard g;
   auto r = compileAndRun(R"pkn(import ::io;
 struct S { n: int; }
-implement S {
+impl S {
   view fn equals(s: mutable Str) -> bool { s.concat("!"); io::println(s); return True; }
   view fn same(s: shared mutable Str) -> bool { s.concat("="); io::println(s); return True; }
 }
@@ -287,9 +287,9 @@ class K {
   }
 }
 class B { view fn take(s: Str) -> Str { return s; } }
-class D extends B { view fn take(s: mutable Str) -> Str { s.concat("!"); return move s; } }
+class D extn B { view fn take(s: mutable Str) -> Str { s.concat("!"); return move s; } }
 class C { name: Str; }
-implement C { static fn make(s: mutable Str) -> Str { s.concat("s"); return move s; } }
+impl C { static fn make(s: mutable Str) -> Str { s.concat("s"); return move s; } }
 struct Ops { f: (Str) -> Str; }
 fn lit() -> Str { return "lit"; }
 fn app(s: mutable Str) -> Str { s.concat("!"); return move s; }

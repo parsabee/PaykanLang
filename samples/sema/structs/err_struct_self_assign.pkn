@@ -2,7 +2,7 @@
 struct A {
   x: int;
 }
-implement A {
+impl A {
   fn reset() { self = A(0); }
 }
 fn main() -> int {

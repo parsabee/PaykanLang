@@ -253,7 +253,7 @@ TEST(ModuleCode, CodeMatchesTheInterfaceItsFileHolds) {
     pkm::ClassRec box;
     box.Name = "Box<int>";
     box.Fields = {{"v", "int", false}};
-    // The vtable's slots, then the initializer and an `implement` method, which
+    // The vtable's slots, then the initializer and an `impl` method, which
     // have none.
     box.Methods = {{"destroy", "void", {}, 0, {}},
                    {"__init__", "void", {"int"}, 0, {}},
@@ -696,7 +696,7 @@ fn @scale(%p.1: box, %by.2: i64, %xs.3: ptr, %n.4: i64, %acc.5: ptr) -> box {
 
 // What an importer finds of a class by its name is in CODE (pkm.md §8.4
 // step 7): the initializer a subclass's calls, the constructor, each
-// `implement` method, and for each slot of its vtable the function a subclass
+// `impl` method, and for each slot of its vtable the function a subclass
 // inherits, `X.m` for the first class X from it up that has one, which is
 // the slot's target.  A file without them was usable, and the importer
 // stopped with an internal compiler error (`no function for

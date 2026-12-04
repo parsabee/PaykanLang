@@ -21,7 +21,7 @@ class Pair<A, B> {
   view fn swap() -> Pair<B, A> { return Pair<B, A>(self.second.clone(), self.first.clone()); }
 }
 
-implement Pair<A, B> {
+impl Pair<A, B> {
   fn __init__(a: A, b: B) { self.first = move a; self.second = move b; }
 }
 
@@ -116,7 +116,7 @@ its own with `trait` (see [Traits](06-traits.md)). A call with a type that lacks
 is an error at the call (`'Task' does not implement trait 'Named', which 'f' requires of
 'T'`). That error is the only one: the instantiation's body is not checked, nor are the
 bounds of the templates it uses or the bodies of the instantiations only it uses, also when
-it is named before the program's `implement` blocks are known (a field's type, `m:
+it is named before the program's `impl` blocks are known (a field's type, `m:
 collections::HashMap<Foo, int>`), where the bound is checked once they are. An
 instantiation the program uses elsewhere too, in a declaration or in any body (a generic
 function's or a generic class's method included), is checked as ever.
@@ -131,7 +131,7 @@ class Doubler<T> {
   fn twice() -> T { return self.v + self.v; }
 }
 
-implement Doubler<T> {
+impl Doubler<T> {
   fn __init__(v: T) { self.v = move v; }
 }
 
@@ -208,30 +208,28 @@ Fix it where the value goes:
 - `move` it where it leaves, which works for every `T` (`self.v = move v;` in an
   `__init__`, `Res::Ok(move v)`);
 - declare `T is Copyable` where it is copied;
-- or put a copying method in a conditional `implement Box<T is Copyable>` block, which
-  only the instances meeting the bound have (`..., or put the method in 'implement Box<T
-  is Copyable>'`). A call of it on another instance says which bound is not met: `no
-  method 'get' on type 'Box<Node>': 'get' is in 'implement Box<T is Copyable>', and 'Node'
-  is not 'Copyable'`, and for a `static fn`, `'Box<Node>' has no static function 'of':
-  'of' is in 'implement Box<T is Copyable>', ...`. A method that several conditional
-  blocks have names each of them, and so does one of a trait's block (`... is in
-  'implement Named for Box<T is Copyable>', ...`).
+- or put a copying method in a conditional `impl Box<T is Copyable>` block, which only the
+  instances meeting the bound have (`..., or put the method in 'impl Box<T is Copyable>'`).
+  A call of it on another instance says which bound is not met: `no method 'get' on type
+  'Box<Node>': 'get' is in 'impl Box<T is Copyable>', and 'Node' is not 'Copyable'`, and for a
+  `static fn`, `'Box<Node>' has no static function 'of': 'of' is in 'impl Box<T is
+  Copyable>', ...`. A method that several conditional blocks have names each of them, and
+  so does one of a trait's block (`... is in 'impl Named for Box<T is Copyable>', ...`).
 
-The message names the parameter as the code does, an `implement R<U>` block's `U`
-included.
+The message names the parameter as the code does, an `impl R<U>` block's `U` included.
 
 Whether an instance has a conditional block is decided from its type arguments, wherever the
 instance is first named: an argument declared later in the file, one that is itself an
 instance, or one that holds the instance (`class Tree { kids: Box<Tree>?; }`), is judged
-once its fields and its `implement` blocks are known. A bound on a field's type (`kids:
-Set<Box<Node<T>>>`) and the `clone` that listing `Cloneable` (or a bodiless `implement Cloneable for`
+once its fields and its `impl` blocks are known. A bound on a field's type (`kids:
+Set<Box<Node<T>>>`) and the `clone` that listing `Cloneable` (or a bodiless `impl Cloneable for`
 block) derives wait for the same. So do the two blocks that lay a type out: a generic class's
-`Cloneable`, listed or in an `implement Cloneable for` block, whose `clone` is virtual, and a block that declares `__init__`, which replaces the
+`Cloneable`, listed or in an `impl Cloneable for` block, whose `clone` is virtual, and a block that declares `__init__`, which replaces the
 default one.
 
 A class is Sendable when no class derived from it holds what does not cross, and an
 instance of a generic class is derived where it is first named. So a block bounded
-`Sendable` may have joined `Box<Base>` before a `Sub<T> extends Base` that holds a
+`Sendable` may have joined `Box<Base>` before a `Sub<T> extn Base` that holds a
 `shared` reference is first named; the block's sends are then refused in that instance
 (`'Base' does not implement trait 'Sendable' ... (of class 'Sub<Node>', derived from
 'Base')`). Name the subclass's instance first.
@@ -250,11 +248,11 @@ A parameter bounded by a trait other than `Copyable` (`K is Hashable`, `T is Sho
 `T is ValueType`) is an archetype too, which meets the bound, whatever another archetype makes
 of its type arguments (`B is Into<Other<A>>` of an `Other<W is Copyable>`). Its copies are
 checked the same way: a value type that holds a unique object is move-only, so
-`twice<T is ValueType>` copies only with `T is ValueType and Copyable`.
+`twice<T is ValueType>` copies only with `T is ValueType & Copyable`.
 
 A parameter bounded `Copyable` copies, so it is given a type that meets its bounds instead
 (`int`, `float`, `bool` or `Str`). A template whose `Copyable` parameter none of these meets is
-not checked. A conditional block bounded `Copyable` on a parameter (`implement Pair<A is Copyable,
+not checked. A conditional block bounded `Copyable` on a parameter (`impl Pair<A is Copyable,
 B>`) is checked with such a type there, and the archetypes elsewhere.
 
 A generic method or generic `static fn` ([Generic Methods](#generic-methods)) is checked
@@ -311,7 +309,7 @@ class Stack<T> {
   view fn size() -> int { return self.count; }
 }
 
-implement Stack<T> {
+impl Stack<T> {
   fn __init__() {
     self.items = [None; 8];
     self.count = 0;
@@ -322,7 +320,7 @@ class Task {
   title: Str;
 }
 
-implement Task {
+impl Task {
   fn __init__(title: Str) { self.title = move title; }
 }
 
@@ -372,7 +370,7 @@ class TaskList {
   }
 }
 
-implement TaskList {
+impl TaskList {
   fn __init__() {
     self.tasks = [Task(""); 8];
     self.count = 0;
@@ -427,7 +425,7 @@ class Box<T is Copyable> {
   fn set(v: T)       { self.v = v; }
 }
 
-implement Box<T> {
+impl Box<T> {
   fn __init__(v: T) { self.v = v; }
 }
 
@@ -438,7 +436,7 @@ class Pair<K is Copyable, V is Copyable> {
   fn value() -> V { return self.v; }
 }
 
-implement Pair<K, V> {
+impl Pair<K, V> {
   fn __init__(k: K, v: V) { self.k = k; self.v = v; }
 }
 ```
@@ -451,46 +449,46 @@ implement Pair<K, V> {
   works; single capital letters are the convention.
 - A parameter may not be repeated (`class P<T, T>`) and may not reuse the name
   of a type in scope (`class Bar<Foo>` when `Foo` is a class, `fn f<Str>`).
-- A generic class may extend a **concrete** class: `class Wrap<T> extends Base { … }`.
-  The superclass itself cannot be generic: `class Full extends Half<int>` and
-  `class Full<T> extends Half<T>` are syntax errors at the `<`.
+- A generic class may extend a **concrete** class: `class Wrap<T> extn Base { … }`.
+  The superclass itself cannot be generic: `class Full extn Half<int>` and
+  `class Full<T> extn Half<T>` are syntax errors at the `<`.
 - A generic class may mention its own instantiation in signatures
   (`fn link(n: Node<T>)`).
 
-### `implement` Blocks
+### `impl` Blocks
 
-A generic class's `implement` block names its type parameters after the class's name, and
+A generic class's `impl` block names its type parameters after the class's name, and
 each instantiation gets the block's methods with the type arguments put in. The names
 are the block's own: they need not be the ones the class uses.
 
 ```pkn
-implement Box<T> {
+impl Box<T> {
   view fn isSame(other: view Box<T>) -> bool { return self.v == other.v; }
 }
 
 trait Keyed<K> { fn key() -> K; }
-implement Keyed<K> for Pair<K, V>;   // met by Pair's own key()
+impl Keyed<K> for Pair<K, V>;   // met by Pair's own key()
 ```
 
-- The block names as many type parameters as the class has (`implement Pair<K, V>`), and
-  `implement Box` without them is an error.
+- The block names as many type parameters as the class has (`impl Pair<K, V>`), and
+  `impl Box` without them is an error.
 - Its methods are checked when the class is instantiated, like the class body's: a
   method name already in the class is reported for `Box<int>`, the instantiation.
-- `implement Keyed<K> for Pair<K, V>` makes every instantiation implement the trait:
+- `impl Keyed<K> for Pair<K, V>` makes every instantiation implement the trait:
   `Pair<int, bool>` implements `Keyed<int>`, and meets a `T is Keyed<int>` bound. Listed in
   the class's header, `class Pair<K is Copyable, V is Copyable> is Keyed<K>`, it means the same.
 - The class's `__init__` goes in one (it cannot be in the class body, see
   [Classes](05-classes.md)): `Box(3)` infers `T` from it.
-- A generic class's `implement` block can have `static fn`s; one is called on an
+- A generic class's `impl` block can have `static fn`s; one is called on an
   instantiation, `Box<int>::of(3)` (or `m::Box<int>::of(3)` through an import), and is that
   instantiation's function.
-- A method of an `implement` block, and a `static fn`, can have type parameters of its own
-  next to the class's: see [Generic Methods](#generic-methods).
+- A method of an `impl` block, and a `static fn`, can have type parameters of its own next
+  to the class's: see [Generic Methods](#generic-methods).
 
 A struct can be generic in the same way (`struct Pair<A, B> { a: A; b: B; }`, with
-`implement Pair<A, B>` blocks): see [Generic structs](11-structs.md#generic-structs). So
-can an enum, whose variants' fields name its type parameters (`enum Maybe<T> { Just(value:
-T), Nothing }`): see [Generic Enums](07-enums.md#generic-enums).
+`impl Pair<A, B>` blocks): see [Generic structs](11-structs.md#generic-structs). So can an
+enum, whose variants' fields name its type parameters (`enum Maybe<T> { Just(value: T),
+Nothing }`): see [Generic Enums](07-enums.md#generic-enums).
 
 ## Declaring a Generic Function
 
@@ -502,7 +500,7 @@ fn unbox<T>(b: Box<T>) -> T { return b.get(); }
 fn pick<A, B>(a: A, b: B) -> B { return b; }
 ```
 
-A method of an `implement` block and a `static fn` can be generic too: see
+A method of an `impl` block and a `static fn` can be generic too: see
 [Generic Methods](#generic-methods).
 
 A free function's parameter written without its type has a type parameter of
@@ -512,7 +510,7 @@ Parameters](03-functions.md#untyped-parameters)).
 
 ## Generic Methods
 
-A method of an `implement` block, and a `static fn`, can declare type parameters of
+A method of an `impl` block, and a `static fn`, can declare type parameters of
 its own, next to the type parameters of the type it belongs to:
 
 ```pkn
@@ -522,7 +520,7 @@ class Box<T> {
   v: T;
 }
 
-implement Box<T> {
+impl Box<T> {
   fn __init__(v: T) { self.v = move v; }
 
   // `U` is the method's own type parameter; `T` is the class's.
@@ -552,8 +550,8 @@ Output:
 n=21 2.5 7 seven
 ```
 
-- **Where.** In an `implement` block of a class or a struct, generic or not: a `fn`, a
-  `view fn`, a `shared fn`, an `async fn` and a `static fn`. A struct has only `implement`
+- **Where.** In an `impl` block of a class or a struct, generic or not: a `fn`, a
+  `view fn`, a `shared fn`, an `async fn` and a `static fn`. A struct has only `impl`
   methods, so every method of a struct can be generic.
 - **Type arguments** go where a free function's go, after the name: `b.map<float>(f)`,
   `Point::make<int>(1)`. They are inferred where a free function's are: from the
@@ -573,10 +571,10 @@ n=21 2.5 7 seven
   arguments`).
 - **Bounds** work as on a free function: `view fn slot<K is Hashable>(k: view K) -> int`.
   One may name the type's parameters: `view fn of<U is Keyed<T>>(u: view U) -> T` in an
-  `implement Slot<T>` block.
+  `impl Slot<T>` block.
 - **Names.** A method's own type parameter may not be named like a type or like a type
-  parameter of its `implement` block (`type parameter 'T' of generic method 'map' shadows
-  type parameter 'T' of the 'implement' block for 'Box'`).
+  parameter of its `impl` block (`type parameter 'T' of generic method 'map' shadows type
+  parameter 'T' of the 'impl' block for 'Box'`).
 - **Each instantiation** is an ordinary method of its type, named after its type arguments
   (`Box<int>.map<Str>`), or the function `Box<int>::withTag<Str>`. Its body is checked
   when it is first asked for, with the note `in instantiation of 'Box<int>.map<Str>'
@@ -588,7 +586,7 @@ n=21 2.5 7 seven
 
 A class body's methods are virtual: each has a slot in the class's vtable, the same in
 every module. A generic method is as many functions as it has instantiations, so it has
-no slot, and that is why it is declared in an `implement` block, whose methods are called
+no slot, and that is why it is declared in an `impl` block, whose methods are called
 directly. A subclass inherits it and cannot override it; inside it, `self.area()` still
 goes through the vtable.
 
@@ -599,14 +597,14 @@ class Shape {
   view fn area() -> float;     // virtual: a vtable slot
 }
 
-implement Shape {
+impl Shape {
   // Called directly; a subclass inherits it and cannot override it.
   view fn measured<U>(unit: view U, show: (float, view U) -> Str) -> Str {
     return show(self.area(), unit);
   }
 }
 
-class Square extends Shape {
+class Square extn Shape {
   side: float;
   view fn area() -> float { return self.side * self.side; }
 }
@@ -625,10 +623,9 @@ Output:
 ```
 
 `s.measured<Str>(...)` on a `Square` is `Shape.measured<Str>`, whose `self` is a `Shape`.
-A subclass that declares `measured` gets the errors of any `implement` method: in its
-body, `method 'measured' of 'Shape' is declared in an 'implement' block and cannot be
-overridden`; in an `implement` block, `class 'Square' already has a method 'measured'
-(from 'Shape')`.
+A subclass that declares `measured` gets the errors of any `impl` method: in its body,
+`method 'measured' of 'Shape' is declared in an 'impl' block and cannot be overridden`;
+in an `impl` block, `class 'Square' already has a method 'measured' (from 'Shape')`.
 
 A class body's method with type parameters is a syntax error at the `<`:
 
@@ -644,14 +641,14 @@ fn main() -> int { return 0; }
 Error:
 
 ```
-a class body's method cannot have type parameters of its own: its methods are virtual, and a generic method has no vtable slot; declare it in an 'implement' block, whose methods are called directly
+a class body's method cannot have type parameters of its own: its methods are virtual, and a generic method has no vtable slot; declare it in an 'impl' block, whose methods are called directly
 ```
 
 So are `fn __init__<U>(...)` (`'__init__' cannot have type parameters of its own: a
 type's constructor takes the type's`), `fn __deinit__<U>()` (`'__deinit__' cannot have
 type parameters of its own: it runs when its object or value is destroyed, and no call
-gives it type arguments`), each in a class body too, a method of an `implement Trait for`
-block (`a method of an 'implement ... for' block cannot have type parameters of its own: a
+gives it type arguments`), each in a class body too, a method of an `impl Trait for`
+block (`a method of an 'impl ... for' block cannot have type parameters of its own: a
 trait's requirements have none`) and a trait's method (`a trait method cannot be
 generic`). No requirement is generic, so a generic method meets none: `method 'map' of
 'Box<int>' is generic and cannot meet the requirement 'map' of trait 'Mapper'`.
@@ -662,11 +659,11 @@ generic`). No requirement is generic, so a generic method meets none: `method 'm
   function; a generic function cannot be a function value yet (wrap a call to it in a
   lambda)`. A method is never a value.
 - **A way to bound the type's own parameters.** A method adds type parameters; a bound on
-  `T` goes on the type or on a conditional `implement` block (`implement Box<T is
-  Showable>`), whose generic methods are on the instances that meet it. Two blocks may
-  give one name under different bounds, as for any method; an instance that meets both
-  reports the clash (`class 'Two<int>' already has a method 'which'`).
-- **An enum's.** An enum has no `implement` block yet.
+  `T` goes on the type or on a conditional `impl` block (`impl Box<T is Showable>`), whose
+  generic methods are on the instances that meet it. Two blocks may give one name under
+  different bounds, as for any method; an instance that meets both reports the clash
+  (`class 'Two<int>' already has a method 'which'`).
+- **An enum's.** An enum has no `impl` block yet.
 
 ## Using Type Arguments
 
@@ -683,7 +680,7 @@ class Holder {
   fn get() -> Box<int> { return self.b; }        // return type
 }
 
-implement Holder {
+impl Holder {
   fn __init__() { self.b = Box<int>(1); }
 }
 
@@ -753,19 +750,20 @@ x = none();               // error: cannot infer type parameter 'T' of 'none' fr
 A generic **class** may be constructed without type arguments when they can be
 inferred from its `__init__` parameters, or its fields' types when it has the
 default `__init__` ([The default `__init__`](05-classes.md#the-default-__init__)):
-`Box(3)` is `Box<int>(3)`, also for a `class Box<T> { v: T; }` with no `implement` block.
+`Box(3)` is `Box<int>(3)`, also for a `class Box<T> { v: T; }` with no `impl` block.
 
 ## Type Parameters Are Types
 
-Inside a generic declaration `T` stands for the type argument and nothing else. It can be
-used in annotations, `T[3]`, `view T[]`, `Box<T>`, tuple types `(T, int)`, optional types
-`T?`, and `match` arms, but `y = T;` and `T()` are errors ("type parameter 'T' cannot be
-used as a value"). Like any type's name, it names no field, parameter or local of the
-declaration: `class D<T> { T: int; v: T; }` is `'T' is a type name and cannot be used as a
-field name`, at the field (once, whether or not `D` is instantiated), and `fn g<T>(T: int,
-y: T)` is `... as a parameter name` (`T = 3;` in a body `... as a variable`), for each
-instantiation. An `implement` block's type parameters are the names it gives them: in
-`implement Box<U> { … }`, `U` is the type and `T` an ordinary name.
+Inside a generic declaration `T` stands for the type argument and nothing
+else. It can be used in annotations, `T[3]`, `view T[]`, `Box<T>`, tuple types
+`(T, int)`, optional types `T?`, and `match` arms, but `y = T;` and `T()` are
+errors ("type parameter 'T' cannot be used as a value"). Like any type's name,
+it names no field, parameter or local of the declaration: `class D<T> { T: int;
+v: T; }` is `'T' is a type name and cannot be used as a field name`, at the field
+(once, whether or not `D` is instantiated), and `fn g<T>(T: int, y: T)` is `... as a
+parameter name` (`T = 3;` in a body `... as a variable`), for each instantiation. An
+`impl` block's type parameters are the names it gives them: in `impl Box<U> { … }`,
+`U` is the type and `T` an ordinary name.
 
 Tuples and optionals work inside templates and as type arguments:
 
@@ -775,7 +773,7 @@ class Pair<A is Copyable, B is Copyable> {
   fn swap() -> (B, A) { return (self.p.1, self.p.0); }
 }
 
-implement Pair<A, B> {
+impl Pair<A, B> {
   fn __init__(a: A, b: B) { self.p = (a, b); }
 }
 fn orElse<T>(x: T?, d: T) -> T {
@@ -815,7 +813,7 @@ class Slot<T> {
   v: T?;
 }
 
-implement Slot<T> {
+impl Slot<T> {
   fn __init__() { self.v = None; }
   fn put(x: T) { self.v = move x; }
 }
@@ -874,7 +872,7 @@ the depth only: ten classes each holding the next with a tuple of three of
 their argument (`class L0<T> { v: T; n: L1<(T, T, T)>?; }`, and so on) are
 accepted, the last name 354,296 characters long. So is a template that
 instantiates itself with arguments that do not grow, however long they are:
-`fn swap() -> Pair<B, A>` and `fn dup() -> Pair<A, A>` in `implement Pair<A, B>`
+`fn swap() -> Pair<B, A>` and `fn dup() -> Pair<A, A>` in `impl Pair<A, B>`
 nest them no deeper (the `Pair<B, A>` of a `Pair<B, A>` is the first one
 again), the `Pair<A, (A, A)>` of `fn grow() -> Pair<A, (A, A)>` is itself, and
 `class X<T> { c: L0<int>?; }`, with the chain's last class holding an `X<T>`,
@@ -902,7 +900,7 @@ class Box<T> {
   view fn tag() -> Str { return util::bracket(Str(_serial())); }
 }
 
-implement Box<T> {
+impl Box<T> {
   fn __init__(v: T) { self.v = move v; }
 }
 fn _serial() -> int { return 7; }
@@ -943,11 +941,11 @@ d = gen::Box<int>(1);     // the same class as c's
   and at where it is instantiated; for an instantiation an import brings in,
   at that import. This holds for a library's private templates too
   ([the standard library](../stdlib/index.md)).
-- A generic class's or struct's `implement` blocks go with it, `implement Trait for`
+- A generic class's or struct's `impl` blocks go with it, `impl Trait for`
   blocks too, and each instantiation checks their methods as the module
   would check its own, whichever module makes it: an importer's
   `gen::Box<float>` is an error when `Box<float>` is one in `lib::gen`, even
-  for a method the importer never calls. `implement Hashable for Box<T>` makes
+  for a method the importer never calls. `impl Hashable for Box<T>` makes
   every instantiation `Hashable`. A block of the module's own trait gives an
   importer's instantiation its methods, not the trait: an importer cannot
   name another module's traits yet
@@ -992,20 +990,20 @@ d = gen::Box<int>(1);     // the same class as c's
 | Missing type arguments | `b: Box = …` for a generic `Box` |
 | Type parameter used as a value | `y = T;`, `T()` inside a generic body |
 | Type parameter as a name | A field, a parameter (of a function, a method, a `static fn` or a lambda), a local or a `for` variable named like a type parameter of its declaration: `class D<T> { T: int; … }`, `fn g<T>(T: int, y: T)`, `T = 3;`: `'T' is a type name and cannot be used as a field name` (`... as a parameter name`, `... as a variable`) |
-| Duplicate / shadowing type parameter | `class P<T, T>`, `class Bar<Foo>` when `Foo` is a type, `implement Box<Foo>` |
-| `implement` type parameters | `implement Box` or `implement Box<T, U>` for a one-parameter `Box`, `implement A<T>` for a non-generic `A` |
-| Generic superclass | `class Full extends Half<int> { … }`, `class Full<T> extends Half<T> { … }` (a syntax error, at the `<`; the class body is still parsed): `a superclass cannot be generic: a class, generic or not, extends a class that has no type parameters`; the generic class named without type arguments, `class H extends GC { … }`: `superclass 'GC' of class 'H' is a generic class: a superclass cannot be generic` |
-| Generic method outside an `implement` block | A class body's method with type parameters of its own, `view fn map<U>(x: U) -> U` (a syntax error): `a class body's method cannot have type parameters of its own: its methods are virtual, and a generic method has no vtable slot; declare it in an 'implement' block, whose methods are called directly`; `fn __init__<U>(...)`: `'__init__' cannot have type parameters of its own: a type's constructor takes the type's`; `fn __deinit__<U>()`: `'__deinit__' cannot have type parameters of its own: it runs when its object or value is destroyed, and no call gives it type arguments` (each in a class body too); in an `implement Trait for` block: `a method of an 'implement ... for' block cannot have type parameters of its own: a trait's requirements have none` ([Generic Methods](#generic-methods)) |
-| A generic method's type parameters | `fn map<U, U>(...)`: `duplicate type parameter 'U' in generic method 'map'`; `fn map<Str>(...)`: `type parameter 'Str' of generic method 'map' shadows a type of the same name`; `fn map<T>(...)` in `implement Box<T>`: `type parameter 'T' of generic method 'map' shadows type parameter 'T' of the 'implement' block for 'Box'` (a `static fn`'s say `generic function 'Box::of'`) |
+| Duplicate / shadowing type parameter | `class P<T, T>`, `class Bar<Foo>` when `Foo` is a type, `impl Box<Foo>` |
+| `impl` type parameters | `impl Box` or `impl Box<T, U>` for a one-parameter `Box`, `impl A<T>` for a non-generic `A` |
+| Generic superclass | `class Full extn Half<int> { … }`, `class Full<T> extn Half<T> { … }` (a syntax error, at the `<`; the class body is still parsed): `a superclass cannot be generic: a class, generic or not, extends a class that has no type parameters`; the generic class named without type arguments, `class H extn GC { … }`: `superclass 'GC' of class 'H' is a generic class: a superclass cannot be generic` |
+| Generic method outside an `impl` block | A class body's method with type parameters of its own, `view fn map<U>(x: U) -> U` (a syntax error): `a class body's method cannot have type parameters of its own: its methods are virtual, and a generic method has no vtable slot; declare it in an 'impl' block, whose methods are called directly`; `fn __init__<U>(...)`: `'__init__' cannot have type parameters of its own: a type's constructor takes the type's`; `fn __deinit__<U>()`: `'__deinit__' cannot have type parameters of its own: it runs when its object or value is destroyed, and no call gives it type arguments` (each in a class body too); in an `impl Trait for` block: `a method of an 'impl ... for' block cannot have type parameters of its own: a trait's requirements have none` ([Generic Methods](#generic-methods)) |
+| A generic method's type parameters | `fn map<U, U>(...)`: `duplicate type parameter 'U' in generic method 'map'`; `fn map<Str>(...)`: `type parameter 'Str' of generic method 'map' shadows a type of the same name`; `fn map<T>(...)` in `impl Box<T>`: `type parameter 'T' of generic method 'map' shadows type parameter 'T' of the 'impl' block for 'Box'` (a `static fn`'s say `generic function 'Box::of'`) |
 | Type arguments of a generic method | `b.map<int, int>(f)`: `generic method 'Box<int>.map' expects 1 type argument(s), got 2`; on a method that is not generic, `p.get<int>()`: `method 'get' of 'Point' is not generic and takes no type arguments`; on a builtin method, `n.toString<int>()`: `method 'toString' of 'int' is not generic and takes no type arguments`; on a field of function type, `p.cb<int>(2)`: `'cb' is a field of function type; a call through it takes no type arguments`; on a `static fn` that is not generic: `'Point::zero' is not generic and takes no type arguments`; on one an instance does not have, `Box<int>::nope<int>(1)`: `'Box<int>' has no static function 'nope'`, as without the type arguments |
 | A public generic member's signature | a type private to the module written in the signature of a public generic method or `static fn` of a public type, `view fn leak<U>(u: view U) -> _Loc`: `method 'leak' of 'Pub' is public but its result names the private type '_Loc'; make the method private or the type public` (a private type as a type argument is fine: `p.apply<_Loc>(...)`) |
 | A generic method and a trait | a requirement whose only method of the name is generic: `method 'map' of 'Box<int>' is generic and cannot meet the requirement 'map' of trait 'Mapper'` |
-| A generic method's name | declared again, generic or not, in the type or a class derived from it: `class 'Square' already has a method 'measured' (from 'Shape')`; in a subclass's body: `method 'measured' of 'Shape' is declared in an 'implement' block and cannot be overridden` |
+| A generic method's name | declared again, generic or not, in the type or a class derived from it: `class 'Square' already has a method 'measured' (from 'Shape')`; in a subclass's body: `method 'measured' of 'Shape' is declared in an 'impl' block and cannot be overridden` |
 | Name reuse | a class or function named like a generic declaration |
 | Error inside an instantiation | any ordinary error in a body, reported with the instantiation note |
 | A result dropped in an instance | an expression statement whose callee writes its result with `!` (`-> U ! E`): `the result of 'f' ('int ! E') is not used: ...`, with the instantiation note; one whose callee writes a `T` bound to a result is not reported ([Errors](20-errors.md#rule-2-a-result-is-not-dropped)) |
 | A type parameter in an error set | `-> U ! E` with `E` a type parameter: `an error set cannot name a type parameter ('E') yet` |
-| A conditional block's method on another instance | a method or `static fn` of an `implement Box<T is Copyable>` block, called on a `Box<Node>`: `no method 'get' on type 'Box<Node>': 'get' is in 'implement Box<T is Copyable>', and 'Node' is not 'Copyable'` |
+| A conditional block's method on another instance | a method or `static fn` of an `impl Box<T is Copyable>` block, called on a `Box<Node>`: `no method 'get' on type 'Box<Node>': 'get' is in 'impl Box<T is Copyable>', and 'Node' is not 'Copyable'` |
 | Copy of a parameter without bounds | a template's copy of an unbounded `T`, used or not: `'T' is not 'Copyable': declare 'T is Copyable' to copy it` ([The archetype check](#the-archetype-check)) |
 | Send of a parameter without bounds | a template's send of a `T` not bounded `Sendable`, used or not: `'T' is not 'Sendable': declare 'T is Sendable' to send it to a task` ([The archetype check](#the-archetype-check)) |
 | Inference failure / ambiguity | see [Inference](#inference) |

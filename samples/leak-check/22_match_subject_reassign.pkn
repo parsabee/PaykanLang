@@ -17,15 +17,15 @@ class A {
   view fn name() -> Str { return "A" + self.s; }
 }
 
-implement A {
+impl A {
   fn __init__() { self.s = "a"; }
 }
 
-class B extends A {
+class B extn A {
   view fn name() -> Str { return "B" + self.s; }
 }
 
-implement B {
+impl B {
   fn __init__() { __super__(); self.s = "bee"; }
 }
 

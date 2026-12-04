@@ -86,7 +86,7 @@ final class Entry {
   }
 // ...
 
-implement Entry {
+impl Entry {
   fn __init__(k: Str, v: float) { self.key = move k; self.value = v; }
 }
 // ...
@@ -101,7 +101,7 @@ class HashMap {
   size: int;
 // ...
 
-implement HashMap {
+impl HashMap {
   fn __init__() { self.buckets = heads(); self.size = 0; }
 }
 ```
@@ -281,7 +281,7 @@ class Parser {
   fn fail(msg: Str)      { if self.error == None { self.error = move msg; } }
 // ...
 
-implement Parser {
+impl Parser {
   fn __init__(s: Str, env: shared mutable hashmap::HashMap) {
     self.input = move s;
     self.pos = 0;
@@ -392,7 +392,7 @@ class Ring<T> {
   }
 // ...
 
-implement Ring<T> {
+impl Ring<T> {
   // Every slot starts as a clone of `blank`, until an item is added there.
   fn __init__(blank: T) {
     self.items = [blank.clone(), blank.clone(), blank.clone(), blank.clone(),

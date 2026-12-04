@@ -18,7 +18,7 @@ TEST(Generics, GenericClassDecl) {
       fn get() -> T { return self.v; }
     }
 
-    implement Box<T> {
+    impl Box<T> {
       fn __init__(v: T) { self.v = v; }
     }
     fn main() -> int { return 0; }
@@ -43,7 +43,7 @@ TEST(Generics, GenericClassDecl) {
 TEST(Generics, GenericClassMultipleParamsAndSuperclass) {
   auto [ok, driver] = parse(R"(
     class Base;
-    class Pair<K, V> extends Base { k: K; v: V; }
+    class Pair<K, V> extn Base { k: K; v: V; }
     fn main() -> int { return 0; }
   )");
   ASSERT_TRUE(ok);
@@ -476,12 +476,12 @@ TEST(Generics, MemberWithoutTheCallIsAVariant) {
                    .Ok);
 }
 
-// ─── bounds: `<T is A and B>`
+// ─── bounds: `<T is A & B>`
 // ─────────────────────────────────────────────────
 
 namespace {
 
-/// Each parameter's bounds as spelled: "T is A and B", or "T".
+/// Each parameter's bounds as spelled: "T is A & B", or "T".
 std::vector<std::string> boundsOf(const std::vector<const std::string *> &ps,
                                   const TypeParamBounds &bs) {
   std::vector<std::string> out;
@@ -489,7 +489,7 @@ std::vector<std::string> boundsOf(const std::vector<const std::string *> &ps,
     std::string s = *ps[i];
     if (i < bs.size())
       for (size_t j = 0; j < bs[i].size(); ++j)
-        s += (j ? " and " : " is ") + typeName(bs[i][j]);
+        s += (j ? " & " : " is ") + typeName(bs[i][j]);
     out.push_back(s);
   }
   return out;
@@ -514,8 +514,8 @@ using Spelled = std::vector<std::string>;
 
 // A type parameter's bounds follow `is`, wherever type parameters are
 // declared: a function, a `native fn`, an `async fn`, a method and a
-// `static fn` of an `implement` block, a class, a struct, an enum and an
-// `implement` block's type.
+// `static fn` of an `impl` block, a class, a struct, an enum and an `impl`
+// block's type.
 TEST(Generics, BoundsAtEveryPlace) {
   auto [ok, driver] = parse(R"(
 fn f<T is Named>(x: view T) -> int { return 0; }
@@ -524,13 +524,13 @@ async fn af<T is Sendable>(x: T) -> int { return 0; }
 class Box<T is Named> { v: T; }
 struct S<K is Hashable, V> { k: K; v: V; }
 enum M<T is Copyable> { Just(v: T), Nothing }
-implement Box<T> {
+impl Box<T> {
   fn m<U is Showable>(u: view U) -> int { return 0; }
   static fn s<U is Copyable>(u: U) -> int { return 0; }
   async fn am<U is Sendable>(u: U) -> int { return 0; }
 }
-implement Cloneable for Box<T is Cloneable>;
-implement S<K is Copyable, V> { view fn k2() -> K { return self.k; } }
+impl Cloneable for Box<T is Cloneable>;
+impl S<K is Copyable, V> { view fn k2() -> K { return self.k; } }
 fn main() -> int { return 0; }
 )");
   ASSERT_TRUE(ok);
@@ -577,13 +577,13 @@ fn main() -> int { return 0; }
             (Spelled{"K is Copyable", "V"}));
 }
 
-// Several traits are joined by `and`, a comma always separates parameters,
+// Several traits are joined by `&`, a comma always separates parameters,
 // and a bound may name another parameter of the same list.
-TEST(Generics, BoundsJoinedByAndNamingAnotherParameter) {
+TEST(Generics, BoundsJoinedByAmpersandNamingAnotherParameter) {
   auto [ok, driver] = parse(R"(
-fn f<T is Showable and Into<int> and Hashable, U>(x: view T) -> int { return 0; }
+fn f<T is Showable & Into<int> & Hashable, U>(x: view T) -> int { return 0; }
 fn g<T, C is Into<T>>(c: view C) -> int { return 0; }
-fn h<A, B is Into<Other<A>> and Showable, C is Conv<(A, B)>>() {}
+fn h<A, B is Into<Other<A>> & Showable, C is Conv<(A, B)>>() {}
 fn main() -> int { return 0; }
 )");
   ASSERT_TRUE(ok);
@@ -595,23 +595,23 @@ fn main() -> int { return 0; }
   ASSERT_NE(g, nullptr);
   ASSERT_NE(h, nullptr);
   EXPECT_EQ(boundsOf(f->getTypeParams(), f->getTypeParamBounds()),
-            (Spelled{"T is Showable and Into<int> and Hashable", "U"}));
+            (Spelled{"T is Showable & Into<int> & Hashable", "U"}));
   EXPECT_EQ(boundsOf(g->getTypeParams(), g->getTypeParamBounds()),
             (Spelled{"T", "C is Into<T>"}));
   EXPECT_EQ(
       boundsOf(h->getTypeParams(), h->getTypeParamBounds()),
-      (Spelled{"A", "B is Into<Other<A>> and Showable", "C is Conv<(A, B)>"}));
+      (Spelled{"A", "B is Into<Other<A>> & Showable", "C is Conv<(A, B)>"}));
 }
 
 // The `is` inside `<...>` bounds a parameter; the one after the header is
-// the type's own list, joined by `and` the same way.
+// the type's own list, joined by `&` the same way.
 TEST(Generics, BoundsBesideTheHeadersList) {
   auto [ok, driver] = parse(R"(
 class Base<T> { n: int; }
-class Box<T is Named and Showable> extends Base is Showable and Into<T> { v: T; }
-struct P<A is Copyable, B> is Copyable and Conv<A> { a: A; b: B; }
+class Box<T is Named & Showable> extn Base is Showable & Into<T> { v: T; }
+struct P<A is Copyable, B> is Copyable & Conv<A> { a: A; b: B; }
 enum M<T is Copyable> is Copyable { Just(v: T), Nothing }
-class Bare<T is Named> extends Base is Named;
+class Bare<T is Named> extn Base is Named;
 fn main() -> int { return 0; }
 )");
   ASSERT_TRUE(ok);
@@ -619,7 +619,7 @@ fn main() -> int { return 0; }
   ASSERT_EQ(tu->getGenericClassDecls().size(), 3u);
   const ClassDecl *box = tu->getGenericClassDecls()[1];
   EXPECT_EQ(boundsOf(box->getTypeParams(), box->getTypeParamBounds()),
-            (Spelled{"T is Named and Showable"}));
+            (Spelled{"T is Named & Showable"}));
   EXPECT_EQ(box->getSuperClassName(), "Base");
   ASSERT_EQ(box->getTraits().size(), 2u);
   EXPECT_EQ(typeName(box->getTraits()[0]), "Showable");
@@ -663,26 +663,23 @@ TEST(Generics, AColonBoundIsASyntaxError) {
     const char *Error;
   };
   const std::string list = "expected '>' to close the type parameter list";
-  for (
-      const Case &c : {
-          Case{"fn f<T: Named>(x: view T) -> int { return 0; }", "1:7"},
-          Case{"native fn nf<T: Named>(x: view T) -> int = \"nf\";", "1:15"},
-          Case{"async fn af<T: Sendable>(x: T) -> int { return 0; }", "1:14"},
-          Case{"class Box<T: Named> { v: T; }", "1:12"},
-          Case{"class Box<T: Named> extends A is Named { v: T; }", "1:12"},
-          Case{"struct S<K, V: Hashable> { k: K; v: V; }", "1:14"},
-          Case{"enum M<T: Copyable> { Just(v: T), Nothing }", "1:9"},
-          Case{"trait Tr<T: Named> { fn f() -> T; }", "1:11"},
-          Case{
-              "implement Box<T> { fn m<U: Named>(u: view U) -> int { return 0; "
-              "} }",
-              "1:26"},
-          Case{
-              "implement Box<T> { static fn s<U: Named>() -> int { return 0; } "
-              "}",
-              "1:33"},
-          Case{"fn f<T is Named, U: Named>() {}", "1:19"},
-      }) {
+  for (const Case &c : {
+           Case{"fn f<T: Named>(x: view T) -> int { return 0; }", "1:7"},
+           Case{"native fn nf<T: Named>(x: view T) -> int = \"nf\";", "1:15"},
+           Case{"async fn af<T: Sendable>(x: T) -> int { return 0; }", "1:14"},
+           Case{"class Box<T: Named> { v: T; }", "1:12"},
+           Case{"class Box<T: Named> extn A is Named { v: T; }", "1:12"},
+           Case{"struct S<K, V: Hashable> { k: K; v: V; }", "1:14"},
+           Case{"enum M<T: Copyable> { Just(v: T), Nothing }", "1:9"},
+           Case{"trait Tr<T: Named> { fn f() -> T; }", "1:11"},
+           Case{"impl Box<T> { fn m<U: Named>(u: view U) -> int { return 0; "
+                "} }",
+                "1:21"},
+           Case{"impl Box<T> { static fn s<U: Named>() -> int { return 0; } "
+                "}",
+                "1:28"},
+           Case{"fn f<T is Named, U: Named>() {}", "1:19"},
+       }) {
     SCOPED_TRACE(c.Src);
     auto r = parseWithDiags(std::string(c.Src) +
                             "\nfn main() -> int { return 0; }\n");
@@ -694,12 +691,12 @@ TEST(Generics, AColonBoundIsASyntaxError) {
     EXPECT_EQ(r.Diags.size(), 1u) << r.Text;                      // no cascade
     EXPECT_EQ(r.Text.find("note:"), std::string::npos) << r.Text; // no hint
   }
-  // An `implement` block's type reads its arguments as a type's: the `:` closes
+  // An `impl` block's type reads its arguments as a type's: the `:` closes
   // nothing there either.
-  auto r = parseWithDiags("implement Cloneable for Box<T: Cloneable>;\nfn "
+  auto r = parseWithDiags("impl Cloneable for Box<T: Cloneable>;\nfn "
                           "main() -> int { return 0; }\n");
   EXPECT_FALSE(r.Ok);
-  EXPECT_NE(r.Text.find("1:30: error: unexpected ':'; expected '>' to close "
+  EXPECT_NE(r.Text.find("1:25: error: unexpected ':'; expected '>' to close "
                         "the type argument list"),
             std::string::npos)
       << r.Text;
@@ -707,8 +704,8 @@ TEST(Generics, AColonBoundIsASyntaxError) {
 }
 
 // A trait's type parameters take no bounds, and `is` there says so; a
-// bound needs a trait after `is` and after each `and`, and `+` does not
-// join traits.
+// bound needs a trait after `is` and after each `&`, and neither `and`,
+// `&&` nor `+` joins traits.
 TEST(Generics, MalformedBoundsAreRejected) {
   struct Case {
     const char *Src;
@@ -720,26 +717,38 @@ TEST(Generics, MalformedBoundsAreRejected) {
                 "parameters cannot have bounds"},
            Case{"fn f<T is>() {}", "1:10: error: unexpected '>'; expected a "
                                    "type"},
-           Case{"fn f<T is Named and>() {}",
-                "1:20: error: unexpected '>'; expected a type"},
+           Case{"fn f<T is Named &>() {}",
+                "1:18: error: unexpected '>'; expected a type"},
+           Case{"fn f<T is Named and Showable>() {}",
+                "1:17: error: unexpected 'and'; expected '>' to close the "
+                "type parameter list, ',' before another type parameter, or "
+                "'&' before another trait"},
+           Case{"fn f<T is Named && Showable>() {}",
+                "1:18: error: unexpected '&'; expected a type"},
            Case{"fn f<T is Named + Showable>() {}",
                 "1:17: error: unexpected '+'; expected '>' to close the type "
-                "parameter list, ',' before another type parameter, or 'and' "
+                "parameter list, ',' before another type parameter, or '&' "
                 "before another trait"},
            Case{"class B<T is Named + Showable, U> { v: T; }",
                 "1:20: error: unexpected '+'; expected '>' to close the type "
-                "parameter list, ',' before another type parameter, or 'and' "
+                "parameter list, ',' before another type parameter, or '&' "
                 "before another trait"},
-           Case{"implement Cloneable for Box<T is Named Showable>;",
-                "1:40: error: unexpected identifier 'Showable'; expected '>' "
+           Case{"class B<T is Named and Showable, U> { v: T; }",
+                "1:20: error: unexpected 'and'; expected '>' to close the "
+                "type parameter list, ',' before another type parameter, or "
+                "'&' before another trait"},
+           Case{"impl Cloneable for Box<T is Named && Showable>;",
+                "1:36: error: unexpected '&'; expected a type"},
+           Case{"impl Cloneable for Box<T is Named Showable>;",
+                "1:35: error: unexpected identifier 'Showable'; expected '>' "
                 "to close the type parameter list, ',' before another type "
-                "parameter, or 'and' before another trait"},
+                "parameter, or '&' before another trait"},
            Case{"fn f<T is Named, >() {}",
                 "1:18: error: unexpected '>'; expected a type parameter "
                 "name"},
-           Case{"implement Box<T is Named> for C;",
-                "1:27: error: unexpected 'for'; the bounds go on the type "
-                "after 'for' ('implement Trait for Box<T is Bound>')"},
+           Case{"impl Box<T is Named> for C;",
+                "1:22: error: unexpected 'for'; the bounds go on the type "
+                "after 'for' ('impl Trait for Box<T is Bound>')"},
        }) {
     SCOPED_TRACE(c.Src);
     auto r = parseWithDiags(std::string(c.Src) +

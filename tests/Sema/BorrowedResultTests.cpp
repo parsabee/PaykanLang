@@ -53,7 +53,7 @@ void expectErrors(const SemaResult &r,
 // a local is an error.
 TEST(BorrowedResult, WhatCanBeReturned) {
   auto r = semaCheck(R"(class Counter { n: int; }
-implement Counter { fn __init__() { self.n = 0; } }
+impl Counter { fn __init__() { self.n = 0; } }
 class Box {
   c: Counter; xs: int[1];
   view fn peek() -> view Counter { return self.c; }
@@ -62,7 +62,7 @@ class Box {
   fn fresh() -> view Counter { return Counter(); }
 }
 
-implement Box {
+impl Box {
   fn __init__() { self.c = Counter(); self.xs = [1]; }
 }
 fn longer(a: view Str, b: view Str) -> view Str {
@@ -98,7 +98,7 @@ TEST(BorrowedResult, TheResultIsAView) {
   view fn get() -> int { return self.n; }
 }
 
-implement Counter {
+impl Counter {
   fn __init__() { self.n = 0; }
 }
 class Box {
@@ -107,7 +107,7 @@ class Box {
   view fn num() -> view int { return self.k; }
 }
 
-implement Box {
+impl Box {
   fn __init__() { self.c = Counter(); self.k = 3; }
 }
 fn keep(c: Counter) { }
@@ -148,15 +148,15 @@ TEST(BorrowedResult, Declarations) {
   view fn copy() -> int { return self.n; }
 }
 
-implement Base {
+impl Base {
   fn __init__() { self.n = 0; }
 }
-class Sub extends Base {
+class Sub extn Base {
   view fn get() -> int { return 1; }
   view fn copy() -> view int { return self.n; }
 }
 
-implement Sub {
+impl Sub {
   fn __init__() { __super__(); }
 }
 fn main() -> view int { return 0; }
@@ -176,13 +176,13 @@ fn main() -> view int { return 0; }
 // it is not one that never changes `self`.
 TEST(BorrowedResult, ViewFnReturnsAView) {
   auto r = semaCheck(R"(class Counter { n: int; }
-implement Counter { fn __init__() { self.n = 0; } }
+impl Counter { fn __init__() { self.n = 0; } }
 class Box<T> {
   v: T;
   view fn get() -> T { return self.v; }
 }
 
-implement Box<T> {
+impl Box<T> {
   fn __init__(v: T) { self.v = move v; }
 }
 class Named {
@@ -197,7 +197,7 @@ class Named {
   fn grab() -> inout Counter { return self.c; }
 }
 
-implement Named {
+impl Named {
   fn __init__() { self.name = "a"; self.c = Counter(); self.n = 1; }
 }
 fn main() -> int {
@@ -222,14 +222,14 @@ fn main() -> int {
   EXPECT_EQ(r.ErrorCount, 5u) << r.Diagnostics;
 
   r = semaCheck(R"(class Counter { n: int; }
-implement Counter { fn __init__() { self.n = 0; } }
+impl Counter { fn __init__() { self.n = 0; } }
 class Box {
   c: Counter; n: int;
   fn grab() -> inout Counter { return self.c; }
   fn num() -> int { return self.n; }
 }
 
-implement Box {
+impl Box {
   fn __init__() { self.c = Counter(); self.n = 1; }
 }
 fn main() -> int { return 0; }
@@ -252,7 +252,7 @@ TEST(BorrowedResult, CallSiteBorrows) {
   view fn get() -> int { return self.n; }
 }
 
-implement Counter {
+impl Counter {
   fn __init__() { self.n = 0; }
 }
 class Box {
@@ -260,7 +260,7 @@ class Box {
   view fn peek() -> view Counter { return self.c; }
 }
 
-implement Box {
+impl Box {
   fn __init__() { self.c = Counter(); }
 }
 fn longer(a: view Str, b: view Str) -> view Str {
@@ -304,10 +304,10 @@ TEST(BorrowedResult, AcrossModules) {
   writeModule(dir, "base.pkn",
               "class Counter { n: int;\n"
               "  fn tick() { self.n = self.n + 1; } }\n"
-              "implement Counter { fn __init__() { self.n = 0; } }\n"
+              "impl Counter { fn __init__() { self.n = 0; } }\n"
               "class Box { c: Counter;\n"
               "  view fn peek() -> view Counter { return self.c; } }\n"
-              "implement Box { fn __init__() { self.c = Counter(); } }\n"
+              "impl Box { fn __init__() { self.c = Counter(); } }\n"
               "fn inner(b: view Box) -> view Counter { return b.c; }\n");
   auto r = semaCheckPath(writeModule(dir, "main.pkn", R"(import base;
 fn main() -> int {
@@ -332,9 +332,9 @@ fn main() -> int {
 // borrow of the result is live, what it borrowed cannot be used.
 TEST(BorrowedResult, InoutResults) {
   auto r = semaCheck(R"(class Animal { n: int; }
-implement Animal { fn __init__(n: int) { self.n = n; } }
-class Dog extends Animal;
-implement Dog { fn __init__(n: int) { __super__(n); } }
+impl Animal { fn __init__(n: int) { self.n = n; } }
+class Dog extn Animal;
+impl Dog { fn __init__(n: int) { __super__(n); } }
 class Box {
   a: Animal; d: Dog; xs: int[1]; k: int;
   fn me() -> inout Box { return self; }
@@ -344,11 +344,11 @@ class Box {
   fn num() -> inout int { return self.k; }
 }
 
-implement Box {
+impl Box {
   fn __init__() { self.a = Dog(1); self.d = Dog(2); self.xs = [1]; self.k = 0; }
 }
 class Look { a: Animal; view fn look() -> inout Animal { return self.a; } }
-implement Look { fn __init__() { self.a = Dog(1); } }
+impl Look { fn __init__() { self.a = Dog(1); } }
 fn fromView(v: view Animal) -> inout int { return v.n; }
 fn fromCopy(c: mutable Animal) -> inout int { return c.n; }
 fn twice(a: inout int, b: inout int) { }
@@ -446,7 +446,7 @@ class C {
   fn dslot() -> inout D { return self.d; }
 }
 struct S { c: C; n: int; }
-implement S { fn slot() -> inout Str { return self.c.k; } }
+impl S { fn slot() -> inout Str { return self.c.k; } }
 class H {
   c: C; k: Str; s: S; t: (C, int); arr: C[2];
   fn field() -> inout Str { return self.c.k; }
@@ -613,7 +613,7 @@ TEST(BorrowedResult, InoutResultsOfParametersReachOneObject) {
   auto r = semaCheck(R"(class D { x: int; }
 class C { k: Str; d: D; fn dslot() -> inout D { return self.d; } }
 struct S { c: C; n: int; }
-implement S {
+impl S {
   fn far() -> inout int { return self.c.d.x; }
   fn viaSlot() -> inout int { return self.c.dslot().x; }
 }
@@ -679,9 +679,9 @@ TEST(BorrowedResult, InoutResultsInSelfOrAnInoutParameter) {
   auto r = semaCheck(R"(class D { x: int; }
 class C { k: Str; d: D; fn slot() -> inout Str { return self.k; } }
 struct P { x: int; v: Str; }
-implement P { fn xslot() -> inout int { return self.x; } }
+impl P { fn xslot() -> inout int { return self.x; } }
 struct S { c: C; n: int; p: P; }
-implement S {
+impl S {
   fn own() -> inout int { return self.n; }
   fn inner() -> inout int { return self.p.x; }
   fn slot() -> inout Str { return self.c.k; }
@@ -724,17 +724,17 @@ fn main() -> int { return 0; }
   EXPECT_EQ(r.ErrorCount, 0u) << r.Diagnostics;
 }
 
-// An override, an `implement ... for` method and every instantiation of a
+// An override, an `impl ... for` method and every instantiation of a
 // template are checked as any method is: `Wrap<D>` reaches `D`'s object
 // through `self.v`, `Wrap<P>` reaches into the struct held in `self`.
 TEST(BorrowedResult, InoutResultsOfOverridesTraitsAndTemplates) {
   auto r =
       semaCheck(R"(class C { k: Str; fn slot() -> inout Str { return self.k; } }
 class Base { k: Str; fn slot() -> inout Str { return self.k; } }
-class Sub extends Base { c: C; fn slot() -> inout Str { return self.c.k; } }
+class Sub extn Base { c: C; fn slot() -> inout Str { return self.c.k; } }
 trait Slotted { fn slot() -> inout Str; }
 class Holder { c: C; }
-implement Slotted for Holder { fn slot() -> inout Str { return self.c.k; } }
+impl Slotted for Holder { fn slot() -> inout Str { return self.c.k; } }
 class Pair<T> { c: C; v: T; fn get() -> inout Str { return self.c.k; } }
 class Wrap<T> { v: T; fn x() -> inout int { return self.v.x; } }
 class D { x: int; }
@@ -761,8 +761,8 @@ fn main() -> int {
            "', a separate object" + rule + place + "' directly";
   };
   for (const std::string &diag : {
-           into(":3:64:", "slot", "self.c"),
-           into(":6:64:", "slot", "self.c"),
+           into(":3:61:", "slot", "self.c"),
+           into(":6:59:", "slot", "self.c"),
            into(":7:60:", "get", "self.c"),
            std::string(":15:7: note: in instantiation of 'Pair<int>' "
                        "requested here"),
@@ -802,12 +802,12 @@ class H {
   fn viaStatic() -> inout Str { return H::pick(self.c); }
   fn viaGeneric() -> inout Str { return gpick<C>(self.c); }
 }
-implement H { static fn pick(c: inout C) -> inout Str { return c.k; } }
+impl H { static fn pick(c: inout C) -> inout Str { return c.k; } }
 fn gpick<T>(c: inout T) -> inout Str { return c.k; }
 struct SW<T> { v: T; }
-implement SW<T> { fn one() -> inout Str { return self.v.k; } }
+impl SW<T> { fn one() -> inout Str { return self.v.k; } }
 struct SX<T> { v: T; }
-implement SX<T> { fn two() -> inout Str { return self.v.c.k; } }
+impl SX<T> { fn two() -> inout Str { return self.v.c.k; } }
 fn main() -> int {
   a = SW<Node>(Node(C("a"), "b"));
   b = SX<Node>(Node(C("a"), "b"));
@@ -826,7 +826,7 @@ fn main() -> int {
   for (const std::string &diag : {
            via(":6:40:", "viaStatic", "H::pick"),
            via(":7:41:", "viaGeneric", "gpick<C>"),
-           std::string(":14:50: error: 'two' returns an 'inout' reference "
+           std::string(":14:45: error: 'two' returns an 'inout' reference "
                        "into 'self.v.c', a separate object") +
                rule + "self.v.c' directly",
            std::string(":17:7: note: in instantiation of 'SX<Node>' "
@@ -856,27 +856,27 @@ fn main() -> int {
 TEST(BorrowedResult, InoutResultsPastWhatACallBorrowedHoldItsType) {
   auto r = semaCheck(R"(class C { k: Str; n: int; }
 struct S { c: C; n: int; }
-implement S {
+impl S {
   fn me() -> inout S { return self; }
   fn ref() -> inout C { return self.c; }
 }
 struct W<T> { v: T; }
-implement W<T> { fn get() -> inout T { return self.v; } }
+impl W<T> { fn get() -> inout T { return self.v; } }
 struct P { x: int; }
 class V { fn slot() -> inout Str; fn ps() -> inout P; }
-class D extends V {
+class D extn V {
   k: Str; p: P;
   fn slot() -> inout Str { return self.k; }
   fn ps() -> inout P { return self.p; }
 }
 struct SV { v: V; }
-implement SV {
+impl SV {
   fn get() -> inout Str { return self.v.slot(); }
   fn px() -> inout int { return self.v.ps().x; }
 }
 class L { k: Str; next: L; }
 struct SL { l: L; }
-implement SL { fn ref() -> inout L { return self.l; } }
+impl SL { fn ref() -> inout L { return self.l; } }
 class Node { c: C; }
 fn deep<T>(n: inout T) -> inout C { return n.c; }
 fn outer<T>(n: inout T) -> inout Str { return deep(n).k; }

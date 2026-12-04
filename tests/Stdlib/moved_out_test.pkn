@@ -208,7 +208,7 @@ fn step(m: shared mutable Machine) -> int {
 class InInit {
   k: int;
 }
-implement InInit {
+impl InInit {
   fn __init__(h: shared mutable H) {
     v: view Node = h.n;
     let a = v.v;

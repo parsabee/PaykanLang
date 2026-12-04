@@ -3,15 +3,15 @@ class Base {
   val: int;
 }
 
-implement Base {
+impl Base {
   fn __init__(v: int) { self.val = v; }
 }
 
-class Derived extends Base {
+class Derived extn Base {
   y: int;
 }
 
-implement Derived {
+impl Derived {
   fn __init__(v: int) {
     self.y = 1;
     __super__(v);   // too late — must be first

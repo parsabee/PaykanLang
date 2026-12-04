@@ -1,7 +1,7 @@
 // OK: generic methods and generic `static fn`s (#353).  A method of an
-// `implement` block, and a `static fn`, may have type parameters of its own next
+// `impl` block, and a `static fn`, may have type parameters of its own next
 // to its type's: written after its name at a call, or inferred.  Each
-// instantiation is an `implement` method of its owner (`Box<int>.map<Str>`) or a
+// instantiation is an `impl` method of its owner (`Box<int>.map<Str>`) or a
 // function of it (`Box<int>::withTag<Str>`), called directly; a subclass
 // inherits a generic method and nothing overrides it.  (An `async` one is
 // in samples/concurrency/12_generic_async_methods.pkn.)
@@ -18,7 +18,7 @@ class Box<T> {
   v: T;
 }
 
-implement Box<T> {
+impl Box<T> {
   fn __init__(v: T)                          { self.v = move v; }
 
   // `U` is the method's own type parameter; `T` is the class's.
@@ -34,14 +34,14 @@ class Shape {
   view fn area() -> float;     // virtual: a vtable slot
 }
 
-implement Shape {
+impl Shape {
   // Called directly; a subclass inherits it and cannot override it.
   view fn measured<U>(unit: view U, show: (float, view U) -> Str) -> Str {
     return show(self.area(), unit);
   }
 }
 
-class Square extends Shape {
+class Square extn Shape {
   side: float;
   view fn area() -> float { return self.side * self.side; }
 }
@@ -51,7 +51,7 @@ struct Tally {
   n: int;
 }
 
-implement Tally {
+impl Tally {
   fn add<U>(by: U, weigh: (U) -> int) -> int {
     self.n = self.n + weigh(move by);
     return self.n;
@@ -69,7 +69,7 @@ fn pick<A is Showable, B is Showable>(a: view A, b: view B) -> Str {
   return a.toString() + b.toString();
 }
 
-implement Tally {
+impl Tally {
   view fn pair<A is Showable, B is Showable>(a: view A, b: view B) -> Str {
     return a.toString() + "/" + b.toString() + "/" + Str(self.n);
   }

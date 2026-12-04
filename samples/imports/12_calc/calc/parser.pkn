@@ -234,7 +234,7 @@ class Parser {
   }
 }
 
-implement Parser {
+impl Parser {
   fn __init__(s: Str, env: shared mutable hashmap::HashMap) {
     self.input = move s;
     self.pos = 0;

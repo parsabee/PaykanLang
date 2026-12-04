@@ -41,7 +41,7 @@ class W {
   view fn touch(c: shared mutable C) -> int => 0;
 }
 
-class X extends W {
+class X extn W {
   view fn touch(c: shared mutable C) -> int { c.a = [7, 7, 7]; return 1; }
 }
 

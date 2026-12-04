@@ -12,25 +12,25 @@ class Shape {
                          { return self.name + " of area " + Str(self.area()); }
 }
 
-implement Shape {
+impl Shape {
   fn __init__(name: Str) { self.name = move name; }
 }
 
-class Rect extends Shape {
+class Rect extn Shape {
   w: int;
   h: int;
   view fn area() -> int { return self.w * self.h; }
 }
 
-implement Rect {
+impl Rect {
   fn __init__(w: int, h: int) { __super__("rect"); self.w = w; self.h = h; }
 }
 
-class Square extends Rect {
+class Square extn Rect {
   view fn kind() -> Kind { return Kind::Solid; }
 }
 
-implement Square {
+impl Square {
   fn __init__(side: int) { __super__(side, side); }
 }
 

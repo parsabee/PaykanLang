@@ -416,7 +416,7 @@ TEST(Conversion, CustomTypesAreNeverSpecializations) {
   // A user type can't add specializations to a primitive; `Str` takes it
   // as its text (StrTakesEveryTypeWithAText).
   const std::string point = "class Point;\n"
-                            "implement Point { fn __init__() { } }\n";
+                            "impl Point { fn __init__() { } }\n";
   expectError(point + "fn main() -> int { x = int<Point>(Point()); return 0; }",
               "no specialization of 'int' for 'Point'; its specializations "
               "are int, float, i8, i16, i32, u8, u16, u32, f16, f32, bool, "
@@ -514,7 +514,7 @@ TEST(Conversion, InferredFormNeedsAnExactSource) {
 
 TEST(Conversion, InferredFormRejectsEveryOtherType) {
   const std::string decls = "class A;\n"
-                            "implement A { fn __init__() { } }\n"
+                            "impl A { fn __init__() { } }\n"
                             "enum Color { Red }\n";
   auto prog = [&](const std::string &body) {
     return decls + "import ::io; fn main() -> int {\n" + body +
@@ -544,7 +544,7 @@ TEST(Conversion, InferredFormTakesExactlyOneArgument) {
 TEST(Conversion, InferredFormInsideGenericsAndCalls) {
   expectOk(R"(
     class Box<T> { v: T; }
-    implement Box<T> { fn __init__(x: T) { self.v = move x; } }
+    impl Box<T> { fn __init__(x: T) { self.v = move x; } }
     fn ident<T>(x: T) -> T { return x; }
     fn show<T>(x: T) -> Str { return "?"; }
     fn main() -> int {
@@ -721,7 +721,7 @@ TEST(Conversion, RemovedNamesAreOrdinaryIdentifiersAgain) {
 TEST(Conversion, GenericCallsAreStillGenericCalls) {
   expectOk(R"(
     class Box<T> { v: T; }
-    implement Box<T> { fn __init__(x: T) { self.v = move x; } }
+    impl Box<T> { fn __init__(x: T) { self.v = move x; } }
     fn ident<T>(x: T) -> T { return x; }
     fn main() -> int {
       b = Box<int>(int<float>(1.5));

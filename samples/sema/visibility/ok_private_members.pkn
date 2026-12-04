@@ -1,6 +1,6 @@
 // Private members: a `__` field or method is reachable from its type's own
-// methods, `implement` blocks (a trait's or not) and `static fn`s; a `_`
-// function or type is used anywhere in its module.
+// methods, `impl` blocks, trait impls and `static fn`s; a `_` function or
+// type is used anywhere in its module.
 class Counter {
   __count: int;
   step: int;
@@ -8,7 +8,7 @@ class Counter {
   view fn value() -> int { return self.__count; }
   fn __bump(by: int)     { self.__count = self.__count + by; }
 }
-implement Counter {
+impl Counter {
   static fn make(n: int) -> Counter {
     let c: mutable = Counter(0, n);
     c.__bump(1);
@@ -19,13 +19,13 @@ implement Counter {
 trait Named {
   view fn name() -> Str;
 }
-implement Named for Counter {
+impl Named for Counter {
   view fn name() -> Str { return "C" + Str(self.__count); }
 }
 struct P {
   __x: int;
 }
-implement P {
+impl P {
   fn bump()          { self.__x = self.__x + 1; }
   view fn x() -> int { return self.__x; }
 }

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Parsa Bagheri
 // SPDX-License-Identifier: Apache-2.0
-// Parser tests: the traits a type declares in its header, `class B extends A is
-// Named and Into<int> { ... }`, and the class without a body, `class B extends
+// Parser tests: the traits a type declares in its header, `class B extn A is
+// Named & Into<int> { ... }`, and the class without a body, `class B extn
 // A;` (docs/grammar.md section 4).  `is` is a word of a type declaration's
 // header and of a type parameter's bounds only, an identifier everywhere
 // else.
@@ -33,12 +33,12 @@ using Names = std::vector<std::string>;
 TEST(TraitList, ClassStructAndEnumListTraits) {
   auto [ok, driver] = parse(R"(
 class A { n: int; }
-class B extends A is Named and Into<int> {
+class B extn A is Named & Into<int> {
   view fn name() -> Str => "b";
 }
 struct S is Copyable { x: int; }
-enum E is Showable and Hashable { X, Y }
-class Box<T is Showable> is Named and Into<T> { v: T; }
+enum E is Showable & Hashable { X, Y }
+class Box<T is Showable> is Named & Into<T> { v: T; }
 struct Pair<A, B> is Conv<(A, B)> { a: A; b: B; }
 enum M<T> is Copyable { Just(v: T), Nothing }
 class Plain { n: int; }
@@ -70,12 +70,12 @@ fn main() -> int { return 0; }
 // node of its own there, which Sema reports as no trait.
 TEST(TraitList, EntriesAreLocated) {
   auto [ok, driver] =
-      parse("class A is Named and int and Str and Into<int> { n: int; "
+      parse("class A is Named & int & Str & Into<int> { n: int; "
             "}\nfn main() -> int { return 0; }\n");
   ASSERT_TRUE(ok);
   const auto &list = driver->getRoot()->getClassDecls()[0]->getTraits();
   ASSERT_EQ(list.size(), 4u);
-  const unsigned columns[] = {12, 22, 30, 38};
+  const unsigned columns[] = {12, 20, 26, 32};
   for (size_t i = 0; i < list.size(); ++i) {
     SCOPED_TRACE(i);
     EXPECT_EQ(list[i]->getLocation().getLineStart(), 1u);
@@ -86,16 +86,15 @@ TEST(TraitList, EntriesAreLocated) {
 
 TEST(TraitList, TheListIsPrinted) {
   auto [ok, driver] = parse(R"(
-class B extends A is Named and Into<int> { n: int; }
+class B extn A is Named & Into<int> { n: int; }
 struct S is Copyable { x: int; }
 enum E<T> is Showable { X(v: T) }
 fn main() -> int { return 0; }
 )");
   ASSERT_TRUE(ok);
   const std::string dump = dumpAST(*driver);
-  EXPECT_NE(
-      dump.find("ClassDecl <2:1-2:53> 'B' extends A is Named and Into<int>\n"),
-      std::string::npos)
+  EXPECT_NE(dump.find("ClassDecl <2:1-2:48> 'B' extn A is Named & Into<int>\n"),
+            std::string::npos)
       << dump;
   EXPECT_NE(dump.find("StructDecl <3:1-3:33> 'S' is Copyable\n"),
             std::string::npos)
@@ -105,16 +104,16 @@ fn main() -> int { return 0; }
       << dump;
 }
 
-// `class B extends A;`, a class with no fields and no methods, with or without
+// `class B extn A;`, a class with no fields and no methods, with or without
 // a list, `final` too.
 TEST(TraitList, ClassWithoutABody) {
   auto [ok, driver] = parse(R"(
 class A { n: int; }
-class B extends A;
-class C extends A is Raisable;
-final class D extends A is Named and Raisable;
+class B extn A;
+class C extn A is Raisable;
+final class D extn A is Named & Raisable;
 class E;
-class F<T> extends A is Into<T>;
+class F<T> extn A is Into<T>;
 fn main() -> int { return 0; }
 )");
   ASSERT_TRUE(ok);
@@ -134,14 +133,12 @@ fn main() -> int { return 0; }
   const auto *f = driver->getRoot()->getGenericClassDecls()[0];
   EXPECT_EQ(spelled(f->getTraits()), (Names{"Into<T>"}));
   // An empty body is an error (EmptyBodyTests), with or without a list.
-  auto r =
-      parseWithDiags("class A { n: int; }\nclass C extends A is Raisable {}\n"
-                     "fn main() -> int { return 0; }\n");
+  auto r = parseWithDiags("class A { n: int; }\nclass C extn A is Raisable {}\n"
+                          "fn main() -> int { return 0; }\n");
   EXPECT_FALSE(r.Ok);
-  EXPECT_NE(
-      r.Text.find("2:31: error: class 'C' has no fields or methods: "
-                  "write 'class C extends A is Raisable;' without a body"),
-      std::string::npos)
+  EXPECT_NE(r.Text.find("2:28: error: class 'C' has no fields or methods: "
+                        "write 'class C extn A is Raisable;' without a body"),
+            std::string::npos)
       << r.Text;
 }
 
@@ -150,7 +147,7 @@ fn main() -> int { return 0; }
 TEST(TraitList, IsIsAnIdentifierElsewhere) {
   auto [ok, driver] = parse(R"(
 class Is { is: int; }
-implement Is {
+impl Is {
   view fn is() -> int => self.is;
 }
 fn is(is: int) -> int {
@@ -182,13 +179,15 @@ TEST(TraitList, StructWithoutABodyIsRejected) {
 
 TEST(TraitList, MalformedListsAreRejected) {
   for (const char *src : {
-           "class A is;",           // no trait
-           "class A is Named and;", // a trailing 'and'
-           "class A is and Named;",
-           "class A is Named and and Hashable;",
+           "class A is;",         // no trait
+           "class A is Named &;", // a trailing '&'
+           "class A is & Named;",
+           "class A is Named & & Hashable;",
+           "class A is Named && Hashable;",
+           "class A is Named and Hashable;",
            "class A is Named + Hashable {}",
            "class A is Named Hashable;",
-           "class A is Named extends B;", // the superclass first
+           "class A is Named extn B;", // the superclass first
            "class A is (Named);",
            "class A is Named", // no body, no `;`
            "struct S is { x: int; }",
@@ -207,14 +206,47 @@ TEST(TraitList, MalformedListsAreRejected) {
       << r.Text;
 }
 
-// The entries are joined by `and`, as a bound's traits are: a comma or a
-// `+` is an ordinary syntax error, which names what may follow an entry.
-TEST(TraitList, EntriesAreJoinedByAnd) {
+// `&&` between traits, in a list or a bound, is one error at its second
+// `&`, with no hint.
+TEST(TraitList, DoubleAmpersandIsOneError) {
+  struct Case {
+    const char *Src;
+    const char *Error;
+  };
+  for (const Case &c : {
+           Case{"class A is Named && Hashable { n: int; }",
+                "1:19: error: unexpected '&'; expected a trait's name in the "
+                "'is' list"},
+           Case{"struct S is Copyable && Showable { x: int; }",
+                "1:23: error: unexpected '&'; expected a trait's name in the "
+                "'is' list"},
+           Case{"enum E is Copyable && Showable { X }",
+                "1:21: error: unexpected '&'; expected a trait's name in the "
+                "'is' list"},
+           Case{"fn f<T is Named && Showable>(x: view T) {}",
+                "1:18: error: unexpected '&'; expected a type"},
+           Case{"class B<T is Named && Showable> { v: T; }",
+                "1:21: error: unexpected '&'; expected a type"},
+       }) {
+    SCOPED_TRACE(c.Src);
+    auto r = parseWithDiags(std::string(c.Src) +
+                            "\nfn main() -> int { return 0; }\n");
+    EXPECT_FALSE(r.Ok);
+    EXPECT_NE(r.Text.find(c.Error), std::string::npos) << r.Text;
+    EXPECT_EQ(r.Diags.size(), 1u) << r.Text;
+    EXPECT_EQ(r.Text.find("note:"), std::string::npos) << r.Text; // no hint
+  }
+}
+
+// The entries are joined by `&`, as a bound's traits are: a comma, an
+// `and` or a `+` is an ordinary syntax error, which names what may follow
+// an entry.
+TEST(TraitList, EntriesAreJoinedByAmpersand) {
   auto [ok, driver] = parse(R"(
-class A is Named and Into<int> and Raisable { n: int; }
-struct S is Copyable and Showable { x: int; }
-enum E is Copyable and Showable { X }
-class B extends A is Named and Hashable;
+class A is Named & Into<int> & Raisable { n: int; }
+struct S is Copyable & Showable { x: int; }
+enum E is Copyable & Showable { X }
+class B extn A is Named & Hashable;
 fn main() -> int { return 0; }
 )");
   ASSERT_TRUE(ok);
@@ -229,33 +261,43 @@ fn main() -> int { return 0; }
   for (const Case &c : {
            Case{"class A is Named, Raisable;",
                 "1:17: error: unexpected ','; expected '{' to open the class "
-                "body, 'and' before another trait, or ';' for a class without "
+                "body, '&' before another trait, or ';' for a class without "
                 "a body"},
-           Case{"class A extends B is Named, Raisable;",
-                "1:27: error: unexpected ','"},
+           Case{"class A extn B is Named, Raisable;",
+                "1:24: error: unexpected ','"},
            Case{"struct S is Copyable, Showable { x: int; }",
                 "1:21: error: unexpected ','; expected '{' to open the struct "
-                "body, or 'and' before another trait"},
+                "body, or '&' before another trait"},
            Case{"enum E is Copyable, Showable { X }",
                 "1:19: error: unexpected ','; expected '{' to open the enum "
-                "body, or 'and' before another trait"},
+                "body, or '&' before another trait"},
            Case{"class A is Named + Raisable {}",
                 "1:18: error: unexpected '+'; expected '{' to open the class "
-                "body, 'and' before another trait, or ';' for a class without "
+                "body, '&' before another trait, or ';' for a class without "
                 "a body"},
-           Case{"class A extends B is Named + Raisable;",
-                "1:28: error: unexpected '+'"},
+           Case{"class A extn B is Named + Raisable;",
+                "1:25: error: unexpected '+'"},
+           Case{"class A is Named and Raisable {}",
+                "1:18: error: unexpected 'and'; expected '{' to open the "
+                "class body, '&' before another trait, or ';' for a class "
+                "without a body"},
+           Case{"struct S is Copyable and Showable { x: int; }",
+                "1:22: error: unexpected 'and'; expected '{' to open the "
+                "struct body, or '&' before another trait"},
+           Case{"enum E is Copyable and Showable { X }",
+                "1:20: error: unexpected 'and'; expected '{' to open the enum "
+                "body, or '&' before another trait"},
            Case{"struct S is Copyable + Showable { x: int; }",
                 "1:22: error: unexpected '+'; expected '{' to open the struct "
-                "body, or 'and' before another trait"},
+                "body, or '&' before another trait"},
            Case{"enum E is Copyable + Showable { X }",
                 "1:20: error: unexpected '+'; expected '{' to open the enum "
-                "body, or 'and' before another trait"},
+                "body, or '&' before another trait"},
            Case{"class A is Named Raisable;",
                 "1:18: error: unexpected identifier 'Raisable'; expected '{' "
-                "to open the class body, 'and' before another trait, or ';'"},
+                "to open the class body, '&' before another trait, or ';'"},
            // Without a list, a class's body may be `;` too.
-           Case{"class A extends B\nclass C;",
+           Case{"class A extn B\nclass C;",
                 "2:1: error: unexpected 'class'; expected '{' to open the "
                 "class body, or ';' for a class without one"},
        }) {
@@ -272,22 +314,22 @@ fn main() -> int { return 0; }
 // declarations after it are read.
 TEST(TraitList, ASuperclassAfterTheListSaysWhereItGoes) {
   for (const char *src :
-       {"class B is Cloneable extends A;",
-        "class B<T> is Named and Cloneable extends io::A { v: T; }"}) {
+       {"class B is Cloneable extn A;",
+        "class B<T> is Named & Cloneable extn io::A { v: T; }"}) {
     SCOPED_TRACE(src);
     auto r = parseWithDiags(std::string("class A { n: int; }\n") + src +
-                            "\nclass C is Named and ;\nfn main() -> int { "
+                            "\nclass C is Named & ;\nfn main() -> int { "
                             "return 0; }\n");
     EXPECT_FALSE(r.Ok);
     const std::string super =
         std::string(src).find("io::A") == std::string::npos ? "A" : "io::A";
     EXPECT_NE(r.Text.find("error: a class names its superclass before its "
-                          "'is' list: write 'extends " +
+                          "'is' list: write 'extn " +
                           super + "' before 'is'"),
               std::string::npos)
         << r.Text;
     EXPECT_NE(
-        r.Text.find("3:22: error: unexpected ';'; expected a trait's name"),
+        r.Text.find("3:20: error: unexpected ';'; expected a trait's name"),
         std::string::npos)
         << r.Text;
   }

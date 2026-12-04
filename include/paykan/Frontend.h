@@ -64,16 +64,16 @@ inline constexpr size_t kMaxSourceBytes = size_t{256} << 20;
 
 /// The diagnostics every frontend reports for type parameters of its own on
 /// a function that cannot have them (docs/grammar.md section 4).  A method
-/// of an `implement` block and a `static fn` can (#353); a class body's method
+/// of an `impl` block and a `static fn` can (#353); a class body's method
 /// is virtual, a constructor takes its type's, a deinitializer runs where
-/// its value is destroyed, by no call, and an `implement ... for` block's
+/// its value is destroyed, by no call, and an `impl ... for` block's
 /// methods are the trait's requirements, none of which is generic.  The
 /// constructor's and the deinitializer's are said wherever they are
-/// declared, in a class body too (an `implement` block takes them no more).
+/// declared, in a class body too (an `impl` block takes them no more).
 inline constexpr std::string_view kGenericMethod =
     "a class body's method cannot have type parameters of its own: its "
     "methods are virtual, and a generic method has no vtable slot; declare "
-    "it in an 'implement' block, whose methods are called directly";
+    "it in an 'impl' block, whose methods are called directly";
 inline constexpr std::string_view kGenericInit =
     "'__init__' cannot have type parameters of its own: a type's "
     "constructor takes the type's";
@@ -81,12 +81,11 @@ inline constexpr std::string_view kGenericDeinit =
     "'__deinit__' cannot have type parameters of its own: it runs when its "
     "object or value is destroyed, and no call gives it type arguments";
 inline constexpr std::string_view kGenericTraitImplMethod =
-    "a method of an 'implement ... for' block cannot have type parameters of "
-    "its "
+    "a method of an 'impl ... for' block cannot have type parameters of its "
     "own: a trait's requirements have none";
 
 /// The diagnostic every frontend reports for a superclass with type
-/// arguments, `class Full extends Half<int>` (docs/language/13-generics.md): no
+/// arguments, `class Full extn Half<int>` (docs/language/13-generics.md): no
 /// class extends an instantiation of a generic class.
 inline constexpr std::string_view kGenericSuperclass =
     "a superclass cannot be generic: a class, generic or not, extends a "

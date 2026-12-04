@@ -8,7 +8,7 @@ class Shape {
   view fn kind() -> Str;
 }
 
-class Polygon extends Shape {
+class Polygon extn Shape {
   view fn kind() -> Str { return "polygon"; }
 }
 
