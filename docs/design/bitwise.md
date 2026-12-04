@@ -383,7 +383,7 @@ operator adds the first hint that applies:
 | anything else | none |
 
 With `^` and numeric operands that are not unsigned, the hint ends in `;
-'^' is exclusive or, not a power`.  `~` takes ` (for a logical not, write
+'^' is exclusive or, not a power`.  `~` takes ` (to negate a bool, write
 'not')` for a `bool`, the same-width conversion for a signed integer or
 `char`, and the float text for a float.  A shift's count never decides its
 result's type, so a signed value with an unsigned count takes the
@@ -401,7 +401,7 @@ same-width conversion, not the count's type: `i << n` with `i: i32` and
 | `x << i`, `x: u32`, `i: int` | `operator '<<' is not defined for types 'u32' and 'int' (a shift count is unsigned: convert it with 'unsigned(...)')` |
 | `p & q`, both `bool` | `operator '&' is not defined for types 'bool' and 'bool' (for a logical and, write 'and')` |
 | `~i`, `i: int` | `unary '~' is not defined for type 'int' (the bitwise operators take unsigned operands: convert with 'unsigned(...)')` |
-| `~b`, `b: bool` | `unary '~' is not defined for type 'bool' (for a logical not, write 'not')` |
+| `~b`, `b: bool` | `unary '~' is not defined for type 'bool' (to negate a bool, write 'not')` |
 | `f ^ 2.0`, `f: float` | `operator '^' is not defined for types 'float' and 'float' ('^' is exclusive or, not a power)` |
 
 A compound assignment's error is the binary operator's, located at the

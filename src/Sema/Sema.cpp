@@ -2272,7 +2272,7 @@ std::string unsignedOfWidth(const ast::Type *ty) {
 std::string complementHint(const ast::Type *ty) {
   switch (bitOperand(ty)) {
   case BitOperand::Bool:
-    return " (for a logical not, write 'not')";
+    return " (to negate a bool, write 'not')";
   case BitOperand::SignedOrChar:
     return " (the bitwise operators take unsigned operands: convert with '" +
            unsignedOfWidth(ty) + "(...)')";

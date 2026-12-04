@@ -360,8 +360,8 @@ samples/concurrency/README.md.
   '!'; expected an expression`, and `unexpected '&'` or `unexpected '|'` for the other
   two). `!` keeps its other places: a result's errors (`int ! E`, `! E`), `!=`, and a
   negative bound (`impl !Sendable for Handle;`). The messages and the AST dump name the
-  words (`unary 'not' is not defined for type 'int'`; `~` on a `bool` is `... (for a
-  logical not, write 'not')`; `--dump-ast` prints `UnaryExpr ... 'not'`); the AST
+  words (`unary 'not' is not defined for type 'int'`; `~` on a `bool` is `... (to
+  negate a bool, write 'not')`; `--dump-ast` prints `UnaryExpr ... 'not'`); the AST
   interchange format and a module's `.pkm` name the operators `not`, `and` and `or` as
   before and do not change; and pkfmt does not break a line after `not`. The standard
   library, the samples and the documentation use the words (docs/grammar.md).

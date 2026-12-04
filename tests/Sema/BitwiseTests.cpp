@@ -105,7 +105,7 @@ TEST(Bitwise, BoolAndFloatOperands) {
               "operator '^' is not defined for types 'bool' and 'bool' (for "
               "a logical exclusive or, write '!=')");
   expectError(inMain("let b = True; let c = ~b;"),
-              "unary '~' is not defined for type 'bool' (for a logical not, "
+              "unary '~' is not defined for type 'bool' (to negate a bool, "
               "write 'not')");
   expectError(inMain("let f = 1.5; let c = f ^ 2.0;"),
               "operator '^' is not defined for types 'float' and 'float' "
