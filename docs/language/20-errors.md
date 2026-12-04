@@ -357,7 +357,7 @@ fn main() -> int {
 Error:
 
 ```
-error: the result of 'check' ('! BadNumber') is not used: pass its error up with 'try', handle it with 'match', or store it
+error: the result of 'check' ('! BadNumber') is not used: pass its error up with 'try', or handle it with 'match' (a '_ { }' arm drops it)
 ```
 
 ## Errors in tasks
@@ -403,7 +403,7 @@ async fn either(a: Str) -> int ! NoFile {
   match await fetch(move a) {
     s: Str { return s.len() + await t; }
     e: NoFile {
-      let n = await t;
+      _ = await t;
       raise e;
     }
   }
@@ -749,11 +749,15 @@ cannot fail` (for a variable, `'y' is an 'int', which cannot fail`). A task is n
 An expression statement whose value is a result is an error, whatever the expression:
 
 ```
-the result of 'parse' ('int ! ParseError') is not used: pass its error up with 'try', handle it with 'match', or store it
+the result of 'parse' ('int ! ParseError') is not used: pass its error up with 'try', or handle it with 'match' (a '_ { }' arm drops it)
 ```
 
 A `try`'s value is its operand's success, so `try save();` is a fine statement. In `main`,
 `id(parse(s));` and `xs.pop();` on a `cl::List<int ! E>` drop a result too, and are the error.
+A [discard](02-basics.md#discarding-a-value), `_ = parse(s);` or `let _ = parse(s);`, is an
+expression statement as well, so it is the same error: a discard does not drop a result. To
+drop one on purpose, error and all, `match` it with a `_` arm, `match parse(s) { _ { } }`;
+`_ = try parse(s);` passes the error up and drops the value.
 
 Inside a generic class's or function's code, the rule reads the type as the template writes it
 ([Generic code](#generic-code)): `self.items.pop();` in a `cl::List<int ! E>`'s own method
@@ -1041,7 +1045,7 @@ of memory and a `cl::List`'s `pop` on an empty list stay panics.
 | `'try' covers no result: 'n' returns 'int', which cannot fail` (`'y' is an 'int', ...`) | a `try` whose operand holds nothing that can fail |
 | `'try' covers no result: 'fetch' returns a task ('Task<int ! A>'); write 'try await' before the call` | a `try` of a task |
 | `'try' does not unwrap the variable 'r' ('Str ! A') inside its operand: write '(try move r).len()'` | a method call on a result variable inside a `try`: `(try r)` when the result is Copyable, `(try move r)` at a local's last use, and no code where neither compiles or an argument is not a name or a number (`'match' it, and call 'len' on the value in its success arm`) |
-| `the result of 'f' ('int ! A') is not used: pass its error up with 'try', handle it with 'match', or store it` | rule 2 |
+| `the result of 'f' ('int ! A') is not used: pass its error up with 'try', or handle it with 'match' (a '_ { }' arm drops it)` | rule 2 |
 | `'raise' takes an error, and 'int' does not implement trait 'Raisable'` | rule 3: raising what is not an error |
 | `'raise' takes an error, and 'r' is a result ('int ! A'): 'match' it, and raise in its error arm` | rule 3: raising a result |
 | `'e' may be the value ('int'); 'raise' takes only errors: add an 'int' arm before 'e: _'` | rule 3: raising an `e: _` that may hold the success |

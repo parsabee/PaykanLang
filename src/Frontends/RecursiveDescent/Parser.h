@@ -268,6 +268,7 @@ private:
   ast::Expr *raiseIsAStatement();
   bool parseTypedDecl(ast::Stmt *&out);
   bool parseLetDecl(ast::Stmt *&out);
+  bool parseDiscardStatement(ast::SourceLocation start, ast::Stmt *&out);
   bool parseWeakDecl(ast::Stmt *&out);
   bool
   parseDestructureStatement(ast::SourceLocation start,

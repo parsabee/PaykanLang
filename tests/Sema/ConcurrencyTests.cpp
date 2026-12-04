@@ -359,6 +359,62 @@ fn main() -> int {
   expectCleanLines(r, {":13:", ":14:"});
 }
 
+// A discard `_ = await t;` spends the task: awaiting it counts, so the task
+// is not abandoned when the function leaves (e.g. before a `raise`).
+TEST(Concurrency, DiscardOfAnAwaitSpendsTheTask) {
+  auto r = semaCheck(R"(async fn count() -> int { return 1; }
+async fn f() -> int {
+  let t = count();
+  _ = await t;
+  return 0;
+}
+async fn main() -> int { return await f(); }
+)");
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+}
+
+// Discarding a task without awaiting does not spend it: the discard is the
+// expression statement's error, and the handle is still not awaited where
+// it ends.  A call's task discarded is the error alone.  The error is at
+// the expression, not at the discard's `_` or `let`.
+TEST(Concurrency, DiscardOfABareTaskIsStillNeverAwaited) {
+  auto r = semaCheck(R"(async fn count() -> int { return 1; }
+async fn f() -> int {
+  let t = count();
+  _ = t;
+  return 0;
+}
+async fn g() -> int {
+  let _ = count();
+  return 0;
+}
+async fn main() -> int { return await f() + await g(); }
+)");
+  EXPECT_FALSE(r.Ok);
+  for (const char *diag :
+       {":4:7: error: this task is never awaited: 'await' it\n",
+        ":5:3: error: task 't' is not awaited before this 'return'",
+        ":8:11: error: this task is never awaited: 'await' it\n"})
+    EXPECT_NE(r.Diagnostics.find(diag), std::string::npos) << diag << "\n"
+                                                           << r.Diagnostics;
+  EXPECT_EQ(r.ErrorCount, 3u) << r.Diagnostics;
+  // The advice, taken literally, compiles.
+  auto fixed = semaCheck(R"(async fn count() -> int { return 1; }
+async fn f() -> int {
+  let t = count();
+  _ = await t;
+  return 0;
+}
+async fn g() -> int {
+  let _ = await count();
+  await count();
+  return 0;
+}
+async fn main() -> int { return await f() + await g(); }
+)");
+  EXPECT_TRUE(fixed.Ok) << fixed.Diagnostics;
+}
+
 // What the call of an async method says: an `await` of something else than
 // the call names the call, a unique argument copied is copied into a task,
 // and a `mutable` result stays `mutable` through the `await`.

@@ -1976,7 +1976,7 @@ void Parser::parseStatementsUntilBrace(CompoundStmt *into) {
 // statement ::= ";" | expression ";" | expression "=" expression ";"
 //             | varDecl "=" expression ";" | letDecl | destructure
 //             | "return" expr? ";" | block | ifStmt | whileStmt | "break" ";"
-//             | "continue" ";" | matchStmt
+//             | "continue" ";" | matchStmt | discardStmt
 bool Parser::parseStatement(Stmt *&out) {
   out = nullptr;
   SourceLocation start = cur().Loc;
@@ -2051,6 +2051,17 @@ bool Parser::parseStatement(Stmt *&out) {
     return out != nullptr;
 
   case Tok::Underscore:
+    // `_ = e;` discards one value; `_, x = e;` destructures a tuple.
+    if (kind(1) == Tok::Assign) {
+      consume(); // `_`
+      return parseDiscardStatement(start, out);
+    }
+    if (kind(1) != Tok::Comma) {
+      consume(); // `_`
+      errorAtCurrent("expected '=' (a discard, '_ = f();') or ',' (a "
+                     "destructuring, '_, b = t;')");
+      return false;
+    }
     return parseDestructureStatement(start, {}, out);
 
   case Tok::KwLet:
@@ -2241,8 +2252,23 @@ void Parser::prefixBorrowError() {
 }
 
 // letDecl ::= "let" IDENT ( ":" typeAnnotation )? "=" expression ";"
+//           | "let" "_" "=" expression ";"   -- parseDiscardStatement
 bool Parser::parseLetDecl(Stmt *&out) {
   SourceLocation start = consume().Loc; // "let"
+  // `let _ = e;` discards the value, as `_ = e;` does.
+  if (at(Tok::Underscore)) {
+    if (kind(1) == Tok::Assign) {
+      consume(); // `_`
+      return parseDiscardStatement(start, out);
+    }
+    consume(); // `_`
+    if (at(Tok::Comma))
+      error(cur().Loc, "'let' declares one variable; destructuring with "
+                       "'let' is not supported yet");
+    else
+      errorAtCurrent("expected '=' after 'let _' (a discard, 'let _ = f();')");
+    return false;
+  }
   if (!at(Tok::Ident)) {
     errorAtCurrent("expected a variable name after 'let'");
     return false;
@@ -2285,6 +2311,22 @@ bool Parser::parseLetDecl(Stmt *&out) {
   if (!expect(Tok::Semi, "after the declaration"))
     return false;
   out = ds;
+  return true;
+}
+
+// `_ = expression ;` and `let _ = expression ;`: the value is evaluated for
+// its effect and discarded.  It is an expression statement, so the same rules
+// hold (visitExprStmt): a task must still be awaited and a result still
+// handled.  @p start is the `_` (or the `let`); the caller has consumed up to
+// and including the `_`, and seen that the `=` is next.
+bool Parser::parseDiscardStatement(SourceLocation start, Stmt *&out) {
+  consume(); // `=`
+  Expr *value = parseExpression();
+  if (!value)
+    return false;
+  if (!expect(Tok::Semi, "after the discard"))
+    return false;
+  out = Ctx.make<ExprStmt>(span(start), value);
   return true;
 }
 
