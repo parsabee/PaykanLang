@@ -1959,6 +1959,61 @@ fn main() -> int { return 0; }
                 "'int' drop the '!'"});
 }
 
+TEST(ErrorResult, AMarkedArmReadsAValueTypeThatNamesErrors) {
+  // A marked arm whose type is the success reads it as errors of the set
+  // where it names them: a strict subclass of a class error is the exact
+  // test, a set of them takes them.
+  expectOk(check(R"pkn(errors AB = A | B;
+fn sub(r: Sub ! Base) -> int {
+  match r {
+    v: Sub { return 1; }
+    ! s: Sub { return 2; }
+    ! b: Base { return 3; }
+  }
+}
+fn set(r: AB ! A | B) -> int {
+  match r {
+    v: AB { return 1; }
+    ! e: AB { return 2; }
+  }
+}
+fn main() -> int { return 0; }
+)pkn"));
+  // Each is reported once, with no other error after it.
+  expectErrors(check(R"pkn(errors AB = A | B;
+fn again(r: Sub ! Base) -> int {
+  match r {
+    v: Sub { return 1; }
+    s: Sub { return 2; }
+    ! b: Base { return 3; }
+  }
+}
+fn late(r: Sub ! Base) -> int {
+  match r {
+    v: Sub { return 1; }
+    ! b: Base { return 3; }
+    ! s: Sub { return 2; }
+  }
+}
+fn result(r: A ! A | B) -> int {
+  match r {
+    v: A { return 1; }
+    ! e: A { return 2; }
+    ! x: Str ! B { return 3; }
+    _ { return 4; }
+  }
+}
+fn related() -> Sub ! Base | Sub { return Sub(); }
+fn main() -> int { return 0; }
+)pkn"),
+               {"unreachable arm: the 'Sub' arm above takes the value of 'Sub "
+                "! Base': write '! s: Sub' for the error",
+                "unreachable arm: the 'Base' arm above already matches it",
+                "'Str ! B' is not an error of 'A ! A | B': a '!' arm names "
+                "one of its errors",
+                "'Sub ! Base' carries it, and a '! Sub' arm matches it"});
+}
+
 TEST(ErrorResult, AnInstancesArmKeepsItsTemplatesSide) {
   // An arm the template writes with a type parameter takes the value; one
   // it writes without takes the error where the template writes the

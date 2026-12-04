@@ -333,7 +333,9 @@ bool Sema::checkUnrelatedMembers(const std::vector<ast::Type *> &members,
       msg += ", and '" + typeName(sub) + "' is a subclass of '" +
              typeName(base) + "': '";
       msg += carrier;
-      msg += "' carries it, and a '" + typeName(sub) + "' arm matches it";
+      // On a `Sub ! Base`, the arm that tests it is marked: `! Sub`.
+      msg += "' carries it, and a '" + std::string(sub == success ? "! " : "") +
+             typeName(sub) + "' arm matches it";
       error(loc, msg);
       return false;
     }
@@ -2218,13 +2220,29 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
         ok = false;
       };
       auto markedText = [&] { return markedArmText(arm, armTy); };
+      // A type a marked arm reads as errors of the subject though it is the
+      // value's type too: a strict subclass of a class error (`! s: Sub` on
+      // a `Sub ! Base`, tested exactly), or a set of its errors (`! e: AB`
+      // on an `AB ! A | B`).  Never a result (`! x: Str ! B`).
+      auto namesErrors = [&](ast::Type *t) {
+        return !ast::isa<ast::FallibleType>(t) &&
+               unfitMembers(errorsOf(t), members).empty();
+      };
       if (!armTy) {
         ok = false;
       } else if (ft && armTy == success && !marked && !errorSide[index]) {
         if (!successLeft) {
-          // The value is taken: an arm written for the error needs its mark.
-          if (both &&
-              std::find(left.begin(), left.end(), armTy) != left.end()) {
+          // The value is taken: an arm written for the error needs its mark
+          // (an error of the value's type, or a strict subclass of one no
+          // arm above tests).
+          ast::Type *base = memberInto(armTy, members);
+          const bool markable =
+              base && std::find(left.begin(), left.end(), base) != left.end() &&
+              (base == armTy ||
+               (std::find(exactTaken.begin(), exactTaken.end(), armTy) ==
+                    exactTaken.end() &&
+                !ast::cast<ast::ClassType>(armTy)->isAbstract()));
+          if (markable) {
             error(arm->getLocation(),
                   "unreachable arm: the '" + typeName(armTy) +
                       "' arm above takes the value of '" + subjName +
@@ -2241,13 +2259,15 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
           successLeft = false;
           bindTy = armTy == Ctx.getVoidTy() ? nullptr : armTy;
         }
-      } else if (marked && ft && armTy == success && !both) {
+      } else if (marked && ft && armTy == success && !both &&
+                 !namesErrors(armTy)) {
         error(arm->getLocation(),
               "'" + typeName(armTy) + "' is the " +
                   (armTy == Ctx.getVoidTy() ? "success" : "value") + " of '" +
                   subjName + "', not an error: drop the '!'");
         ok = false;
       } else if (std::vector<ast::Type *> named = errorsOf(armTy);
+                 !(marked && ast::isa<ast::FallibleType>(armTy)) &&
                  !named.empty() && unfitMembers(named, members).empty() &&
                  std::all_of(named.begin(), named.end(), [&](ast::Type *n) {
                    return std::find(members.begin(), members.end(), n) !=

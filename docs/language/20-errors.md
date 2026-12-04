@@ -519,9 +519,10 @@ An **error set** is the set of errors a result may hold. Sets compare by their m
   'int ! A | A'`.
 - **No two members are related by inheritance.** A class error carries its subclasses, so
   `int ! Base | Sub` is an error: `'Sub' and 'Base' are both in 'int ! Base | Sub', and 'Sub'
-  is a subclass of 'Base': 'int ! Base' carries it, and a 'Sub' arm matches it`. A `Sub`
-  raised in a function that declares `Base` goes in as a `Base`, and a `match` can still
-  test for it (see [Matching a result](#matching-a-result-result-mode)).
+  is a subclass of 'Base': 'int ! Base' carries it, and a 'Sub' arm matches it` (on a
+  `Sub ! Base | Sub`, `... a '! Sub' arm matches it`). A `Sub` raised in a function that
+  declares `Base` goes in as a `Base`, and a `match` can still test for it (see
+  [Matching a result](#matching-a-result-result-mode)).
 - **Every member is an error**: `'Str' in 'int ! Str' does not implement trait 'Raisable'`.
 
 A named set's name is a type name: no other type, function or trait of the module may take
@@ -824,7 +825,11 @@ A `match` on a result, or on an error set value, is in **result mode**
   exact runtime test of the error's class, as in type mode, and comes before the `Base` arm
   (after it, `unreachable arm: the 'Base' arm above already matches it`). It does not count
   towards handling `Base`. On a `Base ! Base` it is still an error arm, since `Sub` is not
-  exactly the success type: no arm tests the class of the value.
+  exactly the success type: no arm tests the class of the value. On a `Sub ! Base` an
+  unmarked `s: Sub { }` is the value, and `! s: Sub { }` the exact test of the error's class
+  (a `Sub` raised goes in as a `Base`); a second unmarked `Sub` arm after the value's is
+  `unreachable arm: the 'Sub' arm above takes the value of 'Sub ! Base': write '! s: Sub' for
+  the error`.
 - **`e: _ { }`** binds what the arms above leave, and **`_ { }`** drops it. Either is last.
 - A `match` on a result **must handle every case**: `the 'match' on 'int ! A | B' does not
   handle 'B': add a 'B' arm, or an 'e: _' or '_' arm` (or `does not handle the value
@@ -835,7 +840,11 @@ A `match` on a result, or on an error set value, is in **result mode**
   '!' arm names one of its errors` when marked); a variant-style arm such as `Ok` names an
   unknown type.
 - The mark goes only where an error can be: `! n: int` on an `int ! A` is `'int' is the value
-  of 'int ! A', not an error: drop the '!'` (`'void' is the success of '! A', ...`), and a `!`
+  of 'int ! A', not an error: drop the '!'` (`'void' is the success of '! A', ...`). A success
+  type that names errors of the set is read as them when marked: a strict subclass of a class
+  error (above), or a set of them, `! e: AB { }` on an `AB ! A | B`. A result is never an
+  error: `! x: Str ! B` on an `A ! A | B` is `'Str ! B' is not an error of 'A ! A | B': a '!'
+  arm names one of its errors`. A `!`
   arm on a subject that is neither a result nor a set's value is `a '!' arm takes an error of a
   result or an error set; on an 'Animal' drop the '!'`. On an `A ! A`, a second unmarked arm
   is `unreachable arm: the 'A' arm above takes the value of 'A ! A': write '! e: A' for the
@@ -1138,7 +1147,7 @@ cannot grow panics (`out of memory: ...`).
 | `'A' is named twice in 'int ! A \| A'` (`... in error set 'X'`) | a member written twice in one set |
 | `error set 'X' names itself` | an `errors` declaration that names itself, directly or through another |
 | `'Str' in 'int ! Str' does not implement trait 'Raisable'` (`... in error set 'W' ...`) | a member that is not an error; for a type of the program, its list: `...: declare it 'class Q is Raisable'` (`add 'Raisable' to Q's 'is' list` when it has one), with `, and add 'view fn message() -> Str' in an 'impl Q' block` when it has no `message` |
-| `'Sub' and 'Base' are both in 'int ! Base \| Sub', and 'Sub' is a subclass of 'Base': 'int ! Base' carries it, and a 'Sub' arm matches it` | two members related by inheritance |
+| `'Sub' and 'Base' are both in 'int ! Base \| Sub', and 'Sub' is a subclass of 'Base': 'int ! Base' carries it, and a 'Sub' arm matches it` (`... a '! Sub' arm ...` where `Sub` is the success) | two members related by inheritance |
 | `the error set of 'int ! Raisable' names trait 'Raisable', which is not a type` | the trait named as a member |
 | `'Raisable' is a builtin trait and cannot be redeclared` | a class, struct, enum, function or trait named `Raisable` |
 | `'FE' is an error set, not a trait`; `'FE' is an error set; make one of its errors: 'A(...)'`; `'impl' for error set 'FE': an error set is its errors, which have their own blocks` | a named set used as a bound, called, or given an `impl` block |
@@ -1172,10 +1181,10 @@ cannot grow panics (`out of memory: ...`).
 | `'k' is immutable (a 'K ! A'; write 'mutable K ! A' to change it); it cannot be bound by 'inout' arm 'x'` (`... it cannot be passed to 'inout' parameter 'r'`) | an `inout` arm on a reference success, or an `inout` argument, of a result that is not `mutable` |
 | `'r' is immutable (a '(K ! A) ! B'; write '(mutable K ! A) ! B' to change it); it cannot be bound by 'inout' arm 'inner'` (`'(mutable K ! A)?'` for an optional result) | the same through a nested or an optional result, whose form is its innermost success's |
 | `'e' is immutable (an 'N' error, which takes no qualifier; move it into a 'mutable N' variable to change it)` | changing an error an arm owns |
-| `unreachable arm: the 'A' arm above takes the value of 'A ! A': write '! e: A' for the error` | a second unmarked arm naming a success type that is also an error |
+| `unreachable arm: the 'A' arm above takes the value of 'A ! A': write '! e: A' for the error` | a second unmarked arm naming a success type that is also an error, or a strict subclass of one (`Sub ! Base`) |
 | `the 'match' on 'A ! A' does not handle the error 'A': add a '! A' arm, or an 'e: _' or '_' arm` (`... the value ('A') and the error 'A': add their arms ('! A' for the error), ...`) | a `match` on a result whose value's type is an error too, leaving that error |
-| `'int' is the value of 'int ! A', not an error: drop the '!'` (`'void' is the success of '! A', ...`) | a `!` arm naming the success |
-| `'B' is not an error of 'int ! A': a '!' arm names one of its errors` | a `!` arm naming another type |
+| `'int' is the value of 'int ! A', not an error: drop the '!'` (`'void' is the success of '! A', ...`) | a `!` arm naming the success, where it names no error of the set |
+| `'B' is not an error of 'int ! A': a '!' arm names one of its errors` | a `!` arm naming another type, or a result |
 | `a '!' arm takes an error of a result or an error set; on an 'Animal' drop the '!'` | a `!` arm in another mode |
 | `'A' is both the value and an error of 'A ! A' in this instance, and the template's types do not say which this arm takes: write '! e: A' if it takes the error, or add a '! e: A' arm for the error if it takes the value` | an unmarked arm of a template whose side no written type gives, in an instance that makes it both ([Generic code](#generic-code)) |
 | `a 'void' arm binds nothing: write the arm as 'void'` | `v: void { }` |

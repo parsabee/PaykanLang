@@ -1984,6 +1984,41 @@ fn main() -> int {
             "error N101\n");
 }
 
+TEST(ErrorResultCodeGen, AMarkedArmTestsTheClassOfAnErrorThatIsTheValuesType) {
+  // On a `Sub ! Base`, `v: Sub` takes the value and `! s: Sub` a raised
+  // `Sub`, which went in as a `Base`; on an `AB ! A | B`, `! e: AB` takes
+  // either error.
+  EXPECT_EQ(run(R"pkn(errors AB = A | B;
+fn mk(k: int) -> Sub ! Base {
+  if k == 0 { return Sub(); }
+  if k == 1 { raise Sub(); }
+  raise Base();
+}
+fn pick(k: int) -> AB ! A | B {
+  if k == 0 { raise A(); }
+  raise B();
+}
+fn main() -> int {
+  for k in 0..3 {
+    match mk(k) {
+      v: Sub { io::println("value"); }
+      ! s: Sub { io::println("error Sub"); }
+      ! b: Base { io::println("error " + b.message()); }
+    }
+  }
+  for k in 0..2 {
+    match pick(k) {
+      v: AB { io::println("value " + v.message()); }
+      ! e: AB { io::println("error " + e.message()); }
+    }
+  }
+  return 0;
+}
+)pkn",
+                "marked subclass arm"),
+            "value\nerror Sub\nerror Base\nerror A\nerror B\n");
+}
+
 TEST(ErrorResultCodeGen, AnInstancesArmKeepsItsTemplatesSide) {
   // With `T = N`, `v: T` still takes the value and `e: N` the error.
   EXPECT_EQ(run(R"pkn(class N { n: int; }

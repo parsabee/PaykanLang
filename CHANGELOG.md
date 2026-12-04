@@ -86,14 +86,17 @@ samples/concurrency/README.md.
   apart for exhaustiveness (`the 'match' on 'A ! A' does not handle the error 'A': add a
   '! A' arm, or an 'e: _' or '_' arm`). A second unmarked arm of that type now advises the
   mark (`unreachable arm: the 'A' arm above takes the value of 'A ! A': write '! e: A' for
-  the error`) where it said only that an arm could not name it. A template's arms keep
+  the error`) where it said only that an arm could not name it. On a `Sub ! Base`,
+  `! s: Sub` is the exact test of the error's class (a `Sub` raised goes in as a `Base`),
+  and on an `AB ! A | B`, `! e: AB` takes the set's errors. A template's arms keep
   their side in every instance: an arm written with a type parameter takes the value (an
   error set names none yet), an unmarked arm of a concrete type takes the error where the
   template wrote the value with a parameter, the value where no type argument reaches
   the subject's type (a call of a function that is no template's, `b.copy(0)` on a
   `mem::Buffer<err::Status>` local), and an arm whose side no written type tells (as
   `t.get()` with `t: T`) is an error that offers either mark. A `!` on a value (`! n: int`
-  on `int ! A`), on `_`, twice, or outside result mode is an error with the fix. The AST
+  on `int ! A`), on a result (`! x: Str ! B`), on `_`, twice, or outside result mode is an
+  error with the fix. The AST
   interchange format marks an error arm with a trailing `(error)` (docs/plugins/ast-format.md),
   which a module's file carries in its templates; a text or a module without it reads as
   before. `pkfmt` writes `! e: T {`.
