@@ -3281,6 +3281,11 @@ private:
   /// returned as a value (an error leaves only by `raise`): true when it
   /// reported one.
   bool reportReturnedError(const ast::ReturnStmt *node, ast::Type *valTy);
+  /// The subject, as written, of the `match` whose arm binds @p binding as
+  /// a borrow, where `match move` on it would compile as it stands: a
+  /// variable the function owns, which nothing uses after the `match` or in
+  /// its arms and which is not moved again by a loop around it; "" otherwise.
+  std::string movableMatchSubject(const std::string &binding);
   /// The declaration from @p from up to the `=>` before @p value, as
   /// written, without the `=>`; "" when the source is not at hand.
   std::string textBeforeArrow(ast::SourceLocation from,

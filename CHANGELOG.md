@@ -447,7 +447,11 @@ samples/concurrency/README.md.
   'fn f() -> int ! NotFound { raise NotFound(); }'`). A borrow (a call's `view` or
   `inout` result too) or a field, which `raise` cannot take as written, is advised a copy
   (`raise a copy of it, 'raise e.clone();'`) or, when its type is not Cloneable, a new
-  error. An error the result does not declare is still a type mismatch.
+  error. A borrow of what the function owns is ended instead: a `match` binding of a
+  local or by-value parameter is advised `match move` (`'e' borrows from 'r'; match with
+  'match move r' and raise it, 'raise e;'`) where nothing uses the subject after the
+  `match`, and an element of such a tuple is taken out (`'e, _ = move p; raise e;'`). An
+  error the result does not declare is still a type mismatch.
 - The wording of the ownership and concurrency diagnostics is settled (#368). The table of
   docs/design/concurrency.md, "Diagnostics", is rewritten from what the compiler prints:
   each situation of the design that the language has, with its messages, 176 of them

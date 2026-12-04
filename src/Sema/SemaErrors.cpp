@@ -1505,6 +1505,44 @@ std::string Sema::textBeforeArrow(ast::SourceLocation from,
   return trim(text.substr(0, text.size() - 2));
 }
 
+std::string Sema::movableMatchSubject(const std::string &binding) {
+  const Scope *owner =
+      CurrentScope ? CurrentScope->findOwner(binding) : nullptr;
+  if (!owner || varKind(binding) != VarKind::ViewBinding)
+    return "";
+  auto it = owner->ViewSubjects.find(binding);
+  if (it == owner->ViewSubjects.end())
+    return "";
+  const ast::Expr *subject = it->second;
+  const auto *id = ast::dyn_cast<ast::Identifier>(subject);
+  if (!id || !isOwnedBinder(id) || qualifierOf(id).isSharedForm())
+    return "";
+  const std::string &name = id->getName();
+  // A loop around the `match` that the variable is declared outside of
+  // would move it again on its next iteration.  (The depth here is the
+  // `return`'s, at least the `match`'s; a method's or a lambda's parameter
+  // has no entry, and is outside every loop of its body.)
+  const auto d = DeclLoopDepth.find(varKey(name));
+  if ((d == DeclLoopDepth.end() ? 0u : d->second) < LoopDepth)
+    return "";
+  // Moved at the `match`, it is used by none of the arms and nothing after.
+  const ast::MatchStmt *match = nullptr;
+  for (const auto &[stmts, i] : StmtCursor) {
+    if (const auto *m = ast::dyn_cast<ast::MatchStmt>((*stmts)[i]);
+        m && m->getSubject() == subject)
+      match = m;
+    for (size_t j = i + 1; j < stmts->size(); ++j)
+      if (detail::stmtMentions((*stmts)[j], name))
+        return "";
+  }
+  if (!match)
+    return "";
+  for (const ast::MatchArm *arm : match->getArms())
+    if (arm->getBody() && detail::stmtMentions(arm->getBody(), name))
+      return "";
+  return name;
+}
+
 bool Sema::reportReturnedError(const ast::ReturnStmt *node, ast::Type *valTy) {
   auto *rf = CurrentReturnType
                  ? ast::dyn_cast<ast::FallibleType>(CurrentReturnType)
@@ -1577,6 +1615,44 @@ bool Sema::reportReturnedError(const ast::ReturnStmt *node, ast::Type *valTy) {
                                                : "'" + typeName(valTy) + "'") +
            " (" + (written.empty() || !place ? "it" : "'" + written + "'") +
            " cannot be raised as it is)";
+  // The statements the advice gives, where it gives any.
+  std::string code = operand.empty() ? "" : "raise " + operand + ";";
+  // A borrow of what the function owns is ended instead, so the error
+  // itself is raised: a `match` binding's subject is moved by `match move`,
+  // and a tuple's element is taken out by destructuring the tuple.
+  if (const auto *id = ast::dyn_cast<ast::Identifier>(value); borrowed && id) {
+    const std::string subject = movableMatchSubject(id->getName());
+    if (!subject.empty()) {
+      what = "'" + id->getName() + "' borrows from '" + subject +
+             "'; match with 'match move " + subject + "' and raise it";
+      code = "raise " + id->getName() + ";";
+    }
+  } else if (const auto *ti = ast::dyn_cast<ast::TupleIndexExpr>(value);
+             borrowed && ti) {
+    const auto *tuple = ast::dyn_cast<ast::Identifier>(ti->getTuple());
+    const ast::Type *tupleTy =
+        tuple ? const_cast<ast::Identifier *>(tuple)->getResolvedType()
+              : nullptr;
+    if (const auto *qt =
+            tupleTy ? ast::dyn_cast<ast::QualifiedType>(tupleTy) : nullptr)
+      tupleTy = qt->getInnerType();
+    const auto *tt = tupleTy ? ast::dyn_cast<ast::TupleType>(tupleTy) : nullptr;
+    if (tt && isOwnedBinder(tuple) && !qualifierOf(tuple).isSharedForm()) {
+      // A name nothing in scope has: `e`, else `e2`, `e3`, ...
+      std::string fresh = "e";
+      for (int n = 2; CurrentScope->findOwner(fresh) ||
+                      isTypeNameForVariable(fresh) || lookupFunction(fresh);
+           ++n)
+        fresh = "e" + std::to_string(n);
+      std::string targets;
+      for (size_t i = 0; i < tt->getArity(); ++i)
+        targets +=
+            (i ? ", " : "") + (i == ti->getIndex() ? fresh : std::string("_"));
+      what = "'" + placeText(value) + "' is part of '" + tuple->getName() +
+             "'; take it out and raise it";
+      code = targets + " = move " + tuple->getName() + "; raise " + fresh + ";";
+    }
+  }
   // A written `return` starts with its keyword; a `=> e` body's does not.
   bool arrowBody = false;
   if (const std::vector<std::string> *lines = Diags.getSourceLines()) {
@@ -1596,8 +1672,8 @@ bool Sema::reportReturnedError(const ast::ReturnStmt *node, ast::Type *valTy) {
     }
   }
   if (!arrowBody) {
-    if (!operand.empty())
-      msg += ": " + what + ", 'raise " + operand + ";'";
+    if (!code.empty())
+      msg += ": " + what + ", '" + code + "'";
     else if (copy)
       msg += ": " + what + ", made with 'clone()'";
     else if (borrowed)
@@ -1627,8 +1703,8 @@ bool Sema::reportReturnedError(const ast::ReturnStmt *node, ast::Type *valTy) {
              ? "method"
              : "function";
   msg += " with a block";
-  if (!decl.empty() && !operand.empty())
-    msg += ", '" + decl + " { raise " + operand + "; }'";
+  if (!decl.empty() && !code.empty())
+    msg += ", '" + decl + " { " + code + " }'";
   error(node->getLocation(), msg);
   return true;
 }

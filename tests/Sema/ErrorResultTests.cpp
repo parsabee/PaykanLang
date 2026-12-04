@@ -837,6 +837,202 @@ fn main() -> int { return 0; }
 )pkn"));
 }
 
+TEST(ErrorResult, ABorrowOfWhatTheFunctionOwnsIsAdvisedAMove) {
+  // A `match` binding borrows its subject; where the function owns the
+  // subject and nothing uses it after the `match` (or in its arms, or on a
+  // loop's next iteration), `match move` binds the error owned and it is
+  // raised as it is.  A tuple's element is taken out of a tuple the
+  // function owns by destructuring it.  Any other borrow keeps its advice.
+  const char *decls = R"pkn(class D is Raisable & Cloneable {
+  view fn message() -> Str => "D";
+}
+errors AB = A | B;
+fn fab2() -> int ! AB { raise B(); }
+fn see(r: view int ! A) { }
+)pkn";
+  const char *moved = "'A' is an error of 'int ! A': 'e' borrows from 'r'; "
+                      "match with 'match move r' and raise it, 'raise e;'";
+  const char *fromO = "'A' is an error of 'int ! A': 'a' borrows from 'o'; "
+                      "match with 'match move o' and raise it, 'raise a;'";
+  const char *fresh = "'A' is an error of 'int ! A': raise a new 'A' ('e' "
+                      "cannot be raised as it is)";
+  expectErrors(check(std::string(decls) + R"pkn(class H {
+  r: int ! A;
+  fn param(q: int ! A) -> int ! A {
+    match q { n: int { return n; } e: A { return e; } }
+  }
+  fn field() -> int ! A {
+    match self.r { n: int { return n; } e: A { return e; } }
+  }
+}
+fn local() -> int ! A {
+  let r = fa();
+  match r { n: int { return n; } e: A { return e; } }
+}
+fn set() -> int ! AB {
+  r = fab2();
+  match r { n: int { return n; } e: AB { return e; } }
+}
+fn rest() -> int ! A {
+  r = fa();
+  match r { n: int { return n; } e: _ { return e; } }
+}
+fn copyable(r: int ! D) -> int ! D {
+  match r { n: int { return n; } e: D { return e; } }
+}
+fn optional(o: A?) -> int ! A {
+  match o { a: A { return a; } None { return 0; } }
+}
+fn down(o: Obj) -> int ! A {
+  match o { a: A { return a; } _ { return 0; } }
+}
+fn inner(c: bool) -> int ! A {
+  r = fa();
+  if c {
+    match r { n: int { return n; } e: A { if c { return e; } } }
+  }
+  return 0;
+}
+fn renewed() -> int ! A {
+  for i in 0..2 {
+    r = fa();
+    match r { n: int { see(fa()); } e: A { return e; } }
+  }
+  return 0;
+}
+fn lambda() -> int {
+  for i in 0..2 {
+    l = fn(r: int ! A) -> int ! A {
+      match r { n: int { return n; } e: A { return e; } }
+    };
+  }
+  return 0;
+}
+fn borrowed(r: view int ! A) -> int ! A {
+  match r { n: int { return n; } e: A { return e; } }
+}
+fn after() -> int ! A {
+  r = fa();
+  match r { n: int { see(fa()); } e: A { return e; } }
+  see(r);
+  return 1;
+}
+fn inArm() -> int ! A {
+  r = fa();
+  match r { n: int { see(r); return n; } e: A { return e; } }
+}
+fn loop() -> int ! A {
+  r = fa();
+  for i in 0..2 {
+    match r { n: int { see(fa()); } e: A { return e; } }
+  }
+  return 0;
+}
+fn copied(r: view int ! D) -> int ! D {
+  match r { n: int { return n; } e: D { return e; } }
+}
+fn pair(p: (A, int)) -> int ! A { return p.0; }
+fn triple() -> int ! A {
+  let p = (1, A(), "s");
+  return p.1;
+}
+fn named(e: int, p: (A, int)) -> int ! A { return p.0; }
+fn arrow(p: (D, int)) -> int ! D => p.0;
+fn lent(p: view (A, int)) -> int ! A { return p.0; }
+fn main() -> int { return 0; }
+)pkn"),
+               {"'A' is an error of 'int ! A': 'e' borrows from 'q'; match "
+                "with 'match move q' and raise it, 'raise e;'",
+                fresh,
+                moved,
+                "'A | B' holds an error of 'int ! A | B': 'e' borrows from "
+                "'r'; match with 'match move r' and raise it, 'raise e;'",
+                moved,
+                "'D' is an error of 'int ! D': 'e' borrows from 'r'; match "
+                "with 'match move r' and raise it, 'raise e;'",
+                fromO,
+                fromO,
+                moved,
+                moved,
+                moved,
+                fresh,
+                fresh,
+                fresh,
+                fresh,
+                "'D' is an error of 'int ! D': raise a copy of it, 'raise "
+                "e.clone();'",
+                "'A' is an error of 'int ! A': 'p.0' is part of 'p'; take it "
+                "out and raise it, 'e, _ = move p; raise e;'",
+                "'A' is an error of 'int ! A': 'p.1' is part of 'p'; take it "
+                "out and raise it, '_, e, _ = move p; raise e;'",
+                "'A' is an error of 'int ! A': 'p.0' is part of 'p'; take it "
+                "out and raise it, 'e2, _ = move p; raise e2;'",
+                "'D' is an error of 'int ! D': 'p.0' is part of 'p'; take it "
+                "out and raise it, which is a statement: write the function "
+                "with a block, 'fn arrow(p: (D, int)) -> int ! D { e, _ = "
+                "move p; raise e; }'",
+                "'A' is an error of 'int ! A': raise a new 'A' ('p.0' cannot "
+                "be raised as it is)"});
+  // Applied literally, each advice that gives code compiles.
+  expectOk(check(std::string(decls) + R"pkn(class H {
+  fn param(q: int ! A) -> int ! A {
+    match move q { n: int { return n; } e: A { raise e; } }
+  }
+}
+fn local() -> int ! A {
+  let r = fa();
+  match move r { n: int { return n; } e: A { raise e; } }
+}
+fn set() -> int ! AB {
+  r = fab2();
+  match move r { n: int { return n; } e: AB { raise e; } }
+}
+fn rest() -> int ! A {
+  r = fa();
+  match move r { n: int { return n; } e: _ { raise e; } }
+}
+fn copyable(r: int ! D) -> int ! D {
+  match move r { n: int { return n; } e: D { raise e; } }
+}
+fn optional(o: A?) -> int ! A {
+  match move o { a: A { raise a; } None { return 0; } }
+}
+fn down(o: Obj) -> int ! A {
+  match move o { a: A { raise a; } _ { return 0; } }
+}
+fn inner(c: bool) -> int ! A {
+  r = fa();
+  if c {
+    match move r { n: int { return n; } e: A { if c { raise e; } } }
+  }
+  return 0;
+}
+fn renewed() -> int ! A {
+  for i in 0..2 {
+    r = fa();
+    match move r { n: int { see(fa()); } e: A { raise e; } }
+  }
+  return 0;
+}
+fn lambda() -> int {
+  for i in 0..2 {
+    l = fn(r: int ! A) -> int ! A {
+      match move r { n: int { return n; } e: A { raise e; } }
+    };
+  }
+  return 0;
+}
+fn pair(p: (A, int)) -> int ! A { e, _ = move p; raise e; }
+fn triple() -> int ! A {
+  let p = (1, A(), "s");
+  _, e, _ = move p; raise e;
+}
+fn named(e: int, p: (A, int)) -> int ! A { e2, _ = move p; raise e2; }
+fn arrow(p: (D, int)) -> int ! D { e, _ = move p; raise e; }
+fn main() -> int { return 0; }
+)pkn"));
+}
+
 TEST(ErrorResult, AnOptionalConvertsOnlyAPresentValue) {
   // A value or an error into the optional of a result or a set value is
   // its present value, converted; an optional into one converts only to

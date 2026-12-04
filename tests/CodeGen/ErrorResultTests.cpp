@@ -2039,3 +2039,52 @@ fn main() -> int {
             "value, error N2, value\nvalue, error N2\nvalue N1, error\n"
             "value, error\n");
 }
+
+TEST(ErrorResultCodeGen, AnErrorMovedOutOfAMatchOrATupleIsRaised) {
+  // The advice for a borrow returned into a result, applied: `match move`
+  // owns the subject's error and raises it, and destructuring takes an
+  // element out of a tuple to raise it.  Each error dies once, where it is
+  // handled; the value beside it dies where the tuple is taken apart.
+  EXPECT_EQ(run(R"pkn(class Note is Raisable { text: Str; }
+impl Note { view fn message() -> Str => self.text.clone(); }
+fn make(fail: bool) -> int ! Note {
+  if fail { raise Note("from make"); }
+  return 1;
+}
+fn pass(r: int ! Note) -> int ! Note {
+  match move r { n: int { return n + 1; } e: Note { raise e; } }
+}
+fn local(fail: bool) -> int ! Note | A {
+  r = make(fail);
+  match move r { n: int { return n + 2; } e: _ { raise e; } }
+}
+fn first(p: (Note, Str)) -> int ! Note { e, _ = move p; raise e; }
+fn second(c: bool) -> int ! Note {
+  p = (1, Note("from a tuple"), "beside");
+  if c {
+    _, e, _ = move p;
+    raise e;
+  }
+  return p.0;
+}
+fn show(r: int ! Note | A) {
+  match r {
+    n: int { io::println("value " + Str(n)); }
+    e: _ { io::println("error " + e.message()); }
+  }
+}
+fn main() -> int {
+  show(pass(make(False)));
+  show(pass(make(True)));
+  show(local(False));
+  show(local(True));
+  show(first((Note("first"), "s")));
+  show(second(True));
+  show(second(False));
+  return 0;
+}
+)pkn",
+                "moved out"),
+            "value 2\nerror from make\nvalue 3\nerror from make\n"
+            "error first\nerror from a tuple\nvalue 1\n");
+}
