@@ -1,12 +1,12 @@
 // 89 — names a template's own type parameters leave free
 // Exercises: a template's declarations and bodies checked with its own type
 //            parameters (docs/language/13-generics.md, "Type Parameters Are
-//            Types").  An `implement` block's names are its own: in `implement R<U>`
+//            Types").  An `impl` block's names are its own: in `impl R<U>`
 //            the class's `T` is an ordinary name, a method's parameter, which
 //            its body assigns, and a parameter of a `static fn`; a struct's
 //            too.  A template instantiated in another generic body keeps a
 //            field and a parameter named like that body's type parameter.
-//            `implement R<U>` was checked with the class's `T` (`'T' is a type name
+//            `impl R<U>` was checked with the class's `T` (`'T' is a type name
 //            and cannot be used as a variable`), and `g<int>` inside
 //            `outer<T>` was the same error for its parameter.
 // expect-stdout: 3 2 4
@@ -19,7 +19,7 @@ class R<T> {
   v: T;
 }
 
-implement R<U> {
+impl R<U> {
   fn __init__(v: U)              { self.v = move v; }
   view fn bump(T: int) -> int    { T = T + 1; return T; }
   static fn twice(T: int) -> int { return 2 * T; }
@@ -30,7 +30,7 @@ struct Q<T> {
   v: T;
 }
 
-implement Q<U> {
+impl Q<U> {
   view fn plus(T: int) -> int { return T + 1; }
 }
 

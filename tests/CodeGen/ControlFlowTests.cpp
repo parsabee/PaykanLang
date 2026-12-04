@@ -476,7 +476,7 @@ TEST(ControlFlow, WhileTrueLeftOnlyByReturn) {
       }
     }
     class C { k: int; }
-    implement C {
+    impl C {
       view fn above(n: int) -> int { while True { if n > self.k { return n; } n += 1; } }
     }
     fn main() -> int {

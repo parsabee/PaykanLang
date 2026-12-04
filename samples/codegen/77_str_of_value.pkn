@@ -25,7 +25,7 @@ class Point {
   }
 }
 
-class Named extends Point {
+class Named extn Point {
   name: Str;
 }
 

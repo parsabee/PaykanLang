@@ -39,7 +39,7 @@ TEST(Class, InitStoresIntField) {
       count: int;
     }
 
-    implement Counter {
+    impl Counter {
       fn __init__(n: int) {
         self.count = n;
       }
@@ -76,10 +76,10 @@ TEST(Class, DefaultInitChainsAndStoresEveryField) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     class Vehicle { speed: int; }
-    implement Vehicle { fn __init__(s: int) { self.speed = s * 10; } }
-    class Car extends Vehicle { name: Str; }
+    impl Vehicle { fn __init__(s: int) { self.speed = s * 10; } }
+    class Car extn Vehicle { name: Str; }
     class Node { label: Str; next: Node?; }
-    class Bag extends Car { xs: int[2]; pair: (int, Str); n: int?; }
+    class Bag extn Car { xs: int[2]; pair: (int, Str); n: int?; }
     class Box<T> { v: T; }
     fn main() -> int {
       c = Car(5, "car");
@@ -130,7 +130,7 @@ TEST(Class, MultipleIntFields) {
       c: int;
     }
 
-    implement Triple {
+    impl Triple {
       fn __init__(x: int, y: int, z: int) {
         self.a = x;
         self.b = y;
@@ -155,7 +155,7 @@ TEST(Class, StrField) {
       msg: Str;
     }
 
-    implement Greeter {
+    impl Greeter {
       fn __init__(s: Str) {
         self.msg = move s;
       }
@@ -177,7 +177,7 @@ TEST(Class, FieldReassign) {
       fn set(v: int) { self.val = v; }
     }
 
-    implement Mutable {
+    impl Mutable {
       fn __init__(v: int) { self.val = v; }
     }
   )",
@@ -200,7 +200,7 @@ TEST(Class, MethodReturnsField) {
       view fn get() -> int { return self.x; }
     }
 
-    implement Foo {
+    impl Foo {
       fn __init__(v: int) { self.x = v; }
     }
   )",
@@ -239,7 +239,7 @@ TEST(Class, MethodComputed) {
       view fn area() -> int { return self.w * self.h; }
     }
 
-    implement Rect {
+    impl Rect {
       fn __init__(w: int, h: int) { self.w = w; self.h = h; }
     }
   )",
@@ -258,7 +258,7 @@ TEST(Class, TwoInstancesIndependent) {
       n: int;
     }
 
-    implement Val {
+    impl Val {
       fn __init__(v: int) { self.n = v; }
     }
   )",
@@ -281,12 +281,12 @@ TEST(Class, InheritedField) {
       name: Str;
     }
 
-    implement Animal {
+    impl Animal {
       fn __init__(n: Str) { self.name = move n; }
     }
-    class Dog extends Animal;
+    class Dog extn Animal;
 
-    implement Dog {
+    impl Dog {
       fn __init__(n: Str) { __super__(move n); }
     }
   )",
@@ -305,14 +305,14 @@ TEST(Class, SubclassOwnField) {
       x: int;
     }
 
-    implement Base {
+    impl Base {
       fn __init__(v: int) { self.x = v; }
     }
-    class Child extends Base {
+    class Child extn Base {
       y: int;
     }
 
-    implement Child {
+    impl Child {
       fn __init__(v: int, w: int) {
         __super__(v);
         self.y = w;
@@ -334,7 +334,7 @@ TEST(Class, MethodOverride) {
     class Shape {
       view fn describe() -> Str { return "shape"; }
     }
-    class Circle extends Shape {
+    class Circle extn Shape {
       view fn describe() -> Str { return "circle"; }
     }
   )",
@@ -353,14 +353,14 @@ TEST(Class, SuperInit) {
       speed: int;
     }
 
-    implement Vehicle {
+    impl Vehicle {
       fn __init__(s: int) { self.speed = s; }
     }
-    class Car extends Vehicle {
+    class Car extn Vehicle {
       brand: Str;
     }
 
-    implement Car {
+    impl Car {
       fn __init__(s: int, b: Str) {
         __super__(s);
         self.brand = move b;
@@ -383,17 +383,17 @@ TEST(Class, ThreeLevelInheritance) {
       val: int;
     }
 
-    implement A {
+    impl A {
       fn __init__(v: int) { self.val = v; }
     }
-    class B extends A;
+    class B extn A;
 
-    implement B {
+    impl B {
       fn __init__(v: int) { __super__(v); }
     }
-    class C extends B;
+    class C extn B;
 
-    implement C {
+    impl C {
       fn __init__(v: int) { __super__(v); }
     }
   )",
@@ -413,12 +413,12 @@ TEST(Class, InheritedMethod) {
       view fn doubled() -> int { return self.n * 2; }
     }
 
-    implement Base {
+    impl Base {
       fn __init__(v: int) { self.n = v; }
     }
-    class Sub extends Base;
+    class Sub extn Base;
 
-    implement Sub {
+    impl Sub {
       fn __init__(v: int) { __super__(v); }
     }
   )",
@@ -439,7 +439,7 @@ TEST(Class, PassToFunction) {
       v: int;
     }
 
-    implement Num {
+    impl Num {
       fn __init__(x: int) { self.v = x; }
     }
     fn show(n: Num) {
@@ -462,7 +462,7 @@ TEST(Class, ReturnClassFromFunction) {
       b: int;
     }
 
-    implement Pair {
+    impl Pair {
       fn __init__(x: int, y: int) { self.a = x; self.b = y; }
     }
     fn makePair(x: int, y: int) -> Pair {
@@ -533,35 +533,35 @@ static const std::string kMatchHierarchy = R"(
     view fn speak() -> Str { return "..."; }
   }
 
-  implement Animal {
+  impl Animal {
     fn __init__() {}
   }
-  class Dog extends Animal {
+  class Dog extn Animal {
     view fn speak() -> Str { return "Woof"; }
   }
 
-  implement Dog {
+  impl Dog {
     fn __init__() { __super__(); }
   }
-  class Cat extends Animal {
+  class Cat extn Animal {
     view fn speak() -> Str { return "Meow"; }
   }
 
-  implement Cat {
+  impl Cat {
     fn __init__() { __super__(); }
   }
-  class Bird extends Animal {
+  class Bird extn Animal {
     view fn speak() -> Str { return "Tweet"; }
   }
 
-  implement Bird {
+  impl Bird {
     fn __init__() { __super__(); }
   }
-  class Labrador extends Dog {
+  class Labrador extn Dog {
     name: Str;
   }
 
-  implement Labrador {
+  impl Labrador {
     fn __init__() { __super__(); self.name = "Rex"; }
   }
 )";
@@ -625,13 +625,13 @@ TEST(MatchCodeGen, WildcardOnly) {
 TEST(MatchCodeGen, BindingIntField) {
   auto r = compileAndRun(withFns(R"(
     class Shape;
-    implement Shape { fn __init__() {} }
-    class Rect extends Shape {
+    impl Shape { fn __init__() {} }
+    class Rect extn Shape {
       w: int;
       h: int;
     }
 
-    implement Rect {
+    impl Rect {
       fn __init__(a: int, b: int) { __super__(); self.w = a; self.h = b; }
     }
   )",
@@ -746,12 +746,12 @@ TEST(MatchCodeGen, MultipleMatchStmts) {
 TEST(MatchCodeGen, ControlFlowInArm) {
   auto r = compileAndRun(withFns(R"(
     class Node;
-    implement Node { fn __init__() {} }
-    class Leaf extends Node {
+    impl Node { fn __init__() {} }
+    class Leaf extn Node {
       val: int;
     }
 
-    implement Leaf {
+    impl Leaf {
       fn __init__(v: int) { __super__(); self.val = v; }
     }
   )",
@@ -800,11 +800,11 @@ TEST(MatchCodeGen, SubjectIsCallExpr) {
 TEST(MatchCodeGen, DeepInheritanceExactType) {
   auto r = compileAndRun(withFns(R"(
     class A;
-    implement A { fn __init__() {} }
-    class B extends A;
-    implement B { fn __init__() { __super__(); } }
-    class C extends B;
-    implement C { fn __init__() { __super__(); } }
+    impl A { fn __init__() {} }
+    class B extn A;
+    impl B { fn __init__() { __super__(); } }
+    class C extn B;
+    impl C { fn __init__() { __super__(); } }
   )",
                                  R"(
     x: A = A();
@@ -978,7 +978,7 @@ TEST(Class, MethodCallsFreeFunctionDefinedBefore) {
                     "class C {\n"
                     "  view fn get() -> int { return helper(); }\n"
                     "}\n"
-                    "implement C {\n"
+                    "impl C {\n"
                     "  fn __init__() {}\n"
                     "}\n" +
                     wrapMain("c: C = C();\n  io::println(Str<int>(c.get()));"));
@@ -991,7 +991,7 @@ TEST(Class, MethodCallsFreeFunctionDefinedAfter) {
       compileAndRun("class C {\n"
                     "  view fn get() -> int { return helper(); }\n"
                     "}\n"
-                    "implement C {\n"
+                    "impl C {\n"
                     "  fn __init__() {}\n"
                     "}\n"
                     "fn helper() -> int { return 42; }\n" +
@@ -1008,7 +1008,7 @@ TEST(Class, MethodCallsFreeFunctionDefinedAfter) {
 TEST(Class, DefaultEqualsIsIdentity) {
   auto r = compileAndRun(withFns(R"(
     class Box { v: int; }
-    implement Box { fn __init__(x: int) { self.v = x; } }
+    impl Box { fn __init__(x: int) { self.v = x; } }
   )",
                                  R"(
     b: Box = Box(5);
@@ -1041,7 +1041,7 @@ TEST(Class, CallTemporaryEqualsNone) {
 TEST(Class, CallTemporaryNotEqualsNone) {
   auto r = compileAndRun(R"(import ::io;
     class Thing { n: int; }
-    implement Thing { fn __init__(x: int) { self.n = x; } }
+    impl Thing { fn __init__(x: int) { self.n = x; } }
     fn process() -> Obj? { return Thing(5); }
     fn main() -> int {
       if process() != None { io::println("something"); } else { io::println("none"); }
@@ -1098,7 +1098,7 @@ TEST(Class, EqualsOperatorUsesOverrideWithSelfMatch) {
       }
     }
 
-    implement Money {
+    impl Money {
       fn __init__(c: int) { self.cents = c; }
     }
     fn main() -> int {
@@ -1126,7 +1126,7 @@ TEST(Class, MethodMatchesOwnType) {
       }
     }
 
-    implement Node {
+    impl Node {
       fn __init__(x: int) { self.v = x; }
     }
     fn main() -> int {
@@ -1148,7 +1148,7 @@ TEST(Class, EqualsOverrideDispatched) {
       view fn equals(o: Obj) -> bool { return True; }
     }
 
-    implement Always {
+    impl Always {
       fn __init__(x: int) { self.v = x; }
     }
   )",
@@ -1248,7 +1248,7 @@ TEST(Class, FieldsOfAConditionalReceiver) {
 // `__deinit__` runs once when the object is destroyed, whatever the type
 // of its last reference: the class's own, then each superclass's, while
 // every field is still alive; a class that declares none runs its
-// superclass's.  One in an `implement` block and one of a generic class are the
+// superclass's.  One in an `impl` block and one of a generic class are the
 // same.
 TEST(Class, DeinitRunsOwnThenEachSuperclasss) {
   LeakGuard g;
@@ -1267,8 +1267,8 @@ class Base {
                 Str(self.area()));
   }
 }
-class Mid extends Base { m: int; }
-class Leaf extends Mid {
+class Mid extn Base { m: int; }
+class Leaf extn Mid {
   fn area() -> int { return self.m * 2; }
   fn __deinit__() {
     self.n = self.n + 1;
@@ -1276,7 +1276,7 @@ class Leaf extends Mid {
   }
 }
 class Box<T> { v: T; }
-implement Box<T> { fn __deinit__() { io::println("box"); } }
+impl Box<T> { fn __deinit__() { io::println("box"); } }
 fn make() -> Base { return Leaf(Res("a"), 1, 2); }
 fn main() -> int {
   let b = make();
@@ -1419,56 +1419,56 @@ fn main() -> int {
   g.expectNoLeaks("DeinitMayReplaceWhatACallerReads");
 }
 
-// `extends` names a superclass in a class's header only: elsewhere it is an
+// `extn` names a superclass in a class's header only: elsewhere it is an
 // ordinary name, of a field, a method, a parameter and a local, in the same
 // program as headers that use it (docs/grammar.md section 4).
-TEST(Class, ExtendsIsAWordOfTheHeaderOnly) {
+TEST(Class, ExtnIsAWordOfTheHeaderOnly) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
 trait Named { view fn name() -> Str; }
-class Animal { extends: int; }
-implement Animal {
-  view fn extends() -> int => self.extends + 1;
+class Animal { extn: int; }
+impl Animal {
+  view fn extn() -> int => self.extn + 1;
 }
-class Dog extends Animal is Named {
+class Dog extn Animal is Named {
   view fn name() -> Str => "dog";
 }
-final class Puppy extends Dog;
-fn twice(extends: int) -> int {
-  let extends2 = extends * 2;
-  return extends2;
+final class Puppy extn Dog;
+fn twice(extn: int) -> int {
+  let extn2 = extn * 2;
+  return extn2;
 }
 fn main() -> int {
-  let extends = 20;
-  p = Puppy(extends);
-  io::println(p.name() + " " + Str(p.extends) + " " + Str(p.extends()) + " " +
-              Str(twice(extends)));
+  let extn = 20;
+  p = Puppy(extn);
+  io::println(p.name() + " " + Str(p.extn) + " " + Str(p.extn()) + " " +
+              Str(twice(extn)));
   return 0;
 }
 )");
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
   EXPECT_EQ(r.StdOut, "dog 20 21 40\n");
-  g.expectNoLeaks("ExtendsIsAWordOfTheHeaderOnly");
+  g.expectNoLeaks("ExtnIsAWordOfTheHeaderOnly");
 }
 
-// `implement` spells a block where a declaration starts and is a name
-// everywhere else, and `impl` is a name: a field, a method, a parameter, a
+// `impl` spells a block where a declaration starts and is a name
+// everywhere else, and `implement` is a name: a field, a method, a parameter, a
 // local and a function, beside blocks of every form (inherent, of a trait,
 // without a body, bounded, with a generic method).
-TEST(Class, ImplementIsAWordWhereADeclarationStartsOnly) {
+TEST(Class, ImplIsAWordWhereADeclarationStartsOnly) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
 trait Named { view fn name() -> Str; }
 class Tool { implement: int; impl: int; }
-implement Tool {
+impl Tool {
   view fn implement() -> int => self.implement + self.impl;
   view fn impl<U is Copyable>(u: U) -> (U, U) => (u, u);
 }
 class Gadget { n: int; }
-implement Named for Gadget { view fn name() -> Str => "gadget " + Str(self.n); }
-implement Cloneable for Gadget;
+impl Named for Gadget { view fn name() -> Str => "gadget " + Str(self.n); }
+impl Cloneable for Gadget;
 class Box<T> { v: T; }
-implement Box<T is Copyable> { view fn get() -> T => self.v; }
+impl Box<T is Copyable> { view fn get() -> T => self.v; }
 fn implement(impl: int) -> int {
   let implement2 = impl * 2;
   return implement2;
@@ -1484,5 +1484,5 @@ fn main() -> int {
 )");
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
   EXPECT_EQ(r.StdOut, "7 gadget 5 24 8\n");
-  g.expectNoLeaks("ImplementIsAWordWhereADeclarationStartsOnly");
+  g.expectNoLeaks("ImplIsAWordWhereADeclarationStartsOnly");
 }

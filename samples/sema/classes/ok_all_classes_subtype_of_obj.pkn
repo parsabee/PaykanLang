@@ -4,13 +4,13 @@ class Shape {
   view fn area() -> int { return 0; }
 }
 
-class Circle extends Shape {
+class Circle extn Shape {
   radius: int;
 
   view fn area() -> int { return self.radius; }
 }
 
-implement Circle {
+impl Circle {
   fn __init__(r: int) { self.radius = r; }
 }
 

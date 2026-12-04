@@ -8,6 +8,6 @@ class Point {
                        { return "(" + Str(self.x) + "," + Str(self.y) + ")"; }
 }
 
-implement Point {
+impl Point {
   fn __init__(x: int, y: int) { self.x = x; self.y = y; }
 }

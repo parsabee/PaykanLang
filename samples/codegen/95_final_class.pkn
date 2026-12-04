@@ -22,13 +22,13 @@ class Node {
   view fn toString() -> Str { return "Node(" + self.label + ")"; }
 }
 
-final class Word extends Node {
+final class Word extn Node {
   n: int;
 
   view fn toString() -> Str { return "Word(" + self.label + ")"; }
 }
 
-implement Word {
+impl Word {
   fn __init__(label: Str) { __super__(move label); self.n = self.label.len(); }
 }
 

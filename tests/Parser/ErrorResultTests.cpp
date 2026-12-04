@@ -440,11 +440,11 @@ TEST(ErrorResult, RaiseIsAStatement) {
   EXPECT_EQ(fn, "1:18: 'raise' is a statement: write the function with a "
                 "block, 'fn f() -> ! E { raise E(1); }'");
   EXPECT_TRUE(parse(quoted(fn, "block, ") + "\n").Ok);
-  const std::string method = firstError(
-      "implement K { static fn mk(n: int) -> int ! E => raise E(n); }\n");
-  EXPECT_EQ(method, "1:50: 'raise' is a statement: write the method with a "
+  const std::string method =
+      firstError("impl K { static fn mk(n: int) -> int ! E => raise E(n); }\n");
+  EXPECT_EQ(method, "1:45: 'raise' is a statement: write the method with a "
                     "block, 'static fn mk(n: int) -> int ! E { raise E(n); }'");
-  EXPECT_TRUE(parse("implement K { " + quoted(method, "block, ") + " }\n").Ok);
+  EXPECT_TRUE(parse("impl K { " + quoted(method, "block, ") + " }\n").Ok);
   EXPECT_EQ(firstError("fn f() => raise E(1);\n"),
             "1:11: 'raise' is a statement: write the function with a block "
             "and its result type");
@@ -548,11 +548,10 @@ TEST(ErrorResult, ErrorsDeclarations) {
             "1:16: an error set's member is the name of an error type, not "
             "'shared B'");
   // Anything else at the top level names `errors` among the declarations.
-  EXPECT_EQ(
-      firstError("let x = 1;\n"),
-      "1:1: unexpected 'let'; expected 'import', 'class', 'struct', "
-      "'enum', 'trait', 'implement', 'fn', 'native' or 'errors' at top level "
-      "('let' only starts a local declaration: 'let x = 1;')");
+  EXPECT_EQ(firstError("let x = 1;\n"),
+            "1:1: unexpected 'let'; expected 'import', 'class', 'struct', "
+            "'enum', 'trait', 'impl', 'fn', 'native' or 'errors' at top level "
+            "('let' only starts a local declaration: 'let x = 1;')");
   // Not inside a function.
   EXPECT_FALSE(parse("fn f() { errors X = A; }\n").Ok);
 }

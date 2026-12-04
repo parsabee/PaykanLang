@@ -13,13 +13,13 @@
 import ::io;
 import geometry::shapes;
 
-class Triangle extends shapes::Polygon {
+class Triangle extn shapes::Polygon {
   b: float;
   h: float;
   view fn area() -> float { return self.b * self.h / 2.0; }
 }
 
-implement Triangle {
+impl Triangle {
   fn __init__(name: Str, b: float, h: float) {
     __super__(move name, 3);
     self.b = b;
@@ -28,7 +28,7 @@ implement Triangle {
 }
 
 // Only roughly a circle: pi is 3 here.
-class Circle extends shapes::Shape {
+class Circle extn shapes::Shape {
   r: float;
   view fn area() -> float { return 3.0 * self.r * self.r; }
   view fn kind() -> Str   { return "circle"; }

@@ -16,7 +16,7 @@ type-checking (no codegen or JIT execution).
 | `generics/` | Generic classes / functions: instantiation, inference, diagnostics |
 | `optionals/` | Optional types `T?` — `None`, widening, unwrapping with `match`, optional fields and arrays of optionals |
 | `tuples/`  | Tuple types, literals, `.N` access, destructuring, immutability |
-| `structs/` | `struct` declarations, fields assigned in place, `implement` blocks, nominal typing, the `let` / `view` / `inout` rules, generic structs, what is not supported yet |
+| `structs/` | `struct` declarations, fields assigned in place, `impl` blocks, nominal typing, the `let` / `view` / `inout` rules, generic structs, what is not supported yet |
 | `lambdas/` | Function types `(T) -> R`, lambdas and their captures, named functions as values, calls through function values |
 | `visibility/` | Private members: `__` fields and methods reachable only from their type's methods, `_` functions and types private to their module and kept out of public signatures |
 | `conversions/` | Conversion constructors `Target<Source>(value)`: the supported pairs, result types |

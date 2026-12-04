@@ -6,12 +6,12 @@ class Shape {
   view fn area() -> float;
 }
 
-class Square extends Shape {
+class Square extn Shape {
   side: float;
   view fn area() -> float { return self.side * self.side; }
 }
 
-class Tile extends Square {
+class Tile extn Square {
   view fn area() -> float;
 }
 

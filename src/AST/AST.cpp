@@ -1294,7 +1294,7 @@ std::vector<ImplDecl *> listImpls(ASTContext &ctx,
     } else {
       return; // an enum has no blocks
     }
-    // An `implement ... for` block of the type, bounded or not (Sema reports a
+    // An `impl ... for` block of the type, bounded or not (Sema reports a
     // bounded one: the entry would declare the trait for every instance).
     const std::vector<Type *> &list = traitListOf(d);
     const std::vector<bool> repeated = repeatedEntries(ctx, list, *params);

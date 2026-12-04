@@ -177,7 +177,7 @@ TEST(Module, ClassInheritShortQualOk) {
             "class Shape { fn area() -> int { return 0; } }\n");
   auto main = writeFile(tmp, "main.pkn", R"(
 import shapes::base;
-class Circle extends base::Shape { fn area() -> int { return 1; } }
+class Circle extn base::Shape { fn area() -> int { return 1; } }
 fn main() -> int { return 0; }
 )");
   auto r = semaCheckFile(main, tmp);
@@ -192,7 +192,7 @@ TEST(Module, ClassInheritFullQualOk) {
             "class Shape { fn area() -> int { return 0; } }\n");
   auto main = writeFile(tmp, "main.pkn", R"(
 import shapes::base;
-class Circle extends shapes::base::Shape { fn area() -> int { return 1; } }
+class Circle extn shapes::base::Shape { fn area() -> int { return 1; } }
 fn main() -> int { return 0; }
 )");
   auto r = semaCheckFile(main, tmp);
@@ -207,7 +207,7 @@ TEST(Module, ClassInheritAliasOk) {
             "class Shape { fn area() -> int { return 0; } }\n");
   auto main = writeFile(tmp, "main.pkn", R"(
 import shapes::base as sh;
-class Circle extends sh::Shape { fn area() -> int { return 1; } }
+class Circle extn sh::Shape { fn area() -> int { return 1; } }
 fn main() -> int { return 0; }
 )");
   auto r = semaCheckFile(main, tmp);
@@ -338,7 +338,7 @@ TEST(Module, ClassInheritBadQualifierErr) {
   writeFile(tmp, "shapes/base.pkn", "class Shape;\n");
   auto main = writeFile(tmp, "main.pkn", R"(
 import shapes::base;
-class Circle extends shapes::Shape;
+class Circle extn shapes::Shape;
 fn main() -> int { return 0; }
 )");
   auto r = semaCheckFile(main, tmp);
@@ -367,7 +367,7 @@ static const char *const kPointModule =
     "  x: int; y: int;\n"
     "  view fn getX() -> int { return self.x; }\n"
     "}\n"
-    "implement Point {\n"
+    "impl Point {\n"
     "  fn __init__(x: int, y: int) { self.x = x; self.y = y; }\n"
     "}\n";
 
@@ -423,7 +423,7 @@ class Box {
   view fn x() -> int { return self.origin.getX(); }
 }
 
-implement Box {
+impl Box {
   fn __init__() { self.origin = point::Point(0, 0); }
 }
 fn main() -> int { b = Box(); return b.x(); }
@@ -612,7 +612,7 @@ class Widget {
   view fn tintName() -> Str { return color::name(self.tint); }
 }
 
-implement Widget {
+impl Widget {
   fn __init__(t: color::Color) { self.tint = t; }
 }
 fn makeBlue() -> Widget { return Widget(color::Color::Blue); }
@@ -676,8 +676,7 @@ fn main() -> int { return add(1) + math::add(1, 2); }
 TEST(Module, LocalFunctionNamedLikeImportedClassErr) {
   auto tmp = (paykan::test::tempDir() / "pkn_ms_fn_vs_impcls").string();
   std::filesystem::remove_all(tmp);
-  writeFile(tmp, "shapes.pkn",
-            "class Box;\nimplement Box { fn __init__() {} }\n");
+  writeFile(tmp, "shapes.pkn", "class Box;\nimpl Box { fn __init__() {} }\n");
   auto main = writeFile(tmp, "main.pkn", R"(
 import shapes;
 fn Box() -> int { return 0; }
@@ -858,7 +857,7 @@ TEST(Module, MissingModuleUsesAreSilent) {
   std::filesystem::remove_all(tmp);
   auto main = writeFile(tmp, "main.pkn", R"(import ::io;
 import lib::nothere;
-class Sub extends nothere::Base;
+class Sub extn nothere::Base;
 fn take(t: nothere::T) -> int { return 0; }
 fn main() -> int {
   n: int = nothere::f(1);
@@ -1025,10 +1024,10 @@ TEST(Module, TypeClashNamesModulesCanonically) {
   std::filesystem::remove_all(tmp);
   writeFile(tmp, "data/list.pkn",
             "class Node { v: int; }\n"
-            "implement Node { fn __init__() { self.v = 1; } }\n");
+            "impl Node { fn __init__() { self.v = 1; } }\n");
   writeFile(tmp, "data/tree.pkn",
             "class Node { l: int; }\n"
-            "implement Node { fn __init__() { self.l = 0; } }\n");
+            "impl Node { fn __init__() { self.l = 0; } }\n");
   auto main = writeFile(tmp, "main.pkn", R"(
 import data::list;
 import data::tree as t;

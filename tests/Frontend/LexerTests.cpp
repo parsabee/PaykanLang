@@ -146,18 +146,20 @@ TEST(Lexer, ErrorResultKeywords) {
   EXPECT_EQ(d.Lines[5], "1:32-1:33 NOT !");
 }
 
-// `impl` is no keyword, and `implement`, which spells a block, is a word
-// where a declaration starts only: both are identifiers, and so are `is`
-// and `extends`.
+// `impl`, which spells a block, is a word where a declaration starts
+// only, and `extn`, which names a superclass, a word of a class's header
+// only; `implement` and `extends` are no words at all: all are
+// identifiers, and so is `is`.
 TEST(Lexer, BlockAndHeaderWordsAreIdentifiers) {
-  auto d = dump("impl implement implements is extends");
-  ASSERT_EQ(d.Lines.size(), 6u);
+  auto d = dump("impl implement implements is extends extn");
+  ASSERT_EQ(d.Lines.size(), 7u);
   EXPECT_EQ(d.Lines[0], "1:1-1:5 IDENT impl");
   EXPECT_EQ(d.Lines[1], "1:6-1:15 IDENT implement");
   EXPECT_EQ(d.Lines[2], "1:16-1:26 IDENT implements");
   EXPECT_EQ(d.Lines[3], "1:27-1:29 IDENT is");
   EXPECT_EQ(d.Lines[4], "1:30-1:37 IDENT extends");
-  for (const char *w : {"impl", "implement", "is", "extends"}) {
+  EXPECT_EQ(d.Lines[5], "1:38-1:42 IDENT extn");
+  for (const char *w : {"impl", "implement", "is", "extends", "extn"}) {
     EXPECT_FALSE(paykan::frontend::isKeyword(w)) << w;
     EXPECT_TRUE(paykan::frontend::isIdentifier(w)) << w;
   }

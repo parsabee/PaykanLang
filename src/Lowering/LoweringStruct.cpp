@@ -167,7 +167,7 @@ void ModuleLowering::declareDroppedCopyMethods() {
       DroppedCopyFunctions.insert(symbol);
     }
   }
-  // A class copy's `implement` methods, the same way: `gen::Box<int>` made by a
+  // A class copy's `impl` methods, the same way: `gen::Box<int>` made by a
   // module that calls none of them has none in its file.
   for (ast::ClassDecl *cd : classes) {
     ast::ClassType *ct = ASTCtx.lookupClassType(cd->getName());

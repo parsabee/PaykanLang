@@ -14,7 +14,7 @@ class Holder<T is Copyable> {
   view fn peek() -> T { return self.b.get(); }
 }
 
-implement Holder<T> {
+impl Holder<T> {
   fn __init__(x: T) { self.b = box::Box<T>(move x); }
 }
 

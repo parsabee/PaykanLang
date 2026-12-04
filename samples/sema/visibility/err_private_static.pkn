@@ -2,7 +2,7 @@
 class C {
   n: int;
 }
-implement C {
+impl C {
   static fn __mk() -> C { return C(1); }
 }
 fn main() -> int {

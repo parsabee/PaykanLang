@@ -565,7 +565,7 @@ ParamModes paramModes(const std::vector<Param> &params);
 // Forward declaration for FuncDecl body.
 class CompoundStmt;
 
-/// The traits each type parameter must implement (`<T is Showable and Eq>`), as
+/// The traits each type parameter must implement (`<T is Showable & Eq>`), as
 /// written: empty, or one (possibly empty) list per type parameter.
 using TypeParamBounds = std::vector<std::vector<Type *>>;
 
@@ -595,15 +595,14 @@ private:
   // The C symbol of a `native fn` (interned), which has no Body; nullptr for
   // an ordinary function (#198).
   const std::string *NativeSymbol = nullptr;
-  bool View = false; // `view fn`: a method that does not change `self`
-  bool Static =
-      false;          // `static fn`: an `implement` block's function, no `self`
-  bool Async = false; // `async fn`: a task (docs/design/concurrency.md)
+  bool View = false;   // `view fn`: a method that does not change `self`
+  bool Static = false; // `static fn`: an `impl` block's function, no `self`
+  bool Async = false;  // `async fn`: a task (docs/design/concurrency.md)
   bool Shared = false; // `shared fn`: a method whose `self` is shared
   // Written `___init__` (Names.h): the initializer, private to its module.
   bool ModulePrivateInit = false;
   bool InferredResult = false; // `fn double(x: int) => x * 2;`
-  // The `clone` Sema derives for an empty `implement Cloneable for` block
+  // The `clone` Sema derives for an empty `impl Cloneable for` block
   // (#369): no Body; the lowering emits it from the class's fields.
   bool DerivedClone = false;
   ParamMode ResultMode = ParamMode::Value; // `-> view T`
@@ -617,7 +616,7 @@ public:
         ReturnType(retTy), Body(body), TypeParams(std::move(typeParams)) {}
 
   const std::string &getName() const { return *Name; }
-  /// Sema names an `implement` block's `static fn` after its type (`A::make`).
+  /// Sema names an `impl` block's `static fn` after its type (`A::make`).
   void setName(const std::string &internedName) { Name = &internedName; }
   const std::vector<Param> &getParams() const { return Params; }
   /// Mutable access for Sema's canonical-type write-back (see VarDecl).
@@ -667,7 +666,7 @@ public:
   bool isShared() const { return Shared; }
   void setShared(bool shared) { Shared = shared; }
 
-  /// Declared `static fn` in an `implement` block: called as `Type::name()`.
+  /// Declared `static fn` in an `impl` block: called as `Type::name()`.
   bool isStatic() const { return Static; }
   void setStatic(bool isStatic) { Static = isStatic; }
   /// Declared `async fn`: a call of it starts a task whose `await` is the
@@ -1619,8 +1618,8 @@ public:
   enum Flags : uint8_t {
     None = 0,
     Private = 1 << 0,
-    View = 1 << 1, // `view fn`: does not change `self`
-    Impl = 1 << 2, // in an `implement` block: called directly, never overridden
+    View = 1 << 1,   // `view fn`: does not change `self`
+    Impl = 1 << 2,   // in an `impl` block: called directly, never overridden
     Shared = 1 << 3, // `shared fn`: `self` is a shared reference
     // Declared without a body in a class body (pure virtual): a vtable
     // slot with no definition.  The value of the `.pkm` design's PURE bit
@@ -1692,7 +1691,7 @@ public:
   bool isView() const { return MethodFlags & View; }
   /// `shared fn`: its `self` is shared, so only a shared receiver calls it.
   bool isShared() const { return MethodFlags & Shared; }
-  /// Declared in an `implement` block: it has no vtable slot.
+  /// Declared in an `impl` block: it has no vtable slot.
   bool isImpl() const { return MethodFlags & Impl; }
   /// Pure virtual: a vtable slot without a definition, which a subclass
   /// implements by overriding it (docs/language/05-classes.md).
@@ -1756,8 +1755,8 @@ class ClassType : public Type {
   // `__init__`, called by the generated `destroy` and by nothing else.
   MethodDecl *DeinitMethod = nullptr;
 
-  // The methods of its `implement` blocks, in declaration order.  They are
-  // called directly, so they have no vtable slot, and a subclass inherits them
+  // The methods of its `impl` blocks, in declaration order.  They are called
+  // directly, so they have no vtable slot, and a subclass inherits them
   // through findMethod.
   std::vector<MethodDecl *> ImplMethods;
 
@@ -1868,7 +1867,7 @@ public:
   // -- Methods
 
   void addMethod(MethodDecl *m);
-  /// Take back an `implement` method added by addMethod (one the archetype
+  /// Take back an `impl` method added by addMethod (one the archetype
   /// check made of a generic method, which is no method of the type).
   void dropImplMethod(const MethodDecl *m) {
     ImplMethods.erase(std::remove(ImplMethods.begin(), ImplMethods.end(), m),
@@ -1890,7 +1889,7 @@ public:
   MethodDecl *getDeinitMethod() const { return DeinitMethod; }
   const std::vector<MethodDecl *> &getVTable() const { return VTable; }
   size_t getVTableSize() const { return VTable.size(); }
-  /// The `implement` methods this class declares (not its superclasses').
+  /// The `impl` methods this class declares (not its superclasses').
   const std::vector<MethodDecl *> &getImplMethods() const {
     return ImplMethods;
   }
@@ -1917,7 +1916,7 @@ public:
   /// Look up a method by name (searches this class and parents).
   MethodDecl *findMethod(const std::string &name) const;
 
-  /// The class, from this one up, whose `implement` block declares method
+  /// The class, from this one up, whose `impl` block declares method
   /// @p name, or nullptr.
   ClassType *implOwner(const std::string &name);
 
@@ -2001,7 +2000,7 @@ private:
   TypeParamBounds Bounds;
   // `final class Name { ... }`: no class extends it.
   bool Final = false;
-  // `class B extends A is Named and Into<int>`: the traits of its `is` list, as
+  // `class B extn A is Named & Into<int>`: the traits of its `is` list, as
   // written.
   std::vector<Type *> Traits;
 
@@ -2020,7 +2019,7 @@ public:
 
   const std::vector<VarDecl *> &getFields() const { return Fields; }
   const std::vector<FuncDecl *> &getMethods() const { return Methods; }
-  /// Sema adds the methods of the class's `implement` blocks.
+  /// Sema adds the methods of the class's `impl` blocks.
   void addMethod(FuncDecl *m) { Methods.push_back(m); }
   /// And takes back the default `__init__` it added, which a bounded block
   /// that joins an instance later replaces (Sema::joinLateImpls).
@@ -2050,7 +2049,7 @@ public:
 //   struct Point { x: int; y: int; }
 //
 // Fields are VarDecl nodes (no initializer), at least one.  A struct body
-// holds no methods: they come from its `implement` blocks, which Sema adds here
+// holds no methods: they come from its `impl` blocks, which Sema adds here
 // (addMethod) so that the lowering emits them with the struct.  Sema
 // registers the corresponding StructType in the ASTContext.  A generic
 // struct (`struct Pair<T> { ... }`) carries its type parameter names in
@@ -2059,7 +2058,7 @@ public:
 class StructDecl : public Decl {
   const std::string *Name; // points into ASTContext::StringPool (stable)
   std::vector<VarDecl *> Fields;
-  std::vector<FuncDecl *> Methods; // the `implement` blocks' (Sema)
+  std::vector<FuncDecl *> Methods; // the `impl` blocks' (Sema)
   std::vector<const std::string *> TypeParams;
   TypeParamBounds Bounds;
   std::vector<Type *> Traits; // its `is` list, as written
@@ -2075,7 +2074,7 @@ public:
   const std::vector<VarDecl *> &getFields() const { return Fields; }
   size_t getNumFields() const { return Fields.size(); }
   const std::vector<FuncDecl *> &getMethods() const { return Methods; }
-  /// Sema adds the methods of the struct's `implement` blocks.
+  /// Sema adds the methods of the struct's `impl` blocks.
   void addMethod(FuncDecl *m) { Methods.push_back(m); }
   /// And takes back the default `__init__` it added, which a bounded block
   /// that joins an instance later replaces (Sema::joinLateImpls).
@@ -2177,7 +2176,7 @@ public:
 
   /// Append an instantiated function (Sema).
   void addFuncDecl(FuncDecl *fn) { FuncDecls.push_back(fn); }
-  /// Replace the `implement` blocks (Sema: with those of the `is` lists,
+  /// Replace the `impl` blocks (Sema: with those of the `is` lists,
   /// listImpls).
   void setImplDecls(std::vector<ImplDecl *> impls) {
     ImplDecls = std::move(impls);
@@ -2546,7 +2545,7 @@ public:
   const TypeParamBounds &getTypeParamBounds() const { return Bounds; }
   void setTypeParamBounds(TypeParamBounds b) { Bounds = std::move(b); }
   /// The traits its `is` list names, in order (empty for none): an enum
-  /// has no `implement` blocks, so Sema checks them itself (checkEnumTraits).
+  /// has no `impl` blocks, so Sema checks them itself (checkEnumTraits).
   const std::vector<Type *> &getTraits() const { return Traits; }
   void setTraits(std::vector<Type *> traits) { Traits = std::move(traits); }
 
@@ -2570,20 +2569,19 @@ public:
   static bool classof(const ASTNode *N) { return N->getKind() == NK_EnumDecl; }
 };
 
-// `implement A { ... }` (#216): methods added to an existing type and
-// dispatched statically, and its `static fn`s.  TypeName is the type as written
-// (`A`, `geo::Point`).  `implement Showable for A { ... }` implements a trait,
-// the annotation Trait (`Showable`, `Into<int>`); null for a plain `implement`
-// block.
+// `impl A { ... }` (#216): methods added to an existing type and dispatched
+// statically, and its `static fn`s.  TypeName is the type as written
+// (`A`, `geo::Point`).  `impl Showable for A { ... }` implements a trait, the
+// annotation Trait (`Showable`, `Into<int>`); null for a plain `impl` block.
 class ImplDecl : public Decl {
   const std::string *TypeName; // interned
   std::vector<FuncDecl *> Methods;
   Type *Trait;
-  std::vector<const std::string *> TypeParams; // `implement Box<T>`
-  // `implement List<T is Cloneable>`: the block is part of an instance only
-  // when its type arguments meet these bounds (#369); empty when none.
+  std::vector<const std::string *> TypeParams; // `impl Box<T>`
+  // `impl List<T is Cloneable>`: the block is part of an instance only when
+  // its type arguments meet these bounds (#369); empty when none.
   TypeParamBounds Bounds;
-  // `implement !Sendable for T;` (#378): the type does not implement the
+  // `impl !Sendable for T;` (#378): the type does not implement the
   // trait, which its structure would give it.
   bool Negative = false;
   // The block an entry of a class's or struct's `is` list stands for
@@ -2609,8 +2607,8 @@ public:
   void setTypeParamBounds(TypeParamBounds b) { Bounds = std::move(b); }
   bool isNegative() const { return Negative; }
   void setNegative(bool v) { Negative = v; }
-  /// Whether it is the bodiless `implement Trait for Type;` an entry of the
-  /// type's `is` list stands for, located at the entry (listImpls): what the
+  /// Whether it is the bodiless `impl Trait for Type;` an entry of the type's
+  /// `is` list stands for, located at the entry (listImpls): what the
   /// written block would be, but that a trait the type has by its
   /// structure, built in or from a superclass is a claim Sema checks.
   bool isListEntry() const { return ListEntry; }
@@ -2668,8 +2666,8 @@ public:
 
 // -- `is` lists (docs/language/06-traits.md)
 //
-// `class B extends A is Named and Into<int> { ... }` declares the traits in the
-// type's header.  Each entry means what a bodiless `implement Named for B;`
+// `class B extn A is Named & Into<int> { ... }` declares the traits in the
+// type's header.  Each entry means what a bodiless `impl Named for B;`
 // written right after the declaration means, and a class's or struct's is
 // that block (ImplDecl::isListEntry), which Sema adds to the unit's blocks
 // (listImpls); an enum's, which has no blocks, Sema checks itself.  The
@@ -2683,7 +2681,7 @@ const std::vector<Type *> &traitListOf(const Decl *d);
 /// Trait annotation @p t, of a block or declaration whose type parameters
 /// are @p params, spelled with each type parameter by its position: two
 /// annotations are spelled the same when their spellings are equal
-/// (`Into<T>` of a `class Box<T>` is `Into<U>` of an `implement ... for
+/// (`Into<T>` of a `class Box<T>` is `Into<U>` of an `impl ... for
 /// Box<U>`).
 std::string traitSpelling(ASTContext &ctx, Type *t,
                           const std::vector<const std::string *> &params);
@@ -2695,7 +2693,7 @@ std::vector<bool>
 repeatedEntries(ASTContext &ctx, const std::vector<Type *> &list,
                 const std::vector<const std::string *> &params);
 
-/// The `implement ... for` blocks of a unit (not the ones an `is` list stands
+/// The `impl ... for` blocks of a unit (not the ones an `is` list stands
 /// for, nor a negative one), by the type they are for, their number of type
 /// parameters and their trait's spelling (traitSpelling): what an `is`
 /// list's entry is compared with, each block spelled once.
@@ -2717,11 +2715,11 @@ private:
 /// @p impls, the unit's blocks in source order, with the blocks the `is`
 /// lists of @p decls (classes and structs) stand for, each located at its
 /// entry and placed where its declaration is written: the unit as it would
-/// be with each list written as empty `implement ... for` blocks right after
-/// the declaration.  An entry that names the trait an `implement ... for` block
-/// of the type names (traitSpelling) stands for none, as the trait is declared
-/// once (Sema reports it when the block is bounded), and so does one that
-/// repeats an earlier entry of its list (Sema reports it).
+/// be with each list written as empty `impl ... for` blocks right after the
+/// declaration.  An entry that names the trait an `impl ... for` block of
+/// the type names (traitSpelling) stands for none, as the trait is
+/// declared once (Sema reports it when the block is bounded), and so does
+/// one that repeats an earlier entry of its list (Sema reports it).
 std::vector<ImplDecl *> listImpls(ASTContext &ctx,
                                   const std::vector<ImplDecl *> &impls,
                                   const std::vector<const Decl *> &decls);
@@ -2845,8 +2843,8 @@ public:
 // A value type with named fields: a tuple of its field types (see TupleType)
 // that is nominal -- two structs with the same fields are different types,
 // and a struct is never a tuple of the same shape -- with mutable fields
-// (`p.x = 1`), the methods of its `implement` blocks (called directly, there is
-// no vtable and no inheritance) and a constructor, its `__init__` (the default
+// (`p.x = 1`), the methods of its `impl` blocks (called directly, there is no
+// vtable and no inheritance) and a constructor, its `__init__` (the default
 // one takes the fields in order).  Its `toString()` is `Point(x: 1, y: 2)`
 // and `==` compares the fields.  One canonical instance per struct,
 // registered by name in the ASTContext (registerStructType), so struct types
@@ -2855,8 +2853,8 @@ class StructType : public TupleType {
   const std::string *Name; // points into ASTContext::StringPool (stable)
   std::vector<std::string> FieldNames; // parallel to the element types
   std::vector<Qualifier> FieldQuals;   // parallel too (the prototype)
-  // The methods of its `implement` blocks, in declaration order (no vtable:
-  // each is called directly), and its `__init__`, kept apart like a class's.
+  // The methods of its `impl` blocks, in declaration order (no vtable: each
+  // is called directly), and its `__init__`, kept apart like a class's.
   std::vector<MethodDecl *> ImplMethods;
   MethodDecl *InitMethod = nullptr;
   // Its `__deinit__`, when it declares one (#378): it runs where a value of
@@ -2915,9 +2913,9 @@ public:
 
   // -- Methods
 
-  /// Add an `implement` method, or the `__init__`.
+  /// Add an `impl` method, or the `__init__`.
   void addMethod(MethodDecl *m);
-  /// Take back an `implement` method added by addMethod (one the archetype
+  /// Take back an `impl` method added by addMethod (one the archetype
   /// check made of a generic method, which is no method of the type).
   void dropImplMethod(const MethodDecl *m) {
     ImplMethods.erase(std::remove(ImplMethods.begin(), ImplMethods.end(), m),
@@ -2926,7 +2924,7 @@ public:
   /// Take back the `__init__` addMethod set: the default one, which a
   /// bounded block that joins later replaces (Sema::joinLateImpls).
   void dropInitMethod() { InitMethod = nullptr; }
-  /// The `implement` method (or `__init__`) named @p name, or nullptr.
+  /// The `impl` method (or `__init__`) named @p name, or nullptr.
   MethodDecl *findMethod(const std::string &name) const;
   const std::vector<MethodDecl *> &getImplMethods() const {
     return ImplMethods;

@@ -224,13 +224,13 @@ Output printed before a panic is never lost: standard output is flushed first.
 
 ## Source files
 
-PaykanLang source files use the `.pkn` extension. The main file, the one `paykan` is
-given, may have another one (`.pk`, say, which `build` drops from the executable's name as
-it drops `.pkn`), but an imported module is found only as a `.pkn` file or a prebuilt
-`.pkm` ([Modules](15-modules.md)). A file contains only declarations (imports, functions,
-classes, structs, enums, traits and `implement` blocks), in any order: a function may call
-another one declared further down the file. There are no statements at the top level, so
-all code lives in functions. [Program Structure](02-basics.md#program-structure) gives the
-rules.
+PaykanLang source files use the `.pkn` extension. The main file, the one `paykan` is given,
+may have another one (`.pk`, say, which `build` drops from the executable's name as it drops
+`.pkn`), but an imported module is found only as a `.pkn` file or a prebuilt `.pkm`
+([Modules](15-modules.md)). A file contains
+only declarations (imports, functions, classes, structs, enums, traits and `impl` blocks),
+in any order: a function may call another one declared further down the file. There are no
+statements at the top level, so all code lives in functions.
+[Program Structure](02-basics.md#program-structure) gives the rules.
 
 Next, [Basics](02-basics.md) covers the core of the language.

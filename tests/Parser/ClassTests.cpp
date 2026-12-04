@@ -50,7 +50,7 @@ TEST(Class, ClassWithInitAndMethod) {
       }
     }
 
-    implement A {
+    impl A {
       fn __init__(a: int) {
         self.a = a;
       }
@@ -63,7 +63,7 @@ TEST(Class, ClassWithInitAndMethod) {
 TEST(Class, ClassWithSuperclass) {
   auto [ok, _] = parse(R"(
     class Animal;
-    class Dog extends Animal;
+    class Dog extn Animal;
     fn main() -> int { return 0; }
   )");
   EXPECT_TRUE(ok);
@@ -316,10 +316,10 @@ TEST(Class, PureVirtualMethodOfAGenericClass) {
 }
 
 // Only a class body's method may leave out its body: a free function, an
-// `implement` block's method or `static fn` (a struct's methods are in one) is
-// a syntax error at the `;`.  An initializer and a `static fn` are never in a
-// class body, so their errors only ask for the body (naming an initializer as
-// written), and `destroy` is never declared at all.
+// `impl` block's method or `static fn` (a struct's methods are in one) is a
+// syntax error at the `;`.  An initializer and a `static fn` are never in
+// a class body, so their errors only ask for the body (naming an
+// initializer as written), and `destroy` is never declared at all.
 TEST(Class, BodilessFunctionsOutsideAClassBodyAreRejected) {
   auto free = parseWithDiags("fn f(x: int) -> int;\n"
                              "fn main() -> int { return 0; }\n");
@@ -335,8 +335,7 @@ TEST(Class, BodilessFunctionsOutsideAClassBodyAreRejected) {
     const char *Error;
   };
   const char *const kImplMethod =
-      "error: 'g' in an 'implement' block has no body: an 'implement' block's "
-      "methods "
+      "error: 'g' in an 'impl' block has no body: an 'impl' block's methods "
       "are called directly, so only a method in a class body can end its "
       "signature with ';' (a pure virtual method)";
   for (const Case &c :
@@ -350,30 +349,28 @@ TEST(Class, BodilessFunctionsOutsideAClassBodyAreRejected) {
              "error: '___init__' has no body: an initializer needs one"},
         // At the function, as Sema reports one with a body, a `static
         // fn` too.
-        Case{"fn destroy();", "2:15: error: 'destroy' is reserved for the "
+        Case{"fn destroy();", "2:10: error: 'destroy' is reserved for the "
                               "compiler-generated destructor and cannot be "
                               "declared"},
-        Case{"view fn destroy();", "2:15: error: 'destroy' is reserved for "
+        Case{"view fn destroy();", "2:10: error: 'destroy' is reserved for "
                                    "the compiler-generated destructor and "
                                    "cannot be declared"},
-        Case{"static fn destroy();", "2:22: error: 'destroy' is reserved for "
+        Case{"static fn destroy();", "2:17: error: 'destroy' is reserved for "
                                      "the compiler-generated destructor and "
                                      "cannot be declared"}}) {
-    auto impl =
-        parseWithDiags(std::string("class A;\nimplement A { ") + c.Member +
-                       " }\nfn main() -> int { return 0; }\n");
+    auto impl = parseWithDiags(std::string("class A;\nimpl A { ") + c.Member +
+                               " }\nfn main() -> int { return 0; }\n");
     EXPECT_FALSE(impl.Ok) << c.Member;
     EXPECT_NE(impl.Text.find(c.Error), std::string::npos) << c.Member << "\n"
                                                           << impl.Text;
   }
 
   auto structImpl = parseWithDiags("struct P { x: int; }\n"
-                                   "implement P { fn get() -> int; }\n"
+                                   "impl P { fn get() -> int; }\n"
                                    "fn main() -> int { return 0; }\n");
   EXPECT_FALSE(structImpl.Ok);
-  EXPECT_NE(
-      structImpl.Text.find("error: 'get' in an 'implement' block has no body"),
-      std::string::npos)
+  EXPECT_NE(structImpl.Text.find("error: 'get' in an 'impl' block has no body"),
+            std::string::npos)
       << structImpl.Text;
 
   // A trait's methods and a native function keep their own forms.
@@ -424,8 +421,8 @@ TEST(Class, MethodsAreNotGeneric) {
 }
 
 // A class body's `__init__` and `__deinit__` with type parameters are told
-// by their names, as in an `implement` block: a class body's method's error
-// would have them declared in an `implement` block, which takes them no more.
+// by their names, as in an `impl` block: a class body's method's error
+// would have them declared in an `impl` block, which takes them no more.
 TEST(Class, AnInitOrDeinitIsNotGenericByItsName) {
   auto r = parseWithDiags("class A {\n"
                           "  fn __init__<T>(x: int) {}\n"
@@ -482,22 +479,22 @@ TEST(Class, FinalGoesBeforeClassOnly) {
 // plain one.
 TEST(Class, ASuperclassIsNotGeneric) {
   auto r = parseWithDiags("class Half<T> { v: T; }\n"
-                          "class Full extends Half<int>;\n"
-                          "class Wrap<T> extends Half<T> { w: T; }\n"
-                          "class Deep extends m::Half<Half<int>, Str>;\n"
+                          "class Full extn Half<int>;\n"
+                          "class Wrap<T> extn Half<T> { w: T; }\n"
+                          "class Deep extn m::Half<Half<int>, Str>;\n"
                           "fn main() -> int { return 0; }\n");
   EXPECT_FALSE(r.Ok);
   ASSERT_EQ(r.Diags.size(), 3u) << r.Text;
   for (const auto &d : r.Diags)
     EXPECT_EQ(d.Message, paykan::frontend::kGenericSuperclass) << r.Text;
   EXPECT_EQ(r.Diags[0].Loc.getLineStart(), 2u);
-  EXPECT_EQ(r.Diags[0].Loc.getColumnStart(), 24u);
+  EXPECT_EQ(r.Diags[0].Loc.getColumnStart(), 21u);
   EXPECT_EQ(r.Diags[1].Loc.getLineStart(), 3u);
-  EXPECT_EQ(r.Diags[1].Loc.getColumnStart(), 27u);
+  EXPECT_EQ(r.Diags[1].Loc.getColumnStart(), 24u);
   EXPECT_EQ(r.Diags[2].Loc.getLineStart(), 4u);
-  EXPECT_EQ(r.Diags[2].Loc.getColumnStart(), 27u);
+  EXPECT_EQ(r.Diags[2].Loc.getColumnStart(), 24u);
   auto [ok, _] = parse("class Base;\n"
-                       "class Wrap<T> extends Base { w: T; }\n"
+                       "class Wrap<T> extn Base { w: T; }\n"
                        "fn main() -> int { return 0; }\n");
   EXPECT_TRUE(ok);
 }

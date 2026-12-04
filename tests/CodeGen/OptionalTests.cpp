@@ -20,12 +20,12 @@ static const char *const kNode = R"pkn(
       next: Node?;
     }
 
-    implement Node {
+    impl Node {
       fn __init__(x: int) { self.v = x; }
     }
-    class Leaf extends Node;
+    class Leaf extn Node;
 
-    implement Leaf {
+    impl Leaf {
       fn __init__(x: int) { __super__(x); }
     }
 )pkn";
@@ -205,7 +205,7 @@ TEST(Optional, CompareTwoOptionals) {
       }
     }
 
-    implement Pt {
+    impl Pt {
       fn __init__(v: int) { self.x = v; }
     }
     fn make(c: bool) -> Str? { return if c then "a" + "b" else None; }
@@ -311,7 +311,7 @@ TEST(Optional, MethodWithOptionalParamAndReturn) {
       }
     }
 
-    implement List {
+    impl List {
       fn __init__() {}
     }
     fn main() -> int {
@@ -342,7 +342,7 @@ TEST(Optional, PrintingAReferenceOptional) {
   LeakGuard g;
   auto r = compileAndRun(R"pkn(import ::io;
     class H { s: Str?; }
-    implement H { fn __init__() { } }
+    impl H { fn __init__() { } }
     fn make(c: bool) -> Str? { return if c then "one" else None; }
     fn main() -> int {
       a: Str? = None;
@@ -501,9 +501,9 @@ TEST(Optional, ObjOptionalIsAnOrdinaryOptional) {
   LeakGuard g;
   auto r = compileAndRun(R"pkn(import ::io;
     class Animal { name: Str; }
-    implement Animal { fn __init__(n: Str) { self.name = move n; } }
-    class Dog extends Animal;
-    implement Dog { fn __init__(n: Str) { __super__(move n); } }
+    impl Animal { fn __init__(n: Str) { self.name = move n; } }
+    class Dog extn Animal;
+    impl Dog { fn __init__(n: Str) { __super__(move n); } }
     fn what(o: view Obj?) -> Str {
       match o {
         d: Dog    { return "dog " + d.name; }
@@ -551,7 +551,7 @@ TEST(Optional, NoneOfTheOptionalWritten) {
   LeakGuard g;
   auto r = compileAndRun(R"pkn(import ::io;
     class Node { key: int; }
-    implement Node { fn __init__(k: int) { self.key = k; } }
+    impl Node { fn __init__(k: int) { self.key = k; } }
     class Kid { key: int; parent: weak Kid?; }
     class Ctr { n: int; }
     fn tick(c: inout Ctr) -> bool { c.n = c.n + 1; return c.n > 100; }
@@ -579,7 +579,7 @@ TEST(Optional, ObjSubjectMatchUnchanged) {
   LeakGuard g;
   auto r = compileAndRun(R"pkn(import ::io;
     class Thing;
-    implement Thing { fn __init__() { } }
+    impl Thing { fn __init__() { } }
     fn main() -> int {
       o: Obj = Thing();
       match o {
@@ -621,7 +621,7 @@ TEST(Optional, ImportedOptionalSignatures) {
       view fn tail() -> view Node? { return self.next; }
     }
 
-    implement Node {
+    impl Node {
       fn __init__(x: int) { self.v = x; }
     }
     fn find(head: view Node?, key: int) -> view Node? {
@@ -681,8 +681,8 @@ TEST(OptionalTuple, TupleWithOptionalElements) {
   LeakGuard g;
   auto r = compileAndRun(R"pkn(import ::io;
     class Node { v: int; }
-    implement Node { fn __init__(x: int) { self.v = x; } }
-    implement Cloneable for Node;
+    impl Node { fn __init__(x: int) { self.v = x; } }
+    impl Cloneable for Node;
     fn pick(n: Node?, k: int) -> (Node?, int) { return (move n, k); }
     fn show(t: (Node?, int)) -> Str {
       x, k = move t;
@@ -721,7 +721,7 @@ TEST(OptionalTuple, ImportedTupleOfOptionals) {
   std::filesystem::remove_all(tmp);
   writeFile(tmp, "lib.pkn", R"pkn(
     class Node { v: int; }
-    implement Node { fn __init__(x: int) { self.v = x; } }
+    impl Node { fn __init__(x: int) { self.v = x; } }
     fn mk(n: Node?) -> (Node?, int) { return (move n, 5); }
   )pkn");
   auto main = writeFile(tmp, "main.pkn", R"pkn(import ::io;
@@ -828,7 +828,7 @@ TEST(Optional, StructWithReferencesWrappedAsAnArgument) {
   auto r = compileAndRun(R"pkn(import ::io;
     import ::collections;
     class Node { n: int; }
-    implement Node { fn __init__(n: int) { self.n = n; } }
+    impl Node { fn __init__(n: int) { self.n = n; } }
     struct Item { name: Str; node: Node; }
     struct Holder { v: Item?; }
     struct Maybe<T> { v: T?; }
@@ -867,8 +867,8 @@ TEST(Optional, NoneOfAStructWithReferencesInABuffer) {
     import ::error as err;
     import ::memory;
     class Node { n: int; }
-    implement Node { fn __init__(n: int) { self.n = n; } }
-    implement Cloneable for Node;
+    impl Node { fn __init__(n: int) { self.n = n; } }
+    impl Cloneable for Node;
     struct Item { name: Str; node: Node; }
     fn main() -> int {
       l = collections::List<(int, Str)?>();
@@ -903,7 +903,7 @@ TEST(Optional, InoutArmOnAnOptionalStruct) {
   auto r = compileAndRun(R"pkn(import ::io;
     struct P { x: int; s: Str; }
     class Box { p: P?; }
-    implement Box { fn __init__() { self.p = P(1, "a"); } }
+    impl Box { fn __init__() { self.p = P(1, "a"); } }
     fn main() -> int {
       po: P? = P(2, "z");
       match po { p: inout P { p.x = 9; p.s = "w"; } None { } }

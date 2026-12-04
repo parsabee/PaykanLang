@@ -21,28 +21,28 @@ import ::collections as cl;
 class Missing is Raisable {
   key: Str;
 }
-implement Missing {
+impl Missing {
   view fn message() -> Str { return "no such key '" + self.key + "'"; }
 }
 
 class BadNumber is Raisable {
   text: Str;
 }
-implement BadNumber {
+impl BadNumber {
   view fn message() -> Str { return "'" + self.text + "' is not a number"; }
 }
 
 struct OutOfRange is Raisable {
   port: int;
 }
-implement OutOfRange {
+impl OutOfRange {
   view fn message() -> Str {
     return "port " + Str(self.port) + " is out of range";
   }
 }
 
 class ReadOnly is Raisable;
-implement ReadOnly {
+impl ReadOnly {
   view fn message() -> Str { return "read-only"; }
 }
 

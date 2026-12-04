@@ -2,8 +2,8 @@ import ::io;
 
 // OK: match on a non-Obj base class — arms must be subclasses of Animal
 class Animal;
-class Dog extends Animal;
-class Cat extends Animal;
+class Dog extn Animal;
+class Cat extn Animal;
 
 fn main() -> int {
   let a: Animal = Dog();

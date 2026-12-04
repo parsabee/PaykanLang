@@ -768,7 +768,7 @@ async fn tick(k: int) -> int {
   return k;
 }
 
-implement Counter {
+impl Counter {
   async fn add(k: int) -> int {
     c: inout = self.n;
     let e = await tick(10);
@@ -889,7 +889,7 @@ classes its code sends, and a class of an importing module derived from one of t
 checked where it is declared (`class 'Doubled' extends 'Shape', which is sent to another
 thread: field 'cache' is 'shared mutable Cache': ...`).
 
-A method can be `async` too: a class's, an `implement` block's (of a class or a struct), a trait's
+A method can be `async` too: a class's, an `impl` block's (of a class or a struct), a trait's
 requirement, and a `static fn` (`static async fn`). Its receiver crosses to the task like an
 argument. Unless the receiver is frozen (`atomic shared`, a handle), the task borrows it, so the
 call has to be awaited where it is written:
@@ -903,7 +903,7 @@ class Counter {
   async view fn read() -> int { return self.n; }
 }
 
-implement Counter {
+impl Counter {
   fn __init__(n: int) { self.n = n; }
 }
 
@@ -1179,7 +1179,7 @@ A virtual call is resolved when the compiler knows every method it can reach. Th
 a `Str`, an instance of a generic class and a [`final class`](05-classes.md#final-classes),
 from which no class derives, and for a class of a program's main module, where the compiler has seen all the classes derived from it and checks
 each override. In a module that others import, a class can still be derived from elsewhere, so
-a virtual call on one of its classes is an error; an `implement` block's method is never overridden
+a virtual call on one of its classes is an error; an `impl` block's method is never overridden
 and can be called. `a == b` and `Str(a)` count as calls of `equals` and `toString` on the objects
 `a` holds.
 
@@ -1342,7 +1342,7 @@ block what reads and writes the contents.
   in one it calls (`'sum' may wait (it runs a 'parallel for')`, `'waitFor' may wait (it
   awaits a task)`), and a read of a file or of the standard input (`'ask' may wait (it calls
   'File.readln', which may wait)`). Printing and writing a file are no wait.
-- **What is resolved.** A function, a method of an `implement` block or of a struct, and a method
+- **What is resolved.** A function, a method of an `impl` block or of a struct, and a method
   of a class body where the object's class is known: a `final` class, an instance of a
   generic class, and, in a program's main module, any of its classes (the compiler follows
   each override the program has). In a module that others import, a class may be extended by
@@ -1712,7 +1712,7 @@ cannot store a 'shared Node' in variable 'f', an 'atomic shared' reference: a 's
 `Copyable` is a built-in trait of the types a program may copy freely: numbers, `bool`,
 `char`, `shared` references, handles, function values, and enums, tuples, structs, fixed
 arrays and optionals whose parts are Copyable (a struct's `shared` field counts). A unique
-reference, a `Str`, a container and a task are move-only. It is structural, so `implement Copyable
+reference, a `Str`, a container and a task are move-only. It is structural, so `impl Copyable
 for X` is an error, and it bounds a type parameter that copies its value:
 
 ```pkn
@@ -1758,7 +1758,7 @@ class Node {
   id: int;
 }
 
-implement Copyable for Node;
+impl Copyable for Node;
 
 fn twice<T is Copyable>(v: T) -> (T, T) { return (v, v); }
 
@@ -1851,7 +1851,7 @@ that the finished feature needs; what `parallel for` costs, and why, is in
   N` with `N` a class is an error that names the two forms an object crosses in, `atomic
   shared N` and `mutex N`.
 - `Copyable` is a built-in, structural trait: numbers, `bool`, `char`, `shared` references,
-  handles and values of such parts. `T is Copyable` bounds a template; `implement Copyable for X`
+  handles and values of such parts. `T is Copyable` bounds a template; `impl Copyable for X`
   is an error. A move-only value read from a place flows into an owning slot by `move`, a
   `clone()` or a borrow only ([Ownership transfers](16-memory.md#ownership-transfers)).
 
@@ -1950,7 +1950,7 @@ one.
 ## Tasks
 
 - `async fn f(...) -> T` declares a function that runs as a task: a module's, a class's, an
-  `implement` block's (of a class or a struct), a trait's requirement, or a `static async fn`. Its
+  `impl` block's (of a class or a struct), a trait's requirement, or a `static async fn`. Its
   parameters are by value, and its result is a
   value that passes the send check (`the result of 'async fn' 'give' (a 'shared Job') cannot
   cross to the task's awaiter`). A struct, a tuple, an array or an optional crosses as a number
@@ -2152,5 +2152,5 @@ one.
 | Atomic read and write | `hits = hits * 2 + 1`, `hits *= 2`, `hits.load()`, `atomic Str`, an `atomic` field in a struct, `hits += 1.5` on an `atomic int` |
 | A mutex's contents | `counts.total` outside a `lock`; `await` or a `lock` in a `lock` block; `raise`, or a `try` that may pass an error up, in a `lock` block; `lock n` of what is not a `mutex`; `mutex int` |
 | Calls in a `lock` block | `record(counts)` where `record` takes a lock, runs a `parallel for`, awaits or reads input, itself or through its calls; `f(1)` with `f` a function value; `b.size()` on a class another module may extend |
-| `Copyable` | `implement Copyable for X`; `twice(Node(2))` with `twice<T is Copyable>` |
+| `Copyable` | `impl Copyable for X`; `twice(Node(2))` with `twice<T is Copyable>` |
 | Copy rule ([Ownership transfers](16-memory.md#ownership-transfers)) | `let b = a` with `a` a unique `Node`; `take(a)`; `let s: shared Node = a`; `[Node(1); 3]` |

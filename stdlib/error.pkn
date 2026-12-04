@@ -51,7 +51,7 @@ struct Status is Raisable {
   msg: Str?;
 }
 
-implement Status {
+impl Status {
   /// The message, or the code's name when there is none.
   view fn message() -> Str {
     match self.msg {

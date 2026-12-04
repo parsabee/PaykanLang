@@ -5,7 +5,7 @@ class Circle {
   r: int;
 }
 
-implement Circle {
+impl Circle {
   fn __init__(r: int) { self.r = r; }
 }
 

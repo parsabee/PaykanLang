@@ -12,10 +12,10 @@ class Dog {
   name: Str;
   fn rename(n: Str) { self.name = move n; }
 }
-implement Dog {
+impl Dog {
   fn __init__(n: Str) { self.name = move n; }
 }
-implement Cloneable for Dog;
+impl Cloneable for Dog;
 
 // Not Cloneable: a container of bones lends them and moves them out, and
 // has no get.

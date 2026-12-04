@@ -120,7 +120,7 @@ class Person {
   }
 }
 
-implement Person {
+impl Person {
   fn __init__(name: Str) { self.name = move name; }
 }
 
@@ -155,7 +155,7 @@ class Node {
   next: shared Node?;
 }
 
-implement Node {
+impl Node {
   fn __init__(v: int, next: shared Node?) { self.value = v; self.next = next; }
 }
 
@@ -235,7 +235,7 @@ class Task {
   }
 }
 
-implement Task {
+impl Task {
   fn __init__(title: Str) {
     self.title = move title;
     self.done = False;
@@ -264,7 +264,7 @@ class TaskList {
   }
 }
 
-implement TaskList {
+impl TaskList {
   fn __init__() {
     self.tasks = [Task(""), Task(""), Task(""), Task(""),
                   Task(""), Task(""), Task(""), Task("")];

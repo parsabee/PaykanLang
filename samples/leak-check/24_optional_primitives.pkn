@@ -22,7 +22,7 @@ class Holder {
   f: float?;
 }
 
-implement Holder {
+impl Holder {
   fn __init__() { }
 }
 
@@ -31,7 +31,7 @@ class Slot<T> {
   fn set(x: T) { self.v = move x; }
 }
 
-implement Slot<T> {
+impl Slot<T> {
   fn __init__() { }
 }
 

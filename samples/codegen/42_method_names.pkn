@@ -17,15 +17,15 @@ class K {
   view fn vtable() -> int { return 10; }
 }
 
-implement K {
+impl K {
   fn __init__(name: Str) { self.name = move name; }
 }
 
-class D extends K {
+class D extn K {
   view fn vtable() -> int { return 20; }
 }
 
-implement D {
+impl D {
   fn __init__() { __super__("d"); }
 }
 

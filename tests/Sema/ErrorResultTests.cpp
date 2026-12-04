@@ -17,18 +17,18 @@ namespace {
 /// The errors the programs below raise: classes implementing Raisable,
 /// one related pair, and functions that fail.
 const char *kErrors = R"pkn(class A;
-implement A { view fn message() -> Str { return "A"; } }
-implement Raisable for A;
+impl A { view fn message() -> Str { return "A"; } }
+impl Raisable for A;
 class B;
-implement B { view fn message() -> Str { return "B"; } }
-implement Raisable for B;
+impl B { view fn message() -> Str { return "B"; } }
+impl Raisable for B;
 class C;
-implement C { view fn message() -> Str { return "C"; } }
-implement Raisable for C;
+impl C { view fn message() -> Str { return "C"; } }
+impl Raisable for C;
 class Base;
-implement Base { view fn message() -> Str { return "Base"; } }
-implement Raisable for Base;
-class Sub extends Base;
+impl Base { view fn message() -> Str { return "Base"; } }
+impl Raisable for Base;
+class Sub extn Base;
 fn fa() -> int ! A { raise A(); }
 fn fb() -> int ! B { raise B(); }
 fn fab() -> int ! A | B { return 1; }
@@ -89,7 +89,7 @@ fn main() -> int { return 0; }
                 "'Str' in 'int ! Str' does not implement trait 'Raisable'",
                 "'Q' in 'int ! Q' does not implement trait 'Raisable': "
                 "declare it 'class Q is Raisable', and add 'view fn "
-                "message() -> Str' in an 'implement Q' block",
+                "message() -> Str' in an 'impl Q' block",
                 "'Sub' and 'Base' are both in 'int ! Base | Sub', and 'Sub' "
                 "is a subclass of 'Base': 'int ! Base' carries it, and a "
                 "'Sub' arm matches it"});
@@ -118,11 +118,11 @@ fn main() -> int { return 0; }
 TEST(ErrorResult, ErrorIsAnOrdinaryName) {
   // A program's own `Error` is an error type like any other.
   expectOk(check(R"pkn(class Error { why: Str; }
-implement Error {
+impl Error {
   fn __init__(why: Str) { self.why = move why; }
   view fn message() -> Str { return self.why.clone(); }
 }
-implement Raisable for Error;
+impl Raisable for Error;
 fn parse(s: view Str) -> int ! Error {
   if s.len() == 0 { raise Error("empty"); }
   return 1;
@@ -165,8 +165,8 @@ TEST(ErrorResult, ResultsAreValues) {
 import ::memory as mem;
 errors FE = A | B;
 struct Cd { n: int; }
-implement Cd { view fn message() -> Str { return "c"; } }
-implement Raisable for Cd;
+impl Cd { view fn message() -> Str { return "c"; } }
+impl Raisable for Cd;
 fn fc() -> int ! Cd { return 1; }
 fn id<T>(x: T) -> T { return x; }
 class Box<T> { v: T; }
@@ -277,8 +277,8 @@ fn main() -> int {
   expectErrors(check(R"pkn(errors AB = A | B;
 errors AC = A | C;
 struct S { n: int; }
-implement S { view fn message() -> Str { return "S"; } }
-implement Raisable for S;
+impl S { view fn message() -> Str { return "S"; } }
+impl Raisable for S;
 fn fs() -> int ! S { return 1; }
 fn mayA() -> bool ! A {
   return fa() == 1;
@@ -344,8 +344,8 @@ fn main() -> int {
   // The advice, applied, compiles.
   expectOk(check(R"pkn(errors AB = A | B;
 struct S { n: int; }
-implement S { view fn message() -> Str { return "S"; } }
-implement Raisable for S;
+impl S { view fn message() -> Str { return "S"; } }
+impl Raisable for S;
 fn mayA() -> bool ! A {
   return try fa() == 1;
 }
@@ -376,8 +376,8 @@ TEST(ErrorResult, ComparisonAdviceTakesValuesOnlyWhereTheyCompare) {
   // compare, and says 'try' only where a 'try' compiles: never while a task
   // is running (D9).  Otherwise the message says what does not compare.
   const char *decls = R"pkn(struct S { n: int; }
-implement S { view fn message() -> Str { return "S"; } }
-implement Raisable for S;
+impl S { view fn message() -> Str { return "S"; } }
+impl Raisable for S;
 errors AB = A | B;
 errors AC = A | C;
 fn fs() -> Str ! A { return "x"; }
@@ -512,7 +512,7 @@ TEST(ErrorResult, AStructCannotHoldItselfThroughAResult) {
            "}\nerrors ES = Bad | A;\n",
        }) {
     const std::string src = std::string(program) +
-                            "implement Bad { view fn message() -> Str { return "
+                            "impl Bad { view fn message() -> Str { return "
                             "\"\"; } }\nfn main() -> int { return 0; }\n";
     const SemaResult r = check(src);
     EXPECT_FALSE(r.Ok) << program;
@@ -523,20 +523,20 @@ TEST(ErrorResult, AStructCannotHoldItselfThroughAResult) {
   // Through an enum's variant, and through a generic struct's instance.
   expectErrors(check(R"pkn(enum L { V(r: int ! Er), N }
 struct Er { l: L; }
-implement Er { view fn message() -> Str { return "er"; } }
-implement Raisable for Er;
+impl Er { view fn message() -> Str { return "er"; } }
+impl Raisable for Er;
 struct W<T> { v: T; }
 struct Bad { n: int; b: W<int ! Bad>; }
-implement Bad { view fn message() -> Str { return "bad"; } }
-implement Raisable for Bad;
+impl Bad { view fn message() -> Str { return "bad"; } }
+impl Raisable for Bad;
 fn main() -> int { return 0; }
 )pkn"),
                {"enum 'L' contains itself: variant 'V' holds it through 'Er'",
                 "struct 'Bad' contains itself: field 'b' holds a 'Bad'"});
   // A class is held by reference: it may hold a result of itself.
   expectOk(check(R"pkn(class Node { n: int; next: int ! Node; }
-implement Node { view fn message() -> Str { return "node"; } }
-implement Raisable for Node;
+impl Node { view fn message() -> Str { return "node"; } }
+impl Raisable for Node;
 fn main() -> int { return 0; }
 )pkn"));
 }
@@ -575,7 +575,7 @@ class K {
   view fn v() -> int ! A { return self.make(); }
   view fn make() -> A => A();
 }
-implement K {
+impl K {
   static fn s(x: int) -> int ! A => A();
 }
 fn f(n: int) -> int ! A {
@@ -640,7 +640,7 @@ class K {
   view fn v() -> int ! A { raise self.make(); }
   view fn make() -> A => A();
 }
-implement K {
+impl K {
   static fn s(x: int) -> int ! A { raise A(); }
 }
 fn f(n: int) -> int ! A {
@@ -698,13 +698,13 @@ TEST(ErrorResult, ABorrowedErrorReturnedIntoAResultIsAdvisedACopy) {
   // shares storage: such a place is advised a copy where its type is
   // Cloneable, and a new error where it is not.  A place of a type that
   // shares nothing is raised as a copy as it is.
-  const char *errors = R"pkn(class D is Raisable and Cloneable {
+  const char *errors = R"pkn(class D is Raisable & Cloneable {
   view fn message() -> Str => "D";
 }
 struct S is Raisable { c: int; }
-implement S { view fn message() -> Str => "S"; }
+impl S { view fn message() -> Str => "S"; }
 struct T is Raisable { text: Str; }
-implement T { view fn message() -> Str => self.text.clone(); }
+impl T { view fn message() -> Str => self.text.clone(); }
 errors AB = A | B;
 )pkn";
   expectErrors(check(std::string(errors) + R"pkn(class H {
@@ -780,11 +780,11 @@ TEST(ErrorResult, ABorrowedCallResultReturnedIntoAResultIsAdvisedACopy) {
   // more than a `view` parameter: it is advised a copy where its type is
   // Cloneable and a new error where it is not.  One of a type that shares
   // nothing is raised as a copy as it is.
-  const char *decls = R"pkn(class D is Raisable and Cloneable {
+  const char *decls = R"pkn(class D is Raisable & Cloneable {
   view fn message() -> Str => "D";
 }
 struct S is Raisable { c: int; }
-implement S { view fn message() -> Str => "S"; }
+impl S { view fn message() -> Str => "S"; }
 class H {
   d: D;
   b: B;
@@ -975,12 +975,12 @@ fn p() -> ! A {
   parallel for i in 0..10 { let x = try fa(); }
 }
 class K { n: int; }
-implement K {
+impl K {
   fn __init__() { self.n = try fa(); }
   fn __deinit__() { raise A(); }
 }
 class K2 { n: int; }
-implement K2 {
+impl K2 {
   fn __init__() { self.n = 1; raise A(); }
   fn __deinit__() { let x = try fa(); }
 }
@@ -1008,11 +1008,11 @@ TEST(ErrorResult, ArraysOfValueResultsInAParallelFor) {
   // reads an array of them, and binds an element at the loop's variable
   // 'inout'.
   expectOk(check(R"pkn(struct S { n: int; }
-implement S { view fn message() -> Str { return "S"; } }
-implement Raisable for S;
+impl S { view fn message() -> Str { return "S"; } }
+impl Raisable for S;
 struct T { n: int; }
-implement T { view fn message() -> Str { return "T"; } }
-implement Raisable for T;
+impl T { view fn message() -> Str { return "T"; } }
+impl Raisable for T;
 errors ST = S | T;
 fn mk(n: int) -> int ! S { raise S(n); }
 fn st() -> ! ST { raise T(1); }
@@ -1047,8 +1047,8 @@ fn main() -> int {
 )pkn"));
   // One with a reference in it is not: a class error, a 'Str' success.
   expectErrors(check(R"pkn(struct S { n: int; }
-implement S { view fn message() -> Str { return "S"; } }
-implement Raisable for S;
+impl S { view fn message() -> Str { return "S"; } }
+impl Raisable for S;
 errors SA = S | A;
 fn main() -> int {
   a: (int ! A)[2] = [1, 2];
@@ -1135,26 +1135,26 @@ fn main() -> int { return 0; }
 TEST(ErrorResult, TraitImplementationsAndOverrides) {
   expectErrors(check(R"pkn(trait Source { view fn read() -> Str ! A | B; }
 class F;
-implement Source for F { view fn read() -> Str { return "f"; } }
+impl Source for F { view fn read() -> Str { return "f"; } }
 class G;
-implement Source for G { view fn read() -> Str ! A | C { return "g"; } }
+impl Source for G { view fn read() -> Str ! A | C { return "g"; } }
 class H;
-implement Source for H {
+impl Source for H {
   view fn read() -> Str ! A { let x = try fab(); raise C(); }
 }
 class K;
-implement Source for K;
-implement K { view fn read() -> Str ! A { raise C(); } }
+impl Source for K;
+impl K { view fn read() -> Str ! A { raise C(); } }
 class P {
   fn m() -> int ! A { return 1; }
 }
-class Q extends P {
+class Q extn P {
   fn m() -> int { return 2; }
 }
 class P2 {
   fn n() -> int ! A { let x = try fab(); return x; }
 }
-class Q2 extends P2 {
+class Q2 extn P2 {
   fn n() -> int ! A { return 1; }
 }
 fn main() -> int { return 0; }
@@ -1247,10 +1247,10 @@ TEST(ErrorResult, TryDoesNotUnwrapVariables) {
   // a move-only local at its last use with `move`, its arguments spelled
   // when they can be; otherwise a `match`.
   expectErrors(check(R"pkn(struct Cd { n: int; }
-implement Cd { view fn message() -> Str { return "c"; } view fn m() -> int { return 1; } }
-implement Raisable for Cd;
+impl Cd { view fn message() -> Str { return "c"; } view fn m() -> int { return 1; } }
+impl Raisable for Cd;
 struct K { n: int; }
-implement K { view fn add(a: int, b: int) -> int { return self.n + a + b; } }
+impl K { view fn add(a: int, b: int) -> int { return self.n + a + b; } }
 fn fc() -> Cd ! A { return Cd(1); }
 fn fs() -> Str ! A { return "s"; }
 fn fk() -> K ! Cd { return K(1); }
@@ -1290,10 +1290,10 @@ fn main() -> int { return 0; }
                 "operand: write '(try move s).len()'"});
   // The advice applied.
   expectOk(check(R"pkn(struct Cd { n: int; }
-implement Cd { view fn message() -> Str { return "c"; } view fn m() -> int { return 1; } }
-implement Raisable for Cd;
+impl Cd { view fn message() -> Str { return "c"; } view fn m() -> int { return 1; } }
+impl Raisable for Cd;
 struct K { n: int; }
-implement K { view fn add(a: int, b: int) -> int { return self.n + a + b; } }
+impl K { view fn add(a: int, b: int) -> int { return self.n + a + b; } }
 fn fc() -> Cd ! A { return Cd(1); }
 fn fs() -> Str ! A { return "s"; }
 fn fk() -> K ! Cd { return K(1); }
@@ -1332,11 +1332,11 @@ TEST(ErrorResult, TryTakesNoBorrow) {
   // out of a `view`, a `view fn`'s `self` or a borrowing binding.  A
   // Copyable result is copied.
   expectErrors(check(R"pkn(struct E { n: int; }
-implement E { view fn message() -> Str { return "E"; } }
-implement Raisable for E;
+impl E { view fn message() -> Str { return "E"; } }
+impl Raisable for E;
 struct H { r: int ! E; s: Str ! A; }
 struct W { r: Str ! A; }
-implement W { view fn peek() -> Str ! A { return try self.r; } }
+impl W { view fn peek() -> Str ! A { return try self.r; } }
 fn param(r: view Str ! A) -> Str ! A { return try r; }
 fn field(h: view H) -> Str ! A { let s = try h.s; return s; }
 fn binding(o: (Str ! A)?) -> Str ! A {
@@ -1388,7 +1388,7 @@ class Bag<T> {
   fn add(x: T) { self.items.push(move x); }
   fn drop1() { self.items.pop(); }
 }
-implement Bag<T> { fn __init__() { self.items = cl::List<T>(); } }
+impl Bag<T> { fn __init__() { self.items = cl::List<T>(); } }
 fn call<U>(f: () -> U ! A) { f(); }
 class Vec<T> {
   v: T;
@@ -1555,8 +1555,8 @@ TEST(ErrorResult, InoutArmsBindEveryCaseOfAResult) {
   // whatever it binds: a class or struct error, a named set's value, a
   // scalar, enum, reference, optional or tuple success, a nested result.
   expectOk(check(R"pkn(struct S { n: int; }
-implement S { view fn message() -> Str { return "S"; } }
-implement Raisable for S;
+impl S { view fn message() -> Str { return "S"; } }
+impl Raisable for S;
 class K;
 enum Suit { Hearts, Spades }
 errors AS = A | S;
@@ -1624,8 +1624,8 @@ TEST(ErrorResult, AnInoutArmChangesAReferenceSuccessOnlyWhenMutable) {
   // is unique, not the success's form.
   expectErrors(check(R"pkn(class K { v: int; }
 class N { n: int; }
-implement N { view fn message() -> Str { return "N"; } }
-implement Raisable for N;
+impl N { view fn message() -> Str { return "N"; } }
+impl Raisable for N;
 class H { r: shared K ! N; }
 fn bump(r: inout (K ! N)) {
   match r {
@@ -1709,11 +1709,11 @@ TEST(ErrorResult, ANestedReferenceSuccessChangesOnlyWhenMutable) {
   // owned arm binding that success is written in its form.
   const char *decls = R"pkn(class K { v: int; }
 class N { n: int; }
-implement N { view fn message() -> Str { return "N"; } }
-implement Raisable for N;
+impl N { view fn message() -> Str { return "N"; } }
+impl Raisable for N;
 class B2 { n: int; }
-implement B2 { view fn message() -> Str { return "B2"; } }
-implement Raisable for B2;
+impl B2 { view fn message() -> Str { return "B2"; } }
+impl Raisable for B2;
 fn bump(r: inout (K ! N)) {
   match r {
     x: inout K { x.v = x.v + 1; }
@@ -1845,8 +1845,8 @@ TEST(ErrorResult, AnInoutErrorArmOnAnElementOfSharedResults) {
   // arm stays refused.
   const char *decls = R"pkn(class K { v: int; }
 class N { n: int; }
-implement N { view fn message() -> Str { return "N"; } }
-implement Raisable for N;
+impl N { view fn message() -> Str { return "N"; } }
+impl Raisable for N;
 )pkn";
   expectOk(check(std::string(decls) + R"pkn(fn main() -> int {
   a: (shared K ! N)[2] = [K(1), K(2)];
@@ -1881,11 +1881,11 @@ TEST(ErrorResult, AnOwnedErrorChangesInAMutableVariable) {
   // message says to move it into a `mutable` variable, which compiles.
   const char *decls = R"pkn(class K { v: int; }
 class N { n: int; }
-implement N { view fn message() -> Str { return "N"; } }
-implement Raisable for N;
+impl N { view fn message() -> Str { return "N"; } }
+impl Raisable for N;
 class M { n: int; }
-implement M { view fn message() -> Str { return "M"; } }
-implement Raisable for M;
+impl M { view fn message() -> Str { return "M"; } }
+impl Raisable for M;
 errors NM = N | M;
 fn mk() -> K ! N { raise N(1); }
 fn mk2() -> K ! N | M { raise N(1); }
@@ -2032,11 +2032,11 @@ fn main() -> int { return 0; }
 TEST(ErrorResult, ACallThroughABoundHasTheRequirementsSignature) {
   expectErrors(check(R"pkn(trait Source { view fn read() -> Str ! A | Base; }
 class F;
-implement Source for F { view fn read() -> Str { return "f"; } }
+impl Source for F { view fn read() -> Str { return "f"; } }
 class G;
-implement Source for G { view fn read() -> Str ! A { raise A(); } }
+impl Source for G { view fn read() -> Str ! A { raise A(); } }
 class H;
-implement Source for H { view fn read() -> Str ! Sub { raise Sub(); } }
+impl Source for H { view fn read() -> Str ! Sub { raise Sub(); } }
 fn keep(r: view Str ! A | Base) -> int { return 0; }
 fn load<S is Source>(s: S) -> Str ! A | Base {
   let x = try s.read();
@@ -2103,8 +2103,8 @@ fn main() -> int { return 0; }
 TEST(ErrorResult, SendCheckOfAResult) {
   expectErrors(check(R"pkn(class N { k: int; }
 class Bad { s: shared N; }
-implement Bad { view fn message() -> Str { return "bad"; } }
-implement Raisable for Bad;
+impl Bad { view fn message() -> Str { return "bad"; } }
+impl Raisable for Bad;
 async fn f() -> int ! Bad { return 1; }
 async fn ok() -> int ! A { return 1; }
 fn main() -> int { return 0; }
@@ -2118,8 +2118,8 @@ fn main() -> int { return 0; }
 
 TEST(ErrorResult, PrivateErrorsInPublicSignatures) {
   expectErrors(check(R"pkn(class _Bad;
-implement _Bad { view fn message() -> Str { return "b"; } }
-implement Raisable for _Bad;
+impl _Bad { view fn message() -> Str { return "b"; } }
+impl Raisable for _Bad;
 fn load() -> int ! A | _Bad { return 1; }
 fn p(r: int ! _Bad) {}
 class Log { last: int ! _Bad; }
@@ -2134,8 +2134,8 @@ fn main() -> int { return 0; }
                 "field 'last' of 'Log' is public but its error set names the "
                 "private type '_Bad'"});
   expectErrors(check(R"pkn(class _Bad;
-implement _Bad { view fn message() -> Str { return "b"; } }
-implement Raisable for _Bad;
+impl _Bad { view fn message() -> Str { return "b"; } }
+impl Raisable for _Bad;
 errors FE = A | _Bad;
 fn main() -> int { return 0; }
 )pkn"),
@@ -2209,7 +2209,7 @@ TEST(ErrorResult, AResultAsABoundsTypeArgument) {
   // `try` passes up.
   expectOk(check(R"pkn(trait Into<T> { fn into() -> T; }
 class Conv;
-implement Into<int ! A> for Conv { fn into() -> int ! A { return 1; } }
+impl Into<int ! A> for Conv { fn into() -> int ! A { return 1; } }
 fn k<T is Into<int ! A>>(x: mutable T) -> int ! A { return try x.into(); }
 fn main() -> int {
   match k(Conv()) { n: int { return n; } a: A { return 0; } }

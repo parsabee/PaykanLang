@@ -95,7 +95,7 @@ bool Sema::checkParallelRead(const ast::Expr *node, const std::string &name,
   forEachParallelOutside(owner, [&](ParallelContext &loop) {
     loop.Reads.push_back({node, name});
   });
-  // A plain value its module keeps on the thread that made it (`implement
+  // A plain value its module keeps on the thread that made it (`impl
   // !Sendable`) is not the pool's threads' to read.
   ast::Type *pinned = nullptr;
   auto value = [&](ast::Type *t) {
@@ -1023,7 +1023,7 @@ bool Sema::isCloneable(ast::Type *ty, std::string *why) {
     part("elements", ft->getElementType(), ft->getElemQual());
     return false;
   }
-  // A struct with an `implement Cloneable for` block clones as it says; else a
+  // A struct with an `impl Cloneable for` block clones as it says; else a
   // struct's fields carry qualifiers.  Before the tuple case.
   if (auto *st = ast::dyn_cast<ast::StructType>(ty)) {
     if (hasBuiltinTraitImpl(st, names::kTraitCloneable))
@@ -1033,10 +1033,9 @@ bool Sema::isCloneable(ast::Type *ty, std::string *why) {
     // how to make (#378).
     if (st->getDeinitMethod()) {
       if (why && why->empty())
-        *why =
-            "a struct with a '__deinit__' is Cloneable only with an 'implement "
-            "Cloneable for " +
-            st->getName() + "' block";
+        *why = "a struct with a '__deinit__' is Cloneable only with an 'impl "
+               "Cloneable for " +
+               st->getName() + "' block";
       return false;
     }
     const auto &types = st->getElementTypes();
@@ -1248,7 +1247,7 @@ std::string Sema::uncrossable(ast::Type *ty, ast::Qualifier q,
     return NotSendable.count(t)
                ? at("'" + name +
                     "', which its module keeps on the thread that made it "
-                    "('implement !Sendable')")
+                    "('impl !Sendable')")
                : std::string();
   };
   if (auto *st = ast::dyn_cast<ast::StructType>(ty)) {
@@ -1415,8 +1414,8 @@ bool Sema::checkAsyncDecl(const ast::FuncDecl *fn, ast::Type *result) {
     if (check.Owner && args)
       check.Args = *args;
   }
-  // What a type holds is known once the module's types and its `implement`
-  // blocks are (an `implement !Sendable` block, a class declared later), and an
+  // What a type holds is known once the module's types and its `impl`
+  // blocks are (an `impl !Sendable` block, a class declared later), and an
   // instance being made, once it is whole: the check waits for that.  The
   // archetype check runs after both.
   if (!Archetypes && (!TraitImplsKnown || MakingInstances.size() > 1)) {
@@ -1438,7 +1437,7 @@ bool Sema::checkAsyncResult(const PendingAsyncResult &check) {
   if (check.Owner &&
       std::any_of(check.Args.begin(), check.Args.end(),
                   [&](ast::Type *arg) { return !isSendable(arg); }))
-    where = "; put the method in an 'implement " + *check.Owner +
+    where = "; put the method in an 'impl " + *check.Owner +
             "<...>' block that bounds the parameter 'Sendable', which only "
             "the instances that meet the bound have";
   error(fn->getLocation(),

@@ -519,7 +519,7 @@ fn main() -> int {
 // as its copy.  A trait's type argument keeps its form.
 TEST(QualifiedPart, ATemplatesOwnFormsCloneByTheirClass) {
   auto r = semaCheck(R"(class Node { id: int; }
-implement Cloneable for Node;
+impl Cloneable for Node;
 class Box1<T> {
   item: shared T;
   view fn fresh() -> T { return self.item.clone(); }
@@ -527,7 +527,7 @@ class Box1<T> {
 fn gen<T>(x: T, s: shared mutable Node) -> mutable Node { return s.clone(); }
 trait Src<T> { view fn count() -> int; }
 class Bag<T> { item: T; }
-implement Src<T> for Bag<T> { view fn count() -> int { return 1; } }
+impl Src<T> for Bag<T> { view fn count() -> int { return 1; } }
 fn need<S is Src<U>, U>(s: view S) -> int { return 1; }
 fn main() -> int {
   s: shared mutable Node = Node(1);
@@ -542,7 +542,7 @@ fn main() -> int {
   auto bad = semaCheck(R"(class Node { id: int; }
 trait Src<T> { view fn count() -> int; }
 class Bag<T> { item: T; }
-implement Src<T> for Bag<T> { view fn count() -> int { return 1; } }
+impl Src<T> for Bag<T> { view fn count() -> int { return 1; } }
 fn need<S is Src<U>, U>(s: view S) -> int { return 1; }
 fn main() -> int {
   s: shared mutable Node = Node(1);
@@ -590,7 +590,7 @@ fn main() -> int {
 TEST(QualifiedPart, FormsThatMustAgree) {
   auto r = semaCheck(R"(class Node { v: int; }
 class Base { fn make() -> Node { return Node(1); } }
-class Der extends Base {
+class Der extn Base {
   s: shared mutable Node;
   fn make() -> shared mutable Node { return self.s; }
 }
@@ -661,7 +661,7 @@ TEST(QualifiedPart, ABorrowsFormHoldsEverywhere) {
 class Base {
   view fn alias(x: view Node) -> int { return 0; }
 }
-class Copier<T> extends Base {
+class Copier<T> extn Base {
   view fn alias(x: view T) -> int { return 1; }
 }
 fn poke<T is Cloneable>(n: view Node, w: T) -> T {

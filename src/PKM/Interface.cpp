@@ -272,9 +272,9 @@ std::vector<uint8_t> writeInterface(const Interface &iface) {
 
 namespace {
 
-/// How a message names an IMPL record: `implement Hashable for Key`.
+/// How a message names an IMPL record: `impl Hashable for Key`.
 std::string implShown(const ImplRec &i) {
-  return "implement " + i.Trait + " for " + i.TypeName;
+  return "impl " + i.Trait + " for " + i.TypeName;
 }
 
 struct PartView {
@@ -516,13 +516,13 @@ Status Reader::readDecls(Interface &out) {
   // Whose method @p m is, for the error, when it cannot be pure virtual;
   // nullptr when it can.  Only a class's virtual method can, a vtable slot
   // a subclass implements: never a struct's (a struct has no vtable), an
-  // `implement` block's, an initializer or `destroy` (compiler-generated).
+  // `impl` block's, an initializer or `destroy` (compiler-generated).
   auto neverPure = [](const ClassRec::Method &m,
                       bool ofStruct) -> const char * {
     if (ofStruct)
       return "a struct";
     if (m.Flags & kMethodImpl)
-      return "an 'implement' block";
+      return "an 'impl' block";
     if (m.Name == names::kMethodInit ||
         m.Name == names::kMethodInitModulePrivate ||
         m.Name == names::kMethodDestroy || m.Name == names::kMethodDeinit)
@@ -615,7 +615,7 @@ Status Reader::readDecls(Interface &out) {
           const std::string shown = implShown(i);
           if (!names::isImplBuiltinTrait(i.Trait)) {
             v.fail("'" + shown + "': '" + i.Trait +
-                   "' is not a built-in trait an 'implement' block implements");
+                   "' is not a built-in trait an 'impl' block implements");
             return true;
           }
           // NUL is in no STRS string (validUtf8): the key orders as the

@@ -33,7 +33,7 @@ class Node {
   next: Node?;
 }
 
-implement Node {
+impl Node {
   fn __init__(v: int) { self.v = v; self.name = "n"; }
 }
 
@@ -43,7 +43,7 @@ class Tree {
   leaves: Node?;
 }
 
-implement Tree {
+impl Tree {
   fn __init__() { }
 }
 
@@ -55,7 +55,7 @@ class Chain {
   link: (int, (Chain?, Obj?));            // the next link sits in a tuple
 }
 
-implement Chain {
+impl Chain {
   fn __init__(link: (int, (Chain?, Obj?))) { self.link = move link; }
 }
 

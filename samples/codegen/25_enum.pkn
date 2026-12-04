@@ -101,7 +101,7 @@ class Player {
   view fn report() -> Str { return dirName(self.facing); }
 }
 
-implement Player {
+impl Player {
   fn __init__(d: Direction) { self.facing = d; }
 }
 

@@ -637,7 +637,7 @@ private:
   /// is a method of: this module emits them, as shared copies
   /// (declareDroppedCopyMethods, lowerDroppedCopyMethods).
   std::vector<std::pair<ast::StructDecl *, ast::FuncDecl *>> DroppedCopyMethods;
-  /// The same of the class copies: the methods of their `implement` blocks,
+  /// The same of the class copies: the methods of their `impl` blocks,
   /// which are called directly (a class body's are its vtable's, which the
   /// exporting module always defines).
   std::vector<std::pair<ast::ClassDecl *, ast::FuncDecl *>>
@@ -774,7 +774,7 @@ private:
   /// `T?` slot holds a T or None).
   ast::Type *slotType(ast::Type *ty);
   /// What the method @p name, run on an object of class @p ct, does: the
-  /// one an `implement` block or, for an exact class, its vtable names, or for
+  /// one an `impl` block or, for an exact class, its vtable names, or for
   /// a closed class, that one or an override of a class derived from it;
   /// Unknown when another module compiles one of those or a subclass this
   /// module does not know may override it.
@@ -1479,7 +1479,7 @@ private:
   /// A clone of the value of type @p ty at @p src, in a temporary: its
   /// address.
   Val emitMemClone(const Val &src, ast::Type *ty, const std::string &name);
-  /// The body of the `clone` of class @p ct an empty `implement Cloneable for`
+  /// The body of the `clone` of class @p ct an empty `impl Cloneable for`
   /// block derives, into @p fn.
   void emitDerivedClone(pir::Function *fn, ast::ClassType *ct);
   /// Whether @p node is `x.clone()` of the builtin Cloneable: of a value

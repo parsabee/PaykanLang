@@ -1,7 +1,7 @@
 // OK: a generic struct is a template, instantiated by its type arguments
 // (`Pair<int, Str>`) or inferred from a constructor call (`Pair(1, "a")`);
-// its `implement` blocks name the type parameters and apply to every
-// instantiation, and so do `implement Trait for` blocks.
+// its `impl` blocks name the type parameters and apply to every
+// instantiation, and so do `impl Trait for` blocks.
 import ::memory as mem;
 
 struct Pair<A, B> {
@@ -9,12 +9,12 @@ struct Pair<A, B> {
   b: B;
 }
 
-implement Pair<A, B> {
+impl Pair<A, B> {
   view fn first() -> view A            { return self.a; }
   fn swapWith(other: inout Pair<A, B>) { mem::swap(self.a, other.a); }
 }
 
-implement Hashable for Pair<A, B> {
+impl Hashable for Pair<A, B> {
   view fn hash() -> int { return 1; }
 }
 
@@ -22,7 +22,7 @@ struct Box<T> {
   v: T;
 }
 
-implement Box<T> {
+impl Box<T> {
   fn __init__(v: T)       { self.v = move v; }
   view fn get() -> view T { return self.v; }
 }

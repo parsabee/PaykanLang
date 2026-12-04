@@ -11,7 +11,7 @@ class Box<T> {
   view fn tag() -> Str    { return util::bracket(Str(_serial())); }
 }
 
-implement Box<T> {
+impl Box<T> {
   fn __init__(v: T) { self.v = move v; }
 }
 
@@ -20,7 +20,7 @@ class Pair<A, B> {
   b: B;
 }
 
-implement Pair<A, B> {
+impl Pair<A, B> {
   fn __init__(a: A, b: B) { self.a = move a; self.b = move b; }
 }
 

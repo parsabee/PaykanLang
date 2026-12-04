@@ -840,7 +840,7 @@ TEST(Move, TheAdviceOfARefusedPartialMoveCompiles) {
   auto r = semaCheck(R"(class Node { key: int; }
 class Inner { n: Node; }
 class Holder { f: Node; sh: shared Inner; t: (Node, int); }
-implement Holder {
+impl Holder {
   fn take() -> int { return keep(move self.f); }
   view fn peek() -> int { return keep(move self.f); }
   fn deep() -> int { return keep(move self.sh.n); }
@@ -882,7 +882,7 @@ fn main() -> int { return 0; }
   auto ok = semaCheck(R"(import ::memory as mem;
 class Node { key: int; }
 class Holder { f: Node; t: (Node, int); }
-implement Holder {
+impl Holder {
   fn take() -> int { return keep(mem::replace(self.f, Node(0))); }
 }
 fn keep(n: Node) -> int { return n.key; }

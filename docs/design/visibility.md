@@ -14,7 +14,7 @@ implementation takes.
 | Topic | Decision |
 |-------|----------|
 | The markers | two underscores (`__count`, `__find`) make a member private to its type; one underscore (`_Entry`, `_panic`, `_cache`) makes a name private to its module; the reserved `__init__` and `__super__` keep their meaning |
-| A `__` field | `__x` in a class or a struct is reachable only from the methods of that class or struct: its body, its `implement` blocks and its trait impls, in whichever module they are instantiated; not from a subclass, not from the rest of the module, not from an importer |
+| A `__` field | `__x` in a class or a struct is reachable only from the methods of that class or struct: its body, its `impl` blocks and its trait impls, in whichever module they are instantiated; not from a subclass, not from the rest of the module, not from an importer |
 | A `__` method | `__m` (`fn`, `view fn` or `static fn`) is reachable only from the same places; `__init__` and `__super__` are not methods in this sense |
 | A `_` field or method | `_x`, `_m` or `static fn _s` is reachable from any code of the module that declares its type (a subclass, a free function, another type, the module's templates wherever they are instantiated), and from no importer |
 | `__` at the top level | an error: a free function, class, struct, enum or trait cannot be private to a class; it is spelled with one underscore |
@@ -43,12 +43,12 @@ function '__f': the '__' prefix makes a member private to its class or struct; a
 
 ## Fields and methods: private to the type
 
-`self.__x` reads and writes a private field in any method of the type that declares it,
-including methods in a later `implement` block, in a trait's `implement` block (`implement
-Showable for Counter`), and in an instantiation of a generic class or struct
-(`List<int>`'s methods are `List<T>`'s).  Outside those methods every use is an error,
-with the same wording for a read, an assignment, an `inout` or `view` argument, a method
-call and a `static fn` call:
+`self.__x` reads and writes a private field in any method of the type that
+declares it, including methods in a later `impl` block, in a trait impl
+(`impl Showable for Counter`), and in an instantiation of a generic class or
+struct (`List<int>`'s methods are `List<T>`'s).  Outside those methods every
+use is an error, with the same wording for a read, an assignment, an `inout`
+or `view` argument, a method call and a `static fn` call:
 
 ```
 '__items' is private to 'List<int>': it is reachable only from its own methods
@@ -109,7 +109,7 @@ reference to a private name is an error:
 ```
 
 This covers calls, function values, type annotations, instantiations
-(`m::_T<int>`), superclasses, `implement m::_Trait for X`, enum values and
+(`m::_T<int>`), superclasses, `impl m::_Trait for X`, enum values and
 `match` arms.  A generic template exported by the module keeps using private
 names inside its bodies when it is instantiated in the importer, because the
 clone is checked in the exporting module's namespace (the hidden qualifier),

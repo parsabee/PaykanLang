@@ -5,11 +5,11 @@ class Animal {
   view fn getName() -> view Str { return self.name; }
 }
 
-implement Animal {
+impl Animal {
   fn __init__(n: Str) { self.name = move n; }
 }
 
-class Dog extends Animal {
+class Dog extn Animal {
   breed: Str;
 
   view fn getBreed() -> view Str { return self.breed; }
@@ -17,7 +17,7 @@ class Dog extends Animal {
   view fn describe() -> view Str { return self.name; }
 }
 
-implement Dog {
+impl Dog {
   fn __init__(n: Str, b: Str) { __super__(move n); self.breed = move b; }
 }
 

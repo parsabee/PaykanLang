@@ -30,7 +30,7 @@ constexpr const char *kOnlyFreeFunctionsUntyped =
 // well inside the 8 MiB main-thread stack even with a sanitizer's larger
 // frames.
 
-/// `<T is Named and Into<int>, U>`, the type parameters @p params with their
+/// `<T is Named & Into<int>, U>`, the type parameters @p params with their
 /// @p bounds as they are written, or nothing when there are none: a
 /// declaration's header in a message.
 std::string typeParamsSpelling(const std::vector<const std::string *> &params,
@@ -40,7 +40,7 @@ std::string typeParamsSpelling(const std::vector<const std::string *> &params,
     (out += i ? ", " : "<") += *params[i];
     if (i < bounds.size())
       for (size_t j = 0; j < bounds[i].size(); ++j)
-        (out += j ? " and " : " is ") += typeName(bounds[i][j]);
+        (out += j ? " & " : " is ") += typeName(bounds[i][j]);
   }
   return params.empty() ? out : out + ">";
 }
@@ -354,8 +354,8 @@ void Parser::skipToTopLevelBoundary() {
         return;
       break;
     case Tok::Ident:
-      // `errors X =`: an `errors` declaration; `implement X`: a block.
-      if (depth == 0 && (atErrorsDecl() || atWordImplement(true)))
+      // `errors X =`: an `errors` declaration; `impl X`: a block.
+      if (depth == 0 && (atErrorsDecl() || atWordImpl(true)))
         return;
       break;
     case Tok::LBrace:
@@ -373,19 +373,19 @@ void Parser::skipToTopLevelBoundary() {
 }
 
 bool Parser::atBodilessDeclStart() {
-  return at(Tok::KwClass) || at(Tok::KwTrait) || atWordImplement(true);
+  return at(Tok::KwClass) || at(Tok::KwTrait) || atWordImpl(true);
 }
 
-// An expression reads a block's `implement` as a name, and reports the
+// An expression reads a block's `impl` as a name, and reports the
 // error at the type's name after it (`g(1,` left unclosed before
-// `implement Tag for A;`): the skip then starts inside the declaration.
+// `impl Tag for A;`): the skip then starts inside the declaration.
 bool Parser::inBodilessDecl() {
   if (atBodilessDeclStart())
     return true;
   if (Pos == 0 || (!at(Tok::Ident) && !at(Tok::Not)))
     return false;
   const Token &prev = Buf[Pos - 1];
-  return prev.Kind == Tok::Ident && prev.Text == "implement";
+  return prev.Kind == Tok::Ident && prev.Text == "impl";
 }
 
 void Parser::skipToMemberBoundary() {
@@ -586,7 +586,7 @@ TranslationUnit *Parser::parseTranslationUnit() {
     case Tok::KwView:
       if (!atMethodStart()) {
         errorAtCurrent("expected 'import', 'class', 'struct', 'enum', 'trait', "
-                       "'implement' or 'fn' at top level");
+                       "'impl' or 'fn' at top level");
         ok = false;
         break;
       }
@@ -624,15 +624,14 @@ TranslationUnit *Parser::parseTranslationUnit() {
         ok = false;
       break;
     case Tok::KwStatic:
-      errorAtCurrent(
-          "a 'static fn' goes in an 'implement' block: 'implement Name { "
-          "static fn ... }'");
+      errorAtCurrent("a 'static fn' goes in an 'impl' block: 'impl Name { "
+                     "static fn ... }'");
       ok = false;
       break;
     default:
-      // `implement X { ... }`: `implement` is a word where a declaration
+      // `impl X { ... }`: `impl` is a word where a declaration
       // starts, and nothing else starts with it there.
-      if (atWordImplement()) {
+      if (atWordImpl()) {
         if (auto *d = parseImplDecl())
           impls.push_back(d);
         else
@@ -648,7 +647,7 @@ TranslationUnit *Parser::parseTranslationUnit() {
         break;
       }
       errorAtCurrent("expected 'import', 'class', 'struct', 'enum', 'trait', "
-                     "'implement', 'fn', 'native' or 'errors' at top level");
+                     "'impl', 'fn', 'native' or 'errors' at top level");
       ok = false;
       break;
     }
@@ -779,18 +778,18 @@ ImportDecl *Parser::parseImportDecl() {
 // -- Classes and enums
 //
 // classDecl ::= "final"? "class" IDENT ( "<" typeParamList ">" )?
-//               ( "extends" modulePath )? traitList?
+//               ( "extn" modulePath )? traitList?
 //               ( "{" classMember+ "}" | ";" )
 // classMember ::= varDecl ";" | funcDecl
 //
 // A class with no fields and no methods is written with `;` in place of its
 // body: an empty body, `{}` or one of comments only, is an error.
 //
-// `extends` is a word of one place only, as `is` is: a class's header,
+// `extn` is a word of one place only, as `is` is: a class's header,
 // between its name and type parameters and its `is` list, `{` or `;`, where
 // it names the superclass.  It is an identifier everywhere else.
 // typeParamList ::= typeParam ( "," typeParam )*
-// typeParam ::= IDENT ( "is" typeAnnotation ( "and" typeAnnotation )* )?
+// typeParam ::= IDENT ( "is" typeAnnotation ( "&" typeAnnotation )* )?
 //
 // `is` after a type parameter's name starts its bounds, as it starts a type
 // declaration's list after its header: a word of these two places only.
@@ -816,13 +815,13 @@ bool Parser::parseTypeParamList(std::vector<const std::string *> &out,
         if (!t)
           return false;
         traits.push_back(t);
-      } while (accept(Tok::KwAnd));
+      } while (accept(Tok::Amp));
       anyBound = true;
       // What may follow a bound, as after an `is` list's entry.
       if (!at(Tok::Comma) && !at(Tok::Greater)) {
         errorAtCurrent("expected '>' to close the type parameter list, ',' "
-                       "before another type parameter, or 'and' before "
-                       "another trait");
+                       "before another type parameter, or '&' before another "
+                       "trait");
         return false;
       }
     }
@@ -951,7 +950,7 @@ ClassDecl *Parser::parseClassDecl() {
   if (atWordExtends()) {
     if (!parseSuperclass(superName))
       return nullptr;
-    // `class Full extends Half<int>`: an error at the `<`, and the type
+    // `class Full extn Half<int>`: an error at the `<`, and the type
     // arguments are read past so that the body is still parsed.
     if (at(Tok::Less)) {
       error(consume().Loc, std::string(kGenericSuperclass));
@@ -969,17 +968,17 @@ ClassDecl *Parser::parseClassDecl() {
   std::vector<Type *> traits;
   if (atWordIs() && !parseTraitList(traits))
     return nullptr;
-  // `class B is Named extends A`: the superclass is read, and reported.
+  // `class B is Named extn A`: the superclass is read, and reported.
   if (!traits.empty() && superName.empty() && atWordExtends()) {
     SourceLocation word = cur().Loc;
     if (!parseSuperclass(superName))
       return nullptr;
     error(word, "a class names its superclass before its 'is' list: write "
-                "'extends " +
+                "'extn " +
                     superName + "' before 'is'");
     ok = false;
   }
-  // `class B extends A;`: a class with no fields and no methods, which is
+  // `class B extn A;`: a class with no fields and no methods, which is
   // written without a body (an empty one, `{}`, is an error below).
   if (at(Tok::Semi)) {
     consume();
@@ -998,11 +997,11 @@ ClassDecl *Parser::parseClassDecl() {
   if (!expect(Tok::LBrace, traits.empty()
                                ? "to open the class body, or ';' for a class "
                                  "without one"
-                               : "to open the class body, 'and' before another "
+                               : "to open the class body, '&' before another "
                                  "trait, or ';' for a class without a body"))
     return nullptr;
-  // `class B extends A {}`, or a body of comments only: a class with
-  // nothing in it is written `class B extends A;`, its header as written.
+  // `class B extn A {}`, or a body of comments only: a class with
+  // nothing in it is written `class B extn A;`, its header as written.
   if (at(Tok::RBrace)) {
     consume();
     if (!ok)
@@ -1010,9 +1009,9 @@ ClassDecl *Parser::parseClassDecl() {
     std::string header = final ? "final class " : "class ";
     header += name + typeParamsSpelling(typeParams, bounds);
     if (!superName.empty())
-      header += " extends " + superName;
+      header += " extn " + superName;
     for (size_t i = 0; i < traits.size(); ++i)
-      (header += i ? " and " : " is ") += typeName(traits[i]);
+      (header += i ? " & " : " is ") += typeName(traits[i]);
     error(open, "class '" + std::string(name) +
                     "' has no fields or methods: write '" + header +
                     ";' without a body");
@@ -1029,11 +1028,11 @@ ClassDecl *Parser::parseClassDecl() {
         body.Methods.push_back(m);
         continue;
       }
-    } else if ((at(Tok::Ident) && !atWordImplement(true)) ||
+    } else if ((at(Tok::Ident) && !atWordImpl(true)) ||
                (at(Tok::KwWeak) && kind(1) == Tok::Ident)) {
       // `next: weak Node?;`: a field holding a weak reference.  The old
       // spelling, `weak next: Node?;`, is an error, and parsed on.  A
-      // block's `implement` (after a body left unclosed) is no field.
+      // block's `impl` (after a body left unclosed) is no field.
       bool oldWeak = false;
       if (at(Tok::KwWeak)) {
         weakPrefixError();
@@ -1059,10 +1058,9 @@ ClassDecl *Parser::parseClassDecl() {
       errorAtCurrent("'weak' qualifies a field's type: 'next: weak " +
                      std::string(name) + "?;'");
     } else if (at(Tok::KwStatic)) {
-      errorAtCurrent(
-          "a 'static fn' goes in an 'implement' block, not the class "
-          "body: 'implement " +
-          std::string(name) + " { static fn ... }'");
+      errorAtCurrent("a 'static fn' goes in an 'impl' block, not the class "
+                     "body: 'impl " +
+                     std::string(name) + " { static fn ... }'");
     } else {
       errorAtCurrent("expected a field ('name: Type;') or a method ('fn') in "
                      "the class body");
@@ -1084,7 +1082,7 @@ ClassDecl *Parser::parseClassDecl() {
   return cd;
 }
 
-// traitList ::= "is" typeAnnotation ( "and" typeAnnotation )*
+// traitList ::= "is" typeAnnotation ( "&" typeAnnotation )*
 //
 // `is` is a word of two places only, as `errors` is of the top level: a
 // type declaration's header, between its name, type parameters and
@@ -1093,19 +1091,17 @@ ClassDecl *Parser::parseClassDecl() {
 // it starts the parameter's bounds.  It is an identifier everywhere else.
 bool Parser::atWordIs() { return at(Tok::Ident) && cur().Text == "is"; }
 
-bool Parser::atWordExtends() {
-  return at(Tok::Ident) && cur().Text == "extends";
-}
+bool Parser::atWordExtends() { return at(Tok::Ident) && cur().Text == "extn"; }
 
-bool Parser::atWordImplement(bool strict) {
-  return at(Tok::Ident) && cur().Text == "implement" &&
+bool Parser::atWordImpl(bool strict) {
+  return at(Tok::Ident) && cur().Text == "impl" &&
          (!strict || kind(1) == Tok::Ident || kind(1) == Tok::Not);
 }
 
 bool Parser::parseSuperclass(std::string &out) {
-  consume(); // "extends"
+  consume(); // "extn"
   if (!at(Tok::Ident)) {
-    errorAtCurrent("expected a superclass name after 'extends'");
+    errorAtCurrent("expected a superclass name after 'extn'");
     return false;
   }
   return parseModulePath(out);
@@ -1128,14 +1124,14 @@ bool Parser::parseTraitList(std::vector<Type *> &out) {
     if (!t->getLocation().isValid())
       t = Ctx.make<ClassType>(span(start), intern(ast::typeName(t)), nullptr);
     out.push_back(t);
-  } while (accept(Tok::KwAnd));
+  } while (accept(Tok::Amp));
   return true;
 }
 
 // structDecl ::= "struct" IDENT typeParams? traitList? "{" ( varDecl ";" )+
 //                "}"
 //
-// A struct body holds fields only: a method goes in an `implement` block, and a
+// A struct body holds fields only: a method goes in an `impl` block, and a
 // struct has no superclass.  Both are reported where they are written.
 StructDecl *Parser::parseStructDecl() {
   SourceLocation start = consume().Loc; // "struct"
@@ -1176,7 +1172,7 @@ StructDecl *Parser::parseStructDecl() {
   SourceLocation open = cur().Loc;
   if (!expect(Tok::LBrace, traits.empty() ? "to open the struct body"
                                           : "to open the struct body, or "
-                                            "'and' before another trait"))
+                                            "'&' before another trait"))
     return nullptr;
   if (!enterNesting())
     return nullptr;
@@ -1185,7 +1181,7 @@ StructDecl *Parser::parseStructDecl() {
   bool ok = true;
   while (!at(Tok::RBrace) && !at(Tok::Eof)) {
     size_t before = Pos;
-    if (at(Tok::Ident) && !atWordImplement(true)) {
+    if (at(Tok::Ident) && !atWordImpl(true)) {
       if (auto *f = parseVarDecl(
               "a struct field cannot be 'weak': a weak reference is a field "
               "of a class or a local (a struct is a value, copied with its "
@@ -1201,7 +1197,7 @@ StructDecl *Parser::parseStructDecl() {
                      "copied with its fields)");
     } else if (at(Tok::KwStatic) || atMethodStart()) {
       errorAtCurrent("a struct body holds fields only ('name: Type;'); a "
-                     "method goes in an 'implement' block: 'implement " +
+                     "method goes in an 'impl' block: 'impl " +
                      std::string(name) + " { fn ... }'");
     } else {
       errorAtCurrent("expected a field ('name: Type;') in the struct body");
@@ -1249,7 +1245,7 @@ EnumDecl *Parser::parseEnumDecl() {
   if (atWordIs() && !parseTraitList(traits))
     return nullptr;
   if (!expect(Tok::LBrace, traits.empty() ? "to open the enum body"
-                                          : "to open the enum body, or 'and' "
+                                          : "to open the enum body, or '&' "
                                             "before another trait"))
     return nullptr;
 
@@ -1315,29 +1311,28 @@ EnumDecl *Parser::parseEnumDecl() {
   return ed;
 }
 
-// implDecl ::= "implement" ( "!"? typeAnnotation "for" )? modulePath
+// implDecl ::= "impl" ( "!"? typeAnnotation "for" )? modulePath
 //              ( "{" implMember+ "}" | ";" )
 //
 // `;` in place of the block is a block of a trait that adds no methods,
-// `implement Cloneable for Box<T>;`.  An empty block is an error:
-// `implement T for X {}` is written with `;`, and `implement X {}` (or
-// `implement X;`) adds nothing.
+// `impl Cloneable for Box<T>;`.  An empty block is an error:
+// `impl T for X {}` is written with `;`, and `impl X {}` (or `impl X;`)
+// adds nothing.
 //
 // implMember ::= ( "shared"? "view"? | "static" ) "fn" ...
 //                ( block | "=>" expr ";" )
 ImplDecl *Parser::parseImplDecl() {
-  SourceLocation start = consume().Loc; // "implement"
-  // `implement !Sendable for A;` (#378): the type does not implement the
+  SourceLocation start = consume().Loc; // "impl"
+  // `impl !Sendable for A;` (#378): the type does not implement the
   // trait.
   const bool negative = accept(Tok::Not);
   if (!at(Tok::Ident)) {
-    errorAtCurrent(
-        negative ? "expected a trait's name after 'implement !' ('implement "
-                   "!Sendable for T;')"
-                 : "expected a type name after 'implement'");
+    errorAtCurrent(negative ? "expected a trait's name after 'impl !' ('impl "
+                              "!Sendable for T;')"
+                            : "expected a type name after 'impl'");
     return nullptr;
   }
-  // `implement List<T is Cloneable>`: a generic type whose parameters carry
+  // `impl List<T is Cloneable>`: a generic type whose parameters carry
   // bounds (a name and `is` inside its angle brackets), read as a type
   // parameter list.  The block is part of the instances whose arguments meet
   // them (#369).
@@ -1367,22 +1362,21 @@ ImplDecl *Parser::parseImplDecl() {
     return parseTypeParamList(typeParams, &bounds) &&
            expect(Tok::Greater, "to close the type parameter list");
   };
-  // `implement Showable for A`: the trait (`Into<int>`, `fmt::Showable`) comes
+  // `impl Showable for A`: the trait (`Into<int>`, `fmt::Showable`) comes
   // first.
   Type *trait = nullptr;
   Type *target = nullptr;
-  const char *after = "after 'implement'";
+  const char *after = "after 'impl'";
   if (negative && boundedTarget()) {
-    errorAtCurrent(
-        "expected a trait's name after 'implement !' ('implement !Sendable "
-        "for T;')");
+    errorAtCurrent("expected a trait's name after 'impl !' ('impl !Sendable "
+                   "for T;')");
     return nullptr;
   }
   if (boundedTarget()) {
     if (!parseBounded())
       return nullptr;
     if (at(Tok::KwFor)) {
-      errorAtCurrent("the bounds go on the type after 'for' ('implement Trait "
+      errorAtCurrent("the bounds go on the type after 'for' ('impl Trait "
                      "for " +
                      typeName + "<T is Bound>')");
       return nullptr;
@@ -1392,9 +1386,8 @@ ImplDecl *Parser::parseImplDecl() {
     if (!target)
       return nullptr;
     if (negative && !at(Tok::KwFor)) {
-      errorAtCurrent(
-          "expected 'for' after the trait of 'implement !' ('implement "
-          "!Sendable for T;')");
+      errorAtCurrent("expected 'for' after the trait of 'impl !' ('impl "
+                     "!Sendable for T;')");
       return nullptr;
     }
     if (accept(Tok::KwFor)) {
@@ -1431,11 +1424,11 @@ ImplDecl *Parser::parseImplDecl() {
       auto *param = dyn_cast<ClassType>(arg);
       if (!param || Ctx.lookupType(param->getName()) ||
           param->getName().find("::") != std::string::npos) {
-        // A builtin type (`implement Box<int>`) is shared and has no location:
+        // A builtin type (`impl Box<int>`) is shared and has no location:
         // the argument's first token is where it is written.
         SourceLocation at = arg->getLocation().isValid() ? arg->getLocation()
                                                          : LastTypeArgStarts[i];
-        error(at, "expected a type parameter name in 'implement " + typeName +
+        error(at, "expected a type parameter name in 'impl " + typeName +
                       "<...>', not the type '" + ast::typeName(arg) + "'");
         return nullptr;
       }
@@ -1446,15 +1439,15 @@ ImplDecl *Parser::parseImplDecl() {
     return nullptr;
   }
 
-  // `implement Cloneable for Box<T>;`: a trait's block that adds no methods. An
+  // `impl Cloneable for Box<T>;`: a trait's block that adds no methods.  An
   // empty block is written so; an empty inherent block adds nothing at all.
   if (at(Tok::Semi) || (at(Tok::LBrace) && kind(1) == Tok::RBrace)) {
     const bool semi = at(Tok::Semi);
     SourceLocation where = consume().Loc;
     if (!semi)
       consume(); // "}"
-    // The block as its header is written: `implement !Sendable for Box<T>`.
-    std::string spelled = "implement ";
+    // The block as its header is written: `impl !Sendable for Box<T>`.
+    std::string spelled = "impl ";
     if (trait)
       spelled += (negative ? "!" : "") + ast::typeName(trait) + " for ";
     spelled += target ? ast::typeName(target)
@@ -1476,10 +1469,9 @@ ImplDecl *Parser::parseImplDecl() {
     return im;
   }
   SourceLocation open = cur().Loc;
-  if (!expect(Tok::LBrace,
-              trait ? "to open the 'implement' block, or ';' for one "
-                      "that adds no methods"
-                    : "to open the 'implement' block"))
+  if (!expect(Tok::LBrace, trait ? "to open the 'impl' block, or ';' for one "
+                                   "that adds no methods"
+                                 : "to open the 'impl' block"))
     return nullptr;
   if (!enterNesting())
     return nullptr;
@@ -1504,9 +1496,8 @@ ImplDecl *Parser::parseImplDecl() {
     } else if (!isStatic && at(Tok::KwAsync) && kind(1) == Tok::KwStatic) {
       errorAtCurrent("expected 'static async fn': 'static' comes first");
     } else {
-      errorAtCurrent(
-          "expected a method ('fn', 'view fn' or 'static fn') in "
-          "the 'implement' block; fields go in the type's declaration");
+      errorAtCurrent("expected a method ('fn', 'view fn' or 'static fn') in "
+                     "the 'impl' block; fields go in the type's declaration");
     }
     ok = false;
     if (Pos == before && !atBodilessDeclStart())
@@ -1514,7 +1505,7 @@ ImplDecl *Parser::parseImplDecl() {
     skipToMemberBoundary();
   }
   leaveNesting();
-  if (!expectCloseBrace("to close the 'implement' block", open) || !ok)
+  if (!expectCloseBrace("to close the 'impl' block", open) || !ok)
     return nullptr;
   auto *im =
       Ctx.make<ImplDecl>(span(start), intern(typeName), std::move(methods),
@@ -1666,8 +1657,8 @@ void Parser::prefixModeError() {
 FuncDecl *Parser::parseFuncDecl(FuncKind kind) {
   const bool native = kind == FuncKind::Native;
   const bool requirement = kind == FuncKind::Requirement;
-  // (An `implement ... for` block's method is an `implement` block's in all but
-  // its type parameters.)
+  // (An `impl ... for` block's method is an `impl` block's in all but its
+  // type parameters.)
   const bool implMethod =
       kind == FuncKind::ImplMethod || kind == FuncKind::TraitImplMethod;
   SourceLocation start = cur().Loc;
@@ -1699,13 +1690,13 @@ FuncDecl *Parser::parseFuncDecl(FuncKind kind) {
     if (!parseTypeParamList(typeParams, &bounds) ||
         !expect(Tok::Greater, "to close the type parameter list"))
       return nullptr;
-    // A free function, a method of an `implement` block and a `static fn` are
+    // A free function, a method of an `impl` block and a `static fn` are
     // generic (#353).  A class body's method is virtual, a constructor
     // takes its type's parameters, a deinitializer runs where its value is
-    // destroyed, by no call, and an `implement ... for` block's methods are its
+    // destroyed, by no call, and an `impl ... for` block's methods are its
     // trait's requirements: an error at the `<`.  The constructor and the
     // deinitializer are told by name first: in a class body too, where
-    // the advice to move the method to an `implement` block would not do.  (A
+    // the advice to move the method to an `impl` block would not do.  (A
     // trait's requirement of the deinitializer's name is told it cannot be
     // generic, below, as the AST reader tells it.)
     const bool member = kind != FuncKind::Free && kind != FuncKind::Native;
@@ -1847,8 +1838,7 @@ FuncDecl *Parser::parseFuncDecl(FuncKind kind) {
               "' has no body: an initializer needs one";
       else if (implMethod)
         why = "'" + name +
-              "' in an 'implement' block has no body: an 'implement' block's "
-              "methods "
+              "' in an 'impl' block has no body: an 'impl' block's methods "
               "are called directly, so only a method in a class body can "
               "end its signature with ';' (a pure virtual method)";
       else
@@ -2083,9 +2073,9 @@ bool Parser::parseStatement(Stmt *&out) {
     // After a leading name the next token decides: `,` starts a
     // destructuring statement, `:` a typed declaration (which may itself be
     // the first destructuring target) or, with `view` / `inout` after it, a
-    // local borrow, anything else an expression.  A block's `implement`
+    // local borrow, anything else an expression.  A block's `impl`
     // (after a body left unclosed) is a declaration, as `class` is.
-    if (atWordImplement(true)) {
+    if (atWordImpl(true)) {
       errorAtCurrent("expected an expression");
       return false;
     }
@@ -2793,8 +2783,8 @@ MatchArm *Parser::parseMatchArm() {
               (ty ? typeName(ty) : std::string("T")) + "'");
     return nullptr;
   }
-  if (atWordImplement(true)) {
-    // A block's `implement` (after a match left unclosed) is a
+  if (atWordImpl(true)) {
+    // A block's `impl` (after a match left unclosed) is a
     // declaration, as `class` is, and no arm's type.
     errorAtCurrent("expected a type");
     return nullptr;

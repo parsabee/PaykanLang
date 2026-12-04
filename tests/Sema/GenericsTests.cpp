@@ -18,7 +18,7 @@ const char *kBox = R"(
     fn set(v: T) { self.v = move v; }
   }
 
-  implement Box<T> {
+  impl Box<T> {
     fn __init__(v: T) { self.v = move v; }
   }
 )";
@@ -77,7 +77,7 @@ TEST(Generics, SameInstantiationIsSameClassType) {
   auto r =
       check(withMain(std::string(kBox) + R"(
     class Holder { b: Box<int>; }
-    implement Holder { fn __init__() { self.b = Box<int>(1); } }
+    impl Holder { fn __init__() { self.b = Box<int>(1); } }
     fn take(a: Box<int>, b: Box<int>) -> Box<int> { return a; }
   )",
                      "x: Box<int> = Box<int>(2); take(move x, Box<int>(3));"));
@@ -152,13 +152,13 @@ TEST(Generics, BoxIntNotAssignableToBoxStr) {
 
 TEST(Generics, InstantiationAsFieldParamReturnAndArray) {
   auto r = semaCheck(withMain(std::string(kBox) + R"(
-    implement Cloneable for Box<T>;
+    impl Cloneable for Box<T>;
     class Pair<K, V> {
       k: K; v: V;
       fn key() -> K { return self.k.clone(); }
     }
 
-    implement Pair<K, V> {
+    impl Pair<K, V> {
       fn __init__(k: K, v: V) { self.k = move k; self.v = move v; }
     }
     class Holder {
@@ -167,7 +167,7 @@ TEST(Generics, InstantiationAsFieldParamReturnAndArray) {
       fn get() -> Box<int> { return self.b.clone(); }
     }
 
-    implement Holder {
+    impl Holder {
       fn __init__() {
         self.b = Box<int>(1);
         self.ps = [Pair<Str, int>("a", 1), Pair<Str, int>("b", 2)];
@@ -227,9 +227,9 @@ TEST(Generics, ArmNamingAnOptionalTypeArgument) {
   auto bad =
       semaCheck(withMain(R"(
     class Animal { n: int; }
-    implement Animal { fn __init__(n: int) { self.n = n; } }
-    class Dog extends Animal;
-    implement Dog { fn __init__(n: int) { __super__(n); } }
+    impl Animal { fn __init__(n: int) { self.n = n; } }
+    class Dog extn Animal;
+    impl Dog { fn __init__(n: int) { __super__(n); } }
     fn swapIn<T>(a: inout Animal, d: T) {
       match a { v: inout T { v = move d; } _ { } }
     }
@@ -253,7 +253,7 @@ TEST(Generics, RecursiveInstantiationInFieldIsFine) {
       fn link(n: Node<T>) { self.next = move n; }
     }
 
-    implement Node<T> {
+    impl Node<T> {
       fn __init__(v: T) { self.v = move v; self.next = None; }
     }
   )",
@@ -264,13 +264,13 @@ TEST(Generics, RecursiveInstantiationInFieldIsFine) {
 TEST(Generics, GenericClassWithConcreteSuperclass) {
   auto r = semaCheck(withMain(R"(
     class Base { n: int; view fn num() -> int { return self.n; } }
-    implement Base { fn __init__(n: int) { self.n = n; } }
-    class Wrap<T> extends Base {
+    impl Base { fn __init__(n: int) { self.n = n; } }
+    class Wrap<T> extn Base {
       v: T;
       view fn get() -> view T { return self.v; }
     }
 
-    implement Wrap<T> {
+    impl Wrap<T> {
       fn __init__(v: T, n: int) { __super__(n); self.v = move v; }
     }
   )",
@@ -287,7 +287,7 @@ TEST(Generics, UninstantiatedTemplateBodyIsNotChecked) {
       fn bad() -> int { return undefined_name; }
     }
 
-    implement Broken<T> {
+    impl Broken<T> {
       fn __init__(v: T) { self.v = move v; }
     }
   )",
@@ -358,7 +358,7 @@ TEST(Generics, ErrorInsideInstantiationNamesIt) {
       view fn twice() -> T { return self.v + self.v; }
     }
 
-    implement Adder<T> {
+    impl Adder<T> {
       fn __init__(v: T) { self.v = move v; }
     }
   )",
@@ -377,7 +377,7 @@ TEST(Generics, ErrorInsideInstantiationNamesIt) {
       view fn twice() -> T { return self.v + self.v; }
     }
 
-    implement Adder<T> {
+    impl Adder<T> {
       fn __init__(v: T) { self.v = move v; }
     }
   )",
@@ -399,19 +399,19 @@ TEST(Generics, ErrorInsideFunctionInstantiationNamesIt) {
 // after the instantiations it was asked for in, and named only its own.
 // The instances of a class's fields, a method's, a `static fn`'s and a
 // generic method's bodies, a function's that another's body asks for, and
-// the `implement ... for` block of an instance made before the module's blocks
+// the `impl ... for` block of an instance made before the module's blocks
 // are checked.
 TEST(Generics, AnErrorInAnInstancesBodyNotesEveryRequest) {
   auto r = semaCheck(R"(trait Named { view fn name() -> Str; }
 class Inner<T> { v: T; }
-implement Inner<T> {
+impl Inner<T> {
   fn body() { let x: int = "s"; }
   static fn make() { let y: int = "s"; }
   view fn get<U>(u: U) { let z: int = "s"; }
 }
-implement Named for Inner<T> { view fn name() -> int { return 1; } }
+impl Named for Inner<T> { view fn name() -> int { return 1; } }
 class Mid<T> { i: Inner<T>?; }
-implement Mid<T> { view fn go(x: T) { let i = Inner<T>(move x); i.get<Str>("a"); } }
+impl Mid<T> { view fn go(x: T) { let i = Inner<T>(move x); i.get<Str>("a"); } }
 class Outer<T> { m: Mid<T>?; }
 class Holder { o: Outer<int>?; }
 fn b<T>(x: T) { let w: int = "s"; }
@@ -431,11 +431,11 @@ fn main() -> int {
       "error: initializer of type 'Str' does not match declared type 'int' "
       "for variable '";
   const std::string want =
-      ":8:32: error: 'view fn name() -> int' of class 'Inner<int>' does not "
+      ":8:27: error: 'view fn name() -> int' of class 'Inner<int>' does not "
       "match 'view fn name() -> Str' of trait 'Named'\n" +
       inner + ":4:15: " + str + "x'\n" + inner + ":5:22: " + str + "y'\n" +
       inner + ":6:26: " + str + "z'\n" +
-      ":10:65: note: in instantiation of 'Inner<int>.get<Str>' requested "
+      ":10:60: note: in instantiation of 'Inner<int>.get<Str>' requested "
       "here\n" +
       outer + ":13:17: " + str + "w'\n" +
       ":14:17: note: in instantiation of 'b<int>' requested here\n" +
@@ -443,7 +443,7 @@ fn main() -> int {
   EXPECT_EQ(errorsAndNotes(r.Diagnostics), want) << r.Diagnostics;
 }
 
-// The `implement ... for` block of an instance made before the module's blocks
+// The `impl ... for` block of an instance made before the module's blocks
 // are checked is checked with them, under the instantiations the instance
 // was made in, which its errors note: the last of a chain of 16 classes,
 // each a field of the next, that a field of a class that is not generic
@@ -455,7 +455,7 @@ TEST(Generics, AnEarlyTraitBlockNotesTheChainItsDepthLeavesOut) {
     std::string src = "trait Tagged<U> { view fn tag() -> int; }\n"
                       "class H<T> { v: int; }\n"
                       "class L0<T> { x: int; }\n"
-                      "implement Tagged<H<T>> for L0<T> { view fn tag() -> " +
+                      "impl Tagged<H<T>> for L0<T> { view fn tag() -> " +
                       tag + " }\n";
     for (int i = 1; i < 16; ++i)
       src += "class L" + std::to_string(i) + "<T> { a: L" +
@@ -467,7 +467,7 @@ TEST(Generics, AnEarlyTraitBlockNotesTheChainItsDepthLeavesOut) {
   EXPECT_TRUE(taken.Ok) << taken.Diagnostics;
   auto mismatched = semaCheck(chain("Str { return \"s\"; }"));
   EXPECT_FALSE(mismatched.Ok);
-  std::string want = ":4:36: error: 'view fn tag() -> Str' of class 'L0<int>' "
+  std::string want = ":4:31: error: 'view fn tag() -> Str' of class 'L0<int>' "
                      "does not match 'view fn tag() -> int' of trait "
                      "'Tagged<H<int>>'\n";
   // L<i>'s field asks for L<i - 1>, Root's for L15.
@@ -496,7 +496,7 @@ TEST(Generics, AnInferredResultsBodyNotesItsUseAndItsRequest) {
   auto direct = semaCheck(R"(fn f1<T>(n: int) => n + bad;
 fn f0<T>(n: int) => f1<T>(n);
 struct S<T> { v: int; }
-implement S<T> { static fn go(n: int) => f0<T>(n); }
+impl S<T> { static fn go(n: int) => f0<T>(n); }
 class Holder { s: S<int>?; }
 fn g2<T>(n: int) => S<T>::go(n);
 fn g1<T>(n: int) => g2<T>(n);
@@ -507,7 +507,7 @@ fn main() -> int { return g0<int>(1); }
   EXPECT_EQ(errorsAndNotes(direct.Diagnostics),
             ":1:25: " + bad +
                 ":2:21: note: in instantiation of 'f1<int>' requested here\n"
-                ":4:42: note: in instantiation of 'f0<int>' requested here\n"
+                ":4:37: note: in instantiation of 'f0<int>' requested here\n"
                 ":5:16: note: in instantiation of 'S<int>' requested here\n"
                 ":7:21: note: in instantiation of 'g2<int>' requested here\n"
                 ":8:21: note: in instantiation of 'g1<int>' requested here\n"
@@ -516,7 +516,7 @@ fn main() -> int { return g0<int>(1); }
 
   auto held = semaCheck(R"(fn f0<T>(n: int) => n + bad;
 struct S<T> { v: int; }
-implement S<T> { static fn go(n: int) => f0<T>(n); }
+impl S<T> { static fn go(n: int) => f0<T>(n); }
 class Outer<T> { s: S<T>?; }
 class Holder { o: Outer<int>?; }
 fn g1<T>(n: int) => S<T>::go(n);
@@ -526,7 +526,7 @@ fn main() -> int { return g0<int>(1); }
   EXPECT_FALSE(held.Ok);
   EXPECT_EQ(errorsAndNotes(held.Diagnostics),
             ":1:25: " + bad +
-                ":3:42: note: in instantiation of 'f0<int>' requested here\n"
+                ":3:37: note: in instantiation of 'f0<int>' requested here\n"
                 ":4:18: note: in instantiation of 'S<int>' requested here\n"
                 ":5:16: note: in instantiation of 'Outer<int>' requested "
                 "here\n"
@@ -538,7 +538,7 @@ fn main() -> int { return g0<int>(1); }
 fn f1<T>(n: int) => f2<T>(n);
 fn f2<T>(n: int) => n + 1;
 struct S<T> { v: int; }
-implement S<T> { static fn go(n: int) => f0<T>(n); }
+impl S<T> { static fn go(n: int) => f0<T>(n); }
 class Holder { s: S<int>?; }
 fn g0<T>(n: int) => g1<T>(n);
 fn g1<T>(n: int) => g2<T>(n);
@@ -552,7 +552,7 @@ fn main() -> int { return g0<int>(1); }
             ":2:21: error: instantiating 'f2<int>' exceeds the maximum "
             "instantiation depth (16)\n"
             ":1:21: note: in instantiation of 'f1<int>' requested here\n"
-            ":5:42: note: in instantiation of 'f0<int>' requested here\n"
+            ":5:37: note: in instantiation of 'f0<int>' requested here\n"
             ":6:16: note: in instantiation of 'S<int>' requested here\n"
             ":10:21: note: in instantiation of 'g4<int>' requested here\n"
             ":9:21: note: in instantiation of 'g3<int>' requested here\n"
@@ -562,14 +562,14 @@ fn main() -> int { return g0<int>(1); }
       << deep.Diagnostics;
 
   auto inner = semaCheck(R"(struct S<T> { v: int; }
-implement S<T> { static fn go(n: int) => n + bad; }
+impl S<T> { static fn go(n: int) => n + bad; }
 fn mk<T>(n: int) => S<T>(n).v;
 fn g0<T>(n: int) -> int { let a = mk<T>(n); return S<T>::go(a); }
 fn main() -> int { return g0<int>(1); }
 )");
   EXPECT_FALSE(inner.Ok);
   EXPECT_EQ(errorsAndNotes(inner.Diagnostics),
-            ":2:46: " + bad +
+            ":2:41: " + bad +
                 ":3:21: note: in instantiation of 'S<int>' requested here\n"
                 ":4:35: note: in instantiation of 'mk<int>' requested here\n"
                 ":5:27: note: in instantiation of 'g0<int>' requested here\n")
@@ -596,7 +596,7 @@ TEST(Generics, TypeParamUsedAsValue) {
 // each an error.  A local was one already, while a field and a parameter
 // were accepted (`class D<T> { T: int; v: T; }`, `fn g<T>(T: int, y: T)`
 // ran).  The field is reported once, at the template, the others for each
-// instantiation; an `implement` block's names are its own (`implement R<U>`).
+// instantiation; an `impl` block's names are its own (`impl R<U>`).
 TEST(Generics, ATypeParameterNamesNoFieldParameterOrLocal) {
   auto expectErrors = [](const std::string &src,
                          std::initializer_list<const char *> errors) {
@@ -623,14 +623,13 @@ TEST(Generics, ATypeParameterNamesNoFieldParameterOrLocal) {
                 "field name",
                 ":2:15: error: 'T' is a type name and cannot be used as a "
                 "field name"});
-  // A method's, an `implement` method's and a `static fn`'s parameter, each in
+  // A method's, an `impl` method's and a `static fn`'s parameter, each in
   // its own class; a lambda's parameter and a `for` variable, as before.
   expectErrors(
       "class P<T> { v: T; fn q(T: int) -> int { return T; } }\n"
-      "class Q<T> { v: T; }\nimplement Q<T> { fn r(T: int) -> int { return T; "
-      "} }\n"
+      "class Q<T> { v: T; }\nimpl Q<T> { fn r(T: int) -> int { return T; } }\n"
       "class W<T> { v: T; }\n"
-      "implement W<T> { static fn s(T: int) -> int { return T; } }\n"
+      "impl W<T> { static fn s(T: int) -> int { return T; } }\n"
       "fn lam<T>(y: T) -> int { f = fn(T: int) -> int => T; return f(1); }\n"
       "fn each<T>(y: T) -> int { for T in 0..2 { } return 0; }\n"
       "fn main() -> int {\n"
@@ -639,33 +638,33 @@ TEST(Generics, ATypeParameterNamesNoFieldParameterOrLocal) {
       "}\n",
       {":1:25: error: 'T' is a type name and cannot be used as a parameter "
        "name",
-       ":3:23: error: 'T' is a type name and cannot be used as a parameter "
+       ":3:18: error: 'T' is a type name and cannot be used as a parameter "
        "name",
-       ":5:30: error: 'T' is a type name and cannot be used as a parameter "
+       ":5:25: error: 'T' is a type name and cannot be used as a parameter "
        "name",
        ":6:33: error: 'T' is a type name and cannot be used as a parameter "
        "name",
        ":7:31: error: 'T' is a type name and cannot be used as a variable"});
-  // An `implement` block's own names are the type parameters there, in its
+  // An `impl` block's own names are the type parameters there, in its
   // methods' parameters and bodies: `U` is a type, `T` is not.  The body of
-  // `implement R<U>` was checked with the class's `T`.
+  // `impl R<U>` was checked with the class's `T`.
   expectErrors("class R<T> { v: T; }\n"
-               "implement R<U> { fn w() -> int { U = 1; return 0; } }\n"
+               "impl R<U> { fn w() -> int { U = 1; return 0; } }\n"
                "struct Q<T> { v: T; }\n"
-               "implement Q<U> { fn x(U: int) -> int { return 0; } }\n"
+               "impl Q<U> { fn x(U: int) -> int { return 0; } }\n"
                "fn main() -> int { r = R<int>(1); q = Q<int>(2); return 0; }\n",
-               {":2:34: error: 'U' is a type name and cannot be used as a "
+               {":2:29: error: 'U' is a type name and cannot be used as a "
                 "variable",
-                ":4:23: error: 'U' is a type name and cannot be used as a "
+                ":4:18: error: 'U' is a type name and cannot be used as a "
                 "parameter name"});
   auto renamed =
       semaCheck("class R<T> { v: T; }\n"
-                "implement R<U> {\n"
+                "impl R<U> {\n"
                 "  view fn x(T: int) -> int { T = T + 1; return T; }\n"
                 "  static fn s(T: int) -> int { return T; }\n"
                 "}\n"
                 "struct Q<T> { v: T; }\n"
-                "implement Q<U> { view fn x(T: int) -> int { return T; } }\n"
+                "impl Q<U> { view fn x(T: int) -> int { return T; } }\n"
                 "fn main() -> int {\n"
                 "  r = R<int>(1); q = Q<int>(2);\n"
                 "  return r.x(1) + R<int>::s(2) + q.x(3);\n"
@@ -686,10 +685,10 @@ TEST(Generics, ATypeParameterNamesNoFieldParameterOrLocal) {
 }
 
 TEST(Generics, DuplicateTypeParam) {
-  auto r = semaCheck(
-      withMain("class P<T, T> { a: T; }\n"
-               "implement P<T, T> { fn __init__(a: T) { self.a = a; } }",
-               ""));
+  auto r =
+      semaCheck(withMain("class P<T, T> { a: T; }\n"
+                         "impl P<T, T> { fn __init__(a: T) { self.a = a; } }",
+                         ""));
   EXPECT_FALSE(r.Ok);
   EXPECT_TRUE(
       has(r.Diagnostics, "duplicate type parameter 'T' in generic class 'P'"))
@@ -700,7 +699,7 @@ TEST(Generics, TypeParamShadowsType) {
   auto r = semaCheck(withMain(R"(
     class Foo;
     class Bar<Foo> { x: Foo; }
-    implement Bar<Foo> { fn __init__(x: Foo) { self.x = x; } }
+    impl Bar<Foo> { fn __init__(x: Foo) { self.x = x; } }
   )",
                               ""));
   EXPECT_FALSE(r.Ok);
@@ -737,7 +736,7 @@ TEST(Generics, TemplateNameCollisions) {
 
 TEST(Generics, InstantiationDepthGuard) {
   auto r = semaCheck(withMain("class Bad<T> { inner: Bad<Bad<T>>; }\n"
-                              "implement Bad<T> { fn __init__() {} }",
+                              "impl Bad<T> { fn __init__() {} }",
                               "b: Bad<int> = Bad<int>();"));
   EXPECT_FALSE(r.Ok);
   EXPECT_TRUE(has(r.Diagnostics, "exceeds the maximum instantiation depth"))
@@ -833,7 +832,7 @@ TEST(Generics, AnEverGrowingInstantiationStopsAtItsNameLength) {
     bools += ", bool";
   const std::string pair =
       "class Pair<A, B> { a: A; b: B; }\n"
-      "implement Pair<A is Copyable, B is Copyable> {\n"
+      "impl Pair<A is Copyable, B is Copyable> {\n"
       "  fn swap() -> Pair<B, A> { return Pair<B, A>(self.b, self.a); }\n"
       "  fn dup() -> Pair<A, A> { return Pair<A, A>(self.a, self.a); }\n"
       "}\n";
@@ -848,7 +847,7 @@ TEST(Generics, AnEverGrowingInstantiationStopsAtItsNameLength) {
     EXPECT_TRUE(r.Ok) << r.Diagnostics;
   }
   r = semaCheck("struct P<A is Copyable, B is Copyable> { a: A; b: B; }\n"
-                "implement P<A, B> { fn swap() -> P<B, A> "
+                "impl P<A, B> { fn swap() -> P<B, A> "
                 "{ return P<B, A>(self.b, self.a); } }\n"
                 "fn take(p: P<(" +
                 ints + "), (" + bools +
@@ -879,7 +878,7 @@ TEST(Generics, AnEverGrowingInstantiationStopsAtItsNameLength) {
       "class X<T> { v: T; c: L0<int>?; }\n"
       "fn main() -> int { let a = X<int>(1, None); return a.v; }\n",
       "class X<T> { v: T; }\n"
-      "implement X<T> {\n"
+      "impl X<T> {\n"
       "  view fn probe() -> int { let c = L0<int>(1, None); return c.v; }\n"
       "}\n"
       "fn main() -> int { let a = X<int>(1); return a.probe(); }\n"};
@@ -901,7 +900,7 @@ TEST(Generics, AnEverGrowingInstantiationStopsAtItsNameLength) {
   // Nor with an argument grown from one it keeps: the `Q<A, (A, A)>` of a
   // `Q<A, (A, A)>` is itself.
   r = semaCheck("class Q<A is Copyable, B> { a: A; b: B; }\n"
-                "implement Q<A, B> { fn grow() -> Q<A, (A, A)> "
+                "impl Q<A, B> { fn grow() -> Q<A, (A, A)> "
                 "{ return Q<A, (A, A)>(self.a, (self.a, self.a)); } }\n"
                 "fn main() -> int { let q: Q<(" +
                 ints + "), bool>? = None; return 0; }\n");
@@ -953,10 +952,10 @@ TEST(Generics, AnEverGrowingInstantiationStopsAtItsNameLength) {
            "4374); a generic enum may not"},
       // Grown in one argument and taken back into the other.
       {"class P<A, B> { a: A; b: B; }\n"
-       "implement P<A, B> { fn grow() -> P<B, (A, A, A)> "
+       "impl P<A, B> { fn grow() -> P<B, (A, A, A)> "
        "{ return P<B, (A, A, A)>(self.b, (self.a, self.a, self.a)); } }\n"
        "fn main() -> int { let p: P<int, bool>? = None; return 0; }\n",
-       "2:21: error: instantiating 'P<(((((bool, bool, bool), (bool, bool, "
+       "2:16: error: instantiating 'P<(((((bool, bool, bool), (bool, bool, "
        "bool), (bool, bool, b...' inside an instantiation of 'P" +
            limit + "6074); a generic class"},
       // A function type's arrow closes nothing.
@@ -1078,7 +1077,7 @@ TEST(Generics, ConstructorArgumentInference) {
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
 
   auto r2 = semaCheck(withMain("class E<T>;\n"
-                               "implement E<T> { fn __init__() {} }",
+                               "impl E<T> { fn __init__() {} }",
                                "e = E();"));
   EXPECT_FALSE(r2.Ok);
   EXPECT_TRUE(has(r2.Diagnostics, "cannot infer type parameter 'T' of 'E'"))
@@ -1113,7 +1112,7 @@ SemaResult semaCheckFile(const std::string &path) {
 
 const char *kGenLib = R"(
 class Box<T> { v: T; view fn get() -> view T { return self.v; } }
-implement Box<T> { fn __init__(v: T) { self.v = move v; } }
+impl Box<T> { fn __init__(v: T) { self.v = move v; } }
 fn mk() -> Box<int> { return Box<int>(41); }
 fn first<T>(xs: view T[]) -> view T { return xs[0]; }
 )";
@@ -1149,7 +1148,7 @@ TEST(Generics, ImportedTemplates) {
              "fn head<T>(xs: view T[]) -> view T { "
              "return gen::first<T>(xs); }\n"
              "class W<T> { b: gen::Box<T>; }\n"
-             "implement W<T> { fn __init__(x: T) { "
+             "impl W<T> { fn __init__(x: T) { "
              "self.b = gen::Box<T>(move x); } }\n"
              "fn main() -> int { w = W<int>(1); s = W<Str>(\"a\"); "
              "t: int = head([\"t\"]).len(); "
@@ -1173,13 +1172,13 @@ TEST(Generics, ImportedTemplateBodiesUseTheirModule) {
   writeProjectFile(dir, "lib/gen.pkn", R"(
 import lib::util as u;
 class Inner { n: int; }
-implement Inner { fn __init__() { self.n = _helper(); } }
+impl Inner { fn __init__() { self.n = _helper(); } }
 class Box<T> {
   v: T;
   view fn total() -> int { i = Inner(); return i.n + u::ten(); }
 }
 
-implement Box<T> {
+impl Box<T> {
   fn __init__(v: T) { self.v = move v; }
 }
 fn _helper() -> int { return 1; }
@@ -1205,7 +1204,7 @@ TEST(Generics, ImportedInstantiationsAreOneClass) {
   std::filesystem::remove_all(dir);
   writeProjectFile(dir, "lib/gen.pkn", R"(
 class Box<T> { v: T; view fn get() -> view T { return self.v; } }
-implement Box<T> { fn __init__(v: T) { self.v = move v; } }
+impl Box<T> { fn __init__(v: T) { self.v = move v; } }
 fn own() -> Box<int> { return Box<int>(1); }
 fn two<T>(b: Box<T>) -> T[2] { return [b.v.clone(), b.v.clone()]; }
 )");
@@ -1328,7 +1327,7 @@ fn main() -> int { b = gen::mk(); n: int = b.get(); return n; }
   auto p2 = writeProjectFile(dir, "clash.pkn", R"(
 import lib::gen;
 class Box<T> { v: T; }
-implement Box<T> { fn __init__(v: T) { self.v = v; } }
+impl Box<T> { fn __init__(v: T) { self.v = v; } }
 fn main() -> int { b = Box<int>(1); return 0; }
 )");
   auto r2 = semaCheckFile(p2);
@@ -1344,11 +1343,10 @@ fn main() -> int { b = Box<int>(1); return 0; }
                            "b = gen::Box<Str>(\"y\"); a = Box<Str>(\"x\");"}) {
     auto r3 = semaCheckFile(writeProjectFile(
         dir, "clash2.pkn",
-        std::string(
-            "import ::io; import lib::gen;\n"
-            "class Box<T> { v: T; }\n"
-            "implement Box<T> { fn __init__(v: T) { self.v = move v; } }\n"
-            "fn main() -> int { ") +
+        std::string("import ::io; import lib::gen;\n"
+                    "class Box<T> { v: T; }\n"
+                    "impl Box<T> { fn __init__(v: T) { self.v = move v; } }\n"
+                    "fn main() -> int { ") +
             body + " return 0; }\n"));
     EXPECT_FALSE(r3.Ok) << body;
     EXPECT_EQ(r3.ErrorCount, 1u) << r3.Diagnostics;
@@ -1370,8 +1368,8 @@ size_t countOf(const std::string &haystack, const std::string &needle) {
 }
 } // namespace
 
-// What a bound of an `implement` block names is the block's to get right, not
-// an instance's: one that names no trait (`Copyable<int>`, of a trait that
+// What a bound of an `impl` block names is the block's to get right, not an
+// instance's: one that names no trait (`Copyable<int>`, of a trait that
 // takes no type arguments) is one error, where it is written, whether the
 // template has no instance, one, or several, made at once or joined later.
 // Base looked the bound up each time an instance asked whether it met it:
@@ -1385,29 +1383,27 @@ TEST(Generics, ABadBoundOfABlockIsReportedOnceAtTheBlock) {
     const char *Error;
   };
   const std::vector<Block> blocks = {
-      {"implement Box<T is Copyable<int>> { view fn get() -> int { return 1; } "
-       "}",
+      {"impl Box<T is Copyable<int>> { view fn get() -> int { return 1; } }",
        "Copyable<int>", "trait 'Copyable' expects 0 type argument(s), got 1"},
-      {"implement Box<T is Sendable and Cloneable<int, Str>> "
+      {"impl Box<T is Sendable & Cloneable<int, Str>> "
        "{ static fn of() -> int { return 1; } }",
        "Cloneable<int, Str>",
        "trait 'Cloneable' expects 0 type argument(s), got 2"},
-      {"implement Named for Box<T is Copyable<int>> "
+      {"impl Named for Box<T is Copyable<int>> "
        "{ view fn name() -> Str { return \"b\"; } }",
        "Copyable<int>", "trait 'Copyable' expects 0 type argument(s), got 1"},
-      {"implement Hashable for Box<T is Hashable<T>> "
+      {"impl Hashable for Box<T is Hashable<T>> "
        "{ view fn hash() -> int { return 1; } }",
        "Hashable<T>", "trait 'Hashable' expects 0 type argument(s), got 1"},
       // Nothing of a built-in trait's argument is looked at: no stand-in
       // for `T`, and no name in it.
-      {"implement Box<T is Copyable<atomic Undefined<T>>> "
+      {"impl Box<T is Copyable<atomic Undefined<T>>> "
        "{ view fn get() -> int { return 1; } }",
        "Copyable<atomic Undefined<T>>",
        "trait 'Copyable' expects 0 type argument(s), got 1"},
       // A trait of the module's own, which no block's bound names.
-      {"implement Box<T is Named> { view fn get() -> int { return 1; } }",
-       "Named",
-       "the bounds of an 'implement' block name built-in traits ('Cloneable', "
+      {"impl Box<T is Named> { view fn get() -> int { return 1; } }", "Named",
+       "the bounds of an 'impl' block name built-in traits ('Cloneable', "
        "'Copyable', ...), not 'Named'"},
   };
   struct Use {
@@ -1461,17 +1457,16 @@ TEST(Generics, ABoundThatIsATypeIsReportedOnceAsItIsWritten) {
   const std::vector<Case> cases = {
       {"A is int, B is bool", {{"2:1", "int"}, {"2:1", "bool"}}},
       {"A is int, B is int", {{"2:1", "int"}}},
-      {"A is Obj and Obj, B", {{"2:1", "Obj"}}},
-      {"A is Str, B is Str and void", {{"2:1", "Str"}, {"2:1", "void"}}},
+      {"A is Obj & Obj, B", {{"2:1", "Obj"}}},
+      {"A is Str, B is Str & void", {{"2:1", "Str"}, {"2:1", "void"}}},
       {"A is Copyable?, B is Copyable?",
-       {{"2:21", "Copyable?"}, {"2:37", "Copyable?"}}},
+       {{"2:16", "Copyable?"}, {"2:32", "Copyable?"}}},
       {"A is Copyable[4], B is (Copyable, int)",
-       {{"2:21", "Copyable[4]"}, {"2:39", "(Copyable, int)"}}},
+       {{"2:16", "Copyable[4]"}, {"2:34", "(Copyable, int)"}}},
   };
   for (const Case &c : cases) {
     const std::string program =
-        std::string("class Pair<A, B> { a: A; b: B; }\nimplement Pair<") +
-        c.Bounds +
+        std::string("class Pair<A, B> { a: A; b: B; }\nimpl Pair<") + c.Bounds +
         "> { view fn get() -> int { return 1; } }\n"
         "fn main() -> int { return 0; }\n";
     auto r = semaCheck(program);
@@ -1480,7 +1475,7 @@ TEST(Generics, ABoundThatIsATypeIsReportedOnceAsItIsWritten) {
     for (const Bound &b : c.Reported)
       EXPECT_EQ(countOf(r.Diagnostics,
                         std::string(":") + b.At +
-                            ": error: the bounds of an 'implement' block name "
+                            ": error: the bounds of an 'impl' block name "
                             "built-in traits ('Cloneable', 'Copyable', ...), "
                             "not '" +
                             b.Name + "'\n"),
@@ -1492,9 +1487,9 @@ TEST(Generics, ABoundThatIsATypeIsReportedOnceAsItIsWritten) {
 // Each bad bound of a block is its own error, and each block's are its own.
 TEST(Generics, EachBadBoundOfABlockIsReportedOnce) {
   auto r = semaCheck(R"(class Pair<A, B> { a: A; b: B; }
-implement Pair<A is Copyable<int>, B is Hashable and Sendable<A, B>> { view fn one() -> int { return 1; } }
-implement Pair<A is Copyable<int>, B> { view fn two() -> int { return 2; } }
-implement Pair<A is Copyable, B is Hashable> { view fn three() -> int { return 3; } }
+impl Pair<A is Copyable<int>, B is Hashable & Sendable<A, B>> { view fn one() -> int { return 1; } }
+impl Pair<A is Copyable<int>, B> { view fn two() -> int { return 2; } }
+impl Pair<A is Copyable, B is Hashable> { view fn three() -> int { return 3; } }
 fn main() -> int {
   let p = Pair<int, int>(1, 2);
   let q = Pair<bool, Str>(True, "s");
@@ -1504,9 +1499,9 @@ fn main() -> int {
   EXPECT_FALSE(r.Ok);
   EXPECT_EQ(r.ErrorCount, 3u) << r.Diagnostics;
   for (const char *want :
-       {":2:21: error: trait 'Copyable' expects 0 type argument(s), got 1\n",
-        ":2:54: error: trait 'Sendable' expects 0 type argument(s), got 2\n",
-        ":3:21: error: trait 'Copyable' expects 0 type argument(s), got 1\n"})
+       {":2:16: error: trait 'Copyable' expects 0 type argument(s), got 1\n",
+        ":2:47: error: trait 'Sendable' expects 0 type argument(s), got 2\n",
+        ":3:16: error: trait 'Copyable' expects 0 type argument(s), got 1\n"})
     EXPECT_EQ(countOf(r.Diagnostics, want), 1u) << want << "\n"
                                                 << r.Diagnostics;
 }
@@ -1526,7 +1521,7 @@ TEST(Generics, ABadBoundOfAnImportedTemplatesBlockIsItsModules) {
           dir, "lib/gen.pkn",
           std::string(kind) +
               " Box<T> { v: T; }\n"
-              "implement Box<T is Copyable<int>> { view fn get() -> int "
+              "impl Box<T is Copyable<int>> { view fn get() -> int "
               "{ return 1; } }\n");
       auto r = semaCheckFile(writeProjectFile(
           dir, "main.pkn",
@@ -1535,7 +1530,7 @@ TEST(Generics, ABadBoundOfAnImportedTemplatesBlockIsItsModules) {
       EXPECT_FALSE(r.Ok) << kind << ": " << body;
       EXPECT_EQ(r.ErrorCount, 1u) << r.Diagnostics;
       EXPECT_EQ(countOf(r.Diagnostics,
-                        "lib/gen.pkn:2:20: error: trait 'Copyable' expects 0 "
+                        "lib/gen.pkn:2:15: error: trait 'Copyable' expects 0 "
                         "type argument(s), got 1\n"),
                 1u)
           << r.Diagnostics;
@@ -1586,14 +1581,12 @@ TEST(Generics, ABadBoundOfATemplateIsReportedOnceWhereItIsWritten) {
       {"fn pair<BOUNDS>(a: view A, b: view B) -> int { return 1; }",
        "fn",
        {"let p = pair(1, True);", "let q = pair(True, \"s\");"}},
-      {"class Box<T> { v: T; } implement Box<T> { view fn pair<BOUNDS>(a: view "
-       "A, "
+      {"class Box<T> { v: T; } impl Box<T> { view fn pair<BOUNDS>(a: view A, "
        "b: view B) -> int { return 1; } }",
        "view fn",
        {"let p = Box<int>(1).pair(1, True);",
         "let q = Box<int>(2).pair(True, \"s\");"}},
-      {"class Box<T> { v: T; } implement Box<T> { static fn pair<BOUNDS>(a: "
-       "view "
+      {"class Box<T> { v: T; } impl Box<T> { static fn pair<BOUNDS>(a: view "
        "A, b: view B) -> int { return 1; } }",
        "fn pair", // (a `static fn` is where its `fn` is)
        {"let p = Box<int>::pair(1, True);",
@@ -1615,14 +1608,14 @@ TEST(Generics, ABadBoundOfATemplateIsReportedOnceWhereItIsWritten) {
       {"A is Nope, B is Nope",
        {{"Nope", 0, "unknown trait 'Nope'"},
         {"Nope", 1, "unknown trait 'Nope'"}}},
-      {"A is Hashable and Sendable<A>, B",
+      {"A is Hashable & Sendable<A>, B",
        {{"Sendable<A>", 0,
          "trait 'Sendable' expects 0 type argument(s), got 1"}}},
       {"A is Copyable?, B is Copyable?",
        {{"Copyable?", 0, "'Copyable?' is not a trait"},
         {"Copyable?", 1, "'Copyable?' is not a trait"}}},
       {"A is int, B is int", {{nullptr, 0, "'int' is not a trait"}}},
-      {"A is int and Obj, B is Obj and bool",
+      {"A is int & Obj, B is Obj & bool",
        {{nullptr, 0, "'int' is not a trait"},
         {nullptr, 0, "'Obj' is not a trait"},
         {nullptr, 0, "'bool' is not a trait"}}},
@@ -1714,12 +1707,10 @@ TEST(Generics, ARepeatedBoundIsMetOrNotOnce) {
       {"fn f<G is BOUNDS>(x: view G) -> int { return 0; }", "f(Node(1))", "f"},
       {"class Box<G is BOUNDS> { v: G; }", "Box<Node>(Node(1))", "Box"},
       {"struct Box<G is BOUNDS> { v: G; }", "Box<Node>(Node(1))", "Box"},
-      {"class H { n: int; } implement H { view fn f<G is BOUNDS>(x: view G) -> "
-       "int "
+      {"class H { n: int; } impl H { view fn f<G is BOUNDS>(x: view G) -> int "
        "{ return 0; } }",
        "H(1).f(Node(1))", "H.f"},
-      {"class H { n: int; } implement H { static fn f<G is BOUNDS>(x: view G) "
-       "-> "
+      {"class H { n: int; } impl H { static fn f<G is BOUNDS>(x: view G) -> "
        "int "
        "{ return 0; } }",
        "H::f(Node(1))", "H::f"},
@@ -1729,12 +1720,12 @@ TEST(Generics, ARepeatedBoundIsMetOrNotOnce) {
     std::vector<const char *> Unmet; // each with what follows its name
   };
   const std::vector<Case> cases = {
-      {"Hashable and Hashable", {"Hashable'"}},
-      {"Hashable and Cloneable and Hashable and Cloneable",
+      {"Hashable & Hashable", {"Hashable'"}},
+      {"Hashable & Cloneable & Hashable & Cloneable",
        {"Hashable'", "Cloneable'"}},
-      {"Copyable and Copyable", {"Copyable'"}},
-      {"Conv<int> and Conv<int>", {"Conv<int>'"}},
-      {"Conv<int> and Showable and Conv<bool>", {"Conv<int>'", "Conv<bool>'"}},
+      {"Copyable & Copyable", {"Copyable'"}},
+      {"Conv<int> & Conv<int>", {"Conv<int>'"}},
+      {"Conv<int> & Showable & Conv<bool>", {"Conv<int>'", "Conv<bool>'"}},
   };
   for (const Template &t : templates)
     for (const Case &c : cases) {
@@ -1763,12 +1754,12 @@ TEST(Generics, ARepeatedBoundIsMetOrNotOnce) {
   // And one an argument meets is met: twice written, or with another.
   auto ok = semaCheck(R"(trait Conv<Q> { view fn conv() -> int; }
 class Node { n: int; }
-implement Hashable for Node { view fn hash() -> int { return self.n; } }
-implement Conv<int> for Node { view fn conv() -> int { return self.n + 1; } }
-fn f<G is Hashable and Conv<int> and Hashable and Conv<int>>(x: view G) -> int {
+impl Hashable for Node { view fn hash() -> int { return self.n; } }
+impl Conv<int> for Node { view fn conv() -> int { return self.n + 1; } }
+fn f<G is Hashable & Conv<int> & Hashable & Conv<int>>(x: view G) -> int {
   return x.hash() + x.conv();
 }
-class Box<G is Hashable and Hashable> { v: G; }
+class Box<G is Hashable & Hashable> { v: G; }
 fn main() -> int { let b = Box<Node>(Node(2)); return f(Node(1)) + f(b.v); }
 )");
   EXPECT_TRUE(ok.Ok) << ok.Diagnostics;
@@ -1784,16 +1775,13 @@ const char *kParamBoundDecls =
     "struct HOther<W is Hashable> { w: W; }\n"
     "class Node { n: int; }\n"
     "class N1 { n: int; }\n"
-    "implement Conv<Other<int>> for N1 { view fn conv() -> int { return 1; } "
-    "}\n"
+    "impl Conv<Other<int>> for N1 { view fn conv() -> int { return 1; } }\n"
     "class N2 { n: int; }\n"
-    "implement Conv<HOther<int>> for N2 { view fn conv() -> int { return 2; } "
-    "}\n"
+    "impl Conv<HOther<int>> for N2 { view fn conv() -> int { return 2; } }\n"
     "class N3 { n: int; }\n"
-    "implement Conv<atomic int> for N3 { view fn conv() -> int { return 3; } "
-    "}\n"
+    "impl Conv<atomic int> for N3 { view fn conv() -> int { return 3; } }\n"
     "class N4 { n: int; }\n"
-    "implement Conv<Other<(int, bool)>> for N4 "
+    "impl Conv<Other<(int, bool)>> for N4 "
     "{ view fn conv() -> int { return 4; } }\n"
     "struct HPair<K is Hashable, V> { k: K; v: V; }\n"
     // Templates whose bound of one parameter names another, which a bound
@@ -1804,9 +1792,9 @@ const char *kParamBoundDecls =
     "class F3<K is Conv<V>, V, W is Conv<K>> { n: int; }\n"
     "struct HN<K is Hashable, V is Named> { k: K; v: V; }\n"
     "class NI { n: int; }\n"
-    "implement Conv<int> for NI { view fn conv() -> int { return 5; } }\n"
+    "impl Conv<int> for NI { view fn conv() -> int { return 5; } }\n"
     "class N5 { n: int; }\n"
-    "implement Conv<(X3<int, int, NI>, Other<int>)> for N5 "
+    "impl Conv<(X3<int, int, NI>, Other<int>)> for N5 "
     "{ view fn conv() -> int { return 6; } }\n";
 
 /// Templates whose bound of `B` (BOUND) may name `A`, each with a use: a
@@ -1826,17 +1814,14 @@ const std::vector<ParamBoundTemplate> &paramBoundTemplates() {
        "let u = Pair<TA, TB>(VA, TB(1));", false},
       {"enum Pair<A, B is BOUND> { One(a: A), Two(b: B) }",
        "let u: Pair<TA, TB>? = None;", false},
-      {"class H { n: int; } implement H { view fn f<A, B is BOUND>(a: view A, "
-       "b: "
+      {"class H { n: int; } impl H { view fn f<A, B is BOUND>(a: view A, b: "
        "view B) -> int { return b.conv(); } }",
        "let u = H(1).f(VA, TB(1));", false},
-      {"struct Box<T> { v: T; } implement Box<T> { static fn f<A, B is "
-       "BOUND>(a: "
+      {"struct Box<T> { v: T; } impl Box<T> { static fn f<A, B is BOUND>(a: "
        "view A, b: view B) -> int { return b.conv(); } }",
        "let u = Box<Str>::f(VA, TB(1));", false},
       // The block's parameter, in a generic method's bound.
-      {"class Box<A> { v: A; } implement Box<A> { view fn f<B is BOUND>(b: "
-       "view B) "
+      {"class Box<A> { v: A; } impl Box<A> { view fn f<B is BOUND>(b: view B) "
        "-> int { return b.conv(); } }",
        "let u = Box<TA>(VA).f(TB(1));", false},
       // A parameter declared after the bound that names it.
@@ -1982,10 +1967,10 @@ TEST(Generics, ABoundThatNamesAParameterNamesTypesThereAre) {
       const std::string use = replacedIn(
           replacedIn(replacedIn(t.Use, "TA", "int"), "VA", "1"), "TB", "N1");
       // The advice names a parameter the bound's function can declare: in a
-      // `static fn` of `implement Box<T>`, whose `T` is the block's, `U`
+      // `static fn` of `impl Box<T>`, whose `T` is the block's, `U`
       // (traitTypeAdvice).
       const std::string error =
-          has(t.Text, "implement Box<T>")
+          has(t.Text, "impl Box<T>")
               ? replacedIn(c.Error, "'<T is Named>'", "'<U is Named>'")
               : std::string(c.Error);
       for (const std::string &body :
@@ -2008,7 +1993,7 @@ TEST(Generics, ABoundThatNamesAParameterNamesTypesThereAre) {
 // for what no argument changes, is one error where it is written, whether
 // the template is used or not, and its uses add none: a part that names
 // no parameter, resolved as each use resolves it (`(A, Other<Node>)`,
-// whose `Other<Node>` is checked once the `implement` blocks are known); a form
+// whose `Other<Node>` is checked once the `impl` blocks are known); a form
 // no type argument takes (a slice, a fixed-size array, one of more
 // elements than an array holds, `atomic` of a tuple, of an object or of an
 // `atomic`, a qualifier no part takes, one a borrow or a function value
@@ -2198,7 +2183,7 @@ const char *kTraitDecls = "trait Conv<Q> { view fn conv() -> int; }\n"
                           "class Node { n: int; }\n";
 } // namespace
 
-// What the trait of a template's `implement` block names is the block's to get
+// What the trait of a template's `impl` block names is the block's to get
 // right, not an instance's: a trait, given as many type arguments as it
 // takes, each made of types there are.  One that does not is one error at
 // the block, whether the template has no instance, one, two, or ones
@@ -2238,10 +2223,10 @@ TEST(Generics, ABadTraitOfABlockIsReportedOnceAtTheBlock) {
                              "of 'Other' names trait 'Named', which is not a "
                              "type"},
       // The block's own parameter, which no trait is named like.
-      {"T", "'T' is a type parameter of the 'implement' block for 'Box', not a "
-            "trait"},
-      {"T<int>", "'T' is a type parameter of the 'implement' block for 'Box', "
-                 "not a trait"},
+      {"T",
+       "'T' is a type parameter of the 'impl' block for 'Box', not a trait"},
+      {"T<int>",
+       "'T' is a type parameter of the 'impl' block for 'Box', not a trait"},
       {"Conv<Other>", "type argument 1 of trait 'Conv' names generic class "
                       "'Other' without type arguments (write 'Other<...>')"},
       {"Conv<Nope<T>>", "unknown generic class 'Nope'"},
@@ -2271,8 +2256,7 @@ TEST(Generics, ABadTraitOfABlockIsReportedOnceAtTheBlock) {
   for (const char *kind : {"class", "struct"})
     for (const Block &block : blocks)
       for (const Use &use : uses) {
-        std::string program =
-            std::string(kind) + " Box<T> { v: T; }\nimplement ";
+        std::string program = std::string(kind) + " Box<T> { v: T; }\nimpl ";
         program.append(block.Trait)
             .append(" for Box<T> { view fn conv() -> int { return 1; } }\n")
             .append(kTraitDecls)
@@ -2301,7 +2285,7 @@ TEST(Generics, ABadTraitOfABlockIsReportedOnceAtTheBlock) {
 // the block, not `unknown trait 'T'`, nor `'int' is not a trait` at each
 // instance.  A trait of the name in a member's bound is that trait, as
 // before, and so is one with type arguments as the block's trait
-// (`implement Item<int> for Bag<Item>`), as an instance keeps the name: a type
+// (`impl Item<int> for Bag<Item>`), as an instance keeps the name: a type
 // parameter takes no type arguments.
 TEST(Generics, ABlocksParameterWhereATraitIsNamedIsSaidToBeOne) {
   struct Case {
@@ -2310,48 +2294,40 @@ TEST(Generics, ABlocksParameterWhereATraitIsNamedIsSaidToBeOne) {
   };
   const std::vector<Case> cases = {
       {"class Box<T> { v: T; }\n"
-       "implement Box<T> { view fn m<U is T>(u: view U) -> int { return 1; } "
-       "}\n"
+       "impl Box<T> { view fn m<U is T>(u: view U) -> int { return 1; } }\n"
        "fn main() -> int { return 0; }\n",
-       ":2:35: error: 'T' is a type parameter of the 'implement' block for "
-       "'Box', "
+       ":2:30: error: 'T' is a type parameter of the 'impl' block for 'Box', "
        "not a trait\n"},
       {"class Box<T> { v: T; }\n"
-       "implement Box<T> { static fn s<U is T>(u: view U) -> int { return 1; } "
-       "}\n"
+       "impl Box<T> { static fn s<U is T>(u: view U) -> int { return 1; } }\n"
        "fn main() -> int { let b = Box<int>(1); return 0; }\n",
-       ":2:37: error: 'T' is a type parameter of the 'implement' block for "
-       "'Box', "
+       ":2:32: error: 'T' is a type parameter of the 'impl' block for 'Box', "
        "not a trait\n"},
       {"struct SB<T> { v: T; }\n"
-       "implement SB<T is Copyable> { view fn m<U is T and Hashable>(u: view "
-       "U) -> "
+       "impl SB<T is Copyable> { view fn m<U is T & Hashable>(u: view U) -> "
        "int { "
        "return 1; } }\n"
        "fn main() -> int { let s = SB<int>(1); return 0; }\n",
-       ":2:46: error: 'T' is a type parameter of the 'implement' block for "
-       "'SB', "
+       ":2:41: error: 'T' is a type parameter of the 'impl' block for 'SB', "
        "not a trait\n"},
       {"trait T { view fn cv() -> int; }\n"
        "class Box<T> { v: T; }\n"
-       "implement T for Box<T> { view fn cv() -> int { return 1; } }\n"
+       "impl T for Box<T> { view fn cv() -> int { return 1; } }\n"
        "fn main() -> int { let b = Box<int>(1); let c = Box<bool>(True); "
        "return 0; }\n",
-       ":3:1: error: 'T' is a type parameter of the 'implement' block for "
-       "'Box', "
+       ":3:1: error: 'T' is a type parameter of the 'impl' block for 'Box', "
        "not a trait\n"},
       {"trait T { view fn cv() -> int; }\n"
        "struct SB<T> { v: T; }\n"
-       "implement T for SB<T> { view fn cv() -> int { return 1; } }\n"
+       "impl T for SB<T> { view fn cv() -> int { return 1; } }\n"
        "fn main() -> int { return 0; }\n",
-       ":3:1: error: 'T' is a type parameter of the 'implement' block for "
-       "'SB', "
+       ":3:1: error: 'T' is a type parameter of the 'impl' block for 'SB', "
        "not a trait\n"},
       // A type that is not generic has no parameter.
       {"class A { n: int; }\n"
-       "implement A { view fn m<U is T>(u: view U) -> int { return 1; } }\n"
+       "impl A { view fn m<U is T>(u: view U) -> int { return 1; } }\n"
        "fn main() -> int { return 0; }\n",
-       ":2:30: error: unknown trait 'T'\n"},
+       ":2:25: error: unknown trait 'T'\n"},
   };
   for (const Case &c : cases) {
     auto r = semaCheck(c.Program);
@@ -2364,10 +2340,10 @@ TEST(Generics, ABlocksParameterWhereATraitIsNamedIsSaidToBeOne) {
   auto ok =
       semaCheck("trait T { view fn cv() -> int; }\n"
                 "class Box<T> { v: T; }\n"
-                "implement Box<T> { view fn m<U is T>(u: view U) -> int { "
+                "impl Box<T> { view fn m<U is T>(u: view U) -> int { "
                 "return u.cv(); } }\n"
                 "class N { n: int; }\n"
-                "implement T for N { view fn cv() -> int { return self.n; } }\n"
+                "impl T for N { view fn cv() -> int { return self.n; } }\n"
                 "fn main() -> int { let b = Box<int>(1); return "
                 "b.m(N(2)) - 2; }\n");
   EXPECT_TRUE(ok.Ok) << ok.Diagnostics;
@@ -2375,23 +2351,21 @@ TEST(Generics, ABlocksParameterWhereATraitIsNamedIsSaidToBeOne) {
   for (const char *program : {
            "trait Item<X> { view fn get() -> int; }\n"
            "class Bag<Item> { v: Item; }\n"
-           "implement Item<int> for Bag<Item> { view fn get() -> int { return "
-           "7; } "
+           "impl Item<int> for Bag<Item> { view fn get() -> int { return 7; } "
            "}\n"
            "fn use<A is Item<int>>(a: view A) -> int { return a.get(); }\n"
            "fn main() -> int { let b = Bag<Str>(\"a\"); return use(b) + "
            "b.get() - 14; }\n",
            "trait E<X> { view fn first() -> X; }\n"
            "struct Pair<K, E> { k: K; e: E; }\n"
-           "implement E<K> for Pair<K is Copyable, E> { view fn first() -> K { "
+           "impl E<K> for Pair<K is Copyable, E> { view fn first() -> K { "
            "return self.k; } }\n"
            "fn use<A is E<int>>(a: view A) -> int { return a.first(); }\n"
            "fn main() -> int { let p = Pair<int, Str>(3, \"x\"); return use(p) "
            "- 3; }\n",
            "trait Item<X> { view fn get() -> X; }\n"
            "class Bag<Item> { v: Item; }\n"
-           "implement Item<Item> for Bag<Item is Copyable> { view fn get() -> "
-           "Item "
+           "impl Item<Item> for Bag<Item is Copyable> { view fn get() -> Item "
            "{ "
            "return self.v; } }\n"
            "fn use<A is Item<int>>(a: view A) -> int { return a.get(); }\n"
@@ -2399,8 +2373,7 @@ TEST(Generics, ABlocksParameterWhereATraitIsNamedIsSaidToBeOne) {
            // With no instance.
            "trait Conv<X> { view fn cv() -> int; }\n"
            "struct SB<Conv> { v: Conv; }\n"
-           "implement Conv<int> for SB<Conv> { view fn cv() -> int { return 1; "
-           "} }\n"
+           "impl Conv<int> for SB<Conv> { view fn cv() -> int { return 1; } }\n"
            "fn main() -> int { return 0; }\n",
        }) {
     auto r = semaCheck(program);
@@ -2427,8 +2400,7 @@ TEST(Generics, ABlocksTraitIsEachInstancesAsItIsWritten) {
       for (const char *body :
            {"return 0;", "let a = Box<int>(1); let b = Box<bool>(True); "
                          "return a.conv() + b.conv();"}) {
-        std::string program =
-            std::string(kind) + " Box<T> { v: T; }\nimplement ";
+        std::string program = std::string(kind) + " Box<T> { v: T; }\nimpl ";
         program.append(trait)
             .append(" for Box<T> { view fn conv() -> int { return 7; } }\n")
             .append(kTraitDecls)
@@ -2440,7 +2412,7 @@ TEST(Generics, ABlocksTraitIsEachInstancesAsItIsWritten) {
       }
   // Through a bound: the trait declared after the block.
   auto bound = semaCheck(R"(class Box<T> { v: T; }
-implement Conv<int> for Box<T> { view fn conv() -> int { return 7; } }
+impl Conv<int> for Box<T> { view fn conv() -> int { return 7; } }
 fn use<X is Conv<int>>(x: view X) -> int { return x.conv(); }
 trait Conv<Q> { view fn conv() -> int; }
 fn main() -> int { let a = Box<int>(1); let b = Box<Str>("s"); return use(a) + use(b); }
@@ -2451,7 +2423,7 @@ fn main() -> int { let a = Box<int>(1); let b = Box<Str>("s"); return use(a) + u
 class Other<W is Copyable> { w: W; }
 class Node { n: int; }
 class Box<T> { v: T; }
-implement Conv<Other<T>> for Box<T> { view fn conv() -> int { return 1; } }
+impl Conv<Other<T>> for Box<T> { view fn conv() -> int { return 1; } }
 fn main() -> int { let a = Box<Node>(Node(1)); let b = Box<int>(1); let c = Box<Str>("s"); return 0; }
 )");
   EXPECT_FALSE(some.Ok);
@@ -2474,7 +2446,7 @@ fn main() -> int { let a = Box<Node>(Node(1)); let b = Box<int>(1); let c = Box<
   auto none = check(R"(trait Conv<Q> { view fn conv() -> int; }
 class Other<W is Hashable> { w: W; }
 class Box<T> { v: T; }
-implement Conv<Other<T>> for Box<T> { view fn conv() -> int { return 1; } }
+impl Conv<Other<T>> for Box<T> { view fn conv() -> int { return 1; } }
 fn main() -> int { return 0; }
 )");
   EXPECT_TRUE(none.Ok) << none.Diagnostics;
@@ -2507,7 +2479,7 @@ TEST(Generics, ABadTraitOfAnImportedTemplatesBlockIsItsModules) {
             "let a = gen::Box<int>(1); let b = gen::Box<bool>(True);"}) {
         std::filesystem::remove_all(dir);
         writeProjectFile(dir, "lib/gen.pkn",
-                         std::string(kind) + " Box<T> { v: T; }\nimplement " +
+                         std::string(kind) + " Box<T> { v: T; }\nimpl " +
                              block.Trait +
                              " for Box<T> { view fn conv() -> int "
                              "{ return 1; } }\n"
@@ -2529,16 +2501,15 @@ TEST(Generics, ABadTraitOfAnImportedTemplatesBlockIsItsModules) {
       }
   for (const char *kind : {"class", "struct"}) {
     std::filesystem::remove_all(dir);
-    writeProjectFile(
-        dir, "lib/gen.pkn",
-        std::string(kind) +
-            " Box<T> { v: T; }\n"
-            "implement Conv<int> for Box<T> { view fn conv() -> int "
-            "{ return 7; } }\n"
-            "trait Conv<Q> { view fn conv() -> int; }\n"
-            "fn use<X is Conv<int>>(x: view X) -> int "
-            "{ return x.conv(); }\n"
-            "fn run() -> int { return use(Box<int>(1)); }\n");
+    writeProjectFile(dir, "lib/gen.pkn",
+                     std::string(kind) +
+                         " Box<T> { v: T; }\n"
+                         "impl Conv<int> for Box<T> { view fn conv() -> int "
+                         "{ return 7; } }\n"
+                         "trait Conv<Q> { view fn conv() -> int; }\n"
+                         "fn use<X is Conv<int>>(x: view X) -> int "
+                         "{ return x.conv(); }\n"
+                         "fn run() -> int { return use(Box<int>(1)); }\n");
     auto r = semaCheckFile(writeProjectFile(
         dir, "main.pkn",
         "import lib::gen;\nfn main() -> int { let b = gen::Box<bool>(True); "
@@ -2551,32 +2522,32 @@ TEST(Generics, ABadTraitOfAnImportedTemplatesBlockIsItsModules) {
 // A conditional block joins the instances whose arguments meet its
 // bounds, whatever the order of the declarations: an argument declared
 // after the instance is first named, or one that holds the instance, is
-// judged once its fields and `implement` blocks are known.
+// judged once its fields and `impl` blocks are known.
 TEST(Generics, AConditionalBlockIsDecidedOnceItsArgumentIsKnown) {
   auto r = semaCheck(R"(struct Box<T> { v: T; }
-implement Box<T is Hashable> {
+impl Box<T is Hashable> {
   view fn h() -> int { return self.v.hash(); }
   static fn make(v: T) -> Box<T> { return Box<T>(move v); }
 }
-implement Hashable for Box<T is Hashable> {
+impl Hashable for Box<T is Hashable> {
   view fn hash() -> int { return self.v.hash() + 1; }
 }
-implement Box<T is Cloneable> {
+impl Box<T is Cloneable> {
   view fn dup() -> Box<T> { return Box<T>(self.v.clone()); }
 }
 class Holder { b: Box<Key>?; bb: Box<Box<Key>>?; t: Box<Tree>?; }
 class Key { n: int; }
-implement Hashable for Key { view fn hash() -> int { return self.n; } }
+impl Hashable for Key { view fn hash() -> int { return self.n; } }
 class Tree { kid: Box<Tree>?; n: int; }
-implement Cloneable for Tree {
+impl Cloneable for Tree {
   view fn clone() -> Self { return Tree(None, self.n); }
 }
 class Node<T> { next: Box<Node<T>>?; v: T; }
-implement Cloneable for Node<T is Cloneable> {
+impl Cloneable for Node<T is Cloneable> {
   view fn clone() -> Self { return Node<T>(None, self.v.clone()); }
 }
 class Many<T> { one: T?; }
-implement Many<T is Cloneable> { view fn has() -> bool { return self.one != None; } }
+impl Many<T is Cloneable> { view fn has() -> bool { return self.one != None; } }
 enum Rose { Leaf(v: int), Fork(kids: Many<Rose>) }
 fn need<T is Hashable>(x: view T) -> int { return x.hash(); }
 fn main() -> int {
@@ -2594,23 +2565,23 @@ fn main() -> int {
   for (const char *src :
        {// A struct argument declared after the instance is first named.
         R"(struct Box<T> { v: T; }
-implement Box<T is Hashable> { view fn h() -> int { return self.v.hash(); } }
+impl Box<T is Hashable> { view fn h() -> int { return self.v.hash(); } }
 class Holder { b: Box<Key>?; }
 struct Key { n: int; }
-implement Hashable for Key { view fn hash() -> int { return self.n; } }
+impl Hashable for Key { view fn hash() -> int { return self.n; } }
 fn main() -> int { let b = Box<Key>(Key(5)); return b.h() - 5; }
 )",
         // A struct that holds a class instance of itself.
         R"(struct Box<T> { v: T; }
-implement Box<T is Hashable> { view fn h() -> int { return 1; } }
+impl Box<T is Hashable> { view fn h() -> int { return 1; } }
 class Node<T> { v: T?; }
 struct S { n: Node<S>?; }
 fn main() -> int { let b = Box<S>(S(None)); return 0; }
 )",
         // An instance whose own conformance waits with the module's.
         R"(struct Box<T> { v: T; }
-implement Box<T is Hashable> { view fn h() -> int { return self.v.hash(); } }
-implement Hashable for Box<T is Hashable> {
+impl Box<T is Hashable> { view fn h() -> int { return self.v.hash(); } }
+impl Hashable for Box<T is Hashable> {
   view fn hash() -> int { return self.v.hash() + 1; }
 }
 class Holder { bb: Box<Box<int>>?; }
@@ -2625,12 +2596,12 @@ fn main() -> int {
         R"(trait Conv<T> { view fn n() -> int; }
 struct Wrap<T> { v: T; }
 struct Box<T> { v: T; }
-implement Box<T is Hashable> { view fn h() -> int { return self.v.hash(); } }
+impl Box<T is Hashable> { view fn h() -> int { return self.v.hash(); } }
 class Key { n: int; }
-implement Hashable for Key { view fn hash() -> int { return self.n; } }
+impl Hashable for Key { view fn hash() -> int { return self.n; } }
 struct Pair<T> { a: T; }
-implement Conv<Wrap<bool>> for Pair<T> { view fn n() -> int { return 1; } }
-implement Hashable for Pair<T> { view fn hash() -> int { return 5; } }
+impl Conv<Wrap<bool>> for Pair<T> { view fn n() -> int { return 1; } }
+impl Hashable for Pair<T> { view fn hash() -> int { return 5; } }
 class Holder { b: Box<Pair<Key>>?; }
 fn main() -> int {
   let b = Box<Pair<Key>>(Pair<Key>(Key(1)));
@@ -2640,7 +2611,7 @@ fn main() -> int {
         // A bound checked in a field of an instance being made, met by
         // a conformance that waits for that instance.
         R"(struct Box<T> { v: T?; }
-implement Hashable for Box<T is Showable> { view fn hash() -> int { return 1; } }
+impl Hashable for Box<T is Showable> { view fn hash() -> int { return 1; } }
 struct Set<K is Hashable> { n: int; }
 class Node<T> { v: T; kids: Set<Box<Node<T>>>; }
 fn main() -> int {
@@ -2650,15 +2621,15 @@ fn main() -> int {
 )",
         // A half-made struct instance as the argument.
         R"(class Wrap<X> { x: X?; }
-implement Wrap<X is Hashable> { view fn h() -> int { return 1; } }
+impl Wrap<X is Hashable> { view fn h() -> int { return 1; } }
 struct P<T> { v: T; kid: Wrap<P<T>>; }
-implement Hashable for P<T> { view fn hash() -> int { return 2; } }
+impl Hashable for P<T> { view fn hash() -> int { return 2; } }
 fn main() -> int { let w = Wrap<P<int>>(None); return w.h() - 1; }
 )",
         // An instance whose template holds a class declared later.
         R"(async fn eat<T is Sendable>(x: T) -> int { return 1; }
 struct Wrap<T> { v: T; }
-implement Wrap<T is Sendable> {
+impl Wrap<T is Sendable> {
   static fn send(x: T) -> int { return await eat(move x); }
 }
 class Pair<T> { a: T; k: Key; }
@@ -2673,35 +2644,35 @@ fn main() -> int { return 0; }
   // Two blocks that give one method under different bounds: the instance
   // has the one whose bound its argument meets, wherever it is first named.
   auto two = semaCheck(R"(struct Box<T> { v: T; }
-implement Box<T is Hashable> { view fn f() -> int { return 1; } }
-implement Box<T is Cloneable> { view fn f() -> Str { return "2"; } }
+impl Box<T is Hashable> { view fn f() -> int { return 1; } }
+impl Box<T is Cloneable> { view fn f() -> Str { return "2"; } }
 class Holder { b: Box<Key>?; }
 class Node { v: int; }
 struct Key { n: Node; }
-implement Hashable for Key { view fn hash() -> int { return 1; } }
+impl Hashable for Key { view fn hash() -> int { return 1; } }
 fn main() -> int { let b = Box<Key>(Key(Node(1))); return b.f() - 1; }
 )");
   EXPECT_TRUE(two.Ok) << two.Diagnostics;
   // A derived `clone` is told of its fields once they are whole.
   auto derive = semaCheck(R"(struct Box<T> { v: T; }
 class Other { kids: Box<Box<Tree>>; }
-implement Cloneable for Other;
+impl Cloneable for Other;
 class Tree { kids: Box<Box<Leaf>>; }
-implement Cloneable for Tree;
+impl Cloneable for Tree;
 class Leaf { n: int; }
 fn main() -> int { return 0; }
 )");
   EXPECT_EQ(derive.ErrorCount, 1u) << derive.Diagnostics;
   EXPECT_NE(derive.Diagnostics.find(
-                ":5:1: error: 'implement Cloneable for Tree;' cannot derive "
+                ":5:1: error: 'impl Cloneable for Tree;' cannot derive "
                 "'clone': its field 'kids' ('Box<Box<Leaf>>') has no clone"),
             std::string::npos)
       << derive.Diagnostics;
   // And only those: a block's method is no method of the others.
   auto no = semaCheck(R"(struct Box<T> { v: T; }
-implement Box<T is Hashable> { view fn h() -> int { return self.v.hash(); } }
+impl Box<T is Hashable> { view fn h() -> int { return self.v.hash(); } }
 async fn eat<T>(x: T) -> int { return 1; }
-implement Box<T is Sendable> {
+impl Box<T is Sendable> {
   static fn send(x: T) -> int { return await eat(move x); }
 }
 class Holder { b: Box<Plain>?; }
@@ -2723,12 +2694,12 @@ fn main() -> int {
 }
 
 // The two blocks that lay an instance out join it later too: a generic
-// class's `implement Cloneable for`, whose `clone` is virtual, and a block that
+// class's `impl Cloneable for`, whose `clone` is virtual, and a block that
 // declares `__init__`, which replaces the default one and the constructor.
-// Named in a field before the module's `implement` blocks were recorded, the
+// Named in a field before the module's `impl` blocks were recorded, the
 // instance was laid out without them for good, wherever the field was
 // declared: `Bx<Late>` was "not Cloneable: its generic class 'Bx' has no
-// 'implement Cloneable for' block", or its constructor took its fields.  An
+// 'impl Cloneable for' block", or its constructor took its fields.  An
 // argument that does not meet the bound still has no block, and the
 // message says which bound.
 TEST(Generics, ABlockThatLaysOutAnInstanceJoinsItLater) {
@@ -2741,43 +2712,41 @@ TEST(Generics, ABlockThatLaysOutAnInstanceJoinsItLater) {
   const std::vector<Form> forms = {
       {"a class's clone",
        "class Bx<T> { v: T; w: int; }\n"
-       "implement Cloneable for Bx<T is Cloneable> {\n"
+       "impl Cloneable for Bx<T is Cloneable> {\n"
        "  view fn clone() -> Self { return Bx<T>(self.v.clone(), self.w); }\n"
        "}\n",
        "let b = Bx<@>(@(1), 1).clone(); return b.v.n + b.w - 3;",
-       "error: no method 'clone' on type 'Bx<Plain>': 'clone' is in 'implement "
+       "error: no method 'clone' on type 'Bx<Plain>': 'clone' is in 'impl "
        "Cloneable for Bx<T is Cloneable>', and 'Plain' is not 'Cloneable'\n"},
       {"a class's derived clone",
        "class Bx<T> { v: T; w: int; }\n"
-       "implement Cloneable for Bx<T is Cloneable>;\n",
+       "impl Cloneable for Bx<T is Cloneable>;\n",
        "let b = Bx<@>(@(1), 1).clone(); return b.v.n + b.w - 3;",
-       "error: no method 'clone' on type 'Bx<Plain>': 'clone' is in 'implement "
+       "error: no method 'clone' on type 'Bx<Plain>': 'clone' is in 'impl "
        "Cloneable for Bx<T is Cloneable>', and 'Plain' is not 'Cloneable'\n"},
       {"a class's __init__",
        "class Bx<T> { v: T; w: int; }\n"
-       "implement Bx<T is Cloneable> {\n"
+       "impl Bx<T is Cloneable> {\n"
        "  fn __init__(v: T) { self.v = move v; self.w = 1; }\n"
        "}\n",
        "let b = Bx<@>(@(1)); return b.v.n + b.w - 2;",
        "error: function 'Bx<Plain>' expects 2 argument(s), got 1 (it has no "
-       "'__init__': '__init__' is in 'implement Bx<T is Cloneable>', and "
-       "'Plain' is "
+       "'__init__': '__init__' is in 'impl Bx<T is Cloneable>', and 'Plain' is "
        "not 'Cloneable', so it takes v: Plain, w: int)\n"},
       {"a struct's __init__",
        "struct Bx<T> { v: T; w: int; }\n"
-       "implement Bx<T is Cloneable> {\n"
+       "impl Bx<T is Cloneable> {\n"
        "  fn __init__(v: T) { self.v = move v; self.w = 1; }\n"
        "}\n",
        "let b = Bx<@>(@(1)); return b.v.n + b.w - 2;",
        "error: function 'Bx<Plain>' expects 2 argument(s), got 1 (it has no "
-       "'__init__': '__init__' is in 'implement Bx<T is Cloneable>', and "
-       "'Plain' is "
+       "'__init__': '__init__' is in 'impl Bx<T is Cloneable>', and 'Plain' is "
        "not 'Cloneable', so it takes v: Plain, w: int)\n"},
       // (A struct's `clone` takes no slot: its block waited already.)
       {"a struct's clone",
        "struct Bx<T> { v: T; w: int; }\n"
-       "implement Bx<T> { fn __deinit__() {} }\n"
-       "implement Cloneable for Bx<T is Cloneable> {\n"
+       "impl Bx<T> { fn __deinit__() {} }\n"
+       "impl Cloneable for Bx<T is Cloneable> {\n"
        "  view fn clone() -> Self { return Bx<T>(self.v.clone(), self.w); }\n"
        "}\n",
        "let b = Bx<@>(@(1), 1).clone(); return b.v.n + b.w - 3;",
@@ -2797,7 +2766,7 @@ TEST(Generics, ABlockThatLaysOutAnInstanceJoinsItLater) {
       const std::string arg = argName;
       const std::string argDecls =
           arg == "Late" ? "class Late { n: int; }\n"
-                          "implement Cloneable for Late {\n"
+                          "impl Cloneable for Late {\n"
                           "  view fn clone() -> Self { return Late(self.n + "
                           "1); }\n"
                           "}\n"
@@ -2840,9 +2809,9 @@ TEST(Generics, ABlockThatLaysOutAnInstanceJoinsItLater) {
 TEST(Generics, ABlockThatLaysOutAnInstanceJoinsItWhereverItIsNamed) {
   for (const char *src : {
            R"(class Bx<T> { v: T?; }
-implement Cloneable for Bx<T is Cloneable> { view fn clone() -> Self { return Bx<T>(None); } }
+impl Cloneable for Bx<T is Cloneable> { view fn clone() -> Self { return Bx<T>(None); } }
 class W<T> { b: Bx<W<T>>?; n: T; }
-implement Cloneable for W<T is Cloneable> {
+impl Cloneable for W<T is Cloneable> {
   view fn clone() -> Self { return W<T>(None, self.n.clone()); }
 }
 fn main() -> int {
@@ -2852,49 +2821,49 @@ fn main() -> int {
 }
 )",
            R"(class Bx<T> { v: T?; w: int; }
-implement Bx<T is Cloneable> { fn __init__() { self.v = None; self.w = 1; } }
+impl Bx<T is Cloneable> { fn __init__() { self.v = None; self.w = 1; } }
 class W<T> { b: Bx<W<T>>?; n: T; }
-implement Cloneable for W<T is Cloneable> {
+impl Cloneable for W<T is Cloneable> {
   view fn clone() -> Self { return W<T>(None, self.n.clone()); }
 }
 fn main() -> int { let w = W<int>(None, 3); let b = Bx<W<int>>(); return w.n + b.w - 4; }
 )",
            R"(class Bx<T> { v: T; }
-implement Cloneable for Bx<T is Cloneable> { view fn clone() -> Self { return Bx<T>(self.v.clone()); } }
+impl Cloneable for Bx<T is Cloneable> { view fn clone() -> Self { return Bx<T>(self.v.clone()); } }
 class Holder { a: Bx<Late>?; }
-implement Cloneable for Holder;
+impl Cloneable for Holder;
 class Late { n: int; }
-implement Cloneable for Late { view fn clone() -> Self { return Late(self.n + 1); } }
+impl Cloneable for Late { view fn clone() -> Self { return Late(self.n + 1); } }
 fn main() -> int { let c = Holder(Bx<Late>(Late(1))).clone(); return 0; }
 )",
            R"(class Base { k: int; }
-implement Cloneable for Base { view fn clone() -> Self { return Base(self.k); } }
-class Bx<T> extends Base { v: T; }
-implement Cloneable for Bx<T is Cloneable> {
+impl Cloneable for Base { view fn clone() -> Self { return Base(self.k); } }
+class Bx<T> extn Base { v: T; }
+impl Cloneable for Bx<T is Cloneable> {
   view fn clone() -> Self { return Bx<T>(self.k, self.v.clone()); }
 }
 class Holder { a: Bx<Late>?; }
 class Late { n: int; }
-implement Cloneable for Late { view fn clone() -> Self { return Late(self.n + 1); } }
+impl Cloneable for Late { view fn clone() -> Self { return Late(self.n + 1); } }
 fn main() -> int { let b = Bx<Late>(5, Late(1)).clone(); return b.v.n + b.k - 7; }
 )",
            R"(class Base { k: int; }
-implement Cloneable for Base { view fn clone() -> Self { return Base(self.k); } }
-class Bx<T> extends Base { v: T?; }
-implement Cloneable for Bx<T is Cloneable> { view fn clone() -> Self { return Bx<T>(self.k, None); } }
+impl Cloneable for Base { view fn clone() -> Self { return Base(self.k); } }
+class Bx<T> extn Base { v: T?; }
+impl Cloneable for Bx<T is Cloneable> { view fn clone() -> Self { return Bx<T>(self.k, None); } }
 class W<T> { b: Bx<W<T>>?; n: T; }
-implement Cloneable for W<T is Cloneable> {
+impl Cloneable for W<T is Cloneable> {
   view fn clone() -> Self { return W<T>(None, self.n.clone()); }
 }
 fn main() -> int { let w = W<int>(None, 3); let b = Bx<W<int>>(4, None).clone(); return 0; }
 )",
            R"(class Base { k: int; }
-implement Base { fn __init__(k: int) { self.k = k; } }
-class Bx<T> extends Base { v: T; }
-implement Bx<T is Cloneable> { fn __init__(v: T) { __super__(7); self.v = move v; } }
+impl Base { fn __init__(k: int) { self.k = k; } }
+class Bx<T> extn Base { v: T; }
+impl Bx<T is Cloneable> { fn __init__(v: T) { __super__(7); self.v = move v; } }
 class Holder { a: Bx<Late>?; }
 class Late { n: int; }
-implement Cloneable for Late { view fn clone() -> Self { return Late(self.n + 1); } }
+impl Cloneable for Late { view fn clone() -> Self { return Late(self.n + 1); } }
 fn main() -> int { let b = Bx<Late>(Late(1)); return b.v.n + b.k - 8; }
 )"}) {
     auto r = semaCheck(src);
@@ -2904,26 +2873,25 @@ fn main() -> int { let b = Bx<Late>(Late(1)); return b.v.n + b.k - 8; }
   // says which bound, not that a class is Cloneable only with a block
   // (which an instance cannot have).
   auto derive = semaCheck(R"(class Bx<T> { v: T; }
-implement Cloneable for Bx<T is Cloneable> { view fn clone() -> Self { return Bx<T>(self.v.clone()); } }
+impl Cloneable for Bx<T is Cloneable> { view fn clone() -> Self { return Bx<T>(self.v.clone()); } }
 class Holder { a: Bx<Plain>?; }
-implement Cloneable for Holder;
+impl Cloneable for Holder;
 class Plain { n: int; }
 fn main() -> int { return 0; }
 )");
   EXPECT_EQ(derive.ErrorCount, 1u) << derive.Diagnostics;
-  EXPECT_TRUE(
-      has(derive.Diagnostics,
-          ":4:1: error: 'implement Cloneable for Holder;' cannot derive "
-          "'clone': its field 'a' ('Bx<Plain>?') has no clone: "
-          "'clone' is in 'implement Cloneable for Bx<T is Cloneable>', and "
-          "'Plain' is not 'Cloneable'; write the 'clone' instead\n"))
+  EXPECT_TRUE(has(derive.Diagnostics,
+                  ":4:1: error: 'impl Cloneable for Holder;' cannot derive "
+                  "'clone': its field 'a' ('Bx<Plain>?') has no clone: "
+                  "'clone' is in 'impl Cloneable for Bx<T is Cloneable>', and "
+                  "'Plain' is not 'Cloneable'; write the 'clone' instead\n"))
       << derive.Diagnostics;
   // And one that inherits its superclass's `clone` is reported once the
   // block is known not to join, at its template, as where it is first named.
   auto inherits = semaCheck(R"(class Base { k: int; }
-implement Cloneable for Base { view fn clone() -> Self { return Base(self.k); } }
-class Bx<T> extends Base { v: T; }
-implement Cloneable for Bx<T is Cloneable> { view fn clone() -> Self { return Bx<T>(self.k, self.v); } }
+impl Cloneable for Base { view fn clone() -> Self { return Base(self.k); } }
+class Bx<T> extn Base { v: T; }
+impl Cloneable for Bx<T is Cloneable> { view fn clone() -> Self { return Bx<T>(self.k, self.v); } }
 class Holder { a: Bx<Plain>?; }
 class Plain { n: int; }
 fn main() -> int { return 0; }
@@ -2944,14 +2912,14 @@ fn main() -> int { return 0; }
   auto dir = paykan::test::tempDir() / "pkn_sema_generics_late_layout";
   std::filesystem::remove_all(dir);
   writeProjectFile(dir, "lib/gen.pkn", R"(class Bx<T> { v: T; w: int; }
-implement Bx<T is Cloneable> { fn __init__(v: T) { self.v = move v; self.w = 1; } }
-implement Cloneable for Bx<T is Cloneable> { view fn clone() -> Self { return Bx<T>(self.v.clone()); } }
+impl Bx<T is Cloneable> { fn __init__(v: T) { self.v = move v; self.w = 1; } }
+impl Cloneable for Bx<T is Cloneable> { view fn clone() -> Self { return Bx<T>(self.v.clone()); } }
 )");
   auto imported =
       semaCheckFile(writeProjectFile(dir, "main.pkn", R"(import lib::gen;
 class Holder { a: gen::Bx<Late>?; }
 class Late { n: int; }
-implement Cloneable for Late { view fn clone() -> Self { return Late(self.n + 1); } }
+impl Cloneable for Late { view fn clone() -> Self { return Late(self.n + 1); } }
 fn main() -> int { let b = gen::Bx<Late>(Late(1)).clone(); return b.v.n + b.w - 3; }
 )"));
   EXPECT_TRUE(imported.Ok) << imported.Diagnostics;
@@ -2966,17 +2934,17 @@ TEST(Generics, AMissingMethodOfABoundedBlockSaysWhichBound) {
   auto r = semaCheck(R"(import ::collections as cl;
 class Node { key: int; }
 struct Box<T> { v: T; }
-implement Box<T is Hashable> {
+impl Box<T is Hashable> {
   view fn h() -> int { return self.v.hash(); }
   static fn zero() -> int { return 0; }
   static fn pick<U>(u: U) -> int { return 0; }
   view fn dup<U>(u: view U) -> int { return 1; }
 }
 class Pair<A, B> { a: A; b: B; }
-implement Pair<A is Copyable, B is Copyable> {
+impl Pair<A is Copyable, B is Copyable> {
   view fn both() -> (A, B) { return (self.a, self.b); }
 }
-implement Pair<A, B is Hashable> { view fn hb() -> int { return self.b.hash(); } }
+impl Pair<A, B is Hashable> { view fn hb() -> int { return self.b.hash(); } }
 fn main() -> int {
   let b = Box<Node>(Node(1));
   let h = b.h();
@@ -3006,7 +2974,7 @@ fn main() -> int {
   EXPECT_FALSE(r.Ok);
   EXPECT_EQ(r.ErrorCount, 17u) << r.Diagnostics;
   const std::string box =
-      "' is in 'implement Box<T is Hashable>', and 'Node' is not 'Hashable'\n";
+      "' is in 'impl Box<T is Hashable>', and 'Node' is not 'Hashable'\n";
   for (const std::string &want : {
            ":17:11: error: no method 'h' on type 'Box<Node>': 'h" + box,
            ":18:11: error: no method 'dup' on type 'Box<Node>': 'dup" + box,
@@ -3017,22 +2985,19 @@ fn main() -> int {
            // The first bound that is not met, of the second parameter here.
            std::string(
                ":22:11: error: no method 'both' on type 'Pair<int, Node>': "
-               "'both' is in 'implement Pair<A is Copyable, B is Copyable>', "
-               "and "
+               "'both' is in 'impl Pair<A is Copyable, B is Copyable>', and "
                "'Node' is not 'Copyable'\n"),
            std::string(
                ":24:11: error: no method 'both' on type 'Pair<Node?, int>': "
-               "'both' is in 'implement Pair<A is Copyable, B is Copyable>', "
-               "and "
+               "'both' is in 'impl Pair<A is Copyable, B is Copyable>', and "
                "'Node?' is not 'Copyable'\n"),
-           std::string(
-               ":26:11: error: no method 'hb' on type 'Pair<int, "
-               "Node>': 'hb' is in 'implement Pair<A, B is Hashable>', and "
-               "'Node' is not 'Hashable'\n"),
+           std::string(":26:11: error: no method 'hb' on type 'Pair<int, "
+                       "Node>': 'hb' is in 'impl Pair<A, B is Hashable>', and "
+                       "'Node' is not 'Hashable'\n"),
            // A template of another module.
            std::string(
                ":28:11: error: no method 'get' on type 'List<Node>': 'get' "
-               "is in 'implement List<T is Cloneable>', and 'Node' is not "
+               "is in 'impl List<T is Cloneable>', and 'Node' is not "
                "'Cloneable'\n"),
            std::string(":29:12: error: no method 'nope' on type 'Box<Node>'\n"),
            std::string(":30:12: error: no method 'zero' on type 'Box<Node>'\n"),
@@ -3064,12 +3029,12 @@ TEST(Generics, AMissingMethodOfSeveralBoundedBlocks) {
 class Node { key: int; }
 class Job { n: shared Node; }
 class List<T> { v: T; }
-implement List<T is Copyable> { view fn get() -> int { return 1; } }
-implement List<T is Sendable> { view fn get() -> int { return 2; } }
-implement Named for List<T is Copyable> { view fn name() -> Str { return "list"; } }
-implement List<T> { view fn size() -> int { return 1; } }
-implement List<T is Copyable> { static fn size() -> int { return 2; } }
-implement Cloneable for List<T is Cloneable>;
+impl List<T is Copyable> { view fn get() -> int { return 1; } }
+impl List<T is Sendable> { view fn get() -> int { return 2; } }
+impl Named for List<T is Copyable> { view fn name() -> Str { return "list"; } }
+impl List<T> { view fn size() -> int { return 1; } }
+impl List<T is Copyable> { static fn size() -> int { return 2; } }
+impl Cloneable for List<T is Cloneable>;
 fn main() -> int {
   let l = List<Node>(Node(1));
   let j = List<Job>(Job(Node(3)));
@@ -3086,22 +3051,19 @@ fn main() -> int {
   EXPECT_EQ(r.ErrorCount, 5u) << r.Diagnostics;
   for (const char *want : {
            ":15:11: error: no method 'get' on type 'List<Job>': 'get' is in "
-           "'implement List<T is Copyable>', and 'Job' is not 'Copyable'; and "
-           "in "
-           "'implement List<T is Sendable>', and 'Job' is not 'Sendable'\n",
+           "'impl List<T is Copyable>', and 'Job' is not 'Copyable'; and in "
+           "'impl List<T is Sendable>', and 'Job' is not 'Sendable'\n",
            ":16:11: error: no method 'name' on type 'List<Job>': 'name' is in "
-           "'implement Named for List<T is Copyable>', and 'Job' is not "
+           "'impl Named for List<T is Copyable>', and 'Job' is not "
            "'Copyable'\n",
            ":17:11: error: 'List<Job>' has no static function 'size': 'size' "
-           "is in 'implement List<T is Copyable>', and 'Job' is not "
-           "'Copyable'\n",
+           "is in 'impl List<T is Copyable>', and 'Job' is not 'Copyable'\n",
            ":18:11: error: method 'size' of 'List<Job>' is not generic and "
            "takes no type arguments\n",
-           // A block of a trait that is derived: no `implement Cloneable for`
-           // to write for the instance.
+           // A block of a trait that is derived: no `impl Cloneable for` to
+           // write for the instance.
            ":19:11: error: no method 'clone' on type 'List<Job>': 'clone' is "
-           "in 'implement Cloneable for List<T is Cloneable>', and 'Job' is "
-           "not "
+           "in 'impl Cloneable for List<T is Cloneable>', and 'Job' is not "
            "'Cloneable'\n",
        })
     EXPECT_NE(r.Diagnostics.find(want), std::string::npos) << want << "\n"
@@ -3114,14 +3076,14 @@ fn main() -> int {
 TEST(Generics, AMissingMethodsReasonHasNoEffectOfItsOwn) {
   auto r = semaCheck(R"(class Node { key: int; }
 class Wrap<T> { v: T; }
-implement Wrap<T> { view fn show() -> Str { return self.v.nothing(); } }
+impl Wrap<T> { view fn show() -> Str { return self.v.nothing(); } }
 trait Conv<U> { view fn conv() -> int; }
 trait Named { view fn name() -> Str; view fn other() -> int; }
 class Box<T> { v: T; }
-implement Conv<Wrap<T>> for Box<T is Copyable> { view fn conv() -> int { return 1; } }
-implement Conv<Box<Box<T>>> for Box<T is Hashable> { view fn conv() -> int { return 2; } }
-implement Named for Box<T is Copyable> { view fn name() -> Str { return "b"; } }
-implement Box<T> { view fn call() -> int { return self.nosuch(); } }
+impl Conv<Wrap<T>> for Box<T is Copyable> { view fn conv() -> int { return 1; } }
+impl Conv<Box<Box<T>>> for Box<T is Hashable> { view fn conv() -> int { return 2; } }
+impl Named for Box<T is Copyable> { view fn name() -> Str { return "b"; } }
+impl Box<T> { view fn call() -> int { return self.nosuch(); } }
 fn main() -> int {
   let b = Box<Node>(Node(1));
   let o = b.other();
@@ -3134,7 +3096,7 @@ fn main() -> int {
   EXPECT_EQ(r.ErrorCount, 2u) << r.Diagnostics;
   for (const char *want :
        {":13:11: error: no method 'other' on type 'Box<Node>'\n",
-        ":10:51: error: no method 'nosuch' on type 'Box<Node>'\n",
+        ":10:46: error: no method 'nosuch' on type 'Box<Node>'\n",
         ":12:11: note: in instantiation of 'Box<Node>' requested here"})
     EXPECT_NE(r.Diagnostics.find(want), std::string::npos) << want << "\n"
                                                            << r.Diagnostics;
@@ -3145,23 +3107,23 @@ fn main() -> int {
 // more.
 TEST(Generics, AMissingMethodOfABlockWithABadBoundIsNotExplained) {
   for (const char *program : {R"(class Box<T> { v: T; }
-implement Box<T is Copyable<int>> { view fn get() -> int { return 1; } }
+impl Box<T is Copyable<int>> { view fn get() -> int { return 1; } }
 fn main() -> int {
   let b = Box<int>(1);
   return b.get();
 }
 )",
                               R"(class Box<T> { v: T; }
-implement Box<T is Sendable<int>> { static fn of() -> int { return 1; } }
+impl Box<T is Sendable<int>> { static fn of() -> int { return 1; } }
 fn main() -> int {
   return Box<int>::of();
 }
 )"}) {
     auto r = semaCheck(program);
     EXPECT_EQ(r.ErrorCount, 2u) << r.Diagnostics;
-    EXPECT_NE(r.Diagnostics.find(":2:20: error: trait '"), std::string::npos)
+    EXPECT_NE(r.Diagnostics.find(":2:15: error: trait '"), std::string::npos)
         << r.Diagnostics;
-    EXPECT_EQ(r.Diagnostics.find(" is in 'implement "), std::string::npos)
+    EXPECT_EQ(r.Diagnostics.find(" is in 'impl "), std::string::npos)
         << r.Diagnostics;
   }
 }
@@ -3421,7 +3383,7 @@ TEST(Generics, AFunctionNamedLikeAnImportedTemplateIsOneErrorEitherWay) {
               "mem::Box(move v); }\n",
               "input.pkn:3:1", "make<int>", "input.pkn:6:11"},
         Later{"class Holder<T is ValueType> { b: mem::Box<T>; }\n"
-              "implement Holder<T> { fn __init__(v: T) { self.b = "
+              "impl Holder<T> { fn __init__(v: T) { self.b = "
               "mem::Box(move v); } }\n",
               "input.pkn:3:32", "Holder<int>", "input.pkn:7:11"},
         Later{"fn make<T is ValueType>(v: T) -> int { let b = "
@@ -3497,7 +3459,7 @@ TEST(Generics, AFunctionNamedLikeAnImportedTemplateCoexistsApart) {
                  "  io::println(Str(Buffer<int>(5)));\n"
                  "  return 0;\n}\n",
         memory + "fn Box<T>(x: T) -> T { return x; }\n"
-                 "fn both<T is Copyable and ValueType, U>(x: T, u: U) -> U {\n"
+                 "fn both<T is Copyable & ValueType, U>(x: T, u: U) -> U {\n"
                  "  let b = mem::Box<T>(x);\n"
                  "  return u;\n}\n"
                  "fn main() -> int {\n"
@@ -3528,15 +3490,15 @@ TEST(Generics, AFunctionNamedLikeAnImportedTemplateCoexistsApart) {
 TEST(GenericsTypes, TupleAndOptionalBodiesInstantiate) {
   auto r = semaCheck(R"(
     class Node { v: int; }
-    implement Node { fn __init__(x: int) { self.v = x; } }
-    implement Cloneable for Node;
+    impl Node { fn __init__(x: int) { self.v = x; } }
+    impl Cloneable for Node;
     class Pair<A, B> {
       p: (A, B);
       fn first() -> A { x, _ = self.p.clone(); return x; }
       fn swap() -> (B, A) { return (self.p.1.clone(), self.p.0.clone()); }
     }
 
-    implement Pair<A, B> {
+    impl Pair<A, B> {
       fn __init__(a: A, b: B) { self.p = (move a, move b); }
     }
     class Slot<T> {
@@ -3544,7 +3506,7 @@ TEST(GenericsTypes, TupleAndOptionalBodiesInstantiate) {
       fn get() -> T? { return self.v.clone(); }
     }
 
-    implement Slot<T> {
+    impl Slot<T> {
       fn __init__() { }
     }
     fn orElse<T>(x: T?, d: T) -> T {
@@ -3567,7 +3529,7 @@ TEST(GenericsTypes, TupleAndOptionalBodiesInstantiate) {
 TEST(GenericsTypes, InferenceThroughTuplesAndOptionals) {
   auto r = semaCheck(R"(
     class Node { v: int; }
-    implement Node { fn __init__(x: int) { self.v = x; } }
+    impl Node { fn __init__(x: int) { self.v = x; } }
     fn firstOf<A, B>(p: (A, B)) -> A { return p.0.clone(); }
     fn unwrapOr<T>(x: T?, d: T) -> T {
       match move x {
@@ -3618,7 +3580,7 @@ TEST(GenericsTypes, OptionalOfPrimitiveArgumentIsAccepted) {
       fn get() -> T? { return self.v; }
     }
 
-    implement Slot<T> {
+    impl Slot<T> {
       fn __init__() { }
     }
     fn main() -> int {
@@ -3635,7 +3597,7 @@ TEST(GenericsTypes, OptionalOfPrimitiveArgumentIsAccepted) {
   auto re = semaCheck(R"(
     enum Color { Red, Green }
     class Slot<T> { v: T?; }
-    implement Slot<T> { fn __init__() { } }
+    impl Slot<T> { fn __init__() { } }
     fn main() -> int { b = Slot<Color>(); n = Slot<int?>(); return 0; }
   )");
   EXPECT_TRUE(re.Ok) << re.Diagnostics;
@@ -3645,7 +3607,7 @@ TEST(GenericsTypes, OptionalOfPrimitiveArgumentIsAccepted) {
   auto r2 = semaCheck(R"(
     enum Color { Red }
     class Slot<T> { v: T?; }
-    implement Slot<T> { fn __init__() { } }
+    impl Slot<T> { fn __init__() { } }
     fn main() -> int {
       b = Slot<(int, Str)>(); c = Slot<Color>(); d = Slot<int?>();
       return 0;
@@ -3657,7 +3619,7 @@ TEST(GenericsTypes, OptionalOfPrimitiveArgumentIsAccepted) {
 TEST(GenericsTypes, TupleAndOptionalTypeArgs) {
   auto r = semaCheck(withMain(std::string(kBox) +
                                   "class Node;\n"
-                                  "implement Node { fn __init__() { } }\n",
+                                  "impl Node { fn __init__() { } }\n",
                               R"(
     a: mutable Box<(int, Str)> = Box<(int, Str)>((1, "a"));
     t: (int, Str) = a.get().clone();
@@ -3675,9 +3637,9 @@ TEST(GenericsTypes, ExportedInstantiationNamesWithCommas) {
   std::filesystem::remove_all(dir);
   writeProjectFile(dir, "lib.pkn", R"(
 class Pair<A, B> { a: A; b: B; fn first() -> A { return self.a.clone(); } }
-implement Pair<A, B> { fn __init__(a: A, b: B) { self.a = move a; self.b = move b; } }
+impl Pair<A, B> { fn __init__(a: A, b: B) { self.a = move a; self.b = move b; } }
 class Box<T> { v: T; view fn get() -> view T { return self.v; } }
-implement Box<T> { fn __init__(v: T) { self.v = move v; } }
+impl Box<T> { fn __init__(v: T) { self.v = move v; } }
 fn mkPair() -> Pair<Str, int> { return Pair<Str, int>("k", 1); }
 fn mkBoxPair() -> Box<Pair<Str, int>> { return Box<Pair<Str, int>>(mkPair()); }
 fn mkBoxes() -> (Pair<Str, int>, Box<Pair<Str, int>>?) { b: Box<Pair<Str, int>>? = None; return (mkPair(), move b); }
@@ -3697,14 +3659,14 @@ fn main() -> int {
   std::filesystem::remove_all(dir);
 }
 
-// -- static fn of a generic class's `implement` block (`Box<int>::of(1)`)
+// -- static fn of a generic class's `impl` block (`Box<int>::of(1)`)
 
 static const char *const kBoxWithStatics = R"(
   class Box<T> {
     __v: T;
     view fn get() -> view T { return self.__v; }
   }
-  implement Box<T> {
+  impl Box<T> {
     fn __init__(v: T) { self.__v = move v; }
     static fn of(v: T) -> Box<T> { return Box<T>(move v); }
     static fn pair(v: T) -> (Box<T>, Box<T>) {
@@ -3767,7 +3729,7 @@ TEST(Generics, StaticFnNameTakenByAMethod) {
       v: T;
       fn of() -> int { return 1; }
     }
-    implement Box<T> {
+    impl Box<T> {
       static fn of(v: T) -> Box<T> { return Box<T>(v); }
     }
   )",
@@ -3782,7 +3744,7 @@ TEST(Generics, StaticFnNameTakenByAMethod) {
 TEST(Generics, StaticFnBodyIsCheckedPerInstantiation) {
   auto r = semaCheck(withMain(R"(
     class Box<T> { v: T; }
-    implement Box<T> {
+    impl Box<T> {
       static fn of(v: T) -> Box<T> { return Box<T>(v, v); }
     }
   )",
@@ -3807,15 +3769,14 @@ TEST(Generics, ABoundedBlocksStaticInitIsNoInitializer) {
     for (const char *holder : {"class Holder { a: Bx<Late>?; }\n", ""}) {
       const std::string program =
           std::string(kind) + " Bx<T> { v: T; w: int; }\n" +
-          "implement Bx<T is Cloneable> { static fn __init__(v: T) {} }\n" +
-          holder +
+          "impl Bx<T is Cloneable> { static fn __init__(v: T) {} }\n" + holder +
           "class Late { n: int; }\n"
-          "implement Cloneable for Late { view fn clone() -> Self { return "
+          "impl Cloneable for Late { view fn clone() -> Self { return "
           "Late(self.n + 1); } }\n"
           "fn main() -> int { let b = Bx<Late>(); return b.w; }\n";
       auto r = semaCheck(program);
       EXPECT_FALSE(r.Ok) << program;
-      EXPECT_EQ(countOf(r.Diagnostics, std::string(":2:39: error: ") + kind +
+      EXPECT_EQ(countOf(r.Diagnostics, std::string(":2:34: error: ") + kind +
                                            " 'Bx<Late>' already has a method "
                                            "'__init__'\n"),
                 1u)
@@ -3831,10 +3792,10 @@ TEST(Generics, ABoundedBlocksStaticInitIsNoInitializer) {
 // for each time it was written: the same diagnostic twice.)
 TEST(Generics, ARepeatedBoundThatDoesNotResolveIsReportedOnce) {
   for (const char *use :
-       {"fn f<A, B is Conv<shared A> and Conv<shared A>>(a: view A, b: view B) "
+       {"fn f<A, B is Conv<shared A> & Conv<shared A>>(a: view A, b: view B) "
         "-> int { return 0; }\n"
         "fn main() -> int { return f(1, Node(2)); }\n",
-        "class Box<A, B is Conv<shared A> and Conv<shared A>> { a: A; b: B; }\n"
+        "class Box<A, B is Conv<shared A> & Conv<shared A>> { a: A; b: B; }\n"
         "fn main() -> int { let x = Box<int, Node>(1, Node(2)); return 0; "
         "}\n"}) {
     const std::string program =
@@ -3872,7 +3833,7 @@ TEST(Generics, AUseMakesEachTypeArgumentOfItsBoundsOnce) {
     const char *Error;
   };
   const std::vector<Case> cases = {
-      {"fn f<A, B is Conv<atomic A> and Into<atomic A>>(a: view A, b: view B) "
+      {"fn f<A, B is Conv<atomic A> & Into<atomic A>>(a: view A, b: view B) "
        "-> "
        "int { return 1; }",
        "f(Node(1), Node(2))", kAtomicNode},
@@ -3880,14 +3841,14 @@ TEST(Generics, AUseMakesEachTypeArgumentOfItsBoundsOnce) {
        "B, "
        "c: view C) -> int { return 1; }",
        "f(Node(1), Node(2), Node(3))", kAtomicNode},
-      {"fn f<A, B is Conv<(atomic A, int)> and Into<(atomic A, bool)>>(a: view "
+      {"fn f<A, B is Conv<(atomic A, int)> & Into<(atomic A, bool)>>(a: view "
        "A, b: view B) -> int { return 1; }",
        "f(Node(1), Node(2))", kAtomicNode},
-      {"fn f<A, C, B is Conv<Other<A>> and Conv<Other<C>>>(a: view A, c: view "
+      {"fn f<A, C, B is Conv<Other<A>> & Conv<Other<C>>>(a: view A, c: view "
        "C, "
        "b: view B) -> int { return 1; }",
        "f(Node(1), Node(2), Node(3))", kOtherNode},
-      {"class Pair<A, B is Conv<(Other<A>, int)> and Into<Other<A>?>> { a: A; "
+      {"class Pair<A, B is Conv<(Other<A>, int)> & Into<Other<A>?>> { a: A; "
        "b: "
        "B; }",
        "Pair<Node, Node>(Node(1), Node(2))", kOtherNode},
@@ -3913,16 +3874,16 @@ TEST(Generics, AUseMakesEachTypeArgumentOfItsBoundsOnce) {
   }
 }
 
-// An annotation resolved before the module's `implement` blocks are known that
+// An annotation resolved before the module's `impl` blocks are known that
 // names an instance twice whose bounds its arguments do not meet (`p:
 // (Pair<Node, N>, Pair<Node, N>)?`) asks for one check twice, at its one
 // location, and two instances that fail alike there (`Pair<Node, N>` and
-// `Pair<Node, N2>`, or an `implement` block's trait `(HPair<Pt, int>,
+// `Pair<Node, N2>`, or an `impl` block's trait `(HPair<Pt, int>,
 // HPair<Pt, bool>)`) make one error twice: it is one error, as where the
 // annotation is resolved later and its first failing part ends it.  (Each
 // check reported it: the same diagnostic twice, which the double-report
 // guard aborts on; in Base already where the bound is accepted where it is
-// written, `Conv<shared A>`, and for an `implement` block's trait.)
+// written, `Conv<shared A>`, and for an `impl` block's trait.)
 TEST(Generics, AnAnnotationThatNamesAFailingInstanceTwiceIsOneError) {
   struct Bound {
     const char *Text;
@@ -3976,7 +3937,7 @@ TEST(Generics, AnAnnotationThatNamesAFailingInstanceTwiceIsOneError) {
       EXPECT_EQ(countOf(r.Diagnostics, ".pkn:7:"), 1u) // (the annotation's)
           << program << r.Diagnostics;
     }
-  // An `implement` block's trait, made of failing instances.
+  // An `impl` block's trait, made of failing instances.
   for (const char *trait :
        {"(HPair<Pt, int>, HPair<Pt, int>)", "(HPair<Pt, int>, HPair<Pt, bool>)",
         "HPair<HPair<Pt, int>, (view Pt) -> HPair<Pt, bool>>"}) {
@@ -3984,7 +3945,7 @@ TEST(Generics, AnAnnotationThatNamesAFailingInstanceTwiceIsOneError) {
                           "struct HPair<K is Hashable, V> { k: K; v: V; }\n"
                           "struct Pt { x: int; }\n"
                           "class N { n: int; }\n"
-                          "implement Conv<";
+                          "impl Conv<";
     program.append(trait).append(
         "> for N { view fn cv() -> int { return 1; } }\n"
         "fn main() -> int { return N(1).cv(); }\n");
@@ -4001,18 +3962,17 @@ TEST(Generics, AnAnnotationThatNamesAFailingInstanceTwiceIsOneError) {
 // A bound that names its own template's instance (`class Other<W is
 // Conv<Other<W>>>`, `class Pair<A, B is Conv<Pair<A, B>>>`) makes that
 // instance while its bounds are checked: the check under way decides
-// them.  Unused, the template is accepted; `Other<N1>` with `implement
+// them.  Unused, the template is accepted; `Other<N1>` with `impl
 // Conv<Other<N1>> for N1` is an instance, `Other<N2>` without one is one
 // error where it is asked for, and a closed `W is Conv<Other<int>>` one where
 // it is written.  (Each check made the instance again, whose check made it
 // again, until the stack overflowed: used or not, Base's with `Obj`.)
 TEST(Generics, ABoundThatNamesItsOwnInstanceIsCheckedOnce) {
-  const char *kDecls =
-      "trait Conv<Q> { view fn cv() -> int; }\n"
-      "class N1 { n: int; }\n"
-      "implement Conv<Other<N1>> for N1 { view fn cv() -> int { "
-      "return 1; } }\n"
-      "class N2 { n: int; }\n";
+  const char *kDecls = "trait Conv<Q> { view fn cv() -> int; }\n"
+                       "class N1 { n: int; }\n"
+                       "impl Conv<Other<N1>> for N1 { view fn cv() -> int { "
+                       "return 1; } }\n"
+                       "class N2 { n: int; }\n";
   for (const char *tmpl :
        {"class Other<W is Conv<Other<W>>> { w: W; }",
         "struct Other<W is Conv<Other<W>>> { w: W; }",
@@ -4114,10 +4074,10 @@ TEST(Generics, ABoundThatGrowsItsOwnInstanceIsHeldToTheInstantiationLimits) {
        "ever-growing type argument",
        1},
       // `G<int>` does not meet the first, nor each `G` on the way its own.
-      {"class G<W is Conv<atomic W> and Conv<G<(W, int)>>> { n: int; }",
+      {"class G<W is Conv<atomic W> & Conv<G<(W, int)>>> { n: int; }",
        "let g: G<int>? = None;", depth(deep("G", "int"), "class"), 17},
       {"trait Into<Q> { view fn iv() -> int; } class G<W is Conv<G<(W, int)>> "
-       "and Into<G<(W, bool)>>> { n: int; }",
+       "& Into<G<(W, bool)>>> { n: int; }",
        "let g: G<N>? = None;", depth(deep("G", "N"), "class"), 1},
       {"trait Into<Q> { view fn iv() -> int; } class G<V is Conv<G<(V, int), "
        "W>>, W is Into<G<V, (W, bool)>>> { n: int; }",
@@ -4148,8 +4108,7 @@ TEST(Generics, ABoundThatGrowsItsOwnInstanceIsHeldToTheInstantiationLimits) {
   longTuple += ")";
   const std::string repeated =
       "trait Conv<Q> { view fn cv() -> int; }\nclass Box<T> { n: int; }\n"
-      "implement Conv<G<Box<T>, Box<T>>> for Box<T> { view fn cv() -> int { "
-      "return "
+      "impl Conv<G<Box<T>, Box<T>>> for Box<T> { view fn cv() -> int { return "
       "1; } }\nclass G<A, B is Conv<G<B, B>>> { n: int; }\nfn main() -> int { "
       "let g: G<int, Box<" +
       longTuple + ">>? = None; return 0; }\n";
@@ -4162,7 +4121,7 @@ TEST(Generics, ABoundThatGrowsItsOwnInstanceIsHeldToTheInstantiationLimits) {
 TEST(Generics, ABlocksBadTraitAndBadBoundsAreEachReported) {
   auto r = semaCheck(R"(trait Conv<Q> { view fn cv() -> int; }
 class Box<T> { v: T; }
-implement Conv<Undefined> for Box<T is Nope and Copyable<int>> { view fn cv() -> int { return 1; } }
+impl Conv<Undefined> for Box<T is Nope & Copyable<int>> { view fn cv() -> int { return 1; } }
 fn main() -> int { let a = Box<int>(1); let b = Box<bool>(True); return 0; }
 )");
   EXPECT_FALSE(r.Ok);
@@ -4170,8 +4129,8 @@ fn main() -> int { let a = Box<int>(1); let b = Box<bool>(True); return 0; }
   for (const char *want :
        {":3:1: error: type argument 1 of trait 'Conv' has unknown class type "
         "'Undefined'\n",
-        ":3:40: error: the bounds of an 'implement' block name built-in traits "
+        ":3:35: error: the bounds of an 'impl' block name built-in traits "
         "('Cloneable', 'Copyable', ...), not 'Nope'\n",
-        ":3:49: error: trait 'Copyable' expects 0 type argument(s), got 1\n"})
+        ":3:42: error: trait 'Copyable' expects 0 type argument(s), got 1\n"})
     EXPECT_EQ(countOf(r.Diagnostics, want), 1u) << want << r.Diagnostics;
 }

@@ -166,7 +166,7 @@ class Point {
   view fn sum() -> int { return self.x + self.y; }
 }
 
-implement Point {
+impl Point {
   fn __init__(x: int, y: int) { self.x = x; self.y = y; }
 }
 )");
@@ -197,7 +197,7 @@ class Point {
   view fn sum() -> int { return self.x + self.y; }
 }
 
-implement Point {
+impl Point {
   fn __init__(x: int, y: int) { self.x = x; self.y = y; }
 }
 )");
@@ -209,7 +209,7 @@ class Box {
   view fn total() -> int { return self.origin.sum(); }
 }
 
-implement Box {
+impl Box {
   fn __init__() { self.origin = point::Point(20, 22); }
 }
 fn main() -> int { b = Box(); return b.total(); }
@@ -366,7 +366,7 @@ class Box<T> {
   fn set(v: T) { self.v = move v; }
 }
 
-implement Box<T> {
+impl Box<T> {
   fn __init__(v: T) { self.v = move v; }
 }
 fn _bump(n: int) -> int { return n + 1; }
@@ -415,7 +415,7 @@ class Point {
   view fn sum() -> int { return self.x + self.y; }
 }
 
-implement Point {
+impl Point {
   fn __init__(x: int, y: int) { self.x = x; self.y = y; }
 }
 fn make(a: int, b: int) -> Point { return Point(a, b); }
@@ -450,7 +450,7 @@ class Point {
   view fn sum() -> int { return self.x + self.y; }
 }
 
-implement Point {
+impl Point {
   fn __init__(x: int, y: int) { self.tag = 100; self.x = x; self.y = y; }
 }
 fn make(a: int, b: int) -> Point { return Point(a, b); }
@@ -727,16 +727,16 @@ TEST(Module, FactoryOfAModulePrivateInitializer) {
 
   writeTempFile(tmpDir.string(), "lib.pkn", R"(
 class Conn { __h: int; }
-implement Conn {
+impl Conn {
   fn ___init__(h: int) { self.__h = h; }
   static fn open(h: int) -> Conn { return Conn(h); }
   view fn h() -> int { return self.__h; }
 }
 struct P { x: int; }
-implement P { fn ___init__(x: int) { self.x = x; } }
+impl P { fn ___init__(x: int) { self.x = x; } }
 fn origin() -> P { return P(0); }
 class Box<T> { v: T; }
-implement Box<T> {
+impl Box<T> {
   fn ___init__(v: T) { self.v = move v; }
   static fn of(v: T) -> Box<T> { return Box<T>(move v); }
 }
@@ -761,8 +761,8 @@ fn main() -> int {
   std::filesystem::remove_all(tmpDir);
 }
 
-// A `static fn` of an imported template's `implement` block: of an
-// instantiation the module made itself (imported with it) and of one made here.
+// A `static fn` of an imported template's `impl` block: of an instantiation
+// the module made itself (imported with it) and of one made here.
 TEST(Module, StaticFnOfAnImportedInstantiation) {
   auto tmpDir = paykan::test::tempDir() / "pkn_import_generic_static";
   std::filesystem::remove_all(tmpDir);
@@ -770,13 +770,13 @@ TEST(Module, StaticFnOfAnImportedInstantiation) {
 
   writeTempFile(tmpDir.string(), "lib.pkn", R"(
 class Box<T> { __v: T; }
-implement Box<T> {
+impl Box<T> {
   fn ___init__(v: T) { self.__v = move v; }
   view fn get() -> view T { return self.__v; }
   static fn of(v: T) -> Box<T> { return Box<T>(move v); }
 }
 struct Pair<A, B> { a: A; b: B; }
-implement Pair<A, B> {
+impl Pair<A, B> {
   static fn make(a: A, b: B) -> Pair<A, B> { return Pair<A, B>(move a, move b); }
 }
 fn own() -> Box<Str> { return Box<Str>::of("own"); }
@@ -828,7 +828,7 @@ fn half(n: int) -> Maybe<int> {
 }
 fn total() -> int { return orElse(half(4), 0) + orElse(half(3), 10); }
 struct Box<T> { v: T; }
-implement Box<T> { static fn of(v: T) -> Box<T> { return Box<T>(move v); } }
+impl Box<T> { static fn of(v: T) -> Box<T> { return Box<T>(move v); } }
 fn boxed<T>(x: T) -> int { return orElse(Maybe::Just(Box<int>::of(7).v), 0); }
 )");
 

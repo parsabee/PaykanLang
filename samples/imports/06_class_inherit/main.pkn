@@ -13,12 +13,12 @@
 import shapes::base;
 
 // Using short qualifier
-class Circle extends base::Shape {
+class Circle extn base::Shape {
   view fn area() -> int { return 1; }
 }
 
 // Using full path qualifier
-class Triangle extends shapes::base::Shape {
+class Triangle extn shapes::base::Shape {
   view fn area() -> int { return 3; }
 }
 

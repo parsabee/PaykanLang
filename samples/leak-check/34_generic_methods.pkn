@@ -9,7 +9,7 @@ class Shelf<T> {
   b: T;
 }
 
-implement Shelf<T> {
+impl Shelf<T> {
   // `f` of each item.
   view fn both<U>(f: (view T) -> U) -> (U, U) { return (f(self.a), f(self.b)); }
 

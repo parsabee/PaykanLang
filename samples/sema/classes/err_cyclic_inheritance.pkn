@@ -1,6 +1,6 @@
 // ERROR: cyclic inheritance — A inherits B, B inherits A
-class A extends B;
-class B extends A;
+class A extn B;
+class B extn A;
 
 fn main() -> int {
   return 0;

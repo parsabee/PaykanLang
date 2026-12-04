@@ -56,7 +56,7 @@ TEST(ParamMode, ViewParameters) {
       fn add(k: view int, c: view Color) -> int { self.n = self.n + k; return k; }
     }
 
-    implement Counter {
+    impl Counter {
       fn __init__(start: view int) { self.n = start; }
     }
     fn twice(x: view float) -> float { y = x; y = y * 2; return y; }
@@ -92,7 +92,7 @@ TEST(ParamMode, ModesApplyToEveryType) {
   view fn put(c: view Counter) -> int { return c.n; }
 }
 
-implement Counter {
+impl Counter {
   fn __init__(s: view Str) { self.n = s.len(); }
 }
 fn f(o: view int?, xs: inout int[], t: view (int, int), b: view Obj) { }
@@ -100,7 +100,7 @@ fn reset(c: inout Counter, s: inout Str) { c = Counter(s); s = "new"; }
 fn first<T is Copyable>(x: view T) -> T { return x; }
 fn swap<T>(a: inout T, b: inout T) { t = a.clone(); a = b.clone(); b = move t; }
 class Box<T> { n: int; }
-implement Box<T> { fn __init__(v: view T) { self.n = 1; } }
+impl Box<T> { fn __init__(v: view T) { self.n = 1; } }
 fn main() -> int {
   c: mutable = Counter("ab");
   s: mutable = "x";
@@ -127,7 +127,7 @@ TEST(ParamMode, ViewReferenceParameters) {
   fn tick() { self.n = self.n + 1; }
 }
 
-implement Counter {
+impl Counter {
   fn __init__() { self.n = 0; }
 }
 fn reset(c: inout Counter) { c = Counter(); }
@@ -236,13 +236,13 @@ TEST(ParamMode, InoutReferenceArguments) {
   fn me() { reset(self); }
 }
 
-implement Counter {
+impl Counter {
   fn __init__() { self.n = 0; }
 }
-class Fast extends Counter;
-implement Fast { fn __init__() { __super__(); } }
+class Fast extn Counter;
+impl Fast { fn __init__() { __super__(); } }
 class Holder { c: Counter; }
-implement Holder { fn __init__() { self.c = Counter(); } }
+impl Holder { fn __init__() { self.c = Counter(); } }
 fn reset(c: inout Counter) { c = Counter(); }
 fn main() -> int {
   let k: mutable Counter = Counter();
@@ -273,7 +273,7 @@ TEST(ParamMode, OverridesKeepModes) {
   fn b(k: int) { }
   fn c(k: view int, j: int) { }
 }
-class Sub extends Base {
+class Sub extn Base {
   fn a(k: int) { }
   fn b(k: view int) { }
   fn c(k: view int, j: int) { }
@@ -294,7 +294,7 @@ TEST(ParamMode, InoutArguments) {
   fn add(to: inout float) { }
 }
 
-implement C {
+impl C {
   fn __init__(n: inout int) { self.n = n; }
 }
 fn bump(n: inout int) { n = n + 1; }
@@ -355,11 +355,11 @@ TEST(ParamMode, InoutArgumentsAreExclusive) {
   fn other(q: mutable P) { swap(self.x, q.x); }
 }
 
-implement P {
+impl P {
   fn __init__() { self.x = 0; self.y = 0; self.next = None; }
 }
 class Box { p: P; }
-implement Box { fn __init__() { self.p = P(); } }
+impl Box { fn __init__() { self.p = P(); } }
 fn swap(a: inout int, b: inout int) { t = a; a = b; b = t; }
 fn three(a: inout int, b: inout int, c: int) { }
 fn main() -> int {
@@ -402,11 +402,11 @@ TEST(ParamMode, InoutOverlapsNothingElse) {
   fn own() { self.take(self.x); }
 }
 
-implement P {
+impl P {
   fn __init__() { self.x = 0; self.y = 0; }
 }
 class Q { p: P; n: int; }
-implement Q { fn __init__() { self.p = P(); self.n = 0; } }
+impl Q { fn __init__() { self.p = P(); self.n = 0; } }
 fn both(a: view int, b: inout int) { }
 fn whole(a: view P, b: inout int) { }
 fn two(a: inout P, b: inout int) { }
@@ -463,7 +463,7 @@ fn main() -> int {
 // on it that may change it, a class's included.
 TEST(ParamMode, ABorrowLastsUntilItsCallRuns) {
   auto r = semaCheck(R"(struct P { a: int; }
-implement P {
+impl P {
   view fn show(x: int) -> int => self.a;
   fn reset() -> int { self.a = 0; return 0; }
 }
@@ -535,19 +535,19 @@ fn main() -> int {
 // expression's), whose parameters are named by number.
 TEST(ParamMode, ABorrowLastsUntilItsCallRunsInEveryKindOfCall) {
   auto r = semaCheck(R"(struct P { a: int; }
-implement P {
+impl P {
   view fn show(x: int) -> int => self.a;
   fn again() -> int => self.show(bumpP(self));
 }
 class Reader { view fn look(p: view P, x: int) -> int => p.a; }
 class Base { a: int; }
-implement Base { fn __init__(p: view P, x: int) { self.a = p.a; } }
-class D extends Base { y: int; }
-implement D { fn __init__(p: P) { __super__(p, bumpP(p)); self.y = 0; } }
+impl Base { fn __init__(p: view P, x: int) { self.a = p.a; } }
+class D extn Base { y: int; }
+impl D { fn __init__(p: P) { __super__(p, bumpP(p)); self.y = 0; } }
 class Shown { a: int; }
-implement Shown { fn __init__(p: view P, x: int) { self.a = p.a; } }
+impl Shown { fn __init__(p: view P, x: int) { self.a = p.a; } }
 class Maker { a: int; }
-implement Maker { fn __init__(p: inout P) { self.a = p.a; } }
+impl Maker { fn __init__(p: inout P) { self.a = p.a; } }
 class Holder { f: (view P, int) -> int; }
 fn bumpP(p: inout P) -> int { p = P(9); return 0; }
 fn look(p: view P, x: int) -> int => p.a;
@@ -571,7 +571,7 @@ fn main() -> int {
       r,
       {":4:40: error: 'self' is the receiver of 'view fn show'; an argument "
        "of 'show' cannot pass it to 'inout' parameter 'p' of 'bumpP'",
-       ":10:54: error: 'p' is passed to 'view' parameter 'p' of '__super__'; "
+       ":10:49: error: 'p' is passed to 'view' parameter 'p' of '__super__'; "
        "a later argument of '__super__' cannot pass it to 'inout' parameter "
        "'p' of 'bumpP'",
        ":24:30: error: 'p' is passed to 'view' parameter 'p' of 'look'; a "
@@ -649,7 +649,7 @@ fn main() -> int {
 TEST(ParamMode, ACallInALaterArgumentIsReportedOncePerWrite) {
   auto r = semaCheck(R"(struct P { a: int; }
 struct H { p: P; q: P; }
-implement H { fn slotP() -> inout P { return self.p; } }
+impl H { fn slotP() -> inout P { return self.p; } }
 class K { p: P; fn slotK() -> inout P { return self.p; } }
 fn slot(h: inout H) -> inout P { return h.p; }
 fn look(p: view P, x: int) -> int => p.a;
@@ -700,11 +700,11 @@ fn main() -> int {
 // field, and `==`'s operands.
 TEST(ParamMode, ALaterArgumentMayWriteWhatNoBorrowNames) {
   auto r = semaCheck(R"(struct P { a: int; }
-implement P { view fn show(x: int) -> int => self.a; }
+impl P { view fn show(x: int) -> int => self.a; }
 struct Two { x: P; y: P; }
 class C { p: P; xs: int[3]; }
 class V { n: int; view fn write(c: shared mutable C) -> int => 0; }
-class W extends V {
+class W extn V {
   n2: int;
   view fn write(c: shared mutable C) -> int { c.xs = [9, 9, 9]; return 0; }
 }
@@ -801,7 +801,7 @@ struct Counter {
   k: int;
 }
 
-implement Counter {
+impl Counter {
   view fn get(x: int) -> int => self.k;
 }
 
@@ -835,10 +835,10 @@ TEST(ParamMode, ModesAcrossModules) {
               "  fn add(k: view int) -> int { return k; } }\n"
               "fn twice(n: view int) -> int { return n * 2; }\n");
   auto r = semaCheckPath(writeModule(dir, "main.pkn", R"(import base;
-class Sub extends base::Counter { fn add(k: int) -> int { return k; } }
+class Sub extn base::Counter { fn add(k: int) -> int { return k; } }
 fn main() -> int { return base::twice(3); })"));
   EXPECT_EQ(r.ErrorCount, 1u) << r.Diagnostics;
-  expectErrors(r, {":2:35: error: override of 'add' must keep 'view' on "
+  expectErrors(r, {":2:32: error: override of 'add' must keep 'view' on "
                    "parameter 'k'"});
 
   // `inout` across modules, through a module cache entry whose exports carry
@@ -860,9 +860,9 @@ fn main() -> int { return base::twice(3); })"));
   auto key = std::filesystem::canonical(lib).string();
   paykan::sema::Sema::ModuleCache[key] = info;
   r = semaCheckPath(writeModule(dir, "uses.pkn", R"(import lib;
-class Mine extends lib::Box;
-implement Mine { fn __init__(n: view int) { __super__(n); } }
-class Other extends lib::Box {
+class Mine extn lib::Box;
+impl Mine { fn __init__(n: view int) { __super__(n); } }
+class Other extn lib::Box {
   fn put(n: int) { }
 }
 fn main() -> int {
@@ -878,7 +878,7 @@ fn main() -> int {
   paykan::sema::Sema::ModuleCache.erase(key);
   EXPECT_EQ(r.ErrorCount, 5u) << r.Diagnostics;
   expectErrors(
-      r, {":3:55: error: 'n' is a 'view' parameter; it cannot be passed to "
+      r, {":3:50: error: 'n' is a 'view' parameter; it cannot be passed to "
           "'inout' parameter 'n'",
           ":5:3: error: override of 'put' must keep 'inout' on parameter 'n'",
           ":9:13: error: 'k' is declared with 'let' and cannot be passed to "
@@ -937,11 +937,11 @@ TEST(LocalBorrow, InoutLocals) {
   fn me() { m: inout = self; t: inout = self.n; t = 1; }
 }
 
-implement Counter {
+impl Counter {
   fn __init__() { self.n = 0; }
 }
-class Fast extends Counter;
-implement Fast { fn __init__() { __super__(); } }
+class Fast extn Counter;
+impl Fast { fn __init__() { __super__(); } }
 fn bump(n: inout int) { n = n + 1; }
 fn main() -> int {
   k = 1;
@@ -992,7 +992,7 @@ TEST(LocalBorrow, ViewOfReferenceTypes) {
   view fn toString() -> Str { return "c" + Str(self.n); }
 }
 
-implement Counter {
+impl Counter {
   fn __init__() { self.n = 0; }
 }
 fn bump(n: inout int) { n = n + 1; }
@@ -1035,9 +1035,9 @@ fn main() -> int {
 // assigned.
 TEST(LocalBorrow, AViewStaysAView) {
   auto r = semaCheck(R"(import ::io; class Counter { n: int; }
-implement Counter { fn __init__() { self.n = 0; } }
+impl Counter { fn __init__() { self.n = 0; } }
 class Holder { c: Counter; }
-implement Holder { fn __init__(c: Counter) { self.c = move c; } }
+impl Holder { fn __init__(c: Counter) { self.c = move c; } }
 fn report(c: Counter) { }
 fn twice(n: int) -> int { return 2 * n; }
 fn look(n: view int) -> int { return n; }
@@ -1099,7 +1099,7 @@ fn main() -> int {
 // depth (each literal reports its own), as it cannot be stored.
 TEST(LocalBorrow, LiteralsTakeNoSharingViewElements) {
   auto ok = semaCheck(R"(class Named { name: Str; n: int; }
-implement Named {
+impl Named {
   view fn pair() -> (int, int) { return (self.n, self.name.len()); }
 }
 fn arr(n: view int) -> int[2] { return [n, 1]; }
@@ -1111,7 +1111,7 @@ fn main() -> int {
   EXPECT_TRUE(ok.Ok) << ok.Diagnostics;
   auto r = semaCheck(R"(class Node { n: int; }
 class Named { name: Str; n: int; }
-implement Named {
+impl Named {
   view fn pair() -> (Str, int) { return (self.name, self.n); }
   view fn names() -> Str[2] { return [self.name, "x"]; }
   view fn me() -> Named[1] { return [self]; }
@@ -1232,7 +1232,7 @@ TEST(LocalBorrow, Exclusivity) {
   fn tick() { self.n = self.n + 1; }
 }
 
-implement Counter {
+impl Counter {
   fn __init__() { self.n = 0; }
 }
 fn twice(n: int) -> int { return 2 * n; }
@@ -1305,7 +1305,7 @@ fn main() -> int {
 TEST(LocalBorrow, LambdasAndFunctionValueCallsUseWhatTheyName) {
   auto ok = semaCheck(R"(import ::io;
 class Counter { n: int; }
-implement Counter {
+impl Counter {
   fn __init__() { self.n = 0; }
   fn tick() { self.n = self.n + 1; }
 }
@@ -1491,11 +1491,11 @@ TEST(LocalBorrow, ViewArms) {
   view fn get() -> int { return self.n; }
 }
 
-implement Animal {
+impl Animal {
   fn __init__() { self.n = 0; }
 }
-class Dog extends Animal;
-implement Dog { fn __init__() { __super__(); } }
+class Dog extn Animal;
+impl Dog { fn __init__() { __super__(); } }
 fn keep(a: Animal) { }
 fn show(a: view Animal) { }
 fn main() -> int {
@@ -1543,11 +1543,11 @@ TEST(LocalBorrow, InoutArms) {
   fn tick() { self.n = self.n + 1; }
 }
 
-implement Animal {
+impl Animal {
   fn __init__(n: int) { self.n = n; }
 }
-class Dog extends Animal;
-implement Dog { fn __init__(n: int) { __super__(n); } }
+class Dog extn Animal;
+impl Dog { fn __init__(n: int) { __super__(n); } }
 fn make() -> Animal { return Dog(1); }
 fn look(v: view Animal) {
   match v { d: inout Dog { } _ { } }
@@ -1558,7 +1558,7 @@ class Box {
   view fn peek() { match self.a { d: inout Dog { } _ { } } }
 }
 
-implement Box {
+impl Box {
   fn __init__() { self.a = Dog(2); }
 }
 fn main() -> int {

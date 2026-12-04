@@ -24,14 +24,14 @@ import ::io;
 class C is Cloneable {
   v: int;
 }
-implement C {
+impl C {
   fn __init__(v: int) { self.v = v; }
 }
 
 class Holder {
   c: shared C;
 }
-implement Holder {
+impl Holder {
   fn __init__(v: int) { self.c = C(v); }
 }
 

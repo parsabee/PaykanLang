@@ -145,9 +145,9 @@ classMember    ::= ... | "async"? receiver? "fn" ...   -- pure virtual, as today
 traitMember    ::= "async"? receiver? "fn" ...         -- as today after "fn"
 nativeFuncDecl ::= "native" "async"? "fn" ...           -- as today after "fn"
 implMember     ::= funcDecl | "static" "async"? "fn" ...
-implDecl       ::= "implement" ( typeAnnotation "for" )? modulePath
+implDecl       ::= "impl" ( typeAnnotation "for" )? modulePath
                    ( "<" implParam ( "," implParam )* ">" )? "{" implMember* "}"
-implParam      ::= IDENT ( "is" typeAnnotation ( "and" typeAnnotation )* )?
+implParam      ::= IDENT ( "is" typeAnnotation ( "&" typeAnnotation )* )?
 statement      ::= ... | qualDecl | lockStmt
 qualDecl       ::= IDENT ":" qualifier "=" expression ";"
 letDecl        ::= "let" IDENT ( ":" ( typeAnnotation | qualifier ) )? "=" expression ";"
@@ -625,8 +625,8 @@ thread` (prototype, 2026-11-03).
 The check has a name, the built-in trait `Sendable` (#378): `T is Sendable`
 exactly when the check finds nothing against `T`
 (`Sema::isSendable` is `Sema::uncrossable`).  It is structural and no
-`implement` block gives it; the standard library opts a native type out with
-`implement !Sendable for T;`, which its module's interface records.  A
+`impl` block gives it; the standard library opts a native type out with
+`impl !Sendable for T;`, which its module's interface records.  A
 template's own check (#373) gives a type parameter that is not bounded
 `Sendable` an archetype that does not cross, so what the template sends is
 reported once, at the template.  There is no `Sync`: threads share an object
@@ -660,7 +660,7 @@ subclasses in its own module, and a subclass in another module keeps it
 class record (docs/design/pkm.md:363).
 
 ```pkn
-class Button extends ui::Widget { onClick: shared () -> void; }
+class Button extn ui::Widget { onClick: shared () -> void; }
 // error: class 'Button' cannot hold 'shared' field 'onClick': it extends 'Widget', which can be sent to another thread
 ```
 
@@ -749,7 +749,7 @@ Copyable, so `twice<T is ValueType>` (docs/language/06-traits.md:288) becomes
 ```pkn
 fn twice<T is Copyable>(x: T) -> (T, T) { return (x, x); }
 fn dup<T>(x: T) -> (T, T) { return (x, x); }   // error: 'T' is not 'Copyable': declare 'T is Copyable' to copy it
-implement Copyable for Job;   // error: 'Copyable' is built in: a type is Copyable by what it holds, and cannot be implemented
+impl Copyable for Job;   // error: 'Copyable' is built in: a type is Copyable by what it holds, and cannot be implemented
 ```
 
 Templates are checked per instantiation (docs/language/13-generics.md:105-145),
@@ -767,15 +767,15 @@ template none meets is not checked.  The archetypes (`%T`) and what they
 instantiate reach neither the lowering nor the module's interface.
 
 A method has no bounds of its own (docs/grammar.md:243-247), so methods that
-copy go in a conditional `implement` block (`implParam`), whose methods exist only
+copy go in a conditional `impl` block (`implParam`), whose methods exist only
 on instances meeting its bounds (proposed; owner may change):
 
 ```pkn
-implement List<T is Copyable> {
+impl List<T is Copyable> {
   fn get(i: unsigned) -> T { ... }
   view fn copy() -> List<T> { ... }
 }
-nodes.get(0);   // nodes: List<Node> -- error: 'get' is in 'implement List<T is Copyable>', and 'Node' is not 'Copyable'
+nodes.get(0);   // nodes: List<Node> -- error: 'get' is in 'impl List<T is Copyable>', and 'Node' is not 'Copyable'
 ```
 
 ### Weak references
@@ -843,7 +843,7 @@ classes (proposed; owner may change):
   parts make them uncrossable, and `Stack` and `Queue`, on a LinkedList,
   with them.
 * Stores take ownership (`push(v: T)`); the eleven copying getters move to
-  `implement X<T is Copyable>` blocks; `at(i) -> view T` borrows; `pop`, `removeAt`
+  `impl X<T is Copyable>` blocks; `at(i) -> view T` borrows; `pop`, `removeAt`
   and `take(i)` move.
 
 The prototype keeps `mem::Buffer<T>` a struct whose one field is the
@@ -956,7 +956,7 @@ they keep modes (src/Sema/SemaParamModes.cpp:301): `'add' overrides a
 
 ```pkn
 class Node { parent: weak Node?; first: shared Node?; next: shared Node?; }
-implement Node {
+impl Node {
   fn adopt(c: shared Node) { c.next = self; }   // error: cannot copy 'self': a method borrows its receiver; declare the method 'shared fn' to keep a reference to it
   shared fn add(child: shared Node) {
     child.parent = self;
@@ -1186,7 +1186,7 @@ and the update would be lost:
 
 ```pkn
 class Counter { n: int; }
-implement Counter {
+impl Counter {
   async fn add(k: int) -> err::Status {
     c: inout = self.n;   // error: 'self.n' is reached through 'self'; it cannot be borrowed 'inout' across an 'await': another task may change it there
     let e = await time::sleep(10);
@@ -1341,7 +1341,7 @@ already`, and `mutable mutex T` the same.)
 ```pkn
 class Counts { hits: int[16]; }
 class Stats { counts: mutex Counts; served: atomic int; }
-implement Stats {
+impl Stats {
   view fn record(bucket: int) {
     lock self.counts as c: inout {
       c.hits[bucket] += 1;
@@ -1520,7 +1520,7 @@ reaches by `move`.)
 
 ```pkn
 class Config { path: Str; hits: atomic int; }
-implement Config { fn rename(p: Str) { self.path = move p; } }
+impl Config { fn rename(p: Str) { self.path = move p; } }
 let cfg: atomic shared Config = Config("w.bin", 0);
 cfg.path = "x";     // error: cannot assign 'cfg.path': 'cfg' is 'atomic shared', which never changes; a field that changes is 'atomic' or 'mutex'
 cfg.rename("x");    // error: 'rename' is not a 'view fn'; through 'atomic shared' reference 'cfg' only 'view fn's can be called
@@ -1938,7 +1938,7 @@ change).
 | Backends | LLVM inlines atomic counts and may inline cell operations; C calls the runtime | ToLLVM.cpp:617-707; ToEmitC.cpp:312-323; PIRToStandard.cpp:1055-1061 |
 | AST interchange | qualifiers, `move`, `await`, `async`, receiver prefixes, `lock` and `parallel` in the reader, writer and format document; the differential frontend tests | src/ASTInterchange/Reader.cpp, Writer.cpp:437-450; docs/plugins/ast-format.md; tests/Frontend/DifferentialTests.cpp |
 | JIT | new runtime symbols | src/Backends/LLVM/JIT/JIT.cpp:38, 56-140 |
-| `.pkm` | qualifiers in types; flag bits (par-safe (done), Waits, Joins, MovesOut, async, frame-pinned); the class flag; the bounds of `implement` blocks | include/paykan/pkm/Interface.h:80, 94-99; docs/design/pkm.md:441-449 |
+| `.pkm` | qualifiers in types; flag bits (par-safe (done), Waits, Joins, MovesOut, async, frame-pinned); the class flag; impl bounds | include/paykan/pkm/Interface.h:80, 94-99; docs/design/pkm.md:441-449 |
 
 The split leaves ordinary PIR: a frame class (state, awaitable, result,
 parameters, the locals live across an `await`), a create function under the
@@ -1997,7 +1997,7 @@ drafts' spellings were never in a release, so nothing migrates from them.  The r
 the same way, bottom-up, with the diff reviewed: 449 `.pkn` files (154
 `self.f = x;` sites in 97 files), 329 docs blocks and about 1,690 programs
 embedded in the C++ tests.  The tool runs on the stdlib first; the
-container redesign (classes, `Copyable` `implement` blocks) is a reviewed hand edit
+container redesign (classes, `Copyable` impl blocks) is a reviewed hand edit
 on top.  Samples keep their output and end with no live blocks under
 `--track-heap`.  In a probe, 11 of 12 codegen samples alias somewhere, so
 programs need `shared` as well as `move`.
@@ -2062,7 +2062,7 @@ migration, flipping the default in one chunk; (4) `parallel for`; (5)
 async, then channels.
 
 Dependencies: **#171** is no longer one (decision 35).  **#353** (generic
-methods) changes how `implement` methods are instantiated, as conditional `implement`
+methods) changes how `impl` methods are instantiated, as conditional `impl`
 blocks do (include/Sema.h:1736-2013): land it first or together.  **#354**
 (higher-order functions on the collections) is written against the
 container classes and `Copyable` blocks, after the stdlib rewrite, or it is
@@ -2183,7 +2183,7 @@ themselves.
 20. **How are missing `Copyable` bounds found?**  The archetype check; the
     fallback is CI instantiating every stdlib template with unique and
     shared classes.
-21. **Where do copying methods live?**  In conditional `implement` blocks, as
+21. **Where do copying methods live?**  In conditional `impl` blocks, as
     methods have no bounds.
 22. **How does a method keep a counted `self`?**  `shared fn` or `shared
     view fn`; the alternative is a free function taking `shared Node`.
@@ -2535,10 +2535,10 @@ checks of the language chapters, docs/language/, with tests of their own.
 | Situation | Message |
 |---|---|
 | copy of `T` | `'T' is not 'Copyable': declare 'T is Copyable' to copy it` |
-| method or `static fn` of an `implement` block whose bound the instance does not meet (a method, a `static fn`, a method of two blocks, of a trait's block, a derived `clone`) | `no method 'get' on type 'List<Node>': 'get' is in 'implement List<T is Copyable>', and 'Node' is not 'Copyable'`; `'List<Node>' has no static function 'pair': 'pair' is in 'implement List<T is Copyable>', and 'Node' is not 'Copyable'`; `no method 'get' on type 'List<Job>': 'get' is in 'implement List<T is Copyable>', and 'Job' is not 'Copyable'; and in 'implement List<T is Sendable>', and 'Job' is not 'Sendable'`; `no method 'name' on type 'Box<Node>': 'name' is in 'implement Named for Box<T is Copyable>', and 'Node' is not 'Copyable'`; `no method 'clone' on type 'List<Node>': 'clone' is in 'implement Cloneable for List<T is Cloneable>', and 'Node' is not 'Cloneable'` |
+| method or `static fn` of an `impl` block whose bound the instance does not meet (a method, a `static fn`, a method of two blocks, of a trait's block, a derived `clone`) | `no method 'get' on type 'List<Node>': 'get' is in 'impl List<T is Copyable>', and 'Node' is not 'Copyable'`; `'List<Node>' has no static function 'pair': 'pair' is in 'impl List<T is Copyable>', and 'Node' is not 'Copyable'`; `no method 'get' on type 'List<Job>': 'get' is in 'impl List<T is Copyable>', and 'Job' is not 'Copyable'; and in 'impl List<T is Sendable>', and 'Job' is not 'Sendable'`; `no method 'name' on type 'Box<Node>': 'name' is in 'impl Named for Box<T is Copyable>', and 'Node' is not 'Copyable'`; `no method 'clone' on type 'List<Node>': 'clone' is in 'impl Cloneable for List<T is Cloneable>', and 'Node' is not 'Cloneable'` |
 | `clone` of an instance of a generic class not declared Cloneable | `class 'List<Node>' is not Cloneable: declare it 'class List<T> is Cloneable' to derive its 'clone', or write one` |
 | `Copyable` bound not met | `'Node' does not implement trait 'Copyable', which 'twice' requires of 'T': a unique reference, a 'Str' or a task is move-only` |
-| `implement Copyable` | `'Copyable' is built in: a type is Copyable by what it holds, and cannot be implemented` |
+| `impl Copyable` | `'Copyable' is built in: a type is Copyable by what it holds, and cannot be implemented` |
 | `is Copyable` or `is Sendable` that is not true (a class, a field that is not Copyable, a field that is not Sendable) | `class 'Named' is not 'Copyable': a unique reference is not Copyable`; `struct 'Person' is not 'Copyable': its field 'name' has type 'Str', which is not Copyable`; `struct 'Job' is not 'Sendable': field 'cache' is 'shared Cache': a 'shared' reference is aliased on its own thread` |
 
 **Tasks**

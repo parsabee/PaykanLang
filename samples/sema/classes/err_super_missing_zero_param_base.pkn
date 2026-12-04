@@ -2,15 +2,15 @@
 // __init__ takes no parameters.
 class Base;
 
-implement Base {
+impl Base {
   fn __init__() { }
 }
 
-class Derived extends Base {
+class Derived extn Base {
   x: int;
 }
 
-implement Derived {
+impl Derived {
   fn __init__(v: int) {
     self.x = v;   // missing: __super__();
   }

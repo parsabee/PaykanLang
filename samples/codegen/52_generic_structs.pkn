@@ -2,8 +2,8 @@
 // Exercises: `struct Pair<A, B>` templates, instantiation by type arguments
 //            (`Pair<int, Str>`) and by inference from a constructor call
 //            (`Pair(1, "one")`, from the fields or from an `__init__` of an
-//            `implement` block), `implement Pair<A, B>` blocks whose methods every
-//            instantiation gets, `implement Trait for Pair<A, B>`, bounds
+//            `impl` block), `impl Pair<A, B>` blocks whose methods every
+//            instantiation gets, `impl Trait for Pair<A, B>`, bounds
 //            (`struct Keyed<K is Hashable>`), instantiations as fields,
 //            parameters, results, array and tuple elements and type
 //            arguments, inference through a `Pair<A, B>` parameter, and
@@ -20,7 +20,7 @@ struct Pair<A, B> {
   b: B;
 }
 
-implement Pair<A, B> {
+impl Pair<A, B> {
   view fn first() -> view A            { return self.a; }
   fn swapWith(other: inout Pair<A, B>) { mem::swap(self.a, other.a); }
   view fn flipped() -> Pair<B, A> {
@@ -31,7 +31,7 @@ implement Pair<A, B> {
 trait Named {
   view fn name() -> Str;
 }
-implement Named for Pair<A, B> {
+impl Named for Pair<A, B> {
   view fn name() -> Str { return "pair"; }
 }
 
@@ -39,7 +39,7 @@ struct Box<T> {
   v: T;
 }
 
-implement Box<T> {
+impl Box<T> {
   fn __init__(v: T)       { self.v = move v; }  // Box(3) infers T from it
   fn set(v: T)            { self.v = move v; }
   view fn get() -> view T { return self.v; }
@@ -50,7 +50,7 @@ struct Keyed<K is Hashable> {
   n: int;
 }
 
-implement Hashable for Keyed<K> {
+impl Hashable for Keyed<K> {
   view fn hash() -> int { return self.key.hash(); }
 }
 
@@ -58,7 +58,7 @@ class Holder<T> {
   p: Pair<T, Str>;                         // an instantiation as a field
 }
 
-implement Holder<T> {
+impl Holder<T> {
   fn __init__(x: T) { self.p = Pair<T, Str>(move x, "held"); }
 }
 

@@ -366,17 +366,17 @@ TEST(Concurrency, BorrowsAcrossAnAwait) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     struct Pair { a: int; b: int; }
-    implement Pair {
+    impl Pair {
       async view fn sum() -> int { return self.a + self.b; }
       async fn bump() -> int { self.a = self.a + 1; return self.a; }
       async fn grow() -> int { return await self.bump() + await self.sum(); }
     }
     struct Named { name: Str; n: int; }
-    implement Named {
+    impl Named {
       async view fn size() -> int { return self.name.len() + self.n; }
     }
     class Holder { p: Pair; nm: Named; label: Str; }
-    implement Holder {
+    impl Holder {
       async view fn work() -> int {
         let s = await self.p.sum();
         return s + self.label.len();
@@ -455,19 +455,19 @@ TEST(Concurrency, AsyncMethodsAndValuesInMemory) {
       n: int;
       async view fn get(k: int) -> int { return self.n + k; }
     }
-    implement C {
+    impl C {
       fn __init__(n: int) { self.n = n; }
       async view fn twice() -> int { return 2 * await self.get(0); }
     }
-    class D extends C {
+    class D extn C {
       async view fn get(k: int) -> int { return self.n * 10 + k; }
     }
-    implement D { fn __init__(n: int) { __super__(n); } }
+    impl D { fn __init__(n: int) { __super__(n); } }
     class S { n: int; }
-    implement S { static async fn seven() -> int { return 7; } }
+    impl S { static async fn seven() -> int { return 7; } }
     class N { v: int; }
     struct P { x: int; y: int; }
-    implement P { async view fn sum() -> int { return self.x + self.y; } }
+    impl P { async view fn sum() -> int { return self.x + self.y; } }
     struct H { n: N; k: int; }
     async fn mk(a: int) -> (int, Str) { return (a, "one"); }
     async fn point(a: int) -> P { return P(a, a * 2); }
@@ -527,11 +527,11 @@ TEST(Concurrency, AwaitedTemporariesAndSlotsAcrossAwaits) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     class N { v: int; }
-    implement N { fn __init__(v: int) { self.v = v; } }
+    impl N { fn __init__(v: int) { self.v = v; } }
     struct S { n: N; }
-    implement S { async view fn rd() -> int { return self.n.v; } }
+    impl S { async view fn rd() -> int { return self.n.v; } }
     struct T { s: Str; }
-    implement T { async view fn rd() -> int { return self.s.len(); } }
+    impl T { async view fn rd() -> int { return self.s.len(); } }
     class C {
       n: int;
       async view fn b() -> int { return self.n; }
@@ -889,7 +889,7 @@ TEST(Concurrency, AFieldStoreFreezesOrMakesACell) {
         return total;
       }
     }
-    implement Bank {
+    impl Bank {
       fn __init__() {
         self.catalog = Item(1, Item(2, None));
         self.account = Account(10);
@@ -1164,7 +1164,7 @@ TEST(Concurrency, AnAtomicArrayWorksFromEveryThread) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     class Hits { a: atomic int[3]; }
-    implement Hits { fn __init__() { self.a = [0; 3]; } }
+    impl Hits { fn __init__() { self.a = [0; 3]; } }
     fn total(a: atomic int[3]) -> int { return a[0] + a[1] + a[2]; }
     fn main() -> int {
       a: atomic int[3] = [1, 2, 3];
@@ -1246,7 +1246,7 @@ TEST(Concurrency, AnOperationHoldsItsCellWhileLaterOperandsRun) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     class C { n: atomic int; a: atomic int[2]; }
-    implement C { fn __init__(v: int) { self.n = v; self.a = [v, v]; } }
+    impl C { fn __init__(v: int) { self.n = v; self.a = [v, v]; } }
     fn rep(o: inout C) -> int { o = C(2); return 0; }
     fn mk() -> atomic int[3] { return [7, 8, 9]; }
     fn main() -> int {
@@ -1296,7 +1296,7 @@ TEST(Concurrency, APlainArrayFlowsIntoAnAtomicSlotAsANewCell) {
   auto r = compileAndRun(R"(import ::io;
     class C { a: atomic int[2]; }
     class P { a: atomic int[2]; }
-    implement P { fn __init__(x: int[2]) { self.a = x; } }
+    impl P { fn __init__(x: int[2]) { self.a = x; } }
     fn take(a: atomic int[3]) -> int { return a[0]; }
     fn mk() -> atomic int[3] { io::println("made"); return [7, 8, 9]; }
     fn main() -> int {
