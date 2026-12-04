@@ -3340,11 +3340,15 @@ private:
   /// are no template's and methods that are none.  A value reached through
   /// a type argument (`t.get()` with `t: T`) is not, whatever its type.
   bool asWritten(const ast::Expr *e) const;
-  /// Whether the type spelled @p spelling holds one of the instance's type
-  /// arguments (a written type made with a type parameter does).
-  bool spellsInstanceArg(const std::string &spelling) const;
-  /// By varKey: the locals and parameters of an instance's code whose type
-  /// is the same in every instance (asWritten).
+  /// Whether the type @p ty spells one of the instance's type arguments
+  /// (a written type made with a type parameter does); a null @p ty is
+  /// taken to.
+  bool spellsInstanceArg(const ast::Type *ty) const;
+  /// By varKey: the locals written with a type and the parameters of an
+  /// instance's code, with that type (read when a match asks).
+  std::unordered_map<std::string, const ast::Type *> VarAnnotation;
+  /// By varKey: the inferred locals whose type is the same in every
+  /// instance (asWritten), read from their initializers.
   std::unordered_set<std::string> VarAsWritten;
   /// Whether the class or struct of @p e's type, in an instance's code, is
   /// the template's choice, its type arguments aside: `self`, a value
@@ -3352,17 +3356,27 @@ private:
   /// not `t: T`).  Its fields and methods are then the ones the template
   /// names.
   bool headWritten(const ast::Expr *e) const;
-  /// By varKey: the locals and parameters headWritten.
+  /// By varKey: the inferred locals headWritten.
   std::unordered_set<std::string> VarHeadWritten;
   /// Whether @p e is a parameter or a local written with a type, or an
   /// element of a tuple or an array one is (`p.0`, `xs[i].1`), none of
   /// them a type argument: its type is a part of the written type.
   bool partOfWritten(const ast::Expr *e) const;
-  /// By varKey: the parameters and the locals written with a type.
-  std::unordered_set<std::string> VarAnnotated;
   /// Whether the type @p ty, a qualifier and an optional aside, is one of
   /// the instance's type arguments.
   bool isInstanceArg(const ast::Type *ty) const;
+  /// The spellings of the current instance's type arguments, and what
+  /// spellsInstanceArg and isInstanceArg found of each type asked about.
+  struct InstanceSpellings {
+    std::vector<ast::Type *> Args;
+    bool Made = false;
+    std::vector<std::string> Whole; // a qualifier aside
+    std::vector<std::string> Bare;  // a qualifier and an optional aside
+    std::unordered_map<const ast::Type *, bool> Spells;
+    std::unordered_map<const ast::Type *, bool> IsArg;
+  };
+  mutable InstanceSpellings Spellings;
+  const InstanceSpellings &instanceSpellings() const;
   /// Record what the local @p name, declared here with the annotation
   /// @p annotation (or none, with the initializer @p init), writes for its
   /// result's success: in an instance's code only.

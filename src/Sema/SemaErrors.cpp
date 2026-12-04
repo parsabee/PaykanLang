@@ -1735,22 +1735,19 @@ void Sema::noteWrittenSuccess(const std::string &name,
     VarWrittenSuccess.erase(key);
   else
     VarWrittenSuccess[key] = side;
-  // A written type made with a type parameter spells its argument; an
-  // inferred one is its initializer's.
-  if (annotation ? !spellsInstanceArg(
-                       ast::typeName(const_cast<ast::Type *>(annotation)))
-                 : init && asWritten(init))
+  // A written type is read when a match asks (spellsInstanceArg); an
+  // inferred one is its initializer's, read now, in the scope it is in.
+  VarAsWritten.erase(key);
+  VarHeadWritten.erase(key);
+  if (annotation) {
+    VarAnnotation[key] = annotation;
+    return;
+  }
+  VarAnnotation.erase(key);
+  if (init && asWritten(init))
     VarAsWritten.insert(key);
-  else
-    VarAsWritten.erase(key);
-  if (annotation ? !isInstanceArg(annotation) : init && headWritten(init))
+  if (init && headWritten(init))
     VarHeadWritten.insert(key);
-  else
-    VarHeadWritten.erase(key);
-  if (annotation)
-    VarAnnotated.insert(key);
-  else
-    VarAnnotated.erase(key);
 }
 
 void Sema::noteParamWrittenSuccess(const ast::Param &p) {
@@ -1765,15 +1762,12 @@ void Sema::declareParamWrittenSuccess(const ast::Param &p) {
   const std::string key = varKey(CurrentScope, p.getName());
   if (auto it = ParamWrittenSuccess.find(&p); it != ParamWrittenSuccess.end())
     VarWrittenSuccess[key] = it->second;
-  if (p.ParamType && !spellsInstanceArg(ast::typeName(p.ParamType)))
-    VarAsWritten.insert(key);
+  VarAsWritten.erase(key);
+  VarHeadWritten.erase(key);
+  if (p.ParamType)
+    VarAnnotation[key] = p.ParamType;
   else
-    VarAsWritten.erase(key);
-  if (p.ParamType && !isInstanceArg(p.ParamType))
-    VarHeadWritten.insert(key);
-  else
-    VarHeadWritten.erase(key);
-  VarAnnotated.insert(key);
+    VarAnnotation.erase(key);
 }
 
 bool Sema::partOfWritten(const ast::Expr *e) const {
@@ -1789,7 +1783,7 @@ bool Sema::partOfWritten(const ast::Expr *e) const {
     if (!ty || isInstanceArg(ty))
       return false;
     if (const auto *id = ast::dyn_cast<ast::Identifier>(e))
-      return VarAnnotated.count(varKey(id->getName())) != 0;
+      return VarAnnotation.count(varKey(id->getName())) != 0;
     if (const auto *u = ast::dyn_cast<ast::UnaryExpr>(e);
         u && u->getOpcode() == ast::UnaryOpcode::Move) {
       e = u->getOperand();
@@ -1816,54 +1810,92 @@ bool Sema::partOfWritten(const ast::Expr *e) const {
   }
 }
 
+const Sema::InstanceSpellings &Sema::instanceSpellings() const {
+  // The spellings of the instance's type arguments, made once per instance
+  // (a type argument may be a long tuple), and what was found of each type
+  // asked about since.
+  // By the arguments themselves: a vector of them may be a local, whose
+  // address another instance's may take later.
+  if (Spellings.Args != *CurrentInstanceArgs || !Spellings.Made) {
+    Spellings = InstanceSpellings{};
+    Spellings.Args = *CurrentInstanceArgs;
+    Spellings.Made = true;
+    for (ast::Type *arg : *CurrentInstanceArgs) {
+      if (auto *qt = arg ? ast::dyn_cast<ast::QualifiedType>(arg) : nullptr)
+        arg = qt->getInnerType();
+      Spellings.Whole.push_back(arg ? ast::typeName(arg) : std::string());
+      if (auto *ot = arg ? ast::dyn_cast<ast::OptionalType>(arg) : nullptr)
+        arg = ot->getInnerType();
+      Spellings.Bare.push_back(arg ? ast::typeName(arg) : std::string());
+    }
+  }
+  return Spellings;
+}
+
 bool Sema::isInstanceArg(const ast::Type *ty) const {
-  if (!CurrentInstanceArgs)
+  if (!CurrentInstanceArgs || !ty)
     return false;
+  const InstanceSpellings &spelt = instanceSpellings();
+  if (auto it = spelt.IsArg.find(ty); it != spelt.IsArg.end())
+    return it->second;
   // `t: T`, `t: view T`, `t: T?`: the argument, whatever it is.
-  auto bare = [](const ast::Type *t) {
-    auto *plain = const_cast<ast::Type *>(t);
-    if (auto *qt = plain ? ast::dyn_cast<ast::QualifiedType>(plain) : nullptr)
-      plain = qt->getInnerType();
-    if (auto *ot = plain ? ast::dyn_cast<ast::OptionalType>(plain) : nullptr)
-      plain = ot->getInnerType();
-    return plain ? ast::typeName(plain) : std::string();
-  };
-  const std::string name = bare(ty);
-  return std::any_of(
-      CurrentInstanceArgs->begin(), CurrentInstanceArgs->end(),
-      [&](const ast::Type *arg) { return !arg || bare(arg) == name; });
+  auto *plain = const_cast<ast::Type *>(ty);
+  if (auto *qt = ast::dyn_cast<ast::QualifiedType>(plain))
+    plain = qt->getInnerType();
+  if (auto *ot = plain ? ast::dyn_cast<ast::OptionalType>(plain) : nullptr)
+    plain = ot->getInnerType();
+  const std::string name = plain ? ast::typeName(plain) : std::string();
+  const bool is = std::find(spelt.Bare.begin(), spelt.Bare.end(), name) !=
+                      spelt.Bare.end() ||
+                  std::find(spelt.Bare.begin(), spelt.Bare.end(),
+                            std::string()) != spelt.Bare.end();
+  Spellings.IsArg[ty] = is;
+  return is;
 }
 
 bool Sema::headWritten(const ast::Expr *e) const {
-  if (const auto *id = e ? ast::dyn_cast<ast::Identifier>(e) : nullptr)
-    return id->getName() == names::kSelf ||
-           VarHeadWritten.count(varKey(id->getName())) != 0 || asWritten(e);
+  if (const auto *id = e ? ast::dyn_cast<ast::Identifier>(e) : nullptr) {
+    if (id->getName() == names::kSelf)
+      return true;
+    const std::string key = varKey(id->getName());
+    if (auto it = VarAnnotation.find(key); it != VarAnnotation.end())
+      return !isInstanceArg(it->second);
+    return VarHeadWritten.count(key) != 0;
+  }
   return asWritten(e);
 }
 
-bool Sema::spellsInstanceArg(const std::string &spelling) const {
+bool Sema::spellsInstanceArg(const ast::Type *ty) const {
   if (!CurrentInstanceArgs)
     return false;
+  if (!ty)
+    return true;
+  const InstanceSpellings &spelt = instanceSpellings();
+  if (auto it = spelt.Spells.find(ty); it != spelt.Spells.end())
+    return it->second;
   // ast::typeName spells a type the same way wherever it is a part
   // (`Box<int>`, `(int, Str)`, `int?`).
   auto isNameChar = [](char ch) {
     return std::isalnum(static_cast<unsigned char>(ch)) || ch == '_';
   };
-  for (ast::Type *arg : *CurrentInstanceArgs) {
-    if (auto *qt = arg ? ast::dyn_cast<ast::QualifiedType>(arg) : nullptr)
-      arg = qt->getInnerType();
-    const std::string part = arg ? ast::typeName(arg) : std::string();
-    if (part.empty())
-      continue;
-    for (size_t at = spelling.find(part); at != std::string::npos;
+  const std::string spelling = ast::typeName(const_cast<ast::Type *>(ty));
+  bool spells = false;
+  for (const std::string &part : spelt.Whole) {
+    if (part.empty()) {
+      spells = true; // not known: as if it did
+      break;
+    }
+    for (size_t at = spelling.find(part); at != std::string::npos && !spells;
          at = spelling.find(part, at + 1)) {
       const size_t end = at + part.size();
-      if ((at == 0 || !isNameChar(spelling[at - 1])) &&
-          (end == spelling.size() || !isNameChar(spelling[end])))
-        return true;
+      spells = (at == 0 || !isNameChar(spelling[at - 1])) &&
+               (end == spelling.size() || !isNameChar(spelling[end]));
     }
+    if (spells)
+      break;
   }
-  return false;
+  Spellings.Spells[ty] = spells;
+  return spells;
 }
 
 bool Sema::asWritten(const ast::Expr *e) const {
@@ -1876,9 +1908,11 @@ bool Sema::asWritten(const ast::Expr *e) const {
       return false;
     if (const auto *id = ast::dyn_cast<ast::Identifier>(e)) {
       if (id->getName() == names::kSelf)
-        return id->getResolvedType() &&
-               !spellsInstanceArg(ast::typeName(id->getResolvedType()));
-      return VarAsWritten.count(varKey(id->getName())) != 0;
+        return !spellsInstanceArg(id->getResolvedType());
+      const std::string key = varKey(id->getName());
+      if (auto it = VarAnnotation.find(key); it != VarAnnotation.end())
+        return !spellsInstanceArg(it->second);
+      return VarAsWritten.count(key) != 0;
     }
     if (const auto *u = ast::dyn_cast<ast::UnaryExpr>(e);
         u && u->getOpcode() == ast::UnaryOpcode::Move) {
@@ -1902,8 +1936,8 @@ bool Sema::asWritten(const ast::Expr *e) const {
     // An element: of a value whose type is fixed, or a part of a written
     // type that names no type parameter.
     if (ast::isa<ast::TupleIndexExpr>(e) || ast::isa<ast::SubscriptExpr>(e)) {
-      if (!inElements && partOfWritten(e) && e->getResolvedType() &&
-          !spellsInstanceArg(ast::typeName(e->getResolvedType())))
+      if (!inElements && partOfWritten(e) &&
+          !spellsInstanceArg(e->getResolvedType()))
         return true;
       inElements = true;
       e = ast::isa<ast::TupleIndexExpr>(e)
@@ -1919,7 +1953,7 @@ bool Sema::asWritten(const ast::Expr *e) const {
       if (c->hasTypeArgs() || c->hasOwnerTypeArgs()) {
         auto plain = [&](const std::vector<ast::Type *> &args) {
           return std::none_of(args.begin(), args.end(), [&](ast::Type *t) {
-            return !t || spellsInstanceArg(ast::typeName(t));
+            return spellsInstanceArg(t);
           });
         };
         return plain(c->getTypeArgs()) && plain(c->getOwnerTypeArgs());
