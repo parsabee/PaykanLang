@@ -307,9 +307,9 @@ TEST(ControlFlow, LogicalChained) {
 
 TEST(ControlFlow, LogicalNot) {
   auto r = compileAndRun(wrapMain(R"(
-    a: bool = !True and False;
+    a: bool = not True and False;
     io::println(Str<bool>(a));
-    b: bool = !False or False;
+    b: bool = not False or False;
     io::println(Str<bool>(b));
   )"));
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
@@ -454,7 +454,7 @@ TEST(ControlFlow, TernaryStatementWithVoidBranches) {
     fn main() -> int {
       a = True;
       if a then yes() else no();
-      if !a then yes() else no();
+      if not a then yes() else no();
       io::println("after");
       return 0;
     }

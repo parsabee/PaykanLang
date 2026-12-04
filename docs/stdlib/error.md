@@ -58,7 +58,7 @@ none. Printing a `Status` with `io::println` shows its fields, `Status(code: Not
 No such file or directory)`, and two errors are `==` when their codes and messages are.
 
 An operation that makes no value returns just its `Status`: [`none`](#none) when it did not
-fail, whose code is `Ok`, so `isOk()` tells the two apart (`if !f.write(s).isOk() { ...
+fail, whose code is `Ok`, so `isOk()` tells the two apart (`if not f.write(s).isOk() { ...
 }`). One that makes a value returns a `Result`, and `::result`'s [`fail`](result.md#fail)
 makes the result of one that failed.
 

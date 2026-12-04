@@ -19,7 +19,7 @@ fn main() -> int {
   io::println("peek " + mins.peek() + " " + Str(mins.peekPriority()) + " len "
       + Str(mins.len()));
   out: Str = "";
-  while !mins.isEmpty() {
+  while not mins.isEmpty() {
     out = out + mins.pop() + " ";
   }
   io::println("min order: " + out);
@@ -31,7 +31,7 @@ fn main() -> int {
   maxs.push(Task("mid-b"), 0);
   io::println("peek " + maxs.peek().name + " " + Str(maxs.peekPriority()));
   out = "";
-  while !maxs.isEmpty() {
+  while not maxs.isEmpty() {
     out = out + maxs.pop().name + " ";
   }
   io::println("max order: " + out);
@@ -48,14 +48,14 @@ fn main() -> int {
   }
   ok: bool = True;
   prev: int = -1;
-  while !sorter.isEmpty() {
+  while not sorter.isEmpty() {
     v: int = sorter.pop();
     if v != prev + 1 { ok = False; }
     prev = v;
   }
   io::println("sorted " + Str(ok) + " last " + Str(prev));
   prev = 200;
-  while !rev.isEmpty() {
+  while not rev.isEmpty() {
     v: int = rev.pop();
     if v != prev - 1 { ok = False; }
     prev = v;

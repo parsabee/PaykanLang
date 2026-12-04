@@ -232,7 +232,7 @@ TEST(Optional, ToStringOnOptionalIsItsText) {
 }
 
 TEST(Optional, UnaryOnOptionalIsError) {
-  expectError(withNode(R"(s: Str? = "a"; b: bool = !s;)"),
+  expectError(withNode(R"(s: Str? = "a"; b: bool = not s;)"),
               "cannot use optional 'Str?' as 'Str'");
 }
 

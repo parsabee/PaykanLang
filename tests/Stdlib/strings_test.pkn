@@ -88,7 +88,7 @@ fn mismatches() -> int {
     let s = c::join(parts, "|");
     let replaced = c::replace(s, "|", "<>") == plusJoin(parts, "<>");
     let removed = c::replace(s + "|", "|", "") == plusJoin(parts, "");
-    if !(joined and glued and replaced and removed) {
+    if not (joined and glued and replaced and removed) {
       bad = bad + 1;
     }
     times = "";

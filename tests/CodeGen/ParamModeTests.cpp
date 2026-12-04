@@ -152,7 +152,7 @@ TEST(ParamMode, InoutParametersChangeTheCallersVariables) {
     fn twice(n: inout int) { bump(n); bump(n); }
     fn swap(a: inout int, b: inout int) { t = a; a = b; b = t; }
     fn scale(x: inout float, by: view float) { x = x * by; }
-    fn flip(b: inout bool) { b = !b; }
+    fn flip(b: inout bool) { b = not b; }
     fn next(c: inout char) { c = char(int(c) + 1); }
     fn cycle(c: inout Color) {
       match c {

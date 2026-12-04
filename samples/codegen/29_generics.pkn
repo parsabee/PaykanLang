@@ -103,7 +103,7 @@ fn main() -> int {
   let s: mutable = Stack<Str>("");
   s.push("a");
   s.push("b");
-  while !s.empty() {
+  while not s.empty() {
     io::println(s.pop());
   }  // b, a
 

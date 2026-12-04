@@ -45,7 +45,7 @@ fn main() -> int {
   let cond = True;
   s = if cond then "yes" else "no";
   io::println(s);           // yes
-  s = if !cond then "yes" else "no";
+  s = if not cond then "yes" else "no";
   io::println(s);           // no
 
   io::println("=== Str ternary rebind (double-box regression) ===");

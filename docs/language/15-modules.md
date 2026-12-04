@@ -464,7 +464,7 @@ class TaskList {
     count = 0;
     i = 0;
     while i < self.count {
-      if !self.tasks[i].done { count = count + 1; }
+      if not self.tasks[i].done { count = count + 1; }
       i = i + 1;
     }
     return count;
@@ -507,11 +507,11 @@ fn run(tasks: inout tl::TaskList, line: view Str) {
   match command {
     "add" {
       title, priority = text::splitOnce(rest, '|');
-      if !tasks.add(move title, task::parsePriority(priority)) { io::println("the list is full"); }
+      if not tasks.add(move title, task::parsePriority(priority)) { io::println("the list is full"); }
     }
     "done" {
       match rest.toInt() {
-        n: int { if !tasks.complete(n) { io::println("no task " + rest); } }
+        n: int { if not tasks.complete(n) { io::println("no task " + rest); } }
         None   { io::println("not a task number: " + rest); }
       }
     }

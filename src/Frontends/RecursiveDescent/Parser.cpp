@@ -3511,7 +3511,7 @@ Expr *Parser::parseBinary(int minPrec) {
   }
 }
 
-// unary ::= ( "!" | "-" | "~" | "move" | "await" | "try" ) unary | postfix
+// unary ::= ( "not" | "-" | "~" | "move" | "await" | "try" ) unary | postfix
 //
 // `try` (docs/language/20-errors.md) is a prefix operator as `await` is:
 // it extends over its operand's postfix suffixes and no further, so `try
@@ -3527,7 +3527,7 @@ Expr *Parser::parseUnary() {
       return operand;
     return Ctx.make<TryExpr>(span(tryLoc), operand);
   }
-  if (at(Tok::Not) || at(Tok::Minus) || at(Tok::Tilde) || at(Tok::KwMove) ||
+  if (at(Tok::KwNot) || at(Tok::Minus) || at(Tok::Tilde) || at(Tok::KwMove) ||
       at(Tok::KwAwait)) {
     if (!enterNesting())
       return nullptr;
@@ -3538,7 +3538,7 @@ Expr *Parser::parseUnary() {
     if (!operand)
       return operand;
     UnaryOpcode code = UnaryOpcode::Neg;
-    if (op == Tok::Not)
+    if (op == Tok::KwNot)
       code = UnaryOpcode::Not;
     else if (op == Tok::Tilde)
       code = UnaryOpcode::BitNot;

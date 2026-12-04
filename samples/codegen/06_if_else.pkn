@@ -81,7 +81,7 @@ fn main() -> int {
     let msg = "branch_false";
     io::println(msg);
   }
-  if !flag {
+  if not flag {
     let msg = "branch_true";
     io::println(msg);
   } else {
