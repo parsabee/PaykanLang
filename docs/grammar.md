@@ -746,8 +746,20 @@ stringLiteral ::= STRING+                  -- adjacent pieces, joined (§1)
 - `letDecl` declares one local that cannot be reassigned
   (`VarDecl::isLet`); its type, when not written, is its initializer's.
   The `VarDecl` and its `DeclStmt` start at `let`.  `let` starts nothing
-  else: a parameter, a field, a type, a destructuring (`let a, b = t;`) or a
-  `let` without an initializer is a syntax error.
+  else but a discard (`let _ = e;`, below): a parameter, a field, a type, a
+  destructuring (`let a, b = t;`) or a `let` without an initializer is a
+  syntax error.
+- A `discardStmt` evaluates its expression and drops the value.  It is an
+  `ExprStmt`, the node of `expression ";"`, spanning `_` (or `let`) to the
+  `;`; no node or flag records the `_`, so Sema checks it as it checks
+  `e;` (a task is still never awaited, a result is still not used).  After
+  a statement's leading `_` the next token decides: `=` makes a discard,
+  `,` a destructuring, and anything else is `expected '=' (a discard,
+  '_ = f();') or ',' (a destructuring, '_, b = t;')`.  After `let _` only
+  `=` is accepted: `let _: int = 1;` is `expected '=' after 'let _' (a
+  discard, 'let _ = f();')`, at the `:`, and `let _, b = t;` is `let a, b`'s
+  error.  A discard is a statement, not an expression: `_ = a = b;` is
+  `expected ';' after the discard`, and a `=>` body cannot be one.
 - `weakDecl` declares one local holding a weak reference
   (`VarDecl::isWeak`, its type the `shared` or, with `mutable`, the `shared mutable`
   form): `w: weak = x;`, `w: weak mutable Node? = x;`.  Its type, when not
