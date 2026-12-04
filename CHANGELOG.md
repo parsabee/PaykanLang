@@ -363,8 +363,9 @@ samples/concurrency/README.md.
   words (`unary 'not' is not defined for type 'int'`; `~` on a `bool` is `... (to
   negate a bool, write 'not')`; `--dump-ast` prints `UnaryExpr ... 'not'`); the AST
   interchange format and a module's `.pkm` name the operators `not`, `and` and `or` as
-  before and do not change; and pkfmt does not break a line after `not`. The standard
-  library, the samples and the documentation use the words (docs/grammar.md).
+  before and do not change; and pkfmt breaks a long line before `and` or `or` and
+  never after `not`. The standard library, the samples and the documentation use the
+  words (docs/grammar.md).
 - **Breaking:** a declaration with nothing in it is written with `;` in place of its body,
   the only way to write one: a class with no fields and no methods, `class NotFound
   extn IoError;`, a trait with no methods (a marker), `trait Tag;`, and an `impl ...

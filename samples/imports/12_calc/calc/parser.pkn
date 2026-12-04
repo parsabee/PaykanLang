@@ -70,8 +70,8 @@ class Parser {
   view fn atIsIdentChar() -> bool {
     if self.done() { return False; }
     let c = self.input[self.pos];
-    return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or
-        (c >= '0' and c <= '9') or c == '_';
+    return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z')
+        or (c >= '0' and c <= '9') or c == '_';
   }
 
   // Current char is '=' and it is NOT the start of '=='.
@@ -184,8 +184,8 @@ class Parser {
   fn parseTerm() -> float {
     result = self.parseFactor();
     self.skipWs();
-    while not self.done() and
-        (self.atIs('*') or self.atIs('/') or self.atIs('%')) {
+    while not self.done()
+        and (self.atIs('*') or self.atIs('/') or self.atIs('%')) {
       let op = if self.atIs('*') then Op::Mul else if self.atIs('/')
           then Op::Div else Op::Mod;
       self.advance();
