@@ -682,4 +682,17 @@ TEST(ErrorResult, ErrorArmSyntaxErrors) {
         parse(std::string("fn f() { match g() { ") + c.Fixed + " } }\n").Ok)
         << c.Fixed;
   }
+  // A `-` before a name is no literal: only the error the arm gets
+  // without the `!` is reported.
+  for (const char *arm : {"! - A { }", "! -A { }"}) {
+    const std::string src =
+        std::string("fn f() { match g() { ") + arm + " } }\n";
+    auto r = parseWithDiags(src);
+    EXPECT_FALSE(r.Ok) << src;
+    ASSERT_EQ(r.Diags.size(), 1u) << src << "\n" << r.Text;
+    EXPECT_EQ(r.Diags[0].Message,
+              "unexpected identifier 'A'; expected a number after '-' in a "
+              "match pattern")
+        << src;
+  }
 }

@@ -2795,7 +2795,10 @@ MatchArm *Parser::parseMatchArm() {
                           "' takes what the arms above leave, error or not: "
                           "drop the '!'");
       marked = false;
-    } else if (isLiteralToken(kind()) || at(Tok::Minus)) {
+    } else if (isLiteralToken(kind()) ||
+               (at(Tok::Minus) &&
+                (kind(1) == Tok::Int || kind(1) == Tok::Float))) {
+      // A `-` before anything but a number is reported below, once.
       error(bang.Loc, "'!' marks an arm that names an error type, not a "
                       "literal pattern: drop the '!'");
       marked = false;
