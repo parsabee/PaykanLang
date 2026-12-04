@@ -752,9 +752,9 @@ task 't' is not awaited before this 'return': a task handle is spent by 'await' 
 
 A task whose result is not needed is awaited in a [discard](02-basics.md#discarding-a-value),
 `_ = await t;`, which spends the handle as any `await` does. A discard does not await by
-itself: `_ = t;` only reads the handle, and `_ = f();` of an async call drops the task it
-starts, which is the expression statement's error (`this task is never awaited: 'await' the
-call, or hold the task in a variable and 'await' that`).
+itself, and no statement drops a task: `_ = t;` of a handle and `_ = f();` of an async call
+are both the expression statement's error (`this task is never awaited: 'await' the call, or
+hold the task in a variable and 'await' that`).
 
 ```pkn
 import ::io;
@@ -1970,7 +1970,8 @@ one.
   'shared fn': ...`).
 - Calling an async function starts the task at once, and the call's value is its handle.
   `await h` waits for the task and gives its result; `await f(x)` awaits the call in place;
-  `_ = await h;` awaits it and drops the result, and `_ = h;` awaits nothing.
+  `_ = await h;` awaits it and drops the result; a discard of a task that is not awaited
+  (`_ = h;`) is an error.
   `await h` spends the handle: `h` cannot be used again (`'t' was awaited at 10:11; a task
   handle is spent by its 'await'`), and every task handle is spent, by `await` or by `move`,
   on every path before its scope ends (`task 't' is not awaited before this 'return': ...`,
