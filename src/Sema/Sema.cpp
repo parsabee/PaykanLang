@@ -6109,8 +6109,7 @@ bool Sema::visitExprStmt(ast::ExprStmt *node) {
     // At the expression, as Rule 2's error is: a discard (`_ = f();`)
     // starts the statement at its `_` or `let`.
     error(node->getExpr()->getLocation(),
-          "this task is never awaited: 'await' the call, or hold the "
-          "task in a variable and 'await' that");
+          "this task is never awaited: 'await' it");
     return false;
   }
   // A result is never dropped (docs/language/20-errors.md, rule 2).

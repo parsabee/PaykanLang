@@ -2545,7 +2545,7 @@ checks of the language chapters, docs/language/, with tests of their own.
 | task handle awaited twice | `'t' was awaited at 4:11; a task handle is spent by its 'await'` |
 | task handle borrowed by a local (a variable's, a call's) | `'view' local 'v' cannot name a task: a task handle is spent by 'await' or 'move', and a borrow does neither`; `'inout' local 'x' cannot name a task: a task handle is spent by 'await' or 'move', and a borrow does neither` |
 | task handle qualified, or given to a template | `'shared' qualifies a reference; 'Task<int>' is a value`; `type argument 1 of 'peek' cannot be a task yet: a task is held by a variable` |
-| async call whose task is dropped | `this task is never awaited: 'await' the call, or hold the task in a variable and 'await' that` |
+| async call whose task is dropped | `this task is never awaited: 'await' it` |
 | `await` operand | `'await' takes a task (the result of calling an 'async fn'), not an 'int'` |
 | `await` in a `parallel for` | `'await' cannot be used in a 'parallel for' body` |
 | async function as a value | `async function 'f' is not a value: call it` |

@@ -392,13 +392,27 @@ async fn main() -> int { return await f() + await g(); }
 )");
   EXPECT_FALSE(r.Ok);
   for (const char *diag :
-       {":4:7: error: this task is never awaited: 'await' the call, or hold "
-        "the task in a variable and 'await' that",
+       {":4:7: error: this task is never awaited: 'await' it\n",
         ":5:3: error: task 't' is not awaited before this 'return'",
-        ":8:11: error: this task is never awaited"})
+        ":8:11: error: this task is never awaited: 'await' it\n"})
     EXPECT_NE(r.Diagnostics.find(diag), std::string::npos) << diag << "\n"
                                                            << r.Diagnostics;
   EXPECT_EQ(r.ErrorCount, 3u) << r.Diagnostics;
+  // The advice, taken literally, compiles.
+  auto fixed = semaCheck(R"(async fn count() -> int { return 1; }
+async fn f() -> int {
+  let t = count();
+  _ = await t;
+  return 0;
+}
+async fn g() -> int {
+  let _ = await count();
+  await count();
+  return 0;
+}
+async fn main() -> int { return await f() + await g(); }
+)");
+  EXPECT_TRUE(fixed.Ok) << fixed.Diagnostics;
 }
 
 // What the call of an async method says: an `await` of something else than

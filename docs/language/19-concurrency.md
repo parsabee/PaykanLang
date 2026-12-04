@@ -753,8 +753,7 @@ task 't' is not awaited before this 'return': a task handle is spent by 'await' 
 A task whose result is not needed is awaited in a [discard](02-basics.md#discarding-a-value),
 `_ = await t;`, which spends the handle as any `await` does. A discard does not await by
 itself, and no statement drops a task: `_ = t;` of a handle and `_ = f();` of an async call
-are both the expression statement's error (`this task is never awaited: 'await' the call, or
-hold the task in a variable and 'await' that`).
+are both the expression statement's error (`this task is never awaited: 'await' it`).
 
 ```pkn
 import ::io;

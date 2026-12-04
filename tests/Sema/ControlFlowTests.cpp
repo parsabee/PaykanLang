@@ -545,7 +545,8 @@ fn up() -> int ! E {
   EXPECT_FALSE(r.Ok);
   for (const char *diag :
        {":5:7: error: the result of 'mayFail' ('int ! E') is not used: pass "
-        "its error up with 'try', handle it with 'match', or store it",
+        "its error up with 'try', or handle it with 'match' (a '_ { }' arm "
+        "drops it)\n",
         ":6:11: error: the result of 'mayFail' ('int ! E') is not used",
         ":8:7: error: the result of 'r' ('int ! E') is not used"})
     EXPECT_NE(r.Diagnostics.find(diag), std::string::npos) << diag << "\n"
