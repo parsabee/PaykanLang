@@ -2170,6 +2170,25 @@ fn main() -> int { w = W(A()); return method(w) + field(w); }
   expectOk(check(with("! a: A { return 1; }\n    _ { return 2; }")));
   expectOk(check(with("a: A { return 1; }\n    ! e: A { return 3; }\n"
                       "    _ { return 2; }")));
+  // The advice keeps the arm's mode, and so compiles applied.
+  const std::string local = w + R"pkn(fn bump<T>(t: view T) -> int {
+  r = t.get();
+  match r {
+    ARMS
+  }
+  return 0;
+}
+fn main() -> int { w = W(A()); return bump(w); }
+)pkn";
+  auto inLocal = [&](const std::string &arms) {
+    std::string program = local;
+    program.replace(program.find("ARMS"), 4, arms);
+    return program;
+  };
+  expectErrors(check(inLocal("a: inout A { a = A(); }\n    _ { }")),
+               {"write '! a: inout A' if it takes the error, or add a '! e: "
+                "A' arm for the error if it takes the value"});
+  expectOk(check(inLocal("! a: inout A { a = A(); }\n    _ { }")));
 }
 
 TEST(ErrorResult, InoutArmsBindEveryCaseOfAResult) {

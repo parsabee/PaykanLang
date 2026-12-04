@@ -50,6 +50,16 @@ bool writtenFallible(const ast::ASTContext &ctx, const ast::Type *ty) {
   return ty && ast::isa<ast::FallibleType>(ty) && !ctx.isInternedResultType(ty);
 }
 
+/// @p arm as it would be written marked, naming @p ty: `! e: inout Status`.
+std::string markedArmText(const ast::MatchArm *arm, ast::Type *ty) {
+  std::string text = "! ";
+  if (arm->hasBinding())
+    text += arm->getBinding() + ": ";
+  if (arm->getMode() != ast::ParamMode::Value)
+    text += std::string(ast::paramModeName(arm->getMode())) + " ";
+  return text + ast::typeName(ty);
+}
+
 } // namespace
 
 std::string detail::article(const std::string &spelling) {
@@ -2083,11 +2093,9 @@ bool Sema::instanceArmSides(ast::MatchStmt *node, ast::Type *subjectTy,
       }
     }
     if (!decided) {
-      // Either side may be the template's: the advice gives both.
-      const std::string marked =
-          "! " +
-          (arm->hasBinding() ? arm->getBinding() + ": " : std::string()) +
-          typeName(success);
+      // Either side may be the template's: the advice gives both, the
+      // arm's mode kept.
+      const std::string marked = markedArmText(arm, success);
       error(arm->getLocation(),
             "'" + typeName(success) + "' is both the value and an error of '" +
                 typeName(subjectTy) +
@@ -2209,15 +2217,7 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
                                       "' arm above already matches it");
         ok = false;
       };
-      // The arm as it would be written marked: `! e: inout Status`.
-      auto markedText = [&] {
-        std::string text = "! ";
-        if (arm->hasBinding())
-          text += arm->getBinding() + ": ";
-        if (arm->getMode() != ast::ParamMode::Value)
-          text += std::string(ast::paramModeName(arm->getMode())) + " ";
-        return text + typeName(armTy);
-      };
+      auto markedText = [&] { return markedArmText(arm, armTy); };
       if (!armTy) {
         ok = false;
       } else if (ft && armTy == success && !marked && !errorSide[index]) {
