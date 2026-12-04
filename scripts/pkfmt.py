@@ -382,7 +382,7 @@ BINARY = {"+", "-", "*", "/", "%", "&&", "||", "==", "!=", "<", ">", "<=",
 AFTER = {"=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=",
          "->", "=>", ","}
 LAST_RESORT = {"return", "if", "elif", "while", "for", "in", "match", "fn",
-               "let", "view", "inout", ":", "native", "static", "pub"}
+               "let", "view", "inout", ":", "native", "static", "pub", "not"}
 
 
 TYPE_LIST_OPS = {",", "?", "(", ")", "[", "]", "->", "::", "<", ">", ";"}
