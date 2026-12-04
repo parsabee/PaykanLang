@@ -91,7 +91,7 @@ TEST(Leak, ObjArray) {
 TEST(Leak, ClassEmpty) {
   LeakGuard g;
   auto r = compileAndRun(R"(
-    class Box {}
+    class Box;
 
     impl Box {
       fn __init__() {}
@@ -138,7 +138,7 @@ TEST(Leak, ClassInherit) {
     impl Animal {
       fn __init__(n: Str) { self.name = move n; }
     }
-    class Dog : Animal {}
+    class Dog extn Animal;
 
     impl Dog {
       fn __init__(n: Str) { __super__(move n); }
@@ -371,7 +371,7 @@ TEST(Leak, CallTemporaryInEquality) {
 TEST(Leak, TwoCallTemporariesInEquality) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
-    class Thing {}
+    class Thing;
     fn make() -> Obj { return Thing(); }
     fn main() -> int {
       if make() == make() { io::println("same"); } else { io::println("diff"); }

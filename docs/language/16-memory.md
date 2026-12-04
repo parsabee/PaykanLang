@@ -517,7 +517,7 @@ an **owning slot**, a variable's initialisation or assignment, a plain (by-value
   `x`: reading it again is an error that names the move. `move x.f` takes a unique field out
   of such a variable and ends `x` ([`move`](19-concurrency.md#move-an-explicit-transfer)).
 - `x.clone()`, a new value, when the type is [Cloneable](06-traits.md#cloneable): a `Str`,
-  an aggregate of Cloneable parts, a class with an `impl Cloneable for` block.
+  an aggregate of Cloneable parts, a class declared Cloneable (`class Node is Cloneable`).
 - A borrow instead of an owning slot: a `view` parameter, which only reads, or an `inout`
   one, which changes the caller's storage in place
   ([Parameter modes](03-functions.md#parameter-modes-view-and-inout)).
@@ -576,11 +576,9 @@ read from anywhere. Each way out keeps one owner per object, or says that there 
 ```pkn
 import ::io;
 
-class Node {
+class Node is Cloneable {
   name: Str;
 }
-
-impl Cloneable for Node {}
 
 fn make(name: Str) -> Node {
   let n = Node(move name);           // the parameter's string becomes the node's

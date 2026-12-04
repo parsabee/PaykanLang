@@ -15,7 +15,7 @@ static std::string withClasses(const std::string &classDefs,
 // -- Basic class structure
 
 TEST(Class, ClassEmpty) {
-  auto r = semaCheck(withClasses("class A {}"));
+  auto r = semaCheck(withClasses("class A;"));
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
 }
 
@@ -76,7 +76,7 @@ TEST(Class, ClassInitSetField) {
 
 TEST(Class, ImplicitObjBaseEqNeq) {
   auto r = semaCheck(R"(
-    class A {}
+    class A;
     fn eq(a: A, b: A) -> bool { return a == b; }
     fn neq(a: A, b: A) -> bool { return a != b; }
     fn main() -> int { return 0; }
@@ -187,7 +187,7 @@ fn main() -> int {
 // -- Duplicate definitions
 
 TEST(Class, DuplicateName) {
-  auto r = semaCheck(withClasses("class A {}\nclass A {}"));
+  auto r = semaCheck(withClasses("class A;\nclass A;"));
   EXPECT_FALSE(r.Ok);
 }
 
@@ -214,12 +214,12 @@ TEST(Class, DuplicateMethod) {
 // global across an import graph, so one that imports ::io cannot also
 // declare a `File`: docs/design/pkm.md, module-local type names.)
 TEST(Class, TheStandardLibrarysNamesAreNotReserved) {
-  auto r = semaCheck("class print {}\n"
+  auto r = semaCheck("class print;\n"
                      "impl print { fn __init__() {} }\n"
-                     "class File {}\nclass Status {}\n"
+                     "class File;\nclass Status;\n"
                      "fn main() -> int { p = print(); return 0; }\n");
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
-  r = semaCheck("import ::io;\nclass File {}\n"
+  r = semaCheck("import ::io;\nclass File;\n"
                 "fn main() -> int { return 0; }\n");
   EXPECT_NE(
       r.Diagnostics.find(
@@ -239,7 +239,7 @@ TEST(Class, ADeclarationNamedLikeAnImportedTypeConflictsWithIt) {
   auto r = semaCheck(R"(import ::io;
 enum Code { A }
 enum Status { B }
-trait File {}
+trait File;
 enum E { X }
 enum E { Y }
 fn main() -> int { return 0; }
@@ -294,7 +294,7 @@ fn main() -> int {
 
 // The conversion builtins removed by #64 no longer reserve their names.
 TEST(Class, RemovedConversionNamesAreFree) {
-  auto r = semaCheck(withClasses("class StrInt {}\n"
+  auto r = semaCheck(withClasses("class StrInt;\n"
                                  "impl StrInt { fn __init__() {} }"));
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
 }
@@ -304,7 +304,7 @@ TEST(Class, RemovedBoxedClassNamesAreFree) {
   auto r =
       semaCheck(withClasses("class Int { v: int; }\n"
                             "impl Int { fn __init__(x: int) { self.v = x; } }\n"
-                            "class Char {}\n"
+                            "class Char;\n"
                             "impl Char { fn __init__() {} }",
                             "i: Int = Int(3); n: int = i.v; return 0;"));
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
@@ -330,7 +330,7 @@ TEST(Class, BuiltinTypeNamesAreReserved) {
 
 TEST(Class, NameShadowsBuiltinClassRejected) {
   for (const char *name : {"Obj", "Str"}) {
-    auto r = semaCheck(withClasses(std::string("class ") + name + " {}"));
+    auto r = semaCheck(withClasses(std::string("class ") + name + ";"));
     EXPECT_FALSE(r.Ok) << name;
     EXPECT_NE(
         r.Diagnostics.find(std::string("'") + name +
@@ -341,7 +341,7 @@ TEST(Class, NameShadowsBuiltinClassRejected) {
 }
 
 TEST(Class, NameShadowsEnumRejected) {
-  auto r = semaCheck(withClasses("enum Color { Red }\nclass Color {}"));
+  auto r = semaCheck(withClasses("enum Color { Red }\nclass Color;"));
   EXPECT_FALSE(r.Ok);
   EXPECT_NE(r.Diagnostics.find(
                 "class 'Color' conflicts with an enum of the same name"),
@@ -439,7 +439,7 @@ TEST(Class, MethodMissingReturn) {
 TEST(Class, Inheritance) {
   auto r = semaCheck(withClasses(R"(
     class Animal { name: Str; }
-    class Dog : Animal { breed: Str; }
+    class Dog extn Animal { breed: Str; }
   )"));
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
 }
@@ -447,28 +447,28 @@ TEST(Class, Inheritance) {
 TEST(Class, InheritedFieldAccess) {
   auto r = semaCheck(withClasses(R"(
     class Animal { name: Str; }
-    class Dog : Animal { fn getName() -> Str { return self.name.clone(); } }
+    class Dog extn Animal { fn getName() -> Str { return self.name.clone(); } }
   )"));
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
 }
 
 TEST(Class, UndefinedSuperclass) {
-  auto r = semaCheck(withClasses("class Dog : Animal {}"));
+  auto r = semaCheck(withClasses("class Dog extn Animal;"));
   EXPECT_FALSE(r.Ok);
 }
 
 TEST(Class, CyclicInheritance) {
-  auto r = semaCheck(withClasses("class A : B {}\nclass B : A {}"));
+  auto r = semaCheck(withClasses("class A extn B;\nclass B extn A;"));
   EXPECT_FALSE(r.Ok);
 }
 
 TEST(Class, ExplicitObjSuperclassAllowed) {
-  auto r = semaCheck(withClasses("class A: Obj {}"));
+  auto r = semaCheck(withClasses("class A extn Obj;"));
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
 }
 
 TEST(Class, InheritFromStrRejected) {
-  auto r = semaCheck(withClasses("class MyStr: Str {}"));
+  auto r = semaCheck(withClasses("class MyStr extn Str;"));
   EXPECT_FALSE(r.Ok);
   EXPECT_NE(r.Diagnostics.find("class is final"), std::string::npos);
 }
@@ -476,14 +476,14 @@ TEST(Class, InheritFromStrRejected) {
 TEST(Class, FieldShadowingSuperclass) {
   auto r = semaCheck(withClasses(R"(
     class Animal { name: Str; }
-    class Dog : Animal { name: Str; }
+    class Dog extn Animal { name: Str; }
   )"));
   EXPECT_FALSE(r.Ok);
 }
 
 TEST(Class, ForwardReference) {
   auto r = semaCheck(withClasses(R"(
-    class Dog : Animal { fn getName() -> Str { return self.name.clone(); } }
+    class Dog extn Animal { fn getName() -> Str { return self.name.clone(); } }
     class Animal { name: Str; }
   )"));
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
@@ -500,7 +500,7 @@ TEST(Class, SuperCallValid) {
     impl Animal {
       fn __init__(n: Str) { self.name = move n; }
     }
-    class Dog : Animal {
+    class Dog extn Animal {
       breed: Str;
     }
 
@@ -515,7 +515,7 @@ TEST(Class, SuperCallMissing) {
   auto r = semaCheck(withClasses(R"(
     class Animal { name: Str; }
     impl Animal { fn __init__(n: Str) { self.name = n; } }
-    class Dog : Animal { breed: Str; }
+    class Dog extn Animal { breed: Str; }
     impl Dog { fn __init__(n: Str, b: Str) { self.breed = b; } }
   )"));
   EXPECT_FALSE(r.Ok);
@@ -523,9 +523,9 @@ TEST(Class, SuperCallMissing) {
 
 TEST(Class, SuperCallWrongArgType) {
   auto r = semaCheck(withClasses(R"(
-    class Animal {}
+    class Animal;
     impl Animal { fn __init__(x: int) {} }
-    class Dog : Animal {}
+    class Dog extn Animal;
     impl Dog { fn __init__() { __super__(True); } }
   )"));
   EXPECT_FALSE(r.Ok);
@@ -536,21 +536,21 @@ TEST(Class, SuperCallWrongArgType) {
 TEST(Class, SuperCallLiteralsTakeTheParameterTypes) {
   auto r = semaCheck(withClasses(R"(
     class Node { v: int; }
-    class Base {}
+    class Base;
     impl Base {
       fn __init__(xs: float[2], link: Node?, pair: (Node?, int), q: int?,
                   names: Str?[2]) {}
     }
-    class Derived : Base {}
+    class Derived extn Base;
     impl Derived {
       fn __init__() { __super__([1, 2], None, (None, 3), 4, [None, "b"]); }
     }
   )"));
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
   auto bad = semaCheck(withClasses(R"(
-    class Base {}
+    class Base;
     impl Base { fn __init__(xs: float[2]) {} }
-    class Derived : Base {}
+    class Derived extn Base;
     impl Derived { fn __init__() { __super__([1, 2, 3]); } }
   )"));
   EXPECT_FALSE(bad.Ok);
@@ -569,7 +569,7 @@ TEST(Class, SuperCallOutsideInit) {
 
 TEST(Class, SuperCallNoSuperclass) {
   auto r = semaCheck(withClasses(R"(
-    class A {}
+    class A;
     impl A { fn __init__() { __super__(); } }
   )"));
   EXPECT_FALSE(r.Ok);
@@ -579,8 +579,8 @@ TEST(Class, SuperCallNoSuperclass) {
 
 TEST(Class, MatchBasicValid) {
   auto r = semaCheck(R"(
-    class Dog {}
-    class Cat {}
+    class Dog;
+    class Cat;
     fn main() -> int {
       x: Obj = Dog();
       match x { Dog {} Cat {} _ {} }
@@ -604,7 +604,7 @@ TEST(Class, MatchBindingInScope) {
 
 TEST(Class, MatchWildcardValid) {
   auto r = semaCheck(R"(
-    class Dog {}
+    class Dog;
     fn main() -> int {
       x: Obj = Dog();
       match x { Dog {} _ {} }
@@ -618,7 +618,7 @@ TEST(Class, MatchWildcardValid) {
 // is an error (value-mode requires literal patterns).
 TEST(Class, MatchValueModeRejectsTypeArm) {
   auto r = semaCheck(R"(
-    class Animal {}
+    class Animal;
     fn main() -> int {
       x: int = 1;
       match x { Animal {} _ {} }
@@ -689,8 +689,8 @@ TEST(Class, MatchArmUnknownType) {
 
 TEST(Class, MatchArmNotSubclass) {
   auto r = semaCheck(R"(
-    class Animal {}
-    class Car {}
+    class Animal;
+    class Car;
     fn main() -> int {
       x: Animal = Animal();
       match x { Car {} }
@@ -702,7 +702,7 @@ TEST(Class, MatchArmNotSubclass) {
 
 TEST(Class, MatchWildcardNotLast) {
   auto r = semaCheck(R"(
-    class Dog {}
+    class Dog;
     fn main() -> int {
       x: Obj = Dog();
       match x { _ {} Dog {} }
@@ -714,7 +714,7 @@ TEST(Class, MatchWildcardNotLast) {
 
 TEST(Class, MatchBindingRedeclaration) {
   auto r = semaCheck(R"(
-    class Dog {}
+    class Dog;
     fn main() -> int {
       x: Obj = Dog();
       match x { d: Dog { d: int = 1; } }
@@ -726,7 +726,7 @@ TEST(Class, MatchBindingRedeclaration) {
 
 TEST(Class, MatchArmBodyTypechecked) {
   auto r = semaCheck(R"(
-    class Dog {}
+    class Dog;
     fn main() -> int {
       x: Obj = Dog();
       match x { Dog { y: int = true; } }
@@ -738,9 +738,9 @@ TEST(Class, MatchArmBodyTypechecked) {
 
 TEST(Class, MatchDeepInheritance) {
   auto r = semaCheck(R"(
-    class Animal {}
-    class Dog : Animal {}
-    class Labrador : Dog {}
+    class Animal;
+    class Dog extn Animal;
+    class Labrador extn Dog;
     fn main() -> int {
       x: Animal = Animal();
       match x { Labrador {} Dog {} _ {} }
@@ -752,7 +752,7 @@ TEST(Class, MatchDeepInheritance) {
 
 TEST(Class, MatchMissingWildcardWithFallthrough) {
   auto r = semaCheck(R"(
-    class Dog {}
+    class Dog;
     fn main() -> int {
       x: Obj = Dog();
       match x { Dog { return 0; } }
@@ -764,7 +764,7 @@ TEST(Class, MatchMissingWildcardWithFallthrough) {
 
 TEST(Class, MatchMissingWildcardNoFallthrough) {
   auto r = semaCheck(R"(
-    class Dog {}
+    class Dog;
     fn main() -> int {
       x: Obj = Dog();
       match x { Dog { return 0; } }
@@ -784,7 +784,7 @@ TEST(Class, OverrideReturnTypeMismatchRejected) {
     impl Animal {
       fn __init__() {}
     }
-    class Dog : Animal {
+    class Dog extn Animal {
       fn describe() -> Str { return "dog"; }
     }
 
@@ -807,7 +807,7 @@ TEST(Class, OverrideParamTypeMismatchRejected) {
     impl Base {
       fn __init__() {}
     }
-    class Derived : Base {
+    class Derived extn Base {
       fn take(x: Str) -> int { return 0; }
     }
 
@@ -830,7 +830,7 @@ TEST(Class, OverrideParamCountMismatchRejected) {
     impl Base {
       fn __init__() {}
     }
-    class Derived : Base {
+    class Derived extn Base {
       fn f() -> int { return 0; }
     }
 
@@ -851,7 +851,7 @@ TEST(Class, OverrideMatchingSignatureAccepted) {
     impl Animal {
       fn __init__() {}
     }
-    class Dog : Animal {
+    class Dog extn Animal {
       fn describe() -> int { return 2; }
     }
 
@@ -884,9 +884,9 @@ TEST(Class, OverrideThreeLevelMismatchRejected) {
   auto r = semaCheck(R"(
     class A { fn kind() -> int { return 0; } }
     impl A { fn __init__() {} }
-    class B : A { fn kind() -> int { return 1; } }
+    class B extn A { fn kind() -> int { return 1; } }
     impl B { fn __init__() { __super__(); } }
-    class C : B { fn kind() -> Str { return "c"; } }
+    class C extn B { fn kind() -> Str { return "c"; } }
     impl C { fn __init__() { __super__(); } }
     fn main() -> int { return 0; }
   )");
@@ -904,7 +904,7 @@ TEST(Class, SuperRequiredForParameterizedBase) {
     impl Base {
       fn __init__(v: int) { self.val = v; }
     }
-    class Derived : Base {}
+    class Derived extn Base;
 
     impl Derived {
       fn __init__() { }
@@ -920,9 +920,9 @@ TEST(Class, SuperRequiredForZeroParamBase) {
   // Per the language reference, __super__() is required even when the base
   // __init__ takes no parameters.
   auto r = semaCheck(R"(
-    class Base {}
+    class Base;
     impl Base { fn __init__() {} }
-    class Child : Base {
+    class Child extn Base {
       x: int;
     }
 
@@ -945,7 +945,7 @@ TEST(Class, SuperMustBeFirstStatement) {
     impl Base {
       fn __init__(v: int) { self.val = v; }
     }
-    class Derived : Base {
+    class Derived extn Base {
       y: int;
     }
 
@@ -971,9 +971,9 @@ TEST(Class, SuperIsCalledOnceAsTheFirstStatement) {
   const std::string classes = "class A { s: Str; }\n"
                               "impl A { fn __init__(n: int) { self.s = "
                               "\"v\" + Str(n); } }\n"
-                              "class E {}\n"
-                              "class C : A { n: int; }\n"
-                              "class F : E { n: int; }\n";
+                              "class E;\n"
+                              "class C extn A { n: int; }\n"
+                              "class F extn E { n: int; }\n";
   struct Case {
     const char *Impl; // line 6
     unsigned Column;  // of the rejected call
@@ -1025,7 +1025,7 @@ TEST(Class, DerivedWithoutInitPassesTheBaseInitsArguments) {
     impl Base {
       fn __init__(v: int) { self.val = v; }
     }
-    class Derived : Base {
+    class Derived extn Base {
       y: Str;
     }
     fn main() -> int {
@@ -1042,10 +1042,10 @@ TEST(Class, DerivedWithoutInitPassesTheBaseInitsArguments) {
 TEST(Class, DefaultInitTakesTheFields) {
   auto r = semaCheck(R"(
     class Point { x: int; y: int; }
-    class Named : Point { name: Str; }
-    class Empty {}
+    class Named extn Point { name: Str; }
+    class Empty;
     class Box<T> { v: T; }
-    class Tagged<T> : Named { tag: T; }
+    class Tagged<T> extn Named { tag: T; }
     fn main() -> int {
       p = Point(1, 2);
       n = Named(3, 4, "n");
@@ -1062,7 +1062,7 @@ TEST(Class, DefaultInitTakesTheFields) {
 TEST(Class, DefaultInitNeedsEveryField) {
   auto r = semaCheck(R"(
     class P { x: int; s: Str; }
-    class E {}
+    class E;
     fn main() -> int {
       a = P();
       b = P(1, 2);
@@ -1088,13 +1088,13 @@ TEST(Class, DefaultInitNeedsEveryField) {
 TEST(Class, DefaultInitNamesTheSuperclassParameters) {
   auto r = semaCheck(R"(
     class Point { x: int; y: int; }
-    class Named : Point { name: Str; }
-    class Tagged : Named { tag: int; }
+    class Named extn Point { name: Str; }
+    class Tagged extn Named { tag: int; }
     class Base { n: int; }
     impl Base { fn __init__(start: int, label: Str) { self.n = start; } }
-    class Derived : Base { label: int; }
-    class Square : Base {}
-    class Cube : Square { d: int; }
+    class Derived extn Base { label: int; }
+    class Square extn Base;
+    class Cube extn Square { d: int; }
     impl Cube { fn __init__(w: int) { self.d = w; } }
     fn main() -> int {
       a = Named(1, 2);
@@ -1123,18 +1123,18 @@ TEST(Class, DefaultInitNamesTheSuperclassParameters) {
 // has fields to set; one of a class with none, up the chain, does nothing.
 TEST(Class, SuperCallOfADefaultInit) {
   auto r = semaCheck(R"(
-    class Shape {}
-    class Rect : Shape { w: int; }
+    class Shape;
+    class Rect extn Shape { w: int; }
     impl Rect { fn __init__(w: int) { self.w = w; } }
-    class Square : Rect {}
-    class Cube : Square { d: int; }
+    class Square extn Rect;
+    class Cube extn Square { d: int; }
     impl Cube { fn __init__(w: int) { __super__(w); self.d = w; } }
     fn main() -> int { return Rect(1).w + Cube(2).d; }
   )");
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
   r = semaCheck(R"(
     class Base { v: int; }
-    class Derived : Base { y: int; }
+    class Derived extn Base { y: int; }
     impl Derived { fn __init__(y: int) { self.y = y; } }
     fn main() -> int { return 0; }
   )");
@@ -1149,9 +1149,9 @@ TEST(Class, SuperCallOfADefaultInit) {
 
 TEST(Class, SuperFirstStatementAccepted) {
   auto r = semaCheck(R"(
-    class Base {}
+    class Base;
     impl Base { fn __init__() {} }
-    class Child : Base {
+    class Child extn Base {
       x: int;
     }
 
@@ -1172,7 +1172,7 @@ TEST(Class, SuperWithArgsFirstStatementAccepted) {
     impl Base {
       fn __init__(v: int) { self.val = v; }
     }
-    class Derived : Base {
+    class Derived extn Base {
       y: int;
     }
 
@@ -1306,7 +1306,7 @@ TEST(Class, InitWhileLoopDoesNotGuaranteeAssignment) {
 
 TEST(Class, InitNoFieldsNoInitAccepted) {
   auto r = semaCheck(R"(
-    class A {}
+    class A;
     class B { fn foo() -> int { return 1; } }
     fn main() -> int { return 0; }
   )");
@@ -1324,7 +1324,7 @@ TEST(Class, InitDerivedOwnFieldAloneAccepted) {
     impl Base {
       fn __init__(a: int) { self.a = a; }
     }
-    class Derived : Base {
+    class Derived extn Base {
       b: int;
     }
 
@@ -1364,7 +1364,7 @@ impl C {
 }
 class B { a: int; }
 impl B { fn __init__(a: int) { self.a = a; } }
-class D : B { d: int; }
+class D extn B { d: int; }
 impl D {
   fn __init__() {
     __super__(self.a);
@@ -1403,7 +1403,7 @@ TEST(Class, InitReadsWhatIsAssignedAndThenUsesSelf) {
   auto r = semaCheck(R"(import ::io;
 class B { a: int; }
 impl B { fn __init__(a: int) { self.a = a; } }
-class C : B {
+class C extn B {
   name: Str;
   next: C?;
   n: int;
@@ -1445,7 +1445,7 @@ impl C { fn __init__() { self.f = fn(x: int) => x + 1; self.n = self.f(1); } }
 struct S { f: (int) -> int; n: int; }
 impl S { fn __init__() { self.f = fn(x: int) => x * 3; self.n = self.f(2); } }
 class B { f: (int) -> int; }
-class D : B { n: int; }
+class D extn B { n: int; }
 impl D { fn __init__() { __super__(fn(x: int) => x + 1); self.n = self.f(1); } }
 fn main() -> int { return C().n + S().n + D().n; }
 )");
@@ -1455,7 +1455,7 @@ fn main() -> int { return C().n + S().n + D().n; }
 class C { f: (int) -> int; n: int; }
 impl C { fn __init__() { self.n = self.f(1); self.f = fn(x: int) => x; } }
 class B { f: (int) -> int; k: int; }
-class D : B { n: int; }
+class D extn B { n: int; }
 impl D { fn __init__() { __super__(fn(x: int) => x, self.f(1)); self.n = 1; } }
 fn main() -> int { return C().n + D().n; }
 )");
@@ -1555,7 +1555,7 @@ TEST(Class, SelfParameterNameRejected) {
 
 TEST(Class, SelfParameterNameInInitRejected) {
   auto r = semaCheck(R"(
-    class A {}
+    class A;
 
     impl A {
       fn __init__(self: int) {}
@@ -1723,9 +1723,9 @@ static size_t errorCount(const std::string &diags) {
 }
 
 TEST(ClassRecovery, BuiltinNameClassDoesNotHideOtherClasses) {
-  auto r = semaCheck(withClasses("class A {}\n"
+  auto r = semaCheck(withClasses("class A;\n"
                                  "impl A { fn __init__() { } }\n"
-                                 "class Obj { }",
+                                 "class Obj;",
                                  "a = A();\nreturn 0;"));
   EXPECT_FALSE(r.Ok);
   EXPECT_NE(r.Diagnostics.find("'Obj' is a builtin class and cannot be "
@@ -1738,8 +1738,8 @@ TEST(ClassRecovery, BuiltinNameClassDoesNotHideOtherClasses) {
 TEST(ClassRecovery, NameTakenByEnumReportsEachClassOnce) {
   auto r =
       semaCheck(withClasses("enum Color { Red }\n"
-                            "class Color { }\n"
-                            "class Color { }\n"
+                            "class Color;\n"
+                            "class Color;\n"
                             "class Fine { view fn m() -> int { return 1; } }",
                             "c = Color();\nf = Fine();\nreturn f.m();"));
   EXPECT_FALSE(r.Ok);
@@ -1756,12 +1756,12 @@ TEST(ClassRecovery, UndefinedSuperclassStillDeclaresTheClass) {
   // C is registered (on Obj), so constructing it and using its own members
   // is fine, and an inherited member that may be missing is not reported.
   auto r = semaCheck(withClasses(
-      "class C : Missing { y: int; }\n"
+      "class C extn Missing { y: int; }\n"
       "impl C { fn __init__() { self.y = 1; } }\n"
-      "class D : C {\n"
+      "class D extn C {\n"
       "  view fn get() -> int { return self.y + self.z; } }\n"
       "impl D { fn __init__() { __super__(); } }\n"
-      "class Ok {}\n"
+      "class Ok;\n"
       "impl Ok { fn __init__() { } }",
       "c: mutable = C();\nc.y = 4;\nd = D();\nn = d.inherited();\no = Ok();\n"
       "return d.get();"));
@@ -1786,19 +1786,19 @@ TEST(ClassRecovery, ASuperclassThatIsNoClassSaysWhatItIs) {
                      "class GC<U> { v: U; }\n"
                      "fn fun() -> int { return 1; }\n"
                      "fn gfun<U>(u: U) -> U { return u; }\n"
-                     "class A : S {}\n"           // 9
-                     "class B : E {}\n"           // 10
-                     "class C : T {}\n"           // 11
-                     "class D : int {}\n"         // 12
-                     "class F : GS {}\n"          // 13
-                     "class G : GE {}\n"          // 14
-                     "class H : GC {}\n"          // 15
-                     "class I : fun {}\n"         // 16
-                     "class J : gfun {}\n"        // 17
-                     "class K<U> : U { v: U; }\n" // 18
-                     "class L<U> : T { v: U; }\n" // 19
-                     "class M<U> : S { v: U; }\n" // 20
-                     "class N : Nope {}\n"        // 21
+                     "class A extn S;\n"             // 9
+                     "class B extn E;\n"             // 10
+                     "class C extn T;\n"             // 11
+                     "class D extn int;\n"           // 12
+                     "class F extn GS;\n"            // 13
+                     "class G extn GE;\n"            // 14
+                     "class H extn GC;\n"            // 15
+                     "class I extn fun;\n"           // 16
+                     "class J extn gfun;\n"          // 17
+                     "class K<U> extn U { v: U; }\n" // 18
+                     "class L<U> extn T { v: U; }\n" // 19
+                     "class M<U> extn S { v: U; }\n" // 20
+                     "class N extn Nope;\n"          // 21
                      "fn main() -> int {\n"
                      "  k = K<int>(1); l = L<int>(1); m = M<int>(1);\n"
                      "  a = A(); return 0;\n"
@@ -1838,9 +1838,9 @@ TEST(ClassRecovery, BadMemberTypeIsReportedOnce) {
       withClasses("class A { x: Nope;\n"
                   "          view fn get() -> int { return self.x; } }\n"
                   "impl A { fn __init__(v: int) { self.x = v; } }\n"
-                  "class B : A {}\n"
+                  "class B extn A;\n"
                   "impl B { fn __init__() { __super__(1); } }\n"
-                  "class E {}\n"
+                  "class E;\n"
                   "impl E { fn __init__(n: int) { } }",
                   "a = A(3);\nb = B();\nv: int = a.x + b.get();\ne = E(1, 2);\n"
                   "return v;"));
@@ -1857,12 +1857,12 @@ TEST(ClassRecovery, BadMemberTypeIsReportedOnce) {
 }
 
 TEST(ClassRecovery, InheritanceCycleIsReportedOnce) {
-  auto r =
-      semaCheck(withClasses("class P : Q { }\n"
-                            "class Q : P { view fn f() -> int { return 1; } }\n"
-                            "class R : R { }",
-                            "q = Q();\np = P();\nr = R();\n"
-                            "return q.f() + p.f();"));
+  auto r = semaCheck(
+      withClasses("class P extn Q;\n"
+                  "class Q extn P { view fn f() -> int { return 1; } }\n"
+                  "class R extn R;",
+                  "q = Q();\np = P();\nr = R();\n"
+                  "return q.f() + p.f();"));
   EXPECT_FALSE(r.Ok);
   EXPECT_NE(r.Diagnostics.find("cyclic inheritance involving class 'P'"),
             std::string::npos)
@@ -1909,7 +1909,7 @@ class E { n: int; fn __deinit__() { let x = await tick(); } }
 class F { n: int; fn __deinit__() { } fn __deinit__() { } }
 class G { n: int; }
 impl G { fn __deinit__() { self.n = 0; } }
-class H : G { fn __deinit__() { self.n = 1; } }
+class H extn G { fn __deinit__() { self.n = 1; } }
 struct S { n: int; }
 impl S { fn __deinit__() { } }
 class I { n: int; }
@@ -1960,7 +1960,7 @@ TEST(Deinit, EveryClassIsDeinitializable) {
   auto r = semaCheck(R"(class A { n: int; }
 class B { n: int; fn __deinit__() { self.n = 0; } }
 struct S { n: int; }
-fn need<T: Deinitializable>(x: view T) -> int { return 1; }
+fn need<T is Deinitializable>(x: view T) -> int { return 1; }
 fn main() -> int {
   let a = A(1);
   let b: shared B = B(2);
@@ -1976,7 +1976,7 @@ fn main() -> int {
     EXPECT_NE(r.Diagnostics.find(want), std::string::npos) << want << "\n"
                                                            << r.Diagnostics;
   auto block = semaCheck("class A { n: int; }\n"
-                         "impl Deinitializable for A { }\n"
+                         "impl Deinitializable for A;\n"
                          "fn main() -> int { return 0; }\n");
   EXPECT_NE(block.Diagnostics.find(
                 ":2:1: error: 'Deinitializable' is built in: every class is "
@@ -2000,10 +2000,10 @@ TEST(Deinit, NoFieldLeavesAnObjectThatRunsOne) {
   auto r = semaCheck(R"(import ::memory as mem;
 class Own { name: Str; fn __deinit__() { } }
 class Base { name: Str; }
-class Mid : Base { n: int; }
-class Leaf : Mid { fn __deinit__() { } }
+class Mid extn Base { n: int; }
+class Leaf extn Mid { fn __deinit__() { } }
 class Top { name: Str; fn __deinit__() { } }
-class Under : Top { n: int; }
+class Under extn Top { n: int; }
 class Plain { name: Str; }
 class Holder { o: Own; p: Plain; }
 fn own(c: Own) -> Str { return move c.name; }
@@ -2040,10 +2040,10 @@ fn main() -> int { return 0; }
 // class, or between it and the class named, keeps the fields as well.
 TEST(Deinit, NoFieldLeavesAnObjectAGenericSubclassMayBe) {
   auto r = semaCheck(R"(class Base { name: Str; }
-class Sub<T> : Base { v: T; }
+class Sub<T> extn Base { v: T; }
 impl Sub<T> { fn __deinit__() { } }
 class Other { name: Str; }
-class Quiet<T> : Other { v: T; }
+class Quiet<T> extn Other { v: T; }
 fn base(c: Base) -> Str { return move c.name; }
 fn other(c: Other) -> Str { return move c.name; }
 fn main() -> int {
@@ -2086,8 +2086,8 @@ impl Res { fn __deinit__() { } }
 impl Cloneable for Res { view fn clone() -> Self { return Res(self.id); } }
 fn keep(g: Guard) -> int { return g.id; }
 async fn tick() -> int { return 1; }
-fn need<T: Deinitializable>(x: view T) -> int { return 1; }
-fn copies<T: Copyable>(x: view T) -> int { return 1; }
+fn need<T is Deinitializable>(x: view T) -> int { return 1; }
+fn copies<T is Copyable>(x: view T) -> int { return 1; }
 fn uses() -> int {
   let g = Guard(1, "a");
   let h = g;
@@ -2163,9 +2163,9 @@ impl Guard {
 struct Pair { g: Guard; n: int; }
 enum Slot { Full(g: Guard), Empty }
 struct Cond<T> { v: T; }
-impl Cond<T: Showable> { fn __deinit__() { } }
+impl Cond<T is Showable> { fn __deinit__() { } }
 class Late<T> { v: T; }
-impl Late<T: Copyable> { fn __deinit__() { } }
+impl Late<T is Copyable> { fn __deinit__() { } }
 fn eat(g: Guard) -> int { return g.id; }
 fn look(g: view Guard) -> int { return g.id; }
 fn uses() -> int {
@@ -2195,10 +2195,10 @@ fn moves() -> int {
 fn main() -> int { return 0; }
 )");
   for (const char *want :
-       {":9:26: error: '__deinit__' cannot be in a conditional 'impl' block: "
+       {":9:28: error: '__deinit__' cannot be in a conditional 'impl' block: "
         "every 'Cond<T>' is destroyed the same way; declare it in 'impl "
         "Cond<T>'",
-        ":11:26: error: '__deinit__' cannot be in a conditional 'impl' "
+        ":11:28: error: '__deinit__' cannot be in a conditional 'impl' "
         "block: every 'Late<T>' is destroyed the same way; declare it in "
         "'impl Late<T>'",
         ":4:24: error: cannot copy 'self' (a 'Guard'); a method borrows its "
@@ -2446,8 +2446,8 @@ fn drain(f: inout io::File) -> int {
   match f.readln() { l: Ok { return 1; } _ { return 0; } }
 }
 async fn send(f: io::File) -> int { return drain(f); }
-fn need<T: Sendable + Deinitializable>(x: view T) -> int { return 1; }
-fn copies<T: Copyable>(x: view T) -> int { return 1; }
+fn need<T is Sendable & Deinitializable>(x: view T) -> int { return 1; }
+fn copies<T is Copyable>(x: view T) -> int { return 1; }
 fn main() -> int {
   a = io::stdin();
   let b = a;
@@ -2534,8 +2534,8 @@ fn main() -> int {
 // and a `parallel for` body's virtual call on a final class is resolved.
 TEST(Final, AClassNothingExtends) {
   auto r = semaCheck(R"(final class Leaf { name: Str; }
-class Sub : Leaf { n: int; }
-class Text : Str { n: int; }
+class Sub extn Leaf { n: int; }
+class Text extn Str { n: int; }
 fn main() -> int { return 0; }
 )");
   for (const char *want :
@@ -2604,7 +2604,7 @@ class Loud { n: int; fn __deinit__() { shout(self.n); } }
 class Quiet { n: int; fn __deinit__() { self.n = 0; } }
 class Holder { l: Loud; }
 class Base { n: int; }
-class Noisy : Base { fn __deinit__() { shout(1); } }
+class Noisy extn Base { fn __deinit__() { shout(1); } }
 class Slot { l: Loud?; b: Base; }
 struct Guard { n: int; }
 impl Guard { fn __deinit__() { shout(self.n); } }

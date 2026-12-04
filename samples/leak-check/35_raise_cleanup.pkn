@@ -57,23 +57,21 @@ impl Lease {
   fn __deinit__() { io::println("lease " + Str(self.id) + " returned"); }
 }
 
-class Fail {
+class Fail is Raisable {
   why: Str;
 }
 impl Fail {
   fn __deinit__()          { io::println("error dies"); }
   view fn message() -> Str { return self.why.clone(); }
 }
-impl Raisable for Fail {}
 
-class Wrapped {
+class Wrapped is Raisable {
   at: Res;
   cause: Str;
 }
 impl Wrapped {
   view fn message() -> Str { return self.cause.clone(); }
 }
-impl Raisable for Wrapped {}
 
 struct Held {
   r: Res;

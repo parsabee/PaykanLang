@@ -300,7 +300,8 @@ chained conditional expression:
   fn parseTerm() -> float {
     result = self.parseFactor();
     self.skipWs();
-    while !self.done() and (self.atIs('*') or self.atIs('/') or self.atIs('%')) {
+    while !self.done() and (self.atIs('*') or self.atIs('/') or self.atIs('%'))
+        {
       let op = if self.atIs('*') then Op::Mul else if self.atIs('/')
           then Op::Div else Op::Mod;
       self.advance();

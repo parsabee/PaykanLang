@@ -61,7 +61,7 @@ TEST(Func, MethodCallsFreeFunction) {
 TEST(Func, FunctionClassNameCollision) {
   auto r = semaCheck(R"(
     fn Foo() -> int { return 1; }
-    class Foo {}
+    class Foo;
     impl Foo { fn __init__() {} }
     fn main() -> int { return 0; }
   )");
@@ -71,7 +71,7 @@ TEST(Func, FunctionClassNameCollision) {
       << r.Diagnostics;
 
   r = semaCheck(R"(
-    class Foo {}
+    class Foo;
     impl Foo { fn __init__() {} }
     fn Foo() -> int { return 1; }
     fn main() -> int { return 0; }
@@ -174,7 +174,7 @@ TEST(Func, UnknownParamType) {
 
 TEST(Func, ClassTypeAsParam) {
   auto r = semaCheck(R"(
-    class A {}
+    class A;
     fn foo(a: A) -> bool { return a == a; }
     fn main() -> int { return 0; }
   )");

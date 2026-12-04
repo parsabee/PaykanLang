@@ -10,7 +10,7 @@ impl Animal {
   fn __init__() { }
 }
 
-class Dog : Animal {
+class Dog extn Animal {
   view fn describe() -> int { return 2; }  // matching signature
   view fn toString() -> Str { return "dog"; }  // valid Obj override
 }

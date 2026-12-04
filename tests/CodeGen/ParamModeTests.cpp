@@ -109,7 +109,7 @@ TEST(ParamMode, ViewParametersArePassedByValue) {
     impl Counter {
       fn __init__(start: view int) { self.n = start; }
     }
-    class Twice : Counter {
+    class Twice extn Counter {
       fn add(k: view int) -> int { self.n = self.n + 2 * k; return self.n; }
     }
 
@@ -123,7 +123,7 @@ TEST(ParamMode, ViewParametersArePassedByValue) {
       if loud { s = s + Str(end); }
       return s;
     }
-    fn at<T: Copyable>(xs: view T[], i: view int) -> T { return xs[i]; }
+    fn at<T is Copyable>(xs: view T[], i: view int) -> T { return xs[i]; }
     fn main() -> int {
       let k = 3;
       c: mutable Counter = Twice(k);
@@ -200,7 +200,7 @@ TEST(ParamMode, InoutParametersOfMethodsAndConstructors) {
     impl Counter {
       fn __init__(start: inout int) { self.n = start; start = 0; }
     }
-    class Twice : Counter {
+    class Twice extn Counter {
       view fn take(to: inout int) { to = to + 2 * self.n; }
     }
 
@@ -294,7 +294,7 @@ TEST(ParamMode, ViewParametersOfReferenceTypes) {
     impl Counter {
       fn __init__(n: int) { self.n = n; }
     }
-    class Fast : Counter {}
+    class Fast extn Counter;
     impl Fast { fn __init__(n: int) { __super__(n); } }
     fn sum(c: view Counter, xs: view int[], s: view Str) -> int {
       return c.n + xs.len() + s.len() + xs[0];
@@ -339,15 +339,15 @@ TEST(ParamMode, InoutParametersOfReferenceTypes) {
     impl Counter {
       fn __init__(n: int) { self.n = n; }
     }
-    class Fast : Counter {
+    class Fast extn Counter {
       fn adopt(c: inout Counter) { c = Fast(10 * self.n); }
     }
 
     impl Fast {
       fn __init__(n: int) { __super__(n); }
     }
-    impl Cloneable for Counter {}
-    impl Cloneable for Fast {}
+    impl Cloneable for Counter;
+    impl Cloneable for Fast;
     class Holder { c: Counter; }
     impl Holder { fn __init__() { self.c = Counter(100); } }
     fn same(c: inout Counter) { c = c.clone(); c.tick(); }
@@ -442,7 +442,7 @@ TEST(LocalBorrow, ViewLocalsOfReferenceTypes) {
     impl Counter {
       fn __init__(n: int) { self.n = n; }
     }
-    class Fast : Counter {}
+    class Fast extn Counter;
     impl Fast { fn __init__(n: int) { __super__(n); } }
     fn main() -> int {
       c: Counter = Fast(3);
@@ -471,7 +471,7 @@ TEST(LocalBorrow, LiteralsHoldTheirElements) {
   LeakGuard guard;
   auto r = compileAndRun(R"(import ::io;
     class Node { n: int; }
-    impl Cloneable for Node {}
+    impl Cloneable for Node;
     class Named { name: Str; n: int; }
     impl Named {
       view fn pair() -> (Str, int) { return (self.name + "!", self.n); }
@@ -581,7 +581,7 @@ TEST(LocalBorrow, ViewArms) {
     impl Animal {
       fn __init__() { self.n = 4; }
     }
-    class Dog : Animal {}
+    class Dog extn Animal;
     impl Dog { fn __init__() { __super__(); } }
     fn show(a: view Animal) -> int { return a.get(); }
     fn main() -> int {
@@ -624,7 +624,7 @@ TEST(LocalBorrow, InoutArmsWriteThrough) {
     impl Animal {
       fn __init__(n: int) { self.n = n; }
     }
-    class Dog : Animal {}
+    class Dog extn Animal;
     impl Dog { fn __init__(n: int) { __super__(n); } }
     class Home { pet: Animal; }
     impl Home { fn __init__() { self.pet = Dog(1); } }
@@ -684,7 +684,7 @@ TEST(LocalBorrow, InoutArmsSurviveAChangeThroughAnotherReference) {
     struct P { y: Str; }
     class A { n: int; }
     impl A { fn __init__(n: int) { self.n = n; } }
-    class B : A { x: Str; }
+    class B extn A { x: Str; }
     impl B { fn __init__(n: int, x: Str) { __super__(n); self.x = move x; } }
     class H {
       s: Sh;
@@ -857,7 +857,7 @@ TEST(LocalBorrow, InoutArmsFindTheirSubjectOnce) {
     enum Sh { E, L(s: Str) }
     class Animal { n: int; }
     impl Animal { fn __init__(n: int) { self.n = n; } }
-    class Dog : Animal {}
+    class Dog extn Animal;
     impl Dog { fn __init__(n: int) { __super__(n); } }
     struct Q { y: Str; }
     struct W { s: Sh; a: Animal; q: Q?; }
@@ -908,7 +908,7 @@ TEST(LocalBorrow, InoutArmsMatchAnInoutResult) {
     enum E { A, R(w: int, s: Str) }
     class Animal { n: int; }
     impl Animal { fn __init__(n: int) { self.n = n; } }
-    class Dog : Animal {}
+    class Dog extn Animal;
     impl Dog { fn __init__(n: int) { __super__(n); } }
     struct Q { y: Str; }
     class B {

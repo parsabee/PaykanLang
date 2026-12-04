@@ -1705,7 +1705,7 @@ bool Sema::injectModule(const ModuleInfo &info, const std::string &qualifier,
           CrossedClasses.insert(ct);
         continue;
       }
-      // `impl !Sendable for T {}`: no conformance, an opt-out (#378).
+      // `impl !Sendable for T;`: no conformance, an opt-out (#378).
       if (ii.Trait == names::kImplNotSendable) {
         NotSendable.insert(ty);
         continue;
@@ -2143,6 +2143,10 @@ std::vector<uint8_t> Sema::encodeTemplates(const ModuleTemplates &mt,
                      uint32_t index) {
     if (auto it = mt.Impls.find(d); it != mt.Impls.end())
       for (auto *im : it->second) {
+        // A block an `is` entry stands for is its template's list, which
+        // the file keeps (decodeTemplates makes the block again).
+        if (im->isListEntry())
+          continue;
         impls.push_back(im);
         t.Impls.push_back({kind, index});
       }
@@ -2195,8 +2199,8 @@ Sema::decodeTemplates(std::span<const uint8_t> bytes,
   const auto &impls = tu->getImplDecls();
   if (impls.size() != t->Impls.size())
     return Status::error("TMPL: " + std::to_string(impls.size()) +
-                         " impl blocks for " + std::to_string(t->Impls.size()) +
-                         " owners");
+                         " 'impl' blocks for " +
+                         std::to_string(t->Impls.size()) + " owners");
   for (size_t i = 0; i < impls.size(); ++i) {
     const pkm::Templates::Impl &owner = t->Impls[i];
     if (owner.Kind == pkm::Templates::OwnerKind::Type) {
@@ -2207,7 +2211,7 @@ Sema::decodeTemplates(std::span<const uint8_t> bytes,
                       [](const ast::FuncDecl *fn) {
                         return fn->getTypeParams().empty();
                       }))
-        return Status::error("TMPL: impl block " + std::to_string(i) +
+        return Status::error("TMPL: 'impl' block " + std::to_string(i) +
                              " of a type holds more than its generic methods");
       mt->MemberImpls.push_back(impls[i]);
       continue;
@@ -2215,7 +2219,7 @@ Sema::decodeTemplates(std::span<const uint8_t> bytes,
     const bool isClass = owner.Kind == pkm::Templates::OwnerKind::Class;
     const size_t n = isClass ? mt->Classes.size() : mt->Structs.size();
     if (owner.Owner >= n)
-      return Status::error("TMPL: impl block " + std::to_string(i) +
+      return Status::error("TMPL: 'impl' block " + std::to_string(i) +
                            " names template " + std::to_string(owner.Owner) +
                            " of " + std::to_string(n));
     const ast::Decl *d =
@@ -2223,6 +2227,16 @@ Sema::decodeTemplates(std::span<const uint8_t> bytes,
                 : mt->Structs[owner.Owner];
     mt->Impls[d].push_back(impls[i]);
   }
+  // The blocks the templates' `is` lists stand for, where the module had
+  // them (encodeTemplates left them out).
+  auto remake = [&](const ast::Decl *d) {
+    if (!ast::traitListOf(d).empty())
+      mt->Impls[d] = ast::listImpls(*ctx, mt->Impls[d], {d});
+  };
+  for (const ast::ClassDecl *cd : mt->Classes)
+    remake(cd);
+  for (const ast::StructDecl *sd : mt->Structs)
+    remake(sd);
   mt->File = std::move(t->File);
   mt->Owner = std::move(ctx);
   return mt;

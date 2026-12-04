@@ -224,7 +224,7 @@ TEST(Weak, InheritedAndGenericFields) {
   auto r = compileAndRun(R"(import ::io;
     class Base { owner: weak Base?; }
     impl Base { fn __init__() { self.owner = None; } }
-    class Derived : Base { tag: Str; }
+    class Derived extn Base { tag: Str; }
     impl Derived { fn __init__(t: Str) { __super__(); self.tag = move t; } }
     class Cell<T> { value: T; next: weak Cell<T>?; }
     impl Cell<T> { fn __init__(v: T) { self.value = move v; self.next = None; } }

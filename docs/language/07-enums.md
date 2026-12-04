@@ -77,7 +77,8 @@ plain value like an `int`: copied on assignment, never allocated.
 - The only operators are `==` and `!=`, and both sides must be the **same** enum type.
 - An enum's one method is the builtin `toString()`: its variant's name, `"North"`, so it
   implements `Showable` and prints with `io::println`; it implements `ValueType` too, but not
-  `Hashable` ([Traits](06-traits.md)).
+  `Hashable` ([Traits](06-traits.md)). Its header may list the built-in traits it has, as
+  claims the compiler checks: `enum Suit is Copyable { Hearts, Spades }`.
 - Enums are **value types**: stack-allocated, copied on assignment, no reference counting.
 - A variant may have fields, `Rect(w: int, h: int)`, made with `Shape::Rect(2, 3)` and bound
   by a `match` arm, `r: Rect { … r.w … }`: the enum is then a **tagged union**, a value held
@@ -115,6 +116,15 @@ enum Signal { Only }   // a single-variant enum is valid
   modules (see [Modules](15-modules.md)).
 - An enum cannot have an `impl` block (`an 'impl' block for an enum is not supported yet`).
 - A variant may have fields: `Circle(r: float)` ([Variants With Fields](#variants-with-fields)).
+- After its name and type parameters, the header may end with `is` and a list of traits,
+  `enum Suit is Copyable & Showable { ... }` ([Listing traits](06-traits.md#listing-traits-is)).
+  A built-in trait there is a claim, which compiles when it is true and is otherwise an error
+  naming the reason (`enum 'Shape' is not 'Copyable': its field 's' of variant 'Named' has
+  type 'Str', which is not Copyable`); a generic enum's is checked per instance. A trait
+  without methods is implemented. A trait with methods cannot be met yet, since an enum has
+  no methods of its own: `'Color' is 'Named' but has no method 'name': an enum has no methods
+  yet (an 'impl' block is a class's or a struct's)`, and so is `is Hashable`, which no enum
+  implements. An enum always has its body.
 
 ---
 
@@ -607,7 +617,7 @@ Fields](#variants-with-fields) describes. So `enum List<T> { Nil, Cons(head: T, 
 }` is an error at its first instantiation (`enum 'List<int>' contains itself: variant 'Cons'
 holds it in field 'tail'`), and a recursive one goes through a class, as `Expr` does above.
 
-- A type parameter may have bounds (`enum Sorted<T: Ord>`), checked at each instantiation
+- A type parameter may have bounds (`enum Sorted<T is Ord>`), checked at each instantiation
   ([Traits](06-traits.md)).
 - An imported generic enum is spelled with its module's qualifier: `opt::Maybe<int>`,
   `opt::Maybe::Just(1)`. Type names are global across imports, so `Maybe<int>` is one enum
@@ -630,6 +640,7 @@ holds it in field 'tail'`), and a recursive one goes through a class, as `Expr` 
 | Unknown variant in `match` arm | A bare-identifier arm that is not a variant of the subject enum |
 | Non-exhaustive `match` | Enum `match` that covers neither all variants nor a wildcard, on a path that must yield a value |
 | Method on an enum | A method call on an enum value other than `toString()` (`method call on non-class type 'Direction'`); `impl` blocks for enums are not supported yet |
+| A listed trait the enum does not have | A built-in trait of its `is` list that is not true (`enum 'Shape' is not 'Copyable': ...`, `enum 'E' is not 'Cloneable': an enum whose payloads are not Copyable is not Cloneable yet`), or a trait with methods (`'Color' is 'Named' but has no method 'name': an enum has no methods yet ...`); a trait named twice (`enum 'E' lists 'Copyable' twice: a trait is named once in an 'is' list`) |
 | Variant made the wrong way | A variant with fields written without arguments, a variant without fields called, or the wrong number or types of arguments (`field 'w' of 'Shape::Rect' has type 'int', got 'Str'`) |
 | Binding a variant without fields | `x: Empty { … }` where the variant `Empty` has no fields |
 | Unknown field | `r.z` where the variant's fields have no `z` (`no field 'z' in variant 'Rect' of enum 'Shape'`) |

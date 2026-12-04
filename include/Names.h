@@ -150,7 +150,7 @@ inline constexpr const char *kTraitRaisable = "Raisable";
 inline constexpr const char *kMethodMessage = "message";
 inline constexpr const char *kMethodClone = "clone";
 inline constexpr const char *kMethodHash = "hash";
-/// What a module interface records for `impl !Sendable for T {}` (#378),
+/// What a module interface records for `impl !Sendable for T;` (#378),
 /// where a conformance names its trait: the one structural trait a type
 /// can be opted out of.
 inline constexpr const char *kImplNotSendable = "!Sendable";

@@ -429,7 +429,7 @@ TEST(ControlFlow, WhileTrueWithoutBreakAlwaysReturns) {
         n += 1;
       }
     }
-    class C {}
+    class C;
     impl C {
       fn __init__() {}
       view fn m(n: int) -> int { while True { if n > 0 { return n; } n += 1; } }
@@ -526,9 +526,8 @@ TEST(ControlFlow, DiscardDropsAValue) {
 // an unhandled result is rejected just as a bare `mayFail();` would be.
 TEST(ControlFlow, DiscardStillRejectsAnUnhandledResult) {
   auto r = semaCheck(R"(
-    class E {}
+    class E is Raisable;
     impl E { view fn message() -> Str { return "e"; } }
-    impl Raisable for E {}
     fn mayFail() -> int ! E { return 1; }
     fn main() -> int {
       _ = mayFail();

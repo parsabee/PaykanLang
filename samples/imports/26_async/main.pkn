@@ -9,7 +9,7 @@ import ::io;
 import jobs;
 import relay;
 
-class Doubled : jobs::Shape {
+class Doubled extn jobs::Shape {
   async view fn area() -> int {
     return 2 * self.size;
   }

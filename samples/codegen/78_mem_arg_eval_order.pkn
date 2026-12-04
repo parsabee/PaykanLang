@@ -112,7 +112,7 @@ impl Base {
   fn __init__(p: P, x: int) { self.p = p; }
 }
 
-class Derived : Base {
+class Derived extn Base {
   y: int;
 }
 

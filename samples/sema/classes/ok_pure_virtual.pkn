@@ -17,11 +17,11 @@ impl Shape {
   view fn report() -> float { return self.area(); }
 }
 
-class Polygon : Shape {
+class Polygon extn Shape {
   view fn kind() -> Str { return "polygon"; }
 }
 
-class Square : Polygon {
+class Square extn Polygon {
   side: float;
   view fn area() -> float { return self.side * self.side; }
 }

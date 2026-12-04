@@ -57,7 +57,7 @@ Keywords (reserved; never identifiers):
 
 ```
 import  as  class  struct  enum  match  fn  native  return  if  then  else
-elif  while  for  break  continue  True  False  None  _  view  inout  let  weak  impl
+elif  while  for  break  continue  True  False  None  _  view  inout  let  weak
 static  trait  move  async  await  parallel  atomic  shared  mutex  lock  mutable
 final  raise  try  and  or
 ```
@@ -69,8 +69,19 @@ are reserved because each starts a statement where an identifier can also
 start one (`raise(x);`, `try(x);` would be calls).  `errors` is not a
 keyword: it is a word of the top level only, an `errorsDecl` (§4) where an
 identifier `errors` is followed by an identifier and `=`, and an ordinary
-name everywhere else (a variable, a module path's part). `True`/`False` are the `BOOL` literals and `None` the
-`NONE` literal.
+name everywhere else (a variable, a module path's part).  Nor is `is`: it is
+a word of two places only, a type declaration's header, a `traitList` (§4)
+between a class's, struct's or enum's name, type parameters and superclass
+and its `{` (or a class's `;`), and a `typeParam` after its name, where it
+starts the parameter's bounds (`<T is Showable & Eq>`); it is an ordinary
+name everywhere else (`fn is()`, `let is = 1`).  Nor is `extn`: it is a
+word of a class's header only, after its name and type parameters, where it
+names the superclass (`class Dog extn Animal`), and an ordinary name
+everywhere else (`fn extn()`, `let extn = 1`); `extends` is an ordinary name
+too.  Nor is `impl`: it is a word where a declaration starts only, an
+`implDecl` (§4), and an ordinary name everywhere else (`fn impl()`, `let impl
+= 1`); `implement` is an ordinary name too.  `True`/`False` are the `BOOL`
+literals and `None` the `NONE` literal.
 
 Punctuation and operators:
 
@@ -193,26 +204,31 @@ name; for the list form the whole path is the base path.
 ## 4. Declarations
 
 ```
-classDecl   ::= "final"? "class" IDENT typeParams? ( ":" modulePath )?
-                "{" classMember* "}"                -- `final`: no class extends it
+classDecl   ::= "final"? "class" IDENT typeParams? ( "extn" modulePath )?
+                traitList? ( "{" classMember+ "}" | ";" )
+                                              -- `final`: no class extends it
 classMember ::= fieldDecl ";" | funcDecl      -- funcDecl without typeParams
               | "async"? "shared"? "view"? "fn" IDENT "(" paramList? ")"
                 ( "->" ( "view" | "inout" )? typeAnnotation )? ";"   -- pure virtual
 typeParams  ::= "<" typeParam ( "," typeParam )* ">"
-typeParam   ::= IDENT ( ":" typeAnnotation ( "+" typeAnnotation )* )?
+typeParam   ::= IDENT ( "is" typeAnnotation ( "&" typeAnnotation )* )?   -- its bounds
 
-structDecl  ::= "struct" IDENT typeParams? "{" ( varDecl ";" )+ "}"
+traitList   ::= "is" typeAnnotation ( "&" typeAnnotation )*   -- the traits it declares
 
-enumDecl    ::= "enum" IDENT typeParams? "{" variant ( "," variant )* ","? "}"
+structDecl  ::= "struct" IDENT typeParams? traitList? "{" ( varDecl ";" )+ "}"
+
+enumDecl    ::= "enum" IDENT typeParams? traitList?
+                "{" variant ( "," variant )* ","? "}"
 variant     ::= IDENT ( "(" varDecl ( "," varDecl )* ")" )?   -- its fields
 
 traitDecl   ::= "trait" IDENT ( "<" IDENT ( "," IDENT )* ">" )?
-                "{" traitMember* "}"
+                ( "{" traitMember+ "}" | ";" )      -- ";": a marker
 traitMember ::= "async"? "shared"? "view"? "fn" IDENT "(" paramList? ")"
                 ( "->" ( "view" | "inout" )? typeAnnotation )? ";"
 
 implDecl    ::= "impl" ( "!"? typeAnnotation "for" )? modulePath
-                ( "<" IDENT ( "," IDENT )* ">" )? "{" implMember* "}"
+                typeParams? ( "{" implMember+ "}" | ";" )   -- bounds: built-in traits
+                                                  -- ";": a trait's block only
 implMember  ::= funcDecl                          -- typeParams: a generic method
               | "static" "async"? "fn" IDENT typeParams? "(" paramList? ")"
                 ( "->" ( "view" | "inout" )? typeAnnotation )?
@@ -256,7 +272,7 @@ does not change `self`, and one whose `self` is a shared reference
 ([language/05-classes.md](language/05-classes.md#methods-that-hand-on-self-shared-fn));
 on a free function either parses and is a semantic error.
 A struct body holds fields only, at least one: a method goes in an `impl`
-block, and a struct has no superclass
+block, and a struct has no superclass (`struct S extn T`)
 ([language/11-structs.md](language/11-structs.md)); both are syntax errors
 (`a struct body holds fields only ('name: Type;'); a method goes in an 'impl'
 block`, `a struct has no superclass`), and so is an empty body (`struct 'S'
@@ -265,7 +281,11 @@ A class, struct, enum or function with `typeParams` is generic (a template that
 Sema instantiates); the superclass of any class is a plain class name, and type
 arguments after it are a syntax error at the `<` (`a superclass cannot be
 generic: ...`, `frontend::kGenericSuperclass`), after which the class body is
-still parsed.
+still parsed.  The superclass comes before the `traitList`: `class B is Named
+extn A` is a syntax error at `extn` (`a class names its superclass
+before its 'is' list: write 'extn A' before 'is'`).  `:` or `extends` after a
+class's name is an ordinary syntax error; `:` means only "has type" (a field,
+a parameter, a local, a `match` binding).
 A method of an `impl` block and a `static fn` may have `typeParams` of their
 own, next to their type's: a generic method
 ([language/13-generics.md](language/13-generics.md#generic-methods)).  Four
@@ -289,12 +309,40 @@ A type's `__init__` and `__deinit__` are told by their names wherever they
 are declared, in a class body and in an `impl ... for` block too.
 
 A trait's method takes none either (`a trait method cannot be generic`).
-A type parameter's bounds (`T: Showable + Into<int>`) name the traits its type
-argument must implement.  `impl Showable for A` implements trait `Showable` for `A`.
-`impl !Sendable for A {}` opts `A` out of a trait its structure gives it
+A type parameter's bounds (`T is Showable & Into<int>`), written after `is`
+and joined by `&` as a `traitList`'s entries are, name the traits its type
+argument must implement; a comma always separates type parameters
+(`<T is Named, U>`).  `impl Showable for A` implements trait `Showable` for `A`.
+A class's, struct's or enum's `traitList` names the traits it declares,
+`class B extn A is Named & Into<int> { ... }`
+([language/06-traits.md](language/06-traits.md)): the declaration keeps the list
+as written (`ClassDecl::getTraits`, and the struct's and the enum's), each entry
+a type annotation at its position; a name that is a builtin type (`is int`) is a
+class type stub there, which Sema says is no trait.  Each entry of a class's or
+struct's list means `impl Named for B;` written right after the declaration,
+which Sema adds to the unit's blocks (`ImplDecl::isListEntry`,
+`ast::listImpls`).
+
+A declaration with nothing in it has `;` in place of its body: a class with
+no fields and no methods, `class B extn A;` (with or without a list), a
+trait with no methods, `trait Tag;`, and an `impl ... for` block that adds no
+methods, `impl Cloneable for Box<T is Cloneable>;`.  Each is the node an
+empty body would be, and an empty body, `{}` or one that holds only
+comments (which the lexer drops), is a syntax error at its `{` that gives
+the form to write with the header as written (`class 'B' has no fields or
+methods: write 'class B extn A;' without a body`, `trait 'Tag' has no
+methods: write 'trait Tag;' without a body`, `'impl Tag for A' adds no methods:
+write 'impl Tag for A;' without a body`).  An inherent block that adds nothing,
+`impl A {}` or `impl A;`, is an error too (`'impl A' adds nothing: remove
+it`).  A struct always has a body, as it has a field (`struct 'S' has no
+fields: a struct has at least one, in its body ('{ ... }'); only a class
+can be declared without one`), and an enum always has its variants.  A
+function's body is no declaration's: `fn f() {}` is a function that does
+nothing.
+`impl !Sendable for A;` opts `A` out of a trait its structure gives it
 (`ImplDecl::isNegative`; Sema takes it for `Sendable`, in the standard
 library): the `!` goes before a trait, which `for` follows (`unexpected ...;
-expected a trait's name after 'impl !' ('impl !Sendable for T {}')`).
+expected a trait's name after 'impl !' ('impl !Sendable for T;')`).
 A function or method written `=> expression ;` has for its body a block of one
 `return` spanning the expression (`fn double(x: int) -> int => x * 2;` is
 `fn double(x: int) -> int { return x * 2; }`); without a result type, `fn
@@ -1038,10 +1086,10 @@ The recursive-descent frontend recovers from a syntax error at the next
 statement boundary (`;`, or the `}` of the enclosing block, matching braces
 on the way), at the next class, struct, `impl` or trait member (`fn`,
 `view fn`, `static`, `;`, `}`) and at the next top-level declaration
-(`import`, `class`, `struct`, `enum`, `trait`, `impl`, `fn`, `view fn`,
-`native`, `errors X =`; an `async fn` at its `fn`), so one file can
-report several independent errors.  A `lock` statement and a `parallel
-for` recover as the other statements do. Past the nesting limit it skips the
+(`import`, `class`, `struct`, `enum`, `trait`, `impl` followed by a name or
+`!`, `fn`, `view fn`, `native`, `errors X =`; an `async fn` at its `fn`), so
+one file can report several independent errors.  A `lock` statement and a
+`parallel for` recover as the other statements do. Past the nesting limit it skips the
 block, the brackets or the parentheses one level too deep whole, through
 their closer, and after an `if`'s or an `elif`'s block one level too deep
 the rest of its `elif` and `else` branches, deeper still, so the limit is
@@ -1117,7 +1165,7 @@ A)>`, whose own is itself), or holding none of its own (an `X<…>` reached
 from `X<int>` through a field `L0<int>`).
 The bounds of an instance are checked before it is made, and a check of
 them inside checks of its own template's, which a bound that names its
-template with an ever-growing argument makes (`class G<W: Conv<G<(W,
+template with an ever-growing argument makes (`class G<W is Conv<G<(W,
 int)>>>`), is held to the same limits: at most 16 deep (`checking the bounds
 of 'G<…>' exceeds the maximum instantiation depth (16)`), and a name of at
 most 4,096 characters where one of its arguments is nested more deeply than
@@ -1127,7 +1175,7 @@ length (4096 characters; this one has 8748)`); the first's own arguments
 repeated or swapped (`G<B, B>` in `G<A, B>`) come back to a check under
 way, however long their names are.  Once one is stopped, so is every other
 check of its template inside the same first one, which another bound that
-grows it makes (`class G<W: Conv<G<(W, int)>> + Into<G<(W, bool)>>>`): one
+grows it makes (`class G<W is Conv<G<(W, int)>> & Into<G<(W, bool)>>>`): one
 error.
 
 A chain of more than 2048 links is rejected with `nesting too deep (more

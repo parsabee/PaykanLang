@@ -12,7 +12,7 @@ fn mkc() -> keys::CK {
 }
 
 // Hashable through CK, with no conformance of its own in this interface.
-class MSub : keys::CK {
+class MSub extn keys::CK {
   view fn equals(other: Obj) -> bool {
     match other {
       p: MSub { return p.v == self.v; }

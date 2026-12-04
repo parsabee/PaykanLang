@@ -1467,13 +1467,13 @@ struct Hierarchy {
               "class Shape { n: int; m: int;\n"
               "  view fn area() -> int;\n"
               "  view fn perimeter() -> int { return self.n + self.m; } }\n"
-              "class Box<T: Copyable> { v: T; view fn get() -> T { "
+              "class Box<T is Copyable> { v: T; view fn get() -> T { "
               "return self.v; } }\n");
     writeFile(Dir / "lib" / "b.pkn",
               "import lib::a;\n"
-              "class Line : a::Shape { k: int;\n"
+              "class Line extn a::Shape { k: int;\n"
               "  view fn extra() -> int { return self.k; } }\n"
-              "class Seg : Line { z: int;\n"
+              "class Seg extn Line { z: int;\n"
               "  view fn area() -> int { return self.z; } }\n"
               "struct S { q: int; }\n"
               "impl S { view fn get() -> int { return self.q; } }\n"
@@ -1805,7 +1805,7 @@ struct ModesProject {
     writeFile(
         Dir / "main.pkn",
         "import ::io; import base;\n"
-        "class Fast : base::Counter {\n"
+        "class Fast extn base::Counter {\n"
         "  fn add(k: view int) -> int { self.n = self.n + 10 * k;\n"
         "    return self.n; }\n"
         "  view fn take(to: inout int) { to = to * 100; } }\n"
@@ -1824,7 +1824,7 @@ struct ModesProject {
         "          Str(k) + \" \" + Str(j) + \" \" + Str(cell.v));\n"
         "  return 0;\n}\n");
     writeFile(Dir / "bad.pkn", "import base;\n"
-                               "class Slow : base::Counter {\n"
+                               "class Slow extn base::Counter {\n"
                                "  fn add(k: int) -> int { return k; } }\n"
                                "impl Slow {\n"
                                "  fn __init__(s: int) { __super__(s); } }\n"
@@ -1908,7 +1908,7 @@ TEST(Pkm, ViewFnAcrossModules) {
                               "  io::println(Str(p.get()));\n"
                               "  return 0;\n}\n");
   writeFile(dir / "bad.pkn", "import base;\n"
-                             "class Q : base::P {\n"
+                             "class Q extn base::P {\n"
                              "  fn get() -> int { return 1; } }\n"
                              "impl Q { fn __init__() { __super__(); } }\n"
                              "fn main() -> int { return 0; }\n");
@@ -2026,14 +2026,14 @@ TEST(Pkm, ParSafeOfWhatAClassInherits) {
       fs::temp_directory_path() / ("pkm_parinh_" + std::to_string(getpid()));
   fs::remove_all(dir);
   writeFile(dir / "a.pkn", "import ::io;\n"
-                           "class C { }\n"
+                           "class C;\n"
                            "class Box<T> { v: int; }\n"
                            "fn mk() -> Box<int> { return Box<int>(1); }\n"
                            "fn each<T>(x: T) {\n"
                            "  parallel for i in 0..4 { io::println(\"h\"); }\n"
                            "}\n");
   writeFile(dir / "main.pkn", "import a;\n"
-                              "class D : a::C { }\n"
+                              "class D extn a::C;\n"
                               "fn main() -> int {\n"
                               "  parallel for i in 0..4 {\n"
                               "    let d = D();\n"
@@ -2110,7 +2110,7 @@ TEST(Pkm, AsyncAcrossModules) {
 
 // A module of the standard library opts a type out of `Sendable` (`impl
 // !Sendable for T {}`, #378): the opt-out is in its module file, and an
-// importer's send check and its `T: Sendable` bounds refuse the type, and
+// importer's send check and its `T is Sendable` bounds refuse the type, and
 // what holds it.
 TEST(Pkm, AnOptOutOfSendableIsInTheModuleFile) {
   REQUIRE_BACKEND();
@@ -2121,9 +2121,9 @@ TEST(Pkm, AnOptOutOfSendableIsInTheModuleFile) {
   writeFile(dir / "pinned.pkn",
             "struct Handle { id: int; }\n"
             "impl Handle { fn __init__(id: int) { self.id = id; } }\n"
-            "impl !Sendable for Handle {}\n"
+            "impl !Sendable for Handle;\n"
             "class Loop { n: int; }\n"
-            "impl !Sendable for Loop {}\n"
+            "impl !Sendable for Loop;\n"
             "struct Free { id: int; }\n"
             "fn open(id: int) -> Handle { return Handle(id); }\n");
   // The module's own async method cannot hand one out, wherever in the
@@ -2134,7 +2134,7 @@ TEST(Pkm, AnOptOutOfSendableIsInTheModuleFile) {
             "  async view fn mk() -> Handle { return Handle(self.n); }\n"
             "}\n"
             "struct Handle { id: int; }\n"
-            "impl !Sendable for Handle {}\n");
+            "impl !Sendable for Handle;\n");
   // Nor do a parallel loop's threads read one.
   writeFile(dir / "par.pkn", "import ::pinned;\n"
                              "struct Wrap { h: pinned::Handle; n: int; }\n"
@@ -2155,7 +2155,7 @@ TEST(Pkm, AnOptOutOfSendableIsInTheModuleFile) {
             "async fn hold(w: Wrap) -> int { return w.h.id; }\n"
             "async fn run(l: pinned::Loop) -> int { return l.n; }\n"
             "async fn free(f: pinned::Free) -> int { return f.id; }\n"
-            "fn need<T: Sendable>(x: view T) -> int { return 1; }\n"
+            "fn need<T is Sendable>(x: view T) -> int { return 1; }\n"
             "fn main() -> int {\n"
             "  let a = await use(pinned::open(1));\n"
             "  let b = await hold(Wrap(pinned::open(2)));\n"
@@ -2248,7 +2248,7 @@ TEST(Pkm, AnImportsDroppedImplMethodOfAClassCopy) {
   fs::remove_all(dir);
   fs::create_directories(dir);
   writeFile(dir / "gen.pkn",
-            "class Box<T: Copyable> { v: T; }\n"
+            "class Box<T is Copyable> { v: T; }\n"
             "impl Box<T> {\n"
             "  view fn plain() -> T { return self.v; }\n"
             "  fn bump(by: T) -> T { let old = self.v; self.v = by; "
@@ -2321,25 +2321,26 @@ TEST(Pkm, ADeinitIsInTheModuleFile) {
             "class Quiet { n: int; fn __deinit__() { self.n = 0; } }\n"
             "class Box<T> { v: T; }\n"
             "impl Box<T> { fn __deinit__() { io::println(\"box\"); } }\n");
-  writeFile(dir / "main.pkn",
-            "import shapes;\n"
-            "import ::io;\n"
-            "class Sq : shapes::Shape {\n"
-            "  s: int;\n"
-            "  fn area() -> int { return self.s * self.s; }\n"
-            "  fn __deinit__() {\n"
-            "    io::println(\"sq \" + Str(self.s));\n"
-            "    self.s = self.s + 1;\n"
-            "    self.size = self.area();\n"
-            "  }\n"
-            "}\n"
-            "class Plain : shapes::Shape { fn area() -> int { return 7; } }\n"
-            "fn main() -> int {\n"
-            "  let a: shapes::Shape = Sq(shapes::Res(\"a\"), 0, 3);\n"
-            "  let p = Plain(shapes::Res(\"p\"), 7);\n"
-            "  let b = shapes::Box<Sq>(Sq(shapes::Res(\"in\"), 0, 2));\n"
-            "  io::println(\"made\");\n"
-            "  return 0;\n}\n");
+  writeFile(
+      dir / "main.pkn",
+      "import shapes;\n"
+      "import ::io;\n"
+      "class Sq extn shapes::Shape {\n"
+      "  s: int;\n"
+      "  fn area() -> int { return self.s * self.s; }\n"
+      "  fn __deinit__() {\n"
+      "    io::println(\"sq \" + Str(self.s));\n"
+      "    self.s = self.s + 1;\n"
+      "    self.size = self.area();\n"
+      "  }\n"
+      "}\n"
+      "class Plain extn shapes::Shape { fn area() -> int { return 7; } }\n"
+      "fn main() -> int {\n"
+      "  let a: shapes::Shape = Sq(shapes::Res(\"a\"), 0, 3);\n"
+      "  let p = Plain(shapes::Res(\"p\"), 7);\n"
+      "  let b = shapes::Box<Sq>(Sq(shapes::Res(\"in\"), 0, 2));\n"
+      "  io::println(\"made\");\n"
+      "  return 0;\n}\n");
   writeFile(dir / "par.pkn", "import shapes;\n"
                              "fn main() -> int {\n"
                              "  total: atomic int = 0;\n"
@@ -2423,7 +2424,7 @@ TEST(Pkm, AClassWithADeinitIsImportedFromItsModuleFileAlone) {
             "  n: int;\n"
             "  fn __deinit__() { io::println(\"only \" + Str(self.n)); }\n"
             "}\n"
-            "class Sub : Res {\n"
+            "class Sub extn Res {\n"
             "  view fn twice() -> int { return 2 * self.n; }\n"
             "  fn __deinit__() { io::println(\"sub\"); }\n"
             "}\n"
@@ -2435,10 +2436,10 @@ TEST(Pkm, AClassWithADeinitIsImportedFromItsModuleFileAlone) {
   writeFile(dir / "use" / "main.pkn",
             "import res as r;\n"
             "import ::io;\n"
-            "class Mine : r::Res {\n"
+            "class Mine extn r::Res {\n"
             "  fn __deinit__() { io::println(\"mine\"); }\n"
             "}\n"
-            "class Quiet : r::Sub {\n"
+            "class Quiet extn r::Sub {\n"
             "  view fn thrice() -> int { return 3 * self.n; }\n"
             "}\n"
             "fn main() -> int {\n"
@@ -2519,7 +2520,7 @@ TEST(Pkm, AFinalClassIsFinalForAnImporter) {
             "  return 0;\n}\n");
   writeFile(dir / "bad.pkn",
             "import shapes;\n"
-            "class Sub : shapes::Leaf { n: int; }\n"
+            "class Sub extn shapes::Leaf { n: int; }\n"
             "fn open(c: shapes::Open) -> Str { return move c.name; }\n"
             "fn main() -> int { return 0; }\n");
   auto paykan = [&](const std::string &args) {
@@ -2640,7 +2641,7 @@ import ::io;
 import geo;
 import other;
 
-class Square : geo::Point {
+class Square extn geo::Point {
   side: float;
   view fn area() -> float { return self.side * self.side; }
 }
@@ -2674,10 +2675,10 @@ fn main() -> int {
 )pkn");
   writeFile(dir / "bad.pkn",
             "import geo;\n"
-            "class Sub : geo::Point {\n"
+            "class Sub extn geo::Point {\n"
             "  view fn scaled(k: int) -> int { return k; }\n"
             "}\n"
-            "class Low : geo::Point { n: int; }\n"
+            "class Low extn geo::Point { n: int; }\n"
             "impl Low {\n"
             "  view fn weighed() -> int { return 1; }\n"
             "}\n"
@@ -2745,13 +2746,13 @@ TEST(Pkm, AGenericMethodOfATypeAnImportGives) {
   writeFile(dir / "a.pkn",
             "class Point { x: int; }\n"
             "impl Point {\n"
-            "  view fn scaled<U: Showable>(k: view U) -> Str { return "
+            "  view fn scaled<U is Showable>(k: view U) -> Str { return "
             "Str(self.x) + k.toString(); }\n"
             "  view fn plain(k: int) -> Str { return Str(self.x + k); }\n"
             "}\n"
             "struct Pair<A, B> { a: A; b: B; }\n"
             "impl Pair<A, B> {\n"
-            "  view fn tagged<U: Showable>(u: view U) -> Str { return "
+            "  view fn tagged<U is Showable>(u: view U) -> Str { return "
             "u.toString() + \"!\"; }\n"
             "}\n"
             "// An owner bounded by the module's own trait: the bound is the\n"
@@ -2759,26 +2760,27 @@ TEST(Pkm, AGenericMethodOfATypeAnImportGives) {
             "trait Named { view fn name() -> Str; }\n"
             "class Cat { n: int; }\n"
             "impl Named for Cat { view fn name() -> Str { return \"cat\"; } }\n"
-            "class Holder<T: Named> { v: T; }\n"
+            "class Holder<T is Named> { v: T; }\n"
             "impl Holder<T> {\n"
-            "  view fn tag<U: Showable>(u: view U) -> Str { return "
+            "  view fn tag<U is Showable>(u: view U) -> Str { return "
             "self.v.name() + u.toString(); }\n"
             "}\n"
             "fn mkHolder() -> Holder<Cat> { return Holder<Cat>(Cat(3)); }\n"
             "// A type private to the module, with a generic `static fn`.\n"
             "class _Hidden { h: int; }\n"
             "impl _Hidden {\n"
-            "  static fn gs<U: Showable>(u: view U) -> Str { return "
+            "  static fn gs<U is Showable>(u: view U) -> Str { return "
             "u.toString(); }\n"
             "}\n");
-  writeFile(dir / "b.pkn", "import a;\n"
-                           "class Circle : a::Point { r: int; }\n"
-                           "fn mkCircle() -> Circle { return Circle(1, 2); }\n"
-                           "fn mkPair() -> a::Pair<int, Str> { return "
-                           "a::Pair<int, Str>(1, \"p\"); }\n"
-                           "// Its body names nothing of `a`.\n"
-                           "fn show<T: Showable>(c: view Circle, t: view T) -> "
-                           "Str { return c.scaled<T>(t); }\n");
+  writeFile(dir / "b.pkn",
+            "import a;\n"
+            "class Circle extn a::Point { r: int; }\n"
+            "fn mkCircle() -> Circle { return Circle(1, 2); }\n"
+            "fn mkPair() -> a::Pair<int, Str> { return "
+            "a::Pair<int, Str>(1, \"p\"); }\n"
+            "// Its body names nothing of `a`.\n"
+            "fn show<T is Showable>(c: view Circle, t: view T) -> "
+            "Str { return c.scaled<T>(t); }\n");
   writeFile(
       dir / "main.pkn",
       "import ::io;\n"
@@ -2789,7 +2791,7 @@ TEST(Pkm, AGenericMethodOfATypeAnImportGives) {
       "      + \" \" + b::mkPair().tagged(7));\n"
       "  return 0;\n}\n");
   writeFile(dir / "bad.pkn", "import b;\n"
-                             "class Mine : b::Circle {\n"
+                             "class Mine extn b::Circle {\n"
                              "  view fn scaled() -> Str { return \"mine\"; }\n"
                              "}\n"
                              "fn main() -> int {\n"
@@ -2846,7 +2848,8 @@ TEST(Pkm, AGenericMethodsStoresAreItsModulesToCount) {
       "class C { __s: Str; }\n"
       "impl C {\n"
       "  fn __init__(s: Str) { self.__s = move s; }\n"
-      "  shared fn swap<U: Showable>(u: view U) { self.__s = u.toString() + \" "
+      "  shared fn swap<U is Showable>(u: view U) { self.__s = u.toString() + "
+      "\" "
       "swapped\"; }\n"
       "  shared fn show(f: () -> int) -> Str { return shown(self.__s, f); }\n"
       "}\n"
@@ -2969,7 +2972,7 @@ TEST(Pkm, AnImportersChecksOfAnAsyncFn) {
             "async fn eat(o: Node) -> int { return o.v; }\n");
   writeFile(dir / "main.pkn",
             "import lib;\n"
-            "class D : lib::C { view fn get() -> int { return 1; } }\n"
+            "class D extn lib::C { view fn get() -> int { return 1; } }\n"
             "impl D { fn __init__(n: int) { __super__(n); } }\n"
             "fn main() -> int {\n"
             "  let nd = lib::Node(1);\n"
@@ -3079,14 +3082,14 @@ TEST(Pkm, AnImportersSubclassOfAClassAModuleSends) {
       dir / "main.pkn",
       "import lib;\n"
       "class Cache { name: Str; }\n"
-      "class Doubled : lib::Shape {\n"
+      "class Doubled extn lib::Shape {\n"
       "  cache: shared mutable Cache;\n"
       "}\n"
       "impl Doubled {\n"
       "  fn __init__(c: shared mutable Cache) { __super__(1); self.cache = c; "
       "}\n}\n"
-      "class Local : lib::Kept { cache: shared mutable Cache; }\n"
-      "class Plain : lib::Shape { extra: int; }\n"
+      "class Local extn lib::Kept { cache: shared mutable Cache; }\n"
+      "class Plain extn lib::Shape { extra: int; }\n"
       "fn main() -> int {\n"
       "  let c: shared mutable = Cache(\"c\");\n"
       "  return lib::during(Doubled(c));\n}\n");
@@ -3131,7 +3134,7 @@ TEST(Pkm, TasksInAModulesTypesAndCopies) {
                              "fn starter() => fn(n: int) => count(n);\n"
                              "fn twice(n: int) -> int { return 2 * n; }\n");
   writeFile(dir / "gen.pkn",
-            "struct W<T: Copyable> { v: T; }\n"
+            "struct W<T is Copyable> { v: T; }\n"
             "impl W<T> {\n"
             "  async view fn get() -> T { return self.v; }\n}\n");
   writeFile(dir / "a.pkn", "import gen;\n"
@@ -3224,10 +3227,10 @@ TEST(Pkm, PureVirtualMethodsAcrossModules) {
             "  view fn report() -> Str { return self.name + \" \" + "
             "Str(self.area()); }\n"
             "}\n"
-            "class Half : Shape { fn grow() { } }\n");
+            "class Half extn Shape { fn grow() { } }\n");
   writeFile(dir / "main.pkn",
             "import ::io; import base;\n"
-            "class Square : base::Half {\n"
+            "class Square extn base::Half {\n"
             "  side: float;\n"
             "  view fn area() -> float {\n"
             "    return self.side * self.side; }\n"
@@ -3282,11 +3285,11 @@ TEST(Pkm, DefaultInitAcrossModules) {
       fs::temp_directory_path() / ("pkm_definit_" + std::to_string(getpid()));
   fs::remove_all(dir);
   writeFile(dir / "geo.pkn", "class Point { x: int; y: int; }\n"
-                             "class Named : Point { name: Str; }\n");
+                             "class Named extn Point { name: Str; }\n");
   writeFile(
       dir / "main.pkn",
       "import ::io; import geo;\n"
-      "class P3 : geo::Point { z: int; }\n"
+      "class P3 extn geo::Point { z: int; }\n"
       "fn main() -> int {\n"
       "  p = geo::Point(1, 2);\n"
       "  n = geo::Named(3, 4, \"n\");\n"
@@ -3473,7 +3476,7 @@ TEST(Pkm, BorrowedResultsAcrossModules) {
   // no `int`, so `s.num()` is in its storage.
   writeFile(dir / "slots.pkn",
             "class C { fn slot() -> inout Str; }\n"
-            "class D : C { k: Str;\n"
+            "class D extn C { k: Str;\n"
             "  fn slot() -> inout Str { return self.k; } }\n"
             "struct S { c: C; n: int; }\n"
             "impl S { fn get() -> inout Str { return self.c.slot(); }\n"
@@ -4047,7 +4050,7 @@ TEST(Pkm, WhatTheArchetypeCheckMakesIsNotTheModules) {
             "import ::collections as cl;\n"
             "class Box<T> { v: T; }\n"
             "impl Box<T> { fn __init__(v: T) { self.v = move v; } }\n"
-            "fn keys<K: Hashable, V>(k: K, v: V) -> int {\n"
+            "fn keys<K is Hashable, V>(k: K, v: V) -> int {\n"
             "  l: cl::List<K> = cl::List<K>();\n"
             "  l.push(move k);\n"
             "  let b = Box<V>(move v);\n"
@@ -4089,12 +4092,13 @@ TEST(Pkm, AStandInNamedLikeAFunctionLeavesTheFunction) {
   fs::path dir = fs::temp_directory_path() /
                  ("pkm_standin_fn_" + std::to_string(getpid()));
   fs::remove_all(dir);
-  writeFile(dir / "lib" / "fns.pkn",
-            "import ::result as res;\n"
-            "fn Result<T, E>(x: T, e: E) -> T { return x; }\n"
-            "fn other<T: Copyable + ValueType, U>(r: view res::Result<T, int>, "
-            "u: U) -> U { return u; }\n"
-            "fn one() -> int { return Result<int, int>(1, 2); }\n");
+  writeFile(
+      dir / "lib" / "fns.pkn",
+      "import ::result as res;\n"
+      "fn Result<T, E>(x: T, e: E) -> T { return x; }\n"
+      "fn other<T is Copyable & ValueType, U>(r: view res::Result<T, int>, "
+      "u: U) -> U { return u; }\n"
+      "fn one() -> int { return Result<int, int>(1, 2); }\n");
   auto paykan = [&](const std::string &args) {
     return run("cd " + dir.string() + " && " + paykanCmd() + " " + args);
   };
@@ -5027,7 +5031,7 @@ namespace {
 /// lib::mid returns keys' types and declares a subclass of one, lib::m2
 /// makes other instantiations of keys' generic types, and lib::lib2's
 /// template body uses one.  main uses each as a `HashMap`/`HashSet` key or a
-/// `T: Hashable` argument, and so are the instantiations of keys' generic
+/// `T is Hashable` argument, and so are the instantiations of keys' generic
 /// types it makes itself, and as type arguments of bounded generic enums,
 /// keys' and its own, in field types.
 struct ConformanceProject {
@@ -5057,20 +5061,20 @@ fn distinct<T>(x: T) -> unsigned {
   return s.len();
 }
 trait Named { view fn name() -> Str; }
-struct Keyed<K: Hashable> { k: K; }
+struct Keyed<K is Hashable> { k: K; }
 impl Hashable for Keyed<K> { view fn hash() -> int { return self.k.hash(); } }
 class GBox<T> { v: T; }
 impl GBox<T> { fn __init__(v: T) { self.v = move v; } }
 impl Hashable for GBox<T> { view fn hash() -> int { return 3; } }
 impl Named for GBox<T> { view fn name() -> Str { return "box"; } }
-enum Maybe<T: Hashable> { Just(v: T), Nothing }
+enum Maybe<T is Hashable> { Just(v: T), Nothing }
 fn mkKeyed() -> Keyed<int> { return Keyed<int>(7); }
 fn mkBox() -> GBox<int> { return GBox<int>(1); }
 )");
     writeFile(Dir / "lib" / "mid.pkn", R"(import lib::keys;
 fn mk() -> keys::Key { return keys::Key(1, 2); }
 fn mkc() -> keys::CK { return keys::CK(4); }
-class MSub : keys::CK {
+class MSub extn keys::CK {
   view fn equals(other: Obj) -> bool { match other { p: MSub { return p.v == self.v; } _ { return False; } } }
 }
 impl MSub { fn __init__(v: int) { __super__(v); } }
@@ -5093,12 +5097,12 @@ import lib::keys;
 import lib::mid;
 import lib::m2;
 import lib::lib2;
-class Sub : keys::CK {
+class Sub extn keys::CK {
   view fn equals(other: Obj) -> bool { match other { p: Sub { return p.v == self.v; } _ { return False; } } }
 }
 impl Sub { fn __init__(v: int) { __super__(v); } }
-fn h<T: Hashable>(x: view T) -> int { return x.hash(); }
-enum Opt<T: Hashable> { Some(v: T), No }
+fn h<T is Hashable>(x: view T) -> int { return x.hash(); }
+enum Opt<T is Hashable> { Some(v: T), No }
 class Slots { m: keys::Maybe<keys::Key>; o: Opt<keys::CK>; }
 impl Slots {
   fn __init__() {
@@ -5288,7 +5292,7 @@ TEST(Pkm, AConformanceEditRebuildsTheImporter) {
   const std::string v1 =
       "struct Key { a: int; b: int; }\n"
       "impl Key { view fn hash() -> int { return self.a * 31 + self.b; } }\n";
-  const std::string v2 = v1 + "impl Hashable for Key {}\n";
+  const std::string v2 = v1 + "impl Hashable for Key;\n";
   writeFile(dir / "keys.pkn", v1);
   writeFile(dir / "mid.pkn", "import keys;\n"
                              "fn mk() -> keys::Key { return keys::Key(1, 2); "
@@ -5298,7 +5302,7 @@ TEST(Pkm, AConformanceEditRebuildsTheImporter) {
             "import mid;\nfn main() -> int { return mid::mk().hash(); }\n");
   writeFile(dir / "main.pkn",
             "import ::io;\nimport mid;\n"
-            "fn h<T: Hashable>(x: view T) -> int { return x.hash(); }\n"
+            "fn h<T is Hashable>(x: view T) -> int { return x.hash(); }\n"
             "fn main() -> int { io::println(Str(h(mid::mk()))); return 0; "
             "}\n");
   auto paykan = [&](const std::string &args) {
@@ -5362,7 +5366,7 @@ TEST(Pkm, AForgedConformanceIsRejected) {
             "struct Plain { a: int; }\n");
   writeFile(dir / "main.pkn",
             "import keys;\n"
-            "fn h<T: Hashable>(x: view T) -> int { return x.hash(); }\n"
+            "fn h<T is Hashable>(x: view T) -> int { return x.hash(); }\n"
             "fn main() -> int { return h(keys::Key(5)); }\n");
   auto paykan = [&](const std::string &args) {
     return run("cd " + dir.string() + " && " + paykanCmd() + " " + args);
@@ -5435,7 +5439,7 @@ TEST(Pkm, AnInterfaceThatDoesNotMatchItsCodeIsRejected) {
   writeFile(dir / "geo.pkn",
             "class Shape { name: Str; view fn kind() -> Str { return "
             "\"shape\"; } }\n"
-            "class Circle : Shape { r: int; d: int; view fn kind() -> Str { "
+            "class Circle extn Shape { r: int; d: int; view fn kind() -> Str { "
             "return \"circle\"; } }\n"
             "impl Circle { fn __init__(r: int) { __super__(\"c\"); self.r = "
             "r; self.d = 2 * r; } }\n"
@@ -5692,11 +5696,11 @@ TEST(Pkm, AForeignTraitBoundIsReportedOnEveryPath) {
   writeFile(p.Dir / "lib" / "pets.pkn",
             R"(trait Named { view fn name() -> Str; }
 class Dog { view fn name() -> Str { return "Rex"; } }
-impl Named for Dog {}
-fn greet<T: Named>(x: view T) -> Str { return "hello, " + x.name(); }
+impl Named for Dog;
+fn greet<T is Named>(x: view T) -> Str { return "hello, " + x.name(); }
 fn wrap<T>(x: T) -> Str { return greet(Dog()); }
 fn wrapn() -> Str { return greet(Dog()); }
-class Set<K: Hashable> { k: K; }
+class Set<K is Hashable> { k: K; }
 struct _F { a: float; }
 class Holder<T> {
   s: Set<_F>;
@@ -5760,7 +5764,7 @@ impl NBox<T> { fn __init__(v: T) { self.v = move v; } }
 impl Named for NBox<T> { view fn name() -> Str { return self.v.name(); } }
 class SBox<T> { v: T; }
 impl SBox<T> { fn __init__(v: T) { self.v = move v; } }
-impl Showable for SBox<T> {}
+impl Showable for SBox<T>;
 class CK { v: int; }
 impl CK { fn __init__(v: int) { self.v = v; } }
 impl Hashable for CK { view fn hash() -> int { return self.v; } }
@@ -5781,18 +5785,18 @@ impl Hashable for CK { view fn hash() -> int { return self.v; } }
   writeFile(p.Dir / "own.pkn",
             "import lib::gb;\n"
             "trait Named { view fn name() -> Str; }\n"
-            "fn g<T: Named>(x: view T) -> Str { return x.name(); }\n"
+            "fn g<T is Named>(x: view T) -> Str { return x.name(); }\n"
             "fn main() -> int { s = g(gb::Box<Str>(\"s\")); return 0; }\n");
   writeFile(p.Dir / "sub.pkn", "import lib::gb;\n"
-                               "class Sub : gb::CK {}\n"
-                               "impl Hashable for Sub {}\n"
+                               "class Sub extn gb::CK;\n"
+                               "impl Hashable for Sub;\n"
                                "fn main() -> int { return 0; }\n");
   writeFile(p.Dir / "ok.pkn",
             R"(import ::io;
 import lib::gb;
 import lib::mk;
-fn h<T: Hashable>(x: view T) -> int { return x.hash(); }
-class Sub : gb::CK {}
+fn h<T is Hashable>(x: view T) -> int { return x.hash(); }
+class Sub extn gb::CK;
 impl Sub { fn __init__(v: int) { __super__(v); } }
 fn main() -> int {
   io::println(gb::Box<Str>("s").name() + " " + gb::NBox<gb::Box<int>>(gb::Box<int>(1)).name());
@@ -5835,7 +5839,7 @@ TEST(Pkm, ASentClassesGenericSubclassIsReportedOnEveryPath) {
   fs::remove_all(p.Dir);
   writeFile(p.Dir / "lib" / "widgets.pkn",
             R"(class Widget { id: int; }
-class Button<T> : Widget { onClick: T; }
+class Button<T> extn Widget { onClick: T; }
 fn label(w: view Widget) -> int { return w.id; }
 )");
   writeFile(p.Dir / "main.pkn",
@@ -5998,7 +6002,7 @@ impl Tally {
   view fn sum() -> int { return self.hits[0] + self.hits[1] + self.hits[2]; }
 }
 class Slot<T> { v: T; }
-impl Slot<T: Copyable> { view fn get() -> T { return self.v; } }
+impl Slot<T is Copyable> { view fn get() -> T { return self.v; } }
 class Kept<T> { v: mutable T; }
 fn slot(c: atomic int) -> Slot<atomic int> { return Slot<atomic int>(c); }
 fn kept(v: int) -> Kept<atomic int[2]> { return Kept<atomic int[2]>([v; 2]); }
@@ -6026,7 +6030,7 @@ fn main() -> int {
 import lib::cells as c;
 import lib::pool;
 
-class Timed : c::Session {
+class Timed extn c::Session {
   ticks: atomic int;
   fn close(by: atomic int) -> atomic int {
     self.id += 1;
@@ -6128,7 +6132,7 @@ impl Session { fn __deinit__() { self.closed += 1; } }
   writeFile(p.Dir / "main.pkn",
             R"(import ::io;
 import lib::sessions as x;
-class Logged : x::Session { seen: atomic int; }
+class Logged extn x::Session { seen: atomic int; }
 impl Logged { fn __deinit__() { self.seen += self.id; } }
 fn main() -> int {
   n: atomic int = 0;
@@ -6294,10 +6298,10 @@ TEST(Pkm, ErrorResultsAcrossModules) {
             "impl NotFound {\n"
             "  view fn message() -> Str { return \"not found: \" + "
             "self.what; } }\n"
-            "impl Raisable for NotFound {}\n"
-            "class Denied {}\n"
+            "impl Raisable for NotFound;\n"
+            "class Denied;\n"
             "impl Denied { view fn message() -> Str { return \"denied\"; } }\n"
-            "impl Raisable for Denied {}\n"
+            "impl Raisable for Denied;\n"
             "errors FileErrors = NotFound | Denied;\n"
             "fn open(k: int) -> int ! FileErrors {\n"
             "  if k == 1 { raise NotFound(\"x\"); }\n"
@@ -6312,9 +6316,9 @@ TEST(Pkm, ErrorResultsAcrossModules) {
             "  return x;\n}\n");
   writeFile(dir / "main.pkn",
             "import ::io;\nimport files;\n"
-            "class Mine {}\n"
+            "class Mine;\n"
             "impl Mine { view fn message() -> Str { return \"mine\"; } }\n"
-            "impl Raisable for Mine {}\n"
+            "impl Raisable for Mine;\n"
             "fn use(k: int) -> int ! files::Denied | Mine | files::NotFound "
             "{\n"
             "  if k == 9 { raise Mine(); }\n"
@@ -6372,5 +6376,138 @@ TEST(Pkm, ErrorResultsAcrossModules) {
   fs::remove_all(dir / ".paykan_cache");
   const std::string pre = runs("--verbose", "prebuilt");
   EXPECT_TRUE(contains(pre, "module files: prebuilt files.pkm usable")) << pre;
+  fs::remove_all(dir);
+}
+
+// A module whose types declare their traits in their headers
+// (docs/grammar.md section 4): imported from its source, from the cache
+// and prebuilt, it gives the importer what the module written with empty
+// `impl ... for` blocks gives (the same interface and code), and a generic
+// type's list is checked per instance where the importer makes one, from
+// its templates whichever way the module came.
+TEST(Pkm, TraitListsReachAnImporter) {
+  REQUIRE_BACKEND();
+  auto dir = fs::temp_directory_path() / ("pkm_is_" + std::to_string(getpid()));
+  fs::remove_all(dir);
+  const std::string tail =
+      "fn find(n: int) -> int ! NotFound {\n"
+      "  if n == 0 {\n    raise NotFound(404);\n  }\n  return n;\n}\n";
+  writeFile(dir / "shapes.pkn",
+            "trait Named { view fn name() -> Str; }\n"
+            "class IoError is Raisable { code: int; }\n"
+            "impl IoError {\n"
+            "  view fn message() -> Str => \"io \" + Str(self.code);\n}\n"
+            "class NotFound extn IoError;\n"
+            "struct Point is Copyable & Named { x: int; y: int; }\n"
+            "impl Point {\n  view fn name() -> Str => \"point\";\n}\n"
+            "class Node is Cloneable & Named { key: int; }\n"
+            "impl Node {\n"
+            "  view fn name() -> Str => \"node \" + Str(self.key);\n}\n"
+            "class Box<T is Showable> is Named { v: T; }\n"
+            "impl Box<T is Showable> {\n"
+            "  view fn name() -> Str => \"box \" + Str(self.v);\n}\n"
+            "struct Pair<T> is Copyable & Named { a: T; b: T; }\n"
+            "impl Pair<T> {\n  view fn name() -> Str => \"pair\";\n}\n"
+            "enum Color is Copyable & Showable { Red, Green }\n" +
+                tail);
+  writeFile(dir / "blocks" / "shapes.pkn",
+            "trait Named { view fn name() -> Str; }\n"
+            "class IoError { code: int; }\n"
+            "impl Raisable for IoError;\n"
+            "impl IoError {\n"
+            "  view fn message() -> Str => \"io \" + Str(self.code);\n}\n"
+            "class NotFound extn IoError;\n"
+            "struct Point { x: int; y: int; }\n"
+            "impl Named for Point;\n"
+            "impl Point {\n  view fn name() -> Str => \"point\";\n}\n"
+            "class Node { key: int; }\n"
+            "impl Cloneable for Node;\n"
+            "impl Named for Node;\n"
+            "impl Node {\n"
+            "  view fn name() -> Str => \"node \" + Str(self.key);\n}\n"
+            "class Box<T is Showable> { v: T; }\n"
+            "impl Named for Box<T is Showable>;\n"
+            "impl Box<T is Showable> {\n"
+            "  view fn name() -> Str => \"box \" + Str(self.v);\n}\n"
+            "struct Pair<T> { a: T; b: T; }\n"
+            "impl Named for Pair<T>;\n"
+            "impl Pair<T> {\n  view fn name() -> Str => \"pair\";\n}\n"
+            "enum Color { Red, Green }\n" +
+                tail);
+  writeFile(
+      dir / "main.pkn",
+      "import ::io;\nimport shapes;\n"
+      "fn main() -> int {\n"
+      "  let p = shapes::Point(1, 2);\n"
+      "  let q = p;\n"
+      "  let pair = shapes::Pair<int>(1, 2);\n"
+      "  let copy = pair;\n"
+      "  io::println(q.name() + \" \" + shapes::Node(3).clone().name() + "
+      "\" \" + shapes::Box<int>(4).name() + \" \" + copy.name() + \" \" + "
+      "Str(shapes::Color::Green));\n"
+      "  match shapes::find(0) {\n"
+      "    v: int { io::println(Str(v)); }\n"
+      "    e: shapes::NotFound { io::println(e.message()); }\n"
+      "  }\n"
+      "  return 0;\n}\n");
+  writeFile(dir / "bad.pkn", "import shapes;\n"
+                             "fn main() -> int {\n"
+                             "  let pair = shapes::Pair<Str>(\"a\", \"b\");\n"
+                             "  return 0;\n}\n");
+  auto paykan = [&](const std::string &args) {
+    return run("cd " + dir.string() + " && " + paykanCmd() + " " + args);
+  };
+  const std::string expected = "point node 3 box 4 pair Green\nio 404\n";
+  const std::string claim =
+      "shapes.pkn:19:19: error: struct 'Pair<Str>' is not 'Copyable': its "
+      "field 'a' has type 'Str', which is not Copyable";
+  auto source = paykan("--verbose main.pkn");
+  ASSERT_EQ(source.exitCode, 0) << source.out;
+  EXPECT_TRUE(builtFromSource(source.out, "shapes")) << source.out;
+  EXPECT_TRUE(contains(source.out, expected)) << source.out;
+  auto bad = paykan("--check-only bad.pkn");
+  EXPECT_NE(bad.exitCode, 0);
+  EXPECT_TRUE(contains(bad.out, claim)) << bad.out;
+  auto cached = paykan("--verbose main.pkn");
+  ASSERT_EQ(cached.exitCode, 0) << cached.out;
+  EXPECT_TRUE(contains(cached.out,
+                       "module shapes: cache .paykan_cache/shapes.pkm "
+                       "usable"))
+      << cached.out;
+  EXPECT_TRUE(contains(cached.out, expected)) << cached.out;
+  bad = paykan("--check-only bad.pkn");
+  EXPECT_NE(bad.exitCode, 0);
+  EXPECT_TRUE(contains(bad.out, claim)) << bad.out;
+  // The module file has the interface and code of the module written with
+  // blocks.
+  fs::create_directories(dir / "lib");
+  auto made = paykan("--emit-pkm --module-name=shapes -o lib/shapes.pkm "
+                     "shapes.pkn");
+  ASSERT_EQ(made.exitCode, 0) << made.out;
+  made = paykan("--emit-pkm --module-name=shapes -o blocks/shapes.pkm "
+                "blocks/shapes.pkn");
+  ASSERT_EQ(made.exitCode, 0) << made.out;
+  auto hashes = [&](const std::string &file) {
+    std::string out;
+    std::istringstream lines(paykan("pkm dump " + file).out);
+    for (std::string line; std::getline(lines, line);)
+      if (line.starts_with("iface_hash") || line.starts_with("code_hash"))
+        out += line + "\n";
+    return out;
+  };
+  EXPECT_NE(hashes("lib/shapes.pkm"), "");
+  EXPECT_EQ(hashes("lib/shapes.pkm"), hashes("blocks/shapes.pkm"));
+  // Prebuilt, the source gone.
+  fs::remove(dir / "shapes.pkn");
+  fs::remove_all(dir / ".paykan_cache");
+  auto prebuilt = paykan("--verbose --module-path=lib main.pkn");
+  ASSERT_EQ(prebuilt.exitCode, 0) << prebuilt.out;
+  EXPECT_TRUE(
+      contains(prebuilt.out, "module shapes: prebuilt lib/shapes.pkm usable"))
+      << prebuilt.out;
+  EXPECT_TRUE(contains(prebuilt.out, expected)) << prebuilt.out;
+  bad = paykan("--check-only --module-path=lib bad.pkn");
+  EXPECT_NE(bad.exitCode, 0);
+  EXPECT_TRUE(contains(bad.out, claim)) << bad.out;
   fs::remove_all(dir);
 }

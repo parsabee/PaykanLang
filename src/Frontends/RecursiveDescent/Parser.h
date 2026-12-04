@@ -158,8 +158,18 @@ private:
 
   // -- Error recovery
   void skipToTopLevelBoundary();
+  // A member's or a statement's skip steps over a declaration that may end
+  // in `;` in place of its body (atBodilessDeclStart) whole, so that a body
+  // left unclosed before `class B extn A;` reports one error, as it does
+  // before `class B extn A { ... }`.  The loop that calls it then leaves
+  // such a declaration's first token for the skip to consume.
   void skipToMemberBoundary();
   void skipToStatementBoundary();
+  /// At `class`, `trait` or a block's `impl`: a declaration that may
+  /// end in `;` in place of its body.
+  bool atBodilessDeclStart();
+  /// At the start of such a declaration, or just after its `impl`.
+  bool inBodilessDecl();
   /// Inside a block whose '{' was consumed: skip through its matching '}'.
   void skipPastMatchingBrace();
   /// After an if-statement's block: skip the `elif` and `else` branches
@@ -184,6 +194,27 @@ private:
   ast::ErrorSetDecl *parseErrorsDecl();
   /// At `errors IDENT =`: an `errors` declaration starts here.
   bool atErrorsDecl();
+  /// At the word `is`: in a type declaration's header it starts the list
+  /// of the traits the type declares (`class B extn A is Named { ... }`),
+  /// and after a type parameter's name its bounds (`<T is Named>`).  It is
+  /// an identifier everywhere else.
+  bool atWordIs();
+  /// `is Trait & Trait<Arg>...` into @p out (at `is`).
+  bool parseTraitList(std::vector<ast::Type *> &out);
+  /// At the word `extn`: in a class's header, after its name and type
+  /// parameters, it names the superclass (`class B extn A { ... }`).  It
+  /// is an identifier everywhere else.
+  bool atWordExtends();
+  /// `extn lib::A`: the superclass's name, module path and all, into
+  /// @p out (at `extn`).
+  bool parseSuperclass(std::string &out);
+  /// At the word `impl`, where a declaration starts: it starts a block
+  /// that adds methods or a trait to a type (`impl Dog { ... }`,
+  /// `impl Named for Dog { ... }`).  It is an identifier everywhere
+  /// else.  With @p strict, only when a type's name or `!` follows, as
+  /// error recovery wants it: a broken declaration's parameter or field
+  /// named `impl` is no block.
+  bool atWordImpl(bool strict = false);
   /// Where a function is declared, which decides what follows its signature.
   enum class FuncKind {
     Free,        ///< a top-level `fn`: a body
@@ -197,7 +228,8 @@ private:
     StaticFn, ///< an `impl` block's `static fn`: a body
   };
   ast::FuncDecl *parseFuncDecl(FuncKind kind = FuncKind::Free);
-  /// Type parameters and, given @p bounds, their bounds (`T: Showable + Eq`).
+  /// Type parameters and, given @p bounds, their bounds (`T is Showable
+  /// & Eq`).
   bool parseTypeParamList(std::vector<const std::string *> &out,
                           ast::TypeParamBounds *bounds);
   /// @p untyped: null when a parameter may leave out its type (a named

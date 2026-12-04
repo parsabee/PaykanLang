@@ -46,7 +46,8 @@ enum Code {
 }
 
 /// An error: what went wrong, and a message saying more, when there is one.
-struct Status {
+/// A `Status` is an error a function may raise (`-> T ! err::Status`).
+struct Status is Raisable {
   code: Code;
   msg: Str?;
 }
@@ -62,9 +63,6 @@ impl Status {
     }
   }
 }
-
-/// A `Status` is an error a function may raise (`-> T ! err::Status`).
-impl Raisable for Status {}
 
 /// No error.
 fn none() -> Status {

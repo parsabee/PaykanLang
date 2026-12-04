@@ -651,7 +651,7 @@ ast::StructType *Sema::instantiateStruct(const std::string &name,
   const size_t late = LateImpls.size();
   if (auto it = TemplateImpls.find(tmpl); it != TemplateImpls.end())
     for (auto *im : it->second) {
-      // A block bounded on its parameters (`impl List<T: Cloneable>`) joins
+      // A block bounded on its parameters (`impl List<T is Cloneable>`) joins
       // only the instances whose arguments meet the bounds (#369): now, or
       // once what the bounds ask can be told (joinLateImpls).  One that
       // lays the type out joins now if they hold already.
@@ -888,6 +888,14 @@ ast::EnumType *Sema::instantiateEnum(const std::string &name,
       }
   }
   HalfMade.erase(et);
+  // Its template's `is` list, of this instance: reported at the entries,
+  // the instance is made all the same (as a class's whose block fails).
+  if (ok) {
+    Subst params;
+    for (size_t i = 0; i < args.size(); ++i)
+      params[*tmpl->getTypeParams()[i]] = args[i];
+    noteEnumTraits(tmpl, et, std::move(params));
+  }
   making.reset();
   InstantiatingTemplates.pop_back();
   InstantiationStack.pop_back();

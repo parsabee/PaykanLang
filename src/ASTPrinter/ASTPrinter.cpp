@@ -66,13 +66,19 @@ ASTPrinter::ASTPrinter(std::ostream &os) : OS(os) {}
 void ASTPrinter::visitTranslationUnit(TranslationUnit *node) {
   header("TranslationUnit", node);
   OS << "\n";
+  // The blocks an `is` list stands for are its declaration's, which shows
+  // the list (Sema adds them).
+  std::vector<ImplDecl *> listed;
+  for (auto *im : node->getImplDecls())
+    if (!im->isListEntry())
+      listed.push_back(im);
   size_t total =
       node->getImports().size() + node->getEnumDecls().size() +
       node->getGenericEnumDecls().size() +
       node->getGenericStructDecls().size() + node->getStructDecls().size() +
       node->getClassDecls().size() + node->getFuncDecls().size() +
       node->getGenericClassDecls().size() + node->getGenericFuncDecls().size() +
-      node->getTraitDecls().size() + node->getImplDecls().size() +
+      node->getTraitDecls().size() + listed.size() +
       node->getErrorSetDecls().size();
   size_t idx = 0;
   for (auto *imp : node->getImports()) {
@@ -130,14 +136,15 @@ void ASTPrinter::visitTranslationUnit(TranslationUnit *node) {
     ChildScope cs(*this, idx == total);
     visitTraitDecl(tr);
   }
-  for (auto *im : node->getImplDecls()) {
+  for (auto *im : listed) {
     ++idx;
     ChildScope cs(*this, idx == total);
     visitImplDecl(im);
   }
 }
 
-// Render `<T: Showable + Eq, U>` for a generic declaration's type parameters.
+// Render `<T is Showable & Eq, U>` for a generic declaration's type
+// parameters.
 static void printTypeParams(std::ostream &os,
                             const std::vector<const std::string *> &params,
                             const TypeParamBounds &bounds = {}) {
@@ -148,9 +155,15 @@ static void printTypeParams(std::ostream &os,
     os << (i ? ", " : "") << *params[i];
     if (i < bounds.size())
       for (size_t j = 0; j < bounds[i].size(); ++j)
-        os << (j ? " + " : ": ") << typeName(bounds[i][j]);
+        os << (j ? " & " : " is ") << typeName(bounds[i][j]);
   }
   os << ">";
+}
+
+// Render ` is Named & Into<int>` for a declaration's `is` list.
+static void printTraitList(std::ostream &os, const std::vector<Type *> &list) {
+  for (size_t i = 0; i < list.size(); ++i)
+    os << (i ? " & " : " is ") << typeName(list[i]);
 }
 
 // -- Statements
@@ -470,7 +483,7 @@ void ASTPrinter::visitClassType(ClassType *node) {
   header("ClassType", node);
   OS << " '" << node->getName() << "'";
   if (node->getSuperClass())
-    OS << " : '" << node->getSuperClass()->getName() << "'";
+    OS << " extn '" << node->getSuperClass()->getName() << "'";
   OS << "\n";
 }
 
@@ -789,7 +802,8 @@ void ASTPrinter::visitClassDecl(ClassDecl *node) {
   if (node->isFinal())
     OS << " final";
   if (node->hasSuperClass())
-    OS << " : " << node->getSuperClassName();
+    OS << " extn " << node->getSuperClassName();
+  printTraitList(OS, node->getTraits());
   OS << "\n";
   size_t total = node->getNumFields() + node->getNumMethods();
   size_t idx = 0;
@@ -809,6 +823,7 @@ void ASTPrinter::visitStructDecl(StructDecl *node) {
   header("StructDecl", node);
   OS << " '" << node->getName() << "'";
   printTypeParams(OS, node->getTypeParams(), node->getTypeParamBounds());
+  printTraitList(OS, node->getTraits());
   OS << "\n";
   size_t total = node->getNumFields() + node->getMethods().size();
   size_t idx = 0;
@@ -833,7 +848,7 @@ void ASTPrinter::visitImplDecl(ImplDecl *node) {
   printTypeParams(OS, node->getTypeParams());
   for (size_t i = 0; i < node->getTypeParamBounds().size(); ++i)
     for (Type *b : node->getTypeParamBounds()[i])
-      OS << " " << *node->getTypeParams()[i] << ": '" << typeName(b) << "'";
+      OS << " " << *node->getTypeParams()[i] << " is '" << typeName(b) << "'";
   OS << "\n";
   const auto &methods = node->getMethods();
   for (size_t i = 0; i < methods.size(); ++i) {
@@ -858,6 +873,7 @@ void ASTPrinter::visitEnumDecl(EnumDecl *node) {
   header("EnumDecl", node);
   OS << " '" << node->getName() << "'";
   printTypeParams(OS, node->getTypeParams(), node->getTypeParamBounds());
+  printTraitList(OS, node->getTraits());
   OS << " {";
   // `B(x, y)` for a variant with fields; the fields follow as children.
   size_t total = 0;

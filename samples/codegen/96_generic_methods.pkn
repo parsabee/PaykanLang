@@ -41,7 +41,7 @@ impl Shape {
   }
 }
 
-class Square : Shape {
+class Square extn Shape {
   side: float;
   view fn area() -> float { return self.side * self.side; }
 }
@@ -65,12 +65,12 @@ impl Tally {
 }
 
 // Two type parameters, for calls that write both out.
-fn pick<A: Showable, B: Showable>(a: view A, b: view B) -> Str {
+fn pick<A is Showable, B is Showable>(a: view A, b: view B) -> Str {
   return a.toString() + b.toString();
 }
 
 impl Tally {
-  view fn pair<A: Showable, B: Showable>(a: view A, b: view B) -> Str {
+  view fn pair<A is Showable, B is Showable>(a: view A, b: view B) -> Str {
     return a.toString() + "/" + b.toString() + "/" + Str(self.n);
   }
 }

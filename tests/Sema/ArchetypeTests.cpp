@@ -4,7 +4,7 @@
 // docs/language/13-generics.md, "The archetype check";
 // src/Sema/SemaArchetypes.cpp).  Each template of a module is checked once
 // more with a move-only class for each type parameter without bounds: a
-// copy of one is a missing `T: Copyable`, reported at the template whether
+// copy of one is a missing `T is Copyable`, reported at the template whether
 // or not an instance asks for it.
 
 #include "TestUtils.h"
@@ -43,7 +43,7 @@ void expectCopiesAt(const char *src, const char *param,
   EXPECT_EQ(r.ErrorCount, at.size()) << src << r.Diagnostics;
   const std::string copy = std::string(": error: '") + param +
                            "' is not 'Copyable': declare '" + param +
-                           ": Copyable' to copy it";
+                           " is Copyable' to copy it";
   for (const char *a : at)
     EXPECT_NE(r.Diagnostics.find(a + copy), std::string::npos)
         << a << "\n"
@@ -53,13 +53,13 @@ void expectCopiesAt(const char *src, const char *param,
 } // namespace
 
 // A copy of an unbounded `T` is reported at the template, unused or used
-// only with `int`, which an instance would never show; `T: Copyable`
+// only with `int`, which an instance would never show; `T is Copyable`
 // allows it.
 TEST(Archetype, ACopyOfAnUnboundedParameterIsReportedAtTheTemplate) {
   auto unused = semaCheck(R"(fn dup<T>(x: T) -> (T, T) { return (x, x); }
 fn main() -> int { return 0; }
 )");
-  expectErrors(unused, {":1:37: error: 'T' is not 'Copyable': declare 'T: "
+  expectErrors(unused, {":1:37: error: 'T' is not 'Copyable': declare 'T is "
                         "Copyable' to copy it",
                         ":1:40: error: 'T' is not 'Copyable'"});
   EXPECT_EQ(unused.Diagnostics.find("in instantiation of"), std::string::npos)
@@ -69,7 +69,7 @@ fn main() -> int { let p = dup(1); return p.0; }
 )");
   expectErrors(withInt, {":1:37: error: 'T' is not 'Copyable'"});
   auto bounded =
-      semaCheck(R"(fn dup<T: Copyable>(x: T) -> (T, T) { return (x, x); }
+      semaCheck(R"(fn dup<T is Copyable>(x: T) -> (T, T) { return (x, x); }
 fn main() -> int { let p = dup(1); return p.0; }
 )");
   EXPECT_TRUE(bounded.Ok) << bounded.Diagnostics;
@@ -109,32 +109,34 @@ impl R<U> { view fn peek() -> U { return self.v; } }
 fn main() -> int { return 0; }
 )");
   expectErrors(
-      r, {":1:50: error: 'T' is not 'Copyable': declare 'T: Copyable' to "
-          "return a copy, or put the method in 'impl Box<T: Copyable>'",
-          ":3:41: error: 'T' is not 'Copyable': declare 'T: Copyable' to "
-          "return a copy",
-          ":4:38: error: 'T' is not 'Copyable': declare 'T: Copyable' to copy "
-          "it",
-          ":6:44: error: 'T' is not 'Copyable': declare 'T: Copyable' to pass "
-          "a copy",
-          ":8:42: error: 'U' is not 'Copyable': declare 'U: Copyable' to "
-          "return a copy, or put the method in 'impl R<U: Copyable>'"});
+      r,
+      {":1:50: error: 'T' is not 'Copyable': declare 'T is Copyable' to "
+       "return a copy, or put the method in 'impl Box<T is Copyable>'",
+       ":3:41: error: 'T' is not 'Copyable': declare 'T is Copyable' to "
+       "return a copy",
+       ":4:38: error: 'T' is not 'Copyable': declare 'T is Copyable' to copy "
+       "it",
+       ":6:44: error: 'T' is not 'Copyable': declare 'T is Copyable' to pass "
+       "a copy",
+       ":8:42: error: 'U' is not 'Copyable': declare 'U is Copyable' to "
+       "return a copy, or put the method in 'impl R<U is Copyable>'"});
   auto fine = semaCheck(R"(class Box<T> { v: T; }
 impl Box<T> { fn __init__(v: T) { self.v = move v; } }
-impl Box<T: Copyable> { view fn get() -> T { return self.v; } }
+impl Box<T is Copyable> { view fn get() -> T { return self.v; } }
 fn main() -> int { let b = Box<int>(1); return b.get(); }
 )");
   EXPECT_TRUE(fine.Ok) << fine.Diagnostics;
 }
 
-// A template handing an unbounded `T` to one that needs `T: Copyable`
+// A template handing an unbounded `T` to one that needs `T is Copyable`
 // misses the bound too.
 TEST(Archetype, AnUnboundedParameterForACopyableOneIsReported) {
-  auto r = semaCheck(R"(fn twice<T: Copyable>(x: T) -> (T, T) { return (x, x); }
+  auto r =
+      semaCheck(R"(fn twice<T is Copyable>(x: T) -> (T, T) { return (x, x); }
 fn both<T>(x: T) -> (T, T) { return twice(move x); }
 fn main() -> int { let p = both(1); return p.0; }
 )");
-  expectErrors(r, {":2:37: error: 'T' is not 'Copyable': declare 'T: "
+  expectErrors(r, {":2:37: error: 'T' is not 'Copyable': declare 'T is "
                    "Copyable' for 'twice', which needs it"});
 }
 
@@ -162,7 +164,7 @@ fn main() -> int { return nothing; }
 // A parameter bounded `Copyable` takes a type meeting its bounds, whose
 // copies are fine; the others are archetypes.
 TEST(Archetype, ACopyableParameterTakesAStandIn) {
-  auto r = semaCheck(R"(fn pair<K: Copyable, V>(k: K, v: V) -> (K, K, V, V) {
+  auto r = semaCheck(R"(fn pair<K is Copyable, V>(k: K, v: V) -> (K, K, V, V) {
   return (k, k, v, v);
 }
 fn main() -> int { return 0; }
@@ -188,13 +190,13 @@ fn main() -> int { return 0; }
 
 // In a template's code a `view` of a type argument's Copyable form is
 // copied as the argument is (#368): T = `shared mutable Node` meets
-// `T: Copyable`, and its copy is the same object.
+// `T is Copyable`, and its copy is the same object.
 TEST(Archetype, ACopyableArgumentsFormIsCopiedOutOfABorrow) {
   auto r = semaCheck(R"(class Node { v: int; }
-class Box<T: Copyable> { v: T; view fn get() -> T { return self.v; } }
-impl Box<T: Copyable> { fn __init__(v: T) { self.v = move v; } }
-fn first<T: Copyable>(xs: view T[]) -> T { return xs[0]; }
-fn keep<T: Copyable>(x: view T) -> T { let k = x; return k; }
+class Box<T is Copyable> { v: T; view fn get() -> T { return self.v; } }
+impl Box<T is Copyable> { fn __init__(v: T) { self.v = move v; } }
+fn first<T is Copyable>(xs: view T[]) -> T { return xs[0]; }
+fn keep<T is Copyable>(x: view T) -> T { let k = x; return k; }
 fn main() -> int {
   s: shared mutable Node = Node(1);
   let b = Box<shared mutable Node>(s);
@@ -207,7 +209,7 @@ fn main() -> int {
 )");
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
   auto unique = semaCheck(R"(class Node { v: int; }
-fn keep<T: Copyable>(x: view T) -> T { let k = x; return k; }
+fn keep<T is Copyable>(x: view T) -> T { let k = x; return k; }
 fn main() -> int { let k = keep<Node>(Node(1)); return 0; }
 )");
   expectErrors(unique, {"'Node' does not implement trait 'Copyable'"});
@@ -272,7 +274,7 @@ impl R<U> {
   fn __init__(v: U) { self.v = move v; }
   view fn mk() -> (U) -> (U, U) { return fn(x: U) -> (U, U) => (x, x); }
 }
-class Needs<X: Copyable> { x: X; }
+class Needs<X is Copyable> { x: X; }
 class Holder<B> { n: Needs<B>?; }
 fn sig<A, B>(x: Needs<B>?) -> int { return 0; }
 fn three<T>(v: T) -> T[3] { return [v; 3]; }
@@ -286,22 +288,23 @@ impl Peek for Cell<T> { view fn peek() -> int { let c = self.v; return 0; } }
 fn main() -> int { return 0; }
 )");
   expectErrors(
-      r, {":4:65: error: 'U' is not 'Copyable': declare 'U: Copyable' to copy "
-          "it, or put the method in 'impl R<U: Copyable>'",
-          ":7:19: error: 'B' is not 'Copyable': declare 'B: Copyable' for "
-          "'Needs', which needs it",
-          ":8:14: error: 'B' is not 'Copyable': declare 'B: Copyable' for "
-          "'Needs', which needs it",
-          ":9:37: error: 'T' is not 'Copyable': declare 'T: Copyable' to "
-          "repeat it",
-          ":10:62: error: 'T' is not 'Copyable': declare 'T: Copyable' to "
-          "capture it",
-          ":12:17: error: parameter 'x' takes any type, which may not be "
-          "'Copyable': write its type, 'x: T' with 'T: Copyable', to copy it",
-          "error: 'B' is not 'Copyable': declare 'B: Copyable' to copy it, or "
-          "put the method in 'impl Pair<A, B: Copyable>'",
-          ":16:57: error: 'T' is not 'Copyable': declare 'T: Copyable' to copy "
-          "it\n"});
+      r,
+      {":4:65: error: 'U' is not 'Copyable': declare 'U is Copyable' to copy "
+       "it, or put the method in 'impl R<U is Copyable>'",
+       ":7:19: error: 'B' is not 'Copyable': declare 'B is Copyable' for "
+       "'Needs', which needs it",
+       ":8:14: error: 'B' is not 'Copyable': declare 'B is Copyable' for "
+       "'Needs', which needs it",
+       ":9:37: error: 'T' is not 'Copyable': declare 'T is Copyable' to "
+       "repeat it",
+       ":10:62: error: 'T' is not 'Copyable': declare 'T is Copyable' to "
+       "capture it",
+       ":12:17: error: parameter 'x' takes any type, which may not be "
+       "'Copyable': write its type, 'x: T' with 'T is Copyable', to copy it",
+       "error: 'B' is not 'Copyable': declare 'B is Copyable' to copy it, or "
+       "put the method in 'impl Pair<A, B is Copyable>'",
+       ":16:57: error: 'T' is not 'Copyable': declare 'T is Copyable' to copy "
+       "it\n"});
 }
 
 // An unconditional derived `clone` is every T's that has one: an archetype
@@ -311,12 +314,12 @@ TEST(Archetype, ATemplateIsCheckedWhateverItsStandIns) {
   auto r =
       semaCheck(R"(class Box<T> { v: T; view fn get() -> T { return self.v; } }
 impl Box<T> { fn __init__(v: T) { self.v = move v; } }
-impl Cloneable for Box<T> {}
-fn keys<K: Hashable, V>(k: shared K, v: V) -> (V, V) { return (v, v); }
+impl Cloneable for Box<T>;
+fn keys<K is Hashable, V>(k: shared K, v: V) -> (V, V) { return (v, v); }
 fn main() -> int { return 0; }
 )");
   expectErrors(r, {":1:50: error: 'T' is not 'Copyable'",
-                   ":4:64: error: 'V' is not 'Copyable'"});
+                   ":4:66: error: 'V' is not 'Copyable'"});
 }
 
 // The check leaves nothing behind: an unused template's methods get no
@@ -336,7 +339,7 @@ fn main() -> int { return 0; }
   EXPECT_EQ(unused.Diagnostics.find("never changes"), std::string::npos)
       << unused.Diagnostics;
   auto shared = semaCheck(R"(class Node { k: int; }
-class Box<T: Copyable> { v: T; fn get() -> T { return self.v; } }
+class Box<T is Copyable> { v: T; fn get() -> T { return self.v; } }
 impl Box<T> { fn __init__(v: T) { self.v = move v; } }
 fn main() -> int {
   s: shared mutable Node = Node(1);
@@ -349,7 +352,7 @@ fn main() -> int {
   EXPECT_EQ(shared.Diagnostics.find("never changes"), std::string::npos)
       << shared.Diagnostics;
   auto joined = semaCheck(R"(class Node { v: int; }
-fn keep<T: Copyable>(c: bool, x: view T, u: view Node) -> T {
+fn keep<T is Copyable>(c: bool, x: view T, u: view Node) -> T {
   let k = if c then u else x;
   return k;
 }
@@ -385,13 +388,13 @@ impl Box<T> {
   static fn twice(x: T) -> (T, T) { return (x, x); }
 }
 fn f<B>(h: Holder<B>) -> int { return 0; }
-class Needs<X: Copyable> { x: X; }
+class Needs<X is Copyable> { x: X; }
 class Holder<B> { n: Needs<B>?; }
 impl Holder<C> { fn ret() -> Needs<C>? { return None; } }
 class R<T> { v: T; }
 impl R<U> { static fn mk() -> (U) -> (U, U) { return fn(x: U) -> (U, U) => (x, x); } }
 class Pair<A, B> { a: A; b: B; }
-impl Pair<A: Copyable, B> { view fn dupB() -> (B, B) { return (self.b, self.b); } }
+impl Pair<A is Copyable, B> { view fn dupB() -> (B, B) { return (self.b, self.b); } }
 struct P<T> { v: T?; n: int; }
 impl Cloneable for P<T> { view fn clone() -> P<T> { return P<T>(None, self.n); } }
 impl P<T> { fn dup() -> (T?, T?) { return (self.v, self.v); } }
@@ -399,21 +402,22 @@ enum E<T> { A(n: Needs<T>?), Z }
 fn main() -> int { return 0; }
 )");
   expectErrors(
-      r, {":4:45: error: 'T' is not 'Copyable': declare 'T: Copyable' to copy "
-          "it, or put the method in 'impl Box<T: Copyable>'",
-          ":8:19: error: 'B' is not 'Copyable': declare 'B: Copyable' for "
-          "'Needs', which needs it",
-          ":9:18: error: 'C' is not 'Copyable': declare 'C: Copyable' for "
-          "'Needs', which needs it, or put the method in 'impl Holder<C: "
-          "Copyable>'",
-          ":11:77: error: 'U' is not 'Copyable': declare 'U: Copyable' to copy "
-          "it, or put the method in 'impl R<U: Copyable>'",
-          ":13:64: error: 'B' is not 'Copyable': declare 'B: Copyable' to copy "
-          "it, or put the method in 'impl Pair<A: Copyable, B: Copyable>'",
-          ":16:44: error: 'T' is not 'Copyable': declare 'T: Copyable' to copy "
-          "it, or put the method in 'impl P<T: Copyable>'",
-          ":17:15: error: 'T' is not 'Copyable': declare 'T: Copyable' for "
-          "'Needs', which needs it"});
+      r,
+      {":4:45: error: 'T' is not 'Copyable': declare 'T is Copyable' to copy "
+       "it, or put the method in 'impl Box<T is Copyable>'",
+       ":8:19: error: 'B' is not 'Copyable': declare 'B is Copyable' for "
+       "'Needs', which needs it",
+       ":9:18: error: 'C' is not 'Copyable': declare 'C is Copyable' for "
+       "'Needs', which needs it, or put the method in 'impl Holder<C is "
+       "Copyable>'",
+       ":11:77: error: 'U' is not 'Copyable': declare 'U is Copyable' to copy "
+       "it, or put the method in 'impl R<U is Copyable>'",
+       ":13:66: error: 'B' is not 'Copyable': declare 'B is Copyable' to copy "
+       "it, or put the method in 'impl Pair<A is Copyable, B is Copyable>'",
+       ":16:44: error: 'T' is not 'Copyable': declare 'T is Copyable' to copy "
+       "it, or put the method in 'impl P<T is Copyable>'",
+       ":17:15: error: 'T' is not 'Copyable': declare 'T is Copyable' for "
+       "'Needs', which needs it"});
 }
 
 // A parameter bounded by another trait is an archetype too, which meets
@@ -422,18 +426,19 @@ fn main() -> int { return 0; }
 // names the template leaves free, one each.
 TEST(Archetype, ABoundOtherThanCopyableIsAnArchetypes) {
   auto r = semaCheck(R"(import ::collections as cl;
-fn pair<K: Hashable, V>(k: K, v: V) -> (K, K) { return (k, k); }
+fn pair<K is Hashable, V>(k: K, v: V) -> (K, K) { return (k, k); }
 fn lookup<K, V>(m: view cl::HashMap<K, V>, k: view K) -> V { return m.at(k); }
 fn f<T>(x: T, y) => (y, y, move x);
 fn main() -> int { return 0; }
 )");
   expectErrors(
-      r, {":2:57: error: 'K' is not 'Copyable': declare 'K: Copyable' to copy "
-          "it",
-          ":3:69: error: 'V' is not 'Copyable': declare 'V: Copyable' to "
-          "return a copy",
-          ":4:22: error: parameter 'y' takes any type, which may not be "
-          "'Copyable': write its type, 'y: U' with 'U: Copyable', to copy it"});
+      r,
+      {":2:59: error: 'K' is not 'Copyable': declare 'K is Copyable' to copy "
+       "it",
+       ":3:69: error: 'V' is not 'Copyable': declare 'V is Copyable' to "
+       "return a copy",
+       ":4:22: error: parameter 'y' takes any type, which may not be "
+       "'Copyable': write its type, 'y: U' with 'U is Copyable', to copy it"});
 }
 
 // The conditionals the copy rule meets more than once: one error for one
@@ -453,7 +458,7 @@ fn main() -> int { return m(Node(1), True, False) + n([Node(1), Node(2)], True);
   auto view = semaCheck(R"(class Node { v: int; }
 class Holder { n: Node; view fn peek() -> view Node { return self.n; } }
 impl Holder { fn __init__() { self.n = Node(1); } }
-fn keep<T: Copyable>(c: bool, x: view T, h: view Holder) -> T? {
+fn keep<T is Copyable>(c: bool, x: view T, h: view Holder) -> T? {
   match if c then h.peek() else x {
     k: Node { return k; }
     _ { return None; }
@@ -469,7 +474,7 @@ fn main() -> int {
   expectErrors(view, {"'k' binds part of a conditional whose branches have "
                       "two forms, 'shared mutable Node' and 'Node'"});
   auto clone = semaCheck(R"(class Node { v: int; }
-fn keep<T: Copyable>(c: bool, x: view T, u: view Node) -> T {
+fn keep<T is Copyable>(c: bool, x: view T, u: view Node) -> T {
   return (if c then u else x).clone();
 }
 fn main() -> int {
@@ -487,28 +492,28 @@ fn main() -> int {
 // `Cloneable` bound gives (another archetype, whose copies are its own),
 // and a `shared K` stand-in for a `Copyable` parameter.
 TEST(Archetype, AnArchetypeIsWhatItStandsForInEveryPart) {
-  auto r = semaCheck(R"(class Box<T: Cloneable> { v: T?; }
+  auto r = semaCheck(R"(class Box<T is Cloneable> { v: T?; }
 impl Box<T> { fn __init__(v: T) { self.v = move v; } }
-impl Cloneable for Box<T> {}
+impl Cloneable for Box<T>;
 impl Box<T> { fn dup(x: T) -> (T, T) { return (x, x); } }
-class Need<U: Hashable> { u: U; }
-fn f<T: Hashable>(n: view Need<shared T>, x: T) -> (T, T) { return (x, x); }
-fn g<T: Cloneable>(xs: view T[]) -> (T, T) { let c = xs[0].clone(); return (c, c); }
-fn keys<K: Hashable + Copyable, V>(k: shared K, v: V) -> (V, V) { return (v, v); }
+class Need<U is Hashable> { u: U; }
+fn f<T is Hashable>(n: view Need<shared T>, x: T) -> (T, T) { return (x, x); }
+fn g<T is Cloneable>(xs: view T[]) -> (T, T) { let c = xs[0].clone(); return (c, c); }
+fn keys<K is Hashable & Copyable, V>(k: shared K, v: V) -> (V, V) { return (v, v); }
 fn main() -> int { return 0; }
 )");
   expectErrors(r, {":4:48: error: 'T' is not 'Copyable'",
-                   ":6:69: error: 'T' is not "
+                   ":6:71: error: 'T' is not "
                    "'Copyable'",
-                   ":7:77: error: 'T' is not 'Copyable'",
-                   ":8:75: error: 'V' is not 'Copyable'"});
+                   ":7:79: error: 'T' is not 'Copyable'",
+                   ":8:77: error: 'V' is not 'Copyable'"});
 }
 
 // An `impl` block's names are its own methods': another template's instance
 // made from one's signature, and an inferred body checked from one's body,
 // are in their own template's names, a field with no method hint.
 TEST(Archetype, AnImplBlocksNamesStayInIt) {
-  auto r = semaCheck(R"(class Needs<X: Copyable> { x: X; }
+  auto r = semaCheck(R"(class Needs<X is Copyable> { x: X; }
 class R<B, C> { v: B; c: C; }
 impl R<Q, P> { fn mk() -> Holder<Q, P>? { return None; } }
 class Holder<B, C> { n: Needs<B>?; c: C; }
@@ -524,11 +529,12 @@ impl Box<T> {
 }
 fn main() -> int { return 0; }
 )");
-  expectErrors(r, {":4:22: error: 'B' is not 'Copyable': declare 'B: Copyable' "
-                   "for 'Needs', which needs it\n",
-                   ":13:27: error: 'T' is not 'Copyable': declare 'T: "
-                   "Copyable' to copy it, or put the method in 'impl Box<T: "
-                   "Copyable>'"});
+  expectErrors(r,
+               {":4:22: error: 'B' is not 'Copyable': declare 'B is Copyable' "
+                "for 'Needs', which needs it\n",
+                ":13:27: error: 'T' is not 'Copyable': declare 'T is "
+                "Copyable' to copy it, or put the method in 'impl Box<T is "
+                "Copyable>'"});
   EXPECT_EQ(count(r.Diagnostics, "'B' is not"), 1u) << r.Diagnostics;
   EXPECT_EQ(r.Diagnostics.find("'Q' is not"), std::string::npos)
       << r.Diagnostics;
@@ -550,7 +556,7 @@ fn main() -> int {
 )");
   expectErrors(temps, {"cannot store a 'shared mutable Node' in variable 'n'"});
   auto forms = semaCheck(R"(class Node { v: int; }
-fn f<T: Copyable, U>(c: bool, t: view T, u: view U) -> T {
+fn f<T is Copyable, U>(c: bool, t: view T, u: view U) -> T {
   return (if c then t else u).clone();
 }
 fn main() -> int {
@@ -562,7 +568,7 @@ fn main() -> int {
 )");
   expectErrors(forms, {"class 'Node' is not Cloneable"});
   auto self = semaCheck(R"(class Node { k: int; }
-class Box<T: Copyable> {
+class Box<T is Copyable> {
   v: T;
   fn get(c: bool, x: view T) -> T { let k = if c then x else self.v; return k; }
 }
@@ -584,8 +590,8 @@ fn main() -> int {
 // class, or a unique part of `self`, is not it.
 TEST(Archetype, AViewResultOfAnArgumentsFormLendsThatForm) {
   auto r = semaCheck(R"(class Node { id: int; }
-fn pick<T: Copyable>(x: view T, y: view Node) -> view T { return y; }
-class Box<T: Copyable> { v: T; other: Node; view fn peek() -> view T { return self.other; } }
+fn pick<T is Copyable>(x: view T, y: view Node) -> view T { return y; }
+class Box<T is Copyable> { v: T; other: Node; view fn peek() -> view T { return self.other; } }
 impl Box<T> { fn __init__(v: T) { self.v = move v; self.other = Node(2); } }
 fn main() -> int {
   s: shared mutable Node = Node(1);
@@ -596,13 +602,13 @@ fn main() -> int {
 }
 )");
   expectErrors(r,
-               {":2:66: error: a 'view' result of a type argument's form "
+               {":2:68: error: a 'view' result of a type argument's form "
                 "is held as 'shared mutable Node', but what it returns is held "
                 "as 'Node'",
-                ":3:79: error: a 'view' result of a type argument's form"});
+                ":3:81: error: a 'view' result of a type argument's form"});
   auto fine = semaCheck(R"(class Node { id: int; }
-fn pick<T: Copyable>(x: view T, y: view T) -> view T { return y; }
-class Box<T: Copyable> { v: T; view fn peek() -> view T { return self.v; } }
+fn pick<T is Copyable>(x: view T, y: view T) -> view T { return y; }
+class Box<T is Copyable> { v: T; view fn peek() -> view T { return self.v; } }
 impl Box<T> { fn __init__(v: T) { self.v = move v; } }
 fn main() -> int {
   s: shared mutable Node = Node(1);
@@ -662,7 +668,7 @@ fn main() -> int { return 0; }
                  "T", {":3:63", ":3:66"});
   expectCopiesAt(R"(import ::memory as mem;
 fn Box<T>(x: T) -> T { return x; }
-class Holder<T: ValueType> { b: mem::Box<T>; }
+class Holder<T is ValueType> { b: mem::Box<T>; }
 impl Holder<T> { view fn dup(x: T) -> (T, T) { return (x, x); } }
 fn main() -> int { return 0; }
 )",
@@ -703,14 +709,14 @@ TEST(Archetype, AStandInNamedLikeOneOfTheProgramsInstancesIsTheChecks) {
   // In a signature, with no `shared Str` to try (`ValueType`).
   expectCopiesAt(R"(import ::result as res;
 fn Result<T, E>(x: T, e: E) -> T { return x; }
-fn other<T: Copyable + ValueType, U>(r: view res::Result<T, int>, u: U) -> (U, U) { return (u, u); }
+fn other<T is Copyable & ValueType, U>(r: view res::Result<T, int>, u: U) -> (U, U) { return (u, u); }
 fn main() -> int { return Result<int, int>(1, 2); }
 )",
-                 "U", {":3:93", ":3:96"});
+                 "U", {":3:95", ":3:98"});
   // In a body.
   expectCopiesAt(R"(import ::result as res;
 fn Result<T, E>(x: T, e: E) -> T { return x; }
-fn other<T: Copyable, U>(t: T, u: U) -> int {
+fn other<T is Copyable, U>(t: T, u: U) -> int {
   let w = (res::Result<T, int>::Ok(t), move u);
   let c = (w, w);
   return 0;
@@ -721,7 +727,7 @@ fn main() -> int { return Result<int, int>(3, 4); }
   // In a field, the class's own or an `impl` block's bounded `Copyable`.
   expectCopiesAt(R"(import ::memory as mem;
 fn Box<T>(x: T) -> T { return x; }
-class Holder<T: Copyable, U> { b: mem::Box<T>; u: U; }
+class Holder<T is Copyable, U> { b: mem::Box<T>; u: U; }
 impl Holder<T, U> { view fn two() -> (U, U) { return (self.u, self.u); } }
 fn main() -> int { return Box<int>(3); }
 )",
@@ -729,53 +735,53 @@ fn main() -> int { return Box<int>(3); }
   expectCopiesAt(R"(import ::memory as mem;
 fn Buffer<T>(x: T) -> T { return x; }
 struct Holder<T, U> { b: mem::Buffer<T>; u: U; }
-impl Holder<T: Copyable, U> { view fn two() -> (U, U) { return (self.u, self.u); } }
+impl Holder<T is Copyable, U> { view fn two() -> (U, U) { return (self.u, self.u); } }
 fn main() -> int { return Buffer<int>(3); }
 )",
-                 "U", {":4:65", ":4:73"});
+                 "U", {":4:67", ":4:75"});
   expectCopiesAt(R"(import ::result as res;
 fn Result<T, E>(x: T, e: E) -> T { return x; }
 struct Holder<T, U> { r: res::Result<T, int>?; u: U; }
-impl Holder<T: Copyable, U> { view fn two() -> (U, U) { return (self.u, self.u); } }
+impl Holder<T is Copyable, U> { view fn two() -> (U, U) { return (self.u, self.u); } }
 fn main() -> int { return Result<int, int>(0, 1); }
 )",
-                 "U", {":4:65", ":4:73"});
+                 "U", {":4:67", ":4:75"});
   // Two templates asking for the one instance, directly or in a type that
   // holds it, which the second finds made.
   expectCopiesAt(R"(import ::memory as mem;
 fn Box<T>(x: T) -> T { return x; }
-fn one<T: Copyable, U>(b: view mem::Box<T>, u: U) -> (U, U) { return (u, u); }
-fn two<T: Copyable, U>(b: view mem::Box<T>, u: U) -> (U, U) { return (u, u); }
+fn one<T is Copyable, U>(b: view mem::Box<T>, u: U) -> (U, U) { return (u, u); }
+fn two<T is Copyable, U>(b: view mem::Box<T>, u: U) -> (U, U) { return (u, u); }
 fn main() -> int { return Box<int>(3); }
 )",
-                 "U", {":3:71", ":3:74", ":4:71", ":4:74"});
+                 "U", {":3:73", ":3:76", ":4:73", ":4:76"});
   expectCopiesAt(R"(import ::memory as mem;
 fn Box<T>(x: T) -> T { return x; }
-class Holder<T: ValueType> { b: mem::Box<T>?; }
-fn one<T: Copyable + ValueType, U>(h: view Holder<T>, u: U) -> U { return u; }
-fn two<T: Copyable + ValueType, U>(h: view Holder<T>, u: U) -> (U, U) { return (u, u); }
+class Holder<T is ValueType> { b: mem::Box<T>?; }
+fn one<T is Copyable & ValueType, U>(h: view Holder<T>, u: U) -> U { return u; }
+fn two<T is Copyable & ValueType, U>(h: view Holder<T>, u: U) -> (U, U) { return (u, u); }
 fn main() -> int { return Box<int>(3); }
 )",
-                 "U", {":5:81", ":5:84"});
+                 "U", {":5:83", ":5:86"});
   expectCopiesAt(R"(import ::result as res;
 fn Result<T, E>(x: T, e: E) -> T { return x; }
 struct Holder<T> { r: res::Result<T, int>?; }
-fn one<T: Copyable + ValueType, U>(h: view Holder<T>, u: U) -> U { return u; }
-fn two<T: Copyable + ValueType, U>(h: view Holder<T>, u: U) -> (U, U) { return (u, u); }
+fn one<T is Copyable & ValueType, U>(h: view Holder<T>, u: U) -> U { return u; }
+fn two<T is Copyable & ValueType, U>(h: view Holder<T>, u: U) -> (U, U) { return (u, u); }
 fn main() -> int { return Result<int, int>(3, 4); }
 )",
-                 "U", {":5:81", ":5:84"});
+                 "U", {":5:83", ":5:86"});
   // A generic method's, in its own signature or in its owner's field.
   expectCopiesAt(R"(import ::memory as mem;
 fn Box<T>(x: T) -> T { return x; }
 struct K { k: int; }
-impl K { view fn m<T: Copyable, U>(b: view mem::Box<T>, u: U) -> (U, U) { return (u, u); } }
+impl K { view fn m<T is Copyable, U>(b: view mem::Box<T>, u: U) -> (U, U) { return (u, u); } }
 fn main() -> int { return Box<int>(3); }
 )",
-                 "U", {":4:83", ":4:86"});
+                 "U", {":4:85", ":4:88"});
   expectCopiesAt(R"(import ::memory as mem;
 fn Box<T>(x: T) -> T { return x; }
-class Holder<T: Copyable> { v: mem::Box<T>; }
+class Holder<T is Copyable> { v: mem::Box<T>; }
 impl Holder<T> { view fn m<U>(u: U) -> (U, U) { return (u, u); } }
 fn main() -> int { return Box<int>(3); }
 )",
@@ -784,7 +790,7 @@ fn main() -> int { return Box<int>(3); }
   expectCopiesAt(R"(import ::result as res;
 fn Result<T, E>(x: T, e: E) -> T { return x; }
 struct K { k: int; }
-impl K { view fn m<T: Copyable, U>(r: view res::Result<T, int>, u: U) -> (U, U) { return (u, u); } }
+impl K { view fn m<T is Copyable, U>(r: view res::Result<T, int>, u: U) -> (U, U) { return (u, u); } }
 fn main() -> int {
   let a = Result<int, int>(0, 2);
   let b = Result<float, int>(1.5, 2);
@@ -792,10 +798,10 @@ fn main() -> int {
   return a;
 }
 )",
-                 "U", {":4:91", ":4:94"});
+                 "U", {":4:93", ":4:96"});
   expectCopiesAt(R"(import ::memory as mem;
 fn Box<T>(x: T) -> T { return x; }
-fn other<T: Copyable, U>(b: view mem::Box<T>, u: U) -> (U, U) { return (u, u); }
+fn other<T is Copyable, U>(b: view mem::Box<T>, u: U) -> (U, U) { return (u, u); }
 fn main() -> int {
   let a = Box<int>(1);
   let b = Box<float>(2.0);
@@ -804,11 +810,11 @@ fn main() -> int {
   return a;
 }
 )",
-                 "U", {":3:73", ":3:76"});
+                 "U", {":3:75", ":3:78"});
   // The function's instance beside the program's type instance.
   expectCopiesAt(R"(import ::memory as mem;
 fn Buffer<T>(x: T) -> T { return x; }
-fn other<T: Copyable, U>(t: T, u: U) -> int {
+fn other<T is Copyable, U>(t: T, u: U) -> int {
   let w = (Buffer<T>(t), move u);
   let c = (w, w);
   return 0;
@@ -821,7 +827,7 @@ fn main() -> int {
                  "U", {":5:12", ":5:15"});
   expectCopiesAt(R"(import ::result as res;
 fn Result<T, E>(x: T, e: E) -> T { return x; }
-fn other<T: Copyable, U>(t: T, u: U) -> int {
+fn other<T is Copyable, U>(t: T, u: U) -> int {
   let w = (Result<T, int>(t, 1), move u);
   let c = (w, w);
   return 0;
@@ -835,8 +841,8 @@ fn main() -> int {
 }
 
 // A bound of `B` that applies a bounded template to another parameter
-// (`B: Conv<Other<A>>` of an `Other<W: Copyable>`, `B: Conv<atomic A>`) is
-// no type for `A`'s archetype, a class.  `B`'s archetype meets it, as it
+// (`B is Conv<Other<A>>` of an `Other<W is Copyable>`, `B is Conv<atomic A>`)
+// is no type for `A`'s archetype, a class.  `B`'s archetype meets it, as it
 // meets every bound but `Copyable` and `Sendable`, whatever the bound is:
 // the template's copies of `B` are reported, used or not (here with a
 // struct that implements the bound).  (The bound was made for the
@@ -845,8 +851,8 @@ fn main() -> int {
 TEST(Archetype, ABoundAnArchetypeMakesNoTypeOfIsMetByOne) {
   const char *decls =
       "\ntrait Conv<Q> { view fn cv() -> int; }\n"
-      "class Other<W: Copyable> { w: W; }\n"
-      "struct HOther<W: Hashable> { w: W; }\n"
+      "class Other<W is Copyable> { w: W; }\n"
+      "struct HOther<W is Hashable> { w: W; }\n"
       "struct S1 { n: int; }\n"
       "impl Conv<Other<int>> for S1 { view fn cv() -> int { return 1; } }\n"
       "struct S2 { n: int; }\n"
@@ -864,18 +870,18 @@ TEST(Archetype, ABoundAnArchetypeMakesNoTypeOfIsMetByOne) {
     const char *Use;  // IMPL for the struct that implements the bound
     const char *Error;
   };
-  const char *kDeclare = "'B' is not 'Copyable': declare 'B: Copyable' to "
+  const char *kDeclare = "'B' is not 'Copyable': declare 'B is Copyable' to "
                          "copy it";
   const std::vector<Template> templates = {
-      {"fn f<A, B: BOUND>(a: view A, b: view B) -> int { let y = b; return "
+      {"fn f<A, B is BOUND>(a: view A, b: view B) -> int { let y = b; return "
        "1; }",
        "b; return", "let u = f(1, IMPL(1));", kDeclare},
-      {"class Pair<A, B: BOUND> { a: A; b: B; view fn dup() -> int { let y "
+      {"class Pair<A, B is BOUND> { a: A; b: B; view fn dup() -> int { let y "
        "= self.b; return 1; } }",
        "self.b", "let u = Pair<int, IMPL>(1, IMPL(1)).dup();",
-       "'B' is not 'Copyable': declare 'B: Copyable' to copy it, or put the "
-       "method in 'impl Pair<A, B: Copyable>'"},
-      {"class H { n: int; } impl H { view fn f<A, B: BOUND>(a: view A, b: "
+       "'B' is not 'Copyable': declare 'B is Copyable' to copy it, or put the "
+       "method in 'impl Pair<A, B is Copyable>'"},
+      {"class H { n: int; } impl H { view fn f<A, B is BOUND>(a: view A, b: "
        "view B) -> int { let y = b; return 1; } }",
        "b; return", "let u = H(1).f(1, IMPL(1));", kDeclare},
   };

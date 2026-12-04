@@ -22,7 +22,7 @@ static std::string withFns(const std::string &fns, const std::string &body) {
 // A class with no fields and no __init__ can be instantiated without crashing.
 TEST(Class, EmptyClassInstantiate) {
   auto r = compileAndRun(withFns(R"(
-    class Empty {}
+    class Empty;
   )",
                                  R"(
     e: Empty = Empty();
@@ -77,9 +77,9 @@ TEST(Class, DefaultInitChainsAndStoresEveryField) {
   auto r = compileAndRun(R"(import ::io;
     class Vehicle { speed: int; }
     impl Vehicle { fn __init__(s: int) { self.speed = s * 10; } }
-    class Car : Vehicle { name: Str; }
+    class Car extn Vehicle { name: Str; }
     class Node { label: Str; next: Node?; }
-    class Bag : Car { xs: int[2]; pair: (int, Str); n: int?; }
+    class Bag extn Car { xs: int[2]; pair: (int, Str); n: int?; }
     class Box<T> { v: T; }
     fn main() -> int {
       c = Car(5, "car");
@@ -284,7 +284,7 @@ TEST(Class, InheritedField) {
     impl Animal {
       fn __init__(n: Str) { self.name = move n; }
     }
-    class Dog : Animal {}
+    class Dog extn Animal;
 
     impl Dog {
       fn __init__(n: Str) { __super__(move n); }
@@ -308,7 +308,7 @@ TEST(Class, SubclassOwnField) {
     impl Base {
       fn __init__(v: int) { self.x = v; }
     }
-    class Child : Base {
+    class Child extn Base {
       y: int;
     }
 
@@ -334,7 +334,7 @@ TEST(Class, MethodOverride) {
     class Shape {
       view fn describe() -> Str { return "shape"; }
     }
-    class Circle : Shape {
+    class Circle extn Shape {
       view fn describe() -> Str { return "circle"; }
     }
   )",
@@ -356,7 +356,7 @@ TEST(Class, SuperInit) {
     impl Vehicle {
       fn __init__(s: int) { self.speed = s; }
     }
-    class Car : Vehicle {
+    class Car extn Vehicle {
       brand: Str;
     }
 
@@ -386,12 +386,12 @@ TEST(Class, ThreeLevelInheritance) {
     impl A {
       fn __init__(v: int) { self.val = v; }
     }
-    class B : A {}
+    class B extn A;
 
     impl B {
       fn __init__(v: int) { __super__(v); }
     }
-    class C : B {}
+    class C extn B;
 
     impl C {
       fn __init__(v: int) { __super__(v); }
@@ -416,7 +416,7 @@ TEST(Class, InheritedMethod) {
     impl Base {
       fn __init__(v: int) { self.n = v; }
     }
-    class Sub : Base {}
+    class Sub extn Base;
 
     impl Sub {
       fn __init__(v: int) { __super__(v); }
@@ -536,28 +536,28 @@ static const std::string kMatchHierarchy = R"(
   impl Animal {
     fn __init__() {}
   }
-  class Dog : Animal {
+  class Dog extn Animal {
     view fn speak() -> Str { return "Woof"; }
   }
 
   impl Dog {
     fn __init__() { __super__(); }
   }
-  class Cat : Animal {
+  class Cat extn Animal {
     view fn speak() -> Str { return "Meow"; }
   }
 
   impl Cat {
     fn __init__() { __super__(); }
   }
-  class Bird : Animal {
+  class Bird extn Animal {
     view fn speak() -> Str { return "Tweet"; }
   }
 
   impl Bird {
     fn __init__() { __super__(); }
   }
-  class Labrador : Dog {
+  class Labrador extn Dog {
     name: Str;
   }
 
@@ -624,9 +624,9 @@ TEST(MatchCodeGen, WildcardOnly) {
 // Binding introduces a narrowed alias; int field is accessible.
 TEST(MatchCodeGen, BindingIntField) {
   auto r = compileAndRun(withFns(R"(
-    class Shape {}
+    class Shape;
     impl Shape { fn __init__() {} }
-    class Rect : Shape {
+    class Rect extn Shape {
       w: int;
       h: int;
     }
@@ -745,9 +745,9 @@ TEST(MatchCodeGen, MultipleMatchStmts) {
 // Arm body with control flow (if/else inside a match arm).
 TEST(MatchCodeGen, ControlFlowInArm) {
   auto r = compileAndRun(withFns(R"(
-    class Node {}
+    class Node;
     impl Node { fn __init__() {} }
-    class Leaf : Node {
+    class Leaf extn Node {
       val: int;
     }
 
@@ -799,11 +799,11 @@ TEST(MatchCodeGen, SubjectIsCallExpr) {
 // Three-level hierarchy: exact-type dispatch at every level.
 TEST(MatchCodeGen, DeepInheritanceExactType) {
   auto r = compileAndRun(withFns(R"(
-    class A {}
+    class A;
     impl A { fn __init__() {} }
-    class B : A {}
+    class B extn A;
     impl B { fn __init__() { __super__(); } }
-    class C : B {}
+    class C extn B;
     impl C { fn __init__() { __super__(); } }
   )",
                                  R"(
@@ -1055,7 +1055,7 @@ TEST(Class, CallTemporaryNotEqualsNone) {
 // Two distinct call temporaries are distinct objects under identity `==`.
 TEST(Class, TwoCallTemporariesDistinct) {
   auto r = compileAndRun(R"(import ::io;
-    class Thing {}
+    class Thing;
     fn make() -> Obj { return Thing(); }
     fn main() -> int {
       if make() == make() { io::println("same"); } else { io::println("diff"); }
@@ -1267,8 +1267,8 @@ class Base {
                 Str(self.area()));
   }
 }
-class Mid : Base { m: int; }
-class Leaf : Mid {
+class Mid extn Base { m: int; }
+class Leaf extn Mid {
   fn area() -> int { return self.m * 2; }
   fn __deinit__() {
     self.n = self.n + 1;
@@ -1417,4 +1417,72 @@ fn main() -> int {
   EXPECT_EQ(r.StdOut, "a label long enough for the heap 1\nnew32 7\nnew5 3\n"
                       "new4\n");
   g.expectNoLeaks("DeinitMayReplaceWhatACallerReads");
+}
+
+// `extn` names a superclass in a class's header only: elsewhere it is an
+// ordinary name, of a field, a method, a parameter and a local, in the same
+// program as headers that use it (docs/grammar.md section 4).
+TEST(Class, ExtnIsAWordOfTheHeaderOnly) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+trait Named { view fn name() -> Str; }
+class Animal { extn: int; }
+impl Animal {
+  view fn extn() -> int => self.extn + 1;
+}
+class Dog extn Animal is Named {
+  view fn name() -> Str => "dog";
+}
+final class Puppy extn Dog;
+fn twice(extn: int) -> int {
+  let extn2 = extn * 2;
+  return extn2;
+}
+fn main() -> int {
+  let extn = 20;
+  p = Puppy(extn);
+  io::println(p.name() + " " + Str(p.extn) + " " + Str(p.extn()) + " " +
+              Str(twice(extn)));
+  return 0;
+}
+)");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "dog 20 21 40\n");
+  g.expectNoLeaks("ExtnIsAWordOfTheHeaderOnly");
+}
+
+// `impl` spells a block where a declaration starts and is a name
+// everywhere else, and `implement` is a name: a field, a method, a parameter, a
+// local and a function, beside blocks of every form (inherent, of a trait,
+// without a body, bounded, with a generic method).
+TEST(Class, ImplIsAWordWhereADeclarationStartsOnly) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+trait Named { view fn name() -> Str; }
+class Tool { implement: int; impl: int; }
+impl Tool {
+  view fn implement() -> int => self.implement + self.impl;
+  view fn impl<U is Copyable>(u: U) -> (U, U) => (u, u);
+}
+class Gadget { n: int; }
+impl Named for Gadget { view fn name() -> Str => "gadget " + Str(self.n); }
+impl Cloneable for Gadget;
+class Box<T> { v: T; }
+impl Box<T is Copyable> { view fn get() -> T => self.v; }
+fn implement(impl: int) -> int {
+  let implement2 = impl * 2;
+  return implement2;
+}
+fn main() -> int {
+  let impl = Tool(3, 4);
+  let k = Gadget(5).clone();
+  a, b = impl.impl(6);
+  io::println(Str(impl.implement()) + " " + k.name() + " " +
+              Str(implement(a + b)) + " " + Str(Box<int>(8).get()));
+  return 0;
+}
+)");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "7 gadget 5 24 8\n");
+  g.expectNoLeaks("ImplIsAWordWhereADeclarationStartsOnly");
 }

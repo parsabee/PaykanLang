@@ -97,7 +97,7 @@ impl Counter {
 }
 fn f(o: view int?, xs: inout int[], t: view (int, int), b: view Obj) { }
 fn reset(c: inout Counter, s: inout Str) { c = Counter(s); s = "new"; }
-fn first<T: Copyable>(x: view T) -> T { return x; }
+fn first<T is Copyable>(x: view T) -> T { return x; }
 fn swap<T>(a: inout T, b: inout T) { t = a.clone(); a = b.clone(); b = move t; }
 class Box<T> { n: int; }
 impl Box<T> { fn __init__(v: view T) { self.n = 1; } }
@@ -239,7 +239,7 @@ TEST(ParamMode, InoutReferenceArguments) {
 impl Counter {
   fn __init__() { self.n = 0; }
 }
-class Fast : Counter {}
+class Fast extn Counter;
 impl Fast { fn __init__() { __super__(); } }
 class Holder { c: Counter; }
 impl Holder { fn __init__() { self.c = Counter(); } }
@@ -273,7 +273,7 @@ TEST(ParamMode, OverridesKeepModes) {
   fn b(k: int) { }
   fn c(k: view int, j: int) { }
 }
-class Sub : Base {
+class Sub extn Base {
   fn a(k: int) { }
   fn b(k: view int) { }
   fn c(k: view int, j: int) { }
@@ -542,7 +542,7 @@ impl P {
 class Reader { view fn look(p: view P, x: int) -> int => p.a; }
 class Base { a: int; }
 impl Base { fn __init__(p: view P, x: int) { self.a = p.a; } }
-class D : Base { y: int; }
+class D extn Base { y: int; }
 impl D { fn __init__(p: P) { __super__(p, bumpP(p)); self.y = 0; } }
 class Shown { a: int; }
 impl Shown { fn __init__(p: view P, x: int) { self.a = p.a; } }
@@ -704,7 +704,7 @@ impl P { view fn show(x: int) -> int => self.a; }
 struct Two { x: P; y: P; }
 class C { p: P; xs: int[3]; }
 class V { n: int; view fn write(c: shared mutable C) -> int => 0; }
-class W : V {
+class W extn V {
   n2: int;
   view fn write(c: shared mutable C) -> int { c.xs = [9, 9, 9]; return 0; }
 }
@@ -835,10 +835,10 @@ TEST(ParamMode, ModesAcrossModules) {
               "  fn add(k: view int) -> int { return k; } }\n"
               "fn twice(n: view int) -> int { return n * 2; }\n");
   auto r = semaCheckPath(writeModule(dir, "main.pkn", R"(import base;
-class Sub : base::Counter { fn add(k: int) -> int { return k; } }
+class Sub extn base::Counter { fn add(k: int) -> int { return k; } }
 fn main() -> int { return base::twice(3); })"));
   EXPECT_EQ(r.ErrorCount, 1u) << r.Diagnostics;
-  expectErrors(r, {":2:29: error: override of 'add' must keep 'view' on "
+  expectErrors(r, {":2:32: error: override of 'add' must keep 'view' on "
                    "parameter 'k'"});
 
   // `inout` across modules, through a module cache entry whose exports carry
@@ -860,9 +860,9 @@ fn main() -> int { return base::twice(3); })"));
   auto key = std::filesystem::canonical(lib).string();
   paykan::sema::Sema::ModuleCache[key] = info;
   r = semaCheckPath(writeModule(dir, "uses.pkn", R"(import lib;
-class Mine : lib::Box {}
+class Mine extn lib::Box;
 impl Mine { fn __init__(n: view int) { __super__(n); } }
-class Other : lib::Box {
+class Other extn lib::Box {
   fn put(n: int) { }
 }
 fn main() -> int {
@@ -940,7 +940,7 @@ TEST(LocalBorrow, InoutLocals) {
 impl Counter {
   fn __init__() { self.n = 0; }
 }
-class Fast : Counter {}
+class Fast extn Counter;
 impl Fast { fn __init__() { __super__(); } }
 fn bump(n: inout int) { n = n + 1; }
 fn main() -> int {
@@ -1494,7 +1494,7 @@ TEST(LocalBorrow, ViewArms) {
 impl Animal {
   fn __init__() { self.n = 0; }
 }
-class Dog : Animal {}
+class Dog extn Animal;
 impl Dog { fn __init__() { __super__(); } }
 fn keep(a: Animal) { }
 fn show(a: view Animal) { }
@@ -1546,7 +1546,7 @@ TEST(LocalBorrow, InoutArms) {
 impl Animal {
   fn __init__(n: int) { self.n = n; }
 }
-class Dog : Animal {}
+class Dog extn Animal;
 impl Dog { fn __init__(n: int) { __super__(n); } }
 fn make() -> Animal { return Dog(1); }
 fn look(v: view Animal) {

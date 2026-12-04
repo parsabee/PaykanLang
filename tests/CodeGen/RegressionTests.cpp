@@ -138,8 +138,8 @@ TEST(Regression, InferredClassTernaryReceiver) {
       fn __init__(x: int, y: int) { self.x = x; self.y = y; }
     }
     class Animal { view fn sound() -> Str { return "..."; } }
-    class Dog : Animal { view fn sound() -> Str { return "woof"; } }
-    class Cat : Animal { view fn sound() -> Str { return "meow"; } }
+    class Dog extn Animal { view fn sound() -> Str { return "woof"; } }
+    class Cat extn Animal { view fn sound() -> Str { return "meow"; } }
     fn pick(c: bool) -> int {
       p = Point(1, 2);
       q = Point(10, 20);
@@ -174,7 +174,7 @@ TEST(Regression, InferredTupleOptionalTernary) {
     impl Point {
       fn __init__(x: int) { self.x = x; }
     }
-    impl Cloneable for Point {}
+    impl Cloneable for Point;
     fn run(c: bool) -> int {
       p = Point(1);
       q = Point(2);
@@ -411,7 +411,7 @@ fn main() -> int {
 TEST(Regression, SubclassDeclaredBeforeBase) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
-    class Square : Rect {}
+    class Square extn Rect;
 
     impl Square {
       fn __init__(s: int) { __super__(s, s, "square"); }
@@ -469,12 +469,12 @@ impl Unit {
 )");
   auto mainPath = writeProjectFile(dir, "main.pkn", R"(
 import shapes::rect;
-class Square : rect::Rect {}
+class Square extn rect::Rect;
 
 impl Square {
   fn __init__(s: int) { __super__(s, s, "sq"); }
 }
-class One : rect::Unit {}
+class One extn rect::Unit;
 
 impl One {
   fn __init__() { __super__(); }
@@ -515,7 +515,7 @@ TEST(Regression, SuperLiteralArgumentsTakeTheParameterTypes) {
         self.q = q;
       }
     }
-    class Derived : Base {}
+    class Derived extn Base;
     impl Derived {
       fn __init__() { __super__([1, 2], None, (None, 3), 4); }
     }
@@ -542,7 +542,7 @@ TEST(Regression, SuperArgumentsAreBoxed) {
     impl Point {
       fn __init__(x: int) { self.x = x; }
     }
-    impl Cloneable for Point {}
+    impl Cloneable for Point;
     class Base {
       p: Point;
       name: Str;
@@ -557,17 +557,17 @@ TEST(Regression, SuperArgumentsAreBoxed) {
       }
     }
     fn two(a: int, b: int) -> int[2] { return [a, b]; }
-    class Lit : Base {}
+    class Lit extn Base;
 
     impl Lit {
       fn __init__() { __super__(Point(1), "literal", two(1, 2)); }
     }
-    class Cat : Base {}
+    class Cat extn Base;
 
     impl Cat {
       fn __init__(n: Str) { __super__(Point(2), n + "!", two(3, 4)); }
     }
-    class Fwd : Base {}
+    class Fwd extn Base;
 
     impl Fwd {
       fn __init__(p: Point, n: Str, xs: int[2]) { __super__(move p, move n, xs); }
@@ -746,7 +746,7 @@ TEST(Regression, DestructorAndUserFunctionWithTheOldMangledName) {
     impl K {
       fn __init__(name: Str) { self.name = move name; }
     }
-    class D : K {
+    class D extn K {
       view fn vtable() -> int { return 20; }
     }
 

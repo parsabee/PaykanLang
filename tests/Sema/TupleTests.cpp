@@ -257,8 +257,8 @@ TEST(Tuple, PrintedAndShown) {
 
 TEST(Tuple, SatisfiesAShowBound) {
   auto r = semaCheck(R"(
-    fn show<T: Showable>(x: view T) -> Str { return x.toString(); }
-    class Box<T: Showable> {
+    fn show<T is Showable>(x: view T) -> Str { return x.toString(); }
+    class Box<T is Showable> {
       item: T;
       view fn text() -> Str { return self.item.toString(); }
     }
@@ -276,9 +276,9 @@ TEST(Tuple, SatisfiesAShowBound) {
 
 TEST(Tuple, RefElementCovariance) {
   auto r = semaCheck(R"(
-    class A {}
+    class A;
     impl A { fn __init__() {} }
-    class B : A {}
+    class B extn A;
     impl B { fn __init__() { __super__(); } }
     fn main() -> int {
       t: (int, A) = (1, B());
@@ -293,9 +293,9 @@ TEST(Tuple, RefElementCovariance) {
 // Covariance goes through nested tuples element by element.
 TEST(Tuple, NestedRefElementCovariance) {
   auto r = semaCheck(R"(
-    class A {}
+    class A;
     impl A { fn __init__() {} }
-    class B : A {}
+    class B extn A;
     impl B { fn __init__() { __super__(); } }
     fn take(t: ((Obj, int), int)) -> int { return t.1; }
     fn main() -> int {
@@ -519,7 +519,7 @@ TEST(Tuple, ViewOfPlainValuesCanBeCopiedOut) {
 
 TEST(Tuple, ViewHoldingReferencesCannotBeStored) {
   const std::string decls = R"(
-    class Node {}
+    class Node;
     impl Node { fn __init__() {} }
     fn first<T>(xs: view T[]) -> view T { return xs[0]; }
     class H { t: (Str, Node); }

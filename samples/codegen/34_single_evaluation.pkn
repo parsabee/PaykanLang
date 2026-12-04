@@ -21,13 +21,12 @@
 
 import ::io;
 
-class C {
+class C is Cloneable {
   v: int;
 }
 impl C {
   fn __init__(v: int) { self.v = v; }
 }
-impl Cloneable for C {}
 
 class Holder {
   c: shared C;

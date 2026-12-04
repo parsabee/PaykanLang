@@ -50,7 +50,7 @@ container.  `paykan migrate` was to carry programs across; it is not built
 | Transfer | `move x`, `return move x` included; `b = a` of a unique value is an error |
 | Borrows | `view` and `inout`, never counted; exclusivity exact on owned paths, held elsewhere |
 | Crossing threads | the send check, handles copied, a run-time check on values moved out of borrowed storage |
-| Generics | `T` is move-only unless `T: Copyable` |
+| Generics | `T` is move-only unless `T is Copyable` |
 | Tasks | `async fn`, `await`, `task::spawn`, `task::spawnOn`; every task handle awaited, joined, cancelled or detached |
 | Scheduling | one event loop per thread, tasks pinned; work stealing in v0.5 |
 | Cancellation | cooperative, at waits and `task::cancelled()`, propagated to started tasks |
@@ -142,7 +142,7 @@ nativeFuncDecl ::= "native" "async"? "fn" ...           -- as today after "fn"
 implMember     ::= funcDecl | "static" "async"? "fn" ...
 implDecl       ::= "impl" ( typeAnnotation "for" )? modulePath
                    ( "<" implParam ( "," implParam )* ">" )? "{" implMember* "}"
-implParam      ::= IDENT ( ":" typeAnnotation ( "+" typeAnnotation )* )?
+implParam      ::= IDENT ( "is" typeAnnotation ( "&" typeAnnotation )* )?
 statement      ::= ... | qualDecl | lockStmt
 qualDecl       ::= IDENT ":" qualifier "=" expression ";"
 letDecl        ::= "let" IDENT ( ":" ( typeAnnotation | qualifier ) )? "=" expression ";"
@@ -617,11 +617,11 @@ at the function: `the result of 'async fn' 'give' (a 'shared Job') cannot
 cross to the task's awaiter: a 'shared' reference is aliased on its own
 thread` (prototype, 2026-11-03).
 
-The check has a name, the built-in trait `Sendable` (#378): `T: Sendable`
+The check has a name, the built-in trait `Sendable` (#378): `T is Sendable`
 exactly when the check finds nothing against `T`
 (`Sema::isSendable` is `Sema::uncrossable`).  It is structural and no
 `impl` block gives it; the standard library opts a native type out with
-`impl !Sendable for T {}`, which its module's interface records.  A
+`impl !Sendable for T;`, which its module's interface records.  A
 template's own check (#373) gives a type parameter that is not bounded
 `Sendable` an archetype that does not cross, so what the template sends is
 reported once, at the template.  There is no `Sync`: threads share an object
@@ -655,7 +655,7 @@ subclasses in its own module, and a subclass in another module keeps it
 class record (docs/design/pkm.md:363).
 
 ```pkn
-class Button : ui::Widget { onClick: shared () -> void; }
+class Button extn ui::Widget { onClick: shared () -> void; }
 // error: class 'Button' cannot hold 'shared' field 'onClick': it extends 'Widget', which can be sent to another thread
 ```
 
@@ -731,20 +731,20 @@ joins, `List<Node>` and `List<mutable Node>`.  The prototype implements this
 with `T` = `shared Node` is `shared Node?`, and `mutable T` with `T` =
 `shared Node` is an error, since a `shared` reference is never written
 through, as is `shared T` with `T` = `shared mutable Node`; a by-value `T`
-binds to a `shared` argument's form, which meets `T: Copyable`, and a
+binds to a `shared` argument's form, which meets `T is Copyable`, and a
 `mutex` type argument is not taken yet.)
 
-Inside a template `T` is move-only unless declared `T: Copyable`, a
+Inside a template `T` is move-only unless declared `T is Copyable`, a
 structural built-in bound beside `ValueType`
 (src/Sema/SemaTraits.cpp:94-100, 306-320).  `ValueType` no longer implies
-Copyable, so `twice<T: ValueType>` (docs/language/06-traits.md:288) becomes
-`T: Copyable`, and function types leave `ValueType`
+Copyable, so `twice<T is ValueType>` (docs/language/06-traits.md:288) becomes
+`T is Copyable`, and function types leave `ValueType`
 (src/Sema/SemaTraits.cpp:313-317).
 
 ```pkn
-fn twice<T: Copyable>(x: T) -> (T, T) { return (x, x); }
-fn dup<T>(x: T) -> (T, T) { return (x, x); }   // error: 'T' is not 'Copyable': declare 'T: Copyable' to copy it
-impl Copyable for Job {}   // error: 'Copyable' is built in: a type is Copyable by what it holds, and cannot be implemented
+fn twice<T is Copyable>(x: T) -> (T, T) { return (x, x); }
+fn dup<T>(x: T) -> (T, T) { return (x, x); }   // error: 'T' is not 'Copyable': declare 'T is Copyable' to copy it
+impl Copyable for Job;   // error: 'Copyable' is built in: a type is Copyable by what it holds, and cannot be implemented
 ```
 
 Templates are checked per instantiation (docs/language/13-generics.md:105-145),
@@ -753,8 +753,8 @@ runs each template once more with a synthetic move-only class for every
 unbounded parameter, reporting only copy errors (#368, src/Sema/
 SemaArchetypes.cpp).  It runs when the module has no other error, on the
 module's own templates (functions, classes, structs, enums).  A copy is the
-copy rule's, a value read out of a borrow, `[v; n]`, a capture, or a `T:
-Copyable` bound the archetype fails: `'T' is not 'Copyable': declare 'T:
+copy rule's, a value read out of a borrow, `[v; n]`, a capture, or a `T is
+Copyable` bound the archetype fails: `'T' is not 'Copyable': declare 'T is
 Copyable' to copy it`.  An archetype meets every bound but `Copyable`, so a
 parameter bounded otherwise is an archetype too; one bounded `Copyable`
 takes `int`, `float`, `bool` or `Str` when one meets its bounds, and a
@@ -766,11 +766,11 @@ copy go in a conditional `impl` block (`implParam`), whose methods exist only
 on instances meeting its bounds (proposed; owner may change):
 
 ```pkn
-impl List<T: Copyable> {
+impl List<T is Copyable> {
   fn get(i: unsigned) -> T { ... }
   view fn copy() -> List<T> { ... }
 }
-nodes.get(0);   // nodes: List<Node> -- error: 'get' is in 'impl List<T: Copyable>', and 'Node' is not 'Copyable'
+nodes.get(0);   // nodes: List<Node> -- error: 'get' is in 'impl List<T is Copyable>', and 'Node' is not 'Copyable'
 ```
 
 ### Weak references
@@ -838,7 +838,7 @@ classes (proposed; owner may change):
   parts make them uncrossable, and `Stack` and `Queue`, on a LinkedList,
   with them.
 * Stores take ownership (`push(v: T)`); the eleven copying getters move to
-  `impl X<T: Copyable>` blocks; `at(i) -> view T` borrows; `pop`, `removeAt`
+  `impl X<T is Copyable>` blocks; `at(i) -> view T` borrows; `pop`, `removeAt`
   and `take(i)` move.
 
 The prototype keeps `mem::Buffer<T>` a struct whose one field is the
@@ -1977,7 +1977,7 @@ as LET-1 did (scripts/let_check.py:1-40):
    fields tie qualifiers; weak targets are shared; the rest is unique.
 4. Write `shared`, `move` (`return move x` included), `view` or `inout` on
    parameters, modes on `match` bindings, `equals` signatures, `view` on
-   native parameters, `T: Copyable` where the archetype check asks, and `s`
+   native parameters, `T is Copyable` where the archetype check asks, and `s`
    for `Str(s)` of a shared string.
 5. Re-check, fall back to `shared` at the root of each remaining known error,
    and report the rest.
@@ -2529,11 +2529,12 @@ checks of the language chapters, docs/language/, with tests of their own.
 
 | Situation | Message |
 |---|---|
-| copy of `T` | `'T' is not 'Copyable': declare 'T: Copyable' to copy it` |
-| method or `static fn` of an `impl` block whose bound the instance does not meet (a method, a `static fn`, a method of two blocks, of a trait's block, a derived `clone`) | `no method 'get' on type 'List<Node>': 'get' is in 'impl List<T: Copyable>', and 'Node' is not 'Copyable'`; `'List<Node>' has no static function 'pair': 'pair' is in 'impl List<T: Copyable>', and 'Node' is not 'Copyable'`; `no method 'get' on type 'List<Job>': 'get' is in 'impl List<T: Copyable>', and 'Job' is not 'Copyable'; and in 'impl List<T: Sendable>', and 'Job' is not 'Sendable'`; `no method 'name' on type 'Box<Node>': 'name' is in 'impl Named for Box<T: Copyable>', and 'Node' is not 'Copyable'`; `no method 'clone' on type 'List<Node>': 'clone' is in 'impl Cloneable for List<T: Cloneable>', and 'Node' is not 'Cloneable'` |
-| `clone` of an instance of a generic class with no `impl Cloneable for` block | `class 'List<Node>' is not Cloneable: its generic class 'List' has no 'impl Cloneable for' block (an empty one derives 'clone')` |
+| copy of `T` | `'T' is not 'Copyable': declare 'T is Copyable' to copy it` |
+| method or `static fn` of an `impl` block whose bound the instance does not meet (a method, a `static fn`, a method of two blocks, of a trait's block, a derived `clone`) | `no method 'get' on type 'List<Node>': 'get' is in 'impl List<T is Copyable>', and 'Node' is not 'Copyable'`; `'List<Node>' has no static function 'pair': 'pair' is in 'impl List<T is Copyable>', and 'Node' is not 'Copyable'`; `no method 'get' on type 'List<Job>': 'get' is in 'impl List<T is Copyable>', and 'Job' is not 'Copyable'; and in 'impl List<T is Sendable>', and 'Job' is not 'Sendable'`; `no method 'name' on type 'Box<Node>': 'name' is in 'impl Named for Box<T is Copyable>', and 'Node' is not 'Copyable'`; `no method 'clone' on type 'List<Node>': 'clone' is in 'impl Cloneable for List<T is Cloneable>', and 'Node' is not 'Cloneable'` |
+| `clone` of an instance of a generic class not declared Cloneable | `class 'List<Node>' is not Cloneable: declare it 'class List<T> is Cloneable' to derive its 'clone', or write one` |
 | `Copyable` bound not met | `'Node' does not implement trait 'Copyable', which 'twice' requires of 'T': a unique reference, a 'Str' or a task is move-only` |
 | `impl Copyable` | `'Copyable' is built in: a type is Copyable by what it holds, and cannot be implemented` |
+| `is Copyable` or `is Sendable` that is not true (a class, a field that is not Copyable, a field that is not Sendable) | `class 'Named' is not 'Copyable': a unique reference is not Copyable`; `struct 'Person' is not 'Copyable': its field 'name' has type 'Str', which is not Copyable`; `struct 'Job' is not 'Sendable': field 'cache' is 'shared Cache': a 'shared' reference is aliased on its own thread` |
 
 **Tasks**
 

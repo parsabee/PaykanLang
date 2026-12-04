@@ -278,7 +278,7 @@ TEST(Concurrency, DeadCodeAfterAContinueIsDiscarded) {
 
 TEST(Concurrency, AGenericAsyncFunctionIsAwaited) {
   auto r = compileAndRun(R"(import ::io;
-    async fn t<T: Copyable>(x: T) -> T { return x; }
+    async fn t<T is Copyable>(x: T) -> T { return x; }
     async fn m() -> int {
       let h = t(7);
       return await h;
@@ -459,7 +459,7 @@ TEST(Concurrency, AsyncMethodsAndValuesInMemory) {
       fn __init__(n: int) { self.n = n; }
       async view fn twice() -> int { return 2 * await self.get(0); }
     }
-    class D : C {
+    class D extn C {
       async view fn get(k: int) -> int { return self.n * 10 + k; }
     }
     impl D { fn __init__(n: int) { __super__(n); } }

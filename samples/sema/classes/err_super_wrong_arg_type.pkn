@@ -1,11 +1,11 @@
 // ERROR: __super__ called with wrong argument type
-class Animal {}
+class Animal;
 
 impl Animal {
   fn __init__(x: int) { }
 }
 
-class Dog : Animal {}
+class Dog extn Animal;
 
 impl Dog {
   fn __init__() {

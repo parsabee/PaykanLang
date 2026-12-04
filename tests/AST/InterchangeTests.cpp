@@ -778,7 +778,7 @@ TEST(Interchange, ErrorResultsRoundTrip) {
   {
     std::ofstream(path)
         << "errors FileErrors = NotFound | io::Denied | Wrap<int>;\n"
-           "class NotFound { }\n"
+           "class NotFound;\n"
            "fn f(a: int? ! A, b: (int ! A)?, c: (int ! A) ! B, "
            "d: (int) -> int ! A, e: ((int) -> int) ! A, g: mutable C ! A, "
            "h: (int ! A, Str)) -> ! FileErrors {\n"
@@ -1096,7 +1096,7 @@ TEST(ASTInterchange, ParamModes) {
       ("paykan_interchange_modes_" + std::to_string(::getpid()) + ".pkn");
   {
     std::ofstream(path) << "fn bump(n: inout int, by: view int, k: int) { }\n"
-                           "class C {}\n"
+                           "class C;\n"
                            "impl C { fn __init__(n: view int) { } }\n";
   }
   ASSERT_EQ(driver.parseFile(path.string()), 0);
@@ -1960,8 +1960,8 @@ TEST(Interchange, TraitsRoundTrip) {
                            "impl Into<int> for A {\n"
                            "  view fn into() -> int { return 1; }\n"
                            "}\n"
-                           "fn show<T: Showable + Into<int>, U>(x: T) {}\n"
-                           "class Box<T: Showable> { v: T; }\n";
+                           "fn show<T is Showable & Into<int>, U>(x: T) {}\n"
+                           "class Box<T is Showable> { v: T; }\n";
   }
   ASSERT_EQ(driver.parseFile(path.string()), 0);
   std::filesystem::remove(path);
@@ -2026,8 +2026,8 @@ TEST(Interchange, ImplBlockRoundTrips) {
                            "  view fn read() -> int { return self.n; }\n"
                            "  static fn make() -> A { return A(); }\n"
                            "}\n"
-                           "impl Showable for Pair<K, V> {}\n"
-                           "impl !Sendable for A {}\n";
+                           "impl Showable for Pair<K, V>;\n"
+                           "impl !Sendable for A;\n";
   }
   ASSERT_EQ(driver.parseFile(path.string()), 0);
   std::filesystem::remove(path);
@@ -2035,7 +2035,7 @@ TEST(Interchange, ImplBlockRoundTrips) {
   EXPECT_NE(text.find("(impl @2:1-5:2 \"A\"\n      (methods"),
             std::string::npos)
       << text;
-  // `impl !Sendable for A {}` (#378): (not TRAIT) where (for TRAIT) goes.
+  // `impl !Sendable for A;` (#378): (not TRAIT) where (for TRAIT) goes.
   EXPECT_NE(text.find("\"A\"\n      (not"), std::string::npos) << text;
   EXPECT_NE(text.find("(qual static)"), std::string::npos) << text;
   EXPECT_NE(text.find("\"Pair\"\n      (type-params \"K\" \"V\")\n      (for"),
@@ -2511,4 +2511,161 @@ TEST(Interchange, BitwiseOperatorsRoundTrip) {
   ASSERT_NE(back, nullptr) << error;
   EXPECT_EQ(dump(back), dump(parsed->getRoot()));
   EXPECT_EQ(write(*back), text);
+}
+
+// The traits a type declares in its header (docs/plugins/ast-format.md):
+// `(is ...)` after the type parameters, for a class, a struct and an enum;
+// a class without a body has no fields and no methods.
+TEST(ASTInterchange, TraitListsRoundTrip) {
+  auto parsed =
+      parseSource("trait Named { view fn name() -> Str; }\n"
+                  "trait Conv<T> { view fn conv(x: T) -> Self; }\n"
+                  "class A is Named { view fn name() -> Str => \"a\"; }\n"
+                  "class B extn A is Named & Conv<int> & int;\n"
+                  "final class C<T is Showable> extn A is Conv<T>;\n"
+                  "struct S is Copyable & Showable { x: int; }\n"
+                  "struct P<T> is Conv<(T, int)> { v: T; }\n"
+                  "enum E is Copyable { X, Y }\n"
+                  "enum M<T> is Showable { Just(v: T), Nothing }\n"
+                  "class Plain { n: int; }\n"
+                  "fn main() -> int { return 0; }\n");
+  ASSERT_NE(parsed, nullptr);
+  const std::string text = write(*parsed->getRoot());
+  for (const char *form :
+       {"(class @4:1-4:43 \"B\" \"A\"\n      (type-params)\n      (is\n"
+        "        (named-type @4:19-4:24 \"Named\")\n"
+        "        (generic-type @4:27-4:36 \"Conv\"\n",
+        // A builtin type's name keeps its position, for Sema's message.
+        "        (named-type @4:39-4:42 \"int\"))\n      (fields)\n"
+        "      (methods))",
+        "(struct @6:1-6:44 \"S\"\n      (type-params)\n      (is\n"
+        "        (named-type @6:13-6:21 \"Copyable\")\n"
+        "        (named-type @6:24-6:32 \"Showable\"))\n",
+        "(enum @8:1-8:28 \"E\"\n      (is\n"
+        "        (named-type @8:11-8:19 \"Copyable\")) \"X\" \"Y\")",
+        "(enum @9:1-9:46 \"M\"\n      (type-params \"T\")\n      (is\n"})
+    EXPECT_NE(text.find(form), std::string::npos) << form << "\n" << text;
+  // A type without a list writes none.
+  EXPECT_NE(text.find("(class @10:1-10:24 \"Plain\" \"\"\n      (type-params)\n"
+                      "      (fields"),
+            std::string::npos)
+      << text;
+  ast::ASTContext ctx;
+  std::string error;
+  ast::TranslationUnit *back = read(text, ctx, error);
+  ASSERT_NE(back, nullptr) << error;
+  EXPECT_EQ(dump(back), dump(parsed->getRoot()));
+  EXPECT_EQ(write(*back), text);
+  const auto &list = back->getClassDecls()[1]->getTraits();
+  ASSERT_EQ(list.size(), 3u);
+  EXPECT_EQ(list[2]->getLocation().getColumnStart(), 39u);
+  EXPECT_EQ(ast::typeName(list[2]), "int");
+}
+
+// A declaration written with `;` in place of its body (docs/grammar.md
+// section 4) has no members: `(methods)` for a trait and a block, `(fields)`
+// and `(methods)` for a class.
+TEST(ASTInterchange, DeclarationsWithoutABodyRoundTrip) {
+  auto parsed = parseSource("trait Tag;\n"
+                            "trait Keyed<K>;\n"
+                            "class A { n: int; }\n"
+                            "class B extn A;\n"
+                            "class Box<T> { v: T; }\n"
+                            "impl Tag for B;\n"
+                            "impl Keyed<int> for A;\n"
+                            "impl Cloneable for Box<T is Cloneable>;\n"
+                            "fn main() -> int { return 0; }\n");
+  ASSERT_NE(parsed, nullptr);
+  const std::string text = write(*parsed->getRoot());
+  for (const char *form :
+       {"(trait @1:1-1:11 \"Tag\"\n      (type-params)\n      (methods))",
+        "(trait @2:1-2:16 \"Keyed\"\n      (type-params \"K\")\n"
+        "      (methods))",
+        "(class @4:1-4:16 \"B\" \"A\"\n      (type-params)\n      (fields)\n"
+        "      (methods))",
+        "(impl @6:1-6:16 \"B\"\n      (for\n"
+        "        (named-type @6:6-6:9 \"Tag\"))\n      (methods))"})
+    EXPECT_NE(text.find(form), std::string::npos) << form << "\n" << text;
+  ast::ASTContext ctx;
+  std::string error;
+  ast::TranslationUnit *back = read(text, ctx, error);
+  ASSERT_NE(back, nullptr) << error;
+  EXPECT_EQ(dump(back), dump(parsed->getRoot()));
+  EXPECT_EQ(write(*back), text);
+  ASSERT_EQ(back->getImplDecls().size(), 3u);
+  for (const ast::ImplDecl *im : back->getImplDecls())
+    EXPECT_TRUE(im->getMethods().empty());
+  EXPECT_EQ(back->getImplDecls()[2]->getTypeParamBounds().size(), 1u);
+}
+
+// The blocks Sema makes from the lists are not the program's: a unit
+// written after Sema has its lists and no block for them.
+TEST(ASTInterchange, TheListsBlocksAreNotWritten) {
+  auto parsed = parseSource("trait Named { view fn name() -> Str; }\n"
+                            "trait Marker;\n"
+                            "class A is Named & Marker { n: int; }\n"
+                            "impl A { view fn name() -> Str => \"a\"; }\n"
+                            "struct S is Marker & Copyable { x: int; }\n"
+                            "impl Marker for A;\n"
+                            "fn main() -> int { return 0; }\n");
+  ASSERT_NE(parsed, nullptr);
+  std::ostringstream diags;
+  sema::DiagEngine diag(diags);
+  sema::Sema sema(parsed->getASTContext(), diag, "", parsed->getFrontendName());
+  ASSERT_TRUE(sema.run(parsed->getRoot()).Ok) << diags.str();
+  EXPECT_GT(parsed->getRoot()->getImplDecls().size(), 2u);
+  const std::string after = write(*parsed->getRoot());
+  size_t impls = 0;
+  for (size_t at = after.find("(impl "); at != std::string::npos;
+       at = after.find("(impl ", at + 1))
+    ++impls;
+  EXPECT_EQ(impls, 2u) << after;
+  EXPECT_NE(after.find("(is\n"), std::string::npos) << after;
+  ast::ASTContext ctx;
+  std::string error;
+  ast::TranslationUnit *back = read(after, ctx, error);
+  ASSERT_NE(back, nullptr) << error;
+  EXPECT_EQ(back->getImplDecls().size(), 2u);
+}
+
+// The reader makes the checks the grammar makes of a list.
+TEST(ASTInterchange, TraitListChecks) {
+  struct Case {
+    const char *Unit;
+    const char *Error;
+  };
+  for (const Case &c : {
+           Case{"(struct \"S\" (type-params) (is) (fields (var \"x\" "
+                "(named-type \"int\") _)))",
+                "(is) needs at least one trait"},
+           Case{"(class \"C\" \"\" (type-params) (is (int 1)) (fields) "
+                "(methods))",
+                "(int ...) is not a type"},
+           Case{"(enum \"E\" (is \"Named\") (variant \"X\"))",
+                "expected a trait: (named-type ...) or (generic-type ...)"},
+       }) {
+    ast::ASTContext ctx;
+    std::string error;
+    EXPECT_EQ(
+        read(std::string("(paykan-ast 1 (unit ") + c.Unit + "))", ctx, error),
+        nullptr)
+        << c.Unit;
+    EXPECT_NE(error.find(c.Error), std::string::npos)
+        << c.Unit << ": " << error;
+  }
+  // Each place a list goes reads.
+  for (const char *good :
+       {"(struct \"S\" (type-params \"T\") (is (generic-type \"Conv\" "
+        "(named-type \"T\"))) (fields (var \"x\" (named-type \"int\") _)))",
+        "(class \"C\" \"A\" (type-params) (is (named-type \"Named\") "
+        "(named-type \"int\")) (fields) (methods))",
+        "(enum \"E\" (type-params \"T\") (is (named-type \"Showable\")) "
+        "\"X\")"}) {
+    ast::ASTContext ctx;
+    std::string error;
+    EXPECT_NE(
+        read(std::string("(paykan-ast 1 (unit ") + good + "))", ctx, error),
+        nullptr)
+        << good << ": " << error;
+  }
 }

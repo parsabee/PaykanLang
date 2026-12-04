@@ -70,7 +70,7 @@ std::vector<std::string> loadCorpus() {
   corpus.push_back(R"(
     import ::io; import lib::{a as b, c};
     enum Color { Red, Green, Blue, }
-    class Box<T> : Base { v: T; fn get() -> T { return self.v; } }
+    class Box<T> extn Base { v: T; fn get() -> T { return self.v; } }
     fn first<T>(xs: view T[]) -> T { return xs[0]; }
     fn main() -> int {
       p: (int, Str) = (1, "one"); a, b = p; x: Box<int>? = None;

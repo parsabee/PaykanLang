@@ -194,7 +194,7 @@ static const char *const kLeafModule =
     "class Thing { v: int; "
     "view fn val() -> int { return self.v; } }\n"
     "impl Thing { fn __init__(v: int) { self.v = v; } }\n"
-    "impl Cloneable for Thing {}\n"
+    "impl Cloneable for Thing;\n"
     "enum Mode { Fast, Slow }\n"
     "fn made() -> Thing { return Thing(5); }\n";
 
@@ -412,11 +412,11 @@ TEST(Module, UnknownExportedTypeOfANestedModuleIsReportedOnce) {
 TEST(Module, LocalClassClashingWithImportReportedOnce) {
   auto tmp = (paykan::test::tempDir() / "pkn_ms_clash_class").string();
   std::filesystem::remove_all(tmp);
-  writeFile(tmp, "lib.pkn", "class K {}\nimpl K { fn __init__() { } }\n");
+  writeFile(tmp, "lib.pkn", "class K;\nimpl K { fn __init__() { } }\n");
   auto main = writeFile(tmp, "main.pkn", R"(
 import lib;
-class K { }
-class Fine {}
+class K;
+class Fine;
 impl Fine { fn __init__() { } }
 fn main() -> int { k = K(); f = Fine(); return 0; }
 )");
@@ -485,12 +485,12 @@ TEST(Module, ASubclassOfAFailedModulesClassMismatchesNoClass) {
             "class Animal { view fn sound() -> Str { return \"?\"; } }\n");
   writeFile(tmp, "lib/d.pkn",
             "import lib::a;\n"
-            "class Dog : a::Animal { view fn sound() -> Str { return "
+            "class Dog extn a::Animal { view fn sound() -> Str { return "
             "\"woof\"; } }\n"
             "fn broken() -> int { return \"x\"; }\n");
   auto main = writeFile(tmp, "main.pkn", R"(import lib::a;
 import lib::d;
-class Puppy : d::Dog {}
+class Puppy extn d::Dog;
 fn pet(x: a::Animal) -> Str => x.sound();
 fn main() -> int {
   x: a::Animal = Puppy();
@@ -536,9 +536,9 @@ fn boxOf(v: int) -> Box<int> { return Box<int>(v); }
 )");
   auto main = writeFile(tmp, "main.pkn", R"(
 import lib;
-class Sub : lib::Conn {}
+class Sub extn lib::Conn;
 impl Sub { fn __init__() { __super__(2); } }
-class Sub2 : lib::Conn {}
+class Sub2 extn lib::Conn;
 fn main() -> int {
   a = lib::Conn(1);
   b = lib::Conn::open(2);
@@ -600,13 +600,13 @@ fn distinct<T>(x: T) -> unsigned {
   return s.len();
 }
 trait Named { view fn name() -> Str; }
-struct Keyed<K: Hashable> { k: K; }
+struct Keyed<K is Hashable> { k: K; }
 impl Hashable for Keyed<K> { view fn hash() -> int { return self.k.hash(); } }
 class GBox<T> { v: T; }
 impl GBox<T> { fn __init__(v: T) { self.v = move v; } }
 impl Hashable for GBox<T> { view fn hash() -> int { return 3; } }
 impl Named for GBox<T> { view fn name() -> Str { return "box"; } }
-enum Maybe<T: Hashable> { Just(v: T), Nothing }
+enum Maybe<T is Hashable> { Just(v: T), Nothing }
 fn mkKeyed() -> Keyed<int> { return Keyed<int>(7); }
 fn mkBox() -> GBox<int> { return GBox<int>(1); }
 )";
@@ -616,7 +616,7 @@ fn mkBox() -> GBox<int> { return GBox<int>(1); }
 static const char *const kKeysMidModule = R"(import lib::keys;
 fn mk() -> keys::Key { return keys::Key(1, 2); }
 fn mkc() -> keys::CK { return keys::CK(4); }
-class MSub : keys::CK {
+class MSub extn keys::CK {
   view fn equals(other: Obj) -> bool { match other { p: MSub { return p.v == self.v; } _ { return False; } } }
 }
 impl MSub { fn __init__(v: int) { __super__(v); } }
@@ -649,12 +649,12 @@ import ::collections;
 import lib::keys;
 import lib::mid;
 import lib::m2;
-class Sub : keys::CK {
+class Sub extn keys::CK {
   view fn equals(other: Obj) -> bool { match other { p: Sub { return p.v == self.v; } _ { return False; } } }
 }
 impl Sub { fn __init__(v: int) { __super__(v); } }
-fn h<T: Hashable>(x: view T) -> int { return x.hash(); }
-enum Opt<T: Hashable> { Some(v: T), No }
+fn h<T is Hashable>(x: view T) -> int { return x.hash(); }
+enum Opt<T is Hashable> { Some(v: T), No }
 class Slots { m: keys::Maybe<keys::Key>; o: Opt<keys::CK>; }
 impl Slots {
   fn __init__() {
@@ -707,7 +707,7 @@ fn count<T>(x: T) -> unsigned {
   auto main = writeFile(tmp, "main.pkn", R"(import lib::keys as ks;
 import lib::mid;
 import lib::lib2;
-fn h<T: Hashable>(x: view T) -> int { return x.hash(); }
+fn h<T is Hashable>(x: view T) -> int { return x.hash(); }
 fn main() -> int {
   return h(mid::mk()) + h(ks::Key(3, 4)) + h(lib::keys::CK(5)) + int(u32(lib2::count(0)));
 }
@@ -724,8 +724,8 @@ TEST(Module, RedeclaredThroughImportedSuperclassErr) {
   std::filesystem::remove_all(tmp);
   writeFile(tmp, "lib/keys.pkn", kKeysLibModule);
   auto main = writeFile(tmp, "main.pkn", R"(import lib::keys;
-class Sub : keys::CK {}
-impl Hashable for Sub {}
+class Sub extn keys::CK;
+impl Hashable for Sub;
 fn main() -> int { return 0; }
 )");
   auto r = semaCheckFile(main, tmp);
@@ -742,12 +742,11 @@ fn main() -> int { return 0; }
 TEST(Module, ImportedStructAsSuperclassErr) {
   auto tmp = (paykan::test::tempDir() / "pkn_ms_struct_super").string();
   std::filesystem::remove_all(tmp);
-  writeFile(tmp, "lib/m.pkn",
-            "struct S { x: int; }\nenum E { X }\nclass K {}\n");
+  writeFile(tmp, "lib/m.pkn", "struct S { x: int; }\nenum E { X }\nclass K;\n");
   auto main = writeFile(tmp, "main.pkn", R"(import lib::m;
-class A : m::S {}
-class B : m::E {}
-class D : m::K {}
+class A extn m::S;
+class B extn m::E;
+class D extn m::K;
 fn main() -> int { d = D(); return 0; }
 )");
   auto r = semaCheckFile(main, tmp);
@@ -802,7 +801,7 @@ impl NBox<T> { fn __init__(v: T) { self.v = move v; } }
 impl Named for NBox<T> { view fn name() -> Str { return self.v.name(); } }
 class SBox<T> { v: T; }
 impl SBox<T> { fn __init__(v: T) { self.v = move v; } }
-impl Showable for SBox<T> {}
+impl Showable for SBox<T>;
 )");
   auto main = writeFile(tmp, "main.pkn", R"(import gb;
 fn main() -> int { b = gb::Box<float>(1.5); return 0; }
@@ -853,7 +852,7 @@ TEST(Module, ModuleTraitBlockGivesMethodsOnly) {
 class GBox<T> { v: T; }
 impl GBox<T> { fn __init__(v: T) { self.v = move v; } }
 impl Named for GBox<T> { view fn name() -> Str { return "gbox"; } }
-fn named<T: Named>(x: view T) -> Str { return x.name(); }
+fn named<T is Named>(x: view T) -> Str { return x.name(); }
 fn mine() -> Str { return named(GBox<int>(1)); }
 )");
   auto methods = writeFile(tmp, "methods.pkn", R"(import gb;
@@ -870,7 +869,7 @@ fn main() -> int {
   auto own = writeFile(tmp, "own.pkn", R"(import gb;
 trait Named { view fn name() -> Str; }
 class H { b: gb::GBox<Str>; }
-fn g<T: Named>(x: view T) -> Str { return x.name(); }
+fn g<T is Named>(x: view T) -> Str { return x.name(); }
 fn main() -> int {
   s = gb::GBox<Str>("s").name() + g(gb::GBox<Str>("s")) + g(gb::GBox<float>(1.5));
   return 0;
@@ -910,20 +909,20 @@ TEST(Module, ForeignTraitBound) {
   const std::string cap = (tmp / "cap").string();
   const std::string kTraitLib = R"(trait Named { view fn name() -> Str; }
 class Dog { view fn name() -> Str { return "Rex"; } }
-impl Named for Dog {}
-fn greet<T: Named>(x: view T) -> Str { return "hello, " + x.name(); }
+impl Named for Dog;
+fn greet<T is Named>(x: view T) -> Str { return "hello, " + x.name(); }
 fn wrap<T>(x: T) -> Str { return greet(Dog()); }
 fn wrapn() -> Str { return greet(Dog()); }
 class Holder<T> { v: T; fn say() -> Str { return greet(Dog()); } }
 fn wrap2<T>(x: T) -> Str { return greet(Dog()) + greet(Dog()); }
-fn sh<T: Showable>(x: view T) -> Str { return x.toString(); }
+fn sh<T is Showable>(x: view T) -> Str { return x.toString(); }
 fn shw<T>(x: T) -> Str { return sh(x); }
 )";
   writeFile(t27, "lib.pkn", kTraitLib);
   writeFile(defer, "lib.pkn", R"(trait Named { view fn name() -> Str; }
 class Dog { view fn name() -> Str { return "Rex"; } }
-impl Named for Dog {}
-class Gen<T: Named> { v: int; }
+impl Named for Dog;
+class Gen<T is Named> { v: int; }
 impl Gen<T> { fn __init__() { self.v = 1; } }
 class Holder<T> {
   g: Gen<Dog>;
@@ -934,8 +933,8 @@ class Outer<T> { m: Mid<T>; }
 )");
   writeFile(deep, "lib.pkn", R"(trait Named { view fn name() -> Str; }
 class Dog { view fn name() -> Str { return "Rex"; } }
-impl Named for Dog {}
-fn greet<T: Named>(x: view T) -> Str { return "hello, " + x.name(); }
+impl Named for Dog;
+fn greet<T is Named>(x: view T) -> Str { return "hello, " + x.name(); }
 fn w2<T>(x: T) -> Str { return greet(Dog()); }
 fn w1<T>(x: T) -> Str { return w2(move x); }
 )");
@@ -944,17 +943,17 @@ fn go<T>(x: T) -> Str { return lib::wrap(move x); }
 )");
   writeFile(cap, "lib.pkn", R"(trait Named { view fn name() -> Str; }
 trait Conv<U> { view fn conv() -> U; }
-class Gen<T: Named> { v: T; }
-struct SW<T: Named> { v: T; }
-enum EW<T: Named> { A(v: T), B }
-fn cv<T: Conv<int>>(x: view T) -> int { return x.conv(); }
-fn two<A: Named, B: Named>(a: view A, b: view B) -> Str { return a.name() + b.name(); }
+class Gen<T is Named> { v: T; }
+struct SW<T is Named> { v: T; }
+enum EW<T is Named> { A(v: T), B }
+fn cv<T is Conv<int>>(x: view T) -> int { return x.conv(); }
+fn two<A is Named, B is Named>(a: view A, b: view B) -> Str { return a.name() + b.name(); }
 )");
   const std::string kImporterTrait = R"(import ::io;
 import lib;
 trait Named { view fn name() -> Str; }
 class Cat { view fn name() -> Str { return "Tom"; } }
-impl Named for Cat {}
+impl Named for Cat;
 fn main() -> int { io::println(lib::greet(Cat())); return 0; }
 )";
   // An unrelated trait of the same name is not that one either.
@@ -962,7 +961,7 @@ fn main() -> int { io::println(lib::greet(Cat())); return 0; }
 import lib;
 trait Named { view fn other() -> int; }
 class Cat { view fn name() -> Str { return "Tom"; } view fn other() -> int { return 1; } }
-impl Named for Cat {}
+impl Named for Cat;
 fn main() -> int { io::println(lib::greet(Cat())); return 0; }
 )";
   struct Case {
@@ -1064,7 +1063,7 @@ fn main() -> int { io::println(lib::greet(Cat())); return 0; }
       {cap, "c1.pkn",
        "import lib;\ntrait Named { view fn name() -> Str; }\n"
        "class Cat { view fn name() -> Str { return \"Tom\"; } }\n"
-       "impl Named for Cat {}\nclass Hold { a: lib::Gen<Cat>; }\n"
+       "impl Named for Cat;\nclass Hold { a: lib::Gen<Cat>; }\n"
        "fn main() -> int {\n  s = lib::SW<Cat>(Cat());\n"
        "  e = lib::EW<Cat>::B;\n  t = lib::two(Cat(), Cat());\n"
        "  return 0;\n}\n",
@@ -1078,7 +1077,7 @@ fn main() -> int { io::println(lib::greet(Cat())); return 0; }
       {cap, "c2.pkn",
        "import lib;\ntrait Conv<U> { view fn conv() -> U; }\n"
        "class Cat { view fn conv() -> int { return 3; } }\n"
-       "impl Conv<int> for Cat {}\n"
+       "impl Conv<int> for Cat;\n"
        "fn main() -> int { return lib::cv(Cat()); }\n",
        "c2.pkn:5:27: error: 'lib::cv' " + needs("T", "Conv") +
            "c2.pkn:2:1: note: this module's trait 'Conv' is a different "
@@ -1117,7 +1116,7 @@ TEST(Module, DeferredBoundErrorNamesTheTemplatesFile) {
   std::filesystem::remove_all(tmp);
   const std::string own = (tmp / "own").string();
   const std::string viaStdDir = (tmp / "std").string();
-  writeFile(own, "lib.pkn", R"(class Set<K: Hashable> { k: K; }
+  writeFile(own, "lib.pkn", R"(class Set<K is Hashable> { k: K; }
 struct _F { a: float; }
 class Holder<T> {
   s: Set<_F>;
@@ -1177,7 +1176,7 @@ TEST(Module, AFailedDeferredBoundChecksNoBodyOfTheLibrarys) {
   writeFile(dir, "lib/t.pkn",
             "class Inner<T> { v: T; }\n"
             "impl Inner<T> { view fn get() -> int { return self.v.hash(); } }\n"
-            "class Outer<T: Hashable> { i: Inner<T>?; }\n");
+            "class Outer<T is Hashable> { i: Inner<T>?; }\n");
   auto r = semaCheckFile(writeFile(dir, "main.pkn",
                                    "import lib::t;\n"
                                    "class Foo { x: int; }\n"
@@ -1206,7 +1205,7 @@ TEST(Module, AFailedDeferredBoundChecksNoBodyOfTheLibrarys) {
             "main2.pkn:3:16: error: 'Foo' does not implement trait 'Hashable', "
             "which 't::Outer' requires of 'T'\n"
             "t.pkn:2:47: error: no method 'hash' on type 'Foo'\n"
-            "t.pkn:3:28: note: in instantiation of 'Inner<Foo>' requested "
+            "t.pkn:3:30: note: in instantiation of 'Inner<Foo>' requested "
             "here\n"
             "main2.pkn:3:16: note: in instantiation of 'Outer<Foo>' requested "
             "here\n")
@@ -1290,9 +1289,9 @@ trait Conv { view fn conv() -> int; }
 trait Into2<U> { view fn into2() -> int; }
 class Box<T> { v: T; }
 impl Box<T> { fn __init__(v: T) { self.v = move v; } }
-impl Conv for Box<T: Copyable> { view fn conv() -> int { return 1; } }
-impl Into2<Wrap<T>> for Box<T: Copyable> { view fn into2() -> int { return 2; } }
-impl Box<T: Copyable> { view fn get() -> int { return 3; } }
+impl Conv for Box<T is Copyable> { view fn conv() -> int { return 1; } }
+impl Into2<Wrap<T>> for Box<T is Copyable> { view fn into2() -> int { return 2; } }
+impl Box<T is Copyable> { view fn get() -> int { return 3; } }
 )");
   auto main = writeFile(tmp, "main.pkn", R"(import widgets as w;
 trait Conv { view fn other() -> int; }
@@ -1308,17 +1307,18 @@ fn main() -> int {
 )");
   auto r = semaCheckFile(main, tmp);
   EXPECT_FALSE(r.Ok);
-  EXPECT_EQ(diagSummary(r.Diagnostics),
-            "main.pkn:6:11: error: no method 'other' on type 'Box<Node>'\n"
-            "main.pkn:7:11: error: no method 'conv' on type 'Box<Node>': "
-            "'conv' is in 'impl Conv for Box<T: Copyable>', and 'Node' is not "
-            "'Copyable'\n"
-            "main.pkn:8:11: error: no method 'get' on type 'Box<Node>': 'get' "
-            "is in 'impl Box<T: Copyable>', and 'Node' is not 'Copyable'\n"
-            "main.pkn:9:11: error: no method 'into2' on type 'Box<Node>': "
-            "'into2' is in 'impl Into2<widgets::Wrap<T>> for Box<T: "
-            "Copyable>', and 'Node' is not 'Copyable'\n"
-            "main.pkn:10:10: error: no method 'nosuch' on type 'Box<Node>'\n")
+  EXPECT_EQ(
+      diagSummary(r.Diagnostics),
+      "main.pkn:6:11: error: no method 'other' on type 'Box<Node>'\n"
+      "main.pkn:7:11: error: no method 'conv' on type 'Box<Node>': "
+      "'conv' is in 'impl Conv for Box<T is Copyable>', and 'Node' is not "
+      "'Copyable'\n"
+      "main.pkn:8:11: error: no method 'get' on type 'Box<Node>': 'get' "
+      "is in 'impl Box<T is Copyable>', and 'Node' is not 'Copyable'\n"
+      "main.pkn:9:11: error: no method 'into2' on type 'Box<Node>': "
+      "'into2' is in 'impl Into2<widgets::Wrap<T>> for Box<T is "
+      "Copyable>', and 'Node' is not 'Copyable'\n"
+      "main.pkn:10:10: error: no method 'nosuch' on type 'Box<Node>'\n")
       << r.Diagnostics;
   std::filesystem::remove_all(tmp);
 }
@@ -1335,9 +1335,9 @@ TEST(Module, AHiddenQualifierIsShownAsTheModulesPath) {
   EXPECT_EQ(Sema::displayName("($shapes::Leaf, $::memory::Box<int>)[]"),
             "(shapes::Leaf, ::memory::Box<int>)[]");
   EXPECT_EQ(Sema::displayName("'cv' is in 'impl Conv<$::collections::List<"
-                              "$lib::gen::Node>> for Box<T: Hashable>'"),
+                              "$lib::gen::Node>> for Box<T is Hashable>'"),
             "'cv' is in 'impl Conv<::collections::List<lib::gen::Node>> for "
-            "Box<T: Hashable>'");
+            "Box<T is Hashable>'");
   for (const char *same :
        {"f$task", "'$'", "$rt.panic", "$", "x $ y", "a$b::c", "Box<int>::of"})
     EXPECT_EQ(Sema::displayName(same), same);
@@ -1487,7 +1487,7 @@ TEST(Module, AtomicTypesCrossAnImport) {
   std::filesystem::remove_all(tmp);
   writeFile(tmp, "cells.pkn", kCellsModule);
   auto main = writeFile(tmp, "main.pkn", R"(import cells as x;
-class Timed : x::Session { ticks: atomic int; }
+class Timed extn x::Session { ticks: atomic int; }
 async fn main() -> int {
   n: atomic int = 0;
   x::bump(n);

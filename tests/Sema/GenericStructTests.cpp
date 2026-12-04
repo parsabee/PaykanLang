@@ -64,7 +64,7 @@ TEST(GenericStruct, BoundsAreCheckedForInstantiationsFromFields) {
   // known: the bound check is queued and run later, for a struct template
   // as for a class template (it stopped the compiler).
   auto r = semaCheck(R"(
-struct Keyed<K: Hashable> { key: K; n: int; }
+struct Keyed<K is Hashable> { key: K; n: int; }
 struct Outer { k: Keyed<int>; }
 class COuter { k: Keyed<Str>; }
 struct Bad { k: Keyed<float>; }
@@ -219,17 +219,17 @@ fn main() -> int {
 
 TEST(GenericStruct, BoundsAndTraits) {
   auto r = semaCheck(R"(import ::io;
-struct H<T: Hashable> { v: T; }
+struct H<T is Hashable> { v: T; }
 impl Hashable for H<T> { view fn hash() -> int { return self.v.hash(); } }
 trait Named { view fn name() -> Str; }
 struct Tag<T> { v: T; }
 impl Named for Tag<T> { view fn name() -> Str { return "tag"; } }
 struct NoName<T> { v: T; }
-impl Named for NoName<T> {}
-fn greet<T: Named>(x: view T) -> Str { return x.name(); }
-fn hashOf<T: Hashable>(x: view T) -> int { return x.hash(); }
-fn show<T: Showable>(x: view T) -> Str { return x.toString(); }
-fn twice<T: ValueType + Copyable>(x: T) -> (T, T) { return (x, x); }
+impl Named for NoName<T>;
+fn greet<T is Named>(x: view T) -> Str { return x.name(); }
+fn hashOf<T is Hashable>(x: view T) -> int { return x.hash(); }
+fn show<T is Showable>(x: view T) -> Str { return x.toString(); }
+fn twice<T is ValueType & Copyable>(x: T) -> (T, T) { return (x, x); }
 fn main() -> int {
   h = H(2.5);
   g = H("s");
@@ -319,7 +319,7 @@ fn main() -> int { d = Deep<int>(); d.go(); return 0; }
   expectAll(r3, {"exceeds the maximum instantiation depth"});
 }
 
-// -- Declarations and impl blocks
+// -- Declarations and `impl` blocks
 
 TEST(GenericStruct, TemplateDeclarationErrors) {
   auto r = semaCheck(R"(
@@ -439,7 +439,7 @@ TEST(GenericStruct, ImportedTemplates) {
        "import lib::gen;\n"
        "struct W<T> { b: gen::Box<T>; }\n"
        "impl W<T> { fn __init__(x: T) { self.b = gen::Box<T>(move x); } }\n"
-       "fn wrap<T: Copyable>(x: T) -> gen::Pair<T, T> { return "
+       "fn wrap<T is Copyable>(x: T) -> gen::Pair<T, T> { return "
        "gen::Pair<T, T>(x, x); }\n"
        "fn main() -> int { w = W<int>(1); s = W<Str>(\"a\"); "
        "return wrap(2).b + w.b.get(); }"},
@@ -461,7 +461,7 @@ TEST(GenericStruct, ImportedTemplates) {
   std::filesystem::remove_all(dir);
 }
 
-// -- static fn of a generic struct's impl block (`Pair<int, Str>::make`)
+// -- static fn of a generic struct's `impl` block (`Pair<int, Str>::make`)
 
 TEST(GenericStruct, StaticFnOfAnInstantiation) {
   auto r = semaCheck(R"(

@@ -27,7 +27,7 @@ TEST(Impl, MethodsStaticFnsAndSubclasses) {
       fn shift(d: int) { self.x = self.x + d; self.y = self.y + d; }
       view fn label(prefix: Str) -> Str { return prefix + self.describe(); }
     }
-    class Point3 : Point {
+    class Point3 extn Point {
       z: int;
       view fn describe() -> Str {
         return "Point3(" + Str(self.sum()) + ", " + Str(self.z) + ")";
@@ -75,7 +75,7 @@ TEST(Impl, GenericBlocks) {
         return self.describe() + "(" + self.get().toString() + ")";
       }
     }
-    fn label<T: Named>(x: view T) -> Str { return x.name(); }
+    fn label<T is Named>(x: view T) -> Str { return x.name(); }
     class Holder { b: Box<Str>; }
     impl Holder { fn __init__() { self.b = Box("s"); } }
     fn main() -> int {
@@ -126,7 +126,7 @@ impl Bag {
 )";
   std::ofstream(dir / "main.pkn") << R"(import ::io;
 import shapes;
-class Tagged : shapes::Bag {}
+class Tagged extn shapes::Bag;
 impl Tagged { fn __init__() { __super__(); } }
 fn main() -> int {
   b: mutable = shapes::Bag::of("a", "b");

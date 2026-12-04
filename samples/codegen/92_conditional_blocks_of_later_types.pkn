@@ -1,5 +1,5 @@
 // 92 — a conditional `impl` block of an instance named before its argument
-// Exercises: a block bounded on its type parameter (`impl Box<T: Hashable>`)
+// Exercises: a block bounded on its type parameter (`impl Box<T is Hashable>`)
 //            joins the instances whose arguments meet the bound, and whether
 //            one does is known once the argument's fields and `impl` blocks
 //            are: `Box<Key>` is first named in a class declared before
@@ -16,17 +16,17 @@ struct Box<T> {
   v: T;
 }
 
-impl Box<T: Hashable> {
+impl Box<T is Hashable> {
   view fn h() -> int             { return self.v.hash(); }
 
   static fn make(v: T) -> Box<T> { return Box<T>(move v); }
 }
 
-impl Hashable for Box<T: Hashable> {
+impl Hashable for Box<T is Hashable> {
   view fn hash() -> int { return self.v.hash() + 1; }
 }
 
-impl Box<T: Cloneable> {
+impl Box<T is Cloneable> {
   view fn dup() -> Box<T> { return Box<T>(self.v.clone()); }
 }
 
@@ -57,7 +57,7 @@ enum Rose {
   Fork(kids: cl::List<Rose>)
 }
 
-fn need<T: Hashable>(x: view T) -> int {
+fn need<T is Hashable>(x: view T) -> int {
   return x.hash();
 }
 

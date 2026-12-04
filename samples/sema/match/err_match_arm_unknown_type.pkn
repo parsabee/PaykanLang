@@ -1,5 +1,5 @@
 // ERROR: arm type 'Dragon' is not declared anywhere
-class Dog {}
+class Dog;
 
 fn main() -> int {
   let x: Obj = Dog();

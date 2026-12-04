@@ -959,7 +959,14 @@ bool Sema::hasBuiltinTraitImpl(const ast::Type *ty, const char *trait) {
       return false;
     for (const ast::ImplDecl *im : it->second)
       if (im->getTrait() && namesBuiltinTrait(im->getTrait()) &&
-          traitAnnotationName(im->getTrait()) == trait)
+          traitAnnotationName(im->getTrait()) == trait &&
+          // A struct's `Cloneable` entry is a claim when its parts are
+          // Cloneable, which it adds nothing to (checkListClaim): it counts
+          // once it is checked, and a block (recorded above), or when the
+          // struct writes its own `clone`.
+          !(st && im->isListEntry() &&
+            traitAnnotationName(im->getTrait()) == names::kTraitCloneable &&
+            !st->findMethod(names::kMethodClone)))
         return true;
     return false;
   };
@@ -993,17 +1000,20 @@ bool Sema::isCloneable(ast::Type *ty, std::string *why) {
   if (auto *ot = ast::dyn_cast<ast::OptionalType>(ty))
     return isCloneable(ot->getInnerType(), why);
   if (auto *ct = ast::dyn_cast<ast::ClassType>(ty)) {
-    if (hasBuiltinTraitImpl(ct, names::kTraitCloneable))
+    if (hasBuiltinTraitImpl(ct, names::kTraitCloneable) ||
+        ct == AssumedCloneable)
       return true;
     if (why && why->empty()) {
       // An instance whose template is Cloneable under a bound it does not
       // meet says so: there is no block to write for it.
       const std::string unmet =
           unmetBlockOf(ct->getName(), names::kMethodClone);
-      *why = !unmet.empty()
-                 ? unmet.substr(2) // past its ": "
-                 : "a class is Cloneable only with an 'impl Cloneable for " +
-                       ct->getName() + "' block";
+      std::string fix = isListFix(ct->getName(), names::kTraitCloneable);
+      if (!underivableField(ct).empty())
+        fix.clear(); // declared so, it could not derive its `clone`
+      *why = !unmet.empty() ? unmet.substr(2) // past its ": "
+                            : "a class is Cloneable only when declared so" +
+                                  (fix.empty() ? "" : ": " + fix);
     }
     return false;
   }
@@ -1227,7 +1237,10 @@ std::string Sema::uncrossable(ast::Type *ty, ast::Qualifier q,
     OnTheWay &operator=(const OnTheWay &) = delete;
   };
   auto already = [&](const ast::Type *t) {
-    return std::find(onTheWay.begin(), onTheWay.end(), t) != onTheWay.end();
+    return std::find(onTheWay.begin(), onTheWay.end(), t) != onTheWay.end() ||
+           // Found Sendable by itself (isSendable), nothing on the way
+           // assumed.
+           (SendableTypes && !RecordCrossings && SendableTypes->count(t));
   };
   // A type its module keeps on the thread that made it (#378).
   auto pinned = [&](const ast::Type *t, const std::string &name) {
@@ -1311,7 +1324,7 @@ std::string Sema::uncrossable(ast::Type *ty, ast::Qualifier q,
     if (std::string why = pinned(c, c->getName()); !why.empty())
       return why;
   // A type parameter in its template's own check (#373): what its bounds
-  // say, `T: Sendable` (#378).
+  // say, `T is Sendable` (#378).
   if (Archetypes && Archetypes->Classes.count(ct)) {
     const std::string *param = unsendableArchetype(ct);
     if (!param)
@@ -1357,7 +1370,15 @@ std::string Sema::uncrossable(ast::Type *ty, ast::Qualifier q,
   return why;
 }
 
-bool Sema::isSendable(ast::Type *ty) { return uncrossable(ty, {}, "").empty(); }
+bool Sema::isSendable(ast::Type *ty) {
+  const bool memo = SendableTypes && !RecordCrossings;
+  if (memo && SendableTypes->count(ty))
+    return true;
+  const bool yes = uncrossable(ty, {}, "").empty();
+  if (yes && memo)
+    SendableTypes->insert(ty);
+  return yes;
+}
 
 std::string Sema::notSendableReason(ast::Type *ty) {
   ast::Qualifier q;

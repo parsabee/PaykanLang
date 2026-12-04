@@ -28,12 +28,12 @@ TEST(Impl, BlockParses) {
   EXPECT_EQ(impls[1]->getTypeName(), "geo::Point");
 }
 
-// `impl !Sendable for A {}` (#378): the block of a trait a type is opted
+// `impl !Sendable for A;` (#378): the block of a trait a type is opted
 // out of.  The `!` goes before a trait, which `for` follows.
 TEST(Impl, NegativeBlockParses) {
   auto [ok, driver] = parse(R"(
     class A { n: int; }
-    impl !Sendable for A {}
+    impl !Sendable for A;
     impl Hashable for A { view fn hash() -> int { return 1; } }
   )");
   ASSERT_TRUE(ok);
@@ -44,8 +44,8 @@ TEST(Impl, NegativeBlockParses) {
   EXPECT_EQ(impls[0]->getTypeName(), "A");
   EXPECT_FALSE(impls[1]->isNegative());
   for (const char *src :
-       {"impl !A {}", "impl ! for A {}", "impl !Box<T: Sendable> {}",
-        "impl !!Sendable for A {}"}) {
+       {"impl !A;", "impl ! for A;", "impl !Box<T is Sendable>;",
+        "impl !!Sendable for A;"}) {
     auto [bad, _] =
         parse(std::string(src) + "\nfn main() -> int { return 0; }");
     EXPECT_FALSE(bad) << src;
@@ -63,7 +63,7 @@ TEST(Impl, MalformedBlocksAreRejected) {
            "impl Box<Str> { fn f() {} }",
            "impl Box<a::T> { fn f() {} }",
            "impl Box? { fn f() {} }",
-           "static fn f() {}",             // outside an impl
+           "static fn f() {}",             // outside an `impl` block
            "class A { static fn f() {} }", // in a class body
        }) {
     auto [ok, _] = parse(std::string(src) + "\nfn main() -> int { return 0; }");
@@ -81,11 +81,11 @@ TEST(Impl, TypeInPlaceOfAParameterIsLocated) {
     const char *Type;
   };
   for (const Case &c :
-       {Case{"impl Box<int> { }", 10, "int"},
-        Case{"impl Box<Str> { }", 10, "Str"},
-        Case{"impl Box<T[2]> { }", 10, "T[2]"},
-        Case{"impl Showable for Box<T, float> { }", 26, "float"},
-        Case{"impl Box<List<int>> { }", 10, "List<int>"}}) {
+       {Case{"impl Box<int> { fn f() {} }", 10, "int"},
+        Case{"impl Box<Str> { fn f() {} }", 10, "Str"},
+        Case{"impl Box<T[2]> { fn f() {} }", 10, "T[2]"},
+        Case{"impl Showable for Box<T, float>;", 26, "float"},
+        Case{"impl Box<List<int>> { fn f() {} }", 10, "List<int>"}}) {
     auto r = parseWithDiags(std::string("class Box<T> { v: T; }\n") + c.Src +
                             "\nfn main() -> int => 0;\n");
     EXPECT_FALSE(r.Ok) << c.Src;
@@ -137,7 +137,7 @@ TEST(Impl, StaticCallParsesAsAQualifiedCall) {
 TEST(Impl, MethodsAndStaticFnsAreGeneric) {
   auto [ok, driver] = parse("impl A {\n"
                             "  fn f<T>(x: T) {}\n"
-                            "  static fn id<T: Showable, U>(y: T) -> T { "
+                            "  static fn id<T is Showable, U>(y: T) -> T { "
                             "return y; }\n"
                             "  view fn g() -> int => 1;\n"
                             "}\n"
@@ -191,9 +191,9 @@ TEST(Impl, ADeinitHasNoTypeParameters) {
                           "  fn __deinit__<T>() {}\n"
                           "}\n"
                           "impl Box<T> {\n"
-                          "  view fn __deinit__<U: Showable>() {}\n"
+                          "  view fn __deinit__<U is Showable>() {}\n"
                           "}\n"
-                          "impl Box<T: Hashable> {\n"
+                          "impl Box<T is Hashable> {\n"
                           "  static fn __deinit__<U>() {}\n"
                           "}\n"
                           "impl Showable for A {\n"

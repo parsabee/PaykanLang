@@ -151,7 +151,7 @@ TEST(BorrowedResult, Declarations) {
 impl Base {
   fn __init__() { self.n = 0; }
 }
-class Sub : Base {
+class Sub extn Base {
   view fn get() -> int { return 1; }
   view fn copy() -> view int { return self.n; }
 }
@@ -333,7 +333,7 @@ fn main() -> int {
 TEST(BorrowedResult, InoutResults) {
   auto r = semaCheck(R"(class Animal { n: int; }
 impl Animal { fn __init__(n: int) { self.n = n; } }
-class Dog : Animal {}
+class Dog extn Animal;
 impl Dog { fn __init__(n: int) { __super__(n); } }
 class Box {
   a: Animal; d: Dog; xs: int[1]; k: int;
@@ -731,7 +731,7 @@ TEST(BorrowedResult, InoutResultsOfOverridesTraitsAndTemplates) {
   auto r =
       semaCheck(R"(class C { k: Str; fn slot() -> inout Str { return self.k; } }
 class Base { k: Str; fn slot() -> inout Str { return self.k; } }
-class Sub : Base { c: C; fn slot() -> inout Str { return self.c.k; } }
+class Sub extn Base { c: C; fn slot() -> inout Str { return self.c.k; } }
 trait Slotted { fn slot() -> inout Str; }
 class Holder { c: C; }
 impl Slotted for Holder { fn slot() -> inout Str { return self.c.k; } }
@@ -741,7 +741,7 @@ class D { x: int; }
 struct P { x: int; }
 fn deep<T>(n: inout T) -> inout Str { return n.c.k; }
 class Node { c: C; }
-class Two<T: Slotted> { v: T; fn e() -> inout Str { return self.v.slot(); } }
+class Two<T is Slotted> { v: T; fn e() -> inout Str { return self.v.slot(); } }
 fn main() -> int {
   p = Pair<int>(C("a"), 1);
   d = Wrap<D>(D(1));
@@ -761,7 +761,7 @@ fn main() -> int {
            "', a separate object" + rule + place + "' directly";
   };
   for (const std::string &diag : {
-           into(":3:58:", "slot", "self.c"),
+           into(":3:61:", "slot", "self.c"),
            into(":6:59:", "slot", "self.c"),
            into(":7:60:", "get", "self.c"),
            std::string(":15:7: note: in instantiation of 'Pair<int>' "
@@ -772,7 +772,7 @@ fn main() -> int {
            into(":11:46:", "deep<Node>", "n.c"),
            std::string(":19:14: note: in instantiation of 'deep<Node>' "
                        "requested here"),
-           std::string(":13:60: error: 'e' returns the 'inout' result of "
+           std::string(":13:62: error: 'e' returns the 'inout' result of "
                        "'slot', which can point into 'self.v', a separate "
                        "object") +
                rule + "self.v' directly",
@@ -864,7 +864,7 @@ struct W<T> { v: T; }
 impl W<T> { fn get() -> inout T { return self.v; } }
 struct P { x: int; }
 class V { fn slot() -> inout Str; fn ps() -> inout P; }
-class D : V {
+class D extn V {
   k: Str; p: P;
   fn slot() -> inout Str { return self.k; }
   fn ps() -> inout P { return self.p; }

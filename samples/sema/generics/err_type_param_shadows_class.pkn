@@ -1,6 +1,6 @@
 // ERROR: a type parameter may not reuse the name of a type in scope, and a
 // parameter list may not repeat a name.
-class Foo {}
+class Foo;
 
 class Bar<Foo> {
   x: Foo;

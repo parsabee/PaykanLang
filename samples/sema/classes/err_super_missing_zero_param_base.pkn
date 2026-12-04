@@ -1,12 +1,12 @@
 // ERROR: __super__() is required as the first statement even when the base
 // __init__ takes no parameters.
-class Base {}
+class Base;
 
 impl Base {
   fn __init__() { }
 }
 
-class Derived : Base {
+class Derived extn Base {
   x: int;
 }
 

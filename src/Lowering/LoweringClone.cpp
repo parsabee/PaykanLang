@@ -9,7 +9,7 @@
 // struct, a tuple, a fixed-size array or an optional, a copy of its bytes
 // whose unique references are each replaced by their own clone: a `shared`
 // reference or a handle is the same object in the clone (the copy retained
-// it).  The `clone` an empty `impl Cloneable for C {}` derives builds a new
+// it).  The `clone` a bodiless `impl Cloneable for C;` derives builds a new
 // object of C from the fields of `self` the same way, field by field, with
 // a `weak` field a new weak reference to the same object and an `atomic`
 // field a new cell holding the value the original's has now.  A unique

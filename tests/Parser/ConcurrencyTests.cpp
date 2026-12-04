@@ -118,7 +118,7 @@ TEST(AsyncFn, WhereAsyncCanBeWritten) {
       {"view async fn f() -> int { return 1; }",
        "unexpected 'view'; expected 'import', 'class', 'struct', 'enum', "
        "'trait', 'impl' or 'fn' at top level"},
-      {"async class C { }", "unexpected 'async'; expected 'fn' after 'async'"},
+      {"async class C;", "unexpected 'async'; expected 'fn' after 'async'"},
       {"async native fn f() -> int = \"f\";",
        "unexpected 'async'; expected 'fn' after 'async'"},
       {"native async fn f() -> int = \"f\";",

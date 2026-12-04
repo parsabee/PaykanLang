@@ -3,7 +3,7 @@
 // The archetype check of templates (#368; docs/design/concurrency.md,
 // "Copyable"; docs/language/13-generics.md, "The archetype check").  A
 // template is checked per instance, so one used only with `int` would hide
-// a copy of a `T` that needs `T: Copyable`.  Once the module's bodies are
+// a copy of a `T` that needs `T is Copyable`.  Once the module's bodies are
 // checked, each of its templates is instantiated once more with an
 // archetype for each type parameter without bounds: a class of its own,
 // `%T`, which no source can spell and which, as every class, is move-only.
@@ -215,14 +215,14 @@ void Sema::noteArchetypeCopy(ast::SourceLocation loc, const ast::Type *ty,
       msg += fresh;
       msg += "' with '";
       msg += fresh;
-      msg += ": Copyable', ";
+      msg += " is Copyable', ";
       msg += what;
     } else {
       msg = "'";
       msg += p;
       msg += "' is not 'Copyable': declare '";
       msg += p;
-      msg += ": Copyable' ";
+      msg += " is Copyable' ";
       msg += what;
     }
     // A method's copy may instead go in a conditional `impl` block, whose
@@ -234,7 +234,8 @@ void Sema::noteArchetypeCopy(ast::SourceLocation loc, const ast::Type *ty,
     else if (const auto *sd = ast::dyn_cast<ast::StructDecl>(tmpl))
       name = &sd->getName();
     if (name && method && !(block && block->getTrait())) {
-      // The block's own bounds stay (`impl Pair<A: Hashable, B: Copyable>`).
+      // The block's own bounds stay (`impl Pair<A is Hashable, B is
+      // Copyable>`).
       const ast::TypeParamBounds *had =
           block ? &block->getTypeParamBounds() : nullptr;
       msg += ", or put the method in 'impl " + *name + "<";
@@ -243,10 +244,11 @@ void Sema::noteArchetypeCopy(ast::SourceLocation loc, const ast::Type *ty,
         if (had && j < had->size())
           for (ast::Type *b : (*had)[j])
             if (j != i || traitAnnotationName(b) != names::kTraitCopyable)
-              bs += (bs.empty() ? "" : " + ") + typeName(b);
+              bs += (bs.empty() ? "" : " & ") + typeName(b);
         if (j == i)
-          bs += (bs.empty() ? "" : " + ") + std::string(names::kTraitCopyable);
-        msg += (j ? ", " : "") + *(*params)[j] + (bs.empty() ? "" : ": " + bs);
+          bs += (bs.empty() ? "" : " & ") + std::string(names::kTraitCopyable);
+        msg +=
+            (j ? ", " : "") + *(*params)[j] + (bs.empty() ? "" : " is " + bs);
       }
       msg += ">'";
     }
@@ -331,7 +333,7 @@ std::string Sema::unsent(ast::Type *ty, ast::Qualifier q,
                "type with a type parameter bounded 'Sendable', ";
       } else {
         msg = "'" + *param + "' is not 'Sendable': declare '" + *param +
-              ": Sendable' ";
+              " is Sendable' ";
       }
       msg += what;
       const std::string key = std::to_string(loc.getLineStart()) + ":" +
@@ -451,7 +453,7 @@ bool Sema::checkArchetypes() {
       const std::string name = std::string(names::kArchetypePrefix) + param;
       it->second = Ctx.lookupClassType(name);
       if (!it->second) {
-        // A `clone` gives another archetype (`T: Cloneable`'s copy), whose
+        // A `clone` gives another archetype (`T is Cloneable`'s copy), whose
         // copies are then the archetype's too.
         it->second = Ctx.buildClassType(name, Ctx.getObjTy()).build();
         it->second->addMethod(Ctx.make<ast::MethodDecl>(
@@ -513,7 +515,7 @@ bool Sema::checkArchetypes() {
     const ast::Decl *Tmpl;
     std::vector<ast::Type *> Args, Again;
     std::vector<std::vector<ast::Type *>>
-        Blocks; // impl blocks bounded Copyable
+        Blocks; // `impl` blocks bounded Copyable
   };
   std::vector<Plan> plans;
   for (const auto &[name, tmpl] : templates) {
@@ -526,7 +528,7 @@ bool Sema::checkArchetypes() {
     if (argsFor(tmpl, params, bounds, references, again) && again != plan.Args)
       plan.Again = std::move(again);
     // A class's or a struct's block bounded `Copyable` on a parameter
-    // (`impl Pair<A: Copyable, B>`) joins an instance with a stand-in there.
+    // (`impl Pair<A is Copyable, B>`) joins an instance with a stand-in there.
     if (auto it = TemplateImpls.find(tmpl); it != TemplateImpls.end())
       for (const ast::ImplDecl *im : it->second) {
         const ast::TypeParamBounds &ib = im->getTypeParamBounds();

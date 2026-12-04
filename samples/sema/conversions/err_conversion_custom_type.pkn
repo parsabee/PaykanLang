@@ -1,5 +1,5 @@
 // No user class can be a specialization of a primitive; Str(x) shows it.
-class Point {}
+class Point;
 impl Point {
   fn __init__() { }
 }

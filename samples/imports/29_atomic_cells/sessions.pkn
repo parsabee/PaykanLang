@@ -35,6 +35,6 @@ class Slot<T> {
   v: T;
 }
 
-impl Slot<T: Copyable> {
+impl Slot<T is Copyable> {
   view fn get() -> T { return self.v; }
 }

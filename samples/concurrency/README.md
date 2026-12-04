@@ -162,7 +162,7 @@ ones in `errors/` show what Sema rejects (each line marked `error`).
   `shared` references (a `T` whose argument is `shared Node` too),
   `atomic` handles, and enums, tuples, structs, fixed arrays and optionals
   of Copyable parts (a struct's `shared` field counts; a unique reference,
-  `Str`, a function value or a task does not).  `T: Copyable` bounds a
+  `Str`, a function value or a task does not).  `T is Copyable` bounds a
   template; `impl Copyable for X` is an error.
 * **PIR**: `async fn`, `async_call` (a task, a `ptr`), `await`, and a
   `parallel` annotation on `while` (`pir::Parallel`: the counter, the trip

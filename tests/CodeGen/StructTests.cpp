@@ -217,10 +217,10 @@ TEST(Struct, ImplBlocksTraitsAndGenerics) {
     impl Hashable for Point { view fn hash() -> int { return (self.x * 31 + self.y).hash(); } }
     trait Named { view fn name() -> Str; }
     impl Named for Point { view fn name() -> Str { return "Point"; } }
-    fn show<T: Showable>(x: view T) -> Str { return x.toString(); }
-    fn twice<T: ValueType + Copyable>(x: T) -> (T, T) { return (x, x); }
-    fn greet<T: Named>(x: view T) -> Str { return x.name(); }
-    fn hashOf<T: Hashable>(x: view T) -> bool { return x.hash() == x.hash(); }
+    fn show<T is Showable>(x: view T) -> Str { return x.toString(); }
+    fn twice<T is ValueType & Copyable>(x: T) -> (T, T) { return (x, x); }
+    fn greet<T is Named>(x: view T) -> Str { return x.name(); }
+    fn hashOf<T is Hashable>(x: view T) -> bool { return x.hash() == x.hash(); }
     class Box<T> { v: T; view fn get() -> view T { return self.v; } fn set(v: T) { self.v = move v; } }
     impl Box<T> { fn __init__(v: T) { self.v = move v; } }
     fn pick<T>(first: bool, a: T, b: T) -> T { return if first then a else b; }
@@ -279,7 +279,7 @@ TEST(Struct, FieldsOfTemporariesAndElementsAreReleased) {
   LeakGuard g;
   auto r = compileAndRun(R"(
     class Node { n: int; }
-    impl Cloneable for Node {}
+    impl Cloneable for Node;
     struct P { node: Node; name: Str; }
     fn mk(i: int) -> P { return P(Node(i), "p" + Str(i)); }
     fn main() -> int {
@@ -326,8 +326,8 @@ TEST(Struct, GenericStructsInstantiateLikeClasses) {
     fn sumInts(p: view Pair<int, int>) -> int { return p.a + p.b; }
     fn firstOf<A, B>(p: view Pair<A, B>) -> view A { return p.a; }
     fn mkBox<T>(v: T) -> Box<T> { return Box(move v); }
-    fn greet<T: Named>(x: view T) -> Str { return x.name(); }
-    fn show<T: Showable>(x: view T) -> Str { return x.toString(); }
+    fn greet<T is Named>(x: view T) -> Str { return x.name(); }
+    fn show<T is Showable>(x: view T) -> Str { return x.toString(); }
     fn main() -> int {
       p = Pair(1, "one");               // inferred Pair<int, Str>
       q: Pair<int, Str> = Pair<int, Str>(2, "two");
@@ -364,7 +364,7 @@ TEST(Struct, GenericStructsHoldingReferencesAreReleased) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     class Node { n: int; view fn toString() -> Str { return "N" + Str(self.n); } }
-    impl Cloneable for Node {}
+    impl Cloneable for Node;
     struct Slot<T> { v: T; label: Str; }
     impl Slot<T> { fn put(v: T) { self.v = move v; } }
     struct Two<A, B> { a: Slot<A>; b: Slot<B>; }
@@ -688,7 +688,7 @@ impl Cloneable for Guard {
   view fn clone() -> Self { return Guard(self.id + 100, None); }
 }
 class Owner { g: Guard; gs: (Guard, int); }
-impl Cloneable for Owner {}
+impl Cloneable for Owner;
 fn show(s: view Str, n: int) -> int { io::println(s + " / " + Str(n)); return n; }
 fn eat(g: Guard) -> int { return g.id; }
 fn mk(b: shared mutable Board, i: int) -> Guard { return Guard(i, b); }

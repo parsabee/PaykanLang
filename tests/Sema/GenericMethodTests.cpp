@@ -33,9 +33,9 @@ impl S {
 trait Keyed<Q> { view fn key() -> Q; }
 class W<T> { v: T; }
 impl W<T> {
-  view fn a<U: Nope>(x: view U) -> int { return 1; }
-  static fn b<U: P>(x: view U) -> int { return 1; }
-  view fn c<U: Keyed<T>>(x: view U) -> T { return x.key(); }
+  view fn a<U is Nope>(x: view U) -> int { return 1; }
+  static fn b<U is P>(x: view U) -> int { return 1; }
+  view fn c<U is Keyed<T>>(x: view U) -> T { return x.key(); }
 }
 struct _Loc { n: int; }
 class _Own { n: int; }
@@ -78,12 +78,12 @@ fn main() -> int { return 0; }
            ":31:10: error: function 'Pub::made' is public but its result names "
            "the private type '_Loc'; make the function private or the type "
            "public",
-           ":21:16: error: unknown trait 'Nope'",
-           ":22:18: error: 'P' is not a trait",
+           ":21:18: error: unknown trait 'Nope'",
+           ":22:20: error: 'P' is not a trait",
        })
     EXPECT_NE(r.Diagnostics.find(want), std::string::npos) << want << "\n"
                                                            << r.Diagnostics;
-  // `U: Keyed<T>` names the block's `T`; a private member, a type
+  // `U is Keyed<T>` names the block's `T`; a private member, a type
   // parameter named like a private type and a private type's member
   // are no public surface.
   for (const char *line : {":23:", ":32:", ":33:", ":36:"})
@@ -173,17 +173,17 @@ impl Shape {
   view fn measured<U>(unit: view U) -> float { return self.area(); }
   static fn unit<U>(u: view U) -> int { return 1; }
 }
-class Square : Shape {
+class Square extn Shape {
   side: float;
   view fn area() -> float { return self.side; }
   view fn measured(k: int) -> int { return k; }
   view fn unit() -> int { return 1; }
 }
-class Round : Shape { view fn area() -> float { return 1.0; } }
+class Round extn Shape { view fn area() -> float { return 1.0; } }
 impl Round {
   fn measured() -> int { return 1; }
 }
-class Tri : Shape { view fn area() -> float { return 1.0; } }
+class Tri extn Shape { view fn area() -> float { return 1.0; } }
 impl Tri {
   fn measured<V>(v: view V) -> int { return 1; }
 }
@@ -296,11 +296,11 @@ fn main() -> int {
 // generic.  One that was not generic is `not generic` with them, as before.
 TEST(GenericMethods, AReservedNameOfABlockThatJoinsLateIsRefusedToo) {
   auto r = semaCheck(R"pkn(class H<T> { n: T?; }
-impl H<T: Sendable> { static fn destroy<U>() {} }
+impl H<T is Sendable> { static fn destroy<U>() {} }
 struct S<T> { n: int; }
-impl S<T: Sendable> { static fn destroy<U>() {} }
+impl S<T is Sendable> { static fn destroy<U>() {} }
 class K<T> { n: T?; }
-impl K<T: Sendable> { static fn destroy() {} }
+impl K<T is Sendable> { static fn destroy() {} }
 class Node<T> { k: int; h: H<Node<T>>?; s: S<Node<T>>?; c: K<Node<T>>?; }
 fn main() -> int {
   let n = Node<int>(1, None, None, None);
@@ -319,10 +319,10 @@ fn main() -> int {
       "' is reserved for the compiler-generated destructor and cannot be "
       "declared in ";
   for (const std::string &want : {
-           ":2:30: error: 'destroy" + destroy + "class 'H<Node<int>>'\n",
-           ":4:30: error: 'destroy" + destroy +
+           ":2:32: error: 'destroy" + destroy + "class 'H<Node<int>>'\n",
+           ":4:32: error: 'destroy" + destroy +
                "struct 'S<Node<int>>' (a struct has none)\n",
-           ":6:30: error: 'destroy" + destroy + "class 'K<Node<int>>'\n",
+           ":6:32: error: 'destroy" + destroy + "class 'K<Node<int>>'\n",
            std::string(":14:3: error: 'K<Node<int>>::destroy' is not generic "
                        "and takes no type arguments\n"),
        })
@@ -337,11 +337,11 @@ class Box<T> { v: T; }
 impl Box<T> {
   view fn map<U>(u: view U) -> int { return 1; }
 }
-impl Mapper for Box<T> {}
+impl Mapper for Box<T>;
 class Q { x: int; }
 impl Q { view fn map<U>(u: view U) -> int { return 1; } }
-impl Mapper for Q {}
-fn use<M: Mapper>(m: view M) -> int { return m.map(1); }
+impl Mapper for Q;
+fn use<M is Mapper>(m: view M) -> int { return m.map(1); }
 fn main() -> int { let b = Box<int>(1); return 0; }
 )pkn");
   EXPECT_FALSE(r.Ok);
@@ -510,59 +510,64 @@ impl Box<T> {
   fn __init__(v: T) { self.v = move v; }
   view fn twice<U>(u: U) -> (U, U) { return (u, u); }
   view fn both<U>(u: U) -> (T, U) { return (self.v, move u); }
-  view fn ok<U: Copyable>(u: U) -> (U, U) { return (u, u); }
+  view fn ok<U is Copyable>(u: U) -> (U, U) { return (u, u); }
   static fn dup<U>(u: U) -> (U, U) { return (u, u); }
 }
 class P { x: int; }
 impl P {
   view fn twice<U>(u: U) -> (U, U) { return (u, u); }
   static fn dup<U>(u: U) -> (U, U) { return (u, u); }
-  view fn fine<U: Copyable>(u: U) -> (U, U) { return (u, u); }
+  view fn fine<U is Copyable>(u: U) -> (U, U) { return (u, u); }
   async fn send<U>(u: U) -> int { return 1; }
 }
-struct S<T: Copyable> { v: T; }
+struct S<T is Copyable> { v: T; }
 impl S<T> {
   view fn pair<U>(u: U) -> (T, U) { return (self.v, move u); }
 }
 class Two<T> { v: T; }
 impl Two<T> { view fn dupT() -> (T, T) { return (self.v, self.v); } }
-impl Two<T: Hashable> { view fn which<U>(u: U) -> (U, U) { return (u, u); } }
-impl Two<T: Cloneable> { view fn which<U>(u: U) -> int { return 2; } }
+impl Two<T is Hashable> { view fn which<U>(u: U) -> (U, U) { return (u, u); } }
+impl Two<T is Cloneable> { view fn which<U>(u: U) -> int { return 2; } }
 fn main() -> int { return 0; }
 )pkn");
   EXPECT_FALSE(r.Ok);
   EXPECT_EQ(r.ErrorCount, 13u) << r.Diagnostics;
   for (const char *want : {
-           ":4:46: error: 'U' is not 'Copyable': declare 'U: Copyable' to copy "
+           ":4:46: error: 'U' is not 'Copyable': declare 'U is Copyable' to "
+           "copy "
            "it",
-           ":4:49: error: 'U' is not 'Copyable': declare 'U: Copyable' to copy "
+           ":4:49: error: 'U' is not 'Copyable': declare 'U is Copyable' to "
+           "copy "
            "it",
-           ":5:45: error: 'T' is not 'Copyable': declare 'T: Copyable' to copy "
+           ":5:45: error: 'T' is not 'Copyable': declare 'T is Copyable' to "
+           "copy "
            "it",
-           ":7:46: error: 'U' is not 'Copyable': declare 'U: Copyable' to copy "
+           ":7:46: error: 'U' is not 'Copyable': declare 'U is Copyable' to "
+           "copy "
            "it",
-           ":7:49: error: 'U' is not 'Copyable': declare 'U: Copyable' to copy "
+           ":7:49: error: 'U' is not 'Copyable': declare 'U is Copyable' to "
+           "copy "
            "it",
-           ":11:46: error: 'U' is not 'Copyable': declare 'U: Copyable' to "
+           ":11:46: error: 'U' is not 'Copyable': declare 'U is Copyable' to "
            "copy it",
-           ":11:49: error: 'U' is not 'Copyable': declare 'U: Copyable' to "
+           ":11:49: error: 'U' is not 'Copyable': declare 'U is Copyable' to "
            "copy it",
-           ":12:46: error: 'U' is not 'Copyable': declare 'U: Copyable' to "
+           ":12:46: error: 'U' is not 'Copyable': declare 'U is Copyable' to "
            "copy it",
-           ":12:49: error: 'U' is not 'Copyable': declare 'U: Copyable' to "
+           ":12:49: error: 'U' is not 'Copyable': declare 'U is Copyable' to "
            "copy it",
-           ":21:50: error: 'T' is not 'Copyable': declare 'T: Copyable' to "
-           "copy it, or put the method in 'impl Two<T: Copyable>'",
-           ":21:58: error: 'T' is not 'Copyable': declare 'T: Copyable' to "
-           "copy it, or put the method in 'impl Two<T: Copyable>'",
-           ":22:68: error: 'U' is not 'Copyable': declare 'U: Copyable' to "
+           ":21:50: error: 'T' is not 'Copyable': declare 'T is Copyable' to "
+           "copy it, or put the method in 'impl Two<T is Copyable>'",
+           ":21:58: error: 'T' is not 'Copyable': declare 'T is Copyable' to "
+           "copy it, or put the method in 'impl Two<T is Copyable>'",
+           ":22:70: error: 'U' is not 'Copyable': declare 'U is Copyable' to "
            "copy it",
-           ":22:71: error: 'U' is not 'Copyable': declare 'U: Copyable' to "
+           ":22:73: error: 'U' is not 'Copyable': declare 'U is Copyable' to "
            "copy it",
        })
     EXPECT_NE(r.Diagnostics.find(want), std::string::npos) << want << "\n"
                                                            << r.Diagnostics;
-  // A parameter bounded `Copyable` copies; so does the `T: Copyable` of the
+  // A parameter bounded `Copyable` copies; so does the `T is Copyable` of the
   // struct.
   for (const char *line : {":6:", ":13:", ":18:"})
     EXPECT_EQ(r.Diagnostics.find(line), std::string::npos) << r.Diagnostics;
@@ -575,17 +580,17 @@ fn main() -> int { return 0; }
 TEST(GenericMethods, ABoundedBlocksAreOnTheInstancesThatMeetIt) {
   auto r = semaCheck(R"pkn(import ::io;
 class Box<T> { v: T; }
-impl Box<T: Copyable> {
-  view fn show<U: Showable>(u: view U) -> Str { return u.toString(); }
-  static fn tag<U: Showable>(u: view U) -> Str { return u.toString(); }
+impl Box<T is Copyable> {
+  view fn show<U is Showable>(u: view U) -> Str { return u.toString(); }
+  static fn tag<U is Showable>(u: view U) -> Str { return u.toString(); }
 }
 // The same name under two bounds: an instance has the one it meets.
 class Two<T> { v: T; }
-impl Two<T: Copyable> {
-  view fn which<U: Showable>(u: view U) -> Str { return "copyable " + u.toString(); }
+impl Two<T is Copyable> {
+  view fn which<U is Showable>(u: view U) -> Str { return "copyable " + u.toString(); }
 }
-impl Two<T: Hashable> {
-  view fn which<U: Showable>(u: view U) -> Str { return "hashable " + u.toString(); }
+impl Two<T is Hashable> {
+  view fn which<U is Showable>(u: view U) -> Str { return "hashable " + u.toString(); }
 }
 // A plain method and a bounded block's generic one of its name: a clash on
 // the instances that meet the bound, wherever the instance is first named.
@@ -593,8 +598,8 @@ class Bag<T> { v: T; }
 impl Bag<T> {
   view fn dup() -> Str { return "plain"; }
 }
-impl Bag<T: Cloneable> {
-  view fn dup<U: Showable>(u: view U) -> Str { return "generic"; }
+impl Bag<T is Cloneable> {
+  view fn dup<U is Showable>(u: view U) -> Str { return "generic"; }
 }
 class Item { n: int; }
 impl Cloneable for Item { view fn clone() -> Self { return Item(self.n); } }
@@ -739,7 +744,7 @@ impl Shape {
   view fn me() -> view Shape { return self; }
   static fn empty<U>() -> U? { return None; }
 }
-class Square : Shape {
+class Square extn Shape {
   side: float;
   view fn area() -> float { return self.side * self.side; }
   view fn twice() -> Str { return self.measured(2, fn(a: float, n: view int) => Str(a * float(n))); }
@@ -750,26 +755,26 @@ impl Holder {
 }
 struct Table<V> { v: V; }
 impl Table<V> {
-  view fn slot<K: Hashable>(k: view K) -> int { return k.hash() % 8; }
-  fn put<K: Hashable>(k: view K, v: V) -> int { self.v = move v; return k.hash() % 8; }
+  view fn slot<K is Hashable>(k: view K) -> int { return k.hash() % 8; }
+  fn put<K is Hashable>(k: view K, v: V) -> int { self.v = move v; return k.hash() % 8; }
   view fn peek<U>(u: view U) -> view V { return self.v; }
 }
 // A bound of a method's own parameter may name its type's.
 trait Keyed<Q> { view fn key() -> Q; }
 class It { n: int; view fn key() -> int { return self.n; } }
-impl Keyed<int> for It {}
-class Slot<T: Copyable> { v: T; }
+impl Keyed<int> for It;
+class Slot<T is Copyable> { v: T; }
 impl Slot<T> {
-  view fn of<U: Keyed<T>>(u: view U) -> T { return u.key(); }
-  static fn from<U: Keyed<T>>(u: view U) -> T { return u.key(); }
+  view fn of<U is Keyed<T>>(u: view U) -> T { return u.key(); }
+  static fn from<U is Keyed<T>>(u: view U) -> T { return u.key(); }
 }
 // The block may call the type's parameters by other names than the type does.
 trait Conv<X> { view fn conv() -> X; }
 class N { n: int; }
 impl Conv<int> for N { view fn conv() -> int { return self.n; } }
-class M<K, V: Conv<K>> { k: K; v: V; }
+class M<K, V is Conv<K>> { k: K; v: V; }
 impl M<A, B> {
-  view fn show<U: Showable>(u: view U) -> Str { return u.toString() + Str(self.v.conv()); }
+  view fn show<U is Showable>(u: view U) -> Str { return u.toString() + Str(self.v.conv()); }
 }
 class Wide<T> { v: T; }
 impl Wide<T> { static fn empty<U>() -> U? { return None; } }

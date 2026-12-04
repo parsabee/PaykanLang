@@ -26,7 +26,7 @@ impl Counter {
   fn __init__() { self.ticks = 0; }
 }
 
-class Fast : Counter {
+class Fast extn Counter {
   fn tick()                 { self.ticks = self.ticks + 10; }
   view fn describe() -> Str { return "fast"; }
 }
@@ -35,7 +35,7 @@ impl Fast {
   fn __init__() { __super__(); }
 }
 
-class Box<T: Copyable> {
+class Box<T is Copyable> {
   value: T;
   view fn get() -> T { return self.value; }
 }

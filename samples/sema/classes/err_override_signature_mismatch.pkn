@@ -8,7 +8,7 @@ impl Animal {
   fn __init__() { }
 }
 
-class Dog : Animal {
+class Dog extn Animal {
   fn describe() -> Str { return "dog"; }  // return type mismatch
 }
 

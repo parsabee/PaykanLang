@@ -5,12 +5,12 @@
 //            function `first<T>` with explicit and inferred type arguments,
 //            constructor-argument inference (`Box(5)`), an instantiation as a
 //            field / parameter / return / array element type, `match` on an
-//            instantiation, an instantiation cloned (`impl Cloneable for
-//            Box<T>`) and one moved into a new local, and `==` via `equals`.
+//            instantiation, an instantiation cloned (`class Box<T> is
+//            Cloneable`) and one moved into a new local, and `==` via `equals`.
 
 import ::io;
 
-class Box<T> {
+class Box<T> is Cloneable {
   v: T;
   view fn get() -> view T { return self.v; }
   fn set(v: T)            { self.v = move v; }
@@ -24,13 +24,11 @@ class Box<T> {
   }
 }
 
-impl Cloneable for Box<T> {}
-
 impl Box<T> {
   fn __init__(v: T) { self.v = move v; }
 }
 
-class Pair<K, V: Copyable> {
+class Pair<K, V is Copyable> {
   k: K;
   v: V;
   view fn key() -> view K { return self.k; }
@@ -73,7 +71,7 @@ fn first<T>(xs: view T[]) -> view T {
   return xs[0];
 }
 
-fn unbox<T: Copyable>(b: Box<T>) -> T {
+fn unbox<T is Copyable>(b: Box<T>) -> T {
   return b.get();
 }
 

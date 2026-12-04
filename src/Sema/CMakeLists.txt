@@ -11,6 +11,7 @@ add_library(paykan_sema STATIC
     SemaBorrows.cpp
     SemaErrors.cpp
     SemaTraits.cpp
+    SemaTraitLists.cpp
     SemaStruct.cpp
     SemaLambda.cpp
     SemaVisibility.cpp

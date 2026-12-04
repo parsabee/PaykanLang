@@ -35,7 +35,7 @@ impl Shape {
   static fn unit() -> Shape { return Square("unit", 1.0); }
 }
 
-class Polygon : Shape {
+class Polygon extn Shape {
   sides: int;
   side: float;
   view fn perimeter() -> float { return float<int>(self.sides) * self.side; }
@@ -49,7 +49,7 @@ impl Polygon {
   }
 }
 
-class Square : Polygon {
+class Square extn Polygon {
   view fn area() -> float { return self.side * self.side; }
   view fn kind() -> Str { return "square"; }
 }
@@ -100,8 +100,8 @@ fn main() -> int {
 TEST(PureVirtual, RedeclaredPureStaysPureUntilImplemented) {
   auto r = semaCheck(R"(
 class A { view fn f() -> int; }
-class B : A { view fn f() -> int; }
-class C : B { view fn f() -> int { return 1; } }
+class B extn A { view fn f() -> int; }
+class C extn B { view fn f() -> int { return 1; } }
 fn main() -> int {
   b = B();
   c = C();
@@ -225,7 +225,7 @@ class Named {
   name: Str;
   view fn greet() -> Str;
 }
-class Hello : Named {
+class Hello extn Named {
   view fn greet() -> Str { return "hello " + self.name; }
 }
 fn main() -> int {
@@ -369,7 +369,7 @@ fn main() -> int { return 0; }
 // that implements it, which need not be the direct superclass.
 TEST(PureVirtual, ImplementedMethodCannotBecomePureAgain) {
   auto r = semaCheck(withShapes(R"(
-class Tile : Square {
+class Tile extn Square {
   view fn area() -> float;
   view fn perimeter() -> float;
   view fn label() -> Str;
@@ -378,7 +378,7 @@ class Thing {
   view fn toString() -> Str;
 }
 class Plain { n: int; }
-class Below : Plain {
+class Below extn Plain {
   view fn equals(o: Obj) -> bool;
 }
 fn main() -> int { return 0; }
@@ -414,9 +414,9 @@ fn main() -> int { return 0; }
 TEST(PureVirtual, ImplementationKeepsTheSignature) {
   auto r = semaCheck(R"(
 class A { view fn f(x: int) -> int; }
-class B : A { view fn f(x: float) -> int { return 1; } }
-class C : A { fn f(x: int) -> int { return x; } }
-class D : A { view fn f(x: inout int) -> int { return x; } }
+class B extn A { view fn f(x: float) -> int { return 1; } }
+class C extn A { fn f(x: int) -> int { return x; } }
+class D extn A { view fn f(x: inout int) -> int { return x; } }
 fn main() -> int { return 0; }
 )");
   EXPECT_FALSE(r.Ok);
@@ -520,7 +520,7 @@ fn main() -> int { return 0; }
 TEST(PureVirtual, NoViewFnWarningForAPureMethod) {
   auto r = semaCheck(R"(
 class A { fn f() -> int; }
-class B : A { fn f() -> int { return 1; } }
+class B extn A { fn f() -> int { return 1; } }
 fn main() -> int { return B().f(); }
 )");
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
@@ -539,11 +539,11 @@ class Source<T> {
   view fn next() -> T;
   view fn peek() -> T;
 }
-class Tagged<T> : Shape {
+class Tagged<T> extn Shape {
   tag: T;
   view fn area() -> float { return 1.0; }
 }
-class Labelled<T> : Shape { label: T; }
+class Labelled<T> extn Shape { label: T; }
 fn wrap<T>(x: T) -> Shape { return Labelled<T>(x); }
 fn main() -> int {
   t: Shape = Tagged<int>(1);
@@ -616,14 +616,14 @@ impl Shape {
   fn __init__(name: Str) { self.name = move name; }
   view fn report() -> Str { return self.kind() + " " + Str(self.area()); }
 }
-class Polygon : Shape {
+class Polygon extn Shape {
   view fn kind() -> Str { return "polygon"; }
 }
 )");
   auto good = writeModuleFile(dir, "good.pkn", R"(
 import ::io;
 import geo::shapes;
-class Square : shapes::Polygon {
+class Square extn shapes::Polygon {
   side: float;
   view fn area() -> float { return self.side * self.side; }
 }
@@ -638,8 +638,8 @@ fn main() -> int {
 
   auto bad = writeModuleFile(dir, "bad.pkn", R"(
 import geo::shapes;
-class Half : shapes::Polygon { }
-class Wrong : shapes::Polygon { view fn area() -> int { return 1; } }
+class Half extn shapes::Polygon;
+class Wrong extn shapes::Polygon { view fn area() -> int { return 1; } }
 fn f(o: Obj) -> int {
   match o {
     shapes::Polygon { return 1; }

@@ -316,7 +316,7 @@ TEST(Generics, GenericWithConcreteSuperclassVirtualDispatch) {
     impl Base {
       fn __init__(n: int) { self.n = n; }
     }
-    class Wrap<T> : Base {
+    class Wrap<T> extn Base {
       v: T;
       view fn name() -> Str { return "wrap"; }
       view fn get() -> view T { return self.v; }
@@ -345,7 +345,7 @@ TEST(Generics, ExportedInstantiationAcrossModules) {
   {
     std::ofstream lib(dir / "lib" / "gen.pkn");
     lib << R"(
-class Box<T: Copyable> { v: T; fn get() -> T { return self.v; } }
+class Box<T is Copyable> { v: T; fn get() -> T { return self.v; } }
 impl Box<T> { fn __init__(v: T) { self.v = move v; } }
 fn mk() -> Box<int> { return Box<int>(41); }
 )";
@@ -380,7 +380,7 @@ TEST(GenericsTypes, TupleFieldLiteralIndexAndDestructuring) {
     impl Pair<A, B> {
       fn __init__(a: A, b: B) { self.p = (move a, move b); }
     }
-    fn firstOf<A: Copyable, B>(p: (A, B)) -> A { return p.0; }
+    fn firstOf<A is Copyable, B>(p: (A, B)) -> A { return p.0; }
     fn dup<T>(x: T) -> (T, T) { return (x.clone(), move x); }
     fn main() -> int {
       q: mutable = Pair<Str, int>("a", 1);
@@ -674,7 +674,7 @@ impl Box<T> {
   }
 
   // What crosses into the task is the method's own to bound.
-  async view fn later<U: Sendable + Showable>(u: U) -> Str {
+  async view fn later<U is Sendable & Showable>(u: U) -> Str {
     return u.toString();
   }
 }
@@ -690,7 +690,7 @@ impl Shape {
   }
 }
 
-class Square : Shape {
+class Square extn Shape {
   side: float;
   view fn area() -> float { return self.side * self.side; }
 }
@@ -802,14 +802,14 @@ TEST(Generics, AnInferredGenericCallTakesAnAtomicPlacesHandle) {
   auto r = compileAndRun(R"pkn(import ::io;
 class K { n: int; }
 impl K {
-  view fn bump<U: Showable>(c: atomic int, by: view U) -> Str { c += 10; return by.toString(); }
-  static fn sbump<U: Showable>(c: atomic int, by: view U) -> Str { c += 100; return by.toString(); }
+  view fn bump<U is Showable>(c: atomic int, by: view U) -> Str { c += 10; return by.toString(); }
+  static fn sbump<U is Showable>(c: atomic int, by: view U) -> Str { c += 100; return by.toString(); }
 }
 struct S { n: int; }
 impl S {
-  view fn bump<U: Showable>(c: atomic int, by: view U) -> Str { c += 10000; return by.toString(); }
+  view fn bump<U is Showable>(c: atomic int, by: view U) -> Str { c += 10000; return by.toString(); }
 }
-fn fbump<U: Showable>(c: atomic int, by: view U) -> Str { c += 1000; return by.toString(); }
+fn fbump<U is Showable>(c: atomic int, by: view U) -> Str { c += 1000; return by.toString(); }
 // A struct's own generic `clone` is the one its call names.
 impl S { view fn clone<U>() -> int { return 7; } }
 fn main() -> int {
@@ -849,20 +849,20 @@ TEST(Generics, AnInferredGenericCallTakesACellOfAnArraysHandle) {
   auto r = compileAndRun(R"pkn(import ::io;
 class K { n: int; }
 impl K {
-  view fn bump<U: Showable>(c: atomic int[2], by: view U) -> Str { c[0] += 1; return by.toString(); }
-  static fn sbump<U: Showable>(c: atomic int[2], by: view U) -> Str { c[0] += 1; return by.toString(); }
+  view fn bump<U is Showable>(c: atomic int[2], by: view U) -> Str { c[0] += 1; return by.toString(); }
+  static fn sbump<U is Showable>(c: atomic int[2], by: view U) -> Str { c[0] += 1; return by.toString(); }
 }
 struct S { n: int; }
 impl S {
-  view fn bump<U: Showable>(c: atomic int[2], by: view U) -> Str { c[0] += 1; return by.toString(); }
+  view fn bump<U is Showable>(c: atomic int[2], by: view U) -> Str { c[0] += 1; return by.toString(); }
 }
-fn fbump<U: Showable>(c: atomic int[2], by: view U) -> Str { c[0] += 1; return by.toString(); }
+fn fbump<U is Showable>(c: atomic int[2], by: view U) -> Str { c[0] += 1; return by.toString(); }
 // Through a second generic call, which gives its handle on.
-fn twice<U: Showable>(c: atomic int[2], by: view U) -> Str { c[1] += 1; return fbump(c, by); }
+fn twice<U is Showable>(c: atomic int[2], by: view U) -> Str { c[1] += 1; return fbump(c, by); }
 // The type parameter from an optional and from a tuple.
 fn fromOpt<U>(o: U?, c: atomic int[2]) -> int { c[0] += 1; return 1; }
 fn fromPair<U>(p: (U, int), c: atomic int[2]) -> int { c[0] += 1; return p.1; }
-fn mark<U: Showable>(tag: view U, c: atomic bool[3]) -> Str { c[1] = True; return tag.toString(); }
+fn mark<U is Showable>(tag: view U, c: atomic bool[3]) -> Str { c[1] = True; return tag.toString(); }
 // Constructors: a default one's field, an `__init__`'s parameter, a
 // struct's, a superclass's field.
 class Held<T> { v: T; c: atomic int[2]; }
@@ -871,11 +871,11 @@ impl Took<T> { fn __init__(v: T, c: atomic int[2]) { self.v = move v; c[0] += 1;
 struct Snap<T> { v: T; }
 impl Snap<T> { fn __init__(v: T, c: atomic int[2]) { self.v = move v; c[0] += 1; } }
 class Base { c: atomic int[2]; }
-class Kid<T> : Base { v: T; }
+class Kid<T> extn Base { v: T; }
 // An instance whose type argument is the cell: its `T` parameter is one.
 class Box<T> { v: T; }
 impl Box<T> {
-  view fn put<U: Showable>(x: T, by: view U) -> Str { x[0] += 1; return by.toString(); }
+  view fn put<U is Showable>(x: T, by: view U) -> Str { x[0] += 1; return by.toString(); }
 }
 class Pocket { cells: atomic int[2]; }
 class Coat { pocket: Pocket; }

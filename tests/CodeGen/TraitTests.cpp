@@ -26,12 +26,12 @@ TEST(Traits, ImplForMethodsRun) {
     impl A {
       fn __init__(n: int) { self.n = n; }
     }
-    impl Named for A {}
+    impl Named for A;
     impl Into<int> for A { view fn into() -> int { return self.n; } }
     impl Same for A {
       view fn same(other: view Self) -> bool { return self.n == other.n; }
     }
-    class B : A {}
+    class B extn A;
     impl B { fn __init__() { __super__(7); } }
     fn main() -> int {
       a = A(1);
@@ -59,22 +59,22 @@ TEST(Traits, BoundedGenericsRun) {
     impl A {
       fn __init__(n: int) { self.n = n; }
     }
-    impl Named for A {}
+    impl Named for A;
     impl Into<int> for A { view fn into() -> int { return self.n; } }
     impl Same for A {
       view fn same(other: view Self) -> bool { return self.n == other.n; }
     }
-    class B : A {}
+    class B extn A;
     impl B { fn __init__() { __super__(7); } }
-    fn greet<T: Named>(x: view T) -> Str { return "hi " + x.name(); }
-    fn total<T: Into<int>>(xs: view T[]) -> int {
+    fn greet<T is Named>(x: view T) -> Str { return "hi " + x.name(); }
+    fn total<T is Into<int>>(xs: view T[]) -> int {
       t = 0;
       i = 0;
       while (i < xs.len()) { t = t + xs[i].into(); i = i + 1; }
       return t;
     }
-    fn show<T: Showable>(x: view T) -> Str { return x.toString(); }
-    class Holder<T: Named> {
+    fn show<T is Showable>(x: view T) -> Str { return x.toString(); }
+    class Holder<T is Named> {
       v: T;
       view fn label() -> Str { return "[" + self.v.name() + "]"; }
     }
@@ -106,8 +106,8 @@ TEST(Traits, ShowBoundAcrossModules) {
   std::filesystem::remove_all(dir);
   std::filesystem::create_directories(dir);
   std::ofstream(dir / "fmt.pkn") << R"pkn(
-fn show<T: Showable>(x: view T) -> Str { return "<" + x.toString() + ">"; }
-class Box<T: Showable> {
+fn show<T is Showable>(x: view T) -> Str { return "<" + x.toString() + ">"; }
+class Box<T is Showable> {
   v: T;
   view fn text() -> Str { return show(self.v); }
 }
@@ -135,7 +135,7 @@ fn main() -> int {
 
 // A struct's and a class's `impl Hashable for` blocks cross modules: the
 // importer makes them keys of `HashMap` and `HashSet` and arguments of a
-// `T: Hashable` function, also when it reaches them through another module
+// `T is Hashable` function, also when it reaches them through another module
 // (mid) or a template body of theirs (keys::distinct over the private
 // `_Priv`), and so are the instantiations of keys' generic types, those keys
 // made and those main makes (`Keyed<Str>`, `GBox<Str>`, whose `impl Trait
@@ -168,7 +168,7 @@ fn distinct<T>(x: T) -> unsigned {
   return s.len();
 }
 trait Named { view fn name() -> Str; }
-struct Keyed<K: Hashable> { k: K; }
+struct Keyed<K is Hashable> { k: K; }
 impl Hashable for Keyed<K> { view fn hash() -> int { return self.k.hash(); } }
 class GBox<T> { v: T; }
 impl GBox<T> { fn __init__(v: T) { self.v = move v; } }
@@ -178,7 +178,7 @@ fn mkKeyed() -> Keyed<int> { return Keyed<int>(7); }
 fn mkBox() -> GBox<int> { return GBox<int>(1); }
 class CK2 { n: int; view fn hash() -> int { return self.n; } }
 impl CK2 { fn __init__(n: int) { self.n = n; } }
-impl Hashable for CK2 {}
+impl Hashable for CK2;
 )pkn";
   std::ofstream(dir / "lib" / "mid.pkn") << R"pkn(import lib::keys;
 fn mk() -> keys::Key { return keys::Key(1, 2); }
@@ -188,13 +188,13 @@ fn mkc() -> keys::CK { return keys::CK(4); }
 import ::collections;
 import lib::keys;
 import lib::mid;
-class Sub : keys::CK {
+class Sub extn keys::CK {
   view fn equals(other: Obj) -> bool { match other { p: Sub { return p.v == self.v; } _ { return False; } } }
 }
 impl Sub { fn __init__(v: int) { __super__(v); } }
-class Sub2 : keys::CK2 { view fn hash() -> int { return 99; } }
+class Sub2 extn keys::CK2 { view fn hash() -> int { return 99; } }
 impl Sub2 { fn __init__(n: int) { __super__(n); } }
-fn h<T: Hashable>(x: view T) -> int { return x.hash(); }
+fn h<T is Hashable>(x: view T) -> int { return x.hash(); }
 fn main() -> int {
   m = collections::HashMap<keys::Key, int>();
   m.put(keys::Key(1, 2), 5);
@@ -222,7 +222,7 @@ fn main() -> int {
 TEST(Traits, ScalarsShow) {
   LeakGuard guard;
   auto r = compileAndRun(R"pkn(import ::io;
-    fn show<T: Showable>(x: view T) -> Str { return "<" + x.toString() + ">"; }
+    fn show<T is Showable>(x: view T) -> Str { return "<" + x.toString() + ">"; }
     fn main() -> int {
       n = 42;
       f = 2.5;
@@ -240,7 +240,7 @@ TEST(Traits, ScalarsShow) {
 }
 
 // A tuple, struct, enum and optional whose every part shows itself print
-// as before, with `io::println`, `toString()` and through a `T: Showable`
+// as before, with `io::println`, `toString()` and through a `T is Showable`
 // bound: a function value inside an object (which shows itself through
 // its class) does not stop the struct holding the object from showing
 // itself.  The struct holds it `shared`, so the struct copies.
@@ -256,7 +256,7 @@ TEST(Traits, AggregatesOfShowPartsShow) {
     struct Q { p: P; at: (float, char?); }
     enum E { A(q: Q), B(n: int?), N }
     enum Maybe<X> { Just(v: X), Nothing }
-    fn show<X: Showable>(x: view X) -> Str { return "<" + x.toString() + ">"; }
+    fn show<X is Showable>(x: view X) -> Str { return "<" + x.toString() + ">"; }
     fn main() -> int {
       q = Q(P(1, Handler()), (2.5, None));
       io::println(q);
@@ -285,13 +285,13 @@ TEST(Traits, AggregatesOfShowPartsShow) {
 
 // `hash()` of int, bool, char and Str (the builtin `Hashable`): equal values
 // hash alike (a char and a bool as their codes), and a class's own `hash`
-// meets a `T: Hashable` bound.
+// meets a `T is Hashable` bound.
 TEST(Traits, BuiltinHashable) {
   LeakGuard guard;
   auto r = compileAndRun(R"pkn(import ::io;
     class Key { id: int; }
     impl Hashable for Key { view fn hash() -> int { return self.id.hash(); } }
-    fn h<T: Hashable>(x: view T) -> int { return x.hash(); }
+    fn h<T is Hashable>(x: view T) -> int { return x.hash(); }
     fn main() -> int {
       n = 97;
       one = 1;

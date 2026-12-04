@@ -19,11 +19,11 @@ class Box<T> {
   copies: int;
 }
 
-impl Box<T: Cloneable> {
+impl Box<T is Cloneable> {
   fn __init__(v: T) { self.v = move v; self.copies = 0; }
 }
 
-impl Cloneable for Box<T: Cloneable> {
+impl Cloneable for Box<T is Cloneable> {
   view fn clone() -> Self {
     let c: mutable = Box<T>(self.v.clone());
     c.copies = self.copies + 1;
@@ -36,7 +36,7 @@ struct Pair<T> {
   b: T;
 }
 
-impl Pair<T: Cloneable> {
+impl Pair<T is Cloneable> {
   fn __init__(a: T) { self.b = a.clone(); self.a = move a; }
 }
 
@@ -48,11 +48,11 @@ impl Cloneable for Base {
   view fn clone() -> Self { return Base(self.tag); }
 }
 
-class Sub<T> : Base {
+class Sub<T> extn Base {
   v: T;
 }
 
-impl Cloneable for Sub<T: Cloneable> {
+impl Cloneable for Sub<T is Cloneable> {
   view fn clone() -> Self { return Sub<T>(self.tag + 1, self.v.clone()); }
 }
 
@@ -75,15 +75,13 @@ class Node<T> {
   v: T;
 }
 
-impl Cloneable for Node<T: Cloneable> {
+impl Cloneable for Node<T is Cloneable> {
   view fn clone() -> Self { return Node<T>(None, self.v.clone()); }
 }
 
-class Shelf {
+class Shelf is Cloneable {
   k: Box<Key>?;
 }
-
-impl Cloneable for Shelf {}
 
 fn main() -> int {
   let b = Box<Key>(Key(1)).clone().clone();

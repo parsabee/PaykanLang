@@ -288,7 +288,7 @@ TEST(FixedArray, TemporariesAndScopesLetGoOfTheirElements) {
     impl Animal {
       fn __init__(n: Str) { self.name = move n; }
     }
-    class Dog : Animal {
+    class Dog extn Animal {
       view fn speak() -> Str { return "woof " + self.name; }
     }
     impl Dog {
@@ -373,7 +373,7 @@ TEST(FixedArray, Fields) {
     impl Named {
       fn __init__() { self.names = ["a", "b", "c", "d", "e", "f"]; }
     }
-    class More : Named { extra: Str[1]; }
+    class More extn Named { extra: Str[1]; }
     impl More {
       fn __init__() {
         __super__();
@@ -528,13 +528,13 @@ TEST(FixedArray, InferredLengths) {
     impl A {
       fn __init__(n: int) { self.n = n; }
     }
-    class B : A {
+    class B extn A {
       view fn tag() -> Str { return "B" + Str(self.n); }
     }
     impl B {
       fn __init__(n: int) { __super__(n); }
     }
-    fn fill<T: Copyable>(v: T) -> T[3] { return [v, v, v]; }
+    fn fill<T is Copyable>(v: T) -> T[3] { return [v, v, v]; }
     fn rows() -> int[2][3] { return [[1, 2, 3], [4, 5, 6]]; }
     fn main() -> int {
       x: int[_][_] = [[1, 2, 3], [4, 5, 6]];

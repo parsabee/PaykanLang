@@ -351,7 +351,7 @@ fn main() -> int {
                 "no field 'z' in struct 'A'"});
 }
 
-// -- impl blocks
+// -- `impl` blocks
 
 TEST(Struct, ImplMethodsInitStaticAndTraits) {
   auto r = semaCheck(R"(import ::io;
@@ -371,10 +371,10 @@ impl Hashable for Point {
 }
 trait Named { view fn name() -> Str; }
 impl Named for Point { view fn name() -> Str { return "Point"; } }
-fn show<T: Showable>(x: view T) -> Str { return x.toString(); }
-fn twice<T: ValueType + Copyable>(x: T) -> (T, T) { return (x, x); }
-fn hashOf<T: Hashable>(x: view T) -> int { return x.hash(); }
-fn greet<T: Named>(x: view T) -> Str { return x.name(); }
+fn show<T is Showable>(x: view T) -> Str { return x.toString(); }
+fn twice<T is ValueType & Copyable>(x: T) -> (T, T) { return (x, x); }
+fn hashOf<T is Hashable>(x: view T) -> int { return x.hash(); }
+fn greet<T is Named>(x: view T) -> Str { return x.name(); }
 fn bump(n: inout int) { n = n + 1; }
 fn main() -> int {
   p = Point::origin();
@@ -443,9 +443,9 @@ impl A {
   static fn x() -> int { return 1; }
   static fn m() -> int { return 2; }
 }
-impl Showable for A {}
-impl ValueType for A {}
-impl Hashable for A {}
+impl Showable for A;
+impl ValueType for A;
+impl Hashable for A;
 impl int { fn f() {} }
 impl Missing { fn f() {} }
 impl A<T> { fn g() {} }

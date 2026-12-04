@@ -33,8 +33,8 @@ TEST(Trait, DeclarationParses) {
 TEST(Trait, ImplForParses) {
   auto [ok, driver] = parse(R"(
     impl Showable for A { view fn toString() -> Str { return "A"; } }
-    impl Into<int> for geo::Point {}
-    impl A {}
+    impl Into<int> for geo::Point;
+    impl A { fn f() {} }
   )");
   ASSERT_TRUE(ok);
   const auto &impls = driver->getRoot()->getImplDecls();
@@ -48,8 +48,8 @@ TEST(Trait, ImplForParses) {
 
 TEST(Trait, BoundsParse) {
   auto [ok, driver] = parse(R"(
-    fn show<T: Showable + Into<int>, U>(x: view T) -> Str { return ""; }
-    class Box<T: Showable> { v: T; }
+    fn show<T is Showable & Into<int>, U>(x: view T) -> Str { return ""; }
+    class Box<T is Showable> { v: T; }
     fn plain<T>(x: T) -> T { return x; }
   )");
   ASSERT_TRUE(ok);
@@ -69,18 +69,18 @@ TEST(Trait, BoundsParse) {
 
 TEST(Trait, MalformedDeclarationsAreRejected) {
   for (const char *src : {
-           "trait { fn f(); }",                // no name
-           "trait S { fn f() {} }",            // a body
-           "trait S { fn f() }",               // no ';'
-           "trait S { x: int; }",              // a field
-           "trait S { fn f<T>(); }",           // a generic method
-           "trait S<T: Showable> { fn f(); }", // a bound on its own
-           "trait S { fn f(); ",               // unclosed
-           "impl Showable for { }",            // no type after for
-           "impl Showable for Box<int> { }",   // a type, not a parameter
-           "impl Showable for Box? { }",
-           "fn f<T: >(x: T) {}",           // an empty bound
-           "fn f<T: Showable +>(x: T) {}", // a dangling '+'
+           "trait { fn f(); }",                  // no name
+           "trait S { fn f() {} }",              // a body
+           "trait S { fn f() }",                 // no ';'
+           "trait S { x: int; }",                // a field
+           "trait S { fn f<T>(); }",             // a generic method
+           "trait S<T is Showable> { fn f(); }", // a bound on its own
+           "trait S { fn f(); ",                 // unclosed
+           "impl Showable for;",                 // no type after for
+           "impl Showable for Box<int>;",        // a type, not a parameter
+           "impl Showable for Box?;",
+           "fn f<T is >(x: T) {}",           // an empty bound
+           "fn f<T is Showable +>(x: T) {}", // a dangling '+'
        }) {
     auto [ok, _] = parse(std::string(src) + "\nfn main() -> int { return 0; }");
     EXPECT_FALSE(ok) << src;

@@ -22,7 +22,7 @@ class Node {
   view fn toString() -> Str { return "Node(" + self.label + ")"; }
 }
 
-final class Word : Node {
+final class Word extn Node {
   n: int;
 
   view fn toString() -> Str { return "Word(" + self.label + ")"; }

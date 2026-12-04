@@ -65,7 +65,8 @@ copied around like a number. A struct can be generic, like a class
 ## Quick Summary
 
 - Declaration: `struct Name { field: Type; ... }`, at the top level, with at least one
-  field.  The body holds fields only; methods go in an `impl Name { ... }` block.
+  field.  The body holds fields only; methods go in an `impl Name { ... }` block.  The
+  header may list the traits the struct implements, `struct Status is Raisable { ... }`.
 - Construction: `Point(1, 2)` takes the fields in declaration order, or the parameters
   of an `__init__` declared in an `impl` block, which must assign every field.
 - Fields: `p.x` reads a field, `p.x = v` assigns it **in place**, in the variable, field
@@ -86,8 +87,8 @@ copied around like a number. A struct can be generic, like a class
 - `==` / `!=` compare **field by field**; `toString()` (and `io::println`) renders
   `Point(x: 1, y: 2)`.  Every struct implements `ValueType`, and `Showable` when each field
   does (not one holding a function value);
-  `impl Hashable for` and user traits work as for classes; a struct's `Hashable` crosses
-  modules with it (a user trait's does not yet, #147).
+  an `is` list, `impl Hashable for` and user traits work as for classes; a struct's
+  `Hashable` crosses modules with it (a user trait's does not yet, #147).
 - Parameter modes work as for tuples: a plain parameter is a copy, `view` reads the
   caller's struct, `inout` is the caller's struct.  A field of a struct variable or field
   is an `inout` place (`bump(p.x)`).
@@ -131,11 +132,20 @@ have no size (`struct 'A' contains itself (through 'B'); a struct is held in pla
 cannot hold one of its own (hold it in a class instead)`).  A class may hold a struct that
 holds the class: a reference is not containment.
 
-A struct has no superclass: `struct X : Base { ... }` is a syntax error (`a struct has no
-superclass: 'struct X { ... }' (a struct is a value, not an object; use a class to
+A struct has no superclass: `struct X extn Base { ... }` is a syntax error (`a struct
+has no superclass: 'struct X { ... }' (a struct is a value, not an object; use a class to
 inherit)`), and so is a method in the body (`a struct body holds fields only ('name:
-Type;'); a method goes in an 'impl' block: 'impl X { fn ... }'`).  A struct can be
-generic (`struct Pair<A, B> { a: A; b: B; }`, see [Generic structs](#generic-structs)).
+Type;'); a method goes in an 'impl' block: 'impl X { fn ... }'`).  A struct can be generic
+(`struct Pair<A, B> { a: A; b: B; }`, see [Generic structs](#generic-structs)).
+
+After its name and type parameters, the header may end with `is` and the traits the struct
+implements, `struct OutOfRange is Raisable { port: int; }`: each means `impl Raisable for
+OutOfRange;`, and a trait it has by its fields (`Copyable`, `Showable`,
+`Cloneable`, ...) is a claim the compiler checks
+([Listing traits](06-traits.md#listing-traits-is)).
+Unlike a class, a struct always has a body: `struct S;` and `struct S is Raisable;` are
+`struct 'S' has no fields: a struct has at least one, in its body ('{ ... }'); only a class
+can be declared without one`.
 
 ---
 
@@ -623,16 +633,18 @@ struct's name and each field's name and value as its own `toString()` shows it:
 `println`, `printerr` and `printerrln` take a struct as they take a tuple (it is `Showable`).
 
 Every struct implements the built-in traits `Showable` (its `toString`) and `ValueType` (it
-is held in place), so it meets `T: Showable` and `T: ValueType` bounds ([Traits](06-traits.md)), and
-`impl Showable for A {}` or `impl ValueType for A {}` is an error (`struct 'A' already
-implements 'Showable'`).  A struct with a field that does not implement `Showable`, a function
-value or an aggregate holding one, does not either, and cannot, since its `toString` is
-built in: `io::println(s)` and `s.toString()` are errors naming the field (`its field 'f'
-has type '(int) -> int', which does not implement it`), and so is `impl Showable for S {}`.
-A `ValueType` is not always Copyable (a struct holding a unique object moves), so a template
-that copies one declares `T: Copyable` too, as `twice` below does
-([The archetype check](13-generics.md#the-archetype-check)). `Hashable` and user traits are
-implemented with `impl Trait for Name` blocks, as for a class:
+is held in place), so it meets `T is Showable` and `T is ValueType` bounds
+([Traits](06-traits.md)), and `impl Showable for A;` or `impl ValueType for A;` is an
+error (`struct 'A' already implements 'Showable'`), while listing one, `struct A is
+Showable & ValueType { ... }`, is a claim, which holds.  A struct with a field that does
+not implement `Showable`, a function value or an aggregate holding one, does not either,
+and cannot, since its `toString` is built in: `io::println(s)` and `s.toString()` are
+errors naming the field (`its field 'f' has type '(int) -> int', which does not implement
+it`), and so is `impl Showable for S;`. A `ValueType` is not always Copyable (a struct
+holding a unique object moves), so a template that copies one declares `T is Copyable` too,
+as `twice` below does ([The archetype check](13-generics.md#the-archetype-check)).
+`Hashable` and user traits are listed in the header or implemented with `impl Trait for
+Name` blocks, as for a class:
 
 ```pkn
 import ::io;
@@ -646,10 +658,10 @@ impl Hashable for Point {
 trait Named { view fn name() -> Str; }
 impl Named for Point { view fn name() -> Str { return "Point"; } }
 
-fn show<T: Showable>(x: view T) -> Str { return x.toString(); }
-fn twice<T: ValueType + Copyable>(x: T) -> (T, T) { return (x, x); }
-fn greet<T: Named>(x: view T) -> Str { return x.name(); }
-fn sameHash<T: Hashable>(a: view T, b: view T) -> bool { return a.hash() == b.hash(); }
+fn show<T is Showable>(x: view T) -> Str { return x.toString(); }
+fn twice<T is ValueType & Copyable>(x: T) -> (T, T) { return (x, x); }
+fn greet<T is Named>(x: view T) -> Str { return x.name(); }
+fn sameHash<T is Hashable>(a: view T, b: view T) -> bool { return a.hash() == b.hash(); }
 
 fn main() -> int {
   let p = Point(1, 2);
@@ -713,7 +725,7 @@ An instantiation is written with its arguments (`p: Pair<int, Str>`,
 fields, or the parameters of the `__init__` of an `impl` block, with the arguments.  Its
 `impl` blocks name the type parameters after the struct's name (`impl Pair<A, B>`; the
 names are the block's own), and every instantiation gets their methods; `impl Trait for
-Pair<A, B>` makes every instantiation implement the trait; a bound (`struct Keyed<K:
+Pair<A, B>` makes every instantiation implement the trait; a bound (`struct Keyed<K is
 Hashable>`) is checked at each instantiation.
 
 ```pkn
@@ -738,7 +750,7 @@ impl Box<T> {
   view fn get() -> view T { return self.v; }
 }
 
-struct Keyed<K: Hashable> { key: K; n: int; }   // a bound, checked per instantiation
+struct Keyed<K is Hashable> { key: K; n: int; }   // a bound, checked per instantiation
 
 impl Hashable for Keyed<K> {
   view fn hash() -> int { return self.key.hash(); }
@@ -746,7 +758,7 @@ impl Hashable for Keyed<K> {
 
 fn sumInts(p: view Pair<int, int>) -> int { return p.a + p.b; }
 fn firstOf<A, B>(p: view Pair<A, B>) -> view A { return p.a; }   // A, B inferred
-fn sameHash<T: Hashable>(a: view T, b: view T) -> bool { return a.hash() == b.hash(); }
+fn sameHash<T is Hashable>(a: view T, b: view T) -> bool { return a.hash() == b.hash(); }
 
 fn main() -> int {
   p = Pair(1, "one");                    // Pair<int, Str>, inferred
@@ -793,7 +805,7 @@ in a generic struct's `impl` block is the instantiation's, called as
 `Pair<int, Str>::make(1, "a")`, like a generic class's.  A method or a `static fn` of the
 block may add type parameters of its own to the struct's (`view fn fold<U>(seed: U, f: (U,
 view A) -> U) -> U`, `Pair<int, Str>::keyed<K>(...)`), bounded like a free function's
-(`K: Hashable`): see [Generic Methods](13-generics.md#generic-methods).
+(`K is Hashable`): see [Generic Methods](13-generics.md#generic-methods).
 
 ---
 
@@ -842,16 +854,16 @@ Point(x: 4, y: 2) 6 True
 
 | Error | Trigger |
 |-------|---------|
-| No fields | `struct A { }` |
+| No fields | `struct A { }`; `struct A;` and `struct A is T;`, a struct without a body: `... a struct has at least one, in its body ('{ ... }'); only a class can be declared without one` |
 | Private member used outside the struct | `p.__n` or `p.__m()` outside the struct's methods: `'__n' is private to 'P': it is reachable only from its own methods` |
-| Superclass | `struct A : B { ... }`; a struct named as a class's superclass, `class C : A {}`: `superclass 'A' of class 'C' is a struct, not a class` |
+| Superclass | `struct A extn B { ... }`; a struct named as a class's superclass, `class C extn A;`: `superclass 'A' of class 'C' is a struct, not a class` |
 | Method in the body | `struct A { x: int; fn f() {} }` |
 | Duplicate field | `struct A { x: int; x: int; }` |
 | Field named like a type | `struct A { u8: int; }` or `struct A { Str: int; }`, with or without an `__init__`: `'u8' is a type name and cannot be used as a field name` |
 | Taken name | `struct A` next to a class, enum, function or trait `A`; `struct Str` |
 | Contains itself | `struct A { b: B; } struct B { a: A; }`; `struct C { c: (int, C); }` |
 | Array field | `struct A { xs: int[3]; }` |
-| Generic struct misuse | `Pair<int>` for two parameters; `p: Pair` without arguments; `A<int>` for a plain struct; `impl Pair { }`; `Pair::make(1, "a")` without the type arguments; `Same(1, "a")` for `Same<T> { a: T; b: T; }` |
+| Generic struct misuse | `Pair<int>` for two parameters; `p: Pair` without arguments; `A<int>` for a plain struct; `impl Pair { ... }`; `Pair::make(1, "a")` without the type arguments; `Same(1, "a")` for `Same<T> { a: T; b: T; }` |
 | Nominal mismatch | `b: B = a`; `t: (int, int) = a`; `a == b` across types |
 | Not an `Obj` | `o: Obj = a` |
 | Tuple index | `a.0` |
@@ -879,7 +891,8 @@ Point(x: 4, y: 2) 6 True
 | `view` field assignment | `fn f(a: view A) { a.x = 1; }`; in a `view fn` |
 | Field of a struct in a tuple | `t.1.x = 3` |
 | Field of a temporary as `inout` | `bump(mk().x)` |
-| Built-in trait | `impl Showable for A {}`; `impl ValueType for A {}` |
+| Built-in trait | `impl Showable for A;`; `impl ValueType for A;` |
+| A claim that is not true | `struct P is Copyable { name: Str; }`: `struct 'P' is not 'Copyable': its field 'name' has type 'Str', which is not Copyable`; `struct S is Deinitializable` without a `__deinit__` (see [Listing traits](06-traits.md#listing-traits-is)) |
 | Another module's struct | `impl other::A { ... }` |
 | Crossing into C | `native fn f(a: view A)` |
 

@@ -34,7 +34,7 @@ impl A {
   view fn doubled() -> int { return self.n * 2; }
 }
 impl A { fn bump() { self.n = self.n + 1; } }
-class B : A {}
+class B extn A;
 impl B { fn __init__() { __super__(2); } }
 impl B { view fn plus(k: int) -> int { return self.doubled() + k; } }
 fn main() -> int {
@@ -70,7 +70,7 @@ fn main() -> int { return 0; }
 TEST(Impl, NamesAreNotReused) {
   auto r = semaCheck(R"(class A { n: int; fn f() {} }
 impl A { fn __init__() { self.n = 0; } }
-class B : A {}
+class B extn A;
 impl B { fn __init__() { __super__(); } }
 impl A {
   fn f() {}
@@ -81,7 +81,7 @@ impl A {
   static fn mk() -> A { return A(); }
 }
 impl B { fn h() {} fn f() {} }
-class C : A { fn h() {} }
+class C extn A { fn h() {} }
 impl C { fn __init__() { __super__(); } }
 fn main() -> int { return 0; }
 )");
@@ -101,7 +101,7 @@ fn main() -> int { return 0; }
 TEST(Impl, InitCanGoInAnImplBlock) {
   auto ok = semaCheck(R"(class A { n: int; }
 impl A { fn __init__(n: int) { self.n = n; } }
-class B : A { m: int; }
+class B extn A { m: int; }
 impl B { fn __init__() { __super__(1); self.m = 2; } }
 class Box<T> { v: T; }
 impl Box<U> { fn __init__(v: U) { self.v = move v; } }
@@ -110,11 +110,11 @@ fn main() -> int { b = B(); return b.n + b.m + A(3).n + Box(4).v; }
   EXPECT_TRUE(ok.Ok) << ok.Diagnostics;
   auto bad = semaCheck(R"(class A { n: int; }
 impl A { fn __init__(n: int) { self.n = n; } }
-class C : A { }
+class C extn A;
 impl C { fn __init__() {} }
 class D { k: int; }
 impl D { fn __init__() {} }
-class E {}
+class E;
 impl E { fn __init__() {} }
 impl E { fn __init__() {} }
 fn main() -> int { return 0; }
@@ -153,7 +153,7 @@ impl Box<U> {
 }
 trait Named { view fn name() -> Str; }
 impl Named for Box<T> { view fn name() -> Str { return self.v.toString(); } }
-fn label<T: Named>(x: view T) -> Str { return x.name(); }
+fn label<T is Named>(x: view T) -> Str { return x.name(); }
 class Holder { b: Box<Str>; }
 impl Holder { fn __init__() { self.b = Box("s"); } }
 fn main() -> int {
@@ -178,7 +178,7 @@ impl Box<T> { static fn make() {} } // fine: the instantiation's function
 impl Box<A> { fn f() {} }
 impl A<T> { fn f() {} }
 trait Named { view fn name() -> Str; }
-impl Named for Box<T> {}
+impl Named for Box<T>;
 class Cell<T> {
   v: T;
   view fn get() -> T { return self.v; }

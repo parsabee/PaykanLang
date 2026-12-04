@@ -1287,7 +1287,7 @@ static std::string everyChainKind(int links) {
       "P(n + 1); }; }\n"
       "  view fn c() -> C { return mk(self.x + 1); }\n"
       "}\n"
-      "struct G<T: Copyable> { x: T; }\n"
+      "struct G<T is Copyable> { x: T; }\n"
       "impl G<T> { view fn m() -> G<T> { return G<T>(self.x); } }\n"
       "struct S { f: () -> S; x: int; }\n"
       "class C { x: int; f: () -> C; p: P;\n"
@@ -1785,7 +1785,7 @@ TEST(Driver, EmitMLIRPrintsEachStage) {
 TEST(Driver, EmitCVTablesArePaykanMethodArrays) {
   REQUIRE_BACKEND();
   auto src = writeTmp("class A { view fn f() -> int { return 1; } }"
-                      "class B : A { view fn f() -> int { return 2; } }"
+                      "class B extn A { view fn f() -> int { return 2; } }"
                       "fn g(a: A) -> int { return a.f(); }"
                       "fn main() -> int { return g(B()); }");
   auto [rc, out] = run(std::string(kPaykan) + " --emit-c " + src + " 2>&1");
@@ -2075,7 +2075,7 @@ TEST(Driver, ErrorsInAnImportedTemplateNameEveryNameByItsModule) {
          "trait Conv<Q> { view fn cv() -> int; }\n"
          "class Node { n: int; }\n"
          "class Box<T> { v: T; }\n"
-         "impl Conv<cl::List<Node>> for Box<T: Hashable> {\n"
+         "impl Conv<cl::List<Node>> for Box<T is Hashable> {\n"
          "  view fn cv() -> int { return 1; }\n"
          "}\n"
          "class Hold<T> { m: cl::List<T[]>; }\n"
@@ -2108,7 +2108,7 @@ TEST(Driver, ErrorsInAnImportedTemplateNameEveryNameByItsModule) {
     EXPECT_EQ(r.exitCode, 1) << cmd << "\n" << r.out;
     for (const char *message :
          {"main.pkn:6:10: error: no method 'cv' on type 'Box<Mine>': 'cv' is "
-          "in 'impl Conv<::collections::List<lib::g::Node>> for Box<T: "
+          "in 'impl Conv<::collections::List<lib::g::Node>> for Box<T is "
           "Hashable>', and 'Mine' is not 'Hashable'\n",
           "lib/g.pkn:8:17: error: field 'm' in class 'Hold<int>' type "
           "argument 1 of '::collections::List' has type 'int[]': a slice can "
@@ -5253,7 +5253,7 @@ TEST(Driver, ASecondSuperCallIsASemaError) {
   std::ofstream(src)
       << "class A { s: Str; }\n"
          "impl A { fn __init__() { self.s = \"v\" + Str(1); } }\n"
-         "class C : A {}\n"
+         "class C extn A;\n"
          "impl C { fn __init__() { __super__(); __super__(); } }\n"
          "fn main() -> int { let c = C(); return 0; }\n";
   const std::string exe = (dir / "prog").string();

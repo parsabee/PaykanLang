@@ -320,8 +320,8 @@ or passed to a 'view' parameter`, and so is `[self]` in a `view fn`). That holds
 the literal goes, a `view` parameter included: with `l` a `List<(Str, Node)>`,
 `l.contains(("ab", l.at(0).1))` is `the result of 'at' is a 'view'; it cannot be stored,
 only read or passed to a 'view' parameter`. A clone gives the literal an element of its
-own, when the element is [Cloneable](06-traits.md#cloneable): with `impl Cloneable for Node
-{}`, `l.contains(("ab", l.at(0).1.clone()))`, or the copying accessor,
+own, when the element is [Cloneable](06-traits.md#cloneable): with `class Node is
+Cloneable`, `l.contains(("ab", l.at(0).1.clone()))`, or the copying accessor,
 `l.contains(("ab", l.get(0).1))`, which a list of Cloneable elements has.
 
 A `match` arm's name for a `view` is a `view` too: in `match v { k: Fast { k.tick(); } }`,

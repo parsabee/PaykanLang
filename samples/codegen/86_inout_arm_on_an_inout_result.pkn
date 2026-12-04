@@ -29,7 +29,7 @@ impl Animal {
   fn __init__(n: int) { self.n = n; }
 }
 
-class Dog : Animal {}
+class Dog extn Animal;
 
 impl Dog {
   fn __init__(n: int) { __super__(n); }

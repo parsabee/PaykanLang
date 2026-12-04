@@ -406,8 +406,8 @@ fn main() -> int {
   let nm = cfg.name.clone();
   return n + sc.get() + lim.hi + lc.lo + nm.len() + cfg.limits.lo;
 }
-impl Cloneable for Inner {}
-impl Cloneable for Limits {})");
+impl Cloneable for Inner;
+impl Cloneable for Limits;)");
   EXPECT_EQ(r.ErrorCount, 16u) << r.Diagnostics;
   const std::string c = immutable("'c'", "Node"),
                     sc = immutable("'sc'", "shared Node"),
