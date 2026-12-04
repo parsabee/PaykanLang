@@ -352,6 +352,18 @@ samples/concurrency/README.md.
   format and a module's `.pkm` name the superclass by its place and do not change. The
   samples, the tests and the documentation use the new spelling (docs/grammar.md); the
   standard library has no subclass.
+- **Breaking:** the logical operators are words: `not` negates a `bool` in place of the
+  unary `!` (`if not done { ... }`, `while not q.isEmpty() { ... }`), as `and` and `or`
+  replace `&&` and `||` (docs/language/02-basics.md, "Logical"). `not` binds as `!` did,
+  tighter than every binary operator (`not a == b` is `(not a) == b`), and the three are
+  keywords, no longer names. `!x`, `a && b` and `a || b` are syntax errors (`unexpected
+  '!'; expected an expression`). `!` keeps its other places: a result's errors (`int !
+  E`, `! E`), `!=`, and a negative bound (`impl !Sendable for Handle;`). The messages
+  name the words (`unary 'not' is not defined for type 'int'`; `~` on a `bool` is `... (for
+  a logical not, write 'not')`); the AST interchange format and a module's `.pkm` name
+  the operators `not`, `and` and `or` as before and do not change; and pkfmt does not
+  break a line after `not`. The standard library, the samples and the documentation use
+  the words (docs/grammar.md).
 - **Breaking:** a declaration with nothing in it is written with `;` in place of its body,
   the only way to write one: a class with no fields and no methods, `class NotFound
   extn IoError;`, a trait with no methods (a marker), `trait Tag;`, and an `impl ...
