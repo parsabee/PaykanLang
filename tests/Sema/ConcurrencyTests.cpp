@@ -373,8 +373,9 @@ async fn main() -> int { return await f(); }
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
 }
 
-// Discarding a task without awaiting does not spend it: the handle is still
-// never awaited.
+// Discarding a task without awaiting does not spend it: the discard is the
+// expression statement's error, and the handle is still not awaited where
+// it ends.  A call's task discarded is the error alone.
 TEST(Concurrency, DiscardOfABareTaskIsStillNeverAwaited) {
   auto r = semaCheck(R"(async fn count() -> int { return 1; }
 async fn f() -> int {
@@ -382,11 +383,21 @@ async fn f() -> int {
   _ = t;
   return 0;
 }
-async fn main() -> int { return await f(); }
+async fn g() -> int {
+  let _ = count();
+  return 0;
+}
+async fn main() -> int { return await f() + await g(); }
 )");
   EXPECT_FALSE(r.Ok);
-  EXPECT_NE(r.Diagnostics.find("never awaited"), std::string::npos)
-      << r.Diagnostics;
+  for (const char *diag :
+       {":4:3: error: this task is never awaited: 'await' the call, or hold "
+        "the task in a variable and 'await' that",
+        ":5:3: error: task 't' is not awaited before this 'return'",
+        ":8:3: error: this task is never awaited"})
+    EXPECT_NE(r.Diagnostics.find(diag), std::string::npos) << diag << "\n"
+                                                           << r.Diagnostics;
+  EXPECT_EQ(r.ErrorCount, 3u) << r.Diagnostics;
 }
 
 // What the call of an async method says: an `await` of something else than

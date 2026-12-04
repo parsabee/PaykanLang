@@ -523,18 +523,43 @@ TEST(ControlFlow, DiscardDropsAValue) {
 }
 
 // A discard is an expression statement, so it does not let an error escape:
-// an unhandled result is rejected just as a bare `mayFail();` would be.
+// an unhandled result is rejected just as a bare `mayFail();` would be, at
+// the result.  A stored result named alone is one too; a `try`'s value is
+// not.  A `match` with a '_' arm is the way to drop one.
 TEST(ControlFlow, DiscardStillRejectsAnUnhandledResult) {
-  auto r = semaCheck(R"(
-    class E is Raisable;
-    impl E { view fn message() -> Str { return "e"; } }
-    fn mayFail() -> int ! E { return 1; }
-    fn main() -> int {
-      _ = mayFail();
-      return 0;
-    }
-  )");
+  auto r = semaCheck(R"(class E is Raisable;
+impl E { view fn message() -> Str { return "e"; } }
+fn mayFail() -> int ! E { return 1; }
+fn main() -> int {
+  _ = mayFail();
+  let _ = mayFail();
+  let r = mayFail();
+  _ = r;
+  return 0;
+}
+fn up() -> int ! E {
+  _ = try mayFail();
+  return 0;
+}
+)");
   EXPECT_FALSE(r.Ok);
-  EXPECT_NE(r.Diagnostics.find("is not used"), std::string::npos)
-      << r.Diagnostics;
+  for (const char *diag :
+       {":5:7: error: the result of 'mayFail' ('int ! E') is not used: pass "
+        "its error up with 'try', handle it with 'match', or store it",
+        ":6:11: error: the result of 'mayFail' ('int ! E') is not used",
+        ":8:7: error: the result of 'r' ('int ! E') is not used"})
+    EXPECT_NE(r.Diagnostics.find(diag), std::string::npos) << diag << "\n"
+                                                           << r.Diagnostics;
+  EXPECT_EQ(r.ErrorCount, 3u) << r.Diagnostics;
+  auto fixed = semaCheck(R"(class E is Raisable;
+impl E { view fn message() -> Str { return "e"; } }
+fn mayFail() -> int ! E { return 1; }
+fn main() -> int {
+  match mayFail() { _ { } }
+  let r = mayFail();
+  match r { _ { } }
+  return 0;
+}
+)");
+  EXPECT_TRUE(fixed.Ok) << fixed.Diagnostics;
 }

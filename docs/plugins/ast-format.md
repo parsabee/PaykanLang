@@ -145,7 +145,7 @@ to resolve, which reports unknown names.
 | `(subscript-assign LOC EXPR EXPR EXPR)` | `arr[i] = e;` |
 | `(destructure LOC (targets TARGET TARGET...) EXPR)` | `a, b: int, _ = e;`, at least two targets |
 | `(target LOC STR TYPE?)` | one destructuring target: the name (`""` for `_`) and its annotation |
-| `(expr LOC EXPR)` | an expression statement |
+| `(expr LOC EXPR)` | an expression statement, and a discard (`_ = e;`, `let _ = e;`), which is one |
 | `(return LOC EXPR?)` | `return;` / `return e;` |
 | `(raise LOC EXPR)` | `raise e;` ([Errors](../language/20-errors.md)): the error is required (new in 0.4.0) |
 | `(if LOC EXPR BLOCK ELSE)` | `ELSE` is a `block`, another `if` (`elif`), or `_` |

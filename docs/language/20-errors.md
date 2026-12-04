@@ -754,6 +754,10 @@ the result of 'parse' ('int ! ParseError') is not used: pass its error up with '
 
 A `try`'s value is its operand's success, so `try save();` is a fine statement. In `main`,
 `id(parse(s));` and `xs.pop();` on a `cl::List<int ! E>` drop a result too, and are the error.
+A [discard](02-basics.md#discarding-a-value), `_ = parse(s);` or `let _ = parse(s);`, is an
+expression statement as well, so it is the same error: a discard does not drop a result. To
+drop one on purpose, error and all, `match` it with a `_` arm, `match parse(s) { _ { } }`;
+`_ = try parse(s);` passes the error up and drops the value.
 
 Inside a generic class's or function's code, the rule reads the type as the template writes it
 ([Generic code](#generic-code)): `self.items.pop();` in a `cl::List<int ! E>`'s own method

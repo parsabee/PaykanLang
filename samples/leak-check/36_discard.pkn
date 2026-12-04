@@ -1,0 +1,88 @@
+// What a discard lets go of (docs/language/02-basics.md, "Discarding a
+// value"): `_ = e;` and `let _ = e;` are the expression statement `e;`.  A
+// value the expression makes (an object, a struct, a tuple, an optional, a
+// lambda, an array, a `try`'s value) dies at the statement; a variable or a
+// parameter named alone is only read and lives on; `move x` ends it there.
+// Each object and value prints when it dies.
+// expect-stdout: -- made
+// expect-stdout: free 1
+// expect-stdout: free 2
+// expect-stdout: free 3
+// expect-stdout: free 4
+// expect-stdout: free 5
+// expect-stdout: free 6
+// expect-stdout: -- named
+// expect-stdout: still 7 8 9
+// expect-stdout: free 7
+// expect-stdout: moved
+// expect-stdout: -- try
+// expect-stdout: free 11
+// expect-stdout: -- end
+// expect-stdout: free 12
+// expect-stdout: free 9
+// expect-stdout: free 8
+
+import ::io;
+
+class Lease {
+  n: int;
+  fn __deinit__() { io::println("free " + Str(self.n)); }
+}
+
+struct Ticket {
+  n: int;
+}
+impl Ticket {
+  fn __deinit__() { io::println("free " + Str(self.n)); }
+}
+
+class Failed is Raisable;
+impl Failed {
+  view fn message() -> Str { return "failed"; }
+}
+
+fn lease(n: int) -> Lease {
+  return Lease(n);
+}
+fn maybe(n: int) -> Lease? {
+  return Lease(n);
+}
+fn mayFail(n: int) -> Lease ! Failed {
+  return Lease(n);
+}
+
+fn look(l: view Lease) -> int {
+  _ = l;
+  return l.n;
+}
+
+fn up() -> int ! Failed {
+  _ = try mayFail(11);
+  return 0;
+}
+
+fn main() -> int {
+  io::println("-- made");
+  _ = lease(1);
+  let _ = Ticket(2);
+  _ = (Lease(3), 0);
+  _ = maybe(4);
+  _ = fn(n: int) => Lease(n);
+  _ = [Lease(5), Lease(6)];
+  io::println("-- named");
+  let a = Lease(12);
+  let b = Lease(7);
+  let c: shared = Lease(8);
+  let d = Lease(9);
+  _ = b;
+  _ = c;
+  _ = b.n;
+  io::println("still " + Str(look(b)) + " " + Str(c.n) + " " + Str(d.n));
+  _ = move b;
+  io::println("moved");
+  io::println("-- try");
+  match up() { n: int { } e: Failed { } }
+  io::println("-- end");
+  _ = move a;
+  return 0;
+}

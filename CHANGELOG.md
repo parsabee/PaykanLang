@@ -39,6 +39,16 @@ samples/concurrency/README.md.
   instead of an empty block (`class 'Node' is not Cloneable: declare it 'class Node is
   Cloneable' to derive its 'clone', or write one`; `'Q' in error set 'E' does not
   implement trait 'Raisable': add 'Raisable' to Q's 'is' list`).
+- The discard statement (docs/language/02-basics.md, "Discarding a value"): `_ = e;`, and
+  `let _ = e;`, evaluates `e` and drops its value, as the expression statement `e;` does,
+  with the same checks. What `e` makes is let go of at the statement, a variable named alone
+  is only read (`_ = move x;` ends it), `_ = await t;` awaits a task and drops its result,
+  and a discarded task (`_ = f();` of an `async fn`) or result (`_ = parse(s);`) is the
+  expression statement's error: a discard neither awaits nor drops an error. `_` keeps its
+  other roles (a destructuring's skipped target, a `match` wildcard, a `for` variable), and a
+  statement that starts with `_` is a discard or a destructuring (`unexpected '+='; expected
+  '=' (a discard, '_ = f();') or ',' (a destructuring, '_, b = t;')`). The AST interchange
+  format writes a discard as the expression statement it is.
 - Error results (#396; docs/language/20-errors.md, "Errors"). A function that can fail
   declares the errors it may end with after a `!` in its result type: `fn parse(s: view
   Str) -> int ! ParseError`, `-> Config ! Missing | BadNumber`, and `-> ! ReadOnly` for one
