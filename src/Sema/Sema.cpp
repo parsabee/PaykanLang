@@ -474,6 +474,9 @@ bool Sema::checkAssignable(ast::Type *dst, ast::Type *srcTy, ast::Expr *src) {
   if (auto *at = ast::dyn_cast<ast::AtomicType>(dst);
       at && srcTy && !ast::isa<ast::AtomicType>(srcTy) &&
       isAssignable(at->getInnerType(), srcTy)) {
+    // Checked without its expression: no cell to make.
+    if (!src)
+      return true;
     if (const auto *se = ast::dyn_cast<ast::SubscriptExpr>(src);
         se && se->isAtomicElement()) {
       error(
@@ -514,7 +517,8 @@ bool Sema::checkAssignable(ast::Type *dst, ast::Type *srcTy, ast::Expr *src) {
   // `int` -> `int?` (and `int` -> `float?`): the lowering makes the value
   // the optional's present value.  A fixed-size array into a slice is
   // passed as its address and length.
-  if (ast::wrapsInOptional(dst, srcTy) || ast::dyn_cast<ast::SliceType>(dst))
+  if (src &&
+      (ast::wrapsInOptional(dst, srcTy) || ast::dyn_cast<ast::SliceType>(dst)))
     src->setCoercedType(dst);
   // A result widened, an error into a set value, a set value into a larger
   // one: the lowering rebuilds the destination's carrier from the value.
@@ -2720,6 +2724,17 @@ ast::EnumType *Sema::ExprChecker::genericVariantEnum(
                        "<...>" + names::kQualSep + variant +
                        "'), or give the value a type ('x: " + code +
                        "<...> = " + code + names::kQualSep + variant + "')");
+    return nullptr;
+  }
+  // Named without its call (`Maybe::Just`): a variant with fields is made
+  // with them, as a plain enum's is.
+  if (!argTypes) {
+    std::string fieldNames;
+    for (size_t i = 0; i < fields.size(); ++i)
+      fieldNames += (i ? ", " : "") + fields[i]->getName();
+    S.error(loc, "variant '" + variant + "' of enum '" + shown +
+                     "' has fields: write '" + code + names::kQualSep +
+                     variant + "(" + fieldNames + ")'");
     return nullptr;
   }
   auto *call = ast::cast<ast::CallExpr>(node);
