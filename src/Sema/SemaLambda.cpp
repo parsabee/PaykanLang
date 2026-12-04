@@ -248,6 +248,7 @@ ast::Type *Sema::checkLambda(ast::LambdaExpr *node) {
                    ? ast::Qualifier{}
                    : q;
     }
+    noteParamWrittenSuccess(p);
     if (pty)
       p.ParamType = pty;
     else
@@ -334,6 +335,7 @@ ast::Type *Sema::checkLambda(ast::LambdaExpr *node) {
     for (size_t i = 0; i < node->getParams().size(); ++i) {
       const ast::Param &p = node->getParams()[i];
       CurrentScope->declare(p.getName(), paramTys[i]);
+      declareParamWrittenSuccess(p);
       if (p.Mode != ast::ParamMode::Value)
         CurrentScope->Kinds[p.getName()] =
             p.Mode == ast::ParamMode::View ? VarKind::View : VarKind::Inout;

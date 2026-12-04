@@ -550,8 +550,10 @@ Val ModuleLowering::emitResultMatch(ast::MatchStmt *node) {
       p.Tags = left;
       left.clear();
     } else if (ast::Type *armTy = arm->getArmType();
-               ft &&
+               ft && !arm->takesError() &&
                ast::typeName(armTy) == ast::typeName(ft->getSuccessType())) {
+      // (An arm that takes an error of the value's type, `! e: Status` on a
+      // `Status ! Status`, tests its tag, below.)
       if (take(0))
         p.Tags.push_back(0);
     } else if (ast::isa<ast::ErrorSetType>(armTy)) {

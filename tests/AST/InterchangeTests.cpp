@@ -1760,6 +1760,69 @@ TEST(ASTInterchange, MatchArmModes) {
   }
 }
 
+// An error arm (`! e: E { }`) ends with `(error)`; an arm without it, as
+// every arm written before the mark, reads unmarked.
+TEST(ASTInterchange, ErrorArms) {
+  parser::ParserDriver driver("recursive-descent");
+  auto path = std::filesystem::temp_directory_path() /
+              ("paykan_interchange_arm_" + std::to_string(::getpid()) + ".pkn");
+  std::ofstream(path) << "fn f(r: A ! A | B) {\n"
+                         "  match r {\n"
+                         "    a: A { }\n"
+                         "    ! e: inout A { }\n"
+                         "    ! B { }\n"
+                         "  }\n"
+                         "}\n";
+  ASSERT_EQ(driver.parseFile(path.string()), 0);
+  std::filesystem::remove(path);
+  std::string text = write(*driver.getRoot());
+  EXPECT_NE(text.find("(type-arm @4:5-4:21 \"e\"\n"), std::string::npos)
+      << text;
+  EXPECT_NE(text.find("(qual inout)\n            (block @4:19-4:19)\n"
+                      "            (error))"),
+            std::string::npos)
+      << text;
+  // Only the two marked arms.
+  size_t marks = 0;
+  for (size_t at = text.find("(error)"); at != std::string::npos;
+       at = text.find("(error)", at + 1))
+    ++marks;
+  EXPECT_EQ(marks, 2u) << text;
+  ast::ASTContext ctx;
+  std::string error;
+  ast::TranslationUnit *back = read(text, ctx, error);
+  ASSERT_NE(back, nullptr) << error;
+  std::string d = dump(back);
+  EXPECT_EQ(d, dump(driver.getRoot()));
+  EXPECT_NE(d.find("MatchArm error binding='e' inout\n"), std::string::npos)
+      << d;
+  EXPECT_NE(d.find("MatchArm binding='a'\n"), std::string::npos) << d;
+  EXPECT_EQ(write(*back), text);
+
+  const std::string pre = "(paykan-ast 1 (unit (fn \"f\" (type-params) "
+                          "(params) _ (block (match (ident \"a\") ";
+  ast::TranslationUnit *old = read(
+      pre + "(type-arm \"e\" (named-type \"A\") (block)))))))", ctx, error);
+  ASSERT_NE(old, nullptr) << error;
+  EXPECT_NE(dump(old).find("MatchArm binding='e'\n"), std::string::npos);
+  struct Case {
+    const char *Arm;
+    const char *Error;
+  };
+  for (const Case &c :
+       {Case{"(type-arm \"e\" (named-type \"A\") (block) (error x))",
+             "(error) takes no fields"},
+        Case{"(wildcard-arm \"e\" (block) (error))",
+             "unexpected field in (wildcard-arm ...)"},
+        Case{"(value-arm \"\" (int 1) (block) (error))",
+             "unexpected field in (value-arm ...)"},
+        Case{"(type-arm \"e\" (named-type \"A\") (error) (block))",
+             "the arm's body"}}) {
+    EXPECT_EQ(read(pre + c.Arm + ")))))", ctx, error), nullptr) << c.Arm;
+    EXPECT_NE(error.find(c.Error), std::string::npos) << c.Arm << ": " << error;
+  }
+}
+
 // A `native fn` (#198) carries (native "symbol") where the body goes.
 TEST(Interchange, NativeFunctionRoundTrips) {
   const std::string text = "(paykan-ast 1\n"

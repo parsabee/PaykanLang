@@ -3313,6 +3313,53 @@ private:
                              bool native);
   /// The result-mode match: a subject of a result or a set value.
   bool checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy);
+  /// What a template wrote for a result's success, as an instance reads it
+  /// to give an arm the side its template gives it where the instance makes
+  /// the arm's type both the value and an error (docs/language/20-errors.md,
+  /// "Generic code"): with one of its type parameters (`r: T ! E`), without
+  /// one (`r: Status ! E`), or not known (`T` bound to a result, a value
+  /// no written type says).
+  enum class WrittenSuccess : uint8_t { Unknown, Concrete, Param };
+  /// The success of the result annotation @p annotation, as written.
+  WrittenSuccess writtenSuccessOf(const ast::Type *annotation) const;
+  /// The success of the result @p e, as its declaration writes it: a
+  /// parameter's or a local's (an inferred one's initializer's), a field's
+  /// of `self`, a call's.  Param only where the parameter is the one of
+  /// the template being checked: a callee's or another value's is not
+  /// known.
+  WrittenSuccess writtenSuccessSide(const ast::Expr *e) const;
+  /// Record what the local @p name, declared here with the annotation
+  /// @p annotation (or none, with the initializer @p init), writes for its
+  /// result's success: in an instance's code only.
+  void noteWrittenSuccess(const std::string &name, const ast::Type *annotation,
+                          const ast::Expr *init);
+  /// By varKey: what a parameter or a local of an instance's code writes
+  /// for its result's success (noteWrittenSuccess).
+  std::unordered_map<std::string, WrittenSuccess> VarWrittenSuccess;
+  /// By "Type.field": what a field of an instance writes for its result's
+  /// success.
+  std::unordered_map<std::string, WrittenSuccess> FieldWrittenSuccess;
+  /// By function: what its result's success is written as (a call's side).
+  std::unordered_map<std::string, WrittenSuccess> FunctionWrittenSuccess;
+  /// By method: the same.
+  std::unordered_map<const ast::MethodDecl *, WrittenSuccess>
+      MethodWrittenSuccess;
+  /// By function: the same, noted before its result is resolved.
+  std::unordered_map<const ast::FuncDecl *, WrittenSuccess>
+      ResultWrittenSuccess;
+  /// By parameter: the same, noted before its annotation is resolved.
+  std::unordered_map<const ast::Param *, WrittenSuccess> ParamWrittenSuccess;
+  /// Note @p p's annotation, before it is resolved (ParamWrittenSuccess).
+  void noteParamWrittenSuccess(const ast::Param &p);
+  /// @p p, just declared in an instance's code: what it writes for its
+  /// result's success (VarWrittenSuccess).
+  void declareParamWrittenSuccess(const ast::Param &p);
+  /// Whether each arm of the result-mode @p node on @p subjectTy that names
+  /// a type both the value and an error, unmarked, takes the error: in an
+  /// instance, the side its template gives it.  An arm whose side the
+  /// template's types do not give is reported, and false is returned.
+  bool instanceArmSides(ast::MatchStmt *node, ast::Type *subjectTy,
+                        std::vector<bool> &errorSide);
 
   /// The pending `e: _` arms' binding types (rule 3 reads whether one may
   /// hold the success), by binding variable key.

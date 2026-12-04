@@ -97,6 +97,9 @@ private:
   Type *named(Type *ty, const std::string &name);
   /// The bits of the WrittenParams the type annotation @p ty names.
   uint64_t paramsNamed(const Type *ty) const;
+  /// Whether the type annotation @p ty names a type parameter the
+  /// substitution replaces.
+  bool namesParam(const Type *ty) const;
   /// Record the written type arguments @p args of @p node, a type
   /// application of the copy.
   void noteTypeArgs(const ASTNode *node, const std::vector<Type *> &args,

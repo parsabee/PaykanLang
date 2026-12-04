@@ -76,6 +76,25 @@ samples/concurrency/README.md.
   before a name and `=`. The one expression that parses otherwise, `g(a < b, !c > (d))`,
   is now the generic call `a<b, !c>(d)`, which no valid program wrote (`>` is not defined
   on `bool`).
+- An error arm, marked with `!` (#396; docs/language/20-errors.md, "Matching a result:
+  result mode"). In result mode an arm may start with `!` to say that it takes an error:
+  `! e: NotFound { ... }`, `! NotFound { ... }`, `! e: inout NotFound { ... }`, `! e:
+  FileErrors { ... }`, and the same on an error set's value. The mark is optional on any
+  error arm and needed only where one type is both the success and an error, as in the
+  `err::Status ! err::Status` that `copy` on a `mem::Buffer<err::Status>` returns: there
+  an unmarked arm takes the value and a `!` arm the error, and the two sides are counted
+  apart for exhaustiveness (`the 'match' on 'A ! A' does not handle the error 'A': add a
+  '! A' arm, or an 'e: _' or '_' arm`). A second unmarked arm of that type now advises the
+  mark (`unreachable arm: the 'A' arm above takes the value of 'A ! A': write '! e: A' for
+  the error`) where it said only that an arm could not name it. A template's arms keep
+  their side in every instance: an arm written with a type parameter takes the value (an
+  error set names none yet), an unmarked arm of a concrete type takes the error where the
+  template wrote the value with a parameter, and an arm whose side no written type tells
+  is an error that asks for the mark. A `!` on a value (`! n: int`
+  on `int ! A`), on `_`, twice, or outside result mode is an error with the fix. The AST
+  interchange format marks an error arm with a trailing `(error)` (docs/plugins/ast-format.md),
+  which a module's file carries in its templates; a text or a module without it reads as
+  before. `pkfmt` writes `! e: T {`.
 - `err::check(errno)`, `err::codeOf(errno)` and `err::textOf(errno)` (#396;
   docs/stdlib/error.md): what a call of C reports as an `errno` becomes an error result.
   `check` raises an `err::Status` of the errno's code and text, or succeeds for 0

@@ -1909,9 +1909,14 @@ private:
       if (mode != ParamMode::Value && binding->empty())
         return fail(e, "an arm without a binding has no mode"), nullptr;
       CompoundStmt *body = ty ? block(f, "the arm's body") : nullptr;
+      // `! e: E { }` ends with `(error)` (docs/language/20-errors.md).
+      const SExpr *mark = body ? f.optionalList("error") : nullptr;
+      if (mark && !mark->Items.empty())
+        return fail(*mark, "(error) takes no fields"), nullptr;
       if (body) {
         arm = Ctx.make<MatchArm>(loc, *binding, ty, body);
         arm->setMode(mode);
+        arm->setErrorMark(mark != nullptr);
       }
     } else if (e.Text == "value-arm") {
       // The check the grammar makes (docs/grammar.md): the pattern is a

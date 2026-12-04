@@ -205,6 +205,36 @@ checked the index already, as reading a fixed-size array out of bounds does. `at
 slot as a `view` and `get` hands over a clone, as a [container's](collections.md) `at` and
 `get` do; `copy(i)` is the checked read.
 
+A buffer of `err::Status` values, a log of what failed, has a `copy` that returns
+`err::Status ! err::Status`: the status is both the value and the error. A plain arm takes
+the stored status and a `!` arm the error of the read
+([result mode](../language/20-errors.md#matching-a-result-result-mode)):
+
+```pkn
+import ::io;
+import ::error as err;
+import ::memory as mem;
+
+fn main() -> int {
+  log = mem::Buffer<err::Status>();
+  match log.push(err::Status(err::Code::NotFound, "no config")) { _ { } }
+  for i in 0..2 {
+    match log.copy(unsigned(i)) {
+      s: err::Status   { io::println("logged " + s.message()); }
+      ! e: err::Status { io::println("read failed: " + err::name(e.code)); }
+    }
+  }
+  return 0;
+}
+```
+
+Output:
+
+```
+logged no config
+read failed: OutOfRange
+```
+
 | Method | Does | When it fails |
 |--------|------|---------------|
 | `Buffer<T>()` | An empty buffer: no slots, nothing allocated | |

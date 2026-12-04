@@ -6380,6 +6380,77 @@ TEST(Pkm, ErrorResultsAcrossModules) {
   fs::remove_all(dir);
 }
 
+// A template with an error arm (`! e: E { }`) travels in its module file
+// with its mark: from the source, the cache and prebuilt, an importer's
+// instances take the sides the template gives them, also where `T` makes
+// the value's type an error (docs/language/20-errors.md, "Generic code").
+TEST(Pkm, ErrorArmsReachAnImporter) {
+  REQUIRE_BACKEND();
+  const fs::path dir =
+      fs::temp_directory_path() / ("pkm_arms_" + std::to_string(getpid()));
+  fs::remove_all(dir);
+  writeFile(dir / "holds.pkn",
+            "class Failed is Raisable { n: int; }\n"
+            "impl Failed {\n"
+            "  view fn message() -> Str => \"failed \" + Str(self.n);\n}\n"
+            "fn make(k: int) -> Failed ! Failed {\n"
+            "  if k == 1 { raise Failed(1); }\n"
+            "  return Failed(0);\n}\n"
+            "fn side<T>(r: T ! Failed) -> Str {\n"
+            "  match r {\n"
+            "    v: T { return \"value\"; }\n"
+            "    e: Failed { return e.message(); }\n  }\n}\n"
+            "fn marked<T>(r: T ! Failed) -> Str {\n"
+            "  match r {\n"
+            "    ! e: Failed { return \"marked \" + e.message(); }\n"
+            "    _ { return \"value\"; }\n  }\n}\n"
+            "fn both(r: Failed ! Failed) -> Str {\n"
+            "  match r {\n"
+            "    f: Failed { return \"value\"; }\n"
+            "    ! e: Failed { return \"both \" + e.message(); }\n  }\n}\n");
+  writeFile(dir / "main.pkn",
+            "import ::io;\nimport holds;\n"
+            "fn main() -> int {\n"
+            "  for k in 0..2 {\n"
+            "    io::println(holds::side(holds::make(k)) + \", \" +\n"
+            "                holds::marked(holds::make(k)) + \", \" +\n"
+            "                holds::both(holds::make(k)));\n"
+            "  }\n"
+            "  io::println(holds::side<int>(1) + \", \" + "
+            "holds::marked<int>(2));\n"
+            "  return 0;\n}\n");
+  const char *kOutput = "value, value, value\n"
+                        "failed 1, marked failed 1, both failed 1\n"
+                        "value, value\n";
+  auto paykan = [&](const std::string &args) {
+    return run("cd " + dir.string() + " && " + paykanCmd() + " " + args);
+  };
+  auto runs = [&](const std::string &flags, const std::string &how) {
+    auto r = paykan(flags + " --track-heap main.pkn");
+    EXPECT_EQ(r.exitCode, 0) << how << ":\n" << r.out;
+    EXPECT_TRUE(contains(r.out, kOutput)) << how << ":\n" << r.out;
+    EXPECT_TRUE(contains(r.out, "live blocks       : 0")) << how << ":\n"
+                                                          << r.out;
+    return r.out;
+  };
+  runs("", "source");
+  const std::string warm = runs("--verbose", "cache");
+  EXPECT_TRUE(contains(warm, "module holds: cache ")) << warm;
+  // The templates' text carries the one mark the module wrote in them.
+  auto dump = paykan("pkm dump --section=tmpl .paykan_cache/holds.pkm");
+  size_t marks = 0;
+  for (size_t at = dump.out.find("(error)"); at != std::string::npos;
+       at = dump.out.find("(error)", at + 1))
+    ++marks;
+  EXPECT_EQ(marks, 1u) << dump.out;
+  ASSERT_EQ(paykan("--emit-pkm holds.pkn").exitCode, 0);
+  fs::remove(dir / "holds.pkn");
+  fs::remove_all(dir / ".paykan_cache");
+  const std::string pre = runs("--verbose", "prebuilt");
+  EXPECT_TRUE(contains(pre, "module holds: prebuilt holds.pkm usable")) << pre;
+  fs::remove_all(dir);
+}
+
 // A module whose types declare their traits in their headers
 // (docs/grammar.md section 4): imported from its source, from the cache
 // and prebuilt, it gives the importer what the module written with empty

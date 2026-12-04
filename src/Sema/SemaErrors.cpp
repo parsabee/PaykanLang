@@ -1116,6 +1116,9 @@ bool Sema::checkResultUsed(ast::Expr *e, ast::Type *ty) {
 void Sema::noteWrittenResult(const ast::FuncDecl *fn) {
   if (fn->getReturnType() && !writtenFallible(Ctx, fn->getReturnType()))
     PlainWrittenResults.insert(fn);
+  if (const WrittenSuccess w = writtenSuccessOf(fn->getReturnType());
+      w != WrittenSuccess::Unknown)
+    ResultWrittenSuccess[fn] = w;
 }
 
 bool Sema::checkResultWellFormed(const ast::FuncDecl *fn, ast::Type *ret,
@@ -1632,12 +1635,182 @@ bool Sema::reportReturnedError(const ast::ReturnStmt *node, ast::Type *valTy) {
 
 // -- Result mode
 
+Sema::WrittenSuccess Sema::writtenSuccessOf(const ast::Type *annotation) const {
+  if (const auto *qt =
+          annotation ? ast::dyn_cast<ast::QualifiedType>(annotation) : nullptr)
+    annotation = qt->getInnerType();
+  if (!writtenFallible(Ctx, annotation))
+    return WrittenSuccess::Unknown;
+  return ast::cast<ast::FallibleType>(annotation)->successWithParam()
+             ? WrittenSuccess::Param
+             : WrittenSuccess::Concrete;
+}
+
+void Sema::noteWrittenSuccess(const std::string &name,
+                              const ast::Type *annotation,
+                              const ast::Expr *init) {
+  if (!inInstanceCode())
+    return;
+  const WrittenSuccess side = annotation ? writtenSuccessOf(annotation)
+                              : init     ? writtenSuccessSide(init)
+                                         : WrittenSuccess::Unknown;
+  const std::string key = varKey(name);
+  if (side == WrittenSuccess::Unknown)
+    VarWrittenSuccess.erase(key);
+  else
+    VarWrittenSuccess[key] = side;
+}
+
+void Sema::noteParamWrittenSuccess(const ast::Param &p) {
+  if (const WrittenSuccess w = writtenSuccessOf(p.ParamType);
+      w != WrittenSuccess::Unknown)
+    ParamWrittenSuccess[&p] = w;
+}
+
+void Sema::declareParamWrittenSuccess(const ast::Param &p) {
+  if (!inInstanceCode())
+    return;
+  if (auto it = ParamWrittenSuccess.find(&p); it != ParamWrittenSuccess.end())
+    VarWrittenSuccess[varKey(CurrentScope, p.getName())] = it->second;
+}
+
+Sema::WrittenSuccess Sema::writtenSuccessSide(const ast::Expr *e) const {
+  // A part of another value: a callee's or a field's success is written
+  // with the parameters of its own template, the template's being checked
+  // only on `self`.
+  auto ours = [](WrittenSuccess w, bool self) {
+    return w == WrittenSuccess::Param && !self ? WrittenSuccess::Unknown : w;
+  };
+  auto isSelf = [](const ast::Expr *x) {
+    const auto *id = ast::dyn_cast<ast::Identifier>(x);
+    return id && id->getName() == names::kSelf;
+  };
+  if (const auto *id = ast::dyn_cast<ast::Identifier>(e)) {
+    auto it = VarWrittenSuccess.find(varKey(id->getName()));
+    return it == VarWrittenSuccess.end() ? WrittenSuccess::Unknown : it->second;
+  }
+  if (const auto *u = ast::dyn_cast<ast::UnaryExpr>(e);
+      u && u->getOpcode() == ast::UnaryOpcode::Move)
+    return writtenSuccessSide(u->getOperand());
+  if (const auto *m = ast::dyn_cast<ast::MemberAccessExpr>(e)) {
+    ast::Type *recv = m->getReceiver()->getResolvedType();
+    if (const auto *qt =
+            recv ? ast::dyn_cast<ast::QualifiedType>(recv) : nullptr)
+      recv = qt->getInnerType();
+    std::string owner;
+    if (const auto *ct = recv ? ast::dyn_cast<ast::ClassType>(recv) : nullptr)
+      owner = ct->getName();
+    else if (const auto *st =
+                 recv ? ast::dyn_cast<ast::StructType>(recv) : nullptr)
+      owner = st->getName();
+    auto it = FieldWrittenSuccess.find(owner + "." + m->getFieldName());
+    return it == FieldWrittenSuccess.end()
+               ? WrittenSuccess::Unknown
+               : ours(it->second, isSelf(m->getReceiver()));
+  }
+  if (const auto *c = ast::dyn_cast<ast::CallExpr>(e)) {
+    if (c->calleeIsValue())
+      return WrittenSuccess::Unknown;
+    auto it = FunctionWrittenSuccess.find(c->getCalleeName());
+    return it == FunctionWrittenSuccess.end() ? WrittenSuccess::Unknown
+                                              : ours(it->second, false);
+  }
+  if (const auto *m = ast::dyn_cast<ast::MethodCallExpr>(e)) {
+    ast::Type *recv = m->getReceiver()->getResolvedType();
+    const ast::MethodDecl *md =
+        recv ? methodOf(ast::stripOptional(recv), m->getMethodName()) : nullptr;
+    auto it = md ? MethodWrittenSuccess.find(md) : MethodWrittenSuccess.end();
+    return it == MethodWrittenSuccess.end()
+               ? WrittenSuccess::Unknown
+               : ours(it->second, isSelf(m->getReceiver()));
+  }
+  return WrittenSuccess::Unknown;
+}
+
+bool Sema::instanceArmSides(ast::MatchStmt *node, ast::Type *subjectTy,
+                            std::vector<bool> &errorSide) {
+  auto *ft = ast::cast<ast::FallibleType>(subjectTy);
+  ast::Type *success = ft->getSuccessType();
+  const std::vector<ast::MatchArm *> &arms = node->getArms();
+  errorSide.assign(arms.size(), false);
+  // Each type arm's type, resolved as the arms' loop resolves it, reporting
+  // nothing: that loop reports what does not resolve.
+  std::vector<ast::Type *> types(arms.size(), nullptr);
+  {
+    const bool muted = Diags.isMuted();
+    const DiagEngine::Mark mark = muted ? DiagEngine::Mark{} : Diags.mute();
+    const unsigned suppressed = SuppressedFollowOns;
+    for (size_t i = 0; i < arms.size(); ++i) {
+      ast::MatchArm *arm = arms[i];
+      if (arm->isWildcard() || arm->isLiteral())
+        continue;
+      ast::Type *written = arm->getBindType() != arm->getArmType()
+                               ? arm->getBindType()
+                               : arm->getArmType();
+      TypeContext what("match arm");
+      what.setFunction(enclosingFunction());
+      types[i] = resolveType(written, arm->getLocation(), what);
+      static_cast<void>(takeQualifier());
+    }
+    SuppressedFollowOns = suppressed;
+    if (!muted)
+      Diags.unmute(mark);
+  }
+  const WrittenSuccess subject = writtenSuccessSide(node->getSubject());
+  bool ok = true;
+  for (size_t i = 0; i < arms.size(); ++i) {
+    const ast::MatchArm *arm = arms[i];
+    if (types[i] != success || arm->hasErrorMark() || arm->writtenWithParam())
+      continue;
+    // Written without a type parameter: the error where the template wrote
+    // the subject's success with one (`r: T ! Status`, `e: Status`), the
+    // value where it wrote it without (it is both in the template too).
+    if (subject != WrittenSuccess::Unknown) {
+      errorSide[i] = subject == WrittenSuccess::Param;
+      continue;
+    }
+    // No written type says: the other arms may.  A marked arm of the type
+    // is its error, so this is its value; an arm written with a type
+    // parameter is its value, so this is its error.
+    bool decided = false;
+    for (size_t j = 0; j < arms.size() && !decided; ++j) {
+      if (j == i || types[j] != success)
+        continue;
+      if (arms[j]->hasErrorMark()) {
+        decided = true;
+      } else if (arms[j]->writtenWithParam()) {
+        errorSide[i] = true;
+        decided = true;
+      }
+    }
+    if (!decided) {
+      error(arm->getLocation(),
+            "'" + typeName(success) + "' is both the value and an error of '" +
+                typeName(subjectTy) +
+                "' in this instance, and the template's types do not say "
+                "which this arm takes: mark the error's arm with '!' ('! " +
+                (arm->hasBinding() ? arm->getBinding() + ": " : std::string()) +
+                typeName(success) + "')");
+      ok = false;
+    }
+  }
+  return ok;
+}
+
 bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
   auto *ft = ast::dyn_cast<ast::FallibleType>(subjectTy);
   ast::Type *success = ft ? ft->getSuccessType() : nullptr;
   const std::vector<ast::Type *> members = errorsOf(subjectTy);
   const std::string subjName = typeName(subjectTy);
   const ast::Expr *subject = node->getSubject();
+  // The success is one of the errors too (`err::Status ! err::Status`): an
+  // arm naming it takes the value, and one marked `!` the error; in an
+  // instance, an unmarked one takes the side its template gives it.
+  const bool both =
+      ft && std::find(members.begin(), members.end(), success) != members.end();
+  std::vector<bool> errorSide(node->getArms().size(), false);
+  if (both && inInstanceCode() && !instanceArmSides(node, subjectTy, errorSide))
+    return false;
   // The cases no arm above took.
   bool successLeft = ft != nullptr;
   std::vector<ast::Type *> left = members;
@@ -1646,7 +1819,9 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
   std::vector<ast::Type *> exactTaken;
   bool ok = true;
   bool seenWildcard = false;
-  for (ast::MatchArm *arm : node->getArms()) {
+  for (size_t index = 0; index < node->getArms().size(); ++index) {
+    ast::MatchArm *arm = node->getArms()[index];
+    arm->setTakesError(false);
     if (seenWildcard) {
       error(arm->getLocation(),
             "unreachable arm: wildcard '_' must be the last arm");
@@ -1679,20 +1854,25 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
         if (!bindTy) {
           ok = false;
           declarePoisoned(CurrentScope, arm->getBinding());
-        } else if (!bindArmName(arm, subject, bindTy, ast::Qualifier{})) {
-          ok = false;
-        } else if (!CurrentScope->declare(arm->getBinding(), bindTy)) {
-          error(arm->getLocation(),
-                "redeclaration of '" + arm->getBinding() + "' in match arm");
-          ok = false;
         } else {
-          arm->setBindType(bindTy);
-          // A set value raised from it came from the subject (rule 1).
-          if (ast::isa<ast::ErrorSetType>(bindTy) || !successLeft)
-            SetValueSources[varKey(arm->getBinding())] = errorSource(subject);
-          // One that may hold the success is no error (rule 3).
-          if (successLeft && ast::isa<ast::FallibleType>(bindTy))
-            WildcardSuccess[varKey(arm->getBinding())] = subjectTy;
+          // Only errors are left: the binding holds an error (bindArmName
+          // reads the side).
+          arm->setTakesError(!successLeft);
+          if (!bindArmName(arm, subject, bindTy, ast::Qualifier{})) {
+            ok = false;
+          } else if (!CurrentScope->declare(arm->getBinding(), bindTy)) {
+            error(arm->getLocation(),
+                  "redeclaration of '" + arm->getBinding() + "' in match arm");
+            ok = false;
+          } else {
+            arm->setBindType(bindTy);
+            // A set value raised from it came from the subject (rule 1).
+            if (ast::isa<ast::ErrorSetType>(bindTy) || !successLeft)
+              SetValueSources[varKey(arm->getBinding())] = errorSource(subject);
+            // One that may hold the success is no error (rule 3).
+            if (successLeft && ast::isa<ast::FallibleType>(bindTy))
+              WildcardSuccess[varKey(arm->getBinding())] = subjectTy;
+          }
         }
       }
       successLeft = false;
@@ -1717,22 +1897,37 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
       const ast::Qualifier written = takeQualifier();
       arm->setArmType(armTy);
       ast::Type *bindTy = nullptr;
+      // `! e: E`: the arm takes an error, never the value.
+      const bool marked = arm->hasErrorMark();
       auto unreachable = [&](ast::Type *t) {
         error(arm->getLocation(), "unreachable arm: the '" + typeName(t) +
                                       "' arm above already matches it");
         ok = false;
       };
+      // The arm as it would be written marked: `! e: inout Status`.
+      auto markedText = [&] {
+        std::string text = "! ";
+        if (arm->hasBinding())
+          text += arm->getBinding() + ": ";
+        if (arm->getMode() != ast::ParamMode::Value)
+          text += std::string(ast::paramModeName(arm->getMode())) + " ";
+        return text + typeName(armTy);
+      };
       if (!armTy) {
         ok = false;
-      } else if (ft && armTy == success) {
-        if (std::find(members.begin(), members.end(), armTy) != members.end()) {
-          error(arm->getLocation(),
-                "an arm cannot name '" + typeName(armTy) +
-                    "', which is both the value and an error of '" + subjName +
-                    "': a 'match' tells them apart by type");
-          ok = false;
-        } else if (!successLeft) {
-          unreachable(armTy);
+      } else if (ft && armTy == success && !marked && !errorSide[index]) {
+        if (!successLeft) {
+          // The value is taken: an arm written for the error needs its mark.
+          if (both &&
+              std::find(left.begin(), left.end(), armTy) != left.end()) {
+            error(arm->getLocation(),
+                  "unreachable arm: the '" + typeName(armTy) +
+                      "' arm above takes the value of '" + subjName +
+                      "': write '" + markedText() + "' for the error");
+            ok = false;
+          } else {
+            unreachable(armTy);
+          }
         } else if (armTy == Ctx.getVoidTy() && arm->hasBinding()) {
           error(arm->getLocation(),
                 "a 'void' arm binds nothing: write the arm as 'void'");
@@ -1741,6 +1936,12 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
           successLeft = false;
           bindTy = armTy == Ctx.getVoidTy() ? nullptr : armTy;
         }
+      } else if (marked && ft && armTy == success && !both) {
+        error(arm->getLocation(),
+              "'" + typeName(armTy) + "' is the " +
+                  (armTy == Ctx.getVoidTy() ? "success" : "value") + " of '" +
+                  subjName + "', not an error: drop the '!'");
+        ok = false;
       } else if (std::vector<ast::Type *> named = errorsOf(armTy);
                  !named.empty() && unfitMembers(named, members).empty() &&
                  std::all_of(named.begin(), named.end(), [&](ast::Type *n) {
@@ -1759,6 +1960,7 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
           for (ast::Type *n : taken)
             std::erase(left, n);
           bindTy = Ctx.getErrorSetType(taken);
+          arm->setTakesError(true);
         }
       } else if (ast::Type *base = memberInto(armTy, members);
                  base && base != armTy) {
@@ -1776,11 +1978,14 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
         } else {
           exactTaken.push_back(armTy);
           bindTy = armTy;
+          arm->setTakesError(true);
         }
       } else {
         std::string msg =
             "'" + typeName(armTy) + "' is not an error of '" + subjName + "'";
-        if (ft)
+        if (marked)
+          msg += ": a '!' arm names one of its errors";
+        else if (ft)
           msg += success == Ctx.getVoidTy()
                      ? ": an arm names 'void' (its success) or one of its "
                        "errors"
@@ -1815,6 +2020,15 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
   // A `match` on a result handles every case: dropping an error silently is
   // what rule 2 forbids.  One on a set value need not.
   if (ok && ft && !everyCaseTaken()) {
+    // An error that is the value's type too is named as one, and its arm
+    // marked: `the error 'err::Status'`, `a '! err::Status' arm`.
+    auto caseName = [&](ast::Type *t) {
+      return t == success ? "the error '" + typeName(t) + "'"
+                          : "'" + typeName(t) + "'";
+    };
+    auto armName = [&](ast::Type *t) {
+      return t == success ? "a '! " + typeName(t) + "'" : article(typeName(t));
+    };
     std::string cases;
     std::string arm;
     if (successLeft) {
@@ -1825,17 +2039,26 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
                                        : article(typeName(success));
     }
     if (!left.empty()) {
-      cases += cases.empty()
-                   ? quotedList(left)
-                   : (left.size() == 1 ? " and " : ", ") + quotedList(left);
+      std::string errs;
+      for (size_t i = 0; i < left.size(); ++i) {
+        if (i)
+          errs += i + 1 == left.size() ? " and " : ", ";
+        errs += caseName(left[i]);
+      }
+      cases +=
+          cases.empty() ? errs : (left.size() == 1 ? " and " : ", ") + errs;
       if (arm.empty() && left.size() == 1)
-        arm = article(typeName(left.front()));
+        arm = armName(left.front());
     }
     const bool several = (successLeft ? 1 : 0) + left.size() > 1;
-    error(node->getLocation(),
-          "the 'match' on '" + subjName + "' does not handle " + cases +
-              ": add " + (several ? std::string("their arms") : arm + " arm") +
-              ", or an 'e: _' or '_' arm");
+    std::string their = "their arms";
+    if (several && both &&
+        std::find(left.begin(), left.end(), success) != left.end())
+      their += " ('! " + typeName(success) + "' for the error)";
+    error(node->getLocation(), "the 'match' on '" + subjName +
+                                   "' does not handle " + cases + ": add " +
+                                   (several ? their : arm + " arm") +
+                                   ", or an 'e: _' or '_' arm");
     ok = false;
   }
   return ok;

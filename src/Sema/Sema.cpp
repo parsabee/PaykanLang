@@ -1902,9 +1902,13 @@ bool Sema::bindArmName(ast::MatchArm *arm, const ast::Expr *subject,
     taggedTy = qt->getInnerType();
   const auto *taggedFt =
       taggedTy ? ast::dyn_cast<ast::FallibleType>(taggedTy) : nullptr;
-  const bool bindsError = (taggedFt && bindTy != taggedFt->getSuccessType() &&
-                           !ast::isa<ast::FallibleType>(bindTy)) ||
-                          (taggedTy && ast::isa<ast::ErrorSetType>(taggedTy));
+  // (An error of the value's type, `! e: Status` on a `Status ! Status`, is
+  // known by its side: checkResultMatch sets it.)
+  const bool bindsError =
+      (taggedFt &&
+       (arm->takesError() || (bindTy != taggedFt->getSuccessType() &&
+                              !ast::isa<ast::FallibleType>(bindTy)))) ||
+      (taggedTy && ast::isa<ast::ErrorSetType>(taggedTy));
   const ast::Qualifier form =
       bindsError ? ast::Qualifier{} : qualifierOf(subject);
   if (!written.isUnique() && arm->getMode() != ast::ParamMode::Value &&
@@ -6289,6 +6293,7 @@ bool Sema::visitAssignStmt(ast::AssignStmt *node) {
       return false;
     }
     CurrentScope->set(varName, valTy);
+    noteWrittenSuccess(varName, nullptr, node->getValue());
     DeclLoopDepth[varKey(CurrentScope, varName)] = LoopDepth;
     if (ast::isa<ast::TaskType>(valTy))
       TaskLocals[varKey(CurrentScope, varName)] = node->getLocation();
@@ -7014,6 +7019,7 @@ bool Sema::declareFunctionSignature(ast::FuncDecl *node) {
       }
       p.Qual = q;
     }
+    noteParamWrittenSuccess(p);
     p.ParamType = ty;
     paramTypes.push_back(ty);
   }
@@ -7079,6 +7085,8 @@ bool Sema::declareFunctionSignature(ast::FuncDecl *node) {
   sig.ResultQual = node->getResultQual();
   sig.ResultWrittenPlain = retTy && ast::isa<ast::FallibleType>(retTy) &&
                            PlainWrittenResults.count(node);
+  if (auto w = ResultWrittenSuccess.find(node); w != ResultWrittenSuccess.end())
+    FunctionWrittenSuccess[node->getName()] = w->second;
   return checkResultDecl(node, /*method=*/false);
 }
 
@@ -7275,6 +7283,7 @@ bool Sema::visitFuncDecl(ast::FuncDecl *node) {
     for (size_t i = 0; i < node->getParams().size(); ++i) {
       const ast::Param &p = node->getParams()[i];
       CurrentScope->declare(p.getName(), paramTypes[i]);
+      declareParamWrittenSuccess(p);
       ast::Qualifier q = p.Qual;
       // (a shared form, a template argument\'s, is its own: #368)
       if (p.Mode == ast::ParamMode::Inout && q.Form == ast::QualForm::Unique)
@@ -7521,6 +7530,9 @@ bool Sema::rejectInferredMethods(ast::TranslationUnit *tu) {
 namespace {} // namespace
 
 bool Sema::visitVarDecl(ast::VarDecl *node) {
+  // The annotation as written, before the canonical type is written back:
+  // what it writes for a result's success (noteWrittenSuccess).
+  const ast::Type *annotation = node->getType();
   // The name must not shadow a type, a function or a reserved name (#126);
   // a function's is poisoned, as in visitAssignStmt.
   if (!checkBinderName(node->getName(), node->getLocation()) ||
@@ -7853,6 +7865,7 @@ bool Sema::visitVarDecl(ast::VarDecl *node) {
   if (!node->getType())
     node->setType(declTy);
   CurrentScope->declare(node->getName(), declTy);
+  noteWrittenSuccess(node->getName(), annotation, node->getInitExpr());
   CurrentScope->Quals[node->getName()] = qual;
   if (ast::isa<ast::TaskType>(declTy))
     TaskLocals[varKey(CurrentScope, node->getName())] = node->getLocation();
@@ -8352,6 +8365,22 @@ bool Sema::visitMatchStmt(ast::MatchStmt *node) {
   if (ast::isa<ast::FallibleType>(subjectTy) ||
       ast::isa<ast::ErrorSetType>(subjectTy))
     return checkResultMatch(node, subjectTy);
+  // A `!` arm takes an error, which only a result or a set value has.
+  bool unmarked = true;
+  for (const ast::MatchArm *arm : node->getArms())
+    if (arm->hasErrorMark()) {
+      const std::string subj = typeName(subjectTy);
+      error(arm->getLocation(),
+            "a '!' arm takes an error of a result or an error set; on " +
+                (std::string_view("aeiouAEIOU").find(subj.front()) !=
+                         std::string_view::npos
+                     ? std::string("an '")
+                     : std::string("a '")) +
+                subj + "' drop the '!'");
+      unmarked = false;
+    }
+  if (!unmarked)
+    return false;
   // `e: _` binds what the arms above leave of a result or a set; any other
   // mode names its cases.
   for (const ast::MatchArm *arm : node->getArms())

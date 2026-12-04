@@ -1878,3 +1878,164 @@ fn main() -> int {
             "drop D5\n"
             "True\n");
 }
+
+TEST(ErrorResultCodeGen, AnErrorArmTakesTheErrorOfAValueThatIsOne) {
+  // `A ! A`: an unmarked arm takes the value, a `!` arm the error, each
+  // with its binding, `inout` ones written back as their own case.
+  EXPECT_EQ(run(R"pkn(import ::error as err;
+import ::memory as mem;
+class N { n: int; }
+impl N {
+  fn __init__(n: int) { self.n = n; }
+  view fn message() -> Str { return "N" + Str(self.n); }
+}
+impl Raisable for N;
+fn make(k: int) -> N ! N | B {
+  if k == 1 { raise N(10); }
+  if k == 2 { raise B(); }
+  return N(k);
+}
+fn show(r: view N ! N) {
+  match r {
+    v: N { io::println("value " + v.message()); }
+    ! e: N { io::println("error " + e.message()); }
+  }
+}
+fn pass(r: N ! N) -> int ! N {
+  match move r {
+    v: N { return v.n; }
+    ! e: N { raise e; }
+  }
+}
+fn nested(r: view (N ! N) ! N) {
+  match r {
+    inner: N ! N { show(inner); }
+    ! e: N { io::println("outer " + e.message()); }
+  }
+}
+fn stored(r: err::Status ! err::Status) {
+  match r {
+    s: err::Status { io::println("stored " + s.message()); }
+    ! e: err::Status {
+      io::println("failed " + Str(e.code == err::Code::OutOfRange));
+    }
+  }
+}
+fn main() -> int {
+  for k in 0..3 {
+    match make(k) {
+      v: N { io::println("v " + v.message()); }
+      ! e: N { io::println("e " + e.message()); }
+      ! B { io::println("b"); }
+    }
+  }
+  r: mutable N ! N = N(5);
+  match r {
+    v: inout N { v = N(v.n + 1); }
+    ! e: inout N { e = N(e.n + 100); }
+  }
+  show(r);
+  q: mutable N ! N = N(0);
+  match make(1) {
+    v: N { q = move v; }
+    e: _ { match move e { ! n: N { q = N(n.n); } _ { } } }
+  }
+  match pass(N(3)) {
+    n: int { io::println("passed " + Str(n)); }
+    e: N { io::println("raised " + e.message()); }
+  }
+  w: (N ! N) ! N = N(7);
+  nested(w);
+  b = mem::Buffer<err::Status>();
+  match b.push(err::Status(err::Code::Other, "kept")) { _ { } }
+  stored(b.copy(0));
+  stored(b.copy(1));
+  return 0;
+}
+)pkn",
+                "error arm"),
+            "v N0\ne N10\nb\nvalue N6\npassed 3\nvalue N7\nstored kept\n"
+            "failed True\n");
+}
+
+TEST(ErrorResultCodeGen, AnErrorArmOnAnInoutErrorOfAValueThatIsOne) {
+  // The error side of an `A ! A` written back through a `!` arm.
+  EXPECT_EQ(run(R"pkn(class N { n: int; }
+impl N {
+  fn __init__(n: int) { self.n = n; }
+  view fn message() -> Str { return "N" + Str(self.n); }
+}
+impl Raisable for N;
+fn fail() -> N ! N { raise N(1); }
+fn main() -> int {
+  r: mutable N ! N = fail();
+  match r {
+    v: inout N { v = N(v.n + 1); }
+    ! e: inout N { e = N(e.n + 100); }
+  }
+  match r {
+    v: N { io::println("value " + v.message()); }
+    ! e: N { io::println("error " + e.message()); }
+  }
+  return 0;
+}
+)pkn",
+                "inout error arm"),
+            "error N101\n");
+}
+
+TEST(ErrorResultCodeGen, AnInstancesArmKeepsItsTemplatesSide) {
+  // With `T = N`, `v: T` still takes the value and `e: N` the error.
+  EXPECT_EQ(run(R"pkn(class N { n: int; }
+impl N {
+  fn __init__(n: int) { self.n = n; }
+  view fn message() -> Str { return "N" + Str(self.n); }
+}
+impl Raisable for N;
+fn make(fail: bool) -> N ! N {
+  if fail { raise N(2); }
+  return N(1);
+}
+fn param<T>(r: T ! N) -> Str {
+  match r {
+    v: T { return "value"; }
+    e: N { return "error " + e.message(); }
+  }
+}
+fn rest<T>(r: T ! N) -> Str {
+  match r {
+    e: N { return "error " + e.message(); }
+    _ { return "value"; }
+  }
+}
+fn concrete<T>(x: T, fail: bool) -> Str {
+  match make(fail) {
+    a: N { return "value " + a.message(); }
+    _ { return "error"; }
+  }
+}
+class Holder<T> {
+  r: T ! N;
+  fn side() -> Str {
+    match self.r {
+      e: N { return "error"; }
+      _ { return "value"; }
+    }
+  }
+}
+impl Holder<T> {
+  fn __init__(r: T ! N) { self.r = move r; }
+}
+fn main() -> int {
+  io::println(param(make(False)) + ", " + param(make(True)) + ", " +
+              param<int>(3));
+  io::println(rest(make(False)) + ", " + rest(make(True)));
+  io::println(concrete(1, False) + ", " + concrete(1, True));
+  io::println(Holder(make(False)).side() + ", " + Holder(make(True)).side());
+  return 0;
+}
+)pkn",
+                "instance arms"),
+            "value, error N2, value\nvalue, error N2\nvalue N1, error\n"
+            "value, error\n");
+}

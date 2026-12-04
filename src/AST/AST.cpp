@@ -527,6 +527,43 @@ void ASTCloner::noteTypeArgs(const ASTNode *node,
     slot = std::move(params);
 }
 
+bool ASTCloner::namesParam(const Type *ty) const {
+  if (!ty || Subst.empty())
+    return false;
+  if (const auto *ct = dyn_cast<ClassType>(ty))
+    return Subst.count(ct->getName()) != 0;
+  if (const auto *at = dyn_cast<ArrayType>(ty))
+    return namesParam(at->getElementType());
+  if (const auto *ft = dyn_cast<FixedArrayType>(ty))
+    return namesParam(ft->getElementType());
+  if (const auto *ot = dyn_cast<OptionalType>(ty))
+    return namesParam(ot->getInnerType());
+  if (const auto *at = dyn_cast<AtomicType>(ty))
+    return namesParam(at->getInnerType());
+  if (const auto *tt = dyn_cast<TaskType>(ty))
+    return namesParam(tt->getInnerType());
+  if (const auto *qt = dyn_cast<QualifiedType>(ty))
+    return namesParam(qt->getInnerType());
+  if (const auto *gt = dyn_cast<GenericType>(ty))
+    return std::any_of(gt->getArgs().begin(), gt->getArgs().end(),
+                       [&](const Type *a) { return namesParam(a); });
+  if (isa<StructType>(ty))
+    return false; // named, not built from its fields
+  if (const auto *tt = dyn_cast<TupleType>(ty))
+    return std::any_of(tt->getElementTypes().begin(),
+                       tt->getElementTypes().end(),
+                       [&](const Type *e) { return namesParam(e); });
+  if (const auto *fnt = dyn_cast<FunctionType>(ty))
+    return namesParam(fnt->getReturnType()) ||
+           std::any_of(fnt->getParamTypes().begin(), fnt->getParamTypes().end(),
+                       [&](const Type *p) { return namesParam(p); });
+  if (const auto *ft = dyn_cast<FallibleType>(ty))
+    return namesParam(ft->getSuccessType()) ||
+           std::any_of(ft->getErrorTypes().begin(), ft->getErrorTypes().end(),
+                       [&](const Type *e) { return namesParam(e); });
+  return false;
+}
+
 Type *ASTCloner::cloneType(Type *ty) {
   if (!ty)
     return nullptr;
@@ -676,6 +713,10 @@ Type *ASTCloner::cloneType(Type *ty) {
         Ctx.make<FallibleType>(ft->getLocation(), success, std::move(errors));
     for (const std::string *p : params)
       copy->addParamMember(&in(*p));
+    // A success the template wrote with a type parameter: the instance's
+    // is the argument's (a `match` arm's side reads it).
+    copy->setSuccessWithParam(ft->successWithParam() ||
+                              namesParam(ft->getSuccessType()));
     return copy;
   }
   if (auto *st = dyn_cast<ErrorSetType>(ty)) {
@@ -970,6 +1011,11 @@ Stmt *ASTCloner::cloneStmt(Stmt *s) {
         arms.push_back(Ctx.make<MatchArm>(arm->getLocation(),
                                           in(arm->getBinding()), armTy, body));
         arms.back()->setBindType(bindTy);
+        arms.back()->setErrorMark(arm->hasErrorMark());
+        // Whether the template wrote the arm with a type parameter: its side
+        // where the instance makes its type both the value and an error.
+        arms.back()->setWrittenWithParam(arm->writtenWithParam() ||
+                                         namesParam(arm->getArmType()));
       }
       arms.back()->setMode(arm->getMode());
     }

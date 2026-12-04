@@ -576,6 +576,10 @@ private:
           str(arm->getBinding());
         }
         block(arm->getBody());
+        if (arm->hasErrorMark()) {
+          open("error");
+          close();
+        }
         close();
       }
       close();
