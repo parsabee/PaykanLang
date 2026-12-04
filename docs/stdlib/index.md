@@ -134,9 +134,15 @@ it imports, in `lib/paykan/stdlib/<version>/` of the build tree, next to its `bi
 Only the `.pkm` files are staged: they hold all an importer needs, the modules' generic
 templates included ([Generics](../language/13-generics.md#modules)), so the sources are not
 installed. `cmake --install` installs the `.pkm` files, and the release packages include
-them. Configure with `-DPAYKAN_BUILD_STDLIB=OFF` to leave the library out.
-It is off by default when cross-compiling, because the built `paykan` cannot run on the
-build machine.
+them. The install owns `<prefix>/lib/paykan/stdlib/<version>/`: it removes every `.pkm`
+there that is not one of the library's modules (such as the `result.pkm` an earlier install
+of that version left), so a module of your own put there is removed too. A program's own
+modules belong next to its sources, or as prebuilt `.pkm` files in a `--module-path`
+directory or one of `$PAYKAN_MODULE_PATH`
+([Module Path Resolution](../language/15-modules.md#module-path-resolution),
+[Prebuilt modules](../language/15-modules.md#prebuilt-modules)). Configure with
+`-DPAYKAN_BUILD_STDLIB=OFF` to leave the library out. It is off by default when
+cross-compiling, because the built `paykan` cannot run on the build machine.
 
 A program loads the library's modules from those files and compiles none of them. Each of
 its own modules compiles a copy of the library's instantiations it uses
