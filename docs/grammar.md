@@ -93,6 +93,12 @@ Punctuation and operators:
 `=>` starts an expression body (`fn double(x: int) => x * 2;`); `= >` is two
 tokens.
 
+`!` is no expression operator.  It separates a result's success from its
+errors (`int ! E`, `! E`, §5), is part of `!=`, and marks a negative bound
+(`impl !Sendable for Handle;`, §4).  A `bool` is negated with the keyword
+`not` (§7), so `!x` is a syntax error (`unexpected '!'; expected an
+expression`), and so is `x ! = y`, whose `!=` is written apart.
+
 `>>` and `>>=` are not tokens: `>>` is two `>` tokens and `>>=` a `>` and a
 `>=`, which the expression grammar (§7) reads as the shift and the compound
 assignment (§6) when they are written together, with nothing between them.
@@ -992,14 +998,13 @@ way, with the same AST.  A type argument may be a result (§5), so the
 scanner admits `!` where a type starts, and `|` in a type list only after
 a `!` at the same bracket depth: `a < b | c > (d)` is never a generic call.
 
-A result as a type argument gives one shape a new reading: `g(a < b, !c >
-(d))` is `g` given the one argument `a<b, ! c>(d)`, a generic call whose
-second type argument is the result `! c` (which Sema rejects, `c` being no
-error type).  No program changes meaning, since `>` is not defined on the
-`bool` that `not c` would be.  A result without a value is a type argument
-there only as the last one: before a `,`, `not c` is a negation passed on its
-own, so `g(a < b, not c, d > (e))` is `g` given three arguments, as it was
-before results.
+A result as a type argument gives one shape a reading of its own: `g(a < b,
+!c > (d))` is `g` given the one argument `a<b, ! c>(d)`, a generic call
+whose second type argument is the result `! c` (which Sema rejects, `c`
+being no error type).  A result without a value is a type argument in an
+expression only as the last one: `g(a < b, !c, d > (e))` is no generic
+call, and its `!` is a syntax error, as `!` starts no expression.
+`g(a < b, not c, d > (e))` is `g` given three arguments.
 
 A method call's name follows the same rule: `.name <` opens type arguments
 exactly when a `typeArgList` followed by `>` `(` fits (`b.map<float>(f)`),

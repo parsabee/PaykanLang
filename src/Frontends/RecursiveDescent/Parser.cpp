@@ -3649,9 +3649,9 @@ Expr *Parser::parseDotSuffix(Expr *e, SourceLocation start) {
 }
 
 bool Parser::speculatedTypeArgs(const std::vector<Type *> &args) const {
-  // `! c` before a `,` is a negation passed as an argument of its own (`g(a
-  // < b, !c, d > (e))`): only as the last type argument is it a result
-  // without a value, where `!c > (...)` would compare a `bool`.
+  // A result without a value is a type argument in an expression only as
+  // the last one (`pair<int, ! E>(x)`): in `g(a < b, !c, d > (e))` the `<`
+  // compares, and the `!` is then a syntax error (docs/grammar.md).
   for (size_t i = 0; i + 1 < args.size(); ++i)
     if (const auto *ft = dyn_cast<FallibleType>(args[i]);
         ft && ft->getSuccessType() == Ctx.getVoidTy())

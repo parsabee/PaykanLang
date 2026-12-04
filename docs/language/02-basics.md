@@ -896,11 +896,15 @@ error; write `(a << b) << c`). The grouping differs from C's:
 
 ### Unary
 
-| Op  | Meaning     | Type          |
-|-----|-------------|---------------|
-| `-` | Negation    | `int`, `float` and the signed sized types (not `unsigned`, `u8`, `u16`, `u32`) |
+| Op    | Meaning     | Type          |
+|-------|-------------|---------------|
+| `-`   | Negation    | `int`, `float` and the signed sized types (not `unsigned`, `u8`, `u16`, `u32`) |
 | `not` | Logical NOT | `bool`        |
-| `~` | Complement  | `u8`, `u16`, `u32`, `unsigned` ([Bitwise operators](#bitwise-operators)) |
+| `~`   | Complement  | `u8`, `u16`, `u32`, `unsigned` ([Bitwise operators](#bitwise-operators)) |
+
+`not` is a keyword: `not done`, `not (a < b)`. `!` negates nothing (`!done` is a syntax
+error): it separates a result's errors (`int ! E`, [Errors](20-errors.md)), and is part of
+`!=`.
 
 ### Relational & Equality
 
@@ -937,6 +941,8 @@ Comparisons do not chain: `1 < x < 10` is a syntax error, so write `1 < x and x 
 |--------|-------------|----------------|
 | `and`  | Logical AND | Yes (stops if left is `False`) |
 | `or`   | Logical OR  | Yes (stops if left is `True`)  |
+
+`not` negates one `bool` ([Unary](#unary)).
 
 `and` and `or` evaluate their right side only when it is needed:
 

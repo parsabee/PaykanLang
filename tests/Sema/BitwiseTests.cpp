@@ -124,6 +124,17 @@ TEST(Bitwise, BoolAndFloatOperands) {
               "operator '&' is not defined for types 'Str' and 'Str'\n");
 }
 
+// `not` negates a `bool` only, and its message names the keyword.
+TEST(Bitwise, NotTakesABool) {
+  expectError(inMain("let i = 1; let c = not i;"),
+              ":2:20: error: unary 'not' is not defined for type 'int'\n");
+  expectError(inMain("let x: u8 = 1; let c = not x;"),
+              "unary 'not' is not defined for type 'u8'\n");
+  expectError(inMain("let s = \"a\"; let c = not s;"),
+              "unary 'not' is not defined for type 'Str'\n");
+  expectOk(inMain("let b = True; let c = not b and not not b;"));
+}
+
 TEST(Bitwise, TwoLiteralsAreInt) {
   expectError(inMain("let m: u32 = 1 << 5;"),
               "operator '<<' is not defined for types 'int' and 'int' (two "
