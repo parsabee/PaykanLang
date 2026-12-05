@@ -79,43 +79,30 @@ samples/concurrency/README.md.
   is now the generic call `a<b, !c>(d)`, which no valid program wrote (`>` is not defined
   on `bool`).
 - An error arm, marked with `!` (#396; docs/language/20-errors.md, "Matching a result:
-  result mode"). In result mode an arm may start with `!` to say that it takes an error:
-  `! e: NotFound { ... }`, `! NotFound { ... }`, `! e: inout NotFound { ... }`, `! e:
-  FileErrors { ... }`, and the same on an error set's value. The mark is optional on any
-  error arm and needed only where one type is both the success and an error, as in the
-  `err::Status ! err::Status` that `copy` on a `mem::Buffer<err::Status>` returns: there
-  an unmarked arm takes the value and a `!` arm the error, and the two sides are counted
-  apart for exhaustiveness (`the 'match' on 'A ! A' does not handle the error 'A': add a
-  '! A' arm, or an 'e: _' or '_' arm`). A second unmarked arm of that type now advises the
-  mark (`unreachable arm: the 'A' arm above takes the value of 'A ! A': write '! e: A' for
-  the error`) where it said only that an arm could not name it. On a `Sub ! Base`,
-  `! s: Sub` is the exact test of the error's class (a `Sub` raised goes in as a `Base`),
-  and on an `AB ! A | B`, `! e: AB` takes the set's errors. A template's arms keep
-  their side in every instance: an arm written with a type parameter takes the value (an
-  error set names none yet), an unmarked arm of a concrete type takes the error where the
-  template wrote the value with a parameter, the value where no type argument reaches
-  the subject's type (a call of a function that is no template's, or of a template on such
-  values, `b.copy(0)` on a `mem::Buffer<err::Status>` local, an arm's binding written
-  without one, a call of a function value or through a bound, a call on a variable written
-  with the class a type argument is, a literal, an array or a tuple literal's element, a
-  lambda), and an arm whose side no written type tells (as `t.get()` with `t: T`) is an
-  error that offers the mark, or, where the template makes the value a type parameter's and
-  no other arm would take nothing with it, the value named with it (`'e: T'`). An instance reads a variable's annotation by what the
-  template wrote, not by the type it has there, and so an element of a written tuple and a
-  written type argument; a call goes through a bound, for its type and its arms' side, only
-  on a value the template writes as the bounded parameter (`t.again()`, not `s.again()` with
-  `s: Sub` or `p.0.again()` with `p: (Sub, T)` at `T = Sub`). The same holds where an
-  instance makes the value a strict subclass of an error (`T ! Base` at `T = Sub`), so a
-  template's `s: Sub` arm, the exact test of the error's class, no longer takes the value
-  there. A `!` on a value (`! n: int` on `int ! A`), on a result (`! x: Str ! B`), on `_`,
-  twice, or outside result mode is an error with the fix. An unmarked arm naming a result
-  that is not the value, which named no case and was never taken, is an error too (`'Str !
-  B' is neither the value nor an error of 'A ! A | B': an arm names the value type ('A')
-  or one of its errors`; `'int ! A' is the whole result, ...` for the subject's own type).
-  The AST
-  interchange format marks an error arm with a trailing `(error)` (docs/plugins/ast-format.md),
-  which a module's file carries in its templates; a text or a module without it reads as
-  before. `pkfmt` writes `! e: T {`.
+  result mode"). In result mode every arm that takes an error starts with `!`, so an error
+  arm has one spelling: `! e: NotFound { ... }`, `! NotFound { ... }`, `! e: inout NotFound
+  { ... }`, `! e: FileErrors { ... }`; an arm without it always takes the value, and `_`
+  and `e: _` take what the arms above leave, as before. Where one type is both the success
+  and an error, as in the `err::Status ! err::Status` that `copy` on a
+  `mem::Buffer<err::Status>` returns, the unmarked arm takes the value and the `!` arm the
+  error, and the two are counted apart for exhaustiveness (`the 'match' on 'A ! A' does not
+  handle the error 'A': add a '! A' arm, or an 'e: _' or '_' arm`; a second unmarked arm is
+  `unreachable arm: the 'A' arm above takes the value of 'A ! A': write '! e: A' for the
+  error`). On a `Sub ! Base`, `! s: Sub` is the exact test of the error's class (a `Sub`
+  raised goes in as a `Base`), and on an `AB ! A | B`, `! e: AB` takes the set's errors.
+  An arm's side is written, so a template's arms take the same side in every instance; one
+  whose type is an error and not the value in an instance asks for the mark there.
+  **Breaking**: an error arm written without its `!` is an error with the fix, the arm's
+  binding, mode and type kept (`'NotFound' is an error of 'int ! NotFound', and an error arm
+  starts with '!': write '! e: NotFound'`), reported once, the arm counted as the error arm
+  it names. A `!` on a value (`! n: int` on `int ! A`), on a result (`! x: Str ! B`), on
+  `_`, twice, or outside result mode is an error with the fix. An unmarked arm naming
+  neither the value nor an error is `'C' is neither the value nor an error of 'int ! A |
+  B': an unmarked arm names the value type ('int'), and a '!' arm one of its errors`, a
+  result that is not the value included (`'int ! A' is the whole result, ...` for the
+  subject's own type). The AST interchange format marks an error arm with a trailing
+  `(error)` (docs/plugins/ast-format.md), which a module's file carries in its templates;
+  a text or a module without it reads as before. `pkfmt` writes `! e: T {`.
 - `err::check(errno)`, `err::codeOf(errno)` and `err::textOf(errno)` (#396;
   docs/stdlib/error.md): what a call of C reports as an `errno` becomes an error result.
   `check` raises an `err::Status` of the errno's code and text, or succeeds for 0
@@ -449,7 +436,7 @@ samples/concurrency/README.md.
   `Str ! err::Status` (the end of the input is still the error `EndOfFile`) and `write`
   `! err::Status`; `memory::Buffer`'s `set`, `reserve`, `grow`, `shrink`, `push` and
   `swap` return `! err::Status` and `copy` `T ! err::Status`. A program matches the result
-  in result mode (`f: io::File { ... }`, `line: Str { ... }`, `e: err::Status { ... }`),
+  in result mode (`f: io::File { ... }`, `line: Str { ... }`, `! e: err::Status { ... }`),
   passes it up with `try` from a function that declares the error, or drops it with
   `match r { _ { } }`; a call whose result is not used is an error (`the result of 'push'
   ('! Status') is not used: ...`), where the `err::Status` it returned was dropped before.
@@ -1295,7 +1282,7 @@ wrote into the cell, which then aborted the next `lock`. All three are now `'c' 
   docs/stdlib/result.md. A function that can fail returns an error result in its place,
   `T ! E` (docs/language/20-errors.md), as the standard library's functions now do:
   `return v;` makes the success `res::ok(v)` made, `raise e;` the failure of
-  `res::fail(e)`, and a `match` takes the result apart by type (`n: int { ... } e:
+  `res::fail(e)`, and a `match` takes the result apart by type (`n: int { ... } ! e:
   err::Status { ... }`) where it had the arms `Ok` and `Err`. A program that wants the
   enum declares its own (docs/language/07-enums.md, "Generic Enums"). `import ::result`
   is now `system module '::result' not found (tried ...)`, and the next build of a tree

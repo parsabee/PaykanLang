@@ -73,8 +73,8 @@ fn save(readOnly: bool) -> ! ReadOnly {
 fn show(r: int ! Missing | ParseErrors) {
   match r {
     n: int { io::println("port " + Str(n)); }
-    e: Missing { io::println(e.message()); }
-    e: ParseErrors { io::println(e.message()); }
+    ! e: Missing { io::println(e.message()); }
+    ! e: ParseErrors { io::println(e.message()); }
   }
 }
 
@@ -85,7 +85,7 @@ fn main() -> int {
   show(port("port", "70000"));
   match save(False) {
     void { io::println("saved"); }
-    e: ReadOnly { io::println("cannot save: " + e.message()); }
+    ! e: ReadOnly { io::println("cannot save: " + e.message()); }
   }
   match save(True) {
     void { io::println("saved"); }

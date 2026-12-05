@@ -37,11 +37,11 @@ fn parse(text: view Str) -> int ! ParseError {
 fn main() -> int {
   match parse("42") {
     n: int { io::println("got " + Str(n)); }
-    e: ParseError { io::println(e.message()); }
+    ! e: ParseError { io::println(e.message()); }
   }
   match parse("forty-two") {
     n: int { io::println("got " + Str(n)); }
-    e: ParseError { io::println(e.message()); }
+    ! e: ParseError { io::println(e.message()); }
   }
   return 0;
 }
@@ -90,11 +90,11 @@ fn area(w: view Str, h: view Str) -> int ! ParseError {
 fn main() -> int {
   match area("6", "7") {
     n: int { io::println("area " + Str(n)); }
-    e: ParseError { io::println(e.message()); }
+    ! e: ParseError { io::println(e.message()); }
   }
   match area("6", "seven") {
     n: int { io::println("area " + Str(n)); }
-    e: ParseError { io::println(e.message()); }
+    ! e: ParseError { io::println(e.message()); }
   }
   return 0;
 }
@@ -196,7 +196,7 @@ fn port(key: Str) -> int ! ConfigErrors {
 fn portOr(key: Str, default: int) -> int ! BadNumber | OutOfRange {
   match port(move key) {
     n: int { return n; }
-    Missing { return default; }
+    ! Missing { return default; }
     e: _ { raise e; }
   }
 }
@@ -263,11 +263,11 @@ fn saveTwice(readOnly: bool) -> ! ReadOnly {
 fn main() -> int {
   match saveTwice(False) {
     void { io::println("done"); }
-    e: ReadOnly { io::println(e.message()); }
+    ! e: ReadOnly { io::println(e.message()); }
   }
   match saveTwice(True) {
     void { io::println("done"); }
-    e: ReadOnly { io::println(e.message()); }
+    ! e: ReadOnly { io::println(e.message()); }
   }
   return 0;
 }
@@ -316,7 +316,7 @@ fn main() -> int {
   for i in 0..results.len() {
     match results.at(i) {
       n: int { sum = sum + n; }
-      e: BadNumber { io::println("skipped: " + e.message()); }
+      ! e: BadNumber { io::println("skipped: " + e.message()); }
     }
   }
   io::println("sum " + Str(sum));
@@ -402,7 +402,7 @@ async fn either(a: Str) -> int ! NoFile {
   let t = count();
   match await fetch(move a) {
     s: Str { return s.len() + await t; }
-    e: NoFile {
+    ! e: NoFile {
       let n = await t;
       raise e;
     }
@@ -427,10 +427,9 @@ async fn either(a: Str) -> int ! NoFile {
   declared set. It is a statement, valid wherever `return` is.
 - **`try expr`** gives the success of the result `expr` makes, or leaves the function with its
   error, which must be in the function's declared set. It is a prefix operator, like `await`.
-- **`match`** on a result is in **result mode**: an arm names the success type (`n: int`, or
-  `void` for `! E`) or an error type; `e: _` binds what the arms above leave, and `_` drops
-  it. An error arm may be marked `!` (`! e: NotFound`), which is needed only where the value's
-  type is an error too (`err::Status ! err::Status`). The arms must handle every case.
+- **`match`** on a result is in **result mode**: an unmarked arm names the success type
+  (`n: int`, or `void` for `! E`), and an error arm starts with `!` (`! e: NotFound`); `e: _`
+  binds what the arms above leave, and `_` drops it. The arms must handle every case.
 - **The four rules:** every error that can leave a function is in its declared set; a call's
   result is never dropped on the spot; `raise` takes only errors; error sets are part of every
   signature, function types and trait requirements included.
@@ -808,43 +807,48 @@ A `match` on a result, or on an error set value, is in **result mode**
 - **The success arm** names the success type, `n: int { }` or `int { }`, and takes the success
   whatever its runtime class. On `! E` it is `void { }`, which binds nothing (`a 'void' arm
   binds nothing: write the arm as 'void'`). On a nested result `(int ! A) ! B` it names the
-  inner result, `r: int ! A { }`.
-- **An error arm** names an error of the set, `e: NotFound { }`, or a named set whose members
-  are all in it, `e: FileErrors { }` (binding the set's value). It may start with `!`:
-  `! e: NotFound { }`, `! NotFound { }`, `! e: inout NotFound { }`, `! e: FileErrors { }`.
-  A marked arm takes an error, never the success.
-- **The mark is optional on any error arm, and needed only where a type is both the value and
-  an error** of the set (exactly that type: `Status ! Status`, `A ! A | B`). There an unmarked
-  arm takes the success and a `!` arm the error, and each counts apart: a `match` on an
-  `A ! A` handles both, `a: A { }` and `! e: A { }` (or leaves one to `_` or `e: _`). Every
-  other `match` means what it means without the mark: on an `Obj ! A`, `a: A { }` is the error,
-  since `A` is not exactly the success type. The unreachable-arm, subclass-arm, `e: _`,
-  `inout` and `match move` rules apply to a marked arm as to an unmarked error arm. On an error
-  set's value a `!` arm means what it means without the mark.
-- **An arm naming a strict subclass of a class error** (`s: Sub { }` on an `int ! Base`) is an
-  exact runtime test of the error's class, as in type mode, and comes before the `Base` arm
-  (after it, `unreachable arm: the 'Base' arm above already matches it`). It does not count
-  towards handling `Base`. On a `Base ! Base` it is still an error arm, since `Sub` is not
-  exactly the success type: no arm tests the class of the value. On a `Sub ! Base` an
-  unmarked `s: Sub { }` is the value, and `! s: Sub { }` the exact test of the error's class
-  (a `Sub` raised goes in as a `Base`); a second unmarked `Sub` arm after the value's is
-  `unreachable arm: the 'Sub' arm above takes the value of 'Sub ! Base': write '! s: Sub' for
-  the error`.
+  inner result, `r: int ! A { }`. **An arm that does not start with `!` always takes the
+  success.**
+- **An error arm starts with `!`**, so every error arm has one spelling: it names an error of
+  the set, `! e: NotFound { }` or `! NotFound { }`, or a named set whose members are all in
+  it, `! e: FileErrors { }` (binding the set's value), with a mode if it borrows,
+  `! e: inout NotFound { }`. It takes an error, never the success, also where a type is both
+  the value and an error of the set (exactly that type: `Status ! Status`, `A ! A | B`): a
+  `match` on an `A ! A` handles both, `a: A { }` and `! e: A { }` (or leaves one to `_` or
+  `e: _`). On an `Obj ! A`, an unmarked `a: A { }` asks for the mark, since `A` is not
+  exactly the success type.
+- **An error arm without its mark** is `'NotFound' is an error of 'int ! NotFound', and an
+  error arm starts with '!': write '! e: NotFound'`, the arm's binding, mode and type kept
+  (`'A | B' is a set of errors of 'int ! A | B | C', ...: write '! e: AB'`, and for a strict
+  subclass of a class error `'Sub' is a subclass of 'Base', an error of 'int ! Base', ...:
+  write '! s: Sub'`). It is reported once and counts as the error arm it names: nothing else
+  is reported of it, and the `match` handles that error.
+- **A `!` arm naming a strict subclass of a class error** (`! s: Sub { }` on an `int ! Base`)
+  is an exact runtime test of the error's class, as in type mode, and comes before the `Base`
+  arm (after it, `unreachable arm: the 'Base' arm above already matches it`). It does not
+  count towards handling `Base`. On a `Base ! Base` an unmarked `s: Sub { }` asks for the
+  mark, since `Sub` is not exactly the success type: no arm tests the class of the value. On a
+  `Sub ! Base` an unmarked `s: Sub { }` is the value, and `! s: Sub { }` the exact test of the
+  error's class (a `Sub` raised goes in as a `Base`); a second unmarked `Sub` arm after the
+  value's is `unreachable arm: the 'Sub' arm above takes the value of 'Sub ! Base': write
+  '! s: Sub' for the error`.
 - **`e: _ { }`** binds what the arms above leave, and **`_ { }`** drops it. Either is last.
 - A `match` on a result **must handle every case**: `the 'match' on 'int ! A | B' does not
-  handle 'B': add a 'B' arm, or an 'e: _' or '_' arm` (or `does not handle the value
-  ('int')`, or on `! E`, `does not handle success: add a 'void' arm, ...`). A `match` on an
-  error set value need not: the program already holds an error.
-- An arm naming a type that is neither the success nor an error of the set is `'C' is not an
-  error of 'int ! A | B': an arm names the value type ('int') or one of its errors` (`...: a
-  '!' arm names one of its errors` when marked); a variant-style arm such as `Ok` names an
-  unknown type. A result is never an error, though it names some: an arm naming one that is
-  not the value is `'Str ! B' is neither the value nor an error of 'A ! A | B': an arm names
-  the value type ('A') or one of its errors` (`'Str ! B' is neither the success nor an error
-  of '! A | B': ...` on a `! E`); the subject's own type is `'int ! A' is the whole result,
-  not its value or an error: an arm names the value type ('int') or one of its errors`. A
-  result arm names the value where the value is that result: `r: int ! A { }` on an
-  `(int ! A) ! B`, as on an `(int ! A)?` in optional mode.
+  handle 'B': add a '! B' arm, or an 'e: _' or '_' arm` (or `does not handle the value
+  ('int')`, or on `! E`, `does not handle success: add a 'void' arm, ...`; for several cases,
+  `add their arms ('int' and '! B')`). A `match` on an error set value need not: the program
+  already holds an error.
+- An unmarked arm naming a type that is neither the success nor an error of the set is `'C'
+  is neither the value nor an error of 'int ! A | B': an unmarked arm names the value type
+  ('int'), and a '!' arm one of its errors` (`'C' is not an error of 'int ! A | B': a '!' arm
+  names one of its errors` when marked); a variant-style arm such as `Ok` names an unknown
+  type. A result is never an error, though it names some: an arm naming one that is not the
+  value is `'Str ! B' is neither the value nor an error of 'A ! A | B': ...` (`'Str ! B' is
+  neither the success nor an error of '! A | B': an unmarked arm names 'void' (its success),
+  and a '!' arm one of its errors` on a `! E`); the subject's own type is `'int ! A' is the
+  whole result, not its value or an error: ...`. A result arm names the value where the value
+  is that result: `r: int ! A { }` on an `(int ! A) ! B`, as on an `(int ! A)?` in optional
+  mode.
 - The mark goes only where an error can be: `! n: int` on an `int ! A` is `'int' is the value
   of 'int ! A', not an error: drop the '!'` (`'void' is the success of '! A', ...`). A success
   type that names errors of the set is read as them when marked: a strict subclass of a class
@@ -924,7 +928,7 @@ named set's arm) after its last use or on a way out of the arm, a `raise`, a fai
   success is written in that form: `inner: mutable K ! E` in a `match move r` is `'inner'
   binds part of a '(K ! E) ! F': its type is 'K ! E', not 'mutable K ! E'`.
 - **An error takes no qualifier**, so an `inout` arm changes an error whatever the success's
-  qualifier: on that same immutable `k`, `e: inout Missing { e.tries = e.tries + 1; }`
+  qualifier: on that same immutable `k`, `! e: inout Missing { e.tries = e.tries + 1; }`
   compiles, as an `inout` arm changes an enum variant's fields, and so does an error arm on
   an element of a `(shared K ! E)[n]`. A plain binding of an error is unique, whatever the
   success's form, and an owned binding of the success has the success's form: `x: K` in a
@@ -947,11 +951,11 @@ fn main() -> int {
   r: int ! Missing = 1;
   match r {
     n: inout int { n = n + 41; }      // r now holds 42
-    e: inout Missing { e = Missing(e.tries + 1); }
+    ! e: inout Missing { e = Missing(e.tries + 1); }
   }
   match r {
     n: int { io::println(Str(n)); }
-    e: Missing { io::println(e.message()); }
+    ! e: Missing { io::println(e.message()); }
   }
   return 0;
 }
@@ -970,8 +974,8 @@ class or function then works on results as on any other value. Its code is check
 each instance with the concrete types ([How generic code is
 checked](13-generics.md#how-generic-code-is-checked)), so a `T?` there is an optional result
 and a `match` on a `T` value is in result mode, and `==` on two `T`s compares results
-([Comparing results](#comparing-results)), so `cl::List<int ! E>`'s `indexOf` finds one. Two
-rules keep a template's meaning the same in every instance:
+([Comparing results](#comparing-results)), so `cl::List<int ! E>`'s `indexOf` finds one.
+These rules keep a template's meaning the same in every instance:
 
 - **Rule 2 reads the type the template writes.** In an instance's code, an expression
   statement is the error only when its callee's declaration writes its result with `!`. So
@@ -982,87 +986,22 @@ rules keep a template's meaning the same in every instance:
   in every instance, even with an `S` whose `read()` declares fewer errors or none: its result
   converts to the trait's. The template's `try`, `match` and arms mean in every instance what
   they mean against the trait. A call goes through the bound only on a value the template
-  writes as the bounded parameter (below). A call on any other value has its own method's
-  signature, as in the template, also where its class is the type argument: with `g: G` and
-  `G`'s `view fn read() -> Str ! A`, `g.read()` is a `Str ! A` at `S = G` too, and two arms,
-  `v: Str` and `a: A`, cover it.
-- **An arm keeps the side the template gives it.** No instance takes another side than its
-  template without an error, but for an arm written with another type parameter than the
-  value's (below). Where an instance makes an arm's type both the value and an
-  error of the subject (`fn f<T>(r: T ! err::Status)` with `T` an `err::Status`), or the value
-  and a strict subclass of an error (`fn f<T>(r: T ! Base)` with `T` a `Sub`, where the
-  template's `s: Sub { }` is the exact test of the error's class), a `!` arm still takes the
-  error, and an unmarked arm takes the side the types the template writes give it: written
-  with one of the template's type parameters (`v: T`) it takes the value; written without one
-  (`e: err::Status`, `s: Sub`) it takes the error where the template writes the subject's
-  value type with a type parameter, and the value where it writes it without one (where the
-  template's own subject is an `err::Status ! err::Status`, or a `Sub ! Base`).
-  The subject's value type is read from what the template writes:
-  - a parameter's or a local's annotation (an inferred local's initializer's), a field of
-    `self`, and a call's or a method's result type where the template names the callee (a
-    function, or a method of a value the template writes the class of, as `h.get()` with `h:
-    Holder<T>`), not where a type argument picks it (`t.get()` or `t.r` with `t: T` read
-    the argument's declarations);
-  - an arm's binding: the arm's type (`v: Sub ! Base { }` on a `(Sub ! Base) ! B`, or on a
-    `(Sub ! Base)?` in optional mode), and for `e: _` its subject's;
-  - a call of a function value: the result type of its variable's annotation or initializer
-    (`f: (int) -> T ! Base`, or `f = load` with `fn load(k: int) -> Sub ! Base`), or of a
-    lambda's (`fn(j: int) -> Sub ! Base { ... }`);
-  - a call through a bound, on a value the template writes with the type parameter (`t.again()`
-    with `t: T`; an element or a field written `T`, as `p.1` with `p: (Sub, T)`; an arm's
-    binding written `T`; an inferred local, an element of a tuple literal's local or a
-    destructured element that is one; a conditional of two; a template's result made from
-    one, as `id(move t)` with `fn id<U>(u: U) -> U`): the trait's result type, written with the type parameter where it names `Self`
-    (`trait Again { view fn again() -> Self ! Base; }`). A call on any other value is its own
-    method's, as in the template, though the value's type is the bounded argument in the
-    instance (`p.0.again()` at `T = Sub`); where the template writes that value neither way
-    (`pick(move t).again()` with `fn pick<U>(u: U) -> Sub`), no written type says;
-  - an element of a tuple literal, or of a local one initialized: the element's (`p.0` with
-    `p = (load(k), move t)`);
-  - a subject whose whole type no type argument reaches is written as it is, so the template
-    has `err::Status ! err::Status` too and an unmarked arm takes the value: `b.copy(0)` with a
-    local `b = mem::Buffer<err::Status>()`; a call of a function that is no template's, of
-    this module or another (`s::mk()`), or of a template whose arguments are such values
-    (`mk(Sub(), k)`, its type arguments inferred from them); a call on a variable or a field
-    of `self` the template writes without a type parameter, also where its class is the type
-    argument (`s.again(k)` with `s: Sub` at `T = Sub`); a literal, an
-    operator on such values, an array or a tuple literal of them and its elements, a call of a
-    call (`mkF()(k)`) or of an element (`fs[0](k)`), and a lambda whose parameters and result
-    are written without a type parameter, or whose result is inferred from such a value
-    (`fn(j: int) => mk(j)`). A variable's annotation is read by what the template wrote, not
-    by the type it has in the instance, and so are an element of a written tuple or array
-    (`p.0` with `p: (err::Status ! err::Status, T)`, `xs[0].0` with `xs: (Sub, T)[1]`) and
-    written type arguments (`mk<err::Status>(e)`): at `T = err::Status` as at `T = int`.
-
-  Where none says, the other arms do: a `!` arm of the type makes an unmarked one the value,
-  an arm written with a type parameter makes it the error. Where nothing says, the instance is
-  an error that asks for the mark, or, where the template's types make the value a value of
-  the type parameter bound to it, for the value named with that parameter, which takes the
-  value in every instance: `'Status' is both the value and an error of
-  'Status ! Status' in this instance, and the template's types do not say which this arm
-  takes: write '! e: Status' if it takes the error, or 'e: T' if it takes the value` (for a
-  subclass, `'Sub' is the value of 'Sub ! Base' and a subclass of its error 'Base' in this
-  instance, ...`), as `match mk(move t, k) { s: Sub { } _ { } }` with `fn mk<T>(t: T, k: int)
-  -> T ! Base` asks at `T = Sub`. The value is a type parameter's where it is the value of a
-  template's call, a generic method's or `static fn`'s too, that its argument of that
-  parameter gives (`mk(move t, k)`), that a result whose value is one gives
-  (`pass(mk(move t, k))` with `fn pass<V>(r: V ! Base) -> V ! Base`), or that is written
-  with it (`bad<T>(k)`), of a call
-  through a generic trait's bound (`t.make(k)` with `T is Mk<U>`, `trait Mk<U> { view fn
-  make(k: int) -> U ! Base; }`: `U`'s), or of a local or an `e: _` binding of one. Where no
-  one type parameter is bound to the value (`t.get()` at `T = W`), where no written type makes
-  it that parameter's (`pick(move t, Sub(), k)` with `fn pick<U, V>(u: U, v: V, k: int) -> V !
-  Base`, whose value is the `Sub` argument's; a field read through `o: Self`), where an
-  `inout` arm's subject cannot be written, or where the value half would leave another arm
-  nothing at some type argument (a wildcard after arms that take every error, as `s: T`,
-  `! b: Base`, `_`; or an unmarked arm of a type another argument may make the value, as
-  `s: Sub` after `d: T`, at `T = Sub`), the advice names only the mark. An `inout` arm on
-  a call is the error that it needs a variable or a field, on either side, and no advice.
-
-  An arm written with another type parameter than the value's is read in each instance by
-  its argument: in `fn g<T, U>(r: T ! Base, u: U)`, an arm `x: U { }` takes the value where
-  `T` and `U` are both `Sub`, and is the exact test of the error's class where `T` is an
-  `int` and `U` a `Sub`.
+  writes as the bounded parameter: `s.read()` with `s: S`; an element or a field written `S`,
+  as `p.1` with `p: (G, S)`; an arm's binding written `S`; an inferred local, an element of a
+  tuple literal's local or a destructured element that is one; a conditional of two; a
+  template's result made from one, as `id(move s)` with `fn id<U>(u: U) -> U`. A call on any
+  other value has its own method's signature, as in the template, also where its class is the
+  type argument: with `g: G` and `G`'s `view fn read() -> Str ! A`, `g.read()` is a `Str ! A`
+  at `S = G` too, and two arms, `v: Str` and `! a: A`, cover it.
+- **An arm's side is written.** An unmarked arm takes the value and a `!` arm an error, in
+  every instance, also where an instance makes the arm's type both the value and an error of
+  the subject (`fn f<T>(r: T ! err::Status)` with `T` an `err::Status`), or the value and a
+  strict subclass of an error (`fn f<T>(r: T ! Base)` with `T` a `Sub`). In an instance where
+  an unmarked arm's type is an error and not the value (`e: err::Status` at `T = int`), the
+  arm is the error that asks for the mark, its type spelled as the template writes it (`write
+  '! x: U'` for an arm `x: U`); where it is neither, or the value already taken, it is that
+  instance's error of an arm naming neither side, or of an unreachable arm. A `!` arm whose
+  type is no error in an instance is the `!` error there.
 
 ```pkn
 import ::io;
@@ -1071,7 +1010,7 @@ import ::error as err;
 fn side<T>(r: T ! err::Status) -> Str {
   match r {
     v: T { return "value"; }
-    e: err::Status { return "error " + e.message(); }
+    ! e: err::Status { return "error " + e.message(); }
   }
 }
 
@@ -1149,7 +1088,7 @@ fn run() -> int ! Bad {
 fn main() -> int {
   match run() {
     n: int { io::println("ran"); }
-    e: Bad { io::println("failed: " + e.message()); }
+    ! e: Bad { io::println("failed: " + e.message()); }
   }
   return 0;
 }
@@ -1207,7 +1146,7 @@ cannot grow panics (`out of memory: ...`).
 | `'A' is named twice in 'int ! A \| A'` (`... in error set 'X'`) | a member written twice in one set |
 | `error set 'X' names itself` | an `errors` declaration that names itself, directly or through another |
 | `'Str' in 'int ! Str' does not implement trait 'Raisable'` (`... in error set 'W' ...`) | a member that is not an error; for a type of the program, its list: `...: declare it 'class Q is Raisable'` (`add 'Raisable' to Q's 'is' list` when it has one), with `, and add 'view fn message() -> Str' in an 'impl Q' block` when it has no `message` |
-| `'Sub' and 'Base' are both in 'int ! Base \| Sub', and 'Sub' is a subclass of 'Base': 'int ! Base' carries it, and a 'Sub' arm matches it` (`... a '! Sub' arm ...` where `Sub` is the success) | two members related by inheritance |
+| `'Sub' and 'Base' are both in 'int ! Base \| Sub', and 'Sub' is a subclass of 'Base': 'int ! Base' carries it, and a '! Sub' arm matches it` (`... a 'Sub' arm ...` in an error set) | two members related by inheritance |
 | `the error set of 'int ! Raisable' names trait 'Raisable', which is not a type` | the trait named as a member |
 | `'Raisable' is a builtin trait and cannot be redeclared` | a class, struct, enum, function or trait named `Raisable` |
 | `'FE' is an error set, not a trait`; `'FE' is an error set; make one of its errors: 'A(...)'`; `'impl' for error set 'FE': an error set is its errors, which have their own blocks` | a named set used as a bound, called, or given an `impl` block |
@@ -1235,19 +1174,18 @@ cannot grow panics (`out of memory: ...`).
 | `'v' is a 'view' parameter; it cannot be raised`; `'e' is a 'match' binding, a borrow of 'r' ('match move r' binds what it owns); it cannot be raised` | raising a borrow |
 | `'r' is a 'view' parameter; 'try' cannot take its value`; `'r' is a 'match' binding, a borrow of 'o' ('match move o' binds what it owns); 'try' cannot take its value` | a `try` of a borrow that is not Copyable |
 | `cannot store a 'shared A' in the raised error, a unique reference: a 'shared' reference is stored only as 'shared'` | raising a `shared` reference |
-| `the 'match' on 'int ! A \| B' does not handle 'B': add a 'B' arm, or an 'e: _' or '_' arm` | a `match` on a result that leaves a case |
-| `'C' is not an error of 'int ! A \| B': an arm names the value type ('int') or one of its errors` | an arm naming another type |
-| `'Str ! B' is neither the value nor an error of 'A ! A \| B': an arm names the value type ('A') or one of its errors` (`... neither the success nor an error of '! A \| B': an arm names 'void' (its success) ...`; `'int ! A' is the whole result, not its value or an error: ...` for the subject's own type) | an unmarked arm naming a result that is not the value |
+| `the 'match' on 'int ! A \| B' does not handle 'B': add a '! B' arm, or an 'e: _' or '_' arm` (`... add their arms ('int' and '! B'), ...` for several) | a `match` on a result that leaves a case |
+| `'NotFound' is an error of 'int ! NotFound', and an error arm starts with '!': write '! e: NotFound'` (`'A \| B' is a set of errors of ...` for a named set, `'Sub' is a subclass of 'Base', an error of ...` for a strict subclass) | an unmarked arm naming an error, a named set of errors or a strict subclass of a class error, not the value |
+| `'C' is neither the value nor an error of 'int ! A \| B': an unmarked arm names the value type ('int'), and a '!' arm one of its errors` (`... neither the success nor an error of '! A \| B': an unmarked arm names 'void' (its success) ...`; `'int ! A' is the whole result, not its value or an error: ...` for the subject's own type) | an unmarked arm naming another type, or a result that is not the value |
 | `unreachable arm: the 'A' arm above already matches it`; `unreachable arm: the arms above match every value of 'int ! A'` | an arm after the cases it names are taken |
 | `'k' is immutable (a 'K ! A'; write 'mutable K ! A' to change it); it cannot be bound by 'inout' arm 'x'` (`... it cannot be passed to 'inout' parameter 'r'`) | an `inout` arm on a reference success, or an `inout` argument, of a result that is not `mutable` |
 | `'r' is immutable (a '(K ! A) ! B'; write '(mutable K ! A) ! B' to change it); it cannot be bound by 'inout' arm 'inner'` (`'(mutable K ! A)?'` for an optional result) | the same through a nested or an optional result, whose form is its innermost success's |
 | `'e' is immutable (an 'N' error, which takes no qualifier; move it into a 'mutable N' variable to change it)` | changing an error an arm owns |
 | `unreachable arm: the 'A' arm above takes the value of 'A ! A': write '! e: A' for the error` | a second unmarked arm naming a success type that is also an error, or a strict subclass of one (`Sub ! Base`) |
-| `the 'match' on 'A ! A' does not handle the error 'A': add a '! A' arm, or an 'e: _' or '_' arm` (`... the value ('A') and the error 'A': add their arms ('! A' for the error), ...`) | a `match` on a result whose value's type is an error too, leaving that error |
+| `the 'match' on 'A ! A' does not handle the error 'A': add a '! A' arm, or an 'e: _' or '_' arm` (`... the value ('A') and the error 'A': add their arms ('A' and '! A'), ...`) | a `match` on a result whose value's type is an error too, leaving that error |
 | `'int' is the value of 'int ! A', not an error: drop the '!'` (`'void' is the success of '! A', ...`) | a `!` arm naming the success, where it names no error of the set |
 | `'B' is not an error of 'int ! A': a '!' arm names one of its errors` | a `!` arm naming another type, or a result |
 | `a '!' arm takes an error of a result or an error set; on an 'Animal' drop the '!'` | a `!` arm in another mode |
-| `'A' is both the value and an error of 'A ! A' in this instance, and the template's types do not say which this arm takes: write '! e: A' if it takes the error, or 'e: T' if it takes the value` (only the mark where no one type parameter is bound to the value, no written type makes the value that parameter's, or the value half would leave another arm nothing at some type argument; `'Sub' is the value of 'Sub ! Base' and a subclass of its error 'Base' in this instance, ...`) | an unmarked arm of a template whose side no written type gives, in an instance that makes its type both, or the value and a strict subclass of an error ([Generic code](#generic-code)) |
 | `a 'void' arm binds nothing: write the arm as 'void'` | `v: void { }` |
 | `'e' would bind the success of '! A', which has no value: write the arm as '_'` | `e: _` with only the success of `! E` left |
 | `'e: _' binds what the arms above leave of a result or an error set; on an 'Obj' write '_', or name a type` | `e: _` in another mode |

@@ -52,7 +52,7 @@ async fn either(a: Str) -> int ! NoFile {
   let t = count();
   match await fetch(move a) {
     s: Str { return s.len() + await t; }
-    e: NoFile {
+    ! e: NoFile {
       let n = await t;
       raise e;
     }
@@ -62,11 +62,11 @@ async fn either(a: Str) -> int ! NoFile {
 async fn main() -> int {
   match await fetch("a") {
     s: Str { io::println("fetched " + Str(s.len()) + " bytes of a"); }
-    e: NoFile { io::println("fetch failed: " + e.message()); }
+    ! e: NoFile { io::println("fetch failed: " + e.message()); }
   }
   match await fetch("missing") {
     s: Str { }
-    e: NoFile { io::println("fetch failed: " + e.message()); }
+    ! e: NoFile { io::println("fetch failed: " + e.message()); }
   }
   match await both("a", "b") {
     n: int { io::println("total " + Str(n - 1)); }
@@ -78,7 +78,7 @@ async fn main() -> int {
   }
   match await either("lost") {
     n: int { }
-    e: NoFile { io::println("one failed: " + e.message()); }
+    ! e: NoFile { io::println("one failed: " + e.message()); }
   }
   io::println("done");
   return 0;

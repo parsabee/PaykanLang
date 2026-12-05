@@ -79,7 +79,7 @@ native fn _unreachableView<T>(owner: view Obj)
 fn _check(r: ! err::Status) {
   match r {
     void { }
-    e: err::Status { _panic("out of memory: " + e.message()); }
+    ! e: err::Status { _panic("out of memory: " + e.message()); }
   }
 }
 

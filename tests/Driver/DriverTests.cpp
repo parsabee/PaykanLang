@@ -2254,7 +2254,7 @@ class Hold<T> {
   h: S ! A;
   view fn sideR() -> Str {
     match self.r {
-      x: S { return "S"; }
+      ! x: S { return "S"; }
       _ { return "-"; }
     }
   }
@@ -2797,7 +2797,7 @@ fn main() -> int {
   pairs = mem::Buffer<Pair>();
   match fill(a, b, pairs) {
     void { }
-    e: err::Status {
+    ! e: err::Status {
       io::println(e.message());
       return 1;
     }
@@ -3359,7 +3359,7 @@ TEST(Driver, FileUpdateModesKeepEveryWrite) {
          "fn shown(r: Str ! err::Status) -> Str {\n"
          "  match r {\n"
          "    s: Str { return \"<\" + s + \">\"; }\n"
-         "    e: err::Status { return \"<\" + err::name(e.code) + \">\"; }\n"
+         "    ! e: err::Status { return \"<\" + err::name(e.code) + \">\"; }\n"
          "  }\n"
          "}\n"
          "fn fill(path: view Str) -> ! err::Status {\n"

@@ -562,7 +562,7 @@ TEST(ErrorResult, WildcardArmBinding) {
   auto r = parse("fn f() {\n"
                  "  match g() {\n"
                  "    v: int { }\n"
-                 "    NotFound { }\n"
+                 "    ! NotFound { }\n"
                  "    void { }\n"
                  "    e: _ { raise e; }\n"
                  "  }\n"
@@ -602,6 +602,13 @@ TEST(ErrorResult, ArmSyntaxErrors) {
   EXPECT_EQ(firstError("fn f() { match g() { _: io::Closed { } } }\n"),
             "1:22: an arm without a binding names its type alone: write the "
             "arm as 'io::Closed'");
+  // A marked one keeps its mark.
+  const std::string marked =
+      firstError("fn f() { match g() { ! _: NotFound { } } }\n");
+  EXPECT_EQ(marked, "1:24: an arm without a binding names its type alone: "
+                    "write the arm as '! NotFound'");
+  EXPECT_TRUE(
+      parse("fn f() { match g() { " + quoted(marked, "as ") + " { } } }\n").Ok);
 }
 
 // -- The error arm: `! e: E { }` (20-errors.md, "Matching a result")

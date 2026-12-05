@@ -6329,19 +6329,19 @@ TEST(Pkm, ErrorResultsAcrossModules) {
             "  for k in 0..3 {\n"
             "    match use(k) {\n"
             "      n: int { io::println(\"value \" + Str(n)); }\n"
-            "      e: files::NotFound { io::println(e.message()); }\n"
+            "      ! e: files::NotFound { io::println(e.message()); }\n"
             "      e: _ { io::println(\"other \" + e.message()); }\n"
             "    }\n  }\n"
             "  match use(9) { n: int { } e: _ { io::println(e.message()); } }\n"
             "  match files::nested(0) {\n"
             "    r: int ! files::Denied { match r { n: int { "
-            "io::println(\"nested \" + Str(n)); } e: files::Denied { } } }\n"
-            "    e: files::NotFound { }\n  }\n"
-            "  match files::check(True) { void { } e: files::Denied { "
+            "io::println(\"nested \" + Str(n)); } ! e: files::Denied { } } }\n"
+            "    ! e: files::NotFound { }\n  }\n"
+            "  match files::check(True) { void { } ! e: files::Denied { "
             "io::println(\"checked\"); } }\n"
             "  match files::first(\"s\", 1) {\n"
             "    s: Str { }\n"
-            "    e: files::FileErrors { io::println(\"first \" + "
+            "    ! e: files::FileErrors { io::println(\"first \" + "
             "e.message()); }\n  }\n"
             "  io::println(named(files::Denied()));\n"
             "  return 0;\n}\n");
@@ -6382,7 +6382,7 @@ TEST(Pkm, ErrorResultsAcrossModules) {
 
 // A template with an error arm (`! e: E { }`) travels in its module file
 // with its mark: from the source, the cache and prebuilt, an importer's
-// instances take the sides the template gives them, also where `T` makes
+// instances take the side each arm is written with, also where `T` makes
 // the value's type an error (docs/language/20-errors.md, "Generic code").
 TEST(Pkm, ErrorArmsReachAnImporter) {
   REQUIRE_BACKEND();
@@ -6399,7 +6399,7 @@ TEST(Pkm, ErrorArmsReachAnImporter) {
             "fn side<T>(r: T ! Failed) -> Str {\n"
             "  match r {\n"
             "    v: T { return \"value\"; }\n"
-            "    e: Failed { return e.message(); }\n  }\n}\n"
+            "    ! e: Failed { return e.message(); }\n  }\n}\n"
             "fn marked<T>(r: T ! Failed) -> Str {\n"
             "  match r {\n"
             "    ! e: Failed { return \"marked \" + e.message(); }\n"
@@ -6450,13 +6450,13 @@ TEST(Pkm, ErrorArmsReachAnImporter) {
   runs("", "source");
   const std::string warm = runs("--verbose", "cache");
   EXPECT_TRUE(contains(warm, "module holds: cache ")) << warm;
-  // The templates' text carries the one mark the module wrote in them.
+  // The templates' text carries the two marks the module wrote in them.
   auto dump = paykan("pkm dump --section=tmpl .paykan_cache/holds.pkm");
   size_t marks = 0;
   for (size_t at = dump.out.find("(error)"); at != std::string::npos;
        at = dump.out.find("(error)", at + 1))
     ++marks;
-  EXPECT_EQ(marks, 1u) << dump.out;
+  EXPECT_EQ(marks, 2u) << dump.out;
   ASSERT_EQ(paykan("--emit-pkm holds.pkn").exitCode, 0);
   fs::remove(dir / "holds.pkn");
   fs::remove_all(dir / ".paykan_cache");
@@ -6533,7 +6533,7 @@ TEST(Pkm, TraitListsReachAnImporter) {
       "Str(shapes::Color::Green));\n"
       "  match shapes::find(0) {\n"
       "    v: int { io::println(Str(v)); }\n"
-      "    e: shapes::NotFound { io::println(e.message()); }\n"
+      "    ! e: shapes::NotFound { io::println(e.message()); }\n"
       "  }\n"
       "  return 0;\n}\n");
   writeFile(dir / "bad.pkn", "import shapes;\n"

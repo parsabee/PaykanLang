@@ -145,7 +145,7 @@ fn pass() -> ! Bad {
   let r = found();
   match r {
     n: int { }
-    e: Bad { raise e; }
+    ! e: Bad { raise e; }
   }
 }
 fn main() -> int { return 0; }

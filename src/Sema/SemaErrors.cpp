@@ -62,14 +62,34 @@ std::string valueArmText(const ast::MatchArm *arm, const std::string &param) {
   return text + param;
 }
 
-/// @p arm as it would be written marked, naming @p ty: `! e: inout Status`.
-std::string markedArmText(const ast::MatchArm *arm, ast::Type *ty) {
+/// @p spelled with each name qualified by @p qual (`holds::`) written
+/// without it: `holds::Box<holds::Failed>` is `Box<Failed>`.
+std::string withoutQualifier(const std::string &spelled,
+                             const std::string &qual) {
+  std::string out;
+  for (size_t i = 0; i < spelled.size();) {
+    const bool start =
+        i == 0 ||
+        (std::isalnum(static_cast<unsigned char>(spelled[i - 1])) == 0 &&
+         spelled[i - 1] != '_' && spelled[i - 1] != ':');
+    if (start && spelled.compare(i, qual.size(), qual) == 0) {
+      i += qual.size();
+      continue;
+    }
+    out += spelled[i++];
+  }
+  return out;
+}
+
+/// @p arm as it would be written marked, naming the type spelled @p ty:
+/// `! e: inout Status`.
+std::string markedArmText(const ast::MatchArm *arm, const std::string &ty) {
   std::string text = "! ";
   if (arm->hasBinding())
     text += arm->getBinding() + ": ";
   if (arm->getMode() != ast::ParamMode::Value)
     text += std::string(ast::paramModeName(arm->getMode())) + " ";
-  return text + ast::typeName(ty);
+  return text + ty;
 }
 
 } // namespace
@@ -345,8 +365,8 @@ bool Sema::checkUnrelatedMembers(const std::vector<ast::Type *> &members,
       msg += ", and '" + typeName(sub) + "' is a subclass of '" +
              typeName(base) + "': '";
       msg += carrier;
-      // On a `Sub ! Base`, the arm that tests it is marked: `! Sub`.
-      msg += "' carries it, and a '" + std::string(sub == success ? "! " : "") +
+      // On a result, the arm that tests it is marked: `! Sub`.
+      msg += "' carries it, and a '" + std::string(success ? "! " : "") +
              typeName(sub) + "' arm matches it";
       error(loc, msg);
       return false;
@@ -2735,7 +2755,7 @@ bool Sema::instanceArmSides(ast::MatchStmt *node, ast::Type *subjectTy,
       }
       msg += "' in this instance, and the template's types do not say which "
              "this arm takes: write '";
-      msg += markedArmText(arm, success);
+      msg += markedArmText(arm, typeName(success));
       msg += "' if it takes the error";
       // The value is named with the type parameter bound to it, which takes
       // the value in every instance where the template's types make the
@@ -2807,31 +2827,42 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
   const std::vector<ast::Type *> members = errorsOf(subjectTy);
   const std::string subjName = typeName(subjectTy);
   const ast::Expr *subject = node->getSubject();
-  // The success is one of the errors too (`err::Status ! err::Status`): an
-  // arm naming it takes the value, and one marked `!` the error; in an
-  // instance, an unmarked one takes the side its template gives it.
+  // An arm's side is written: an unmarked arm takes the value, and an arm
+  // marked `!` an error, also where the value's type is one of the errors
+  // (`err::Status ! err::Status`) or a strict subclass of one (`S ! A`).
   const bool both =
       ft && std::find(members.begin(), members.end(), success) != members.end();
-  // Or a strict subclass of a class error (`S ! A`, `S` extending `A`): an
-  // unmarked arm naming it takes the value, where a template that wrote the
-  // success with a type parameter has the exact test of the error's class.
-  ast::Type *successBase = ft && !both ? memberInto(success, members) : nullptr;
-  const bool subclassOfError = successBase && successBase != success;
-  std::vector<bool> errorSide(node->getArms().size(), false);
-  if ((both || subclassOfError) && inInstanceCode() &&
-      !instanceArmSides(node, subjectTy, errorSide))
-    return false;
   // The cases no arm above took.
   bool successLeft = ft != nullptr;
   std::vector<ast::Type *> left = members;
   auto everyCaseTaken = [&] { return !successLeft && left.empty(); };
   // The strict subclasses an arm above tests for exactly.
   std::vector<ast::Type *> exactTaken;
+  // What the type @p t of an arm is of the subject's errors, as a '!' arm
+  // reads it: one of them, a named set of them, or a strict subclass of a
+  // class one (`is an error`); empty where it is none of these.
+  auto errorArmNames = [&](ast::Type *t) -> std::string {
+    if (ast::isa<ast::FallibleType>(t))
+      return "";
+    if (std::vector<ast::Type *> named = errorsOf(t);
+        !named.empty() && unfitMembers(named, members).empty() &&
+        std::all_of(named.begin(), named.end(), [&](ast::Type *n) {
+          return std::find(members.begin(), members.end(), n) != members.end();
+        }))
+      return named.size() == 1 && named.front() == t ? "is an error"
+                                                     : "is a set of errors";
+    if (ast::Type *base = memberInto(t, members); base && base != t)
+      return "is a subclass of '" + typeName(base) + "', an error";
+    return "";
+  };
   bool ok = true;
   bool seenWildcard = false;
   for (size_t index = 0; index < node->getArms().size(); ++index) {
     ast::MatchArm *arm = node->getArms()[index];
     arm->setTakesError(false);
+    // Set while what an unmarked error arm would report more is dropped.
+    std::optional<DiagEngine::Mark> unmarkedError;
+    unsigned unmarkedSuppressed = 0;
     if (seenWildcard) {
       error(arm->getLocation(),
             "unreachable arm: wildcard '_' must be the last arm");
@@ -2913,13 +2944,29 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
       arm->setArmType(armTy);
       ast::Type *bindTy = nullptr;
       // `! e: E`: the arm takes an error, never the value.
-      const bool marked = arm->hasErrorMark();
+      bool marked = arm->hasErrorMark();
       auto unreachable = [&](ast::Type *t) {
         error(arm->getLocation(), "unreachable arm: the '" + typeName(t) +
                                       "' arm above already matches it");
         ok = false;
       };
-      auto markedText = [&] { return markedArmText(arm, armTy); };
+      // The arm marked, its type spelled as written (`err::Status`).  In an
+      // instance, as the template writes it: a type parameter (`! x: U`),
+      // and the names of a template of another module as that module
+      // spells them (its own types without its name).
+      auto markedText = [&] {
+        std::string spelled = typeName(const_cast<ast::Type *>(annotation));
+        if (inInstanceCode()) {
+          if (const ast::WrittenDecl *w = writtenDecl(arm);
+              w && w->Head && w->Parts.empty())
+            spelled = *w->Head;
+          const std::string &name = *InstantiatingTemplates.back().Name;
+          const std::string tmpl = name.substr(0, name.find('<'));
+          if (const size_t sep = tmpl.rfind("::"); sep != std::string::npos)
+            spelled = withoutQualifier(spelled, tmpl.substr(0, sep + 2));
+        }
+        return markedArmText(arm, spelled);
+      };
       // A type a marked arm reads as errors of the subject though it is the
       // value's type too: a strict subclass of a class error (`! s: Sub` on
       // a `Sub ! Base`, tested exactly), or a set of its errors (`! e: AB`
@@ -2928,9 +2975,28 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
         return !ast::isa<ast::FallibleType>(t) &&
                unfitMembers(errorsOf(t), members).empty();
       };
+      // An unmarked arm of a result takes its value: one naming an error
+      // that is not the value is the arm written for the error without its
+      // mark.  It is reported once, and read as marked, so the arm counts
+      // for the error it names and nothing else is reported of it.
+      if (armTy && ft && !marked && armTy != success)
+        if (const std::string what = errorArmNames(armTy); !what.empty()) {
+          std::string msg = "'" + typeName(armTy) + "' ";
+          msg += what;
+          msg += " of '" + subjName;
+          msg += "', and an error arm starts with '!': write '";
+          msg += markedText() + "'";
+          error(arm->getLocation(), msg);
+          ok = false;
+          marked = true;
+          if (!Diags.isMuted()) {
+            unmarkedError = Diags.mute();
+            unmarkedSuppressed = SuppressedFollowOns;
+          }
+        }
       if (!armTy) {
         ok = false;
-      } else if (ft && armTy == success && !marked && !errorSide[index]) {
+      } else if (ft && armTy == success && !marked) {
         if (!successLeft) {
           // The value is taken: an arm written for the error needs its mark
           // (an error of the value's type, or a strict subclass of one no
@@ -3006,17 +3072,17 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
           arm->setTakesError(true);
         }
       } else {
-        // A result is never an error, though it names errors: one that is
-        // not the value names neither side (`x: Str ! B` on `A ! A | B`).
-        // The subject's own type is the whole result (`x: T ! A` on a
-        // `T ! A`), which no arm names either.
+        // An unmarked arm that is not the value names neither side; a
+        // result is never an error, though it names errors (`x: Str ! B` on
+        // `A ! A | B`).  The subject's own type is the whole result (`x: T !
+        // A` on a `T ! A`), which no arm names either.
         const bool whole = !marked && ft && armTy == subjectTy;
         const char *is = "not an error";
         if (whole)
           is = success == Ctx.getVoidTy()
                    ? "the whole result, not its success or an error"
                    : "the whole result, not its value or an error";
-        else if (!marked && ft && ast::isa<ast::FallibleType>(armTy))
+        else if (!marked && ft)
           is = success == Ctx.getVoidTy() ? "neither the success nor an error"
                                           : "neither the value nor an error";
         std::string msg = "'" + typeName(armTy) + "' is " + is;
@@ -3026,10 +3092,11 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
           msg += ": a '!' arm names one of its errors";
         else if (ft)
           msg += success == Ctx.getVoidTy()
-                     ? ": an arm names 'void' (its success) or one of its "
-                       "errors"
-                     : ": an arm names the value type ('" + typeName(success) +
-                           "') or one of its errors";
+                     ? ": an unmarked arm names 'void' (its success), and a "
+                       "'!' arm one of its errors"
+                     : ": an unmarked arm names the value type ('" +
+                           typeName(success) +
+                           "'), and a '!' arm one of its errors";
         error(arm->getLocation(), msg);
         ok = false;
       }
@@ -3055,6 +3122,10 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
         ok = false;
       }
     }
+    if (unmarkedError) {
+      Diags.unmute(*unmarkedError);
+      SuppressedFollowOns = unmarkedSuppressed;
+    }
     if (!visitArmBody(arm, subject))
       ok = false;
   }
@@ -3067,9 +3138,7 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
       return t == success ? "the error '" + typeName(t) + "'"
                           : "'" + typeName(t) + "'";
     };
-    auto armName = [&](ast::Type *t) {
-      return t == success ? "a '! " + typeName(t) + "'" : article(typeName(t));
-    };
+    auto armName = [&](ast::Type *t) { return "a '! " + typeName(t) + "'"; };
     std::string cases;
     std::string arm;
     if (successLeft) {
@@ -3092,10 +3161,19 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
         arm = armName(left.front());
     }
     const bool several = (successLeft ? 1 : 0) + left.size() > 1;
-    std::string their = "their arms";
-    if (several && both &&
-        std::find(left.begin(), left.end(), success) != left.end())
-      their += " ('! " + typeName(success) + "' for the error)";
+    // Each arm as it starts: the value's unmarked, an error's marked.
+    std::vector<std::string> starts;
+    if (successLeft)
+      starts.push_back("'" + typeName(success) + "'");
+    for (ast::Type *t : left)
+      starts.push_back("'! " + typeName(t) + "'");
+    std::string their = "their arms (";
+    for (size_t i = 0; i < starts.size(); ++i) {
+      if (i)
+        their += i + 1 == starts.size() ? " and " : ", ";
+      their += starts[i];
+    }
+    their += ")";
     error(node->getLocation(), "the 'match' on '" + subjName +
                                    "' does not handle " + cases + ": add " +
                                    (several ? their : arm + " arm") +

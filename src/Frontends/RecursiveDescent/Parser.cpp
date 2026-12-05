@@ -2814,6 +2814,7 @@ MatchArm *Parser::parseMatchArm() {
     --Speculating;
     error(underscore.Loc,
           "an arm without a binding names its type alone: write the arm as '" +
+              std::string(marked ? "! " : "") +
               (ty ? typeName(ty) : std::string("T")) + "'");
     return nullptr;
   }

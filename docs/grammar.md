@@ -695,7 +695,9 @@ stringLiteral ::= STRING+                  -- adjacent pieces, joined (§1)
 
 - `!` before a type arm marks an **error arm** (`! e: NotFound { }`), which
   takes an error of a result, never its value ([Matching a
-  result](language/20-errors.md#matching-a-result-result-mode)).  It goes
+  result](language/20-errors.md#matching-a-result-result-mode)); every
+  error arm of a result starts with it, and an arm without it takes the
+  value (Sema's rule).  It goes
   on a type arm only, once: `! ! e: A` is `an error arm takes one '!':
   drop the second '!'`, at the second `!`; `! _` (and `! e: _`) is `'_'
   takes what the arms above leave, error or not: drop the '!'`, and `! 3`

@@ -814,13 +814,13 @@ fn open(path: Str) -> int ! NotFound | Denied {
 fn main() -> int {
   match open("/tmp/x") {
     n: int { io::println(Str(n)); }
-    e: NotFound { io::println("not found: " + e.message()); }
-    d: Denied { io::println("denied: " + Str(d.retry())); }
+    ! e: NotFound { io::println("not found: " + e.message()); }
+    ! d: Denied { io::println("denied: " + Str(d.retry())); }
   }
   match open("/root") {
     n: int { io::println(Str(n)); }
-    e: NotFound { io::println("not found: " + e.message()); }
-    d: Denied { io::println(d.message() + ", retry: " + Str(d.retry())); }
+    ! e: NotFound { io::println("not found: " + e.message()); }
+    ! d: Denied { io::println(d.message() + ", retry: " + Str(d.retry())); }
   }
   return 0;
 }
