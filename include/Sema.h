@@ -3291,19 +3291,19 @@ private:
   std::string textBeforeArrow(ast::SourceLocation from,
                               ast::SourceLocation value) const;
   /// A call through a bound (docs/language/20-errors.md, "Generic code"): in an
-  /// instance's body, a method call @p e of type @p ty whose receiver's type is
-  /// the argument of a type parameter bounded by a trait with that method has
-  /// the requirement's result, which the implementation's converts to.
+  /// instance's body, a method call @p e of type @p ty on a receiver the
+  /// template writes as a type parameter bounded by a trait with that method
+  /// (boundRequirement) has the requirement's result, which the
+  /// implementation's converts to.
   ast::Type *throughBound(ast::Expr *e, ast::Type *ty);
   /// The requirement a method call @p call of an instance's body is made
-  /// through (throughBound), its trait's name in @p trait; null where the
-  /// receiver's type is no bounded type argument with that method.  With
-  /// @p written, only where the template writes the receiver's type as that
-  /// type parameter (typeIsParam): a receiver it writes otherwise calls its
-  /// own method in the template, whatever its type in this instance.
+  /// through, its trait's name in @p trait: where the template writes the
+  /// receiver as a type parameter (typeIsParam) bounded by a trait with
+  /// that method.  Null for any other receiver, which calls its own method
+  /// in the template, whatever its type in this instance: the call's type
+  /// (throughBound) and its arms' side (writtenSuccessSide) both.
   const ast::FuncDecl *boundRequirement(const ast::MethodCallExpr *call,
-                                        std::string *trait,
-                                        bool written = false) const;
+                                        std::string *trait) const;
   /// How rule 1 names the source of a covered expression: `'parseInt'`.
   std::string errorSource(const ast::Expr *e) const;
   /// The source a set value bound by `e: _` came from (its match's subject's

@@ -172,6 +172,9 @@ and two rules keep the template's meaning
 - **A call through a bound has the trait's signature.** With `S is Source` and `trait Source {
   view fn read() -> Str ! A | B; }`, `s.read()` is a `Str ! A | B` in every instance, also for
   an `S` whose `read()` declares fewer errors or none: its result converts to the trait's.
+  Only a value the template writes as `S` goes through the bound (`s` with `s: S`). A call on
+  a value written with its class (`g.read()` with `g: G`) has `G`'s own signature, also at
+  `S = G`.
 
 ### The archetype check
 

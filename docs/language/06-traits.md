@@ -874,8 +874,9 @@ implementation meets it with the trait's signature or with a smaller error set, 
 included, so `view fn read() -> Str` meets it; a larger set does not: `'view fn read() -> Str
 ! A | C' of class 'G' does not match 'view fn read() -> Str ! A | B' of trait 'Source': an
 implementation may leave errors out of the trait's set, not add any ('C')`. A call on the
-implementing type has its own signature, and a call through a bound in generic code the
-trait's ([Generic code](20-errors.md#generic-code)).
+implementing type has its own signature, and a call through a bound in generic code, on a
+value written as the bounded type parameter, the trait's ([Generic
+code](20-errors.md#generic-code)).
 
 ## Deinitializable
 

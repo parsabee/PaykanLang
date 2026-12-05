@@ -981,7 +981,11 @@ rules keep a template's meaning the same in every instance:
   A | B` with `trait Source { view fn read() -> Str ! A | B; }`, `s.read()` is a `Str ! A | B`
   in every instance, even with an `S` whose `read()` declares fewer errors or none: its result
   converts to the trait's. The template's `try`, `match` and arms mean in every instance what
-  they mean against the trait.
+  they mean against the trait. A call goes through the bound only on a value the template
+  writes as the bounded parameter (below). A call on any other value has its own method's
+  signature, as in the template, also where its class is the type argument: with `g: G` and
+  `G`'s `view fn read() -> Str ! A`, `g.read()` is a `Str ! A` at `S = G` too, and two arms,
+  `v: Str` and `a: A`, cover it.
 - **An arm keeps the side the template gives it.** No instance takes another side than its
   template without an error, but for an arm written with another type parameter than the
   value's (below). Where an instance makes an arm's type both the value and an

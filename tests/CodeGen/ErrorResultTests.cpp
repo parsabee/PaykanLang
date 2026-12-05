@@ -1025,6 +1025,48 @@ fn main() -> int {
             "value f\nloaded f\nother A\nfailed A\nbase\nfailed Base\n");
 }
 
+TEST(ErrorResultCodeGen, AConcreteReceiverCallsItsOwnMethodInAnInstance) {
+  // Only a receiver the template writes as the bounded parameter goes
+  // through the bound.  One written with its class calls its own method,
+  // whose result is narrower than the trait's, also where its class is the
+  // type argument: `F`'s `Str` is printed as it is, and two arms cover
+  // `G`'s `Str ! A` and `H`'s `Str ! Sub`, at `S = F`, `G` and `H`.
+  EXPECT_EQ(run(R"pkn(trait Source { view fn read() -> Str ! A | Base; }
+class F;
+impl Source for F { view fn read() -> Str { return "f"; } }
+class G;
+impl Source for G { view fn read() -> Str ! A { raise A(); } }
+class H;
+impl Source for H { view fn read() -> Str ! Sub { raise Sub(); } }
+fn twice<S is Source>(s: S, f: F, g: G, h: H) {
+  io::println(f.read());
+  match g.read() {
+    v: Str { io::println("g value " + v); }
+    a: A { io::println("g " + a.message()); }
+  }
+  match h.read() {
+    v: Str { io::println("h value " + v); }
+    x: Sub { io::println("h sub " + x.message()); }
+  }
+  match s.read() {
+    v: Str { io::println("s value " + v); }
+    b: Base { io::println("s base"); }
+    e: _ { io::println("s other " + e.message()); }
+  }
+}
+fn main() -> int {
+  twice(F(), F(), G(), H());
+  twice(G(), F(), G(), H());
+  twice(H(), F(), G(), H());
+  return 0;
+}
+)pkn",
+                "OwnMethod"),
+            "f\ng A\nh sub Base\ns value f\n"
+            "f\ng A\nh sub Base\ns other A\n"
+            "f\ng A\nh sub Base\ns base\n");
+}
+
 TEST(ErrorResultCodeGen, GenericSuccessTypes) {
   EXPECT_EQ(
       run(R"pkn(fn port(c: bool) -> int ! A { if c { raise A(); } return 80; }

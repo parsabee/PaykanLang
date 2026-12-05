@@ -3656,6 +3656,7 @@ impl Source for G { view fn read() -> Str ! A { raise A(); } }
 class H;
 impl Source for H { view fn read() -> Str ! Sub { raise Sub(); } }
 fn keep(r: view Str ! A | Base) -> int { return 0; }
+fn keepA(r: view Str ! A) -> int { return 0; }
 fn load<S is Source>(s: S) -> Str ! A | Base {
   let x = try s.read();
   match s.read() {
@@ -3667,18 +3668,22 @@ fn load<S is Source>(s: S) -> Str ! A | Base {
   keep(r);
   return x;
 }
-fn twice<S is Source>(s: S, g: F) -> int {
+fn twice<S is Source>(s: S, g: G, f: F) -> int {
+  let r = g.read();
+  keepA(r);
   match g.read() {
-    v: Str { return 1; }
-    _ { return 0; }
+    v: Str { }
+    a: A { }
   }
+  let v: Str = f.read();
+  return 0;
 }
 fn main() -> int {
   let f = F();
   let a = load(F());
   let b = load(G());
   let c = load(H());
-  let d = twice(F(), F());
+  let d = twice(F(), G(), F()) + twice(G(), G(), F()) + twice(H(), G(), F());
   match f.read() { v: Str { } }
   return 0;
 }
@@ -3687,6 +3692,26 @@ fn main() -> int {
                // a `Str` is matched in value mode.
                {"match on a value of type 'Str' requires literal patterns, not "
                 "type names"});
+  // Only a receiver the template writes as the bounded parameter: one
+  // written with its class (`g: G`, `f: F`) calls its own method, as in
+  // the template, also where its class is the type argument (`S = G`,
+  // `S = F`).  Its result is the method's own, narrower than the trait's:
+  // two arms cover `G`'s `Str ! A`, which is passed where a `Str ! A` is
+  // asked for, and a `Base` arm names no error of it.
+  expectErrors(check(R"pkn(trait Source { view fn read() -> Str ! A | Base; }
+class G;
+impl Source for G { view fn read() -> Str ! A { raise A(); } }
+fn wide<S is Source>(s: S, g: G) -> int {
+  match g.read() {
+    v: Str { return 1; }
+    a: A { return 2; }
+    b: Base { return 3; }
+  }
+}
+fn main() -> int { return wide(G(), G()); }
+)pkn"),
+               {"'Base' is not an error of 'Str ! A': an arm names the value "
+                "type ('Str') or one of its errors"});
 }
 
 // -- Ownership and tasks

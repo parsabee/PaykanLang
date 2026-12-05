@@ -63,7 +63,9 @@ samples/concurrency/README.md.
   optional or a `cl::List<int ! E>`, is a type argument, written or inferred, and
   compares with `==` and `!=` against a result of the same type, as a tagged union; in a
   template's instance a dropped result is the error only where the template's code writes
-  it with `!`, and a call through a bound has the trait's signature. There are no
+  it with `!`, and a call through a bound has the trait's signature, on a value the template
+  writes as the bounded parameter only (a value written with its class has its own
+  method's, also where that class is the type argument). There are no
   exceptions: a `raise` and a failing `try` clean up as a `return` does, a failing `try`
   first releasing what its statement holds, and every task a function started is awaited
   before them (`task 't' is not awaited before this 'try', which may pass an error up:
@@ -100,8 +102,9 @@ samples/concurrency/README.md.
   error that offers the mark, or, where the template makes the value a type parameter's and
   no other arm would take nothing with it, the value named with it (`'e: T'`). An instance reads a variable's annotation by what the
   template wrote, not by the type it has there, and so an element of a written tuple and a
-  written type argument; a call goes through a bound only on a value the template writes as
-  the bounded parameter (`t.again()`, not `p.0.again()` with `p: (Sub, T)` at `T = Sub`). The same holds where an
+  written type argument; a call goes through a bound, for its type and its arms' side, only
+  on a value the template writes as the bounded parameter (`t.again()`, not `s.again()` with
+  `s: Sub` or `p.0.again()` with `p: (Sub, T)` at `T = Sub`). The same holds where an
   instance makes the value a strict subclass of an error (`T ! Base` at `T = Sub`), so a
   template's `s: Sub` arm, the exact test of the error's class, no longer takes the value
   there. A `!` on a value (`! n: int` on `int ! A`), on a result (`! x: Str ! B`), on `_`,

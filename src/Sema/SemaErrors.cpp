@@ -749,14 +749,16 @@ std::string Sema::errorSource(const ast::Expr *e) const {
 }
 
 const ast::FuncDecl *Sema::boundRequirement(const ast::MethodCallExpr *call,
-                                            std::string *trait,
-                                            bool written) const {
+                                            std::string *trait) const {
   ast::Type *recv = call->getReceiver()->getResolvedType();
   if (!recv || InstantiatingTemplates.empty() || !CurrentInstanceArgs)
     return nullptr;
-  const std::string *head =
-      written ? typeIsParam(call->getReceiver()) : nullptr;
-  if (written && !head)
+  // Only on positive evidence: a receiver the template writes as the
+  // bounded parameter.  Another (`s` with `s: S`, `p.0` with `p: (S, T)`,
+  // `self`) calls its own method in the template, whatever its type is in
+  // this instance.
+  const std::string *head = typeIsParam(call->getReceiver());
+  if (!head)
     return nullptr;
   if (auto *qt = ast::dyn_cast<ast::QualifiedType>(recv))
     recv = qt->getInnerType();
@@ -781,7 +783,7 @@ const ast::FuncDecl *Sema::boundRequirement(const ast::MethodCallExpr *call,
     ast::Type *arg = args[i];
     if (auto *qt = ast::dyn_cast<ast::QualifiedType>(arg))
       arg = qt->getInnerType();
-    if (arg != recv || (head && *(*params)[i] != *head))
+    if (arg != recv || *(*params)[i] != *head)
       continue;
     for (const ast::Type *bound : (*bounds)[i]) {
       auto t = Traits.find(traitAnnotationName(bound));
@@ -2315,7 +2317,7 @@ Sema::WrittenSuccess Sema::writtenSuccessSide(const ast::Expr *e) const {
     // receiver's.  Only on a receiver the template writes as the bounded
     // parameter: another (`p.0` with `p: (S, T)`) calls its own method in
     // the template, though its type is the argument in this instance.
-    if (const ast::FuncDecl *req = boundRequirement(m, nullptr, true)) {
+    if (const ast::FuncDecl *req = boundRequirement(m, nullptr)) {
       if (const auto *qt =
               recv ? ast::dyn_cast<ast::QualifiedType>(recv) : nullptr)
         recv = qt->getInnerType();
