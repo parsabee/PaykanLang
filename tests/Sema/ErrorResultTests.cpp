@@ -2884,6 +2884,58 @@ fn main() -> int {
          param((Sub(), Sub()), Sub(), Sub(), 0);
 }
 )pkn"));
+  // So does a value that holds one or is one of two: an arm's binding
+  // written `T`, an element written `T` of a tuple literal's local, a
+  // conditional of two, a destructured element; an element written `Sub`
+  // of the local calls its own method.
+  expectOk(check(R"pkn(fn mk<U>(u: U, k: int) -> U ! Base {
+  if k == 0 { return u; }
+  raise Base();
+}
+fn sb(k: int) -> Sub ! Base { return mk(Sub(), k); }
+trait Again { view fn again(k: int) -> Self ! Base; }
+class M is Again;
+impl M { view fn again(k: int) -> M ! Base { return mk(M(), k); } }
+impl Again for Sub;
+impl Sub { view fn again(k: int) -> Sub ! Base { return sb(k); } }
+fn held<T is Again>(o: T?, t: T, c: bool, u: T, w: T, k: int) -> int {
+  n = 0;
+  match o {
+    v: T {
+      match v.again(k) {
+        x: Sub { n = 1; }
+        _ { n = 2; }
+      }
+    }
+    None { n = 3; }
+  }
+  p = (Sub(), move t);
+  match p.1.again(k) {
+    x: Sub { n = n + 1; }
+    _ { n = n + 2; }
+  }
+  match p.0.again(k) {
+    x: Sub { n = n + 1; }
+    _ { n = n + 2; }
+  }
+  match (if c then move u else move w).again(k) {
+    x: Sub { return n + 1; }
+    _ { return n + 2; }
+  }
+}
+fn split<T is Again>(q: (Sub, T), k: int) -> int {
+  a, b = move q;
+  match b.again(k) {
+    x: Sub { return 1; }
+    _ { return 2; }
+  }
+}
+fn main() -> int {
+  n = held(M(), M(), True, M(), M(), 0) + split((Sub(), M()), 0);
+  return n + held(Sub(), Sub(), True, Sub(), Sub(), 0) +
+         split((Sub(), Sub()), 0);
+}
+)pkn"));
   // A receiver the template writes neither way is not known to call either
   // method: its arm asks for the mark at `T = Sub`, though no other
   // instance is made (it took the error silently).
@@ -2897,25 +2949,15 @@ fn pick<U>(u: U) -> Sub { return Sub(); }
 trait Again { view fn again(k: int) -> Self ! Base; }
 impl Again for Sub;
 impl Sub { view fn again(k: int) -> Sub ! Base { return sb(k); } }
-fn local<T is Again>(t: T, k: int) -> int {
-  p = (Sub(), move t);
-  match p.0.again(k) {
-    x: Sub { return 1; }
-    _ { return 2; }
-  }
-}
 fn call<T is Again>(t: T, k: int) -> int {
   match pick(move t).again(k) {
     x: Sub { return 1; }
     _ { return 2; }
   }
 }
-fn main() -> int { return local(Sub(), 0) + call(Sub(), 0); }
+fn main() -> int { return call(Sub(), 0); }
 )pkn"),
-      {"30:5: error: 'Sub' is the value of 'Sub ! Base' and a subclass of its "
-       "error 'Base' in this instance, and the template's types do not say "
-       "which this arm takes: write '! x: Sub' if it takes the error",
-       "36:5: error: 'Sub' is the value of 'Sub ! Base' and a subclass of its "
+      {"29:5: error: 'Sub' is the value of 'Sub ! Base' and a subclass of its "
        "error 'Base' in this instance, and the template's types do not say "
        "which this arm takes: write '! x: Sub' if it takes the error"});
 }

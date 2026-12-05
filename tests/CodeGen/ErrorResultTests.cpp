@@ -2522,6 +2522,66 @@ fn main() -> int {
             "Sub Sub Sub Sub / Sub Sub Sub Sub\n"
             "rest rest rest rest / rest rest rest rest\n"
             "rest rest rest rest / rest rest rest rest\n");
+  // So does a value that holds one or is one of two: an arm's binding
+  // written `T`, an element written `T` of a tuple literal's local, a
+  // conditional of two, a destructured element.  The local's element
+  // written `Sub` calls its own method: the arm takes the value.
+  EXPECT_EQ(run(R"pkn(fn mk<T>(t: T, k: int) -> T ! Base {
+  if k == 0 { return t; }
+  if k == 1 { raise Sub(); }
+  raise Base();
+}
+fn sb(k: int) -> Sub ! Base { return mk(Sub(), k); }
+trait Again { view fn again(k: int) -> Self ! Base; }
+class M is Again;
+impl M { view fn again(k: int) -> M ! Base { return mk(M(), k); } }
+impl Again for Sub;
+impl Sub { view fn again(k: int) -> Sub ! Base { return sb(k); } }
+fn held<T is Again>(o: T?, t: T, u: T, w: T, k: int) -> Str {
+  out = "";
+  match o {
+    v: T {
+      match v.again(k) {
+        x: Sub { out = "Sub"; }
+        _ { out = "rest"; }
+      }
+    }
+    None { out = "None"; }
+  }
+  p = (Sub(), move t);
+  match p.1.again(k) {
+    x: Sub { out = out + " Sub"; }
+    _ { out = out + " rest"; }
+  }
+  match p.0.again(k) {
+    x: Sub { out = out + " Sub"; }
+    _ { out = out + " rest"; }
+  }
+  match (if k >= 0 then move u else move w).again(k) {
+    x: Sub { return out + " Sub"; }
+    _ { return out + " rest"; }
+  }
+}
+fn split<T is Again>(q: (Sub, T), k: int) -> Str {
+  a, b = move q;
+  match b.again(k) {
+    x: Sub { return "Sub"; }
+    _ { return "rest"; }
+  }
+}
+fn main() -> int {
+  for k in 0..3 {
+    io::println(held(M(), M(), M(), M(), k) + " " + split((Sub(), M()), k) +
+                " / " + held(Sub(), Sub(), Sub(), Sub(), k) + " " +
+                split((Sub(), Sub()), k));
+  }
+  return 0;
+}
+)pkn",
+                "values that hold a parameter's"),
+            "rest rest Sub rest rest / rest rest Sub rest rest\n"
+            "Sub Sub rest Sub Sub / Sub Sub rest Sub Sub\n"
+            "rest rest rest rest rest / rest rest rest rest rest\n");
 }
 
 TEST(ErrorResultCodeGen, AnErrorMovedOutOfAMatchOrATupleIsRaised) {

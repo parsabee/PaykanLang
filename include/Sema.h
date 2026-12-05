@@ -3404,9 +3404,9 @@ private:
   /// What the template of a copy's declaration @p decl wrote with a type
   /// parameter in its annotation (WrittenDecls): null where not known.
   const ast::WrittenDecl *writtenDecl(const void *decl) const;
-  /// The same for a match arm's type (MatchArm::writtenWithParam): null
-  /// where it names a type parameter, which one it is not being kept.
-  static const ast::WrittenDecl *writtenArm(const ast::MatchArm *arm);
+  /// The same for a match arm's type: its record, or, with none, by
+  /// MatchArm::writtenWithParam (null where it names a type parameter).
+  const ast::WrittenDecl *writtenArm(const ast::MatchArm *arm) const;
   /// By varKey: the same for the parameters and the locals written with a
   /// type of an instance's code (VarAnnotation), where it is known.
   std::unordered_map<std::string, ast::WrittenDecl> VarWritten;
@@ -3433,9 +3433,20 @@ private:
   /// By varKey: the inferred locals typeIsParam a type parameter, read from
   /// their initializers (interned names).
   std::unordered_map<std::string, const std::string *> VarHeadParam;
-  /// What the template writes for the part @p e, an element or a field of
-  /// a variable or of `self`'s field (`p.0`, `xs[i].1`, `self.h`): the
-  /// record of the variable's annotation (VarWritten) or of the field
+  /// By varKey: what the elements of a tuple literal an inferred local was
+  /// initialized with write, as a record's parts: an element asWritten
+  /// names no type parameter, and its Head is its typeIsParam.
+  std::unordered_map<std::string, ast::WrittenDecl> VarElementWritten;
+  /// Note what the variable @p name a destructuring declares here writes,
+  /// the element @p index of @p value (writtenPart): its type parameter
+  /// (VarHeadParam), or that its class is the template's (VarHeadWritten),
+  /// and that it names none (VarAsWritten).
+  void noteDestructured(const std::string &name, const ast::Expr *value,
+                        size_t index);
+  /// What the template writes for @p e, a variable or a part of one, its
+  /// elements and the fields of values whose class it writes (`p.0`,
+  /// `xs[i].1`, `self.h`, `self.b.t`): the record of the variable's
+  /// annotation (VarWritten, VarElementWritten), then of each field
   /// (FieldWritten), followed down the elements as far as it writes them,
   /// with @p whole set where that is to @p e itself; null where none is.
   const ast::WrittenDecl *writtenPart(const ast::Expr *e,

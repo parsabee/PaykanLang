@@ -5278,6 +5278,7 @@ bool Sema::visitDestructureStmt(ast::DestructureStmt *node) {
     auto *owner = CurrentScope->findOwner(name);
     if (!owner) {
       CurrentScope->set(name, elemTy);
+      noteDestructured(name, node->getValue(), i);
       if (ast::Qualifier q = tt->getElemQual(i); !q.isUnique()) {
         q.FromArgument = isArgumentForm(q, elemTy); // a type argument's
         CurrentScope->Quals[name] = q;

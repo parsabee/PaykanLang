@@ -1158,6 +1158,8 @@ Stmt *ASTCloner::cloneStmt(Stmt *s) {
         // where the instance makes its type both the value and an error.
         arms.back()->setWrittenWithParam(arm->writtenWithParam() ||
                                          namesParam(arm->getArmType()));
+        // And what its binding's annotation writes, as a declaration's.
+        noteDecl(arms.back(), arm, arm->getArmType());
       }
       arms.back()->setMode(arm->getMode());
     }

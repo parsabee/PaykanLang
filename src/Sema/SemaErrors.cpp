@@ -1788,11 +1788,34 @@ void Sema::noteFieldWritten(const std::string &owner, const ast::VarDecl *field,
     FieldWritten.erase(key);
 }
 
-const ast::WrittenDecl *Sema::writtenArm(const ast::MatchArm *arm) {
-  // An arm written with a type parameter names one; which, if it is one,
-  // is not kept.
+const ast::WrittenDecl *Sema::writtenArm(const ast::MatchArm *arm) const {
+  if (const ast::WrittenDecl *w = writtenDecl(arm))
+    return w;
+  // With no record, an arm written with a type parameter names one; which,
+  // if it is one, is not known.
   static const ast::WrittenDecl none{};
   return arm->writtenWithParam() ? nullptr : &none;
+}
+
+void Sema::noteDestructured(const std::string &name, const ast::Expr *value,
+                            size_t index) {
+  if (!inInstanceCode())
+    return;
+  const std::string key = varKey(name);
+  VarHeadParam.erase(key);
+  VarHeadWritten.erase(key);
+  VarAsWritten.erase(key);
+  bool whole = false;
+  const ast::WrittenDecl *w = writtenPart(value, &whole);
+  if (!w || !whole || w->Array || index >= w->Parts.size())
+    return;
+  const ast::WrittenDecl &part = w->Parts[index];
+  if (part.Head)
+    VarHeadParam[key] = part.Head;
+  else
+    VarHeadWritten.insert(key);
+  if (!part.NamesParam)
+    VarAsWritten.insert(key);
 }
 
 bool Sema::annotationNamesParam(const std::string &key) const {
@@ -1831,6 +1854,7 @@ void Sema::noteWrittenSuccess(const std::string &name,
   VarWritten.erase(key);
   VarSuccessTied.erase(key);
   VarHeadParam.erase(key);
+  VarElementWritten.erase(key);
   if (annotation) {
     VarAnnotation[key] = annotation;
     if (written)
@@ -1845,8 +1869,15 @@ void Sema::noteWrittenSuccess(const std::string &name,
   if (const auto *t =
           lit ? ast::dyn_cast<ast::TupleLiteralExpr>(lit) : nullptr) {
     std::vector<WrittenSuccess> &sides = VarElementSides[key];
-    for (const ast::Expr *element : t->getElements())
+    ast::WrittenDecl &written = VarElementWritten[key];
+    for (const ast::Expr *element : t->getElements()) {
       sides.push_back(writtenSuccessSide(element));
+      ast::WrittenDecl part;
+      part.NamesParam = !asWritten(element);
+      part.Head = typeIsParam(element);
+      written.NamesParam = written.NamesParam || part.NamesParam;
+      written.Parts.push_back(part);
+    }
   }
   VarAnnotation.erase(key);
   if (const std::string *tied = init ? successTiedTo(init) : nullptr)
@@ -1883,6 +1914,7 @@ void Sema::declareParamWrittenSuccess(const ast::Param &p) {
     VarWritten.erase(key);
   VarSuccessTied.erase(key);
   VarHeadParam.erase(key);
+  VarElementWritten.erase(key);
 }
 
 bool Sema::partOfWritten(const ast::Expr *e) const {
@@ -2357,49 +2389,67 @@ std::string ownerOf(const ast::Expr *e) {
 
 const ast::WrittenDecl *Sema::writtenPart(const ast::Expr *e,
                                           bool *whole) const {
-  // The elements down to the variable or the field, innermost last: an
-  // index, or none for a subscript's element.
-  std::vector<std::optional<size_t>> path;
+  // The elements and fields down to the variable, innermost last.
+  std::vector<const ast::Expr *> links;
   for (e = unmoved(e);; e = unmoved(e)) {
-    if (const auto *t = ast::dyn_cast<ast::TupleIndexExpr>(e)) {
-      path.emplace_back(t->getIndex());
-      e = t->getTuple();
-    } else if (const auto *x = ast::dyn_cast<ast::SubscriptExpr>(e)) {
-      path.emplace_back(std::nullopt);
-      e = x->getArray();
-    } else {
+    const ast::Expr *inner = nullptr;
+    if (const auto *t = ast::dyn_cast<ast::TupleIndexExpr>(e))
+      inner = t->getTuple();
+    else if (const auto *x = ast::dyn_cast<ast::SubscriptExpr>(e))
+      inner = x->getArray();
+    else if (const auto *m = ast::dyn_cast<ast::MemberAccessExpr>(e))
+      inner = m->getReceiver();
+    if (!inner)
       break;
-    }
+    links.push_back(e);
+    e = inner;
   }
+  const auto *id = ast::dyn_cast<ast::Identifier>(e);
+  if (!id)
+    return nullptr;
   const ast::WrittenDecl *w = nullptr;
-  if (const auto *id = ast::dyn_cast<ast::Identifier>(e)) {
+  if (id->getName() != names::kSelf) {
     const std::string key = varKey(id->getName());
-    if (id->getName() != names::kSelf && VarAnnotation.count(key))
+    if (VarAnnotation.count(key)) {
       if (auto it = VarWritten.find(key); it != VarWritten.end())
         w = &it->second;
-  } else if (const auto *m = ast::dyn_cast<ast::MemberAccessExpr>(e)) {
-    // A field of a variable whose class the template names (`self.h`).
-    if (ast::isa<ast::Identifier>(m->getReceiver()) &&
-        headWritten(m->getReceiver()))
-      if (auto it = FieldWritten.find(ownerOf(m->getReceiver()) + "." +
-                                      m->getFieldName());
-          it != FieldWritten.end())
-        w = &it->second;
+    } else if (auto it = VarElementWritten.find(key);
+               it != VarElementWritten.end()) {
+      w = &it->second;
+    }
   }
-  if (!w)
-    return nullptr;
-  for (auto at = path.rbegin(); at != path.rend(); ++at) {
-    const bool down = *at ? !w->Array && **at < w->Parts.size()
-                          : w->Array && w->Parts.size() == 1;
+  for (auto at = links.rbegin(); at != links.rend(); ++at) {
+    if (const auto *m = ast::dyn_cast<ast::MemberAccessExpr>(*at)) {
+      // A field of a value whose class the template writes (`self`, `b`
+      // with `b: Box<T>`), not a type argument's (`t.r` with `t: T`).
+      if (!(at == links.rbegin() ? headWritten(id) : w && !w->Head))
+        return nullptr;
+      auto f = FieldWritten.find(ownerOf(m->getReceiver()) + "." +
+                                 m->getFieldName());
+      if (f == FieldWritten.end())
+        return nullptr;
+      w = &f->second;
+      continue;
+    }
+    if (!w)
+      return nullptr;
+    const auto *t = ast::dyn_cast<ast::TupleIndexExpr>(*at);
+    const bool down = t ? !w->Array && t->getIndex() < w->Parts.size()
+                        : w->Array && w->Parts.size() == 1;
     if (!down) {
+      // The rest is a part of what this writes, unless a field is.
+      if (std::any_of(at + 1, links.rend(), [](const ast::Expr *link) {
+            return ast::isa<ast::MemberAccessExpr>(link);
+          }))
+        return nullptr;
       if (whole)
         *whole = false;
       return w;
     }
-    w = &w->Parts[*at ? **at : 0];
+    w = &w->Parts[t ? t->getIndex() : 0];
   }
   if (whole)
-    *whole = true;
+    *whole = w != nullptr;
   return w;
 }
 
@@ -2409,6 +2459,12 @@ const std::string *Sema::typeIsParam(const ast::Expr *e) const {
       id && !VarAnnotation.count(varKey(id->getName()))) {
     auto it = VarHeadParam.find(varKey(id->getName()));
     return it == VarHeadParam.end() ? nullptr : it->second;
+  }
+  // A conditional whose branches are both one.
+  if (const auto *t = ast::dyn_cast<ast::TernaryExpr>(e)) {
+    const std::string *yes = typeIsParam(t->getTrueExpr());
+    const std::string *no = yes ? typeIsParam(t->getFalseExpr()) : nullptr;
+    return no && *no == *yes ? yes : nullptr;
   }
   // A call of a template of this module whose result is its type parameter
   // `U` (`fn id<U>(u: U) -> U`), inferred: an argument of a parameter

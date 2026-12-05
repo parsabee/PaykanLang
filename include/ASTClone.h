@@ -51,9 +51,10 @@ struct WrittenDecl {
   bool Array = false;
 };
 /// By declaration of a copy: a parameter (its address in its function's or
-/// lambda's list), a VarDecl (a local or a field), or a LambdaExpr (its
-/// result); and by call of a copy written with type arguments, a CallExpr
-/// (NamesParam: whether one of them, or of its owner's, names one).
+/// lambda's list), a VarDecl (a local or a field), a MatchArm (its
+/// binding), or a LambdaExpr (its result); and by call of a copy written with
+/// type arguments, a CallExpr (NamesParam: whether one of them, or of its
+/// owner's, names one).
 using WrittenDeclMap = std::unordered_map<const void *, WrittenDecl>;
 
 // Clones a generic declaration into a concrete one.

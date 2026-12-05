@@ -1005,9 +1005,10 @@ rules keep a template's meaning the same in every instance:
     (`f: (int) -> T ! Base`, or `f = load` with `fn load(k: int) -> Sub ! Base`), or of a
     lambda's (`fn(j: int) -> Sub ! Base { ... }`);
   - a call through a bound, on a value the template writes with the type parameter (`t.again()`
-    with `t: T`; an element or a field written `T`, as `p.1` with `p: (Sub, T)`; an inferred
-    local of one; a template's result made from one, as `id(move t)` with `fn id<U>(u: U) ->
-    U`): the trait's result type, written with the type parameter where it names `Self`
+    with `t: T`; an element or a field written `T`, as `p.1` with `p: (Sub, T)`; an arm's
+    binding written `T`; an inferred local, an element of a tuple literal's local or a
+    destructured element that is one; a conditional of two; a template's result made from
+    one, as `id(move t)` with `fn id<U>(u: U) -> U`): the trait's result type, written with the type parameter where it names `Self`
     (`trait Again { view fn again() -> Self ! Base; }`). A call on any other value is its own
     method's, as in the template, though the value's type is the bounded argument in the
     instance (`p.0.again()` at `T = Sub`); where the template writes that value neither way
