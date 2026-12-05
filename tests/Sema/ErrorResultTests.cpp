@@ -3019,6 +3019,46 @@ fn main() -> int { return place(Sub(), 0) + whole(1, 0) + twice(Sub(), 0); }
                 "'int ! Base' is the whole result, not its value or an error: "
                 "an arm names the value type ('int') or one of its errors",
                 subclass});
+  // Nor where, applied, it would leave another arm nothing at some type
+  // argument: a wildcard after arms that take every error (`s: T`,
+  // `! b: Base`, `_`, at every argument), or an unmarked arm of a type
+  // another argument may make the value (`d: T` before `s: Sub`, at
+  // `T = Sub`).  The mark compiles applied at every argument.
+  auto leftover = [](const std::string &all, const std::string &deep) {
+    std::string text = R"pkn(class Deep extn Sub;
+fn mk<T>(t: T, k: int) -> T ! Base {
+  if k == 0 { return t; }
+  raise Sub();
+}
+fn all<T>(t: T, k: int) -> int {
+  match mk(move t, k) {
+    ALL { return 1; }
+    ! b: Base { return 2; }
+    _ { return 3; }
+  }
+}
+fn deep<T>(t: T, k: int) -> int {
+  match mk(move t, k) {
+    DEEP { return 1; }
+    s: Sub { return 2; }
+    _ { return 3; }
+  }
+}
+fn main() -> int {
+  return all(1, 0) + all(Sub(), 0) + deep(1, 0) + deep(Deep(), 0);
+}
+)pkn";
+    text.replace(text.find("ALL"), 3, all);
+    text.replace(text.find("DEEP"), 4, deep);
+    return text;
+  };
+  expectErrors(check(leftover("s: Sub", "d: Deep")),
+               {"write '! s: Sub' if it takes the error\n",
+                "'Deep' is the value of 'Deep ! Base' and a subclass of its "
+                "error 'Base' in this instance, and the template's types do "
+                "not say which this arm takes: write '! d: Deep' if it takes "
+                "the error\n"});
+  expectOk(check(leftover("! s: Sub", "! d: Deep")));
 }
 
 TEST(ErrorResult, InoutArmsBindEveryCaseOfAResult) {

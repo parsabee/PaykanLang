@@ -2647,6 +2647,42 @@ bool Sema::instanceArmSides(ast::MatchStmt *node, ast::Type *subjectTy,
           param = nullptr;
         InoutArmBindsError = saved;
       }
+      // Nor where, with this arm taking the value, another arm would take
+      // nothing in some instance: a wildcard after arms that take every
+      // error (`s: T`, `! a: A`, `_` on a `T ! A`: at every type argument),
+      // or an unmarked arm of a type another type argument may make the
+      // value (`ss: T` before or after `s: S`: at `T = S`).
+      if (param) {
+        const std::vector<ast::Type *> members = errorsOf(subjectTy);
+        auto isMember = [&](ast::Type *n) {
+          return std::find(members.begin(), members.end(), n) != members.end();
+        };
+        std::vector<ast::Type *> left = members;
+        for (size_t j = 0; j < arms.size() && param; ++j) {
+          const ast::MatchArm *other = arms[j];
+          if (other->isWildcard()) {
+            if (left.empty())
+              param = nullptr;
+            break;
+          }
+          if (j == i || !types[j] || other->isLiteral() ||
+              ast::isa<ast::FallibleType>(types[j]) ||
+              (types[j] == success && !other->hasErrorMark()))
+            continue;
+          if (!other->hasErrorMark() && !other->writtenWithParam() &&
+              !isMember(types[j])) {
+            param = nullptr;
+            break;
+          }
+          // An arm of members of the subject's errors takes them (a strict
+          // subclass's is an exact test, which takes no member whole).
+          const std::vector<ast::Type *> named = errorsOf(types[j]);
+          if (!named.empty() &&
+              std::all_of(named.begin(), named.end(), isMember))
+            for (ast::Type *n : named)
+              std::erase(left, n);
+        }
+      }
       if (param) {
         msg += ", or '";
         msg += valueArmText(arm, *param);
