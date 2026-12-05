@@ -32,6 +32,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <optional>
 
 namespace paykan {
 namespace sema {
@@ -748,9 +749,14 @@ std::string Sema::errorSource(const ast::Expr *e) const {
 }
 
 const ast::FuncDecl *Sema::boundRequirement(const ast::MethodCallExpr *call,
-                                            std::string *trait) const {
+                                            std::string *trait,
+                                            bool written) const {
   ast::Type *recv = call->getReceiver()->getResolvedType();
   if (!recv || InstantiatingTemplates.empty() || !CurrentInstanceArgs)
+    return nullptr;
+  const std::string *head =
+      written ? typeIsParam(call->getReceiver()) : nullptr;
+  if (written && !head)
     return nullptr;
   if (auto *qt = ast::dyn_cast<ast::QualifiedType>(recv))
     recv = qt->getInnerType();
@@ -775,7 +781,7 @@ const ast::FuncDecl *Sema::boundRequirement(const ast::MethodCallExpr *call,
     ast::Type *arg = args[i];
     if (auto *qt = ast::dyn_cast<ast::QualifiedType>(arg))
       arg = qt->getInnerType();
-    if (arg != recv)
+    if (arg != recv || (head && *(*params)[i] != *head))
       continue;
     for (const ast::Type *bound : (*bounds)[i]) {
       auto t = Traits.find(traitAnnotationName(bound));
@@ -1824,6 +1830,7 @@ void Sema::noteWrittenSuccess(const std::string &name,
   VarElementSides.erase(key);
   VarWritten.erase(key);
   VarSuccessTied.erase(key);
+  VarHeadParam.erase(key);
   if (annotation) {
     VarAnnotation[key] = annotation;
     if (written)
@@ -1844,6 +1851,8 @@ void Sema::noteWrittenSuccess(const std::string &name,
   VarAnnotation.erase(key);
   if (const std::string *tied = init ? successTiedTo(init) : nullptr)
     VarSuccessTied[key] = tied;
+  if (const std::string *head = init ? typeIsParam(init) : nullptr)
+    VarHeadParam[key] = head;
   if (init && asWritten(init))
     VarAsWritten.insert(key);
   if (init && headWritten(init))
@@ -1873,6 +1882,7 @@ void Sema::declareParamWrittenSuccess(const ast::Param &p) {
   else
     VarWritten.erase(key);
   VarSuccessTied.erase(key);
+  VarHeadParam.erase(key);
 }
 
 bool Sema::partOfWritten(const ast::Expr *e) const {
@@ -2106,6 +2116,13 @@ bool Sema::asWritten(const ast::Expr *root) const {
       // An element: of a value whose type is fixed, or a part of a written
       // type that names no type parameter.
       if (ast::isa<ast::TupleIndexExpr>(e) || ast::isa<ast::SubscriptExpr>(e)) {
+        // As the template writes it, where it is known: `p.0` with
+        // `p: (S, T)` is an `S` in every instance, `p.1` is not.
+        if (const ast::WrittenDecl *w = inElements ? nullptr : writtenPart(e)) {
+          if (w->NamesParam)
+            return false;
+          break;
+        }
         if (!inElements && partOfWritten(e) &&
             !spellsInstanceArg(e->getResolvedType()))
           break;
@@ -2149,8 +2166,14 @@ bool Sema::asWritten(const ast::Expr *root) const {
           break;
         }
         // Type arguments written without a type parameter
-        // (`Buffer<Status>()`).
+        // (`Buffer<Status>()`): as the template writes them, where that is
+        // known (`mk<S>(...)` is not `mk<T>(...)` at `T = S`).
         if (c->hasTypeArgs() || c->hasOwnerTypeArgs()) {
+          if (const ast::WrittenDecl *w = writtenDecl(c)) {
+            if (w->NamesParam)
+              return false;
+            break;
+          }
           auto plain = [&](const std::vector<ast::Type *> &args) {
             return std::none_of(args.begin(), args.end(), [&](ast::Type *t) {
               return spellsInstanceArg(t);
@@ -2257,8 +2280,10 @@ Sema::WrittenSuccess Sema::writtenSuccessSide(const ast::Expr *e) const {
     ast::Type *recv = m->getReceiver()->getResolvedType();
     // A call through a bound has the trait's result (throughBound): its
     // success is written with a type parameter where it names `Self`, the
-    // receiver's.
-    if (const ast::FuncDecl *req = boundRequirement(m, nullptr)) {
+    // receiver's.  Only on a receiver the template writes as the bounded
+    // parameter: another (`p.0` with `p: (S, T)`) calls its own method in
+    // the template, though its type is the argument in this instance.
+    if (const ast::FuncDecl *req = boundRequirement(m, nullptr, true)) {
       if (const auto *qt =
               recv ? ast::dyn_cast<ast::QualifiedType>(recv) : nullptr)
         recv = qt->getInnerType();
@@ -2305,13 +2330,123 @@ const std::string *Sema::paramBoundTo(const ast::Type *ty) const {
   return found;
 }
 
-const std::string *Sema::typeIsParam(const ast::Expr *e) const {
-  if (const auto *u = ast::dyn_cast<ast::UnaryExpr>(e);
-      u && u->getOpcode() == ast::UnaryOpcode::Move)
+namespace {
+/// @p e without the `move`s around it.
+const ast::Expr *unmoved(const ast::Expr *e) {
+  while (const auto *u = e ? ast::dyn_cast<ast::UnaryExpr>(e) : nullptr) {
+    if (u->getOpcode() != ast::UnaryOpcode::Move)
+      break;
     e = u->getOperand();
-  const auto *id = ast::dyn_cast<ast::Identifier>(e);
-  auto it = id ? VarWritten.find(varKey(id->getName())) : VarWritten.end();
-  return it == VarWritten.end() ? nullptr : it->second.Head;
+  }
+  return e;
+}
+
+/// The name of the class or struct of @p e's type, a qualifier aside: ""
+/// where it is neither.
+std::string ownerOf(const ast::Expr *e) {
+  ast::Type *ty = e->getResolvedType();
+  if (const auto *qt = ty ? ast::dyn_cast<ast::QualifiedType>(ty) : nullptr)
+    ty = qt->getInnerType();
+  if (const auto *ct = ty ? ast::dyn_cast<ast::ClassType>(ty) : nullptr)
+    return ct->getName();
+  if (const auto *st = ty ? ast::dyn_cast<ast::StructType>(ty) : nullptr)
+    return st->getName();
+  return "";
+}
+} // namespace
+
+const ast::WrittenDecl *Sema::writtenPart(const ast::Expr *e,
+                                          bool *whole) const {
+  // The elements down to the variable or the field, innermost last: an
+  // index, or none for a subscript's element.
+  std::vector<std::optional<size_t>> path;
+  for (e = unmoved(e);; e = unmoved(e)) {
+    if (const auto *t = ast::dyn_cast<ast::TupleIndexExpr>(e)) {
+      path.emplace_back(t->getIndex());
+      e = t->getTuple();
+    } else if (const auto *x = ast::dyn_cast<ast::SubscriptExpr>(e)) {
+      path.emplace_back(std::nullopt);
+      e = x->getArray();
+    } else {
+      break;
+    }
+  }
+  const ast::WrittenDecl *w = nullptr;
+  if (const auto *id = ast::dyn_cast<ast::Identifier>(e)) {
+    const std::string key = varKey(id->getName());
+    if (id->getName() != names::kSelf && VarAnnotation.count(key))
+      if (auto it = VarWritten.find(key); it != VarWritten.end())
+        w = &it->second;
+  } else if (const auto *m = ast::dyn_cast<ast::MemberAccessExpr>(e)) {
+    // A field of a variable whose class the template names (`self.h`).
+    if (ast::isa<ast::Identifier>(m->getReceiver()) &&
+        headWritten(m->getReceiver()))
+      if (auto it = FieldWritten.find(ownerOf(m->getReceiver()) + "." +
+                                      m->getFieldName());
+          it != FieldWritten.end())
+        w = &it->second;
+  }
+  if (!w)
+    return nullptr;
+  for (auto at = path.rbegin(); at != path.rend(); ++at) {
+    const bool down = *at ? !w->Array && **at < w->Parts.size()
+                          : w->Array && w->Parts.size() == 1;
+    if (!down) {
+      if (whole)
+        *whole = false;
+      return w;
+    }
+    w = &w->Parts[*at ? **at : 0];
+  }
+  if (whole)
+    *whole = true;
+  return w;
+}
+
+const std::string *Sema::typeIsParam(const ast::Expr *e) const {
+  e = unmoved(e);
+  if (const auto *id = ast::dyn_cast<ast::Identifier>(e);
+      id && !VarAnnotation.count(varKey(id->getName()))) {
+    auto it = VarHeadParam.find(varKey(id->getName()));
+    return it == VarHeadParam.end() ? nullptr : it->second;
+  }
+  // A call of a template of this module whose result is its type parameter
+  // `U` (`fn id<U>(u: U) -> U`), inferred: an argument of a parameter
+  // written `U` makes it, if that argument is one of ours.
+  if (const auto *c = ast::dyn_cast<ast::CallExpr>(e)) {
+    const std::string &name = c->getCalleeName();
+    const size_t open = name.find('<');
+    if (c->calleeIsValue() || c->hasTypeArgs() || c->hasOwnerTypeArgs() ||
+        open == std::string::npos)
+      return nullptr;
+    auto t = FuncTemplates.find(name.substr(0, open));
+    if (t == FuncTemplates.end())
+      return nullptr;
+    auto plainParam = [](const ast::Type *ty) -> const std::string * {
+      if (const auto *qt = ty ? ast::dyn_cast<ast::QualifiedType>(ty) : nullptr)
+        ty = qt->getInnerType();
+      const auto *ct = ty ? ast::dyn_cast<ast::ClassType>(ty) : nullptr;
+      return ct ? &ct->getName() : nullptr;
+    };
+    const ast::FuncDecl *fd = t->second;
+    const std::string *result = plainParam(fd->getReturnType());
+    const std::vector<const std::string *> &tps = fd->getTypeParams();
+    if (!result ||
+        std::none_of(tps.begin(), tps.end(),
+                     [&](const std::string *p) { return *p == *result; }))
+      return nullptr;
+    const std::vector<ast::Param> &params = fd->getParams();
+    const std::vector<ast::Expr *> &args = c->getArguments();
+    for (size_t i = 0; i < params.size() && i < args.size(); ++i)
+      if (const std::string *p = plainParam(params[i].ParamType);
+          p && *p == *result)
+        if (const std::string *ours = typeIsParam(args[i]))
+          return ours;
+    return nullptr;
+  }
+  bool whole = false;
+  const ast::WrittenDecl *w = writtenPart(e, &whole);
+  return w && whole ? w->Head : nullptr;
 }
 
 const std::string *Sema::successTiedTo(const ast::Expr *e) const {

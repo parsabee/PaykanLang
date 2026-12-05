@@ -558,21 +558,90 @@ const std::string *ASTCloner::headParam(const Type *ty) {
   return ct && Subst.count(ct->getName()) ? &in(ct->getName()) : nullptr;
 }
 
+WrittenDecl ASTCloner::describe(const Type *ty) {
+  WrittenDecl w;
+  w.Head = headParam(ty);
+  const Type *bare = ty;
+  if (const auto *qt = bare ? dyn_cast<QualifiedType>(bare) : nullptr)
+    bare = qt->getInnerType();
+  if (const auto *tt = bare ? dyn_cast<TupleType>(bare) : nullptr) {
+    for (const Type *e : tt->getElementTypes()) {
+      w.Parts.push_back(describe(e));
+      w.NamesParam = w.NamesParam || w.Parts.back().NamesParam;
+    }
+    return w;
+  }
+  const Type *element = nullptr;
+  if (const auto *at = bare ? dyn_cast<ArrayType>(bare) : nullptr)
+    element = at->getElementType();
+  else if (const auto *ft = bare ? dyn_cast<FixedArrayType>(bare) : nullptr)
+    element = ft->getElementType();
+  if (element) {
+    w.Parts.push_back(describe(element));
+    w.Array = true;
+    w.NamesParam = w.Parts.back().NamesParam;
+    return w;
+  }
+  // `Self` names the class's parameters too.
+  w.NamesParam = namesParam(ty) || namesSelf(ty);
+  return w;
+}
+
+namespace {
+/// Keep in @p w, what the original of a copy of a copy writes (its
+/// parameters' arguments are in the copy's types now), what @p here, the
+/// copy's annotation, writes with this substitution's parameters.  Parts
+/// only where the original writes them: a type parameter's argument has
+/// none.
+void keepWritten(WrittenDecl &w, const WrittenDecl &here) {
+  w.NamesParam = w.NamesParam || here.NamesParam;
+  if (!w.Head)
+    w.Head = here.Head;
+  if (w.Array == here.Array && w.Parts.size() == here.Parts.size())
+    for (size_t i = 0; i < w.Parts.size(); ++i)
+      keepWritten(w.Parts[i], here.Parts[i]);
+}
+} // namespace
+
 void ASTCloner::noteDecl(const void *copy, const void *orig, const Type *ty) {
   // A declaration with no annotation takes its type elsewhere.
   if (!Decls || !ty)
     return;
-  // A copy of a copy: what the original writes stands (its parameters'
-  // arguments are in its type now), with what this substitution replaces.
   auto it = Decls->find(orig);
   if (it == Decls->end() && Subst.empty())
     return;
-  WrittenDecl w = it != Decls->end() ? it->second : WrittenDecl{};
-  // `Self` names the class's parameters too.
-  w.NamesParam = w.NamesParam || namesParam(ty) || namesSelf(ty);
-  if (!w.Head)
-    w.Head = headParam(ty);
-  (*Decls)[copy] = w;
+  WrittenDecl here = describe(ty);
+  if (it == Decls->end()) {
+    (*Decls)[copy] = std::move(here);
+    return;
+  }
+  WrittenDecl w = it->second;
+  keepWritten(w, here);
+  (*Decls)[copy] = std::move(w);
+}
+
+void ASTCloner::noteCallArgs(const void *copy, const void *orig,
+                             const std::vector<Type *> &args,
+                             const std::vector<Type *> &owner) {
+  if (!Decls || (args.empty() && owner.empty()))
+    return;
+  auto it = Decls->find(orig);
+  if (it == Decls->end() && Subst.empty())
+    return;
+  WrittenDecl here;
+  for (const Type *a : args) {
+    here.Parts.push_back(describe(a));
+    here.NamesParam = here.NamesParam || here.Parts.back().NamesParam;
+  }
+  for (const Type *a : owner)
+    here.NamesParam = here.NamesParam || describe(a).NamesParam;
+  if (it == Decls->end()) {
+    (*Decls)[copy] = std::move(here);
+    return;
+  }
+  WrittenDecl w = it->second;
+  keepWritten(w, here);
+  (*Decls)[copy] = std::move(w);
 }
 
 void ASTCloner::noteTypeArgs(const ASTNode *node,
@@ -900,6 +969,7 @@ Expr *ASTCloner::cloneExpr(Expr *e) {
         std::move(typeArgs), std::move(ownerArgs));
     noteTypeArgs(copy, c->getTypeArgs());
     noteTypeArgs(copy, c->getOwnerTypeArgs(), /*owner=*/true);
+    noteCallArgs(copy, c, c->getTypeArgs(), c->getOwnerTypeArgs());
     return copy;
   }
   case ASTNode::NK_TernaryExpr: {

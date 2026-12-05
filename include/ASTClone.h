@@ -42,10 +42,18 @@ struct WrittenDecl {
   /// The one it is, a qualifier and an optional aside (`t: view T?`):
   /// interned; null where it is none.
   const std::string *Head = nullptr;
+  /// The same for the parts the annotation writes, a qualifier aside: a
+  /// tuple's elements (`p: (S, T)`), or an array's element, alone
+  /// (`xs: T[]`, with Array set).  None where it writes none: a type
+  /// parameter whose argument is a tuple has no parts.  For a call, its
+  /// written type arguments (`mk<T>(...)`).
+  std::vector<WrittenDecl> Parts;
+  bool Array = false;
 };
 /// By declaration of a copy: a parameter (its address in its function's or
 /// lambda's list), a VarDecl (a local or a field), or a LambdaExpr (its
-/// result).
+/// result); and by call of a copy written with type arguments, a CallExpr
+/// (NamesParam: whether one of them, or of its owner's, names one).
 using WrittenDeclMap = std::unordered_map<const void *, WrittenDecl>;
 
 // Clones a generic declaration into a concrete one.
@@ -119,9 +127,17 @@ private:
   /// Whether the type annotation @p ty names a type parameter the
   /// substitution replaces.
   bool namesParam(const Type *ty) const;
+  /// What the annotation @p ty writes with the type parameters the
+  /// substitution replaces, and its parts.
+  WrittenDecl describe(const Type *ty);
   /// Record what the annotation @p ty of the declaration @p orig writes,
   /// for its copy @p copy (recordWrittenDecls).
   void noteDecl(const void *copy, const void *orig, const Type *ty);
+  /// Record what the type arguments @p args and the owner's @p owner
+  /// written in the call @p orig write, for its copy @p copy.
+  void noteCallArgs(const void *copy, const void *orig,
+                    const std::vector<Type *> &args,
+                    const std::vector<Type *> &owner);
   /// The type parameter the annotation @p ty is, a qualifier and an
   /// optional aside: null where it is none.
   const std::string *headParam(const Type *ty);

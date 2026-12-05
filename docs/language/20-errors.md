@@ -1005,8 +1005,13 @@ rules keep a template's meaning the same in every instance:
     (`f: (int) -> T ! Base`, or `f = load` with `fn load(k: int) -> Sub ! Base`), or of a
     lambda's (`fn(j: int) -> Sub ! Base { ... }`);
   - a call through a bound, on a value the template writes with the type parameter (`t.again()`
-    with `t: T`): the trait's result type, written with the type parameter where it names
-    `Self` (`trait Again { view fn again() -> Self ! Base; }`);
+    with `t: T`; an element or a field written `T`, as `p.1` with `p: (Sub, T)`; an inferred
+    local of one; a template's result made from one, as `id(move t)` with `fn id<U>(u: U) ->
+    U`): the trait's result type, written with the type parameter where it names `Self`
+    (`trait Again { view fn again() -> Self ! Base; }`). A call on any other value is its own
+    method's, as in the template, though the value's type is the bounded argument in the
+    instance (`p.0.again()` at `T = Sub`); where the template writes that value neither way
+    (`pick(move t).again()` with `fn pick<U>(u: U) -> Sub`), no written type says;
   - an element of a tuple literal, or of a local one initialized: the element's (`p.0` with
     `p = (load(k), move t)`);
   - a subject whose whole type no type argument reaches is written as it is, so the template
@@ -1020,11 +1025,9 @@ rules keep a template's meaning the same in every instance:
     call (`mkF()(k)`) or of an element (`fs[0](k)`), and a lambda whose parameters and result
     are written without a type parameter, or whose result is inferred from such a value
     (`fn(j: int) => mk(j)`). A variable's annotation is read by what the template wrote, not
-    by the type it has in the instance. An element of a written tuple or array (`p.0` with
-    `p: (err::Status ! err::Status, T)`) and written type arguments (`mk<err::Status>(e)`) are
-    read by the spellings of the instance's type arguments, so the instance is sure of them
-    only where none of those is spelled in the subject's type: at `T = int`, not at
-    `T = err::Status`.
+    by the type it has in the instance, and so are an element of a written tuple or array
+    (`p.0` with `p: (err::Status ! err::Status, T)`, `xs[0].0` with `xs: (Sub, T)[1]`) and
+    written type arguments (`mk<err::Status>(e)`): at `T = err::Status` as at `T = int`.
 
   Where none says, the other arms do: a `!` arm of the type makes an unmarked one the value,
   an arm written with a type parameter makes it the error. Where nothing says, the instance is

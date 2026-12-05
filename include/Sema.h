@@ -3297,9 +3297,13 @@ private:
   ast::Type *throughBound(ast::Expr *e, ast::Type *ty);
   /// The requirement a method call @p call of an instance's body is made
   /// through (throughBound), its trait's name in @p trait; null where the
-  /// receiver's type is no bounded type argument with that method.
+  /// receiver's type is no bounded type argument with that method.  With
+  /// @p written, only where the template writes the receiver's type as that
+  /// type parameter (typeIsParam): a receiver it writes otherwise calls its
+  /// own method in the template, whatever its type in this instance.
   const ast::FuncDecl *boundRequirement(const ast::MethodCallExpr *call,
-                                        std::string *trait) const;
+                                        std::string *trait,
+                                        bool written = false) const;
   /// How rule 1 names the source of a covered expression: `'parseInt'`.
   std::string errorSource(const ast::Expr *e) const;
   /// The source a set value bound by `e: _` came from (its match's subject's
@@ -3419,9 +3423,23 @@ private:
   /// isInstanceArg).
   bool annotationNamesParam(const std::string &key) const;
   bool annotationIsParam(const std::string &key) const;
-  /// The type parameter the template writes @p e's type as, a variable's
-  /// annotation (`t: T`, `move t`): null where none.
+  /// The type parameter the template writes @p e's type as, a qualifier
+  /// and an optional aside: a variable's annotation (`t: T`, `move t`), an
+  /// element's or a field's (`p.1` with `p: (S, T)`, `self.t`), an inferred
+  /// local's initializer's, or a call of a template of this module whose
+  /// result is its parameter, inferred from an argument of one
+  /// (`id(move t)`); null where none.
   const std::string *typeIsParam(const ast::Expr *e) const;
+  /// By varKey: the inferred locals typeIsParam a type parameter, read from
+  /// their initializers (interned names).
+  std::unordered_map<std::string, const std::string *> VarHeadParam;
+  /// What the template writes for the part @p e, an element or a field of
+  /// a variable or of `self`'s field (`p.0`, `xs[i].1`, `self.h`): the
+  /// record of the variable's annotation (VarWritten) or of the field
+  /// (FieldWritten), followed down the elements as far as it writes them,
+  /// with @p whole set where that is to @p e itself; null where none is.
+  const ast::WrittenDecl *writtenPart(const ast::Expr *e,
+                                      bool *whole = nullptr) const;
   /// The type parameter the template's types make the success of the
   /// result @p e a value of, in every instance (a call of a template whose
   /// success is its parameter, inferred from a value of ours; a call

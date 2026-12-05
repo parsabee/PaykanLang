@@ -2431,6 +2431,97 @@ fn main() -> int {
             "Sub Sub Sub Sub Sub / Sub Sub Sub Sub Sub\n"
             "rest rest rest rest rest / rest rest rest rest rest\n"
             "rest rest rest rest rest / rest rest rest rest rest\n");
+  // A call goes through the bound only on a receiver the template writes
+  // as the bounded parameter.  An element written `Sub` of a parameter
+  // written with `T` (`p.0`, `q.0.0`), a template's call with written type
+  // arguments and `self` of a class that is no template call their own
+  // method at `T = Sub` as at `T = M`: the arm takes the value.  An element
+  // written `T`, a template's result made from a `T` and an inferred local
+  // of one go through the bound in both: the arm takes a raised `Sub`.
+  EXPECT_EQ(run(R"pkn(fn mk<T>(t: T, k: int) -> T ! Base {
+  if k == 0 { return t; }
+  if k == 1 { raise Sub(); }
+  raise Base();
+}
+fn sb(k: int) -> Sub ! Base { return mk(Sub(), k); }
+fn id<U>(u: U) -> U { return u; }
+trait Again { view fn again(k: int) -> Self ! Base; }
+class M is Again;
+impl M { view fn again(k: int) -> M ! Base { return mk(M(), k); } }
+impl Again for Sub;
+impl Sub { view fn again(k: int) -> Sub ! Base { return sb(k); } }
+class Own extn Base is Again {
+  view fn again(k: int) -> Own ! Base { return mk(Own(), k); }
+}
+impl Own {
+  view fn side<T is Again>(t: T, k: int) -> Str {
+    match self.again(k) {
+      x: Own { return "Own"; }
+      _ { return "rest"; }
+    }
+  }
+}
+class Hold<T is Again> {
+  t: T;
+  view fn side(k: int) -> Str {
+    match self.t.again(k) {
+      x: Sub { return "Sub"; }
+      _ { return "rest"; }
+    }
+  }
+}
+impl Hold<T> { fn __init__(t: T) { self.t = move t; } }
+fn fixed<T is Again>(p: (Sub, T), q: ((Sub, int), T), k: int) -> Str {
+  out = "";
+  match p.0.again(k) {
+    x: Sub { out = "Sub"; }
+    _ { out = "rest"; }
+  }
+  match q.0.0.again(k) {
+    x: Sub { out = out + " Sub"; }
+    _ { out = out + " rest"; }
+  }
+  match id<Sub>(Sub()).again(k) {
+    x: Sub { return out + " Sub"; }
+    _ { return out + " rest"; }
+  }
+}
+fn param<T is Again>(p: (Sub, T), t: T, w: T, k: int) -> Str {
+  out = "";
+  match p.1.again(k) {
+    x: Sub { out = "Sub"; }
+    _ { out = "rest"; }
+  }
+  match id(move t).again(k) {
+    x: Sub { out = out + " Sub"; }
+    _ { out = out + " rest"; }
+  }
+  v = move w;
+  match v.again(k) {
+    x: Sub { return out + " Sub"; }
+    _ { return out + " rest"; }
+  }
+}
+fn main() -> int {
+  for k in 0..3 {
+    io::println(fixed((Sub(), M()), ((Sub(), 1), M()), k) + " " +
+                Own().side(M(), k) + " / " +
+                fixed((Sub(), Sub()), ((Sub(), 1), Sub()), k) + " " +
+                Own().side(Own(), k));
+    io::println(param((Sub(), M()), M(), M(), k) + " " + Hold(M()).side(k) +
+                " / " + param((Sub(), Sub()), Sub(), Sub(), k) + " " +
+                Hold(Sub()).side(k));
+  }
+  return 0;
+}
+)pkn",
+                "receivers through a bound"),
+            "Sub Sub Sub Own / Sub Sub Sub Own\n"
+            "rest rest rest rest / rest rest rest rest\n"
+            "rest rest rest rest / rest rest rest rest\n"
+            "Sub Sub Sub Sub / Sub Sub Sub Sub\n"
+            "rest rest rest rest / rest rest rest rest\n"
+            "rest rest rest rest / rest rest rest rest\n");
 }
 
 TEST(ErrorResultCodeGen, AnErrorMovedOutOfAMatchOrATupleIsRaised) {
