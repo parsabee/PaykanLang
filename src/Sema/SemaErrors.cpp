@@ -2098,22 +2098,24 @@ bool Sema::instanceArmSides(ast::MatchStmt *node, ast::Type *subjectTy,
     if (!decided) {
       // Either side may be the template's: the advice gives both, the
       // arm's mode kept.
-      const std::string marked = markedArmText(arm, success);
       const std::vector<ast::Type *> &errors = ft->getErrorTypes();
-      const std::string what =
-          std::find(errors.begin(), errors.end(), success) != errors.end()
-              ? "is both the value and an error of '" + typeName(subjectTy) +
-                    "'"
-              : "is the value of '" + typeName(subjectTy) +
-                    "' and a subclass of its error '" +
-                    typeName(memberInto(success, errors)) + "'";
-      error(arm->getLocation(),
-            "'" + typeName(success) + "' " + what +
-                " in this instance, and the template's types do not say "
-                "which this arm takes: write '" +
-                marked +
-                "' if it takes the error, or add a '! e: " + typeName(success) +
-                "' arm for the error if it takes the value");
+      std::string msg = "'" + typeName(success) + "' ";
+      if (std::find(errors.begin(), errors.end(), success) != errors.end()) {
+        msg += "is both the value and an error of '";
+        msg += typeName(subjectTy);
+      } else {
+        msg += "is the value of '";
+        msg += typeName(subjectTy);
+        msg += "' and a subclass of its error '";
+        msg += typeName(memberInto(success, errors));
+      }
+      msg += "' in this instance, and the template's types do not say which "
+             "this arm takes: write '";
+      msg += markedArmText(arm, success);
+      msg += "' if it takes the error, or add a '! e: ";
+      msg += typeName(success);
+      msg += "' arm for the error if it takes the value";
+      error(arm->getLocation(), msg);
       ok = false;
     }
   }
