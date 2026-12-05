@@ -32,7 +32,6 @@
 
 #include <algorithm>
 #include <cctype>
-#include <optional>
 
 namespace paykan {
 namespace sema {
@@ -2079,9 +2078,12 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
   for (size_t index = 0; index < node->getArms().size(); ++index) {
     ast::MatchArm *arm = node->getArms()[index];
     arm->setTakesError(false);
-    // Set while what an unmarked error arm would report more is dropped.
-    std::optional<DiagEngine::Mark> unmarkedError;
-    unsigned unmarkedSuppressed = 0;
+    // The advice for an arm written for an error without its mark, held
+    // until the arm is checked as marked: reported only where that has no
+    // error of its own, which is the one reported then, so that the
+    // advice applied compiles.  The errors reported before the check.
+    std::string unmarkedAdvice;
+    unsigned errorsBeforeMarked = 0;
     if (seenWildcard) {
       error(arm->getLocation(),
             "unreachable arm: wildcard '_' must be the last arm");
@@ -2191,47 +2193,50 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
       };
       // An unmarked arm of a result takes its value, and a set value has
       // none: an arm naming an error that is not the value is the arm
-      // written for the error without its mark.  It is reported once, and
-      // read as marked, so the arm counts for the error it names and
-      // nothing else is reported of it.
-      if (armTy && !marked && (!ft || armTy != success))
+      // written for the error without its mark.  So is one naming the
+      // value's type after the value was taken, where it names errors
+      // left too: an error of the value's type, a strict subclass of one
+      // no arm above tests, or a set of errors some of which are left
+      // (`w: AB` on an `AB ! A | B`).  Either is read as marked, so the
+      // arm counts for the errors it names, and reported once.
+      if (armTy && !marked && (!ft || armTy != success)) {
         if (const std::string what = errorArmNames(armTy); !what.empty()) {
-          std::string msg = "'" + typeName(armTy) + "' ";
-          msg += what;
-          msg += " of '" + subjName;
-          msg += "', and an error arm starts with '!': write '";
-          msg += markedText() + "'";
-          error(arm->getLocation(), msg);
-          ok = false;
-          marked = true;
-          if (!Diags.isMuted()) {
-            unmarkedError = Diags.mute();
-            unmarkedSuppressed = SuppressedFollowOns;
-          }
+          unmarkedAdvice = "'" + typeName(armTy) + "' ";
+          unmarkedAdvice += what;
+          unmarkedAdvice += " of '" + subjName;
+          unmarkedAdvice += "', and an error arm starts with '!': write '";
+          unmarkedAdvice += markedText() + "'";
         }
+      } else if (armTy && !marked && ft && !successLeft) {
+        ast::Type *base = memberInto(armTy, members);
+        bool markable =
+            base && std::find(left.begin(), left.end(), base) != left.end() &&
+            (base == armTy ||
+             (std::find(exactTaken.begin(), exactTaken.end(), armTy) ==
+                  exactTaken.end() &&
+              !ast::cast<ast::ClassType>(armTy)->isAbstract()));
+        if (!base && namesErrors(armTy)) {
+          const std::vector<ast::Type *> named = errorsOf(armTy);
+          markable = std::any_of(named.begin(), named.end(), [&](auto *n) {
+            return std::find(left.begin(), left.end(), n) != left.end();
+          });
+        }
+        if (markable)
+          unmarkedAdvice = "unreachable arm: the '" + typeName(armTy) +
+                           "' arm above takes the value of '" + subjName +
+                           "': write '" + markedText() + "' for the error";
+      }
+      if (!unmarkedAdvice.empty()) {
+        ok = false;
+        marked = true;
+        errorsBeforeMarked = Diags.getErrorCount();
+      }
       if (!armTy) {
         ok = false;
       } else if (ft && armTy == success && !marked) {
         if (!successLeft) {
-          // The value is taken: an arm written for the error needs its mark
-          // (an error of the value's type, or a strict subclass of one no
-          // arm above tests).
-          ast::Type *base = memberInto(armTy, members);
-          const bool markable =
-              base && std::find(left.begin(), left.end(), base) != left.end() &&
-              (base == armTy ||
-               (std::find(exactTaken.begin(), exactTaken.end(), armTy) ==
-                    exactTaken.end() &&
-                !ast::cast<ast::ClassType>(armTy)->isAbstract()));
-          if (markable) {
-            error(arm->getLocation(),
-                  "unreachable arm: the '" + typeName(armTy) +
-                      "' arm above takes the value of '" + subjName +
-                      "': write '" + markedText() + "' for the error");
-            ok = false;
-          } else {
-            unreachable(armTy);
-          }
+          // The value is taken, and the arm names no error left.
+          unreachable(armTy);
         } else if (armTy == Ctx.getVoidTy() && arm->hasBinding()) {
           error(arm->getLocation(),
                 "a 'void' arm binds nothing: write the arm as 'void'");
@@ -2340,10 +2345,8 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
         ok = false;
       }
     }
-    if (unmarkedError) {
-      Diags.unmute(*unmarkedError);
-      SuppressedFollowOns = unmarkedSuppressed;
-    }
+    if (!unmarkedAdvice.empty() && Diags.getErrorCount() == errorsBeforeMarked)
+      error(arm->getLocation(), unmarkedAdvice);
     if (!visitArmBody(arm, subject))
       ok = false;
   }

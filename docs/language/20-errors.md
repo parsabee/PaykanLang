@@ -824,7 +824,9 @@ A `match` on a result, or on an error set value, is in **result mode**
   (`'A | B' is a set of errors of 'int ! A | B | C', ...: write '! e: AB'`, and for a strict
   subclass of a class error `'Sub' is a subclass of 'Base', an error of 'int ! Base', ...:
   write '! s: Sub'`). It is reported once and counts as the error arm it names: nothing else
-  is reported of it, and the `match` handles that error.
+  is reported of it, and the `match` handles that error. Where the arm, marked, has an error
+  of its own (unreachable after an arm of the same error, `inout` on a call), that error is
+  reported instead, since the advice applied would only bring it out.
 - **On an error set value every arm starts with `!`**, but `_` and `e: _`: the value holds
   an error, so each arm names one, `! e: NotFound { }`, `! e: FileErrors { }` or
   `! s: Sub { }`, the same one spelling as on a result. An arm without the mark is the error
@@ -866,7 +868,8 @@ A `match` on a result, or on an error set value, is in **result mode**
   arm on a subject that is neither a result nor a set's value is `a '!' arm takes an error of a
   result or an error set; on an 'Animal' drop the '!'`. On an `A ! A`, a second unmarked arm
   is `unreachable arm: the 'A' arm above takes the value of 'A ! A': write '! e: A' for the
-  error`, and an error left to no arm is `the 'match' on 'A ! A' does not handle the error
+  error`, and so is one on an `AB ! A | B` while errors of the set are left (`write '! w:
+  AB' for the error`), and an error left to no arm is `the 'match' on 'A ! A' does not handle the error
   'A': add a '! A' arm, or an 'e: _' or '_' arm`.
 
 ```pkn
@@ -1239,7 +1242,7 @@ cannot grow panics (`out of memory: ...`).
 | `'k' is immutable (a 'K ! A'; write 'mutable K ! A' to change it); it cannot be bound by 'inout' arm 'x'` (`... it cannot be passed to 'inout' parameter 'r'`) | an `inout` arm on a reference success, or an `inout` argument, of a result that is not `mutable` |
 | `'r' is immutable (a '(K ! A) ! B'; write '(mutable K ! A) ! B' to change it); it cannot be bound by 'inout' arm 'inner'` (`'(mutable K ! A)?'` for an optional result) | the same through a nested or an optional result, whose form is its innermost success's |
 | `'e' is immutable (an 'N' error, which takes no qualifier; move it into a 'mutable N' variable to change it)` | changing an error an arm owns |
-| `unreachable arm: the 'A' arm above takes the value of 'A ! A': write '! e: A' for the error` | a second unmarked arm naming a success type that is also an error, or a strict subclass of one (`Sub ! Base`) |
+| `unreachable arm: the 'A' arm above takes the value of 'A ! A': write '! e: A' for the error` | a second unmarked arm naming a success type that is also an error, a strict subclass of one (`Sub ! Base`), or a set of errors some of which are left (`AB ! A \| B`) |
 | `the 'match' on 'A ! A' does not handle the error 'A': add a '! A' arm, or an 'e: _' or '_' arm` (`... the value ('A') and the error 'A': add their arms ('A' and '! A'), ...`) | a `match` on a result whose value's type is an error too, leaving that error |
 | `'int' is the value of 'int ! A', not an error: drop the '!'` (`'void' is the success of '! A', ...`) | a `!` arm naming the success, where it names no error of the set |
 | `'B' is not an error of 'int ! A': a '!' arm names one of its errors` | a `!` arm naming another type, or a result |

@@ -2095,8 +2095,10 @@ fn main() -> int { return 0; }
   expectOk(check(program({"! a: A", "! B", "! e: AB", "! s: Sub",
                           "! e: inout A", "! a: A", "! e: err::Status"})));
   // Once per arm: the arm counts for the error it names, so the `match`
-  // handles every case, and an arm that would be unreachable marked is
-  // not reported again.
+  // handles every case.  An arm that has an error of its own marked has
+  // that error instead of the advice, which applied would only bring it
+  // out: a duplicate arm, a subclass after its base, an `inout` arm on a
+  // call, a qualifier on a binding.
   expectErrors(check(R"pkn(fn once(r: int ! A) -> int {
   match r {
     n: int { return n; }
@@ -2110,9 +2112,64 @@ fn again(r: int ! A) -> int {
     x: A { return 2; }
   }
 }
+fn f(k: int) -> int ! A | B {
+  if k == 1 { raise A(); }
+  return k;
+}
+fn g(k: int) -> int ! Base {
+  if k == 1 { raise Sub(); }
+  return k;
+}
+fn dup() { match f(0) { n: int { } ! A { } A { } ! B { } } }
+fn below() { match g(0) { n: int { } ! Base { } Sub { } } }
+fn call() { match f(1) { n: int { } e: inout A { } ! B { } } }
+fn part() {
+  r = f(1);
+  match r { n: int { } b: mutable B { } ! A { } }
+}
 fn main() -> int { return 0; }
 )pkn"),
-               {"write '! a: A'", "write '! x: A'"});
+               {"write '! a: A'",
+                "unreachable arm: the 'A' arm above already matches it",
+                "unreachable arm: the 'A' arm above already matches it",
+                "unreachable arm: the 'Base' arm above already matches it",
+                "'inout' arm 'e' needs a variable or a field to match on",
+                "its type is 'B', not 'mutable B'"});
+  // A second arm of the value's type that names errors left asks for the
+  // mark, a named set's too (`w: AB` on an `AB ! A | B`), and compiles
+  // applied; once the arm above takes them, it is unreachable.
+  auto second = [](const std::string &arm) {
+    std::string text = R"pkn(errors AB = A | B;
+fn q(k: int) -> AB ! A | B {
+  if k == 1 { raise B(); }
+  return A();
+}
+fn set() -> int {
+  match q(0) {
+    v: AB { return 1; }
+    ARM { return 2; }
+  }
+}
+fn main() -> int { return set(); }
+)pkn";
+    text.replace(text.find("ARM"), 3, arm);
+    return text;
+  };
+  expectErrors(check(second("w: AB")),
+               {"unreachable arm: the 'A | B' arm above takes the value of "
+                "'(A | B) ! A | B': write '! w: AB' for the error"});
+  expectOk(check(second("! w: AB")));
+  expectErrors(check(R"pkn(errors AB = A | B;
+fn q(k: int) -> AB ! A | B { return A(); }
+fn main() -> int {
+  match q(0) {
+    v: AB { return 1; }
+    ! e: AB { return 2; }
+    w: AB { return 3; }
+  }
+}
+)pkn"),
+               {"unreachable arm: the 'A | B' arm above already matches it"});
 }
 
 TEST(ErrorResult, EveryArmOnASetValueIsMarked) {
@@ -2191,8 +2248,9 @@ fn main() -> int {
        "'! x: A'"});
   expectOk(check(program({"! a: A", "! B", "! e2: AB", "! s: Sub", "! b: B",
                           "! a: inout A", "! x: A"})));
-  // Once per arm: an unmarked arm after the marked one of its error is not
-  // reported unreachable as well.  An arm naming no error says so.
+  // Once per arm: an unmarked arm after the marked one of its error has
+  // the error it has marked, unreachable, not the advice, which applied
+  // would only bring that out.  An arm naming no error says so.
   expectErrors(check(R"pkn(errors AB = A | B;
 fn other(e: AB) -> int {
   match e {
@@ -2215,7 +2273,7 @@ fn main() -> int { return 0; }
                 "is a '!' arm naming one of its errors",
                 "'C' is not an error of 'A | B': a '!' arm names one of its "
                 "errors",
-                "write '! x: A'",
+                "unreachable arm: the 'A' arm above already matches it",
                 "'void' is not an error of 'A | B': every arm on a set value "
                 "is a '!' arm naming one of its errors"});
 }
