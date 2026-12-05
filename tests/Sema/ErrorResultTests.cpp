@@ -2014,6 +2014,100 @@ fn main() -> int { return 0; }
                 "'Sub ! Base' carries it, and a '! Sub' arm matches it"});
 }
 
+TEST(ErrorResult, AnUnmarkedResultArmNamesNeitherSide) {
+  // A result is never an error, though it names some: an unmarked arm
+  // naming a result that is not the value is reported, as a marked one is.
+  // A result arm stays legal where it is the value: a nested result, an
+  // `e: _` that narrows to one and its own `match`, an optional result, and
+  // an instance whose value is a result.
+  expectOk(check(R"pkn(fn ib() -> int ! B { return 1; }
+fn nested() -> (int ! B) ! A { return ib(); }
+fn side<T>(r: T ! A) -> int {
+  match r {
+    v: T { return 1; }
+    a: A { return 2; }
+  }
+}
+fn main() -> int {
+  n = 0;
+  match nested() {
+    r: int ! B {
+      match r {
+        v: int { n = v; }
+        b: B { n = 2; }
+      }
+    }
+    a: A { n = 3; }
+  }
+  match fab() {
+    a: A { n = n + 1; }
+    e: _ {
+      match e {
+        v: int { n = n + v; }
+        b: B { n = n + 2; }
+      }
+    }
+  }
+  o: (int ! B)? = ib();
+  match o {
+    r: int ! B { n = n + 1; }
+    None { n = n + 2; }
+  }
+  return n + side(nested());
+}
+)pkn"));
+  // Each is reported once, with no other error after it.
+  expectErrors(check(R"pkn(errors AB = A | B;
+fn aab() -> A ! A | B { return A(); }
+fn vab() -> ! A | B { }
+fn one() -> int {
+  match aab() {
+    v: A { return 1; }
+    ! e: A { return 2; }
+    x: Str ! B { return 3; }
+  }
+}
+fn two() -> int {
+  match fab() {
+    n: int { return 1; }
+    x: ! B { return 2; }
+    _ { return 3; }
+  }
+}
+fn three() -> int {
+  match vab() {
+    void { return 1; }
+    x: Str ! B { return 2; }
+    _ { return 3; }
+  }
+}
+fn four(s: AB) -> int {
+  match s {
+    x: Str ! B { return 1; }
+    _ { return 2; }
+  }
+}
+fn five<T>(t: T) -> int {
+  match fab() {
+    n: int { return 1; }
+    x: T { return 2; }
+    _ { return 3; }
+  }
+}
+fn main() -> int { return one() + two() + three() + five<Str ! B>("s"); }
+)pkn"),
+               {"'Str ! B' is neither the value nor an error of 'A ! A | B': "
+                "an arm names the value type ('A') or one of its errors",
+                "'! B' is neither the value nor an error of 'int ! A | B': an "
+                "arm names the value type ('int') or one of its errors",
+                "'Str ! B' is neither the success nor an error of '! A | B': "
+                "an arm names 'void' (its success) or one of its errors",
+                "'Str ! B' is not an error of 'A | B'",
+                "'Str ! B' is neither the value nor an error of 'int ! A | "
+                "B': an arm names the value type ('int') or one of its "
+                "errors"});
+}
+
 TEST(ErrorResult, AnInstancesArmKeepsItsTemplatesSide) {
   // An arm the template writes with a type parameter takes the value; one
   // it writes without takes the error where the template writes the

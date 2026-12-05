@@ -2019,6 +2019,67 @@ fn main() -> int {
             "value\nerror Sub\nerror Base\nerror A\nerror B\n");
 }
 
+TEST(ErrorResultCodeGen, AResultArmIsTakenWhereItIsTheValue) {
+  // An arm naming a result is legal only where it is the value: the inner
+  // result of a nested one, the `int ! B` an `e: _` narrows to, an
+  // optional result's, an instance's `T`.  Each is taken.
+  EXPECT_EQ(run(R"pkn(fn ib(k: int) -> int ! B {
+  if k == 0 { return 5; }
+  raise B();
+}
+fn nested(k: int) -> (int ! B) ! A {
+  if k == 2 { raise A(); }
+  return ib(k);
+}
+fn flat(k: int) -> int ! A | B {
+  if k == 0 { return 1; }
+  if k == 1 { raise A(); }
+  raise B();
+}
+fn inner(r: view int ! B) -> Str {
+  match r {
+    n: int { return "value " + Str(n); }
+    b: B { return "inner " + b.message(); }
+  }
+}
+fn side<T>(r: T ! A) -> Str {
+  match r {
+    v: T { return "value"; }
+    a: A { return "error"; }
+  }
+}
+fn main() -> int {
+  for k in 0..3 {
+    match nested(k) {
+      r: int ! B { io::println("nested " + inner(r)); }
+      a: A { io::println("outer " + a.message()); }
+    }
+    match flat(k) {
+      a: A { io::println("flat A"); }
+      e: _ {
+        match e {
+          n: int { io::println("narrowed " + Str(n)); }
+          b: B { io::println("narrowed " + b.message()); }
+        }
+      }
+    }
+    o: (int ! B)? = None;
+    if k < 2 { o = ib(k); }
+    match o {
+      r: int ! B { io::println("optional " + inner(r)); }
+      None { io::println("optional none"); }
+    }
+    io::println(side(nested(k)));
+  }
+  return 0;
+}
+)pkn",
+                "result arms"),
+            "nested value 5\nnarrowed 1\noptional value 5\nvalue\n"
+            "nested inner B\nflat A\noptional inner B\nvalue\n"
+            "outer A\nnarrowed B\noptional none\nerror\n");
+}
+
 TEST(ErrorResultCodeGen, AnInstancesArmKeepsItsTemplatesSide) {
   // With `T = N`, `v: T` still takes the value and `e: N` the error.
   EXPECT_EQ(run(R"pkn(class N { n: int; }

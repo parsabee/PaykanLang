@@ -1011,7 +1011,7 @@ match f.readln() {
 | Non-exhaustive match | A `match` leaves cases uncovered where every path must produce a value |
 | `None` arm outside optional mode | A `None` literal arm on a non-optional subject |
 | Unreachable arm after the `T` arm | A type arm follows the `T` arm of an optional-mode `match` |
-| Not an error of the result | A result-mode arm names a type that is neither the success nor an error of the set: `'C' is not an error of 'int ! A \| B': an arm names the value type ('int') or one of its errors` |
+| Not an error of the result | A result-mode arm names a type that is neither the success nor an error of the set: `'C' is not an error of 'int ! A \| B': an arm names the value type ('int') or one of its errors`; for a result that is not the value, `'Str ! B' is neither the value nor an error of 'A ! A \| B': an arm names the value type ('A') or one of its errors` |
 | Unhandled case of a result | A result-mode `match` leaves the success or an error to no arm: `the 'match' on 'int ! A \| B' does not handle 'B': add a 'B' arm, or an 'e: _' or '_' arm` |
 | Error arm for the value | On a result whose value is also an error (`A ! A`), an unmarked arm takes the value, so a second one is `unreachable arm: the 'A' arm above takes the value of 'A ! A': write '! e: A' for the error`, and an unhandled error is `the 'match' on 'A ! A' does not handle the error 'A': add a '! A' arm, or an 'e: _' or '_' arm` |
 | `!` on the value's arm | A `!` arm names the success, which is not an error: `'int' is the value of 'int ! A', not an error: drop the '!'` (or `'void' is the success of '! A', ...`) |

@@ -2267,8 +2267,8 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
                   subjName + "', not an error: drop the '!'");
         ok = false;
       } else if (std::vector<ast::Type *> named = errorsOf(armTy);
-                 !(marked && ast::isa<ast::FallibleType>(armTy)) &&
-                 !named.empty() && unfitMembers(named, members).empty() &&
+                 !ast::isa<ast::FallibleType>(armTy) && !named.empty() &&
+                 unfitMembers(named, members).empty() &&
                  std::all_of(named.begin(), named.end(), [&](ast::Type *n) {
                    return std::find(members.begin(), members.end(), n) !=
                           members.end();
@@ -2306,8 +2306,14 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
           arm->setTakesError(true);
         }
       } else {
+        // A result is never an error, though it names errors: one that is
+        // not the value names neither side (`x: Str ! B` on `A ! A | B`).
+        const char *is = "not an error";
+        if (!marked && ft && ast::isa<ast::FallibleType>(armTy))
+          is = success == Ctx.getVoidTy() ? "neither the success nor an error"
+                                          : "neither the value nor an error";
         std::string msg =
-            "'" + typeName(armTy) + "' is not an error of '" + subjName + "'";
+            "'" + typeName(armTy) + "' is " + is + " of '" + subjName + "'";
         if (marked)
           msg += ": a '!' arm names one of its errors";
         else if (ft)
