@@ -2222,6 +2222,100 @@ TEST(Driver, AdviceInAnImportedTemplateIsCodeItsModuleCanWrite) {
   std::filesystem::remove_all(stdlib);
 }
 
+// A module's own instance of its template, which an importer uses too, reads
+// its fields as the template writes them at the importer, from the module's
+// source and from its module file alike: `self.h`, written `S ! A`, is the
+// value at `Hold<S>` as at `Hold<int>`, and `self.r`, written `T ! A`, the
+// error test at both (the importer's copy of `Hold<S>` had no record of its
+// fields and asked for a mark it cannot write).
+TEST(Driver, AnImportersCopyOfAModulesInstanceReadsItsFieldsAsWritten) {
+  REQUIRE_BACKEND();
+  auto dir = std::filesystem::temp_directory_path() /
+             ("drv_copied_fields_" + std::to_string(getpid()));
+  std::filesystem::remove_all(dir);
+  std::filesystem::create_directories(dir / "lib");
+  std::filesystem::create_directories(dir / "mods" / "lib");
+  std::filesystem::create_directories(dir / "app");
+  std::ofstream(dir / "lib" / "h.pkn") << R"pkn(class A is Raisable {
+  n: int;
+  view fn message() -> Str { return "A" + Str(self.n); }
+}
+impl A { fn __init__(n: int) { self.n = n; } }
+class S extn A;
+impl S { fn __init__(n: int) { __super__(n); } }
+fn mk<T>(t: T, k: int) -> T ! A {
+  if k == 0 { return t; }
+  if k == 1 { raise S(2); }
+  raise A(3);
+}
+fn mkS(k: int) -> S ! A { return mk(S(1), k); }
+class Hold<T> {
+  r: T ! A;
+  h: S ! A;
+  view fn sideR() -> Str {
+    match self.r {
+      x: S { return "S"; }
+      _ { return "-"; }
+    }
+  }
+  view fn sideH() -> Str {
+    match self.h {
+      x: S { return "S"; }
+      _ { return "-"; }
+    }
+  }
+}
+impl Hold<T> {
+  fn __init__(r: T ! A, h: S ! A) { self.r = move r; self.h = move h; }
+}
+struct Bx<U> {
+  u: U;
+  h: S ! A;
+}
+impl Bx<U> {
+  view fn sideH() -> Str {
+    match self.h {
+      x: S { return "S"; }
+      _ { return "-"; }
+    }
+  }
+}
+fn own(k: int) -> Str {
+  return Hold<S>(mk(S(1), k), mkS(k)).sideR() + Bx<S>(S(1), mkS(k)).sideH();
+}
+)pkn";
+  const std::string main = R"pkn(import ::io;
+import lib::h;
+fn main() -> int {
+  for k in 0..3 {
+    hi = h::Hold<int>(h::mk(7, k), h::mkS(k));
+    hs = h::Hold<h::S>(h::mk(h::S(1), k), h::mkS(k));
+    bi = h::Bx<int>(7, h::mkS(k));
+    bs = h::Bx<h::S>(h::S(1), h::mkS(k));
+    io::println(hi.sideH() + hs.sideH() + bi.sideH() + bs.sideH() + " " +
+                hi.sideR() + hs.sideR() + " " + h::own(k));
+  }
+  return 0;
+}
+)pkn";
+  std::ofstream(dir / "main.pkn") << main;
+  std::ofstream(dir / "app" / "main.pkn") << main;
+  const std::string paykan = paykanRun() + " --no-module-cache ";
+  auto made = run("cd " + dir.string() + " && " + paykan +
+                  "--emit-pkm --module-name=lib::h -o mods/lib/h.pkm "
+                  "lib/h.pkn 2>&1");
+  ASSERT_EQ(made.exitCode, 0) << made.out;
+  for (const std::string &cmd : {"cd " + dir.string() + " && " + paykan,
+                                 "cd " + (dir / "app").string() + " && " +
+                                     paykan + "--module-path=../mods "}) {
+    auto r = run(cmd + "main.pkn 2>&1");
+    EXPECT_EQ(r.exitCode, 0) << cmd << "\n" << r.out;
+    EXPECT_EQ(r.out, "SSSS -- -S\n---- SS S-\n---- -- --\n") << cmd << "\n"
+                                                             << r.out;
+  }
+  std::filesystem::remove_all(dir);
+}
+
 namespace {
 
 // The diagnostics of @p out of a kind ("error: ", "warning: ", "note: ").
