@@ -2340,6 +2340,139 @@ fn main() -> int { w = W(A()); return bump(w); }
   expectOk(check(inLocal("! a: inout A { a = A(); }\n    _ { }")));
 }
 
+TEST(ErrorResult, AnInstancesSubclassArmKeepsItsTemplatesSide) {
+  // An instance whose value is a strict subclass of an error (`Sub ! Base`
+  // at `T = Sub`) reads an unmarked `Sub` arm as its template does: the
+  // exact test of the error's class where the template writes the value
+  // with a type parameter (`r: T ! Base`, a field `r: T ! Base`), the
+  // value where it writes it without, and as the other arms say.
+  expectOk(check(R"pkn(fn mk<T>(t: T, k: int) -> T ! Base {
+  if k == 0 { return t; }
+  raise Sub();
+}
+fn sb(k: int) -> Sub ! Base {
+  if k == 0 { return Sub(); }
+  raise Sub();
+}
+fn param<T>(r: T ! Base) -> int {
+  match r {
+    s: Sub { return 1; }
+    _ { return 2; }
+  }
+}
+fn concrete<T>(x: T, k: int) -> int {
+  match sb(k) {
+    s: Sub { return 1; }
+    ! e: Sub { return 2; }
+    b: Base { return 3; }
+  }
+}
+fn withParam<T>(r: T ! Base) -> int {
+  match r {
+    v: T { return 1; }
+    s: Sub { return 2; }
+    b: Base { return 3; }
+  }
+}
+fn otherMarked<T>(t: T, k: int) -> int {
+  match mk(move t, k) {
+    s: Sub { return 1; }
+    ! e: Sub { return 2; }
+    _ { return 3; }
+  }
+}
+fn otherParam<T>(t: T, k: int) -> int {
+  match mk(move t, k) {
+    v: T { return 1; }
+    s: Sub { return 2; }
+    _ { return 3; }
+  }
+}
+fn marked<T>(t: T, k: int) -> int {
+  match mk(move t, k) {
+    ! s: Sub { return 1; }
+    _ { return 2; }
+  }
+}
+class Holder<T> {
+  r: T ! Base;
+  fn side() -> int {
+    match self.r {
+      s: Sub { return 1; }
+      _ { return 2; }
+    }
+  }
+}
+impl Holder<T> {
+  fn __init__(r: T ! Base) { self.r = move r; }
+}
+fn main() -> int {
+  n = param(mk(1, 0)) + param(sb(0)) + concrete(1, 0) + concrete(Sub(), 0);
+  n = n + withParam(mk(1, 0)) + withParam(sb(0)) + otherMarked(Sub(), 0);
+  n = n + otherParam(1, 0) + otherParam(Sub(), 0) + marked(1, 0);
+  n = n + marked(Sub(), 0);
+  return n + Holder(mk(1, 0)).side() + Holder(sb(0)).side();
+}
+)pkn"));
+  // Where no written type says, the instance asks for the mark, the arm's
+  // mode kept.
+  const std::string mk = R"pkn(fn mk<T>(t: T, k: int) -> T ! Base {
+  if k == 0 { return t; }
+  raise Sub();
+}
+)pkn";
+  const SemaResult r = check(mk + R"pkn(fn f<T>(t: T, k: int) -> int {
+  match mk(move t, k) {
+    s: Sub { return 1; }
+    _ { return 2; }
+  }
+}
+fn g<T>(t: T, k: int) -> int {
+  r = mk(move t, k);
+  match r {
+    s: inout Sub { s = Sub(); return 1; }
+    _ { return 2; }
+  }
+}
+fn main() -> int { return f(1, 0) + f(Sub(), 0) + g(Sub(), 0); }
+)pkn");
+  expectErrors(r, {"'Sub' is the value of 'Sub ! Base' and a subclass of its "
+                   "error 'Base' in this instance, and the template's types "
+                   "do not say which this arm takes: write '! s: Sub' if it "
+                   "takes the error, or add a '! e: Sub' arm for the error "
+                   "if it takes the value",
+                   "write '! s: inout Sub' if it takes the error, or add a "
+                   "'! e: Sub' arm for the error if it takes the value"});
+  EXPECT_NE(r.Diagnostics.find("in instantiation of 'f<Sub>'"),
+            std::string::npos)
+      << r.Diagnostics;
+  // Either advice compiles applied.
+  expectOk(check(mk + R"pkn(fn f<T>(t: T, k: int) -> int {
+  match mk(move t, k) {
+    ! s: Sub { return 1; }
+    _ { return 2; }
+  }
+}
+fn g<T>(t: T, k: int) -> int {
+  r = mk(move t, k);
+  match r {
+    ! s: inout Sub { s = Sub(); return 1; }
+    _ { return 2; }
+  }
+}
+fn main() -> int { return f(1, 0) + f(Sub(), 0) + g(Sub(), 0); }
+)pkn"));
+  expectOk(check(mk + R"pkn(fn f<T>(t: T, k: int) -> int {
+  match mk(move t, k) {
+    s: Sub { return 1; }
+    ! e: Sub { return 3; }
+    _ { return 2; }
+  }
+}
+fn main() -> int { return f(Sub(), 0); }
+)pkn"));
+}
+
 TEST(ErrorResult, InoutArmsBindEveryCaseOfAResult) {
   // An `inout` arm on a result or a set value goes back as its case,
   // whatever it binds: a class or struct error, a named set's value, a

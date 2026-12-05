@@ -3404,9 +3404,10 @@ private:
   /// result's success (VarWrittenSuccess).
   void declareParamWrittenSuccess(const ast::Param &p);
   /// Whether each arm of the result-mode @p node on @p subjectTy that names
-  /// a type both the value and an error, unmarked, takes the error: in an
-  /// instance, the side its template gives it.  An arm whose side the
-  /// template's types do not give is reported, and false is returned.
+  /// the value's type, unmarked, takes the error, where that type is an
+  /// error too or a strict subclass of one: in an instance, the side its
+  /// template gives it.  An arm whose side the template's types do not
+  /// give is reported, and false is returned.
   bool instanceArmSides(ast::MatchStmt *node, ast::Type *subjectTy,
                         std::vector<bool> &errorSide);
 

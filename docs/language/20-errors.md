@@ -980,13 +980,16 @@ rules keep a template's meaning the same in every instance:
   in every instance, even with an `S` whose `read()` declares fewer errors or none: its result
   converts to the trait's. The template's `try`, `match` and arms mean in every instance what
   they mean against the trait.
-- **An arm keeps the side the template gives it.** Where an instance makes an arm's type both
-  the value and an error of the subject (`fn f<T>(r: T ! err::Status)` with `T` an
-  `err::Status`), a `!` arm still takes the error, and an unmarked arm takes the side the
-  types the template writes give it: written with one of the template's type parameters
-  (`v: T`) it takes the value; written without one (`e: err::Status`) it takes the error where
-  the template writes the subject's value type with a type parameter, and the value where it
-  writes it without one (where the template's own subject is an `err::Status ! err::Status`).
+- **An arm keeps the side the template gives it.** No instance takes another side than its
+  template without an error. Where an instance makes an arm's type both the value and an
+  error of the subject (`fn f<T>(r: T ! err::Status)` with `T` an `err::Status`), or the value
+  and a strict subclass of an error (`fn f<T>(r: T ! Base)` with `T` a `Sub`, where the
+  template's `s: Sub { }` is the exact test of the error's class), a `!` arm still takes the
+  error, and an unmarked arm takes the side the types the template writes give it: written
+  with one of the template's type parameters (`v: T`) it takes the value; written without one
+  (`e: err::Status`, `s: Sub`) it takes the error where the template writes the subject's
+  value type with a type parameter, and the value where it writes it without one (where the
+  template's own subject is an `err::Status ! err::Status`, or a `Sub ! Base`).
   The subject's value type is read from what the template writes:
   - a parameter's or a local's annotation (an inferred local's initializer's), a field of
     `self`, and a call's or a method's result type where the template names the callee (a
@@ -1006,7 +1009,9 @@ rules keep a template's meaning the same in every instance:
   an error that asks for the mark, either way: `'Status' is both the value and an error of
   'Status ! Status' in this instance, and the template's types do not say which this arm
   takes: write '! e: Status' if it takes the error, or add a '! e: Status' arm for the error if
-  it takes the value`.
+  it takes the value` (for a subclass, `'Sub' is the value of 'Sub ! Base' and a subclass of
+  its error 'Base' in this instance, ...`), as `match mk(move t, k) { s: Sub { } _ { } }` with
+  `fn mk<T>(t: T, k: int) -> T ! Base` asks at `T = Sub`.
 
 ```pkn
 import ::io;
@@ -1191,7 +1196,7 @@ cannot grow panics (`out of memory: ...`).
 | `'int' is the value of 'int ! A', not an error: drop the '!'` (`'void' is the success of '! A', ...`) | a `!` arm naming the success, where it names no error of the set |
 | `'B' is not an error of 'int ! A': a '!' arm names one of its errors` | a `!` arm naming another type, or a result |
 | `a '!' arm takes an error of a result or an error set; on an 'Animal' drop the '!'` | a `!` arm in another mode |
-| `'A' is both the value and an error of 'A ! A' in this instance, and the template's types do not say which this arm takes: write '! e: A' if it takes the error, or add a '! e: A' arm for the error if it takes the value` | an unmarked arm of a template whose side no written type gives, in an instance that makes it both ([Generic code](#generic-code)) |
+| `'A' is both the value and an error of 'A ! A' in this instance, and the template's types do not say which this arm takes: write '! e: A' if it takes the error, or add a '! e: A' arm for the error if it takes the value` (`'Sub' is the value of 'Sub ! Base' and a subclass of its error 'Base' in this instance, ...`) | an unmarked arm of a template whose side no written type gives, in an instance that makes its type both, or the value and a strict subclass of an error ([Generic code](#generic-code)) |
 | `a 'void' arm binds nothing: write the arm as 'void'` | `v: void { }` |
 | `'e' would bind the success of '! A', which has no value: write the arm as '_'` | `e: _` with only the success of `! E` left |
 | `'e: _' binds what the arms above leave of a result or an error set; on an 'Obj' write '_', or name a type` | `e: _` in another mode |

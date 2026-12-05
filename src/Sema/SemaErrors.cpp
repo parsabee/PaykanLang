@@ -2074,8 +2074,9 @@ bool Sema::instanceArmSides(ast::MatchStmt *node, ast::Type *subjectTy,
     if (types[i] != success || arm->hasErrorMark() || arm->writtenWithParam())
       continue;
     // Written without a type parameter: the error where the template wrote
-    // the subject's success with one (`r: T ! Status`, `e: Status`), the
-    // value where it wrote it without (it is both in the template too).
+    // the subject's success with one (`r: T ! Status`, `e: Status`; or
+    // `r: T ! A`, `s: S`, the exact test of the error's class), the value
+    // where it wrote it without (it is the value in the template too).
     if (subject != WrittenSuccess::Unknown) {
       errorSide[i] = subject == WrittenSuccess::Param;
       continue;
@@ -2098,10 +2099,17 @@ bool Sema::instanceArmSides(ast::MatchStmt *node, ast::Type *subjectTy,
       // Either side may be the template's: the advice gives both, the
       // arm's mode kept.
       const std::string marked = markedArmText(arm, success);
+      const std::vector<ast::Type *> &errors = ft->getErrorTypes();
+      const std::string what =
+          std::find(errors.begin(), errors.end(), success) != errors.end()
+              ? "is both the value and an error of '" + typeName(subjectTy) +
+                    "'"
+              : "is the value of '" + typeName(subjectTy) +
+                    "' and a subclass of its error '" +
+                    typeName(memberInto(success, errors)) + "'";
       error(arm->getLocation(),
-            "'" + typeName(success) + "' is both the value and an error of '" +
-                typeName(subjectTy) +
-                "' in this instance, and the template's types do not say "
+            "'" + typeName(success) + "' " + what +
+                " in this instance, and the template's types do not say "
                 "which this arm takes: write '" +
                 marked +
                 "' if it takes the error, or add a '! e: " + typeName(success) +
@@ -2123,8 +2131,14 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
   // instance, an unmarked one takes the side its template gives it.
   const bool both =
       ft && std::find(members.begin(), members.end(), success) != members.end();
+  // Or a strict subclass of a class error (`S ! A`, `S` extending `A`): an
+  // unmarked arm naming it takes the value, where a template that wrote the
+  // success with a type parameter has the exact test of the error's class.
+  ast::Type *successBase = ft && !both ? memberInto(success, members) : nullptr;
+  const bool subclassOfError = successBase && successBase != success;
   std::vector<bool> errorSide(node->getArms().size(), false);
-  if (both && inInstanceCode() && !instanceArmSides(node, subjectTy, errorSide))
+  if ((both || subclassOfError) && inInstanceCode() &&
+      !instanceArmSides(node, subjectTy, errorSide))
     return false;
   // The cases no arm above took.
   bool successLeft = ft != nullptr;

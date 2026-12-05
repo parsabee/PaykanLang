@@ -2216,6 +2216,70 @@ fn main() -> int {
             "value N1, rest N2\nerror N2\n");
 }
 
+TEST(ErrorResultCodeGen, AnInstancesSubclassArmKeepsItsTemplatesSide) {
+  // At `T = Sub`, on a `Sub ! Base`, an unmarked `Sub` arm takes the side
+  // its template gives it: the exact test of a raised `Sub` where the
+  // template writes `r: T ! Base`, the value where it writes `Sub ! Base`,
+  // and the same as at `T = int` where an arm `v: T` takes the value.
+  EXPECT_EQ(run(R"pkn(fn mk<T>(t: T, k: int) -> T ! Base {
+  if k == 0 { return t; }
+  if k == 1 { raise Sub(); }
+  raise Base();
+}
+fn sb(k: int) -> Sub ! Base {
+  if k == 0 { return Sub(); }
+  if k == 1 { raise Sub(); }
+  raise Base();
+}
+fn param<T>(r: T ! Base) -> Str {
+  match r {
+    s: Sub { return "error Sub"; }
+    _ { return "rest"; }
+  }
+}
+fn concrete<T>(x: T, k: int) -> Str {
+  match sb(k) {
+    s: Sub { return "value"; }
+    ! e: Sub { return "error Sub"; }
+    b: Base { return "error Base"; }
+  }
+}
+fn otherParam<T>(t: T, k: int) -> Str {
+  match mk(move t, k) {
+    v: T { return "value"; }
+    s: Sub { return "error Sub"; }
+    _ { return "rest"; }
+  }
+}
+class Holder<T> {
+  r: T ! Base;
+  fn side() -> Str {
+    match self.r {
+      s: Sub { return "error Sub"; }
+      _ { return "rest"; }
+    }
+  }
+}
+impl Holder<T> {
+  fn __init__(r: T ! Base) { self.r = move r; }
+}
+fn main() -> int {
+  for k in 0..3 {
+    io::println(param(mk(1, k)) + ", " + param(sb(k)) + "; " +
+                concrete(1, k) + ", " + concrete(Sub(), k) + "; " +
+                otherParam(1, k) + ", " + otherParam(Sub(), k) + "; " +
+                Holder(mk(1, k)).side() + ", " + Holder(sb(k)).side());
+  }
+  return 0;
+}
+)pkn",
+                "instance subclass arms"),
+            "rest, rest; value, value; value, value; rest, rest\n"
+            "error Sub, error Sub; error Sub, error Sub; error Sub, error "
+            "Sub; error Sub, error Sub\n"
+            "rest, rest; error Base, error Base; rest, rest; rest, rest\n");
+}
+
 TEST(ErrorResultCodeGen, AnErrorMovedOutOfAMatchOrATupleIsRaised) {
   // The advice for a borrow returned into a result, applied: `match move`
   // owns the subject's error and raises it, and destructuring takes an
