@@ -1039,7 +1039,10 @@ rules keep a template's meaning the same in every instance:
   subclass, `'Sub' is the value of 'Sub ! Base' and a subclass of its error 'Base' in this
   instance, ...`), as `match mk(move t, k) { s: Sub { } _ { } }` with `fn mk<T>(t: T, k: int)
   -> T ! Base` asks at `T = Sub`. The value is a type parameter's where it is the value of a
-  template's call that its argument of that parameter gives (`mk(move t, k)`), of a call
+  template's call, a generic method's or `static fn`'s too, that its argument of that
+  parameter gives (`mk(move t, k)`), that a result whose value is one gives
+  (`pass(mk(move t, k))` with `fn pass<V>(r: V ! Base) -> V ! Base`), or that is written
+  with it (`bad<T>(k)`), of a call
   through a generic trait's bound (`t.make(k)` with `T is Mk<U>`, `trait Mk<U> { view fn
   make(k: int) -> U ! Base; }`: `U`'s), or of a local or an `e: _` binding of one. Where no
   one type parameter is bound to the value (`t.get()` at `T = W`), where no written type makes

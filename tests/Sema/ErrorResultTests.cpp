@@ -3059,6 +3059,71 @@ fn main() -> int {
                 "not say which this arm takes: write '! d: Deep' if it takes "
                 "the error\n"});
   expectOk(check(leftover("! s: Sub", "! d: Deep")));
+  // A template's call whose success is its parameter ties the value where
+  // that parameter is written as ours (`bad<T>(k)`), or inferred from a
+  // result whose value is ours, a generic method's and a generic `static
+  // fn`'s too (`h.pass(mk(move t, k))`): the value half is offered, and
+  // compiles applied.
+  auto tied = [](const std::string &arm) {
+    std::string text = R"pkn(fn mk<T>(t: T, k: int) -> T ! Base {
+  if k == 0 { return t; }
+  raise Sub();
+}
+fn bad<U>(k: int) -> U ! Base { raise Sub(); }
+fn pass<V>(r: V ! Base) -> V ! Base { return move r; }
+class H;
+impl H {
+  view fn pass<V>(r: V ! Base) -> V ! Base { return move r; }
+  static fn hand<V>(r: V ! Base) -> V ! Base { return move r; }
+}
+fn written<T>(t: T, k: int) -> int {
+  match bad<T>(k) {
+    ARM { return 1; }
+    _ { return 2; }
+  }
+}
+fn free<T>(t: T, k: int) -> int {
+  match pass(mk(move t, k)) {
+    ARM { return 1; }
+    _ { return 2; }
+  }
+}
+fn method<T>(t: T, k: int) -> int {
+  h: H = H();
+  match h.pass(mk(move t, k)) {
+    ARM { return 1; }
+    _ { return 2; }
+  }
+}
+fn handed<T>(t: T, k: int) -> int {
+  match H::hand(mk(move t, k)) {
+    ARM { return 1; }
+    _ { return 2; }
+  }
+}
+fn main() -> int {
+  n = written(1, 0) + written(Sub(), 0) + free(1, 0) + free(Sub(), 0);
+  return n + method(1, 0) + method(Sub(), 0) + handed(1, 0) +
+         handed(Sub(), 0);
+}
+)pkn";
+    for (size_t at = text.find("ARM"); at != std::string::npos;
+         at = text.find("ARM"))
+      text.replace(at, 3, arm);
+    return text;
+  };
+  const SemaResult t = check(tied("x: Sub"));
+  EXPECT_FALSE(t.Ok);
+  EXPECT_EQ(t.ErrorCount, 4u) << t.Diagnostics;
+  const std::string both = "write '! x: Sub' if it takes the error, or "
+                           "'x: T' if it takes the value";
+  size_t offered = 0;
+  for (size_t at = t.Diagnostics.find(both); at != std::string::npos;
+       at = t.Diagnostics.find(both, at + both.size()))
+    ++offered;
+  EXPECT_EQ(offered, 4u) << t.Diagnostics;
+  expectOk(check(tied("x: T")));
+  expectOk(check(tied("! x: Sub")));
 }
 
 TEST(ErrorResult, InoutArmsBindEveryCaseOfAResult) {

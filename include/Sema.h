@@ -3441,10 +3441,12 @@ private:
   const ast::WrittenDecl *writtenPart(const ast::Expr *e,
                                       bool *whole = nullptr) const;
   /// The type parameter the template's types make the success of the
-  /// result @p e a value of, in every instance (a call of a template whose
-  /// success is its parameter, inferred from a value of ours; a call
-  /// through a generic trait's bound; an inferred local or an `e: _`
-  /// binding of one): null where none does, or it is not known.
+  /// result @p e a value of, in every instance (a call of a template, a
+  /// generic method or a generic `static fn` whose success is its
+  /// parameter, written as ours or inferred from a value of ours or from a
+  /// result tied so; a call through a generic trait's bound; an inferred
+  /// local or an `e: _` binding of one): null where none does, or it is not
+  /// known.
   const std::string *successTiedTo(const ast::Expr *e) const;
   /// By varKey: the inferred locals and `e: _` bindings successTiedTo a
   /// type parameter, read from their initializers (interned names).

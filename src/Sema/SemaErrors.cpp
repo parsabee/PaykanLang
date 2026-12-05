@@ -2480,27 +2480,74 @@ const std::string *Sema::successTiedTo(const ast::Expr *e) const {
                        [&](const std::string *p) { return *p == *name; });
   };
   // A call of a template of this module whose result's success is one of
-  // its type parameters (`fn mk<U>(u: U, k: int) -> U ! A`), inferred from
-  // an argument that is a value of one of ours (`mk(move t, k)`).
+  // its type parameters (`fn mk<U>(u: U, k: int) -> U ! A`), or of a generic
+  // method or `static fn` (`h.pass(...)`, `H::pass(...)`): written as one of
+  // ours (`mk<T>(...)`), or inferred from an argument that is a value of one
+  // of ours (`mk(move t, k)`), or a result whose value is
+  // (`pass(mk(move t, k))` with `fn pass<V>(r: V ! A) -> V ! A`).
+  const ast::FuncDecl *fd = nullptr;
+  const ast::CallExpr *written = nullptr;
+  auto member = [&](const std::string &owner,
+                    const std::string &name) -> const ast::FuncDecl * {
+    auto of = MethodTemplates.find(owner);
+    if (of == MethodTemplates.end())
+      return nullptr;
+    auto it = of->second.find(name.substr(0, name.find('<')));
+    return it == of->second.end() ? nullptr : it->second.Fn;
+  };
   if (const auto *c = ast::dyn_cast<ast::CallExpr>(e)) {
     const std::string &name = c->getCalleeName();
-    const size_t open = name.find('<');
-    if (c->calleeIsValue() || c->hasTypeArgs() || open == std::string::npos)
+    const std::string owner(names::ownerTypeName(name));
+    const std::string own =
+        owner.size() < name.size() ? name.substr(owner.size() + 2) : name;
+    if (c->calleeIsValue() || c->hasOwnerTypeArgs() ||
+        (!c->hasTypeArgs() && own.find('<') == std::string::npos))
       return nullptr;
-    auto t = FuncTemplates.find(name.substr(0, open));
-    if (t == FuncTemplates.end())
+    if (owner.size() < name.size()) {
+      fd = member(owner, own);
+    } else if (auto t = FuncTemplates.find(name.substr(0, name.find('<')));
+               t != FuncTemplates.end()) {
+      fd = t->second;
+    }
+    if (!fd)
       return nullptr;
-    const ast::FuncDecl *fd = t->second;
+    if (c->hasTypeArgs())
+      written = c;
+  } else if (const auto *mc = ast::dyn_cast<ast::MethodCallExpr>(e);
+             mc && mc->getMethodName().find('<') != std::string::npos) {
+    if (!mc->getTypeArgs().empty())
+      return nullptr;
+    fd = member(ownerOf(mc->getReceiver()), mc->getMethodName());
+    if (!fd)
+      return nullptr;
+  }
+  if (fd) {
     const std::string *success = successOf(fd->getReturnType());
-    if (!isOneOf(success, fd->getTypeParams()))
+    const std::vector<const std::string *> &tps = fd->getTypeParams();
+    if (!isOneOf(success, tps))
       return nullptr;
+    if (written) {
+      const ast::WrittenDecl *w = writtenDecl(written);
+      for (size_t j = 0; w && j < tps.size() && j < w->Parts.size(); ++j)
+        if (*tps[j] == *success)
+          return w->Parts[j].Head;
+      return nullptr;
+    }
     const std::vector<ast::Param> &params = fd->getParams();
-    const std::vector<ast::Expr *> &args = c->getArguments();
-    for (size_t i = 0; i < params.size() && i < args.size(); ++i)
+    const std::vector<ast::Expr *> &args =
+        ast::isa<ast::CallExpr>(e)
+            ? ast::cast<ast::CallExpr>(e)->getArguments()
+            : ast::cast<ast::MethodCallExpr>(e)->getArguments();
+    for (size_t i = 0; i < params.size() && i < args.size(); ++i) {
       if (const std::string *p = named(params[i].ParamType);
           p && *p == *success)
         if (const std::string *ours = typeIsParam(args[i]))
           return ours;
+      if (const std::string *p = successOf(params[i].ParamType);
+          p && *p == *success)
+        if (const std::string *ours = successTiedTo(args[i]))
+          return ours;
+    }
     return nullptr;
   }
   // A call through a bound whose trait's requirement's success is one of
