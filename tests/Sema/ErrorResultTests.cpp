@@ -2863,6 +2863,38 @@ fn main() -> int {
                    "takes the value"});
   expectOk(check(program("! s: Sub", "! x: Sub", "! y: Sub")));
   expectOk(check(program("! s: Sub", "! x: Sub", "y: U")));
+  // An `inout` arm on a call is the arm's own error, on either side; an arm
+  // naming the subject's whole result is neither side; a second arm of the
+  // value's type repeats the first's advice, which is given once.
+  expectErrors(check(R"pkn(fn mk<T>(t: T, k: int) -> T ! Base {
+  if k == 0 { return t; }
+  raise Sub();
+}
+fn place<T>(t: T, k: int) -> int {
+  match mk(move t, k) {
+    s: inout Sub { return 1; }
+    _ { return 2; }
+  }
+}
+fn whole<T>(t: T, k: int) -> int {
+  match mk(move t, k) {
+    r: T ! Base { return 1; }
+    _ { return 2; }
+  }
+}
+fn twice<T>(t: T, k: int) -> int {
+  match mk(move t, k) {
+    s: Sub { return 1; }
+    u: Sub { return 2; }
+    _ { return 3; }
+  }
+}
+fn main() -> int { return place(Sub(), 0) + whole(1, 0) + twice(Sub(), 0); }
+)pkn"),
+               {"'inout' arm 's' needs a variable or a field to match on",
+                "'int ! Base' is the whole result, not its value or an error: "
+                "an arm names the value type ('int') or one of its errors",
+                subclass});
 }
 
 TEST(ErrorResult, InoutArmsBindEveryCaseOfAResult) {

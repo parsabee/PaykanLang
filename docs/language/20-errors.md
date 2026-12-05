@@ -841,8 +841,10 @@ A `match` on a result, or on an error set value, is in **result mode**
   unknown type. A result is never an error, though it names some: an arm naming one that is
   not the value is `'Str ! B' is neither the value nor an error of 'A ! A | B': an arm names
   the value type ('A') or one of its errors` (`'Str ! B' is neither the success nor an error
-  of '! A | B': ...` on a `! E`). A result arm names the value where the value is that
-  result: `r: int ! A { }` on an `(int ! A) ! B`, as on an `(int ! A)?` in optional mode.
+  of '! A | B': ...` on a `! E`); the subject's own type is `'int ! A' is the whole result,
+  not its value or an error: an arm names the value type ('int') or one of its errors`. A
+  result arm names the value where the value is that result: `r: int ! A { }` on an
+  `(int ! A) ! B`, as on an `(int ! A)?` in optional mode.
 - The mark goes only where an error can be: `! n: int` on an `int ! A` is `'int' is the value
   of 'int ! A', not an error: drop the '!'` (`'void' is the success of '! A', ...`). A success
   type that names errors of the set is read as them when marked: a strict subclass of a class
@@ -1040,7 +1042,8 @@ rules keep a template's meaning the same in every instance:
   one type parameter is bound to the value (`t.get()` at `T = W`), where no written type makes
   it that parameter's (`pick(move t, Sub(), k)` with `fn pick<U, V>(u: U, v: V, k: int) -> V !
   Base`, whose value is the `Sub` argument's; a field read through `o: Self`), or where an
-  `inout` arm's subject cannot be written, the advice names only the mark.
+  `inout` arm's subject cannot be written, the advice names only the mark. An `inout` arm on
+  a call is the error that it needs a variable or a field, on either side, and no advice.
 
   An arm written with another type parameter than the value's is read in each instance by
   its argument: in `fn g<T, U>(r: T ! Base, u: U)`, an arm `x: U { }` takes the value where
@@ -1220,7 +1223,7 @@ cannot grow panics (`out of memory: ...`).
 | `cannot store a 'shared A' in the raised error, a unique reference: a 'shared' reference is stored only as 'shared'` | raising a `shared` reference |
 | `the 'match' on 'int ! A \| B' does not handle 'B': add a 'B' arm, or an 'e: _' or '_' arm` | a `match` on a result that leaves a case |
 | `'C' is not an error of 'int ! A \| B': an arm names the value type ('int') or one of its errors` | an arm naming another type |
-| `'Str ! B' is neither the value nor an error of 'A ! A \| B': an arm names the value type ('A') or one of its errors` (`... neither the success nor an error of '! A \| B': an arm names 'void' (its success) ...`) | an unmarked arm naming a result that is not the value |
+| `'Str ! B' is neither the value nor an error of 'A ! A \| B': an arm names the value type ('A') or one of its errors` (`... neither the success nor an error of '! A \| B': an arm names 'void' (its success) ...`; `'int ! A' is the whole result, not its value or an error: ...` for the subject's own type) | an unmarked arm naming a result that is not the value |
 | `unreachable arm: the 'A' arm above already matches it`; `unreachable arm: the arms above match every value of 'int ! A'` | an arm after the cases it names are taken |
 | `'k' is immutable (a 'K ! A'; write 'mutable K ! A' to change it); it cannot be bound by 'inout' arm 'x'` (`... it cannot be passed to 'inout' parameter 'r'`) | an `inout` arm on a reference success, or an `inout` argument, of a result that is not `mutable` |
 | `'r' is immutable (a '(K ! A) ! B'; write '(mutable K ! A) ! B' to change it); it cannot be bound by 'inout' arm 'inner'` (`'(mutable K ! A)?'` for an optional result) | the same through a nested or an optional result, whose form is its innermost success's |

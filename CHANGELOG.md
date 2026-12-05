@@ -106,7 +106,8 @@ samples/concurrency/README.md.
   twice, or outside result mode is an error with the fix. An unmarked arm naming a result
   that is not the value, which named no case and was never taken, is an error too (`'Str !
   B' is neither the value nor an error of 'A ! A | B': an arm names the value type ('A')
-  or one of its errors`). The AST
+  or one of its errors`; `'int ! A' is the whole result, ...` for the subject's own type).
+  The AST
   interchange format marks an error arm with a trailing `(error)` (docs/plugins/ast-format.md),
   which a module's file carries in its templates; a text or a module without it reads as
   before. `pkfmt` writes `! e: T {`.

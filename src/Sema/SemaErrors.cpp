@@ -2453,10 +2453,17 @@ bool Sema::instanceArmSides(ast::MatchStmt *node, ast::Type *subjectTy,
       Diags.unmute(mark);
   }
   const WrittenSuccess subject = writtenSuccessSide(node->getSubject());
-  bool ok = true;
+  // An `inout` arm on what is no place: the arm itself is the error (its
+  // arm's check reports it), on either side.
+  const ast::Expr *subj = node->getSubject();
+  const bool place = ast::isa<ast::Identifier>(subj) ||
+                     ast::isa<ast::MemberAccessExpr>(subj) ||
+                     ast::isa<ast::SubscriptExpr>(subj) || isInoutResult(subj);
   for (size_t i = 0; i < arms.size(); ++i) {
     const ast::MatchArm *arm = arms[i];
     if (types[i] != success || arm->hasErrorMark() || arm->writtenWithParam())
+      continue;
+    if (arm->getMode() == ast::ParamMode::Inout && !place)
       continue;
     // Written without a type parameter: the error where the template wrote
     // the subject's success with one (`r: T ! Status`, `e: Status`; or
@@ -2518,11 +2525,12 @@ bool Sema::instanceArmSides(ast::MatchStmt *node, ast::Type *subjectTy,
         msg += valueArmText(arm, *param);
         msg += "' if it takes the value";
       }
+      // Once: an arm after it of the same type repeats it.
       error(arm->getLocation(), msg);
-      ok = false;
+      return false;
     }
   }
-  return ok;
+  return true;
 }
 
 bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
@@ -2732,12 +2740,20 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
       } else {
         // A result is never an error, though it names errors: one that is
         // not the value names neither side (`x: Str ! B` on `A ! A | B`).
+        // The subject's own type is the whole result (`x: T ! A` on a
+        // `T ! A`), which no arm names either.
+        const bool whole = !marked && ft && armTy == subjectTy;
         const char *is = "not an error";
-        if (!marked && ft && ast::isa<ast::FallibleType>(armTy))
+        if (whole)
+          is = success == Ctx.getVoidTy()
+                   ? "the whole result, not its success or an error"
+                   : "the whole result, not its value or an error";
+        else if (!marked && ft && ast::isa<ast::FallibleType>(armTy))
           is = success == Ctx.getVoidTy() ? "neither the success nor an error"
                                           : "neither the value nor an error";
-        std::string msg =
-            "'" + typeName(armTy) + "' is " + is + " of '" + subjName + "'";
+        std::string msg = "'" + typeName(armTy) + "' is " + is;
+        if (!whole)
+          msg += " of '" + subjName + "'";
         if (marked)
           msg += ": a '!' arm names one of its errors";
         else if (ft)
