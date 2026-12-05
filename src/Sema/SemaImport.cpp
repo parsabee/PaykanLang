@@ -2379,6 +2379,7 @@ void Sema::copyImportedInstance(ast::Type *type, ast::SourceLocation loc) {
   for (size_t i = 0; i < args.size(); ++i)
     subst[*params[i]] = args[i];
   ast::ASTCloner cloner(Ctx, std::move(subst), nullptr, /*foreign=*/true);
+  cloner.recordWrittenDecls(WrittenDecls);
   PendingInstantiation pending;
   if (structTmpl)
     pending.Struct =
@@ -2488,6 +2489,7 @@ bool Sema::copiedMethods(const ast::Decl *tmpl,
       for (size_t i = 0; i < args.size(); ++i)
         subst[*im->getTypeParams()[i]] = args[i];
       ast::ASTCloner cloner(Ctx, std::move(subst), nullptr, /*foreign=*/true);
+      cloner.recordWrittenDecls(WrittenDecls);
       for (ast::FuncDecl *fn :
            cloner.cloneImplDecl(im, typeName(type))->getMethods())
         if (!fn->isStatic()) // the module's function `Type::name`

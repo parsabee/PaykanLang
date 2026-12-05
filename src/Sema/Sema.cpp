@@ -7880,7 +7880,8 @@ bool Sema::visitVarDecl(ast::VarDecl *node) {
   if (!node->getType())
     node->setType(declTy);
   CurrentScope->declare(node->getName(), declTy);
-  noteWrittenSuccess(node->getName(), annotation, node->getInitExpr());
+  noteWrittenSuccess(node->getName(), annotation, node->getInitExpr(),
+                     annotation ? writtenDecl(node) : nullptr);
   CurrentScope->Quals[node->getName()] = qual;
   if (ast::isa<ast::TaskType>(declTy))
     TaskLocals[varKey(CurrentScope, node->getName())] = node->getLocation();
@@ -8554,7 +8555,8 @@ bool Sema::visitMatchStmt(ast::MatchStmt *node) {
                   "redeclaration of '" + arm->getBinding() + "' in match arm");
             ok = false;
           } else {
-            noteWrittenSuccess(arm->getBinding(), annotation, nullptr);
+            noteWrittenSuccess(arm->getBinding(), annotation, nullptr,
+                               writtenArm(arm));
           }
         }
       }
@@ -8723,7 +8725,8 @@ bool Sema::checkOptionalMatch(ast::MatchStmt *node,
                 "redeclaration of '" + arm->getBinding() + "' in match arm");
           ok = false;
         } else {
-          noteWrittenSuccess(arm->getBinding(), annotation, nullptr);
+          noteWrittenSuccess(arm->getBinding(), annotation, nullptr,
+                             writtenArm(arm));
         }
       }
     }

@@ -510,6 +510,71 @@ uint64_t ASTCloner::paramsNamed(const Type *ty) const {
   return named;
 }
 
+namespace {
+/// Whether the annotation @p ty names `Self`: in a generic class's method,
+/// the class with its type parameters (`Box<T>`).
+bool namesSelf(const Type *ty) {
+  if (!ty)
+    return false;
+  if (const auto *ct = dyn_cast<ClassType>(ty))
+    return ct->getName() == names::kSelfType;
+  if (const auto *at = dyn_cast<ArrayType>(ty))
+    return namesSelf(at->getElementType());
+  if (const auto *ft = dyn_cast<FixedArrayType>(ty))
+    return namesSelf(ft->getElementType());
+  if (const auto *ot = dyn_cast<OptionalType>(ty))
+    return namesSelf(ot->getInnerType());
+  if (const auto *at = dyn_cast<AtomicType>(ty))
+    return namesSelf(at->getInnerType());
+  if (const auto *tt = dyn_cast<TaskType>(ty))
+    return namesSelf(tt->getInnerType());
+  if (const auto *qt = dyn_cast<QualifiedType>(ty))
+    return namesSelf(qt->getInnerType());
+  if (const auto *gt = dyn_cast<GenericType>(ty))
+    return std::any_of(gt->getArgs().begin(), gt->getArgs().end(), namesSelf);
+  if (isa<StructType>(ty))
+    return false; // named, not built from its fields
+  if (const auto *tt = dyn_cast<TupleType>(ty))
+    return std::any_of(tt->getElementTypes().begin(),
+                       tt->getElementTypes().end(), namesSelf);
+  if (const auto *fnt = dyn_cast<FunctionType>(ty))
+    return namesSelf(fnt->getReturnType()) ||
+           std::any_of(fnt->getParamTypes().begin(), fnt->getParamTypes().end(),
+                       namesSelf);
+  if (const auto *ft = dyn_cast<FallibleType>(ty))
+    return namesSelf(ft->getSuccessType()) ||
+           std::any_of(ft->getErrorTypes().begin(), ft->getErrorTypes().end(),
+                       namesSelf);
+  return false;
+}
+} // namespace
+
+const std::string *ASTCloner::headParam(const Type *ty) {
+  if (const auto *qt = ty ? dyn_cast<QualifiedType>(ty) : nullptr)
+    ty = qt->getInnerType();
+  if (const auto *ot = ty ? dyn_cast<OptionalType>(ty) : nullptr)
+    ty = ot->getInnerType();
+  const auto *ct = ty ? dyn_cast<ClassType>(ty) : nullptr;
+  return ct && Subst.count(ct->getName()) ? &in(ct->getName()) : nullptr;
+}
+
+void ASTCloner::noteDecl(const void *copy, const void *orig, const Type *ty) {
+  // A declaration with no annotation takes its type elsewhere.
+  if (!Decls || !ty)
+    return;
+  // A copy of a copy: what the original writes stands (its parameters'
+  // arguments are in its type now), with what this substitution replaces.
+  auto it = Decls->find(orig);
+  if (it == Decls->end() && Subst.empty())
+    return;
+  WrittenDecl w = it != Decls->end() ? it->second : WrittenDecl{};
+  // `Self` names the class's parameters too.
+  w.NamesParam = w.NamesParam || namesParam(ty) || namesSelf(ty);
+  if (!w.Head)
+    w.Head = headParam(ty);
+  (*Decls)[copy] = w;
+}
+
 void ASTCloner::noteTypeArgs(const ASTNode *node,
                              const std::vector<Type *> &args, bool owner) {
   if (!Written || args.empty())
@@ -884,6 +949,11 @@ Expr *ASTCloner::cloneExpr(Expr *e) {
                                       cloneType(l->getReturnType()),
                                       cloneCompound(l->getBody()));
     copy->setInferredResult(l->hasInferredResult());
+    for (size_t i = 0; i < l->getParams().size(); ++i)
+      noteDecl(&copy->getParams()[i], &l->getParams()[i],
+               l->getParams()[i].ParamType);
+    if (l->getReturnType())
+      noteDecl(copy, l, l->getReturnType());
     return copy;
   }
   default:
@@ -930,6 +1000,8 @@ Stmt *ASTCloner::cloneStmt(Stmt *s) {
     nvd->setWeak(vd->isWeak());
     nvd->setMode(vd->getMode());
     nvd->setQualifier(vd->getQualifier());
+    if (vd->getType())
+      noteDecl(nvd, vd, vd->getType());
     return Ctx.make<DeclStmt>(loc, nvd);
   }
   case ASTNode::NK_ExprStmt:
@@ -1063,6 +1135,9 @@ FuncDecl *ASTCloner::cloneFuncDecl(FuncDecl *fn, const std::string &newName) {
   clone->setDerivedClone(fn->isDerivedClone());
   if (fn->isNative())
     clone->setNativeSymbol(in(fn->getNativeSymbol()));
+  for (size_t i = 0; i < fn->getParams().size(); ++i)
+    noteDecl(&clone->getParams()[i], &fn->getParams()[i],
+             fn->getParams()[i].ParamType);
   return clone;
 }
 
@@ -1073,6 +1148,7 @@ ClassDecl *ASTCloner::cloneClassDecl(ClassDecl *cd,
     fields.push_back(Ctx.make<VarDecl>(f->getLocation(), in(f->getName()),
                                        cloneType(f->getType()), nullptr));
     fields.back()->setWeak(f->isWeak());
+    noteDecl(fields.back(), f, f->getType());
   }
   std::vector<FuncDecl *> methods;
   for (auto *m : cd->getMethods())
@@ -1089,9 +1165,11 @@ ClassDecl *ASTCloner::cloneClassDecl(ClassDecl *cd,
 StructDecl *ASTCloner::cloneStructDecl(StructDecl *sd,
                                        const std::string &newName) {
   std::vector<VarDecl *> fields;
-  for (auto *f : sd->getFields())
+  for (auto *f : sd->getFields()) {
     fields.push_back(Ctx.make<VarDecl>(f->getLocation(), in(f->getName()),
                                        cloneType(f->getType()), nullptr));
+    noteDecl(fields.back(), f, f->getType());
+  }
   auto *out =
       Ctx.make<StructDecl>(sd->getLocation(), in(newName), std::move(fields));
   for (auto *m : sd->getMethods())

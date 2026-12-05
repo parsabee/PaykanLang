@@ -1002,17 +1002,27 @@ rules keep a template's meaning the same in every instance:
   - a call of a function value: the result type of its variable's annotation or initializer
     (`f: (int) -> T ! Base`, or `f = load` with `fn load(k: int) -> Sub ! Base`), or of a
     lambda's (`fn(j: int) -> Sub ! Base { ... }`);
-  - a call through a bound: the trait's result type, written with the type parameter where
-    it names `Self` (`trait Again { view fn again() -> Self ! Base; }`);
+  - a call through a bound, on a value the template writes with the type parameter (`t.again()`
+    with `t: T`): the trait's result type, written with the type parameter where it names
+    `Self` (`trait Again { view fn again() -> Self ! Base; }`);
   - an element of a tuple literal, or of a local one initialized: the element's (`p.0` with
     `p = (load(k), move t)`);
   - a subject whose whole type no type argument reaches is written as it is, so the template
     has `err::Status ! err::Status` too and an unmarked arm takes the value: `b.copy(0)` with a
-    local `b = mem::Buffer<err::Status>()`, a call of a function that is no template's, of
-    this module or another (`s::mk()`), and an element of a written tuple or array (`p.0` with
-    `p: (err::Status ! err::Status, T)`). The instance decides this by the spellings of its
-    type arguments, so it is sure only where none of them is spelled in the subject's type: at
-    `T = int`, not at `T = err::Status`.
+    local `b = mem::Buffer<err::Status>()`; a call of a function that is no template's, of
+    this module or another (`s::mk()`), or of a template whose arguments are such values
+    (`mk(Sub(), k)`, its type arguments inferred from them); a call on a variable or a field
+    of `self` the template writes without a type parameter, also where its class is the type
+    argument (`s.again(k)` with `s: Sub` at `T = Sub`); a literal, an
+    operator on such values, an array or a tuple literal of them and its elements, a call of a
+    call (`mkF()(k)`) or of an element (`fs[0](k)`), and a lambda whose parameters and result
+    are written without a type parameter, or whose result is inferred from such a value
+    (`fn(j: int) => mk(j)`). A variable's annotation is read by what the template wrote, not
+    by the type it has in the instance. An element of a written tuple or array (`p.0` with
+    `p: (err::Status ! err::Status, T)`) and written type arguments (`mk<err::Status>(e)`) are
+    read by the spellings of the instance's type arguments, so the instance is sure of them
+    only where none of those is spelled in the subject's type: at `T = int`, not at
+    `T = err::Status`.
 
   Where none says, the other arms do: a `!` arm of the type makes an unmarked one the value,
   an arm written with a type parameter makes it the error. Where nothing says, the instance is

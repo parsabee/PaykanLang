@@ -3345,10 +3345,12 @@ private:
   WrittenSuccess writtenSuccessSide(const ast::Expr *e) const;
   /// Whether the type of @p e, in an instance's code, is the same in every
   /// instance of its template: built from written types that name none of
-  /// its type parameters, through locals, fields, calls of functions that
-  /// are no template's (named, or as values) and methods that are none.  A
-  /// value reached through a type argument (`t.get()` with `t: T`) is not,
-  /// whatever its type.
+  /// its type parameters (WrittenDecls), through locals, fields, calls of
+  /// functions that are no template's (named, or as values) and methods
+  /// that are none, calls of templates whose arguments are (their type
+  /// arguments inferred from these), literals, operators, and lambdas whose
+  /// parameters and result are.  A value reached through a type argument
+  /// (`t.get()` with `t: T`) is not, whatever its type.
   bool asWritten(const ast::Expr *e) const;
   /// Whether the type @p ty spells one of the instance's type arguments
   /// (a written type made with a type parameter does); a null @p ty is
@@ -3390,8 +3392,36 @@ private:
   /// Record what the local @p name, declared here with the annotation
   /// @p annotation (or none, with the initializer @p init), writes for its
   /// result's success: in an instance's code only.
+  /// @p written is what its template wrote with a type parameter in the
+  /// annotation (WrittenDecls), null where that is not known.
   void noteWrittenSuccess(const std::string &name, const ast::Type *annotation,
-                          const ast::Expr *init);
+                          const ast::Expr *init,
+                          const ast::WrittenDecl *written = nullptr);
+  /// What the template of a copy's declaration @p decl wrote with a type
+  /// parameter in its annotation (WrittenDecls): null where not known.
+  const ast::WrittenDecl *writtenDecl(const void *decl) const;
+  /// The same for a match arm's type (MatchArm::writtenWithParam): null
+  /// where it names a type parameter, which one it is not being kept.
+  static const ast::WrittenDecl *writtenArm(const ast::MatchArm *arm);
+  /// By varKey: the same for the parameters and the locals written with a
+  /// type of an instance's code (VarAnnotation), where it is known.
+  std::unordered_map<std::string, ast::WrittenDecl> VarWritten;
+  /// By "Type.field": the same for the fields of an instance, and of a
+  /// class or struct that is none (which names no type parameter).
+  std::unordered_map<std::string, ast::WrittenDecl> FieldWritten;
+  /// Note what the field @p field of @p owner (@p instance: of an
+  /// instance) writes with a type parameter (FieldWritten).
+  void noteFieldWritten(const std::string &owner, const ast::VarDecl *field,
+                        bool instance);
+  /// Whether the annotation of the variable @p key (VarAnnotation) names a
+  /// type parameter of the template, and whether it is one: by
+  /// VarWritten, or else by its spelling (spellsInstanceArg,
+  /// isInstanceArg).
+  bool annotationNamesParam(const std::string &key) const;
+  bool annotationIsParam(const std::string &key) const;
+  /// By lambda of an instance's code: those whose type is the same in
+  /// every instance (asWritten), found when it is checked, in its scope.
+  std::unordered_set<const ast::LambdaExpr *> LambdasAsWritten;
   /// By varKey: what a parameter, a local or a match arm's binding of an
   /// instance's code writes for its result's success (noteWrittenSuccess);
   /// for a function value, its result's, read by a call of it.
@@ -4426,6 +4456,9 @@ private:
   /// Which type parameters the type arguments written in the copies of
   /// the instantiations name (ASTCloner::recordTypeArgs).
   ast::WrittenTypeArgMap WrittenTypeArgs;
+  /// What the type annotations of the copies' declarations write with
+  /// their templates' type parameters (ASTCloner::recordWrittenDecls).
+  ast::WrittenDeclMap WrittenDecls;
   /// The call whose owner type's arguments (CallExpr::getOwnerTypeArgs,
   /// #353) an instantiation is being requested with: writtenArgParams
   /// reads that list's record for it, and the function's own otherwise.

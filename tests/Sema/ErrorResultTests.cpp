@@ -2656,6 +2656,144 @@ fn main() -> int {
   return n + element(mk(1, 0)) + element(mk(Sub(), 0));
 }
 )pkn"));
+  // A subject the template writes without a type parameter is read so at
+  // every type argument, the argument's spelling aside: a call on a
+  // receiver written with the bounded argument's class (a parameter, an
+  // annotated local, a field of `self`), also on an `A ! A`; a template's
+  // call whose arguments are as written (`mk(Sub(), k)`, `id(sb(k))`); an
+  // element of an array or a nested tuple literal; a lambda whose result
+  // is inferred; a field of `self` of a class that is no template; a call
+  // of a call and of an element.  Each instance reads the arms as the
+  // function that is no template does.
+  expectOk(check(R"pkn(fn sb(k: int) -> Sub ! Base {
+  if k == 0 { return Sub(); }
+  raise Base();
+}
+fn mk<U>(u: U, k: int) -> U ! Base {
+  if k == 0 { return u; }
+  raise Base();
+}
+fn id<U>(u: U) -> U { return u; }
+fn mkF() -> (int) -> Sub ! Base { return sb; }
+trait Again {
+  view fn again(k: int) -> Self ! Base;
+  view fn twice(k: int) -> Self ! A;
+}
+class M is Again;
+impl M {
+  view fn again(k: int) -> M ! Base { return mk(M(), k); }
+  view fn twice(k: int) -> M ! A { raise A(); }
+}
+impl Again for Sub;
+impl Sub {
+  view fn again(k: int) -> Sub ! Base { return sb(k); }
+  view fn twice(k: int) -> Sub ! A { raise A(); }
+}
+impl Again for A;
+impl A {
+  view fn again(k: int) -> A ! Base { raise Base(); }
+  view fn twice(k: int) -> A ! A { return A(); }
+}
+class H;
+impl H { view fn get(k: int) -> Sub ! Base { return sb(k); } }
+class Hold<T is Again> {
+  t: T;
+  s: Sub;
+  h: H;
+  view fn viaField(k: int) -> int {
+    match self.s.again(k) {
+      x: Sub { return 1; }
+      _ { return 2; }
+    }
+  }
+  view fn plainField(k: int) -> int {
+    match self.h.get(k) {
+      x: Sub { return 1; }
+      ! b: Base { return 2; }
+    }
+  }
+}
+impl Hold<T> {
+  fn __init__(t: T) { self.t = move t; self.s = Sub(); self.h = H(); }
+}
+fn receiver<T is Again>(t: T, s: Sub, k: int) -> int {
+  match s.again(k) {
+    x: Sub { return 1; }
+    _ { return 2; }
+  }
+}
+fn annotated<T is Again>(t: T, k: int) -> int {
+  s: Sub = Sub();
+  match s.again(k) {
+    x: Sub { return 1; }
+    _ { return 2; }
+  }
+}
+fn both<T is Again>(t: T, a: A, k: int) -> int {
+  match a.twice(k) {
+    x: A { return 1; }
+    _ { return 2; }
+  }
+}
+fn generic<T>(t: T, k: int) -> int {
+  match mk(Sub(), k) {
+    s: Sub { return 1; }
+    ! b: Base { return 2; }
+  }
+}
+fn identity<T>(t: T, k: int) -> int {
+  match id(sb(k)) {
+    s: Sub { return 1; }
+    ! b: Base { return 2; }
+  }
+}
+fn array<T>(t: T, k: int) -> int {
+  rs = [sb(k)];
+  match rs[0] {
+    s: Sub { return 1; }
+    ! b: Base { return 2; }
+  }
+}
+fn tuple<T>(t: T, k: int) -> int {
+  p = ((sb(k), 1), 2);
+  match p.0.0 {
+    s: Sub { return 1; }
+    ! b: Base { return 2; }
+  }
+}
+fn lambda<T>(t: T, k: int) -> int {
+  f = fn(j: int) => sb(j);
+  match f(k) {
+    s: Sub { return 1; }
+    ! b: Base { return 2; }
+  }
+}
+fn callOfCall<T>(t: T, k: int) -> int {
+  match mkF()(k) {
+    s: Sub { return 1; }
+    ! b: Base { return 2; }
+  }
+}
+fn callOfElement<T>(t: T, k: int) -> int {
+  fs = [sb];
+  match fs[0](k) {
+    s: Sub { return 1; }
+    ! b: Base { return 2; }
+  }
+}
+fn main() -> int {
+  n = receiver(M(), Sub(), 0) + receiver(Sub(), Sub(), 0);
+  n = n + annotated(M(), 0) + annotated(Sub(), 0);
+  n = n + both(M(), A(), 0) + both(A(), A(), 0);
+  n = n + Hold(M()).viaField(0) + Hold(Sub()).viaField(0);
+  n = n + Hold(M()).plainField(0) + Hold(Sub()).plainField(0);
+  n = n + generic(1, 0) + generic(Sub(), 0) + identity(1, 0);
+  n = n + identity(Sub(), 0) + array(1, 0) + array(Sub(), 0);
+  n = n + tuple(1, 0) + tuple(Sub(), 0) + lambda(1, 0) + lambda(Sub(), 0);
+  n = n + callOfCall(1, 0) + callOfCall(Sub(), 0);
+  return n + callOfElement(1, 0) + callOfElement(Sub(), 0);
+}
+)pkn"));
 }
 
 TEST(ErrorResult, InoutArmsBindEveryCaseOfAResult) {

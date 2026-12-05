@@ -2371,6 +2371,66 @@ fn main() -> int {
             "Sub Sub Sub / Sub Sub Sub\n"
             "error Base error error error / error Base error error error; "
             "rest rest rest / rest rest rest\n");
+  // A receiver written with the bounded argument's class (a parameter, an
+  // annotated local, a field of `self`) calls that class's own method, so
+  // an unmarked `Sub` arm on it takes the value at `T = Sub` as at `T = M`;
+  // so does a template's call whose arguments are as written, and a
+  // lambda whose result is inferred.  A raised `Sub` goes to `_` in both.
+  EXPECT_EQ(run(R"pkn(fn mk<T>(t: T, k: int) -> T ! Base {
+  if k == 0 { return t; }
+  if k == 1 { raise Sub(); }
+  raise Base();
+}
+fn sb(k: int) -> Sub ! Base { return mk(Sub(), k); }
+trait Again { view fn again(k: int) -> Self ! Base; }
+class M is Again;
+impl M { view fn again(k: int) -> M ! Base { return mk(M(), k); } }
+impl Again for Sub;
+impl Sub { view fn again(k: int) -> Sub ! Base { return sb(k); } }
+class Hold<T is Again> {
+  t: T;
+  s: Sub;
+  view fn side(k: int) -> Str {
+    match self.s.again(k) {
+      x: Sub { return "Sub"; }
+      _ { return "rest"; }
+    }
+  }
+}
+impl Hold<T> { fn __init__(t: T) { self.t = move t; self.s = Sub(); } }
+fn concrete<T is Again>(t: T, s: Sub, k: int) -> Str {
+  out = "";
+  match s.again(k) {
+    x: Sub { out = "Sub"; }
+    _ { out = "rest"; }
+  }
+  a: Sub = Sub();
+  match a.again(k) {
+    x: Sub { out = out + " Sub"; }
+    _ { out = out + " rest"; }
+  }
+  match mk(Sub(), k) {
+    x: Sub { out = out + " Sub"; }
+    _ { out = out + " rest"; }
+  }
+  f = fn(j: int) => sb(j);
+  match f(k) {
+    x: Sub { out = out + " Sub"; }
+    _ { out = out + " rest"; }
+  }
+  return out + " " + Hold(move t).side(k);
+}
+fn main() -> int {
+  for k in 0..3 {
+    io::println(concrete(M(), Sub(), k) + " / " + concrete(Sub(), Sub(), k));
+  }
+  return 0;
+}
+)pkn",
+                "concrete receivers"),
+            "Sub Sub Sub Sub Sub / Sub Sub Sub Sub Sub\n"
+            "rest rest rest rest rest / rest rest rest rest rest\n"
+            "rest rest rest rest rest / rest rest rest rest rest\n");
 }
 
 TEST(ErrorResultCodeGen, AnErrorMovedOutOfAMatchOrATupleIsRaised) {

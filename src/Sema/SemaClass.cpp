@@ -579,6 +579,8 @@ bool Sema::populateClassType(ast::ClassDecl *cd, ast::ClassType *ct) {
     if (const WrittenSuccess w = writtenSuccessOf(field->getType());
         w != WrittenSuccess::Unknown)
       FieldWrittenSuccess[cd->getName() + "." + field->getName()] = w;
+    // And what it writes with a type parameter (asWritten).
+    noteFieldWritten(cd->getName(), field, info != nullptr);
     if (!fieldNames.insert(field->getName()).second) {
       error(field->getLocation(), "duplicate field '" + field->getName() +
                                       "' in class '" + cd->getName() + "'");
@@ -1743,6 +1745,7 @@ ast::ImplDecl *Sema::cloneImplFor(ast::ImplDecl *im,
     s[*im->getTypeParams()[i]] = args[i];
   ast::ASTCloner c(Ctx, std::move(s), nullptr, foreign);
   c.recordTypeArgs(WrittenTypeArgs, im->getTypeParams(), instName);
+  c.recordWrittenDecls(WrittenDecls);
   ast::ImplDecl *copy = c.cloneImplDecl(im, instName);
   ImplCopyOf[copy] = im;
   ImplsByClass[instName].push_back(copy);
@@ -2695,6 +2698,7 @@ Sema::instantiateMember(const FoundMethodTemplate &found,
   // (Its written type arguments are followed by its own parameters, which
   // are what its name is measured by: argumentNestings.)
   cloner.recordTypeArgs(WrittenTypeArgs, tmpl->getTypeParams(), instName);
+  cloner.recordWrittenDecls(WrittenDecls);
   ast::FuncDecl *clone =
       cloner.cloneFuncDecl(tmpl, isStatic ? instName : memberName);
   MemberInstanceOf[clone] = found.T;
@@ -3391,6 +3395,7 @@ ast::ClassType *Sema::instantiateClass(const std::string &name,
     subst[*tmpl->getTypeParams()[i]] = args[i];
   ast::ASTCloner cloner(Ctx, std::move(subst), nullptr, origin != nullptr);
   cloner.recordTypeArgs(WrittenTypeArgs, tmpl->getTypeParams(), instName);
+  cloner.recordWrittenDecls(WrittenDecls);
   ast::ClassDecl *clone = cloner.cloneClassDecl(tmpl, instName);
   // And its `impl` blocks, each by its own names for the type parameters.
   const InstantiationFrame request = frameAt(instName, loc);
@@ -3674,6 +3679,7 @@ std::string Sema::instantiateFunction(const std::string &name,
     subst[*tmpl->getTypeParams()[i]] = args[i];
   ast::ASTCloner cloner(Ctx, std::move(subst), nullptr, origin != nullptr);
   cloner.recordTypeArgs(WrittenTypeArgs, tmpl->getTypeParams(), instName);
+  cloner.recordWrittenDecls(WrittenDecls);
   ast::FuncDecl *clone = cloner.cloneFuncDecl(tmpl, instName);
   clone->setTypeArgs(args);
   if (tmpl->isNative()) {

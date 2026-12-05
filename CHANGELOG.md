@@ -92,11 +92,14 @@ samples/concurrency/README.md.
   their side in every instance: an arm written with a type parameter takes the value (an
   error set names none yet), an unmarked arm of a concrete type takes the error where the
   template wrote the value with a parameter, the value where no type argument reaches
-  the subject's type (a call of a function that is no template's, `b.copy(0)` on a
-  `mem::Buffer<err::Status>` local, an arm's binding written without one, a call of a
-  function value or through a bound, a tuple literal's element), and an arm whose side no
-  written type tells (as `t.get()` with `t: T`) is an error that offers the mark, or the
-  value named with the type parameter bound to it (`'e: T'`). The same holds where an
+  the subject's type (a call of a function that is no template's, or of a template on such
+  values, `b.copy(0)` on a `mem::Buffer<err::Status>` local, an arm's binding written
+  without one, a call of a function value or through a bound, a call on a variable written
+  with the class a type argument is, a literal, an array or a tuple literal's element, a
+  lambda), and an arm whose side no written type tells (as `t.get()` with `t: T`) is an
+  error that offers the mark, or the value named with the type parameter bound to it
+  (`'e: T'`). An instance reads a variable's annotation by what the
+  template wrote, not by the type it has there. The same holds where an
   instance makes the value a strict subclass of an error (`T ! Base` at `T = Sub`), so a
   template's `s: Sub` arm, the exact test of the error's class, no longer takes the value
   there. A `!` on a value (`! n: int` on `int ! A`), on a result (`! x: Str ! B`), on `_`,

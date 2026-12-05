@@ -31,6 +31,23 @@ struct WrittenTypeArgs {
 /// EnumValueExpr whose written type arguments they are.
 using WrittenTypeArgMap = std::unordered_map<const ASTNode *, WrittenTypeArgs>;
 
+/// What the type annotation of a copy's declaration writes with the type
+/// parameters the substitutions that made it replace
+/// (ASTCloner::recordWrittenDecls): an instance reads its annotations by
+/// these, where the types themselves cannot say (`s: S` and `t: T` are the
+/// same type at `T = S`).
+struct WrittenDecl {
+  /// It names one (`t: T`, `r: T ! E`, `xs: [T]`).
+  bool NamesParam = false;
+  /// The one it is, a qualifier and an optional aside (`t: view T?`):
+  /// interned; null where it is none.
+  const std::string *Head = nullptr;
+};
+/// By declaration of a copy: a parameter (its address in its function's or
+/// lambda's list), a VarDecl (a local or a field), or a LambdaExpr (its
+/// result).
+using WrittenDeclMap = std::unordered_map<const void *, WrittenDecl>;
+
 // Clones a generic declaration into a concrete one.
 //
 // Monomorphisation works on the AST: a class or function template is never
@@ -89,6 +106,8 @@ private:
   WrittenTypeArgMap *Written = nullptr;
   std::vector<const std::string *> WrittenParams;
   const std::string *WrittenCopy = nullptr;
+  /// Where recordWrittenDecls records (null: nowhere).
+  WrittenDeclMap *Decls = nullptr;
 
   /// @p s interned in this context (a no-op for a name already there).
   const std::string &in(const std::string &s) { return Ctx.intern(s); }
@@ -100,6 +119,12 @@ private:
   /// Whether the type annotation @p ty names a type parameter the
   /// substitution replaces.
   bool namesParam(const Type *ty) const;
+  /// Record what the annotation @p ty of the declaration @p orig writes,
+  /// for its copy @p copy (recordWrittenDecls).
+  void noteDecl(const void *copy, const void *orig, const Type *ty);
+  /// The type parameter the annotation @p ty is, a qualifier and an
+  /// optional aside: null where it is none.
+  const std::string *headParam(const Type *ty);
   /// Record the written type arguments @p args of @p node, a type
   /// application of the copy.
   void noteTypeArgs(const ASTNode *node, const std::vector<Type *> &args,
@@ -117,6 +142,12 @@ public:
   void recordTypeArgs(WrittenTypeArgMap &out,
                       const std::vector<const std::string *> &params,
                       const std::string &copy);
+
+  /// Record in @p out, for each declaration of the copies made from now on
+  /// (a parameter, a local, a field, a lambda's result), what its type
+  /// annotation writes with the type parameters the substitution replaces;
+  /// a copy of a copy keeps what its original's record says too.
+  void recordWrittenDecls(WrittenDeclMap &out) { Decls = &out; }
 
   /// Substitute type parameters inside @p ty.  Returns @p ty itself when
   /// nothing inside it changes.

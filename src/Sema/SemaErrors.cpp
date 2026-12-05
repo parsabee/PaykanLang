@@ -1766,9 +1766,47 @@ Sema::WrittenSuccess Sema::writtenSuccessOf(const ast::Type *annotation) const {
              : WrittenSuccess::Concrete;
 }
 
+const ast::WrittenDecl *Sema::writtenDecl(const void *decl) const {
+  auto it = decl ? WrittenDecls.find(decl) : WrittenDecls.end();
+  return it == WrittenDecls.end() ? nullptr : &it->second;
+}
+
+void Sema::noteFieldWritten(const std::string &owner, const ast::VarDecl *field,
+                            bool instance) {
+  const std::string key = owner + "." + field->getName();
+  if (const ast::WrittenDecl *w = writtenDecl(field))
+    FieldWritten[key] = *w;
+  else if (!instance)
+    FieldWritten[key] = ast::WrittenDecl{}; // no template, no parameter
+  else
+    FieldWritten.erase(key);
+}
+
+const ast::WrittenDecl *Sema::writtenArm(const ast::MatchArm *arm) {
+  // An arm written with a type parameter names one; which, if it is one,
+  // is not kept.
+  static const ast::WrittenDecl none{};
+  return arm->writtenWithParam() ? nullptr : &none;
+}
+
+bool Sema::annotationNamesParam(const std::string &key) const {
+  if (auto it = VarWritten.find(key); it != VarWritten.end())
+    return it->second.NamesParam;
+  auto it = VarAnnotation.find(key);
+  return it == VarAnnotation.end() || spellsInstanceArg(it->second);
+}
+
+bool Sema::annotationIsParam(const std::string &key) const {
+  if (auto it = VarWritten.find(key); it != VarWritten.end())
+    return it->second.Head != nullptr;
+  auto it = VarAnnotation.find(key);
+  return it == VarAnnotation.end() || isInstanceArg(it->second);
+}
+
 void Sema::noteWrittenSuccess(const std::string &name,
                               const ast::Type *annotation,
-                              const ast::Expr *init) {
+                              const ast::Expr *init,
+                              const ast::WrittenDecl *written) {
   if (!inInstanceCode())
     return;
   const WrittenSuccess side = annotation ? writtenSuccessOf(annotation)
@@ -1784,8 +1822,11 @@ void Sema::noteWrittenSuccess(const std::string &name,
   VarAsWritten.erase(key);
   VarHeadWritten.erase(key);
   VarElementSides.erase(key);
+  VarWritten.erase(key);
   if (annotation) {
     VarAnnotation[key] = annotation;
+    if (written)
+      VarWritten[key] = *written;
     return;
   }
   // A tuple literal's elements, read now, in the scope they are in.
@@ -1824,6 +1865,10 @@ void Sema::declareParamWrittenSuccess(const ast::Param &p) {
     VarAnnotation[key] = p.ParamType;
   else
     VarAnnotation.erase(key);
+  if (const ast::WrittenDecl *w = p.ParamType ? writtenDecl(&p) : nullptr)
+    VarWritten[key] = *w;
+  else
+    VarWritten.erase(key);
 }
 
 bool Sema::partOfWritten(const ast::Expr *e) const {
@@ -1914,8 +1959,8 @@ bool Sema::headWritten(const ast::Expr *e) const {
     if (id->getName() == names::kSelf)
       return true;
     const std::string key = varKey(id->getName());
-    if (auto it = VarAnnotation.find(key); it != VarAnnotation.end())
-      return !isInstanceArg(it->second);
+    if (VarAnnotation.count(key))
+      return !annotationIsParam(key);
     return VarHeadWritten.count(key) != 0;
   }
   return asWritten(e);
@@ -1954,82 +1999,184 @@ bool Sema::spellsInstanceArg(const ast::Type *ty) const {
   return spells;
 }
 
-bool Sema::asWritten(const ast::Expr *e) const {
-  // A loop, not a recursion: a chain of any length costs no stack.  An
-  // element that is a part of a written type makes the elements around it
-  // parts too, so a run of elements is asked about once, at its outside.
-  bool inElements = false;
-  for (;;) {
-    if (!e)
-      return false;
-    if (const auto *id = ast::dyn_cast<ast::Identifier>(e)) {
-      if (id->getName() == names::kSelf)
-        return !spellsInstanceArg(id->getResolvedType());
-      // A function named as a value: one that is no template's instance.
-      if (id->isFunctionRef())
-        return id->getFunctionRef().find('<') == std::string::npos &&
-               lookupFunction(id->getFunctionRef()) != nullptr;
-      const std::string key = varKey(id->getName());
-      if (auto it = VarAnnotation.find(key); it != VarAnnotation.end())
-        return !spellsInstanceArg(it->second);
-      return VarAsWritten.count(key) != 0;
-    }
-    if (const auto *u = ast::dyn_cast<ast::UnaryExpr>(e);
-        u && u->getOpcode() == ast::UnaryOpcode::Move) {
-      e = u->getOperand();
-      continue;
-    }
-    // A field or a method of a value whose type is fixed: fixed, unless the
-    // method has type parameters of its own (`m<int>`, inferred).
-    if (const auto *m = ast::dyn_cast<ast::MemberAccessExpr>(e)) {
-      inElements = false;
-      e = m->getReceiver();
-      continue;
-    }
-    if (const auto *m = ast::dyn_cast<ast::MethodCallExpr>(e)) {
-      if (m->getMethodName().find('<') != std::string::npos)
+bool Sema::asWritten(const ast::Expr *root) const {
+  // A worklist, not a recursion: a chain or a nesting of any length costs
+  // no stack.  Each expression on it must be as written: a chain is
+  // followed in place, and the operands, arguments or elements whose types
+  // decide an expression's are put on it.  An element that is a part of a
+  // written type makes the elements around it parts too, so a run of
+  // elements is asked about once, at its outside.
+  std::vector<std::pair<const ast::Expr *, bool>> work{{root, false}};
+  auto pushAll = [&](const std::vector<ast::Expr *> &es) {
+    for (const ast::Expr *x : es)
+      work.emplace_back(x, false);
+  };
+  while (!work.empty()) {
+    auto [e, inElements] = work.back();
+    work.pop_back();
+    for (bool follow = true; follow;) {
+      follow = false;
+      if (!e)
         return false;
-      inElements = false;
-      e = m->getReceiver();
-      continue;
-    }
-    // An element: of a value whose type is fixed, or a part of a written
-    // type that names no type parameter.
-    if (ast::isa<ast::TupleIndexExpr>(e) || ast::isa<ast::SubscriptExpr>(e)) {
-      if (!inElements && partOfWritten(e) &&
-          !spellsInstanceArg(e->getResolvedType()))
-        return true;
-      inElements = true;
-      e = ast::isa<ast::TupleIndexExpr>(e)
-              ? ast::cast<ast::TupleIndexExpr>(e)->getTuple()
-              : ast::cast<ast::SubscriptExpr>(e)->getArray();
-      continue;
-    }
-    if (const auto *c = ast::dyn_cast<ast::CallExpr>(e)) {
-      // A function value's call: of a variable whose type is fixed.
-      if (c->calleeIsValue()) {
-        const std::string key = varKey(c->getCalleeName());
-        if (auto it = VarAnnotation.find(key); it != VarAnnotation.end())
-          return !spellsInstanceArg(it->second);
-        return VarAsWritten.count(key) != 0;
+      if (const auto *id = ast::dyn_cast<ast::Identifier>(e)) {
+        bool fixed = false;
+        if (id->getName() == names::kSelf) {
+          fixed = !spellsInstanceArg(id->getResolvedType());
+        } else if (id->isFunctionRef()) {
+          // A function named as a value: one that is no template's
+          // instance.
+          fixed = id->getFunctionRef().find('<') == std::string::npos &&
+                  lookupFunction(id->getFunctionRef()) != nullptr;
+        } else {
+          const std::string key = varKey(id->getName());
+          fixed = VarAnnotation.count(key) ? !annotationNamesParam(key)
+                                           : VarAsWritten.count(key) != 0;
+        }
+        if (!fixed)
+          return false;
+        break;
       }
-      // Type arguments written without a type parameter
-      // (`Buffer<Status>()`).
-      if (c->hasTypeArgs() || c->hasOwnerTypeArgs()) {
-        auto plain = [&](const std::vector<ast::Type *> &args) {
-          return std::none_of(args.begin(), args.end(), [&](ast::Type *t) {
-            return spellsInstanceArg(t);
-          });
-        };
-        return plain(c->getTypeArgs()) && plain(c->getOwnerTypeArgs());
+      // A literal's type is its own (`none` takes its context's).
+      if (ast::isa<ast::IntegerLiteral>(e) || ast::isa<ast::FloatLiteral>(e) ||
+          ast::isa<ast::BoolLiteral>(e) || ast::isa<ast::CharLiteral>(e) ||
+          ast::isa<ast::StringLiteral>(e))
+        break;
+      if (const auto *u = ast::dyn_cast<ast::UnaryExpr>(e)) {
+        if (u->getOpcode() == ast::UnaryOpcode::Await)
+          return false;
+        e = u->getOperand();
+        follow = true;
+        continue;
       }
-      // A function that is no template's instance: inferred ones are named
-      // with their arguments (`first<int>`).
-      return c->getCalleeName().find('<') == std::string::npos &&
-             lookupFunction(c->getCalleeName()) != nullptr;
+      // An operator's result: its operands' types decide it.
+      if (const auto *b = ast::dyn_cast<ast::BinaryExpr>(e)) {
+        work.emplace_back(b->getRHS(), false);
+        e = b->getLHS();
+        inElements = false;
+        follow = true;
+        continue;
+      }
+      // A conditional's branches, a `try`'s operand.
+      if (const auto *t = ast::dyn_cast<ast::TernaryExpr>(e)) {
+        work.emplace_back(t->getFalseExpr(), false);
+        e = t->getTrueExpr();
+        inElements = false;
+        follow = true;
+        continue;
+      }
+      if (const auto *t = ast::dyn_cast<ast::TryExpr>(e)) {
+        e = t->getOperand();
+        inElements = false;
+        follow = true;
+        continue;
+      }
+      // A field or a method of a value whose type is fixed: fixed, unless the
+      // method has type parameters of its own (`m<int>`, inferred).  A field
+      // its class writes without a type parameter, of a variable whose
+      // class the template names (`self.h`, `b.s` with `b: Box<T>`): fixed.
+      if (const auto *m = ast::dyn_cast<ast::MemberAccessExpr>(e)) {
+        if (ast::isa<ast::Identifier>(m->getReceiver()) &&
+            headWritten(m->getReceiver())) {
+          ast::Type *recv = m->getReceiver()->getResolvedType();
+          if (const auto *qt =
+                  recv ? ast::dyn_cast<ast::QualifiedType>(recv) : nullptr)
+            recv = qt->getInnerType();
+          std::string owner;
+          if (const auto *ct =
+                  recv ? ast::dyn_cast<ast::ClassType>(recv) : nullptr)
+            owner = ct->getName();
+          else if (const auto *st =
+                       recv ? ast::dyn_cast<ast::StructType>(recv) : nullptr)
+            owner = st->getName();
+          if (auto it = FieldWritten.find(owner + "." + m->getFieldName());
+              it != FieldWritten.end() && !it->second.NamesParam)
+            break;
+        }
+        inElements = false;
+        e = m->getReceiver();
+        follow = true;
+        continue;
+      }
+      if (const auto *m = ast::dyn_cast<ast::MethodCallExpr>(e)) {
+        if (m->getMethodName().find('<') != std::string::npos)
+          return false;
+        inElements = false;
+        e = m->getReceiver();
+        follow = true;
+        continue;
+      }
+      // An element: of a value whose type is fixed, or a part of a written
+      // type that names no type parameter.
+      if (ast::isa<ast::TupleIndexExpr>(e) || ast::isa<ast::SubscriptExpr>(e)) {
+        if (!inElements && partOfWritten(e) &&
+            !spellsInstanceArg(e->getResolvedType()))
+          break;
+        inElements = true;
+        e = ast::isa<ast::TupleIndexExpr>(e)
+                ? ast::cast<ast::TupleIndexExpr>(e)->getTuple()
+                : ast::cast<ast::SubscriptExpr>(e)->getArray();
+        follow = true;
+        continue;
+      }
+      // A literal of elements that are each fixed.
+      if (const auto *t = ast::dyn_cast<ast::TupleLiteralExpr>(e)) {
+        pushAll(t->getElements());
+        break;
+      }
+      if (const auto *a = ast::dyn_cast<ast::ArrayLiteralExpr>(e)) {
+        if (a->isEmpty())
+          return false;
+        pushAll(a->getElements());
+        break;
+      }
+      // A lambda whose parameters and result are (found when it was
+      // checked).
+      if (const auto *l = ast::dyn_cast<ast::LambdaExpr>(e)) {
+        if (!LambdasAsWritten.count(l))
+          return false;
+        break;
+      }
+      // A call of a function value whose type is fixed.
+      if (const auto *v = ast::dyn_cast<ast::CallValueExpr>(e)) {
+        inElements = false;
+        e = v->getCallee();
+        follow = true;
+        continue;
+      }
+      if (const auto *c = ast::dyn_cast<ast::CallExpr>(e)) {
+        // A function value's call: of a variable whose type is fixed.
+        if (c->calleeIsValue()) {
+          const std::string key = varKey(c->getCalleeName());
+          if (!(VarAnnotation.count(key) ? !annotationNamesParam(key)
+                                         : VarAsWritten.count(key) != 0))
+            return false;
+          break;
+        }
+        // Type arguments written without a type parameter
+        // (`Buffer<Status>()`).
+        if (c->hasTypeArgs() || c->hasOwnerTypeArgs()) {
+          auto plain = [&](const std::vector<ast::Type *> &args) {
+            return std::none_of(args.begin(), args.end(), [&](ast::Type *t) {
+              return spellsInstanceArg(t);
+            });
+          };
+          if (!plain(c->getTypeArgs()) || !plain(c->getOwnerTypeArgs()))
+            return false;
+          break;
+        }
+        if (lookupFunction(c->getCalleeName()) == nullptr)
+          return false;
+        // A template's instance, its type arguments inferred (it is named
+        // with them, `first<int>`): from its arguments, which must be
+        // fixed.  A function that is none: fixed.
+        if (c->getCalleeName().find('<') != std::string::npos)
+          pushAll(c->getArguments());
+        break;
+      }
+      return false;
     }
-    return false;
   }
+  return true;
 }
 
 Sema::WrittenSuccess Sema::writtenSuccessSide(const ast::Expr *e) const {
@@ -2496,7 +2643,8 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
           arm->setBindType(bindTy);
           if (ast::isa<ast::ErrorSetType>(bindTy))
             SetValueSources[varKey(arm->getBinding())] = errorSource(subject);
-          noteWrittenSuccess(arm->getBinding(), annotation, nullptr);
+          noteWrittenSuccess(arm->getBinding(), annotation, nullptr,
+                             writtenArm(arm));
         }
       } else if (bindTy && !written.FromArgument &&
                  !checkArmForm(subject, bindTy, written, "the arm matches",
