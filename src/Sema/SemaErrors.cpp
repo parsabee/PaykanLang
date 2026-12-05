@@ -2006,8 +2006,9 @@ bool Sema::spellsInstanceArg(const ast::Type *ty) const {
 bool Sema::asWritten(const ast::Expr *root) const {
   // A worklist, not a recursion: a chain or a nesting of any length costs
   // no stack.  Each expression on it must be as written: a chain is
-  // followed in place, and the operands, arguments or elements whose types
-  // decide an expression's are put on it.  An element that is a part of a
+  // followed in place (`continue`, and `break` once a link is as written),
+  // and the operands, arguments or elements whose types decide an
+  // expression's are put on it.  An element that is a part of a
   // written type makes the elements around it parts too, so a run of
   // elements is asked about once, at its outside.
   std::vector<std::pair<const ast::Expr *, bool>> work{{root, false}};
@@ -2018,8 +2019,7 @@ bool Sema::asWritten(const ast::Expr *root) const {
   while (!work.empty()) {
     auto [e, inElements] = work.back();
     work.pop_back();
-    for (bool follow = true; follow;) {
-      follow = false;
+    for (;;) {
       if (!e)
         return false;
       if (const auto *id = ast::dyn_cast<ast::Identifier>(e)) {
@@ -2049,7 +2049,6 @@ bool Sema::asWritten(const ast::Expr *root) const {
         if (u->getOpcode() == ast::UnaryOpcode::Await)
           return false;
         e = u->getOperand();
-        follow = true;
         continue;
       }
       // An operator's result: its operands' types decide it.
@@ -2057,7 +2056,6 @@ bool Sema::asWritten(const ast::Expr *root) const {
         work.emplace_back(b->getRHS(), false);
         e = b->getLHS();
         inElements = false;
-        follow = true;
         continue;
       }
       // A conditional's branches, a `try`'s operand.
@@ -2065,13 +2063,11 @@ bool Sema::asWritten(const ast::Expr *root) const {
         work.emplace_back(t->getFalseExpr(), false);
         e = t->getTrueExpr();
         inElements = false;
-        follow = true;
         continue;
       }
       if (const auto *t = ast::dyn_cast<ast::TryExpr>(e)) {
         e = t->getOperand();
         inElements = false;
-        follow = true;
         continue;
       }
       // A field or a method of a value whose type is fixed: fixed, unless the
@@ -2098,7 +2094,6 @@ bool Sema::asWritten(const ast::Expr *root) const {
         }
         inElements = false;
         e = m->getReceiver();
-        follow = true;
         continue;
       }
       if (const auto *m = ast::dyn_cast<ast::MethodCallExpr>(e)) {
@@ -2106,7 +2101,6 @@ bool Sema::asWritten(const ast::Expr *root) const {
           return false;
         inElements = false;
         e = m->getReceiver();
-        follow = true;
         continue;
       }
       // An element: of a value whose type is fixed, or a part of a written
@@ -2119,7 +2113,6 @@ bool Sema::asWritten(const ast::Expr *root) const {
         e = ast::isa<ast::TupleIndexExpr>(e)
                 ? ast::cast<ast::TupleIndexExpr>(e)->getTuple()
                 : ast::cast<ast::SubscriptExpr>(e)->getArray();
-        follow = true;
         continue;
       }
       // A literal of elements that are each fixed.
@@ -2144,7 +2137,6 @@ bool Sema::asWritten(const ast::Expr *root) const {
       if (const auto *v = ast::dyn_cast<ast::CallValueExpr>(e)) {
         inElements = false;
         e = v->getCallee();
-        follow = true;
         continue;
       }
       if (const auto *c = ast::dyn_cast<ast::CallExpr>(e)) {
