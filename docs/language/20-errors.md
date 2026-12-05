@@ -981,7 +981,8 @@ rules keep a template's meaning the same in every instance:
   converts to the trait's. The template's `try`, `match` and arms mean in every instance what
   they mean against the trait.
 - **An arm keeps the side the template gives it.** No instance takes another side than its
-  template without an error. Where an instance makes an arm's type both the value and an
+  template without an error, but for an arm written with another type parameter than the
+  value's (below). Where an instance makes an arm's type both the value and an
   error of the subject (`fn f<T>(r: T ! err::Status)` with `T` an `err::Status`), or the value
   and a strict subclass of an error (`fn f<T>(r: T ! Base)` with `T` a `Sub`, where the
   template's `s: Sub { }` is the exact test of the error's class), a `!` arm still takes the
@@ -1023,6 +1024,11 @@ rules keep a template's meaning the same in every instance:
   instance, ...`), as `match mk(move t, k) { s: Sub { } _ { } }` with `fn mk<T>(t: T, k: int)
   -> T ! Base` asks at `T = Sub`. Where no one type parameter is bound to the value (`t.get()`
   at `T = W`), or an `inout` arm's subject cannot be written, the advice names only the mark.
+
+  An arm written with another type parameter than the value's is read in each instance by
+  its argument: in `fn g<T, U>(r: T ! Base, u: U)`, an arm `x: U { }` takes the value where
+  `T` and `U` are both `Sub`, and is the exact test of the error's class where `T` is an
+  `int` and `U` a `Sub`.
 
 ```pkn
 import ::io;
