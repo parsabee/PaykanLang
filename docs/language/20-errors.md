@@ -972,10 +972,10 @@ Output:
 A result can be a type argument (`cl::List<int ! E>`, `mem::Box<int ! E>`), and a generic
 class or function then works on results as on any other value. Its code is checked again for
 each instance with the concrete types ([How generic code is
-checked](13-generics.md#how-generic-code-is-checked)), so a `T?` there is an optional result
-and a `match` on a `T` value is in result mode, and `==` on two `T`s compares results
-([Comparing results](#comparing-results)), so `cl::List<int ! E>`'s `indexOf` finds one.
-These rules keep a template's meaning the same in every instance:
+checked](13-generics.md#how-generic-code-is-checked)), so a `T?` there is an optional result,
+a `match` on a `T` value is in result mode, and `==` on two `T`s compares results ([Comparing
+results](#comparing-results)), so `cl::List<int ! E>`'s `indexOf` finds one. What the
+template writes means the same in every instance:
 
 - **Rule 2 reads the type the template writes.** In an instance's code, an expression
   statement is the error only when its callee's declaration writes its result with `!`. So
@@ -994,14 +994,15 @@ These rules keep a template's meaning the same in every instance:
   type argument: with `g: G` and `G`'s `view fn read() -> Str ! A`, `g.read()` is a `Str ! A`
   at `S = G` too, and two arms, `v: Str` and `! a: A`, cover it.
 - **An arm's side is written.** An unmarked arm takes the value and a `!` arm an error, in
-  every instance, also where an instance makes the arm's type both the value and an error of
-  the subject (`fn f<T>(r: T ! err::Status)` with `T` an `err::Status`), or the value and a
-  strict subclass of an error (`fn f<T>(r: T ! Base)` with `T` a `Sub`). In an instance where
-  an unmarked arm's type is an error and not the value (`e: err::Status` at `T = int`), the
-  arm is the error that asks for the mark, its type spelled as the template writes it (`write
-  '! x: U'` for an arm `x: U`); where it is neither, or the value already taken, it is that
-  instance's error of an arm naming neither side, or of an unreachable arm. A `!` arm whose
-  type is no error in an instance is the `!` error there.
+  every instance: no arm's side is read from the instance's types. An instance that makes one
+  type both the value and an error of the subject (`fn side<T>(r: T ! err::Status)` at `T =
+  err::Status`, below), or the value and a strict subclass of an error (`fn f<T>(r: T ! Base)`
+  at `T = Sub`), takes each arm on the side it is written with, as the same `match` outside a
+  template does. Where an arm does not fit its side in an instance, that instance has the
+  error the `match` would have outside a template: an unmarked arm that names an error and not
+  the value asks for the mark (`e: err::Status` at `T = int`), its type spelled as the template
+  writes it (`write '! x: U'` for an arm `x: U`); an unmarked arm that names neither side, or
+  the value after an arm above took it, and a `!` arm that names no error, are those errors.
 
 ```pkn
 import ::io;
