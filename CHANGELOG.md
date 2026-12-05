@@ -90,12 +90,17 @@ samples/concurrency/README.md.
   `unreachable arm: the 'A' arm above takes the value of 'A ! A': write '! e: A' for the
   error`). On a `Sub ! Base`, `! s: Sub` is the exact test of the error's class (a `Sub`
   raised goes in as a `Base`), and on an `AB ! A | B`, `! e: AB` takes the set's errors.
+  On an error set value (an `e: _` that holds errors, a parameter of a named set) every
+  arm names an error, so every arm but `_` and `e: _` starts with `!` as well; one naming
+  no error is `'int' is not an error of 'A | B': every arm on a set value is a '!' arm
+  naming one of its errors`, and the note on a subclass in a set says `a '! Sub' arm`
+  where what carries it is a set.
   An arm's side is written, so a template's arms take the same side in every instance; one
   whose type is an error and not the value in an instance asks for the mark there.
-  **Breaking**: an error arm written without its `!` is an error with the fix, the arm's
-  binding, mode and type kept (`'NotFound' is an error of 'int ! NotFound', and an error arm
-  starts with '!': write '! e: NotFound'`), reported once, the arm counted as the error arm
-  it names. A `!` on a value (`! n: int` on `int ! A`), on a result (`! x: Str ! B`), on
+  **Breaking**: an error arm written without its `!`, on a result or on a set value, is an
+  error with the fix, the arm's binding, mode and type kept (`'NotFound' is an error of 'int
+  ! NotFound', and an error arm starts with '!': write '! e: NotFound'`), reported once, the
+  arm counted as the error arm it names. A `!` on a value (`! n: int` on `int ! A`), on a result (`! x: Str ! B`), on
   `_`, twice, or outside result mode is an error with the fix. An unmarked arm naming
   neither the value nor an error is `'C' is neither the value nor an error of 'int ! A |
   B': an unmarked arm names the value type ('int'), and a '!' arm one of its errors`, a

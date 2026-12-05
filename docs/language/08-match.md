@@ -16,7 +16,7 @@ by the static type of the subject; you do not select it explicitly:
 | An `enum` | **variant mode** | the enum's **variants** (and binds a variant's fields) |
 | A builtin (`int`, `float`, `bool`, `char`, `Str`, a sized numeric type) | **value mode** | **literal** values |
 | An optional `T?` | **optional mode** | **present** (`T` arm) vs **absent** (`None` arm) |
-| A result `T ! E`, or an error set's value | **result mode** | the **success** (a `T` arm, or `void` for `! E`) and **each error** (an arm naming its type) |
+| A result `T ! E`, or an error set's value | **result mode** | the **success** (a `T` arm, or `void` for `! E`) and **each error** (a `!` arm naming its type) |
 
 ## Matching enum variants
 
@@ -850,6 +850,11 @@ match parse(text) {
   names an error: `! n: int` on an `int ! A` is `'int' is the value of 'int ! A', not an
   error: drop the '!'`, and on a subject of another mode `a '!' arm takes an error of a result
   or an error set; on an 'Animal' drop the '!'`.
+- **On an error set's value every arm starts with `!`**, but `_` and `e: _`: the value holds
+  an error, so each arm names one (`! e: NotFound { … }`, `! e: FileErrors { … }`), the same
+  one spelling as on a result. An arm without the mark is `'A' is an error of 'A | B', and an
+  error arm starts with '!': write '! a: A'`, and one naming no error is `'int' is not an
+  error of 'A | B': every arm on a set value is a '!' arm naming one of its errors`.
 - **An arm naming a strict subclass of a class error**, `! s: Sub { … }`, is an exact runtime
   test, as in type mode, and comes before the arm of the error it derives from.
 - **`e: _ { … }`** binds what the arms above leave: one error as itself, several as an error
@@ -1011,8 +1016,8 @@ match f.readln() {
 | Non-exhaustive match | A `match` leaves cases uncovered where every path must produce a value |
 | `None` arm outside optional mode | A `None` literal arm on a non-optional subject |
 | Unreachable arm after the `T` arm | A type arm follows the `T` arm of an optional-mode `match` |
-| Not an error of the result | An unmarked result-mode arm names a type that is neither the success nor an error of the set: `'C' is neither the value nor an error of 'int ! A \| B': an unmarked arm names the value type ('int'), and a '!' arm one of its errors`; so does one naming a result that is not the value (`'Str ! B' is neither ...`), and for the subject's own type `'int ! A' is the whole result, not its value or an error: ...` |
-| Error arm without its mark | An unmarked result-mode arm names an error of the set, a named set of them or a strict subclass of a class error, not the value: `'NotFound' is an error of 'int ! NotFound', and an error arm starts with '!': write '! e: NotFound'` (`'A \| B' is a set of errors of ...`, `'Sub' is a subclass of 'Base', an error of ...`) |
+| Not an error of the result | An unmarked result-mode arm names a type that is neither the success nor an error of the set: `'C' is neither the value nor an error of 'int ! A \| B': an unmarked arm names the value type ('int'), and a '!' arm one of its errors`; so does one naming a result that is not the value (`'Str ! B' is neither ...`), and for the subject's own type `'int ! A' is the whole result, not its value or an error: ...`; on an error set's value, `'int' is not an error of 'A \| B': every arm on a set value is a '!' arm naming one of its errors` |
+| Error arm without its mark | An unmarked result-mode arm names an error of the set, a named set of them or a strict subclass of a class error, not the value (on an error set's value, any of them): `'NotFound' is an error of 'int ! NotFound', and an error arm starts with '!': write '! e: NotFound'` (`'A \| B' is a set of errors of ...`, `'Sub' is a subclass of 'Base', an error of ...`) |
 | Unhandled case of a result | A result-mode `match` leaves the success or an error to no arm: `the 'match' on 'int ! A \| B' does not handle 'B': add a '! B' arm, or an 'e: _' or '_' arm` (several: `add their arms ('int' and '! B'), ...`) |
 | Error arm for the value | On a result whose value is also an error (`A ! A`), an unmarked arm takes the value, so a second one is `unreachable arm: the 'A' arm above takes the value of 'A ! A': write '! e: A' for the error`, and an unhandled error is `the 'match' on 'A ! A' does not handle the error 'A': add a '! A' arm, or an 'e: _' or '_' arm` |
 | `!` on the value's arm | A `!` arm names the success, which is not an error: `'int' is the value of 'int ! A', not an error: drop the '!'` (or `'void' is the success of '! A', ...`) |

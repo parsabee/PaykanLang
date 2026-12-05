@@ -445,6 +445,52 @@ fn main() -> int {
             "value 3\nexact Base\nbase Base\nb\nseveral B\nagain B\n");
 }
 
+TEST(ErrorResultCodeGen, ArmsOfASetValue) {
+  // Every arm on a set value is marked: a strict subclass's arm tests the
+  // class exactly, a named set's arm takes its members, and an instance at
+  // a set type takes the arms as written.
+  EXPECT_EQ(run(R"pkn(errors ABase = A | Base;
+errors Three = A | B | Base;
+fn pick(k: int) -> Three {
+  if k == 0 { return A(); }
+  if k == 1 { return B(); }
+  if k == 2 { return Sub(); }
+  return Base();
+}
+fn show(e: Three) {
+  match e {
+    ! s: Sub { io::println("exact " + s.message()); }
+    ! x: ABase { io::println("named " + x.message()); }
+    ! b: B { io::println("b"); }
+  }
+}
+fn generic<T>(t: T) -> int {
+  match t {
+    ! b: B { return 1; }
+    _ { return 2; }
+  }
+}
+fn main() -> int {
+  for k in 0..4 {
+    show(pick(k));
+  }
+  match pick(1) {
+    ! a: A { }
+    e: _ {
+      match e {
+        ! b: B { io::println("left " + b.message()); }
+        _ { }
+      }
+    }
+  }
+  io::println(Str(generic(pick(1))) + Str(generic(pick(0))));
+  return 0;
+}
+)pkn",
+                "SetArms"),
+            "named A\nb\nexact Base\nnamed Base\nleft B\n12\n");
+}
+
 TEST(ErrorResultCodeGen, InoutKeepsWhatWasWritten) {
   // An `inout` parameter keeps the writes made before a raise; an `inout`
   // arm goes back to its subject on a raise and on a failing `try`.
@@ -565,10 +611,10 @@ fn main() -> int {
     ! e: Miss { }
   }
   v: MissBad = Miss(2);
-  match v { m: inout Miss { m = Miss(77); } x: inout Bad { } }
-  match v { m: Miss { io::println(m.message()); } x: Bad { } }
+  match v { ! m: inout Miss { m = Miss(77); } ! x: inout Bad { } }
+  match v { ! m: Miss { io::println(m.message()); } ! x: Bad { } }
   v = Bad(1);
-  match v { m: inout Miss { } x: inout Bad { x.n = 8; } }
+  match v { ! m: inout Miss { } ! x: inout Bad { x.n = 8; } }
   io::println(v.message());
   return 0;
 }
@@ -1341,7 +1387,7 @@ fn main() -> int {
     a, b = move t;
     io::println(show(move a));
     g, h = move x;
-    match g { aa: A { } bb: B { io::println(bb.message()); } }
+    match g { ! aa: A { } ! bb: B { io::println(bb.message()); } }
     i, j = move o;
     io::println(showo(move i));
     n, z = move j;
