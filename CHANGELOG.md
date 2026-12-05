@@ -93,15 +93,16 @@ samples/concurrency/README.md.
   error set names none yet), an unmarked arm of a concrete type takes the error where the
   template wrote the value with a parameter, the value where no type argument reaches
   the subject's type (a call of a function that is no template's, `b.copy(0)` on a
-  `mem::Buffer<err::Status>` local), and an arm whose side no written type tells (as
-  `t.get()` with `t: T`) is an error that offers either mark. The same holds where an
-  instance makes the value a strict subclass of an error (`T ! Base` at `T = Sub`), so a
-  template's `s: Sub` arm, the exact test of the error's class, no longer takes the value
-  there. A `!` on a value (`! n: int` on `int ! A`), on a result (`! x: Str ! B`), on `_`,
-  twice, or outside result mode is an error with the fix. An unmarked arm naming a result
-  that is not the value, which named no case and was never taken, is an error too
-  (`'Str ! B' is neither the value nor an error of 'A ! A | B': an arm names the value
-  type ('A') or one of its errors`). The AST
+  `mem::Buffer<err::Status>` local, an arm's binding written without one, a call of a
+  function value or through a bound, a tuple literal's element), and an arm whose side no
+  written type tells (as `t.get()` with `t: T`) is an error that offers either mark. The
+  same holds where an instance makes the value a strict subclass of an error (`T ! Base`
+  at `T = Sub`), so a template's `s: Sub` arm, the exact test of the error's class, no
+  longer takes the value there. A `!` on a value (`! n: int` on `int ! A`), on a result
+  (`! x: Str ! B`), on `_`, twice, or outside result mode is an error with the fix. An
+  unmarked arm naming a result that is not the value, which named no case and was never
+  taken, is an error too (`'Str ! B' is neither the value nor an error of 'A ! A | B': an
+  arm names the value type ('A') or one of its errors`). The AST
   interchange format marks an error arm with a trailing `(error)` (docs/plugins/ast-format.md),
   which a module's file carries in its templates; a text or a module without it reads as
   before. `pkfmt` writes `! e: T {`.

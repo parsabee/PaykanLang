@@ -2280,6 +2280,99 @@ fn main() -> int {
             "rest, rest; error Base, error Base; rest, rest; rest, rest\n");
 }
 
+TEST(ErrorResultCodeGen, AnInstanceReadsEverySubjectItsTemplateWrites) {
+  // At `T = int` and at `T = Sub`, an unmarked `Sub` arm takes the same
+  // side: the value of a subject whose type no type argument reaches (an
+  // `e: _` binding, a function value's call, a call through a bound, a
+  // tuple literal's element), and the exact test of a raised `Sub` where
+  // the template writes the value with `T` (a bound's `Self`, a function
+  // value, a nested result's binding).
+  EXPECT_EQ(run(R"pkn(fn mk<T>(t: T, k: int) -> T ! Base {
+  if k == 0 { return t; }
+  if k == 1 { raise Sub(); }
+  raise Base();
+}
+fn sb(k: int) -> Sub ! Base { return mk(Sub(), k); }
+fn sb3(k: int) -> Sub ! Base | B { return sb(k); }
+trait Mk {
+  view fn mk(k: int) -> Sub ! Base;
+  view fn again(k: int) -> Self ! Base;
+}
+class M is Mk;
+impl M {
+  view fn mk(k: int) -> Sub ! Base { return sb(k); }
+  view fn again(k: int) -> M ! Base { return mk(M(), k); }
+}
+impl Mk for Sub;
+impl Sub {
+  view fn mk(k: int) -> Sub ! Base { return sb(k); }
+  view fn again(k: int) -> Sub ! Base { return sb(k); }
+}
+fn fixed<T is Mk>(t: T, k: int) -> Str {
+  out = "";
+  match sb3(k) {
+    ! b: B { out = "B"; }
+    e: _ {
+      match e {
+        s: Sub { out = "value"; }
+        ! x: Base { out = "error " + x.message(); }
+      }
+    }
+  }
+  f = sb;
+  match f(k) {
+    s: Sub { out = out + " value"; }
+    ! x: Base { out = out + " error"; }
+  }
+  match t.mk(k) {
+    s: Sub { out = out + " value"; }
+    ! x: Base { out = out + " error"; }
+  }
+  p = (sb(k), 1);
+  match p.0 {
+    s: Sub { return out + " value"; }
+    ! x: Base { return out + " error"; }
+  }
+}
+fn written<T is Mk>(t: T, f: (int) -> T ! Base, k: int) -> Str {
+  out = "";
+  match t.again(k) {
+    s: Sub { out = "Sub"; }
+    _ { out = "rest"; }
+  }
+  match f(k) {
+    s: Sub { out = out + " Sub"; }
+    _ { out = out + " rest"; }
+  }
+  match wrap(mk(move t, k)) {
+    v: T ! Base {
+      match v {
+        s: Sub { return out + " Sub"; }
+        _ { return out + " rest"; }
+      }
+    }
+    b: B { return out + " B"; }
+  }
+}
+fn wrap<T>(r: T ! Base) -> (T ! Base) ! B { return move r; }
+fn mm(k: int) -> M ! Base { return mk(M(), k); }
+fn main() -> int {
+  for k in 0..3 {
+    io::println(fixed(M(), k) + " / " + fixed(Sub(), k) + "; " +
+                written(M(), mm, k) + " / " + written(Sub(), sb, k));
+  }
+  return 0;
+}
+)pkn",
+                "instance subjects"),
+            "value value value value / value value value value; "
+            "rest rest rest / rest rest rest\n"
+            "error Base error error error / error Base error error error; "
+            "Sub Sub Sub / Sub Sub Sub\n"
+            "error Base error error error / error Base error error error; "
+            "rest rest rest / rest rest rest\n");
+}
+
 TEST(ErrorResultCodeGen, AnErrorMovedOutOfAMatchOrATupleIsRaised) {
   // The advice for a borrow returned into a result, applied: `match move`
   // owns the subject's error and raises it, and destructuring takes an

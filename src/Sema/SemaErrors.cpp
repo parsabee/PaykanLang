@@ -736,11 +736,11 @@ std::string Sema::errorSource(const ast::Expr *e) const {
   return "'" + placeText(e) + "'";
 }
 
-ast::Type *Sema::throughBound(ast::Expr *e, ast::Type *ty) {
-  auto *call = ast::cast<ast::MethodCallExpr>(e);
+const ast::FuncDecl *Sema::boundRequirement(const ast::MethodCallExpr *call,
+                                            std::string *trait) const {
   ast::Type *recv = call->getReceiver()->getResolvedType();
   if (!recv || InstantiatingTemplates.empty() || !CurrentInstanceArgs)
-    return ty;
+    return nullptr;
   if (auto *qt = ast::dyn_cast<ast::QualifiedType>(recv))
     recv = qt->getInnerType();
   const ast::Decl *tmpl = InstantiatingTemplates.back().Template;
@@ -757,7 +757,7 @@ ast::Type *Sema::throughBound(ast::Expr *e, ast::Type *ty) {
     bounds = &sd->getTypeParamBounds();
   }
   if (!params || !bounds)
-    return ty;
+    return nullptr;
   const std::vector<ast::Type *> &args = *CurrentInstanceArgs;
   for (size_t i = 0;
        i < params->size() && i < args.size() && i < bounds->size(); ++i) {
@@ -774,20 +774,34 @@ ast::Type *Sema::throughBound(ast::Expr *e, ast::Type *ty) {
       for (const ast::FuncDecl *req : t->second.Decl->getMethods()) {
         if (req->getName() != call->getMethodName())
           continue;
-        RequiredSig sig;
-        Subst subst{{std::string(names::kSelfType), recv}};
-        if (!resolveRequirement(req, subst, t->first, sig) || !sig.Ret)
-          return ty;
-        // The requirement's result, when the implementation's converts to
-        // it (its own set is no larger: checked at its `impl` block).
-        if (sig.Ret != ty && ast::isa<ast::FallibleType>(sig.Ret) &&
-            resultAssignable(sig.Ret, ty)) {
-          e->setResolvedType(sig.Ret);
-          return sig.Ret;
-        }
-        return ty;
+        if (trait)
+          *trait = t->first;
+        return req;
       }
     }
+  }
+  return nullptr;
+}
+
+ast::Type *Sema::throughBound(ast::Expr *e, ast::Type *ty) {
+  auto *call = ast::cast<ast::MethodCallExpr>(e);
+  std::string trait;
+  const ast::FuncDecl *req = boundRequirement(call, &trait);
+  if (!req)
+    return ty;
+  ast::Type *recv = call->getReceiver()->getResolvedType();
+  if (auto *qt = ast::dyn_cast<ast::QualifiedType>(recv))
+    recv = qt->getInnerType();
+  RequiredSig sig;
+  Subst subst{{std::string(names::kSelfType), recv}};
+  if (!resolveRequirement(req, subst, trait, sig) || !sig.Ret)
+    return ty;
+  // The requirement's result, when the implementation's converts to it (its
+  // own set is no larger: checked at its `impl` block).
+  if (sig.Ret != ty && ast::isa<ast::FallibleType>(sig.Ret) &&
+      resultAssignable(sig.Ret, ty)) {
+    e->setResolvedType(sig.Ret);
+    return sig.Ret;
   }
   return ty;
 }
@@ -1727,6 +1741,13 @@ Sema::WrittenSuccess Sema::writtenSuccessOf(const ast::Type *annotation) const {
   if (const auto *qt =
           annotation ? ast::dyn_cast<ast::QualifiedType>(annotation) : nullptr)
     annotation = qt->getInnerType();
+  // A function value's: its result's, which a call of it has.
+  if (const auto *fn =
+          annotation ? ast::dyn_cast<ast::FunctionType>(annotation) : nullptr)
+    annotation = fn->getReturnType();
+  if (const auto *qt =
+          annotation ? ast::dyn_cast<ast::QualifiedType>(annotation) : nullptr)
+    annotation = qt->getInnerType();
   if (!writtenFallible(Ctx, annotation))
     return WrittenSuccess::Unknown;
   return ast::cast<ast::FallibleType>(annotation)->successWithParam()
@@ -1751,9 +1772,21 @@ void Sema::noteWrittenSuccess(const std::string &name,
   // inferred one is its initializer's, read now, in the scope it is in.
   VarAsWritten.erase(key);
   VarHeadWritten.erase(key);
+  VarElementSides.erase(key);
   if (annotation) {
     VarAnnotation[key] = annotation;
     return;
+  }
+  // A tuple literal's elements, read now, in the scope they are in.
+  const ast::Expr *lit = init;
+  if (const auto *u = lit ? ast::dyn_cast<ast::UnaryExpr>(lit) : nullptr;
+      u && u->getOpcode() == ast::UnaryOpcode::Move)
+    lit = u->getOperand();
+  if (const auto *t =
+          lit ? ast::dyn_cast<ast::TupleLiteralExpr>(lit) : nullptr) {
+    std::vector<WrittenSuccess> &sides = VarElementSides[key];
+    for (const ast::Expr *element : t->getElements())
+      sides.push_back(writtenSuccessSide(element));
   }
   VarAnnotation.erase(key);
   if (init && asWritten(init))
@@ -1921,6 +1954,10 @@ bool Sema::asWritten(const ast::Expr *e) const {
     if (const auto *id = ast::dyn_cast<ast::Identifier>(e)) {
       if (id->getName() == names::kSelf)
         return !spellsInstanceArg(id->getResolvedType());
+      // A function named as a value: one that is no template's instance.
+      if (id->isFunctionRef())
+        return id->getFunctionRef().find('<') == std::string::npos &&
+               lookupFunction(id->getFunctionRef()) != nullptr;
       const std::string key = varKey(id->getName());
       if (auto it = VarAnnotation.find(key); it != VarAnnotation.end())
         return !spellsInstanceArg(it->second);
@@ -1958,8 +1995,13 @@ bool Sema::asWritten(const ast::Expr *e) const {
       continue;
     }
     if (const auto *c = ast::dyn_cast<ast::CallExpr>(e)) {
-      if (c->calleeIsValue())
-        return false;
+      // A function value's call: of a variable whose type is fixed.
+      if (c->calleeIsValue()) {
+        const std::string key = varKey(c->getCalleeName());
+        if (auto it = VarAnnotation.find(key); it != VarAnnotation.end())
+          return !spellsInstanceArg(it->second);
+        return VarAsWritten.count(key) != 0;
+      }
       // Type arguments written without a type parameter
       // (`Buffer<Status>()`).
       if (c->hasTypeArgs() || c->hasOwnerTypeArgs()) {
@@ -1990,9 +2032,12 @@ Sema::WrittenSuccess Sema::writtenSuccessSide(const ast::Expr *e) const {
     const auto *id = ast::dyn_cast<ast::Identifier>(x);
     return id && id->getName() == names::kSelf;
   };
+  // A variable noted (noteWrittenSuccess), or, below, one whose type is the
+  // same in every instance (a function named as a value).
   if (const auto *id = ast::dyn_cast<ast::Identifier>(e)) {
-    auto it = VarWrittenSuccess.find(varKey(id->getName()));
-    return it == VarWrittenSuccess.end() ? WrittenSuccess::Unknown : it->second;
+    if (auto it = VarWrittenSuccess.find(varKey(id->getName()));
+        it != VarWrittenSuccess.end())
+      return it->second;
   }
   if (const auto *u = ast::dyn_cast<ast::UnaryExpr>(e);
       u && u->getOpcode() == ast::UnaryOpcode::Move)
@@ -2001,6 +2046,30 @@ Sema::WrittenSuccess Sema::writtenSuccessSide(const ast::Expr *e) const {
   // the success as it is.
   if (asWritten(e))
     return WrittenSuccess::Concrete;
+  // A lambda's written result.
+  if (const auto *l = ast::dyn_cast<ast::LambdaExpr>(e)) {
+    auto it = LambdaWrittenSuccess.find(l);
+    return it == LambdaWrittenSuccess.end() ? WrittenSuccess::Unknown
+                                            : it->second;
+  }
+  // An element of a tuple literal, or of a local it initialized: the
+  // element's (the local's type is its initializer's).
+  if (const auto *t = ast::dyn_cast<ast::TupleIndexExpr>(e)) {
+    const ast::Expr *of = t->getTuple();
+    if (const auto *u = ast::dyn_cast<ast::UnaryExpr>(of);
+        u && u->getOpcode() == ast::UnaryOpcode::Move)
+      of = u->getOperand();
+    if (const auto *lit = ast::dyn_cast<ast::TupleLiteralExpr>(of))
+      return t->getIndex() < lit->getNumElements()
+                 ? writtenSuccessSide(lit->getElements()[t->getIndex()])
+                 : WrittenSuccess::Unknown;
+    const auto *id = ast::dyn_cast<ast::Identifier>(of);
+    auto it = id ? VarElementSides.find(varKey(id->getName()))
+                 : VarElementSides.end();
+    return it == VarElementSides.end() || t->getIndex() >= it->second.size()
+               ? WrittenSuccess::Unknown
+               : it->second[t->getIndex()];
+  }
   if (const auto *m = ast::dyn_cast<ast::MemberAccessExpr>(e)) {
     ast::Type *recv = m->getReceiver()->getResolvedType();
     if (const auto *qt =
@@ -2020,14 +2089,30 @@ Sema::WrittenSuccess Sema::writtenSuccessSide(const ast::Expr *e) const {
                : ours(it->second, isSelf(m->getReceiver()));
   }
   if (const auto *c = ast::dyn_cast<ast::CallExpr>(e)) {
-    if (c->calleeIsValue())
-      return WrittenSuccess::Unknown;
+    // A function value's: what its variable notes for its result.
+    if (c->calleeIsValue()) {
+      auto it = VarWrittenSuccess.find(varKey(c->getCalleeName()));
+      return it == VarWrittenSuccess.end() ? WrittenSuccess::Unknown
+                                           : it->second;
+    }
     auto it = FunctionWrittenSuccess.find(c->getCalleeName());
     return it == FunctionWrittenSuccess.end() ? WrittenSuccess::Unknown
                                               : ours(it->second, false);
   }
   if (const auto *m = ast::dyn_cast<ast::MethodCallExpr>(e)) {
     ast::Type *recv = m->getReceiver()->getResolvedType();
+    // A call through a bound has the trait's result (throughBound): its
+    // success is written with a type parameter where it names `Self`, the
+    // receiver's.
+    if (const ast::FuncDecl *req = boundRequirement(m, nullptr)) {
+      if (const auto *qt =
+              recv ? ast::dyn_cast<ast::QualifiedType>(recv) : nullptr)
+        recv = qt->getInnerType();
+      ast::ASTCloner cloner(Ctx, Subst{{std::string(names::kSelfType), recv}});
+      return req->getReturnType()
+                 ? writtenSuccessOf(cloner.cloneType(req->getReturnType()))
+                 : WrittenSuccess::Unknown;
+    }
     const ast::MethodDecl *md =
         recv ? methodOf(ast::stripOptional(recv), m->getMethodName()) : nullptr;
     auto it = md ? MethodWrittenSuccess.find(md) : MethodWrittenSuccess.end();
@@ -2203,6 +2288,9 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
             // One that may hold the success is no error (rule 3).
             if (successLeft && ast::isa<ast::FallibleType>(bindTy))
               WildcardSuccess[varKey(arm->getBinding())] = subjectTy;
+            // Its value is the subject's: so is what the template writes
+            // for it.
+            noteWrittenSuccess(arm->getBinding(), nullptr, subject);
           }
         }
       }
@@ -2223,6 +2311,8 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
       }
       TypeContext what("match arm");
       what.setFunction(enclosingFunction());
+      // The arm's type as its template writes it, the binding's annotation.
+      const ast::Type *annotation = arm->getArmType();
       ast::Type *armTy =
           resolveType(arm->getArmType(), arm->getLocation(), what);
       const ast::Qualifier written = takeQualifier();
@@ -2354,6 +2444,7 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
           arm->setBindType(bindTy);
           if (ast::isa<ast::ErrorSetType>(bindTy))
             SetValueSources[varKey(arm->getBinding())] = errorSource(subject);
+          noteWrittenSuccess(arm->getBinding(), annotation, nullptr);
         }
       } else if (bindTy && !written.FromArgument &&
                  !checkArmForm(subject, bindTy, written, "the arm matches",

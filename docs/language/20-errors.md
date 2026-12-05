@@ -996,6 +996,15 @@ rules keep a template's meaning the same in every instance:
     function, or a method of a value the template writes the class of, as `h.get()` with `h:
     Holder<T>`), not where a type argument picks it (`t.get()` or `t.r` with `t: T` read
     the argument's declarations);
+  - an arm's binding: the arm's type (`v: Sub ! Base { }` on a `(Sub ! Base) ! B`, or on a
+    `(Sub ! Base)?` in optional mode), and for `e: _` its subject's;
+  - a call of a function value: the result type of its variable's annotation or initializer
+    (`f: (int) -> T ! Base`, or `f = load` with `fn load(k: int) -> Sub ! Base`), or of a
+    lambda's (`fn(j: int) -> Sub ! Base { ... }`);
+  - a call through a bound: the trait's result type, written with the type parameter where
+    it names `Self` (`trait Again { view fn again() -> Self ! Base; }`);
+  - an element of a tuple literal, or of a local one initialized: the element's (`p.0` with
+    `p = (load(k), move t)`);
   - a subject whose whole type no type argument reaches is written as it is, so the template
     has `err::Status ! err::Status` too and an unmarked arm takes the value: `b.copy(0)` with a
     local `b = mem::Buffer<err::Status>()`, a call of a function that is no template's, of

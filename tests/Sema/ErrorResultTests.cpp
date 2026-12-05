@@ -2473,6 +2473,185 @@ fn main() -> int { return f(Sub(), 0); }
 )pkn"));
 }
 
+TEST(ErrorResult, AnInstanceReadsEverySubjectItsTemplateWrites) {
+  // A subject whose type no type argument reaches is written as it is in
+  // the template, at every type argument, `Sub` too: an arm's binding (an
+  // `e: _`'s, a nested result's, an optional's), a function value's call,
+  // a call through a bound, a lambda's call and a tuple literal's element.
+  // An unmarked `Sub` arm on its `Sub ! Base` takes the value, as outside
+  // a template; so does an `A` arm on an `A ! A`.
+  expectOk(check(R"pkn(fn sb(k: int) -> Sub ! Base {
+  if k == 0 { return Sub(); }
+  raise Base();
+}
+fn sb3(k: int) -> Sub ! Base | B {
+  if k == 3 { raise B(); }
+  return sb(k);
+}
+fn nested(k: int) -> (Sub ! Base) ! B { return sb(k); }
+fn present(k: int) -> (Sub ! Base)? { return sb(k); }
+fn aa() -> A ! A { return A(); }
+trait Mk { view fn mk(k: int) -> Sub ! Base; }
+class M is Mk;
+impl M { view fn mk(k: int) -> Sub ! Base { return sb(k); } }
+impl Mk for Sub;
+impl Sub { view fn mk(k: int) -> Sub ! Base { return sb(k); } }
+fn wild<T>(t: T, k: int) -> int {
+  match sb3(k) {
+    ! b: B { return 3; }
+    e: _ {
+      match e {
+        s: Sub { return 1; }
+        ! x: Base { return 2; }
+      }
+    }
+  }
+}
+fn inner<T>(t: T, k: int) -> int {
+  match nested(k) {
+    v: Sub ! Base {
+      match v {
+        s: Sub { return 1; }
+        ! x: Base { return 2; }
+      }
+    }
+    b: B { return 3; }
+  }
+}
+fn optional<T>(t: T, k: int) -> int {
+  match present(k) {
+    v: Sub ! Base {
+      match v {
+        s: Sub { return 1; }
+        ! x: Base { return 2; }
+      }
+    }
+    None { return 3; }
+  }
+}
+fn value<T>(t: T, f: (int) -> Sub ! Base, k: int) -> int {
+  match f(k) {
+    s: Sub { return 1; }
+    ! x: Base { return 2; }
+  }
+}
+fn named<T>(t: T, k: int) -> int {
+  f = sb;
+  match f(k) {
+    s: Sub { return 1; }
+    ! x: Base { return 2; }
+  }
+}
+fn lambda<T>(t: T, k: int) -> int {
+  f = fn(j: int) -> Sub ! Base { return sb(j); };
+  match f(k) {
+    s: Sub { return 1; }
+    ! x: Base { return 2; }
+  }
+}
+fn bound<T is Mk>(t: T, k: int) -> int {
+  match t.mk(k) {
+    s: Sub { return 1; }
+    ! x: Base { return 2; }
+  }
+}
+fn element<T>(t: T, k: int) -> int {
+  p = (sb(k), move t);
+  match p.0 {
+    s: Sub { return 1; }
+    ! x: Base { return 2; }
+  }
+}
+fn both<T>(t: T) -> int {
+  f = aa;
+  match f() {
+    a: A { return 1; }
+    _ { return 2; }
+  }
+}
+fn main() -> int {
+  n = wild(1, 0) + wild(Sub(), 0) + inner(1, 0) + inner(Sub(), 0);
+  n = n + optional(1, 0) + optional(Sub(), 0) + value(1, sb, 0);
+  n = n + value(Sub(), sb, 0) + named(1, 0) + named(Sub(), 0);
+  n = n + lambda(1, 0) + lambda(Sub(), 0) + bound(M(), 0);
+  n = n + bound(Sub(), 0) + element(1, 0) + element(Sub(), 0);
+  return n + both(1) + both(A());
+}
+)pkn"));
+  // Written with a type parameter, the subject's value takes the error's
+  // side in every instance: a call through a bound whose result names
+  // `Self`, a function value, a lambda, a nested result's binding, an
+  // `e: _` and a tuple element of a parameter (taken at `T = Sub` as at
+  // `T = int`: ErrorResultCodeGen).
+  expectOk(check(R"pkn(fn mk<T>(t: T, k: int) -> T ! Base {
+  if k == 0 { return t; }
+  raise Sub();
+}
+trait Again { view fn again(k: int) -> Self ! Base; }
+class M is Again;
+impl M { view fn again(k: int) -> M ! Base { return mk(M(), k); } }
+impl Again for Sub;
+impl Sub { view fn again(k: int) -> Sub ! Base { return mk(Sub(), k); } }
+fn bound<T is Again>(t: T, k: int) -> int {
+  match t.again(k) {
+    s: Sub { return 1; }
+    _ { return 2; }
+  }
+}
+fn value<T>(f: (int) -> T ! Base, k: int) -> int {
+  match f(k) {
+    s: Sub { return 1; }
+    _ { return 2; }
+  }
+}
+fn lambda<T>(t: T, k: int) -> int {
+  f = fn(j: int) -> T ! Base { raise Sub(); };
+  match f(k) {
+    s: Sub { return 1; }
+    _ { return 2; }
+  }
+}
+fn wrap<T>(r: T ! Base) -> (T ! Base) ! B { return move r; }
+fn inner<T>(r: T ! Base) -> int {
+  match wrap(move r) {
+    v: T ! Base {
+      match v {
+        s: Sub { return 1; }
+        _ { return 2; }
+      }
+    }
+    b: B { return 3; }
+  }
+}
+fn wild<T>(r: T ! Base | B) -> int {
+  match r {
+    ! b: B { return 3; }
+    e: _ {
+      match e {
+        s: Sub { return 1; }
+        _ { return 2; }
+      }
+    }
+  }
+}
+fn element<T>(r: T ! Base) -> int {
+  p = (move r, 1);
+  match p.0 {
+    s: Sub { return 1; }
+    _ { return 2; }
+  }
+}
+fn si(k: int) -> int ! Base { return mk(1, k); }
+fn ss(k: int) -> Sub ! Base { return mk(Sub(), k); }
+fn main() -> int {
+  n = bound(M(), 0) + bound(Sub(), 0) + value(si, 0) + value(ss, 0);
+  n = n + lambda(1, 0) + lambda(Sub(), 0) + inner(mk(1, 0));
+  n = n + inner(mk(Sub(), 0)) + wild(mk(1, 0)) + wild(mk(Sub(), 0));
+  return n + element(mk(1, 0)) + element(mk(Sub(), 0));
+}
+)pkn"));
+}
+
 TEST(ErrorResult, InoutArmsBindEveryCaseOfAResult) {
   // An `inout` arm on a result or a set value goes back as its case,
   // whatever it binds: a class or struct error, a named set's value, a

@@ -3295,6 +3295,11 @@ private:
   /// the argument of a type parameter bounded by a trait with that method has
   /// the requirement's result, which the implementation's converts to.
   ast::Type *throughBound(ast::Expr *e, ast::Type *ty);
+  /// The requirement a method call @p call of an instance's body is made
+  /// through (throughBound), its trait's name in @p trait; null where the
+  /// receiver's type is no bounded type argument with that method.
+  const ast::FuncDecl *boundRequirement(const ast::MethodCallExpr *call,
+                                        std::string *trait) const;
   /// How rule 1 names the source of a covered expression: `'parseInt'`.
   std::string errorSource(const ast::Expr *e) const;
   /// The source a set value bound by `e: _` came from (its match's subject's
@@ -3325,20 +3330,25 @@ private:
   /// one (`r: Status ! E`), or not known (`T` bound to a result, a value
   /// no written type says).
   enum class WrittenSuccess : uint8_t { Unknown, Concrete, Param };
-  /// The success of the result annotation @p annotation, as written.
+  /// The success of the result annotation @p annotation, as written (of a
+  /// function type, its result's).
   WrittenSuccess writtenSuccessOf(const ast::Type *annotation) const;
   /// The success of the result @p e, as its declaration writes it: a
-  /// parameter's or a local's (an inferred one's initializer's), a field's
-  /// of `self`, a call's.  Param only where the parameter is the one of
-  /// the template being checked: a callee's or another value's is not
-  /// known.  Concrete also where no type argument reaches the value's
-  /// type (asWritten).
+  /// parameter's, a local's (an inferred one's initializer's) or a match
+  /// arm binding's (an `e: _`'s subject's), a field's of `self`, a call's
+  /// (of a function value, its variable's), a call through a bound's (the
+  /// trait's: Param where it names `Self`), a lambda's, an element's of a
+  /// tuple literal or a local one initialized.  Param only where the
+  /// parameter is the one of the template being checked: a callee's or
+  /// another value's is not known.  Concrete also where no type argument
+  /// reaches the value's type (asWritten).
   WrittenSuccess writtenSuccessSide(const ast::Expr *e) const;
   /// Whether the type of @p e, in an instance's code, is the same in every
   /// instance of its template: built from written types that name none of
   /// its type parameters, through locals, fields, calls of functions that
-  /// are no template's and methods that are none.  A value reached through
-  /// a type argument (`t.get()` with `t: T`) is not, whatever its type.
+  /// are no template's (named, or as values) and methods that are none.  A
+  /// value reached through a type argument (`t.get()` with `t: T`) is not,
+  /// whatever its type.
   bool asWritten(const ast::Expr *e) const;
   /// Whether the type @p ty spells one of the instance's type arguments
   /// (a written type made with a type parameter does); a null @p ty is
@@ -3382,8 +3392,9 @@ private:
   /// result's success: in an instance's code only.
   void noteWrittenSuccess(const std::string &name, const ast::Type *annotation,
                           const ast::Expr *init);
-  /// By varKey: what a parameter or a local of an instance's code writes
-  /// for its result's success (noteWrittenSuccess).
+  /// By varKey: what a parameter, a local or a match arm's binding of an
+  /// instance's code writes for its result's success (noteWrittenSuccess);
+  /// for a function value, its result's, read by a call of it.
   std::unordered_map<std::string, WrittenSuccess> VarWrittenSuccess;
   /// By "Type.field": what a field of an instance writes for its result's
   /// success.
@@ -3398,6 +3409,13 @@ private:
       ResultWrittenSuccess;
   /// By parameter: the same, noted before its annotation is resolved.
   std::unordered_map<const ast::Param *, WrittenSuccess> ParamWrittenSuccess;
+  /// By lambda: what its written result type writes for its success.
+  std::unordered_map<const ast::LambdaExpr *, WrittenSuccess>
+      LambdaWrittenSuccess;
+  /// By varKey: the inferred locals a tuple literal initialized, what each
+  /// element writes for its result's success (an element's type is its
+  /// initializer's).
+  std::unordered_map<std::string, std::vector<WrittenSuccess>> VarElementSides;
   /// Note @p p's annotation, before it is resolved (ParamWrittenSuccess).
   void noteParamWrittenSuccess(const ast::Param &p);
   /// @p p, just declared in an instance's code: what it writes for its

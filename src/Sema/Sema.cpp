@@ -8485,6 +8485,8 @@ bool Sema::visitMatchStmt(ast::MatchStmt *node) {
       // 2. Resolve the arm's type annotation.
       TypeContext what("match arm");
       what.setFunction(enclosingFunction());
+      // The arm's type as its template writes it, the binding's annotation.
+      const ast::Type *annotation = arm->getArmType();
       auto *resolvedArmTy =
           resolveType(arm->getArmType(), arm->getLocation(), what);
       // A qualifier written on the arm's type is the binding's, which must
@@ -8551,6 +8553,8 @@ bool Sema::visitMatchStmt(ast::MatchStmt *node) {
             error(arm->getLocation(),
                   "redeclaration of '" + arm->getBinding() + "' in match arm");
             ok = false;
+          } else {
+            noteWrittenSuccess(arm->getBinding(), annotation, nullptr);
           }
         }
       }
@@ -8625,6 +8629,8 @@ bool Sema::checkOptionalMatch(ast::MatchStmt *node,
     } else {
       TypeContext what("match arm");
       what.setFunction(enclosingFunction());
+      // The binding's type as its template writes it, its annotation.
+      const ast::Type *annotation = arm->getBindType();
       auto *resolvedArmTy =
           resolveType(arm->getArmType(), arm->getLocation(), what);
       // A qualifier written on the arm's type is the binding's, which must
@@ -8716,6 +8722,8 @@ bool Sema::checkOptionalMatch(ast::MatchStmt *node,
           error(arm->getLocation(),
                 "redeclaration of '" + arm->getBinding() + "' in match arm");
           ok = false;
+        } else {
+          noteWrittenSuccess(arm->getBinding(), annotation, nullptr);
         }
       }
     }

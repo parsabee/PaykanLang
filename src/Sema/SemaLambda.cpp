@@ -271,6 +271,11 @@ ast::Type *Sema::checkLambda(ast::LambdaExpr *node) {
     resultQual = takeQualifier();
     if (!retTy)
       return nullptr;
+    // What it writes for its result's success, before the canonical type
+    // replaces it (Sema::writtenSuccessSide).
+    if (const WrittenSuccess w = writtenSuccessOf(node->getReturnType());
+        w != WrittenSuccess::Unknown && inInstanceCode())
+      LambdaWrittenSuccess[node] = w;
     node->setReturnType(retTy);
   }
   if (!ok)
