@@ -97,8 +97,8 @@ samples/concurrency/README.md.
   without one, a call of a function value or through a bound, a call on a variable written
   with the class a type argument is, a literal, an array or a tuple literal's element, a
   lambda), and an arm whose side no written type tells (as `t.get()` with `t: T`) is an
-  error that offers the mark, or the value named with the type parameter bound to it
-  (`'e: T'`). An instance reads a variable's annotation by what the
+  error that offers the mark, or, where the template makes the value a type parameter's,
+  the value named with it (`'e: T'`). An instance reads a variable's annotation by what the
   template wrote, not by the type it has there. The same holds where an
   instance makes the value a strict subclass of an error (`T ! Base` at `T = Sub`), so a
   template's `s: Sub` arm, the exact test of the error's class, no longer takes the value

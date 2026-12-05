@@ -1823,6 +1823,7 @@ void Sema::noteWrittenSuccess(const std::string &name,
   VarHeadWritten.erase(key);
   VarElementSides.erase(key);
   VarWritten.erase(key);
+  VarSuccessTied.erase(key);
   if (annotation) {
     VarAnnotation[key] = annotation;
     if (written)
@@ -1841,6 +1842,8 @@ void Sema::noteWrittenSuccess(const std::string &name,
       sides.push_back(writtenSuccessSide(element));
   }
   VarAnnotation.erase(key);
+  if (const std::string *tied = init ? successTiedTo(init) : nullptr)
+    VarSuccessTied[key] = tied;
   if (init && asWritten(init))
     VarAsWritten.insert(key);
   if (init && headWritten(init))
@@ -1869,6 +1872,7 @@ void Sema::declareParamWrittenSuccess(const ast::Param &p) {
     VarWritten[key] = *w;
   else
     VarWritten.erase(key);
+  VarSuccessTied.erase(key);
 }
 
 bool Sema::partOfWritten(const ast::Expr *e) const {
@@ -2309,6 +2313,116 @@ const std::string *Sema::paramBoundTo(const ast::Type *ty) const {
   return found;
 }
 
+const std::string *Sema::typeIsParam(const ast::Expr *e) const {
+  if (const auto *u = ast::dyn_cast<ast::UnaryExpr>(e);
+      u && u->getOpcode() == ast::UnaryOpcode::Move)
+    e = u->getOperand();
+  const auto *id = ast::dyn_cast<ast::Identifier>(e);
+  auto it = id ? VarWritten.find(varKey(id->getName())) : VarWritten.end();
+  return it == VarWritten.end() ? nullptr : it->second.Head;
+}
+
+const std::string *Sema::successTiedTo(const ast::Expr *e) const {
+  if (const auto *u = ast::dyn_cast<ast::UnaryExpr>(e);
+      u && u->getOpcode() == ast::UnaryOpcode::Move)
+    e = u->getOperand();
+  if (InstantiatingTemplates.empty())
+    return nullptr;
+  // An inferred local or an `e: _` binding: its initializer's.
+  if (const auto *id = ast::dyn_cast<ast::Identifier>(e)) {
+    auto it = VarSuccessTied.find(varKey(id->getName()));
+    return it == VarSuccessTied.end() ? nullptr : it->second;
+  }
+  // The type parameter a written type is, a qualifier aside.
+  auto named = [](const ast::Type *t) -> const std::string * {
+    if (const auto *qt = t ? ast::dyn_cast<ast::QualifiedType>(t) : nullptr)
+      t = qt->getInnerType();
+    const auto *ct = t ? ast::dyn_cast<ast::ClassType>(t) : nullptr;
+    return ct ? &ct->getName() : nullptr;
+  };
+  auto successOf = [&](const ast::Type *t) -> const std::string * {
+    if (const auto *qt = t ? ast::dyn_cast<ast::QualifiedType>(t) : nullptr)
+      t = qt->getInnerType();
+    const auto *ft = t ? ast::dyn_cast<ast::FallibleType>(t) : nullptr;
+    return ft ? named(ft->getSuccessType()) : nullptr;
+  };
+  auto isOneOf = [](const std::string *name,
+                    const std::vector<const std::string *> &params) {
+    return name &&
+           std::any_of(params.begin(), params.end(),
+                       [&](const std::string *p) { return *p == *name; });
+  };
+  // A call of a template of this module whose result's success is one of
+  // its type parameters (`fn mk<U>(u: U, k: int) -> U ! A`), inferred from
+  // an argument that is a value of one of ours (`mk(move t, k)`).
+  if (const auto *c = ast::dyn_cast<ast::CallExpr>(e)) {
+    const std::string &name = c->getCalleeName();
+    const size_t open = name.find('<');
+    if (c->calleeIsValue() || c->hasTypeArgs() || open == std::string::npos)
+      return nullptr;
+    auto t = FuncTemplates.find(name.substr(0, open));
+    if (t == FuncTemplates.end())
+      return nullptr;
+    const ast::FuncDecl *fd = t->second;
+    const std::string *success = successOf(fd->getReturnType());
+    if (!isOneOf(success, fd->getTypeParams()))
+      return nullptr;
+    const std::vector<ast::Param> &params = fd->getParams();
+    const std::vector<ast::Expr *> &args = c->getArguments();
+    for (size_t i = 0; i < params.size() && i < args.size(); ++i)
+      if (const std::string *p = named(params[i].ParamType);
+          p && *p == *success)
+        if (const std::string *ours = typeIsParam(args[i]))
+          return ours;
+    return nullptr;
+  }
+  // A call through a bound whose trait's requirement's success is one of
+  // the trait's type parameters, on a value of ours: what the bound gives
+  // that parameter (`T is Mk<U>`, `t.make(k)`: `U`).
+  const auto *m = ast::dyn_cast<ast::MethodCallExpr>(e);
+  const std::string *recv = m ? typeIsParam(m->getReceiver()) : nullptr;
+  if (!recv)
+    return nullptr;
+  const ast::Decl *tmpl = InstantiatingTemplates.back().Template;
+  const std::vector<const std::string *> *params = nullptr;
+  const ast::TypeParamBounds *bounds = nullptr;
+  if (const auto *fd = ast::dyn_cast<ast::FuncDecl>(tmpl)) {
+    params = &fd->getTypeParams();
+    bounds = &fd->getTypeParamBounds();
+  } else if (const auto *cd = ast::dyn_cast<ast::ClassDecl>(tmpl)) {
+    params = &cd->getTypeParams();
+    bounds = &cd->getTypeParamBounds();
+  } else if (const auto *sd = ast::dyn_cast<ast::StructDecl>(tmpl)) {
+    params = &sd->getTypeParams();
+    bounds = &sd->getTypeParamBounds();
+  }
+  if (!params || !bounds)
+    return nullptr;
+  for (size_t i = 0; i < params->size() && i < bounds->size(); ++i) {
+    if (*(*params)[i] != *recv)
+      continue;
+    for (const ast::Type *bound : (*bounds)[i]) {
+      const auto *gt = ast::dyn_cast<ast::GenericType>(bound);
+      auto t = Traits.find(traitAnnotationName(bound));
+      if (!gt || t == Traits.end() || t->second.IsBuiltin)
+        continue;
+      const ast::TraitDecl *trait = t->second.Decl;
+      for (const ast::FuncDecl *req : trait->getMethods()) {
+        if (req->getName() != m->getMethodName())
+          continue;
+        const std::string *success = successOf(req->getReturnType());
+        const std::vector<const std::string *> &tps = trait->getTypeParams();
+        for (size_t j = 0; success && j < tps.size(); ++j)
+          if (*tps[j] == *success && j < gt->getArgs().size())
+            if (const std::string *ours = named(gt->getArgs()[j]);
+                isOneOf(ours, *params))
+              return ours;
+      }
+    }
+  }
+  return nullptr;
+}
+
 bool Sema::instanceArmSides(ast::MatchStmt *node, ast::Type *subjectTy,
                             std::vector<bool> &errorSide) {
   auto *ft = ast::cast<ast::FallibleType>(subjectTy);
@@ -2385,9 +2499,14 @@ bool Sema::instanceArmSides(ast::MatchStmt *node, ast::Type *subjectTy,
       msg += markedArmText(arm, success);
       msg += "' if it takes the error";
       // The value is named with the type parameter bound to it, which takes
-      // the value in every instance; with none, or two, no arm does.  An
-      // `inout` arm binds the value only where the subject may be written.
+      // the value in every instance where the template's types make the
+      // value one of its values (successTiedTo); with none, or two, or no
+      // such type, no arm does.  An `inout` arm binds the value only where
+      // the subject may be written.
       const std::string *param = paramBoundTo(success);
+      if (const std::string *tied = successTiedTo(node->getSubject());
+          !param || !tied || *tied != *param)
+        param = nullptr;
       if (param && arm->getMode() == ast::ParamMode::Inout) {
         const bool saved = std::exchange(InoutArmBindsError, false);
         if (!inoutPlaceError(node->getSubject(), "bound").empty())

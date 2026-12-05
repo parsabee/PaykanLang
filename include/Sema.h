@@ -3419,6 +3419,18 @@ private:
   /// isInstanceArg).
   bool annotationNamesParam(const std::string &key) const;
   bool annotationIsParam(const std::string &key) const;
+  /// The type parameter the template writes @p e's type as, a variable's
+  /// annotation (`t: T`, `move t`): null where none.
+  const std::string *typeIsParam(const ast::Expr *e) const;
+  /// The type parameter the template's types make the success of the
+  /// result @p e a value of, in every instance (a call of a template whose
+  /// success is its parameter, inferred from a value of ours; a call
+  /// through a generic trait's bound; an inferred local or an `e: _`
+  /// binding of one): null where none does, or it is not known.
+  const std::string *successTiedTo(const ast::Expr *e) const;
+  /// By varKey: the inferred locals and `e: _` bindings successTiedTo a
+  /// type parameter, read from their initializers (interned names).
+  std::unordered_map<std::string, const std::string *> VarSuccessTied;
   /// By lambda of an instance's code: those whose type is the same in
   /// every instance (asWritten), found when it is checked, in its scope.
   std::unordered_set<const ast::LambdaExpr *> LambdasAsWritten;

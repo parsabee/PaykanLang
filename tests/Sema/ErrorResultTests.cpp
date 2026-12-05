@@ -2796,6 +2796,75 @@ fn main() -> int {
 )pkn"));
 }
 
+TEST(ErrorResult, TheInstanceAdviceNamesTheValueWhereTheTemplateTiesIt) {
+  // The value half, `x: T`, takes the value in every instance only where
+  // the template's types make the value a `T`'s: a call through a generic
+  // trait's bound (`t.make(k)` with `T is Mk<U>`), or a template's call on
+  // a `T` (ErrorResult.AnInstancesSubclassArmKeepsItsTemplatesSide).  A
+  // value the template writes through `Self`, or a call whose value comes
+  // from an argument that is no `T` (`pick(move t, Sub(), k)`), gets only
+  // the mark, which compiles applied.
+  auto program = [](const std::string &self, const std::string &picked,
+                    const std::string &made) {
+    std::string text = R"pkn(fn mk<T>(t: T, k: int) -> T ! Base {
+  if k == 0 { return t; }
+  raise Sub();
+}
+fn pick<U, V>(u: U, v: V, k: int) -> V ! Base {
+  if k == 0 { return v; }
+  raise Sub();
+}
+class Hold<T> {
+  r: T ! Base;
+  view fn side(o: Self) -> int {
+    match o.r {
+      SELF { return 1; }
+      _ { return 2; }
+    }
+  }
+}
+impl Hold<T> { fn __init__(r: T ! Base) { self.r = move r; } }
+fn chosen<T>(t: T, k: int) -> int {
+  match pick(move t, Sub(), k) {
+    PICKED { return 1; }
+    _ { return 2; }
+  }
+}
+trait Mk<U> { view fn make(k: int) -> U ! Base; }
+class W is Mk<Sub>;
+impl W { view fn make(k: int) -> Sub ! Base { raise Sub(); } }
+class I is Mk<int>;
+impl I { view fn make(k: int) -> int ! Base { return 1; } }
+fn made<T is Mk<U>, U>(t: T, k: int) -> int {
+  match t.make(k) {
+    MADE { return 1; }
+    _ { return 2; }
+  }
+}
+fn main() -> int {
+  h = Hold(mk(Sub(), 0));
+  n = h.side(Hold(mk(Sub(), 0))) + chosen(Sub(), 0);
+  return n + made<I, int>(I(), 0) + made<W, Sub>(W(), 0);
+}
+)pkn";
+    text.replace(text.find("SELF"), 4, self);
+    text.replace(text.find("PICKED"), 6, picked);
+    text.replace(text.find("MADE"), 4, made);
+    return text;
+  };
+  const char *subclass = "'Sub' is the value of 'Sub ! Base' and a subclass "
+                         "of its error 'Base' in this instance, and the "
+                         "template's types do not say which this arm takes: ";
+  const SemaResult r = check(program("s: Sub", "x: Sub", "y: Sub"));
+  EXPECT_NE(r.Diagnostics.find(subclass), std::string::npos) << r.Diagnostics;
+  expectErrors(r, {"write '! s: Sub' if it takes the error\n",
+                   "write '! x: Sub' if it takes the error\n",
+                   "write '! y: Sub' if it takes the error, or 'y: U' if it "
+                   "takes the value"});
+  expectOk(check(program("! s: Sub", "! x: Sub", "! y: Sub")));
+  expectOk(check(program("! s: Sub", "! x: Sub", "y: U")));
+}
+
 TEST(ErrorResult, InoutArmsBindEveryCaseOfAResult) {
   // An `inout` arm on a result or a set value goes back as its case,
   // whatever it binds: a class or struct error, a named set's value, a

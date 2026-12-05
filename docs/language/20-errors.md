@@ -1026,14 +1026,21 @@ rules keep a template's meaning the same in every instance:
 
   Where none says, the other arms do: a `!` arm of the type makes an unmarked one the value,
   an arm written with a type parameter makes it the error. Where nothing says, the instance is
-  an error that asks for the mark, or for the value named with the type parameter bound to
-  it, which takes the value in every instance: `'Status' is both the value and an error of
+  an error that asks for the mark, or, where the template's types make the value a value of
+  the type parameter bound to it, for the value named with that parameter, which takes the
+  value in every instance: `'Status' is both the value and an error of
   'Status ! Status' in this instance, and the template's types do not say which this arm
   takes: write '! e: Status' if it takes the error, or 'e: T' if it takes the value` (for a
   subclass, `'Sub' is the value of 'Sub ! Base' and a subclass of its error 'Base' in this
   instance, ...`), as `match mk(move t, k) { s: Sub { } _ { } }` with `fn mk<T>(t: T, k: int)
-  -> T ! Base` asks at `T = Sub`. Where no one type parameter is bound to the value (`t.get()`
-  at `T = W`), or an `inout` arm's subject cannot be written, the advice names only the mark.
+  -> T ! Base` asks at `T = Sub`. The value is a type parameter's where it is the value of a
+  template's call that its argument of that parameter gives (`mk(move t, k)`), of a call
+  through a generic trait's bound (`t.make(k)` with `T is Mk<U>`, `trait Mk<U> { view fn
+  make(k: int) -> U ! Base; }`: `U`'s), or of a local or an `e: _` binding of one. Where no
+  one type parameter is bound to the value (`t.get()` at `T = W`), where no written type makes
+  it that parameter's (`pick(move t, Sub(), k)` with `fn pick<U, V>(u: U, v: V, k: int) -> V !
+  Base`, whose value is the `Sub` argument's; a field read through `o: Self`), or where an
+  `inout` arm's subject cannot be written, the advice names only the mark.
 
   An arm written with another type parameter than the value's is read in each instance by
   its argument: in `fn g<T, U>(r: T ! Base, u: U)`, an arm `x: U { }` takes the value where
@@ -1223,7 +1230,7 @@ cannot grow panics (`out of memory: ...`).
 | `'int' is the value of 'int ! A', not an error: drop the '!'` (`'void' is the success of '! A', ...`) | a `!` arm naming the success, where it names no error of the set |
 | `'B' is not an error of 'int ! A': a '!' arm names one of its errors` | a `!` arm naming another type, or a result |
 | `a '!' arm takes an error of a result or an error set; on an 'Animal' drop the '!'` | a `!` arm in another mode |
-| `'A' is both the value and an error of 'A ! A' in this instance, and the template's types do not say which this arm takes: write '! e: A' if it takes the error, or 'e: T' if it takes the value` (only the mark where no one type parameter is bound to the value; `'Sub' is the value of 'Sub ! Base' and a subclass of its error 'Base' in this instance, ...`) | an unmarked arm of a template whose side no written type gives, in an instance that makes its type both, or the value and a strict subclass of an error ([Generic code](#generic-code)) |
+| `'A' is both the value and an error of 'A ! A' in this instance, and the template's types do not say which this arm takes: write '! e: A' if it takes the error, or 'e: T' if it takes the value` (only the mark where no one type parameter is bound to the value, or no written type makes the value that parameter's; `'Sub' is the value of 'Sub ! Base' and a subclass of its error 'Base' in this instance, ...`) | an unmarked arm of a template whose side no written type gives, in an instance that makes its type both, or the value and a strict subclass of an error ([Generic code](#generic-code)) |
 | `a 'void' arm binds nothing: write the arm as 'void'` | `v: void { }` |
 | `'e' would bind the success of '! A', which has no value: write the arm as '_'` | `e: _` with only the success of `! E` left |
 | `'e: _' binds what the arms above leave of a result or an error set; on an 'Obj' write '_', or name a type` | `e: _` in another mode |
