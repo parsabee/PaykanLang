@@ -80,11 +80,11 @@ samples/concurrency/README.md.
   starts a declaration only at a module's top level, before a name and `=`. The one
   expression that parses otherwise, `g(a < b, !c > (d))`, is now the generic call
   `a<b, !c>(d)`, which no valid program wrote (`>` is not defined on `bool`).
-- An error arm, marked with `!` (#396; docs/language/20-errors.md, "Matching a result:
-  result mode"). In result mode every arm that takes an error starts with `!`, so an error
-  arm has one spelling: `! e: NotFound { ... }`, `! NotFound { ... }`, `! e: inout NotFound
-  { ... }`, `! e: FileErrors { ... }`; an arm without it always takes the value, and `_`
-  and `e: _` take what the arms above leave, as before. Where one type is both the success
+  In a `match` on a result (docs/language/20-errors.md, "Matching a result: result mode"),
+  every arm that takes an error starts with `!`, so an error arm has one spelling:
+  `! e: NotFound { ... }`, `! NotFound { ... }`, `! e: inout NotFound { ... }`,
+  `! e: FileErrors { ... }`; an arm without it always takes the value, and `_` and `e: _`
+  take what the arms above leave. Where one type is both the success
   and an error, as in the `err::Status ! err::Status` that `copy` on a
   `mem::Buffer<err::Status>` returns, the unmarked arm takes the value and the `!` arm the
   error, and the two are counted apart for exhaustiveness (`the 'match' on 'A ! A' does not
@@ -99,8 +99,7 @@ samples/concurrency/README.md.
   error: on an error set's value (an `A | B`, an `e: _` that holds errors, a parameter of a
   named set), as on a single error, every arm names an error and none is marked, so an
   inner `match e { b: B { ... } _ { ... } }` is the same text whether `e` is a `B` or a
-  `B | C`.
-  **Breaking**: an error arm of a result written without its `!` is an error with the fix,
+  `B | C`. An error arm of a result written without its `!` is an error with the fix,
   the arm's binding, mode and type kept (`'NotFound' is an error of 'int ! NotFound', and an
   error arm starts with '!': write '! e: NotFound'`), reported once, the arm counted as the
   error arm it names; where the arm, marked, has an error of its own (unreachable, `inout`
@@ -113,9 +112,8 @@ samples/concurrency/README.md.
   (`'int ! A' is the whole result, ...` for the subject's own type). The AST interchange
   format marks an error arm with a trailing `(error)` (docs/plugins/ast-format.md), which a
   module's file carries in its templates, with each type arm's type as the module writes it
-  (`(spelled ...)`); a text or a module without the mark parses as before, its arms
-  unmarked, so one of them naming an error of a result is the error above. `pkfmt` writes
-  `! e: T {`.
+  (`(spelled ...)`); in a text or a module without the mark every arm is unmarked, so one
+  naming an error of a result is the error above. `pkfmt` writes `! e: T {`.
 - `err::check(errno)`, `err::codeOf(errno)` and `err::textOf(errno)` (#396;
   docs/stdlib/error.md): what a call of C reports as an `errno` becomes an error result.
   `check` raises an `err::Status` of the errno's code and text, or succeeds for 0
