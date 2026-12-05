@@ -3428,6 +3428,9 @@ private:
   /// give is reported, and false is returned.
   bool instanceArmSides(ast::MatchStmt *node, ast::Type *subjectTy,
                         std::vector<bool> &errorSide);
+  /// The one type parameter of the template being instantiated whose
+  /// argument is @p ty, a qualifier aside; null where none or two are.
+  const std::string *paramBoundTo(const ast::Type *ty) const;
 
   /// The pending `e: _` arms' binding types (rule 3 reads whether one may
   /// hold the success), by binding variable key.

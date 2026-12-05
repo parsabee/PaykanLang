@@ -50,6 +50,17 @@ bool writtenFallible(const ast::ASTContext &ctx, const ast::Type *ty) {
   return ty && ast::isa<ast::FallibleType>(ty) && !ctx.isInternedResultType(ty);
 }
 
+/// @p arm as it would be written naming the type parameter @p param, with
+/// its mode: `v: inout T`.
+std::string valueArmText(const ast::MatchArm *arm, const std::string &param) {
+  std::string text;
+  if (arm->hasBinding())
+    text += arm->getBinding() + ": ";
+  if (arm->getMode() != ast::ParamMode::Value)
+    text += std::string(ast::paramModeName(arm->getMode())) + " ";
+  return text + param;
+}
+
 /// @p arm as it would be written marked, naming @p ty: `! e: inout Status`.
 std::string markedArmText(const ast::MatchArm *arm, ast::Type *ty) {
   std::string text = "! ";
@@ -2123,6 +2134,34 @@ Sema::WrittenSuccess Sema::writtenSuccessSide(const ast::Expr *e) const {
   return WrittenSuccess::Unknown;
 }
 
+const std::string *Sema::paramBoundTo(const ast::Type *ty) const {
+  if (InstantiatingTemplates.empty() || !CurrentInstanceArgs)
+    return nullptr;
+  const ast::Decl *tmpl = InstantiatingTemplates.back().Template;
+  const std::vector<const std::string *> *params = nullptr;
+  if (const auto *fd = ast::dyn_cast<ast::FuncDecl>(tmpl))
+    params = &fd->getTypeParams();
+  else if (const auto *cd = ast::dyn_cast<ast::ClassDecl>(tmpl))
+    params = &cd->getTypeParams();
+  else if (const auto *sd = ast::dyn_cast<ast::StructDecl>(tmpl))
+    params = &sd->getTypeParams();
+  if (!params)
+    return nullptr;
+  const std::vector<ast::Type *> &args = *CurrentInstanceArgs;
+  const std::string *found = nullptr;
+  for (size_t i = 0; i < params->size() && i < args.size(); ++i) {
+    const ast::Type *arg = args[i];
+    if (const auto *qt = arg ? ast::dyn_cast<ast::QualifiedType>(arg) : nullptr)
+      arg = qt->getInnerType();
+    if (arg != ty)
+      continue;
+    if (found)
+      return nullptr;
+    found = (*params)[i];
+  }
+  return found;
+}
+
 bool Sema::instanceArmSides(ast::MatchStmt *node, ast::Type *subjectTy,
                             std::vector<bool> &errorSide) {
   auto *ft = ast::cast<ast::FallibleType>(subjectTy);
@@ -2197,9 +2236,22 @@ bool Sema::instanceArmSides(ast::MatchStmt *node, ast::Type *subjectTy,
       msg += "' in this instance, and the template's types do not say which "
              "this arm takes: write '";
       msg += markedArmText(arm, success);
-      msg += "' if it takes the error, or add a '! e: ";
-      msg += typeName(success);
-      msg += "' arm for the error if it takes the value";
+      msg += "' if it takes the error";
+      // The value is named with the type parameter bound to it, which takes
+      // the value in every instance; with none, or two, no arm does.  An
+      // `inout` arm binds the value only where the subject may be written.
+      const std::string *param = paramBoundTo(success);
+      if (param && arm->getMode() == ast::ParamMode::Inout) {
+        const bool saved = std::exchange(InoutArmBindsError, false);
+        if (!inoutPlaceError(node->getSubject(), "bound").empty())
+          param = nullptr;
+        InoutArmBindsError = saved;
+      }
+      if (param) {
+        msg += ", or '";
+        msg += valueArmText(arm, *param);
+        msg += "' if it takes the value";
+      }
       error(arm->getLocation(), msg);
       ok = false;
     }

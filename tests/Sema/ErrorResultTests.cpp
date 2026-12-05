@@ -2191,22 +2191,26 @@ fn main() -> int { return others(A()) + marked<int>(1); }
 )pkn");
   expectErrors(r, {"'A' is both the value and an error of 'A ! A' in this "
                    "instance, and the template's types do not say which this "
-                   "arm takes: write '! e: A' if it takes the error, or add "
-                   "a '! e: A' arm for the error if it takes the value",
+                   "arm takes: write '! e: A' if it takes the error, or 'e: "
+                   "T' if it takes the value",
                    "'int' is the value of 'int ! A', not an error: drop the "
                    "'!'"});
   EXPECT_NE(r.Diagnostics.find("in instantiation of 'others<A>'"),
             std::string::npos)
       << r.Diagnostics;
-  expectOk(check(R"pkn(fn wrap<T>(x: T) -> T ! A { return x; }
+  // Either advice compiles applied, at every type argument: the value is
+  // named with the type parameter bound to it.
+  for (const char *arm : {"! e: A", "e: T"}) {
+    expectOk(check(std::string(R"pkn(fn wrap<T>(x: T) -> T ! A { return x; }
 fn others<T>(x: T) -> int {
   match wrap(move x) {
-    ! e: A { return 2; }
+    )pkn") + arm + R"pkn( { return 2; }
     _ { return 1; }
   }
 }
 fn main() -> int { return others(A()) + others(1); }
 )pkn"));
+  }
 }
 
 TEST(ErrorResult, AnInstanceReadsTheTypesItsTemplateWrites) {
@@ -2287,8 +2291,7 @@ fn main() -> int {
   const char *both =
       "'A' is both the value and an error of 'A ! A | B' in this instance, "
       "and the template's types do not say which this arm takes: write '! "
-      "a: A' if it takes the error, or add a '! e: A' arm for the error if "
-      "it takes the value";
+      "a: A' if it takes the error";
   const std::string w = R"pkn(class W {
   r: A ! A | B;
   view fn get() -> A ! A | B { return A(); }
@@ -2313,12 +2316,14 @@ fn main() -> int { w = W(A()); return method(w) + field(w); }
       program.replace(at, 4, arms);
     return program;
   };
-  expectErrors(check(with("a: A { return 1; }\n    _ { return 2; }")),
-               {both, both});
-  // Either advice compiles.
+  // No type parameter is bound to the value (`T` is a `W`), so the advice
+  // names only the mark, which compiles applied at any `T`.
+  const SemaResult viaArg =
+      check(with("a: A { return 1; }\n    _ { return 2; }"));
+  expectErrors(viaArg, {both, both});
+  EXPECT_EQ(viaArg.Diagnostics.find("if it takes the value"), std::string::npos)
+      << viaArg.Diagnostics;
   expectOk(check(with("! a: A { return 1; }\n    _ { return 2; }")));
-  expectOk(check(with("a: A { return 1; }\n    ! e: A { return 3; }\n"
-                      "    _ { return 2; }")));
   // The advice keeps the arm's mode, and so compiles applied.
   const std::string local = w + R"pkn(fn bump<T>(t: view T) -> int {
   r = t.get();
@@ -2335,8 +2340,7 @@ fn main() -> int { w = W(A()); return bump(w); }
     return program;
   };
   expectErrors(check(inLocal("a: inout A { a = A(); }\n    _ { }")),
-               {"write '! a: inout A' if it takes the error, or add a '! e: "
-                "A' arm for the error if it takes the value"});
+               {"write '! a: inout A' if it takes the error"});
   expectOk(check(inLocal("! a: inout A { a = A(); }\n    _ { }")));
 }
 
@@ -2415,62 +2419,64 @@ fn main() -> int {
 }
 )pkn"));
   // Where no written type says, the instance asks for the mark, the arm's
-  // mode kept.
+  // mode kept, or for the value named with the type parameter bound to it,
+  // which takes the value in every instance (an `inout` arm only where the
+  // subject may be written).
   const std::string mk = R"pkn(fn mk<T>(t: T, k: int) -> T ! Base {
   if k == 0 { return t; }
   raise Sub();
 }
 )pkn";
-  const SemaResult r = check(mk + R"pkn(fn f<T>(t: T, k: int) -> int {
+  // F, G and H stand for the arms of f, g (on an immutable local) and h
+  // (on a mutable one).
+  auto program = [&](const char *f, const char *g, const char *h) {
+    std::string text = mk + R"pkn(fn f<T>(t: T, k: int) -> int {
   match mk(move t, k) {
-    s: Sub { return 1; }
+    F { return 1; }
     _ { return 2; }
   }
 }
 fn g<T>(t: T, k: int) -> int {
   r = mk(move t, k);
   match r {
-    s: inout Sub { s = Sub(); return 1; }
+    G { s = Sub(); return 1; }
     _ { return 2; }
   }
 }
-fn main() -> int { return f(1, 0) + f(Sub(), 0) + g(Sub(), 0); }
-)pkn");
+fn mkm<T>(t: T, k: int) -> mutable T ! Base {
+  if k == 0 { return t; }
+  raise Sub();
+}
+fn h<T>(t: T, k: int) -> int {
+  r = mkm(move t, k);
+  match r {
+    H { s = Sub(); return 1; }
+    _ { return 2; }
+  }
+}
+fn main() -> int {
+  return f(1, 0) + f(Sub(), 0) + g(Sub(), 0) + h(Sub(), 0);
+}
+)pkn";
+    text.replace(text.find("F {"), 1, f);
+    text.replace(text.find("G {"), 1, g);
+    text.replace(text.find("H {"), 1, h);
+    return text;
+  };
+  const SemaResult r = check(program("s: Sub", "s: inout Sub", "s: inout Sub"));
   expectErrors(r, {"'Sub' is the value of 'Sub ! Base' and a subclass of its "
                    "error 'Base' in this instance, and the template's types "
                    "do not say which this arm takes: write '! s: Sub' if it "
-                   "takes the error, or add a '! e: Sub' arm for the error "
-                   "if it takes the value",
-                   "write '! s: inout Sub' if it takes the error, or add a "
-                   "'! e: Sub' arm for the error if it takes the value"});
+                   "takes the error, or 's: T' if it takes the value",
+                   "write '! s: inout Sub' if it takes the error\n",
+                   "write '! s: inout Sub' if it takes the error, or 's: "
+                   "inout T' if it takes the value"});
   EXPECT_NE(r.Diagnostics.find("in instantiation of 'f<Sub>'"),
             std::string::npos)
       << r.Diagnostics;
   // Either advice compiles applied.
-  expectOk(check(mk + R"pkn(fn f<T>(t: T, k: int) -> int {
-  match mk(move t, k) {
-    ! s: Sub { return 1; }
-    _ { return 2; }
-  }
-}
-fn g<T>(t: T, k: int) -> int {
-  r = mk(move t, k);
-  match r {
-    ! s: inout Sub { s = Sub(); return 1; }
-    _ { return 2; }
-  }
-}
-fn main() -> int { return f(1, 0) + f(Sub(), 0) + g(Sub(), 0); }
-)pkn"));
-  expectOk(check(mk + R"pkn(fn f<T>(t: T, k: int) -> int {
-  match mk(move t, k) {
-    s: Sub { return 1; }
-    ! e: Sub { return 3; }
-    _ { return 2; }
-  }
-}
-fn main() -> int { return f(Sub(), 0); }
-)pkn"));
+  expectOk(check(program("! s: Sub", "! s: inout Sub", "! s: inout Sub")));
+  expectOk(check(program("s: T", "! s: inout Sub", "s: inout T")));
 }
 
 TEST(ErrorResult, AnInstanceReadsEverySubjectItsTemplateWrites) {
