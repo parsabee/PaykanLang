@@ -334,10 +334,8 @@ bool Sema::checkUnrelatedMembers(const std::vector<ast::Type *> &members,
       msg += ", and '" + typeName(sub) + "' is a subclass of '" +
              typeName(base) + "': '";
       msg += carrier;
-      // On a result or a set value, the arm that tests it is marked: `!
-      // Sub`.  A set left one member is that error, matched in type mode.
-      const bool markedArm = success || rest.size() > 1;
-      msg += "' carries it, and a '" + std::string(markedArm ? "! " : "") +
+      // On a result, the arm that tests it is marked: `! Sub`.
+      msg += "' carries it, and a '" + std::string(success ? "! " : "") +
              typeName(sub) + "' arm matches it";
       error(loc, msg);
       return false;
@@ -2191,15 +2189,16 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
         return !ast::isa<ast::FallibleType>(t) &&
                unfitMembers(errorsOf(t), members).empty();
       };
-      // An unmarked arm of a result takes its value, and a set value has
-      // none: an arm naming an error that is not the value is the arm
-      // written for the error without its mark.  So is one naming the
-      // value's type after the value was taken, where it names errors
-      // left too: an error of the value's type, a strict subclass of one
-      // no arm above tests, or a set of errors some of which are left
-      // (`w: AB` on an `AB ! A | B`).  Either is read as marked, so the
-      // arm counts for the errors it names, and reported once.
-      if (armTy && !marked && (!ft || armTy != success)) {
+      // An unmarked arm of a result takes its value: an arm naming an
+      // error that is not the value is the arm written for the error
+      // without its mark.  So is one naming the value's type after the
+      // value was taken, where it names errors left too: an error of the
+      // value's type, a strict subclass of one no arm above tests, or a
+      // set of errors some of which are left (`w: AB` on an `AB ! A | B`).
+      // Either is read as marked, so the arm counts for the errors it
+      // names, and reported once.  On a set value, which has no value,
+      // every arm names an error unmarked.
+      if (armTy && !marked && ft && armTy != success) {
         if (const std::string what = errorArmNames(armTy); !what.empty()) {
           unmarkedAdvice = "'" + typeName(armTy) + "' ";
           unmarkedAdvice += what;
@@ -2292,9 +2291,8 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
           arm->setTakesError(true);
         }
       } else {
-        // An unmarked arm that is not the value names neither side (and on
-        // a set value, which has no value, nothing); a result is never an
-        // error, though it names errors (`x: Str ! B` on
+        // An unmarked arm that is not the value names neither side; a
+        // result is never an error, though it names errors (`x: Str ! B` on
         // `A ! A | B`).  The subject's own type is the whole result (`x: T !
         // A` on a `T ! A`), which no arm names either.
         const bool whole = !marked && ft && armTy == subjectTy;
@@ -2311,10 +2309,7 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
           msg += " of '" + subjName + "'";
         if (marked)
           msg += ": a '!' arm names one of its errors";
-        else if (!ft)
-          msg += ": every arm on a set value is a '!' arm naming one of its "
-                 "errors";
-        else
+        else if (ft)
           msg += success == Ctx.getVoidTy()
                      ? ": an unmarked arm names 'void' (its success), and a "
                        "'!' arm one of its errors"

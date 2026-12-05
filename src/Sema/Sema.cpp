@@ -8375,21 +8375,25 @@ bool Sema::visitMatchStmt(ast::MatchStmt *node) {
   // The arms' moves join after the match (the prototype's move analysis).
   MatchMovesGuard matchMoves(*this, node);
 
+  // A `!` arm takes an error of a result, where an arm can take the value
+  // or an error.  On any other subject, an error set's value included
+  // (every arm on it names an error), no arm is marked.
+  if (!ast::isa<ast::FallibleType>(subjectTy)) {
+    bool unmarked = true;
+    for (const ast::MatchArm *arm : node->getArms())
+      if (arm->hasErrorMark()) {
+        error(arm->getLocation(), "a '!' arm takes an error of a result; on " +
+                                      detail::article(typeName(subjectTy)) +
+                                      " drop the '!'");
+        unmarked = false;
+      }
+    if (!unmarked)
+      return false;
+  }
   // Result mode (docs/language/20-errors.md): a result or a set value.
   if (ast::isa<ast::FallibleType>(subjectTy) ||
       ast::isa<ast::ErrorSetType>(subjectTy))
     return checkResultMatch(node, subjectTy);
-  // A `!` arm takes an error, which only a result or a set value has.
-  bool unmarked = true;
-  for (const ast::MatchArm *arm : node->getArms())
-    if (arm->hasErrorMark()) {
-      error(arm->getLocation(),
-            "a '!' arm takes an error of a result or an error set; on " +
-                detail::article(typeName(subjectTy)) + " drop the '!'");
-      unmarked = false;
-    }
-  if (!unmarked)
-    return false;
   // `e: _` binds what the arms above leave of a result or a set; any other
   // mode names its cases.
   for (const ast::MatchArm *arm : node->getArms())

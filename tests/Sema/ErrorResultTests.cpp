@@ -76,8 +76,6 @@ TEST(ErrorResult, SetMembersAreChecked) {
 errors Z = A | A;
 errors W = A | Str;
 errors X = A | X;
-errors V = Base | Sub;
-errors U = A | Base | Sub;
 fn g() -> int ! A | A { return 1; }
 fn h() -> int ! Str { return 1; }
 fn k() -> int ! Q { return 1; }
@@ -87,12 +85,6 @@ fn main() -> int { return 0; }
                {"'A' is named twice in error set 'Z'",
                 "'Str' in error set 'W' does not implement trait 'Raisable'",
                 "error set 'X' names itself",
-                "'Sub' and 'Base' are both in error set 'V', and 'Sub' is a "
-                "subclass of 'Base': 'Base' carries it, and a 'Sub' arm "
-                "matches it",
-                "'Sub' and 'Base' are both in error set 'U', and 'Sub' is a "
-                "subclass of 'Base': 'A | Base' carries it, and a '! Sub' arm "
-                "matches it",
                 "'A' is named twice in 'int ! A | A'",
                 "'Str' in 'int ! Str' does not implement trait 'Raisable'",
                 "'Q' in 'int ! Q' does not implement trait 'Raisable': "
@@ -371,8 +363,8 @@ fn main() -> int {
     ! e: A { }
   }
   match x {
-    ! a: A { let d = a == A(); }
-    ! b: B { }
+    a: A { let d = a == A(); }
+    b: B { }
   }
   return 0;
 }
@@ -1787,7 +1779,7 @@ fn plain(r: int ! A) -> int {
 }
 fn sets(r: int ! A | B | C, v: AB) -> int {
   match v {
-    ! a: A { }
+    a: A { }
     _ { }
   }
   match r {
@@ -1957,14 +1949,14 @@ fn main() -> int { return 0; }
                 "'void' is the success of '! A', not an error: drop the '!'",
                 "'B' is not an error of 'int ! A': a '!' arm names one of its "
                 "errors",
-                "a '!' arm takes an error of a result or an error set; on an "
-                "'Animal' drop the '!'",
-                "a '!' arm takes an error of a result or an error set; on a "
-                "'Color' drop the '!'",
-                "a '!' arm takes an error of a result or an error set; on an "
-                "'int?' drop the '!'",
-                "a '!' arm takes an error of a result or an error set; on an "
-                "'int' drop the '!'"});
+                "a '!' arm takes an error of a result; on an 'Animal' drop "
+                "the '!'",
+                "a '!' arm takes an error of a result; on a 'Color' drop the "
+                "'!'",
+                "a '!' arm takes an error of a result; on an 'int?' drop the "
+                "'!'",
+                "a '!' arm takes an error of a result; on an 'int' drop the "
+                "'!'"});
 }
 
 TEST(ErrorResult, AMarkedArmReadsAValueTypeThatNamesErrors) {
@@ -2172,12 +2164,12 @@ fn main() -> int {
                {"unreachable arm: the 'A | B' arm above already matches it"});
 }
 
-TEST(ErrorResult, EveryArmOnASetValueIsMarked) {
-  // A set value has no value, so every arm on it names an error and starts
-  // with `!`: on a parameter of a named set, an `e: _` binding and a local,
-  // and in an instance at a set type.  `_` and `e: _` stay unmarked.  An
-  // arm without its mark asks for it, its binding, mode and type kept, and
-  // compiles applied.
+TEST(ErrorResult, NoArmOnASetValueIsMarked) {
+  // The mark belongs to a match on a result, where an arm can take the
+  // value or an error.  On a set value, as on a single error, every arm
+  // names an error and none is marked: on a parameter of a named set, an
+  // `e: _` binding, a narrowed named-set binding, a local, and in an
+  // instance at a set type.
   auto program = [](const std::vector<std::string> &arms) {
     std::string text = R"pkn(errors AB = A | B;
 errors ABC = A | B | C;
@@ -2206,11 +2198,22 @@ fn left(r: int ! A | B | Base) -> int {
     }
   }
 }
+fn narrowed(r: int ! A | B | C) -> int {
+  match r {
+    n: int { return n; }
+    ! e: ABC {
+      match e {
+        ARM { return 2; }
+        _ { return 3; }
+      }
+    }
+  }
+}
 fn place() {
   v: AB = A();
   match v {
     ARM { a = A(); }
-    ! b: inout B { }
+    b: inout B { }
   }
 }
 fn generic<T>(t: T) -> int {
@@ -2229,39 +2232,33 @@ fn main() -> int {
       text.replace(text.find("ARM"), 3, arm);
     return text;
   };
+  expectOk(check(program({"a: A", "B", "e2: AB", "s: Sub", "b: B", "c: C",
+                          "a: inout A", "x: A"})));
+  // A `!` arm there is the error of a mark in any other mode, one per arm.
   expectErrors(
-      check(program(
-          {"a: A", "B", "e2: AB", "s: Sub", "b: B", "a: inout A", "x: A"})),
-      {"'A' is an error of 'A | B', and an error arm starts with '!': write "
-       "'! a: A'",
-       "'B' is an error of 'A | B', and an error arm starts with '!': write "
-       "'! B'",
-       "'A | B' is a set of errors of 'A | B | C', and an error arm starts "
-       "with '!': write '! e2: AB'",
-       "'Sub' is a subclass of 'Base', an error of 'B | Base', and an error "
-       "arm starts with '!': write '! s: Sub'",
-       "'B' is an error of 'B | Base', and an error arm starts with '!': "
-       "write '! b: B'",
-       "'A' is an error of 'A | B', and an error arm starts with '!': write "
-       "'! a: inout A'",
-       "'A' is an error of 'A | B', and an error arm starts with '!': write "
-       "'! x: A'"});
-  expectOk(check(program({"! a: A", "! B", "! e2: AB", "! s: Sub", "! b: B",
-                          "! a: inout A", "! x: A"})));
-  // Once per arm: an unmarked arm after the marked one of its error has
-  // the error it has marked, unreachable, not the advice, which applied
-  // would only bring that out.  An arm naming no error says so.
+      check(program({"! a: A", "! B", "! e2: AB", "! s: Sub", "! b: B",
+                     "! c: C", "! a: inout A", "! x: A"})),
+      {"a '!' arm takes an error of a result; on an 'A | B' drop the '!'",
+       "a '!' arm takes an error of a result; on an 'A | B' drop the '!'",
+       "a '!' arm takes an error of a result; on an 'A | B | C' drop the '!'",
+       "a '!' arm takes an error of a result; on a 'B | Base' drop the '!'",
+       "a '!' arm takes an error of a result; on a 'B | Base' drop the '!'",
+       "a '!' arm takes an error of a result; on an 'A | B | C' drop the '!'",
+       "a '!' arm takes an error of a result; on an 'A | B' drop the '!'",
+       "a '!' arm takes an error of a result; on an 'A | B' drop the '!'"});
+  // An arm naming no error says so; one after the arm of its error is
+  // unreachable.
   expectErrors(check(R"pkn(errors AB = A | B;
 fn other(e: AB) -> int {
   match e {
     n: int { return 1; }
-    ! C { return 2; }
+    C { return 2; }
     _ { return 3; }
   }
 }
 fn twice(e: AB) -> int {
   match e {
-    ! a: A { return 1; }
+    a: A { return 1; }
     x: A { return 2; }
     v: void { return 3; }
     _ { return 4; }
@@ -2269,13 +2266,65 @@ fn twice(e: AB) -> int {
 }
 fn main() -> int { return 0; }
 )pkn"),
-               {"'int' is not an error of 'A | B': every arm on a set value "
-                "is a '!' arm naming one of its errors",
-                "'C' is not an error of 'A | B': a '!' arm names one of its "
-                "errors",
+               {"'int' is not an error of 'A | B'",
+                "'C' is not an error of 'A | B'",
                 "unreachable arm: the 'A' arm above already matches it",
-                "'void' is not an error of 'A | B': every arm on a set value "
-                "is a '!' arm naming one of its errors"});
+                "'void' is not an error of 'A | B'"});
+}
+
+TEST(ErrorResult, AnInnerMatchReadsTheSameOnOneErrorAndOnASet) {
+  // An `e: _` holds one error or a set value of several, by the arms
+  // above; its inner arms are unmarked either way, so one template
+  // compiles at both, and a function's inner match keeps its text when
+  // its set grows.
+  expectOk(check(R"pkn(errors OA = A;
+fn t<T>(r: T) -> int {
+  match r {
+    n: int { return 0; }
+    ! a: A { return 1; }
+    e: _ {
+      match e {
+        b: B { return 2; }
+        _ { return 3; }
+      }
+    }
+  }
+}
+fn one(x: OA) -> int {
+  match x {
+    a: A { return 1; }
+  }
+  return 0;
+}
+fn main() -> int {
+  r1: int ! A | B = 1;
+  r2: int ! A | B | C = 1;
+  return t(move r1) + t(move r2) + one(A());
+}
+)pkn"));
+  // Marked, the inner arm is the error at both: on the one error, as in
+  // type mode, and on the set value.
+  expectErrors(check(R"pkn(fn t<T>(r: T) -> int {
+  match r {
+    n: int { return 0; }
+    ! a: A { return 1; }
+    e: _ {
+      match e {
+        ! b: B { return 2; }
+        _ { return 3; }
+      }
+    }
+  }
+}
+fn main() -> int {
+  r1: int ! A | B = 1;
+  r2: int ! A | B | C = 1;
+  return t(move r1) + t(move r2);
+}
+)pkn"),
+               {"a '!' arm takes an error of a result; on a 'B' drop the '!'",
+                "a '!' arm takes an error of a result; on a 'B | C' drop the "
+                "'!'"});
 }
 
 TEST(ErrorResult, AnUnmarkedResultArmNamesNeitherSide) {
@@ -2369,8 +2418,7 @@ fn main() -> int { return one() + two() + three() + five<Str ! B>("s"); }
                 "'Str ! B' is neither the success nor an error of '! A | B': "
                 "an unmarked arm names 'void' (its success), and a '!' arm "
                 "one of its errors",
-                "'Str ! B' is not an error of 'A | B': every arm on a set "
-                "value is a '!' arm naming one of its errors",
+                "'Str ! B' is not an error of 'A | B'",
                 "'Str ! B' is neither the value nor an error of 'int ! A | "
                 "B': an unmarked arm names the value type ('int'), and a '!' "
                 "arm one of its errors"});
@@ -2998,8 +3046,8 @@ fn g(r: inout (int ! A), q: inout ((int, int) ! S), v: inout AS,
     ! s: inout S { s.n = 2; }
   }
   match v {
-    ! s: inout S { }
-    ! a: inout A { a = A(); }
+    s: inout S { }
+    a: inout A { a = A(); }
   }
   match w {
     x: inout bool { x = False; }
@@ -3332,8 +3380,8 @@ fn sv() -> NM { return N(1); }
     e: _ { e.n = 3; }
   }
   match sv() {
-    ! e: N { e.n = 1; }
-    ! f: M { }
+    e: N { e.n = 1; }
+    f: M { }
   }
   return 0;
 }
@@ -3343,7 +3391,7 @@ fn sv() -> NM { return N(1); }
                 "it); cannot assign to its field 'n'",
                 "37:14: error: 'e' is immutable (an 'N' error",
                 "42:12: error: 'e' is immutable (an 'N' error",
-                "45:14: error: 'e' is immutable (an 'N' error"});
+                "45:12: error: 'e' is immutable (an 'N' error"});
   expectOk(check(std::string(decls) + R"pkn(fn main() -> int {
   match mk() {
     x: K { }
@@ -3360,8 +3408,8 @@ fn sv() -> NM { return N(1); }
     e: _ { v: mutable N = move e; v.n = 3; }
   }
   match sv() {
-    ! e: N { v: mutable N = move e; v.n = 1; }
-    ! f: M { }
+    e: N { v: mutable N = move e; v.n = 1; }
+    f: M { }
   }
   return 0;
 }

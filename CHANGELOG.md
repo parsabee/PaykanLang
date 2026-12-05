@@ -90,28 +90,30 @@ samples/concurrency/README.md.
   `unreachable arm: the 'A' arm above takes the value of 'A ! A': write '! e: A' for the
   error`). On a `Sub ! Base`, `! s: Sub` is the exact test of the error's class (a `Sub`
   raised goes in as a `Base`), and on an `AB ! A | B`, `! e: AB` takes the set's errors.
-  On an error set value (an `e: _` that holds errors, a parameter of a named set) every
-  arm names an error, so every arm but `_` and `e: _` starts with `!` as well; one naming
-  no error is `'int' is not an error of 'A | B': every arm on a set value is a '!' arm
-  naming one of its errors`, and the note on a subclass in a set says `a '! Sub' arm`
-  where what carries it is a set.
   An arm's side is written, so a template's arms take the same side in every instance; one
   whose type is an error and not the value in an instance asks for the mark there, the arm
   spelled as the template's module writes it (`write '! x: W<U>'`, `'! e: err::Status'`).
-  **Breaking**: an error arm written without its `!`, on a result or on a set value, is an
-  error with the fix, the arm's binding, mode and type kept (`'NotFound' is an error of 'int
-  ! NotFound', and an error arm starts with '!': write '! e: NotFound'`), reported once, the
-  arm counted as the error arm it names; where the arm, marked, has an error of its own
-  (unreachable, `inout` on a call), that error is reported instead. A `!` on a value
-  (`! n: int` on `int ! A`), on a result (`! x: Str ! B`), on `_`, twice, or outside result
-  mode is an error with the fix. An unmarked arm naming neither the value nor an error is
-  `'C' is neither the value nor an error of 'int ! A | B': an unmarked arm names the value
-  type ('int'), and a '!' arm one of its errors`, a result that is not the value included
+  The mark belongs to a match on a result only, where an arm can take the value or an
+  error: on an error set's value (an `A | B`, an `e: _` that holds errors, a parameter of a
+  named set), as on a single error, every arm names an error and none is marked, so an
+  inner `match e { b: B { ... } _ { ... } }` is the same text whether `e` is a `B` or a
+  `B | C`.
+  **Breaking**: an error arm of a result written without its `!` is an error with the fix,
+  the arm's binding, mode and type kept (`'NotFound' is an error of 'int ! NotFound', and an
+  error arm starts with '!': write '! e: NotFound'`), reported once, the arm counted as the
+  error arm it names; where the arm, marked, has an error of its own (unreachable, `inout`
+  on a call), that error is reported instead. A `!` on a value (`! n: int` on `int ! A`),
+  on a result (`! x: Str ! B`), on `_`, twice, or on a subject that is not a result, a set
+  value included (`a '!' arm takes an error of a result; on an 'A | B' drop the '!'`), is
+  an error with the fix. An unmarked arm naming neither the value nor an error is `'C' is
+  neither the value nor an error of 'int ! A | B': an unmarked arm names the value type
+  ('int'), and a '!' arm one of its errors`, a result that is not the value included
   (`'int ! A' is the whole result, ...` for the subject's own type). The AST interchange
   format marks an error arm with a trailing `(error)` (docs/plugins/ast-format.md), which a
   module's file carries in its templates, with each type arm's type as the module writes it
   (`(spelled ...)`); a text or a module without the mark parses as before, its arms
-  unmarked, so one of them naming an error is the error above. `pkfmt` writes `! e: T {`.
+  unmarked, so one of them naming an error of a result is the error above. `pkfmt` writes
+  `! e: T {`.
 - `err::check(errno)`, `err::codeOf(errno)` and `err::textOf(errno)` (#396;
   docs/stdlib/error.md): what a call of C reports as an `errno` becomes an error result.
   `check` raises an `err::Status` of the errno's code and text, or succeeds for 0
