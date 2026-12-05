@@ -1823,6 +1823,56 @@ TEST(ASTInterchange, ErrorArms) {
   }
 }
 
+// A template's arm in a `.pkm` ends with how its module writes the arm's
+// type, `(spelled "err::Status")`, which the advice of an importer's
+// instance spells (MatchArm::getSpelling); a frontend's text never has it.
+TEST(ASTInterchange, TemplateArmsKeepTheirModulesSpelling) {
+  const std::string text =
+      "(paykan-ast 1 (unit (fn \"f\" (type-params \"T\") (params "
+      "(param \"r\" (fallible-type (named-type \"T\") "
+      "(named-type \"$::error::Status\")))) _ (block (match (ident \"r\") "
+      "(type-arm \"e\" (named-type \"$::error::Status\") (block) (error) "
+      "(spelled \"err::Status\")) "
+      "(type-arm \"v\" (named-type \"T\") (block) (spelled \"T\")))))))";
+  const std::string real = replaceAll(text, kSpelled, kReal);
+  ast::ASTContext ctx;
+  ic::ReadError err;
+  ast::TranslationUnit *tu = ic::read(real, ctx, err, ic::Origin::Templates);
+  ASSERT_NE(tu, nullptr) << err.str();
+  auto *fn = tu->getFuncDecls().empty() ? tu->getGenericFuncDecls().front()
+                                        : tu->getFuncDecls().front();
+  auto *match =
+      ast::cast<ast::MatchStmt>(fn->getBody()->getStatements().front());
+  ASSERT_EQ(match->getArms().size(), 2u);
+  ASSERT_NE(match->getArms()[0]->getSpelling(), nullptr);
+  EXPECT_EQ(*match->getArms()[0]->getSpelling(), "err::Status");
+  EXPECT_TRUE(match->getArms()[0]->hasErrorMark());
+  ASSERT_NE(match->getArms()[1]->getSpelling(), nullptr);
+  EXPECT_EQ(*match->getArms()[1]->getSpelling(), "T");
+  // Written back as it was read.
+  const std::string back = write(*tu);
+  EXPECT_NE(back.find("(error)\n            (spelled \"err::Status\"))"),
+            std::string::npos)
+      << back;
+  EXPECT_NE(back.find("(spelled \"T\"))"), std::string::npos) << back;
+  // A frontend writes no spelling.
+  std::string error;
+  EXPECT_EQ(read("(paykan-ast 1 (unit (fn \"f\" (type-params) (params) _ "
+                 "(block (match (ident \"a\") (type-arm \"e\" (named-type "
+                 "\"A\") (block) (spelled \"A\")))))))",
+                 ctx, error),
+            nullptr);
+  EXPECT_NE(error.find("unexpected field in (type-arm ...)"), std::string::npos)
+      << error;
+  // One string, nothing else.
+  for (const char *bad :
+       {"(spelled)", "(spelled \"A\" \"B\")", "(spelled x)"}) {
+    std::string t = real;
+    t.replace(t.find("(spelled \"T\")"), 13, bad);
+    EXPECT_EQ(ic::read(t, ctx, err, ic::Origin::Templates), nullptr) << bad;
+  }
+}
+
 // A `native fn` (#198) carries (native "symbol") where the body goes.
 TEST(Interchange, NativeFunctionRoundTrips) {
   const std::string text = "(paykan-ast 1\n"

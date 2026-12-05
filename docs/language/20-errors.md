@@ -1055,7 +1055,9 @@ template writes means the same in every instance:
   template does. Where an arm does not fit its side in an instance, that instance has the
   error the `match` would have outside a template: an unmarked arm that names an error and not
   the value asks for the mark (`e: err::Status` at `T = int`), its type spelled as the template
-  writes it (`write '! x: U'` for an arm `x: U`); an unmarked arm that names neither side, or
+  writes it (`write '! x: U'` for an arm `x: U`, `'! x: W<U>'` for `x: W<U>`, and the names of
+  another module's template as that module writes them), so that the advice applied to the
+  template compiles in every instance; an unmarked arm that names neither side, or
   the value after an arm above took it, and a `!` arm that names no error, are those errors.
 
 ```pkn

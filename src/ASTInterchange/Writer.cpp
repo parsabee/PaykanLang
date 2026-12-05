@@ -580,6 +580,12 @@ private:
           open("error");
           close();
         }
+        // Only a template's copy, in a `.pkm`, has one.
+        if (arm->getArmType() && arm->getSpelling()) {
+          open("spelled");
+          str(*arm->getSpelling());
+          close();
+        }
         close();
       }
       close();

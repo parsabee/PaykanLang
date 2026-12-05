@@ -6465,6 +6465,93 @@ TEST(Pkm, ErrorArmsReachAnImporter) {
   fs::remove_all(dir);
 }
 
+// The advice for an unmarked error arm in an importer's instance of a
+// module's template spells the arm as the module writes it, from the
+// source and prebuilt (the arm's `(spelled ...)` in the templates' text): its
+// own alias (`err::Status`), its own names bare
+// (`Failed`, in a class's and a struct's method too) and a type built from
+// a parameter as written (`W<U>`, not the importer's `W<Mine>`).  Applied
+// to the module, the advice compiles in the module's instances and the
+// importer's.
+TEST(Pkm, AnImportersAdviceSpellsAnArmAsItsModuleWritesIt) {
+  REQUIRE_BACKEND();
+  const fs::path dir =
+      fs::temp_directory_path() / ("pkm_spelled_" + std::to_string(getpid()));
+  fs::remove_all(dir);
+  auto holds = [](const std::string &mark, const std::string &use) {
+    return "import ::error as err;\n"
+           "class Failed is Raisable;\n"
+           "impl Failed { view fn message() -> Str => \"failed\"; }\n"
+           "class W<X> is Raisable;\n"
+           "impl W<X> { view fn message() -> Str => \"w\"; }\n"
+           "fn st<T>(r: T ! err::Status) -> int {\n"
+           "  match r { v: T { return 0; } " +
+           mark + "e: err::Status { return 1; } }\n}\n" +
+           "fn ww<U>(r: int ! W<U>) -> int {\n"
+           "  match r { n: int { return n; } " +
+           mark + "x: W<U> { return 1; } }\n}\n" +
+           "class H<T> { r: T ! Failed; }\n"
+           "impl H<T> {\n"
+           "  fn __init__(r: T ! Failed) { self.r = move r; }\n"
+           "  view fn k() -> int {\n"
+           "    match self.r { v: T { return 0; } " +
+           mark + "e: Failed { return 1; } }\n  }\n}\n" +
+           "struct SH<T> { r: T ! Failed; }\n"
+           "impl SH<T> {\n"
+           "  view fn k() -> int {\n"
+           "    match self.r { v: T { return 0; } " +
+           mark + "e: Failed { return 1; } }\n  }\n}\n" + use;
+  };
+  writeFile(dir / "holds.pkn", holds("", ""));
+  writeFile(dir / "main.pkn",
+            "import holds;\n"
+            "class Mine is Raisable;\n"
+            "impl Mine { view fn message() -> Str => \"mine\"; }\n"
+            "fn main() -> int {\n"
+            "  r: int ! holds::W<Mine> = 2;\n"
+            "  return holds::st<int>(1) + holds::ww<Mine>(move r) +\n"
+            "         holds::H<int>(3).k() + holds::SH<int>(4).k();\n}\n");
+  auto paykan = [&](const std::string &args) {
+    return run("cd " + dir.string() + " && " + paykanCmd() + " " + args +
+               " 2>&1");
+  };
+  auto advised = [&](const std::string &flags, const std::string &how) {
+    auto r = paykan(flags + " --check-only main.pkn");
+    EXPECT_NE(r.exitCode, 0) << how;
+    for (const char *want :
+         {"holds.pkn:7:32: error: 'Status' is an error of 'int ! Status', "
+          "and an error arm starts with '!': write '! e: err::Status'",
+          "holds.pkn:10:34: error: 'W<Mine>' is an error of 'int ! W<Mine>', "
+          "and an error arm starts with '!': write '! x: W<U>'",
+          "holds.pkn:16:39: error: 'Failed' is an error of 'int ! Failed', "
+          "and an error arm starts with '!': write '! e: Failed'",
+          "holds.pkn:22:39: error: 'Failed' is an error of 'int ! Failed', "
+          "and an error arm starts with '!': write '! e: Failed'"})
+      EXPECT_TRUE(contains(r.out, want)) << how << ": " << want << "\n"
+                                         << r.out;
+    return r.out;
+  };
+  advised("", "source");
+  ASSERT_EQ(paykan("--emit-pkm holds.pkn").exitCode, 0);
+  auto dump = paykan("pkm dump --section=tmpl holds.pkm");
+  EXPECT_TRUE(contains(dump.out, "(spelled \"err::Status\")")) << dump.out;
+  EXPECT_TRUE(contains(dump.out, "(spelled \"W<U>\")")) << dump.out;
+  fs::remove(dir / "holds.pkn");
+  fs::remove_all(dir / ".paykan_cache");
+  const std::string pre = advised("--verbose", "prebuilt");
+  EXPECT_TRUE(contains(pre, "module holds: prebuilt holds.pkm usable")) << pre;
+  fs::remove(dir / "holds.pkm");
+  // The advice applied: the module's own instances compile too.
+  writeFile(dir / "holds.pkn",
+            holds("! ", "fn use() -> int {\n"
+                        "  s: int ! W<Str> = 5;\n"
+                        "  return st<Str>(\"s\") + ww<Str>(move s) +\n"
+                        "         H<int>(1).k() + SH<Str>(\"t\").k();\n}\n"));
+  auto r = paykan("main.pkn");
+  EXPECT_EQ(r.exitCode, 2) << r.out;
+  fs::remove_all(dir);
+}
+
 // A module whose types declare their traits in their headers
 // (docs/grammar.md section 4): imported from its source, from the cache
 // and prebuilt, it gives the importer what the module written with empty

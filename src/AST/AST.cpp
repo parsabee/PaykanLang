@@ -1040,6 +1040,12 @@ Stmt *ASTCloner::cloneStmt(Stmt *s) {
                                           in(arm->getBinding()), armTy, body));
         arms.back()->setBindType(bindTy);
         arms.back()->setErrorMark(arm->hasErrorMark());
+        // The template's own spelling of the arm's type: a copy of a copy
+        // (another module's template, a generic method of a class
+        // template's instance) keeps the first copy's.
+        arms.back()->setSpelling(arm->getSpelling()
+                                     ? &in(*arm->getSpelling())
+                                     : &in(typeName(arm->getArmType())));
         // What its binding's annotation writes, as a declaration's.
         noteDecl(arms.back(), arm, arm->getArmType());
       }

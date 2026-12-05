@@ -2753,6 +2753,33 @@ fn main() -> int {
                 "unreachable arm: the 'Sub' arm above takes the value of 'Sub "
                 "! Base': write '! x: inout U' for the error"});
   expectOk(check(withArm("! x: inout U")));
+  // So is one written with a type built from a parameter: `! x: W<U>`,
+  // not each instance's `W<int>` and `W<Str>`, which fit one instance
+  // only.
+  const std::string built = R"pkn(class W<X> is Raisable;
+impl W<X> { view fn message() -> Str => "W"; }
+fn side<U>(r: int ! W<U>) -> int {
+  match r {
+    n: int { return n; }
+    ARM { return 10; }
+  }
+}
+fn main() -> int {
+  a: int ! W<int> = 1;
+  b: int ! W<Str> = 2;
+  return side<int>(move a) + side<Str>(move b);
+}
+)pkn";
+  std::string unmarked = built;
+  unmarked.replace(unmarked.find("ARM"), 3, "x: W<U>");
+  expectErrors(check(unmarked),
+               {"'W<int>' is an error of 'int ! W<int>', and an error arm "
+                "starts with '!': write '! x: W<U>'",
+                "'W<Str>' is an error of 'int ! W<Str>', and an error arm "
+                "starts with '!': write '! x: W<U>'"});
+  std::string marked = built;
+  marked.replace(marked.find("ARM"), 3, "! x: W<U>");
+  expectOk(check(marked));
   // An `inout` arm on a call is the arm's own error; an arm naming the
   // subject's whole result is neither side; a second arm of the value's
   // type after the value's is the value too (at `T = Sub`).

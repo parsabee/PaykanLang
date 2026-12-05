@@ -51,25 +51,6 @@ bool writtenFallible(const ast::ASTContext &ctx, const ast::Type *ty) {
   return ty && ast::isa<ast::FallibleType>(ty) && !ctx.isInternedResultType(ty);
 }
 
-/// @p spelled with each name qualified by @p qual (`holds::`) written
-/// without it: `holds::Box<holds::Failed>` is `Box<Failed>`.
-std::string withoutQualifier(const std::string &spelled,
-                             const std::string &qual) {
-  std::string out;
-  for (size_t i = 0; i < spelled.size();) {
-    const bool start =
-        i == 0 ||
-        (std::isalnum(static_cast<unsigned char>(spelled[i - 1])) == 0 &&
-         spelled[i - 1] != '_' && spelled[i - 1] != ':');
-    if (start && spelled.compare(i, qual.size(), qual) == 0) {
-      i += qual.size();
-      continue;
-    }
-    out += spelled[i++];
-  }
-  return out;
-}
-
 /// @p arm as it would be written marked, naming the type spelled @p ty:
 /// `! e: inout Status`.
 std::string markedArmText(const ast::MatchArm *arm, const std::string &ty) {
@@ -2189,21 +2170,16 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
         ok = false;
       };
       // The arm marked, its type spelled as written (`err::Status`).  In an
-      // instance, as the template writes it: a type parameter (`! x: U`),
-      // and the names of a template of another module as that module
-      // spells them (its own types without its name).
+      // instance, as the template's own module writes it (the cloner's
+      // spelling): a type parameter (`! x: U`), a type built from one
+      // (`! x: W<U>`), and that module's names (`err::Status`, `Failed`),
+      // so that the advice applied to the template's source compiles in
+      // every instance.
       auto markedText = [&] {
-        std::string spelled = typeName(const_cast<ast::Type *>(annotation));
-        if (inInstanceCode()) {
-          if (const ast::WrittenDecl *w = writtenDecl(arm);
-              w && w->Head && w->Parts.empty())
-            spelled = *w->Head;
-          const std::string &name = *InstantiatingTemplates.back().Name;
-          const std::string tmpl = name.substr(0, name.find('<'));
-          if (const size_t sep = tmpl.rfind("::"); sep != std::string::npos)
-            spelled = withoutQualifier(spelled, tmpl.substr(0, sep + 2));
-        }
-        return markedArmText(arm, spelled);
+        if (const std::string *spelling = arm->getSpelling())
+          return markedArmText(arm, *spelling);
+        return markedArmText(arm,
+                             typeName(const_cast<ast::Type *>(annotation)));
       };
       // A type a marked arm reads as errors of the subject though it is the
       // value's type too: a strict subclass of a class error (`! s: Sub` on

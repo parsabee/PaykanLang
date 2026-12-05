@@ -240,7 +240,9 @@ variable's name). A module's templates in a `.pkm` (its TMPL section,
 [`../design/pkm.md`](../design/pkm.md)) are read with the compiler's own
 canonical names (`$::io::_print`), which a frontend's AST cannot name, and
 hold templates only: an `errors` declaration there is refused as any other
-declaration that is not a template is.
+declaration that is not a template is. A `type-arm` there ends with
+`(spelled STR)`, the arm's type as the module's source writes it, for the
+advice of an importer's instance; a frontend's text never has it.
 Everything else (unknown names, types that don't match, ...) is Sema's job,
 with the same diagnostics as for any frontend.
 

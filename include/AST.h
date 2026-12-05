@@ -1009,12 +1009,13 @@ class MatchArm : public ASTNode {
   Expr *LiteralPattern; // value arm: the literal to compare against; nullptr
                         // otherwise
   CompoundStmt *Body;
-  ParamMode Mode = ParamMode::Value; // a binding's borrow of the subject
-  size_t BindingUses = 0;            // set by Sema (see bindingUses)
-  Type *BindType = nullptr;          // see getBindType
-  bool Uncounted = false;            // set by Sema (see bindsUncounted)
-  bool ErrorMark = false;            // written `!` (see hasErrorMark)
-  bool TakesError = false;           // set by Sema (see takesError)
+  ParamMode Mode = ParamMode::Value;     // a binding's borrow of the subject
+  size_t BindingUses = 0;                // set by Sema (see bindingUses)
+  Type *BindType = nullptr;              // see getBindType
+  bool Uncounted = false;                // set by Sema (see bindsUncounted)
+  bool ErrorMark = false;                // written `!` (see hasErrorMark)
+  bool TakesError = false;               // set by Sema (see takesError)
+  const std::string *Spelling = nullptr; // see getSpelling
 
 public:
   // Type arm (or wildcard when armType == nullptr).
@@ -1071,6 +1072,12 @@ public:
   /// for it, not the value's.
   bool takesError() const { return TakesError; }
   void setTakesError(bool v) { TakesError = v; }
+  /// Set by ASTCloner on a type arm of a template's copy: the arm's type as
+  /// the template's own module writes it (`err::Status`, `W<U>`, `U`), for
+  /// advice that is applied to the template's source.  Interned; null on
+  /// an arm no template was copied into.
+  const std::string *getSpelling() const { return Spelling; }
+  void setSpelling(const std::string *s) { Spelling = s; }
 
   static bool classof(const ASTNode *N) { return N->getKind() == NK_MatchArm; }
 };
