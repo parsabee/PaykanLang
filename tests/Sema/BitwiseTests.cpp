@@ -105,7 +105,7 @@ TEST(Bitwise, BoolAndFloatOperands) {
               "operator '^' is not defined for types 'bool' and 'bool' (for "
               "a logical exclusive or, write '!=')");
   expectError(inMain("let b = True; let c = ~b;"),
-              "unary '~' is not defined for type 'bool' (for a logical not, "
+              "unary '~' is not defined for type 'bool' (to negate a bool, "
               "write 'not')");
   expectError(inMain("let f = 1.5; let c = f ^ 2.0;"),
               "operator '^' is not defined for types 'float' and 'float' "
@@ -122,6 +122,17 @@ TEST(Bitwise, BoolAndFloatOperands) {
   // A string has no bitwise operator and no hint.
   expectError(inMain("let s = \"a\"; let c = s & s;"),
               "operator '&' is not defined for types 'Str' and 'Str'\n");
+}
+
+// `not` negates a `bool` only, and its message names the keyword.
+TEST(Bitwise, NotTakesABool) {
+  expectError(inMain("let i = 1; let c = not i;"),
+              ":2:20: error: unary 'not' is not defined for type 'int'\n");
+  expectError(inMain("let x: u8 = 1; let c = not x;"),
+              "unary 'not' is not defined for type 'u8'\n");
+  expectError(inMain("let s = \"a\"; let c = not s;"),
+              "unary 'not' is not defined for type 'Str'\n");
+  expectOk(inMain("let b = True; let c = not b and not not b;"));
 }
 
 TEST(Bitwise, TwoLiteralsAreInt) {

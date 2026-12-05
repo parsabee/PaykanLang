@@ -46,6 +46,7 @@ add_executable(parser_tests
     Parser/EmptyBodyTests.cpp
     Parser/ExtnTests.cpp
     Parser/ImplWordTests.cpp
+    Parser/NotTests.cpp
 )
 target_include_directories(parser_tests
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}

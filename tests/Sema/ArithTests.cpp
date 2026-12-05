@@ -92,8 +92,11 @@ TEST(Arith, NegateOnBool) {
 }
 
 TEST(Arith, NotOnInt) {
-  auto r = semaCheck(wrapMain("x: bool = !42;"));
+  auto r = semaCheck(wrapMain("x: bool = not 42;"));
   EXPECT_FALSE(r.Ok);
+  EXPECT_NE(r.Diagnostics.find("unary 'not' is not defined for type 'int'"),
+            std::string::npos)
+      << r.Diagnostics;
 }
 
 TEST(Arith, StringConcatenation) {

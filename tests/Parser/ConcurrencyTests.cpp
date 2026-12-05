@@ -138,7 +138,7 @@ TEST(AsyncFn, WhereAsyncCanBeWritten) {
 
 // -- await and move
 
-// `await e` and `move e` are unary operators, binding like `-` and `!`:
+// `await e` and `move e` are unary operators, binding like `-` and `not`:
 // tighter than every binary operator, looser than a call, a member or an
 // index, and nesting with each other and the other unary operators.
 TEST(AwaitMove, AreUnaryOperators) {

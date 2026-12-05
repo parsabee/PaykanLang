@@ -95,7 +95,7 @@ enum class Tok : uint8_t {
   LessLess,   // <<  (`>>` is no token: two `>` written together)
   EqEq,       // ==
   NotEq,      // !=
-  Not,        // !
+  Not,        // ! (`T ! E`, `! E`, `impl !Trait`; no expression operator)
   Question,   // ?
   Colon,      // :
   ColonColon, // ::
@@ -114,7 +114,7 @@ enum class Tok : uint8_t {
   FatArrow,   // =>: an expression body (`fn double(x: int) => x * 2;`)
   KwAnd,      // and
   KwOr,       // or
-  KwNot,      // not (`!` stays the result-type separator and part of `!=`)
+  KwNot,      // not: a bool's negation
   Amp,        // &
   Pipe,       // |
   Caret,      // ^

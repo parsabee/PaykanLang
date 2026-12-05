@@ -73,19 +73,19 @@ TEST(Poison, EveryUseOfAPoisonedVariableIsSilent) {
       "impl P {\n  fn __init__(x: int) { self.x = x; }\n}\n"
       "fn f(v: int) -> int { return v; }\n";
   const std::vector<std::string> uses = {
-      "a.foo();",                                     // method call
-      "y = a.x; io::println(y);",                     // field access
-      "z = a[0]; io::println(z);",                    // subscript
-      "xs = [1, 2]; io::println(Str(xs[a]));",        // as an array index
-      "s = \"abc\"; io::println(Str(s[a]));",         // as a string index
-      "f(a);",                                        // call argument
-      "p = P(a); io::println(Str(p.x));",             // constructor argument
-      "io::println(Str(f(a) + 1));",                  // nested in a call
-      "if a { io::println(\"t\"); }",                 // if condition
-      "while a < 3 { io::println(\"w\"); }",          // while condition
-      "k = if a then 1 else 2; io::println(Str(k));", // ternary condition
-      "q = -a; r = not a; io::println(Str(q)); io::println(Str(r));", // unary
-                                                                      // ops
+      "a.foo();",                                       // method call
+      "y = a.x; io::println(y);",                       // field access
+      "z = a[0]; io::println(z);",                      // subscript
+      "xs = [1, 2]; io::println(Str(xs[a]));",          // as an array index
+      "s = \"abc\"; io::println(Str(s[a]));",           // as a string index
+      "f(a);",                                          // call argument
+      "p = P(a); io::println(Str(p.x));",               // constructor argument
+      "io::println(Str(f(a) + 1));",                    // nested in a call
+      "if a { io::println(\"t\"); }",                   // if condition
+      "while a < 3 { io::println(\"w\"); }",            // while condition
+      "k = if a then 1 else 2; io::println(Str(k));",   // ternary condition
+      "q = -a; io::println(Str(q));",                   // unary minus
+      "r = not a; io::println(Str(r));",                // not
       "t = a * 2 + 1 == 3 and a; io::println(Str(t));", // binary ops
       "e = a == None; io::println(Str(e));",            // comparison
       "a.x = 3;",                                       // member assignment
