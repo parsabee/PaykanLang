@@ -61,7 +61,7 @@ No such file or directory)`, and two errors are `==` when their codes and messag
 
 A function that can fail raises its `Status`, `raise err::Status(err::Code::NotFound,
 None);`, and its caller passes it up with `try` or handles it with `match` ([Errors](../language/20-errors.md)):
-`match f.write(s) { void { ... } e: err::Status { ... } }`. A function that calls C
+`match f.write(s) { void { ... } ! e: err::Status { ... } }`. A function that calls C
 through a [native function](../language/03-functions.md#native-functions) turns the
 `errno` it gets into a `Status` with [`check`](#check), or with [`codeOf`](#codeof) and
 [`textOf`](#textof) when it knows the call failed, as `::io`'s method `File.write` does:

@@ -1259,8 +1259,8 @@ fn main() -> int {
   b: (Str ! S)[2] = ["x", "y"];
   c: (int ! SA)[2] = [1, 2];
   parallel for i in 0..2 {
-    match a[i] { n: int { } e: A { } }
-    match b[i] { s: Str { } e: S { } }
+    match a[i] { n: int { } ! e: A { } }
+    match b[i] { s: Str { } ! e: S { } }
     match c[i] { n: int { } e: _ { } }
   }
   return 0;

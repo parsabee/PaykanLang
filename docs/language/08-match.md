@@ -270,8 +270,9 @@ The rest of this chapter gives the precise rules.
   - `_ { … }`: wildcard catch-all.
   - `name: _ { … }`: in result mode only, binds what the arms above leave
     ([Result Mode](#result-mode--handling-a-t--e)).
-  - `! name: Error { … }`: in result mode only, an arm that takes an error, never the value;
-    needed where the value's type is an error too (`err::Status ! err::Status`).
+  - `! name: Error { … }`: in result mode only, an arm that takes an error, never the value.
+    Every arm that names an error starts with `!`, on a result and on an error set's value,
+    also where the value's type is an error too (`err::Status ! err::Status`).
 - The first matching arm wins, and only that one runs; there is no fallthrough.
 - `_` must be the **last** arm. Any arm after it is unreachable and rejected.
 - Each arm body is its own scope and is fully type-checked.

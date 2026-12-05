@@ -11,7 +11,7 @@
 //   ...
 //   match io::open("notes.txt", "r") {
 //     f: io::File { ... f ... }
-//     e: err::Status { io::printerrln("cannot open notes.txt: " + e.message()); }
+//     ! e: err::Status { io::printerrln("cannot open notes.txt: " + e.message()); }
 //   }
 //
 // The codes are the language's standard set: a library or a program uses

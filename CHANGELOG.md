@@ -96,18 +96,22 @@ samples/concurrency/README.md.
   naming one of its errors`, and the note on a subclass in a set says `a '! Sub' arm`
   where what carries it is a set.
   An arm's side is written, so a template's arms take the same side in every instance; one
-  whose type is an error and not the value in an instance asks for the mark there.
+  whose type is an error and not the value in an instance asks for the mark there, the arm
+  spelled as the template's module writes it (`write '! x: W<U>'`, `'! e: err::Status'`).
   **Breaking**: an error arm written without its `!`, on a result or on a set value, is an
   error with the fix, the arm's binding, mode and type kept (`'NotFound' is an error of 'int
   ! NotFound', and an error arm starts with '!': write '! e: NotFound'`), reported once, the
-  arm counted as the error arm it names. A `!` on a value (`! n: int` on `int ! A`), on a result (`! x: Str ! B`), on
-  `_`, twice, or outside result mode is an error with the fix. An unmarked arm naming
-  neither the value nor an error is `'C' is neither the value nor an error of 'int ! A |
-  B': an unmarked arm names the value type ('int'), and a '!' arm one of its errors`, a
-  result that is not the value included (`'int ! A' is the whole result, ...` for the
-  subject's own type). The AST interchange format marks an error arm with a trailing
-  `(error)` (docs/plugins/ast-format.md), which a module's file carries in its templates;
-  a text or a module without it reads as before. `pkfmt` writes `! e: T {`.
+  arm counted as the error arm it names; where the arm, marked, has an error of its own
+  (unreachable, `inout` on a call), that error is reported instead. A `!` on a value
+  (`! n: int` on `int ! A`), on a result (`! x: Str ! B`), on `_`, twice, or outside result
+  mode is an error with the fix. An unmarked arm naming neither the value nor an error is
+  `'C' is neither the value nor an error of 'int ! A | B': an unmarked arm names the value
+  type ('int'), and a '!' arm one of its errors`, a result that is not the value included
+  (`'int ! A' is the whole result, ...` for the subject's own type). The AST interchange
+  format marks an error arm with a trailing `(error)` (docs/plugins/ast-format.md), which a
+  module's file carries in its templates, with each type arm's type as the module writes it
+  (`(spelled ...)`); a text or a module without the mark parses as before, its arms
+  unmarked, so one of them naming an error is the error above. `pkfmt` writes `! e: T {`.
 - `err::check(errno)`, `err::codeOf(errno)` and `err::textOf(errno)` (#396;
   docs/stdlib/error.md): what a call of C reports as an `errno` becomes an error result.
   `check` raises an `err::Status` of the errno's code and text, or succeeds for 0
