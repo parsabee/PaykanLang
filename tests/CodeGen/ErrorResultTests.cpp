@@ -2383,6 +2383,78 @@ fn main() -> int {
             "wide A, own A\n");
 }
 
+TEST(ErrorResultCodeGen, AnArrayElementAndAWildcardCallThroughTheBound) {
+  // At `S = G`, an array literal's element, nested, of tuples or of a copy,
+  // a tuple literal's destructured element, and an `e: _` holding exactly
+  // the value of a result written `S ! A` (also on a `match move`, and
+  // nested) have the trait's `Str ! A | Base`, into which `G`'s `Str ! A`
+  // converts; an array of `G` and the value of a `G ! A` have `G`'s own.
+  EXPECT_EQ(run(R"pkn(trait Source { view fn read(k: int) -> Str ! A | Base; }
+class G;
+impl Source for G {
+  view fn read(k: int) -> Str ! A {
+    if k == 1 { raise A(); }
+    return "g";
+  }
+}
+fn wide(r: view Str ! A | Base) -> Str {
+  match r {
+    v: Str { return "value " + v; }
+    ! a: A { return "wide A"; }
+    ! b: Base { return "wide Base"; }
+  }
+}
+fn narrow(r: view Str ! A) -> Str {
+  match r {
+    v: Str { return "value " + v; }
+    ! a: A { return "own A"; }
+  }
+}
+fn through<S is Source>(a1: S, a2: S, a3: S, a4: S, r: S ! A, rm: S ! A | B,
+                        g: G, rg: G ! A, k: int) -> Str {
+  xs = [move a1];
+  out = wide(xs[0].read(k));
+  ys = [[move a2]];
+  out = out + ", " + wide(ys[0][0].read(k));
+  zs = [(move a3, 0)];
+  ws = move zs;
+  out = out + ", " + wide(ws[0].0.read(k));
+  d, d2 = (move a4, 0);
+  out = out + ", " + wide(d.read(k));
+  match r {
+    ! ea: A { }
+    e: _ { out = out + ", " + wide(e.read(k)); }
+  }
+  match move rm {
+    ! ea: A { }
+    e: _ {
+      match e {
+        ! eb: B { }
+        e3: _ { out = out + ", " + wide(e3.read(k)); }
+      }
+    }
+  }
+  gs = [move g];
+  out = out + ", " + narrow(gs[0].read(k));
+  match rg {
+    ! ea: A { }
+    e: _ { out = out + ", " + narrow(e.read(k)); }
+  }
+  return out;
+}
+fn main() -> int {
+  for k in 0..2 {
+    io::println(through(G(), G(), G(), G(), G(), G(), G(), G(), k));
+  }
+  return 0;
+}
+)pkn",
+                "array elements and wildcards through a bound"),
+            "value g, value g, value g, value g, value g, value g, value g, "
+            "value g\n"
+            "wide A, wide A, wide A, wide A, wide A, wide A, own A, own A\n");
+}
+
 TEST(ErrorResultCodeGen, AnErrorMovedOutOfAMatchOrATupleIsRaised) {
   // The advice for a borrow returned into a result, applied: `match move`
   // owns the subject's error and raises it, and destructuring takes an

@@ -3384,18 +3384,37 @@ private:
   /// result is its parameter, inferred from an argument of one
   /// (`id(move t)`); null where none.
   const std::string *typeIsParam(const ast::Expr *e) const;
+  /// For @p c, a call of a template of this module whose result (@p
+  /// success: whose result's success, `U ! E`) is written as its type
+  /// parameter `U`, inferred: the type parameter of ours an argument of a
+  /// parameter written `U` is (typeIsParam); null where none.
+  const std::string *templateCallParam(const ast::CallExpr *c,
+                                       bool success) const;
   /// By varKey: the inferred locals typeIsParam a type parameter, read from
   /// their initializers (interned names).
   std::unordered_map<std::string, const std::string *> VarHeadParam;
-  /// By varKey: what the elements of a tuple literal an inferred local was
-  /// initialized with write, as a record's parts: each one's Head is its
-  /// typeIsParam.
+  /// By varKey: what the value an inferred local was initialized with
+  /// writes, where it has parts (valueWritten): the elements of a tuple or
+  /// an array literal, or of a value the template writes.
   std::unordered_map<std::string, ast::WrittenDecl> VarElementWritten;
+  /// What the template writes for the value @p e makes, read now, in the
+  /// scope it is in: a tuple literal's elements and an array literal's
+  /// element (what each of its elements writes alike), each by this; a
+  /// value it writes as a whole (writtenPart), as that writes it; the type
+  /// parameter it is (typeIsParam), with no parts, otherwise.
+  ast::WrittenDecl valueWritten(const ast::Expr *e) const;
   /// Note what the variable @p name a destructuring declares here writes,
-  /// the element @p index of @p value (writtenPart): its type parameter
-  /// (VarHeadParam), or that its class is the template's (VarHeadWritten).
+  /// the element @p index of @p value (valueWritten): its type parameter
+  /// (VarHeadParam) and parts (VarElementWritten), or that its class is the
+  /// template's (VarHeadWritten).
   void noteDestructured(const std::string &name, const ast::Expr *value,
                         size_t index);
+  /// Note what the binding @p name of an `e: _` arm on @p subject writes:
+  /// the subject's success where it holds exactly the value (@p value),
+  /// a result of it where it holds the value and errors (@p result), and
+  /// nothing of a parameter where it holds errors only.
+  void noteWildcardWritten(const std::string &name, const ast::Expr *subject,
+                           bool value, bool result);
   /// What the template writes for @p e, a variable or a part of one, its
   /// elements and the fields of values whose class it writes (`p.0`,
   /// `xs[i].1`, `self.h`, `self.b.t`): the record of the variable's

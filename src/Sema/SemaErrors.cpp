@@ -1765,15 +1765,46 @@ void Sema::noteDestructured(const std::string &name, const ast::Expr *value,
   const std::string key = varKey(name);
   VarHeadParam.erase(key);
   VarHeadWritten.erase(key);
-  bool whole = false;
-  const ast::WrittenDecl *w = writtenPart(value, &whole);
-  if (!w || !whole || w->Array || index >= w->Parts.size())
+  VarElementWritten.erase(key);
+  const ast::WrittenDecl w = valueWritten(value);
+  if (w.Array || w.Result || index >= w.Parts.size())
     return;
-  const ast::WrittenDecl &part = w->Parts[index];
+  const ast::WrittenDecl &part = w.Parts[index];
+  if (!part.Parts.empty())
+    VarElementWritten[key] = part;
+  bool whole = false;
   if (part.Head)
     VarHeadParam[key] = part.Head;
-  else
-    VarHeadWritten.insert(key);
+  else if (writtenPart(value, &whole) && whole)
+    VarHeadWritten.insert(key); // an element the template writes
+}
+
+void Sema::noteWildcardWritten(const std::string &name,
+                               const ast::Expr *subject, bool value,
+                               bool result) {
+  if (!inInstanceCode())
+    return;
+  const std::string key = varKey(name);
+  VarHeadParam.erase(key);
+  VarElementWritten.erase(key);
+  if (!value && !result)
+    return;
+  // The success the subject's type writes (`S` of `r: S ! A`).
+  const ast::WrittenDecl subj = valueWritten(subject);
+  ast::WrittenDecl success;
+  if (subj.Result && subj.Parts.size() == 1)
+    success = subj.Parts.front();
+  ast::WrittenDecl w;
+  if (value) {
+    w = std::move(success);
+  } else {
+    w.Result = true;
+    w.Parts.push_back(std::move(success));
+  }
+  if (w.Head)
+    VarHeadParam[key] = w.Head;
+  if (!w.Parts.empty())
+    VarElementWritten[key] = std::move(w);
 }
 
 bool Sema::annotationIsParam(const std::string &key) const {
@@ -1800,23 +1831,16 @@ void Sema::noteWritten(const std::string &name, const ast::Type *annotation,
       VarWritten[key] = *written;
     return;
   }
-  // A tuple literal's elements, read now, in the scope they are in.
-  const ast::Expr *lit = init;
-  if (const auto *u = lit ? ast::dyn_cast<ast::UnaryExpr>(lit) : nullptr;
-      u && u->getOpcode() == ast::UnaryOpcode::Move)
-    lit = u->getOperand();
-  if (const auto *t =
-          lit ? ast::dyn_cast<ast::TupleLiteralExpr>(lit) : nullptr) {
-    ast::WrittenDecl &elements = VarElementWritten[key];
-    for (const ast::Expr *element : t->getElements()) {
-      ast::WrittenDecl part;
-      part.Head = typeIsParam(element);
-      elements.Parts.push_back(part);
-    }
-  }
+  // What its initializer writes, read now, in the scope it is in: a
+  // tuple or an array literal's elements, a value the template writes.
   VarAnnotation.erase(key);
-  if (const std::string *head = init ? typeIsParam(init) : nullptr)
-    VarHeadParam[key] = head;
+  if (init) {
+    ast::WrittenDecl w = valueWritten(init);
+    if (w.Head)
+      VarHeadParam[key] = w.Head;
+    if (!w.Parts.empty())
+      VarElementWritten[key] = std::move(w);
+  }
   if (init && headWritten(init))
     VarHeadWritten.insert(key);
 }
@@ -1964,8 +1988,9 @@ const ast::WrittenDecl *Sema::writtenPart(const ast::Expr *e,
     if (!w)
       return nullptr;
     const auto *t = ast::dyn_cast<ast::TupleIndexExpr>(*at);
-    const bool down = t ? !w->Array && t->getIndex() < w->Parts.size()
-                        : w->Array && w->Parts.size() == 1;
+    const bool down =
+        t ? !w->Array && !w->Result && t->getIndex() < w->Parts.size()
+          : w->Array && w->Parts.size() == 1;
     if (!down) {
       // The rest is a part of what this writes, unless a field is.
       if (std::any_of(at + 1, links.rend(), [](const ast::Expr *link) {
@@ -1981,6 +2006,45 @@ const ast::WrittenDecl *Sema::writtenPart(const ast::Expr *e,
   if (whole)
     *whole = w != nullptr;
   return w;
+}
+
+const std::string *Sema::templateCallParam(const ast::CallExpr *c,
+                                           bool success) const {
+  const std::string &name = c->getCalleeName();
+  const size_t open = name.find('<');
+  if (c->calleeIsValue() || c->hasTypeArgs() || c->hasOwnerTypeArgs() ||
+      open == std::string::npos)
+    return nullptr;
+  auto t = FuncTemplates.find(name.substr(0, open));
+  if (t == FuncTemplates.end())
+    return nullptr;
+  auto plainParam = [](const ast::Type *ty) -> const std::string * {
+    if (const auto *qt = ty ? ast::dyn_cast<ast::QualifiedType>(ty) : nullptr)
+      ty = qt->getInnerType();
+    const auto *ct = ty ? ast::dyn_cast<ast::ClassType>(ty) : nullptr;
+    return ct ? &ct->getName() : nullptr;
+  };
+  const ast::FuncDecl *fd = t->second;
+  const ast::Type *written = fd->getReturnType();
+  if (success) {
+    const auto *ft =
+        written ? ast::dyn_cast<ast::FallibleType>(written) : nullptr;
+    written = ft ? ft->getSuccessType() : nullptr;
+  }
+  const std::string *result = plainParam(written);
+  const std::vector<const std::string *> &tps = fd->getTypeParams();
+  if (!result ||
+      std::none_of(tps.begin(), tps.end(),
+                   [&](const std::string *p) { return *p == *result; }))
+    return nullptr;
+  const std::vector<ast::Param> &params = fd->getParams();
+  const std::vector<ast::Expr *> &args = c->getArguments();
+  for (size_t i = 0; i < params.size() && i < args.size(); ++i)
+    if (const std::string *p = plainParam(params[i].ParamType);
+        p && *p == *result)
+      if (const std::string *ours = typeIsParam(args[i]))
+        return ours;
+  return nullptr;
 }
 
 const std::string *Sema::typeIsParam(const ast::Expr *e) const {
@@ -1999,40 +2063,66 @@ const std::string *Sema::typeIsParam(const ast::Expr *e) const {
   // A call of a template of this module whose result is its type parameter
   // `U` (`fn id<U>(u: U) -> U`), inferred: an argument of a parameter
   // written `U` makes it, if that argument is one of ours.
-  if (const auto *c = ast::dyn_cast<ast::CallExpr>(e)) {
-    const std::string &name = c->getCalleeName();
-    const size_t open = name.find('<');
-    if (c->calleeIsValue() || c->hasTypeArgs() || c->hasOwnerTypeArgs() ||
-        open == std::string::npos)
-      return nullptr;
-    auto t = FuncTemplates.find(name.substr(0, open));
-    if (t == FuncTemplates.end())
-      return nullptr;
-    auto plainParam = [](const ast::Type *ty) -> const std::string * {
-      if (const auto *qt = ty ? ast::dyn_cast<ast::QualifiedType>(ty) : nullptr)
-        ty = qt->getInnerType();
-      const auto *ct = ty ? ast::dyn_cast<ast::ClassType>(ty) : nullptr;
-      return ct ? &ct->getName() : nullptr;
-    };
-    const ast::FuncDecl *fd = t->second;
-    const std::string *result = plainParam(fd->getReturnType());
-    const std::vector<const std::string *> &tps = fd->getTypeParams();
-    if (!result ||
-        std::none_of(tps.begin(), tps.end(),
-                     [&](const std::string *p) { return *p == *result; }))
-      return nullptr;
-    const std::vector<ast::Param> &params = fd->getParams();
-    const std::vector<ast::Expr *> &args = c->getArguments();
-    for (size_t i = 0; i < params.size() && i < args.size(); ++i)
-      if (const std::string *p = plainParam(params[i].ParamType);
-          p && *p == *result)
-        if (const std::string *ours = typeIsParam(args[i]))
-          return ours;
-    return nullptr;
-  }
+  if (const auto *c = ast::dyn_cast<ast::CallExpr>(e))
+    return templateCallParam(c, /*success=*/false);
   bool whole = false;
   const ast::WrittenDecl *w = writtenPart(e, &whole);
   return w && whole ? w->Head : nullptr;
+}
+
+namespace {
+/// Whether @p a and @p b write the same.
+bool sameWritten(const ast::WrittenDecl &a, const ast::WrittenDecl &b) {
+  if (a.Head != b.Head || a.Array != b.Array || a.Result != b.Result ||
+      a.Parts.size() != b.Parts.size())
+    return false;
+  for (size_t i = 0; i < a.Parts.size(); ++i)
+    if (!sameWritten(a.Parts[i], b.Parts[i]))
+      return false;
+  return true;
+}
+} // namespace
+
+ast::WrittenDecl Sema::valueWritten(const ast::Expr *e) const {
+  ast::WrittenDecl w;
+  const ast::Expr *lit = unmoved(e);
+  if (const auto *t = ast::dyn_cast<ast::TupleLiteralExpr>(lit)) {
+    for (const ast::Expr *element : t->getElements())
+      w.Parts.push_back(valueWritten(element));
+    return w;
+  }
+  if (const auto *a = ast::dyn_cast<ast::ArrayLiteralExpr>(lit)) {
+    // One element for all, as `xs: T[]` writes it: what each writes alike.
+    w.Array = true;
+    ast::WrittenDecl element;
+    for (size_t i = 0; i < a->getElements().size(); ++i) {
+      ast::WrittenDecl here = valueWritten(a->getElements()[i]);
+      if (i == 0) {
+        element = std::move(here);
+      } else if (!sameWritten(element, here)) {
+        element = ast::WrittenDecl{};
+        break;
+      }
+    }
+    w.Parts.push_back(std::move(element));
+    return w;
+  }
+  // A call of a template of this module whose result is written `U ! E`,
+  // made from one of ours (`wrap(move s)` with `fn wrap<U>(u: U) -> U !
+  // A`): its success is that one.
+  if (const auto *c = ast::dyn_cast<ast::CallExpr>(lit))
+    if (const std::string *success = templateCallParam(c, /*success=*/true)) {
+      w.Result = true;
+      w.Parts.emplace_back();
+      w.Parts.back().Head = success;
+      return w;
+    }
+  bool whole = false;
+  if (const ast::WrittenDecl *p = writtenPart(e, &whole); p && whole)
+    w = *p;
+  if (!w.Head)
+    w.Head = typeIsParam(e);
+  return w;
 }
 
 // -- Result mode
@@ -2133,8 +2223,12 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
             if (successLeft && ast::isa<ast::FallibleType>(bindTy))
               WildcardSuccess[varKey(arm->getBinding())] = subjectTy;
             // Its value is the subject's: so is what the template writes
-            // for it.
+            // for it, the success's where it holds the value (`S` of an
+            // `r: S ! A`).
             noteWritten(arm->getBinding(), nullptr, subject);
+            noteWildcardWritten(arm->getBinding(), subject,
+                                successLeft && left.empty(),
+                                successLeft && !left.empty());
           }
         }
       }

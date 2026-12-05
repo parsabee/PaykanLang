@@ -1043,10 +1043,14 @@ template writes means the same in every instance:
   converts to the trait's. The template's `try`, `match` and arms mean in every instance what
   they mean against the trait. A call goes through the bound only on a value the template
   writes as the bounded parameter: `s.read()` with `s: S`; an element or a field written `S`,
-  as `p.1` with `p: (G, S)`; an arm's binding written `S`; an inferred local, an element of a
-  tuple literal's local or a destructured element that is one; a conditional of two; a
-  template's result made from one, as `id(move s)` with `fn id<U>(u: U) -> U`. A call on any
-  other value has its own method's signature, as in the template, also where its class is the
+  as `p.1` with `p: (G, S)`; an arm's binding written `S`; an `e: _` that holds exactly the
+  value of a result written `S ! A` (`match r { ! a: A { } e: _ { e.read() } }` with
+  `r: S ! A`, or on `wrap(move s)` with `fn wrap<U>(u: U) -> U ! A`); an inferred local, an
+  element of a tuple or an array literal's local (`xs = [move s]; xs[0]`, nested ones and
+  arrays of tuples too), a local copied from one of these or a destructured element that is
+  one; a conditional of two; a template's result made from one, as `id(move s)` with
+  `fn id<U>(u: U) -> U`. A call on any
+other value has its own method's signature, as in the template, also where its class is the
   type argument: with `g: G` and `G`'s `view fn read() -> Str ! A`, `g.read()` is a `Str ! A`
   at `S = G` too, and two arms, `v: Str` and `! a: A`, cover it.
 - **An arm's side is written.** An unmarked arm takes the value and a `!` arm an error, in

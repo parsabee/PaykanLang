@@ -530,6 +530,11 @@ WrittenDecl ASTCloner::describe(const Type *ty) {
       w.Parts.push_back(describe(e));
     return w;
   }
+  if (const auto *ft = bare ? dyn_cast<FallibleType>(bare) : nullptr) {
+    w.Parts.push_back(describe(ft->getSuccessType()));
+    w.Result = true;
+    return w;
+  }
   const Type *element = nullptr;
   if (const auto *at = bare ? dyn_cast<ArrayType>(bare) : nullptr)
     element = at->getElementType();
@@ -551,7 +556,8 @@ namespace {
 void keepWritten(WrittenDecl &w, const WrittenDecl &here) {
   if (!w.Head)
     w.Head = here.Head;
-  if (w.Array == here.Array && w.Parts.size() == here.Parts.size())
+  if (w.Array == here.Array && w.Result == here.Result &&
+      w.Parts.size() == here.Parts.size())
     for (size_t i = 0; i < w.Parts.size(); ++i)
       keepWritten(w.Parts[i], here.Parts[i]);
 }

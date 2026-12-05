@@ -2664,12 +2664,17 @@ TEST(ErrorResult, ACallGoesThroughABoundOnlyOnAValueWrittenAsItsParameter) {
   // ! A` as `G`'s own (a borrow takes exactly its type).  At `S = G` and at
   // `S = F`, a value the template writes as `S` goes through the bound: a
   // parameter, an element or a field written `S`, an arm's binding, an
-  // inferred local, an element of a tuple literal's local, a destructured
-  // element, a conditional of two, a template's result made from one, a
-  // lambda's parameter.  Any other value calls its own method: one written
-  // `G` (a parameter, an annotated local, an element, nested or of an
-  // array, a field), a template's call with written type arguments or
-  // whose result is written `G`, `self` of a class that is no template.
+  // inferred local, an element of a tuple or an array literal's local
+  // (nested, and of a copy of one), a destructured element (of a tuple
+  // literal too), a local copied from a tuple written with one, an `e: _`
+  // holding exactly the value of a result written `S ! A` (on a `match
+  // move`, nested, of a template's result written `U ! A` made from
+  // one), a conditional of two, a template's result made from one, a
+  // lambda's parameter.  Any other value calls its own method: one
+  // written `G` (a parameter, an annotated local, an element, nested or of
+  // an array, an array literal's, the value of a result written `G ! A`, a
+  // field), a template's call with written type arguments or whose result
+  // is written `G` (or `G ! A`), `self` of a class that is no template.
   const std::string program =
       R"pkn(trait Source { view fn read(k: int) -> Str ! A | Base; }
 class G;
@@ -2690,6 +2695,8 @@ fn wide(r: view Str ! A | Base) -> int { return 1; }
 fn narrow(r: view Str ! A) -> int { return 1; }
 fn id<U>(u: U) -> U { return u; }
 fn pick<U>(u: U) -> G { return G(); }
+fn wrap<U>(u: U) -> U ! A { return u; }
+fn wrapg<U>(u: U) -> G ! A { return G(); }
 class Hold<S is Source> {
   t: S;
   g: G;
@@ -2706,7 +2713,9 @@ impl Own {
   }
 }
 fn through<S is Source>(s: S, p: (G, S), o: S?, w: S, t: S, q: (G, S),
-                        c: bool, u: S, x: S, y: S, k: int) -> int {
+                        c: bool, u: S, x: S, y: S, a1: S, a2: S, a3: S,
+                        a4: S, pp: (S, int), r: S ! A, rm: S ! A | B,
+                        a5: S, k: int) -> int {
   n = wide(s.read(k)) + wide(p.1.read(k));
   match o {
     v: S { n = n + wide(v.read(k)); }
@@ -2721,22 +2730,63 @@ fn through<S is Source>(s: S, p: (G, S), o: S?, w: S, t: S, q: (G, S),
   n = n + wide((if c then move u else move x).read(k));
   n = n + wide(id(move y).read(k));
   f = fn(z: S) -> int { return wide(z.read(1)); };
+  xs = [move a1];
+  n = n + wide(xs[0].read(k));
+  ys = [[move a2]];
+  n = n + wide(ys[0][0].read(k));
+  zs = [(move a3, 0)];
+  n = n + wide(zs[0].0.read(k));
+  ws = move zs;
+  n = n + wide(ws[0].0.read(k));
+  d, d2 = (move a4, 0);
+  n = n + wide(d.read(k));
+  cp = move pp;
+  n = n + wide(cp.0.read(k));
+  match r {
+    ! ea: A { }
+    e: _ { n = n + wide(e.read(k)); }
+  }
+  match move rm {
+    ! ea: A { }
+    e: _ {
+      match e {
+        ! eb: B { }
+        e3: _ { n = n + wide(e3.read(k)); }
+      }
+    }
+  }
+  match wrap(move a5) {
+    ! ea: A { }
+    e: _ { n = n + wide(e.read(k)); }
+  }
   return n;
 }
 fn own<S is Source>(s: S, g: G, p: (G, S), q: ((G, int), S),
-                    xs: (G, S)[1], k: int) -> int {
+                    xs: (G, S)[1], g2: G, rg: G ! A, s2: S, k: int) -> int {
   a: G = G();
   n = narrow(g.read(k)) + narrow(a.read(k)) + narrow(p.0.read(k));
   n = n + narrow(q.0.0.read(k)) + narrow(xs[0].0.read(k));
+  gs = [move g2];
+  n = n + narrow(gs[0].read(k));
+  match rg {
+    ! ea: A { }
+    e: _ { n = n + narrow(e.read(k)); }
+  }
+  match wrapg(move s2) {
+    ! ea: A { }
+    e: _ { n = n + narrow(e.read(k)); }
+  }
   return n + narrow(id<G>(G()).read(k)) + narrow(pick(move s).read(k));
 }
 fn main() -> int {
   n = through(G(), (G(), G()), G(), G(), G(), (G(), G()), True, G(), G(),
-              G(), 0);
+              G(), G(), G(), G(), G(), (G(), 0), G(), G(), G(), 0);
   n = n + through(F(), (G(), F()), F(), F(), F(), (G(), F()), True, F(),
-                  F(), F(), 0);
-  n = n + own(G(), G(), (G(), G()), ((G(), 1), G()), [(G(), G())], 0);
-  n = n + own(F(), G(), (G(), F()), ((G(), 1), F()), [(G(), F())], 0);
+                  F(), F(), F(), F(), F(), F(), (F(), 0), F(), F(), F(), 0);
+  n = n + own(G(), G(), (G(), G()), ((G(), 1), G()), [(G(), G())], G(), G(),
+              G(), 0);
+  n = n + own(F(), G(), (G(), F()), ((G(), 1), F()), [(G(), F())], G(), G(),
+              F(), 0);
   n = n + Hold(G()).both(0) + Hold(F()).both(0);
   return n + Own().side(G(), 0) + Own().side(Own(), 0);
 }
@@ -2768,7 +2818,7 @@ fn main() -> int {
         << r.Diagnostics;
     ++swapped;
   }
-  EXPECT_EQ(swapped, 21u);
+  EXPECT_EQ(swapped, 33u);
 }
 
 TEST(ErrorResult, AnInstanceAsksForTheMarkOfAnUnmarkedErrorArm) {

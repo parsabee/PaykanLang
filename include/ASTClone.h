@@ -42,11 +42,13 @@ struct WrittenDecl {
   /// (`t: view T?`): interned; null where it is none.
   const std::string *Head = nullptr;
   /// The same for the parts the annotation writes, a qualifier aside: a
-  /// tuple's elements (`p: (S, T)`), or an array's element, alone
-  /// (`xs: T[]`, with Array set).  None where it writes none: a type
+  /// tuple's elements (`p: (S, T)`), an array's element, alone
+  /// (`xs: T[]`, with Array set), or a result's success, alone
+  /// (`r: S ! A`, with Result set).  None where it writes none: a type
   /// parameter whose argument is a tuple has no parts.
   std::vector<WrittenDecl> Parts;
   bool Array = false;
+  bool Result = false;
 };
 /// By declaration of a copy: a parameter (its address in its function's or
 /// lambda's list), a VarDecl (a local or a field) or a MatchArm (its
