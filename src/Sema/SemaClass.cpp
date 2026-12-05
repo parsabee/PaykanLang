@@ -575,11 +575,7 @@ bool Sema::populateClassType(ast::ClassDecl *cd, ast::ClassType *ct) {
   // -- fields --
   StringSet fieldNames;
   for (auto *field : cd->getFields()) {
-    // What it writes for a result's success (Sema::writtenSuccessSide).
-    if (const WrittenSuccess w = writtenSuccessOf(field->getType());
-        w != WrittenSuccess::Unknown)
-      FieldWrittenSuccess[cd->getName() + "." + field->getName()] = w;
-    // And what it writes with a type parameter (asWritten).
+    // What it writes with a type parameter (Sema::typeIsParam).
     noteFieldWritten(cd->getName(), field, info != nullptr);
     if (!fieldNames.insert(field->getName()).second) {
       error(field->getLocation(), "duplicate field '" + field->getName() +
@@ -964,7 +960,6 @@ ast::MethodDecl *Sema::declareMethod(ast::FuncDecl *method, ast::Type *owner,
         return nullptr;
       p.Qual = q;
     }
-    noteParamWrittenSuccess(p);
     p.ParamType = pty;
     paramTys.push_back(pty);
   }
@@ -1117,9 +1112,6 @@ ast::MethodDecl *Sema::declareMethod(ast::FuncDecl *method, ast::Type *owner,
   mdecl->setResultWrittenPlain(
       ast::isa<ast::FallibleType>(ast::stripOptional(retTy)) &&
       PlainWrittenResults.count(method));
-  if (auto w = ResultWrittenSuccess.find(method);
-      w != ResultWrittenSuccess.end())
-    MethodWrittenSuccess[mdecl] = w->second;
   return mdecl;
 }
 
@@ -1960,7 +1952,7 @@ bool Sema::visitClassDecl(ast::ClassDecl *node) {
       for (size_t i = 0; i < method->getParams().size(); ++i) {
         const ast::Param &p = method->getParams()[i];
         CurrentScope->declare(p.getName(), paramTys[i]);
-        declareParamWrittenSuccess(p);
+        declareParamWritten(p);
         ast::Qualifier q = p.Qual;
         // (a shared form, a template argument\'s, is its own: #368)
         if (p.Mode == ast::ParamMode::Inout && q.Form == ast::QualForm::Unique)

@@ -2388,16 +2388,11 @@ void Sema::copyImportedInstance(ast::Type *type, ast::SourceLocation loc) {
     pending.Class =
         cloner.cloneClassDecl(const_cast<ast::ClassDecl *>(classTmpl), name);
   // What its fields write, as populateClassType and populateStructType note
-  // it for an instance of this module's own (Sema::writtenSuccessSide,
-  // asWritten): the type comes from the module's interface, and neither
-  // runs for the copy.
+  // it for an instance of this module's own (Sema::typeIsParam): the type
+  // comes from the module's interface, and neither runs for the copy.
   for (const ast::VarDecl *field :
-       structTmpl ? pending.Struct->getFields() : pending.Class->getFields()) {
-    if (const WrittenSuccess w = writtenSuccessOf(field->getType());
-        w != WrittenSuccess::Unknown)
-      FieldWrittenSuccess[name + "." + field->getName()] = w;
+       structTmpl ? pending.Struct->getFields() : pending.Class->getFields())
     noteFieldWritten(name, field, /*instance=*/true);
-  }
   std::vector<ast::FuncDecl *> methods =
       structTmpl ? pending.Struct->getMethods() : pending.Class->getMethods();
   const size_t cloned = methods.size();

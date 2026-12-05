@@ -2307,128 +2307,6 @@ fn main() -> int { return others(A()) + others(1); }
   }
 }
 
-TEST(ErrorResult, AnInstanceReadsTheTypesItsTemplateWrites) {
-  // An unmarked `A` arm takes the value of an `A ! A` in every instance, as
-  // outside a template: of a value whose type no type argument reaches, a
-  // field or a method of a `Holder<T>` written without `T`, and an element
-  // of a written tuple or array.
-  expectOk(check(R"pkn(fn aa() -> A ! A { return A(); }
-class Holder<T> {
-  r: A ! A;
-  t: T;
-  view fn get() -> A ! A { return A(); }
-}
-impl Holder<T> {
-  view fn each<U>(u: U) -> A ! A { return A(); }
-}
-class Plain { view fn get() -> A ! A { return A(); } }
-fn local<T>(x: T) -> int {
-  p = Plain();
-  match p.get() {
-    a: A { return 1; }
-    ! e: A { return 2; }
-  }
-}
-fn call<T>(x: T) -> int {
-  r = aa();
-  match r {
-    a: A { return 1; }
-    e: _ { return 2; }
-  }
-}
-fn field<T>(h: view Holder<T>) -> int {
-  match h.r {
-    a: A { return 1; }
-    e: _ { return 2; }
-  }
-}
-fn method<T>(h: view Holder<T>, x: T) -> int {
-  match h.get() {
-    a: A { return 1; }
-    e: _ { return 2; }
-  }
-  match h.each(move x) {
-    a: A { return 1; }
-    e: _ { return 2; }
-  }
-}
-fn element<T>(p: view (A ! A, T), xs: view (A ! A)[]) -> int {
-  match p.0 {
-    a: A { return 1; }
-    e: _ { return 2; }
-  }
-  match xs[0] {
-    a: A { return 1; }
-    e: _ { return 2; }
-  }
-}
-fn written<T>(p: view (T ! A, int)) -> int {
-  match p.0 {
-    v: T { return 1; }
-    ! e: A { return 2; }
-  }
-}
-fn main() -> int {
-  h = Holder(aa(), 1);
-  g = Holder(aa(), A());
-  n = local(1) + local(A()) + call(1) + call(A()) + field(h) + field(g);
-  n = n + method(h, 1) + method(g, A());
-  xs = [aa()];
-  n = n + element((aa(), 1), xs);
-  q: (A ! A, int) = (aa(), 1);
-  return n + written(q);
-}
-)pkn"));
-  // So does one of a value a type argument reaches (`t.get()`, `t.r` with
-  // `t: T`), and a `!` arm takes the error there.
-  const std::string w = R"pkn(class W {
-  r: A ! A | B;
-  view fn get() -> A ! A | B { return A(); }
-}
-)pkn";
-  const std::string viaW = R"pkn(fn method<T>(t: view T) -> int {
-  match t.get() {
-    ARMS
-  }
-}
-fn field<T>(t: view T) -> int {
-  match t.r {
-    ARMS
-  }
-}
-fn main() -> int { w = W(A()); return method(w) + field(w); }
-)pkn";
-  auto with = [&](const std::string &arms) {
-    std::string program = w + viaW;
-    for (size_t at = program.find("ARMS"); at != std::string::npos;
-         at = program.find("ARMS"))
-      program.replace(at, 4, arms);
-    return program;
-  };
-  expectOk(check(with("a: A { return 1; }\n    _ { return 2; }")));
-  expectOk(check(with("! a: A { return 1; }\n    _ { return 2; }")));
-  // An `inout` arm on the value of an immutable local is the value's
-  // error; on the error, it compiles.
-  const std::string local = w + R"pkn(fn bump<T>(t: view T) -> int {
-  r = t.get();
-  match r {
-    ARMS
-  }
-  return 0;
-}
-fn main() -> int { w = W(A()); return bump(w); }
-)pkn";
-  auto inLocal = [&](const std::string &arms) {
-    std::string program = local;
-    program.replace(program.find("ARMS"), 4, arms);
-    return program;
-  };
-  expectErrors(check(inLocal("a: inout A { a = A(); }\n    _ { }")),
-               {"'r' is immutable (an 'A ! A | B'; write 'mutable A ! A | B' "
-                "to change it); it cannot be bound by 'inout' arm 'a'"});
-  expectOk(check(inLocal("! a: inout A { a = A(); }\n    _ { }")));
-}
-
 TEST(ErrorResult, AnInstancesSubclassArmKeepsItsTemplatesSide) {
   // An instance whose value is a strict subclass of an error (`Sub ! Base`
   // at `T = Sub`) reads its arms as written: `! s: Sub` is the exact test
@@ -2560,492 +2438,125 @@ fn main() -> int {
   expectOk(check(program("s: T", "! s: inout Sub", "s: inout T")));
 }
 
-TEST(ErrorResult, AnInstanceReadsEverySubjectItsTemplateWrites) {
-  // A subject whose type no type argument reaches is written as it is in
-  // the template, at every type argument, `Sub` too: an arm's binding (an
-  // `e: _`'s, a nested result's, an optional's), a function value's call,
-  // a call through a bound, a lambda's call and a tuple literal's element.
-  // An unmarked `Sub` arm on its `Sub ! Base` takes the value, as outside
-  // a template; so does an `A` arm on an `A ! A`.
-  expectOk(check(R"pkn(fn sb(k: int) -> Sub ! Base {
-  if k == 0 { return Sub(); }
-  raise Base();
-}
-fn sb3(k: int) -> Sub ! Base | B {
-  if k == 3 { raise B(); }
-  return sb(k);
-}
-fn nested(k: int) -> (Sub ! Base) ! B { return sb(k); }
-fn present(k: int) -> (Sub ! Base)? { return sb(k); }
-fn aa() -> A ! A { return A(); }
-trait Mk { view fn mk(k: int) -> Sub ! Base; }
-class M is Mk;
-impl M { view fn mk(k: int) -> Sub ! Base { return sb(k); } }
-impl Mk for Sub;
-impl Sub { view fn mk(k: int) -> Sub ! Base { return sb(k); } }
-fn wild<T>(t: T, k: int) -> int {
-  match sb3(k) {
-    ! b: B { return 3; }
-    e: _ {
-      match e {
-        s: Sub { return 1; }
-        ! x: Base { return 2; }
-      }
-    }
+TEST(ErrorResult, ACallGoesThroughABoundOnlyOnAValueWrittenAsItsParameter) {
+  // `G`'s `read` declares fewer errors than the trait's, so a call's type
+  // says which signature it has: `Str ! A | Base` through the bound, `Str
+  // ! A` as `G`'s own (a borrow takes exactly its type).  At `S = G` and at
+  // `S = F`, a value the template writes as `S` goes through the bound: a
+  // parameter, an element or a field written `S`, an arm's binding, an
+  // inferred local, an element of a tuple literal's local, a destructured
+  // element, a conditional of two, a template's result made from one, a
+  // lambda's parameter.  Any other value calls its own method: one written
+  // `G` (a parameter, an annotated local, an element, nested or of an
+  // array, a field), a template's call with written type arguments or
+  // whose result is written `G`, `self` of a class that is no template.
+  const std::string program =
+      R"pkn(trait Source { view fn read(k: int) -> Str ! A | Base; }
+class G;
+impl Source for G {
+  view fn read(k: int) -> Str ! A {
+    if k == 1 { raise A(); }
+    return "g";
   }
 }
-fn inner<T>(t: T, k: int) -> int {
-  match nested(k) {
-    v: Sub ! Base {
-      match v {
-        s: Sub { return 1; }
-        ! x: Base { return 2; }
-      }
-    }
-    ! b: B { return 3; }
+class F;
+impl Source for F {
+  view fn read(k: int) -> Str ! A | Base {
+    if k == 1 { raise A(); }
+    return "f";
   }
 }
-fn optional<T>(t: T, k: int) -> int {
-  match present(k) {
-    v: Sub ! Base {
-      match v {
-        s: Sub { return 1; }
-        ! x: Base { return 2; }
-      }
-    }
-    None { return 3; }
-  }
-}
-fn value<T>(t: T, f: (int) -> Sub ! Base, k: int) -> int {
-  match f(k) {
-    s: Sub { return 1; }
-    ! x: Base { return 2; }
-  }
-}
-fn named<T>(t: T, k: int) -> int {
-  f = sb;
-  match f(k) {
-    s: Sub { return 1; }
-    ! x: Base { return 2; }
-  }
-}
-fn lambda<T>(t: T, k: int) -> int {
-  f = fn(j: int) -> Sub ! Base { return sb(j); };
-  match f(k) {
-    s: Sub { return 1; }
-    ! x: Base { return 2; }
-  }
-}
-fn bound<T is Mk>(t: T, k: int) -> int {
-  match t.mk(k) {
-    s: Sub { return 1; }
-    ! x: Base { return 2; }
-  }
-}
-fn element<T>(t: T, k: int) -> int {
-  p = (sb(k), move t);
-  match p.0 {
-    s: Sub { return 1; }
-    ! x: Base { return 2; }
-  }
-}
-fn both<T>(t: T) -> int {
-  f = aa;
-  match f() {
-    a: A { return 1; }
-    _ { return 2; }
-  }
-}
-fn main() -> int {
-  n = wild(1, 0) + wild(Sub(), 0) + inner(1, 0) + inner(Sub(), 0);
-  n = n + optional(1, 0) + optional(Sub(), 0) + value(1, sb, 0);
-  n = n + value(Sub(), sb, 0) + named(1, 0) + named(Sub(), 0);
-  n = n + lambda(1, 0) + lambda(Sub(), 0) + bound(M(), 0);
-  n = n + bound(Sub(), 0) + element(1, 0) + element(Sub(), 0);
-  return n + both(1) + both(A());
-}
-)pkn"));
-  // A `!` arm takes the error in every instance, also where the subject's
-  // value is written with a type parameter: a call through a bound whose
-  // result names `Self`, a function value, a lambda, a nested result's
-  // binding, an `e: _` and a tuple element of a parameter (taken at
-  // `T = Sub` as at `T = int`: ErrorResultCodeGen).
-  expectOk(check(R"pkn(fn mk<T>(t: T, k: int) -> T ! Base {
-  if k == 0 { return t; }
-  raise Sub();
-}
-trait Again { view fn again(k: int) -> Self ! Base; }
-class M is Again;
-impl M { view fn again(k: int) -> M ! Base { return mk(M(), k); } }
-impl Again for Sub;
-impl Sub { view fn again(k: int) -> Sub ! Base { return mk(Sub(), k); } }
-fn bound<T is Again>(t: T, k: int) -> int {
-  match t.again(k) {
-    ! s: Sub { return 1; }
-    _ { return 2; }
-  }
-}
-fn value<T>(f: (int) -> T ! Base, k: int) -> int {
-  match f(k) {
-    ! s: Sub { return 1; }
-    _ { return 2; }
-  }
-}
-fn lambda<T>(t: T, k: int) -> int {
-  f = fn(j: int) -> T ! Base { raise Sub(); };
-  match f(k) {
-    ! s: Sub { return 1; }
-    _ { return 2; }
-  }
-}
-fn wrap<T>(r: T ! Base) -> (T ! Base) ! B { return move r; }
-fn inner<T>(r: T ! Base) -> int {
-  match wrap(move r) {
-    v: T ! Base {
-      match v {
-        ! s: Sub { return 1; }
-        _ { return 2; }
-      }
-    }
-    ! b: B { return 3; }
-  }
-}
-fn wild<T>(r: T ! Base | B) -> int {
-  match r {
-    ! b: B { return 3; }
-    e: _ {
-      match e {
-        ! s: Sub { return 1; }
-        _ { return 2; }
-      }
-    }
-  }
-}
-fn element<T>(r: T ! Base) -> int {
-  p = (move r, 1);
-  match p.0 {
-    ! s: Sub { return 1; }
-    _ { return 2; }
-  }
-}
-fn si(k: int) -> int ! Base { return mk(1, k); }
-fn ss(k: int) -> Sub ! Base { return mk(Sub(), k); }
-fn main() -> int {
-  n = bound(M(), 0) + bound(Sub(), 0) + value(si, 0) + value(ss, 0);
-  n = n + lambda(1, 0) + lambda(Sub(), 0) + inner(mk(1, 0));
-  n = n + inner(mk(Sub(), 0)) + wild(mk(1, 0)) + wild(mk(Sub(), 0));
-  return n + element(mk(1, 0)) + element(mk(Sub(), 0));
-}
-)pkn"));
-  // A subject the template writes without a type parameter is read so at
-  // every type argument, the argument's spelling aside: a call on a
-  // receiver written with the bounded argument's class (a parameter, an
-  // annotated local, a field of `self`), also on an `A ! A`; a template's
-  // call whose arguments are as written (`mk(Sub(), k)`, `id(sb(k))`); an
-  // element of an array or a nested tuple literal; a lambda whose result
-  // is inferred; a field of `self` of a class that is no template; a call
-  // of a call and of an element.  Each instance reads the arms as the
-  // function that is no template does.
-  expectOk(check(R"pkn(fn sb(k: int) -> Sub ! Base {
-  if k == 0 { return Sub(); }
-  raise Base();
-}
-fn mk<U>(u: U, k: int) -> U ! Base {
-  if k == 0 { return u; }
-  raise Base();
-}
+fn wide(r: view Str ! A | Base) -> int { return 1; }
+fn narrow(r: view Str ! A) -> int { return 1; }
 fn id<U>(u: U) -> U { return u; }
-fn mkF() -> (int) -> Sub ! Base { return sb; }
-trait Again {
-  view fn again(k: int) -> Self ! Base;
-  view fn twice(k: int) -> Self ! A;
-}
-class M is Again;
-impl M {
-  view fn again(k: int) -> M ! Base { return mk(M(), k); }
-  view fn twice(k: int) -> M ! A { raise A(); }
-}
-impl Again for Sub;
-impl Sub {
-  view fn again(k: int) -> Sub ! Base { return sb(k); }
-  view fn twice(k: int) -> Sub ! A { raise A(); }
-}
-impl Again for A;
-impl A {
-  view fn again(k: int) -> A ! Base { raise Base(); }
-  view fn twice(k: int) -> A ! A { return A(); }
-}
-class H;
-impl H { view fn get(k: int) -> Sub ! Base { return sb(k); } }
-class Hold<T is Again> {
-  t: T;
-  s: Sub;
-  h: H;
-  view fn viaField(k: int) -> int {
-    match self.s.again(k) {
-      x: Sub { return 1; }
-      _ { return 2; }
-    }
-  }
-  view fn plainField(k: int) -> int {
-    match self.h.get(k) {
-      x: Sub { return 1; }
-      ! b: Base { return 2; }
-    }
+fn pick<U>(u: U) -> G { return G(); }
+class Hold<S is Source> {
+  t: S;
+  g: G;
+  view fn both(k: int) -> int {
+    return wide(self.t.read(k)) + narrow(self.g.read(k));
   }
 }
-impl Hold<T> {
-  fn __init__(t: T) { self.t = move t; self.s = Sub(); self.h = H(); }
-}
-fn receiver<T is Again>(t: T, s: Sub, k: int) -> int {
-  match s.again(k) {
-    x: Sub { return 1; }
-    _ { return 2; }
-  }
-}
-fn annotated<T is Again>(t: T, k: int) -> int {
-  s: Sub = Sub();
-  match s.again(k) {
-    x: Sub { return 1; }
-    _ { return 2; }
-  }
-}
-fn both<T is Again>(t: T, a: A, k: int) -> int {
-  match a.twice(k) {
-    x: A { return 1; }
-    _ { return 2; }
-  }
-}
-fn generic<T>(t: T, k: int) -> int {
-  match mk(Sub(), k) {
-    s: Sub { return 1; }
-    ! b: Base { return 2; }
-  }
-}
-fn identity<T>(t: T, k: int) -> int {
-  match id(sb(k)) {
-    s: Sub { return 1; }
-    ! b: Base { return 2; }
-  }
-}
-fn array<T>(t: T, k: int) -> int {
-  rs = [sb(k)];
-  match rs[0] {
-    s: Sub { return 1; }
-    ! b: Base { return 2; }
-  }
-}
-fn tuple<T>(t: T, k: int) -> int {
-  p = ((sb(k), 1), 2);
-  match p.0.0 {
-    s: Sub { return 1; }
-    ! b: Base { return 2; }
-  }
-}
-fn lambda<T>(t: T, k: int) -> int {
-  f = fn(j: int) => sb(j);
-  match f(k) {
-    s: Sub { return 1; }
-    ! b: Base { return 2; }
-  }
-}
-fn callOfCall<T>(t: T, k: int) -> int {
-  match mkF()(k) {
-    s: Sub { return 1; }
-    ! b: Base { return 2; }
-  }
-}
-fn callOfElement<T>(t: T, k: int) -> int {
-  fs = [sb];
-  match fs[0](k) {
-    s: Sub { return 1; }
-    ! b: Base { return 2; }
-  }
-}
-fn main() -> int {
-  n = receiver(M(), Sub(), 0) + receiver(Sub(), Sub(), 0);
-  n = n + annotated(M(), 0) + annotated(Sub(), 0);
-  n = n + both(M(), A(), 0) + both(A(), A(), 0);
-  n = n + Hold(M()).viaField(0) + Hold(Sub()).viaField(0);
-  n = n + Hold(M()).plainField(0) + Hold(Sub()).plainField(0);
-  n = n + generic(1, 0) + generic(Sub(), 0) + identity(1, 0);
-  n = n + identity(Sub(), 0) + array(1, 0) + array(Sub(), 0);
-  n = n + tuple(1, 0) + tuple(Sub(), 0) + lambda(1, 0) + lambda(Sub(), 0);
-  n = n + callOfCall(1, 0) + callOfCall(Sub(), 0);
-  return n + callOfElement(1, 0) + callOfElement(Sub(), 0);
-}
-)pkn"));
-  // A call goes through the bound only on a receiver the template writes as
-  // the bounded parameter: an element or a field written `T`, an inferred
-  // local or a template's result made from one (`id(move t)`).  Any other
-  // receiver calls its own method, as in the template, at `T = Sub` too:
-  // an element written `Sub` of a parameter written with `T` (`p.0` with
-  // `p: (Sub, T)`, nested, of an array), a template's call with written
-  // type arguments, `self` of a class that is no template.
-  expectOk(check(R"pkn(fn mk<U>(u: U, k: int) -> U ! Base {
-  if k == 0 { return u; }
-  raise Base();
-}
-fn sb(k: int) -> Sub ! Base { return mk(Sub(), k); }
-fn id<U>(u: U) -> U { return u; }
-trait Again { view fn again(k: int) -> Self ! Base; }
-class M is Again;
-impl M { view fn again(k: int) -> M ! Base { return mk(M(), k); } }
-impl Again for Sub;
-impl Sub { view fn again(k: int) -> Sub ! Base { return sb(k); } }
-class Own extn Base is Again {
-  view fn again(k: int) -> Own ! Base { return mk(Own(), k); }
-}
+impl Hold<S> { fn __init__(t: S) { self.t = move t; self.g = G(); } }
+class Own is Source;
 impl Own {
-  view fn side<T is Again>(t: T, k: int) -> int {
-    match self.again(k) {
-      x: Own { return 1; }
-      _ { return 2; }
-    }
+  view fn read(k: int) -> Str ! A { raise A(); }
+  view fn side<S is Source>(s: S, k: int) -> int {
+    return narrow(self.read(k));
   }
 }
-class Hold<T is Again> {
-  t: T;
-  view fn side(k: int) -> int {
-    match self.t.again(k) {
-      ! x: Sub { return 1; }
-      _ { return 2; }
-    }
-  }
-}
-impl Hold<T> { fn __init__(t: T) { self.t = move t; } }
-fn element<T is Again>(p: (Sub, T), k: int) -> int {
-  match p.0.again(k) {
-    x: Sub { return 1; }
-    _ { return 2; }
-  }
-}
-fn nested<T is Again>(q: ((Sub, int), T), k: int) -> int {
-  match q.0.0.again(k) {
-    x: Sub { return 1; }
-    _ { return 2; }
-  }
-}
-fn array<T is Again>(xs: (Sub, T)[1], k: int) -> int {
-  match xs[0].0.again(k) {
-    x: Sub { return 1; }
-    _ { return 2; }
-  }
-}
-fn typed<T is Again>(t: T, k: int) -> int {
-  match id<Sub>(Sub()).again(k) {
-    x: Sub { return 1; }
-    _ { return 2; }
-  }
-}
-fn param<T is Again>(p: (Sub, T), t: T, w: T, k: int) -> int {
-  n = 0;
-  match p.1.again(k) {
-    ! x: Sub { n = 1; }
-    _ { n = 2; }
-  }
-  match id(move t).again(k) {
-    ! x: Sub { n = n + 1; }
-    _ { n = n + 2; }
+fn through<S is Source>(s: S, p: (G, S), o: S?, w: S, t: S, q: (G, S),
+                        c: bool, u: S, x: S, y: S, k: int) -> int {
+  n = wide(s.read(k)) + wide(p.1.read(k));
+  match o {
+    v: S { n = n + wide(v.read(k)); }
+    None { }
   }
   v = move w;
-  match v.again(k) {
-    ! x: Sub { return n + 1; }
-    _ { return n + 2; }
-  }
-}
-fn main() -> int {
-  n = element((Sub(), M()), 0) + element((Sub(), Sub()), 0);
-  n = n + nested(((Sub(), 1), M()), 0) + nested(((Sub(), 1), Sub()), 0);
-  n = n + array<M>([(Sub(), M())], 0) + array<Sub>([(Sub(), Sub())], 0);
-  n = n + typed(M(), 0) + typed(Sub(), 0);
-  n = n + Own().side(M(), 0) + Own().side(Own(), 0);
-  n = n + Hold(M()).side(0) + Hold(Sub()).side(0);
-  return n + param((Sub(), M()), M(), M(), 0) +
-         param((Sub(), Sub()), Sub(), Sub(), 0);
-}
-)pkn"));
-  // So does a value that holds one or is one of two: an arm's binding
-  // written `T`, an element written `T` of a tuple literal's local, a
-  // conditional of two, a destructured element; an element written `Sub`
-  // of the local calls its own method.
-  expectOk(check(R"pkn(fn mk<U>(u: U, k: int) -> U ! Base {
-  if k == 0 { return u; }
-  raise Base();
-}
-fn sb(k: int) -> Sub ! Base { return mk(Sub(), k); }
-trait Again { view fn again(k: int) -> Self ! Base; }
-class M is Again;
-impl M { view fn again(k: int) -> M ! Base { return mk(M(), k); } }
-impl Again for Sub;
-impl Sub { view fn again(k: int) -> Sub ! Base { return sb(k); } }
-fn held<T is Again>(o: T?, t: T, c: bool, u: T, w: T, k: int) -> int {
-  n = 0;
-  match o {
-    v: T {
-      match v.again(k) {
-        ! x: Sub { n = 1; }
-        _ { n = 2; }
-      }
-    }
-    None { n = 3; }
-  }
-  p = (Sub(), move t);
-  match p.1.again(k) {
-    ! x: Sub { n = n + 1; }
-    _ { n = n + 2; }
-  }
-  match p.0.again(k) {
-    x: Sub { n = n + 1; }
-    _ { n = n + 2; }
-  }
-  match (if c then move u else move w).again(k) {
-    ! x: Sub { return n + 1; }
-    _ { return n + 2; }
-  }
-}
-fn split<T is Again>(q: (Sub, T), k: int) -> int {
+  n = n + wide(v.read(k));
+  l = (G(), move t);
+  n = n + wide(l.1.read(k)) + narrow(l.0.read(k));
   a, b = move q;
-  match b.again(k) {
-    ! x: Sub { return 1; }
-    _ { return 2; }
-  }
+  n = n + wide(b.read(k)) + narrow(a.read(k));
+  n = n + wide((if c then move u else move x).read(k));
+  n = n + wide(id(move y).read(k));
+  f = fn(z: S) -> int { return wide(z.read(1)); };
+  return n;
+}
+fn own<S is Source>(s: S, g: G, p: (G, S), q: ((G, int), S),
+                    xs: (G, S)[1], k: int) -> int {
+  a: G = G();
+  n = narrow(g.read(k)) + narrow(a.read(k)) + narrow(p.0.read(k));
+  n = n + narrow(q.0.0.read(k)) + narrow(xs[0].0.read(k));
+  return n + narrow(id<G>(G()).read(k)) + narrow(pick(move s).read(k));
 }
 fn main() -> int {
-  n = held(M(), M(), True, M(), M(), 0) + split((Sub(), M()), 0);
-  return n + held(Sub(), Sub(), True, Sub(), Sub(), 0) +
-         split((Sub(), Sub()), 0);
+  n = through(G(), (G(), G()), G(), G(), G(), (G(), G()), True, G(), G(),
+              G(), 0);
+  n = n + through(F(), (G(), F()), F(), F(), F(), (G(), F()), True, F(),
+                  F(), F(), 0);
+  n = n + own(G(), G(), (G(), G()), ((G(), 1), G()), [(G(), G())], 0);
+  n = n + own(F(), G(), (G(), F()), ((G(), 1), F()), [(G(), F())], 0);
+  n = n + Hold(G()).both(0) + Hold(F()).both(0);
+  return n + Own().side(G(), 0) + Own().side(Own(), 0);
 }
-)pkn"));
-  // An unmarked arm takes the value whatever the receiver, also one the
-  // template writes neither way.
-  expectOk(check(R"pkn(fn mk<U>(u: U, k: int) -> U ! Base {
-  if k == 0 { return u; }
-  raise Base();
-}
-fn sb(k: int) -> Sub ! Base { return mk(Sub(), k); }
-fn pick<U>(u: U) -> Sub { return Sub(); }
-trait Again { view fn again(k: int) -> Self ! Base; }
-impl Again for Sub;
-impl Sub { view fn again(k: int) -> Sub ! Base { return sb(k); } }
-fn call<T is Again>(t: T, k: int) -> int {
-  match pick(move t).again(k) {
-    x: Sub { return 1; }
-    _ { return 2; }
+)pkn";
+  expectOk(check(program));
+  // Each call the other way round is the error in an instance: a value
+  // written `S` has the trait's result, one written `G` its own.
+  const size_t from = program.find("class Hold");
+  const size_t to = program.find("fn main");
+  size_t swapped = 0;
+  for (size_t at = program.find('(', from); at < to;
+       at = program.find('(', at + 1)) {
+    const bool isWide = program.compare(at - 4, 4, "wide") == 0;
+    const bool isNarrow = program.compare(at - 6, 6, "narrow") == 0;
+    if (!isWide && !isNarrow)
+      continue;
+    std::string other = program;
+    if (isWide)
+      other.replace(at - 4, 4, "narrow");
+    else
+      other.replace(at - 6, 6, "wide");
+    const SemaResult r = check(other);
+    EXPECT_FALSE(r.Ok) << other.substr(at - 6, 40);
+    EXPECT_NE(r.Diagnostics.find(isWide ? "argument 1 of 'narrow' has type "
+                                          "'Str ! A | Base'"
+                                        : "argument 1 of 'wide' has type "
+                                          "'Str ! A', but"),
+              std::string::npos)
+        << r.Diagnostics;
+    ++swapped;
   }
-}
-fn main() -> int { return call(Sub(), 0); }
-)pkn"));
+  EXPECT_EQ(swapped, 21u);
 }
 
 TEST(ErrorResult, AnInstanceAsksForTheMarkOfAnUnmarkedErrorArm) {
-  // An unmarked arm takes the value in every instance where its type is
-  // the value: of a field read through `Self`, of a call whose value comes
-  // from an argument that is no `T` (`pick(move t, Sub(), k)`), of a call
-  // through a generic trait's bound (`t.make(k)` with `T is Mk<U>`).  In an
-  // instance where it names an error instead (`int ! Base` at `U = int`),
-  // it is the error that asks for the mark, which compiles applied, as
-  // does an arm naming the value with its type parameter.
+  // An unmarked arm takes the value in every instance: it compiles where
+  // its type is the value (`Sub ! Base` at `U = Sub`), and where it names
+  // an error instead (`int ! Base` at `U = int`), it is the error that
+  // asks for the mark, which compiles applied, as does an arm naming the
+  // value with its type parameter.
   auto program = [](const std::string &self, const std::string &picked,
                     const std::string &made) {
     std::string text = R"pkn(fn mk<T>(t: T, k: int) -> T ! Base {

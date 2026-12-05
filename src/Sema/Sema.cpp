@@ -6309,7 +6309,7 @@ bool Sema::visitAssignStmt(ast::AssignStmt *node) {
       return false;
     }
     CurrentScope->set(varName, valTy);
-    noteWrittenSuccess(varName, nullptr, node->getValue());
+    noteWritten(varName, nullptr, node->getValue());
     DeclLoopDepth[varKey(CurrentScope, varName)] = LoopDepth;
     if (ast::isa<ast::TaskType>(valTy))
       TaskLocals[varKey(CurrentScope, varName)] = node->getLocation();
@@ -7035,7 +7035,6 @@ bool Sema::declareFunctionSignature(ast::FuncDecl *node) {
       }
       p.Qual = q;
     }
-    noteParamWrittenSuccess(p);
     p.ParamType = ty;
     paramTypes.push_back(ty);
   }
@@ -7101,8 +7100,6 @@ bool Sema::declareFunctionSignature(ast::FuncDecl *node) {
   sig.ResultQual = node->getResultQual();
   sig.ResultWrittenPlain = retTy && ast::isa<ast::FallibleType>(retTy) &&
                            PlainWrittenResults.count(node);
-  if (auto w = ResultWrittenSuccess.find(node); w != ResultWrittenSuccess.end())
-    FunctionWrittenSuccess[node->getName()] = w->second;
   return checkResultDecl(node, /*method=*/false);
 }
 
@@ -7299,7 +7296,7 @@ bool Sema::visitFuncDecl(ast::FuncDecl *node) {
     for (size_t i = 0; i < node->getParams().size(); ++i) {
       const ast::Param &p = node->getParams()[i];
       CurrentScope->declare(p.getName(), paramTypes[i]);
-      declareParamWrittenSuccess(p);
+      declareParamWritten(p);
       ast::Qualifier q = p.Qual;
       // (a shared form, a template argument\'s, is its own: #368)
       if (p.Mode == ast::ParamMode::Inout && q.Form == ast::QualForm::Unique)
@@ -7547,7 +7544,7 @@ namespace {} // namespace
 
 bool Sema::visitVarDecl(ast::VarDecl *node) {
   // The annotation as written, before the canonical type is written back:
-  // what it writes for a result's success (noteWrittenSuccess).
+  // what it writes with a type parameter (noteWritten).
   const ast::Type *annotation = node->getType();
   // The name must not shadow a type, a function or a reserved name (#126);
   // a function's is poisoned, as in visitAssignStmt.
@@ -7881,8 +7878,8 @@ bool Sema::visitVarDecl(ast::VarDecl *node) {
   if (!node->getType())
     node->setType(declTy);
   CurrentScope->declare(node->getName(), declTy);
-  noteWrittenSuccess(node->getName(), annotation, node->getInitExpr(),
-                     annotation ? writtenDecl(node) : nullptr);
+  noteWritten(node->getName(), annotation, node->getInitExpr(),
+              annotation ? writtenDecl(node) : nullptr);
   CurrentScope->Quals[node->getName()] = qual;
   if (ast::isa<ast::TaskType>(declTy))
     TaskLocals[varKey(CurrentScope, node->getName())] = node->getLocation();
@@ -8556,8 +8553,8 @@ bool Sema::visitMatchStmt(ast::MatchStmt *node) {
                   "redeclaration of '" + arm->getBinding() + "' in match arm");
             ok = false;
           } else {
-            noteWrittenSuccess(arm->getBinding(), annotation, nullptr,
-                               writtenArm(arm));
+            noteWritten(arm->getBinding(), annotation, nullptr,
+                        writtenDecl(arm));
           }
         }
       }
@@ -8726,8 +8723,7 @@ bool Sema::checkOptionalMatch(ast::MatchStmt *node,
                 "redeclaration of '" + arm->getBinding() + "' in match arm");
           ok = false;
         } else {
-          noteWrittenSuccess(arm->getBinding(), annotation, nullptr,
-                             writtenArm(arm));
+          noteWritten(arm->getBinding(), annotation, nullptr, writtenDecl(arm));
         }
       }
     }

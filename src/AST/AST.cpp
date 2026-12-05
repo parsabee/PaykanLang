@@ -510,45 +510,6 @@ uint64_t ASTCloner::paramsNamed(const Type *ty) const {
   return named;
 }
 
-namespace {
-/// Whether the annotation @p ty names `Self`: in a generic class's method,
-/// the class with its type parameters (`Box<T>`).
-bool namesSelf(const Type *ty) {
-  if (!ty)
-    return false;
-  if (const auto *ct = dyn_cast<ClassType>(ty))
-    return ct->getName() == names::kSelfType;
-  if (const auto *at = dyn_cast<ArrayType>(ty))
-    return namesSelf(at->getElementType());
-  if (const auto *ft = dyn_cast<FixedArrayType>(ty))
-    return namesSelf(ft->getElementType());
-  if (const auto *ot = dyn_cast<OptionalType>(ty))
-    return namesSelf(ot->getInnerType());
-  if (const auto *at = dyn_cast<AtomicType>(ty))
-    return namesSelf(at->getInnerType());
-  if (const auto *tt = dyn_cast<TaskType>(ty))
-    return namesSelf(tt->getInnerType());
-  if (const auto *qt = dyn_cast<QualifiedType>(ty))
-    return namesSelf(qt->getInnerType());
-  if (const auto *gt = dyn_cast<GenericType>(ty))
-    return std::any_of(gt->getArgs().begin(), gt->getArgs().end(), namesSelf);
-  if (isa<StructType>(ty))
-    return false; // named, not built from its fields
-  if (const auto *tt = dyn_cast<TupleType>(ty))
-    return std::any_of(tt->getElementTypes().begin(),
-                       tt->getElementTypes().end(), namesSelf);
-  if (const auto *fnt = dyn_cast<FunctionType>(ty))
-    return namesSelf(fnt->getReturnType()) ||
-           std::any_of(fnt->getParamTypes().begin(), fnt->getParamTypes().end(),
-                       namesSelf);
-  if (const auto *ft = dyn_cast<FallibleType>(ty))
-    return namesSelf(ft->getSuccessType()) ||
-           std::any_of(ft->getErrorTypes().begin(), ft->getErrorTypes().end(),
-                       namesSelf);
-  return false;
-}
-} // namespace
-
 const std::string *ASTCloner::headParam(const Type *ty) {
   if (const auto *qt = ty ? dyn_cast<QualifiedType>(ty) : nullptr)
     ty = qt->getInnerType();
@@ -565,10 +526,8 @@ WrittenDecl ASTCloner::describe(const Type *ty) {
   if (const auto *qt = bare ? dyn_cast<QualifiedType>(bare) : nullptr)
     bare = qt->getInnerType();
   if (const auto *tt = bare ? dyn_cast<TupleType>(bare) : nullptr) {
-    for (const Type *e : tt->getElementTypes()) {
+    for (const Type *e : tt->getElementTypes())
       w.Parts.push_back(describe(e));
-      w.NamesParam = w.NamesParam || w.Parts.back().NamesParam;
-    }
     return w;
   }
   const Type *element = nullptr;
@@ -579,11 +538,7 @@ WrittenDecl ASTCloner::describe(const Type *ty) {
   if (element) {
     w.Parts.push_back(describe(element));
     w.Array = true;
-    w.NamesParam = w.Parts.back().NamesParam;
-    return w;
   }
-  // `Self` names the class's parameters too.
-  w.NamesParam = namesParam(ty) || namesSelf(ty);
   return w;
 }
 
@@ -594,7 +549,6 @@ namespace {
 /// only where the original writes them: a type parameter's argument has
 /// none.
 void keepWritten(WrittenDecl &w, const WrittenDecl &here) {
-  w.NamesParam = w.NamesParam || here.NamesParam;
   if (!w.Head)
     w.Head = here.Head;
   if (w.Array == here.Array && w.Parts.size() == here.Parts.size())
@@ -620,30 +574,6 @@ void ASTCloner::noteDecl(const void *copy, const void *orig, const Type *ty) {
   (*Decls)[copy] = std::move(w);
 }
 
-void ASTCloner::noteCallArgs(const void *copy, const void *orig,
-                             const std::vector<Type *> &args,
-                             const std::vector<Type *> &owner) {
-  if (!Decls || (args.empty() && owner.empty()))
-    return;
-  auto it = Decls->find(orig);
-  if (it == Decls->end() && Subst.empty())
-    return;
-  WrittenDecl here;
-  for (const Type *a : args) {
-    here.Parts.push_back(describe(a));
-    here.NamesParam = here.NamesParam || here.Parts.back().NamesParam;
-  }
-  for (const Type *a : owner)
-    here.NamesParam = here.NamesParam || describe(a).NamesParam;
-  if (it == Decls->end()) {
-    (*Decls)[copy] = std::move(here);
-    return;
-  }
-  WrittenDecl w = it->second;
-  keepWritten(w, here);
-  (*Decls)[copy] = std::move(w);
-}
-
 void ASTCloner::noteTypeArgs(const ASTNode *node,
                              const std::vector<Type *> &args, bool owner) {
   if (!Written || args.empty())
@@ -659,43 +589,6 @@ void ASTCloner::noteTypeArgs(const ASTNode *node,
       owner ? it.first->second.OwnerParams : it.first->second.Params;
   if (slot.empty())
     slot = std::move(params);
-}
-
-bool ASTCloner::namesParam(const Type *ty) const {
-  if (!ty || Subst.empty())
-    return false;
-  if (const auto *ct = dyn_cast<ClassType>(ty))
-    return Subst.count(ct->getName()) != 0;
-  if (const auto *at = dyn_cast<ArrayType>(ty))
-    return namesParam(at->getElementType());
-  if (const auto *ft = dyn_cast<FixedArrayType>(ty))
-    return namesParam(ft->getElementType());
-  if (const auto *ot = dyn_cast<OptionalType>(ty))
-    return namesParam(ot->getInnerType());
-  if (const auto *at = dyn_cast<AtomicType>(ty))
-    return namesParam(at->getInnerType());
-  if (const auto *tt = dyn_cast<TaskType>(ty))
-    return namesParam(tt->getInnerType());
-  if (const auto *qt = dyn_cast<QualifiedType>(ty))
-    return namesParam(qt->getInnerType());
-  if (const auto *gt = dyn_cast<GenericType>(ty))
-    return std::any_of(gt->getArgs().begin(), gt->getArgs().end(),
-                       [&](const Type *a) { return namesParam(a); });
-  if (isa<StructType>(ty))
-    return false; // named, not built from its fields
-  if (const auto *tt = dyn_cast<TupleType>(ty))
-    return std::any_of(tt->getElementTypes().begin(),
-                       tt->getElementTypes().end(),
-                       [&](const Type *e) { return namesParam(e); });
-  if (const auto *fnt = dyn_cast<FunctionType>(ty))
-    return namesParam(fnt->getReturnType()) ||
-           std::any_of(fnt->getParamTypes().begin(), fnt->getParamTypes().end(),
-                       [&](const Type *p) { return namesParam(p); });
-  if (const auto *ft = dyn_cast<FallibleType>(ty))
-    return namesParam(ft->getSuccessType()) ||
-           std::any_of(ft->getErrorTypes().begin(), ft->getErrorTypes().end(),
-                       [&](const Type *e) { return namesParam(e); });
-  return false;
 }
 
 Type *ASTCloner::cloneType(Type *ty) {
@@ -847,10 +740,6 @@ Type *ASTCloner::cloneType(Type *ty) {
         Ctx.make<FallibleType>(ft->getLocation(), success, std::move(errors));
     for (const std::string *p : params)
       copy->addParamMember(&in(*p));
-    // A success the template wrote with a type parameter: the instance's
-    // is the argument's (a `match` arm's side reads it).
-    copy->setSuccessWithParam(ft->successWithParam() ||
-                              namesParam(ft->getSuccessType()));
     return copy;
   }
   if (auto *st = dyn_cast<ErrorSetType>(ty)) {
@@ -969,7 +858,6 @@ Expr *ASTCloner::cloneExpr(Expr *e) {
         std::move(typeArgs), std::move(ownerArgs));
     noteTypeArgs(copy, c->getTypeArgs());
     noteTypeArgs(copy, c->getOwnerTypeArgs(), /*owner=*/true);
-    noteCallArgs(copy, c, c->getTypeArgs(), c->getOwnerTypeArgs());
     return copy;
   }
   case ASTNode::NK_TernaryExpr: {
@@ -1022,8 +910,6 @@ Expr *ASTCloner::cloneExpr(Expr *e) {
     for (size_t i = 0; i < l->getParams().size(); ++i)
       noteDecl(&copy->getParams()[i], &l->getParams()[i],
                l->getParams()[i].ParamType);
-    if (l->getReturnType())
-      noteDecl(copy, l, l->getReturnType());
     return copy;
   }
   default:
@@ -1154,11 +1040,7 @@ Stmt *ASTCloner::cloneStmt(Stmt *s) {
                                           in(arm->getBinding()), armTy, body));
         arms.back()->setBindType(bindTy);
         arms.back()->setErrorMark(arm->hasErrorMark());
-        // Whether the template wrote the arm with a type parameter: its side
-        // where the instance makes its type both the value and an error.
-        arms.back()->setWrittenWithParam(arm->writtenWithParam() ||
-                                         namesParam(arm->getArmType()));
-        // And what its binding's annotation writes, as a declaration's.
+        // What its binding's annotation writes, as a declaration's.
         noteDecl(arms.back(), arm, arm->getArmType());
       }
       arms.back()->setMode(arm->getMode());

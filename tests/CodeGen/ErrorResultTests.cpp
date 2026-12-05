@@ -2178,91 +2178,10 @@ fn main() -> int {
             "value, error\n");
 }
 
-TEST(ErrorResultCodeGen, AnInstanceReadsTheTypesItsTemplateWrites) {
-  // A subject no type argument reaches is the same in the template, which
-  // has `N ! N` too: its unmarked `N` arm takes the value in every
-  // instance, `T = N` included, as it does outside a template.  An element
-  // written with `T` is the error.
-  EXPECT_EQ(run(R"pkn(import ::error as err;
-import ::memory as mem;
-class N { n: int; }
-impl N {
-  fn __init__(n: int) { self.n = n; }
-  view fn message() -> Str { return "N" + Str(self.n); }
-}
-impl Raisable for N;
-fn make(fail: bool) -> N ! N {
-  if fail { raise N(2); }
-  return N(1);
-}
-class Holder<T> {
-  r: N ! N;
-  t: T;
-  view fn get(fail: bool) -> N ! N { return make(fail); }
-}
-fn kept<T>(x: T) -> Str {
-  b = mem::Buffer<err::Status>();
-  match b.push(err::Status(err::Code::NotFound, "kept")) { _ { } }
-  match b.copy(0) {
-    s: err::Status { return "value " + s.message(); }
-    e: _ { return "rest " + e.message(); }
-  }
-}
-fn plain() -> Str {
-  b = mem::Buffer<err::Status>();
-  match b.push(err::Status(err::Code::NotFound, "kept")) { _ { } }
-  match b.copy(0) {
-    s: err::Status { return "value " + s.message(); }
-    e: _ { return "rest " + e.message(); }
-  }
-}
-fn held<T>(h: view Holder<T>, fail: bool) -> Str {
-  match h.get(fail) {
-    v: N { return "value " + v.message(); }
-    e: _ { return "rest " + e.message(); }
-  }
-}
-fn field<T>(h: view Holder<T>) -> Str {
-  match h.r {
-    v: N { return "value " + v.message(); }
-    e: _ { return "rest " + e.message(); }
-  }
-}
-fn first<T>(p: view (N ! N, T)) -> Str {
-  match p.0 {
-    v: N { return "value " + v.message(); }
-    e: _ { return "rest " + e.message(); }
-  }
-}
-fn written<T>(p: view (T ! N, int)) -> Str {
-  match p.0 {
-    v: T { return "value"; }
-    ! e: N { return "error " + e.message(); }
-  }
-}
-fn main() -> int {
-  io::println(plain() + ", " + kept(1) + ", " + kept(N(5)));
-  h = Holder(make(False), 1);
-  g = Holder(make(True), N(5));
-  io::println(held(h, False) + ", " + held(g, True) + ", " + field(h) + ", " +
-              field(g));
-  io::println(first((make(False), 1)) + ", " + first((make(True), 2)));
-  q: (N ! N, int) = (make(True), 1);
-  io::println(written(q));
-  return 0;
-}
-)pkn",
-                "instance types"),
-            "value kept, value kept, value kept\n"
-            "value N1, rest N2, value N1, rest N2\n"
-            "value N1, rest N2\nerror N2\n");
-}
-
 TEST(ErrorResultCodeGen, AnInstancesSubclassArmKeepsItsTemplatesSide) {
-  // At `T = Sub`, on a `Sub ! Base`, an unmarked `Sub` arm takes the side
-  // its template gives it: the exact test of a raised `Sub` where the
-  // template writes `r: T ! Base`, the value where it writes `Sub ! Base`,
-  // and the same as at `T = int` where an arm `v: T` takes the value.
+  // At `T = Sub`, on a `Sub ! Base`, each arm takes the side it is
+  // written with: `! s: Sub` the exact test of a raised `Sub`, an unmarked
+  // `Sub` or `T` arm the value, as at `T = int`.
   EXPECT_EQ(run(R"pkn(fn mk<T>(t: T, k: int) -> T ! Base {
   if k == 0 { return t; }
   if k == 1 { raise Sub(); }
@@ -2322,308 +2241,76 @@ fn main() -> int {
             "rest, rest; error Base, error Base; rest, rest; rest, rest\n");
 }
 
-TEST(ErrorResultCodeGen, AnInstanceReadsEverySubjectItsTemplateWrites) {
-  // At `T = int` and at `T = Sub`, an unmarked `Sub` arm takes the same
-  // side: the value of a subject whose type no type argument reaches (an
-  // `e: _` binding, a function value's call, a call through a bound, a
-  // tuple literal's element), and the exact test of a raised `Sub` where
-  // the template writes the value with `T` (a bound's `Self`, a function
-  // value, a nested result's binding).
-  EXPECT_EQ(run(R"pkn(fn mk<T>(t: T, k: int) -> T ! Base {
-  if k == 0 { return t; }
-  if k == 1 { raise Sub(); }
-  raise Base();
-}
-fn sb(k: int) -> Sub ! Base { return mk(Sub(), k); }
-fn sb3(k: int) -> Sub ! Base | B { return sb(k); }
-trait Mk {
-  view fn mk(k: int) -> Sub ! Base;
-  view fn again(k: int) -> Self ! Base;
-}
-class M is Mk;
-impl M {
-  view fn mk(k: int) -> Sub ! Base { return sb(k); }
-  view fn again(k: int) -> M ! Base { return mk(M(), k); }
-}
-impl Mk for Sub;
-impl Sub {
-  view fn mk(k: int) -> Sub ! Base { return sb(k); }
-  view fn again(k: int) -> Sub ! Base { return sb(k); }
-}
-fn fixed<T is Mk>(t: T, k: int) -> Str {
-  out = "";
-  match sb3(k) {
-    ! b: B { out = "B"; }
-    e: _ {
-      match e {
-        s: Sub { out = "value"; }
-        ! x: Base { out = "error " + x.message(); }
-      }
-    }
-  }
-  f = sb;
-  match f(k) {
-    s: Sub { out = out + " value"; }
-    ! x: Base { out = out + " error"; }
-  }
-  match t.mk(k) {
-    s: Sub { out = out + " value"; }
-    ! x: Base { out = out + " error"; }
-  }
-  p = (sb(k), 1);
-  match p.0 {
-    s: Sub { return out + " value"; }
-    ! x: Base { return out + " error"; }
+TEST(ErrorResultCodeGen, AValueWrittenAsItsParameterCallsThroughTheBound) {
+  // At `S = G`, a value the template writes as `S` has the trait's `Str !
+  // A | Base`, into which `G`'s `Str ! A` converts: a parameter, an
+  // element or a field written `S`, an arm's binding, an inferred local,
+  // an element of a tuple literal's local, a destructured element, a
+  // conditional of two, a template's result made from one.  One written
+  // `G` has `G`'s own (a borrow takes exactly its type).
+  EXPECT_EQ(run(R"pkn(trait Source { view fn read(k: int) -> Str ! A | Base; }
+class G;
+impl Source for G {
+  view fn read(k: int) -> Str ! A {
+    if k == 1 { raise A(); }
+    return "g";
   }
 }
-fn written<T is Mk>(t: T, f: (int) -> T ! Base, k: int) -> Str {
-  out = "";
-  match t.again(k) {
-    ! s: Sub { out = "Sub"; }
-    _ { out = "rest"; }
-  }
-  match f(k) {
-    ! s: Sub { out = out + " Sub"; }
-    _ { out = out + " rest"; }
-  }
-  match wrap(mk(move t, k)) {
-    v: T ! Base {
-      match v {
-        ! s: Sub { return out + " Sub"; }
-        _ { return out + " rest"; }
-      }
-    }
-    ! b: B { return out + " B"; }
+fn wide(r: view Str ! A | Base) -> Str {
+  match r {
+    v: Str { return "value " + v; }
+    ! a: A { return "wide A"; }
+    ! b: Base { return "wide Base"; }
   }
 }
-fn wrap<T>(r: T ! Base) -> (T ! Base) ! B { return move r; }
-fn mm(k: int) -> M ! Base { return mk(M(), k); }
-fn main() -> int {
-  for k in 0..3 {
-    io::println(fixed(M(), k) + " / " + fixed(Sub(), k) + "; " +
-                written(M(), mm, k) + " / " + written(Sub(), sb, k));
-  }
-  return 0;
-}
-)pkn",
-                "instance subjects"),
-            "value value value value / value value value value; "
-            "rest rest rest / rest rest rest\n"
-            "error Base error error error / error Base error error error; "
-            "Sub Sub Sub / Sub Sub Sub\n"
-            "error Base error error error / error Base error error error; "
-            "rest rest rest / rest rest rest\n");
-  // A receiver written with the bounded argument's class (a parameter, an
-  // annotated local, a field of `self`) calls that class's own method, so
-  // an unmarked `Sub` arm on it takes the value at `T = Sub` as at `T = M`;
-  // so does a template's call whose arguments are as written, and a
-  // lambda whose result is inferred.  A raised `Sub` goes to `_` in both.
-  EXPECT_EQ(run(R"pkn(fn mk<T>(t: T, k: int) -> T ! Base {
-  if k == 0 { return t; }
-  if k == 1 { raise Sub(); }
-  raise Base();
-}
-fn sb(k: int) -> Sub ! Base { return mk(Sub(), k); }
-trait Again { view fn again(k: int) -> Self ! Base; }
-class M is Again;
-impl M { view fn again(k: int) -> M ! Base { return mk(M(), k); } }
-impl Again for Sub;
-impl Sub { view fn again(k: int) -> Sub ! Base { return sb(k); } }
-class Hold<T is Again> {
-  t: T;
-  s: Sub;
-  view fn side(k: int) -> Str {
-    match self.s.again(k) {
-      x: Sub { return "Sub"; }
-      _ { return "rest"; }
-    }
+fn narrow(r: view Str ! A) -> Str {
+  match r {
+    v: Str { return "value " + v; }
+    ! a: A { return "own A"; }
   }
 }
-impl Hold<T> { fn __init__(t: T) { self.t = move t; self.s = Sub(); } }
-fn concrete<T is Again>(t: T, s: Sub, k: int) -> Str {
-  out = "";
-  match s.again(k) {
-    x: Sub { out = "Sub"; }
-    _ { out = "rest"; }
-  }
-  a: Sub = Sub();
-  match a.again(k) {
-    x: Sub { out = out + " Sub"; }
-    _ { out = out + " rest"; }
-  }
-  match mk(Sub(), k) {
-    x: Sub { out = out + " Sub"; }
-    _ { out = out + " rest"; }
-  }
-  f = fn(j: int) => sb(j);
-  match f(k) {
-    x: Sub { out = out + " Sub"; }
-    _ { out = out + " rest"; }
-  }
-  return out + " " + Hold(move t).side(k);
-}
-fn main() -> int {
-  for k in 0..3 {
-    io::println(concrete(M(), Sub(), k) + " / " + concrete(Sub(), Sub(), k));
-  }
-  return 0;
-}
-)pkn",
-                "concrete receivers"),
-            "Sub Sub Sub Sub Sub / Sub Sub Sub Sub Sub\n"
-            "rest rest rest rest rest / rest rest rest rest rest\n"
-            "rest rest rest rest rest / rest rest rest rest rest\n");
-  // A call goes through the bound only on a receiver the template writes
-  // as the bounded parameter.  An element written `Sub` of a parameter
-  // written with `T` (`p.0`, `q.0.0`), a template's call with written type
-  // arguments and `self` of a class that is no template call their own
-  // method at `T = Sub` as at `T = M`: the arm takes the value.  An element
-  // written `T`, a template's result made from a `T` and an inferred local
-  // of one go through the bound in both: the arm takes a raised `Sub`.
-  EXPECT_EQ(run(R"pkn(fn mk<T>(t: T, k: int) -> T ! Base {
-  if k == 0 { return t; }
-  if k == 1 { raise Sub(); }
-  raise Base();
-}
-fn sb(k: int) -> Sub ! Base { return mk(Sub(), k); }
 fn id<U>(u: U) -> U { return u; }
-trait Again { view fn again(k: int) -> Self ! Base; }
-class M is Again;
-impl M { view fn again(k: int) -> M ! Base { return mk(M(), k); } }
-impl Again for Sub;
-impl Sub { view fn again(k: int) -> Sub ! Base { return sb(k); } }
-class Own extn Base is Again {
-  view fn again(k: int) -> Own ! Base { return mk(Own(), k); }
-}
-impl Own {
-  view fn side<T is Again>(t: T, k: int) -> Str {
-    match self.again(k) {
-      x: Own { return "Own"; }
-      _ { return "rest"; }
-    }
+class Hold<S is Source> {
+  t: S;
+  g: G;
+  view fn both(k: int) -> Str {
+    return wide(self.t.read(k)) + ", " + narrow(self.g.read(k));
   }
 }
-class Hold<T is Again> {
-  t: T;
-  view fn side(k: int) -> Str {
-    match self.t.again(k) {
-      ! x: Sub { return "Sub"; }
-      _ { return "rest"; }
-    }
-  }
-}
-impl Hold<T> { fn __init__(t: T) { self.t = move t; } }
-fn fixed<T is Again>(p: (Sub, T), q: ((Sub, int), T), k: int) -> Str {
-  out = "";
-  match p.0.again(k) {
-    x: Sub { out = "Sub"; }
-    _ { out = "rest"; }
-  }
-  match q.0.0.again(k) {
-    x: Sub { out = out + " Sub"; }
-    _ { out = out + " rest"; }
-  }
-  match id<Sub>(Sub()).again(k) {
-    x: Sub { return out + " Sub"; }
-    _ { return out + " rest"; }
-  }
-}
-fn param<T is Again>(p: (Sub, T), t: T, w: T, k: int) -> Str {
-  out = "";
-  match p.1.again(k) {
-    ! x: Sub { out = "Sub"; }
-    _ { out = "rest"; }
-  }
-  match id(move t).again(k) {
-    ! x: Sub { out = out + " Sub"; }
-    _ { out = out + " rest"; }
+impl Hold<S> { fn __init__(t: S) { self.t = move t; self.g = G(); } }
+fn through<S is Source>(s: S, p: (G, S), o: S?, w: S, t: S, q: (G, S),
+                        u: S, x: S, y: S, k: int) -> Str {
+  out = wide(s.read(k)) + ", " + wide(p.1.read(k)) + ", " +
+        narrow(p.0.read(k));
+  match o {
+    v: S { out = out + ", " + wide(v.read(k)); }
+    None { }
   }
   v = move w;
-  match v.again(k) {
-    ! x: Sub { return out + " Sub"; }
-    _ { return out + " rest"; }
-  }
+  out = out + ", " + wide(v.read(k));
+  l = (G(), move t);
+  out = out + ", " + wide(l.1.read(k)) + ", " + narrow(l.0.read(k));
+  a, b = move q;
+  out = out + ", " + wide(b.read(k)) + ", " + narrow(a.read(k));
+  out = out + ", " + wide((if k >= 0 then move u else move x).read(k));
+  return out + ", " + wide(id(move y).read(k));
 }
 fn main() -> int {
-  for k in 0..3 {
-    io::println(fixed((Sub(), M()), ((Sub(), 1), M()), k) + " " +
-                Own().side(M(), k) + " / " +
-                fixed((Sub(), Sub()), ((Sub(), 1), Sub()), k) + " " +
-                Own().side(Own(), k));
-    io::println(param((Sub(), M()), M(), M(), k) + " " + Hold(M()).side(k) +
-                " / " + param((Sub(), Sub()), Sub(), Sub(), k) + " " +
-                Hold(Sub()).side(k));
+  for k in 0..2 {
+    io::println(through(G(), (G(), G()), G(), G(), G(), (G(), G()), G(), G(),
+                        G(), k));
+    io::println(Hold(G()).both(k));
   }
   return 0;
 }
 )pkn",
                 "receivers through a bound"),
-            "Sub Sub Sub Own / Sub Sub Sub Own\n"
-            "rest rest rest rest / rest rest rest rest\n"
-            "rest rest rest rest / rest rest rest rest\n"
-            "Sub Sub Sub Sub / Sub Sub Sub Sub\n"
-            "rest rest rest rest / rest rest rest rest\n"
-            "rest rest rest rest / rest rest rest rest\n");
-  // So does a value that holds one or is one of two: an arm's binding
-  // written `T`, an element written `T` of a tuple literal's local, a
-  // conditional of two, a destructured element.  The local's element
-  // written `Sub` calls its own method: the arm takes the value.
-  EXPECT_EQ(run(R"pkn(fn mk<T>(t: T, k: int) -> T ! Base {
-  if k == 0 { return t; }
-  if k == 1 { raise Sub(); }
-  raise Base();
-}
-fn sb(k: int) -> Sub ! Base { return mk(Sub(), k); }
-trait Again { view fn again(k: int) -> Self ! Base; }
-class M is Again;
-impl M { view fn again(k: int) -> M ! Base { return mk(M(), k); } }
-impl Again for Sub;
-impl Sub { view fn again(k: int) -> Sub ! Base { return sb(k); } }
-fn held<T is Again>(o: T?, t: T, u: T, w: T, k: int) -> Str {
-  out = "";
-  match o {
-    v: T {
-      match v.again(k) {
-        ! x: Sub { out = "Sub"; }
-        _ { out = "rest"; }
-      }
-    }
-    None { out = "None"; }
-  }
-  p = (Sub(), move t);
-  match p.1.again(k) {
-    ! x: Sub { out = out + " Sub"; }
-    _ { out = out + " rest"; }
-  }
-  match p.0.again(k) {
-    x: Sub { out = out + " Sub"; }
-    _ { out = out + " rest"; }
-  }
-  match (if k >= 0 then move u else move w).again(k) {
-    ! x: Sub { return out + " Sub"; }
-    _ { return out + " rest"; }
-  }
-}
-fn split<T is Again>(q: (Sub, T), k: int) -> Str {
-  a, b = move q;
-  match b.again(k) {
-    ! x: Sub { return "Sub"; }
-    _ { return "rest"; }
-  }
-}
-fn main() -> int {
-  for k in 0..3 {
-    io::println(held(M(), M(), M(), M(), k) + " " + split((Sub(), M()), k) +
-                " / " + held(Sub(), Sub(), Sub(), Sub(), k) + " " +
-                split((Sub(), Sub()), k));
-  }
-  return 0;
-}
-)pkn",
-                "values that hold a parameter's"),
-            "rest rest Sub rest rest / rest rest Sub rest rest\n"
-            "Sub Sub rest Sub Sub / Sub Sub rest Sub Sub\n"
-            "rest rest rest rest rest / rest rest rest rest rest\n");
+            "value g, value g, value g, value g, value g, value g, value g, "
+            "value g, value g, value g, value g\n"
+            "value g, value g\n"
+            "wide A, wide A, own A, wide A, wide A, wide A, own A, wide A, "
+            "own A, wide A, wide A\n"
+            "wide A, own A\n");
 }
 
 TEST(ErrorResultCodeGen, AnErrorMovedOutOfAMatchOrATupleIsRaised) {

@@ -1015,8 +1015,6 @@ class MatchArm : public ASTNode {
   bool Uncounted = false;            // set by Sema (see bindsUncounted)
   bool ErrorMark = false;            // written `!` (see hasErrorMark)
   bool TakesError = false;           // set by Sema (see takesError)
-  bool WrittenWithParam = false;     // set by ASTCloner (see
-                                     // writtenWithParam)
 
 public:
   // Type arm (or wildcard when armType == nullptr).
@@ -1064,21 +1062,15 @@ public:
   bool bindsUncounted() const { return Uncounted; }
   void setBindsUncounted(bool v) { Uncounted = v; }
   /// `! e: E { }`: a type arm written with the error mark, which takes an
-  /// error of the subject, never its value; needed only where the arm's
-  /// type is both (`err::Status ! err::Status`).
+  /// error of the subject, never its value.  In result mode every arm that
+  /// takes an error is written with it, also in a template's instance.
   bool hasErrorMark() const { return ErrorMark; }
   void setErrorMark(bool v) { ErrorMark = v; }
-  /// Set by Sema on a result-mode arm that takes an error: a marked arm, or
-  /// an instance's arm its template wrote as one (see writtenWithParam).
-  /// The lowering tests the error's tag for it, not the value's.
+  /// Set by Sema on a result-mode arm that takes an error (a marked arm,
+  /// or an `e: _` left only errors).  The lowering tests the error's tag
+  /// for it, not the value's.
   bool takesError() const { return TakesError; }
   void setTakesError(bool v) { TakesError = v; }
-  /// On an instantiation's copy (ASTCloner): whether the arm's type, as its
-  /// template wrote it, names a type parameter (`v: T`), which keeps the
-  /// side the template gives it where the instance makes the type both
-  /// the value and an error of the subject.
-  bool writtenWithParam() const { return WrittenWithParam; }
-  void setWrittenWithParam(bool v) { WrittenWithParam = v; }
 
   static bool classof(const ASTNode *N) { return N->getKind() == NK_MatchArm; }
 };
@@ -2396,9 +2388,6 @@ class FallibleType : public Type {
   /// template wrote as members, which the copy holds substituted.  Sema
   /// reports them (a set cannot name a type parameter yet).
   std::vector<const std::string *> ParamMembers;
-  /// On an instantiation's copy (ASTCloner): whether its template wrote the
-  /// success with a type parameter (`T ! E`).
-  bool SuccessWithParam = false;
 
 public:
   FallibleType(SourceLocation loc, Type *success, std::vector<Type *> errors)
@@ -2413,11 +2402,6 @@ public:
     return ParamMembers;
   }
   void addParamMember(const std::string *name) { ParamMembers.push_back(name); }
-  /// On an instantiation's copy: whether the template wrote its success
-  /// with a type parameter, so that the instance's success is the type
-  /// argument's (a `match` arm's side reads it: Sema::writtenSuccessSide).
-  bool successWithParam() const { return SuccessWithParam; }
-  void setSuccessWithParam(bool v) { SuccessWithParam = v; }
 
   static bool classof(const ASTNode *N) {
     return N->getKind() == NK_FallibleType;
