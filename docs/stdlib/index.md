@@ -1,8 +1,8 @@
 # Standard library
 
-The standard library is written in Paykan and ships with the compiler. It has six
-modules: printing and files, errors, results, the containers and functions on strings, the
-storage the containers are built on, and the C library's math functions. This page says
+The standard library is written in Paykan and ships with the compiler. It has five
+modules: printing and files, errors, the containers and functions on strings, the storage
+the containers are built on, and the C library's math functions. This page says
 how to import them, what they have in common, and where the compiler finds them; each
 module has a page of its own that documents every name it declares.
 
@@ -17,7 +17,6 @@ declares is named with the module's qualifier:
 ```pkn
 import ::io;                    // io::println(...), io::open(...)
 import ::error as err;          // err::Status, err::Code::NotFound
-import ::result as res;         // res::Result<T, E>, res::ok(...), res::fail(...)
 import ::collections;           // collections::List<int>()
 import ::{memory, math};        // memory::Box(0), math::sqrt(2.0)
 ```
@@ -32,8 +31,7 @@ Printing is not one of them: a program that prints imports `::io`.
 | Module | What it has |
 |--------|-------------|
 | [`::io`](io.md) | Printing any `Showable` value (`print`, `println`, `printerr`, `printerrln`), files (`open` and the struct `File`) and the standard input (`stdin()`) |
-| [`::error`](error.md) | Errors as values: `Code`, the standard set of errors; `Status`, a code and a message; `none` and `fromErrno`, which make them |
-| [`::result`](result.md) | `Result<T, E>`, the value an operation made (`Ok`) or the error saying why it could not (`Err`); `ok` and `fail`, which make them |
+| [`::error`](error.md) | Errors as values: `Code`, the standard set of errors; `Status`, a code and a message, the error the library's functions raise; `check`, `codeOf` and `textOf`, which make them from a C `errno` |
 | [`::collections`](collections.md) | The containers `List<T>`, `LinkedList<T>`, `Stack<T>`, `Queue<T>`, `HashMap<K, V>`, `HashSet<K>`, `MinPriorityQueue<T>` and `MaxPriorityQueue<T>`, and `listOf` and `listToString`; functions on strings: `split`, `join`, `lines`, `words`, `indexOf`, `contains`, `startsWith`, `endsWith`, `substring`, `trim`, `replace` and `repeat` |
 | [`::memory`](memory.md) | `Buffer<T>`, the growable run of slots the containers keep their elements in, and `Box<T is ValueType>`, one value in a shared object |
 | [`::math`](math.md) | The C library's `<math.h>` functions on `float` (`sqrt`, `pow`, `exp`, `log`, `sin`, `atan2`, `floor`, `round`, `gamma`, ...), the constants `pi()`, `e()`, `inf()`, `nan()`, and `isNaN`, `isInf`, `isFinite` |
@@ -42,8 +40,9 @@ What the modules have in common:
 
 - **Two ways to fail.** What can go wrong in the world (a file that is not there, a read
   at the end of the input, memory that runs out) is reported as a value: a library function
-  that can fail returns a [`res::Result<T, err::Status>`](result.md), or an
-  [`err::Status`](error.md#status) when it makes no value. A broken precondition, a mistake
+  that can fail raises an [`err::Status`](error.md#status), so it returns a
+  `T ! err::Status`, or a `! err::Status` when it makes no value
+  ([Errors](../language/20-errors.md)). A broken precondition, a mistake
   in the program (an index out of range, `pop` on an empty container, `get` of a key a map
   does not have), **panics**: it prints `paykan: <message>` to stderr and aborts the program
   (`paykan run` then exits with status 134; see
@@ -57,15 +56,14 @@ What the modules have in common:
   its own methods`, `'memory::_new' is private to module '::memory'`). These pages do not
   document them.
 - **Type names are global** across an import graph, so a program that imports `::io` (which
-  imports `::error` and `::result`) cannot declare its own `File`, `Status` or `Code`
+  imports `::error`) cannot declare its own `File`, `Status` or `Code`
   (`class 'File' conflicts with an imported type of the same name`, `enum 'Code' ...`).
-  A generic type's name (`Result`, `List`, `HashMap`) is not a type, so a program may
-  declare its own `Result`, a class or a generic `Result<T, E>`; but the names of
-  instantiations are global too. `::io` brings in `Result<Str, Status>` (what `readln`
-  returns), so a program's own `Result<Str, err::Status>` is an error, `instantiation
-  'Result<Str, Status>' of 'Result' conflicts with an imported enum of the same name`, and
-  so is a program's own `List<int>` next to `collections::List<int>`: give a generic type
-  of your own a name of its own.
+  A generic type's name (`List`, `HashMap`) is not a type, so a program may
+  declare its own `List`, a class or a generic `List<T>`; but the names of
+  instantiations are global too. A program's own `List<int>` next to
+  `collections::List<int>` is an error, `instantiation 'List<int>' of 'List' conflicts
+  with the instantiation 'List<int>' of '::collections::List' (type names are global
+  across imports)`: give a generic type of your own a name of its own.
 - **Reserved private names.** `::collections` declares the private templates `_Node`
   (of `LinkedList`, `Stack` and `Queue`), `_Entry` and `_Table` (of `HashMap` and
   `HashSet`) and `_Heap` (of the priority queues), and the private struct `_Pieces`. A
@@ -136,9 +134,15 @@ it imports, in `lib/paykan/stdlib/<version>/` of the build tree, next to its `bi
 Only the `.pkm` files are staged: they hold all an importer needs, the modules' generic
 templates included ([Generics](../language/13-generics.md#modules)), so the sources are not
 installed. `cmake --install` installs the `.pkm` files, and the release packages include
-them. Configure with `-DPAYKAN_BUILD_STDLIB=OFF` to leave the library out.
-It is off by default when cross-compiling, because the built `paykan` cannot run on the
-build machine.
+them. The install owns `<prefix>/lib/paykan/stdlib/<version>/`: it removes every `.pkm`
+there that is not one of the library's modules (such as the `result.pkm` an earlier install
+of that version left), so a module of your own put there is removed too. A program's own
+modules belong next to its sources, or as prebuilt `.pkm` files in a `--module-path`
+directory or one of `$PAYKAN_MODULE_PATH`
+([Module Path Resolution](../language/15-modules.md#module-path-resolution),
+[Prebuilt modules](../language/15-modules.md#prebuilt-modules)). Configure with
+`-DPAYKAN_BUILD_STDLIB=OFF` to leave the library out. It is off by default when
+cross-compiling, because the built `paykan` cannot run on the build machine.
 
 A program loads the library's modules from those files and compiles none of them. Each of
 its own modules compiles a copy of the library's instantiations it uses

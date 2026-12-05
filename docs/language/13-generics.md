@@ -736,14 +736,15 @@ same<float>(1, 2.0);      // ok (1 promotes to float)
 A type parameter the arguments leave open is taken from the type the call's value flows
 into, when the function's result type names it: a declared variable, a parameter, a
 `return`, a field, an array element, the other side of `==` or `!=` or the other arm of a
-conditional expression (in either order: `res::ok(1) == r` and `r == res::ok(1)`), as for a
+conditional expression (in either order: `none() == s` and `s == none()`), as for a
 generic enum's variant ([Generic Enums](07-enums.md#generic-enums)). The arguments come
 first, and what they determine stays theirs:
 
 ```pkn
 fn none<T>() -> T? { return None; }
+fn paired<T, U>(x: T) -> (T, U?) { return (move x, None); }
 s: Str? = none();                       // T = Str, from the variable
-r: res::Result<int, err::Status> = res::ok(1);   // T = int from 1, E from the variable
+p: (int, Str?) = paired(1);             // T = int from 1, U = Str from the variable
 x = none();               // error: cannot infer type parameter 'T' of 'none' from the call arguments
 ```
 

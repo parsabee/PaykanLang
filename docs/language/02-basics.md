@@ -604,12 +604,10 @@ fn find(head: Node?, key: int) -> Node? { ... }
 
 `Obj` and `Str` are the only builtin classes. Files, standard input and errors come from
 the standard library: `io::File` is an open file, `io::stdin()` the program's standard
-input, and `err::Status` (module `::error`) says what went wrong when an operation fails,
-inside a `res::Result<T, err::Status>` (module `::result`) when the operation makes a value
-(see [`::io`](../stdlib/io.md), [`::error`](../stdlib/error.md) and
-[`::result`](../stdlib/result.md)). A read returns a `res::Result<Str, err::Status>`, an
-[enum](07-enums.md#generic-enums) that is `Ok` with the line or `Err` at the end of the
-input, so `match` on it to tell the two apart:
+input, and `err::Status` (module `::error`) says what went wrong when an operation fails
+(see [`::io`](../stdlib/io.md) and [`::error`](../stdlib/error.md)). An operation that can
+fail returns an [error result](20-errors.md): a read returns a `Str ! err::Status`, the line,
+or the error `EndOfFile` at the end of the input, so `match` on it to tell the two apart:
 
 ```pkn
 import ::io;
@@ -618,8 +616,8 @@ fn main() -> int {
   n: int = 0;
   while True {
     match io::stdin().readln() {
-      line: Ok { n = n + 1; }
-      _        { break; }        // Err — the end of the input
+      line: Str { n = n + 1; }
+      _         { break; }       // the error: the end of the input
     }
   }
   io::println(Str(n) + " lines");
@@ -1491,13 +1489,12 @@ not builtins: a program may declare its own `fn print` or `class File`. Type nam
 global across an import graph, though ([Modules](15-modules.md)), so a program that imports
 `::io` cannot also declare a class, struct, enum, trait or function named `File`, `Status`
 or `Code` (`class 'File' conflicts with an imported type of the same name`, `enum
-'Code' ...`). A generic type of a module, such as `Result` or `List`, is named through
-its module (`res::Result<int, Str>`) and leaves its name free: a program may declare its
-own `Result`. The names of instantiations are global too, though: `::io` brings in
-`Result<Str, Status>`, so a program's own `Result<Str, err::Status>` is an error
-(`instantiation 'Result<Str, Status>' of 'Result' conflicts with an imported enum of the
-same name`), and so is its own `List<int>` next to `collections::List<int>` ([the standard
-library](../stdlib/index.md#quick-summary)).
+'Code' ...`). A generic type of a module, such as `List`, is named through
+its module (`collections::List<int>`) and leaves its name free: a program may declare its
+own `List`. The names of instantiations are global too, though: a program's own
+`List<int>` next to `collections::List<int>` is an error (`instantiation 'List<int>' of
+'List' conflicts with the instantiation 'List<int>' of '::collections::List' (type names
+are global across imports)`; see [the standard library](../stdlib/index.md#quick-summary)).
 
 The same rule applies between user declarations: `fn Point()` next to `class Point` is
 rejected with `'Point' is already declared as a class`, and a function or class cannot

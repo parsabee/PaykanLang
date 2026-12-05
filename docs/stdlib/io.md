@@ -2,10 +2,10 @@
 
 Printing, files, the standard input and standard error. Printing is not built into the
 language: a program that prints imports the module (`import ::io;`, by convention without
-an alias) and calls `io::println(...)`. Opening and reading a file can fail, and `::io`
-reports that as a [`::result`](result.md) `Result`, which holds an [`::error`](error.md)
-`Status` when it failed, so a program that looks at the errors imports `::error` too (`import
-::error as err;`). This page teaches files, the standard
+an alias) and calls `io::println(...)`. Opening, reading and writing a file can fail, and
+`::io` reports that with an [error result](../language/20-errors.md): the function raises
+an [`::error`](error.md) `Status` when it fails, so a program that names the errors
+imports `::error` too (`import ::error as err;`). This page teaches files, the standard
 streams and the command-line arguments, finishes the `tasks` project, and then documents
 [every function and method](#api) of the module.
 
@@ -24,8 +24,8 @@ fn main() -> int {
   io::print("no newline, ");
   io::println(True);
   match io::open("/no/such/dir/file.txt", "r") {
-    f: Ok { io::println("opened?"); }
-    e: Err { io::println(err::name(e.error.code) + ": " + e.error.message()); }
+    f: io::File { io::println("opened?"); }
+    e: _ { io::println(err::name(e.code) + ": " + e.message()); }
   }
   return 0;
 }
@@ -47,29 +47,31 @@ NotFound: No such file or directory
 ## Opening files
 
 `io::open(path, mode)` opens a file. The mode is `"r"` to read, `"w"` to write (creating the
-file, or emptying an existing one) or `"a"` to append. Opening can fail, so `open` returns a
-**result**: a `Result<io::File, Status>` from the `::result` module. It is a [tagged
-union](../language/07-enums.md#variants-with-fields), either `Ok`, whose `value` is the file,
-or `Err`, whose `error` says why it could not be opened, and you tell the two apart with
-`match`:
+file, or emptying an existing one) or `"a"` to append. Opening can fail, so `open` returns an
+**error result**, an `io::File ! err::Status` ([Errors](../language/20-errors.md)): the file,
+or the `err::Status` it raises when the file could not be opened. A function that declares
+the same error passes it up with `try`, and `match` tells the two apart by type:
 
 ```pkn
 import ::io;
 import ::error as err;
 
+// Writes two lines to notes.txt, or raises why it could not.
+fn writeNotes() -> ! err::Status {
+  f = try io::open("notes.txt", "w");   // the file, which f now owns
+  try f.write("first line\n");
+  try f.write("second line\n");
+}
+
 fn main() -> int {
-  match io::open("notes.txt", "w") {
-    w: Ok {
-      f = move w.value;              // the file, which f now owns
-      f.write("first line\n");
-      f.write("second line\n");
-    }
-    e: Err { io::printerrln(e.error.message()); }
+  match writeNotes() {
+    void { }
+    e: _ { io::printerrln(e.message()); }
   }
 
   match io::open("no/such/dir/notes.txt", "r") {
-    r: Ok { io::println("opened?"); }
-    e: Err { io::println("error: " + err::name(e.error.code) + ": " + e.error.message()); }
+    f: io::File { io::println("opened?"); }
+    e: _ { io::println("error: " + err::name(e.code) + ": " + e.message()); }
   }
   return 0;
 }
@@ -81,23 +83,27 @@ Output:
 error: NotFound: No such file or directory
 ```
 
-An `Err`'s `error` is an `err::Status` ([`::error`](error.md)): a `code`, one of the standard
+The error is an `err::Status` ([`::error`](error.md)): a `code`, one of the standard
 `err::Code`s (`NotFound`, `PermissionDenied`, `EndOfFile` and the rest), and a message.
-`error.message()` is the message, here the operating system's, and `err::name(code)` is the
-code's name. Relative paths are relative to the directory the program runs in, not to the
-source file.
+`e.message()` is the message, here the operating system's, and `err::name(code)` is the
+code's name. The `e: _` arm binds what the arms above it leave, here the error; `e:
+err::Status` names it. Relative paths are relative to the directory the program runs in,
+not to the source file.
 
-`f.write(s)` makes no value, so it reports failure with an `err::Status` alone, whose code is
-`Ok` when it wrote. The example ignores it; `if not f.write(s).isOk() { ... }` checks it.
+`f.write(s)` makes no value, so it returns a `! err::Status`: nothing when it wrote, or the
+error. A call whose result is not used is an error ([Rule 2](../language/20-errors.md#rule-2-a-result-is-not-dropped)):
+`writeNotes` passes it up with `try`, and `match f.write(s) { void { ... } e: _ { ... } }`
+handles it in place. `main` cannot fail, so it matches what `writeNotes` raises.
 
 There is no `close`: an `io::File` is a struct whose `__deinit__` closes the file
 ([Structs](../language/11-structs.md#running-code-when-a-value-is-destroyed-__deinit__)),
 so the file is closed where the `File` is destroyed. A `File` is one value, which moves:
-above, `move w.value` takes it out of the result the `match` took apart, `f` owns it, and
-`notes.txt` is closed when the arm ends. Everything written is on disk once the file is
-closed, so a later `open` reads it back (the next example writes the file in a function of
-its own, which closes it when it returns). A file moved into a function (`save(move f)`) is
-closed when that function returns, unless the function hands it on.
+above, `try` takes it out of the result, `f` owns it, and `notes.txt` is closed when
+`writeNotes` returns, or when a failing `try` leaves it. A `match` arm `f: io::File`
+owns the file the same way, until the arm ends. Everything written is on disk once the file
+is closed, so a later `open` reads it back (the next example writes the file in a function
+of its own, which closes it when it returns). A file moved into a function (`save(move f)`)
+is closed when that function returns, unless the function hands it on.
 
 Reading and writing change the file: where the next read starts, what is waiting to be
 written. So `write` and the reads are plain `fn`s, not `view fn`s: the variable holding a
@@ -106,9 +112,9 @@ is given takes it `inout` (`fn load(f: inout io::File)`), not `view`.
 
 ## Reading
 
-An `io::File` has three reading methods. Each returns a `Result<Str, Status>`: `Ok` with the
-data read as its `value`, or `Err` when there is nothing more to read (the error's code is
-then `EndOfFile`) or the read failed.
+An `io::File` has three reading methods. Each returns a `Str ! err::Status`: the data read,
+or the error it raises when there is nothing more to read (the error's code is then
+`EndOfFile`) or the read failed.
 
 | Method          | Reads                                                         |
 |-----------------|---------------------------------------------------------------|
@@ -120,36 +126,34 @@ A line-by-line loop matches each read:
 
 ```pkn
 import ::io;
+import ::error as err;
 
-// Writes `text` to the file at `path`; False if it could not.
-fn writeFile(path: Str, text: Str) -> bool {
-  match io::open(path, "w") {
-    w: Ok { return w.value.write(text).isOk(); }
-    e: Err {
-      io::printerrln(e.error.message());
-      return False;
-    }
-  }
-}   // the file is closed here, when the result goes away
+// Writes `text` to the file at `path`, or raises why it could not.
+fn writeFile(path: Str, text: Str) -> ! err::Status {
+  f = try io::open(path, "w");
+  try f.write(text);
+}   // the file is closed here, when f goes away
 
 fn main() -> int {
-  if not writeFile("shopping.txt", "eggs\nflour\nsugar\n") { return 1; }
+  match writeFile("shopping.txt", "eggs\nflour\nsugar\n") {
+    void { }
+    e: _ { io::printerrln(e.message()); return 1; }
+  }
 
   match io::open("shopping.txt", "r") {
-    r: Ok {
-      f = move r.value;
+    f: io::File {
       n = 0;
       while True {
         match f.readln() {
-          line: Ok {
+          line: Str {
             n = n + 1;
-            io::print(Str(n) + ": " + line.value);   // the line ends in \n already
+            io::print(Str(n) + ": " + line);   // the line ends in \n already
           }
-          _ { break; }                            // the end of the file
+          _ { break; }                        // the end of the file
         }
       }
     }
-    e: Err { io::printerrln(e.error.message()); return 1; }
+    e: _ { io::printerrln(e.message()); return 1; }
   }
   return 0;
 }
@@ -179,8 +183,7 @@ fn main() -> int {
   bad = 0;
   while True {
     match io::stdin().readln() {
-      read: Ok {
-        let line = move read.value;
+      line: Str {
         // drop the trailing newline before parsing
         digits = "";
         i = 0;
@@ -428,15 +431,16 @@ line it cannot read is reported on standard error and skipped:
 ```pkn
 // file: tasks/store.pkn
 import ::io;
+import ::error as err;
 import tasks::{task, text, list};
 
 fn load(path: view Str) -> list::TaskList {
   tasks: mutable = list::TaskList();
   match io::open(path, "r") {
-    r: Ok {
+    f: io::File {
       while True {
-        match r.value.readln() {
-          line: Ok { addLine(tasks, text::trim(line.value)); }
+        match f.readln() {
+          line: Str { addLine(tasks, text::trim(line)); }
           _ { break; }
         }
       }
@@ -458,30 +462,39 @@ fn addLine(tasks: inout list::TaskList, line: view Str) {
   if not tasks.addTask(move t) { io::printerrln("the list is full, skipping: " + line); }
 }
 
+// Writes each task to `f`, one line each, or raises why it could not.
+fn writeAll(tasks: view list::TaskList, f: inout io::File) -> ! err::Status {
+  i = 0;
+  while i < tasks.count {
+    t: view = tasks.tasks[i];
+    try f.write((if t.done then "1" else "0") + "|"
+                + task::priorityName(t.priority) + "|" + t.title + "\n");
+    i = i + 1;
+  }
+}
+
 fn save(tasks: view list::TaskList, path: view Str) -> bool {
   match io::open(path, "w") {
-    w: Ok {
-      f = move w.value;
-      i = 0;
-      while i < tasks.count {
-        t: view = tasks.tasks[i];
-        f.write((if t.done then "1" else "0") + "|"
-                + task::priorityName(t.priority) + "|" + t.title + "\n");
-        i = i + 1;
+    f: io::File {
+      match writeAll(tasks, f) {
+        void { return True; }
+        e: _ {
+          io::printerrln("cannot save: " + e.message());
+          return False;
+        }
       }
-      return True;
     }
-    e: Err {
-      io::printerrln("cannot save: " + e.error.message());
+    e: _ {
+      io::printerrln("cannot save: " + e.message());
       return False;
     }
   }
 }
 ```
 
-`save` needs no `return` after its `match`. The subject is a `Result`, and an arm for each
-of its variants, `Ok` and `Err`, covers every case, so the compiler knows each path
-returns. A `match` on an object of a class (an `Obj`, say) is different: an arm for each
+`save` needs no `return` after its `match`. The subject is a result, and an arm for its
+value, `io::File`, and one for what is left, its error, cover every case, so the compiler
+knows each path returns. A `match` on an object of a class (an `Obj`, say) is different: an arm for each
 subclass you know of does not cover a class you don't, so a function returning from inside
 such arms needs a `return` after the `match` too (or a `_` arm), or it is rejected with
 "does not always return a value".
@@ -643,7 +656,7 @@ ahead of the panic's message when both go to the same file or pipe.
 #### `open`
 
 ```pkn
-fn open(path: view Str, mode: view Str) -> res::Result<File, err::Status>
+fn open(path: view Str, mode: view Str) -> File ! err::Status
 ```
 
 Opens the file at `path` with C's `fopen` and the mode `mode`: `"r"` to read, `"w"` to
@@ -653,9 +666,8 @@ any order: a read starts where the write before it ended, and a write where the 
 it stopped, except in `"a+"`, which writes at the end of the file like `"a"` (where a read
 before the first write starts is the C library's: the start of the file on Linux, the end
 on macOS). A relative `path` is relative to the current
-directory of the process. The result is `Ok` with the `File` as its `value`, or `Err` when
-the file could not be opened; then its `error` has the code of C's `errno` and C's
-`strerror` text as its message: `NotFound` (`No such file or directory`),
+directory of the process. It returns the `File`, or raises an `err::Status` when the file
+could not be opened, with the code of C's `errno` and C's `strerror` text as its message: `NotFound` (`No such file or directory`),
 `PermissionDenied`, `IsADirectory` (a directory opened to write), `InvalidArgument` (a mode
 `fopen` does not take, or a path or a mode holding a NUL byte, `"\0"`, which C would read
 only up to it), and the rest of [the mapping](error.md#code). Opening a directory to read succeeds on Linux; its
@@ -684,8 +696,8 @@ here: its initializer '___init__' is private to module '::io'`).
 A `File` is a struct with a `__deinit__`, which closes the file
 ([Structs](../language/11-structs.md#running-code-when-a-value-is-destroyed-__deinit__)):
 
-- It is **one value with one owner**. Assigning or passing one moves it (`f = move
-  w.value;`, `save(move f)`), a copy is an error (`cannot copy 'f' (a 'File'); write 'move
+- It is **one value with one owner**. Assigning or passing one moves it (`g = move f;`,
+  `save(move f)`), a copy is an error (`cannot copy 'f' (a 'File'); write 'move
   f' to transfer it`), and the file is closed where the `File` is destroyed: at the end of
   its variable's scope, when the object holding it goes, or where it is assigned over.
   There is no `close`.
@@ -698,8 +710,8 @@ A `File` is a struct with a `__deinit__`, which closes the file
 - `write`, `readln`, `readbytes` and `read` are plain `fn`s: each changes the file, so none
   can be called through a `view` (`'f' is a 'view' parameter; 'readln' is not a 'view
   fn'`). A function that reads or writes a file it does not keep takes it `inout`.
-- Each reports failure with an [`::error`](error.md) `Status`: a write's alone, a read's in
-  its `Result`.
+- Each reports failure by raising an [`::error`](error.md) `Status`: a write's result has
+  no value (`! err::Status`), a read's is the text read (`Str ! err::Status`).
 - `==` and `toString()` are a struct's built-in ones: two `File`s are equal when they name
   the same open file, which only two `stdin()`s do, and `toString()` shows the handle
   (`File(__handle: ...)`), a number that differs from run to run.
@@ -708,16 +720,16 @@ A `File` is a struct with a `__deinit__`, which closes the file
 #### `File.write`
 
 ```pkn
-fn write(s: view Str) -> err::Status
+fn write(s: view Str) -> ! err::Status
 ```
 
-Writes `s` to the file. The error is `Ok` when it wrote, `InvalidArgument` (`Bad file
+Writes `s` to the file, or raises why it could not: `InvalidArgument` (`Bad file
 descriptor`) when the file is not open for writing (`stdin()`, a file opened with `"r"`).
 
 #### `File.readln`
 
 ```pkn
-fn readln() -> res::Result<Str, err::Status>
+fn readln() -> Str ! err::Status
 ```
 
 The next line, with its `\n` when it has one (the last line of a file may not).
@@ -725,7 +737,7 @@ The next line, with its `\n` when it has one (the last line of a file may not).
 #### `File.readbytes`
 
 ```pkn
-fn readbytes(n: int) -> res::Result<Str, err::Status>
+fn readbytes(n: int) -> Str ! err::Status
 ```
 
 The next `n` bytes, or fewer at the end of the file. `InvalidArgument` when `n` is not
@@ -736,14 +748,14 @@ as much memory as there is left to read.
 #### `File.read`
 
 ```pkn
-fn read() -> res::Result<Str, err::Status>
+fn read() -> Str ! err::Status
 ```
 
 Everything that is left of the file.
 
 #### End of file, failed reads and buffering
 
-A read that finds nothing left fails with `EndOfFile` (it is an `Err`), so a read never
+A read that finds nothing left fails with `EndOfFile` (it raises it), so a read never
 returns an empty `Str`: `read()` of an empty file, or of one already read to the end,
 is `EndOfFile` too. A read that the operating system fails has the code of its `errno`
 (`IsADirectory` for a directory, `Io`, ...). Reading a file opened only to write fails with

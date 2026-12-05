@@ -173,8 +173,9 @@ covers it, and [Optional Mode](#optional-mode--unwrapping-a-t) below gives the r
 
 On a result of a function that can fail (`int ! ParseError`, see [Errors](20-errors.md)),
 the arms name the success type and the error types, and `e: _` binds whatever the arms above
-it leave. Such a `match` must handle every case; [Result Mode](#result-mode--handling-a-t--e)
-below gives the rules.
+it leave. An error arm may be marked `!` (`! e: ParseError { }`), which a result whose value is
+an error too needs. Such a `match` must handle every case; [Result
+Mode](#result-mode--handling-a-t--e) below gives the rules.
 
 ## Project: task priorities
 
@@ -270,6 +271,8 @@ The rest of this chapter gives the precise rules.
   - `_ { … }`: wildcard catch-all.
   - `name: _ { … }`: in result mode only, binds what the arms above leave
     ([Result Mode](#result-mode--handling-a-t--e)).
+  - `! name: Error { … }`: in result mode only, an arm that takes an error, never the value;
+    needed where the value's type is an error too (`err::Status ! err::Status`).
 - The first matching arm wins, and only that one runs; there is no fallthrough.
 - `_` must be the **last** arm. Any arm after it is unreachable and rejected.
 - Each arm body is its own scope and is fully type-checked.
@@ -830,7 +833,23 @@ match parse(text) {
 - **The success arm** names the success type and takes the success whatever its runtime
   class, as an optional's `T` arm does. On `! E` it is `void { … }`, which binds nothing.
 - **An error arm** names an error of the set, or an `errors` declaration whose members are
-  all in it; it binds the error (or the named set's value).
+  all in it; it binds the error (or the named set's value). It may be marked with `!`,
+  `! e: NotFound { … }`, which says it takes an error, never the value.
+- **The mark is needed only where a type is both the value and an error**, as in
+  `err::Status ! err::Status`: there an unmarked arm takes the value and a `!` arm the error,
+  and the `match` handles both (or leaves one to `_` or `e: _`):
+
+  ```pkn
+  match buf.copy(0) {                  // an err::Status ! err::Status
+    s: err::Status   { io::println("stored " + s.message()); }
+    ! e: err::Status { io::println("failed " + e.message()); }
+  }
+  ```
+
+  Anywhere else `! e: NotFound` is `e: NotFound`. The mark goes only on an arm that names an
+  error: `! n: int` on an `int ! A` is `'int' is the value of 'int ! A', not an error: drop
+  the '!'`, and on a subject of another mode `a '!' arm takes an error of a result or an error
+  set; on an 'Animal' drop the '!'`.
 - **An arm naming a strict subclass of a class error** is an exact runtime test, as in type
   mode, and comes before the arm of the error it derives from.
 - **`e: _ { … }`** binds what the arms above leave: one error as itself, several as an error
@@ -919,24 +938,23 @@ counts as definitely assigned.
 
 ## Common Patterns
 
-### Matching a `Result`
+### Matching an error result
 
-`io::open()` returns a `res::Result<io::File, err::Status>` (module `::result`, see
-[Result](../stdlib/result.md)): a [tagged union](07-enums.md#generic-enums) that is `Ok`,
-holding the file as its `value`, or `Err`, holding the `error` that says why the open
-failed. Match it in variant mode, binding each variant's fields:
+`io::open()` returns an `io::File ! err::Status` ([Errors](20-errors.md)): the file, or the
+`err::Status` that says why the open failed. Match it in [result mode](#result-mode--handling-a-t--e), an arm for the
+success's type and one for the error's:
 
 ```pkn
 match io::open("/tmp/data.txt", "r") {
-  r: Ok {
+  f: io::File {
     while True {
-      match r.value.readln() {
-        line: Ok { io::print(line.value); }
-        _        { break; }      // Err — the end of the file
+      match f.readln() {
+        line: Str { io::print(line); }
+        _         { break; }      // the error: the end of the file
       }
     }
   }
-  e: Err { io::printerrln("open failed: " + e.error.message()); }
+  e: err::Status { io::printerrln("open failed: " + e.message()); }
 }
 ```
 
@@ -954,13 +972,13 @@ match s.toInt() {
 
 ### Detecting end of input
 
-`readln()` returns a `res::Result<Str, err::Status>` that is `Err` at EOF (its error's code
-is then `EndOfFile`); the `Err` is matched by falling through to `_` (or an `Err` arm):
+`readln()` returns a `Str ! err::Status` whose error at EOF has the code `EndOfFile`; the
+error is matched by falling through to `_` (or an `e: err::Status` arm):
 
 ```pkn
 match f.readln() {
-  line: Ok { process(line.value); }
-  _        { break; }   // Err
+  line: Str { process(line); }
+  _         { break; }   // the error
 }
 ```
 
@@ -993,8 +1011,11 @@ match f.readln() {
 | Non-exhaustive match | A `match` leaves cases uncovered where every path must produce a value |
 | `None` arm outside optional mode | A `None` literal arm on a non-optional subject |
 | Unreachable arm after the `T` arm | A type arm follows the `T` arm of an optional-mode `match` |
-| Not an error of the result | A result-mode arm names a type that is neither the success nor an error of the set: `'C' is not an error of 'int ! A \| B': an arm names the value type ('int') or one of its errors` |
+| Not an error of the result | A result-mode arm names a type that is neither the success nor an error of the set: `'C' is not an error of 'int ! A \| B': an arm names the value type ('int') or one of its errors`; for a result that is not the value, `'Str ! B' is neither the value nor an error of 'A ! A \| B': an arm names the value type ('A') or one of its errors`, and for the subject's own type `'int ! A' is the whole result, not its value or an error: ...` |
 | Unhandled case of a result | A result-mode `match` leaves the success or an error to no arm: `the 'match' on 'int ! A \| B' does not handle 'B': add a 'B' arm, or an 'e: _' or '_' arm` |
-| Ambiguous arm | A result-mode arm names a type that is both the success and an error: `an arm cannot name 'A', which is both the value and an error of 'A ! A': a 'match' tells them apart by type` |
+| Error arm for the value | On a result whose value is also an error (`A ! A`), an unmarked arm takes the value, so a second one is `unreachable arm: the 'A' arm above takes the value of 'A ! A': write '! e: A' for the error`, and an unhandled error is `the 'match' on 'A ! A' does not handle the error 'A': add a '! A' arm, or an 'e: _' or '_' arm` |
+| `!` on the value's arm | A `!` arm names the success, which is not an error: `'int' is the value of 'int ! A', not an error: drop the '!'` (or `'void' is the success of '! A', ...`) |
+| `!` on an arm that is no error | A `!` arm names a type that is not an error of the set: `'B' is not an error of 'int ! A': a '!' arm names one of its errors` |
+| `!` outside result mode | A `!` arm on a subject that is not a result or an error set's value: `a '!' arm takes an error of a result or an error set; on an 'Animal' drop the '!'` |
 | `void` arm with a binding | `v: void { … }` on a `! E`: `a 'void' arm binds nothing: write the arm as 'void'` |
 | `e: _` with nothing to bind | `e: _` where only the success of a `! E` is left (`'e' would bind the success of '! A', which has no value: write the arm as '_'`), or on a subject that is not a result or an error set's value |

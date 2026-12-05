@@ -274,8 +274,8 @@ fn main() -> int { return 0; }
   EXPECT_EQ(kinds.Diagnostics.find("already declared"), std::string::npos)
       << kinds.Diagnostics;
 
-  auto own = semaCheck(R"(import ::io;
-import ::result as res;
+  auto own = semaCheckBeside({{"result.pkn", kResultModule}}, R"(import ::io;
+import result as res;
 class Result { v: int; }
 fn half(n: int) -> res::Result<int, Str> {
   return if n % 2 == 0 then res::Result::Ok(n / 2) else res::Result::Err("odd");
@@ -2440,10 +2440,10 @@ TEST(Deinit, AFileIsOneValueThatItsReadsAndWritesChange) {
   auto r = semaCheck(R"(import ::io;
 import ::memory as mem;
 fn peek(f: view io::File) -> int {
-  match f.readln() { l: Ok { return 1; } _ { return 0; } }
+  match f.readln() { l: Str { return 1; } _ { return 0; } }
 }
 fn drain(f: inout io::File) -> int {
-  match f.readln() { l: Ok { return 1; } _ { return 0; } }
+  match f.readln() { l: Str { return 1; } _ { return 0; } }
 }
 async fn send(f: io::File) -> int { return drain(f); }
 fn need<T is Sendable & Deinitializable>(x: view T) -> int { return 1; }
@@ -2452,12 +2452,12 @@ fn main() -> int {
   a = io::stdin();
   let b = a;
   let c = io::stdin();
-  c.write("x");
+  match c.write("x") { _ { } }
   let frozen: atomic shared = mem::Box(io::stdin());
-  frozen.get().readln();
-  frozen.value().readln();
+  match frozen.get().readln() { _ { } }
+  match frozen.value().readln() { _ { } }
   let sh: shared mutable = mem::Box(io::stdin());
-  sh.get().readln();
+  match sh.get().readln() { _ { } }
   let n = drain(a) + need(a) + copies(a);
   let t = await send(move a);
   return n + t;
@@ -2467,11 +2467,11 @@ fn main() -> int {
        {":4:9: error: 'f' is a 'view' parameter; 'readln' is not a 'view fn'",
         ":14:3: error: cannot copy 'a' (a 'File'); write 'move a' to "
         "transfer it",
-        ":16:3: error: 'c' is declared with 'let'; its value cannot change, "
+        ":16:9: error: 'c' is declared with 'let'; its value cannot change, "
         "and 'write' is not a 'view fn'",
-        ":18:3: error: 'frozen' is frozen (an 'atomic shared Box<File>'); "
+        ":18:9: error: 'frozen' is frozen (an 'atomic shared Box<File>'); "
         "'get' is not a 'view fn'",
-        ":19:3: error: the result of 'value' is a 'view'; 'readln' is not a "
+        ":19:9: error: the result of 'value' is a 'view'; 'readln' is not a "
         "'view fn'",
         ":22:32: error: 'File' does not implement trait 'Copyable', which "
         "'copies' requires of 'T': a struct with a '__deinit__' is "

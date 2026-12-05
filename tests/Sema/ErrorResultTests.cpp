@@ -559,10 +559,478 @@ fn main() -> int { return 0; }
                 "'A' from 'fa' is not handled, and 'k' does not return it "
                 "('-> int'): handle it with 'match', or declare it ('-> int ! "
                 "A')",
-                "return value of type 'A' does not match function return type "
-                "'int ! A'",
+                "'A' is an error of 'int ! A': raise it, 'raise e;'",
                 "argument 1 of 'v' has type 'int ! A', but 'view' parameter "
                 "'r' has type 'int ! A | B'"});
+}
+
+TEST(ErrorResult, AnErrorReturnedIntoAResultIsAdvisedToRaise) {
+  // An error of the function's result leaves only by `raise`: a `return`
+  // of one is advised the `raise`, for a function, a method, a lambda and
+  // a `=>` body, a member of a set and a subclass of one.
+  expectErrors(check(R"pkn(errors AB = A | B;
+class K {
+  n: int;
+  view fn m() -> int ! A => A();
+  view fn v() -> int ! A { return self.make(); }
+  view fn make() -> A => A();
+}
+impl K {
+  static fn s(x: int) -> int ! A => A();
+}
+fn f(n: int) -> int ! A {
+  if n < 0 { return A(); }
+  return n;
+}
+fn g() -> int ! A | B { return B(); }
+fn h() -> int ! Base { return Sub(); }
+fn nothing() -> ! A { return A(); }
+fn arrow() -> int ! A => A();
+fn split(x: int)
+    -> int ! A
+    => A();
+fn set(e: AB) -> int ! A | B | C { return e; }
+fn moved() -> int ! A {
+  let e = A();
+  return move e;
+}
+fn later() -> int ! A {
+  return
+    A();
+}
+fn lambdas() -> int {
+  let l = fn(x: int) -> int ! A { if x > 0 { return x; } return A(); };
+  let m = fn() -> ! A => A();
+  return 0;
+}
+fn main() -> int { return 0; }
+)pkn"),
+               {"'A' is an error of 'int ! A': raise it, which is a "
+                "statement: write the method with a block, 'view fn m() -> "
+                "int ! A { raise A(); }'",
+                "'A' is an error of 'int ! A': raise it, 'raise "
+                "self.make();'",
+                "'A' is an error of 'int ! A': raise it, which is a "
+                "statement: write the method with a block, 'static fn s(x: "
+                "int) -> int ! A { raise A(); }'",
+                "'A' is an error of 'int ! A': raise it, 'raise A();'",
+                "'B' is an error of 'int ! A | B': raise it, 'raise B();'",
+                "'Sub' is an error of 'int ! Base' (a subclass of 'Base'): "
+                "raise it, 'raise Sub();'",
+                "'A' is an error of '! A': raise it, 'raise A();'",
+                "'A' is an error of 'int ! A': raise it, which is a "
+                "statement: write the function with a block, 'fn arrow() -> "
+                "int ! A { raise A(); }'",
+                "'A' is an error of 'int ! A': raise it, which is a "
+                "statement: write the function with a block, 'fn split(x: "
+                "int) -> int ! A { raise A(); }'",
+                "'A | B' holds an error of 'int ! A | B | C': raise it, "
+                "'raise e;'",
+                "'A' is an error of 'int ! A': raise it, 'raise move e;'",
+                "'A' is an error of 'int ! A': raise it, 'raise A();'",
+                "'A' is an error of 'int ! A': raise it, 'raise A();'",
+                "'A' is an error of '! A': raise it, which is a statement: "
+                "write the lambda with a block, 'fn() -> ! A { raise A(); "
+                "}'"});
+  // Applied literally, each advice compiles.
+  expectOk(check(R"pkn(errors AB = A | B;
+class K {
+  n: int;
+  view fn m() -> int ! A { raise A(); }
+  view fn v() -> int ! A { raise self.make(); }
+  view fn make() -> A => A();
+}
+impl K {
+  static fn s(x: int) -> int ! A { raise A(); }
+}
+fn f(n: int) -> int ! A {
+  if n < 0 { raise A(); }
+  return n;
+}
+fn g() -> int ! A | B { raise B(); }
+fn h() -> int ! Base { raise Sub(); }
+fn nothing() -> ! A { raise A(); }
+fn arrow() -> int ! A { raise A(); }
+fn split(x: int) -> int ! A { raise A(); }
+fn set(e: AB) -> int ! A | B | C { raise e; }
+fn moved() -> int ! A {
+  let e = A();
+  raise move e;
+}
+fn later() -> int ! A {
+  raise A();
+}
+fn lambdas() -> int {
+  let l = fn(x: int) -> int ! A { if x > 0 { return x; } raise A(); };
+  let m = fn() -> ! A { raise A(); };
+  return 0;
+}
+fn main() -> int { return 0; }
+)pkn"));
+  // Where `raise` would not take the operand as written and its type is
+  // not Cloneable, the advice is a new error; an error the result does not
+  // declare, and an error of a nested result's value, are a plain mismatch.
+  expectErrors(check(R"pkn(errors AB = A | B;
+fn borrowed(e: view A) -> int ! A { return e; }
+fn held() -> int ! A {
+  let e: shared A = A();
+  return e;
+}
+fn undeclared() -> int ! A { return C(); }
+fn smaller(e: AB) -> int ! A { return e; }
+fn nested() -> (int ! A) ! B { return A(); }
+fn main() -> int { return 0; }
+)pkn"),
+               {"'A' is an error of 'int ! A': raise a new 'A' ('e' cannot "
+                "be raised as it is)",
+                "'A' is an error of 'int ! A': raise a new 'A' ('e' cannot "
+                "be raised as it is)",
+                "return value of type 'C' does not match function return "
+                "type 'int ! A'",
+                "return value of type 'A | B' does not match function return "
+                "type 'int ! A'",
+                "return value of type 'A' does not match function return "
+                "type '(int ! A) ! B'"});
+}
+
+TEST(ErrorResult, ABorrowedErrorReturnedIntoAResultIsAdvisedACopy) {
+  // `raise` takes no borrow, field or `shared` variable of a type that
+  // shares storage: such a place is advised a copy where its type is
+  // Cloneable, and a new error where it is not.  A place of a type that
+  // shares nothing is raised as a copy as it is.
+  const char *errors = R"pkn(class D is Raisable & Cloneable {
+  view fn message() -> Str => "D";
+}
+struct S is Raisable { c: int; }
+impl S { view fn message() -> Str => "S"; }
+struct T is Raisable { text: Str; }
+impl T { view fn message() -> Str => self.text.clone(); }
+errors AB = A | B;
+)pkn";
+  expectErrors(check(std::string(errors) + R"pkn(class H {
+  d: D;
+  b: B;
+  s: S;
+  view fn f() -> int ! D { return self.d; }
+  fn g() -> int ! B { return self.b; }
+  view fn h() -> int ! S { return self.s; }
+}
+fn param(e: view D) -> int ! D { return e; }
+fn arrow(e: view D) -> int ! D => e;
+fn plain(e: view B) -> int ! B => e;
+fn held() -> int ! D {
+  let e: shared D = D();
+  return e;
+}
+fn element(xs: view D[]) -> int ! D { return xs[0]; }
+fn copied(e: view S) -> int ! S { return e; }
+fn text(e: view T) -> int ! T { return e; }
+fn set(e: view AB) -> int ! A | B { return e; }
+fn either(c: bool, a: view D, b: view D) -> int ! D {
+  return if c then a else b;
+}
+fn main() -> int { return 0; }
+)pkn"),
+               {"'D' is an error of 'int ! D': raise a copy of it, 'raise "
+                "self.d.clone();'",
+                "'B' is an error of 'int ! B': raise a new 'B' ('self.b' "
+                "cannot be raised as it is)",
+                "'S' is an error of 'int ! S': raise it, 'raise self.s;'",
+                "'D' is an error of 'int ! D': raise a copy of it, 'raise "
+                "e.clone();'",
+                "'D' is an error of 'int ! D': raise a copy of it, which is a "
+                "statement: write the function with a block, 'fn arrow(e: "
+                "view D) -> int ! D { raise e.clone(); }'",
+                "'B' is an error of 'int ! B': raise a new 'B' ('e' cannot be "
+                "raised as it is), which is a statement: write the function "
+                "with a block",
+                "'D' is an error of 'int ! D': raise a copy of it, 'raise "
+                "e.clone();'",
+                "'D' is an error of 'int ! D': raise a copy of it, 'raise "
+                "xs[0].clone();'",
+                "'S' is an error of 'int ! S': raise it, 'raise e;'",
+                "'T' is an error of 'int ! T': raise a copy of it, 'raise "
+                "e.clone();'",
+                "'A | B' holds an error of 'int ! A | B': raise a new error "
+                "('e' cannot be raised as it is)",
+                "'D' is an error of 'int ! D': raise a copy of it, made with "
+                "'clone()'"});
+  // Applied literally, each advice that gives code compiles.
+  expectOk(check(std::string(errors) + R"pkn(class H {
+  d: D;
+  s: S;
+  view fn f() -> int ! D { raise self.d.clone(); }
+  view fn h() -> int ! S { raise self.s; }
+}
+fn param(e: view D) -> int ! D { raise e.clone(); }
+fn arrow(e: view D) -> int ! D { raise e.clone(); }
+fn held() -> int ! D {
+  let e: shared D = D();
+  raise e.clone();
+}
+fn element(xs: view D[]) -> int ! D { raise xs[0].clone(); }
+fn copied(e: view S) -> int ! S { raise e; }
+fn text(e: view T) -> int ! T { raise e.clone(); }
+fn main() -> int { return 0; }
+)pkn"));
+}
+
+TEST(ErrorResult, ABorrowedCallResultReturnedIntoAResultIsAdvisedACopy) {
+  // A call's `view` or `inout` result is a borrow, which `raise` takes no
+  // more than a `view` parameter: it is advised a copy where its type is
+  // Cloneable and a new error where it is not.  One of a type that shares
+  // nothing is raised as a copy as it is.
+  const char *decls = R"pkn(class D is Raisable & Cloneable {
+  view fn message() -> Str => "D";
+}
+struct S is Raisable { c: int; }
+impl S { view fn message() -> Str => "S"; }
+class H {
+  d: D;
+  b: B;
+  s: S;
+  view fn at() -> view D { return self.d; }
+  view fn bee() -> view B { return self.b; }
+  view fn ess() -> view S { return self.s; }
+}
+fn see(h: view H) -> view D { return h.d; }
+fn pick(h: inout H) -> inout D { return h.d; }
+)pkn";
+  expectErrors(check(std::string(decls) +
+                     R"pkn(fn method(h: view H) -> int ! D { return h.at(); }
+fn call(h: view H) -> int ! D { return see(h); }
+fn lent(h: inout H) -> int ! D { return pick(h); }
+fn plain(h: view H) -> int ! B { return h.bee(); }
+fn copied(h: view H) -> int ! S { return h.ess(); }
+fn arrow(h: view H) -> int ! D => h.at();
+fn either(c: bool, h: view H) -> int ! D {
+  return if c then h.at() else D();
+}
+fn owned() -> int ! D { return D().clone(); }
+fn main() -> int { return 0; }
+)pkn"),
+               {"'D' is an error of 'int ! D': raise a copy of it, 'raise "
+                "h.at().clone();'",
+                "'D' is an error of 'int ! D': raise a copy of it, 'raise "
+                "see(h).clone();'",
+                "'D' is an error of 'int ! D': raise a copy of it, 'raise "
+                "pick(h).clone();'",
+                "'B' is an error of 'int ! B': raise a new 'B' ('h.bee()' "
+                "cannot be raised as it is)",
+                "'S' is an error of 'int ! S': raise it, 'raise h.ess();'",
+                "'D' is an error of 'int ! D': raise a copy of it, which is a "
+                "statement: write the function with a block, 'fn arrow(h: "
+                "view H) -> int ! D { raise h.at().clone(); }'",
+                "'D' is an error of 'int ! D': raise a copy of it, made with "
+                "'clone()'",
+                "'D' is an error of 'int ! D': raise it, 'raise "
+                "D().clone();'"});
+  // Applied literally, each advice that gives code compiles.
+  expectOk(check(std::string(decls) +
+                 R"pkn(fn method(h: view H) -> int ! D { raise h.at().clone(); }
+fn call(h: view H) -> int ! D { raise see(h).clone(); }
+fn lent(h: inout H) -> int ! D { raise pick(h).clone(); }
+fn copied(h: view H) -> int ! S { raise h.ess(); }
+fn arrow(h: view H) -> int ! D { raise h.at().clone(); }
+fn owned() -> int ! D { raise D().clone(); }
+fn main() -> int { return 0; }
+)pkn"));
+}
+
+TEST(ErrorResult, ABorrowOfWhatTheFunctionOwnsIsAdvisedAMove) {
+  // A `match` binding borrows its subject; where the function owns the
+  // subject and nothing uses it after the `match` (or in its arms, or on a
+  // loop's next iteration), `match move` binds the error owned and it is
+  // raised as it is.  A tuple's element is taken out of a tuple the
+  // function owns by destructuring it.  Any other borrow keeps its advice.
+  const char *decls = R"pkn(class D is Raisable & Cloneable {
+  view fn message() -> Str => "D";
+}
+errors AB = A | B;
+fn fab2() -> int ! AB { raise B(); }
+fn see(r: view int ! A) { }
+)pkn";
+  const char *moved = "'A' is an error of 'int ! A': 'e' borrows from 'r'; "
+                      "match with 'match move r' and raise it, 'raise e;'";
+  const char *fromO = "'A' is an error of 'int ! A': 'a' borrows from 'o'; "
+                      "match with 'match move o' and raise it, 'raise a;'";
+  const char *fresh = "'A' is an error of 'int ! A': raise a new 'A' ('e' "
+                      "cannot be raised as it is)";
+  expectErrors(check(std::string(decls) + R"pkn(class H {
+  r: int ! A;
+  fn param(q: int ! A) -> int ! A {
+    match q { n: int { return n; } e: A { return e; } }
+  }
+  fn field() -> int ! A {
+    match self.r { n: int { return n; } e: A { return e; } }
+  }
+}
+fn local() -> int ! A {
+  let r = fa();
+  match r { n: int { return n; } e: A { return e; } }
+}
+fn set() -> int ! AB {
+  r = fab2();
+  match r { n: int { return n; } e: AB { return e; } }
+}
+fn rest() -> int ! A {
+  r = fa();
+  match r { n: int { return n; } e: _ { return e; } }
+}
+fn copyable(r: int ! D) -> int ! D {
+  match r { n: int { return n; } e: D { return e; } }
+}
+fn optional(o: A?) -> int ! A {
+  match o { a: A { return a; } None { return 0; } }
+}
+fn down(o: Obj) -> int ! A {
+  match o { a: A { return a; } _ { return 0; } }
+}
+fn inner(c: bool) -> int ! A {
+  r = fa();
+  if c {
+    match r { n: int { return n; } e: A { if c { return e; } } }
+  }
+  return 0;
+}
+fn renewed() -> int ! A {
+  for i in 0..2 {
+    r = fa();
+    match r { n: int { see(fa()); } e: A { return e; } }
+  }
+  return 0;
+}
+fn lambda() -> int {
+  for i in 0..2 {
+    l = fn(r: int ! A) -> int ! A {
+      match r { n: int { return n; } e: A { return e; } }
+    };
+  }
+  return 0;
+}
+fn borrowed(r: view int ! A) -> int ! A {
+  match r { n: int { return n; } e: A { return e; } }
+}
+fn after() -> int ! A {
+  r = fa();
+  match r { n: int { see(fa()); } e: A { return e; } }
+  see(r);
+  return 1;
+}
+fn inArm() -> int ! A {
+  r = fa();
+  match r { n: int { see(r); return n; } e: A { return e; } }
+}
+fn loop() -> int ! A {
+  r = fa();
+  for i in 0..2 {
+    match r { n: int { see(fa()); } e: A { return e; } }
+  }
+  return 0;
+}
+fn copied(r: view int ! D) -> int ! D {
+  match r { n: int { return n; } e: D { return e; } }
+}
+fn pair(p: (A, int)) -> int ! A { return p.0; }
+fn triple() -> int ! A {
+  let p = (1, A(), "s");
+  return p.1;
+}
+fn named(e: int, p: (A, int)) -> int ! A { return p.0; }
+fn arrow(p: (D, int)) -> int ! D => p.0;
+fn lent(p: view (A, int)) -> int ! A { return p.0; }
+fn main() -> int { return 0; }
+)pkn"),
+               {"'A' is an error of 'int ! A': 'e' borrows from 'q'; match "
+                "with 'match move q' and raise it, 'raise e;'",
+                fresh,
+                moved,
+                "'A | B' holds an error of 'int ! A | B': 'e' borrows from "
+                "'r'; match with 'match move r' and raise it, 'raise e;'",
+                moved,
+                "'D' is an error of 'int ! D': 'e' borrows from 'r'; match "
+                "with 'match move r' and raise it, 'raise e;'",
+                fromO,
+                fromO,
+                moved,
+                moved,
+                moved,
+                fresh,
+                fresh,
+                fresh,
+                fresh,
+                "'D' is an error of 'int ! D': raise a copy of it, 'raise "
+                "e.clone();'",
+                "'A' is an error of 'int ! A': 'p.0' is part of 'p'; take it "
+                "out and raise it, 'e, _ = move p; raise e;'",
+                "'A' is an error of 'int ! A': 'p.1' is part of 'p'; take it "
+                "out and raise it, '_, e, _ = move p; raise e;'",
+                "'A' is an error of 'int ! A': 'p.0' is part of 'p'; take it "
+                "out and raise it, 'e2, _ = move p; raise e2;'",
+                "'D' is an error of 'int ! D': 'p.0' is part of 'p'; take it "
+                "out and raise it, which is a statement: write the function "
+                "with a block, 'fn arrow(p: (D, int)) -> int ! D { e, _ = "
+                "move p; raise e; }'",
+                "'A' is an error of 'int ! A': raise a new 'A' ('p.0' cannot "
+                "be raised as it is)"});
+  // Applied literally, each advice that gives code compiles.
+  expectOk(check(std::string(decls) + R"pkn(class H {
+  fn param(q: int ! A) -> int ! A {
+    match move q { n: int { return n; } e: A { raise e; } }
+  }
+}
+fn local() -> int ! A {
+  let r = fa();
+  match move r { n: int { return n; } e: A { raise e; } }
+}
+fn set() -> int ! AB {
+  r = fab2();
+  match move r { n: int { return n; } e: AB { raise e; } }
+}
+fn rest() -> int ! A {
+  r = fa();
+  match move r { n: int { return n; } e: _ { raise e; } }
+}
+fn copyable(r: int ! D) -> int ! D {
+  match move r { n: int { return n; } e: D { raise e; } }
+}
+fn optional(o: A?) -> int ! A {
+  match move o { a: A { raise a; } None { return 0; } }
+}
+fn down(o: Obj) -> int ! A {
+  match move o { a: A { raise a; } _ { return 0; } }
+}
+fn inner(c: bool) -> int ! A {
+  r = fa();
+  if c {
+    match move r { n: int { return n; } e: A { if c { raise e; } } }
+  }
+  return 0;
+}
+fn renewed() -> int ! A {
+  for i in 0..2 {
+    r = fa();
+    match move r { n: int { see(fa()); } e: A { raise e; } }
+  }
+  return 0;
+}
+fn lambda() -> int {
+  for i in 0..2 {
+    l = fn(r: int ! A) -> int ! A {
+      match move r { n: int { return n; } e: A { raise e; } }
+    };
+  }
+  return 0;
+}
+fn pair(p: (A, int)) -> int ! A { e, _ = move p; raise e; }
+fn triple() -> int ! A {
+  let p = (1, A(), "s");
+  _, e, _ = move p; raise e;
+}
+fn named(e: int, p: (A, int)) -> int ! A { e2, _ = move p; raise e2; }
+fn arrow(p: (D, int)) -> int ! D { e, _ = move p; raise e; }
+fn main() -> int { return 0; }
+)pkn"));
 }
 
 TEST(ErrorResult, AnOptionalConvertsOnlyAPresentValue) {
@@ -1257,7 +1725,7 @@ fn g(b: mutable Box<A>) {
   }
   match b.get() {
     x: A { }
-    _ { }
+    y: A { }
   }
   let o = Base();
   match o {
@@ -1272,10 +1740,1432 @@ fn main() -> int { return 0; }
                 "unreachable arm: wildcard '_' must be the last arm",
                 "a 'void' arm binds nothing: write the arm as 'void'",
                 "match arm has unknown class type 'Ok'",
-                "an arm cannot name 'A', which is both the value and an error "
-                "of 'A ! A': a 'match' tells them apart by type",
+                "unreachable arm: the 'A' arm above takes the value of 'A ! "
+                "A': write '! y: A' for the error",
                 "'e: _' binds what the arms above leave of a result or an "
                 "error set; on a 'Base' write '_', or name a type"});
+}
+
+// -- The error arm: `! e: E { }`
+
+TEST(ErrorResult, AnErrorArmTakesTheErrorOfAValueThatIsOne) {
+  // Where a type is both the value and an error (`A ! A`), an unmarked arm
+  // takes the value and a `!` arm the error.  Anywhere else the mark is
+  // optional: `! e: A` on an `int ! A` is `e: A`.
+  expectOk(check(R"pkn(errors AB = A | B;
+struct S { n: int; }
+impl S { view fn message() -> Str { return "S"; } }
+impl Raisable for S;
+fn aa() -> A ! A { return A(); }
+fn aab() -> A ! A | B { return A(); }
+fn both(r: A ! A) -> int {
+  match r {
+    a: A { return 1; }
+    ! e: A { return 2; }
+  }
+}
+fn marked(r: A ! A | B) -> int {
+  match r {
+    ! A { return 1; }
+    ! e: B { return 2; }
+    a: A { return 3; }
+  }
+}
+fn plain(r: int ! A) -> int {
+  match r {
+    n: int { return n; }
+    ! e: A { return 0; }
+  }
+}
+fn sets(r: int ! A | B | C, v: AB) -> int {
+  match v {
+    ! a: A { }
+    _ { }
+  }
+  match r {
+    n: int { return n; }
+    ! e: AB { return 1; }
+    ! C { return 2; }
+  }
+}
+fn sub(r: int ! Base) -> int {
+  match r {
+    n: int { return n; }
+    ! s: Sub { return 1; }
+    ! b: Base { return 2; }
+  }
+}
+fn rest(r: A ! A) -> int ! A {
+  match move r {
+    a: A { return 1; }
+    e: _ { raise e; }
+  }
+}
+fn moved(r: A ! A) -> int ! A {
+  match move r {
+    a: A { return 1; }
+    ! e: A { raise e; }
+  }
+}
+fn borrows() {
+  r: S ! S = S(1);
+  match r {
+    s: view S { }
+    ! e: inout S { e.n = e.n + 1; }
+  }
+  match r {
+    s: inout S { s.n = 2; }
+    ! e: view S { }
+  }
+}
+fn nested(r: (A ! A) ! A) -> int {
+  match r {
+    inner: A ! A { return 1; }
+    ! e: A { return 2; }
+  }
+}
+fn wider(r: Obj ! A) -> int {
+  match r {
+    o: Obj { return 1; }
+    a: A { return 2; }
+  }
+}
+fn main() -> int {
+  match aa() {
+    a: A { }
+    _ { }
+  }
+  match aab() {
+    ! A { }
+    e: _ { }
+  }
+  return both(aa()) + marked(aab());
+}
+)pkn"));
+}
+
+TEST(ErrorResult, AnErrorArmCountsApartFromTheValue) {
+  expectErrors(check(R"pkn(fn value(r: A ! A) {
+  match r {
+    a: A { }
+  }
+}
+fn error(r: A ! A) {
+  match r {
+    ! e: A { }
+  }
+}
+fn neither(r: A ! A | B) {
+  match r {
+    ! B { }
+  }
+}
+fn twice(r: A ! A) {
+  match r {
+    a: A { }
+    e: inout A { }
+  }
+}
+fn again(r: A ! A) {
+  match r {
+    ! e: A { }
+    ! f: A { }
+    a: A { }
+  }
+}
+fn taken(r: A ! A) {
+  match r {
+    a: A { }
+    ! e: A { }
+    x: A { }
+  }
+}
+fn main() -> int { return 0; }
+)pkn"),
+               {"the 'match' on 'A ! A' does not handle the error 'A': add a "
+                "'! A' arm, or an 'e: _' or '_' arm",
+                "the 'match' on 'A ! A' does not handle the value ('A'): add "
+                "an 'A' arm, or an 'e: _' or '_' arm",
+                "the 'match' on 'A ! A | B' does not handle the value ('A') "
+                "and the error 'A': add their arms ('! A' for the error), or "
+                "an 'e: _' or '_' arm",
+                "unreachable arm: the 'A' arm above takes the value of 'A ! "
+                "A': write '! e: inout A' for the error",
+                "unreachable arm: the 'A' arm above already matches it",
+                "unreachable arm: the 'A' arm above already matches it"});
+  // The advice, applied, compiles.
+  expectOk(check(R"pkn(fn twice(r: mutable A ! A) {
+  match r {
+    a: A { }
+    ! e: inout A { }
+  }
+}
+fn main() -> int { return 0; }
+)pkn"));
+}
+
+TEST(ErrorResult, AnErrorArmNamesAnError) {
+  // Each is reported once, with no other error after it.
+  expectErrors(check(R"pkn(class Animal;
+enum Color { Red, Green }
+fn value(r: int ! A) {
+  match r {
+    ! n: int { }
+    ! e: A { }
+  }
+}
+fn success(r: ! A) {
+  match r {
+    ! void { }
+    ! A { }
+  }
+}
+fn other(r: int ! A) {
+  match r {
+    n: int { }
+    ! B { }
+  }
+}
+fn modes(x: Animal, c: Color, o: int?, n: int) {
+  match x {
+    ! Animal { }
+  }
+  match c {
+    ! Red { }
+    _ { }
+  }
+  match o {
+    ! v: int { }
+    None { }
+  }
+  match n {
+    ! int { }
+    _ { }
+  }
+}
+fn main() -> int { return 0; }
+)pkn"),
+               {"'int' is the value of 'int ! A', not an error: drop the '!'",
+                "'void' is the success of '! A', not an error: drop the '!'",
+                "'B' is not an error of 'int ! A': a '!' arm names one of its "
+                "errors",
+                "a '!' arm takes an error of a result or an error set; on an "
+                "'Animal' drop the '!'",
+                "a '!' arm takes an error of a result or an error set; on a "
+                "'Color' drop the '!'",
+                "a '!' arm takes an error of a result or an error set; on an "
+                "'int?' drop the '!'",
+                "a '!' arm takes an error of a result or an error set; on an "
+                "'int' drop the '!'"});
+}
+
+TEST(ErrorResult, AMarkedArmReadsAValueTypeThatNamesErrors) {
+  // A marked arm whose type is the success reads it as errors of the set
+  // where it names them: a strict subclass of a class error is the exact
+  // test, a set of them takes them.
+  expectOk(check(R"pkn(errors AB = A | B;
+fn sub(r: Sub ! Base) -> int {
+  match r {
+    v: Sub { return 1; }
+    ! s: Sub { return 2; }
+    ! b: Base { return 3; }
+  }
+}
+fn set(r: AB ! A | B) -> int {
+  match r {
+    v: AB { return 1; }
+    ! e: AB { return 2; }
+  }
+}
+fn main() -> int { return 0; }
+)pkn"));
+  // Each is reported once, with no other error after it.
+  expectErrors(check(R"pkn(errors AB = A | B;
+fn again(r: Sub ! Base) -> int {
+  match r {
+    v: Sub { return 1; }
+    s: Sub { return 2; }
+    ! b: Base { return 3; }
+  }
+}
+fn late(r: Sub ! Base) -> int {
+  match r {
+    v: Sub { return 1; }
+    ! b: Base { return 3; }
+    ! s: Sub { return 2; }
+  }
+}
+fn result(r: A ! A | B) -> int {
+  match r {
+    v: A { return 1; }
+    ! e: A { return 2; }
+    ! x: Str ! B { return 3; }
+    _ { return 4; }
+  }
+}
+fn related() -> Sub ! Base | Sub { return Sub(); }
+fn main() -> int { return 0; }
+)pkn"),
+               {"unreachable arm: the 'Sub' arm above takes the value of 'Sub "
+                "! Base': write '! s: Sub' for the error",
+                "unreachable arm: the 'Base' arm above already matches it",
+                "'Str ! B' is not an error of 'A ! A | B': a '!' arm names "
+                "one of its errors",
+                "'Sub ! Base' carries it, and a '! Sub' arm matches it"});
+}
+
+TEST(ErrorResult, AnUnmarkedResultArmNamesNeitherSide) {
+  // A result is never an error, though it names some: an unmarked arm
+  // naming a result that is not the value is reported, as a marked one is.
+  // A result arm stays legal where it is the value: a nested result, an
+  // `e: _` that narrows to one and its own `match`, an optional result, and
+  // an instance whose value is a result.
+  expectOk(check(R"pkn(fn ib() -> int ! B { return 1; }
+fn nested() -> (int ! B) ! A { return ib(); }
+fn side<T>(r: T ! A) -> int {
+  match r {
+    v: T { return 1; }
+    a: A { return 2; }
+  }
+}
+fn main() -> int {
+  n = 0;
+  match nested() {
+    r: int ! B {
+      match r {
+        v: int { n = v; }
+        b: B { n = 2; }
+      }
+    }
+    a: A { n = 3; }
+  }
+  match fab() {
+    a: A { n = n + 1; }
+    e: _ {
+      match e {
+        v: int { n = n + v; }
+        b: B { n = n + 2; }
+      }
+    }
+  }
+  o: (int ! B)? = ib();
+  match o {
+    r: int ! B { n = n + 1; }
+    None { n = n + 2; }
+  }
+  return n + side(nested());
+}
+)pkn"));
+  // Each is reported once, with no other error after it.
+  expectErrors(check(R"pkn(errors AB = A | B;
+fn aab() -> A ! A | B { return A(); }
+fn vab() -> ! A | B { }
+fn one() -> int {
+  match aab() {
+    v: A { return 1; }
+    ! e: A { return 2; }
+    x: Str ! B { return 3; }
+  }
+}
+fn two() -> int {
+  match fab() {
+    n: int { return 1; }
+    x: ! B { return 2; }
+    _ { return 3; }
+  }
+}
+fn three() -> int {
+  match vab() {
+    void { return 1; }
+    x: Str ! B { return 2; }
+    _ { return 3; }
+  }
+}
+fn four(s: AB) -> int {
+  match s {
+    x: Str ! B { return 1; }
+    _ { return 2; }
+  }
+}
+fn five<T>(t: T) -> int {
+  match fab() {
+    n: int { return 1; }
+    x: T { return 2; }
+    _ { return 3; }
+  }
+}
+fn main() -> int { return one() + two() + three() + five<Str ! B>("s"); }
+)pkn"),
+               {"'Str ! B' is neither the value nor an error of 'A ! A | B': "
+                "an arm names the value type ('A') or one of its errors",
+                "'! B' is neither the value nor an error of 'int ! A | B': an "
+                "arm names the value type ('int') or one of its errors",
+                "'Str ! B' is neither the success nor an error of '! A | B': "
+                "an arm names 'void' (its success) or one of its errors",
+                "'Str ! B' is not an error of 'A | B'",
+                "'Str ! B' is neither the value nor an error of 'int ! A | "
+                "B': an arm names the value type ('int') or one of its "
+                "errors"});
+}
+
+TEST(ErrorResult, AnInstancesArmKeepsItsTemplatesSide) {
+  // An arm the template writes with a type parameter takes the value; one
+  // it writes without takes the error where the template writes the
+  // subject's value with a type parameter, the value where it writes it
+  // without: `T = A` changes neither.
+  expectOk(check(R"pkn(fn aa() -> A ! A { return A(); }
+fn param<T>(r: T ! A) -> int {
+  match r {
+    v: T { return 1; }
+    e: A { return 2; }
+  }
+}
+fn rest<T>(r: T ! A) -> int {
+  match r {
+    e: A { return 2; }
+    _ { return 1; }
+  }
+}
+fn local<T>(x: T) -> int {
+  r: T ! A = move x;
+  match r {
+    e: A { return 2; }
+    _ { return 1; }
+  }
+}
+fn concrete<T>(x: T) -> int {
+  match aa() {
+    a: A { return 1; }
+    _ { return 2; }
+  }
+}
+fn inferred<T>(x: T) -> int {
+  r = aa();
+  match r {
+    a: A { return 1; }
+    ! e: A { return 2; }
+  }
+}
+fn wrap<T>(x: T) -> T ! A { return x; }
+fn others<T>(x: T) -> int {
+  match wrap(move x) {
+    v: T { return 1; }
+    e: A { return 2; }
+  }
+}
+class Holder<T> {
+  r: T ! A;
+  fn side() -> int {
+    match self.r {
+      e: A { return 2; }
+      _ { return 1; }
+    }
+  }
+}
+impl Holder<T> {
+  fn __init__(r: T ! A) { self.r = move r; }
+}
+fn main() -> int {
+  n = param(aa()) + param<int>(1) + rest(aa()) + rest<int>(1);
+  n = n + local(A()) + local(1) + concrete(A()) + inferred(A());
+  n = n + others(A()) + others(1);
+  n = n + Holder(aa()).side() + Holder<int>(1).side();
+  return n;
+}
+)pkn"));
+  // Where no written type says, the arm is marked.
+  const SemaResult r = check(R"pkn(fn wrap<T>(x: T) -> T ! A { return x; }
+fn others<T>(x: T) -> int {
+  match wrap(move x) {
+    e: A { return 2; }
+    _ { return 1; }
+  }
+}
+fn marked<T>(r: T ! A) -> int {
+  match r {
+    ! v: T { return 1; }
+    e: A { return 2; }
+  }
+}
+fn main() -> int { return others(A()) + marked<int>(1); }
+)pkn");
+  expectErrors(r, {"'A' is both the value and an error of 'A ! A' in this "
+                   "instance, and the template's types do not say which this "
+                   "arm takes: write '! e: A' if it takes the error, or 'e: "
+                   "T' if it takes the value",
+                   "'int' is the value of 'int ! A', not an error: drop the "
+                   "'!'"});
+  EXPECT_NE(r.Diagnostics.find("in instantiation of 'others<A>'"),
+            std::string::npos)
+      << r.Diagnostics;
+  // Either advice compiles applied, at every type argument: the value is
+  // named with the type parameter bound to it.
+  for (const char *arm : {"! e: A", "e: T"}) {
+    expectOk(check(std::string(R"pkn(fn wrap<T>(x: T) -> T ! A { return x; }
+fn others<T>(x: T) -> int {
+  match wrap(move x) {
+    )pkn") + arm + R"pkn( { return 2; }
+    _ { return 1; }
+  }
+}
+fn main() -> int { return others(A()) + others(1); }
+)pkn"));
+  }
+}
+
+TEST(ErrorResult, AnInstanceReadsTheTypesItsTemplateWrites) {
+  // A value whose type no type argument reaches is written as it is in the
+  // template, which has `A ! A` too: an unmarked `A` arm takes the value,
+  // as outside a template.  So does a field or a method of a `Holder<T>`
+  // written without `T`, and an element of a written tuple or array.  An
+  // element written with `T` takes the error.
+  expectOk(check(R"pkn(fn aa() -> A ! A { return A(); }
+class Holder<T> {
+  r: A ! A;
+  t: T;
+  view fn get() -> A ! A { return A(); }
+}
+impl Holder<T> {
+  view fn each<U>(u: U) -> A ! A { return A(); }
+}
+class Plain { view fn get() -> A ! A { return A(); } }
+fn local<T>(x: T) -> int {
+  p = Plain();
+  match p.get() {
+    a: A { return 1; }
+    ! e: A { return 2; }
+  }
+}
+fn call<T>(x: T) -> int {
+  r = aa();
+  match r {
+    a: A { return 1; }
+    e: _ { return 2; }
+  }
+}
+fn field<T>(h: view Holder<T>) -> int {
+  match h.r {
+    a: A { return 1; }
+    e: _ { return 2; }
+  }
+}
+fn method<T>(h: view Holder<T>, x: T) -> int {
+  match h.get() {
+    a: A { return 1; }
+    e: _ { return 2; }
+  }
+  match h.each(move x) {
+    a: A { return 1; }
+    e: _ { return 2; }
+  }
+}
+fn element<T>(p: view (A ! A, T), xs: view (A ! A)[]) -> int {
+  match p.0 {
+    a: A { return 1; }
+    e: _ { return 2; }
+  }
+  match xs[0] {
+    a: A { return 1; }
+    e: _ { return 2; }
+  }
+}
+fn written<T>(p: view (T ! A, int)) -> int {
+  match p.0 {
+    v: T { return 1; }
+    e: A { return 2; }
+  }
+}
+fn main() -> int {
+  h = Holder(aa(), 1);
+  g = Holder(aa(), A());
+  n = local(1) + local(A()) + call(1) + call(A()) + field(h) + field(g);
+  n = n + method(h, 1) + method(g, A());
+  xs = [aa()];
+  n = n + element((aa(), 1), xs);
+  q: (A ! A, int) = (aa(), 1);
+  return n + written(q);
+}
+)pkn"));
+  // A value a type argument reaches (`t.get()`, `t.r` with `t: T`) has
+  // the argument's type, which no written type of the template says.
+  const char *both =
+      "'A' is both the value and an error of 'A ! A | B' in this instance, "
+      "and the template's types do not say which this arm takes: write '! "
+      "a: A' if it takes the error";
+  const std::string w = R"pkn(class W {
+  r: A ! A | B;
+  view fn get() -> A ! A | B { return A(); }
+}
+)pkn";
+  const std::string viaW = R"pkn(fn method<T>(t: view T) -> int {
+  match t.get() {
+    ARMS
+  }
+}
+fn field<T>(t: view T) -> int {
+  match t.r {
+    ARMS
+  }
+}
+fn main() -> int { w = W(A()); return method(w) + field(w); }
+)pkn";
+  auto with = [&](const std::string &arms) {
+    std::string program = w + viaW;
+    for (size_t at = program.find("ARMS"); at != std::string::npos;
+         at = program.find("ARMS"))
+      program.replace(at, 4, arms);
+    return program;
+  };
+  // No type parameter is bound to the value (`T` is a `W`), so the advice
+  // names only the mark, which compiles applied at any `T`.
+  const SemaResult viaArg =
+      check(with("a: A { return 1; }\n    _ { return 2; }"));
+  expectErrors(viaArg, {both, both});
+  EXPECT_EQ(viaArg.Diagnostics.find("if it takes the value"), std::string::npos)
+      << viaArg.Diagnostics;
+  expectOk(check(with("! a: A { return 1; }\n    _ { return 2; }")));
+  // The advice keeps the arm's mode, and so compiles applied.
+  const std::string local = w + R"pkn(fn bump<T>(t: view T) -> int {
+  r = t.get();
+  match r {
+    ARMS
+  }
+  return 0;
+}
+fn main() -> int { w = W(A()); return bump(w); }
+)pkn";
+  auto inLocal = [&](const std::string &arms) {
+    std::string program = local;
+    program.replace(program.find("ARMS"), 4, arms);
+    return program;
+  };
+  expectErrors(check(inLocal("a: inout A { a = A(); }\n    _ { }")),
+               {"write '! a: inout A' if it takes the error"});
+  expectOk(check(inLocal("! a: inout A { a = A(); }\n    _ { }")));
+}
+
+TEST(ErrorResult, AnInstancesSubclassArmKeepsItsTemplatesSide) {
+  // An instance whose value is a strict subclass of an error (`Sub ! Base`
+  // at `T = Sub`) reads an unmarked `Sub` arm as its template does: the
+  // exact test of the error's class where the template writes the value
+  // with a type parameter (`r: T ! Base`, a field `r: T ! Base`), the
+  // value where it writes it without, and as the other arms say.
+  expectOk(check(R"pkn(fn mk<T>(t: T, k: int) -> T ! Base {
+  if k == 0 { return t; }
+  raise Sub();
+}
+fn sb(k: int) -> Sub ! Base {
+  if k == 0 { return Sub(); }
+  raise Sub();
+}
+fn param<T>(r: T ! Base) -> int {
+  match r {
+    s: Sub { return 1; }
+    _ { return 2; }
+  }
+}
+fn concrete<T>(x: T, k: int) -> int {
+  match sb(k) {
+    s: Sub { return 1; }
+    ! e: Sub { return 2; }
+    b: Base { return 3; }
+  }
+}
+fn withParam<T>(r: T ! Base) -> int {
+  match r {
+    v: T { return 1; }
+    s: Sub { return 2; }
+    b: Base { return 3; }
+  }
+}
+fn otherMarked<T>(t: T, k: int) -> int {
+  match mk(move t, k) {
+    s: Sub { return 1; }
+    ! e: Sub { return 2; }
+    _ { return 3; }
+  }
+}
+fn otherParam<T>(t: T, k: int) -> int {
+  match mk(move t, k) {
+    v: T { return 1; }
+    s: Sub { return 2; }
+    _ { return 3; }
+  }
+}
+fn marked<T>(t: T, k: int) -> int {
+  match mk(move t, k) {
+    ! s: Sub { return 1; }
+    _ { return 2; }
+  }
+}
+class Holder<T> {
+  r: T ! Base;
+  fn side() -> int {
+    match self.r {
+      s: Sub { return 1; }
+      _ { return 2; }
+    }
+  }
+}
+impl Holder<T> {
+  fn __init__(r: T ! Base) { self.r = move r; }
+}
+fn main() -> int {
+  n = param(mk(1, 0)) + param(sb(0)) + concrete(1, 0) + concrete(Sub(), 0);
+  n = n + withParam(mk(1, 0)) + withParam(sb(0)) + otherMarked(Sub(), 0);
+  n = n + otherParam(1, 0) + otherParam(Sub(), 0) + marked(1, 0);
+  n = n + marked(Sub(), 0);
+  return n + Holder(mk(1, 0)).side() + Holder(sb(0)).side();
+}
+)pkn"));
+  // Where no written type says, the instance asks for the mark, the arm's
+  // mode kept, or for the value named with the type parameter bound to it,
+  // which takes the value in every instance (an `inout` arm only where the
+  // subject may be written).
+  const std::string mk = R"pkn(fn mk<T>(t: T, k: int) -> T ! Base {
+  if k == 0 { return t; }
+  raise Sub();
+}
+)pkn";
+  // F, G and H stand for the arms of f, g (on an immutable local) and h
+  // (on a mutable one).
+  auto program = [&](const char *f, const char *g, const char *h) {
+    std::string text = mk + R"pkn(fn f<T>(t: T, k: int) -> int {
+  match mk(move t, k) {
+    F { return 1; }
+    _ { return 2; }
+  }
+}
+fn g<T>(t: T, k: int) -> int {
+  r = mk(move t, k);
+  match r {
+    G { s = Sub(); return 1; }
+    _ { return 2; }
+  }
+}
+fn mkm<T>(t: T, k: int) -> mutable T ! Base {
+  if k == 0 { return t; }
+  raise Sub();
+}
+fn h<T>(t: T, k: int) -> int {
+  r = mkm(move t, k);
+  match r {
+    H { s = Sub(); return 1; }
+    _ { return 2; }
+  }
+}
+fn main() -> int {
+  return f(1, 0) + f(Sub(), 0) + g(Sub(), 0) + h(Sub(), 0);
+}
+)pkn";
+    text.replace(text.find("F {"), 1, f);
+    text.replace(text.find("G {"), 1, g);
+    text.replace(text.find("H {"), 1, h);
+    return text;
+  };
+  const SemaResult r = check(program("s: Sub", "s: inout Sub", "s: inout Sub"));
+  expectErrors(r, {"'Sub' is the value of 'Sub ! Base' and a subclass of its "
+                   "error 'Base' in this instance, and the template's types "
+                   "do not say which this arm takes: write '! s: Sub' if it "
+                   "takes the error, or 's: T' if it takes the value",
+                   "write '! s: inout Sub' if it takes the error\n",
+                   "write '! s: inout Sub' if it takes the error, or 's: "
+                   "inout T' if it takes the value"});
+  EXPECT_NE(r.Diagnostics.find("in instantiation of 'f<Sub>'"),
+            std::string::npos)
+      << r.Diagnostics;
+  // Either advice compiles applied.
+  expectOk(check(program("! s: Sub", "! s: inout Sub", "! s: inout Sub")));
+  expectOk(check(program("s: T", "! s: inout Sub", "s: inout T")));
+}
+
+TEST(ErrorResult, AnInstanceReadsEverySubjectItsTemplateWrites) {
+  // A subject whose type no type argument reaches is written as it is in
+  // the template, at every type argument, `Sub` too: an arm's binding (an
+  // `e: _`'s, a nested result's, an optional's), a function value's call,
+  // a call through a bound, a lambda's call and a tuple literal's element.
+  // An unmarked `Sub` arm on its `Sub ! Base` takes the value, as outside
+  // a template; so does an `A` arm on an `A ! A`.
+  expectOk(check(R"pkn(fn sb(k: int) -> Sub ! Base {
+  if k == 0 { return Sub(); }
+  raise Base();
+}
+fn sb3(k: int) -> Sub ! Base | B {
+  if k == 3 { raise B(); }
+  return sb(k);
+}
+fn nested(k: int) -> (Sub ! Base) ! B { return sb(k); }
+fn present(k: int) -> (Sub ! Base)? { return sb(k); }
+fn aa() -> A ! A { return A(); }
+trait Mk { view fn mk(k: int) -> Sub ! Base; }
+class M is Mk;
+impl M { view fn mk(k: int) -> Sub ! Base { return sb(k); } }
+impl Mk for Sub;
+impl Sub { view fn mk(k: int) -> Sub ! Base { return sb(k); } }
+fn wild<T>(t: T, k: int) -> int {
+  match sb3(k) {
+    ! b: B { return 3; }
+    e: _ {
+      match e {
+        s: Sub { return 1; }
+        ! x: Base { return 2; }
+      }
+    }
+  }
+}
+fn inner<T>(t: T, k: int) -> int {
+  match nested(k) {
+    v: Sub ! Base {
+      match v {
+        s: Sub { return 1; }
+        ! x: Base { return 2; }
+      }
+    }
+    b: B { return 3; }
+  }
+}
+fn optional<T>(t: T, k: int) -> int {
+  match present(k) {
+    v: Sub ! Base {
+      match v {
+        s: Sub { return 1; }
+        ! x: Base { return 2; }
+      }
+    }
+    None { return 3; }
+  }
+}
+fn value<T>(t: T, f: (int) -> Sub ! Base, k: int) -> int {
+  match f(k) {
+    s: Sub { return 1; }
+    ! x: Base { return 2; }
+  }
+}
+fn named<T>(t: T, k: int) -> int {
+  f = sb;
+  match f(k) {
+    s: Sub { return 1; }
+    ! x: Base { return 2; }
+  }
+}
+fn lambda<T>(t: T, k: int) -> int {
+  f = fn(j: int) -> Sub ! Base { return sb(j); };
+  match f(k) {
+    s: Sub { return 1; }
+    ! x: Base { return 2; }
+  }
+}
+fn bound<T is Mk>(t: T, k: int) -> int {
+  match t.mk(k) {
+    s: Sub { return 1; }
+    ! x: Base { return 2; }
+  }
+}
+fn element<T>(t: T, k: int) -> int {
+  p = (sb(k), move t);
+  match p.0 {
+    s: Sub { return 1; }
+    ! x: Base { return 2; }
+  }
+}
+fn both<T>(t: T) -> int {
+  f = aa;
+  match f() {
+    a: A { return 1; }
+    _ { return 2; }
+  }
+}
+fn main() -> int {
+  n = wild(1, 0) + wild(Sub(), 0) + inner(1, 0) + inner(Sub(), 0);
+  n = n + optional(1, 0) + optional(Sub(), 0) + value(1, sb, 0);
+  n = n + value(Sub(), sb, 0) + named(1, 0) + named(Sub(), 0);
+  n = n + lambda(1, 0) + lambda(Sub(), 0) + bound(M(), 0);
+  n = n + bound(Sub(), 0) + element(1, 0) + element(Sub(), 0);
+  return n + both(1) + both(A());
+}
+)pkn"));
+  // Written with a type parameter, the subject's value takes the error's
+  // side in every instance: a call through a bound whose result names
+  // `Self`, a function value, a lambda, a nested result's binding, an
+  // `e: _` and a tuple element of a parameter (taken at `T = Sub` as at
+  // `T = int`: ErrorResultCodeGen).
+  expectOk(check(R"pkn(fn mk<T>(t: T, k: int) -> T ! Base {
+  if k == 0 { return t; }
+  raise Sub();
+}
+trait Again { view fn again(k: int) -> Self ! Base; }
+class M is Again;
+impl M { view fn again(k: int) -> M ! Base { return mk(M(), k); } }
+impl Again for Sub;
+impl Sub { view fn again(k: int) -> Sub ! Base { return mk(Sub(), k); } }
+fn bound<T is Again>(t: T, k: int) -> int {
+  match t.again(k) {
+    s: Sub { return 1; }
+    _ { return 2; }
+  }
+}
+fn value<T>(f: (int) -> T ! Base, k: int) -> int {
+  match f(k) {
+    s: Sub { return 1; }
+    _ { return 2; }
+  }
+}
+fn lambda<T>(t: T, k: int) -> int {
+  f = fn(j: int) -> T ! Base { raise Sub(); };
+  match f(k) {
+    s: Sub { return 1; }
+    _ { return 2; }
+  }
+}
+fn wrap<T>(r: T ! Base) -> (T ! Base) ! B { return move r; }
+fn inner<T>(r: T ! Base) -> int {
+  match wrap(move r) {
+    v: T ! Base {
+      match v {
+        s: Sub { return 1; }
+        _ { return 2; }
+      }
+    }
+    b: B { return 3; }
+  }
+}
+fn wild<T>(r: T ! Base | B) -> int {
+  match r {
+    ! b: B { return 3; }
+    e: _ {
+      match e {
+        s: Sub { return 1; }
+        _ { return 2; }
+      }
+    }
+  }
+}
+fn element<T>(r: T ! Base) -> int {
+  p = (move r, 1);
+  match p.0 {
+    s: Sub { return 1; }
+    _ { return 2; }
+  }
+}
+fn si(k: int) -> int ! Base { return mk(1, k); }
+fn ss(k: int) -> Sub ! Base { return mk(Sub(), k); }
+fn main() -> int {
+  n = bound(M(), 0) + bound(Sub(), 0) + value(si, 0) + value(ss, 0);
+  n = n + lambda(1, 0) + lambda(Sub(), 0) + inner(mk(1, 0));
+  n = n + inner(mk(Sub(), 0)) + wild(mk(1, 0)) + wild(mk(Sub(), 0));
+  return n + element(mk(1, 0)) + element(mk(Sub(), 0));
+}
+)pkn"));
+  // A subject the template writes without a type parameter is read so at
+  // every type argument, the argument's spelling aside: a call on a
+  // receiver written with the bounded argument's class (a parameter, an
+  // annotated local, a field of `self`), also on an `A ! A`; a template's
+  // call whose arguments are as written (`mk(Sub(), k)`, `id(sb(k))`); an
+  // element of an array or a nested tuple literal; a lambda whose result
+  // is inferred; a field of `self` of a class that is no template; a call
+  // of a call and of an element.  Each instance reads the arms as the
+  // function that is no template does.
+  expectOk(check(R"pkn(fn sb(k: int) -> Sub ! Base {
+  if k == 0 { return Sub(); }
+  raise Base();
+}
+fn mk<U>(u: U, k: int) -> U ! Base {
+  if k == 0 { return u; }
+  raise Base();
+}
+fn id<U>(u: U) -> U { return u; }
+fn mkF() -> (int) -> Sub ! Base { return sb; }
+trait Again {
+  view fn again(k: int) -> Self ! Base;
+  view fn twice(k: int) -> Self ! A;
+}
+class M is Again;
+impl M {
+  view fn again(k: int) -> M ! Base { return mk(M(), k); }
+  view fn twice(k: int) -> M ! A { raise A(); }
+}
+impl Again for Sub;
+impl Sub {
+  view fn again(k: int) -> Sub ! Base { return sb(k); }
+  view fn twice(k: int) -> Sub ! A { raise A(); }
+}
+impl Again for A;
+impl A {
+  view fn again(k: int) -> A ! Base { raise Base(); }
+  view fn twice(k: int) -> A ! A { return A(); }
+}
+class H;
+impl H { view fn get(k: int) -> Sub ! Base { return sb(k); } }
+class Hold<T is Again> {
+  t: T;
+  s: Sub;
+  h: H;
+  view fn viaField(k: int) -> int {
+    match self.s.again(k) {
+      x: Sub { return 1; }
+      _ { return 2; }
+    }
+  }
+  view fn plainField(k: int) -> int {
+    match self.h.get(k) {
+      x: Sub { return 1; }
+      ! b: Base { return 2; }
+    }
+  }
+}
+impl Hold<T> {
+  fn __init__(t: T) { self.t = move t; self.s = Sub(); self.h = H(); }
+}
+fn receiver<T is Again>(t: T, s: Sub, k: int) -> int {
+  match s.again(k) {
+    x: Sub { return 1; }
+    _ { return 2; }
+  }
+}
+fn annotated<T is Again>(t: T, k: int) -> int {
+  s: Sub = Sub();
+  match s.again(k) {
+    x: Sub { return 1; }
+    _ { return 2; }
+  }
+}
+fn both<T is Again>(t: T, a: A, k: int) -> int {
+  match a.twice(k) {
+    x: A { return 1; }
+    _ { return 2; }
+  }
+}
+fn generic<T>(t: T, k: int) -> int {
+  match mk(Sub(), k) {
+    s: Sub { return 1; }
+    ! b: Base { return 2; }
+  }
+}
+fn identity<T>(t: T, k: int) -> int {
+  match id(sb(k)) {
+    s: Sub { return 1; }
+    ! b: Base { return 2; }
+  }
+}
+fn array<T>(t: T, k: int) -> int {
+  rs = [sb(k)];
+  match rs[0] {
+    s: Sub { return 1; }
+    ! b: Base { return 2; }
+  }
+}
+fn tuple<T>(t: T, k: int) -> int {
+  p = ((sb(k), 1), 2);
+  match p.0.0 {
+    s: Sub { return 1; }
+    ! b: Base { return 2; }
+  }
+}
+fn lambda<T>(t: T, k: int) -> int {
+  f = fn(j: int) => sb(j);
+  match f(k) {
+    s: Sub { return 1; }
+    ! b: Base { return 2; }
+  }
+}
+fn callOfCall<T>(t: T, k: int) -> int {
+  match mkF()(k) {
+    s: Sub { return 1; }
+    ! b: Base { return 2; }
+  }
+}
+fn callOfElement<T>(t: T, k: int) -> int {
+  fs = [sb];
+  match fs[0](k) {
+    s: Sub { return 1; }
+    ! b: Base { return 2; }
+  }
+}
+fn main() -> int {
+  n = receiver(M(), Sub(), 0) + receiver(Sub(), Sub(), 0);
+  n = n + annotated(M(), 0) + annotated(Sub(), 0);
+  n = n + both(M(), A(), 0) + both(A(), A(), 0);
+  n = n + Hold(M()).viaField(0) + Hold(Sub()).viaField(0);
+  n = n + Hold(M()).plainField(0) + Hold(Sub()).plainField(0);
+  n = n + generic(1, 0) + generic(Sub(), 0) + identity(1, 0);
+  n = n + identity(Sub(), 0) + array(1, 0) + array(Sub(), 0);
+  n = n + tuple(1, 0) + tuple(Sub(), 0) + lambda(1, 0) + lambda(Sub(), 0);
+  n = n + callOfCall(1, 0) + callOfCall(Sub(), 0);
+  return n + callOfElement(1, 0) + callOfElement(Sub(), 0);
+}
+)pkn"));
+  // A call goes through the bound only on a receiver the template writes as
+  // the bounded parameter: an element or a field written `T`, an inferred
+  // local or a template's result made from one (`id(move t)`).  Any other
+  // receiver calls its own method, as in the template, at `T = Sub` too:
+  // an element written `Sub` of a parameter written with `T` (`p.0` with
+  // `p: (Sub, T)`, nested, of an array), a template's call with written
+  // type arguments, `self` of a class that is no template.
+  expectOk(check(R"pkn(fn mk<U>(u: U, k: int) -> U ! Base {
+  if k == 0 { return u; }
+  raise Base();
+}
+fn sb(k: int) -> Sub ! Base { return mk(Sub(), k); }
+fn id<U>(u: U) -> U { return u; }
+trait Again { view fn again(k: int) -> Self ! Base; }
+class M is Again;
+impl M { view fn again(k: int) -> M ! Base { return mk(M(), k); } }
+impl Again for Sub;
+impl Sub { view fn again(k: int) -> Sub ! Base { return sb(k); } }
+class Own extn Base is Again {
+  view fn again(k: int) -> Own ! Base { return mk(Own(), k); }
+}
+impl Own {
+  view fn side<T is Again>(t: T, k: int) -> int {
+    match self.again(k) {
+      x: Own { return 1; }
+      _ { return 2; }
+    }
+  }
+}
+class Hold<T is Again> {
+  t: T;
+  view fn side(k: int) -> int {
+    match self.t.again(k) {
+      x: Sub { return 1; }
+      _ { return 2; }
+    }
+  }
+}
+impl Hold<T> { fn __init__(t: T) { self.t = move t; } }
+fn element<T is Again>(p: (Sub, T), k: int) -> int {
+  match p.0.again(k) {
+    x: Sub { return 1; }
+    _ { return 2; }
+  }
+}
+fn nested<T is Again>(q: ((Sub, int), T), k: int) -> int {
+  match q.0.0.again(k) {
+    x: Sub { return 1; }
+    _ { return 2; }
+  }
+}
+fn array<T is Again>(xs: (Sub, T)[1], k: int) -> int {
+  match xs[0].0.again(k) {
+    x: Sub { return 1; }
+    _ { return 2; }
+  }
+}
+fn typed<T is Again>(t: T, k: int) -> int {
+  match id<Sub>(Sub()).again(k) {
+    x: Sub { return 1; }
+    _ { return 2; }
+  }
+}
+fn param<T is Again>(p: (Sub, T), t: T, w: T, k: int) -> int {
+  n = 0;
+  match p.1.again(k) {
+    x: Sub { n = 1; }
+    _ { n = 2; }
+  }
+  match id(move t).again(k) {
+    x: Sub { n = n + 1; }
+    _ { n = n + 2; }
+  }
+  v = move w;
+  match v.again(k) {
+    x: Sub { return n + 1; }
+    _ { return n + 2; }
+  }
+}
+fn main() -> int {
+  n = element((Sub(), M()), 0) + element((Sub(), Sub()), 0);
+  n = n + nested(((Sub(), 1), M()), 0) + nested(((Sub(), 1), Sub()), 0);
+  n = n + array<M>([(Sub(), M())], 0) + array<Sub>([(Sub(), Sub())], 0);
+  n = n + typed(M(), 0) + typed(Sub(), 0);
+  n = n + Own().side(M(), 0) + Own().side(Own(), 0);
+  n = n + Hold(M()).side(0) + Hold(Sub()).side(0);
+  return n + param((Sub(), M()), M(), M(), 0) +
+         param((Sub(), Sub()), Sub(), Sub(), 0);
+}
+)pkn"));
+  // So does a value that holds one or is one of two: an arm's binding
+  // written `T`, an element written `T` of a tuple literal's local, a
+  // conditional of two, a destructured element; an element written `Sub`
+  // of the local calls its own method.
+  expectOk(check(R"pkn(fn mk<U>(u: U, k: int) -> U ! Base {
+  if k == 0 { return u; }
+  raise Base();
+}
+fn sb(k: int) -> Sub ! Base { return mk(Sub(), k); }
+trait Again { view fn again(k: int) -> Self ! Base; }
+class M is Again;
+impl M { view fn again(k: int) -> M ! Base { return mk(M(), k); } }
+impl Again for Sub;
+impl Sub { view fn again(k: int) -> Sub ! Base { return sb(k); } }
+fn held<T is Again>(o: T?, t: T, c: bool, u: T, w: T, k: int) -> int {
+  n = 0;
+  match o {
+    v: T {
+      match v.again(k) {
+        x: Sub { n = 1; }
+        _ { n = 2; }
+      }
+    }
+    None { n = 3; }
+  }
+  p = (Sub(), move t);
+  match p.1.again(k) {
+    x: Sub { n = n + 1; }
+    _ { n = n + 2; }
+  }
+  match p.0.again(k) {
+    x: Sub { n = n + 1; }
+    _ { n = n + 2; }
+  }
+  match (if c then move u else move w).again(k) {
+    x: Sub { return n + 1; }
+    _ { return n + 2; }
+  }
+}
+fn split<T is Again>(q: (Sub, T), k: int) -> int {
+  a, b = move q;
+  match b.again(k) {
+    x: Sub { return 1; }
+    _ { return 2; }
+  }
+}
+fn main() -> int {
+  n = held(M(), M(), True, M(), M(), 0) + split((Sub(), M()), 0);
+  return n + held(Sub(), Sub(), True, Sub(), Sub(), 0) +
+         split((Sub(), Sub()), 0);
+}
+)pkn"));
+  // A receiver the template writes neither way is not known to call either
+  // method: its arm asks for the mark at `T = Sub`, though no other
+  // instance is made (it took the error silently).
+  expectErrors(
+      check(R"pkn(fn mk<U>(u: U, k: int) -> U ! Base {
+  if k == 0 { return u; }
+  raise Base();
+}
+fn sb(k: int) -> Sub ! Base { return mk(Sub(), k); }
+fn pick<U>(u: U) -> Sub { return Sub(); }
+trait Again { view fn again(k: int) -> Self ! Base; }
+impl Again for Sub;
+impl Sub { view fn again(k: int) -> Sub ! Base { return sb(k); } }
+fn call<T is Again>(t: T, k: int) -> int {
+  match pick(move t).again(k) {
+    x: Sub { return 1; }
+    _ { return 2; }
+  }
+}
+fn main() -> int { return call(Sub(), 0); }
+)pkn"),
+      {"29:5: error: 'Sub' is the value of 'Sub ! Base' and a subclass of its "
+       "error 'Base' in this instance, and the template's types do not say "
+       "which this arm takes: write '! x: Sub' if it takes the error"});
+}
+
+TEST(ErrorResult, TheInstanceAdviceNamesTheValueWhereTheTemplateTiesIt) {
+  // The value half, `x: T`, takes the value in every instance only where
+  // the template's types make the value a `T`'s: a call through a generic
+  // trait's bound (`t.make(k)` with `T is Mk<U>`), or a template's call on
+  // a `T` (ErrorResult.AnInstancesSubclassArmKeepsItsTemplatesSide).  A
+  // value the template writes through `Self`, or a call whose value comes
+  // from an argument that is no `T` (`pick(move t, Sub(), k)`), gets only
+  // the mark, which compiles applied.
+  auto program = [](const std::string &self, const std::string &picked,
+                    const std::string &made) {
+    std::string text = R"pkn(fn mk<T>(t: T, k: int) -> T ! Base {
+  if k == 0 { return t; }
+  raise Sub();
+}
+fn pick<U, V>(u: U, v: V, k: int) -> V ! Base {
+  if k == 0 { return v; }
+  raise Sub();
+}
+class Hold<T> {
+  r: T ! Base;
+  view fn side(o: Self) -> int {
+    match o.r {
+      SELF { return 1; }
+      _ { return 2; }
+    }
+  }
+}
+impl Hold<T> { fn __init__(r: T ! Base) { self.r = move r; } }
+fn chosen<T>(t: T, k: int) -> int {
+  match pick(move t, Sub(), k) {
+    PICKED { return 1; }
+    _ { return 2; }
+  }
+}
+trait Mk<U> { view fn make(k: int) -> U ! Base; }
+class W is Mk<Sub>;
+impl W { view fn make(k: int) -> Sub ! Base { raise Sub(); } }
+class I is Mk<int>;
+impl I { view fn make(k: int) -> int ! Base { return 1; } }
+fn made<T is Mk<U>, U>(t: T, k: int) -> int {
+  match t.make(k) {
+    MADE { return 1; }
+    _ { return 2; }
+  }
+}
+fn main() -> int {
+  h = Hold(mk(Sub(), 0));
+  n = h.side(Hold(mk(Sub(), 0))) + chosen(Sub(), 0);
+  return n + made<I, int>(I(), 0) + made<W, Sub>(W(), 0);
+}
+)pkn";
+    text.replace(text.find("SELF"), 4, self);
+    text.replace(text.find("PICKED"), 6, picked);
+    text.replace(text.find("MADE"), 4, made);
+    return text;
+  };
+  const char *subclass = "'Sub' is the value of 'Sub ! Base' and a subclass "
+                         "of its error 'Base' in this instance, and the "
+                         "template's types do not say which this arm takes: ";
+  const SemaResult r = check(program("s: Sub", "x: Sub", "y: Sub"));
+  EXPECT_NE(r.Diagnostics.find(subclass), std::string::npos) << r.Diagnostics;
+  expectErrors(r, {"write '! s: Sub' if it takes the error\n",
+                   "write '! x: Sub' if it takes the error\n",
+                   "write '! y: Sub' if it takes the error, or 'y: U' if it "
+                   "takes the value"});
+  expectOk(check(program("! s: Sub", "! x: Sub", "! y: Sub")));
+  expectOk(check(program("! s: Sub", "! x: Sub", "y: U")));
+  // An `inout` arm on a call is the arm's own error, on either side; an arm
+  // naming the subject's whole result is neither side; a second arm of the
+  // value's type repeats the first's advice, which is given once.
+  expectErrors(check(R"pkn(fn mk<T>(t: T, k: int) -> T ! Base {
+  if k == 0 { return t; }
+  raise Sub();
+}
+fn place<T>(t: T, k: int) -> int {
+  match mk(move t, k) {
+    s: inout Sub { return 1; }
+    _ { return 2; }
+  }
+}
+fn whole<T>(t: T, k: int) -> int {
+  match mk(move t, k) {
+    r: T ! Base { return 1; }
+    _ { return 2; }
+  }
+}
+fn twice<T>(t: T, k: int) -> int {
+  match mk(move t, k) {
+    s: Sub { return 1; }
+    u: Sub { return 2; }
+    _ { return 3; }
+  }
+}
+fn main() -> int { return place(Sub(), 0) + whole(1, 0) + twice(Sub(), 0); }
+)pkn"),
+               {"'inout' arm 's' needs a variable or a field to match on",
+                "'int ! Base' is the whole result, not its value or an error: "
+                "an arm names the value type ('int') or one of its errors",
+                subclass});
+  // Nor where, applied, it would leave another arm nothing at some type
+  // argument: a wildcard after arms that take every error (`s: T`,
+  // `! b: Base`, `_`, at every argument), or an unmarked arm of a type
+  // another argument may make the value (`d: T` before `s: Sub`, at
+  // `T = Sub`).  The mark compiles applied at every argument.
+  auto leftover = [](const std::string &all, const std::string &deep) {
+    std::string text = R"pkn(class Deep extn Sub;
+fn mk<T>(t: T, k: int) -> T ! Base {
+  if k == 0 { return t; }
+  raise Sub();
+}
+fn all<T>(t: T, k: int) -> int {
+  match mk(move t, k) {
+    ALL { return 1; }
+    ! b: Base { return 2; }
+    _ { return 3; }
+  }
+}
+fn deep<T>(t: T, k: int) -> int {
+  match mk(move t, k) {
+    DEEP { return 1; }
+    s: Sub { return 2; }
+    _ { return 3; }
+  }
+}
+fn main() -> int {
+  return all(1, 0) + all(Sub(), 0) + deep(1, 0) + deep(Deep(), 0);
+}
+)pkn";
+    text.replace(text.find("ALL"), 3, all);
+    text.replace(text.find("DEEP"), 4, deep);
+    return text;
+  };
+  expectErrors(check(leftover("s: Sub", "d: Deep")),
+               {"write '! s: Sub' if it takes the error\n",
+                "'Deep' is the value of 'Deep ! Base' and a subclass of its "
+                "error 'Base' in this instance, and the template's types do "
+                "not say which this arm takes: write '! d: Deep' if it takes "
+                "the error\n"});
+  expectOk(check(leftover("! s: Sub", "! d: Deep")));
+  // A template's call whose success is its parameter ties the value where
+  // that parameter is written as ours (`bad<T>(k)`), or inferred from a
+  // result whose value is ours, a generic method's and a generic `static
+  // fn`'s too (`h.pass(mk(move t, k))`): the value half is offered, and
+  // compiles applied.
+  auto tied = [](const std::string &arm) {
+    std::string text = R"pkn(fn mk<T>(t: T, k: int) -> T ! Base {
+  if k == 0 { return t; }
+  raise Sub();
+}
+fn bad<U>(k: int) -> U ! Base { raise Sub(); }
+fn pass<V>(r: V ! Base) -> V ! Base { return move r; }
+class H;
+impl H {
+  view fn pass<V>(r: V ! Base) -> V ! Base { return move r; }
+  static fn hand<V>(r: V ! Base) -> V ! Base { return move r; }
+}
+fn written<T>(t: T, k: int) -> int {
+  match bad<T>(k) {
+    ARM { return 1; }
+    _ { return 2; }
+  }
+}
+fn free<T>(t: T, k: int) -> int {
+  match pass(mk(move t, k)) {
+    ARM { return 1; }
+    _ { return 2; }
+  }
+}
+fn method<T>(t: T, k: int) -> int {
+  h: H = H();
+  match h.pass(mk(move t, k)) {
+    ARM { return 1; }
+    _ { return 2; }
+  }
+}
+fn handed<T>(t: T, k: int) -> int {
+  match H::hand(mk(move t, k)) {
+    ARM { return 1; }
+    _ { return 2; }
+  }
+}
+fn main() -> int {
+  n = written(1, 0) + written(Sub(), 0) + free(1, 0) + free(Sub(), 0);
+  return n + method(1, 0) + method(Sub(), 0) + handed(1, 0) +
+         handed(Sub(), 0);
+}
+)pkn";
+    for (size_t at = text.find("ARM"); at != std::string::npos;
+         at = text.find("ARM"))
+      text.replace(at, 3, arm);
+    return text;
+  };
+  const SemaResult t = check(tied("x: Sub"));
+  EXPECT_FALSE(t.Ok);
+  EXPECT_EQ(t.ErrorCount, 4u) << t.Diagnostics;
+  const std::string both = "write '! x: Sub' if it takes the error, or "
+                           "'x: T' if it takes the value";
+  size_t offered = 0;
+  for (size_t at = t.Diagnostics.find(both); at != std::string::npos;
+       at = t.Diagnostics.find(both, at + both.size()))
+    ++offered;
+  EXPECT_EQ(offered, 4u) << t.Diagnostics;
+  expectOk(check(tied("x: T")));
+  expectOk(check(tied("! x: Sub")));
 }
 
 TEST(ErrorResult, InoutArmsBindEveryCaseOfAResult) {

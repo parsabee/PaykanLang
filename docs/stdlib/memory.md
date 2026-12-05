@@ -5,32 +5,48 @@ is the runtime's (the [containers](collections.md) keep their elements in buffer
 `Box<T>`, one value of a value type held in an object, and [`swap`, `replace` and
 `take`](#moving-values-out-of-places-swap-replace-and-take), which move a value out of a
 field or another place that `move` does not take. A program imports the module with
-`import ::memory;` (or `import ::memory as mem;`). A buffer reports what goes wrong as an [`::error`](error.md)
-`Status` (in a [`::result`](result.md) `Result` when the operation makes a value), so a
-program that looks at the errors imports `::error` too (`import ::error as err;`).
+`import ::memory;` (or `import ::memory as mem;`). A buffer reports what goes wrong with an
+[error result](../language/20-errors.md): the methods that can fail raise an
+[`::error`](error.md) `Status`, so a program that names the errors imports `::error` too
+(`import ::error as err;`).
 
 ```pkn
 import ::io;
 import ::error as err;
 import ::memory;
 
+// "Ok" when @p r did not fail, or the name of its error's code.
+fn code(r: ! err::Status) -> Str {
+  match r {
+    void { return "Ok"; }
+    e: _ { return err::name(e.code); }
+  }
+}
+
+fn fill(b: inout memory::Buffer<Str>) -> ! err::Status {
+  try b.push("a");
+  try b.push("b");
+  try b.grow(1);                      // slot 2: unset
+  try b.set(0, "A");                  // slot 0 holds "A" now
+}
+
 fn main() -> int {
   b = memory::Buffer<Str>();
-  b.push("a");
-  b.push("b");
-  b.grow(1);                          // slot 2: unset
-  b.set(0, "A");                      // slot 0 holds "A" now
-  io::println(Str(b.len()) + " " + b.at(0) + b.at(1));
-  io::println(err::name(b.set(5, "x").code));
-  match b.copy(2) {
-    s: Ok  { io::println("copy " + s.value); }
-    e: Err { io::println(err::name(e.error.code)); }
+  match fill(b) {
+    void { }
+    e: _ { io::println(e.message()); return 1; }
   }
-  io::println(err::name(b.swap(0, 2).code));
-  io::println(err::name(b.shrink(9).code));
+  io::println(Str(b.len()) + " " + b.at(0) + b.at(1));
+  io::println(code(b.set(5, "x")));
+  match b.copy(2) {
+    s: Str { io::println("copy " + s); }
+    e: _ { io::println(err::name(e.code)); }
+  }
+  io::println(code(b.swap(0, 2)));
+  io::println(code(b.shrink(9)));
   match b.copy(1) {
-    s: Ok  { io::println("copy " + s.value); }
-    e: Err { io::println(err::name(e.error.code)); }
+    s: Str { io::println("copy " + s); }
+    e: _ { io::println(err::name(e.code)); }
   }
   return 0;
 }
@@ -87,14 +103,28 @@ import ::memory;
 
 enum Shape { Named(s: Str), Empty }
 
+// "Ok" when @p r did not fail, or the name of its error's code.
+fn code(r: ! err::Status) -> Str {
+  match r {
+    void { return "Ok"; }
+    e: _ { return err::name(e.code); }
+  }
+}
+
+fn shuffle(shapes: inout memory::Buffer<Shape>) -> ! err::Status {
+  try shapes.grow(2);                 // two unset slots
+  try shapes.set(1, Shape::Empty);
+  io::println(code(shapes.swap(0, 1)));
+  try shapes.set(0, Shape::Named("n"));
+  io::println(code(shapes.swap(0, 1)));
+}
+
 fn main() -> int {
   shapes = memory::Buffer<Shape>();
-  shapes.grow(2);                     // two unset slots
-  shapes.set(1, Shape::Empty);
-  io::println(err::name(shapes.swap(0, 1).code));
-  shapes.set(0, Shape::Named("n"));
-  io::println(err::name(shapes.swap(0, 1).code));
-  io::println(shapes.at(1));
+  match shuffle(shapes) {
+    void { io::println(shapes.at(1)); }
+    e: _ { io::println(e.message()); }
+  }
   return 0;
 }
 ```
@@ -120,22 +150,30 @@ index and count is an `unsigned`.
 
 ```pkn
 import ::io;
+import ::error as err;
 import ::memory as mem;
 
 class Node {
   name: Str;
 }
 
-fn main() -> int {
+fn show() -> ! err::Status {
   let s = "a";
   b = mem::Buffer<Str>();
-  b.push(s.clone());                  // a clone goes in, and s stays
-  b.push("b");
+  try b.push(s.clone());              // a clone goes in, and s stays
+  try b.push("b");
   let c = b.clone();                  // a new buffer: Str is Cloneable
   let last = b.pop();                 // moved out of the last slot
   nodes = mem::Buffer<Node>();
-  nodes.push(Node("n"));
+  try nodes.push(Node("n"));
   io::println(s + " " + b.get(0) + " " + last + " " + Str(c.len()) + " " + nodes.at(0).name);
+}
+
+fn main() -> int {
+  match show() {
+    void { }
+    e: _ { io::println(e.message()); }
+  }
   return 0;
 }
 ```
@@ -146,9 +184,13 @@ Output:
 a a b 2 n
 ```
 
-What can go wrong is reported as an `::error` value, not a panic: the methods that can fail
-return an `err::Status` (or a `res::Result<T, err::Status>`) and leave the buffer unchanged
-when they do.
+What can go wrong is reported as an `::error` error, not a panic: the methods that can fail
+raise an `err::Status` (they return `! err::Status`, or `T ! err::Status` for `copy`) and
+leave the buffer unchanged when they do. A call whose result is not used is an error
+([Rule 2](../language/20-errors.md#rule-2-a-result-is-not-dropped)): a function that
+declares `! err::Status` passes one up with `try`, and a `match` handles it in place
+([Errors](../language/20-errors.md)). In a `parallel for` body, which cannot pass an error
+up, `match b.set(i, v) { _ { } }` drops it in plain view.
 The errors are:
 
 | Code | When |
@@ -163,20 +205,50 @@ checked the index already, as reading a fixed-size array out of bounds does. `at
 slot as a `view` and `get` hands over a clone, as a [container's](collections.md) `at` and
 `get` do; `copy(i)` is the checked read.
 
+A buffer of `err::Status` values, a log of what failed, has a `copy` that returns
+`err::Status ! err::Status`: the status is both the value and the error. A plain arm takes
+the stored status and a `!` arm the error of the read
+([result mode](../language/20-errors.md#matching-a-result-result-mode)):
+
+```pkn
+import ::io;
+import ::error as err;
+import ::memory as mem;
+
+fn main() -> int {
+  log = mem::Buffer<err::Status>();
+  match log.push(err::Status(err::Code::NotFound, "no config")) { _ { } }
+  for i in 0..2 {
+    match log.copy(unsigned(i)) {
+      s: err::Status   { io::println("logged " + s.message()); }
+      ! e: err::Status { io::println("read failed: " + err::name(e.code)); }
+    }
+  }
+  return 0;
+}
+```
+
+Output:
+
+```
+logged no config
+read failed: OutOfRange
+```
+
 | Method | Does | When it fails |
 |--------|------|---------------|
 | `Buffer<T>()` | An empty buffer: no slots, nothing allocated | |
 | `view fn len() -> unsigned` | The number of slots | |
 | `view fn at(i: unsigned) -> view T` | Slot `i` itself, read in place, nothing copied | panics `buffer index <i> out of bounds (len=<n>)`, or `buffer value <i> was never set` for an unset slot |
 | `view fn get(i: unsigned) -> T` | A clone of slot `i`'s value, to keep (Cloneable `T` only) | panics as `at` does |
-| `view fn copy(i: unsigned) -> res::Result<T, err::Status>` | A clone of slot `i`'s value, to keep (Cloneable `T` only) | `OutOfRange`, `NotFound` |
-| `fn set(i: unsigned, v: T) -> err::Status` | Stores `v`, which moves in, in slot `i`, dropping what it held | `OutOfRange` (and `v` is dropped) |
-| `fn push(v: T) -> err::Status` | Adds a slot at the end holding `v`, which moves in | `OutOfMemory` (and `v` is dropped) |
+| `view fn copy(i: unsigned) -> T ! err::Status` | A clone of slot `i`'s value, to keep (Cloneable `T` only) | `OutOfRange`, `NotFound` |
+| `fn set(i: unsigned, v: T) -> ! err::Status` | Stores `v`, which moves in, in slot `i`, dropping what it held | `OutOfRange` (and `v` is dropped) |
+| `fn push(v: T) -> ! err::Status` | Adds a slot at the end holding `v`, which moves in | `OutOfMemory` (and `v` is dropped) |
 | `fn pop() -> T` | Removes the last slot and returns its value, which moves out | panics on an empty buffer (`buffer index 18446744073709551615 out of bounds (len=0)`: the index `len() - 1` wraps) or an unset last slot (`buffer value <i> was never set`) |
-| `fn grow(by: unsigned) -> err::Status` | Adds `by` new slots at the end | `OutOfMemory` |
-| `fn reserve(n: unsigned) -> err::Status` | Makes the buffer at least `n` slots long, adding new slots at the end (a buffer already that long is unchanged) | `OutOfMemory` |
-| `fn shrink(by: unsigned) -> err::Status` | Drops the last `by` slots | `InvalidArgument` |
-| `fn swap(i: unsigned, j: unsigned) -> err::Status` | Exchanges slots `i` and `j`: each value moves to the other's slot | `OutOfRange`, then `NotFound` |
+| `fn grow(by: unsigned) -> ! err::Status` | Adds `by` new slots at the end | `OutOfMemory` |
+| `fn reserve(n: unsigned) -> ! err::Status` | Makes the buffer at least `n` slots long, adding new slots at the end (a buffer already that long is unchanged) | `OutOfMemory` |
+| `fn shrink(by: unsigned) -> ! err::Status` | Drops the last `by` slots | `InvalidArgument` |
+| `fn swap(i: unsigned, j: unsigned) -> ! err::Status` | Exchanges slots `i` and `j`: each value moves to the other's slot | `OutOfRange`, then `NotFound` |
 | `view fn clone() -> Buffer<T>` | A new buffer of clones of the values (Cloneable `T` only) | panics `out of memory: ...` when the slots cannot be allocated |
 
 `reserve(n)` changes `len()`: it is `grow(n - len())` when `n > len()`, not a request for

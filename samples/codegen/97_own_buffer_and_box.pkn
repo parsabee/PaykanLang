@@ -41,7 +41,7 @@ class Box<T> {
 impl Box<T> {
   /// The buffer, one element shorter at each call.
   fn get() -> inout mem::Buffer<T> {
-    let e = self.__data.shrink(1);
+    match self.__data.shrink(1) { _ { } }
     return self.__data;
   }
   view fn value() -> view mem::Buffer<T> { return self.__data; }
@@ -53,9 +53,9 @@ fn main() -> int {
   io::println(total(a) + total(Buffer<Str>(Thing(2))));
 
   xs = mem::Buffer<float>();
-  let e1 = xs.push(1.5);
-  let e2 = xs.push(2.5);
-  let e3 = xs.push(3.5);
+  match xs.push(1.5) { _ { } }
+  match xs.push(2.5) { _ { } }
+  match xs.push(3.5) { _ { } }
   let own: mutable = Box<float>(move xs);
   let n = own.get().len();
   let x = own.get().at(0);
@@ -63,7 +63,7 @@ fn main() -> int {
 
   // The standard library's, beside them: read in place.
   ys = mem::Buffer<float>();
-  let e4 = ys.push(4.5);
+  match ys.push(4.5) { _ { } }
   let boxed: mutable = mem::Box(move ys);
   io::println(Str(boxed.value().at(0)) + " " + Str(boxed.get().len()));
   return 0;

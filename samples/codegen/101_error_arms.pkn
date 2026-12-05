@@ -1,0 +1,99 @@
+// 101 — error arms: `!` before an arm of a result-mode `match`
+// Exercises: an arm marked `!` takes an error (docs/language/
+//            20-errors.md, "Matching a result: result mode"); where one
+//            type is both the value and an error (`Note ! Note`,
+//            `Note ! Note | Gone`) an unmarked arm takes the value and a
+//            `!` arm the error, each written back through `inout`; a
+//            `Buffer<err::Status>`'s `copy` returns a status as value or
+//            error; a template's arm keeps its side in an instance that
+//            makes the two the same.
+// expect-stdout: value note 1
+// expect-stdout: error note 2
+// expect-stdout: gone
+// expect-stdout: note 11 error note 200
+// expect-stdout: logged no config
+// expect-stdout: read failed: OutOfRange
+// expect-stdout: kept 7, raised 5
+import ::io;
+import ::error as err;
+import ::memory as mem;
+
+class Note is Raisable {
+  n: int;
+  view fn message() -> Str { return "note " + Str(self.n); }
+}
+
+impl Note {
+  fn __init__(n: int) { self.n = n; }
+}
+
+class Gone is Raisable {
+  view fn message() -> Str { return "gone"; }
+}
+
+fn make(k: int) -> Note ! Note | Gone {
+  if k == 0 {
+    return Note(1);
+  }
+  if k == 1 {
+    raise Note(2);
+  }
+  raise Gone();
+}
+
+// The value and the error of `Note ! Note` both grow, each in its own arm.
+fn bump(r: inout Note ! Note) {
+  match r {
+    v: inout Note { v = Note(v.n + 10); }
+    ! e: inout Note { e = Note(e.n * 100); }
+  }
+}
+
+fn show(r: view Note ! Note) -> Str {
+  match r {
+    v: Note { return v.message(); }
+    ! e: Note { return "error " + e.message(); }
+  }
+}
+
+// `T` is the value whatever it stands for; the `Note` arm is the error.
+fn keep<T>(r: T ! Note) -> Str {
+  match r {
+    v: T { return "kept " + Str(v); }
+    ! e: Note { return "raised " + Str(e.n); }
+  }
+}
+
+fn main() -> int {
+  for k in 0..3 {
+    match make(k) {
+      v: Note { io::println("value " + v.message()); }
+      ! e: Note { io::println("error " + e.message()); }
+      ! Gone { io::println("gone"); }
+    }
+  }
+  a: mutable Note ! Note = Note(1);
+  b: mutable Note ! Note = fail();
+  bump(a);
+  bump(b);
+  io::println(show(a) + " " + show(b));
+  log = mem::Buffer<err::Status>();
+  match log.push(err::Status(err::Code::NotFound, "no config")) { _ { } }
+  for i in 0..2 {
+    match log.copy(unsigned(i)) {
+      s: err::Status { io::println("logged " + s.message()); }
+      ! e: err::Status { io::println("read failed: " + err::name(e.code)); }
+    }
+  }
+  let good: int ! Note = 7;
+  let bad: int ! Note = failInt();
+  io::println(keep(move good) + ", " + keep(move bad));
+  return 0;
+}
+
+fn fail() -> Note ! Note {
+  raise Note(2);
+}
+fn failInt() -> int ! Note {
+  raise Note(5);
+}

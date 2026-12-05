@@ -48,74 +48,92 @@ struct Handler {
   run: () -> int;
 }
 
+// "Ok" when @p r succeeded, or the name of its error's code.
+fn code(r: ! err::Status) -> Str {
+  match r {
+    void { return "Ok"; }
+    e: _ { return err::name(e.code); }
+  }
+}
+
+// A buffer operation @p r that cannot fail here: it reports one that did.
+fn must(r: ! err::Status) {
+  match r {
+    void { }
+    e: _ { io::println("unexpected: " + e.message()); }
+  }
+}
+
 // What swapping slot `i` with itself gives: "set", or the error's name.
 // swap() is not a `view fn`, so the buffer is passed `inout`.
 fn probe<T>(b: inout memory::Buffer<T>, i: int) -> Str {
-  let e = b.swap(unsigned(i), unsigned(i));
-  return if e.code == err::Code::Ok then "set" else err::name(e.code);
+  match b.swap(unsigned(i), unsigned(i)) {
+    void { return "set"; }
+    e: _ { return err::name(e.code); }
+  }
 }
 
 fn main() -> int {
   shapes = memory::Buffer<Shape>();
-  shapes.grow(3);
-  shapes.set(1, Shape::Empty);
+  must(shapes.grow(3));
+  must(shapes.set(1, Shape::Empty));
   io::println("Shape: " + probe(shapes, 0) + " " + probe(shapes, 1) + " "
-      + err::name(shapes.swap(0, 1).code));
+      + code(shapes.swap(0, 1)));
   io::println("Shape: " + probe(shapes, 0) + " " + probe(shapes, 1));
-  shapes.set(0, Shape::Named("n"));
-  io::println("Shape: " + err::name(shapes.swap(0, 1).code) + " "
+  must(shapes.set(0, Shape::Named("n")));
+  io::println("Shape: " + code(shapes.swap(0, 1)) + " "
       + shapes.at(0).toString() + " " + shapes.at(1).toString());
 
   let s: shared = "abc";
   fns = memory::Buffer<() -> int>();
-  fns.grow(2);
-  fns.set(1, fn() => s.len());
+  must(fns.grow(2));
+  must(fns.set(1, fn() => s.len()));
   io::println("fn: " + probe(fns, 0) + " " + probe(fns, 1) + " "
-      + err::name(fns.swap(0, 1).code) + " " + Str(fns.at(1)()));
-  fns.set(0, fn() => 4);
-  io::println("fn: " + err::name(fns.swap(1, 0).code) + " " + Str(fns.at(0)())
-      + " " + Str(fns.at(1)()));
+      + code(fns.swap(0, 1)) + " " + Str(fns.at(1)()));
+  must(fns.set(0, fn() => 4));
+  io::println("fn: " + code(fns.swap(1, 0)) + " " + Str(fns.at(0)()) + " "
+      + Str(fns.at(1)()));
 
   handlers = memory::Buffer<Handler>();
-  handlers.grow(1);
+  must(handlers.grow(1));
   let first = probe(handlers, 0);
-  handlers.set(0, Handler(4, fn() => 12));
+  must(handlers.set(0, Handler(4, fn() => 12)));
   io::println("Handler: " + first + " " + probe(handlers, 0) + " "
       + Str(handlers.at(0).run()));
 
   outers = memory::Buffer<Outer>();
-  outers.grow(3);
-  outers.set(1, Outer::Wrap(Inner::Nothing));
-  outers.set(2, Outer::Bare);
+  must(outers.grow(3));
+  must(outers.set(1, Outer::Wrap(Inner::Nothing)));
+  must(outers.set(2, Outer::Bare));
   io::println("Outer: " + probe(outers, 0) + " " + probe(outers, 1) + " "
       + probe(outers, 2) + " " + outers.at(1).toString() + " "
       + outers.at(2).toString());
-  outers.set(0, Outer::Wrap(Inner::Text("t")));
+  must(outers.set(0, Outer::Wrap(Inner::Text("t"))));
   io::println("Outer: " + outers.at(0).toString());
 
   maybes = memory::Buffer<Maybe<Str>>();
-  maybes.grow(2);
-  maybes.set(1, Maybe<Str>::Nada);
+  must(maybes.grow(2));
+  must(maybes.set(1, Maybe<Str>::Nada));
   io::println("Maybe<Str>: " + probe(maybes, 0) + " " + probe(maybes, 1) + " "
       + maybes.at(1).toString());
 
   ints = memory::Buffer<int>();
-  ints.grow(1);
+  must(ints.grow(1));
   io::println("int: " + probe(ints, 0) + " " + Str(ints.at(0)));
 
   options = memory::Buffer<(() -> int)?>();
-  options.grow(1);
+  must(options.grow(1));
   match options.at(0) {
     o: () -> int { io::println("fn?: " + probe(options, 0) + " " + Str(o())); }
     None { io::println("fn?: " + probe(options, 0) + " None"); }
   }
 
   counted = memory::Buffer<Counted>();
-  counted.grow(1);
+  must(counted.grow(1));
   io::println("Counted: " + probe(counted, 0) + " " + counted.at(0).toString());
 
   justs = memory::Buffer<Maybe<int>>();
-  justs.grow(1);
+  must(justs.grow(1));
   io::println("Maybe<int>: " + probe(justs, 0) + " " + justs.at(0).toString());
   return 0;
 }

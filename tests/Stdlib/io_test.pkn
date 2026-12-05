@@ -1,6 +1,5 @@
 import ::io;
 import ::error as err;
-import ::result as res;
 
 // ::io's File: open and write (the file closes where its File is destroyed;
 // a File in a variable is written through an `inout` arm), read back, the error of a write on a file opened for reading (which the
@@ -13,10 +12,18 @@ import ::result as res;
 // one ended.
 
 /// The name of the code of @p r's error, `Ok` when it made a value.
-fn codeOf<T>(r: view res::Result<T, err::Status>) -> Str {
+fn codeOf<T>(r: view T ! err::Status) -> Str {
   match r {
-    v: Ok { return "Ok"; }
-    e: Err { return err::name(e.error.code); }
+    v: T { return "Ok"; }
+    e: _ { return err::name(e.code); }
+  }
+}
+
+/// The name of the code of @p r's error, `Ok` when it did not fail.
+fn wrote(r: ! err::Status) -> Str {
+  match r {
+    void { return "Ok"; }
+    e: _ { return err::name(e.code); }
   }
 }
 
@@ -24,24 +31,23 @@ fn write(path: Str) {
   w = io::open(path, "w");
   io::println(codeOf(w) == "Ok");
   match w {
-    f: inout Ok { io::println(err::name(f.value.write("one\ntwo\n").code)); }
+    f: inout io::File { io::println(wrote(f.write("one\ntwo\n"))); }
     _ { }
   }
 }
 
 fn read(path: Str) {
   match io::open(path, "r") {
-    r: Ok {
-      f = move r.value;
-      io::println(err::name(f.write("x").code));
+    f: io::File {
+      io::println(wrote(f.write("x")));
       a = f.readln();
       io::println(codeOf(a));
       match a {
-        s: Ok { io::print(s.value); }
+        s: Str { io::print(s); }
         _ { }
       }
       match f.read() {
-        s: Ok { io::print(s.value); }
+        s: Str { io::print(s); }
         _ { }
       }
       io::println(codeOf(f.readln()));
@@ -54,10 +60,10 @@ fn read(path: Str) {
 /// Up to 2^40 bytes of the file at @p path: all it holds.
 fn readMost(path: Str) {
   match io::open(path, "r") {
-    r: Ok {
-      match r.value.readbytes(1099511627776) {
-        s: Ok { io::print(s.value); }
-        e: Err { io::println(err::name(e.error.code)); }
+    f: io::File {
+      match f.readbytes(1099511627776) {
+        s: Str { io::print(s); }
+        e: _ { io::println(err::name(e.code)); }
       }
     }
     _ { }
@@ -68,23 +74,27 @@ fn readMost(path: Str) {
 /// opened with the update mode @p mode; then the file read back.
 fn update(path: Str, mode: Str) {
   match io::open(path, "w") {
-    f: Ok { f.value.write("abc\ndef\n"); }
+    f: io::File {
+      match f.write("abc\ndef\n") {
+        void { }
+        e: _ { io::println(err::name(e.code)); }
+      }
+    }
     _ { }
   }
   match io::open(path, mode) {
-    u: Ok {
-      f = move u.value;
-      w1 = err::name(f.write("one\n").code);
+    f: io::File {
+      w1 = wrote(f.write("one\n"));
       r = codeOf(f.read());
-      w2 = err::name(f.write("two\n").code);
+      w2 = wrote(f.write("two\n"));
       io::println(mode + " " + w1 + " " + r + " " + w2);
     }
     _ { }
   }
   match io::open(path, "r") {
-    f: Ok {
-      match f.value.read() {
-        s: Ok { io::print(s.value); }
+    f: io::File {
+      match f.read() {
+        s: Str { io::print(s); }
         _ { }
       }
     }
@@ -101,7 +111,6 @@ fn main() -> int {
   io::println(codeOf(io::open("io_test_nul", "r")));
   io::println(codeOf(io::open("io_test_mode.txt", "w\0x")));
   io::println(codeOf(io::open("io_test_mode.txt", "r")));
-  io::println(err::fromErrno(0).message());
   update("io_test_update.txt", "w+");
   update("io_test_update.txt", "r+");
   update("io_test_update.txt", "a+");

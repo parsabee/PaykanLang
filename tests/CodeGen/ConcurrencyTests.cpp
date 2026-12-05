@@ -1416,8 +1416,8 @@ TEST(Concurrency, NoneIsNotCountedAcrossThreads) {
   auto r = compileAndRun(R"(import ::io;
     async fn reader() -> int {
       match io::open("/dev/null", "r") {
-        o: Ok { for j in 0..200000 { let r = o.value.readln(); } }
-        e: Err { }
+        f: io::File { for j in 0..200000 { let r = f.readln(); } }
+        e: _ { }
       }
       return 0;
     }

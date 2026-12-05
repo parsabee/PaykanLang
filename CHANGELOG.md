@@ -70,12 +70,56 @@ samples/concurrency/README.md.
   ...`). A result is laid out as a tagged union (docs/pir.md, "Results"), and a module's
   interface spells its results and records its named sets (`ERRORS`, docs/design/pkm.md).
   Not yet: enum errors, type parameters in error sets, a fallible `main` and the methods
-  `.or`, `.orElse`, `.isOk` and `.err`; the standard library still returns
-  `res::Result`. **Breaking**: `raise` and `try` are keywords and no longer identifiers.
+  `.or`, `.orElse`, `.isOk` and `.err`. `::io` and `::memory` raise `err::Status` (see
+  Changed). **Breaking**: `raise` and `try` are keywords and no longer identifiers.
   `errors` stays an identifier: it starts a declaration only at a module's top level,
   before a name and `=`. The one expression that parses otherwise, `g(a < b, !c > (d))`,
   is now the generic call `a<b, !c>(d)`, which no valid program wrote (`>` is not defined
   on `bool`).
+- An error arm, marked with `!` (#396; docs/language/20-errors.md, "Matching a result:
+  result mode"). In result mode an arm may start with `!` to say that it takes an error:
+  `! e: NotFound { ... }`, `! NotFound { ... }`, `! e: inout NotFound { ... }`, `! e:
+  FileErrors { ... }`, and the same on an error set's value. The mark is optional on any
+  error arm and needed only where one type is both the success and an error, as in the
+  `err::Status ! err::Status` that `copy` on a `mem::Buffer<err::Status>` returns: there
+  an unmarked arm takes the value and a `!` arm the error, and the two sides are counted
+  apart for exhaustiveness (`the 'match' on 'A ! A' does not handle the error 'A': add a
+  '! A' arm, or an 'e: _' or '_' arm`). A second unmarked arm of that type now advises the
+  mark (`unreachable arm: the 'A' arm above takes the value of 'A ! A': write '! e: A' for
+  the error`) where it said only that an arm could not name it. On a `Sub ! Base`,
+  `! s: Sub` is the exact test of the error's class (a `Sub` raised goes in as a `Base`),
+  and on an `AB ! A | B`, `! e: AB` takes the set's errors. A template's arms keep
+  their side in every instance: an arm written with a type parameter takes the value (an
+  error set names none yet), an unmarked arm of a concrete type takes the error where the
+  template wrote the value with a parameter, the value where no type argument reaches
+  the subject's type (a call of a function that is no template's, or of a template on such
+  values, `b.copy(0)` on a `mem::Buffer<err::Status>` local, an arm's binding written
+  without one, a call of a function value or through a bound, a call on a variable written
+  with the class a type argument is, a literal, an array or a tuple literal's element, a
+  lambda), and an arm whose side no written type tells (as `t.get()` with `t: T`) is an
+  error that offers the mark, or, where the template makes the value a type parameter's and
+  no other arm would take nothing with it, the value named with it (`'e: T'`). An instance reads a variable's annotation by what the
+  template wrote, not by the type it has there, and so an element of a written tuple and a
+  written type argument; a call goes through a bound only on a value the template writes as
+  the bounded parameter (`t.again()`, not `p.0.again()` with `p: (Sub, T)` at `T = Sub`). The same holds where an
+  instance makes the value a strict subclass of an error (`T ! Base` at `T = Sub`), so a
+  template's `s: Sub` arm, the exact test of the error's class, no longer takes the value
+  there. A `!` on a value (`! n: int` on `int ! A`), on a result (`! x: Str ! B`), on `_`,
+  twice, or outside result mode is an error with the fix. An unmarked arm naming a result
+  that is not the value, which named no case and was never taken, is an error too (`'Str !
+  B' is neither the value nor an error of 'A ! A | B': an arm names the value type ('A')
+  or one of its errors`; `'int ! A' is the whole result, ...` for the subject's own type).
+  The AST
+  interchange format marks an error arm with a trailing `(error)` (docs/plugins/ast-format.md),
+  which a module's file carries in its templates; a text or a module without it reads as
+  before. `pkfmt` writes `! e: T {`.
+- `err::check(errno)`, `err::codeOf(errno)` and `err::textOf(errno)` (#396;
+  docs/stdlib/error.md): what a call of C reports as an `errno` becomes an error result.
+  `check` raises an `err::Status` of the errno's code and text, or succeeds for 0
+  (`try err::check(_write(h, s));`); `codeOf` is the errno's `Code` (`Other` for 0) and
+  `textOf` the C library's text for it, to raise a `Status` of one's own. The text of 0,
+  which C spells differently on each platform (`Success`, `Undefined error: 0`), is
+  `Unknown error 0` on every platform.
 - A `lock` block's calls are checked (#368; docs/language/19-concurrency.md, "What a
   `lock` block calls"). A block calls no function that may wait: one that takes a lock,
   runs a `parallel for`, awaits a task or reads input, itself or through the functions it
@@ -380,19 +424,52 @@ samples/concurrency/README.md.
   the samples and the documentation use the new spelling (docs/language/13-generics.md,
   docs/grammar.md).
 - **Breaking:** `::error`'s types are renamed, ahead of the builtin error results (#396):
-  `err::Error` is `err::Status` and `err::ErrorCode` is `err::Code`. Nothing else about them changes: the codes and their order, the
-  fields, `isOk()` and `message()`, and `none()`, `name(code)` and `fromErrno(errno)`, which
-  take and return the new types. The standard library's signatures follow (`io::open`
-  returns a `res::Result<io::File, err::Status>`, `f.write(s)` and `memory::Buffer`'s `set`,
-  `push` and the rest an `err::Status`), and a printed one reads `Status(code: NotFound,
-  msg: No such file or directory)`. The old names are simply unknown, with no message of
+  `err::Error` is `err::Status` and `err::ErrorCode` is `err::Code`. Nothing else about them
+  changes with the rename: the fields, `message()` and `name(code)` take and return the new
+  types (`Code::Ok`, `isOk()`, `none()` and `fromErrno(errno)` are removed, and `Other` is
+  the first code: see Removed). The standard library's signatures follow (they are now
+  error results, `io::File ! err::Status` and `! err::Status`: see the `::io` and
+  `::memory` entry below), and a printed one reads `Status(code: NotFound, msg: No such
+  file or directory)`. The old names are simply unknown, with no message of
   their own. Type names are global across an import graph, so where a program imports
-  `::error`, `::io`, `::memory`, `::collections` or `::result`, neither the program nor a
+  `::error`, `::io`, `::memory` or `::collections`, neither the program nor a
   module it imports can declare its own `Status` or `Code`, as neither could declare an
   `Error` or an `ErrorCode` (docs/stdlib/index.md). A library that declares a `Status` or
   a `Code` and imports nothing compiles, and a program that imports it next to `::io`
   does not (`import of module 'lib::st': struct 'Status' conflicts with a type of the same
   name declared by module '::error'`).
+- **Breaking:** `::io` and `::memory` report a failure as an error result (#396;
+  docs/language/20-errors.md): a function that makes a value and can fail returns
+  `T ! err::Status`, and one that makes none `! err::Status`, in place of a
+  `res::Result<T, err::Status>` or an `err::Status` whose code may be `Ok`. `io::open`
+  returns `io::File ! err::Status`; a `File`'s `readln`, `readbytes` and `read` return
+  `Str ! err::Status` (the end of the input is still the error `EndOfFile`) and `write`
+  `! err::Status`; `memory::Buffer`'s `set`, `reserve`, `grow`, `shrink`, `push` and
+  `swap` return `! err::Status` and `copy` `T ! err::Status`. A program matches the result
+  in result mode (`f: io::File { ... }`, `line: Str { ... }`, `e: err::Status { ... }`),
+  passes it up with `try` from a function that declares the error, or drops it with
+  `match r { _ { } }`; a call whose result is not used is an error (`the result of 'push'
+  ('! Status') is not used: ...`), where the `err::Status` it returned was dropped before.
+  `main` cannot fail, so the samples and the documentation pass errors up to a helper
+  (`fn fill(b: inout mem::Buffer<float>) -> ! err::Status`) and match its result in
+  `main`. The containers of `::collections` still panic when a buffer cannot grow (`out of
+  memory: ...`).
+- A `return` of an error in a function that can fail with it is advised the `raise`
+  (#396; docs/language/20-errors.md, "Conversions"): in a function returning `int !
+  NotFound`, an error leaves only by `raise` and a value only by `return`, and `return
+  NotFound();` there, which said `return value of type 'NotFound' does not match function
+  return type 'int ! NotFound'`, now says `'NotFound' is an error of 'int ! NotFound':
+  raise it, 'raise NotFound();'`. So does a subclass of a member (`(a subclass of
+  'Base')`) and a set value of members (`'A | B' holds an error of ...`), in a function, a
+  method or a lambda; a `=>` body is advised a block (`write the function with a block,
+  'fn f() -> int ! NotFound { raise NotFound(); }'`). A borrow (a call's `view` or
+  `inout` result too) or a field, which `raise` cannot take as written, is advised a copy
+  (`raise a copy of it, 'raise e.clone();'`) or, when its type is not Cloneable, a new
+  error. A borrow of what the function owns is ended instead: a `match` binding of a
+  local or by-value parameter is advised `match move` (`'e' borrows from 'r'; match with
+  'match move r' and raise it, 'raise e;'`) where nothing uses the subject after the
+  `match`, and an element of such a tuple is taken out (`'e, _ = move p; raise e;'`). An
+  error the result does not declare is still a type mismatch.
 - The wording of the ownership and concurrency diagnostics is settled (#368). The table of
   docs/design/concurrency.md, "Diagnostics", is rewritten from what the compiler prints:
   each situation of the design that the language has, with its messages, 176 of them
@@ -798,6 +875,16 @@ samples/concurrency/README.md.
 
 ### Fixed
 
+- A `match` on a result in a generic function whose type-parameter arm is given an
+  optional (`v: T` with `T` = `Str?`, on a `T ! E`) was rejected: `'Str' is not an error of
+  'Str? ! Status'`. The arm takes the success whole, `Str?`, as a type-parameter arm does
+  on a plain value of an optional type.
+- A function that raises or tries, or is given a result, was taken by the lowering's
+  analysis of what a call may let go of (docs/pir.md) to do anything: a read of a field
+  across a call of it was copied and counted, where the same function returning an
+  `err::Status` was not. A `raise` and a `try` are read as what they evaluate, a result
+  reaches what its success and its errors reach, and one dropped lets go of what they
+  hold, so a container's methods over a buffer read its state in place again.
 - The error for an instance of a generic class that extends a class sent to another thread
   had no file, line or source text (`error: class 'Button<shared Handler>' extends
   'Widget', which is sent to another thread: ...`). It is reported at the class's template,
@@ -1201,6 +1288,28 @@ wrote into the cell, which then aborted the next `lock`. All three are now `'c' 
 
 ### Removed
 
+- **Breaking:** the module `::result` (#396): `Result<T, E>`, `ok` and `fail`, with
+  docs/stdlib/result.md. A function that can fail returns an error result in its place,
+  `T ! E` (docs/language/20-errors.md), as the standard library's functions now do:
+  `return v;` makes the success `res::ok(v)` made, `raise e;` the failure of
+  `res::fail(e)`, and a `match` takes the result apart by type (`n: int { ... } e:
+  err::Status { ... }`) where it had the arms `Ok` and `Err`. A program that wants the
+  enum declares its own (docs/language/07-enums.md, "Generic Enums"). `import ::result`
+  is now `system module '::result' not found (tried ...)`, and the next build of a tree
+  that staged the module's `.pkm` removes it, as `cmake --install` does over an installed
+  library of the same version. The install owns `<prefix>/lib/paykan/stdlib/<version>/`
+  and removes every `.pkm` there that is not one of the library's modules, so a
+  program's own modules belong next to its sources or in a `--module-path` directory
+  (docs/stdlib/index.md, "Where the Library Is").
+- **Breaking:** `err::Code::Ok`, `err::none()`, `Status.isOk()` and `err::fromErrno(errno)`
+  (#396; docs/stdlib/error.md). Every `Code` is an error: a function succeeds by not
+  failing, so one that returned `err::none()` declares `-> ! err::Status` and returns, and
+  its caller matches `void` where it tested `isOk()`. `fromErrno(n)` is `try
+  err::check(n);` where `n` may be 0, and `raise err::Status(err::codeOf(n),
+  err::textOf(n));` where the call failed. `Other` is now the first code, its zero value,
+  so the codes' ordinals change: errno 0, an errno with no code of its own and a `Code`
+  never set (a new `mem::Buffer<err::Code>` slot) are all `Other`. The runtime's
+  `PAYKAN_ERROR_OK` is gone, and `PAYKAN_ERROR_OTHER` is 0.
 - `List<T>.copy()`: `clone()` copies a list whose elements are Cloneable.
 - The `mov` keyword, reserved since 0.2.0 removed it: `mov` is an ordinary identifier now, and
   the explicit transfer is `move` (docs/language/19-concurrency.md, "`move`: an explicit transfer").

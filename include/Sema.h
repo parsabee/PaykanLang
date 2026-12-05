@@ -3277,11 +3277,33 @@ private:
   /// visitReturnStmt's rule 1 for a returned result whose set is larger:
   /// true when it reported one.
   bool reportReturnedSet(const ast::ReturnStmt *node, ast::Type *valTy);
+  /// visitReturnStmt's advice for an error of the function's result
+  /// returned as a value (an error leaves only by `raise`): true when it
+  /// reported one.
+  bool reportReturnedError(const ast::ReturnStmt *node, ast::Type *valTy);
+  /// The subject, as written, of the `match` whose arm binds @p binding as
+  /// a borrow, where `match move` on it would compile as it stands: a
+  /// variable the function owns, which nothing uses after the `match` or in
+  /// its arms and which is not moved again by a loop around it; "" otherwise.
+  std::string movableMatchSubject(const std::string &binding);
+  /// The declaration from @p from up to the `=>` before @p value, as
+  /// written, without the `=>`; "" when the source is not at hand.
+  std::string textBeforeArrow(ast::SourceLocation from,
+                              ast::SourceLocation value) const;
   /// A call through a bound (docs/language/20-errors.md, "Generic code"): in an
   /// instance's body, a method call @p e of type @p ty whose receiver's type is
   /// the argument of a type parameter bounded by a trait with that method has
   /// the requirement's result, which the implementation's converts to.
   ast::Type *throughBound(ast::Expr *e, ast::Type *ty);
+  /// The requirement a method call @p call of an instance's body is made
+  /// through (throughBound), its trait's name in @p trait; null where the
+  /// receiver's type is no bounded type argument with that method.  With
+  /// @p written, only where the template writes the receiver's type as that
+  /// type parameter (typeIsParam): a receiver it writes otherwise calls its
+  /// own method in the template, whatever its type in this instance.
+  const ast::FuncDecl *boundRequirement(const ast::MethodCallExpr *call,
+                                        std::string *trait,
+                                        bool written = false) const;
   /// How rule 1 names the source of a covered expression: `'parseInt'`.
   std::string errorSource(const ast::Expr *e) const;
   /// The source a set value bound by `e: _` came from (its match's subject's
@@ -3305,6 +3327,183 @@ private:
                              bool native);
   /// The result-mode match: a subject of a result or a set value.
   bool checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy);
+  /// What a template wrote for a result's success, as an instance reads it
+  /// to give an arm the side its template gives it where the instance makes
+  /// the arm's type both the value and an error (docs/language/20-errors.md,
+  /// "Generic code"): with one of its type parameters (`r: T ! E`), without
+  /// one (`r: Status ! E`), or not known (`T` bound to a result, a value
+  /// no written type says).
+  enum class WrittenSuccess : uint8_t { Unknown, Concrete, Param };
+  /// The success of the result annotation @p annotation, as written (of a
+  /// function type, its result's).
+  WrittenSuccess writtenSuccessOf(const ast::Type *annotation) const;
+  /// The success of the result @p e, as its declaration writes it: a
+  /// parameter's, a local's (an inferred one's initializer's) or a match
+  /// arm binding's (an `e: _`'s subject's), a field's of `self`, a call's
+  /// (of a function value, its variable's), a call through a bound's (the
+  /// trait's: Param where it names `Self`), a lambda's, an element's of a
+  /// tuple literal or a local one initialized.  Param only where the
+  /// parameter is the one of the template being checked: a callee's or
+  /// another value's is not known.  Concrete also where no type argument
+  /// reaches the value's type (asWritten).
+  WrittenSuccess writtenSuccessSide(const ast::Expr *e) const;
+  /// Whether the type of @p e, in an instance's code, is the same in every
+  /// instance of its template: built from written types that name none of
+  /// its type parameters (WrittenDecls), through locals, fields, calls of
+  /// functions that are no template's (named, or as values) and methods
+  /// that are none, calls of templates whose arguments are (their type
+  /// arguments inferred from these), literals, operators, and lambdas whose
+  /// parameters and result are.  A value reached through a type argument
+  /// (`t.get()` with `t: T`) is not, whatever its type.
+  bool asWritten(const ast::Expr *e) const;
+  /// Whether the type @p ty spells one of the instance's type arguments
+  /// (a written type made with a type parameter does); a null @p ty is
+  /// taken to.
+  bool spellsInstanceArg(const ast::Type *ty) const;
+  /// By varKey: the locals written with a type and the parameters of an
+  /// instance's code, with that type (read when a match asks).
+  std::unordered_map<std::string, const ast::Type *> VarAnnotation;
+  /// By varKey: the inferred locals whose type is the same in every
+  /// instance (asWritten), read from their initializers.
+  std::unordered_set<std::string> VarAsWritten;
+  /// Whether the class or struct of @p e's type, in an instance's code, is
+  /// the template's choice, its type arguments aside: `self`, a value
+  /// asWritten, or a local or a parameter written with it (`r: Holder<T>`,
+  /// not `t: T`).  Its fields and methods are then the ones the template
+  /// names.
+  bool headWritten(const ast::Expr *e) const;
+  /// By varKey: the inferred locals headWritten.
+  std::unordered_set<std::string> VarHeadWritten;
+  /// Whether @p e is a parameter or a local written with a type, or an
+  /// element of a tuple or an array one is (`p.0`, `xs[i].1`), none of
+  /// them a type argument: its type is a part of the written type.
+  bool partOfWritten(const ast::Expr *e) const;
+  /// Whether the type @p ty, a qualifier and an optional aside, is one of
+  /// the instance's type arguments.
+  bool isInstanceArg(const ast::Type *ty) const;
+  /// The spellings of the current instance's type arguments, and what
+  /// spellsInstanceArg and isInstanceArg found of each type asked about.
+  struct InstanceSpellings {
+    std::vector<ast::Type *> Args;
+    bool Made = false;
+    std::vector<std::string> Whole; // a qualifier aside
+    std::vector<std::string> Bare;  // a qualifier and an optional aside
+    std::unordered_map<const ast::Type *, bool> Spells;
+    std::unordered_map<const ast::Type *, bool> IsArg;
+  };
+  mutable InstanceSpellings Spellings;
+  const InstanceSpellings &instanceSpellings() const;
+  /// Record what the local @p name, declared here with the annotation
+  /// @p annotation (or none, with the initializer @p init), writes for its
+  /// result's success: in an instance's code only.
+  /// @p written is what its template wrote with a type parameter in the
+  /// annotation (WrittenDecls), null where that is not known.
+  void noteWrittenSuccess(const std::string &name, const ast::Type *annotation,
+                          const ast::Expr *init,
+                          const ast::WrittenDecl *written = nullptr);
+  /// What the template of a copy's declaration @p decl wrote with a type
+  /// parameter in its annotation (WrittenDecls): null where not known.
+  const ast::WrittenDecl *writtenDecl(const void *decl) const;
+  /// The same for a match arm's type: its record, or, with none, by
+  /// MatchArm::writtenWithParam (null where it names a type parameter).
+  const ast::WrittenDecl *writtenArm(const ast::MatchArm *arm) const;
+  /// By varKey: the same for the parameters and the locals written with a
+  /// type of an instance's code (VarAnnotation), where it is known.
+  std::unordered_map<std::string, ast::WrittenDecl> VarWritten;
+  /// By "Type.field": the same for the fields of an instance, and of a
+  /// class or struct that is none (which names no type parameter).
+  std::unordered_map<std::string, ast::WrittenDecl> FieldWritten;
+  /// Note what the field @p field of @p owner (@p instance: of an
+  /// instance) writes with a type parameter (FieldWritten).
+  void noteFieldWritten(const std::string &owner, const ast::VarDecl *field,
+                        bool instance);
+  /// Whether the annotation of the variable @p key (VarAnnotation) names a
+  /// type parameter of the template, and whether it is one: by
+  /// VarWritten, or else by its spelling (spellsInstanceArg,
+  /// isInstanceArg).
+  bool annotationNamesParam(const std::string &key) const;
+  bool annotationIsParam(const std::string &key) const;
+  /// The type parameter the template writes @p e's type as, a qualifier
+  /// and an optional aside: a variable's annotation (`t: T`, `move t`), an
+  /// element's or a field's (`p.1` with `p: (S, T)`, `self.t`), an inferred
+  /// local's initializer's, or a call of a template of this module whose
+  /// result is its parameter, inferred from an argument of one
+  /// (`id(move t)`); null where none.
+  const std::string *typeIsParam(const ast::Expr *e) const;
+  /// By varKey: the inferred locals typeIsParam a type parameter, read from
+  /// their initializers (interned names).
+  std::unordered_map<std::string, const std::string *> VarHeadParam;
+  /// By varKey: what the elements of a tuple literal an inferred local was
+  /// initialized with write, as a record's parts: an element asWritten
+  /// names no type parameter, and its Head is its typeIsParam.
+  std::unordered_map<std::string, ast::WrittenDecl> VarElementWritten;
+  /// Note what the variable @p name a destructuring declares here writes,
+  /// the element @p index of @p value (writtenPart): its type parameter
+  /// (VarHeadParam), or that its class is the template's (VarHeadWritten),
+  /// and that it names none (VarAsWritten).
+  void noteDestructured(const std::string &name, const ast::Expr *value,
+                        size_t index);
+  /// What the template writes for @p e, a variable or a part of one, its
+  /// elements and the fields of values whose class it writes (`p.0`,
+  /// `xs[i].1`, `self.h`, `self.b.t`): the record of the variable's
+  /// annotation (VarWritten, VarElementWritten), then of each field
+  /// (FieldWritten), followed down the elements as far as it writes them,
+  /// with @p whole set where that is to @p e itself; null where none is.
+  const ast::WrittenDecl *writtenPart(const ast::Expr *e,
+                                      bool *whole = nullptr) const;
+  /// The type parameter the template's types make the success of the
+  /// result @p e a value of, in every instance (a call of a template, a
+  /// generic method or a generic `static fn` whose success is its
+  /// parameter, written as ours or inferred from a value of ours or from a
+  /// result tied so; a call through a generic trait's bound; an inferred
+  /// local or an `e: _` binding of one): null where none does, or it is not
+  /// known.
+  const std::string *successTiedTo(const ast::Expr *e) const;
+  /// By varKey: the inferred locals and `e: _` bindings successTiedTo a
+  /// type parameter, read from their initializers (interned names).
+  std::unordered_map<std::string, const std::string *> VarSuccessTied;
+  /// By lambda of an instance's code: those whose type is the same in
+  /// every instance (asWritten), found when it is checked, in its scope.
+  std::unordered_set<const ast::LambdaExpr *> LambdasAsWritten;
+  /// By varKey: what a parameter, a local or a match arm's binding of an
+  /// instance's code writes for its result's success (noteWrittenSuccess);
+  /// for a function value, its result's, read by a call of it.
+  std::unordered_map<std::string, WrittenSuccess> VarWrittenSuccess;
+  /// By "Type.field": what a field of an instance writes for its result's
+  /// success.
+  std::unordered_map<std::string, WrittenSuccess> FieldWrittenSuccess;
+  /// By function: what its result's success is written as (a call's side).
+  std::unordered_map<std::string, WrittenSuccess> FunctionWrittenSuccess;
+  /// By method: the same.
+  std::unordered_map<const ast::MethodDecl *, WrittenSuccess>
+      MethodWrittenSuccess;
+  /// By function: the same, noted before its result is resolved.
+  std::unordered_map<const ast::FuncDecl *, WrittenSuccess>
+      ResultWrittenSuccess;
+  /// By parameter: the same, noted before its annotation is resolved.
+  std::unordered_map<const ast::Param *, WrittenSuccess> ParamWrittenSuccess;
+  /// By lambda: what its written result type writes for its success.
+  std::unordered_map<const ast::LambdaExpr *, WrittenSuccess>
+      LambdaWrittenSuccess;
+  /// By varKey: the inferred locals a tuple literal initialized, what each
+  /// element writes for its result's success (an element's type is its
+  /// initializer's).
+  std::unordered_map<std::string, std::vector<WrittenSuccess>> VarElementSides;
+  /// Note @p p's annotation, before it is resolved (ParamWrittenSuccess).
+  void noteParamWrittenSuccess(const ast::Param &p);
+  /// @p p, just declared in an instance's code: what it writes for its
+  /// result's success (VarWrittenSuccess).
+  void declareParamWrittenSuccess(const ast::Param &p);
+  /// Whether each arm of the result-mode @p node on @p subjectTy that names
+  /// the value's type, unmarked, takes the error, where that type is an
+  /// error too or a strict subclass of one: in an instance, the side its
+  /// template gives it.  An arm whose side the template's types do not
+  /// give is reported, and false is returned.
+  bool instanceArmSides(ast::MatchStmt *node, ast::Type *subjectTy,
+                        std::vector<bool> &errorSide);
+  /// The one type parameter of the template being instantiated whose
+  /// argument is @p ty, a qualifier aside; null where none or two are.
+  const std::string *paramBoundTo(const ast::Type *ty) const;
 
   /// The pending `e: _` arms' binding types (rule 3 reads whether one may
   /// hold the success), by binding variable key.
@@ -4300,6 +4499,9 @@ private:
   /// Which type parameters the type arguments written in the copies of
   /// the instantiations name (ASTCloner::recordTypeArgs).
   ast::WrittenTypeArgMap WrittenTypeArgs;
+  /// What the type annotations of the copies' declarations write with
+  /// their templates' type parameters (ASTCloner::recordWrittenDecls).
+  ast::WrittenDeclMap WrittenDecls;
   /// The call whose owner type's arguments (CallExpr::getOwnerTypeArgs,
   /// #353) an instantiation is being requested with: writtenArgParams
   /// reads that list's record for it, and the function's own otherwise.
@@ -4575,7 +4777,7 @@ private:
   /// (`Tmpl<...>(...)` by default).  The type parameters the arguments
   /// leave open are taken from @p expected, the type the call's value flows
   /// into, matched against the template's result type @p resultPattern
-  /// (`r: Result<int, Status> = ok(1)` gives `ok`'s `E`).  The arguments
+  /// (`p: (int, Str?) = paired(1)` gives `paired`'s `U`).  The arguments
   /// @p argExprs, when given, are those the types are of: a cell of an
   /// array one gives as its handle goes to a parameter that is a cell
   /// (checkArrayCellArg).

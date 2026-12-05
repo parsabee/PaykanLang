@@ -18,7 +18,7 @@ namespace {
 Templates sample() {
   Templates t;
   t.File = "lib/gen.pkn";
-  t.Uses = {"::result", "lib::util"};
+  t.Uses = {"::memory", "lib::util"};
   t.Impls = {{Templates::OwnerKind::Class, 0},
              {Templates::OwnerKind::Struct, 1},
              {Templates::OwnerKind::Class, 0},

@@ -476,7 +476,12 @@ fn main() -> int {
 // that gives an `atomic` place's handle).  A move on the right comes after
 // what the left read.
 TEST(Move, EqualityChecksItsOperandsInTheOrderTheyRun) {
-  auto r = semaCheck(R"(import ::result as res;
+  // An imported generic function whose `E` comes from the other operand.
+  const std::string result =
+      std::string(kResultModule) +
+      "fn ok<T, E>(value: T) -> Result<T, E> { return Result::Ok(move value); "
+      "}\n";
+  auto r = semaCheckBeside({{"result.pkn", result}}, R"(import result as res;
 import ::error as err;
 class Job {
   n: int;

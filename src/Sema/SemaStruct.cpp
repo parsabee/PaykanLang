@@ -245,6 +245,12 @@ bool Sema::populateStructType(ast::StructDecl *sd, ast::StructType *st) {
   bool selfHeld = false; // a field holding the struct was reported
   for (auto *field : sd->getFields()) {
     const TypeContext context({"field '", field->getName(), "' in ", what});
+    // What it writes for a result's success (Sema::writtenSuccessSide).
+    if (const WrittenSuccess w = writtenSuccessOf(field->getType());
+        w != WrittenSuccess::Unknown)
+      FieldWrittenSuccess[sd->getName() + "." + field->getName()] = w;
+    // And what it writes with a type parameter (asWritten).
+    noteFieldWritten(sd->getName(), field, tmpl != nullptr);
     if (!fieldNames.insert(field->getName()).second) {
       error(field->getLocation(),
             "duplicate field '" + field->getName() + "' in " + what);
@@ -646,6 +652,7 @@ ast::StructType *Sema::instantiateStruct(const std::string &name,
     subst[*tmpl->getTypeParams()[i]] = args[i];
   ast::ASTCloner cloner(Ctx, std::move(subst), nullptr, origin != nullptr);
   cloner.recordTypeArgs(WrittenTypeArgs, tmpl->getTypeParams(), instName);
+  cloner.recordWrittenDecls(WrittenDecls);
   ast::StructDecl *clone = cloner.cloneStructDecl(tmpl, instName);
   const InstantiationFrame request = frameAt(instName, loc);
   const size_t late = LateImpls.size();
@@ -834,6 +841,7 @@ ast::EnumType *Sema::instantiateEnum(const std::string &name,
     subst[*tmpl->getTypeParams()[i]] = args[i];
   ast::ASTCloner cloner(Ctx, std::move(subst), nullptr, origin != nullptr);
   cloner.recordTypeArgs(WrittenTypeArgs, tmpl->getTypeParams(), instName);
+  cloner.recordWrittenDecls(WrittenDecls);
   ast::EnumDecl *clone = cloner.cloneEnumDecl(tmpl, instName);
 
   const InstantiationFrame request = frameAt(instName, loc);
@@ -981,6 +989,7 @@ bool Sema::visitStructDecl(ast::StructDecl *node) {
       for (size_t i = 0; i < method->getParams().size(); ++i) {
         const ast::Param &p = method->getParams()[i];
         CurrentScope->declare(p.getName(), paramTys[i]);
+        declareParamWrittenSuccess(p);
         ast::Qualifier q = p.Qual;
         // (a shared form, a template argument\'s, is its own: #368)
         if (p.Mode == ast::ParamMode::Inout && q.Form == ast::QualForm::Unique)

@@ -575,6 +575,12 @@ bool Sema::populateClassType(ast::ClassDecl *cd, ast::ClassType *ct) {
   // -- fields --
   StringSet fieldNames;
   for (auto *field : cd->getFields()) {
+    // What it writes for a result's success (Sema::writtenSuccessSide).
+    if (const WrittenSuccess w = writtenSuccessOf(field->getType());
+        w != WrittenSuccess::Unknown)
+      FieldWrittenSuccess[cd->getName() + "." + field->getName()] = w;
+    // And what it writes with a type parameter (asWritten).
+    noteFieldWritten(cd->getName(), field, info != nullptr);
     if (!fieldNames.insert(field->getName()).second) {
       error(field->getLocation(), "duplicate field '" + field->getName() +
                                       "' in class '" + cd->getName() + "'");
@@ -958,6 +964,7 @@ ast::MethodDecl *Sema::declareMethod(ast::FuncDecl *method, ast::Type *owner,
         return nullptr;
       p.Qual = q;
     }
+    noteParamWrittenSuccess(p);
     p.ParamType = pty;
     paramTys.push_back(pty);
   }
@@ -1110,6 +1117,9 @@ ast::MethodDecl *Sema::declareMethod(ast::FuncDecl *method, ast::Type *owner,
   mdecl->setResultWrittenPlain(
       ast::isa<ast::FallibleType>(ast::stripOptional(retTy)) &&
       PlainWrittenResults.count(method));
+  if (auto w = ResultWrittenSuccess.find(method);
+      w != ResultWrittenSuccess.end())
+    MethodWrittenSuccess[mdecl] = w->second;
   return mdecl;
 }
 
@@ -1735,6 +1745,7 @@ ast::ImplDecl *Sema::cloneImplFor(ast::ImplDecl *im,
     s[*im->getTypeParams()[i]] = args[i];
   ast::ASTCloner c(Ctx, std::move(s), nullptr, foreign);
   c.recordTypeArgs(WrittenTypeArgs, im->getTypeParams(), instName);
+  c.recordWrittenDecls(WrittenDecls);
   ast::ImplDecl *copy = c.cloneImplDecl(im, instName);
   ImplCopyOf[copy] = im;
   ImplsByClass[instName].push_back(copy);
@@ -1949,6 +1960,7 @@ bool Sema::visitClassDecl(ast::ClassDecl *node) {
       for (size_t i = 0; i < method->getParams().size(); ++i) {
         const ast::Param &p = method->getParams()[i];
         CurrentScope->declare(p.getName(), paramTys[i]);
+        declareParamWrittenSuccess(p);
         ast::Qualifier q = p.Qual;
         // (a shared form, a template argument\'s, is its own: #368)
         if (p.Mode == ast::ParamMode::Inout && q.Form == ast::QualForm::Unique)
@@ -2686,6 +2698,7 @@ Sema::instantiateMember(const FoundMethodTemplate &found,
   // (Its written type arguments are followed by its own parameters, which
   // are what its name is measured by: argumentNestings.)
   cloner.recordTypeArgs(WrittenTypeArgs, tmpl->getTypeParams(), instName);
+  cloner.recordWrittenDecls(WrittenDecls);
   ast::FuncDecl *clone =
       cloner.cloneFuncDecl(tmpl, isStatic ? instName : memberName);
   MemberInstanceOf[clone] = found.T;
@@ -2867,8 +2880,8 @@ std::string Sema::typeInstanceName(const std::string &templateName,
                                    const std::vector<ast::Type *> &args) const {
   std::string name = instantiationName(templateName, args);
   // A stand-in of the archetype check may ask for an instance named like
-  // one of the module's function instances (`res::Result<int, int>` beside
-  // the call `Result<int, int>(1, 2)` of `fn Result<T, E>`), which no
+  // one of the module's function instances (`mem::Box<int>` beside the
+  // call `Box<int>(1)` of `fn Box<T>`), which no
   // instance of the template that asks need be: the check's goes by a name
   // of its own, under a qualifier no source can spell, as its own instances
   // of the functions do (instantiateFunction).  (A type's constructor has
@@ -3163,7 +3176,7 @@ void Sema::reportInstantiationClash(const ast::Decl *tmpl,
   auto site = InstantiationSites.find(instName);
   if (site == InstantiationSites.end() || site->second.Template == tmpl) {
     // A type an import gave the program, an instantiation of a template of
-    // another module (::io's `Result<Str, Status>`, of ::result's).
+    // another module (::collections' `Buffer<Str>`, of ::memory's).
     const char *kind = Ctx.lookupClassType(instName)    ? "class"
                        : Ctx.lookupStructType(instName) ? "struct"
                        : Ctx.lookupEnumType(instName)   ? "enum"
@@ -3382,6 +3395,7 @@ ast::ClassType *Sema::instantiateClass(const std::string &name,
     subst[*tmpl->getTypeParams()[i]] = args[i];
   ast::ASTCloner cloner(Ctx, std::move(subst), nullptr, origin != nullptr);
   cloner.recordTypeArgs(WrittenTypeArgs, tmpl->getTypeParams(), instName);
+  cloner.recordWrittenDecls(WrittenDecls);
   ast::ClassDecl *clone = cloner.cloneClassDecl(tmpl, instName);
   // And its `impl` blocks, each by its own names for the type parameters.
   const InstantiationFrame request = frameAt(instName, loc);
@@ -3665,6 +3679,7 @@ std::string Sema::instantiateFunction(const std::string &name,
     subst[*tmpl->getTypeParams()[i]] = args[i];
   ast::ASTCloner cloner(Ctx, std::move(subst), nullptr, origin != nullptr);
   cloner.recordTypeArgs(WrittenTypeArgs, tmpl->getTypeParams(), instName);
+  cloner.recordWrittenDecls(WrittenDecls);
   ast::FuncDecl *clone = cloner.cloneFuncDecl(tmpl, instName);
   clone->setTypeArgs(args);
   if (tmpl->isNative()) {
@@ -4084,7 +4099,7 @@ bool Sema::inferTypeArgs(const std::string &templateName,
       for (auto &[name, ty] : fromResult) {
         auto [it, fresh] = bindings.try_emplace(name, ty);
         // An argument's plain type takes the form the slot gives it
-        // (#368): `res::ok(n)` into a `Result<mutable Node>`, `Box(Node(1))`
+        // (#368): `wrap(n)` into a `Maybe<mutable Node>`, `Box(Node(1))`
         // into a `Box<shared Node>`; the argument flows into that form.
         if (fresh)
           continue;

@@ -369,7 +369,10 @@ TEST(Poison, UsesOfADeclarationNamedLikeAnImportedTypeAreSilent) {
   auto r = semaCheck("import ::error as err;\n"
                      "class Status { code: int; }\n"
                      "fn f(e: err::Status) -> err::Code => e.code;\n"
-                     "fn main() -> int { x = f(err::none()); return 0; }\n");
+                     "fn main() -> int {\n"
+                     "  x = f(err::Status(err::Code::Other, None));\n"
+                     "  return 0;\n"
+                     "}\n");
   EXPECT_EQ(r.ErrorCount, 1u) << r.Diagnostics;
 }
 

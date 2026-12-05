@@ -2,22 +2,36 @@
 // place (a bounds check and a load per element); ys, the function's own,
 // read in place too and written at the loop's variable (Sema allows no
 // other index) with the memory module's `set`: a call per element, which
-// checks the index and returns an error value.
+// checks the index and returns an error result, dropped with `_ { }` (a
+// `parallel for` body cannot pass it up, and the index is in range).
 //   saxpy_buf <n> <reps>      n elements in each (32M: 512 MB in all)
 import ::io;
+import ::error as err;
 import ::memory as mem;
 import bench;
+
+// Grows @p a and @p ys to @p n elements, i % 7 and 1.
+fn fill(a: inout mem::Buffer<float>, ys: inout mem::Buffer<float>, n: int)
+        -> ! err::Status {
+  try a.grow(unsigned(n));
+  try ys.grow(unsigned(n));
+  for i in 0..n {
+    try a.set(unsigned(i), float(i % 7));
+    try ys.set(unsigned(i), 1.0);
+  }
+}
 
 fn main(args: view Str[]) -> int {
   let n = bench::arg(args, 1, 33554432);
   let reps = bench::arg(args, 2, 3);
   a = mem::Buffer<float>();
   ys = mem::Buffer<float>();
-  let ga = a.grow(unsigned(n));
-  let gy = ys.grow(unsigned(n));
-  for i in 0..n {
-    let ea = a.set(unsigned(i), float(i % 7));
-    let ey = ys.set(unsigned(i), 1.0);
+  match fill(a, ys, n) {
+    void { }
+    e: _ {
+      io::printerrln("saxpy_buf: " + e.message());
+      return 1;
+    }
   }
   let xs: atomic shared = mem::Box(move a);
   let k = 0.5;
@@ -29,7 +43,7 @@ fn main(args: view Str[]) -> int {
     let t0 = bench::now();
     parallel for i in 0..n {
       let u = unsigned(i);
-      let e = ys.set(unsigned(i), k * xs.value().at(u) + ys.at(u));
+      match ys.set(unsigned(i), k * xs.value().at(u) + ys.at(u)) { _ { } }
     }
     let dt = bench::now() - t0;
     total += dt;

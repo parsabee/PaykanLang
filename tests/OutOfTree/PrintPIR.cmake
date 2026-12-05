@@ -55,6 +55,20 @@ if(NOT EXISTS ${prefix}/include/paykan/plugin_api.h)
     message(FATAL_ERROR "the installation has no include/paykan/plugin_api.h")
 endif()
 
+# Installed again over itself, the standard library keeps its modules and
+# loses one it no longer has (a module removed since, as ::result was).
+file(GLOB stdlib_dir LIST_DIRECTORIES true "${prefix}/lib*/paykan/stdlib/*")
+list(LENGTH stdlib_dir n)
+if(NOT n EQUAL 1 OR NOT EXISTS "${stdlib_dir}/error.pkm")
+    message(FATAL_ERROR "the installation has no standard library: '${stdlib_dir}'")
+endif()
+file(WRITE ${stdlib_dir}/removed.pkm "")
+run_step("install again" COMMAND ${CMAKE_COMMAND} --install ${PAYKAN_BUILD_DIR} --prefix ${prefix})
+if(EXISTS ${stdlib_dir}/removed.pkm OR NOT EXISTS ${stdlib_dir}/error.pkm)
+    message(FATAL_ERROR "installing over the standard library kept a removed "
+                        "module or lost one of its own: '${stdlib_dir}'")
+endif()
+
 set(configure_args -G ${GENERATOR} -DCMAKE_PREFIX_PATH=${prefix} -DCMAKE_BUILD_TYPE=Debug)
 foreach(var LLVM_DIR CMAKE_C_COMPILER CMAKE_CXX_COMPILER)
     if(${var})

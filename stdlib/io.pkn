@@ -7,13 +7,14 @@
 // newline after it.
 //
 // A File is an open file: `open(path, mode)` opens one with C's `fopen` (the
-// mode "r", "w", "a", ...) and returns a Result (::result) holding it, or the
-// Status (::error) saying why it could not; `stdin()` is the process's
+// mode "r", "w", "a", ...) and returns it, `-> File ! err::Status`, raising
+// the Status (::error) saying why it could not; `stdin()` is the process's
 // standard input.  A File is a value with one owner: it moves, and the file
 // is closed where the File is destroyed (its `__deinit__`).  Each of its
-// methods reports what went wrong the same way: a write returns its Status
-// (`Ok` when it wrote), a read a Result holding the text read, or its
-// Status, `EndOfFile` when nothing was left to read.  Reading and writing
+// methods reports what went wrong the same way, by raising a Status: a
+// write makes no value (`-> ! err::Status`), and a read returns the text
+// read (`-> Str ! err::Status`), raising `EndOfFile` when nothing was left
+// to read.  Reading and writing
 // change the file (its position, what C has buffered), so they are plain
 // `fn`s: a function that reads a file takes it `inout`.
 //
@@ -22,7 +23,6 @@
 // (Runtime.h, "The standard library's ::io").
 
 import ::error as err;
-import ::result as res;
 
 // -- Printing -----------------------------------------------------------------
 
@@ -62,16 +62,16 @@ native fn _readbytes(file: int, n: int, errno: inout int)
 native fn _read(file: int, errno: inout int) -> Str? = "Paykan_io_read";
 native fn _stdin() -> int = "Paykan_io_stdin";
 
-/// The Result of a read: the @p text read, or the error its @p errno says
+/// The result of a read: the @p text read, or the error its @p errno says
 /// (`EndOfFile` for 0, nothing left to read).
-fn _readResult(text: Str?, errno: int) -> res::Result<Str, err::Status> {
+fn _readResult(text: Str?, errno: int) -> Str ! err::Status {
   match move text {
-    t: Str { return res::ok(move t); }
+    t: Str { return move t; }
     None {
       if errno == 0 {
-        return res::fail(err::Status(err::Code::EndOfFile, None));
+        raise err::Status(err::Code::EndOfFile, None);
       }
-      return res::fail(err::fromErrno(errno));
+      raise err::Status(err::codeOf(errno), err::textOf(errno));
     }
   }
 }
@@ -88,36 +88,36 @@ impl File {
   fn ___init__(handle: int) { self.__handle = handle; }
   /// Closes the file (the process's standard input stays open).
   fn __deinit__()           { _close(self.__handle); }
-  /// Writes @p s to the file: no error, or why it could not.
-  fn write(s: view Str) -> err::Status
-                            { return err::fromErrno(_write(self.__handle, s)); }
+  /// Writes @p s to the file, or raises why it could not.
+  fn write(s: view Str) -> ! err::Status
+                            { try err::check(_write(self.__handle, s)); }
   /// The next line, with its newline when it has one.
-  fn readln() -> res::Result<Str, err::Status> {
+  fn readln() -> Str ! err::Status {
     errno = 0;
     return _readResult(_readln(self.__handle, errno), errno);
   }
   /// Up to @p n bytes (`InvalidArgument` when @p n is not positive).
-  fn readbytes(n: int) -> res::Result<Str, err::Status> {
+  fn readbytes(n: int) -> Str ! err::Status {
     errno = 0;
     return _readResult(_readbytes(self.__handle, n, errno), errno);
   }
   /// The rest of the file.
-  fn read() -> res::Result<Str, err::Status> {
+  fn read() -> Str ! err::Status {
     errno = 0;
     return _readResult(_read(self.__handle, errno), errno);
   }
 }
 
-/// The file at @p path opened with the `fopen` mode @p mode, or the Status
-/// saying why it could not be (`NotFound`, `PermissionDenied`, ..., with C's
-/// text as its message).
-fn open(path: view Str, mode: view Str) -> res::Result<File, err::Status> {
+/// The file at @p path opened with the `fopen` mode @p mode; it raises the
+/// Status saying why it could not be (`NotFound`, `PermissionDenied`, ...,
+/// with C's text as its message).
+fn open(path: view Str, mode: view Str) -> File ! err::Status {
   errno = 0;
   let handle = _open(path, mode, errno);
   if handle == 0 {
-    return res::fail(err::fromErrno(errno));
+    raise err::Status(err::codeOf(errno), err::textOf(errno));
   }
-  return res::ok(File(handle));
+  return File(handle);
 }
 
 /// The process's standard input.  Every call gives a File of its own over

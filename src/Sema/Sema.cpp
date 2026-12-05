@@ -474,6 +474,9 @@ bool Sema::checkAssignable(ast::Type *dst, ast::Type *srcTy, ast::Expr *src) {
   if (auto *at = ast::dyn_cast<ast::AtomicType>(dst);
       at && srcTy && !ast::isa<ast::AtomicType>(srcTy) &&
       isAssignable(at->getInnerType(), srcTy)) {
+    // Checked without its expression: no cell to make.
+    if (!src)
+      return true;
     if (const auto *se = ast::dyn_cast<ast::SubscriptExpr>(src);
         se && se->isAtomicElement()) {
       error(
@@ -514,7 +517,8 @@ bool Sema::checkAssignable(ast::Type *dst, ast::Type *srcTy, ast::Expr *src) {
   // `int` -> `int?` (and `int` -> `float?`): the lowering makes the value
   // the optional's present value.  A fixed-size array into a slice is
   // passed as its address and length.
-  if (ast::wrapsInOptional(dst, srcTy) || ast::dyn_cast<ast::SliceType>(dst))
+  if (src &&
+      (ast::wrapsInOptional(dst, srcTy) || ast::dyn_cast<ast::SliceType>(dst)))
     src->setCoercedType(dst);
   // A result widened, an error into a set value, a set value into a larger
   // one: the lowering rebuilds the destination's carrier from the value.
@@ -1902,9 +1906,13 @@ bool Sema::bindArmName(ast::MatchArm *arm, const ast::Expr *subject,
     taggedTy = qt->getInnerType();
   const auto *taggedFt =
       taggedTy ? ast::dyn_cast<ast::FallibleType>(taggedTy) : nullptr;
-  const bool bindsError = (taggedFt && bindTy != taggedFt->getSuccessType() &&
-                           !ast::isa<ast::FallibleType>(bindTy)) ||
-                          (taggedTy && ast::isa<ast::ErrorSetType>(taggedTy));
+  // (An error of the value's type, `! e: Status` on a `Status ! Status`, is
+  // known by its side: checkResultMatch sets it.)
+  const bool bindsError =
+      (taggedFt &&
+       (arm->takesError() || (bindTy != taggedFt->getSuccessType() &&
+                              !ast::isa<ast::FallibleType>(bindTy)))) ||
+      (taggedTy && ast::isa<ast::ErrorSetType>(taggedTy));
   const ast::Qualifier form =
       bindsError ? ast::Qualifier{} : qualifierOf(subject);
   if (!written.isUnique() && arm->getMode() != ast::ParamMode::Value &&
@@ -2718,6 +2726,17 @@ ast::EnumType *Sema::ExprChecker::genericVariantEnum(
                        "<...> = " + code + names::kQualSep + variant + "')");
     return nullptr;
   }
+  // Named without its call (`Maybe::Just`): a variant with fields is made
+  // with them, as a plain enum's is.
+  if (!argTypes) {
+    std::string fieldNames;
+    for (size_t i = 0; i < fields.size(); ++i)
+      fieldNames += (i ? ", " : "") + fields[i]->getName();
+    S.error(loc, "variant '" + variant + "' of enum '" + shown +
+                     "' has fields: write '" + code + names::kQualSep +
+                     variant + "(" + fieldNames + ")'");
+    return nullptr;
+  }
   auto *call = ast::cast<ast::CallExpr>(node);
   const auto &args = call->getArguments();
   std::vector<ast::Type *> &tys = argTypes->emplace();
@@ -3109,7 +3128,7 @@ Sema::ExprChecker::needsOtherSide(const ast::Expr *e) const {
   }
   if (call->hasOwnerTypeArgs())
     return OtherSide::NotNeeded;
-  // `none()`, `res::ok(1)`: a generic function's type parameters that its
+  // `none()`, `paired(1)`: a generic function's type parameters that its
   // parameters leave open come from the type its result flows into.
   if (auto fn = S.FuncTemplates.find(callee); fn != S.FuncTemplates.end()) {
     std::vector<ast::Type *> paramTypes;
@@ -3155,7 +3174,7 @@ ast::Type *Sema::ExprChecker::visitBinaryExpr(ast::BinaryExpr *node) {
   // with `x: u8` adds two `u8`), so the non-literal operand is typed first,
   // and so is the operand of `==` or `!=` a generic enum's variant or a
   // generic function's call without type arguments takes them from
-  // (`Maybe::Nothing == m`, `res::ok(1) == r`; needsOtherSide).  The left
+  // (`Maybe::Nothing == m`, `none() == s`; needsOtherSide).  The left
   // operand runs first all the same (docs/language/02-basics.md,
   // "Evaluation order"): a literal reads and moves nothing, and the moves
   // of the others are checked in the order they run (`Maybe::Just(move a)
@@ -5259,6 +5278,7 @@ bool Sema::visitDestructureStmt(ast::DestructureStmt *node) {
     auto *owner = CurrentScope->findOwner(name);
     if (!owner) {
       CurrentScope->set(name, elemTy);
+      noteDestructured(name, node->getValue(), i);
       if (ast::Qualifier q = tt->getElemQual(i); !q.isUnique()) {
         q.FromArgument = isArgumentForm(q, elemTy); // a type argument's
         CurrentScope->Quals[name] = q;
@@ -6289,6 +6309,7 @@ bool Sema::visitAssignStmt(ast::AssignStmt *node) {
       return false;
     }
     CurrentScope->set(varName, valTy);
+    noteWrittenSuccess(varName, nullptr, node->getValue());
     DeclLoopDepth[varKey(CurrentScope, varName)] = LoopDepth;
     if (ast::isa<ast::TaskType>(valTy))
       TaskLocals[varKey(CurrentScope, varName)] = node->getLocation();
@@ -6404,8 +6425,10 @@ bool Sema::visitReturnStmt(ast::ReturnStmt *node) {
         !CurrentReturnType ||
         checkAssignable(CurrentReturnType, valTy, node->getReturnValue());
     ImplicitMoveSource = savedImplicit;
-    // A result whose set is larger than the function's (rule 1).
-    if (!assignable && reportReturnedSet(node, valTy))
+    // A result whose set is larger than the function's (rule 1), or one of
+    // its errors, which leaves only by `raise`.
+    if (!assignable &&
+        (reportReturnedSet(node, valTy) || reportReturnedError(node, valTy)))
       return false;
     if (!assignable) {
       if (!diagnoseOptionalNarrowing(node->getLocation(), CurrentReturnType,
@@ -7012,6 +7035,7 @@ bool Sema::declareFunctionSignature(ast::FuncDecl *node) {
       }
       p.Qual = q;
     }
+    noteParamWrittenSuccess(p);
     p.ParamType = ty;
     paramTypes.push_back(ty);
   }
@@ -7077,6 +7101,8 @@ bool Sema::declareFunctionSignature(ast::FuncDecl *node) {
   sig.ResultQual = node->getResultQual();
   sig.ResultWrittenPlain = retTy && ast::isa<ast::FallibleType>(retTy) &&
                            PlainWrittenResults.count(node);
+  if (auto w = ResultWrittenSuccess.find(node); w != ResultWrittenSuccess.end())
+    FunctionWrittenSuccess[node->getName()] = w->second;
   return checkResultDecl(node, /*method=*/false);
 }
 
@@ -7273,6 +7299,7 @@ bool Sema::visitFuncDecl(ast::FuncDecl *node) {
     for (size_t i = 0; i < node->getParams().size(); ++i) {
       const ast::Param &p = node->getParams()[i];
       CurrentScope->declare(p.getName(), paramTypes[i]);
+      declareParamWrittenSuccess(p);
       ast::Qualifier q = p.Qual;
       // (a shared form, a template argument\'s, is its own: #368)
       if (p.Mode == ast::ParamMode::Inout && q.Form == ast::QualForm::Unique)
@@ -7519,6 +7546,9 @@ bool Sema::rejectInferredMethods(ast::TranslationUnit *tu) {
 namespace {} // namespace
 
 bool Sema::visitVarDecl(ast::VarDecl *node) {
+  // The annotation as written, before the canonical type is written back:
+  // what it writes for a result's success (noteWrittenSuccess).
+  const ast::Type *annotation = node->getType();
   // The name must not shadow a type, a function or a reserved name (#126);
   // a function's is poisoned, as in visitAssignStmt.
   if (!checkBinderName(node->getName(), node->getLocation()) ||
@@ -7851,6 +7881,8 @@ bool Sema::visitVarDecl(ast::VarDecl *node) {
   if (!node->getType())
     node->setType(declTy);
   CurrentScope->declare(node->getName(), declTy);
+  noteWrittenSuccess(node->getName(), annotation, node->getInitExpr(),
+                     annotation ? writtenDecl(node) : nullptr);
   CurrentScope->Quals[node->getName()] = qual;
   if (ast::isa<ast::TaskType>(declTy))
     TaskLocals[varKey(CurrentScope, node->getName())] = node->getLocation();
@@ -8350,6 +8382,17 @@ bool Sema::visitMatchStmt(ast::MatchStmt *node) {
   if (ast::isa<ast::FallibleType>(subjectTy) ||
       ast::isa<ast::ErrorSetType>(subjectTy))
     return checkResultMatch(node, subjectTy);
+  // A `!` arm takes an error, which only a result or a set value has.
+  bool unmarked = true;
+  for (const ast::MatchArm *arm : node->getArms())
+    if (arm->hasErrorMark()) {
+      error(arm->getLocation(),
+            "a '!' arm takes an error of a result or an error set; on " +
+                detail::article(typeName(subjectTy)) + " drop the '!'");
+      unmarked = false;
+    }
+  if (!unmarked)
+    return false;
   // `e: _` binds what the arms above leave of a result or a set; any other
   // mode names its cases.
   for (const ast::MatchArm *arm : node->getArms())
@@ -8444,6 +8487,8 @@ bool Sema::visitMatchStmt(ast::MatchStmt *node) {
       // 2. Resolve the arm's type annotation.
       TypeContext what("match arm");
       what.setFunction(enclosingFunction());
+      // The arm's type as its template writes it, the binding's annotation.
+      const ast::Type *annotation = arm->getArmType();
       auto *resolvedArmTy =
           resolveType(arm->getArmType(), arm->getLocation(), what);
       // A qualifier written on the arm's type is the binding's, which must
@@ -8510,6 +8555,9 @@ bool Sema::visitMatchStmt(ast::MatchStmt *node) {
             error(arm->getLocation(),
                   "redeclaration of '" + arm->getBinding() + "' in match arm");
             ok = false;
+          } else {
+            noteWrittenSuccess(arm->getBinding(), annotation, nullptr,
+                               writtenArm(arm));
           }
         }
       }
@@ -8584,6 +8632,8 @@ bool Sema::checkOptionalMatch(ast::MatchStmt *node,
     } else {
       TypeContext what("match arm");
       what.setFunction(enclosingFunction());
+      // The binding's type as its template writes it, its annotation.
+      const ast::Type *annotation = arm->getBindType();
       auto *resolvedArmTy =
           resolveType(arm->getArmType(), arm->getLocation(), what);
       // A qualifier written on the arm's type is the binding's, which must
@@ -8675,6 +8725,9 @@ bool Sema::checkOptionalMatch(ast::MatchStmt *node,
           error(arm->getLocation(),
                 "redeclaration of '" + arm->getBinding() + "' in match arm");
           ok = false;
+        } else {
+          noteWrittenSuccess(arm->getBinding(), annotation, nullptr,
+                             writtenArm(arm));
         }
       }
     }

@@ -248,6 +248,7 @@ ast::Type *Sema::checkLambda(ast::LambdaExpr *node) {
                    ? ast::Qualifier{}
                    : q;
     }
+    noteParamWrittenSuccess(p);
     if (pty)
       p.ParamType = pty;
     else
@@ -270,6 +271,11 @@ ast::Type *Sema::checkLambda(ast::LambdaExpr *node) {
     resultQual = takeQualifier();
     if (!retTy)
       return nullptr;
+    // What it writes for its result's success, before the canonical type
+    // replaces it (Sema::writtenSuccessSide).
+    if (const WrittenSuccess w = writtenSuccessOf(node->getReturnType());
+        w != WrittenSuccess::Unknown && inInstanceCode())
+      LambdaWrittenSuccess[node] = w;
     node->setReturnType(retTy);
   }
   if (!ok)
@@ -334,6 +340,7 @@ ast::Type *Sema::checkLambda(ast::LambdaExpr *node) {
     for (size_t i = 0; i < node->getParams().size(); ++i) {
       const ast::Param &p = node->getParams()[i];
       CurrentScope->declare(p.getName(), paramTys[i]);
+      declareParamWrittenSuccess(p);
       if (p.Mode != ast::ParamMode::Value)
         CurrentScope->Kinds[p.getName()] =
             p.Mode == ast::ParamMode::View ? VarKind::View : VarKind::Inout;
@@ -354,6 +361,30 @@ ast::Type *Sema::checkLambda(ast::LambdaExpr *node) {
       retTy = inferredResult(node);
     if (!retTy)
       bodyOk = false;
+    // Whether its type is the same in every instance (asWritten): its
+    // parameters' and its result's written types name no type parameter,
+    // or, inferred, the value of its one `return` is as written, read here
+    // in its scope.
+    if (bodyOk && inInstanceCode()) {
+      bool fixed =
+          std::all_of(node->getParams().begin(), node->getParams().end(),
+                      [&](const ast::Param &p) {
+                        const ast::WrittenDecl *w = writtenDecl(&p);
+                        return w && !w->NamesParam;
+                      });
+      if (fixed && !inferred && node->getReturnType()) {
+        const ast::WrittenDecl *w = writtenDecl(node);
+        fixed = w && !w->NamesParam;
+      } else if (fixed && inferred) {
+        const auto &stmts = node->getBody()->getStatements();
+        const auto *r = stmts.size() == 1
+                            ? ast::dyn_cast<ast::ReturnStmt>(stmts.front())
+                            : nullptr;
+        fixed = r && r->getReturnValue() && asWritten(r->getReturnValue());
+      }
+      if (fixed)
+        LambdasAsWritten.insert(node);
+    }
     if (bodyOk && !returnsNoValue(retTy) &&
         !detail::blockAlwaysReturns(node->getBody()->getStatements())) {
       error(node->getLocation(),
