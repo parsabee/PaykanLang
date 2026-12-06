@@ -66,9 +66,11 @@ samples/concurrency/README.md.
   it with `!`, and a call through a bound has the trait's signature, on a value the template
   writes as the bounded parameter only: a parameter, an element or a field written so, an
   arm's binding, an `e: _` that holds exactly the value of a result written `S ! A`, an
-  element of a tuple or an array literal's local, a local copied from one (a value
-  written with its class has its own method's, also where that class is the type
-  argument). There are no exceptions: a `raise` and a failing `try` clean up as a `return`
+  element of a tuple or an array literal's local, a local copied from one, and what a call
+  makes of one: a template's, a generic method's or a lambda's result (`id(move s)`,
+  `id<S>(move s)`, `f(move s)` with `f = fn(y: S) -> S { ... }`), a `try`'s success, a
+  requirement's result written `Self` (a value written with its class has its own
+  method's, also where that class is the type argument). There are no exceptions: a `raise` and a failing `try` clean up as a `return`
   does, a failing `try` first releasing what its statement holds, and every task a function
   started is awaited before them
   (`task 't' is not awaited before this 'try', which may pass an error up: ...`). A result

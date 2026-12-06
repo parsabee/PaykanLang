@@ -43,16 +43,21 @@ struct WrittenDecl {
   const std::string *Head = nullptr;
   /// The same for the parts the annotation writes, a qualifier aside: a
   /// tuple's elements (`p: (S, T)`), an array's element, alone
-  /// (`xs: T[]`, with Array set), or a result's success, alone
-  /// (`r: S ! A`, with Result set).  None where it writes none: a type
-  /// parameter whose argument is a tuple has no parts.
+  /// (`xs: T[]`, with Array set), a result's success, alone
+  /// (`r: S ! A`, with Result set), or a function's result, alone
+  /// (`f: fn(S) -> S`, with Function set).  None where it writes none: a
+  /// type parameter whose argument is a tuple has no parts.
   std::vector<WrittenDecl> Parts;
   bool Array = false;
   bool Result = false;
+  bool Function = false;
 };
 /// By declaration of a copy: a parameter (its address in its function's or
 /// lambda's list), a VarDecl (a local or a field) or a MatchArm (its
-/// binding).
+/// binding).  Also by a copy's LambdaExpr, its written result (as a
+/// function type's, Function set), and by a copy's CallExpr or
+/// MethodCallExpr, its written
+/// type arguments (`id<S>(s)`, `h.m<S>(s)`: one part each, no flag set).
 using WrittenDeclMap = std::unordered_map<const void *, WrittenDecl>;
 
 // Clones a generic declaration into a concrete one.
@@ -129,6 +134,13 @@ private:
   /// Record what the annotation @p ty of the declaration @p orig writes,
   /// for its copy @p copy (recordWrittenDecls).
   void noteDecl(const void *copy, const void *orig, const Type *ty);
+  /// Record @p here, what the original @p orig of @p copy writes with this
+  /// substitution's parameters (noteDecl).
+  void noteWritten(const void *copy, const void *orig, WrittenDecl here);
+  /// Record what the written type arguments @p args of the call @p orig
+  /// write, one part each, for its copy @p copy (recordWrittenDecls).
+  void noteCallTypeArgs(const void *copy, const void *orig,
+                        const std::vector<Type *> &args);
   /// The type parameter the annotation @p ty is, a qualifier and an
   /// optional aside: null where it is none.
   const std::string *headParam(const Type *ty);

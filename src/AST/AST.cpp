@@ -535,6 +535,11 @@ WrittenDecl ASTCloner::describe(const Type *ty) {
     w.Result = true;
     return w;
   }
+  if (const auto *fnt = bare ? dyn_cast<FunctionType>(bare) : nullptr) {
+    w.Parts.push_back(describe(fnt->getReturnType()));
+    w.Function = true;
+    return w;
+  }
   const Type *element = nullptr;
   if (const auto *at = bare ? dyn_cast<ArrayType>(bare) : nullptr)
     element = at->getElementType();
@@ -557,7 +562,7 @@ void keepWritten(WrittenDecl &w, const WrittenDecl &here) {
   if (!w.Head)
     w.Head = here.Head;
   if (w.Array == here.Array && w.Result == here.Result &&
-      w.Parts.size() == here.Parts.size())
+      w.Function == here.Function && w.Parts.size() == here.Parts.size())
     for (size_t i = 0; i < w.Parts.size(); ++i)
       keepWritten(w.Parts[i], here.Parts[i]);
 }
@@ -565,12 +570,18 @@ void keepWritten(WrittenDecl &w, const WrittenDecl &here) {
 
 void ASTCloner::noteDecl(const void *copy, const void *orig, const Type *ty) {
   // A declaration with no annotation takes its type elsewhere.
-  if (!Decls || !ty)
+  if (!Decls || !ty || (Subst.empty() && !Decls->count(orig)))
+    return;
+  noteWritten(copy, orig, describe(ty));
+}
+
+void ASTCloner::noteWritten(const void *copy, const void *orig,
+                            WrittenDecl here) {
+  if (!Decls)
     return;
   auto it = Decls->find(orig);
   if (it == Decls->end() && Subst.empty())
     return;
-  WrittenDecl here = describe(ty);
   if (it == Decls->end()) {
     (*Decls)[copy] = std::move(here);
     return;
@@ -578,6 +589,16 @@ void ASTCloner::noteDecl(const void *copy, const void *orig, const Type *ty) {
   WrittenDecl w = it->second;
   keepWritten(w, here);
   (*Decls)[copy] = std::move(w);
+}
+
+void ASTCloner::noteCallTypeArgs(const void *copy, const void *orig,
+                                 const std::vector<Type *> &args) {
+  if (!Decls || args.empty() || (Subst.empty() && !Decls->count(orig)))
+    return;
+  WrittenDecl written;
+  for (const Type *t : args)
+    written.Parts.push_back(describe(t));
+  noteWritten(copy, orig, std::move(written));
 }
 
 void ASTCloner::noteTypeArgs(const ASTNode *node,
@@ -789,6 +810,7 @@ Expr *ASTCloner::cloneLink(Expr *link, Expr *operand) {
                                           cloneArgs(m->getArguments()),
                                           std::move(typeArgs));
     noteTypeArgs(copy, m->getTypeArgs());
+    noteCallTypeArgs(copy, m, m->getTypeArgs());
     return copy;
   }
   case ASTNode::NK_MemberAccessExpr:
@@ -864,6 +886,7 @@ Expr *ASTCloner::cloneExpr(Expr *e) {
         std::move(typeArgs), std::move(ownerArgs));
     noteTypeArgs(copy, c->getTypeArgs());
     noteTypeArgs(copy, c->getOwnerTypeArgs(), /*owner=*/true);
+    noteCallTypeArgs(copy, c, c->getTypeArgs());
     return copy;
   }
   case ASTNode::NK_TernaryExpr: {
@@ -916,6 +939,12 @@ Expr *ASTCloner::cloneExpr(Expr *e) {
     for (size_t i = 0; i < l->getParams().size(); ++i)
       noteDecl(&copy->getParams()[i], &l->getParams()[i],
                l->getParams()[i].ParamType);
+    if (Decls && l->getReturnType()) {
+      WrittenDecl result;
+      result.Parts.push_back(describe(l->getReturnType()));
+      result.Function = true;
+      noteWritten(copy, l, std::move(result));
+    }
     return copy;
   }
   default:

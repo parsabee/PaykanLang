@@ -2455,6 +2455,86 @@ fn main() -> int {
             "wide A, wide A, wide A, wide A, wide A, wide A, own A, own A\n");
 }
 
+TEST(ErrorResultCodeGen, AValueACallMakesCallsThroughTheBound) {
+  // At `S = G`, a value a call makes from one written `S` has the trait's
+  // `Str ! A | Base`, into which `G`'s `Str ! A` converts: a `try` of a
+  // result written `S ! A`, a template's result with the type argument
+  // written `S` or by its inferred result, a lambda's result written `S`
+  // or inferred, a generic method's and a generic `static fn`'s, an
+  // `e: _` on a template's result made from a result written `S ! A`, a
+  // requirement's result written `Self`, and `clone()` with `S is
+  // Cloneable`.  A lambda's result written `G` has `G`'s own.
+  EXPECT_EQ(run(R"pkn(trait Source { view fn read(k: int) -> Str ! A | Base; }
+trait Dup { view fn dup() -> Self; }
+class G;
+impl Source for G {
+  view fn read(k: int) -> Str ! A {
+    if k == 1 { raise A(); }
+    return "g";
+  }
+}
+impl Dup for G { view fn dup() -> G { return G(); } }
+impl Cloneable for G { view fn clone() -> G { return G(); } }
+class Hd;
+impl Hd {
+  view fn idm<U>(u: U) -> U { return u; }
+  static fn sid<U>(u: U) -> U { return u; }
+}
+fn id<U>(u: U) -> U { return u; }
+fn idi<U>(u: U) => u;
+fn wrap<U>(u: U) -> U ! A { return u; }
+fn wide(r: view Str ! A | Base) -> Str {
+  match r {
+    v: Str { return "value " + v; }
+    ! a: A { return "wide A"; }
+    ! b: Base { return "wide Base"; }
+  }
+}
+fn narrow(r: view Str ! A) -> Str {
+  match r {
+    v: Str { return "value " + v; }
+    ! a: A { return "own A"; }
+  }
+}
+fn made<S is Source & Dup & Cloneable>(r: S ! A, a1: S, a2: S, a3: S, a4: S,
+                                       a5: S, a6: S, a7: S, r2: S ! A,
+                                       k: int) -> Str ! A {
+  t = try move r;
+  out = wide(t.read(k)) + ", " + wide((try wrap(move a1)).read(k));
+  out = out + ", " + wide(id<S>(move a2).read(k));
+  out = out + ", " + wide(idi(move a3).read(k));
+  f = fn(z: S) -> S { return z; };
+  h = fn(z: S) => z;
+  out = out + ", " + wide(f(move a4).read(k)) + ", " + wide(h(move a5).read(k));
+  out = out + ", " + wide(Hd().idm(move a6).read(k));
+  out = out + ", " + wide(Hd::sid(move a7).read(k));
+  match id(move r2) {
+    ! ea: A { }
+    e: _ {
+      out = out + ", " + wide(e.read(k)) + ", " + wide(e.dup().read(k));
+      out = out + ", " + wide(e.clone().read(k));
+    }
+  }
+  m = fn(z: G) -> G { return z; };
+  return out + ", " + narrow(m(G()).read(k));
+}
+fn main() -> int {
+  for k in 0..2 {
+    match made(G(), G(), G(), G(), G(), G(), G(), G(), G(), k) {
+      s: Str { io::println(s); }
+      ! a: A { io::println("A"); }
+    }
+  }
+  return 0;
+}
+)pkn",
+                "values calls make through a bound"),
+            "value g, value g, value g, value g, value g, value g, value g, "
+            "value g, value g, value g, value g, value g\n"
+            "wide A, wide A, wide A, wide A, wide A, wide A, wide A, wide A, "
+            "wide A, wide A, wide A, own A\n");
+}
+
 TEST(ErrorResultCodeGen, AnErrorMovedOutOfAMatchOrATupleIsRaised) {
   // The advice for a borrow returned into a result, applied: `match move`
   // owns the subject's error and raises it, and destructuring takes an

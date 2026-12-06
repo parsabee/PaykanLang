@@ -737,23 +737,9 @@ std::string Sema::errorSource(const ast::Expr *e) const {
   return "'" + placeText(e) + "'";
 }
 
-const ast::FuncDecl *Sema::boundRequirement(const ast::MethodCallExpr *call,
-                                            std::string *trait) const {
-  ast::Type *recv = call->getReceiver()->getResolvedType();
-  if (!recv || InstantiatingTemplates.empty() || !CurrentInstanceArgs)
-    return nullptr;
-  // Only on positive evidence: a receiver the template writes as the
-  // bounded parameter.  Another (`s` with `s: S`, `p.0` with `p: (S, T)`,
-  // `self`) calls its own method in the template, whatever its type is in
-  // this instance.
-  const std::string *head = typeIsParam(call->getReceiver());
-  if (!head)
-    return nullptr;
-  if (auto *qt = ast::dyn_cast<ast::QualifiedType>(recv))
-    recv = qt->getInnerType();
+void Sema::instanceParamBounds(const std::vector<const std::string *> *&params,
+                               const ast::TypeParamBounds *&bounds) const {
   const ast::Decl *tmpl = InstantiatingTemplates.back().Template;
-  const std::vector<const std::string *> *params = nullptr;
-  const ast::TypeParamBounds *bounds = nullptr;
   if (const auto *fd = ast::dyn_cast<ast::FuncDecl>(tmpl)) {
     params = &fd->getTypeParams();
     bounds = &fd->getTypeParamBounds();
@@ -764,30 +750,64 @@ const ast::FuncDecl *Sema::boundRequirement(const ast::MethodCallExpr *call,
     params = &sd->getTypeParams();
     bounds = &sd->getTypeParamBounds();
   }
+}
+
+const ast::FuncDecl *
+Sema::boundRequirement(const ast::MethodCallExpr *call, std::string *trait,
+                       const std::string **receiverHead) const {
+  ast::Type *recv = call->getReceiver()->getResolvedType();
+  if (!recv || InstantiatingTemplates.empty() || !CurrentInstanceArgs)
+    return nullptr;
+  if (auto *qt = ast::dyn_cast<ast::QualifiedType>(recv))
+    recv = qt->getInnerType();
+  const std::vector<const std::string *> *params = nullptr;
+  const ast::TypeParamBounds *bounds = nullptr;
+  instanceParamBounds(params, bounds);
   if (!params || !bounds)
     return nullptr;
+  // The type parameters whose argument is the receiver's type and whose
+  // bound requires the method, with the requirement: first, so that the
+  // receiver is read only where it may matter (a chain of other calls
+  // reads none of its receivers).
+  struct Candidate {
+    const std::string *Param;
+    const ast::FuncDecl *Req;
+    const std::string *Trait;
+  };
+  std::vector<Candidate> candidates;
   const std::vector<ast::Type *> &args = *CurrentInstanceArgs;
   for (size_t i = 0;
        i < params->size() && i < args.size() && i < bounds->size(); ++i) {
     ast::Type *arg = args[i];
     if (auto *qt = ast::dyn_cast<ast::QualifiedType>(arg))
       arg = qt->getInnerType();
-    if (arg != recv || *(*params)[i] != *head)
+    if (arg != recv)
       continue;
     for (const ast::Type *bound : (*bounds)[i]) {
       auto t = Traits.find(traitAnnotationName(bound));
       if (t == Traits.end() || t->second.IsBuiltin ||
           !t->second.Decl->getTypeParams().empty())
         continue;
-      for (const ast::FuncDecl *req : t->second.Decl->getMethods()) {
-        if (req->getName() != call->getMethodName())
-          continue;
-        if (trait)
-          *trait = t->first;
-        return req;
-      }
+      for (const ast::FuncDecl *req : t->second.Decl->getMethods())
+        if (req->getName() == call->getMethodName())
+          candidates.push_back({(*params)[i], req, &t->first});
     }
   }
+  if (candidates.empty())
+    return nullptr;
+  // Only on positive evidence: a receiver the template writes as the
+  // bounded parameter.  Another (`s` with `s: S`, `p.0` with `p: (S, T)`,
+  // `self`) calls its own method in the template, whatever its type is in
+  // this instance.
+  const std::string *head = typeIsParam(call->getReceiver());
+  if (receiverHead)
+    *receiverHead = head;
+  for (const Candidate &c : candidates)
+    if (head && *c.Param == *head) {
+      if (trait)
+        *trait = *c.Trait;
+      return c.Req;
+    }
   return nullptr;
 }
 
@@ -1767,7 +1787,7 @@ void Sema::noteDestructured(const std::string &name, const ast::Expr *value,
   VarHeadWritten.erase(key);
   VarElementWritten.erase(key);
   const ast::WrittenDecl w = valueWritten(value);
-  if (w.Array || w.Result || index >= w.Parts.size())
+  if (w.Array || w.Result || w.Function || index >= w.Parts.size())
     return;
   const ast::WrittenDecl &part = w.Parts[index];
   if (!part.Parts.empty())
@@ -1988,9 +2008,9 @@ const ast::WrittenDecl *Sema::writtenPart(const ast::Expr *e,
     if (!w)
       return nullptr;
     const auto *t = ast::dyn_cast<ast::TupleIndexExpr>(*at);
-    const bool down =
-        t ? !w->Array && !w->Result && t->getIndex() < w->Parts.size()
-          : w->Array && w->Parts.size() == 1;
+    const bool down = t ? !w->Array && !w->Result && !w->Function &&
+                              t->getIndex() < w->Parts.size()
+                        : w->Array && w->Parts.size() == 1;
     if (!down) {
       // The rest is a part of what this writes, unless a field is.
       if (std::any_of(at + 1, links.rend(), [](const ast::Expr *link) {
@@ -2008,43 +2028,227 @@ const ast::WrittenDecl *Sema::writtenPart(const ast::Expr *e,
   return w;
 }
 
-const std::string *Sema::templateCallParam(const ast::CallExpr *c,
-                                           bool success) const {
+namespace {
+/// A type annotation @p ty without its qualifier.
+const ast::Type *unqualified(const ast::Type *ty) {
+  if (const auto *qt = ty ? ast::dyn_cast<ast::QualifiedType>(ty) : nullptr)
+    return qt->getInnerType();
+  return ty;
+}
+
+/// Which of @p params the annotation @p ty is (a qualifier and an optional
+/// aside): null where none.
+const std::string *paramNamed(const ast::Type *ty,
+                              const std::vector<const std::string *> &params) {
+  ty = unqualified(ty);
+  if (const auto *ot = ty ? ast::dyn_cast<ast::OptionalType>(ty) : nullptr)
+    ty = ot->getInnerType();
+  const auto *ct = ty ? ast::dyn_cast<ast::ClassType>(ty) : nullptr;
+  if (!ct)
+    return nullptr;
+  auto it = std::find_if(params.begin(), params.end(),
+                         [&](const auto *p) { return *p == ct->getName(); });
+  return it == params.end() ? nullptr : *it;
+}
+
+using WrittenBindings = std::unordered_map<std::string, ast::WrittenDecl>;
+
+/// Bind each of @p params the annotation @p ty writes to what @p w, the
+/// record of the value given for it, writes there, where it is not bound
+/// already.
+void bindWritten(const ast::Type *ty, const ast::WrittenDecl &w,
+                 const std::vector<const std::string *> &params,
+                 WrittenBindings &out) {
+  if (const std::string *p = paramNamed(ty, params)) {
+    if (w.Head || !w.Parts.empty())
+      out.try_emplace(*p, w);
+    return;
+  }
+  ty = unqualified(ty);
+  if (const auto *tt = ty ? ast::dyn_cast<ast::TupleType>(ty) : nullptr) {
+    const std::vector<ast::Type *> &elements = tt->getElementTypes();
+    if (!w.Array && !w.Result && !w.Function &&
+        w.Parts.size() == elements.size())
+      for (size_t i = 0; i < elements.size(); ++i)
+        bindWritten(elements[i], w.Parts[i], params, out);
+    return;
+  }
+  const ast::Type *part = nullptr;
+  bool fits = false;
+  if (const auto *ft = ty ? ast::dyn_cast<ast::FallibleType>(ty) : nullptr) {
+    part = ft->getSuccessType();
+    fits = w.Result;
+  } else if (const auto *at =
+                 ty ? ast::dyn_cast<ast::ArrayType>(ty) : nullptr) {
+    part = at->getElementType();
+    fits = w.Array;
+  } else if (const auto *xt =
+                 ty ? ast::dyn_cast<ast::FixedArrayType>(ty) : nullptr) {
+    part = xt->getElementType();
+    fits = w.Array;
+  } else if (const auto *fnt =
+                 ty ? ast::dyn_cast<ast::FunctionType>(ty) : nullptr) {
+    part = fnt->getReturnType();
+    fits = w.Function;
+  }
+  if (part && fits && w.Parts.size() == 1)
+    bindWritten(part, w.Parts.front(), params, out);
+}
+
+/// What the annotation @p ty writes, each of @p params as @p bound says.
+ast::WrittenDecl substWritten(const ast::Type *ty,
+                              const std::vector<const std::string *> &params,
+                              const WrittenBindings &bound) {
+  ast::WrittenDecl w;
+  if (const std::string *p = paramNamed(ty, params)) {
+    auto it = bound.find(*p);
+    if (it == bound.end())
+      return w;
+    // `U?` holds what `U` does: its type parameter, not its parts.
+    if (ast::isa<ast::OptionalType>(unqualified(ty)))
+      w.Head = it->second.Head;
+    else
+      w = it->second;
+    return w;
+  }
+  ty = unqualified(ty);
+  if (const auto *tt = ty ? ast::dyn_cast<ast::TupleType>(ty) : nullptr) {
+    for (const ast::Type *e : tt->getElementTypes())
+      w.Parts.push_back(substWritten(e, params, bound));
+    return w;
+  }
+  const ast::Type *part = nullptr;
+  if (const auto *ft = ty ? ast::dyn_cast<ast::FallibleType>(ty) : nullptr) {
+    part = ft->getSuccessType();
+    w.Result = true;
+  } else if (const auto *at =
+                 ty ? ast::dyn_cast<ast::ArrayType>(ty) : nullptr) {
+    part = at->getElementType();
+    w.Array = true;
+  } else if (const auto *xt =
+                 ty ? ast::dyn_cast<ast::FixedArrayType>(ty) : nullptr) {
+    part = xt->getElementType();
+    w.Array = true;
+  } else if (const auto *fnt =
+                 ty ? ast::dyn_cast<ast::FunctionType>(ty) : nullptr) {
+    part = fnt->getReturnType();
+    w.Function = true;
+  }
+  if (part)
+    w.Parts.push_back(substWritten(part, params, bound));
+  return w;
+}
+} // namespace
+
+ast::WrittenDecl
+Sema::genericCallWritten(const ast::FuncDecl *fd, const ast::Expr *call,
+                         const std::vector<ast::Expr *> &args) const {
+  const std::vector<const std::string *> &tps = fd->getTypeParams();
+  const std::vector<ast::Param> &params = fd->getParams();
+  // The result as written, or as the one `return` of an inferred one
+  // writes it where that is a parameter (`=> u`, `=> move u`).
+  const ast::Type *result = fd->getReturnType();
+  if (!result && fd->hasInferredResult() && fd->getBody() &&
+      fd->getBody()->getStatements().size() == 1)
+    if (const auto *r = ast::dyn_cast<ast::ReturnStmt>(
+            fd->getBody()->getStatements().front()))
+      if (const ast::Expr *v = unmoved(r->getReturnValue());
+          const auto *id = v ? ast::dyn_cast<ast::Identifier>(v) : nullptr)
+        for (const ast::Param &p : params)
+          if (p.getName() == id->getName())
+            result = p.ParamType;
+  if (!result)
+    return {};
+  WrittenBindings bound;
+  // A type argument written binds its parameter (`id<S>(s)`), as the
+  // template's copy of the call records it.
+  if (const ast::WrittenDecl *written = writtenDecl(call))
+    for (size_t i = 0; i < written->Parts.size() && i < tps.size(); ++i)
+      bound.emplace(*tps[i], written->Parts[i]);
+  for (size_t i = 0; i < params.size() && i < args.size(); ++i)
+    if (params[i].ParamType)
+      bindWritten(params[i].ParamType, valueWritten(args[i]), tps, bound);
+  return substWritten(result, tps, bound);
+}
+
+ast::WrittenDecl Sema::templateCallWritten(const ast::CallExpr *c) const {
   const std::string &name = c->getCalleeName();
   const size_t open = name.find('<');
-  if (c->calleeIsValue() || c->hasTypeArgs() || c->hasOwnerTypeArgs() ||
-      open == std::string::npos)
-    return nullptr;
-  auto t = FuncTemplates.find(name.substr(0, open));
-  if (t == FuncTemplates.end())
-    return nullptr;
-  auto plainParam = [](const ast::Type *ty) -> const std::string * {
-    if (const auto *qt = ty ? ast::dyn_cast<ast::QualifiedType>(ty) : nullptr)
-      ty = qt->getInnerType();
-    const auto *ct = ty ? ast::dyn_cast<ast::ClassType>(ty) : nullptr;
-    return ct ? &ct->getName() : nullptr;
-  };
-  const ast::FuncDecl *fd = t->second;
-  const ast::Type *written = fd->getReturnType();
-  if (success) {
-    const auto *ft =
-        written ? ast::dyn_cast<ast::FallibleType>(written) : nullptr;
-    written = ft ? ft->getSuccessType() : nullptr;
+  if (c->calleeIsValue() || c->hasOwnerTypeArgs() || open == std::string::npos)
+    return {};
+  if (auto t = FuncTemplates.find(name.substr(0, open));
+      t != FuncTemplates.end())
+    return genericCallWritten(t->second, c, c->getArguments());
+  // A generic `static fn` (`Own::sid(move s)`): its instance's template.
+  if (auto m = MemberInstantiations.find(name);
+      m != MemberInstantiations.end() && m->second.Fn)
+    if (auto t = MemberInstanceOf.find(m->second.Fn);
+        t != MemberInstanceOf.end() && t->second.Fn)
+      return genericCallWritten(t->second.Fn, c, c->getArguments());
+  return {};
+}
+
+ast::WrittenDecl Sema::methodCallWritten(const ast::MethodCallExpr *m) const {
+  // The method's own name: an instance's is `m<G>`.
+  const std::string &name = m->getMethodName();
+  const std::string method = name.substr(0, name.find('<'));
+  // The receiver's type parameter, where it was read (once: a chain of
+  // calls reads its receivers in turn).
+  const std::string *head = nullptr;
+  if (const ast::FuncDecl *req = boundRequirement(m, nullptr, &head)) {
+    // `Self` is the receiver's type parameter.
+    static const std::string self(names::kSelfType);
+    const std::vector<const std::string *> selfParam{&self};
+    WrittenBindings bound;
+    bound[self].Head = head;
+    return substWritten(req->getReturnType(), selfParam, bound);
   }
-  const std::string *result = plainParam(written);
-  const std::vector<const std::string *> &tps = fd->getTypeParams();
-  if (!result ||
-      std::none_of(tps.begin(), tps.end(),
-                   [&](const std::string *p) { return *p == *result; }))
-    return nullptr;
-  const std::vector<ast::Param> &params = fd->getParams();
-  const std::vector<ast::Expr *> &args = c->getArguments();
-  for (size_t i = 0; i < params.size() && i < args.size(); ++i)
-    if (const std::string *p = plainParam(params[i].ParamType);
-        p && *p == *result)
-      if (const std::string *ours = typeIsParam(args[i]))
-        return ours;
-  return nullptr;
+  // `s.clone()` with `S is Cloneable` (or Copyable, which implies it) is
+  // an `S` too: the built-in trait's `view fn clone() -> Self`.
+  if (method == "clone" && m->getArguments().empty()) {
+    if (!head)
+      head = typeIsParam(m->getReceiver());
+    if (head &&
+        paramBoundBy(*head, {names::kTraitCloneable, names::kTraitCopyable})) {
+      ast::WrittenDecl w;
+      w.Head = head;
+      return w;
+    }
+  }
+  auto owner = MethodTemplates.find(ownerOf(m->getReceiver()));
+  if (owner == MethodTemplates.end())
+    return {};
+  auto mt = owner->second.find(method);
+  if (mt == owner->second.end() || !mt->second.Fn)
+    return {};
+  return genericCallWritten(mt->second.Fn, m, m->getArguments());
+}
+
+bool Sema::paramBoundBy(const std::string &param,
+                        std::initializer_list<const char *> traits) const {
+  if (InstantiatingTemplates.empty())
+    return false;
+  const std::vector<const std::string *> *params = nullptr;
+  const ast::TypeParamBounds *bounds = nullptr;
+  instanceParamBounds(params, bounds);
+  for (size_t i = 0;
+       params && bounds && i < params->size() && i < bounds->size(); ++i)
+    if (*(*params)[i] == param)
+      for (const ast::Type *bound : (*bounds)[i])
+        for (const char *trait : traits)
+          if (traitAnnotationName(bound) == trait)
+            return true;
+  return false;
+}
+
+const ast::WrittenDecl *Sema::varWritten(const std::string &name) const {
+  const std::string key = varKey(name);
+  if (VarAnnotation.count(key)) {
+    auto it = VarWritten.find(key);
+    return it == VarWritten.end() ? nullptr : &it->second;
+  }
+  auto it = VarElementWritten.find(key);
+  return it == VarElementWritten.end() ? nullptr : &it->second;
 }
 
 const std::string *Sema::typeIsParam(const ast::Expr *e) const {
@@ -2054,17 +2258,13 @@ const std::string *Sema::typeIsParam(const ast::Expr *e) const {
     auto it = VarHeadParam.find(varKey(id->getName()));
     return it == VarHeadParam.end() ? nullptr : it->second;
   }
-  // A conditional whose branches are both one.
-  if (const auto *t = ast::dyn_cast<ast::TernaryExpr>(e)) {
-    const std::string *yes = typeIsParam(t->getTrueExpr());
-    const std::string *no = yes ? typeIsParam(t->getFalseExpr()) : nullptr;
-    return no && *no == *yes ? yes : nullptr;
-  }
-  // A call of a template of this module whose result is its type parameter
-  // `U` (`fn id<U>(u: U) -> U`), inferred: an argument of a parameter
-  // written `U` makes it, if that argument is one of ours.
-  if (const auto *c = ast::dyn_cast<ast::CallExpr>(e))
-    return templateCallParam(c, /*success=*/false);
+  // A conditional whose branches are both one, a call that makes one
+  // (`id(move s)`, `id<S>(move s)`, `f(move s)` with `f: fn(S) -> S`), the
+  // success of a `try` of a result whose success is one (`try move r`).
+  if (ast::isa<ast::TernaryExpr>(e) || ast::isa<ast::CallExpr>(e) ||
+      ast::isa<ast::CallValueExpr>(e) || ast::isa<ast::MethodCallExpr>(e) ||
+      ast::isa<ast::TryExpr>(e))
+    return valueWritten(e).Head;
   bool whole = false;
   const ast::WrittenDecl *w = writtenPart(e, &whole);
   return w && whole ? w->Head : nullptr;
@@ -2074,7 +2274,7 @@ namespace {
 /// Whether @p a and @p b write the same.
 bool sameWritten(const ast::WrittenDecl &a, const ast::WrittenDecl &b) {
   if (a.Head != b.Head || a.Array != b.Array || a.Result != b.Result ||
-      a.Parts.size() != b.Parts.size())
+      a.Function != b.Function || a.Parts.size() != b.Parts.size())
     return false;
   for (size_t i = 0; i < a.Parts.size(); ++i)
     if (!sameWritten(a.Parts[i], b.Parts[i]))
@@ -2107,16 +2307,48 @@ ast::WrittenDecl Sema::valueWritten(const ast::Expr *e) const {
     w.Parts.push_back(std::move(element));
     return w;
   }
-  // A call of a template of this module whose result is written `U ! E`,
-  // made from one of ours (`wrap(move s)` with `fn wrap<U>(u: U) -> U !
-  // A`): its success is that one.
+  // A call: of a function value or a lambda, what its result is written
+  // as (`f(move s)` with `f = fn(y: S) -> S { ... }`); of a template of
+  // this module, what its result is made of (`wrap(move s)` with
+  // `fn wrap<U>(u: U) -> U ! A` is an `S ! A`).
+  auto resultOf = [](const ast::WrittenDecl *fn) {
+    return fn && fn->Function && fn->Parts.size() == 1 ? fn->Parts.front()
+                                                       : ast::WrittenDecl{};
+  };
   if (const auto *c = ast::dyn_cast<ast::CallExpr>(lit))
-    if (const std::string *success = templateCallParam(c, /*success=*/true)) {
-      w.Result = true;
-      w.Parts.emplace_back();
-      w.Parts.back().Head = success;
-      return w;
+    return c->calleeIsValue() ? resultOf(varWritten(c->getCalleeName()))
+                              : templateCallWritten(c);
+  if (const auto *c = ast::dyn_cast<ast::CallValueExpr>(lit)) {
+    const ast::WrittenDecl fn = valueWritten(c->getCallee());
+    return resultOf(&fn);
+  }
+  if (const auto *m = ast::dyn_cast<ast::MethodCallExpr>(lit))
+    return methodCallWritten(m);
+  if (const auto *l = ast::dyn_cast<ast::LambdaExpr>(lit)) {
+    if (const ast::WrittenDecl *fn = writtenDecl(l))
+      return *fn;
+    if (auto it = LambdaResultWritten.find(l);
+        it != LambdaResultWritten.end()) {
+      w.Function = true;
+      w.Parts.push_back(it->second);
     }
+    return w;
+  }
+  // `try r`: the success of what `r` writes (`S` of an `r: S ! A`).
+  if (const auto *t = ast::dyn_cast<ast::TryExpr>(lit)) {
+    const ast::WrittenDecl r = valueWritten(t->getOperand());
+    return r.Result && r.Parts.size() == 1 ? r.Parts.front() : w;
+  }
+  // A conditional: what both branches write alike, or their one type
+  // parameter.
+  if (const auto *t = ast::dyn_cast<ast::TernaryExpr>(lit)) {
+    ast::WrittenDecl yes = valueWritten(t->getTrueExpr());
+    const ast::WrittenDecl no = valueWritten(t->getFalseExpr());
+    if (sameWritten(yes, no))
+      return yes;
+    w.Head = yes.Head == no.Head ? yes.Head : nullptr;
+    return w;
+  }
   bool whole = false;
   if (const ast::WrittenDecl *p = writtenPart(e, &whole); p && whole)
     w = *p;

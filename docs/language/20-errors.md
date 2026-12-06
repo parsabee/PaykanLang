@@ -1042,17 +1042,27 @@ template writes means the same in every instance:
   in every instance, even with an `S` whose `read()` declares fewer errors or none: its result
   converts to the trait's. The template's `try`, `match` and arms mean in every instance what
   they mean against the trait. A call goes through the bound only on a value the template
-  writes as the bounded parameter: `s.read()` with `s: S`; an element or a field written `S`,
-  as `p.1` with `p: (G, S)`; an arm's binding written `S`; an `e: _` that holds exactly the
-  value of a result written `S ! A` (`match r { ! a: A { } e: _ { e.read() } }` with
-  `r: S ! A`, or on `wrap(move s)` with `fn wrap<U>(u: U) -> U ! A`); an inferred local, an
-  element of a tuple or an array literal's local (`xs = [move s]; xs[0]`, nested ones and
-  arrays of tuples too), a local copied from one of these or a destructured element that is
-  one; a conditional of two; a template's result made from one, as `id(move s)` with
-  `fn id<U>(u: U) -> U`. A call on any
-other value has its own method's signature, as in the template, also where its class is the
-  type argument: with `g: G` and `G`'s `view fn read() -> Str ! A`, `g.read()` is a `Str ! A`
-  at `S = G` too, and two arms, `v: Str` and `! a: A`, cover it.
+  writes as the bounded parameter:
+  - a parameter, an element or a field written `S` (`s.read()` with `s: S`, `p.1` with
+    `p: (G, S)`), and an arm's binding written `S`;
+  - an `e: _` that holds exactly the value of a result written `S ! A` (`match r { ! a: A
+    { } e: _ { e.read() } }` with `r: S ! A`) or made so by a call (`wrap(move s)`,
+    `id(move r)`);
+  - an inferred local, a local copied from one of these, a destructured element that is
+    one, an element of a tuple or an array literal's local (`xs = [move s]; xs[0]`, nested
+    ones and arrays of tuples too), and a conditional of two;
+  - what a call makes of one: a template's result (`id(move s)` with `fn id<U>(u: U) -> U`,
+    `id<S>(move s)`, `wrap(move s)` with `fn wrap<U>(u: U) -> U ! A`, also by an inferred
+    result, `fn id<U>(u: U) => u;`), a generic method's or a generic `static fn`'s, a
+    lambda's or a function value's result written `S` or inferred from one
+    (`f = fn(y: S) -> S { ... }; f(move s)`), the success of a `try` of a result written
+    `S ! A` (`x = try move r;`), a requirement's result written `Self` (`s.dup()` with
+    `S is Dup`), and `s.clone()` with `S is Cloneable`.
+
+  A call on any other value has its own method's signature, as in the template, also where
+  its class is the type argument: with `g: G` and `G`'s `view fn read() -> Str ! A`,
+  `g.read()` is a `Str ! A` at `S = G` too, and two arms, `v: Str` and `! a: A`, cover it,
+  as they do `id<G>(g).read()` and `try mk()` with `fn mk() -> G ! A`.
 - **An arm's side is written.** An unmarked arm takes the value and a `!` arm an error, in
   every instance: no arm's side is read from the instance's types. An instance that makes one
   type both the value and an error of the subject (`fn side<T>(r: T ! err::Status)` at `T =

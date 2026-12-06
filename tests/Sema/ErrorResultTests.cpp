@@ -2669,12 +2669,21 @@ TEST(ErrorResult, ACallGoesThroughABoundOnlyOnAValueWrittenAsItsParameter) {
   // literal too), a local copied from a tuple written with one, an `e: _`
   // holding exactly the value of a result written `S ! A` (on a `match
   // move`, nested, of a template's result written `U ! A` made from
-  // one), a conditional of two, a template's result made from one, a
-  // lambda's parameter.  Any other value calls its own method: one
-  // written `G` (a parameter, an annotated local, an element, nested or of
-  // an array, an array literal's, the value of a result written `G ! A`, a
-  // field), a template's call with written type arguments or whose result
-  // is written `G` (or `G ! A`), `self` of a class that is no template.
+  // one, of a template's result written `U` or `U ! A` made from a result
+  // written `S ! A`), a conditional of two (of tuples too), a lambda's
+  // parameter, and a call that makes one: a template's result made from
+  // one (inferred, with the type argument written `S`, or by its inferred
+  // result), a lambda's or a function value's result written `S` (or
+  // inferred as one), a generic method's or `static fn`'s, a `try` of a
+  // result written `S ! A`, a requirement's result written `Self`, and
+  // `clone()` with `S is Cloneable`.  Any other value calls its own
+  // method: one written `G` (a parameter, an annotated local, an element,
+  // nested or of an array, an array literal's, the value of a result
+  // written `G ! A`, a field), a template's call with the type argument
+  // written `G` or whose result is written `G` (or `G ! A`), a lambda's
+  // or a generic method's result written `G`, a `try` of a `G ! A`, a
+  // requirement's result written `G`, `self` of a class that is no
+  // template.
   const std::string program =
       R"pkn(trait Source { view fn read(k: int) -> Str ! A | Base; }
 class G;
@@ -2697,6 +2706,22 @@ fn id<U>(u: U) -> U { return u; }
 fn pick<U>(u: U) -> G { return G(); }
 fn wrap<U>(u: U) -> U ! A { return u; }
 fn wrapg<U>(u: U) -> G ! A { return G(); }
+fn pass<U>(r: U ! A) -> U ! A { return r; }
+fn idi<U>(u: U) => u;
+trait Dup {
+  view fn dup() -> Self;
+  view fn other() -> G;
+}
+impl Dup for G {
+  view fn dup() -> G { return G(); }
+  view fn other() -> G { return G(); }
+}
+impl Dup for F {
+  view fn dup() -> F { return F(); }
+  view fn other() -> G { return G(); }
+}
+impl Cloneable for G { view fn clone() -> G { return G(); } }
+impl Cloneable for F { view fn clone() -> F { return F(); } }
 class Hold<S is Source> {
   t: S;
   g: G;
@@ -2711,11 +2736,15 @@ impl Own {
   view fn side<S is Source>(s: S, k: int) -> int {
     return narrow(self.read(k));
   }
+  view fn idm<U>(u: U) -> U { return u; }
+  view fn pk<U>(u: U) -> G { return G(); }
+  static fn sid<U>(u: U) -> U { return u; }
 }
 fn through<S is Source>(s: S, p: (G, S), o: S?, w: S, t: S, q: (G, S),
                         c: bool, u: S, x: S, y: S, a1: S, a2: S, a3: S,
                         a4: S, pp: (S, int), r: S ! A, rm: S ! A | B,
-                        a5: S, k: int) -> int {
+                        a5: S, b1: S, b2: S, b3: S, b4: S, b5: S, b6: S,
+                        b7: S, b8: S, r2: S ! A, r3: S ! A, k: int) -> int {
   n = wide(s.read(k)) + wide(p.1.read(k));
   match o {
     v: S { n = n + wide(v.read(k)); }
@@ -2759,10 +2788,34 @@ fn through<S is Source>(s: S, p: (G, S), o: S?, w: S, t: S, q: (G, S),
     ! ea: A { }
     e: _ { n = n + wide(e.read(k)); }
   }
+  n = n + wide(id<S>(move b1).read(k)) + wide(idi(move b2).read(k));
+  g = fn(z: S) -> S { return z; };
+  h = fn(z: S) => z;
+  n = n + wide(g(move b3).read(k)) + wide(h(move b4).read(k));
+  tt = if c then (move b5, 0) else (move b6, 1);
+  n = n + wide(tt.0.read(k)) + wide(Own().idm(move b7).read(k));
+  n = n + wide(Own::sid(move b8).read(k));
+  match id(move r2) {
+    ! ea: A { }
+    e: _ { n = n + wide(e.read(k)); }
+  }
+  match pass(move r3) {
+    ! ea: A { }
+    e: _ { n = n + wide(e.read(k)); }
+  }
   return n;
 }
+fn made<S is Source & Dup & Cloneable>(r: S ! A, s: S, s2: S, rg: G ! A,
+                                       k: int) -> int ! A {
+  a = try move r;
+  n = wide(a.read(k)) + wide((try wrap(move s)).read(k));
+  n = n + wide(s2.dup().read(k)) + wide(s2.clone().read(k));
+  c = try move rg;
+  return n + narrow(c.read(k)) + narrow(s2.other().read(k));
+}
 fn own<S is Source>(s: S, g: G, p: (G, S), q: ((G, int), S),
-                    xs: (G, S)[1], g2: G, rg: G ! A, s2: S, k: int) -> int {
+                    xs: (G, S)[1], g2: G, rg: G ! A, s2: S, s3: S, s4: S,
+                    k: int) -> int {
   a: G = G();
   n = narrow(g.read(k)) + narrow(a.read(k)) + narrow(p.0.read(k));
   n = n + narrow(q.0.0.read(k)) + narrow(xs[0].0.read(k));
@@ -2776,17 +2829,29 @@ fn own<S is Source>(s: S, g: G, p: (G, S), q: ((G, int), S),
     ! ea: A { }
     e: _ { n = n + narrow(e.read(k)); }
   }
+  m = fn(z: S) -> G { return G(); };
+  n = n + narrow(m(move s3).read(k)) + narrow(Own().pk(move s4).read(k));
   return n + narrow(id<G>(G()).read(k)) + narrow(pick(move s).read(k));
 }
 fn main() -> int {
   n = through(G(), (G(), G()), G(), G(), G(), (G(), G()), True, G(), G(),
-              G(), G(), G(), G(), G(), (G(), 0), G(), G(), G(), 0);
+              G(), G(), G(), G(), G(), (G(), 0), G(), G(), G(), G(), G(),
+              G(), G(), G(), G(), G(), G(), G(), G(), 0);
   n = n + through(F(), (G(), F()), F(), F(), F(), (G(), F()), True, F(),
-                  F(), F(), F(), F(), F(), F(), (F(), 0), F(), F(), F(), 0);
+                  F(), F(), F(), F(), F(), F(), (F(), 0), F(), F(), F(), F(),
+                  F(), F(), F(), F(), F(), F(), F(), F(), F(), 0);
   n = n + own(G(), G(), (G(), G()), ((G(), 1), G()), [(G(), G())], G(), G(),
-              G(), 0);
+              G(), G(), G(), 0);
   n = n + own(F(), G(), (G(), F()), ((G(), 1), F()), [(G(), F())], G(), G(),
-              F(), 0);
+              F(), F(), F(), 0);
+  match made(G(), G(), G(), G(), 0) {
+    v: int { n = n + v; }
+    ! e: A { }
+  }
+  match made(F(), F(), F(), G(), 0) {
+    v: int { n = n + v; }
+    ! e: A { }
+  }
   n = n + Hold(G()).both(0) + Hold(F()).both(0);
   return n + Own().side(G(), 0) + Own().side(Own(), 0);
 }
@@ -2818,7 +2883,7 @@ fn main() -> int {
         << r.Diagnostics;
     ++swapped;
   }
-  EXPECT_EQ(swapped, 33u);
+  EXPECT_EQ(swapped, 50u);
 }
 
 TEST(ErrorResult, AnInstanceAsksForTheMarkOfAnUnmarkedErrorArm) {

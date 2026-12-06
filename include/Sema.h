@@ -3300,9 +3300,12 @@ private:
   /// through, its trait's name in @p trait: where the template writes the
   /// receiver as a type parameter (typeIsParam) bounded by a trait with
   /// that method.  Null for any other receiver, which calls its own method
-  /// in the template, whatever its type in this instance.
-  const ast::FuncDecl *boundRequirement(const ast::MethodCallExpr *call,
-                                        std::string *trait) const;
+  /// in the template, whatever its type in this instance.  The receiver's
+  /// type parameter, where it was read (only where a bound requires the
+  /// method), in @p head.
+  const ast::FuncDecl *
+  boundRequirement(const ast::MethodCallExpr *call, std::string *trait,
+                   const std::string **head = nullptr) const;
   /// How rule 1 names the source of a covered expression: `'parseInt'`.
   std::string errorSource(const ast::Expr *e) const;
   /// The source a set value bound by `e: _` came from (its match's subject's
@@ -3380,16 +3383,45 @@ private:
   /// The type parameter the template writes @p e's type as, a qualifier
   /// and an optional aside: a variable's annotation (`t: T`, `move t`), an
   /// element's or a field's (`p.1` with `p: (S, T)`, `self.t`), an inferred
-  /// local's initializer's, or a call of a template of this module whose
-  /// result is its parameter, inferred from an argument of one
-  /// (`id(move t)`); null where none.
+  /// local's initializer's, or what a call, a `try` or a conditional makes
+  /// (valueWritten: `id(move t)`, `id<T>(t)`, `try move r`); null where
+  /// none.
   const std::string *typeIsParam(const ast::Expr *e) const;
-  /// For @p c, a call of a template of this module whose result (@p
-  /// success: whose result's success, `U ! E`) is written as its type
-  /// parameter `U`, inferred: the type parameter of ours an argument of a
-  /// parameter written `U` is (typeIsParam); null where none.
-  const std::string *templateCallParam(const ast::CallExpr *c,
-                                       bool success) const;
+  /// What the template writes for @p call, a call of the generic function
+  /// @p fd (a template of this module, or a generic method) with the
+  /// arguments @p args: its result type, with each of @p fd's type
+  /// parameters replaced by what it stands for, its written type argument
+  /// (`id<S>(s)`, recorded for @p call) or else what the argument of a
+  /// parameter written with it writes there (valueWritten: `id(move s)`,
+  /// `pass(move r)` with `fn pass<U>(r: U ! A) -> U ! A`).  An inferred
+  /// result is read where it is one parameter (`fn id<U>(u: U) => u;`).
+  ast::WrittenDecl
+  genericCallWritten(const ast::FuncDecl *fd, const ast::Expr *call,
+                     const std::vector<ast::Expr *> &args) const;
+  /// The same for @p c, a call of a template of this module or of a
+  /// generic `static fn`; nothing for any other call.
+  ast::WrittenDecl templateCallWritten(const ast::CallExpr *c) const;
+  /// The same for @p m, a call of a generic method; for a call through a
+  /// bound (boundRequirement), the requirement's result, `Self` written
+  /// as the receiver is (`s.dup()` with `fn dup() -> Self`); nothing for
+  /// any other call.
+  ast::WrittenDecl methodCallWritten(const ast::MethodCallExpr *m) const;
+  /// The type parameters and their bounds of the template being
+  /// instantiated (InstantiatingTemplates), left as they are where it has
+  /// none.
+  void instanceParamBounds(const std::vector<const std::string *> *&params,
+                           const ast::TypeParamBounds *&bounds) const;
+  /// Whether the template being instantiated bounds its type parameter
+  /// @p param by one of @p traits.
+  bool paramBoundBy(const std::string &param,
+                    std::initializer_list<const char *> traits) const;
+  /// By an instance's lambda whose result is inferred from one `return`
+  /// (`fn(y: S) => y`): what that value writes, read in its body.
+  std::unordered_map<const ast::LambdaExpr *, ast::WrittenDecl>
+      LambdaResultWritten;
+  /// The record of the variable @p name (VarWritten, VarElementWritten):
+  /// null where none.
+  const ast::WrittenDecl *varWritten(const std::string &name) const;
   /// By varKey: the inferred locals typeIsParam a type parameter, read from
   /// their initializers (interned names).
   std::unordered_map<std::string, const std::string *> VarHeadParam;
@@ -3400,8 +3432,11 @@ private:
   /// What the template writes for the value @p e makes, read now, in the
   /// scope it is in: a tuple literal's elements and an array literal's
   /// element (what each of its elements writes alike), each by this; a
-  /// value it writes as a whole (writtenPart), as that writes it; the type
-  /// parameter it is (typeIsParam), with no parts, otherwise.
+  /// call of a template (templateCallWritten), of a function value or a
+  /// lambda written with a result, a `try`'s success, and a conditional's
+  /// two branches alike; a value it writes as a whole (writtenPart), as
+  /// that writes it; the type parameter it is (typeIsParam), with no
+  /// parts, otherwise.
   ast::WrittenDecl valueWritten(const ast::Expr *e) const;
   /// Note what the variable @p name a destructuring declares here writes,
   /// the element @p index of @p value (valueWritten): its type parameter
