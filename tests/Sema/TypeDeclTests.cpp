@@ -436,6 +436,24 @@ fn main() -> int {
   expectErrors(r, 1);
 }
 
+// A `type` names a type a value has: not `void`, written or as a generic
+// `type`'s argument.  A function type's `void` result is its own.
+TEST(TypeDecl, NoVoid) {
+  expectOk(semaCheck(R"(type Action = () -> void;
+fn run(a: Action) { a(); }
+fn main() -> int { run(fn() { }); return 0; }
+)"));
+  auto r = semaCheck(R"(type V = void;
+type G<T> = T;
+fn f() -> G<void> { }
+fn main() -> int { return 0; }
+)");
+  expectAll(r, {"type 'V' names 'void', which no value has: a 'type' names a "
+                "type a variable can have",
+                "type argument 1 of 'G' cannot be 'void': it has no value"});
+  expectErrors(r, 2);
+}
+
 // `type` is a word only at the start of a top-level declaration.
 TEST(TypeDecl, TypeIsAnOrdinaryNameElsewhere) {
   expectOk(semaCheck(R"(struct Tok { type: int; }

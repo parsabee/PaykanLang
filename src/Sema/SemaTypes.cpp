@@ -620,6 +620,14 @@ const Sema::TypeAliasInfo *Sema::resolveTypeAlias(const std::string &name) {
     error(loc, topQualifierError(name, "atomic", typeName(at->getInnerType())));
     return fail();
   }
+  // A `type` names a type a value has (a function's result `void` is
+  // written as it is).
+  if (canonical == Ctx.getVoidTy()) {
+    error(loc, "type '" + name +
+                   "' names 'void', which no value has: a 'type' names a "
+                   "type a variable can have");
+    return fail();
+  }
   if (!checkTypeAliasSize(name, canonical, loc))
     return fail();
   info.Canonical = canonical;
@@ -771,8 +779,10 @@ ast::Type *Sema::expandTypeAlias(
                      ", got " + std::to_string(args->size()));
       return nullptr;
     }
-    // Its bounds, as a generic struct's are checked at its uses.
-    if (!checkBounds(td, name, params, td->getTypeParamBounds(), *args, loc))
+    // Its arguments and bounds, as a generic struct's are checked at its
+    // uses: `void` has no value, so a `type` names no `void` this way either.
+    if (!checkTypeArgs(name, *args, loc) ||
+        !checkBounds(td, name, params, td->getTypeParamBounds(), *args, loc))
       return nullptr;
     // The instance as messages spell it: `Pair<int>`, or `Pair<...>` for
     // arguments too long to read (a chain of `type`s each naming the one

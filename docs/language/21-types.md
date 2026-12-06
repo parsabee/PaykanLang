@@ -272,6 +272,7 @@ parentheses, `((int) -> int) | A`.
 | `'A' names itself through 'B': a 'type' is its definition; recursion goes through a struct or a class` | `type A = B?; type B = (A, int);`; `type S = S;` is `'S' names itself: ...` |
 | `type 'Q' carries no qualifier: write 'type Q = Node;', and 'shared Q' where the qualifier is wanted` | `type Q = shared Node;`; a qualified argument that is a generic `type`'s whole definition, `Id<shared Node>` for `type Id<X> = X;`: `type 'Id<shared Node>' carries no qualifier: write 'shared Id<Node>' where the qualifier is wanted` |
 | `a 'type' names a type, not a borrow: write 'type V = Node;', and 'view V' where it is borrowed` | `type V = view Node;` (a syntax error) |
+| `type 'V' names 'void', which no value has: a 'type' names a type a variable can have` | `type V = void;`; `G<void>` for a generic `type` is `type argument 1 of 'G' cannot be 'void': ...` |
 | `type parameter 'T' of type 'U' is not used in its definition 'int': a 'type' is its definition, so the parameter would mean nothing` | `type U<T> = int;` |
 | `'K' does not implement trait 'Hashable', which 'Keyed' requires of 'K': declare it 'type Bad<K is Hashable> = Keyed<K>;'` | a parameter passed to a template whose bound it does not have |
 | `parameter 'x' names generic type 'Pair' without type arguments (write 'Pair<...>')` | `x: Pair` |
