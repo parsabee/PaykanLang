@@ -174,6 +174,21 @@ std::string topQualifierError(const std::string &name, const std::string &qual,
          (params.empty() ? "" : "<...>") + "' where the qualifier is wanted";
 }
 
+/// topQualifierError for a definition that is a result: a result takes a
+/// qualifier only on its value, written there (`shared Node ! E`), so the
+/// qualifier goes where the type is used, written out (@p written, the
+/// result so spelled, when it is known).
+std::string resultTopQualifierError(const std::string &name,
+                                    const std::string &qual,
+                                    const std::string &inner,
+                                    const std::string &params,
+                                    const std::string &written) {
+  return "type '" + name + "' carries no qualifier: write 'type " + name +
+         params + " = " + inner + ";', and the result with '" + qual +
+         "' on its value where the qualifier is wanted" +
+         (written.empty() ? "" : " ('" + written + "')");
+}
+
 /// The type parameter lists of @p td as a declaration writes them, with
 /// @p added appended to parameter @p at's bounds: `<K is Hashable, V>`.
 std::string paramListWith(const ast::TypeDecl *td, size_t at,
@@ -445,6 +460,20 @@ const Sema::TypeAliasInfo *Sema::resolveTypeAlias(const std::string &name) {
                          : ""));
     return fail();
   }
+  // Nor through another generic `type` that puts its argument at its top
+  // (`type W<X> = Id<shared X>;`): said once here, not at each use.
+  if (bool viaResult = false; !info.Origin)
+    if (ast::Type *bare = withoutLiftedQualifier(def, qual, viaResult)) {
+      const std::string params =
+          td->isGeneric() ? paramListWith(td, td->getTypeParams().size(), "")
+                          : "";
+      error(loc, viaResult
+                     ? resultTopQualifierError(name, qual, ast::typeName(bare),
+                                               params, "")
+                     : topQualifierError(name, qual, ast::typeName(bare),
+                                         params));
+      return fail();
+    }
   const std::string what = "type '" + name + "'";
   if (td->isGeneric()) {
     if (info.Origin) {
@@ -613,7 +642,13 @@ const Sema::TypeAliasInfo *Sema::resolveTypeAlias(const std::string &name) {
   if (!canonical)
     return fail();
   if (!top.isUnique()) {
-    error(loc, topQualifierError(name, top.spelling(), typeName(canonical)));
+    error(loc, ast::isa<ast::FallibleType>(canonical)
+                   ? resultTopQualifierError(
+                         name, top.spelling(), typeName(canonical), "",
+                         std::string(top.spelling()) + " " +
+                             typeName(canonical))
+                   : topQualifierError(name, top.spelling(),
+                                       typeName(canonical)));
     return fail();
   }
   if (auto *at = ast::dyn_cast<ast::AtomicType>(canonical)) {
@@ -731,6 +766,19 @@ bool definitionTopIsArgument(const ast::TypeDecl *td) {
                      [&](const std::string *p) { return *p == ct->getName(); });
 }
 
+/// Whether generic `type` @p td's definition writes a qualifier at its top
+/// (`shared T[2]`, an array of references for a reference `T`): the only
+/// one its declaration lets stand.  Any other qualifier its instance has at
+/// its top is an argument's, lifted through the definition (`X?` or
+/// `X ! E` with X = `shared Node`, as `T?` lifts T's).
+bool definitionWritesTopQualifier(const ast::TypeDecl *td) {
+  const ast::Type *def = td->getDefinition();
+  if (ast::isa<ast::AtomicType>(def))
+    return true;
+  const auto *qt = ast::dyn_cast<ast::QualifiedType>(def);
+  return qt && !qt->getQualifier().isUnique();
+}
+
 /// The written type argument in @p written that carries a qualifier at its
 /// top, as a use writes it (`shared Node` in `Id<shared Node>`), or -1: a
 /// template's type argument put in is canonical, and no use's.
@@ -828,10 +876,11 @@ ast::Type *Sema::expandTypeAlias(
       PartBase = savedBase;
       LastQualifier = savedQual;
       if (canonical && !made.isUnique()) {
-        // An argument's qualifier at the definition's top is the
-        // argument's; one of the definition's own (`shared T[2]` with T
-        // no reference) is a qualifier on the whole definition.
-        if (definitionTopIsArgument(td)) {
+        // A qualifier at the instance's top is an argument's (`Id<T>`,
+        // `Opt<T>` for `X?`, with T = `shared Node`), passed on as `T`
+        // itself would be; one the definition writes (`shared T[2]` with
+        // T no reference) is a qualifier on the whole definition.
+        if (!definitionWritesTopQualifier(td)) {
           argTop = made.form();
         } else {
           error(loc, "type '" + shown + "' stands for '" +
@@ -878,6 +927,9 @@ ast::Type *Sema::expandTypeAlias(
           bare += (i ? ", " : "") + typeName(a);
         }
         bare += ">";
+        // (A result takes its qualifier on its value, written as such.)
+        if (ast::isa<ast::FallibleType>(canonical))
+          bare = typeName(canonical);
         error(loc, "type '" + spelled() + "' carries no qualifier: write '" +
                        qual + " " + bare + "' where the qualifier is wanted");
         return nullptr;
@@ -918,6 +970,114 @@ ast::Type *Sema::aliasPattern(ast::Type *pattern) {
     subst[*td->getTypeParams()[i]] = gt->getArgs()[i];
   return ast::ASTCloner(Ctx, subst, nullptr, info.Origin != nullptr)
       .cloneType(td->getDefinition());
+}
+
+int Sema::liftsToTop(const ast::Type *t, const std::string &param,
+                     std::unordered_map<std::string, int> &memo,
+                     size_t depth) {
+  // (A deeper chain is the depth limit's error where it is used.)
+  if (depth > kMaxTypeAliasDepth)
+    return 0;
+  int through = 1;
+  for (;;) {
+    if (const auto *ot = t ? ast::dyn_cast<ast::OptionalType>(t) : nullptr) {
+      t = ot->getInnerType();
+    } else if (const auto *rt =
+                   t ? ast::dyn_cast<ast::FallibleType>(t) : nullptr) {
+      t = rt->getSuccessType();
+      through = 2;
+    } else {
+      break;
+    }
+  }
+  if (!t)
+    return 0;
+  if (const auto *ct = ast::dyn_cast<ast::ClassType>(t))
+    return ct->getName() == param ? through : 0;
+  const auto *gt = ast::dyn_cast<ast::GenericType>(t);
+  if (!gt)
+    return 0;
+  auto it = TypeAliases.find(gt->getName());
+  if (it == TypeAliases.end() || !it->second.Decl ||
+      !it->second.Decl->isGeneric() ||
+      it->second.Decl->getTypeParams().size() != gt->getNumArgs())
+    return 0;
+  const ast::TypeDecl *td = it->second.Decl;
+  for (size_t k = 0; k < gt->getNumArgs(); ++k) {
+    const int arg = liftsToTop(gt->getArgs()[k], param, memo, depth + 1);
+    if (!arg)
+      continue;
+    const std::string key = gt->getName() + "#" + std::to_string(k);
+    auto m = memo.find(key);
+    if (m == memo.end()) {
+      memo[key] = 0; // a cycle, reported at its declaration
+      const int lifts = liftsToTop(td->getDefinition(),
+                                   *td->getTypeParams()[k], memo, depth + 1);
+      m = memo.insert_or_assign(key, lifts).first;
+    }
+    if (m->second)
+      return std::max({through, arg, m->second});
+  }
+  return 0;
+}
+
+ast::Type *Sema::withoutLiftedQualifier(ast::Type *t, std::string &qual,
+                                        bool &viaResult) {
+  if (auto *ot = ast::dyn_cast<ast::OptionalType>(t)) {
+    ast::Type *inner =
+        withoutLiftedQualifier(ot->getInnerType(), qual, viaResult);
+    return inner ? Ctx.make<ast::OptionalType>(ot->getLocation(), inner)
+                 : nullptr;
+  }
+  if (auto *rt = ast::dyn_cast<ast::FallibleType>(t)) {
+    ast::Type *success =
+        withoutLiftedQualifier(rt->getSuccessType(), qual, viaResult);
+    if (!success)
+      return nullptr;
+    viaResult = true;
+    return Ctx.make<ast::FallibleType>(rt->getLocation(), success,
+                                       rt->getErrorTypes());
+  }
+  auto *gt = ast::dyn_cast<ast::GenericType>(t);
+  if (!gt)
+    return nullptr;
+  auto it = TypeAliases.find(gt->getName());
+  if (it == TypeAliases.end() || !it->second.Decl ||
+      !it->second.Decl->isGeneric() ||
+      it->second.Decl->getTypeParams().size() != gt->getNumArgs())
+    return nullptr;
+  const ast::TypeDecl *td = it->second.Decl;
+  for (size_t k = 0; k < gt->getNumArgs(); ++k) {
+    // The argument's qualifier first (most write none, and the definition
+    // is then not looked into).
+    ast::Type *arg = gt->getArgs()[k];
+    ast::Type *bare = nullptr;
+    std::string q;
+    bool result = false;
+    if (auto *qt = ast::dyn_cast<ast::QualifiedType>(arg);
+        qt && !qt->getQualifier().isUnique()) {
+      q = qt->getQualifier().spelling();
+      bare = qt->getInnerType();
+    } else if (auto *at = ast::dyn_cast<ast::AtomicType>(arg)) {
+      q = "atomic";
+      bare = at->getInnerType();
+    } else {
+      bare = withoutLiftedQualifier(arg, q, result);
+    }
+    if (!bare)
+      continue;
+    const int lifts =
+        liftsToTop(td->getDefinition(), *td->getTypeParams()[k], LiftMemo, 0);
+    if (!lifts)
+      continue;
+    qual = q;
+    viaResult = viaResult || result || lifts == 2;
+    std::vector<ast::Type *> args = gt->getArgs();
+    args[k] = bare;
+    return Ctx.make<ast::GenericType>(gt->getLocation(), gt->getName(),
+                                      std::move(args));
+  }
+  return nullptr;
 }
 
 std::string Sema::aliasedName(const std::string &name) {

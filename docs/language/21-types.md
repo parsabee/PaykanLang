@@ -151,8 +151,13 @@ belongs to that part's type, as it does wherever the type is written: `type Grap
 cl::List<shared Node>;`, `type Job = (Str, shared Node);` and `type Owners = shared
 Node[4];` (an array of `shared Node`s) are fine. A generic `type` whose definition is its
 parameter takes its argument whole, so `type Id<X> = X;` used as `Id<shared Node>` would
-put `shared` at its top: that is the same error, at the use (write `shared Id<Node>`). A
-borrow is not a type either: `type V = view Node;` is a syntax error.
+put `shared` at its top: that is the same error, at the use (write `shared Id<Node>`). So
+is `Opt<shared Node>` for `type Opt<X> = X?;`, as the qualifier of a `T?` is the place's,
+and `type W<X> = Id<shared X>;` is the error at its declaration. A qualifier that a
+template's type argument gives passes on as it does through `T` itself: in `fn
+keep<T>(x: T)` called with a `shared Node`, `Id<T>`, `Opt<T>` and `R<T>` for `type R<X> =
+X ! err::Status;` are `shared` as `T`, `T?` and `T ! err::Status` are. A borrow is not a
+type either: `type V = view Node;` is a syntax error.
 
 ## Error sets
 
@@ -270,7 +275,8 @@ parentheses, `((int) -> int) | A`.
 | `'int' is a builtin type and cannot be redeclared` | `type int = Str;` |
 | `'Fd' is already declared as a type` | a `type` and a class, struct, enum, trait or function of the same name |
 | `'A' names itself through 'B': a 'type' is its definition; recursion goes through a struct or a class` | `type A = B?; type B = (A, int);`; `type S = S;` is `'S' names itself: ...` |
-| `type 'Q' carries no qualifier: write 'type Q = Node;', and 'shared Q' where the qualifier is wanted` | `type Q = shared Node;`; a qualified argument that is a generic `type`'s whole definition, `Id<shared Node>` for `type Id<X> = X;`: `type 'Id<shared Node>' carries no qualifier: write 'shared Id<Node>' where the qualifier is wanted` |
+| `type 'Q' carries no qualifier: write 'type Q = Node;', and 'shared Q' where the qualifier is wanted` | `type Q = shared Node;`, and `type W<X> = Id<shared X>;` for `type Id<X> = X;`; a qualified argument that a generic `type` puts at its top, `Id<shared Node>`: `type 'Id<shared Node>' carries no qualifier: write 'shared Id<Node>' where the qualifier is wanted` |
+| `type 'R2' carries no qualifier: write 'type R2 = Node ! Status;', and the result with 'shared' on its value where the qualifier is wanted ('shared Node ! Status')` | `type R2 = shared Node ! err::Status;`: a result takes a qualifier on its value only; `R<shared Node>` for `type R<X> = X ! err::Status;` is `type 'R<shared Node>' carries no qualifier: write 'shared Node ! Status' where the qualifier is wanted` |
 | `a 'type' names a type, not a borrow: write 'type V = Node;', and 'view V' where it is borrowed` | `type V = view Node;` (a syntax error) |
 | `type 'V' names 'void', which no value has: a 'type' names a type a variable can have` | `type V = void;`; `G<void>` for a generic `type` is `type argument 1 of 'G' cannot be 'void': ...` |
 | `type parameter 'T' of type 'U' is not used in its definition 'int': a 'type' is its definition, so the parameter would mean nothing` | `type U<T> = int;` |

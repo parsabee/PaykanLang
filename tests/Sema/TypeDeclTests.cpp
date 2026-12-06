@@ -176,6 +176,80 @@ fn main() -> int {
 )"));
 }
 
+// A qualifier a template's type argument gives passes on through a
+// generic `type` as through `T` itself: `Opt<T>` for `type Opt<X> = X?;`
+// is `T?`, and `R<T>` for `type R<X> = X ! err::Status;` is
+// `T ! err::Status`, `shared` with a `shared Node` T.
+TEST(TypeDecl, ATemplatesQualifierPassesOn) {
+  expectOk(semaCheck(R"(import ::error as err;
+class Node { v: int; }
+type Opt<X> = X?;
+type Id<X> = X;
+type W<X> = Id<X>?;
+type R<X> = X ! err::Status;
+fn opt<T is Copyable>(x: T) -> int {
+  let y: Opt<T> = x;
+  let z = y;
+  let w = y;
+  let u: W<T> = x;
+  let u2 = u;
+  let u3 = u;
+  return 0;
+}
+fn res<T is Copyable>(x: T) -> R<T> { return x; }
+fn main() -> int {
+  let s: shared Node = Node(1);
+  let m: shared mutable Node = Node(2);
+  match res(s) {
+    v: shared Node {
+      let a = v;
+      let b = v;
+    }
+    ! e: err::Status { }
+  }
+  return opt(s) + opt(m);
+}
+)"));
+  // A result takes a qualifier on its value only: written, it is the
+  // top-level error, with the result written out as the advice.
+  auto r = semaCheck(R"(import ::error as err;
+class Node { v: int; }
+type R<X> = X ! err::Status;
+type R2 = shared Node ! err::Status;
+type W<X> = R<shared X>;
+fn g(n: shared Node) -> R<shared Node> { return n; }
+fn main() -> int { return 0; }
+)");
+  expectAll(r, {"type 'R2' carries no qualifier: write 'type R2 = Node ! "
+                "Status;', and the result with 'shared' on its value where "
+                "the qualifier is wanted ('shared Node ! Status')",
+                "type 'W' carries no qualifier: write 'type W<X> = R<X>;', "
+                "and the result with 'shared' on its value where the "
+                "qualifier is wanted",
+                "type 'R<shared Node>' carries no qualifier: write 'shared "
+                "Node ! Status' where the qualifier is wanted"});
+  expectErrors(r, 3);
+  expectOk(semaCheck(R"(import ::error as err;
+class Node { v: int; }
+type R<X> = X ! err::Status;
+type R2 = Node ! err::Status;
+type W<X> = R<X>;
+fn g(n: shared Node) -> shared Node ! err::Status { return n; }
+fn main() -> int {
+  let s: shared Node = Node(1);
+  match g(s) {
+    v: shared Node {
+      let a = v;
+      let b = v;
+      return a.v + b.v - 2;
+    }
+    ! e: err::Status { }
+  }
+  return 1;
+}
+)"));
+}
+
 // A qualifier at a definition's top, written there or put there by a use's
 // argument, is the `type`'s own: an error, at the declaration or the use.
 TEST(TypeDecl, QualifierAtTheTop) {
@@ -185,7 +259,11 @@ type Id2<T> = Id<T>;
 type M = mutable (int, int);
 type A = atomic int;
 type G<T> = shared T;
+type Opt<X> = X?;
+type W<X> = Id<shared X>;
+type W2 = Opt<shared Node>;
 fn main() -> int {
+  let o: Opt<shared Node> = Node(2);
   let n: Id<shared Node> = Node(1);
   let j: Id<mutable Node> = Node(3);
   let w: Id<atomic int> = 3;
@@ -206,14 +284,29 @@ fn main() -> int {
                 "type 'Id<atomic int>' carries no qualifier: write 'atomic "
                 "Id<int>' where the qualifier is wanted",
                 "type 'Id2<shared Node>' carries no qualifier: write 'shared "
-                "Id2<Node>' where the qualifier is wanted"});
-  expectErrors(r, 8);
+                "Id2<Node>' where the qualifier is wanted",
+                "type 'Opt<shared Node>' carries no qualifier: write 'shared "
+                "Opt<Node>' where the qualifier is wanted",
+                "type 'W' carries no qualifier: write 'type W<X> = Id<X>;', "
+                "and 'shared W<...>' where the qualifier is wanted",
+                "type 'W2' carries no qualifier: write 'type W2 = Opt<Node>;', "
+                "and 'shared W2' where the qualifier is wanted"});
+  expectErrors(r, 11);
   // The advice, applied.
   expectOk(semaCheck(R"(class Node { v: int; }
 type Id<T> = T;
 type Id2<T> = Id<T>;
 type M = (int, int);
+type Opt<X> = X?;
+type W<X> = Id<X>;
+type W2 = Opt<Node>;
 fn main() -> int {
+  let o: shared Opt<Node> = Node(2);
+  let o2 = o;
+  let v: shared W<Node> = Node(5);
+  let v2 = v;
+  let v3: shared W2 = Node(6);
+  let v4 = v3;
   let n: shared Id<Node> = Node(1);
   let m = n;
   let j: mutable Id<Node> = Node(3);

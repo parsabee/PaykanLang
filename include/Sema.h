@@ -3168,6 +3168,23 @@ private:
                              const TypeContext &context, const TypeFlags &flags,
                              const std::vector<ast::Type *> *written = nullptr,
                              ast::Qualifier *top = nullptr);
+  /// Whether a qualifier on type parameter @p param lands at the top of
+  /// @p t, as the place's (`X`, `X?`, `X ! E`, or through another generic
+  /// `type` that puts its argument there: `Id<X>`).  @p memo holds each
+  /// generic `type`'s parameters already asked, and stops a cycle.  It is
+  /// 0 when it does not, 2 when it lands through a result's value
+  /// (`X ! E`), 1 otherwise.
+  int liftsToTop(const ast::Type *t, const std::string &param,
+                 std::unordered_map<std::string, int> &memo, size_t depth);
+  /// liftsToTop's answers for the generic `type`s' parameters, by
+  /// "name#index": the declarations do not change.
+  std::unordered_map<std::string, int> LiftMemo;
+  /// @p t without a qualifier written on another generic `type`'s argument
+  /// that it puts at its top (`Id<shared X>` gives `Id<X>`), the qualifier
+  /// spelled in @p qual and @p viaResult set when it lands on a result's
+  /// value; null when @p t has none.
+  ast::Type *withoutLiftedQualifier(ast::Type *t, std::string &qual,
+                                    bool &viaResult);
   /// The name an alias that names a class, a struct, an enum or a builtin
   /// type stands for where a type's name is written (a call, a path, an
   /// `impl` block, a superclass), following aliases of aliases: @p name
