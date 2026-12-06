@@ -844,6 +844,23 @@ ast::Type *Sema::expandTypeAlias(
       shown += ">";
       return shown.size() <= kMaxSpelledTypeAlias ? shown : name + "<...>";
     };
+    // An optional written as the argument of a parameter the definition
+    // writes `X?` of would be a nested optional, an error as `int??` is (a
+    // template's `T?` of an optional T is that optional, and so is an
+    // argument a template's type argument gives: it has no place).
+    if (written)
+      for (size_t i = 0; i < written->size() && i < params.size(); ++i) {
+        ast::Type *a = (*args)[i];
+        if (auto *q = ast::dyn_cast<ast::QualifiedType>(a))
+          a = q->getInnerType();
+        if (!a || !ast::isa<ast::OptionalType>(a) ||
+            !(*written)[i]->getLocation().isValid() ||
+            !underOptional(td->getDefinition(), *params[i], LiftMemo, 0))
+          continue;
+        error(loc, context.str() + " has nested optional type '" + typeName(a) +
+                       "?', which is not supported");
+        return nullptr;
+      }
     ast::Qualifier argTop;
     TypeAliasInfo &mut = TypeAliases[name];
     if (auto it = mut.Instances.find(*args); it != mut.Instances.end()) {
@@ -1028,6 +1045,69 @@ int Sema::liftsToTop(const ast::Type *t, const std::string &param,
       return std::max({through, arg, m->second});
   }
   return 0;
+}
+
+bool Sema::underOptional(const ast::Type *t, const std::string &param,
+                         std::unordered_map<std::string, int> &memo,
+                         size_t depth) {
+  if (!t || depth > kMaxTypeAliasDepth)
+    return false;
+  const auto isParam = [&](const ast::Type *p) {
+    const auto *ct = p ? ast::dyn_cast<ast::ClassType>(p) : nullptr;
+    return ct && ct->getName() == param;
+  };
+  std::vector<const ast::Type *> parts;
+  if (const auto *ot = ast::dyn_cast<ast::OptionalType>(t)) {
+    if (isParam(ot->getInnerType()))
+      return true;
+    parts.push_back(ot->getInnerType());
+  } else if (const auto *qt = ast::dyn_cast<ast::QualifiedType>(t)) {
+    parts.push_back(qt->getInnerType());
+  } else if (const auto *at = ast::dyn_cast<ast::AtomicType>(t)) {
+    parts.push_back(at->getInnerType());
+  } else if (const auto *ar = ast::dyn_cast<ast::ArrayType>(t)) {
+    parts.push_back(ar->getElementType());
+  } else if (const auto *fa = ast::dyn_cast<ast::FixedArrayType>(t)) {
+    parts.push_back(fa->getElementType());
+  } else if (const auto *tt = ast::dyn_cast<ast::TupleType>(t);
+             tt && !ast::isa<ast::StructType>(t)) {
+    parts.assign(tt->getElementTypes().begin(), tt->getElementTypes().end());
+  } else if (const auto *fn = ast::dyn_cast<ast::FunctionType>(t)) {
+    parts.assign(fn->getParamTypes().begin(), fn->getParamTypes().end());
+    parts.push_back(fn->getReturnType());
+  } else if (const auto *rt = ast::dyn_cast<ast::FallibleType>(t)) {
+    parts.assign(rt->getErrorTypes().begin(), rt->getErrorTypes().end());
+    parts.push_back(rt->getSuccessType());
+  } else if (const auto *gt = ast::dyn_cast<ast::GenericType>(t)) {
+    // Another generic `type` given the parameter whole: whether it writes
+    // that argument's `X?` (asked once per parameter, by "name#index").
+    auto it = TypeAliases.find(gt->getName());
+    const ast::TypeDecl *td =
+        it != TypeAliases.end() && it->second.Decl &&
+                it->second.Decl->isGeneric() &&
+                it->second.Decl->getTypeParams().size() == gt->getNumArgs()
+            ? it->second.Decl
+            : nullptr;
+    for (size_t k = 0; k < gt->getNumArgs(); ++k) {
+      if (td && isParam(gt->getArgs()[k])) {
+        const std::string key = "?" + gt->getName() + "#" + std::to_string(k);
+        auto m = memo.find(key);
+        if (m == memo.end()) {
+          memo[key] = 0; // a cycle, reported at its declaration
+          const bool under = underOptional(
+              td->getDefinition(), *td->getTypeParams()[k], memo, depth + 1);
+          m = memo.insert_or_assign(key, under ? 1 : 0).first;
+        }
+        if (m->second)
+          return true;
+      }
+      parts.push_back(gt->getArgs()[k]);
+    }
+  }
+  for (const ast::Type *p : parts)
+    if (underOptional(p, param, memo, depth + 1))
+      return true;
+  return false;
 }
 
 ast::Type *Sema::withoutLiftedQualifier(ast::Type *t, std::string &qual,

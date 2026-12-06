@@ -84,6 +84,10 @@ struct `Point` that is not Hashable is an error. The declaration's own bounds ar
 too: `type Index<K> = cl::HashMap<K, int>;` without the bound is `'K' does not implement
 trait 'Hashable', which 'cl::HashMap' requires of 'K'`, with the declaration to write.
 
+An argument is put in as it is written, so `Opt<int?>` for `type Opt<X> = X?;` would be
+`int??`, a nested optional: that is an error, as `int??` written is. In a template, a
+`T` given an optional `T` stays that optional in `Opt<T>`, as it does in `T?`.
+
 ## An `is` list
 
 A `type` can list traits after its definition. The list is a claim, checked like a class's

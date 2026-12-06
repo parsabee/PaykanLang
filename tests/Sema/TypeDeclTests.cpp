@@ -250,6 +250,47 @@ fn main() -> int {
 )"));
 }
 
+// An optional written as the argument of a parameter the definition writes
+// `X?` of is a nested optional, refused as `int??` is; one a template's
+// type argument gives stays that optional, as in `T?`.
+TEST(TypeDecl, ANestedOptionalArgument) {
+  auto r = semaCheck(R"(type Opt<X> = X?;
+type W<X> = Opt<X>;
+type P<X> = (X?, int);
+type OI = int?;
+fn main() -> int {
+  let a: Opt<Opt<int>> = None;
+  let b: Opt<OI> = None;
+  let c: W<int?> = None;
+  let d: P<Str?> = (None, 1);
+  let e: Opt<(int?, int)> = None;
+  return 0;
+}
+)");
+  // (Each quote after two question marks is split off: together they
+  // would be a trigraph.)
+  expectAll(r, {"variable 'a' has nested optional type 'int??"
+                "', which is not supported",
+                "variable 'b' has nested optional type 'int??"
+                "'",
+                "variable 'c' has nested optional type 'int??"
+                "'",
+                "variable 'd' has nested optional type 'Str??"
+                "'"});
+  expectErrors(r, 4);
+  expectOk(semaCheck(R"(type Opt<X> = X?;
+fn f<T>(x: T) -> int {
+  let y: Opt<T> = None;
+  let z: T? = None;
+  return 0;
+}
+fn main() -> int {
+  let a: int? = 3;
+  return f(a);
+}
+)"));
+}
+
 // A qualifier at a definition's top, written there or put there by a use's
 // argument, is the `type`'s own: an error, at the declaration or the use.
 TEST(TypeDecl, QualifierAtTheTop) {

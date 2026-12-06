@@ -3182,8 +3182,15 @@ private:
   int liftsToTop(const ast::Type *t, const std::string &param,
                  std::unordered_map<std::string, int> &memo, size_t depth);
   /// liftsToTop's answers for the generic `type`s' parameters, by
-  /// "name#index": the declarations do not change.
+  /// "name#index", and underOptional's, by "?name#index": the
+  /// declarations do not change.
   std::unordered_map<std::string, int> LiftMemo;
+  /// Whether @p t writes `X?` of type parameter @p param, where a
+  /// template's substitution makes an optional argument that optional
+  /// (ASTCloner), or gives @p param whole to another generic `type` that
+  /// does.
+  bool underOptional(const ast::Type *t, const std::string &param,
+                     std::unordered_map<std::string, int> &memo, size_t depth);
   /// @p t without a qualifier written on another generic `type`'s argument
   /// that it puts at its top (`Id<shared X>` gives `Id<X>`), the qualifier
   /// spelled in @p qual and @p viaResult set when it lands on a result's
