@@ -306,7 +306,7 @@ TEST(GrammarEdge, NestingLimitIsTheSameOnEveryFrontend) {
   expectLimit("complements",
               [](int n) { return inMain("x = " + repeat("~", n) + "a;"); });
   // `try` is a prefix operator; a result is a level over its success and
-  // over its members, and an `errors` declaration's members are a level in.
+  // over its members, and a `type`'s members are a level in.
   expectLimit("try prefixes",
               [](int n) { return inMain("x = " + repeat("try ", n) + "a;"); });
   expectLimit("error set members", [](int n) {

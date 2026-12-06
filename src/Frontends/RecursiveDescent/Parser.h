@@ -196,7 +196,10 @@ private:
   /// A `type` declaration's definition, its members joined with `|` (one
   /// for a plain type, two or more for an error set), into @p out; @p name
   /// is the declaration's, for the advice.
-  bool parseTypeMembers(const std::string &name, std::vector<ast::Type *> &out);
+  /// @p head is the declaration's name and type parameters as written,
+  /// for advice; @p generic whether it has type parameters.
+  bool parseTypeMembers(const std::string &name, const std::string &head,
+                        bool generic, std::vector<ast::Type *> &out);
   /// At `type IDENT`: a `type` declaration starts here.
   bool atTypeDecl();
   /// At the word `is`: in a type declaration's header it starts the list

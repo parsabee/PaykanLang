@@ -152,8 +152,8 @@ const ast::Type *topQualifier(const ast::Type *t, std::string &spelled,
   if (!qt || qt->getQualifier().isUnique())
     return nullptr;
   const ast::Type *under = qt->getInnerType();
-  while (const auto *ot = under ? ast::dyn_cast<ast::OptionalType>(under)
-                                : nullptr)
+  while (const auto *ot =
+             under ? ast::dyn_cast<ast::OptionalType>(under) : nullptr)
     under = ot->getInnerType();
   if (qt->getQualifier().Form == ast::QualForm::Shared && under &&
       (ast::isa<ast::ArrayType>(under) || ast::isa<ast::FixedArrayType>(under)))
@@ -357,12 +357,24 @@ bool Sema::rewriteAliasedTypeNames(ast::TranslationUnit *tu) {
         msg += "' is what '" + name + "' stands for)";
         error(im->getLocation(), msg);
       } else {
-        error(im->getLocation(),
-              "'impl' for type '" + name + "', which is '" +
-                  (info.Canonical ? typeName(info.Canonical)
-                   : td           ? typeName(td->getDefinition())
-                                  : name) +
-                  "': an 'impl' block is a class's or a struct's");
+        const ast::Type *def = info.Canonical
+                                   ? info.Canonical
+                                   : (td ? td->getDefinition() : nullptr);
+        const std::string stands =
+            def ? typeName(const_cast<ast::Type *>(def)) : name;
+        // An instance of a generic type is its template's blocks'.
+        const bool instance =
+            (td && ast::isa<ast::GenericType>(td->getDefinition())) ||
+            (def &&
+             (ast::isa<ast::StructType>(def) ||
+              ast::isa<ast::ClassType>(def)) &&
+             stands.find('<') != std::string::npos);
+        std::string msg = "'impl' for type '" + name + "', which is '";
+        msg += stands;
+        msg += instance ? "': an 'impl' block names a class or a struct, not "
+                          "an instance of a generic one"
+                        : "': an 'impl' block is a class's or a struct's";
+        error(im->getLocation(), msg);
       }
     }
     ok = false;
@@ -422,11 +434,15 @@ const Sema::TypeAliasInfo *Sema::resolveTypeAlias(const std::string &name) {
   std::string qual;
   const ast::Type *under = nullptr;
   if (td->isGeneric() && topQualifier(def, qual, under)) {
-    error(loc, topQualifierError(
-                   name, qual, ast::typeName(const_cast<ast::Type *>(under)),
-                   td->isGeneric()
-                       ? paramListWith(td, td->getTypeParams().size(), "")
-                       : ""));
+    if (!under) // `type G<T> = shared;`
+      error(loc, "'" + qual + "' needs a type here ('" + qual +
+                     " T'); only a variable declaration infers it");
+    else
+      error(loc, topQualifierError(
+                     name, qual, ast::typeName(const_cast<ast::Type *>(under)),
+                     td->isGeneric()
+                         ? paramListWith(td, td->getTypeParams().size(), "")
+                         : ""));
     return fail();
   }
   const std::string what = "type '" + name + "'";
@@ -579,10 +595,10 @@ const Sema::TypeAliasInfo *Sema::resolveTypeAlias(const std::string &name) {
   // Resolved as an annotation that takes every type: where each use is, the
   // canonical type is resolved again (expandTypeAlias).
   const TypeContext context(what);
-  FixedArrayAllowed = true;
-  SliceAllowed = true;
   if (!enterTypeAlias(name, loc))
     return fail();
+  FixedArrayAllowed = true;
+  SliceAllowed = true;
   const size_t savedBase = std::exchange(PartBase, PartFrames.size());
   const ast::Qualifier savedQual = LastQualifier;
   ast::Type *canonical = resolveType(def, loc, context);
@@ -725,13 +741,10 @@ int writtenTopArgument(const std::vector<ast::Type *> &written) {
 
 } // namespace
 
-ast::Type *Sema::expandTypeAlias(const std::string &name,
-                                 const std::vector<ast::Type *> *args,
-                                 ast::SourceLocation loc,
-                                 const TypeContext &context,
-                                 const TypeFlags &flags,
-                                 const std::vector<ast::Type *> *written,
-                                 ast::Qualifier *top) {
+ast::Type *Sema::expandTypeAlias(
+    const std::string &name, const std::vector<ast::Type *> *args,
+    ast::SourceLocation loc, const TypeContext &context, const TypeFlags &flags,
+    const std::vector<ast::Type *> *written, ast::Qualifier *top) {
   const TypeAliasInfo *info = resolveTypeAlias(name);
   if (!info || info->St != TypeAliasInfo::State::Done)
     return nullptr;
@@ -761,6 +774,16 @@ ast::Type *Sema::expandTypeAlias(const std::string &name,
     // Its bounds, as a generic struct's are checked at its uses.
     if (!checkBounds(td, name, params, td->getTypeParamBounds(), *args, loc))
       return nullptr;
+    // The instance as messages spell it: `Pair<int>`, or `Pair<...>` for
+    // arguments too long to read (a chain of `type`s each naming the one
+    // before in its argument grows them).
+    const auto spelled = [&] {
+      std::string shown = name + "<";
+      for (size_t i = 0; i < args->size(); ++i)
+        shown += (i ? ", " : "") + typeName((*args)[i]);
+      shown += ">";
+      return shown.size() <= kMaxSpelledTypeAlias ? shown : name + "<...>";
+    };
     ast::Qualifier argTop;
     TypeAliasInfo &mut = TypeAliases[name];
     if (auto it = mut.Instances.find(*args); it != mut.Instances.end()) {
@@ -778,22 +801,17 @@ ast::Type *Sema::expandTypeAlias(const std::string &name,
       for (ast::Type *a : *args)
         if (!checkTypeAliasSize(name + "<...>", a, loc))
           return nullptr;
-      std::string shown = name + "<";
-      for (size_t i = 0; i < args->size(); ++i)
-        shown += (i ? ", " : "") + typeName((*args)[i]);
-      shown += ">";
+      const std::string shown = spelled();
       const TypeContext what("type '" + shown + "'");
-      FixedArrayAllowed = true;
-      SliceAllowed = true;
-      const size_t savedBase = std::exchange(PartBase, PartFrames.size());
-      const ast::Qualifier savedQual = LastQualifier;
       // (Marked while it is made: a use inside it is the recursion
       // declareTypeAliases reports.)
       mut.Instances[*args] = nullptr;
-      if (!enterTypeAlias(shown, loc)) {
-        PartBase = savedBase;
+      if (!enterTypeAlias(shown, loc))
         return nullptr;
-      }
+      const size_t savedBase = std::exchange(PartBase, PartFrames.size());
+      const ast::Qualifier savedQual = LastQualifier;
+      FixedArrayAllowed = true;
+      SliceAllowed = true;
       canonical = resolveType(copy, loc, what);
       const ast::Qualifier made = LastQualifier;
       --TypeAliasDepth;
@@ -850,11 +868,7 @@ ast::Type *Sema::expandTypeAlias(const std::string &name,
           bare += (i ? ", " : "") + typeName(a);
         }
         bare += ">";
-        std::string shown = name + "<";
-        for (size_t i = 0; i < args->size(); ++i)
-          shown += (i ? ", " : "") + typeName((*args)[i]);
-        shown += ">";
-        error(loc, "type '" + shown + "' carries no qualifier: write '" +
+        error(loc, "type '" + spelled() + "' carries no qualifier: write '" +
                        qual + " " + bare + "' where the qualifier is wanted");
         return nullptr;
       }
@@ -971,10 +985,9 @@ bool Sema::rewriteAliasCallee(ast::CallExpr *node) {
           return false;
         args.push_back(arg);
       }
-      made = expandTypeAlias(callee, &args, node->getLocation(),
-                             TypeContext("a call"),
-                             {false, false, false, nullptr, 0},
-                             &node->getTypeArgs());
+      made = expandTypeAlias(
+          callee, &args, node->getLocation(), TypeContext("a call"),
+          {false, false, false, nullptr, 0}, &node->getTypeArgs());
       if (!made)
         return false;
       node->clearTypeArgs();
@@ -1032,15 +1045,28 @@ bool Sema::rewriteAliasCallee(ast::CallExpr *node) {
     return false;
   const std::string target = callableName(aliasedName(owner));
   if (target.empty()) {
-    error(node->getLocation(),
-          "'" + callee + "' names type '" + owner + "', which is '" +
-              (info->Canonical ? typeName(info->Canonical)
-                               : typeName(info->Decl->getDefinition())) +
-              "': a path names an enum, a class or a struct");
+    error(node->getLocation(), aliasPathError(callee, owner, *info));
     return false;
   }
   node->setCalleeName(Ctx.intern(target + callee.substr(sep)));
   return true;
+}
+
+std::string Sema::aliasPathError(const std::string &path,
+                                 const std::string &owner,
+                                 const TypeAliasInfo &info) {
+  const ast::Type *def =
+      info.Canonical ? info.Canonical
+                     : (info.Decl ? info.Decl->getDefinition() : nullptr);
+  const std::string stands = typeName(const_cast<ast::Type *>(def));
+  // A generic one stands for a family: its instance would name the owner.
+  if (info.Decl && info.Decl->isGeneric())
+    return "'" + path + "' names generic type '" + owner +
+           "': a path through a generic 'type' is not supported yet; name "
+           "what it stands for ('" +
+           stands + "')";
+  return "'" + path + "' names type '" + owner + "', which is '" + stands +
+         "': a path names an enum, a class or a struct";
 }
 
 bool Sema::rewriteAliasPath(ast::EnumValueExpr *node) {
@@ -1053,11 +1079,8 @@ bool Sema::rewriteAliasPath(ast::EnumValueExpr *node) {
   const std::string target = callableName(aliasedName(owner));
   if (target.empty()) {
     error(node->getLocation(),
-          "'" + owner + names::kQualSep + node->getVariantName() +
-              "' names type '" + owner + "', which is '" +
-              (info->Canonical ? typeName(info->Canonical)
-                               : typeName(info->Decl->getDefinition())) +
-              "': a path names an enum, a class or a struct");
+          aliasPathError(owner + names::kQualSep + node->getVariantName(),
+                         owner, *info));
     return false;
   }
   node->setEnumName(Ctx.intern(target));

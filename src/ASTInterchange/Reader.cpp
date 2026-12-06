@@ -1451,7 +1451,8 @@ private:
     Fields f(*this, e);
     SourceLocation loc = f.location();
     if (e.Text == "named-type") {
-      const std::string *name = f.name("the type's name", NameKind::TypeName);
+      const std::string *name =
+          f.name("the named type's name", NameKind::TypeName);
       if (!name || !f.done())
         return nullptr;
       // As the recursive-descent frontend does: a builtin (int, ...) or a

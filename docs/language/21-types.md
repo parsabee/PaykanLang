@@ -239,7 +239,8 @@ parentheses, `((int) -> int) | A`.
 
 - **A `type` is its definition.** A use of its name is the definition, wherever a type's
   name is written, so the two are one type: they convert to each other, compare with `==`,
-  and match with the same arms. Messages spell the definition, never the `type`'s name.
+  and match with the same arms. The checks' messages spell the definition, never the
+  `type`'s name (a syntax error quotes the source as written).
 - **No recursion.** A definition cannot name its own `type`, directly or through another:
   `type A = B?; type B = (A, int);` is `'A' names itself through 'B': a 'type' is its
   definition; recursion goes through a struct or a class`. A struct or a class can hold
@@ -280,8 +281,10 @@ parentheses, `((int) -> int) | A`.
 | `struct 'Point' is not 'Hashable' (claimed by type 'P')` | an `is` list that is not true |
 | `type 'P' is '(int, int)', which is not made by a call: a class or a struct is constructed by its name` | `P(1, 2)` for `type P = (int, int);` |
 | `a call names generic type 'Box2' without type arguments (write 'Box2<...>')` | `Box2(1)` for a generic `type` |
-| `'impl' for type 'P', which is '(int, int)': an 'impl' block is a class's or a struct's` | `impl P { ... }` for a `type` that names neither; `impl G<T> { ... }` for a generic `type` |
-| `superclass 'B2' of class 'D' is type 'B2', which is '(Base, int)', not a class` | `class D extn B2;` for a `type` that names no class |
+| `'impl' for type 'P', which is '(int, int)': an 'impl' block is a class's or a struct's` | `impl P { ... }` for a `type` that names neither; for one that names an instance, `type L = cl::List<int>;`: `'impl' for type 'L', which is 'cl::List<int>': an 'impl' block names a class or a struct, not an instance of a generic one` |
+| `'impl' for generic type 'G': an 'impl' block names a class or a struct ('(T, T)' is what 'G' stands for)` | `impl G { ... }` for a generic `type` |
+| `'G::Red' names generic type 'G': a path through a generic 'type' is not supported yet; name what it stands for ('Opt<T>')` | `G<int>::Red` for `type G<T> = Opt<T>;` |
+| `superclass 'B2' of class 'D' is type 'B2', which is '(Base, int)', not a class` | `class D extn B2;` for a `type` that names no class; for one that names an instance, `type BI = Base<int>;`: `superclass 'BI' of class 'D' is type 'BI', which is 'Base<int>': a superclass cannot be generic` |
 | `type 'Pub' is public but names the private type '_S'; make the type private or the named type public` | `type Pub = (_S, int);` |
 | `a 'type' joined with '\|' holds errors for now: 'Plain' in error set 'N' does not implement trait 'Raisable': ...` | `type N = Missing \| Plain;` for a `Plain` that is not an error |
 | `error set 'G' has type parameters: a 'type' joined with '\|' cannot be generic yet; name each member's type` | `type G<T> = Missing \| T;` |

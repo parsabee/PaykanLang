@@ -1099,8 +1099,7 @@ column, as `--dump-ast` prints them. Rules that every frontend follows:
 - A `FallibleType` spans its success type's first token (its `!` for `!
   E`) to the end of its last member; parentheses around it are not part of
   it.  A `RaiseStmt` spans `raise` to its `;`, a `TryExpr` `try` to the end
-  of its operand.  A `TypeDecl`
-spans `type` to its `;`.  A wildcard
+  of its operand.  A `TypeDecl` spans `type` to its `;`.  A wildcard
   arm with a binding (`e: _ { }`) spans the binding to its block's `}`.
 - Builtin and bootstrap types resolved at parse time (`int`, `Str`, ...)
   carry no location; `ClassType` stubs, `ArrayType` (`T[]`),
@@ -1282,5 +1281,6 @@ specification does not. Every frontend must reject them (the
   B`; a result whose value is a result is `(int ! A) ! B`), a suffix after
   the set (`int ! E?`, `int ! E[3]`), `void ! E`, a member that is not a
   name (`int ! shared E`, `int ! (A, B)`, `int ! void`), a bare `A | B` as
-  a type, `raise` without an error or as an expression, and the arm forms `_: T { }` and `e: view
+  a type, `raise` without an error or as an expression, a `type`
+  declaration inside a function, and the arm forms `_: T { }` and `e: view
   _ { }`.

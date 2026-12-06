@@ -16,12 +16,12 @@ samples/concurrency/README.md.
 - `type` declarations (docs/language/21-types.md). `type Fd = int;` names a type, and
   `type Pair<T> = (T, T);` names a family of them, its bounds (`type Index<K is Hashable>
   = cl::HashMap<K, int>;`) checked at the declaration and at each use. A `type` is its
-  definition: `Fd` and `int` are one type, every message spells the definition, and the
-  name stands in for it wherever a type's name is written, a constructor call (`Names()`),
-  an `impl` block and a superclass included. A definition carries no qualifier at its top
-  (one in a part, `cl::List<shared Node>`, is the part's) and names no `type` that names it
-  back, a generic one uses each of its parameters, and an `is` list after it is a checked
-  claim. Members joined with `|` name an error set, `type Lookup = Missing | Denied;` (see
+  definition: `Fd` and `int` are one type, the checks' messages spell the definition, and
+  the name stands in for it wherever a type's name is written, a constructor call
+  (`Names()`), an `impl` block and a superclass included. A definition carries no qualifier
+  at its top (one in a part, `cl::List<shared Node>`, is the part's) and names no `type`
+  that names it back, a generic one uses each of its parameters, and an `is` list after it
+  is a checked claim. Members joined with `|` name an error set, `type Lookup = Missing | Denied;` (see
   Error results); for now its members are errors and it has no type parameters. `type` is
   contextual, a word only at the start of a top-level declaration. A module exports its
   `type` declarations: a `TYPE` record in the `.pkm` interface, and a generic one in its

@@ -3040,21 +3040,24 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
   // what rule 2 forbids.  So does one on a set value: every match on a
   // variant value handles each of its members, an arm for each or a `_`.
   // Its arms are unmarked (`b: B { }`).
+  // (A member that is no error was reported with its set: an arm for it
+  // is no advice.)
+  if (ok && !ft && !left.empty() &&
+      std::any_of(left.begin(), left.end(),
+                  [&](ast::Type *t) { return !isRaisable(t); })) {
+    ++SuppressedFollowOns;
+    ok = false;
+  }
   if (ok && !ft && !left.empty()) {
     std::string cases;
-    std::string arms;
     for (size_t i = 0; i < left.size(); ++i) {
-      const char *sep = i + 1 == left.size() ? " and " : ", ";
-      if (i) {
-        cases += sep;
-        arms += sep;
-      }
+      if (i)
+        cases += i + 1 == left.size() ? " and " : ", ";
       cases += "'" + typeName(left[i]) + "'";
-      arms += "'" + typeName(left[i]) + "'";
     }
     const std::string add = left.size() == 1
                                 ? article(typeName(left.front())) + " arm"
-                                : "their arms (" + arms + ")";
+                                : "their arms (" + cases + ")";
     error(node->getLocation(), "the 'match' on '" + subjName +
                                    "' does not handle " + cases + ": add " +
                                    add + ", or an 'e: _' or '_' arm");

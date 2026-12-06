@@ -646,6 +646,14 @@ TranslationUnit *Parser::parseTranslationUnit() {
           ok = false;
         break;
       }
+      // (No top-level declaration starts with a name: this is one whose
+      // name is a keyword, `type None = int;`.)
+      if (at(Tok::Ident) && cur().Text == "type") {
+        consume();
+        errorAtCurrent("expected a type name after 'type'");
+        ok = false;
+        break;
+      }
       errorAtCurrent("expected 'import', 'class', 'struct', 'enum', 'trait', "
                      "'impl', 'fn', 'native' or 'type' at top level");
       ok = false;
@@ -679,8 +687,18 @@ bool Parser::atTypeDecl() {
 }
 
 TypeDecl *Parser::parseTypeDecl() {
+  // The declaration's head as written (`Index<K is Hashable>`), for the
+  // advice that writes it again.
+  std::string head;
+  for (size_t k = 2; kind(k) != Tok::Eof && kind(k) != Tok::Semi; ++k)
+    if (kind(k) == Tok::Assign) {
+      head = sourceText(1, k - 1);
+      break;
+    }
   SourceLocation start = consume().Loc; // "type"
   const std::string &name = intern(consume().Text);
+  if (head.empty())
+    head = name;
   std::vector<const std::string *> typeParams;
   TypeParamBounds bounds;
   if (accept(Tok::Less)) {
@@ -696,7 +714,8 @@ TypeDecl *Parser::parseTypeDecl() {
   if (!enterNesting())
     return nullptr;
   std::vector<Type *> members;
-  const bool parsed = parseTypeMembers(name, members);
+  const bool parsed =
+      parseTypeMembers(name, head, !typeParams.empty(), members);
   leaveNesting();
   if (!parsed)
     return nullptr;
@@ -714,8 +733,8 @@ TypeDecl *Parser::parseTypeDecl() {
   return td;
 }
 
-bool Parser::parseTypeMembers(const std::string &name,
-                              std::vector<Type *> &out) {
+bool Parser::parseTypeMembers(const std::string &name, const std::string &head,
+                              bool generic, std::vector<Type *> &out) {
   // Whether each member is a function type written without parentheses
   // around it (its span ends where the last token read does).
   std::vector<bool> bare;
@@ -725,15 +744,46 @@ bool Parser::parseTypeMembers(const std::string &name,
       const std::string mode(cur().Text);
       const SourceLocation where = cur().Loc;
       consume();
-      std::string msg = "a 'type' names a type, not a borrow: write 'type ";
-      msg += name;
-      msg += " = ";
-      msg += errorMemberText();
-      msg += ";', and '";
-      msg += mode;
-      msg += ' ';
-      msg += name;
-      msg += "' where it is borrowed";
+      // The definition without its borrows (and a qualifier under one,
+      // which a `type` carries none of), read ahead to its end.
+      std::string def;
+      for (const Type *t : out)
+        def += typeName(const_cast<Type *>(t)) + " | ";
+      const size_t saved = Pos;
+      const SourceLocation savedEnd = PrevEnd;
+      ++Speculating;
+      bool whole = false;
+      for (;;) {
+        if (at(Tok::KwView) || at(Tok::KwInout))
+          consume();
+        Type *t = parseTypeAnnotation();
+        if (auto *q = t ? dyn_cast<QualifiedType>(t) : nullptr)
+          t = q->getInnerType();
+        if (!t)
+          break;
+        def += typeName(t);
+        if (!accept(Tok::Pipe)) {
+          whole = at(Tok::Semi) || atWordIs();
+          break;
+        }
+        def += " | ";
+      }
+      --Speculating;
+      Pos = saved;
+      PrevEnd = savedEnd;
+      std::string msg = "a 'type' names a type, not a borrow";
+      if (whole) {
+        msg += ": write 'type ";
+        msg += head;
+        msg += " = ";
+        msg += def;
+        msg += ";', and '";
+        msg += mode;
+        msg += ' ';
+        msg += name;
+        msg += generic ? "<...>" : "";
+        msg += "' where it is borrowed";
+      }
       error(where, msg);
       return false;
     }
@@ -2526,6 +2576,12 @@ std::optional<BinaryOpcode> compoundOpcode(Tok k) {
 // `>=`, where the expression ended (binaryOperatorAt).
 bool Parser::parseExprOrAssignStatement(Stmt *&out) {
   SourceLocation start = cur().Loc;
+  // `type X = T;` here: no statement starts with two names.
+  if (atTypeDecl() && (kind(2) == Tok::Assign || kind(2) == Tok::Less)) {
+    errorAtCurrent("a 'type' is declared at the top level of a module, not "
+                   "in a function");
+    return false;
+  }
   ChainScope chain(*this);
   Expr *lhs = parseExpression();
   if (!lhs)

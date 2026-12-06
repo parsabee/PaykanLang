@@ -450,8 +450,8 @@ versioned by the release (§11): nothing is bumped.
 
 A `type` declaration (docs/language/21-types.md) that is not generic is a
 `TYPE` record (tag 11, after the `STRUCT` records): its name and its
-definition, spelled as types are, or a named error set's members, which an importer registers under the
-module's qualifiers.  A private one is written too, for the module's own
+definition, spelled as types are, or a named error set's members, which an
+importer registers under the module's qualifiers.  A private one is written too, for the module's own
 template bodies, which name it by the hidden qualifier.  A generic `type`
 is a template: its declaration is a `(type ...)` in the `TMPL` section's
 bodies (§4), with its definition as written, and an importer expands it at

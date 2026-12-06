@@ -1593,7 +1593,7 @@ TEST(ASTInterchange, NamesAreTheGrammars) {
        "expected an identifier: the field's name, not \"0\""},
       {fn + "(decl (var \"x\" (named-type \"int[3]\") (int 1)))))))",
        "expected an identifier, a qualified name (a::b) or an untyped "
-       "parameter's typeof(x): the type's name, not \"int[3]\""},
+       "parameter's typeof(x): the named type's name, not \"int[3]\""},
       {"(paykan-ast 1 (unit (fn \"foo::bar\" (type-params) (params) _ "
        "(block))))",
        "expected an identifier: the function's name, not \"foo::bar\""},

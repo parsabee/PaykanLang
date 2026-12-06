@@ -788,13 +788,17 @@ void Sema::reportUndefinedSuperclass(const std::string &super,
     // The classes are not all declared yet, so the definition is spelled as
     // written rather than resolved.
     const TypeAliasInfo &info = TypeAliases.find(super)->second;
+    const ast::Type *def =
+        info.Decl ? info.Decl->getDefinition() : info.Canonical;
     if (info.Decl && info.Decl->isGeneric())
       error(loc, head + "is generic type '" + super + "', not a class");
+    else if (def && ast::isa<ast::GenericType>(def))
+      error(loc, head + "is type '" + super + "', which is '" +
+                     typeName(const_cast<ast::Type *>(def)) +
+                     "': a superclass cannot be generic");
     else
       error(loc, head + "is type '" + super + "', which is '" +
-                     typeName(info.Decl ? info.Decl->getDefinition()
-                                        : info.Canonical) +
-                     "', not a class");
+                     typeName(const_cast<ast::Type *>(def)) + "', not a class");
     return;
   }
   error(loc, head + (what ? "is " + std::string(what) + ", not a class"

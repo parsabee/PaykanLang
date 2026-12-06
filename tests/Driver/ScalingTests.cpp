@@ -755,6 +755,20 @@ TEST(Scaling, ATypeChainResolvesEachLinkOnce) {
       << grownGeneric.Out.substr(0, 2000);
   EXPECT_LT(grownGeneric.Out.size(), 2000u) << grownGeneric.Out.substr(0, 2000);
   EXPECT_LT(grownGeneric.Seconds, 1 * slowdown());
+  // Growth in the arguments, each link's argument its own instance of the
+  // link before: the message spells no long argument either.
+  std::string nested = "type P0<T> = (T, T);\n";
+  for (int k = 1; k < 40; ++k)
+    nested += "type P" + std::to_string(k) + "<T> = P" + std::to_string(k - 1) +
+              "<P" + std::to_string(k - 1) + "<T>>;\n";
+  Timed grownNested = check(nested + "fn main() -> int { let x: P39<int>? = "
+                                     "None; return 0; }\n");
+  EXPECT_NE(grownNested.ExitCode, 0);
+  EXPECT_NE(grownNested.Out.find("stands for a type of more than 4096 parts"),
+            std::string::npos)
+      << grownNested.Out.substr(0, 2000);
+  EXPECT_LT(grownNested.Out.size(), 2000u) << grownNested.Out.substr(0, 2000);
+  EXPECT_LT(grownNested.Seconds, 1 * slowdown());
   // A generic `type` is expanded where it is used, a link inside the one
   // before: a chain of 4,000 stops at the depth limit, not the stack's.
   std::string linked;

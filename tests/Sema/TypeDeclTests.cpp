@@ -6,9 +6,9 @@
 // an enum's path, an `impl` block, a superclass), and messages spell the
 // definition.  A generic `type` is its definition with each use's arguments
 // put in, its bounds checked at the declaration and at each use.  A
-// definition carries no qualifier at its top, names no `type` that names it back and
-// uses each of its parameters; an `is` list is a checked claim.  A `type`
-// joined with `|` is an error set, whose members are error types.
+// definition carries no qualifier at its top, names no `type` that names it
+// back and uses each of its parameters; an `is` list is a checked claim.  A
+// `type` joined with `|` is an error set, whose members are error types.
 
 #include "TestUtils.h"
 #include <gtest/gtest.h>
@@ -385,6 +385,55 @@ fn main() -> int {
                 "type 'P' is '(int, int)', which is not made by a call: a "
                 "class or a struct is constructed by its name"});
   expectErrors(r, 4);
+  // An instance of a generic type is no block's or superclass's, and a
+  // path through a generic `type` is not written yet.
+  r = semaCheck(R"(import ::collections as cl;
+trait Twice { view fn twice() -> int; }
+class Base<T> { v: T; }
+enum Opt<T> { Some(v: T), Nothing }
+type L = cl::List<int>;
+type BI = Base<int>;
+type GO<T> = Opt<T>;
+impl Twice for L { view fn twice() -> int => 2; }
+class D extn BI;
+fn main() -> int {
+  let o = GO<int>::Nothing;
+  return 0;
+}
+)");
+  expectAll(r, {"'impl' for type 'L', which is 'cl::List<int>': an 'impl' "
+                "block names a class or a struct, not an instance of a "
+                "generic one",
+                "superclass 'BI' of class 'D' is type 'BI', which is "
+                "'Base<int>': a superclass cannot be generic",
+                "'GO::Nothing' names generic type 'GO': a path through a "
+                "generic 'type' is not supported yet; name what it stands "
+                "for ('Opt<T>')"});
+  expectErrors(r, 3);
+}
+
+// A `type`'s name is a type's: no variable takes it.  A `type` that stands
+// for more than kMaxTypeAliasParts parts is an error, however it is used.
+// A bare qualifier needs its type.
+TEST(TypeDecl, NamesAndSizes) {
+  auto r = semaCheck(R"(type Fd = int;
+type G<T> = shared;
+fn main() -> int {
+  let Fd = 1;
+  return 0;
+}
+)");
+  expectAll(r, {"'Fd' is a type name and cannot be used as a variable",
+                "'shared' needs a type here ('shared T'); only a variable "
+                "declaration infers it"});
+  expectErrors(r, 2);
+  std::string grown = "type A0 = int;\n";
+  for (int k = 0; k < 9; ++k)
+    grown += "type A" + std::to_string(k + 1) + " = (A" + std::to_string(k) +
+             ", A" + std::to_string(k) + ", A" + std::to_string(k) + ");\n";
+  r = semaCheck(grown + "fn main() -> int { return 0; }\n");
+  expectAll(r, {"type 'A8' stands for a type of more than 4096 parts"});
+  expectErrors(r, 1);
 }
 
 // `type` is a word only at the start of a top-level declaration.
@@ -466,8 +515,7 @@ fn main() -> int {
 fn f(a: view m::G<int>, b: m::H<(int) -> int>) { }
 fn main() -> int { return 0; }
 )");
-  expectAll(r, {"struct 'List<int>' is not 'Copyable'",
-                "(claimed by type 'G')",
+  expectAll(r, {"struct 'List<int>' is not 'Copyable'", "(claimed by type 'G')",
                 "type '(int) -> int' is not 'Showable' (claimed by type 'H')"});
   expectErrors(r, 2);
 }
@@ -530,6 +578,16 @@ fn main() -> int { return 0; }
                 "Str' in an 'impl Plain' block",
                 "'X' names itself through 'Y': a 'type' is its definition"});
   expectErrors(r, 4);
+  // A member refused for being no error asks for no arm of a match.
+  r = semaCheck(R"(class E1 is Raisable;
+impl E1 { view fn message() -> Str => "e"; }
+class Plain;
+type L = E1 | Plain;
+fn g(x: L) -> int { match x { E1 { return 1; } } }
+fn main() -> int { return 0; }
+)");
+  expectAll(r, {"holds errors for now: 'Plain' in error set 'L'"});
+  expectErrors(r, 1);
 }
 
 // A module's error set is named through its qualifier.

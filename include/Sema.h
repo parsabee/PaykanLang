@@ -3109,6 +3109,9 @@ private:
   /// every place it is spelled: a chain of `type`s each naming the one
   /// before twice or more stands for 2^n or 3^n types.
   static constexpr size_t kMaxTypeAliasParts = 4096;
+  /// The longest spelling of a generic `type`'s instance a message writes
+  /// in full: past it, `Pair<...>`.
+  static constexpr size_t kMaxSpelledTypeAlias = 200;
   /// The `type`s, each after those it names (declareTypeAliases), in the
   /// order resolveTypeAliases resolves them.
   std::vector<std::string> TypeAliasOrder;
@@ -3162,8 +3165,7 @@ private:
   ast::Type *expandTypeAlias(const std::string &name,
                              const std::vector<ast::Type *> *args,
                              ast::SourceLocation loc,
-                             const TypeContext &context,
-                             const TypeFlags &flags,
+                             const TypeContext &context, const TypeFlags &flags,
                              const std::vector<ast::Type *> *written = nullptr,
                              ast::Qualifier *top = nullptr);
   /// The name an alias that names a class, a struct, an enum or a builtin
@@ -3180,6 +3182,10 @@ private:
   /// `C::Red`, `A::f` with an alias as the owner: what it stands for put in
   /// its place (false after an error).
   bool rewriteAliasPath(ast::EnumValueExpr *node);
+  /// Why @p path, whose owner @p owner is the alias @p info, names no enum,
+  /// class or struct.
+  std::string aliasPathError(const std::string &path, const std::string &owner,
+                             const TypeAliasInfo &info);
   /// Whether the annotation @p ty is written as a result: with `!`, or an
   /// alias of one.
   bool writtenAsResult(const ast::Type *ty);

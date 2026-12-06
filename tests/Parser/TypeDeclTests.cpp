@@ -91,8 +91,46 @@ TEST(TypeDecl, SyntaxErrors) {
   EXPECT_EQ(firstMessage("type X = A is B C;" + std::string(kMain)),
             "unexpected identifier 'C'; expected ';' after the type "
             "declaration, or '&' before another trait");
-  // Not inside a function: there `type` is a name.
-  EXPECT_FALSE(parse("fn f() { type X = int; }\n").Ok);
+  // Not inside a function: there `type` is a name, and a declaration is
+  // pointed to the top level.
+  EXPECT_EQ(firstMessage("fn f() { type X = int; }\n"),
+            "unexpected identifier 'type'; a 'type' is declared at the top "
+            "level of a module, not in a function");
+  EXPECT_EQ(firstMessage("fn f() { type X<T> = (T, T); }\n"),
+            "unexpected identifier 'type'; a 'type' is declared at the top "
+            "level of a module, not in a function");
+  // A keyword is no type's name.
+  EXPECT_EQ(firstMessage("type None = int;" + std::string(kMain)),
+            "unexpected 'None'; expected a type name after 'type'");
+}
+
+// A borrow's advice writes the definition without it, whole: each member,
+// the type parameters with their bounds, and no qualifier under the
+// borrow.  With no type after it, the error gives none.
+TEST(TypeDecl, BorrowAdvice) {
+  const auto borrow = [](const std::string &decl) {
+    return firstMessage("import ::collections as cl;\nclass A;\nclass "
+                        "Node;\n" +
+                        decl + kMain);
+  };
+  EXPECT_EQ(borrow("type V = view cl::List<int>;"),
+            "a 'type' names a type, not a borrow: write 'type V = "
+            "cl::List<int>;', and 'view V' where it is borrowed");
+  EXPECT_EQ(borrow("type V = int | view A;"),
+            "a 'type' names a type, not a borrow: write 'type V = int | A;', "
+            "and 'view V' where it is borrowed");
+  EXPECT_EQ(borrow("type V = view A | Node;"),
+            "a 'type' names a type, not a borrow: write 'type V = A | Node;', "
+            "and 'view V' where it is borrowed");
+  EXPECT_EQ(borrow("type V = view shared Node;"),
+            "a 'type' names a type, not a borrow: write 'type V = Node;', and "
+            "'view V' where it is borrowed");
+  EXPECT_EQ(borrow("type V<K is Hashable> = inout cl::List<K>;"),
+            "a 'type' names a type, not a borrow: write 'type V<K is "
+            "Hashable> = cl::List<K>;', and 'inout V<...>' where it is "
+            "borrowed");
+  EXPECT_EQ(borrow("type V = view;"), "a 'type' names a type, not a borrow");
+  EXPECT_EQ(borrow("type V = view 3;"), "a 'type' names a type, not a borrow");
 }
 
 // The recovery from an error before a `type` declaration stops at it, so
