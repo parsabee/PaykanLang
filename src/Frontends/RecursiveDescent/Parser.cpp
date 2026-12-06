@@ -354,9 +354,8 @@ void Parser::skipToTopLevelBoundary() {
         return;
       break;
     case Tok::Ident:
-      // `errors X =`: an `errors` declaration; `type X`: a `type`
-      // declaration; `impl X`: a block.
-      if (depth == 0 && (atErrorsDecl() || atTypeDecl() || atWordImpl(true)))
+      // `type X`: a `type` declaration; `impl X`: a block.
+      if (depth == 0 && (atTypeDecl() || atWordImpl(true)))
         return;
       break;
     case Tok::LBrace:
@@ -542,7 +541,6 @@ TranslationUnit *Parser::parseTranslationUnit() {
   std::vector<ImplDecl *> impls;
   std::vector<TraitDecl *> traits;
   std::vector<StructDecl *> structs, genericStructs;
-  std::vector<ErrorSetDecl *> errorSets;
   std::vector<TypeDecl *> types;
   // The unit's location starts at 1:1 and ends with its last declaration;
   // an empty unit is <1:1-1:1>.
@@ -640,14 +638,6 @@ TranslationUnit *Parser::parseTranslationUnit() {
           ok = false;
         break;
       }
-      // `errors X = A | B;`: `errors` is a word of the top level only.
-      if (atErrorsDecl()) {
-        if (auto *d = parseErrorsDecl())
-          errorSets.push_back(d);
-        else
-          ok = false;
-        break;
-      }
       // `type X = T;`: `type` is a word of the top level only.
       if (atTypeDecl()) {
         if (auto *d = parseTypeDecl())
@@ -657,8 +647,7 @@ TranslationUnit *Parser::parseTranslationUnit() {
         break;
       }
       errorAtCurrent("expected 'import', 'class', 'struct', 'enum', 'trait', "
-                     "'impl', 'fn', 'native', 'type' or 'errors' at top "
-                     "level");
+                     "'impl', 'fn', 'native' or 'type' at top level");
       ok = false;
       break;
     }
@@ -675,13 +664,15 @@ TranslationUnit *Parser::parseTranslationUnit() {
       loc, std::move(imports), std::move(classes), std::move(funcs),
       std::move(enums), std::move(genericClasses), std::move(genericFuncs),
       std::move(impls), std::move(traits), std::move(structs),
-      std::move(genericStructs), std::move(genericEnums), std::move(errorSets),
-      std::move(types));
+      std::move(genericStructs), std::move(genericEnums), std::move(types));
 }
 
 // -- Type declarations
 //
-// typeDecl ::= "type" IDENT typeParams? "=" typeAnnotation traitList? ";"
+// typeDecl ::= "type" IDENT typeParams? "=" typeAnnotation
+//              ( "|" typeAnnotation )* traitList? ";"
+//
+// Members joined with `|` name an error set (docs/language/20-errors.md).
 
 bool Parser::atTypeDecl() {
   return at(Tok::Ident) && cur().Text == "type" && kind(1) == Tok::Ident;
@@ -701,19 +692,13 @@ TypeDecl *Parser::parseTypeDecl() {
                                               : "after the type parameter "
                                                 "list"))
     return nullptr;
-  // A borrow is no type: `view` and `inout` go where the type is used.
-  if (at(Tok::KwView) || at(Tok::KwInout)) {
-    const std::string mode(cur().Text);
-    const SourceLocation where = cur().Loc;
-    consume();
-    std::string def = errorMemberText();
-    error(where, "a 'type' names a type, not a borrow: write 'type " +
-                     std::string(name) + " = " + def + ";', and '" + mode +
-                     " " + std::string(name) + "' where it is borrowed");
+  // The definition is a level in, as an error set's members are.
+  if (!enterNesting())
     return nullptr;
-  }
-  Type *def = parseTypeAnnotation();
-  if (!def)
+  std::vector<Type *> members;
+  const bool parsed = parseTypeMembers(name, members);
+  leaveNesting();
+  if (!parsed)
     return nullptr;
   std::vector<Type *> traits;
   if (atWordIs() && !parseTraitList(traits))
@@ -723,34 +708,92 @@ TypeDecl *Parser::parseTypeDecl() {
                                           "'&' before another trait"))
     return nullptr;
   auto *td = Ctx.make<TypeDecl>(span(start), name, std::move(typeParams),
-                                std::vector<Type *>{def});
+                                std::move(members));
   td->setTypeParamBounds(std::move(bounds));
   td->setTraits(std::move(traits));
   return td;
 }
 
-// -- Error sets
-//
-// errorsDecl ::= "errors" IDENT "=" errorType ( "|" errorType )* ";"
-
-bool Parser::atErrorsDecl() {
-  return at(Tok::Ident) && cur().Text == "errors" && kind(1) == Tok::Ident &&
-         kind(2) == Tok::Assign;
-}
-
-ErrorSetDecl *Parser::parseErrorsDecl() {
-  SourceLocation start = consume().Loc; // "errors"
-  const std::string &name = intern(consume().Text);
-  consume(); // '='
-  // The members are a level in, as a result's are.
-  if (!enterNesting())
-    return nullptr;
-  std::vector<Type *> members;
-  const bool ok = parseErrorMembers(members, "'='");
-  leaveNesting();
-  if (!ok || !expect(Tok::Semi, "after the error set"))
-    return nullptr;
-  return Ctx.make<ErrorSetDecl>(span(start), name, std::move(members));
+bool Parser::parseTypeMembers(const std::string &name,
+                              std::vector<Type *> &out) {
+  // Whether each member is a function type written without parentheses
+  // around it (its span ends where the last token read does).
+  std::vector<bool> bare;
+  for (;;) {
+    // A borrow is no type: `view` and `inout` go where the type is used.
+    if (at(Tok::KwView) || at(Tok::KwInout)) {
+      const std::string mode(cur().Text);
+      const SourceLocation where = cur().Loc;
+      consume();
+      std::string msg = "a 'type' names a type, not a borrow: write 'type ";
+      msg += name;
+      msg += " = ";
+      msg += errorMemberText();
+      msg += ";', and '";
+      msg += mode;
+      msg += ' ';
+      msg += name;
+      msg += "' where it is borrowed";
+      error(where, msg);
+      return false;
+    }
+    Type *member = parseTypeAnnotation();
+    if (!member)
+      return false;
+    out.push_back(member);
+    const SourceLocation at = member->getLocation();
+    bare.push_back(isa<FunctionType>(member) &&
+                   at.getLineEnd() == PrevEnd.getLineEnd() &&
+                   at.getColumnEnd() == PrevEnd.getColumnEnd());
+    const bool doublePipe = this->at(Tok::Pipe) && kind(1) == Tok::Pipe;
+    if (doublePipe || this->at(Tok::PipeAssign)) {
+      // `A || B`, `A |= B`: the members as they would be joined, the next
+      // one read ahead.
+      const size_t sep = doublePipe ? 2 : 1;
+      const SourceLocation loc = cur().Loc;
+      std::string set;
+      for (const Type *t : out)
+        set += typeName(const_cast<Type *>(t)) + " | ";
+      Type *next = nullptr;
+      if (kind(sep) == Tok::Ident) {
+        const size_t saved = Pos;
+        const SourceLocation savedEnd = PrevEnd;
+        for (size_t i = 0; i < sep; ++i)
+          consume();
+        ++Speculating;
+        next = parseTypeAnnotation();
+        --Speculating;
+        Pos = saved;
+        PrevEnd = savedEnd;
+      }
+      if (next)
+        error(loc, "a 'type' joins its members with '|': '" + set +
+                       typeName(next) + "'");
+      else
+        error(loc, "a 'type' joins its members with '|'");
+      return false;
+    }
+    if (!accept(Tok::Pipe))
+      break;
+  }
+  if (out.size() < 2)
+    return true;
+  // A function type's result would take what follows it: one joined with
+  // `|` is written in parentheses.
+  for (size_t i = 0; i < out.size(); ++i) {
+    if (!bare[i])
+      continue;
+    std::string fixed;
+    for (size_t k = 0; k < out.size(); ++k) {
+      fixed += k ? " | " : "";
+      fixed += bare[k] ? "(" + typeName(out[k]) + ")" : typeName(out[k]);
+    }
+    error(out[i]->getLocation(),
+          "a function type joined with '|' is written in parentheses: '" +
+              fixed + "'");
+    return false;
+  }
+  return true;
 }
 
 // -- Imports
@@ -1146,7 +1189,7 @@ ClassDecl *Parser::parseClassDecl() {
 
 // traitList ::= "is" typeAnnotation ( "&" typeAnnotation )*
 //
-// `is` is a word of two places only, as `errors` is of the top level: a
+// `is` is a word of two places only, as `type` is of the top level: a
 // type declaration's header, between its name, type parameters and
 // superclass and its `{` (or a class's `;`), where it starts the list of
 // the traits the type declares, and a type parameter after its name, where
@@ -3186,7 +3229,7 @@ std::string Parser::errorMemberText() {
 }
 
 Type *Parser::parseErrorMember(const char *after) {
-  // A name: an error type, or a set named by an `errors` declaration.
+  // A name: an error type, or a set named by a `type` declaration.
   if (at(Tok::Ident) && cur().Text != names::kTypeVoid)
     return parsePrimaryType();
   // What else starts a type is a type that cannot be a member.

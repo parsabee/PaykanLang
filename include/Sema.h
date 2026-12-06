@@ -3049,21 +3049,19 @@ private:
   /// Register the builtin trait `Showable`, which `Obj` implements.
   // -- Error results (docs/language/20-errors.md, SemaErrors.cpp)
 
-  /// A named error set, `errors FileErrors = NotFound | Denied;`: an alias
-  /// of its members, expanded and canonical once resolved.
+  /// A named error set, `type FileErrors = NotFound | Denied;`: an alias
+  /// of its members, expanded and canonical once resolved (declared with
+  /// the module's other `type`s, declareTypeAliases).
   struct ErrorSetInfo {
-    ast::ErrorSetDecl *Decl = nullptr;
+    const ast::TypeDecl *Decl = nullptr;
     enum class State : uint8_t { Pending, InProgress, Done, Failed };
     State St = State::Pending;
     /// The canonical members (ASTContext::canonicalMembers), when Done.
     std::vector<ast::Type *> Members;
   };
   StringMap<ErrorSetInfo> ErrorSets;
-  /// Register the module's `errors` declarations by name (a name taken by
-  /// a type, a function or a trait is the existing "conflicts" error).
-  bool declareErrorSets(ast::TranslationUnit *tu);
-  /// Resolve each of the module's `errors` declarations (those no type
-  /// named yet), and check that a public one names no private type.
+  /// Resolve each of the module's named error sets (those no type named
+  /// yet), and check that a public one names no private type.
   bool resolveErrorSets(ast::TranslationUnit *tu);
   /// The named set @p name, resolved now if it was not (null when @p name
   /// names no set; Failed after an error, reported once).

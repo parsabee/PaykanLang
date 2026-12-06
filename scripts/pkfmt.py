@@ -25,7 +25,8 @@ The layout:
 - An error arm's `!` has a space after it: `! e: NotFound {`.
 - A `type` declaration is on one line when it fits, with a space on each
   side of a `&` (`type Keyed<K is Hashable & Showable> = ... is A & B;`);
-  one that does not fit spills as a statement does.
+  one that does not fit spills as a statement does (an error set, `type E =
+  A | B;`, before a `|`).
 - A declaration or statement with a comment inside, or with a string
   literal split across lines (adjacent pieces, `"one "` then `"literal"` on
   the next line: docs/grammar.md), is kept as it was written.

@@ -718,13 +718,12 @@ private:
     std::vector<ImplDecl *> impls;
     std::vector<TraitDecl *> traits;
     std::vector<StructDecl *> structs, genericStructs;
-    std::vector<ErrorSetDecl *> errorSets;
     std::vector<TypeDecl *> types;
     for (const SExpr *d : f.rest()) {
       if (d->K != SExpr::List) {
         fail(*d, "expected a declaration: (import ...), (enum ...), "
                  "(class ...), (struct ...), (fn ...), (trait ...), "
-                 "(impl ...), (type ...) or (errors ...)");
+                 "(impl ...) or (type ...)");
         return nullptr;
       }
       if (d->Text == "import") {
@@ -748,16 +747,13 @@ private:
       } else if (d->Text == "trait") {
         if (auto *t = traitDecl(*d))
           traits.push_back(t);
-      } else if (d->Text == "errors") {
-        if (auto *es = errorsDecl(*d))
-          errorSets.push_back(es);
       } else if (d->Text == "type") {
         if (auto *td = typeDecl(*d))
           types.push_back(td);
       } else {
         fail(*d, "(" + d->Text +
                      " ...) is not a top-level declaration (import, enum, "
-                     "class, struct, fn, trait, impl, type, errors)");
+                     "class, struct, fn, trait, impl, type)");
       }
       if (failed())
         return nullptr;
@@ -766,11 +762,12 @@ private:
         loc, std::move(imports), std::move(classes), std::move(funcs),
         std::move(enums), std::move(genericClasses), std::move(genericFuncs),
         std::move(impls), std::move(traits), std::move(structs),
-        std::move(genericStructs), std::move(genericEnums),
-        std::move(errorSets), std::move(types));
+        std::move(genericStructs), std::move(genericEnums), std::move(types));
   }
 
-  /// `(type LOC NAME (type-params ...)? (is ...)? TYPE)`: `type X = T;`.
+  /// `(type LOC NAME (type-params ...)? (is ...)? TYPE TYPE...)`: `type X
+  /// = T;`, or an error set, `type X = A | B;`, its members one level in,
+  /// as the parser reads them.
   TypeDecl *typeDecl(const SExpr &e) {
     Fields f(*this, e);
     SourceLocation loc = f.location();
@@ -789,29 +786,27 @@ private:
     std::vector<Type *> traits;
     if (!traitList(f, traits))
       return nullptr;
-    Type *def = type(f, "the type's definition");
-    if (!def)
-      return nullptr;
-    if (!f.atEnd())
-      return fail(e, "(type ...) defines one type"), nullptr;
-    auto *td = Ctx.make<TypeDecl>(loc, *name, std::move(params),
-                                  std::vector<Type *>{def});
+    std::vector<Type *> members;
+    {
+      Nested inner(*this, e);
+      if (!inner.ok())
+        return nullptr;
+      Type *def = type(f, "the type's definition");
+      if (!def)
+        return nullptr;
+      members.push_back(def);
+      while (!f.atEnd()) {
+        Type *m = type(f, "a member of the error set");
+        if (!m)
+          return nullptr;
+        members.push_back(m);
+      }
+    }
+    auto *td =
+        Ctx.make<TypeDecl>(loc, *name, std::move(params), std::move(members));
     td->setTypeParamBounds(std::move(bounds));
     td->setTraits(std::move(traits));
     return td;
-  }
-
-  /// `(errors LOC NAME TYPE TYPE...)`: `errors X = A | B;`.
-  ErrorSetDecl *errorsDecl(const SExpr &e) {
-    Fields f(*this, e);
-    SourceLocation loc = f.location();
-    const std::string *name = f.name("the error set's name");
-    if (!name)
-      return nullptr;
-    std::vector<Type *> members;
-    if (!errorMembers(f, e, members))
-      return nullptr;
-    return Ctx.make<ErrorSetDecl>(loc, *name, std::move(members));
   }
 
   /// The members of an error set, the remaining fields of @p f, one level

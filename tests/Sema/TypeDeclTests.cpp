@@ -7,7 +7,8 @@
 // definition.  A generic `type` is its definition with each use's arguments
 // put in, its bounds checked at the declaration and at each use.  A
 // definition carries no qualifier, names no `type` that names it back and
-// uses each of its parameters; an `is` list is a checked claim.
+// uses each of its parameters; an `is` list is a checked claim.  A `type`
+// joined with `|` is an error set, whose members are error types.
 
 #include "TestUtils.h"
 #include <gtest/gtest.h>
@@ -296,4 +297,88 @@ fn main() -> int { let h: m::_Hidden = (1, 2); return h.0; }
 )");
   expectAll(r, {"'m::_Hidden' is private to module 'm'"});
   expectErrors(r, 1);
+}
+
+// A `type` joined with `|` is an error set: each member is an error type,
+// a set or a `type` naming one is flattened into it, and the set is named
+// in a result as its members are.
+TEST(TypeDecl, ErrorSets) {
+  expectOk(semaCheck(R"(class Missing is Raisable { key: int; }
+impl Missing { view fn message() -> Str => "missing"; }
+class Denied is Raisable { who: int; }
+impl Denied { view fn message() -> Str => "denied"; }
+class Busy is Raisable { n: int; }
+impl Busy { view fn message() -> Str => "busy"; }
+type Lookup = Missing | Denied;
+type Access = Lookup;
+type All = Access | Busy;
+fn find(k: int) -> int ! Access {
+  if k == 0 { raise Missing(k); }
+  if k == 1 { raise Denied(k); }
+  return k;
+}
+fn any(k: int) -> int ! All {
+  if k == 2 { raise Busy(3); }
+  return try find(k);
+}
+fn main() -> int {
+  errors = 0;
+  match any(1) {
+    v: int { return v; }
+    ! e: Missing { errors += e.key; }
+    ! e: Denied { errors += e.who; }
+    ! e: Busy { errors += e.n; }
+  }
+  return errors;
+}
+)"));
+}
+
+// A set's errors: a generic set, a qualified member, a member that is not
+// an error, and a set that names itself.
+TEST(TypeDecl, ErrorSetErrors) {
+  auto r = semaCheck(R"(class Missing is Raisable { key: int; }
+impl Missing { view fn message() -> Str => "missing"; }
+class Plain { v: int; }
+type G<T> = Missing | T;
+type Q = shared Missing | Missing;
+type N = Missing | Plain;
+type X = Y | Missing;
+type Y = X;
+fn main() -> int { return 0; }
+)");
+  expectAll(r, {"error set 'G' has type parameters: a 'type' joined with '|' "
+                "cannot be generic yet; name each member's type",
+                "'shared Missing' in error set 'Q' carries a qualifier: a "
+                "member is an error type, without one (write 'Missing')",
+                "a 'type' joined with '|' holds errors for now: 'Plain' in "
+                "error set 'N' does not implement trait 'Raisable': declare "
+                "it 'class Plain is Raisable', and add 'view fn message() -> "
+                "Str' in an 'impl Plain' block",
+                "'X' names itself through 'Y': a 'type' is its definition"});
+  expectErrors(r, 4);
+}
+
+// A module's error set is named through its qualifier.
+TEST(TypeDecl, ErrorSetsInModules) {
+  const char *lib = R"(class Missing is Raisable { key: int; }
+impl Missing { view fn message() -> Str => "missing"; }
+class Denied is Raisable { who: int; }
+impl Denied { view fn message() -> Str => "denied"; }
+type Lookup = Missing | Denied;
+fn find(k: int) -> int ! Lookup {
+  if k == 0 { raise Missing(k); }
+  return k;
+}
+)";
+  expectOk(semaCheckBeside({{"m.pkn", lib}}, R"(import m;
+fn twice(k: int) -> int ! m::Lookup => 2 * try m::find(k);
+fn main() -> int {
+  match twice(1) {
+    v: int { return v; }
+    ! e: m::Missing { return e.key; }
+    ! e: m::Denied { return e.who; }
+  }
+}
+)"));
 }

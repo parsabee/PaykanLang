@@ -317,8 +317,12 @@ TEST(GrammarEdge, NestingLimitIsTheSameOnEveryFrontend) {
     return inMain("x: " + repeat("B<", n - 1) + "int" + repeat(">", n - 1) +
                   " ! A = 1;");
   });
+  expectLimit("type declarations", [](int n) {
+    return "type X = " + repeat("B<", n) + "int" + repeat(">", n) + ";\n" +
+           inMain("");
+  });
   expectLimit("error set declarations", [](int n) {
-    return "errors X = " + repeat("B<", n) + "int" + repeat(">", n) + ";\n" +
+    return "type X = A | " + repeat("B<", n) + "int" + repeat(">", n) + ";\n" +
            inMain("");
   });
   // A shift as a shift's operand is in parentheses, a level, as a
@@ -749,11 +753,13 @@ TEST(GrammarEdge, ErrorSetFormsOfOtherLanguagesAreRejected) {
   EXPECT_FALSE(parse("fn f() { raise; }").Ok);
   EXPECT_FALSE(parse("fn f() { x = raise e; }").Ok);
   EXPECT_FALSE(parse("fn f() { g = fn() -> ! E => raise e; }").Ok);
-  // `errors` declares a set at the top level only, of names.
-  EXPECT_FALSE(parse("fn f() { errors X = A; }").Ok);
-  EXPECT_FALSE(parse("errors X = A ! B;").Ok);
-  EXPECT_FALSE(parse("errors X;").Ok);
-  EXPECT_FALSE(parse("errors <T> X = A;").Ok);
+  // A `type` declares a set at the top level only; `errors` declares
+  // nothing.
+  EXPECT_FALSE(parse("fn f() { type X = A | B; }").Ok);
+  EXPECT_FALSE(parse("errors X = A | B;").Ok);
+  EXPECT_FALSE(parse("type X;").Ok);
+  EXPECT_FALSE(parse("type <T> X = A | B;").Ok);
+  EXPECT_FALSE(parse("type X = A | B | ;").Ok);
   // The forms that are written so parse.
   EXPECT_TRUE(parse("fn f(x: int ! A | B, y: ! A, z: (int ! A)?) -> int? ! "
                     "A { match g() { e: _ { } } }")

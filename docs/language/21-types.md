@@ -4,7 +4,8 @@ A long type is written once and named with **`type`**: `type Fd = int;` makes `F
 name for `int`, and `type Pair<T> = (T, T);` names a family of tuple types. A `type` is
 its definition: `Fd` and `int` are one type, a value of one is a value of the other, and
 every message spells the definition. This chapter shows plain and generic types, bounds
-and `is` lists, and what a `type` can stand in for, then gives the precise rules.
+and `is` lists, what a `type` can stand in for, and error sets, then gives the precise
+rules.
 
 ## Naming a type
 
@@ -148,6 +149,52 @@ A definition carries no qualifier. `type Q = shared Node;` is an error: write `t
 Node;`, and `shared Q` where the qualifier is wanted. A borrow is not a type either: `type V
 = view Node;` is a syntax error.
 
+## Error sets
+
+A `type` whose members are joined with `|` names an error set: `type Lookup = Missing |
+Denied;` names the errors a result `int ! Lookup` may hold ([Errors](20-errors.md#error-sets)).
+A set may name another set, or a `type` that names one, and is flattened into it:
+
+```pkn
+import ::io;
+
+class Missing is Raisable { key: int; }
+impl Missing { view fn message() -> Str => "missing " + Str(self.key); }
+class Busy is Raisable { n: int; }
+impl Busy { view fn message() -> Str => "busy"; }
+
+type Lookup = Missing;
+type All = Lookup | Busy;
+
+fn find(k: int) -> int ! All {
+  if k == 0 { raise Missing(k); }
+  if k == 1 { raise Busy(k); }
+  return 10 * k;
+}
+
+fn main() -> int {
+  for k in 0..3 {
+    match find(k) {
+      v: int { io::println(Str(v)); }
+      ! e: Missing { io::println(e.message()); }
+      ! e: Busy { io::println(e.message()); }
+    }
+  }
+  return 0;
+}
+```
+
+Output:
+
+```
+missing 0
+busy
+20
+```
+
+A `type` joined with `|` holds errors for now: each member is an error type, written
+without a qualifier, and the set has no type parameters yet.
+
 ## Types in modules
 
 A module's `type` declarations are exported as its other declarations are, and an importer
@@ -165,6 +212,7 @@ Pub = (_Secret, int);` is an error.
 | `type Pair<T> = (T, T);` | `Pair<int>` is `(int, int)` |
 | `type Index<K is Hashable> = cl::HashMap<K, int>;` | a bound, checked at each use |
 | `type P = Point is Hashable;` | a checked claim |
+| `type Lookup = Missing \| Denied;` | an error set |
 | `Names()`, `impl Base { }`, `class C extn Base;` | a `type` stands in for the class or struct it names |
 
 ---
@@ -172,13 +220,15 @@ Pub = (_Secret, int);` is an error.
 ## Declaration
 
 ```
-typeDecl ::= "type" IDENT typeParams? "=" typeAnnotation traitList? ";"
+typeDecl ::= "type" IDENT typeParams? "=" typeAnnotation ( "|" typeAnnotation )* traitList? ";"
 ```
 
 `type` is a word only at the start of a top-level declaration, followed by a name: a local
 variable, a field or a function can be called `type`. The name shares the namespace of
 classes, structs, enums, traits and functions, and a builtin type's name cannot be
-declared. The definition is any type annotation except a borrow (`view`, `inout`).
+declared. The definition is any type annotation except a borrow (`view`, `inout`). Two
+members or more, joined with `|`, are an error set; a function type is a member in
+parentheses, `((int) -> int) | A`.
 
 ## Rules
 
@@ -201,6 +251,9 @@ declared. The definition is any type annotation except a borrow (`view`, `inout`
   every type implements is known; for a generic `type`, at each use.
 - **Privacy.** A `type` named with a leading `_` is private to its module. A public `type`
   names no private type.
+- **An error set.** A `type` joined with `|` names an error set, whose members are error
+  types, each without a qualifier; it takes no type parameters yet. Its other rules are
+  [an error set's](20-errors.md#error-sets).
 
 ## Semantic Checks
 
@@ -223,6 +276,10 @@ declared. The definition is any type annotation except a borrow (`view`, `inout`
 | `'impl' for type 'P', which is '(int, int)': an 'impl' block is a class's or a struct's` | `impl P { ... }` for a `type` that names neither; `impl G<T> { ... }` for a generic `type` |
 | `superclass 'B2' of class 'D' is type 'B2', which is '(Base, int)', not a class` | `class D extn B2;` for a `type` that names no class |
 | `type 'Pub' is public but names the private type '_S'; make the type private or the named type public` | `type Pub = (_S, int);` |
+| `a 'type' joined with '\|' holds errors for now: 'Plain' in error set 'N' does not implement trait 'Raisable': ...` | `type N = Missing \| Plain;` for a `Plain` that is not an error |
+| `error set 'G' has type parameters: a 'type' joined with '\|' cannot be generic yet; name each member's type` | `type G<T> = Missing \| T;` |
+| `'shared Missing' in error set 'Q' carries a qualifier: a member is an error type, without one (write 'Missing')` | `type Q = shared Missing \| Busy;` |
+| `a function type joined with '\|' is written in parentheses: '((int) -> int) \| A'` | `type X = (int) -> int \| A;` (a syntax error) |
 
 ---
 
@@ -230,4 +287,5 @@ declared. The definition is any type annotation except a borrow (`view`, `inout`
 
 - **A generic `type` as a path's owner**: `Pair<int>::make()` and `G<int>::Red` are not
   written; name the class, struct or enum.
-- **A `type` with `|`**: `type X = A | B;` is a syntax error.
+- **A `type` joined with `|` of other types than errors**, and **a generic error set**: both
+  are errors for now.

@@ -838,7 +838,7 @@ TEST_F(FrontendPlugin, ParseFailures) {
                          std::to_string(20 + kAst.size()) +
                          ": (frob ...) is not a top-level declaration "
                          "(import, enum, class, struct, fn, trait, impl, "
-                         "type, errors)"),
+                         "type)"),
             std::string::npos)
       << bad.Err;
 

@@ -6303,7 +6303,7 @@ TEST(Pkm, ErrorResultsAcrossModules) {
             "class Denied;\n"
             "impl Denied { view fn message() -> Str { return \"denied\"; } }\n"
             "impl Raisable for Denied;\n"
-            "errors FileErrors = NotFound | Denied;\n"
+            "type FileErrors = NotFound | Denied;\n"
             "fn open(k: int) -> int ! FileErrors {\n"
             "  if k == 1 { raise NotFound(\"x\"); }\n"
             "  if k == 2 { raise Denied(); }\n"
@@ -6368,7 +6368,7 @@ TEST(Pkm, ErrorResultsAcrossModules) {
        {"  func open(int) -> int ! Denied | NotFound",
         "  func nested(int) -> (int ! Denied) ! NotFound",
         "  func check(bool) -> ! Denied",
-        "  errors FileErrors = Denied | NotFound", "  impl Raisable for Denied",
+        "  type FileErrors = Denied | NotFound", "  impl Raisable for Denied",
         "  impl Raisable for NotFound"})
     EXPECT_TRUE(contains(dump.out, line)) << line << "\n" << dump.out;
   // Prebuilt, its source gone.

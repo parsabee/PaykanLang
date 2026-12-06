@@ -369,7 +369,7 @@ class Node { v: int; }
 struct Tag { s: shared Node; }
 impl Tag { view fn message() -> Str { return "tag " + Str(self.s.v); } }
 impl Raisable for Tag;
-errors Mixed = Errno | Other;
+type Mixed = Errno | Other;
 fn code(k: int) -> int ! Mixed {
   if k == 1 { raise Errno(1); }
   if k == 2 { raise Other(); }
@@ -450,8 +450,8 @@ TEST(ErrorResultCodeGen, ArmsOfASetValue) {
   // class exactly, a named set's arm takes its members, an inner match on
   // an `e: _` reads the same on one error and on several, and an instance
   // at a set type takes the arms as written.
-  EXPECT_EQ(run(R"pkn(errors ABase = A | Base;
-errors Three = A | B | Base;
+  EXPECT_EQ(run(R"pkn(type ABase = A | Base;
+type Three = A | B | Base;
 fn pick(k: int) -> Three {
   if k == 0 { return A(); }
   if k == 1 { return B(); }
@@ -591,7 +591,7 @@ impl Raisable for Bad;
 class K { v: int; }
 impl K { fn __init__(v: int) { self.v = v; } }
 enum Suit { Hearts, Spades }
-errors MissBad = Miss | Bad;
+type MissBad = Miss | Bad;
 fn miss(n: int) -> int ! Miss { raise Miss(n); }
 fn show(r: view (int ! Miss)) {
   match r {
@@ -667,7 +667,7 @@ impl Dd {
   fn __deinit__() { io::println("deinit Dd " + Str(self.n)); }
 }
 impl Raisable for Dd;
-errors GoneDd = Gone | Dd;
+type GoneDd = Gone | Dd;
 fn three(k: int) -> int ! Gone | B | Dd {
   if k == 1 { raise Gone(1); }
   if k == 2 { raise Late(2); }
@@ -934,7 +934,7 @@ TEST(ErrorResultCodeGen, ResultsAsValues) {
   // nested result, an optional set value, `cl::List`, `mem::Buffer`.
   EXPECT_EQ(run(R"pkn(import ::collections as cl;
 import ::memory as mem;
-errors FileErrors = A | B;
+type FileErrors = A | B;
 fn fa(c: bool) -> int ! A { if c { raise A(); } return 1; }
 fn fs(c: bool) -> Str ! A | B { if c { raise B(); } return "s"; }
 fn nested(c: int) -> (int ! A) ! B {
@@ -1387,7 +1387,7 @@ fn main() -> int {
 TEST(ErrorResultCodeGen, ATupleLiteralConvertsItsElements) {
   // Into a tuple of results: a value as the success, a result widened, an
   // error into a set value, `None` into a `T? ! E`, a nested literal.
-  EXPECT_EQ(run(R"pkn(errors AB = A | B;
+  EXPECT_EQ(run(R"pkn(type AB = A | B;
 fn src(k: int) -> Str ! A {
   if k == 1 { raise A(); }
   return "ok" + Str(k);
@@ -1541,7 +1541,7 @@ impl SC {
 impl Raisable for SC;
 struct D { s: Str; }
 impl D { fn __deinit__() { io::println("drop D " + self.s); } }
-errors BC = SB | SC;
+type BC = SB | SC;
 fn param(x: SB) -> ! SB { raise x; }
 fn local() -> int ! SB { let x = SB("local"); raise x; }
 fn setValue() -> int ! A | SB | SC { let x: BC = SB("set"); raise x; }
@@ -1773,7 +1773,7 @@ struct P { n: int; }
 impl P { view fn message() -> Str { return "P" + Str(self.n); } }
 impl Raisable for P;
 fn pi(n: int) -> int ! P { if n < 0 { raise P(0 - n); } return n; }
-errors DC = D | Ce;
+type DC = D | Ce;
 fn di(n: int) -> int ! D { if n < 0 { raise D(0 - n); } return n; }
 fn ks(n: int) -> K ! Ce { if n < 0 { raise Ce(0 - n); } return K(n); }
 fn ss(n: int) -> Str ! DC {
@@ -2100,7 +2100,7 @@ TEST(ErrorResultCodeGen, AMarkedArmTestsTheClassOfAnErrorThatIsTheValuesType) {
   // On a `Sub ! Base`, `v: Sub` takes the value and `! s: Sub` a raised
   // `Sub`, which went in as a `Base`; on an `AB ! A | B`, `! e: AB` takes
   // either error.
-  EXPECT_EQ(run(R"pkn(errors AB = A | B;
+  EXPECT_EQ(run(R"pkn(type AB = A | B;
 fn mk(k: int) -> Sub ! Base {
   if k == 0 { return Sub(); }
   if k == 1 { raise Sub(); }

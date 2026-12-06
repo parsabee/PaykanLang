@@ -142,8 +142,8 @@ error: 'ParseError' from 'parse' is not handled, and 'twice' does not return it 
 
 ## Several errors, and handling some of them
 
-A result may carry several errors, separated by `|`, and an `errors` declaration gives such
-a set a name. A `match` on a result names the success and the errors it handles; an arm
+A result may carry several errors, separated by `|`, and a `type` declaration gives such a
+set a name. A `match` on a result names the success and the errors it handles; an arm
 `e: _` takes what the arms above it leave, and `raise e` passes that on:
 
 ```pkn
@@ -170,7 +170,7 @@ impl OutOfRange {
   view fn message() -> Str { return "port " + Str(self.port) + " is out of range"; }
 }
 
-errors ConfigErrors = Missing | BadNumber | OutOfRange;
+type ConfigErrors = Missing | BadNumber | OutOfRange;
 
 fn lookup(key: Str) -> Str ! Missing {
   if key == "port" { return "8080"; }
@@ -421,7 +421,7 @@ async fn either(a: Str) -> int ! NoFile {
   one error type or several separated by `|` (`int ! ParseError`, `Str ! Missing |
   BadNumber`). `! E` is a result without a value. The order of a set's members does not
   matter: `int ! A | B` and `int ! B | A` are one type.
-- **`errors Name = A | B;`** names a set at the top level of a module. `T ! Name` is `T ! A |
+- **`type Name = A | B;`** names a set at the top level of a module. `T ! Name` is `T ! A |
   B`, and `x: Name` holds one error of the set.
 - **`raise e;`** leaves the function with the error `e`, which must be in the function's
   declared set. It is a statement, valid wherever `return` is.
@@ -445,7 +445,7 @@ async fn either(a: Str) -> int ! NoFile {
 | `T ! E` | a `T` (the success), or the error `E` |
 | `T ! A \| B` | a `T`, or one of the errors `A` and `B` |
 | `! E` | success with no value, or the error `E` |
-| `T ! Name` | `T ! A \| B` when `errors Name = A \| B;` |
+| `T ! Name` | `T ! A \| B` when `type Name = A \| B;` |
 | `x: Name` | one of the errors of the named set (an **error set value**) |
 
 The rules of the spelling ([the grammar](../grammar.md#5-types) has them in full):
@@ -468,10 +468,9 @@ The rules of the spelling ([the grammar](../grammar.md#5-types) has them in full
   the outer function gives, not errors it leaves with.
 - **The set's members are names** of error types, qualified (`err::Status`) or generic
   (`Wrapped<int>`). A set of several members written alone, `A | B`, is not a type: name it
-  with `errors`.
+  with `type`, `type Lookup = A | B;`.
 - `! E` is the only spelling of a result without a value; `void ! E` is a syntax error.
-- `raise` and `try` are keywords. `errors` is not: it starts a declaration only at a
-  module's top level, before a name and `=`, so it stays a fine name for a variable.
+- `raise` and `try` are keywords. `errors` is an ordinary name, a fine one for a variable.
 
 ## The `Raisable` trait
 
@@ -507,24 +506,30 @@ any other.
 
 An **error set** is the set of errors a result may hold. Sets compare by their members:
 
-- **The order does not matter**, and neither does how the members are named: with `errors
+- **The order does not matter**, and neither does how the members are named: with `type
   FileErrors = NotFound | Denied;`, the types `int ! FileErrors`, `int ! Denied | NotFound`
   and `int ! NotFound | FileErrors` are one type. Messages spell a set by its members, in a
   fixed order (sorted by name).
-- **A named set is an alias.** It may name other named sets, which are expanded; it may not
-  name itself (`error set 'X' names itself`). It has one member or more, and takes no type
-  parameters. A `type` names a result as it names any type: `type Parsed = int !
-  ParseError;` ([Types](21-types.md)).
+- **A named set is a `type`** whose definition joins its members with `|`, `type FileErrors
+  = NotFound | Denied;` ([Types](21-types.md)). It may name other named sets, and a `type`
+  that names one, which are expanded; it may not name itself (`'X' names itself: a 'type' is
+  its definition`). It takes no type parameters yet (`error set 'G' has type parameters: a
+  'type' joined with '|' cannot be generic yet; name each member's type`), and a member
+  carries no qualifier. A `type` of one member is that member's name, and a `type` names a
+  result as it names any type: `type Parsed = int ! ParseError;`.
 - **A member is named once** in a set as written: `int ! A | A` is `'A' is named twice in
   'int ! A | A'`.
 - **No two members are related by inheritance.** A class error carries its subclasses, so
   `int ! Base | Sub` is an error: `'Sub' and 'Base' are both in 'int ! Base | Sub', and 'Sub'
   is a subclass of 'Base': 'int ! Base' carries it, and a '! Sub' arm matches it` (in an
-  error set, `errors V = Base | Sub | C;`, `... 'Base | C' carries it, and a 'Sub' arm matches
+  error set, `type V = Base | Sub | C;`, `... 'Base | C' carries it, and a 'Sub' arm matches
   it`, since no arm on a set value is marked). A `Sub` raised in a function that
   declares `Base` goes in as a `Base`, and a `match` can still test for it (see
   [Matching a result](#matching-a-result-result-mode)).
 - **Every member is an error**: `'Str' in 'int ! Str' does not implement trait 'Raisable'`.
+  A `type` joined with `|` holds errors for now: `type N = A | Plain;` for a `Plain` that is
+  not an error is `a 'type' joined with '|' holds errors for now: 'Plain' in error set 'N'
+  does not implement trait 'Raisable'`, with the declaration to write.
 
 A named set's name is a type name: no other type, function or trait of the module may take
 it, and it follows a type's visibility rules (a name starting with `_` is private to its
@@ -1243,8 +1248,10 @@ cannot grow panics (`out of memory: ...`).
 | Error | Trigger |
 |-------|---------|
 | `'A' is named twice in 'int ! A \| A'` (`... in error set 'X'`) | a member written twice in one set |
-| `error set 'X' names itself` | an `errors` declaration that names itself, directly or through another |
-| `'Str' in 'int ! Str' does not implement trait 'Raisable'` (`... in error set 'W' ...`) | a member that is not an error; for a type of the program, its list: `...: declare it 'class Q is Raisable'` (`add 'Raisable' to Q's 'is' list` when it has one), with `, and add 'view fn message() -> Str' in an 'impl Q' block` when it has no `message` |
+| `'X' names itself: a 'type' is its definition` (`'X' names itself through 'Y': ...`) | a named set that names itself, directly or through another `type` |
+| `error set 'G' has type parameters: a 'type' joined with '\|' cannot be generic yet; name each member's type` | `type G<T> = A \| T;` |
+| `'shared A' in error set 'Q' carries a qualifier: a member is an error type, without one (write 'A')` | `type Q = shared A \| B;` |
+| `'Str' in 'int ! Str' does not implement trait 'Raisable'` (`a 'type' joined with '\|' holds errors for now: 'Str' in error set 'W' ...`) | a member that is not an error; for a type of the program, its list: `...: declare it 'class Q is Raisable'` (`add 'Raisable' to Q's 'is' list` when it has one), with `, and add 'view fn message() -> Str' in an 'impl Q' block` when it has no `message` |
 | `'Sub' and 'Base' are both in 'int ! Base \| Sub', and 'Sub' is a subclass of 'Base': 'int ! Base' carries it, and a '! Sub' arm matches it` (`... a 'Sub' arm ...` in an error set) | two members related by inheritance |
 | `the error set of 'int ! Raisable' names trait 'Raisable', which is not a type` | the trait named as a member |
 | `'Raisable' is a builtin trait and cannot be redeclared` | a class, struct, enum, function or trait named `Raisable` |

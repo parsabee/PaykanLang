@@ -5803,9 +5803,8 @@ ast::Type *Sema::checkConversion(ast::CallExpr *node,
 
 // -- Top-level
 
-// (Checked by resolveErrorSets, SemaErrors.cpp.)
-bool Sema::visitErrorSetDecl(ast::ErrorSetDecl *) { return true; }
-// (Checked by resolveTypeAliases, SemaTypes.cpp.)
+// (Checked by resolveTypeAliases, SemaTypes.cpp, and a named error set by
+// resolveErrorSets, SemaErrors.cpp.)
 bool Sema::visitTypeDecl(ast::TypeDecl *) { return true; }
 
 bool Sema::visitTranslationUnit(ast::TranslationUnit *node) {
@@ -5829,12 +5828,10 @@ bool Sema::visitTranslationUnit(ast::TranslationUnit *node) {
   // Traits by name first: no other declaration may take one's name.
   if (!declareTraits(node))
     ok = false;
-  // Then the error sets' names (docs/language/20-errors.md), which a type
-  // annotation may name from here on; each is resolved when first named.
-  if (!declareErrorSets(node))
-    ok = false;
-  // And the `type` declarations' (docs/language/21-types.md): an alias is
-  // the type it names, in a block's or a superclass's place too.
+  // Then the `type` declarations' (docs/language/21-types.md), which a
+  // type annotation may name from here on: an alias is the type it names,
+  // in a block's or a superclass's place too, and a named error set
+  // (docs/language/20-errors.md) is resolved when first named.
   if (!declareTypeAliases(node))
     ok = false;
   if (!rewriteAliasedTypeNames(node))

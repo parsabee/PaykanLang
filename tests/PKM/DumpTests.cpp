@@ -189,7 +189,7 @@ TEST(Dump, ErrorSets) {
   Interface i;
   i.Module = "m";
   i.Functions.push_back({"open", "int ! Denied | NotFound", {}, {}, false});
-  i.ErrorSets = {{"FileErrors", {"Denied", "NotFound"}}};
+  i.Types = {{"FileErrors", {"Denied", "NotFound"}}};
   w.add(Kind::Iface, kFlagRequired, writeInterface(i));
   StatusOr<std::vector<uint8_t>> out = w.finish();
   ASSERT_TRUE(out) << out.status().message();
@@ -197,7 +197,7 @@ TEST(Dump, ErrorSets) {
   o.Which = DumpOptions::Section::Iface;
   std::string d = dumpOf(*out, o);
   EXPECT_NE(d.find("  func open() -> int ! Denied | NotFound\n"
-                   "  errors FileErrors = Denied | NotFound\n"),
+                   "  type FileErrors = Denied | NotFound\n"),
             std::string::npos)
       << d;
 }

@@ -228,12 +228,6 @@ void dumpIface(const File &f, std::ostream &os) {
       os << (k ? " | " : " ") << t.Members[k];
     os << "\n";
   }
-  for (const ErrorsRec &e : i.ErrorSets) {
-    os << "  errors " << e.Name << " =";
-    for (size_t k = 0; k < e.Members.size(); ++k)
-      os << (k ? " | " : " ") << e.Members[k];
-    os << "\n";
-  }
 }
 
 void dumpBinary(const File &f, std::ostream &os, Kind k, const char *name) {

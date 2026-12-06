@@ -190,13 +190,13 @@ private:
   ast::EnumDecl *parseEnumDecl();
   ast::ImplDecl *parseImplDecl();
   ast::TraitDecl *parseTraitDecl();
-  /// `errors Name = A | B;` (at `errors`, the top level's only).
-  ast::ErrorSetDecl *parseErrorsDecl();
-  /// At `errors IDENT =`: an `errors` declaration starts here.
-  bool atErrorsDecl();
   /// `type Name = T;`, `type Name<T is A> = T;` (at `type`, a word of the
   /// top level only, where a declaration starts).
   ast::TypeDecl *parseTypeDecl();
+  /// A `type` declaration's definition, its members joined with `|` (one
+  /// for a plain type, two or more for an error set), into @p out; @p name
+  /// is the declaration's, for the advice.
+  bool parseTypeMembers(const std::string &name, std::vector<ast::Type *> &out);
   /// At `type IDENT`: a `type` declaration starts here.
   bool atTypeDecl();
   /// At the word `is`: in a type declaration's header it starts the list

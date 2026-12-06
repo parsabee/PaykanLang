@@ -834,8 +834,8 @@ match parse(text) {
 - **The success arm** names the success type and takes the success whatever its runtime
   class, as an optional's `T` arm does. On `! E` it is `void { … }`, which binds nothing.
   An arm on a result that is not marked always takes the success.
-- **An error arm starts with `!`**: `! e: NotFound { … }` names an error of the set, or an
-  `errors` declaration whose members are all in it, and binds the error (or the named set's
+- **An error arm starts with `!`**: `! e: NotFound { … }` names an error of the set, or a
+  named set (`type X = A | B;`) whose members are all in it, and binds the error (or the named set's
   value). It takes an error, never the value, also where a type is both, as in
   `err::Status ! err::Status`; there the `match` handles both (or leaves one to `_` or
   `e: _`):

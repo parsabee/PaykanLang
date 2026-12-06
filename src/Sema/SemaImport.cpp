@@ -763,9 +763,10 @@ Sema::ModuleInfo Sema::exportModuleInfo(ast::TranslationUnit *tu,
   }
   // The module's named error sets, as their members (a set that failed
   // stopped the module already).
-  for (ast::ErrorSetDecl *es : tu->getErrorSetDecls()) {
+  for (ast::TypeDecl *es : tu->getTypeDecls()) {
     auto found = ErrorSets.find(es->getName());
-    if (found == ErrorSets.end() ||
+    if (!es->isErrorSet() || found == ErrorSets.end() ||
+        found->second.Decl != es ||
         found->second.St != ErrorSetInfo::State::Done)
       continue;
     const ErrorSetInfo *set = &found->second;
@@ -866,8 +867,9 @@ pkm::Interface Sema::toInterface(const ModuleInfo &info) {
                            ei.PayloadVariants});
   for (auto &ii : info.ExportedImpls)
     iface.Impls.push_back({ii.TypeName, ii.Trait});
+  // A TYPE record each: a definition, or a named set's members.
   for (auto &es : info.ExportedErrorSets)
-    iface.ErrorSets.push_back({es.Name, es.Members});
+    iface.Types.push_back({es.Name, es.Members});
   for (auto &te : info.ExportedTypes)
     iface.Types.push_back({te.Name, {te.Definition}});
   return iface;
@@ -910,10 +912,12 @@ Sema::ModuleInfo Sema::fromInterface(const pkm::Interface &iface) {
                                   er.OriginModule, er.PayloadVariants});
   for (auto &ir : iface.Impls)
     info.ExportedImpls.push_back({ir.TypeName, ir.Trait});
-  for (auto &er : iface.ErrorSets)
-    info.ExportedErrorSets.push_back({er.Name, er.Members});
+  // Two members or more are a named set's (`type E = A | B;`).
   for (auto &tr : iface.Types)
-    info.ExportedTypes.push_back({tr.Name, tr.Members.front()});
+    if (tr.Members.size() > 1)
+      info.ExportedErrorSets.push_back({tr.Name, tr.Members});
+    else
+      info.ExportedTypes.push_back({tr.Name, tr.Members.front()});
   sortModuleInfo(info);
   return info;
 }
@@ -1052,14 +1056,13 @@ Status Sema::checkInterfaceTypes(const pkm::Interface &iface) {
                              f.ReturnTypeName, f.ParamTypeNames);
         !s)
       return s;
-  for (const pkm::ErrorsRec &e : iface.ErrorSets)
-    for (const std::string &m : e.Members)
-      if (unknown(m))
-        return unknownType("a member of error set '" + e.Name + "'", m);
   for (const pkm::TypeRec &t : iface.Types)
     for (const std::string &m : t.Members)
       if (unknown(m))
-        return unknownType("the definition of type '" + t.Name + "'", m);
+        return unknownType(t.Members.size() > 1
+                               ? "a member of error set '" + t.Name + "'"
+                               : "the definition of type '" + t.Name + "'",
+                           m);
   return Status::ok();
 }
 
@@ -2058,10 +2061,8 @@ Sema::exportTemplates(ast::TranslationUnit *tu, const std::string &canonical) {
   }
   for (auto *ed : tu->getEnumDecls())
     types.insert(ed->getName());
-  // A named error set is named as a type (`-> int ! FileErrors`), and so
-  // is a `type`; a generic one as a template (`Pair<int>`).
-  for (auto *es : tu->getErrorSetDecls())
-    types.insert(es->getName());
+  // A `type` is named as a type (`-> int ! FileErrors`, `Fd`), a generic
+  // one as a template (`Pair<int>`).
   for (auto *td : tu->getTypeDecls())
     (td->isGeneric() ? generics : types).insert(td->getName());
   for (auto *cd : tu->getGenericClassDecls()) {
@@ -2236,7 +2237,7 @@ std::vector<uint8_t> Sema::encodeTemplates(const ModuleTemplates &mt,
   }
   ast::TranslationUnit unit(ast::SourceLocation(), {}, {}, {}, {}, mt.Classes,
                             mt.Functions, std::move(impls), {}, {}, mt.Structs,
-                            mt.Enums, {}, mt.Types);
+                            mt.Enums, mt.Types);
   std::ostringstream os;
   if (!ast::interchange::write(unit, os, error))
     return {};
@@ -2259,8 +2260,7 @@ Sema::decodeTemplates(std::span<const uint8_t> bytes,
     return Status::error("TMPL: the bodies do not read: " + err.str());
   if (!tu->getImports().empty() || !tu->getClassDecls().empty() ||
       !tu->getFuncDecls().empty() || !tu->getEnumDecls().empty() ||
-      !tu->getTraitDecls().empty() || !tu->getStructDecls().empty() ||
-      !tu->getErrorSetDecls().empty())
+      !tu->getTraitDecls().empty() || !tu->getStructDecls().empty())
     return Status::error("TMPL: the bodies hold more than templates");
   auto mt = std::make_shared<ModuleTemplates>();
   mt->Module = canonical;

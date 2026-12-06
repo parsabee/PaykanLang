@@ -22,7 +22,7 @@ const char *const kMain = "\nfn main() -> int { return 0; }\n";
 
 const char *const kTopLevel =
     "expected 'import', 'class', 'struct', 'enum', 'trait', 'impl', "
-    "'fn', 'native', 'type' or 'errors' at top level";
+    "'fn', 'native' or 'type' at top level";
 
 } // namespace
 

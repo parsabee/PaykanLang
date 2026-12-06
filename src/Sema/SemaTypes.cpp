@@ -119,6 +119,21 @@ size_t partCount(const ast::Type *t,
   return n;
 }
 
+/// What @p t is, in a claim's message: "struct 'Point' is not ...".
+const char *claimedKind(const ast::Type *t) {
+  if (ast::isa<ast::StructType>(t))
+    return "struct";
+  if (ast::isa<ast::ClassType>(t))
+    return "class";
+  if (ast::isa<ast::EnumType>(t))
+    return "enum";
+  if (ast::isa<ast::ErrorSetType>(t))
+    return "error set value";
+  if (ast::isa<ast::FallibleType>(t))
+    return "result";
+  return "type";
+}
+
 /// The first part of @p t written with a qualifier (`shared Node`, `atomic
 /// int`, an element's or a parameter's), or null.  @p spelled is that
 /// qualifier's spelling.
@@ -224,6 +239,44 @@ bool Sema::declareTypeAliases(ast::TranslationUnit *tu) {
       ok = false;
       continue;
     }
+    // Members joined with `|`: a named error set (docs/language/
+    // 20-errors.md), resolved as the error sets are.
+    if (td->isErrorSet()) {
+      if (td->isGeneric()) {
+        error(td->getLocation(),
+              "error set '" + name +
+                  "' has type parameters: a 'type' joined with '|' cannot be "
+                  "generic yet; name each member's type");
+        ok = false;
+        continue;
+      }
+      // A member is a type, as a result's error is (a type argument in it
+      // may have a form of its own).
+      bool plain = true;
+      for (ast::Type *m : td->getMembers()) {
+        const auto *q = ast::dyn_cast<ast::QualifiedType>(m);
+        const auto *a = ast::dyn_cast<ast::AtomicType>(m);
+        if (!q && !a)
+          continue;
+        error(m->getLocation().isValid() ? m->getLocation() : td->getLocation(),
+              "'" + typeName(m) + "' in error set '" + name +
+                  "' carries a qualifier: a member is an error type, "
+                  "without one (write '" +
+                  typeName(q ? q->getInnerType() : a->getInnerType()) + "')");
+        plain = false;
+      }
+      if (!plain) {
+        ok = false;
+        continue;
+      }
+      if (!checkDeclNameAvailable(name, td->getLocation(),
+                                  DeclKind::ErrorSet)) {
+        ok = false;
+        continue;
+      }
+      ErrorSets[name].Decl = td;
+      continue;
+    }
     if (!checkDeclNameAvailable(name, td->getLocation(), DeclKind::Type)) {
       ok = false;
       continue;
@@ -235,9 +288,30 @@ bool Sema::declareTypeAliases(ast::TranslationUnit *tu) {
   // own).  Each declaration is looked into once.
   StringMap<uint8_t> color; // 0 = white, 1 = on the path, 2 = done
   std::vector<std::string> path;
+  // A named set's members are in the walk too: a set may name a `type`
+  // that names it back.
+  const auto declOf = [&](const std::string &n) -> const ast::TypeDecl * {
+    if (auto it = TypeAliases.find(n);
+        it != TypeAliases.end() && !it->second.Origin)
+      return it->second.Decl;
+    if (auto it = ErrorSets.find(n); it != ErrorSets.end())
+      return it->second.Decl;
+    return nullptr;
+  };
+  const auto failed = [&](const std::string &n) {
+    if (auto it = TypeAliases.find(n); it != TypeAliases.end())
+      return it->second.St == TypeAliasInfo::State::Failed;
+    return ErrorSets[n].St == ErrorSetInfo::State::Failed;
+  };
+  const auto fail = [&](const std::string &n) {
+    if (auto it = TypeAliases.find(n); it != TypeAliases.end())
+      it->second.St = TypeAliasInfo::State::Failed;
+    else
+      ErrorSets[n].St = ErrorSetInfo::State::Failed;
+  };
   std::function<void(const std::string &)> visit = [&](const std::string &n) {
-    auto it = TypeAliases.find(n);
-    if (it == TypeAliases.end() || !it->second.Decl || it->second.Origin)
+    const ast::TypeDecl *decl = declOf(n);
+    if (!decl)
       return;
     uint8_t &c = color[n];
     if (c == 2)
@@ -251,35 +325,34 @@ bool Sema::declareTypeAliases(ast::TranslationUnit *tu) {
       std::string through;
       for (size_t i = start + 1; i < path.size(); ++i)
         through += (through.empty() ? " through '" : ", '") + path[i] + "'";
-      TypeAliasInfo &first = TypeAliases[path[start]];
-      if (first.St != TypeAliasInfo::State::Failed) {
-        error(first.Decl->getLocation(),
+      if (!failed(path[start])) {
+        error(declOf(path[start])->getLocation(),
               "'" + path[start] + "' names itself" + through +
                   ": a 'type' is its definition; recursion goes through a "
                   "struct or a class");
         ok = false;
       }
       for (size_t i = start; i < path.size(); ++i)
-        TypeAliases[path[i]].St = TypeAliasInfo::State::Failed;
+        fail(path[i]);
       return;
     }
     c = 1;
     path.push_back(n);
     std::vector<std::string> named;
-    for (const ast::Type *m : it->second.Decl->getMembers())
+    for (const ast::Type *m : decl->getMembers())
       writtenNames(m, named);
-    const auto &params = it->second.Decl->getTypeParams();
+    const auto &params = decl->getTypeParams();
     for (const std::string &next : named)
       if (std::none_of(params.begin(), params.end(),
                        [&](const std::string *p) { return *p == next; }))
         visit(next);
     path.pop_back();
     color[n] = 2;
-    TypeAliasOrder.push_back(n);
+    if (TypeAliases.count(n))
+      TypeAliasOrder.push_back(n);
   };
   for (ast::TypeDecl *td : tu->getTypeDecls())
-    if (auto it = TypeAliases.find(td->getName());
-        it != TypeAliases.end() && it->second.Decl == td)
+    if (declOf(td->getName()) == td)
       visit(td->getName());
   return ok;
 }
@@ -942,7 +1015,7 @@ bool Sema::checkTypeClaim(const PendingTypeClaim &c) {
       continue;
     const std::string why = claimReason(c.Type, *tr);
     error(c.Args.empty() ? at : c.Loc,
-          std::string(typeKindWord(c.Type)) + " '" + typeName(c.Type) +
+          std::string(claimedKind(c.Type)) + " '" + typeName(c.Type) +
               "' is not '" + traitRefName(*tr) + "'" +
               (why.empty() ? "" : ": " + why) + " (claimed by type '" +
               c.Decl->getName() + "')");

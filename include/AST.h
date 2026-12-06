@@ -52,7 +52,6 @@ class EnumDecl;
 class ImplDecl;
 class TraitDecl;
 class StructDecl;
-class ErrorSetDecl;
 class TypeDecl;
 class StructType;
 class EnumType;
@@ -70,8 +69,7 @@ public:
     NK_EnumDecl,
     NK_ImplDecl,
     NK_TraitDecl,
-    NK_ErrorSetDecl, // `errors X = A | B;` (docs/language/20-errors.md)
-    NK_TypeDecl,     // `type Fd = int;` (docs/language/21-types.md)
+    NK_TypeDecl, // `type Fd = int;`, `type E = A | B;` (21-types.md)
     NK_StructDecl,
 
     // Statements
@@ -2149,7 +2147,6 @@ private:
   std::vector<StructDecl *> StructDecls;
   std::vector<StructDecl *> GenericStructDecls;
   std::vector<EnumDecl *> GenericEnumDecls;
-  std::vector<ErrorSetDecl *> ErrorSetDecls;
   std::vector<TypeDecl *> TypeDecls;
 
 public:
@@ -2164,7 +2161,6 @@ public:
                   std::vector<StructDecl *> structs = {},
                   std::vector<StructDecl *> genericStructs = {},
                   std::vector<EnumDecl *> genericEnums = {},
-                  std::vector<ErrorSetDecl *> errorSets = {},
                   std::vector<TypeDecl *> types = {})
       : ASTNode(NK_TranslationUnit, loc), Imports(std::move(imports)),
         ClassDecls(std::move(classes)), FuncDecls(std::move(funcs)),
@@ -2173,8 +2169,8 @@ public:
         GenericFuncDecls(std::move(genericFuncs)), ImplDecls(std::move(impls)),
         TraitDecls(std::move(traits)), StructDecls(std::move(structs)),
         GenericStructDecls(std::move(genericStructs)),
-        GenericEnumDecls(std::move(genericEnums)),
-        ErrorSetDecls(std::move(errorSets)), TypeDecls(std::move(types)) {}
+        GenericEnumDecls(std::move(genericEnums)), TypeDecls(std::move(types)) {
+  }
 
   const std::vector<ImportDecl *> &getImports() const { return Imports; }
   const std::vector<ClassDecl *> &getClassDecls() const { return ClassDecls; }
@@ -2199,11 +2195,8 @@ public:
   const std::vector<EnumDecl *> &getGenericEnumDecls() const {
     return GenericEnumDecls;
   }
-  /// The named error sets (`errors FileErrors = NotFound | Denied;`).
-  const std::vector<ErrorSetDecl *> &getErrorSetDecls() const {
-    return ErrorSetDecls;
-  }
-  /// The `type` declarations (`type Fd = int;`, `type Pair<T> = (T, T);`).
+  /// The `type` declarations (`type Fd = int;`, `type Pair<T> = (T, T);`,
+  /// and the named error sets, `type FileErrors = NotFound | Denied;`).
   const std::vector<TypeDecl *> &getTypeDecls() const { return TypeDecls; }
   /// Append an instantiated struct (Sema).
   void addStructDecl(StructDecl *sd) { StructDecls.push_back(sd); }
@@ -2682,34 +2675,17 @@ public:
   static bool classof(const ASTNode *N) { return N->getKind() == NK_TraitDecl; }
 };
 
-// `errors FileErrors = NotFound | Denied;` (docs/language/20-errors.md): a
-// name for an error set, at the top level only.  A member may name another
-// set, which Sema expands; a reference to the set (`T ! FileErrors`) is an
-// ordinary class type stub that Sema resolves to it.
-class ErrorSetDecl : public Decl {
-  const std::string *Name; // interned
-  std::vector<Type *> Members;
-
-public:
-  ErrorSetDecl(SourceLocation loc, const std::string &internedName,
-               std::vector<Type *> members)
-      : Decl(NK_ErrorSetDecl, loc), Name(&internedName),
-        Members(std::move(members)) {}
-
-  const std::string &getName() const { return *Name; }
-  /// The members as written, at least one.
-  const std::vector<Type *> &getMembers() const { return Members; }
-
-  static bool classof(const ASTNode *N) {
-    return N->getKind() == NK_ErrorSetDecl;
-  }
-};
-
 // `type Fd = int;`, `type Pair<T> = (T, T);` (docs/language/21-types.md):
 // a name for a type, at the top level only.  The name is its definition
 // wherever a type name stands (an alias is transparent): Sema resolves a
 // use to the defined type, a generic one's with its type arguments put in
 // for its parameters.  An `is` list is a claim Sema checks.
+//
+// A definition of several members joined with `|`, `type FileErrors =
+// NotFound | Denied;`, names an error set (docs/language/20-errors.md): a
+// member may name another set, which Sema expands, and a reference to the
+// set (`T ! FileErrors`) is an ordinary class type stub that Sema resolves
+// to it.
 class TypeDecl : public Decl {
   const std::string *Name; // interned
   std::vector<const std::string *> TypeParams;
@@ -2731,9 +2707,12 @@ public:
   bool isGeneric() const { return !TypeParams.empty(); }
   const TypeParamBounds &getTypeParamBounds() const { return Bounds; }
   void setTypeParamBounds(TypeParamBounds b) { Bounds = std::move(b); }
-  /// The definition as written: one type.
+  /// The definition as written: one type, or the members of an error set,
+  /// two or more, as they are joined with `|`.
   const std::vector<Type *> &getMembers() const { return Members; }
   Type *getDefinition() const { return Members.front(); }
+  /// Whether the definition joins members with `|`: an error set.
+  bool isErrorSet() const { return Members.size() > 1; }
   /// The `is` list as written (each a checked claim); empty for none.
   const std::vector<Type *> &getTraits() const { return Traits; }
   void setTraits(std::vector<Type *> traits) { Traits = std::move(traits); }

@@ -88,8 +88,6 @@ TEST(TypeDecl, SyntaxErrors) {
             "unexpected identifier 'int'; expected '=' after the type's name");
   EXPECT_EQ(firstMessage("type X<T> (T, T);" + std::string(kMain)),
             "unexpected '('; expected '=' after the type parameter list");
-  EXPECT_EQ(firstMessage("type X = A | B;" + std::string(kMain)),
-            "unexpected '|'; expected ';' after the type declaration");
   EXPECT_EQ(firstMessage("type X = A is B C;" + std::string(kMain)),
             "unexpected identifier 'C'; expected ';' after the type "
             "declaration, or '&' before another trait");
