@@ -1,0 +1,975 @@
+// Copyright (c) 2026 Parsa Bagheri
+// SPDX-License-Identifier: Apache-2.0
+//
+// Semantic analysis: `type` declarations (docs/language/21-types.md).
+//
+// `type Fd = int;` names a type.  An alias is transparent: a use of its
+// name is its definition, wherever a type's name is written (an annotation,
+// a type argument, a constructor or static call, an enum's path, an `impl`
+// block, a superclass), so `Fd` and `int` are one type and every message
+// spells the definition.  A generic alias, `type Pair<T> = (T, T);`, is its
+// definition with each use's type arguments put in for its parameters, its
+// bounds checked at the declaration (what the definition's own templates
+// ask of a parameter) and at each use.
+//
+// A definition carries no qualifier (`shared`, `mutable`, `atomic`,
+// `mutex`; a borrow is the parser's error), names no `type` that names it
+// back, and uses each of its type parameters.  An `is` list is a claim,
+// checked once what each type implements is known.
+
+#include "Names.h"
+#include "Sema.h"
+#include "SemaInternal.h"
+
+#include <algorithm>
+#include <unordered_map>
+
+namespace paykan {
+namespace sema {
+
+namespace {
+
+/// The names @p t is written with: a class type stub's name (a class, a
+/// struct, an enum, an alias or a type parameter), a generic type's
+/// template, in every part.
+void writtenNames(const ast::Type *t, std::vector<std::string> &out) {
+  if (!t || ast::isa<ast::StructType>(t))
+    return;
+  const auto all = [&](const std::vector<ast::Type *> &parts) {
+    for (const ast::Type *p : parts)
+      writtenNames(p, out);
+  };
+  if (const auto *ct = ast::dyn_cast<ast::ClassType>(t)) {
+    out.push_back(ct->getName());
+  } else if (const auto *gt = ast::dyn_cast<ast::GenericType>(t)) {
+    out.push_back(gt->getName());
+    all(gt->getArgs());
+  } else if (const auto *qt = ast::dyn_cast<ast::QualifiedType>(t)) {
+    writtenNames(qt->getInnerType(), out);
+  } else if (const auto *at = ast::dyn_cast<ast::AtomicType>(t)) {
+    writtenNames(at->getInnerType(), out);
+  } else if (const auto *ot = ast::dyn_cast<ast::OptionalType>(t)) {
+    writtenNames(ot->getInnerType(), out);
+  } else if (const auto *ar = ast::dyn_cast<ast::ArrayType>(t)) {
+    writtenNames(ar->getElementType(), out);
+  } else if (const auto *ft = ast::dyn_cast<ast::FixedArrayType>(t)) {
+    writtenNames(ft->getElementType(), out);
+  } else if (const auto *tt = ast::dyn_cast<ast::TupleType>(t)) {
+    all(tt->getElementTypes());
+  } else if (const auto *fn = ast::dyn_cast<ast::FunctionType>(t)) {
+    all(fn->getParamTypes());
+    writtenNames(fn->getReturnType(), out);
+  } else if (const auto *rt = ast::dyn_cast<ast::FallibleType>(t)) {
+    writtenNames(rt->getSuccessType(), out);
+    all(rt->getErrorTypes());
+  } else if (const auto *es = ast::dyn_cast<ast::ErrorSetType>(t)) {
+    all(es->getMembers());
+  }
+}
+
+/// How many types @p t is spelled with, each part counted at every place it
+/// is written, up to @p cap: the size of the type a chain of `type`s that
+/// each name the one before more than once makes, which grows as 2^n or
+/// 3^n while its parts are shared.  @p memo holds the counts of the parts
+/// already walked, so the walk visits each shared part once.
+size_t partCount(const ast::Type *t,
+                 std::unordered_map<const ast::Type *, size_t> &memo,
+                 size_t cap) {
+  if (!t || ast::isa<ast::StructType>(t))
+    return 1;
+  if (auto it = memo.find(t); it != memo.end())
+    return it->second;
+  size_t n = 1;
+  const auto add = [&](const ast::Type *p) {
+    n = std::min(cap, n + partCount(p, memo, cap));
+  };
+  if (const auto *tt = ast::dyn_cast<ast::TupleType>(t)) {
+    for (const ast::Type *p : tt->getElementTypes())
+      add(p);
+  } else if (const auto *ar = ast::dyn_cast<ast::ArrayType>(t)) {
+    add(ar->getElementType());
+  } else if (const auto *ft = ast::dyn_cast<ast::FixedArrayType>(t)) {
+    add(ft->getElementType());
+  } else if (const auto *sl = ast::dyn_cast<ast::SliceType>(t)) {
+    add(sl->getElementType());
+  } else if (const auto *ot = ast::dyn_cast<ast::OptionalType>(t)) {
+    add(ot->getInnerType());
+  } else if (const auto *at = ast::dyn_cast<ast::AtomicType>(t)) {
+    add(at->getInnerType());
+  } else if (const auto *tk = ast::dyn_cast<ast::TaskType>(t)) {
+    add(tk->getInnerType());
+  } else if (const auto *qt = ast::dyn_cast<ast::QualifiedType>(t)) {
+    add(qt->getInnerType());
+  } else if (const auto *rt = ast::dyn_cast<ast::FallibleType>(t)) {
+    add(rt->getSuccessType());
+    for (const ast::Type *p : rt->getErrorTypes())
+      add(p);
+  } else if (const auto *es = ast::dyn_cast<ast::ErrorSetType>(t)) {
+    for (const ast::Type *p : es->getMembers())
+      add(p);
+  } else if (const auto *fn = ast::dyn_cast<ast::FunctionType>(t)) {
+    for (const ast::Type *p : fn->getParamTypes())
+      add(p);
+    add(fn->getReturnType());
+  } else if (const auto *gt = ast::dyn_cast<ast::GenericType>(t)) {
+    for (const ast::Type *p : gt->getArgs())
+      add(p);
+  }
+  memo[t] = n;
+  return n;
+}
+
+/// The first part of @p t written with a qualifier (`shared Node`, `atomic
+/// int`, an element's or a parameter's), or null.  @p spelled is that
+/// qualifier's spelling.
+const ast::Type *qualifiedPart(const ast::Type *t, std::string &spelled) {
+  if (!t || ast::isa<ast::StructType>(t))
+    return nullptr;
+  const auto first = [&](const std::vector<ast::Type *> &parts) {
+    for (const ast::Type *p : parts)
+      if (const ast::Type *q = qualifiedPart(p, spelled))
+        return q;
+    return static_cast<const ast::Type *>(nullptr);
+  };
+  if (const auto *qt = ast::dyn_cast<ast::QualifiedType>(t)) {
+    if (!qt->getQualifier().isUnique()) {
+      spelled = qt->getQualifier().spelling();
+      return t;
+    }
+    return qualifiedPart(qt->getInnerType(), spelled);
+  }
+  if (ast::isa<ast::AtomicType>(t)) {
+    spelled = "atomic";
+    return t;
+  }
+  if (const auto *gt = ast::dyn_cast<ast::GenericType>(t))
+    return first(gt->getArgs());
+  if (const auto *ot = ast::dyn_cast<ast::OptionalType>(t))
+    return qualifiedPart(ot->getInnerType(), spelled);
+  if (const auto *ar = ast::dyn_cast<ast::ArrayType>(t))
+    return qualifiedPart(ar->getElementType(), spelled);
+  if (const auto *ft = ast::dyn_cast<ast::FixedArrayType>(t)) {
+    if (!ft->getElemQual().isUnique()) {
+      spelled = ft->getElemQual().spelling();
+      return t;
+    }
+    return qualifiedPart(ft->getElementType(), spelled);
+  }
+  if (const auto *tt = ast::dyn_cast<ast::TupleType>(t)) {
+    for (size_t i = 0; i < tt->getArity(); ++i)
+      if (!tt->getElemQual(i).isUnique()) {
+        spelled = tt->getElemQual(i).spelling();
+        return t;
+      }
+    return first(tt->getElementTypes());
+  }
+  if (const auto *fn = ast::dyn_cast<ast::FunctionType>(t)) {
+    for (size_t i = 0; i < fn->getNumParams(); ++i)
+      if (!fn->getParamQual(i).isUnique()) {
+        spelled = fn->getParamQual(i).spelling();
+        return t;
+      }
+    if (!fn->getResultQual().isUnique()) {
+      spelled = fn->getResultQual().spelling();
+      return t;
+    }
+    if (const ast::Type *q = first(fn->getParamTypes()))
+      return q;
+    return qualifiedPart(fn->getReturnType(), spelled);
+  }
+  if (const auto *rt = ast::dyn_cast<ast::FallibleType>(t)) {
+    if (const ast::Type *q = qualifiedPart(rt->getSuccessType(), spelled))
+      return q;
+    return first(rt->getErrorTypes());
+  }
+  return nullptr;
+}
+
+/// The type parameter lists of @p td as a declaration writes them, with
+/// @p added appended to parameter @p at's bounds: `<K is Hashable, V>`.
+std::string paramListWith(const ast::TypeDecl *td, size_t at,
+                          const std::string &added) {
+  std::string s = "<";
+  const auto &params = td->getTypeParams();
+  const auto &bounds = td->getTypeParamBounds();
+  for (size_t i = 0; i < params.size(); ++i) {
+    if (i)
+      s += ", ";
+    s += *params[i];
+    std::vector<std::string> traits;
+    if (i < bounds.size())
+      for (const ast::Type *b : bounds[i])
+        traits.push_back(ast::typeName(const_cast<ast::Type *>(b)));
+    if (i == at)
+      traits.push_back(added);
+    for (size_t k = 0; k < traits.size(); ++k)
+      s += (k ? " & " : " is ") + traits[k];
+  }
+  return s + ">";
+}
+
+} // namespace
+
+// -- Declaration
+
+bool Sema::declareTypeAliases(ast::TranslationUnit *tu) {
+  bool ok = true;
+  for (ast::TypeDecl *td : tu->getTypeDecls()) {
+    const std::string &name = td->getName();
+    // A builtin type's name is the type wherever it is written.
+    if (ast::Type *named = Ctx.lookupType(name);
+        named && ast::isa<ast::BuiltinType>(named)) {
+      error(td->getLocation(),
+            "'" + name + "' is a builtin type and cannot be redeclared");
+      ok = false;
+      continue;
+    }
+    if (!checkDeclNameAvailable(name, td->getLocation(), DeclKind::Type)) {
+      ok = false;
+      continue;
+    }
+    TypeAliases[name].Decl = td;
+  }
+  // A `type` that names itself, directly or through other `type`s (a
+  // struct or a class in between breaks the chain: what they hold is their
+  // own).  Each declaration is looked into once.
+  StringMap<uint8_t> color; // 0 = white, 1 = on the path, 2 = done
+  std::vector<std::string> path;
+  std::function<void(const std::string &)> visit = [&](const std::string &n) {
+    auto it = TypeAliases.find(n);
+    if (it == TypeAliases.end() || !it->second.Decl || it->second.Origin)
+      return;
+    uint8_t &c = color[n];
+    if (c == 2)
+      return;
+    if (c == 1) {
+      // The cycle: from the first visit of `n` to here.
+      size_t start = path.size();
+      while (start > 0 && path[start - 1] != n)
+        --start;
+      --start;
+      std::string through;
+      for (size_t i = start + 1; i < path.size(); ++i)
+        through += (through.empty() ? " through '" : ", '") + path[i] + "'";
+      TypeAliasInfo &first = TypeAliases[path[start]];
+      if (first.St != TypeAliasInfo::State::Failed) {
+        error(first.Decl->getLocation(),
+              "'" + path[start] + "' names itself" + through +
+                  ": a 'type' is its definition; recursion goes through a "
+                  "struct or a class");
+        ok = false;
+      }
+      for (size_t i = start; i < path.size(); ++i)
+        TypeAliases[path[i]].St = TypeAliasInfo::State::Failed;
+      return;
+    }
+    c = 1;
+    path.push_back(n);
+    std::vector<std::string> named;
+    for (const ast::Type *m : it->second.Decl->getMembers())
+      writtenNames(m, named);
+    const auto &params = it->second.Decl->getTypeParams();
+    for (const std::string &next : named)
+      if (std::none_of(params.begin(), params.end(),
+                       [&](const std::string *p) { return *p == next; }))
+        visit(next);
+    path.pop_back();
+    color[n] = 2;
+    TypeAliasOrder.push_back(n);
+  };
+  for (ast::TypeDecl *td : tu->getTypeDecls())
+    if (auto it = TypeAliases.find(td->getName());
+        it != TypeAliases.end() && it->second.Decl == td)
+      visit(td->getName());
+  return ok;
+}
+
+bool Sema::rewriteAliasedTypeNames(ast::TranslationUnit *tu) {
+  bool ok = true;
+  // `impl Fd { ... }`, `impl T for Fd;`: the block of the type `Fd` is.
+  std::vector<ast::ImplDecl *> kept;
+  for (ast::ImplDecl *im : tu->getImplDecls()) {
+    const std::string &name = im->getTypeName();
+    if (!isTypeAliasName(name)) {
+      kept.push_back(im);
+      continue;
+    }
+    const std::string target = aliasedName(name);
+    if (!target.empty()) {
+      im->setTypeName(Ctx.intern(target));
+      kept.push_back(im);
+      continue;
+    }
+    const TypeAliasInfo &info = TypeAliases[name];
+    if (info.St != TypeAliasInfo::State::Failed) {
+      const ast::TypeDecl *td = info.Decl;
+      if (td && td->isGeneric()) {
+        std::string msg = "'impl' for generic type '" + name +
+                          "': an 'impl' block names a class or a struct ('";
+        msg += typeName(td->getDefinition());
+        msg += "' is what '" + name + "' stands for)";
+        error(im->getLocation(), msg);
+      } else {
+        error(im->getLocation(),
+              "'impl' for type '" + name + "', which is '" +
+                  (info.Canonical ? typeName(info.Canonical)
+                   : td           ? typeName(td->getDefinition())
+                                  : name) +
+                  "': an 'impl' block is a class's or a struct's");
+      }
+    }
+    ok = false;
+  }
+  if (kept.size() != tu->getImplDecls().size())
+    tu->setImplDecls(std::move(kept));
+  // `class D extn Alias`: the class `Alias` is.
+  auto superOf = [&](ast::ClassDecl *cd) {
+    if (!cd->hasSuperClass() || !isTypeAliasName(cd->getSuperClassName()))
+      return;
+    const std::string target = aliasedName(cd->getSuperClassName());
+    if (!target.empty())
+      cd->setSuperClassName(Ctx.intern(target));
+  };
+  for (ast::ClassDecl *cd : tu->getClassDecls())
+    superOf(cd);
+  for (ast::ClassDecl *cd : tu->getGenericClassDecls())
+    superOf(cd);
+  return ok;
+}
+
+const Sema::TypeAliasInfo *Sema::resolveTypeAlias(const std::string &name) {
+  auto it = TypeAliases.find(name);
+  if (it == TypeAliases.end())
+    return nullptr;
+  TypeAliasInfo &info = it->second;
+  switch (info.St) {
+  case TypeAliasInfo::State::Done:
+    return &info;
+  case TypeAliasInfo::State::Failed:
+    ++SuppressedFollowOns;
+    return &info;
+  case TypeAliasInfo::State::InProgress:
+    // (declareTypeAliases reports a chain back to itself first.)
+    error(info.Decl->getLocation(),
+          "'" + name +
+              "' names itself: a 'type' is its definition; recursion goes "
+              "through a struct or a class");
+    info.St = TypeAliasInfo::State::Failed;
+    return &info;
+  case TypeAliasInfo::State::Pending:
+    break;
+  }
+  info.St = TypeAliasInfo::State::InProgress;
+  const ast::TypeDecl *td = info.Decl;
+  const ast::SourceLocation loc = td->getLocation();
+  const auto fail = [&] {
+    info.St = TypeAliasInfo::State::Failed;
+    return &info;
+  };
+  ast::Type *def = td->getDefinition();
+  // No qualifier: a qualifier written where the alias is used joins the
+  // aliased type, which has none of its own.
+  std::string qual;
+  if (const ast::Type *q = qualifiedPart(def, qual)) {
+    std::string msg = "type '" + name + "' carries no qualifier";
+    if (q == def) {
+      const ast::Type *inner = nullptr;
+      if (const auto *qt = ast::dyn_cast<ast::QualifiedType>(q))
+        inner = qt->getInnerType();
+      else if (const auto *at = ast::dyn_cast<ast::AtomicType>(q))
+        inner = at->getInnerType();
+      msg += ": write 'type " + name + " = " +
+             ast::typeName(const_cast<ast::Type *>(inner)) + ";', and '" +
+             qual + " " + name + "' where the qualifier is wanted";
+    } else {
+      msg += ", in any of its parts ('" + qual + "' in '" + ast::typeName(def) +
+             "'): write '" + ast::typeName(def) + "' where it is used";
+    }
+    error(loc, msg);
+    return fail();
+  }
+  const std::string what = "type '" + name + "'";
+  if (td->isGeneric()) {
+    if (info.Origin) {
+      // Checked in its own module.
+      info.St = TypeAliasInfo::State::Done;
+      return &info;
+    }
+    // A parameter the definition does not use would mean nothing.
+    StringSet params;
+    std::vector<std::string> named;
+    for (const ast::Type *m : td->getMembers())
+      writtenNames(m, named);
+    StringSet seen;
+    for (const std::string *p : td->getTypeParams()) {
+      if (!seen.insert(*p).second) {
+        error(loc,
+              "duplicate type parameter '" + *p + "' in type '" + name + "'");
+        return fail();
+      }
+      if (Ctx.lookupType(*p) || isTypeAliasName(*p) ||
+          LocalClassNames.count(*p) || ClassTemplates.count(*p) ||
+          StructTemplates.count(*p) || EnumTemplates.count(*p) ||
+          Ctx.lookupStructType(*p) || Ctx.lookupEnumType(*p)) {
+        error(loc, "type parameter '" + *p + "' of type '" + name +
+                       "' shadows a type of the same name");
+        return fail();
+      }
+      if (std::find(named.begin(), named.end(), *p) == named.end()) {
+        error(loc, "type parameter '" + *p + "' of type '" + name +
+                       "' is not used in its definition '" +
+                       ast::typeName(def) +
+                       "': a 'type' is its definition, so the parameter "
+                       "would mean nothing");
+        return fail();
+      }
+      params.insert(*p);
+    }
+    // What the definition's templates ask of a parameter given as one of
+    // their arguments, the parameter's own bounds must say.
+    bool ok = true;
+    std::function<void(const ast::Type *)> asks = [&](const ast::Type *t) {
+      if (!ok || !t)
+        return;
+      if (const auto *gt = ast::dyn_cast<ast::GenericType>(t)) {
+        const std::vector<const std::string *> *tparams = nullptr;
+        const ast::TypeParamBounds *tbounds = nullptr;
+        if (auto s = StructTemplates.find(gt->getName());
+            s != StructTemplates.end()) {
+          tparams = &s->second->getTypeParams();
+          tbounds = &s->second->getTypeParamBounds();
+        } else if (auto e = EnumTemplates.find(gt->getName());
+                   e != EnumTemplates.end()) {
+          tparams = &e->second->getTypeParams();
+          tbounds = &e->second->getTypeParamBounds();
+        } else if (auto c = ClassTemplates.find(gt->getName());
+                   c != ClassTemplates.end()) {
+          tparams = &c->second->getTypeParams();
+          tbounds = &c->second->getTypeParamBounds();
+        } else if (auto a = TypeAliases.find(gt->getName());
+                   a != TypeAliases.end() && a->second.Decl) {
+          tparams = &a->second.Decl->getTypeParams();
+          tbounds = &a->second.Decl->getTypeParamBounds();
+        }
+        if (tparams && tbounds) {
+          StringSet theirs;
+          for (const std::string *p : *tparams)
+            theirs.insert(*p);
+          for (size_t i = 0; i < gt->getNumArgs() && i < tbounds->size(); ++i) {
+            const auto *arg = ast::dyn_cast<ast::ClassType>(gt->getArgs()[i]);
+            if (!arg || !params.count(arg->getName()))
+              continue;
+            const auto &mine = td->getTypeParams();
+            const size_t at =
+                static_cast<size_t>(std::find_if(mine.begin(), mine.end(),
+                                                 [&](const std::string *p) {
+                                                   return *p == arg->getName();
+                                                 }) -
+                                    mine.begin());
+            for (const ast::Type *b : (*tbounds)[i]) {
+              // A bound that names the template's own parameters is what
+              // each use's arguments make it.
+              std::vector<std::string> inBound;
+              writtenNames(b, inBound);
+              if (std::any_of(inBound.begin(), inBound.end(),
+                              [&](const std::string &n) {
+                                return theirs.count(n) != 0;
+                              }))
+                continue;
+              const std::string wanted =
+                  ast::typeName(const_cast<ast::Type *>(b));
+              const auto &have = td->getTypeParamBounds();
+              const bool met =
+                  at < have.size() &&
+                  std::any_of(
+                      have[at].begin(), have[at].end(),
+                      [&](const ast::Type *h) {
+                        return ast::typeName(const_cast<ast::Type *>(h)) ==
+                               wanted;
+                      });
+              if (met)
+                continue;
+              error(loc,
+                    unmetBoundError(arg->getName(), wanted, gt->getName(),
+                                    *(*tparams)[i],
+                                    "declare it 'type " + name +
+                                        paramListWith(td, at, wanted) + " = " +
+                                        ast::typeName(def) + ";'"));
+              ok = false;
+              return;
+            }
+          }
+        }
+        for (const ast::Type *a : gt->getArgs())
+          asks(a);
+        return;
+      }
+      std::vector<ast::Type *> parts;
+      if (const auto *ot = ast::dyn_cast<ast::OptionalType>(t))
+        parts.push_back(ot->getInnerType());
+      else if (const auto *ar = ast::dyn_cast<ast::ArrayType>(t))
+        parts.push_back(ar->getElementType());
+      else if (const auto *ft = ast::dyn_cast<ast::FixedArrayType>(t))
+        parts.push_back(ft->getElementType());
+      else if (const auto *tt = ast::dyn_cast<ast::TupleType>(t);
+               tt && !ast::isa<ast::StructType>(t))
+        parts = tt->getElementTypes();
+      else if (const auto *fn = ast::dyn_cast<ast::FunctionType>(t)) {
+        parts = fn->getParamTypes();
+        parts.push_back(fn->getReturnType());
+      } else if (const auto *rt = ast::dyn_cast<ast::FallibleType>(t)) {
+        parts = rt->getErrorTypes();
+        parts.push_back(rt->getSuccessType());
+      }
+      for (const ast::Type *p : parts)
+        asks(p);
+    };
+    asks(def);
+    if (!ok)
+      return fail();
+    // The parts that name no parameter, resolved as each use resolves them.
+    if (!checkBoundArgument(def, params, loc, TypeContext(what),
+                            PartKind::TypeArgument,
+                            {true, false, true, nullptr, 0}))
+      return fail();
+    info.St = TypeAliasInfo::State::Done;
+    return &info;
+  }
+  // Resolved as an annotation that takes every type: where each use is, the
+  // canonical type is resolved again (expandTypeAlias).
+  const TypeContext context(what);
+  FixedArrayAllowed = true;
+  SliceAllowed = true;
+  if (!enterTypeAlias(name, loc))
+    return fail();
+  const size_t savedBase = std::exchange(PartBase, PartFrames.size());
+  const ast::Qualifier savedQual = LastQualifier;
+  ast::Type *canonical = resolveType(def, loc, context);
+  PartBase = savedBase;
+  LastQualifier = savedQual;
+  --TypeAliasDepth;
+  if (info.St == TypeAliasInfo::State::Failed)
+    return &info;
+  if (!canonical)
+    return fail();
+  if (!checkTypeAliasSize(name, canonical, loc))
+    return fail();
+  info.Canonical = canonical;
+  info.St = TypeAliasInfo::State::Done;
+  if (!td->getTraits().empty())
+    noteTypeClaim({td, canonical, loc, {}});
+  return &info;
+}
+
+bool Sema::resolveTypeAliases(ast::TranslationUnit *tu) {
+  bool ok = true;
+  // Each after the `type`s it names (declareTypeAliases), so resolving one
+  // finds those done and goes no deeper.
+  for (const std::string &name : TypeAliasOrder)
+    if (TypeAliases[name].St == TypeAliasInfo::State::Pending)
+      resolveTypeAlias(name);
+  for (ast::TypeDecl *td : tu->getTypeDecls()) {
+    auto it = TypeAliases.find(td->getName());
+    if (it == TypeAliases.end() || it->second.Decl != td)
+      continue; // its name was refused
+    const TypeAliasInfo *info = resolveTypeAlias(td->getName());
+    if (!info || info->St != TypeAliasInfo::State::Done) {
+      ok = false;
+      continue;
+    }
+    // A public `type` is a public surface: an importer names what it
+    // names.
+    if (isModuleOwnName(td->getName()))
+      continue;
+    std::string priv;
+    if (info->Canonical) {
+      priv = privateTypeIn(info->Canonical);
+    } else {
+      std::vector<std::string> named;
+      writtenNames(td->getDefinition(), named);
+      for (const std::string &n : named)
+        if (names::isModulePrivateName(n)) {
+          priv = n;
+          break;
+        }
+    }
+    if (!priv.empty()) {
+      error(td->getLocation(), "type '" + td->getName() +
+                                   "' is public but names the private type '" +
+                                   priv +
+                                   "'; make the type private or the named "
+                                   "type public");
+      ReportedPrivateMembers.insert(priv);
+      ok = false;
+    }
+  }
+  return ok;
+}
+
+bool Sema::enterTypeAlias(const std::string &shown, ast::SourceLocation loc) {
+  if (TypeAliasDepth < kMaxTypeAliasDepth) {
+    ++TypeAliasDepth;
+    return true;
+  }
+  if (TypeAliasDepthReported) {
+    ++SuppressedFollowOns;
+    return false;
+  }
+  TypeAliasDepthReported = true;
+  error(loc, "type '" + shown + "' is reached through more than " +
+                 std::to_string(kMaxTypeAliasDepth) +
+                 " 'type's, each in the definition of the one before; "
+                 "shorten the chain");
+  return false;
+}
+
+bool Sema::checkTypeAliasSize(const std::string &shown, ast::Type *canonical,
+                              ast::SourceLocation loc) {
+  std::unordered_map<const ast::Type *, size_t> memo;
+  const size_t cap = kMaxTypeAliasParts + 1;
+  if (partCount(canonical, memo, cap) < cap)
+    return true;
+  error(loc, "type '" + shown + "' stands for a type of more than " +
+                 std::to_string(kMaxTypeAliasParts) +
+                 " parts: a 'type' that names another more than once grows "
+                 "with each one; name the parts with a struct");
+  return false;
+}
+
+// -- Uses
+
+ast::Type *Sema::expandTypeAlias(const std::string &name,
+                                 const std::vector<ast::Type *> *args,
+                                 ast::SourceLocation loc,
+                                 const TypeContext &context,
+                                 const TypeFlags &flags) {
+  const TypeAliasInfo *info = resolveTypeAlias(name);
+  if (!info || info->St != TypeAliasInfo::State::Done)
+    return nullptr;
+  const ast::TypeDecl *td = info->Decl;
+  ast::Type *canonical = info->Canonical;
+  if (!td || !td->isGeneric()) {
+    if (args) {
+      error(loc, context.str() + " names type '" + name +
+                     "', which is not generic and takes no type arguments "
+                     "(write '" +
+                     name + "')");
+      return nullptr;
+    }
+  } else {
+    const auto &params = td->getTypeParams();
+    if (!args) {
+      error(loc, context.str() + " names generic type '" + name +
+                     "' without type arguments (write '" + name + "<...>')");
+      return nullptr;
+    }
+    if (args->size() != params.size()) {
+      error(loc, "type '" + name + "' takes " + std::to_string(params.size()) +
+                     " type argument" + (params.size() == 1 ? "" : "s") +
+                     ", got " + std::to_string(args->size()));
+      return nullptr;
+    }
+    // Its bounds, as a generic struct's are checked at its uses.
+    if (!checkBounds(td, name, params, td->getTypeParamBounds(), *args, loc))
+      return nullptr;
+    TypeAliasInfo &mut = TypeAliases[name];
+    if (auto it = mut.Instances.find(*args); it != mut.Instances.end()) {
+      canonical = it->second;
+    } else {
+      Subst subst;
+      for (size_t i = 0; i < params.size(); ++i)
+        subst[*params[i]] = (*args)[i];
+      ast::Type *copy =
+          ast::ASTCloner(Ctx, subst, nullptr, info->Origin != nullptr)
+              .cloneType(td->getDefinition());
+      // An argument too large to spell is the growth a chain of them makes.
+      for (ast::Type *a : *args)
+        if (!checkTypeAliasSize(name + "<...>", a, loc))
+          return nullptr;
+      std::string shown = name + "<";
+      for (size_t i = 0; i < args->size(); ++i)
+        shown += (i ? ", " : "") + typeName((*args)[i]);
+      shown += ">";
+      const TypeContext what("type '" + shown + "'");
+      FixedArrayAllowed = true;
+      SliceAllowed = true;
+      const size_t savedBase = std::exchange(PartBase, PartFrames.size());
+      const ast::Qualifier savedQual = LastQualifier;
+      // (Marked while it is made: a use inside it is the recursion
+      // declareTypeAliases reports.)
+      mut.Instances[*args] = nullptr;
+      if (!enterTypeAlias(shown, loc)) {
+        PartBase = savedBase;
+        return nullptr;
+      }
+      canonical = resolveType(copy, loc, what);
+      --TypeAliasDepth;
+      PartBase = savedBase;
+      LastQualifier = savedQual;
+      if (canonical && !checkTypeAliasSize(shown, canonical, loc))
+        canonical = nullptr;
+      TypeAliases[name].Instances[*args] = canonical;
+      if (!canonical)
+        return nullptr;
+      if (!td->getTraits().empty() && !info->Origin)
+        noteTypeClaim({td, canonical, loc, subst});
+    }
+    if (!canonical) {
+      ++SuppressedFollowOns;
+      return nullptr;
+    }
+  }
+  // Resolved again where the use is: a fixed-size array where one may be,
+  // a slice where a borrow is.
+  FixedArrayAllowed = flags.Fixed;
+  InferredLengthAllowed = flags.Inferred;
+  SliceAllowed = flags.Slice;
+  NoArrayHolder = flags.NoArray;
+  return resolveType(canonical, loc, context);
+}
+
+ast::Type *Sema::aliasPattern(ast::Type *pattern) {
+  auto *gt = ast::dyn_cast<ast::GenericType>(pattern);
+  if (!gt)
+    return nullptr;
+  auto it = TypeAliases.find(gt->getName());
+  if (it == TypeAliases.end())
+    return nullptr;
+  const TypeAliasInfo &info = it->second;
+  const ast::TypeDecl *td = info.Decl;
+  if (info.St != TypeAliasInfo::State::Done || !td || !td->isGeneric() ||
+      td->getTypeParams().size() != gt->getArgs().size())
+    return nullptr; // reported where the pattern is resolved
+  Subst subst;
+  for (size_t i = 0; i < gt->getArgs().size(); ++i)
+    subst[*td->getTypeParams()[i]] = gt->getArgs()[i];
+  return ast::ASTCloner(Ctx, subst, nullptr, info.Origin != nullptr)
+      .cloneType(td->getDefinition());
+}
+
+std::string Sema::aliasedName(const std::string &name) {
+  std::string at = name;
+  std::vector<std::string> seen;
+  for (;;) {
+    auto it = TypeAliases.find(at);
+    if (it == TypeAliases.end())
+      return at;
+    if (std::find(seen.begin(), seen.end(), at) != seen.end())
+      return ""; // reported at the declaration
+    seen.push_back(at);
+    const TypeAliasInfo &info = it->second;
+    if (info.Decl && info.Decl->isGeneric())
+      return "";
+    ast::Type *t = info.Canonical;
+    // Its definition as written while the types are being declared.
+    if (!t && info.Decl)
+      t = info.Decl->getDefinition();
+    if (auto *ct = t ? ast::dyn_cast<ast::ClassType>(t) : nullptr) {
+      if (!info.Canonical && TypeAliases.count(ct->getName())) {
+        at = ct->getName();
+        continue;
+      }
+      return ct->getName();
+    }
+    if (auto *st = t ? ast::dyn_cast<ast::StructType>(t) : nullptr)
+      return st->getName();
+    if (auto *et = t ? ast::dyn_cast<ast::EnumType>(t) : nullptr)
+      return et->getName();
+    if (t && ast::isa<ast::BuiltinType>(t))
+      return typeName(t);
+    return "";
+  }
+}
+
+std::string Sema::callableName(const std::string &name) const {
+  // Another module's type is called, and its members named, under one of
+  // this file's qualifiers for that module.
+  auto origin = ImportedTypeOrigins.find(name);
+  if (name.empty() || name.find(names::kQualSep) != std::string::npos ||
+      name.find('<') != std::string::npos ||
+      origin == ImportedTypeOrigins.end())
+    return name;
+  std::string best;
+  for (const auto &[q, iq] : ImportQualifiers)
+    if (iq.Module == origin->second && (best.empty() || std::string(q) < best))
+      best = std::string(q);
+  if (best.empty())
+    best = hiddenQualifier(origin->second);
+  return best + names::kQualSep + name;
+}
+
+bool Sema::rewriteAliasCallee(ast::CallExpr *node) {
+  const std::string &callee = node->getCalleeName();
+  if (isTypeAliasName(callee)) {
+    const TypeAliasInfo *info = resolveTypeAlias(callee);
+    if (!info || info->St != TypeAliasInfo::State::Done)
+      return false;
+    ast::Type *made = info->Canonical;
+    if (info->Decl && info->Decl->isGeneric()) {
+      if (!node->hasTypeArgs()) {
+        error(node->getLocation(), "a call names generic type '" + callee +
+                                       "' without type arguments (write '" +
+                                       callee + "<...>')");
+        return false;
+      }
+      std::vector<ast::Type *> args;
+      for (size_t i = 0; i < node->getTypeArgs().size(); ++i) {
+        const std::string n = std::to_string(i + 1);
+        const TypeContext argument({"type argument ", n, " of '", callee, "'"});
+        ast::Type *arg = resolveTypeArgument(node->getTypeArgs()[i],
+                                             node->getLocation(), argument);
+        if (!arg)
+          return false;
+        args.push_back(arg);
+      }
+      made = expandTypeAlias(callee, &args, node->getLocation(),
+                             TypeContext("a call"),
+                             {false, false, false, nullptr, 0});
+      if (!made)
+        return false;
+      node->clearTypeArgs();
+    } else if (node->hasTypeArgs()) {
+      error(node->getLocation(),
+            "type '" + callee +
+                "' is not generic and takes no type arguments (write '" +
+                callee + "(...)')");
+      return false;
+    }
+    std::string target;
+    if (auto *ct = ast::dyn_cast<ast::ClassType>(made))
+      target = callableName(ct->getName());
+    else if (auto *st = ast::dyn_cast<ast::StructType>(made))
+      target = callableName(st->getName());
+    else if (ast::isa<ast::BuiltinType>(made) && made != Ctx.getVoidTy())
+      target = typeName(made);
+    if (target.empty()) {
+      error(node->getLocation(),
+            "type '" + callee + "' is '" + typeName(made) +
+                "', which is not made by a call: a class or a struct is "
+                "constructed by its name");
+      return false;
+    }
+    node->setCalleeName(Ctx.intern(target));
+    return true;
+  }
+  // `C::Red(...)`, `A::make()`: the owner a type stands for.
+  const size_t sep = callee.rfind(names::kQualSep);
+  if (sep == std::string::npos)
+    return true;
+  const std::string owner = callee.substr(0, sep);
+  if (!isTypeAliasName(owner))
+    return true;
+  const TypeAliasInfo *info = resolveTypeAlias(owner);
+  if (!info || info->St != TypeAliasInfo::State::Done)
+    return false;
+  const std::string target = callableName(aliasedName(owner));
+  if (target.empty()) {
+    error(node->getLocation(),
+          "'" + callee + "' names type '" + owner + "', which is '" +
+              (info->Canonical ? typeName(info->Canonical)
+                               : typeName(info->Decl->getDefinition())) +
+              "': a path names an enum, a class or a struct");
+    return false;
+  }
+  node->setCalleeName(Ctx.intern(target + callee.substr(sep)));
+  return true;
+}
+
+bool Sema::rewriteAliasPath(ast::EnumValueExpr *node) {
+  const std::string &owner = node->getEnumName();
+  if (!isTypeAliasName(owner))
+    return true;
+  const TypeAliasInfo *info = resolveTypeAlias(owner);
+  if (!info || info->St != TypeAliasInfo::State::Done)
+    return false;
+  const std::string target = callableName(aliasedName(owner));
+  if (target.empty()) {
+    error(node->getLocation(),
+          "'" + owner + names::kQualSep + node->getVariantName() +
+              "' names type '" + owner + "', which is '" +
+              (info->Canonical ? typeName(info->Canonical)
+                               : typeName(info->Decl->getDefinition())) +
+              "': a path names an enum, a class or a struct");
+    return false;
+  }
+  node->setEnumName(Ctx.intern(target));
+  return true;
+}
+
+bool Sema::writtenAsResult(const ast::Type *ty) {
+  if (!ty)
+    return false;
+  if (ast::isa<ast::FallibleType>(ty))
+    return !Ctx.isInternedResultType(ty);
+  const std::string *name = nullptr;
+  if (const auto *ct = ast::dyn_cast<ast::ClassType>(ty))
+    name = &ct->getName();
+  else if (const auto *gt = ast::dyn_cast<ast::GenericType>(ty))
+    name = &gt->getName();
+  if (!name || !isTypeAliasName(*name))
+    return false;
+  const TypeAliasInfo &info = TypeAliases[*name];
+  if (info.Canonical)
+    return ast::isa<ast::FallibleType>(info.Canonical);
+  return info.Decl && writtenAsResult(info.Decl->getDefinition());
+}
+
+// -- Claims
+
+bool Sema::checkTypeClaim(const PendingTypeClaim &c) {
+  bool ok = true;
+  const auto &list = c.Decl->getTraits();
+  const std::vector<bool> repeated =
+      ast::repeatedEntries(Ctx, list, c.Decl->getTypeParams());
+  for (size_t i = 0; i < list.size(); ++i) {
+    ast::Type *entry = list[i];
+    const ast::SourceLocation at =
+        entry->getLocation().isValid() ? entry->getLocation() : c.Loc;
+    if (repeated[i]) {
+      if (c.Args.empty()) {
+        error(at, "type '" + c.Decl->getName() + "' lists '" + typeName(entry) +
+                      "' twice: a trait is named once in an 'is' list");
+        ok = false;
+      }
+      continue;
+    }
+    auto tr = resolveTraitRef(entry, c.Args, at);
+    if (!tr) {
+      ok = false;
+      continue;
+    }
+    if (traitImplOwner(c.Type, *tr))
+      continue;
+    const std::string why = claimReason(c.Type, *tr);
+    error(c.Args.empty() ? at : c.Loc,
+          std::string(typeKindWord(c.Type)) + " '" + typeName(c.Type) +
+              "' is not '" + traitRefName(*tr) + "'" +
+              (why.empty() ? "" : ": " + why) + " (claimed by type '" +
+              c.Decl->getName() + "')");
+    ok = false;
+  }
+  return ok;
+}
+
+void Sema::noteTypeClaim(PendingTypeClaim c) {
+  if (TypeClaimsKnown)
+    (void)checkTypeClaim(c);
+  else
+    PendingTypeClaims.push_back(std::move(c));
+}
+
+bool Sema::checkTypeClaims() {
+  TypeClaimsKnown = true;
+  bool ok = true;
+  // A copy: checking one may make an instance, whose claims join the list.
+  for (size_t i = 0; i < PendingTypeClaims.size(); ++i) {
+    const PendingTypeClaim c = PendingTypeClaims[i];
+    if (!checkTypeClaim(c))
+      ok = false;
+  }
+  PendingTypeClaims.clear();
+  return ok;
+}
+
+} // namespace sema
+} // namespace paykan

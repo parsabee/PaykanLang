@@ -53,6 +53,7 @@ class ImplDecl;
 class TraitDecl;
 class StructDecl;
 class ErrorSetDecl;
+class TypeDecl;
 class StructType;
 class EnumType;
 
@@ -70,6 +71,7 @@ public:
     NK_ImplDecl,
     NK_TraitDecl,
     NK_ErrorSetDecl, // `errors X = A | B;` (docs/language/20-errors.md)
+    NK_TypeDecl,     // `type Fd = int;` (docs/language/21-types.md)
     NK_StructDecl,
 
     // Statements
@@ -1363,6 +1365,9 @@ public:
   size_t getNumArguments() const { return Arguments.size(); }
   const std::vector<Type *> &getTypeArgs() const { return TypeArgs; }
   bool hasTypeArgs() const { return !TypeArgs.empty(); }
+  /// Sema: the callee names an instance its type arguments made already
+  /// (a generic `type`'s: docs/language/21-types.md).
+  void clearTypeArgs() { TypeArgs.clear(); }
   const std::vector<Type *> &getOwnerTypeArgs() const { return OwnerTypeArgs; }
   bool hasOwnerTypeArgs() const { return !OwnerTypeArgs.empty(); }
   void setCalleeIsValue(bool v) { CalleeIsValue = v; }
@@ -2037,6 +2042,10 @@ public:
 
   const std::string &getName() const { return *Name; }
   const std::string &getSuperClassName() const { return *SuperClassName; }
+  /// Sema: the class an alias named as the superclass stands for.
+  void setSuperClassName(const std::string &interned) {
+    SuperClassName = &interned;
+  }
   bool hasSuperClass() const { return !SuperClassName->empty(); }
 
   const std::vector<VarDecl *> &getFields() const { return Fields; }
@@ -2141,6 +2150,7 @@ private:
   std::vector<StructDecl *> GenericStructDecls;
   std::vector<EnumDecl *> GenericEnumDecls;
   std::vector<ErrorSetDecl *> ErrorSetDecls;
+  std::vector<TypeDecl *> TypeDecls;
 
 public:
   TranslationUnit(SourceLocation loc, std::vector<ImportDecl *> imports,
@@ -2154,7 +2164,8 @@ public:
                   std::vector<StructDecl *> structs = {},
                   std::vector<StructDecl *> genericStructs = {},
                   std::vector<EnumDecl *> genericEnums = {},
-                  std::vector<ErrorSetDecl *> errorSets = {})
+                  std::vector<ErrorSetDecl *> errorSets = {},
+                  std::vector<TypeDecl *> types = {})
       : ASTNode(NK_TranslationUnit, loc), Imports(std::move(imports)),
         ClassDecls(std::move(classes)), FuncDecls(std::move(funcs)),
         EnumDecls(std::move(enums)),
@@ -2163,7 +2174,7 @@ public:
         TraitDecls(std::move(traits)), StructDecls(std::move(structs)),
         GenericStructDecls(std::move(genericStructs)),
         GenericEnumDecls(std::move(genericEnums)),
-        ErrorSetDecls(std::move(errorSets)) {}
+        ErrorSetDecls(std::move(errorSets)), TypeDecls(std::move(types)) {}
 
   const std::vector<ImportDecl *> &getImports() const { return Imports; }
   const std::vector<ClassDecl *> &getClassDecls() const { return ClassDecls; }
@@ -2192,6 +2203,8 @@ public:
   const std::vector<ErrorSetDecl *> &getErrorSetDecls() const {
     return ErrorSetDecls;
   }
+  /// The `type` declarations (`type Fd = int;`, `type Pair<T> = (T, T);`).
+  const std::vector<TypeDecl *> &getTypeDecls() const { return TypeDecls; }
   /// Append an instantiated struct (Sema).
   void addStructDecl(StructDecl *sd) { StructDecls.push_back(sd); }
   void addEnumDecl(EnumDecl *ed) { EnumDecls.push_back(ed); }
@@ -2510,6 +2523,9 @@ public:
         VariantName(&internedVariant), TypeArgs(std::move(typeArgs)) {}
 
   const std::string &getEnumName() const { return *EnumName; }
+  /// Sema: the enum an alias named here stands for (`C::Red` of a `type C =
+  /// Color;` is `Color::Red`).
+  void setEnumName(const std::string &interned) { EnumName = &interned; }
   const std::string &getVariantName() const { return *VariantName; }
   /// A generic enum's type arguments, `Option<int>::Nothing`; empty when
   /// none are written.
@@ -2619,6 +2635,9 @@ public:
         TypeParams(std::move(typeParams)) {}
 
   const std::string &getTypeName() const { return *TypeName; }
+  /// Sema: the type an alias named here stands for (`impl Fd` of a `type
+  /// Fd = C;` is `impl C`).
+  void setTypeName(const std::string &interned) { TypeName = &interned; }
   const std::vector<FuncDecl *> &getMethods() const { return Methods; }
   Type *getTrait() const { return Trait; }
   /// The generic type's parameters, by the names the block gives them.
@@ -2684,6 +2703,42 @@ public:
   static bool classof(const ASTNode *N) {
     return N->getKind() == NK_ErrorSetDecl;
   }
+};
+
+// `type Fd = int;`, `type Pair<T> = (T, T);` (docs/language/21-types.md):
+// a name for a type, at the top level only.  The name is its definition
+// wherever a type name stands (an alias is transparent): Sema resolves a
+// use to the defined type, a generic one's with its type arguments put in
+// for its parameters.  An `is` list is a claim Sema checks.
+class TypeDecl : public Decl {
+  const std::string *Name; // interned
+  std::vector<const std::string *> TypeParams;
+  TypeParamBounds Bounds;
+  std::vector<Type *> Members;
+  std::vector<Type *> Traits;
+
+public:
+  TypeDecl(SourceLocation loc, const std::string &internedName,
+           std::vector<const std::string *> typeParams,
+           std::vector<Type *> members)
+      : Decl(NK_TypeDecl, loc), Name(&internedName),
+        TypeParams(std::move(typeParams)), Members(std::move(members)) {}
+
+  const std::string &getName() const { return *Name; }
+  const std::vector<const std::string *> &getTypeParams() const {
+    return TypeParams;
+  }
+  bool isGeneric() const { return !TypeParams.empty(); }
+  const TypeParamBounds &getTypeParamBounds() const { return Bounds; }
+  void setTypeParamBounds(TypeParamBounds b) { Bounds = std::move(b); }
+  /// The definition as written: one type.
+  const std::vector<Type *> &getMembers() const { return Members; }
+  Type *getDefinition() const { return Members.front(); }
+  /// The `is` list as written (each a checked claim); empty for none.
+  const std::vector<Type *> &getTraits() const { return Traits; }
+  void setTraits(std::vector<Type *> traits) { Traits = std::move(traits); }
+
+  static bool classof(const ASTNode *N) { return N->getKind() == NK_TypeDecl; }
 };
 
 // -- `is` lists (docs/language/06-traits.md)

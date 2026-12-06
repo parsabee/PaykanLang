@@ -32,6 +32,8 @@ public:
       importDecl(*d);
     for (auto *d : tu.getErrorSetDecls())
       errorsDecl(*d);
+    for (auto *d : tu.getTypeDecls())
+      typeDecl(*d);
     for (auto *d : tu.getGenericEnumDecls())
       enumDecl(*d);
     for (auto *d : tu.getEnumDecls())
@@ -322,6 +324,19 @@ private:
   void errorsDecl(const ErrorSetDecl &d) {
     open("errors", &d);
     str(d.getName());
+    for (const Type *t : d.getMembers())
+      type(t);
+    close();
+  }
+
+  /// `type X<T> = D is A;`: (type LOC NAME (type-params ...)? (is ...)?
+  /// TYPE).
+  void typeDecl(const TypeDecl &d) {
+    open("type", &d);
+    str(d.getName());
+    if (d.isGeneric())
+      typeParams(d.getTypeParams(), d.getTypeParamBounds());
+    traitList(d.getTraits());
     for (const Type *t : d.getMembers())
       type(t);
     close();

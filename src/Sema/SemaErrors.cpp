@@ -43,13 +43,6 @@ std::string writtenName(const std::string &shown) {
   return shown.substr(0, shown.find('<'));
 }
 
-/// Whether @p ty, an annotation, is a result written with `!` (a parsed
-/// FallibleType, or an instance's copy of one), not a canonical result a
-/// type argument put there.
-bool writtenFallible(const ast::ASTContext &ctx, const ast::Type *ty) {
-  return ty && ast::isa<ast::FallibleType>(ty) && !ctx.isInternedResultType(ty);
-}
-
 /// @p arm as it would be written marked, naming the type spelled @p ty:
 /// `! e: inout Status`.
 std::string markedArmText(const ast::MatchArm *arm, const std::string &ty) {
@@ -1185,13 +1178,14 @@ bool Sema::checkResultUsed(ast::Expr *e, ast::Type *ty) {
 }
 
 void Sema::noteWrittenResult(const ast::FuncDecl *fn) {
-  if (fn->getReturnType() && !writtenFallible(Ctx, fn->getReturnType()))
+  // (An alias of a result is written as one: it is its definition.)
+  if (fn->getReturnType() && !writtenAsResult(fn->getReturnType()))
     PlainWrittenResults.insert(fn);
 }
 
 bool Sema::checkResultWellFormed(const ast::FuncDecl *fn, ast::Type *ret,
                                  bool native) {
-  if (!writtenFallible(Ctx, fn->getReturnType()) &&
+  if (!writtenAsResult(fn->getReturnType()) &&
       !(ret && ast::isa<ast::FallibleType>(ret) &&
         !PlainWrittenResults.count(fn)))
     return true;

@@ -550,8 +550,8 @@ TEST(ErrorResult, ErrorsDeclarations) {
   // Anything else at the top level names `errors` among the declarations.
   EXPECT_EQ(firstError("let x = 1;\n"),
             "1:1: unexpected 'let'; expected 'import', 'class', 'struct', "
-            "'enum', 'trait', 'impl', 'fn', 'native' or 'errors' at top level "
-            "('let' only starts a local declaration: 'let x = 1;')");
+            "'enum', 'trait', 'impl', 'fn', 'native', 'type' or 'errors' at "
+            "top level ('let' only starts a local declaration: 'let x = 1;')");
   // Not inside a function.
   EXPECT_FALSE(parse("fn f() { errors X = A; }\n").Ok);
 }

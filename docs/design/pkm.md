@@ -448,6 +448,15 @@ qualifier, §4.2) finds there.  A class or struct implementing `Raisable`
 has an `IMPL` record with that trait.  Both are new in 0.4.0, versioned by
 the release (§11): nothing is bumped.
 
+A `type` declaration (docs/language/21-types.md) that is not generic is a
+`TYPE` record (tag 11, after the `ERRORS` records): its name and its
+definition, spelled as types are, which an importer registers under the
+module's qualifiers.  A private one is written too, for the module's own
+template bodies, which name it by the hidden qualifier.  A generic `type`
+is a template: its declaration is a `(type ...)` in the `TMPL` section's
+bodies (§4), with its definition as written, and an importer expands it at
+each use.  New in 0.4.0.
+
 An `IMPL` record (tag 4), a type's conformance to a trait, is written in a
 prototype form, `Str for; Str trait`: `for` is a type the blob describes
 with a `CLASS` or `STRUCT` record, spelled as that record names it (`Key`,
@@ -538,6 +547,7 @@ Records, sorted by `(tag, name)`:
 | 8 | `TEMPLATE_FUNC` | `Str name; Vis; Attrs; TypeParams; u8 tflags; Sig; Tmpl body` |
 | 9 | `STRUCT` | `Str name; Vis; Attrs; Ty self;` fields in declaration order `fields[] { Str name; Vis; Ty; Attrs }`; `methods[] { Str name; Vis; MFlags; Sig }` (`__init__` and the `impl` block's methods, statically dispatched: a struct has no vtable); the constructor is a `FUNC` record of the struct's name (docs/language/11-structs.md) |
 | 10 | `ERRORS` | `Str name; uleb n; Str members[n]`: a named error set (`errors FileErrors = NotFound \| Denied;`, docs/language/20-errors.md), its members expanded and in canonical order, spelled as types are; every member named once. New in 0.4.0 |
+| 11 | `TYPE` | `Str name; uleb n; Str members[n]`: a `type` declaration that is not generic (`type Fd = int;`, docs/language/21-types.md), its one member the definition spelled as types are (`n` is 1). New in 0.4.0 |
 
 `Str`, `Obj`, arrays, tuples and optionals are never written: every context bootstraps them. Static fields in generic classes
 are rejected at definition (#170), so templates carry none.

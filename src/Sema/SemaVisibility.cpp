@@ -332,6 +332,8 @@ bool Sema::rejectTopLevelTypePrivate(ast::TranslationUnit *tu) {
     check(ed->getName(), "enum", ed->getLocation());
   for (auto *ed : tu->getGenericEnumDecls())
     check(ed->getName(), "enum", ed->getLocation());
+  for (auto *td : tu->getTypeDecls())
+    check(td->getName(), "type", td->getLocation());
   for (auto *td : tu->getTraitDecls())
     check(td->getName(), "trait", td->getLocation());
   return ok;

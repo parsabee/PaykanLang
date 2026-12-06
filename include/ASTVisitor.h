@@ -31,6 +31,7 @@ namespace ast {
   NODE(NK_ImplDecl, ImplDecl, ImplDecl)                                        \
   NODE(NK_TraitDecl, TraitDecl, TraitDecl)                                     \
   NODE(NK_ErrorSetDecl, ErrorSetDecl, ErrorSetDecl)                            \
+  NODE(NK_TypeDecl, TypeDecl, TypeDecl)                                        \
   NODE(NK_StructDecl, StructDecl, StructDecl)
 
 #define PAYKAN_STMT_NODES(NODE)                                                \

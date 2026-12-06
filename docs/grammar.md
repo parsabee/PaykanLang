@@ -69,7 +69,10 @@ are reserved because each starts a statement where an identifier can also
 start one (`raise(x);`, `try(x);` would be calls).  `errors` is not a
 keyword: it is a word of the top level only, an `errorsDecl` (§4) where an
 identifier `errors` is followed by an identifier and `=`, and an ordinary
-name everywhere else (a variable, a module path's part).  Nor is `is`: it is
+name everywhere else (a variable, a module path's part).  Nor is `type`:
+it is a word of the top level only, a `typeDecl` (§4) where an identifier
+`type` is followed by an identifier, and an ordinary name everywhere else
+(a local, a field, a function).  Nor is `is`: it is
 a word of two places only, a type declaration's header, a `traitList` (§4)
 between a class's, struct's or enum's name, type parameters and superclass
 and its `{` (or a class's `;`), and a `typeParam` after its name, where it
@@ -182,12 +185,12 @@ one tuple-index token (`\.[0-9]+`, longest match at the dot).
 translationUnit ::= topLevelDecl*
 topLevelDecl    ::= importDecl | classDecl | structDecl | funcDecl
                   | nativeFuncDecl | enumDecl | traitDecl | implDecl
-                  | errorsDecl
+                  | typeDecl | errorsDecl
 ```
 
 Declarations may appear in any order. The AST keeps them in lists by kind
 (imports, enums, structs, classes, functions, traits, `impl` blocks, named
-error sets), each in source order, with generic structs, generic classes and
+error sets, `type` declarations), each in source order, with generic structs, generic classes and
 generic functions in three further lists.
 
 ## 3. Imports
@@ -444,6 +447,27 @@ errorsDecl  ::= "errors" IDENT "=" errorType ( "|" errorType )* ";"
   result's (§5): `errors X = A || B;` is `an error set separates its types
   with '|': 'A | B'`; with nothing after the `=`, `unexpected ';'; expected
   an error type after '='`.
+
+A `type` declaration names a type ([Types](language/21-types.md)):
+
+```
+typeDecl    ::= "type" IDENT typeParams? "=" typeAnnotation traitList? ";"
+```
+
+- It is recognised at the top level only, as an identifier `type` followed
+  by an identifier (§1); the recovery from a syntax error before it stops
+  there as at a keyword that starts a declaration (§9).
+- It builds a `TypeDecl` (its name, type parameters with their bounds, its
+  definition as written and its `is` list), kept in the translation unit's
+  list of `type` declarations.  A reference to it is an ordinary
+  `ClassType` or `GenericType` stub, which Sema resolves.
+- The definition is a type annotation (§5) without a borrow: `type V =
+  view Node;` is `a 'type' names a type, not a borrow: write 'type V =
+  Node;', and 'view V' where it is borrowed`.  A qualifier parses and is
+  Sema's error.  `|` after the definition is `unexpected '|'; expected ';'
+  after the type declaration`.
+- Without `=`, `expected '=' after the type's name` (`after the type
+  parameter list` after one).
 
 ## 5. Types
 
@@ -1089,7 +1113,8 @@ column, as `--dump-ast` prints them. Rules that every frontend follows:
 - A `FallibleType` spans its success type's first token (its `!` for `!
   E`) to the end of its last member; parentheses around it are not part of
   it.  A `RaiseStmt` spans `raise` to its `;`, a `TryExpr` `try` to the end
-  of its operand, and an `ErrorSetDecl` `errors` to its `;`.  A wildcard
+  of its operand, and an `ErrorSetDecl` `errors` to its `;`.  A `TypeDecl`
+spans `type` to its `;`.  A wildcard
   arm with a binding (`e: _ { }`) spans the binding to its block's `}`.
 - Builtin and bootstrap types resolved at parse time (`int`, `Str`, ...)
   carry no location; `ClassType` stubs, `ArrayType` (`T[]`),
@@ -1118,7 +1143,7 @@ statement boundary (`;`, or the `}` of the enclosing block, matching braces
 on the way), at the next class, struct, `impl` or trait member (`fn`,
 `view fn`, `static`, `;`, `}`) and at the next top-level declaration
 (`import`, `class`, `struct`, `enum`, `trait`, `impl` followed by a name or
-`!`, `fn`, `view fn`, `native`, `errors X =`; an `async fn` at its `fn`), so
+`!`, `fn`, `view fn`, `native`, `type X`, `errors X =`; an `async fn` at its `fn`), so
 one file can report several independent errors.  A `lock` statement and a
 `parallel for` recover as the other statements do. Past the nesting limit it skips the
 block, the brackets or the parentheses one level too deep whole, through

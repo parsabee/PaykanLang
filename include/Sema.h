@@ -20,6 +20,7 @@
 #include <filesystem>
 #include <functional>
 #include <initializer_list>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -1131,7 +1132,7 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   void queueInstantiation(PendingInstantiation p);
 
   /// The kind of top-level entity being declared, for checkDeclNameAvailable.
-  enum class DeclKind { Function, Class, Enum, Trait, Struct, ErrorSet };
+  enum class DeclKind { Function, Class, Enum, Trait, Struct, ErrorSet, Type };
 
   /// Top-level declarations — functions, classes and structs (whose
   /// constructors are called by their name), and enums — share one namespace
@@ -2140,6 +2141,16 @@ public:
       bool operator==(const ErrorSetExport &) const = default;
     };
     std::vector<ErrorSetExport> ExportedErrorSets;
+    /// The module's `type` declarations that are not generic (docs/language/
+    /// 21-types.md), private ones too: each name and its definition,
+    /// canonical and spelled as types are.  Sorted by name.  (A generic one
+    /// is a template.)
+    struct TypeExport {
+      std::string Name;
+      std::string Definition;
+      bool operator==(const TypeExport &) const = default;
+    };
+    std::vector<TypeExport> ExportedTypes;
     /// The module's generic classes and functions; null when it has none.
     std::shared_ptr<const ModuleTemplates> Templates;
     bool operator==(const ModuleInfo &) const = default;
@@ -2156,6 +2167,8 @@ public:
     std::vector<ast::FuncDecl *> Functions;
     std::vector<ast::StructDecl *> Structs;
     std::vector<ast::EnumDecl *> Enums;
+    /// The generic `type` declarations (docs/language/21-types.md).
+    std::vector<ast::TypeDecl *> Types;
     /// The `impl` blocks of each of Classes and Structs, `impl Trait for`
     /// blocks too: a built-in trait's gives an importer's instantiation the
     /// trait, a block of the module's own trait only its methods (#147,
@@ -3059,6 +3072,104 @@ private:
   bool isErrorSetName(const std::string &name) const {
     return ErrorSets.count(name) != 0;
   }
+  // -- `type` declarations (docs/language/21-types.md, SemaTypes.cpp)
+
+  /// A `type` declaration, `type Fd = int;` or `type Pair<T> = (T, T);`:
+  /// a name for its definition, which every use of the name is.
+  struct TypeAliasInfo {
+    /// The declaration; another module's generic one is a copy of its
+    /// template (its names under the hidden qualifiers).
+    const ast::TypeDecl *Decl = nullptr;
+    /// The module a generic one of another module is from, else null.
+    const ModuleTemplates *Origin = nullptr;
+    enum class State : uint8_t { Pending, InProgress, Done, Failed };
+    State St = State::Pending;
+    /// A type that is not generic: its definition's canonical type, once
+    /// Done.
+    ast::Type *Canonical = nullptr;
+    /// A generic one: each instance's canonical type, by its arguments.
+    std::map<std::vector<ast::Type *>, ast::Type *> Instances;
+  };
+  StringMap<TypeAliasInfo> TypeAliases;
+  /// The most parts a `type`'s definition may stand for, each counted at
+  /// every place it is spelled: a chain of `type`s each naming the one
+  /// before twice or more stands for 2^n or 3^n types.
+  static constexpr size_t kMaxTypeAliasParts = 4096;
+  /// The `type`s, each after those it names (declareTypeAliases), in the
+  /// order resolveTypeAliases resolves them.
+  std::vector<std::string> TypeAliasOrder;
+  /// How many `type`s are being expanded, each inside the one before: a
+  /// generic one is expanded where it is used, so a chain of them recurses
+  /// once a link.  Past kMaxTypeAliasDepth it is an error (reported once),
+  /// not a deeper stack.
+  size_t TypeAliasDepth = 0;
+  bool TypeAliasDepthReported = false;
+  static constexpr size_t kMaxTypeAliasDepth = 256;
+  /// One `type` more being expanded (@p shown, at @p loc), or false, having
+  /// reported it, past kMaxTypeAliasDepth.
+  bool enterTypeAlias(const std::string &shown, ast::SourceLocation loc);
+  /// Whether @p canonical, what `type` @p shown stands for, has at most
+  /// kMaxTypeAliasParts parts; reported at @p loc when it has more.
+  bool checkTypeAliasSize(const std::string &shown, ast::Type *canonical,
+                          ast::SourceLocation loc);
+  /// An `is` list's claim waiting for what the types implement: the
+  /// declaration, the type it is made for and where.
+  struct PendingTypeClaim {
+    const ast::TypeDecl *Decl;
+    ast::Type *Type;
+    ast::SourceLocation Loc;
+    Subst Args;
+  };
+  std::vector<PendingTypeClaim> PendingTypeClaims;
+  bool TypeClaimsKnown = false;
+  /// Register the module's `type` declarations by name, and report one
+  /// that names itself.
+  bool declareTypeAliases(ast::TranslationUnit *tu);
+  /// Put the type an alias stands for where an `impl` block or a superclass
+  /// names one (`impl Fd`, `class D extn Alias`).
+  bool rewriteAliasedTypeNames(ast::TranslationUnit *tu);
+  /// Resolve each of the module's `type` declarations (those no type named
+  /// yet), and check that a public one names no private type.
+  bool resolveTypeAliases(ast::TranslationUnit *tu);
+  /// The `type` declaration @p name, resolved now if it was not (null when
+  /// @p name names none; Failed after an error, reported once).
+  const TypeAliasInfo *resolveTypeAlias(const std::string &name);
+  /// Whether @p name names a `type` declaration.
+  bool isTypeAliasName(const std::string &name) const {
+    return TypeAliases.count(name) != 0;
+  }
+  /// The type a use of the alias @p name stands for: its definition, made
+  /// with @p args for a generic one, and resolved as the annotation it
+  /// replaces is (@p flags).
+  ast::Type *expandTypeAlias(const std::string &name,
+                             const std::vector<ast::Type *> *args,
+                             ast::SourceLocation loc,
+                             const TypeContext &context,
+                             const TypeFlags &flags);
+  /// The name an alias that names a class, a struct, an enum or a builtin
+  /// type stands for where a type's name is written (a call, a path, an
+  /// `impl` block, a superclass), following aliases of aliases: @p name
+  /// when it names no alias, "" when the alias is not such a name.
+  std::string aliasedName(const std::string &name);
+  /// The name a call, or a path, gives the type named @p name: another
+  /// module's under one of this file's qualifiers for it.
+  std::string callableName(const std::string &name) const;
+  /// A call's callee, or its owner (`C::Red(1)`, `A::make()`), that names
+  /// an alias: what it stands for put in its place (false after an error).
+  bool rewriteAliasCallee(ast::CallExpr *node);
+  /// `C::Red`, `A::f` with an alias as the owner: what it stands for put in
+  /// its place (false after an error).
+  bool rewriteAliasPath(ast::EnumValueExpr *node);
+  /// Whether the annotation @p ty is written as a result: with `!`, or an
+  /// alias of one.
+  bool writtenAsResult(const ast::Type *ty);
+  /// Check the `is` lists of the `type` declarations (claims; each
+  /// instance's of a generic one).
+  bool checkTypeClaims();
+  bool checkTypeClaim(const PendingTypeClaim &c);
+  /// Check @p c now, or once what the types implement is known.
+  void noteTypeClaim(PendingTypeClaim c);
+
   /// `T ! E`, `! E`: the canonical result of the annotation @p ft.
   ast::Type *resolveFallibleAnnotation(ast::FallibleType *ft,
                                        ast::SourceLocation loc,
@@ -4782,6 +4893,10 @@ private:
   bool unifyTypes(ast::Type *pattern, ast::Type *actual,
                   const StringSet &typeParams, StringMap<ast::Type *> &bindings,
                   InferenceConflict &conflict);
+  /// The definition of the generic `type` @p pattern names, its parameters
+  /// replaced by the pattern's written arguments, or null when @p pattern
+  /// is not such a use.
+  ast::Type *aliasPattern(ast::Type *pattern);
 
   /// Infer the type arguments of a generic call from its argument types.
   /// @p paramTypes are the template's declared parameter types; on success

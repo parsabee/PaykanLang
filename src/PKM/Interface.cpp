@@ -122,7 +122,7 @@ std::vector<uint8_t> writeInterface(const Interface &iface) {
   ByteWriter decls;
   decls.uleb(iface.Enums.size() + iface.Classes.size() + iface.Impls.size() +
              iface.Functions.size() + iface.Structs.size() +
-             iface.ErrorSets.size());
+             iface.ErrorSets.size() + iface.Types.size());
   // A class's or a struct's methods: each, then every method's modes when
   // one has any, then every method's result mode when one returns a
   // borrow.
@@ -224,6 +224,13 @@ std::vector<uint8_t> writeInterface(const Interface &iface) {
       v.uleb(strs.intern(e->Name));
       v.uleb(e->Members.size());
       for (const std::string &m : e->Members)
+        v.uleb(strs.intern(m));
+    });
+  for (const TypeRec *t : sortedByName(iface.Types))
+    record(decls, static_cast<uint64_t>(DeclTag::Type), [&](ByteWriter &v) {
+      v.uleb(strs.intern(t->Name));
+      v.uleb(t->Members.size());
+      for (const std::string &m : t->Members)
         v.uleb(strs.intern(m));
     });
 
@@ -660,6 +667,18 @@ Status Reader::readDecls(Interface &out) {
           }
           if (ordered(tag, e.Name, e.Name))
             out.ErrorSets.push_back(std::move(e));
+          return true;
+        }
+        case DeclTag::Type: {
+          TypeRec t;
+          if (!str(v, t.Name) || !strList(v, t.Members))
+            return true;
+          if (t.Members.size() != 1 || t.Members.front().empty()) {
+            v.fail("type '" + t.Name + "' does not have one definition");
+            return true;
+          }
+          if (ordered(tag, t.Name, t.Name))
+            out.Types.push_back(std::move(t));
           return true;
         }
         case DeclTag::Func: {

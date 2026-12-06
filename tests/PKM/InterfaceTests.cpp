@@ -32,6 +32,7 @@ Interface sorted(Interface i) {
     return std::tie(a.TypeName, a.Trait) < std::tie(b.TypeName, b.Trait);
   });
   std::sort(i.ErrorSets.begin(), i.ErrorSets.end(), byName);
+  std::sort(i.Types.begin(), i.Types.end(), byName);
   return i;
 }
 
@@ -661,6 +662,47 @@ TEST(Interface, ErrorResults) {
   EXPECT_EQ(readError(writeInterface(twice)),
             "DECLS: records are not sorted by (tag, name) with unique names "
             "('Open')");
+}
+
+// A `type` declaration that is not generic is a TYPE record (tag 11, after
+// the ERRORS records): its name and its one definition
+// (docs/language/21-types.md).
+TEST(Interface, TypeRecords) {
+  Interface i = sampleInterface();
+  i.ErrorSets = {{"Lost", {"NotFound"}}};
+  i.Types = {{"Fd", {"int"}}, {"Pt", {"(int, int)"}}, {"_Hidden", {"Str?"}}};
+  const std::vector<uint8_t> b = writeInterface(i);
+  StatusOr<Interface> back = readInterface(b, "geometry::shapes");
+  ASSERT_TRUE(back) << back.status().message();
+  EXPECT_EQ(*back, sorted(i));
+  EXPECT_EQ(writeInterface(*back), b);
+  std::vector<uint64_t> tags = declTags(b);
+  ASSERT_GE(tags.size(), 4u);
+  EXPECT_EQ(std::vector<uint64_t>(tags.end() - 4, tags.end()),
+            (std::vector<uint64_t>{10, 11, 11, 11}));
+  Interface shuffled = i;
+  std::reverse(shuffled.Types.begin(), shuffled.Types.end());
+  EXPECT_EQ(writeInterface(shuffled), b);
+
+  // A type has one definition.
+  auto rejects = [&](std::vector<std::string> members) {
+    Interface bad = i;
+    bad.Types = {{"Bad", std::move(members)}};
+    return readError(writeInterface(bad));
+  };
+  EXPECT_NE(rejects({}).find("type 'Bad' does not have one definition"),
+            std::string::npos);
+  EXPECT_NE(rejects({"int", "Str"})
+                .find("type 'Bad' does not have one "
+                      "definition"),
+            std::string::npos);
+  EXPECT_NE(rejects({""}).find("type 'Bad' does not have one definition"),
+            std::string::npos);
+  Interface twice = i;
+  twice.Types = {{"Fd", {"int"}}, {"Fd", {"Str"}}};
+  EXPECT_EQ(readError(writeInterface(twice)),
+            "DECLS: records are not sorted by (tag, name) with unique names "
+            "('Fd')");
 }
 
 TEST(Interface, Deterministic) {

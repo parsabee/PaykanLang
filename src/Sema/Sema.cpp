@@ -116,6 +116,9 @@ bool Sema::checkDeclNameAvailable(const std::string &name,
     case DeclKind::ErrorSet:
       what = "error set";
       break;
+    case DeclKind::Type:
+      what = "type";
+      break;
     }
     error(loc, std::string(what) + " '" + name +
                    "' conflicts with an imported type of the same name");
@@ -175,6 +178,12 @@ bool Sema::checkDeclNameAvailable(const std::string &name,
     error(loc, kind == DeclKind::ErrorSet
                    ? "redefinition of error set '" + name + "'"
                    : "'" + name + "' is already declared as an error set");
+    return false;
+  }
+  if (TypeAliases.count(name)) {
+    error(loc, kind == DeclKind::Type
+                   ? "redefinition of type '" + name + "'"
+                   : "'" + name + "' is already declared as a type");
     return false;
   }
   if (auto t = Traits.find(name); t != Traits.end()) {
@@ -1305,7 +1314,7 @@ std::string Sema::notAtomicContentsError(const std::string &type, bool object) {
 ast::Type *Sema::resolveClassNameAnnotation(ast::ClassType *ct,
                                             ast::SourceLocation loc,
                                             const TypeContext &context,
-                                            const TypeFlags & /*flags*/) {
+                                            const TypeFlags &flags) {
   // `Self` in a method is its class or struct (in a trait, the
   // implementing type).
   if (ct->getName() == names::kSelfType) {
@@ -1338,6 +1347,9 @@ ast::Type *Sema::resolveClassNameAnnotation(ast::ClassType *ct,
       return nullptr;
     return Ctx.getErrorSetType(info->Members);
   }
+  // A `type` declaration (docs/language/21-types.md) is its definition.
+  if (isTypeAliasName(ct->getName()) && !Ctx.lookupClassType(ct->getName()))
+    return expandTypeAlias(ct->getName(), nullptr, loc, context, flags);
   // The parser emits a ClassType stub for any unknown type name; it may in
   // fact be an enum or a struct, which are resolved here before falling
   // back to classes.
@@ -1562,7 +1574,7 @@ ast::Type *Sema::resolveFixedArrayAnnotation(ast::FixedArrayType *ft,
 ast::Type *Sema::resolveGenericAnnotation(ast::GenericType *gt,
                                           ast::SourceLocation loc,
                                           const TypeContext &context,
-                                          const TypeFlags & /*flags*/) {
+                                          const TypeFlags &flags) {
   // Generic type application `Box<int>`: resolve the arguments to canonical
   // types, then instantiate (or fetch the cached instantiation of) the class
   // template.  The result is an ordinary ClassType.
@@ -1584,7 +1596,9 @@ ast::Type *Sema::resolveGenericAnnotation(ast::GenericType *gt,
   const size_t savedBase = std::exchange(PartBase, PartFrames.size());
   const ast::Qualifier savedQual = LastQualifier;
   ast::Type *inst = nullptr;
-  if (StructTemplates.count(gt->getName()))
+  if (isTypeAliasName(gt->getName()))
+    inst = expandTypeAlias(gt->getName(), &args, loc, context, flags);
+  else if (StructTemplates.count(gt->getName()))
     inst = instantiateStruct(gt->getName(), args, loc, gt);
   else if (EnumTemplates.count(gt->getName()))
     inst = instantiateEnum(gt->getName(), args, loc, gt);
@@ -2092,7 +2106,7 @@ bool Sema::isTypeNameForVariable(const std::string &name) const {
   return Ctx.lookupClassType(name) || Ctx.lookupEnumType(name) ||
          Ctx.lookupStructType(name) || ClassTemplates.count(name) ||
          StructTemplates.count(name) || EnumTemplates.count(name) ||
-         ErrorSets.count(name) ||
+         ErrorSets.count(name) || TypeAliases.count(name) ||
          (CurrentTypeParams && CurrentTypeParams->count(name)) ||
          name == names::kObj || name == names::kString ||
          (ast::builtinKindOfName(name, kind) && kind != ast::BuiltinType::Void);
@@ -2570,6 +2584,8 @@ ast::Type *Sema::ExprChecker::visitCallValueExpr(ast::CallValueExpr *node) {
 
 ast::Type *Sema::ExprChecker::visitEnumValueExpr(ast::EnumValueExpr *node) {
   ast::Type *expected = std::exchange(S.VariantExpectation, nullptr);
+  if (!S.rewriteAliasPath(node))
+    return nullptr;
   if (S.isImportClashUse(node->getEnumName()))
     return nullptr;
   ast::EnumType *enumTy = nullptr;
@@ -3517,6 +3533,10 @@ std::optional<ast::Type *>
 Sema::ExprChecker::checkCallBeforeArgs(ast::CallExpr *node, ast::Type *expected,
                                        std::vector<ast::Type *> &expectedArgs,
                                        bool &inferred) {
+  // A `type` named as the callee or its owner is what it stands for
+  // (docs/language/21-types.md).
+  if (!S.rewriteAliasCallee(node))
+    return nullptr;
   // `E::V(a, b)`: an enum's variant, made with its fields; `G<int>::V(a)`
   // or `G::V(a)` a generic enum's.
   if (const std::string &callee = node->getCalleeName();
@@ -5785,6 +5805,8 @@ ast::Type *Sema::checkConversion(ast::CallExpr *node,
 
 // (Checked by resolveErrorSets, SemaErrors.cpp.)
 bool Sema::visitErrorSetDecl(ast::ErrorSetDecl *) { return true; }
+// (Checked by resolveTypeAliases, SemaTypes.cpp.)
+bool Sema::visitTypeDecl(ast::TypeDecl *) { return true; }
 
 bool Sema::visitTranslationUnit(ast::TranslationUnit *node) {
   // The module's functions by name, before any binder is checked.
@@ -5810,6 +5832,12 @@ bool Sema::visitTranslationUnit(ast::TranslationUnit *node) {
   // Then the error sets' names (docs/language/20-errors.md), which a type
   // annotation may name from here on; each is resolved when first named.
   if (!declareErrorSets(node))
+    ok = false;
+  // And the `type` declarations' (docs/language/21-types.md): an alias is
+  // the type it names, in a block's or a superclass's place too.
+  if (!declareTypeAliases(node))
+    ok = false;
+  if (!rewriteAliasedTypeNames(node))
     ok = false;
   // `impl` blocks by their class or struct, whose methods they join in
   // checkClassDecls / populateStructs (a generic class's, in
@@ -5864,6 +5892,9 @@ bool Sema::visitTranslationUnit(ast::TranslationUnit *node) {
   // The error sets no field or signature has named yet.
   if (!resolveErrorSets(node))
     ok = false;
+  // And the `type` declarations no field or signature has named yet.
+  if (!resolveTypeAliases(node))
+    ok = false;
   // Every type's name is known: the fields of a template that was not
   // instantiated yet are checked as an instantiation's would be, in the
   // order the templates are written.
@@ -5903,6 +5934,9 @@ bool Sema::visitTranslationUnit(ast::TranslationUnit *node) {
   if (!checkBoundDecls(node))
     ok = false;
   if (!checkPendingBounds())
+    ok = false;
+  // What each type implements is known: the `type` declarations' claims.
+  if (!checkTypeClaims())
     ok = false;
   // And what the async methods declared so far return (checkAsyncDecl).
   if (!checkPendingAsyncResults())

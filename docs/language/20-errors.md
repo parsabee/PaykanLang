@@ -513,7 +513,8 @@ An **error set** is the set of errors a result may hold. Sets compare by their m
   fixed order (sorted by name).
 - **A named set is an alias.** It may name other named sets, which are expanded; it may not
   name itself (`error set 'X' names itself`). It has one member or more, and takes no type
-  parameters.
+  parameters. A `type` names a result as it names any type: `type Parsed = int !
+  ParseError;` ([Types](21-types.md)).
 - **A member is named once** in a set as written: `int ! A | A` is `'A' is named twice in
   'int ! A | A'`.
 - **No two members are related by inheritance.** A class error carries its subclasses, so

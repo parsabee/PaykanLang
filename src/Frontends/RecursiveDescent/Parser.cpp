@@ -354,8 +354,9 @@ void Parser::skipToTopLevelBoundary() {
         return;
       break;
     case Tok::Ident:
-      // `errors X =`: an `errors` declaration; `impl X`: a block.
-      if (depth == 0 && (atErrorsDecl() || atWordImpl(true)))
+      // `errors X =`: an `errors` declaration; `type X`: a `type`
+      // declaration; `impl X`: a block.
+      if (depth == 0 && (atErrorsDecl() || atTypeDecl() || atWordImpl(true)))
         return;
       break;
     case Tok::LBrace:
@@ -542,6 +543,7 @@ TranslationUnit *Parser::parseTranslationUnit() {
   std::vector<TraitDecl *> traits;
   std::vector<StructDecl *> structs, genericStructs;
   std::vector<ErrorSetDecl *> errorSets;
+  std::vector<TypeDecl *> types;
   // The unit's location starts at 1:1 and ends with its last declaration;
   // an empty unit is <1:1-1:1>.
   SourceLocation loc(1, 1, 1, 1);
@@ -646,8 +648,17 @@ TranslationUnit *Parser::parseTranslationUnit() {
           ok = false;
         break;
       }
+      // `type X = T;`: `type` is a word of the top level only.
+      if (atTypeDecl()) {
+        if (auto *d = parseTypeDecl())
+          types.push_back(d);
+        else
+          ok = false;
+        break;
+      }
       errorAtCurrent("expected 'import', 'class', 'struct', 'enum', 'trait', "
-                     "'impl', 'fn', 'native' or 'errors' at top level");
+                     "'impl', 'fn', 'native', 'type' or 'errors' at top "
+                     "level");
       ok = false;
       break;
     }
@@ -664,7 +675,58 @@ TranslationUnit *Parser::parseTranslationUnit() {
       loc, std::move(imports), std::move(classes), std::move(funcs),
       std::move(enums), std::move(genericClasses), std::move(genericFuncs),
       std::move(impls), std::move(traits), std::move(structs),
-      std::move(genericStructs), std::move(genericEnums), std::move(errorSets));
+      std::move(genericStructs), std::move(genericEnums), std::move(errorSets),
+      std::move(types));
+}
+
+// -- Type declarations
+//
+// typeDecl ::= "type" IDENT typeParams? "=" typeAnnotation traitList? ";"
+
+bool Parser::atTypeDecl() {
+  return at(Tok::Ident) && cur().Text == "type" && kind(1) == Tok::Ident;
+}
+
+TypeDecl *Parser::parseTypeDecl() {
+  SourceLocation start = consume().Loc; // "type"
+  const std::string &name = intern(consume().Text);
+  std::vector<const std::string *> typeParams;
+  TypeParamBounds bounds;
+  if (accept(Tok::Less)) {
+    if (!parseTypeParamList(typeParams, &bounds) ||
+        !expect(Tok::Greater, "to close the type parameter list"))
+      return nullptr;
+  }
+  if (!expect(Tok::Assign, typeParams.empty() ? "after the type's name"
+                                              : "after the type parameter "
+                                                "list"))
+    return nullptr;
+  // A borrow is no type: `view` and `inout` go where the type is used.
+  if (at(Tok::KwView) || at(Tok::KwInout)) {
+    const std::string mode(cur().Text);
+    const SourceLocation where = cur().Loc;
+    consume();
+    std::string def = errorMemberText();
+    error(where, "a 'type' names a type, not a borrow: write 'type " +
+                     std::string(name) + " = " + def + ";', and '" + mode +
+                     " " + std::string(name) + "' where it is borrowed");
+    return nullptr;
+  }
+  Type *def = parseTypeAnnotation();
+  if (!def)
+    return nullptr;
+  std::vector<Type *> traits;
+  if (atWordIs() && !parseTraitList(traits))
+    return nullptr;
+  if (!expect(Tok::Semi, traits.empty() ? "after the type declaration"
+                                        : "after the type declaration, or "
+                                          "'&' before another trait"))
+    return nullptr;
+  auto *td = Ctx.make<TypeDecl>(span(start), name, std::move(typeParams),
+                                std::vector<Type *>{def});
+  td->setTypeParamBounds(std::move(bounds));
+  td->setTraits(std::move(traits));
+  return td;
 }
 
 // -- Error sets

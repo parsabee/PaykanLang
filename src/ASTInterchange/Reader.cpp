@@ -719,11 +719,12 @@ private:
     std::vector<TraitDecl *> traits;
     std::vector<StructDecl *> structs, genericStructs;
     std::vector<ErrorSetDecl *> errorSets;
+    std::vector<TypeDecl *> types;
     for (const SExpr *d : f.rest()) {
       if (d->K != SExpr::List) {
         fail(*d, "expected a declaration: (import ...), (enum ...), "
                  "(class ...), (struct ...), (fn ...), (trait ...), "
-                 "(impl ...) or (errors ...)");
+                 "(impl ...), (type ...) or (errors ...)");
         return nullptr;
       }
       if (d->Text == "import") {
@@ -750,10 +751,13 @@ private:
       } else if (d->Text == "errors") {
         if (auto *es = errorsDecl(*d))
           errorSets.push_back(es);
+      } else if (d->Text == "type") {
+        if (auto *td = typeDecl(*d))
+          types.push_back(td);
       } else {
         fail(*d, "(" + d->Text +
                      " ...) is not a top-level declaration (import, enum, "
-                     "class, struct, fn, trait, impl, errors)");
+                     "class, struct, fn, trait, impl, type, errors)");
       }
       if (failed())
         return nullptr;
@@ -763,7 +767,38 @@ private:
         std::move(enums), std::move(genericClasses), std::move(genericFuncs),
         std::move(impls), std::move(traits), std::move(structs),
         std::move(genericStructs), std::move(genericEnums),
-        std::move(errorSets));
+        std::move(errorSets), std::move(types));
+  }
+
+  /// `(type LOC NAME (type-params ...)? (is ...)? TYPE)`: `type X = T;`.
+  TypeDecl *typeDecl(const SExpr &e) {
+    Fields f(*this, e);
+    SourceLocation loc = f.location();
+    const std::string *name = f.name("the type's name");
+    if (!name)
+      return nullptr;
+    std::vector<const std::string *> params;
+    TypeParamBounds bounds;
+    if (f.nextIsList("type-params")) {
+      const SExpr &tl = *f.peekList();
+      if (!typeParams(f, params, bounds))
+        return nullptr;
+      if (params.empty())
+        return fail(tl, "(type-params) of a type needs a name"), nullptr;
+    }
+    std::vector<Type *> traits;
+    if (!traitList(f, traits))
+      return nullptr;
+    Type *def = type(f, "the type's definition");
+    if (!def)
+      return nullptr;
+    if (!f.atEnd())
+      return fail(e, "(type ...) defines one type"), nullptr;
+    auto *td = Ctx.make<TypeDecl>(loc, *name, std::move(params),
+                                  std::vector<Type *>{def});
+    td->setTypeParamBounds(std::move(bounds));
+    td->setTraits(std::move(traits));
+    return td;
   }
 
   /// `(errors LOC NAME TYPE TYPE...)`: `errors X = A | B;`.

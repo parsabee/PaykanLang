@@ -652,6 +652,7 @@ Val ModuleLowering::visitStructDecl(ast::StructDecl *node) {
 }
 Val ModuleLowering::visitTraitDecl(ast::TraitDecl *) { return Val(); }
 Val ModuleLowering::visitErrorSetDecl(ast::ErrorSetDecl *) { return Val(); }
+Val ModuleLowering::visitTypeDecl(ast::TypeDecl *) { return Val(); }
 Val ModuleLowering::visitMethodDecl(ast::MethodDecl *) { return Val(); }
 Val ModuleLowering::visitImportDecl(ast::ImportDecl *) { return Val(); }
 Val ModuleLowering::visitClassDecl(ast::ClassDecl *node) {

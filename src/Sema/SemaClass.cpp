@@ -783,6 +783,20 @@ void Sema::reportUndefinedSuperclass(const std::string &super,
     what = "a generic function";
   else if (ModuleFunctionNames.count(super) || lookupFunction(super))
     what = "a function"; // the module's are not declared yet
+  if (!what && isTypeAliasName(super)) {
+    // A `type` that names a class was replaced by it (rewriteAliasedTypeNames).
+    // The classes are not all declared yet, so the definition is spelled as
+    // written rather than resolved.
+    const TypeAliasInfo &info = TypeAliases.find(super)->second;
+    if (info.Decl && info.Decl->isGeneric())
+      error(loc, head + "is generic type '" + super + "', not a class");
+    else
+      error(loc, head + "is type '" + super + "', which is '" +
+                     typeName(info.Decl ? info.Decl->getDefinition()
+                                        : info.Canonical) +
+                     "', not a class");
+    return;
+  }
   error(loc, head + (what ? "is " + std::string(what) + ", not a class"
                           : std::string("is not defined")));
 }
@@ -2100,7 +2114,8 @@ bool Sema::registerGenericTemplates(ast::TranslationUnit *tu) {
       }
       if (Ctx.lookupType(*p) || LocalClassNames.count(*p) ||
           ClassTemplates.count(*p) || StructTemplates.count(*p) ||
-          EnumTemplates.count(*p) || templateNames.count(*p)) {
+          EnumTemplates.count(*p) || templateNames.count(*p) ||
+          TypeAliases.count(*p)) {
         std::string msg = "type parameter '";
         msg += *p;
         msg += "' of ";
@@ -2954,6 +2969,8 @@ static const std::string &templateDeclName(const ast::Decl *tmpl) {
     return cd->getName();
   if (const auto *sd = ast::dyn_cast<ast::StructDecl>(tmpl))
     return sd->getName();
+  if (const auto *td = ast::dyn_cast<ast::TypeDecl>(tmpl))
+    return td->getName();
   return ast::cast<ast::EnumDecl>(tmpl)->getName();
 }
 
@@ -2977,6 +2994,8 @@ static size_t typeParamCount(const ast::Decl *tmpl) {
     return cd->getTypeParams().size();
   if (const auto *sd = ast::dyn_cast<ast::StructDecl>(tmpl))
     return sd->getTypeParams().size();
+  if (const auto *td = ast::dyn_cast<ast::TypeDecl>(tmpl))
+    return td->getTypeParams().size();
   return ast::cast<ast::EnumDecl>(tmpl)->getTypeParams().size();
 }
 
@@ -3779,6 +3798,12 @@ bool Sema::unifyTypes(ast::Type *pattern, ast::Type *actual,
     return unifyTypes(pf->getSuccessType(), actual, typeParams, bindings,
                       conflict);
   }
+
+  // A generic `type` in the pattern is its definition with the pattern's
+  // arguments put in (`Pair<T>` against `(int, int)` is `(T, T)` against
+  // it; docs/language/21-types.md).  A plain one names no type parameter.
+  if (ast::Type *def = aliasPattern(pattern))
+    return unifyTypes(def, actual, typeParams, bindings, conflict);
 
   if (auto *ct = ast::dyn_cast<ast::ClassType>(pattern)) {
     // A type parameter binds to the argument type; a second occurrence must

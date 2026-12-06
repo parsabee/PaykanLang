@@ -194,6 +194,11 @@ private:
   ast::ErrorSetDecl *parseErrorsDecl();
   /// At `errors IDENT =`: an `errors` declaration starts here.
   bool atErrorsDecl();
+  /// `type Name = T;`, `type Name<T is A> = T;` (at `type`, a word of the
+  /// top level only, where a declaration starts).
+  ast::TypeDecl *parseTypeDecl();
+  /// At `type IDENT`: a `type` declaration starts here.
+  bool atTypeDecl();
   /// At the word `is`: in a type declaration's header it starts the list
   /// of the traits the type declares (`class B extn A is Named { ... }`),
   /// and after a type parameter's name its bounds (`<T is Named>`).  It is

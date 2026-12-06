@@ -288,10 +288,11 @@ TEST(ASTInterchange, RejectsMalformedInput) {
       {"(paykan-ast 1 (block))", "1:15: expected (unit ...)"},
       {"(paykan-ast 1 (unit \"x\"))",
        "1:21: expected a declaration: (import ...), (enum ...), (class ...), "
-       "(struct ...), (fn ...), (trait ...), (impl ...) or (errors ...)"},
+       "(struct ...), (fn ...), (trait ...), (impl ...), (type ...) or "
+       "(errors ...)"},
       {"(paykan-ast 1 (unit (var \"x\" _ _)))",
        "1:21: (var ...) is not a top-level declaration (import, enum, class, "
-       "struct, fn, trait, impl, errors)"},
+       "struct, fn, trait, impl, type, errors)"},
       {"(paykan-ast 1 (unit (import false \"\")))",
        "1:21: (import ...) names no module"},
       {"(paykan-ast 1 (unit (import maybe \"\")))",
@@ -917,6 +918,79 @@ TEST(Interchange, TemplatesHoldNoErrorSets) {
   ASSERT_FALSE(decoded);
   EXPECT_EQ(decoded.status().message(),
             "TMPL: the bodies hold more than templates");
+}
+
+// `type` declarations (docs/language/21-types.md): written and read back,
+// the same AST; `--emit-ast` writes the documented form.
+TEST(Interchange, TypeDeclsRoundTrip) {
+  parser::ParserDriver driver("recursive-descent");
+  auto path =
+      std::filesystem::temp_directory_path() /
+      ("paykan_interchange_type_" + std::to_string(::getpid()) + ".pkn");
+  {
+    std::ofstream(path) << "type Fd = int;\n"
+                           "type Pair<T> = (T, T);\n"
+                           "type Index<K is Hashable, V> = cl::HashMap<K, V>;\n"
+                           "type P = Point is Hashable & Eq;\n"
+                           "fn main() -> int { type = 1; return type; }\n";
+  }
+  ASSERT_EQ(driver.parseFile(path.string()), 0);
+  std::filesystem::remove(path);
+  std::string text = write(*driver.getRoot());
+  for (const char *tag :
+       {"(type @1:1-1:15 \"Fd\"\n      (named-type \"int\"))",
+        "(type @2:1-2:23 \"Pair\"\n      (type-params \"T\")", "(bound \"K\"",
+        "(is\n        (named-type @4:19-4:27 \"Hashable\")"})
+    EXPECT_NE(text.find(tag), std::string::npos) << tag << "\n" << text;
+  ast::ASTContext ctx;
+  std::string error;
+  ast::TranslationUnit *back = read(text, ctx, error);
+  ASSERT_NE(back, nullptr) << error;
+  ASSERT_EQ(back->getTypeDecls().size(), 4u);
+  EXPECT_EQ(dump(back), dump(driver.getRoot()));
+  EXPECT_EQ(write(*back), text);
+}
+
+// The reader's checks of a `(type ...)`.
+TEST(Interchange, TypeDeclChecks) {
+  struct Case {
+    const char *Text;
+    const char *Error;
+  };
+  for (const Case &c : {
+           Case{"(type \"X\")", "the type's definition"},
+           Case{"(type \"a b\" (named-type \"int\"))",
+                "expected an identifier: the type's name"},
+           Case{"(type \"X\" (named-type \"int\") (named-type \"Str\"))",
+                "(type ...) defines one type"},
+           Case{"(type \"X\" (type-params) (named-type \"int\"))",
+                "(type-params) of a type needs a name"},
+       }) {
+    ast::ASTContext ctx;
+    std::string error;
+    EXPECT_EQ(
+        read(std::string("(paykan-ast 1 (unit ") + c.Text + "))", ctx, error),
+        nullptr)
+        << c.Text;
+    EXPECT_NE(error.find(c.Error), std::string::npos)
+        << c.Text << ": " << error;
+  }
+}
+
+// A module's templates hold a generic `type`, and refuse one that is not
+// generic as they refuse every declaration that is not a template.
+TEST(Interchange, TemplatesHoldGenericTypes) {
+  pkm::Templates t;
+  t.File = "m.pkn";
+  t.Ast = kReal + " (unit (type \"Fd\" (named-type \"int\"))))\n";
+  auto decoded = sema::Sema::decodeTemplates(pkm::writeTemplates(t), "m");
+  ASSERT_FALSE(decoded);
+  EXPECT_EQ(decoded.status().message(),
+            "TMPL: the bodies hold more than templates");
+  t.Ast = kReal + " (unit (type \"Pair\" (type-params \"T\") (tuple-type "
+                  "(named-type \"T\") (named-type \"T\")))))\n";
+  decoded = sema::Sema::decodeTemplates(pkm::writeTemplates(t), "m");
+  ASSERT_TRUE(decoded) << decoded.status().message();
 }
 
 // The reader holds the AST to the frontends' chain limit too, counting the

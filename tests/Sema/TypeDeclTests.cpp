@@ -1,0 +1,299 @@
+// Copyright (c) 2026 Parsa Bagheri
+// SPDX-License-Identifier: Apache-2.0
+// Sema tests: `type` declarations (docs/language/21-types.md).  A `type` is
+// its definition: a use of its name is the definition wherever a type's name
+// is written (an annotation, a type argument, a constructor or static call,
+// an enum's path, an `impl` block, a superclass), and messages spell the
+// definition.  A generic `type` is its definition with each use's arguments
+// put in, its bounds checked at the declaration and at each use.  A
+// definition carries no qualifier, names no `type` that names it back and
+// uses each of its parameters; an `is` list is a checked claim.
+
+#include "TestUtils.h"
+#include <gtest/gtest.h>
+
+#include <string>
+
+using namespace paykan::test;
+
+namespace {
+
+void expectAll(const SemaResult &r, std::initializer_list<const char *> diags) {
+  for (const char *d : diags)
+    EXPECT_NE(r.Diagnostics.find(d), std::string::npos) << d << "\n"
+                                                        << r.Diagnostics;
+}
+
+/// @p r has exactly @p n errors.
+void expectErrors(const SemaResult &r, unsigned n) {
+  EXPECT_FALSE(r.Ok) << r.Diagnostics;
+  EXPECT_EQ(r.ErrorCount, n) << r.Diagnostics;
+}
+
+void expectOk(const SemaResult &r) {
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+  EXPECT_EQ(r.ErrorCount, 0u) << r.Diagnostics;
+}
+
+} // namespace
+
+// Every kind of type is named, and the name is the type itself: values pass
+// between the two spellings with no conversion.
+TEST(TypeDecl, ATypeIsItsDefinition) {
+  expectOk(semaCheck(R"(import ::collections as cl;
+import ::error as err;
+class Node { v: int; }
+struct Point { x: int; y: int; }
+enum Color { Red, Green }
+type Fd = int;
+type Pt = (int, int);
+type Callback = (int) -> int;
+type Grid = int[3];
+type Name = Str;
+type MaybeNode = Node?;
+type Ints = cl::List<int>;
+type Parsed = int ! err::Status;
+type P = Point;
+type C = Color;
+type N = Node;
+type FdAgain = Fd;
+fn twice(f: Callback, x: Fd) -> int => f(f(x));
+fn parse() -> Parsed => 1;
+fn main() -> int {
+  let fd: Fd = 3;
+  let n: int = fd;
+  let p: Pt = (n, fd);
+  let g: Grid = [1, 2, 3];
+  let s: Name = "x";
+  let o: MaybeNode = None;
+  xs: Ints = Ints();
+  xs.push(twice(fn(v: int) => v + 1, p.0));
+  let q = P(1, 2);
+  let c = C::Red;
+  let k = N(5);
+  let again: FdAgain = fd;
+  match parse() {
+    v: int { }
+    ! e: err::Status { }
+  }
+  if c == Color::Red and q.x == 1 and k.v == 5 and again == 3 and g[0] == 1 {
+    return xs.at(0) + int(s.len());
+  }
+  return 0;
+}
+)"));
+}
+
+// A generic `type`: each use's arguments put in, the bounds checked at the
+// use, and inference sees through the name.
+TEST(TypeDecl, GenericTypes) {
+  expectOk(semaCheck(R"(import ::collections as cl;
+type Pair<T> = (T, T);
+type Index<K is Hashable> = cl::HashMap<K, int>;
+type Rows<T> = cl::List<Pair<T>>;
+fn swap<T is Copyable>(p: Pair<T>) -> Pair<T> => (p.1, p.0);
+fn main() -> int {
+  let p: Pair<int> = swap((1, 2));
+  seen: Index<Str> = cl::HashMap<Str, int>();
+  seen.put("a", p.0);
+  rows: Rows<int> = cl::List<(int, int)>();
+  rows.push(p);
+  return p.0;
+}
+)"));
+}
+
+// The declaration's errors, each once.
+TEST(TypeDecl, DeclarationErrors) {
+  auto r = semaCheck(R"(class Node { v: int; }
+type A = B?;
+type B = (A, int);
+type S = S;
+type Q = shared Node;
+type R = (shared Node, int);
+type U<T> = int;
+type int = Str;
+type Fd = int;
+fn Fd() -> int => 1;
+fn main() -> int { return 0; }
+)");
+  expectAll(r, {"'A' names itself through 'B': a 'type' is its definition; "
+                "recursion goes through a struct or a class",
+                "'S' names itself: a 'type' is its definition",
+                "type 'Q' carries no qualifier: write 'type Q = Node;', and "
+                "'shared Q' where the qualifier is wanted",
+                "type 'R' carries no qualifier, in any of its parts ('shared' "
+                "in '(shared Node, int)'): write '(shared Node, int)' where "
+                "it is used",
+                "type parameter 'T' of type 'U' is not used in its definition "
+                "'int': a 'type' is its definition, so the parameter would "
+                "mean nothing",
+                "'int' is a builtin type and cannot be redeclared",
+                "'Fd' is already declared as a type"});
+  expectErrors(r, 7);
+}
+
+// A struct holding itself through a `type` is the struct's error; a class
+// holding itself through one, or an optional field of one, is not.
+TEST(TypeDecl, RecursionThroughAStructOrAClass) {
+  expectOk(semaCheck(R"(class Tree<T> { kid: Child<T>; v: T; }
+type Child<T> = Tree<T>?;
+class Link { next: Next; }
+type Next = Link?;
+fn main() -> int { return 0; }
+)"));
+  auto r = semaCheck(R"(struct Cons { v: int; rest: Rest; }
+type Rest = (int, Cons);
+fn main() -> int { return 0; }
+)");
+  expectAll(r, {"struct 'Cons' contains itself"});
+  expectErrors(r, 1);
+}
+
+// The bound a parameter needs where the definition passes it to a template
+// is asked for at the declaration, with the declaration to write; the use's
+// arguments are held to the declared bounds.
+TEST(TypeDecl, Bounds) {
+  auto r = semaCheck(R"(import ::collections as cl;
+type Index<K> = cl::HashMap<K, int>;
+fn main() -> int { return 0; }
+)");
+  expectAll(r, {"'K' does not implement trait 'Hashable', which "
+                "'cl::HashMap' requires of 'K': declare it 'type Index<K is "
+                "Hashable> = cl::HashMap<K, int>;'"});
+  expectErrors(r, 1);
+  // The advice compiles.
+  expectOk(semaCheck(R"(import ::collections as cl;
+type Index<K is Hashable> = cl::HashMap<K, int>;
+fn main() -> int { return 0; }
+)"));
+  r = semaCheck(R"(import ::collections as cl;
+struct P { x: int; }
+type Index<K is Hashable> = cl::HashMap<K, int>;
+type Pair<T> = (T, T);
+type Fd = int;
+fn a(x: Index<P>) { }
+fn b(x: Pair) { }
+fn c(x: Pair<int, int>) { }
+fn d(x: Fd<int>) { }
+fn main() -> int { return 0; }
+)");
+  expectAll(r, {"'P' does not implement trait 'Hashable', which 'Index' "
+                "requires of 'K'",
+                "parameter 'x' names generic type 'Pair' without type "
+                "arguments (write 'Pair<...>')",
+                "type 'Pair' takes 1 type argument, got 2",
+                "parameter 'x' names type 'Fd', which is not generic and "
+                "takes no type arguments (write 'Fd')"});
+  expectErrors(r, 4);
+}
+
+// An `is` list is a claim, checked against the definition.
+TEST(TypeDecl, AClaimIsChecked) {
+  expectOk(semaCheck(R"(struct Point is Hashable { x: int; y: int; }
+impl Point {
+  view fn hash() -> int => self.x;
+}
+type P = Point is Hashable;
+type I = int is Copyable;
+fn main() -> int { return 0; }
+)"));
+  auto r = semaCheck(R"(struct Point { x: int; y: int; }
+type P = Point is Hashable;
+fn main() -> int { return 0; }
+)");
+  expectAll(r, {"struct 'Point' is not 'Hashable' (claimed by type 'P')"});
+  expectErrors(r, 1);
+}
+
+// A `type` that names a class or a struct stands in for it in an `impl`
+// block and as a superclass; one that names neither cannot.
+TEST(TypeDecl, ImplAndSuperclass) {
+  expectOk(semaCheck(R"(trait Named { view fn name() -> Str; }
+class Shape { sides: int; }
+type Base = Shape;
+class Square extn Base;
+impl Base {
+  view fn describe() -> Str => Str(self.sides);
+}
+impl Named for Base {
+  view fn name() -> Str => "shape";
+}
+impl Square {
+  fn __init__() { __super__(4); }
+}
+fn main() -> int {
+  s = Square();
+  return int(s.describe().len() + s.name().len());
+}
+)"));
+  auto r = semaCheck(R"(class Base { v: int; }
+type P = (int, int);
+type G<T> = (T, int);
+type B2 = (Base, int);
+impl P { fn f() -> int => 1; }
+impl G<T> { fn f() -> int => 1; }
+class D extn B2;
+fn main() -> int {
+  let x = P(1, 2);
+  return 0;
+}
+)");
+  expectAll(r, {"'impl' for type 'P', which is '(int, int)': an 'impl' block "
+                "is a class's or a struct's",
+                "'impl' for generic type 'G'",
+                "superclass 'B2' of class 'D' is type 'B2', which is '(Base, "
+                "int)', not a class",
+                "type 'P' is '(int, int)', which is not made by a call: a "
+                "class or a struct is constructed by its name"});
+  expectErrors(r, 4);
+}
+
+// `type` is a word only at the start of a top-level declaration.
+TEST(TypeDecl, TypeIsAnOrdinaryNameElsewhere) {
+  expectOk(semaCheck(R"(struct Tok { type: int; }
+fn type() -> int => 1;
+fn main() -> int {
+  let t = Tok(type());
+  return t.type;
+}
+)"));
+  expectOk(semaCheck(R"(fn main() -> int {
+  type = 2;
+  return type;
+}
+)"));
+}
+
+// A public `type` names no private type; another module's `type` is named
+// through its qualifier, and a private one is not reachable.
+TEST(TypeDecl, Modules) {
+  auto r = semaCheck(R"(struct _S { x: int; }
+type Pub = (_S, int);
+type _Ok = (_S, int);
+fn main() -> int { return 0; }
+)");
+  expectAll(r, {"type 'Pub' is public but names the private type '_S'; make "
+                "the type private or the named type public"});
+  expectErrors(r, 1);
+  const char *lib = R"(struct Point { x: int; y: int; }
+type Fd = int;
+type Pt = Point;
+type _Hidden = (int, int);
+type Pair<T> = (T, T);
+fn first(p: Pair<int>) -> Fd => p.0;
+)";
+  expectOk(semaCheckBeside({{"m.pkn", lib}}, R"(import m;
+fn main() -> int {
+  let a: m::Fd = 3;
+  let p: m::Pt = m::Pt(1, 2);
+  let q: m::Pair<int> = (a, p.y);
+  return m::first(q);
+}
+)"));
+  r = semaCheckBeside({{"m.pkn", lib}}, R"(import m;
+fn main() -> int { let h: m::_Hidden = (1, 2); return h.0; }
+)");
+  expectAll(r, {"'m::_Hidden' is private to module 'm'"});
+  expectErrors(r, 1);
+}

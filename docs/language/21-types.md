@@ -1,0 +1,233 @@
+# Types
+
+A long type is written once and named with **`type`**: `type Fd = int;` makes `Fd` another
+name for `int`, and `type Pair<T> = (T, T);` names a family of tuple types. A `type` is
+its definition: `Fd` and `int` are one type, a value of one is a value of the other, and
+every message spells the definition. This chapter shows plain and generic types, bounds
+and `is` lists, and what a `type` can stand in for, then gives the precise rules.
+
+## Naming a type
+
+A `type` declaration is a top-level declaration. It names any type a variable can have: a
+builtin, a class or a struct, a tuple, an optional, an array, a function type, a result,
+or an instance of a generic template:
+
+```pkn
+import ::io;
+import ::collections as cl;
+
+type Fd = int;
+type Point = (int, int);
+type Callback = (int) -> int;
+type Names = cl::List<Str>;
+
+fn open(path: view Str) -> Fd => int(path.len());
+
+fn apply(f: Callback, p: Point) -> Point => (f(p.0), f(p.1));
+
+fn main() -> int {
+  let fd: Fd = open("notes.txt");
+  let n: int = fd;
+  let p = apply(fn(x: int) => x * 2, (3, 4));
+  names: Names = Names();
+  names.push("ada");
+  io::println(Str(n) + " " + Str(p.0) + " " + Str(p.1) + " " + names.at(0));
+  return 0;
+}
+```
+
+Output:
+
+```
+9 6 8 ada
+```
+
+`Fd` and `int` convert to each other with no cast, because they are the same type; a
+`type` makes a name, not a new type. To make a type that does not mix with `int`, declare
+a struct with one field ([Structs](11-structs.md)).
+
+A `type` that names a class or a struct constructs it, and reaches its static methods and,
+for an enum, its variants: `Names()` above makes a `cl::List<Str>`.
+
+## Generic types
+
+A `type` can have type parameters. Each use writes its type arguments, and the use is the
+definition with the arguments put in for the parameters:
+
+```pkn
+import ::io;
+import ::collections as cl;
+
+type Pair<T> = (T, T);
+type Index<K is Hashable> = cl::HashMap<K, int>;
+
+fn swap<T is Copyable>(p: Pair<T>) -> Pair<T> => (p.1, p.0);
+
+fn main() -> int {
+  let p: Pair<int> = swap((1, 2));
+  seen: Index<Str> = cl::HashMap<Str, int>();
+  seen.put("a", p.0);
+  io::println(Str(p.0) + " " + Str(p.1) + " " + Str(seen.len()));
+  return 0;
+}
+```
+
+Output:
+
+```
+2 1 1
+```
+
+A bound on a parameter, `K is Hashable`, is checked at each use: `Index<Point>` for a
+struct `Point` that is not Hashable is an error. The declaration's own bounds are checked
+too: `type Index<K> = cl::HashMap<K, int>;` without the bound is `'K' does not implement
+trait 'Hashable', which 'cl::HashMap' requires of 'K'`, with the declaration to write.
+
+## An `is` list
+
+A `type` can list traits after its definition. The list is a claim, checked like a class's
+([Listing traits](06-traits.md#listing-traits-is)): it adds no implementation, and a claim
+that is not true is an error:
+
+```pkn
+struct Point { x: int; y: int; }
+
+type P = Point is Hashable;
+
+fn main() -> int {
+  return 0;
+}
+```
+
+Error:
+
+```
+error: struct 'Point' is not 'Hashable' (claimed by type 'P')
+```
+
+## A `type` is its definition
+
+Because a `type` is its definition, it stands in for its definition wherever a type's name
+is written: in an annotation, a type argument, a call that constructs a class or a struct,
+an `impl` block, a superclass:
+
+```pkn
+import ::io;
+
+class Shape { sides: int; }
+type Base = Shape;
+
+class Square extn Base;
+
+impl Base {
+  view fn describe() -> Str => Str(self.sides) + " sides";
+}
+
+impl Square {
+  fn __init__() { __super__(4); }
+}
+
+fn main() -> int {
+  let s = Square();
+  io::println(s.describe());
+  return 0;
+}
+```
+
+Output:
+
+```
+4 sides
+```
+
+`impl Base` adds methods to `Shape`, and `class Square extn Base` extends `Shape`. An
+`impl` block or a superclass names a class or a struct, so a `type` whose definition is a
+tuple or a generic `type` cannot be named there.
+
+A definition carries no qualifier. `type Q = shared Node;` is an error: write `type Q =
+Node;`, and `shared Q` where the qualifier is wanted. A borrow is not a type either: `type V
+= view Node;` is a syntax error.
+
+## Types in modules
+
+A module's `type` declarations are exported as its other declarations are, and an importer
+writes them through the module's qualifier, `m::Fd` or `m::Pair<int>`. A name that starts
+with `_` is private to its module, and a public `type` cannot name a private type: `type
+Pub = (_Secret, int);` is an error.
+
+---
+
+## Quick Summary
+
+| Form | Meaning |
+|------|---------|
+| `type Fd = int;` | `Fd` is another name for `int` |
+| `type Pair<T> = (T, T);` | `Pair<int>` is `(int, int)` |
+| `type Index<K is Hashable> = cl::HashMap<K, int>;` | a bound, checked at each use |
+| `type P = Point is Hashable;` | a checked claim |
+| `Names()`, `impl Base { }`, `class C extn Base;` | a `type` stands in for the class or struct it names |
+
+---
+
+## Declaration
+
+```
+typeDecl ::= "type" IDENT typeParams? "=" typeAnnotation traitList? ";"
+```
+
+`type` is a word only at the start of a top-level declaration, followed by a name: a local
+variable, a field or a function can be called `type`. The name shares the namespace of
+classes, structs, enums, traits and functions, and a builtin type's name cannot be
+declared. The definition is any type annotation except a borrow (`view`, `inout`).
+
+## Rules
+
+- **A `type` is its definition.** A use of its name is the definition, wherever a type's
+  name is written, so the two are one type: they convert to each other, compare with `==`,
+  and match with the same arms. Messages spell the definition, never the `type`'s name.
+- **No recursion.** A definition cannot name its own `type`, directly or through another:
+  `type A = B?; type B = (A, int);` is `'A' names itself through 'B': a 'type' is its
+  definition; recursion goes through a struct or a class`. A struct or a class can hold
+  itself through a `type` as it can through its own name, and a struct cannot contain
+  itself through one.
+- **No qualifier.** `shared`, `mutable`, `atomic` and `mutex` cannot appear in any part of
+  a definition. A function type's parameter modes (`view`, `inout`) are part of the
+  function type and are allowed.
+- **Type parameters.** Each parameter of a generic `type` is used in its definition, and
+  each use writes as many type arguments as the `type` has parameters. A bound is checked
+  at each use, and at the declaration a parameter passed to a template is held to that
+  template's bounds.
+- **An `is` list is a claim.** Each trait is checked against the definition once what
+  every type implements is known; for a generic `type`, at each use.
+- **Privacy.** A `type` named with a leading `_` is private to its module. A public `type`
+  names no private type.
+
+## Semantic Checks
+
+| Error | Trigger |
+|-------|---------|
+| `'int' is a builtin type and cannot be redeclared` | `type int = Str;` |
+| `'Fd' is already declared as a type` | a `type` and a class, struct, enum, trait or function of the same name |
+| `'A' names itself through 'B': a 'type' is its definition; recursion goes through a struct or a class` | `type A = B?; type B = (A, int);`; `type S = S;` is `'S' names itself: ...` |
+| `type 'Q' carries no qualifier: write 'type Q = Node;', and 'shared Q' where the qualifier is wanted` | `type Q = shared Node;`; a qualifier in a part, `type R = (shared Node, int);`: `type 'R' carries no qualifier, in any of its parts ('shared' in '(shared Node, int)'): write '(shared Node, int)' where it is used` |
+| `a 'type' names a type, not a borrow: write 'type V = Node;', and 'view V' where it is borrowed` | `type V = view Node;` (a syntax error) |
+| `type parameter 'T' of type 'U' is not used in its definition 'int': a 'type' is its definition, so the parameter would mean nothing` | `type U<T> = int;` |
+| `'K' does not implement trait 'Hashable', which 'Keyed' requires of 'K': declare it 'type Bad<K is Hashable> = Keyed<K>;'` | a parameter passed to a template whose bound it does not have |
+| `parameter 'x' names generic type 'Pair' without type arguments (write 'Pair<...>')` | `x: Pair` |
+| `type 'Pair' takes 1 type argument, got 2` | `Pair<int, Str>` |
+| `parameter 'x' names type 'Fd', which is not generic and takes no type arguments (write 'Fd')` | `x: Fd<int>` |
+| `'P' does not implement trait 'Hashable', which 'Keyed' requires of 'K'` | `Keyed<P>` for a bound `K is Hashable` |
+| `struct 'Point' is not 'Hashable' (claimed by type 'P')` | an `is` list that is not true |
+| `type 'P' is '(int, int)', which is not made by a call: a class or a struct is constructed by its name` | `P(1, 2)` for `type P = (int, int);` |
+| `a call names generic type 'Box2' without type arguments (write 'Box2<...>')` | `Box2(1)` for a generic `type` |
+| `'impl' for type 'P', which is '(int, int)': an 'impl' block is a class's or a struct's` | `impl P { ... }` for a `type` that names neither; `impl G<T> { ... }` for a generic `type` |
+| `superclass 'B2' of class 'D' is type 'B2', which is '(Base, int)', not a class` | `class D extn B2;` for a `type` that names no class |
+| `type 'Pub' is public but names the private type '_S'; make the type private or the named type public` | `type Pub = (_S, int);` |
+
+---
+
+## Not supported yet
+
+- **A generic `type` as a path's owner**: `Pair<int>::make()` and `G<int>::Red` are not
+  written; name the class, struct or enum.
+- **A `type` with `|`**: `type X = A | B;` is a syntax error.
