@@ -543,12 +543,23 @@ fn main() -> int {
   expectErrors(r, 1);
 }
 
-// A `type` names a type a value has: not `void`, written or as a generic
-// `type`'s argument.  A function type's `void` result is its own.
+// A `type` names a type a value has: not `void`, written or as what a
+// generic `type`'s instance stands for.  A function type's `void` result
+// is its own, a generic one's argument included.
 TEST(TypeDecl, NoVoid) {
   expectOk(semaCheck(R"(type Action = () -> void;
+type Handler<R> = (int) -> R;
+type Task<R> = (int, () -> R);
 fn run(a: Action) { a(); }
-fn main() -> int { run(fn() { }); return 0; }
+fn log(x: int) { }
+fn main() -> int {
+  run(fn() { });
+  let h: Handler<void> = log;
+  h(3);
+  let t: Task<void> = (1, fn() { });
+  t.1();
+  return t.0 - 1;
+}
 )"));
   auto r = semaCheck(R"(type V = void;
 type G<T> = T;
@@ -557,7 +568,7 @@ fn main() -> int { return 0; }
 )");
   expectAll(r, {"type 'V' names 'void', which no value has: a 'type' names a "
                 "type a variable can have",
-                "type argument 1 of 'G' cannot be 'void': it has no value"});
+                "type 'G<void>' names 'void', which no value has"});
   expectErrors(r, 2);
 }
 

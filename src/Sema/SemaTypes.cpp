@@ -467,11 +467,10 @@ const Sema::TypeAliasInfo *Sema::resolveTypeAlias(const std::string &name) {
       const std::string params =
           td->isGeneric() ? paramListWith(td, td->getTypeParams().size(), "")
                           : "";
-      error(loc, viaResult
-                     ? resultTopQualifierError(name, qual, ast::typeName(bare),
-                                               params, "")
-                     : topQualifierError(name, qual, ast::typeName(bare),
-                                         params));
+      error(loc, viaResult ? resultTopQualifierError(
+                                 name, qual, ast::typeName(bare), params, "")
+                           : topQualifierError(name, qual, ast::typeName(bare),
+                                               params));
       return fail();
     }
   const std::string what = "type '" + name + "'";
@@ -642,13 +641,12 @@ const Sema::TypeAliasInfo *Sema::resolveTypeAlias(const std::string &name) {
   if (!canonical)
     return fail();
   if (!top.isUnique()) {
-    error(loc, ast::isa<ast::FallibleType>(canonical)
-                   ? resultTopQualifierError(
-                         name, top.spelling(), typeName(canonical), "",
-                         std::string(top.spelling()) + " " +
-                             typeName(canonical))
-                   : topQualifierError(name, top.spelling(),
-                                       typeName(canonical)));
+    error(loc,
+          ast::isa<ast::FallibleType>(canonical)
+              ? resultTopQualifierError(
+                    name, top.spelling(), typeName(canonical), "",
+                    std::string(top.spelling()) + " " + typeName(canonical))
+              : topQualifierError(name, top.spelling(), typeName(canonical)));
     return fail();
   }
   if (auto *at = ast::dyn_cast<ast::AtomicType>(canonical)) {
@@ -828,9 +826,13 @@ ast::Type *Sema::expandTypeAlias(
       return nullptr;
     }
     // Its arguments and bounds, as a generic struct's are checked at its
-    // uses: `void` has no value, so a `type` names no `void` this way either.
-    if (!checkTypeArgs(name, *args, loc) ||
-        !checkBounds(td, name, params, td->getTypeParamBounds(), *args, loc))
+    // uses.  A `void` argument may land where `void` is allowed (a
+    // function type's result, `Handler<void>`): the instance is checked.
+    for (size_t i = 0; i < args->size(); ++i)
+      if ((*args)[i] != Ctx.getVoidTy() &&
+          !checkTypeArg(name, i, (*args)[i], loc))
+        return nullptr;
+    if (!checkBounds(td, name, params, td->getTypeParamBounds(), *args, loc))
       return nullptr;
     // The instance as messages spell it: `Pair<int>`, or `Pair<...>` for
     // arguments too long to read (a chain of `type`s each naming the one
@@ -889,6 +891,14 @@ ast::Type *Sema::expandTypeAlias(
                          "': a 'type' carries no qualifier at its top");
           canonical = nullptr;
         }
+      }
+      // A `type` names a type a value has (`type V = void;` is refused
+      // the same way).
+      if (canonical == Ctx.getVoidTy()) {
+        error(loc, "type '" + shown +
+                       "' names 'void', which no value has: a 'type' names "
+                       "a type a variable can have");
+        canonical = nullptr;
       }
       if (canonical && !checkTypeAliasSize(shown, canonical, loc))
         canonical = nullptr;
@@ -973,8 +983,7 @@ ast::Type *Sema::aliasPattern(ast::Type *pattern) {
 }
 
 int Sema::liftsToTop(const ast::Type *t, const std::string &param,
-                     std::unordered_map<std::string, int> &memo,
-                     size_t depth) {
+                     std::unordered_map<std::string, int> &memo, size_t depth) {
   // (A deeper chain is the depth limit's error where it is used.)
   if (depth > kMaxTypeAliasDepth)
     return 0;
@@ -1011,8 +1020,8 @@ int Sema::liftsToTop(const ast::Type *t, const std::string &param,
     auto m = memo.find(key);
     if (m == memo.end()) {
       memo[key] = 0; // a cycle, reported at its declaration
-      const int lifts = liftsToTop(td->getDefinition(),
-                                   *td->getTypeParams()[k], memo, depth + 1);
+      const int lifts = liftsToTop(td->getDefinition(), *td->getTypeParams()[k],
+                                   memo, depth + 1);
       m = memo.insert_or_assign(key, lifts).first;
     }
     if (m->second)
