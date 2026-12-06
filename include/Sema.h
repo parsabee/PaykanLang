@@ -3193,6 +3193,14 @@ private:
   /// The name a call, or a path, gives the type named @p name: another
   /// module's under one of this file's qualifiers for it.
   std::string callableName(const std::string &name) const;
+  /// This file's qualifier for @p module: the first of its own in order,
+  /// or the hidden one an import of an import is named by.
+  std::string qualifierFor(const std::string &module) const;
+  /// Another module's instance of a template that @p target names
+  /// (`P<int>` for `type PI = P<int>;` there), made this module's too, as
+  /// writing `m::P<int>` makes it: a call through an alias of it finds
+  /// its constructor and static functions.
+  void makeImportedInstance(const std::string &target, ast::SourceLocation loc);
   /// A call's callee, or its owner (`C::Red(1)`, `A::make()`), that names
   /// an alias: what it stands for put in its place (false after an error).
   bool rewriteAliasCallee(ast::CallExpr *node);

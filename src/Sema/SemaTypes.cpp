@@ -1131,13 +1131,15 @@ std::string Sema::callableName(const std::string &name) const {
       name.find('<') != std::string::npos ||
       origin == ImportedTypeOrigins.end())
     return name;
+  return qualifierFor(origin->second) + names::kQualSep + name;
+}
+
+std::string Sema::qualifierFor(const std::string &module) const {
   std::string best;
   for (const auto &[q, iq] : ImportQualifiers)
-    if (iq.Module == origin->second && (best.empty() || std::string(q) < best))
+    if (iq.Module == module && (best.empty() || std::string(q) < best))
       best = std::string(q);
-  if (best.empty())
-    best = hiddenQualifier(origin->second);
-  return best + names::kQualSep + name;
+  return best.empty() ? hiddenQualifier(module) : best;
 }
 
 bool Sema::rewriteAliasCallee(ast::CallExpr *node) {
@@ -1194,21 +1196,8 @@ bool Sema::rewriteAliasCallee(ast::CallExpr *node) {
     // Another module's instance of a template (`m::Names` for `type Names
     // = cl::List<Str>;`) is constructed once it is this module's too, as
     // `cl::List<Str>()` makes it.
-    if (target.find('<') != std::string::npos && !lookupFunction(target))
-      if (auto origin = ImportedTypeOrigins.find(target);
-          origin != ImportedTypeOrigins.end()) {
-        std::string base;
-        std::vector<ast::Type *> targs;
-        seeTemplatesOf(origin->second, node->getLocation());
-        if (parseInstantiationName(target, base, targs)) {
-          const std::string tmpl =
-              hiddenQualifier(origin->second) + names::kQualSep + base;
-          if (StructTemplates.count(tmpl))
-            (void)instantiateStruct(tmpl, targs, node->getLocation(), nullptr);
-          else if (ClassTemplates.count(tmpl))
-            (void)instantiateClass(tmpl, targs, node->getLocation(), nullptr);
-        }
-      }
+    if (!lookupFunction(target))
+      makeImportedInstance(target, node->getLocation());
     node->setCalleeName(Ctx.intern(target));
     return true;
   }
@@ -1227,8 +1216,44 @@ bool Sema::rewriteAliasCallee(ast::CallExpr *node) {
     error(node->getLocation(), aliasPathError(callee, owner, *info));
     return false;
   }
-  node->setCalleeName(Ctx.intern(target + callee.substr(sep)));
+  // `m::PI::make(3)`: another module's instance's static functions are
+  // this module's once the instance is: declared with it here, or
+  // imported with the one the template's module made, under this file's
+  // qualifier for it, as `m::P<int>::make(3)` finds them.
+  std::string path = target + callee.substr(sep);
+  if (target.find('<') != std::string::npos &&
+      target.find(names::kQualSep) == std::string::npos) {
+    makeImportedInstance(target, node->getLocation());
+    if (auto origin = ImportedTypeOrigins.find(target);
+        origin != ImportedTypeOrigins.end() && !lookupFunction(path)) {
+      const std::string imported =
+          qualifierFor(origin->second) + names::kQualSep + path;
+      if (lookupFunction(imported))
+        path = imported;
+    }
+  }
+  node->setCalleeName(Ctx.intern(path));
   return true;
+}
+
+void Sema::makeImportedInstance(const std::string &target,
+                                ast::SourceLocation loc) {
+  if (target.find('<') == std::string::npos)
+    return;
+  auto origin = ImportedTypeOrigins.find(target);
+  if (origin == ImportedTypeOrigins.end())
+    return;
+  std::string base;
+  std::vector<ast::Type *> targs;
+  seeTemplatesOf(origin->second, loc);
+  if (!parseInstantiationName(target, base, targs))
+    return;
+  const std::string tmpl =
+      hiddenQualifier(origin->second) + names::kQualSep + base;
+  if (StructTemplates.count(tmpl))
+    (void)instantiateStruct(tmpl, targs, loc, nullptr);
+  else if (ClassTemplates.count(tmpl))
+    (void)instantiateClass(tmpl, targs, loc, nullptr);
 }
 
 std::string Sema::aliasPathError(const std::string &path,
