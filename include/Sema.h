@@ -3470,6 +3470,21 @@ private:
   /// that writes it; the type parameter it is (typeIsParam), with no
   /// parts, otherwise.
   ast::WrittenDecl valueWritten(const ast::Expr *e) const;
+  /// valueWritten's records, by expression, with the type each had: read
+  /// once each, as a chain of calls reads its receivers in turn (each
+  /// call's receiver again, through a bound or a class's method, would
+  /// be quadratic or worse).  Cleared wherever a variable's or a field's
+  /// record changes (forgetValuesWritten).
+  struct ValueWrittenEntry {
+    const ast::Type *Type;
+    ast::WrittenDecl Written;
+  };
+  mutable std::unordered_map<const ast::Expr *, ValueWrittenEntry>
+      ValuesWritten;
+  /// valueWritten, read again.
+  ast::WrittenDecl valueWrittenNow(const ast::Expr *e) const;
+  /// Forget ValuesWritten: a record it was read by has changed.
+  void forgetValuesWritten() { ValuesWritten.clear(); }
   /// Note what the variable @p name a destructuring declares here writes,
   /// the element @p index of @p value (valueWritten): its type parameter
   /// (VarHeadParam) and parts (VarElementWritten), or that its class is the

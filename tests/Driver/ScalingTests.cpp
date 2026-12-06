@@ -547,6 +547,80 @@ TEST(Scaling, BoundsThatGrowTheirOwnInstanceStopTogether) {
   }
 }
 
+// A template's call reads what its receiver's value is written as (a call
+// goes through a bound only on a value the template writes as the bounded
+// parameter).  A call read its receiver up to three times, once for the
+// bound, once for `clone()` and once for a generic class's method, and each
+// read went down the whole chain: 22 `clone()` calls on a `Bx<int>` took
+// 24.5 s, and 13 calls of a trait's `clone()` on one 5 s.  A chain of a
+// method a bound requires, on the bounded parameter, read each receiver
+// again at each call: 2,000 calls took 2.9 s, and overflowed the stack of
+// a sanitized compiler.  Each value is read once now, and each chain takes
+// what the same chain outside a template takes.
+TEST(Scaling, ACallInATemplateReadsItsReceiverOnce) {
+  ScratchDir dir("receiver-chain");
+  auto check = [&](const std::string &src) {
+    const std::string path = dir.write("chain.pkn", src);
+    return timed(std::string(kPaykan) + " --check-only " + path + " 2>&1");
+  };
+  const std::string head =
+      "import ::io;\n"
+      "trait MyClone { view fn clone() -> Self; }\n"
+      "trait Builder { view fn with(k: int) -> Self; }\n"
+      "class Bx<T> { v: int; }\n"
+      "impl Bx<T> {\n"
+      "  fn __init__(v: int) { self.v = v; }\n"
+      "  view fn clone() -> Bx<T> { return Bx<T>(self.v + 1); }\n"
+      "  view fn with(k: int) -> Bx<T> { return Bx<T>(self.v + k); }\n"
+      "}\n"
+      "impl MyClone for Bx<T>;\n"
+      "impl Builder for Bx<T>;\n";
+  const std::string main =
+      "fn main() -> int { io::println(Str(h(Bx<int>(1)))); return 0; }\n";
+  auto chain = [](const char *call, int n) {
+    std::string s;
+    for (int i = 0; i < n; ++i)
+      s += call;
+    return s;
+  };
+  // Of a class's method, and of a bound's on a value not written `S`.
+  Timed clones = check(head + "fn h<S is MyClone>(s: S) -> int {\n  b = " +
+                       "Bx<int>(1);\n  x = b" + chain(".clone()", 14) +
+                       ";\n  return x.v;\n}\n" + main);
+  ASSERT_EQ(clones.ExitCode, 0) << clones.Out.substr(0, 2000);
+  EXPECT_LT(clones.Seconds, 1 * slowdown());
+  // Of a bound's on the bounded parameter.
+  Timed built = check(head + "fn h<S is Builder>(s: S) -> int {\n  x = s" +
+                      chain(".with(1)", 2000) + ";\n  return 1;\n}\n" + main);
+  ASSERT_EQ(built.ExitCode, 0) << built.Out.substr(0, 2000);
+  EXPECT_LT(built.Seconds, 1 * slowdown());
+}
+
+// A chain of locals, each a tuple of the one before (`x1 = (move x0, 0)`),
+// in a template: each local's record held a copy of the one before it, so
+// 2,000 of them took 496 MB, and 1,000 took 148 MB.  The copies share
+// their parts now, and the chain takes the memory it takes outside a
+// template.
+TEST(Scaling, AChainOfTuplesInATemplateSharesItsRecords) {
+  ScratchDir dir("tuple-chain");
+  const int n = 800;
+  auto check = [&](const std::string &fn, const std::string &first,
+                   const std::string &call) {
+    std::string src =
+        "import ::io;\n" + fn + " -> int {\n  x0 = (" + first + ", 0);\n";
+    for (int k = 1; k < n; ++k)
+      src += numbered("  x# = (move x", k) + std::to_string(k - 1) + ", 0);\n";
+    src += "  return 0;\n}\nfn main() -> int { return " + call + "; }\n";
+    const std::string path = dir.write("tuples.pkn", src);
+    return timed(std::string(kPaykan) + " --check-only " + path + " 2>&1");
+  };
+  Timed plain = check("fn h(s: int)", "s", "h(1)");
+  ASSERT_EQ(plain.ExitCode, 0) << plain.Out.substr(0, 2000);
+  Timed generic = check("fn h<S>(s: S)", "move s", "h(1)");
+  ASSERT_EQ(generic.ExitCode, 0) << generic.Out.substr(0, 2000);
+  EXPECT_LT(generic.PeakMiB, 1.5 * plain.PeakMiB + 20) << plain.PeakMiB;
+}
+
 // Each enum here has three variants holding the one before it, so the
 // innermost of 20 is reached by 3^20 paths.  Whether a field holds its
 // struct in place was asked along each, which took 4 s at 15 enums and

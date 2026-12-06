@@ -1770,6 +1770,7 @@ const ast::WrittenDecl *Sema::writtenDecl(const void *decl) const {
 void Sema::noteFieldWritten(const std::string &owner, const ast::VarDecl *field,
                             bool instance) {
   const std::string key = owner + "." + field->getName();
+  forgetValuesWritten();
   if (const ast::WrittenDecl *w = writtenDecl(field))
     FieldWritten[key] = *w;
   else if (!instance)
@@ -1783,10 +1784,12 @@ void Sema::noteDestructured(const std::string &name, const ast::Expr *value,
   if (!inInstanceCode())
     return;
   const std::string key = varKey(name);
+  forgetValuesWritten();
   VarHeadParam.erase(key);
   VarHeadWritten.erase(key);
   VarElementWritten.erase(key);
   const ast::WrittenDecl w = valueWritten(value);
+  forgetValuesWritten();
   if (w.Array || w.Result || w.Function || index >= w.Parts.size())
     return;
   const ast::WrittenDecl &part = w.Parts[index];
@@ -1805,12 +1808,14 @@ void Sema::noteWildcardWritten(const std::string &name,
   if (!inInstanceCode())
     return;
   const std::string key = varKey(name);
+  forgetValuesWritten();
   VarHeadParam.erase(key);
   VarElementWritten.erase(key);
   if (!value && !result)
     return;
   // The success the subject's type writes (`S` of `r: S ! A`).
   const ast::WrittenDecl subj = valueWritten(subject);
+  forgetValuesWritten();
   ast::WrittenDecl success;
   if (subj.Result && subj.Parts.size() == 1)
     success = subj.Parts.front();
@@ -1841,6 +1846,8 @@ void Sema::noteWritten(const std::string &name, const ast::Type *annotation,
   // A written type is read when a call asks (typeIsParam); an inferred one
   // is its initializer's, read now, in the scope it is in.
   const std::string key = varKey(name);
+  // (Read again after each change: a record is read by these.)
+  forgetValuesWritten();
   VarHeadWritten.erase(key);
   VarWritten.erase(key);
   VarHeadParam.erase(key);
@@ -1863,12 +1870,14 @@ void Sema::noteWritten(const std::string &name, const ast::Type *annotation,
   }
   if (init && headWritten(init))
     VarHeadWritten.insert(key);
+  forgetValuesWritten();
 }
 
 void Sema::declareParamWritten(const ast::Param &p) {
   if (!inInstanceCode())
     return;
   const std::string key = varKey(CurrentScope, p.getName());
+  forgetValuesWritten();
   VarHeadWritten.erase(key);
   if (p.ParamType)
     VarAnnotation[key] = p.ParamType;
@@ -2489,6 +2498,19 @@ bool sameWritten(const ast::WrittenDecl &a, const ast::WrittenDecl &b) {
 } // namespace
 
 ast::WrittenDecl Sema::valueWritten(const ast::Expr *e) const {
+  // Once per expression and type (a call's type may change as it is
+  // checked: a `try` covers it, a bound gives its result).
+  const ast::Type *ty = e ? e->getResolvedType() : nullptr;
+  if (auto it = ty ? ValuesWritten.find(e) : ValuesWritten.end();
+      it != ValuesWritten.end() && it->second.Type == ty)
+    return it->second.Written;
+  ast::WrittenDecl w = valueWrittenNow(e);
+  if (ty)
+    ValuesWritten[e] = ValueWrittenEntry{ty, w};
+  return w;
+}
+
+ast::WrittenDecl Sema::valueWrittenNow(const ast::Expr *e) const {
   ast::WrittenDecl w;
   const ast::Expr *lit = unmoved(e);
   if (const auto *t = ast::dyn_cast<ast::TupleLiteralExpr>(lit)) {

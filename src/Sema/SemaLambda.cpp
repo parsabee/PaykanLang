@@ -359,8 +359,10 @@ ast::Type *Sema::checkLambda(ast::LambdaExpr *node) {
       const auto *r = body.size() == 1
                           ? ast::dyn_cast<ast::ReturnStmt>(body.front())
                           : nullptr;
-      if (inInstanceCode() && r && r->getReturnValue())
+      if (inInstanceCode() && r && r->getReturnValue()) {
         LambdaResultWritten[node] = valueWritten(r->getReturnValue());
+        forgetValuesWritten();
+      }
     }
     if (!retTy)
       bodyOk = false;
