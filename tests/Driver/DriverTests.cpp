@@ -1146,11 +1146,12 @@ TEST(Driver, PanicFlushesOpenFiles) {
   auto out = std::filesystem::temp_directory_path() /
              ("drv_panic_file_" + std::to_string(getpid()) + ".txt");
   std::filesystem::remove(out);
-  auto src = writeTmp(
-      "import ::io; fn main() -> int { match io::open(\"" + out.string() +
-      "\", \"w\") { f: io::File { match f.write(\"kept\\n\") { _ { } } "
-      "xs = [1]; i: int = 3; io::println(Str<int>(xs[i])); } "
-      "_ { return 1; } } return 0; }");
+  auto src = writeTmp("import ::io; fn main() -> int { match io::open(\"" +
+                      out.string() +
+                      "\", io::Mode::Write) { f: io::File { match "
+                      "f.write(\"kept\\n\") { _ { } } "
+                      "xs = [1]; i: int = 3; io::println(Str<int>(xs[i])); } "
+                      "_ { return 1; } } return 0; }");
   auto [rc, msg] = run(paykanRun() + " " + src + " 2>&1");
   std::filesystem::remove(src);
   EXPECT_EQ(rc, 128 + SIGABRT) << msg;
@@ -3363,24 +3364,24 @@ TEST(Driver, FileUpdateModesKeepEveryWrite) {
          "  }\n"
          "}\n"
          "fn fill(path: view Str) -> ! err::Status {\n"
-         "  f = try io::open(path, \"w\");\n"
+         "  f = try io::open(path, io::Mode::Write);\n"
          "  try f.write(\"abc\\ndef\\nghi\\n\");\n"
          "}\n"
-         "fn change(path: view Str, mode: view Str) -> ! err::Status {\n"
+         "fn change(path: view Str, mode: io::Mode) -> ! err::Status {\n"
          "  f = try io::open(path, mode);\n"
          "  try f.write(\"one\\n\");\n"
          "  try f.write(shown(f.readbytes(2)));\n"
          "  try f.write(shown(f.read()));\n"
          "  try f.write(\"two\\n\");\n"
          "}\n"
-         "fn update(path: Str, mode: Str) {\n"
+         "fn update(path: Str, mode: io::Mode) {\n"
          "  match fill(path) { _ { } }\n"
          "  match change(path, mode) { _ { } }\n"
          "}\n"
          "fn main(args: view Str[]) -> int {\n"
-         "  update(args[1] + \"/w.txt\", \"w+\");\n"
-         "  update(args[1] + \"/r.txt\", \"r+\");\n"
-         "  update(args[1] + \"/a.txt\", \"a+\");\n"
+         "  update(args[1] + \"/w.txt\", io::Mode::WriteUpdate);\n"
+         "  update(args[1] + \"/r.txt\", io::Mode::ReadUpdate);\n"
+         "  update(args[1] + \"/a.txt\", io::Mode::AppendUpdate);\n"
          "  return 0;\n"
          "}\n";
   auto contents = [](const std::filesystem::path &path) {

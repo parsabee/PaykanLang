@@ -19,7 +19,8 @@ fn scratchPath(args: view Str[], name: Str) -> Str {
 }
 
 fn main(args: view Str[]) -> int {
-  match io::open(scratchPath(args, "pkn_leakcheck_write.txt"), "w") {
+  let path = scratchPath(args, "pkn_leakcheck_write.txt");
+  match io::open(path, io::Mode::Write) {
     f: io::File {
       match f.write("hello") {
         void { }

@@ -1,5 +1,6 @@
-// Isolates: files opened for update ("w+", "r+", "a+") whose reads and
-// writes alternate on one stream.  C lets a read follow a write there only
+// Isolates: files opened for update (io::Mode::WriteUpdate, ReadUpdate and
+// AppendUpdate: C's "w+", "r+" and "a+") whose reads and writes alternate
+// on one stream.  C lets a read follow a write there only
 // after an fflush, and a write follow a read only after a file positioning
 // call (C11 7.21.5.3): the runtime makes that call when the stream switches
 // from one to the other, so no write is lost, each read starts where the
@@ -73,7 +74,7 @@ fn wrote(r: ! err::Status) -> Str {
 
 /// Makes the file at @p path hold just @p s.
 fn fill(path: view Str, s: Str) {
-  match io::open(path, "w") {
+  match io::open(path, io::Mode::Write) {
     f: io::File {
       match f.write(s) {
         void { }
@@ -86,7 +87,7 @@ fn fill(path: view Str, s: Str) {
 
 /// Prints all of the file at @p path.
 fn show(path: view Str) {
-  match io::open(path, "r") {
+  match io::open(path, io::Mode::Read) {
     f: io::File { io::print(text(f.read())); }
     e: _ { io::println("show: " + err::name(e.code)); }
   }
@@ -95,7 +96,7 @@ fn show(path: view Str) {
 fn main(args: view Str[]) -> int {
   let w = scratchPath(args, "pkn_update_w.txt");
   fill(w, "old\n");
-  match io::open(w, "w+") {
+  match io::open(w, io::Mode::WriteUpdate) {
     f: io::File {
       io::println("w+ write: " + wrote(f.write("hello\n")));
       io::println("w+ read: " + text(f.read()));
@@ -108,7 +109,7 @@ fn main(args: view Str[]) -> int {
 
   let r = scratchPath(args, "pkn_update_r.txt");
   fill(r, "abcdefgh\nijkl\n");
-  match io::open(r, "r+") {
+  match io::open(r, io::Mode::ReadUpdate) {
     f: io::File {
       io::println("r+ write: " + wrote(f.write("XY")));
       io::println("r+ readbytes: " + text(f.readbytes(2)));
@@ -124,7 +125,7 @@ fn main(args: view Str[]) -> int {
 
   let a = scratchPath(args, "pkn_update_a.txt");
   fill(a, "abc\n");
-  match io::open(a, "a+") {
+  match io::open(a, io::Mode::AppendUpdate) {
     f: io::File {
       io::println("a+ write: " + wrote(f.write("hello\n")));
       io::println("a+ read: " + text(f.read()));

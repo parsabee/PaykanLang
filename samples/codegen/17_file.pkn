@@ -23,14 +23,14 @@ fn scratchPath(args: view Str[], name: Str) -> Str {
 }
 
 fn writelines(path: view Str) -> ! err::Status {
-  f = try io::open(path, "w");
+  f = try io::open(path, io::Mode::Write);
   try f.write("line one\n");
   try f.write("line two\n");
   try f.write("line three\n");
 }
 
 fn readlines(path: view Str) -> int {
-  match io::open(path, "r") {
+  match io::open(path, io::Mode::Read) {
     f: io::File {
       while True {
         match f.readln() {
@@ -48,9 +48,9 @@ fn readlines(path: view Str) -> int {
 }
 
 fn showEquals(path: view Str) {
-  match io::open(path, "r") {
+  match io::open(path, io::Mode::Read) {
     f: io::File {
-      match io::open(path, "r") {
+      match io::open(path, io::Mode::Read) {
         f2: io::File {
           let eq = f == f2;
           io::println(Str(eq));  // False: two opens, two files
@@ -86,7 +86,7 @@ fn main(args: view Str[]) -> int {
 
   // --- 4. open nonexistent file — the result's error says why --------------
   io::println("=== open failure ===");
-  match io::open("/no/such/file_sample_17.txt", "r") {
+  match io::open("/no/such/file_sample_17.txt", io::Mode::Read) {
     f: io::File {
       io::println("unexpected success");
     }

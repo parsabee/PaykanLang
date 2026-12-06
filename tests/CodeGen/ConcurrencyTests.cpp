@@ -1415,7 +1415,7 @@ TEST(Concurrency, ACompoundAssignmentWhoseIndexTakesAnArgumentCompiles) {
 TEST(Concurrency, NoneIsNotCountedAcrossThreads) {
   auto r = compileAndRun(R"(import ::io;
     async fn reader() -> int {
-      match io::open("/dev/null", "r") {
+      match io::open("/dev/null", io::Mode::Read) {
         f: io::File { for j in 0..200000 { let r = f.readln(); } }
         e: _ { }
       }

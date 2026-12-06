@@ -23,7 +23,7 @@ fn scratchPath(args: view Str[], name: Str) -> Str {
 }
 
 fn writeSource(path: view Str) -> ! err::Status {
-  f = try io::open(path, "w");
+  f = try io::open(path, io::Mode::Write);
   try f.write("first line\n");
   try f.write("second line\n");
   try f.write("third line\n");
@@ -41,9 +41,9 @@ fn copy(inFile: inout io::File, outFile: inout io::File) -> ! err::Status {
 }
 
 fn copyFile(src: view Str, dst: view Str) -> int {
-  match io::open(src, "r") {
+  match io::open(src, io::Mode::Read) {
     from: io::File {
-      match io::open(dst, "w") {
+      match io::open(dst, io::Mode::Write) {
         to: io::File {
           match copy(from, to) {
             void { }
@@ -69,7 +69,7 @@ fn copyFile(src: view Str, dst: view Str) -> int {
 }
 
 fn printFile(path: view Str) -> int {
-  match io::open(path, "r") {
+  match io::open(path, io::Mode::Read) {
     f: io::File {
       while True {
         match f.readln() {

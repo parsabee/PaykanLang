@@ -7,7 +7,7 @@
 import ::io;
 
 fn func1() {
-  let r = io::open("/nonexistent/paykan/leak-check/path.txt", "r");
+  let r = io::open("/nonexistent/paykan/leak-check/path.txt", io::Mode::Read);
   match r {
     f: io::File { }
     e: _ { }
@@ -15,7 +15,7 @@ fn func1() {
 }
 
 fn func2() {
-  match io::open("/nonexistent/paykan/leak-check/path.txt", "r") {
+  match io::open("/nonexistent/paykan/leak-check/path.txt", io::Mode::Read) {
     f: io::File { }
     e: _ {
       let msg: Obj = e.message();

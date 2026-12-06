@@ -23,7 +23,7 @@ fn main() -> int {
   io::println(n);
   io::print("no newline, ");
   io::println(True);
-  match io::open("/no/such/dir/file.txt", "r") {
+  match io::open("/no/such/dir/file.txt", io::Mode::Read) {
     f: io::File { io::println("opened?"); }
     e: _ { io::println(err::name(e.code) + ": " + e.message()); }
   }
@@ -46,10 +46,11 @@ NotFound: No such file or directory
 
 ## Opening files
 
-`io::open(path, mode)` opens a file. The mode is `"r"` to read, `"w"` to write (creating the
-file, or emptying an existing one) or `"a"` to append. Opening can fail, so `open` returns an
-**error result**, an `io::File ! err::Status` ([Errors](../language/20-errors.md)): the file,
-or the `err::Status` it raises when the file could not be opened. A function that declares
+`io::open(path, mode)` opens a file. The mode is an `io::Mode`: `io::Mode::Read` to read,
+`io::Mode::Write` to write (creating the file, or emptying an existing one) or
+`io::Mode::Append` to append ([`Mode`](#mode) has the rest). Opening can fail, so `open`
+returns an **error result**, an `io::File ! err::Status` ([Errors](../language/20-errors.md)):
+the file, or the `err::Status` it raises when the file could not be opened. A function that declares
 the same error passes it up with `try`, and `match` tells the two apart by type:
 
 ```pkn
@@ -58,7 +59,7 @@ import ::error as err;
 
 // Writes two lines to notes.txt, or raises why it could not.
 fn writeNotes() -> ! err::Status {
-  f = try io::open("notes.txt", "w");   // the file, which f now owns
+  f = try io::open("notes.txt", io::Mode::Write);   // the file, which f now owns
   try f.write("first line\n");
   try f.write("second line\n");
 }
@@ -69,7 +70,7 @@ fn main() -> int {
     e: _ { io::printerrln(e.message()); }
   }
 
-  match io::open("no/such/dir/notes.txt", "r") {
+  match io::open("no/such/dir/notes.txt", io::Mode::Read) {
     f: io::File { io::println("opened?"); }
     e: _ { io::println("error: " + err::name(e.code) + ": " + e.message()); }
   }
@@ -130,7 +131,7 @@ import ::error as err;
 
 // Writes `text` to the file at `path`, or raises why it could not.
 fn writeFile(path: Str, text: Str) -> ! err::Status {
-  f = try io::open(path, "w");
+  f = try io::open(path, io::Mode::Write);
   try f.write(text);
 }   // the file is closed here, when f goes away
 
@@ -140,7 +141,7 @@ fn main() -> int {
     e: _ { io::printerrln(e.message()); return 1; }
   }
 
-  match io::open("shopping.txt", "r") {
+  match io::open("shopping.txt", io::Mode::Read) {
     f: io::File {
       n = 0;
       while True {
@@ -436,7 +437,7 @@ import tasks::{task, text, list};
 
 fn load(path: view Str) -> list::TaskList {
   tasks: mutable = list::TaskList();
-  match io::open(path, "r") {
+  match io::open(path, io::Mode::Read) {
     f: io::File {
       while True {
         match f.readln() {
@@ -474,7 +475,7 @@ fn writeAll(tasks: view list::TaskList, f: inout io::File) -> ! err::Status {
 }
 
 fn save(tasks: view list::TaskList, path: view Str) -> bool {
-  match io::open(path, "w") {
+  match io::open(path, io::Mode::Write) {
     f: io::File {
       match writeAll(tasks, f) {
         void { return True; }
@@ -653,24 +654,40 @@ ahead of the panic's message when both go to the same file or pipe.
 
 ### Files
 
+#### `Mode`
+
+```pkn
+enum Mode { Read, Write, Append, ReadUpdate, WriteUpdate, AppendUpdate }
+```
+
+How `open` opens a file, each variant one of C's `fopen` modes:
+
+| Variant | `fopen` | Opens |
+|---------|---------|-------|
+| `Read` | `"r"` | an existing file, to read from its start |
+| `Write` | `"w"` | a new file, or an existing one emptied, to write |
+| `Append` | `"a"` | a new file, or an existing one, to write at its end |
+| `ReadUpdate` | `"r+"` | as `Read`, to read and write |
+| `WriteUpdate` | `"w+"` | as `Write`, to write and read |
+| `AppendUpdate` | `"a+"` | as `Append`, to write at its end and read |
+
+A file opened for update (an `...Update` mode) is read and written in any order: a read
+starts where the write before it ended, and a write where the read before it stopped, except
+in `AppendUpdate`, which writes at the end of the file like `Append` (where a read before the
+first write starts is the C library's: the start of the file on Linux, the end on macOS).
+
 #### `open`
 
 ```pkn
-fn open(path: view Str, mode: view Str) -> File ! err::Status
+fn open(path: view Str, mode: Mode) -> File ! err::Status
 ```
 
-Opens the file at `path` with C's `fopen` and the mode `mode`: `"r"` to read, `"w"` to
-write (creating the file, or emptying it), `"a"` to append, and C's other modes (`"r+"`,
-`"w+"`, `"a+"`, ...). A file opened for update (a mode with `+`) is read and written in
-any order: a read starts where the write before it ended, and a write where the read before
-it stopped, except in `"a+"`, which writes at the end of the file like `"a"` (where a read
-before the first write starts is the C library's: the start of the file on Linux, the end
-on macOS). A relative `path` is relative to the current
+Opens the file at `path` with C's `fopen`, in the [`Mode`](#mode) `mode`
+(`io::open("notes.txt", io::Mode::Read)`). A relative `path` is relative to the current
 directory of the process. It returns the `File`, or raises an `err::Status` when the file
 could not be opened, with the code of C's `errno` and C's `strerror` text as its message: `NotFound` (`No such file or directory`),
-`PermissionDenied`, `IsADirectory` (a directory opened to write), `InvalidArgument` (a mode
-`fopen` does not take, or a path or a mode holding a NUL byte, `"\0"`, which C would read
-only up to it), and the rest of [the mapping](error.md#code). Opening a directory to read succeeds on Linux; its
+`PermissionDenied`, `IsADirectory` (a directory opened to write), `InvalidArgument` (a path
+holding a NUL byte, `"\0"`, which C would read only up to it), and the rest of [the mapping](error.md#code). Opening a directory to read succeeds on Linux; its
 reads then fail with `IsADirectory`.
 
 #### `stdin`
@@ -724,7 +741,8 @@ fn write(s: view Str) -> ! err::Status
 ```
 
 Writes `s` to the file, or raises why it could not: `InvalidArgument` (`Bad file
-descriptor`) when the file is not open for writing (`stdin()`, a file opened with `"r"`).
+descriptor`) when the file is not open for writing (`stdin()`, a file opened with
+`Mode::Read`).
 
 #### `File.readln`
 
@@ -782,7 +800,7 @@ file is closed, it is not reported to the program.
 | a read with nothing left | `EndOfFile` |
 | a read whose text does not fit in memory (what it read is lost) | `OutOfMemory` |
 | `readbytes(n)` with `n <= 0` | `InvalidArgument` |
-| `write` to a file not open for writing (`stdin()`, a `"r"` file) | `InvalidArgument` |
-| a read of a directory opened with `"r"` | `IsADirectory` |
+| `write` to a file not open for writing (`stdin()`, a file opened with `Mode::Read`) | `InvalidArgument` |
+| a read of a directory opened with `Mode::Read` | `IsADirectory` |
 | a read after a write whose data cannot be written out (a full disk) | the code of its `errno` (`NoSpace`, ...) |
 | any other failure | the code of its `errno` ([`Code`](error.md#code)) |
