@@ -807,7 +807,12 @@ void Sema::reportUndefinedSuperclass(const std::string &super,
     const TypeAliasInfo &info = *infoP;
     const ast::Type *def =
         info.Decl ? info.Decl->getDefinition() : info.Canonical;
-    if (info.Decl && info.Decl->isGeneric())
+    if (std::string spelled, plain; aliasForm(info, spelled, plain))
+      // (`type SN = shared Node;`: a class extends the class, whatever
+      // form a place holds it in.)
+      error(loc, head + "is type '" + super + "', which is '" + spelled +
+                     "': a superclass names the class ('extn " + plain + "')");
+    else if (info.Decl && info.Decl->isGeneric())
       error(loc, head + "is generic type '" + super + "', not a class");
     else if (def && ast::isa<ast::GenericType>(def))
       error(loc, head + "is type '" + super + "', which is '" +
@@ -955,7 +960,7 @@ ast::MethodDecl *Sema::declareMethod(ast::FuncDecl *method, ast::Type *owner,
     if (ast::Qualifier q = takeQualifier(); !q.isUnique()) {
       if (!checkBorrowQualifier(q, method->getResultMode(),
                                 "the result of '" + method->getName() + "'",
-                                method->getLocation()))
+                                method->getLocation(), retTy))
         return nullptr;
       method->setResultQual(q);
     }
@@ -991,7 +996,7 @@ ast::MethodDecl *Sema::declareMethod(ast::FuncDecl *method, ast::Type *owner,
       return nullptr;
     if (ast::Qualifier q = takeQualifier(); !q.isUnique()) {
       if (!checkBorrowQualifier(q, p.Mode, "parameter '" + p.getName() + "'",
-                                p.Loc))
+                                p.Loc, pty))
         return nullptr;
       p.Qual = q;
     }

@@ -6,14 +6,17 @@
 // an enum's path, an `impl` block, a superclass), and messages spell the
 // definition.  A generic `type` is its definition with each use's arguments
 // put in, its bounds checked at the declaration and at each use.  A
-// definition carries no qualifier at its top, names no `type` that names it
+// definition may carry a form at its top (`shared`, `atomic shared`, `mutex`,
+// `atomic`), never the writes or a borrow; it names no `type` that names it
 // back and uses each of its parameters; an `is` list is a checked claim.  A
 // `type` joined with `|` is an error set, whose members are error types.
 
 #include "TestUtils.h"
 #include <gtest/gtest.h>
 
+#include <sstream>
 #include <string>
+#include <vector>
 
 using namespace paykan::test;
 
@@ -34,6 +37,21 @@ void expectErrors(const SemaResult &r, unsigned n) {
 void expectOk(const SemaResult &r) {
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
   EXPECT_EQ(r.ErrorCount, 0u) << r.Diagnostics;
+}
+
+/// The errors and warnings of @p r, each from its line and column on (the
+/// file's name left out).
+std::vector<std::string> diagnosticLines(const SemaResult &r) {
+  std::vector<std::string> lines;
+  std::istringstream in(r.Diagnostics);
+  for (std::string line; std::getline(in, line);) {
+    if (line.find(": error: ") == std::string::npos &&
+        line.find(": warning: ") == std::string::npos)
+      continue;
+    const size_t at = line.find(".pkn:");
+    lines.push_back(at == std::string::npos ? line : line.substr(at + 4));
+  }
+  return lines;
 }
 
 } // namespace
@@ -110,7 +128,7 @@ TEST(TypeDecl, DeclarationErrors) {
 type A = B?;
 type B = (A, int);
 type S = S;
-type Q = shared Node;
+type Q = mutable Node;
 type U<T> = int;
 type int = Str;
 type Fd = int;
@@ -120,8 +138,8 @@ fn main() -> int { return 0; }
   expectAll(r, {"'A' names itself through 'B': a 'type' is its definition; "
                 "recursion goes through a struct or a class",
                 "'S' names itself: a 'type' is its definition",
-                "type 'Q' carries no qualifier: write 'type Q = Node;', and "
-                "'shared Q' where the qualifier is wanted",
+                "type 'Q' carries no writes at its top: write 'type Q = "
+                "Node;', and 'mutable Q' where the writes are wanted",
                 "type parameter 'T' of type 'U' is not used in its definition "
                 "'int': a 'type' is its definition, so the parameter would "
                 "mean nothing",
@@ -210,31 +228,37 @@ fn main() -> int {
   return opt(s) + opt(m);
 }
 )"));
-  // A result takes a qualifier on its value only: written, it is the
-  // top-level error, with the result written out as the advice.
+  // A result's form is on its value, as written (`shared Node ! E`); its
+  // writes are not, and the result is written out where they are wanted.
   auto r = semaCheck(R"(import ::error as err;
+class Node { v: int; }
+type R<X> = X ! err::Status;
+type R2 = shared mutable Node ! err::Status;
+type W<X> = R<mutable X>;
+fn g(n: shared mutable Node) -> R<mutable Node> { return n; }
+fn main() -> int { return 0; }
+)");
+  expectAll(r, {"type 'R2' carries no writes at its top: write 'type R2 = "
+                "shared Node ! Status;', and the result with 'mutable' on its "
+                "value where the writes are wanted ('shared mutable Node ! "
+                "Status')",
+                "type 'W' carries no writes at its top: write 'type W<X> = "
+                "R<X>;', and the result with 'mutable' on its value where the "
+                "writes are wanted",
+                "type 'R<mutable Node>' carries no writes at its top: write "
+                "'mutable Node ! Status' where the writes are wanted"});
+  expectErrors(r, 3);
+  expectOk(semaCheck(R"(import ::error as err;
 class Node { v: int; }
 type R<X> = X ! err::Status;
 type R2 = shared Node ! err::Status;
 type W<X> = R<shared X>;
 fn g(n: shared Node) -> R<shared Node> { return n; }
-fn main() -> int { return 0; }
-)");
-  expectAll(r, {"type 'R2' carries no qualifier: write 'type R2 = Node ! "
-                "Status;', and the result with 'shared' on its value where "
-                "the qualifier is wanted ('shared Node ! Status')",
-                "type 'W' carries no qualifier: write 'type W<X> = R<X>;', "
-                "and the result with 'shared' on its value where the "
-                "qualifier is wanted",
-                "type 'R<shared Node>' carries no qualifier: write 'shared "
-                "Node ! Status' where the qualifier is wanted"});
-  expectErrors(r, 3);
-  expectOk(semaCheck(R"(import ::error as err;
-class Node { v: int; }
-type R<X> = X ! err::Status;
-type R2 = Node ! err::Status;
-type W<X> = R<X>;
-fn g(n: shared Node) -> shared Node ! err::Status { return n; }
+fn h(n: shared Node) -> R2 { return n; }
+fn k(n: shared mutable Node) -> mutable R2 { return n; }
+fn mutableNode(n: shared mutable Node) -> mutable Node ! err::Status {
+  return Node(n.v);
+}
 fn main() -> int {
   let s: shared Node = Node(1);
   match g(s) {
@@ -245,6 +269,7 @@ fn main() -> int {
     }
     ! e: err::Status { }
   }
+  let w: W<Node> = h(s);
   return 1;
 }
 )"));
@@ -291,72 +316,453 @@ fn main() -> int {
 )"));
 }
 
-// A qualifier at a definition's top, written there or put there by a use's
-// argument, is the `type`'s own: an error, at the declaration or the use.
-TEST(TypeDecl, QualifierAtTheTop) {
-  auto r = semaCheck(R"(class Node { v: int; }
-type Id<T> = T;
-type Id2<T> = Id<T>;
-type M = mutable (int, int);
-type A = atomic int;
-type G<T> = shared T;
-type Opt<X> = X?;
+// An alias may carry a form at its top (how the object is held): `shared`,
+// `atomic shared`, `mutex` or `atomic`, on the value of an optional or a
+// result too, written there or put there by a use's argument.  It means its
+// written expansion in every place.
+TEST(TypeDecl, AFormAtTheTop) {
+  expectOk(semaCheck(R"(import ::error as err;
+import ::collections as cl;
+class Node { id: int; }
+class Holder { s: SN; m: M; c: C; a: AS; o: OS; }
+type SN = shared Node;
+type AS = atomic shared Node;
+type M = mutex Node;
+type C = atomic int;
+type A3 = atomic int[3];
+type OS = shared Node?;
+type RS = shared Node ! err::Status;
+type S<X> = shared X;
+type Id<X> = X;
 type W<X> = Id<shared X>;
-type W2 = Opt<shared Node>;
+fn keep(s: SN) -> SN { return s; }
+fn mk(n: shared Node) -> RS { return n; }
+fn mk2(n: shared mutable Node) -> mutable RS { return n; }
+fn apply(f: (SN) -> int, s: SN) -> int => f(s);
+fn ident<T is Copyable>(x: T) -> T { let y: Id<T> = x; return y; }
 fn main() -> int {
-  let o: Opt<shared Node> = Node(2);
-  let n: Id<shared Node> = Node(1);
-  let j: Id<mutable Node> = Node(3);
-  let w: Id<atomic int> = 3;
-  let x: Id2<shared Node> = Node(1);
-  let y: (Id<shared Node>, int) = (Node(1), 2);
+  let s: SN = Node(1);
+  s2 = keep(s);
+  let h = Holder(s, Node(2), 3, Node(4), None);
+  let pair: (Str, SN) = ("a", s);
+  let xs: SN[2] = [s, s2];
+  l = cl::List<SN>();
+  l.push(s);
+  let o: OS = s;
+  let g: S<Node> = Node(5);
+  let i: Id<shared Node> = g;
+  let w: W<Node> = i;
+  let k = ident(w);
+  let n = apply(fn(x: SN) -> int => x.id, s);
+  a3: A3 = [1, 2, 3];
+  a3[0] += 1;
+  total = 0;
+  match mk(s) {
+    v: shared Node { total += v.id; }
+    ! e: err::Status { }
+  }
+  match mk2(Node(6)) {
+    v: shared mutable Node { v.id += 1; total += v.id; }
+    ! e: err::Status { }
+  }
+  match o { p: shared Node { total += p.id; } None { } }
+  h.c += 1;
+  return total + pair.1.id + xs[1].id + l.get(0).id + k.id + n + a3[0] + h.c;
+}
+)"));
+  // A form that is an error where it is written out is the same error
+  // through the alias, once, at the declaration (or a generic one's use).
+  auto r = semaCheck(R"(class Node { id: int; }
+struct Point { x: int; }
+type SP = shared Point;
+type SI = shared int;
+type MI = mutex int;
+type AN = atomic Node;
+type ASI = atomic shared int;
+type C = atomic int;
+type M = mutex Node;
+type AS = atomic shared Node;
+type S<X> = shared X;
+struct Q { c: C; }
+fn f(a: S<int>) { }
+fn main() -> int {
+  let xs: M[2] = [Node(1), Node(2)];
+  let ys: AS[2] = [Node(1), Node(2)];
+  let o: C? = None;
+  let a: C[3] = [0; 3];
   return 0;
 }
 )");
-  expectAll(r, {"'mutable' applies to objects; '(int, int)' is a value",
-                "type 'A' carries no qualifier: write 'type A = int;', and "
-                "'atomic A' where the qualifier is wanted",
-                "type 'G' carries no qualifier: write 'type G<T> = T;', and "
-                "'shared G<...>' where the qualifier is wanted",
-                "type 'Id<shared Node>' carries no qualifier: write 'shared "
-                "Id<Node>' where the qualifier is wanted",
-                "type 'Id<mutable Node>' carries no qualifier: write 'mutable "
-                "Id<Node>' where the qualifier is wanted",
-                "type 'Id<atomic int>' carries no qualifier: write 'atomic "
-                "Id<int>' where the qualifier is wanted",
-                "type 'Id2<shared Node>' carries no qualifier: write 'shared "
-                "Id2<Node>' where the qualifier is wanted",
-                "type 'Opt<shared Node>' carries no qualifier: write 'shared "
-                "Opt<Node>' where the qualifier is wanted",
-                "type 'W' carries no qualifier: write 'type W<X> = Id<X>;', "
-                "and 'shared W<...>' where the qualifier is wanted",
-                "type 'W2' carries no qualifier: write 'type W2 = Opt<Node>;', "
-                "and 'shared W2' where the qualifier is wanted"});
+  expectAll(
+      r, {":3:1: error: 'shared' qualifies a reference; 'Point' is a value",
+          ":4:1: error: 'shared' qualifies a reference; 'int' is a value",
+          ":5:1: error: 'mutex' holds an object for now, not 'int'",
+          ":6:1: error: 'atomic' holds a number, a 'bool', a 'char' or a "
+          "fixed array of them, not 'Node'",
+          ":7:1: error: 'atomic shared' qualifies a reference; 'int' is a "
+          "value",
+          ":12:12: error: field 'c' in struct 'Q' has type 'atomic int': a "
+          "struct cannot hold an 'atomic' field yet",
+          ":13:6: error: 'shared' qualifies a reference; 'int' is a value",
+          ":15:3: error: 'mutex' holds an object for now, not 'Node[2]'",
+          ":16:3: error: 'atomic shared' qualifies a reference; 'Node[2]' is "
+          "a value",
+          ":17:3: error: 'atomic' holds a number, a 'bool', a 'char' or a "
+          "fixed array of them, not 'int?'",
+          ":18:3: error: variable 'a' has type 'C[3]', an array of cells "
+          "('atomic int'), which is not supported yet: one cell holds an "
+          "array written out ('atomic int[3]')"});
   expectErrors(r, 11);
-  // The advice, applied.
-  expectOk(semaCheck(R"(class Node { v: int; }
-type Id<T> = T;
-type Id2<T> = Id<T>;
-type M = (int, int);
-type Opt<X> = X?;
-type W<X> = Id<X>;
-type W2 = Opt<Node>;
+}
+
+// An alias carries no writes at its top: `mutable T` and `shared mutable T`
+// there, written or put there by a use's argument, are errors, and the
+// advice (`mutable` where the alias is used) compiles.
+TEST(TypeDecl, NoWritesAtTheTop) {
+  auto r = semaCheck(R"(import ::error as err;
+class Node { id: int; }
+type MU = mutable Node;
+type SM = shared mutable Node;
+type OM = mutable Node?;
+type RSM = shared mutable Node ! err::Status;
+type G<X> = mutable X;
+type GS<X> = shared mutable X;
+type Id<X> = X;
+type W<X> = Id<mutable X>;
+type S<X> = shared X;
+fn f(a: Id<mutable Node>) { }
 fn main() -> int {
-  let o: shared Opt<Node> = Node(2);
-  let o2 = o;
-  let v: shared W<Node> = Node(5);
-  let v2 = v;
-  let v3: shared W2 = Node(6);
-  let v4 = v3;
-  let n: shared Id<Node> = Node(1);
-  let m = n;
-  let j: mutable Id<Node> = Node(3);
-  j.v = 4;
-  let w: atomic Id<int> = 3;
-  let x: shared Id2<Node> = Node(1);
-  let y: (shared Id<Node>, int) = (Node(1), 2);
-  let t: M = (1, 2);
-  return m.v + j.v + x.v + y.0.v + t.0;
+  let b: Id<shared mutable Node> = Node(1);
+  let c: S<mutable Node> = Node(2);
+  return 0;
+}
+)");
+  expectAll(r, {"type 'MU' carries no writes at its top: write 'type MU = "
+                "Node;', and 'mutable MU' where the writes are wanted",
+                "type 'SM' carries no writes at its top: write 'type SM = "
+                "shared Node;', and 'mutable SM' where the writes are wanted",
+                "type 'OM' carries no writes at its top: write 'type OM = "
+                "Node?;', and 'mutable OM' where the writes are wanted",
+                "type 'RSM' carries no writes at its top: write 'type RSM = "
+                "shared Node ! Status;', and the result with 'mutable' on its "
+                "value where the writes are wanted ('shared mutable Node ! "
+                "Status')",
+                "type 'G' carries no writes at its top: write 'type G<X> = "
+                "X;', and 'mutable G<...>' where the writes are wanted",
+                "type 'GS' carries no writes at its top: write 'type GS<X> = "
+                "shared X;', and 'mutable GS<...>' where the writes are "
+                "wanted",
+                "type 'W' carries no writes at its top: write 'type W<X> = "
+                "Id<X>;', and 'mutable W<...>' where the writes are wanted",
+                "type 'Id<mutable Node>' carries no writes at its top: write "
+                "'mutable Id<Node>' where the writes are wanted",
+                "type 'Id<shared mutable Node>' carries no writes at its top: "
+                "write 'mutable Id<shared Node>' where the writes are wanted",
+                "type 'S<mutable Node>' carries no writes at its top: write "
+                "'mutable S<Node>' where the writes are wanted"});
+  expectErrors(r, 10);
+  // The advice, applied.
+  expectOk(semaCheck(R"(import ::error as err;
+class Node { id: int; }
+type MU = Node;
+type SM = shared Node;
+type OM = Node?;
+type RSM = shared Node ! err::Status;
+type G<X> = X;
+type GS<X> = shared X;
+type Id<X> = X;
+type W<X> = Id<X>;
+type S<X> = shared X;
+fn mk(n: shared mutable Node) -> mutable RSM { return n; }
+fn main() -> int {
+  a: mutable MU = Node(1);
+  a.id = 2;
+  b: mutable SM = Node(3);
+  let b2 = b;
+  b2.id = 4;
+  o: mutable OM = Node(5);
+  g: mutable G<Node> = Node(6);
+  g.id = 7;
+  gs: mutable GS<Node> = Node(8);
+  gs.id = 9;
+  w: mutable W<Node> = Node(10);
+  w.id = 11;
+  i: mutable Id<Node> = Node(12);
+  i.id = 13;
+  j: mutable Id<shared Node> = Node(14);
+  let j2 = j;
+  j2.id = 15;
+  s: mutable S<Node> = Node(16);
+  s.id = 17;
+  match mk(b) {
+    v: shared mutable Node { v.id = 18; }
+    ! e: err::Status { }
+  }
+  return a.id + b.id + g.id + gs.id + w.id + i.id + j.id + s.id;
+}
+)"));
+}
+
+// At a use, `mutable` adds the writes to an alias's form where the written
+// combination takes them (`mutable SN` is `shared mutable Node`); any other
+// qualifier on a form is a second one.  A `view` takes every form, so
+// `view SN` is `view Node`; an `inout` takes none.
+TEST(TypeDecl, AFormCombinedAtAUse) {
+  auto r = semaCheck(R"(class Node { id: int; }
+type SN = shared Node;
+type AS = atomic shared Node;
+type M = mutex Node;
+type C = atomic int;
+fn f1(a: shared SN) { }
+fn f2(a: mutable M) { }
+fn f3(a: mutable AS) { }
+fn f4(a: mutable C) { }
+fn f5(a: atomic SN) { }
+fn f6(a: inout SN) { }
+fn f7(a: mutex SN) { }
+fn f8(a: atomic shared SN) { }
+fn f9(a: shared mutable SN) { }
+fn f10(a: atomic C) { }
+fn f11(a: view M) { }
+fn f12(a: view AS) { }
+fn main() -> int { return 0; }
+)");
+  expectAll(
+      r,
+      {":6:7: error: a type takes one qualifier: 'shared SN' puts 'shared' on "
+       "'shared Node'",
+       ":7:7: error: 'mutable M' would be 'mutex mutable Node': 'mutex "
+       "mutable' is spelled 'mutex': a mutex is mutable already",
+       ":8:7: error: 'mutable AS' would be 'atomic shared mutable Node': "
+       "'atomic shared mutable T' would be written from several threads with "
+       "no lock",
+       ":9:7: error: 'mutable C' would be 'mutable atomic int': an 'atomic' "
+       "cell takes no 'mutable'",
+       ":10:7: error: a type takes one qualifier: 'atomic SN' puts 'atomic' "
+       "on 'shared Node'",
+       ":11:7: error: parameter 'a' is 'inout shared Node', a form its type "
+       "gives: a borrow carries no qualifier; a 'view' takes every form of "
+       "the object (read-only through it) and an 'inout' a 'mutable' or "
+       "'shared mutable' one; write 'inout Node'",
+       ":12:7: error: a type takes one qualifier: 'mutex SN' puts 'mutex' on "
+       "'shared Node'",
+       ":13:7: error: a type takes one qualifier: 'atomic shared SN' puts "
+       "'atomic shared' on 'shared Node'",
+       ":14:7: error: a type takes one qualifier: 'shared mutable SN' puts "
+       "'shared mutable' on 'shared Node'",
+       ":15:8: error: a type takes one qualifier: 'atomic C' puts 'atomic' on "
+       "'atomic int'",
+       ":16:8: error: parameter 'a' is 'view mutex Node', a form its type "
+       "gives: a borrow carries no qualifier",
+       ":17:8: error: parameter 'a' is 'view atomic shared Node', a form its "
+       "type gives"});
+  expectErrors(r, 12);
+  // `mutable SN`, `view SN` and the advice for `inout SN`, applied.
+  expectOk(semaCheck(R"(class Node { id: int; }
+type SN = shared Node;
+type Id<X> = X;
+fn show(n: view SN) -> int => n.id;
+fn grow(n: inout Node) { n.id += 1; }
+fn main() -> int {
+  let s: SN = Node(1);
+  t: mutable SN = Node(2);
+  t.id = 5;
+  let t2 = t;
+  grow(t);
+  k: mutable Id<shared Node> = Node(6);
+  let k2 = k;
+  k2.id = 7;
+  return show(s) + show(t) + show(Node(8)) + k.id + t2.id - 28;
+}
+)"));
+}
+
+// The concurrency checks see an alias's form as written: a `mutex` alias is
+// locked, an `atomic` one changes by its operations and copies as a handle,
+// an `atomic shared` one is frozen, and the send check and `parallel for`
+// see each.  The program with the aliases and the one with them written
+// out give the same diagnostics.
+TEST(TypeDecl, AFormInConcurrency) {
+  expectOk(semaCheck(
+      R"(class Node { id: int; view fn get() -> int { return self.id; } }
+class Holder { lockNode: M; hits: C; frozen: AS; }
+type M = mutex Node;
+type C = atomic int;
+type AS = atomic shared Node;
+type A3 = atomic int[3];
+fn bump(m: M) { lock m as n: inout { n.id += 1; } }
+fn tick(c: C, by: int) { c += by; }
+fn fresh(v: int) -> C { return v; }
+fn read(a: AS) -> int { return a.id + a.get(); }
+async fn sum(a: AS) -> int { return a.id; }
+fn total(a: A3) -> int { return a[0] + a[1] + a[2]; }
+fn main() -> int {
+  let m: M = Node(1);
+  bump(m);
+  let h = Holder(Node(2), 0, Node(3));
+  lock h.lockNode as n: inout { n.id = 5; }
+  h.hits += 2;
+  c: C = 5;
+  c += 1;
+  expected = 6;
+  let swapped = c.compareExchange(expected, 9);
+  let old = c.exchange(10);
+  d = c;
+  d += 1;
+  tick(c, 2);
+  k = fresh(3);
+  k += 1;
+  let a: AS = Node(7);
+  let t = sum(a);
+  hits: A3 = [0; 3];
+  parallel for i in 0..30 { hits[i % 3] += 1; lock m as n: inout { n.id += i; } }
+  n = 0;
+  lock m as v: view { n = v.id; }
+  return await t + c + d + old + k + read(a) + total(hits) + n + (if swapped then 1 else 0);
+}
+)"));
+  const char *withAliases =
+      R"(class Node { id: int; fn tick() { self.id += 1; } }
+type M = mutex Node;
+type C = atomic int;
+type AS = atomic shared Node;
+type SN = shared Node;
+async fn give() -> SN { return Node(1); }
+async fn take(s: SN) -> int { return s.id; }
+fn show(n: view Node) -> int { return n.id; }
+fn grow(n: inout Node) { n.id = 2; }
+fn main() -> int {
+  let m: M = Node(1);
+  let x = m.id;
+  show(m);
+  lock m as n: view { n.id = 3; }
+  let a: AS = Node(2);
+  a.id = 4;
+  a.tick();
+  grow(a);
+  let c: C = 1;
+  c += 1;
+  let w = c.exchange(2);
+  d: C = 0;
+  d *= 2;
+  s: SN = Node(3);
+  let t = take(s);
+  parallel for i in 0..2 { let k = s.id; }
+  return 0;
+}
+)";
+  const char *writtenOut =
+      R"(class Node { id: int; fn tick() { self.id += 1; } }
+type M = mutex Node;
+type C = atomic int;
+type AS = atomic shared Node;
+type SN = shared Node;
+async fn give() -> shared Node { return Node(1); }
+async fn take(s: shared Node) -> int { return s.id; }
+fn show(n: view Node) -> int { return n.id; }
+fn grow(n: inout Node) { n.id = 2; }
+fn main() -> int {
+  let m: mutex Node = Node(1);
+  let x = m.id;
+  show(m);
+  lock m as n: view { n.id = 3; }
+  let a: atomic shared Node = Node(2);
+  a.id = 4;
+  a.tick();
+  grow(a);
+  let c: atomic int = 1;
+  c += 1;
+  let w = c.exchange(2);
+  d: atomic int = 0;
+  d *= 2;
+  s: shared Node = Node(3);
+  let t = take(s);
+  parallel for i in 0..2 { let k = s.id; }
+  return 0;
+}
+)";
+  auto r = semaCheck(withAliases);
+  expectAll(
+      r, {":6:1: error: the result of 'async fn' 'give' (a 'shared Node') "
+          "cannot cross to the task's awaiter",
+          ":12:11: error: 'm' is a 'mutex Node': reach its contents in 'lock "
+          "m as c: view { }' (or 'inout')",
+          ":13:8: error: 'm' is a 'mutex Node': a cell's contents are reached "
+          "in a 'lock' block",
+          ":14:23: error: 'n' is a 'view' local; cannot assign to its field "
+          "'id'",
+          ":16:3: error: 'a' is frozen (an 'atomic shared Node'); cannot "
+          "assign to its field 'id'",
+          ":17:3: error: 'a' is frozen (an 'atomic shared Node'); 'tick' is "
+          "not a 'view fn'",
+          ":18:8: error: 'a' is declared with 'let' and cannot be passed to "
+          "'inout' parameter 'n'",
+          ":20:3: error: 'c' is declared with 'let' and cannot be reassigned",
+          ":21:11: error: 'c' is declared with 'let' and cannot be changed by "
+          "'exchange'",
+          ":23:3: error: 'd' is 'atomic': this operator reads and writes it "
+          "separately",
+          ":25:16: error: 's' is 'shared Node': it never crosses to a task",
+          ":26:36: error: 's' (a 'Node') cannot be used in a 'parallel for' "
+          "body"});
+  expectErrors(r, 12);
+  EXPECT_EQ(diagnosticLines(r), diagnosticLines(semaCheck(writtenOut)));
+}
+
+// A call, a path, an `impl` block and a superclass name a class, which an
+// alias with a form is not: each is an error that names the class, and the
+// advice compiles.  An error set's member is an error type, with no form.
+TEST(TypeDecl, AFormIsNoClass) {
+  auto r = semaCheck(R"(class Node { id: int; }
+impl Node { static fn make() -> Node => Node(0); }
+class Bad is Raisable { n: int; }
+impl Bad { view fn message() -> Str => "bad"; }
+type SN = shared Node;
+type S<X> = shared X;
+type SB = shared Bad;
+type E = SB | Bad;
+impl SN { fn more() -> int => 1; }
+class D extn SN { k: int; }
+fn f() -> int ! SB { return 1; }
+fn main() -> int {
+  let a = SN(1);
+  let b = SN::make();
+  let c = S<Node>(2);
+  return 0;
+}
+)");
+  expectAll(r, {":8:10: error: 'SB' in error set 'E' is 'shared Bad', which "
+                "carries a qualifier: a member is an error type, without one "
+                "(write 'Bad')",
+                ":9:1: error: 'impl' for type 'SN', which is 'shared Node': an "
+                "'impl' block names the class or the struct ('impl Node')",
+                ":10:1: error: superclass 'SN' of class 'D' is type 'SN', "
+                "which is 'shared Node': a superclass names the class ('extn "
+                "Node')",
+                ":11:17: error: 'SB' in 'int ! SB' is 'shared Bad', which "
+                "carries a qualifier",
+                ":13:11: error: 'SN' is 'shared Node': construct 'Node(...)' "
+                "and give it to a place of type 'SN'",
+                ":14:11: error: 'SN::make' names type 'SN', which is 'shared "
+                "Node': a path names the enum, the class or the struct "
+                "('Node::make')",
+                ":15:11: error: 'S<Node>' is 'shared Node': construct "
+                "'Node(...)' and give it to a place of type 'S<Node>'"});
+  expectErrors(r, 7);
+  expectOk(semaCheck(R"(class Node { id: int; }
+impl Node { static fn make() -> Node => Node(0); }
+class Bad is Raisable { n: int; }
+impl Bad { view fn message() -> Str => "bad"; }
+type SN = shared Node;
+type S<X> = shared X;
+impl Node { fn more() -> int => 1; }
+class D extn Node { k: int; }
+fn f() -> int ! Bad { return 1; }
+fn main() -> int {
+  let a: SN = Node(1);
+  let b: SN = Node::make();
+  let c: S<Node> = Node(2);
+  return a.id + b.id + c.id - 3;
 }
 )"));
 }
@@ -709,6 +1115,70 @@ fn main() -> int { return 0; }
   expectAll(r, {"struct 'List<int>' is not 'Copyable'", "(claimed by type 'G')",
                 "type '(int) -> int' is not 'Showable' (claimed by type 'H')"});
   expectErrors(r, 2);
+}
+
+// A module's alias with a form is the local one: its form comes with it,
+// combines at a use as written, and is checked by the concurrency rules.
+TEST(TypeDecl, AFormAcrossModules) {
+  const char *lib = R"(import ::error as err;
+class Node { id: int; }
+type SN = shared Node;
+type AS = atomic shared Node;
+type M = mutex Node;
+type C = atomic int;
+type OS = shared Node?;
+type RS = shared Node ! err::Status;
+type S<X> = shared X;
+fn mk(n: shared Node) -> RS { return n; }
+)";
+  expectOk(semaCheckBeside({{"m.pkn", lib}}, R"(import m;
+import ::error as err;
+fn bump(l: m::M) { lock l as n: inout { n.id += 1; } }
+fn main() -> int {
+  let s: m::SN = m::Node(1);
+  let s2 = s;
+  t: mutable m::SN = m::Node(2);
+  t.id = 3;
+  let a: m::AS = m::Node(4);
+  let l: m::M = m::Node(5);
+  bump(l);
+  c: m::C = 6;
+  c += 1;
+  d = c;
+  d += 1;
+  let o: m::OS = s;
+  let g: m::S<m::Node> = s;
+  let r: m::RS = m::mk(s);
+  total = 0;
+  match r {
+    v: shared m::Node { total += v.id; }
+    ! e: err::Status { }
+  }
+  return total + s2.id + t.id + a.id + c + d + g.id;
+}
+)"));
+  auto r = semaCheckBeside({{"m.pkn", lib}}, R"(import m;
+fn f1(a: mutable m::M) { }
+fn f2(a: shared m::SN) { }
+fn f3(a: inout m::SN) { }
+fn f4(a: m::S<int>) { }
+fn main() -> int {
+  let a: m::AS = m::Node(4);
+  a.id = 5;
+  let b = m::SN(1);
+  return 0;
+}
+)");
+  expectAll(r, {"'mutable m::M' would be 'mutex mutable Node': 'mutex mutable' "
+                "is spelled 'mutex'",
+                "a type takes one qualifier: 'shared m::SN' puts 'shared' on "
+                "'shared Node'",
+                "parameter 'a' is 'inout shared Node', a form its type gives",
+                "'shared' qualifies a reference; 'int' is a value",
+                "'a' is frozen (an 'atomic shared Node'); cannot assign to its "
+                "field 'id'",
+                "construct 'Node(...)' and give it to a place of type"});
+  expectErrors(r, 6);
 }
 
 // A `type` joined with `|` is an error set: each member is an error type,

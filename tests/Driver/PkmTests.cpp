@@ -1932,6 +1932,131 @@ TEST(Pkm, ViewFnAcrossModules) {
   fs::remove_all(dir);
 }
 
+namespace {
+
+/// @p pir without its first line, the module's name.
+std::string pirBody(const std::string &pir) {
+  const size_t eol = pir.find('\n');
+  return eol == std::string::npos ? "" : pir.substr(eol + 1);
+}
+
+} // namespace
+
+// A module's alias with a form at its top (docs/language/21-types.md) is
+// in its `.pkm` with the form (a generic one in its templates): from the
+// source, the cache entry and a prebuilt file, the importer's program is
+// the one with the aliases written out, and the combinations and the
+// concurrency checks see the form.
+TEST(Pkm, AFormAcrossModules) {
+  REQUIRE_BACKEND();
+  auto dir =
+      fs::temp_directory_path() / ("pkm_forms_" + std::to_string(getpid()));
+  fs::remove_all(dir);
+  writeFile(dir / "m.pkn",
+            "import ::error as err;\n"
+            "class Node { id: int; }\n"
+            "type SN = shared Node;\n"
+            "type AS = atomic shared Node;\n"
+            "type M = mutex Node;\n"
+            "type C = atomic int;\n"
+            "type OS = shared Node?;\n"
+            "type RS = shared Node ! err::Status;\n"
+            "type S<X> = shared X;\n"
+            "fn mk(n: SN) -> RS { return n; }\n"
+            "fn bump(l: M) { lock l as n: inout { n.id += 1; } }\n"
+            "fn tick(c: C) { c += 1; }\n");
+  const std::string body = "  total = 0;\n"
+                           "  match r {\n"
+                           "    v: shared m::Node { total += v.id; }\n"
+                           "    ! e: err::Status { }\n"
+                           "  }\n"
+                           "  lock l as n: view { total += n.id; }\n"
+                           "  io::println(Str(total) + \" \" + Str(s.id + a.id)"
+                           " + \" \" + Str(c));\n"
+                           "  return 0;\n}\n";
+  writeFile(dir / "main.pkn", "import ::io;\nimport ::error as err;\n"
+                              "import m;\n"
+                              "fn main() -> int {\n"
+                              "  let s: m::SN = m::Node(1);\n"
+                              "  t: mutable m::SN = m::Node(2);\n"
+                              "  t.id = 3;\n"
+                              "  let a: m::AS = m::Node(4);\n"
+                              "  let l: m::M = m::Node(5);\n"
+                              "  m::bump(l);\n"
+                              "  c: m::C = 6;\n"
+                              "  m::tick(c);\n"
+                              "  let o: m::OS = s;\n"
+                              "  let g: m::S<m::Node> = s;\n"
+                              "  let r: m::RS = m::mk(g);\n" +
+                                  body);
+  writeFile(dir / "w.pkn",
+            "import ::io;\nimport ::error as err;\n"
+            "import m;\n"
+            "fn main() -> int {\n"
+            "  let s: shared m::Node = m::Node(1);\n"
+            "  t: shared mutable m::Node = m::Node(2);\n"
+            "  t.id = 3;\n"
+            "  let a: atomic shared m::Node = m::Node(4);\n"
+            "  let l: mutex m::Node = m::Node(5);\n"
+            "  m::bump(l);\n"
+            "  c: atomic int = 6;\n"
+            "  m::tick(c);\n"
+            "  let o: shared m::Node? = s;\n"
+            "  let g: shared m::Node = s;\n"
+            "  let r: shared m::Node ! err::Status = m::mk(g);\n" +
+                body);
+  writeFile(dir / "bad.pkn", "import m;\n"
+                             "fn f(a: mutable m::M) { }\n"
+                             "fn g(a: inout m::SN) { }\n"
+                             "fn main() -> int {\n"
+                             "  let a: m::AS = m::Node(4);\n"
+                             "  a.id = 5;\n"
+                             "  return 0;\n}\n");
+  auto paykan = [&](const std::string &args) {
+    return run("cd " + dir.string() + " && " + paykanCmd() + " " + args);
+  };
+  auto check = [&](const char *how) {
+    SCOPED_TRACE(how);
+    auto ok = paykan("--track-heap main.pkn");
+    ASSERT_EQ(ok.exitCode, 0) << ok.out;
+    EXPECT_TRUE(contains(ok.out, "7 5 7\n")) << ok.out;
+    EXPECT_TRUE(contains(ok.out, "live blocks       : 0")) << ok.out;
+    ASSERT_EQ(paykan("--emit-pir -O0 main.pkn -o a.pir").exitCode, 0);
+    ASSERT_EQ(paykan("--emit-pir -O0 w.pkn -o w.pir").exitCode, 0);
+    EXPECT_EQ(pirBody(slurp(dir / "a.pir")), pirBody(slurp(dir / "w.pir")));
+    auto bad = paykan("--check-only bad.pkn");
+    EXPECT_NE(bad.exitCode, 0);
+    for (const char *e :
+         {"bad.pkn:2:6: error: 'mutable m::M' would be 'mutex mutable Node': "
+          "'mutex mutable' is spelled 'mutex': a mutex is mutable already",
+          "bad.pkn:3:6: error: parameter 'a' is 'inout shared Node', a form "
+          "its type gives",
+          "bad.pkn:6:3: error: 'a' is frozen (an 'atomic shared Node'); "
+          "cannot assign to its field 'id'"})
+      EXPECT_TRUE(contains(bad.out, e)) << e << "\n" << bad.out;
+  };
+  check("from the source");
+  auto cached = paykan("--verbose main.pkn");
+  EXPECT_TRUE(contains(cached.out, "module m: cache .paykan_cache/m.pkm "
+                                   "usable"))
+      << cached.out;
+  check("from the cache entry");
+  ASSERT_EQ(paykan("--emit-pkm m.pkn").exitCode, 0);
+  fs::remove(dir / "m.pkn");
+  fs::remove_all(dir / ".paykan_cache");
+  auto prebuilt = paykan("--verbose main.pkn");
+  EXPECT_TRUE(contains(prebuilt.out, "module m: prebuilt m.pkm usable"))
+      << prebuilt.out;
+  check("from the prebuilt file");
+  auto dump = paykan("pkm dump --section=iface m.pkm");
+  for (const char *t :
+       {"type AS = atomic shared Node", "type C = atomic int",
+        "type M = mutex Node", "type OS = shared Node?",
+        "type RS = shared Node ! Status", "type SN = shared Node"})
+    EXPECT_TRUE(contains(dump.out, t)) << t << "\n" << dump.out;
+  fs::remove_all(dir);
+}
+
 // A module's pure virtual methods are in its `.pkm` (each method's flags
 // byte, bit 4): the importer, without the source, works out which classes
 // are abstract, implements them in a subclass and runs it, and is refused

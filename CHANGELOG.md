@@ -18,10 +18,13 @@ samples/concurrency/README.md.
   = cl::HashMap<K, int>;`) checked at the declaration and at each use. A `type` is its
   definition: `Fd` and `int` are one type, the checks' messages spell the definition, and
   the name stands in for it wherever a type's name is written, a constructor call
-  (`Names()`), an `impl` block and a superclass included. A definition carries no qualifier
-  at its top (one in a part, `cl::List<shared Node>`, is the part's) and names no `type`
-  that names it back, a generic one uses each of its parameters, and an `is` list after it
-  is a checked claim. Members joined with `|` name an error set, `type Lookup = Missing | Denied;` (see
+  (`Names()`), an `impl` block and a superclass included. A definition may carry a form at
+  its top, `shared`, `atomic shared`, `mutex` or `atomic` (`type Guarded = mutex Node;`),
+  which means its definition written out in every place and under the concurrency rules,
+  but never the writes (`mutable`, `shared mutable`: `mutable SN` is written at the use) or
+  a borrow; a qualifier in a part, `cl::List<shared mutable Node>`, is the part's. A
+  definition names no `type` that names it back, a generic one uses each of its
+  parameters, and an `is` list after it is a checked claim. Members joined with `|` name an error set, `type Lookup = Missing | Denied;` (see
   Error results); for now its members are errors and it has no type parameters. `type` is
   contextual, a word only at the start of a top-level declaration. A module exports its
   `type` declarations: a `TYPE` record in the `.pkm` interface, and a generic one in its

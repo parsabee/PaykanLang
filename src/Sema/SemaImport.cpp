@@ -447,6 +447,26 @@ static std::string exportedSpelling(ast::Type *ty) {
   return ast::typeName(ty);
 }
 
+/// @p ty, a result read from an exported name, with the qualifier its value
+/// holds (`Fallible(shared Node, Status)`) taken off into @p form, as Sema
+/// resolves a result written `shared Node ! Status`: its place takes the
+/// form.  @p ty itself for any other type.
+static ast::Type *liftValueForm(ast::ASTContext &ctx, ast::Type *ty,
+                                ast::Qualifier &form) {
+  auto *rt = ast::dyn_cast<ast::FallibleType>(ty);
+  if (!rt)
+    return ty;
+  ast::Type *success = rt->getSuccessType();
+  auto *qt = ast::dyn_cast<ast::QualifiedType>(success);
+  const bool held = qt && !qt->getQualifier().isUnique();
+  if (held)
+    form = qt->getQualifier().form();
+  ast::Type *value =
+      held ? qt->getInnerType() : liftValueForm(ctx, success, form);
+  return value == success ? ty
+                          : ctx.getFallibleType(value, rt->getErrorTypes());
+}
+
 static std::string exportedTypeName(ast::Qualifier q, ast::Type *ty) {
   std::string name = exportedSpelling(ty);
   if (q.isUnique())
@@ -776,8 +796,9 @@ Sema::ModuleInfo Sema::exportModuleInfo(ast::TranslationUnit *tu,
       ex.Members.push_back(exportedSpelling(m));
     info.ExportedErrorSets.push_back(std::move(ex));
   }
-  // Its `type` declarations that are not generic, as their definitions (a
-  // generic one is a template, exportTemplates).
+  // Its `type` declarations that are not generic, as their definitions,
+  // with the form one holds its object in (`shared Node`; a generic one is
+  // a template, exportTemplates).
   for (ast::TypeDecl *td : tu->getTypeDecls()) {
     auto found = TypeAliases.find(td->getName());
     if (td->isGeneric() || found == TypeAliases.end() ||
@@ -786,7 +807,8 @@ Sema::ModuleInfo Sema::exportModuleInfo(ast::TranslationUnit *tu,
         !found->second.Canonical)
       continue;
     info.ExportedTypes.push_back(
-        {td->getName(), exportedSpelling(found->second.Canonical)});
+        {td->getName(),
+         exportedTypeName(found->second.Top.form(), found->second.Canonical)});
   }
   sortModuleInfo(info);
   return info;
@@ -1838,7 +1860,15 @@ bool Sema::injectModule(const ModuleInfo &info, const std::string &qualifier,
   for (const auto &te : info.ExportedTypes) {
     if (!ok || (!hiddenInject && names::isModulePrivateName(te.Name)))
       continue;
-    ast::Type *ty = resolveExportedType(Ctx, te.Definition);
+    ast::Qualifier form;
+    ast::Type *ty = resolveExportedType(Ctx, te.Definition, &form);
+    // A result's form is spelled before it, on its value (`shared Node !
+    // Status`); the `type`'s places take it, as the module's own do.
+    if (ty && form.isUnique() && ast::isa<ast::FallibleType>(ty)) {
+      std::string rest;
+      form = splitExportedQualifier(te.Definition, rest).form();
+      ty = liftValueForm(Ctx, ty, form);
+    }
     if (!ty) {
       error(loc, "module '" + moduleName + "': the definition of type '" +
                      te.Name + "' has unknown type '" + te.Definition + "'");
@@ -1849,6 +1879,7 @@ bool Sema::injectModule(const ModuleInfo &info, const std::string &qualifier,
       TypeAliasInfo &alias = TypeAliases[q + names::kQualSep + te.Name];
       alias.St = TypeAliasInfo::State::Done;
       alias.Canonical = ty;
+      alias.Top = form.form();
     }
   }
   for (auto &fi : info.ExportedFunctions) {

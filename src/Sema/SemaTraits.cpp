@@ -577,15 +577,17 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
       const TypeContext argument(
           context, {" type argument ", n, " of '", gt->getName(), "'"});
       ast::Type *a = gt->getArgs()[i];
+      // (A generic `type`'s argument is checked where it lands.)
+      const PartKind as = isTypeAliasName(gt->getName())
+                              ? PartKind::AliasArgument
+                              : PartKind::TypeArgument;
       if (namesParam(a, params)) {
-        if (!checkBoundArgument(a, params, loc, argument,
-                                PartKind::TypeArgument, none))
+        if (!checkBoundArgument(a, params, loc, argument, as, none))
           return false;
         continue;
       }
       ast::Qualifier q;
-      ast::Type *t =
-          resolveBoundPart(a, loc, argument, PartKind::TypeArgument, none, q);
+      ast::Type *t = resolveBoundPart(a, loc, argument, as, none, q);
       if (!t)
         return false;
       args[i] = Ctx.getQualifiedType(q, t); // as resolveTypeArgument
@@ -615,8 +617,9 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
         // The qualifier written on an object (on a parameter, its own form
         // joins it).
         const auto *qt = ast::dyn_cast<ast::QualifiedType>(p);
+        ast::Qualifier written = qt ? qt->getQualifier() : ast::Qualifier{};
         if (qt && boundShape(qt->getInnerType()) == BoundShape::Object &&
-            !checkBorrowQualifier(qt->getQualifier(), mode, what.str(), loc))
+            !checkBorrowQualifier(written, mode, what.str(), loc))
           return false;
         continue;
       }
@@ -629,7 +632,7 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
         error(loc, what.str() + " cannot have type 'void'");
         return false;
       }
-      if (!checkBorrowQualifier(q, mode, what.str(), loc))
+      if (!checkBorrowQualifier(q, mode, what.str(), loc, t))
         return false;
     }
     const TypeContext result(context, {" result"});

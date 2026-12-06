@@ -521,9 +521,13 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// qualifier, a `view` is read-only already, and an `inout` of an immutable
   /// object could not change it (owner, 2026-11-02).  One a template's type
   /// argument gave (`view T` with T = `shared Node`, Qualifier::FromArgument)
-  /// is the borrowed object's form, and stands (#368).
-  bool checkBorrowQualifier(ast::Qualifier q, ast::ParamMode mode,
-                            const std::string &what, ast::SourceLocation loc);
+  /// is the borrowed object's form, and stands (#368).  One a `type`'s
+  /// definition gave (Qualifier::FromAlias) is the plain type's for a
+  /// `view` of a `shared` form, @p q cleared (`view SN` is `view Node`), and
+  /// an error naming @p ty, the type borrowed, for any other.
+  bool checkBorrowQualifier(ast::Qualifier &q, ast::ParamMode mode,
+                            const std::string &what, ast::SourceLocation loc,
+                            const ast::Type *ty = nullptr);
   /// Error (and false) when @p place is a `mutex`: its contents are reached
   /// only in a `lock` block.
   bool checkNotMutex(const ast::Expr *place, ast::SourceLocation loc);
@@ -1362,6 +1366,10 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
     TypeArgument, // `List<shared Node>`
     Element,      // `(int, shared Node)`, `shared Node[4]`, `shared Node[]`
     FunctionPart, // `(shared Node) -> shared mutable Node`
+    // A generic `type`'s argument, or its definition: any form, checked
+    // where it lands (`Id<mutex Node>` is `mutex Node`, `L<mutex Node>`
+    // for `type L<X> = cl::List<X>;` the type argument's error).
+    AliasArgument,
   };
   /// One part being resolved: its kind, and the qualifier written (or
   /// substituted) on it.
@@ -1403,6 +1411,15 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
                                         ast::SourceLocation loc,
                                         const TypeContext &context,
                                         const TypeFlags &flags);
+  /// The qualifier @p written (on a use of a `type`, @p named as written)
+  /// and @p held, the form the `type` gives (or a cell @p inner, `type C =
+  /// atomic int;`), join to, into @p out: `mutable` after a form adds the
+  /// writes (`mutable SN` is `shared mutable Node`); a form that takes none
+  /// is the error its written spelling is, and any other qualifier a second
+  /// one.  False, having reported it, when they join to none.
+  bool joinAliasForm(ast::Qualifier written, ast::Qualifier held,
+                     ast::Type *inner, ast::Type *named,
+                     ast::SourceLocation loc, ast::Qualifier &out);
   ast::Type *resolveAtomicAnnotation(ast::AtomicType *at,
                                      ast::SourceLocation loc,
                                      const TypeContext &context,
@@ -1446,9 +1463,10 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// A type argument, resolved: its qualifier (#368) on it, as the
   /// canonical QualifiedType a template's substitution holds.
   ast::Type *resolveTypeArgument(ast::Type *ty, ast::SourceLocation loc,
-                                 const TypeContext &context) {
+                                 const TypeContext &context,
+                                 PartKind kind = PartKind::TypeArgument) {
     ast::Qualifier q;
-    ast::Type *t = resolvePart(ty, loc, context, PartKind::TypeArgument, q);
+    ast::Type *t = resolvePart(ty, loc, context, kind, q);
     return t ? Ctx.getQualifiedType(q, t) : nullptr;
   }
   /// The parts being resolved, innermost last.  Those below PartBase are an
@@ -3103,10 +3121,15 @@ private:
     /// A type that is not generic: its definition's canonical type, once
     /// Done.
     ast::Type *Canonical = nullptr;
+    /// A type that is not generic: the form its definition holds the object
+    /// in (`shared`, `atomic shared` or `mutex`: `type SN = shared Node;`),
+    /// which each place that names it takes; else the bare form.
+    ast::Qualifier Top;
     /// A generic one: each instance's canonical type, by its arguments.
     std::map<std::vector<ast::Type *>, ast::Type *> Instances;
-    /// The qualifier an instance's argument puts at its top, by its
-    /// arguments (`Id<shared Node>`'s `shared`), where there is one.
+    /// The qualifier at an instance's top, by its arguments: its
+    /// definition's form (`type S<X> = shared X;`, marked FromAlias), or an
+    /// argument's (`Id<shared Node>`'s `shared`), where there is one.
     std::map<std::vector<ast::Type *>, ast::Qualifier> InstanceTops;
   };
   StringMap<TypeAliasInfo> TypeAliases;
@@ -3163,10 +3186,13 @@ private:
   /// The type a use of the alias @p name stands for: its definition, made
   /// with @p args for a generic one, and resolved as the annotation it
   /// replaces is (@p flags).  A generic one whose definition is its
-  /// parameter (`type Id<X> = X;`) is its argument, qualifier included:
-  /// one a template's type argument gave goes into @p top, for the place to
-  /// take as it takes `T`'s; one written in @p written (the arguments as
-  /// the use writes them) is an error, a `type` carrying no qualifier.
+  /// parameter (`type Id<X> = X;`) is its argument, qualifier included,
+  /// and its own form (`type S<X> = shared X;`) is its top: either goes
+  /// into @p top for the place to take, marked FromArgument when a
+  /// template's type argument gave it (taken as `T`'s is) and FromAlias
+  /// when the definition or a use's written argument did.  Writes that a
+  /// written argument (in @p written, as the use writes them) puts at the
+  /// top are an error (`Id<mutable Node>`: write `mutable Id<Node>`).
   ast::Type *expandTypeAlias(const std::string &name,
                              const std::vector<ast::Type *> *args,
                              ast::SourceLocation loc,
@@ -3191,17 +3217,31 @@ private:
   /// does.
   bool underOptional(const ast::Type *t, const std::string &param,
                      std::unordered_map<std::string, int> &memo, size_t depth);
-  /// @p t without a qualifier written on another generic `type`'s argument
-  /// that it puts at its top (`Id<shared X>` gives `Id<X>`), the qualifier
-  /// spelled in @p qual and @p viaResult set when it lands on a result's
-  /// value; null when @p t has none.
-  ast::Type *withoutLiftedQualifier(ast::Type *t, std::string &qual,
-                                    bool &viaResult);
+  /// @p t without the writes written on another generic `type`'s argument
+  /// that it puts at its top (`Id<mutable X>` gives `Id<X>`, `Id<shared
+  /// mutable X>` gives `Id<shared X>`), @p viaResult set when they land on
+  /// a result's value; null when @p t has none.
+  ast::Type *withoutLiftedWrites(ast::Type *t, bool &viaResult);
+  /// Give the place being resolved form @p q, which a `type`'s definition
+  /// holds its object in (marked Qualifier::FromAlias), as the written form
+  /// is given: false, having reported it, where a part does not take it.
+  bool giveAliasForm(ast::Qualifier q, ast::SourceLocation loc);
+  /// The part frame of a fixed-size array's element being resolved (one
+  /// past PartFrames' last index then), where a `type`'s form other than
+  /// `shared` is the array's (giveAliasForm).
+  size_t AliasArrayFrame = static_cast<size_t>(-1);
+  /// Whether annotation @p t names a `type` (`SN`, `S<Node>`), as written.
+  bool namesTypeAlias(const ast::Type *t) const;
   /// The name an alias that names a class, a struct, an enum or a builtin
   /// type stands for where a type's name is written (a call, a path, an
   /// `impl` block, a superclass), following aliases of aliases: @p name
   /// when it names no alias, "" when the alias is not such a name.
   std::string aliasedName(const std::string &name);
+  /// Whether `type` @p info, not generic, holds its object in a form at its
+  /// top (`type SN = shared Node;`, `type C = atomic int;`): spelled with it
+  /// into @p spelled (`shared Node`) and without into @p plain (`Node`).
+  bool aliasForm(const TypeAliasInfo &info, std::string &spelled,
+                 std::string &plain) const;
   /// The name a call, or a path, gives the type named @p name: another
   /// module's under one of this file's qualifiers for it.
   std::string callableName(const std::string &name) const;

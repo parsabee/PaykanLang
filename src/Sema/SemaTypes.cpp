@@ -12,11 +12,14 @@
 // bounds checked at the declaration (what the definition's own templates
 // ask of a parameter) and at each use.
 //
-// A definition carries no qualifier at its top (`shared`, `mutable`,
-// `atomic`, `mutex`; a borrow is the parser's error), though a part may
-// (`cl::List<shared Node>`), names no `type` that names it back, and uses
-// each of its type parameters.  An `is` list is a claim,
-// checked once what each type implements is known.
+// A definition may carry a form at its top (`shared`, `atomic shared`,
+// `mutex`, `atomic`), which a use puts in the place's qualifier slot as the
+// written form would be (TypeAliasInfo::Top, giveAliasForm, marked
+// FromAlias so that `mutable` joins it: joinAliasForm); it carries no
+// writes there (`mutable`, `shared mutable`; a borrow is the parser's
+// error), though a part may (`cl::List<shared mutable Node>`).  It names
+// no `type` that names it back and uses each of its type parameters.  An
+// `is` list is a claim, checked once what each type implements is known.
 
 #include "Names.h"
 #include "Sema.h"
@@ -135,16 +138,54 @@ const char *claimedKind(const ast::Type *t) {
   return "type";
 }
 
+/// Whether @p q adds the writes: `mutable` or `shared mutable` (a `mutex`
+/// is written in its `lock` blocks, not through the type's name).
+bool addsWrites(ast::Qualifier q) {
+  return q.Mutable && q.Form != ast::QualForm::Mutex;
+}
+
+/// What @p t holds at its top through a result's value (`shared X ! E`
+/// holds `shared X`), where a qualifier on the result goes; @p t itself
+/// when it is no result.
+const ast::Type *valueOf(const ast::Type *t) {
+  while (const auto *rt = t ? ast::dyn_cast<ast::FallibleType>(t) : nullptr)
+    t = rt->getSuccessType();
+  return t;
+}
+
+/// @p t without the writes at its top (`mutable X` is `X`, `shared mutable
+/// X` is `shared X`, through a result's value), as a declaration writes it.
+ast::Type *withoutWrites(ast::ASTContext &ctx, ast::Type *t) {
+  if (auto *rt = ast::dyn_cast<ast::FallibleType>(t)) {
+    auto *bare = ctx.make<ast::FallibleType>(
+        rt->getLocation(), withoutWrites(ctx, rt->getSuccessType()),
+        rt->getErrorTypes());
+    for (const std::string *m : rt->getParamMembers())
+      bare->addParamMember(m);
+    return bare;
+  }
+  auto *qt = ast::dyn_cast<ast::QualifiedType>(t);
+  if (!qt || !qt->getInnerType())
+    return t;
+  ast::Qualifier q = qt->getQualifier();
+  if (!q.Mutable || q.Form == ast::QualForm::Mutex)
+    return t;
+  if (q.Form == ast::QualForm::Unique)
+    return qt->getInnerType();
+  q.Mutable = false;
+  return ctx.make<ast::QualifiedType>(qt->getLocation(), q, qt->getInnerType());
+}
+
 /// The qualifier @p t is written with at its top (`shared Node`, `mutable
 /// (int, int)`, `atomic int`), or null: a qualifier inside a part (a type
 /// argument's, an element's, a parameter's) belongs to that part's type.
 /// `shared Node[2]` is an array of `shared Node`s (the elements'
-/// qualifier), resolved to see.  @p spelled is the qualifier's spelling and
-/// @p inner the type under it.
-const ast::Type *topQualifier(const ast::Type *t, std::string &spelled,
+/// qualifier), resolved to see.  @p q is the qualifier (the bare form for
+/// `atomic`) and @p inner the type under it.
+const ast::Type *topQualifier(const ast::Type *t, ast::Qualifier &q,
                               const ast::Type *&inner) {
   if (const auto *at = ast::dyn_cast<ast::AtomicType>(t)) {
-    spelled = "atomic";
+    q = {};
     inner = at->getInnerType();
     return t;
   }
@@ -158,34 +199,34 @@ const ast::Type *topQualifier(const ast::Type *t, std::string &spelled,
   if (qt->getQualifier().Form == ast::QualForm::Shared && under &&
       (ast::isa<ast::ArrayType>(under) || ast::isa<ast::FixedArrayType>(under)))
     return nullptr;
-  spelled = qt->getQualifier().spelling();
+  q = qt->getQualifier();
   inner = qt->getInnerType();
   return t;
 }
 
-/// The error for `type` @p name written with qualifier @p qual over
-/// @p inner: the definition without it, the qualifier where it is used.
-/// @p params is a generic one's parameter list as it declares it.
-std::string topQualifierError(const std::string &name, const std::string &qual,
-                              const std::string &inner,
-                              const std::string &params = "") {
-  return "type '" + name + "' carries no qualifier: write 'type " + name +
-         params + " = " + inner + ";', and '" + qual + " " + name +
-         (params.empty() ? "" : "<...>") + "' where the qualifier is wanted";
+/// The error for `type` @p name whose definition adds the writes at its
+/// top (`type M = mutable Node;`): the definition without them (@p bare,
+/// its form kept: `shared Node` for `shared mutable Node`), and `mutable`
+/// where it is used.  @p params is a generic one's parameter list as it
+/// declares it.
+std::string topWritesError(const std::string &name, const std::string &bare,
+                           const std::string &params = "") {
+  return "type '" + name + "' carries no writes at its top: write 'type " +
+         name + params + " = " + bare + ";', and 'mutable " + name +
+         (params.empty() ? "" : "<...>") + "' where the writes are wanted";
 }
 
-/// topQualifierError for a definition that is a result: a result takes a
-/// qualifier only on its value, written there (`shared Node ! E`), so the
-/// qualifier goes where the type is used, written out (@p written, the
-/// result so spelled, when it is known).
-std::string resultTopQualifierError(const std::string &name,
-                                    const std::string &qual,
-                                    const std::string &inner,
-                                    const std::string &params,
-                                    const std::string &written) {
-  return "type '" + name + "' carries no qualifier: write 'type " + name +
-         params + " = " + inner + ";', and the result with '" + qual +
-         "' on its value where the qualifier is wanted" +
+/// topWritesError for a definition that is a result: the writes go on its
+/// value, so the result is written out where they are wanted (@p written,
+/// when it is known).
+std::string resultTopWritesError(const std::string &name,
+                                 const std::string &bare,
+                                 const std::string &params,
+                                 const std::string &written) {
+  return "type '" + name + "' carries no writes at its top: write 'type " +
+         name + params + " = " + bare +
+         ";', and the result with 'mutable' on its value where the writes "
+         "are wanted" +
          (written.empty() ? "" : " ('" + written + "')");
 }
 
@@ -363,7 +404,16 @@ bool Sema::rewriteAliasedTypeNames(ast::TranslationUnit *tu) {
       continue;
     }
     const TypeAliasInfo &info = TypeAliases[name];
-    if (info.St != TypeAliasInfo::State::Failed) {
+    if (std::string spelled, plain; info.St != TypeAliasInfo::State::Failed &&
+                                    aliasForm(info, spelled, plain)) {
+      // (`impl SN` for `type SN = shared Node;`: a block is the class's,
+      // whatever form a place holds it in.)
+      std::string msg = "'impl' for type '" + name;
+      msg += "', which is '" + spelled;
+      msg += "': an 'impl' block names the class or the struct ('impl " +
+             plain + "')";
+      error(im->getLocation(), msg);
+    } else if (info.St != TypeAliasInfo::State::Failed) {
       const ast::TypeDecl *td = info.Decl;
       if (td && td->isGeneric()) {
         std::string msg = "'impl' for generic type '" + name +
@@ -441,36 +491,41 @@ const Sema::TypeAliasInfo *Sema::resolveTypeAlias(const std::string &name) {
     return &info;
   };
   ast::Type *def = td->getDefinition();
-  // No qualifier at its top: a qualifier written where the alias is used
-  // joins the aliased type, which has none of its own.  One inside a part
-  // (`cl::List<shared Node>`, `(Str, shared Node)`) is the part's type's.
-  // (One that is not generic is resolved first: a qualifier that does not
-  // apply to its type, `mutable (int, int)`, is that error.)
-  std::string qual;
+  // A form at its top (`shared`, `atomic shared`, `mutex`, `atomic`) is
+  // how the object is held, and each place that names the alias takes it;
+  // the writes are not: `mutable` is written where the alias is used, so a
+  // signature never hides a write.  One inside a part (`cl::List<shared
+  // mutable Node>`) is the part's type's.  (One that is not generic is
+  // resolved first: a qualifier that does not apply to its type, `shared
+  // Point` of a struct, is that error.)
+  const std::string params =
+      td->isGeneric() ? paramListWith(td, td->getTypeParams().size(), "") : "";
+  ast::Qualifier tq;
   const ast::Type *under = nullptr;
-  if (td->isGeneric() && topQualifier(def, qual, under)) {
-    if (!under) // `type G<T> = shared;`
-      error(loc, "'" + qual + "' needs a type here ('" + qual +
-                     " T'); only a variable declaration infers it");
-    else
-      error(loc, topQualifierError(
-                     name, qual, ast::typeName(const_cast<ast::Type *>(under)),
-                     td->isGeneric()
-                         ? paramListWith(td, td->getTypeParams().size(), "")
-                         : ""));
-    return fail();
+  if (td->isGeneric() && topQualifier(valueOf(def), tq, under)) {
+    if (!under) { // `type G<T> = shared;`
+      error(loc, "'" + std::string(tq.spelling()) + "' needs a type here ('" +
+                     tq.spelling() +
+                     " T'); only a variable declaration "
+                     "infers it");
+      return fail();
+    }
+    if (addsWrites(tq)) {
+      ast::Type *bare = withoutWrites(Ctx, def);
+      error(loc,
+            ast::isa<ast::FallibleType>(def)
+                ? resultTopWritesError(name, ast::typeName(bare), params, "")
+                : topWritesError(name, ast::typeName(bare), params));
+      return fail();
+    }
   }
   // Nor through another generic `type` that puts its argument at its top
-  // (`type W<X> = Id<shared X>;`): said once here, not at each use.
+  // (`type W<X> = Id<mutable X>;`): said once here, not at each use.
   if (bool viaResult = false; !info.Origin)
-    if (ast::Type *bare = withoutLiftedQualifier(def, qual, viaResult)) {
-      const std::string params =
-          td->isGeneric() ? paramListWith(td, td->getTypeParams().size(), "")
-                          : "";
-      error(loc, viaResult ? resultTopQualifierError(
-                                 name, qual, ast::typeName(bare), params, "")
-                           : topQualifierError(name, qual, ast::typeName(bare),
-                                               params));
+    if (ast::Type *bare = withoutLiftedWrites(def, viaResult)) {
+      error(loc, viaResult ? resultTopWritesError(name, ast::typeName(bare),
+                                                  params, "")
+                           : topWritesError(name, ast::typeName(bare), params));
       return fail();
     }
   const std::string what = "type '" + name + "'";
@@ -614,7 +669,7 @@ const Sema::TypeAliasInfo *Sema::resolveTypeAlias(const std::string &name) {
       return fail();
     // The parts that name no parameter, resolved as each use resolves them.
     if (!checkBoundArgument(def, params, loc, TypeContext(what),
-                            PartKind::TypeArgument,
+                            PartKind::AliasArgument,
                             {true, false, true, nullptr, 0}))
       return fail();
     info.St = TypeAliasInfo::State::Done;
@@ -640,19 +695,22 @@ const Sema::TypeAliasInfo *Sema::resolveTypeAlias(const std::string &name) {
     return &info;
   if (!canonical)
     return fail();
-  if (!top.isUnique()) {
-    error(loc,
-          ast::isa<ast::FallibleType>(canonical)
-              ? resultTopQualifierError(
-                    name, top.spelling(), typeName(canonical), "",
-                    std::string(top.spelling()) + " " + typeName(canonical))
-              : topQualifierError(name, top.spelling(), typeName(canonical)));
+  // The writes are written where it is used (`mutable SN`); a form is
+  // given to each place that names it.
+  if (addsWrites(top)) {
+    ast::Qualifier kept = top.form();
+    kept.Mutable = false;
+    const std::string bare =
+        (kept.isUnique() ? "" : std::string(kept.spelling()) + " ") +
+        typeName(canonical);
+    error(loc, ast::isa<ast::FallibleType>(canonical)
+                   ? resultTopWritesError(name, bare, "",
+                                          std::string(top.spelling()) + " " +
+                                              typeName(canonical))
+                   : topWritesError(name, bare));
     return fail();
   }
-  if (auto *at = ast::dyn_cast<ast::AtomicType>(canonical)) {
-    error(loc, topQualifierError(name, "atomic", typeName(at->getInnerType())));
-    return fail();
-  }
+  info.Top = top.form();
   // A `type` names a type a value has (a function's result `void` is
   // written as it is).
   if (canonical == Ctx.getVoidTy()) {
@@ -749,46 +807,49 @@ bool Sema::checkTypeAliasSize(const std::string &shown, ast::Type *canonical,
 
 namespace {
 
-/// Whether generic `type` @p td's definition may be one of its arguments at
-/// its top: its parameter (`type Id<X> = X;`), or another generic `type`'s
-/// use, which may be its own.
-bool definitionTopIsArgument(const ast::TypeDecl *td) {
-  const ast::Type *def = td->getDefinition();
-  if (ast::isa<ast::GenericType>(def))
-    return true;
-  const auto *ct = ast::dyn_cast<ast::ClassType>(def);
-  if (!ct)
-    return false;
-  const auto &params = td->getTypeParams();
-  return std::any_of(params.begin(), params.end(),
-                     [&](const std::string *p) { return *p == ct->getName(); });
-}
-
-/// Whether generic `type` @p td's definition writes a qualifier at its top
-/// (`shared T[2]`, an array of references for a reference `T`): the only
-/// one its declaration lets stand.  Any other qualifier its instance has at
-/// its top is an argument's, lifted through the definition (`X?` or
-/// `X ! E` with X = `shared Node`, as `T?` lifts T's).
+/// Whether generic `type` @p td's definition writes a qualifier at its top,
+/// through a result's value (`type S<X> = shared X;`, `shared X ! E`, or
+/// `shared T[2]`, an array of references for a reference `T`): the
+/// definition's own form.  Any other qualifier its instance has at its top
+/// is an argument's, lifted through the definition (`X?` or `X ! E` with X
+/// = `shared Node`, as `T?` lifts T's).
 bool definitionWritesTopQualifier(const ast::TypeDecl *td) {
-  const ast::Type *def = td->getDefinition();
+  const ast::Type *def = valueOf(td->getDefinition());
   if (ast::isa<ast::AtomicType>(def))
     return true;
   const auto *qt = ast::dyn_cast<ast::QualifiedType>(def);
   return qt && !qt->getQualifier().isUnique();
 }
 
-/// The written type argument in @p written that carries a qualifier at its
-/// top, as a use writes it (`shared Node` in `Id<shared Node>`), or -1: a
-/// template's type argument put in is canonical, and no use's.
-int writtenTopArgument(const std::vector<ast::Type *> &written) {
-  for (size_t i = 0; i < written.size(); ++i) {
+/// Whether type argument @p arg (resolved) carries a qualifier at its top,
+/// a form or the writes (`shared Node`, `atomic int`).
+bool qualifiedArgument(const ast::Type *arg) {
+  if (ast::isa<ast::AtomicType>(arg))
+    return true;
+  const auto *q = ast::dyn_cast<ast::QualifiedType>(arg);
+  return q && !q->getQualifier().isUnique();
+}
+
+/// The type argument a use writes with a qualifier at its top, among
+/// @p written (as written) and @p args (resolved): `shared Node` in
+/// `Id<shared Node>`, or `SN` for `type SN = shared Node;`.  With @p writes,
+/// one that adds the writes (`Id<mutable Node>`).  -1 for none: a
+/// template's type argument put in is canonical, with no place in the
+/// source, and no use's.
+int writtenTopArgument(const std::vector<ast::Type *> &written,
+                       const std::vector<ast::Type *> &args,
+                       bool writes = false) {
+  for (size_t i = 0; i < written.size() && i < args.size(); ++i) {
     const ast::Type *w = written[i];
-    if (const auto *q = ast::dyn_cast<ast::QualifiedType>(w)) {
-      if (!q->isCanonical() && !q->getQualifier().isUnique())
-        return static_cast<int>(i);
-    } else if (ast::isa<ast::AtomicType>(w) && w->getLocation().isValid()) {
+    const ast::Type *a = args[i];
+    if (!qualifiedArgument(a))
+      continue;
+    const auto *wq = ast::dyn_cast<ast::QualifiedType>(w);
+    if (!(wq && !wq->isCanonical()) && !w->getLocation().isValid())
+      continue;
+    const auto *aq = ast::dyn_cast<ast::QualifiedType>(a);
+    if (!writes || (aq && addsWrites(aq->getQualifier())))
       return static_cast<int>(i);
-    }
   }
   return -1;
 }
@@ -895,19 +956,13 @@ ast::Type *Sema::expandTypeAlias(
       PartBase = savedBase;
       LastQualifier = savedQual;
       if (canonical && !made.isUnique()) {
-        // A qualifier at the instance's top is an argument's (`Id<T>`,
-        // `Opt<T>` for `X?`, with T = `shared Node`), passed on as `T`
-        // itself would be; one the definition writes (`shared T[2]` with
-        // T no reference) is a qualifier on the whole definition.
-        if (!definitionWritesTopQualifier(td)) {
-          argTop = made.form();
-        } else {
-          error(loc, "type '" + shown + "' stands for '" +
-                         std::string(made.spelling()) + " " +
-                         typeName(canonical) +
-                         "': a 'type' carries no qualifier at its top");
-          canonical = nullptr;
-        }
+        // A qualifier at the instance's top is the definition's form
+        // (`type S<X> = shared X;`, or one a written argument lifts through
+        // another generic `type`: `type W<X> = Id<shared X>;`), the
+        // `type`'s own, or an argument's (`Id<T>`, `Opt<T>` for `X?`, with
+        // T = `shared Node`), passed on as `T` itself would be.
+        argTop = made.form();
+        argTop.FromAlias = made.FromAlias || definitionWritesTopQualifier(td);
       }
       // A `type` names a type a value has (`type V = void;` is refused
       // the same way).
@@ -934,33 +989,37 @@ ast::Type *Sema::expandTypeAlias(
       ++SuppressedFollowOns;
       return nullptr;
     }
-    // A qualifier the use writes on the argument that is the definition
-    // (`Id<shared Node>`) would be the `type`'s own: it is written on the
-    // use (`shared Id<Node>`).
-    const bool atomicTop =
-        ast::isa<ast::AtomicType>(canonical) && definitionTopIsArgument(td);
-    if (written && (!argTop.isUnique() || atomicTop)) {
-      if (int at = writtenTopArgument(*written); at >= 0) {
+    // A form a use writes on an argument that lands at the top
+    // (`Id<shared Node>`) is the form written there; the writes are not
+    // (`Id<mutable Node>`): they are written on the use (`mutable
+    // Id<Node>`).
+    if (written && !argTop.isUnique()) {
+      if (int at = writtenTopArgument(*written, *args, /*writes=*/true);
+          at >= 0) {
         std::string bare = name + "<";
-        std::string qual = atomicTop ? "atomic" : argTop.spelling();
         for (size_t i = 0; i < args->size(); ++i) {
           ast::Type *a = (*args)[i];
           if (static_cast<int>(i) == at) {
-            if (auto *q = ast::dyn_cast<ast::QualifiedType>(a))
-              a = q->getInnerType();
-            else if (auto *atm = ast::dyn_cast<ast::AtomicType>(a))
-              a = atm->getInnerType();
+            auto *q = ast::cast<ast::QualifiedType>(a);
+            ast::Qualifier kept = q->getQualifier().form();
+            kept.Mutable = false;
+            a = Ctx.getQualifiedType(kept, q->getInnerType());
           }
           bare += (i ? ", " : "") + typeName(a);
         }
         bare += ">";
-        // (A result takes its qualifier on its value, written as such.)
+        // (A result takes the writes on its value, written as such.)
         if (ast::isa<ast::FallibleType>(canonical))
-          bare = typeName(canonical);
-        error(loc, "type '" + spelled() + "' carries no qualifier: write '" +
-                       qual + " " + bare + "' where the qualifier is wanted");
+          bare = std::string(argTop.spelling()) + " " + typeName(canonical);
+        else
+          bare = "mutable " + bare;
+        error(loc, "type '" + spelled() +
+                       "' carries no writes at its top: write '" + bare +
+                       "' where the writes are wanted");
         return nullptr;
       }
+      if (writtenTopArgument(*written, *args) >= 0)
+        argTop.FromAlias = true;
     }
     if (top)
       *top = argTop;
@@ -977,7 +1036,35 @@ ast::Type *Sema::expandTypeAlias(
   InferredLengthAllowed = flags.Inferred;
   SliceAllowed = flags.Slice;
   NoArrayHolder = flags.NoArray;
-  return resolveType(canonical, loc, context);
+  ast::Type *resolved = resolveType(canonical, loc, context);
+  // The form a definition holds its object in, the place's (`x: SN` is `x:
+  // shared Node`).  (A generic one's goes into @p top.)
+  if (resolved && !(td && td->isGeneric()) && !info->Top.isUnique() &&
+      !giveAliasForm(info->Top, loc))
+    return nullptr;
+  return resolved;
+}
+
+bool Sema::namesTypeAlias(const ast::Type *t) const {
+  if (const auto *ct = t ? ast::dyn_cast<ast::ClassType>(t) : nullptr)
+    return isTypeAliasName(ct->getName());
+  if (const auto *gt = t ? ast::dyn_cast<ast::GenericType>(t) : nullptr)
+    return isTypeAliasName(gt->getName());
+  return false;
+}
+
+bool Sema::giveAliasForm(ast::Qualifier q, ast::SourceLocation loc) {
+  q.FromAlias = true;
+  q.FromArgument = false;
+  // A part takes the forms it takes written (`cl::List<M>` for `type M =
+  // mutex Node;` is `cl::List<mutex Node>`, an error).  An array's element
+  // takes `shared` (`SN[2]` is `shared Node[2]`); another form is on the
+  // array written out, which resolveFixedArrayAnnotation reports.
+  if (inTypePart() && PartFrames.size() != AliasArrayFrame &&
+      !checkPartQualifier(q, PartFrames.back().Kind, loc))
+    return false;
+  typeSlot() = q;
+  return true;
 }
 
 ast::Type *Sema::aliasPattern(ast::Type *pattern) {
@@ -1110,23 +1197,27 @@ bool Sema::underOptional(const ast::Type *t, const std::string &param,
   return false;
 }
 
-ast::Type *Sema::withoutLiftedQualifier(ast::Type *t, std::string &qual,
-                                        bool &viaResult) {
+ast::Type *Sema::withoutLiftedWrites(ast::Type *t, bool &viaResult) {
   if (auto *ot = ast::dyn_cast<ast::OptionalType>(t)) {
-    ast::Type *inner =
-        withoutLiftedQualifier(ot->getInnerType(), qual, viaResult);
+    ast::Type *inner = withoutLiftedWrites(ot->getInnerType(), viaResult);
     return inner ? Ctx.make<ast::OptionalType>(ot->getLocation(), inner)
                  : nullptr;
   }
   if (auto *rt = ast::dyn_cast<ast::FallibleType>(t)) {
-    ast::Type *success =
-        withoutLiftedQualifier(rt->getSuccessType(), qual, viaResult);
+    ast::Type *success = withoutLiftedWrites(rt->getSuccessType(), viaResult);
     if (!success)
       return nullptr;
     viaResult = true;
     return Ctx.make<ast::FallibleType>(rt->getLocation(), success,
                                        rt->getErrorTypes());
   }
+  // (A form written there stands: `type W<X> = Id<shared X>;` is `shared
+  // X`.)
+  if (auto *qt = ast::dyn_cast<ast::QualifiedType>(t);
+      qt && qt->getInnerType() && !addsWrites(qt->getQualifier()))
+    if (ast::Type *inner = withoutLiftedWrites(qt->getInnerType(), viaResult))
+      return Ctx.make<ast::QualifiedType>(qt->getLocation(), qt->getQualifier(),
+                                          inner);
   auto *gt = ast::dyn_cast<ast::GenericType>(t);
   if (!gt)
     return nullptr;
@@ -1137,29 +1228,22 @@ ast::Type *Sema::withoutLiftedQualifier(ast::Type *t, std::string &qual,
     return nullptr;
   const ast::TypeDecl *td = it->second.Decl;
   for (size_t k = 0; k < gt->getNumArgs(); ++k) {
-    // The argument's qualifier first (most write none, and the definition
-    // is then not looked into).
+    // The argument's writes first (most write none, and the definition is
+    // then not looked into).
     ast::Type *arg = gt->getArgs()[k];
     ast::Type *bare = nullptr;
-    std::string q;
     bool result = false;
     if (auto *qt = ast::dyn_cast<ast::QualifiedType>(arg);
-        qt && !qt->getQualifier().isUnique()) {
-      q = qt->getQualifier().spelling();
-      bare = qt->getInnerType();
-    } else if (auto *at = ast::dyn_cast<ast::AtomicType>(arg)) {
-      q = "atomic";
-      bare = at->getInnerType();
-    } else {
-      bare = withoutLiftedQualifier(arg, q, result);
-    }
+        qt && qt->getInnerType() && addsWrites(qt->getQualifier()))
+      bare = withoutWrites(Ctx, arg);
+    else
+      bare = withoutLiftedWrites(arg, result);
     if (!bare)
       continue;
     const int lifts =
         liftsToTop(td->getDefinition(), *td->getTypeParams()[k], LiftMemo, 0);
     if (!lifts)
       continue;
-    qual = q;
     viaResult = viaResult || result || lifts == 2;
     std::vector<ast::Type *> args = gt->getArgs();
     args[k] = bare;
@@ -1167,6 +1251,31 @@ ast::Type *Sema::withoutLiftedQualifier(ast::Type *t, std::string &qual,
                                       std::move(args));
   }
   return nullptr;
+}
+
+bool Sema::aliasForm(const TypeAliasInfo &info, std::string &spelled,
+                     std::string &plain) const {
+  if (info.Decl && info.Decl->isGeneric())
+    return false;
+  if (info.Canonical) {
+    if (info.Top.isUnique() && !ast::isa<ast::AtomicType>(info.Canonical))
+      return false;
+    spelled = qualifiedName(info.Top, info.Canonical);
+    plain = typeName(
+        info.Top.isUnique()
+            ? ast::cast<ast::AtomicType>(info.Canonical)->getInnerType()
+            : info.Canonical);
+    return true;
+  }
+  // Its definition as written, while the types are being declared.
+  ast::Qualifier q;
+  const ast::Type *inner = nullptr;
+  const ast::Type *def = info.Decl ? info.Decl->getDefinition() : nullptr;
+  if (!def || !topQualifier(def, q, inner) || !inner)
+    return false;
+  spelled = ast::typeName(const_cast<ast::Type *>(def));
+  plain = ast::typeName(const_cast<ast::Type *>(inner));
+  return true;
 }
 
 std::string Sema::aliasedName(const std::string &name) {
@@ -1181,6 +1290,10 @@ std::string Sema::aliasedName(const std::string &name) {
     seen.push_back(at);
     const TypeAliasInfo &info = it->second;
     if (info.Decl && info.Decl->isGeneric())
+      return "";
+    // One with a form (`type SN = shared Node;`) is no class's name: its
+    // places hold the object `shared`.
+    if (std::string spelled, plain; aliasForm(info, spelled, plain))
       return "";
     ast::Type *t = info.Canonical;
     // Its definition as written while the types are being declared.
@@ -1229,6 +1342,8 @@ bool Sema::rewriteAliasCallee(ast::CallExpr *node) {
     if (!info || info->St != TypeAliasInfo::State::Done)
       return false;
     ast::Type *made = info->Canonical;
+    ast::Qualifier madeTop;     // a generic one's form
+    std::string shown = callee; // as written, with its arguments
     if (info->Decl && info->Decl->isGeneric()) {
       if (!node->hasTypeArgs()) {
         error(node->getLocation(), "a call names generic type '" + callee +
@@ -1240,15 +1355,19 @@ bool Sema::rewriteAliasCallee(ast::CallExpr *node) {
       for (size_t i = 0; i < node->getTypeArgs().size(); ++i) {
         const std::string n = std::to_string(i + 1);
         const TypeContext argument({"type argument ", n, " of '", callee, "'"});
-        ast::Type *arg = resolveTypeArgument(node->getTypeArgs()[i],
-                                             node->getLocation(), argument);
+        ast::Type *arg =
+            resolveTypeArgument(node->getTypeArgs()[i], node->getLocation(),
+                                argument, PartKind::AliasArgument);
         if (!arg)
           return false;
         args.push_back(arg);
+        shown += (i ? ", " : "<") + typeName(arg);
       }
+      shown =
+          shown.size() < kMaxSpelledTypeAlias ? shown + ">" : callee + "<...>";
       made = expandTypeAlias(
           callee, &args, node->getLocation(), TypeContext("a call"),
-          {false, false, false, nullptr, 0}, &node->getTypeArgs());
+          {false, false, false, nullptr, 0}, &node->getTypeArgs(), &madeTop);
       if (!made)
         return false;
       node->clearTypeArgs();
@@ -1257,6 +1376,21 @@ bool Sema::rewriteAliasCallee(ast::CallExpr *node) {
             "type '" + callee +
                 "' is not generic and takes no type arguments (write '" +
                 callee + "(...)')");
+      return false;
+    }
+    // One with a form names how a place holds the object, which a call
+    // does not make (`SN(1)` for `type SN = shared Node;`).
+    if (std::string spelled, plain;
+        madeTop.FromAlias || aliasForm(*info, spelled, plain)) {
+      if (madeTop.FromAlias) {
+        spelled = qualifiedName(madeTop, made);
+        plain = typeName(made);
+      }
+      error(node->getLocation(), "'" + shown + "' is '" + spelled +
+                                     "': construct '" + plain +
+                                     "(...)' and give it to a place of "
+                                     "type '" +
+                                     shown + "'");
       return false;
     }
     std::string target;
@@ -1342,6 +1476,11 @@ std::string Sema::aliasPathError(const std::string &path,
   const ast::Type *def =
       info.Canonical ? info.Canonical
                      : (info.Decl ? info.Decl->getDefinition() : nullptr);
+  // One with a form names the class or the struct by its own name.
+  if (std::string spelled, plain; aliasForm(info, spelled, plain))
+    return "'" + path + "' names type '" + owner + "', which is '" + spelled +
+           "': a path names the enum, the class or the struct ('" + plain +
+           path.substr(owner.size()) + "')";
   const std::string stands = typeName(const_cast<ast::Type *>(def));
   // A generic one stands for a family: its instance would name the owner.
   if (info.Decl && info.Decl->isGeneric())

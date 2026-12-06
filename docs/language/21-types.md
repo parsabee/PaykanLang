@@ -149,19 +149,79 @@ Output:
 `impl` block or a superclass names a class or a struct, so a `type` whose definition is a
 tuple or a generic `type` cannot be named there.
 
-A definition carries no qualifier at its top. `type Q = shared Node;` is an error: write
-`type Q = Node;`, and `shared Q` where the qualifier is wanted. A qualifier inside a part
-belongs to that part's type, as it does wherever the type is written: `type Graph =
-cl::List<shared Node>;`, `type Job = (Str, shared Node);` and `type Owners = shared
-Node[4];` (an array of `shared Node`s) are fine. A generic `type` whose definition is its
-parameter takes its argument whole, so `type Id<X> = X;` used as `Id<shared Node>` would
-put `shared` at its top: that is the same error, at the use (write `shared Id<Node>`). So
-is `Opt<shared Node>` for `type Opt<X> = X?;`, as the qualifier of a `T?` is the place's,
-and `type W<X> = Id<shared X>;` is the error at its declaration. A qualifier that a
-template's type argument gives passes on as it does through `T` itself: in `fn
-keep<T>(x: T)` called with a `shared Node`, `Id<T>`, `Opt<T>` and `R<T>` for `type R<X> =
-X ! err::Status;` are `shared` as `T`, `T?` and `T ! err::Status` are. A borrow is not a
-type either: `type V = view Node;` is a syntax error.
+### A form at the top
+
+A definition may carry a **form** at its top, how the object is held: `shared T`, `atomic
+shared T`, `mutex T` and `atomic T`, on an optional's or a result's value too (`type OS =
+shared Node?;`, `type RS = shared Node ! err::Status;`). It never carries the **writes**
+(`mutable T`, `shared mutable T`) or a borrow there. Each form either takes the writes away
+(`shared`, `atomic shared`) or keeps them explicit where they happen (a `lock` block's
+`inout`, an atomic cell's operations), so a signature such as `fn f(c: Cfg)` never hides a
+write.
+
+```pkn
+import ::io;
+
+class Node {
+  id: int;
+}
+
+type SN = shared Node;
+type Guarded = mutex Node;
+type Hits = atomic int;
+
+fn bump(g: Guarded, hits: Hits) {
+  lock g as n: inout { n.id += 1; }
+  hits += 1;
+}
+
+fn main() -> int {
+  let s: SN = Node(1);
+  let t = s;                        // another reference to the same Node
+  let w: mutable SN = Node(2);      // shared mutable Node
+  w.id = 5;
+  let g: Guarded = Node(3);
+  hits: Hits = 0;
+  bump(g, hits);
+  lock g as n: view {
+    io::println(Str(s.id + t.id + w.id) + " " + Str(n.id) + " " + Str(hits));
+  }
+  return 0;
+}
+```
+
+Output:
+
+```
+7 4 1
+```
+
+An alias with a form is its definition written out, in every place: a variable, a
+parameter, a field, a result and the parts of a type, under the send check and the `lock`,
+frozen and atomic rules ([Concurrency](19-concurrency.md#qualifiers-in-a-type)). A form
+that is an error where it is written out is the same error through the alias, reported at
+the declaration: `type SP = shared Point;` for a struct `Point`, or `type MI = mutex int;`.
+At a use, `mutable` adds the writes where the combination written out takes them:
+`mutable SN` is `shared mutable Node`. Any other qualifier on an alias with a form is a
+second one (`shared SN`, `atomic SN`), and `mutable` on an `atomic`, `mutex` or `atomic
+shared` alias is the error that combination gets written out. A `view` takes every form of
+the object, so `view SN` is `view Node`; an `inout` takes none, so `inout SN` is an error
+(write `inout Node`, which takes a `shared mutable Node`). A call, a path, an `impl` block
+and a superclass name the class, not the alias: `Node(1)`, `Node::make()`, `impl Node`,
+`extn Node`.
+
+A qualifier inside a part belongs to that part's type, as it does wherever the type is
+written: `type Graph = cl::List<shared mutable Node>;`, `type Job = (Str, mutable Node);`
+and `type Owners = shared Node[4];` (an array of `shared Node`s) are fine. A generic `type`
+whose definition is its parameter takes its argument whole: `Id<shared Node>` for `type
+Id<X> = X;` is a `shared Node`, and `type W<X> = Id<shared X>;` has `shared` at its top.
+`Id<mutable Node>` would put the writes there: write `mutable Id<Node>` (and `mutable
+Id<shared Node>` for `Id<shared mutable Node>`); `type W<X> = Id<mutable X>;` is the error at
+its declaration. A qualifier that a template's type argument gives passes on as it does
+through `T` itself: in `fn keep<T>(x: T)` called with a `shared mutable Node`, `Id<T>`,
+`Opt<T>` for `type Opt<X> = X?;` and `R<T>` for `type R<X> = X ! err::Status;` are what `T`,
+`T?` and `T ! err::Status` are. A borrow is not a type either: `type V = view Node;` is a
+syntax error.
 
 ## Error sets
 
@@ -255,11 +315,13 @@ parentheses, `((int) -> int) | A`.
   definition; recursion goes through a struct or a class`. A struct or a class can hold
   itself through a `type` as it can through its own name, and a struct cannot contain
   itself through one.
-- **No qualifier at the top.** `shared`, `mutable`, `atomic` and `mutex` cannot be written
-  on a whole definition, nor come there from a use's argument (`Id<shared Node>` for `type
-  Id<X> = X;`). Inside a part they belong to the part's type and are allowed:
-  `cl::List<shared Node>`, `(Str, shared Node)`, `shared Node[4]`, a function type's
-  `(shared Node) -> int` and its parameter modes (`view`, `inout`).
+- **A form at the top, never the writes.** `shared`, `atomic shared`, `mutex` and `atomic`
+  may be written on a whole definition, or come there from a use's argument (`Id<shared
+  Node>` for `type Id<X> = X;`), and mean what they mean written out. `mutable` and
+  `shared mutable` may not: the writes are written where the alias is used (`mutable SN`).
+  Inside a part every qualifier belongs to the part's type and is allowed:
+  `cl::List<shared mutable Node>`, `(Str, mutable Node)`, `shared Node[4]`, a function
+  type's `(shared Node) -> int` and its parameter modes (`view`, `inout`).
 - **Type parameters.** Each parameter of a generic `type` is used in its definition, and
   each use writes as many type arguments as the `type` has parameters. A bound is checked
   at each use, and at the declaration a parameter passed to a template is held to that
@@ -279,8 +341,16 @@ parentheses, `((int) -> int) | A`.
 | `'int' is a builtin type and cannot be redeclared` | `type int = Str;` |
 | `'Fd' is already declared as a type` | a `type` and a class, struct, enum, trait or function of the same name |
 | `'A' names itself through 'B': a 'type' is its definition; recursion goes through a struct or a class` | `type A = B?; type B = (A, int);`; `type S = S;` is `'S' names itself: ...` |
-| `type 'Q' carries no qualifier: write 'type Q = Node;', and 'shared Q' where the qualifier is wanted` | `type Q = shared Node;`, and `type W<X> = Id<shared X>;` for `type Id<X> = X;`; a qualified argument that a generic `type` puts at its top, `Id<shared Node>`: `type 'Id<shared Node>' carries no qualifier: write 'shared Id<Node>' where the qualifier is wanted` |
-| `type 'R2' carries no qualifier: write 'type R2 = Node ! Status;', and the result with 'shared' on its value where the qualifier is wanted ('shared Node ! Status')` | `type R2 = shared Node ! err::Status;`: a result takes a qualifier on its value only; `R<shared Node>` for `type R<X> = X ! err::Status;` is `type 'R<shared Node>' carries no qualifier: write 'shared Node ! Status' where the qualifier is wanted` |
+| `type 'Q' carries no writes at its top: write 'type Q = Node;', and 'mutable Q' where the writes are wanted` | `type Q = mutable Node;`; `type Q = shared mutable Node;` is `... write 'type Q = shared Node;' ...`, and `type W<X> = Id<mutable X>;` for `type Id<X> = X;` the same at its declaration; an argument that puts the writes at a generic `type`'s top, `Id<mutable Node>`: `type 'Id<mutable Node>' carries no writes at its top: write 'mutable Id<Node>' where the writes are wanted` |
+| `type 'R2' carries no writes at its top: write 'type R2 = shared Node ! Status;', and the result with 'mutable' on its value where the writes are wanted ('shared mutable Node ! Status')` | `type R2 = shared mutable Node ! err::Status;`; `type O = mutable Node?;` is the message above |
+| `a type takes one qualifier: 'shared SN' puts 'shared' on 'shared Node'` | a second qualifier on an alias with a form, `shared SN` for `type SN = shared Node;` (also `atomic SN`, `mutex SN`, `atomic C` for `type C = atomic int;`) |
+| `'mutable M' would be 'mutex mutable Node': 'mutex mutable' is spelled 'mutex': a mutex is mutable already` | `mutable M` for `type M = mutex Node;`; on an `atomic shared` alias, `'mutable AS' would be 'atomic shared mutable Node': ...` (the frozen message), on an `atomic` one, `'mutable C' would be 'mutable atomic int': an 'atomic' cell takes no 'mutable': ...` |
+| `parameter 'a' is 'inout shared Node', a form its type gives: a borrow carries no qualifier; a 'view' takes every form of the object (read-only through it) and an 'inout' a 'mutable' or 'shared mutable' one; write 'inout Node'` | `a: inout SN`; `view M` and `view AS` for a `mutex` or an `atomic shared` alias likewise (`write 'view Node'`) |
+| `'SN' is 'shared Node': construct 'Node(...)' and give it to a place of type 'SN'` | `SN(1)` for an alias with a form; a generic one, `S<Node>(1)` for `type S<X> = shared X;`, is `'S<Node>' is 'shared Node': ...` |
+| `'SN::make' names type 'SN', which is 'shared Node': a path names the enum, the class or the struct ('Node::make')` | a path through an alias with a form |
+| `'impl' for type 'SN', which is 'shared Node': an 'impl' block names the class or the struct ('impl Node')` | `impl SN { ... }` |
+| `superclass 'SN' of class 'D' is type 'SN', which is 'shared Node': a superclass names the class ('extn Node')` | `class D extn SN;` |
+| `variable 'a' has type 'C[3]', an array of cells ('atomic int'), which is not supported yet: one cell holds an array written out ('atomic int[3]')` | an array of an `atomic` alias, `C[3]` for `type C = atomic int;` (written out, `atomic int[3]` is one cell holding an array) |
 | `a 'type' names a type, not a borrow: write 'type V = Node;', and 'view V' where it is borrowed` | `type V = view Node;` (a syntax error) |
 | `type 'V' names 'void', which no value has: a 'type' names a type a variable can have` | `type V = void;`, and `G<void>` for `type G<R> = R;` (`type 'G<void>' names 'void', ...`); `Handler<void>` for `type Handler<R> = (int) -> R;` is a function type, and fine |
 | `type parameter 'T' of type 'U' is not used in its definition 'int': a 'type' is its definition, so the parameter would mean nothing` | `type U<T> = int;` |
@@ -299,7 +369,7 @@ parentheses, `((int) -> int) | A`.
 | `type 'Pub' is public but names the private type '_S'; make the type private or the named type public` | `type Pub = (_S, int);` |
 | `a 'type' joined with '\|' holds errors for now: 'Plain' in error set 'N' does not implement trait 'Raisable': ...` | `type N = Missing \| Plain;` for a `Plain` that is not an error |
 | `error set 'G' has type parameters: a 'type' joined with '\|' cannot be generic yet; name each member's type` | `type G<T> = Missing \| T;` |
-| `'shared Missing' in error set 'Q' carries a qualifier: a member is an error type, without one (write 'Missing')` | `type Q = shared Missing \| Busy;` |
+| `'shared Missing' in error set 'Q' carries a qualifier: a member is an error type, without one (write 'Missing')` | `type Q = shared Missing \| Busy;`; through an alias with a form, `type SB = shared Busy;`: `'SB' in error set 'Q' is 'shared Busy', which carries a qualifier: ...` |
 | `a function type joined with '\|' is written in parentheses: '((int) -> int) \| A'` | `type X = (int) -> int \| A;` (a syntax error) |
 
 ---

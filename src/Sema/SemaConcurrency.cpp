@@ -1688,15 +1688,37 @@ bool Sema::checkSendArgs(ast::SourceLocation loc,
   return ok;
 }
 
-bool Sema::checkBorrowQualifier(ast::Qualifier q, ast::ParamMode mode,
+bool Sema::checkBorrowQualifier(ast::Qualifier &q, ast::ParamMode mode,
                                 const std::string &what,
-                                ast::SourceLocation loc) {
+                                ast::SourceLocation loc, const ast::Type *ty) {
   if (mode == ast::ParamMode::Value || q.isUnique() || q.FromArgument)
     return true;
   // A borrow is written with no qualifier: it borrows the object whatever
   // its qualifier and counts nothing.  A `view` is read-only already, and
   // an `inout` of an immutable object could not change it.
   const char *m = ast::paramModeName(mode);
+  if (q.FromAlias) {
+    // A `type`'s form (`type SN = shared Node;`): a `view` takes every
+    // form of a `Node`, so `view SN` is `view Node`.  Any other borrow of a
+    // form is the error a written one is, with the plain type to write.
+    if (mode == ast::ParamMode::View &&
+        q == ast::Qualifier{ast::QualForm::Shared, false}) {
+      q = {};
+      return true;
+    }
+    const std::string plain =
+        ty ? typeName(const_cast<ast::Type *>(ty)) : std::string();
+    error(loc, what + " is '" + m + " " + q.spelling() +
+                   (plain.empty() ? "" : " " + plain) +
+                   "', a form its type gives: a borrow carries no qualifier; "
+                   "a 'view' takes every form of the object (read-only "
+                   "through it) and an 'inout' a 'mutable' or 'shared "
+                   "mutable' one" +
+                   (plain.empty()
+                        ? ""
+                        : "; write '" + std::string(m) + " " + plain + "'"));
+    return false;
+  }
   error(loc, what + " is '" + m + " " + q.spelling() +
                  "': a borrow carries no qualifier; a 'view' takes every "
                  "form of the object (read-only through it) and an 'inout' "
@@ -2943,6 +2965,8 @@ bool Sema::checkPartQualifier(ast::Qualifier q, PartKind kind,
       return false;
     }
     return true;
+  case PartKind::AliasArgument:
+    return true; // checked where it lands
   }
   return true;
 }

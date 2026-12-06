@@ -1221,6 +1221,26 @@ ast::Type *Sema::resolveQualifiedAnnotation(ast::QualifiedType *qt,
   // with T = `shared mutable Node`, `mutable T?` with T = `shared Node`).  A
   // qualifier written on T joins it (#368).
   const ast::Qualifier held = std::exchange(slot, ast::Qualifier{});
+  // A form a `type` gave (`mutable SN` for `type SN = shared Node;`), or a
+  // cell one names (`type C = atomic int;`): the writes join it, after it,
+  // as written out; any other qualifier is a second one.
+  if (held.FromAlias || (ast::isa<ast::AtomicType>(inner) &&
+                         !ast::isa<ast::AtomicType>(qt->getInnerType()))) {
+    // (A result's qualifier is its value's: `mutable RS` for `type RS =
+    // shared Node ! E;` is `shared mutable Node ! E`.)
+    ast::Type *value = inner;
+    while (auto *rt = ast::dyn_cast<ast::FallibleType>(value))
+      value = rt->getSuccessType();
+    ast::Qualifier q;
+    if (!joinAliasForm(written, held, inner, qt->getInnerType(), loc, q) ||
+        !checkQualifierApplies(q, value, loc))
+      return nullptr;
+    if (inTypePart() && !checkPartQualifier(q, PartFrames.back().Kind, loc))
+      return nullptr;
+    q.FromAlias = true;
+    slot = q;
+    return inner;
+  }
   // Marked as a type argument's when the argument gave the form: `mutable T`
   // with T = `shared mutable Node` is, `shared mutable T` with T = `mutable
   // Node` is the template's own.
@@ -1274,6 +1294,50 @@ ast::Type *Sema::resolveQualifiedAnnotation(ast::QualifiedType *qt,
   return inner;
 }
 
+bool Sema::joinAliasForm(ast::Qualifier written, ast::Qualifier held,
+                         ast::Type *inner, ast::Type *named,
+                         ast::SourceLocation loc, ast::Qualifier &out) {
+  // How the use is written and what it would be written out: `mutable SN`,
+  // `mutex mutable Node`.
+  const std::string use =
+      std::string(written.spelling()) + " " + ast::typeName(named);
+  const std::string expansion = qualifiedName(held, inner);
+  const bool cell = ast::isa<ast::AtomicType>(inner);
+  if (!(written == ast::Qualifier{ast::QualForm::Unique, true})) {
+    error(loc, "a type takes one qualifier: '" + use + "' puts '" +
+                   written.spelling() + "' on '" + expansion + "'");
+    return false;
+  }
+  // `mutable` after the form: the parser's errors for each form that takes
+  // no writes.
+  const std::string would = "'" + use + "' would be '";
+  if (cell) {
+    error(loc, would + "mutable " + expansion +
+                   "': an 'atomic' cell takes no 'mutable': it changes by "
+                   "its operations; an object crosses threads as 'atomic "
+                   "shared T' (frozen) or 'mutex T'");
+    return false;
+  }
+  switch (held.Form) {
+  case ast::QualForm::Mutex:
+    error(loc, would + "mutex mutable " + typeName(inner) +
+                   "': 'mutex mutable' is spelled 'mutex': a mutex is mutable "
+                   "already");
+    return false;
+  case ast::QualForm::AtomicShared:
+    error(loc, would + "atomic shared mutable " + typeName(inner) +
+                   "': 'atomic shared mutable T' would be written from "
+                   "several threads with no lock; write 'atomic shared T' to "
+                   "freeze it, or 'mutex T' to change it under a lock");
+    return false;
+  case ast::QualForm::Shared:
+  case ast::QualForm::Unique:
+    break;
+  }
+  out = {held.Form, true};
+  return true;
+}
+
 // `atomic T`: T is a number, a `bool`, a `char` or a fixed array of them.
 ast::Type *Sema::resolveAtomicAnnotation(ast::AtomicType *at,
                                          ast::SourceLocation loc,
@@ -1284,6 +1348,15 @@ ast::Type *Sema::resolveAtomicAnnotation(ast::AtomicType *at,
   ast::Type *inner = resolveType(at->getInnerType(), loc, context);
   if (!inner)
     return nullptr;
+  // `atomic SN` for `type SN = shared Node;` (or of a cell, `type C =
+  // atomic int;`) puts a second qualifier on the type.
+  if (const ast::Qualifier held = std::exchange(typeSlot(), ast::Qualifier{});
+      held.FromAlias || ast::isa<ast::AtomicType>(inner)) {
+    error(loc, "a type takes one qualifier: 'atomic " +
+                   ast::typeName(at->getInnerType()) + "' puts 'atomic' on '" +
+                   qualifiedName(held, inner) + "'");
+    return nullptr;
+  }
   ast::Type *element = inner;
   if (auto *ft = ast::dyn_cast<ast::FixedArrayType>(inner))
     element = ft->getElementType();
@@ -1562,13 +1635,42 @@ ast::Type *Sema::resolveFixedArrayAnnotation(ast::FixedArrayType *ft,
   elem = Ctx.getQualifiedType(held, elem);
   const TypeContext element(context, {" element"});
   ast::Qualifier elemQual;
+  const size_t savedFrame =
+      std::exchange(AliasArrayFrame, PartFrames.size() + 1);
   auto *base = resolvePart(elem, loc, element, PartKind::Element, elemQual);
+  AliasArrayFrame = savedFrame;
   if (!base)
     return nullptr;
   ast::Type *fixed = base;
   for (auto it = lengths.rbegin(); it != lengths.rend(); ++it)
     fixed = Ctx.getFixedArrayType(
         fixed, *it, it == lengths.rbegin() ? elemQual : ast::Qualifier{});
+  // `C[3]` for `type C = atomic int;` would be an array of cells, which no
+  // annotation writes: `atomic int[3]` is one cell of an array.
+  if (auto *cell = ast::dyn_cast<ast::AtomicType>(base);
+      cell && namesTypeAlias(elem)) {
+    const std::string written = ast::typeName(ft);
+    const std::string named = ast::typeName(elem);
+    std::string msg = context.str() + " has type '" + written +
+                      "', an array of cells ('" + typeName(base) +
+                      "'), which is not supported yet";
+    // (A cell of numbers has its array written out in it.)
+    if (!ast::isa<ast::FixedArrayType>(cell->getInnerType()))
+      msg += ": one cell holds an array written out ('" + typeName(base) +
+             written.substr(std::min(named.size(), written.size())) + "')";
+    error(loc, msg);
+    return nullptr;
+  }
+  // `M[2]` for `type M = mutex Node;` is `mutex Node[2]` written out: the
+  // form on the array, a value (`shared`, as `SN[2]`, binds to the
+  // elements).
+  if (elemQual.FromAlias && elemQual.Form != ast::QualForm::Shared) {
+    ast::Type *bare = base;
+    for (auto it = lengths.rbegin(); it != lengths.rend(); ++it)
+      bare = Ctx.getFixedArrayType(bare, *it);
+    if (!checkQualifierApplies(elemQual, bare, loc))
+      return nullptr;
+  }
   if (base == Ctx.getVoidTy()) { // it has no value (resolveValueType)
     error(loc, context.str() + " has type '" + typeName(fixed) +
                    "': an array element cannot have type 'void'");
@@ -1612,7 +1714,8 @@ ast::Type *Sema::aliasArrayInstance(ast::GenericType *gt,
     const std::string n = std::to_string(i + 1);
     const TypeContext argument(
         element, {" type argument ", n, " of '", gt->getName(), "'"});
-    auto *arg = resolveTypeArgument(gt->getArgs()[i], loc, argument);
+    auto *arg = resolveTypeArgument(gt->getArgs()[i], loc, argument,
+                                    PartKind::AliasArgument);
     if (!arg)
       return nullptr;
     args.push_back(arg);
@@ -1642,8 +1745,12 @@ ast::Type *Sema::resolveGenericAnnotation(ast::GenericType *gt,
     const TypeContext argument(
         context, {" type argument ", n, " of '", gt->getName(), "'"});
     // A qualified argument is part of the instance (#368):
-    // `List<shared Node>` is not `List<Node>`.
-    auto *arg = resolveTypeArgument(gt->getArgs()[i], loc, argument);
+    // `List<shared Node>` is not `List<Node>`.  A generic `type`'s is
+    // checked where its definition puts it.
+    auto *arg = resolveTypeArgument(gt->getArgs()[i], loc, argument,
+                                    isTypeAliasName(gt->getName())
+                                        ? PartKind::AliasArgument
+                                        : PartKind::TypeArgument);
     if (!arg)
       return nullptr;
     args.push_back(arg);
@@ -1666,8 +1773,11 @@ ast::Type *Sema::resolveGenericAnnotation(ast::GenericType *gt,
     inst = instantiateClass(gt->getName(), args, loc, gt);
   PartBase = savedBase;
   LastQualifier = savedQual;
-  // `Id<T>` with T = `shared Node` is `shared Node`, as `T` is.
+  // `Id<T>` with T = `shared Node` is `shared Node`, as `T` is; `S<Node>`
+  // for `type S<X> = shared X;` is `shared Node`, as written.
   if (inst && !top.isUnique()) {
+    if (top.FromAlias)
+      return giveAliasForm(top, loc) ? inst : nullptr;
     top.FromArgument = true;
     typeSlot() = top;
   }
@@ -1681,6 +1791,24 @@ ast::Type *Sema::resolveOptionalAnnotation(ast::OptionalType *ot,
   auto *inner = resolveType(ot->getInnerType(), loc, context);
   if (!inner)
     return nullptr;
+  // A `type` with a form (`M?` for `type M = mutex Node;`) is its form on
+  // the optional, as written out (`mutex Node?`); one of a cell (`C?` for
+  // `type C = atomic int;`) is `atomic int?`, an error.
+  // (A result's form is its value's: `RS?` is `(shared Node ! E)?`.)
+  ast::Type *value = inner;
+  while (auto *rt = ast::dyn_cast<ast::FallibleType>(value))
+    value = rt->getSuccessType();
+  if (const ast::Qualifier form = typeSlot();
+      form.FromAlias &&
+      !checkQualifierApplies(
+          form, value == inner ? Ctx.getOptionalType(inner) : value, loc))
+    return nullptr;
+  if (auto *cell = ast::dyn_cast<ast::AtomicType>(inner);
+      cell && namesTypeAlias(ot->getInnerType())) {
+    error(loc, notAtomicContentsError(
+                   typeName(Ctx.getOptionalType(cell->getInnerType())), false));
+    return nullptr;
+  }
   // A `T?` of a reference type is T's own PaykanShared* box with NULL
   // meaning None; a primitive's (`int?`, `float?`, `bool?`, `char?`) or an
   // enum's is a value, the payload and a presence flag (#96); a tuple's or
@@ -1744,7 +1872,7 @@ ast::Type *Sema::resolveFunctionAnnotation(ast::FunctionType *fnt,
     }
     // A borrow is written with no qualifier, as a function's parameter
     // is; a template's `view T` keeps T's.
-    if (!checkBorrowQualifier(q, fnt->getMode(i), what.str(), loc))
+    if (!checkBorrowQualifier(q, fnt->getMode(i), what.str(), loc, pty))
       return nullptr;
     params.push_back(pty);
     modes.push_back(fnt->getMode(i));
@@ -7087,7 +7215,7 @@ bool Sema::declareFunctionSignature(ast::FuncDecl *node) {
     if (ast::Qualifier q = takeQualifier(); !q.isUnique()) {
       if (!checkBorrowQualifier(q, node->getResultMode(),
                                 "the result of '" + node->getName() + "'",
-                                node->getLocation())) {
+                                node->getLocation(), retTy)) {
         ErroneousNames.insert(node->getName());
         return false;
       }
@@ -7126,7 +7254,7 @@ bool Sema::declareFunctionSignature(ast::FuncDecl *node) {
     }
     if (ast::Qualifier q = takeQualifier(); !q.isUnique()) {
       if (!checkBorrowQualifier(q, p.Mode, "parameter '" + p.getName() + "'",
-                                p.Loc)) {
+                                p.Loc, ty)) {
         ErroneousNames.insert(node->getName());
         return false;
       }
@@ -7707,7 +7835,7 @@ bool Sema::visitVarDecl(ast::VarDecl *node) {
     qualified = true;
     if (!checkBorrowQualifier(qual, node->getMode(),
                               "local '" + node->getName() + "'",
-                              node->getLocation())) {
+                              node->getLocation(), declTy)) {
       declarePoisoned(CurrentScope, node->getName());
       return false;
     }

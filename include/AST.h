@@ -231,6 +231,12 @@ struct Qualifier {
   /// own clone).  No part of the form: equality, codes and spellings ignore
   /// it, and the composite types drop it.
   bool FromArgument = false;
+  /// Sema's mark on a form a `type`'s definition gave (`shared Node` for
+  /// `type SN = shared Node;`, docs/language/21-types.md): `mutable`
+  /// written on it adds the writes (`mutable SN` is `shared mutable Node`),
+  /// and a `view` of it borrows the plain type.  No part of the form, as
+  /// FromArgument is not.
+  bool FromAlias = false;
 
   /// The bare type: unique, immutable.
   bool isUnique() const { return Form == QualForm::Unique && !Mutable; }

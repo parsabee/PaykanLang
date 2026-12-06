@@ -273,9 +273,20 @@ bool Sema::resolveErrorMembers(const std::vector<ast::Type *> &written,
       continue;
     }
     ast::Type *m = resolveType(w, at, context);
-    (void)takeQualifier(); // a member takes none (declareTypeAliases and
-                           // the parser's rule)
+    // A member takes none (declareTypeAliases and the parser's rule), nor
+    // through a `type` that holds its object in a form (`type SB = shared
+    // Bad;`).
+    const ast::Qualifier form = takeQualifier();
     if (!m) {
+      ok = false;
+      continue;
+    }
+    if (!form.isUnique()) {
+      error(at, "'" + typeName(w) + "' in " + setText + " is '" +
+                    qualifiedName(form, m) +
+                    "', which carries a qualifier: a member is an error "
+                    "type, without one (write '" +
+                    typeName(m) + "')");
       ok = false;
       continue;
     }

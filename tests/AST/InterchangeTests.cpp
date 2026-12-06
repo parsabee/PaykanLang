@@ -931,8 +931,9 @@ TEST(Interchange, TemplatesHoldNoErrorSets) {
             "TMPL: the bodies hold more than templates");
 }
 
-// `type` declarations (docs/language/21-types.md): written and read back,
-// the same AST; `--emit-ast` writes the documented form.
+// `type` declarations (docs/language/21-types.md), one with a form at its
+// top among them: written and read back, the same AST; `--emit-ast` writes
+// the documented form.
 TEST(Interchange, TypeDeclsRoundTrip) {
   parser::ParserDriver driver("recursive-descent");
   auto path =
@@ -943,6 +944,8 @@ TEST(Interchange, TypeDeclsRoundTrip) {
                            "type Pair<T> = (T, T);\n"
                            "type Index<K is Hashable, V> = cl::HashMap<K, V>;\n"
                            "type P = Point is Hashable & Eq;\n"
+                           "type SN = shared Node;\n"
+                           "type C = atomic int;\n"
                            "fn main() -> int { type = 1; return type; }\n";
   }
   ASSERT_EQ(driver.parseFile(path.string()), 0);
@@ -951,13 +954,15 @@ TEST(Interchange, TypeDeclsRoundTrip) {
   for (const char *tag :
        {"(type @1:1-1:15 \"Fd\"\n      (named-type \"int\"))",
         "(type @2:1-2:23 \"Pair\"\n      (type-params \"T\")", "(bound \"K\"",
-        "(is\n        (named-type @4:19-4:27 \"Hashable\")"})
+        "(is\n        (named-type @4:19-4:27 \"Hashable\")",
+        "(type @5:1-5:23 \"SN\"\n      (qualified-type @5:11-5:22 \"shared\"",
+        "(type @6:1-6:21 \"C\"\n      (atomic-type @6:10-6:20"})
     EXPECT_NE(text.find(tag), std::string::npos) << tag << "\n" << text;
   ast::ASTContext ctx;
   std::string error;
   ast::TranslationUnit *back = read(text, ctx, error);
   ASSERT_NE(back, nullptr) << error;
-  ASSERT_EQ(back->getTypeDecls().size(), 4u);
+  ASSERT_EQ(back->getTypeDecls().size(), 6u);
   EXPECT_EQ(dump(back), dump(driver.getRoot()));
   EXPECT_EQ(write(*back), text);
 }
