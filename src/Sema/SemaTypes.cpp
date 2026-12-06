@@ -821,7 +821,9 @@ ast::Type *Sema::expandTypeAlias(const std::string &name,
         done.InstanceTops[*args] = argTop;
       if (!canonical)
         return nullptr;
-      if (!td->getTraits().empty() && !info->Origin)
+      // (Another module's instance is claimed where it is made, as its
+      // bounds are checked.)
+      if (!td->getTraits().empty())
         noteTypeClaim({td, canonical, loc, subst});
     }
     if (!canonical) {
@@ -997,6 +999,24 @@ bool Sema::rewriteAliasCallee(ast::CallExpr *node) {
                 "constructed by its name");
       return false;
     }
+    // Another module's instance of a template (`m::Names` for `type Names
+    // = cl::List<Str>;`) is constructed once it is this module's too, as
+    // `cl::List<Str>()` makes it.
+    if (target.find('<') != std::string::npos && !lookupFunction(target))
+      if (auto origin = ImportedTypeOrigins.find(target);
+          origin != ImportedTypeOrigins.end()) {
+        std::string base;
+        std::vector<ast::Type *> targs;
+        seeTemplatesOf(origin->second, node->getLocation());
+        if (parseInstantiationName(target, base, targs)) {
+          const std::string tmpl =
+              hiddenQualifier(origin->second) + names::kQualSep + base;
+          if (StructTemplates.count(tmpl))
+            (void)instantiateStruct(tmpl, targs, node->getLocation(), nullptr);
+          else if (ClassTemplates.count(tmpl))
+            (void)instantiateClass(tmpl, targs, node->getLocation(), nullptr);
+        }
+      }
     node->setCalleeName(Ctx.intern(target));
     return true;
   }
@@ -1005,7 +1025,7 @@ bool Sema::rewriteAliasCallee(ast::CallExpr *node) {
   if (sep == std::string::npos)
     return true;
   const std::string owner = callee.substr(0, sep);
-  if (!isTypeAliasName(owner))
+  if (!isTypeAliasName(owner) || namesImportQualifier(owner))
     return true;
   const TypeAliasInfo *info = resolveTypeAlias(owner);
   if (!info || info->St != TypeAliasInfo::State::Done)
@@ -1025,7 +1045,7 @@ bool Sema::rewriteAliasCallee(ast::CallExpr *node) {
 
 bool Sema::rewriteAliasPath(ast::EnumValueExpr *node) {
   const std::string &owner = node->getEnumName();
-  if (!isTypeAliasName(owner))
+  if (!isTypeAliasName(owner) || namesImportQualifier(owner))
     return true;
   const TypeAliasInfo *info = resolveTypeAlias(owner);
   if (!info || info->St != TypeAliasInfo::State::Done)
@@ -1081,6 +1101,11 @@ bool Sema::checkTypeClaim(const PendingTypeClaim &c) {
       }
       continue;
     }
+    // Another module's generic `type` names its traits as that module
+    // does: a built-in one is checked here, and one of the module's own
+    // waits for other modules' traits (#147), as a template's bounds do.
+    if (ForeignTemplates.count(c.Decl) && !namesBuiltinTrait(entry))
+      continue;
     auto tr = resolveTraitRef(entry, c.Args, at);
     if (!tr) {
       ok = false;

@@ -296,3 +296,6 @@ parentheses, `((int) -> int) | A`.
   written; name the class, struct or enum.
 - **A `type` joined with `|` of other types than errors**, and **a generic error set**: both
   are errors for now.
+- **Another module's traits in a generic `type`'s claim**: an importer checks the built-in
+  traits a module's generic `type` lists (`type G<T> = cl::List<T> is Copyable;`), and
+  not the module's own traits, as a template's bounds cannot name them yet.

@@ -2004,6 +2004,14 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// (`m::f`, `m::T`) that does not resolve is a poisoned use (#119): it is
   /// absorbed silently as a suppressed follow-on (see SuppressedFollowOns).
   StringSet FailedImportQualifiers;
+  /// Whether @p name is one of this file's qualifiers for a module (one a
+  /// failed import named included): `q::f` under it is the module's, as it
+  /// is when a type of this file has that name too.
+  bool namesImportQualifier(const std::string &name) const {
+    return ImportQualifiers.count(name) != 0 ||
+           ClaimedImportQualifiers.count(name) != 0 ||
+           FailedImportQualifiers.count(name) != 0;
+  }
 
   /// True (counting a suppressed follow-on) if @p name is a qualified name
   /// under a failed import's qualifier: its use must not be reported.

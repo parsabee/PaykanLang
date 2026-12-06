@@ -436,6 +436,42 @@ fn main() -> int { let h: m::_Hidden = (1, 2); return h.0; }
   expectErrors(r, 1);
 }
 
+// Another module's `type`s: an instance of a template it names is
+// constructed through it, its generic one's claims are checked at each
+// use (a built-in trait's), and a `type` named like one of this file's
+// import qualifiers leaves the qualifier's paths alone.
+TEST(TypeDecl, AcrossModules) {
+  const char *lib = R"(import ::collections as cl;
+struct P<T> { v: T; }
+class K<T> { v: T; }
+type Names = cl::List<Str>;
+type PI = P<int>;
+type KI = K<int>;
+type G<T> = cl::List<T> is Copyable;
+type H<T> = T is Showable;
+fn f() -> int => 2;
+)";
+  expectOk(semaCheckBeside({{"m.pkn", lib}}, R"(import m;
+type m = Str;
+fn main() -> int {
+  let p = m::PI(3);
+  let k = m::KI(4);
+  names = m::Names();
+  names.push("a");
+  let s: m = "x";
+  return p.v + k.v + m::f() - 9 + int(s.len()) - 1;
+}
+)"));
+  auto r = semaCheckBeside({{"m.pkn", lib}}, R"(import m;
+fn f(a: view m::G<int>, b: m::H<(int) -> int>) { }
+fn main() -> int { return 0; }
+)");
+  expectAll(r, {"struct 'List<int>' is not 'Copyable'",
+                "(claimed by type 'G')",
+                "type '(int) -> int' is not 'Showable' (claimed by type 'H')"});
+  expectErrors(r, 2);
+}
+
 // A `type` joined with `|` is an error set: each member is an error type,
 // a set or a `type` naming one is flattened into it, and the set is named
 // in a result as its members are.
