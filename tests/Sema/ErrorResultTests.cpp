@@ -10,6 +10,10 @@
 #include "TestUtils.h"
 #include <gtest/gtest.h>
 
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
 using namespace paykan::test;
 
 namespace {
@@ -2929,7 +2933,9 @@ TEST(ErrorResult, ACallGoesThroughABoundOnTheValuesOfMoreForms) {
   // `[move s2][0]`, a template's result, a constructor's, a method's
   // result written `T` or `Self`); the success of a call a `try` covers,
   // as a receiver (`try wrap(move s).dup()`), and given for a result
-  // (`try pass(wrap(move s))`).  And one it does not (`narrow`:
+  // (`try pass(wrap(move s))`); a `static fn`'s result written with its
+  // class's parameter, the owner's written `S` (`Bs<S>::make(move s)`).
+  // And one it does not (`narrow`:
   // `G`'s own `Str ! A`): a method's result written with its class's parameter,
   // on a value whose type arguments are not known (`Bk(G())`), never what an
   // argument makes of it.
@@ -3014,6 +3020,16 @@ fn inplace<S is Source>(s1: S, s2: S, s3: S, s4: S, s5: S, b: Bm<(S, int)>,
   a = Bm(move s5);
   return n + wide(a.me().v.read(k)) + wide(b.get().0.read(k));
 }
+class Bs<T> { v: T; }
+impl Bs<T> {
+  fn __init__(v: T) { self.v = move v; }
+  static fn make(v: T) -> T { return move v; }
+  static fn boxit(v: T) -> Bs<T> { return Bs(move v); }
+}
+fn statics<S is Source>(s1: S, s2: S, k: int) -> int {
+  b = Bs<S>::boxit(move s2);
+  return wide(Bs<S>::make(move s1).read(k)) + wide(b.v.read(k));
+}
 fn pass<U>(r: U ! A) -> U ! A { return move r; }
 fn covered<S is Source & Dup>(s: S, s2: S, k: int) -> int ! A {
   c = try wrap(move s).dup();
@@ -3027,6 +3043,7 @@ fn main() -> int {
   n = n + unknown(G(), 0) + unknown(G2(), 0);
   n = n + inplace(G(), G(), G(), G(), G(), Bm((G(), 0)), 0);
   n = n + inplace(F(), F(), F(), F(), F(), Bm((F(), 0)), 0);
+  n = n + statics(G(), G(), 0) + statics(F(), F(), 0);
   match covered(G(), G(), 0) {
     v: int { n = n + v; }
     ! e: A { }
@@ -3064,7 +3081,72 @@ fn main() -> int {
         << r.Diagnostics;
     ++swapped;
   }
-  EXPECT_EQ(swapped, 14u);
+  EXPECT_EQ(swapped, 16u);
+}
+
+TEST(ErrorResult, AnImportedClassValueCallsThroughTheBound) {
+  // Another module's generic class, spelled `lib::Bx<S>` here and `Bx<U>`
+  // in its template `unbox`, binds the template's `U`: the result has
+  // the trait's signature at `S = G` and at `S = F`, its value annotated
+  // or inferred.
+  auto dir = tempDir() / "error_result_imported_class";
+  std::filesystem::remove_all(dir);
+  std::filesystem::create_directories(dir);
+  std::ofstream(dir / "lib.pkn")
+      << "class Bx<T> { v: T; }\n"
+         "impl Bx<T> { fn __init__(v: T) { self.v = move v; } }\n"
+         "fn unbox<U>(b: Bx<U>) -> U { return move b.v; }\n";
+  auto main = [&](const char *call) {
+    std::string text =
+        std::string("import lib;\n") + kErrors +
+        R"pkn(trait Source { view fn read(k: int) -> Str ! A | Base; }
+class G;
+impl Source for G {
+  view fn read(k: int) -> Str ! A {
+    if k == 1 { raise A(); }
+    return "g";
+  }
+}
+class F;
+impl Source for F {
+  view fn read(k: int) -> Str ! A | Base {
+    if k == 1 { raise A(); }
+    return "f";
+  }
+}
+fn wide(r: view Str ! A | Base) -> int { return 1; }
+fn narrow(r: view Str ! A) -> int { return 1; }
+fn h<S is Source>(s: S, s2: S, k: int) -> int {
+  b: lib::Bx<S> = lib::Bx(move s);
+  b2 = lib::Bx(move s2);
+  return CALL(lib::unbox(move b).read(k)) + CALL(lib::unbox(move b2).read(k));
+}
+fn main() -> int { return h(G(), G(), 0) + h(F(), F(), 0); }
+)pkn";
+    for (size_t at; (at = text.find("CALL")) != std::string::npos;)
+      text.replace(at, 4, call);
+    std::ofstream(dir / "main.pkn") << text;
+    paykan::parser::ParserDriver drv(testFrontend());
+    EXPECT_EQ(drv.parseFile((dir / "main.pkn").string()), 0);
+    std::ostringstream os;
+    paykan::sema::DiagEngine diag(os);
+    diag.setSourceInfo(drv.getCurrentFile(), &drv.getSourceLines());
+    paykan::sema::Sema sema(drv.getASTContext(), diag, dir.string(),
+                            drv.getFrontendName());
+    auto ctx = sema.run(drv.getRoot());
+    return SemaResult{ctx.Ok, os.str(), ctx.ErrorCount};
+  };
+  expectOk(main("wide"));
+  const SemaResult r = main("narrow");
+  EXPECT_FALSE(r.Ok);
+  for (const char *at :
+       {"in instantiation of 'h<G>'", "in instantiation of 'h<F>'"})
+    EXPECT_NE(r.Diagnostics.find(at), std::string::npos) << r.Diagnostics;
+  EXPECT_NE(r.Diagnostics.find("argument 1 of 'narrow' has type 'Str ! A | "
+                               "Base'"),
+            std::string::npos)
+      << r.Diagnostics;
+  std::filesystem::remove_all(dir);
 }
 
 TEST(ErrorResult, AnInstanceAsksForTheMarkOfAnUnmarkedErrorArm) {

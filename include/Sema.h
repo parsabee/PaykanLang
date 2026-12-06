@@ -3433,6 +3433,9 @@ private:
   /// The same for @p c, a call of a template of this module or of a
   /// generic `static fn`; nothing for any other call.
   ast::WrittenDecl templateCallWritten(const ast::CallExpr *c) const;
+  /// The same for @p c, a call of a `static fn` of a generic class or
+  /// struct, its owner's type arguments written (`Box<S>::make(move s)`).
+  ast::WrittenDecl ownerStaticWritten(const ast::CallExpr *c) const;
   /// The same for @p m, a call of a generic method; for a call through a
   /// bound (boundRequirement), the requirement's result, `Self` written
   /// as the receiver is (`s.dup()` with `fn dup() -> Self`); nothing for

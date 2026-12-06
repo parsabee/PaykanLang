@@ -910,6 +910,8 @@ Expr *ASTCloner::cloneExpr(Expr *e) {
     noteTypeArgs(copy, c->getTypeArgs());
     noteTypeArgs(copy, c->getOwnerTypeArgs(), /*owner=*/true);
     noteCallTypeArgs(copy, c, c->getTypeArgs());
+    noteCallTypeArgs(&copy->getOwnerTypeArgs(), &c->getOwnerTypeArgs(),
+                     c->getOwnerTypeArgs());
     return copy;
   }
   case ASTNode::NK_TernaryExpr: {

@@ -99,7 +99,9 @@ struct WrittenDecl {
 /// binding).  Also by a copy's LambdaExpr, its written result (as a
 /// function type's, Function set), and by a copy's CallExpr or
 /// MethodCallExpr, its written
-/// type arguments (`id<S>(s)`, `h.m<S>(s)`: one part each, no flag set).
+/// type arguments (`id<S>(s)`, `h.m<S>(s)`: one part each, no flag set),
+/// and by a copy's CallExpr's owner type arguments (their list's address),
+/// those (`Box<S>::make(s)`).
 using WrittenDeclMap = std::unordered_map<const void *, WrittenDecl>;
 
 // Clones a generic declaration into a concrete one.

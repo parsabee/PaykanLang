@@ -2147,6 +2147,18 @@ const std::string *paramNamed(const ast::Type *ty,
 
 using WrittenBindings = std::unordered_map<std::string, ast::WrittenDecl>;
 
+/// Whether @p a and @p b name one class or struct template, each as its
+/// module or an importer spells it (`lib::Box`, `Box`): a value's record
+/// and the parameter it is given for, which the call's types match.
+bool sameTemplateName(const std::string &a, const std::string &b) {
+  auto last = [](const std::string &n) {
+    const size_t sep = n.rfind(names::kQualSep);
+    return sep == std::string::npos ? std::string_view(n)
+                                    : std::string_view(n).substr(sep + 2);
+  };
+  return last(a) == last(b);
+}
+
 /// Bind each of @p params the annotation @p ty writes to what @p w, the
 /// record of the value given for it, writes there, where it is not bound
 /// already.
@@ -2169,7 +2181,7 @@ void bindWritten(const ast::Type *ty, const ast::WrittenDecl &w,
   }
   // `Box<U>` against a value written `Box<S>`: by its type arguments.
   if (const auto *gt = ty ? ast::dyn_cast<ast::GenericType>(ty) : nullptr) {
-    if (w.Class && *w.Class == gt->getName() &&
+    if (w.Class && sameTemplateName(*w.Class, gt->getName()) &&
         w.Parts.size() == gt->getArgs().size())
       for (size_t i = 0; i < w.Parts.size(); ++i)
         bindWritten(gt->getArgs()[i], w.Parts[i], params, out);
@@ -2399,8 +2411,10 @@ ast::WrittenDecl Sema::constructorWritten(const ast::CallExpr *c) const {
 ast::WrittenDecl Sema::templateCallWritten(const ast::CallExpr *c) const {
   const std::string &name = c->getCalleeName();
   const size_t open = name.find('<');
-  if (c->calleeIsValue() || c->hasOwnerTypeArgs() || open == std::string::npos)
+  if (c->calleeIsValue() || open == std::string::npos)
     return {};
+  if (c->hasOwnerTypeArgs())
+    return ownerStaticWritten(c);
   if (auto t = FuncTemplates.find(name.substr(0, open));
       t != FuncTemplates.end())
     return genericCallWritten(t->second, c, c->getArguments());
@@ -2412,6 +2426,43 @@ ast::WrittenDecl Sema::templateCallWritten(const ast::CallExpr *c) const {
       return genericCallWritten(t->second.Fn, c, c->getArguments());
   // A generic class's or struct's constructor (`Box(move s)`).
   return constructorWritten(c);
+}
+
+ast::WrittenDecl Sema::ownerStaticWritten(const ast::CallExpr *c) const {
+  // The owner's parameters are its type arguments as written
+  // (`Box<S>::make(move s)`), as the template's copy of the call records
+  // them.
+  const std::string &name = c->getCalleeName();
+  const ast::WrittenDecl *owner = writtenDecl(&c->getOwnerTypeArgs());
+  const std::vector<ast::WrittenDecl> *ownerArgs =
+      owner ? &owner->Parts.items() : nullptr;
+  // A generic one (`Box<S>::tagged<int>(move s)`): its instance's template,
+  // its block's parameters the owner's.
+  if (auto m = MemberInstantiations.find(name);
+      m != MemberInstantiations.end() && m->second.Fn) {
+    auto t = MemberInstanceOf.find(m->second.Fn);
+    if (t == MemberInstanceOf.end() || !t->second.Fn)
+      return {};
+    const std::vector<const std::string *> *block =
+        t->second.Impl ? &t->second.Impl->getTypeParams() : nullptr;
+    return genericCallWritten(t->second.Fn, c, c->getArguments(), block,
+                              ownerArgs);
+  }
+  // Another: the template's, found by the instance it is a function of.
+  const size_t sep = name.rfind(names::kQualSep);
+  if (sep == std::string::npos)
+    return {};
+  const std::string type = name.substr(0, sep);
+  const ast::Type *ty = Ctx.lookupClassType(type);
+  if (!ty)
+    ty = Ctx.lookupStructType(type);
+  const ast::Decl *tmpl = genericTemplateOf(ty);
+  const std::vector<const std::string *> *params = nullptr;
+  const ast::FuncDecl *fd =
+      tmpl ? templateMethod(tmpl, name.substr(sep + 2), params) : nullptr;
+  if (!fd || !params || !fd->getTypeParams().empty())
+    return {};
+  return genericCallWritten(fd, c, c->getArguments(), params, ownerArgs);
 }
 
 ast::WrittenDecl Sema::methodCallWritten(const ast::MethodCallExpr *m) const {
