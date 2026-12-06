@@ -2676,14 +2676,19 @@ TEST(ErrorResult, ACallGoesThroughABoundOnlyOnAValueWrittenAsItsParameter) {
   // result), a lambda's or a function value's result written `S` (or
   // inferred as one), a generic method's or `static fn`'s, a `try` of a
   // result written `S ! A`, a requirement's result written `Self`, and
-  // `clone()` with `S is Cloneable`.  Any other value calls its own
-  // method: one written `G` (a parameter, an annotated local, an element,
+  // `clone()` with `S is Cloneable`; a field of a generic class's or
+  // struct's value and its method's result written with its parameter,
+  // where the value's type argument is written `S` (a parameter written
+  // `Bx<S>`, a constructor's result made from one).  Any other value calls its
+  // own method: one written `G` (a parameter, an annotated local, an element,
   // nested or of an array, an array literal's, the value of a result
   // written `G ! A`, a field), a template's call with the type argument
   // written `G` or whose result is written `G` (or `G ! A`), a lambda's
   // or a generic method's result written `G`, a `try` of a `G ! A`, a
   // requirement's result written `G`, `self` of a class that is no
-  // template.
+  // template, a field or a method's result of a `Bx<G>`, and one of a
+  // `Bx<S>` where the template's other parameter is named as `Bx`'s
+  // (`T`), unbounded.
   const std::string program =
       R"pkn(trait Source { view fn read(k: int) -> Str ! A | Base; }
 class G;
@@ -2722,6 +2727,13 @@ impl Dup for F {
 }
 impl Cloneable for G { view fn clone() -> G { return G(); } }
 impl Cloneable for F { view fn clone() -> F { return F(); } }
+class Bx<T> { v: T; }
+impl Bx<T> {
+  fn __init__(v: T) { self.v = move v; }
+  view fn get() -> view T { return self.v; }
+}
+struct Pr<T> { a: T; b: int; }
+impl Pr<T> { view fn first() -> view T { return self.a; } }
 class Hold<S is Source> {
   t: S;
   g: G;
@@ -2744,7 +2756,8 @@ fn through<S is Source>(s: S, p: (G, S), o: S?, w: S, t: S, q: (G, S),
                         c: bool, u: S, x: S, y: S, a1: S, a2: S, a3: S,
                         a4: S, pp: (S, int), r: S ! A, rm: S ! A | B,
                         a5: S, b1: S, b2: S, b3: S, b4: S, b5: S, b6: S,
-                        b7: S, b8: S, r2: S ! A, r3: S ! A, k: int) -> int {
+                        b7: S, b8: S, r2: S ! A, r3: S ! A, bx: Bx<S>,
+                        b9: S, b10: S, k: int) -> int {
   n = wide(s.read(k)) + wide(p.1.read(k));
   match o {
     v: S { n = n + wide(v.read(k)); }
@@ -2803,7 +2816,14 @@ fn through<S is Source>(s: S, p: (G, S), o: S?, w: S, t: S, q: (G, S),
     ! ea: A { }
     e: _ { n = n + wide(e.read(k)); }
   }
-  return n;
+  n = n + wide(bx.v.read(k)) + wide(bx.get().read(k));
+  bb = Bx(move b9);
+  pr = Pr(move b10, 1);
+  n = n + wide(bb.v.read(k)) + wide(bb.get().read(k));
+  return n + wide(pr.a.read(k)) + wide(pr.first().read(k));
+}
+fn named<T is Source, S>(t: T, p: Bx<S>, k: int) -> int {
+  return narrow(p.v.read(k)) + narrow(p.get().read(k));
 }
 fn made<S is Source & Dup & Cloneable>(r: S ! A, s: S, s2: S, rg: G ! A,
                                        k: int) -> int ! A {
@@ -2815,7 +2835,7 @@ fn made<S is Source & Dup & Cloneable>(r: S ! A, s: S, s2: S, rg: G ! A,
 }
 fn own<S is Source>(s: S, g: G, p: (G, S), q: ((G, int), S),
                     xs: (G, S)[1], g2: G, rg: G ! A, s2: S, s3: S, s4: S,
-                    k: int) -> int {
+                    bg: Bx<G>, k: int) -> int {
   a: G = G();
   n = narrow(g.read(k)) + narrow(a.read(k)) + narrow(p.0.read(k));
   n = n + narrow(q.0.0.read(k)) + narrow(xs[0].0.read(k));
@@ -2829,6 +2849,7 @@ fn own<S is Source>(s: S, g: G, p: (G, S), q: ((G, int), S),
     ! ea: A { }
     e: _ { n = n + narrow(e.read(k)); }
   }
+  n = n + narrow(bg.v.read(k)) + narrow(bg.get().read(k));
   m = fn(z: S) -> G { return G(); };
   n = n + narrow(m(move s3).read(k)) + narrow(Own().pk(move s4).read(k));
   return n + narrow(id<G>(G()).read(k)) + narrow(pick(move s).read(k));
@@ -2836,14 +2857,16 @@ fn own<S is Source>(s: S, g: G, p: (G, S), q: ((G, int), S),
 fn main() -> int {
   n = through(G(), (G(), G()), G(), G(), G(), (G(), G()), True, G(), G(),
               G(), G(), G(), G(), G(), (G(), 0), G(), G(), G(), G(), G(),
-              G(), G(), G(), G(), G(), G(), G(), G(), 0);
+              G(), G(), G(), G(), G(), G(), G(), G(), Bx(G()), G(), G(), 0);
   n = n + through(F(), (G(), F()), F(), F(), F(), (G(), F()), True, F(),
                   F(), F(), F(), F(), F(), F(), (F(), 0), F(), F(), F(), F(),
-                  F(), F(), F(), F(), F(), F(), F(), F(), F(), 0);
+                  F(), F(), F(), F(), F(), F(), F(), F(), F(), Bx(F()), F(),
+                  F(), 0);
   n = n + own(G(), G(), (G(), G()), ((G(), 1), G()), [(G(), G())], G(), G(),
-              G(), G(), G(), 0);
+              G(), G(), G(), Bx(G()), 0);
   n = n + own(F(), G(), (G(), F()), ((G(), 1), F()), [(G(), F())], G(), G(),
-              F(), F(), F(), 0);
+              F(), F(), F(), Bx(G()), 0);
+  n = n + named(G(), Bx(G()), 0) + named(F(), Bx(G()), 0);
   match made(G(), G(), G(), G(), 0) {
     v: int { n = n + v; }
     ! e: A { }
@@ -2883,7 +2906,7 @@ fn main() -> int {
         << r.Diagnostics;
     ++swapped;
   }
-  EXPECT_EQ(swapped, 50u);
+  EXPECT_EQ(swapped, 60u);
 }
 
 TEST(ErrorResult, AnInstanceAsksForTheMarkOfAnUnmarkedErrorArm) {

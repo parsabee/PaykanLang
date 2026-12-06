@@ -2535,6 +2535,64 @@ fn main() -> int {
             "wide A, wide A, wide A, own A\n");
 }
 
+TEST(ErrorResultCodeGen, AGenericClassValueCallsThroughTheBound) {
+  // At `S = G`, a field and a method's result written `T` of a `Bx<S>`
+  // (a parameter, a constructor's result), a struct's, and a
+  // `cl::List<S>`'s element have the trait's `Str ! A | Base`; the same of
+  // a `Bx<G>` has `G`'s own.
+  EXPECT_EQ(run(R"pkn(import ::collections as cl;
+trait Source { view fn read(k: int) -> Str ! A | Base; }
+class G;
+impl Source for G {
+  view fn read(k: int) -> Str ! A {
+    if k == 1 { raise A(); }
+    return "g";
+  }
+}
+class Bx<T> { v: T; }
+impl Bx<T> {
+  fn __init__(v: T) { self.v = move v; }
+  view fn get() -> view T { return self.v; }
+}
+struct Pr<T> { a: T; b: int; }
+impl Pr<T> { view fn first() -> view T { return self.a; } }
+fn wide(r: view Str ! A | Base) -> Str {
+  match r {
+    v: Str { return "value " + v; }
+    ! a: A { return "wide A"; }
+    ! b: Base { return "wide Base"; }
+  }
+}
+fn narrow(r: view Str ! A) -> Str {
+  match r {
+    v: Str { return "value " + v; }
+    ! a: A { return "own A"; }
+  }
+}
+fn held<S is Source>(bx: Bx<S>, a1: S, a2: S, a3: S, bg: Bx<G>,
+                     k: int) -> Str {
+  out = wide(bx.v.read(k)) + ", " + wide(bx.get().read(k));
+  bb = Bx(move a1);
+  out = out + ", " + wide(bb.get().read(k));
+  pr = Pr(move a2, 1);
+  out = out + ", " + wide(pr.first().read(k));
+  xs = cl::List<S>();
+  xs.push(move a3);
+  out = out + ", " + wide(xs.at(0).read(k));
+  return out + ", " + narrow(bg.v.read(k)) + ", " + narrow(bg.get().read(k));
+}
+fn main() -> int {
+  for k in 0..2 {
+    io::println(held(Bx(G()), G(), G(), G(), Bx(G()), k));
+  }
+  return 0;
+}
+)pkn",
+                "a generic class's values through a bound"),
+            "value g, value g, value g, value g, value g, value g, value g\n"
+            "wide A, wide A, wide A, wide A, wide A, own A, own A\n");
+}
+
 TEST(ErrorResultCodeGen, AnErrorMovedOutOfAMatchOrATupleIsRaised) {
   // The advice for a borrow returned into a result, applied: `match move`
   // owns the subject's error and raises it, and destructuring takes an

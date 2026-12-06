@@ -51,6 +51,11 @@ struct WrittenDecl {
   bool Array = false;
   bool Result = false;
   bool Function = false;
+  /// The template a generic class or struct the annotation applies is
+  /// named by, as written (`b: Box<S>`: interned), its type arguments the
+  /// parts, one each; `Self` for `o: Self`, the class itself; null where
+  /// it is none.
+  const std::string *Class = nullptr;
 };
 /// By declaration of a copy: a parameter (its address in its function's or
 /// lambda's list), a VarDecl (a local or a field) or a MatchArm (its

@@ -3395,9 +3395,41 @@ private:
   /// parameter written with it writes there (valueWritten: `id(move s)`,
   /// `pass(move r)` with `fn pass<U>(r: U ! A) -> U ! A`).  An inferred
   /// result is read where it is one parameter (`fn id<U>(u: U) => u;`).
-  ast::WrittenDecl
-  genericCallWritten(const ast::FuncDecl *fd, const ast::Expr *call,
-                     const std::vector<ast::Expr *> &args) const;
+  /// @p ownerParams, the type parameters of the generic class or struct
+  /// it is a method of, are @p ownerArgs, its receiver's (none where
+  /// null).
+  ast::WrittenDecl genericCallWritten(
+      const ast::FuncDecl *fd, const ast::Expr *call,
+      const std::vector<ast::Expr *> &args,
+      const std::vector<const std::string *> *ownerParams = nullptr,
+      const std::vector<ast::WrittenDecl> *ownerArgs = nullptr) const;
+  /// The method @p name of the generic class or struct template @p tmpl,
+  /// declared in it or in one of its `impl` blocks, with the type
+  /// parameters it is written with in @p params: null where none.
+  const ast::FuncDecl *
+  templateMethod(const ast::Decl *tmpl, const std::string &name,
+                 const std::vector<const std::string *> *&params) const;
+  /// What the template writes for the type arguments of @p recv, a value
+  /// of a generic class's or struct's instance: `self`'s (or a value
+  /// written `Self`) are its parameters, another value's as its record
+  /// writes them (`b: Box<S>`, `Box(move s)`); none where not known.
+  std::optional<std::vector<ast::WrittenDecl>>
+  receiverArgs(const ast::Expr *recv) const;
+  /// What the template writes for @p c, a call of a generic class's or
+  /// struct's constructor: the class with its type arguments, written or
+  /// made by its arguments (`Box(move s)` is a `Box<S>`); nothing where
+  /// neither says.
+  ast::WrittenDecl constructorWritten(const ast::CallExpr *c) const;
+  /// The template of @p ty, a generic class's or struct's instance
+  /// (`Box<G>`), a qualifier aside: null where none.
+  const ast::Decl *genericTemplateOf(const ast::Type *ty) const;
+  /// @p rec, the record of a field of @p owner, a generic class's or
+  /// struct's instance (FieldWritten), with each of its template's
+  /// parameters replaced by the same of @p args, its receiver's type
+  /// arguments (none where null).
+  ast::WrittenDecl inClassArgs(const ast::WrittenDecl &rec,
+                               const ast::Type *owner,
+                               const std::vector<ast::WrittenDecl> *args) const;
   /// The same for @p c, a call of a template of this module or of a
   /// generic `static fn`; nothing for any other call.
   ast::WrittenDecl templateCallWritten(const ast::CallExpr *c) const;
@@ -3455,9 +3487,11 @@ private:
   /// `xs[i].1`, `self.h`, `self.b.t`): the record of the variable's
   /// annotation (VarWritten, VarElementWritten), then of each field
   /// (FieldWritten), followed down the elements as far as it writes them,
-  /// with @p whole set where that is to @p e itself; null where none is.
-  const ast::WrittenDecl *writtenPart(const ast::Expr *e,
-                                      bool *whole = nullptr) const;
+  /// with @p whole set where that is to @p e itself; none where none is.
+  /// A field's record is read with its receiver's type arguments
+  /// (inClassArgs): `b.t` with `b: Box<S>` is an `S`.
+  std::optional<ast::WrittenDecl> writtenPart(const ast::Expr *e,
+                                              bool *whole = nullptr) const;
 
   /// The pending `e: _` arms' binding types (rule 3 reads whether one may
   /// hold the success), by binding variable key.

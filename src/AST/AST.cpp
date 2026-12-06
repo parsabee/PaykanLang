@@ -525,6 +525,12 @@ WrittenDecl ASTCloner::describe(const Type *ty) {
   const Type *bare = ty;
   if (const auto *qt = bare ? dyn_cast<QualifiedType>(bare) : nullptr)
     bare = qt->getInnerType();
+  // `o: Self`: the class itself, its parameters its own.
+  if (const auto *ct = bare ? dyn_cast<ClassType>(bare) : nullptr;
+      ct && !w.Head && ct->getName() == names::kSelfType) {
+    w.Class = &in(names::kSelfType);
+    return w;
+  }
   if (const auto *tt = bare ? dyn_cast<TupleType>(bare) : nullptr) {
     for (const Type *e : tt->getElementTypes())
       w.Parts.push_back(describe(e));
@@ -538,6 +544,12 @@ WrittenDecl ASTCloner::describe(const Type *ty) {
   if (const auto *fnt = bare ? dyn_cast<FunctionType>(bare) : nullptr) {
     w.Parts.push_back(describe(fnt->getReturnType()));
     w.Function = true;
+    return w;
+  }
+  if (const auto *gt = bare ? dyn_cast<GenericType>(bare) : nullptr) {
+    for (const Type *a : gt->getArgs())
+      w.Parts.push_back(describe(a));
+    w.Class = &in(gt->getName());
     return w;
   }
   const Type *element = nullptr;
@@ -562,7 +574,8 @@ void keepWritten(WrittenDecl &w, const WrittenDecl &here) {
   if (!w.Head)
     w.Head = here.Head;
   if (w.Array == here.Array && w.Result == here.Result &&
-      w.Function == here.Function && w.Parts.size() == here.Parts.size())
+      w.Function == here.Function && w.Class == here.Class &&
+      w.Parts.size() == here.Parts.size())
     for (size_t i = 0; i < w.Parts.size(); ++i)
       keepWritten(w.Parts[i], here.Parts[i]);
 }

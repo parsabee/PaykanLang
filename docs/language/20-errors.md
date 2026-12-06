@@ -1057,12 +1057,19 @@ template writes means the same in every instance:
     lambda's or a function value's result written `S` or inferred from one
     (`f = fn(y: S) -> S { ... }; f(move s)`), the success of a `try` of a result written
     `S ! A` (`x = try move r;`), a requirement's result written `Self` (`s.dup()` with
-    `S is Dup`), and `s.clone()` with `S is Cloneable`.
+    `S is Dup`), and `s.clone()` with `S is Cloneable`;
+  - a field of a generic class's or struct's value, or a method's result, that the class
+    writes with its parameter, where the value's type argument is written `S`: `b.v` and
+    `b.get()` with `b: Box<S>` or `b = Box(move s)` (`class Box<T> { v: T; }`,
+    `view fn get() -> view T`), `xs.at(0)` with `xs: cl::List<S>`.
 
   A call on any other value has its own method's signature, as in the template, also where
   its class is the type argument: with `g: G` and `G`'s `view fn read() -> Str ! A`,
   `g.read()` is a `Str ! A` at `S = G` too, and two arms, `v: Str` and `! a: A`, cover it,
-  as they do `id<G>(g).read()` and `try mk()` with `fn mk() -> G ! A`.
+  as they do `id<G>(g).read()`, `try mk()` with `fn mk() -> G ! A`, and `b.get().read()`
+  with `b: Box<G>`. A field is read by its value's type arguments as the template writes
+  them, never by its class's parameter's name: with `fn f<T is Source, S>(p: Box<S>)`,
+  `p.v` is an `S`, not the bounded `T`.
 - **An arm's side is written.** An unmarked arm takes the value and a `!` arm an error, in
   every instance: no arm's side is read from the instance's types. An instance that makes one
   type both the value and an error of the subject (`fn side<T>(r: T ! err::Status)` at `T =
