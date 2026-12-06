@@ -2149,10 +2149,10 @@ public:
       bool operator==(const ImplInfo &) const = default;
     };
     std::vector<ImplInfo> ExportedImpls;
-    /// The module's `errors` declarations (docs/language/20-errors.md),
-    /// private ones too (its templates' bodies may name them): each name
-    /// and its members, expanded and in canonical order, spelled as types
-    /// are.  Sorted by name.
+    /// The module's error sets declared with `type` (docs/language/
+    /// 20-errors.md), private ones too (its templates' bodies may name
+    /// them): each name and its members, expanded and in canonical order,
+    /// spelled as types are.  Sorted by name.
     struct ErrorSetExport {
       std::string Name;
       std::vector<std::string> Members;
@@ -3230,9 +3230,9 @@ private:
   ast::Type *resolveFallibleAnnotation(ast::FallibleType *ft,
                                        ast::SourceLocation loc,
                                        const TypeContext &context);
-  /// The members written in @p written (a result's or an `errors`
-  /// declaration's) resolved and checked: an error type each, a named set
-  /// expanded, none named twice and no two related by inheritance; the
+  /// The members written in @p written (a result's or an error set's
+  /// `type` declaration's) resolved and checked: an error type each, a named
+  /// set expanded, none named twice and no two related by inheritance; the
   /// canonical list, or false after an error.  @p setText says where, as
   /// messages quote it ("'int ! A | B'", "error set 'X'").
   bool resolveErrorMembers(const std::vector<ast::Type *> &written,
@@ -3684,7 +3684,7 @@ private:
   /// The pending `e: _` arms' binding types (rule 3 reads whether one may
   /// hold the success), by binding variable key.
   std::unordered_map<std::string, ast::Type *> WildcardSuccess;
-  /// The private types a public `errors` declaration was reported for
+  /// The private types a public error set's `type` was reported for
   /// naming: not reported again at each signature that names the set.
   StringSet ReportedPrivateMembers;
   /// Set by privateTypeIn: the private type it found is a member of an

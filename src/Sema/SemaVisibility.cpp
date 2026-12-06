@@ -232,7 +232,7 @@ bool Sema::checkPublicSurface(const std::string &what, const std::string &fix,
     return true;
   std::string subject = what;
   // A member of an error set (docs/language/20-errors.md): "its error set".
-  // One a public `errors` declaration names was reported there, once.
+  // One a public error set's `type` names was reported there, once.
   if (PrivateInErrorSet) {
     if (ReportedPrivateMembers.count(priv)) {
       ++SuppressedFollowOns;

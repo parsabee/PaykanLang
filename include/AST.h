@@ -2424,7 +2424,7 @@ public:
 /// A value of one of several error types, `A | B` (docs/language/20-errors.md):
 /// what an `e: _` arm binds when the arms above leave more than one.  Only
 /// Sema makes one, canonical, with at least two members; no program writes
-/// one (a set with several members is named by an `errors` declaration).
+/// one (a set with several members is named by a `type` declaration).
 class ErrorSetType : public Type {
   std::vector<Type *> Members;
 
