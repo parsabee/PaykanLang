@@ -86,9 +86,9 @@ TEST(GrammarEdge, GenericCallInsideArgumentListStillParses) {
 // A type argument may be a result (`f<int ! E>(x)`, `Box<! A>(...)`,
 // docs/language/20-errors.md), so `g(a < b, !c > (d))` has the shape of the
 // generic call a<b, ! c>(d), with `! c` a result without a value: it is one
-// (Sema rejects `c`, no error type).  No program changes meaning: `>` is not
-// defined on the `bool` that `!c` would be.
-TEST(GrammarEdge, ANegationInAnArgumentListIsAResultTypeArgument) {
+// (Sema rejects `c`, no error type).  `!` is no expression operator: a
+// `bool` is negated with `not`.
+TEST(GrammarEdge, ABangInAnArgumentListIsAResultTypeArgument) {
   auto [ok, driver] =
       parse("fn main() -> int { x = g(a < b, !c > (d)); return 0; }");
   ASSERT_TRUE(ok);
@@ -119,10 +119,10 @@ TEST(GrammarEdge, ANegationInAnArgumentListIsAResultTypeArgument) {
           .Ok);
 }
 
-// Before a `,`, `!c` is a negation passed on its own, as it was before
-// results: a result without a value is a type argument in an expression
-// only as the last one (docs/grammar.md).
-TEST(GrammarEdge, ANegationBeforeACommaStaysAnArgument) {
+// A result without a value is a type argument in an expression only as the
+// last one (docs/grammar.md): before a `,` the `<` compares, so a `not c`
+// there is an argument of its own, and a `!c` a syntax error.
+TEST(GrammarEdge, AResultBeforeACommaIsNoTypeArgument) {
   for (const char *call :
        {"g(a < b, not c, d > (e))", "g(a < b, not c, not c > (e))",
         "o.m(a < b, not c, d > (e))"}) {
@@ -141,6 +141,13 @@ TEST(GrammarEdge, ANegationBeforeACommaStaysAnArgument) {
     auto *neg = dyn_cast<UnaryExpr>(args[1]);
     ASSERT_NE(neg, nullptr) << call;
     EXPECT_EQ(neg->getOpcode(), UnaryOpcode::Not) << call;
+  }
+  for (const char *call : {"g(a < b, !c, d > (e))", "o.m(a < b, !c, d > (e))",
+                           "pair<! E, int>(1)"}) {
+    EXPECT_FALSE(
+        parse(std::string("fn main() -> int { x = ") + call + "; return 0; }")
+            .Ok)
+        << call;
   }
   // Last, it is the result `! E`.
   auto [ok, driver] =

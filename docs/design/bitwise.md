@@ -25,7 +25,7 @@ stability sweep's chunk A.  Everything else below is this design's choice.
 | Operators | `a & b`, `a \| b`, `a ^ b` (and, or, exclusive or), `~a` (complement), `a << n`, `a >> n` (shift left, logical shift right); the compound assignments `&=`, `\|=`, `^=`, `<<=` and `>>=`.  There is no `>>>`, no rotate and no masking shift (`&<<`) |
 | Types | defined on `u8`, `u16`, `u32` and `unsigned` only.  `& \| ^` take one type for both operands, the one-type rule of `+`.  A shift's value is any unsigned type T and its count any unsigned type, of any width; the result is T.  `~a` has `a`'s type |
 | Literal operands | the existing rule: only a literal adapts to its context.  A literal operand of `& \| ^` takes the other operand's type; a literal shift count is an `unsigned`; a literal shifted value takes no type from its count; `~literal` takes an unsigned context's type, as `-literal` takes a signed one's.  Two literals are `int`, which has no bitwise operator: an error with a hint |
-| Errors | every rejected operand type names its fix: the unsigned type of the same width, `and`, `or`, `!=` or `!` for a `bool`, `unsigned(...)` for a signed count |
+| Errors | every rejected operand type names its fix: the unsigned type of the same width, `and`, `or`, `!=` or `not` for a `bool`, `unsigned(...)` for a signed count |
 | Overshift | `x << n` and `x >> n` are 0 for every `n` at or above the width (8, 16, 32 or 64), up to 2^64-1.  A literal count at or above the width also gives a warning |
 | Precedence | Swift's: `<< >>` above `* / % &`, above `+ - \| ^`, above the comparisons.  Shifts do not associate (`a << b << c` is an error); `& \| ^` are left-associative |
 | `>>` | not a token: two `>` with nothing between them.  `>>=` is a `>` followed directly by `>=`.  Type argument lists keep closing with single `>` tokens.  `<<` and `<<=` are tokens |
@@ -383,7 +383,7 @@ operator adds the first hint that applies:
 | anything else | none |
 
 With `^` and numeric operands that are not unsigned, the hint ends in `;
-'^' is exclusive or, not a power`.  `~` takes ` (for a logical not, write
+'^' is exclusive or, not a power`.  `~` takes ` (to negate a bool, write
 'not')` for a `bool`, the same-width conversion for a signed integer or
 `char`, and the float text for a float.  A shift's count never decides its
 result's type, so a signed value with an unsigned count takes the
@@ -401,7 +401,7 @@ same-width conversion, not the count's type: `i << n` with `i: i32` and
 | `x << i`, `x: u32`, `i: int` | `operator '<<' is not defined for types 'u32' and 'int' (a shift count is unsigned: convert it with 'unsigned(...)')` |
 | `p & q`, both `bool` | `operator '&' is not defined for types 'bool' and 'bool' (for a logical and, write 'and')` |
 | `~i`, `i: int` | `unary '~' is not defined for type 'int' (the bitwise operators take unsigned operands: convert with 'unsigned(...)')` |
-| `~b`, `b: bool` | `unary '~' is not defined for type 'bool' (for a logical not, write 'not')` |
+| `~b`, `b: bool` | `unary '~' is not defined for type 'bool' (to negate a bool, write 'not')` |
 | `f ^ 2.0`, `f: float` | `operator '^' is not defined for types 'float' and 'float' ('^' is exclusive or, not a power)` |
 
 A compound assignment's error is the binary operator's, located at the

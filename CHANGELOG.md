@@ -87,8 +87,8 @@ samples/concurrency/README.md.
   `res::Result`. **Breaking**: `raise` and `try` are keywords and no longer identifiers.
   `errors` stays an identifier: it starts a declaration only at a module's top level,
   before a name and `=`. The one expression that parses otherwise, `g(a < b, !c > (d))`,
-  is now the generic call `a<b, !c>(d)`, which no valid program wrote (`>` is not defined
-  on `bool`).
+  is now the generic call `a<b, !c>(d)`, which no valid program wrote (in 0.3 it compared
+  the `bool` `!c` with `>`, which is not defined on `bool`).
 - A `lock` block's calls are checked (#368; docs/language/19-concurrency.md, "What a
   `lock` block calls"). A block calls no function that may wait: one that takes a lock,
   runs a `parallel for`, awaits a task or reads input, itself or through the functions it
@@ -365,6 +365,20 @@ samples/concurrency/README.md.
   format and a module's `.pkm` name the superclass by its place and do not change. The
   samples, the tests and the documentation use the new spelling (docs/grammar.md); the
   standard library has no subclass.
+- **Breaking:** the logical operators are words: `not` negates a `bool` in place of the
+  unary `!` (`if not done { ... }`, `while not q.isEmpty() { ... }`), as `and` and `or`
+  replace `&&` and `||` (docs/language/02-basics.md, "Logical"). `not` binds as `!` did,
+  tighter than every binary operator (`not a == b` is `(not a) == b`), and the three are
+  keywords, no longer names. `!x`, `a && b` and `a || b` are syntax errors (`unexpected
+  '!'; expected an expression`, and `unexpected '&'` or `unexpected '|'` for the other
+  two). `!` keeps its other places: a result's errors (`int ! E`, `! E`), `!=`, and a
+  negative bound (`impl !Sendable for Handle;`). The messages and the AST dump name the
+  words (`unary 'not' is not defined for type 'int'`; `~` on a `bool` is `... (to
+  negate a bool, write 'not')`; `--dump-ast` prints `UnaryExpr ... 'not'`); the AST
+  interchange format and a module's `.pkm` name the operators `not`, `and` and `or` as
+  before and do not change; and pkfmt breaks a long line before `and` or `or` and
+  never after `not`. The standard library, the samples and the documentation use the
+  words (docs/grammar.md).
 - **Breaking:** a declaration with nothing in it is written with `;` in place of its body,
   the only way to write one: a class with no fields and no methods, `class NotFound
   extn IoError;`, a trait with no methods (a marker), `trait Tag;`, and an `impl ...

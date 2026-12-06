@@ -169,7 +169,7 @@ to resolve, which reports unknown names.
 | `(string LOC STR)` | a string literal: its value after the source's escapes are applied |
 | `(none LOC)` | `None` |
 | `(ident LOC NAME)` | a name |
-| `(unary LOC OP EXPR)` | `OP` is `neg` (`-`), `not` (`not`), `bitnot` (`~`), `move` (`move x`, `move x.f`: the concurrency prototype) or `await` (`await e`) |
+| `(unary LOC OP EXPR)` | `OP` is `neg` (`-x`), `not` (`not x`), `bitnot` (`~x`), `move` (`move x`, `move x.f`: the concurrency prototype) or `await` (`await e`) |
 | `(try LOC EXPR)` | `try e` ([Errors](../language/20-errors.md)): a prefix operator, as a `unary`'s (new in 0.4.0) |
 | `(binary LOC OP EXPR EXPR)` | `OP` is one of `add sub mul div mod lt gt le ge eq ne and or bitand bitor bitxor shl shr`: `and` and `or` are the logical `and` and `or` operators, and `bitand bitor bitxor shl shr` are `& \| ^ << >>` ([`../design/bitwise.md`](../design/bitwise.md)) |
 | `(ternary LOC EXPR EXPR EXPR)` | `c ? a : b` |

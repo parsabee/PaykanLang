@@ -544,8 +544,8 @@ each error ([Enums](07-enums.md)), and it may be wherever a value may be:
 - another result's success, `(int ! A) ! B`;
 - a **type argument**, written or inferred: `cl::List<int ! E>`, `mem::Box<! E>`, `id(parse(s))`
   with `fn id<T>(x: T) -> T`, which binds `T` to `int ! ParseError`. In an expression, a result
-  without a value is written only as the last type argument (`pair<int, ! E>(...)`): before a
-  `,`, `not c` is a negation, as in `g(a < b, not c, d > (e))` (docs/grammar.md).
+  without a value is written only as the last type argument (`pair<int, ! E>(...)`): in
+  `g(a < b, !c, d > (e))` the `<` compares, and the `!` is a syntax error (docs/grammar.md).
 
 What a result can do is what such an enum can do:
 
