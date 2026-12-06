@@ -76,6 +76,8 @@ TEST(ErrorResult, SetMembersAreChecked) {
 errors Z = A | A;
 errors W = A | Str;
 errors X = A | X;
+errors V = Base | Sub;
+errors U = A | Base | Sub;
 fn g() -> int ! A | A { return 1; }
 fn h() -> int ! Str { return 1; }
 fn k() -> int ! Q { return 1; }
@@ -85,6 +87,12 @@ fn main() -> int { return 0; }
                {"'A' is named twice in error set 'Z'",
                 "'Str' in error set 'W' does not implement trait 'Raisable'",
                 "error set 'X' names itself",
+                "'Sub' and 'Base' are both in error set 'V', and 'Sub' is a "
+                "subclass of 'Base': 'Base' carries it, and a 'Sub' arm "
+                "matches it",
+                "'Sub' and 'Base' are both in error set 'U', and 'Sub' is a "
+                "subclass of 'Base': 'A | Base' carries it, and a 'Sub' arm "
+                "matches it",
                 "'A' is named twice in 'int ! A | A'",
                 "'Str' in 'int ! Str' does not implement trait 'Raisable'",
                 "'Q' in 'int ! Q' does not implement trait 'Raisable': "
