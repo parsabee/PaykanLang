@@ -516,7 +516,17 @@ const std::string *ASTCloner::headParam(const Type *ty) {
   if (const auto *ot = ty ? dyn_cast<OptionalType>(ty) : nullptr)
     ty = ot->getInnerType();
   const auto *ct = ty ? dyn_cast<ClassType>(ty) : nullptr;
-  return ct && Subst.count(ct->getName()) ? &in(ct->getName()) : nullptr;
+  if (!ct || !Subst.count(ct->getName()))
+    return nullptr;
+  auto as = WrittenAs.find(ct->getName());
+  return &in(as == WrittenAs.end() ? ct->getName() : *as->second);
+}
+
+void ASTCloner::writeParamsAs(const std::vector<const std::string *> &params,
+                              const std::vector<const std::string *> &as) {
+  for (size_t i = 0; i < params.size() && i < as.size(); ++i)
+    if (*params[i] != *as[i])
+      WrittenAs[*params[i]] = as[i];
 }
 
 WrittenDecl ASTCloner::describe(const Type *ty) {

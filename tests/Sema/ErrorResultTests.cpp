@@ -2917,6 +2917,103 @@ fn main() -> int {
   EXPECT_EQ(swapped, 60u);
 }
 
+TEST(ErrorResult, ACallGoesThroughABoundOnTheValuesOfMoreForms) {
+  // More values the template writes as a bounded parameter, each read
+  // the same in every instance (`wide`: the trait's `Str ! A | Base`):
+  // a parameter of an `impl` block, which names its type's parameters by
+  // position under any names (`impl P2<Y, X>` of a `class P2<X, Y>`, its
+  // `Y` the class's `X`, bounded by `Source`, never by `Source2`), and the
+  // field of a constructor's result inferred through such a block;
+  // `clone()` under a block's own bound (`impl Bx<T is Cloneable>`).
+  const std::string program =
+      R"pkn(class Base2 is Raisable;
+impl Base2 { view fn message() -> Str => "Base2"; }
+trait Source { view fn read(k: int) -> Str ! A | Base; }
+trait Source2 { view fn read(k: int) -> Str ! A | Base2; }
+class G;
+impl Source for G {
+  view fn read(k: int) -> Str ! A {
+    if k == 1 { raise A(); }
+    return "g";
+  }
+}
+impl Source2 for G;
+impl Cloneable for G { view fn clone() -> G { return G(); } }
+class F;
+impl Source for F {
+  view fn read(k: int) -> Str ! A | Base {
+    if k == 1 { raise A(); }
+    return "f";
+  }
+}
+impl Cloneable for F { view fn clone() -> F { return F(); } }
+class F2;
+impl Source2 for F2 {
+  view fn read(k: int) -> Str ! A | Base2 {
+    if k == 1 { raise A(); }
+    return "f2";
+  }
+}
+fn wide(r: view Str ! A | Base) -> int { return 1; }
+fn narrow(r: view Str ! A) -> int { return 1; }
+class P2<X is Source, Y is Source2> { a: X; b: Y; }
+impl P2<Y, X> {
+  fn __init__(a: Y, b: X) { self.a = move a; self.b = move b; }
+  view fn r(x: Y, k: int) -> int { return wide(x.read(k)); }
+}
+class Bx<T is Source> { v: T; }
+impl Bx<U> {
+  fn __init__(v: U) { self.v = move v; }
+  view fn r1(x: U, k: int) -> int { return wide(x.read(k)); }
+}
+impl Bx<T is Cloneable> {
+  view fn r2(k: int) -> int {
+    x = self.v.clone();
+    return wide(x.read(k));
+  }
+}
+class P<X, Y> { a: X; b: Y; }
+impl P<Y, Z> { fn __init__(a: Y, b: Z) { self.a = move a; self.b = move b; } }
+fn shifted<S is Source, T is Source>(s: S, t: T, k: int) -> int {
+  p = P(move s, move t);
+  return wide(p.b.read(k)) + wide(p.a.read(k));
+}
+fn main() -> int {
+  n = P2(G(), G()).r(G(), 0) + P2(G(), F2()).r(G(), 0);
+  n = n + P2(F(), F2()).r(F(), 0) + Bx(G()).r1(G(), 0) + Bx(F()).r1(F(), 0);
+  n = n + Bx(G()).r2(0) + Bx(F()).r2(0);
+  return n + shifted(G(), G(), 0) + shifted(F(), G(), 0);
+}
+)pkn";
+  expectOk(check(program));
+  // Each call the other way round is the error in an instance.
+  const size_t from = program.find("class P2<");
+  const size_t to = program.find("fn main");
+  size_t swapped = 0;
+  for (size_t at = program.find('(', from); at < to;
+       at = program.find('(', at + 1)) {
+    const bool isWide = program.compare(at - 4, 4, "wide") == 0;
+    const bool isNarrow = program.compare(at - 6, 6, "narrow") == 0;
+    if (!isWide && !isNarrow)
+      continue;
+    std::string other = program;
+    if (isWide)
+      other.replace(at - 4, 4, "narrow");
+    else
+      other.replace(at - 6, 6, "wide");
+    const SemaResult r = check(other);
+    EXPECT_FALSE(r.Ok) << other.substr(at - 6, 40);
+    EXPECT_NE(r.Diagnostics.find(isWide ? "argument 1 of 'narrow' has type "
+                                          "'Str ! A | Base'"
+                                        : "argument 1 of 'wide' has type "
+                                          "'Str ! A', but"),
+              std::string::npos)
+        << r.Diagnostics;
+    ++swapped;
+  }
+  EXPECT_EQ(swapped, 5u);
+}
+
 TEST(ErrorResult, AnInstanceAsksForTheMarkOfAnUnmarkedErrorArm) {
   // An unmarked arm takes the value in every instance: it compiles where
   // its type is the value (`Sub ! Base` at `U = Sub`), and where it names

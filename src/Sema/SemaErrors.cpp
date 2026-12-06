@@ -738,18 +738,29 @@ std::string Sema::errorSource(const ast::Expr *e) const {
 }
 
 void Sema::instanceParamBounds(const std::vector<const std::string *> *&params,
-                               const ast::TypeParamBounds *&bounds) const {
+                               const ast::TypeParamBounds *&bounds,
+                               const ast::TypeParamBounds **block) const {
   const ast::Decl *tmpl = InstantiatingTemplates.back().Template;
   if (const auto *fd = ast::dyn_cast<ast::FuncDecl>(tmpl)) {
     params = &fd->getTypeParams();
     bounds = &fd->getTypeParamBounds();
-  } else if (const auto *cd = ast::dyn_cast<ast::ClassDecl>(tmpl)) {
+    return;
+  }
+  if (const auto *cd = ast::dyn_cast<ast::ClassDecl>(tmpl)) {
     params = &cd->getTypeParams();
     bounds = &cd->getTypeParamBounds();
   } else if (const auto *sd = ast::dyn_cast<ast::StructDecl>(tmpl)) {
     params = &sd->getTypeParams();
     bounds = &sd->getTypeParamBounds();
+  } else {
+    return;
   }
+  // The block the method being checked is in: its parameters are the
+  // type's by position (its records name them so: cloneImplFor).
+  if (block)
+    if (auto it = ImplMethodBlocks.find(enclosingFunction());
+        it != ImplMethodBlocks.end())
+      *block = &it->second->getTypeParamBounds();
 }
 
 const ast::FuncDecl *
@@ -762,7 +773,8 @@ Sema::boundRequirement(const ast::MethodCallExpr *call, std::string *trait,
     recv = qt->getInnerType();
   const std::vector<const std::string *> *params = nullptr;
   const ast::TypeParamBounds *bounds = nullptr;
-  instanceParamBounds(params, bounds);
+  const ast::TypeParamBounds *block = nullptr;
+  instanceParamBounds(params, bounds, &block);
   if (!params || !bounds)
     return nullptr;
   // The type parameters whose argument is the receiver's type and whose
@@ -783,15 +795,20 @@ Sema::boundRequirement(const ast::MethodCallExpr *call, std::string *trait,
       arg = qt->getInnerType();
     if (arg != recv)
       continue;
-    for (const ast::Type *bound : (*bounds)[i]) {
-      auto t = Traits.find(traitAnnotationName(bound));
-      if (t == Traits.end() || t->second.IsBuiltin ||
-          !t->second.Decl->getTypeParams().empty())
-        continue;
-      for (const ast::FuncDecl *req : t->second.Decl->getMethods())
-        if (req->getName() == call->getMethodName())
-          candidates.push_back({(*params)[i], req, &t->first});
-    }
+    auto add = [&](const std::vector<ast::Type *> &list) {
+      for (const ast::Type *bound : list) {
+        auto t = Traits.find(traitAnnotationName(bound));
+        if (t == Traits.end() || t->second.IsBuiltin ||
+            !t->second.Decl->getTypeParams().empty())
+          continue;
+        for (const ast::FuncDecl *req : t->second.Decl->getMethods())
+          if (req->getName() == call->getMethodName())
+            candidates.push_back({(*params)[i], req, &t->first});
+      }
+    };
+    add((*bounds)[i]);
+    if (block && i < block->size())
+      add((*block)[i]);
   }
   if (candidates.empty())
     return nullptr;
@@ -2334,12 +2351,13 @@ ast::WrittenDecl Sema::constructorWritten(const ast::CallExpr *c) const {
         if (init->getParams()[i].ParamType)
           bindWritten(init->getParams()[i].ParamType, valueWritten(args[i]),
                       *params, bound);
-      // By the block's names, which are the template's in order.
+      // By the block's names, which are the template's in order (`impl
+      // P<Y, X>` of a `class P<X, Y>`: the block's `Y` is the class's `X`).
+      WrittenBindings byClass;
       for (size_t i = 0; params && i < params->size() && i < tps->size(); ++i)
-        if (auto it = bound.find(*(*params)[i]);
-            it != bound.end() && *(*params)[i] != *(*tps)[i]) {
-          bound.emplace(*(*tps)[i], it->second);
-        }
+        if (auto it = bound.find(*(*params)[i]); it != bound.end())
+          byClass.emplace(*(*tps)[i], it->second);
+      bound = std::move(byClass);
     } else if (const auto *sd = ast::dyn_cast<ast::StructDecl>(tmpl)) {
       for (size_t i = 0; i < sd->getFields().size() && i < args.size(); ++i)
         bindWritten(sd->getFields()[i]->getType(), valueWritten(args[i]), *tps,
@@ -2443,14 +2461,21 @@ bool Sema::paramBoundBy(const std::string &param,
     return false;
   const std::vector<const std::string *> *params = nullptr;
   const ast::TypeParamBounds *bounds = nullptr;
-  instanceParamBounds(params, bounds);
+  const ast::TypeParamBounds *block = nullptr;
+  instanceParamBounds(params, bounds, &block);
+  auto names = [&](const std::vector<ast::Type *> &list) {
+    for (const ast::Type *bound : list)
+      for (const char *trait : traits)
+        if (traitAnnotationName(bound) == trait)
+          return true;
+    return false;
+  };
   for (size_t i = 0;
        params && bounds && i < params->size() && i < bounds->size(); ++i)
-    if (*(*params)[i] == param)
-      for (const ast::Type *bound : (*bounds)[i])
-        for (const char *trait : traits)
-          if (traitAnnotationName(bound) == trait)
-            return true;
+    if (*(*params)[i] == param &&
+        (names((*bounds)[i]) ||
+         (block && i < block->size() && names((*block)[i]))))
+      return true;
   return false;
 }
 

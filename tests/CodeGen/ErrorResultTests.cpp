@@ -2593,6 +2593,57 @@ fn main() -> int {
             "wide A, wide A, wide A, wide A, wide A, own A, own A\n");
 }
 
+TEST(ErrorResultCodeGen, MoreFormsCallThroughTheBound) {
+  // At `S = G`, these have the trait's `Str ! A | Base`: a parameter of
+  // an `impl` block that names the class's parameter otherwise, the field
+  // of a constructor's result inferred through a block whose names are
+  // shifted, and `clone()` under a block's own bound.
+  EXPECT_EQ(run(R"pkn(trait Source { view fn read(k: int) -> Str ! A | Base; }
+class G;
+impl Source for G {
+  view fn read(k: int) -> Str ! A {
+    if k == 1 { raise A(); }
+    return "g";
+  }
+}
+impl Cloneable for G { view fn clone() -> G { return G(); } }
+fn wide(r: view Str ! A | Base) -> Str {
+  match r {
+    v: Str { return "value " + v; }
+    ! a: A { return "wide A"; }
+    ! b: Base { return "wide Base"; }
+  }
+}
+class Bx<T is Source> { v: T; }
+impl Bx<U> {
+  fn __init__(v: U) { self.v = move v; }
+  view fn r1(x: U, k: int) -> Str { return wide(x.read(k)); }
+}
+impl Bx<T is Cloneable> {
+  view fn r2(k: int) -> Str {
+    x = self.v.clone();
+    return wide(x.read(k));
+  }
+}
+class P<X, Y> { a: X; b: Y; }
+impl P<Y, Z> { fn __init__(a: Y, b: Z) { self.a = move a; self.b = move b; } }
+fn shifted<S is Source, T is Source>(s: S, t: T, k: int) -> Str {
+  p = P(move s, move t);
+  return wide(p.b.read(k)) + ", " + wide(p.a.read(k));
+}
+fn main() -> int {
+  for k in 0..2 {
+    io::println(Bx(G()).r1(G(), k) + ", " + Bx(G()).r2(k) + ", " +
+                shifted(G(), G(), k));
+  }
+  return 0;
+}
+)pkn",
+                "more forms through a bound"),
+            "value g, value g, value g, value g\n"
+            "wide A, wide A, wide A, wide A\n");
+}
+
 TEST(ErrorResultCodeGen, AnErrorMovedOutOfAMatchOrATupleIsRaised) {
   // The advice for a borrow returned into a result, applied: `match move`
   // owns the subject's error and raises it, and destructuring takes an

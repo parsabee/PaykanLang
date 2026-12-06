@@ -3440,9 +3440,12 @@ private:
   ast::WrittenDecl methodCallWritten(const ast::MethodCallExpr *m) const;
   /// The type parameters and their bounds of the template being
   /// instantiated (InstantiatingTemplates), left as they are where it has
-  /// none.
+  /// none; in a method of a class's or struct's `impl` block, the block's
+  /// own bounds, by the same positions, in @p block (`impl
+  /// List<T is Cloneable>`; left as it is elsewhere).
   void instanceParamBounds(const std::vector<const std::string *> *&params,
-                           const ast::TypeParamBounds *&bounds) const;
+                           const ast::TypeParamBounds *&bounds,
+                           const ast::TypeParamBounds **block = nullptr) const;
   /// Whether the template being instantiated bounds its type parameter
   /// @p param by one of @p traits.
   bool paramBoundBy(const std::string &param,
@@ -4479,9 +4482,13 @@ private:
   bool checkOwnClone(const ast::ClassDecl *cd, ast::ClassType *ct);
   /// The copy of the template's block @p im for the instance @p instName
   /// with @p args, added to the instance's blocks (ImplsByClass).
-  ast::ImplDecl *cloneImplFor(ast::ImplDecl *im, const std::string &instName,
-                              const std::vector<ast::Type *> &args,
-                              bool foreign);
+  /// What its declarations write names the type's parameters as
+  /// @p typeParams does (ASTCloner::writeParamsAs).
+  ast::ImplDecl *
+  cloneImplFor(ast::ImplDecl *im, const std::string &instName,
+               const std::vector<ast::Type *> &args,
+               const std::vector<const std::string *> &typeParams,
+               bool foreign);
   /// Join the blocks of LateImpls whose bounds hold to their instances.
   bool joinLateImpls();
   /// The outermost instance being made is whole, and so is every instance

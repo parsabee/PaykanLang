@@ -2496,6 +2496,10 @@ bool Sema::copiedMethods(const ast::Decl *tmpl,
         subst[*im->getTypeParams()[i]] = args[i];
       ast::ASTCloner cloner(Ctx, std::move(subst), nullptr, /*foreign=*/true);
       cloner.recordWrittenDecls(WrittenDecls);
+      if (const auto *cd = ast::dyn_cast<ast::ClassDecl>(tmpl))
+        cloner.writeParamsAs(im->getTypeParams(), cd->getTypeParams());
+      else if (const auto *sd = ast::dyn_cast<ast::StructDecl>(tmpl))
+        cloner.writeParamsAs(im->getTypeParams(), sd->getTypeParams());
       for (ast::FuncDecl *fn :
            cloner.cloneImplDecl(im, typeName(type))->getMethods())
         if (!fn->isStatic()) // the module's function `Type::name`

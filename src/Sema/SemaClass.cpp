@@ -1727,10 +1727,11 @@ bool Sema::laysOut(const ast::ImplDecl *im, bool ofClass) const {
                      });
 }
 
-ast::ImplDecl *Sema::cloneImplFor(ast::ImplDecl *im,
-                                  const std::string &instName,
-                                  const std::vector<ast::Type *> &args,
-                                  bool foreign) {
+ast::ImplDecl *
+Sema::cloneImplFor(ast::ImplDecl *im, const std::string &instName,
+                   const std::vector<ast::Type *> &args,
+                   const std::vector<const std::string *> &typeParams,
+                   bool foreign) {
   // By the block's own names for the type parameters.
   Subst s;
   for (size_t i = 0; i < args.size(); ++i)
@@ -1738,6 +1739,7 @@ ast::ImplDecl *Sema::cloneImplFor(ast::ImplDecl *im,
   ast::ASTCloner c(Ctx, std::move(s), nullptr, foreign);
   c.recordTypeArgs(WrittenTypeArgs, im->getTypeParams(), instName);
   c.recordWrittenDecls(WrittenDecls);
+  c.writeParamsAs(im->getTypeParams(), typeParams);
   ast::ImplDecl *copy = c.cloneImplDecl(im, instName);
   ImplCopyOf[copy] = im;
   ImplsByClass[instName].push_back(copy);
@@ -1793,10 +1795,11 @@ bool Sema::joinLateImpls() {
         OriginSource inOrigin(*this, l.Origin);
         MakingInstance making(*this, l.Template, l.Args);
         if (implBoundsHold(l.Impl, l.Args)) {
-          copy = cloneImplFor(l.Impl, l.Inst, l.Args, l.Origin != nullptr);
           const std::vector<const std::string *> &typeParams =
               ct ? ast::cast<ast::ClassDecl>(l.Template)->getTypeParams()
                  : ast::cast<ast::StructDecl>(l.Template)->getTypeParams();
+          copy = cloneImplFor(l.Impl, l.Inst, l.Args, typeParams,
+                              l.Origin != nullptr);
           TypeParamScope params(*this, typeParams);
           // The block's `__init__` replaces the default one the instance
           // was made with, and so the constructor.  No body is checked
@@ -3401,7 +3404,8 @@ ast::ClassType *Sema::instantiateClass(const std::string &name,
       const bool later = joinsLater(im, args);
       if ((!later || laysOut(im, /*ofClass=*/true)) &&
           implBoundsHold(im, args)) {
-        cloneImplFor(im, instName, args, origin != nullptr);
+        cloneImplFor(im, instName, args, tmpl->getTypeParams(),
+                     origin != nullptr);
       } else if (later) {
         LateImpls.push_back(
             {tmpl, im, instName, args, origin, InstantiationStack, {}});

@@ -1044,7 +1044,9 @@ template writes means the same in every instance:
   they mean against the trait. A call goes through the bound only on a value the template
   writes as the bounded parameter:
   - a parameter, an element or a field written `S` (`s.read()` with `s: S`, `p.1` with
-    `p: (G, S)`), and an arm's binding written `S`;
+    `p: (G, S)`), and an arm's binding written `S`; an `impl` block names its class's
+    parameters by position, under any names, so in `impl P<Y, X>` of a `class P<X, Y>` a
+    parameter written `Y` is the class's `X`, with `X`'s bounds and the block's own;
   - an `e: _` that holds exactly the value of a result written `S ! A` (`match r { ! a: A
     { } e: _ { e.read() } }` with `r: S ! A`) or made so by a call (`wrap(move s)`,
     `id(move r)`);
@@ -1057,7 +1059,8 @@ template writes means the same in every instance:
     lambda's or a function value's result written `S` or inferred from one
     (`f = fn(y: S) -> S { ... }; f(move s)`), the success of a `try` of a result written
     `S ! A` (`x = try move r;`), a requirement's result written `Self` (`s.dup()` with
-    `S is Dup`), and `s.clone()` with `S is Cloneable`;
+    `S is Dup`), and `s.clone()` with `S is Cloneable` (or an `impl` block's
+    `T is Cloneable`);
   - a field of a generic class's or struct's value, or a method's result, that the class
     writes with its parameter, where the value's type argument is written `S`: `b.v` and
     `b.get()` with `b: Box<S>` or `b = Box(move s)` (`class Box<T> { v: T; }`,

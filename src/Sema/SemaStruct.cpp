@@ -661,7 +661,8 @@ ast::StructType *Sema::instantiateStruct(const std::string &name,
       const bool later = joinsLater(im, args);
       if ((!later || laysOut(im, /*ofClass=*/false)) &&
           implBoundsHold(im, args)) {
-        cloneImplFor(im, instName, args, origin != nullptr);
+        cloneImplFor(im, instName, args, tmpl->getTypeParams(),
+                     origin != nullptr);
       } else if (later) {
         LateImpls.push_back(
             {tmpl, im, instName, args, origin, InstantiationStack, {}});

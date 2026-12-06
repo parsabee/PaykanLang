@@ -162,6 +162,9 @@ private:
   const std::string *WrittenCopy = nullptr;
   /// Where recordWrittenDecls records (null: nowhere).
   WrittenDeclMap *Decls = nullptr;
+  /// The names the records give the substitution's parameters, where they
+  /// are not their own (writeParamsAs).
+  std::unordered_map<std::string, const std::string *> WrittenAs;
 
   /// @p s interned in this context (a no-op for a name already there).
   const std::string &in(const std::string &s) { return Ctx.intern(s); }
@@ -209,6 +212,12 @@ public:
   /// annotation writes with the type parameters the substitution replaces;
   /// a copy of a copy keeps what its original's record says too.
   void recordWrittenDecls(WrittenDeclMap &out) { Decls = &out; }
+  /// Record each of @p params, parameters the substitution replaces, as
+  /// the same of @p as, in order: an `impl` block names its type's
+  /// parameters by position, under any names (`impl P<Y, X>` of a
+  /// `class P<X, Y>`), and its records name them as the type does.
+  void writeParamsAs(const std::vector<const std::string *> &params,
+                     const std::vector<const std::string *> &as);
 
   /// Substitute type parameters inside @p ty.  Returns @p ty itself when
   /// nothing inside it changes.
