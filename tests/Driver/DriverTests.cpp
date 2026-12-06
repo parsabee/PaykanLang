@@ -3981,7 +3981,7 @@ TEST(Driver, StandardLibraryViewsDoNotChangeElements) {
       "import ::memory as mem;\n"
       "class Cell { n: int; }\n"
       "fn poke(xs: view c::List<Cell>, m: view c::HashMap<int, Cell>,\n"
-      "        q: view c::MinPriorityQueue<Cell>,\n"
+      "        q: view c::PriorityQueue<Cell>,\n"
       "        s: view c::Stack<Cell>, l: view c::LinkedList<Cell>,\n"
       "        b: view mem::Buffer<Cell>) {\n"
       "  xs.at(0).n = 1;\n"
@@ -4008,7 +4008,7 @@ TEST(Driver, StandardLibraryViewsDoNotChangeElements) {
         "no method 'get' on type 'Buffer<Cell>'",
         "no method 'get' on type 'List<Cell>'",
         "no method 'getOr' on type 'HashMap<int, Cell>'",
-        "no method 'get' on type 'MinPriorityQueue<Cell>'",
+        "no method 'get' on type 'PriorityQueue<Cell>'",
         "no method 'getBack' on type 'LinkedList<Cell>'"})
     EXPECT_NE(out.find(line), std::string::npos) << line << "\n" << out;
 }

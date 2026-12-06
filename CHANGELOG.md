@@ -905,6 +905,11 @@ samples/concurrency/README.md.
   `cur: mutable = self.buckets[b]`) and the type arguments its arguments determine (`Str(n)` for
   `Str<int>(n)`, `_Node(v, None, t)`).  A sample that shows a spelling keeps it: the typed and
   inferred declarations, the explicit conversions and type arguments, the contextual literals.
+- **Breaking:** `::collections` has one priority queue, `PriorityQueue<T>`, in place of
+  `MinPriorityQueue<T>` and `MaxPriorityQueue<T>`. Its constructor takes the module's new
+  enum `Order`: `Min` pops the element of lowest priority first, `Max` the highest
+  (`collections::PriorityQueue<Str>(collections::Order::Min)`), and `order()` says which.
+  Its other methods are the two queues' (docs/stdlib/collections.md, "`PriorityQueue<T>`").
 
 ### Fixed
 

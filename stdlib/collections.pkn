@@ -6,8 +6,8 @@
 //                            on a LinkedList
 //   HashMap<K, V>, HashSet<K>
 //                            hash tables of Hashable keys
-//   MinPriorityQueue<T>, MaxPriorityQueue<T>
-//                            binary heaps ordered by an int priority
+//   PriorityQueue<T>         a binary heap ordered by an int priority,
+//                            lowest first or highest, as its Order says
 //   split, join, lines, words, indexOf, contains, startsWith, endsWith,
 //   substring, trim, replace, repeat
 //                            functions on Str ("Strings", at the end)
@@ -975,10 +975,15 @@ impl HashSet<K is Cloneable> {
 
 // -- Priority queues ------------------------------------------------------------
 
+/// Which end of a PriorityQueue pops first: the element of lowest priority
+/// (`Min`) or of highest (`Max`).
+enum Order { Min, Max }
+
 // A binary heap of elements, each with an int priority.  It pops the lowest
-// priority first when `__max` is False, the highest when True; elements of
-// equal priority pop in the order they were pushed.  Every element carries a
-// sequence number for that, and the heap orders by (priority, sequence).
+// priority first for Order::Min, the highest for Order::Max (`__max`);
+// elements of equal priority pop in the order they were pushed.  Every
+// element carries a sequence number for that, and the heap orders by
+// (priority, sequence).
 class _Heap<T> {
   __values: mem::Buffer<T>;
   __priorities: mem::Buffer<int>;
@@ -988,12 +993,17 @@ class _Heap<T> {
 }
 
 impl _Heap<T> {
-  fn __init__(max: bool) {
+  fn __init__(order: Order) {
     self.__values = mem::Buffer<T>();
     self.__priorities = mem::Buffer<int>();
     self.__order = mem::Buffer<unsigned>();
     self.__pushed = 0;
-    self.__max = max;
+    self.__max = order == Order::Max;
+  }
+
+  view fn order() -> Order {
+    if self.__max { return Order::Max; }
+    return Order::Min;
   }
 
   view fn len() -> unsigned { return self.__values.len(); }
@@ -1101,26 +1111,29 @@ impl _Heap<T is Cloneable> {
 // A clone has clones of the elements, in the same order.
 impl Cloneable for _Heap<T is Cloneable>;
 
-// A priority queue that pops the element of lowest priority first, and of
-// equal priorities the one pushed first.  push and pop are O(log n).
-struct MinPriorityQueue<T> {
+// A priority queue: it pops the element of lowest priority first when made
+// with `Order::Min`, of highest with `Order::Max`, and of equal priorities
+// the one pushed first.  push and pop are O(log n).
+struct PriorityQueue<T> {
   __heap: _Heap<T>;
 }
 
-impl MinPriorityQueue<T> {
-  // An empty queue.
-  fn __init__()                { self.__heap = _Heap<T>(False); }
+impl PriorityQueue<T> {
+  // An empty queue, popping in `order`.
+  fn __init__(order: Order)    { self.__heap = _Heap<T>(order); }
 
+  view fn order() -> Order     { return self.__heap.order(); }
   view fn len() -> unsigned    { return self.__heap.len(); }
   view fn isEmpty() -> bool    { return self.__heap.len() == 0; }
 
   // Add `v`, which moves in, with `priority`.
   fn push(v: T, priority: int) { self.__heap.push(move v, priority); }
 
-  // Remove the element of lowest priority and return it: it moves out.
+  // Remove the first element (of lowest priority for a Min queue, highest
+  // for a Max) and return it: it moves out.
   fn pop() -> T                { return self.__heap.pop("pop"); }
 
-  // The element of lowest priority, as a `view`.
+  // The first element, as a `view`.
   view fn peek() -> view T     { return self.__heap.peek(); }
 
   // Its priority.
@@ -1132,44 +1145,8 @@ impl MinPriorityQueue<T> {
   fn clear()                   { self.__heap.clear(); }
 }
 
-impl MinPriorityQueue<T is Cloneable> {
-  // A clone of the element of lowest priority, to keep.
-  view fn get() -> T { return self.__heap.get(); }
-}
-
-// A priority queue that pops the element of highest priority first, and of
-// equal priorities the one pushed first.  push and pop are O(log n).
-struct MaxPriorityQueue<T> {
-  __heap: _Heap<T>;
-}
-
-impl MaxPriorityQueue<T> {
-  // An empty queue.
-  fn __init__()                { self.__heap = _Heap<T>(True); }
-
-  view fn len() -> unsigned    { return self.__heap.len(); }
-  view fn isEmpty() -> bool    { return self.__heap.len() == 0; }
-
-  // Add `v`, which moves in, with `priority`.
-  fn push(v: T, priority: int) { self.__heap.push(move v, priority); }
-
-  // Remove the element of highest priority and return it: it moves out.
-  fn pop() -> T                { return self.__heap.pop("pop"); }
-
-  // The element of highest priority, as a `view`.
-  view fn peek() -> view T     { return self.__heap.peek(); }
-
-  // Its priority.
-  view fn peekPriority() -> int {
-    return self.__heap.peekPriority("peekPriority");
-  }
-
-  // Remove every element.
-  fn clear()                   { self.__heap.clear(); }
-}
-
-impl MaxPriorityQueue<T is Cloneable> {
-  // A clone of the element of highest priority, to keep.
+impl PriorityQueue<T is Cloneable> {
+  // A clone of the first element, to keep.
   view fn get() -> T { return self.__heap.get(); }
 }
 

@@ -1,6 +1,7 @@
-0 True
+0 True Min
 peek plan 1 len 6
 min order: plan design write review test ship 
+Max
 peek high 10
 max order: high mid-a mid-b low 
 sorted True last 199

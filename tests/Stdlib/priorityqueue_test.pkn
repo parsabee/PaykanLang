@@ -1,5 +1,5 @@
-// ::collections MinPriorityQueue<T> and MaxPriorityQueue<T>: order by
-// priority, ties in push order, and a heap sort of many elements.
+// ::collections PriorityQueue<T>, made with Order::Min or Order::Max: order
+// by priority, ties in push order, and a heap sort of many elements.
 import ::io;
 import ::collections;
 
@@ -8,8 +8,9 @@ class Task {
 }
 
 fn main() -> int {
-  mins = collections::MinPriorityQueue<Str>();
-  io::println(Str(mins.len()) + " " + Str(mins.isEmpty()));
+  mins = collections::PriorityQueue<Str>(collections::Order::Min);
+  io::println(Str(mins.len()) + " " + Str(mins.isEmpty()) + " "
+      + Str(mins.order()));
   mins.push("write", 3);
   mins.push("plan", 1);
   mins.push("test", 4);
@@ -24,7 +25,8 @@ fn main() -> int {
   }
   io::println("min order: " + out);
 
-  maxs = collections::MaxPriorityQueue<Task>();
+  maxs = collections::PriorityQueue<Task>(collections::Order::Max);
+  io::println(maxs.order());
   maxs.push(Task("low"), -10);
   maxs.push(Task("high"), 10);
   maxs.push(Task("mid-a"), 0);
@@ -37,8 +39,8 @@ fn main() -> int {
   io::println("max order: " + out);
 
   // Heap sort: 200 values pushed in a scrambled order come out sorted.
-  sorter = collections::MinPriorityQueue<int>();
-  rev = collections::MaxPriorityQueue<int>();
+  sorter = collections::PriorityQueue<int>(collections::Order::Min);
+  rev = collections::PriorityQueue<int>(collections::Order::Max);
   i: int = 0;
   while i < 200 {
     v: int = (i * 73) % 200;
@@ -63,7 +65,7 @@ fn main() -> int {
   io::println("reverse sorted " + Str(ok) + " last " + Str(prev));
 
   // Interleaved pushes and pops; clear.
-  q = collections::MinPriorityQueue<Str>();
+  q = collections::PriorityQueue<Str>(collections::Order::Min);
   q.push("c", 30);
   q.push("a", 10);
   io::println(q.pop());

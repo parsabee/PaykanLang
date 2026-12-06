@@ -3,7 +3,7 @@ import ::io;
 import ::collections;
 
 fn main() -> int {
-  q = collections::MinPriorityQueue<Str>();
+  q = collections::PriorityQueue<Str>(collections::Order::Min);
   io::println(q.get());
   return 0;
 }

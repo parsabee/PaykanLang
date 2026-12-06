@@ -1542,9 +1542,9 @@ TEST(Lowering, ContainerMethodsHoldTheirStateOnlyForWhatTheyMayLetGo) {
       m.clear();
       d = c::HashMap<Str, Dog>();
       d.put("d", Dog("rex"));
-      q = c::MinPriorityQueue<Str?>();
+      q = c::PriorityQueue<Str?>(c::Order::Min);
       q.push("x", 1);
-      p = c::MinPriorityQueue<Str>();
+      p = c::PriorityQueue<Str>(c::Order::Min);
       p.push("y", 1);
       f = c::Stack<() -> int>();
       f.push(fn() => 2);
@@ -1568,8 +1568,8 @@ TEST(Lowering, ContainerMethodsHoldTheirStateOnlyForWhatTheyMayLetGo) {
                 false},
            Case{"\"HashMap<Str, int>.clear\"",
                 "call @\"_Table<Str, int>.clear\"(", false},
-           Case{"MinPriorityQueue<Str?>.pop", "call @_Heap<Str?>.pop(", false},
-           Case{"MinPriorityQueue<Str>.pop", "call @_Heap<Str>.pop(", false},
+           Case{"PriorityQueue<Str?>.pop", "call @_Heap<Str?>.pop(", false},
+           Case{"PriorityQueue<Str>.pop", "call @_Heap<Str>.pop(", false},
            Case{"\"HashMap<Str, Dog>.put\"", "call @\"_Table<Str, Dog>.put\"(",
                 true},
            Case{"\"Stack<() -> int>.push\"",

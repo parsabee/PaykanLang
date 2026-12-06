@@ -1514,7 +1514,7 @@ TEST(Ownership, AContainersStateNeedsNoHoldAcrossItsOwnMethods) {
       m.clear();
       s = c::Stack<Str>();
       q = c::Queue<Str>();
-      p = c::MinPriorityQueue<Str>();
+      p = c::PriorityQueue<Str>(c::Order::Min);
       for j in 0..5 {
         s.push("s" + Str(j));
         q.enqueue("q" + Str(j));

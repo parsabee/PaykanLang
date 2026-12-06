@@ -2,7 +2,7 @@
 
 The standard containers: `List<T>`, a growable array; `LinkedList<T>`, a doubly linked
 list; `Stack<T>` and `Queue<T>`; the hash tables `HashMap<K, V>` and `HashSet<K>`; and the
-priority queues `MinPriorityQueue<T>` and `MaxPriorityQueue<T>`. They are written in Paykan
+priority queue `PriorityQueue<T>`. They are written in Paykan
 on [`::memory`](memory.md)'s buffers: `LinkedList` is a generic class, and the others are
 generic [structs](../language/11-structs.md), each holding the buffer or the one object that
 keeps its state. A container owns its elements: they go in by a move and come out lent, moved
@@ -333,16 +333,21 @@ found.
 | `view fn toList() -> List<K>` | Clones of the keys, in a new list, in the table's order (Cloneable `K` only) |
 | `view fn clone() -> HashSet<K>` | A new set of clones of the keys (Cloneable `K` only) |
 
-## `MinPriorityQueue<T>` and `MaxPriorityQueue<T>`
+## `PriorityQueue<T>`
 
-Binary heaps of elements, each pushed with an `int` priority. A `MinPriorityQueue` pops the
-element of lowest priority first, a `MaxPriorityQueue` the highest. Elements of equal
-priority pop in the order they were pushed. `push` and `pop` are O(log n). Both have the
-same methods:
+A binary heap of elements, each pushed with an `int` priority. Which end pops first is the
+queue's `Order`, given when it is made: a queue made with `Order::Min` pops the element of
+lowest priority first, one made with `Order::Max` the highest. Elements of equal priority
+pop in the order they were pushed. `push` and `pop` are O(log n).
+
+```pkn
+enum Order { Min, Max }
+```
 
 | Method | Does | When it fails |
 |--------|------|---------------|
-| `MinPriorityQueue<T>()`, `MaxPriorityQueue<T>()` | An empty queue | |
+| `PriorityQueue<T>(order: Order)` | An empty queue, popping in `order` (`collections::PriorityQueue<Str>(collections::Order::Min)`) | |
+| `view fn order() -> Order` | The order it pops in | |
 | `view fn len() -> unsigned` | The number of elements | |
 | `view fn isEmpty() -> bool` | Whether there are none | |
 | `fn push(v: T, priority: int)` | Adds `v`, which moves in, with `priority` | |
