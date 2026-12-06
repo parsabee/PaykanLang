@@ -1596,8 +1596,10 @@ ast::Type *Sema::resolveGenericAnnotation(ast::GenericType *gt,
   const size_t savedBase = std::exchange(PartBase, PartFrames.size());
   const ast::Qualifier savedQual = LastQualifier;
   ast::Type *inst = nullptr;
+  ast::Qualifier top;
   if (isTypeAliasName(gt->getName()))
-    inst = expandTypeAlias(gt->getName(), &args, loc, context, flags);
+    inst = expandTypeAlias(gt->getName(), &args, loc, context, flags,
+                           &gt->getArgs(), &top);
   else if (StructTemplates.count(gt->getName()))
     inst = instantiateStruct(gt->getName(), args, loc, gt);
   else if (EnumTemplates.count(gt->getName()))
@@ -1606,6 +1608,11 @@ ast::Type *Sema::resolveGenericAnnotation(ast::GenericType *gt,
     inst = instantiateClass(gt->getName(), args, loc, gt);
   PartBase = savedBase;
   LastQualifier = savedQual;
+  // `Id<T>` with T = `shared Node` is `shared Node`, as `T` is.
+  if (inst && !top.isUnique()) {
+    top.FromArgument = true;
+    typeSlot() = top;
+  }
   return inst;
 }
 

@@ -3087,6 +3087,9 @@ private:
     ast::Type *Canonical = nullptr;
     /// A generic one: each instance's canonical type, by its arguments.
     std::map<std::vector<ast::Type *>, ast::Type *> Instances;
+    /// The qualifier an instance's argument puts at its top, by its
+    /// arguments (`Id<shared Node>`'s `shared`), where there is one.
+    std::map<std::vector<ast::Type *>, ast::Qualifier> InstanceTops;
   };
   StringMap<TypeAliasInfo> TypeAliases;
   /// The most parts a `type`'s definition may stand for, each counted at
@@ -3138,12 +3141,18 @@ private:
   }
   /// The type a use of the alias @p name stands for: its definition, made
   /// with @p args for a generic one, and resolved as the annotation it
-  /// replaces is (@p flags).
+  /// replaces is (@p flags).  A generic one whose definition is its
+  /// parameter (`type Id<X> = X;`) is its argument, qualifier included:
+  /// one a template's type argument gave goes into @p top, for the place to
+  /// take as it takes `T`'s; one written in @p written (the arguments as
+  /// the use writes them) is an error, a `type` carrying no qualifier.
   ast::Type *expandTypeAlias(const std::string &name,
                              const std::vector<ast::Type *> *args,
                              ast::SourceLocation loc,
                              const TypeContext &context,
-                             const TypeFlags &flags);
+                             const TypeFlags &flags,
+                             const std::vector<ast::Type *> *written = nullptr,
+                             ast::Qualifier *top = nullptr);
   /// The name an alias that names a class, a struct, an enum or a builtin
   /// type stands for where a type's name is written (a call, a path, an
   /// `impl` block, a superclass), following aliases of aliases: @p name

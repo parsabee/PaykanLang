@@ -145,9 +145,14 @@ Output:
 `impl` block or a superclass names a class or a struct, so a `type` whose definition is a
 tuple or a generic `type` cannot be named there.
 
-A definition carries no qualifier. `type Q = shared Node;` is an error: write `type Q =
-Node;`, and `shared Q` where the qualifier is wanted. A borrow is not a type either: `type V
-= view Node;` is a syntax error.
+A definition carries no qualifier at its top. `type Q = shared Node;` is an error: write
+`type Q = Node;`, and `shared Q` where the qualifier is wanted. A qualifier inside a part
+belongs to that part's type, as it does wherever the type is written: `type Graph =
+cl::List<shared Node>;`, `type Job = (Str, shared Node);` and `type Owners = shared
+Node[4];` (an array of `shared Node`s) are fine. A generic `type` whose definition is its
+parameter takes its argument whole, so `type Id<X> = X;` used as `Id<shared Node>` would
+put `shared` at its top: that is the same error, at the use (write `shared Id<Node>`). A
+borrow is not a type either: `type V = view Node;` is a syntax error.
 
 ## Error sets
 
@@ -240,9 +245,11 @@ parentheses, `((int) -> int) | A`.
   definition; recursion goes through a struct or a class`. A struct or a class can hold
   itself through a `type` as it can through its own name, and a struct cannot contain
   itself through one.
-- **No qualifier.** `shared`, `mutable`, `atomic` and `mutex` cannot appear in any part of
-  a definition. A function type's parameter modes (`view`, `inout`) are part of the
-  function type and are allowed.
+- **No qualifier at the top.** `shared`, `mutable`, `atomic` and `mutex` cannot be written
+  on a whole definition, nor come there from a use's argument (`Id<shared Node>` for `type
+  Id<X> = X;`). Inside a part they belong to the part's type and are allowed:
+  `cl::List<shared Node>`, `(Str, shared Node)`, `shared Node[4]`, a function type's
+  `(shared Node) -> int` and its parameter modes (`view`, `inout`).
 - **Type parameters.** Each parameter of a generic `type` is used in its definition, and
   each use writes as many type arguments as the `type` has parameters. A bound is checked
   at each use, and at the declaration a parameter passed to a template is held to that
@@ -262,7 +269,7 @@ parentheses, `((int) -> int) | A`.
 | `'int' is a builtin type and cannot be redeclared` | `type int = Str;` |
 | `'Fd' is already declared as a type` | a `type` and a class, struct, enum, trait or function of the same name |
 | `'A' names itself through 'B': a 'type' is its definition; recursion goes through a struct or a class` | `type A = B?; type B = (A, int);`; `type S = S;` is `'S' names itself: ...` |
-| `type 'Q' carries no qualifier: write 'type Q = Node;', and 'shared Q' where the qualifier is wanted` | `type Q = shared Node;`; a qualifier in a part, `type R = (shared Node, int);`: `type 'R' carries no qualifier, in any of its parts ('shared' in '(shared Node, int)'): write '(shared Node, int)' where it is used` |
+| `type 'Q' carries no qualifier: write 'type Q = Node;', and 'shared Q' where the qualifier is wanted` | `type Q = shared Node;`; a qualified argument that is a generic `type`'s whole definition, `Id<shared Node>` for `type Id<X> = X;`: `type 'Id<shared Node>' carries no qualifier: write 'shared Id<Node>' where the qualifier is wanted` |
 | `a 'type' names a type, not a borrow: write 'type V = Node;', and 'view V' where it is borrowed` | `type V = view Node;` (a syntax error) |
 | `type parameter 'T' of type 'U' is not used in its definition 'int': a 'type' is its definition, so the parameter would mean nothing` | `type U<T> = int;` |
 | `'K' does not implement trait 'Hashable', which 'Keyed' requires of 'K': declare it 'type Bad<K is Hashable> = Keyed<K>;'` | a parameter passed to a template whose bound it does not have |

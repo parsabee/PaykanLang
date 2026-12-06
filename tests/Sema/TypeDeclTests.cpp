@@ -6,7 +6,7 @@
 // an enum's path, an `impl` block, a superclass), and messages spell the
 // definition.  A generic `type` is its definition with each use's arguments
 // put in, its bounds checked at the declaration and at each use.  A
-// definition carries no qualifier, names no `type` that names it back and
+// definition carries no qualifier at its top, names no `type` that names it back and
 // uses each of its parameters; an `is` list is a checked claim.  A `type`
 // joined with `|` is an error set, whose members are error types.
 
@@ -111,7 +111,6 @@ type A = B?;
 type B = (A, int);
 type S = S;
 type Q = shared Node;
-type R = (shared Node, int);
 type U<T> = int;
 type int = Str;
 type Fd = int;
@@ -123,15 +122,109 @@ fn main() -> int { return 0; }
                 "'S' names itself: a 'type' is its definition",
                 "type 'Q' carries no qualifier: write 'type Q = Node;', and "
                 "'shared Q' where the qualifier is wanted",
-                "type 'R' carries no qualifier, in any of its parts ('shared' "
-                "in '(shared Node, int)'): write '(shared Node, int)' where "
-                "it is used",
                 "type parameter 'T' of type 'U' is not used in its definition "
                 "'int': a 'type' is its definition, so the parameter would "
                 "mean nothing",
                 "'int' is a builtin type and cannot be redeclared",
                 "'Fd' is already declared as a type"});
-  expectErrors(r, 7);
+  expectErrors(r, 6);
+}
+
+// A qualifier inside a part is the part's type's: a type argument's, a
+// tuple element's, an array's elements', a function type's parameter's.  A
+// generic `type` whose definition is its parameter is the argument a
+// template's type parameter gives, qualifier included, as `T` is.
+TEST(TypeDecl, QualifiersInParts) {
+  expectOk(semaCheck(R"(import ::collections as cl;
+class Node { v: int; }
+type Graph = cl::List<shared Node>;
+type Job = (Str, shared Node);
+type Owners = shared Node[2];
+type Visit = (shared Node) -> int;
+type Pending = (shared Node, int)?;
+type L<X> = cl::List<X>;
+type LS<X> = cl::List<shared X>;
+type P<T> = (T, int);
+type Id<T> = T;
+fn keep<T is Copyable>(x: T) -> T {
+  let y: Id<T> = x;
+  let z = y;
+  return z;
+}
+fn main() -> int {
+  let n: shared Node = Node(1);
+  g: Graph = cl::List<shared Node>();
+  g.push(n);
+  g.push(n);
+  let j: Job = ("a", n);
+  let o: Owners = [n, n];
+  let f: Visit = fn(x: shared Node) => x.v;
+  let p: Pending = (n, 2);
+  h: L<shared Node> = cl::List<shared Node>();
+  h.push(n);
+  h.push(n);
+  hs: LS<Node> = cl::List<shared Node>();
+  hs.push(n);
+  let t: P<shared Node> = (n, 1);
+  let t2 = t;
+  let q: shared Id<Node> = Node(4);
+  let q2 = q;
+  let k = keep<shared Node>(n);
+  let k2 = k;
+  return f(j.1) + o[1].v + t2.0.v + q2.v + k2.v + g.at(0).v + h.at(1).v;
+}
+)"));
+}
+
+// A qualifier at a definition's top, written there or put there by a use's
+// argument, is the `type`'s own: an error, at the declaration or the use.
+TEST(TypeDecl, QualifierAtTheTop) {
+  auto r = semaCheck(R"(class Node { v: int; }
+type Id<T> = T;
+type Id2<T> = Id<T>;
+type M = mutable (int, int);
+type A = atomic int;
+type G<T> = shared T;
+fn main() -> int {
+  let n: Id<shared Node> = Node(1);
+  let j: Id<mutable Node> = Node(3);
+  let w: Id<atomic int> = 3;
+  let x: Id2<shared Node> = Node(1);
+  let y: (Id<shared Node>, int) = (Node(1), 2);
+  return 0;
+}
+)");
+  expectAll(r, {"'mutable' applies to objects; '(int, int)' is a value",
+                "type 'A' carries no qualifier: write 'type A = int;', and "
+                "'atomic A' where the qualifier is wanted",
+                "type 'G' carries no qualifier: write 'type G<T> = T;', and "
+                "'shared G<...>' where the qualifier is wanted",
+                "type 'Id<shared Node>' carries no qualifier: write 'shared "
+                "Id<Node>' where the qualifier is wanted",
+                "type 'Id<mutable Node>' carries no qualifier: write 'mutable "
+                "Id<Node>' where the qualifier is wanted",
+                "type 'Id<atomic int>' carries no qualifier: write 'atomic "
+                "Id<int>' where the qualifier is wanted",
+                "type 'Id2<shared Node>' carries no qualifier: write 'shared "
+                "Id2<Node>' where the qualifier is wanted"});
+  expectErrors(r, 8);
+  // The advice, applied.
+  expectOk(semaCheck(R"(class Node { v: int; }
+type Id<T> = T;
+type Id2<T> = Id<T>;
+type M = (int, int);
+fn main() -> int {
+  let n: shared Id<Node> = Node(1);
+  let m = n;
+  let j: mutable Id<Node> = Node(3);
+  j.v = 4;
+  let w: atomic Id<int> = 3;
+  let x: shared Id2<Node> = Node(1);
+  let y: (shared Id<Node>, int) = (Node(1), 2);
+  let t: M = (1, 2);
+  return m.v + j.v + x.v + y.0.v + t.0;
+}
+)"));
 }
 
 // A struct holding itself through a `type` is the struct's error; a class

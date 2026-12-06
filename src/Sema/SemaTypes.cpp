@@ -12,9 +12,10 @@
 // bounds checked at the declaration (what the definition's own templates
 // ask of a parameter) and at each use.
 //
-// A definition carries no qualifier (`shared`, `mutable`, `atomic`,
-// `mutex`; a borrow is the parser's error), names no `type` that names it
-// back, and uses each of its type parameters.  An `is` list is a claim,
+// A definition carries no qualifier at its top (`shared`, `mutable`,
+// `atomic`, `mutex`; a borrow is the parser's error), though a part may
+// (`cl::List<shared Node>`), names no `type` that names it back, and uses
+// each of its type parameters.  An `is` list is a claim,
 // checked once what each type implements is known.
 
 #include "Names.h"
@@ -134,70 +135,43 @@ const char *claimedKind(const ast::Type *t) {
   return "type";
 }
 
-/// The first part of @p t written with a qualifier (`shared Node`, `atomic
-/// int`, an element's or a parameter's), or null.  @p spelled is that
-/// qualifier's spelling.
-const ast::Type *qualifiedPart(const ast::Type *t, std::string &spelled) {
-  if (!t || ast::isa<ast::StructType>(t))
-    return nullptr;
-  const auto first = [&](const std::vector<ast::Type *> &parts) {
-    for (const ast::Type *p : parts)
-      if (const ast::Type *q = qualifiedPart(p, spelled))
-        return q;
-    return static_cast<const ast::Type *>(nullptr);
-  };
-  if (const auto *qt = ast::dyn_cast<ast::QualifiedType>(t)) {
-    if (!qt->getQualifier().isUnique()) {
-      spelled = qt->getQualifier().spelling();
-      return t;
-    }
-    return qualifiedPart(qt->getInnerType(), spelled);
-  }
-  if (ast::isa<ast::AtomicType>(t)) {
+/// The qualifier @p t is written with at its top (`shared Node`, `mutable
+/// (int, int)`, `atomic int`), or null: a qualifier inside a part (a type
+/// argument's, an element's, a parameter's) belongs to that part's type.
+/// `shared Node[2]` is an array of `shared Node`s (the elements'
+/// qualifier), resolved to see.  @p spelled is the qualifier's spelling and
+/// @p inner the type under it.
+const ast::Type *topQualifier(const ast::Type *t, std::string &spelled,
+                              const ast::Type *&inner) {
+  if (const auto *at = ast::dyn_cast<ast::AtomicType>(t)) {
     spelled = "atomic";
+    inner = at->getInnerType();
     return t;
   }
-  if (const auto *gt = ast::dyn_cast<ast::GenericType>(t))
-    return first(gt->getArgs());
-  if (const auto *ot = ast::dyn_cast<ast::OptionalType>(t))
-    return qualifiedPart(ot->getInnerType(), spelled);
-  if (const auto *ar = ast::dyn_cast<ast::ArrayType>(t))
-    return qualifiedPart(ar->getElementType(), spelled);
-  if (const auto *ft = ast::dyn_cast<ast::FixedArrayType>(t)) {
-    if (!ft->getElemQual().isUnique()) {
-      spelled = ft->getElemQual().spelling();
-      return t;
-    }
-    return qualifiedPart(ft->getElementType(), spelled);
-  }
-  if (const auto *tt = ast::dyn_cast<ast::TupleType>(t)) {
-    for (size_t i = 0; i < tt->getArity(); ++i)
-      if (!tt->getElemQual(i).isUnique()) {
-        spelled = tt->getElemQual(i).spelling();
-        return t;
-      }
-    return first(tt->getElementTypes());
-  }
-  if (const auto *fn = ast::dyn_cast<ast::FunctionType>(t)) {
-    for (size_t i = 0; i < fn->getNumParams(); ++i)
-      if (!fn->getParamQual(i).isUnique()) {
-        spelled = fn->getParamQual(i).spelling();
-        return t;
-      }
-    if (!fn->getResultQual().isUnique()) {
-      spelled = fn->getResultQual().spelling();
-      return t;
-    }
-    if (const ast::Type *q = first(fn->getParamTypes()))
-      return q;
-    return qualifiedPart(fn->getReturnType(), spelled);
-  }
-  if (const auto *rt = ast::dyn_cast<ast::FallibleType>(t)) {
-    if (const ast::Type *q = qualifiedPart(rt->getSuccessType(), spelled))
-      return q;
-    return first(rt->getErrorTypes());
-  }
-  return nullptr;
+  const auto *qt = ast::dyn_cast<ast::QualifiedType>(t);
+  if (!qt || qt->getQualifier().isUnique())
+    return nullptr;
+  const ast::Type *under = qt->getInnerType();
+  while (const auto *ot = under ? ast::dyn_cast<ast::OptionalType>(under)
+                                : nullptr)
+    under = ot->getInnerType();
+  if (qt->getQualifier().Form == ast::QualForm::Shared && under &&
+      (ast::isa<ast::ArrayType>(under) || ast::isa<ast::FixedArrayType>(under)))
+    return nullptr;
+  spelled = qt->getQualifier().spelling();
+  inner = qt->getInnerType();
+  return t;
+}
+
+/// The error for `type` @p name written with qualifier @p qual over
+/// @p inner: the definition without it, the qualifier where it is used.
+/// @p params is a generic one's parameter list as it declares it.
+std::string topQualifierError(const std::string &name, const std::string &qual,
+                              const std::string &inner,
+                              const std::string &params = "") {
+  return "type '" + name + "' carries no qualifier: write 'type " + name +
+         params + " = " + inner + ";', and '" + qual + " " + name +
+         (params.empty() ? "" : "<...>") + "' where the qualifier is wanted";
 }
 
 /// The type parameter lists of @p td as a declaration writes them, with
@@ -440,25 +414,19 @@ const Sema::TypeAliasInfo *Sema::resolveTypeAlias(const std::string &name) {
     return &info;
   };
   ast::Type *def = td->getDefinition();
-  // No qualifier: a qualifier written where the alias is used joins the
-  // aliased type, which has none of its own.
+  // No qualifier at its top: a qualifier written where the alias is used
+  // joins the aliased type, which has none of its own.  One inside a part
+  // (`cl::List<shared Node>`, `(Str, shared Node)`) is the part's type's.
+  // (One that is not generic is resolved first: a qualifier that does not
+  // apply to its type, `mutable (int, int)`, is that error.)
   std::string qual;
-  if (const ast::Type *q = qualifiedPart(def, qual)) {
-    std::string msg = "type '" + name + "' carries no qualifier";
-    if (q == def) {
-      const ast::Type *inner = nullptr;
-      if (const auto *qt = ast::dyn_cast<ast::QualifiedType>(q))
-        inner = qt->getInnerType();
-      else if (const auto *at = ast::dyn_cast<ast::AtomicType>(q))
-        inner = at->getInnerType();
-      msg += ": write 'type " + name + " = " +
-             ast::typeName(const_cast<ast::Type *>(inner)) + ";', and '" +
-             qual + " " + name + "' where the qualifier is wanted";
-    } else {
-      msg += ", in any of its parts ('" + qual + "' in '" + ast::typeName(def) +
-             "'): write '" + ast::typeName(def) + "' where it is used";
-    }
-    error(loc, msg);
+  const ast::Type *under = nullptr;
+  if (td->isGeneric() && topQualifier(def, qual, under)) {
+    error(loc, topQualifierError(
+                   name, qual, ast::typeName(const_cast<ast::Type *>(under)),
+                   td->isGeneric()
+                       ? paramListWith(td, td->getTypeParams().size(), "")
+                       : ""));
     return fail();
   }
   const std::string what = "type '" + name + "'";
@@ -618,6 +586,9 @@ const Sema::TypeAliasInfo *Sema::resolveTypeAlias(const std::string &name) {
   const size_t savedBase = std::exchange(PartBase, PartFrames.size());
   const ast::Qualifier savedQual = LastQualifier;
   ast::Type *canonical = resolveType(def, loc, context);
+  // (`shared int[2]` is no array of references: the qualifier is the
+  // whole definition's.)
+  const ast::Qualifier top = LastQualifier;
   PartBase = savedBase;
   LastQualifier = savedQual;
   --TypeAliasDepth;
@@ -625,6 +596,14 @@ const Sema::TypeAliasInfo *Sema::resolveTypeAlias(const std::string &name) {
     return &info;
   if (!canonical)
     return fail();
+  if (!top.isUnique()) {
+    error(loc, topQualifierError(name, top.spelling(), typeName(canonical)));
+    return fail();
+  }
+  if (auto *at = ast::dyn_cast<ast::AtomicType>(canonical)) {
+    error(loc, topQualifierError(name, "atomic", typeName(at->getInnerType())));
+    return fail();
+  }
   if (!checkTypeAliasSize(name, canonical, loc))
     return fail();
   info.Canonical = canonical;
@@ -711,11 +690,48 @@ bool Sema::checkTypeAliasSize(const std::string &shown, ast::Type *canonical,
 
 // -- Uses
 
+namespace {
+
+/// Whether generic `type` @p td's definition may be one of its arguments at
+/// its top: its parameter (`type Id<X> = X;`), or another generic `type`'s
+/// use, which may be its own.
+bool definitionTopIsArgument(const ast::TypeDecl *td) {
+  const ast::Type *def = td->getDefinition();
+  if (ast::isa<ast::GenericType>(def))
+    return true;
+  const auto *ct = ast::dyn_cast<ast::ClassType>(def);
+  if (!ct)
+    return false;
+  const auto &params = td->getTypeParams();
+  return std::any_of(params.begin(), params.end(),
+                     [&](const std::string *p) { return *p == ct->getName(); });
+}
+
+/// The written type argument in @p written that carries a qualifier at its
+/// top, as a use writes it (`shared Node` in `Id<shared Node>`), or -1: a
+/// template's type argument put in is canonical, and no use's.
+int writtenTopArgument(const std::vector<ast::Type *> &written) {
+  for (size_t i = 0; i < written.size(); ++i) {
+    const ast::Type *w = written[i];
+    if (const auto *q = ast::dyn_cast<ast::QualifiedType>(w)) {
+      if (!q->isCanonical() && !q->getQualifier().isUnique())
+        return static_cast<int>(i);
+    } else if (ast::isa<ast::AtomicType>(w) && w->getLocation().isValid()) {
+      return static_cast<int>(i);
+    }
+  }
+  return -1;
+}
+
+} // namespace
+
 ast::Type *Sema::expandTypeAlias(const std::string &name,
                                  const std::vector<ast::Type *> *args,
                                  ast::SourceLocation loc,
                                  const TypeContext &context,
-                                 const TypeFlags &flags) {
+                                 const TypeFlags &flags,
+                                 const std::vector<ast::Type *> *written,
+                                 ast::Qualifier *top) {
   const TypeAliasInfo *info = resolveTypeAlias(name);
   if (!info || info->St != TypeAliasInfo::State::Done)
     return nullptr;
@@ -745,9 +761,12 @@ ast::Type *Sema::expandTypeAlias(const std::string &name,
     // Its bounds, as a generic struct's are checked at its uses.
     if (!checkBounds(td, name, params, td->getTypeParamBounds(), *args, loc))
       return nullptr;
+    ast::Qualifier argTop;
     TypeAliasInfo &mut = TypeAliases[name];
     if (auto it = mut.Instances.find(*args); it != mut.Instances.end()) {
       canonical = it->second;
+      if (auto t = mut.InstanceTops.find(*args); t != mut.InstanceTops.end())
+        argTop = t->second;
     } else {
       Subst subst;
       for (size_t i = 0; i < params.size(); ++i)
@@ -776,12 +795,30 @@ ast::Type *Sema::expandTypeAlias(const std::string &name,
         return nullptr;
       }
       canonical = resolveType(copy, loc, what);
+      const ast::Qualifier made = LastQualifier;
       --TypeAliasDepth;
       PartBase = savedBase;
       LastQualifier = savedQual;
+      if (canonical && !made.isUnique()) {
+        // An argument's qualifier at the definition's top is the
+        // argument's; one of the definition's own (`shared T[2]` with T
+        // no reference) is a qualifier on the whole definition.
+        if (definitionTopIsArgument(td)) {
+          argTop = made.form();
+        } else {
+          error(loc, "type '" + shown + "' stands for '" +
+                         std::string(made.spelling()) + " " +
+                         typeName(canonical) +
+                         "': a 'type' carries no qualifier at its top");
+          canonical = nullptr;
+        }
+      }
       if (canonical && !checkTypeAliasSize(shown, canonical, loc))
         canonical = nullptr;
-      TypeAliases[name].Instances[*args] = canonical;
+      TypeAliasInfo &done = TypeAliases[name];
+      done.Instances[*args] = canonical;
+      if (canonical && !argTop.isUnique())
+        done.InstanceTops[*args] = argTop;
       if (!canonical)
         return nullptr;
       if (!td->getTraits().empty() && !info->Origin)
@@ -791,6 +828,37 @@ ast::Type *Sema::expandTypeAlias(const std::string &name,
       ++SuppressedFollowOns;
       return nullptr;
     }
+    // A qualifier the use writes on the argument that is the definition
+    // (`Id<shared Node>`) would be the `type`'s own: it is written on the
+    // use (`shared Id<Node>`).
+    const bool atomicTop =
+        ast::isa<ast::AtomicType>(canonical) && definitionTopIsArgument(td);
+    if (written && (!argTop.isUnique() || atomicTop)) {
+      if (int at = writtenTopArgument(*written); at >= 0) {
+        std::string bare = name + "<";
+        std::string qual = atomicTop ? "atomic" : argTop.spelling();
+        for (size_t i = 0; i < args->size(); ++i) {
+          ast::Type *a = (*args)[i];
+          if (static_cast<int>(i) == at) {
+            if (auto *q = ast::dyn_cast<ast::QualifiedType>(a))
+              a = q->getInnerType();
+            else if (auto *atm = ast::dyn_cast<ast::AtomicType>(a))
+              a = atm->getInnerType();
+          }
+          bare += (i ? ", " : "") + typeName(a);
+        }
+        bare += ">";
+        std::string shown = name + "<";
+        for (size_t i = 0; i < args->size(); ++i)
+          shown += (i ? ", " : "") + typeName((*args)[i]);
+        shown += ">";
+        error(loc, "type '" + shown + "' carries no qualifier: write '" +
+                       qual + " " + bare + "' where the qualifier is wanted");
+        return nullptr;
+      }
+    }
+    if (top)
+      *top = argTop;
   }
   // Resolved again where the use is: a fixed-size array where one may be,
   // a slice where a borrow is.
@@ -897,7 +965,8 @@ bool Sema::rewriteAliasCallee(ast::CallExpr *node) {
       }
       made = expandTypeAlias(callee, &args, node->getLocation(),
                              TypeContext("a call"),
-                             {false, false, false, nullptr, 0});
+                             {false, false, false, nullptr, 0},
+                             &node->getTypeArgs());
       if (!made)
         return false;
       node->clearTypeArgs();
