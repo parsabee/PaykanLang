@@ -8,6 +8,7 @@
 #include "ASTContext.h"
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -31,6 +32,42 @@ struct WrittenTypeArgs {
 /// EnumValueExpr whose written type arguments they are.
 using WrittenTypeArgMap = std::unordered_map<const ASTNode *, WrittenTypeArgs>;
 
+/// A list of @p T shared by its copies until one of them changes it: a
+/// record of what a value writes holds the records of its parts, and a
+/// chain of values made of one another (`x2 = (move x1, 0)`) shares them
+/// instead of copying each one deeper.
+template <typename T> class SharedList {
+  std::shared_ptr<std::vector<T>> Items;
+  static const std::vector<T> &none() {
+    static const std::vector<T> empty;
+    return empty;
+  }
+  /// The list, this copy's own.
+  std::vector<T> &own() {
+    if (!Items)
+      Items = std::make_shared<std::vector<T>>();
+    else if (Items.use_count() > 1)
+      Items = std::make_shared<std::vector<T>>(*Items);
+    return *Items;
+  }
+
+public:
+  const std::vector<T> &items() const { return Items ? *Items : none(); }
+  size_t size() const { return items().size(); }
+  bool empty() const { return items().empty(); }
+  const T &operator[](size_t i) const { return items()[i]; }
+  T &operator[](size_t i) { return own()[i]; }
+  const T &front() const { return items().front(); }
+  typename std::vector<T>::const_iterator begin() const {
+    return items().begin();
+  }
+  typename std::vector<T>::const_iterator end() const { return items().end(); }
+  void push_back(T item) { own().push_back(std::move(item)); }
+  template <typename... Args> void emplace_back(Args &&...args) {
+    own().emplace_back(std::forward<Args>(args)...);
+  }
+};
+
 /// What the type annotation of a copy's declaration writes with the type
 /// parameters the substitutions that made it replace
 /// (ASTCloner::recordWrittenDecls): an instance reads by these which
@@ -47,7 +84,7 @@ struct WrittenDecl {
   /// (`r: S ! A`, with Result set), or a function's result, alone
   /// (`f: fn(S) -> S`, with Function set).  None where it writes none: a
   /// type parameter whose argument is a tuple has no parts.
-  std::vector<WrittenDecl> Parts;
+  SharedList<WrittenDecl> Parts;
   bool Array = false;
   bool Result = false;
   bool Function = false;

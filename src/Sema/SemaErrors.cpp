@@ -2008,7 +2008,7 @@ std::optional<ast::WrittenDecl> Sema::writtenPart(const ast::Expr *e,
       }
       ast::WrittenDecl next =
           inClassArgs(f->second, m->getReceiver()->getResolvedType(),
-                      w && w->Class ? &w->Parts : nullptr);
+                      w && w->Class ? &w->Parts.items() : nullptr);
       held = std::move(next);
       w = &*held;
       continue;
@@ -2075,8 +2075,8 @@ ast::WrittenDecl replaceParams(const ast::WrittenDecl &rec,
     return {};
   }
   ast::WrittenDecl w = rec;
-  for (ast::WrittenDecl &part : w.Parts)
-    part = replaceParams(part, params, args);
+  for (size_t i = 0; i < rec.Parts.size(); ++i)
+    w.Parts[i] = replaceParams(rec.Parts[i], params, args);
   return w;
 }
 } // namespace
@@ -2301,7 +2301,7 @@ Sema::receiverArgs(const ast::Expr *recv) const {
     return std::nullopt;
   if (*w.Class == names::kSelfType)
     return own();
-  return std::move(w.Parts);
+  return w.Parts.items();
 }
 
 ast::WrittenDecl Sema::constructorWritten(const ast::CallExpr *c) const {
