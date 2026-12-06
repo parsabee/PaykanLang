@@ -1709,6 +1709,62 @@ fn main() -> int { return 0; }
                 "add their arms ('! A' and '! B'), or an 'e: _' or '_' arm"});
 }
 
+// So does a `match` on an error set's value, wherever the value comes from:
+// a parameter or a local of a named set, an `e: _` that holds errors, a
+// narrowed `! e: AB`.  The advice applied compiles.
+TEST(ErrorResult, MatchOnASetValueHandlesEveryMember) {
+  const char *sets = R"pkn(type AB = A | B;
+type ABC = A | B | C;
+fn fabc() -> int ! ABC { return 1; }
+)pkn";
+  expectErrors(check(std::string(sets) + R"pkn(fn p(e: AB) {
+  match e { a: A { } }
+}
+fn q() {
+  let x: ABC = C();
+  match x { a: A { } }
+  match fabc() {
+    n: int { }
+    ! a: A { }
+    e: _ { match e { c: C { } } }
+  }
+  match fabc() {
+    n: int { }
+    ! e: AB { match e { b: B { } } }
+    _ { }
+  }
+}
+fn main() -> int { return 0; }
+)pkn"),
+               {"the 'match' on 'A | B' does not handle 'B': add a 'B' arm, "
+                "or an 'e: _' or '_' arm",
+                "the 'match' on 'A | B | C' does not handle 'B' and 'C': add "
+                "their arms ('B' and 'C'), or an 'e: _' or '_' arm",
+                "the 'match' on 'B | C' does not handle 'B': add a 'B' arm, "
+                "or an 'e: _' or '_' arm",
+                "the 'match' on 'A | B' does not handle 'A': add an 'A' arm, "
+                "or an 'e: _' or '_' arm"});
+  expectOk(check(std::string(sets) + R"pkn(fn p(e: AB) {
+  match e { a: A { } B { } }
+}
+fn q() {
+  let x: ABC = C();
+  match x { a: A { } B { } C { } }
+  match fabc() {
+    n: int { }
+    ! a: A { }
+    e: _ { match e { c: C { } e: _ { } } }
+  }
+  match fabc() {
+    n: int { }
+    ! e: AB { match e { b: B { } _ { } } }
+    _ { }
+  }
+}
+fn main() -> int { return 0; }
+)pkn"));
+}
+
 TEST(ErrorResult, MatchArmChecks) {
   expectErrors(check(R"pkn(class Box<T> {
   v: T;

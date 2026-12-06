@@ -3037,7 +3037,29 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
       ok = false;
   }
   // A `match` on a result handles every case: dropping an error silently is
-  // what rule 2 forbids.  One on a set value need not.
+  // what rule 2 forbids.  So does one on a set value: every match on a
+  // variant value handles each of its members, an arm for each or a `_`.
+  // Its arms are unmarked (`b: B { }`).
+  if (ok && !ft && !left.empty()) {
+    std::string cases;
+    std::string arms;
+    for (size_t i = 0; i < left.size(); ++i) {
+      const char *sep = i + 1 == left.size() ? " and " : ", ";
+      if (i) {
+        cases += sep;
+        arms += sep;
+      }
+      cases += "'" + typeName(left[i]) + "'";
+      arms += "'" + typeName(left[i]) + "'";
+    }
+    const std::string add = left.size() == 1
+                                ? article(typeName(left.front())) + " arm"
+                                : "their arms (" + arms + ")";
+    error(node->getLocation(), "the 'match' on '" + subjName +
+                                   "' does not handle " + cases + ": add " +
+                                   add + ", or an 'e: _' or '_' arm");
+    ok = false;
+  }
   if (ok && ft && !everyCaseTaken()) {
     // An error that is the value's type too is named as one, and its arm
     // marked: `the error 'err::Status'`, `a '! err::Status' arm`.

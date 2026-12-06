@@ -855,8 +855,9 @@ A `match` on a result, or on an error set value, is in **result mode**
 - A `match` on a result **must handle every case**: `the 'match' on 'int ! A | B' does not
   handle 'B': add a '! B' arm, or an 'e: _' or '_' arm` (or `does not handle the value
   ('int')`, or on `! E`, `does not handle success: add a 'void' arm, ...`; for several cases,
-  `add their arms ('int' and '! B')`). A `match` on an error set value need not: the program
-  already holds an error.
+  `add their arms ('int' and '! B')`). So must one on an **error set value**, whose arms are
+  unmarked: `the 'match' on 'A | B' does not handle 'B': add a 'B' arm, or an 'e: _' or '_'
+  arm`.
 - An unmarked arm naming a type that is neither the success nor an error of the set is `'C'
   is neither the value nor an error of 'int ! A | B': an unmarked arm names the value type
   ('int'), and a '!' arm one of its errors` (`'C' is not an error of 'int ! A | B': a '!' arm
@@ -1281,6 +1282,7 @@ cannot grow panics (`out of memory: ...`).
 | `'r' is a 'view' parameter; 'try' cannot take its value`; `'r' is a 'match' binding, a borrow of 'o' ('match move o' binds what it owns); 'try' cannot take its value` | a `try` of a borrow that is not Copyable |
 | `cannot store a 'shared A' in the raised error, a unique reference: a 'shared' reference is stored only as 'shared'` | raising a `shared` reference |
 | `the 'match' on 'int ! A \| B' does not handle 'B': add a '! B' arm, or an 'e: _' or '_' arm` (`... add their arms ('int' and '! B'), ...` for several) | a `match` on a result that leaves a case |
+| `the 'match' on 'A \| B' does not handle 'B': add a 'B' arm, or an 'e: _' or '_' arm` (`... add their arms ('B' and 'C'), ...` for several) | a `match` on an error set value that leaves a member |
 | `'NotFound' is an error of 'int ! NotFound', and an error arm starts with '!': write '! e: NotFound'` (`'A \| B' is a set of errors of ...` for a named set, `'Sub' is a subclass of 'Base', an error of ...` for a strict subclass) | an unmarked arm naming an error, a named set of errors or a strict subclass of a class error, not the value |
 | `'C' is neither the value nor an error of 'int ! A \| B': an unmarked arm names the value type ('int'), and a '!' arm one of its errors` (`... neither the success nor an error of '! A \| B': an unmarked arm names 'void' (its success) ...`; `'int ! A' is the whole result, not its value or an error: ...` for the subject's own type) | an unmarked arm naming another type, or a result that is not the value |
 | `unreachable arm: the 'A' arm above already matches it`; `unreachable arm: the arms above match every value of 'int ! A'` | an arm after the cases it names are taken |

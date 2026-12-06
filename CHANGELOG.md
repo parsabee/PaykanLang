@@ -129,7 +129,9 @@ samples/concurrency/README.md.
   error: on an error set's value (an `A | B`, an `e: _` that holds errors, a parameter of a
   named set), as on a single error, every arm names an error and none is marked, so an
   inner `match e { b: B { ... } _ { ... } }` is the same text whether `e` is a `B` or a
-  `B | C`. An error arm of a result written without its `!` is an error with the fix,
+  `B | C`. A match on an error set's value handles every member, as one on a result handles
+  every case (`the 'match' on 'A | B' does not handle 'B': add a 'B' arm, or an 'e: _' or '_'
+  arm`). An error arm of a result written without its `!` is an error with the fix,
   the arm's binding, mode and type kept (`'NotFound' is an error of 'int ! NotFound', and an
   error arm starts with '!': write '! e: NotFound'`), reported once, the arm counted as the
   error arm it names; where the arm, marked, has an error of its own (unreachable, `inout`
