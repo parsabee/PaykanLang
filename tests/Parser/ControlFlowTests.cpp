@@ -494,3 +494,61 @@ TEST(ControlFlow, EachFormRejectsTheOthersElseIf) {
   EXPECT_FALSE(parse("fn main() -> int { elif = 1; return 0; }").Ok);
   EXPECT_FALSE(parse("fn main() -> int { elif True { } return 0; }").Ok);
 }
+
+// `_ = e;` and `let _ = e;` discard one value (docs/grammar.md, discardStmt).
+TEST(ControlFlow, DiscardStatement) {
+  EXPECT_TRUE(parse("fn g() -> int { return 1; } "
+                    "fn main() -> int { _ = g(); return 0; }")
+                  .Ok);
+  EXPECT_TRUE(parse("fn g() -> int { return 1; } "
+                    "fn main() -> int { let _ = g(); return 0; }")
+                  .Ok);
+  // Any expression is discardable, not only a call.
+  EXPECT_TRUE(parse("fn main() -> int { _ = 1 + 2; return 0; }").Ok);
+  // A lone `_` that is neither a discard (`_ =`) nor a destructuring (`_,`)
+  // is still an error.
+  EXPECT_FALSE(parse("fn main() -> int { _; return 0; }").Ok);
+  EXPECT_FALSE(parse("fn main() -> int { let _; return 0; }").Ok);
+}
+
+// A malformed discard is one error, at the token that is wrong, and one
+// that names the discard where the statement could have been one.  The
+// destructurings beside it keep their errors.
+TEST(ControlFlow, MalformedDiscardIsOneError) {
+  const char *const cases[][2] = {
+      {"_ = a, b;", "2:8: error: unexpected ','; expected ';' after the "
+                    "discard"},
+      {"_ = = x;", "2:7: error: unexpected '='; expected an expression"},
+      {"_ =;", "2:6: error: unexpected ';'; expected an expression"},
+      {"_ = x = y;", "2:9: error: unexpected '='; expected ';' after the "
+                     "discard"},
+      {"_ = _;", "2:7: error: unexpected '_'; expected an expression"},
+      {"(_) = x;", "2:4: error: unexpected '_'; expected an expression"},
+      {"_ = x\n  return 0;", "3:3: error: unexpected 'return'; expected ';' "
+                             "after the discard"},
+      {"_: int = 1;", "2:4: error: unexpected ':'; expected '=' (a discard, "
+                      "'_ = f();') or ',' (a destructuring, '_, b = t;')"},
+      {"_ += 1;", "2:5: error: unexpected '+='; expected '=' (a discard"},
+      {"_ == x;", "2:5: error: unexpected '=='; expected '=' (a discard"},
+      {"_.f = 1;", "2:4: error: unexpected '.'; expected '=' (a discard"},
+      {"_;", "2:4: error: unexpected ';'; expected '=' (a discard"},
+      {"let _;", "2:8: error: unexpected ';'; expected '=' after 'let _' (a "
+                 "discard, 'let _ = f();')"},
+      {"let _: int = 1;", "2:8: error: unexpected ':'; expected '=' after "
+                          "'let _'"},
+      {"let _ = ;", "2:11: error: unexpected ';'; expected an expression"},
+      {"let _, b = (1, 2);", "2:8: error: 'let' declares one variable; "
+                             "destructuring with 'let' is not supported yet"},
+      {"_, b = 1, 2;", "2:11: error: unexpected ','; expected ';' after the "
+                       "destructuring statement"},
+  };
+  for (const auto &c : cases) {
+    auto r = parseWithDiags(std::string("fn main() -> int {\n  ") + c[0] +
+                            "\n  return 0;\n}\n");
+    EXPECT_FALSE(r.Ok) << c[0];
+    if (testFrontend() != "recursive-descent")
+      continue; // the wording of a syntax error is the frontend's
+    EXPECT_EQ(r.Diags.size(), 1u) << c[0] << "\n" << r.Text;
+    EXPECT_NE(r.Text.find(c[1]), std::string::npos) << c[0] << "\n" << r.Text;
+  }
+}

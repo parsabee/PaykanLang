@@ -62,8 +62,9 @@ static  trait  move  async  await  parallel  atomic  shared  mutex  lock  mutabl
 final  raise  try  and  or  not
 ```
 
-`_` alone is the `UNDERSCORE` token (destructuring skip, match wildcard);
-`_x` is an identifier.  `raise` and `try` ([Errors](language/20-errors.md))
+`_` alone is the `UNDERSCORE` token (destructuring skip, match wildcard,
+`for` loop variable, and the discard statement `_ = e;`); `_x` is an
+identifier.  `raise` and `try` ([Errors](language/20-errors.md))
 are reserved because each starts a statement where an identifier can also
 start one (`raise(x);`, `try(x);` would be calls).  `errors` is not a
 keyword: it is a word of the top level only, an `errorsDecl` (§4) where an
@@ -653,6 +654,7 @@ statement ::= ";"
             | letDecl
             | weakDecl
             | borrowDecl
+            | discardStmt
             | destructureTargets "=" expression ";"
             | "return" expression? ";"
             | "raise" expression ";"
@@ -668,6 +670,7 @@ statement ::= ";"
 assignOp  ::= "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<="
             | ">" ">="                   -- the two adjacent: ">>="
 letDecl   ::= "let" IDENT ( ":" typeAnnotation )? "=" expression ";"
+discardStmt ::= "let"? "_" "=" expression ";"
 weakDecl  ::= IDENT ":" "weak" "mutable"? typeAnnotation? ( "=" expression )? ";"
 borrowDecl ::= IDENT ":" ( "view" | "inout" ) typeAnnotation? "=" expression ";"
 
@@ -743,8 +746,20 @@ stringLiteral ::= STRING+                  -- adjacent pieces, joined (§1)
 - `letDecl` declares one local that cannot be reassigned
   (`VarDecl::isLet`); its type, when not written, is its initializer's.
   The `VarDecl` and its `DeclStmt` start at `let`.  `let` starts nothing
-  else: a parameter, a field, a type, a destructuring (`let a, b = t;`) or a
-  `let` without an initializer is a syntax error.
+  else but a discard (`let _ = e;`, below): a parameter, a field, a type, a
+  destructuring (`let a, b = t;`) or a `let` without an initializer is a
+  syntax error.
+- A `discardStmt` evaluates its expression and drops the value.  It is an
+  `ExprStmt`, the node of `expression ";"`, spanning `_` (or `let`) to the
+  `;`; no node or flag records the `_`, so Sema checks it as it checks
+  `e;` (a task is still never awaited, a result is still not used).  After
+  a statement's leading `_` the next token decides: `=` makes a discard,
+  `,` a destructuring, and anything else is `expected '=' (a discard,
+  '_ = f();') or ',' (a destructuring, '_, b = t;')`.  After `let _` only
+  `=` is accepted: `let _: int = 1;` is `expected '=' after 'let _' (a
+  discard, 'let _ = f();')`, at the `:`, and `let _, b = t;` is `let a, b`'s
+  error.  A discard is a statement, not an expression: `_ = a = b;` is
+  `expected ';' after the discard`, and a `=>` body cannot be one.
 - `weakDecl` declares one local holding a weak reference
   (`VarDecl::isWeak`, its type the `shared` or, with `mutable`, the `shared mutable`
   form): `w: weak = x;`, `w: weak mutable Node? = x;`.  Its type, when not

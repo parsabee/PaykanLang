@@ -1107,8 +1107,8 @@ bool Sema::checkResultUsed(ast::Expr *e, ast::Type *ty) {
     return true;
   error(e->getLocation(),
         "the result of " + errorSource(e) + " ('" + typeName(ty) +
-            "') is not used: pass its error up with 'try', handle it with "
-            "'match', or store it");
+            "') is not used: pass its error up with 'try', or handle it "
+            "with 'match' (a '_ { }' arm drops it)");
   return false;
 }
 
