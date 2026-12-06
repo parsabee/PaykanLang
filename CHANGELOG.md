@@ -39,6 +39,19 @@ samples/concurrency/README.md.
   instead of an empty block (`class 'Node' is not Cloneable: declare it 'class Node is
   Cloneable' to derive its 'clone', or write one`; `'Q' in error set 'E' does not
   implement trait 'Raisable': add 'Raisable' to Q's 'is' list`).
+- The discard statement (docs/language/02-basics.md, "Discarding a value"): `_ = e;`, and
+  `let _ = e;`, evaluates `e` and drops its value, as the expression statement `e;` does,
+  with the same checks. What `e` makes is let go of at the statement, a variable named alone
+  is only read (`_ = move x;` ends it), `_ = await t;` awaits a task and drops its result,
+  and a discarded task (`_ = f();` of an `async fn`) or result (`_ = parse(s);`) is the
+  expression statement's error: a discard neither awaits nor drops an error. Both errors
+  advise what fits a discard as well as `e;`: `this task is never awaited: 'await' it`, and
+  `the result of 'parse' ('int ! E') is not used: pass its error up with 'try', or handle
+  it with 'match' (a '_ { }' arm drops it)`. `_` keeps its other roles (a destructuring's
+  skipped target, a `match` wildcard, a `for` variable), and a statement that starts with
+  `_` is a discard or a destructuring (`unexpected '+='; expected '=' (a discard,
+  '_ = f();') or ',' (a destructuring, '_, b = t;')`). The AST interchange format writes a
+  discard as the expression statement it is.
 - Error results (#396; docs/language/20-errors.md, "Errors"). A function that can fail
   declares the errors it may end with after a `!` in its result type: `fn parse(s: view
   Str) -> int ! ParseError`, `-> Config ! Missing | BadNumber`, and `-> ! ReadOnly` for one
@@ -85,7 +98,7 @@ samples/concurrency/README.md.
   identifiers. `errors` stays an identifier: it starts a declaration only at a module's top
   level, before a name and `=`. The one expression that parses otherwise,
   `g(a < b, !c > (d))`, is now the generic call `a<b, !c>(d)`, which no valid program wrote
-  (`>` is not defined on `bool`).
+  (in 0.3 it compared the `bool` `!c` with `>`, which is not defined on `bool`).
   In a `match` on a result (docs/language/20-errors.md, "Matching a result: result mode"),
   every arm that takes an error starts with `!`, so an error arm has one spelling:
   `! e: NotFound { ... }`, `! NotFound { ... }`, `! e: inout NotFound { ... }`,
@@ -403,6 +416,20 @@ samples/concurrency/README.md.
   format and a module's `.pkm` name the superclass by its place and do not change. The
   samples, the tests and the documentation use the new spelling (docs/grammar.md); the
   standard library has no subclass.
+- **Breaking:** the logical operators are words: `not` negates a `bool` in place of the
+  unary `!` (`if not done { ... }`, `while not q.isEmpty() { ... }`), as `and` and `or`
+  replace `&&` and `||` (docs/language/02-basics.md, "Logical"). `not` binds as `!` did,
+  tighter than every binary operator (`not a == b` is `(not a) == b`), and the three are
+  keywords, no longer names. `!x`, `a && b` and `a || b` are syntax errors (`unexpected
+  '!'; expected an expression`, and `unexpected '&'` or `unexpected '|'` for the other
+  two). `!` keeps its other places: a result's errors (`int ! E`, `! E`), `!=`, and a
+  negative bound (`impl !Sendable for Handle;`). The messages and the AST dump name the
+  words (`unary 'not' is not defined for type 'int'`; `~` on a `bool` is `... (to
+  negate a bool, write 'not')`; `--dump-ast` prints `UnaryExpr ... 'not'`); the AST
+  interchange format and a module's `.pkm` name the operators `not`, `and` and `or` as
+  before and do not change; and pkfmt breaks a long line before `and` or `or` and
+  never after `not`. The standard library, the samples and the documentation use the
+  words (docs/grammar.md).
 - **Breaking:** a declaration with nothing in it is written with `;` in place of its body,
   the only way to write one: a class with no fields and no methods, `class NotFound
   extn IoError;`, a trait with no methods (a marker), `trait Tag;`, and an `impl ...
@@ -557,9 +584,8 @@ samples/concurrency/README.md.
     keyword); `override of 'add' cannot be a 'shared fn': the method it overrides is not`
     (it said `like the method it overrides`); `'await' cannot be used in a 'lock' block:
     the task would wait while it holds the lock`; `this task is never awaited: 'await'
-    the call, or hold the task in a variable and 'await' that`; `'l' is borrowed by
-    'inout' local 'x' until 'x' is last used; it cannot be used before then`; a `Copyable`
-    bound says `a unique reference, a 'Str' or a task is move-only`; the warning about an
+    it`; `'l' is borrowed by 'inout' local 'x' until 'x' is last used; it cannot be used
+    before then`; a `Copyable` bound says `a unique reference, a 'Str' or a task is move-only`; the warning about an
     `atomic` changed on every iteration no longer cites one machine's measurement, and
     `'Sendable' is built in` no issue number.
 - `paykan migrate`, the design's rewriter of v0.3 programs, is not built and is not part of

@@ -894,11 +894,16 @@ error; write `(a << b) << c`). The grouping differs from C's:
 
 ### Unary
 
-| Op  | Meaning     | Type          |
-|-----|-------------|---------------|
-| `-` | Negation    | `int`, `float` and the signed sized types (not `unsigned`, `u8`, `u16`, `u32`) |
+| Op    | Meaning     | Type          |
+|-------|-------------|---------------|
+| `-`   | Negation    | `int`, `float` and the signed sized types (not `unsigned`, `u8`, `u16`, `u32`) |
 | `not` | Logical NOT | `bool`        |
-| `~` | Complement  | `u8`, `u16`, `u32`, `unsigned` ([Bitwise operators](#bitwise-operators)) |
+| `~`   | Complement  | `u8`, `u16`, `u32`, `unsigned` ([Bitwise operators](#bitwise-operators)) |
+
+`not` is a keyword: `not done`, `not (a < b)`. `!` negates nothing (`!done` is a syntax
+error): it separates a result's errors (`int ! E`, [Errors](20-errors.md)), is part of
+`!=`, and in the standard library marks a type that is not `Sendable` (`impl !Sendable for
+Handle;`, [Sendable](06-traits.md#sendable)).
 
 ### Relational & Equality
 
@@ -935,6 +940,8 @@ Comparisons do not chain: `1 < x < 10` is a syntax error, so write `1 < x and x 
 |--------|-------------|----------------|
 | `and`  | Logical AND | Yes (stops if left is `False`) |
 | `or`   | Logical OR  | Yes (stops if left is `True`)  |
+
+`not` negates one `bool` ([Unary](#unary)).
 
 `and` and `or` evaluate their right side only when it is needed:
 
@@ -1186,6 +1193,7 @@ variable = expression;                   // assignment
 obj.field = expression;                  // field assignment
 arr[i] = expression;                     // subscript assignment
 variable += expression;                  // compound assignment: also -= *= /= %= &= |= ^= <<= >>=
+_ = expression;                          // discard: evaluate, drop the value (also let _ = expression;)
 return expression;                       // return (or bare return; for void)
 ;                                        // empty statement
 { statements... }                        // block (new scope)
@@ -1236,6 +1244,46 @@ The target is written once but evaluated twice, once to read it and once to assi
 that matters.
 
 There are no increment operators (`++`): write `i += 1`.
+
+### Discarding a value
+
+`_ = expression;` evaluates the expression and drops its value, and `let _ = expression;` is
+the same statement. It is the expression statement `expression;` written to say so: the value
+goes exactly as it would there, and the same checks apply. A value the expression makes is
+let go of at the statement (an object's `__deinit__` runs there). A variable or a parameter
+named alone is only read: `_ = x;` neither moves nor ends `x`, and `_ = move x;` ends it
+there ([Memory](16-memory.md#when-an-object-is-destroyed)). A task is still awaited (`_ =
+await t;`, [Tasks](19-concurrency.md#tasks-async-fn-and-await)), and a result still handled
+([Rule 2](20-errors.md#rule-2-a-result-is-not-dropped)).
+
+```pkn
+import ::io;
+
+fn report(s: Str) -> int {
+  io::println(s);
+  return s.len();
+}
+
+fn main() -> int {
+  _ = report("logged");             // the length is not needed
+  let _ = report("logged again");
+  return 0;
+}
+```
+
+Output:
+
+```
+logged
+logged again
+```
+
+`_` keeps its other roles: a target a destructuring skips (`_, b = t;`), the wildcard arm of
+a `match` and a `for` variable that declares nothing. A statement that starts with `_` is a
+discard or a destructuring, so `_ += 1;` and `_: int = 1;` are errors (`expected '=' (a
+discard, '_ = f();') or ',' (a destructuring, '_, b = t;')`), as are `let _;` and `let _:
+int = 1;`: a discard has no type. The value of a discard is an expression, so `_ = x = y;`
+and `_ = a, b;` are errors too.
 
 ---
 

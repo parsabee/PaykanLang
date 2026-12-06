@@ -107,6 +107,21 @@ TEST(Lexer, KeywordVersusIdentifier) {
   EXPECT_EQ(d.Lines[6], "1:25-1:29 KW_NONE None");
 }
 
+// `not` is a keyword, a word that starts with it an identifier, and `!` the
+// token of a result, of `impl !` and of `!=` (docs/grammar.md).
+TEST(Lexer, NotIsAKeyword) {
+  auto d = dump("not nothing knot not_ !x !=");
+  ASSERT_EQ(d.Lines.size(), 8u);
+  EXPECT_EQ(d.Lines[0], "1:1-1:4 KW_NOT not");
+  EXPECT_EQ(d.Lines[1], "1:5-1:12 IDENT nothing");
+  EXPECT_EQ(d.Lines[2], "1:13-1:17 IDENT knot");
+  EXPECT_EQ(d.Lines[3], "1:18-1:22 IDENT not_");
+  EXPECT_EQ(d.Lines[4], "1:23-1:24 NOT !");
+  EXPECT_EQ(d.Lines[5], "1:24-1:25 IDENT x");
+  EXPECT_EQ(d.Lines[6], "1:26-1:28 NOT_EQ !=");
+  EXPECT_EQ(d.Errors, 0u);
+}
+
 TEST(Lexer, ParamModeAndLetKeywords) {
   auto d = dump("view inout viewer _inout let lets");
   ASSERT_EQ(d.Lines.size(), 7u);

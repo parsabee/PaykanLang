@@ -1839,7 +1839,7 @@ fn main() -> int {
 )pkn"},
     {"async call whose task is dropped",
      By::Sema, "error",
-     "this task is never awaited: 'await' the call, or hold the task in a variable and 'await' that",
+     "this task is never awaited: 'await' it",
      R"pkn(async fn fetch(n: int) -> int { return n; }
 fn main() -> int {
   fetch(1);

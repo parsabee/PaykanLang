@@ -62,8 +62,9 @@ static  trait  move  async  await  parallel  atomic  shared  mutex  lock  mutabl
 final  raise  try  and  or  not
 ```
 
-`_` alone is the `UNDERSCORE` token (destructuring skip, match wildcard);
-`_x` is an identifier.  `raise` and `try` ([Errors](language/20-errors.md))
+`_` alone is the `UNDERSCORE` token (destructuring skip, match wildcard,
+`for` loop variable, and the discard statement `_ = e;`); `_x` is an
+identifier.  `raise` and `try` ([Errors](language/20-errors.md))
 are reserved because each starts a statement where an identifier can also
 start one (`raise(x);`, `try(x);` would be calls).  `errors` is not a
 keyword: it is a word of the top level only, an `errorsDecl` (§4) where an
@@ -92,6 +93,12 @@ Punctuation and operators:
 
 `=>` starts an expression body (`fn double(x: int) => x * 2;`); `= >` is two
 tokens.
+
+`!` is no expression operator.  It separates a result's success from its
+errors (`int ! E`, `! E`, §5), is part of `!=`, and marks a negative bound
+(`impl !Sendable for Handle;`, §4).  A `bool` is negated with the keyword
+`not` (§7), so `!x` is a syntax error (`unexpected '!'; expected an
+expression`), and so is `x ! = y`, whose `!=` is written apart.
 
 `>>` and `>>=` are not tokens: `>>` is two `>` tokens and `>>=` a `>` and a
 `>=`, which the expression grammar (§7) reads as the shift and the compound
@@ -653,6 +660,7 @@ statement ::= ";"
             | letDecl
             | weakDecl
             | borrowDecl
+            | discardStmt
             | destructureTargets "=" expression ";"
             | "return" expression? ";"
             | "raise" expression ";"
@@ -668,6 +676,7 @@ statement ::= ";"
 assignOp  ::= "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<="
             | ">" ">="                   -- the two adjacent: ">>="
 letDecl   ::= "let" IDENT ( ":" typeAnnotation )? "=" expression ";"
+discardStmt ::= "let"? "_" "=" expression ";"
 weakDecl  ::= IDENT ":" "weak" "mutable"? typeAnnotation? ( "=" expression )? ";"
 borrowDecl ::= IDENT ":" ( "view" | "inout" ) typeAnnotation? "=" expression ";"
 
@@ -757,8 +766,20 @@ stringLiteral ::= STRING+                  -- adjacent pieces, joined (§1)
 - `letDecl` declares one local that cannot be reassigned
   (`VarDecl::isLet`); its type, when not written, is its initializer's.
   The `VarDecl` and its `DeclStmt` start at `let`.  `let` starts nothing
-  else: a parameter, a field, a type, a destructuring (`let a, b = t;`) or a
-  `let` without an initializer is a syntax error.
+  else but a discard (`let _ = e;`, below): a parameter, a field, a type, a
+  destructuring (`let a, b = t;`) or a `let` without an initializer is a
+  syntax error.
+- A `discardStmt` evaluates its expression and drops the value.  It is an
+  `ExprStmt`, the node of `expression ";"`, spanning `_` (or `let`) to the
+  `;`; no node or flag records the `_`, so Sema checks it as it checks
+  `e;` (a task is still never awaited, a result is still not used).  After
+  a statement's leading `_` the next token decides: `=` makes a discard,
+  `,` a destructuring, and anything else is `expected '=' (a discard,
+  '_ = f();') or ',' (a destructuring, '_, b = t;')`.  After `let _` only
+  `=` is accepted: `let _: int = 1;` is `expected '=' after 'let _' (a
+  discard, 'let _ = f();')`, at the `:`, and `let _, b = t;` is `let a, b`'s
+  error.  A discard is a statement, not an expression: `_ = a = b;` is
+  `expected ';' after the discard`, and a `=>` body cannot be one.
 - `weakDecl` declares one local holding a weak reference
   (`VarDecl::isWeak`, its type the `shared` or, with `mutable`, the `shared mutable`
   form): `w: weak = x;`, `w: weak mutable Node? = x;`.  Its type, when not
@@ -1006,14 +1027,13 @@ way, with the same AST.  A type argument may be a result (§5), so the
 scanner admits `!` where a type starts, and `|` in a type list only after
 a `!` at the same bracket depth: `a < b | c > (d)` is never a generic call.
 
-A result as a type argument gives one shape a new reading: `g(a < b, !c >
-(d))` is `g` given the one argument `a<b, ! c>(d)`, a generic call whose
-second type argument is the result `! c` (which Sema rejects, `c` being no
-error type).  No program changes meaning, since `>` is not defined on the
-`bool` that `not c` would be.  A result without a value is a type argument
-there only as the last one: before a `,`, `not c` is a negation passed on its
-own, so `g(a < b, not c, d > (e))` is `g` given three arguments, as it was
-before results.
+A result as a type argument gives one shape a reading of its own: `g(a < b,
+!c > (d))` is `g` given the one argument `a<b, ! c>(d)`, a generic call
+whose second type argument is the result `! c` (which Sema rejects, `c`
+being no error type).  A result without a value is a type argument in an
+expression only as the last one: `g(a < b, !c, d > (e))` is no generic
+call, and its `!` is a syntax error, as `!` starts no expression.
+`g(a < b, not c, d > (e))` is `g` given three arguments.
 
 A method call's name follows the same rule: `.name <` opens type arguments
 exactly when a `typeArgList` followed by `>` `(` fits (`b.map<float>(f)`),

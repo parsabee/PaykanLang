@@ -764,6 +764,43 @@ first
 gone
 ```
 
+A [discard](02-basics.md#discarding-a-value) lets go of what its expression makes and of
+nothing else: `_ = make();` destroys the new object at the statement, `_ = x;` only reads
+`x`, which lives on, and `_ = move x;` hands `x`'s reference to the statement, which lets it
+go there, so the object dies then if `x` held the last reference.
+
+```pkn
+import ::io;
+
+class Lock {
+  name: Str;
+  fn __deinit__() { io::println("released " + self.name); }
+}
+
+fn acquire(name: Str) -> Lock {
+  return Lock(move name);
+}
+
+fn main() -> int {
+  _ = acquire("a");                 // a temporary: destroyed at once
+  let b = acquire("b");
+  _ = b;                            // a read: b stays
+  io::println("still " + b.name);
+  _ = move b;                       // b ends here
+  io::println("end of main");
+  return 0;
+}
+```
+
+Output:
+
+```
+released a
+still b
+released b
+end of main
+```
+
 ### Transfers at a last use
 
 What is copied still costs a count: a `shared` reference, and a value holding one, is

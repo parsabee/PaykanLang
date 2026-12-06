@@ -378,7 +378,7 @@ class Parser:
 
 # -- Spilling a long line -------------------------------------------------------
 
-BINARY = {"+", "-", "*", "/", "%", "&&", "||", "==", "!=", "<", ">", "<=",
+BINARY = {"+", "-", "*", "/", "%", "and", "or", "==", "!=", "<", ">", "<=",
           ">=", "&", "|", "^", "<<", "then", "else"}
 AFTER = {"=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=",
          "->", "=>", ","}
@@ -428,7 +428,8 @@ def break_points(code):
     (a `&` that joins traits among them: `<T is A & B>`, `is A & B`) or a
     class header's `extn` or `is` (`class B<T is A> extn Base is Named`), 2
     any other space, 9 after a keyword, a type annotation's `:` or a
-    header's `extn`.  None inside a type argument list."""
+    header's `extn`.  None inside a type argument list, and none after
+    `not`, which stays with its operand."""
     toks = []   # (start, text, kind, depth)
     pos = depth = 0
     lexed = line_tokens(code)
@@ -463,7 +464,7 @@ def break_points(code):
             continue
         prev = next((t for t in reversed(toks[:k]) if t[2] != "ws"), None)
         nxt = next((t for t in toks[k + 1:] if t[2] != "ws"), None)
-        if not prev or not nxt:
+        if not prev or not nxt or prev[1] == "not" and prev[2] == "word":
             continue
         ahead = next(j for j in range(k + 1, len(toks)) if toks[j][2] != "ws")
         behind = next(j for j in range(k - 1, -1, -1) if toks[j][2] != "ws")

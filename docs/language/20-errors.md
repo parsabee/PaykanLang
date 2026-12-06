@@ -357,7 +357,7 @@ fn main() -> int {
 Error:
 
 ```
-error: the result of 'check' ('! BadNumber') is not used: pass its error up with 'try', handle it with 'match', or store it
+error: the result of 'check' ('! BadNumber') is not used: pass its error up with 'try', or handle it with 'match' (a '_ { }' arm drops it)
 ```
 
 ## Errors in tasks
@@ -403,7 +403,7 @@ async fn either(a: Str) -> int ! NoFile {
   match await fetch(move a) {
     s: Str { return s.len() + await t; }
     ! e: NoFile {
-      let n = await t;
+      _ = await t;
       raise e;
     }
   }
@@ -546,8 +546,8 @@ each error ([Enums](07-enums.md)), and it may be wherever a value may be:
 - another result's success, `(int ! A) ! B`;
 - a **type argument**, written or inferred: `cl::List<int ! E>`, `mem::Box<! E>`, `id(parse(s))`
   with `fn id<T>(x: T) -> T`, which binds `T` to `int ! ParseError`. In an expression, a result
-  without a value is written only as the last type argument (`pair<int, ! E>(...)`): before a
-  `,`, `not c` is a negation, as in `g(a < b, not c, d > (e))` (docs/grammar.md).
+  without a value is written only as the last type argument (`pair<int, ! E>(...)`): in
+  `g(a < b, !c, d > (e))` the `<` compares, and the `!` is a syntax error (docs/grammar.md).
 
 What a result can do is what such an enum can do:
 
@@ -753,11 +753,15 @@ cannot fail` (for a variable, `'y' is an 'int', which cannot fail`). A task is n
 An expression statement whose value is a result is an error, whatever the expression:
 
 ```
-the result of 'parse' ('int ! ParseError') is not used: pass its error up with 'try', handle it with 'match', or store it
+the result of 'parse' ('int ! ParseError') is not used: pass its error up with 'try', or handle it with 'match' (a '_ { }' arm drops it)
 ```
 
 A `try`'s value is its operand's success, so `try save();` is a fine statement. In `main`,
 `id(parse(s));` and `xs.pop();` on a `cl::List<int ! E>` drop a result too, and are the error.
+A [discard](02-basics.md#discarding-a-value), `_ = parse(s);` or `let _ = parse(s);`, is an
+expression statement as well, so it is the same error: a discard does not drop a result. To
+drop one on purpose, error and all, `match` it with a `_` arm, `match parse(s) { _ { } }`;
+`_ = try parse(s);` passes the error up and drops the value.
 
 Inside a generic class's or function's code, the rule reads the type as the template writes it
 ([Generic code](#generic-code)): `self.items.pop();` in a `cl::List<int ! E>`'s own method
@@ -1255,7 +1259,7 @@ cannot grow panics (`out of memory: ...`).
 | `'try' covers no result: 'n' returns 'int', which cannot fail` (`'y' is an 'int', ...`) | a `try` whose operand holds nothing that can fail |
 | `'try' covers no result: 'fetch' returns a task ('Task<int ! A>'); write 'try await' before the call` | a `try` of a task |
 | `'try' does not unwrap the variable 'r' ('Str ! A') inside its operand: write '(try move r).len()'` | a method call on a result variable inside a `try`: `(try r)` when the result is Copyable, `(try move r)` at a local's last use, and no code where neither compiles or an argument is not a name or a number (`'match' it, and call 'len' on the value in its success arm`) |
-| `the result of 'f' ('int ! A') is not used: pass its error up with 'try', handle it with 'match', or store it` | rule 2 |
+| `the result of 'f' ('int ! A') is not used: pass its error up with 'try', or handle it with 'match' (a '_ { }' arm drops it)` | rule 2 |
 | `'NotFound' is an error of 'int ! NotFound': raise it, 'raise NotFound();'` (`... (a subclass of 'Base')`; `'A \| B' holds an error of ...` for a set value) | a `return` of an error of the result's set, a subclass of one, or a set value of them: an error leaves only by `raise`. A `=>` body is advised a block (`raise it, which is a statement: write the function with a block, 'fn f() -> int ! NotFound { raise NotFound(); }'`, or the method or the lambda); a place `raise` cannot take as written (a `view` parameter, a field, a `shared` variable, a call's `view` or `inout` result) is advised a copy where its type is Cloneable (`raise a copy of it, 'raise e.clone();'`) and otherwise a new error (`raise a new 'NotFound' ('e' cannot be raised as it is)`). A borrow of what the function owns is ended instead: a `match` binding of a local or by-value parameter that nothing uses after the `match`, in its arms or on a loop's next iteration is advised `match move` (`'e' borrows from 'r'; match with 'match move r' and raise it, 'raise e;'`), and an element of such a tuple is taken out (`'p.0' is part of 'p'; take it out and raise it, 'e, _ = move p; raise e;'`) |
 | `'raise' takes an error, and 'int' does not implement trait 'Raisable'` | rule 3: raising what is not an error |
 | `'raise' takes an error, and 'r' is a result ('int ! A'): 'match' it, and raise in its error arm` | rule 3: raising a result |

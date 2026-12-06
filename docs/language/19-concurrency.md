@@ -750,6 +750,34 @@ task 't' is not awaited on every path before this 'return': it is spent on some 
 task 't' is not awaited before this 'return': a task handle is spent by 'await' (or 'move') on every path before its scope ends
 ```
 
+A task whose result is not needed is awaited in a [discard](02-basics.md#discarding-a-value),
+`_ = await t;`, which spends the handle as any `await` does. A discard does not await by
+itself, and no statement drops a task: `_ = t;` of a handle and `_ = f();` of an async call
+are both the expression statement's error (`this task is never awaited: 'await' it`).
+
+```pkn
+import ::io;
+
+async fn warm(n: int) -> int {
+  io::println("warmed " + Str(n));
+  return n;
+}
+
+fn main() -> int {
+  let t = warm(1);
+  _ = await t;                      // waits for the task, drops its result
+  _ = await warm(2);
+  return 0;
+}
+```
+
+Output:
+
+```
+warmed 1
+warmed 2
+```
+
 ### Borrows across an `await`
 
 Other tasks run while a task waits. An `inout` local, or an `inout` binding of a `match` arm,
@@ -1965,7 +1993,9 @@ one.
   `shared fn`, whose `shared` receiver never crosses (`'keep' cannot be both 'async' and a
   'shared fn': ...`).
 - Calling an async function starts the task at once, and the call's value is its handle.
-  `await h` waits for the task and gives its result; `await f(x)` awaits the call in place.
+  `await h` waits for the task and gives its result; `await f(x)` awaits the call in place;
+  `_ = await h;` awaits it and drops the result; a discard of a task that is not awaited
+  (`_ = h;`) is an error.
   `await h` spends the handle: `h` cannot be used again (`'t' was awaited at 10:11; a task
   handle is spent by its 'await'`), and every task handle is spent, by `await` or by `move`,
   on every path before its scope ends (`task 't' is not awaited before this 'return': ...`,
