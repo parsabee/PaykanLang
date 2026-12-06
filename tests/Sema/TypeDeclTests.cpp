@@ -227,6 +227,50 @@ fn main() -> int {
 )"));
 }
 
+// A slice is a borrowed parameter's type, through a `type` as written:
+// each other place is the slice's error, as `int[]` written there is.
+TEST(TypeDecl, ASliceIsABorrowedParametersOnly) {
+  expectOk(semaCheck(R"(type Ints = int[];
+type Each<T> = T[];
+fn sum(xs: view Ints) -> int => xs[0] + xs[1];
+fn zero(xs: inout Each<int>) { xs[0] = 0; }
+fn apply(f: (view Ints) -> int) -> int => f([1, 2]);
+fn main() -> int {
+  a = [1, 2, 3];
+  zero(a);
+  return sum(a) + apply(sum) - 8;
+}
+)"));
+  auto r = semaCheck(R"(type Ints = int[];
+type Each<T> = T[];
+class C { s: Ints; }
+fn mk() -> Ints? { return None; }
+fn take(x: Each<int>) -> int => 0;
+fn pair(t: (Ints, int)) -> int => 0;
+fn call(g: (Ints) -> int) -> int => 0;
+fn back(a: view Ints) -> view Ints { return a; }
+fn main() -> int {
+  let s: Ints = [1, 2, 3];
+  return 0;
+}
+)");
+  expectAll(r, {"field 's' in class 'C' has type 'int[]': a slice can only be "
+                "a 'view' or 'inout' parameter, and an array has a length "
+                "('int[3]')",
+                "function 'mk' return type has type 'int[]': a slice can only "
+                "be a 'view' or 'inout' parameter",
+                "parameter 'x' has type 'int[]': a slice can only be a 'view' "
+                "or 'inout' parameter",
+                "parameter 't' element 0 has type 'int[]': a slice can only be "
+                "a 'view' or 'inout' parameter, and a tuple element cannot be "
+                "an array yet",
+                "parameter 'g' parameter 1 has type 'int[]'",
+                "function 'back' return type has type 'int[]'",
+                "variable 's' has type 'int[]': a slice can only be a 'view' "
+                "or 'inout' parameter"});
+  expectErrors(r, 7);
+}
+
 // A struct holding itself through a `type` is the struct's error; a class
 // holding itself through one, or an optional field of one, is not.
 TEST(TypeDecl, RecursionThroughAStructOrAClass) {

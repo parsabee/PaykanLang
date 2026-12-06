@@ -861,7 +861,13 @@ ast::Type *Sema::expandTypeAlias(const std::string &name,
       *top = argTop;
   }
   // Resolved again where the use is: a fixed-size array where one may be,
-  // a slice where a borrow is.
+  // a slice where a borrow is (a resolved slice is taken as it is, so it
+  // is checked here).
+  if (auto *sl = ast::dyn_cast<ast::SliceType>(canonical); sl && !flags.Slice) {
+    errorSliceHere(loc, typeName(canonical), sl->getElementType(), context,
+                   flags);
+    return nullptr;
+  }
   FixedArrayAllowed = flags.Fixed;
   InferredLengthAllowed = flags.Inferred;
   SliceAllowed = flags.Slice;

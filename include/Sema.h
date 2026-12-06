@@ -1414,6 +1414,11 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   ast::Type *resolveSliceAnnotation(ast::ArrayType *at, ast::SourceLocation loc,
                                     const TypeContext &context,
                                     const TypeFlags &flags);
+  /// A slice @p type (of @p elementType) where @p flags take none: a slice
+  /// is a borrowed parameter's type only.
+  void errorSliceHere(ast::SourceLocation loc, const std::string &type,
+                      const ast::Type *elementType, const TypeContext &context,
+                      const TypeFlags &flags);
   ast::Type *resolveFixedArrayAnnotation(ast::FixedArrayType *ft,
                                          ast::SourceLocation loc,
                                          const TypeContext &context,

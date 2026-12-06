@@ -1464,33 +1464,38 @@ const ast::FuncDecl *Sema::enclosingFunction() const {
   return fn;
 }
 
+void Sema::errorSliceHere(ast::SourceLocation loc, const std::string &type,
+                          const ast::Type *elementType,
+                          const TypeContext &context, const TypeFlags &flags) {
+  std::string msg = context.str() + " has type '" + type +
+                    "': a slice can only be a 'view' or 'inout' parameter";
+  if (flags.NoArray) {
+    msg += ", and ";
+    msg += flags.NoArray;
+    msg += " cannot be an array yet";
+  } else if (flags.Fixed) {
+    // Here a fixed-size array would do.
+    // (A function type, a result or a set value takes its suffix in
+    // parentheses, as typeName writes them.)
+    const std::string elem = typeName(const_cast<ast::Type *>(elementType));
+    msg += ", and an array has a length ('" +
+           (ast::isa<ast::FunctionType>(elementType) ||
+                    ast::isa<ast::FallibleType>(elementType) ||
+                    ast::isa<ast::ErrorSetType>(elementType)
+                ? "(" + elem + ")"
+                : elem) +
+           "[3]')";
+  }
+  error(loc, msg);
+}
+
 // `T[]` is a slice, the type of a `view` or `inout` parameter only.
 ast::Type *Sema::resolveSliceAnnotation(ast::ArrayType *at,
                                         ast::SourceLocation loc,
                                         const TypeContext &context,
                                         const TypeFlags &flags) {
   if (!flags.Slice) {
-    std::string msg = context.str() + " has type '" + typeName(at) +
-                      "': a slice can only be a 'view' or 'inout' parameter";
-    if (flags.NoArray) {
-      msg += ", and ";
-      msg += flags.NoArray;
-      msg += " cannot be an array yet";
-    } else if (flags.Fixed) {
-      // Here a fixed-size array would do.
-      // (A function type, a result or a set value takes its suffix in
-      // parentheses, as typeName writes them.)
-      const ast::Type *et = at->getElementType();
-      const std::string elem = typeName(at->getElementType());
-      msg +=
-          ", and an array has a length ('" +
-          (ast::isa<ast::FunctionType>(et) || ast::isa<ast::FallibleType>(et) ||
-                   ast::isa<ast::ErrorSetType>(et)
-               ? "(" + elem + ")"
-               : elem) +
-          "[3]')";
-    }
-    error(loc, msg);
+    errorSliceHere(loc, typeName(at), at->getElementType(), context, flags);
     return nullptr;
   }
   FixedArrayAllowed = true; // a slice's elements may be fixed-size arrays
