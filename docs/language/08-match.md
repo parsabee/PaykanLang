@@ -16,7 +16,7 @@ by the static type of the subject; you do not select it explicitly:
 | An `enum` | **variant mode** | the enum's **variants** (and binds a variant's fields) |
 | A builtin (`int`, `float`, `bool`, `char`, `Str`, a sized numeric type) | **value mode** | **literal** values |
 | An optional `T?` | **optional mode** | **present** (`T` arm) vs **absent** (`None` arm) |
-| A result `T ! E`, or an error set's value | **result mode** | the **success** (a `T` arm, or `void` for `! E`) and **each error** (an arm naming its type) |
+| A result `T ! E`, or an error set's value | **result mode** | the **success** (a `T` arm, or `void` for `! E`) and **each error** (a `!` arm naming its type on a result; an unmarked arm on a set's value) |
 
 ## Matching enum variants
 
