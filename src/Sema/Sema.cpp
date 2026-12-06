@@ -1528,10 +1528,23 @@ ast::Type *Sema::resolveFixedArrayAnnotation(ast::FixedArrayType *ft,
   std::vector<int64_t> lengths;
   ast::Type *elem = ft;
   ast::Qualifier held;
-  while (auto *f = ast::dyn_cast<ast::FixedArrayType>(elem)) {
-    lengths.push_back(f->getLength());
-    held = f->getElemQual();
-    elem = f->getElementType();
+  for (;;) {
+    while (auto *f = ast::dyn_cast<ast::FixedArrayType>(elem)) {
+      lengths.push_back(f->getLength());
+      held = f->getElemQual();
+      elem = f->getElementType();
+    }
+    // A `type` that names an array (`R[3]` with `type R = int[2];`) is
+    // that array, part of this one as `int[2][3]` is.
+    auto *ct = ast::dyn_cast<ast::ClassType>(elem);
+    if (!ct || !isTypeAliasName(ct->getName()) ||
+        Ctx.lookupClassType(ct->getName()))
+      break;
+    const TypeAliasInfo *info = resolveTypeAlias(ct->getName());
+    if (!info || info->St != TypeAliasInfo::State::Done || !info->Canonical ||
+        !ast::isa<ast::FixedArrayType>(info->Canonical))
+      break;
+    elem = info->Canonical;
   }
   elem = Ctx.getQualifiedType(held, elem);
   const TypeContext element(context, {" element"});

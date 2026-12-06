@@ -271,6 +271,20 @@ fn main() -> int {
   expectErrors(r, 7);
 }
 
+// A `type` that names a fixed-size array is that array as another array's
+// element: `R[3]` with `type R = int[2];` is `int[3][2]`.
+TEST(TypeDecl, AnArrayInAnArray) {
+  expectOk(semaCheck(R"(type R = int[2];
+type M = R[3];
+fn main() -> int {
+  let x: R[3] = [[1, 2], [3, 4], [5, 6]];
+  let y: M = x;
+  let z: int[3][2] = y;
+  return z[2][1] - 6;
+}
+)"));
+}
+
 // A struct holding itself through a `type` is the struct's error; a class
 // holding itself through one, or an optional field of one, is not.
 TEST(TypeDecl, RecursionThroughAStructOrAClass) {
