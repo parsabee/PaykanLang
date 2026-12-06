@@ -62,7 +62,7 @@ fn getMyType(k: int) -> MyType {
   }
   b = mem::Buffer<int>();
   for i in 0..k - 1 {
-    let e = b.push(i * i);
+    match b.push(i * i) { _ { } }
   }
   return MyType::WithStruct(move b);
 }

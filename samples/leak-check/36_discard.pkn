@@ -81,7 +81,7 @@ fn main() -> int {
   _ = move b;
   io::println("moved");
   io::println("-- try");
-  match up() { n: int { } e: Failed { } }
+  match up() { n: int { } ! e: Failed { } }
   io::println("-- end");
   _ = move a;
   return 0;

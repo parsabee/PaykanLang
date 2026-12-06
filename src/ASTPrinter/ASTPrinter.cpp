@@ -980,6 +980,8 @@ void ASTPrinter::visitMatchStmt(MatchStmt *node) {
     OS << (arm->isWildcard()  ? "MatchArm wildcard"
            : arm->isLiteral() ? "MatchArm literal"
                               : "MatchArm");
+    if (arm->hasErrorMark())
+      OS << " error";
     if (arm->hasBinding())
       OS << " binding='" << arm->getBinding() << "'";
     if (arm->getMode() != ParamMode::Value)

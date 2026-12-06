@@ -67,8 +67,8 @@ fn port(p: int) -> int ! BadPort | NotFound {
 fn main() -> int {
   match port(180) {
     v: int { io::println("ok " + Str(v)); }
-    e: BadPort { io::println("badport " + Str(e.port)); }
-    e: NotFound { io::println(e.message()); }
+    ! e: BadPort { io::println("badport " + Str(e.port)); }
+    ! e: NotFound { io::println(e.message()); }
   }
   match port(80) {
     v: int { io::println("ok " + Str(v)); }
@@ -76,7 +76,7 @@ fn main() -> int {
   }
   match port(70000) {
     v: int { io::println("ok " + Str(v)); }
-    e: BadPort { io::println("badport " + Str(e.port)); }
+    ! e: BadPort { io::println("badport " + Str(e.port)); }
     _ { io::println("other"); }
   }
   return 0;
@@ -104,14 +104,14 @@ async fn later(c: bool) -> ! A {
 }
 async fn ended() -> ! A { }
 fn main() -> int {
-  match nothing() { void { io::println("nothing ok"); } e: A { } }
-  match early(True) { void { io::println("early ok"); } e: A { } }
-  match early(False) { void { } e: A { io::println("early A"); } }
+  match nothing() { void { io::println("nothing ok"); } ! e: A { } }
+  match early(True) { void { io::println("early ok"); } ! e: A { } }
+  match early(False) { void { } ! e: A { io::println("early A"); } }
   match useIt(False) { void { } e: _ { io::println("use " + e.message()); } }
   match useIt(True) { void { io::println("use ok"); } e: _ { } }
-  match await later(True) { void { io::println("later ok"); } e: A { } }
-  match await later(False) { void { } e: A { io::println("later A"); } }
-  match await ended() { void { io::println("ended ok"); } e: A { } }
+  match await later(True) { void { io::println("later ok"); } ! e: A { } }
+  match await later(False) { void { } ! e: A { io::println("later A"); } }
+  match await ended() { void { io::println("ended ok"); } ! e: A { } }
   return 0;
 }
 )pkn",
@@ -134,9 +134,9 @@ fn widen(c: bool) -> int ! A | B | Cc {
 fn show(r: int ! A | B | Cc) {
   match r {
     n: int { io::println("value " + Str(n)); }
-    e: A { io::println("A"); }
-    e: B { io::println("B"); }
-    e: Cc { io::println("C"); }
+    ! e: A { io::println("A"); }
+    ! e: B { io::println("B"); }
+    ! e: Cc { io::println("C"); }
   }
 }
 fn assignOver() {
@@ -194,7 +194,7 @@ fn use3(a: Res, n: int, b: Res) -> int { return a.id + n + b.id; }
 fn report(r: int ! Fail) {
   match r {
     n: int { io::println("ok " + Str(n)); }
-    e: Fail { io::println("error " + e.message()); }
+    ! e: Fail { io::println("error " + e.message()); }
   }
 }
 )pkn";
@@ -298,21 +298,21 @@ async fn wrappedAsync(c: bool) -> int ! Wrapped | Fail {
 fn main() -> int {
   match config("cfg", True) {
     c: Config { }
-    e: Fail { io::println("config " + e.message()); }
+    ! e: Fail { io::println("config " + e.message()); }
   }
   match config2("cfg2", True) {
     c: Config { }
-    e: Fail { io::println("config2 " + e.message()); }
+    ! e: Fail { io::println("config2 " + e.message()); }
   }
   match config2("cfg3", False) {
     c: Config { io::println("config " + c.name); }
-    e: Fail { }
+    ! e: Fail { }
   }
   match wrapped(False) { n: int { } e: _ { io::println(e.message()); } }
   match wrapped(True) { n: int { } e: _ { io::println(e.message()); } }
   match await configAsync(True) {
     c: (Res, int) { }
-    e: Fail { io::println("async " + e.message()); }
+    ! e: Fail { io::println("async " + e.message()); }
   }
   match await wrappedAsync(False) { n: int { } e: _ { io::println(e.message()); } }
   match await wrappedAsync(True) { n: int { } e: _ { io::println(e.message()); } }
@@ -384,12 +384,12 @@ fn main() -> int {
   let w: int ! Tag | Other = t;
   match w {
     n: int { }
-    e: Tag { io::println(e.message()); }
-    e: Other { }
+    ! e: Tag { io::println(e.message()); }
+    ! e: Other { }
   }
   match t {
     n: int { }
-    e: Tag { io::println("still " + e.message()); }
+    ! e: Tag { io::println("still " + e.message()); }
   }
   return 0;
 }
@@ -414,8 +414,8 @@ fn three(k: int) -> int ! A | B | Cc {
 fn borrowOne(r: view int ! A | B | Cc) {
   match r {
     n: int { io::println("n"); }
-    a: A { io::println("a"); }
-    b: B { io::println("b"); }
+    ! a: A { io::println("a"); }
+    ! b: B { io::println("b"); }
     e: _ { io::println("one " + e.message()); }
   }
 }
@@ -423,9 +423,9 @@ fn main() -> int {
   for k in 0..3 {
     match sub(k) {
       n: int { io::println("value " + Str(n)); }
-      s: Sub { io::println("exact " + s.message()); }
-      b: Base { io::println("base " + b.message()); }
-      a: A { }
+      ! s: Sub { io::println("exact " + s.message()); }
+      ! b: Base { io::println("base " + b.message()); }
+      ! a: A { }
     }
   }
   let r = three(1);
@@ -443,6 +443,76 @@ fn main() -> int {
 )pkn",
                 "Arms"),
             "value 3\nexact Base\nbase Base\nb\nseveral B\nagain B\n");
+}
+
+TEST(ErrorResultCodeGen, ArmsOfASetValue) {
+  // No arm on a set value is marked: a strict subclass's arm tests the
+  // class exactly, a named set's arm takes its members, an inner match on
+  // an `e: _` reads the same on one error and on several, and an instance
+  // at a set type takes the arms as written.
+  EXPECT_EQ(run(R"pkn(errors ABase = A | Base;
+errors Three = A | B | Base;
+fn pick(k: int) -> Three {
+  if k == 0 { return A(); }
+  if k == 1 { return B(); }
+  if k == 2 { return Sub(); }
+  return Base();
+}
+fn show(e: Three) {
+  match e {
+    s: Sub { io::println("exact " + s.message()); }
+    x: ABase { io::println("named " + x.message()); }
+    b: B { io::println("b"); }
+  }
+}
+fn generic<T>(t: T) -> int {
+  match t {
+    b: B { return 1; }
+    _ { return 2; }
+  }
+}
+fn inner<R>(r: R) -> int {
+  match r {
+    n: int { return n; }
+    ! a: A { return 10; }
+    e: _ {
+      match e {
+        b: B { return 20; }
+        _ { return 30; }
+      }
+    }
+  }
+}
+fn two(k: int) -> int ! A | B {
+  if k == 1 { raise B(); }
+  return k;
+}
+fn three(k: int) -> int ! A | B | Cc {
+  if k == 1 { raise B(); }
+  if k == 2 { raise Cc(); }
+  return k;
+}
+fn main() -> int {
+  for k in 0..4 {
+    show(pick(k));
+  }
+  match pick(1) {
+    a: A { }
+    e: _ {
+      match e {
+        b: B { io::println("left " + b.message()); }
+        _ { }
+      }
+    }
+  }
+  io::println(Str(generic(pick(1))) + Str(generic(pick(0))));
+  io::println(Str(inner(two(1))) + " " + Str(inner(three(1))) + " " +
+              Str(inner(three(2))) + " " + Str(inner(two(5))));
+  return 0;
+}
+)pkn",
+                "SetArms"),
+            "named A\nb\nexact Base\nnamed Base\nleft B\n12\n20 20 30 5\n");
 }
 
 TEST(ErrorResultCodeGen, InoutKeepsWhatWasWritten) {
@@ -474,7 +544,7 @@ fn editRes(r: inout (Pt ! A), c: bool) -> int ! A {
       if c { raise A(); }
       p.y = 8;
     }
-    e: A { }
+    ! e: A { }
   }
   return 0;
 }
@@ -483,18 +553,18 @@ fn show(s: view Shape) {
 }
 fn main() -> int {
   n: int = 0;
-  match bump(n, False) { void { io::println("bumped " + Str(n)); } e: A { } }
-  match bump(n, True) { void { } e: A { io::println("kept " + Str(n)); } }
+  match bump(n, False) { void { io::println("bumped " + Str(n)); } ! e: A { } }
+  match bump(n, True) { void { } ! e: A { io::println("kept " + Str(n)); } }
   s: Shape = Shape::Square(1);
-  match edit(s, True) { k: int { } e: A { io::println("edit failed"); } }
+  match edit(s, True) { k: int { } ! e: A { io::println("edit failed"); } }
   show(s);
-  match edit(s, False) { k: int { } e: A { } }
+  match edit(s, False) { k: int { } ! e: A { } }
   show(s);
   r: Pt ! A = Pt(1, 2);
-  match editRes(r, True) { k: int { } e: A { io::println("editRes failed"); } }
-  match r { p: Pt { io::println(Str(p.x) + " " + Str(p.y)); } e: A { } }
-  match editRes(r, False) { k: int { } e: A { } }
-  match r { p: Pt { io::println(Str(p.x) + " " + Str(p.y)); } e: A { } }
+  match editRes(r, True) { k: int { } ! e: A { io::println("editRes failed"); } }
+  match r { p: Pt { io::println(Str(p.x) + " " + Str(p.y)); } ! e: A { } }
+  match editRes(r, False) { k: int { } ! e: A { } }
+  match r { p: Pt { io::println(Str(p.x) + " " + Str(p.y)); } ! e: A { } }
   return 0;
 }
 )pkn",
@@ -526,43 +596,43 @@ fn miss(n: int) -> int ! Miss { raise Miss(n); }
 fn show(r: view (int ! Miss)) {
   match r {
     n: int { io::println("int " + Str(n)); }
-    e: Miss { io::println(e.message()); }
+    ! e: Miss { io::println(e.message()); }
   }
 }
 fn main() -> int {
   r: int ! Miss = 1;
-  match r { n: inout int { n = n + 41; } e: inout Miss { } }
+  match r { n: inout int { n = n + 41; } ! e: inout Miss { } }
   show(r);
   r = miss(1);
-  match r { n: inout int { } e: inout Miss { e = Miss(e.n + 5); } }
+  match r { n: inout int { } ! e: inout Miss { e = Miss(e.n + 5); } }
   show(r);
-  match r { n: int { } e: inout Miss { e.n = e.n * 10; } }
+  match r { n: int { } ! e: inout Miss { e.n = e.n * 10; } }
   show(r);
-  match r { n: int { } e: inout Miss { e = Miss(7); r = 3; } }
+  match r { n: int { } ! e: inout Miss { e = Miss(7); r = 3; } }
   show(r);
   b: bool ! Miss = True;
-  match b { x: inout bool { x = False; } e: Miss { } }
-  match b { x: bool { io::println(Str(x)); } e: Miss { } }
+  match b { x: inout bool { x = False; } ! e: Miss { } }
+  match b { x: bool { io::println(Str(x)); } ! e: Miss { } }
   f: float ! Miss = 1.5;
-  match f { x: inout float { x = x * 2.0; } e: Miss { } }
-  match f { x: float { io::println(Str(x)); } e: Miss { } }
+  match f { x: inout float { x = x * 2.0; } ! e: Miss { } }
+  match f { x: float { io::println(Str(x)); } ! e: Miss { } }
   s: mutable Str ! Miss = "hi";
-  match s { x: inout Str { x = x + " there"; } e: Miss { } }
-  match s { x: Str { io::println(x); } e: Miss { } }
+  match s { x: inout Str { x = x + " there"; } ! e: Miss { } }
+  match s { x: Str { io::println(x); } ! e: Miss { } }
   k: mutable K ! Miss = K(1);
-  match k { x: inout K { x = K(x.v + 9); } e: Miss { } }
-  match k { x: K { io::println("K " + Str(x.v)); } e: Miss { } }
+  match k { x: inout K { x = K(x.v + 9); } ! e: Miss { } }
+  match k { x: K { io::println("K " + Str(x.v)); } ! e: Miss { } }
   o: int? ! Miss = 3;
-  match o { x: inout int? { x = None; } e: Miss { } }
-  match o { x: int? { io::println(Str(x)); } e: Miss { } }
+  match o { x: inout int? { x = None; } ! e: Miss { } }
+  match o { x: int? { io::println(Str(x)); } ! e: Miss { } }
   ok: mutable K? ! Miss = None;
-  match ok { x: inout K? { x = K(4); } e: Miss { } }
-  match ok { x: K? { match x { y: K { io::println("K? " + Str(y.v)); } None { } } } e: Miss { } }
+  match ok { x: inout K? { x = K(4); } ! e: Miss { } }
+  match ok { x: K? { match x { y: K { io::println("K? " + Str(y.v)); } None { } } } ! e: Miss { } }
   su: Suit ! Miss = Suit::Hearts;
-  match su { x: inout Suit { x = Suit::Spades; } e: Miss { } }
+  match su { x: inout Suit { x = Suit::Spades; } ! e: Miss { } }
   match su {
     x: Suit { match x { Spades { io::println("spades"); } _ { io::println("hearts"); } } }
-    e: Miss { }
+    ! e: Miss { }
   }
   v: MissBad = Miss(2);
   match v { m: inout Miss { m = Miss(77); } x: inout Bad { } }
@@ -610,29 +680,29 @@ fn noValue(k: int) -> ! Gone | Dd {
 fn show(r: view (int ! Gone | B | Dd)) {
   match r {
     n: int { io::println("int " + Str(n)); }
-    l: Late { io::println("late " + l.message()); }
+    ! l: Late { io::println("late " + l.message()); }
     e: _ { io::println(e.message()); }
   }
 }
 fn main() -> int {
   r = three(1);
-  match r { n: int { } e: inout GoneDd { e = Dd(9); } b: B { } }
+  match r { n: int { } ! e: inout GoneDd { e = Dd(9); } ! b: B { } }
   show(r);
   r = three(3);
-  match r { n: int { } e: inout GoneDd { e = Gone(4); } b: B { } }
+  match r { n: int { } ! e: inout GoneDd { e = Gone(4); } ! b: B { } }
   show(r);
   r = three(3);
-  match r { n: int { } e: inout GoneDd { } b: B { } }
+  match r { n: int { } ! e: inout GoneDd { } ! b: B { } }
   show(r);
   r = three(2);
-  match r { l: inout Late { l = Late(l.n + 20); } n: int { } e: _ { } }
+  match r { ! l: inout Late { l = Late(l.n + 20); } n: int { } e: _ { } }
   show(r);
-  match r { n: int { } g: inout Gone { g = Gone(g.n + 1); } e: _ { } }
+  match r { n: int { } ! g: inout Gone { g = Gone(g.n + 1); } e: _ { } }
   show(r);
   v = noValue(1);
-  match v { void { } d: inout Dd { d = Dd(d.n + 1); } g: Gone { } }
-  match v { void { } d: inout Dd { d.n = 40; } g: Gone { } }
-  match v { void { io::println("void"); } d: Dd { io::println(d.message()); } g: Gone { } }
+  match v { void { } ! d: inout Dd { d = Dd(d.n + 1); } ! g: Gone { } }
+  match v { void { } ! d: inout Dd { d.n = 40; } ! g: Gone { } }
+  match v { void { io::println("void"); } ! d: Dd { io::println(d.message()); } ! g: Gone { } }
   return 0;
 }
 )pkn",
@@ -661,15 +731,15 @@ fn missOuter(n: int) -> (int ! Miss) ! B { return miss(n); }
 fn show(r: view (int ! Miss)) {
   match r {
     n: int { io::println("int " + Str(n)); }
-    e: Miss { io::println(e.message()); }
+    ! e: Miss { io::println(e.message()); }
   }
 }
 fn bump(r: inout (int ! Miss)) {
-  match r { n: inout int { n = n * 2; } e: inout Miss { e = Miss(e.n * 2); } }
+  match r { n: inout int { n = n * 2; } ! e: inout Miss { e = Miss(e.n * 2); } }
 }
 fn edit(h: mutable Holder) -> Holder {
-  match h.r { k: inout K? { k = K(3); } e: Miss { } }
-  match h.arr[0] { n: inout int { n = 10; } e: Miss { } }
+  match h.r { k: inout K? { k = K(3); } ! e: Miss { } }
+  match h.arr[0] { n: inout int { n = 10; } ! e: Miss { } }
   return h;
 }
 fn main() -> int {
@@ -681,30 +751,30 @@ fn main() -> int {
   show(q);
   h: mutable Holder = Holder();
   h = edit(move h);
-  match h.r { k: K? { match k { x: K { io::println("K " + Str(x.v)); } None { } } } e: Miss { } }
+  match h.r { k: K? { match k { x: K { io::println("K " + Str(x.v)); } None { } } } ! e: Miss { } }
   show(h.arr[0]);
-  match h.r { k: inout K? { k = None; } e: Miss { } }
-  match h.r { k: K? { io::println(Str(k == None)); } e: Miss { } }
-  match h.arr[1] { n: int { } e: inout Miss { } }
+  match h.r { k: inout K? { k = None; } ! e: Miss { } }
+  match h.r { k: K? { io::println(Str(k == None)); } ! e: Miss { } }
+  match h.arr[1] { n: int { } ! e: inout Miss { } }
   sh: shared mutable Holder = Holder();
-  match sh.arr[1] { n: inout int { n = 22; } e: Miss { } }
+  match sh.arr[1] { n: inout int { n = 22; } ! e: Miss { } }
   show(sh.arr[1]);
   xs: (int ! Miss)[2] = [miss(5), 6];
-  match xs[0] { n: int { } e: inout Miss { e = Miss(e.n + 50); } }
+  match xs[0] { n: int { } ! e: inout Miss { e = Miss(e.n + 50); } }
   show(xs[0]);
   nr = missOuter(3);
   match nr {
     inner: inout int ! Miss {
-      match inner { n: int { } e: inout Miss { e = Miss(e.n + 30); } }
+      match inner { n: int { } ! e: inout Miss { e = Miss(e.n + 30); } }
     }
-    b: B { }
+    ! b: B { }
   }
-  match nr { inner: int ! Miss { show(inner); } b: B { } }
+  match nr { inner: int ! Miss { show(inner); } ! b: B { } }
   match nr {
     inner: inout int ! Miss { inner = 8; }
-    b: B { }
+    ! b: B { }
   }
-  match nr { inner: int ! Miss { show(inner); } b: B { } }
+  match nr { inner: int ! Miss { show(inner); } ! b: B { } }
   return 0;
 }
 )pkn",
@@ -732,22 +802,22 @@ fn main() -> int {
   parallel for i in 0..4 {
     match xs[i] {
       n: inout int { n = n * 10; }
-      e: inout S { e = S(e.n + 1000); }
-      t: inout T { t.k = t.k + 100; }
+      ! e: inout S { e = S(e.n + 1000); }
+      ! t: inout T { t.k = t.k + 100; }
     }
   }
   parallel for i in 0..3 {
     match zs[i] {
       void { }
-      e: inout S { e.n = e.n * 3; }
+      ! e: inout S { e.n = e.n * 3; }
     }
   }
   total = 0;
   parallel for i in 0..4 {
     match xs[i] {
       n: int { total += n; }
-      e: S { total += e.n; }
-      t: T { total += t.k; }
+      ! e: S { total += e.n; }
+      ! t: T { total += t.k; }
     }
   }
   for i in 0..4 {
@@ -758,7 +828,7 @@ fn main() -> int {
   }
   match zs[1] {
     void { io::println("ok"); }
-    e: S { io::println(e.message()); }
+    ! e: S { io::println(e.message()); }
   }
   io::println(Str(total));
   return 0;
@@ -782,72 +852,72 @@ fn missS(n: int) -> Str ! Miss { raise Miss(n); }
 fn show(r: view (Str ! Miss)) {
   match r {
     x: Str { io::println("Str " + x); }
-    e: Miss { io::println(e.message()); }
+    ! e: Miss { io::println(e.message()); }
   }
 }
 fn viaRaise(r: inout (Str ! Miss), c: bool) -> ! B {
   match r {
     x: inout Str { x = x + "+r"; if c { raise B(); } x = x + "!"; }
-    e: inout Miss { e = Miss(e.n + 1); if c { raise B(); } }
+    ! e: inout Miss { e = Miss(e.n + 1); if c { raise B(); } }
   }
 }
 fn viaTry(r: inout (Str ! Miss), c: bool) -> int ! B {
   match r {
     x: inout Str { x = x + "+t"; let k = try fail(c); x = x + Str(k); }
-    e: inout Miss { e = Miss(e.n + 10); let k = try fail(c); }
+    ! e: inout Miss { e = Miss(e.n + 10); let k = try fail(c); }
   }
   return 0;
 }
 fn viaReturn(r: inout (Str ! Miss), c: bool) -> int {
   match r {
     x: inout Str { x = x + "+ret"; if c { return 1; } x = x + "?"; }
-    e: inout Miss { e = Miss(e.n + 100); if c { return 1; } }
+    ! e: inout Miss { e = Miss(e.n + 100); if c { return 1; } }
   }
   return 0;
 }
 fn reraise(r: inout (int ! Miss)) -> ! Miss {
   match r {
     n: inout int { n = 5; }
-    e: inout Miss { e = Miss(e.n + 1000); raise Miss(e.n); }
+    ! e: inout Miss { e = Miss(e.n + 1000); raise Miss(e.n); }
   }
 }
 fn missI(n: int) -> int ! Miss { raise Miss(n); }
 fn main() -> int {
   s: mutable Str ! Miss = "s";
-  match viaRaise(s, True) { void { } b: B { io::println("raised"); } }
+  match viaRaise(s, True) { void { } ! b: B { io::println("raised"); } }
   show(s);
-  match viaRaise(s, False) { void { } b: B { } }
+  match viaRaise(s, False) { void { } ! b: B { } }
   show(s);
-  match viaTry(s, True) { k: int { } b: B { io::println("tried"); } }
+  match viaTry(s, True) { k: int { } ! b: B { io::println("tried"); } }
   show(s);
-  match viaTry(s, False) { k: int { } b: B { } }
+  match viaTry(s, False) { k: int { } ! b: B { } }
   show(s);
   n = viaReturn(s, True);
   show(s);
   n = viaReturn(s, False);
   show(s);
   s = missS(1);
-  match viaRaise(s, True) { void { } b: B { io::println("raised"); } }
+  match viaRaise(s, True) { void { } ! b: B { io::println("raised"); } }
   show(s);
-  match viaTry(s, True) { k: int { } b: B { io::println("tried"); } }
+  match viaTry(s, True) { k: int { } ! b: B { io::println("tried"); } }
   show(s);
   n = viaReturn(s, True);
   show(s);
   i = 0;
   while i < 3 {
-    match s { x: inout Str { } e: inout Miss { e = Miss(e.n + 1); if i == 1 { break; } } }
+    match s { x: inout Str { } ! e: inout Miss { e = Miss(e.n + 1); if i == 1 { break; } } }
     i = i + 1;
   }
   show(s);
   i = 0;
   while i < 3 {
     i = i + 1;
-    match s { x: inout Str { } e: inout Miss { e = Miss(e.n * 2); if i < 3 { continue; } } }
+    match s { x: inout Str { } ! e: inout Miss { e = Miss(e.n * 2); if i < 3 { continue; } } }
   }
   show(s);
   q = missI(7);
-  match reraise(q) { void { } e: Miss { io::println("reraised " + e.message()); } }
-  match q { k: int { } e: Miss { io::println("kept " + e.message()); } }
+  match reraise(q) { void { } ! e: Miss { io::println("reraised " + e.message()); } }
+  match q { k: int { } ! e: Miss { io::println("kept " + e.message()); } }
   return 0;
 }
 )pkn",
@@ -877,7 +947,7 @@ enum Slot { Full(r: int ! A), Empty }
 fn show(r: view int ! A) {
   match r {
     n: int { io::println("value " + Str(n)); }
-    e: A { io::println("error A"); }
+    ! e: A { io::println("error A"); }
   }
 }
 fn main() -> int {
@@ -899,7 +969,7 @@ fn main() -> int {
   for c in 0..3 {
     match nested(c) {
       r: int ! A { show(r); }
-      e: B { io::println("outer B"); }
+      ! e: B { io::println("outer B"); }
     }
   }
   xs = cl::List<int ! A>();
@@ -939,7 +1009,7 @@ fn main() -> int {
   match xs.indexOf(f(5)) { i: unsigned { } _ { io::println("none"); } }
   let r = f(-7);
   let c = r.clone();
-  match c { n: int { } e: Bad { io::println(e.message()); } }
+  match c { n: int { } ! e: Bad { io::println(e.message()); } }
   return 0;
 }
 )pkn",
@@ -978,9 +1048,9 @@ fn reraise() -> int ! A | Base {
 fn main() -> int {
   match reraise() {
     n: int { }
-    s: Sub { io::println("still a Sub"); }
-    e: Base { }
-    e: A { }
+    ! s: Sub { io::println("still a Sub"); }
+    ! e: Base { }
+    ! e: A { }
   }
   return 0;
 }
@@ -1002,7 +1072,7 @@ impl Source for H { view fn read() -> Str ! Sub { raise Sub(); } }
 fn load<S is Source>(s: S) -> Str ! A | Base {
   match s.read() {
     v: Str { io::println("value " + v); }
-    b: Base { io::println("base"); }
+    ! b: Base { io::println("base"); }
     e: _ { io::println("other " + e.message()); }
   }
   let x = try s.read();
@@ -1025,6 +1095,48 @@ fn main() -> int {
             "value f\nloaded f\nother A\nfailed A\nbase\nfailed Base\n");
 }
 
+TEST(ErrorResultCodeGen, AConcreteReceiverCallsItsOwnMethodInAnInstance) {
+  // Only a receiver the template writes as the bounded parameter goes
+  // through the bound.  One written with its class calls its own method,
+  // whose result is narrower than the trait's, also where its class is the
+  // type argument: `F`'s `Str` is printed as it is, and two arms cover
+  // `G`'s `Str ! A` and `H`'s `Str ! Sub`, at `S = F`, `G` and `H`.
+  EXPECT_EQ(run(R"pkn(trait Source { view fn read() -> Str ! A | Base; }
+class F;
+impl Source for F { view fn read() -> Str { return "f"; } }
+class G;
+impl Source for G { view fn read() -> Str ! A { raise A(); } }
+class H;
+impl Source for H { view fn read() -> Str ! Sub { raise Sub(); } }
+fn twice<S is Source>(s: S, f: F, g: G, h: H) {
+  io::println(f.read());
+  match g.read() {
+    v: Str { io::println("g value " + v); }
+    ! a: A { io::println("g " + a.message()); }
+  }
+  match h.read() {
+    v: Str { io::println("h value " + v); }
+    ! x: Sub { io::println("h sub " + x.message()); }
+  }
+  match s.read() {
+    v: Str { io::println("s value " + v); }
+    ! b: Base { io::println("s base"); }
+    e: _ { io::println("s other " + e.message()); }
+  }
+}
+fn main() -> int {
+  twice(F(), F(), G(), H());
+  twice(G(), F(), G(), H());
+  twice(H(), F(), G(), H());
+  return 0;
+}
+)pkn",
+                "OwnMethod"),
+            "f\ng A\nh sub Base\ns value f\n"
+            "f\ng A\nh sub Base\ns other A\n"
+            "f\ng A\nh sub Base\ns base\n");
+}
+
 TEST(ErrorResultCodeGen, GenericSuccessTypes) {
   EXPECT_EQ(
       run(R"pkn(fn port(c: bool) -> int ! A { if c { raise A(); } return 80; }
@@ -1035,13 +1147,41 @@ fn generic<T>(x: T, c: bool) -> T ! A {
   return id(move x);
 }
 fn main() -> int {
-  match generic("g", False) { s: Str { io::println(s); } e: A { } }
-  match generic(3, True) { s: int { } e: A { io::println("gA"); } }
+  match generic("g", False) { s: Str { io::println(s); } ! e: A { } }
+  match generic(3, True) { s: int { } ! e: A { io::println("gA"); } }
   return 0;
 }
 )pkn",
           "Generic"),
       "g\ngA\n");
+}
+
+TEST(ErrorResultCodeGen, ATypeParameterArmTakesAnOptionalValueWhole) {
+  // A template's `v: T` arm on a `T ! A`, with an optional for T: the arm
+  // names the optional, the result's value, and binds it as it is (an arm
+  // on an optional subject takes only the optional's present value).
+  EXPECT_EQ(run(R"pkn(fn shown<T is Showable>(r: view T ! A) -> Str {
+  match r {
+    v: T { return v.toString(); }
+    e: _ { return e.message(); }
+  }
+}
+fn taken<T is Showable>(r: T ! A) -> Str {
+  match move r {
+    v: T { return v.toString(); }
+    ! e: A { return e.message(); }
+  }
+}
+fn some(c: bool) -> Str? ! A { if c { raise A(); } return "x"; }
+fn none() -> int? ! A { return None; }
+fn main() -> int {
+  io::println(shown(some(False)) + " " + shown(some(True)) + " "
+      + shown(none()) + " " + taken(some(False)) + " " + taken(none()));
+  return 0;
+}
+)pkn",
+                "OptionalTypeParameterArm"),
+            "x A None x None\n");
 }
 
 TEST(ErrorResultCodeGen, AFailingTryLetsGoOfAnOwnedLeftOperand) {
@@ -1062,10 +1202,10 @@ fn concat2(c: bool) -> Str ! A {
   return Res(3).name() + try s(c);
 }
 fn main() -> int {
-  match concat(True, 5) { v: Str { } e: A { io::println("concat A"); } }
-  match concat(False, 5) { v: Str { io::println(v); } e: A { } }
-  match concat2(True) { v: Str { } e: A { io::println("concat2 A"); } }
-  match concat2(False) { v: Str { io::println(v); } e: A { } }
+  match concat(True, 5) { v: Str { } ! e: A { io::println("concat A"); } }
+  match concat(False, 5) { v: Str { io::println(v); } ! e: A { } }
+  match concat2(True) { v: Str { } ! e: A { io::println("concat2 A"); } }
+  match concat2(False) { v: Str { io::println(v); } ! e: A { } }
   return 0;
 }
 )pkn",
@@ -1096,19 +1236,19 @@ impl Pt {
 fn apply(f: (int) -> int ! A, x: int) -> int ! A { return try f(x); }
 fn main() -> int {
   let b = Counter(10);
-  match b.get(False) { n: int { io::println(Str(n)); } e: A { } }
-  match b.get(True) { n: int { } e: A { io::println("get A"); } }
+  match b.get(False) { n: int { io::println(Str(n)); } ! e: A { } }
+  match b.get(True) { n: int { } ! e: A { io::println("get A"); } }
   let m: mutable = Counter(1);
-  match m.set(True) { void { } e: A { io::println("set A " + Str(m.n)); } }
-  match Counter::make(False) { x: Counter { io::println("made " + Str(x.n)); } e: A { } }
+  match m.set(True) { void { } ! e: A { io::println("set A " + Str(m.n)); } }
+  match Counter::make(False) { x: Counter { io::println("made " + Str(x.n)); } ! e: A { } }
   let p = Pt(4);
-  match p.twice(False) { n: int { io::println(Str(n)); } e: A { } }
+  match p.twice(False) { n: int { io::println(Str(n)); } ! e: A { } }
   let f = fn(x: int) -> int ! A {
     if x < 0 { raise A(); }
     return x + try fa(False);
   };
-  match apply(f, 2) { n: int { io::println("lambda " + Str(n)); } e: A { } }
-  match apply(f, -1) { n: int { } e: A { io::println("lambda A"); } }
+  match apply(f, 2) { n: int { io::println("lambda " + Str(n)); } ! e: A { } }
+  match apply(f, -1) { n: int { } ! e: A { io::println("lambda A"); } }
   return 0;
 }
 )pkn",
@@ -1149,7 +1289,7 @@ fn g(k: int) -> int ! A {
   match try me() { v: V { io::println(v.s); } N { } }
   let o = try mo(k);
   match o { v: (int, Str) { io::println(v.1); } None { io::println("none"); } }
-  match try nn() { v: int { io::println(v); } b: B { } }
+  match try nn() { v: int { io::println(v); } ! b: B { } }
   let h = H(try mk(4));
   let p = try await amk(5);
   let e = try md(6);
@@ -1158,7 +1298,7 @@ fn g(k: int) -> int ! A {
 }
 fn main() -> int {
   for k in 0..2 {
-    match g(k) { v: int { io::println(v); } a: A { io::println("A"); } }
+    match g(k) { v: int { io::println(v); } ! a: A { io::println("A"); } }
   }
   return 0;
 }
@@ -1235,7 +1375,7 @@ fn g(k: int) -> int ! A {
 }
 fn main() -> int {
   for k in 0..3 {
-    match g(k) { v: int { io::println(v); } a: A { io::println("A"); } }
+    match g(k) { v: int { io::println(v); } ! a: A { io::println("A"); } }
   }
   return 0;
 }
@@ -1258,7 +1398,7 @@ fn show(r: Str ! A | B) -> Str {
 fn showo(r: int? ! A) -> Str {
   match r {
     v: int? { match v { n: int { return Str(n); } None { return "none"; } } }
-    a: A { return "a"; }
+    ! a: A { return "a"; }
   }
 }
 fn two(k: int) -> (Str ! A | B, Str) { return (src(k), "s" + Str(k)); }
@@ -1293,12 +1433,12 @@ TEST(ErrorResultCodeGen, AnOptionalSuccessIsInsideItsResult) {
 fn show(r: P? ! A) {
   match r {
     v: P? { match v { p: P { io::println(p.t); } None { io::println("none"); } } }
-    a: A { io::println("A"); }
+    ! a: A { io::println("A"); }
   }
 }
 fn showq(r: (P ! A)?) {
   match r {
-    v: P ! A { match v { p: P { io::println(p.t); } a: A { io::println("A"); } } }
+    v: P ! A { match v { p: P { io::println(p.t); } ! a: A { io::println("A"); } } }
     None { io::println("none"); }
   }
 }
@@ -1314,7 +1454,7 @@ fn main() -> int {
   t: (int, Str)? ! A = (6, "tuple");
   match t {
     v: (int, Str)? { match v { u: (int, Str) { io::println(u.1); } None { } } }
-    a: A { }
+    ! a: A { }
   }
   return 0;
 }
@@ -1364,7 +1504,7 @@ fn conditional(k: int) -> int ! Bad {
   return n;
 }
 fn show(r: int ! Bad) {
-  match r { v: int { io::println("returned " + Str(v)); } e: Bad { io::println("raised " + e.message()); } }
+  match r { v: int { io::println("returned " + Str(v)); } ! e: Bad { io::println("raised " + e.message()); } }
 }
 fn main() -> int {
   show(shortCircuit());
@@ -1412,7 +1552,7 @@ fn f(i: int) -> D ! SB | SC {
   return D("ok" + Str(i));
 }
 fn wildcard(i: int) -> D ! A | SB | SC { match f(i) { d: D { return d; } e: _ { raise e; } } }
-fn oneArm(i: int) -> D ! SB | SC { match f(i) { d: D { return d; } e: SB { raise e; } e: SC { raise e; } } }
+fn oneArm(i: int) -> D ! SB | SC { match f(i) { d: D { return d; } ! e: SB { raise e; } ! e: SC { raise e; } } }
 fn widened(i: int) -> D ! A | SB | SC { let r = f(i); return r; }
 async fn later(i: int) -> D ! A | SB | SC { let r = await af(i); return r; }
 async fn af(i: int) -> D ! SB | SC { if i == 1 { let x = SB("async"); raise x; } return D("async ok"); }
@@ -1420,8 +1560,8 @@ fn show(r: D ! A | SB | SC) {
   match r { d: D { io::println("ok " + d.s); } e: _ { io::println("caught " + e.message()); } }
 }
 fn main() -> int {
-  match param(SB("param")) { void { } e: SB { io::println("caught " + e.tag); } }
-  match local() { v: int { } e: SB { io::println("caught " + e.tag); } }
+  match param(SB("param")) { void { } ! e: SB { io::println("caught " + e.tag); } }
+  match local() { v: int { } ! e: SB { io::println("caught " + e.tag); } }
   match setValue() { v: int { } e: _ { io::println("caught " + e.message()); } }
   show(setParam(SC("set param")));
   for i in 0..3 {
@@ -1704,7 +1844,7 @@ fn main() -> int {
   io::println(b(ra == ra) + b(fa(-1) == fa(-1)) + b(fa(-1) != fa(1)));
   // still usable after comparison (borrowed, not moved)
   io::println(b(k1 == k1) + b(s1 == s1));
-  match k1 { k: K { io::println(Str(k.v)); } e: Ce { } }
+  match k1 { k: K { io::println(Str(k.v)); } ! e: Ce { } }
   match s1 { t: Str { io::println(t); } e: _ { } }
   return 0;
 }
@@ -1794,9 +1934,9 @@ fn main() -> int {
   f = fn(a: view (K ! Ce)) => a == ks(1);
   io::println(tf(f(k)) + tf(f(l)));
   // Each operand is still there afterwards.
-  match k { x: K { io::println(Str(x.v)); } e: Ce { } }
-  match move l { x: K { } e: Ce { io::println(e.message()); } }
-  match m { x: K { io::println(Str(x.v)); } e: Ce { } }
+  match k { x: K { io::println(Str(x.v)); } ! e: Ce { } }
+  match move l { x: K { } ! e: Ce { io::println(e.message()); } }
+  match m { x: K { io::println(Str(x.v)); } ! e: Ce { } }
   return 0;
 }
 )pkn",
@@ -1830,12 +1970,12 @@ fn w(n: int) -> bool ! F {
   return a != try inner(n);
 }
 fn main() -> int {
-  match t(1) { x: bool { io::println(Str(x)); } e: F { io::println("F"); } }
-  match t(-1) { x: bool { io::println(Str(x)); } e: F { io::println("F"); } }
-  match u(-1) { x: bool { io::println(Str(x)); } e: F { io::println("F"); } }
-  match u(2) { x: bool { io::println(Str(x)); } e: F { io::println("F"); } }
-  match w(-1) { x: bool { io::println(Str(x)); } e: F { io::println("F"); } }
-  match w(3) { x: bool { io::println(Str(x)); } e: F { io::println("F"); } }
+  match t(1) { x: bool { io::println(Str(x)); } ! e: F { io::println("F"); } }
+  match t(-1) { x: bool { io::println(Str(x)); } ! e: F { io::println("F"); } }
+  match u(-1) { x: bool { io::println(Str(x)); } ! e: F { io::println("F"); } }
+  match u(2) { x: bool { io::println(Str(x)); } ! e: F { io::println("F"); } }
+  match w(-1) { x: bool { io::println(Str(x)); } ! e: F { io::println("F"); } }
+  match w(3) { x: bool { io::println(Str(x)); } ! e: F { io::println("F"); } }
   return 0;
 }
 )pkn",
@@ -1849,4 +1989,755 @@ fn main() -> int {
             "F\n"
             "drop D5\n"
             "True\n");
+}
+
+TEST(ErrorResultCodeGen, AnErrorArmTakesTheErrorOfAValueThatIsOne) {
+  // `A ! A`: an unmarked arm takes the value, a `!` arm the error, each
+  // with its binding, `inout` ones written back as their own case.
+  EXPECT_EQ(run(R"pkn(import ::error as err;
+import ::memory as mem;
+class N { n: int; }
+impl N {
+  fn __init__(n: int) { self.n = n; }
+  view fn message() -> Str { return "N" + Str(self.n); }
+}
+impl Raisable for N;
+fn make(k: int) -> N ! N | B {
+  if k == 1 { raise N(10); }
+  if k == 2 { raise B(); }
+  return N(k);
+}
+fn show(r: view N ! N) {
+  match r {
+    v: N { io::println("value " + v.message()); }
+    ! e: N { io::println("error " + e.message()); }
+  }
+}
+fn pass(r: N ! N) -> int ! N {
+  match move r {
+    v: N { return v.n; }
+    ! e: N { raise e; }
+  }
+}
+fn nested(r: view (N ! N) ! N) {
+  match r {
+    inner: N ! N { show(inner); }
+    ! e: N { io::println("outer " + e.message()); }
+  }
+}
+fn stored(r: err::Status ! err::Status) {
+  match r {
+    s: err::Status { io::println("stored " + s.message()); }
+    ! e: err::Status {
+      io::println("failed " + Str(e.code == err::Code::OutOfRange));
+    }
+  }
+}
+fn main() -> int {
+  for k in 0..3 {
+    match make(k) {
+      v: N { io::println("v " + v.message()); }
+      ! e: N { io::println("e " + e.message()); }
+      ! B { io::println("b"); }
+    }
+  }
+  r: mutable N ! N = N(5);
+  match r {
+    v: inout N { v = N(v.n + 1); }
+    ! e: inout N { e = N(e.n + 100); }
+  }
+  show(r);
+  q: mutable N ! N = N(0);
+  match make(1) {
+    v: N { q = move v; }
+    e: _ { match move e { n: N { q = N(n.n); } _ { } } }
+  }
+  match pass(N(3)) {
+    n: int { io::println("passed " + Str(n)); }
+    ! e: N { io::println("raised " + e.message()); }
+  }
+  w: (N ! N) ! N = N(7);
+  nested(w);
+  b = mem::Buffer<err::Status>();
+  match b.push(err::Status(err::Code::Other, "kept")) { _ { } }
+  stored(b.copy(0));
+  stored(b.copy(1));
+  return 0;
+}
+)pkn",
+                "error arm"),
+            "v N0\ne N10\nb\nvalue N6\npassed 3\nvalue N7\nstored kept\n"
+            "failed True\n");
+}
+
+TEST(ErrorResultCodeGen, AnErrorArmOnAnInoutErrorOfAValueThatIsOne) {
+  // The error side of an `A ! A` written back through a `!` arm.
+  EXPECT_EQ(run(R"pkn(class N { n: int; }
+impl N {
+  fn __init__(n: int) { self.n = n; }
+  view fn message() -> Str { return "N" + Str(self.n); }
+}
+impl Raisable for N;
+fn fail() -> N ! N { raise N(1); }
+fn main() -> int {
+  r: mutable N ! N = fail();
+  match r {
+    v: inout N { v = N(v.n + 1); }
+    ! e: inout N { e = N(e.n + 100); }
+  }
+  match r {
+    v: N { io::println("value " + v.message()); }
+    ! e: N { io::println("error " + e.message()); }
+  }
+  return 0;
+}
+)pkn",
+                "inout error arm"),
+            "error N101\n");
+}
+
+TEST(ErrorResultCodeGen, AMarkedArmTestsTheClassOfAnErrorThatIsTheValuesType) {
+  // On a `Sub ! Base`, `v: Sub` takes the value and `! s: Sub` a raised
+  // `Sub`, which went in as a `Base`; on an `AB ! A | B`, `! e: AB` takes
+  // either error.
+  EXPECT_EQ(run(R"pkn(errors AB = A | B;
+fn mk(k: int) -> Sub ! Base {
+  if k == 0 { return Sub(); }
+  if k == 1 { raise Sub(); }
+  raise Base();
+}
+fn pick(k: int) -> AB ! A | B {
+  if k == 0 { raise A(); }
+  raise B();
+}
+fn main() -> int {
+  for k in 0..3 {
+    match mk(k) {
+      v: Sub { io::println("value"); }
+      ! s: Sub { io::println("error Sub"); }
+      ! b: Base { io::println("error " + b.message()); }
+    }
+  }
+  for k in 0..2 {
+    match pick(k) {
+      v: AB { io::println("value " + v.message()); }
+      ! e: AB { io::println("error " + e.message()); }
+    }
+  }
+  return 0;
+}
+)pkn",
+                "marked subclass arm"),
+            "value\nerror Sub\nerror Base\nerror A\nerror B\n");
+}
+
+TEST(ErrorResultCodeGen, AResultArmIsTakenWhereItIsTheValue) {
+  // An arm naming a result is legal only where it is the value: the inner
+  // result of a nested one, the `int ! B` an `e: _` narrows to, an
+  // optional result's, an instance's `T`.  Each is taken.
+  EXPECT_EQ(run(R"pkn(fn ib(k: int) -> int ! B {
+  if k == 0 { return 5; }
+  raise B();
+}
+fn nested(k: int) -> (int ! B) ! A {
+  if k == 2 { raise A(); }
+  return ib(k);
+}
+fn flat(k: int) -> int ! A | B {
+  if k == 0 { return 1; }
+  if k == 1 { raise A(); }
+  raise B();
+}
+fn inner(r: view int ! B) -> Str {
+  match r {
+    n: int { return "value " + Str(n); }
+    ! b: B { return "inner " + b.message(); }
+  }
+}
+fn side<T>(r: T ! A) -> Str {
+  match r {
+    v: T { return "value"; }
+    ! a: A { return "error"; }
+  }
+}
+fn main() -> int {
+  for k in 0..3 {
+    match nested(k) {
+      r: int ! B { io::println("nested " + inner(r)); }
+      ! a: A { io::println("outer " + a.message()); }
+    }
+    match flat(k) {
+      ! a: A { io::println("flat A"); }
+      e: _ {
+        match e {
+          n: int { io::println("narrowed " + Str(n)); }
+          ! b: B { io::println("narrowed " + b.message()); }
+        }
+      }
+    }
+    o: (int ! B)? = None;
+    if k < 2 { o = ib(k); }
+    match o {
+      r: int ! B { io::println("optional " + inner(r)); }
+      None { io::println("optional none"); }
+    }
+    io::println(side(nested(k)));
+  }
+  return 0;
+}
+)pkn",
+                "result arms"),
+            "nested value 5\nnarrowed 1\noptional value 5\nvalue\n"
+            "nested inner B\nflat A\noptional inner B\nvalue\n"
+            "outer A\nnarrowed B\noptional none\nerror\n");
+}
+
+TEST(ErrorResultCodeGen, AnInstancesArmKeepsItsTemplatesSide) {
+  // With `T = N`, `v: T` still takes the value and `e: N` the error.
+  EXPECT_EQ(run(R"pkn(class N { n: int; }
+impl N {
+  fn __init__(n: int) { self.n = n; }
+  view fn message() -> Str { return "N" + Str(self.n); }
+}
+impl Raisable for N;
+fn make(fail: bool) -> N ! N {
+  if fail { raise N(2); }
+  return N(1);
+}
+fn param<T>(r: T ! N) -> Str {
+  match r {
+    v: T { return "value"; }
+    ! e: N { return "error " + e.message(); }
+  }
+}
+fn rest<T>(r: T ! N) -> Str {
+  match r {
+    ! e: N { return "error " + e.message(); }
+    _ { return "value"; }
+  }
+}
+fn concrete<T>(x: T, fail: bool) -> Str {
+  match make(fail) {
+    a: N { return "value " + a.message(); }
+    _ { return "error"; }
+  }
+}
+class Holder<T> {
+  r: T ! N;
+  fn side() -> Str {
+    match self.r {
+      ! e: N { return "error"; }
+      _ { return "value"; }
+    }
+  }
+}
+impl Holder<T> {
+  fn __init__(r: T ! N) { self.r = move r; }
+}
+fn main() -> int {
+  io::println(param(make(False)) + ", " + param(make(True)) + ", " +
+              param<int>(3));
+  io::println(rest(make(False)) + ", " + rest(make(True)));
+  io::println(concrete(1, False) + ", " + concrete(1, True));
+  io::println(Holder(make(False)).side() + ", " + Holder(make(True)).side());
+  return 0;
+}
+)pkn",
+                "instance arms"),
+            "value, error N2, value\nvalue, error N2\nvalue N1, error\n"
+            "value, error\n");
+}
+
+TEST(ErrorResultCodeGen, AnInstancesSubclassArmKeepsItsTemplatesSide) {
+  // At `T = Sub`, on a `Sub ! Base`, each arm takes the side it is
+  // written with: `! s: Sub` the exact test of a raised `Sub`, an unmarked
+  // `Sub` or `T` arm the value, as at `T = int`.
+  EXPECT_EQ(run(R"pkn(fn mk<T>(t: T, k: int) -> T ! Base {
+  if k == 0 { return t; }
+  if k == 1 { raise Sub(); }
+  raise Base();
+}
+fn sb(k: int) -> Sub ! Base {
+  if k == 0 { return Sub(); }
+  if k == 1 { raise Sub(); }
+  raise Base();
+}
+fn param<T>(r: T ! Base) -> Str {
+  match r {
+    ! s: Sub { return "error Sub"; }
+    _ { return "rest"; }
+  }
+}
+fn concrete<T>(x: T, k: int) -> Str {
+  match sb(k) {
+    s: Sub { return "value"; }
+    ! e: Sub { return "error Sub"; }
+    ! b: Base { return "error Base"; }
+  }
+}
+fn otherParam<T>(t: T, k: int) -> Str {
+  match mk(move t, k) {
+    v: T { return "value"; }
+    ! s: Sub { return "error Sub"; }
+    _ { return "rest"; }
+  }
+}
+class Holder<T> {
+  r: T ! Base;
+  fn side() -> Str {
+    match self.r {
+      ! s: Sub { return "error Sub"; }
+      _ { return "rest"; }
+    }
+  }
+}
+impl Holder<T> {
+  fn __init__(r: T ! Base) { self.r = move r; }
+}
+fn main() -> int {
+  for k in 0..3 {
+    io::println(param(mk(1, k)) + ", " + param(sb(k)) + "; " +
+                concrete(1, k) + ", " + concrete(Sub(), k) + "; " +
+                otherParam(1, k) + ", " + otherParam(Sub(), k) + "; " +
+                Holder(mk(1, k)).side() + ", " + Holder(sb(k)).side());
+  }
+  return 0;
+}
+)pkn",
+                "instance subclass arms"),
+            "rest, rest; value, value; value, value; rest, rest\n"
+            "error Sub, error Sub; error Sub, error Sub; error Sub, error "
+            "Sub; error Sub, error Sub\n"
+            "rest, rest; error Base, error Base; rest, rest; rest, rest\n");
+}
+
+TEST(ErrorResultCodeGen, AValueWrittenAsItsParameterCallsThroughTheBound) {
+  // At `S = G`, a value the template writes as `S` has the trait's `Str !
+  // A | Base`, into which `G`'s `Str ! A` converts: a parameter, an
+  // element or a field written `S`, an arm's binding, an inferred local,
+  // an element of a tuple literal's local, a destructured element, a
+  // conditional of two, a template's result made from one.  One written
+  // `G` has `G`'s own (a borrow takes exactly its type).
+  EXPECT_EQ(run(R"pkn(trait Source { view fn read(k: int) -> Str ! A | Base; }
+class G;
+impl Source for G {
+  view fn read(k: int) -> Str ! A {
+    if k == 1 { raise A(); }
+    return "g";
+  }
+}
+fn wide(r: view Str ! A | Base) -> Str {
+  match r {
+    v: Str { return "value " + v; }
+    ! a: A { return "wide A"; }
+    ! b: Base { return "wide Base"; }
+  }
+}
+fn narrow(r: view Str ! A) -> Str {
+  match r {
+    v: Str { return "value " + v; }
+    ! a: A { return "own A"; }
+  }
+}
+fn id<U>(u: U) -> U { return u; }
+class Hold<S is Source> {
+  t: S;
+  g: G;
+  view fn both(k: int) -> Str {
+    return wide(self.t.read(k)) + ", " + narrow(self.g.read(k));
+  }
+}
+impl Hold<S> { fn __init__(t: S) { self.t = move t; self.g = G(); } }
+fn through<S is Source>(s: S, p: (G, S), o: S?, w: S, t: S, q: (G, S),
+                        u: S, x: S, y: S, k: int) -> Str {
+  out = wide(s.read(k)) + ", " + wide(p.1.read(k)) + ", " +
+        narrow(p.0.read(k));
+  match o {
+    v: S { out = out + ", " + wide(v.read(k)); }
+    None { }
+  }
+  v = move w;
+  out = out + ", " + wide(v.read(k));
+  l = (G(), move t);
+  out = out + ", " + wide(l.1.read(k)) + ", " + narrow(l.0.read(k));
+  a, b = move q;
+  out = out + ", " + wide(b.read(k)) + ", " + narrow(a.read(k));
+  out = out + ", " + wide((if k >= 0 then move u else move x).read(k));
+  return out + ", " + wide(id(move y).read(k));
+}
+fn main() -> int {
+  for k in 0..2 {
+    io::println(through(G(), (G(), G()), G(), G(), G(), (G(), G()), G(), G(),
+                        G(), k));
+    io::println(Hold(G()).both(k));
+  }
+  return 0;
+}
+)pkn",
+                "receivers through a bound"),
+            "value g, value g, value g, value g, value g, value g, value g, "
+            "value g, value g, value g, value g\n"
+            "value g, value g\n"
+            "wide A, wide A, own A, wide A, wide A, wide A, own A, wide A, "
+            "own A, wide A, wide A\n"
+            "wide A, own A\n");
+}
+
+TEST(ErrorResultCodeGen, AnArrayElementAndAWildcardCallThroughTheBound) {
+  // At `S = G`, an array literal's element, nested, of tuples or of a copy,
+  // a tuple literal's destructured element, and an `e: _` holding exactly
+  // the value of a result written `S ! A` (also on a `match move`, and
+  // nested) have the trait's `Str ! A | Base`, into which `G`'s `Str ! A`
+  // converts; an array of `G` and the value of a `G ! A` have `G`'s own.
+  EXPECT_EQ(run(R"pkn(trait Source { view fn read(k: int) -> Str ! A | Base; }
+class G;
+impl Source for G {
+  view fn read(k: int) -> Str ! A {
+    if k == 1 { raise A(); }
+    return "g";
+  }
+}
+fn wide(r: view Str ! A | Base) -> Str {
+  match r {
+    v: Str { return "value " + v; }
+    ! a: A { return "wide A"; }
+    ! b: Base { return "wide Base"; }
+  }
+}
+fn narrow(r: view Str ! A) -> Str {
+  match r {
+    v: Str { return "value " + v; }
+    ! a: A { return "own A"; }
+  }
+}
+fn through<S is Source>(a1: S, a2: S, a3: S, a4: S, r: S ! A, rm: S ! A | B,
+                        g: G, rg: G ! A, k: int) -> Str {
+  xs = [move a1];
+  out = wide(xs[0].read(k));
+  ys = [[move a2]];
+  out = out + ", " + wide(ys[0][0].read(k));
+  zs = [(move a3, 0)];
+  ws = move zs;
+  out = out + ", " + wide(ws[0].0.read(k));
+  d, d2 = (move a4, 0);
+  out = out + ", " + wide(d.read(k));
+  match r {
+    ! ea: A { }
+    e: _ { out = out + ", " + wide(e.read(k)); }
+  }
+  match move rm {
+    ! ea: A { }
+    e: _ {
+      match e {
+        ! eb: B { }
+        e3: _ { out = out + ", " + wide(e3.read(k)); }
+      }
+    }
+  }
+  gs = [move g];
+  out = out + ", " + narrow(gs[0].read(k));
+  match rg {
+    ! ea: A { }
+    e: _ { out = out + ", " + narrow(e.read(k)); }
+  }
+  return out;
+}
+fn main() -> int {
+  for k in 0..2 {
+    io::println(through(G(), G(), G(), G(), G(), G(), G(), G(), k));
+  }
+  return 0;
+}
+)pkn",
+                "array elements and wildcards through a bound"),
+            "value g, value g, value g, value g, value g, value g, value g, "
+            "value g\n"
+            "wide A, wide A, wide A, wide A, wide A, wide A, own A, own A\n");
+}
+
+TEST(ErrorResultCodeGen, AValueACallMakesCallsThroughTheBound) {
+  // At `S = G`, a value a call makes from one written `S` has the trait's
+  // `Str ! A | Base`, into which `G`'s `Str ! A` converts: a `try` of a
+  // result written `S ! A`, a template's result with the type argument
+  // written `S` or by its inferred result, a lambda's result written `S`
+  // or inferred, a generic method's and a generic `static fn`'s, an
+  // `e: _` on a template's result made from a result written `S ! A`, a
+  // requirement's result written `Self`, and `clone()` with `S is
+  // Cloneable`.  A lambda's result written `G` has `G`'s own.
+  EXPECT_EQ(run(R"pkn(trait Source { view fn read(k: int) -> Str ! A | Base; }
+trait Dup { view fn dup() -> Self; }
+class G;
+impl Source for G {
+  view fn read(k: int) -> Str ! A {
+    if k == 1 { raise A(); }
+    return "g";
+  }
+}
+impl Dup for G { view fn dup() -> G { return G(); } }
+impl Cloneable for G { view fn clone() -> G { return G(); } }
+class Hd;
+impl Hd {
+  view fn idm<U>(u: U) -> U { return u; }
+  static fn sid<U>(u: U) -> U { return u; }
+}
+fn id<U>(u: U) -> U { return u; }
+fn idi<U>(u: U) => u;
+fn wrap<U>(u: U) -> U ! A { return u; }
+fn wide(r: view Str ! A | Base) -> Str {
+  match r {
+    v: Str { return "value " + v; }
+    ! a: A { return "wide A"; }
+    ! b: Base { return "wide Base"; }
+  }
+}
+fn narrow(r: view Str ! A) -> Str {
+  match r {
+    v: Str { return "value " + v; }
+    ! a: A { return "own A"; }
+  }
+}
+fn made<S is Source & Dup & Cloneable>(r: S ! A, a1: S, a2: S, a3: S, a4: S,
+                                       a5: S, a6: S, a7: S, r2: S ! A,
+                                       k: int) -> Str ! A {
+  t = try move r;
+  out = wide(t.read(k)) + ", " + wide((try wrap(move a1)).read(k));
+  out = out + ", " + wide(id<S>(move a2).read(k));
+  out = out + ", " + wide(idi(move a3).read(k));
+  f = fn(z: S) -> S { return z; };
+  h = fn(z: S) => z;
+  out = out + ", " + wide(f(move a4).read(k)) + ", " + wide(h(move a5).read(k));
+  out = out + ", " + wide(Hd().idm(move a6).read(k));
+  out = out + ", " + wide(Hd::sid(move a7).read(k));
+  match id(move r2) {
+    ! ea: A { }
+    e: _ {
+      out = out + ", " + wide(e.read(k)) + ", " + wide(e.dup().read(k));
+      out = out + ", " + wide(e.clone().read(k));
+    }
+  }
+  m = fn(z: G) -> G { return z; };
+  return out + ", " + narrow(m(G()).read(k));
+}
+fn main() -> int {
+  for k in 0..2 {
+    match made(G(), G(), G(), G(), G(), G(), G(), G(), G(), k) {
+      s: Str { io::println(s); }
+      ! a: A { io::println("A"); }
+    }
+  }
+  return 0;
+}
+)pkn",
+                "values calls make through a bound"),
+            "value g, value g, value g, value g, value g, value g, value g, "
+            "value g, value g, value g, value g, value g\n"
+            "wide A, wide A, wide A, wide A, wide A, wide A, wide A, wide A, "
+            "wide A, wide A, wide A, own A\n");
+}
+
+TEST(ErrorResultCodeGen, AGenericClassValueCallsThroughTheBound) {
+  // At `S = G`, a field and a method's result written `T` of a `Bx<S>`
+  // (a parameter, a constructor's result), a struct's, and a
+  // `cl::List<S>`'s element have the trait's `Str ! A | Base`; the same of
+  // a `Bx<G>` has `G`'s own.
+  EXPECT_EQ(run(R"pkn(import ::collections as cl;
+trait Source { view fn read(k: int) -> Str ! A | Base; }
+class G;
+impl Source for G {
+  view fn read(k: int) -> Str ! A {
+    if k == 1 { raise A(); }
+    return "g";
+  }
+}
+class Bx<T> { v: T; }
+impl Bx<T> {
+  fn __init__(v: T) { self.v = move v; }
+  view fn get() -> view T { return self.v; }
+}
+struct Pr<T> { a: T; b: int; }
+impl Pr<T> { view fn first() -> view T { return self.a; } }
+fn wide(r: view Str ! A | Base) -> Str {
+  match r {
+    v: Str { return "value " + v; }
+    ! a: A { return "wide A"; }
+    ! b: Base { return "wide Base"; }
+  }
+}
+fn narrow(r: view Str ! A) -> Str {
+  match r {
+    v: Str { return "value " + v; }
+    ! a: A { return "own A"; }
+  }
+}
+fn held<S is Source>(bx: Bx<S>, a1: S, a2: S, a3: S, bg: Bx<G>,
+                     k: int) -> Str {
+  out = wide(bx.v.read(k)) + ", " + wide(bx.get().read(k));
+  bb = Bx(move a1);
+  out = out + ", " + wide(bb.get().read(k));
+  pr = Pr(move a2, 1);
+  out = out + ", " + wide(pr.first().read(k));
+  xs = cl::List<S>();
+  xs.push(move a3);
+  out = out + ", " + wide(xs.at(0).read(k));
+  return out + ", " + narrow(bg.v.read(k)) + ", " + narrow(bg.get().read(k));
+}
+fn main() -> int {
+  for k in 0..2 {
+    io::println(held(Bx(G()), G(), G(), G(), Bx(G()), k));
+  }
+  return 0;
+}
+)pkn",
+                "a generic class's values through a bound"),
+            "value g, value g, value g, value g, value g, value g, value g\n"
+            "wide A, wide A, wide A, wide A, wide A, own A, own A\n");
+}
+
+TEST(ErrorResultCodeGen, MoreFormsCallThroughTheBound) {
+  // At `S = G`, these have the trait's `Str ! A | Base`: a parameter of
+  // an `impl` block that names the class's parameter otherwise, the field
+  // of a constructor's result inferred through a block whose names are
+  // shifted, and `clone()` under a block's own bound.  A method's result
+  // written `T` on a `Bk(G())`, whose type arguments are not known, has
+  // `G`'s own `Str ! A`.  A part taken in place of a value that is no
+  // variable, and the success of a call a `try` covers, as a receiver,
+  // have the trait's.
+  EXPECT_EQ(run(R"pkn(trait Source { view fn read(k: int) -> Str ! A | Base; }
+class G;
+impl Source for G {
+  view fn read(k: int) -> Str ! A {
+    if k == 1 { raise A(); }
+    return "g";
+  }
+}
+impl Cloneable for G { view fn clone() -> G { return G(); } }
+fn wide(r: view Str ! A | Base) -> Str {
+  match r {
+    v: Str { return "value " + v; }
+    ! a: A { return "wide A"; }
+    ! b: Base { return "wide Base"; }
+  }
+}
+class Bx<T is Source> { v: T; }
+impl Bx<U> {
+  fn __init__(v: U) { self.v = move v; }
+  view fn r1(x: U, k: int) -> Str { return wide(x.read(k)); }
+}
+impl Bx<T is Cloneable> {
+  view fn r2(k: int) -> Str {
+    x = self.v.clone();
+    return wide(x.read(k));
+  }
+}
+class P<X, Y> { a: X; b: Y; }
+impl P<Y, Z> { fn __init__(a: Y, b: Z) { self.a = move a; self.b = move b; } }
+fn shifted<S is Source, T is Source>(s: S, t: T, k: int) -> Str {
+  p = P(move s, move t);
+  return wide(p.b.read(k)) + ", " + wide(p.a.read(k));
+}
+fn narrow(r: view Str ! A) -> Str {
+  match r {
+    v: Str { return "value " + v; }
+    ! a: A { return "own A"; }
+  }
+}
+class Bk<T> { v: T; }
+impl Bk<T> {
+  fn __init__(v: T) { self.v = move v; }
+  view fn pick(x: T) -> T { return move x; }
+}
+fn unknown<S is Source>(s: S, k: int) -> Str {
+  b = Bk(G());
+  return narrow(b.pick(move s).read(k));
+}
+trait Dup { view fn dup() -> Self; }
+impl Dup for G { view fn dup() -> G { return G(); } }
+fn id<U>(u: U) -> U { return move u; }
+fn wrap<U>(u: U) -> U ! A { return move u; }
+class Bm<T> { v: T; }
+impl Bm<T> {
+  fn __init__(v: T) { self.v = move v; }
+  view fn me() -> view Self { return self; }
+  view fn get() -> view T { return self.v; }
+}
+fn inplace<S is Source>(s1: S, s2: S, s3: S, s4: S, s5: S, b: Bm<(S, int)>,
+                        k: int) -> Str {
+  out = wide((move s1, 0).0.read(k)) + ", " + wide([move s2][0].read(k));
+  out = out + ", " + wide(id((move s3, 1)).0.read(k));
+  out = out + ", " + wide(Bm(move s4).v.read(k));
+  a = Bm(move s5);
+  return out + ", " + wide(a.me().v.read(k)) + ", " + wide(b.get().0.read(k));
+}
+fn covered<S is Source & Dup>(s: S, k: int) -> Str ! A {
+  c = try wrap(move s).dup();
+  return wide(c.read(k));
+}
+fn main() -> int {
+  for k in 0..2 {
+    line = Bx(G()).r1(G(), k) + ", " + Bx(G()).r2(k) + ", " +
+           shifted(G(), G(), k) + ", " + unknown(G(), k) + ", " +
+           inplace(G(), G(), G(), G(), G(), Bm((G(), 0)), k);
+    match covered(G(), k) {
+      v: Str { line = line + ", " + v; }
+      ! e: A { line = line + ", A"; }
+    }
+    io::println(line);
+  }
+  return 0;
+}
+)pkn",
+                "more forms through a bound"),
+            "value g, value g, value g, value g, value g, value g, value g, "
+            "value g, value g, value g, value g, value g\n"
+            "wide A, wide A, wide A, wide A, own A, wide A, wide A, wide A, "
+            "wide A, wide A, wide A, wide A\n");
+}
+
+TEST(ErrorResultCodeGen, AnErrorMovedOutOfAMatchOrATupleIsRaised) {
+  // The advice for a borrow returned into a result, applied: `match move`
+  // owns the subject's error and raises it, and destructuring takes an
+  // element out of a tuple to raise it.  Each error dies once, where it is
+  // handled; the value beside it dies where the tuple is taken apart.
+  EXPECT_EQ(run(R"pkn(class Note is Raisable { text: Str; }
+impl Note { view fn message() -> Str => self.text.clone(); }
+fn make(fail: bool) -> int ! Note {
+  if fail { raise Note("from make"); }
+  return 1;
+}
+fn pass(r: int ! Note) -> int ! Note {
+  match move r { n: int { return n + 1; } ! e: Note { raise e; } }
+}
+fn local(fail: bool) -> int ! Note | A {
+  r = make(fail);
+  match move r { n: int { return n + 2; } e: _ { raise e; } }
+}
+fn first(p: (Note, Str)) -> int ! Note { e, _ = move p; raise e; }
+fn second(c: bool) -> int ! Note {
+  p = (1, Note("from a tuple"), "beside");
+  if c {
+    _, e, _ = move p;
+    raise e;
+  }
+  return p.0;
+}
+fn show(r: int ! Note | A) {
+  match r {
+    n: int { io::println("value " + Str(n)); }
+    e: _ { io::println("error " + e.message()); }
+  }
+}
+fn main() -> int {
+  show(pass(make(False)));
+  show(pass(make(True)));
+  show(local(False));
+  show(local(True));
+  show(first((Note("first"), "s")));
+  show(second(True));
+  show(second(False));
+  return 0;
+}
+)pkn",
+                "moved out"),
+            "value 2\nerror from make\nvalue 3\nerror from make\n"
+            "error first\nerror from a tuple\nvalue 1\n");
 }

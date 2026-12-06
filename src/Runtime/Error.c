@@ -16,8 +16,6 @@
 
 int64_t Paykan_error_code(int64_t err) {
   switch (err) {
-  case 0:
-    return PAYKAN_ERROR_OK;
   case ENOENT:
     return PAYKAN_ERROR_NOT_FOUND;
   case EACCES:
@@ -69,8 +67,10 @@ int64_t Paykan_error_code(int64_t err) {
 
 PaykanShared *Paykan_error_text(int64_t err) {
   // strerror takes an int: a value outside it is no errno, and its text is
-  // its own number, not that of the int it would be truncated to.
-  if (err < INT_MIN || err > INT_MAX) {
+  // its own number, not that of the int it would be truncated to.  0 is no
+  // errno either, and C's text for it differs by platform ("Success",
+  // "Undefined error: 0"): a Status made from 0 says the same everywhere.
+  if (err == 0 || err < INT_MIN || err > INT_MAX) {
     char text[40];
     int n = snprintf(text, sizeof text, "Unknown error %lld", (long long)err);
     return PaykanShared_new((PaykanObject *)PaykanString_new(text, n));

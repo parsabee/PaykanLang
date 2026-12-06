@@ -2800,18 +2800,52 @@ Stmt *Parser::parseMatchStmt() {
   return Ctx.make<MatchStmt>(span(start), subject, std::move(arms));
 }
 
-// matchArm ::= typeAnnotation "{" stmts "}"
-//            | IDENT ":" ( "view" | "inout" )? typeAnnotation "{" stmts "}"
+// matchArm ::= "!"? typeArm
 //            | IDENT ":" "_" "{" stmts "}"     -- binds what the arms above
 //                                                  leave (20-errors.md)
 //            | literal "{" stmts "}" | "-" ( INT | FLOAT ) "{" stmts "}"
 //            | "_" "{" stmts "}"
+// typeArm  ::= typeAnnotation "{" stmts "}"
+//            | IDENT ":" ( "view" | "inout" )? typeAnnotation "{" stmts "}"
+// The `!` marks an error arm (20-errors.md, "Matching a result").
 MatchArm *Parser::parseMatchArm() {
   SourceLocation start = cur().Loc;
   const std::string *binding = &intern("");
   Type *armType = nullptr;
   Expr *pattern = nullptr;
   ParamMode mode = ParamMode::Value;
+
+  // `! e: NotFound { }`: an error arm.  The mark goes on a type arm only:
+  // `_` and `e: _` take what the arms above leave, a literal a value.  An
+  // error is reported once and the arm read as if unmarked.
+  bool marked = false;
+  if (at(Tok::Not)) {
+    const Token bang = consume();
+    marked = true;
+    if (at(Tok::Not)) {
+      error(cur().Loc, "an error arm takes one '!': drop the second '!'");
+      while (accept(Tok::Not)) {
+      }
+    }
+    if ((at(Tok::Underscore) && kind(1) != Tok::Colon) ||
+        (at(Tok::Ident) && kind(1) == Tok::Colon &&
+         kind(2) == Tok::Underscore)) {
+      const std::string arm = at(Tok::Underscore)
+                                  ? std::string("_")
+                                  : std::string(cur().Text) + ": _";
+      error(bang.Loc, "'" + arm +
+                          "' takes what the arms above leave, error or not: "
+                          "drop the '!'");
+      marked = false;
+    } else if (isLiteralToken(kind()) ||
+               (at(Tok::Minus) &&
+                (kind(1) == Tok::Int || kind(1) == Tok::Float))) {
+      // A `-` before anything but a number is reported below, once.
+      error(bang.Loc, "'!' marks an arm that names an error type, not a "
+                      "literal pattern: drop the '!'");
+      marked = false;
+    }
+  }
 
   if (at(Tok::Underscore) && kind(1) == Tok::Colon) {
     // `_: NotFound { }`: an arm that binds nothing names its type alone.
@@ -2822,6 +2856,7 @@ MatchArm *Parser::parseMatchArm() {
     --Speculating;
     error(underscore.Loc,
           "an arm without a binding names its type alone: write the arm as '" +
+              std::string(marked ? "! " : "") +
               (ty ? typeName(ty) : std::string("T")) + "'");
     return nullptr;
   }
@@ -2895,6 +2930,7 @@ MatchArm *Parser::parseMatchArm() {
     return Ctx.make<MatchArm>(span(start), *binding, pattern, body);
   auto *arm = Ctx.make<MatchArm>(span(start), *binding, armType, body);
   arm->setMode(mode);
+  arm->setErrorMark(marked && armType);
   return arm;
 }
 

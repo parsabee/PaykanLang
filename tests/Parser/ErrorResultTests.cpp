@@ -562,7 +562,7 @@ TEST(ErrorResult, WildcardArmBinding) {
   auto r = parse("fn f() {\n"
                  "  match g() {\n"
                  "    v: int { }\n"
-                 "    NotFound { }\n"
+                 "    ! NotFound { }\n"
                  "    void { }\n"
                  "    e: _ { raise e; }\n"
                  "  }\n"
@@ -602,4 +602,104 @@ TEST(ErrorResult, ArmSyntaxErrors) {
   EXPECT_EQ(firstError("fn f() { match g() { _: io::Closed { } } }\n"),
             "1:22: an arm without a binding names its type alone: write the "
             "arm as 'io::Closed'");
+  // A marked one keeps its mark.
+  const std::string marked =
+      firstError("fn f() { match g() { ! _: NotFound { } } }\n");
+  EXPECT_EQ(marked, "1:24: an arm without a binding names its type alone: "
+                    "write the arm as '! NotFound'");
+  EXPECT_TRUE(
+      parse("fn f() { match g() { " + quoted(marked, "as ") + " { } } }\n").Ok);
+}
+
+// -- The error arm: `! e: E { }` (20-errors.md, "Matching a result")
+
+TEST(ErrorResult, ErrorArmMark) {
+  auto r = parse("fn f() {\n"
+                 "  match g() {\n"
+                 "    s: Status { }\n"
+                 "    ! e: Status { }\n"
+                 "    ! NotFound { }\n"
+                 "    ! e: inout Missing { }\n"
+                 "    ! e: view Missing { }\n"
+                 "    !e: FileErrors { }\n"
+                 "    _ { }\n"
+                 "  }\n"
+                 "}\n");
+  ASSERT_TRUE(r.Ok);
+  auto *m = cast<MatchStmt>(
+      r.Driver->getRoot()->getFuncDecls()[0]->getBody()->getStatements()[0]);
+  ASSERT_EQ(m->getArms().size(), 7u);
+  const std::vector<MatchArm *> &arms = m->getArms();
+  EXPECT_FALSE(arms[0]->hasErrorMark());
+  for (size_t i = 1; i < 6; ++i)
+    EXPECT_TRUE(arms[i]->hasErrorMark()) << i;
+  EXPECT_FALSE(arms[6]->hasErrorMark());
+  // The arm starts at its `!`.
+  EXPECT_EQ(arms[1]->getLocation(), SourceLocation(4, 5, 4, 20));
+  EXPECT_EQ(arms[1]->getBinding(), "e");
+  EXPECT_FALSE(arms[2]->hasBinding());
+  EXPECT_EQ(arms[3]->getMode(), ParamMode::Inout);
+  EXPECT_EQ(arms[4]->getMode(), ParamMode::View);
+  EXPECT_EQ(arms[5]->getBinding(), "e");
+  auto dump = dumpAST("fn f() { match g() { v: int { } ! e: A { } } }\n");
+  EXPECT_TRUE(has(dump, "MatchArm error binding='e'\n")) << dump;
+  EXPECT_TRUE(has(dump, "MatchArm binding='v'\n")) << dump;
+}
+
+TEST(ErrorResult, ErrorArmSyntaxErrors) {
+  // Each is reported once, and the arm is read as if unmarked: the
+  // advice, applied, parses.
+  struct Case {
+    const char *Arm, *Error, *Fixed;
+  };
+  const Case cases[] = {
+      {"! ! e: A { }", "1:24: an error arm takes one '!': drop the second '!'",
+       "! e: A { }"},
+      {"!!A { }", "1:23: an error arm takes one '!': drop the second '!'",
+       "!A { }"},
+      {"! _ { }",
+       "1:22: '_' takes what the arms above leave, error or not: drop the "
+       "'!'",
+       "_ { }"},
+      {"! e: _ { }",
+       "1:22: 'e: _' takes what the arms above leave, error or not: drop the "
+       "'!'",
+       "e: _ { }"},
+      {"! 3 { }",
+       "1:22: '!' marks an arm that names an error type, not a literal "
+       "pattern: drop the '!'",
+       "3 { }"},
+      {"! -1 { }",
+       "1:22: '!' marks an arm that names an error type, not a literal "
+       "pattern: drop the '!'",
+       "-1 { }"},
+      {"! None { }",
+       "1:22: '!' marks an arm that names an error type, not a literal "
+       "pattern: drop the '!'",
+       "None { }"},
+  };
+  for (const Case &c : cases) {
+    const std::string src =
+        std::string("fn f() { match g() { ") + c.Arm + " } }\n";
+    auto r = parseWithDiags(src);
+    EXPECT_FALSE(r.Ok) << src;
+    ASSERT_EQ(r.Diags.size(), 1u) << src;
+    EXPECT_EQ(firstError(src), c.Error);
+    EXPECT_TRUE(
+        parse(std::string("fn f() { match g() { ") + c.Fixed + " } }\n").Ok)
+        << c.Fixed;
+  }
+  // A `-` before a name is no literal: only the error the arm gets
+  // without the `!` is reported.
+  for (const char *arm : {"! - A { }", "! -A { }"}) {
+    const std::string src =
+        std::string("fn f() { match g() { ") + arm + " } }\n";
+    auto r = parseWithDiags(src);
+    EXPECT_FALSE(r.Ok) << src;
+    ASSERT_EQ(r.Diags.size(), 1u) << src << "\n" << r.Text;
+    EXPECT_EQ(r.Diags[0].Message,
+              "unexpected identifier 'A'; expected a number after '-' in a "
+              "match pattern")
+        << src;
+  }
 }

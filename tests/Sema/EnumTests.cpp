@@ -639,6 +639,13 @@ TEST(Enum, GenericVariantsChecked) {
   expectGenericError("x = Maybe::Just();",
                      "variant 'Just' of enum 'Maybe' has 1 field(s) (value: "
                      "T), got 0 argument(s)");
+  // Named without its call, as a plain enum's (the compiler asserted).
+  expectGenericError("x = Maybe::Just;",
+                     "variant 'Just' of enum 'Maybe' has fields: write "
+                     "'Maybe::Just(value)'");
+  expectGenericError("x = Result::Err;",
+                     "variant 'Err' of enum 'Result' has fields: write "
+                     "'Result::Err(error)'");
   expectGenericError("x = Maybe::Nothing(1);",
                      "variant 'Nothing' of enum 'Maybe' has no fields: write "
                      "'Maybe::Nothing' without arguments");

@@ -22,6 +22,8 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace paykan::test {
 
@@ -191,6 +193,40 @@ inline SemaResult semaCheck(const std::string &source) {
   sema::Sema sema(driver->getASTContext(), diag, "", driver->getFrontendName());
   auto semaCtx = sema.run(driver->getRoot());
   return {semaCtx.Ok, diagOS.str(), semaCtx.ErrorCount};
+}
+
+/// A module that declares a generic enum, for a program to import as a
+/// module's template (`import result as res;`, `res::Result<int, Str>`):
+/// the standard library has none.
+inline constexpr const char *kResultModule =
+    "enum Result<T, E> { Ok(value: T), Err(error: E) }\n";
+
+/// Run semantic analysis on @p source, written as main.pkn into a directory
+/// of its own beside @p modules (each a file name and its text), which it
+/// imports by name.
+inline SemaResult
+semaCheckBeside(const std::vector<std::pair<std::string, std::string>> &modules,
+                const std::string &source) {
+  static std::atomic<int> counter{0};
+  const auto dir = tempDir() / ("paykan_beside_" + std::to_string(counter++));
+  std::filesystem::remove_all(dir);
+  std::filesystem::create_directories(dir);
+  for (const auto &[name, text] : modules)
+    std::ofstream(dir / name) << text;
+  std::ofstream(dir / "main.pkn") << source;
+  SemaResult result{false, "parse error", 1};
+  parser::ParserDriver driver(testFrontend());
+  if (driver.parseFile((dir / "main.pkn").string()) == 0) {
+    std::ostringstream diagOS;
+    sema::DiagEngine diag(diagOS);
+    diag.setSourceInfo(driver.getCurrentFile(), &driver.getSourceLines());
+    sema::Sema sema(driver.getASTContext(), diag, dir.string(),
+                    driver.getFrontendName());
+    auto semaCtx = sema.run(driver.getRoot());
+    result = {semaCtx.Ok, diagOS.str(), semaCtx.ErrorCount};
+  }
+  std::filesystem::remove_all(dir);
+  return result;
 }
 
 /// Run semantic analysis on @p tu, an AST built by hand in @p ctx: one that

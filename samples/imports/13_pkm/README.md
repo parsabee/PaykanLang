@@ -12,7 +12,6 @@ development build: `<prefix>` is where `paykan` is installed and
 ```text
 $ paykan --verbose main.pkn
 module ::error: prebuilt <prefix>/lib/paykan/stdlib/<version>/error.pkm usable
-module ::result: prebuilt <prefix>/lib/paykan/stdlib/<version>/result.pkm usable
 module ::io: prebuilt <prefix>/lib/paykan/stdlib/<version>/io.pkm usable
 module geometry::shapes: no cache entry; building from source
 module geometry::shapes: wrote .paykan_cache/geometry/shapes.pkm
@@ -29,14 +28,13 @@ checker needs to check an importer), its code compiled by the backend
 (LLVM bitcode, for the mlir backend) with the PIR that declares it, and a
 manifest naming the toolchain that produced it and the source it was built
 from.  The standard library modules `::io`, which `main.pkn` imports, and
-`::error` and `::result`, which `::io` imports, are prebuilt `.pkm` files
+`::error`, which `::io` imports, are prebuilt `.pkm` files
 installed with `paykan`, so they are never compiled here.  The second run
 reuses the file:
 
 ```text
 $ paykan --verbose main.pkn
 module ::error: prebuilt <prefix>/lib/paykan/stdlib/<version>/error.pkm usable
-module ::result: prebuilt <prefix>/lib/paykan/stdlib/<version>/result.pkm usable
 module ::io: prebuilt <prefix>/lib/paykan/stdlib/<version>/io.pkm usable
 module geometry::shapes: cache .paykan_cache/geometry/shapes.pkm usable
 ...
@@ -111,7 +109,6 @@ $ mv geometry/shapes.pkn /tmp/
 $ rm -rf .paykan_cache
 $ paykan --verbose main.pkn
 module ::error: prebuilt <prefix>/lib/paykan/stdlib/<version>/error.pkm usable
-module ::result: prebuilt <prefix>/lib/paykan/stdlib/<version>/result.pkm usable
 module ::io: prebuilt <prefix>/lib/paykan/stdlib/<version>/io.pkm usable
 module geometry::shapes: prebuilt geometry/shapes.pkm usable
 rect of area 12

@@ -297,12 +297,12 @@ fn repl(env: shared mutable hashmap::HashMap, history: inout Ring<(Str, float)>,
   }
   while True {
     match io::stdin().readln() {
-      line: Ok {
-        if not handle(line.value, env, history, quiet) {
+      line: Str {
+        if not handle(line, env, history, quiet) {
           return 0;
         }
       }
-      _ { break; } // Err — the end of the input
+      _ { break; } // the error EndOfFile — the end of the input
     }
   }
   return 0;

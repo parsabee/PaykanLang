@@ -576,6 +576,16 @@ private:
           str(arm->getBinding());
         }
         block(arm->getBody());
+        if (arm->hasErrorMark()) {
+          open("error");
+          close();
+        }
+        // Only a template's copy, in a `.pkm`, has one.
+        if (arm->getArmType() && arm->getSpelling()) {
+          open("spelled");
+          str(*arm->getSpelling());
+          close();
+        }
         close();
       }
       close();

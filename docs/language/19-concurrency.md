@@ -1105,23 +1105,36 @@ are errors in the body, since they could move its storage under the other iterat
 
 ```pkn
 import ::io;
+import ::error as err;
 import ::memory as mem;
+
+fn fill(xs: inout mem::Buffer<float>, ys: inout mem::Buffer<float>, n: int)
+    -> ! err::Status {
+  try xs.grow(unsigned(n));
+  try ys.grow(unsigned(n));
+  for i in 0..n { try xs.set(unsigned(i), float(i)); }
+}
 
 fn main() -> int {
   let n = 100000;
   xs = mem::Buffer<float>();
   ys = mem::Buffer<float>();
-  let g = xs.grow(unsigned(n));
-  let h = ys.grow(unsigned(n));
-  for i in 0..n { let e = xs.set(unsigned(i), float(i)); }
+  match fill(xs, ys, n) {
+    void { }
+    e: _ { io::printerrln(e.message()); return 1; }
+  }
   parallel for i in 0..n {
     let u = unsigned(i);
-    let e = ys.set(unsigned(i), 2.0 * xs.at(u) + ys.at(u));   // written at the loop's variable
+    // Written at the loop's variable, so in range: the error is dropped.
+    match ys.set(u, 2.0 * xs.at(u) + ys.at(u)) { _ { } }
   }
   io::println("ys[99999] = " + Str(ys.at(unsigned(n - 1))));
   return 0;
 }
 ```
+
+A body cannot pass an error up with `try` (its iterations have no caller to pass it to), so a
+`set` there is matched; `_ { }` drops its error.
 
 Output:
 
@@ -1134,10 +1147,10 @@ import ::memory as mem;
 
 fn main() -> int {
   ys = mem::Buffer<float>();
-  let g = ys.grow(16);
+  match ys.grow(16) { _ { } }
   parallel for i in 0..16 {
-    let a = ys.set(unsigned(i + 1), 1.0);
-    let b = ys.reserve(32);
+    match ys.set(unsigned(i + 1), 1.0) { _ { } }
+    match ys.reserve(32) { _ { } }
   }
   return 0;
 }
@@ -1153,7 +1166,7 @@ Error:
 A buffer's `at`, `get` and `len` on a number type are read in place by the compiler, a bounds
 check and a load, with no call into the memory module and no count on the buffer's object,
 whether the buffer is the function's own or frozen in a box; `set` is still a call of the
-memory module's method (it checks the index and returns an `err::Status`).
+memory module's method (it checks the index and raises an `err::Status` past the end).
 
 ### What a body can call
 
@@ -1584,16 +1597,28 @@ demo [0..100]
 A frozen object is read by a `parallel for` body too, and that is the way to data larger
 than a fixed-size array (at most 16384 elements): a `mem::Buffer<T>` is a struct, a value,
 so it goes in a `mem::Box`, and freezing the box freezes the buffer and its elements. The
-body reads it through the box's `value()`:
+body reads it through the box's `value()`. Growing and setting the buffer can fail, so they
+are in a function that passes the error up (`! err::Status`, [`::memory`](../stdlib/memory.md)):
 
 ```pkn
 import ::io;
+import ::error as err;
 import ::memory as mem;
+
+fn fill(b: inout mem::Buffer<float>) -> ! err::Status {
+  try b.grow(100000);
+  for i in 0..100000 { try b.set(unsigned(i), float(i % 7)); }
+}
 
 fn main() -> int {
   b = mem::Buffer<float>();
-  b.grow(100000);
-  for i in 0..100000 { b.set(unsigned(i), float(i % 7)); }
+  match fill(b) {
+    void { }
+    e: _ {
+      io::printerrln(e.message());
+      return 1;
+    }
+  }
   let xs: atomic shared mem::Box<mem::Buffer<float>> = mem::Box(move b);   // boxed, then frozen
   s = 0.0;
   parallel for i in 0..100000 {

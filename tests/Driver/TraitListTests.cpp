@@ -321,9 +321,9 @@ fn main() -> int {
   for n in 0..4 {
     match parse(n) {
       v: int { io::println(Str(v)); }
-      e: NotFound { io::println("not found " + e.message()); }
-      e: Denied { io::println("denied " + e.message()); }
-      e: Parse { io::println(e.message()); }
+      ! e: NotFound { io::println("not found " + e.message()); }
+      ! e: Denied { io::println("denied " + e.message()); }
+      ! e: Parse { io::println(e.message()); }
     }
   }
   return 0;
@@ -362,9 +362,9 @@ fn main() -> int {
   for n in 0..4 {
     match parse(n) {
       v: int { io::println(Str(v)); }
-      e: NotFound { io::println("not found " + e.message()); }
-      e: Denied { io::println("denied " + e.message()); }
-      e: Parse { io::println(e.message()); }
+      ! e: NotFound { io::println("not found " + e.message()); }
+      ! e: Denied { io::println("denied " + e.message()); }
+      ! e: Parse { io::println(e.message()); }
     }
   }
   return 0;

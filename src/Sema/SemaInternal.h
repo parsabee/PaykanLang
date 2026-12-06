@@ -9,6 +9,7 @@
 #include "AST.h"
 
 #include <cassert>
+#include <string>
 #include <vector>
 
 /// Marks a point that must never be reached (an exhaustive switch over an
@@ -49,6 +50,9 @@ bool stmtMentions(const ast::Stmt *s, const std::string &name);
 /// Whether @p e is a call or an `await`: what a `try` unwraps inside its
 /// operand (docs/language/20-errors.md).
 bool isCallish(const ast::Expr *e);
+
+/// `a 'X'` or `an 'X'`, by the spelling's first letter.
+std::string article(const std::string &spelling);
 
 } // namespace detail
 } // namespace sema

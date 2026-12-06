@@ -396,9 +396,11 @@ int64_t Paykan_io_stdin(void);
 // code makes; the runtime only says what a C library failure means.
 
 // The codes of the standard library's ::error Code (stdlib/error.pkn), by
-// its variants' ordinals: the two must list them in the same order.
+// its variants' ordinals: the two must list them in the same order.  Other
+// is first, so the zero value, errno 0 and an errno with no code of its own
+// are all Other.
 enum {
-  PAYKAN_ERROR_OK = 0,
+  PAYKAN_ERROR_OTHER = 0,
   PAYKAN_ERROR_NOT_FOUND,
   PAYKAN_ERROR_PERMISSION_DENIED,
   PAYKAN_ERROR_ALREADY_EXISTS,
@@ -418,14 +420,14 @@ enum {
   PAYKAN_ERROR_IO,
   PAYKAN_ERROR_END_OF_FILE,  // a read's, never an errno's
   PAYKAN_ERROR_OUT_OF_RANGE, // an index's, never an errno's
-  PAYKAN_ERROR_OTHER,
 };
 
-/// The ::error Code (its ordinal) of the C `errno` @p err; 0 is `Ok`, and
-/// an errno with no code of its own is `Other`.
+/// The ::error Code (its ordinal) of the C `errno` @p err; 0 and an errno
+/// with no code of its own are `Other`.
 int64_t Paykan_error_code(int64_t err);
-/// C's `strerror` text for @p err, as a fresh Str (owned +1), or for a value
-/// outside C's int, which strerror cannot take, `Unknown error <err>`.
+/// C's `strerror` text for @p err, as a fresh Str (owned +1), or for 0 and
+/// a value outside C's int, which strerror cannot take, `Unknown error
+/// <err>` on every platform.
 PaykanShared *Paykan_error_text(int64_t err);
 
 // -- Shared: strong and weak references to a PaykanObject

@@ -7,7 +7,10 @@ enum Shape { Named(s: Str), Empty }
 
 fn main() -> int {
   b = memory::Buffer<Shape>();
-  b.grow(1);
+  match b.grow(1) {
+    void { }
+    e: _ { io::println(e.message()); return 1; }
+  }
   io::println(b.at(0));
   return 0;
 }

@@ -677,7 +677,10 @@ instantiates the templates exactly as a source import's. The interchange
 text is the release's (its version is the release's, like every format), so
 reusing it ties `TMPL` to nothing a `.pkm` is not already tied to. A
 diagnostic inside an instantiated body names `file`, without the source
-line excerpt (§4.7).
+line excerpt (§4.7). Each type arm of a body ends with `(spelled STR)`, the
+arm's type as the module's source writes it (`err::Status`, `W<U>`), from
+before the renaming: the advice for an importer's instance spells the arm
+with it, so that it can be applied to the module's source.
 
 The design this replaced resolved every free name to a typed reference
 (below) and shared `IFACE`'s `STRS` and `TYPES` tables; the renaming of

@@ -16,12 +16,14 @@
 // value, and a tuple, a struct or a tagged union's first variant holding
 // one (the runtime's PaykanType_isUnset).
 //
-// What can go wrong is reported as ::error's errors, not a panic: memory
-// that is not there for new slots is `OutOfMemory` (the buffer unchanged),
-// an index past the end is `OutOfRange`, reading an unset slot is
-// `NotFound`, and shrinking by more than len() is `InvalidArgument`.  So a
-// buffer starts empty, `Buffer<T>()`, which allocates no slots, and grows by
-// grow(), reserve() or push(), each saying whether it could.  The
+// What can go wrong is raised as an ::error Status, not a panic: the
+// methods that can fail declare it (`-> ! err::Status`, `-> T !
+// err::Status`).  Memory that is not there for new slots is `OutOfMemory`
+// (the buffer unchanged), an index past the end is `OutOfRange`, reading an
+// unset slot is `NotFound`, and shrinking by more than len() is
+// `InvalidArgument`.  So a buffer starts empty, `Buffer<T>()`, which
+// allocates no slots, and grows by grow(), reserve() or push(), each
+// raising when it could not.  The
 // exceptions are at(), get() and pop(), for code that has checked its index
 // already: they panic on a bad index or an unset slot, as reading a
 // fixed-size array out of bounds does.  copy() is the checked read.
@@ -38,7 +40,6 @@
 // and `Buffer`'s `__data` is reachable only from its methods.
 
 import ::error as err;
-import ::result as res;
 
 native fn _panic(message: view Str) = "Paykan_panic_message";
 native fn _new<T>(n: unsigned) -> Obj = "PaykanBuffer_new";
@@ -56,11 +57,6 @@ native fn _reserve<T>(b: inout Obj, n: unsigned)
                       -> int = "PaykanBuffer_tryReserve";
 native fn _grow<T>(b: inout Obj, by: unsigned) -> int = "PaykanBuffer_tryGrow";
 native fn _shrink<T>(b: inout Obj, by: unsigned) = "PaykanBuffer_shrink";
-
-/// The error of a buffer operation that failed with @p code.
-fn _errorOf(code: err::Code) -> err::Status {
-  return err::Status(code, None);
-}
 
 struct Buffer<T> {
   __data: Obj;
@@ -80,45 +76,39 @@ impl Buffer<T> {
   // Store `v` in slot `i`, dropping the value there: `OutOfRange` past the
   // end (and `v` is dropped).  `v` moves in: the slot takes over what it
   // holds, and nothing is counted.
-  fn set(i: unsigned, v: T) -> err::Status {
+  fn set(i: unsigned, v: T) -> ! err::Status {
     if i >= _len<T>(self.__data) {
-      return _errorOf(err::Code::OutOfRange);
+      raise err::Status(err::Code::OutOfRange, None);
     }
     _set(self.__data, i, move v);
-    return err::none();
   }
 
   // Make the buffer at least `n` slots long: `OutOfMemory` when the slots
   // cannot be allocated.
-  fn reserve(n: unsigned) -> err::Status {
-    return err::fromErrno(_reserve<T>(self.__data, n));
+  fn reserve(n: unsigned) -> ! err::Status {
+    try err::check(_reserve<T>(self.__data, n));
   }
 
   // Add `by` new slots at the end: `OutOfMemory` when they cannot be
   // allocated.
-  fn grow(by: unsigned) -> err::Status {
-    return err::fromErrno(_grow<T>(self.__data, by));
+  fn grow(by: unsigned) -> ! err::Status {
+    try err::check(_grow<T>(self.__data, by));
   }
 
   // Drop the last `by` slots: `InvalidArgument` for more than len().
-  fn shrink(by: unsigned) -> err::Status {
+  fn shrink(by: unsigned) -> ! err::Status {
     if by > _len<T>(self.__data) {
-      return _errorOf(err::Code::InvalidArgument);
+      raise err::Status(err::Code::InvalidArgument, None);
     }
     _shrink<T>(self.__data, by);
-    return err::none();
   }
 
   // Append `v` in a new slot, a move as in set(): `OutOfMemory` when the
   // slot cannot be allocated (and `v` is dropped).
-  fn push(v: T) -> err::Status {
-    let errno = _grow<T>(self.__data, 1);
-    if errno != 0 {
-      return err::fromErrno(errno);
-    }
+  fn push(v: T) -> ! err::Status {
+    try err::check(_grow<T>(self.__data, 1));
     let last = _len<T>(self.__data) - 1;
     _set(self.__data, last, move v);
-    return err::none();
   }
 
   // Remove the last slot and return its value, which moves out with what
@@ -134,16 +124,15 @@ impl Buffer<T> {
   // Exchange slots `i` and `j`: `OutOfRange` when either is past the end,
   // `NotFound` when either was never set.  Each value moves to the other's
   // slot.
-  fn swap(i: unsigned, j: unsigned) -> err::Status {
+  fn swap(i: unsigned, j: unsigned) -> ! err::Status {
     let n = _len<T>(self.__data);
     if i >= n or j >= n {
-      return _errorOf(err::Code::OutOfRange);
+      raise err::Status(err::Code::OutOfRange, None);
     }
     if _isSet<T>(self.__data, i) == 0 or _isSet<T>(self.__data, j) == 0 {
-      return _errorOf(err::Code::NotFound);
+      raise err::Status(err::Code::NotFound, None);
     }
     _swap<T>(self.__data, i, j);
-    return err::none();
   }
 }
 
@@ -155,14 +144,14 @@ impl Buffer<T is Cloneable> {
 
   // A clone of slot `i`'s value, to keep: `OutOfRange` past the end,
   // `NotFound` for a slot never set.
-  view fn copy(i: unsigned) -> res::Result<T, err::Status> {
+  view fn copy(i: unsigned) -> T ! err::Status {
     if i >= _len<T>(self.__data) {
-      return res::fail(_errorOf(err::Code::OutOfRange));
+      raise err::Status(err::Code::OutOfRange, None);
     }
     if _isSet<T>(self.__data, i) == 0 {
-      return res::fail(_errorOf(err::Code::NotFound));
+      raise err::Status(err::Code::NotFound, None);
     }
-    return res::ok(_get<T>(self.__data, i).clone());
+    return _get<T>(self.__data, i).clone();
   }
 }
 

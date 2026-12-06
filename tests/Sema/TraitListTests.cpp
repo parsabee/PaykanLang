@@ -436,7 +436,7 @@ fn main() -> int {
   let e = Empty();
   match find(2) {
     v: int { return v; }
-    d: Denied { return d.twice(); }
+    ! d: Denied { return d.twice(); }
     _ { return 1; }
   }
 }

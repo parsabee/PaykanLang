@@ -22,6 +22,7 @@ The layout:
   before its `extn`, its `is` or a `&`.  A `&` that joins traits, in a
   header or a type parameter's bounds (`<T is A & B>`), has a space on
   each side.
+- An error arm's `!` has a space after it: `! e: NotFound {`.
 - A declaration or statement with a comment inside, or with a string
   literal split across lines (adjacent pieces, `"one "` then `"literal"` on
   the next line: docs/grammar.md), is kept as it was written.
@@ -467,6 +468,8 @@ def break_points(code):
             continue
         ahead = next(j for j in range(k + 1, len(toks)) if toks[j][2] != "ws")
         behind = next(j for j in range(k - 1, -1, -1) if toks[j][2] != "ws")
+        if prev[1] == "!" and all(t[2] == "ws" for t in toks[:behind]):
+            continue  # an error arm's mark stays with the arm
         if prev[1] in LAST_RESORT or prev[1] == ":" or \
                 behind in header_words and prev[1] == "extn":
             prio = 9
@@ -839,9 +842,33 @@ class Formatter:
         return self.flat_run(rest) if rest else ""
 
 
+def space_error_arms(toks, nodes):
+    """Give the `!` that marks an error arm (`! e: NotFound { }`), the first
+    token of an arm of a `match`'s block, one space after it."""
+    for n in nodes:
+        if not isinstance(n, Item):
+            continue
+        words = [i for p in n.parts if not isinstance(p, Block) for i in p
+                 if toks[i].kind != "com"]
+        is_match = bool(words) and toks[words[0]].text == "match"
+        for p in n.parts:
+            if not isinstance(p, Block):
+                continue
+            if is_match:
+                for arm in p.nodes:
+                    if isinstance(arm, Item) and \
+                            toks[arm.first].text == "!" and \
+                            arm.first + 1 < len(toks):
+                        after = toks[arm.first + 1]
+                        if after.nl == 0 and after.kind != "com":
+                            after.ws = " "
+            space_error_arms(toks, p.nodes)
+
+
 def fmt(text):
     toks = lex(text)
     nodes = Parser(toks).nodes(False)
+    space_error_arms(toks, nodes)
     lines = Formatter(toks).nodes(nodes, 0, "top")
     return "\n".join(l.rstrip() for l in lines) + "\n"
 

@@ -172,6 +172,9 @@ and two rules keep the template's meaning
 - **A call through a bound has the trait's signature.** With `S is Source` and `trait Source {
   view fn read() -> Str ! A | B; }`, `s.read()` is a `Str ! A | B` in every instance, also for
   an `S` whose `read()` declares fewer errors or none: its result converts to the trait's.
+  Only a value the template writes as `S` goes through the bound (`s` with `s: S`). A call on
+  a value written with its class (`g.read()` with `g: G`) has `G`'s own signature, also at
+  `S = G`.
 
 ### The archetype check
 
@@ -736,14 +739,15 @@ same<float>(1, 2.0);      // ok (1 promotes to float)
 A type parameter the arguments leave open is taken from the type the call's value flows
 into, when the function's result type names it: a declared variable, a parameter, a
 `return`, a field, an array element, the other side of `==` or `!=` or the other arm of a
-conditional expression (in either order: `res::ok(1) == r` and `r == res::ok(1)`), as for a
+conditional expression (in either order: `none() == s` and `s == none()`), as for a
 generic enum's variant ([Generic Enums](07-enums.md#generic-enums)). The arguments come
 first, and what they determine stays theirs:
 
 ```pkn
 fn none<T>() -> T? { return None; }
+fn paired<T, U>(x: T) -> (T, U?) { return (move x, None); }
 s: Str? = none();                       // T = Str, from the variable
-r: res::Result<int, err::Status> = res::ok(1);   // T = int from 1, E from the variable
+p: (int, Str?) = paired(1);             // T = int from 1, U = Str from the variable
 x = none();               // error: cannot infer type parameter 'T' of 'none' from the call arguments
 ```
 

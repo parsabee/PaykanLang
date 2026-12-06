@@ -334,6 +334,7 @@ ast::Type *Sema::checkLambda(ast::LambdaExpr *node) {
     for (size_t i = 0; i < node->getParams().size(); ++i) {
       const ast::Param &p = node->getParams()[i];
       CurrentScope->declare(p.getName(), paramTys[i]);
+      declareParamWritten(p);
       if (p.Mode != ast::ParamMode::Value)
         CurrentScope->Kinds[p.getName()] =
             p.Mode == ast::ParamMode::View ? VarKind::View : VarKind::Inout;
@@ -350,8 +351,19 @@ ast::Type *Sema::checkLambda(ast::LambdaExpr *node) {
       checkTasksAwaited(CurrentScope, nullptr, node->getLocation());
     FunctionScope = savedFunctionScope;
     TaskLocals = std::move(savedTasks);
-    if (bodyOk && inferred)
+    if (bodyOk && inferred) {
       retTy = inferredResult(node);
+      // What its one `return` writes, read here, in its scope (`fn(y: S)
+      // => y`): its result, for a call of it (Sema::valueWritten).
+      const std::vector<ast::Stmt *> &body = node->getBody()->getStatements();
+      const auto *r = body.size() == 1
+                          ? ast::dyn_cast<ast::ReturnStmt>(body.front())
+                          : nullptr;
+      if (inInstanceCode() && r && r->getReturnValue()) {
+        LambdaResultWritten[node] = valueWritten(r->getReturnValue());
+        forgetValuesWritten();
+      }
+    }
     if (!retTy)
       bodyOk = false;
     if (bodyOk && !returnsNoValue(retTy) &&

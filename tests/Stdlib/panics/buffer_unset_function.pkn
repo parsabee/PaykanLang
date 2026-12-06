@@ -4,8 +4,14 @@ import ::memory;
 
 fn main() -> int {
   b = memory::Buffer<() -> int>();
-  b.push(fn() => 1);
-  b.grow(1);
+  match b.push(fn() => 1) {
+    void { }
+    e: _ { io::println(e.message()); return 1; }
+  }
+  match b.grow(1) {
+    void { }
+    e: _ { io::println(e.message()); return 1; }
+  }
   io::println(b.at(1)());
   return 0;
 }

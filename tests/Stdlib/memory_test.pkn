@@ -5,26 +5,36 @@
 import ::io;
 import ::error as err;
 import ::memory as mem;
-import ::result as res;
 
-/// The name of @p e's code.
-fn code(e: view err::Status) -> Str {
-  return err::name(e.code);
+/// The name of the code of @p r's error, `Ok` when it did not fail.
+fn code(r: ! err::Status) -> Str {
+  match r {
+    void { return "Ok"; }
+    e: _ { return err::name(e.code); }
+  }
+}
+
+/// An operation @p r that does not fail here: it prints one that did.
+fn must(r: ! err::Status) {
+  match r {
+    void { }
+    e: _ { io::println("unexpected " + err::name(e.code)); }
+  }
 }
 
 /// The name of the code of @p r's error, `Ok` when it made a value.
-fn codeOf<T>(r: view res::Result<T, err::Status>) -> Str {
+fn codeOf<T>(r: view T ! err::Status) -> Str {
   match r {
-    v: Ok { return "Ok"; }
-    e: Err { return code(e.error); }
+    v: T { return "Ok"; }
+    e: _ { return err::name(e.code); }
   }
 }
 
 /// The text of @p r's value, or the name of its error's code.
-fn shown<T is Showable>(r: view res::Result<T, err::Status>) -> Str {
+fn shown<T is Showable>(r: view T ! err::Status) -> Str {
   match r {
-    v: Ok { return v.value.toString(); }
-    e: Err { return code(e.error); }
+    v: T { return v.toString(); }
+    e: _ { return err::name(e.code); }
   }
 }
 
@@ -32,21 +42,21 @@ fn main() -> int {
   n = mem::Buffer<int>();
   io::println(Str(n.len()) + " " + code(n.grow(3)) + " " + Str(n.len()));
   io::println(n.at(0) + n.get(2));
-  e = n.set(1, 7);
-  e = n.grow(2);
-  e = n.push(9);
+  must(n.set(1, 7));
+  must(n.grow(2));
+  must(n.push(9));
   io::println(Str(n.len()) + " " + Str(n.at(1)) + " " + Str(n.at(4)) + " "
       + Str(n.get(5)));
   io::println(shown(n.copy(5)));
-  e = n.swap(1, 5);
+  must(n.swap(1, 5));
   io::println(Str(n.get(1)) + Str(n.get(5)));
-  e = n.shrink(4);
-  e = n.reserve(3);
+  must(n.shrink(4));
+  must(n.reserve(3));
   io::println(Str(n.len()) + " " + Str(n.get(1)) + " " + Str(n.get(2)));
 
   // A borrow writes the buffer's own slots.
   alias: inout mem::Buffer<int> = n;
-  e = alias.set(0, 42);
+  must(alias.set(0, 42));
   io::println(n.get(0));
 
   // What goes wrong is an error, and the buffer is unchanged.
@@ -64,26 +74,26 @@ fn main() -> int {
   s = mem::Buffer<Str>();
   i: int = 0;
   while i < 100 {
-    e = s.push("s" + Str(i));
+    must(s.push("s" + Str(i)));
     i = i + 1;
   }
   kept = s.copy(42);
-  e = s.shrink(99);
+  must(s.shrink(99));
   io::println(Str(s.len()) + " " + s.at(0) + " " + shown(kept));
-  e = s.grow(1);
+  must(s.grow(1));
   io::println(codeOf(s.copy(1)) + " " + code(s.swap(0, 1)));
 
   opt = mem::Buffer<Str?>();
-  e = opt.grow(2);
-  e = opt.set(1, "here");
+  must(opt.grow(2));
+  must(opt.set(1, "here"));
   io::println(Str(opt.at(0) == None) + " " + Str(opt.get(1) == None) + " "
       + shown(opt.copy(1)));
   f = mem::Buffer<float>();
   b = mem::Buffer<bool>();
   c = mem::Buffer<char>();
-  e = f.grow(1);
-  e = b.grow(1);
-  e = c.grow(1);
+  must(f.grow(1));
+  must(b.grow(1));
+  must(c.grow(1));
   io::println(Str(f.get(0)) + " " + Str(b.get(0)) + " "
       + Str(int<char>(c.get(0))));
   return 0;

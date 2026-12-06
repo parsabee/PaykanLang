@@ -1909,9 +1909,27 @@ private:
       if (mode != ParamMode::Value && binding->empty())
         return fail(e, "an arm without a binding has no mode"), nullptr;
       CompoundStmt *body = ty ? block(f, "the arm's body") : nullptr;
+      // `! e: E { }` ends with `(error)` (docs/language/20-errors.md).
+      const SExpr *mark = body ? f.optionalList("error") : nullptr;
+      if (mark && !mark->Items.empty())
+        return fail(*mark, "(error) takes no fields"), nullptr;
+      // A template's arm in a `.pkm` ends with how its module writes the
+      // arm's type (`(spelled "err::Status")`, MatchArm::getSpelling); no
+      // frontend writes it.
+      const std::string *spelled = nullptr;
+      if (const SExpr *sl = body && From == Origin::Templates
+                                ? f.optionalList("spelled")
+                                : nullptr) {
+        Fields sf(*this, *sl);
+        spelled = sf.string("the arm's type as its module writes it");
+        if (!spelled || !sf.done())
+          return nullptr;
+      }
       if (body) {
         arm = Ctx.make<MatchArm>(loc, *binding, ty, body);
         arm->setMode(mode);
+        arm->setErrorMark(mark != nullptr);
+        arm->setSpelling(spelled);
       }
     } else if (e.Text == "value-arm") {
       // The check the grammar makes (docs/grammar.md): the pattern is a

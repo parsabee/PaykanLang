@@ -8,6 +8,7 @@
 #include "ASTContext.h"
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -30,6 +31,78 @@ struct WrittenTypeArgs {
 /// By type application of a copy: a GenericType, or the CallExpr or
 /// EnumValueExpr whose written type arguments they are.
 using WrittenTypeArgMap = std::unordered_map<const ASTNode *, WrittenTypeArgs>;
+
+/// A list of @p T shared by its copies until one of them changes it: a
+/// record of what a value writes holds the records of its parts, and a
+/// chain of values made of one another (`x2 = (move x1, 0)`) shares them
+/// instead of copying each one deeper.
+template <typename T> class SharedList {
+  std::shared_ptr<std::vector<T>> Items;
+  static const std::vector<T> &none() {
+    static const std::vector<T> empty;
+    return empty;
+  }
+  /// The list, this copy's own.
+  std::vector<T> &own() {
+    if (!Items)
+      Items = std::make_shared<std::vector<T>>();
+    else if (Items.use_count() > 1)
+      Items = std::make_shared<std::vector<T>>(*Items);
+    return *Items;
+  }
+
+public:
+  const std::vector<T> &items() const { return Items ? *Items : none(); }
+  size_t size() const { return items().size(); }
+  bool empty() const { return items().empty(); }
+  const T &operator[](size_t i) const { return items()[i]; }
+  T &operator[](size_t i) { return own()[i]; }
+  const T &front() const { return items().front(); }
+  typename std::vector<T>::const_iterator begin() const {
+    return items().begin();
+  }
+  typename std::vector<T>::const_iterator end() const { return items().end(); }
+  void push_back(T item) { own().push_back(std::move(item)); }
+  template <typename... Args> void emplace_back(Args &&...args) {
+    own().emplace_back(std::forward<Args>(args)...);
+  }
+};
+
+/// What the type annotation of a copy's declaration writes with the type
+/// parameters the substitutions that made it replace
+/// (ASTCloner::recordWrittenDecls): an instance reads by these which
+/// values its template writes as a type parameter, where the types
+/// themselves cannot say (`s: S` and `t: T` are the same type at `T = S`),
+/// so that a call goes through a bound only on those (Sema::typeIsParam).
+struct WrittenDecl {
+  /// The type parameter it is, a qualifier and an optional aside
+  /// (`t: view T?`): interned; null where it is none.
+  const std::string *Head = nullptr;
+  /// The same for the parts the annotation writes, a qualifier aside: a
+  /// tuple's elements (`p: (S, T)`), an array's element, alone
+  /// (`xs: T[]`, with Array set), a result's success, alone
+  /// (`r: S ! A`, with Result set), or a function's result, alone
+  /// (`f: fn(S) -> S`, with Function set).  None where it writes none: a
+  /// type parameter whose argument is a tuple has no parts.
+  SharedList<WrittenDecl> Parts;
+  bool Array = false;
+  bool Result = false;
+  bool Function = false;
+  /// The template a generic class or struct the annotation applies is
+  /// named by, as written (`b: Box<S>`: interned), its type arguments the
+  /// parts, one each; `Self` for `o: Self`, the class itself; null where
+  /// it is none.
+  const std::string *Class = nullptr;
+};
+/// By declaration of a copy: a parameter (its address in its function's or
+/// lambda's list), a VarDecl (a local or a field) or a MatchArm (its
+/// binding).  Also by a copy's LambdaExpr, its written result (as a
+/// function type's, Function set), and by a copy's CallExpr or
+/// MethodCallExpr, its written
+/// type arguments (`id<S>(s)`, `h.m<S>(s)`: one part each, no flag set),
+/// and by a copy's CallExpr's owner type arguments (their list's address),
+/// those (`Box<S>::make(s)`).
+using WrittenDeclMap = std::unordered_map<const void *, WrittenDecl>;
 
 // Clones a generic declaration into a concrete one.
 //
@@ -89,6 +162,11 @@ private:
   WrittenTypeArgMap *Written = nullptr;
   std::vector<const std::string *> WrittenParams;
   const std::string *WrittenCopy = nullptr;
+  /// Where recordWrittenDecls records (null: nowhere).
+  WrittenDeclMap *Decls = nullptr;
+  /// The names the records give the substitution's parameters, where they
+  /// are not their own (writeParamsAs).
+  std::unordered_map<std::string, const std::string *> WrittenAs;
 
   /// @p s interned in this context (a no-op for a name already there).
   const std::string &in(const std::string &s) { return Ctx.intern(s); }
@@ -97,6 +175,22 @@ private:
   Type *named(Type *ty, const std::string &name);
   /// The bits of the WrittenParams the type annotation @p ty names.
   uint64_t paramsNamed(const Type *ty) const;
+  /// What the annotation @p ty writes with the type parameters the
+  /// substitution replaces, and its parts.
+  WrittenDecl describe(const Type *ty);
+  /// Record what the annotation @p ty of the declaration @p orig writes,
+  /// for its copy @p copy (recordWrittenDecls).
+  void noteDecl(const void *copy, const void *orig, const Type *ty);
+  /// Record @p here, what the original @p orig of @p copy writes with this
+  /// substitution's parameters (noteDecl).
+  void noteWritten(const void *copy, const void *orig, WrittenDecl here);
+  /// Record what the written type arguments @p args of the call @p orig
+  /// write, one part each, for its copy @p copy (recordWrittenDecls).
+  void noteCallTypeArgs(const void *copy, const void *orig,
+                        const std::vector<Type *> &args);
+  /// The type parameter the annotation @p ty is, a qualifier and an
+  /// optional aside: null where it is none.
+  const std::string *headParam(const Type *ty);
   /// Record the written type arguments @p args of @p node, a type
   /// application of the copy.
   void noteTypeArgs(const ASTNode *node, const std::vector<Type *> &args,
@@ -114,6 +208,18 @@ public:
   void recordTypeArgs(WrittenTypeArgMap &out,
                       const std::vector<const std::string *> &params,
                       const std::string &copy);
+
+  /// Record in @p out, for each declaration of the copies made from now on
+  /// (a parameter, a local, a field, a match arm's binding), what its type
+  /// annotation writes with the type parameters the substitution replaces;
+  /// a copy of a copy keeps what its original's record says too.
+  void recordWrittenDecls(WrittenDeclMap &out) { Decls = &out; }
+  /// Record each of @p params, parameters the substitution replaces, as
+  /// the same of @p as, in order: an `impl` block names its type's
+  /// parameters by position, under any names (`impl P<Y, X>` of a
+  /// `class P<X, Y>`), and its records name them as the type does.
+  void writeParamsAs(const std::vector<const std::string *> &params,
+                     const std::vector<const std::string *> &as);
 
   /// Substitute type parameters inside @p ty.  Returns @p ty itself when
   /// nothing inside it changes.

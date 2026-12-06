@@ -1,28 +1,28 @@
 // ::error: what went wrong, as a value.
 //
 // A Status is a value, like a struct: a Code saying what went wrong,
-// from the standard set below, and a message, when there is more to say.  A
-// function of the standard library that can fail returns a
-// `Result<T, Status>` (::result): the value it made, or the Status saying why
-// it could not; one that makes no value returns just its Status, `none()`
-// when it did not fail.
+// from the standard set below, and a message, when there is more to say.  It
+// is an error (it implements Raisable): a function of the standard library
+// that can fail raises one, declaring it in its result, `-> T ! err::Status`,
+// or `-> ! err::Status` when it makes no value (docs/language/20-errors.md).
 //
 //   import ::io;
 //   import ::error as err;
 //   ...
 //   match io::open("notes.txt", "r") {
-//     f: Ok { ... f.value ... }
-//     e: Err { io::printerrln("cannot open notes.txt: " + e.error.message()); }
+//     f: io::File { ... f ... }
+//     ! e: err::Status { io::printerrln("cannot open notes.txt: " + e.message()); }
 //   }
 //
 // The codes are the language's standard set: a library or a program uses
-// them for its own errors too.  `none` makes no error, and `fromErrno` the
-// Status of a C library failure (Runtime.h, "Errors": the codes' order is the
-// runtime's); ::result's `fail` makes a Result that failed with a Status.
+// them for its own errors too.  `check`, `codeOf` and `textOf` turn a C
+// library failure's `errno` into a Status, its code and its text
+// (Runtime.h, "Errors": the codes' order is the runtime's).
 
-/// What went wrong.  `Ok` is no error.
+/// What went wrong.  `Other` comes first: it is the zero value, and the
+/// code of errno 0 and of an errno with no code of its own.
 enum Code {
-  Ok,               // no error
+  Other,            // any other error
   NotFound,         // there is no such file or entry
   PermissionDenied, // not allowed
   AlreadyExists,    // it exists already
@@ -42,7 +42,6 @@ enum Code {
   Io,               // a low-level input or output error
   EndOfFile,        // a read found nothing left
   OutOfRange,       // an index or a count past the end
-  Other,            // any other error
 }
 
 /// An error: what went wrong, and a message saying more, when there is one.
@@ -53,8 +52,6 @@ struct Status is Raisable {
 }
 
 impl Status {
-  /// Whether this is no error: its code is `Ok`.
-  view fn isOk() -> bool { return self.code == Code::Ok; }
   /// The message, or the code's name when there is none.
   view fn message() -> Str {
     match self.msg {
@@ -64,15 +61,10 @@ impl Status {
   }
 }
 
-/// No error.
-fn none() -> Status {
-  return Status(Code::Ok, None);
-}
-
 /// The name of @p code: "NotFound" for `Code::NotFound`.
 fn name(code: Code) -> Str {
   match code {
-    Ok { return "Ok"; }
+    Other { return "Other"; }
     NotFound { return "NotFound"; }
     PermissionDenied {
       return "PermissionDenied";
@@ -110,17 +102,26 @@ fn name(code: Code) -> Str {
     Io { return "Io"; }
     EndOfFile { return "EndOfFile"; }
     OutOfRange { return "OutOfRange"; }
-    Other { return "Other"; }
   }
 }
 
 native fn _code(errno: int) -> Code = "Paykan_error_code";
 native fn _text(errno: int) -> Str = "Paykan_error_text";
 
-/// The Status of a C library failure whose `errno` is @p errno: its code and
-/// C's `strerror` text (`Unknown error <errno>` for one outside C's int), or
-/// `none()` for 0.
-fn fromErrno(errno: int) -> Status {
-  if errno == 0 { return none(); }
-  return Status(_code(errno), _text(errno));
+/// Success when @p errno is 0; otherwise fails with its Status: the code
+/// `codeOf(errno)` and the text `textOf(errno)`.
+fn check(errno: int) -> ! Status {
+  if errno != 0 { raise Status(_code(errno), _text(errno)); }
+}
+
+/// The Code of the C `errno` @p errno: `Other` for 0 and for one with no
+/// code of its own.
+fn codeOf(errno: int) -> Code {
+  return _code(errno);
+}
+
+/// C's `strerror` text for @p errno: `Unknown error <errno>` for 0 and for
+/// one outside C's int, on every platform.
+fn textOf(errno: int) -> Str {
+  return _text(errno);
 }

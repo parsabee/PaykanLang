@@ -4092,9 +4092,11 @@ TEST(Pkm, AStandInNamedLikeAFunctionLeavesTheFunction) {
   fs::path dir = fs::temp_directory_path() /
                  ("pkm_standin_fn_" + std::to_string(getpid()));
   fs::remove_all(dir);
+  writeFile(dir / "lib" / "result.pkn",
+            "enum Result<T, E> { Ok(value: T), Err(error: E) }\n");
   writeFile(
       dir / "lib" / "fns.pkn",
-      "import ::result as res;\n"
+      "import lib::result as res;\n"
       "fn Result<T, E>(x: T, e: E) -> T { return x; }\n"
       "fn other<T is Copyable & ValueType, U>(r: view res::Result<T, int>, "
       "u: U) -> U { return u; }\n"
@@ -4115,7 +4117,7 @@ TEST(Pkm, AStandInNamedLikeAFunctionLeavesTheFunction) {
   EXPECT_FALSE(contains(all.out, "%::")) << all.out;
   EXPECT_FALSE(contains(all.out, "%Result")) << all.out;
   writeFile(dir / "main.pkn",
-            "import ::result as res;\n"
+            "import lib::result as res;\n"
             "import lib::fns;\n"
             "fn main() -> int {\n"
             "  let r = res::Result<int, int>::Ok(40);\n"
@@ -4350,8 +4352,7 @@ TEST(Pkm, StandardLibraryIsPkmFilesOnly) {
                " --verbose --no-module-cache main.pkn");
   EXPECT_EQ(r.exitCode, 2) << r.out;
   EXPECT_TRUE(contains(r.out, "b\n")) << r.out;
-  for (const char *m :
-       {"::io", "::error", "::result", "::memory", "::collections"})
+  for (const char *m : {"::io", "::error", "::memory", "::collections"})
     EXPECT_TRUE(contains(r.out, std::string("module ") + m + ": prebuilt "))
         << m << "\n"
         << r.out;
@@ -6328,19 +6329,19 @@ TEST(Pkm, ErrorResultsAcrossModules) {
             "  for k in 0..3 {\n"
             "    match use(k) {\n"
             "      n: int { io::println(\"value \" + Str(n)); }\n"
-            "      e: files::NotFound { io::println(e.message()); }\n"
+            "      ! e: files::NotFound { io::println(e.message()); }\n"
             "      e: _ { io::println(\"other \" + e.message()); }\n"
             "    }\n  }\n"
             "  match use(9) { n: int { } e: _ { io::println(e.message()); } }\n"
             "  match files::nested(0) {\n"
             "    r: int ! files::Denied { match r { n: int { "
-            "io::println(\"nested \" + Str(n)); } e: files::Denied { } } }\n"
-            "    e: files::NotFound { }\n  }\n"
-            "  match files::check(True) { void { } e: files::Denied { "
+            "io::println(\"nested \" + Str(n)); } ! e: files::Denied { } } }\n"
+            "    ! e: files::NotFound { }\n  }\n"
+            "  match files::check(True) { void { } ! e: files::Denied { "
             "io::println(\"checked\"); } }\n"
             "  match files::first(\"s\", 1) {\n"
             "    s: Str { }\n"
-            "    e: files::FileErrors { io::println(\"first \" + "
+            "    ! e: files::FileErrors { io::println(\"first \" + "
             "e.message()); }\n  }\n"
             "  io::println(named(files::Denied()));\n"
             "  return 0;\n}\n");
@@ -6376,6 +6377,178 @@ TEST(Pkm, ErrorResultsAcrossModules) {
   fs::remove_all(dir / ".paykan_cache");
   const std::string pre = runs("--verbose", "prebuilt");
   EXPECT_TRUE(contains(pre, "module files: prebuilt files.pkm usable")) << pre;
+  fs::remove_all(dir);
+}
+
+// A template with an error arm (`! e: E { }`) travels in its module file
+// with its mark: from the source, the cache and prebuilt, an importer's
+// instances take the side each arm is written with, also where `T` makes
+// the value's type an error (docs/language/20-errors.md, "Generic code").
+TEST(Pkm, ErrorArmsReachAnImporter) {
+  REQUIRE_BACKEND();
+  const fs::path dir =
+      fs::temp_directory_path() / ("pkm_arms_" + std::to_string(getpid()));
+  fs::remove_all(dir);
+  writeFile(dir / "holds.pkn",
+            "class Failed is Raisable { n: int; }\n"
+            "impl Failed {\n"
+            "  view fn message() -> Str => \"failed \" + Str(self.n);\n}\n"
+            "fn make(k: int) -> Failed ! Failed {\n"
+            "  if k == 1 { raise Failed(1); }\n"
+            "  return Failed(0);\n}\n"
+            "fn side<T>(r: T ! Failed) -> Str {\n"
+            "  match r {\n"
+            "    v: T { return \"value\"; }\n"
+            "    ! e: Failed { return e.message(); }\n  }\n}\n"
+            "fn marked<T>(r: T ! Failed) -> Str {\n"
+            "  match r {\n"
+            "    ! e: Failed { return \"marked \" + e.message(); }\n"
+            "    _ { return \"value\"; }\n  }\n}\n"
+            "fn both(r: Failed ! Failed) -> Str {\n"
+            "  match r {\n"
+            "    f: Failed { return \"value\"; }\n"
+            "    ! e: Failed { return \"both \" + e.message(); }\n  }\n}\n"
+            "fn made<T>(x: T, k: int) -> Str {\n"
+            "  match make(k) {\n"
+            "    f: Failed { return \"value\"; }\n"
+            "    e: _ { return \"rest \" + e.message(); }\n  }\n}\n");
+  writeFile(dir / "main.pkn",
+            "import ::io;\nimport holds;\n"
+            "fn mine<T>(x: T, k: int) -> Str {\n"
+            "  match holds::make(k) {\n"
+            "    f: holds::Failed { return \"value\"; }\n"
+            "    e: _ { return \"rest \" + e.message(); }\n  }\n}\n"
+            "fn main() -> int {\n"
+            "  for k in 0..2 {\n"
+            "    io::println(holds::side(holds::make(k)) + \", \" +\n"
+            "                holds::marked(holds::make(k)) + \", \" +\n"
+            "                holds::both(holds::make(k)));\n"
+            "  }\n"
+            "  io::println(holds::side<int>(1) + \", \" + "
+            "holds::marked<int>(2));\n"
+            "  io::println(holds::made(1, 0) + \", \" +\n"
+            "              holds::made(holds::Failed(5), 1) + \", \" +\n"
+            "              mine(1, 0) + \", \" + mine(holds::Failed(5), 1));\n"
+            "  return 0;\n}\n");
+  // A call of the module's function is written as it is, in the module's
+  // template and in the importer's: the value, at `T = Failed` too.
+  const char *kOutput = "value, value, value\n"
+                        "failed 1, marked failed 1, both failed 1\n"
+                        "value, value\n"
+                        "value, rest failed 1, value, rest failed 1\n";
+  auto paykan = [&](const std::string &args) {
+    return run("cd " + dir.string() + " && " + paykanCmd() + " " + args);
+  };
+  auto runs = [&](const std::string &flags, const std::string &how) {
+    auto r = paykan(flags + " --track-heap main.pkn");
+    EXPECT_EQ(r.exitCode, 0) << how << ":\n" << r.out;
+    EXPECT_TRUE(contains(r.out, kOutput)) << how << ":\n" << r.out;
+    EXPECT_TRUE(contains(r.out, "live blocks       : 0")) << how << ":\n"
+                                                          << r.out;
+    return r.out;
+  };
+  runs("", "source");
+  const std::string warm = runs("--verbose", "cache");
+  EXPECT_TRUE(contains(warm, "module holds: cache ")) << warm;
+  // The templates' text carries the two marks the module wrote in them.
+  auto dump = paykan("pkm dump --section=tmpl .paykan_cache/holds.pkm");
+  size_t marks = 0;
+  for (size_t at = dump.out.find("(error)"); at != std::string::npos;
+       at = dump.out.find("(error)", at + 1))
+    ++marks;
+  EXPECT_EQ(marks, 2u) << dump.out;
+  ASSERT_EQ(paykan("--emit-pkm holds.pkn").exitCode, 0);
+  fs::remove(dir / "holds.pkn");
+  fs::remove_all(dir / ".paykan_cache");
+  const std::string pre = runs("--verbose", "prebuilt");
+  EXPECT_TRUE(contains(pre, "module holds: prebuilt holds.pkm usable")) << pre;
+  fs::remove_all(dir);
+}
+
+// The advice for an unmarked error arm in an importer's instance of a
+// module's template spells the arm as the module writes it, from the
+// source and prebuilt (the arm's `(spelled ...)` in the templates' text): its
+// own alias (`err::Status`), its own names bare
+// (`Failed`, in a class's and a struct's method too) and a type built from
+// a parameter as written (`W<U>`, not the importer's `W<Mine>`).  Applied
+// to the module, the advice compiles in the module's instances and the
+// importer's.
+TEST(Pkm, AnImportersAdviceSpellsAnArmAsItsModuleWritesIt) {
+  REQUIRE_BACKEND();
+  const fs::path dir =
+      fs::temp_directory_path() / ("pkm_spelled_" + std::to_string(getpid()));
+  fs::remove_all(dir);
+  auto holds = [](const std::string &mark, const std::string &use) {
+    return "import ::error as err;\n"
+           "class Failed is Raisable;\n"
+           "impl Failed { view fn message() -> Str => \"failed\"; }\n"
+           "class W<X> is Raisable;\n"
+           "impl W<X> { view fn message() -> Str => \"w\"; }\n"
+           "fn st<T>(r: T ! err::Status) -> int {\n"
+           "  match r { v: T { return 0; } " +
+           mark + "e: err::Status { return 1; } }\n}\n" +
+           "fn ww<U>(r: int ! W<U>) -> int {\n"
+           "  match r { n: int { return n; } " +
+           mark + "x: W<U> { return 1; } }\n}\n" +
+           "class H<T> { r: T ! Failed; }\n"
+           "impl H<T> {\n"
+           "  fn __init__(r: T ! Failed) { self.r = move r; }\n"
+           "  view fn k() -> int {\n"
+           "    match self.r { v: T { return 0; } " +
+           mark + "e: Failed { return 1; } }\n  }\n}\n" +
+           "struct SH<T> { r: T ! Failed; }\n"
+           "impl SH<T> {\n"
+           "  view fn k() -> int {\n"
+           "    match self.r { v: T { return 0; } " +
+           mark + "e: Failed { return 1; } }\n  }\n}\n" + use;
+  };
+  writeFile(dir / "holds.pkn", holds("", ""));
+  writeFile(dir / "main.pkn",
+            "import holds;\n"
+            "class Mine is Raisable;\n"
+            "impl Mine { view fn message() -> Str => \"mine\"; }\n"
+            "fn main() -> int {\n"
+            "  r: int ! holds::W<Mine> = 2;\n"
+            "  return holds::st<int>(1) + holds::ww<Mine>(move r) +\n"
+            "         holds::H<int>(3).k() + holds::SH<int>(4).k();\n}\n");
+  auto paykan = [&](const std::string &args) {
+    return run("cd " + dir.string() + " && " + paykanCmd() + " " + args +
+               " 2>&1");
+  };
+  auto advised = [&](const std::string &flags, const std::string &how) {
+    auto r = paykan(flags + " --check-only main.pkn");
+    EXPECT_NE(r.exitCode, 0) << how;
+    for (const char *want :
+         {"holds.pkn:7:32: error: 'Status' is an error of 'int ! Status', "
+          "and an error arm starts with '!': write '! e: err::Status'",
+          "holds.pkn:10:34: error: 'W<Mine>' is an error of 'int ! W<Mine>', "
+          "and an error arm starts with '!': write '! x: W<U>'",
+          "holds.pkn:16:39: error: 'Failed' is an error of 'int ! Failed', "
+          "and an error arm starts with '!': write '! e: Failed'",
+          "holds.pkn:22:39: error: 'Failed' is an error of 'int ! Failed', "
+          "and an error arm starts with '!': write '! e: Failed'"})
+      EXPECT_TRUE(contains(r.out, want)) << how << ": " << want << "\n"
+                                         << r.out;
+    return r.out;
+  };
+  advised("", "source");
+  ASSERT_EQ(paykan("--emit-pkm holds.pkn").exitCode, 0);
+  auto dump = paykan("pkm dump --section=tmpl holds.pkm");
+  EXPECT_TRUE(contains(dump.out, "(spelled \"err::Status\")")) << dump.out;
+  EXPECT_TRUE(contains(dump.out, "(spelled \"W<U>\")")) << dump.out;
+  fs::remove(dir / "holds.pkn");
+  fs::remove_all(dir / ".paykan_cache");
+  const std::string pre = advised("--verbose", "prebuilt");
+  EXPECT_TRUE(contains(pre, "module holds: prebuilt holds.pkm usable")) << pre;
+  fs::remove(dir / "holds.pkm");
+  // The advice applied: the module's own instances compile too.
+  writeFile(dir / "holds.pkn",
+            holds("! ", "fn use() -> int {\n"
+                        "  s: int ! W<Str> = 5;\n"
+                        "  return st<Str>(\"s\") + ww<Str>(move s) +\n"
+                        "         H<int>(1).k() + SH<Str>(\"t\").k();\n}\n"));
+  auto r = paykan("main.pkn");
+  EXPECT_EQ(r.exitCode, 2) << r.out;
   fs::remove_all(dir);
 }
 
@@ -6447,7 +6620,7 @@ TEST(Pkm, TraitListsReachAnImporter) {
       "Str(shapes::Color::Green));\n"
       "  match shapes::find(0) {\n"
       "    v: int { io::println(Str(v)); }\n"
-      "    e: shapes::NotFound { io::println(e.message()); }\n"
+      "    ! e: shapes::NotFound { io::println(e.message()); }\n"
       "  }\n"
       "  return 0;\n}\n");
   writeFile(dir / "bad.pkn", "import shapes;\n"

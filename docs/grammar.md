@@ -691,15 +691,29 @@ destructureTargets ::= destructureTarget ( "," destructureTarget )+
 destructureTarget  ::= IDENT | IDENT ":" typeAnnotation | "_"
 
 matchStmt ::= "match" expression "{" matchArm+ "}"
-matchArm  ::= typeAnnotation block
-            | IDENT ":" ( "view" | "inout" )? typeAnnotation block
+matchArm  ::= "!"? typeArm                     -- "!": an error arm
             | IDENT ":" "_" block                -- binds what the arms above leave
             | literal block
             | "-" ( INT | FLOAT ) block          -- a negative number
             | "_" block
+typeArm   ::= typeAnnotation block
+            | IDENT ":" ( "view" | "inout" )? typeAnnotation block
 literal   ::= INT | FLOAT | BOOL | CHAR | stringLiteral | NONE
 stringLiteral ::= STRING+                  -- adjacent pieces, joined (§1)
 ```
+
+- `!` before a type arm marks an **error arm** (`! e: NotFound { }`), which
+  takes an error of a result, never its value ([Matching a
+  result](language/20-errors.md#matching-a-result-result-mode)); every
+  error arm of a result starts with it, and an arm without it takes the
+  value; on any other subject, an error set's value included, no arm
+  takes it (Sema's rules).  It goes
+  on a type arm only, once: `! ! e: A` is `an error arm takes one '!':
+  drop the second '!'`, at the second `!`; `! _` (and `! e: _`) is `'_'
+  takes what the arms above leave, error or not: drop the '!'`, and `! 3`
+  is `'!' marks an arm that names an error type, not a literal pattern:
+  drop the '!'`, each at the `!`.  The arm is then read as if unmarked.
+  The arm starts at its `!`.  Whether the subject has errors is Sema's.
 
 - `;` on its own is an empty statement and produces no AST node.
 - `raise e;` ([Errors](language/20-errors.md)) leaves the

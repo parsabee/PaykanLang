@@ -1052,7 +1052,7 @@ copied.
 a `Status` that has no message, say), distinguished with `match` (see
 [Optionals](12-optionals.md#unwrapping-with-match)). It allocates nothing, and there is
 nothing to retain, release or destroy. A read like `readln` at end of input
-holds no `None`: it returns an `Err` whose code is `EndOfFile`
+holds no `None`: it raises an `err::Status` whose code is `EndOfFile`
 ([End of file](../stdlib/io.md#end-of-file-failed-reads-and-buffering)).
 
 ### Optional types

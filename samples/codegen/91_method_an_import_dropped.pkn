@@ -11,17 +11,25 @@
 // expect-stdout: 3 b x 4
 import ::io;
 import ::collections as cl;
+import ::error as err;
 import ::memory as mem;
+
+fn fill(b: inout mem::Buffer<Str>) -> ! err::Status {
+  try b.grow(2);
+  try b.set(1, cl::substring("abc", 1, 2));
+  try b.reserve(3);
+  try b.set(2, "x");
+}
 
 fn main() -> int {
   b = mem::Buffer<Str>();
-  b.grow(2);
-  b.set(1, cl::substring("abc", 1, 2));
-  b.reserve(3);
-  b.set(2, "x");
+  match fill(b) {
+    void { }
+    e: _ { io::print(e.message()); }
+  }
   match b.copy(1) {
-    s: Ok { io::print(Str(b.len()) + " " + s.value + " " + b.at(2)); }
-    Err { io::print("unset"); }
+    s: Str { io::print(Str(b.len()) + " " + s + " " + b.at(2)); }
+    _ { io::print("unset"); }
   }
   let words = cl::split("a b c d", " ");
   io::println(" " + Str(words.len()));

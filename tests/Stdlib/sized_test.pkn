@@ -53,10 +53,10 @@ fn main() -> int {
 
   // Buffer<u16>: slots of sized values, zero when new.
   buf = memory::Buffer<u16>();
-  e = buf.grow(2);
-  e = buf.set(0, 65535);
-  e = buf.set(1, buf.get(0) + 2);            // 1
-  e = buf.push(9);
+  match buf.grow(2) { _ { } }
+  match buf.set(0, 65535) { _ { } }
+  match buf.set(1, buf.get(0) + 2) { _ { } }  // 1
+  match buf.push(9) { _ { } }
   io::println(Str(buf.get(0)) + " " + Str(buf.get(1)) + " " + Str(buf.get(2))
       + " " + Str(buf.len()));
 

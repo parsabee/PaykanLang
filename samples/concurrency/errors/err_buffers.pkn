@@ -5,11 +5,11 @@ import ::memory as mem;
 
 fn main() -> int {
   ys = mem::Buffer<float>();
-  let g = ys.grow(16);
+  match ys.grow(16) { _ { } }
   parallel for i in 0..16 {
-    let a = ys.set(unsigned(i + 1), 1.0);        // error: written at an index other than the loop's variable
-    let b = ys.reserve(32);                      // error: reserve could move its storage
-    let c = ys.set(unsigned(i), 2.0);            // fine
+    match ys.set(unsigned(i + 1), 1.0) { _ { } } // error: written at an index other than the loop's variable
+    match ys.reserve(32) { _ { } }               // error: reserve could move its storage
+    match ys.set(unsigned(i), 2.0) { _ { } }     // fine
   }
   return 0;
 }
