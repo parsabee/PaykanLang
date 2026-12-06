@@ -2005,12 +2005,18 @@ std::optional<ast::WrittenDecl> Sema::writtenPart(const ast::Expr *e,
     e = inner;
   }
   const auto *id = ast::dyn_cast<ast::Identifier>(e);
-  if (!id)
-    return std::nullopt;
-  const ast::WrittenDecl *w = nullptr;
+  // A part of a value that is not a variable (`(move s, 0).0`,
+  // `Bx(move s).v`, `id(move p).0`): by what that value writes.
+  std::optional<ast::WrittenDecl> root;
+  if (!id) {
+    if (links.empty())
+      return std::nullopt;
+    root = valueWritten(e);
+  }
+  const ast::WrittenDecl *w = root ? &*root : nullptr;
   // A field's record read with its receiver's type arguments.
   std::optional<ast::WrittenDecl> held;
-  if (id->getName() != names::kSelf)
+  if (id && id->getName() != names::kSelf)
     w = varWritten(id->getName());
   for (auto at = links.rbegin(); at != links.rend(); ++at) {
     if (const auto *m = ast::dyn_cast<ast::MemberAccessExpr>(*at)) {
@@ -2018,7 +2024,7 @@ std::optional<ast::WrittenDecl> Sema::writtenPart(const ast::Expr *e,
       // with `b: Box<T>`, `Box(move t)`), not a type argument's (`t.r`
       // with `t: T`).
       const bool first = at == links.rbegin();
-      if (!(first ? headWritten(id) || (w && w->Class) : w && !w->Head))
+      if (!(first ? (id && headWritten(id)) || (w && w->Class) : w && !w->Head))
         return std::nullopt;
       auto f = FieldWritten.find(ownerOf(m->getReceiver()) + "." +
                                  m->getFieldName());
@@ -2027,7 +2033,7 @@ std::optional<ast::WrittenDecl> Sema::writtenPart(const ast::Expr *e,
       // The field's record writes its class's parameters: `self`'s are
       // the template's own, another value's its type arguments as written
       // (`b.t` with `b: Box<S>` is an `S`), none where those are unknown.
-      const bool own = first && id->getName() == names::kSelf;
+      const bool own = first && id && id->getName() == names::kSelf;
       if (own || (w && w->Class && *w->Class == names::kSelfType)) {
         w = &f->second;
         continue;
@@ -2172,8 +2178,14 @@ void bindWritten(const ast::Type *ty, const ast::WrittenDecl &w,
   const ast::Type *part = nullptr;
   bool fits = false;
   if (const auto *ft = ty ? ast::dyn_cast<ast::FallibleType>(ty) : nullptr) {
+    // A value given for a result is its success (`pass(wrap(move s))` in
+    // a `try`, which covers `wrap(move s)`: an `S`, given for `U ! A`).
+    if (!w.Result) {
+      bindWritten(ft->getSuccessType(), w, params, out);
+      return;
+    }
     part = ft->getSuccessType();
-    fits = w.Result;
+    fits = true;
   } else if (const auto *at =
                  ty ? ast::dyn_cast<ast::ArrayType>(ty) : nullptr) {
     part = at->getElementType();
@@ -2453,6 +2465,22 @@ ast::WrittenDecl Sema::methodCallWritten(const ast::MethodCallExpr *m) const {
       tmpl ? templateMethod(tmpl, method, params) : nullptr;
   if (!fd || !params || !fd->getTypeParams().empty())
     return {};
+  // One written `-> Self` (`view fn me() -> view Self`) makes what its
+  // receiver is: `self`'s class, or a value's as its record writes it.
+  const ast::Type *result = unqualified(fd->getReturnType());
+  if (const auto *ct = result ? ast::dyn_cast<ast::ClassType>(result) : nullptr;
+      ct && ct->getName() == names::kSelfType) {
+    const auto *recv =
+        ast::dyn_cast<ast::Identifier>(unmoved(m->getReceiver()));
+    if (recv && recv->getName() == names::kSelf) {
+      static const std::string self(names::kSelfType);
+      ast::WrittenDecl w;
+      w.Class = &self;
+      return w;
+    }
+    ast::WrittenDecl w = valueWritten(m->getReceiver());
+    return w.Class ? w : ast::WrittenDecl{};
+  }
   const std::optional<std::vector<ast::WrittenDecl>> args =
       receiverArgs(m->getReceiver());
   return genericCallWritten(fd, m, m->getArguments(), params,
@@ -2571,15 +2599,24 @@ ast::WrittenDecl Sema::valueWrittenNow(const ast::Expr *e) const {
     return fn && fn->Function && fn->Parts.size() == 1 ? fn->Parts.front()
                                                        : ast::WrittenDecl{};
   };
+  // A call a `try` covers is its success (`try wrap(move s).read()`, whose
+  // receiver is the success of `wrap(move s)`): its type is no result.
+  auto covered = [&](ast::WrittenDecl rec) {
+    const ast::Type *ty = unqualified(lit->getResolvedType());
+    if (rec.Result && rec.Parts.size() == 1 && ty &&
+        !ast::isa<ast::FallibleType>(ty))
+      return rec.Parts.front();
+    return rec;
+  };
   if (const auto *c = ast::dyn_cast<ast::CallExpr>(lit))
-    return c->calleeIsValue() ? resultOf(varWritten(c->getCalleeName()))
-                              : templateCallWritten(c);
+    return covered(c->calleeIsValue() ? resultOf(varWritten(c->getCalleeName()))
+                                      : templateCallWritten(c));
   if (const auto *c = ast::dyn_cast<ast::CallValueExpr>(lit)) {
     const ast::WrittenDecl fn = valueWritten(c->getCallee());
-    return resultOf(&fn);
+    return covered(resultOf(&fn));
   }
   if (const auto *m = ast::dyn_cast<ast::MethodCallExpr>(lit))
-    return methodCallWritten(m);
+    return covered(methodCallWritten(m));
   if (const auto *l = ast::dyn_cast<ast::LambdaExpr>(lit)) {
     if (const ast::WrittenDecl *fn = writtenDecl(l))
       return *fn;
@@ -2590,10 +2627,13 @@ ast::WrittenDecl Sema::valueWrittenNow(const ast::Expr *e) const {
     }
     return w;
   }
-  // `try r`: the success of what `r` writes (`S` of an `r: S ! A`).
+  // `try r`: the success of what `r` writes (`S` of an `r: S ! A`); a
+  // call it covers is its success already.
   if (const auto *t = ast::dyn_cast<ast::TryExpr>(lit)) {
     const ast::WrittenDecl r = valueWritten(t->getOperand());
-    return r.Result && r.Parts.size() == 1 ? r.Parts.front() : w;
+    if (r.Result && r.Parts.size() == 1)
+      return r.Parts.front();
+    return detail::isCallish(unmoved(t->getOperand())) ? r : w;
   }
   // A conditional: what both branches write alike, or their one type
   // parameter.

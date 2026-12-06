@@ -2599,7 +2599,9 @@ TEST(ErrorResultCodeGen, MoreFormsCallThroughTheBound) {
   // of a constructor's result inferred through a block whose names are
   // shifted, and `clone()` under a block's own bound.  A method's result
   // written `T` on a `Bk(G())`, whose type arguments are not known, has
-  // `G`'s own `Str ! A`.
+  // `G`'s own `Str ! A`.  A part taken in place of a value that is no
+  // variable, and the success of a call a `try` covers, as a receiver,
+  // have the trait's.
   EXPECT_EQ(run(R"pkn(trait Source { view fn read(k: int) -> Str ! A | Base; }
 class G;
 impl Source for G {
@@ -2648,17 +2650,47 @@ fn unknown<S is Source>(s: S, k: int) -> Str {
   b = Bk(G());
   return narrow(b.pick(move s).read(k));
 }
+trait Dup { view fn dup() -> Self; }
+impl Dup for G { view fn dup() -> G { return G(); } }
+fn id<U>(u: U) -> U { return move u; }
+fn wrap<U>(u: U) -> U ! A { return move u; }
+class Bm<T> { v: T; }
+impl Bm<T> {
+  fn __init__(v: T) { self.v = move v; }
+  view fn me() -> view Self { return self; }
+  view fn get() -> view T { return self.v; }
+}
+fn inplace<S is Source>(s1: S, s2: S, s3: S, s4: S, s5: S, b: Bm<(S, int)>,
+                        k: int) -> Str {
+  out = wide((move s1, 0).0.read(k)) + ", " + wide([move s2][0].read(k));
+  out = out + ", " + wide(id((move s3, 1)).0.read(k));
+  out = out + ", " + wide(Bm(move s4).v.read(k));
+  a = Bm(move s5);
+  return out + ", " + wide(a.me().v.read(k)) + ", " + wide(b.get().0.read(k));
+}
+fn covered<S is Source & Dup>(s: S, k: int) -> Str ! A {
+  c = try wrap(move s).dup();
+  return wide(c.read(k));
+}
 fn main() -> int {
   for k in 0..2 {
-    io::println(Bx(G()).r1(G(), k) + ", " + Bx(G()).r2(k) + ", " +
-                shifted(G(), G(), k) + ", " + unknown(G(), k));
+    line = Bx(G()).r1(G(), k) + ", " + Bx(G()).r2(k) + ", " +
+           shifted(G(), G(), k) + ", " + unknown(G(), k) + ", " +
+           inplace(G(), G(), G(), G(), G(), Bm((G(), 0)), k);
+    match covered(G(), k) {
+      v: Str { line = line + ", " + v; }
+      ! e: A { line = line + ", A"; }
+    }
+    io::println(line);
   }
   return 0;
 }
 )pkn",
                 "more forms through a bound"),
+            "value g, value g, value g, value g, value g, value g, value g, "
             "value g, value g, value g, value g, value g\n"
-            "wide A, wide A, wide A, wide A, own A\n");
+            "wide A, wide A, wide A, wide A, own A, wide A, wide A, wide A, "
+            "wide A, wide A, wide A, wide A\n");
 }
 
 TEST(ErrorResultCodeGen, AnErrorMovedOutOfAMatchOrATupleIsRaised) {

@@ -1058,13 +1058,18 @@ template writes means the same in every instance:
     result, `fn id<U>(u: U) => u;`), a generic method's or a generic `static fn`'s, a
     lambda's or a function value's result written `S` or inferred from one
     (`f = fn(y: S) -> S { ... }; f(move s)`), the success of a `try` of a result written
-    `S ! A` (`x = try move r;`), a requirement's result written `Self` (`s.dup()` with
+    `S ! A` (`x = try move r;`, and a call's the `try` covers, as a receiver:
+    `try wrap(move s).dup()`), a requirement's result written `Self` (`s.dup()` with
     `S is Dup`), and `s.clone()` with `S is Cloneable` (or an `impl` block's
     `T is Cloneable`);
   - a field of a generic class's or struct's value, or a method's result, that the class
     writes with its parameter, where the value's type argument is written `S`: `b.v` and
     `b.get()` with `b: Box<S>` or `b = Box(move s)` (`class Box<T> { v: T; }`,
-    `view fn get() -> view T`), `xs.at(0)` with `xs: cl::List<S>`.
+    `view fn get() -> view T`), `xs.at(0)` with `xs: cl::List<S>`, and a method's result
+    written `Self` (`b.me().v` with `view fn me() -> view Self`);
+  - a part of any of these taken in place, of a value that is no variable: `(move s, 0).0`,
+    `[move s][0]`, `id((move s, 0)).0`, `Box(move s).v`, `b.get().0` with
+    `b: Box<(S, int)>`.
 
   A call on any other value has its own method's signature, as in the template, also where
   its class is the type argument: with `g: G` and `G`'s `view fn read() -> Str ! A`,

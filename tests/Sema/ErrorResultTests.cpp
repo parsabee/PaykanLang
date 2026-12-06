@@ -2924,11 +2924,15 @@ TEST(ErrorResult, ACallGoesThroughABoundOnTheValuesOfMoreForms) {
   // position under any names (`impl P2<Y, X>` of a `class P2<X, Y>`, its
   // `Y` the class's `X`, bounded by `Source`, never by `Source2`), and the
   // field of a constructor's result inferred through such a block;
-  // `clone()` under a block's own bound (`impl Bx<T is Cloneable>`).
-  // And one it does not (`narrow`: `G`'s own `Str ! A`): a method's
-  // result written with its class's parameter, on a value whose type
-  // arguments are not known (`Bk(G())`), never what an argument makes of
-  // it.
+  // `clone()` under a block's own bound (`impl Bx<T is Cloneable>`); a
+  // part taken in place of a value that is no variable (`(move s1, 0).0`,
+  // `[move s2][0]`, a template's result, a constructor's, a method's
+  // result written `T` or `Self`); the success of a call a `try` covers,
+  // as a receiver (`try wrap(move s).dup()`), and given for a result
+  // (`try pass(wrap(move s))`).  And one it does not (`narrow`:
+  // `G`'s own `Str ! A`): a method's result written with its class's parameter,
+  // on a value whose type arguments are not known (`Bk(G())`), never what an
+  // argument makes of it.
   const std::string program =
       R"pkn(class Base2 is Raisable;
 impl Base2 { view fn message() -> Str => "Base2"; }
@@ -2992,11 +2996,45 @@ fn unknown<S is Source>(s: S, k: int) -> int {
   b = Bk(G());
   return narrow(b.pick(move s).read(k));
 }
+trait Dup { view fn dup() -> Self; }
+impl Dup for G { view fn dup() -> G { return G(); } }
+impl Dup for F { view fn dup() -> F { return F(); } }
+fn id<U>(u: U) -> U { return move u; }
+fn wrap<U>(u: U) -> U ! A { return move u; }
+class Bm<T> { v: T; }
+impl Bm<T> {
+  fn __init__(v: T) { self.v = move v; }
+  view fn me() -> view Self { return self; }
+  view fn get() -> view T { return self.v; }
+}
+fn inplace<S is Source>(s1: S, s2: S, s3: S, s4: S, s5: S, b: Bm<(S, int)>,
+                        k: int) -> int {
+  n = wide((move s1, 0).0.read(k)) + wide([move s2][0].read(k));
+  n = n + wide(id((move s3, 1)).0.read(k)) + wide(Bm(move s4).v.read(k));
+  a = Bm(move s5);
+  return n + wide(a.me().v.read(k)) + wide(b.get().0.read(k));
+}
+fn pass<U>(r: U ! A) -> U ! A { return move r; }
+fn covered<S is Source & Dup>(s: S, s2: S, k: int) -> int ! A {
+  c = try wrap(move s).dup();
+  c2 = try pass(wrap(move s2));
+  return wide(c.read(k)) + wide(c2.read(k));
+}
 fn main() -> int {
   n = P2(G(), G()).r(G(), 0) + P2(G(), F2()).r(G(), 0);
   n = n + P2(F(), F2()).r(F(), 0) + Bx(G()).r1(G(), 0) + Bx(F()).r1(F(), 0);
   n = n + Bx(G()).r2(0) + Bx(F()).r2(0);
   n = n + unknown(G(), 0) + unknown(G2(), 0);
+  n = n + inplace(G(), G(), G(), G(), G(), Bm((G(), 0)), 0);
+  n = n + inplace(F(), F(), F(), F(), F(), Bm((F(), 0)), 0);
+  match covered(G(), G(), 0) {
+    v: int { n = n + v; }
+    ! e: A { }
+  }
+  match covered(F(), F(), 0) {
+    v: int { n = n + v; }
+    ! e: A { }
+  }
   return n + shifted(G(), G(), 0) + shifted(F(), G(), 0);
 }
 )pkn";
@@ -3026,7 +3064,7 @@ fn main() -> int {
         << r.Diagnostics;
     ++swapped;
   }
-  EXPECT_EQ(swapped, 6u);
+  EXPECT_EQ(swapped, 14u);
 }
 
 TEST(ErrorResult, AnInstanceAsksForTheMarkOfAnUnmarkedErrorArm) {
