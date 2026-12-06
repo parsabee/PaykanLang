@@ -555,8 +555,9 @@ TEST(Scaling, BoundsThatGrowTheirOwnInstanceStopTogether) {
 // 24.5 s, and 13 calls of a trait's `clone()` on one 5 s.  A chain of a
 // method a bound requires, on the bounded parameter, read each receiver
 // again at each call: 2,000 calls took 2.9 s, and overflowed the stack of
-// a sanitized compiler.  Each value is read once now, and each chain takes
-// what the same chain outside a template takes.
+// a sanitized compiler.  Each value is read once now, a chain from its
+// innermost link out, and each chain takes what the same chain outside a
+// template takes.
 TEST(Scaling, ACallInATemplateReadsItsReceiverOnce) {
   ScratchDir dir("receiver-chain");
   auto check = [&](const std::string &src) {
@@ -594,6 +595,10 @@ TEST(Scaling, ACallInATemplateReadsItsReceiverOnce) {
                       chain(".with(1)", 2000) + ";\n  return 1;\n}\n" + main);
   ASSERT_EQ(built.ExitCode, 0) << built.Out.substr(0, 2000);
   EXPECT_LT(built.Seconds, 1 * slowdown());
+  // A sanitized compiler that overflows its stack there may still exit 0.
+  for (const Timed *t : {&clones, &built})
+    EXPECT_EQ(t->Out.find("Sanitizer"), std::string::npos)
+        << t->Out.substr(0, 2000);
 }
 
 // A chain of locals, each a tuple of the one before (`x1 = (move x0, 0)`),

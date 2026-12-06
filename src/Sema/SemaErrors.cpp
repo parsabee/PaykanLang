@@ -2609,9 +2609,27 @@ ast::WrittenDecl Sema::valueWritten(const ast::Expr *e) const {
   // Once per expression and type (a call's type may change as it is
   // checked: a `try` covers it, a bound gives its result).
   const ast::Type *ty = e ? e->getResolvedType() : nullptr;
-  if (auto it = ty ? ValuesWritten.find(e) : ValuesWritten.end();
-      it != ValuesWritten.end() && it->second.Type == ty)
-    return it->second.Written;
+  auto known = [&](const ast::Expr *x) {
+    auto it = ValuesWritten.find(x);
+    return it != ValuesWritten.end() && it->second.Type == x->getResolvedType();
+  };
+  if (ty && known(e))
+    return ValuesWritten.find(e)->second.Written;
+  // A chain of links (`b.f().f()...`, `p.0.v`) is read from its innermost
+  // link out, each once, so that no link's reading recurses down the rest
+  // (2,000 links overflowed a sanitized compiler's stack).
+  std::vector<const ast::Expr *> below;
+  for (const ast::Expr *x = unmoved(e);;) {
+    const ast::Expr *op =
+        ast::isa<ast::BinaryExpr>(x) ? nullptr : ast::chainOperand(x);
+    op = op ? unmoved(op) : nullptr;
+    if (!op || !op->getResolvedType() || known(op))
+      break;
+    below.push_back(op);
+    x = op;
+  }
+  for (auto it = below.rbegin(); it != below.rend(); ++it)
+    valueWritten(*it);
   ast::WrittenDecl w = valueWrittenNow(e);
   if (ty)
     ValuesWritten[e] = ValueWrittenEntry{ty, w};
