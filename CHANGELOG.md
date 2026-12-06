@@ -64,26 +64,28 @@ samples/concurrency/README.md.
   compares with `==` and `!=` against a result of the same type, as a tagged union; in a
   template's instance a dropped result is the error only where the template's code writes
   it with `!`, and a call through a bound has the trait's signature, on a value the template
-  writes as the bounded parameter only: a parameter, an element or a field written so, an
-  arm's binding, an `e: _` that holds exactly the value of a result written `S ! A`, an
-  element of a tuple or an array literal's local, a local copied from one, and what a call
-  makes of one: a template's, a generic method's or a lambda's result (`id(move s)`,
-  `id<S>(move s)`, `f(move s)` with `f = fn(y: S) -> S { ... }`), a `try`'s success, a
-  requirement's result written `Self`, and a generic class's field or method result
-  written with its parameter where the value's type argument is written so (`b.get()`
-  with `b: Box<S>`; a value written with its class has its own method's, also where that
-  class is the type argument). There are no exceptions: a `raise` and a failing `try` clean up as a `return`
-  does, a failing `try` first releasing what its statement holds, and every task a function
-  started is awaited before them
-  (`task 't' is not awaited before this 'try', which may pass an error up: ...`). A result
-  is laid out as a tagged union (docs/pir.md, "Results"), and a module's interface spells
-  its results and records its named sets (`ERRORS`, docs/design/pkm.md). Not yet: enum
-  errors, type parameters in error sets, a fallible `main` and the methods `.or`, `.orElse`,
-  `.isOk` and `.err`. `::io` and `::memory` raise `err::Status` (see Changed). **Breaking**:
-  `raise` and `try` are keywords and no longer identifiers. `errors` stays an identifier: it
-  starts a declaration only at a module's top level, before a name and `=`. The one
-  expression that parses otherwise, `g(a < b, !c > (d))`, is now the generic call
-  `a<b, !c>(d)`, which no valid program wrote (`>` is not defined on `bool`).
+  writes as the bounded parameter only: a parameter, an element or a field written so (an
+  `impl` block's parameters are its class's by position), an arm's binding, an `e: _` that
+  holds exactly the value of a result written `S ! A`, an element of a tuple or an array
+  literal's local, a local copied from one, what a call makes of one (a template's, a
+  generic method's, a `static fn`'s or a lambda's result: `id(move s)`, `id<S>(move s)`,
+  `f(move s)` with `f = fn(y: S) -> S { ... }`; a `try`'s success; a requirement's result
+  written `Self`; a generic class's field or method result written with its parameter
+  where the value's type argument is written so, as in `b.get()` with `b: Box<S>`), and a
+  part of any of these taken in place (`(move s, 0).0`, `Box(move s).v`); a value written
+  with its class has its own method's, also where that class is the type argument. There
+  are no exceptions: a `raise` and a failing `try` clean up as a `return` does, a failing
+  `try` first releasing what its statement holds, and every task a function started is
+  awaited before them (`task 't' is not awaited before this 'try', which may pass an error
+  up: ...`). A result is laid out as a tagged union (docs/pir.md, "Results"), and a
+  module's interface spells its results and records its named sets (`ERRORS`,
+  docs/design/pkm.md). Not yet: enum errors, type parameters in error sets, a fallible
+  `main` and the methods `.or`, `.orElse`, `.isOk` and `.err`. `::io` and `::memory` raise
+  `err::Status` (see Changed). **Breaking**: `raise` and `try` are keywords and no longer
+  identifiers. `errors` stays an identifier: it starts a declaration only at a module's top
+  level, before a name and `=`. The one expression that parses otherwise,
+  `g(a < b, !c > (d))`, is now the generic call `a<b, !c>(d)`, which no valid program wrote
+  (`>` is not defined on `bool`).
   In a `match` on a result (docs/language/20-errors.md, "Matching a result: result mode"),
   every arm that takes an error starts with `!`, so an error arm has one spelling:
   `! e: NotFound { ... }`, `! NotFound { ... }`, `! e: inout NotFound { ... }`,
