@@ -787,7 +787,24 @@ void Sema::reportUndefinedSuperclass(const std::string &super,
     // A `type` that names a class was replaced by it (rewriteAliasedTypeNames).
     // The classes are not all declared yet, so the definition is spelled as
     // written rather than resolved.
-    const TypeAliasInfo &info = TypeAliases.find(super)->second;
+    // Followed through the aliases it names, as aliasedName does.
+    const TypeAliasInfo *infoP = &TypeAliases.find(super)->second;
+    std::vector<const TypeAliasInfo *> seen{infoP};
+    for (;;) {
+      const ast::Type *d =
+          infoP->Decl ? infoP->Decl->getDefinition() : infoP->Canonical;
+      const auto *ct = d ? ast::dyn_cast<ast::ClassType>(d) : nullptr;
+      if (!ct || (infoP->Decl && infoP->Decl->isGeneric()))
+        break;
+      auto next = TypeAliases.find(ct->getName());
+      if (next == TypeAliases.end() || !next->second.Decl ||
+          next->second.Decl->isGeneric() ||
+          std::find(seen.begin(), seen.end(), &next->second) != seen.end())
+        break;
+      infoP = &next->second;
+      seen.push_back(infoP);
+    }
+    const TypeAliasInfo &info = *infoP;
     const ast::Type *def =
         info.Decl ? info.Decl->getDefinition() : info.Canonical;
     if (info.Decl && info.Decl->isGeneric())

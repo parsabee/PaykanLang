@@ -304,6 +304,9 @@ parentheses, `((int) -> int) | A`.
 
 - **A generic `type` as a path's owner**: `Pair<int>::make()` and `G<int>::Red` are not
   written; name the class, struct or enum.
+- **An array as a generic `type`'s argument**: `G<int[3]>` and `G<Ints>` for `type Ints =
+  int[];` are refused, as a generic struct's are; write the array in the definition
+  (`type G3<X> = X[3];`) or in place of the use.
 - **A `type` joined with `|` of other types than errors**, and **a generic error set**: both
   are errors for now.
 - **Another module's traits in a generic `type`'s claim**: an importer checks the built-in

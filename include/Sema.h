@@ -1423,6 +1423,11 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
                                          ast::SourceLocation loc,
                                          const TypeContext &context,
                                          const TypeFlags &flags);
+  /// Generic `type` use @p gt as an array's element (`G<int>[3]`): its
+  /// instance, which a fixed-size array may be (null after an error).
+  ast::Type *aliasArrayInstance(ast::GenericType *gt, ast::SourceLocation loc,
+                                const TypeContext &context,
+                                const TypeFlags &flags);
   ast::Type *resolveGenericAnnotation(ast::GenericType *gt,
                                       ast::SourceLocation loc,
                                       const TypeContext &context,

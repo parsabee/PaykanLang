@@ -365,15 +365,20 @@ fn main() -> int {
 }
 
 // A `type` that names a fixed-size array is that array as another array's
-// element: `R[3]` with `type R = int[2];` is `int[3][2]`.
+// element: `R[3]` with `type R = int[2];` is `int[3][2]`, and so is
+// `G<int>[3]` with `type G<X> = X[2];`.
 TEST(TypeDecl, AnArrayInAnArray) {
   expectOk(semaCheck(R"(type R = int[2];
 type M = R[3];
+type G<X> = X[2];
+type H<X> = G<X>;
 fn main() -> int {
   let x: R[3] = [[1, 2], [3, 4], [5, 6]];
   let y: M = x;
   let z: int[3][2] = y;
-  return z[2][1] - 6;
+  let g: G<int>[3] = z;
+  let h: H<int>[3] = g;
+  return h[2][1] - 6;
 }
 )"));
 }
@@ -500,9 +505,11 @@ class Base<T> { v: T; }
 enum Opt<T> { Some(v: T), Nothing }
 type L = cl::List<int>;
 type BI = Base<int>;
+type B2 = BI;
 type GO<T> = Opt<T>;
 impl Twice for L { view fn twice() -> int => 2; }
 class D extn BI;
+class E extn B2;
 fn main() -> int {
   let o = GO<int>::Nothing;
   return 0;
@@ -513,10 +520,12 @@ fn main() -> int {
                 "generic one",
                 "superclass 'BI' of class 'D' is type 'BI', which is "
                 "'Base<int>': a superclass cannot be generic",
+                "superclass 'B2' of class 'E' is type 'B2', which is "
+                "'Base<int>': a superclass cannot be generic",
                 "'GO::Nothing' names generic type 'GO': a path through a "
                 "generic 'type' is not supported yet; name what it stands "
                 "for ('Opt<T>')"});
-  expectErrors(r, 3);
+  expectErrors(r, 4);
 }
 
 // A `type`'s name is a type's: no variable takes it.  A `type` that stands

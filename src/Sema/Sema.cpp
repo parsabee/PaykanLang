@@ -1536,6 +1536,19 @@ ast::Type *Sema::resolveFixedArrayAnnotation(ast::FixedArrayType *ft,
     }
     // A `type` that names an array (`R[3]` with `type R = int[2];`) is
     // that array, part of this one as `int[2][3]` is.
+    if (auto *gt = ast::dyn_cast<ast::GenericType>(elem);
+        gt && isTypeAliasName(gt->getName())) {
+      // A generic one's instance (`G<int>[3]` with `type G<X> = X[2];`),
+      // made and checked as any use of it is.  One that is no array is
+      // left to the element's own resolution.
+      ast::Type *inst = aliasArrayInstance(gt, loc, context, flags);
+      if (!inst)
+        return nullptr;
+      if (!ast::isa<ast::FixedArrayType>(inst))
+        break;
+      elem = inst;
+      continue;
+    }
     auto *ct = ast::dyn_cast<ast::ClassType>(elem);
     if (!ct || !isTypeAliasName(ct->getName()) ||
         Ctx.lookupClassType(ct->getName()))
@@ -1587,6 +1600,33 @@ ast::Type *Sema::resolveFixedArrayAnnotation(ast::FixedArrayType *ft,
     return nullptr;
   }
   return fixed;
+}
+
+ast::Type *Sema::aliasArrayInstance(ast::GenericType *gt,
+                                    ast::SourceLocation loc,
+                                    const TypeContext &context,
+                                    const TypeFlags &flags) {
+  const TypeContext element(context, {" element"});
+  std::vector<ast::Type *> args;
+  for (size_t i = 0; i < gt->getNumArgs(); ++i) {
+    const std::string n = std::to_string(i + 1);
+    const TypeContext argument(
+        element, {" type argument ", n, " of '", gt->getName(), "'"});
+    auto *arg = resolveTypeArgument(gt->getArgs()[i], loc, argument);
+    if (!arg)
+      return nullptr;
+    args.push_back(arg);
+  }
+  const size_t savedBase = std::exchange(PartBase, PartFrames.size());
+  const ast::Qualifier savedQual = LastQualifier;
+  ast::Qualifier top;
+  ast::Type *inst =
+      expandTypeAlias(gt->getName(), &args, loc, element,
+                      {true, false, false, nullptr, flags.DeferredChecks},
+                      &gt->getArgs(), &top);
+  PartBase = savedBase;
+  LastQualifier = savedQual;
+  return inst;
 }
 
 ast::Type *Sema::resolveGenericAnnotation(ast::GenericType *gt,
