@@ -2269,11 +2269,15 @@ Sema::genericCallWritten(const ast::FuncDecl *fd, const ast::Expr *call,
   if (const ast::WrittenDecl *written = writtenDecl(call))
     for (size_t i = 0; i < written->Parts.size() && i < tps.size(); ++i)
       bound.emplace(*tps[i], written->Parts[i]);
-  // Its owner's parameters are its receiver's type arguments.
+  // Its owner's parameters are its receiver's type arguments, and hold
+  // none of the template's where those are not known (`Bx(G())`, whose
+  // record has none): never what an argument writes, which would read a
+  // `Bx<G>`'s `T` as an `S` where an argument is one.
   if (ownerParams) {
     for (size_t i = 0; i < ownerParams->size(); ++i)
-      if (ownerArgs && i < ownerArgs->size())
-        bound.emplace(*(*ownerParams)[i], (*ownerArgs)[i]);
+      bound.emplace(*(*ownerParams)[i], ownerArgs && i < ownerArgs->size()
+                                            ? (*ownerArgs)[i]
+                                            : ast::WrittenDecl{});
     tps.insert(tps.end(), ownerParams->begin(), ownerParams->end());
   }
   for (size_t i = 0; i < params.size() && i < args.size(); ++i)

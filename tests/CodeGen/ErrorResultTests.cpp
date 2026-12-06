@@ -2597,7 +2597,9 @@ TEST(ErrorResultCodeGen, MoreFormsCallThroughTheBound) {
   // At `S = G`, these have the trait's `Str ! A | Base`: a parameter of
   // an `impl` block that names the class's parameter otherwise, the field
   // of a constructor's result inferred through a block whose names are
-  // shifted, and `clone()` under a block's own bound.
+  // shifted, and `clone()` under a block's own bound.  A method's result
+  // written `T` on a `Bk(G())`, whose type arguments are not known, has
+  // `G`'s own `Str ! A`.
   EXPECT_EQ(run(R"pkn(trait Source { view fn read(k: int) -> Str ! A | Base; }
 class G;
 impl Source for G {
@@ -2631,17 +2633,32 @@ fn shifted<S is Source, T is Source>(s: S, t: T, k: int) -> Str {
   p = P(move s, move t);
   return wide(p.b.read(k)) + ", " + wide(p.a.read(k));
 }
+fn narrow(r: view Str ! A) -> Str {
+  match r {
+    v: Str { return "value " + v; }
+    ! a: A { return "own A"; }
+  }
+}
+class Bk<T> { v: T; }
+impl Bk<T> {
+  fn __init__(v: T) { self.v = move v; }
+  view fn pick(x: T) -> T { return move x; }
+}
+fn unknown<S is Source>(s: S, k: int) -> Str {
+  b = Bk(G());
+  return narrow(b.pick(move s).read(k));
+}
 fn main() -> int {
   for k in 0..2 {
     io::println(Bx(G()).r1(G(), k) + ", " + Bx(G()).r2(k) + ", " +
-                shifted(G(), G(), k));
+                shifted(G(), G(), k) + ", " + unknown(G(), k));
   }
   return 0;
 }
 )pkn",
                 "more forms through a bound"),
-            "value g, value g, value g, value g\n"
-            "wide A, wide A, wide A, wide A\n");
+            "value g, value g, value g, value g, value g\n"
+            "wide A, wide A, wide A, wide A, own A\n");
 }
 
 TEST(ErrorResultCodeGen, AnErrorMovedOutOfAMatchOrATupleIsRaised) {

@@ -2925,6 +2925,10 @@ TEST(ErrorResult, ACallGoesThroughABoundOnTheValuesOfMoreForms) {
   // `Y` the class's `X`, bounded by `Source`, never by `Source2`), and the
   // field of a constructor's result inferred through such a block;
   // `clone()` under a block's own bound (`impl Bx<T is Cloneable>`).
+  // And one it does not (`narrow`: `G`'s own `Str ! A`): a method's
+  // result written with its class's parameter, on a value whose type
+  // arguments are not known (`Bk(G())`), never what an argument makes of
+  // it.
   const std::string program =
       R"pkn(class Base2 is Raisable;
 impl Base2 { view fn message() -> Str => "Base2"; }
@@ -2978,10 +2982,21 @@ fn shifted<S is Source, T is Source>(s: S, t: T, k: int) -> int {
   p = P(move s, move t);
   return wide(p.b.read(k)) + wide(p.a.read(k));
 }
+class G2 extn G is Cloneable;
+class Bk<T> { v: T; }
+impl Bk<T> {
+  fn __init__(v: T) { self.v = move v; }
+  view fn pick(x: T) -> T { return move x; }
+}
+fn unknown<S is Source>(s: S, k: int) -> int {
+  b = Bk(G());
+  return narrow(b.pick(move s).read(k));
+}
 fn main() -> int {
   n = P2(G(), G()).r(G(), 0) + P2(G(), F2()).r(G(), 0);
   n = n + P2(F(), F2()).r(F(), 0) + Bx(G()).r1(G(), 0) + Bx(F()).r1(F(), 0);
   n = n + Bx(G()).r2(0) + Bx(F()).r2(0);
+  n = n + unknown(G(), 0) + unknown(G2(), 0);
   return n + shifted(G(), G(), 0) + shifted(F(), G(), 0);
 }
 )pkn";
@@ -3011,7 +3026,7 @@ fn main() -> int {
         << r.Diagnostics;
     ++swapped;
   }
-  EXPECT_EQ(swapped, 5u);
+  EXPECT_EQ(swapped, 6u);
 }
 
 TEST(ErrorResult, AnInstanceAsksForTheMarkOfAnUnmarkedErrorArm) {

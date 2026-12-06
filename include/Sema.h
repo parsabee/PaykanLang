@@ -3397,7 +3397,7 @@ private:
   /// result is read where it is one parameter (`fn id<U>(u: U) => u;`).
   /// @p ownerParams, the type parameters of the generic class or struct
   /// it is a method of, are @p ownerArgs, its receiver's (none where
-  /// null).
+  /// null, whatever its arguments write).
   ast::WrittenDecl genericCallWritten(
       const ast::FuncDecl *fd, const ast::Expr *call,
       const std::vector<ast::Expr *> &args,

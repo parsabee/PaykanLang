@@ -1072,7 +1072,10 @@ template writes means the same in every instance:
   as they do `id<G>(g).read()`, `try mk()` with `fn mk() -> G ! A`, and `b.get().read()`
   with `b: Box<G>`. A field is read by its value's type arguments as the template writes
   them, never by its class's parameter's name: with `fn f<T is Source, S>(p: Box<S>)`,
-  `p.v` is an `S`, not the bounded `T`.
+  `p.v` is an `S`, not the bounded `T`. Where they are not known (`b = Box(G())`), a field
+  or a method's result written with the class's parameter is none of the template's, and
+  never what an argument makes of it: `b.pick(move s)` with `view fn pick(x: T) -> T` has
+  `G`'s own `read()`.
 - **An arm's side is written.** An unmarked arm takes the value and a `!` arm an error, in
   every instance: no arm's side is read from the instance's types. An instance that makes one
   type both the value and an error of the subject (`fn side<T>(r: T ! err::Status)` at `T =
