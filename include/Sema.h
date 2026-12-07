@@ -3177,6 +3177,12 @@ private:
   /// Resolve each of the module's `type` declarations (those no type named
   /// yet), and check that a public one names no private type.
   bool resolveTypeAliases(ast::TranslationUnit *tu);
+  /// The private type a generic `type`'s definition stands for, apart from
+  /// its parameters (a private `type` it names is what that one stands
+  /// for), or "" if none: its privacy is checked on what it stands for, as
+  /// a plain one's is.  Memoized in @p memo by the `type`'s name.
+  std::string privateTypeStoodFor(const ast::TypeDecl *td,
+                                  StringMap<std::string> &memo);
   /// The `type` declaration @p name, resolved now if it was not (null when
   /// @p name names none; Failed after an error, reported once).
   const TypeAliasInfo *resolveTypeAlias(const std::string &name);

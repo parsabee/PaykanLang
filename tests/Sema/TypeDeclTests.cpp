@@ -1250,22 +1250,45 @@ fn main() -> int {
 )"));
 }
 
-// A public `type` names no private type; another module's `type` is named
-// through its qualifier, and a private one is not reachable.
+// A public `type` stands for no private type, generic or not (a private
+// `type` it names is what that one stands for, and a parameter what a use
+// gives); another module's `type` is named through its qualifier, and a
+// private one is not reachable.
 TEST(TypeDecl, Modules) {
   auto r = semaCheck(R"(struct _S { x: int; }
+struct _B<T> { v: T; }
+type _GS<X> = (_S, X);
+type _H<X> = _GS<X>;
 type Pub = (_S, int);
 type _Ok = (_S, int);
+type G1<T> = (_S, T);
+type G2<T> = _B<T>;
+type G3<T> = _H<T>[2];
+type G4<T> = (T) -> _S;
+type G5 = _H<int>;
+type _G6<T> = (_S, T);
 fn main() -> int { return 0; }
 )");
-  expectAll(r, {"type 'Pub' is public but names the private type '_S'; make "
-                "the type private or the named type public"});
-  expectErrors(r, 1);
+  expectAll(r, {"type 'Pub' is public but names the private type '_S'; "
+                "make the type private or the named type public"});
+  expectAll(r, {"type 'G1' is public but names the private type '_S'",
+                "type 'G2' is public but names the private type '_B'",
+                "type 'G3' is public but names the private type '_S'",
+                "type 'G4' is public but names the private type '_S'",
+                "type 'G5' is public but names the private type '_S'"});
+  expectErrors(r, 6);
   const char *lib = R"(struct Point { x: int; y: int; }
 type Fd = int;
 type Pt = Point;
 type _Hidden = (int, int);
 type Pair<T> = (T, T);
+type _Priv = int;
+type _G<T> = (T, int);
+type _H<T> = _G<T>;
+type PubG<T> = (_Priv, T);
+type PubG2<T> = _G<T>;
+type PubG3<T> = _H<T>?;
+type PubP<_T> = (_T, int);
 fn first(p: Pair<int>) -> Fd => p.0;
 )";
   expectOk(semaCheckBeside({{"m.pkn", lib}}, R"(import m;
@@ -1273,7 +1296,11 @@ fn main() -> int {
   let a: m::Fd = 3;
   let p: m::Pt = m::Pt(1, 2);
   let q: m::Pair<int> = (a, p.y);
-  return m::first(q);
+  let g: m::PubG<int> = (1, 2);
+  let h: m::PubG2<Str> = ("s", 3);
+  let o: m::PubG3<int> = (4, 5);
+  let u: m::PubP<int> = (6, 7);
+  return m::first(q) + g.0 + h.1 + u.0 - 10;
 }
 )"));
   r = semaCheckBeside({{"m.pkn", lib}}, R"(import m;

@@ -26,6 +26,7 @@
 #include "SemaInternal.h"
 
 #include <algorithm>
+#include <functional>
 #include <unordered_map>
 
 namespace paykan {
@@ -735,6 +736,14 @@ bool Sema::resolveTypeAliases(ast::TranslationUnit *tu) {
   for (const std::string &name : TypeAliasOrder)
     if (TypeAliases[name].St == TypeAliasInfo::State::Pending)
       resolveTypeAlias(name);
+  // What each generic one stands for, each after those it names, so each
+  // walk goes one `type` deep.
+  StringMap<std::string> privacy;
+  for (const std::string &name : TypeAliasOrder)
+    if (const TypeAliasInfo &info = TypeAliases[name];
+        info.St == TypeAliasInfo::State::Done && !info.Origin && info.Decl &&
+        info.Decl->isGeneric())
+      privateTypeStoodFor(info.Decl, privacy);
   for (ast::TypeDecl *td : tu->getTypeDecls()) {
     auto it = TypeAliases.find(td->getName());
     if (it == TypeAliases.end() || it->second.Decl != td)
@@ -748,18 +757,8 @@ bool Sema::resolveTypeAliases(ast::TranslationUnit *tu) {
     // names.
     if (isModuleOwnName(td->getName()))
       continue;
-    std::string priv;
-    if (info->Canonical) {
-      priv = privateTypeIn(info->Canonical);
-    } else {
-      std::vector<std::string> named;
-      writtenNames(td->getDefinition(), named);
-      for (const std::string &n : named)
-        if (names::isModulePrivateName(n)) {
-          priv = n;
-          break;
-        }
-    }
+    const std::string priv = info->Canonical ? privateTypeIn(info->Canonical)
+                                             : privateTypeStoodFor(td, privacy);
     if (!priv.empty()) {
       error(td->getLocation(), "type '" + td->getName() +
                                    "' is public but names the private type '" +
@@ -771,6 +770,72 @@ bool Sema::resolveTypeAliases(ast::TranslationUnit *tu) {
     }
   }
   return ok;
+}
+
+std::string Sema::privateTypeStoodFor(const ast::TypeDecl *td,
+                                      StringMap<std::string> &memo) {
+  if (auto it = memo.find(td->getName()); it != memo.end())
+    return it->second;
+  memo[td->getName()]; // on the walk: a cycle was reported at declaration
+  const auto &params = td->getTypeParams();
+  const auto isParam = [&](const std::string &n) {
+    return std::any_of(params.begin(), params.end(),
+                       [&](const std::string *p) { return *p == n; });
+  };
+  // A name: a parameter stands for what a use gives, a `type` for what it
+  // stands for, and any other type for itself.
+  const auto byName = [&](const std::string &n) -> std::string {
+    if (isParam(n) || n.find(names::kQualSep) != std::string::npos)
+      return "";
+    if (auto it = TypeAliases.find(n);
+        it != TypeAliases.end() && !it->second.Origin && it->second.Decl) {
+      if (it->second.Decl->isGeneric())
+        return privateTypeStoodFor(it->second.Decl, memo);
+      const TypeAliasInfo *info = resolveTypeAlias(n);
+      return info && info->Canonical ? privateTypeIn(info->Canonical) : "";
+    }
+    return names::isModulePrivateName(n) ? n : "";
+  };
+  std::string found;
+  const std::function<void(ast::Type *)> walk = [&](ast::Type *t) {
+    if (!t || !found.empty())
+      return;
+    const auto all = [&](const std::vector<ast::Type *> &parts) {
+      for (ast::Type *p : parts)
+        walk(p);
+    };
+    if (const auto *ct = ast::dyn_cast<ast::ClassType>(t)) {
+      found = byName(ct->getName());
+    } else if (const auto *gt = ast::dyn_cast<ast::GenericType>(t)) {
+      found = byName(gt->getName());
+      all(gt->getArgs());
+    } else if (const auto *qt = ast::dyn_cast<ast::QualifiedType>(t)) {
+      walk(qt->getInnerType());
+    } else if (const auto *at = ast::dyn_cast<ast::AtomicType>(t)) {
+      walk(at->getInnerType());
+    } else if (const auto *ot = ast::dyn_cast<ast::OptionalType>(t)) {
+      walk(ot->getInnerType());
+    } else if (const auto *ar = ast::dyn_cast<ast::ArrayType>(t)) {
+      walk(ar->getElementType());
+    } else if (const auto *ft = ast::dyn_cast<ast::FixedArrayType>(t)) {
+      walk(ft->getElementType());
+    } else if (const auto *tt = ast::dyn_cast<ast::TupleType>(t)) {
+      all(tt->getElementTypes());
+    } else if (const auto *fn = ast::dyn_cast<ast::FunctionType>(t)) {
+      all(fn->getParamTypes());
+      walk(fn->getReturnType());
+    } else if (const auto *rt = ast::dyn_cast<ast::FallibleType>(t)) {
+      walk(rt->getSuccessType());
+      all(rt->getErrorTypes());
+    } else if (const auto *es = ast::dyn_cast<ast::ErrorSetType>(t)) {
+      all(es->getMembers());
+    } else {
+      found = privateTypeIn(t);
+    }
+  };
+  walk(td->getDefinition());
+  memo[td->getName()] = found;
+  return found;
 }
 
 bool Sema::enterTypeAlias(const std::string &shown, ast::SourceLocation loc) {

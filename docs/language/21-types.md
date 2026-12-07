@@ -291,8 +291,11 @@ without a qualifier, and the set has no type parameters yet.
 
 A module's `type` declarations are exported as its other declarations are, and an importer
 writes them through the module's qualifier, `m::Fd` or `m::Pair<int>`. A name that starts
-with `_` is private to its module, and a public `type` cannot name a private type: `type
-Pub = (_Secret, int);` is an error.
+with `_` is private to its module, and a public `type` cannot stand for a private type:
+`type Pub = (_Secret, int);` for a struct `_Secret` is an error, and so is `type G<T> =
+(_Secret, T);`. A private `type` it names is what that one stands for, so with `type _Fd =
+int;` and `type _P<T> = (T, int);`, `type Pub = _Fd;`, `type G<T> = (_Fd, T);` and `type
+H<T> = _P<T>;` are fine: an importer's `m::H<Str>` is `(Str, int)`.
 
 ---
 
@@ -349,7 +352,8 @@ parentheses, `((int) -> int) | A`.
 - **An `is` list is a claim.** Each trait is checked against the definition once what
   every type implements is known; for a generic `type`, at each use.
 - **Privacy.** A `type` named with a leading `_` is private to its module. A public `type`
-  names no private type.
+  stands for no private type, checked on what it stands for: a private `type` it names
+  is that `type`'s definition, and a generic one's parameter is what a use gives.
 - **An error set.** A `type` joined with `|` names an error set, whose members are error
   types, each without a qualifier; it takes no type parameters yet. Its other rules are
   [an error set's](20-errors.md#error-sets).
@@ -391,7 +395,7 @@ parentheses, `((int) -> int) | A`.
 | `'impl' for generic type 'G': an 'impl' block names a class or a struct ('(T, T)' is what 'G' stands for)` | `impl G { ... }` for a generic `type` |
 | `'G::Red' names generic type 'G': a path through a generic 'type' is not supported yet; name what it stands for ('Opt<T>')` | `G<int>::Red` for `type G<T> = Opt<T>;` |
 | `superclass 'B2' of class 'D' is type 'B2', which is '(Base, int)', not a class` | `class D extn B2;` for a `type` that names no class; for one that names an instance, `type BI = Base<int>;`: `superclass 'BI' of class 'D' is type 'BI', which is 'Base<int>': a superclass cannot be generic` |
-| `type 'Pub' is public but names the private type '_S'; make the type private or the named type public` | `type Pub = (_S, int);` |
+| `type 'Pub' is public but names the private type '_S'; make the type private or the named type public` | `type Pub = (_S, int);` for a struct `_S`, and `type G<T> = (_S, T);`; not `type Pub = _Fd;` or `type G<T> = (_Fd, T);` for `type _Fd = int;` |
 | `a 'type' joined with '\|' holds errors for now: 'Plain' in error set 'N' does not implement trait 'Raisable': ...` | `type N = Missing \| Plain;` for a `Plain` that is not an error |
 | `error set 'G' has type parameters: a 'type' joined with '\|' cannot be generic yet; name each member's type` | `type G<T> = Missing \| T;` |
 | `'shared Missing' in error set 'Q' carries a qualifier: a member is an error type, without one (write 'Missing')` | `type Q = shared Missing \| Busy;`; through an alias with a form, `type SB = shared Busy;`: `'SB' in error set 'Q' is 'shared Busy', which carries a qualifier: ...` |

@@ -30,8 +30,9 @@ samples/concurrency/README.md.
   parameters, and an `is` list after it is a checked claim. Members joined with `|` name an error set, `type Lookup = Missing | Denied;` (see
   Error results); for now its members are errors and it has no type parameters. `type` is
   contextual, a word only at the start of a top-level declaration, and a `type` named like
-  an import qualifier of its file is an error (`import ::io; type io = int;`). A module
-  exports its
+  an import qualifier of its file is an error (`import ::io; type io = int;`). A public
+  `type`, generic or not, stands for no private type (`type G<T> = (_Fd, T);` is fine for
+  `type _Fd = int;`). A module exports its
   `type` declarations: a `TYPE` record in the `.pkm` interface, and a generic one in its
   templates; the AST interchange has `(type ...)`.
 - Traits in a type's header (docs/language/06-traits.md, "Listing traits: `is`"). A class,
