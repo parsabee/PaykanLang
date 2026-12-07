@@ -313,7 +313,8 @@ const Sema::TraitInfo *Sema::lookUpTrait(ast::Type *ref,
     // before the classes are registered.)
     const bool type = Ctx.lookupType(name) || LocalClassNames.count(name) ||
                       ClassTemplates.count(name) ||
-                      StructTemplates.count(name) || EnumTemplates.count(name);
+                      StructTemplates.count(name) ||
+                      EnumTemplates.count(name) || TypeAliases.count(name);
     if (type)
       error(loc, "'" + name + "' is not a trait");
     else if (isErrorSetName(name))
@@ -576,15 +577,17 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
       const TypeContext argument(
           context, {" type argument ", n, " of '", gt->getName(), "'"});
       ast::Type *a = gt->getArgs()[i];
+      // (A generic `type`'s argument is checked where it lands.)
+      const PartKind as = isTypeAliasName(gt->getName())
+                              ? PartKind::AliasArgument
+                              : PartKind::TypeArgument;
       if (namesParam(a, params)) {
-        if (!checkBoundArgument(a, params, loc, argument,
-                                PartKind::TypeArgument, none))
+        if (!checkBoundArgument(a, params, loc, argument, as, none))
           return false;
         continue;
       }
       ast::Qualifier q;
-      ast::Type *t =
-          resolveBoundPart(a, loc, argument, PartKind::TypeArgument, none, q);
+      ast::Type *t = resolveBoundPart(a, loc, argument, as, none, q);
       if (!t)
         return false;
       args[i] = Ctx.getQualifiedType(q, t); // as resolveTypeArgument
@@ -614,8 +617,9 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
         // The qualifier written on an object (on a parameter, its own form
         // joins it).
         const auto *qt = ast::dyn_cast<ast::QualifiedType>(p);
+        ast::Qualifier written = qt ? qt->getQualifier() : ast::Qualifier{};
         if (qt && boundShape(qt->getInnerType()) == BoundShape::Object &&
-            !checkBorrowQualifier(qt->getQualifier(), mode, what.str(), loc))
+            !checkBorrowQualifier(written, mode, what.str(), loc))
           return false;
         continue;
       }
@@ -628,7 +632,7 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
         error(loc, what.str() + " cannot have type 'void'");
         return false;
       }
-      if (!checkBorrowQualifier(q, mode, what.str(), loc))
+      if (!checkBorrowQualifier(q, mode, what.str(), loc, t))
         return false;
     }
     const TypeContext result(context, {" result"});
@@ -730,6 +734,20 @@ bool Sema::checkBoundInstance(const ast::GenericType *gt,
     tmpl = c->second;
     tparams = &c->second->getTypeParams();
     tbounds = &c->second->getTypeParamBounds();
+  } else if (const TypeAliasInfo *alias = resolveTypeAlias(name)) {
+    // A generic `type` (docs/language/21-types.md): its declaration's.
+    if (alias->St != TypeAliasInfo::State::Done)
+      return false;
+    if (!alias->Decl || !alias->Decl->isGeneric()) {
+      error(loc, "type '" + name +
+                     "' is not generic and takes no type arguments (write '" +
+                     name + "')");
+      return false;
+    }
+    tmpl = alias->Decl;
+    tparams = &alias->Decl->getTypeParams();
+    tbounds = &alias->Decl->getTypeParamBounds();
+    kind = "type";
   } else {
     reportNoClassTemplate(name, Ctx.lookupClassType(name) != nullptr, loc);
     return false;
@@ -1383,6 +1401,9 @@ bool Sema::checkBoundDecls(ast::TranslationUnit *tu) {
     check(ed, ed->getTypeParams(), ed->getTypeParamBounds());
   for (auto *fn : tu->getGenericFuncDecls())
     check(fn, fn->getTypeParams(), fn->getTypeParamBounds());
+  for (auto *td : tu->getTypeDecls())
+    if (td->isGeneric())
+      check(td, td->getTypeParams(), td->getTypeParamBounds());
   // A generic method's and a generic `static fn`'s (#353), which may name
   // their block's parameters too (`U is Keyed<T>`).
   for (auto *im : tu->getImplDecls())
@@ -1707,6 +1728,7 @@ bool Sema::checkGrowingBounds(const ast::Decl *tmpl, const std::string &name,
   const char *kind = ast::isa<ast::ClassDecl>(tmpl)    ? "class"
                      : ast::isa<ast::StructDecl>(tmpl) ? "struct"
                      : ast::isa<ast::EnumDecl>(tmpl)   ? "enum"
+                     : ast::isa<ast::TypeDecl>(tmpl)   ? "type"
                                                        : "function";
   const std::string advice = std::string("; a generic ") + kind +
                              " may not name itself in its bounds with an "

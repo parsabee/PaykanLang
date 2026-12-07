@@ -271,7 +271,7 @@ TEST(ParallelFor, OnlyBeforeFor) {
   expectRejected(atTopLevel("parallel for i in 0..10 { }"),
                  "unexpected 'parallel'; expected 'import', 'class', "
                  "'struct', 'enum', 'trait', 'impl', 'fn', 'native' or "
-                 "'errors' at top level");
+                 "'type' at top level");
 }
 
 // -- lock

@@ -122,7 +122,7 @@ std::vector<uint8_t> writeInterface(const Interface &iface) {
   ByteWriter decls;
   decls.uleb(iface.Enums.size() + iface.Classes.size() + iface.Impls.size() +
              iface.Functions.size() + iface.Structs.size() +
-             iface.ErrorSets.size());
+             iface.Types.size());
   // A class's or a struct's methods: each, then every method's modes when
   // one has any, then every method's result mode when one returns a
   // borrow.
@@ -219,11 +219,11 @@ std::vector<uint8_t> writeInterface(const Interface &iface) {
       }
       writeMethods(v, s->Methods);
     });
-  for (const ErrorsRec *e : sortedByName(iface.ErrorSets))
-    record(decls, static_cast<uint64_t>(DeclTag::Errors), [&](ByteWriter &v) {
-      v.uleb(strs.intern(e->Name));
-      v.uleb(e->Members.size());
-      for (const std::string &m : e->Members)
+  for (const TypeRec *t : sortedByName(iface.Types))
+    record(decls, static_cast<uint64_t>(DeclTag::Type), [&](ByteWriter &v) {
+      v.uleb(strs.intern(t->Name));
+      v.uleb(t->Members.size());
+      for (const std::string &m : t->Members)
         v.uleb(strs.intern(m));
     });
 
@@ -642,24 +642,25 @@ Status Reader::readDecls(Interface &out) {
             out.Structs.push_back(std::move(s));
           return true;
         }
-        case DeclTag::Errors: {
-          ErrorsRec e;
-          if (!str(v, e.Name) || !strList(v, e.Members))
+        case DeclTag::Type: {
+          // A definition, or an error set's members, each named once.
+          TypeRec t;
+          if (!str(v, t.Name) || !strList(v, t.Members))
             return true;
           std::set<std::string> seen;
-          for (const std::string &m : e.Members)
+          for (const std::string &m : t.Members)
             if (m.empty() || !seen.insert(m).second) {
-              v.fail("error set '" + e.Name + "' names " +
+              v.fail("type '" + t.Name + "' names " +
                      (m.empty() ? std::string("an empty member")
                                 : "'" + m + "' twice"));
               return true;
             }
-          if (e.Members.empty()) {
-            v.fail("error set '" + e.Name + "' has no members");
+          if (t.Members.empty()) {
+            v.fail("type '" + t.Name + "' has no members");
             return true;
           }
-          if (ordered(tag, e.Name, e.Name))
-            out.ErrorSets.push_back(std::move(e));
+          if (ordered(tag, t.Name, t.Name))
+            out.Types.push_back(std::move(t));
           return true;
         }
         case DeclTag::Func: {
