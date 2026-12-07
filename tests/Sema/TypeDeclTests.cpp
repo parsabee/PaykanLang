@@ -807,8 +807,9 @@ fn main() -> int {
 // program with the aliases and the one with them written out give the same
 // diagnostics, line for line.  An argument a template gives keeps the
 // template rule (`mutable T` of a value `T` is `T`), and an object takes
-// the writes.  A `mutable X` element is an error for every argument, said
-// once at the declaration.
+// the writes.  A `mutable X` element is an error for every argument a use
+// writes, said once at the declaration (with advice that drops that
+// `mutable` only).
 TEST(TypeDecl, AWrittenValueUnderMutable) {
   const std::string head = R"(import ::collections as cl;
 class Node { id: int; }
@@ -860,37 +861,42 @@ fn main() -> int {
 )"));
   // A `mutable X` element, or `mutable X?`, is refused at the declaration,
   // with the definition without it.
+  // (Only the element: a function type's `mutable X` parameter stays.)
   auto decl = semaCheck(R"(class Xa { id: int; }
 type M<X> = (mutable X, int);
 type M2<X, Y> = (mutable X?, (int, mutable Y));
 type M3<X> = (Xa, mutable X)?;
+type M4<X> = ((mutable X) -> int, mutable X);
 fn main() -> int { return 0; }
 )");
-  expectAll(
-      decl,
-      {":2:1: error: type 'M' writes 'mutable X' as an element, an error for "
-       "every argument: an element takes no 'mutable' (it is written as its "
-       "variable is), and a value takes none at all; write 'type M<X> = (X, "
-       "int);'",
-       ":3:1: error: type 'M2' writes 'mutable X?' as an element, an error "
-       "for every argument: an element takes no 'mutable' (it is written as "
-       "its variable is), and a value takes none at all; write 'type M2<X, "
-       "Y> = (X?, (int, Y));'",
-       ":4:1: error: type 'M3' writes 'mutable X' as an element, an error "
-       "for every argument: an element takes no 'mutable' (it is written as "
-       "its variable is), and a value takes none at all; write 'type M3<X> = "
-       "(Xa, X)?;'"});
-  expectErrors(decl, 3);
+  const std::string why =
+      " as an element, an error for every argument a use writes: an element "
+      "takes no 'mutable' (it is written as its variable is), and a value "
+      "takes none at all; write 'type ";
+  for (const std::string &d :
+       {":2:1: error: type 'M' writes 'mutable X'" + why + "M<X> = (X, int);'",
+        ":3:1: error: type 'M2' writes 'mutable X?'" + why +
+            "M2<X, Y> = (X?, (int, Y));'",
+        ":4:1: error: type 'M3' writes 'mutable X'" + why +
+            "M3<X> = (Xa, X)?;'",
+        ":5:1: error: type 'M4' writes 'mutable X'" + why +
+            "M4<X> = ((mutable X) -> int, X);'"})
+    EXPECT_NE(decl.Diagnostics.find(d), std::string::npos) << d << "\n"
+                                                           << decl.Diagnostics;
+  expectErrors(decl, 4);
   // The advice, applied.
   expectOk(semaCheck(R"(class Xa { id: int; }
 type M<X> = (X, int);
 type M2<X, Y> = (X?, (int, Y));
 type M3<X> = (Xa, X)?;
+type M4<X> = ((mutable X) -> int, X);
+fn bump(x: mutable Xa) -> int { x.id += 1; return x.id; }
 fn main() -> int {
   let m: M<int> = (1, 2);
   let m2: M2<Xa, int> = (None, (3, 4));
   let m3: M3<int> = (Xa(5), 6);
-  return m.0 + m2.1.0 - 4;
+  let m4: M4<Xa> = (bump, Xa(0));
+  return m.0 + m2.1.0 + m4.0(Xa(-1)) - 4;
 }
 )"));
 }
@@ -1328,8 +1334,8 @@ fn main() -> int { return 0; }
 // module's own traits too: the trait is the module's, whatever this file
 // names, and what implements it is what the module's interface says (its
 // classes, structs and enums, an instance of its templates by their blocks
-// or an enum's `is` list, and a subclass of one of them here).  The verdicts are those of the program
-// declaring the same in one file.
+// or an enum's `is` list, and a subclass of one of them here).  The verdicts
+// are those of the program declaring the same in one file.
 TEST(TypeDecl, AClaimOfAModulesTrait) {
   const char *lib = R"(trait Named { view fn name() -> Str; }
 trait Conv<U> { view fn conv() -> U; }

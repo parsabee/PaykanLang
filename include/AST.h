@@ -2887,6 +2887,9 @@ protected:
   void addElementType(Type *ty) { ElementTypes.push_back(ty); }
 
 public:
+  /// Replace element @p i of an annotation's copy (advice that rewrites a
+  /// definition: SemaTypes.cpp).
+  void setElementType(size_t i, Type *ty) { ElementTypes[i] = ty; }
   TupleType(SourceLocation loc, std::vector<Type *> elemTys,
             std::vector<Qualifier> elemQuals = {})
       : TupleType(NK_TupleType, loc, std::move(elemTys)) {

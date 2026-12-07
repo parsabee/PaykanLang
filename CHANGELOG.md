@@ -29,9 +29,9 @@ samples/concurrency/README.md.
   generic `type`'s argument is checked where the definition puts it (`S<SN>` for `type
   S<X> = shared X;` is two qualifiers), as is a value written under its `mutable X`
   (`MF<int>` for `type MF<X> = (mutable X) -> int;` is the error `(mutable int) -> int`
-  is; a `mutable X` element, an error for every argument, is refused at the declaration). A
-  definition names no `type` that names it back, a generic one uses each of its
-  parameters, and an `is` list after it is a checked claim. Members joined with `|` name an error set, `type Lookup = Missing | Denied;` (see
+  is; a `mutable X` element, an error for every argument a use writes, is refused at the
+  declaration). A definition names no `type` that names it back, a generic one uses each
+  of its parameters, and an `is` list after it is a checked claim. Members joined with `|` name an error set, `type Lookup = Missing | Denied;` (see
   Error results); for now its members are errors and it has no type parameters. `type` is
   contextual, a word only at the start of a top-level declaration, and a `type` named like
   an import qualifier of its file is an error (`import ::io; type io = int;`). A public

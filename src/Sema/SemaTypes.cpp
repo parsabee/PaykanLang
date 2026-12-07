@@ -679,6 +679,8 @@ const Sema::TypeAliasInfo *Sema::resolveTypeAlias(const std::string &name) {
     // once, here, with the definition without it.
     {
       std::vector<const ast::Type *> writes;
+      // (Set: drop each such element's `mutable` instead, in a copy.)
+      bool drop = false;
       std::function<void(const ast::Type *)> elements =
           [&](const ast::Type *t) {
             if (!t)
@@ -689,7 +691,8 @@ const Sema::TypeAliasInfo *Sema::resolveTypeAlias(const std::string &name) {
             };
             if (const auto *tt = ast::dyn_cast<ast::TupleType>(t);
                 tt && !ast::isa<ast::StructType>(t)) {
-              for (const ast::Type *e : tt->getElementTypes()) {
+              for (size_t i = 0; i < tt->getArity(); ++i) {
+                const ast::Type *e = tt->getElementType(i);
                 // (`mutable X` or `mutable X?`; any other part under it,
                 // `mutable X[]` or `mutable cl::List<X>`, is checked at each
                 // use, as written out.)
@@ -700,12 +703,15 @@ const Sema::TypeAliasInfo *Sema::resolveTypeAlias(const std::string &name) {
                   in = ot->getInnerType();
                 const auto *ct =
                     in ? ast::dyn_cast<ast::ClassType>(in) : nullptr;
-                if (ct && params.count(ct->getName()) &&
-                    qt->getQualifier().form() ==
+                if (!ct || !params.count(ct->getName()) ||
+                    qt->getQualifier().form() !=
                         ast::Qualifier{ast::QualForm::Unique, true})
-                  writes.push_back(e);
-                else
                   elements(e);
+                else if (drop)
+                  const_cast<ast::TupleType *>(tt)->setElementType(
+                      i, qt->getInnerType());
+                else
+                  writes.push_back(e);
               }
             } else if (const auto *gt = ast::dyn_cast<ast::GenericType>(t)) {
               all(gt->getArgs());
@@ -729,27 +735,17 @@ const Sema::TypeAliasInfo *Sema::resolveTypeAlias(const std::string &name) {
           };
       elements(def);
       if (!writes.empty()) {
-        // (Each such element is a whole one of a tuple's list: after its
-        // `(` or a comma, before a comma or its `)`.)
-        std::string advice = ast::typeName(def);
-        for (const ast::Type *e : writes) {
-          const std::string with = ast::typeName(const_cast<ast::Type *>(e));
-          const std::string without =
-              ast::typeName(ast::cast<ast::QualifiedType>(e)->getInnerType());
-          for (size_t at = advice.find(with); at != std::string::npos;
-               at = advice.find(with, at + 1))
-            if (const size_t past = at + with.size();
-                at > 0 && past < advice.size() &&
-                (advice[past] == ',' || advice[past] == ')') &&
-                (advice[at - 1] == '(' ||
-                 (at > 1 && advice.compare(at - 2, 2, ", ") == 0))) {
-              advice.replace(at, with.size(), without);
-              break;
-            }
-        }
+        // The advice: a copy of the definition, each such element without
+        // its `mutable` (and nothing else: `((mutable X) -> int, mutable
+        // X)` keeps its function type's).
+        ast::Type *copy = ast::ASTCloner(Ctx, {}).cloneType(def);
+        drop = true;
+        elements(copy);
+        const std::string advice = ast::typeName(copy);
         error(loc, "type '" + name + "' writes '" +
                        ast::typeName(const_cast<ast::Type *>(writes.front())) +
-                       "' as an element, an error for every argument: an "
+                       "' as an element, an error for every argument a use "
+                       "writes: an "
                        "element takes no 'mutable' (it is written as its "
                        "variable is), and a value takes none at all; write "
                        "'type " +
