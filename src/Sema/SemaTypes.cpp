@@ -2032,14 +2032,20 @@ bool Sema::rewriteAliasCallee(ast::CallExpr *node) {
       form = info->Top.form();
     if (ast::isa<ast::AtomicType>(made)) {
       std::string advice = "give its value to a place of type '" + shown + "'";
+      // An example only with a literal of the cell's value (`C(5)` for an
+      // `atomic int`), which compiles as it is.
       if (node->getNumArguments() == 1) {
         const ast::Expr *arg = node->getArguments()[0];
-        std::string text = placeText(arg);
-        if (const auto *lit = ast::dyn_cast<ast::IntegerLiteral>(arg))
+        const ast::Type *value =
+            ast::cast<ast::AtomicType>(made)->getInnerType();
+        std::string text;
+        if (const auto *lit = ast::dyn_cast<ast::IntegerLiteral>(arg);
+            lit && value == Ctx.getIntTy())
           text = std::to_string(lit->getValue());
-        else if (const auto *b = ast::dyn_cast<ast::BoolLiteral>(arg))
-          text = b->getValue() ? "true" : "false";
-        if (text != "...")
+        else if (const auto *b = ast::dyn_cast<ast::BoolLiteral>(arg);
+                 b && value == Ctx.getBoolTy())
+          text = b->getValue() ? "True" : "False";
+        if (!text.empty())
           advice += " ('c: " + shown + " = " + text + ";')";
       }
       error(node->getLocation(),

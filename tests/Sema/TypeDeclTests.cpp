@@ -1181,6 +1181,8 @@ fn main() -> int {
   let o = OS(6);
   let v = look(M(7));
   let w = M(8).id;
+  let c2 = C(Node(1));
+  let c3 = C(True);
   return 0;
 }
 )");
@@ -1203,8 +1205,13 @@ fn main() -> int {
        "reached in a 'lock' block, not borrowed by 'view' parameter 'n' of "
        "'look'",
        ":19:11: error: 'M(...)' is a 'mutex Node': reach its contents in "
-       "'lock M(...) as c: view { }' (or 'inout')"});
-  expectErrors(r, 8);
+       "'lock M(...) as c: view { }' (or 'inout')",
+       // (An example only with a literal of the cell's value.)
+       ":20:12: error: 'C' is 'atomic int', a cell, which no call makes: give "
+       "its value to a place of type 'C'\n",
+       ":21:12: error: 'C' is 'atomic int', a cell, which no call makes: give "
+       "its value to a place of type 'C'\n"});
+  expectErrors(r, 10);
   // The advice, applied.
   expectOk(semaCheck(R"(class Node { id: int; }
 type C = atomic int;
