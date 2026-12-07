@@ -1635,7 +1635,7 @@ bool Sema::rewriteAliasCallee(ast::CallExpr *node) {
         if (!arg)
           return false;
         args.push_back(arg);
-        shown += (i ? ", " : "<") + typeName(arg);
+        shown += (i ? ", " : "<") + ast::typeName(node->getTypeArgs()[i]);
       }
       shown =
           shown.size() < kMaxSpelledTypeAlias ? shown + ">" : callee + "<...>";

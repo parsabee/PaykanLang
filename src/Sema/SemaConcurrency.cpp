@@ -1706,17 +1706,26 @@ bool Sema::checkBorrowQualifier(ast::Qualifier &q, ast::ParamMode mode,
       q = {};
       return true;
     }
+    // (The writes are the use's: `view mutable SN`.)
+    const bool writes = q.Mutable && q.Form != ast::QualForm::Mutex;
     const std::string plain =
         ty ? typeName(const_cast<ast::Type *>(ty)) : std::string();
+    std::string advice;
+    if (q.Form == ast::QualForm::Mutex)
+      // A mutex is lent by no borrow: its contents are, from a `lock`.
+      advice = std::string("; a mutex's contents are reached in a 'lock' "
+                           "block: write it without '") +
+               m + "' to take the mutex, or lend the 'lock' block's binding";
+    else if (!plain.empty())
+      advice = "; write '" + std::string(m) + " " + plain + "'";
     error(loc, what + " is '" + m + " " + q.spelling() +
                    (plain.empty() ? "" : " " + plain) +
-                   "', a form its type gives: a borrow carries no qualifier; "
-                   "a 'view' takes every form of the object (read-only "
-                   "through it) and an 'inout' a 'mutable' or 'shared "
-                   "mutable' one" +
-                   (plain.empty()
-                        ? ""
-                        : "; write '" + std::string(m) + " " + plain + "'"));
+                   (writes ? "', 'mutable' on the form its type gives"
+                           : "', a form its type gives") +
+                   ": a borrow carries no qualifier; a 'view' takes every "
+                   "form of the object (read-only through it) and an 'inout' "
+                   "a 'mutable' or 'shared mutable' one" +
+                   advice);
     return false;
   }
   error(loc, what + " is '" + m + " " + q.spelling() +

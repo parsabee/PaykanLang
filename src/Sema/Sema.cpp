@@ -1232,10 +1232,9 @@ ast::Type *Sema::resolveQualifiedAnnotation(ast::QualifiedType *qt,
     while (auto *rt = ast::dyn_cast<ast::FallibleType>(value))
       value = rt->getSuccessType();
     ast::Qualifier q;
+    // (A part takes the joined writes wherever it takes the form.)
     if (!joinAliasForm(written, held, inner, qt->getInnerType(), loc, q) ||
         !checkQualifierApplies(q, value, loc))
-      return nullptr;
-    if (inTypePart() && !checkPartQualifier(q, PartFrames.back().Kind, loc))
       return nullptr;
     q.FromAlias = true;
     slot = q;
@@ -1303,6 +1302,19 @@ bool Sema::joinAliasForm(ast::Qualifier written, ast::Qualifier held,
       std::string(written.spelling()) + " " + ast::typeName(named);
   const std::string expansion = qualifiedName(held, inner);
   const bool cell = ast::isa<ast::AtomicType>(inner);
+  // `weak SN?`: a `weak` reference names its object `shared` itself.
+  if (ResolvingWeakDecl) {
+    const char *weak = written.Mutable ? "weak mutable" : "weak";
+    std::string msg = std::string("a type takes one qualifier: '") + weak +
+                      " " + ast::typeName(named) + "' puts '" + weak +
+                      "' on '" + expansion +
+                      "' (a 'weak' reference names a 'shared' object "
+                      "itself)";
+    if (!cell && held.Form == ast::QualForm::Shared)
+      msg += std::string("; write '") + weak + " " + typeName(inner) + "'";
+    error(loc, msg);
+    return false;
+  }
   if (!(written == ast::Qualifier{ast::QualForm::Unique, true})) {
     error(loc, "a type takes one qualifier: '" + use + "' puts '" +
                    written.spelling() + "' on '" + expansion + "'");
@@ -1350,8 +1362,11 @@ ast::Type *Sema::resolveAtomicAnnotation(ast::AtomicType *at,
     return nullptr;
   // `atomic SN` for `type SN = shared Node;` (or of a cell, `type C =
   // atomic int;`) puts a second qualifier on the type.
+  // (A template's `atomic T` with T = `atomic int` is T's contents' error
+  // below.)
   if (const ast::Qualifier held = std::exchange(typeSlot(), ast::Qualifier{});
-      held.FromAlias || ast::isa<ast::AtomicType>(inner)) {
+      held.FromAlias || (ast::isa<ast::AtomicType>(inner) &&
+                         !ast::isa<ast::AtomicType>(at->getInnerType()))) {
     error(loc, "a type takes one qualifier: 'atomic " +
                    ast::typeName(at->getInnerType()) + "' puts 'atomic' on '" +
                    qualifiedName(held, inner) + "'");
@@ -1792,17 +1807,9 @@ ast::Type *Sema::resolveOptionalAnnotation(ast::OptionalType *ot,
   if (!inner)
     return nullptr;
   // A `type` with a form (`M?` for `type M = mutex Node;`) is its form on
-  // the optional, as written out (`mutex Node?`); one of a cell (`C?` for
-  // `type C = atomic int;`) is `atomic int?`, an error.
-  // (A result's form is its value's: `RS?` is `(shared Node ! E)?`.)
-  ast::Type *value = inner;
-  while (auto *rt = ast::dyn_cast<ast::FallibleType>(value))
-    value = rt->getSuccessType();
-  if (const ast::Qualifier form = typeSlot();
-      form.FromAlias &&
-      !checkQualifierApplies(
-          form, value == inner ? Ctx.getOptionalType(inner) : value, loc))
-    return nullptr;
+  // the optional, as written out (`mutex Node?`: the form applies to the
+  // optional as to its value, checked at the declaration); one of a cell
+  // (`C?` for `type C = atomic int;`) is `atomic int?`, an error.
   if (auto *cell = ast::dyn_cast<ast::AtomicType>(inner);
       cell && namesTypeAlias(ot->getInnerType())) {
     error(loc, notAtomicContentsError(

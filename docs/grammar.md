@@ -450,8 +450,9 @@ typeMembers ::= typeAnnotation ( "|" typeAnnotation )*
   level of nesting (§9).
 - The definition is a type annotation (§5) without a borrow: `type V =
   view Node;` is `a 'type' names a type, not a borrow: write 'type V =
-  Node;', and 'view V' where it is borrowed`.  A qualifier parses and is
-  Sema's error.
+  Node;', and 'view V' where it is borrowed`.  A qualifier parses: a form
+  at its top (`shared`, `atomic shared`, `mutex`, `atomic`) is allowed,
+  and the writes there (`mutable`, `shared mutable`) are Sema's error.
 - Without `=`, `expected '=' after the type's name` (`after the type
   parameter list` after one).
 

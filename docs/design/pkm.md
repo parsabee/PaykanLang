@@ -547,7 +547,7 @@ Records, sorted by `(tag, name)`:
 | 8 | `TEMPLATE_FUNC` | `Str name; Vis; Attrs; TypeParams; u8 tflags; Sig; Tmpl body` |
 | 9 | `STRUCT` | `Str name; Vis; Attrs; Ty self;` fields in declaration order `fields[] { Str name; Vis; Ty; Attrs }`; `methods[] { Str name; Vis; MFlags; Sig }` (`__init__` and the `impl` block's methods, statically dispatched: a struct has no vtable); the constructor is a `FUNC` record of the struct's name (docs/language/11-structs.md) |
 | 10 | (none) | not written: tag 10 is not used |
-| 11 | `TYPE` | `Str name; uleb n; Str members[n]`: a `type` declaration that is not generic. With one member (`type Fd = int;`, docs/language/21-types.md), the definition spelled as types are; with two or more, a named error set (`type FileErrors = NotFound \| Denied;`, docs/language/20-errors.md), its members expanded and in canonical order, spelled as types are, each named once. New in 0.4.0 |
+| 11 | `TYPE` | `Str name; uleb n; Str members[n]`: a `type` declaration that is not generic. With one member (`type Fd = int;`, docs/language/21-types.md), the definition spelled as types are, a form at its top included (`type SN = shared Node`); with two or more, a named error set (`type FileErrors = NotFound \| Denied;`, docs/language/20-errors.md), its members expanded and in canonical order, spelled as types are, each named once. New in 0.4.0 |
 
 `Str`, `Obj`, arrays, tuples and optionals are never written: every context bootstraps them. Static fields in generic classes
 are rejected at definition (#170), so templates carry none.

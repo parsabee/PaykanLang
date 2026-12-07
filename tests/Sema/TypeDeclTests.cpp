@@ -413,6 +413,28 @@ fn main() -> int {
           "('atomic int'), which is not supported yet: one cell holds an "
           "array written out ('atomic int[3]')"});
   expectErrors(r, 11);
+  // A form a part does not take, through an alias, is the part's error.
+  auto parts = semaCheck(R"(import ::collections as cl;
+class Node { id: int; }
+type M = mutex Node;
+type AS = atomic shared Node;
+type Id<X> = X;
+fn a1(x: cl::List<M>) { }
+fn a2(x: (int, AS)) { }
+fn a3(x: (M) -> int) { }
+fn a4(x: cl::List<Id<mutex Node>>) { }
+fn a5(x: (int, M)) { }
+fn main() -> int { return 0; }
+)");
+  expectAll(parts,
+            {":6:7: error: 'mutex' cannot qualify a type argument yet: a "
+             "cell's contents are reached in a 'lock' block",
+             ":7:7: error: 'atomic shared' cannot qualify an element yet",
+             ":8:7: error: 'mutex' cannot qualify a function type's parameter "
+             "or result yet",
+             ":9:7: error: 'mutex' cannot qualify a type argument yet",
+             ":10:7: error: 'mutex' cannot qualify an element yet"});
+  expectErrors(parts, 5);
 }
 
 // An alias carries no writes at its top: `mutable T` and `shared mutable T`
@@ -703,6 +725,60 @@ fn main() -> int {
   n: mutable Node = Node(12);
   io::println(Str(w.id + t.0.id + g(n) + v(s) + vs(w) + p.0.id + ps.0.id + a[1].id + k.id + k2.id + m2.id + u.id));
   return 0;
+}
+)"));
+  // A written form on a `weak` or a borrow, and a template's `atomic T`,
+  // name what is written.
+  auto words = semaCheck(R"(class Node { id: int; }
+type SN = shared Node;
+type M = mutex Node;
+type Id<X> = X;
+class H { p: weak SN?; q: weak M?; }
+fn a(x: view mutable SN) { }
+fn b(x: view M) { }
+fn c<T>(x: atomic T) { }
+fn main() -> int {
+  c<atomic int>(1);
+  let k = Id<SN>(1);
+  return 0;
+}
+)");
+  expectAll(
+      words,
+      {":5:11: error: a type takes one qualifier: 'weak SN?' puts 'weak' on "
+       "'shared Node?' (a 'weak' reference names a 'shared' object itself); "
+       "write 'weak Node?'",
+       ":5:24: error: a type takes one qualifier: 'weak M?' puts 'weak' on "
+       "'mutex Node?' (a 'weak' reference names a 'shared' object itself)",
+       ":6:6: error: parameter 'x' is 'view shared mutable Node', 'mutable' "
+       "on the form its type gives: a borrow carries no qualifier; a 'view' "
+       "takes every form of the object (read-only through it) and an "
+       "'inout' a 'mutable' or 'shared mutable' one; write 'view Node'",
+       ":7:6: error: parameter 'x' is 'view mutex Node', a form its type "
+       "gives: a borrow carries no qualifier; a 'view' takes every form of "
+       "the object (read-only through it) and an 'inout' a 'mutable' or "
+       "'shared mutable' one; a mutex's contents are reached in a 'lock' "
+       "block: write it without 'view' to take the mutex, or lend the 'lock' "
+       "block's binding",
+       "error: 'atomic' holds a number, a 'bool', a 'char' or a fixed array "
+       "of them, not 'atomic int'",
+       ":11:11: error: 'Id<SN>' is 'shared Node': construct 'Node(...)' and "
+       "give it to a place of type 'Id<SN>'"});
+  expectErrors(words, 6);
+  // The advice for `view M`, applied.
+  expectOk(semaCheck(R"(class Node { id: int; }
+type M = mutex Node;
+fn b(x: M) -> int {
+  n = 0;
+  lock x as v: view { n = v.id; }
+  return n;
+}
+fn d(v: view Node) -> int => v.id;
+fn main() -> int {
+  let m: M = Node(1);
+  n = 0;
+  lock m as v: view { n = d(v); }
+  return b(m) + n - 2;
 }
 )"));
 }
