@@ -637,8 +637,11 @@ void ASTCloner::noteTypeArgs(const ASTNode *node,
   auto it = Written->try_emplace(node, WrittenTypeArgs{WrittenCopy, {}, {}});
   std::vector<uint64_t> &slot =
       owner ? it.first->second.OwnerParams : it.first->second.Params;
-  if (slot.empty())
+  if (slot.empty()) {
     slot = std::move(params);
+    if (!owner)
+      it.first->second.Original = &args;
+  }
 }
 
 Type *ASTCloner::cloneType(Type *ty) {

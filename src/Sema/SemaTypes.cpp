@@ -1113,6 +1113,51 @@ ast::Type *Sema::expandTypeAlias(const std::string &name,
           !checkPartQualifier(q->getQualifier().form(), PartKind::FunctionPart,
                               loc))
         return nullptr;
+    // Whether a template writes argument @p i as its type parameter `T`
+    // or `T?` (directly, or through a generic `type` that puts its argument
+    // at its top: `Id<T>`), by the original @p w and its copy @p c (where
+    // `T` became what the template's type argument gives).  Only there is
+    // `mutable T` of a value `T` the template's `T`; `MF<(T, int)>` writes
+    // `mutable (T, int)`, a value's error for every `T`.
+    std::function<bool(const ast::Type *, const ast::Type *, size_t)>
+        writesParam = [&](const ast::Type *w, const ast::Type *c,
+                          size_t depth) {
+          if (!w || !c || depth > kMaxTypeAliasDepth)
+            return false;
+          if (const auto *wc = ast::dyn_cast<ast::ClassType>(w)) {
+            const auto *cc = ast::dyn_cast<ast::ClassType>(c);
+            return !cc || cc->getName() != wc->getName();
+          }
+          const auto *wo = ast::dyn_cast<ast::OptionalType>(w);
+          const auto *co = ast::dyn_cast<ast::OptionalType>(c);
+          if (wo || co)
+            return wo && co &&
+                   writesParam(wo->getInnerType(), co->getInnerType(),
+                               depth + 1);
+          const auto *wg = ast::dyn_cast<ast::GenericType>(w);
+          const auto *cg = ast::dyn_cast<ast::GenericType>(c);
+          auto it = wg && cg && wg->getName() == cg->getName()
+                        ? TypeAliases.find(wg->getName())
+                        : TypeAliases.end();
+          if (it == TypeAliases.end() || !it->second.Decl ||
+              !it->second.Decl->isGeneric())
+            return false;
+          const auto &ps = it->second.Decl->getTypeParams();
+          for (size_t k = 0;
+               k < ps.size() && k < wg->getNumArgs() && k < cg->getNumArgs();
+               ++k)
+            if (liftsToTop(it->second.Decl->getDefinition(), *ps[k], LiftMemo,
+                           depth + 1) == 1 &&
+                writesParam(wg->getArgs()[k], cg->getArgs()[k], depth + 1))
+              return true;
+          return false;
+        };
+    const auto templatesOwn = [&](size_t i) {
+      auto it = use ? WrittenTypeArgs.find(use) : WrittenTypeArgs.end();
+      return it != WrittenTypeArgs.end() && it->second.Original &&
+             i < it->second.Original->size() && i < written->size() &&
+             writesParam((*it->second.Original)[i], (*written)[i], 0);
+    };
     // A value a use writes where the definition writes `mutable X` is the
     // error written out (`MF<int>` for `type MF<X> = (mutable X) -> int;`
     // is `(mutable int) -> int`).  (One inside another generic `type`'s
@@ -1120,9 +1165,10 @@ ast::Type *Sema::expandTypeAlias(const std::string &name,
     if (written && AliasInstanceDepth == 0)
       for (size_t i = 0; i < written->size() && i < args->size(); ++i) {
         ast::Type *a = (*args)[i];
-        if (givenByTemplate(i) || !(lands[i] & LandsUnderWrites) ||
-            ast::isRefType(a) || ast::isa<ast::AtomicType>(a) ||
-            ast::isa<ast::QualifiedType>(a) || a == Ctx.getVoidTy())
+        if ((givenByTemplate(i) && templatesOwn(i)) ||
+            !(lands[i] & LandsUnderWrites) || ast::isRefType(a) ||
+            ast::isa<ast::AtomicType>(a) || ast::isa<ast::QualifiedType>(a) ||
+            a == Ctx.getVoidTy())
           continue;
         // (`mutable X?` writes on `int?`.)
         if (!ast::isa<ast::OptionalType>(a) &&

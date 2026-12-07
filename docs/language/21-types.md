@@ -253,7 +253,9 @@ template's type argument gives passes on, as above, through a chain of aliases t
 A value written where the definition writes `mutable X` is the error that type written out
 gets: `MF<int>` for `type MF<X> = (mutable X) -> int;` is `(mutable int) -> int`, and
 `'mutable' applies to objects; 'int' is a value`. A template's argument keeps the template
-rule, where `mutable T` of a value `T` is `T`: `MF<T>` with T = `int` is `(int) -> int`. A
+rule, where `mutable T` of a value `T` is `T`: `MF<T>` with T = `int` is `(int) -> int`, as
+`MF<Id<T>>` is, and `MF<T?>` is `(int?) -> int`. A compound the template writes is what it
+is written out: `MF<(T, int)>` is `(mutable (T, int)) -> int`, an error at each instance. A
 `mutable X` that is an error for every argument a use writes is refused once, at the
 declaration: `type M<X> = (mutable X, int);` (an element takes no `mutable`, and a value
 takes none at all; write `type M<X> = (X, int);`). The alias is refused for a template's use

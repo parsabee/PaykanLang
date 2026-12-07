@@ -859,6 +859,49 @@ fn main() -> int {
   return t<int>() + t<P>() + t<Node>() + f(Node(1)) + g(Node(1)) - 4;
 }
 )"));
+  // The template rule is the template's `T` (or `T?`, or `Id<T>`, which
+  // is `T`), whatever its argument; a compound a template writes is what
+  // it is written out: `MF<(T, int)>` is `(mutable (T, int)) -> int`, a
+  // value's error at each instance.
+  const std::string tmpl = head + R"(struct Pt<T> { x: T; }
+type Id<X> = X;
+type O<X> = X?;
+)";
+  expectOk(semaCheck(tmpl + R"(fn t<T>() -> int {
+  let v: MF<T>? = None;
+  let w: MF<Id<T>>? = None;
+  let o: MF<O<T>>? = None;
+  return 0;
+}
+fn main() -> int => t<(int, int)>() + t<Pt<int>>() + t<int>();
+)"));
+  const std::string calls = "fn main() -> int => t<int>() + t<Node>();\n";
+  auto compound = semaCheck(tmpl + R"(fn t<T>() -> int {
+  let v: MF<(T, int)>? = None;
+  let w: MF<Pt<T>>? = None;
+  let i: MF<Id<(T, Node)>>? = None;
+  return 0;
+}
+)" + calls);
+  auto compoundWritten = semaCheck(tmpl + R"(fn t<T>() -> int {
+  let v: ((mutable (T, int)) -> int)? = None;
+  let w: ((mutable Pt<T>) -> int)? = None;
+  let i: ((mutable (T, Node)) -> int)? = None;
+  return 0;
+}
+)" + calls);
+  expectAll(compound,
+            {":12:3: error: 'mutable' applies to objects; '(int, int)' is a "
+             "value",
+             ":13:3: error: 'mutable' applies to objects; 'Pt<int>' is a "
+             "value",
+             ":14:3: error: 'mutable' applies to objects; '(int, Node)' is a "
+             "value",
+             ":12:3: error: 'mutable' applies to objects; '(Node, int)' is a "
+             "value"});
+  expectErrors(compound, 6);
+  EXPECT_EQ(diagnosticLines(compound), diagnosticLines(compoundWritten))
+      << compound.Diagnostics << compoundWritten.Diagnostics;
   // A `mutable X` element, or `mutable X?`, is refused at the declaration,
   // with the definition without it.
   // (Only the element: a function type's `mutable X` parameter stays.)

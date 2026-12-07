@@ -27,6 +27,9 @@ struct WrittenTypeArgs {
   /// The same for the arguments written after a call's owner type
   /// (CallExpr::getOwnerTypeArgs, #353).
   std::vector<uint64_t> OwnerParams;
+  /// The arguments as the original writes them (before the substitution),
+  /// parallel to Params.
+  const std::vector<Type *> *Original = nullptr;
 };
 /// By type application of a copy: a GenericType, or the CallExpr or
 /// EnumValueExpr whose written type arguments they are.
