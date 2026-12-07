@@ -203,8 +203,15 @@ void dumpIface(const File &f, std::ostream &os) {
          << ((m.Flags & kMethodParSafe) ? " par-safe" : "")
          << ((m.Flags & kMethodWaits) ? " waits" : "") << "\n";
   }
-  for (const ImplRec &im : i.Impls)
-    os << "  impl " << im.Trait << " for " << im.TypeName << "\n";
+  for (const ImplRec &im : i.Impls) {
+    os << "  impl ";
+    if (!im.TraitModule.empty())
+      os << im.TraitModule << "::";
+    os << im.Trait;
+    for (size_t k = 0; k < im.TraitArgs.size(); ++k)
+      os << (k ? ", " : "<") << im.TraitArgs[k];
+    os << (im.TraitArgs.empty() ? "" : ">") << " for " << im.TypeName << "\n";
+  }
   for (const FuncRec &fn : i.Functions)
     os << "  " << (fn.Native ? "native " : "") << "func " << fn.Name << "("
        << params(fn.ParamTypeNames, fn.Modes) << ") -> " << result(fn.Modes)

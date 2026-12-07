@@ -2057,6 +2057,83 @@ TEST(Pkm, AFormAcrossModules) {
   fs::remove_all(dir);
 }
 
+// A claim of a module's generic `type` that names the module's own trait
+// is checked at each use, from the source, the cache entry and a prebuilt
+// file: the module's interface says which of its types implement its
+// traits (IMPL records with the trait's module), and an instance of its
+// template made here implements one by the template's block.
+TEST(Pkm, AClaimOfAModulesTrait) {
+  REQUIRE_BACKEND();
+  auto dir =
+      fs::temp_directory_path() / ("pkm_claims_" + std::to_string(getpid()));
+  fs::remove_all(dir);
+  writeFile(dir / "m.pkn",
+            "trait Named { view fn name() -> Str; }\n"
+            "trait Conv<U> { view fn conv() -> U; }\n"
+            "class Dog is Named { view fn name() -> Str { return \"Rex\"; } }\n"
+            "class Cat { n: int; }\n"
+            "impl Conv<int> for Cat { view fn conv() -> int { return self.n; } "
+            "}\n"
+            "class Box<T> is Named { v: T;\n"
+            "  view fn name() -> Str { return \"box\"; } }\n"
+            "type Id<T> = T is Named;\n"
+            "type B<T> = Box<T> is Named;\n"
+            "type CI<T> = T is Conv<int>;\n");
+  writeFile(dir / "main.pkn",
+            "import ::io;\nimport m;\n"
+            "class Pup extn m::Dog;\n"
+            "fn show(d: view m::Id<m::Dog>, b: view m::B<Str>) -> Str {\n"
+            "  return d.name() + \" \" + b.name();\n}\n"
+            "fn main() -> int {\n"
+            "  let p: m::Id<Pup> = Pup();\n"
+            "  let c: m::CI<m::Cat> = m::Cat(4);\n"
+            "  io::println(show(m::Dog(), m::Box<Str>(\"x\")) + \" \" + "
+            "p.name() + \" \" + Str(c.conv()));\n"
+            "  return 0;\n}\n");
+  writeFile(dir / "bad.pkn", "import m;\n"
+                             "class Own;\n"
+                             "fn main() -> int {\n"
+                             "  let a: m::Id<Own> = Own();\n"
+                             "  let b: m::CI<m::Dog> = m::Dog();\n"
+                             "  let c: m::B<int>? = None;\n"
+                             "  return 0;\n}\n");
+  auto paykan = [&](const std::string &args) {
+    return run("cd " + dir.string() + " && " + paykanCmd() + " " + args);
+  };
+  auto check = [&](const char *how) {
+    SCOPED_TRACE(how);
+    auto ok = paykan("main.pkn");
+    ASSERT_EQ(ok.exitCode, 0) << ok.out;
+    EXPECT_TRUE(contains(ok.out, "Rex box Rex 4\n")) << ok.out;
+    auto bad = paykan("--check-only bad.pkn");
+    EXPECT_NE(bad.exitCode, 0);
+    for (const char *e :
+         {"bad.pkn:4:3: error: class 'Own' is not 'm::Named' (claimed by "
+          "type 'Id')",
+          "bad.pkn:5:3: error: class 'Dog' is not 'm::Conv<int>' (claimed by "
+          "type 'CI')"})
+      EXPECT_TRUE(contains(bad.out, e)) << e << "\n" << bad.out;
+    EXPECT_FALSE(contains(bad.out, "bad.pkn:6:")) << bad.out;
+  };
+  check("from the source");
+  auto cached = paykan("--verbose main.pkn");
+  EXPECT_TRUE(contains(cached.out, "module m: cache .paykan_cache/m.pkm "
+                                   "usable"))
+      << cached.out;
+  check("from the cache entry");
+  ASSERT_EQ(paykan("--emit-pkm m.pkn").exitCode, 0);
+  fs::remove(dir / "m.pkn");
+  fs::remove_all(dir / ".paykan_cache");
+  auto prebuilt = paykan("--verbose main.pkn");
+  EXPECT_TRUE(contains(prebuilt.out, "module m: prebuilt m.pkm usable"))
+      << prebuilt.out;
+  check("from the prebuilt file");
+  auto dump = paykan("pkm dump --section=iface m.pkm");
+  for (const char *t : {"impl m::Named for Dog", "impl m::Conv<int> for Cat"})
+    EXPECT_TRUE(contains(dump.out, t)) << t << "\n" << dump.out;
+  fs::remove_all(dir);
+}
+
 // A module's pure virtual methods are in its `.pkm` (each method's flags
 // byte, bit 4): the importer, without the source, works out which classes
 // are abstract, implements them in a subclass and runs it, and is refused
@@ -5360,19 +5437,20 @@ TEST(Pkm, ConformancesAcrossModules) {
 
   // keys' interface records the conformances of its types, its private
   // struct's, those of the instantiations it made and of the types it
-  // describes again (`err::Status`'s Raisable), not a user trait's;
+  // describes again (`err::Status`'s Raisable), its own trait's with the
+  // trait's module (an importer checks a claim of its generic `type` by it);
   // mid's records those of the types it describes again, and none of its
   // subclass of CK; m2's those of the instantiations it made.
   auto keys = p.paykan(kPaykan, "pkm dump --section=iface pk/lib/keys.pkm");
   ASSERT_EQ(keys.exitCode, 0) << keys.out;
   EXPECT_TRUE(contains(keys.out, "  impl Hashable for CK\n"
                                  "  impl Hashable for GBox<int>\n"
+                                 "  impl lib::keys::Named for GBox<int>\n"
                                  "  impl Hashable for Key\n"
                                  "  impl Hashable for Keyed<int>\n"
                                  "  impl Raisable for Status\n"
                                  "  impl Hashable for _Priv\n"))
       << keys.out;
-  EXPECT_FALSE(contains(keys.out, "Named")) << keys.out;
   auto mid = p.paykan(kPaykan, "pkm dump --section=iface pk/lib/mid.pkm");
   ASSERT_EQ(mid.exitCode, 0) << mid.out;
   EXPECT_TRUE(contains(mid.out, "  struct Key [imported from \"lib::keys\"]"))
@@ -5539,7 +5617,7 @@ TEST(Pkm, AForgedConformanceIsRejected) {
 
   writeFile(dir / "keys.pkm", pristine);
   rewriteIface(dir / "keys.pkm", "keys", [](paykan::pkm::Interface &i) {
-    i.Impls.push_back({"Plain", "Hashable"});
+    i.Impls.push_back({"Plain", "Hashable", {}, {}});
   });
   auto plain = paykan("main.pkn");
   EXPECT_NE(plain.exitCode, 0) << plain.out;

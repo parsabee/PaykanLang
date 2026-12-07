@@ -176,9 +176,17 @@ struct StructRec {
 /// on the type itself (a subclass has its superclass's).
 struct ImplRec {
   std::string TypeName; ///< a CLASS or STRUCT record of the blob
-  std::string Trait;    ///< names::isImplBuiltinTrait
+  /// names::isImplBuiltinTrait, or a trait of TraitModule (#147's fields,
+  /// appended: `Str traitModule; uleb k; Str args[k]`).
+  std::string Trait;
+  std::string TraitModule;            ///< canonical; empty for a built-in trait
+  std::vector<std::string> TraitArgs; ///< spelled as types are
   bool operator==(const ImplRec &) const = default;
 };
+
+/// The key IMPL records are sorted and kept unique by: the type, the trait,
+/// then a module's trait's module and type arguments.
+std::string implKey(const ImplRec &i);
 
 /// ModuleInfo::EnumInfo.
 struct EnumRec {

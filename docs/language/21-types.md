@@ -350,7 +350,12 @@ parentheses, `((int) -> int) | A`.
   at each use, and at the declaration a parameter passed to a template is held to that
   template's bounds.
 - **An `is` list is a claim.** Each trait is checked against the definition once what
-  every type implements is known; for a generic `type`, at each use.
+  every type implements is known; for a generic `type`, at each use, and what the list
+  names (a trait, once, with its arguments) at the declaration. A module's generic
+  `type` used in another module is checked there by the module's own traits: with `type
+  Id<T> = T is Named;` in `m`, `m::Id<m::Dog>` is fine for a `Dog` that implements
+  `Named` (and for a class here that extends it), and `m::Id<int>` is `type 'int' is not
+  'm::Named' (claimed by type 'Id')`.
 - **Privacy.** A `type` named with a leading `_` is private to its module. A public `type`
   stands for no private type, checked on what it stands for: a private `type` it names
   is that `type`'s definition, and a generic one's parameter is what a use gives.
@@ -388,7 +393,7 @@ parentheses, `((int) -> int) | A`.
 | `type 'Pair' takes 1 type argument, got 2` | `Pair<int, Str>` |
 | `parameter 'x' names type 'Fd', which is not generic and takes no type arguments (write 'Fd')` | `x: Fd<int>` |
 | `'P' does not implement trait 'Hashable', which 'Keyed' requires of 'K'` | `Keyed<P>` for a bound `K is Hashable` |
-| `struct 'Point' is not 'Hashable' (claimed by type 'P')` | an `is` list that is not true |
+| `struct 'Point' is not 'Hashable' (claimed by type 'P')` | an `is` list that is not true; another module's trait is spelled through its qualifier, `type 'int' is not 'm::Named' (claimed by type 'Id')` |
 | `type 'P' is '(int, int)', which is not made by a call: a class or a struct is constructed by its name` | `P(1, 2)` for `type P = (int, int);` |
 | `a call names generic type 'Box2' without type arguments (write 'Box2<...>')` | `Box2(1)` for a generic `type` |
 | `'impl' for type 'P', which is '(int, int)': an 'impl' block is a class's or a struct's` | `impl P { ... }` for a `type` that names neither; for one that names an instance, `type L = cl::List<int>;`: `'impl' for type 'L', which is 'cl::List<int>': an 'impl' block names a class or a struct, not an instance of a generic one` |
@@ -414,6 +419,3 @@ parentheses, `((int) -> int) | A`.
   are errors for now.
 - **An array of an `atomic` alias**: `C[3]` for `type C = atomic int;` is refused; one
   cell holds an array written out (`atomic int[3]`).
-- **Another module's traits in a generic `type`'s claim**: an importer checks the built-in
-  traits a module's generic `type` lists (`type G<T> = cl::List<T> is Copyable;`), and
-  not the module's own traits, as a template's bounds cannot name them yet.

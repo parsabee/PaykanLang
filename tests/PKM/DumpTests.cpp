@@ -166,7 +166,7 @@ TEST(Dump, Impls) {
   key.Methods = {{"hash", "int", {}, kMethodView | kMethodImpl, {}}};
   i.Structs.push_back(key);
   i.Functions.push_back({"Key", "Key", {"int"}, {}, false});
-  i.Impls = {{"Key", "Hashable"}, {"CK", "Hashable"}};
+  i.Impls = {{"Key", "Hashable", {}, {}}, {"CK", "Hashable", {}, {}}};
   w.add(Kind::Iface, kFlagRequired, writeInterface(i));
   StatusOr<std::vector<uint8_t>> out = w.finish();
   ASSERT_TRUE(out) << out.status().message();

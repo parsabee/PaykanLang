@@ -521,8 +521,8 @@ static void sortModuleInfo(Sema::ModuleInfo &info) {
   // order is deterministic.
   std::sort(info.ExportedImpls.begin(), info.ExportedImpls.end(),
             [](const auto &a, const auto &b) {
-              return std::tie(a.TypeName, a.Trait) <
-                     std::tie(b.TypeName, b.Trait);
+              return std::tie(a.TypeName, a.Trait, a.TraitModule, a.TraitArgs) <
+                     std::tie(b.TypeName, b.Trait, b.TraitModule, b.TraitArgs);
             });
 }
 
@@ -638,29 +638,43 @@ Sema::ModuleInfo Sema::exportModuleInfo(ast::TranslationUnit *tu,
     return mi;
   };
   // The conformances of @p ty, which the CLASS or STRUCT record @p name
-  // describes, to the built-in traits an `impl` block gives.  Called from
-  // the record loops, so an IMPL record always names a record of its blob,
-  // and never for a builtin type (registerBuiltinTraits gave those theirs).
+  // describes, to the built-in traits an `impl` block gives, and to a
+  // module's own traits (this one's, or one another module's interface
+  // gave it), with the trait's module and type arguments.  Called from the
+  // record loops, so an IMPL record always names a record of its blob, and
+  // never for a builtin type (registerBuiltinTraits gave those theirs).
   auto exportImpls = [&](const ast::Type *ty, const std::string &name) {
     auto it = TraitImpls.find(ty);
     if (it == TraitImpls.end())
       return;
-    for (const TraitRef &tr : it->second)
-      if (tr.Trait->IsBuiltin && tr.Args.empty() &&
-          names::isImplBuiltinTrait(tr.Trait->Decl->getName()))
-        info.ExportedImpls.push_back({name, tr.Trait->Decl->getName()});
+    for (const TraitRef &tr : it->second) {
+      if (tr.Trait->IsBuiltin) {
+        if (tr.Args.empty() &&
+            names::isImplBuiltinTrait(tr.Trait->Decl->getName()))
+          info.ExportedImpls.push_back(
+              {name, tr.Trait->Decl->getName(), {}, {}});
+        continue;
+      }
+      ModuleInfo::ImplInfo ii;
+      ii.TypeName = name;
+      ii.Trait = tr.Trait->Decl->getName();
+      ii.TraitModule = tr.Trait->Module.empty() ? moduleName : tr.Trait->Module;
+      for (ast::Type *a : tr.Args)
+        ii.TraitArgs.push_back(exportedSpelling(a));
+      info.ExportedImpls.push_back(std::move(ii));
+    }
   };
   // A class the module's code sends to another thread (CrossedClasses, its
   // own and its imports'): an importer's class derived from it is sent as
   // one, so the importer's send check is of that class too.
   auto exportCrossing = [&](const ast::ClassType *ct, const std::string &name) {
     if (CrossedClasses.count(ct))
-      info.ExportedImpls.push_back({name, names::kImplCrosses});
+      info.ExportedImpls.push_back({name, names::kImplCrosses, {}, {}});
   };
   // Its opt-out of `Sendable` (#378), which an importer's send check reads.
   auto exportOptOut = [&](const ast::Type *ty, const std::string &name) {
     if (NotSendable.count(ty))
-      info.ExportedImpls.push_back({name, names::kImplNotSendable});
+      info.ExportedImpls.push_back({name, names::kImplNotSendable, {}, {}});
   };
 
   for (auto &[name, ct] : Ctx.getClassTypes()) {
@@ -888,7 +902,8 @@ pkm::Interface Sema::toInterface(const ModuleInfo &info) {
     iface.Enums.push_back({ei.Name, ei.Variants, ei.IsLocal, ei.OriginModule,
                            ei.PayloadVariants});
   for (auto &ii : info.ExportedImpls)
-    iface.Impls.push_back({ii.TypeName, ii.Trait});
+    iface.Impls.push_back(
+        {ii.TypeName, ii.Trait, ii.TraitModule, ii.TraitArgs});
   // A TYPE record each: a definition, or a named set's members.
   for (auto &es : info.ExportedErrorSets)
     iface.Types.push_back({es.Name, es.Members});
@@ -933,7 +948,8 @@ Sema::ModuleInfo Sema::fromInterface(const pkm::Interface &iface) {
     info.ExportedEnums.push_back({er.Name, er.Variants, er.IsLocal,
                                   er.OriginModule, er.PayloadVariants});
   for (auto &ir : iface.Impls)
-    info.ExportedImpls.push_back({ir.TypeName, ir.Trait});
+    info.ExportedImpls.push_back(
+        {ir.TypeName, ir.Trait, ir.TraitModule, ir.TraitArgs});
   // Two members or more are a named set's (`type E = A | B;`).
   for (auto &tr : iface.Types)
     if (tr.Members.size() > 1)
@@ -1742,6 +1758,26 @@ bool Sema::injectModule(const ModuleInfo &info, const std::string &qualifier,
         error(loc, says + ", but it describes no class or struct '" +
                        ii.TypeName + "'");
         ok = false;
+        continue;
+      }
+      // A module's own trait: the module checked the conformance, and a
+      // claim of its generic `type` is checked by it (checkTypeClaim).
+      if (!ii.TraitModule.empty()) {
+        TraitRef tr{moduleTrait(ii.TraitModule, ii.Trait), {}};
+        bool read = true;
+        for (const std::string &a : ii.TraitArgs) {
+          ast::Type *arg = resolveExportedType(Ctx, a);
+          read = read && arg;
+          tr.Args.push_back(arg);
+        }
+        if (!read) {
+          error(loc, says + ", whose type arguments name no type it "
+                            "describes");
+          ok = false;
+          continue;
+        }
+        if (!traitImplOwner(ty, tr))
+          TraitImpls[ty].push_back(std::move(tr));
         continue;
       }
       // No conformance: the module sends objects of the class to another

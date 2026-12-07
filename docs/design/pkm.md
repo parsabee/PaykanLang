@@ -468,9 +468,17 @@ never for one a subclass has through its superclass, and lists no
 methods: they are in the type's record, with the `impl` bit.  The records
 are sorted by `(for, trait)` and unique, after the `CLASS` records and
 before the `FUNC` records, so a module without a conformance has the
-records it had before.  #147 appends `Str traitModule; uleb k; Str
-args[k]`; a record without them names a built-in trait with no arguments,
-so #147's record extends this one rather than replacing it.  One name in
+records it had before.  A conformance to a module's own trait (an `impl
+Named for Dog` block or a `class Dog is Named` entry) appends #147's `Str
+traitModule; uleb k; Str args[k]`: the trait's canonical module and its
+type arguments, spelled as types are; a record without them names a
+built-in trait with no arguments.  Such a record is sorted after the
+built-in one of its type and trait name by its module and arguments, and
+copied by every module that describes the type, as the built-in ones are.
+An importer records the conformance to that module's trait (a
+`Sema::moduleTrait`, which no name of the importer finds) and checks a
+claim of the module's generic `type` by it (docs/language/21-types.md); it
+cannot name the trait itself yet (#469).  One name in
 the trait's place is no trait: `crosses` (`names::kImplCrosses`) marks a
 class whose objects the module's code sends to another thread (a task's
 argument or receiver, a frozen value, a cell's), its own class or one it
@@ -540,7 +548,7 @@ Records, sorted by `(tag, name)`:
 | 1 | `ENUM` | `Str name; Vis; Attrs; Ty self; uleb n; variants[n] { Str name; Attrs }` (variant value = index) |
 | 2 | `CLASS` | `Str name; Vis (0 or 3); Attrs; u8 cflags (bit0 FINAL class); Ty self; Ty super;` own fields in declaration order `fields[] { Str name; Vis; Ty; Attrs }`; the **complete vtable** in slot order, inherited slots included, `slots[] { Str name; Vis; MFlags; Sig; Ty owner }` (`owner` = the class whose method fills the slot); non-virtual own methods `direct[] { Str name; Vis; MFlags; Sig }` (private #19 and static #167); `u8 has_init; Sig init`; class statics `statics[] { Str name; Vis; u8 sflags(bit0 LET, bit1 MUT); Ty; Attrs; Const value }` (#170); `impls[] Decl` (#147). Abstractness is **not** stored: importers recompute it from `PURE` slots (#18) |
 | 3 | `TRAIT` | `Str name; Vis; Attrs; TypeParams; methods[] { Str name; MFlags; Sig; Tmpl body }` (#147; `body` valid iff `DEFAULT`, a template over the trait's parameters plus implicit `Self` = `T_PARAM n`) |
-| 4 | `IMPL` | `trait { Mod; Str; uleb k; Ty[k] }; Ty for; provided[] { Str name; Sig }` (#147; orphan rule enforced by the exporter). As implemented: the §3.2 prototype record, for built-in traits only; the orphan rule is the language's (an `impl ... for` lives in its type's module), so a conformance is written by its type's module and copied by every module that describes the type |
+| 4 | `IMPL` | `trait { Mod; Str; uleb k; Ty[k] }; Ty for; provided[] { Str name; Sig }` (#147; orphan rule enforced by the exporter). As implemented: the §3.2 prototype record, for built-in traits, and with `traitModule` and `args` for a module's own trait; the orphan rule is the language's (an `impl ... for` lives in its type's module), so a conformance is written by its type's module and copied by every module that describes the type |
 | 5 | `FUNC` | `Str name; Vis; Attrs; Sig` — only functions declared by this module; imports are never re-exported |
 | 6 | `CONST` | `Str name; Vis; Attrs; Ty; Const value` (#170 module-level `let`; `value` tag 0 for object initialisers, reached through the module's accessor in `CODE`) |
 | 7 | `TEMPLATE_CLASS` | `Str name; Vis (0/3); Attrs; TypeParams; u8 tflags (bit0 ERASABLE, §4.5); Ty super (concrete); fields[] { Str name; Vis; Ty }; methods[] { Str name; Vis; MFlags; Sig }; u8 has_init; Sig init; Tmpl body` |
@@ -839,9 +847,9 @@ without erasure or `INST` (§4.5 stays the plan for erased copies):
   Hashable for Box<T>`) as the module would check it and records the
   conformance; an instantiation the module made carries it in `IFACE`
   instead (§3.5 row 4). A block of the module's own trait gives the
-  importer's instantiation its methods only: `Sema::checkTraitImpl` neither
-  resolves the trait there, where its name is another trait or none, nor
-  records the conformance (#147).  For the same reason a bound of another
+  importer's instantiation its methods, and the conformance to that
+  module's trait (`Sema::moduleTrait`): `Sema::checkTraitImpl` never
+  resolves the trait's name there, where it is another trait or none.  For the same reason a bound of another
   module's template that is not a built-in trait is never resolved in the
   importer: `Sema::checkBounds` reports it as the #147 error, at the
   importer's request of the instantiation that led to it.

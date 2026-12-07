@@ -32,7 +32,10 @@ samples/concurrency/README.md.
   contextual, a word only at the start of a top-level declaration, and a `type` named like
   an import qualifier of its file is an error (`import ::io; type io = int;`). A public
   `type`, generic or not, stands for no private type (`type G<T> = (_Fd, T);` is fine for
-  `type _Fd = int;`). A module exports its
+  `type _Fd = int;`). A module's generic `type` used in another module checks its claim
+  there by the module's own traits too (`m::Id<int>` for `type Id<T> = T is Named;` is
+  `type 'int' is not 'm::Named'`): the `.pkm` interface's `IMPL` records carry a type's
+  conformances to its module's traits. A module exports its
   `type` declarations: a `TYPE` record in the `.pkm` interface, and a generic one in its
   templates; the AST interchange has `(type ...)`.
 - Traits in a type's header (docs/language/06-traits.md, "Listing traits: `is`"). A class,

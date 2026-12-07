@@ -673,6 +673,27 @@ const Sema::TypeAliasInfo *Sema::resolveTypeAlias(const std::string &name) {
                             PartKind::AliasArgument,
                             {true, false, true, nullptr, 0}))
       return fail();
+    // What an `is` list names is the same for every instance: a trait of
+    // this module or a built-in one, each once, with as many arguments as
+    // it takes.  Said here, even with no use; each instance's claim is
+    // checked where it is made (an importer's by this module's trait).
+    const auto &list = td->getTraits();
+    const std::vector<bool> repeated =
+        ast::repeatedEntries(Ctx, list, td->getTypeParams());
+    for (size_t i = 0; i < list.size(); ++i) {
+      ast::Type *entry = list[i];
+      const ast::SourceLocation at =
+          entry->getLocation().isValid() ? entry->getLocation() : loc;
+      if (repeated[i]) {
+        error(at, "type '" + name + "' lists '" + typeName(entry) +
+                      "' twice: a trait is named once in an 'is' list");
+        ok = false;
+      } else if (!lookUpTrait(entry, at)) {
+        ok = false;
+      }
+    }
+    if (!ok)
+      return fail();
     info.St = TypeAliasInfo::State::Done;
     return &info;
   }
@@ -1887,11 +1908,14 @@ bool Sema::checkTypeClaim(const PendingTypeClaim &c) {
       continue;
     }
     // Another module's generic `type` names its traits as that module
-    // does: a built-in one is checked here, and one of the module's own
-    // waits for other modules' traits (#147), as a template's bounds do.
-    if (ForeignTemplates.count(c.Decl) && !namesBuiltinTrait(entry))
-      continue;
-    auto tr = resolveTraitRef(entry, c.Args, at);
+    // does: a built-in one is this module's too, and one of the module's
+    // own is found by that module, with the conformances its interface
+    // gave (the only ones there are: no other module names its trait).
+    const TraitInfo *known = nullptr;
+    if (auto origin = ForeignTemplates.find(c.Decl);
+        origin != ForeignTemplates.end() && !namesBuiltinTrait(entry))
+      known = moduleTrait(origin->second->Module, traitAnnotationName(entry));
+    auto tr = resolveTraitRef(entry, c.Args, at, nullptr, nullptr, known);
     if (!tr) {
       ok = false;
       continue;

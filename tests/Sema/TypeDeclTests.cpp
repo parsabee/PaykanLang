@@ -1107,6 +1107,98 @@ fn main() -> int { return 0; }
 )");
   expectAll(r, {"struct 'Point' is not 'Hashable' (claimed by type 'P')"});
   expectErrors(r, 1);
+  // What a generic one's list names is said at its declaration, with no
+  // use: each a trait, named once, with as many arguments as it takes.
+  r = semaCheck(R"(trait Conv<U> { view fn conv() -> U; }
+class Box<T> { v: T; }
+type N<T> = Box<T> is Nope;
+type R<T> = Box<T> is Copyable & Copyable;
+type A<T> = Box<T> is Conv;
+type K<T> = Box<T> is Conv<T, int>;
+type S<T> = Box<T> is Box<int>;
+fn main() -> int { return 0; }
+)");
+  expectAll(r, {"type 'R' lists 'Copyable' twice: a trait is named once in "
+                "an 'is' list"});
+  expectAll(r, {"unknown trait 'Nope'",
+                "trait 'Conv' expects 1 type argument(s), got 0",
+                "trait 'Conv' expects 1 type argument(s), got 2",
+                "'Box' is not a trait"});
+  expectErrors(r, 5);
+}
+
+// A claim of another module's generic `type` is checked at each use, the
+// module's own traits too: the trait is the module's, whatever this file
+// names, and what implements it is what the module's interface says (its
+// classes and structs, an instance of its templates by their blocks, and a
+// subclass of one of them here).  The verdicts are those of the program
+// declaring the same in one file.
+TEST(TypeDecl, AClaimOfAModulesTrait) {
+  const char *lib = R"(trait Named { view fn name() -> Str; }
+trait Conv<U> { view fn conv() -> U; }
+class Dog is Named { view fn name() -> Str { return "Rex"; } }
+class Cat { n: int; }
+impl Conv<int> for Cat { view fn conv() -> int { return self.n; } }
+struct Pt { x: int; }
+impl Named for Pt { view fn name() -> Str { return "pt"; } }
+class Box<T> is Named { v: T; view fn name() -> Str { return "box"; } }
+class Bx2<T> { v: T; }
+impl Named for Bx2<T is Hashable> { view fn name() -> Str { return "bx2"; } }
+type Id<T> = T is Named;
+type B<T> = Box<T> is Named;
+type B2<T> = Bx2<T> is Named;
+type CI<T> = T is Conv<int>;
+type CT<T> = T is Conv<T>;
+fn mk() -> Box<int> => Box<int>(1);
+)";
+  expectOk(semaCheckBeside({{"lib.pkn", lib}}, R"(import lib;
+trait Named { view fn other() -> int; }
+class Pup extn lib::Dog;
+fn main() -> int {
+  let d: lib::Id<lib::Dog> = lib::Dog();
+  let p: lib::Id<Pup> = Pup();
+  let q: lib::Id<lib::Pt> = lib::Pt(1);
+  let b: lib::B<int> = lib::mk();
+  let s: lib::B<Str> = lib::Box<Str>("a");
+  let n: lib::Id<lib::Box<Str>> = lib::Box<Str>("b");
+  let h: lib::B2<int> = lib::Bx2<int>(1);
+  let c: lib::CI<lib::Cat> = lib::Cat(4);
+  return c.n - 4;
+}
+)"));
+  const char *uses = R"(fn main() -> int {
+  let a: lib::Id<Own> = Own();
+  let b: lib::Id<lib::Cat> = lib::Cat(1);
+  let c: lib::CT<lib::Cat> = lib::Cat(2);
+  let d: lib::CI<lib::Dog> = lib::Dog();
+  let e: lib::B2<(int) -> int> = lib::Bx2<(int) -> int>(fn(x: int) => x);
+  return 0;
+}
+)";
+  auto r = semaCheckBeside({{"lib.pkn", lib}},
+                           std::string("import lib;\nclass Own;\n") + uses);
+  const std::vector<std::string> expected = {
+      ":4:3: error: class 'Own' is not 'lib::Named' (claimed by type 'Id')",
+      ":5:3: error: class 'Cat' is not 'lib::Named' (claimed by type 'Id')",
+      ":6:3: error: class 'Cat' is not 'lib::Conv<Cat>' (claimed by type 'CT')",
+      ":7:3: error: class 'Dog' is not 'lib::Conv<int>' (claimed by type 'CI')",
+      std::string(":8:3: error: class 'Bx2<(int) -> int>' is not ") +
+          "'lib::Named' (claimed by type 'B2')"};
+  EXPECT_EQ(diagnosticLines(r), expected) << r.Diagnostics;
+  // In one file: the same verdicts, the trait spelled without a qualifier.
+  std::string local = std::string(lib) + "class Own;\n" + uses;
+  for (size_t at; (at = local.find("lib::")) != std::string::npos;)
+    local.erase(at, 5);
+  r = semaCheck(local);
+  std::vector<std::string> lines = diagnosticLines(r);
+  ASSERT_EQ(lines.size(), expected.size()) << r.Diagnostics;
+  for (size_t i = 0; i < lines.size(); ++i) {
+    std::string want = expected[i].substr(expected[i].find(" error"));
+    for (size_t at; (at = want.find("lib::")) != std::string::npos;)
+      want.erase(at, 5);
+    EXPECT_NE(lines[i].find(want), std::string::npos) << lines[i] << "\n"
+                                                      << want;
+  }
 }
 
 // A `type` that names a class or a struct stands in for it in an `impl`
@@ -1312,8 +1404,9 @@ fn main() -> int { let h: m::_Hidden = (1, 2); return h.0; }
 
 // Another module's `type`s: an instance of a template it names is
 // constructed through it and its static functions called, and its generic
-// one's claims are checked at each use (a built-in trait's).  (A `type` named
-// like one of this file's import qualifiers is refused: ModuleTests.)
+// one's claims are checked at each use (a built-in trait's here; the
+// module's own: AClaimOfAModulesTrait).  (A `type` named like one of this
+// file's import qualifiers is refused: ModuleTests.)
 TEST(TypeDecl, AcrossModules) {
   const char *lib = R"(import ::collections as cl;
 struct P<T> { v: T; }

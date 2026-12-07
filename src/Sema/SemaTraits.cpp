@@ -357,8 +357,8 @@ bool Sema::reportRenamedTrait(const std::string &name,
 std::optional<Sema::TraitRef>
 Sema::resolveTraitRef(ast::Type *ref, const Subst &subst,
                       ast::SourceLocation loc, const ast::ImplDecl *block,
-                      const ast::FuncDecl *method) {
-  const TraitInfo *trait = lookUpTrait(ref, loc, block);
+                      const ast::FuncDecl *method, const TraitInfo *known) {
+  const TraitInfo *trait = known ? known : lookUpTrait(ref, loc, block);
   if (!trait)
     return std::nullopt;
   TraitRef tr{trait, {}};
@@ -920,8 +920,12 @@ bool Sema::namesBuiltinTrait(const ast::Type *ref) const {
   return it != Traits.end() && it->second.IsBuiltin;
 }
 
-std::string Sema::traitRefName(const TraitRef &tr) {
-  std::string s = tr.Trait->Decl->getName();
+std::string Sema::traitRefName(const TraitRef &tr) const {
+  // Another module's trait through the qualifier this file names it by.
+  std::string s = tr.Trait->Module.empty()
+                      ? tr.Trait->Decl->getName()
+                      : qualifierFor(tr.Trait->Module) + names::kQualSep +
+                            tr.Trait->Decl->getName();
   if (tr.Args.empty())
     return s;
   s += "<";
@@ -935,6 +939,19 @@ bool Sema::sameTraitRef(const TraitRef &a, const TraitRef &b) {
   for (size_t i = 0; same && i < a.Args.size(); ++i)
     same = typesEqual(a.Args[i], b.Args[i]);
   return same;
+}
+
+const Sema::TraitInfo *Sema::moduleTrait(const std::string &module,
+                                         const std::string &name) {
+  auto [it, fresh] = ModuleTraits.try_emplace({module, name});
+  TraitInfo &info = it->second;
+  if (fresh) {
+    info.Decl = Ctx.make<ast::TraitDecl>(
+        ast::SourceLocation(), Ctx.intern(name),
+        std::vector<const std::string *>{}, std::vector<ast::FuncDecl *>{});
+    info.Module = module;
+  }
+  return &info;
 }
 
 const ast::Type *Sema::traitImplOwner(ast::Type *ty, const TraitRef &tr) {
@@ -1112,12 +1129,20 @@ std::string Sema::noTextReason(ast::Type *ty) {
 bool Sema::checkTraitImpl(ast::ImplDecl *im, ast::Type *ty) {
   // A block of another module's template (CurrentOrigin: its instantiation
   // is being checked) whose trait is not built in implements that module's
-  // own trait, which no importer can name or resolve (#147).  Its methods
-  // joined the instantiation (populateImplMethods); its conformance is not
-  // recorded here.  Resolving the name here would find this module's trait
-  // of the same name: another trait.
-  if (CurrentOrigin && !namesBuiltinTrait(im->getTrait()))
+  // own trait, which the module checked and no importer can name (#469).
+  // Its methods joined the instantiation (populateImplMethods); its
+  // conformance is recorded by the trait's module, so that a claim of the
+  // module's generic `type` finds it (checkTypeClaim).  Resolving the name
+  // here would find this module's trait of the same name: another trait.
+  if (CurrentOrigin && !namesBuiltinTrait(im->getTrait())) {
+    if (auto tr =
+            resolveTraitRef(im->getTrait(), {}, im->getLocation(), im, nullptr,
+                            moduleTrait(CurrentOrigin->Module,
+                                        traitAnnotationName(im->getTrait())));
+        tr && !traitImplOwner(ty, *tr))
+      TraitImpls[ty].push_back(*tr);
     return true;
+  }
   auto tr = resolveTraitRef(im->getTrait(), {}, im->getLocation(), im);
   if (!tr)
     return false;

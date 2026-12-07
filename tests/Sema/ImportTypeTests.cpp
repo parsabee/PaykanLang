@@ -1239,11 +1239,11 @@ TEST(Module, ExportedConformanceIsChecked) {
   Info info;
   info.ExportedStructs = {structOf("Bad", "Str"), structOf("Key", "int"),
                           structOf("Plain", nullptr)};
-  info.ExportedImpls = {{"Bad", "Hashable"},
-                        {"Ghost", "Hashable"},
-                        {"Key", "Named"},
-                        {"Key", "Showable"},
-                        {"Plain", "Hashable"}};
+  info.ExportedImpls = {{"Bad", "Hashable", {}, {}},
+                        {"Ghost", "Hashable", {}, {}},
+                        {"Key", "Named", {}, {}},
+                        {"Key", "Showable", {}, {}},
+                        {"Plain", "Hashable", {}, {}}};
   paykan::sema::Sema::ModuleCache[key] = std::move(info);
 
   auto main = writeFile(tmp.string(), "main.pkn", R"(

@@ -2160,11 +2160,16 @@ public:
     /// (names::isImplBuiltinTrait), each recorded on its type itself (a
     /// subclass has its superclass's): `impl Hashable for Key`.  Local or
     /// reached, private or not, instantiations too: an importer reconstructs
-    /// the type from this interface alone and needs them for bounds.  Sorted
-    /// by (TypeName, Trait).
+    /// the type from this interface alone and needs them for bounds.  A
+    /// conformance to a module's own trait is here too, with the trait's
+    /// module and type arguments: an importer checks a claim of the
+    /// module's generic `type` by it (checkTypeClaim).  Sorted by
+    /// (TypeName, Trait, TraitModule, TraitArgs).
     struct ImplInfo {
       std::string TypeName;
       std::string Trait;
+      std::string TraitModule; ///< canonical; empty for a built-in trait
+      std::vector<std::string> TraitArgs; ///< spelled as exported types
       bool operator==(const ImplInfo &) const = default;
     };
     std::vector<ImplInfo> ExportedImpls;
@@ -3059,7 +3064,18 @@ private:
     bool IsBuiltin = false;
     /// A requirement's signature did not resolve (reported with the trait).
     bool Erroneous = false;
+    /// Another module's trait (moduleTrait): its canonical module.
+    std::string Module;
   };
+  /// Another module's own traits, by module and name: what its interface
+  /// says its types implement, and what its generic `type`s claim
+  /// (checkTypeClaim).  No importer names one (#469): each stands for the
+  /// trait in conformances only, with its name and no requirements.
+  std::map<std::pair<std::string, std::string>, TraitInfo> ModuleTraits;
+  /// The trait @p name of module @p module, made the first time it is
+  /// asked for.
+  const TraitInfo *moduleTrait(const std::string &module,
+                               const std::string &name);
   /// A trait with its type arguments: `Into<int>`.
   struct TraitRef {
     const TraitInfo *Trait = nullptr;
@@ -3812,11 +3828,14 @@ private:
   /// @p method the method or `static fn` of it whose bound @p ref is: the
   /// type arguments are written in that method (TypeContext::function),
   /// or, with no method, in a block's trait (TypeContext::inBlockTrait).
-  std::optional<TraitRef>
-  resolveTraitRef(ast::Type *ref, const Subst &subst, ast::SourceLocation loc,
-                  const ast::ImplDecl *block = nullptr,
-                  const ast::FuncDecl *method = nullptr);
-  static std::string traitRefName(const TraitRef &tr);
+  /// With @p known, the trait is that one (another module's, which this
+  /// module's names cannot find), and only the arguments are resolved.
+  std::optional<TraitRef> resolveTraitRef(ast::Type *ref, const Subst &subst,
+                                          ast::SourceLocation loc,
+                                          const ast::ImplDecl *block = nullptr,
+                                          const ast::FuncDecl *method = nullptr,
+                                          const TraitInfo *known = nullptr);
+  std::string traitRefName(const TraitRef &tr) const;
   /// Whether @p a and @p b are the same trait with the same type arguments.
   static bool sameTraitRef(const TraitRef &a, const TraitRef &b);
   /// Whether the trait annotation @p ref names a built-in trait (`Showable`,

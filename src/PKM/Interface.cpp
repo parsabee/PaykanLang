@@ -21,6 +21,20 @@
 
 namespace paykan::pkm {
 
+std::string implKey(const ImplRec &i) {
+  // NUL is in no STRS string (validUtf8): the key orders as the tuple.
+  std::string key = i.TypeName + '\0' + i.Trait;
+  if (i.TraitModule.empty())
+    return key;
+  key += '\0';
+  key += i.TraitModule;
+  for (const std::string &a : i.TraitArgs) {
+    key += '\0';
+    key += a;
+  }
+  return key;
+}
+
 using support::ByteReader;
 using support::ByteWriter;
 using support::StringTable;
@@ -173,7 +187,8 @@ std::vector<uint8_t> writeInterface(const Interface &iface) {
       }
       writeMethods(v, c->Methods);
     });
-  // IMPL by (type, trait): `Str for; Str trait`.
+  // IMPL by (type, trait): `Str for; Str trait`, and a module's trait's
+  // module and type arguments after them.
   std::vector<const ImplRec *> impls;
   impls.reserve(iface.Impls.size());
   for (const ImplRec &i : iface.Impls)
@@ -182,13 +197,18 @@ std::vector<uint8_t> writeInterface(const Interface &iface) {
   // NOLINTNEXTLINE(bugprone-nondeterministic-pointer-iteration-order)
   std::stable_sort(impls.begin(), impls.end(),
                    [](const ImplRec *a, const ImplRec *b) {
-                     return std::tie(a->TypeName, a->Trait) <
-                            std::tie(b->TypeName, b->Trait);
+                     return implKey(*a) < implKey(*b);
                    });
   for (const ImplRec *i : impls)
     record(decls, static_cast<uint64_t>(DeclTag::Impl), [&](ByteWriter &v) {
       v.uleb(strs.intern(i->TypeName));
       v.uleb(strs.intern(i->Trait));
+      if (i->TraitModule.empty())
+        return;
+      v.uleb(strs.intern(i->TraitModule));
+      v.uleb(i->TraitArgs.size());
+      for (const std::string &a : i->TraitArgs)
+        v.uleb(strs.intern(a));
     });
   for (const FuncRec *f : sortedByName(iface.Functions))
     record(decls, static_cast<uint64_t>(DeclTag::Func), [&](ByteWriter &v) {
@@ -272,9 +292,18 @@ std::vector<uint8_t> writeInterface(const Interface &iface) {
 
 namespace {
 
-/// How a message names an IMPL record: `impl Hashable for Key`.
+/// How a message names an IMPL record: `impl Hashable for Key`, or
+/// `impl lib::Named for Dog` for a module's trait.
 std::string implShown(const ImplRec &i) {
-  return "impl " + i.Trait + " for " + i.TypeName;
+  std::string trait =
+      i.TraitModule.empty() ? i.Trait : i.TraitModule + "::" + i.Trait;
+  if (!i.TraitArgs.empty()) {
+    trait += '<';
+    for (size_t k = 0; k < i.TraitArgs.size(); ++k)
+      trait += (k ? ", " : "") + i.TraitArgs[k];
+    trait += '>';
+  }
+  return "impl " + trait + " for " + i.TypeName;
 }
 
 struct PartView {
@@ -608,19 +637,25 @@ Status Reader::readDecls(Interface &out) {
           ImplRec i;
           if (!str(v, i.TypeName) || !str(v, i.Trait))
             return true;
+          // A module's trait: its module and type arguments.
+          if (v.remaining() > 0 &&
+              (!str(v, i.TraitModule) || !strList(v, i.TraitArgs)))
+            return true;
           if (i.TypeName.empty()) {
             v.fail("an IMPL record names no type");
             return true;
           }
           const std::string shown = implShown(i);
-          if (!names::isImplBuiltinTrait(i.Trait)) {
+          if (i.TraitModule.empty() && !names::isImplBuiltinTrait(i.Trait)) {
             v.fail("'" + shown + "': '" + i.Trait +
                    "' is not a built-in trait an 'impl' block implements");
             return true;
           }
-          // NUL is in no STRS string (validUtf8): the key orders as the
-          // pair.
-          if (ordered(tag, i.TypeName + '\0' + i.Trait, shown))
+          if (!i.TraitModule.empty() && i.Trait.empty()) {
+            v.fail("'" + shown + "' names no trait");
+            return true;
+          }
+          if (ordered(tag, implKey(i), shown))
             out.Impls.push_back(std::move(i));
           return true;
         }
