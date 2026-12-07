@@ -3247,6 +3247,9 @@ private:
   /// written on its optional (`mutable X?`), through the generic `type`s
   /// it is given to (each asked once).
   bool writesOnOptional(const ast::Type *def, const std::string &param);
+  /// writesOnOptional's answers, by definition and parameter: the
+  /// declarations do not change.
+  std::map<std::pair<const ast::Type *, std::string>, bool> OptionalWritesMemo;
   /// liftsToTop's answers for the generic `type`s' parameters, by
   /// "name#index", and underOptional's, by "?name#index": the
   /// declarations do not change.

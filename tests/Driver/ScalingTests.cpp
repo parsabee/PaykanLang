@@ -700,6 +700,36 @@ TEST(Scaling, AnIsListIsAsCheapAsItsBlocks) {
 // structs are declared; a chain whose links each name the one before two or
 // three times, which stands for 2^n or 3^n types, stops at the part limit
 // at once, plain or generic, and spells no such type.
+// A value written under a generic `type`'s `mutable X?` is the error the
+// type written out gets: whether the `mutable` is on `X?` is asked of each
+// alias of a chain once, not again at each use.
+TEST(Scaling, AWrittenValueUnderAChainsMutableIsLookedUpOnce) {
+  ScratchDir dir("mutable_chain");
+  auto check = [&](const std::string &src) {
+    const std::string path = dir.write("chain.pkn", src);
+    return timed(std::string(kPaykan) + " --check-only --error-limit=0 " +
+                 path + " 2>&1");
+  };
+  std::string chain = "type G0<X> = (mutable X?) -> int;\n", uses, written;
+  for (int k = 1; k <= 200; ++k)
+    chain += "type G" + std::to_string(k) + "<X> = G" + std::to_string(k - 1) +
+             "<X>;\n";
+  for (int k = 0; k < 2000; ++k) {
+    uses += numbered("fn f#(a: G200<int>) { }\n", k);
+    written += numbered("fn f#(a: (mutable int?) -> int) { }\n", k);
+  }
+  const std::string main = "fn main() -> int { return 0; }\n";
+  Timed base = check(written + main);
+  ASSERT_NE(base.ExitCode, 0);
+  Timed byChain = check(chain + uses + main);
+  ASSERT_NE(byChain.ExitCode, 0);
+  EXPECT_NE(byChain.Out.find("'mutable' applies to objects; 'int?' is a value"),
+            std::string::npos)
+      << byChain.Out.substr(0, 2000);
+  EXPECT_LT(byChain.Seconds, 1.5 * base.Seconds + 0.2 * slowdown())
+      << base.Seconds;
+}
+
 TEST(Scaling, ATypeChainResolvesEachLinkOnce) {
   ScratchDir dir("types");
   const int n = 4000;

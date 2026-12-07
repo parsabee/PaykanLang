@@ -1570,6 +1570,9 @@ unsigned Sema::paramLandings(const ast::Type *t, const std::string &param,
 }
 
 bool Sema::writesOnOptional(const ast::Type *def, const std::string &param) {
+  const auto key = std::make_pair(def, param);
+  if (auto it = OptionalWritesMemo.find(key); it != OptionalWritesMemo.end())
+    return it->second;
   // The first `mutable` on the parameter, through the generic `type`s it
   // is given to whole (`W<X> = MO<X>`), each asked once.
   std::vector<std::pair<std::string, std::string>> seen;
@@ -1649,7 +1652,9 @@ bool Sema::writesOnOptional(const ast::Type *def, const std::string &param) {
     }
     return 0;
   };
-  return first(def, param, 0) == 2;
+  const bool onOptional = first(def, param, 0) == 2;
+  OptionalWritesMemo[key] = onOptional;
+  return onOptional;
 }
 
 bool Sema::writesQualifier(const ast::Type *w,
