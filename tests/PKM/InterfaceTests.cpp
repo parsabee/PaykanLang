@@ -29,9 +29,9 @@ Interface sorted(Interface i) {
   std::sort(i.Enums.begin(), i.Enums.end(), byName);
   std::sort(i.Structs.begin(), i.Structs.end(), byName);
   std::sort(i.Impls.begin(), i.Impls.end(), [](const auto &a, const auto &b) {
-    return std::tie(a.TypeName, a.Trait) < std::tie(b.TypeName, b.Trait);
+    return implKey(a) < implKey(b);
   });
-  std::sort(i.ErrorSets.begin(), i.ErrorSets.end(), byName);
+  std::sort(i.Types.begin(), i.Types.end(), byName);
   return i;
 }
 
@@ -55,7 +55,7 @@ Interface implSample() {
   key.Methods = {{"__init__", "void", {"int", "int"}, 0, {}},
                  {"hash", "int", {}, kMethodView | kMethodImpl, {}}};
   i.Structs.push_back(key);
-  i.Impls = {{"Key", "Hashable"}, {"CK", "Hashable"}};
+  i.Impls = {{"Key", "Hashable", {}, {}}, {"CK", "Hashable", {}, {}}};
   return i;
 }
 
@@ -487,8 +487,8 @@ TEST(Interface, Impls) {
   StatusOr<Interface> back = readInterface(b, "geometry::shapes");
   ASSERT_TRUE(back) << back.status().message();
   EXPECT_EQ(*back, sorted(i));
-  EXPECT_EQ((*back).Impls,
-            (std::vector<ImplRec>{{"CK", "Hashable"}, {"Key", "Hashable"}}));
+  EXPECT_EQ((*back).Impls, (std::vector<ImplRec>{{"CK", "Hashable", {}, {}},
+                                                 {"Key", "Hashable", {}, {}}}));
   EXPECT_EQ(writeInterface(*back), b);
   EXPECT_EQ(writeInterface(i), b);
   Interface shuffled = i;
@@ -515,7 +515,7 @@ TEST(Interface, Impls) {
   EXPECT_TRUE((*back).Impls.empty());
 
   Interface one = none;
-  one.Impls = {{"Key", "Hashable"}};
+  one.Impls = {{"Key", "Hashable", {}, {}}};
   EXPECT_NE(writeInterface(one), noneBytes);
   EXPECT_NE(writeInterface(one), b);
 }
@@ -524,25 +524,26 @@ TEST(Interface, Impls) {
 // implements, a type the blob describes with a CLASS or STRUCT record, and
 // (type, trait) sorted and unique; a truncated record or a string index out
 // of range is the byte reader's error.  Bytes after the two strings are a
-// later field's (#147's trait module and arguments) and are ignored.
+// module's trait's module and arguments (#147's fields), and bytes after
+// those a later field's, ignored.
 // `impl !Sendable for T;` (#378) is an IMPL record whose trait is
 // `!Sendable`: a type's opt-out, which an importer's send check reads.
 TEST(Interface, OptOutsOfSendable) {
   Interface i = implSample();
-  i.Impls.push_back({"Key", "!Sendable"});
+  i.Impls.push_back({"Key", "!Sendable", {}, {}});
   const std::vector<uint8_t> b = writeInterface(i);
   EXPECT_NE(b, writeInterface(implSample()));
   StatusOr<Interface> back = readInterface(b, "geometry::shapes");
   ASSERT_TRUE(back) << back.status().message();
   EXPECT_EQ(*back, sorted(i));
   EXPECT_NE(std::find((*back).Impls.begin(), (*back).Impls.end(),
-                      ImplRec{"Key", "!Sendable"}),
+                      ImplRec{"Key", "!Sendable", {}, {}}),
             (*back).Impls.end());
   // No other trait is opted out of, and `Sendable` itself is implemented
   // by no block.
   for (const char *trait : {"!Hashable", "Sendable", "!"}) {
     Interface bad = implSample();
-    bad.Impls = {{"Key", trait}};
+    bad.Impls = {{"Key", trait, {}, {}}};
     EXPECT_NE(readError(writeInterface(bad))
                   .find("is not a built-in trait an 'impl' block implements"),
               std::string::npos)
@@ -558,22 +559,30 @@ TEST(Interface, ImplRecordsAreChecked) {
     return readError(writeInterface(bad));
   };
   for (const char *trait : {"Named", "Showable", "ValueType", ""})
-    EXPECT_EQ(rejects({{"Key", trait}}),
+    EXPECT_EQ(rejects({{"Key", trait, {}, {}}}),
               "DECLS: 'impl " + std::string(trait) + " for Key': '" + trait +
                   "' is not a built-in trait an 'impl' block implements (at "
                   "byte 2)")
         << trait;
-  EXPECT_EQ(rejects({{"", "Hashable"}}),
+  EXPECT_EQ(rejects({{"", "Hashable", {}, {}}}),
             "DECLS: an IMPL record names no type (at byte 2)");
   // The type of no record, an ENUM record's and a builtin type's: no CLASS
-  // or STRUCT record of the blob.
+  // or STRUCT record of the blob (an ENUM record's type has only a module's
+  // own trait by a record).
   for (const char *type : {"Ghost", "Color", "int"})
-    EXPECT_EQ(rejects({{type, "Hashable"}}),
+    EXPECT_EQ(rejects({{type, "Hashable", {}, {}}}),
               "DECLS: 'impl Hashable for " + std::string(type) +
                   "': the interface describes no class or struct '" + type +
-                  "'")
+                  "'" +
+                  (std::string(type) == "Color"
+                       ? " (an enum implements no built-in trait by a record)"
+                       : ""))
         << type;
-  EXPECT_EQ(rejects({{"Key", "Hashable"}, {"Key", "Hashable"}}),
+  EXPECT_EQ(rejects({{"Ghost", "Named", good.Module, {}}}),
+            "DECLS: 'impl " + good.Module +
+                "::Named for Ghost': the interface describes no class or "
+                "struct 'Ghost'");
+  EXPECT_EQ(rejects({{"Key", "Hashable", {}, {}}, {"Key", "Hashable", {}, {}}}),
             "DECLS: records are not sorted by (tag, name) with unique names "
             "('impl Hashable for Key')");
 
@@ -608,16 +617,64 @@ TEST(Interface, ImplRecordsAreChecked) {
   far.u8(key[1]);
   EXPECT_EQ(readError(withImpl(far.take())),
             "DECLS: value out of range (at byte 0)");
-  StatusOr<Interface> r =
-      readInterface(withImpl({key[0], key[1], 0xAA, 0xBB}), good.Module);
+  EXPECT_EQ(readError(withImpl({key[0], key[1], key[1]})),
+            "DECLS: unexpected end of data (at byte 3)");
+  StatusOr<Interface> r = readInterface(
+      withImpl({key[0], key[1], key[1], 0, 0xAA, 0xBB}), good.Module);
   ASSERT_TRUE(r) << r.status().message();
-  EXPECT_EQ(*r, sorted(good));
+  Interface moduleTrait = sorted(good);
+  for (ImplRec &i : moduleTrait.Impls)
+    if (i.TypeName == "Key")
+      i.TraitModule = "Hashable";
+  EXPECT_EQ(*r, moduleTrait);
+}
+
+// A conformance to a module's own trait is an IMPL record too, with the
+// trait's module and its type arguments after the two strings: what an
+// importer checks a claim of the module's generic `type` by.  Records of
+// one type and trait with other arguments are kept apart and sorted by
+// them; a built-in trait's record is as it was.
+TEST(Interface, ImplsOfAModulesTrait) {
+  Interface i = implSample();
+  i.Impls.push_back({"Key", "Named", i.Module, {}});
+  i.Impls.push_back({"Key", "Conv", i.Module, {"int"}});
+  i.Impls.push_back({"Key", "Conv", i.Module, {"Str"}});
+  i.Impls.push_back({"CK", "Named", "other", {}});
+  i.Impls.push_back({"Color", "Named", i.Module, {}});
+  const std::vector<uint8_t> b = writeInterface(i);
+  StatusOr<Interface> back = readInterface(b, "geometry::shapes");
+  ASSERT_TRUE(back) << back.status().message();
+  EXPECT_EQ(*back, sorted(i));
+  EXPECT_EQ(writeInterface(*back), b);
+  Interface shuffled = i;
+  std::reverse(shuffled.Impls.begin(), shuffled.Impls.end());
+  EXPECT_EQ(writeInterface(shuffled), b);
+  const std::string m = i.Module;
+  EXPECT_EQ((*back).Impls, (std::vector<ImplRec>{{"CK", "Hashable", {}, {}},
+                                                 {"CK", "Named", "other", {}},
+                                                 {"Color", "Named", m, {}},
+                                                 {"Key", "Conv", m, {"Str"}},
+                                                 {"Key", "Conv", m, {"int"}},
+                                                 {"Key", "Hashable", {}, {}},
+                                                 {"Key", "Named", m, {}}}));
+  // A module's trait has a name, and the same record twice is refused.
+  Interface bad = implSample();
+  bad.Impls.push_back({"Key", "", bad.Module, {}});
+  EXPECT_EQ(readError(writeInterface(bad)),
+            "DECLS: 'impl geometry::shapes:: for Key' names no trait (at "
+            "byte 4)");
+  bad = implSample();
+  bad.Impls.push_back({"Key", "Conv", bad.Module, {"int"}});
+  bad.Impls.push_back({"Key", "Conv", bad.Module, {"int"}});
+  EXPECT_EQ(readError(writeInterface(bad)),
+            "DECLS: records are not sorted by (tag, name) with unique names "
+            "('impl geometry::shapes::Conv<int> for Key')");
 }
 
 // Error results (docs/language/20-errors.md): a signature spells a result
-// as ast::typeName does, its members in canonical order; a named set is an
-// ERRORS record (tag 10, after STRUCT), and a class's conformance to
-// `Raisable` an IMPL record.
+// as ast::typeName does, its members in canonical order; a named set is a
+// TYPE record of two members or more (tag 11, after STRUCT), and a class's
+// conformance to `Raisable` an IMPL record.
 TEST(Interface, ErrorResults) {
   Interface i = sampleInterface();
   ClassRec nf;
@@ -628,39 +685,77 @@ TEST(Interface, ErrorResults) {
   ClassRec denied = nf;
   denied.Name = "Denied";
   i.Classes.push_back(denied);
-  i.Impls = {{"NotFound", "Raisable"}, {"Denied", "Raisable"}};
+  i.Impls = {{"NotFound", "Raisable", {}, {}}, {"Denied", "Raisable", {}, {}}};
   i.Functions.push_back({"open", "int ! Denied | NotFound", {"Str"}, {}});
   i.Functions.push_back({"nested", "(int ! Denied) ! NotFound", {}, {}});
   i.Functions.push_back({"maybe", "(int ! Denied)?", {"! NotFound"}, {}});
-  i.ErrorSets = {{"Open", {"Denied", "NotFound"}}, {"Lost", {"NotFound"}}};
+  i.Types = {{"Open", {"Denied", "NotFound"}}, {"Lost", {"Denied", "Gone"}}};
   const std::vector<uint8_t> b = writeInterface(i);
   StatusOr<Interface> back = readInterface(b, "geometry::shapes");
   ASSERT_TRUE(back) << back.status().message();
   EXPECT_EQ(*back, sorted(i));
   EXPECT_EQ(writeInterface(*back), b);
-  // ENUM, CLASS, IMPL, FUNC, STRUCT, ERRORS.
+  // ENUM, CLASS, IMPL, FUNC, STRUCT, TYPE.
   EXPECT_EQ(declTags(b), (std::vector<uint64_t>{1, 2, 2, 2, 2, 4, 4, 5, 5, 5, 5,
-                                                5, 5, 9, 10, 10}));
+                                                5, 5, 9, 11, 11}));
   Interface shuffled = i;
-  std::reverse(shuffled.ErrorSets.begin(), shuffled.ErrorSets.end());
+  std::reverse(shuffled.Types.begin(), shuffled.Types.end());
   EXPECT_EQ(writeInterface(shuffled), b);
 
   // A set names a member, once each.
   auto rejects = [&](std::vector<std::string> members) {
     Interface bad = i;
-    bad.ErrorSets = {{"Bad", std::move(members)}};
+    bad.Types = {{"Bad", std::move(members)}};
     return readError(writeInterface(bad));
   };
-  EXPECT_EQ(rejects({}), "DECLS: error set 'Bad' has no members (at byte 2)");
+  EXPECT_EQ(rejects({}), "DECLS: type 'Bad' has no members (at byte 2)");
   EXPECT_EQ(rejects({"NotFound", "NotFound"}),
-            "DECLS: error set 'Bad' names 'NotFound' twice (at byte 4)");
+            "DECLS: type 'Bad' names 'NotFound' twice (at byte 4)");
   EXPECT_EQ(rejects({"NotFound", ""}),
-            "DECLS: error set 'Bad' names an empty member (at byte 4)");
+            "DECLS: type 'Bad' names an empty member (at byte 4)");
   Interface twice = i;
-  twice.ErrorSets = {{"Open", {"Denied"}}, {"Open", {"NotFound"}}};
+  twice.Types = {{"Open", {"Denied", "Gone"}}, {"Open", {"NotFound", "Gone"}}};
   EXPECT_EQ(readError(writeInterface(twice)),
             "DECLS: records are not sorted by (tag, name) with unique names "
             "('Open')");
+}
+
+// A `type` declaration that is not generic is a TYPE record (tag 11, after
+// the STRUCT records): its name and its one definition
+// (docs/language/21-types.md), or a named set's members.
+TEST(Interface, TypeRecords) {
+  Interface i = sampleInterface();
+  i.Types = {{"Fd", {"int"}},
+             {"Pt", {"(int, int)"}},
+             {"_Hidden", {"Str?"}},
+             {"Lost", {"Denied", "NotFound"}}};
+  const std::vector<uint8_t> b = writeInterface(i);
+  StatusOr<Interface> back = readInterface(b, "geometry::shapes");
+  ASSERT_TRUE(back) << back.status().message();
+  EXPECT_EQ(*back, sorted(i));
+  EXPECT_EQ(writeInterface(*back), b);
+  std::vector<uint64_t> tags = declTags(b);
+  ASSERT_GE(tags.size(), 5u);
+  EXPECT_EQ(std::vector<uint64_t>(tags.end() - 5, tags.end()),
+            (std::vector<uint64_t>{9, 11, 11, 11, 11}));
+  Interface shuffled = i;
+  std::reverse(shuffled.Types.begin(), shuffled.Types.end());
+  EXPECT_EQ(writeInterface(shuffled), b);
+
+  // A type has a definition, which is not empty.
+  auto rejects = [&](std::vector<std::string> members) {
+    Interface bad = i;
+    bad.Types = {{"Bad", std::move(members)}};
+    return readError(writeInterface(bad));
+  };
+  EXPECT_NE(rejects({}).find("type 'Bad' has no members"), std::string::npos);
+  EXPECT_NE(rejects({""}).find("type 'Bad' names an empty member"),
+            std::string::npos);
+  Interface twice = i;
+  twice.Types = {{"Fd", {"int"}}, {"Fd", {"Str"}}};
+  EXPECT_EQ(readError(writeInterface(twice)),
+            "DECLS: records are not sorted by (tag, name) with unique names "
+            "('Fd')");
 }
 
 TEST(Interface, Deterministic) {

@@ -166,7 +166,7 @@ TEST(Dump, Impls) {
   key.Methods = {{"hash", "int", {}, kMethodView | kMethodImpl, {}}};
   i.Structs.push_back(key);
   i.Functions.push_back({"Key", "Key", {"int"}, {}, false});
-  i.Impls = {{"Key", "Hashable"}, {"CK", "Hashable"}};
+  i.Impls = {{"Key", "Hashable", {}, {}}, {"CK", "Hashable", {}, {}}};
   w.add(Kind::Iface, kFlagRequired, writeInterface(i));
   StatusOr<std::vector<uint8_t>> out = w.finish();
   ASSERT_TRUE(out) << out.status().message();
@@ -189,7 +189,7 @@ TEST(Dump, ErrorSets) {
   Interface i;
   i.Module = "m";
   i.Functions.push_back({"open", "int ! Denied | NotFound", {}, {}, false});
-  i.ErrorSets = {{"FileErrors", {"Denied", "NotFound"}}};
+  i.Types = {{"FileErrors", {"Denied", "NotFound"}}};
   w.add(Kind::Iface, kFlagRequired, writeInterface(i));
   StatusOr<std::vector<uint8_t>> out = w.finish();
   ASSERT_TRUE(out) << out.status().message();
@@ -197,7 +197,25 @@ TEST(Dump, ErrorSets) {
   o.Which = DumpOptions::Section::Iface;
   std::string d = dumpOf(*out, o);
   EXPECT_NE(d.find("  func open() -> int ! Denied | NotFound\n"
-                   "  errors FileErrors = Denied | NotFound\n"),
+                   "  type FileErrors = Denied | NotFound\n"),
+            std::string::npos)
+      << d;
+}
+
+TEST(Dump, Types) {
+  Writer w;
+  w.add(Kind::Manifest, kFlagRequired, encodeManifest(minimalManifest("m")));
+  Interface i;
+  i.Module = "m";
+  i.Types = {{"Fd", {"int"}}, {"Pt", {"(int, int)"}}};
+  w.add(Kind::Iface, kFlagRequired, writeInterface(i));
+  StatusOr<std::vector<uint8_t>> out = w.finish();
+  ASSERT_TRUE(out) << out.status().message();
+  DumpOptions o;
+  o.Which = DumpOptions::Section::Iface;
+  std::string d = dumpOf(*out, o);
+  EXPECT_NE(d.find("  type Fd = int\n"
+                   "  type Pt = (int, int)\n"),
             std::string::npos)
       << d;
 }

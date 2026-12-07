@@ -47,7 +47,8 @@ std::string Sema::placeText(const ast::Expr *e) {
     return placeText(mc->getReceiver()) + "." + mc->getMethodName() +
            (mc->getArguments().empty() ? "()" : "(...)");
   if (const auto *ce = ast::dyn_cast<ast::CallExpr>(e))
-    return Sema::displayName(ce->getCalleeName()) +
+    return (ce->getWrittenCallee() ? *ce->getWrittenCallee()
+                                   : Sema::displayName(ce->getCalleeName())) +
            (ce->getArguments().empty() ? "()" : "(...)");
   if (const auto *t = ast::dyn_cast<ast::TryExpr>(e))
     return "try " + placeText(t->getOperand());

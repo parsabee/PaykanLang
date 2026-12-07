@@ -1546,7 +1546,9 @@ are global across imports)`; see [the standard library](../stdlib/index.md#quick
 
 The same rule applies between user declarations: `fn Point()` next to `class Point` is
 rejected with `'Point' is already declared as a class`, and a function or class cannot
-reuse an enum's name. A builtin class or type name, or the name of a type the program
+reuse an enum's name. A type cannot take the name of one of its file's import qualifiers
+either (`import lib as P;` next to `class P`; see [Aliased
+Import](15-modules.md#aliased-import)). A builtin class or type name, or the name of a type the program
 declares or imports, cannot name a field (a class's, a struct's or a variant's, whether or
 not its type writes `__init__`, and a generic type's once, at its declaration, whether or
 not it is instantiated), a parameter or a local variable either, and neither can a type

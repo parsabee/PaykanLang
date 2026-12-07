@@ -441,12 +441,21 @@ A result (docs/language/20-errors.md) is spelled in a signature as
 order, `! A` for one with no value, an error set's value `A | B`, and
 parentheses where a suffix follows one (`(int ! A)?`, `(int ! A) ! B`); a
 function type's result is not parenthesised (`(Str) -> int ! A`).  A named
-error set is an `ERRORS` record (tag 10, after the `STRUCT` records): its
-name and its members, which an importer registers under the module's
-qualifiers, and which a template body that names the set (by the hidden
-qualifier, §4.2) finds there.  A class or struct implementing `Raisable`
-has an `IMPL` record with that trait.  Both are new in 0.4.0, versioned by
-the release (§11): nothing is bumped.
+error set, `type FileErrors = NotFound | Denied;`, is a `TYPE` record with
+two members or more (below), which an importer registers under the
+module's qualifiers, and which a template body that names the set (by the
+hidden qualifier, §4.2) finds there.  A class or struct implementing
+`Raisable` has an `IMPL` record with that trait.  Both are new in 0.4.0,
+versioned by the release (§11): nothing is bumped.
+
+A `type` declaration (docs/language/21-types.md) that is not generic is a
+`TYPE` record (tag 11, after the `STRUCT` records): its name and its
+definition, spelled as types are, or a named error set's members, which an
+importer registers under the module's qualifiers.  A private one is written too, for the module's own
+template bodies, which name it by the hidden qualifier.  A generic `type`
+is a template: its declaration is a `(type ...)` in the `TMPL` section's
+bodies (§4), with its definition as written, and an importer expands it at
+each use.  New in 0.4.0.
 
 An `IMPL` record (tag 4), a type's conformance to a trait, is written in a
 prototype form, `Str for; Str trait`: `for` is a type the blob describes
@@ -459,9 +468,19 @@ never for one a subclass has through its superclass, and lists no
 methods: they are in the type's record, with the `impl` bit.  The records
 are sorted by `(for, trait)` and unique, after the `CLASS` records and
 before the `FUNC` records, so a module without a conformance has the
-records it had before.  #147 appends `Str traitModule; uleb k; Str
-args[k]`; a record without them names a built-in trait with no arguments,
-so #147's record extends this one rather than replacing it.  One name in
+records it had before.  A conformance to a module's own trait (an `impl
+Named for Dog` block or a `class Dog is Named` entry) appends #147's `Str
+traitModule; uleb k; Str args[k]`: the trait's canonical module and its
+type arguments, spelled as types are; a record without them names a
+built-in trait with no arguments.  Only such a record may name a type of
+an `ENUM` record (an `enum Color is Tag` entry: an enum implements no
+built-in trait by a record).  Such a record is sorted after the
+built-in one of its type and trait name by its module and arguments, and
+copied by every module that describes the type, as the built-in ones are.
+An importer records the conformance to that module's trait (a
+`Sema::moduleTrait`, which no name of the importer finds) and checks a
+claim of the module's generic `type` by it (docs/language/21-types.md); it
+cannot name the trait itself yet (#469).  One name in
 the trait's place is no trait: `crosses` (`names::kImplCrosses`) marks a
 class whose objects the module's code sends to another thread (a task's
 argument or receiver, a frozen value, a cell's), its own class or one it
@@ -531,13 +550,14 @@ Records, sorted by `(tag, name)`:
 | 1 | `ENUM` | `Str name; Vis; Attrs; Ty self; uleb n; variants[n] { Str name; Attrs }` (variant value = index) |
 | 2 | `CLASS` | `Str name; Vis (0 or 3); Attrs; u8 cflags (bit0 FINAL class); Ty self; Ty super;` own fields in declaration order `fields[] { Str name; Vis; Ty; Attrs }`; the **complete vtable** in slot order, inherited slots included, `slots[] { Str name; Vis; MFlags; Sig; Ty owner }` (`owner` = the class whose method fills the slot); non-virtual own methods `direct[] { Str name; Vis; MFlags; Sig }` (private #19 and static #167); `u8 has_init; Sig init`; class statics `statics[] { Str name; Vis; u8 sflags(bit0 LET, bit1 MUT); Ty; Attrs; Const value }` (#170); `impls[] Decl` (#147). Abstractness is **not** stored: importers recompute it from `PURE` slots (#18) |
 | 3 | `TRAIT` | `Str name; Vis; Attrs; TypeParams; methods[] { Str name; MFlags; Sig; Tmpl body }` (#147; `body` valid iff `DEFAULT`, a template over the trait's parameters plus implicit `Self` = `T_PARAM n`) |
-| 4 | `IMPL` | `trait { Mod; Str; uleb k; Ty[k] }; Ty for; provided[] { Str name; Sig }` (#147; orphan rule enforced by the exporter). As implemented: the §3.2 prototype record, for built-in traits only; the orphan rule is the language's (an `impl ... for` lives in its type's module), so a conformance is written by its type's module and copied by every module that describes the type |
+| 4 | `IMPL` | `trait { Mod; Str; uleb k; Ty[k] }; Ty for; provided[] { Str name; Sig }` (#147; orphan rule enforced by the exporter). As implemented: the §3.2 prototype record, for built-in traits, and with `traitModule` and `args` for a module's own trait; the orphan rule is the language's (an `impl ... for` lives in its type's module), so a conformance is written by its type's module and copied by every module that describes the type |
 | 5 | `FUNC` | `Str name; Vis; Attrs; Sig` — only functions declared by this module; imports are never re-exported |
 | 6 | `CONST` | `Str name; Vis; Attrs; Ty; Const value` (#170 module-level `let`; `value` tag 0 for object initialisers, reached through the module's accessor in `CODE`) |
 | 7 | `TEMPLATE_CLASS` | `Str name; Vis (0/3); Attrs; TypeParams; u8 tflags (bit0 ERASABLE, §4.5); Ty super (concrete); fields[] { Str name; Vis; Ty }; methods[] { Str name; Vis; MFlags; Sig }; u8 has_init; Sig init; Tmpl body` |
 | 8 | `TEMPLATE_FUNC` | `Str name; Vis; Attrs; TypeParams; u8 tflags; Sig; Tmpl body` |
 | 9 | `STRUCT` | `Str name; Vis; Attrs; Ty self;` fields in declaration order `fields[] { Str name; Vis; Ty; Attrs }`; `methods[] { Str name; Vis; MFlags; Sig }` (`__init__` and the `impl` block's methods, statically dispatched: a struct has no vtable); the constructor is a `FUNC` record of the struct's name (docs/language/11-structs.md) |
-| 10 | `ERRORS` | `Str name; uleb n; Str members[n]`: a named error set (`errors FileErrors = NotFound \| Denied;`, docs/language/20-errors.md), its members expanded and in canonical order, spelled as types are; every member named once. New in 0.4.0 |
+| 10 | (none) | not written: tag 10 is not used |
+| 11 | `TYPE` | `Str name; uleb n; Str members[n]`: a `type` declaration that is not generic. With one member (`type Fd = int;`, docs/language/21-types.md), the definition spelled as types are, a form at its top included (`type SN = shared Node`); with two or more, a named error set (`type FileErrors = NotFound \| Denied;`, docs/language/20-errors.md), its members expanded and in canonical order, spelled as types are, each named once. New in 0.4.0 |
 
 `Str`, `Obj`, arrays, tuples and optionals are never written: every context bootstraps them. Static fields in generic classes
 are rejected at definition (#170), so templates carry none.
@@ -829,9 +849,9 @@ without erasure or `INST` (§4.5 stays the plan for erased copies):
   Hashable for Box<T>`) as the module would check it and records the
   conformance; an instantiation the module made carries it in `IFACE`
   instead (§3.5 row 4). A block of the module's own trait gives the
-  importer's instantiation its methods only: `Sema::checkTraitImpl` neither
-  resolves the trait there, where its name is another trait or none, nor
-  records the conformance (#147).  For the same reason a bound of another
+  importer's instantiation its methods, and the conformance to that
+  module's trait (`Sema::moduleTrait`): `Sema::checkTraitImpl` never
+  resolves the trait's name there, where it is another trait or none.  For the same reason a bound of another
   module's template that is not a built-in trait is never resolved in the
   importer: `Sema::checkBounds` reports it as the #147 error, at the
   importer's request of the instantiation that led to it.

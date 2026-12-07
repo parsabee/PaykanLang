@@ -1217,7 +1217,9 @@ TEST(Module, AFailedDeferredBoundChecksNoBodyOfTheLibrarys) {
 //
 // The .pkm reader rejects an IMPL record of a trait other than Hashable, or of
 // a type the file does not describe; a seeded cache entry bypasses it, and
-// whether the type has the trait's methods is Sema's to check.
+// whether the type has the trait's methods is Sema's to check, as is whether
+// a module's trait's arguments name types (a forged file is what reaches it:
+// the reader checks the hash of what it reads).
 
 TEST(Module, ExportedConformanceIsChecked) {
   auto tmp = paykan::test::tempDir() / "pkn_ms_forged_impl";
@@ -1239,11 +1241,10 @@ TEST(Module, ExportedConformanceIsChecked) {
   Info info;
   info.ExportedStructs = {structOf("Bad", "Str"), structOf("Key", "int"),
                           structOf("Plain", nullptr)};
-  info.ExportedImpls = {{"Bad", "Hashable"},
-                        {"Ghost", "Hashable"},
-                        {"Key", "Named"},
-                        {"Key", "Showable"},
-                        {"Plain", "Hashable"}};
+  info.ExportedImpls = {
+      {"Bad", "Hashable", {}, {}},         {"Ghost", "Hashable", {}, {}},
+      {"Key", "Conv", "lib", {"Nowhere"}}, {"Key", "Named", {}, {}},
+      {"Key", "Showable", {}, {}},         {"Plain", "Hashable", {}, {}}};
   paykan::sema::Sema::ModuleCache[key] = std::move(info);
 
   auto main = writeFile(tmp.string(), "main.pkn", R"(
@@ -1259,7 +1260,9 @@ fn main() -> int { return 0; }
         "'Hashable', but its 'view fn hash() -> Str' does not match 'view fn "
         "hash() -> int'",
         "import of module 'lib': the interface says 'Ghost' implements "
-        "'Hashable', but it describes no class or struct 'Ghost'",
+        "'Hashable', but it describes no class, struct or enum 'Ghost'",
+        "import of module 'lib': the interface says 'Key' implements 'Conv', "
+        "whose type arguments name no type it describes",
         "import of module 'lib': the interface says 'Key' implements 'Named', "
         "which is not a built-in trait an 'impl' block implements",
         "import of module 'lib': the interface says 'Key' implements "

@@ -111,6 +111,16 @@ Importing the same module under a second qualifier is fine. A system import's fu
 its canonical name, `::math`, which binds no qualifier code can write (`::math::sqrt` is a
 syntax error), so it clashes with no other import (see [System Imports](#system-imports)).
 
+A qualifier and a type's name both own a path: `P::make` is `make` in the module `P`
+names, or in the type `P`. So a class, a struct, an enum, a trait or a `type` of the file
+cannot be named like one of the file's qualifiers, whichever comes first: beside `import
+lib as P;`, `class P { }` is `class 'P' is named like the import qualifier 'P' (module
+'lib'): rename the class, or import the module 'as' another name`. An import with `as`
+binds the module's own path as well (`import lib as P;` binds `P` and `lib`, and `import
+::io as I;` binds `I` and `io`), so `class lib { }` beside it is refused too, and only a
+rename helps. A function, a variable or a parameter of that name is fine: it owns no
+path.
+
 ### Selective Import
 
 ```pkn

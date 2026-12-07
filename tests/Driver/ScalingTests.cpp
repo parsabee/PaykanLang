@@ -694,3 +694,125 @@ TEST(Scaling, AnIsListIsAsCheapAsItsBlocks) {
   EXPECT_LT(oneList.Seconds, 1.5 * oneBlocks.Seconds + 0.2 * slowdown())
       << oneBlocks.Seconds;
 }
+
+// `type` declarations (docs/language/21-types.md): a chain of 4,000, each
+// naming the next, resolves each once, in either order, as fast as 4,000
+// structs are declared; a chain whose links each name the one before two or
+// three times, which stands for 2^n or 3^n types, stops at the part limit
+// at once, plain or generic, and spells no such type.
+// A value written under a generic `type`'s `mutable X?` is the error the
+// type written out gets: whether the `mutable` is on `X?` is asked of each
+// alias of a chain once, not again at each use.
+TEST(Scaling, AWrittenValueUnderAChainsMutableIsLookedUpOnce) {
+  ScratchDir dir("mutable_chain");
+  auto check = [&](const std::string &src) {
+    const std::string path = dir.write("chain.pkn", src);
+    return timed(std::string(kPaykan) + " --check-only --error-limit=0 " +
+                 path + " 2>&1");
+  };
+  std::string chain = "type G0<X> = (mutable X?) -> int;\n", uses, written;
+  for (int k = 1; k <= 200; ++k)
+    chain += "type G" + std::to_string(k) + "<X> = G" + std::to_string(k - 1) +
+             "<X>;\n";
+  for (int k = 0; k < 2000; ++k) {
+    uses += numbered("fn f#(a: G200<int>) { }\n", k);
+    written += numbered("fn f#(a: (mutable int?) -> int) { }\n", k);
+  }
+  const std::string main = "fn main() -> int { return 0; }\n";
+  Timed base = check(written + main);
+  ASSERT_NE(base.ExitCode, 0);
+  Timed byChain = check(chain + uses + main);
+  ASSERT_NE(byChain.ExitCode, 0);
+  EXPECT_NE(byChain.Out.find("'mutable' applies to objects; 'int?' is a value"),
+            std::string::npos)
+      << byChain.Out.substr(0, 2000);
+  EXPECT_LT(byChain.Seconds, 1.5 * base.Seconds + 0.2 * slowdown())
+      << base.Seconds;
+}
+
+TEST(Scaling, ATypeChainResolvesEachLinkOnce) {
+  ScratchDir dir("types");
+  const int n = 4000;
+  auto check = [&](const std::string &src) {
+    const std::string path = dir.write("types.pkn", src);
+    return timed(std::string(kPaykan) + " --check-only " + path + " 2>&1");
+  };
+  std::string down, up, structs;
+  for (int k = 0; k < n; ++k) {
+    down +=
+        "type T" + std::to_string(k) + " = T" + std::to_string(k + 1) + ";\n";
+    up += "type T" + std::to_string(n - 1 - k) + " = T" +
+          std::to_string(n - k) + ";\n";
+    structs += numbered("struct S# { v: int; }\n", k);
+  }
+  const std::string last = "type T" + std::to_string(n) + " = int;\n";
+  const std::string main =
+      "fn main() -> int { let x: T0 = 1; let y: int = x; return y; }\n";
+  Timed base = check(structs + "fn main() -> int { return 0; }\n");
+  ASSERT_EQ(base.ExitCode, 0) << base.Out.substr(0, 2000);
+  Timed byDown = check(down + last + main);
+  ASSERT_EQ(byDown.ExitCode, 0) << byDown.Out.substr(0, 2000);
+  EXPECT_LT(byDown.Seconds, 1.5 * base.Seconds + 0.2 * slowdown())
+      << base.Seconds;
+  Timed byUp = check(last + up + main);
+  ASSERT_EQ(byUp.ExitCode, 0) << byUp.Out.substr(0, 2000);
+  EXPECT_LT(byUp.Seconds, 1.5 * base.Seconds + 0.2 * slowdown())
+      << base.Seconds;
+
+  std::string plain = "type A0 = int;\n", generic;
+  for (int k = 0; k < 30; ++k) {
+    plain += "type A" + std::to_string(k + 1) + " = (A" + std::to_string(k) +
+             ", A" + std::to_string(k) + ", A" + std::to_string(k) + ");\n";
+    generic += "type G" + std::to_string(k) + "<T> = G" +
+               std::to_string(k + 1) + "<(T, T, T)>;\n";
+  }
+  generic += "type G30<T> = T;\n";
+  Timed grown = check(plain + "fn main() -> int { let x: A30? = None; "
+                              "return 0; }\n");
+  EXPECT_NE(grown.ExitCode, 0);
+  EXPECT_NE(grown.Out.find("type 'A8' stands for a type of more than 4096 "
+                           "parts"),
+            std::string::npos)
+      << grown.Out.substr(0, 2000);
+  EXPECT_LT(grown.Out.size(), 2000u) << grown.Out.substr(0, 2000);
+  EXPECT_LT(grown.Seconds, 1 * slowdown());
+  Timed grownGeneric = check(generic + "fn main() -> int { let x: G0<int>? = "
+                                       "None; return 0; }\n");
+  EXPECT_NE(grownGeneric.ExitCode, 0);
+  EXPECT_NE(grownGeneric.Out.find("type 'G8<...>' stands for a type of more "
+                                  "than 4096 parts"),
+            std::string::npos)
+      << grownGeneric.Out.substr(0, 2000);
+  EXPECT_LT(grownGeneric.Out.size(), 2000u) << grownGeneric.Out.substr(0, 2000);
+  EXPECT_LT(grownGeneric.Seconds, 1 * slowdown());
+  // Growth in the arguments, each link's argument its own instance of the
+  // link before: the message spells no long argument either.
+  std::string nested = "type P0<T> = (T, T);\n";
+  for (int k = 1; k < 40; ++k)
+    nested += "type P" + std::to_string(k) + "<T> = P" + std::to_string(k - 1) +
+              "<P" + std::to_string(k - 1) + "<T>>;\n";
+  Timed grownNested = check(nested + "fn main() -> int { let x: P39<int>? = "
+                                     "None; return 0; }\n");
+  EXPECT_NE(grownNested.ExitCode, 0);
+  EXPECT_NE(grownNested.Out.find("stands for a type of more than 4096 parts"),
+            std::string::npos)
+      << grownNested.Out.substr(0, 2000);
+  EXPECT_LT(grownNested.Out.size(), 2000u) << grownNested.Out.substr(0, 2000);
+  EXPECT_LT(grownNested.Seconds, 1 * slowdown());
+  // A generic `type` is expanded where it is used, a link inside the one
+  // before: a chain of 4,000 stops at the depth limit, not the stack's.
+  std::string linked;
+  for (int k = 0; k < n; ++k)
+    linked += "type G" + std::to_string(k) + "<T> = G" + std::to_string(k + 1) +
+              "<T>;\n";
+  linked += "type G" + std::to_string(n) + "<T> = T;\n";
+  Timed deep = check(linked + "fn main() -> int { let x: G0<int> = 1; "
+                              "return x; }\n");
+  EXPECT_EQ(deep.ExitCode, 1) << deep.Out.substr(0, 2000);
+  EXPECT_NE(deep.Out.find("type 'G256<int>' is reached through more than "
+                          "256 'type's"),
+            std::string::npos)
+      << deep.Out.substr(0, 2000);
+  EXPECT_LT(deep.Seconds, 1.5 * base.Seconds + 0.2 * slowdown())
+      << base.Seconds;
+}

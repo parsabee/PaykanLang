@@ -651,7 +651,7 @@ Val ModuleLowering::visitStructDecl(ast::StructDecl *node) {
   return lowerStructDecl(node);
 }
 Val ModuleLowering::visitTraitDecl(ast::TraitDecl *) { return Val(); }
-Val ModuleLowering::visitErrorSetDecl(ast::ErrorSetDecl *) { return Val(); }
+Val ModuleLowering::visitTypeDecl(ast::TypeDecl *) { return Val(); }
 Val ModuleLowering::visitMethodDecl(ast::MethodDecl *) { return Val(); }
 Val ModuleLowering::visitImportDecl(ast::ImportDecl *) { return Val(); }
 Val ModuleLowering::visitClassDecl(ast::ClassDecl *node) {
@@ -1183,7 +1183,20 @@ Val ModuleLowering::visitAssignStmt(ast::AssignStmt *node) {
   }
   // A new value assigned to a `mutex` or `atomic shared` variable becomes
   // a cell, or is frozen, at this use (Sema's mark), as it does stored in a
-  // field: emitAsShared makes it so.
+  // field: emitAsShared makes it so.  So does one that declares the
+  // variable with the form it is made in (`t = M(1);` for `type M = mutex
+  // Node;`), as `t: mutex Node = Node(1);` would.
+  if (node->getValue()->getMaterialize() != ast::QualForm::Unique &&
+      !CurrentScope->findOwner(node->getVarName())) {
+    Val box = emitAsShared(node->getValue());
+    if (!box)
+      return box;
+    pir::LocalId local = B.addLocal(node->getVarName(), Type::Box);
+    B.store(local, box);
+    CurrentScope->declare(node->getVarName(), local,
+                          resolveExprClassType(node->getValue()));
+    return box;
+  }
   if (node->getValue()->getMaterialize() != ast::QualForm::Unique &&
       CurrentScope->findOwner(node->getVarName()) &&
       holdsBox(node->getVarName())) {

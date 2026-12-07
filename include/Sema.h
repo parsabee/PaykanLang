@@ -20,6 +20,7 @@
 #include <filesystem>
 #include <functional>
 #include <initializer_list>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -520,9 +521,13 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// qualifier, a `view` is read-only already, and an `inout` of an immutable
   /// object could not change it (owner, 2026-11-02).  One a template's type
   /// argument gave (`view T` with T = `shared Node`, Qualifier::FromArgument)
-  /// is the borrowed object's form, and stands (#368).
-  bool checkBorrowQualifier(ast::Qualifier q, ast::ParamMode mode,
-                            const std::string &what, ast::SourceLocation loc);
+  /// is the borrowed object's form, and stands (#368).  One a `type`'s
+  /// definition gave (Qualifier::FromAlias) is the plain type's for a
+  /// `view` of a `shared` form, @p q cleared (`view SN` is `view Node`), and
+  /// an error naming @p ty, the type borrowed, for any other.
+  bool checkBorrowQualifier(ast::Qualifier &q, ast::ParamMode mode,
+                            const std::string &what, ast::SourceLocation loc,
+                            const ast::Type *ty = nullptr);
   /// Error (and false) when @p place is a `mutex`: its contents are reached
   /// only in a `lock` block.
   bool checkNotMutex(const ast::Expr *place, ast::SourceLocation loc);
@@ -1131,7 +1136,7 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   void queueInstantiation(PendingInstantiation p);
 
   /// The kind of top-level entity being declared, for checkDeclNameAvailable.
-  enum class DeclKind { Function, Class, Enum, Trait, Struct, ErrorSet };
+  enum class DeclKind { Function, Class, Enum, Trait, Struct, ErrorSet, Type };
 
   /// Top-level declarations — functions, classes and structs (whose
   /// constructors are called by their name), and enums — share one namespace
@@ -1361,12 +1366,19 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
     TypeArgument, // `List<shared Node>`
     Element,      // `(int, shared Node)`, `shared Node[4]`, `shared Node[]`
     FunctionPart, // `(shared Node) -> shared mutable Node`
+    // A generic `type`'s argument, or its definition: any form, checked
+    // where it lands (`Id<mutex Node>` is `mutex Node`, `L<mutex Node>`
+    // for `type L<X> = cl::List<X>;` the type argument's error).
+    AliasArgument,
   };
   /// One part being resolved: its kind, and the qualifier written (or
   /// substituted) on it.
   struct PartFrame {
     PartKind Kind;
     ast::Qualifier Qual;
+    /// A function type's `view` parameter: it lends what a `type`'s form
+    /// holds, as `view AS` does (checkBorrowQualifier).
+    bool View = false;
   };
   /// resolveType of a part of a type (a tuple's element, a type argument,
   /// an array's element, a function type's parameter or result).  Its
@@ -1375,8 +1387,8 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// argument's canonical QualifiedType does.
   ast::Type *resolvePart(ast::Type *ty, ast::SourceLocation loc,
                          const TypeContext &context, PartKind kind,
-                         ast::Qualifier &qual) {
-    PartFrames.push_back({kind, {}});
+                         ast::Qualifier &qual, bool view = false) {
+    PartFrames.push_back({kind, {}, view});
     ast::Type *t = resolveType(ty, loc, context);
     qual = PartFrames.back().Qual;
     PartFrames.pop_back();
@@ -1402,6 +1414,15 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
                                         ast::SourceLocation loc,
                                         const TypeContext &context,
                                         const TypeFlags &flags);
+  /// The qualifier @p written (on a use of a `type`, @p named as written)
+  /// and @p held, the form the `type` gives (or a cell @p inner, `type C =
+  /// atomic int;`), join to, into @p out: `mutable` after a form adds the
+  /// writes (`mutable SN` is `shared mutable Node`); a form that takes none
+  /// is the error its written spelling is, and any other qualifier a second
+  /// one.  False, having reported it, when they join to none.
+  bool joinAliasForm(ast::Qualifier written, ast::Qualifier held,
+                     ast::Type *inner, ast::Type *named,
+                     ast::SourceLocation loc, ast::Qualifier &out);
   ast::Type *resolveAtomicAnnotation(ast::AtomicType *at,
                                      ast::SourceLocation loc,
                                      const TypeContext &context,
@@ -1413,10 +1434,20 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   ast::Type *resolveSliceAnnotation(ast::ArrayType *at, ast::SourceLocation loc,
                                     const TypeContext &context,
                                     const TypeFlags &flags);
+  /// A slice @p type (of @p elementType) where @p flags take none: a slice
+  /// is a borrowed parameter's type only.
+  void errorSliceHere(ast::SourceLocation loc, const std::string &type,
+                      const ast::Type *elementType, const TypeContext &context,
+                      const TypeFlags &flags);
   ast::Type *resolveFixedArrayAnnotation(ast::FixedArrayType *ft,
                                          ast::SourceLocation loc,
                                          const TypeContext &context,
                                          const TypeFlags &flags);
+  /// Generic `type` use @p gt as an array's element (`G<int>[3]`): its
+  /// instance, which a fixed-size array may be (null after an error).
+  ast::Type *aliasArrayInstance(ast::GenericType *gt, ast::SourceLocation loc,
+                                const TypeContext &context,
+                                const TypeFlags &flags);
   ast::Type *resolveGenericAnnotation(ast::GenericType *gt,
                                       ast::SourceLocation loc,
                                       const TypeContext &context,
@@ -1435,9 +1466,10 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// A type argument, resolved: its qualifier (#368) on it, as the
   /// canonical QualifiedType a template's substitution holds.
   ast::Type *resolveTypeArgument(ast::Type *ty, ast::SourceLocation loc,
-                                 const TypeContext &context) {
+                                 const TypeContext &context,
+                                 PartKind kind = PartKind::TypeArgument) {
     ast::Qualifier q;
-    ast::Type *t = resolvePart(ty, loc, context, PartKind::TypeArgument, q);
+    ast::Type *t = resolvePart(ty, loc, context, kind, q);
     return t ? Ctx.getQualifiedType(q, t) : nullptr;
   }
   /// The parts being resolved, innermost last.  Those below PartBase are an
@@ -1454,10 +1486,10 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// set, and reported) when the elements' own qualifier does not join.
   ast::Type *qualifyElements(ast::Qualifier q, ast::Type *ty,
                              ast::SourceLocation loc, bool &failed);
-  /// Whether qualifier @p q may be written on a part of @p kind; else
-  /// reports why at @p loc.
+  /// Whether qualifier @p q may be written on a part of @p kind (@p view
+  /// for a function type's `view` parameter); else reports why at @p loc.
   bool checkPartQualifier(ast::Qualifier q, PartKind kind,
-                          ast::SourceLocation loc);
+                          ast::SourceLocation loc, bool view = false);
   /// The qualifier a template's written @p outer (on `T`) and @p inner (T's
   /// argument's) join to (#368, docs/design/concurrency.md "Generics and
   /// Copyable"), into @p out; false when they join to none.
@@ -1978,7 +2010,12 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// last path segment, and its full module path) -> the module it names.
   /// One qualifier cannot name two modules: `util::f` would be ambiguous.
   struct ImportQualifier {
-    std::string Module; ///< canonical module name (`::io`, `a::util`)
+    std::string Module;      ///< canonical module name (`::io`, `a::util`)
+    ast::SourceLocation Loc; ///< the import that binds it
+    /// The qualifier its import gives with `as`, when this one is the
+    /// module's path that import binds as well (`lib` beside `P` for
+    /// `import lib as P;`); empty otherwise.
+    std::string As;
   };
   StringMap<ImportQualifier> ImportQualifiers;
 
@@ -2008,6 +2045,14 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// module took as well (SW-33): the declaration's error was reported, and
   /// a use of the name here means that declaration, not the imported type.
   bool isImportClashUse(std::string_view name);
+
+  /// Type names declared in this file that are one of its import qualifiers
+  /// too (#487): the declaration was refused, and a use of the bare name is
+  /// a follow-on of that error (`name::member` is the module's).
+  StringSet QualifierClashes;
+  /// True (counting a suppressed follow-on) if @p name is one of
+  /// QualifierClashes.
+  bool isQualifierClashUse(std::string_view name);
 
   /// Errors reported inside imported modules, through their own DiagEngine
   /// (with their own file name and source lines) and so not counted by Diags.
@@ -2122,24 +2167,39 @@ public:
     /// (names::isImplBuiltinTrait), each recorded on its type itself (a
     /// subclass has its superclass's): `impl Hashable for Key`.  Local or
     /// reached, private or not, instantiations too: an importer reconstructs
-    /// the type from this interface alone and needs them for bounds.  Sorted
-    /// by (TypeName, Trait).
+    /// the type from this interface alone and needs them for bounds.  A
+    /// conformance to a module's own trait is here too, with the trait's
+    /// module and type arguments: an importer checks a claim of the
+    /// module's generic `type` by it (checkTypeClaim).  Sorted by
+    /// (TypeName, Trait, TraitModule, TraitArgs).
     struct ImplInfo {
       std::string TypeName;
       std::string Trait;
+      std::string TraitModule; ///< canonical; empty for a built-in trait
+      std::vector<std::string> TraitArgs; ///< spelled as exported types
       bool operator==(const ImplInfo &) const = default;
     };
     std::vector<ImplInfo> ExportedImpls;
-    /// The module's `errors` declarations (docs/language/20-errors.md),
-    /// private ones too (its templates' bodies may name them): each name
-    /// and its members, expanded and in canonical order, spelled as types
-    /// are.  Sorted by name.
+    /// The module's error sets declared with `type` (docs/language/
+    /// 20-errors.md), private ones too (its templates' bodies may name
+    /// them): each name and its members, expanded and in canonical order,
+    /// spelled as types are.  Sorted by name.
     struct ErrorSetExport {
       std::string Name;
       std::vector<std::string> Members;
       bool operator==(const ErrorSetExport &) const = default;
     };
     std::vector<ErrorSetExport> ExportedErrorSets;
+    /// The module's `type` declarations that are not generic (docs/language/
+    /// 21-types.md), private ones too: each name and its definition,
+    /// canonical and spelled as types are.  Sorted by name.  (A generic one
+    /// is a template.)
+    struct TypeExport {
+      std::string Name;
+      std::string Definition;
+      bool operator==(const TypeExport &) const = default;
+    };
+    std::vector<TypeExport> ExportedTypes;
     /// The module's generic classes and functions; null when it has none.
     std::shared_ptr<const ModuleTemplates> Templates;
     bool operator==(const ModuleInfo &) const = default;
@@ -2156,6 +2216,8 @@ public:
     std::vector<ast::FuncDecl *> Functions;
     std::vector<ast::StructDecl *> Structs;
     std::vector<ast::EnumDecl *> Enums;
+    /// The generic `type` declarations (docs/language/21-types.md).
+    std::vector<ast::TypeDecl *> Types;
     /// The `impl` blocks of each of Classes and Structs, `impl Trait for`
     /// blocks too: a built-in trait's gives an importer's instantiation the
     /// trait, a block of the module's own trait only its methods (#147,
@@ -3009,7 +3071,18 @@ private:
     bool IsBuiltin = false;
     /// A requirement's signature did not resolve (reported with the trait).
     bool Erroneous = false;
+    /// Another module's trait (moduleTrait): its canonical module.
+    std::string Module;
   };
+  /// Another module's own traits, by module and name: what its interface
+  /// says its types implement, and what its generic `type`s claim
+  /// (checkTypeClaim).  No importer names one (#469): each stands for the
+  /// trait in conformances only, with its name and no requirements.
+  std::map<std::pair<std::string, std::string>, TraitInfo> ModuleTraits;
+  /// The trait @p name of module @p module, made the first time it is
+  /// asked for.
+  const TraitInfo *moduleTrait(const std::string &module,
+                               const std::string &name);
   /// A trait with its type arguments: `Into<int>`.
   struct TraitRef {
     const TraitInfo *Trait = nullptr;
@@ -3036,21 +3109,19 @@ private:
   /// Register the builtin trait `Showable`, which `Obj` implements.
   // -- Error results (docs/language/20-errors.md, SemaErrors.cpp)
 
-  /// A named error set, `errors FileErrors = NotFound | Denied;`: an alias
-  /// of its members, expanded and canonical once resolved.
+  /// A named error set, `type FileErrors = NotFound | Denied;`: an alias
+  /// of its members, expanded and canonical once resolved (declared with
+  /// the module's other `type`s, declareTypeAliases).
   struct ErrorSetInfo {
-    ast::ErrorSetDecl *Decl = nullptr;
+    const ast::TypeDecl *Decl = nullptr;
     enum class State : uint8_t { Pending, InProgress, Done, Failed };
     State St = State::Pending;
     /// The canonical members (ASTContext::canonicalMembers), when Done.
     std::vector<ast::Type *> Members;
   };
   StringMap<ErrorSetInfo> ErrorSets;
-  /// Register the module's `errors` declarations by name (a name taken by
-  /// a type, a function or a trait is the existing "conflicts" error).
-  bool declareErrorSets(ast::TranslationUnit *tu);
-  /// Resolve each of the module's `errors` declarations (those no type
-  /// named yet), and check that a public one names no private type.
+  /// Resolve each of the module's named error sets (those no type named
+  /// yet), and check that a public one names no private type.
   bool resolveErrorSets(ast::TranslationUnit *tu);
   /// The named set @p name, resolved now if it was not (null when @p name
   /// names no set; Failed after an error, reported once).
@@ -3059,13 +3130,255 @@ private:
   bool isErrorSetName(const std::string &name) const {
     return ErrorSets.count(name) != 0;
   }
+  // -- `type` declarations (docs/language/21-types.md, SemaTypes.cpp)
+
+  /// A `type` declaration, `type Fd = int;` or `type Pair<T> = (T, T);`:
+  /// a name for its definition, which every use of the name is.
+  struct TypeAliasInfo {
+    /// The declaration; another module's generic one is a copy of its
+    /// template (its names under the hidden qualifiers).
+    const ast::TypeDecl *Decl = nullptr;
+    /// The module a generic one of another module is from, else null.
+    const ModuleTemplates *Origin = nullptr;
+    enum class State : uint8_t { Pending, InProgress, Done, Failed };
+    State St = State::Pending;
+    /// A type that is not generic: its definition's canonical type, once
+    /// Done.
+    ast::Type *Canonical = nullptr;
+    /// A type that is not generic: the form its definition holds the object
+    /// in (`shared`, `atomic shared` or `mutex`: `type SN = shared Node;`),
+    /// which each place that names it takes; else the bare form.
+    ast::Qualifier Top;
+    /// A generic one: each instance's canonical type, by its arguments.
+    std::map<std::vector<ast::Type *>, ast::Type *> Instances;
+    /// The qualifier at an instance's top, by its arguments: its
+    /// definition's form (`type S<X> = shared X;`, marked FromAlias), or an
+    /// argument's (`Id<shared Node>`'s `shared`), where there is one.
+    std::map<std::vector<ast::Type *>, ast::Qualifier> InstanceTops;
+  };
+  StringMap<TypeAliasInfo> TypeAliases;
+  /// The most parts a `type`'s definition may stand for, each counted at
+  /// every place it is spelled: a chain of `type`s each naming the one
+  /// before twice or more stands for 2^n or 3^n types.
+  static constexpr size_t kMaxTypeAliasParts = 4096;
+  /// The longest spelling of a generic `type`'s instance a message writes
+  /// in full: past it, `Pair<...>`.
+  static constexpr size_t kMaxSpelledTypeAlias = 200;
+  /// The `type`s, each after those it names (declareTypeAliases), in the
+  /// order resolveTypeAliases resolves them.
+  std::vector<std::string> TypeAliasOrder;
+  /// How many `type`s are being expanded, each inside the one before: a
+  /// generic one is expanded where it is used, so a chain of them recurses
+  /// once a link.  Past kMaxTypeAliasDepth it is an error (reported once),
+  /// not a deeper stack.
+  size_t TypeAliasDepth = 0;
+  /// How many generic `type` instances are being made, each inside the one
+  /// before (expandTypeAlias): a use inside one was checked where the
+  /// outermost is used.
+  size_t AliasInstanceDepth = 0;
+  bool TypeAliasDepthReported = false;
+  static constexpr size_t kMaxTypeAliasDepth = 256;
+  /// One `type` more being expanded (@p shown, at @p loc), or false, having
+  /// reported it, past kMaxTypeAliasDepth.
+  bool enterTypeAlias(const std::string &shown, ast::SourceLocation loc);
+  /// Whether @p canonical, what `type` @p shown stands for, has at most
+  /// kMaxTypeAliasParts parts; reported at @p loc when it has more.
+  bool checkTypeAliasSize(const std::string &shown, ast::Type *canonical,
+                          ast::SourceLocation loc);
+  /// An `is` list's claim waiting for what the types implement: the
+  /// declaration, the type it is made for and where.
+  struct PendingTypeClaim {
+    const ast::TypeDecl *Decl;
+    ast::Type *Type;
+    ast::SourceLocation Loc;
+    Subst Args;
+  };
+  std::vector<PendingTypeClaim> PendingTypeClaims;
+  bool TypeClaimsKnown = false;
+  /// Register the module's `type` declarations by name, and report one
+  /// that names itself.
+  bool declareTypeAliases(ast::TranslationUnit *tu);
+  /// Put the type an alias stands for where an `impl` block or a superclass
+  /// names one (`impl Fd`, `class D extn Alias`).
+  bool rewriteAliasedTypeNames(ast::TranslationUnit *tu);
+  /// Resolve each of the module's `type` declarations (those no type named
+  /// yet), and check that a public one names no private type.
+  bool resolveTypeAliases(ast::TranslationUnit *tu);
+  /// The private type a generic `type`'s definition stands for, apart from
+  /// its parameters (a private `type` it names is what that one stands
+  /// for), or "" if none: its privacy is checked on what it stands for, as
+  /// a plain one's is.  Memoized in @p memo by the `type`'s name.
+  std::string privateTypeStoodFor(const ast::TypeDecl *td,
+                                  StringMap<std::string> &memo);
+  /// The `type` declaration @p name, resolved now if it was not (null when
+  /// @p name names none; Failed after an error, reported once).
+  const TypeAliasInfo *resolveTypeAlias(const std::string &name);
+  /// Whether @p name names a `type` declaration.
+  bool isTypeAliasName(const std::string &name) const {
+    return TypeAliases.count(name) != 0;
+  }
+  /// The type a use of the alias @p name stands for: its definition, made
+  /// with @p args for a generic one, and resolved as the annotation it
+  /// replaces is (@p flags).  A generic one whose definition is its
+  /// parameter (`type Id<X> = X;`) is its argument, qualifier included,
+  /// and its own form (`type S<X> = shared X;`) is its top: either goes
+  /// into @p top for the place to take, marked FromArgument when a
+  /// template's type argument gave it (taken as `T`'s is) and FromAlias
+  /// when the definition or a use's written argument did.  Writes that a
+  /// written argument (in @p written, as the use writes them) puts at the
+  /// top are an error (`Id<mutable Node>`: write `mutable Id<Node>`).
+  /// @p use is the node that writes the arguments (a GenericType or a
+  /// CallExpr): in a template's copy, WrittenTypeArgs says which of them
+  /// its type arguments give.  A value written where the definition writes
+  /// `mutable X` is the error written out (`MF<int>` for `type MF<X> =
+  /// (mutable X) -> int;`); a template's argument keeps the template rule.
+  ast::Type *expandTypeAlias(const std::string &name,
+                             const std::vector<ast::Type *> *args,
+                             ast::SourceLocation loc,
+                             const TypeContext &context, const TypeFlags &flags,
+                             const std::vector<ast::Type *> *written = nullptr,
+                             ast::Qualifier *top = nullptr,
+                             const ast::ASTNode *use = nullptr);
+  /// Whether a qualifier on type parameter @p param lands at the top of
+  /// @p t, as the place's (`X`, `X?`, `X ! E`, or through another generic
+  /// `type` that puts its argument there: `Id<X>`).  @p memo holds each
+  /// generic `type`'s parameters already asked, and stops a cycle.  It is
+  /// 0 when it does not, 2 when it lands through a result's value
+  /// (`X ! E`), 1 otherwise.
+  int liftsToTop(const ast::Type *t, const std::string &param,
+                 std::unordered_map<std::string, int> &memo, size_t depth);
+  /// Whether the first `mutable` @p def writes on parameter @p param is
+  /// written on its optional (`mutable X?`), through the generic `type`s
+  /// it is given to (each asked once).
+  bool writesOnOptional(const ast::Type *def, const std::string &param);
+  /// writesOnOptional's answers, by definition and parameter: the
+  /// declarations do not change.
+  std::map<std::pair<const ast::Type *, std::string>, bool> OptionalWritesMemo;
+  /// liftsToTop's answers for the generic `type`s' parameters, by
+  /// "name#index", and underOptional's, by "?name#index": the
+  /// declarations do not change.
+  std::unordered_map<std::string, int> LiftMemo;
+  /// Whether @p t writes `X?` of type parameter @p param, where a
+  /// template's substitution makes an optional argument that optional
+  /// (ASTCloner), or gives @p param whole to another generic `type` that
+  /// does.
+  bool underOptional(const ast::Type *t, const std::string &param,
+                     std::unordered_map<std::string, int> &memo, size_t depth);
+  /// Where a qualifier on type parameter @p param lands below @p t's top
+  /// (paramLandings' bits).
+  enum ParamLanding : unsigned {
+    LandsUnderForm = 1,   // a form written on it: `shared X`, `atomic X`
+    LandsUnderWrites = 2, // `mutable X`
+    LandsInView = 4,      // `(view X) -> int`
+    LandsInInout = 8,     // `(inout X) -> int`
+    LandsAsElement = 16,  // `(X, int)`, `X[2]`
+  };
+  /// The places (ParamLanding) where a qualifier on type parameter @p param
+  /// lands in @p t, which is itself such a place when @p here is set: on
+  /// the parameter itself, or through another generic `type` that puts its
+  /// argument at its top (`Id<X>`) or in such a place (`F<X>` for `type
+  /// F<X> = (view X) -> int;`).  The form written on it goes into @p on
+  /// (`atomic X`: @p cell).  @p memo holds each generic `type`'s
+  /// parameters already asked, by "@name#index", and stops a cycle.
+  unsigned paramLandings(const ast::Type *t, const std::string &param,
+                         unsigned here, ast::Qualifier &on, bool &cell,
+                         std::unordered_map<std::string, int> &memo,
+                         size_t depth);
+  /// Whether type argument @p w, as a use writes it, writes the qualifier
+  /// at its resolved top: a qualifier or `atomic` written there (`shared
+  /// Node`), a `type` with a form (`SN`), or a generic one whose definition
+  /// writes one or puts such an argument there (`S<Node>`, `Id<SN>`).  A
+  /// template's type argument put in (canonical) writes none: its
+  /// qualifier passes on, as `T`'s.
+  bool writesQualifier(const ast::Type *w,
+                       std::unordered_map<std::string, int> &memo,
+                       size_t depth);
+  /// Whether a use's written argument @p arg (resolved, with a qualifier
+  /// at its top) of generic `type` @p td's parameter @p index lands where
+  /// it is an error written out: a second qualifier, a borrow of a form,
+  /// an element's `mutable`, an optional cell.  False, having reported
+  /// it.  @p use spells the use as written, @p plain with that argument's
+  /// qualifier dropped.
+  bool checkWrittenAliasArgument(const ast::TypeDecl *td, size_t index,
+                                 ast::Type *arg, const std::string &use,
+                                 const std::string &plain,
+                                 ast::SourceLocation loc);
+  /// @p t without the writes written on another generic `type`'s argument
+  /// that it puts at its top (`Id<mutable X>` gives `Id<X>`, `Id<shared
+  /// mutable X>` gives `Id<shared X>`), @p viaResult set when they land on
+  /// a result's value; null when @p t has none.
+  ast::Type *withoutLiftedWrites(ast::Type *t, bool &viaResult);
+  /// Give the place being resolved form @p q, which a `type`'s definition
+  /// holds its object in (marked Qualifier::FromAlias), as the written form
+  /// is given: false, having reported it, where a part does not take it.
+  bool giveAliasForm(ast::Qualifier q, ast::SourceLocation loc);
+  /// The part frame of a fixed-size array's element being resolved (one
+  /// past PartFrames' last index then), where a `type`'s form other than
+  /// `shared` is the array's (giveAliasForm).
+  size_t AliasArrayFrame = static_cast<size_t>(-1);
+  /// Whether annotation @p t names a `type` (`SN`, `S<Node>`), as written.
+  bool namesTypeAlias(const ast::Type *t) const;
+  /// The name an alias that names a class, a struct, an enum or a builtin
+  /// type stands for where a type's name is written (a call, a path, an
+  /// `impl` block, a superclass), following aliases of aliases: @p name
+  /// when it names no alias, "" when the alias is not such a name.
+  std::string aliasedName(const std::string &name);
+  /// Whether `type` @p info, not generic, holds its object in a form at its
+  /// top (`type SN = shared Node;`, `type C = atomic int;`): spelled with it
+  /// into @p spelled (`shared Node`) and without into @p plain (`Node`).
+  bool aliasForm(const TypeAliasInfo &info, std::string &spelled,
+                 std::string &plain) const;
+  /// The name a call, or a path, gives the type named @p name: another
+  /// module's under one of this file's qualifiers for it.
+  std::string callableName(const std::string &name) const;
+  /// This file's qualifier for @p module: the first of its own in order,
+  /// or the hidden one an import of an import is named by.
+  std::string qualifierFor(const std::string &module) const;
+  /// Another module's instance of a template that @p target names
+  /// (`P<int>` for `type PI = P<int>;` there), made this module's too, as
+  /// writing `m::P<int>` makes it: a call through an alias of it finds
+  /// its constructor and static functions.
+  void makeImportedInstance(const std::string &target, ast::SourceLocation loc);
+  /// A call's callee, or its owner (`C::Red(1)`, `A::make()`), that names
+  /// an alias: what it stands for put in its place (false after an error).
+  bool rewriteAliasCallee(ast::CallExpr *node);
+  /// A call through an alias with a form (`SN(1)` for `type SN = shared
+  /// Node;`): its form, and the alias as the call writes it.
+  struct AliasConstruction {
+    ast::Qualifier Form;
+    std::string Shown;
+  };
+  std::unordered_map<const ast::CallExpr *, AliasConstruction>
+      AliasConstructions;
+  /// The constructor call @p node of type @p made, made through an alias
+  /// with a form: held as a place of the alias's type holds it (`let t: SN
+  /// = Node(1);`), a frozen object or a mutex's made here, its value of
+  /// that form.  Null after an error.
+  ast::Type *checkAliasConstruction(ast::CallExpr *node, ast::Type *made);
+  /// `C::Red`, `A::f` with an alias as the owner: what it stands for put in
+  /// its place (false after an error).
+  bool rewriteAliasPath(ast::EnumValueExpr *node);
+  /// Why @p path, whose owner @p owner is the alias @p info, names no enum,
+  /// class or struct.
+  std::string aliasPathError(const std::string &path, const std::string &owner,
+                             const TypeAliasInfo &info);
+  /// Whether the annotation @p ty is written as a result: with `!`, or an
+  /// alias of one.
+  bool writtenAsResult(const ast::Type *ty);
+  /// Check the `is` lists of the `type` declarations (claims; each
+  /// instance's of a generic one).
+  bool checkTypeClaims();
+  bool checkTypeClaim(const PendingTypeClaim &c);
+  /// Check @p c now, or once what the types implement is known.
+  void noteTypeClaim(PendingTypeClaim c);
+
   /// `T ! E`, `! E`: the canonical result of the annotation @p ft.
   ast::Type *resolveFallibleAnnotation(ast::FallibleType *ft,
                                        ast::SourceLocation loc,
                                        const TypeContext &context);
-  /// The members written in @p written (a result's or an `errors`
-  /// declaration's) resolved and checked: an error type each, a named set
-  /// expanded, none named twice and no two related by inheritance; the
+  /// The members written in @p written (a result's or an error set's
+  /// `type` declaration's) resolved and checked: an error type each, a named
+  /// set expanded, none named twice and no two related by inheritance; the
   /// canonical list, or false after an error.  @p setText says where, as
   /// messages quote it ("'int ! A | B'", "error set 'X'").
   bool resolveErrorMembers(const std::vector<ast::Type *> &written,
@@ -3517,7 +3830,7 @@ private:
   /// The pending `e: _` arms' binding types (rule 3 reads whether one may
   /// hold the success), by binding variable key.
   std::unordered_map<std::string, ast::Type *> WildcardSuccess;
-  /// The private types a public `errors` declaration was reported for
+  /// The private types a public error set's `type` was reported for
   /// naming: not reported again at each signature that names the set.
   StringSet ReportedPrivateMembers;
   /// Set by privateTypeIn: the private type it found is a member of an
@@ -3552,11 +3865,14 @@ private:
   /// @p method the method or `static fn` of it whose bound @p ref is: the
   /// type arguments are written in that method (TypeContext::function),
   /// or, with no method, in a block's trait (TypeContext::inBlockTrait).
-  std::optional<TraitRef>
-  resolveTraitRef(ast::Type *ref, const Subst &subst, ast::SourceLocation loc,
-                  const ast::ImplDecl *block = nullptr,
-                  const ast::FuncDecl *method = nullptr);
-  static std::string traitRefName(const TraitRef &tr);
+  /// With @p known, the trait is that one (another module's, which this
+  /// module's names cannot find), and only the arguments are resolved.
+  std::optional<TraitRef> resolveTraitRef(ast::Type *ref, const Subst &subst,
+                                          ast::SourceLocation loc,
+                                          const ast::ImplDecl *block = nullptr,
+                                          const ast::FuncDecl *method = nullptr,
+                                          const TraitInfo *known = nullptr);
+  std::string traitRefName(const TraitRef &tr) const;
   /// Whether @p a and @p b are the same trait with the same type arguments.
   static bool sameTraitRef(const TraitRef &a, const TraitRef &b);
   /// Whether the trait annotation @p ref names a built-in trait (`Showable`,
@@ -4782,6 +5098,10 @@ private:
   bool unifyTypes(ast::Type *pattern, ast::Type *actual,
                   const StringSet &typeParams, StringMap<ast::Type *> &bindings,
                   InferenceConflict &conflict);
+  /// The definition of the generic `type` @p pattern names, its parameters
+  /// replaced by the pattern's written arguments, or null when @p pattern
+  /// is not such a use.
+  ast::Type *aliasPattern(ast::Type *pattern);
 
   /// Infer the type arguments of a generic call from its argument types.
   /// @p paramTypes are the template's declared parameter types; on success

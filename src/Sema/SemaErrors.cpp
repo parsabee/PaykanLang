@@ -6,7 +6,7 @@
 // A result `T ! E` is a value of the success type `T` or of one of the
 // error types of its set `E`; `! E` has no value on success.  An error set
 // is canonical (ASTContext::canonicalMembers): its members expanded from the
-// named sets (`errors FileErrors = NotFound | Denied;`), sorted by their
+// named sets (`type FileErrors = NotFound | Denied;`), sorted by their
 // spelling and without duplicates, so `A | B` and `B | A` are one type.  An
 // error is a class or a struct that implements the builtin trait `Raisable`
 // (`view fn message() -> Str`), and no two members of a set are related by
@@ -41,13 +41,6 @@ namespace {
 /// An instantiation shown by its template's name, as it was written.
 std::string writtenName(const std::string &shown) {
   return shown.substr(0, shown.find('<'));
-}
-
-/// Whether @p ty, an annotation, is a result written with `!` (a parsed
-/// FallibleType, or an instance's copy of one), not a canonical result a
-/// type argument put there.
-bool writtenFallible(const ast::ASTContext &ctx, const ast::Type *ty) {
-  return ty && ast::isa<ast::FallibleType>(ty) && !ctx.isInternedResultType(ty);
 }
 
 /// @p arm as it would be written marked, naming the type spelled @p ty:
@@ -166,19 +159,6 @@ bool Sema::resultAssignable(ast::Type *dst, ast::Type *src) const {
 
 // -- Named sets
 
-bool Sema::declareErrorSets(ast::TranslationUnit *tu) {
-  bool ok = true;
-  for (ast::ErrorSetDecl *es : tu->getErrorSetDecls()) {
-    if (!checkDeclNameAvailable(es->getName(), es->getLocation(),
-                                DeclKind::ErrorSet)) {
-      ok = false;
-      continue;
-    }
-    ErrorSets[es->getName()].Decl = es;
-  }
-  return ok;
-}
-
 const Sema::ErrorSetInfo *Sema::resolveErrorSet(const std::string &name) {
   auto it = ErrorSets.find(name);
   if (it == ErrorSets.end())
@@ -219,15 +199,21 @@ const Sema::ErrorSetInfo *Sema::resolveErrorSet(const std::string &name) {
   }
   info.Members = std::move(members);
   info.St = ErrorSetInfo::State::Done;
+  // Its `is` list, a claim about the set's value, as a `type`'s is.
+  if (info.Decl && !info.Decl->getTraits().empty())
+    noteTypeClaim({info.Decl,
+                   Ctx.getErrorSetType(info.Members),
+                   info.Decl->getLocation(),
+                   {}});
   return &info;
 }
 
 bool Sema::resolveErrorSets(ast::TranslationUnit *tu) {
   bool ok = true;
-  for (ast::ErrorSetDecl *es : tu->getErrorSetDecls()) {
+  for (ast::TypeDecl *es : tu->getTypeDecls()) {
     auto it = ErrorSets.find(es->getName());
-    if (it == ErrorSets.end() || it->second.Decl != es)
-      continue; // its name was refused
+    if (!es->isErrorSet() || it == ErrorSets.end() || it->second.Decl != es)
+      continue; // an alias, or its name was refused
     const ErrorSetInfo *info = resolveErrorSet(es->getName());
     if (!info || info->St != ErrorSetInfo::State::Done) {
       ok = false;
@@ -287,9 +273,28 @@ bool Sema::resolveErrorMembers(const std::vector<ast::Type *> &written,
       continue;
     }
     ast::Type *m = resolveType(w, at, context);
-    (void)takeQualifier(); // a member takes none (the parser's rule)
+    // A member takes none (declareTypeAliases and the parser's rule), nor
+    // through a `type` that holds its object in a form (`type SB = shared
+    // Bad;`).
+    const ast::Qualifier form = takeQualifier();
     if (!m) {
       ok = false;
+      continue;
+    }
+    if (!form.isUnique()) {
+      error(at, "'" + typeName(w) + "' in " + setText + " is '" +
+                    qualifiedName(form, m) +
+                    "', which carries a qualifier: a member is an error "
+                    "type, without one (write '" +
+                    typeName(m) + "')");
+      ok = false;
+      continue;
+    }
+    // A `type` that names a set (`type Io = FileErrors;`) is the set: its
+    // members join this one's, as the set's name's would.
+    if (auto *es = ast::dyn_cast<ast::ErrorSetType>(m)) {
+      if (once(m, typeName(m), at))
+        all.insert(all.end(), es->getMembers().begin(), es->getMembers().end());
       continue;
     }
     // (A named set of one member resolves to the member: named twice when
@@ -425,8 +430,13 @@ bool Sema::checkMemberRaisable(const PendingRaisable &p) {
   if (isRaisable(p.Member))
     return true;
   const std::string name = typeName(p.Member);
-  std::string msg = "'" + name + "' in " + p.SetText +
-                    " does not implement trait '" + names::kTraitRaisable + "'";
+  // A named set is a `type` joined with `|`, which holds only errors until
+  // a `type` holds values of any type.
+  std::string msg = p.Named ? "a 'type' joined with '|' holds errors for "
+                              "now: '"
+                            : "'";
+  msg += name + "' in " + p.SetText + " does not implement trait '" +
+         names::kTraitRaisable + "'";
   // The program's own class or struct can list the trait, and be given
   // the methods it has not.
   if ((ast::isa<ast::ClassType>(p.Member) ||
@@ -1185,13 +1195,14 @@ bool Sema::checkResultUsed(ast::Expr *e, ast::Type *ty) {
 }
 
 void Sema::noteWrittenResult(const ast::FuncDecl *fn) {
-  if (fn->getReturnType() && !writtenFallible(Ctx, fn->getReturnType()))
+  // (An alias of a result is written as one: it is its definition.)
+  if (fn->getReturnType() && !writtenAsResult(fn->getReturnType()))
     PlainWrittenResults.insert(fn);
 }
 
 bool Sema::checkResultWellFormed(const ast::FuncDecl *fn, ast::Type *ret,
                                  bool native) {
-  if (!writtenFallible(Ctx, fn->getReturnType()) &&
+  if (!writtenAsResult(fn->getReturnType()) &&
       !(ret && ast::isa<ast::FallibleType>(ret) &&
         !PlainWrittenResults.count(fn)))
     return true;
@@ -3037,7 +3048,32 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
       ok = false;
   }
   // A `match` on a result handles every case: dropping an error silently is
-  // what rule 2 forbids.  One on a set value need not.
+  // what rule 2 forbids.  So does one on a set value: every match on a
+  // variant value handles each of its members, an arm for each or a `_`.
+  // Its arms are unmarked (`b: B { }`).
+  // (A member that is no error was reported with its set: an arm for it
+  // is no advice.)
+  if (ok && !ft && !left.empty() &&
+      std::any_of(left.begin(), left.end(),
+                  [&](ast::Type *t) { return !isRaisable(t); })) {
+    ++SuppressedFollowOns;
+    ok = false;
+  }
+  if (ok && !ft && !left.empty()) {
+    std::string cases;
+    for (size_t i = 0; i < left.size(); ++i) {
+      if (i)
+        cases += i + 1 == left.size() ? " and " : ", ";
+      cases += "'" + typeName(left[i]) + "'";
+    }
+    const std::string add = left.size() == 1
+                                ? article(typeName(left.front())) + " arm"
+                                : "their arms (" + cases + ")";
+    error(node->getLocation(), "the 'match' on '" + subjName +
+                                   "' does not handle " + cases + ": add " +
+                                   add + ", or an 'e: _' or '_' arm");
+    ok = false;
+  }
   if (ok && ft && !everyCaseTaken()) {
     // An error that is the value's type too is named as one, and its arm
     // marked: `the error 'err::Status'`, `a '! err::Status' arm`.

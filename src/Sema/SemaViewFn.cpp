@@ -185,9 +185,9 @@ void Sema::warnMissingViewFns() {
   // requirement is (sameSignature): one that is not a `view fn` keeps its
   // marker, with its family, an inherited one too.  The module's own
   // conformances are all there are: a built-in trait's requirements are
-  // `view fn`s, an importer's instance of a template does not implement the
-  // module's own trait (#147), and what the archetype check made
-  // (`Leaf<%T>`) is not the module's.
+  // `view fn`s, another module's trait (moduleTrait, a conformance its
+  // interface or its template's block gave) has none here, and what the
+  // archetype check made (`Leaf<%T>`) is not the module's.
   for (const auto &[implementer, traits] : TraitImpls) {
     auto *type = const_cast<ast::Type *>(implementer);
     auto *ct = ast::dyn_cast<ast::ClassType>(type);

@@ -55,7 +55,7 @@ enum class DeclTag : uint8_t {
   Impl = 4,
   Func = 5,
   Struct = 9,
-  Errors = 10
+  Type = 11 // 10 was a named error set's, before TYPE held them
 };
 
 /// A MODS entry (§3.3): index 0 is the module itself (hashes zero), the
@@ -175,10 +175,19 @@ struct StructRec {
 /// ModuleInfo::ImplInfo: `impl Trait for TypeName`, a conformance recorded
 /// on the type itself (a subclass has its superclass's).
 struct ImplRec {
-  std::string TypeName; ///< a CLASS or STRUCT record of the blob
-  std::string Trait;    ///< names::isImplBuiltinTrait
+  std::string TypeName; ///< a CLASS or STRUCT record of the blob, or an
+                        ///< ENUM one for a module's own trait
+  /// names::isImplBuiltinTrait, or a trait of TraitModule (#147's fields,
+  /// appended: `Str traitModule; uleb k; Str args[k]`).
+  std::string Trait;
+  std::string TraitModule;            ///< canonical; empty for a built-in trait
+  std::vector<std::string> TraitArgs; ///< spelled as types are
   bool operator==(const ImplRec &) const = default;
 };
+
+/// The key IMPL records are sorted and kept unique by: the type, the trait,
+/// then a module's trait's module and type arguments.
+std::string implKey(const ImplRec &i);
 
 /// ModuleInfo::EnumInfo.
 struct EnumRec {
@@ -193,12 +202,14 @@ struct EnumRec {
   bool operator==(const EnumRec &) const = default;
 };
 
-/// An `errors` declaration: `errors Name = A | B;`, with its members
-/// expanded and in canonical order (a set's members are types).
-struct ErrorsRec {
+/// A `type` declaration that is not generic: `type Fd = int;`, its one
+/// member the definition, canonical and spelled as types are, or a named
+/// error set, `type Name = A | B;`, its two or more members expanded and
+/// in canonical order (a generic `type` is a template: TMPL).
+struct TypeRec {
   std::string Name;
   std::vector<std::string> Members;
-  bool operator==(const ErrorsRec &) const = default;
+  bool operator==(const TypeRec &) const = default;
 };
 
 struct Interface {
@@ -210,7 +221,7 @@ struct Interface {
   std::vector<EnumRec> Enums;
   std::vector<StructRec> Structs;
   std::vector<ImplRec> Impls;
-  std::vector<ErrorsRec> ErrorSets;
+  std::vector<TypeRec> Types;
   std::string DisplayFile; ///< DIAG: project-relative; "" writes no DIAG
   bool operator==(const Interface &) const = default;
 };

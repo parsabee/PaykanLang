@@ -21,6 +21,20 @@
 
 namespace paykan::pkm {
 
+std::string implKey(const ImplRec &i) {
+  // NUL is in no STRS string (validUtf8): the key orders as the tuple.
+  std::string key = i.TypeName + '\0' + i.Trait;
+  if (i.TraitModule.empty())
+    return key;
+  key += '\0';
+  key += i.TraitModule;
+  for (const std::string &a : i.TraitArgs) {
+    key += '\0';
+    key += a;
+  }
+  return key;
+}
+
 using support::ByteReader;
 using support::ByteWriter;
 using support::StringTable;
@@ -122,7 +136,7 @@ std::vector<uint8_t> writeInterface(const Interface &iface) {
   ByteWriter decls;
   decls.uleb(iface.Enums.size() + iface.Classes.size() + iface.Impls.size() +
              iface.Functions.size() + iface.Structs.size() +
-             iface.ErrorSets.size());
+             iface.Types.size());
   // A class's or a struct's methods: each, then every method's modes when
   // one has any, then every method's result mode when one returns a
   // borrow.
@@ -173,7 +187,8 @@ std::vector<uint8_t> writeInterface(const Interface &iface) {
       }
       writeMethods(v, c->Methods);
     });
-  // IMPL by (type, trait): `Str for; Str trait`.
+  // IMPL by (type, trait): `Str for; Str trait`, and a module's trait's
+  // module and type arguments after them.
   std::vector<const ImplRec *> impls;
   impls.reserve(iface.Impls.size());
   for (const ImplRec &i : iface.Impls)
@@ -182,13 +197,18 @@ std::vector<uint8_t> writeInterface(const Interface &iface) {
   // NOLINTNEXTLINE(bugprone-nondeterministic-pointer-iteration-order)
   std::stable_sort(impls.begin(), impls.end(),
                    [](const ImplRec *a, const ImplRec *b) {
-                     return std::tie(a->TypeName, a->Trait) <
-                            std::tie(b->TypeName, b->Trait);
+                     return implKey(*a) < implKey(*b);
                    });
   for (const ImplRec *i : impls)
     record(decls, static_cast<uint64_t>(DeclTag::Impl), [&](ByteWriter &v) {
       v.uleb(strs.intern(i->TypeName));
       v.uleb(strs.intern(i->Trait));
+      if (i->TraitModule.empty())
+        return;
+      v.uleb(strs.intern(i->TraitModule));
+      v.uleb(i->TraitArgs.size());
+      for (const std::string &a : i->TraitArgs)
+        v.uleb(strs.intern(a));
     });
   for (const FuncRec *f : sortedByName(iface.Functions))
     record(decls, static_cast<uint64_t>(DeclTag::Func), [&](ByteWriter &v) {
@@ -219,11 +239,11 @@ std::vector<uint8_t> writeInterface(const Interface &iface) {
       }
       writeMethods(v, s->Methods);
     });
-  for (const ErrorsRec *e : sortedByName(iface.ErrorSets))
-    record(decls, static_cast<uint64_t>(DeclTag::Errors), [&](ByteWriter &v) {
-      v.uleb(strs.intern(e->Name));
-      v.uleb(e->Members.size());
-      for (const std::string &m : e->Members)
+  for (const TypeRec *t : sortedByName(iface.Types))
+    record(decls, static_cast<uint64_t>(DeclTag::Type), [&](ByteWriter &v) {
+      v.uleb(strs.intern(t->Name));
+      v.uleb(t->Members.size());
+      for (const std::string &m : t->Members)
         v.uleb(strs.intern(m));
     });
 
@@ -272,9 +292,18 @@ std::vector<uint8_t> writeInterface(const Interface &iface) {
 
 namespace {
 
-/// How a message names an IMPL record: `impl Hashable for Key`.
+/// How a message names an IMPL record: `impl Hashable for Key`, or
+/// `impl lib::Named for Dog` for a module's trait.
 std::string implShown(const ImplRec &i) {
-  return "impl " + i.Trait + " for " + i.TypeName;
+  std::string trait =
+      i.TraitModule.empty() ? i.Trait : i.TraitModule + "::" + i.Trait;
+  if (!i.TraitArgs.empty()) {
+    trait += '<';
+    for (size_t k = 0; k < i.TraitArgs.size(); ++k)
+      trait += (k ? ", " : "") + i.TraitArgs[k];
+    trait += '>';
+  }
+  return "impl " + trait + " for " + i.TypeName;
 }
 
 struct PartView {
@@ -608,19 +637,25 @@ Status Reader::readDecls(Interface &out) {
           ImplRec i;
           if (!str(v, i.TypeName) || !str(v, i.Trait))
             return true;
+          // A module's trait: its module and type arguments.
+          if (v.remaining() > 0 &&
+              (!str(v, i.TraitModule) || !strList(v, i.TraitArgs)))
+            return true;
           if (i.TypeName.empty()) {
             v.fail("an IMPL record names no type");
             return true;
           }
           const std::string shown = implShown(i);
-          if (!names::isImplBuiltinTrait(i.Trait)) {
+          if (i.TraitModule.empty() && !names::isImplBuiltinTrait(i.Trait)) {
             v.fail("'" + shown + "': '" + i.Trait +
                    "' is not a built-in trait an 'impl' block implements");
             return true;
           }
-          // NUL is in no STRS string (validUtf8): the key orders as the
-          // pair.
-          if (ordered(tag, i.TypeName + '\0' + i.Trait, shown))
+          if (!i.TraitModule.empty() && i.Trait.empty()) {
+            v.fail("'" + shown + "' names no trait");
+            return true;
+          }
+          if (ordered(tag, implKey(i), shown))
             out.Impls.push_back(std::move(i));
           return true;
         }
@@ -642,24 +677,25 @@ Status Reader::readDecls(Interface &out) {
             out.Structs.push_back(std::move(s));
           return true;
         }
-        case DeclTag::Errors: {
-          ErrorsRec e;
-          if (!str(v, e.Name) || !strList(v, e.Members))
+        case DeclTag::Type: {
+          // A definition, or an error set's members, each named once.
+          TypeRec t;
+          if (!str(v, t.Name) || !strList(v, t.Members))
             return true;
           std::set<std::string> seen;
-          for (const std::string &m : e.Members)
+          for (const std::string &m : t.Members)
             if (m.empty() || !seen.insert(m).second) {
-              v.fail("error set '" + e.Name + "' names " +
+              v.fail("type '" + t.Name + "' names " +
                      (m.empty() ? std::string("an empty member")
                                 : "'" + m + "' twice"));
               return true;
             }
-          if (e.Members.empty()) {
-            v.fail("error set '" + e.Name + "' has no members");
+          if (t.Members.empty()) {
+            v.fail("type '" + t.Name + "' has no members");
             return true;
           }
-          if (ordered(tag, e.Name, e.Name))
-            out.ErrorSets.push_back(std::move(e));
+          if (ordered(tag, t.Name, t.Name))
+            out.Types.push_back(std::move(t));
           return true;
         }
         case DeclTag::Func: {
@@ -682,18 +718,25 @@ Status Reader::readDecls(Interface &out) {
     return s;
   if (!order)
     return order;
-  // An IMPL names a type this blob describes; STRUCT (9) records follow
-  // the IMPL (4) records, so this is checked once all are read.
-  std::set<std::string> types;
+  // An IMPL names a type this blob describes (an enum only for a module's
+  // own trait); STRUCT (9) records follow the IMPL (4) records, so this is
+  // checked once all are read.
+  std::set<std::string> types, enums;
   for (const ClassRec &c : out.Classes)
     types.insert(c.Name);
   for (const StructRec &st : out.Structs)
     types.insert(st.Name);
+  for (const EnumRec &e : out.Enums)
+    enums.insert(e.Name);
   for (const ImplRec &i : out.Impls)
-    if (!types.count(i.TypeName))
+    if (!types.count(i.TypeName) &&
+        (i.TraitModule.empty() || !enums.count(i.TypeName)))
       return fail("DECLS: '" + implShown(i) +
                   "': the interface describes no class or struct '" +
-                  i.TypeName + "'");
+                  i.TypeName + "'" +
+                  (enums.count(i.TypeName)
+                       ? " (an enum implements no built-in trait by a record)"
+                       : ""));
   return Status::ok();
 }
 

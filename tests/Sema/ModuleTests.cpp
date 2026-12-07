@@ -753,6 +753,149 @@ TEST(Module, OneQualifierForTwoModulesErr) {
   std::filesystem::remove_all(tmp);
 }
 
+// ─── A type named like an import qualifier (#487) ───────────────────────────
+//
+// `P::make` names `make` in what `P` names: a module through its qualifier,
+// or a type.  A type of this file named like one of its import qualifiers is
+// refused (each kind, in either order, under a plain import's last segment,
+// an alias or a non-system import's full path), and nothing else is: a
+// function or a local variable of that name owns no path.
+TEST(Module, ATypeNamedLikeAQualifierErr) {
+  const std::pair<std::string, std::string> lib{
+      "lib.pkn", "fn make() -> int { return 1; }\n"};
+  // #487's programs: a false "builtin function" error, and an enum's variant
+  // in place of the module's function.
+  auto r = semaCheckBeside({lib}, R"(import ::io;
+import lib as P;
+
+class P { x: int; }
+
+impl P {
+  static fn make() -> int { return 2; }
+}
+
+fn main() -> int {
+  io::println(P::make());
+  return 0;
+}
+)");
+  EXPECT_EQ(r.ErrorCount, 1u) << r.Diagnostics;
+  EXPECT_NE(r.Diagnostics.find(
+                "main.pkn:4:1: error: class 'P' is named like the import "
+                "qualifier 'P' (module 'lib'): rename the class, or import "
+                "the module 'as' another name"),
+            std::string::npos)
+      << r.Diagnostics;
+  EXPECT_NE(r.Diagnostics.find("main.pkn:2:1: note: module 'lib' is imported "
+                               "as 'P' here"),
+            std::string::npos)
+      << r.Diagnostics;
+  EXPECT_EQ(r.Diagnostics.find("builtin"), std::string::npos) << r.Diagnostics;
+  for (const char *use :
+       {"x = lib::make;\n  io::println(x);", "io::println(lib::make());"}) {
+    r = semaCheckBeside({lib}, std::string("import ::io;\nimport lib;\n\n"
+                                           "enum lib { make, other }\n\n"
+                                           "fn main() -> int {\n  ") +
+                                   use + "\n  return 0;\n}\n");
+    EXPECT_NE(r.Diagnostics.find("main.pkn:4:1: error: enum 'lib' is named "
+                                 "like the import qualifier 'lib' (module "
+                                 "'lib')"),
+              std::string::npos)
+        << use << r.Diagnostics;
+    EXPECT_EQ(r.Diagnostics.find("variant"), std::string::npos)
+        << use << r.Diagnostics;
+  }
+  // Each kind, the declaration before the import or after it; a use of the
+  // refused name is a follow-on.
+  for (const auto &[decl, what] :
+       {std::pair{"type P = int;", "type"},
+        std::pair{"type P<X> = (X, X);", "type"},
+        std::pair{"class P { x: int; }", "class"},
+        std::pair{"class P<X> { x: X; }", "class"},
+        std::pair{"struct P { x: int; }", "struct"},
+        std::pair{"struct P<X> { x: X; }", "struct"},
+        std::pair{"enum P { a, b }", "enum"},
+        std::pair{"enum P<X> { a(v: X), b }", "enum"},
+        std::pair{"trait P;", "trait"},
+        std::pair{"type P = Missing | Missing2;", "error set"}}) {
+    const std::string errors =
+        "class Missing is Raisable { k: int; }\n"
+        "impl Missing { view fn message() -> Str => \"m\"; }\n"
+        "class Missing2 is Raisable { k: int; }\n"
+        "impl Missing2 { view fn message() -> Str => \"n\"; }\n";
+    const std::string body = "fn main() -> int { return P::make(); }\n";
+    for (bool first : {false, true}) {
+      const std::string imp = "import lib as P;\n";
+      std::string src =
+          first ? std::string(decl) + "\n" + imp : imp + decl + "\n";
+      src += errors;
+      src += body;
+      r = semaCheckBeside({lib}, src);
+      EXPECT_EQ(r.ErrorCount, 1u) << src << r.Diagnostics;
+      EXPECT_NE(r.Diagnostics.find(std::string(what) +
+                                   " 'P' is named like the import qualifier "
+                                   "'P' (module 'lib'): rename the " +
+                                   what),
+                std::string::npos)
+          << src << r.Diagnostics;
+    }
+  }
+  r = semaCheckBeside({lib}, R"(import ::io;
+import lib as P;
+type io = int;
+struct lib { x: int; }
+fn f(a: lib) -> io { return 1; }
+fn main() -> int {
+  let x: io = 3;
+  let p = lib(1);
+  let q: lib? = None;
+  io::println(P::make() + lib::make());
+  return 0;
+}
+)");
+  EXPECT_EQ(r.ErrorCount, 2u) << r.Diagnostics;
+  EXPECT_NE(r.Diagnostics.find("type 'io' is named like the import qualifier "
+                               "'io' (module '::io')"),
+            std::string::npos)
+      << r.Diagnostics;
+  // The path an import with `as` binds as well: only a rename helps.
+  EXPECT_NE(r.Diagnostics.find("main.pkn:4:1: error: struct 'lib' is named "
+                               "like the import qualifier 'lib' (module "
+                               "'lib'): rename the struct\n"),
+            std::string::npos)
+      << r.Diagnostics;
+  EXPECT_NE(r.Diagnostics.find("main.pkn:2:1: note: module 'lib' is imported "
+                               "here, as 'P' and by its path 'lib'"),
+            std::string::npos)
+      << r.Diagnostics;
+  r = semaCheckBeside({lib}, "import ::io as I;\nclass io { x: int; }\n"
+                             "fn main() -> int { I::println(\"a\"); "
+                             "return 0; }\n");
+  EXPECT_NE(r.Diagnostics.find("main.pkn:2:1: error: class 'io' is named "
+                               "like the import qualifier 'io' (module "
+                               "'::io'): rename the class\n"),
+            std::string::npos)
+      << r.Diagnostics;
+  EXPECT_NE(r.Diagnostics.find("main.pkn:1:1: note: module '::io' is imported "
+                               "here, as 'I' and by its path 'io'"),
+            std::string::npos)
+      << r.Diagnostics;
+  // A function, a local variable and a parameter named like a qualifier, and
+  // a type of another name, are fine.
+  r = semaCheckBeside({lib}, R"(import ::io;
+import lib as P;
+fn io() -> int { return 4; }
+class Q { x: int; }
+fn g(P: int) -> int => P + 1;
+fn main() -> int {
+  lib = 3;
+  io::println(P::make() + lib::make() + lib + io() + g(1) + Q(5).x);
+  return 0;
+}
+)");
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+}
+
 // ─── A system import's full path is `::math` (SW-22, OD-8) ──────────────────
 //
 // It never clashes with a module of the source root: the path without its
