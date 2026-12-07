@@ -25,7 +25,9 @@ samples/concurrency/README.md.
   writes (`mutable`, `shared mutable`: `mutable SN` is written at the use) or a borrow; a
   qualifier in a part, `cl::List<shared mutable Node>`, is the part's, and one written on a
   generic `type`'s argument is checked where the definition puts it (`S<SN>` for `type
-  S<X> = shared X;` is two qualifiers). A
+  S<X> = shared X;` is two qualifiers), as is a value written under its `mutable X`
+  (`MF<int>` for `type MF<X> = (mutable X) -> int;` is the error `(mutable int) -> int`
+  is; a `mutable X` element, an error for every argument, is refused at the declaration). A
   definition names no `type` that names it back, a generic one uses each of its
   parameters, and an `is` list after it is a checked claim. Members joined with `|` name an error set, `type Lookup = Missing | Denied;` (see
   Error results); for now its members are errors and it has no type parameters. `type` is

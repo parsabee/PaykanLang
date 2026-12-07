@@ -3165,6 +3165,10 @@ private:
   /// once a link.  Past kMaxTypeAliasDepth it is an error (reported once),
   /// not a deeper stack.
   size_t TypeAliasDepth = 0;
+  /// How many generic `type` instances are being made, each inside the one
+  /// before (expandTypeAlias): a use inside one was checked where the
+  /// outermost is used.
+  size_t AliasInstanceDepth = 0;
   bool TypeAliasDepthReported = false;
   static constexpr size_t kMaxTypeAliasDepth = 256;
   /// One `type` more being expanded (@p shown, at @p loc), or false, having
@@ -3216,12 +3220,18 @@ private:
   /// when the definition or a use's written argument did.  Writes that a
   /// written argument (in @p written, as the use writes them) puts at the
   /// top are an error (`Id<mutable Node>`: write `mutable Id<Node>`).
+  /// @p use is the node that writes the arguments (a GenericType or a
+  /// CallExpr): in a template's copy, WrittenTypeArgs says which of them
+  /// its type arguments give.  A value written where the definition writes
+  /// `mutable X` is the error written out (`MF<int>` for `type MF<X> =
+  /// (mutable X) -> int;`); a template's argument keeps the template rule.
   ast::Type *expandTypeAlias(const std::string &name,
                              const std::vector<ast::Type *> *args,
                              ast::SourceLocation loc,
                              const TypeContext &context, const TypeFlags &flags,
                              const std::vector<ast::Type *> *written = nullptr,
-                             ast::Qualifier *top = nullptr);
+                             ast::Qualifier *top = nullptr,
+                             const ast::ASTNode *use = nullptr);
   /// Whether a qualifier on type parameter @p param lands at the top of
   /// @p t, as the place's (`X`, `X?`, `X ! E`, or through another generic
   /// `type` that puts its argument there: `Id<X>`).  @p memo holds each
@@ -3230,6 +3240,10 @@ private:
   /// (`X ! E`), 1 otherwise.
   int liftsToTop(const ast::Type *t, const std::string &param,
                  std::unordered_map<std::string, int> &memo, size_t depth);
+  /// Whether the first `mutable` @p def writes on parameter @p param is
+  /// written on its optional (`mutable X?`), through the generic `type`s
+  /// it is given to (each asked once).
+  bool writesOnOptional(const ast::Type *def, const std::string &param);
   /// liftsToTop's answers for the generic `type`s' parameters, by
   /// "name#index", and underOptional's, by "?name#index": the
   /// declarations do not change.

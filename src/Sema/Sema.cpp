@@ -1771,7 +1771,7 @@ ast::Type *Sema::aliasArrayInstance(ast::GenericType *gt,
   ast::Type *inst =
       expandTypeAlias(gt->getName(), &args, loc, element,
                       {true, false, false, nullptr, flags.DeferredChecks},
-                      &gt->getArgs(), &top);
+                      &gt->getArgs(), &top, gt);
   PartBase = savedBase;
   LastQualifier = savedQual;
   return inst;
@@ -1809,7 +1809,7 @@ ast::Type *Sema::resolveGenericAnnotation(ast::GenericType *gt,
   ast::Qualifier top;
   if (isTypeAliasName(gt->getName()))
     inst = expandTypeAlias(gt->getName(), &args, loc, context, flags,
-                           &gt->getArgs(), &top);
+                           &gt->getArgs(), &top, gt);
   else if (StructTemplates.count(gt->getName()))
     inst = instantiateStruct(gt->getName(), args, loc, gt);
   else if (EnumTemplates.count(gt->getName()))

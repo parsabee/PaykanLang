@@ -241,6 +241,14 @@ takes `shared`, not the writes), as an element it is the element's `mutable` (`T
 Node>` for `type T<X> = (X, int);`), and an `atomic` alias in `X?` is `atomic int?`. One a
 template's type argument gives passes on, as above, through a chain of aliases too.
 
+A value written where the definition writes `mutable X` is the error that type written out
+gets: `MF<int>` for `type MF<X> = (mutable X) -> int;` is `(mutable int) -> int`, and
+`'mutable' applies to objects; 'int' is a value`. A template's argument keeps the template
+rule, where `mutable T` of a value `T` is `T`: `MF<T>` with T = `int` is `(int) -> int`. A
+`mutable X` that is an error for every argument is refused once, at the declaration: `type
+M<X> = (mutable X, int);` (an element takes no `mutable`, and a value takes none at all;
+write `type M<X> = (X, int);`).
+
 ## Error sets
 
 A `type` whose members are joined with `|` names an error set: `type Lookup = Missing |
@@ -377,6 +385,8 @@ parentheses, `((int) -> int) | A`.
 | `a type takes one qualifier: 'S<SN>' puts 'shared' on 'shared Node'; write 'S<Node>'` | a written argument with a form, or an `atomic` alias, under a generic `type`'s own form: `S<SN>` or `S<shared Node>` for `type S<X> = shared X;`, also through a chain (`W<SN>` for `type W<X> = S<Id<X>>;`) and in a part (`(shared X, int)`); `S<C>` gives no advice |
 | `type 'F<SN>' lends its argument 'shared Node' by 'inout': a borrow carries no qualifier; a 'view' takes every form of the object (read-only through it) and an 'inout' a 'mutable' or 'shared mutable' one; write 'F<Node>'` | a written argument with a qualifier in a function type's `inout`, `type F<X> = (inout X) -> int;`; in a `view`, an argument with the writes (`by 'view'`) |
 | `type 'T<mutable Node>' makes its argument 'mutable Node' an element: an element takes no 'mutable': ...; write 'T<Node>'` | `T<mutable Node>` for `type T<X> = (X, int);` or `X[2]` |
+| `'mutable' applies to objects; 'int' is a value: its storage is rewritten by assignment, which 'let' fixes` | a value written where a generic `type` writes `mutable X`, `MF<int>` for `type MF<X> = (mutable X) -> int;`, as `(mutable int) -> int` written out is; a template's `MF<T>` with T = `int` is `(int) -> int` |
+| `type 'M' writes 'mutable X' as an element, an error for every argument: an element takes no 'mutable' (it is written as its variable is), and a value takes none at all; write 'type M<X> = (X, int);'` | `type M<X> = (mutable X, int);`, or `mutable X?` as an element |
 | `type 'O<C>' makes its argument 'atomic int' optional: 'atomic' holds a number, a 'bool', a 'char' or a fixed array of them, not 'int?'` | an `atomic` argument in `X?`, `type O<X> = X?;` |
 | `'mutable M' would be 'mutex mutable Node': 'mutex mutable' is spelled 'mutex': a mutex is mutable already` | `mutable M` for `type M = mutex Node;`; on an `atomic shared` alias, `'mutable AS' would be 'atomic shared mutable Node': ...` (the frozen message), on an `atomic` one, `'mutable C' would be 'mutable atomic int': an 'atomic' cell takes no 'mutable': ...` |
 | `parameter 'a' is 'inout shared Node', a form its type gives: a borrow carries no qualifier; a 'view' takes every form of the object (read-only through it) and an 'inout' a 'mutable' or 'shared mutable' one; write 'inout Node'` | `a: inout SN`; `view AS` for an `atomic shared` alias likewise (`write 'view Node'`); `view M` for a `mutex` alias ends `a mutex's contents are reached in a 'lock' block: write it without 'view' to take the mutex, or lend the 'lock' block's binding`; `view mutable SN` is `'view shared mutable Node', 'mutable' on the form its type gives: ...` |

@@ -783,6 +783,100 @@ fn main() -> int {
 )"));
 }
 
+// A use is its written expansion, so a value written where a generic
+// alias's definition writes `mutable X` gets the error the type written out
+// gets (`MF<int>` is `(mutable int) -> int`), through a chain too; the
+// program with the aliases and the one with them written out give the same
+// diagnostics, line for line.  An argument a template gives keeps the
+// template rule (`mutable T` of a value `T` is `T`), and an object takes
+// the writes.  A `mutable X` element is an error for every argument, said
+// once at the declaration.
+TEST(TypeDecl, AWrittenValueUnderMutable) {
+  const std::string head = R"(import ::collections as cl;
+class Node { id: int; }
+struct P { x: int; }
+type MF<X> = (mutable X) -> int;
+type MO<X> = (mutable X?) -> int;
+type ML<X> = cl::List<mutable X>;
+type GW<X> = MF<X>;
+)";
+  auto aliased = semaCheck(head + R"(fn f1(a: MF<int>) { }
+fn f2(a: MO<int>) { }
+fn f3(a: ML<P>) { }
+fn f4(a: GW<bool>) { }
+class H { v: ML<(int, int)>; }
+fn main() -> int { return 0; }
+)");
+  auto written = semaCheck(head + R"(fn f1(a: (mutable int) -> int) { }
+fn f2(a: (mutable int?) -> int) { }
+fn f3(a: cl::List<mutable P>) { }
+fn f4(a: (mutable bool) -> int) { }
+class H { v: cl::List<mutable (int, int)>; }
+fn main() -> int { return 0; }
+)");
+  expectAll(aliased,
+            {":8:7: error: 'mutable' applies to objects; 'int' is a value: its "
+             "storage is rewritten by assignment, which 'let' fixes",
+             ":9:7: error: 'mutable' applies to objects; 'int?' is a value",
+             ":10:7: error: 'mutable' applies to objects; 'P' is a value",
+             ":11:7: error: 'mutable' applies to objects; 'bool' is a value",
+             ":12:11: error: 'mutable' applies to objects; '(int, int)' is a "
+             "value"});
+  expectErrors(aliased, 5);
+  EXPECT_EQ(diagnosticLines(aliased), diagnosticLines(written))
+      << aliased.Diagnostics << written.Diagnostics;
+  // An object takes the writes, and a template's value argument is the
+  // value; the program runs.
+  expectOk(semaCheck(head + R"(fn t<T>() -> int {
+  let v: MF<T>? = None;
+  let w: GW<T>? = None;
+  return 0;
+}
+fn bump(n: mutable Node) -> int { n.id += 1; return n.id; }
+fn main() -> int {
+  let f: MF<Node> = bump;
+  let g: GW<Node> = bump;
+  l: ML<Node> = ML<Node>();
+  return t<int>() + t<P>() + t<Node>() + f(Node(1)) + g(Node(1)) - 4;
+}
+)"));
+  // A `mutable X` element, or `mutable X?`, is refused at the declaration,
+  // with the definition without it.
+  auto decl = semaCheck(R"(class Xa { id: int; }
+type M<X> = (mutable X, int);
+type M2<X, Y> = (mutable X?, (int, mutable Y));
+type M3<X> = (Xa, mutable X)?;
+fn main() -> int { return 0; }
+)");
+  expectAll(
+      decl,
+      {":2:1: error: type 'M' writes 'mutable X' as an element, an error for "
+       "every argument: an element takes no 'mutable' (it is written as its "
+       "variable is), and a value takes none at all; write 'type M<X> = (X, "
+       "int);'",
+       ":3:1: error: type 'M2' writes 'mutable X?' as an element, an error "
+       "for every argument: an element takes no 'mutable' (it is written as "
+       "its variable is), and a value takes none at all; write 'type M2<X, "
+       "Y> = (X?, (int, Y));'",
+       ":4:1: error: type 'M3' writes 'mutable X' as an element, an error "
+       "for every argument: an element takes no 'mutable' (it is written as "
+       "its variable is), and a value takes none at all; write 'type M3<X> = "
+       "(Xa, X)?;'"});
+  expectErrors(decl, 3);
+  // The advice, applied.
+  expectOk(semaCheck(R"(class Xa { id: int; }
+type M<X> = (X, int);
+type M2<X, Y> = (X?, (int, Y));
+type M3<X> = (Xa, X)?;
+fn main() -> int {
+  let m: M<int> = (1, 2);
+  let m2: M2<Xa, int> = (None, (3, 4));
+  let m3: M3<int> = (Xa(5), 6);
+  return m.0 + m2.1.0 - 4;
+}
+)"));
+}
+
 // The concurrency checks see an alias's form as written: a `mutex` alias is
 // locked, an `atomic` one changes by its operations and copies as a handle,
 // an `atomic shared` one is frozen, and the send check and `parallel for`

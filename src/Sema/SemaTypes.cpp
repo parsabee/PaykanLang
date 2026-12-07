@@ -673,6 +673,92 @@ const Sema::TypeAliasInfo *Sema::resolveTypeAlias(const std::string &name) {
                             PartKind::AliasArgument,
                             {true, false, true, nullptr, 0}))
       return fail();
+    // `mutable` on an element that names a parameter is an error for every
+    // argument written out: `(mutable int, int)` is a value's, `(mutable
+    // Node, int)` an element's (it is written as its variable is).  Said
+    // once, here, with the definition without it.
+    {
+      std::vector<const ast::Type *> writes;
+      std::function<void(const ast::Type *)> elements =
+          [&](const ast::Type *t) {
+            if (!t)
+              return;
+            const auto all = [&](const std::vector<ast::Type *> &parts) {
+              for (const ast::Type *p : parts)
+                elements(p);
+            };
+            if (const auto *tt = ast::dyn_cast<ast::TupleType>(t);
+                tt && !ast::isa<ast::StructType>(t)) {
+              for (const ast::Type *e : tt->getElementTypes()) {
+                // (`mutable X` or `mutable X?`; any other part under it,
+                // `mutable X[]` or `mutable cl::List<X>`, is checked at each
+                // use, as written out.)
+                const auto *qt = ast::dyn_cast<ast::QualifiedType>(e);
+                const ast::Type *in = qt ? qt->getInnerType() : nullptr;
+                if (const auto *ot =
+                        in ? ast::dyn_cast<ast::OptionalType>(in) : nullptr)
+                  in = ot->getInnerType();
+                const auto *ct =
+                    in ? ast::dyn_cast<ast::ClassType>(in) : nullptr;
+                if (ct && params.count(ct->getName()) &&
+                    qt->getQualifier().form() ==
+                        ast::Qualifier{ast::QualForm::Unique, true})
+                  writes.push_back(e);
+                else
+                  elements(e);
+              }
+            } else if (const auto *gt = ast::dyn_cast<ast::GenericType>(t)) {
+              all(gt->getArgs());
+            } else if (const auto *qt = ast::dyn_cast<ast::QualifiedType>(t)) {
+              elements(qt->getInnerType());
+            } else if (const auto *at = ast::dyn_cast<ast::AtomicType>(t)) {
+              elements(at->getInnerType());
+            } else if (const auto *ot = ast::dyn_cast<ast::OptionalType>(t)) {
+              elements(ot->getInnerType());
+            } else if (const auto *ar = ast::dyn_cast<ast::ArrayType>(t)) {
+              elements(ar->getElementType());
+            } else if (const auto *fa = ast::dyn_cast<ast::FixedArrayType>(t)) {
+              elements(fa->getElementType());
+            } else if (const auto *fn = ast::dyn_cast<ast::FunctionType>(t)) {
+              all(fn->getParamTypes());
+              elements(fn->getReturnType());
+            } else if (const auto *rt = ast::dyn_cast<ast::FallibleType>(t)) {
+              elements(rt->getSuccessType());
+              all(rt->getErrorTypes());
+            }
+          };
+      elements(def);
+      if (!writes.empty()) {
+        // (Each such element is a whole one of a tuple's list: after its
+        // `(` or a comma, before a comma or its `)`.)
+        std::string advice = ast::typeName(def);
+        for (const ast::Type *e : writes) {
+          const std::string with = ast::typeName(const_cast<ast::Type *>(e));
+          const std::string without =
+              ast::typeName(ast::cast<ast::QualifiedType>(e)->getInnerType());
+          for (size_t at = advice.find(with); at != std::string::npos;
+               at = advice.find(with, at + 1))
+            if (const size_t past = at + with.size();
+                at > 0 && past < advice.size() &&
+                (advice[past] == ',' || advice[past] == ')') &&
+                (advice[at - 1] == '(' ||
+                 (at > 1 && advice.compare(at - 2, 2, ", ") == 0))) {
+              advice.replace(at, with.size(), without);
+              break;
+            }
+        }
+        error(loc, "type '" + name + "' writes '" +
+                       ast::typeName(const_cast<ast::Type *>(writes.front())) +
+                       "' as an element, an error for every argument: an "
+                       "element takes no 'mutable' (it is written as its "
+                       "variable is), and a value takes none at all; write "
+                       "'type " +
+                       name +
+                       paramListWith(td, td->getTypeParams().size(), "") +
+                       " = " + advice + ";'");
+        return fail();
+      }
+    }
     // What an `is` list names is the same for every instance: a trait of
     // this module or a built-in one, each once, with as many arguments as
     // it takes.  Said here, even with no use; each instance's claim is
@@ -938,10 +1024,13 @@ int writtenTopArgument(const std::vector<bool> &written,
 
 } // namespace
 
-ast::Type *Sema::expandTypeAlias(
-    const std::string &name, const std::vector<ast::Type *> *args,
-    ast::SourceLocation loc, const TypeContext &context, const TypeFlags &flags,
-    const std::vector<ast::Type *> *written, ast::Qualifier *top) {
+ast::Type *Sema::expandTypeAlias(const std::string &name,
+                                 const std::vector<ast::Type *> *args,
+                                 ast::SourceLocation loc,
+                                 const TypeContext &context,
+                                 const TypeFlags &flags,
+                                 const std::vector<ast::Type *> *written,
+                                 ast::Qualifier *top, const ast::ASTNode *use) {
   const TypeAliasInfo *info = resolveTypeAlias(name);
   if (!info || info->St != TypeAliasInfo::State::Done)
     return nullptr;
@@ -1004,6 +1093,38 @@ ast::Type *Sema::expandTypeAlias(
                        "?', which is not supported");
         return nullptr;
       }
+    // An argument a template's type argument gives (`MF<T>`, with T =
+    // `int`): the template rule is its (`mutable T` of a value is T).
+    const auto givenByTemplate = [&](size_t i) {
+      auto it = use ? WrittenTypeArgs.find(use) : WrittenTypeArgs.end();
+      return it != WrittenTypeArgs.end() && i < it->second.Params.size() &&
+             it->second.Params[i] != 0;
+    };
+    std::vector<unsigned> lands(params.size(), 0);
+    for (size_t i = 0; i < params.size(); ++i) {
+      ast::Qualifier on;
+      bool cell = false;
+      lands[i] = paramLandings(td->getDefinition(), *params[i], 0, on, cell,
+                               LiftMemo, 0);
+    }
+    // A value a use writes where the definition writes `mutable X` is the
+    // error written out (`MF<int>` for `type MF<X> = (mutable X) -> int;`
+    // is `(mutable int) -> int`).  (One inside another generic `type`'s
+    // instance was checked where that one is used.)
+    if (written && AliasInstanceDepth == 0)
+      for (size_t i = 0; i < written->size() && i < args->size(); ++i) {
+        ast::Type *a = (*args)[i];
+        if (givenByTemplate(i) || !(lands[i] & LandsUnderWrites) ||
+            ast::isRefType(a) || ast::isa<ast::AtomicType>(a) ||
+            ast::isa<ast::QualifiedType>(a) || a == Ctx.getVoidTy())
+          continue;
+        // (`mutable X?` writes on `int?`.)
+        if (!ast::isa<ast::OptionalType>(a) &&
+            writesOnOptional(td->getDefinition(), *params[i]))
+          a = Ctx.make<ast::OptionalType>(loc, a);
+        if (!checkQualifierApplies({ast::QualForm::Unique, true}, a, loc))
+          return nullptr;
+      }
     ast::Qualifier argTop;
     TypeAliasInfo &mut = TypeAliases[name];
     if (auto it = mut.Instances.find(*args); it != mut.Instances.end()) {
@@ -1032,7 +1153,9 @@ ast::Type *Sema::expandTypeAlias(
       const ast::Qualifier savedQual = LastQualifier;
       FixedArrayAllowed = true;
       SliceAllowed = true;
+      ++AliasInstanceDepth;
       canonical = resolveType(copy, loc, what);
+      --AliasInstanceDepth;
       const ast::Qualifier made = LastQualifier;
       --TypeAliasDepth;
       PartBase = savedBase;
@@ -1435,6 +1558,89 @@ unsigned Sema::paramLandings(const ast::Type *t, const std::string &param,
   return bits;
 }
 
+bool Sema::writesOnOptional(const ast::Type *def, const std::string &param) {
+  // The first `mutable` on the parameter, through the generic `type`s it
+  // is given to whole (`W<X> = MO<X>`), each asked once.
+  std::vector<std::pair<std::string, std::string>> seen;
+  std::function<int(const ast::Type *, const std::string &, size_t)> first =
+      [&](const ast::Type *t, const std::string &p, size_t depth) -> int {
+    if (!t || depth > kMaxTypeAliasDepth)
+      return 0;
+    const auto names = [&](const ast::Type *x) {
+      const auto *ct = x ? ast::dyn_cast<ast::ClassType>(x) : nullptr;
+      return ct && ct->getName() == p;
+    };
+    const auto any = [&](const std::vector<ast::Type *> &parts) {
+      for (const ast::Type *part : parts)
+        if (int got = first(part, p, depth + 1))
+          return got;
+      return 0;
+    };
+    if (const auto *qt = ast::dyn_cast<ast::QualifiedType>(t)) {
+      const ast::Type *in = qt->getInnerType();
+      if (qt->getQualifier() == ast::Qualifier{ast::QualForm::Unique, true}) {
+        if (names(in))
+          return 1;
+        if (const auto *ot =
+                in ? ast::dyn_cast<ast::OptionalType>(in) : nullptr;
+            ot && names(ot->getInnerType()))
+          return 2;
+      }
+      return first(in, p, depth + 1);
+    }
+    if (const auto *ot = ast::dyn_cast<ast::OptionalType>(t))
+      return first(ot->getInnerType(), p, depth + 1);
+    if (const auto *at = ast::dyn_cast<ast::AtomicType>(t))
+      return first(at->getInnerType(), p, depth + 1);
+    if (const auto *ar = ast::dyn_cast<ast::ArrayType>(t))
+      return first(ar->getElementType(), p, depth + 1);
+    if (const auto *fa = ast::dyn_cast<ast::FixedArrayType>(t))
+      return first(fa->getElementType(), p, depth + 1);
+    if (const auto *rt = ast::dyn_cast<ast::FallibleType>(t)) {
+      if (int got = first(rt->getSuccessType(), p, depth + 1))
+        return got;
+      return any(rt->getErrorTypes());
+    }
+    if (const auto *tt = ast::dyn_cast<ast::TupleType>(t);
+        tt && !ast::isa<ast::StructType>(t))
+      return any(tt->getElementTypes());
+    if (const auto *fn = ast::dyn_cast<ast::FunctionType>(t)) {
+      if (int got = any(fn->getParamTypes()))
+        return got;
+      return first(fn->getReturnType(), p, depth + 1);
+    }
+    const auto *gt = ast::dyn_cast<ast::GenericType>(t);
+    if (!gt)
+      return 0;
+    auto it = TypeAliases.find(gt->getName());
+    const ast::TypeDecl *td =
+        it != TypeAliases.end() && it->second.Decl &&
+                it->second.Decl->isGeneric() &&
+                it->second.Decl->getTypeParams().size() == gt->getNumArgs()
+            ? it->second.Decl
+            : nullptr;
+    for (size_t k = 0; k < gt->getNumArgs(); ++k) {
+      const ast::Type *arg = gt->getArgs()[k];
+      const auto *opt = ast::dyn_cast<ast::OptionalType>(arg);
+      if (td && (names(arg) || (opt && names(opt->getInnerType())))) {
+        std::pair<std::string, std::string> key{gt->getName(),
+                                                *td->getTypeParams()[k]};
+        if (std::find(seen.begin(), seen.end(), key) != seen.end())
+          continue;
+        seen.push_back(key);
+        // (`MO<X?>` writes on `X?` wherever MO writes on its own.)
+        if (int got = first(td->getDefinition(), key.second, depth + 1))
+          return opt ? 2 : got;
+        continue;
+      }
+      if (int got = first(arg, p, depth + 1))
+        return got;
+    }
+    return 0;
+  };
+  return first(def, param, 0) == 2;
+}
+
 bool Sema::writesQualifier(const ast::Type *w,
                            std::unordered_map<std::string, int> &memo,
                            size_t depth) {
@@ -1725,9 +1931,10 @@ bool Sema::rewriteAliasCallee(ast::CallExpr *node) {
       }
       shown =
           shown.size() < kMaxSpelledTypeAlias ? shown + ">" : callee + "<...>";
-      made = expandTypeAlias(
-          callee, &args, node->getLocation(), TypeContext("a call"),
-          {false, false, false, nullptr, 0}, &node->getTypeArgs(), &madeTop);
+      made = expandTypeAlias(callee, &args, node->getLocation(),
+                             TypeContext("a call"),
+                             {false, false, false, nullptr, 0},
+                             &node->getTypeArgs(), &madeTop, node);
       if (!made)
         return false;
       node->clearTypeArgs();
