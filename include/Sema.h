@@ -3217,6 +3217,45 @@ private:
   /// does.
   bool underOptional(const ast::Type *t, const std::string &param,
                      std::unordered_map<std::string, int> &memo, size_t depth);
+  /// Where a qualifier on type parameter @p param lands below @p t's top
+  /// (paramLandings' bits).
+  enum ParamLanding : unsigned {
+    LandsUnderForm = 1,   // a form written on it: `shared X`, `atomic X`
+    LandsUnderWrites = 2, // `mutable X`
+    LandsInView = 4,      // `(view X) -> int`
+    LandsInInout = 8,     // `(inout X) -> int`
+    LandsAsElement = 16,  // `(X, int)`, `X[2]`
+  };
+  /// The places (ParamLanding) where a qualifier on type parameter @p param
+  /// lands in @p t, which is itself such a place when @p here is set: on
+  /// the parameter itself, or through another generic `type` that puts its
+  /// argument at its top (`Id<X>`) or in such a place (`F<X>` for `type
+  /// F<X> = (view X) -> int;`).  The form written on it goes into @p on
+  /// (`atomic X`: @p cell).  @p memo holds each generic `type`'s
+  /// parameters already asked, by "@name#index", and stops a cycle.
+  unsigned paramLandings(const ast::Type *t, const std::string &param,
+                         unsigned here, ast::Qualifier &on, bool &cell,
+                         std::unordered_map<std::string, int> &memo,
+                         size_t depth);
+  /// Whether type argument @p w, as a use writes it, writes the qualifier
+  /// at its resolved top: a qualifier or `atomic` written there (`shared
+  /// Node`), a `type` with a form (`SN`), or a generic one whose definition
+  /// writes one or puts such an argument there (`S<Node>`, `Id<SN>`).  A
+  /// template's type argument put in (canonical) writes none: its
+  /// qualifier passes on, as `T`'s.
+  bool writesQualifier(const ast::Type *w,
+                       std::unordered_map<std::string, int> &memo,
+                       size_t depth);
+  /// Whether a use's written argument @p arg (resolved, with a qualifier
+  /// at its top) of generic `type` @p td's parameter @p index lands where
+  /// it is an error written out: a second qualifier, a borrow of a form,
+  /// an element's `mutable`, an optional cell.  False, having reported
+  /// it.  @p use spells the use as written, @p plain with that argument's
+  /// qualifier dropped.
+  bool checkWrittenAliasArgument(const ast::TypeDecl *td, size_t index,
+                                 ast::Type *arg, const std::string &use,
+                                 const std::string &plain,
+                                 ast::SourceLocation loc);
   /// @p t without the writes written on another generic `type`'s argument
   /// that it puts at its top (`Id<mutable X>` gives `Id<X>`, `Id<shared
   /// mutable X>` gives `Id<shared X>`), @p viaResult set when they land on

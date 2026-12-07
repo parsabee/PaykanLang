@@ -223,6 +223,15 @@ through `T` itself: in `fn keep<T>(x: T)` called with a `shared mutable Node`, `
 `T?` and `T ! err::Status` are. A borrow is not a type either: `type V = view Node;` is a
 syntax error.
 
+A qualifier a use writes on an argument, or an alias with a form given as one, is checked
+where the definition puts it, as written out. On the definition's own form it is a second
+qualifier: `S<SN>` and `S<shared Node>` for `type S<X> = shared X;` would be `shared shared
+Node` (write `S<Node>`), and `S<C>` would put `shared` on a cell. In a function type's
+`inout` it is a borrow of a form (`F<SN>` for `type F<X> = (inout X) -> int;`; a `view`
+takes `shared`, not the writes), as an element it is the element's `mutable` (`T<mutable
+Node>` for `type T<X> = (X, int);`), and an `atomic` alias in `X?` is `atomic int?`. One a
+template's type argument gives passes on, as above, through a chain of aliases too.
+
 ## Error sets
 
 A `type` whose members are joined with `|` names an error set: `type Lookup = Missing |
@@ -344,6 +353,10 @@ parentheses, `((int) -> int) | A`.
 | `type 'Q' carries no writes at its top: write 'type Q = Node;', and 'mutable Q' where the writes are wanted` | `type Q = mutable Node;`; `type Q = shared mutable Node;` is `... write 'type Q = shared Node;' ...`, and `type W<X> = Id<mutable X>;` for `type Id<X> = X;` the same at its declaration; an argument that puts the writes at a generic `type`'s top, `Id<mutable Node>`: `type 'Id<mutable Node>' carries no writes at its top: write 'mutable Id<Node>' where the writes are wanted` |
 | `type 'R2' carries no writes at its top: write 'type R2 = shared Node ! Status;', and the result with 'mutable' on its value where the writes are wanted ('shared mutable Node ! Status')` | `type R2 = shared mutable Node ! err::Status;`; `type O = mutable Node?;` is the message above |
 | `a type takes one qualifier: 'shared SN' puts 'shared' on 'shared Node'` | a second qualifier on an alias with a form, `shared SN` for `type SN = shared Node;` (also `atomic SN`, `mutex SN`, `atomic C` for `type C = atomic int;`) |
+| `a type takes one qualifier: 'S<SN>' puts 'shared' on 'shared Node'; write 'S<Node>'` | a written argument with a form, or an `atomic` alias, under a generic `type`'s own form: `S<SN>` or `S<shared Node>` for `type S<X> = shared X;`, also through a chain (`W<SN>` for `type W<X> = S<Id<X>>;`) and in a part (`(shared X, int)`); `S<C>` gives no advice |
+| `type 'F<SN>' lends its argument 'shared Node' by 'inout': a borrow carries no qualifier; a 'view' takes every form of the object (read-only through it) and an 'inout' a 'mutable' or 'shared mutable' one; write 'F<Node>'` | a written argument with a qualifier in a function type's `inout`, `type F<X> = (inout X) -> int;`; in a `view`, an argument with the writes (`by 'view'`) |
+| `type 'T<mutable Node>' makes its argument 'mutable Node' an element: an element takes no 'mutable': ...; write 'T<Node>'` | `T<mutable Node>` for `type T<X> = (X, int);` or `X[2]` |
+| `type 'O<C>' makes its argument 'atomic int' optional: 'atomic' holds a number, a 'bool', a 'char' or a fixed array of them, not 'int?'` | an `atomic` argument in `X?`, `type O<X> = X?;` |
 | `'mutable M' would be 'mutex mutable Node': 'mutex mutable' is spelled 'mutex': a mutex is mutable already` | `mutable M` for `type M = mutex Node;`; on an `atomic shared` alias, `'mutable AS' would be 'atomic shared mutable Node': ...` (the frozen message), on an `atomic` one, `'mutable C' would be 'mutable atomic int': an 'atomic' cell takes no 'mutable': ...` |
 | `parameter 'a' is 'inout shared Node', a form its type gives: a borrow carries no qualifier; a 'view' takes every form of the object (read-only through it) and an 'inout' a 'mutable' or 'shared mutable' one; write 'inout Node'` | `a: inout SN`; `view M` and `view AS` for a `mutex` or an `atomic shared` alias likewise (`write 'view Node'`) |
 | `'SN' is 'shared Node': construct 'Node(...)' and give it to a place of type 'SN'` | `SN(1)` for an alias with a form; a generic one, `S<Node>(1)` for `type S<X> = shared X;`, is `'S<Node>' is 'shared Node': ...` |

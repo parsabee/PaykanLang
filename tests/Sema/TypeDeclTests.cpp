@@ -577,6 +577,136 @@ fn main() -> int {
 )"));
 }
 
+// A qualifier a use writes on a generic alias's argument is checked where
+// the definition puts it, as written out: under the definition's own form
+// it is a second qualifier, in a borrow, an element or an optional the
+// part's error.  One a template's type argument gives passes on, as `T`'s,
+// through a chain of aliases too.
+TEST(TypeDecl, AWrittenArgumentWhereItLands) {
+  auto r = semaCheck(R"(import ::collections as cl;
+class Node { id: int; }
+type SN = shared Node;
+type C = atomic int;
+type M = mutex Node;
+type S<X> = shared X;
+type AG<X> = atomic shared X;
+type MG<X> = mutex X;
+type Id<X> = X;
+type W<X> = S<Id<X>>;
+type T3<X> = (shared X, int);
+type F<X> = (view X) -> int;
+type F2<X> = (inout X) -> int;
+type G2<X> = F2<Id<X>>;
+type T2<X> = (X, int);
+type A<X> = X[2];
+type O<X> = X?;
+type MF<X> = (mutable X) -> int;
+type X1 = S<SN>;
+fn f1(a: S<shared Node>) { }
+fn f2(a: S<C>) { }
+fn f3(a: AG<C>) { }
+fn f4(a: MG<M>) { }
+fn f5(a: W<SN>) { }
+fn f6(a: S<S<Node>>) { }
+fn f7(a: T3<SN>) { }
+fn f8(a: F2<SN>) { }
+fn f9(a: F2<mutable Node>) { }
+fn f10(a: F<shared mutable Node>) { }
+fn f11(a: G2<SN>) { }
+fn f12(a: T2<mutable Node>) { }
+fn f13(a: A<mutable Node>) { }
+fn f14(a: O<C>) { }
+fn f15(a: MF<C>) { }
+fn g16(a: MF<mutable Node>) { }
+fn main() -> int { return 0; }
+)");
+  expectAll(
+      r,
+      {":19:1: error: a type takes one qualifier: 'S<SN>' puts 'shared' on "
+       "'shared Node'; write 'S<Node>'",
+       ":20:7: error: a type takes one qualifier: 'S<shared Node>' puts "
+       "'shared' on 'shared Node'; write 'S<Node>'",
+       ":21:7: error: a type takes one qualifier: 'S<C>' puts 'shared' on "
+       "'atomic int'",
+       ":22:7: error: a type takes one qualifier: 'AG<C>' puts 'atomic "
+       "shared' on 'atomic int'",
+       ":23:7: error: a type takes one qualifier: 'MG<M>' puts 'mutex' on "
+       "'mutex Node'",
+       ":24:7: error: a type takes one qualifier: 'W<SN>' puts 'shared' on "
+       "'shared Node'; write 'W<Node>'",
+       ":25:7: error: a type takes one qualifier: 'S<S<Node>>' puts 'shared' "
+       "on 'shared Node'; write 'S<Node>'",
+       ":26:7: error: a type takes one qualifier: 'T3<SN>' puts 'shared' on "
+       "'shared Node'; write 'T3<Node>'",
+       ":27:7: error: type 'F2<SN>' lends its argument 'shared Node' by "
+       "'inout': a borrow carries no qualifier; a 'view' takes every form of "
+       "the object (read-only through it) and an 'inout' a 'mutable' or "
+       "'shared mutable' one; write 'F2<Node>'",
+       ":28:7: error: type 'F2<mutable Node>' lends its argument 'mutable "
+       "Node' by 'inout'",
+       ":29:8: error: type 'F<shared mutable Node>' lends its argument "
+       "'shared mutable Node' by 'view': a borrow carries no qualifier; a "
+       "'view' takes every form of the object (read-only through it) and an "
+       "'inout' a 'mutable' or 'shared mutable' one; write 'F<Node>'",
+       ":30:8: error: type 'G2<SN>' lends its argument 'shared Node' by "
+       "'inout'",
+       ":31:8: error: type 'T2<mutable Node>' makes its argument 'mutable "
+       "Node' an element: an element takes no 'mutable': it is written as "
+       "its variable is (a 'let' variable's never), as a unique field is as "
+       "its object is; write 'T2<Node>'",
+       ":32:8: error: type 'A<mutable Node>' makes its argument 'mutable "
+       "Node' an element",
+       ":33:8: error: type 'O<C>' makes its argument 'atomic int' optional: "
+       "'atomic' holds a number, a 'bool', a 'char' or a fixed array of "
+       "them, not 'int?'",
+       ":34:8: error: a type takes one qualifier: 'MF<C>' puts 'mutable' on "
+       "'atomic int'",
+       ":35:8: error: a type takes one qualifier: 'MF<mutable Node>' puts "
+       "'mutable' on 'mutable Node'"});
+  expectErrors(r, 17);
+  // The advice, applied; a `view` takes a form; and a template's argument
+  // passes on (`W3<T>` with T = `mutable Node`).
+  expectOk(semaCheck(R"(import ::io;
+class Node { id: int; }
+type SN = shared Node;
+type S<X> = shared X;
+type Id<X> = X;
+type W<X> = S<Id<X>>;
+type W3<X> = Id<Id<X>>;
+type T3<X> = (shared X, int);
+type F<X> = (view X) -> int;
+type F2<X> = (inout X) -> int;
+type T2<X> = (X, int);
+type A<X> = X[2];
+fn grow(n: inout Node) -> int { n.id += 1; return n.id; }
+fn look(n: view Node) -> int => n.id;
+fn keep<T>(x: S<T>) -> W<T> { return x; }
+fn same<T>(x: W3<T>) -> W3<T> { return x; }
+fn main() -> int {
+  let s: S<Node> = Node(1);
+  let w: W<Node> = s;
+  let t: T3<Node> = (s, 2);
+  let g: F2<Node> = grow;
+  let v: F<Node> = look;
+  let vs: F<SN> = look;
+  let p: T2<Node> = (Node(3), 4);
+  let ps: T2<SN> = (s, 5);
+  let a: A<Node> = [Node(6), Node(7)];
+  let k = keep<Node>(s);
+  let k2 = keep<shared Node>(s);
+  m: mutable Node = Node(8);
+  m2 = same<mutable Node>(move m);
+  m2.id = 9;
+  u: shared mutable Node = Node(10);
+  let u2 = same<shared mutable Node>(u);
+  u2.id = 11;
+  n: mutable Node = Node(12);
+  io::println(Str(w.id + t.0.id + g(n) + v(s) + vs(w) + p.0.id + ps.0.id + a[1].id + k.id + k2.id + m2.id + u.id));
+  return 0;
+}
+)"));
+}
+
 // The concurrency checks see an alias's form as written: a `mutex` alias is
 // locked, an `atomic` one changes by its operations and copies as a handle,
 // an `atomic shared` one is frozen, and the send check and `parallel for`
@@ -1179,6 +1309,35 @@ fn main() -> int {
                 "field 'id'",
                 "construct 'Node(...)' and give it to a place of type"});
   expectErrors(r, 6);
+  // A written argument's error from another module's `type`, with advice
+  // spelled as this file names the type.
+  auto args = semaCheckBeside({{"m.pkn", lib + std::string(R"(type Id<X> = X;
+type F2<X> = (inout X) -> int;
+)")}},
+                              R"(import m;
+fn f1(a: m::S<m::SN>) { }
+fn f2(a: m::F2<m::SN>) { }
+fn f3(a: m::Id<mutable m::Node>) { }
+fn main() -> int { return 0; }
+)");
+  expectAll(args, {":2:7: error: a type takes one qualifier: 'm::S<m::SN>' "
+                   "puts 'shared' on 'shared Node'; write 'm::S<m::Node>'",
+                   ":3:7: error: type 'm::F2<m::SN>' lends its argument "
+                   "'shared Node' by 'inout'",
+                   "write 'm::F2<m::Node>'",
+                   ":4:7: error: type 'm::Id<mutable Node>' carries no writes "
+                   "at its top: write 'mutable m::Id<m::Node>' where the "
+                   "writes are wanted"});
+  expectErrors(args, 3);
+  expectOk(semaCheckBeside({{"m.pkn", lib + std::string(R"(type Id<X> = X;
+type F2<X> = (inout X) -> int;
+)")}},
+                           R"(import m;
+fn f1(a: m::S<m::Node>) { }
+fn f2(a: m::F2<m::Node>) { }
+fn f3(a: mutable m::Id<m::Node>) { }
+fn main() -> int { return 0; }
+)"));
 }
 
 // A `type` joined with `|` is an error set: each member is an error type,

@@ -831,21 +831,17 @@ bool qualifiedArgument(const ast::Type *arg) {
 }
 
 /// The type argument a use writes with a qualifier at its top, among
-/// @p written (as written) and @p args (resolved): `shared Node` in
-/// `Id<shared Node>`, or `SN` for `type SN = shared Node;`.  With @p writes,
-/// one that adds the writes (`Id<mutable Node>`).  -1 for none: a
-/// template's type argument put in is canonical, with no place in the
-/// source, and no use's.
-int writtenTopArgument(const std::vector<ast::Type *> &written,
+/// @p args (resolved), each marked in @p written when the use writes its
+/// qualifier (Sema::writesQualifier): `shared Node` in `Id<shared Node>`,
+/// or `SN` for `type SN = shared Node;`.  With @p writes, one that adds
+/// the writes (`Id<mutable Node>`).  -1 for none: a template's type
+/// argument put in gives its qualifier, as `T` does.
+int writtenTopArgument(const std::vector<bool> &written,
                        const std::vector<ast::Type *> &args,
                        bool writes = false) {
   for (size_t i = 0; i < written.size() && i < args.size(); ++i) {
-    const ast::Type *w = written[i];
     const ast::Type *a = args[i];
-    if (!qualifiedArgument(a))
-      continue;
-    const auto *wq = ast::dyn_cast<ast::QualifiedType>(w);
-    if (!(wq && !wq->isCanonical()) && !w->getLocation().isValid())
+    if (!qualifiedArgument(a) || !written[i])
       continue;
     const auto *aq = ast::dyn_cast<ast::QualifiedType>(a);
     if (!writes || (aq && addsWrites(aq->getQualifier())))
@@ -989,23 +985,70 @@ ast::Type *Sema::expandTypeAlias(
       ++SuppressedFollowOns;
       return nullptr;
     }
+    // A qualifier a use writes on an argument is checked where the
+    // definition puts it, as written out (`S<SN>` would be `shared shared
+    // Node`); one a template's type argument gives passes on, as `T`'s.
+    std::vector<bool> writes;
+    if (written)
+      for (const ast::Type *w : *written)
+        writes.push_back(writesQualifier(w, LiftMemo, 0));
+    if (written)
+      for (size_t i = 0; i < written->size() && i < args->size(); ++i) {
+        if (!qualifiedArgument((*args)[i]) || !writes[i])
+          continue;
+        const auto spell = [&](bool plain) {
+          std::string shown = name + "<";
+          for (size_t j = 0; j < written->size(); ++j) {
+            ast::Type *a = (*written)[j];
+            std::string one = ast::typeName(a);
+            // (Spelled as this file names it: `m::Node`.)
+            if (auto *q = ast::dyn_cast<ast::QualifiedType>(a);
+                plain && j == i && q && q->getInnerType()) {
+              one = ast::typeName(q->getInnerType());
+            } else if (plain && j == i) {
+              a = (*args)[j];
+              if (auto *rq = ast::dyn_cast<ast::QualifiedType>(a))
+                a = rq->getInnerType();
+              if (auto *ct = ast::dyn_cast<ast::ClassType>(a))
+                one = callableName(ct->getName());
+              else if (auto *st = ast::dyn_cast<ast::StructType>(a))
+                one = callableName(st->getName());
+              else
+                one = typeName(a);
+            }
+            shown += (j ? ", " : "") + one;
+          }
+          shown += ">";
+          return shown.size() <= kMaxSpelledTypeAlias ? shown : name + "<...>";
+        };
+        if (!checkWrittenAliasArgument(td, i, (*args)[i], spell(false),
+                                       spell(true), loc))
+          return nullptr;
+      }
     // A form a use writes on an argument that lands at the top
     // (`Id<shared Node>`) is the form written there; the writes are not
     // (`Id<mutable Node>`): they are written on the use (`mutable
     // Id<Node>`).
     if (written && !argTop.isUnique()) {
-      if (int at = writtenTopArgument(*written, *args, /*writes=*/true);
+      if (int at = writtenTopArgument(writes, *args, /*writes=*/true);
           at >= 0) {
+        // (The arguments as the use writes them: `m::Node`.)
         std::string bare = name + "<";
         for (size_t i = 0; i < args->size(); ++i) {
-          ast::Type *a = (*args)[i];
+          std::string one = ast::typeName((*written)[i]);
           if (static_cast<int>(i) == at) {
-            auto *q = ast::cast<ast::QualifiedType>(a);
+            auto *q = ast::cast<ast::QualifiedType>((*args)[i]);
             ast::Qualifier kept = q->getQualifier().form();
             kept.Mutable = false;
-            a = Ctx.getQualifiedType(kept, q->getInnerType());
+            const std::string form =
+                kept.isUnique() ? "" : std::string(kept.spelling()) + " ";
+            if (auto *wq = ast::dyn_cast<ast::QualifiedType>((*written)[i]);
+                wq && wq->getInnerType())
+              one = form + ast::typeName(wq->getInnerType());
+            else
+              one = typeName(Ctx.getQualifiedType(kept, q->getInnerType()));
           }
-          bare += (i ? ", " : "") + typeName(a);
+          bare += (i ? ", " : "") + one;
         }
         bare += ">";
         // (A result takes the writes on its value, written as such.)
@@ -1018,7 +1061,7 @@ ast::Type *Sema::expandTypeAlias(
                        "' where the writes are wanted");
         return nullptr;
       }
-      if (writtenTopArgument(*written, *args) >= 0)
+      if (writtenTopArgument(writes, *args) >= 0)
         argTop.FromAlias = true;
     }
     if (top)
@@ -1195,6 +1238,237 @@ bool Sema::underOptional(const ast::Type *t, const std::string &param,
     if (underOptional(p, param, memo, depth + 1))
       return true;
   return false;
+}
+
+unsigned Sema::paramLandings(const ast::Type *t, const std::string &param,
+                             unsigned here, ast::Qualifier &on, bool &cell,
+                             std::unordered_map<std::string, int> &memo,
+                             size_t depth) {
+  if (!t || depth > kMaxTypeAliasDepth)
+    return 0;
+  const auto into = [&](const ast::Type *p, unsigned where) {
+    return paramLandings(p, param, where, on, cell, memo, depth + 1);
+  };
+  if (const auto *ct = ast::dyn_cast<ast::ClassType>(t))
+    return ct->getName() == param ? here : 0;
+  // An optional's or a result's value is held as the whole is.
+  if (const auto *ot = ast::dyn_cast<ast::OptionalType>(t))
+    return into(ot->getInnerType(), here);
+  if (const auto *rt = ast::dyn_cast<ast::FallibleType>(t)) {
+    unsigned bits = into(rt->getSuccessType(), here);
+    for (const ast::Type *e : rt->getErrorTypes())
+      bits |= into(e, 0);
+    return bits;
+  }
+  // A qualifier written on the parameter joins its argument's: the place
+  // is the qualified one, not the parameter's.
+  if (const auto *qt = ast::dyn_cast<ast::QualifiedType>(t)) {
+    unsigned bits = 0;
+    const ast::Qualifier q = qt->getQualifier();
+    if (!q.isUnique() && qt->getInnerType() &&
+        liftsToTop(qt->getInnerType(), param, memo, depth + 1)) {
+      on = q.form();
+      bits =
+          q.Form == ast::QualForm::Unique ? LandsUnderWrites : LandsUnderForm;
+    }
+    return bits | into(qt->getInnerType(), 0);
+  }
+  if (const auto *at = ast::dyn_cast<ast::AtomicType>(t)) {
+    unsigned bits = 0;
+    if (liftsToTop(at->getInnerType(), param, memo, depth + 1)) {
+      cell = true;
+      bits = LandsUnderForm;
+    }
+    return bits | into(at->getInnerType(), 0);
+  }
+  if (const auto *ar = ast::dyn_cast<ast::ArrayType>(t))
+    return into(ar->getElementType(), LandsAsElement);
+  if (const auto *fa = ast::dyn_cast<ast::FixedArrayType>(t))
+    return into(fa->getElementType(), LandsAsElement);
+  if (const auto *tt = ast::dyn_cast<ast::TupleType>(t);
+      tt && !ast::isa<ast::StructType>(t)) {
+    unsigned bits = 0;
+    for (const ast::Type *e : tt->getElementTypes())
+      bits |= into(e, LandsAsElement);
+    return bits;
+  }
+  if (const auto *fn = ast::dyn_cast<ast::FunctionType>(t)) {
+    unsigned bits = into(fn->getReturnType(), 0);
+    for (size_t i = 0; i < fn->getNumParams(); ++i) {
+      const ast::ParamMode mode = fn->getMode(i);
+      unsigned lent = 0;
+      if (mode == ast::ParamMode::View)
+        lent = LandsInView;
+      else if (mode == ast::ParamMode::Inout)
+        lent = LandsInInout;
+      bits |= into(fn->getParamType(i), lent);
+    }
+    return bits;
+  }
+  const auto *gt = ast::dyn_cast<ast::GenericType>(t);
+  if (!gt)
+    return 0;
+  auto it = TypeAliases.find(gt->getName());
+  const ast::TypeDecl *td =
+      it != TypeAliases.end() && it->second.Decl &&
+              it->second.Decl->isGeneric() &&
+              it->second.Decl->getTypeParams().size() == gt->getNumArgs()
+          ? it->second.Decl
+          : nullptr;
+  unsigned bits = 0;
+  for (size_t k = 0; k < gt->getNumArgs(); ++k) {
+    const ast::Type *arg = gt->getArgs()[k];
+    bits |= into(arg, 0);
+    // Another generic `type` given the parameter at its argument's top:
+    // where that `type` puts its argument (asked once per parameter).
+    if (!td || !liftsToTop(arg, param, memo, depth + 1))
+      continue;
+    const std::string &theirs = *td->getTypeParams()[k];
+    const std::string key = "@" + gt->getName() + "#" + std::to_string(k);
+    auto m = memo.find(key);
+    if (m == memo.end()) {
+      memo[key] = 0; // a cycle, reported at its declaration
+      ast::Qualifier q;
+      bool c = false;
+      int got = static_cast<int>(
+          paramLandings(td->getDefinition(), theirs, 0, q, c, memo, depth + 1));
+      if (got & (LandsUnderForm | LandsUnderWrites))
+        got |= (1 + static_cast<int>(q.Form) * 2 + (q.Mutable ? 1 : 0)) << 8 |
+               (c ? 1 << 16 : 0);
+      m = memo.insert_or_assign(key, got).first;
+    }
+    const int got = m->second;
+    bits |= static_cast<unsigned>(got) & 0xff;
+    if (const int code = (got >> 8) & 0xff) {
+      on = {static_cast<ast::QualForm>((code - 1) / 2), ((code - 1) % 2) != 0};
+      cell = cell || ((got >> 16) & 1) != 0;
+    }
+    if (liftsToTop(td->getDefinition(), theirs, memo, depth + 1))
+      bits |= here;
+  }
+  return bits;
+}
+
+bool Sema::writesQualifier(const ast::Type *w,
+                           std::unordered_map<std::string, int> &memo,
+                           size_t depth) {
+  if (!w || depth > kMaxTypeAliasDepth)
+    return false;
+  // (A template's type argument put in is canonical: no place wrote it.)
+  if (const auto *qt = ast::dyn_cast<ast::QualifiedType>(w))
+    return !qt->isCanonical() && !qt->getQualifier().isUnique();
+  if (ast::isa<ast::AtomicType>(w))
+    return w->getLocation().isValid();
+  if (const auto *ot = ast::dyn_cast<ast::OptionalType>(w))
+    return writesQualifier(ot->getInnerType(), memo, depth + 1);
+  if (const auto *rt = ast::dyn_cast<ast::FallibleType>(w))
+    return writesQualifier(rt->getSuccessType(), memo, depth + 1);
+  if (const auto *ct = ast::dyn_cast<ast::ClassType>(w)) {
+    auto it = TypeAliases.find(ct->getName());
+    std::string spelled, plain;
+    return it != TypeAliases.end() &&
+           it->second.St == TypeAliasInfo::State::Done &&
+           aliasForm(it->second, spelled, plain);
+  }
+  const auto *gt = ast::dyn_cast<ast::GenericType>(w);
+  if (!gt)
+    return false;
+  auto it = TypeAliases.find(gt->getName());
+  if (it == TypeAliases.end() || !it->second.Decl ||
+      !it->second.Decl->isGeneric() ||
+      it->second.Decl->getTypeParams().size() != gt->getNumArgs())
+    return false;
+  const ast::TypeDecl *td = it->second.Decl;
+  // Its definition's own form (`S<Node>` for `type S<X> = shared X;`),
+  // asked once per `type`.
+  const std::string key = "!" + gt->getName();
+  auto m = memo.find(key);
+  if (m == memo.end()) {
+    memo[key] = 0; // a cycle, reported at its declaration
+    const bool own = writesQualifier(td->getDefinition(), memo, depth + 1);
+    m = memo.insert_or_assign(key, own ? 1 : 0).first;
+  }
+  if (m->second)
+    return true;
+  // Or an argument's that it puts at its top (`Id<SN>`).
+  for (size_t k = 0; k < gt->getNumArgs(); ++k)
+    if (writesQualifier(gt->getArgs()[k], memo, depth + 1) &&
+        liftsToTop(td->getDefinition(), *td->getTypeParams()[k], memo,
+                   depth + 1))
+      return true;
+  return false;
+}
+
+bool Sema::checkWrittenAliasArgument(const ast::TypeDecl *td, size_t index,
+                                     ast::Type *arg, const std::string &use,
+                                     const std::string &plain,
+                                     ast::SourceLocation loc) {
+  const std::string &param = *td->getTypeParams()[index];
+  const ast::Type *def = td->getDefinition();
+  ast::Qualifier on;
+  bool onCell = false;
+  const unsigned lands = paramLandings(def, param, 0, on, onCell, LiftMemo, 0);
+  const bool argCell = ast::isa<ast::AtomicType>(arg);
+  ast::Qualifier q;
+  if (const auto *aq = ast::dyn_cast<ast::QualifiedType>(arg))
+    q = aq->getQualifier().form();
+  const std::string shown = typeName(arg);
+  // A form written on the parameter, and one on the argument (`S<SN>`), or
+  // the writes on both or on a cell: two qualifiers, as written out.
+  if (((lands & LandsUnderForm) &&
+       (argCell || q.Form != ast::QualForm::Unique)) ||
+      ((lands & LandsUnderWrites) && (argCell || addsWrites(q)))) {
+    std::string msg = "a type takes one qualifier: '" + use + "' puts '" +
+                      (onCell ? std::string("atomic") : on.spelling()) +
+                      "' on '" + shown + "'";
+    // (The same form once is the use with the argument plain, and writes it
+    // takes at its top are written on the use.)
+    if (!argCell && !onCell && q.Form == on.Form && !on.Mutable) {
+      if (!addsWrites(q))
+        msg += "; write '" + plain + "'";
+      else if (liftsToTop(def, param, LiftMemo, 0))
+        msg += "; write 'mutable " + plain + "'";
+    }
+    error(loc, msg);
+    return false;
+  }
+  // A borrow carries no qualifier: a `view` takes every form (`view SN` is
+  // `view Node`), an `inout` none (an `atomic` cell's is as written out).
+  const char *lent = nullptr;
+  if ((lands & LandsInInout) && !argCell && !q.isUnique())
+    lent = "inout";
+  else if ((lands & LandsInView) && !argCell &&
+           (addsWrites(q) || q.Form == ast::QualForm::Mutex ||
+            q.Form == ast::QualForm::AtomicShared))
+    lent = "view";
+  if (lent) {
+    error(loc, "type '" + use + "' lends its argument '" + shown + "' by '" +
+                   lent +
+                   "': a borrow carries no qualifier; a 'view' takes every "
+                   "form of the object (read-only through it) and an 'inout' "
+                   "a 'mutable' or 'shared mutable' one; write '" +
+                   plain + "'");
+    return false;
+  }
+  if ((lands & LandsAsElement) &&
+      q == ast::Qualifier{ast::QualForm::Unique, true}) {
+    error(loc, "type '" + use + "' makes its argument '" + shown +
+                   "' an element: an element takes no 'mutable': it is "
+                   "written as its variable is (a 'let' variable's never), as "
+                   "a unique field is as its object is; write '" +
+                   plain + "'");
+    return false;
+  }
+  if (argCell && underOptional(def, param, LiftMemo, 0)) {
+    error(
+        loc,
+        "type '" + use + "' makes its argument '" + shown + "' optional: " +
+            notAtomicContentsError(
+                typeName(ast::cast<ast::AtomicType>(arg)->getInnerType()) + "?",
+                false));
+    return false;
+  }
+  return true;
 }
 
 ast::Type *Sema::withoutLiftedWrites(ast::Type *t, bool &viaResult) {
