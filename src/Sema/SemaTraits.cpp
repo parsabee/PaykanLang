@@ -307,7 +307,8 @@ const Sema::TraitInfo *Sema::lookUpTrait(ast::Type *ref,
   if (it == Traits.end() ||
       (param && ref == block->getTrait() && ast::isa<ast::ClassType>(ref))) {
     if (it == Traits.end() &&
-        (isFailedImportUse(name) || reportRenamedTrait(name, loc)))
+        (isFailedImportUse(name) || isQualifierClashUse(name) ||
+         reportRenamedTrait(name, loc)))
       return nullptr;
     // (A class of the module by its name: a template's block is checked
     // before the classes are registered.)

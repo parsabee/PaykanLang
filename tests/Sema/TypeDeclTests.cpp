@@ -1284,9 +1284,9 @@ fn main() -> int { let h: m::_Hidden = (1, 2); return h.0; }
 }
 
 // Another module's `type`s: an instance of a template it names is
-// constructed through it and its static functions called, its generic one's
-// claims are checked at each use (a built-in trait's), and a `type` named like
-// one of this file's import qualifiers leaves the qualifier's paths alone.
+// constructed through it and its static functions called, and its generic
+// one's claims are checked at each use (a built-in trait's).  (A `type` named
+// like one of this file's import qualifiers is refused: ModuleTests.)
 TEST(TypeDecl, AcrossModules) {
   const char *lib = R"(import ::collections as cl;
 struct P<T> { v: T; }
@@ -1302,7 +1302,6 @@ fn f() -> int => PI::make(2).v;
 )";
   // (`PI`'s instance is the module's, made by `f`; `KI`'s is made here.)
   expectOk(semaCheckBeside({{"m.pkn", lib}}, R"(import m;
-type m = Str;
 fn main() -> int {
   let p = m::PI(3);
   let k = m::KI(4);
@@ -1310,8 +1309,7 @@ fn main() -> int {
   let j = m::KI::mk(6);
   names = m::Names();
   names.push("a");
-  let s: m = "x";
-  return p.v + k.v + q.v + j.v + m::f() - 20 + int(s.len()) - 1;
+  return p.v + k.v + q.v + j.v + m::f() - 20;
 }
 )"));
   auto r = semaCheckBeside({{"m.pkn", lib}}, R"(import m;

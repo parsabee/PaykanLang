@@ -317,8 +317,9 @@ typeDecl ::= "type" IDENT typeParams? "=" typeAnnotation ( "|" typeAnnotation )*
 
 `type` is a word only at the start of a top-level declaration, followed by a name: a local
 variable, a field or a function can be called `type`. The name shares the namespace of
-classes, structs, enums, traits and functions, and a builtin type's name cannot be
-declared. The definition is any type annotation except a borrow (`view`, `inout`). Two
+classes, structs, enums, traits and functions, a builtin type's name cannot be declared,
+and neither can one of the file's import qualifiers ([Aliased
+Import](15-modules.md#aliased-import)). The definition is any type annotation except a borrow (`view`, `inout`). Two
 members or more, joined with `|`, are an error set; a function type is a member in
 parentheses, `((int) -> int) | A`.
 
@@ -359,6 +360,7 @@ parentheses, `((int) -> int) | A`.
 |-------|---------|
 | `'int' is a builtin type and cannot be redeclared` | `type int = Str;` |
 | `'Fd' is already declared as a type` | a `type` and a class, struct, enum, trait or function of the same name |
+| `type 'io' is named like the import qualifier 'io' (module '::io'): rename the type, or import the module 'as' another name` | `import ::io; type io = int;`, in either order; a class, a struct, an enum, a trait or an error set the same |
 | `'A' names itself through 'B': a 'type' is its definition; recursion goes through a struct or a class` | `type A = B?; type B = (A, int);`; `type S = S;` is `'S' names itself: ...` |
 | `type 'Q' carries no writes at its top: write 'type Q = Node;', and 'mutable Q' where the writes are wanted` | `type Q = mutable Node;`; `type Q = shared mutable Node;` is `... write 'type Q = shared Node;' ...`, and `type W<X> = Id<mutable X>;` for `type Id<X> = X;` the same at its declaration; an argument that puts the writes at a generic `type`'s top, `Id<mutable Node>`: `type 'Id<mutable Node>' carries no writes at its top: write 'mutable Id<Node>' where the writes are wanted` |
 | `type 'R2' carries no writes at its top: write 'type R2 = shared Node ! Status;', and the result with 'mutable' on its value where the writes are wanted ('shared mutable Node ! Status')` | `type R2 = shared mutable Node ! err::Status;`; `type O = mutable Node?;` is the message above |

@@ -2007,7 +2007,8 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// last path segment, and its full module path) -> the module it names.
   /// One qualifier cannot name two modules: `util::f` would be ambiguous.
   struct ImportQualifier {
-    std::string Module; ///< canonical module name (`::io`, `a::util`)
+    std::string Module;      ///< canonical module name (`::io`, `a::util`)
+    ast::SourceLocation Loc; ///< the import that binds it
   };
   StringMap<ImportQualifier> ImportQualifiers;
 
@@ -2027,14 +2028,6 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// (`m::f`, `m::T`) that does not resolve is a poisoned use (#119): it is
   /// absorbed silently as a suppressed follow-on (see SuppressedFollowOns).
   StringSet FailedImportQualifiers;
-  /// Whether @p name is one of this file's qualifiers for a module (one a
-  /// failed import named included): `q::f` under it is the module's, as it
-  /// is when a type of this file has that name too.
-  bool namesImportQualifier(const std::string &name) const {
-    return ImportQualifiers.count(name) != 0 ||
-           ClaimedImportQualifiers.count(name) != 0 ||
-           FailedImportQualifiers.count(name) != 0;
-  }
 
   /// True (counting a suppressed follow-on) if @p name is a qualified name
   /// under a failed import's qualifier: its use must not be reported.
@@ -2045,6 +2038,14 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// module took as well (SW-33): the declaration's error was reported, and
   /// a use of the name here means that declaration, not the imported type.
   bool isImportClashUse(std::string_view name);
+
+  /// Type names declared in this file that are one of its import qualifiers
+  /// too (#487): the declaration was refused, and a use of the bare name is
+  /// a follow-on of that error (`name::member` is the module's).
+  StringSet QualifierClashes;
+  /// True (counting a suppressed follow-on) if @p name is one of
+  /// QualifierClashes.
+  bool isQualifierClashUse(std::string_view name);
 
   /// Errors reported inside imported modules, through their own DiagEngine
   /// (with their own file name and source lines) and so not counted by Diags.

@@ -1694,7 +1694,7 @@ bool Sema::rewriteAliasCallee(ast::CallExpr *node) {
   if (sep == std::string::npos)
     return true;
   const std::string owner = callee.substr(0, sep);
-  if (!isTypeAliasName(owner) || namesImportQualifier(owner))
+  if (!isTypeAliasName(owner))
     return true;
   const TypeAliasInfo *info = resolveTypeAlias(owner);
   if (!info || info->St != TypeAliasInfo::State::Done)
@@ -1768,7 +1768,7 @@ std::string Sema::aliasPathError(const std::string &path,
 
 bool Sema::rewriteAliasPath(ast::EnumValueExpr *node) {
   const std::string &owner = node->getEnumName();
-  if (!isTypeAliasName(owner) || namesImportQualifier(owner))
+  if (!isTypeAliasName(owner))
     return true;
   const TypeAliasInfo *info = resolveTypeAlias(owner);
   if (!info || info->St != TypeAliasInfo::State::Done)

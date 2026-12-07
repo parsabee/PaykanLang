@@ -92,34 +92,57 @@ bool Sema::checkDeclNameAvailable(const std::string &name,
     error(loc, "'" + name + "' is a builtin type and cannot be redeclared");
     return false;
   }
+  const char *what = "function";
+  switch (kind) {
+  case DeclKind::Function:
+    break;
+  case DeclKind::Class:
+    what = "class";
+    break;
+  case DeclKind::Enum:
+    what = "enum";
+    break;
+  case DeclKind::Trait:
+    what = "trait";
+    break;
+  case DeclKind::Struct:
+    what = "struct";
+    break;
+  case DeclKind::ErrorSet:
+    what = "error set";
+    break;
+  case DeclKind::Type:
+    what = "type";
+    break;
+  }
+  // A type's name is the owner in `P::name`, and so is an import qualifier:
+  // a type named like one of this file's qualifiers would make `P::make`
+  // mean two things (#487).  (A function owns no path.)
+  // (An import that failed claimed its qualifier all the same.)
+  const auto bound = ImportQualifiers.find(name);
+  const auto claimed = ClaimedImportQualifiers.find(name);
+  if (kind != DeclKind::Function &&
+      (bound != ImportQualifiers.end() ||
+       claimed != ClaimedImportQualifiers.end())) {
+    const std::string &module = bound != ImportQualifiers.end()
+                                    ? bound->second.Module
+                                    : claimed->second;
+    error(loc, std::string(what) + " '" + name +
+                   "' is named like the import qualifier '" + name +
+                   "' (module '" + module + "'): rename the " + what +
+                   ", or import the module 'as' another name");
+    if (bound != ImportQualifiers.end() && bound->second.Loc.isValid())
+      Diags.note(bound->second.Loc,
+                 "module '" + module + "' is imported as '" + name + "' here");
+    QualifierClashes.insert(name);
+    ErroneousNames.insert(name); // its uses are follow-ons
+    return false;
+  }
   // Type names are global across an import graph (docs/language/
   // 15-modules.md): a declaration named like a class, struct or enum an
   // import reached conflicts with it, whatever it declares.
   const bool imported = ImportedTypeOrigins.count(name) != 0;
   const auto importConflict = [&] {
-    const char *what = "function";
-    switch (kind) {
-    case DeclKind::Function:
-      break;
-    case DeclKind::Class:
-      what = "class";
-      break;
-    case DeclKind::Enum:
-      what = "enum";
-      break;
-    case DeclKind::Trait:
-      what = "trait";
-      break;
-    case DeclKind::Struct:
-      what = "struct";
-      break;
-    case DeclKind::ErrorSet:
-      what = "error set";
-      break;
-    case DeclKind::Type:
-      what = "type";
-      break;
-    }
     error(loc, std::string(what) + " '" + name +
                    "' conflicts with an imported type of the same name");
     // Its uses mean this declaration, and are follow-ons of this error.
@@ -211,6 +234,13 @@ bool Sema::checkDeclNameAvailable(const std::string &name,
     error(loc, "'" + name + "' is already declared as a generic function");
     return false;
   }
+  return true;
+}
+
+bool Sema::isQualifierClashUse(std::string_view name) {
+  if (!QualifierClashes.count(name))
+    return false;
+  ++SuppressedFollowOns;
   return true;
 }
 
@@ -1414,7 +1444,7 @@ ast::Type *Sema::resolveClassNameAnnotation(ast::ClassType *ct,
     if (self)
       return self;
   }
-  if (isImportClashUse(ct->getName()))
+  if (isImportClashUse(ct->getName()) || isQualifierClashUse(ct->getName()))
     return nullptr;
   // A private type of an imported module, spelled bare: it is that
   // module's own (a qualified spelling is reported below).
@@ -4056,6 +4086,7 @@ Sema::ExprChecker::checkCallAfterArgs(ast::CallExpr *node, ast::Type *expected,
       return nullptr;
     const auto sep = callee.rfind(names::kQualSep);
     if (!S.isFailedImportUse(callee) && !S.isImportClashUse(callee) &&
+        !S.isQualifierClashUse(callee) &&
         (sep == std::string::npos ||
          !S.isFailedImportUse(callee.substr(0, sep))))
       S.error(node->getLocation(),

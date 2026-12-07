@@ -29,7 +29,9 @@ samples/concurrency/README.md.
   definition names no `type` that names it back, a generic one uses each of its
   parameters, and an `is` list after it is a checked claim. Members joined with `|` name an error set, `type Lookup = Missing | Denied;` (see
   Error results); for now its members are errors and it has no type parameters. `type` is
-  contextual, a word only at the start of a top-level declaration. A module exports its
+  contextual, a word only at the start of a top-level declaration, and a `type` named like
+  an import qualifier of its file is an error (`import ::io; type io = int;`). A module
+  exports its
   `type` declarations: a `TYPE` record in the `.pkm` interface, and a generic one in its
   templates; the AST interchange has `(type ...)`.
 - Traits in a type's header (docs/language/06-traits.md, "Listing traits: `is`"). A class,
@@ -938,6 +940,13 @@ samples/concurrency/README.md.
 
 ### Fixed
 
+- A type named like one of its file's import qualifiers made `P::make` mean two things
+  (#487): beside `import lib as P;`, a `static fn make` of a `class P` was refused as "a
+  builtin function", and an `enum lib` beside `import lib;` took `lib::make` from the
+  module's function. A class, a struct, an enum, a trait or a `type` named like an import
+  qualifier of the same file is now an error, in either order (`class 'P' is named like the
+  import qualifier 'P' (module 'lib'): rename the class, or import the module 'as' another
+  name`), with a note at the import. A function or a variable of that name is still fine.
 - A `match` on a result in a generic function whose type-parameter arm is given an
   optional (`v: T` with `T` = `Str?`, on a `T ! E`) was rejected: `'Str' is not an error of
   'Str? ! Status'`. The arm takes the success whole, `Str?`, as a type-parameter arm does
