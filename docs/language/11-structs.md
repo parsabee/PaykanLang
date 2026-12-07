@@ -316,7 +316,8 @@ of type 'A' does not match declared type 'B'`), as are an `A` where a `(int, int
 expected and the reverse, an `A` argument to a `B` parameter, and `a == b` across the two
 (`operands of '==' have mismatched types 'A' and 'B'`).  A struct is not an `Obj`
 (`initializer of type 'A' does not match declared type 'Obj'`): where an `Obj` is needed,
-keep the struct in a field of a class.
+keep the struct in a field of a class. A `type` that names a struct is that struct, not a
+new one, and constructs it: with `type P = A;`, `P(1, 2)` is an `A` ([Types](21-types.md)).
 
 A struct goes anywhere a type does: a field of a class or of another struct, a parameter,
 a result, an array element (`Point[3]`), a tuple element (`(Point, Str)`), a type argument

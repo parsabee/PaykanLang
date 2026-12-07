@@ -126,7 +126,7 @@ types freely, which is how the standard library's `HashMap<K, V>` holds a
 
 An error set is part of a signature too ([Errors](../language/20-errors.md)): a public
 function's, field's or method's result `int ! _Bad` would hand the importer an error it
-cannot name, and is rejected as a private success type is.  A public named set, `errors
+cannot name, and is rejected as a private success type is.  A public named set, `type
 FileErrors = NotFound | _Bad;`, is a public surface of its own, reported once at the
 declaration (`error set 'FileErrors' is public but names the private type '_Bad'; make the
 error set private or the type public`); a signature that names the set is not reported

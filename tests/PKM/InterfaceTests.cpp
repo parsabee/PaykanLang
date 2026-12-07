@@ -31,7 +31,7 @@ Interface sorted(Interface i) {
   std::sort(i.Impls.begin(), i.Impls.end(), [](const auto &a, const auto &b) {
     return std::tie(a.TypeName, a.Trait) < std::tie(b.TypeName, b.Trait);
   });
-  std::sort(i.ErrorSets.begin(), i.ErrorSets.end(), byName);
+  std::sort(i.Types.begin(), i.Types.end(), byName);
   return i;
 }
 
@@ -615,9 +615,9 @@ TEST(Interface, ImplRecordsAreChecked) {
 }
 
 // Error results (docs/language/20-errors.md): a signature spells a result
-// as ast::typeName does, its members in canonical order; a named set is an
-// ERRORS record (tag 10, after STRUCT), and a class's conformance to
-// `Raisable` an IMPL record.
+// as ast::typeName does, its members in canonical order; a named set is a
+// TYPE record of two members or more (tag 11, after STRUCT), and a class's
+// conformance to `Raisable` an IMPL record.
 TEST(Interface, ErrorResults) {
   Interface i = sampleInterface();
   ClassRec nf;
@@ -632,35 +632,73 @@ TEST(Interface, ErrorResults) {
   i.Functions.push_back({"open", "int ! Denied | NotFound", {"Str"}, {}});
   i.Functions.push_back({"nested", "(int ! Denied) ! NotFound", {}, {}});
   i.Functions.push_back({"maybe", "(int ! Denied)?", {"! NotFound"}, {}});
-  i.ErrorSets = {{"Open", {"Denied", "NotFound"}}, {"Lost", {"NotFound"}}};
+  i.Types = {{"Open", {"Denied", "NotFound"}}, {"Lost", {"Denied", "Gone"}}};
   const std::vector<uint8_t> b = writeInterface(i);
   StatusOr<Interface> back = readInterface(b, "geometry::shapes");
   ASSERT_TRUE(back) << back.status().message();
   EXPECT_EQ(*back, sorted(i));
   EXPECT_EQ(writeInterface(*back), b);
-  // ENUM, CLASS, IMPL, FUNC, STRUCT, ERRORS.
+  // ENUM, CLASS, IMPL, FUNC, STRUCT, TYPE.
   EXPECT_EQ(declTags(b), (std::vector<uint64_t>{1, 2, 2, 2, 2, 4, 4, 5, 5, 5, 5,
-                                                5, 5, 9, 10, 10}));
+                                                5, 5, 9, 11, 11}));
   Interface shuffled = i;
-  std::reverse(shuffled.ErrorSets.begin(), shuffled.ErrorSets.end());
+  std::reverse(shuffled.Types.begin(), shuffled.Types.end());
   EXPECT_EQ(writeInterface(shuffled), b);
 
   // A set names a member, once each.
   auto rejects = [&](std::vector<std::string> members) {
     Interface bad = i;
-    bad.ErrorSets = {{"Bad", std::move(members)}};
+    bad.Types = {{"Bad", std::move(members)}};
     return readError(writeInterface(bad));
   };
-  EXPECT_EQ(rejects({}), "DECLS: error set 'Bad' has no members (at byte 2)");
+  EXPECT_EQ(rejects({}), "DECLS: type 'Bad' has no members (at byte 2)");
   EXPECT_EQ(rejects({"NotFound", "NotFound"}),
-            "DECLS: error set 'Bad' names 'NotFound' twice (at byte 4)");
+            "DECLS: type 'Bad' names 'NotFound' twice (at byte 4)");
   EXPECT_EQ(rejects({"NotFound", ""}),
-            "DECLS: error set 'Bad' names an empty member (at byte 4)");
+            "DECLS: type 'Bad' names an empty member (at byte 4)");
   Interface twice = i;
-  twice.ErrorSets = {{"Open", {"Denied"}}, {"Open", {"NotFound"}}};
+  twice.Types = {{"Open", {"Denied", "Gone"}}, {"Open", {"NotFound", "Gone"}}};
   EXPECT_EQ(readError(writeInterface(twice)),
             "DECLS: records are not sorted by (tag, name) with unique names "
             "('Open')");
+}
+
+// A `type` declaration that is not generic is a TYPE record (tag 11, after
+// the STRUCT records): its name and its one definition
+// (docs/language/21-types.md), or a named set's members.
+TEST(Interface, TypeRecords) {
+  Interface i = sampleInterface();
+  i.Types = {{"Fd", {"int"}},
+             {"Pt", {"(int, int)"}},
+             {"_Hidden", {"Str?"}},
+             {"Lost", {"Denied", "NotFound"}}};
+  const std::vector<uint8_t> b = writeInterface(i);
+  StatusOr<Interface> back = readInterface(b, "geometry::shapes");
+  ASSERT_TRUE(back) << back.status().message();
+  EXPECT_EQ(*back, sorted(i));
+  EXPECT_EQ(writeInterface(*back), b);
+  std::vector<uint64_t> tags = declTags(b);
+  ASSERT_GE(tags.size(), 5u);
+  EXPECT_EQ(std::vector<uint64_t>(tags.end() - 5, tags.end()),
+            (std::vector<uint64_t>{9, 11, 11, 11, 11}));
+  Interface shuffled = i;
+  std::reverse(shuffled.Types.begin(), shuffled.Types.end());
+  EXPECT_EQ(writeInterface(shuffled), b);
+
+  // A type has a definition, which is not empty.
+  auto rejects = [&](std::vector<std::string> members) {
+    Interface bad = i;
+    bad.Types = {{"Bad", std::move(members)}};
+    return readError(writeInterface(bad));
+  };
+  EXPECT_NE(rejects({}).find("type 'Bad' has no members"), std::string::npos);
+  EXPECT_NE(rejects({""}).find("type 'Bad' names an empty member"),
+            std::string::npos);
+  Interface twice = i;
+  twice.Types = {{"Fd", {"int"}}, {"Fd", {"Str"}}};
+  EXPECT_EQ(readError(writeInterface(twice)),
+            "DECLS: records are not sorted by (tag, name) with unique names "
+            "('Fd')");
 }
 
 TEST(Interface, Deterministic) {

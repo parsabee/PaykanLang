@@ -232,7 +232,7 @@ bool Sema::checkPublicSurface(const std::string &what, const std::string &fix,
     return true;
   std::string subject = what;
   // A member of an error set (docs/language/20-errors.md): "its error set".
-  // One a public `errors` declaration names was reported there, once.
+  // One a public error set's `type` names was reported there, once.
   if (PrivateInErrorSet) {
     if (ReportedPrivateMembers.count(priv)) {
       ++SuppressedFollowOns;
@@ -332,6 +332,8 @@ bool Sema::rejectTopLevelTypePrivate(ast::TranslationUnit *tu) {
     check(ed->getName(), "enum", ed->getLocation());
   for (auto *ed : tu->getGenericEnumDecls())
     check(ed->getName(), "enum", ed->getLocation());
+  for (auto *td : tu->getTypeDecls())
+    check(td->getName(), "type", td->getLocation());
   for (auto *td : tu->getTraitDecls())
     check(td->getName(), "trait", td->getLocation());
   return ok;
