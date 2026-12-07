@@ -55,7 +55,7 @@ enum class DeclTag : uint8_t {
   Impl = 4,
   Func = 5,
   Struct = 9,
-  Type = 11 // 10 was a named error set's, before TYPE held them
+  Errors = 10
 };
 
 /// A MODS entry (§3.3): index 0 is the module itself (hashes zero), the
@@ -193,14 +193,12 @@ struct EnumRec {
   bool operator==(const EnumRec &) const = default;
 };
 
-/// A `type` declaration that is not generic: `type Fd = int;`, its one
-/// member the definition, canonical and spelled as types are, or a named
-/// error set, `type Name = A | B;`, its two or more members expanded and
-/// in canonical order (a generic `type` is a template: TMPL).
-struct TypeRec {
+/// An `errors` declaration: `errors Name = A | B;`, with its members
+/// expanded and in canonical order (a set's members are types).
+struct ErrorsRec {
   std::string Name;
   std::vector<std::string> Members;
-  bool operator==(const TypeRec &) const = default;
+  bool operator==(const ErrorsRec &) const = default;
 };
 
 struct Interface {
@@ -212,7 +210,7 @@ struct Interface {
   std::vector<EnumRec> Enums;
   std::vector<StructRec> Structs;
   std::vector<ImplRec> Impls;
-  std::vector<TypeRec> Types;
+  std::vector<ErrorsRec> ErrorSets;
   std::string DisplayFile; ///< DIAG: project-relative; "" writes no DIAG
   bool operator==(const Interface &) const = default;
 };

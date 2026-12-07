@@ -47,7 +47,6 @@ add_executable(parser_tests
     Parser/ExtnTests.cpp
     Parser/ImplWordTests.cpp
     Parser/NotTests.cpp
-    Parser/TypeDeclTests.cpp
 )
 target_include_directories(parser_tests
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
@@ -115,7 +114,6 @@ add_executable(sema_tests
     Sema/BitwiseTests.cpp
     Sema/PureVirtualTests.cpp
     Sema/CompoundAssignTests.cpp
-    Sema/TypeDeclTests.cpp
 )
 target_include_directories(sema_tests
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}

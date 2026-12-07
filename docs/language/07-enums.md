@@ -175,9 +175,6 @@ Referencing a variant the enum does not declare is an error:
 c: Color = Color::Nope;  // error: enum 'Color' has no variant 'Nope'
 ```
 
-A `type` that names an enum is that enum, not a new one: with `type Hue = Color;`, `Hue::Red`
-is `Color::Red` ([Types](21-types.md)).
-
 ---
 
 ## Equality

@@ -109,10 +109,8 @@ defaults:
     values: { title: 19. Concurrency and ownership, parent: Language reference, nav_order: 19 }
   - scope: { path: language/20-errors.md }
     values: { title: 20. Errors, parent: Language reference, nav_order: 20 }
-  - scope: { path: language/21-types.md }
-    values: { title: 21. Types, parent: Language reference, nav_order: 21 }
   - scope: { path: grammar.md }
-    values: { title: Grammar, parent: Language reference, nav_order: 22 }
+    values: { title: Grammar, parent: Language reference, nav_order: 21 }
 
   # The standard library
   - scope: { path: stdlib/index.md }

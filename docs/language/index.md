@@ -69,8 +69,6 @@ managed by automatic reference counting: there is no garbage collector.
     `parallel for`, `lock` blocks, atomic cells, frozen objects and `Copyable`.
 20. [Errors](20-errors.md): functions that fail, `T ! E` and error sets, `raise`, `try`,
     handling an error with `match`, the `Raisable` trait, and results as values.
-21. [Types](21-types.md): naming a type with `type`, generic types, bounds and `is`
-    lists.
 
 The [grammar](../grammar.md) is the specification of the concrete syntax that every
 frontend implements.

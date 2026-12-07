@@ -13,25 +13,6 @@ samples/concurrency/README.md.
 
 ### Added
 
-- `type` declarations (docs/language/21-types.md). `type Fd = int;` names a type, and
-  `type Pair<T> = (T, T);` names a family of them, its bounds (`type Index<K is Hashable>
-  = cl::HashMap<K, int>;`) checked at the declaration and at each use. A `type` is its
-  definition: `Fd` and `int` are one type, the checks' messages spell the definition, and
-  the name stands in for it wherever a type's name is written, a constructor call
-  (`Names()`), an `impl` block and a superclass included. A definition may carry a form at
-  its top, `shared`, `atomic shared`, `mutex` or `atomic` (`type Guarded = mutex Node;`),
-  which means its definition written out in every place and under the concurrency rules
-  (`view SN` is `view Node`, and an array of an `atomic` alias is refused), but never the
-  writes (`mutable`, `shared mutable`: `mutable SN` is written at the use) or a borrow; a
-  qualifier in a part, `cl::List<shared mutable Node>`, is the part's, and one written on a
-  generic `type`'s argument is checked where the definition puts it (`S<SN>` for `type
-  S<X> = shared X;` is two qualifiers). A
-  definition names no `type` that names it back, a generic one uses each of its
-  parameters, and an `is` list after it is a checked claim. Members joined with `|` name an error set, `type Lookup = Missing | Denied;` (see
-  Error results); for now its members are errors and it has no type parameters. `type` is
-  contextual, a word only at the start of a top-level declaration. A module exports its
-  `type` declarations: a `TYPE` record in the `.pkm` interface, and a generic one in its
-  templates; the AST interchange has `(type ...)`.
 - Traits in a type's header (docs/language/06-traits.md, "Listing traits: `is`"). A class,
   a struct or an enum lists the traits it implements after its name, type parameters and
   superclass: `class Box<T> extn Base is Named & Into<int> { ... }`, `struct Status
@@ -77,7 +58,7 @@ samples/concurrency/README.md.
   that makes no value. `raise e;` leaves the function with an error, as a `return` does;
   `try f()`, a prefix operator like `await`, gives the success of the call it covers or
   passes its error up; and a `match` on a result, in the new result mode, names the success
-  type and the error types, with `e: _` binding what the arms above leave. `type
+  type and the error types, with `e: _` binding what the arms above leave. `errors
   ConfigErrors = Missing | BadNumber;` names a set at a module's top level. The compiler
   checks four rules: every error that can leave a function is in its declared set (`'B' from
   'fab' is not handled, and 'g' does not return it ('-> int ! A'): handle it with 'match', or
@@ -110,11 +91,12 @@ samples/concurrency/README.md.
   `try` first releasing what its statement holds, and every task a function started is
   awaited before them (`task 't' is not awaited before this 'try', which may pass an error
   up: ...`). A result is laid out as a tagged union (docs/pir.md, "Results"), and a
-  module's interface spells its results and records its named sets (`TYPE` records,
+  module's interface spells its results and records its named sets (`ERRORS`,
   docs/design/pkm.md). Not yet: enum errors, type parameters in error sets, a fallible
   `main` and the methods `.or`, `.orElse`, `.isOk` and `.err`. `::io` and `::memory` raise
   `err::Status` (see Changed). **Breaking**: `raise` and `try` are keywords and no longer
-  identifiers. `errors` stays an identifier. The one expression that parses otherwise,
+  identifiers. `errors` stays an identifier: it starts a declaration only at a module's top
+  level, before a name and `=`. The one expression that parses otherwise,
   `g(a < b, !c > (d))`, is now the generic call `a<b, !c>(d)`, which no valid program wrote
   (in 0.3 it compared the `bool` `!c` with `>`, which is not defined on `bool`).
   In a `match` on a result (docs/language/20-errors.md, "Matching a result: result mode"),
@@ -136,9 +118,7 @@ samples/concurrency/README.md.
   error: on an error set's value (an `A | B`, an `e: _` that holds errors, a parameter of a
   named set), as on a single error, every arm names an error and none is marked, so an
   inner `match e { b: B { ... } _ { ... } }` is the same text whether `e` is a `B` or a
-  `B | C`. A match on an error set's value handles every member, as one on a result handles
-  every case (`the 'match' on 'A | B' does not handle 'B': add a 'B' arm, or an 'e: _' or '_'
-  arm`). An error arm of a result written without its `!` is an error with the fix,
+  `B | C`. An error arm of a result written without its `!` is an error with the fix,
   the arm's binding, mode and type kept (`'NotFound' is an error of 'int ! NotFound', and an
   error arm starts with '!': write '! e: NotFound'`), reported once, the arm counted as the
   error arm it names; where the arm, marked, has an error of its own (unreachable, `inout`

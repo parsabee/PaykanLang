@@ -97,14 +97,14 @@ is otherwise a name too.
 
 | Node | Meaning |
 |---|---|
-| `(unit LOC DECL...)` | the file. Each `DECL` is an `import`, `enum`, `struct`, `class`, `fn`, `trait`, `impl` or `type`, in any order |
-| `(type LOC NAME (type-params NAME...)? IS? TYPE TYPE...)` | `type Pair<T> = (T, T);`, a `type` declaration ([Types](../language/21-types.md)): the name, the type parameters of a generic one (at least one, with their bounds), its `is` list (below), then its definition, one type as written; two or more, `type FileErrors = NotFound \| Denied;`, are the members of a named error set ([Errors](../language/20-errors.md)), which Sema holds to be errors (new in 0.4.0) |
+| `(unit LOC DECL...)` | the file. Each `DECL` is an `import`, `enum`, `struct`, `class`, `fn`, `trait`, `impl` or `errors`, in any order |
+| `(errors LOC NAME TYPE TYPE...)` | `errors FileErrors = NotFound \| Denied;`, a named error set ([Errors](../language/20-errors.md)): the name, then the members, at least one, each a `named-type` or a `generic-type` (never `void`); a member may name another set (new in 0.4.0) |
 | `(import LOC SYSTEM BASE MODULE...)` | `import`. `SYSTEM` is `true` for `import ::name`, else `false`; `BASE` is the path before the last segment (`"a::b"` for `import a::b::m`, `""` for none); at least one `MODULE` |
 | `(module NAME ALIAS)` | one imported module; `ALIAS` is a string, `""` for none (`import m as x` has `(module "m" "x")`; `import a::{m, n}` has two) |
 | `(enum LOC NAME (type-params NAME...)? IS? VARIANT...)` | `enum E { A, B }`: the name, then the variants, at least one. A generic enum's type parameters follow its name, at least one (`enum M<T>` is `(enum "M" (type-params "T") ...)`); an enum that is not generic has no `type-params`. `IS` is its `is` list, before the variants (below). A variant without fields is its `NAME`; one with fields is `(variant NAME VAR...)`, each field a `var` with a type and no initialiser (`B(x: int)` is `(variant "B" (var "x" (named-type "int") _))`) |
 | `(class LOC NAME SUPER (type-params NAME...) IS? (fields VAR...) (methods FN...) (final)?)` | a class; a `final class` ends with `(final)`, and `IS` is its `is` list (below). `class B extn A;`, a class without a body, has no fields and no methods: it is the only way to write one, and `class B extn A {}` is the parser's error (`class 'B' has no fields or methods: write 'class B extn A;' without a body`). `SUPER` is the superclass's name or `""`, never one with type arguments (`"Half<int>"` is the parser's `a superclass cannot be generic: ...`); a generic class has type parameters. Each field is a `var` with a type and no initialiser. A method may have `_` in place of its body: a pure virtual method, `fn area() -> float;` ([`../language/05-classes.md`](../language/05-classes.md#pure-virtual-methods)) |
 | `(struct LOC NAME (type-params NAME...) IS? (fields VAR...))` | a struct ([`../language/11-structs.md`](../language/11-structs.md)): the name, the type parameters of a generic one, its `is` list (below), and its fields (at least one), each a `var` with a type and no initialiser. A struct body has no methods: they are in its `impl` blocks |
-| `(is TYPE TYPE...)` | `IS`, the traits a class, struct, enum or `type` declares in its header, `class B extn A is Named & Into<int> { ... }` ([Traits](../language/06-traits.md)): at least one, each as written, at its own location. A `named-type` there is the name as written, at its location, a builtin type's too (`is int`, which Sema says is no trait); a declaration without a list has no `is`. An entry is what `impl Named for B;` written after the declaration is, and the writer never writes that block: Sema makes it from the list (new in 0.4.0) |
+| `(is TYPE TYPE...)` | `IS`, the traits a class, struct or enum declares in its header, `class B extn A is Named & Into<int> { ... }` ([Traits](../language/06-traits.md)): at least one, each as written, at its own location. A `named-type` there is the name as written, at its location, a builtin type's too (`is int`, which Sema says is no trait); a declaration without a list has no `is`. An entry is what `impl Named for B;` written after the declaration is, and the writer never writes that block: Sema makes it from the list (new in 0.4.0) |
 | `(bound NAME TYPE...)` | in `type-params`, in place of `NAME`: a type parameter with bounds, the traits as types (`T is Showable & Into<int>` is `(bound "T" (named-type "Showable") (generic-type "Into" ...))`) |
 | `(fn LOC NAME (type-params NAME...) (params PARAM...) TYPE? QUAL? BLOCK QUAL? ASYNC? SHARED? INFERRED?)` | a function or method; the `TYPE` is the return type, `_` for none. A free function, a method of an `impl` block that is not `__init__` or `__deinit__` and a `static fn` may have type parameters; a class body's method, `__init__`, `__deinit__`, a method of an `impl` block with `(for TRAIT)` and a trait's method have none, and the reader reports one that does with the parser's text (`a class body's method cannot have type parameters of its own: ...`; `__init__` and `__deinit__` by their names wherever they are). A borrowed result has `(qual view)` or `(qual inout)` after its `TYPE` (`-> view Str` is `(named-type "Str") (qual view)`), a `view fn` ends with `(qual view)` and a `static fn`, an `impl` block's only, with `(qual static)`. `ASYNC` is `(async)` for an `async fn` ([`../design/concurrency.md`](../design/concurrency.md), the concurrency prototype), a function, a method, a `static fn` or a trait's requirement whose call is a task: it follows the body and its `QUAL`. `SHARED` is `(shared)` for a `shared fn` or a `shared view fn` (after `ASYNC`'s place), a method whose `self` is shared ([`../language/05-classes.md`](../language/05-classes.md#methods-that-hand-on-self-shared-fn)); on any other function it is Sema's error. `INFERRED` is `(inferred)` for `fn double(x: int) => x * 2;`, whose result type Sema infers: `_` for its `TYPE` and a body of one `return` of a value, as a lambda's |
 | `(impl LOC TYPE (type-params NAME...)? ((for TRAIT) \| (not TRAIT))? (methods FN...))` | an `impl` block: `TYPE` is the type's name as written (`"A"`, `"geo::Point"`). The block of a generic type has its type parameters (`impl Box<T>` is `(impl "Box" (type-params "T") ...)`). `impl Showable for A` has `(for TRAIT)`, the trait as a type; `impl !Sendable for A;` has `(not TRAIT)` in its place, a type opted out of a trait its structure gives it (Sema takes it for `Sendable`, in the standard library). A block of a trait that adds no methods, `impl Tag for A;`, has `(methods)`; the parser takes no inherent block without methods |
@@ -206,8 +206,8 @@ a `ternary`'s fields, the arguments of a call, the elements of an `array`
 or a `tuple`, a `subscript`'s index, a `lambda`'s result type, a type's
 arguments, elements, parameters and result, the type an `array-type`,
 `fixed-array-type` or `optional-type` wraps, a `fallible-type`'s success
-type and its members, and a `type` declaration's definition or members are
-each a level in. The operand of a `try` is a level in, as a `unary`'s is. The AST
+type and its members, and an `errors` declaration's members are each a level
+in. The operand of a `try` is a level in, as a `unary`'s is. The AST
 has no parentheses, but an operand the grammar writes in them is a level
 too, as its parenthesis is: a `ternary` as an operand, a `binary` as the
 right operand of one of the same or a higher precedence or the left
@@ -228,8 +228,8 @@ function that is neither a class's method nor a trait's, `(native ...)` on
 a method, `(qual static)` outside an `impl` block, a `decl` without an
 initialiser that is not `weak`, a `value-arm` whose pattern is not a
 literal, an `enum` without a variant, a `match` without an arm, a binding on
-a `value-arm`, a `fallible-type` without a member or with one that is not a
-name or is `void`, a `type` without a definition, a `fallible-type` whose success is a
+a `value-arm`, a `fallible-type` or an `errors` without a member or with one
+that is not a name or is `void`, a `fallible-type` whose success is a
 qualifier alone, a `qualified-type` or an `atomic-type` over a
 `fallible-type` (the qualifier covers the success), a `lock` whose binding is not a `view`
 or `inout` without an initialiser, a `qualified-type` whose qualifier is
@@ -239,9 +239,8 @@ where it stands: `"a b"`, a keyword, or a qualified `"io::x"` as a
 variable's name). A module's templates in a `.pkm` (its TMPL section,
 [`../design/pkm.md`](../design/pkm.md)) are read with the compiler's own
 canonical names (`$::io::_print`), which a frontend's AST cannot name, and
-hold templates only: a `type` without type parameters (a named error set
-included) there is refused as any other declaration that is not a template
-is, and a generic `type` is one. A `type-arm` there ends with
+hold templates only: an `errors` declaration there is refused as any other
+declaration that is not a template is. A `type-arm` there ends with
 `(spelled STR)`, the arm's type as the module's source writes it, for the
 advice of an importer's instance; a frontend's text never has it.
 Everything else (unknown names, types that don't match, ...) is Sema's job,

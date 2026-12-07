@@ -23,10 +23,6 @@ The layout:
   header or a type parameter's bounds (`<T is A & B>`), has a space on
   each side.
 - An error arm's `!` has a space after it: `! e: NotFound {`.
-- A `type` declaration is on one line when it fits, with a space on each
-  side of a `&` (`type Keyed<K is Hashable & Showable> = ... is A & B;`);
-  one that does not fit spills as a statement does (an error set, `type E =
-  A | B;`, before a `|`).
 - A declaration or statement with a comment inside, or with a string
   literal split across lines (adjacent pieces, `"one "` then `"literal"` on
   the next line: docs/grammar.md), is kept as it was written.
@@ -119,7 +115,7 @@ NO_SPACE_BEFORE = {")", "]", ",", ";", "."}
 
 # The words a declaration's name follows, possibly through a module path:
 # `fn f<...>`, `class X<...>`, `impl a::Box<...>`, `impl T for Box<...>`.
-DECL_NAME_AFTER = {"fn", "class", "struct", "enum", "impl", "for", "type"}
+DECL_NAME_AFTER = {"fn", "class", "struct", "enum", "impl", "for"}
 
 
 def declares(words, k):
@@ -173,27 +169,6 @@ def flatten(toks):
     for k, t in enumerate(toks):
         if prev is not None:
             if k in joins or k - 1 in joins:
-                out.append(" ")
-            elif t.nl:
-                if prev.text not in NO_SPACE_AFTER and \
-                        t.text not in NO_SPACE_BEFORE:
-                    out.append(" ")
-            elif t.ws:
-                out.append(" ")
-        out.append(t.text)
-        prev = t
-    return "".join(out)
-
-
-def alias_flat(toks):
-    """A `type` declaration @p toks (no comments) on one line, as flatten
-    writes it, with a space on each side of every `&` (it joins traits, in
-    a bound or the `is` list)."""
-    out = []
-    prev = None
-    for t in toks:
-        if prev is not None:
-            if "&" in (t.text, prev.text):
                 out.append(" ")
             elif t.nl:
                 if prev.text not in NO_SPACE_AFTER and \
@@ -609,8 +584,7 @@ class Formatter:
             self.tok(i + 1).kind == "str" and self.tok(i + 1).nl > 0
 
     def kind(self, item):
-        """fn, type (struct/class), enum, impl (impl/trait), alias (a
-        `type` declaration) or stmt."""
+        """fn, type (struct/class), enum, impl (impl/trait) or stmt."""
         for p in item.parts:
             if isinstance(p, Block):
                 break
@@ -626,9 +600,6 @@ class Formatter:
                     return "enum"
                 if w == "trait" or (w == "impl" and self.starts_block(p, k)):
                     return "impl"
-                if w == "type" and k + 1 < len(p) and \
-                        self.tok(p[k + 1]).kind == "word":
-                    return "alias"
                 return "stmt"
         return "stmt"
 
@@ -738,13 +709,6 @@ class Formatter:
         return self.with_trail(self.expanded(item, ind, kind, ctx), item)
 
     def simple(self, item, ind, kind):
-        if kind == "alias":
-            # `type Keyed<K is Hashable> = cl::HashMap<K, int> is A & B;`:
-            # a `&` there joins traits, a space on each side.
-            flat = alias_flat(self.span(item))
-            if ind + len(flat) <= WIDTH:
-                return [" " * ind + flat]
-            return best_rows(flat, ind, ind + CONT)
         if kind in ("type", "impl"):
             # A declaration without a body: `class B extn A is T;`,
             # `trait Tag;`, `impl Cloneable for Box<T is Cloneable>;`.

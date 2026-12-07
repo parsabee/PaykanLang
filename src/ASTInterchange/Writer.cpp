@@ -30,8 +30,8 @@ public:
     // sorts the declarations into the lists by kind again.
     for (auto *d : tu.getImports())
       importDecl(*d);
-    for (auto *d : tu.getTypeDecls())
-      typeDecl(*d);
+    for (auto *d : tu.getErrorSetDecls())
+      errorsDecl(*d);
     for (auto *d : tu.getGenericEnumDecls())
       enumDecl(*d);
     for (auto *d : tu.getEnumDecls())
@@ -318,14 +318,10 @@ private:
     close();
   }
 
-  /// `type X<T> = D is A;`, `type E = A | B;`: (type LOC NAME
-  /// (type-params ...)? (is ...)? TYPE TYPE...).
-  void typeDecl(const TypeDecl &d) {
-    open("type", &d);
+  /// `errors X = A | B;`: (errors LOC NAME TYPE TYPE...).
+  void errorsDecl(const ErrorSetDecl &d) {
+    open("errors", &d);
     str(d.getName());
-    if (d.isGeneric())
-      typeParams(d.getTypeParams(), d.getTypeParamBounds());
-    traitList(d.getTraits());
     for (const Type *t : d.getMembers())
       type(t);
     close();

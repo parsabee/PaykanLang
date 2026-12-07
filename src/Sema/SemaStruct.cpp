@@ -80,24 +80,10 @@ void heldStructNames(
     const ast::Type *ty, const StringSet &structs,
     const StringMap<std::vector<std::string>> &enumPayloads,
     const StringMap<const std::vector<ast::Type *> *> &setMembers,
-    const std::function<const ast::Type *(const ast::Type *)> &aliasOf,
     std::vector<std::string> &seenSets, std::vector<std::string> &out) {
   const auto held = [&](const ast::Type *part) {
-    heldStructNames(part, structs, enumPayloads, setMembers, aliasOf, seenSets,
-                    out);
+    heldStructNames(part, structs, enumPayloads, setMembers, seenSets, out);
   };
-  // A `type` is its definition (its type arguments put in), looked into
-  // once.
-  if (ast::isa<ast::ClassType>(ty) || ast::isa<ast::GenericType>(ty))
-    if (const ast::Type *def = aliasOf(ty)) {
-      const std::string key =
-          "type " + ast::typeName(const_cast<ast::Type *>(ty));
-      if (std::find(seenSets.begin(), seenSets.end(), key) == seenSets.end()) {
-        seenSets.push_back(key);
-        held(def);
-      }
-      return;
-    }
   if (const auto *ct = ast::dyn_cast<ast::ClassType>(ty)) {
     if (structs.count(ct->getName()))
       out.push_back(ct->getName());
@@ -157,28 +143,6 @@ bool Sema::populateStructs() {
   for (const auto &[setName, info] : ErrorSets)
     if (info.Decl)
       setMembers[setName] = &info.Decl->getMembers();
-  // A `type`'s definition as written, a generic one's with the use's type
-  // arguments put in.
-  const auto aliasOf = [&](const ast::Type *t) -> const ast::Type * {
-    const std::string *name = nullptr;
-    const ast::GenericType *gt = ast::dyn_cast<ast::GenericType>(t);
-    if (const auto *ct = ast::dyn_cast<ast::ClassType>(t))
-      name = &ct->getName();
-    else if (gt)
-      name = &gt->getName();
-    auto it = name ? TypeAliases.find(*name) : TypeAliases.end();
-    if (it == TypeAliases.end() || !it->second.Decl)
-      return nullptr;
-    const ast::TypeDecl *td = it->second.Decl;
-    if (!gt)
-      return td->isGeneric() ? nullptr : td->getDefinition();
-    if (td->getTypeParams().size() != gt->getNumArgs())
-      return nullptr;
-    Subst subst;
-    for (size_t i = 0; i < gt->getNumArgs(); ++i)
-      subst[*td->getTypeParams()[i]] = gt->getArgs()[i];
-    return ast::ASTCloner(Ctx, std::move(subst)).cloneType(td->getDefinition());
-  };
   StringMap<uint8_t> color; // 0 = white, 1 = in progress, 2 = done
   std::vector<std::string> path;
   StringSet reported;
@@ -234,7 +198,7 @@ bool Sema::populateStructs() {
       std::vector<std::string> held;
       std::vector<std::string> seenSets;
       heldStructNames(field->getType(), names, EnumPayloadStructs, setMembers,
-                      aliasOf, seenSets, held);
+                      seenSets, held);
       for (const std::string &h : held)
         if (auto it = byName.find(h); it != byName.end())
           visit(it->second);

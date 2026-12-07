@@ -95,16 +95,16 @@ TEST(Recovery, TopLevelBoundaries) {
   EXPECT_EQ(errorLines(r), (std::vector<size_t>{1, 2, 3, 5}));
 }
 
-// A `type` declaration (`type X`) starts a top-level declaration, as a
-// keyword does: the recovery from the error before it stops there, and the
-// recovery from one inside it goes on to the next declaration.
-TEST(Recovery, TypeDeclarationBoundaries) {
+// An `errors` declaration (`errors X =`) starts a top-level declaration, as
+// a keyword does: the recovery from the error before it stops there, and
+// the recovery from one inside it goes on to the next declaration.
+TEST(Recovery, ErrorsDeclarationBoundaries) {
   auto r = parse("garbage tokens here\n"                  // 1
-                 "type FileErrors = A | B;\n"             // 2: parsed
+                 "errors FileErrors = A | B;\n"           // 2: parsed
                  "fn f( { }\n"                            // 3
-                 "type Broken = A ||\n"                   // 4
+                 "errors Broken = A ||\n"                 // 4
                  "fn g() -> int ! FileErrors { x = ; }\n" // 5
-                 "type errors = C;\n"                     // 6: parsed
+                 "errors errors = C;\n"                   // 6: parsed
                  "fn main() -> int { return 0; }\n");
   EXPECT_EQ(r.Errors, 4u);
   EXPECT_EQ(errorLines(r), (std::vector<size_t>{1, 3, 4, 5}));

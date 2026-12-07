@@ -222,10 +222,10 @@ void dumpIface(const File &f, std::ostream &os) {
          << ((m.Flags & kMethodParSafe) ? " par-safe" : "")
          << ((m.Flags & kMethodWaits) ? " waits" : "") << "\n";
   }
-  for (const TypeRec &t : i.Types) {
-    os << "  type " << t.Name << " =";
-    for (size_t k = 0; k < t.Members.size(); ++k)
-      os << (k ? " | " : " ") << t.Members[k];
+  for (const ErrorsRec &e : i.ErrorSets) {
+    os << "  errors " << e.Name << " =";
+    for (size_t k = 0; k < e.Members.size(); ++k)
+      os << (k ? " | " : " ") << e.Members[k];
     os << "\n";
   }
 }

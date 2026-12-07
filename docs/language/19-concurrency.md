@@ -438,11 +438,6 @@ Output:
   field's own form.
 - A `shared` part never crosses to another task ([What crosses to a task: the send
   check](#what-crosses-to-a-task-the-send-check)).
-- **A `type` may name a form**, never the writes: `type SN = shared Node;`, `type Guarded =
-  mutex Node;` and `type Hits = atomic int;` are their definitions written out, in every
-  place and under every rule here, and `mutable SN` is `shared mutable Node` ([A form at the
-  top](21-types.md#a-form-at-the-top), which lists the two deliberate exceptions: `view SN`
-  is `view Node`, and `C[3]` is refused).
 
 ```pkn
 class Node { id: int; }
