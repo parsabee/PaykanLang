@@ -31,8 +31,8 @@ struct P {
 // Reads through a `view`: only the lending accessors are `view fn`s.
 fn names(xs: view c::List<Dog>, m: view c::HashMap<Str, Dog>,
          l: view c::LinkedList<Dog>, s: view c::Stack<Dog>,
-         q: view c::Queue<Dog>, pq: view c::MaxPriorityQueue<Dog>,
-         stray: view Dog) -> Str {
+         q: view c::Queue<Dog>, pq: view c::PriorityQueue<Dog>, stray: view Dog)
+         -> Str {
   return xs.at(0).name + " " + xs.last().name + " " + m.at("a").name + " "
       + m.atOr("z", stray).name + " " + l.front().name + " " + l.back().name
       + " " + s.peek().name + " " + q.peek().name + " " + pq.peek().name;
@@ -99,8 +99,8 @@ fn main() -> int {
   io::println(top.name + " " + first.name + " " + s.peek().name + " "
       + q.peek().name);
 
-  lo = c::MinPriorityQueue<Str>();
-  hi = c::MaxPriorityQueue<Dog>();
+  lo = c::PriorityQueue<Str>(c::Order::Min);
+  hi = c::PriorityQueue<Dog>(c::Order::Max);
   lo.push("low", 1);
   lo.push("high", 9);
   hi.push(Dog("low"), 1);

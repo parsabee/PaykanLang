@@ -71,11 +71,11 @@ fn main() -> int {
   q = c::Queue<Str>();
   q2: inout c::Queue<Str> = q;
   q2.enqueue("b");
-  lo = c::MinPriorityQueue<Str>();
-  lo2: inout c::MinPriorityQueue<Str> = lo;
+  lo = c::PriorityQueue<Str>(c::Order::Min);
+  lo2: inout c::PriorityQueue<Str> = lo;
   lo2.push("x", 2);
-  hi = c::MaxPriorityQueue<Str>();
-  hi2: inout c::MaxPriorityQueue<Str> = hi;
+  hi = c::PriorityQueue<Str>(c::Order::Max);
+  hi2: inout c::PriorityQueue<Str> = hi;
   hi2.push("y", 2);
   io::println(Str(s.contains(1)) + " " + st.pop() + " " + q.dequeue() + " "
       + lo.pop() + " " + hi.pop());

@@ -32,7 +32,7 @@ Printing is not one of them: a program that prints imports `::io`.
 |--------|-------------|
 | [`::io`](io.md) | Printing any `Showable` value (`print`, `println`, `printerr`, `printerrln`), files (`open` and the struct `File`) and the standard input (`stdin()`) |
 | [`::error`](error.md) | Errors as values: `Code`, the standard set of errors; `Status`, a code and a message, the error the library's functions raise; `check`, `codeOf` and `textOf`, which make them from a C `errno` |
-| [`::collections`](collections.md) | The containers `List<T>`, `LinkedList<T>`, `Stack<T>`, `Queue<T>`, `HashMap<K, V>`, `HashSet<K>`, `MinPriorityQueue<T>` and `MaxPriorityQueue<T>`, and `listOf` and `listToString`; functions on strings: `split`, `join`, `lines`, `words`, `indexOf`, `contains`, `startsWith`, `endsWith`, `substring`, `trim`, `replace` and `repeat` |
+| [`::collections`](collections.md) | The containers `List<T>`, `LinkedList<T>`, `Stack<T>`, `Queue<T>`, `HashMap<K, V>`, `HashSet<K>` and `PriorityQueue<T>` (with its `Order`), and `listOf` and `listToString`; functions on strings: `split`, `join`, `lines`, `words`, `indexOf`, `contains`, `startsWith`, `endsWith`, `substring`, `trim`, `replace` and `repeat` |
 | [`::memory`](memory.md) | `Buffer<T>`, the growable run of slots the containers keep their elements in, and `Box<T is ValueType>`, one value in a shared object |
 | [`::math`](math.md) | The C library's `<math.h>` functions on `float` (`sqrt`, `pow`, `exp`, `log`, `sin`, `atan2`, `floor`, `round`, `gamma`, ...), the constants `pi()`, `e()`, `inf()`, `nan()`, and `isNaN`, `isInf`, `isFinite` |
 
@@ -98,7 +98,7 @@ fn main() -> int {
   }
   io::println("to: " + Str(counts.get("to")) + ", keys: " + Str(counts.len()));
 
-  todo = collections::MinPriorityQueue<Str>();
+  todo = collections::PriorityQueue<Str>(collections::Order::Min);
   todo.push("write", 2);
   todo.push("plan", 1);
   todo.push("ship", 3);

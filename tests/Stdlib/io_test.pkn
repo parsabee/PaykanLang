@@ -5,11 +5,11 @@ import ::error as err;
 // a File in a variable is written through an `inout` arm), read back, the error of a write on a file opened for reading (which the
 // reads after it do not inherit), the end of the file, which a read of up
 // to 2^60 bytes finds too (a read's buffer is about what it reads), a read
-// of up to 2^40 bytes of a short file, a missing file, a path or a mode
-// holding a NUL byte (not opened: nothing is made under the part before
-// it), and a write, a read and a write on a file opened for update ("w+",
-// "r+", "a+"), which keeps both writes, the read starting where the first
-// one ended.
+// of up to 2^40 bytes of a short file, a missing file, a path holding a
+// NUL byte (not opened: nothing is made under the part before it), and a
+// write, a read and a write on a file opened for update (WriteUpdate,
+// ReadUpdate, AppendUpdate), which keeps both writes, the read starting
+// where the first one ended.
 
 /// The name of the code of @p r's error, `Ok` when it made a value.
 fn codeOf<T>(r: view T ! err::Status) -> Str {
@@ -28,7 +28,7 @@ fn wrote(r: ! err::Status) -> Str {
 }
 
 fn write(path: Str) {
-  w = io::open(path, "w");
+  w = io::open(path, io::Mode::Write);
   io::println(codeOf(w) == "Ok");
   match w {
     f: inout io::File { io::println(wrote(f.write("one\ntwo\n"))); }
@@ -37,7 +37,7 @@ fn write(path: Str) {
 }
 
 fn read(path: Str) {
-  match io::open(path, "r") {
+  match io::open(path, io::Mode::Read) {
     f: io::File {
       io::println(wrote(f.write("x")));
       a = f.readln();
@@ -59,7 +59,7 @@ fn read(path: Str) {
 
 /// Up to 2^40 bytes of the file at @p path: all it holds.
 fn readMost(path: Str) {
-  match io::open(path, "r") {
+  match io::open(path, io::Mode::Read) {
     f: io::File {
       match f.readbytes(1099511627776) {
         s: Str { io::print(s); }
@@ -72,8 +72,8 @@ fn readMost(path: Str) {
 
 /// A write, a read and a write on the file at @p path, holding "abc\ndef\n",
 /// opened with the update mode @p mode; then the file read back.
-fn update(path: Str, mode: Str) {
-  match io::open(path, "w") {
+fn update(path: Str, mode: io::Mode) {
+  match io::open(path, io::Mode::Write) {
     f: io::File {
       match f.write("abc\ndef\n") {
         void { }
@@ -87,11 +87,11 @@ fn update(path: Str, mode: Str) {
       w1 = wrote(f.write("one\n"));
       r = codeOf(f.read());
       w2 = wrote(f.write("two\n"));
-      io::println(mode + " " + w1 + " " + r + " " + w2);
+      io::println(Str(mode) + " " + w1 + " " + r + " " + w2);
     }
     _ { }
   }
-  match io::open(path, "r") {
+  match io::open(path, io::Mode::Read) {
     f: io::File {
       match f.read() {
         s: Str { io::print(s); }
@@ -106,13 +106,11 @@ fn main() -> int {
   write("io_test.txt");
   read("io_test.txt");
   readMost("io_test.txt");
-  io::println(codeOf(io::open("io_test_missing.txt", "r")));
-  io::println(codeOf(io::open("io_test_nul\0.txt", "w")));
-  io::println(codeOf(io::open("io_test_nul", "r")));
-  io::println(codeOf(io::open("io_test_mode.txt", "w\0x")));
-  io::println(codeOf(io::open("io_test_mode.txt", "r")));
-  update("io_test_update.txt", "w+");
-  update("io_test_update.txt", "r+");
-  update("io_test_update.txt", "a+");
+  io::println(codeOf(io::open("io_test_missing.txt", io::Mode::Read)));
+  io::println(codeOf(io::open("io_test_nul\0.txt", io::Mode::Write)));
+  io::println(codeOf(io::open("io_test_nul", io::Mode::Read)));
+  update("io_test_update.txt", io::Mode::WriteUpdate);
+  update("io_test_update.txt", io::Mode::ReadUpdate);
+  update("io_test_update.txt", io::Mode::AppendUpdate);
   return 0;
 }

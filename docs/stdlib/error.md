@@ -26,7 +26,7 @@ fn main() -> int {
     r: float { io::println(r); }
     e: _ { io::println(err::name(e.code) + ": " + e.message()); }
   }
-  match io::open("/no/such/file", "r") {
+  match io::open("/no/such/file", io::Mode::Read) {
     f: io::File { io::println("opened"); }
     e: _ { io::println(e); }
   }

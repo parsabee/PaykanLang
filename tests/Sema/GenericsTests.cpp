@@ -3181,21 +3181,24 @@ TEST(Generics, AnInstantiationNamedLikeAnotherTemplatesIsOneError) {
       "instantiation '_Heap<int>' of '::collections::_Heap' (type names are "
       "global across imports)\n";
   // Either order: the error at the program's `_Heap<int>`, the request of
-  // the MinPriorityQueue<int> that led to the library's last.
+  // the PriorityQueue<int> that led to the library's last.
   struct Order {
     const char *Body, *Error, *Queue;
   };
-  for (const Order &o : {Order{"  let n = _Heap<int>(1);\n"
-                               "  q = collections::MinPriorityQueue<int>();\n",
-                               "input.pkn:5:11", "input.pkn:6:7"},
-                         Order{"  q = collections::MinPriorityQueue<int>();\n"
-                               "  let n = _Heap<int>(1);\n",
-                               "input.pkn:6:11", "input.pkn:5:7"}}) {
+  for (const Order &o :
+       {Order{
+            "  let n = _Heap<int>(1);\n"
+            "  q = collections::PriorityQueue<int>(collections::Order::Min);\n",
+            "input.pkn:5:11", "input.pkn:6:7"},
+        Order{
+            "  q = collections::PriorityQueue<int>(collections::Order::Min);\n"
+            "  let n = _Heap<int>(1);\n",
+            "input.pkn:6:11", "input.pkn:5:7"}}) {
     std::string expected = o.Error;
     expected += clash;
     expected += notes;
     expected += o.Queue;
-    expected += ": note: in instantiation of 'MinPriorityQueue<int>' "
+    expected += ": note: in instantiation of 'PriorityQueue<int>' "
                 "requested here\n";
     auto r = check(heap + o.Body +
                    "  q.push(n.value, 1);\n"

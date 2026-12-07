@@ -898,7 +898,7 @@ import ::error as err;
 import ::memory as mem;
 
 fn text(path: view Str) -> Str {
-  match io::open(path, "r") {
+  match io::open(path, io::Mode::Read) {
     f: io::File {
       match f.read() {
         s: Str { return move s; }
@@ -938,7 +938,7 @@ fn append(f: inout io::File, s: view Str) { must(f.write(s)); }
 fn main() -> int {
   let a = "PATH_A";
   let b = "PATH_B";
-  match io::open(a, "w") {
+  match io::open(a, io::Mode::Write) {
     w: io::File {
       f = move w;
       must(f.write("scope"));
@@ -949,11 +949,11 @@ fn main() -> int {
   }
   io::println("after scope: " + text(a));
 
-  match io::open(a, "w") {
+  match io::open(a, io::Mode::Write) {
     w: io::File {
       f = move w;
       must(f.write("first"));
-      match io::open(b, "w") {
+      match io::open(b, io::Mode::Write) {
         o: io::File { f = move o; }
         e: _ { return 1; }
       }
@@ -964,7 +964,7 @@ fn main() -> int {
   }
   io::println("then: " + text(b));
 
-  match io::open(a, "w") {
+  match io::open(a, io::Mode::Write) {
     w: io::File {
       let log: mutable = Log(move w, 0);
       log.add("one,");
@@ -998,7 +998,7 @@ async fn fill(f: io::File, s: Str) -> int {
 
 fn main() -> int {
   let a = "PATH_A";
-  match io::open(a, "w") {
+  match io::open(a, io::Mode::Write) {
     w: io::File {
       {
         let box: shared mutable = mem::Box(move w);
@@ -1011,7 +1011,7 @@ fn main() -> int {
     }
     e: _ { return 1; }
   }
-  match io::open(a, "w") {
+  match io::open(a, io::Mode::Write) {
     w: io::File {
       let n = await fill(move w, "task");
       io::println("task " + Str(n) + ": " + text(a));

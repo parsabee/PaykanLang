@@ -9,7 +9,7 @@
 //   import ::io;
 //   import ::error as err;
 //   ...
-//   match io::open("notes.txt", "r") {
+//   match io::open("notes.txt", io::Mode::Read) {
 //     f: io::File { ... f ... }
 //     ! e: err::Status { io::printerrln("cannot open notes.txt: " + e.message()); }
 //   }

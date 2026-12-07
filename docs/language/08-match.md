@@ -953,7 +953,7 @@ counts as definitely assigned.
 success's type and a `!` arm for the error's:
 
 ```pkn
-match io::open("/tmp/data.txt", "r") {
+match io::open("/tmp/data.txt", io::Mode::Read) {
   f: io::File {
     while True {
       match f.readln() {

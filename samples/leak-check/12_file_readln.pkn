@@ -23,7 +23,7 @@ fn scratchPath(args: view Str[], name: Str) -> Str {
 }
 
 fn writeIt(path: view Str) {
-  match io::open(path, "w") {
+  match io::open(path, io::Mode::Write) {
     f: io::File {
       match f.write("line one\n") {
         void { }
@@ -37,7 +37,7 @@ fn writeIt(path: view Str) {
 fn main(args: view Str[]) -> int {
   let path = scratchPath(args, "pkn_leakcheck_readln.txt");
   writeIt(path);
-  match io::open(path, "r") {
+  match io::open(path, io::Mode::Read) {
     f: io::File {
       match f.readln() {
         line: Str { }

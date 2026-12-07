@@ -6,10 +6,10 @@
 // `toString()` to stdout or stderr, `println` and `printerrln` with a
 // newline after it.
 //
-// A File is an open file: `open(path, mode)` opens one with C's `fopen` (the
-// mode "r", "w", "a", ...) and returns it, `-> File ! err::Status`, raising
-// the Status (::error) saying why it could not; `stdin()` is the process's
-// standard input.  A File is a value with one owner: it moves, and the file
+// A File is an open file: `open(path, mode)` opens one with C's `fopen`, in
+// the Mode `mode` (`Mode::Read` for "r", `Mode::Write` for "w", ...), and
+// returns it, `-> File ! err::Status`, raising the Status (::error) saying
+// why it could not; `stdin()` is the process's standard input.  A File is a value with one owner: it moves, and the file
 // is closed where the File is destroyed (its `__deinit__`).  Each of its
 // methods reports what went wrong the same way, by raising a Status: a
 // write makes no value (`-> ! err::Status`), and a read returns the text
@@ -108,12 +108,35 @@ impl File {
   }
 }
 
-/// The file at @p path opened with the `fopen` mode @p mode; it raises the
-/// Status saying why it could not be (`NotFound`, `PermissionDenied`, ...,
-/// with C's text as its message).
-fn open(path: view Str, mode: view Str) -> File ! err::Status {
+/// How `open` opens a file: C's `fopen` mode of each is in its comment.  An
+/// `...Update` mode opens the file to be read and written both.
+enum Mode {
+  Read,         // "r": an existing file, read from its start
+  Write,        // "w": a new file, or an existing one emptied, written
+  Append,       // "a": a new file, or an existing one, written at its end
+  ReadUpdate,   // "r+": Read, and written too
+  WriteUpdate,  // "w+": Write, and read too
+  AppendUpdate, // "a+": Append, and read too
+}
+
+/// The `fopen` mode of @p mode.
+fn _fopenMode(mode: Mode) -> Str {
+  match mode {
+    Read { return "r"; }
+    Write { return "w"; }
+    Append { return "a"; }
+    ReadUpdate { return "r+"; }
+    WriteUpdate { return "w+"; }
+    AppendUpdate { return "a+"; }
+  }
+}
+
+/// The file at @p path opened in @p mode; it raises the Status saying why it
+/// could not be (`NotFound`, `PermissionDenied`, ..., with C's text as its
+/// message).
+fn open(path: view Str, mode: Mode) -> File ! err::Status {
   errno = 0;
-  let handle = _open(path, mode, errno);
+  let handle = _open(path, _fopenMode(mode), errno);
   if handle == 0 {
     raise err::Status(err::codeOf(errno), err::textOf(errno));
   }

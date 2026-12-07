@@ -11,16 +11,14 @@ two
 NotFound
 InvalidArgument
 NotFound
-InvalidArgument
-NotFound
-w+ Ok EndOfFile Ok
+WriteUpdate Ok EndOfFile Ok
 one
 two
-r+ Ok Ok Ok
+ReadUpdate Ok Ok Ok
 one
 def
 two
-a+ Ok EndOfFile Ok
+AppendUpdate Ok EndOfFile Ok
 abc
 def
 one

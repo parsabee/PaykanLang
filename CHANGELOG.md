@@ -905,6 +905,16 @@ samples/concurrency/README.md.
   `cur: mutable = self.buckets[b]`) and the type arguments its arguments determine (`Str(n)` for
   `Str<int>(n)`, `_Node(v, None, t)`).  A sample that shows a spelling keeps it: the typed and
   inferred declarations, the explicit conversions and type arguments, the contextual literals.
+- **Breaking:** `::collections` has one priority queue, `PriorityQueue<T>`, in place of
+  `MinPriorityQueue<T>` and `MaxPriorityQueue<T>`. Its constructor takes the module's new
+  enum `Order`: `Min` pops the element of lowest priority first, `Max` the highest
+  (`collections::PriorityQueue<Str>(collections::Order::Min)`), and `order()` says which.
+  Its other methods are the two queues' (docs/stdlib/collections.md, "`PriorityQueue<T>`").
+- **Breaking:** `io::open` takes its mode as the new enum `io::Mode` in place of C's `fopen`
+  string: `Read`, `Write`, `Append`, `ReadUpdate`, `WriteUpdate` and `AppendUpdate` for
+  `"r"`, `"w"`, `"a"`, `"r+"`, `"w+"` and `"a+"` (`io::open("notes.txt", io::Mode::Read)`).
+  A mode `fopen` does not take, or one holding a NUL byte, can no longer be written, so
+  `open` raises `InvalidArgument` only for a path holding one (docs/stdlib/io.md, "`Mode`").
 
 ### Fixed
 

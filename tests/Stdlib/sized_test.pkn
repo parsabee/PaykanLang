@@ -68,11 +68,11 @@ fn main() -> int {
   io::println(Str(ratio.get()) + " " + Str(ratio.get() == 0.3));
 
   // Priority queues of f16 and unsigned values.
-  halves = collections::MinPriorityQueue<f16>();
+  halves = collections::PriorityQueue<f16>(collections::Order::Min);
   halves.push(0.1, 2);
   halves.push(1024.5, 1);                    // rounds to 1024 (the f16 ulp is 1)
   io::println(Str(halves.pop()) + " " + Str(halves.pop()));
-  bigs = collections::MaxPriorityQueue<unsigned>();
+  bigs = collections::PriorityQueue<unsigned>(collections::Order::Max);
   bigs.push(u, 1);
   bigs.push(5, 2);
   io::println(Str(bigs.pop()) + " " + Str(bigs.pop()));
