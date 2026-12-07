@@ -1259,7 +1259,7 @@ fn main() -> int { return 0; }
         "'Hashable', but its 'view fn hash() -> Str' does not match 'view fn "
         "hash() -> int'",
         "import of module 'lib': the interface says 'Ghost' implements "
-        "'Hashable', but it describes no class or struct 'Ghost'",
+        "'Hashable', but it describes no class, struct or enum 'Ghost'",
         "import of module 'lib': the interface says 'Key' implements 'Named', "
         "which is not a built-in trait an 'impl' block implements",
         "import of module 'lib': the interface says 'Key' implements "

@@ -567,13 +567,21 @@ TEST(Interface, ImplRecordsAreChecked) {
   EXPECT_EQ(rejects({{"", "Hashable", {}, {}}}),
             "DECLS: an IMPL record names no type (at byte 2)");
   // The type of no record, an ENUM record's and a builtin type's: no CLASS
-  // or STRUCT record of the blob.
+  // or STRUCT record of the blob (an ENUM record's type has only a module's
+  // own trait by a record).
   for (const char *type : {"Ghost", "Color", "int"})
     EXPECT_EQ(rejects({{type, "Hashable", {}, {}}}),
               "DECLS: 'impl Hashable for " + std::string(type) +
                   "': the interface describes no class or struct '" + type +
-                  "'")
+                  "'" +
+                  (std::string(type) == "Color"
+                       ? " (an enum implements no built-in trait by a record)"
+                       : ""))
         << type;
+  EXPECT_EQ(rejects({{"Ghost", "Named", good.Module, {}}}),
+            "DECLS: 'impl " + good.Module +
+                "::Named for Ghost': the interface describes no class or "
+                "struct 'Ghost'");
   EXPECT_EQ(rejects({{"Key", "Hashable", {}, {}}, {"Key", "Hashable", {}, {}}}),
             "DECLS: records are not sorted by (tag, name) with unique names "
             "('impl Hashable for Key')");
@@ -632,6 +640,7 @@ TEST(Interface, ImplsOfAModulesTrait) {
   i.Impls.push_back({"Key", "Conv", i.Module, {"int"}});
   i.Impls.push_back({"Key", "Conv", i.Module, {"Str"}});
   i.Impls.push_back({"CK", "Named", "other", {}});
+  i.Impls.push_back({"Color", "Named", i.Module, {}});
   const std::vector<uint8_t> b = writeInterface(i);
   StatusOr<Interface> back = readInterface(b, "geometry::shapes");
   ASSERT_TRUE(back) << back.status().message();
@@ -643,6 +652,7 @@ TEST(Interface, ImplsOfAModulesTrait) {
   const std::string m = i.Module;
   EXPECT_EQ((*back).Impls, (std::vector<ImplRec>{{"CK", "Hashable", {}, {}},
                                                  {"CK", "Named", "other", {}},
+                                                 {"Color", "Named", m, {}},
                                                  {"Key", "Conv", m, {"Str"}},
                                                  {"Key", "Conv", m, {"int"}},
                                                  {"Key", "Hashable", {}, {}},

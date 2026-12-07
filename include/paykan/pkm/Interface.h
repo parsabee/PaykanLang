@@ -175,7 +175,8 @@ struct StructRec {
 /// ModuleInfo::ImplInfo: `impl Trait for TypeName`, a conformance recorded
 /// on the type itself (a subclass has its superclass's).
 struct ImplRec {
-  std::string TypeName; ///< a CLASS or STRUCT record of the blob
+  std::string TypeName; ///< a CLASS or STRUCT record of the blob, or an
+                        ///< ENUM one for a module's own trait
   /// names::isImplBuiltinTrait, or a trait of TraitModule (#147's fields,
   /// appended: `Str traitModule; uleb k; Str args[k]`).
   std::string Trait;

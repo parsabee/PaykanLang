@@ -637,19 +637,20 @@ Sema::ModuleInfo Sema::exportModuleInfo(ast::TranslationUnit *tu,
     mi.Modes = m->getParamModes();
     return mi;
   };
-  // The conformances of @p ty, which the CLASS or STRUCT record @p name
-  // describes, to the built-in traits an `impl` block gives, and to a
-  // module's own traits (this one's, or one another module's interface
-  // gave it), with the trait's module and type arguments.  Called from the
-  // record loops, so an IMPL record always names a record of its blob, and
-  // never for a builtin type (registerBuiltinTraits gave those theirs).
+  // The conformances of @p ty, which the CLASS, STRUCT or ENUM record
+  // @p name describes, to the built-in traits an `impl` block gives (a
+  // class's or a struct's), and to a module's own traits (this one's, or
+  // one another module's interface gave it), with the trait's module and
+  // type arguments.  Called from the record loops, so an IMPL record always
+  // names a record of its blob, and never for a builtin type
+  // (registerBuiltinTraits gave those theirs).
   auto exportImpls = [&](const ast::Type *ty, const std::string &name) {
     auto it = TraitImpls.find(ty);
     if (it == TraitImpls.end())
       return;
     for (const TraitRef &tr : it->second) {
       if (tr.Trait->IsBuiltin) {
-        if (tr.Args.empty() &&
+        if (!ast::isa<ast::EnumType>(ty) && tr.Args.empty() &&
             names::isImplBuiltinTrait(tr.Trait->Decl->getName()))
           info.ExportedImpls.push_back(
               {name, tr.Trait->Decl->getName(), {}, {}});
@@ -770,6 +771,7 @@ Sema::ModuleInfo Sema::exportModuleInfo(ast::TranslationUnit *tu,
         ei.PayloadVariants.push_back(*et->getVariants()[i]);
     }
     info.ExportedEnums.push_back(std::move(ei));
+    exportImpls(et, name);
   }
 
   // Free functions and constructors declared by the module.  Functions the
@@ -1753,9 +1755,11 @@ bool Sema::injectModule(const ModuleInfo &info, const std::string &qualifier,
       ast::Type *ty = Ctx.lookupStructType(ii.TypeName);
       if (!ty)
         ty = Ctx.lookupClassType(ii.TypeName);
+      if (!ty)
+        ty = Ctx.lookupEnumType(ii.TypeName);
       auto t = Traits.find(ii.Trait);
       if (!ty) {
-        error(loc, says + ", but it describes no class or struct '" +
+        error(loc, says + ", but it describes no class, struct or enum '" +
                        ii.TypeName + "'");
         ok = false;
         continue;

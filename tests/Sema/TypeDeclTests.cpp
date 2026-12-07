@@ -1327,8 +1327,8 @@ fn main() -> int { return 0; }
 // A claim of another module's generic `type` is checked at each use, the
 // module's own traits too: the trait is the module's, whatever this file
 // names, and what implements it is what the module's interface says (its
-// classes and structs, an instance of its templates by their blocks, and a
-// subclass of one of them here).  The verdicts are those of the program
+// classes, structs and enums, an instance of its templates by their blocks
+// or an enum's `is` list, and a subclass of one of them here).  The verdicts are those of the program
 // declaring the same in one file.
 TEST(TypeDecl, AClaimOfAModulesTrait) {
   const char *lib = R"(trait Named { view fn name() -> Str; }
@@ -1347,6 +1347,11 @@ type B2<T> = Bx2<T> is Named;
 type CI<T> = T is Conv<int>;
 type CT<T> = T is Conv<T>;
 fn mk() -> Box<int> => Box<int>(1);
+trait Tag;
+enum Color is Tag { Red, Green }
+enum Hue { Dark, Light }
+enum Opt<T> is Tag { Some(v: T), Nothing }
+type TT<T> = T is Tag;
 )";
   expectOk(semaCheckBeside({{"lib.pkn", lib}}, R"(import lib;
 trait Named { view fn other() -> int; }
@@ -1360,6 +1365,8 @@ fn main() -> int {
   let n: lib::Id<lib::Box<Str>> = lib::Box<Str>("b");
   let h: lib::B2<int> = lib::Bx2<int>(1);
   let c: lib::CI<lib::Cat> = lib::Cat(4);
+  let e: lib::TT<lib::Color> = lib::Color::Green;
+  let o: lib::TT<lib::Opt<Pup>> = lib::Opt<Pup>::Nothing;
   return c.n - 4;
 }
 )"));
@@ -1369,6 +1376,7 @@ fn main() -> int {
   let c: lib::CT<lib::Cat> = lib::Cat(2);
   let d: lib::CI<lib::Dog> = lib::Dog();
   let e: lib::B2<(int) -> int> = lib::Bx2<(int) -> int>(fn(x: int) => x);
+  let f: lib::TT<lib::Hue> = lib::Hue::Dark;
   return 0;
 }
 )";
@@ -1380,7 +1388,8 @@ fn main() -> int {
       ":6:3: error: class 'Cat' is not 'lib::Conv<Cat>' (claimed by type 'CT')",
       ":7:3: error: class 'Dog' is not 'lib::Conv<int>' (claimed by type 'CI')",
       std::string(":8:3: error: class 'Bx2<(int) -> int>' is not ") +
-          "'lib::Named' (claimed by type 'B2')"};
+          "'lib::Named' (claimed by type 'B2')",
+      ":9:3: error: enum 'Hue' is not 'lib::Tag' (claimed by type 'TT')"};
   EXPECT_EQ(diagnosticLines(r), expected) << r.Diagnostics;
   // In one file: the same verdicts, the trait spelled without a qualifier.
   std::string local = std::string(lib) + "class Own;\n" + uses;

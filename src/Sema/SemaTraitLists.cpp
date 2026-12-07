@@ -413,11 +413,20 @@ bool Sema::checkEnumTraits(const ast::EnumDecl *ed, ast::EnumType *et,
     // (checkEnumTraitNames).
     if (repeated[i] || BadEnumEntries.count(entry))
       continue;
-    // Another module's own trait, which no importer resolves (#147), as
-    // checkTraitImpl leaves an imported template's block.
-    if (CurrentOrigin && !namesBuiltinTrait(entry))
-      continue;
     const ast::SourceLocation loc = entry->getLocation();
+    // Another module's own trait (an instance of its template made here),
+    // which the module checked and no importer can name (#469): the
+    // conformance is recorded by the trait's module, as checkTraitImpl
+    // records an imported template's block, so that a claim of the
+    // module's generic `type` finds it (checkTypeClaim).
+    if (CurrentOrigin && !namesBuiltinTrait(entry)) {
+      if (auto tr = resolveTraitRef(
+              entry, subst, loc, nullptr, nullptr,
+              moduleTrait(CurrentOrigin->Module, traitAnnotationName(entry)));
+          tr && !traitImplOwner(et, *tr))
+        TraitImpls[et].push_back(*tr);
+      continue;
+    }
     auto tr = resolveTraitRef(entry, subst, loc);
     if (!tr) {
       ok = false;

@@ -2143,8 +2143,9 @@ TEST(Pkm, AConstructorThroughAForm) {
 // A claim of a module's generic `type` that names the module's own trait
 // is checked at each use, from the source, the cache entry and a prebuilt
 // file: the module's interface says which of its types implement its
-// traits (IMPL records with the trait's module), and an instance of its
-// template made here implements one by the template's block.
+// traits (IMPL records with the trait's module, an enum's too), and an
+// instance of its template made here implements one by the template's
+// block or, for an enum, its `is` list.
 TEST(Pkm, AClaimOfAModulesTrait) {
   REQUIRE_BACKEND();
   auto dir =
@@ -2161,7 +2162,14 @@ TEST(Pkm, AClaimOfAModulesTrait) {
             "  view fn name() -> Str { return \"box\"; } }\n"
             "type Id<T> = T is Named;\n"
             "type B<T> = Box<T> is Named;\n"
-            "type CI<T> = T is Conv<int>;\n");
+            "type CI<T> = T is Conv<int>;\n"
+            "trait Tag;\n"
+            "enum Color is Tag { Red, Green }\n"
+            "enum Hue { Dark, Light }\n"
+            "enum Opt<T> is Tag { Some(v: T), Nothing }\n"
+            "type TT<T> = T is Tag;\n"
+            "fn local() -> int { let o: TT<Opt<int>> = Opt<int>::Nothing; "
+            "return 1; }\n");
   writeFile(dir / "main.pkn",
             "import ::io;\nimport m;\n"
             "class Pup extn m::Dog;\n"
@@ -2170,6 +2178,9 @@ TEST(Pkm, AClaimOfAModulesTrait) {
             "fn main() -> int {\n"
             "  let p: m::Id<Pup> = Pup();\n"
             "  let c: m::CI<m::Cat> = m::Cat(4);\n"
+            "  let e: m::TT<m::Color> = m::Color::Green;\n"
+            "  let o: m::TT<m::Opt<int>> = m::Opt<int>::Nothing;\n"
+            "  let q: m::TT<m::Opt<Pup>> = m::Opt<Pup>::Nothing;\n"
             "  io::println(show(m::Dog(), m::Box<Str>(\"x\")) + \" \" + "
             "p.name() + \" \" + Str(c.conv()));\n"
             "  return 0;\n}\n");
@@ -2179,6 +2190,7 @@ TEST(Pkm, AClaimOfAModulesTrait) {
                              "  let a: m::Id<Own> = Own();\n"
                              "  let b: m::CI<m::Dog> = m::Dog();\n"
                              "  let c: m::B<int>? = None;\n"
+                             "  let h: m::TT<m::Hue> = m::Hue::Dark;\n"
                              "  return 0;\n}\n");
   auto paykan = [&](const std::string &args) {
     return run("cd " + dir.string() + " && " + paykanCmd() + " " + args);
@@ -2194,7 +2206,9 @@ TEST(Pkm, AClaimOfAModulesTrait) {
          {"bad.pkn:4:3: error: class 'Own' is not 'm::Named' (claimed by "
           "type 'Id')",
           "bad.pkn:5:3: error: class 'Dog' is not 'm::Conv<int>' (claimed by "
-          "type 'CI')"})
+          "type 'CI')",
+          "bad.pkn:7:3: error: enum 'Hue' is not 'm::Tag' (claimed by type "
+          "'TT')"})
       EXPECT_TRUE(contains(bad.out, e)) << e << "\n" << bad.out;
     EXPECT_FALSE(contains(bad.out, "bad.pkn:6:")) << bad.out;
   };
@@ -2212,7 +2226,8 @@ TEST(Pkm, AClaimOfAModulesTrait) {
       << prebuilt.out;
   check("from the prebuilt file");
   auto dump = paykan("pkm dump --section=iface m.pkm");
-  for (const char *t : {"impl m::Named for Dog", "impl m::Conv<int> for Cat"})
+  for (const char *t : {"impl m::Named for Dog", "impl m::Conv<int> for Cat",
+                        "impl m::Tag for Color", "impl m::Tag for Opt<int>"})
     EXPECT_TRUE(contains(dump.out, t)) << t << "\n" << dump.out;
   fs::remove_all(dir);
 }

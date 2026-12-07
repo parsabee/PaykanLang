@@ -718,18 +718,25 @@ Status Reader::readDecls(Interface &out) {
     return s;
   if (!order)
     return order;
-  // An IMPL names a type this blob describes; STRUCT (9) records follow
-  // the IMPL (4) records, so this is checked once all are read.
-  std::set<std::string> types;
+  // An IMPL names a type this blob describes (an enum only for a module's
+  // own trait); STRUCT (9) records follow the IMPL (4) records, so this is
+  // checked once all are read.
+  std::set<std::string> types, enums;
   for (const ClassRec &c : out.Classes)
     types.insert(c.Name);
   for (const StructRec &st : out.Structs)
     types.insert(st.Name);
+  for (const EnumRec &e : out.Enums)
+    enums.insert(e.Name);
   for (const ImplRec &i : out.Impls)
-    if (!types.count(i.TypeName))
+    if (!types.count(i.TypeName) &&
+        (i.TraitModule.empty() || !enums.count(i.TypeName)))
       return fail("DECLS: '" + implShown(i) +
                   "': the interface describes no class or struct '" +
-                  i.TypeName + "'");
+                  i.TypeName + "'" +
+                  (enums.count(i.TypeName)
+                       ? " (an enum implements no built-in trait by a record)"
+                       : ""));
   return Status::ok();
 }
 

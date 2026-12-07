@@ -472,7 +472,9 @@ records it had before.  A conformance to a module's own trait (an `impl
 Named for Dog` block or a `class Dog is Named` entry) appends #147's `Str
 traitModule; uleb k; Str args[k]`: the trait's canonical module and its
 type arguments, spelled as types are; a record without them names a
-built-in trait with no arguments.  Such a record is sorted after the
+built-in trait with no arguments.  Only such a record may name a type of
+an `ENUM` record (an `enum Color is Tag` entry: an enum implements no
+built-in trait by a record).  Such a record is sorted after the
 built-in one of its type and trait name by its module and arguments, and
 copied by every module that describes the type, as the built-in ones are.
 An importer records the conformance to that module's trait (a
