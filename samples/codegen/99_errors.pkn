@@ -46,7 +46,7 @@ impl ReadOnly {
   view fn message() -> Str { return "read-only"; }
 }
 
-type ParseErrors = BadNumber | OutOfRange;
+errors ParseErrors = BadNumber | OutOfRange;
 
 fn lookup(key: view Str, text: Str) -> Str ! Missing {
   if key != "port" { raise Missing(key.clone()); }

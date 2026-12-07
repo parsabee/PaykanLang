@@ -447,26 +447,6 @@ static std::string exportedSpelling(ast::Type *ty) {
   return ast::typeName(ty);
 }
 
-/// @p ty, a result read from an exported name, with the qualifier its value
-/// holds (`Fallible(shared Node, Status)`) taken off into @p form, as Sema
-/// resolves a result written `shared Node ! Status`: its place takes the
-/// form.  @p ty itself for any other type.
-static ast::Type *liftValueForm(ast::ASTContext &ctx, ast::Type *ty,
-                                ast::Qualifier &form) {
-  auto *rt = ast::dyn_cast<ast::FallibleType>(ty);
-  if (!rt)
-    return ty;
-  ast::Type *success = rt->getSuccessType();
-  auto *qt = ast::dyn_cast<ast::QualifiedType>(success);
-  const bool held = qt && !qt->getQualifier().isUnique();
-  if (held)
-    form = qt->getQualifier().form();
-  ast::Type *value =
-      held ? qt->getInnerType() : liftValueForm(ctx, success, form);
-  return value == success ? ty
-                          : ctx.getFallibleType(value, rt->getErrorTypes());
-}
-
 static std::string exportedTypeName(ast::Qualifier q, ast::Type *ty) {
   std::string name = exportedSpelling(ty);
   if (q.isUnique())
@@ -514,8 +494,6 @@ static void sortModuleInfo(Sema::ModuleInfo &info) {
   std::sort(info.ExportedFunctions.begin(), info.ExportedFunctions.end(),
             [](const auto &a, const auto &b) { return a.Name < b.Name; });
   std::sort(info.ExportedErrorSets.begin(), info.ExportedErrorSets.end(),
-            [](const auto &a, const auto &b) { return a.Name < b.Name; });
-  std::sort(info.ExportedTypes.begin(), info.ExportedTypes.end(),
             [](const auto &a, const auto &b) { return a.Name < b.Name; });
   // The conformances come from TraitImpls, keyed by pointer: sorted, their
   // order is deterministic.
@@ -783,10 +761,9 @@ Sema::ModuleInfo Sema::exportModuleInfo(ast::TranslationUnit *tu,
   }
   // The module's named error sets, as their members (a set that failed
   // stopped the module already).
-  for (ast::TypeDecl *es : tu->getTypeDecls()) {
+  for (ast::ErrorSetDecl *es : tu->getErrorSetDecls()) {
     auto found = ErrorSets.find(es->getName());
-    if (!es->isErrorSet() || found == ErrorSets.end() ||
-        found->second.Decl != es ||
+    if (found == ErrorSets.end() ||
         found->second.St != ErrorSetInfo::State::Done)
       continue;
     const ErrorSetInfo *set = &found->second;
@@ -795,20 +772,6 @@ Sema::ModuleInfo Sema::exportModuleInfo(ast::TranslationUnit *tu,
     for (ast::Type *m : set->Members)
       ex.Members.push_back(exportedSpelling(m));
     info.ExportedErrorSets.push_back(std::move(ex));
-  }
-  // Its `type` declarations that are not generic, as their definitions,
-  // with the form one holds its object in (`shared Node`; a generic one is
-  // a template, exportTemplates).
-  for (ast::TypeDecl *td : tu->getTypeDecls()) {
-    auto found = TypeAliases.find(td->getName());
-    if (td->isGeneric() || found == TypeAliases.end() ||
-        found->second.Decl != td ||
-        found->second.St != TypeAliasInfo::State::Done ||
-        !found->second.Canonical)
-      continue;
-    info.ExportedTypes.push_back(
-        {td->getName(),
-         exportedTypeName(found->second.Top.form(), found->second.Canonical)});
   }
   sortModuleInfo(info);
   return info;
@@ -889,11 +852,8 @@ pkm::Interface Sema::toInterface(const ModuleInfo &info) {
                            ei.PayloadVariants});
   for (auto &ii : info.ExportedImpls)
     iface.Impls.push_back({ii.TypeName, ii.Trait});
-  // A TYPE record each: a definition, or a named set's members.
   for (auto &es : info.ExportedErrorSets)
-    iface.Types.push_back({es.Name, es.Members});
-  for (auto &te : info.ExportedTypes)
-    iface.Types.push_back({te.Name, {te.Definition}});
+    iface.ErrorSets.push_back({es.Name, es.Members});
   return iface;
 }
 
@@ -934,12 +894,8 @@ Sema::ModuleInfo Sema::fromInterface(const pkm::Interface &iface) {
                                   er.OriginModule, er.PayloadVariants});
   for (auto &ir : iface.Impls)
     info.ExportedImpls.push_back({ir.TypeName, ir.Trait});
-  // Two members or more are a named set's (`type E = A | B;`).
-  for (auto &tr : iface.Types)
-    if (tr.Members.size() > 1)
-      info.ExportedErrorSets.push_back({tr.Name, tr.Members});
-    else
-      info.ExportedTypes.push_back({tr.Name, tr.Members.front()});
+  for (auto &er : iface.ErrorSets)
+    info.ExportedErrorSets.push_back({er.Name, er.Members});
   sortModuleInfo(info);
   return info;
 }
@@ -1078,13 +1034,10 @@ Status Sema::checkInterfaceTypes(const pkm::Interface &iface) {
                              f.ReturnTypeName, f.ParamTypeNames);
         !s)
       return s;
-  for (const pkm::TypeRec &t : iface.Types)
-    for (const std::string &m : t.Members)
+  for (const pkm::ErrorsRec &e : iface.ErrorSets)
+    for (const std::string &m : e.Members)
       if (unknown(m))
-        return unknownType(t.Members.size() > 1
-                               ? "a member of error set '" + t.Name + "'"
-                               : "the definition of type '" + t.Name + "'",
-                           m);
+        return unknownType("a member of error set '" + e.Name + "'", m);
   return Status::ok();
 }
 
@@ -1856,32 +1809,6 @@ bool Sema::injectModule(const ModuleInfo &info, const std::string &qualifier,
       set.Members = Ctx.canonicalMembers(members);
     }
   }
-  // Its `type` declarations, likewise: each the type it names.
-  for (const auto &te : info.ExportedTypes) {
-    if (!ok || (!hiddenInject && names::isModulePrivateName(te.Name)))
-      continue;
-    ast::Qualifier form;
-    ast::Type *ty = resolveExportedType(Ctx, te.Definition, &form);
-    // A result's form is spelled before it, on its value (`shared Node !
-    // Status`); the `type`'s places take it, as the module's own do.
-    if (ty && form.isUnique() && ast::isa<ast::FallibleType>(ty)) {
-      std::string rest;
-      form = splitExportedQualifier(te.Definition, rest).form();
-      ty = liftValueForm(Ctx, ty, form);
-    }
-    if (!ty) {
-      error(loc, "module '" + moduleName + "': the definition of type '" +
-                     te.Name + "' has unknown type '" + te.Definition + "'");
-      ok = false;
-      break;
-    }
-    for (const std::string &q : {qualifier, fullModulePath}) {
-      TypeAliasInfo &alias = TypeAliases[q + names::kQualSep + te.Name];
-      alias.St = TypeAliasInfo::State::Done;
-      alias.Canonical = ty;
-      alias.Top = form.form();
-    }
-  }
   for (auto &fi : info.ExportedFunctions) {
     if (!hiddenInject && isModuleOwnName(fi.Name))
       continue; // the module's own: a private function or type's constructor
@@ -2068,17 +1995,9 @@ Sema::exportTemplates(ast::TranslationUnit *tu, const std::string &canonical) {
     if (!fns.empty())
       members.emplace_back(im, std::move(fns));
   }
-  const bool genericTypes =
-      std::any_of(tu->getTypeDecls().begin(), tu->getTypeDecls().end(),
-                  [&](const ast::TypeDecl *td) {
-                    auto it = TypeAliases.find(td->getName());
-                    return td->isGeneric() && it != TypeAliases.end() &&
-                           it->second.Decl == td &&
-                           it->second.St == TypeAliasInfo::State::Done;
-                  });
   if (tu->getGenericClassDecls().empty() && tu->getGenericFuncDecls().empty() &&
       tu->getGenericStructDecls().empty() &&
-      tu->getGenericEnumDecls().empty() && members.empty() && !genericTypes)
+      tu->getGenericEnumDecls().empty() && members.empty())
     return nullptr;
   // What the module declares, by the names its bodies use for them.
   StringSet types, generics, callees;
@@ -2092,10 +2011,9 @@ Sema::exportTemplates(ast::TranslationUnit *tu, const std::string &canonical) {
   }
   for (auto *ed : tu->getEnumDecls())
     types.insert(ed->getName());
-  // A `type` is named as a type (`-> int ! FileErrors`, `Fd`), a generic
-  // one as a template (`Pair<int>`).
-  for (auto *td : tu->getTypeDecls())
-    (td->isGeneric() ? generics : types).insert(td->getName());
+  // A named error set is named as a type (`-> int ! FileErrors`).
+  for (auto *es : tu->getErrorSetDecls())
+    types.insert(es->getName());
   for (auto *cd : tu->getGenericClassDecls()) {
     generics.insert(cd->getName());
     callees.insert(cd->getName());
@@ -2200,31 +2118,6 @@ Sema::exportTemplates(ast::TranslationUnit *tu, const std::string &canonical) {
   for (auto *ed : tu->getGenericEnumDecls())
     if (EnumTemplates.count(ed->getName()))
       mt->Enums.push_back(cloner.cloneTemplate(ed));
-  for (auto *td : tu->getTypeDecls()) {
-    auto it = TypeAliases.find(td->getName());
-    if (!td->isGeneric() || it == TypeAliases.end() || it->second.Decl != td ||
-        it->second.St != TypeAliasInfo::State::Done)
-      continue;
-    std::vector<ast::Type *> defs;
-    for (ast::Type *m : td->getMembers())
-      defs.push_back(cloner.cloneType(m));
-    ast::TypeParamBounds bounds;
-    for (const auto &bs : td->getTypeParamBounds()) {
-      std::vector<ast::Type *> copies;
-      copies.reserve(bs.size());
-      for (ast::Type *b : bs)
-        copies.push_back(cloner.cloneType(b));
-      bounds.push_back(std::move(copies));
-    }
-    std::vector<ast::Type *> traits;
-    for (ast::Type *t : td->getTraits())
-      traits.push_back(cloner.cloneType(t));
-    auto *copy = Ctx.make<ast::TypeDecl>(td->getLocation(), td->getName(),
-                                         td->getTypeParams(), std::move(defs));
-    copy->setTypeParamBounds(std::move(bounds));
-    copy->setTraits(std::move(traits));
-    mt->Types.push_back(copy);
-  }
   for (const auto &[im, fns] : members) {
     std::vector<ast::FuncDecl *> copies;
     for (ast::FuncDecl *fn : fns)
@@ -2268,7 +2161,7 @@ std::vector<uint8_t> Sema::encodeTemplates(const ModuleTemplates &mt,
   }
   ast::TranslationUnit unit(ast::SourceLocation(), {}, {}, {}, {}, mt.Classes,
                             mt.Functions, std::move(impls), {}, {}, mt.Structs,
-                            mt.Enums, mt.Types);
+                            mt.Enums);
   std::ostringstream os;
   if (!ast::interchange::write(unit, os, error))
     return {};
@@ -2291,7 +2184,8 @@ Sema::decodeTemplates(std::span<const uint8_t> bytes,
     return Status::error("TMPL: the bodies do not read: " + err.str());
   if (!tu->getImports().empty() || !tu->getClassDecls().empty() ||
       !tu->getFuncDecls().empty() || !tu->getEnumDecls().empty() ||
-      !tu->getTraitDecls().empty() || !tu->getStructDecls().empty())
+      !tu->getTraitDecls().empty() || !tu->getStructDecls().empty() ||
+      !tu->getErrorSetDecls().empty())
     return Status::error("TMPL: the bodies hold more than templates");
   auto mt = std::make_shared<ModuleTemplates>();
   mt->Module = canonical;
@@ -2302,11 +2196,6 @@ Sema::decodeTemplates(std::span<const uint8_t> bytes,
   mt->Functions = tu->getGenericFuncDecls();
   mt->Structs = tu->getGenericStructDecls();
   mt->Enums = tu->getGenericEnumDecls();
-  for (ast::TypeDecl *td : tu->getTypeDecls()) {
-    if (!td->isGeneric()) // an IFACE TYPE record
-      return Status::error("TMPL: the bodies hold more than templates");
-    mt->Types.push_back(td);
-  }
   const auto &impls = tu->getImplDecls();
   if (impls.size() != t->Impls.size())
     return Status::error("TMPL: " + std::to_string(impls.size()) +
@@ -2400,18 +2289,7 @@ bool Sema::injectTemplates(const ModuleInfo &info, const std::string &qualifier,
     for (auto *ed : mt.Enums)
       if (hidden || !names::isModulePrivateName(ed->getName()))
         EnumTemplates[q + names::kQualSep + ed->getName()] = ed;
-    // A generic `type`, checked in its module: its definition names what
-    // it names under the hidden qualifiers.
-    for (auto *td : mt.Types)
-      if (hidden || !names::isModulePrivateName(td->getName())) {
-        TypeAliasInfo &alias = TypeAliases[q + names::kQualSep + td->getName()];
-        alias.Decl = td;
-        alias.Origin = &mt;
-        alias.St = TypeAliasInfo::State::Done;
-      }
   }
-  for (auto *td : mt.Types)
-    ForeignTemplates[td] = &mt;
   for (auto *cd : mt.Classes)
     ForeignTemplates[cd] = &mt;
   for (auto *sd : mt.Structs)

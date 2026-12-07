@@ -698,9 +698,7 @@ match o {
 
 `Box<int>` is a real class: it has fields, virtual methods, a constructor and
 a destructor, and it takes part in `match`, `==`/`equals`, arrays and module
-export exactly like a hand-written class. A long instance is named once with a
-`type`: `type Ints = Box<int>;`, or `type Boxed<T> = Box<Box<T>>;` for a family
-of them ([Types](21-types.md)).
+export exactly like a hand-written class.
 
 ## Inference
 

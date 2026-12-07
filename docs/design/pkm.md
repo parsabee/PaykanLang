@@ -441,21 +441,12 @@ A result (docs/language/20-errors.md) is spelled in a signature as
 order, `! A` for one with no value, an error set's value `A | B`, and
 parentheses where a suffix follows one (`(int ! A)?`, `(int ! A) ! B`); a
 function type's result is not parenthesised (`(Str) -> int ! A`).  A named
-error set, `type FileErrors = NotFound | Denied;`, is a `TYPE` record with
-two members or more (below), which an importer registers under the
-module's qualifiers, and which a template body that names the set (by the
-hidden qualifier, §4.2) finds there.  A class or struct implementing
-`Raisable` has an `IMPL` record with that trait.  Both are new in 0.4.0,
-versioned by the release (§11): nothing is bumped.
-
-A `type` declaration (docs/language/21-types.md) that is not generic is a
-`TYPE` record (tag 11, after the `STRUCT` records): its name and its
-definition, spelled as types are, or a named error set's members, which an
-importer registers under the module's qualifiers.  A private one is written too, for the module's own
-template bodies, which name it by the hidden qualifier.  A generic `type`
-is a template: its declaration is a `(type ...)` in the `TMPL` section's
-bodies (§4), with its definition as written, and an importer expands it at
-each use.  New in 0.4.0.
+error set is an `ERRORS` record (tag 10, after the `STRUCT` records): its
+name and its members, which an importer registers under the module's
+qualifiers, and which a template body that names the set (by the hidden
+qualifier, §4.2) finds there.  A class or struct implementing `Raisable`
+has an `IMPL` record with that trait.  Both are new in 0.4.0, versioned by
+the release (§11): nothing is bumped.
 
 An `IMPL` record (tag 4), a type's conformance to a trait, is written in a
 prototype form, `Str for; Str trait`: `for` is a type the blob describes
@@ -546,8 +537,7 @@ Records, sorted by `(tag, name)`:
 | 7 | `TEMPLATE_CLASS` | `Str name; Vis (0/3); Attrs; TypeParams; u8 tflags (bit0 ERASABLE, §4.5); Ty super (concrete); fields[] { Str name; Vis; Ty }; methods[] { Str name; Vis; MFlags; Sig }; u8 has_init; Sig init; Tmpl body` |
 | 8 | `TEMPLATE_FUNC` | `Str name; Vis; Attrs; TypeParams; u8 tflags; Sig; Tmpl body` |
 | 9 | `STRUCT` | `Str name; Vis; Attrs; Ty self;` fields in declaration order `fields[] { Str name; Vis; Ty; Attrs }`; `methods[] { Str name; Vis; MFlags; Sig }` (`__init__` and the `impl` block's methods, statically dispatched: a struct has no vtable); the constructor is a `FUNC` record of the struct's name (docs/language/11-structs.md) |
-| 10 | (none) | not written: tag 10 is not used |
-| 11 | `TYPE` | `Str name; uleb n; Str members[n]`: a `type` declaration that is not generic. With one member (`type Fd = int;`, docs/language/21-types.md), the definition spelled as types are, a form at its top included (`type SN = shared Node`); with two or more, a named error set (`type FileErrors = NotFound \| Denied;`, docs/language/20-errors.md), its members expanded and in canonical order, spelled as types are, each named once. New in 0.4.0 |
+| 10 | `ERRORS` | `Str name; uleb n; Str members[n]`: a named error set (`errors FileErrors = NotFound \| Denied;`, docs/language/20-errors.md), its members expanded and in canonical order, spelled as types are; every member named once. New in 0.4.0 |
 
 `Str`, `Obj`, arrays, tuples and optionals are never written: every context bootstraps them. Static fields in generic classes
 are rejected at definition (#170), so templates carry none.

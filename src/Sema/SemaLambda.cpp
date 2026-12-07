@@ -242,7 +242,7 @@ ast::Type *Sema::checkLambda(ast::LambdaExpr *node) {
     // callers may lend any form, which its body must not keep a copy of.
     if (ast::Qualifier q = takeQualifier(); !q.isUnique()) {
       if (!checkBorrowQualifier(q, p.Mode, "parameter '" + p.getName() + "'",
-                                p.Loc, pty))
+                                p.Loc))
         ok = false;
       p.Qual = p.Mode != ast::ParamMode::Value && q.FromArgument
                    ? ast::Qualifier{}

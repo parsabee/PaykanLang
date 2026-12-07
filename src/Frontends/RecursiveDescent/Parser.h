@@ -190,18 +190,10 @@ private:
   ast::EnumDecl *parseEnumDecl();
   ast::ImplDecl *parseImplDecl();
   ast::TraitDecl *parseTraitDecl();
-  /// `type Name = T;`, `type Name<T is A> = T;` (at `type`, a word of the
-  /// top level only, where a declaration starts).
-  ast::TypeDecl *parseTypeDecl();
-  /// A `type` declaration's definition, its members joined with `|` (one
-  /// for a plain type, two or more for an error set), into @p out; @p name
-  /// is the declaration's, for the advice.
-  /// @p head is the declaration's name and type parameters as written,
-  /// for advice; @p generic whether it has type parameters.
-  bool parseTypeMembers(const std::string &name, const std::string &head,
-                        bool generic, std::vector<ast::Type *> &out);
-  /// At `type IDENT`: a `type` declaration starts here.
-  bool atTypeDecl();
+  /// `errors Name = A | B;` (at `errors`, the top level's only).
+  ast::ErrorSetDecl *parseErrorsDecl();
+  /// At `errors IDENT =`: an `errors` declaration starts here.
+  bool atErrorsDecl();
   /// At the word `is`: in a type declaration's header it starts the list
   /// of the traits the type declares (`class B extn A is Named { ... }`),
   /// and after a type parameter's name its bounds (`<T is Named>`).  It is

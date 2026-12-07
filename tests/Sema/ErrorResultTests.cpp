@@ -66,7 +66,7 @@ void expectErrors(const SemaResult &r,
 
 TEST(ErrorResult, SetsAreCanonical) {
   // `A | B` and `B | A` are one type; a named set is its members.
-  expectOk(check(R"pkn(type FE = B | A;
+  expectOk(check(R"pkn(errors FE = B | A;
 fn one() -> int ! A | B { return 1; }
 fn two() -> int ! B | A { return one(); }
 fn three() -> int ! FE { return two(); }
@@ -77,11 +77,11 @@ fn main() -> int { return 0; }
 
 TEST(ErrorResult, SetMembersAreChecked) {
   expectErrors(check(R"pkn(class Q;
-type Z = A | A;
-type W = A | Str;
-type X = A | X;
-type V = Base | Sub;
-type U = A | Base | Sub;
+errors Z = A | A;
+errors W = A | Str;
+errors X = A | X;
+errors V = Base | Sub;
+errors U = A | Base | Sub;
 fn g() -> int ! A | A { return 1; }
 fn h() -> int ! Str { return 1; }
 fn k() -> int ! Q { return 1; }
@@ -90,7 +90,7 @@ fn main() -> int { return 0; }
 )pkn"),
                {"'A' is named twice in error set 'Z'",
                 "'Str' in error set 'W' does not implement trait 'Raisable'",
-                "'X' names itself: a 'type' is its definition",
+                "error set 'X' names itself",
                 "'Sub' and 'Base' are both in error set 'V', and 'Sub' is a "
                 "subclass of 'Base': 'Base' carries it, and a 'Sub' arm "
                 "matches it",
@@ -150,7 +150,7 @@ fn main() -> int {
 }
 
 TEST(ErrorResult, NamedSetsAreNotTraitsOrConstructors) {
-  expectErrors(check(R"pkn(type FE = A | B;
+  expectErrors(check(R"pkn(errors FE = A | B;
 fn g<T is FE>(x: T) -> int { return 0; }
 fn main() -> int { let x = FE(); return 0; }
 )pkn"),
@@ -175,7 +175,7 @@ fn main() -> int {
 TEST(ErrorResult, ResultsAreValues) {
   expectOk(check(R"pkn(import ::collections as cl;
 import ::memory as mem;
-type FE = A | B;
+errors FE = A | B;
 struct Cd { n: int; }
 impl Cd { view fn message() -> Str { return "c"; } }
 impl Raisable for Cd;
@@ -257,7 +257,7 @@ TEST(ErrorResult, ResultsCompareWithTheirOwnType) {
   // nested and optional results, `! E`, and forms that differ.
   expectOk(check(R"pkn(import ::collections as cl;
 class K;
-type AB = A | B;
+errors AB = A | B;
 struct H { r: int ! A; }
 fn ks() -> K ! A { return K(); }
 fn nest() -> (int ! B) ! A { return fb(); }
@@ -286,8 +286,8 @@ fn main() -> int {
 )pkn"));
   // Both sides have the same type: nothing converts into a result or into
   // a wider set, and a result has no order.
-  expectErrors(check(R"pkn(type AB = A | B;
-type AC = A | C;
+  expectErrors(check(R"pkn(errors AB = A | B;
+errors AC = A | C;
 struct S { n: int; }
 impl S { view fn message() -> Str { return "S"; } }
 impl Raisable for S;
@@ -354,7 +354,7 @@ fn main() -> int {
                 "cannot compare '! A' with None: only an optional is ever "
                 "None"});
   // The advice, applied, compiles.
-  expectOk(check(R"pkn(type AB = A | B;
+  expectOk(check(R"pkn(errors AB = A | B;
 struct S { n: int; }
 impl S { view fn message() -> Str { return "S"; } }
 impl Raisable for S;
@@ -390,8 +390,8 @@ TEST(ErrorResult, ComparisonAdviceTakesValuesOnlyWhereTheyCompare) {
   const char *decls = R"pkn(struct S { n: int; }
 impl S { view fn message() -> Str { return "S"; } }
 impl Raisable for S;
-type AB = A | B;
-type AC = A | C;
+errors AB = A | B;
+errors AC = A | C;
 fn fs() -> Str ! A { return "x"; }
 fn ff() -> float ! A { return 1.0; }
 fn fu() -> u8 ! A { return 1; }
@@ -518,10 +518,10 @@ TEST(ErrorResult, AStructCannotHoldItselfThroughAResult) {
            "struct Bad { inner: int ! Bad; }\n",
            "struct Bad { n: int; inner: (int ! Bad)?; }\n",
            "struct Bad { n: int; t: (int, Str ! Bad); }\n",
-           "struct Bad { n: int; r: ! S1; }\ntype S1 = A | S2;\ntype S2 "
+           "struct Bad { n: int; r: ! S1; }\nerrors S1 = A | S2;\nerrors S2 "
            "= Bad | B;\n",
            "struct Bad { n: int; s: SetHold; }\nstruct SetHold { e: ES; "
-           "}\ntype ES = Bad | A;\n",
+           "}\nerrors ES = Bad | A;\n",
        }) {
     const std::string src = std::string(program) +
                             "impl Bad { view fn message() -> Str { return "
@@ -580,7 +580,7 @@ TEST(ErrorResult, AnErrorReturnedIntoAResultIsAdvisedToRaise) {
   // An error of the function's result leaves only by `raise`: a `return`
   // of one is advised the `raise`, for a function, a method, a lambda and
   // a `=>` body, a member of a set and a subclass of one.
-  expectErrors(check(R"pkn(type AB = A | B;
+  expectErrors(check(R"pkn(errors AB = A | B;
 class K {
   n: int;
   view fn m() -> int ! A => A();
@@ -645,7 +645,7 @@ fn main() -> int { return 0; }
                 "write the lambda with a block, 'fn() -> ! A { raise A(); "
                 "}'"});
   // Applied literally, each advice compiles.
-  expectOk(check(R"pkn(type AB = A | B;
+  expectOk(check(R"pkn(errors AB = A | B;
 class K {
   n: int;
   view fn m() -> int ! A { raise A(); }
@@ -682,7 +682,7 @@ fn main() -> int { return 0; }
   // Where `raise` would not take the operand as written and its type is
   // not Cloneable, the advice is a new error; an error the result does not
   // declare, and an error of a nested result's value, are a plain mismatch.
-  expectErrors(check(R"pkn(type AB = A | B;
+  expectErrors(check(R"pkn(errors AB = A | B;
 fn borrowed(e: view A) -> int ! A { return e; }
 fn held() -> int ! A {
   let e: shared A = A();
@@ -717,7 +717,7 @@ struct S is Raisable { c: int; }
 impl S { view fn message() -> Str => "S"; }
 struct T is Raisable { text: Str; }
 impl T { view fn message() -> Str => self.text.clone(); }
-type AB = A | B;
+errors AB = A | B;
 )pkn";
   expectErrors(check(std::string(errors) + R"pkn(class H {
   d: D;
@@ -858,7 +858,7 @@ TEST(ErrorResult, ABorrowOfWhatTheFunctionOwnsIsAdvisedAMove) {
   const char *decls = R"pkn(class D is Raisable & Cloneable {
   view fn message() -> Str => "D";
 }
-type AB = A | B;
+errors AB = A | B;
 fn fab2() -> int ! AB { raise B(); }
 fn see(r: view int ! A) { }
 )pkn";
@@ -1049,7 +1049,7 @@ TEST(ErrorResult, AnOptionalConvertsOnlyAPresentValue) {
   // A value or an error into the optional of a result or a set value is
   // its present value, converted; an optional into one converts only to
   // the same type (its carrier is not rebuilt).
-  expectErrors(check(R"pkn(type AB = A | B;
+  expectErrors(check(R"pkn(errors AB = A | B;
 fn wrapped() -> (int ! A)? { return 1; }
 fn main() -> int {
   let b: bool? = True;
@@ -1221,7 +1221,7 @@ impl Raisable for S;
 struct T { n: int; }
 impl T { view fn message() -> Str { return "T"; } }
 impl Raisable for T;
-type ST = S | T;
+errors ST = S | T;
 fn mk(n: int) -> int ! S { raise S(n); }
 fn st() -> ! ST { raise T(1); }
 fn main() -> int {
@@ -1257,7 +1257,7 @@ fn main() -> int {
   expectErrors(check(R"pkn(struct S { n: int; }
 impl S { view fn message() -> Str { return "S"; } }
 impl Raisable for S;
-type SA = S | A;
+errors SA = S | A;
 fn main() -> int {
   a: (int ! A)[2] = [1, 2];
   b: (Str ! S)[2] = ["x", "y"];
@@ -1709,62 +1709,6 @@ fn main() -> int { return 0; }
                 "add their arms ('! A' and '! B'), or an 'e: _' or '_' arm"});
 }
 
-// So does a `match` on an error set's value, wherever the value comes from:
-// a parameter or a local of a named set, an `e: _` that holds errors, a
-// narrowed `! e: AB`.  The advice applied compiles.
-TEST(ErrorResult, MatchOnASetValueHandlesEveryMember) {
-  const char *sets = R"pkn(type AB = A | B;
-type ABC = A | B | C;
-fn fabc() -> int ! ABC { return 1; }
-)pkn";
-  expectErrors(check(std::string(sets) + R"pkn(fn p(e: AB) {
-  match e { a: A { } }
-}
-fn q() {
-  let x: ABC = C();
-  match x { a: A { } }
-  match fabc() {
-    n: int { }
-    ! a: A { }
-    e: _ { match e { c: C { } } }
-  }
-  match fabc() {
-    n: int { }
-    ! e: AB { match e { b: B { } } }
-    _ { }
-  }
-}
-fn main() -> int { return 0; }
-)pkn"),
-               {"the 'match' on 'A | B' does not handle 'B': add a 'B' arm, "
-                "or an 'e: _' or '_' arm",
-                "the 'match' on 'A | B | C' does not handle 'B' and 'C': add "
-                "their arms ('B' and 'C'), or an 'e: _' or '_' arm",
-                "the 'match' on 'B | C' does not handle 'B': add a 'B' arm, "
-                "or an 'e: _' or '_' arm",
-                "the 'match' on 'A | B' does not handle 'A': add an 'A' arm, "
-                "or an 'e: _' or '_' arm"});
-  expectOk(check(std::string(sets) + R"pkn(fn p(e: AB) {
-  match e { a: A { } B { } }
-}
-fn q() {
-  let x: ABC = C();
-  match x { a: A { } B { } C { } }
-  match fabc() {
-    n: int { }
-    ! a: A { }
-    e: _ { match e { c: C { } e: _ { } } }
-  }
-  match fabc() {
-    n: int { }
-    ! e: AB { match e { b: B { } _ { } } }
-    _ { }
-  }
-}
-fn main() -> int { return 0; }
-)pkn"));
-}
-
 TEST(ErrorResult, MatchArmChecks) {
   expectErrors(check(R"pkn(class Box<T> {
   v: T;
@@ -1820,7 +1764,7 @@ fn main() -> int { return 0; }
 TEST(ErrorResult, AnErrorArmTakesTheErrorOfAValueThatIsOne) {
   // An unmarked arm takes the value and a `!` arm an error, also where a
   // type is both (`A ! A`).
-  expectOk(check(R"pkn(type AB = A | B;
+  expectOk(check(R"pkn(errors AB = A | B;
 struct S { n: int; }
 impl S { view fn message() -> Str { return "S"; } }
 impl Raisable for S;
@@ -2031,7 +1975,7 @@ TEST(ErrorResult, AMarkedArmReadsAValueTypeThatNamesErrors) {
   // A marked arm whose type is the success reads it as errors of the set
   // where it names them: a strict subclass of a class error is the exact
   // test, a set of them takes them.
-  expectOk(check(R"pkn(type AB = A | B;
+  expectOk(check(R"pkn(errors AB = A | B;
 fn sub(r: Sub ! Base) -> int {
   match r {
     v: Sub { return 1; }
@@ -2048,7 +1992,7 @@ fn set(r: AB ! A | B) -> int {
 fn main() -> int { return 0; }
 )pkn"));
   // Each is reported once, with no other error after it.
-  expectErrors(check(R"pkn(type AB = A | B;
+  expectErrors(check(R"pkn(errors AB = A | B;
 fn again(r: Sub ! Base) -> int {
   match r {
     v: Sub { return 1; }
@@ -2089,7 +2033,7 @@ TEST(ErrorResult, AnUnmarkedErrorArmAsksForTheMark) {
   // applied.
   auto program = [](const std::vector<std::string> &arms) {
     std::string text = R"pkn(import ::error as err;
-type AB = A | B;
+errors AB = A | B;
 fn member(r: int ! A | B) -> int {
   match r {
     n: int { return n; }
@@ -2199,7 +2143,7 @@ fn main() -> int { return 0; }
   // mark, a named set's too (`w: AB` on an `AB ! A | B`), and compiles
   // applied; once the arm above takes them, it is unreachable.
   auto second = [](const std::string &arm) {
-    std::string text = R"pkn(type AB = A | B;
+    std::string text = R"pkn(errors AB = A | B;
 fn q(k: int) -> AB ! A | B {
   if k == 1 { raise B(); }
   return A();
@@ -2219,7 +2163,7 @@ fn main() -> int { return set(); }
                {"unreachable arm: the 'A | B' arm above takes the value of "
                 "'(A | B) ! A | B': write '! w: AB' for the error"});
   expectOk(check(second("! w: AB")));
-  expectErrors(check(R"pkn(type AB = A | B;
+  expectErrors(check(R"pkn(errors AB = A | B;
 fn q(k: int) -> AB ! A | B { return A(); }
 fn main() -> int {
   match q(0) {
@@ -2239,8 +2183,8 @@ TEST(ErrorResult, NoArmOnASetValueIsMarked) {
   // `e: _` binding, a narrowed named-set binding, a local, and in an
   // instance at a set type.
   auto program = [](const std::vector<std::string> &arms) {
-    std::string text = R"pkn(type AB = A | B;
-type ABC = A | B | C;
+    std::string text = R"pkn(errors AB = A | B;
+errors ABC = A | B | C;
 fn named(e: AB) -> int {
   match e {
     ARM { return 1; }
@@ -2316,7 +2260,7 @@ fn main() -> int {
        "a '!' arm takes an error of a result; on an 'A | B' drop the '!'"});
   // An arm naming no error says so; one after the arm of its error is
   // unreachable.
-  expectErrors(check(R"pkn(type AB = A | B;
+  expectErrors(check(R"pkn(errors AB = A | B;
 fn other(e: AB) -> int {
   match e {
     n: int { return 1; }
@@ -2345,7 +2289,7 @@ TEST(ErrorResult, AnInnerMatchReadsTheSameOnOneErrorAndOnASet) {
   // above; its inner arms are unmarked either way, so one template
   // compiles at both, and a function's inner match keeps its text when
   // its set grows.
-  expectOk(check(R"pkn(type OA = A;
+  expectOk(check(R"pkn(errors OA = A;
 fn t<T>(r: T) -> int {
   match r {
     n: int { return 0; }
@@ -2438,7 +2382,7 @@ fn main() -> int {
 }
 )pkn"));
   // Each is reported once, with no other error after it.
-  expectErrors(check(R"pkn(type AB = A | B;
+  expectErrors(check(R"pkn(errors AB = A | B;
 fn aab() -> A ! A | B { return A(); }
 fn vab() -> ! A | B { }
 fn one() -> int {
@@ -3466,7 +3410,7 @@ impl S { view fn message() -> Str { return "S"; } }
 impl Raisable for S;
 class K;
 enum Suit { Hearts, Spades }
-type AS = A | S;
+errors AS = A | S;
 fn g(r: inout (int ! A), q: inout ((int, int) ! S), v: inout AS,
      w: inout (bool ! A | S | B), t: inout (Str ! A), k: inout (K ! A),
      o: inout (int? ! A), u: inout (Suit ! A), f: inout (float ! A),
@@ -3793,7 +3737,7 @@ impl Raisable for N;
 class M { n: int; }
 impl M { view fn message() -> Str { return "M"; } }
 impl Raisable for M;
-type NM = N | M;
+errors NM = N | M;
 fn mk() -> K ! N { raise N(1); }
 fn mk2() -> K ! N | M { raise N(1); }
 fn sv() -> NM { return N(1); }
@@ -3853,7 +3797,7 @@ fn sv() -> NM { return N(1); }
 TEST(ErrorResult, WildcardBindingTypes) {
   // Section 2.8: what `e: _` binds is what the arms above leave.
   expectOk(check(R"pkn(fn abc() -> int ! A | B | C { return 1; }
-type BC = B | C;
+errors BC = B | C;
 fn g() {
   match abc() {
     n: int { }
@@ -4056,7 +4000,7 @@ fn load() -> int ! A | _Bad { return 1; }
 fn p(r: int ! _Bad) {}
 class Log { last: int ! _Bad; }
 fn _quiet() -> int ! _Bad { return 1; }
-type _Fine = A | _Bad;
+errors _Fine = A | _Bad;
 fn main() -> int { return 0; }
 )pkn"),
                {"'load' is public but its error set names the private type "
@@ -4068,7 +4012,7 @@ fn main() -> int { return 0; }
   expectErrors(check(R"pkn(class _Bad;
 impl _Bad { view fn message() -> Str { return "b"; } }
 impl Raisable for _Bad;
-type FE = A | _Bad;
+errors FE = A | _Bad;
 fn main() -> int { return 0; }
 )pkn"),
                {"error set 'FE' is public but names the private type '_Bad'; "

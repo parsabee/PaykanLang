@@ -3,9 +3,8 @@
 // Parser tests: error results (docs/language/20-errors.md, docs/grammar.md
 // sections 5 to 7): the result types `T ! E`, `T ! A | B` and `! E` and how
 // they bind with suffixes, qualifiers, parentheses and function types; the
-// `raise` statement, the `try` prefix operator, named sets (`type X = A |
-// B;`) and the `e: _` arm; and every syntax error of the forms, each advice
-// parsed.
+// `raise` statement, the `try` prefix operator, `errors` declarations and
+// the `e: _` arm; and every syntax error of the forms, each advice parsed.
 
 #include "ASTPrinter.h"
 #include "TestUtils.h"
@@ -113,7 +112,7 @@ TEST(ErrorResult, ResultTypeForms) {
 
 TEST(ErrorResult, ResultsInEveryPlaceATypeIsWritten) {
   auto dump = dumpAST(R"(
-type FileErrors = NotFound | Denied;
+errors FileErrors = NotFound | Denied;
 class C { r: int ! E; }
 struct S { r: int ! E; }
 enum V { A(r: int ! E), B }
@@ -131,7 +130,8 @@ fn f(x: int ! E) -> int ! E {
 }
 )");
   ASSERT_FALSE(dump.empty());
-  EXPECT_TRUE(has(dump, "TypeDecl <2:1-2:37> 'FileErrors' 2 types")) << dump;
+  EXPECT_TRUE(has(dump, "ErrorSetDecl <2:1-2:39> 'FileErrors' 2 types"))
+      << dump;
   // The class's and the struct's fields, the variant's field, the trait's
   // result, the parameter and the result, the local, the loop's variable,
   // the destructuring target, the lambda's parameter and result, the
@@ -511,67 +511,49 @@ TEST(ErrorResult, RaiseAndTryAreKeywords) {
   EXPECT_FALSE(parse("fn raise() { }\n").Ok);
   EXPECT_FALSE(parse("fn f(try: int) { }\n").Ok);
   EXPECT_FALSE(parse("class raise;\n").Ok);
-  // `errors` is an ordinary name: the named sets are `type` declarations.
+  // `errors` is a word of the top level only.
   EXPECT_TRUE(parse("fn f(errors: int) { errors = errors + 1; }\n").Ok);
   EXPECT_TRUE(parse("import samples::errors::m;\n").Ok);
-  EXPECT_TRUE(parse("struct S { errors: int; }\nfn errors() { }\n").Ok);
 }
 
-// -- Named error sets: `type` declarations joined with `|`
+// -- `errors` declarations
 
-TEST(ErrorResult, NamedSets) {
-  auto r = parse("type FileErrors = NotFound | Denied;\n"
-                 "type One = io::Closed;\n"
-                 "type All = FileErrors | Parse<int> | io::Closed;\n");
+TEST(ErrorResult, ErrorsDeclarations) {
+  auto r = parse("errors FileErrors = NotFound | Denied;\n"
+                 "errors One = io::Closed;\n"
+                 "errors All = FileErrors | Parse<int> | io::Closed;\n");
   ASSERT_TRUE(r.Ok);
-  const auto &sets = r.Driver->getRoot()->getTypeDecls();
+  const auto &sets = r.Driver->getRoot()->getErrorSetDecls();
   ASSERT_EQ(sets.size(), 3u);
   EXPECT_EQ(sets[0]->getName(), "FileErrors");
-  EXPECT_EQ(sets[0]->getLocation(), SourceLocation(1, 1, 1, 37));
+  EXPECT_EQ(sets[0]->getLocation(), SourceLocation(1, 1, 1, 39));
   ASSERT_EQ(sets[0]->getMembers().size(), 2u);
-  EXPECT_TRUE(sets[0]->isErrorSet());
   EXPECT_EQ(typeName(sets[0]->getMembers()[1]), "Denied");
-  // One member is a plain `type`, which names the error.
   ASSERT_EQ(sets[1]->getMembers().size(), 1u);
-  EXPECT_FALSE(sets[1]->isErrorSet());
   EXPECT_EQ(typeName(sets[1]->getMembers()[0]), "io::Closed");
   ASSERT_EQ(sets[2]->getMembers().size(), 3u);
   EXPECT_TRUE(isa<GenericType>(sets[2]->getMembers()[1]));
-  auto dump = dumpAST("type E = A | B;\n");
-  EXPECT_TRUE(has(dump, "`-TypeDecl <1:1-1:16> 'E' 2 types\n"
-                        "  |-ClassType <1:10-1:11> 'A'\n"
-                        "  `-ClassType <1:14-1:15> 'B'\n"))
+  auto dump = dumpAST("errors E = A | B;\n");
+  EXPECT_TRUE(has(dump, "`-ErrorSetDecl <1:1-1:18> 'E' 2 types\n"
+                        "  |-ClassType <1:12-1:13> 'A'\n"
+                        "  `-ClassType <1:16-1:17> 'B'\n"))
       << dump;
-  EXPECT_EQ(firstError("type X = ;\n"),
-            "1:10: unexpected ';'; expected a type");
-  EXPECT_EQ(firstError("type X = A | ;\n"),
-            "1:14: unexpected ';'; expected a type");
-  EXPECT_EQ(firstError("type X = A || B;\n"),
-            "1:12: a 'type' joins its members with '|': 'A | B'");
-  EXPECT_EQ(firstError("type X = A |= B;\n"),
-            "1:12: a 'type' joins its members with '|': 'A | B'");
-  EXPECT_EQ(firstError("type X = A\nfn f() { }\n"),
-            "2:1: unexpected 'fn'; expected ';' after the type declaration");
-  // A function type's result would take the members after it.
-  EXPECT_EQ(firstError("type X = (int) -> int | A;\n"),
-            "1:10: a function type joined with '|' is written in "
-            "parentheses: '((int) -> int) | A'");
-  EXPECT_EQ(firstError("type X = A | (int) -> int;\n"),
-            "1:14: a function type joined with '|' is written in "
-            "parentheses: 'A | ((int) -> int)'");
-  EXPECT_TRUE(parse("type X = ((int) -> int) | A;\n").Ok);
-  EXPECT_TRUE(parse("type X = A | ((int) -> int);\n").Ok);
-  // `errors X = ...;` is no declaration: `errors` is an ordinary name.
-  EXPECT_EQ(firstError("errors X = A | B;\n"),
-            "1:1: unexpected identifier 'errors'; expected 'import', 'class', "
-            "'struct', 'enum', 'trait', 'impl', 'fn', 'native' or 'type' at "
-            "top level");
+  EXPECT_EQ(firstError("errors X = ;\n"),
+            "1:12: unexpected ';'; expected an error type after '='");
+  EXPECT_EQ(firstError("errors X = A || B;\n"),
+            "1:14: an error set separates its types with '|': 'A | B'");
+  EXPECT_EQ(firstError("errors X = A\nfn f() { }\n"),
+            "2:1: unexpected 'fn'; expected ';' after the error set");
+  EXPECT_EQ(firstError("errors X = A | shared B;\n"),
+            "1:16: an error set's member is the name of an error type, not "
+            "'shared B'");
+  // Anything else at the top level names `errors` among the declarations.
   EXPECT_EQ(firstError("let x = 1;\n"),
             "1:1: unexpected 'let'; expected 'import', 'class', 'struct', "
-            "'enum', 'trait', 'impl', 'fn', 'native' or 'type' at top level "
+            "'enum', 'trait', 'impl', 'fn', 'native' or 'errors' at top level "
             "('let' only starts a local declaration: 'let x = 1;')");
   // Not inside a function.
-  EXPECT_FALSE(parse("fn f() { type X = A | B; }\n").Ok);
+  EXPECT_FALSE(parse("fn f() { errors X = A; }\n").Ok);
 }
 
 // -- Match arms
