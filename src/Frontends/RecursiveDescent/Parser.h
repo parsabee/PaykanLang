@@ -190,10 +190,6 @@ private:
   ast::EnumDecl *parseEnumDecl();
   ast::ImplDecl *parseImplDecl();
   ast::TraitDecl *parseTraitDecl();
-  /// `errors Name = A | B;` (at `errors`, the top level's only).
-  ast::ErrorSetDecl *parseErrorsDecl();
-  /// At `errors IDENT =`: an `errors` declaration starts here.
-  bool atErrorsDecl();
   /// At the word `is`: in a type declaration's header it starts the list
   /// of the traits the type declares (`class B extn A is Named { ... }`),
   /// and after a type parameter's name its bounds (`<T is Named>`).  It is
@@ -284,26 +280,23 @@ private:
   bool ifStartsStatement();
 
   // -- Types
-  /// A type, with an error set after its `!` (`int ! E`, `! E`): every
+  /// A type, with an error type after its `!` (`int ! E`, `! E`): every
   /// place a type is written takes one.
   ast::Type *parseTypeAnnotation();
-  /// A type without an error set: a qualifier's and `atomic`'s inner type,
+  /// A type without an error type: a qualifier's and `atomic`'s inner type,
   /// a trait and an `impl` block's type.
   ast::Type *parsePlainAnnotation();
   ast::Type *parsePrimaryType();
   /// After the success @p success of a result (null for `! E`, whose
-  /// success is `void`), written from @p start, at its `!`: the error set,
+  /// success is `void`), written from @p start, at its `!`: the error type,
   /// and the result.
-  ast::Type *parseErrorSet(ast::SourceLocation start, ast::Type *success);
-  /// The members of an error set, after @p after (`'!'`, `'='`), at least
-  /// one, separated by `|`, into @p out.
-  bool parseErrorMembers(std::vector<ast::Type *> &out, const char *after);
-  /// One member of an error set, after @p after: a name, qualified or with
-  /// type arguments.
-  ast::Type *parseErrorMember(const char *after);
-  /// The source text from the current token up to the next `|` or the end
-  /// of the type, brackets balanced: what a bad member wrote.
-  std::string errorMemberText();
+  ast::Type *parseResult(ast::SourceLocation start, ast::Type *success);
+  /// A result's error type, after its `!`: a name, qualified or with type
+  /// arguments.
+  ast::Type *parseErrorType();
+  /// The source text from the current token up to the end of the type,
+  /// brackets balanced: what a bad error type wrote.
+  std::string errorTypeText();
   bool parseTypeArgList(std::vector<ast::Type *> &out,
                         std::vector<ast::SourceLocation> *starts = nullptr);
   /// The first token of each type argument of the generic type parsed last

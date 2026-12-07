@@ -21,11 +21,6 @@ impl NoFile {
   view fn message() -> Str { return "no file '" + self.name + "'"; }
 }
 
-class Timeout is Raisable;
-impl Timeout {
-  view fn message() -> Str { return "timed out"; }
-}
-
 async fn fetch(name: Str) -> Str ! NoFile {
   if name == "missing" or name == "gone" or name == "lost" {
     raise NoFile(move name);
@@ -33,7 +28,7 @@ async fn fetch(name: Str) -> Str ! NoFile {
   return name + name + name;
 }
 
-async fn size(name: Str) -> int ! NoFile | Timeout {
+async fn size(name: Str) -> int ! NoFile {
   let text = try await fetch(move name);
   return text.len();
 }
@@ -41,7 +36,7 @@ async fn size(name: Str) -> int ! NoFile | Timeout {
 async fn count() -> int { return 1; }
 
 // Shape one: the other task is awaited before the `try`.
-async fn both(a: Str, b: Str) -> int ! NoFile | Timeout {
+async fn both(a: Str, b: Str) -> int ! NoFile {
   let t = count();
   let n = await t;
   return n + try await size(move a) + try await size(move b);

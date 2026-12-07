@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Parsa Bagheri
 // SPDX-License-Identifier: Apache-2.0
 // Parser tests: error results (docs/language/20-errors.md, docs/grammar.md
-// sections 5 to 7): the result types `T ! E`, `T ! A | B` and `! E` and how
-// they bind with suffixes, qualifiers, parentheses and function types; the
-// `raise` statement, the `try` prefix operator, `errors` declarations and
-// the `e: _` arm; and every syntax error of the forms, each advice parsed.
+// sections 5 to 7): the result types `T ! E` and `! E` and how they bind
+// with suffixes, qualifiers, parentheses and function types; the `raise`
+// statement, the `try` prefix operator and the `e: _` arm; and every syntax
+// error of the forms, each advice parsed.
 
 #include "ASTPrinter.h"
 #include "TestUtils.h"
@@ -79,8 +79,8 @@ std::string fnWithParam(const std::string &type) {
 // -- The types
 
 TEST(ErrorResult, ResultTypeForms) {
-  auto r = parse("fn f(a: int ! A, b: int ! A | B, c: ! E, "
-                 "d: io::Err ! m::A | B<int>) { }\n");
+  auto r = parse("fn f(a: int ! A, b: int ! B<int>, c: ! E, "
+                 "d: io::Err ! m::A) { }\n");
   ASSERT_TRUE(r.Ok);
   auto ps = paramTypes(r);
   ASSERT_EQ(ps.size(), 4u);
@@ -89,12 +89,13 @@ TEST(ErrorResult, ResultTypeForms) {
   EXPECT_EQ(typeName(a->getSuccessType()), "int");
   ASSERT_EQ(a->getNumErrors(), 1u);
   EXPECT_EQ(typeName(a->getErrorTypes()[0]), "A");
-  // The location: the success type's first token to the last member.
+  // The location: the success type's first token to the error type's last.
   EXPECT_EQ(a->getLocation(), SourceLocation(1, 9, 1, 16));
   auto *b = dyn_cast<FallibleType>(ps[1]);
   ASSERT_NE(b, nullptr);
-  EXPECT_EQ(b->getNumErrors(), 2u);
-  EXPECT_EQ(typeName(b), "int ! A | B");
+  EXPECT_EQ(b->getNumErrors(), 1u);
+  EXPECT_EQ(typeName(b), "int ! B<int>");
+  EXPECT_TRUE(isa<GenericType>(b->getErrorTypes()[0]));
   // `! E`: no value, the shared `void` its success; from its `!`.
   auto *c = dyn_cast<FallibleType>(ps[2]);
   ASSERT_NE(c, nullptr);
@@ -102,17 +103,16 @@ TEST(ErrorResult, ResultTypeForms) {
   ASSERT_NE(v, nullptr);
   EXPECT_EQ(v->getTypeKind(), BuiltinType::Void);
   EXPECT_EQ(typeName(c), "! E");
-  EXPECT_EQ(c->getLocation(), SourceLocation(1, 37, 1, 40));
-  // Members are names: qualified, or with type arguments.
+  EXPECT_EQ(c->getLocation(), SourceLocation(1, 38, 1, 41));
+  // An error type is a name: qualified, or with type arguments (above).
   auto *d = dyn_cast<FallibleType>(ps[3]);
   ASSERT_NE(d, nullptr);
-  EXPECT_EQ(typeName(d), "io::Err ! m::A | B<int>");
-  EXPECT_TRUE(isa<GenericType>(d->getErrorTypes()[1]));
+  EXPECT_EQ(typeName(d), "io::Err ! m::A");
 }
 
 TEST(ErrorResult, ResultsInEveryPlaceATypeIsWritten) {
   auto dump = dumpAST(R"(
-errors FileErrors = NotFound | Denied;
+class Plain;
 class C { r: int ! E; }
 struct S { r: int ! E; }
 enum V { A(r: int ! E), B }
@@ -130,8 +130,6 @@ fn f(x: int ! E) -> int ! E {
 }
 )");
   ASSERT_FALSE(dump.empty());
-  EXPECT_TRUE(has(dump, "ErrorSetDecl <2:1-2:39> 'FileErrors' 2 types"))
-      << dump;
   // The class's and the struct's fields, the variant's field, the trait's
   // result, the parameter and the result, the local, the loop's variable,
   // the destructuring target, the lambda's parameter and result, the
@@ -258,7 +256,7 @@ TEST(ErrorResult, TypeArguments) {
                  "  b: Box<! A> = Box<! A>();\n"
                  "  c = f<int ! E>(x);\n"
                  "  d: cl::List<(Str) -> int ! E> = l;\n"
-                 "  e: cl::List<int ! A | B> = l;\n"
+                 "  e: cl::List<int ! m::A> = l;\n"
                  "  return 0;\n"
                  "}\n");
   ASSERT_TRUE(r.Ok);
@@ -277,18 +275,17 @@ TEST(ErrorResult, TypeArguments) {
   auto *d = cast<VarDecl>(cast<DeclStmt>(stmts[2])->getDecl());
   EXPECT_EQ(typeName(d->getType()), "cl::List<(Str) -> int ! E>");
   auto *e = cast<VarDecl>(cast<DeclStmt>(stmts[3])->getDecl());
-  EXPECT_EQ(typeName(e->getType()), "cl::List<int ! A | B>");
+  EXPECT_EQ(typeName(e->getType()), "cl::List<int ! m::A>");
 }
 
 // What the --dump-ast tree shows of a result: its success first, then the
-// members.
+// error type.
 TEST(ErrorResult, DumpedTree) {
-  auto dump = dumpAST("fn f() -> int ! A | B { }\n");
+  auto dump = dumpAST("fn f() -> int ! A { }\n");
   ASSERT_FALSE(dump.empty());
-  EXPECT_TRUE(has(dump, "  |-FallibleType <1:11-1:22> 2 errors\n"
+  EXPECT_TRUE(has(dump, "  |-FallibleType <1:11-1:18> 1 errors\n"
                         "  | |-BuiltinType 'int'\n"
-                        "  | |-ClassType <1:17-1:18> 'A'\n"
-                        "  | `-ClassType <1:21-1:22> 'B'\n"))
+                        "  | `-ClassType <1:17-1:18> 'A'\n"))
       << dump;
 }
 
@@ -303,7 +300,7 @@ TEST(ErrorResult, OtherParenthesisedTypesStayErrors) {
 // -- The syntax errors of the types (docs/grammar.md section 9), and their
 // advice, each parsed as the program would write it.
 
-TEST(ErrorResult, SetSyntaxErrors) {
+TEST(ErrorResult, ErrorTypeSyntaxErrors) {
   struct Case {
     const char *Type;
     const char *Error;
@@ -311,17 +308,12 @@ TEST(ErrorResult, SetSyntaxErrors) {
   for (const Case &c : {
            Case{"int !", "1:17: unexpected '{'; expected an error type after "
                          "'!'"},
-           Case{"int ! A |", "1:21: unexpected '{'; expected an error type "
-                             "after '|'"},
-           Case{"int ! shared E", "1:17: an error set's member is the name of "
-                                  "an error type, not 'shared E'"},
-           Case{"int ! (A, B)", "1:17: an error set's member is the name of an "
+           Case{"int ! shared E", "1:17: a result's error is the name of an "
+                                  "error type, not 'shared E'"},
+           Case{"int ! (A, B)", "1:17: a result's error is the name of an "
                                 "error type, not '(A, B)'"},
-           Case{"int ! void", "1:17: an error set's member is the name of an "
-                              "error type, not 'void'"},
-           Case{"int ! A | mutable B", "1:21: an error set's member is the "
-                                       "name of an error type, not 'mutable "
-                                       "B'"},
+           Case{"int ! void", "1:17: a result's error is the name of an error "
+                              "type, not 'void'"},
            Case{"void ! E", "1:11: a result without a value is written '! E', "
                             "not 'void ! E'"},
        })
@@ -332,32 +324,25 @@ TEST(ErrorResult, SetSyntaxErrors) {
 }
 
 // Each advice, written as it says, parses.
-TEST(ErrorResult, SetSyntaxErrorAdvice) {
+TEST(ErrorResult, ErrorTypeSyntaxErrorAdvice) {
   struct Case {
     const char *Type;
     const char *Error;
   };
   for (const Case &c : {
-           Case{"int ! A || B",
-                "1:19: an error set separates its types with '|': 'A | B'"},
-           Case{"int ! A |= B",
-                "1:19: an error set separates its types with '|': 'A | B'"},
-           Case{"int ! A ! B", "1:19: a type has one error set: write 'int ! "
-                               "A | B', or '(int ! A) ! B' for a result whose "
-                               "value is a result"},
-           Case{"int ! A | B ! C | D",
-                "1:23: a type has one error set: write 'int ! A | B | C | "
-                "D', or '(int ! A | B) ! C | D' for a result whose value is a "
-                "result"},
-           Case{"int ! E?", "1:18: an error set takes no suffix: write '(int "
-                            "! E)?' for an optional result, or 'int? ! E' for "
-                            "a result whose value is optional"},
-           Case{"int ! E[3]", "1:18: an error set takes no suffix: write "
+           Case{"int ! A ! B", "1:19: a result has one error type: write "
+                               "'(int ! A) ! B' for a result whose value is a "
+                               "result"},
+           Case{"int ! E?", "1:18: a result's error takes no suffix: write "
+                            "'(int ! E)?' for an optional result, or 'int? ! "
+                            "E' for a result whose value is optional"},
+           Case{"int ! E[3]", "1:18: a result's error takes no suffix: write "
                               "'(int ! E)[3]' for an array of results"},
-           Case{"int ! E[]", "1:18: an error set takes no suffix: write '(int "
-                             "! E)[]' for an array of results"},
-           Case{"int ! E[2][3]", "1:18: an error set takes no suffix: write "
-                                 "'(int ! E)[2][3]' for an array of results"},
+           Case{"int ! E[]", "1:18: a result's error takes no suffix: write "
+                             "'(int ! E)[]' for an array of results"},
+           Case{"int ! E[2][3]", "1:18: a result's error takes no suffix: "
+                                 "write '(int ! E)[2][3]' for an array of "
+                                 "results"},
        }) {
     const std::string error = firstError(fnWithParam(c.Type));
     // The parameter's type starts at column 9, the result's at 11.
@@ -367,16 +352,13 @@ TEST(ErrorResult, SetSyntaxErrorAdvice) {
       if (asResult.find(after) == std::string::npos)
         continue;
       std::string fix = quoted(asResult, after);
-      // A separator's advice is the set: written after the success.
-      if (fix.find('!') == std::string::npos)
-        fix.insert(0, "int ! ");
       EXPECT_TRUE(parse(fnWithParam(fix)).Ok) << c.Type << " -> " << fix;
     }
     EXPECT_FALSE(error.empty()) << c.Type;
   }
   // `! E?`: the success is not written, so only the optional result.
   EXPECT_EQ(firstError(fnWithResult("! E?")),
-            "1:14: an error set takes no suffix: write '(! E)?' for an "
+            "1:14: a result's error takes no suffix: write '(! E)?' for an "
             "optional result");
   EXPECT_TRUE(parse(fnWithResult("(! E)?")).Ok);
 }
@@ -511,49 +493,94 @@ TEST(ErrorResult, RaiseAndTryAreKeywords) {
   EXPECT_FALSE(parse("fn raise() { }\n").Ok);
   EXPECT_FALSE(parse("fn f(try: int) { }\n").Ok);
   EXPECT_FALSE(parse("class raise;\n").Ok);
-  // `errors` is a word of the top level only.
-  EXPECT_TRUE(parse("fn f(errors: int) { errors = errors + 1; }\n").Ok);
-  EXPECT_TRUE(parse("import samples::errors::m;\n").Ok);
 }
 
-// -- `errors` declarations
+// -- One error type
 
-TEST(ErrorResult, ErrorsDeclarations) {
-  auto r = parse("errors FileErrors = NotFound | Denied;\n"
-                 "errors One = io::Closed;\n"
-                 "errors All = FileErrors | Parse<int> | io::Closed;\n");
-  ASSERT_TRUE(r.Ok);
-  const auto &sets = r.Driver->getRoot()->getErrorSetDecls();
-  ASSERT_EQ(sets.size(), 3u);
-  EXPECT_EQ(sets[0]->getName(), "FileErrors");
-  EXPECT_EQ(sets[0]->getLocation(), SourceLocation(1, 1, 1, 39));
-  ASSERT_EQ(sets[0]->getMembers().size(), 2u);
-  EXPECT_EQ(typeName(sets[0]->getMembers()[1]), "Denied");
-  ASSERT_EQ(sets[1]->getMembers().size(), 1u);
-  EXPECT_EQ(typeName(sets[1]->getMembers()[0]), "io::Closed");
-  ASSERT_EQ(sets[2]->getMembers().size(), 3u);
-  EXPECT_TRUE(isa<GenericType>(sets[2]->getMembers()[1]));
-  auto dump = dumpAST("errors E = A | B;\n");
-  EXPECT_TRUE(has(dump, "`-ErrorSetDecl <1:1-1:18> 'E' 2 types\n"
-                        "  |-ClassType <1:12-1:13> 'A'\n"
-                        "  `-ClassType <1:16-1:17> 'B'\n"))
-      << dump;
-  EXPECT_EQ(firstError("errors X = ;\n"),
-            "1:12: unexpected ';'; expected an error type after '='");
-  EXPECT_EQ(firstError("errors X = A || B;\n"),
-            "1:14: an error set separates its types with '|': 'A | B'");
-  EXPECT_EQ(firstError("errors X = A\nfn f() { }\n"),
-            "2:1: unexpected 'fn'; expected ';' after the error set");
-  EXPECT_EQ(firstError("errors X = A | shared B;\n"),
-            "1:16: an error set's member is the name of an error type, not "
-            "'shared B'");
-  // Anything else at the top level names `errors` among the declarations.
+// The number of diagnostics @p src has, and its first.
+static std::pair<size_t, std::string> diagnostics(const std::string &src) {
+  auto r = parseWithDiags(src);
+  EXPECT_FALSE(r.Ok) << src;
+  if (r.Diags.empty())
+    return {0, ""};
+  const auto &d = r.Diags[0];
+  return {r.Diags.size(), std::to_string(d.Loc.getLineStart()) + ":" +
+                              std::to_string(d.Loc.getColumnStart()) + ": " +
+                              d.Message};
+}
+
+// A result has one error type: a `|` after it is a plain syntax error, one
+// error and nothing after it, wherever the result is written.
+TEST(ErrorResult, OneErrorType) {
+  const std::string rest = "fn g() -> int { return 1; }\n"
+                           "class C { x: int; }\n";
+  struct Case {
+    const char *Src;
+    const char *Error;
+  };
+  for (const Case &c : {
+           Case{"fn f() -> int ! A | B { return 1; }\n",
+                "1:19: unexpected '|'; expected '{' or '=>' to start the "
+                "function's body"},
+           Case{"fn f() -> ! A | B { }\n",
+                "1:15: unexpected '|'; expected '{' or '=>' to start the "
+                "function's body"},
+           Case{"fn f(x: int ! A | B) { }\n",
+                "1:17: unexpected '|'; expected ')' to close the parameter "
+                "list"},
+           Case{"fn f(x: (int) -> int ! A | B) { }\n",
+                "1:26: unexpected '|'; expected ')' to close the parameter "
+                "list"},
+           Case{"fn f() { x: int ! A | B = 1; }\n",
+                "1:21: unexpected '|'; expected '=' (a variable declaration "
+                "needs an initial value)"},
+           Case{"class D { r: int ! A | B; }\n",
+                "1:22: unexpected '|'; expected ';' after the field "
+                "declaration"},
+           Case{"trait T { fn read() -> Str ! A | B; }\n",
+                "1:32: unexpected '|'; expected ';' after a trait method's "
+                "signature"},
+       }) {
+    const auto [count, first] = diagnostics(c.Src + rest);
+    EXPECT_EQ(first, c.Error) << c.Src;
+    EXPECT_EQ(count, 1u) << c.Src;
+  }
+}
+
+// `errors X = A | B;` is no declaration: the plain syntax error of an item
+// the top level does not have, one error, and nothing after it.
+TEST(ErrorResult, NoErrorsDeclaration) {
+  const auto [count, first] = diagnostics("errors X = A | B;\n"
+                                          "fn g() -> int { return 1; }\n"
+                                          "class C { x: int; }\n");
+  EXPECT_EQ(first, "1:1: unexpected identifier 'errors'; expected 'import', "
+                   "'class', 'struct', 'enum', 'trait', 'impl', 'fn' or "
+                   "'native' at top level");
+  EXPECT_EQ(count, 1u);
   EXPECT_EQ(firstError("let x = 1;\n"),
             "1:1: unexpected 'let'; expected 'import', 'class', 'struct', "
-            "'enum', 'trait', 'impl', 'fn', 'native' or 'errors' at top level "
-            "('let' only starts a local declaration: 'let x = 1;')");
-  // Not inside a function.
-  EXPECT_FALSE(parse("fn f() { errors X = A; }\n").Ok);
+            "'enum', 'trait', 'impl', 'fn' or 'native' at top level ('let' "
+            "only starts a local declaration: 'let x = 1;')");
+}
+
+// `errors` is an ordinary name, in every place a name is written.
+TEST(ErrorResult, ErrorsIsAName) {
+  for (const char *src : {
+           "fn errors() { }\n",
+           "class errors { errors: int; }\n",
+           "struct errors { x: int; }\n",
+           "enum errors { A, B }\n",
+           "trait errors { fn errors() -> int; }\n",
+           "fn f(errors: int) { errors = errors + 1; }\n",
+           "fn f() { errors = 1; let errors2 = errors; }\n",
+           "fn f() -> int ! errors { return 1; }\n",
+           "fn f() { g = fn(errors: int) => errors; }\n",
+           "fn f() { for errors in 0..3 { } }\n",
+           "fn f() { match g() { errors: int { } _ { } } }\n",
+           "import samples::errors::m;\n",
+           "import m as errors;\n",
+       })
+    EXPECT_TRUE(parse(src).Ok) << src;
 }
 
 // -- Match arms

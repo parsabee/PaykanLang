@@ -140,37 +140,34 @@ Error:
 error: 'ParseError' from 'parse' is not handled, and 'twice' does not return it ('-> int'): handle it with 'match', or declare it ('-> int ! ParseError')
 ```
 
-## Several errors, and handling some of them
+## Several kinds of error, and handling some of them
 
-A result may carry several errors, separated by `|`, and an `errors` declaration gives such
-a set a name. A `match` on a result names the success and the errors it handles; an arm
-`e: _` takes what the arms above it leave, and `raise e` passes that on:
+A result has one error type. Errors of several kinds are subclasses of one class, and that
+class is the error type: it takes each of them. A `match` on a result names the success and
+the errors it handles; an arm `e: _` takes what the arms above it leave, and `raise e`
+passes that on:
 
 ```pkn
 import ::io;
 
-class Missing is Raisable {
-  key: Str;
+class ConfigError is Raisable {
+  view fn message() -> Str { return "bad configuration"; }
 }
-impl Missing {
+
+class Missing extn ConfigError {
+  key: Str;
   view fn message() -> Str { return "no key '" + self.key + "'"; }
 }
 
-class BadNumber is Raisable {
+class BadNumber extn ConfigError {
   text: Str;
-}
-impl BadNumber {
   view fn message() -> Str { return "'" + self.text + "' is not a number"; }
 }
 
-struct OutOfRange is Raisable {
+class OutOfRange extn ConfigError {
   port: int;
-}
-impl OutOfRange {
   view fn message() -> Str { return "port " + Str(self.port) + " is out of range"; }
 }
-
-errors ConfigErrors = Missing | BadNumber | OutOfRange;
 
 fn lookup(key: Str) -> Str ! Missing {
   if key == "port" { return "8080"; }
@@ -186,14 +183,14 @@ fn number(text: Str) -> int ! BadNumber {
   }
 }
 
-fn port(key: Str) -> int ! ConfigErrors {
+fn port(key: Str) -> int ! ConfigError {
   let n = try number(try lookup(move key));
   if n < 1 or n > 65535 { raise OutOfRange(n); }
   return n;
 }
 
 // Uses a default for a missing key, and passes the other errors on.
-fn portOr(key: Str, default: int) -> int ! BadNumber | OutOfRange {
+fn portOr(key: Str, default: int) -> int ! ConfigError {
   match port(move key) {
     n: int { return n; }
     ! Missing { return default; }
@@ -229,10 +226,9 @@ backup: port 99999 is out of range
 A few things to see here:
 
 - `try number(try lookup(key))` passes up a `Missing` or a `BadNumber`, and `port` declares
-  both in `ConfigErrors`. An error goes into any set that holds it.
-- `OutOfRange` is a struct: an error can be a class or a struct.
+  their base class, `ConfigError`. A result of a class error takes its subclasses.
 - In `portOr`, the `e: _` arm takes what `n: int` and `Missing` leave, so `e` is a
-  `BadNumber | OutOfRange`, a value that is one of the two. It has their `message()`, and
+  `ConfigError`, which may be a `BadNumber` or an `OutOfRange`. It has their `message()`, and
   `raise e` passes it up as whichever it is.
 - A `match` on a result must handle every case: the success and each error, by an arm of its
   own or by `e: _` or `_`.
@@ -376,7 +372,7 @@ async fn fetch(name: Str) -> Str ! NoFile {
   return name + name + name;
 }
 
-async fn size(name: Str) -> int ! NoFile | Timeout {
+async fn size(name: Str) -> int ! NoFile {
   let text = try await fetch(move name);
   return text.len();
 }
@@ -391,7 +387,7 @@ fallible call and awaits the task in the error arm before it raises:
 ```pkn
 // from: samples/concurrency/14_async_errors.pkn
 // Shape one: the other task is awaited before the `try`.
-async fn both(a: Str, b: Str) -> int ! NoFile | Timeout {
+async fn both(a: Str, b: Str) -> int ! NoFile {
   let t = count();
   let n = await t;
   return n + try await size(move a) + try await size(move b);
@@ -903,23 +899,30 @@ stored kept
 failed True
 ```
 
-On an error set value, here an `e: _` that holds the errors no arm above took, no arm is
-marked, as on a single error:
+On the error an `e: _` holds, here what no arm above took, no arm is marked, as on any
+error:
 
 ```pkn
 import ::io;
 
-struct Missing is Raisable { key: int; }
-impl Missing { view fn message() -> Str => "missing " + Str(self.key); }
-struct Denied is Raisable { key: int; }
-impl Denied { view fn message() -> Str => "denied " + Str(self.key); }
-class Busy is Raisable;
-impl Busy { view fn message() -> Str => "busy"; }
+class OpenError is Raisable {
+  key: int;
+  view fn message() -> Str => "cannot open " + Str(self.key);
+}
+class Missing extn OpenError {
+  view fn message() -> Str => "missing " + Str(self.key);
+}
+class Denied extn OpenError {
+  view fn message() -> Str => "denied " + Str(self.key);
+}
+class Busy extn OpenError {
+  view fn message() -> Str => "busy";
+}
 
-fn open(key: int) -> int ! Missing | Denied | Busy {
+fn open(key: int) -> int ! OpenError {
   if key == 0 { raise Missing(key); }
   if key == 1 { raise Denied(key); }
-  if key == 2 { raise Busy(); }
+  if key == 2 { raise Busy(key); }
   return key * 10;
 }
 
@@ -930,8 +933,9 @@ fn main() -> int {
       ! Busy { io::println("retry"); }
       e: _ {
         match e {
-          m: Missing { io::println(m.message()); }
-          d: Denied  { io::println(d.message()); }
+          m: Missing   { io::println(m.message()); }
+          d: Denied    { io::println(d.message()); }
+          o: OpenError { io::println(o.message()); }
         }
       }
     }
@@ -954,7 +958,6 @@ What `e: _` binds, with `L` the cases no arm above took:
 | `L` | the type of `e` |
 |---|---|
 | one error `A` | `A` |
-| several errors | the error set value `A \| B` |
 | the success of `T ! E` only | `T` |
 | the success of `T ! E` and the errors `R` | the result `T ! R` |
 | the success of `! E` and the errors `R` | the result `! R` |

@@ -1329,9 +1329,6 @@ Val ModuleLowering::ExprEmitter::visitMethodCallExpr(
   // `obj.cb(args)` with `cb` a field of function type.
   if (node->isFieldCall())
     return emitFieldCall(node);
-  // A set value's `message()`: its member's (LoweringErrors.cpp).
-  if (recvResolved && ast::isa<ast::ErrorSetType>(recvResolved))
-    return L.emitSetMessage(node);
   // A call through a bound, of an implementation with another result.
   if (ast::Type *own = L.implResultOf(node))
     return L.emitBoundCall(node, own);

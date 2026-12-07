@@ -1440,13 +1440,10 @@ bool Sema::checkImplDecls(ast::TranslationUnit *tu) {
       why = "'" + name + "' is not a generic " + typeKindWord(target) +
             ": write 'impl ";
       why += name + "'";
-    } else if (!target && isErrorSetName(name))
-      why = "'impl' for error set '" + name +
-            "': an error set is its errors, which have their own blocks";
-    else if (!target && !isFailedImportUse(name) &&
-             // An `is` entry's type was declared: what kept it from being
-             // registered was reported there.
-             !im->isListEntry())
+    } else if (!target && !isFailedImportUse(name) &&
+               // An `is` entry's type was declared: what kept it from being
+               // registered was reported there.
+               !im->isListEntry())
       why = "'impl' for undefined class '" + name + "'";
     if (!why.empty())
       error(im->getLocation(), why);
@@ -3769,13 +3766,11 @@ bool Sema::unifyTypes(ast::Type *pattern, ast::Type *actual,
   // `T ! S` against a result `U ! S'` binds T to U (a nested result's
   // success is the inner result), and against a value U (it converts into
   // the result as its success) binds T to U; the argument check then widens
-  // the set, or refuses a borrow (docs/language/20-errors.md).
+  // the error type, or refuses a borrow (docs/language/20-errors.md).
   if (auto *pf = ast::dyn_cast<ast::FallibleType>(pattern)) {
     if (auto *af = ast::dyn_cast<ast::FallibleType>(actual))
       return unifyTypes(pf->getSuccessType(), af->getSuccessType(), typeParams,
                         bindings, conflict);
-    if (ast::isa<ast::ErrorSetType>(actual))
-      return true; // no value: left to the argument check
     return unifyTypes(pf->getSuccessType(), actual, typeParams, bindings,
                       conflict);
   }

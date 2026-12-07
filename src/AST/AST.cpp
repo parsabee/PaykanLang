@@ -792,19 +792,6 @@ Type *ASTCloner::cloneType(Type *ty) {
       copy->addParamMember(&in(*p));
     return copy;
   }
-  if (auto *st = dyn_cast<ErrorSetType>(ty)) {
-    bool changed = Foreign;
-    std::vector<Type *> members;
-    members.reserve(st->getMembers().size());
-    for (auto *m : st->getMembers()) {
-      Type *c = cloneType(m);
-      changed |= c != m;
-      members.push_back(c);
-    }
-    if (!changed)
-      return ty;
-    return Ctx.make<ErrorSetType>(st->getLocation(), std::move(members));
-  }
   // Nothing else is written in a template.
   return ty;
 }

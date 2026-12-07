@@ -1131,7 +1131,7 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   void queueInstantiation(PendingInstantiation p);
 
   /// The kind of top-level entity being declared, for checkDeclNameAvailable.
-  enum class DeclKind { Function, Class, Enum, Trait, Struct, ErrorSet };
+  enum class DeclKind { Function, Class, Enum, Trait, Struct };
 
   /// Top-level declarations — functions, classes and structs (whose
   /// constructors are called by their name), and enums — share one namespace
@@ -2130,16 +2130,6 @@ public:
       bool operator==(const ImplInfo &) const = default;
     };
     std::vector<ImplInfo> ExportedImpls;
-    /// The module's `errors` declarations (docs/language/20-errors.md),
-    /// private ones too (its templates' bodies may name them): each name
-    /// and its members, expanded and in canonical order, spelled as types
-    /// are.  Sorted by name.
-    struct ErrorSetExport {
-      std::string Name;
-      std::vector<std::string> Members;
-      bool operator==(const ErrorSetExport &) const = default;
-    };
-    std::vector<ErrorSetExport> ExportedErrorSets;
     /// The module's generic classes and functions; null when it has none.
     std::shared_ptr<const ModuleTemplates> Templates;
     bool operator==(const ModuleInfo &) const = default;
@@ -3036,49 +3026,22 @@ private:
   /// Register the builtin trait `Showable`, which `Obj` implements.
   // -- Error results (docs/language/20-errors.md, SemaErrors.cpp)
 
-  /// A named error set, `errors FileErrors = NotFound | Denied;`: an alias
-  /// of its members, expanded and canonical once resolved.
-  struct ErrorSetInfo {
-    ast::ErrorSetDecl *Decl = nullptr;
-    enum class State : uint8_t { Pending, InProgress, Done, Failed };
-    State St = State::Pending;
-    /// The canonical members (ASTContext::canonicalMembers), when Done.
-    std::vector<ast::Type *> Members;
-  };
-  StringMap<ErrorSetInfo> ErrorSets;
-  /// Register the module's `errors` declarations by name (a name taken by
-  /// a type, a function or a trait is the existing "conflicts" error).
-  bool declareErrorSets(ast::TranslationUnit *tu);
-  /// Resolve each of the module's `errors` declarations (those no type
-  /// named yet), and check that a public one names no private type.
-  bool resolveErrorSets(ast::TranslationUnit *tu);
-  /// The named set @p name, resolved now if it was not (null when @p name
-  /// names no set; Failed after an error, reported once).
-  const ErrorSetInfo *resolveErrorSet(const std::string &name);
-  /// Whether @p name names an error set.
-  bool isErrorSetName(const std::string &name) const {
-    return ErrorSets.count(name) != 0;
-  }
   /// `T ! E`, `! E`: the canonical result of the annotation @p ft.
   ast::Type *resolveFallibleAnnotation(ast::FallibleType *ft,
                                        ast::SourceLocation loc,
                                        const TypeContext &context);
-  /// The members written in @p written (a result's or an `errors`
-  /// declaration's) resolved and checked: an error type each, a named set
-  /// expanded, none named twice and no two related by inheritance; the
-  /// canonical list, or false after an error.  @p setText says where, as
-  /// messages quote it ("'int ! A | B'", "error set 'X'").
-  bool resolveErrorMembers(const std::vector<ast::Type *> &written,
-                           const std::string &setText, bool named,
-                           ast::SourceLocation loc, const TypeContext &context,
-                           std::vector<ast::Type *> &out);
-  /// A member's check that it implements Raisable, which needs the
+  /// A result's error type @p written resolved and checked: an error type;
+  /// null after an error.  @p resultText says where, as messages quote it
+  /// ("'int ! A'").
+  ast::Type *resolveErrorType(ast::Type *written, const std::string &resultText,
+                              ast::SourceLocation loc,
+                              const TypeContext &context);
+  /// An error type's check that it implements Raisable, which needs the
   /// program's `impl` blocks: run now when they are known, else when they
   /// are (checkPendingRaisables).
   struct PendingRaisable {
     ast::Type *Member;
-    std::string SetText;
-    bool Named;
+    std::string ResultText;
     ast::SourceLocation Loc;
   };
   std::vector<PendingRaisable> PendingRaisables;
@@ -3086,11 +3049,10 @@ private:
   bool checkMemberRaisable(const PendingRaisable &p);
   bool checkPendingRaisables();
   /// Whether @p ty implements Raisable: a class or a struct with an `impl
-  /// Raisable for` block (a class through a superclass's too), or an
-  /// error-set value.
+  /// Raisable for` block (a class through a superclass's too).
   bool isRaisable(ast::Type *ty);
-  /// The errors a value of @p ty may be: a result's members, a set value's,
-  /// or @p ty itself (a single error type).
+  /// The errors a value of @p ty may be: a result's, or @p ty itself (a
+  /// single error type).
   static std::vector<ast::Type *> errorsOf(ast::Type *ty);
   /// The member of @p set an error of type @p x goes into: itself, or a
   /// superclass of it (at most one: no two members are related); null when
@@ -3107,7 +3069,15 @@ private:
   static std::vector<ast::Type *>
   withMembers(std::vector<ast::Type *> set,
               const std::vector<ast::Type *> &added);
-  /// Whether @p src is a result or a set value that converts into @p dst
+  /// The one error type a function declaring @p declared (none, or one
+  /// error type) may declare to return the errors @p added too: the one
+  /// withMembers leaves, else the nearest Raisable class they all extend
+  /// (@p base then says so: "a base class of 'A' and 'B'"); null when there
+  /// is none.
+  ast::Type *declarableError(const std::vector<ast::Type *> &declared,
+                             const std::vector<ast::Type *> &added,
+                             std::string &base);
+  /// Whether @p src is a result that converts into @p dst
   /// (docs/language/20-errors.md, "Conversions"), or @p dst a result whose
   /// success @p src converts to.  Called by isAssignable.
   bool resultAssignable(ast::Type *dst, ast::Type *src) const;
@@ -3119,11 +3089,6 @@ private:
       ty = ft->getSuccessType();
     return ty == Ctx.getVoidTy();
   }
-  /// No two members of @p members related by inheritance; @p success is
-  /// a result's (null for a named set), for the advice.
-  bool checkUnrelatedMembers(const std::vector<ast::Type *> &members,
-                             const std::string &setText, ast::Type *success,
-                             ast::SourceLocation loc);
   /// `'A' and 'B'` (a list of quoted type names).
   static std::string quotedList(const std::vector<ast::Type *> &types);
 
@@ -3269,8 +3234,6 @@ private:
   /// an error) when it is one, and true; false for any other receiver.
   bool resultMethodCall(ast::MethodCallExpr *node, ast::Type *recvTy,
                         ast::Type *&out);
-  /// A call of a named error set's name: reported; true when it is one.
-  bool reportSetCall(const ast::CallExpr *node);
   /// resolveType of a result or a set value annotation.
   ast::Type *resolveResultAnnotation(ast::Type *ty, ast::SourceLocation loc,
                                      const TypeContext &context);
@@ -3308,9 +3271,6 @@ private:
                    const std::string **head = nullptr) const;
   /// How rule 1 names the source of a covered expression: `'parseInt'`.
   std::string errorSource(const ast::Expr *e) const;
-  /// The source a set value bound by `e: _` came from (its match's subject's
-  /// source), by binding variable key.
-  std::unordered_map<std::string, std::string> SetValueSources;
 
   /// Rule 2's check of an expression statement of type @p ty.
   bool checkResultUsed(ast::Expr *e, ast::Type *ty);
@@ -3517,12 +3477,9 @@ private:
   /// The pending `e: _` arms' binding types (rule 3 reads whether one may
   /// hold the success), by binding variable key.
   std::unordered_map<std::string, ast::Type *> WildcardSuccess;
-  /// The private types a public `errors` declaration was reported for
-  /// naming: not reported again at each signature that names the set.
-  StringSet ReportedPrivateMembers;
-  /// Set by privateTypeIn: the private type it found is a member of an
-  /// error set (a message says "its error set").
-  bool PrivateInErrorSet = false;
+  /// Set by privateTypeIn: the private type it found is a result's error
+  /// type (a message says "its error type").
+  bool PrivateInErrorType = false;
 
   void registerBuiltinTraits();
   /// Register the module's traits by name (their signatures are checked by

@@ -37,9 +37,7 @@ using pir::Type;
 // -- The carrier
 
 const std::vector<ast::Type *> &ModuleLowering::errorsOf(const ast::Type *ty) {
-  if (const auto *ft = ast::dyn_cast<ast::FallibleType>(ty))
-    return ft->getErrorTypes();
-  return ast::cast<ast::ErrorSetType>(ty)->getMembers();
+  return ast::cast<ast::FallibleType>(ty)->getErrorTypes();
 }
 
 ast::EnumType *ModuleLowering::resultCarrier(ast::Type *ty) {
@@ -523,9 +521,9 @@ Val ModuleLowering::emitResultMatch(ast::MatchStmt *node) {
     tag = B.ptrLoad(addr, Type::I64, "result.tag");
   }
 
-  // Each arm's tags, in order: the success (0), its members (named, or a
-  // named set's, those the arms above left), a strict subclass's member's
-  // with an exact class test, or for `_` what is left.
+  // Each arm's tags, in order: the success (0), its error (when the arms
+  // above left it), a strict subclass's member's with an exact class test,
+  // or for `_` what is left.
   struct Plan {
     ast::MatchArm *Arm;
     std::vector<int64_t> Tags;
@@ -556,10 +554,6 @@ Val ModuleLowering::emitResultMatch(ast::MatchStmt *node) {
       // `Status ! Status`, tests its tag, below.)
       if (take(0))
         p.Tags.push_back(0);
-    } else if (ast::isa<ast::ErrorSetType>(armTy)) {
-      for (ast::Type *m : errorsOf(armTy))
-        if (int64_t t = errorTag(subjTy, m); t > 0 && take(t))
-          p.Tags.push_back(t);
     } else if (int64_t t = errorTag(subjTy, armTy); t > 0) {
       const std::string armName = ast::typeName(armTy);
       if (armName == ast::typeName(members[static_cast<size_t>(t) - 1])) {
@@ -783,57 +777,6 @@ Val ModuleLowering::emitBoundCall(ast::MethodCallExpr *mc, ast::Type *own) {
   mc->setResultCoercion(savedCoercion);
   mc->setResolvedType(want);
   return addr;
-}
-
-// -- A set value's `message()`
-
-Val ModuleLowering::emitSetMessage(ast::MethodCallExpr *node) {
-  ast::Type *setTy = node->getReceiver()->getResolvedType();
-  ast::EnumType *et = payloadEnum(setTy);
-  const std::vector<ast::Type *> &members = errorsOf(setTy);
-  const size_t mark = MemTemps.size();
-  Val addr = emitMemAddress(node->getReceiver());
-  if (!addr)
-    return Val();
-  pir::LocalId out = B.addLocal("set.msg", Type::Box);
-  B.store(out, Val::null(Type::Box));
-  // Each member's own `message()`, called on the payload where it is: a
-  // name for it, then the call, as the program would write it.
-  const std::string &errName = ASTCtx.intern("err.payload");
-  pir::Switch *s = B.openSwitch(B.ptrLoad(addr, Type::I64, "set.tag"));
-  for (size_t i = 0; i < members.size(); ++i) {
-    ast::Type *m = members[i];
-    B.enter(B.addCase(s, Val::i64(static_cast<int64_t>(i) + 1)));
-    {
-      ScopeGuard guard(*this);
-      const Val at = B.ptrAdd(addr, Val::i64(variantPayloadOffset(et, i + 1)),
-                              "set.payload");
-      if (ast::isCountedRef(m)) {
-        pir::LocalId local = B.addLocal(errName, Type::Box);
-        Val box = B.ptrLoad(at, Type::Box, "set.err");
-        emitRetain(box, /*lend=*/false, m);
-        B.store(local, box);
-        CurrentScope->declare(errName, local, m);
-      } else {
-        pir::LocalId local = B.addLocal(errName, Type::Ptr);
-        B.markView(local);
-        B.store(local, at);
-        CurrentScope->declareInout(errName, local, Type::Mem, m);
-        CurrentScope->markStable(errName);
-      }
-      auto *recv = ASTCtx.make<ast::Identifier>(node->getLocation(), errName);
-      recv->setResolvedType(m);
-      auto *call = ASTCtx.make<ast::MethodCallExpr>(
-          node->getLocation(), recv, ASTCtx.intern(names::kMethodMessage),
-          std::vector<ast::Expr *>{});
-      call->setResolvedType(ASTCtx.getStrTy());
-      if (Val text = emitExpr(call))
-        B.store(out, text);
-    }
-    B.leave();
-  }
-  releaseMemTemps(mark);
-  return B.load(out, "set.msg");
 }
 
 } // namespace paykan::lowering

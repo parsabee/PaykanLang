@@ -1644,8 +1644,7 @@ private:
 
   /// Whether @p ty is a result or a set value.
   static bool isResultType(const ast::Type *ty) {
-    return ty &&
-           (ast::isa<ast::FallibleType>(ty) || ast::isa<ast::ErrorSetType>(ty));
+    return ty && ast::isa<ast::FallibleType>(ty);
   }
   /// The errors of the result or set value @p ty, in canonical order.
   static const std::vector<ast::Type *> &errorsOf(const ast::Type *ty);
@@ -1762,8 +1761,6 @@ private:
   };
   /// `match` on a result or a set value (result mode).
   Val emitResultMatch(ast::MatchStmt *node);
-  /// A set value's `message()`: its member's.
-  Val emitSetMessage(ast::MethodCallExpr *node);
   /// The result type the method @p mc calls declares, when a call through
   /// a bound gives it the requirement's result instead
   /// (docs/language/20-errors.md, "Generic code"): the implementation's own,

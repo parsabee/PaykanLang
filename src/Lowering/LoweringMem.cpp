@@ -59,18 +59,11 @@ bool holdsRef(const ast::Type *ty) {
     for (const ast::Type *e : tt->getElementTypes())
       if (holdsRef(e))
         return true;
-  // A result or a set value holds its success and its errors (its
-  // carrier's variants).
+  // A result holds its success and its error (its carrier's variants).
   if (const auto *ft = ast::dyn_cast<ast::FallibleType>(ty)) {
     if (holdsRef(ft->getSuccessType()))
       return true;
     for (const ast::Type *m : ft->getErrorTypes())
-      if (holdsRef(m))
-        return true;
-    return false;
-  }
-  if (const auto *st = ast::dyn_cast<ast::ErrorSetType>(ty)) {
-    for (const ast::Type *m : st->getMembers())
       if (holdsRef(m))
         return true;
     return false;

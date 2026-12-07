@@ -271,8 +271,8 @@ bool Sema::checkMethodReceiver(const ast::MethodCallExpr *call,
 
 namespace {
 
-/// Sema::sharesStorage, with @p seen: the results and set values looked into
-/// already (`(T ! E, T ! E)` is looked into once).
+/// Sema::sharesStorage, with @p seen: the results looked into already (`(T ! E,
+/// T ! E)` is looked into once).
 bool sharesStorageIn(const ast::Type *ty,
                      std::vector<const ast::Type *> &seen) {
   const auto shares = [&](const ast::Type *part) {
@@ -287,22 +287,14 @@ bool sharesStorageIn(const ast::Type *ty,
   }
   if (!ty || ast::isa<ast::PoisonType>(ty) || ast::isa<ast::BuiltinType>(ty))
     return false;
-  // A result or a set value shares what its parts do.
-  if (ast::isa<ast::FallibleType>(ty) || ast::isa<ast::ErrorSetType>(ty)) {
+  // A result shares what its parts do.
+  if (const auto *ft = ast::dyn_cast<ast::FallibleType>(ty)) {
     if (std::find(seen.begin(), seen.end(), ty) != seen.end())
       return false;
     seen.push_back(ty);
-  }
-  if (const auto *ft = ast::dyn_cast<ast::FallibleType>(ty)) {
     if (shares(ft->getSuccessType()))
       return true;
     for (const ast::Type *m : ft->getErrorTypes())
-      if (shares(m))
-        return true;
-    return false;
-  }
-  if (const auto *st = ast::dyn_cast<ast::ErrorSetType>(ty)) {
-    for (const ast::Type *m : st->getMembers())
       if (shares(m))
         return true;
     return false;

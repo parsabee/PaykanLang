@@ -174,22 +174,14 @@ std::string Sema::privateTypeIn(ast::Type *ty) {
           return p;
     return "";
   }
-  // A result's success, then its members, and a set value's members: a
-  // member found says so (PrivateInErrorSet), for the message.
+  // A result's success, then its error type: the error type found says so
+  // (PrivateInErrorType), for the message.
   if (auto *ft = ast::dyn_cast<ast::FallibleType>(ty)) {
     if (std::string p = privateTypeIn(ft->getSuccessType()); !p.empty())
       return p;
     for (ast::Type *m : ft->getErrorTypes())
       if (std::string p = privateTypeIn(m); !p.empty()) {
-        PrivateInErrorSet = true;
-        return p;
-      }
-    return "";
-  }
-  if (auto *st = ast::dyn_cast<ast::ErrorSetType>(ty)) {
-    for (ast::Type *m : st->getMembers())
-      if (std::string p = privateTypeIn(m); !p.empty()) {
-        PrivateInErrorSet = true;
+        PrivateInErrorType = true;
         return p;
       }
     return "";
@@ -226,26 +218,21 @@ std::string Sema::privateTypeIn(ast::Type *ty) {
 
 bool Sema::checkPublicSurface(const std::string &what, const std::string &fix,
                               ast::Type *ty, ast::SourceLocation loc) {
-  PrivateInErrorSet = false;
+  PrivateInErrorType = false;
   const std::string priv = privateTypeIn(ty);
   if (priv.empty())
     return true;
   std::string subject = what;
-  // A member of an error set (docs/language/20-errors.md): "its error set".
-  // One a public `errors` declaration names was reported there, once.
-  if (PrivateInErrorSet) {
-    if (ReportedPrivateMembers.count(priv)) {
-      ++SuppressedFollowOns;
-      return false;
-    }
+  // A result's error type (docs/language/20-errors.md): "its error type".
+  if (PrivateInErrorType) {
     const size_t but = subject.rfind(" but ");
     const std::string head =
         but == std::string::npos ? "" : subject.substr(0, but + 5);
     const std::string part =
         but == std::string::npos ? subject : subject.substr(but + 5);
     subject = head + (part == "its result" || part == "it"
-                          ? std::string("its error set")
-                          : "the error set of " + part);
+                          ? std::string("its error type")
+                          : "the error type of " + part);
   }
   error(loc, subject + " names the private type '" + priv + "'; make the " +
                  fix + " private or the type public");

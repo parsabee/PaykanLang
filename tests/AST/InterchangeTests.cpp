@@ -288,10 +288,13 @@ TEST(ASTInterchange, RejectsMalformedInput) {
       {"(paykan-ast 1 (block))", "1:15: expected (unit ...)"},
       {"(paykan-ast 1 (unit \"x\"))",
        "1:21: expected a declaration: (import ...), (enum ...), (class ...), "
-       "(struct ...), (fn ...), (trait ...), (impl ...) or (errors ...)"},
+       "(struct ...), (fn ...), (trait ...) or (impl ...)"},
       {"(paykan-ast 1 (unit (var \"x\" _ _)))",
        "1:21: (var ...) is not a top-level declaration (import, enum, class, "
-       "struct, fn, trait, impl, errors)"},
+       "struct, fn, trait, impl)"},
+      {"(paykan-ast 1 (unit (errors \"X\" (named-type \"A\"))))",
+       "1:21: (errors ...) is not a top-level declaration (import, enum, "
+       "class, struct, fn, trait, impl)"},
       {"(paykan-ast 1 (unit (import false \"\")))",
        "1:21: (import ...) names no module"},
       {"(paykan-ast 1 (unit (import maybe \"\")))",
@@ -670,15 +673,15 @@ TEST(ASTInterchange, NestingLimitIsTheFrontends) {
                         ")");
        }},
       // Error results (docs/language/20-errors.md): `try` is a prefix
-      // operator; a result is a level over its success and its members,
-      // and an `errors` declaration's members are a level in.
+      // operator; a result is a level over its success and its error
+      // type.
       {"try prefixes",
        [](int n) { return mainOf("x = " + repeat("try ", n) + "a;"); },
        [](int n) {
          return mainAst("(assign (ident \"x\") " +
                         nest("(try ", "(ident \"a\")", ")", n) + ")");
        }},
-      {"error set members",
+      {"error types",
        [](int n) {
          return mainOf("x: int ! " + nest("B<", "int", ">", n - 1) + " = y;");
        },
@@ -695,14 +698,6 @@ TEST(ASTInterchange, NestingLimitIsTheFrontends) {
          return mainAst("(decl (var \"x\" (fallible-type " +
                         nest("(generic-type \"B\" ", kInt, ")", n - 1) +
                         " (named-type \"A\")) (ident \"y\")))");
-       }},
-      {"error set declarations",
-       [](int n) {
-         return "errors X = " + nest("B<", "int", ">", n) + ";\n" + mainOf("");
-       },
-       [](int n) {
-         return "(paykan-ast 1 (unit (errors \"X\" " +
-                nest("(generic-type \"B\" ", kInt, ")", n) + ")))";
        }},
       {"complements",
        [](int n) { return mainOf("x = " + repeat("~", n) + "a;"); },
@@ -777,11 +772,11 @@ TEST(Interchange, ErrorResultsRoundTrip) {
               ("paykan_interchange_err_" + std::to_string(::getpid()) + ".pkn");
   {
     std::ofstream(path)
-        << "errors FileErrors = NotFound | io::Denied | Wrap<int>;\n"
+        << "class Wrap<T>;\n"
            "class NotFound;\n"
            "fn f(a: int? ! A, b: (int ! A)?, c: (int ! A) ! B, "
            "d: (int) -> int ! A, e: ((int) -> int) ! A, g: mutable C ! A, "
-           "h: (int ! A, Str)) -> ! FileErrors {\n"
+           "h: (int ! A, Str)) -> ! NotFound {\n"
            "  x = try a.m() + 1;\n"
            "  y = try await t;\n"
            "  if x > 0 { raise NotFound(); }\n"
@@ -794,11 +789,11 @@ TEST(Interchange, ErrorResultsRoundTrip) {
   ASSERT_EQ(driver.parseFile(path.string()), 0);
   std::filesystem::remove(path);
   std::string text = write(*driver.getRoot());
-  for (const char *tag : {"(errors @1:1-1:55 \"FileErrors\"", "(fallible-type",
-                          "(raise", "(try", "(wildcard-arm @9:26-9:43 \"e\""})
+  for (const char *tag :
+       {"(fallible-type", "(raise", "(try", "(wildcard-arm @9:26-9:43 \"e\""})
     EXPECT_NE(text.find(tag), std::string::npos) << tag << "\n" << text;
   // `! E`'s success is `void`; a nested result's is a result.
-  EXPECT_NE(text.find("(fallible-type @3:136-3:148\n"
+  EXPECT_NE(text.find("(fallible-type @3:136-3:146\n"
                       "        (named-type \"void\")"),
             std::string::npos)
       << text;
@@ -806,7 +801,6 @@ TEST(Interchange, ErrorResultsRoundTrip) {
   std::string error;
   ast::TranslationUnit *back = read(text, ctx, error);
   ASSERT_NE(back, nullptr) << error;
-  ASSERT_EQ(back->getErrorSetDecls().size(), 1u);
   EXPECT_EQ(dump(back), dump(driver.getRoot()));
   EXPECT_EQ(write(*back), text);
 }
@@ -821,27 +815,29 @@ TEST(Interchange, ErrorResultChecks) {
                           "(params (param \"x\" ";
   for (const Case &c : {
            Case{"(fallible-type (named-type \"int\"))",
-                "an error set needs at least one error type"},
+                "(fallible-type ...) is missing an error type"},
+           Case{"(fallible-type (named-type \"int\") (named-type \"A\") "
+                "(named-type \"B\"))",
+                "a result has one error type"},
            Case{"(fallible-type)", "(fallible-type ...) is missing the "
                                    "success type"},
            Case{"(fallible-type (named-type \"int\") (named-type \"void\"))",
-                "an error set's member is the name of an error type, not "
-                "'void'"},
+                "a result's error is the name of an error type, not 'void'"},
            Case{"(fallible-type (named-type \"int\") (tuple-type (named-type "
                 "\"A\") (named-type \"B\")))",
-                "an error set's member is the name of an error type "
+                "a result's error is the name of an error type "
                 "(named-type, generic-type), not (tuple-type ...)"},
            Case{"(fallible-type (named-type \"int\") (fallible-type "
                 "(named-type \"int\") (named-type \"A\")))",
-                "an error set's member is the name of an error type "
+                "a result's error is the name of an error type "
                 "(named-type, generic-type), not (fallible-type ...)"},
            Case{"(fallible-type (named-type \"int\") (qualified-type "
                 "\"shared\" (named-type \"A\")))",
-                "an error set's member is the name of an error type "
+                "a result's error is the name of an error type "
                 "(named-type, generic-type), not (qualified-type ...)"},
            Case{"(fallible-type (named-type \"int\") (fn-type (params) "
                 "(named-type \"int\")))",
-                "an error set's member is the name of an error type "
+                "a result's error is the name of an error type "
                 "(named-type, generic-type), not (fn-type ...)"},
            Case{"(fallible-type (qualified-type \"shared\") (named-type "
                 "\"A\"))",
@@ -868,7 +864,8 @@ TEST(Interchange, ErrorResultChecks) {
         "(optional-type (fallible-type (named-type \"int\") (named-type "
         "\"A\")))",
         "(fallible-type (named-type \"void\") (generic-type \"W\" (named-type "
-        "\"int\")) (named-type \"m::E\"))"}) {
+        "\"int\")))",
+        "(fallible-type (named-type \"int\") (named-type \"m::E\"))"}) {
     ast::ASTContext ctx;
     std::string error;
     EXPECT_NE(read(pre + good + ")) _ (block))))", ctx, error), nullptr)
@@ -876,14 +873,6 @@ TEST(Interchange, ErrorResultChecks) {
   }
   ast::ASTContext ctx;
   std::string error;
-  EXPECT_EQ(read("(paykan-ast 1 (unit (errors \"X\")))", ctx, error), nullptr);
-  EXPECT_EQ(error, "1:21: an error set needs at least one error type");
-  EXPECT_EQ(read("(paykan-ast 1 (unit (errors \"a b\" (named-type \"A\"))))",
-                 ctx, error),
-            nullptr);
-  EXPECT_NE(error.find("expected an identifier: the error set's name"),
-            std::string::npos)
-      << error;
   EXPECT_EQ(read("(paykan-ast 1 (unit (fn \"f\" (type-params) (params) _ "
                  "(block (raise)))))",
                  ctx, error),
@@ -905,18 +894,6 @@ TEST(Interchange, ErrorResultChecks) {
                  ctx, error),
             nullptr)
       << error;
-}
-
-// A module's templates (its TMPL section) hold templates only: an `errors`
-// declaration there is refused as the other declarations are.
-TEST(Interchange, TemplatesHoldNoErrorSets) {
-  pkm::Templates t;
-  t.File = "m.pkn";
-  t.Ast = kReal + " (unit (errors \"X\" (named-type \"A\"))))\n";
-  auto decoded = sema::Sema::decodeTemplates(pkm::writeTemplates(t), "m");
-  ASSERT_FALSE(decoded);
-  EXPECT_EQ(decoded.status().message(),
-            "TMPL: the bodies hold more than templates");
 }
 
 // The reader holds the AST to the frontends' chain limit too, counting the
@@ -1766,7 +1743,7 @@ TEST(ASTInterchange, ErrorArms) {
   parser::ParserDriver driver("recursive-descent");
   auto path = std::filesystem::temp_directory_path() /
               ("paykan_interchange_arm_" + std::to_string(::getpid()) + ".pkn");
-  std::ofstream(path) << "fn f(r: A ! A | B) {\n"
+  std::ofstream(path) << "fn f(r: A ! A) {\n"
                          "  match r {\n"
                          "    a: A { }\n"
                          "    ! e: inout A { }\n"

@@ -65,12 +65,11 @@ impl Fail {
   view fn message() -> Str { return self.why.clone(); }
 }
 
-class Wrapped is Raisable {
+class Wrapped extn Fail {
   at: Res;
-  cause: Str;
 }
 impl Wrapped {
-  view fn message() -> Str { return self.cause.clone(); }
+  fn __init__(at: Res, cause: Str) { __super__(move cause); self.at = move at; }
 }
 
 struct Held {
@@ -115,7 +114,7 @@ fn returned(fail: bool) -> Held ! Fail {
   return Held(Res(50), try g(fail));
 }
 
-fn raised(fail: bool) -> int ! Wrapped | Fail {
+fn raised(fail: bool) -> int ! Fail {
   raise Wrapped(Res(60), "wrapped " + Str(try g(fail)));
 }
 

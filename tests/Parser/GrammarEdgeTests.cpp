@@ -102,8 +102,7 @@ TEST(GrammarEdge, ABangInAnArgumentListIsAResultTypeArgument) {
   ASSERT_EQ(a->getTypeArgs().size(), 2u);
   EXPECT_TRUE(isa<FallibleType>(a->getTypeArgs()[1]));
   EXPECT_EQ(typeName(a->getTypeArgs()[1]), "! c");
-  // `|` separates a set's members only after a type's `!`: these stay
-  // comparisons.
+  // `|` is no part of a type: these stay comparisons.
   auto [ok2, driver2] =
       parse("fn main() -> int { x = g(a < b | c, d > (e)); return 0; }");
   ASSERT_TRUE(ok2);
@@ -306,20 +305,16 @@ TEST(GrammarEdge, NestingLimitIsTheSameOnEveryFrontend) {
   expectLimit("complements",
               [](int n) { return inMain("x = " + repeat("~", n) + "a;"); });
   // `try` is a prefix operator; a result is a level over its success and
-  // over its members, and an `errors` declaration's members are a level in.
+  // over its error type.
   expectLimit("try prefixes",
               [](int n) { return inMain("x = " + repeat("try ", n) + "a;"); });
-  expectLimit("error set members", [](int n) {
+  expectLimit("error types", [](int n) {
     return inMain("x: int ! " + repeat("B<", n - 1) + "int" +
                   repeat(">", n - 1) + " = 1;");
   });
   expectLimit("results of type applications", [](int n) {
     return inMain("x: " + repeat("B<", n - 1) + "int" + repeat(">", n - 1) +
                   " ! A = 1;");
-  });
-  expectLimit("error set declarations", [](int n) {
-    return "errors X = " + repeat("B<", n) + "int" + repeat(">", n) + ";\n" +
-           inMain("");
   });
   // A shift as a shift's operand is in parentheses, a level, as a
   // comparison of a comparison is (neither chains).
@@ -732,12 +727,14 @@ TEST(GrammarEdge, ShiftFormsOfOtherLanguagesAreRejected) {
 }
 
 // Error results (docs/grammar.md sections 5, 6 and 10): the forms another
-// language's error sets use, or a generated grammar accepts by accident.
-TEST(GrammarEdge, ErrorSetFormsOfOtherLanguagesAreRejected) {
+// language's error types use, or a generated grammar accepts by accident.
+// A result has one error type: no `|` follows it.
+TEST(GrammarEdge, ErrorFormsOfOtherLanguagesAreRejected) {
   for (const char *type :
-       {"int ! A || B", "int ! A |= B", "int ! A |", "int ! A ! B", "int ! E?",
-        "int ! E[3]", "int ! E[]", "int !", "void ! E", "int ! shared E",
-        "int ! (A, B)", "int ! void", "A | B", "! A | ", "int ! (A)"}) {
+       {"int ! A | B", "! A | B", "int ! A || B", "int ! A |= B", "int ! A |",
+        "int ! A ! B", "int ! E?", "int ! E[3]", "int ! E[]", "int !",
+        "void ! E", "int ! shared E", "int ! (A, B)", "int ! void", "A | B",
+        "! A | ", "int ! (A)", "(int) -> int ! A | B", "(int ! A | B)?"}) {
     EXPECT_FALSE(parse(std::string("fn f() -> ") + type + " { }").Ok) << type;
     EXPECT_FALSE(parse(std::string("fn f(x: ") + type + ") { }").Ok) << type;
   }
@@ -749,13 +746,12 @@ TEST(GrammarEdge, ErrorSetFormsOfOtherLanguagesAreRejected) {
   EXPECT_FALSE(parse("fn f() { raise; }").Ok);
   EXPECT_FALSE(parse("fn f() { x = raise e; }").Ok);
   EXPECT_FALSE(parse("fn f() { g = fn() -> ! E => raise e; }").Ok);
-  // `errors` declares a set at the top level only, of names.
+  // No declaration starts with `errors`.
+  EXPECT_FALSE(parse("errors X = A | B;").Ok);
+  EXPECT_FALSE(parse("errors X = A;").Ok);
   EXPECT_FALSE(parse("fn f() { errors X = A; }").Ok);
-  EXPECT_FALSE(parse("errors X = A ! B;").Ok);
-  EXPECT_FALSE(parse("errors X;").Ok);
-  EXPECT_FALSE(parse("errors <T> X = A;").Ok);
   // The forms that are written so parse.
-  EXPECT_TRUE(parse("fn f(x: int ! A | B, y: ! A, z: (int ! A)?) -> int? ! "
-                    "A { match g() { e: _ { } } }")
+  EXPECT_TRUE(parse("fn f(x: int ! A, y: ! A, z: (int ! A)?) -> int? ! A { "
+                    "match g() { e: _ { } } }")
                   .Ok);
 }

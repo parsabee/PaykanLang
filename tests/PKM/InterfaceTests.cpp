@@ -31,7 +31,6 @@ Interface sorted(Interface i) {
   std::sort(i.Impls.begin(), i.Impls.end(), [](const auto &a, const auto &b) {
     return std::tie(a.TypeName, a.Trait) < std::tie(b.TypeName, b.Trait);
   });
-  std::sort(i.ErrorSets.begin(), i.ErrorSets.end(), byName);
   return i;
 }
 
@@ -615,9 +614,9 @@ TEST(Interface, ImplRecordsAreChecked) {
 }
 
 // Error results (docs/language/20-errors.md): a signature spells a result
-// as ast::typeName does, its members in canonical order; a named set is an
-// ERRORS record (tag 10, after STRUCT), and a class's conformance to
-// `Raisable` an IMPL record.
+// as ast::typeName does, with its one error type, and a class's conformance
+// to `Raisable` is an IMPL record.  No record names errors of their own:
+// tag 10 is unused, and a record of it is refused as any unknown tag is.
 TEST(Interface, ErrorResults) {
   Interface i = sampleInterface();
   ClassRec nf;
@@ -629,38 +628,29 @@ TEST(Interface, ErrorResults) {
   denied.Name = "Denied";
   i.Classes.push_back(denied);
   i.Impls = {{"NotFound", "Raisable"}, {"Denied", "Raisable"}};
-  i.Functions.push_back({"open", "int ! Denied | NotFound", {"Str"}, {}});
+  i.Functions.push_back({"open", "int ! Denied", {"Str"}, {}});
   i.Functions.push_back({"nested", "(int ! Denied) ! NotFound", {}, {}});
   i.Functions.push_back({"maybe", "(int ! Denied)?", {"! NotFound"}, {}});
-  i.ErrorSets = {{"Open", {"Denied", "NotFound"}}, {"Lost", {"NotFound"}}};
   const std::vector<uint8_t> b = writeInterface(i);
   StatusOr<Interface> back = readInterface(b, "geometry::shapes");
   ASSERT_TRUE(back) << back.status().message();
   EXPECT_EQ(*back, sorted(i));
   EXPECT_EQ(writeInterface(*back), b);
-  // ENUM, CLASS, IMPL, FUNC, STRUCT, ERRORS.
-  EXPECT_EQ(declTags(b), (std::vector<uint64_t>{1, 2, 2, 2, 2, 4, 4, 5, 5, 5, 5,
-                                                5, 5, 9, 10, 10}));
-  Interface shuffled = i;
-  std::reverse(shuffled.ErrorSets.begin(), shuffled.ErrorSets.end());
-  EXPECT_EQ(writeInterface(shuffled), b);
+  // ENUM, CLASS, IMPL, FUNC, STRUCT.
+  EXPECT_EQ(declTags(b),
+            (std::vector<uint64_t>{1, 2, 2, 2, 2, 4, 4, 5, 5, 5, 5, 5, 5, 9}));
 
-  // A set names a member, once each.
-  auto rejects = [&](std::vector<std::string> members) {
-    Interface bad = i;
-    bad.ErrorSets = {{"Bad", std::move(members)}};
-    return readError(writeInterface(bad));
-  };
-  EXPECT_EQ(rejects({}), "DECLS: error set 'Bad' has no members (at byte 2)");
-  EXPECT_EQ(rejects({"NotFound", "NotFound"}),
-            "DECLS: error set 'Bad' names 'NotFound' twice (at byte 4)");
-  EXPECT_EQ(rejects({"NotFound", ""}),
-            "DECLS: error set 'Bad' names an empty member (at byte 4)");
-  Interface twice = i;
-  twice.ErrorSets = {{"Open", {"Denied"}}, {"Open", {"NotFound"}}};
-  EXPECT_EQ(readError(writeInterface(twice)),
-            "DECLS: records are not sorted by (tag, name) with unique names "
-            "('Open')");
+  // No record has tag 10: one, after the STRUCT records, is unknown.
+  Records recs = declRecords(declsOf(b));
+  ByteWriter payload;
+  payload.uleb(0);
+  payload.uleb(0);
+  recs.push_back({10, payload.take()});
+  const std::string error = readError(
+      withPart(b, static_cast<uint32_t>(PartTag::Decls), declsPart(recs)));
+  EXPECT_NE(error.find("DECLS: unknown required record tag 0xa"),
+            std::string::npos)
+      << error;
 }
 
 TEST(Interface, Deterministic) {

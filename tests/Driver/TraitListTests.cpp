@@ -301,7 +301,7 @@ struct Parse is Raisable { at: int; }
 impl Parse {
   view fn message() -> Str => "parse at " + Str(self.at);
 }
-fn open(n: int) -> int ! NotFound | Denied {
+fn open(n: int) -> int ! IoError {
   if n == 0 {
     raise NotFound(404);
   }
@@ -310,20 +310,28 @@ fn open(n: int) -> int ! NotFound | Denied {
   }
   return n;
 }
-fn parse(n: int) -> int ! Parse | NotFound | Denied {
+fn parse(n: int) -> int ! IoError {
   let v = try open(n);
-  if v > 2 {
+  return v * 2;
+}
+fn check(v: int) -> int ! Parse {
+  if v > 4 {
     raise Parse(v);
   }
-  return v * 2;
+  return v;
 }
 fn main() -> int {
   for n in 0..4 {
     match parse(n) {
-      v: int { io::println(Str(v)); }
+      v: int {
+        match check(v) {
+          c: int { io::println(Str(c)); }
+          ! e: Parse { io::println(e.message()); }
+        }
+      }
       ! e: NotFound { io::println("not found " + e.message()); }
       ! e: Denied { io::println("denied " + e.message()); }
-      ! e: Parse { io::println(e.message()); }
+      ! e: IoError { io::println(e.message()); }
     }
   }
   return 0;
@@ -342,7 +350,7 @@ impl Raisable for Parse;
 impl Parse {
   view fn message() -> Str => "parse at " + Str(self.at);
 }
-fn open(n: int) -> int ! NotFound | Denied {
+fn open(n: int) -> int ! IoError {
   if n == 0 {
     raise NotFound(404);
   }
@@ -351,20 +359,28 @@ fn open(n: int) -> int ! NotFound | Denied {
   }
   return n;
 }
-fn parse(n: int) -> int ! Parse | NotFound | Denied {
+fn parse(n: int) -> int ! IoError {
   let v = try open(n);
-  if v > 2 {
+  return v * 2;
+}
+fn check(v: int) -> int ! Parse {
+  if v > 4 {
     raise Parse(v);
   }
-  return v * 2;
+  return v;
 }
 fn main() -> int {
   for n in 0..4 {
     match parse(n) {
-      v: int { io::println(Str(v)); }
+      v: int {
+        match check(v) {
+          c: int { io::println(Str(c)); }
+          ! e: Parse { io::println(e.message()); }
+        }
+      }
       ! e: NotFound { io::println("not found " + e.message()); }
       ! e: Denied { io::println("denied " + e.message()); }
-      ! e: Parse { io::println(e.message()); }
+      ! e: IoError { io::println(e.message()); }
     }
   }
   return 0;

@@ -218,17 +218,9 @@ FunctionType *ASTContext::getFunctionType(std::vector<Type *> paramTys,
 
 std::vector<Type *>
 ASTContext::canonicalMembers(const std::vector<Type *> &members) {
-  std::vector<Type *> flat;
-  flat.reserve(members.size());
-  for (Type *m : members) {
-    if (auto *st = dyn_cast<ErrorSetType>(m))
-      flat.insert(flat.end(), st->getMembers().begin(), st->getMembers().end());
-    else
-      flat.push_back(m);
-  }
   std::vector<std::pair<std::string, Type *>> named;
-  named.reserve(flat.size());
-  for (Type *m : flat)
+  named.reserve(members.size());
+  for (Type *m : members)
     named.emplace_back(typeName(m), m);
   std::stable_sort(
       named.begin(), named.end(),
@@ -253,21 +245,6 @@ Type *ASTContext::getFallibleType(Type *success, std::vector<Type *> members) {
   FallibleTypes[std::move(key)] = ft;
   InternedResultTypes.insert(ft);
   return ft;
-}
-
-Type *ASTContext::getErrorSetType(std::vector<Type *> members) {
-  members = canonicalMembers(members);
-  if (members.empty())
-    return nullptr;
-  if (members.size() == 1)
-    return members.front();
-  auto it = ErrorSetTypes.find(members);
-  if (it != ErrorSetTypes.end())
-    return it->second;
-  auto *st = make<ErrorSetType>(SourceLocation(), members);
-  ErrorSetTypes[std::move(members)] = st;
-  InternedResultTypes.insert(st);
-  return st;
 }
 
 // -- ClassTypeBuilder
@@ -402,13 +379,11 @@ std::string typeName(Type *ty) {
   if (auto *st = dyn_cast<StructType>(ty))
     return st->getName();
   // A function type takes a suffix only in parentheses: `((int) -> int)?`,
-  // and so do a result and a set: `(int ! A)?`, `(A | B)?`.
+  // and so does a result: `(int ! A)?`.
   auto suffixed = [](Type *inner) {
     std::string s = typeName(inner);
-    return isa<FunctionType>(inner) || isa<FallibleType>(inner) ||
-                   isa<ErrorSetType>(inner)
-               ? "(" + s + ")"
-               : s;
+    return isa<FunctionType>(inner) || isa<FallibleType>(inner) ? "(" + s + ")"
+                                                                : s;
   };
   auto members = [](const std::vector<Type *> &types) {
     std::string s;
@@ -426,8 +401,6 @@ std::string typeName(Type *ty) {
     return suffixed(ft->getSuccessType()) + " ! " +
            members(ft->getErrorTypes());
   }
-  if (auto *st = dyn_cast<ErrorSetType>(ty))
-    return members(st->getMembers());
   // A part's qualifier (#368) is written before it: `(int, shared Node)`.
   auto qualified = [](const Qualifier &q, Type *part) {
     std::string s = q.spelling();

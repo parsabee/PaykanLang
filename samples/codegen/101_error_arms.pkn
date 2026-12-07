@@ -1,9 +1,10 @@
 // 101 — error arms: `!` before an arm of a result-mode `match`
 // Exercises: an arm marked `!` takes an error (docs/language/
 //            20-errors.md, "Matching a result: result mode"); where one
-//            type is both the value and an error (`Note ! Note`,
-//            `Note ! Note | Gone`) an unmarked arm takes the value and a
-//            `!` arm the error, each written back through `inout`; a
+//            type is both the value and an error (`Note ! Note`) an
+//            unmarked arm takes the value and a `!` arm the error, a
+//            subclass's `!` arm takes exactly its class, and each is
+//            written back through `inout`; a
 //            `Buffer<err::Status>`'s `copy` returns a status as value or
 //            error; a template's arm keeps its side in an instance that
 //            makes the two the same.
@@ -27,11 +28,15 @@ impl Note {
   fn __init__(n: int) { self.n = n; }
 }
 
-class Gone is Raisable {
+class Gone extn Note {
   view fn message() -> Str { return "gone"; }
 }
 
-fn make(k: int) -> Note ! Note | Gone {
+impl Gone {
+  fn __init__() { __super__(0); }
+}
+
+fn make(k: int) -> Note ! Note {
   if k == 0 {
     return Note(1);
   }
@@ -68,8 +73,8 @@ fn main() -> int {
   for k in 0..3 {
     match make(k) {
       v: Note { io::println("value " + v.message()); }
-      ! e: Note { io::println("error " + e.message()); }
       ! Gone { io::println("gone"); }
+      ! e: Note { io::println("error " + e.message()); }
     }
   }
   a: mutable Note ! Note = Note(1);

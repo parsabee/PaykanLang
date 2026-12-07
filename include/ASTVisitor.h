@@ -30,7 +30,6 @@ namespace ast {
   NODE(NK_EnumDecl, EnumDecl, EnumDecl)                                        \
   NODE(NK_ImplDecl, ImplDecl, ImplDecl)                                        \
   NODE(NK_TraitDecl, TraitDecl, TraitDecl)                                     \
-  NODE(NK_ErrorSetDecl, ErrorSetDecl, ErrorSetDecl)                            \
   NODE(NK_StructDecl, StructDecl, StructDecl)
 
 #define PAYKAN_STMT_NODES(NODE)                                                \
@@ -91,7 +90,6 @@ namespace ast {
   NODE(NK_NoneType, NoneType, NoneType)                                        \
   NODE(NK_FunctionType, FunctionType, FunctionType)                            \
   NODE(NK_FallibleType, FallibleType, FallibleType)                            \
-  NODE(NK_ErrorSetType, ErrorSetType, ErrorSetType)                            \
   NODE(NK_GenericType, GenericType, GenericType)
 
 #define PAYKAN_TOPLEVEL_NODES(NODE)                                            \

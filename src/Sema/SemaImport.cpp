@@ -148,10 +148,11 @@ static ast::Type *parseExportedPlainType(ast::ASTContext &ctx,
                                          const std::string &text, size_t &pos,
                                          ast::Qualifier &qual);
 
-/// The name of one error at @p pos in @p text, moving @p pos past it: up to
-/// the next ' ', ',', ')' or '>' outside a generic instance's arguments.
-static ast::Type *parseExportedMember(ast::ASTContext &ctx,
-                                      const std::string &text, size_t &pos) {
+/// The name of a result's error type at @p pos in @p text, after its ' ! ',
+/// moving @p pos past it: up to the next ' ', ',', ')' or '>' outside a
+/// generic instance's arguments.
+static ast::Type *parseExportedError(ast::ASTContext &ctx,
+                                     const std::string &text, size_t &pos) {
   const size_t start = pos;
   int depth = 0;
   while (pos < text.size()) {
@@ -174,34 +175,18 @@ static ast::Type *parseExportedMember(ast::ASTContext &ctx,
   return ctx.lookupType(text.substr(start, pos - start));
 }
 
-/// The errors of a result or a set value from @p pos, after its ' ! ' or
-/// its first member's ' | ', appended to @p members.
-static bool parseExportedMembers(ast::ASTContext &ctx, const std::string &text,
-                                 size_t &pos,
-                                 std::vector<ast::Type *> &members) {
-  for (;;) {
-    ast::Type *m = parseExportedMember(ctx, text, pos);
-    if (!m)
-      return false;
-    members.push_back(m);
-    if (text.compare(pos, 3, " | ") != 0)
-      return true;
-    pos += 3;
-  }
-}
-
-/// A type, then a result's or a set value's tail when one follows.
+/// A type, then a result's tail when one follows.
 static ast::Type *parseExportedType(ast::ASTContext &ctx,
                                     const std::string &text, size_t &pos,
                                     ast::Qualifier &qual) {
-  // `! A | B`: a result with no value.
+  // `! E`: a result with no value.
   if (text.compare(pos, 2, "! ") == 0) {
     pos += 2;
     qual = {};
-    std::vector<ast::Type *> members;
-    if (!parseExportedMembers(ctx, text, pos, members))
+    ast::Type *error = parseExportedError(ctx, text, pos);
+    if (!error)
       return nullptr;
-    return ctx.getFallibleType(ctx.getVoidTy(), std::move(members));
+    return ctx.getFallibleType(ctx.getVoidTy(), {error});
   }
   ast::Type *ty = parseExportedPlainType(ctx, text, pos, qual);
   if (!ty)
@@ -210,20 +195,13 @@ static ast::Type *parseExportedType(ast::ASTContext &ctx,
     // The success holds the qualifier written before it (`mutable C ! E`);
     // a result takes none of its own.
     pos += 3;
-    std::vector<ast::Type *> members;
-    if (!parseExportedMembers(ctx, text, pos, members))
+    ast::Type *error = parseExportedError(ctx, text, pos);
+    if (!error)
       return nullptr;
     ast::Type *success = std::exchange(qual, ast::Qualifier{}).isUnique()
                              ? ty
                              : ctx.getQualifiedType(qual, ty);
-    return ctx.getFallibleType(success, std::move(members));
-  }
-  if (text.compare(pos, 3, " | ") == 0 && qual.isUnique()) {
-    pos += 3;
-    std::vector<ast::Type *> members{ty};
-    if (!parseExportedMembers(ctx, text, pos, members))
-      return nullptr;
-    return ctx.getErrorSetType(std::move(members));
+    return ctx.getFallibleType(success, {error});
   }
   return ty;
 }
@@ -327,8 +305,7 @@ static ast::Type *parseExportedPlainType(ast::ASTContext &ctx,
       return nullptr;
     if (elems.size() == 1 &&
         (ast::isa<ast::FunctionType>(elems[0]) ||
-         ast::isa<ast::FallibleType>(elems[0]) ||
-         ast::isa<ast::ErrorSetType>(elems[0])) &&
+         ast::isa<ast::FallibleType>(elems[0])) &&
         quals[0].isUnique())
       ty = elems[0];
     else if (elems.size() < 2)
@@ -492,8 +469,6 @@ static void sortModuleInfo(Sema::ModuleInfo &info) {
   std::sort(info.ExportedEnums.begin(), info.ExportedEnums.end(),
             byLocalThenName);
   std::sort(info.ExportedFunctions.begin(), info.ExportedFunctions.end(),
-            [](const auto &a, const auto &b) { return a.Name < b.Name; });
-  std::sort(info.ExportedErrorSets.begin(), info.ExportedErrorSets.end(),
             [](const auto &a, const auto &b) { return a.Name < b.Name; });
   // The conformances come from TraitImpls, keyed by pointer: sorted, their
   // order is deterministic.
@@ -759,20 +734,6 @@ Sema::ModuleInfo Sema::exportModuleInfo(ast::TranslationUnit *tu,
     fi.Waits = sig.Waits;
     info.ExportedFunctions.push_back(std::move(fi));
   }
-  // The module's named error sets, as their members (a set that failed
-  // stopped the module already).
-  for (ast::ErrorSetDecl *es : tu->getErrorSetDecls()) {
-    auto found = ErrorSets.find(es->getName());
-    if (found == ErrorSets.end() ||
-        found->second.St != ErrorSetInfo::State::Done)
-      continue;
-    const ErrorSetInfo *set = &found->second;
-    ModuleInfo::ErrorSetExport ex;
-    ex.Name = es->getName();
-    for (ast::Type *m : set->Members)
-      ex.Members.push_back(exportedSpelling(m));
-    info.ExportedErrorSets.push_back(std::move(ex));
-  }
   sortModuleInfo(info);
   return info;
 }
@@ -852,8 +813,6 @@ pkm::Interface Sema::toInterface(const ModuleInfo &info) {
                            ei.PayloadVariants});
   for (auto &ii : info.ExportedImpls)
     iface.Impls.push_back({ii.TypeName, ii.Trait});
-  for (auto &es : info.ExportedErrorSets)
-    iface.ErrorSets.push_back({es.Name, es.Members});
   return iface;
 }
 
@@ -894,8 +853,6 @@ Sema::ModuleInfo Sema::fromInterface(const pkm::Interface &iface) {
                                   er.OriginModule, er.PayloadVariants});
   for (auto &ir : iface.Impls)
     info.ExportedImpls.push_back({ir.TypeName, ir.Trait});
-  for (auto &er : iface.ErrorSets)
-    info.ExportedErrorSets.push_back({er.Name, er.Members});
   sortModuleInfo(info);
   return info;
 }
@@ -1034,10 +991,6 @@ Status Sema::checkInterfaceTypes(const pkm::Interface &iface) {
                              f.ReturnTypeName, f.ParamTypeNames);
         !s)
       return s;
-  for (const pkm::ErrorsRec &e : iface.ErrorSets)
-    for (const std::string &m : e.Members)
-      if (unknown(m))
-        return unknownType("a member of error set '" + e.Name + "'", m);
   return Status::ok();
 }
 
@@ -1778,37 +1731,6 @@ bool Sema::injectModule(const ModuleInfo &info, const std::string &qualifier,
   bool ok = registerExportedTypes();
   if (ok && !registerExportedImpls())
     ok = false;
-  // Its named error sets, as qualifier::name and fullModulePath::name: an
-  // alias of their members, resolved already.
-  for (const auto &es : info.ExportedErrorSets) {
-    if (!ok || (!hiddenInject && names::isModulePrivateName(es.Name)))
-      continue;
-    std::vector<ast::Type *> members;
-    for (const std::string &m : es.Members) {
-      ast::Type *ty = resolveExportedType(Ctx, m);
-      if (auto *qt = ty ? ast::dyn_cast<ast::QualifiedType>(ty) : nullptr)
-        ty = qt->getInnerType();
-      if (!ty) {
-        std::string msg =
-            "module '" + moduleName + "': a member of error set '";
-        msg += es.Name;
-        msg += "' has unknown type '";
-        msg += m;
-        msg += "'";
-        error(loc, msg);
-        ok = false;
-        break;
-      }
-      members.push_back(ty);
-    }
-    if (!ok)
-      break;
-    for (const std::string &q : {qualifier, fullModulePath}) {
-      ErrorSetInfo &set = ErrorSets[q + names::kQualSep + es.Name];
-      set.St = ErrorSetInfo::State::Done;
-      set.Members = Ctx.canonicalMembers(members);
-    }
-  }
   for (auto &fi : info.ExportedFunctions) {
     if (!hiddenInject && isModuleOwnName(fi.Name))
       continue; // the module's own: a private function or type's constructor
@@ -2011,9 +1933,6 @@ Sema::exportTemplates(ast::TranslationUnit *tu, const std::string &canonical) {
   }
   for (auto *ed : tu->getEnumDecls())
     types.insert(ed->getName());
-  // A named error set is named as a type (`-> int ! FileErrors`).
-  for (auto *es : tu->getErrorSetDecls())
-    types.insert(es->getName());
   for (auto *cd : tu->getGenericClassDecls()) {
     generics.insert(cd->getName());
     callees.insert(cd->getName());
@@ -2184,8 +2103,7 @@ Sema::decodeTemplates(std::span<const uint8_t> bytes,
     return Status::error("TMPL: the bodies do not read: " + err.str());
   if (!tu->getImports().empty() || !tu->getClassDecls().empty() ||
       !tu->getFuncDecls().empty() || !tu->getEnumDecls().empty() ||
-      !tu->getTraitDecls().empty() || !tu->getStructDecls().empty() ||
-      !tu->getErrorSetDecls().empty())
+      !tu->getTraitDecls().empty() || !tu->getStructDecls().empty())
     return Status::error("TMPL: the bodies hold more than templates");
   auto mt = std::make_shared<ModuleTemplates>();
   mt->Module = canonical;
