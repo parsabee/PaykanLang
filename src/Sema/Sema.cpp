@@ -127,13 +127,21 @@ bool Sema::checkDeclNameAvailable(const std::string &name,
     const std::string &module = bound != ImportQualifiers.end()
                                     ? bound->second.Module
                                     : claimed->second;
-    error(loc, std::string(what) + " '" + name +
-                   "' is named like the import qualifier '" + name +
-                   "' (module '" + module + "'): rename the " + what +
-                   ", or import the module 'as' another name");
+    // The path an import with `as` binds as well: another `as` binds it
+    // too, so only a rename helps.
+    const std::string as =
+        bound != ImportQualifiers.end() ? bound->second.As : std::string();
+    error(loc,
+          std::string(what) + " '" + name +
+              "' is named like the import qualifier '" + name + "' (module '" +
+              module + "'): rename the " + what +
+              (as.empty() ? ", or import the module 'as' another name" : ""));
     if (bound != ImportQualifiers.end() && bound->second.Loc.isValid())
       Diags.note(bound->second.Loc,
-                 "module '" + module + "' is imported as '" + name + "' here");
+                 as.empty() ? "module '" + module + "' is imported as '" +
+                                  name + "' here"
+                            : "module '" + module + "' is imported here, as '" +
+                                  as + "' and by its path '" + name + "'");
     QualifierClashes.insert(name);
     ErroneousNames.insert(name); // its uses are follow-ons
     return false;

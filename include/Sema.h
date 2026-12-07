@@ -2012,6 +2012,10 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   struct ImportQualifier {
     std::string Module;      ///< canonical module name (`::io`, `a::util`)
     ast::SourceLocation Loc; ///< the import that binds it
+    /// The qualifier its import gives with `as`, when this one is the
+    /// module's path that import binds as well (`lib` beside `P` for
+    /// `import lib as P;`); empty otherwise.
+    std::string As;
   };
   StringMap<ImportQualifier> ImportQualifiers;
 

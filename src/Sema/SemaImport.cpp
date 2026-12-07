@@ -2764,7 +2764,11 @@ bool Sema::processImport(ast::ImportDecl *node) {
     bool clash = false;
     for (const std::string *name : {&qualifier, &pathQualifier}) {
       auto [it, fresh] = ImportQualifiers.try_emplace(
-          *name, ImportQualifier{canonical, node->getLocation()});
+          *name,
+          ImportQualifier{canonical, node->getLocation(),
+                          name == &pathQualifier && pathQualifier != qualifier
+                              ? qualifier
+                              : std::string()});
       if (fresh || it->second.Module == canonical)
         continue;
       // Each module by its canonical name: `::io` for a system module.

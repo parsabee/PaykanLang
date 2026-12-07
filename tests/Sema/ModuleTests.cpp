@@ -858,8 +858,26 @@ fn main() -> int {
                                "'io' (module '::io')"),
             std::string::npos)
       << r.Diagnostics;
-  EXPECT_NE(r.Diagnostics.find("struct 'lib' is named like the import "
-                               "qualifier 'lib' (module 'lib')"),
+  // The path an import with `as` binds as well: only a rename helps.
+  EXPECT_NE(r.Diagnostics.find("main.pkn:4:1: error: struct 'lib' is named "
+                               "like the import qualifier 'lib' (module "
+                               "'lib'): rename the struct\n"),
+            std::string::npos)
+      << r.Diagnostics;
+  EXPECT_NE(r.Diagnostics.find("main.pkn:2:1: note: module 'lib' is imported "
+                               "here, as 'P' and by its path 'lib'"),
+            std::string::npos)
+      << r.Diagnostics;
+  r = semaCheckBeside({lib}, "import ::io as I;\nclass io { x: int; }\n"
+                             "fn main() -> int { I::println(\"a\"); "
+                             "return 0; }\n");
+  EXPECT_NE(r.Diagnostics.find("main.pkn:2:1: error: class 'io' is named "
+                               "like the import qualifier 'io' (module "
+                               "'::io'): rename the class\n"),
+            std::string::npos)
+      << r.Diagnostics;
+  EXPECT_NE(r.Diagnostics.find("main.pkn:1:1: note: module '::io' is imported "
+                               "here, as 'I' and by its path 'io'"),
             std::string::npos)
       << r.Diagnostics;
   // A function, a local variable and a parameter named like a qualifier, and
