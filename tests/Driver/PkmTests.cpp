@@ -2057,6 +2057,89 @@ TEST(Pkm, AFormAcrossModules) {
   fs::remove_all(dir);
 }
 
+// A constructor called through another module's alias with a form makes
+// the object and holds it as a place of the alias's type does: `m::SN(1)`
+// is the `m::Node(1)` that `let t: shared m::Node = m::Node(1);` holds, a
+// frozen object or a mutex's made at the call.  The same output, no live
+// block and the same -O0 PIR as the program written out, from the source,
+// a cache entry and a prebuilt file.
+TEST(Pkm, AConstructorThroughAForm) {
+  REQUIRE_BACKEND();
+  auto dir =
+      fs::temp_directory_path() / ("pkm_ctor_" + std::to_string(getpid()));
+  fs::remove_all(dir);
+  writeFile(dir / "m.pkn", "class Node { id: int; }\n"
+                           "class Bag { s: shared Node; m: mutex Node; }\n"
+                           "type SN = shared Node;\n"
+                           "type AS = atomic shared Node;\n"
+                           "type M = mutex Node;\n"
+                           "type S<X> = shared X;\n"
+                           "fn look(n: view Node) -> int => n.id;\n"
+                           "fn frozen(n: AS) -> int => n.id;\n"
+                           "fn read(l: M) -> int {\n"
+                           "  r = 0;\n"
+                           "  lock l as n: view { r = n.id; }\n"
+                           "  return r;\n"
+                           "}\n");
+  const std::string tail =
+      "  lock l as n: inout { n.id += 10; }\n"
+      "  io::println(Str(s.id + s2.id + g.id + a.id + "
+      "m::read(l) + m::look(a) + b.s.id + m::read(b.m)));\n"
+      "  return 0;\n}\n";
+  writeFile(dir / "main.pkn", "import ::io;\nimport m;\n"
+                              "fn give() -> m::AS { return m::AS(9); }\n"
+                              "fn main() -> int {\n"
+                              "  let s = m::SN(1);\n"
+                              "  let s2 = s;\n"
+                              "  let g = m::S<m::Node>(2);\n"
+                              "  a = give();\n"
+                              "  l = m::M(3);\n"
+                              "  let b = m::Bag(m::SN(4), m::M(5));\n"
+                              "  io::println(Str(m::frozen(m::AS(6))));\n" +
+                                  tail);
+  writeFile(dir / "w.pkn", "import ::io;\nimport m;\n"
+                           "fn give() -> atomic shared m::Node {\n"
+                           "  return m::Node(9);\n}\n"
+                           "fn main() -> int {\n"
+                           "  let s: shared m::Node = m::Node(1);\n"
+                           "  let s2 = s;\n"
+                           "  let g: shared m::Node = m::Node(2);\n"
+                           "  a = give();\n"
+                           "  l: mutex m::Node = m::Node(3);\n"
+                           "  let b = m::Bag(m::Node(4), m::Node(5));\n"
+                           "  io::println(Str(m::frozen(m::Node(6))));\n" +
+                               tail);
+  auto paykan = [&](const std::string &args) {
+    return run("cd " + dir.string() + " && " + paykanCmd() + " " + args);
+  };
+  auto check = [&](const char *how) {
+    SCOPED_TRACE(how);
+    for (const char *file : {"main.pkn", "w.pkn"}) {
+      auto ok = paykan(std::string("--track-heap ") + file);
+      ASSERT_EQ(ok.exitCode, 0) << ok.out;
+      EXPECT_TRUE(contains(ok.out, "6\n44\n")) << ok.out;
+      EXPECT_TRUE(contains(ok.out, "live blocks       : 0")) << ok.out;
+    }
+    ASSERT_EQ(paykan("--emit-pir -O0 main.pkn -o a.pir").exitCode, 0);
+    ASSERT_EQ(paykan("--emit-pir -O0 w.pkn -o w.pir").exitCode, 0);
+    EXPECT_EQ(pirBody(slurp(dir / "a.pir")), pirBody(slurp(dir / "w.pir")));
+  };
+  check("from the source");
+  auto cached = paykan("--verbose main.pkn");
+  EXPECT_TRUE(contains(cached.out, "module m: cache .paykan_cache/m.pkm "
+                                   "usable"))
+      << cached.out;
+  check("from the cache entry");
+  ASSERT_EQ(paykan("--emit-pkm m.pkn").exitCode, 0);
+  fs::remove(dir / "m.pkn");
+  fs::remove_all(dir / ".paykan_cache");
+  auto prebuilt = paykan("--verbose main.pkn");
+  EXPECT_TRUE(contains(prebuilt.out, "module m: prebuilt m.pkm usable"))
+      << prebuilt.out;
+  check("from the prebuilt file");
+  fs::remove_all(dir);
+}
+
 // A claim of a module's generic `type` that names the module's own trait
 // is checked at each use, from the source, the cache entry and a prebuilt
 // file: the module's interface says which of its types implement its

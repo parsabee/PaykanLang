@@ -1107,6 +1107,16 @@ ast::Type *Sema::expandTypeAlias(const std::string &name,
       lands[i] = paramLandings(td->getDefinition(), *params[i], 0, on, cell,
                                LiftMemo, 0);
     }
+    // A frozen object a template's type argument gives, lent by a function
+    // type's `view`, is the template's `(view T) -> int`: the function type
+    // takes no 'atomic shared' yet (a written `F<AS>` is `view AS`).
+    for (size_t i = 0; i < params.size() && i < args->size(); ++i)
+      if (const auto *q = ast::dyn_cast<ast::QualifiedType>((*args)[i]);
+          q && q->getQualifier().Form == ast::QualForm::AtomicShared &&
+          givenByTemplate(i) && (lands[i] & LandsInView) &&
+          !checkPartQualifier(q->getQualifier().form(), PartKind::FunctionPart,
+                              loc))
+        return nullptr;
     // A value a use writes where the definition writes `mutable X` is the
     // error written out (`MF<int>` for `type MF<X> = (mutable X) -> int;`
     // is `(mutable int) -> int`).  (One inside another generic `type`'s
@@ -1313,7 +1323,8 @@ bool Sema::giveAliasForm(ast::Qualifier q, ast::SourceLocation loc) {
   // takes `shared` (`SN[2]` is `shared Node[2]`); another form is on the
   // array written out, which resolveFixedArrayAnnotation reports.
   if (inTypePart() && PartFrames.size() != AliasArrayFrame &&
-      !checkPartQualifier(q, PartFrames.back().Kind, loc))
+      !checkPartQualifier(q, PartFrames.back().Kind, loc,
+                          PartFrames.back().View))
     return false;
   typeSlot() = q;
   return true;
@@ -1724,14 +1735,14 @@ bool Sema::checkWrittenAliasArgument(const ast::TypeDecl *td, size_t index,
     error(loc, msg);
     return false;
   }
-  // A borrow carries no qualifier: a `view` takes every form (`view SN` is
-  // `view Node`), an `inout` none (an `atomic` cell's is as written out).
+  // A borrow carries no qualifier: a `view` takes every form but a mutex's
+  // (`view SN` and `view AS` are `view Node`), an `inout` none (an `atomic`
+  // cell's is as written out).
   const char *lent = nullptr;
   if ((lands & LandsInInout) && !argCell && !q.isUnique())
     lent = "inout";
   else if ((lands & LandsInView) && !argCell &&
-           (addsWrites(q) || q.Form == ast::QualForm::Mutex ||
-            q.Form == ast::QualForm::AtomicShared))
+           (addsWrites(q) || q.Form == ast::QualForm::Mutex))
     lent = "view";
   if (lent) {
     error(loc, "type '" + use + "' lends its argument '" + shown + "' by '" +
@@ -1901,6 +1912,23 @@ std::string Sema::qualifierFor(const std::string &module) const {
   return best.empty() ? hiddenQualifier(module) : best;
 }
 
+ast::Type *Sema::checkAliasConstruction(ast::CallExpr *node, ast::Type *made) {
+  auto it = AliasConstructions.find(node);
+  if (it == AliasConstructions.end() || !made)
+    return made;
+  const ast::Qualifier form = it->second.Form;
+  // The new object flows into the alias's form here, as into a place of
+  // its type: a frozen object's or a mutex's contents are checked by the
+  // send check, and made one at this call.
+  node->setResolvedType(made);
+  if (!checkQualifiedFlow(form, node,
+                          "a place of type '" + it->second.Shown + "'",
+                          node->getLocation()))
+    return nullptr;
+  ValueCallResultQuals[node] = form;
+  return made;
+}
+
 bool Sema::rewriteAliasCallee(ast::CallExpr *node) {
   const std::string &callee = node->getCalleeName();
   if (isTypeAliasName(callee)) {
@@ -1945,19 +1973,31 @@ bool Sema::rewriteAliasCallee(ast::CallExpr *node) {
                 callee + "(...)')");
       return false;
     }
-    // One with a form names how a place holds the object, which a call
-    // does not make (`SN(1)` for `type SN = shared Node;`).
-    if (std::string spelled, plain;
-        madeTop.FromAlias || aliasForm(*info, spelled, plain)) {
-      if (madeTop.FromAlias) {
-        spelled = qualifiedName(madeTop, made);
-        plain = typeName(made);
+    // One with a form constructs the object and holds it as a place of
+    // its type does: `SN(1)` for `type SN = shared Node;` is the `Node(1)`
+    // that `let t: SN = Node(1);` holds, a `shared Node` (made a frozen
+    // object or a mutex's here: checkAliasConstruction).  A cell is no
+    // object a call makes (`C(5)` for `type C = atomic int;`).
+    ast::Qualifier form;
+    if (madeTop.FromAlias)
+      form = madeTop.form();
+    else if (!info->Decl || !info->Decl->isGeneric())
+      form = info->Top.form();
+    if (ast::isa<ast::AtomicType>(made)) {
+      std::string advice = "give its value to a place of type '" + shown + "'";
+      if (node->getNumArguments() == 1) {
+        const ast::Expr *arg = node->getArguments()[0];
+        std::string text = placeText(arg);
+        if (const auto *lit = ast::dyn_cast<ast::IntegerLiteral>(arg))
+          text = std::to_string(lit->getValue());
+        else if (const auto *b = ast::dyn_cast<ast::BoolLiteral>(arg))
+          text = b->getValue() ? "true" : "false";
+        if (text != "...")
+          advice += " ('c: " + shown + " = " + text + ";')";
       }
-      error(node->getLocation(), "'" + shown + "' is '" + spelled +
-                                     "': construct '" + plain +
-                                     "(...)' and give it to a place of "
-                                     "type '" +
-                                     shown + "'");
+      error(node->getLocation(),
+            "'" + shown + "' is '" + typeName(made) +
+                "', a cell, which no call makes: " + advice);
       return false;
     }
     std::string target;
@@ -1969,7 +2009,7 @@ bool Sema::rewriteAliasCallee(ast::CallExpr *node) {
       target = typeName(made);
     if (target.empty()) {
       error(node->getLocation(),
-            "type '" + callee + "' is '" + typeName(made) +
+            "type '" + callee + "' is '" + qualifiedName(form, made) +
                 "', which is not made by a call: a class or a struct is "
                 "constructed by its name");
       return false;
@@ -1980,6 +2020,10 @@ bool Sema::rewriteAliasCallee(ast::CallExpr *node) {
     if (!lookupFunction(target))
       makeImportedInstance(target, node->getLocation());
     node->setCalleeName(Ctx.intern(target));
+    if (!form.isUnique()) {
+      AliasConstructions[node] = {form, shown};
+      node->setWrittenCallee(Ctx.intern(shown));
+    }
     return true;
   }
   // `C::Red(...)`, `A::make()`: the owner a type stands for.

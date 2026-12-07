@@ -180,11 +180,12 @@ fn main() -> int {
   let t = s;                        // another reference to the same Node
   let w: mutable SN = Node(2);      // shared mutable Node
   w.id = 5;
-  let g: Guarded = Node(3);
+  let u = SN(4);                    // a shared Node, as 'let u: SN = Node(4);'
+  let g = Guarded(3);               // a mutex holding a new Node
   hits: Hits = 0;
   bump(g, hits);
   lock g as n: view {
-    io::println(Str(s.id + t.id + w.id) + " " + Str(n.id) + " " + Str(hits));
+    io::println(Str(s.id + t.id + w.id + u.id) + " " + Str(n.id) + " " + Str(hits));
   }
   return 0;
 }
@@ -193,7 +194,7 @@ fn main() -> int {
 Output:
 
 ```
-7 4 1
+11 4 1
 ```
 
 An alias with a form is its definition written out, in every place: a variable, a
@@ -205,17 +206,25 @@ At a use, `mutable` adds the writes where the combination written out takes them
 `mutable SN` is `shared mutable Node`. Any other qualifier on an alias with a form is a
 second one (`shared SN`, `atomic SN`), and `mutable` on an `atomic`, `mutex` or `atomic
 shared` alias is the error that combination gets written out. A `view` takes every form of
-the object, so `view SN` is `view Node`; an `inout` takes none, so `inout SN` is an error
-(write `inout Node`, which takes a `shared mutable Node`). `view` of a `mutex` or an `atomic
-shared` alias is an error as well: a mutex's contents are lent from a `lock` block, and a
-frozen object is taken by a plain `view Node`. A call, a path, an `impl` block and a
-superclass name the class, not the alias: `Node(1)`, `Node::make()`, `impl Node`, `extn
-Node`.
+the object, so `view SN` is `view Node`, and so is `view AS` for `type AS = atomic shared
+Node;` (a frozen object is read through a `view Node`); an `inout` takes none, so `inout SN`
+is an error (write `inout Node`, which takes a `shared mutable Node`). `view` of a `mutex`
+alias is an error as well: a mutex's contents are lent from a `lock` block. `view C` for
+`type C = atomic int;` is `view atomic int`, as written out.
 
-Two places differ from the definition written out on purpose. `view SN` is `view Node`,
-where `view shared Node` written is an error. And an array of an `atomic` alias, `C[3]` for
-`type C = atomic int;`, is refused: written out, `atomic int[3]` is one cell holding an
-array, not three cells.
+A call through an alias with a form constructs the class and holds the object as a place of
+the alias's type does: `SN(1)` is the `Node(1)` that `let t: SN = Node(1);` holds, a
+`shared Node`, wherever it is written (`let t = SN(1);` infers `shared Node`), `AS(1)` a
+frozen object and `Guarded(1)` a mutex holding a new `Node`, each made at the call and
+checked as that place checks it (the send check of what a frozen object or a mutex holds).
+So `SN(1)` given to a `shared mutable Node` is the error a `shared Node` is. A cell is no
+object a call makes: `C(5)` is an error (write `c: C = 5;`). A path, an `impl` block and a
+superclass name the class, not the alias: `Node::make()`, `impl Node`, `extn Node`.
+
+Two places differ from the definition written out on purpose. `view SN` and `view AS` are
+`view Node`, where `view shared Node` and `view atomic shared Node` written are errors. And
+an array of an `atomic` alias, `C[3]` for `type C = atomic int;`, is refused: written out,
+`atomic int[3]` is one cell holding an array, not three cells.
 
 A qualifier inside a part belongs to that part's type, as it does wherever the type is
 written: `type Graph = cl::List<shared mutable Node>;`, `type Job = (Str, shared mutable
@@ -237,7 +246,7 @@ where the definition puts it, as written out. On the definition's own form it is
 qualifier: `S<SN>` and `S<shared Node>` for `type S<X> = shared X;` would be `shared shared
 Node` (write `S<Node>`), and `S<C>` would put `shared` on a cell. In a function type's
 `inout` it is a borrow of a form (`F<SN>` for `type F<X> = (inout X) -> int;`; a `view`
-takes `shared`, not the writes), as an element it is the element's `mutable` (`T<mutable
+takes `shared` and `atomic shared`, not the writes or a mutex), as an element it is the element's `mutable` (`T<mutable
 Node>` for `type T<X> = (X, int);`), and an `atomic` alias in `X?` is `atomic int?`. One a
 template's type argument gives passes on, as above, through a chain of aliases too.
 
@@ -389,8 +398,8 @@ parentheses, `((int) -> int) | A`.
 | `type 'M' writes 'mutable X' as an element, an error for every argument: an element takes no 'mutable' (it is written as its variable is), and a value takes none at all; write 'type M<X> = (X, int);'` | `type M<X> = (mutable X, int);`, or `mutable X?` as an element |
 | `type 'O<C>' makes its argument 'atomic int' optional: 'atomic' holds a number, a 'bool', a 'char' or a fixed array of them, not 'int?'` | an `atomic` argument in `X?`, `type O<X> = X?;` |
 | `'mutable M' would be 'mutex mutable Node': 'mutex mutable' is spelled 'mutex': a mutex is mutable already` | `mutable M` for `type M = mutex Node;`; on an `atomic shared` alias, `'mutable AS' would be 'atomic shared mutable Node': ...` (the frozen message), on an `atomic` one, `'mutable C' would be 'mutable atomic int': an 'atomic' cell takes no 'mutable': ...` |
-| `parameter 'a' is 'inout shared Node', a form its type gives: a borrow carries no qualifier; a 'view' takes every form of the object (read-only through it) and an 'inout' a 'mutable' or 'shared mutable' one; write 'inout Node'` | `a: inout SN`; `view AS` for an `atomic shared` alias likewise (`write 'view Node'`); `view M` for a `mutex` alias ends `a mutex's contents are reached in a 'lock' block: write it without 'view' to take the mutex, or lend the 'lock' block's binding`; `view mutable SN` is `'view shared mutable Node', 'mutable' on the form its type gives: ...` |
-| `'SN' is 'shared Node': construct 'Node(...)' and give it to a place of type 'SN'` | `SN(1)` for an alias with a form; a generic one, `S<Node>(1)` for `type S<X> = shared X;`, is `'S<Node>' is 'shared Node': ...` |
+| `parameter 'a' is 'inout shared Node', a form its type gives: a borrow carries no qualifier; a 'view' takes every form of the object (read-only through it) and an 'inout' a 'mutable' or 'shared mutable' one; write 'inout Node'` | `a: inout SN`; `inout AS` likewise; `view M` for a `mutex` alias ends `a mutex's contents are reached in a 'lock' block: write it without 'view' to take the mutex, or lend the 'lock' block's binding`; `view mutable SN` is `'view shared mutable Node', 'mutable' on the form its type gives: ...` |
+| `'C' is 'atomic int', a cell, which no call makes: give its value to a place of type 'C' ('c: C = 5;')` | `C(5)` for `type C = atomic int;` (`SN(1)` for `type SN = shared Node;` constructs a `Node` held as a `shared Node`) |
 | `'SN::make' names type 'SN', which is 'shared Node': a path names the enum, the class or the struct ('Node::make')` | a path through an alias with a form |
 | `'impl' for type 'SN', which is 'shared Node': an 'impl' block names the class or the struct ('impl Node')` | `impl SN { ... }` |
 | `superclass 'SN' of class 'D' is type 'SN', which is 'shared Node': a superclass names the class ('extn Node')` | `class D extn SN;` |

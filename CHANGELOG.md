@@ -21,8 +21,10 @@ samples/concurrency/README.md.
   (`Names()`), an `impl` block and a superclass included. A definition may carry a form at
   its top, `shared`, `atomic shared`, `mutex` or `atomic` (`type Guarded = mutex Node;`),
   which means its definition written out in every place and under the concurrency rules
-  (`view SN` is `view Node`, and an array of an `atomic` alias is refused), but never the
-  writes (`mutable`, `shared mutable`: `mutable SN` is written at the use) or a borrow; a
+  (`view SN`, and `view AS` of an `atomic shared` alias, are `view Node`, and an array of an
+  `atomic` alias is refused), but never the writes (`mutable`, `shared mutable`: `mutable
+  SN` is written at the use) or a borrow; a call through one constructs the class and holds
+  it so (`SN(1)` is a `shared Node`, `Guarded(1)` a mutex holding a new `Node`); a
   qualifier in a part, `cl::List<shared mutable Node>`, is the part's, and one written on a
   generic `type`'s argument is checked where the definition puts it (`S<SN>` for `type
   S<X> = shared X;` is two qualifiers), as is a value written under its `mutable X`

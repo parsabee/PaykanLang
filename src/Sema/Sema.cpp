@@ -1315,7 +1315,8 @@ ast::Type *Sema::resolveQualifiedAnnotation(ast::QualifiedType *qt,
     if (substituted && PartFrames.back().Kind == PartKind::Element &&
         q == ast::Qualifier{ast::QualForm::Unique, true})
       q = {};
-    if (!checkPartQualifier(q, PartFrames.back().Kind, loc))
+    if (!checkPartQualifier(q, PartFrames.back().Kind, loc,
+                            PartFrames.back().View))
       return nullptr;
   }
   q.FromArgument = substituted;
@@ -1900,7 +1901,8 @@ ast::Type *Sema::resolveFunctionAnnotation(ast::FunctionType *fnt,
     ast::Qualifier q;
     auto *pty = resolvePart(
         Ctx.getQualifiedType(fnt->getParamQual(i), fnt->getParamType(i)), loc,
-        what, PartKind::FunctionPart, q);
+        what, PartKind::FunctionPart, q,
+        fnt->getMode(i) == ast::ParamMode::View);
     if (!pty)
       return nullptr;
     if (pty == Ctx.getVoidTy()) {
@@ -3733,7 +3735,7 @@ ast::Type *Sema::ExprChecker::visitCallExpr(ast::CallExpr *node) {
   bool inferred = false;
   if (std::optional<ast::Type *> settled =
           checkCallBeforeArgs(node, expected, expectedArgs, inferred))
-    return *settled;
+    return S.checkAliasConstruction(node, *settled);
   std::vector<ast::Type *> argTypes;
   for (size_t i = 0; i < node->getNumArguments(); ++i) {
     // An `atomic` parameter takes an `atomic` place's handle (the
@@ -3756,7 +3758,8 @@ ast::Type *Sema::ExprChecker::visitCallExpr(ast::CallExpr *node) {
       return nullptr;
     argTypes.push_back(ty);
   }
-  return checkCallAfterArgs(node, expected, argTypes, inferred);
+  return S.checkAliasConstruction(
+      node, checkCallAfterArgs(node, expected, argTypes, inferred));
 }
 
 std::optional<ast::Type *>

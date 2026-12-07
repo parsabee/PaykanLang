@@ -1351,6 +1351,10 @@ private:
   bool CalleeIsValue = false;
   EnumType *VariantEnum = nullptr; // `E::V(a, b)` (Sema)
   size_t VariantIndex = 0;
+  // Set by Sema for a constructor called through a `type` with a form
+  // (`SN(1)` for `type SN = shared Node;`, rebound to `Node`): the callee
+  // as written, which messages quote.
+  const std::string *WrittenCallee = nullptr;
 
 public:
   CallExpr(SourceLocation loc, const std::string &internedCallee,
@@ -1383,6 +1387,10 @@ public:
   }
   EnumType *getVariantEnum() const { return VariantEnum; }
   size_t getVariantIndex() const { return VariantIndex; }
+  void setWrittenCallee(const std::string &interned) {
+    WrittenCallee = &interned;
+  }
+  const std::string *getWrittenCallee() const { return WrittenCallee; }
 
   static bool classof(const ASTNode *N) { return N->getKind() == NK_CallExpr; }
 };

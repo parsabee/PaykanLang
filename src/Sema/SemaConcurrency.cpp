@@ -1699,10 +1699,13 @@ bool Sema::checkBorrowQualifier(ast::Qualifier &q, ast::ParamMode mode,
   const char *m = ast::paramModeName(mode);
   if (q.FromAlias) {
     // A `type`'s form (`type SN = shared Node;`): a `view` takes every
-    // form of a `Node`, so `view SN` is `view Node`.  Any other borrow of a
-    // form is the error a written one is, with the plain type to write.
+    // form of a `Node`, so `view SN` is `view Node`, and so is `view AS` of
+    // an `atomic shared` one (a frozen object is read through a `view
+    // Node`).  Any other borrow of a form is the error a written one is,
+    // with the plain type to write; a mutex is lent by no borrow.
     if (mode == ast::ParamMode::View &&
-        q == ast::Qualifier{ast::QualForm::Shared, false}) {
+        (q == ast::Qualifier{ast::QualForm::Shared, false} ||
+         q == ast::Qualifier{ast::QualForm::AtomicShared, false})) {
       q = {};
       return true;
     }
@@ -2934,7 +2937,7 @@ bool Sema::joinQualifiers(ast::Qualifier outer, ast::Qualifier inner,
 }
 
 bool Sema::checkPartQualifier(ast::Qualifier q, PartKind kind,
-                              ast::SourceLocation loc) {
+                              ast::SourceLocation loc, bool view) {
   if (q.isUnique())
     return true;
   const std::string spelled = std::string("'") + q.spelling() + "'";
@@ -2966,6 +2969,12 @@ bool Sema::checkPartQualifier(ast::Qualifier q, PartKind kind,
     }
     return true;
   case PartKind::FunctionPart:
+    // A `type`'s frozen object, lent by `view`, is lent as a `view Node`
+    // (`(view AS) -> int`, and `F<AS>` for `type F<X> = (view X) -> int;`),
+    // as `view AS` is: checkBorrowQualifier.
+    if (view && (q.FromAlias || AliasInstanceDepth != 0) &&
+        q.Form == ast::QualForm::AtomicShared && !q.Mutable)
+      return true;
     if (q.Form == ast::QualForm::AtomicShared ||
         q.Form == ast::QualForm::Mutex) {
       error(loc, spelled +

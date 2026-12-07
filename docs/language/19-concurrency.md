@@ -440,9 +440,11 @@ Output:
   check](#what-crosses-to-a-task-the-send-check)).
 - **A `type` may name a form**, never the writes: `type SN = shared Node;`, `type Guarded =
   mutex Node;` and `type Hits = atomic int;` are their definitions written out, in every
-  place and under every rule here, and `mutable SN` is `shared mutable Node` ([A form at the
-  top](21-types.md#a-form-at-the-top), which lists the two deliberate exceptions: `view SN`
-  is `view Node`, and `C[3]` is refused).
+  place and under every rule here, and `mutable SN` is `shared mutable Node`; `SN(1)`
+  constructs a `Node` held as a `shared Node`, and `Guarded(1)` a mutex holding a new `Node`
+  ([A form at the top](21-types.md#a-form-at-the-top), which lists the deliberate
+  exceptions: `view SN` and `view` of an `atomic shared` alias are `view Node`, and `C[3]`
+  is refused).
 
 ```pkn
 class Node { id: int; }

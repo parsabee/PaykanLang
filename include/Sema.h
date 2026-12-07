@@ -1376,6 +1376,9 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   struct PartFrame {
     PartKind Kind;
     ast::Qualifier Qual;
+    /// A function type's `view` parameter: it lends what a `type`'s form
+    /// holds, as `view AS` does (checkBorrowQualifier).
+    bool View = false;
   };
   /// resolveType of a part of a type (a tuple's element, a type argument,
   /// an array's element, a function type's parameter or result).  Its
@@ -1384,8 +1387,8 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// argument's canonical QualifiedType does.
   ast::Type *resolvePart(ast::Type *ty, ast::SourceLocation loc,
                          const TypeContext &context, PartKind kind,
-                         ast::Qualifier &qual) {
-    PartFrames.push_back({kind, {}});
+                         ast::Qualifier &qual, bool view = false) {
+    PartFrames.push_back({kind, {}, view});
     ast::Type *t = resolveType(ty, loc, context);
     qual = PartFrames.back().Qual;
     PartFrames.pop_back();
@@ -1483,10 +1486,10 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// set, and reported) when the elements' own qualifier does not join.
   ast::Type *qualifyElements(ast::Qualifier q, ast::Type *ty,
                              ast::SourceLocation loc, bool &failed);
-  /// Whether qualifier @p q may be written on a part of @p kind; else
-  /// reports why at @p loc.
+  /// Whether qualifier @p q may be written on a part of @p kind (@p view
+  /// for a function type's `view` parameter); else reports why at @p loc.
   bool checkPartQualifier(ast::Qualifier q, PartKind kind,
-                          ast::SourceLocation loc);
+                          ast::SourceLocation loc, bool view = false);
   /// The qualifier a template's written @p outer (on `T`) and @p inner (T's
   /// argument's) join to (#368, docs/design/concurrency.md "Generics and
   /// Copyable"), into @p out; false when they join to none.
@@ -3332,6 +3335,19 @@ private:
   /// A call's callee, or its owner (`C::Red(1)`, `A::make()`), that names
   /// an alias: what it stands for put in its place (false after an error).
   bool rewriteAliasCallee(ast::CallExpr *node);
+  /// A call through an alias with a form (`SN(1)` for `type SN = shared
+  /// Node;`): its form, and the alias as the call writes it.
+  struct AliasConstruction {
+    ast::Qualifier Form;
+    std::string Shown;
+  };
+  std::unordered_map<const ast::CallExpr *, AliasConstruction>
+      AliasConstructions;
+  /// The constructor call @p node of type @p made, made through an alias
+  /// with a form: held as a place of the alias's type holds it (`let t: SN
+  /// = Node(1);`), a frozen object or a mutex's made here, its value of
+  /// that form.  Null after an error.
+  ast::Type *checkAliasConstruction(ast::CallExpr *node, ast::Type *made);
   /// `C::Red`, `A::f` with an alias as the owner: what it stands for put in
   /// its place (false after an error).
   bool rewriteAliasPath(ast::EnumValueExpr *node);

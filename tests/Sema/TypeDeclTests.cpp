@@ -546,7 +546,6 @@ fn f8(a: atomic shared SN) { }
 fn f9(a: shared mutable SN) { }
 fn f10(a: atomic C) { }
 fn f11(a: view M) { }
-fn f12(a: view AS) { }
 fn main() -> int { return 0; }
 )");
   expectAll(
@@ -575,15 +574,21 @@ fn main() -> int { return 0; }
        ":15:8: error: a type takes one qualifier: 'atomic C' puts 'atomic' on "
        "'atomic int'",
        ":16:8: error: parameter 'a' is 'view mutex Node', a form its type "
-       "gives: a borrow carries no qualifier",
-       ":17:8: error: parameter 'a' is 'view atomic shared Node', a form its "
-       "type gives"});
-  expectErrors(r, 12);
-  // `mutable SN`, `view SN` and the advice for `inout SN`, applied.
+       "gives: a borrow carries no qualifier"});
+  expectErrors(r, 11);
+  // `mutable SN`, `view SN` and the advice for `inout SN`, applied.  A
+  // `view` of an `atomic shared` alias is `view Node` too (a frozen object
+  // is read through one), and a `view` of an `atomic` one is `view atomic
+  // int`, as written out.
   expectOk(semaCheck(R"(class Node { id: int; }
 type SN = shared Node;
+type AS = atomic shared Node;
+type C = atomic int;
 type Id<X> = X;
+type F<X> = (view X) -> int;
 fn show(n: view SN) -> int => n.id;
+fn frozen(n: view AS) -> int => n.id;
+fn count(c: view C) -> int => c;
 fn grow(n: inout Node) { n.id += 1; }
 fn main() -> int {
   let s: SN = Node(1);
@@ -594,9 +599,24 @@ fn main() -> int {
   k: mutable Id<shared Node> = Node(6);
   let k2 = k;
   k2.id = 7;
-  return show(s) + show(t) + show(Node(8)) + k.id + t2.id - 28;
+  let a: AS = Node(9);
+  c: C = 10;
+  let g: F<AS> = frozen;
+  let h: (view AS) -> int = frozen;
+  return show(s) + show(t) + show(Node(8)) + k.id + t2.id + frozen(a) +
+         frozen(Node(11)) + count(c) + g(a) + h(a) - 76;
 }
 )"));
+  // A frozen object a template's type argument gives to a function type's
+  // `view` is the template's `(view T) -> int`, which takes none yet.
+  auto given = semaCheck(R"(class Node { id: int; }
+type F<X> = (view X) -> int;
+fn t<T>() -> int { let f: F<T>? = None; return 0; }
+fn main() -> int { return t<atomic shared Node>(); }
+)");
+  expectAll(given, {":3:20: error: 'atomic shared' cannot qualify a function "
+                    "type's parameter or result yet"});
+  expectErrors(given, 1);
 }
 
 // A qualifier a use writes on a generic alias's argument is checked where
@@ -761,10 +781,8 @@ fn main() -> int {
        "block: write it without 'view' to take the mutex, or lend the 'lock' "
        "block's binding",
        "error: 'atomic' holds a number, a 'bool', a 'char' or a fixed array "
-       "of them, not 'atomic int'",
-       ":11:11: error: 'Id<SN>' is 'shared Node': construct 'Node(...)' and "
-       "give it to a place of type 'Id<SN>'"});
-  expectErrors(words, 6);
+       "of them, not 'atomic int'"});
+  expectErrors(words, 5);
   // The advice for `view M`, applied.
   expectOk(semaCheck(R"(class Node { id: int; }
 type M = mutex Node;
@@ -1041,14 +1059,10 @@ fn main() -> int {
                 "Node')",
                 ":11:17: error: 'SB' in 'int ! SB' is 'shared Bad', which "
                 "carries a qualifier",
-                ":13:11: error: 'SN' is 'shared Node': construct 'Node(...)' "
-                "and give it to a place of type 'SN'",
                 ":14:11: error: 'SN::make' names type 'SN', which is 'shared "
                 "Node': a path names the enum, the class or the struct "
-                "('Node::make')",
-                ":15:11: error: 'S<Node>' is 'shared Node': construct "
-                "'Node(...)' and give it to a place of type 'S<Node>'"});
-  expectErrors(r, 7);
+                "('Node::make')"});
+  expectErrors(r, 5);
   expectOk(semaCheck(R"(class Node { id: int; }
 impl Node { static fn make() -> Node => Node(0); }
 class Bad is Raisable { n: int; }
@@ -1063,6 +1077,95 @@ fn main() -> int {
   let b: SN = Node::make();
   let c: S<Node> = Node(2);
   return a.id + b.id + c.id - 3;
+}
+)"));
+}
+
+// A constructor through an alias with a form constructs the class and
+// holds the object as a place of the alias's type does: `SN(1)` is the
+// `Node(1)` that `let t: SN = Node(1);` holds, a `shared Node`, with that
+// place's checks (the send check of a frozen object or a mutex's, and a
+// `shared` value stored only as `shared`).  A cell is no object a call
+// makes, and a static call through the alias still names the class.
+TEST(TypeDecl, AConstructorThroughAForm) {
+  expectOk(semaCheck(R"(class Node { id: int; }
+type SN = shared Node;
+type AS = atomic shared Node;
+type M = mutex Node;
+type S<X> = shared X;
+type Id<X> = X;
+class Bag { s: SN; m: M; }
+fn look(n: view Node) -> int => n.id;
+fn give() -> AS { return AS(1); }
+fn main() -> int {
+  let s = SN(2);
+  let s2 = s;
+  t = S<Node>(3);
+  let k = Id<SN>(4);
+  let a = give();
+  l = M(5);
+  lock l as n: inout { n.id += 1; }
+  lock M(6) as n: inout { n.id += 1; }
+  let b = Bag(SN(7), M(8));
+  r = 0;
+  lock l as n: view { r = n.id; }
+  return s.id + s2.id + t.id + k.id + a.id + look(AS(9)) + look(SN(10)) +
+         r + b.s.id - 44;
+}
+)"));
+  auto r = semaCheck(R"(class Node { id: int; }
+class Bad { s: shared Node; }
+type SN = shared Node;
+type AB = atomic shared Bad;
+type M = mutex Node;
+type C = atomic int;
+type OS = shared Node?;
+async fn job(n: Node) -> int { return n.id; }
+fn look(n: view Node) -> int => n.id;
+fn main() -> int {
+  let s: SN = Node(1);
+  let a = AB(s);
+  let u: mutable SN = SN(2);
+  let x: Node = SN(3);
+  let t = job(SN(4));
+  let c = C(5);
+  let o = OS(6);
+  let v = look(M(7));
+  let w = M(8).id;
+  return 0;
+}
+)");
+  expectAll(
+      r,
+      {":12:11: error: cannot make 'AB(...)' (a 'Bad') 'atomic shared': "
+       "field 's' is 'shared Node': a 'shared' reference is aliased on its "
+       "own thread",
+       ":13:3: error: cannot store a 'shared Node' in variable 'u', a "
+       "'shared mutable' reference: a 'shared' reference is stored only as "
+       "'shared'",
+       ":14:3: error: cannot store a 'shared Node' in variable 'x', a unique "
+       "reference",
+       ":15:15: error: 'SN(...)' is 'shared Node': it never crosses to a task",
+       ":16:11: error: 'C' is 'atomic int', a cell, which no call makes: give "
+       "its value to a place of type 'C' ('c: C = 5;')",
+       ":17:11: error: type 'OS' is 'shared Node?', which is not made by a "
+       "call",
+       ":18:16: error: 'M(...)' is a 'mutex Node': a cell's contents are "
+       "reached in a 'lock' block, not borrowed by 'view' parameter 'n' of "
+       "'look'",
+       ":19:11: error: 'M(...)' is a 'mutex Node': reach its contents in "
+       "'lock M(...) as c: view { }' (or 'inout')"});
+  expectErrors(r, 8);
+  // The advice, applied.
+  expectOk(semaCheck(R"(class Node { id: int; }
+type C = atomic int;
+type M = mutex Node;
+fn main() -> int {
+  c: C = 5;
+  c += 1;
+  w = 0;
+  lock M(8) as n: view { w = n.id; }
+  return c + w - 14;
 }
 )"));
 }
@@ -1567,12 +1670,17 @@ fn main() -> int {
   let o: m::OS = s;
   let g: m::S<m::Node> = s;
   let r: m::RS = m::mk(s);
+  let s3 = m::SN(7);
+  let g2 = m::S<m::Node>(8);
+  let a2 = m::AS(9);
+  l2 = m::M(10);
+  bump(l2);
   total = 0;
   match r {
     v: shared m::Node { total += v.id; }
     ! e: err::Status { }
   }
-  return total + s2.id + t.id + a.id + c + d + g.id;
+  return total + s2.id + t.id + a.id + c + d + g.id + s3.id + g2.id + a2.id;
 }
 )"));
   auto r = semaCheckBeside({{"m.pkn", lib}}, R"(import m;
@@ -1583,7 +1691,6 @@ fn f4(a: m::S<int>) { }
 fn main() -> int {
   let a: m::AS = m::Node(4);
   a.id = 5;
-  let b = m::SN(1);
   return 0;
 }
 )");
@@ -1594,9 +1701,8 @@ fn main() -> int {
                 "parameter 'a' is 'inout shared Node', a form its type gives",
                 "'shared' qualifies a reference; 'int' is a value",
                 "'a' is frozen (an 'atomic shared Node'); cannot assign to its "
-                "field 'id'",
-                "construct 'Node(...)' and give it to a place of type"});
-  expectErrors(r, 6);
+                "field 'id'"});
+  expectErrors(r, 5);
   // A written argument's error from another module's `type`, with advice
   // spelled as this file names the type.
   auto args = semaCheckBeside({{"m.pkn", lib + std::string(R"(type Id<X> = X;
