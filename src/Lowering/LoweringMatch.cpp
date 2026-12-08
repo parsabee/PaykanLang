@@ -100,7 +100,7 @@ Val ModuleLowering::visitMatchStmt(ast::MatchStmt *node) {
   if (ast::Type *t = node->getSubject()->getResolvedType();
       ast::isFunctionValue(t) || ast::isMemOptional(t))
     return emitMemOptionalMatch(node);
-  // A result: a switch on its carrier's tag
+  // A result or a set value: a switch on its carrier's tag
   // (LoweringErrors.cpp).
   if (isResultType(node->getSubject()->getResolvedType()))
     return emitResultMatch(node);

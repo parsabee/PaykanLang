@@ -3,16 +3,17 @@
 //
 // AST -> PIR lowering: error results (docs/language/20-errors.md).
 //
-// A result (`T ! E`, `! E`) is held in memory as its carrier: a tagged
-// union laid out as an enum's (LoweringEnum.cpp), variant 0 the success
-// (one field, the value; none for `! E`) and variant 1 the error, one field
-// of the error's type.  The tags are the ABI.  All zeros is the success of
-// `! E`, and a value that releases nothing.
+// A result (`T ! E`, `! E`) or an error set's value (`A | B`) is held in
+// memory as its carrier: a tagged union laid out as an enum's (LoweringEnum.
+// cpp), variant 0 the success (one field, the value; none for `! E` or a
+// set value) and variant i the i-th error of the canonical set, one field
+// of the error's type.  A tag is the member's index plus one in the
+// canonical order, which every module computes alike: the tags are the ABI.
+// All zeros is the success of `! E`, and a value that releases nothing.
 //
 //   * A value converts into a result as its success (tag 0); a result
-//     widens into one whose error type is a base class of its own by a
-//     `switch` on its tag, each case moving its payload to the
-//     destination's variant.
+//     widens into a larger set by a `switch` on its tag, each case moving
+//     its payload to the destination's variant of the same error.
 //   * `raise e;` writes the function's result as variant tag(e), then
 //     leaves by a `return`'s way out (its scopes' releases, then `ret`).
 //   * A `try` evaluates each covered expression into a temporary and
@@ -35,6 +36,12 @@ using pir::Type;
 
 // -- The carrier
 
+const std::vector<ast::Type *> &ModuleLowering::errorsOf(const ast::Type *ty) {
+  if (const auto *ft = ast::dyn_cast<ast::FallibleType>(ty))
+    return ft->getErrorTypes();
+  return ast::cast<ast::ErrorSetType>(ty)->getMembers();
+}
+
 ast::EnumType *ModuleLowering::resultCarrier(ast::Type *ty) {
   auto [it, added] = ResultCarriers.try_emplace(ty, nullptr);
   if (!added)
@@ -55,8 +62,7 @@ ast::EnumType *ModuleLowering::resultCarrier(ast::Type *ty) {
       qual = qt->getQualifier();
       field = qt->getInnerType();
     }
-    // (The error type may be named by a stub: the struct or enum it
-    // names.)
+    // (A member may be named by a stub: the struct or enum it names.)
     payload->addField("value", canonicalizeDeclType(field), qual);
     payload->setVariantOf(et, idx);
     et->setPayload(idx, payload);
@@ -66,8 +72,8 @@ ast::EnumType *ModuleLowering::resultCarrier(ast::Type *ty) {
       ft && ft->getSuccessType() != ASTCtx.getVoidTy())
     success = ft->getSuccessType();
   variant("value", success);
-  ast::Type *error = errorOf(ty);
-  variant(ast::typeName(error), error);
+  for (ast::Type *m : errorsOf(ty))
+    variant(ast::typeName(m), m);
   it->second = et;
   return et;
 }
@@ -83,20 +89,26 @@ ast::EnumType *ModuleLowering::payloadEnum(ast::Type *ty) {
 }
 
 int64_t ModuleLowering::errorTag(ast::Type *ty, ast::Type *err) {
-  // Types are named alike across the import graph: the error type is found
-  // by its spelling, whichever node a module holds for it.
-  const std::string error = ast::typeName(errorOf(ty));
-  if (ast::typeName(err) == error)
-    return 1;
-  // A class error goes in as the error type it derives from.
+  const std::vector<ast::Type *> &members = errorsOf(ty);
+  // Types are named alike across the import graph: a member is found by its
+  // spelling, whichever node a module holds for it.
+  const std::string want = ast::typeName(err);
+  for (size_t i = 0; i < members.size(); ++i)
+    if (ast::typeName(members[i]) == want)
+      return static_cast<int64_t>(i) + 1;
+  // A class error goes in as the member it derives from (no two members
+  // are related, so there is one at most).
   auto *ct = ast::dyn_cast<ast::ClassType>(err);
   if (ct)
     if (auto *canonical = ASTCtx.lookupClassType(ct->getName()))
       ct = canonical;
   for (const ast::ClassType *c = ct ? ct->getSuperClass() : nullptr; c;
-       c = c->getSuperClass())
-    if (c->getName() == error)
-      return 1;
+       c = c->getSuperClass()) {
+    const std::string base = c->getName();
+    for (size_t i = 0; i < members.size(); ++i)
+      if (ast::typeName(members[i]) == base)
+        return static_cast<int64_t>(i) + 1;
+  }
   return -1;
 }
 
@@ -162,7 +174,7 @@ void ModuleLowering::emitResultConvert(ast::Expr *e, ast::Type *dstTy,
       }
     }
   } else if (!isResultType(srcTy)) {
-    // An error goes in as the error.
+    // An error goes in as its member.
     const int64_t tag = errorTag(dstTy, srcTy);
     if (tag < 0) {
       reportInternalError("'" + ast::typeName(srcTy) + "' is no error of '" +
@@ -178,7 +190,7 @@ void ModuleLowering::emitResultConvert(ast::Expr *e, ast::Type *dstTy,
                                "err.addr"));
     }
   } else {
-    // A result widened: its payload moves from a temporary,
+    // A result or a set value widened: its payload moves from a temporary,
     // or from the variable a `return` or a `raise` hands on (a place's
     // value is copied into one first).
     const size_t mark = MemTemps.size();
@@ -196,7 +208,7 @@ void ModuleLowering::emitResultConvert(ast::Expr *e, ast::Type *dstTy,
 void ModuleLowering::emitWiden(const Val &src, ast::Type *srcTy,
                                ast::Type *dstTy, const Val &dst,
                                bool errorsOnly) {
-  ast::EnumType *sen = payloadEnum(srcTy);
+  ast::EnumType *set = payloadEnum(srcTy);
   ast::EnumType *det = payloadEnum(dstTy);
   const int64_t dstSize = memLayout(dstTy).Size;
   // One case per variant the source may hold: zeros, the destination's tag,
@@ -205,12 +217,12 @@ void ModuleLowering::emitWiden(const Val &src, ast::Type *srcTy,
     B.memZero(dst, Val::i64(dstSize));
     if (to != 0)
       B.ptrStore(dst, Val::i64(to));
-    ast::StructType *payload = sen->getPayload(from);
+    ast::StructType *payload = set->getPayload(from);
     if (!payload)
       return;
     const int64_t size = memLayout(payload).Size;
     const Val at =
-        B.ptrAdd(src, Val::i64(variantPayloadOffset(sen, from)), "widen.from");
+        B.ptrAdd(src, Val::i64(variantPayloadOffset(set, from)), "widen.from");
     B.memCopy(
         B.ptrAdd(dst,
                  Val::i64(variantPayloadOffset(det, static_cast<size_t>(to))),
@@ -225,16 +237,18 @@ void ModuleLowering::emitWiden(const Val &src, ast::Type *srcTy,
     moveVariant(0, 0);
     B.leave();
   }
-  ast::Type *error = errorOf(srcTy);
-  const int64_t to = errorTag(dstTy, error);
-  if (to < 0) {
-    reportInternalError("'" + ast::typeName(error) + "' is no error of '" +
-                        ast::typeName(dstTy) + "'");
-    return;
+  const std::vector<ast::Type *> &members = errorsOf(srcTy);
+  for (size_t i = 0; i < members.size(); ++i) {
+    const int64_t to = errorTag(dstTy, members[i]);
+    if (to < 0) {
+      reportInternalError("'" + ast::typeName(members[i]) +
+                          "' is no error of '" + ast::typeName(dstTy) + "'");
+      continue;
+    }
+    B.enter(B.addCase(s, Val::i64(static_cast<int64_t>(i) + 1)));
+    moveVariant(i + 1, to);
+    B.leave();
   }
-  B.enter(B.addCase(s, Val::i64(1)));
-  moveVariant(1, to);
-  B.leave();
 }
 
 // -- Leaving with a result
@@ -305,8 +319,8 @@ Val ModuleLowering::visitRaiseStmt(ast::RaiseStmt *node) {
   } else {
     dst = resultDestination();
   }
-  // Built as a conversion of the error into the result: its error
-  // variant.
+  // Built as a conversion of the error into the result: its member's
+  // variant, or a set value widened.
   const ast::Expr *saved = std::exchange(ResultUnwrapped, nullptr);
   emitResultConvert(err, retTy, dst, /*raised=*/true);
   ResultUnwrapped = saved;
@@ -487,7 +501,7 @@ Val ModuleLowering::emitResultMatch(ast::MatchStmt *node) {
   ast::Type *subjTy = node->getSubject()->getResolvedType();
   ast::EnumType *et = payloadEnum(subjTy);
   auto *ft = ast::dyn_cast<ast::FallibleType>(subjTy);
-  ast::Type *errorTy = errorOf(subjTy);
+  const std::vector<ast::Type *> &members = errorsOf(subjTy);
   ScopeGuard matchGuard(*this);
   const MemLayout l = memLayout(subjTy);
   pir::LocalId subj = B.addMemLocal("match.subj", l.Size, l.Align);
@@ -509,9 +523,9 @@ Val ModuleLowering::emitResultMatch(ast::MatchStmt *node) {
     tag = B.ptrLoad(addr, Type::I64, "result.tag");
   }
 
-  // Each arm's tags, in order: the success (0), the error (1, when the arms
-  // above left it), the error's with an exact class test for a strict
-  // subclass, or for `_` what is left.
+  // Each arm's tags, in order: the success (0), its members (named, or,
+  // for a type parameter's set value, those the arms above left), a strict
+  // subclass's member's with an exact class test, or for `_` what is left.
   struct Plan {
     ast::MatchArm *Arm;
     std::vector<int64_t> Tags;
@@ -521,7 +535,8 @@ Val ModuleLowering::emitResultMatch(ast::MatchStmt *node) {
   std::vector<int64_t> left;
   if (ft)
     left.push_back(0);
-  left.push_back(1);
+  for (size_t i = 0; i < members.size(); ++i)
+    left.push_back(static_cast<int64_t>(i) + 1);
   auto take = [&](int64_t t) {
     auto it = std::find(left.begin(), left.end(), t);
     if (it == left.end())
@@ -541,13 +556,17 @@ Val ModuleLowering::emitResultMatch(ast::MatchStmt *node) {
       // `Status ! Status`, tests its tag, below.)
       if (take(0))
         p.Tags.push_back(0);
+    } else if (ast::isa<ast::ErrorSetType>(armTy)) {
+      for (ast::Type *m : errorsOf(armTy))
+        if (int64_t t = errorTag(subjTy, m); t > 0 && take(t))
+          p.Tags.push_back(t);
     } else if (int64_t t = errorTag(subjTy, armTy); t > 0) {
       const std::string armName = ast::typeName(armTy);
-      if (armName == ast::typeName(errorTy)) {
+      if (armName == ast::typeName(members[static_cast<size_t>(t) - 1])) {
         if (take(t))
           p.Tags.push_back(t);
       } else {
-        // A strict subclass of the error type: tested, its tag stays.
+        // A strict subclass of member t: tested, its tag stays.
         p.Tags.push_back(t);
         p.Exact = ast::dyn_cast<ast::ClassType>(armTy);
         if (p.Exact)
@@ -627,8 +646,9 @@ Val ModuleLowering::emitResultMatch(ast::MatchStmt *node) {
       const std::string &name = arm->getBinding();
       ast::Type *bindTy = arm->getBindType();
       if (p.Tags.size() > 1) {
-        // Both cases: the result, its payloads moved out of the match's
-        // slot (a Copyable one copied when the subject is held elsewhere).
+        // Several cases: a set value, or a narrower result, of the cases
+        // the arm takes, their payloads moved out of the match's slot (a
+        // Copyable one copied when the subject is held elsewhere).
         const MemLayout bl = memLayout(bindTy);
         pir::LocalId local = B.addMemLocal(name, bl.Size, bl.Align);
         Val own = B.localAddr(local, name + ".addr");
@@ -638,15 +658,15 @@ Val ModuleLowering::emitResultMatch(ast::MatchStmt *node) {
         // own: each of its tags, the subject's.  A struct with a
         // `__deinit__` in it is the binding's while the arm uses it, as
         // bindInoutArm makes it.
-        const pir::LocalId *slot =
-            arm->getMode() == ast::ParamMode::Inout && place ? &*place
-                                                             : nullptr;
+        const bool inout = arm->getMode() == ast::ParamMode::Inout && place;
         const bool takeDeinit =
-            slot && ast::holdsDeinit(bindTy) && arm->bindingUses() > 0;
+            inout && ast::holdsDeinit(bindTy) && arm->bindingUses() > 0;
         std::vector<std::pair<int64_t, int64_t>> back;
         pir::Switch *ts = B.openSwitch(B.ptrLoad(addr, Type::I64, "tag"));
         for (int64_t t : p.Tags) {
-          const int64_t to = t == 0 ? 0 : errorTag(bindTy, errorTy);
+          const int64_t to =
+              t == 0 ? 0
+                     : errorTag(bindTy, members[static_cast<size_t>(t) - 1]);
           back.emplace_back(to, t);
           B.enter(B.addCase(ts, Val::i64(t)));
           if (to != 0)
@@ -663,7 +683,7 @@ Val ModuleLowering::emitResultMatch(ast::MatchStmt *node) {
             B.memCopy(into, from, Val::i64(size));
             takeFromMatchSlot(arm, into, from, pl);
             if (takeDeinit && ast::holdsDeinit(pl)) {
-              const Val part = B.ptrAdd(B.load(*slot, "subj.addr"),
+              const Val part = B.ptrAdd(B.load(*place, "subj.addr"),
                                         Val::i64(off), "subj.part.addr");
               B.memCopy(into, part, Val::i64(size));
               emitMemMovedOut(part, pl);
@@ -672,9 +692,9 @@ Val ModuleLowering::emitResultMatch(ast::MatchStmt *node) {
           B.leave();
         }
         CurrentScope->declare(name, local, bindTy);
-        if (slot)
+        if (inout)
           CurrentScope->WriteBacks.push_back(
-              {arm, *slot, local, subjTy, bindTy, 0, Val(), std::move(back),
+              {arm, *place, local, subjTy, bindTy, 0, Val(), std::move(back),
                placeMayBeReached(node->getSubject())});
         emitArmBody(arm);
       } else {
@@ -766,6 +786,57 @@ Val ModuleLowering::emitBoundCall(ast::MethodCallExpr *mc, ast::Type *own) {
   mc->setResultCoercion(savedCoercion);
   mc->setResolvedType(want);
   return addr;
+}
+
+// -- A set value's `message()`
+
+Val ModuleLowering::emitSetMessage(ast::MethodCallExpr *node) {
+  ast::Type *setTy = node->getReceiver()->getResolvedType();
+  ast::EnumType *et = payloadEnum(setTy);
+  const std::vector<ast::Type *> &members = errorsOf(setTy);
+  const size_t mark = MemTemps.size();
+  Val addr = emitMemAddress(node->getReceiver());
+  if (!addr)
+    return Val();
+  pir::LocalId out = B.addLocal("set.msg", Type::Box);
+  B.store(out, Val::null(Type::Box));
+  // Each member's own `message()`, called on the payload where it is: a
+  // name for it, then the call, as the program would write it.
+  const std::string &errName = ASTCtx.intern("err.payload");
+  pir::Switch *s = B.openSwitch(B.ptrLoad(addr, Type::I64, "set.tag"));
+  for (size_t i = 0; i < members.size(); ++i) {
+    ast::Type *m = members[i];
+    B.enter(B.addCase(s, Val::i64(static_cast<int64_t>(i) + 1)));
+    {
+      ScopeGuard guard(*this);
+      const Val at = B.ptrAdd(addr, Val::i64(variantPayloadOffset(et, i + 1)),
+                              "set.payload");
+      if (ast::isCountedRef(m)) {
+        pir::LocalId local = B.addLocal(errName, Type::Box);
+        Val box = B.ptrLoad(at, Type::Box, "set.err");
+        emitRetain(box, /*lend=*/false, m);
+        B.store(local, box);
+        CurrentScope->declare(errName, local, m);
+      } else {
+        pir::LocalId local = B.addLocal(errName, Type::Ptr);
+        B.markView(local);
+        B.store(local, at);
+        CurrentScope->declareInout(errName, local, Type::Mem, m);
+        CurrentScope->markStable(errName);
+      }
+      auto *recv = ASTCtx.make<ast::Identifier>(node->getLocation(), errName);
+      recv->setResolvedType(m);
+      auto *call = ASTCtx.make<ast::MethodCallExpr>(
+          node->getLocation(), recv, ASTCtx.intern(names::kMethodMessage),
+          std::vector<ast::Expr *>{});
+      call->setResolvedType(ASTCtx.getStrTy());
+      if (Val text = emitExpr(call))
+        B.store(out, text);
+    }
+    B.leave();
+  }
+  releaseMemTemps(mark);
+  return B.load(out, "set.msg");
 }
 
 } // namespace paykan::lowering

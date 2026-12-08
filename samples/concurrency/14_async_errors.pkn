@@ -2,10 +2,10 @@
 // 19-concurrency.md): an `async fn` returns `T ! E` like any function, its
 // `raise` and failing `try` leave the task with the error, and its awaiter
 // gets the result: it `match`es it, or `try await`s it to pass the error
-// up, into a base class's error type too.  A task still running when a
-// `raise` or a `try` may leave is awaited first (each task handle is spent
-// on every way out): the two shapes are awaiting before the `try`, and
-// matching the call and awaiting in the error arm before raising.
+// up.  A task still running when a `raise` or a `try` may leave is awaited
+// first (each task handle is spent on every way out): the two shapes are
+// awaiting before the `try`, and matching the call and awaiting in the
+// error arm before raising.
 // expect-stdout: fetched 3 bytes of a
 // expect-stdout: fetch failed: no file 'missing'
 // expect-stdout: total 6
@@ -14,13 +14,16 @@
 // expect-stdout: done
 import ::io;
 
-class FetchError is Raisable {
-  view fn message() -> Str { return "fetch failed"; }
+class NoFile is Raisable {
+  name: Str;
+}
+impl NoFile {
+  view fn message() -> Str { return "no file '" + self.name + "'"; }
 }
 
-class NoFile extn FetchError {
-  name: Str;
-  view fn message() -> Str { return "no file '" + self.name + "'"; }
+class Timeout is Raisable;
+impl Timeout {
+  view fn message() -> Str { return "timed out"; }
 }
 
 async fn fetch(name: Str) -> Str ! NoFile {
@@ -30,7 +33,7 @@ async fn fetch(name: Str) -> Str ! NoFile {
   return name + name + name;
 }
 
-async fn size(name: Str) -> int ! FetchError {
+async fn size(name: Str) -> int ! NoFile | Timeout {
   let text = try await fetch(move name);
   return text.len();
 }
@@ -38,7 +41,7 @@ async fn size(name: Str) -> int ! FetchError {
 async fn count() -> int { return 1; }
 
 // Shape one: the other task is awaited before the `try`.
-async fn both(a: Str, b: Str) -> int ! FetchError {
+async fn both(a: Str, b: Str) -> int ! NoFile | Timeout {
   let t = count();
   let n = await t;
   return n + try await size(move a) + try await size(move b);

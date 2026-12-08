@@ -2040,6 +2040,91 @@ fn main() -> int {
   g.expectNoLeaks("AnInoutArmsWriteBackStoresBeforeLettingGo");
 }
 
+// A result with several errors, one of them an object whose `__deinit__`
+// reads the place, is replaced after the store wherever that error is in
+// the set (#421): an object's field, a wider result's field given a
+// narrower one, an `inout` parameter, and an `inout` arm's write-back of
+// the success, of a struct error and of the object error.
+TEST(Class, AReplacedResultWithSeveralErrorsGoesAfterTheStore) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+struct Oops { n: int; }
+impl Oops { view fn message() -> Str => "oops " + Str(self.n); }
+impl Raisable for Oops;
+struct Other { k: int; }
+impl Other { view fn message() -> Str => "other"; }
+impl Raisable for Other;
+class Res {
+  h: shared mutable Holder;
+  id: int;
+  fn __deinit__() { io::println(Str(self.id) + " sees " + self.h.show()); }
+}
+impl Res { view fn message() -> Str => "res " + Str(self.id); }
+impl Raisable for Res;
+class Holder {
+  res: int ! Oops | Res;
+  wide: int ! Other | Res | Oops;
+}
+impl Holder {
+  view fn show() -> Str {
+    a = "";
+    match self.res {
+      n: int { a = Str(n); }
+      e: _ { a = e.message(); }
+    }
+    match self.wide {
+      n: int { a = a + " " + Str(n); }
+      ! r: Res { a = a + " res " + Str(r.id); }
+      e: _ { a = a + " " + e.message(); }
+    }
+    return a;
+  }
+}
+fn fail(h: shared mutable Holder, id: int) -> int ! Oops | Res { raise Res(h, id); }
+fn oops(n: int) -> int ! Oops | Res { raise Oops(n); }
+fn put(r: inout (int ! Oops | Res), v: int) { r = v; }
+fn main() -> int {
+  let h: shared mutable = Holder(0, 0);
+  let other = h;
+  h.res = fail(h, 1);
+  h.res = 2;
+  h.res = fail(h, 3);
+  h.res = fail(h, 4);
+  h.wide = fail(h, 5);
+  h.wide = 6;
+  put(h.res, 7);
+  match h.res {
+    n: inout int { other.res = fail(other, 8); n = 80; }
+    e: _ { }
+  }
+  h.res = oops(9);
+  match h.res {
+    ! o: inout Oops { other.res = fail(other, 10); o.n = 90; }
+    n: int { }
+    e: _ { }
+  }
+  h.res = fail(h, 11);
+  match h.res {
+    ! r: inout Res { other.res = fail(other, 12); r.id = 110; }
+    n: int { }
+    e: _ { }
+  }
+  h.res = 0;
+  return 0;
+}
+)");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "1 sees 2 0\n"
+                      "3 sees res 4 0\n"
+                      "5 sees res 4 6\n"
+                      "4 sees 7 6\n"
+                      "8 sees 80 6\n"
+                      "10 sees oops 90 6\n"
+                      "12 sees res 110 6\n"
+                      "110 sees 0 6\n");
+  g.expectNoLeaks("AReplacedResultWithSeveralErrorsGoesAfterTheStore");
+}
+
 // A `__deinit__` that assigns the place its object is leaving finds the new
 // value there, None or an empty buffer, and what it stores stays: the
 // object, or the buffer, is not let go of a second time (#421).

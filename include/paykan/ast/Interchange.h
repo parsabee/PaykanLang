@@ -84,8 +84,8 @@ enum class Origin {
 };
 
 /// Parse @p text into @p ctx and return its translation unit, or null with
-/// @p error filled in.  The text must be one `(paykan-ast <version> (unit
-/// ...))` form of a supported version, with nothing but whitespace and comments
+/// @p error set.  The text must be one `(paykan-ast <version> (unit ...))`
+/// form of a supported version, with nothing but whitespace and comments
 /// after it, written as @p origin says.
 TranslationUnit *read(std::string_view text, ASTContext &ctx, ReadError &error,
                       Origin origin = Origin::Frontend);

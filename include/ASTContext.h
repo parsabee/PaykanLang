@@ -103,12 +103,15 @@ class ASTContext {
       FunctionTypes;
 
   // -- Error results (docs/language/20-errors.md)
-  // Canonical FallibleType per (success, error type), lazily created by
-  // getFallibleType; the parts are canonical, so identity is pointer
-  // identity.
-  std::map<std::pair<Type *, Type *>, FallibleType *> FallibleTypes;
-  /// The interned nodes of the map above: a FallibleType that is not one
-  /// is a parsed annotation (or a template's copy of one).
+  // Canonical FallibleType per (success, canonical members) and
+  // ErrorSetType per canonical member list, lazily created by
+  // getFallibleType / getErrorSetType; the parts are canonical, so identity
+  // is pointer identity.
+  std::map<std::pair<Type *, std::vector<Type *>>, FallibleType *>
+      FallibleTypes;
+  std::map<std::vector<Type *>, ErrorSetType *> ErrorSetTypes;
+  /// The interned nodes of the two maps above: a FallibleType that is not
+  /// one is a parsed annotation (or a template's copy of one).
   std::set<const Type *> InternedResultTypes;
 
   // -- Bootstrap helpers (called from the constructor)
@@ -244,17 +247,28 @@ public:
                                 std::vector<Qualifier> paramQuals = {},
                                 Qualifier resultQual = {});
 
-  /// The canonical result `success ! error` (docs/language/20-errors.md),
-  /// both parts canonical: @p success itself when @p error is null (no
-  /// error is left), else the interned FallibleType.  A success that is
-  /// itself a result stays the success: `(int ! A) ! B`.
-  Type *getFallibleType(Type *success, Type *error);
-  /// Whether @p ty is a result made by the function above, not a parsed
-  /// annotation.
+  /// An error set's canonical member list (docs/language/20-errors.md):
+  /// @p members (each canonical, a single error type or an ErrorSetType,
+  /// whose members are put in its place) sorted bytewise by their typeName
+  /// spelling, with duplicates removed.  The order is the ABI: every module
+  /// computes the same one for the same set.
+  static std::vector<Type *>
+  canonicalMembers(const std::vector<Type *> &members);
+  /// The canonical result `success ! members` (members canonicalised as
+  /// above): @p success itself when no member is left (`T ! never` is `T`),
+  /// else the interned FallibleType.  A success that is itself a result
+  /// stays the success: `(int ! A) ! B` is never `int ! A | B`.
+  Type *getFallibleType(Type *success, std::vector<Type *> members);
+  /// The canonical error-set value of @p members (canonicalised as above):
+  /// the member itself when there is one, else the interned ErrorSetType
+  /// (nullptr for none: an empty set is PR 2's `never`).
+  Type *getErrorSetType(std::vector<Type *> members);
+  /// Whether @p ty is a result or a set value made by the two functions
+  /// above, not a parsed annotation.
   bool isInternedResultType(const Type *ty) const {
     return InternedResultTypes.count(ty) != 0;
   }
-  /// Whether the program has a result anywhere.
+  /// Whether the program has a result or a set value anywhere.
   bool hasResultTypes() const { return !InternedResultTypes.empty(); }
 
   /// Return the canonical BuiltinType* for a given Kind.

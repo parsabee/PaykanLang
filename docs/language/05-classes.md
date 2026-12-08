@@ -809,21 +809,20 @@ impl Denied {
   view fn retry() -> bool { return False; }
 }
 
-fn open(path: Str) -> int ! NotFound {
+fn open(path: Str) -> int ! NotFound | Denied {
+  if path == "/root" { raise Denied(move path, 13); }
   raise NotFound(move path, 2);
-}
-
-fn guard(path: Str) -> int ! Denied {
-  raise Denied(move path, 13);
 }
 
 fn main() -> int {
   match open("/tmp/x") {
     n: int { io::println(Str(n)); }
     ! e: NotFound { io::println("not found: " + e.message()); }
+    ! d: Denied { io::println("denied: " + Str(d.retry())); }
   }
-  match guard("/root") {
+  match open("/root") {
     n: int { io::println(Str(n)); }
+    ! e: NotFound { io::println("not found: " + e.message()); }
     ! d: Denied { io::println(d.message() + ", retry: " + Str(d.retry())); }
   }
   return 0;
@@ -1263,11 +1262,11 @@ An assignment lets go of the value it replaces after the new one is in its place
 object's field, in what an `inout` parameter, an `inout` local, an `inout` result or a
 struct method's `self` names, in an element of a slice and in an `inout` arm's write-back,
 for a reference and for a value held in memory (a buffer, a struct, a tuple, an array, an
-optional, a function value) alike. So a `__deinit__` that the old value's end runs, and
-that reads or assigns the place through another reference to what holds it, finds the new
-value there, and what it assigns stays: `h.r = None` lets go of the object `h.r` held once
-`h.r` is None, and a `__deinit__` of that object that writes `self.h.r = Res(self.h, 2)`
-leaves the new object in `h.r`.
+optional, a result, a function value) alike. So a `__deinit__` that the old value's end
+runs, and that reads or assigns the place through another reference to what holds it,
+finds the new value there, and what it assigns stays: `h.r = None` lets go of the object
+`h.r` held once `h.r` is None, and a `__deinit__` of that object that writes `self.h.r =
+Res(self.h, 2)` leaves the new object in `h.r`.
 
 It runs wherever the object's last reference goes, inside a `lock` block too, by no call
 the block writes. So a `__deinit__` is held to a block's rule
