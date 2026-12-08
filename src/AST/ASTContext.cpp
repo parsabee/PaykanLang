@@ -37,7 +37,7 @@ ASTContext::ASTContext()
 
 // -- Bootstrap of the builtin classes
 //
-// Their vtables mirror the runtime's (Runtime.h, PAYKAN_SLOT_*): Obj's three
+// Their vtables mirror the runtime's (Runtime.h, PAYKAN_SLOT_*): Obj's five
 // slots first, then the class's own, in the slot order given there.  The
 // methods that only read are marked View, callable through a `view`.
 
@@ -50,7 +50,9 @@ ASTContext::ClassTypeBuilder &ASTContext::ClassTypeBuilder::objectSlots() {
       .method(names::kMethodEquals, Ctx.BoolTy, {Ctx.ObjTy},
               MethodDecl::View) // slot 2
       .method(names::kMethodWalk, Ctx.VoidTy, {},
-              MethodDecl::View); // slot 3 (the concurrency prototype)
+              MethodDecl::View) // slot 3 (the concurrency prototype)
+      .method(names::kMethodParent, Ctx.VoidTy, {},
+              MethodDecl::View); // slot 4 (its PIR slot returns a `ptr`)
 }
 
 void ASTContext::buildObjectType() {
@@ -64,8 +66,8 @@ void ASTContext::buildStringType() {
   ClassTypeBuilder(*this, StrTy)
       .addOp(BinaryOpcode::Add)
       .objectSlots()
-      .method(names::kMethodLength, IntTy, {}, MethodDecl::View) // slot 3
-      .method(names::kMethodConcat, VoidTy, {StrTy})             // slot 4
+      .method(names::kMethodLength, IntTy, {}, MethodDecl::View) // slot 5
+      .method(names::kMethodConcat, VoidTy, {StrTy})             // slot 6
       .build();
 }
 

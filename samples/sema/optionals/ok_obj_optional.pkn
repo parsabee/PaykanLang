@@ -2,7 +2,7 @@ import ::io;
 
 // `Obj?` is an optional like any other (#394): an object of any class, or
 // None.  An `Obj` converts to a present one, `None` is its absent value,
-// and a match on it tells the classes apart: a subclass arm is an exact
+// and a match on it tells the classes apart: a subclass arm is a class
 // test, the `Obj` arm every other present value.
 class Animal {
   name: Str;

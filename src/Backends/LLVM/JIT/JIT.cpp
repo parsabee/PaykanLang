@@ -111,6 +111,8 @@ const RuntimeSymbol kRuntimeSymbols[] = {
     {kPaykanMutexLock,       reinterpret_cast<void *>(&PaykanMutex_lock)},
     {kPaykanMutexUnlock,     reinterpret_cast<void *>(&PaykanMutex_unlock)},
     {kPaykanObjectWalk,      reinterpret_cast<void *>(&PaykanObject_walk)},
+    {kPaykanObjectParent,    reinterpret_cast<void *>(&PaykanObject_parent)},
+    {kPaykanInstanceOf,      reinterpret_cast<void *>(&Paykan_instance_of)},
     {kPaykanFreeze,          reinterpret_cast<void *>(&Paykan_freeze)},
     {kPaykanFreezeMem,       reinterpret_cast<void *>(&Paykan_freeze_mem)},
     {kPaykanWalkChild,       reinterpret_cast<void *>(&Paykan_walk_child)},

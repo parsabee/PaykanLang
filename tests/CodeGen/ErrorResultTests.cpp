@@ -394,7 +394,7 @@ fn main() -> int {
 }
 
 TEST(ErrorResultCodeGen, ArmsOfAResult) {
-  // A strict subclass's arm tests the class exactly; a borrowing `match`'s
+  // A strict subclass's arm tests the error's class; a borrowing `match`'s
   // `e: _` takes the error the arms above leave, or the whole result.
   EXPECT_EQ(run(R"pkn(fn sub(k: int) -> int ! Base {
   if k == 1 { raise Sub(); }
@@ -432,6 +432,41 @@ fn main() -> int {
                 "Arms"),
             "value 3\nexact Base\nbase Base\none Base\nseveral Base\n"
             "again Base\n");
+}
+
+TEST(ErrorResultCodeGen, ASubclassArmTakesTheErrorsOfItsSubclasses) {
+  // A strict subclass's arm takes an error of its class or of a subclass
+  // of it, the first arm that does, and may name an abstract class (#471).
+  EXPECT_EQ(run(R"pkn(class Leaf extn Sub;
+fn name(s: view Sub) -> Str {
+  match s {
+    l: Leaf { return "Leaf"; }
+    _ { return "Sub"; }
+  }
+}
+class Shaped extn Base { view fn kind() -> Str; }
+class Round extn Shaped { view fn kind() -> Str { return "round"; } }
+fn fail(k: int) -> int ! Base {
+  if k == 0 { raise Leaf(); }
+  if k == 1 { raise Sub(); }
+  if k == 2 { raise Round(); }
+  if k == 3 { raise Base(); }
+  return k;
+}
+fn main() -> int {
+  for k in 0..5 {
+    match fail(k) {
+      n: int { io::println("value " + Str(n)); }
+      ! s: Sub { io::println("sub " + name(s)); }
+      ! r: Shaped { io::println("shaped " + r.kind()); }
+      e: _ { io::println("rest " + e.message()); }
+    }
+  }
+  return 0;
+}
+)pkn",
+                "SubclassArms"),
+            "sub Leaf\nsub Sub\nshaped round\nrest Base\nvalue 4\n");
 }
 
 TEST(ErrorResultCodeGen, AnInnerMatchOnTheRest) {

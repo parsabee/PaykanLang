@@ -313,6 +313,7 @@ class Point {                      ; layout + vtable, see §5 (`: Super` names
     toString = @$rt.PaykanObject_toString : (obj) -> box
     equals   = @$rt.PaykanObject_equals   : (obj, box) -> i64
     __walk   = @Point.__walk : (obj) -> void
+    __parent = @Point.__parent : (obj) -> ptr
     shift    = @Point.shift : (obj, i64, i64) -> void
   }
 }
@@ -467,9 +468,10 @@ backend does no inheritance walk.
   function of this module, an `extern fn`, or `null` for an empty slot, which
   the lowering never emits: a pure virtual method's slot holds its trap,
   below) plus its signature.  Slot 0 is always `destroy`, and every class
-  has the four slots of `Obj` first, in `Runtime.h`'s order
-  (`PAYKAN_SLOT_*`): `destroy`, `toString`, `equals` and `__walk` (the
-  concurrency prototype's walk, below); its own virtual methods follow, a
+  has the five slots of `Obj` first, in `Runtime.h`'s order
+  (`PAYKAN_SLOT_*`): `destroy`, `toString`, `equals`, `__walk` (the
+  concurrency prototype's walk, below) and `__parent` (the superclass
+  link, below); its own virtual methods follow, a
   subclass's after its superclass's.  The vtable's address is the
   class's runtime type identity (`vtable.addr`).
 * A class marked `extern` belongs to another module: its fields are known (for
@@ -525,6 +527,19 @@ references; the walk of a class holding no reference is one `ret`.  The
 runtime's classes have `PaykanObject_walk` in the slot, which freezes
 nothing: a string holds no reference.
 
+`@Point.__parent(obj) -> ptr` is the class's **superclass link**,
+generated and final like the walk (`'__parent' is reserved for the
+compiler-generated superclass link and cannot be declared in class 'C'`):
+its body returns the `vtable.addr` of the class's superclass, an extern
+class's for a superclass of another module, or `vtable.addr
+@$rt.PaykanObject_vtable` for a root class.  The runtime's classes have
+`PaykanObject_parent` in the slot, which returns `Obj`'s vtable.  A class
+arm of a `match` (docs/language/08-match.md) is `call
+@$rt.Paykan_instance_of(%obj, vtable.addr C)`, which follows the slot from
+the object's vtable until it finds `C`'s (1) or reaches `Obj`'s (0), so an
+object matches the arm of its class and of each of its superclasses; while
+it is constructed, of the classes whose `__init__` has made it one so far.
+
 A **pure virtual** method `m` of `C` (declared without a body,
 docs/language/05-classes.md) is the function `@C.m` too, with its slot's
 signature, and its body is a trap:
@@ -575,7 +590,7 @@ else its `default` block (nothing, without one); a block does not fall into
 the next.  Its value is an `i64`, `char` or `bool`, every case a constant of
 that type, no two of them equal.  The lowering dispatches a `match` on an
 enum, or on integer, `char` or `bool` literals, with one; a `match` on
-floats, classes (a vtable test per arm), optionals or strings tests its arms
+floats, classes (a class test per arm, §5), optionals or strings tests its arms
 in turn, each in an `if` that runs it only while none before it held, stores
 the index of the first that held in a local (`-1` for none), then `switch`es
 on that index, with the wildcard (or nothing) as its `default`: two blocks
@@ -1074,9 +1089,9 @@ CodeGen enforced, now in one place.
   A value a `return` or a `raise` builds with a `try` in it is built in a
   temporary and moved into the result once complete.  A `match` on a
   result `switch`es on the tag, each arm binding its payload's field (an
-  arm naming a strict subclass of a class error tests the object's exact
-  class first; `e: _` binds the error, the value or the whole result).  A
-  result's drop function is `.drop.<type>`, its name quoted in the text
+  arm naming a strict subclass of a class error tests the object's class
+  first, with `Paykan_instance_of` (§5); `e: _` binds the error, the value
+  or the whole result).  A result's drop function is `.drop.<type>`, its name quoted in the text
   (`@".drop.int ! A"`).
 * **Function values** (docs/language/14-function-types.md,
   docs/design/function-types.md) are held in memory, 16 bytes laid out as
@@ -1427,8 +1442,11 @@ CodeGen enforced, now in one place.
   or a value held in memory copied into the caller's slot with a
   `retain` of each reference.
 * **Match**: the subject is evaluated once; a boxed subject is owned for the
-  match's duration (pending release at match end, also on early exits).  Class
-  arms compare `vtable.load` against `vtable.addr`; optional subjects test
+  match's duration (pending release at match end, also on early exits).  A
+  class arm calls `Paykan_instance_of` with the class's `vtable.addr` (§5),
+  or holds without a test when the subject's type names the class or a
+  subclass of it (`Str`, final, compares `vtable.load` against
+  `vtable.addr`); optional subjects test
   `null` first; value arms compare literals (Str through
   `PaykanString_equals` with a boxed literal, handed over: mask 1); enum arms compare `i64`
   constants.  Arm bindings are raw `obj` aliases (unowned).
@@ -1642,11 +1660,12 @@ its signature (§3), which for those three no native function has.
 
 Vtable slot layouts of runtime classes (slot index = position):
 
-* `Obj`: `destroy, toString, equals, __walk`
-* `Str`: `destroy, toString, equals, __walk, len, concat`
+* `Obj`: `destroy, toString, equals, __walk, __parent`
+* `Str`: `destroy, toString, equals, __walk, __parent, len, concat`
 
 These are `Runtime.h`'s `PAYKAN_SLOT_*`: the walk (§5) is slot 3,
-`PAYKAN_SLOT_WALK`, so `Str`'s `len` and `concat` are slots 4 and 5.
+`PAYKAN_SLOT_WALK`, and the superclass link slot 4, `PAYKAN_SLOT_PARENT`,
+so `Str`'s `len` and `concat` are slots 5 and 6.
 
 Printing and files are not runtime classes or builtins: they are the
 standard library's `::io` module, whose `native fn`s call the runtime's

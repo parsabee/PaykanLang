@@ -1207,12 +1207,19 @@ private:
   /// borrow ref arguments as raw objects, user methods consume boxes).
   pir::Signature slotSignature(ast::ClassType *ct, ast::MethodDecl *md);
   pir::Signature constructorSignature(ast::ClassType *ct);
+  /// Whether the object @p rawObjPtr is one of class @p ct or of a
+  /// subclass of it, a class arm's test (#471); true without a test where
+  /// @p known, the class the subject's type names, says so.
+  Val emitIsInstance(const Val &rawObjPtr, ast::ClassType *ct,
+                     ast::ClassType *known);
   Val emitIsExactType(const Val &rawObjPtr, ast::ClassType *ct);
   void declareClass(ast::ClassDecl *node);
   Val lowerClassDecl(ast::ClassDecl *node);
   void emitDestructor(ast::ClassDecl *node, ast::ClassType *ct);
   /// The class's walk (the concurrency prototype's freeze).
   void emitWalk(ast::ClassDecl *node, ast::ClassType *ct);
+  /// The class's superclass link, its superclass's vtable (#471).
+  void emitParent(ast::ClassDecl *node, ast::ClassType *ct);
   /// The body of @p fn, the function of @p ct's pure virtual @p method:
   /// Paykan_panic_pure_virtual, then unreachable.
   void emitPureVirtualTrap(pir::Function *fn, ast::ClassType *ct,

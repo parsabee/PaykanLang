@@ -510,12 +510,12 @@ Val ModuleLowering::emitResultMatch(ast::MatchStmt *node) {
   }
 
   // Each arm's tags, in order: the success (0), the error (1, when the arms
-  // above left it), the error's with an exact class test for a strict
-  // subclass, or for `_` what is left.
+  // above left it), the error's with a class test for a strict subclass
+  // (one of it or of a subclass of it, #471), or for `_` what is left.
   struct Plan {
     ast::MatchArm *Arm;
     std::vector<int64_t> Tags;
-    ast::ClassType *Exact = nullptr;
+    ast::ClassType *Test = nullptr;
   };
   std::vector<Plan> plans;
   std::vector<int64_t> left;
@@ -549,16 +549,16 @@ Val ModuleLowering::emitResultMatch(ast::MatchStmt *node) {
       } else {
         // A strict subclass of the error type: tested, its tag stays.
         p.Tags.push_back(t);
-        p.Exact = ast::dyn_cast<ast::ClassType>(armTy);
-        if (p.Exact)
-          if (auto *canonical = ASTCtx.lookupClassType(p.Exact->getName()))
-            p.Exact = canonical;
+        p.Test = ast::dyn_cast<ast::ClassType>(armTy);
+        if (p.Test)
+          if (auto *canonical = ASTCtx.lookupClassType(p.Test->getName()))
+            p.Test = canonical;
       }
     }
     plans.push_back(std::move(p));
   }
 
-  // The arm each tag takes: the first whose tags hold it, after the exact
+  // The arm each tag takes: the first whose tags hold it, after the class
   // tests of the subclass arms before it.
   const Val none = Val::i64(-1);
   pir::LocalId chosen = B.addLocal("match.arm", Type::I64);
@@ -577,12 +577,12 @@ Val ModuleLowering::emitResultMatch(ast::MatchStmt *node) {
         const Plan &p = plans[k];
         if (std::find(p.Tags.begin(), p.Tags.end(), t) == p.Tags.end())
           continue;
-        if (!p.Exact) {
+        if (!p.Test) {
           if (!tested) {
             B.store(chosen, Val::i64(static_cast<int64_t>(k)));
             break;
           }
-          // (An exact test above may have chosen already.)
+          // (A class test above may have chosen already.)
           Val open = B.cmp(CmpPred::Eq, B.load(chosen, "match.arm"), none,
                            "match.open");
           B.store(chosen, B.select(open, Val::i64(static_cast<int64_t>(k)),
@@ -590,16 +590,16 @@ Val ModuleLowering::emitResultMatch(ast::MatchStmt *node) {
           break;
         }
         tested = true;
-        // The object's exact class.
+        // The object's class, or a superclass of it.
         Val box = B.ptrLoad(
             B.ptrAdd(addr,
                      Val::i64(variantPayloadOffset(et, static_cast<size_t>(t))),
                      "variant.addr"),
             Type::Box, "err.box");
-        Val isExact = emitIsExactType(emitSharedGet(box, "err.obj"), p.Exact);
+        Val is = emitIsInstance(emitSharedGet(box, "err.obj"), p.Test, nullptr);
         Val open =
             B.cmp(CmpPred::Eq, B.load(chosen, "match.arm"), none, "match.open");
-        Val pick = B.select(open, isExact, Val::boolean(false), "match.pick");
+        Val pick = B.select(open, is, Val::boolean(false), "match.pick");
         B.store(chosen, B.select(pick, Val::i64(static_cast<int64_t>(k)),
                                  B.load(chosen, "match.arm"), "match.arm"));
       }

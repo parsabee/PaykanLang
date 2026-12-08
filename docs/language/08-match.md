@@ -158,9 +158,9 @@ there are always values you did not list, so a `match` that must produce a resul
 
 ## Matching classes
 
-On an object, the arms name classes and match the object's exact runtime class, as shown
-in [Classes](05-classes.md#checking-the-class-at-run-time). An arm can bind the object to a
-name with the narrower type: `c: Circle { ... }`.
+On an object, the arms name classes, and an arm matches an object of its class or of any
+subclass of it, as shown in [Classes](05-classes.md#checking-the-class-at-run-time). An arm
+can bind the object to a name with the narrower type: `c: Circle { ... }`.
 
 ## Matching optionals
 
@@ -288,9 +288,9 @@ The rest of this chapter gives the precise rules.
 
 ## Type Mode — matching on the runtime class
 
-When the subject is a class-typed value, `match` dispatches on the object's **runtime class**
-via its vtable identity. This is how you test and downcast a value held under a more general
-static type such as `Obj` or a base class.
+When the subject is a class-typed value, `match` dispatches on the object's **runtime class**.
+This is how you test and downcast a value held under a more general static type such as `Obj`
+or a base class.
 
 ```pkn
 a: Animal = Dog();
@@ -302,29 +302,74 @@ match a {
 }
 ```
 
-### Exact-type comparison
+### Subclasses and arm order
 
-A type arm matches **only** when the object's runtime class is *exactly* that class; a
-subclass does **not** match a base-class arm:
+A type arm matches when the object's runtime class is the arm's class **or a subclass of
+it**, as everywhere else an object of a subclass is one of its superclass: a `Labrador` can
+be stored in a `Dog` variable or passed for a `view Dog` parameter, and it matches a `Dog`
+arm. The first arm that matches runs, so an arm for a subclass goes before the arm of its
+superclass:
 
 ```pkn
-class Animal;
-impl Animal { fn __init__() {} }
-class Dog extn Animal;
-impl Dog { fn __init__() { __super__(); } }
-class Labrador extn Dog;
-impl Labrador { fn __init__() { __super__(); } }
+import ::io;
 
-e: Animal = Labrador();
-match e {
-  Dog      { io::println("Dog"); }       // NOT taken — Labrador is not exactly Dog
-  Labrador { io::println("Labrador"); }  // taken
-  _        { io::println("other"); }
+class Animal;
+class Dog extn Animal;
+class Labrador extn Dog;
+class Cat extn Animal;
+
+fn describe(a: view Animal) -> Str {
+  match a {
+    Labrador { return "a labrador"; }
+    Dog      { return "some other dog"; }
+    Animal   { return "an animal that is no dog"; }
+  }
+}
+
+fn main() -> int {
+  io::println(describe(Labrador()));
+  io::println(describe(Dog()));
+  io::println(describe(Cat()));
+  return 0;
 }
 ```
 
-Because matching is exact, ordering type arms from most- to least-derived is not required for
-correctness; list them in whatever order reads best, and use `_` for everything you do not name.
+Output:
+
+```
+a labrador
+some other dog
+an animal that is no dog
+```
+
+The `Animal` arm names the subject's own class, so it matches every object the subject can
+hold: like `_`, it makes the `match` exhaustive, and `describe` needs no `return` after it.
+
+An arm placed after the arm of a class it is or derives from can never run, and is rejected:
+
+```pkn
+class Animal;
+class Dog extn Animal;
+class Labrador extn Dog;
+
+fn describe(a: view Animal) -> Str {
+  match a {
+    Dog      { return "a dog"; }
+    Labrador { return "a labrador"; }
+    _        { return "another animal"; }
+  }
+}
+
+fn main() -> int {
+  return 0;
+}
+```
+
+Error:
+
+```
+error: unreachable arm: the 'Dog' arm above already matches it
+```
 
 ### Valid arm types
 
@@ -343,36 +388,38 @@ match x {          // x: Obj
 
 A subject typed as `Obj` accepts any class as an arm, since every class is a subtype of `Obj`.
 
-An arm naming an **abstract class** (one with a pure virtual method it does not implement,
-[Classes](05-classes.md#pure-virtual-methods)) is an error too: the arm tests for exactly
-that class, and an object is of an abstract class only while it is being constructed
-([Every field before `self`](05-classes.md#every-field-before-self)), so the arm could
-only run in that moment. Name the concrete subclasses instead, or call a virtual method:
+An arm may name an **abstract class** (one with a pure virtual method it does not implement,
+[Classes](05-classes.md#pure-virtual-methods-and-abstract-classes)): it matches the objects
+of its subclasses.
 
 ```pkn
+import ::io;
+
 class Shape { view fn area() -> float; }
 class Square extn Shape {
   side: float;
   view fn area() -> float { return self.side * self.side; }
 }
 
-fn describe(o: Obj) -> Str {
+fn describe(o: view Obj) -> Str {
   match o {
-    Shape  { return "a shape"; }    // error: names an abstract class
-    Square { return "a square"; }
-    _      { return "something else"; }
+    s: Shape { return "a shape of area " + Str(s.area()); }
+    _        { return "something else"; }
   }
 }
 
 fn main() -> int {
+  io::println(describe(Square(3.0)));
+  io::println(describe("text"));
   return 0;
 }
 ```
 
-Error:
+Output:
 
 ```
-error: a 'match' arm cannot name abstract class 'Shape': an object is of it only while it is being constructed
+a shape of area 9
+something else
 ```
 
 ---
@@ -793,20 +840,19 @@ match find(head, key) {          // find returns Node?
 }
 ```
 
-Two differences from type mode:
+Compared with type mode:
 
-- The `T` arm is **not** an exact-type test: a `Leaf` stored in a `Node?` is matched by
-  `n: Node`. An arm naming a strict subclass keeps exact-type semantics and must come before
-  the `T` arm (anything after the `T` arm is unreachable and rejected: `unreachable arm: the
-  'Node' arm above already matches every non-None value`). So `T` may be an abstract class,
-  `s: Shape` unwrapping a `Shape?`, while a strict subclass's arm may not (it is an exact
-  test, as in type mode).
+- The `T` arm matches every present value, as a class arm matches every object of its
+  class: a `Leaf` stored in a `Node?` is matched by `n: Node`. An arm naming a strict
+  subclass tests the present value's class, as in type mode, and must come before the `T`
+  arm (anything after the `T` arm is unreachable and rejected: `unreachable arm: the 'Node'
+  arm above already matches every non-None value`). Either may name an abstract class.
 - A `T` arm alone is **not exhaustive**; `T` together with `None` (or `_`) is, and then the
   `match` satisfies the "always returns" and field-initialisation analyses.
 
 A `None` arm is only valid on an optional subject: a subject of a class type, `Obj`
 included, is never `None`. An `Obj?` is matched as any class optional is, each subclass arm
-an exact test, the `Obj` arm every other present value:
+a class test, the `Obj` arm every other present value:
 
 ```pkn
 match found {                    // found: Obj?
@@ -855,8 +901,11 @@ match parse(text) {
   error. A `match` on an error itself (an `e: _` that holds the error, a parameter) is in
   type mode, and no arm is marked (`s: Sub { … }`). A `!` arm there is `a '!' arm takes an
   error of a result; on a 'Base' drop the '!'`.
-- **An arm naming a strict subclass of a class error**, `! s: Sub { … }`, is an exact runtime
-  test, as in type mode, and comes before the arm of the error it derives from.
+- **An arm naming a strict subclass of a class error**, `! s: Sub { … }`, is a runtime test
+  of the error's class, as in type mode: it takes an error of `Sub` or of a subclass of it,
+  and comes before the arm of the error it derives from. After that arm, or after the arm of
+  a class `Sub` derives from, it is unreachable (`unreachable arm: the 'Base' arm above
+  already matches it`). It may name an abstract class.
 - **`e: _ { … }`** binds what the arms above leave: the error as its type, the success alone
   as the success type, the success and the error as the whole result. **`_ { … }`** drops it.
   Either is the last arm. On a subject of another mode, `e: _` is an error: `'e: _' binds
@@ -919,8 +968,9 @@ match x {
 `match` participates in the same flow analysis as the rest of the language. When a `match` is the
 last thing in a function whose every path must `return` a value, the analysis treats the `match`
 as guaranteeing a result only if it is exhaustive: every arm returns *and* the arms cover every
-case (via `_`, all enum variants, both `bool` values, or `T` and `None` on an optional). A
-`match` with uncovered cases and no fallthrough is rejected:
+case (via `_`, all enum variants, both `bool` values, an arm naming the subject's class on
+an object, or `T` and `None` on an optional). A `match` with uncovered cases and no
+fallthrough is rejected:
 
 ```pkn
 fn main() -> int {
@@ -994,7 +1044,7 @@ match f.readln() {
 |-------|---------|
 | Subject is not matchable | The subject type supports neither type-, variant-, value- nor optional-mode matching: a tuple, an array, a struct or a function type |
 | Arm type not a subtype | A type arm names a class that is not the subject type or a subtype of it |
-| Arm naming an abstract class | A type arm names an abstract class (or, on a `T?`, a strict subclass of `T` that is abstract): `a 'match' arm cannot name abstract class 'Shape': an object is of it only while it is being constructed` |
+| Unreachable class arm | A type arm after the arm of a class it is or derives from, which matches every object it would: `unreachable arm: the 'Dog' arm above already matches it` |
 | Unknown arm type | A type arm names a class that is not declared anywhere |
 | Unknown enum variant | A variant arm names an identifier that is not a variant of the subject enum, or a type that is no name (`a: int { }`: `'int' is not a variant of enum 'E': an arm names one of its variants, such as 'A'`) |
 | Binding a variant without fields | `x: Variant { … }` where the variant has no fields to bind |

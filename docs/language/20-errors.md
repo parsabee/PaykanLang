@@ -849,12 +849,14 @@ A `match` on a result is in **result mode** ([Match](08-match.md)):
   A `match` on an error itself (an `e: _` that holds the error, a parameter, a variable) is
   in type mode, and **no arm is marked**: `s: Sub { }`. A `!` arm there is `a '!' arm takes
   an error of a result; on a 'Base' drop the '!'`.
-- **A `!` arm naming a strict subclass of a class error** (`! s: Sub { }` on an `int ! Base`)
-  is an exact runtime test of the error's class, as in type mode, and comes before the `Base`
-  arm (after it, `unreachable arm: the 'Base' arm above already matches it`). It does not
-  count towards handling `Base`. On a `Base ! Base` an unmarked `s: Sub { }` asks for the
-  mark, since `Sub` is not exactly the success type: no arm tests the class of the value. On a
-  `Sub ! Base` an unmarked `s: Sub { }` is the value, and `! s: Sub { }` the exact test of the
+- **A `!` arm naming a strict subclass of a class error** (`! s: Sub { }` on an
+  `int ! Base`) is a runtime test of the error's class, as in type mode: it takes an error
+  of `Sub` or of a subclass of it, and comes before the `Base` arm (after it,
+  `unreachable arm: the 'Base' arm above already matches it`; after the arm of a class `Sub`
+  derives from, the same with that class). It may name an abstract class, and does not count
+  towards handling `Base`. On a `Base ! Base` an unmarked `s: Sub { }` asks for the mark,
+  since `Sub` is not exactly the success type: no arm tests the class of the value. On a
+  `Sub ! Base` an unmarked `s: Sub { }` is the value, and `! s: Sub { }` the test of the
   error's class (a `Sub` raised goes in as a `Base`); a second unmarked `Sub` arm after the
   value's is `unreachable arm: the 'Sub' arm above takes the value of 'Sub ! Base': write
   '! s: Sub' for the error`.

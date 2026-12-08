@@ -83,6 +83,8 @@ const RuntimeSig kRuntimeSigs[] = {
     {kPaykanMutexLock, {{kObj}, kPtr}},
     {kPaykanMutexUnlock, {{kObj}, kVoid}},
     {kPaykanObjectWalk, {{kObj}, kVoid}},
+    {kPaykanObjectParent, {{kObj}, kPtr}},
+    {kPaykanInstanceOf, {{kObj, kPtr}, kI64}},
     {kPaykanFreeze, {{kObj}, kVoid}},
     {kPaykanFreezeMem, {{kPtr, kPtr}, kVoid}},
     {kPaykanWalkChild, {{kObj, kI64}, kVoid}},

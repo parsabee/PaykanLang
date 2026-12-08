@@ -2507,8 +2507,19 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
   bool successLeft = true;
   bool errorLeft = true;
   auto everyCaseTaken = [&] { return !successLeft && !errorLeft; };
-  // The strict subclasses an arm above tests for exactly.
-  std::vector<ast::Type *> exactTaken;
+  // The strict subclasses of the error an arm above tests for: it takes an
+  // error of one of them or of a subclass of one (#471).
+  std::vector<ast::ClassType *> subclassesTaken;
+  // The arm above that takes every error of class @p t, or null.
+  auto takenBy = [&](ast::Type *t) -> ast::ClassType * {
+    auto *ct = ast::dyn_cast<ast::ClassType>(t);
+    if (!ct)
+      return nullptr;
+    for (ast::ClassType *above : subclassesTaken)
+      if (ct->isSubtypeOf(above))
+        return above;
+    return nullptr;
+  };
   // What the type @p t of an arm is of the subject's error, as a '!' arm
   // reads it: the error type, or a strict subclass of a class one (`is an
   // error`); empty where it is neither.
@@ -2634,7 +2645,7 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
       };
       // A type a marked arm reads as the subject's error though it is the
       // value's type too: a strict subclass of a class error (`! s: Sub` on
-      // a `Sub ! Base`, tested exactly).  Never a result (`! x: Str ! B`).
+      // a `Sub ! Base`, a class test).  Never a result (`! x: Str ! B`).
       auto namesErrors = [&](ast::Type *t) {
         return !ast::isa<ast::FallibleType>(t) && errorInto(t, errorTy);
       };
@@ -2655,11 +2666,7 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
         }
       } else if (armTy && !marked && !successLeft) {
         ast::Type *base = errorInto(armTy, errorTy);
-        bool markable = base && errorLeft &&
-                        (base == armTy ||
-                         (std::find(exactTaken.begin(), exactTaken.end(),
-                                    armTy) == exactTaken.end() &&
-                          !ast::cast<ast::ClassType>(armTy)->isAbstract()));
+        bool markable = base && errorLeft && (base == armTy || !takenBy(armTy));
         if (markable)
           unmarkedAdvice = "unreachable arm: the '" + typeName(armTy) +
                            "' arm above takes the value of '" + subjName +
@@ -2701,19 +2708,15 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
         }
       } else if (ast::Type *base = errorInto(armTy, errorTy);
                  base && base != armTy) {
-        // A strict subclass of a class error type: an exact runtime test on
-        // the error, before its arm.
-        auto *armCt = ast::cast<ast::ClassType>(armTy);
+        // A strict subclass of a class error type: a runtime class test on
+        // the error, before its arm, which takes an error of the class or
+        // of a subclass of it.
         if (!errorLeft) {
           unreachable(base);
-        } else if (std::find(exactTaken.begin(), exactTaken.end(), armTy) !=
-                   exactTaken.end()) {
-          unreachable(armTy);
-        } else if (armCt->isAbstract()) {
-          reportAbstractArm(arm, armCt);
-          ok = false;
+        } else if (ast::ClassType *above = takenBy(armTy)) {
+          unreachable(above);
         } else {
-          exactTaken.push_back(armTy);
+          subclassesTaken.push_back(ast::cast<ast::ClassType>(armTy));
           bindTy = armTy;
           arm->setTakesError(true);
         }

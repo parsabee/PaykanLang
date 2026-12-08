@@ -1971,7 +1971,7 @@ fn main() -> int { return 0; }
 
 TEST(ErrorResult, AMarkedArmReadsAValueTypeThatNamesErrors) {
   // A marked arm whose type is the success reads it as an error where it
-  // names one: a strict subclass of a class error is the exact test.
+  // names one: a strict subclass of a class error is the class test.
   expectOk(check(R"pkn(fn sub(r: Sub ! Base) -> int {
   match r {
     v: Sub { return 1; }
@@ -2389,7 +2389,7 @@ fn main() -> int { return others(A()) + others(1); }
 
 TEST(ErrorResult, AnInstancesSubclassArmKeepsItsTemplatesSide) {
   // An instance whose value is a strict subclass of an error (`Sub ! Base`
-  // at `T = Sub`) reads its arms as written: `! s: Sub` is the exact test
+  // at `T = Sub`) reads its arms as written: `! s: Sub` is the class test
   // of the error's class, and an unmarked `Sub` arm the value.
   expectOk(check(R"pkn(fn mk<T>(t: T, k: int) -> T ! Base {
   if k == 0 { return t; }
@@ -3649,7 +3649,8 @@ fn main() -> int { return 0; }
 
 TEST(ErrorResult, StrictSubclassArms) {
   // A strict subclass of the error type is a runtime test before the
-  // error type's arm; it covers nothing.
+  // error type's arm, which takes an error of it or of a subclass of it
+  // (#471), an abstract one too; it covers nothing.
   expectErrors(check(R"pkn(fn g() -> int {
   match fbase() {
     ! s: Sub { return 1; }
@@ -3679,10 +3680,22 @@ fn twice() -> int {
     n: int { return n; }
   }
 }
+class Leaf extn Sub;
+class Shaped extn Base { view fn kind() -> Str; }
+fn deeper() -> int {
+  match fbase() {
+    ! s: Sub { return 1; }
+    ! l: Leaf { return 3; }
+    ! p: Shaped { return 4; }
+    ! b: Base { return 2; }
+    n: int { return n; }
+  }
+}
 fn main() -> int { return 0; }
 )pkn"),
                {"unreachable arm: the 'Base' arm above already matches it",
                 "the 'match' on 'int ! Base' does not handle 'Base'",
+                "unreachable arm: the 'Sub' arm above already matches it",
                 "unreachable arm: the 'Sub' arm above already matches it"});
 }
 
