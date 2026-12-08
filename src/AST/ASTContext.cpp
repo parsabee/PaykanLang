@@ -5,6 +5,7 @@
 #include "Names.h"
 
 #include <algorithm>
+#include <tuple>
 
 namespace paykan {
 namespace ast {
@@ -281,14 +282,101 @@ BuiltinType *ASTContext::getBuiltinType(BuiltinType::Kind k) const {
   return unsigned(k) < BuiltinType::kNumKinds ? BuiltinTys[k] : VoidTy;
 }
 
+void ASTContext::noteClassOrder(ClassType *ct) {
+  if (!ClassIndex.emplace(ct, ClassOrder.size()).second)
+    return;
+  DerivedClasses.clear();
+  ClassOrder.push_back(ct);
+  if (ClassType *super = ct->getSuperClass())
+    DirectSubclasses[super].push_back(ct);
+}
+
+bool ASTContext::classBefore(const ClassType *a, const ClassType *b) const {
+  // A class placed goes at PlacedAt, ordered by where it is placed; ties,
+  // and every other class, go by their places in ClassOrder.
+  auto key = [&](const ClassType *c) {
+    const size_t index = ClassIndex.at(c);
+    auto place = ClassPlaces.find(c);
+    if (place == ClassPlaces.end())
+      return std::make_tuple(index, size_t(0), size_t(0), index);
+    return std::make_tuple(PlacedAt, place->second.getLineStart(),
+                           place->second.getColumnStart(), index);
+  };
+  return key(a) < key(b);
+}
+
+std::vector<ClassType *> ASTContext::getClassesInOrder() const {
+  // Sorted by their places in ClassOrder (pointers have no order of their
+  // own that does not change from run to run).
+  std::vector<size_t> places(ClassOrder.size());
+  for (size_t i = 0; i < places.size(); ++i)
+    places[i] = i;
+  std::stable_sort(places.begin(), places.end(), [&](size_t a, size_t b) {
+    return classBefore(ClassOrder[a], ClassOrder[b]);
+  });
+  std::vector<ClassType *> ordered;
+  ordered.reserve(places.size());
+  for (size_t i : places)
+    ordered.push_back(ClassOrder[i]);
+  return ordered;
+}
+
+std::vector<ClassType *>
+ASTContext::getDerivedClasses(const ClassType *ct) const {
+  if (auto known = DerivedClasses.find(ct); known != DerivedClasses.end())
+    return known->second;
+  // Their places in ClassOrder, gathered down the tree and then sorted.
+  std::vector<size_t> places;
+  std::vector<const ClassType *> todo{ct};
+  while (!todo.empty()) {
+    const ClassType *c = todo.back();
+    todo.pop_back();
+    if (auto it = DirectSubclasses.find(c); it != DirectSubclasses.end())
+      for (ClassType *d : it->second) {
+        places.push_back(ClassIndex.at(d));
+        todo.push_back(d);
+      }
+  }
+  std::sort(places.begin(), places.end(), [&](size_t a, size_t b) {
+    return classBefore(ClassOrder[a], ClassOrder[b]);
+  });
+  std::vector<ClassType *> &derived = DerivedClasses[ct];
+  derived.reserve(places.size());
+  for (size_t i : places)
+    derived.push_back(ClassOrder[i]);
+  return derived;
+}
+
+void ASTContext::orderClasses(const std::vector<ClassType *> &classes) {
+  std::vector<size_t> places;
+  places.reserve(classes.size());
+  for (ClassType *ct : classes)
+    places.push_back(ClassIndex.at(ct));
+  std::sort(places.begin(), places.end());
+  DerivedClasses.clear();
+  for (size_t i = 0; i < classes.size(); ++i) {
+    ClassOrder[places[i]] = classes[i];
+    ClassIndex[classes[i]] = places[i];
+  }
+}
+
+void ASTContext::placeClass(ClassType *ct, SourceLocation at) {
+  if (ClassPlaces.empty())
+    PlacedAt = ClassIndex.at(ct);
+  if (ClassPlaces.emplace(ct, at).second)
+    DerivedClasses.clear();
+}
+
 void ASTContext::registerClassType(ClassType *ct) {
   ClassTypes[ct->getName()] = ct;
+  noteClassOrder(ct);
 }
 
 ClassType *ASTContext::preRegisterClassType(const std::string &name,
                                             ClassType *superClass) {
   auto *ty = make<ClassType>(SourceLocation(), intern(name), superClass);
   ClassTypes[name] = ty;
+  noteClassOrder(ty);
   return ty;
 }
 
@@ -312,7 +400,8 @@ EnumType *ASTContext::lookupEnumType(const std::string &name) const {
 }
 
 void ASTContext::addClassTypeAlias(const std::string &alias, ClassType *ct) {
-  ClassTypes.emplace(alias, ct); // no-op if already present
+  if (ClassTypes.emplace(alias, ct).second) // no-op if already present
+    noteClassOrder(ct);
 }
 
 StructType *ASTContext::registerStructType(const std::string &name,

@@ -451,17 +451,19 @@ static bool isBootstrapClassName(const std::string &name) {
 }
 
 /// The order exportModuleInfo and fromInterface hand declarations out in:
-/// the module's own types first, then by name, so reconstruction (and any
-/// diagnostics it emits) is deterministic and the same for a module built in
-/// process and one loaded from a file.
+/// the module's own types first, then by name (classes: in the order of
+/// declaration, which exportModuleInfo gathers them in), so reconstruction
+/// (and any diagnostics it emits) is deterministic and the same for a
+/// module built in process and one loaded from a file.
 static void sortModuleInfo(Sema::ModuleInfo &info) {
   auto byLocalThenName = [](const auto &a, const auto &b) {
     if (a.IsLocal != b.IsLocal)
       return a.IsLocal;
     return a.Name < b.Name;
   };
-  std::sort(info.ExportedClasses.begin(), info.ExportedClasses.end(),
-            byLocalThenName);
+  std::stable_sort(
+      info.ExportedClasses.begin(), info.ExportedClasses.end(),
+      [](const auto &a, const auto &b) { return a.IsLocal && !b.IsLocal; });
   std::sort(info.ExportedStructs.begin(), info.ExportedStructs.end(),
             byLocalThenName);
   std::sort(info.ExportedEnums.begin(), info.ExportedEnums.end(),
@@ -614,12 +616,14 @@ Sema::ModuleInfo Sema::exportModuleInfo(ast::TranslationUnit *tu,
       info.ExportedImpls.push_back({name, names::kImplNotSendable});
   };
 
-  for (auto &[name, ct] : Ctx.getClassTypes()) {
+  // In the order of declaration, which an importer keeps (#431).
+  for (ast::ClassType *ct : Ctx.getClassesInOrder()) {
     // The registry holds each class under its canonical name and again
-    // under any qualified import aliases; serialise only the canonical
-    // entry so a class reached through several import paths keeps one
-    // identity.
-    if (name != ct->getName())
+    // under any qualified import aliases; serialise only the class its
+    // canonical name holds, so a class reached through several import
+    // paths keeps one identity.
+    const std::string &name = ct->getName();
+    if (Ctx.lookupClassType(name) != ct)
       continue;
     if (isBootstrapClassName(name) || isArchetypeName(name))
       continue;
@@ -1541,6 +1545,18 @@ bool Sema::injectModule(const ModuleInfo &info, const std::string &qualifier,
       error(loc, diagPrefix + "superclass '" + ci->SuperClassName +
                      "' of class '" + ci->Name + "' is unknown");
       ok = false;
+    }
+    // A superclass entered first; the order of declaration is the
+    // module's, which ExportedClasses keeps (#431).
+    {
+      const std::unordered_set<const ModuleInfo::ClassInfo *> made(
+          created.begin(), created.end());
+      std::vector<ast::ClassType *> declared;
+      declared.reserve(created.size());
+      for (const auto &ci : info.ExportedClasses)
+        if (made.count(&ci))
+          declared.push_back(Ctx.lookupClassType(ci.Name));
+      Ctx.orderClasses(declared);
     }
 
     // Classes, phase 2: populate fields and method signatures in creation

@@ -694,3 +694,64 @@ TEST(Scaling, AnIsListIsAsCheapAsItsBlocks) {
   EXPECT_LT(oneList.Seconds, 1.5 * oneBlocks.Seconds + 0.2 * slowdown())
       << oneBlocks.Seconds;
 }
+
+// The send check also checks each class derived from the class of what is
+// sent, and walked a derived class once for every path to it (#431): with
+// a chain of subclasses its time doubled with each class, 4.6 s at 20 and
+// 88 s at 24, the same whether the value is sent or a type parameter is
+// bounded `Sendable`.  Each class is walked once per question now, and a
+// chain of 40 takes 0.02 s.
+TEST(Scaling, TheSendCheckWalksAChainOfSubclassesOnce) {
+  ScratchDir dir("send-chain");
+  std::string classes = "class C0 { n: int; }\n";
+  for (int k = 1; k < 40; ++k)
+    classes += numbered("class C# extn ", k) + numbered("C#;\n", k - 1);
+  for (const std::string use :
+       {"fn share(b: C0) -> atomic shared C0 { return move b; }\n"
+        "fn main() -> int {\n  let a = share(C0(1));\n  return 0;\n}\n",
+        "fn need<T is Sendable>(x: T) -> int { return 1; }\n"
+        "fn main() -> int { return need(C0(1)) - 1; }\n"}) {
+    const std::string path = dir.write("chain.pkn", classes + use);
+    Timed t = timed(std::string(kPaykan) + " --check-only " + path + " 2>&1");
+    ASSERT_EQ(t.ExitCode, 0) << t.Out;
+    EXPECT_LT(t.Seconds, 1 * slowdown()) << use;
+  }
+}
+
+// A class whose two fields are of one class, and so on 30 deep: the send
+// check walked the last class once for each of its 2^30 paths, and 22
+// classes took 40 s.  A class found crossable is not walked again in the
+// same question.
+TEST(Scaling, TheSendCheckWalksAClassReachedByManyPathsOnce) {
+  ScratchDir dir("send-paths");
+  const int n = 30;
+  std::string src = numbered("class K# { v: int; }\n", n);
+  for (int k = n - 1; k >= 0; --k)
+    src += numbered("class K# { ", k) + numbered("a: K#; ", k + 1) +
+           numbered("b: K#; }\n", k + 1);
+  src += "fn share(k: K0) -> atomic shared K0 { return move k; }\n"
+         "fn main() -> int { return 0; }\n";
+  const std::string path = dir.write("paths.pkn", src);
+  Timed t = timed(std::string(kPaykan) + " --check-only " + path + " 2>&1");
+  ASSERT_EQ(t.ExitCode, 0) << t.Out;
+  EXPECT_LT(t.Seconds, 1 * slowdown());
+}
+
+// A chain of subclasses, each holding its superclass's type, with one
+// class sent: the check of the classes derived from one that is sent
+// asked once for each class and walked every class again each time, so
+// 200 classes took 57 s.  The classes found crossable for one class are
+// kept for the next.
+TEST(Scaling, TheCrossedClassCheckWalksEachClassOnce) {
+  ScratchDir dir("send-crossed");
+  std::string src = "class C0 { n: int; }\n";
+  for (int k = 1; k < 200; ++k)
+    src += numbered("class C# extn ", k) + numbered("C# { ", k - 1) +
+           numbered("g#: ", k) + numbered("C#?; }\n", k - 1);
+  src += "fn share(b: C0) -> atomic shared C0 { return move b; }\n"
+         "fn main() -> int { return 0; }\n";
+  const std::string path = dir.write("crossed.pkn", src);
+  Timed t = timed(std::string(kPaykan) + " --check-only " + path + " 2>&1");
+  ASSERT_EQ(t.ExitCode, 0) << t.Out;
+  EXPECT_LT(t.Seconds, 2 * slowdown());
+}

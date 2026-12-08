@@ -9,6 +9,8 @@
 #include "TestUtils.h"
 #include <gtest/gtest.h>
 #include <sstream>
+#include <string>
+#include <vector>
 
 using namespace paykan::test;
 
@@ -2922,6 +2924,152 @@ fn f(b: Base) { let r: atomic shared Base = move b; }
 fn main() -> int { return 0; }
 )");
   expectErrors(r, {"(of class 'D', derived from 'Base')"});
+}
+
+// Of the classes derived from one that is sent, the first declared that
+// cannot cross is named, with its field, whatever order a hash table keeps
+// the classes in (#431): each naming here puts another name first.  The
+// same holds for a `Sendable` bound and for an importer's class derived
+// from a class its module sends.
+TEST(Concurrency, TheFirstDeclaredDerivedClassThatCannotCrossIsNamed) {
+  const std::vector<std::string> names = {"Zed", "Beta", "Gamma", "Delta"};
+  for (size_t first = 0; first < names.size(); ++first) {
+    std::string classes;
+    for (size_t i = 0; i < names.size(); ++i) {
+      const std::string &n = names[(first + i) % names.size()];
+      classes.append("class ").append(n).append(" extn Base { f");
+      classes.append(n).append(": shared In; }\n");
+    }
+    const std::string &n = names[first];
+    std::string why = "field 'f";
+    why.append(n).append("' is 'shared In': a 'shared' reference is aliased "
+                         "on its own thread (of class '");
+    why.append(n).append("', derived from ");
+    auto sent =
+        semaCheck("class In { v: int; }\nclass Base { n: int; }\n" + classes +
+                  "fn share(b: Base) -> atomic shared Base { return "
+                  "move b; }\n"
+                  "fn main() -> int {\n  let x = share(Base(1));\n"
+                  "  return 0;\n}\n");
+    EXPECT_NE(sent.Diagnostics.find(
+                  ":7:43: error: cannot make 'b' (a 'Base') 'atomic shared': " +
+                  why + "'Base')"),
+              std::string::npos)
+        << sent.Diagnostics;
+    auto bound =
+        semaCheck("class In { v: int; }\nclass Base { n: int; }\n" + classes +
+                  "fn need<T is Sendable>(x: T) -> int { return 1; }\n"
+                  "fn main() -> int { return need(Base(1)); }\n");
+    EXPECT_NE(bound.Diagnostics.find(
+                  "'Base' does not implement trait 'Sendable', which 'need' "
+                  "requires of 'T': " +
+                  why + "'Base')"),
+              std::string::npos)
+        << bound.Diagnostics;
+    std::string derived = classes;
+    for (size_t at = derived.find("extn Base"); at != std::string::npos;
+         at = derived.find("extn Base", at))
+      derived.replace(at, 9, "extn Mid");
+    auto imported = semaCheckBeside(
+        {{"lib.pkn", "class Base { n: int; }\n"
+                     "fn share(b: Base) -> atomic shared Base { return move "
+                     "b; }\n"}},
+        "import lib;\nclass In { v: int; }\nclass Mid extn lib::Base;\n" +
+            derived + "fn main() -> int { return 0; }\n");
+    EXPECT_NE(imported.Diagnostics.find(
+                  ":3:1: error: class 'Mid' extends 'Base', which is sent to "
+                  "another thread: " +
+                  why + "'Mid')"),
+              std::string::npos)
+        << imported.Diagnostics;
+  }
+}
+
+// A class derived through others is named as derived from the class sent,
+// and a field of the class itself is named before any derived class's.
+TEST(Concurrency, ADerivedClassIsNamedOfTheClassSent) {
+  auto r = semaCheck(R"(class In { v: int; }
+class C0 { n: int; }
+class C1 extn C0 { m: int; }
+class C2 extn C1 { a: shared In; }
+fn share(b: C0) -> atomic shared C0 { return move b; }
+class Base { s: shared In; }
+class D extn Base { d: shared In; }
+fn send(b: Base) -> atomic shared Base { return move b; }
+fn main() -> int { return 0; }
+)");
+  expectErrors(r, {":5:39: error: cannot make 'b' (a 'C0') 'atomic shared': "
+                   "field 'a' is 'shared In': a 'shared' reference is aliased "
+                   "on its own thread (of class 'C2', derived from 'C0')\n",
+                   ":8:42: error: cannot make 'b' (a 'Base') 'atomic shared': "
+                   "field 's' is 'shared In': a 'shared' reference is aliased "
+                   "on its own thread\n"});
+}
+
+// A class on the way is not walked again as a class derived from one
+// reached through its fields: a value whose class holds its base's type
+// is named by its own field, and so is a derived class that holds its own
+// type.
+TEST(Concurrency, AClassOnTheWayIsNotWalkedAgainAsADerivedClass) {
+  auto r = semaCheck(R"(class In { v: int; }
+class A;
+class B extn A { a: A?; s: shared In; }
+fn share(b: B) -> atomic shared B { return move b; }
+class P;
+class Q extn P { r: Q?; s: shared In; }
+fn send(p: P) -> atomic shared P { return move p; }
+fn main() -> int { return 0; }
+)");
+  expectErrors(r, {":4:37: error: cannot make 'b' (a 'B') 'atomic shared': "
+                   "field 's' is 'shared In': a 'shared' reference is aliased "
+                   "on its own thread\n",
+                   ":7:36: error: cannot make 'p' (a 'P') 'atomic shared': "
+                   "field 's' is 'shared In': a 'shared' reference is aliased "
+                   "on its own thread (of class 'Q', derived from 'P')\n"});
+}
+
+// The derived classes go in the order of declaration: a subclass declared
+// before its superclass, an instance of a generic class where it is first
+// named, and an imported module's classes in the order it declares them.
+TEST(Concurrency, DerivedClassesGoInTheOrderOfDeclaration) {
+  auto later = semaCheck(R"(class In { v: int; }
+class Base { n: int; }
+class Zed extn Mid { a: shared In; }
+class Beta extn Base { b: shared In; }
+class Mid extn Base { m: shared In; }
+fn share(b: Base) -> atomic shared Base { return move b; }
+fn main() -> int { return 0; }
+)");
+  expectErrors(later, {":6:43: error: cannot make 'b' (a 'Base') 'atomic "
+                       "shared': field 'a' is 'shared In': a 'shared' "
+                       "reference is aliased on its own thread (of class "
+                       "'Zed', derived from 'Base')\n"});
+  auto instance = semaCheck(R"(class In { v: int; }
+class Base { n: int; }
+class Holder<T> extn Base { t: T; }
+fn make() -> int { let h = Holder<shared In>(1, In(2)); return 0; }
+class Zed extn Base { a: shared In; }
+fn share(b: Base) -> atomic shared Base { return move b; }
+fn main() -> int { return make(); }
+)");
+  expectErrors(instance,
+               {":6:43: error: cannot make 'b' (a 'Base') 'atomic shared': "
+                "field 't' is 'shared In': a 'shared' reference is aliased on "
+                "its own thread (of class 'Holder<shared In>', derived from "
+                "'Base')\n"});
+  auto imported = semaCheckBeside(
+      {{"lib.pkn", "class In { v: int; }\nclass Base { n: int; }\n"
+                   "class Zed extn Base { a: shared In; }\n"
+                   "class Beta extn Base { b: shared In; }\n"}},
+      "import lib;\n"
+      "fn share(b: lib::Base) -> atomic shared lib::Base { return move b; }\n"
+      "fn main() -> int { return 0; }\n");
+  EXPECT_NE(imported.Diagnostics.find(
+                ":2:53: error: cannot make 'b' (a 'Base') 'atomic shared': "
+                "field 'a' is 'shared In': a 'shared' reference is aliased on "
+                "its own thread (of class 'Zed', derived from 'Base')"),
+            std::string::npos)
+      << imported.Diagnostics;
 }
 
 TEST(Concurrency, AnAtomicPlaceThroughSeveralFieldsIsItsHandle) {

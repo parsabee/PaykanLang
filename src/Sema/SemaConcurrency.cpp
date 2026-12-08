@@ -11,6 +11,9 @@
 #include "SemaInternal.h"
 
 #include <algorithm>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
 
 namespace paykan::sema {
 
@@ -56,6 +59,48 @@ bool isPlainValue(ast::Type *ty) {
         return false;
   return true;
 }
+
+/// The classes, structs and enums Sema::uncrossable has found crossable
+/// while one question is asked of it from outside the walk, each walked
+/// once (#431): a chain of subclasses, or a struct with two fields of one
+/// type, would otherwise be walked once for every path to each of its
+/// types.  What is on the way is assumed crossable, and a failure ends the
+/// whole walk, so an answer found holds until the question ends, when it
+/// is dropped; a run of questions (CrossableRun) keeps the answers of each
+/// that finds nothing.
+struct CrossableMemo {
+  std::unordered_set<const ast::Type *> Types;
+  /// Types, in the order they were found.
+  std::vector<const ast::Type *> Found;
+  /// The questions, and runs of them, being asked.
+  unsigned Asking = 0;
+
+  void add(const ast::Type *t) {
+    if (Types.insert(t).second)
+      Found.push_back(t);
+  }
+  /// Drop what was found after the first @p kept.
+  void dropAfter(size_t kept) {
+    while (Found.size() > kept) {
+      Types.erase(Found.back());
+      Found.pop_back();
+    }
+  }
+};
+thread_local CrossableMemo Crossable;
+
+/// One question asked of Sema::uncrossable, or a run of them: what is
+/// found crossable is dropped when the outermost ends.
+class CrossableQuestion {
+public:
+  CrossableQuestion() { ++Crossable.Asking; }
+  ~CrossableQuestion() {
+    if (--Crossable.Asking == 0)
+      Crossable.dropAfter(0);
+  }
+  CrossableQuestion(const CrossableQuestion &) = delete;
+  CrossableQuestion &operator=(const CrossableQuestion &) = delete;
+};
 
 } // namespace
 
@@ -486,18 +531,25 @@ bool Sema::checkCrossedClasses(const ast::TranslationUnit *tu) {
     std::vector<InstantiationFrame> Frames;
   };
   std::vector<Report> reports;
-  std::unordered_set<const ast::ClassType *> checked;
-  for (const auto &[name, other] : Ctx.getClassTypes()) {
+  // One run of questions: a class found crossable for one class is not
+  // walked again for the next (#431).  The answers of a question that
+  // finds a class that cannot cross are dropped, since they may rest on
+  // it.
+  const CrossableQuestion run;
+  for (ast::ClassType *other : Ctx.getClassesInOrder()) {
     const ast::ClassType *ct = other->getSuperClass();
     while (ct && !crossed.count(ct))
       ct = ct->getSuperClass();
-    if (!ct || !checked.insert(other).second)
+    if (!ct)
       continue;
     std::string why;
     {
       // A subclass of what is sent is sent as it.
       const bool saved = std::exchange(RecordCrossings, true);
+      const size_t kept = Crossable.Found.size();
       why = uncrossable(other, {}, "");
+      if (!why.empty())
+        Crossable.dropAfter(kept);
       RecordCrossings = saved;
     }
     if (why.empty())
@@ -1163,6 +1215,7 @@ bool Sema::checkParallelBufferCall(const ast::MethodCallExpr *node,
 
 std::string Sema::uncrossable(ast::Type *ty, ast::Qualifier q,
                               const std::string &path, bool held) {
+  const CrossableQuestion question;
   // The reason's subject: the value itself, or the part of it at @p path (a
   // tuple's element, and an element's element, is `.1`, `.0.1`; a part of
   // each element of an array or a buffer is `[].1`, `items[].cache`).  It
@@ -1212,18 +1265,29 @@ std::string Sema::uncrossable(ast::Type *ty, ast::Qualifier q,
                        path, /*held=*/true);
   // A type reached again on the way (a list's `next: Node?`, a struct that
   // holds a container of itself) is being checked already.
-  static thread_local std::vector<const ast::Type *> onTheWay;
+  // (Each with the number of times it is: a chain of subclasses puts
+  // hundreds on the way, #431.)
+  static thread_local std::unordered_map<const ast::Type *, unsigned> onTheWay;
   struct OnTheWay {
-    explicit OnTheWay(const ast::Type *t) { onTheWay.push_back(t); }
-    ~OnTheWay() { onTheWay.pop_back(); }
+    const ast::Type *T;
+    explicit OnTheWay(const ast::Type *t) : T(t) { ++onTheWay[t]; }
+    ~OnTheWay() {
+      if (auto it = onTheWay.find(T); --it->second == 0)
+        onTheWay.erase(it);
+    }
     OnTheWay(const OnTheWay &) = delete;
     OnTheWay &operator=(const OnTheWay &) = delete;
   };
   auto already = [&](const ast::Type *t) {
-    return std::find(onTheWay.begin(), onTheWay.end(), t) != onTheWay.end() ||
+    return onTheWay.count(t) || Crossable.Types.count(t) ||
            // Found Sendable by itself (isSendable), nothing on the way
            // assumed.
            (SendableTypes && !RecordCrossings && SendableTypes->count(t));
+  };
+  // @p t, walked, crosses: "".
+  auto crosses = [&](const ast::Type *t) {
+    Crossable.add(t);
+    return std::string();
   };
   // A type its module keeps on the thread that made it (#378).
   auto pinned = [&](const ast::Type *t, const std::string &name) {
@@ -1243,8 +1307,10 @@ std::string Sema::uncrossable(ast::Type *ty, ast::Qualifier q,
     if (already(st))
       return "";
     const OnTheWay walking(st);
-    if (ast::Type *elem = bufferElementType(st))
-      return uncrossable(elem, {}, path, /*held=*/true);
+    if (ast::Type *elem = bufferElementType(st)) {
+      std::string why = uncrossable(elem, {}, path, /*held=*/true);
+      return why.empty() ? crosses(st) : why;
+    }
     const auto &types = st->getElementTypes();
     for (size_t i = 0; i < types.size() && i < st->getNumFields(); ++i) {
       const std::string &f = st->getFieldName(i);
@@ -1253,7 +1319,7 @@ std::string Sema::uncrossable(ast::Type *ty, ast::Qualifier q,
       if (!why.empty())
         return why;
     }
-    return "";
+    return crosses(st);
   }
   if (auto *tt = ast::dyn_cast<ast::TupleType>(ty)) {
     const auto &types = tt->getElementTypes();
@@ -1273,7 +1339,7 @@ std::string Sema::uncrossable(ast::Type *ty, ast::Qualifier q,
       if (ast::StructType *p = et->getPayload(i))
         if (std::string why = uncrossable(p, {}, path, held); !why.empty())
           return why;
-    return "";
+    return crosses(et);
   }
   // A result, walked as a tagged union: its success and its error
   // (docs/language/20-errors.md).
@@ -1311,42 +1377,58 @@ std::string Sema::uncrossable(ast::Type *ty, ast::Qualifier q,
     UnsentArchetype = ct;
     return at("a '" + *param + "', which is not bounded 'Sendable'");
   }
-  // A class's own and inherited fields.
   if (already(ct))
     return "";
   const OnTheWay walking(ct);
   // Only what is sent: asking whether a type is Sendable sends nothing.
   if (RecordCrossings)
     CrossedClasses.insert(ct);
-  std::string why;
-  // A value typed as this class may be of a class derived from it.
-  for (const auto &[name, other] : Ctx.getClassTypes()) {
-    if (other == ct || !why.empty())
-      continue;
-    for (const ast::ClassType *c = other->getSuperClass(); c;
-         c = c->getSuperClass())
-      if (c == ct) {
-        why = uncrossable(other, q, path, held);
-        if (!why.empty())
-          why += " (of class '" + other->getName() + "', derived from '" +
-                 ct->getName() + "')";
-        break;
-      }
-  }
-  for (const ast::ClassType *c = ct; c && why.empty(); c = c->getSuperClass())
+  // The fields @p c declares.
+  auto fieldsOf = [&](const ast::ClassType *c) -> std::string {
     for (const auto &[f, fty] : c->getFields()) {
       const std::string sub = part(f);
-      if (c->isWeakField(f)) {
-        why = "field '" + sub +
-              "' is 'weak': a 'weak' reference watches an object of its own "
-              "thread";
-        break;
-      }
-      why = uncrossable(fty, c->findFieldQualifier(f), sub);
-      if (!why.empty())
-        break;
+      if (c->isWeakField(f))
+        return "field '" + sub +
+               "' is 'weak': a 'weak' reference watches an object of its "
+               "own thread";
+      if (std::string why = uncrossable(fty, c->findFieldQualifier(f), sub);
+          !why.empty())
+        return why;
     }
-  return why;
+    return "";
+  };
+  // The class's own and inherited fields.
+  for (const ast::ClassType *c = ct; c; c = c->getSuperClass())
+    if (std::string why = fieldsOf(c); !why.empty())
+      return why;
+  // A value typed as this class may be of a class derived from it, at any
+  // depth.  Each is sent as this class, and adds the fields it declares
+  // (its inherited ones are walked here, or as the class it derives from):
+  // the first that cannot cross, in the order the classes were declared,
+  // is named (#431).  One on the way (the value's own class, reached
+  // through a field of its base's type) has its fields walked there, and
+  // one found crossable needs no walk.
+  std::vector<const ast::ClassType *> walked;
+  for (const ast::ClassType *d : Ctx.getDerivedClasses(ct)) {
+    if (already(d))
+      continue;
+    const OnTheWay walkingDerived(d);
+    if (RecordCrossings)
+      CrossedClasses.insert(d);
+    std::string why = pinned(d, d->getName());
+    if (why.empty())
+      why = fieldsOf(d);
+    if (!why.empty())
+      return why + " (of class '" + d->getName() + "', derived from '" +
+             ct->getName() + "')";
+    walked.push_back(d);
+  }
+  // Each derived class walked crosses too: what it inherits was walked as
+  // this class or a class derived from it, and so was every class derived
+  // from it.
+  for (const ast::ClassType *d : walked)
+    crosses(d);
+  return crosses(ct);
 }
 
 bool Sema::isSendable(ast::Type *ty) {

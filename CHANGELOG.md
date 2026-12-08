@@ -918,6 +918,23 @@ samples/concurrency/README.md.
 
 ### Fixed
 
+- The send check walked each class derived from the class of what is sent once for every
+  path to it, so its time doubled with each class of a chain of subclasses: a valid
+  program with a chain of 24 classes and one send, or a `Sendable` bound, took 88 s to
+  check, and a class whose two fields are of one class, 22 deep, 40 s. A class, struct or
+  enum found crossable is walked once per question now, and a chain of 40 takes 0.02 s.
+  The check of a module's classes derived from one it sends walked every class again for
+  each of them, so 200 classes, each holding its superclass's type, took 57 s; it keeps
+  what it found crossable from one class to the next, and adds 0.1 s.
+  The error for a derived class that cannot cross named the one a hash table met first
+  (`field 'g' is 'shared In': ... (of class 'Gamma', derived from 'Base')` where `Zed` was
+  declared first), and renaming an unrelated class could change it. It names the first
+  one in the order of declaration (a module's classes in source order, an instance of a
+  generic class where the module first names it, imported classes in import order, each
+  module's in the order it declares them) that declares a field that cannot cross, as
+  derived from the class sent (`(of class 'C2', derived from 'C0')`, not `(of class 'C2',
+  derived from 'C1') (of class 'C1', derived from 'C0')`), and a field of the class itself
+  before any derived class's.
 - A `match` on a result in a generic function whose type-parameter arm is given an
   optional (`v: T` with `T` = `Str?`, on a `T ! E`) was rejected: `'Str' is not an error of
   'Str? ! Status'`. The arm takes the success whole, `Str?`, as a type-parameter arm does

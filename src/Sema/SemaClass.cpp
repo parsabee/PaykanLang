@@ -536,6 +536,18 @@ bool Sema::checkClassDecls(const std::vector<ast::ClassDecl *> &classDecls) {
     Ctx.preRegisterClassType(cd->getName(), superClass)
         ->setFinal(cd->isFinal());
   }
+  // A superclass entered first; the order of declaration is the source's
+  // (the send check names the first declared class derived from what is
+  // sent that cannot cross, #431).
+  {
+    std::vector<ast::ClassType *> inSource;
+    inSource.reserve(accepted.size());
+    for (auto *cd : accepted)
+      inSource.push_back(Ctx.lookupClassType(cd->getName()));
+    Ctx.orderClasses(inSource);
+    for (auto *cd : accepted)
+      Ctx.placeClass(Ctx.lookupClassType(cd->getName()), cd->getLocation());
+  }
 
   // Phase 4: Populate field types and method signatures for each class.  A
   //          member that fails to resolve is left out of the class.
@@ -3448,6 +3460,15 @@ ast::ClassType *Sema::instantiateClass(const std::string &name,
 
   ast::ClassType *ct = Ctx.preRegisterClassType(instName, superClass);
   ct->setFinal(tmpl->isFinal());
+  // It is declared, in the order of declaration, where the module first
+  // names it: the outermost request in its own source (#431).
+  // (InstantiationStack ends with this request.)
+  for (const InstantiationFrame &outer : InstantiationStack)
+    if (outer.Lines == OwnSourceLines && outer.File == OwnSourceName &&
+        outer.RequestLoc.isValid()) {
+      Ctx.placeClass(ct, outer.RequestLoc);
+      break;
+    }
   // Cache before populating: a self-referential field (`next: Node<T>`)
   // resolves to this very type instead of recursing.
   ClassInstantiations[instName] = ct;

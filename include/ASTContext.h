@@ -51,6 +51,25 @@ class ASTContext {
 
   // Registry of all class types, keyed by name.
   std::unordered_map<std::string, ClassType *> ClassTypes;
+  // The same classes, each once, in the order they entered the registry
+  // (orderClasses may change it), with each one's place in it, and the
+  // classes directly derived from each.
+  std::vector<ClassType *> ClassOrder;
+  std::unordered_map<const ClassType *, size_t> ClassIndex;
+  std::unordered_map<const ClassType *, std::vector<ClassType *>>
+      DirectSubclasses;
+  // Where the module being checked declares, or first names, each of the
+  // classes placeClass was given, and the place in ClassOrder of the first
+  // of them, where they all go (classBefore).
+  std::unordered_map<const ClassType *, SourceLocation> ClassPlaces;
+  size_t PlacedAt = 0;
+  // getDerivedClasses's answers, until the order changes.
+  mutable std::unordered_map<const ClassType *, std::vector<ClassType *>>
+      DerivedClasses;
+  /// Note @p ct, entering the registry, in ClassOrder.
+  void noteClassOrder(ClassType *ct);
+  /// Whether @p a comes before @p b in getClassesInOrder.
+  bool classBefore(const ClassType *a, const ClassType *b) const;
 
   // Registry of all enum types, keyed by name.  Enum types are nominal value
   // types backed by i64; they are NOT class types and live in their own map.
@@ -322,6 +341,29 @@ public:
   const std::unordered_map<std::string, ClassType *> &getClassTypes() const {
     return ClassTypes;
   }
+
+  /// Every class in the registry, each once, in the order of declaration:
+  /// imported classes in import order, each module's in the order it
+  /// declares them, then the module's own classes in source order, an
+  /// instance of a generic class where the module first names it.  A class
+  /// the module did not declare or name enters the order where it entered
+  /// the registry.  Unlike getClassTypes, a walk over it does not depend on
+  /// the standard library's hash.
+  std::vector<ClassType *> getClassesInOrder() const;
+
+  /// The classes derived from @p ct at any depth, in getClassesInOrder's
+  /// order.
+  std::vector<ClassType *> getDerivedClasses(const ClassType *ct) const;
+
+  /// Put @p classes, each registered, in this order among the places they
+  /// hold in the order (an imported module's classes in the order it
+  /// declares them, whatever order their superclasses made them enter in).
+  void orderClasses(const std::vector<ClassType *> &classes);
+
+  /// Note that the module being checked declares @p ct, or first names it
+  /// (an instance of a generic class), at @p at.  The classes noted go
+  /// together, at the place of the first one noted, in source order.
+  void placeClass(ClassType *ct, SourceLocation at);
 };
 
 /// Canonical display name for a type: builtin keyword ("int", "float", …),
