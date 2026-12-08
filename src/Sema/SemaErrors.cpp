@@ -190,11 +190,13 @@ bool Sema::resolveErrorMembers(const std::vector<ast::Type *> &written,
       continue;
     }
     all.push_back(m);
-    PendingRaisable p{m, setText, at};
+    PendingRaisable p{m, setText, at, {}};
     if (RaisablesKnown) {
       if (!checkMemberRaisable(p))
         ok = false;
     } else {
+      if (inOwnRequirement())
+        p.Requirement = *ResolvingRequirement;
       PendingRaisables.push_back(std::move(p));
     }
   }
@@ -367,9 +369,16 @@ bool Sema::checkPendingRaisables() {
   RaisablesKnown = true;
   bool ok = true;
   std::vector<PendingRaisable> pending = std::exchange(PendingRaisables, {});
-  for (const PendingRaisable &p : pending)
+  for (PendingRaisable &p : pending) {
+    // A block's requirement's member: noted with the requirement's part,
+    // as when it is checked at once.
+    p.Requirement.Depth = InstantiationStack.size();
+    BlockRequirement *const saved = std::exchange(
+        ResolvingRequirement, p.Requirement.Trait ? &p.Requirement : nullptr);
     if (!checkMemberRaisable(p))
       ok = false;
+    ResolvingRequirement = saved;
+  }
   return ok;
 }
 

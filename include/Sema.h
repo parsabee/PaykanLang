@@ -3045,13 +3045,28 @@ private:
                            const std::string &setText, ast::SourceLocation loc,
                            const TypeContext &context,
                            std::vector<ast::Type *> &out);
+  /// A requirement of a trait, resolved for an implementation's block
+  /// (resolveRequirement): the trait, how many instantiations deep the
+  /// block is (InstantiationStack's size), and the part of the requirement
+  /// being resolved, where it is written, in which file.
+  struct BlockRequirement {
+    const ast::Decl *Trait = nullptr;
+    size_t Depth = 0;
+    std::string Part; // "parameter 'o' of method 'cv' of trait 'Conv<int>'"
+    ast::SourceLocation PartLoc;
+    std::string File;
+    const std::vector<std::string> *Lines = nullptr;
+  };
   /// A member's check that it implements Raisable, which needs the
   /// program's `impl` blocks: run now when they are known, else when they
-  /// are (checkPendingRaisables).
+  /// are (checkPendingRaisables).  A member of a block's own requirement
+  /// keeps the requirement (its Trait null otherwise), noted with its
+  /// error as when it is checked at once.
   struct PendingRaisable {
     ast::Type *Member;
     std::string SetText;
     ast::SourceLocation Loc;
+    BlockRequirement Requirement;
   };
   std::vector<PendingRaisable> PendingRaisables;
   bool RaisablesKnown = false;
@@ -4255,18 +4270,6 @@ private:
   /// The import of this module each imported type came in through, by name.
   StringMap<ast::SourceLocation> ImportedTypeImports;
   /// A bound check waiting for TraitImplsKnown.
-  /// A requirement of a trait, resolved for an implementation's block
-  /// (resolveRequirement): the trait, how many instantiations deep the
-  /// block is (InstantiationStack's size), and the part of the requirement
-  /// being resolved, where it is written, in which file.
-  struct BlockRequirement {
-    const ast::Decl *Trait = nullptr;
-    size_t Depth = 0;
-    std::string Part; // "parameter 'o' of method 'cv' of trait 'Conv<int>'"
-    ast::SourceLocation PartLoc;
-    std::string File;
-    const std::vector<std::string> *Lines = nullptr;
-  };
   struct PendingBoundCheck {
     const ast::Decl *Template;
     const std::vector<const std::string *> *Params; // the template's own

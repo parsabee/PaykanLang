@@ -710,15 +710,17 @@ class D { n: int; }
                             "> for D;\nfn main() -> int { return 0; }\n";
     auto r = semaCheck(src);
     EXPECT_FALSE(r.Ok) << c.Trait;
-    // At each block; the trait's line has only the blocks' notes.
+    // At each block, each noted at the requirement's result; nothing else
+    // on the trait's line.
     EXPECT_EQ(countOf(r.Diagnostics, ":12:1: " + c.Error), 1u)
         << c.Trait << r.Diagnostics;
     EXPECT_EQ(countOf(r.Diagnostics, ":13:1: " + c.Error), 1u)
         << c.Trait << r.Diagnostics;
-    EXPECT_EQ(countOf(r.Diagnostics, ":11:"),
-              countOf(r.Diagnostics, ":11:31: note: in the result of method "
-                                     "'t' of trait 'Two<"))
-        << c.Trait << r.Diagnostics;
+    const std::string note = std::string(":11:31: note: in the result of "
+                                         "method 't' of trait 'Two<") +
+                             c.Arg + ">'\n";
+    EXPECT_EQ(countOf(r.Diagnostics, note), 2u) << c.Trait << r.Diagnostics;
+    EXPECT_EQ(countOf(r.Diagnostics, ":11:"), 2u) << c.Trait << r.Diagnostics;
   }
 }
 
