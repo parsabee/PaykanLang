@@ -1,11 +1,11 @@
 // 99 — error results: `T ! E`, `raise`, `try` and `match` by type
 // Exercises: a function that fails returns a result (docs/language/
-//            20-errors.md); `raise` leaves with an error of its error
-//            type, `try` passes an error up into a result of its base
-//            class, `match` takes the value or each error, a subclass's
-//            arm takes exactly its class, and `e: _` binds what is left;
-//            `! E` has no value; results are kept in a variable, a list
-//            and an optional.
+//            20-errors.md); `raise` leaves with an error of its set, `try`
+//            passes an error up into a larger set (the tags of the two sets
+//            differ), `match` takes the value or each error, and `e: _`
+//            binds what is left, one of several errors; `! E` has no
+//            value; results are kept in a variable, a list and an
+//            optional, and widened into a larger set.
 // expect-stdout: port 8080
 // expect-stdout: no such key 'host'
 // expect-stdout: 'x80' is not a number
@@ -18,22 +18,24 @@
 import ::io;
 import ::collections as cl;
 
-class ConfigError is Raisable {
-  view fn message() -> Str { return "bad configuration"; }
-}
-
-class Missing extn ConfigError {
+class Missing is Raisable {
   key: Str;
+}
+impl Missing {
   view fn message() -> Str { return "no such key '" + self.key + "'"; }
 }
 
-class BadNumber extn ConfigError {
+class BadNumber is Raisable {
   text: Str;
+}
+impl BadNumber {
   view fn message() -> Str { return "'" + self.text + "' is not a number"; }
 }
 
-class OutOfRange extn ConfigError {
+struct OutOfRange is Raisable {
   port: int;
+}
+impl OutOfRange {
   view fn message() -> Str {
     return "port " + Str(self.port) + " is out of range";
   }
@@ -56,7 +58,7 @@ fn number(text: Str) -> int ! BadNumber {
   }
 }
 
-fn port(key: view Str, text: Str) -> int ! ConfigError {
+fn port(key: view Str, text: Str) -> int ! Missing | BadNumber | OutOfRange {
   let n = try number(try lookup(key, move text));
   if n < 1 or n > 65535 { raise OutOfRange(n); }
   return n;
@@ -66,11 +68,11 @@ fn save(readOnly: bool) -> ! ReadOnly {
   if readOnly { raise ReadOnly(); }
 }
 
-fn show(r: int ! ConfigError) {
+fn show(r: int ! Missing | BadNumber | OutOfRange) {
   match r {
     n: int { io::println("port " + Str(n)); }
     ! e: Missing { io::println(e.message()); }
-    ! e: ConfigError { io::println(e.message()); }
+    e: _ { io::println(e.message()); }
   }
 }
 
@@ -88,7 +90,7 @@ fn main() -> int {
     e: _ { io::println("cannot save: " + e.message()); }
   }
   // Results are values: kept, and matched later.
-  kept = cl::List<int ! ConfigError>();
+  kept = cl::List<int ! Missing | BadNumber | OutOfRange>();
   kept.push(port("port", "80"));
   kept.push(port("port", "0"));
   kept.push(port("port", "443"));
