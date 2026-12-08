@@ -40,15 +40,24 @@ bool isPlainValue(ast::Type *ty) {
         return false;
     return true;
   }
-  // A result, as a tagged union: its success (none for `! E`) and its
-  // error (docs/language/20-errors.md).
+  // A result or a set value, as a tagged union: its success (none for
+  // `! E`) and every member (docs/language/20-errors.md).
   if (auto *ft = ast::dyn_cast<ast::FallibleType>(ty)) {
     ast::Type *success = ft->getSuccessType();
     auto *bt = ast::dyn_cast<ast::BuiltinType>(success);
     if (!(bt && bt->getTypeKind() == ast::BuiltinType::Void) &&
         !isPlainValue(success))
       return false;
-    return isPlainValue(ft->getErrorType());
+    for (ast::Type *m : ft->getErrorTypes())
+      if (!isPlainValue(m))
+        return false;
+    return true;
+  }
+  if (auto *st = ast::dyn_cast<ast::ErrorSetType>(ty)) {
+    for (ast::Type *m : st->getMembers())
+      if (!isPlainValue(m))
+        return false;
+    return true;
   }
   auto *et = ast::dyn_cast<ast::EnumType>(ty);
   if (!et)
@@ -60,14 +69,14 @@ bool isPlainValue(ast::Type *ty) {
   return true;
 }
 
-/// The classes, structs and enums Sema::uncrossable has found crossable
-/// while one question is asked of it from outside the walk, each walked
-/// once (#431): a chain of subclasses, or a struct with two fields of one
-/// type, would otherwise be walked once for every path to each of its
-/// types.  What is on the way is assumed crossable, and a failure ends the
-/// whole walk, so an answer found holds until the question ends, when it
-/// is dropped; a run of questions (CrossableRun) keeps the answers of each
-/// that finds nothing.
+/// The classes, structs, enums and set values Sema::uncrossable has found
+/// crossable while one question is asked of it from outside the walk, each
+/// walked once (#431): a chain of subclasses, or a struct with two fields
+/// of one type, would otherwise be walked once for every path to each of
+/// its types.  What is on the way is assumed crossable, and a failure ends
+/// the whole walk, so an answer found holds until the question ends, when
+/// it is dropped; a run of questions (CrossableQuestion) keeps the answers
+/// of each that finds nothing.
 struct CrossableMemo {
   std::unordered_set<const ast::Type *> Types;
   /// Types, in the order they were found.
@@ -965,11 +974,16 @@ bool Sema::isCopyable(ast::Type *ty, std::string *why) {
         return false;
     return true;
   }
-  // A result, as a tagged union: its success and its error
-  // (docs/language/20-errors.md).
-  if (auto *ft = ast::dyn_cast<ast::FallibleType>(ty)) {
-    return isCopyable(ft->getSuccessType(), why) &&
-           isCopyable(ft->getErrorType(), why);
+  // A result or a set value, as a tagged union: its success and every
+  // member (docs/language/20-errors.md).
+  if (ast::isa<ast::FallibleType>(ty) || ast::isa<ast::ErrorSetType>(ty)) {
+    auto *ft = ast::dyn_cast<ast::FallibleType>(ty);
+    if (ft && !isCopyable(ft->getSuccessType(), why))
+      return false;
+    for (ast::Type *m : errorsOf(ty))
+      if (!isCopyable(m, why))
+        return false;
+    return true;
   }
   // A function value: its closure, when it has one, is shared by its
   // copies (a copy counts it), and holds copies of Copyable captures and
@@ -1102,9 +1116,12 @@ bool Sema::isCloneable(ast::Type *ty, std::string *why) {
     return false;
   }
   // As a tagged union (docs/language/20-errors.md).
-  if (ast::isa<ast::FallibleType>(ty)) {
+  if (ast::isa<ast::FallibleType>(ty) || ast::isa<ast::ErrorSetType>(ty)) {
     if (why && why->empty())
-      *why = "a result whose parts are not Copyable is not Cloneable yet";
+      *why = ast::isa<ast::FallibleType>(ty)
+                 ? "a result whose parts are not Copyable is not Cloneable yet"
+                 : "an error set whose members are not Copyable is not "
+                   "Cloneable yet";
     return false;
   }
   if (why && why->empty())
@@ -1341,16 +1358,23 @@ std::string Sema::uncrossable(ast::Type *ty, ast::Qualifier q,
           return why;
     return crosses(et);
   }
-  // A result, walked as a tagged union: its success and its error
-  // (docs/language/20-errors.md).
-  if (auto *ft = ast::dyn_cast<ast::FallibleType>(ty)) {
+  // A result or a set value, walked as a tagged union: its success and
+  // each member (docs/language/20-errors.md).
+  if (ast::isa<ast::FallibleType>(ty) || ast::isa<ast::ErrorSetType>(ty)) {
     if (already(ty))
       return "";
     const OnTheWay walking(ty);
-    if (std::string why = uncrossable(ft->getSuccessType(), q, path, held);
-        !why.empty())
-      return why;
-    return uncrossable(ft->getErrorType(), {}, path, held);
+    if (auto *ft = ast::dyn_cast<ast::FallibleType>(ty))
+      if (std::string why = uncrossable(ft->getSuccessType(), q, path, held);
+          !why.empty())
+        return why;
+    for (ast::Type *m : errorsOf(ty))
+      if (std::string why = uncrossable(m, {}, path, held); !why.empty())
+        return why;
+    // A set value is its members, each walked as itself; a result's
+    // success is walked with the qualifier it is reached by, so a result
+    // is walked again (#431).
+    return ast::isa<ast::ErrorSetType>(ty) ? crosses(ty) : std::string();
   }
   // A reference: by its qualifier, then by what the object holds.
   // (The value itself is named with its type by whoever asks.)
@@ -3470,11 +3494,14 @@ static std::string formText(const ast::Qualifier &q, ast::Type *ty) {
       ft ? ast::dyn_cast<ast::BuiltinType>(ft->getSuccessType()) : nullptr;
   if (!ft || (bt && bt->getTypeKind() == ast::BuiltinType::Void))
     return form + " " + typeName(ty);
+  std::string members;
+  for (ast::Type *m : ft->getErrorTypes())
+    members += (members.empty() ? "" : " | ") + typeName(m);
   const std::string success = formText(q, ft->getSuccessType());
   return (ast::isa<ast::FallibleType>(ft->getSuccessType())
               ? "(" + success + ")"
               : success) +
-         " ! " + typeName(ft->getErrorType());
+         " ! " + members;
 }
 
 std::string Sema::formName(ast::Qualifier q, ast::Type *ty) {

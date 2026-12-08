@@ -67,10 +67,10 @@ final  raise  try  and  or  not
 identifier.  `raise` and `try` ([Errors](language/20-errors.md))
 are reserved because each starts a statement where an identifier can also
 start one (`raise(x);`, `try(x);` would be calls).  `is` is not a keyword:
-it is a word of two places only, a type declaration's header, a `traitList` (§4)
-between a class's, struct's or enum's name, type parameters and superclass
-and its `{` (or a class's `;`), and a `typeParam` after its name, where it
-starts the parameter's bounds (`<T is Showable & Eq>`); it is an ordinary
+it is a word of two places only, a type declaration's header, a
+`traitList` (§4) between a class's, struct's or enum's name, type
+parameters and superclass and its `{` (or a class's `;`), and a
+`typeParam` after its name, where it starts the parameter's bounds (`<T is Showable & Eq>`); it is an ordinary
 name everywhere else (`fn is()`, `let is = 1`).  Nor is `extn`: it is a
 word of a class's header only, after its name and type parameters, where it
 names the superclass (`class Dog extn Animal`), and an ordinary name
@@ -182,9 +182,9 @@ topLevelDecl    ::= importDecl | classDecl | structDecl | funcDecl
 ```
 
 Declarations may appear in any order. The AST keeps them in lists by kind
-(imports, enums, structs, classes, functions, traits, `impl` blocks), each
-in source order, with generic structs, generic classes and
-generic functions in three further lists.
+(imports, enums, structs, classes, functions, traits, `impl` blocks), each in
+source order, with generic structs, generic classes and generic functions in
+three further lists.
 
 ## 3. Imports
 
@@ -422,8 +422,8 @@ borrow carries no qualifier; a 'view' takes every form of the object
 ## 5. Types
 
 ```
-typeAnnotation  ::= plainAnnotation ( "!" errorType )?
-                  | "!" errorType                -- a result without a value: `! E`
+typeAnnotation  ::= plainAnnotation ( "!" errorSet )?
+                  | "!" errorSet                 -- a result without a value: `! E`
 plainAnnotation ::= qualifier plainType
                   | qualifier                    -- alone: the type is inferred (§6)
                   | "atomic" plainAnnotation     -- a cell holding a number
@@ -438,6 +438,7 @@ primaryType     ::= IDENT
                   | functionType
                   | "(" functionType ")"
                   | "(" typeAnnotation ")"       -- only around a fallible type
+errorSet        ::= errorType ( "|" errorType )*
 errorType       ::= IDENT | modulePath "::" IDENT
                   | IDENT "<" typeArgList ">" | modulePath "::" IDENT "<" typeArgList ">"
 functionType    ::= "(" ( paramType ( "," paramType )* )? ")" "->" typeAnnotation
@@ -446,9 +447,9 @@ typeArgList     ::= typeAnnotation ( "," typeAnnotation )*
 ```
 
 A result ([Errors](language/20-errors.md)) is written `T !
-E`, or `! E` when it has no value.  It is a `FallibleType` node: the
-success type (the shared `void` for `! E`) and the one error type as
-written, a `ClassType` stub or a `GenericType` with its location.
+E`, `T ! A | B`, or `! E` when it has no value.  It is a `FallibleType`
+node: the success type (the shared `void` for `! E`) and the error types
+as written, `ClassType` stubs and `GenericType`s with their locations.
 Every place that takes a `typeAnnotation` takes one: a parameter, a local,
 a field, a result, a function type's parameter and result, a tuple type's
 element, a type argument, a destructuring target, a `for` loop's variable
@@ -460,8 +461,8 @@ as are the types a qualifier and `atomic` cover.
   E` is a result whose value is optional and `int[] ! E` one whose value is
   a slice (which Sema rejects as it rejects every slice that is not a
   parameter).  An optional or an array of results takes parentheses,
-  `(int ! E)?`, `(int ! E)[3]`; a suffix directly after the error type is
-  a syntax error.
+  `(int ! E)?`, `(int ! E)[3]`; a suffix directly after the set is a
+  syntax error.
 - Parentheses go around exactly one annotation when it is a function type
   (below) or a fallible type.  Redundant ones are allowed (`-> (int ! E)`
   is `-> int ! E`) and leave no node.  A parenthesised list followed by
@@ -469,31 +470,29 @@ as are the types a qualifier and `atomic` cover.
   `int ! A`).  Anything else in parentheses is a syntax error, `(int)` as
   below.
 - A result whose value is a result is written with parentheses: `(int ! A)
-  ! B`.  Without them the second `!` is a syntax error.
+  ! B`, never flattened into `int ! A | B`.  Without them the second `!` is
+  a syntax error.
 - A qualifier covers the plain annotation, inside the `!`: `mutable C ! E`
-  is a `FallibleType` over a `QualifiedType`.  The error type describes the
+  is a `FallibleType` over a `QualifiedType`.  The set describes the
   function's exit, not the value's storage.  `atomic int ! E` is a result
   whose value is the cell, and `-> view T ! E` parses (the mode is read
   before the type); which of these Sema takes is its own.
-- A function type's result takes the error type: `(T) -> U ! E` is a function
+- A function type's result takes the set: `(T) -> U ! E` is a function
   that may fail, and `->` stays right-associative, `(A) -> (B) -> C ! E`
   is `(A) -> ((B) -> (C ! E))`.  A fallible value whose success is a
   function is `((A) -> B) ! E`.
-- The error type is a name, qualified or with type arguments: no
-  qualifier, suffix, tuple, function type or `void` is one, and a result
-  has exactly one.  `|` is never part of a type: it is the bitwise or.
+- A set's members are names, qualified or with type arguments: no
+  qualifier, suffix, tuple, function type or `void` is one.  `|` separates
+  members only after a type's `!`; everywhere else it is the bitwise or.  A
+  bare `A | B` is never a written type.
 - `! E` is the only spelling of a result without a value, and may start
   any annotation: a parameter, a local, a field, a function type's result
   (`() -> ! E`), a type argument (`Box<! E>`).  `void ! E` is a syntax
   error.
-- The error type ends after its name and its type arguments, and the type
-  with it, so what follows is what follows a type where it is written: one
-  of `{ => ; , ) > = in` (the `{` of a body or of a match arm's block).
-  Anything else is the syntax error of that place: `fn f() -> int ! A B
-  { }` is `unexpected identifier 'B'; expected '{' or '=>' to start the
-  function's body`, and `x: int ! A B = 1;` is `unexpected identifier 'B';
-  expected '=' (a variable declaration needs an initial value)`.  `>>`
-  closing two type argument lists is split as everywhere (§1).
+- The set ends at the first token that is not `|` after a member: where a
+  type is written that is one of `{ => ; , ) > = in` (the `{` of a body or
+  of a match arm's block).  `>>` closing two type argument lists is split
+  as everywhere (§1).
 - In an expression a type is written only as a type argument, so
   `f<int ! E>(x)` and `Box<! A>(...)` are generic calls with a result as a
   type argument (§7).
@@ -503,10 +502,12 @@ The syntax errors of a result, each at the offending token:
 | Input | Message |
 |---|---|
 | `int !` then no name | `unexpected ...; expected an error type after '!'` |
-| `int ! A ! B` | `a result has one error type: write '(int ! A) ! B' for a result whose value is a result` (without the advice when no type follows the second `!`) |
-| `int ! E?` | `a result's error takes no suffix: write '(int ! E)?' for an optional result, or 'int? ! E' for a result whose value is optional` |
-| `int ! E[3]`, `int ! E[]` | `a result's error takes no suffix: write '(int ! E)[3]' for an array of results` (the suffix as written) |
-| `int ! shared E`, `int ! (A, B)`, `int ! void` | `a result's error is the name of an error type, not 'shared E'` (what was written, up to the end of the type) |
+| `int ! A \|` then no name | `unexpected ...; expected an error type after '\|'` |
+| `int ! A \|\| B`, `int ! A \|= B` | `an error set separates its types with '\|': 'A \| B'` |
+| `int ! A ! B` | `a type has one error set: write 'int ! A \| B', or '(int ! A) ! B' for a result whose value is a result` |
+| `int ! E?` | `an error set takes no suffix: write '(int ! E)?' for an optional result, or 'int? ! E' for a result whose value is optional` |
+| `int ! E[3]`, `int ! E[]` | `an error set takes no suffix: write '(int ! E)[3]' for an array of results` (the suffix as written) |
+| `int ! shared E`, `int ! (A, B)`, `int ! void` | `an error set's member is the name of an error type, not 'shared E'` (what was written, up to the next `\|` or the end of the type) |
 | `void ! E` | `a result without a value is written '! E', not 'void ! E'` |
 | `x: shared ! E = e` | `unexpected '!'; expected a type` (a qualifier alone infers the whole type) |
 
@@ -678,8 +679,8 @@ stringLiteral ::= STRING+                  -- adjacent pieces, joined (§1)
   takes an error of a result, never its value ([Matching a
   result](language/20-errors.md#matching-a-result-result-mode)); every
   error arm of a result starts with it, and an arm without it takes the
-  value; on any other subject, an error included, no arm takes it (Sema's
-  rules).  It goes
+  value; on any other subject, an error set's value included, no arm
+  takes it (Sema's rules).  It goes
   on a type arm only, once: `! ! e: A` is `an error arm takes one '!':
   drop the second '!'`, at the second `!`; `! _` (and `! e: _`) is `'_'
   takes what the arms above leave, error or not: drop the '!'`, and `! 3`
@@ -1059,10 +1060,10 @@ column, as `--dump-ast` prints them. Rules that every frontend follows:
 - The `TranslationUnit` spans `1:1` to the end of its last declaration;
   an empty file gives `<1:1-1:1>`.
 - A `FallibleType` spans its success type's first token (its `!` for `!
-  E`) to the end of its error type; parentheses around it are not part of
+  E`) to the end of its last member; parentheses around it are not part of
   it.  A `RaiseStmt` spans `raise` to its `;`, and a `TryExpr` `try` to the
-  end of its operand.  A wildcard
-  arm with a binding (`e: _ { }`) spans the binding to its block's `}`.
+  end of its operand.  A wildcard arm with a binding (`e: _ { }`) spans the
+  binding to its block's `}`.
 - Builtin and bootstrap types resolved at parse time (`int`, `Str`, ...)
   carry no location; `ClassType` stubs, `ArrayType` (`T[]`),
   `FixedArrayType` (`T[n]`), `OptionalType`, `TupleType`, `GenericType`,
@@ -1117,10 +1118,9 @@ type application's arguments; a tuple type's elements; a function type's
 parameters and its result, and a lambda's result type; each type
 suffix (`[]`, `[N]`, `?`), around the levels of the type it wraps, so that
 `B<int>[][]` is three levels deep, as its AST is; a result's `!`, around
-the levels of its success type, and its error type, one level in (`B<int>
-! B<int>` is two deep). The AST interchange
-reader counts the same levels in the AST it reads, which has no
-parentheses: there an operand that needs them where it stands (`a + (b +
+the levels of its success type, and its members, one level in (`B<int> !
+B<int>` is two deep). The AST interchange reader counts the same levels in
+the AST it reads, which has no parentheses: there an operand that needs them where it stands (`a + (b +
 c)`, `(a == b) == c`, `(a << b) << c`, `-(a + b)`, `(a + b).m()`, `(if c
 then a else b) + d`) is the level its parenthesis is
 ([`plugins/ast-format.md`](plugins/ast-format.md) section 3).
@@ -1237,11 +1237,11 @@ specification does not. Every frontend must reject them (the
   shared mutable N`, `atomic mutable int` and `mutable atomic int`; and
   `const` anywhere in a type: `const N`, `shared const N`,
   `atomic shared const N`, `atomic const N`.
-- Error results in the forms of other languages, and the forms an `!` in
-  a type admits by accident (§5, §6): anything after the error type
-  but what ends a type (`int ! A B`), a second `!` (`int ! A ! B`; a result
-  whose value is a result is `(int ! A) ! B`), a suffix after the error
-  type (`int ! E?`, `int ! E[3]`), `void ! E`, an error type that is not
-  a name (`int ! shared E`, `int ! (A, B)`, `int ! void`), `raise`
-  without an error or as an expression, and the arm forms `_: T { }` and
-  `e: view _ { }`.
+- Error sets in the forms of other languages, and the forms an `!` and a
+  `|` in a type admit by accident (§5, §6): `||` or `|=` between members
+  (`int ! A || B`), a trailing `|` (`int ! A |`), a second `!` (`int ! A !
+  B`; a result whose value is a result is `(int ! A) ! B`), a suffix after
+  the set (`int ! E?`, `int ! E[3]`), `void ! E`, a member that is not a
+  name (`int ! shared E`, `int ! (A, B)`, `int ! void`), a bare `A | B` as
+  a type, `raise` without an error or as an expression, and the arm forms
+  `_: T { }` and `e: view _ { }`.

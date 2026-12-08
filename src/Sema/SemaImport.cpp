@@ -48,11 +48,13 @@ namespace sema {
 ///   suffix := '[]'                            -- slice of the type so far
 ///           | '[' INT ']'+                    -- fixed-size array of it
 ///           | '?'                             -- optional of the type so far
-///   result := type ' ! ' name | '! ' name     -- a result (`! E`: no value)
+///   result := type ' ! ' errs | '! ' errs     -- a result (`! E`: no value)
+///           | type (' | ' name)+              -- an error set's value
+///   errs   := name (' | ' name)*              -- its errors
 ///
-/// (docs/language/20-errors.md.)  A result is parenthesised where a suffix
-/// follows it, `(int ! A)?`, as a function type is; its error type is a
-/// name.
+/// (docs/language/20-errors.md.)  A result or a set value is parenthesised
+/// where a suffix follows it, `(int ! A)?`, as a function type is; its
+/// members are names, in any order (the set is made canonical again).
 ///
 /// Suffixes apply left to right, mirroring how ast::typeName spells nesting:
 /// "Str?[]" is a slice of optional strings, "int[2]?" would be an optional
@@ -146,11 +148,10 @@ static ast::Type *parseExportedPlainType(ast::ASTContext &ctx,
                                          const std::string &text, size_t &pos,
                                          ast::Qualifier &qual);
 
-/// The name of a result's error type at @p pos in @p text, after its ' ! ',
-/// moving @p pos past it: up to the next ' ', ',', ')' or '>' outside a
-/// generic instance's arguments.
-static ast::Type *parseExportedError(ast::ASTContext &ctx,
-                                     const std::string &text, size_t &pos) {
+/// The name of one error at @p pos in @p text, moving @p pos past it: up to
+/// the next ' ', ',', ')' or '>' outside a generic instance's arguments.
+static ast::Type *parseExportedMember(ast::ASTContext &ctx,
+                                      const std::string &text, size_t &pos) {
   const size_t start = pos;
   int depth = 0;
   while (pos < text.size()) {
@@ -173,18 +174,34 @@ static ast::Type *parseExportedError(ast::ASTContext &ctx,
   return ctx.lookupType(text.substr(start, pos - start));
 }
 
-/// A type, then a result's tail when one follows.
+/// The errors of a result or a set value from @p pos, after its ' ! ' or
+/// its first member's ' | ', appended to @p members.
+static bool parseExportedMembers(ast::ASTContext &ctx, const std::string &text,
+                                 size_t &pos,
+                                 std::vector<ast::Type *> &members) {
+  for (;;) {
+    ast::Type *m = parseExportedMember(ctx, text, pos);
+    if (!m)
+      return false;
+    members.push_back(m);
+    if (text.compare(pos, 3, " | ") != 0)
+      return true;
+    pos += 3;
+  }
+}
+
+/// A type, then a result's or a set value's tail when one follows.
 static ast::Type *parseExportedType(ast::ASTContext &ctx,
                                     const std::string &text, size_t &pos,
                                     ast::Qualifier &qual) {
-  // `! E`: a result with no value.
+  // `! A | B`: a result with no value.
   if (text.compare(pos, 2, "! ") == 0) {
     pos += 2;
     qual = {};
-    ast::Type *error = parseExportedError(ctx, text, pos);
-    if (!error)
+    std::vector<ast::Type *> members;
+    if (!parseExportedMembers(ctx, text, pos, members))
       return nullptr;
-    return ctx.getFallibleType(ctx.getVoidTy(), error);
+    return ctx.getFallibleType(ctx.getVoidTy(), std::move(members));
   }
   ast::Type *ty = parseExportedPlainType(ctx, text, pos, qual);
   if (!ty)
@@ -193,13 +210,20 @@ static ast::Type *parseExportedType(ast::ASTContext &ctx,
     // The success holds the qualifier written before it (`mutable C ! E`);
     // a result takes none of its own.
     pos += 3;
-    ast::Type *error = parseExportedError(ctx, text, pos);
-    if (!error)
+    std::vector<ast::Type *> members;
+    if (!parseExportedMembers(ctx, text, pos, members))
       return nullptr;
     ast::Type *success = std::exchange(qual, ast::Qualifier{}).isUnique()
                              ? ty
                              : ctx.getQualifiedType(qual, ty);
-    return ctx.getFallibleType(success, error);
+    return ctx.getFallibleType(success, std::move(members));
+  }
+  if (text.compare(pos, 3, " | ") == 0 && qual.isUnique()) {
+    pos += 3;
+    std::vector<ast::Type *> members{ty};
+    if (!parseExportedMembers(ctx, text, pos, members))
+      return nullptr;
+    return ctx.getErrorSetType(std::move(members));
   }
   return ty;
 }
@@ -303,7 +327,8 @@ static ast::Type *parseExportedPlainType(ast::ASTContext &ctx,
       return nullptr;
     if (elems.size() == 1 &&
         (ast::isa<ast::FunctionType>(elems[0]) ||
-         ast::isa<ast::FallibleType>(elems[0])) &&
+         ast::isa<ast::FallibleType>(elems[0]) ||
+         ast::isa<ast::ErrorSetType>(elems[0])) &&
         quals[0].isUnique())
       ty = elems[0];
     else if (elems.size() < 2)
@@ -924,7 +949,7 @@ Status Sema::checkInterfaceTypes(const pkm::Interface &iface) {
         ast::builtinKindOfName(type, kind) || type == names::kObj ||
         type == names::kString)
       return false;
-    if (type.find_first_of("[?(!") == std::string::npos &&
+    if (type.find_first_of("[?(!|") == std::string::npos &&
         type.rfind("async Task<", 0) != 0 && !type.starts_with(kExportedCell))
       return true;
     if (composite.count(type))

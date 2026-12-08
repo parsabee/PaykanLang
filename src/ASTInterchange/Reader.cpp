@@ -761,32 +761,35 @@ private:
         std::move(genericStructs), std::move(genericEnums));
   }
 
-  /// A result's error type, the last field of @p f, one level in: a named
-  /// or a generic type, never `void`.  The checks the grammar makes
-  /// (docs/grammar.md section 5).
-  Type *errorType(Fields &f, const SExpr &parent) {
+  /// The members of an error set, the remaining fields of @p f, one level
+  /// in: at least one, each a named or a generic type, never `void`.  The
+  /// checks the grammar makes (docs/grammar.md section 5).
+  bool errorMembers(Fields &f, const SExpr &parent, std::vector<Type *> &out) {
     Nested inner(*this, parent);
     if (!inner.ok())
-      return nullptr;
-    const SExpr *m = f.anyList("an error type");
-    if (!m)
-      return nullptr;
-    if (m->Text != "named-type" && m->Text != "generic-type")
-      return fail(*m, "a result's error is the name of an error type "
-                      "(named-type, generic-type), not (" +
-                          m->Text + " ...)"),
-             nullptr;
-    Type *t = type(*m);
-    if (!t)
-      return nullptr;
-    if (auto *bt = dyn_cast<BuiltinType>(t);
-        bt && bt->getTypeKind() == BuiltinType::Void)
-      return fail(*m, "a result's error is the name of an error type, not "
-                      "'void'"),
-             nullptr;
-    if (!f.atEnd())
-      return fail(parent, "a result has one error type"), nullptr;
-    return t;
+      return false;
+    while (!f.atEnd()) {
+      const SExpr *m = f.anyList("an error type");
+      if (!m)
+        return false;
+      if (m->Text != "named-type" && m->Text != "generic-type")
+        return fail(*m, "an error set's member is the name of an error type "
+                        "(named-type, generic-type), not (" +
+                            m->Text + " ...)"),
+               false;
+      Type *t = type(*m);
+      if (!t)
+        return false;
+      if (auto *bt = dyn_cast<BuiltinType>(t);
+          bt && bt->getTypeKind() == BuiltinType::Void)
+        return fail(*m, "an error set's member is the name of an error type, "
+                        "not 'void'"),
+               false;
+      out.push_back(t);
+    }
+    if (out.empty())
+      return fail(parent, "an error set needs at least one error type"), false;
+    return true;
   }
 
   /// A declaration's `(is TYPE...)`, when it has one, into @p out: at least
@@ -1572,7 +1575,7 @@ private:
                                     ret);
     }
     if (e.Text == "fallible-type") {
-      // The success (`void` for `! E`), then the error type: each a level
+      // The success (`void` for `! E`), then the error types: each a level
       // in, as the parser counts them.
       Type *success = nullptr;
       {
@@ -1588,10 +1591,10 @@ private:
         return fail(e, "a result's success type is a type, not a qualifier "
                        "alone"),
                nullptr;
-      Type *error = errorType(f, e);
-      if (!error)
+      std::vector<Type *> errors;
+      if (!errorMembers(f, e, errors))
         return nullptr;
-      return Ctx.make<FallibleType>(loc, success, error);
+      return Ctx.make<FallibleType>(loc, success, std::move(errors));
     }
     if (e.Text == "generic-type") {
       const std::string *name =

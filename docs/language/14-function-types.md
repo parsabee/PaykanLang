@@ -99,17 +99,16 @@ A suffix binds to the result: `(int) -> int[]` returns an `int[]`, which no resu
 write the function type in parentheses to give it a suffix, `((int) -> int)[3]` for an
 array of three functions, `((int) -> int)?` for an optional one.
 
-A function that may fail has an error type in its type, after its result: `(Str) -> int !
+A function that may fail has an error set in its type, after its result: `(Str) -> int !
 ParseError` is the type of `fn parse(s: Str) -> int ! ParseError`, and `() -> ! E` of one
-that makes no value but may fail ([Errors](20-errors.md)). The error type belongs to the
-result, so `((Str) -> int) ! E` is a result whose value is a function. Function types compare
-exactly, error types included: a `(Str) -> int ! Sub` is not a `(Str) -> int ! Base`, and a
-`(Str) -> int` is neither (`initializer of type '(Str) -> int ! Sub' does not match declared
-type '(Str) -> int ! Base' for variable 'k'`). A lambda adapts one, `fn(s: Str) -> int ! Base
-=> try f(s)`. A lambda's own error type is written as a function's is, and a lambda that
-raises has a block: `raise` is a statement. A lambda whose type is fixed by where it goes (an
-argument, an annotated `let` or field) may let only an error that type's error type takes
-leave it.
+that makes no value but may fail ([Errors](20-errors.md)). The set belongs to the result, so
+`((Str) -> int) ! E` is a result whose value is a function. Function types compare
+exactly, sets included: a `(Str) -> int ! A` is not a `(Str) -> int ! A | B`, and a `(Str) ->
+int` is neither (`initializer of type '(Str) -> int ! A' does not match declared type '(Str)
+-> int ! A | B' for variable 'k'`). A lambda adapts one, `fn(s: Str) -> int ! A | B => try
+f(s)`. A lambda's own set is written as a function's is, and a lambda that raises has a
+block: `raise` is a statement. A lambda whose type is fixed by where it goes (an argument,
+an annotated `let` or field) may let only the errors of that type leave it.
 
 Function types are structural: a diagnostic spells them as written and two spellings of
 the same shape are one type, wherever they are written.  A function type goes anywhere
@@ -514,8 +513,8 @@ Output:
 | A mode in a tuple type | `(view int, int)` |
 | A borrowed result | `(int) -> view Str`; `fn(x: int) -> view Str { ... }` |
 | A `void` parameter | `(void) -> int`; `fn(v: void) {}` |
-| Mismatched function types | `f: (int) -> int = fn(x: float) -> int { ... }`; a mode dropped; `int` where `float` is expected; another error type (`(int) -> int ! Sub` where `(int) -> int ! Base` is expected) |
-| An error the lambda cannot return | A `try` or a `raise` in a lambda whose expected type's error type does not take the error: `'A' from 'g' is not handled, and the lambda cannot return it: it is passed as a '(int) -> int' (parameter 'f' of 'apply'): handle it with 'match'` |
+| Mismatched function types | `f: (int) -> int = fn(x: float) -> int { ... }`; a mode dropped; `int` where `float` is expected; another error set (`(int) -> int ! A` where `(int) -> int ! A \| B` is expected) |
+| An error the lambda cannot return | A `try` or a `raise` in a lambda whose expected type's set does not hold the error: `'A' from 'g' is not handled, and the lambda cannot return it: it is passed as a '(int) -> int' (parameter 'f' of 'apply'): handle it with 'match'` |
 | `raise` in an expression body | `fn(x: int) => raise E()`: `'raise' is a statement: write the lambda with a block and its result type, 'fn(x: int) -> ! E { raise E(); }'` |
 | Not a function value | `p = Str`; `c = Point`; `g = first`; `w = io::println` (generic); `q = peek` (`-> view`); `m = p.shift`; `x = io::nosuch` |
 | Calling a non-function | `n = 1; n(2)`; `obj.n(1)` with `n: int`; an optional function value without `match` |
@@ -531,7 +530,7 @@ Output:
 ## Not Yet Supported
 
 A borrowed result (`-> view T`, `-> inout T`) in a function type; widening a function
-value's error type (write a lambda that adapts it); a method as a value
+value's error set (write a lambda that adapts it); a method as a value
 (`p.shift` bound to `p`: write `fn(d: int) { p.shift(d); }`); a generic function as a
 value (`first<int>`); a lambda with inferred parameter types (`fn(x) { ... }`); a capture by
 reference (a counter shared with a closure lives in a `shared mutable` object); capturing a

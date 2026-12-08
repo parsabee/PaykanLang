@@ -260,11 +260,15 @@ bool ModuleLowering::reachesObject(const ast::Type *ty) {
         return true;
     return false;
   }
-  // A result holds its success or its error.
+  // A result holds its success or one of its errors.
   if (const auto *rt = ast::dyn_cast<ast::FallibleType>(ty);
-      rt && !rt->getParamError())
+      rt && rt->getParamMembers().empty())
     return reachesObject(rt->getSuccessType()) ||
-           reachesObject(rt->getErrorType());
+           std::any_of(rt->getErrorTypes().begin(), rt->getErrorTypes().end(),
+                       [&](const ast::Type *e) { return reachesObject(e); });
+  if (const auto *set = ast::dyn_cast<ast::ErrorSetType>(ty))
+    return std::any_of(set->getMembers().begin(), set->getMembers().end(),
+                       [&](const ast::Type *e) { return reachesObject(e); });
   // A function value (its closure holds what it captured), or a type the
   // lowering does not know here.
   return true;
@@ -1798,10 +1802,14 @@ const ModuleLowering::Effect &ModuleLowering::dropEffect(ast::Type *ty) {
     } else if (auto *ft = ast::dyn_cast<ast::FixedArrayType>(t)) {
       work.push_back(ft->getElementType());
     } else if (auto *rt = ast::dyn_cast<ast::FallibleType>(t);
-               rt && !rt->getParamError()) {
-      // A result holds its success or its error.
+               rt && rt->getParamMembers().empty()) {
+      // A result holds its success or one of its errors.
       work.push_back(rt->getSuccessType());
-      work.push_back(rt->getErrorType());
+      work.insert(work.end(), rt->getErrorTypes().begin(),
+                  rt->getErrorTypes().end());
+    } else if (auto *set = ast::dyn_cast<ast::ErrorSetType>(t)) {
+      work.insert(work.end(), set->getMembers().begin(),
+                  set->getMembers().end());
     } else if (auto *ct = ast::dyn_cast<ast::ClassType>(t);
                ct && (isExactClass(ct) || isClosedClass(ct))) {
       // An object that dies runs the `__deinit__`s its class and its
@@ -1907,11 +1915,15 @@ const ModuleLowering::Effect &ModuleLowering::deinitEffect(ast::Type *ty,
     } else if (auto *ft = ast::dyn_cast<ast::FixedArrayType>(t)) {
       work.push_back({ft->getElementType(), false});
     } else if (auto *rt = ast::dyn_cast<ast::FallibleType>(t);
-               rt && !rt->getParamError()) {
-      // A result holds its success or its error, of a class derived from
-      // the one it names, perhaps.
+               rt && rt->getParamMembers().empty()) {
+      // A result holds its success or one of its errors, of a class derived
+      // from the one it names, perhaps.
       work.push_back({rt->getSuccessType(), false});
-      work.push_back({rt->getErrorType(), false});
+      for (ast::Type *error : rt->getErrorTypes())
+        work.push_back({error, false});
+    } else if (auto *set = ast::dyn_cast<ast::ErrorSetType>(t)) {
+      for (ast::Type *member : set->getMembers())
+        work.push_back({member, false});
     } else if (auto *ct = ast::dyn_cast<ast::ClassType>(t)) {
       if (ct->isBuiltin() && ct->getName() == names::kString)
         continue;

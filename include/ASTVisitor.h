@@ -90,6 +90,7 @@ namespace ast {
   NODE(NK_NoneType, NoneType, NoneType)                                        \
   NODE(NK_FunctionType, FunctionType, FunctionType)                            \
   NODE(NK_FallibleType, FallibleType, FallibleType)                            \
+  NODE(NK_ErrorSetType, ErrorSetType, ErrorSetType)                            \
   NODE(NK_GenericType, GenericType, GenericType)
 
 #define PAYKAN_TOPLEVEL_NODES(NODE)                                            \
