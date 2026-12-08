@@ -722,6 +722,12 @@ Sema::ModuleInfo Sema::exportModuleInfo(ast::TranslationUnit *tu,
     if (sig.IsBuiltin || name.starts_with(names::kHiddenQualPrefix) ||
         ImportedTypeOrigins.count(name) || isArchetypeName(name))
       continue;
+    // Nor is an instance of the module's own generic native function
+    // (`copyOf<int>`) an importer's to call: the module's own calls go to C
+    // directly, so its code keeps none, and every importer makes its own,
+    // which crosses into C by the template's rules (instantiateFunction).
+    if (sig.Native && FuncInstantiations.count(name))
+      continue;
     ModuleInfo::FunctionInfo fi;
     fi.Name = name;
     fi.ReturnTypeName = exportedTypeName(sig.ResultQual, sig.ReturnType);

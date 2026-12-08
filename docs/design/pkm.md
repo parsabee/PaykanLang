@@ -801,9 +801,13 @@ without erasure or `INST` (§4.5 stays the plan for erased copies):
 - **Identity.** A class instantiation is named `Box<int>`, as a local one
   (open question 3 stands); an instantiation the importer meets as an
   imported class of the template's module is that class. A function
-  instantiation is `$<module>::f<int>`. Type names are unique across a
-  program (Sema rejects two types of one name anywhere in its imports), so
-  one name is one instantiation program-wide.
+  instantiation is `$<module>::f<int>`; one the template's module made is
+  in its `IFACE`, and an importer calls it. An instance of a generic native
+  function is the exception: `IFACE` lists none, and every module that
+  calls one makes it, which crosses into C by its template's rules (the
+  module's own calls go to C directly, so its `CODE` keeps none). Type
+  names are unique across a program (Sema rejects two types of one name
+  anywhere in its imports), so one name is one instantiation program-wide.
 - **Generic methods.** A method or `static fn` with type parameters of its
   own is a template of its type, whichever kind the type is.  An importer
   finds it by the type: for an instantiation, through the template it was

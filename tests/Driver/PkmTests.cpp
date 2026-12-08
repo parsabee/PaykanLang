@@ -6211,6 +6211,100 @@ fn main() -> int {
   fs::remove_all(p.Dir);
 }
 
+// An instance of a generic native function is made by every module that
+// calls it, the template's own among them: `natives` makes `copyOf<int>`,
+// `copyOf<Str>` (in the methods of its `Cell<Str>` and `Holder<Str>` too)
+// and `exchange<int>`, and `left`, `right` and the program make them again,
+// on every path the modules come from.  The module's interface lists none of
+// them, so its file agrees with its code; its other functions, its instance
+// of an ordinary generic function (`same<int>`, which `left` calls) and the
+// constructors of the types it made are still in it.  One call writes its
+// type argument, `n::copyOf<int>(6)`, so a written one is covered too; the
+// others are inferred.  (An importer's was refused,
+// `'lib::natives::copyOf<int>' is a builtin function and cannot be redeclared`,
+// and the module's file said `function 'copyOf<int>' is not in CODE`: its cache
+// entry was rebuilt on every run and a prebuilt file was refused.)
+TEST(Pkm, AGenericNativesInstancesAreEachModulesOwnOnEveryPath) {
+  REQUIRE_BACKEND();
+  EveryPathProject p;
+  p.Dir = fs::temp_directory_path() /
+          ("pkm_native_instances_" + std::to_string(getpid()));
+  fs::remove_all(p.Dir);
+  writeFile(p.Dir / "lib" / "natives.pkn",
+            R"(native fn copyOf<T>(x: view T) -> T = "PaykanType_copy";
+native fn exchange<T>(a: inout T, b: inout T) = "Paykan_mem_swap";
+struct Cell<T> { v: T; }
+impl Cell<T> { view fn copied() -> T { return copyOf(self.v); } }
+class Holder<T> {
+  v: T;
+  view fn copied() -> T { return copyOf(self.v); }
+}
+impl Holder<T> { fn __init__(v: T) { self.v = move v; } }
+fn same<T>(x: T) -> T { return x; }
+fn twice(n: int) -> int { return same(copyOf(n)) + copyOf(n); }
+fn swapped(a: int, b: int) -> int {
+  x = a;
+  y = b;
+  exchange(x, y);
+  return x * 10 + y;
+}
+fn cell(s: Str) -> Cell<Str> { return Cell(move s); }
+fn holder(s: Str) -> Holder<Str> { return Holder(move s); }
+)");
+  writeFile(p.Dir / "lib" / "left.pkn",
+            R"(import lib::natives as n;
+fn left() -> int { return n::copyOf(n::same(1)) + n::twice(2); }
+fn leftStr() -> Str {
+  return n::copyOf("l" + "eft") + n::cell("c").copied() + n::holder("h").copied();
+}
+)");
+  writeFile(p.Dir / "lib" / "right.pkn",
+            R"(import lib::natives as n;
+fn right() -> int {
+  a = 3;
+  b = 4;
+  n::exchange(a, b);
+  return a * 10 + b + n::swapped(1, 2);
+}
+fn rightStr() -> Str {
+  s: mutable = "r";
+  t: mutable = "s";
+  n::exchange(s, t);
+  return s + t + n::holder("k").copied();
+}
+)");
+  writeFile(p.Dir / "ok.pkn",
+            R"(import ::io;
+import lib::natives as n;
+import lib::left;
+import lib::right;
+fn main() -> int {
+  io::println(Str(left::left()) + " " + left::leftStr() + " " + Str(right::right()) + " " + right::rightStr());
+  io::println(Str(n::copyOf<int>(6)) + " " + n::copyOf("m") + n::cell("y").copied() + n::holder("z").copied() + " " + Str(n::swapped(5, 6)));
+  return 0;
+}
+)");
+  p.Libs = {"natives", "left", "right"};
+  p.Mixed = "natives";
+  p.Ok = "ok.pkn";
+  p.OkOutput = "5 leftch 64 srk\n6 myz 65\n";
+  expectOnEveryPath(p);
+  const std::string file = (p.Dir / "pk" / "lib" / "natives.pkm").string();
+  auto check = run(std::string(kPaykan) + " pkm check " + file);
+  EXPECT_EQ(check.out, file + ": usable\n");
+  auto iface = run(std::string(kPaykan) + " pkm dump --section=iface " + file);
+  ASSERT_EQ(iface.exitCode, 0) << iface.out;
+  EXPECT_TRUE(contains(iface.out, "  func twice(int) -> int\n")) << iface.out;
+  EXPECT_TRUE(contains(iface.out, "  func same<int>(int) -> int")) << iface.out;
+  EXPECT_TRUE(contains(iface.out, "  func Cell<Str>(Str) -> Cell<Str>"))
+      << iface.out;
+  EXPECT_TRUE(contains(iface.out, "  func Holder<Str>(Str) -> Holder<Str>"))
+      << iface.out;
+  EXPECT_FALSE(contains(iface.out, "copyOf<")) << iface.out;
+  EXPECT_FALSE(contains(iface.out, "exchange<")) << iface.out;
+  fs::remove_all(p.Dir);
+}
+
 // Only `::memory`'s `Buffer<T>` holds the runtime's buffer object, and only
 // its `Box<T>` is read through its field: a module built under another
 // name of the standard library's kind (`--module-name=::mybuf`) and found

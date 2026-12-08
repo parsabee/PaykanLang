@@ -1345,6 +1345,20 @@ wrote into the cell, which then aborted the next `lock`. All three are now `'c' 
   the left's move (docs/language/02-basics.md, "Evaluation order"; src/Sema/Sema.cpp,
   SemaConcurrency.cpp; tests/Sema/MoveTests.cpp, `EqualityChecksItsOperandsInTheOrderTheyRun`
   and `EqualityChecksItsRightOperandAfterTheLeftOnesMoves`).
+- An instance of a generic native function that its own module made (`copyOf<int>` in a
+  function of `lib`, or in a method of a `Cell<Str>` or `Holder<Str>` it made) could be
+  made by no other module of the program. An importer makes its own, which crosses into C
+  by the template's rules, and it was refused, even where the program only called a method
+  of the type the module made: `'lib::copyOf<int>' is a builtin function and cannot be
+  redeclared`. The module's interface listed the instance though its code keeps none (its
+  own calls go to C directly), so its cache entry was rebuilt on every run, and every
+  importer refused a prebuilt `.pkm` of it, one that calls no native function too, as
+  `pkm check` did (`has an IFACE section that does not match its CODE: function
+  'copyOf<int>' is not in CODE`). A module's interface lists no instance of its own generic
+  native functions, and every module that calls one makes it, whether the module comes from
+  its source, its cache entry or a prebuilt file (docs/design/pkm.md;
+  src/Sema/SemaImport.cpp; tests/Driver/PkmTests.cpp,
+  `AGenericNativesInstancesAreEachModulesOwnOnEveryPath`).
 
 ### Removed
 
