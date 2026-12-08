@@ -313,6 +313,7 @@ Val ModuleLowering::visitMatchStmt(ast::MatchStmt *node) {
       // (bindInoutArm).
       if (ta.Arm->getMode() == ast::ParamMode::Inout && place)
         bindInoutArm(ta.Arm, local, *place,
+                     placeMayBeReached(node->getSubject()),
                      node->getSubject()->getResolvedType(), ta.BindTy);
     } else {
       letGoOfSubject();

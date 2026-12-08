@@ -1486,3 +1486,604 @@ fn main() -> int {
   EXPECT_EQ(r.StdOut, "7 gadget 5 24 8\n");
   g.expectNoLeaks("ImplIsAWordWhereADeclarationStartsOnly");
 }
+
+// -- An assignment lets the value it replaces go after the store (#421)
+
+// An object's reference field is stored before the object it held is let
+// go of (#421): the `__deinit__` of that object, and of one that dies with
+// it, reach the field through another reference to its object and find
+// the new object there, then None.  A field assigned itself keeps it.
+TEST(Class, AnAssignedFieldsOldObjectGoesAfterTheStore) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+class Holder { r: Res?; s: shared Res?; }
+class Res {
+  h: shared mutable Holder;
+  id: int;
+  child: Res?;
+  fn __deinit__() {
+    match self.h.r {
+      x: Res { io::println(Str(self.id) + " sees " + Str(x.id)); }
+      None { io::println(Str(self.id) + " sees None"); }
+    }
+  }
+}
+fn main() -> int {
+  let h: shared mutable = Holder(None, None);
+  h.r = Res(h, 1, Res(h, 2, None));
+  h.r = Res(h, 3, None);
+  h.r = None;
+  h.s = Res(h, 4, None);
+  h.s = h.s;
+  io::println("kept " + Str(h.s != None));
+  h.s = None;
+  return 0;
+}
+)");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "1 sees 3\n"
+                      "2 sees 3\n"
+                      "3 sees None\n"
+                      "kept True\n"
+                      "4 sees None\n");
+  g.expectNoLeaks("AnAssignedFieldsOldObjectGoesAfterTheStore");
+}
+
+// A value held in memory that an assignment replaces leaves its place
+// before it is let go of (#421): the `__deinit__`s of the objects that die
+// with it reach the place through another reference to what holds it, and
+// find the new value there.  A buffer, an optional struct, a tuple, a
+// fixed-size array and an element of one in an object's field, a buffer in
+// a struct in one, assigned there and by the struct's method, and a List.
+TEST(Class, AReplacedValueInMemoryGoesAfterTheStore) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+import ::memory as mem;
+import ::collections as cl;
+struct Pair { a: Res?; b: Res?; }
+struct Bag { items: mem::Buffer<Res>; }
+impl Bag { fn reset() { self.items = mem::Buffer<Res>(); } }
+class Holder {
+  buf: mem::Buffer<Res>;
+  pair: Pair?;
+  t: (Res?, int);
+  arr: Res?[2];
+  grid: (Res?, int)[2];
+  bag: Bag;
+  list: cl::List<Res>;
+}
+impl Holder {
+  view fn show() -> Str {
+    pair = "-";
+    match self.pair {
+      p: Pair { pair = "pair"; }
+      None { }
+    }
+    return Str(self.buf.len()) + " " + pair + " " + Str(self.t.1) + " " +
+           Str(self.arr[0] != None) + " " + Str(self.grid[0].1) + " " +
+           Str(self.bag.items.len()) + " " + Str(self.list.len());
+  }
+}
+class Res {
+  h: shared mutable Holder;
+  id: int;
+  fn __deinit__() { io::println(Str(self.id) + " sees " + self.h.show()); }
+}
+fn buffer(h: shared mutable Holder, first: int, n: int) -> mem::Buffer<Res> {
+  b = mem::Buffer<Res>();
+  for i in 0..n {
+    match b.push(Res(h, first + i)) { _ { } }
+  }
+  return b;
+}
+fn main() -> int {
+  let h: shared mutable = Holder(mem::Buffer<Res>(), None, (None, 0),
+                                 [None, None], [(None, 0), (None, 0)],
+                                 Bag(mem::Buffer<Res>()), cl::List<Res>());
+  h.buf = buffer(h, 1, 2);
+  h.buf = buffer(h, 11, 1);
+  h.pair = Pair(Res(h, 3), None);
+  h.pair = None;
+  h.t = (Res(h, 4), 1);
+  h.t = (None, 9);
+  h.arr = [Res(h, 5), None];
+  h.arr = [None, None];
+  h.grid[0] = (Res(h, 6), 1);
+  h.grid[0] = (None, 9);
+  h.bag.items = buffer(h, 7, 1);
+  h.bag.items = buffer(h, 12, 1);
+  h.bag.reset();
+  h.list.push(Res(h, 8));
+  others = cl::List<Res>();
+  others.push(Res(h, 13));
+  h.list = move others;
+  h.buf = mem::Buffer<Res>();
+  h.list = cl::List<Res>();
+  return 0;
+}
+)");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "1 sees 1 - 0 False 0 0 0\n"
+                      "2 sees 1 - 0 False 0 0 0\n"
+                      "3 sees 1 - 0 False 0 0 0\n"
+                      "4 sees 1 - 9 False 0 0 0\n"
+                      "5 sees 1 - 9 False 0 0 0\n"
+                      "6 sees 1 - 9 False 9 0 0\n"
+                      "7 sees 1 - 9 False 9 1 0\n"
+                      "12 sees 1 - 9 False 9 0 0\n"
+                      "8 sees 1 - 9 False 9 0 1\n"
+                      "11 sees 0 - 9 False 9 0 1\n"
+                      "13 sees 0 - 9 False 9 0 0\n");
+  g.expectNoLeaks("AReplacedValueInMemoryGoesAfterTheStore");
+}
+
+// A function value's closure may hold anything: the one a field held goes
+// after the new function is stored, so the `__deinit__` of an object it
+// captured copies the new one from the field (#421).
+TEST(Class, AReplacedFunctionValueGoesAfterTheStore) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+class Holder { f: () -> int; }
+class Res {
+  h: shared mutable Holder;
+  id: int;
+  fn __deinit__() {
+    let g = self.h.f;
+    io::println(Str(self.id) + " goes, the field's function is a copy: " + Str(g == g));
+  }
+}
+fn zero() -> int => 0;
+fn make(h: shared mutable Holder) -> () -> int {
+  let r: shared = Res(h, 1);
+  return fn() -> int => r.id;
+}
+fn main() -> int {
+  let h: shared mutable = Holder(zero);
+  h.f = make(h);
+  io::println("set " + Str(h.f()));
+  h.f = zero;
+  io::println("after " + Str(h.f()));
+  return 0;
+}
+)");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "set 1\n"
+                      "1 goes, the field's function is a copy: True\n"
+                      "after 0\n");
+  g.expectNoLeaks("AReplacedFunctionValueGoesAfterTheStore");
+}
+
+// What an `inout` parameter names is its caller's storage, an object's
+// field here: a reference and a value held in memory assigned to it, an
+// element of an `inout` slice and a destructuring into `inout` parameters
+// store the new value before the old one goes (#421).
+TEST(Class, AnInoutNameOrADestructuringStoresBeforeLettingGo) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+import ::memory as mem;
+class Holder {
+  r: Res?;
+  items: mem::Buffer<Res>;
+  grid: (Res?, int)[2];
+  t: (Res?, int);
+}
+impl Holder {
+  view fn show() -> Str {
+    r = "-";
+    match self.r {
+      x: Res { r = Str(x.id); }
+      None { }
+    }
+    return r + " " + Str(self.items.len()) + " " + Str(self.grid[0].1) + " " +
+           Str(self.t.1);
+  }
+}
+class Res {
+  h: shared mutable Holder;
+  id: int;
+  child: Res?;
+  fn __deinit__() { io::println(Str(self.id) + " sees " + self.h.show()); }
+}
+fn replace(slot: inout Res?, h: shared mutable Holder) { slot = Res(h, 3, None); }
+fn reset(b: inout mem::Buffer<Res>, h: shared mutable Holder) {
+  fresh = mem::Buffer<Res>();
+  match fresh.push(Res(h, 21, None)) { _ { } }
+  b = move fresh;
+}
+fn set(xs: inout (Res?, int)[]) { xs[0] = (None, 9); }
+fn split(slot: inout (Res?, int)) -> int {
+  none: Res? = None;
+  k = 0;
+  slot, k = ((move none, 9), 3);
+  return k;
+}
+fn swapIn(slot: inout Res?, h: shared mutable Holder) -> int {
+  k = 0;
+  slot, k = (Res(h, 4, None), 5);
+  return k;
+}
+fn main() -> int {
+  let h: shared mutable = Holder(None, mem::Buffer<Res>(), [(None, 0), (None, 0)],
+                                 (None, 0));
+  h.r = Res(h, 1, Res(h, 2, None));
+  replace(h.r, h);
+  match h.items.push(Res(h, 5, None)) { _ { } }
+  reset(h.items, h);
+  h.grid[0] = (Res(h, 6, None), 1);
+  set(h.grid);
+  h.t = (Res(h, 7, None), 1);
+  io::println("k " + Str(split(h.t)));
+  io::println("k " + Str(swapIn(h.r, h)));
+  h.r = None;
+  h.items = mem::Buffer<Res>();
+  return 0;
+}
+)");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "1 sees 3 0 0 0\n"
+                      "2 sees 3 0 0 0\n"
+                      "5 sees 3 1 0 0\n"
+                      "6 sees 3 1 9 0\n"
+                      "7 sees 3 1 9 9\n"
+                      "k 3\n"
+                      "3 sees 4 1 9 9\n"
+                      "k 5\n"
+                      "4 sees - 1 9 9\n"
+                      "21 sees - 0 9 9\n");
+  g.expectNoLeaks("AnInoutNameOrADestructuringStoresBeforeLettingGo");
+}
+
+// An `inout` local names an object's field, a reference or a value held in
+// memory, directly or as a `-> inout` method's result: an assignment to it
+// stores the new value before the old one goes (#421).
+TEST(Class, AnInoutLocalOrResultStoresBeforeLettingGo) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+import ::memory as mem;
+class Holder {
+  r: Res?;
+  items: mem::Buffer<Res>;
+}
+impl Holder {
+  fn slot() -> inout Res? { return self.r; }
+  fn bag() -> inout mem::Buffer<Res> { return self.items; }
+  view fn show() -> Str {
+    r = "-";
+    match self.r {
+      x: Res { r = Str(x.id); }
+      None { }
+    }
+    return r + " " + Str(self.items.len());
+  }
+}
+class Res {
+  h: shared mutable Holder;
+  id: int;
+  fn __deinit__() { io::println(Str(self.id) + " sees " + self.h.show()); }
+}
+fn two(h: shared mutable Holder, id: int) -> mem::Buffer<Res> {
+  b = mem::Buffer<Res>();
+  match b.push(Res(h, id)) { _ { } }
+  match b.push(Res(h, id + 1)) { _ { } }
+  return b;
+}
+fn main() -> int {
+  let h: shared mutable = Holder(None, mem::Buffer<Res>());
+  let o = h;
+  h.r = Res(h, 1);
+  x: inout = h.r;
+  x = Res(o, 2);
+  b: inout = h.items;
+  b = two(o, 10);
+  b = two(o, 20);
+  y: inout = h.slot();
+  y = Res(o, 3);
+  z: inout = h.bag();
+  z = two(o, 30);
+  io::println("end");
+  o.r = None;
+  o.items = mem::Buffer<Res>();
+  return 0;
+}
+)");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "1 sees 2 0\n"
+                      "10 sees 2 2\n"
+                      "11 sees 2 2\n"
+                      "2 sees 3 2\n"
+                      "20 sees 3 2\n"
+                      "21 sees 3 2\n"
+                      "end\n"
+                      "3 sees - 2\n"
+                      "30 sees - 0\n"
+                      "31 sees - 0\n");
+  g.expectNoLeaks("AnInoutLocalOrResultStoresBeforeLettingGo");
+}
+
+// An assignment to an `inout` name narrows the name's type to the value's
+// class, a final one without a `__deinit__` here, in a branch not taken
+// too.  The storage it names still holds whatever object of the declared
+// type was put there, a `Res` here, put back by the `__deinit__` the first
+// store ran: the next store goes before that object does (#421).
+TEST(Class, AnInoutNameStoresByTheTypeItIsDeclaredWith) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+class Plain { id: int; }
+final class Leaf extn Plain;
+class Res extn Plain {
+  h: shared mutable Holder;
+  next: int;
+  fn __deinit__() {
+    io::println(Str(self.id) + " sees " + Str(self.h.r.id));
+    if self.next > 0 {
+      self.h.r = Res(self.next, self.h, 0);
+    }
+  }
+}
+impl Res {
+  fn __init__(id: int, h: shared mutable Holder, next: int) {
+    __super__(id);
+    self.h = h;
+    self.next = next;
+  }
+}
+class Holder {
+  r: Plain;
+  fn slot() -> inout Plain { return self.r; }
+}
+fn set(r: inout Plain, reset: bool, id: int) {
+  if reset {
+    r = Leaf(0);
+  }
+  r = Leaf(id);
+}
+fn twice(r: inout Plain) {
+  r = Leaf(12);
+  r = Leaf(13);
+}
+fn main() -> int {
+  let h: shared mutable = Holder(Plain(0));
+  h.r = Res(1, h, 0);
+  set(h.r, False, 2);
+  h.r = Res(10, h, 11);
+  twice(h.r);
+  h.r = Res(20, h, 21);
+  x: inout = h.r;
+  x = Leaf(22);
+  x = Leaf(23);
+  h.r = Res(30, h, 31);
+  y: inout = h.slot();
+  y = Leaf(32);
+  y = Leaf(33);
+  io::println("end " + Str(h.r.id));
+  return 0;
+}
+)");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "1 sees 2\n"
+                      "10 sees 12\n"
+                      "11 sees 13\n"
+                      "20 sees 22\n"
+                      "21 sees 23\n"
+                      "30 sees 32\n"
+                      "31 sees 33\n"
+                      "end 33\n");
+  g.expectNoLeaks("AnInoutNameStoresByTheTypeItIsDeclaredWith");
+}
+
+// A tuple of a subclass is assigned to a place of a tuple of its base: the
+// value replaced is of the place's type, whose release may run a
+// `__deinit__` where the new value's may not.  An object's field, an
+// `inout` parameter, a destructuring into one, a struct's field in an
+// object, an element of an object's array and an optional element: each
+// stores the new tuple before the old one goes (#421).
+TEST(Class, ATupleOfASubclassStoresBeforeThePlacesValueGoes) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+class Plain { id: int; }
+final class Leaf extn Plain;
+class Res extn Plain {
+  h: shared mutable Holder;
+  fn __deinit__() {
+    io::println(Str(self.id) + " sees " + Str(self.h.t.0.id) + " " +
+                Str(self.h.s.t.0.id) + " " + Str(self.h.ts[0].0.id) + " " +
+                idOf(self.h.o.0));
+  }
+}
+impl Res {
+  fn __init__(id: int, h: shared mutable Holder) {
+    __super__(id);
+    self.h = h;
+  }
+}
+struct S { t: (Plain, int); }
+class Holder {
+  t: (Plain, int);
+  s: S;
+  ts: (Plain, int)[1];
+  o: (Plain?, int);
+}
+fn idOf(p: view Plain?) -> Str {
+  match p {
+    x: Plain { return Str(x.id); }
+    None { return "-"; }
+  }
+}
+fn viaInout(t: inout (Plain, int)) { t = (Leaf(11), 0); }
+fn viaDestructure(t: inout (Plain, int)) -> int {
+  t, n = ((Leaf(21), 0), 1);
+  return n;
+}
+fn mk(id: int) -> (Leaf, int) { return (Leaf(id), 0); }
+fn main() -> int {
+  let h: shared mutable = Holder((Plain(0), 0), S((Plain(0), 0)),
+                                 [(Plain(0), 0)], (None, 0));
+  h.t = (Res(1, h), 0);
+  h.t = (Leaf(2), 0);
+  h.t = (Res(10, h), 0);
+  viaInout(h.t);
+  h.t = (Res(20, h), 0);
+  io::println("n " + Str(viaDestructure(h.t)));
+  h.s.t = (Res(30, h), 0);
+  h.s.t = (Leaf(31), 0);
+  h.ts[0] = (Res(40, h), 0);
+  h.ts[0] = mk(41);
+  h.o = (Res(50, h), 0);
+  h.o = (Leaf(51), 0);
+  io::println("end");
+  return 0;
+}
+)");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "1 sees 2 0 0 -\n"
+                      "10 sees 11 0 0 -\n"
+                      "20 sees 21 0 0 -\n"
+                      "n 1\n"
+                      "30 sees 21 31 0 -\n"
+                      "40 sees 21 31 41 -\n"
+                      "50 sees 21 31 41 51\n"
+                      "end\n");
+  g.expectNoLeaks("ATupleOfASubclassStoresBeforeThePlacesValueGoes");
+}
+
+// An `inout` arm's binding goes back to the subject's place before what
+// the place held goes (#421): an object's reference field, an optional
+// struct, an enum's variant and a result's success, each replaced through
+// another reference while the arm ran.
+TEST(Class, AnInoutArmsWriteBackStoresBeforeLettingGo) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+struct Oops { code: int; }
+impl Raisable for Oops { view fn message() -> Str => "oops"; }
+struct Pair { a: Res?; n: int; }
+enum Slot { Empty, Full(r: Res?, n: int) }
+class Holder {
+  r: Res?;
+  p: Pair?;
+  s: Slot;
+  res: Pair ! Oops;
+}
+impl Holder {
+  view fn show() -> Str {
+    r = "-";
+    match self.r {
+      x: Res { r = Str(x.id); }
+      None { }
+    }
+    p = "-";
+    match self.p {
+      q: Pair { p = Str(q.n); }
+      None { }
+    }
+    s = "-";
+    match self.s {
+      f: Full { s = Str(f.n); }
+      _ { }
+    }
+    res = "-";
+    match self.res {
+      v: Pair { res = Str(v.n); }
+      ! e: Oops { }
+    }
+    return r + " " + p + " " + s + " " + res;
+  }
+}
+class Res {
+  h: shared mutable Holder;
+  id: int;
+  child: Res?;
+  fn __deinit__() { io::println(Str(self.id) + " sees " + self.h.show()); }
+}
+fn main() -> int {
+  let h: shared mutable = Holder(None, Pair(None, 1), Slot::Full(None, 1), Pair(None, 1));
+  h.r = Res(h, 1, None);
+  let other = h;
+  match h.r {
+    n: inout Res {
+      other.r = Res(other, 2, Res(other, 3, None));
+      n.id = 10;
+    }
+    None { }
+  }
+  match h.p {
+    q: inout Pair {
+      other.p = Pair(Res(other, 4, None), 2);
+      q.n = 20;
+    }
+    None { }
+  }
+  match h.s {
+    f: inout Full {
+      other.s = Slot::Full(Res(other, 5, None), 2);
+      f.n = 30;
+    }
+    _ { }
+  }
+  match h.res {
+    v: inout Pair {
+      other.res = Pair(Res(other, 6, None), 2);
+      v.n = 40;
+    }
+    ! e: Oops { }
+  }
+  h.r = None;
+  return 0;
+}
+)");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "2 sees 10 1 1 1\n"
+                      "3 sees 10 1 1 1\n"
+                      "4 sees 10 20 1 1\n"
+                      "5 sees 10 20 30 1\n"
+                      "6 sees 10 20 30 40\n"
+                      "10 sees - 20 30 40\n");
+  g.expectNoLeaks("AnInoutArmsWriteBackStoresBeforeLettingGo");
+}
+
+// A `__deinit__` that assigns the place its object is leaving finds the new
+// value there, None or an empty buffer, and what it stores stays: the
+// object, or the buffer, is not let go of a second time (#421).
+TEST(Class, ADeinitThatAssignsThePlaceItsObjectLeavesKeepsTheValue) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+import ::memory as mem;
+class Holder {
+  r: Res?;
+  items: mem::Buffer<Res>;
+}
+class Res {
+  h: shared mutable Holder;
+  id: int;
+  fn __deinit__() {
+    io::println("deinit " + Str(self.id));
+    if self.id == 1 {
+      self.h.r = Res(self.h, 2);
+    }
+    if self.id == 3 {
+      self.h.items = mem::Buffer<Res>();
+      match self.h.items.push(Res(self.h, 4)) { _ { } }
+    }
+  }
+}
+fn main() -> int {
+  let h: shared mutable = Holder(None, mem::Buffer<Res>());
+  h.r = Res(h, 1);
+  h.r = None;
+  io::println("holds " + Str(h.r != None));
+  h.r = None;
+  match h.items.push(Res(h, 3)) { _ { } }
+  h.items = mem::Buffer<Res>();
+  io::println("items " + Str(h.items.len()));
+  h.items = mem::Buffer<Res>();
+  return 0;
+}
+)");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "deinit 1\n"
+                      "holds True\n"
+                      "deinit 2\n"
+                      "deinit 3\n"
+                      "items 1\n"
+                      "deinit 4\n");
+  g.expectNoLeaks("ADeinitThatAssignsThePlaceItsObjectLeavesKeepsTheValue");
+}

@@ -2823,6 +2823,73 @@ TEST(Lowering, AnInitsFirstAssignmentOfAFieldReleasesNoOldValue) {
   EXPECT_NE(kid.find("field.load %self.12, Kid.s\n"), std::string::npos) << kid;
 }
 
+// The value an assignment replaces goes after the store where letting go of
+// it may run a `__deinit__`, an object's that dies with it (through a
+// buffer too), which may reach the place through another reference: an
+// object's field, what an `inout` name names (#421).  Where none may run
+// (an object of a class no other module may derive from runs only those
+// this one knows of), and in a variable's own storage, which no other code
+// reaches, it goes first, where it is, as it did.
+TEST(Lowering, AReplacedValueGoesAfterTheStoreWhereADeinitMayReachIt) {
+  const char *src = R"(
+    import ::memory as mem;
+    final class Plain { n: int; }
+    final class Res { n: int; fn __deinit__() { } }
+    class Open { n: int; }
+    class H {
+      p: Plain?;
+      r: Res?;
+      o: Open?;
+      ps: mem::Buffer<Plain>;
+      rs: mem::Buffer<Res>;
+    }
+    fn put(slot: inout Res?, other: inout Plain?) {
+      slot = Res(4);
+      other = Plain(4);
+    }
+    fn main() -> int {
+      let h: shared mutable = H(None, None, None, mem::Buffer<Plain>(),
+                                mem::Buffer<Res>());
+      h.p = Plain(1);
+      h.r = Res(1);
+      h.o = Open(1);
+      h.ps = mem::Buffer<Plain>();
+      h.rs = mem::Buffer<Res>();
+      t = (Res(2), 1);
+      t = (Res(3), 2);
+      put(h.r, h.p);
+      return 0;
+    }
+  )";
+  // Whether the field @p f is stored before its old value is released.
+  auto storesFirst = [](const std::string &m, const std::string &f) {
+    const size_t load = m.find(", H." + f + "\n");
+    return m.find(", H." + f + ", ", load) < m.find("release %old.", load);
+  };
+  for (lowering::World world :
+       {lowering::World::Open, lowering::World::Closed}) {
+    auto l = lower(src, "", lowering::Copies::Shared, world);
+    ASSERT_TRUE(l.Ok) << l.Error;
+    const std::string m = function(l.Text, "main");
+    EXPECT_FALSE(storesFirst(m, "p")) << m;
+    EXPECT_TRUE(storesFirst(m, "r")) << m;
+    EXPECT_EQ(storesFirst(m, "o"), world == lowering::World::Open) << m;
+    // Only the buffer of objects that run one is set aside, not the one of
+    // `Plain`s, nor the local tuple.
+    EXPECT_EQ(count(m, " = local.addr %mem.old."), 1u) << m;
+    EXPECT_LT(m.find(", H.rs\n"), m.find(" = local.addr %mem.old.")) << m;
+    // Through an `inout` name: the `Res` after the store, the `Plain`
+    // before it.
+    const std::string put = function(l.Text, "put");
+    const size_t second = put.find("call @Plain(");
+    EXPECT_LT(put.find("ptr.store %slot."), put.find("release %old.box."))
+        << put;
+    EXPECT_LT(put.find("release %old.box.", second),
+              put.find("ptr.store %other.", second))
+        << put;
+  }
+}
+
 TEST(Lowering, CallRootedFieldReadRetainsTheFieldAndReleasesTheReceiver) {
   auto l = lower(R"(
     class H { s: shared Str; }

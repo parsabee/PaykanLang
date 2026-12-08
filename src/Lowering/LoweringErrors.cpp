@@ -674,7 +674,8 @@ Val ModuleLowering::emitResultMatch(ast::MatchStmt *node) {
         CurrentScope->declare(name, local, bindTy);
         if (slot)
           CurrentScope->WriteBacks.push_back(
-              {arm, *slot, local, subjTy, bindTy, 0, Val(), std::move(back)});
+              {arm, *slot, local, subjTy, bindTy, 0, Val(), std::move(back),
+               placeMayBeReached(node->getSubject())});
         emitArmBody(arm);
       } else {
         // One case: its payload's field.
@@ -692,7 +693,8 @@ Val ModuleLowering::emitResultMatch(ast::MatchStmt *node) {
           takeFromMatchSlot(arm, own, from, bindTy);
           CurrentScope->declare(name, local, bindTy);
           if (arm->getMode() == ast::ParamMode::Inout && place)
-            bindInoutArm(arm, local, *place, subjTy, bindTy,
+            bindInoutArm(arm, local, *place,
+                         placeMayBeReached(node->getSubject()), subjTy, bindTy,
                          variantPayloadOffset(et, static_cast<size_t>(t)),
                          Val::i64(t));
         } else {
@@ -713,7 +715,8 @@ Val ModuleLowering::emitResultMatch(ast::MatchStmt *node) {
           }
           CurrentScope->declare(name, local, bindTy);
           if (arm->getMode() == ast::ParamMode::Inout && place)
-            bindInoutArm(arm, local, *place, subjTy, bindTy,
+            bindInoutArm(arm, local, *place,
+                         placeMayBeReached(node->getSubject()), subjTy, bindTy,
                          variantPayloadOffset(et, static_cast<size_t>(t)),
                          Val::i64(t));
         }

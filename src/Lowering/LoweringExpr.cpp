@@ -2333,7 +2333,9 @@ Val ModuleLowering::visitSubscriptAssignStmt(ast::SubscriptAssignStmt *node) {
     return Val();
   ast::Type *elemTy = ft ? ft->getElementType() : st->getElementType();
   if (ast::isMemType(elemTy)) {
-    emitMemAssign(addr, node->getValue());
+    // A slice views storage that is another's.
+    emitMemAssign(addr, elemTy, node->getValue(),
+                  !ft || placeMayBeReached(node->getArray()));
   } else if (ast::isCountedRef(elemTy)) {
     // The new reference is taken before the old one goes (`xs[0] =
     // xs[0];`).
@@ -2419,11 +2421,14 @@ Val ModuleLowering::visitDestructureStmt(ast::DestructureStmt *node) {
                     ? B.load(local, name + ".addr")
                     : B.localAddr(local, name + ".addr");
       emitMemRetain(at, elemTy);
-      const Val old = emitMemSetAside(dst, elemTy);
+      // The value replaced is of the variable's type, which may be wider
+      // than the element's (emitMemAssign).
+      ast::Type *placeTy = variablePlaceType(name, elemTy);
+      const Val old = emitMemSetAside(dst, placeTy, variableMayBeReached(name));
       B.memCopy(dst, at, Val::i64(size));
       emitMemMovedOut(at, elemTy);
       if (old)
-        emitMemRelease(old, elemTy);
+        emitMemRelease(old, placeTy);
       continue;
     }
 

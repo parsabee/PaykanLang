@@ -517,7 +517,8 @@ Val ModuleLowering::emitMemOptionalMatch(ast::MatchStmt *node) {
     takeFromMatchSlot(valueArm, own, from, bindTy);
     CurrentScope->declare(name, local, bindTy);
     if (valueArm->getMode() == ast::ParamMode::Inout && place)
-      bindInoutArm(valueArm, local, *place, subjTy, bindTy, off,
+      bindInoutArm(valueArm, local, *place,
+                   placeMayBeReached(node->getSubject()), subjTy, bindTy, off,
                    off ? Val::boolean(true) : Val());
     emitArmBody(valueArm);
   } else {

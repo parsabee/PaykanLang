@@ -195,7 +195,8 @@ Val ModuleLowering::emitPayloadEnumMatch(ast::MatchStmt *node) {
       takeFromMatchSlot(arm, own, from, payload);
       CurrentScope->declare(name, local, payload);
       if (arm->getMode() == ast::ParamMode::Inout && place)
-        bindInoutArm(arm, local, *place, et, payload, off, Val::i64(idx));
+        bindInoutArm(arm, local, *place, placeMayBeReached(node->getSubject()),
+                     et, payload, off, Val::i64(idx));
       emitArmBody(arm);
     }
     B.leave();

@@ -918,6 +918,19 @@ samples/concurrency/README.md.
 
 ### Fixed
 
+- An assignment let go of the value it replaced before it stored the new one: an object's
+  reference field released the old object first, and a value held in memory (a buffer, a
+  struct, a tuple, an array, an optional, a function value) was released where it was, in
+  an object's field, through an `inout` parameter, a slice, a destructuring and an `inout`
+  arm's write-back. A `__deinit__` run by that release, which reached the place through
+  another reference to what held it, found the freed value there: it read freed memory,
+  and the program crashed, stopped with a false panic or printed what it found, and a
+  `__deinit__` that assigned the place let the old value go a second time (`an object was
+  kept by its '__deinit__': -1 reference(s) to it remain`). The new value is stored first
+  and the old one goes after, wherever its release may run a `__deinit__` and other code
+  may reach the place (docs/language/05-classes.md). `HashMap.clear`, `HashSet.clear`,
+  `LinkedList.clear` and the `clear` of `Stack` and `Queue` set the count to 0 before the
+  elements go, so a `__deinit__` they run finds the container empty (#421).
 - A `match` on a result in a generic function whose type-parameter arm is given an
   optional (`v: T` with `T` = `Str?`, on a `T ! E`) was rejected: `'Str' is not an error of
   'Str? ! Status'`. The arm takes the success whole, `Str?`, as a type-parameter arm does

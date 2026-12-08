@@ -1029,12 +1029,20 @@ CodeGen enforced, now in one place.
   over such a value (and an `inout` arm's write-back) first `mem.copy`s the
   old value to a slot of its own, stores the new one, and releases the slot
   last: the `__deinit__` it runs may reach the storage, and finds the new
-  value there.  A `match` whose arms only look at such a value keeps the
-  temporaries its subject was read from until it ends: they are released
-  with the match's scope, after the subject's slot, on every way out (the
-  ones made in the match's own block; a conditional subject's branch
-  releases its own).  No runtime function releases such a value by a
-  `PaykanType`: Sema refuses a `mem::Buffer` of them.
+  value there.  So does one over any value held in memory whose release
+  may run a `__deinit__` (an object's that dies with it: of a class that
+  declares one, or may, a class another module can derive from, or a
+  closure's), where that code may reach the storage: anything but a
+  variable that holds its value, a part of one, and the value a struct's
+  `__init__` makes (#421).  The place's type decides, not the new
+  value's, which may be narrower (a tuple of a subclass in a tuple of its
+  base); so does an `inout` name's declared type, which an assignment to
+  it never narrows.  A `match` whose arms only look at such a value keeps
+  the temporaries its subject was read from until it ends: they are
+  released with the match's scope, after the subject's slot, on every way
+  out (the ones made in the match's own block; a conditional subject's
+  branch releases its own).  No runtime function releases such a value by
+  a `PaykanType`: Sema refuses a `mem::Buffer` of them.
 * **Enums** (docs/language/07-enums.md) whose variants have no fields are
   `i64`, the variant's index.  A tagged union, an enum with fields, is
   held in `mem` as the tuple of its tag (`i64`) and each variant's fields,
@@ -1093,12 +1101,15 @@ CodeGen enforced, now in one place.
   type descriptor of a function value (not of its optional) names its code
   word, never 0 in a value, as the word that tells storage never set.
 * **Fields** own their box; `field.store` is preceded by a retain-or-steal
-  of the new value and the old value is released (null-checked).  An
-  `__init__`'s leading assignments that give a field of its class's body
-  its first value release none, nor `weak.release` one: `new` zeroed the
-  object, `__super__(...)` assigns only the superclass's fields, and
-  nothing else reaches the object's fields while `self` is only the place
-  they are assigned in (docs/language/05-classes.md, "Every field before
+  of the new value and the old value is released (null-checked), after the
+  store when that release may run a `__deinit__`, which may reach the
+  field and finds the new value there (#421); so is the box an `inout`
+  name or an `inout` arm's write-back replaces.  An `__init__`'s leading
+  assignments that give a field of its class's body its first value
+  release none, nor `weak.release` one: `new` zeroed the object,
+  `__super__(...)` assigns only the superclass's fields, and nothing else
+  reaches the object's fields while `self` is only the place they are
+  assigned in (docs/language/05-classes.md, "Every field before
   `self`"), or while the values assigned are variables or `None`.  Every
   assignment of the default `__init__` is one.
 * **Weak references** (docs/language/16-memory.md): a `weak` local is

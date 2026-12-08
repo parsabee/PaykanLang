@@ -245,6 +245,7 @@ void ModuleLowering::Scope::declareInout(const std::string &name,
                                          ast::Type *astTy) {
   Locals[name] = local;
   InoutVars[name] = pointee;
+  InoutPlaceTypes[name] = astTy;
   if (astTy)
     ASTTypeMap[name] = astTy;
 }
@@ -255,6 +256,15 @@ pir::Type ModuleLowering::Scope::inoutType(const std::string &name) const {
     return it == InoutVars.end() ? Type::Void : it->second;
   }
   return Parent ? Parent->inoutType(name) : Type::Void;
+}
+
+ast::Type *
+ModuleLowering::Scope::inoutPlaceType(const std::string &name) const {
+  if (Locals.count(name)) {
+    auto it = InoutPlaceTypes.find(name);
+    return it == InoutPlaceTypes.end() ? nullptr : it->second;
+  }
+  return Parent ? Parent->inoutPlaceType(name) : nullptr;
 }
 
 Type ModuleLowering::paramPIRType(ast::Type *ty, ast::ParamMode mode) {
@@ -408,9 +418,21 @@ bool ModuleLowering::isWeakFieldAccess(const ast::Expr *e) const {
 void ModuleLowering::storeVarBox(const std::string &name, const Val &newBox) {
   pir::LocalId local = CurrentScope->lookup(name);
   if (CurrentScope->inoutType(name) == Type::Box) {
+    // What the name is for is the caller's storage, an object's field
+    // perhaps: a `__deinit__` the release runs may reach it, and finds the
+    // new box there (releaseAfterStore).  The type the name is declared
+    // with decides: an assignment narrows its type to the value's class
+    // (visitAssignStmt), in a branch not taken too, but the storage holds
+    // whatever object of the declared type was put there.
     Val addr = B.load(local, name + ".addr");
-    emitRelease(B.ptrLoad(addr, Type::Box, "old.box"));
+    Val old = B.ptrLoad(addr, Type::Box, "old.box");
+    const bool after = releaseAfterStore(CurrentScope->inoutPlaceType(name),
+                                         variableMayBeReached(name));
+    if (!after)
+      emitRelease(old);
     B.ptrStore(addr, newBox);
+    if (after)
+      emitRelease(old);
     return;
   }
   emitRelease(B.load(local, "old.box"));
@@ -730,8 +752,9 @@ bool ModuleLowering::emitMemMatchSubject(ast::MatchStmt *node, const Val &dst,
 
 void ModuleLowering::bindInoutArm(const ast::MatchArm *arm,
                                   pir::LocalId binding, pir::LocalId place,
-                                  ast::Type *placeTy, ast::Type *bindTy,
-                                  int64_t offset, const Val &header) {
+                                  bool reached, ast::Type *placeTy,
+                                  ast::Type *bindTy, int64_t offset,
+                                  const Val &header) {
   // A binding that is written back is the value while the arm uses it: a
   // struct with a `__deinit__` in it is the binding's then, as the place
   // has it (the bytes are the place's own, the references the binding
@@ -746,7 +769,7 @@ void ModuleLowering::bindInoutArm(const ast::MatchArm *arm,
     emitMemMovedOut(part, bindTy);
   }
   CurrentScope->WriteBacks.push_back(
-      {arm, place, binding, placeTy, bindTy, offset, header});
+      {arm, place, binding, placeTy, bindTy, offset, header, {}, reached});
 }
 
 void ModuleLowering::emitArmBody(const ast::MatchArm *arm) {
@@ -784,8 +807,13 @@ void ModuleLowering::emitWriteBack(const Scope::WriteBack &wb) {
     // before the old one goes, which may be the same).
     Val box = B.load(wb.Binding, "arm.box");
     emitRetain(box, /*lend=*/false, wb.BindTy);
-    emitRelease(B.ptrLoad(place, Type::Box, "old.box"));
+    Val old = B.ptrLoad(place, Type::Box, "old.box");
+    const bool after = releaseAfterStore(wb.PlaceTy, wb.Reached);
+    if (!after)
+      emitRelease(old);
     B.ptrStore(place, box);
+    if (after)
+      emitRelease(old);
     return;
   }
   // A value held in memory: the whole value is built around the binding,
@@ -806,7 +834,7 @@ void ModuleLowering::emitWriteBack(const Scope::WriteBack &wb) {
     } else {
       B.ptrStore(at, B.load(wb.Binding, "arm.value"));
     }
-    const Val old = emitMemSetAside(place, wb.PlaceTy);
+    const Val old = emitMemSetAside(place, wb.PlaceTy, wb.Reached);
     B.memCopy(place, value, Val::i64(l.Size));
     if (old)
       emitMemRelease(old, wb.PlaceTy);
@@ -835,7 +863,7 @@ void ModuleLowering::emitWriteBack(const Scope::WriteBack &wb) {
       }
       B.leave();
     }
-    const Val old = emitMemSetAside(place, wb.PlaceTy);
+    const Val old = emitMemSetAside(place, wb.PlaceTy, wb.Reached);
     B.memCopy(place, value, Val::i64(l.Size));
     // The value is the place's again (as below).
     emitMemMovedOut(bound, wb.BindTy);
@@ -855,7 +883,7 @@ void ModuleLowering::emitWriteBack(const Scope::WriteBack &wb) {
     part = at;
   }
   emitMemRetain(part, wb.BindTy);
-  const Val old = emitMemSetAside(place, wb.PlaceTy);
+  const Val old = emitMemSetAside(place, wb.PlaceTy, wb.Reached);
   B.memCopy(place, value, Val::i64(l.Size));
   // The value is the place's again (bindInoutArm).
   emitMemMovedOut(B.localAddr(wb.Binding, "arm.addr"), wb.BindTy);
