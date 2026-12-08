@@ -215,6 +215,13 @@ void Sema::error(ast::SourceLocation loc, const std::string &msg) {
     std::string key = Diags.getSourceName() + '\0' +
                       std::to_string(loc.getLineStart()) + ":" +
                       std::to_string(loc.getColumnStart()) + ":" + shown;
+    // (Each part of a requirement a block resolves is a place of its own.)
+    if (ResolvingRequirement)
+      key.append(1, '\0')
+          .append(std::to_string(ResolvingRequirement->PartLoc.getLineStart()))
+          .append(1, ':')
+          .append(
+              std::to_string(ResolvingRequirement->PartLoc.getColumnStart()));
     for (const InstantiationFrame &f : InstantiationStack)
       key.append(1, '\0')
           .append(f.Name)
@@ -232,15 +239,28 @@ void Sema::error(ast::SourceLocation loc, const std::string &msg) {
   // (clones keep their locations); say which instantiation was being checked
   // and where it was requested, innermost first, like a C++ compiler.  A
   // request in another module's template is shown in that module's file.
-  if (InstantiationStack.empty())
+  // An error in a requirement resolved for a block is the block's: say which
+  // part of which requirement, where it is written, in its place among them.
+  const BlockRequirement *req =
+      ResolvingRequirement &&
+              ResolvingRequirement->Depth <= InstantiationStack.size()
+          ? ResolvingRequirement
+          : nullptr;
+  if (InstantiationStack.empty() && !req)
     return;
   const std::string file = Diags.getSourceName();
   const std::vector<std::string> *lines = Diags.getSourceLines();
-  for (auto it = InstantiationStack.rbegin(); it != InstantiationStack.rend();
-       ++it) {
-    Diags.setSourceInfo(it->File, it->Lines);
-    Diags.note(it->RequestLoc, "in instantiation of '" + displayName(it->Name) +
-                                   "' requested here");
+  for (size_t i = InstantiationStack.size();; --i) {
+    if (req && i == req->Depth) {
+      Diags.setSourceInfo(req->File, req->Lines);
+      Diags.note(req->PartLoc, "in " + displayName(req->Part));
+    }
+    if (i == 0)
+      break;
+    const InstantiationFrame &f = InstantiationStack[i - 1];
+    Diags.setSourceInfo(f.File, f.Lines);
+    Diags.note(f.RequestLoc, "in instantiation of '" + displayName(f.Name) +
+                                 "' requested here");
   }
   Diags.setSourceInfo(file, lines);
 }

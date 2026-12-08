@@ -98,6 +98,63 @@ TEST(Traits, BoundedGenericsRun) {
   guard.expectNoLeaks("traits");
 }
 
+// A requirement that names `Self` or a trait's parameter in a template
+// whose parameter is bounded, or in a cell, is each implementation's: these
+// run, called on the class and through bounds.
+TEST(Traits, RequirementsNamingSelfOrAParameterRun) {
+  LeakGuard guard;
+  auto r = compileAndRun(R"pkn(import ::io;
+    import ::collections as cl;
+    class Other<W is Copyable> { w: W; }
+    trait Conv<Q> { view fn cv(o: view Other<Q>) -> int; }
+    trait Index<K> { view fn table() -> cl::HashMap<K, int>; }
+    trait Keyed { view fn peers() -> cl::HashSet<Self>; }
+    trait Cell<Q> { view fn get(o: atomic Q) -> int; }
+    class Key {
+      n: int;
+      view fn equals(other: Obj) -> bool {
+        match other { k: Key { return k.n == self.n; } _ { return False; } }
+      }
+    }
+    impl Hashable for Key { view fn hash() -> int { return self.n; } }
+    impl Conv<int> for Key {
+      view fn cv(o: view Other<int>) -> int { return o.w + self.n; }
+    }
+    impl Index<int> for Key {
+      view fn table() -> cl::HashMap<int, int> {
+        m = cl::HashMap<int, int>();
+        m.put(self.n, 10);
+        return m;
+      }
+    }
+    impl Keyed for Key {
+      view fn peers() -> cl::HashSet<Key> {
+        s = cl::HashSet<Key>();
+        s.add(Key(1));
+        s.add(Key(2));
+        s.add(Key(1));
+        return s;
+      }
+    }
+    impl Cell<int> for Key {
+      view fn get(o: atomic int) -> int { return o + 1; }
+    }
+    fn through<T is Conv<int> & Keyed>(t: view T) -> Str {
+      return Str(t.cv(Other<int>(5))) + "/" + Str(t.peers().len());
+    }
+    fn main() -> int {
+      k = Key(2);
+      io::println(Str(k.cv(Other<int>(5))) + " " + Str(k.table().getOr(2, 0)) +
+                  " " + Str(k.peers().len()) + " " + Str(k.get(3)) + " " +
+                  through(k));
+      return 0;
+    }
+  )pkn");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "7 10 2 4 7/2\n");
+  guard.expectNoLeaks("trait requirements");
+}
+
 // A template of another module bounded by `Showable` takes the importer's
 // class, whose `toString` override it calls.
 TEST(Traits, ShowBoundAcrossModules) {

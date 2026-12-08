@@ -353,9 +353,12 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// a temporary.
   ast::Qualifier qualifierOf(const ast::Expr *e);
   /// Whether @p q may qualify a value of type @p inner (an error names why
-  /// not).
+  /// not).  @p isValue says @p inner is a value whatever it holds, which
+  /// ast::isRefType cannot tell of a type not resolved yet: the optional of
+  /// an instance of a generic struct or enum in a bound's type argument or
+  /// a requirement (checkBoundArgument).
   bool checkQualifierApplies(ast::Qualifier q, ast::Type *inner,
-                             ast::SourceLocation loc);
+                             ast::SourceLocation loc, bool isValue = false);
   /// A reference @p src stored into an owning slot of qualifier @p dst (a
   /// variable, field, element, by-value parameter or result): the
   /// conversion rules, what a unique value becomes there (Materialize),
@@ -1361,6 +1364,10 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
     TypeArgument, // `List<shared Node>`
     Element,      // `(int, shared Node)`, `shared Node[4]`, `shared Node[]`
     FunctionPart, // `(shared Node) -> shared mutable Node`
+    // No part: a whole place's type, a trait requirement's parameter or
+    // result, as checkBoundArgument looks at it (checkRequirement).  Its
+    // qualifier is its declaration's, which checkQualifierApplies judges.
+    Whole,
   };
   /// One part being resolved: its kind, and the qualifier written (or
   /// substituted) on it.
@@ -3493,10 +3500,25 @@ private:
   /// checkTraitDecls, once classes can be named).
   bool declareTraits(ast::TranslationUnit *tu);
   bool checkTraitDecls(ast::TranslationUnit *tu);
+  /// Check @p fn, a requirement of the trait @p traitName, for what no
+  /// implementation changes, with `Self` and the trait's type parameters,
+  /// @p params, as parameters (no stand-in is put for one): a type that
+  /// names none of them resolves, and one that names one is checked by
+  /// checkBoundArgument, as a bound's type argument is.  What the rest is
+  /// is each implementation's, with its `Self` and its trait's arguments
+  /// (checkTraitImpl).  False after reporting the first that is wrong.
+  bool checkRequirement(const ast::FuncDecl *fn, const StringSet &params,
+                        const std::string &traitName);
   /// @p fn's signature with @p subst applied (`Self` and the trait's type
-  /// parameters); false after reporting a type that does not resolve.
+  /// parameters); false after reporting a type that does not resolve.  For
+  /// an implementation's block, @p block is where it is and @p trait the
+  /// trait's declaration: what is wrong is reported there, with a note at
+  /// the part of the requirement it is in (ResolvingRequirement).  Else
+  /// where the requirement writes it.
   bool resolveRequirement(const ast::FuncDecl *fn, const Subst &subst,
-                          const std::string &traitName, RequiredSig &out);
+                          const std::string &traitName, RequiredSig &out,
+                          ast::SourceLocation block = {},
+                          const ast::Decl *trait = nullptr);
   /// The trait the annotation @p ref names, given as many type arguments
   /// as it takes; nullptr after reporting at @p loc why not.  Resolves no
   /// type argument.  @p block is the `impl` block whose type parameters
@@ -3739,9 +3761,11 @@ private:
   /// are, in the order it looks: a part that names none, resolved (a copy)
   /// as every use resolves it (`(A, Other<Node>)`); a form no type
   /// argument takes (`A[]`, `A[4]`, `atomic (A, int)`, `atomic Other<A>`,
-  /// `mutex Gen<A>`, `mutex A`); a template, by its name and
-  /// arity; and the bounds that the template's arguments naming no
-  /// parameter, or an object, do not meet (`cl::HashMap<float, A>`,
+  /// `atomic A?`, `atomic Self` of a trait's requirement, `mutex Gen<A>`,
+  /// `mutex A`, `shared (A, int)`, `(view shared A) -> int`, `A[3] !
+  /// err::Status`, a function value where `Hashable` is needed); a template,
+  /// by its name and arity; and the bounds that the template's arguments naming
+  /// no parameter, or an object, do not meet (`cl::HashMap<float, A>`,
   /// `Other<Gen<A>>`).  What a parameter decides, or what is said of it, is
   /// each use's (`Conv<atomic A>`, `Conv<shared (A, int)>`).
   /// @p kind and @p flags are what resolveType is given for @p ann.
@@ -4232,6 +4256,18 @@ private:
   /// The import of this module each imported type came in through, by name.
   StringMap<ast::SourceLocation> ImportedTypeImports;
   /// A bound check waiting for TraitImplsKnown.
+  /// A requirement of a trait, resolved for an implementation's block
+  /// (resolveRequirement): the trait, how many instantiations deep the
+  /// block is (InstantiationStack's size), and the part of the requirement
+  /// being resolved, where it is written, in which file.
+  struct BlockRequirement {
+    const ast::Decl *Trait = nullptr;
+    size_t Depth = 0;
+    std::string Part; // "parameter 'o' of method 'cv' of trait 'Conv<int>'"
+    ast::SourceLocation PartLoc;
+    std::string File;
+    const std::vector<std::string> *Lines = nullptr;
+  };
   struct PendingBoundCheck {
     const ast::Decl *Template;
     const std::vector<const std::string *> *Params; // the template's own
@@ -4244,13 +4280,36 @@ private:
     std::vector<InstantiationFrame> Frames;
     /// The template whose bounds asked for it (CheckingBoundsOf), if any:
     /// a bound its check fails for is wrong for every use (BadBounds).
+    /// A trait's, for its requirements (checkTraitDecls): one wrong for
+    /// every implementation.
     const ast::Decl *BoundOf = nullptr;
+    /// The requirement an implementation's block resolved when it was
+    /// asked for (ResolvingRequirement), if any (else its Trait is null):
+    /// noted with its error.  One the requirement's own types asked for,
+    /// rather than an instantiation they made (OwnRequirement), is not
+    /// made once the trait's own checks failed (BadBounds), which were the
+    /// error.
+    BlockRequirement Requirement;
+    bool OwnRequirement = false;
   };
   std::vector<PendingBoundCheck> PendingBoundChecks;
   /// Set while checkPendingBounds runs the checks that waited.
   bool CheckingPendingBounds = false;
-  /// The template whose bounds checkBoundDecls checks, while it does.
+  /// The template whose bounds checkBoundDecls checks, or the trait whose
+  /// requirements checkTraitDecls checks, while it does.
   const ast::Decl *CheckingBoundsOf = nullptr;
+  /// The requirement checkTraitImpl resolves for a block, while it does
+  /// (resolveRequirement), and a waiting check it asked for while that
+  /// check is made (checkPendingBounds).  An error then is noted with the
+  /// part of the requirement it is in (Sema::error).
+  BlockRequirement *ResolvingRequirement = nullptr;
+  /// Whether what is resolved now is ResolvingRequirement's own type, and
+  /// not an instantiation it makes: what is wrong is the block's, and is
+  /// reported at it (resolveFallibleAnnotation).
+  bool inOwnRequirement() const {
+    return ResolvingRequirement &&
+           InstantiationStack.size() == ResolvingRequirement->Depth;
+  }
   /// The send check of an `async fn`'s result (checkAsyncDecl).
   struct PendingAsyncResult {
     const ast::FuncDecl *Fn;

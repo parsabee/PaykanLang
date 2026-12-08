@@ -197,8 +197,10 @@ ast::Type *Sema::resolveErrorType(ast::Type *written,
 ast::Type *Sema::resolveFallibleAnnotation(ast::FallibleType *ft,
                                            ast::SourceLocation loc,
                                            const TypeContext &context) {
+  // (A requirement's for a block is the block's: at it.)
   const ast::SourceLocation at =
-      ft->getLocation().isValid() ? ft->getLocation() : loc;
+      ft->getLocation().isValid() && !inOwnRequirement() ? ft->getLocation()
+                                                         : loc;
   // An error type its template wrote as a type parameter (generic error
   // types come later).
   if (const std::string *param = ft->getParamError()) {

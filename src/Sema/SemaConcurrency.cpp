@@ -2786,14 +2786,15 @@ std::string Sema::functionValueQualifierError(ast::Qualifier q,
 }
 
 bool Sema::checkQualifierApplies(ast::Qualifier q, ast::Type *inner,
-                                 ast::SourceLocation loc) {
+                                 ast::SourceLocation loc, bool isValue) {
   if (q.isUnique() || !inner)
     return true;
   // A struct, a tuple or an array is a value wherever it is, whatever it
   // holds: it takes no qualifier.  One to share, or to freeze for every
   // thread, goes in a `mem::Box<T>`, an object (`atomic shared
   // mem::Box<Buffer<float>>`).
-  const bool ref = ast::isRefType(inner) || ast::isa<ast::AtomicType>(inner);
+  const bool ref =
+      !isValue && (ast::isRefType(inner) || ast::isa<ast::AtomicType>(inner));
   // A weak declaration's form is its parser's: what it may name is
   // checkWeakType's to say.
   if (ResolvingWeakDecl && q.Form == ast::QualForm::Shared && !ref)
@@ -2835,7 +2836,7 @@ bool Sema::checkQualifierApplies(ast::Qualifier q, ast::Type *inner,
     }
     return true;
   case ast::QualForm::Mutex:
-    if (!ast::isRefType(inner)) {
+    if (isValue || !ast::isRefType(inner)) {
       error(loc, std::string("'") + q.spelling() +
                      "' holds an object for now, not '" + typeName(inner) +
                      "': wrap the value in a class");
@@ -2922,6 +2923,8 @@ bool Sema::checkPartQualifier(ast::Qualifier q, PartKind kind,
       return false;
     }
     return true;
+  case PartKind::Whole:
+    return true; // the declaration's (checkQualifierApplies)
   }
   return true;
 }
