@@ -172,7 +172,8 @@ fn main() -> int { return 0; }
 }
 
 TEST(ErrorResult, NestedResults) {
-  // `(int ! A) ! B` is never flattened: `try` unwraps the outer result.
+  // `(int ! A) ! B` is a result whose value is a result: `try` unwraps the
+  // outer one.
   expectOk(check(R"pkn(class Vec<T> {
   v: T;
   fn get() -> T ! B { raise B(); }
@@ -986,7 +987,7 @@ fn main() -> int { return 0; }
 
 // -- Rule 1
 
-TEST(ErrorResult, RaiseLeavesOnlyWithTheDeclaredSet) {
+TEST(ErrorResult, RaiseLeavesOnlyWithTheDeclaredErrorType) {
   expectErrors(check(R"pkn(fn g() -> int ! B { raise A(); }
 fn h() { raise A(); }
 fn main() -> int { raise A(); }
@@ -1015,7 +1016,7 @@ fn main() -> int { return 0; }
 )pkn"));
 }
 
-TEST(ErrorResult, TryPassesUpOnlyTheDeclaredSet) {
+TEST(ErrorResult, TryPassesUpOnlyTheDeclaredErrorType) {
   expectErrors(check(R"pkn(class Sub2 extn Base;
 fn fsub2() -> int ! Sub2 { return 1; }
 fn g() -> int ! B { let x = try fa(); return x; }
@@ -1091,6 +1092,81 @@ fn g() -> int ! Base => try fsub() + try fsub2();
 fn h() -> int ! Base => keep(try fbase());
 fn k() -> int {
   let l = fn() -> int ! A => try fa();
+  return 0;
+}
+fn main() -> int { return 0; }
+)pkn"));
+}
+
+// The advised base is one the function can name: a public function or
+// method passes a private base for the nearest public one above it, or
+// gets no declaration advice when there is none; a private function, a
+// method of a private class and a lambda may name the private one.
+TEST(ErrorResult, TheAdvisedBaseIsOneTheFunctionCanName) {
+  const char *decls =
+      R"pkn(class Root is Raisable { view fn message() -> Str => "r"; }
+class _Mid extn Root;
+class PX extn _Mid;
+class PY extn _Mid;
+class _Top is Raisable { view fn message() -> Str => "t"; }
+class QX extn _Top;
+class QY extn _Top;
+fn fpy() -> int ! PY { raise PY(); }
+fn fqy() -> int ! QY { raise QY(); }
+)pkn";
+  expectErrors(
+      check(std::string(decls) + R"pkn(fn f() -> int ! PX { return try fpy(); }
+fn _g() -> int ! PX { return try fpy(); }
+fn h() -> int ! PX { raise PY(); }
+fn q() -> int ! QX { return try fqy(); }
+fn r() -> int ! QX { raise QY(); }
+class Pub {
+  view fn m() -> int ! PX { return try fpy(); }
+  view fn _m() -> int ! PX { return try fpy(); }
+}
+class _Priv { view fn m() -> int ! PX { return try fpy(); } }
+fn k() -> int {
+  let l = fn() -> int ! QX { return try fqy(); };
+  return 0;
+}
+fn main() -> int { return 0; }
+)pkn"),
+      {"'PY' from 'fpy' is not handled, and 'f' does not return it ('-> int "
+       "! PX'): handle it with 'match', or declare a base class of 'PX' and "
+       "'PY' ('-> int ! Root')",
+       "'PY' from 'fpy' is not handled, and '_g' does not return it ('-> int "
+       "! PX'): handle it with 'match', or declare a base class of 'PX' and "
+       "'PY' ('-> int ! _Mid')",
+       "'raise' leaves 'h' with a 'PY', which it does not return ('-> int ! "
+       "PX'): declare a base class of 'PX' and 'PY' ('-> int ! Root')",
+       "'QY' from 'fqy' is not handled, and 'q' does not return it ('-> int "
+       "! QX'): handle it with 'match'\n",
+       "'raise' leaves 'r' with a 'QY', which it does not return ('-> int ! "
+       "QX')\n",
+       "'PY' from 'fpy' is not handled, and 'm' does not return it ('-> int "
+       "! PX'): handle it with 'match', or declare a base class of 'PX' and "
+       "'PY' ('-> int ! Root')",
+       "'PY' from 'fpy' is not handled, and '_m' does not return it ('-> int "
+       "! PX'): handle it with 'match', or declare a base class of 'PX' and "
+       "'PY' ('-> int ! _Mid')",
+       "'PY' from 'fpy' is not handled, and 'm' does not return it ('-> int "
+       "! PX'): handle it with 'match', or declare a base class of 'PX' and "
+       "'PY' ('-> int ! _Mid')",
+       "'QY' from 'fqy' is not handled, and the lambda does not return it "
+       "('-> int ! QX'): handle it with 'match', or declare a base class of "
+       "'QX' and 'QY' ('-> int ! _Top')"});
+  // Applied literally, the advice compiles.
+  expectOk(check(std::string(decls) +
+                 R"pkn(fn f() -> int ! Root { return try fpy(); }
+fn _g() -> int ! _Mid { return try fpy(); }
+fn h() -> int ! Root { raise PY(); }
+class Pub {
+  view fn m() -> int ! Root { return try fpy(); }
+  view fn _m() -> int ! _Mid { return try fpy(); }
+}
+class _Priv { view fn m() -> int ! _Mid { return try fpy(); } }
+fn k() -> int {
+  let l = fn() -> int ! _Top { return try fqy(); };
   return 0;
 }
 fn main() -> int { return 0; }

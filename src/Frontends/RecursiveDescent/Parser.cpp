@@ -1837,8 +1837,8 @@ FuncDecl *Parser::parseFuncDecl(FuncKind kind) {
       return nullptr;
     if (at(Tok::KwRaise)) {
       // `fn f() -> ! E => raise E();`: `raise` is a statement, which the
-      // body in braces holds.  Without a result type, no set is inferred:
-      // the advice names none.
+      // body in braces holds.  Without a result type, no error type is
+      // inferred: the advice names none.
       const SourceLocation raiseLoc = consume().Loc;
       const size_t operandFrom = Pos;
       Expr *raised = parseExpression();
@@ -3061,7 +3061,7 @@ Type *Parser::parseTypeAnnotation() {
 
 std::string Parser::errorTypeText() {
   // Up to a token that ends a type where one is written (`{ => ; , ) > =
-  // in`), with `()` and `[]` balanced.
+  // in`), or a `|`, which no type takes, with `()` and `[]` balanced.
   size_t k = 0;
   unsigned depth = 0;
   for (;; ++k) {
@@ -3080,9 +3080,9 @@ std::string Parser::errorTypeText() {
     }
     if (depth > 0)
       continue;
-    if (t == Tok::LBrace || t == Tok::FatArrow || t == Tok::Semi ||
-        t == Tok::Comma || t == Tok::Greater || t == Tok::Assign ||
-        (t == Tok::Ident && peek(k).Text == "in"))
+    if (t == Tok::Pipe || t == Tok::LBrace || t == Tok::FatArrow ||
+        t == Tok::Semi || t == Tok::Comma || t == Tok::Greater ||
+        t == Tok::Assign || (t == Tok::Ident && peek(k).Text == "in"))
       break;
   }
   return k == 0 ? std::string(cur().Text) : sourceText(0, k - 1);

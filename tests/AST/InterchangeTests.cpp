@@ -1747,7 +1747,7 @@ TEST(ASTInterchange, ErrorArms) {
                          "  match r {\n"
                          "    a: A { }\n"
                          "    ! e: inout A { }\n"
-                         "    ! B { }\n"
+                         "    ! S { }\n"
                          "  }\n"
                          "}\n";
   ASSERT_EQ(driver.parseFile(path.string()), 0);

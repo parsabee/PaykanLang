@@ -3067,11 +3067,18 @@ private:
               const std::vector<ast::Type *> &added);
   /// The one error type a function declaring @p declared (null for none)
   /// may declare to return the errors @p added too: the one mergeErrors
-  /// leaves, else the nearest Raisable class they all extend (@p base then
-  /// says so: "a base class of 'A' and 'B'"); null when there is none.
+  /// leaves, else the nearest Raisable class they all extend that the
+  /// function can name (@p base then says so: "a base class of 'A' and
+  /// 'B'"); null when there is none.  @p publicExit: the function's result
+  /// is part of its module's public surface, so a private type is not one
+  /// it can name.
   ast::Type *declarableError(ast::Type *declared,
                              const std::vector<ast::Type *> &added,
-                             std::string &base);
+                             std::string &base, bool publicExit);
+  /// Whether a function can name @p ty as its error type: not a type
+  /// private to another module, nor, when @p publicExit, one private to
+  /// this one.
+  bool canNameError(ast::Type *ty, bool publicExit);
   /// Whether @p src is a result that converts into @p dst
   /// (docs/language/20-errors.md, "Conversions"), or @p dst a result whose
   /// success @p src converts to.  Called by isAssignable.
@@ -3114,6 +3121,10 @@ private:
     /// For a trait implementation's method: the requirement's error type,
     /// which the method may declare, or a subclass of it (null: none).
     ast::Type *Ceiling = nullptr;
+    /// Its result is part of its module's public surface (a public
+    /// function, or a public method of a public type): the error type it
+    /// declares cannot be a private type.
+    bool Public = false;
     /// Its result is inferred from its expression (`fn f() => e;`): the
     /// success is that expression's type, known once it is checked.
     bool Inferred = false;
@@ -3147,8 +3158,8 @@ private:
   std::unordered_map<const ast::LambdaExpr *, LambdaExpectation>
       LambdaExpectations;
   /// Rule 1 for errors @p errs leaving from @p source (`'parseInt'`, the
-  /// set's source) at @p loc; false after reporting the ones the exit does
-  /// not take.
+  /// call they come from) at @p loc; false after reporting the ones the exit
+  /// does not take.
   bool checkErrorsLeave(const std::vector<ast::Type *> &errs,
                         const std::string &source, ast::SourceLocation loc);
 

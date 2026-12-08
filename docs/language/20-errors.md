@@ -682,7 +682,10 @@ that is an error, the advice names that base: `'raise' leaves 'h' with an 'S2', 
 not return ('-> int ! S1'): declare a base class of 'S1' and 'S2' ('-> int ! Base')`, and for
 `try`, `handle it with 'match', or declare a base class of 'S1' and 'S2' ('-> int ! Base')`.
 The same holds for an inferred result whose expression lets errors of two classes leave.
-Without such a base, a `try` is advised only the `match`, and a `raise` nothing.
+The base advised is one the function can name: never a class private to another module, and
+for a public function or a public method of a public type, never a private one (it passes
+such a base for the nearest one above it). Without such a base, a `try` is advised only the
+`match`, and a `raise` nothing.
 
 ```pkn
 class IoError is Raisable {

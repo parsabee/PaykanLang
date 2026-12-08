@@ -95,6 +95,27 @@ TEST(Recovery, TopLevelBoundaries) {
   EXPECT_EQ(errorLines(r), (std::vector<size_t>{1, 2, 3, 5}));
 }
 
+// A `|` after a result's one error type, in any place a type is written,
+// and a top-level `errors X = ...;`, are one error each: the parse goes on
+// and reports the errors after them.
+TEST(Recovery, OneErrorTypeAndTheParseGoesOn) {
+  auto r = parse("class A is Raisable;\n"                   // 1
+                 "fn f() -> int ! A | B { return 1; }\n"    // 2
+                 "fn g() -> int { return 1 2; }\n"          // 3
+                 "errors AB = A | B;\n"                     // 4
+                 "fn h(x: int ! A | B) { }\n"               // 5
+                 "struct S { a: int ! A | B; b: int; }\n"   // 6
+                 "trait T { fn r() -> ! A | B; fn s(); }\n" // 7
+                 "fn k(p: (int) -> int ! A | B) { }\n"      // 8
+                 "fn main() -> int {\n"                     // 9
+                 "  x: int ! A | B = 1;\n"                  // 10
+                 "  return 1 2;\n"                          // 11
+                 "}\n");
+  EXPECT_EQ(r.Errors, 9u) << r.Text;
+  EXPECT_EQ(errorLines(r), (std::vector<size_t>{2, 3, 4, 5, 6, 7, 8, 10, 11}))
+      << r.Text;
+}
+
 TEST(Recovery, MatchArmBoundaries) {
   auto r = parse("import ::io; fn main() -> int {\n"
                  "  match x {\n"

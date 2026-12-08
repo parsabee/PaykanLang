@@ -164,7 +164,7 @@ TEST(ErrorResult, SuffixesAndParentheses) {
   auto *d = dyn_cast<FallibleType>(ps[3]);
   ASSERT_NE(d, nullptr);
   EXPECT_TRUE(isa<ArrayType>(d->getSuccessType()));
-  // `(int ! A) ! B`: a result whose value is a result, never flattened.
+  // `(int ! A) ! B`: a result whose value is a result.
   auto *e = dyn_cast<FallibleType>(ps[4]);
   ASSERT_NE(e, nullptr);
   auto *inner = dyn_cast<FallibleType>(e->getSuccessType());
@@ -184,7 +184,8 @@ TEST(ErrorResult, SuffixesAndParentheses) {
             "int ! A");
 }
 
-// A function type's result takes the set; `->` stays right-associative.
+// A function type's result takes the error type; `->` stays
+// right-associative.
 TEST(ErrorResult, FunctionTypes) {
   auto r = parse("fn f(a: (int) -> int ! A, b: ((int) -> int) ! A, "
                  "c: (int ! A) -> int, d: (A) -> (B) -> C ! E, "
@@ -223,8 +224,8 @@ TEST(ErrorResult, FunctionTypes) {
   EXPECT_EQ(typeName(g), "(int ! A, Str)");
 }
 
-// A qualifier covers the plain type inside the `!`: the set describes the
-// function's exit, not the value's storage.
+// A qualifier covers the plain type inside the `!`: the error type describes
+// the function's exit, not the value's storage.
 TEST(ErrorResult, QualifiersCoverTheSuccess) {
   auto r = parse("fn f(a: mutable C ! A, b: shared mutable C ! A, "
                  "c: atomic int ! A) -> view T ! E { }\n");
@@ -307,6 +308,11 @@ TEST(ErrorResult, ErrorTypeSyntaxErrors) {
                          "'!'"},
            Case{"int ! shared E", "1:17: a result's error is the name of an "
                                   "error type, not 'shared E'"},
+           // The quote ends at a `|`, which no type takes.
+           Case{"int ! shared E | B", "1:17: a result's error is the name of "
+                                      "an error type, not 'shared E'"},
+           Case{"int ! void | B", "1:17: a result's error is the name of an "
+                                  "error type, not 'void'"},
            Case{"int ! (A, B)", "1:17: a result's error is the name of an "
                                 "error type, not '(A, B)'"},
            Case{"int ! void", "1:17: a result's error is the name of an error "

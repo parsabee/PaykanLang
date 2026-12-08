@@ -6376,6 +6376,40 @@ TEST(Pkm, ErrorResultsAcrossModules) {
   fs::remove_all(dir);
 }
 
+// The base-class advice never names a class private to another module: it
+// passes it for the nearest public one above, or gives none.
+TEST(Pkm, TheAdvisedBaseIsNeverAnotherModulesPrivateClass) {
+  const fs::path dir = fs::temp_directory_path() /
+                       ("pkm_error_base_" + std::to_string(getpid()));
+  fs::remove_all(dir);
+  writeFile(dir / "lib.pkn",
+            "class Root is Raisable { view fn message() -> Str => \"r\"; }\n"
+            "class _Mid extn Root;\n"
+            "class LibA extn _Mid;\nclass LibB extn _Mid;\n"
+            "class _Top is Raisable { view fn message() -> Str => \"t\"; }\n"
+            "class LibC extn _Top;\nclass LibD extn _Top;\n"
+            "fn fb() -> int ! LibB { raise LibB(); }\n"
+            "fn fd() -> int ! LibD { raise LibD(); }\n");
+  writeFile(dir / "main.pkn",
+            "import lib;\n"
+            "fn _f() -> int ! lib::LibA { return try lib::fb(); }\n"
+            "fn _g() -> int ! lib::LibC { return try lib::fd(); }\n"
+            "fn main() -> int { return 0; }\n");
+  auto r = run("cd " + dir.string() + " && " + paykanCmd() +
+               " --check-only --no-module-cache main.pkn");
+  EXPECT_NE(r.exitCode, 0) << r.out;
+  EXPECT_TRUE(contains(r.out, "'_f' does not return it ('-> int ! LibA'): "
+                              "handle it with 'match', or declare a base "
+                              "class of 'LibA' and 'LibB' ('-> int ! Root')"))
+      << r.out;
+  EXPECT_TRUE(contains(r.out, "'_g' does not return it ('-> int ! LibC'): "
+                              "handle it with 'match'\n"))
+      << r.out;
+  EXPECT_FALSE(contains(r.out, "_Mid")) << r.out;
+  EXPECT_FALSE(contains(r.out, "_Top")) << r.out;
+  fs::remove_all(dir);
+}
+
 // A template with an error arm (`! e: E { }`) travels in its module file
 // with its mark: from the source, the cache and prebuilt, an importer's
 // instances take the side each arm is written with, also where `T` makes

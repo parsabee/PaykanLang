@@ -64,15 +64,15 @@ samples/concurrency/README.md.
   The compiler checks four rules: every error that can leave a function is of its declared
   error type (`'B' from 'fab' is not handled, and 'g' does not return it ('-> int'): handle
   it with 'match', or declare it ('-> int ! B')`, and where the function declares another
-  class with a common base class that is an error, `declare a base class of 'A' and 'B'
-  ('-> int ! Base')`), with the places that cannot fail (`main`, `__init__`, `__deinit__`, a
-  `lock` block, a `parallel for` body, a borrowed result) and those whose error type is
-  fixed (a trait implementation, an override, a lambda passed as a function type); a call's
-  result is never dropped on the spot (`the result of 'f' ('int ! A') is not used: ...`);
-  `raise` takes only errors; and error types are part of every signature: function types
-  (compared exactly), lambdas, trait requirements (an implementation may declare the
-  requirement's error type, a subclass of it, or none) and `async fn`s, whose task's result
-  is the `T ! E`. An error is a class or
+  class with a common base class that is an error and that it can name, `declare a base
+  class of 'A' and 'B' ('-> int ! Base')`), with the places that cannot fail (`main`,
+  `__init__`, `__deinit__`, a `lock` block, a `parallel for` body, a borrowed result) and
+  those whose error type is fixed (a trait implementation, an override, a lambda passed as
+  a function type); a call's result is never dropped on the spot (`the result of 'f'
+  ('int ! A') is not used: ...`); `raise` takes only errors; and error types are part of
+  every signature: function types (compared exactly), lambdas, trait requirements (an
+  implementation may declare the requirement's error type, a subclass of it, or none) and
+  `async fn`s, whose task's result is the `T ! E`. An error is a class or
   a struct that implements the new builtin trait `Raisable` (`view fn message() -> Str`),
   and like every builtin trait's, its name cannot be given to a class, struct, enum,
   function or trait (no program in the repository used it). `err::Status` implements it.

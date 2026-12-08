@@ -115,9 +115,14 @@ Sema::mergeErrors(std::vector<ast::Type *> errs,
   return errs;
 }
 
+bool Sema::canNameError(ast::Type *ty, bool publicExit) {
+  const std::string priv = privateTypeIn(ty);
+  return priv.empty() || (!publicExit && !isOthersPrivateType(priv));
+}
+
 ast::Type *Sema::declarableError(ast::Type *declared,
                                  const std::vector<ast::Type *> &added,
-                                 std::string &base) {
+                                 std::string &base, bool publicExit) {
   base.clear();
   const std::vector<ast::Type *> all =
       mergeErrors(declared ? std::vector<ast::Type *>{declared}
@@ -126,7 +131,7 @@ ast::Type *Sema::declarableError(ast::Type *declared,
   if (all.size() == 1)
     return all.front();
   // A result has one error type: the nearest Raisable class they all
-  // extend takes each of them.
+  // extend, and that the function can name, takes each of them.
   auto *first = all.empty() ? nullptr : ast::dyn_cast<ast::ClassType>(all[0]);
   if (!first)
     return nullptr;
@@ -136,7 +141,7 @@ ast::Type *Sema::declarableError(ast::Type *declared,
                       auto *mc = ast::dyn_cast<ast::ClassType>(m);
                       return mc && mc->isSubtypeOf(c);
                     }) &&
-        isRaisable(c)) {
+        isRaisable(c) && canNameError(c, publicExit)) {
       base = "a base class of " + quotedList(all);
       return c;
     }
@@ -357,6 +362,15 @@ Sema::ErrorExit Sema::errorExit() {
   const std::string name = method ? CurrentClassCtx->MethodName
                                   : writtenName(displayName(fn->getName()));
   x.Who = "'" + name + "'";
+  if (method) {
+    const std::string owner =
+        CurrentClassCtx->ClassType ? CurrentClassCtx->ClassType->getName()
+        : CurrentClassCtx->Struct  ? CurrentClassCtx->Struct->getName()
+                                   : std::string();
+    x.Public = !names::isPrivateName(name) && !isModuleOwnName(owner);
+  } else {
+    x.Public = !isModuleOwnName(fn->getName());
+  }
   if (!method && fn->getName() == names::kMain) {
     x.K = ErrorExit::Kind::Main;
     return x;
@@ -495,7 +509,7 @@ bool Sema::checkErrorsLeave(const std::vector<ast::Type *> &errs,
       return false;
     }
     std::string base;
-    ast::Type *declarable = declarableError(x.Declared, unfit, base);
+    ast::Type *declarable = declarableError(x.Declared, unfit, base, x.Public);
     msg += x.Who + " does not return " + them + " (" + arrow;
     if (!declarable) {
       msg += "): handle " + std::string(them) + " with 'match'";
@@ -531,8 +545,8 @@ void Sema::reportInferredExits(ast::Type *result) {
     for (const InferredExitError &p : InferredExitErrors)
       if (mine(p))
         added = mergeErrors(std::move(added), p.Unfit);
-    if (ast::Type *declarable =
-            declarableError(ft ? ft->getErrorType() : nullptr, added, base))
+    if (ast::Type *declarable = declarableError(
+            ft ? ft->getErrorType() : nullptr, added, base, errorExit().Public))
       advice = "-> " + typeName(Ctx.getFallibleType(
                            ft ? ft->getSuccessType() : result, declarable));
   }
@@ -926,7 +940,7 @@ bool Sema::visitRaiseStmt(ast::RaiseStmt *node) {
       msg += "cannot return: " + x.Reason;
     } else {
       std::string base;
-      ast::Type *declarable = declarableError(x.Declared, {ty}, base);
+      ast::Type *declarable = declarableError(x.Declared, {ty}, base, x.Public);
       msg += "does not return (" + (x.Arrow.empty()
                                         ? std::string("it returns nothing")
                                         : "'" + x.Arrow + "'");

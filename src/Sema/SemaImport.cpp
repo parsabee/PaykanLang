@@ -920,7 +920,7 @@ Status Sema::checkInterfaceTypes(const pkm::Interface &iface) {
         ast::builtinKindOfName(type, kind) || type == names::kObj ||
         type == names::kString)
       return false;
-    if (type.find_first_of("[?(!|") == std::string::npos &&
+    if (type.find_first_of("[?(!") == std::string::npos &&
         type.rfind("async Task<", 0) != 0 && !type.starts_with(kExportedCell))
       return true;
     if (composite.count(type))
