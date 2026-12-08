@@ -921,8 +921,11 @@ samples/concurrency/README.md.
   type 'tree::Node' does not match declared type 'graph::Node'`), or by the module's path
   when the file does not import it (`lib::tree::Node`). Advice spells another module's
   type by that qualifier, so that it compiles where it is applied (`declare them ('-> int
-  ! a::Denied | a::NotFound')`), and one result may carry errors of one name from several
-  modules (`int ! a::NotFound | b::NotFound`). The instances of generic types
+  ! a::Denied | a::NotFound')`), and a type of a module the file does not import by its
+  path, after saying to import it (`import '::error' and declare it ('-> int !
+  error::Status')`). One result may carry errors of one name from several modules
+  (`int ! a::NotFound | b::NotFound`), and a set lists its members in one order in every
+  file, a standard library module's errors first (`int ! Status | Alpha`). The instances of generic types
   are still named by the template's name (`Box<int>`), so two templates' instances of one
   name still conflict (docs/language/15-modules.md, "Types Belong to Their Module").
 - The send check walked each class derived from the class of what is sent once for every

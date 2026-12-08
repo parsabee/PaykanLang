@@ -352,7 +352,10 @@ qualifier the file's import gives its module (`initializer of type 'tree::Node' 
 match declared type 'graph::Node'`). A type of a module the file does not import is named
 by its module's path (`lib::tree::Node`). The code a message advises spells another
 module's type through that qualifier, so that it compiles where it is written: `declare
-them ('-> int ! a::Denied | a::NotFound')`. Errors are types like any other, so one result
+them ('-> int ! a::Denied | a::NotFound')`. A type of a module the file does not import
+is spelled by its path, and the advice says to import the module first: a program that
+imports only `::io` and lets an `io::open` error leave is told to `import '::error' and
+declare it ('-> int ! error::Status')`. Errors are types like any other, so one result
 may carry two modules' errors of one name, `int ! a::NotFound | b::NotFound`, and a
 `match` tells them apart by the arms `! e: a::NotFound` and `! e: b::NotFound`
 ([Errors](20-errors.md)).

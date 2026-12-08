@@ -6443,9 +6443,11 @@ fn main() -> int {
 // Types belong to their module with results of several errors too: two
 // modules each declare a `NotFound`, a third and the program each declare
 // another, and one result carries all of them.  A `try` widens into it, an
-// `e: _` holds what its arms leave, results compare, and the advice in a
-// message spells another module's error by its qualifier, so that it
-// compiles where it is applied.
+// `e: _` holds what its arms leave, results compare, and a list of such
+// results passes between a module and the program both ways.  The advice
+// in a message spells another module's error by its qualifier, and one the
+// file reaches only through another module by its path, after saying to
+// import that module: applied with the import (`applied.pkn`), it compiles.
 TEST(Pkm, ErrorsOfOneNameFromSeveralModulesInOneResultOnEveryPath) {
   REQUIRE_BACKEND();
   EveryPathProject p;
@@ -6478,7 +6480,8 @@ fn find(i: int) -> Str ! NotFound {
 }
 )");
   writeFile(p.Dir / "lib" / "c.pkn",
-            R"(import lib::a;
+            R"(import ::collections as cl;
+import lib::a;
 import lib::b;
 class NotFound is Raisable;
 impl Raisable for NotFound {
@@ -6499,9 +6502,31 @@ fn rest(i: int) -> ! b::NotFound | NotFound | a::NotFound {
     e: _ { raise e; }
   }
 }
+fn one(i: int) -> int ! b::NotFound | a::NotFound {
+  if i == 1 { raise a::NotFound("list"); }
+  if i == 2 { raise b::NotFound(4); }
+  return i;
+}
+fn results() -> cl::List<int ! b::NotFound | a::NotFound> {
+  xs = cl::List<int ! a::NotFound | b::NotFound>();
+  for i in 0..3 { xs.push(one(i)); }
+  return xs;
+}
+fn failures(xs: view cl::List<int ! a::NotFound | b::NotFound>) -> int {
+  n = 0;
+  for i in unsigned(0)..xs.len() {
+    match xs.at(i) {
+      int { }
+      _ { n += 1; }
+    }
+  }
+  return n;
+}
+fn count<T>(xs: view cl::List<T>) -> unsigned => xs.len();
 )");
   writeFile(p.Dir / "ok.pkn",
             R"(import ::io;
+import ::collections as cl;
 import lib::a;
 import lib::b;
 import lib::c;
@@ -6540,6 +6565,19 @@ fn main() -> int {
     }
   }
   io::println(Str(c::rest(0) == c::rest(7)) + " " + Str(c::rest(5) == c::rest(5)) + " " + Str(c::rest(0) == c::rest(1)));
+  xs = c::results();
+  xs.push(c::one(2));
+  mine = cl::List<int ! b::NotFound | a::NotFound>();
+  mine.push(c::one(1));
+  mine.push(7);
+  io::println(Str(c::failures(xs)) + " " + Str(c::failures(mine)) + " " + Str(c::count(mine)));
+  while xs.len() > unsigned(0) {
+    match xs.removeAt(unsigned(0)) {
+      n: int { io::println("n " + Str(n)); }
+      ! e: a::NotFound { io::println(e.message()); }
+      ! e: b::NotFound { io::println(e.message()); }
+    }
+  }
   return 0;
 }
 )");
@@ -6573,18 +6611,42 @@ fn main() -> int {
        "advice.pkn:5:40: error: 'a::NotFound', 'lib::b::NotFound' and "
        "'c::NotFound' from 'c::mix' are not handled, and 'g' does not "
        "return them ('-> int ! Denied'): handle them with 'match', or "
-       "declare them ('-> int ! a::Denied | a::NotFound | "
-       "lib::b::NotFound | c::NotFound')\n"
+       "import 'lib::b' and declare them ('-> int ! a::Denied | "
+       "a::NotFound | lib::b::NotFound | c::NotFound')\n"
        "advice.pkn:8:3: error: the 'match' on 'int ! a::NotFound | "
        "lib::b::NotFound | c::NotFound' does not handle "
-       "'lib::b::NotFound' and 'c::NotFound': add their arms ('! "
-       "lib::b::NotFound' and '! c::NotFound'), or an 'e: _' or '_' "
-       "arm\n"}};
+       "'lib::b::NotFound' and 'c::NotFound': import 'lib::b' and add "
+       "their arms ('! lib::b::NotFound' and '! c::NotFound'), or add an "
+       "'e: _' or '_' arm\n"}};
   p.Ok = "ok.pkn";
   p.OkOutput =
       "5\nnone\nA a: no one\nnone\n-1\nnone\nB b: no 3\nnone\n45\n"
-      "none\nc: no\nc c: no\nmain: no\nown main: no\nTrue False False\n";
+      "none\nc: no\nc c: no\nmain: no\nown main: no\nTrue False False\n"
+      "3 1 2\nn 0\na: no list\nb: no 4\nb: no 4\n";
   expectOnEveryPath(p);
+  // The advice applied, with the import it names.
+  writeFile(p.Dir / "applied.pkn",
+            R"(import lib::a;
+import lib::b;
+import lib::c;
+fn g() -> int ! a::Denied | a::NotFound | lib::b::NotFound | c::NotFound { return try c::mix(2); }
+fn main() -> int {
+  match c::mix(1) {
+    v: int { return v; }
+    ! a::NotFound { }
+    ! lib::b::NotFound { return 2; }
+    ! c::NotFound { return 3; }
+  }
+  match g() {
+    n: int { return n + 1; }
+    e: _ { return 4; }
+  }
+}
+)");
+  auto applied =
+      run("cd " + p.Dir.string() + " && " + paykanCmd() + " applied.pkn");
+  EXPECT_EQ(applied.exitCode, 0) << applied.out;
+  EXPECT_EQ(applied.out, "") << applied.out;
   const std::string file = (p.Dir / "pk" / "lib" / "c.pkm").string();
   auto iface = run(std::string(kPaykan) + " pkm dump --section=iface " + file);
   ASSERT_EQ(iface.exitCode, 0) << iface.out;

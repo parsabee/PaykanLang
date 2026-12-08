@@ -2189,6 +2189,21 @@ public:
   std::string adviceName(const std::string &name) const {
     return shownText(name, /*code=*/true);
   }
+  /// adviceName, adding to @p imports (once each) every module it spells a
+  /// type of by its path because no import of this file names it: code
+  /// that names such a type compiles once the file imports its module
+  /// (`lib::b::NotFound` after `import lib::b;`, `error::Status` after
+  /// `import ::error;`), and the advice says so (importsFirst).
+  std::string adviceName(const std::string &name,
+                         std::vector<std::string> &imports) const {
+    return shownText(name, /*code=*/true, &imports);
+  }
+  /// What advice says before its code when the code needs @p imports
+  /// (adviceName): "import 'lib::b' and ", "import '::error' and 'lib::b',
+  /// and "; nothing when it needs none.
+  static std::string importsFirst(const std::vector<std::string> &imports);
+  /// @p imports quoted as a list: "'lib::b'", "'::error' and 'lib::b'".
+  static std::string importList(const std::vector<std::string> &imports);
   /// displayName for code that has no Sema: every hidden qualifier taken
   /// off, a type's included.
   static std::string plainDisplayName(const std::string &name);
@@ -3884,8 +3899,10 @@ private:
   /// name bare (`Node`) when it is this module's, or the only type of its
   /// name this module knows, and by its module's path (`lib::tree::Node`)
   /// otherwise; with @p code, as adviceName spells it (another module's
-  /// type always by its path).
-  std::string shownText(const std::string &msg, bool code = false) const;
+  /// type always by its path), adding to @p unimported, when given, each
+  /// module it spells by its path because no import of this file names it.
+  std::string shownText(const std::string &msg, bool code = false,
+                        std::vector<std::string> *unimported = nullptr) const;
   /// Whether it is `::memory`, whose `Buffer<T>` and `Box<T>` are the ones
   /// read in place (isMemoryType).
   bool MemoryModule = false;

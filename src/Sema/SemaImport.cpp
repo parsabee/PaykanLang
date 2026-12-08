@@ -1968,7 +1968,25 @@ std::string Sema::shortTypeName(const std::string &name) const {
   return name;
 }
 
-std::string Sema::shownText(const std::string &msg, bool code) const {
+std::string Sema::importList(const std::vector<std::string> &imports) {
+  std::string text;
+  for (size_t i = 0; i < imports.size(); ++i) {
+    if (i)
+      text += i + 1 == imports.size() ? " and " : ", ";
+    text += "'" + imports[i] + "'";
+  }
+  return text;
+}
+
+std::string Sema::importsFirst(const std::vector<std::string> &imports) {
+  if (imports.empty())
+    return {};
+  return "import " + importList(imports) +
+         (imports.size() > 1 ? ", and " : " and ");
+}
+
+std::string Sema::shownText(const std::string &msg, bool code,
+                            std::vector<std::string> *unimported) const {
   if (msg.find(names::kHiddenQualPrefix) == std::string::npos)
     return msg;
   // How many of the types this module knows each short name names: a type
@@ -2037,6 +2055,11 @@ std::string Sema::shownText(const std::string &msg, bool code) const {
           qualifier = &q;
       if (qualifier)
         return *qualifier + names::kQualSep + shortName;
+      // Code names it so once the file imports the module.
+      if (code && unimported &&
+          std::find(unimported->begin(), unimported->end(), module) ==
+              unimported->end())
+        unimported->push_back(module);
       std::string path = canonical.substr(1);
       if (code && path.starts_with(names::kQualSep))
         path.erase(0, std::string_view(names::kQualSep).size());
