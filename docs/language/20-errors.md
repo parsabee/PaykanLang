@@ -364,7 +364,7 @@ error: the result of 'check' ('! BadNumber') is not used: pass its error up with
 An `async fn` returns a result like any function: `async fn fetch(name: Str) -> Str ! NoFile`
 makes a task whose `await` gives a `Str ! NoFile`. Its `raise` and its failing `try` end the
 task with the error, and the awaiter `match`es the result or passes the error up with `try
-await`:
+await`, here into `NoFile`'s base class `FetchError`:
 
 ```pkn
 // from: samples/concurrency/14_async_errors.pkn
@@ -375,7 +375,7 @@ async fn fetch(name: Str) -> Str ! NoFile {
   return name + name + name;
 }
 
-async fn size(name: Str) -> int ! NoFile {
+async fn size(name: Str) -> int ! FetchError {
   let text = try await fetch(move name);
   return text.len();
 }
@@ -390,7 +390,7 @@ fallible call and awaits the task in the error arm before it raises:
 ```pkn
 // from: samples/concurrency/14_async_errors.pkn
 // Shape one: the other task is awaited before the `try`.
-async fn both(a: Str, b: Str) -> int ! NoFile {
+async fn both(a: Str, b: Str) -> int ! FetchError {
   let t = count();
   let n = await t;
   return n + try await size(move a) + try await size(move b);

@@ -108,7 +108,8 @@ exactly, error types included: a `(Str) -> int ! Sub` is not a `(Str) -> int ! B
 type '(Str) -> int ! Base' for variable 'k'`). A lambda adapts one, `fn(s: Str) -> int ! Base
 => try f(s)`. A lambda's own error type is written as a function's is, and a lambda that
 raises has a block: `raise` is a statement. A lambda whose type is fixed by where it goes (an
-argument, an annotated `let` or field) may let only the errors of that type leave it.
+argument, an annotated `let` or field) may let only an error that type's error type takes
+leave it.
 
 Function types are structural: a diagnostic spells them as written and two spellings of
 the same shape are one type, wherever they are written.  A function type goes anywhere

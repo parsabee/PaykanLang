@@ -423,7 +423,7 @@ samples/concurrency/README.md.
   tighter than every binary operator (`not a == b` is `(not a) == b`), and the three are
   keywords, no longer names. `!x`, `a && b` and `a || b` are syntax errors (`unexpected
   '!'; expected an expression`, and `unexpected '&'` or `unexpected '|'` for the other
-  two). `!` keeps its other places: a result's errors (`int ! E`, `! E`), `!=`, and a
+  two). `!` keeps its other places: a result's error type (`int ! E`, `! E`), `!=`, and a
   negative bound (`impl !Sendable for Handle;`). The messages and the AST dump name the
   words (`unary 'not' is not defined for type 'int'`; `~` on a `bool` is `... (to
   negate a bool, write 'not')`; `--dump-ast` prints `UnaryExpr ... 'not'`); the AST
@@ -926,7 +926,7 @@ samples/concurrency/README.md.
   analysis of what a call may let go of (docs/pir.md) to do anything: a read of a field
   across a call of it was copied and counted, where the same function returning an
   `err::Status` was not. A `raise` and a `try` are read as what they evaluate, a result
-  reaches what its success and its errors reach, and one dropped lets go of what they
+  reaches what its success and its error reach, and one dropped lets go of what they
   hold, so a container's methods over a buffer read its state in place again.
 - The error for an instance of a generic class that extends a class sent to another thread
   had no file, line or source text (`error: class 'Button<shared Handler>' extends

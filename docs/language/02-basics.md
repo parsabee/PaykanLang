@@ -901,7 +901,7 @@ error; write `(a << b) << c`). The grouping differs from C's:
 | `~`   | Complement  | `u8`, `u16`, `u32`, `unsigned` ([Bitwise operators](#bitwise-operators)) |
 
 `not` is a keyword: `not done`, `not (a < b)`. `!` negates nothing (`!done` is a syntax
-error): it separates a result's errors (`int ! E`, [Errors](20-errors.md)), is part of
+error): it introduces a result's error type (`int ! E`, [Errors](20-errors.md)), is part of
 `!=`, and in the standard library marks a type that is not `Sendable` (`impl !Sendable for
 Handle;`, [Sendable](06-traits.md#sendable)).
 

@@ -2022,7 +2022,7 @@ one.
   (`task 't' is not awaited before this 'raise': ...`, `task 't' is not awaited before this
   'try', which may pass an error up: ...`); a `try` is checked where each expression it covers
   is evaluated, so `use(await t, try g())` compiles and `use(try g(), await t)` does not. A
-  result crosses to the awaiter when its success and its errors do.
+  result crosses to the awaiter when its success and its error do.
 - `async fn main() -> int` is allowed in the program's own file, not in a module others import
   (`'async fn main' is a program's entry point: a module that others import cannot declare
   one`). In this version `await` is allowed in an ordinary function too, and blocks the thread.

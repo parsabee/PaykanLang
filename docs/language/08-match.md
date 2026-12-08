@@ -3,7 +3,7 @@
 `match` takes a value and runs the first **arm** whose pattern fits it. It is PaykanLang's
 structured branching construct: it tells enum variants apart, compares a number or a string
 against literals, checks the runtime class of an object, unwraps an optional, and handles
-the errors of a result. This
+the error of a result. This
 chapter introduces each of these modes, gives tasks in `tasks` a priority, and then gives the
 precise rules.
 

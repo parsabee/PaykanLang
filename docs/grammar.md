@@ -489,11 +489,11 @@ as are the types a qualifier and `atomic` cover.
 - The error type ends after its name and its type arguments, and the type
   with it, so what follows is what follows a type where it is written: one
   of `{ => ; , ) > = in` (the `{` of a body or of a match arm's block).
-  Anything else is the syntax error of that place: `fn f() -> int ! A | B
-  { }` is `unexpected '|'; expected '{' or '=>' to start the function's
-  body`, and `x: int ! A | B = 1;` is `unexpected '|'; expected '=' (a
-  variable declaration needs an initial value)`.  `>>` closing two type
-  argument lists is split as everywhere (§1).
+  Anything else is the syntax error of that place: `fn f() -> int ! A B
+  { }` is `unexpected identifier 'B'; expected '{' or '=>' to start the
+  function's body`, and `x: int ! A B = 1;` is `unexpected identifier 'B';
+  expected '=' (a variable declaration needs an initial value)`.  `>>`
+  closing two type argument lists is split as everywhere (§1).
 - In an expression a type is written only as a type argument, so
   `f<int ! E>(x)` and `Box<! A>(...)` are generic calls with a result as a
   type argument (§7).
@@ -1239,7 +1239,7 @@ specification does not. Every frontend must reject them (the
   `atomic shared const N`, `atomic const N`.
 - Error results in the forms of other languages, and the forms an `!` in
   a type admits by accident (§5, §6): anything after the error type
-  (`int ! A || B`, `int ! A |`), a second `!` (`int ! A ! B`; a result
+  but what ends a type (`int ! A B`), a second `!` (`int ! A ! B`; a result
   whose value is a result is `(int ! A) ! B`), a suffix after the error
   type (`int ! E?`, `int ! E[3]`), `void ! E`, an error type that is not
   a name (`int ! shared E`, `int ! (A, B)`, `int ! void`), `raise`
