@@ -97,8 +97,7 @@ is otherwise a name too.
 
 | Node | Meaning |
 |---|---|
-| `(unit LOC DECL...)` | the file. Each `DECL` is an `import`, `enum`, `struct`, `class`, `fn`, `trait`, `impl` or `errors`, in any order |
-| `(errors LOC NAME TYPE TYPE...)` | `errors FileErrors = NotFound \| Denied;`, a named error set ([Errors](../language/20-errors.md)): the name, then the members, at least one, each a `named-type` or a `generic-type` (never `void`); a member may name another set (new in 0.4.0) |
+| `(unit LOC DECL...)` | the file. Each `DECL` is an `import`, `enum`, `struct`, `class`, `fn`, `trait` or `impl`, in any order |
 | `(import LOC SYSTEM BASE MODULE...)` | `import`. `SYSTEM` is `true` for `import ::name`, else `false`; `BASE` is the path before the last segment (`"a::b"` for `import a::b::m`, `""` for none); at least one `MODULE` |
 | `(module NAME ALIAS)` | one imported module; `ALIAS` is a string, `""` for none (`import m as x` has `(module "m" "x")`; `import a::{m, n}` has two) |
 | `(enum LOC NAME (type-params NAME...)? IS? VARIANT...)` | `enum E { A, B }`: the name, then the variants, at least one. A generic enum's type parameters follow its name, at least one (`enum M<T>` is `(enum "M" (type-params "T") ...)`); an enum that is not generic has no `type-params`. `IS` is its `is` list, before the variants (below). A variant without fields is its `NAME`; one with fields is `(variant NAME VAR...)`, each field a `var` with a type and no initialiser (`B(x: int)` is `(variant "B" (var "x" (named-type "int") _))`) |
@@ -126,7 +125,7 @@ is otherwise a name too.
 | `(generic-type LOC NAME TYPE TYPE...)` | `Box<int>`, `Pair<Str, int>`, `m::Box<int>` |
 | `(atomic-type LOC TYPE)` | `atomic T` (the concurrency prototype, [`../design/concurrency.md`](../design/concurrency.md)), the type of a place that is an atomic cell: `let hits: atomic int = 0;` has `(atomic-type (named-type "int"))`, and a class's field `n: atomic float;` the same with no initialiser. Sema checks that `T` is a number type, `bool` or `char` |
 | `(qualified-type LOC STR TYPE?)` | a qualifier on a place's type, or on a part of a type (a type argument, a tuple's element, an array's element, a function type's parameter or result: [`../language/19-concurrency.md`](../language/19-concurrency.md#qualifiers-in-a-type)) (the concurrency prototype): `STR` is the qualifier as spelled, `"mutable"`, `"shared"`, `"shared mutable"`, `"atomic shared"` or `"mutex"` (the bare type, immutable and unique, is unwritten, and `atomic T` is an `atomic-type`; any other spelling is refused: `unknown qualifier "mut" (mutable, shared, shared mutable, atomic shared, mutex)`), then the type it qualifies, which is absent when the declaration infers it: `p: shared mutable Node` is `(param "p" (qualified-type "shared mutable" (named-type "Node")))`, and `x: mutable = e;` has `(qualified-type "mutable")` |
-| `(fallible-type LOC TYPE TYPE TYPE...)` | a result ([Errors](../language/20-errors.md)): the success type, then the error types as written, at least one, each a `named-type` or a `generic-type` (never `void`). `int ! A \| B` is `(fallible-type (named-type "int") (named-type "A") (named-type "B"))`, and `! E`, which has no value, has `(named-type "void")` as its success. The success is any type but a qualifier alone, a result included: `(int ! A) ! B` is a `fallible-type` whose success is one. A qualifier or `atomic` covers the success, never the result: `mutable C ! E` is `(fallible-type (qualified-type "mutable" (named-type "C")) (named-type "E"))` (new in 0.4.0) |
+| `(fallible-type LOC TYPE TYPE)` | a result ([Errors](../language/20-errors.md)): the success type, then the error type as written, exactly one, a `named-type` or a `generic-type` (never `void`). `int ! A` is `(fallible-type (named-type "int") (named-type "A"))`, and `! E`, which has no value, has `(named-type "void")` as its success. The success is any type but a qualifier alone, a result included: `(int ! A) ! B` is a `fallible-type` whose success is one. A qualifier or `atomic` covers the success, never the result: `mutable C ! E` is `(fallible-type (qualified-type "mutable" (named-type "C")) (named-type "E"))` (new in 0.4.0) |
 | `(task-type LOC TYPE)` | the type of a task, an `async fn`'s result before `await`. No source spells it (a task is what a call of an `async fn` is), so the writer never meets one; the reader accepts it so that a tree holding one reads back |
 
 A `named-type` is resolved the way the recursive-descent frontend resolves a
@@ -154,7 +153,7 @@ to resolve, which reports unknown names.
 | `(for LOC VAR EXPR EXPR EXPR BLOCK (inclusive)? (parallel)?)` | `for i in a..b step s { ... }`: the loop's variable as a `var` with no initialiser (`(var "i" TYPE _)`, `TYPE` its annotation or `_`; the name is `""` for `for _ in ...`), the range's start and end, the step or `_` (none written), the body, a trailing `(inclusive)` for `..=`, and `(parallel)` after it for `parallel for` (the concurrency prototype) |
 | `(break LOC)`, `(continue LOC)` | |
 | `(match LOC EXPR ARM...)` | `match e { ... }`, at least one `ARM` |
-| `(type-arm LOC STR TYPE QUAL? BLOCK (error)?)` | `b: T { ... }`; the binding `STR` is `""` for `T { ... }`. `QUAL` is a binding's mode, `(qual view)` for `b: view T { ... }` or `(qual inout)`, and needs a binding. A trailing `(error)` marks an error arm, `! b: T { ... }` (new in 0.4.0; a text without it parses as before, its arms unmarked, so on a result one naming an error is the error Sema reports for an error arm without its mark; on an error set's value or a single error, an arm is never marked) |
+| `(type-arm LOC STR TYPE QUAL? BLOCK (error)?)` | `b: T { ... }`; the binding `STR` is `""` for `T { ... }`. `QUAL` is a binding's mode, `(qual view)` for `b: view T { ... }` or `(qual inout)`, and needs a binding. A trailing `(error)` marks an error arm, `! b: T { ... }` (new in 0.4.0; a text without it parses as before, its arms unmarked, so on a result one naming an error is the error Sema reports for an error arm without its mark; on an error itself, an arm is never marked) |
 | `(value-arm LOC STR EXPR BLOCK)` | `42 { ... }`, `"hi" { ... }`: the `EXPR` is a literal, an `int`, `float`, `bool`, `char`, `string` or `none` (a negative number one too: `-1 { ... }` has `(int -1)`); the binding `STR` is `""` |
 | `(wildcard-arm LOC STR BLOCK)` | `_ { ... }`, with the binding `STR` `""`, or `e: _ { ... }`, which binds what the arms above leave (a binding, new in 0.4.0) |
 
@@ -205,9 +204,8 @@ source. A block's statements, the members of a declaration's body, a
 a `ternary`'s fields, the arguments of a call, the elements of an `array`
 or a `tuple`, a `subscript`'s index, a `lambda`'s result type, a type's
 arguments, elements, parameters and result, the type an `array-type`,
-`fixed-array-type` or `optional-type` wraps, a `fallible-type`'s success
-type and its members, and an `errors` declaration's members are each a level
-in. The operand of a `try` is a level in, as a `unary`'s is. The AST
+`fixed-array-type` or `optional-type` wraps, and a `fallible-type`'s success
+type and its error type are each a level in. The operand of a `try` is a level in, as a `unary`'s is. The AST
 has no parentheses, but an operand the grammar writes in them is a level
 too, as its parenthesis is: a `ternary` as an operand, a `binary` as the
 right operand of one of the same or a higher precedence or the left
@@ -228,7 +226,7 @@ function that is neither a class's method nor a trait's, `(native ...)` on
 a method, `(qual static)` outside an `impl` block, a `decl` without an
 initialiser that is not `weak`, a `value-arm` whose pattern is not a
 literal, an `enum` without a variant, a `match` without an arm, a binding on
-a `value-arm`, a `fallible-type` or an `errors` without a member or with one
+a `value-arm`, a `fallible-type` without exactly one error type, or with one
 that is not a name or is `void`, a `fallible-type` whose success is a
 qualifier alone, a `qualified-type` or an `atomic-type` over a
 `fallible-type` (the qualifier covers the success), a `lock` whose binding is not a `view`
@@ -239,8 +237,8 @@ where it stands: `"a b"`, a keyword, or a qualified `"io::x"` as a
 variable's name). A module's templates in a `.pkm` (its TMPL section,
 [`../design/pkm.md`](../design/pkm.md)) are read with the compiler's own
 canonical names (`$::io::_print`), which a frontend's AST cannot name, and
-hold templates only: an `errors` declaration there is refused as any other
-declaration that is not a template is. A `type-arm` there ends with
+hold templates only: a declaration there that is not a template is
+refused. A `type-arm` there ends with
 `(spelled STR)`, the arm's type as the module's source writes it, for the
 advice of an importer's instance; a frontend's text never has it.
 Everything else (unknown names, types that don't match, ...) is Sema's job,

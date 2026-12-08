@@ -170,8 +170,9 @@ and two rules keep the template's meaning
   declaration writes its result with `!`. `self.items.pop();` in `cl::List<int ! E>`'s own
   code drops a `T` and is fine; `xs.pop();` in `main` drops an `int ! E` and is the error.
 - **A call through a bound has the trait's signature.** With `S is Source` and `trait Source {
-  view fn read() -> Str ! A | B; }`, `s.read()` is a `Str ! A | B` in every instance, also for
-  an `S` whose `read()` declares fewer errors or none: its result converts to the trait's.
+  view fn read() -> Str ! ReadError; }`, `s.read()` is a `Str ! ReadError` in every instance,
+  also for an `S` whose `read()` declares a subclass of `ReadError` or no error: its result
+  converts to the trait's.
   Only a value the template writes as `S` goes through the bound (`s` with `s: S`). A call on
   a value written with its class (`g.read()` with `g: G`) has `G`'s own signature, also at
   `S = G`.
@@ -1006,7 +1007,7 @@ d = gen::Box<int>(1);     // the same class as c's
 | Name reuse | a class or function named like a generic declaration |
 | Error inside an instantiation | any ordinary error in a body, reported with the instantiation note |
 | A result dropped in an instance | an expression statement whose callee writes its result with `!` (`-> U ! E`): `the result of 'f' ('int ! E') is not used: ...`, with the instantiation note; one whose callee writes a `T` bound to a result is not reported ([Errors](20-errors.md#rule-2-a-result-is-not-dropped)) |
-| A type parameter in an error set | `-> U ! E` with `E` a type parameter: `an error set cannot name a type parameter ('E') yet` |
+| A type parameter as an error type | `-> U ! E` with `E` a type parameter: `a result's error type cannot be a type parameter ('E') yet` |
 | A conditional block's method on another instance | a method or `static fn` of an `impl Box<T is Copyable>` block, called on a `Box<Node>`: `no method 'get' on type 'Box<Node>': 'get' is in 'impl Box<T is Copyable>', and 'Node' is not 'Copyable'` |
 | Copy of a parameter without bounds | a template's copy of an unbounded `T`, used or not: `'T' is not 'Copyable': declare 'T is Copyable' to copy it` ([The archetype check](#the-archetype-check)) |
 | Send of a parameter without bounds | a template's send of a `T` not bounded `Sendable`, used or not: `'T' is not 'Sendable': declare 'T is Sendable' to send it to a task` ([The archetype check](#the-archetype-check)) |
@@ -1020,7 +1021,7 @@ d = gen::Box<int>(1);     // the same class as c's
 ## Not Supported Yet
 
 Variance, default type arguments, explicit specialisation, generic superclasses, generic
-trait requirements, type parameters as an error set's members ([Errors](20-errors.md#not-supported-yet)), generic methods in a class body (a virtual method has one vtable slot),
+trait requirements, type parameters as a result's error type ([Errors](20-errors.md#not-supported-yet)), generic methods in a class body (a virtual method has one vtable slot),
 and a generic method or function as a function value. Each instantiation is compiled on its
 own, also over class-type arguments; sharing one compiled copy among those would be an
 optimisation a program cannot observe.

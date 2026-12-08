@@ -149,7 +149,7 @@ TEST(Lexer, QualifierKeywords) {
 }
 
 // `raise` and `try` are keywords (docs/language/20-errors.md); `errors`
-// is an identifier, a word of the top level only.
+// is an ordinary identifier.
 TEST(Lexer, ErrorResultKeywords) {
   auto d = dump("raise try raises trying errors !");
   ASSERT_EQ(d.Lines.size(), 7u);

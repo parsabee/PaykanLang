@@ -37,8 +37,8 @@ samples/concurrency/README.md.
   list. The standard library, the samples and the documentation now use the lists, and the
   messages that told how to make a class Cloneable or a type Raisable advise its list
   instead of an empty block (`class 'Node' is not Cloneable: declare it 'class Node is
-  Cloneable' to derive its 'clone', or write one`; `'Q' in error set 'E' does not
-  implement trait 'Raisable': add 'Raisable' to Q's 'is' list`).
+  Cloneable' to derive its 'clone', or write one`; `'Q' in 'int ! Q' does not implement
+  trait 'Raisable': add 'Raisable' to Q's 'is' list`).
 - The discard statement (docs/language/02-basics.md, "Discarding a value"): `_ = e;`, and
   `let _ = e;`, evaluates `e` and drops its value, as the expression statement `e;` does,
   with the same checks. What `e` makes is let go of at the statement, a variable named alone
@@ -53,22 +53,26 @@ samples/concurrency/README.md.
   '_ = f();') or ',' (a destructuring, '_, b = t;')`). The AST interchange format writes a
   discard as the expression statement it is.
 - Error results (#396; docs/language/20-errors.md, "Errors"). A function that can fail
-  declares the errors it may end with after a `!` in its result type: `fn parse(s: view
-  Str) -> int ! ParseError`, `-> Config ! Missing | BadNumber`, and `-> ! ReadOnly` for one
-  that makes no value. `raise e;` leaves the function with an error, as a `return` does;
-  `try f()`, a prefix operator like `await`, gives the success of the call it covers or
-  passes its error up; and a `match` on a result, in the new result mode, names the success
-  type and the error types, with `e: _` binding what the arms above leave. `errors
-  ConfigErrors = Missing | BadNumber;` names a set at a module's top level. The compiler
-  checks four rules: every error that can leave a function is in its declared set (`'B' from
-  'fab' is not handled, and 'g' does not return it ('-> int ! A'): handle it with 'match', or
-  declare it ('-> int ! A | B')`), with the places that cannot fail (`main`, `__init__`,
-  `__deinit__`, a `lock` block, a `parallel for` body, a borrowed result) and those whose set
-  is fixed (a trait implementation, an override, a lambda passed as a function type); a
-  call's result is never dropped on the spot (`the result of 'f' ('int ! A') is not used:
-  ...`); `raise` takes only errors; and error sets are part of every signature: function
-  types (compared exactly), lambdas, trait requirements (an implementation may declare
-  fewer errors) and `async fn`s, whose task's result is the `T ! E`. An error is a class or
+  declares the error type it may end with after a `!` in its result type: `fn parse(s: view
+  Str) -> int ! ParseError`, `-> Config ! ConfigError`, and `-> ! ReadOnly` for one that
+  makes no value. A result has one error type; errors of several kinds are subclasses of one
+  class, and a result of a class error takes its subclasses. `raise e;` leaves the function
+  with an error, as a `return` does; `try f()`, a prefix operator like `await`, gives the
+  success of the call it covers or passes its error up; and a `match` on a result, in the
+  new result mode, names the success type and the error type (or a subclass of a class
+  error, an exact test of the error's class), with `e: _` binding what the arms above leave.
+  The compiler checks four rules: every error that can leave a function is of its declared
+  error type (`'B' from 'fab' is not handled, and 'g' does not return it ('-> int'): handle
+  it with 'match', or declare it ('-> int ! B')`, and where the function declares another
+  class with a common base class that is an error, `declare a base class of 'A' and 'B'
+  ('-> int ! Base')`), with the places that cannot fail (`main`, `__init__`, `__deinit__`, a
+  `lock` block, a `parallel for` body, a borrowed result) and those whose error type is
+  fixed (a trait implementation, an override, a lambda passed as a function type); a call's
+  result is never dropped on the spot (`the result of 'f' ('int ! A') is not used: ...`);
+  `raise` takes only errors; and error types are part of every signature: function types
+  (compared exactly), lambdas, trait requirements (an implementation may declare the
+  requirement's error type, a subclass of it, or none) and `async fn`s, whose task's result
+  is the `T ! E`. An error is a class or
   a struct that implements the new builtin trait `Raisable` (`view fn message() -> Str`),
   and like every builtin trait's, its name cannot be given to a class, struct, enum,
   function or trait (no program in the repository used it). `err::Status` implements it.
@@ -91,18 +95,17 @@ samples/concurrency/README.md.
   `try` first releasing what its statement holds, and every task a function started is
   awaited before them (`task 't' is not awaited before this 'try', which may pass an error
   up: ...`). A result is laid out as a tagged union (docs/pir.md, "Results"), and a
-  module's interface spells its results and records its named sets (`ERRORS`,
-  docs/design/pkm.md). Not yet: enum errors, type parameters in error sets, a fallible
-  `main` and the methods `.or`, `.orElse`, `.isOk` and `.err`. `::io` and `::memory` raise
-  `err::Status` (see Changed). **Breaking**: `raise` and `try` are keywords and no longer
-  identifiers. `errors` stays an identifier: it starts a declaration only at a module's top
-  level, before a name and `=`. The one expression that parses otherwise,
+  module's interface spells its results (docs/design/pkm.md). Not yet: enum errors, a type
+  parameter as an error type, a fallible `main` and the methods `.or`, `.orElse`, `.isOk`
+  and `.err`. `::io` and `::memory` raise `err::Status` (see Changed). **Breaking**: `raise`
+  and `try` are keywords and no longer identifiers. The one expression that parses
+  otherwise,
   `g(a < b, !c > (d))`, is now the generic call `a<b, !c>(d)`, which no valid program wrote
   (in 0.3 it compared the `bool` `!c` with `>`, which is not defined on `bool`).
   In a `match` on a result (docs/language/20-errors.md, "Matching a result: result mode"),
   every arm that takes an error starts with `!`, so an error arm has one spelling:
-  `! e: NotFound { ... }`, `! NotFound { ... }`, `! e: inout NotFound { ... }`,
-  `! e: FileErrors { ... }`; an arm without it always takes the value, and `_` and `e: _`
+  `! e: NotFound { ... }`, `! NotFound { ... }`, `! e: inout NotFound { ... }`; an arm
+  without it always takes the value, and `_` and `e: _`
   take what the arms above leave. Where one type is both the success
   and an error, as in the `err::Status ! err::Status` that `copy` on a
   `mem::Buffer<err::Status>` returns, the unmarked arm takes the value and the `!` arm the
@@ -110,23 +113,21 @@ samples/concurrency/README.md.
   handle the error 'A': add a '! A' arm, or an 'e: _' or '_' arm`; a second unmarked arm is
   `unreachable arm: the 'A' arm above takes the value of 'A ! A': write '! e: A' for the
   error`). On a `Sub ! Base`, `! s: Sub` is the exact test of the error's class (a `Sub`
-  raised goes in as a `Base`), and on an `AB ! A | B`, `! e: AB` takes the set's errors.
+  raised goes in as a `Base`).
   An arm's side is written, so a template's arms take the same side in every instance; one
   whose type is an error and not the value in an instance asks for the mark there, the arm
   spelled as the template's module writes it (`write '! x: W<U>'`, `'! e: err::Status'`).
   The mark belongs to a match on a result only, where an arm can take the value or an
-  error: on an error set's value (an `A | B`, an `e: _` that holds errors, a parameter of a
-  named set), as on a single error, every arm names an error and none is marked, so an
-  inner `match e { b: B { ... } _ { ... } }` is the same text whether `e` is a `B` or a
-  `B | C`. An error arm of a result written without its `!` is an error with the fix,
+  error: on an error itself (an `e: _` that holds the error, a parameter), every arm names
+  a type and none is marked. An error arm of a result written without its `!` is an error with the fix,
   the arm's binding, mode and type kept (`'NotFound' is an error of 'int ! NotFound', and an
   error arm starts with '!': write '! e: NotFound'`), reported once, the arm counted as the
   error arm it names; where the arm, marked, has an error of its own (unreachable, `inout`
   on a call), that error is reported instead. A `!` on a value (`! n: int` on `int ! A`),
-  on a result (`! x: Str ! B`), on `_`, twice, or on a subject that is not a result, a set
-  value included (`a '!' arm takes an error of a result; on an 'A | B' drop the '!'`), is
-  an error with the fix. An unmarked arm naming neither the value nor an error is `'C' is
-  neither the value nor an error of 'int ! A | B': an unmarked arm names the value type
+  on a result (`! x: Str ! B`), on `_`, twice, or on a subject that is not a result, an
+  error included (`a '!' arm takes an error of a result; on a 'Base' drop the '!'`), is an
+  error with the fix. An unmarked arm naming neither the value nor an error is `'C' is
+  neither the value nor an error of 'int ! A': an unmarked arm names the value type
   ('int'), and a '!' arm one of its errors`, a result that is not the value included
   (`'int ! A' is the whole result, ...` for the subject's own type). The AST interchange
   format marks an error arm with a trailing `(error)` (docs/plugins/ast-format.md), which a
@@ -493,9 +494,8 @@ samples/concurrency/README.md.
   NotFound`, an error leaves only by `raise` and a value only by `return`, and `return
   NotFound();` there, which said `return value of type 'NotFound' does not match function
   return type 'int ! NotFound'`, now says `'NotFound' is an error of 'int ! NotFound':
-  raise it, 'raise NotFound();'`. So does a subclass of a member (`(a subclass of
-  'Base')`) and a set value of members (`'A | B' holds an error of ...`), in a function, a
-  method or a lambda; a `=>` body is advised a block (`write the function with a block,
+  raise it, 'raise NotFound();'`. So does a subclass of the error type (`(a subclass of
+  'Base')`), in a function, a method or a lambda; a `=>` body is advised a block (`write the function with a block,
   'fn f() -> int ! NotFound { raise NotFound(); }'`). A borrow (a call's `view` or
   `inout` result too) or a field, which `raise` cannot take as written, is advised a copy
   (`raise a copy of it, 'raise e.clone();'`) or, when its type is not Cloneable, a new

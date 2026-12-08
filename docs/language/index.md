@@ -67,8 +67,8 @@ managed by automatic reference counting: there is no garbage collector.
     type, immutable and unique; `mutable`, `shared`, `shared mutable`, `atomic`, `mutex`,
     `atomic shared`), `move`, tasks with `async fn` and `await`, the send check,
     `parallel for`, `lock` blocks, atomic cells, frozen objects and `Copyable`.
-20. [Errors](20-errors.md): functions that fail, `T ! E` and error sets, `raise`, `try`,
-    handling an error with `match`, the `Raisable` trait, and results as values.
+20. [Errors](20-errors.md): functions that fail, `T ! E` and its error type, `raise`,
+    `try`, handling an error with `match`, the `Raisable` trait, and results as values.
 
 The [grammar](../grammar.md) is the specification of the concrete syntax that every
 frontend implements.
