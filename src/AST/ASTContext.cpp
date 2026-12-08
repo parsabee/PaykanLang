@@ -380,8 +380,20 @@ ClassType *ASTContext::preRegisterClassType(const std::string &name,
   return ty;
 }
 
+std::string ASTContext::ownTypeName(const std::string &name) const {
+  // A name that is qualified already (another module's type, by its hidden
+  // qualifier) is no spelling of the module's own.
+  if (OwnTypeQualifier.empty() || name.empty() || name.front() == '$')
+    return {};
+  return OwnTypeQualifier + "::" + name;
+}
+
 ClassType *ASTContext::lookupClassType(const std::string &name) const {
   auto it = ClassTypes.find(name);
+  if (it != ClassTypes.end())
+    return it->second;
+  if (std::string own = ownTypeName(name); !own.empty())
+    it = ClassTypes.find(own);
   return it != ClassTypes.end() ? it->second : nullptr;
 }
 
@@ -396,6 +408,10 @@ EnumType *ASTContext::registerEnumType(const std::string &name,
 
 EnumType *ASTContext::lookupEnumType(const std::string &name) const {
   auto it = EnumTypes.find(name);
+  if (it != EnumTypes.end())
+    return it->second;
+  if (std::string own = ownTypeName(name); !own.empty())
+    it = EnumTypes.find(own);
   return it != EnumTypes.end() ? it->second : nullptr;
 }
 
@@ -415,6 +431,18 @@ StructType *ASTContext::registerStructType(const std::string &name,
 
 StructType *ASTContext::lookupStructType(const std::string &name) const {
   auto it = StructTypes.find(name);
+  if (it != StructTypes.end())
+    return it->second;
+  if (std::string own = ownTypeName(name); !own.empty()) {
+    it = StructTypes.find(own);
+    // The struct of a variant of the module's own enum, `E::V`, is named
+    // `$lib::E.V` (names::variantStructName).
+    if (const size_t sep = name.rfind(names::kQualSep);
+        it == StructTypes.end() && sep != std::string::npos)
+      it = StructTypes.find(names::variantStructName(
+          ownTypeName(name.substr(0, sep)),
+          name.substr(sep + std::string_view(names::kQualSep).size())));
+  }
   return it != StructTypes.end() ? it->second : nullptr;
 }
 

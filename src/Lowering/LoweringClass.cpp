@@ -358,7 +358,7 @@ void ModuleLowering::emitInitBody(ast::CompoundStmt *body, ast::ClassType *ct,
 void ModuleLowering::emitPureVirtualTrap(pir::Function *fn, ast::ClassType *ct,
                                          const std::string &method) {
   FunctionStateGuard fnState(*this, fn, nullptr, ct);
-  const std::string &cls = ct->pureSlotOwner(method)->getName();
+  const std::string cls = writtenTypeName(ct->pureSlotOwner(method)->getName());
   callRuntime(kPaykanPanicPureVirtual,
               {internString(cls), Val::i64(static_cast<int64_t>(cls.size())),
                internString(method),

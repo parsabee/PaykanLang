@@ -1127,6 +1127,7 @@ static bool isInstanceOf(const std::string &name, std::string_view base) {
 }
 
 void Sema::setModuleName(std::string_view canonical) {
+  ModuleName = canonical;
   SystemModule = canonical.starts_with(module_name::kSep);
   MemoryModule = canonical == names::kModuleMemory;
 }

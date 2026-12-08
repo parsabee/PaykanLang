@@ -20,9 +20,11 @@
 #include <cctype>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <sstream>
 #include <tuple>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 
@@ -717,9 +719,16 @@ Sema::ModuleInfo Sema::exportModuleInfo(ast::TranslationUnit *tu,
   // module itself imported were injected as builtins and are not
   // re-exported.
   for (auto &[name, sig] : FunctionTable) {
+    // The constructor and `static fn`s of a type of the module's own, which
+    // the module names by the type's canonical name, are its importers' by
+    // the name the module writes (`Node`, `Node::make`), which they qualify
+    // (`tree::Node`).
+    const bool ownType = !OwnTypeQualifier.empty() &&
+                         name.starts_with(OwnTypeQualifier + names::kQualSep);
     // Instantiations of other modules' templates (and their constructors)
     // are those modules'.
-    if (sig.IsBuiltin || name.starts_with(names::kHiddenQualPrefix) ||
+    if (sig.IsBuiltin ||
+        (!ownType && name.starts_with(names::kHiddenQualPrefix)) ||
         ImportedTypeOrigins.count(name) || isArchetypeName(name))
       continue;
     // Nor is an instance of the module's own generic native function
@@ -729,7 +738,7 @@ Sema::ModuleInfo Sema::exportModuleInfo(ast::TranslationUnit *tu,
     if (sig.Native && FuncInstantiations.count(name))
       continue;
     ModuleInfo::FunctionInfo fi;
-    fi.Name = name;
+    fi.Name = ownType ? shortTypeName(name) : std::string(name);
     fi.ReturnTypeName = exportedTypeName(sig.ResultQual, sig.ReturnType);
     for (size_t i = 0; i < sig.ParamTypes.size(); ++i)
       fi.ParamTypeNames.push_back(exportedTypeName(
@@ -1007,7 +1016,8 @@ Sema::readImport(const pkm::Interface &iface,
                  std::span<const uint8_t> templates,
                  const std::string &canonical) {
   if (Status s = checkInterfaceTypes(iface); !s)
-    return Status::error("has a bad IFACE section: " + s.message());
+    return Status::error("has a bad IFACE section: " +
+                         names::withoutHiddenPrefixes(s.message()));
   if (templates.empty())
     return std::shared_ptr<void>();
   auto decoded = decodeTemplates(templates, canonical);
@@ -1335,23 +1345,10 @@ bool Sema::injectModule(const ModuleInfo &info, const std::string &qualifier,
     return nullptr;
   };
 
-  // Type names are global across the import graph (a type is reconstructed
-  // once, by canonical name, so that it keeps a single identity however many
-  // import paths reach it).  Binding a name to a type declared by a
-  // DIFFERENT module would silently merge two unrelated types; reject it.
-  auto clashes = [&](const char *kind, const std::string &name,
-                     const std::string &originModule) -> bool {
-    if (originModule.empty())
-      return false; // compiler builtin — identical in every context
-    auto it = ImportedTypeOrigins.find(name);
-    if (it == ImportedTypeOrigins.end() || it->second == originModule)
-      return false;
-    error(loc, diagPrefix + kind + " '" + name +
-                   "' conflicts with a type of the same name declared by "
-                   "module '" +
-                   it->second + "' (type names are global across imports)");
-    return true;
-  };
+  // A type is named by its module (canonicalTypeName): the interface gives
+  // each by its canonical name, the name it has in every module, so a type
+  // reached through several imports keeps one identity, and two modules'
+  // types of one short name are two types.
   auto recordOrigin = [&](const std::string &name,
                           const std::string &originModule) {
     if (originModule.empty())
@@ -1361,43 +1358,77 @@ bool Sema::injectModule(const ModuleInfo &info, const std::string &qualifier,
     if (Diags.getSourceLines() == OwnSourceLines)
       ImportedTypeImports.try_emplace(name, loc);
   };
-  // A module with such a type injects nothing (SW-33): its functions', its
-  // methods' and its fields' types, and its aliases, would name the other
-  // module's type.  The import fails, so a use of its qualifier is a
-  // follow-on.
+  // An instantiation is named by its template's short name and its
+  // arguments (#428), not by its module: `Box<int>` of one module's
+  // template and of another's would be one type, and one of them would
+  // run the other's code.  An import that brings in the second is
+  // rejected, and injects nothing: its functions', methods' and fields'
+  // types would name the first.  (A type's canonical name is its module's,
+  // and no two modules share one.)
+  auto clashes = [&](const std::string &name,
+                     const std::string &originModule) -> bool {
+    if (originModule.empty() || name.starts_with(names::kHiddenQualPrefix))
+      return false;
+    auto it = ImportedTypeOrigins.find(name);
+    if (it == ImportedTypeOrigins.end() || it->second == originModule)
+      return false;
+    const std::string tmpl = name.substr(0, name.find('<'));
+    error(loc, diagPrefix + "instantiation '" + name + "' of '" + originModule +
+                   names::kQualSep + tmpl +
+                   "' conflicts with the instantiation '" + name + "' of '" +
+                   it->second + names::kQualSep + tmpl + "'");
+    return true;
+  };
   bool clash = false;
   for (const auto &ei : info.ExportedEnums)
-    if (clashes("enum", ei.Name, ei.OriginModule))
+    if (clashes(ei.Name, ei.OriginModule))
       clash = true;
   for (const auto &si : info.ExportedStructs)
-    if (clashes("struct", si.Name, si.OriginModule))
+    if (clashes(si.Name, si.OriginModule))
       clash = true;
   for (const auto &ci : info.ExportedClasses)
-    if (clashes("class", ci.Name, ci.OriginModule))
+    if (clashes(ci.Name, ci.OriginModule))
       clash = true;
   if (clash)
     return false;
 
+  // The name the module writes for its own type @p name, which the
+  // qualifiers of this import qualify (`tree::Node`).
+  const std::string ownHead = hiddenQualifier(moduleName) + names::kQualSep;
+  auto shortOf = [&](const std::string &name) {
+    return name.starts_with(ownHead) ? name.substr(ownHead.size()) : name;
+  };
+
   auto addClassAliases = [&](ast::ClassType *ct, const std::string &name) {
-    if (!hiddenInject && names::isModulePrivateName(name))
+    const std::string shortName = shortOf(name);
+    if (!hiddenInject && names::isModulePrivateName(shortName))
       return;
-    Ctx.addClassTypeAlias(qualifier + names::kQualSep + name, ct);
+    Ctx.addClassTypeAlias(qualifier + names::kQualSep + shortName, ct);
     if (qualifier != fullModulePath)
-      Ctx.addClassTypeAlias(fullModulePath + names::kQualSep + name, ct);
+      Ctx.addClassTypeAlias(fullModulePath + names::kQualSep + shortName, ct);
   };
   auto addEnumAliases = [&](ast::EnumType *et, const std::string &name) {
-    if (!hiddenInject && names::isModulePrivateName(name))
+    const std::string shortName = shortOf(name);
+    if (!hiddenInject && names::isModulePrivateName(shortName))
       return;
-    Ctx.addEnumTypeAlias(qualifier + names::kQualSep + name, et);
+    Ctx.addEnumTypeAlias(qualifier + names::kQualSep + shortName, et);
     if (qualifier != fullModulePath)
-      Ctx.addEnumTypeAlias(fullModulePath + names::kQualSep + name, et);
+      Ctx.addEnumTypeAlias(fullModulePath + names::kQualSep + shortName, et);
   };
   auto addStructAliases = [&](ast::StructType *st, const std::string &name) {
-    if (!hiddenInject && names::isModulePrivateName(name))
+    std::string shortName = shortOf(name);
+    // A variant's struct, `$m::E.V` (names::variantStructName), as the
+    // module writes it: `E::V`.
+    if (st->getVariantEnum() && shortName != name)
+      if (const size_t dot = shortName.find(names::kNameSep);
+          dot != std::string::npos)
+        shortName.replace(dot, std::string_view(names::kNameSep).size(),
+                          names::kQualSep);
+    if (!hiddenInject && names::isModulePrivateName(shortName))
       return;
-    Ctx.addStructTypeAlias(qualifier + names::kQualSep + name, st);
+    Ctx.addStructTypeAlias(qualifier + names::kQualSep + shortName, st);
     if (qualifier != fullModulePath)
-      Ctx.addStructTypeAlias(fullModulePath + names::kQualSep + name, st);
+      Ctx.addStructTypeAlias(fullModulePath + names::kQualSep + shortName, st);
   };
   /// A method of an imported class or struct, as a MethodDecl; nullptr
   /// after reporting a type that does not resolve.
@@ -1464,6 +1495,8 @@ bool Sema::injectModule(const ModuleInfo &info, const std::string &qualifier,
     // struct, and a struct field a class, so every type exists before any
     // field is resolved.  Their fields and methods come after the classes.
     std::vector<const ModuleInfo::StructInfo *> createdStructs;
+    // Their aliases once the variants' structs know their enums, below.
+    std::vector<std::pair<ast::StructType *, const std::string *>> local;
     for (auto &si : info.ExportedStructs) {
       recordOrigin(si.Name, si.OriginModule);
       auto *st = Ctx.lookupStructType(si.Name);
@@ -1479,7 +1512,7 @@ bool Sema::injectModule(const ModuleInfo &info, const std::string &qualifier,
         createdStructs.push_back(&si);
       } // else: already present — pointer identity preserved
       if (si.IsLocal)
-        addStructAliases(st, si.Name);
+        local.emplace_back(st, &si.Name);
     }
 
     // A tagged union's variants: each one's fields, the struct
@@ -1490,7 +1523,7 @@ bool Sema::injectModule(const ModuleInfo &info, const std::string &qualifier,
         continue;
       for (const std::string &v : ei.PayloadVariants) {
         int64_t idx = et->findVariant(v);
-        auto *st = Ctx.lookupStructType(ei.Name + names::kQualSep + v);
+        auto *st = Ctx.lookupStructType(names::variantStructName(ei.Name, v));
         if (idx < 0 || !st) {
           std::string msg = diagPrefix;
           msg += "the fields of variant '";
@@ -1506,6 +1539,8 @@ bool Sema::injectModule(const ModuleInfo &info, const std::string &qualifier,
         st->setVariantOf(et, static_cast<size_t>(idx));
       }
     }
+    for (const auto &[st, name] : local)
+      addStructAliases(st, *name);
 
     // Classes, phase 1: pre-register a stub for every class not already
     // present, superclass before subclass.  All stubs exist before any
@@ -1775,10 +1810,19 @@ std::string Sema::hiddenQualifier(const std::string &canonical) {
 
 namespace {
 
+/// What withoutHiddenQualifiers shows for a qualified name it found: given
+/// the name after the `$` (`lib::tree::Node::Leaf`), the text to show for
+/// the part of it that is a type's canonical name, whose length it sets;
+/// nothing when no part is.
+using TypeShown =
+    std::function<std::optional<std::string>(std::string_view, size_t &)>;
+
 /// @p text with each hidden qualifier taken off (Sema::displayName), and,
 /// for @p code, the `::` that starts a system module's path after one
-/// (Sema::adviceName).
-std::string withoutHiddenQualifiers(std::string_view text, bool code) {
+/// (Sema::adviceName).  A type's canonical name is shown as @p type says,
+/// when given.
+std::string withoutHiddenQualifiers(std::string_view text, bool code,
+                                    const TypeShown &type = {}) {
   // Every hidden qualifier in it, not only its first: one in a type
   // argument (`Conv<$::collections::List<$lib::gen::Node>>`), or anywhere in
   // a message.  A qualifier starts a name (it is not in one, as in `f$task`)
@@ -1799,11 +1843,23 @@ std::string withoutHiddenQualifiers(std::string_view text, bool code) {
     } else if (!verbatim && (i == 0 || !nameChar(text[i - 1])) &&
                text.substr(i).starts_with(prefix)) {
       size_t end = i + prefix.size();
-      while (end < text.size() && (nameChar(text[end]) || text[end] == ':'))
+      // (With @p type, a variant's struct is a name too: `$m::E.V`,
+      // names::variantStructName.)
+      while (end < text.size() &&
+             (nameChar(text[end]) || text[end] == ':' ||
+              (type && text[end] == '.' && end + 1 < text.size() &&
+               nameChar(text[end + 1]))))
         ++end;
       const std::string_view qualified =
           text.substr(i + prefix.size(), end - i - prefix.size());
       if (qualified.find(names::kQualSep) != std::string_view::npos) {
+        size_t used = 0;
+        if (std::optional<std::string> t =
+                type ? type(qualified, used) : std::nullopt) {
+          shown += *t;
+          i += prefix.size() + used - 1;
+          continue;
+        }
         size_t skip = prefix.size();
         if (code && qualified.starts_with(names::kQualSep))
           skip += std::string_view(names::kQualSep).size();
@@ -1818,12 +1874,174 @@ std::string withoutHiddenQualifiers(std::string_view text, bool code) {
 
 } // namespace
 
-std::string Sema::displayName(const std::string &name) {
+std::string Sema::plainDisplayName(const std::string &name) {
   return withoutHiddenQualifiers(name, /*code=*/false);
 }
 
-std::string Sema::adviceName(const std::string &name) {
+std::string Sema::plainAdviceName(const std::string &name) {
   return withoutHiddenQualifiers(name, /*code=*/true);
+}
+
+std::string Sema::canonicalTypeName(const std::string &name) const {
+  return OwnTypeQualifier.empty() ? name
+                                  : OwnTypeQualifier + names::kQualSep + name;
+}
+
+bool Sema::isOwnTypeName(std::string_view name) const {
+  if (OwnTypeQualifier.empty() || !name.starts_with(OwnTypeQualifier) ||
+      !name.substr(OwnTypeQualifier.size()).starts_with(names::kQualSep))
+    return false;
+  // A submodule's type is under the qualifier too (`$a::b::Node` of
+  // `a::b` in `a`): the longest part of the name, up to a `::`, that an
+  // import brought in says whose it is.
+  for (size_t end = name.size();
+       end != std::string_view::npos && end > OwnTypeQualifier.size();
+       end = name.rfind(names::kQualSep, end - 1))
+    if (auto it = ImportedTypeOrigins.find(std::string(name.substr(0, end)));
+        it != ImportedTypeOrigins.end())
+      return hiddenQualifier(it->second) == OwnTypeQualifier;
+  return true;
+}
+
+std::string Sema::functionKey(std::string_view name) const {
+  if (OwnTypeQualifier.empty() || name.empty() ||
+      name.starts_with(names::kHiddenQualPrefix) || FunctionTable.count(name))
+    return std::string(name);
+  std::string own = canonicalTypeName(std::string(name));
+  // A function the table has (FunctionTable), or one of a type of the
+  // module's own that it does not: a rejected one's name is still that.
+  const size_t sep = name.find(names::kQualSep);
+  if (FunctionTable.count(own) ||
+      OwnTypeNames.count(std::string(name.substr(0, sep))))
+    return own;
+  return std::string(name);
+}
+
+std::string Sema::shortTypeName(const std::string &name) const {
+  if (name.empty() || name.front() != '$')
+    return name;
+  auto strip = [&](const std::string &qualifier) -> std::optional<std::string> {
+    const std::string head = qualifier + names::kQualSep;
+    if (qualifier.empty() || !name.starts_with(head))
+      return std::nullopt;
+    return name.substr(head.size());
+  };
+  if (isOwnTypeName(name))
+    if (auto own = strip(OwnTypeQualifier))
+      return *own;
+  // Another module's: its origin is recorded under its canonical name (a
+  // variant's struct, `$m::E::v`, under its enum's).
+  for (size_t end = name.size(); end != std::string::npos && end > 1;
+       end = name.rfind(names::kQualSep, end - 1)) {
+    auto it = ImportedTypeOrigins.find(name.substr(0, end));
+    if (it == ImportedTypeOrigins.end())
+      continue;
+    if (auto other = strip(hiddenQualifier(it->second)))
+      return *other;
+    break;
+  }
+  return name;
+}
+
+std::string Sema::shownText(const std::string &msg, bool code) const {
+  if (msg.find(names::kHiddenQualPrefix) == std::string::npos)
+    return msg;
+  // How many of the types this module knows each short name names: a type
+  // is shown by its short name unless another shares it.
+  std::optional<std::unordered_map<std::string, unsigned>> shortNames;
+  auto countShort = [&](const std::string &shortName) {
+    if (!shortNames) {
+      shortNames.emplace();
+      auto add = [&](const auto &registry) {
+        for (const auto &[key, ty] : registry)
+          if (key == ty->getName())
+            ++(*shortNames)[shortTypeName(key)];
+      };
+      add(Ctx.getClassTypes());
+      add(Ctx.getStructTypes());
+      add(Ctx.getEnumTypes());
+    }
+    auto it = shortNames->find(shortName);
+    return it == shortNames->end() ? 0u : it->second;
+  };
+  // How the type, or the function of one, @p canonical is shown, when it is
+  // a type's canonical name or starts with one; with the length of the part
+  // of it after the `$` that the text shows (@p used).
+  auto shownType = [&](std::string_view qualified,
+                       size_t &used) -> std::optional<std::string> {
+    // The module's own, whether or not its type is registered yet (a type
+    // reported before or in place of its registration): as written.
+    if (isOwnTypeName(names::kHiddenQualPrefix + std::string(qualified))) {
+      used = qualified.size();
+      return std::string(
+          qualified.substr(OwnTypeQualifier.size() -
+                           std::string_view(names::kHiddenQualPrefix).size() +
+                           std::string_view(names::kQualSep).size()));
+    }
+    // The longest part of it, up to a `::`, that is a type's canonical
+    // name: `$m::E` of `$m::E::Leaf`.
+    for (size_t end = qualified.size(); end != std::string_view::npos && end;
+         end = qualified.rfind(names::kQualSep, end - 1)) {
+      const std::string canonical =
+          names::kHiddenQualPrefix + std::string(qualified.substr(0, end));
+      ast::Type *ty = Ctx.lookupType(canonical);
+      if (!ty || ast::typeName(ty) != canonical)
+        continue;
+      std::string shortName = shortTypeName(canonical);
+      if (shortName == canonical)
+        return std::nullopt;
+      used = end;
+      // Code is written in a module, which names another module's type by
+      // its path (adviceName); a message names it short where that says
+      // which type it is.
+      if (!code && countShort(shortName) <= 1)
+        return shortName;
+      // Through the qualifier this file's imports give its module, the
+      // shortest when there are two (`tree::Node` after `import lib::tree;`,
+      // `io::Mode`), or, when none does (a type reached through another
+      // module), by the module's path (`lib::tree::Node`).
+      const std::string module = canonical.substr(
+          std::string_view(names::kHiddenQualPrefix).size(),
+          canonical.size() - std::string_view(names::kHiddenQualPrefix).size() -
+              std::string_view(names::kQualSep).size() - shortName.size());
+      const std::string *qualifier = nullptr;
+      for (const auto &[q, imp] : ImportQualifiers)
+        if (imp.Module == module &&
+            (!qualifier || q.size() < qualifier->size() ||
+             (q.size() == qualifier->size() && q < *qualifier)))
+          qualifier = &q;
+      if (qualifier)
+        return *qualifier + names::kQualSep + shortName;
+      std::string path = canonical.substr(1);
+      if (code && path.starts_with(names::kQualSep))
+        path.erase(0, std::string_view(names::kQualSep).size());
+      return path;
+    }
+    return std::nullopt;
+  };
+  const TypeShown type = [&](std::string_view qualified,
+                             size_t &used) -> std::optional<std::string> {
+    const size_t dot = qualified.find(names::kNameSep);
+    const std::string_view head = qualified.substr(0, dot);
+    // The struct of a variant of a module's enum, `$m::E.V`
+    // (names::variantStructName), as a program's is shown: `E::V`.
+    if (dot != std::string_view::npos) {
+      const std::string canonical =
+          names::kHiddenQualPrefix + std::string(qualified);
+      const ast::StructType *st = Ctx.lookupStructType(canonical);
+      size_t enumUsed = 0;
+      if (st && st->getVariantEnum() && st->getName() == canonical)
+        if (std::optional<std::string> e = shownType(head, enumUsed);
+            e && enumUsed == head.size()) {
+          used = qualified.size();
+          return *e + names::kQualSep +
+                 std::string(qualified.substr(
+                     dot + std::string_view(names::kNameSep).size()));
+        }
+    }
+    return shownType(head, used);
+  };
+  return withoutHiddenQualifiers(msg, code, type);
 }
 
 bool Sema::parseInstantiationName(const std::string &name, std::string &base,
@@ -1942,17 +2160,21 @@ Sema::exportTemplates(ast::TranslationUnit *tu, const std::string &canonical) {
       tu->getGenericEnumDecls().empty() && members.empty())
     return nullptr;
   // What the module declares, by the names its bodies use for them.
-  StringSet types, generics, callees;
+  // (A type of its own has its canonical name, its hidden qualifier's:
+  // the bodies write it bare.)
+  StringSet types, enums, generics, callees;
   for (auto *cd : tu->getClassDecls()) {
-    types.insert(cd->getName());
-    callees.insert(cd->getName()); // its constructor
+    types.insert(shortTypeName(cd->getName()));
+    callees.insert(shortTypeName(cd->getName())); // its constructor
   }
   for (auto *sd : tu->getStructDecls()) {
-    types.insert(sd->getName());
-    callees.insert(sd->getName()); // its constructor
+    types.insert(shortTypeName(sd->getName()));
+    callees.insert(shortTypeName(sd->getName())); // its constructor
   }
-  for (auto *ed : tu->getEnumDecls())
-    types.insert(ed->getName());
+  for (auto *ed : tu->getEnumDecls()) {
+    types.insert(shortTypeName(ed->getName()));
+    enums.insert(shortTypeName(ed->getName()));
+  }
   for (auto *cd : tu->getGenericClassDecls()) {
     generics.insert(cd->getName());
     callees.insert(cd->getName());
@@ -1980,7 +2202,7 @@ Sema::exportTemplates(ast::TranslationUnit *tu, const std::string &canonical) {
   class Names : public ast::ASTCloner::Renamer {
     Sema &S;
     ModuleTemplates &MT;
-    const StringSet &Types, &Generics, &Callees;
+    const StringSet &Types, &Enums, &Generics, &Callees;
     mutable StringSet Used;
 
     std::string imported(const std::string &name) const {
@@ -2009,11 +2231,31 @@ Sema::exportTemplates(ast::TranslationUnit *tu, const std::string &canonical) {
 
   public:
     Names(Sema &s, ModuleTemplates &mt, const StringSet &types,
-          const StringSet &generics, const StringSet &callees)
-        : S(s), MT(mt), Types(types), Generics(generics), Callees(callees),
-          Used{mt.Module} {}
+          const StringSet &enums, const StringSet &generics,
+          const StringSet &callees)
+        : S(s), MT(mt), Types(types), Enums(enums), Generics(generics),
+          Callees(callees), Used{mt.Module} {}
     std::string type(const std::string &name) const override {
-      return spell(name, Types);
+      if (std::string q = spell(name, Types); q != name)
+        return q;
+      // A variant's fields, `E::V` of the module's own enum or `q::E::V` of
+      // an import's: the struct names::variantStructName names, so that the
+      // importer does not read the spelling as its own type's.
+      const size_t sep = name.rfind(names::kQualSep);
+      if (sep == std::string::npos)
+        return name;
+      const std::string owner = name.substr(0, sep);
+      std::string enumName;
+      if (Enums.count(owner))
+        enumName = hiddenQualifier(MT.Module) + names::kQualSep + owner;
+      else if (std::string q = imported(owner);
+               !q.empty() && S.Ctx.lookupEnumType(q))
+        enumName = std::move(q);
+      if (enumName.empty())
+        return name;
+      return names::variantStructName(
+          enumName,
+          name.substr(sep + std::string_view(names::kQualSep).size()));
     }
     std::string generic(const std::string &name) const override {
       return spell(name, Generics);
@@ -2033,7 +2275,7 @@ Sema::exportTemplates(ast::TranslationUnit *tu, const std::string &canonical) {
       return spelled + name.substr(sep);
     }
   };
-  Names names(*this, *mt, types, generics, callees);
+  Names names(*this, *mt, types, enums, generics, callees);
   ast::ASTCloner cloner(Ctx, {}, &names);
   for (auto *cd : tu->getGenericClassDecls()) {
     if (!ClassTemplates.count(cd->getName())) // rejected

@@ -135,17 +135,23 @@ bool Sema::checkStaticMemberUse(const std::string &qualified,
 }
 
 bool Sema::isOthersPrivateType(const std::string &name) const {
-  return names::isModulePrivateName(name) &&
-         name.find(names::kQualSep) == std::string::npos &&
+  // An imported module's type is named by its module (`$lib::_Node`).
+  const bool canonical = !name.empty() && name.front() == '$';
+  return names::isModulePrivateName(canonical ? lastSegment(name) : name) &&
+         (canonical || name.find(names::kQualSep) == std::string::npos) &&
          ImportedTypeOrigins.count(name) != 0;
 }
 
 std::string Sema::privateTypeIn(ast::Type *ty) {
   if (!ty)
     return "";
+  // A module's type keeps its module (`$lib::_Node`), so that whose it is
+  // can be told (isOthersPrivateType); error() shows it as written.
   auto named = [](const std::string &name) {
     const std::string seg = lastSegment(name);
-    return names::isModulePrivateName(seg) ? seg : std::string();
+    if (!names::isModulePrivateName(seg))
+      return std::string();
+    return !name.empty() && name.front() == '$' ? name : seg;
   };
   if (auto *ct = ast::dyn_cast<ast::ClassType>(ty)) {
     if (std::string p = named(ct->getName()); !p.empty())
@@ -270,8 +276,9 @@ bool Sema::checkConstructible(const std::string &typeName,
   return false;
 }
 
-bool Sema::isModuleOwnName(const std::string &name) {
-  const std::string base = baseName(name);
+bool Sema::isModuleOwnName(const std::string &name) const {
+  // A type's canonical name by the name its module writes.
+  const std::string base = baseName(shortTypeName(name));
   const size_t sep = base.find(names::kQualSep);
   return names::isModulePrivateName(
       sep == std::string::npos ? base : base.substr(0, sep));
@@ -279,8 +286,10 @@ bool Sema::isModuleOwnName(const std::string &name) {
 
 bool Sema::rejectTopLevelTypePrivate(ast::TranslationUnit *tu) {
   bool ok = true;
-  auto check = [&](const std::string &name, const char *kind,
+  auto check = [&](const std::string &declared, const char *kind,
                    ast::SourceLocation loc) {
+    // A type of the module's own by the name the module writes.
+    const std::string name = shortTypeName(declared);
     if (!names::isTypePrivateName(name))
       return;
     error(loc, std::string(kind) + " '" + name +

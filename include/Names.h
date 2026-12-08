@@ -521,6 +521,48 @@ inline constexpr const char *kNameSep = ".";
 /// function that starts it (ModuleLowering::emitAsyncStart).
 inline constexpr const char *kAsyncTaskSuffix = "$task";
 
+/// The struct of the fields of variant @p variant of the enum @p enumName,
+/// a name no declaration can take: `E::V`.  An enum a module declares is
+/// named by its module (`$lib::E`, Sema::canonicalTypeName), and
+/// `$lib::E::V` is the name of type `V` of module `lib::E`, so the struct
+/// of such an enum's variant is `$lib::E.V`.
+inline std::string variantStructName(std::string_view enumName,
+                                     std::string_view variant) {
+  std::string name(enumName);
+  name += enumName.starts_with(kHiddenQualPrefix) ? kNameSep : kQualSep;
+  name += variant;
+  return name;
+}
+
+/// @p text, a message that names what a module file holds, with the hidden
+/// qualifier taken off each name under one (`class '$geo::Circle'` reads
+/// `class 'geo::Circle'`), as Sema::plainDisplayName shows a name: a `$`
+/// that starts a qualified name, not one inside a name (`f$task`).
+inline std::string withoutHiddenPrefixes(std::string_view text) {
+  auto nameChar = [](char c) {
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+           (c >= '0' && c <= '9') || c == '_';
+  };
+  const std::string_view prefix(kHiddenQualPrefix);
+  std::string shown;
+  shown.reserve(text.size());
+  for (size_t i = 0; i < text.size(); ++i) {
+    if ((i == 0 || !nameChar(text[i - 1])) &&
+        text.substr(i).starts_with(prefix)) {
+      size_t end = i + prefix.size();
+      while (end < text.size() && (nameChar(text[end]) || text[end] == ':'))
+        ++end;
+      if (text.substr(i + prefix.size(), end - i - prefix.size())
+              .find(kQualSep) != std::string_view::npos) {
+        i += prefix.size() - 1;
+        continue;
+      }
+    }
+    shown += text[i];
+  }
+  return shown;
+}
+
 /// The type a PIR function of a type is named after: @p name up to its
 /// first '.' or "::" outside `<...>` and `(...)` (`Box<int>.get`,
 /// `Box<int>::make` -> `Box<int>`), or all of it (a constructor, a free

@@ -536,6 +536,8 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// being its success's: "(mutable K ! N) ! B2"; qualifiedName's otherwise.
   static std::string formName(ast::Qualifier q, ast::Type *ty);
   /// The source text of a place, for diagnostics: `x`, `x.f`, `xs[i]`.
+  /// A message shows it (error()): a callee in it keeps its hidden
+  /// qualifiers (`pick<$lib::C>(...)`), which displayName shows.
   static std::string placeText(const ast::Expr *e);
   /// How a `move` ended a variable: where, and whether on some paths only
   /// (then By names the branch or loop whose paths joined).  Predicted: a
@@ -1585,7 +1587,7 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
                           ast::SourceLocation loc);
   /// Whether a declaration's name is its module's own (`_f`, `_T`,
   /// `_T::f`): the first segment is private to the module.
-  static bool isModuleOwnName(const std::string &name);
+  bool isModuleOwnName(const std::string &name) const;
   /// The canonical name of the module that declares @p ty (for an
   /// instantiation, its template's), "" for this module's own or a builtin.
   std::string moduleOf(ast::Type *ty);
@@ -1968,10 +1970,10 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
 
   /// Defining module (canonical name, ModuleName.h) of every class/enum this
   /// Sema has reconstructed from an import, or instantiated from another
-  /// module's template, keyed by canonical type name.
-  /// Type names are global across the import graph, so reconstructing a type
-  /// whose name is already bound to a type from a different module is an
-  /// error rather than a silent merge of two unrelated types.
+  /// module's template, keyed by canonical type name: a type of a module
+  /// is named by it (`$lib::tree::Node`, canonicalTypeName), so a type
+  /// reached through several imports is one type, and two modules' types
+  /// of one short name are two.
   StringMap<std::string> ImportedTypeOrigins;
 
   /// Every module qualifier this file's imports bind (each import's alias or
@@ -2007,6 +2009,7 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// `name::member`, is an imported type's name that a declaration of this
   /// module took as well (SW-33): the declaration's error was reported, and
   /// a use of the name here means that declaration, not the imported type.
+  /// Only an instantiation's name can be both (checkDeclNameAvailable).
   bool isImportClashUse(std::string_view name);
 
   /// Errors reported inside imported modules, through their own DiagEngine
@@ -2170,15 +2173,27 @@ public:
   static std::string hiddenQualifier(const std::string &canonical);
   /// @p name as diagnostics show it: each name in it under a hidden
   /// qualifier (`$lib::box::f`, `Box<$lib::box::Node>`) by its module's
-  /// path (`lib::box::f`, `Box<lib::box::Node>`).  Every message error(),
-  /// warning() and note() report is shown so, whatever names it spells.
-  static std::string displayName(const std::string &name);
+  /// path (`lib::box::f`, `Box<lib::box::Node>`), but a type's canonical
+  /// name (canonicalTypeName) as shownText shows it.  Every message
+  /// error(), warning() and note() report is shown so, whatever names it
+  /// spells.
+  std::string displayName(const std::string &name) const {
+    return shownText(name);
+  }
   /// @p name as a message's advice spells it, for code to write: as
-  /// displayName shows it, but a system module's name by the module's path
-  /// without its `::` (`collections::List`), which qualifies the module in
-  /// a file that imports it, where its canonical name
-  /// (`::collections::List`) qualifies it in none.
-  static std::string adviceName(const std::string &name);
+  /// displayName shows it, but another module's type always by its path,
+  /// and a system module's name by the module's path without its `::`
+  /// (`collections::List`), which qualifies the module in a file that
+  /// imports it, where its canonical name (`::collections::List`)
+  /// qualifies it in none.
+  std::string adviceName(const std::string &name) const {
+    return shownText(name, /*code=*/true);
+  }
+  /// displayName for code that has no Sema: every hidden qualifier taken
+  /// off, a type's included.
+  static std::string plainDisplayName(const std::string &name);
+  /// adviceName for code that has no Sema, the same way.
+  static std::string plainAdviceName(const std::string &name);
 
   /// Global cache of already-analyzed modules, keyed by the resolved path
   /// of the file they came from (a source, or a .pkm).
@@ -2244,7 +2259,8 @@ public:
   /// See OpenWorld.
   void setOpenWorld(bool open) { OpenWorld = open; }
   /// The canonical name of the module being checked (`::io`, `a::util`, a
-  /// program's main module's): see SystemModule and MemoryModule.
+  /// program's main module's): see SystemModule, MemoryModule and
+  /// OwnTypeQualifier.
   void setModuleName(std::string_view canonical);
 
 private:
@@ -3836,6 +3852,44 @@ private:
   /// Whether the module being checked is one of the standard library's
   /// (`::name`).
   bool SystemModule = false;
+  /// The canonical name of the module being checked (setModuleName).
+  std::string ModuleName;
+  /// A type belongs to the module that declares it (docs/language/
+  /// 15-modules.md, "A type belongs to its module"): a module checked as
+  /// one (an import, or `--emit-pkm`: OpenWorld) names each class, struct
+  /// and enum it declares under its hidden qualifier, `$lib::tree::Node`
+  /// (canonicalTypeName), the name the type has in every module of the
+  /// program.  This is that qualifier, set by run(); empty for a program's
+  /// main module, whose types keep their bare names (nothing imports it).
+  std::string OwnTypeQualifier;
+  /// The canonical name of the module's own type @p name as written.
+  std::string canonicalTypeName(const std::string &name) const;
+  /// The canonical name @p name of a type without its module's hidden
+  /// qualifier, as its module writes it (`Node` for `$lib::tree::Node`);
+  /// any other name as it is.
+  std::string shortTypeName(const std::string &name) const;
+  /// Whether @p name is under the module's own qualifier: a type of its own
+  /// by its canonical name, or a function of one (`$lib::tree::Node::make`);
+  /// not a submodule's type (`$lib::tree::sub::Node`), which is under it
+  /// too.
+  bool isOwnTypeName(std::string_view name) const;
+  /// The names the module writes for the types qualifyOwnTypes named.
+  StringSet OwnTypeNames;
+  /// The name a function @p name of the module's code is known by: a
+  /// constructor or a `static fn` of the module's own type, which the code
+  /// spells by the name it writes (`Node::make`), by the type's canonical
+  /// name (`$lib::tree::Node::make`), as FunctionTable, the checks' maps
+  /// and the lowering hold it; any other name as it is.
+  std::string functionKey(std::string_view name) const;
+  /// Name each class, struct and enum the module declares, and the `impl`
+  /// blocks and superclasses that name one, by canonicalTypeName.
+  void qualifyOwnTypes(ast::TranslationUnit *tu);
+  /// @p msg as a message shows it: displayName's, but a type's canonical
+  /// name bare (`Node`) when it is this module's, or the only type of its
+  /// name this module knows, and by its module's path (`lib::tree::Node`)
+  /// otherwise; with @p code, as adviceName spells it (another module's
+  /// type always by its path).
+  std::string shownText(const std::string &msg, bool code = false) const;
   /// Whether it is `::memory`, whose `Buffer<T>` and `Box<T>` are the ones
   /// read in place (isMemoryType).
   bool MemoryModule = false;
@@ -4197,9 +4251,10 @@ private:
       InstanceFrames;
   /// Where each class, struct and enum instantiation made here was first
   /// requested, by instantiation name: its template, the request, and the
-  /// instantiations it was requested in (InstantiationStack then).  Type
-  /// names are global, so another template's instantiation of the name
-  /// clashes with it (OD-9), and the clash is shown at both (SW-28).
+  /// instantiations it was requested in (InstantiationStack then).  An
+  /// instantiation is named by its template's short name, so another
+  /// template's instantiation of the name clashes with it (OD-9, #428), and
+  /// the clash is shown at both (SW-28).
   struct InstantiationSite {
     const ast::Decl *Template = nullptr;
     InstantiationFrame Request;

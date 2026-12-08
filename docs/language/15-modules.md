@@ -223,8 +223,8 @@ fn main() -> int {
 
 **Function names are per module.** Every module (the main file included) may define its own
 `tag`, `new` or `helper`, and `x::tag()`, `y::tag()` and a local `tag()` each call their own
-module's function. Type names, on the other hand, are global across the program
-([Non-Transitivity](#non-transitivity)).
+module's function. **Type names are per module too**
+([Types belong to their module](#types-belong-to-their-module)).
 
 **Generics.** A module's generic classes and functions are imported with the rest of it:
 `shapes::Box<int>(7)`, `b: shapes::Box<Str>`, `shapes::first(xs)`. Their bodies use what
@@ -278,26 +278,6 @@ What `C` cannot do without importing `A` is *spell* the type: `t = w.get()` is f
 `t: B::Thing = w.get()` is not. Once `C` imports `A` (in any order relative to `B`),
 `A::Thing` names the very same type that `B`'s signatures use.
 
-**Type names are global.** Because each type is rebuilt once per importing file, keyed by its
-declared name, type names are global across the import graph (the main file and everything
-it imports, directly or not): if two modules reachable from one file both declare a class
-(or struct, or enum) called `Node`, importing them is an error naming both modules, once for
-each such type, and nothing of the second module is imported: its uses (`tree::Node()`,
-`tree::depth(t)`) are not reported again. A file
-also cannot declare a class, struct, enum, trait or function with the same name as a type
-reached through any of its imports (`enum 'Node' conflicts with an imported type of the same
-name`); the name then means that declaration, whose uses in the file (`n: Node`,
-`Node::Leaf`) are not reported again either. A generic type is not reached by its name: its instantiations are
-(`Box<int>`), spelled through its module (`m::Box<int>`), so a file may declare its own `Box`.
-A generic function `Box<T>` of its own is an error only where it and `m::Box` are instantiated
-with the same arguments, both `Box<int>`, and the one asked for second is the error:
-`m::Box<int>` after the function's (`instantiation 'Box<int>' of 'm::Box' conflicts with the
-instantiation 'Box<int>' of the generic function 'Box'`); the function's after a class's or a
-struct's, whose constructor has the name (`instantiation 'Box<int>' conflicts with an imported
-function of the same name`); and the function's after an enum's, as every instance of a
-function whose own signature names `m::Box<T>` is (`function 'Box<int>' conflicts with an
-imported type of the same name`).
-
 ```pkn
 // file: geometry/point.pkn
 class Point {
@@ -330,6 +310,56 @@ fn main() -> int {
   return a.x;
 }
 ```
+
+## Types Belong to Their Module
+
+A class, struct or enum belongs to the module that declares it, as a function does: inside
+the module it is written bare (`Node`), elsewhere through the module (`tree::Node`). Two
+modules may each declare a `Node`, and a file may declare its own `Status` beside
+`import ::io`, whose functions use `::error`'s. `tree::Node`, `graph::Node`, the file's
+`Status` and `err::Status` are four types, and a value of one is not a value of another.
+A type reached through another module ([Non-Transitivity](#non-transitivity)) is the one
+its own module declares.
+
+```pkn
+// file: lib/tree.pkn
+class Node { v: int; }
+fn make() -> Node { return Node(1); }
+
+// file: lib/graph.pkn
+class Node { label: Str; }
+fn make() -> Node { return Node("a"); }
+
+// file: main.pkn
+import ::io;
+import lib::tree;
+import lib::graph;
+
+class Node;   // the file's own
+
+fn main() -> int {
+  let t = tree::make();
+  let g: graph::Node = graph::make();
+  io::print(t.v);
+  io::println(g.label);   // 1a
+  return 0;
+}
+```
+
+A message names a type bare when it is the only type of its name the file knows. When
+another shares the name, it names the type the way the file would write it, through the
+qualifier the file's import gives its module (`initializer of type 'tree::Node' does not
+match declared type 'graph::Node'`). A type of a module the file does not import is named
+by its module's path (`lib::tree::Node`).
+
+The instances of generic types are not per module yet. A file's generic function `Box<T>`
+and `m::Box`, both instantiated as `Box<int>`, are an error for now, reported where the
+second is asked for (`instantiation 'Box<int>' of 'm::Box' conflicts with the
+instantiation 'Box<int>' of the generic function 'Box'`); so are a file's own generic
+`Box<T>` and `m::Box` instantiated with the same arguments, and two imported modules'
+instances of one name: `m::Box<int>` and `other::Box<int>` make the second import an error
+(`import of module 'other': instantiation 'Box<int>' of 'other::Box' conflicts with the
+instantiation 'Box<int>' of 'm::Box'`) ([Generics](13-generics.md#modules)).
 
 ## Circular Imports
 
@@ -666,7 +696,6 @@ differently.
 | Circular import | Import graph contains a cycle |
 | Imports nested too deep | A chain of imports more than 256 modules deep: `imports nested too deep (more than 256 modules): 'c::m256' is imported 257 modules deep` |
 | Conflicting qualifier | Two imports bind the same qualifier (alias, last path segment or full path) to different modules; a system import's path without its `::` gives way to another import's (`import ::math as cmath; import math;`) |
-| Conflicting type name | Two modules in the import graph declare different classes/structs/enums under one name (the import of the second binds none of its names), or a file declares a type named like an imported one (the file's uses of the name are that declaration's) |
 | Unknown exported type | An import's export record names a type nothing provides (a compiler bug or corrupt cache — reported against the `import`, never silently degraded to `Obj`/`void`) |
 | Private name imported | `Mod::_name` for a function, class, struct, enum or trait whose name starts with `_`: `'Mod::_name' is private to module 'Mod'` |
 | Module-private member imported | `x._f`, `x._m()` or `Mod::T::_s()` on a type of another module: `'_f' of 'T' is private to module 'Mod'` |

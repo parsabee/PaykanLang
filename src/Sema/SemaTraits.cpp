@@ -1860,7 +1860,7 @@ std::string Sema::unmetBoundError(const std::string &arg,
                                   const std::string &param,
                                   const std::string &why) {
   return "'" + arg + "' does not implement trait '" + trait + "', which '" +
-         displayName(tmpl) + "' requires of '" + param + "'" +
+         plainDisplayName(tmpl) + "' requires of '" + param + "'" +
          (why.empty() ? "" : ": " + why);
 }
 

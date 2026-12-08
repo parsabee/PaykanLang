@@ -114,9 +114,20 @@ bool Sema::populateStructs() {
   bool ok = true;
   StringMap<ast::StructDecl *> byName;
   StringSet names;
+  // A field's annotation names a type of the module's own as the module
+  // writes it (`S`, for `$lib::S`: qualifyOwnTypes), so it is found by
+  // that name too, and so is an enum's variants' fields.
+  StringMap<std::vector<std::string>> payloads = EnumPayloadStructs;
+  for (const auto &[name, held] : EnumPayloadStructs)
+    if (isOwnTypeName(name))
+      payloads.try_emplace(shortTypeName(name), held);
   for (auto *sd : DeclaredStructs) {
     byName[sd->getName()] = sd;
     names.insert(sd->getName());
+    if (isOwnTypeName(sd->getName())) {
+      byName.try_emplace(shortTypeName(sd->getName()), sd);
+      names.insert(shortTypeName(sd->getName()));
+    }
   }
   // The structs in an order where every struct a field holds in place comes
   // first, so its size is known when the holder's is computed.  A struct
@@ -175,7 +186,7 @@ bool Sema::populateStructs() {
     path.push_back(name);
     for (auto *field : sd->getFields()) {
       std::vector<std::string> held;
-      heldStructNames(field->getType(), names, EnumPayloadStructs, held);
+      heldStructNames(field->getType(), names, payloads, held);
       for (const std::string &h : held)
         if (auto it = byName.find(h); it != byName.end())
           visit(it->second);
@@ -538,8 +549,8 @@ ast::StructType *Sema::instantiateStruct(const std::string &name,
                    tmpl->getTypeParamBounds(), args, loc))
     return nullptr;
 
-  // Type names are global across imports (as for classes): an
-  // instantiation is named by its template's own name.
+  // As for classes, an instantiation is named by its template's own name:
+  // it is one struct in every module that uses it.
   const ModuleTemplates *origin = foreignOrigin(tmpl);
   const std::string instName = typeInstanceName(tmpl->getName(), args);
   noteInstantiationRequest(instName);
@@ -838,10 +849,8 @@ ast::EnumType *Sema::instantiateEnum(const std::string &name,
     const auto &fields = clone->getPayload(i);
     if (fields.empty())
       continue;
-    std::string spelled = instName;
-    spelled += names::kQualSep;
-    spelled += variant;
-    const std::string &pname = Ctx.intern(spelled);
+    const std::string &pname =
+        Ctx.intern(names::variantStructName(instName, variant));
     auto *sd =
         Ctx.make<ast::StructDecl>(fields.front()->getLocation(), pname, fields);
     auto *st = Ctx.registerStructType(pname, sd->getLocation());

@@ -671,23 +671,23 @@ fn main() -> int { return add(1) + math::add(1, 2); }
   std::filesystem::remove_all(tmp);
 }
 
-// ─── ERR: an imported module's classes share the local class namespace ──────
+// ─── A local function named like an imported class (#464) ─────────────────
+//
+// The class is `shapes::Box`; the program's `Box` is its own function.
 
-TEST(Module, LocalFunctionNamedLikeImportedClassErr) {
+TEST(Module, LocalFunctionNamedLikeImportedClass) {
   auto tmp = (paykan::test::tempDir() / "pkn_ms_fn_vs_impcls").string();
   std::filesystem::remove_all(tmp);
-  writeFile(tmp, "shapes.pkn", "class Box;\nimpl Box { fn __init__() {} }\n");
+  writeFile(
+      tmp, "shapes.pkn",
+      "class Box { n: int; }\nimpl Box { fn __init__() { self.n = 2; } }\n");
   auto main = writeFile(tmp, "main.pkn", R"(
 import shapes;
-fn Box() -> int { return 0; }
-fn main() -> int { return Box(); }
+fn Box() -> int { return 1; }
+fn main() -> int { return Box() + shapes::Box().n; }
 )");
   auto r = semaCheckFile(main, tmp);
-  EXPECT_FALSE(r.Ok);
-  EXPECT_NE(r.Diagnostics.find("function 'Box' conflicts with an imported type "
-                               "of the same name"),
-            std::string::npos)
-      << r.Diagnostics;
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
   std::filesystem::remove_all(tmp);
 }
 
@@ -1019,7 +1019,9 @@ fn main() -> int { return m::f(); }
   std::filesystem::remove_all(dir);
 }
 
-TEST(Module, TypeClashNamesModulesCanonically) {
+// Two types of one name are told apart in a message by their modules, as
+// the program qualifies them: through the qualifiers its imports give.
+TEST(Module, TypesOfOneNameAreNamedByTheirModules) {
   auto tmp = (paykan::test::tempDir() / "pkn_ms_clash_names").string();
   std::filesystem::remove_all(tmp);
   writeFile(tmp, "data/list.pkn",
@@ -1031,11 +1033,11 @@ TEST(Module, TypeClashNamesModulesCanonically) {
   auto main = writeFile(tmp, "main.pkn", R"(
 import data::list;
 import data::tree as t;
-fn main() -> int { return 0; }
+fn main() -> int { n: list::Node = t::Node(); return n.v; }
 )");
   expectOneError(semaCheckFile(main, tmp),
-                 "import of module 'data::tree': class 'Node' conflicts with "
-                 "a type of the same name declared by module 'data::list'",
+                 "initializer of type 't::Node' does not match "
+                 "declared type 'list::Node' for variable 'n'",
                  tmp);
   std::filesystem::remove_all(tmp);
 }
@@ -1165,5 +1167,331 @@ TEST(Module, ModuleFailedOnlyByItsImportsIsNotCached) {
   r = semaCheckFile(main, tmp);
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
   EXPECT_EQ(r.ErrorCount, 0u) << r.Diagnostics;
+  std::filesystem::remove_all(tmp);
+}
+
+// -- A module's own types, checked as a module (#464)
+//
+// A module checked as one (an import, `--emit-pkm`) names its types by the
+// module (`$probe::mod::Node`), and writes them bare.  Every check is the
+// one a program gets: the same errors, at the same places, with the same
+// advice, and no more.
+
+TEST(Module, AModuleIsCheckedAsAProgramIs) {
+  struct Case {
+    const char *Source;
+    const char *Expected; // a part of the errors; nullptr: none
+  };
+  const Case cases[] = {
+      // A constructor or a `static fn` of the module's own type, called in a
+      // `parallel for` or a `lock` block, runs its code.
+      {"import ::io;\n"
+       "class Logger { n: int; }\n"
+       "impl Logger { static fn log(i: int) -> int { io::println(i); "
+       "return i; } }\n"
+       "fn run() -> int {\n  ys = [0; 8];\n"
+       "  parallel for i in 0..8 { ys[i] = Logger::log(i); }\n"
+       "  return ys[3];\n}\n",
+       "a 'parallel for' body cannot call 'Logger::log', which calls "},
+      {"import ::io;\n"
+       "class Logger { n: int; }\n"
+       "impl Logger { fn __init__(n: int) { io::println(n); self.n = n; } }\n"
+       "fn run() -> int {\n  ys = [0; 8];\n"
+       "  parallel for i in 0..8 { let l = Logger(i); ys[i] = l.n; }\n"
+       "  return ys[3];\n}\n",
+       "a 'parallel for' body cannot call 'Logger', which calls "},
+      {"class Counts { total: int; }\n"
+       "class Gate { c: mutex Counts; n: int; }\n"
+       "impl Gate { fn __init__(n: int) { self.c = Counts(n); self.n = n; "
+       "lock self.c as v: inout { v.total = n; } } }\n"
+       "fn f(counts: mutex Counts) -> int { lock counts as c: inout { "
+       "let made = Gate(3); } return 0; }\n",
+       "'Gate' may wait (it takes a lock); a 'lock' block cannot call it"},
+      {"class Counts { total: int; }\n"
+       "struct Meter { c: mutex Counts; }\n"
+       "impl Meter { static fn mk() -> Meter { let m = Meter(Counts(1)); "
+       "lock m.c as v: inout { v.total = 2; } return m; } }\n"
+       "fn f(counts: mutex Counts) -> int { lock counts as c: inout { "
+       "let m = Meter::mk(); } return 0; }\n",
+       "'Meter::mk' may wait (it takes a lock)"},
+      // A result inferred through a `static fn` of the module's type.
+      {"struct V { x: int; }\n"
+       "impl V { static fn origin() => V(0); }\n"
+       "fn g() => V::origin().x;\n"
+       "fn h() -> int { return g() + V::origin().x; }\n",
+       nullptr},
+      // A variant's fields, named as a type.
+      {"enum Shape { Rect(w: int, h: int), Dot }\n"
+       "fn area(r: Shape::Rect) => r.w * r.h;\n",
+       nullptr},
+      // The names a declaration of the module cannot take.
+      {"enum bool { T }\n",
+       "'bool' is a builtin type and cannot be redeclared"},
+      {"class Obj;\n", "'Obj' is a builtin class and cannot be redeclared"},
+      {"class Str;\n", "'Str' is a builtin class and cannot be redeclared"},
+      {"class Showable { x: int; }\n",
+       "'Showable' is a builtin trait and cannot be redeclared"},
+      {"class A;\ntrait A;\n", "'A' is already declared as a trait"},
+      {"trait A;\nstruct A { x: int; }\n",
+       "'A' is already declared as a trait"},
+      {"class Box<T> { v: T; }\nclass Box;\n",
+       "'Box' is already declared as a generic class"},
+      {"struct Pair<T> { a: T; }\nclass Pair { x: int; }\n",
+       "'Pair' is already declared as a generic struct"},
+      {"class A;\nfn A<T>(x: T) -> int { return 1; }\n",
+       "'A' is already declared as a generic function"},
+      {"class __C { x: int; }\nstruct __S { x: int; }\nenum __E { A }\n",
+       "class '__C': the '__' prefix makes a member private to its class or "
+       "struct; a module's own class is spelled '_C'"},
+      {"class A;\nclass A;\n", "redefinition of class 'A'"},
+      // Advice, which spells the module's type as the module writes it.
+      {"struct E { c: int; }\nfn f() -> int ! E { return 1; }\n",
+       "'E' in 'int ! E' does not implement trait 'Raisable': declare it "
+       "'struct E is Raisable', and add 'view fn message() -> Str' in an "
+       "'impl E' block"},
+      {"class E { c: int; }\nfn f() -> int ! E { return 1; }\n",
+       "declare it 'class E is Raisable', and add 'view fn message() -> Str' "
+       "in an 'impl E' block"},
+      {"class P { x: int; }\n"
+       "fn g() -> int { let p = P(1); let q = p.clone(); return 0; }\n",
+       "class 'P' is not Cloneable: declare it 'class P is Cloneable' to "
+       "derive its 'clone', or write one"},
+      {"class Node is Cloneable { key: int; }\nclass List<T> { v: T; }\n"
+       "fn g() -> int { let l = List<Node>(Node(1)); let c = l.clone(); "
+       "return 0; }\n",
+       "declare it 'class List<T> is Cloneable'"},
+      {"struct Point { x: int; y: int; }\n"
+       "fn g() -> int { let p = Point(1); return p.x; }\n",
+       "function 'Point' expects 2 argument(s), got 1 (it has no '__init__', "
+       "so it takes x: int, y: int)"},
+      {"class Point {\n  x: int;\n  fn __init__(x: int) { self.x = x; }\n}\n",
+       "write 'impl Point { fn __init__(...) { ... } }'"},
+      {"class A extn B;\nclass B extn A;\n",
+       "cyclic inheritance involving class 'A'"},
+      {"class Dog extn Animal;\n",
+       "superclass 'Animal' of class 'Dog' is not defined"},
+      {"class C { v: int; }\n"
+       "impl C { shared view fn share() -> shared C { return self; } }\n"
+       "fn pick<T>(x: view T) -> view T { return x; }\n"
+       "fn g() -> int { a: C = C(1); let s = pick(a).share(); return s.v; }\n",
+       "'pick<C>(...)' is a 'C'"},
+      {"class A { x: int; }\nimpl A<T> { fn f() -> int { return 1; } }\n",
+       "'A' is not a generic class: write 'impl A'"},
+      // One error, without follow-ons.
+      {"class Counter { n: int; }\n"
+       "impl Counter { static fn make() -> Counter ! A { return Counter(1); } "
+       "}\n"
+       "fn g() -> int { let c = Counter::make(); return 0; }\n",
+       "the error type of 'Counter ! A' has unknown class type 'A'"},
+      {"struct S { s: S; }\n",
+       "module.pkn:1:1: error: struct 'S' contains itself: a field holds an "
+       "'S'"},
+      {"struct A { b: B; }\nstruct B { a: A; }\n",
+       "struct 'A' contains itself (through 'B')"},
+  };
+  for (const Case &c : cases) {
+    const SemaResult program = semaCheckNamed(c.Source);
+    const SemaResult module = semaCheckModule(c.Source);
+    EXPECT_EQ(module.Ok, program.Ok) << c.Source << module.Diagnostics;
+    EXPECT_EQ(module.ErrorCount, program.ErrorCount) << c.Source;
+    EXPECT_EQ(module.Diagnostics, program.Diagnostics) << c.Source;
+    if (c.Expected) {
+      EXPECT_NE(module.Diagnostics.find(c.Expected), std::string::npos)
+          << c.Source << module.Diagnostics;
+    } else {
+      EXPECT_TRUE(module.Ok) << c.Source << module.Diagnostics;
+    }
+  }
+}
+
+// The struct of variant `T` of module `lib`'s enum `Node`, and module
+// `lib::Node`'s struct `T`, are two types: one's `int` field is not the
+// other's `Str`.
+TEST(Module, AVariantsFieldsAndASubmodulesTypeOfTheirNameAreTwo) {
+  auto tmp = (paykan::test::tempDir() / "pkn_ms_variant_submodule").string();
+  std::filesystem::remove_all(tmp);
+  writeFile(tmp, "lib.pkn",
+            "enum Node { T(a: int, b: int), U }\n"
+            "fn mk() -> Node { return Node::T(5, 6); }\n");
+  writeFile(tmp, "lib/Node.pkn",
+            "struct T { a: Str; b: Str; }\n"
+            "fn mk() -> T { return T(\"x\", \"y\"); }\n");
+  auto main = writeFile(tmp, "main.pkn", R"(
+import lib;
+import lib::Node as nd;
+fn main() -> int {
+  let t = nd::mk();
+  n = 0;
+  match lib::mk() {
+    v: T { n = v.a + v.b; }
+    _ {}
+  }
+  return n + t.a;
+}
+)");
+  auto r = semaCheckFile(main, tmp);
+  EXPECT_EQ(r.ErrorCount, 1u) << r.Diagnostics;
+  EXPECT_NE(r.Diagnostics.find("main.pkn:11:10: error: operator '+' is not "
+                               "defined for types 'int' and 'Str'"),
+            std::string::npos)
+      << r.Diagnostics;
+  std::filesystem::remove_all(tmp);
+}
+
+// A module's function that calls a `static fn` of its own type, which is
+// not par-safe, is not par-safe either where it is imported.
+TEST(Module, ACallOfAStaticFnOfTheModulesTypeIsInItsVerdict) {
+  auto tmp = (paykan::test::tempDir() / "pkn_ms_parsafe_static").string();
+  std::filesystem::remove_all(tmp);
+  writeFile(tmp, "lg.pkn",
+            "import ::io;\n"
+            "class Logger { n: int; }\n"
+            "impl Logger { static fn log(i: int) -> int { io::println(i); "
+            "return i; } }\n"
+            "fn wrapper(i: int) -> int { return Logger::log(i); }\n");
+  auto main = writeFile(tmp, "main.pkn", R"(
+import lg;
+fn main() -> int {
+  ys = [0; 4];
+  parallel for i in 0..4 { ys[i] = lg::wrapper(i); }
+  return ys[1];
+}
+)");
+  auto r = semaCheckFile(main, tmp);
+  EXPECT_EQ(r.ErrorCount, 1u) << r.Diagnostics;
+  EXPECT_NE(r.Diagnostics.find("error: a 'parallel for' body cannot call "
+                               "'lg::wrapper', which is not par-safe"),
+            std::string::npos)
+      << r.Diagnostics;
+  std::filesystem::remove_all(tmp);
+}
+
+// A type the file does not import is named by its module's path when
+// another type the file knows has its name.
+TEST(Module, ATypeReachedThroughAnotherModuleIsNamedByItsPath) {
+  auto tmp = (paykan::test::tempDir() / "pkn_ms_named_by_path").string();
+  std::filesystem::remove_all(tmp);
+  writeFile(tmp, "lib/b.pkn",
+            "class Node { v: int; }\n"
+            "impl Node { fn __init__() { self.v = 1; } }\n");
+  writeFile(tmp, "lib/a.pkn",
+            "import lib::b;\nfn get() -> b::Node { return b::Node(); }\n");
+  auto main = writeFile(tmp, "main.pkn", R"(
+import lib::a;
+class Node { s: Str; }
+fn main() -> int { n: Node = a::get(); return 0; }
+)");
+  expectOneError(semaCheckFile(main, tmp),
+                 "initializer of type 'lib::b::Node' does not match declared "
+                 "type 'Node' for variable 'n'",
+                 tmp);
+  std::filesystem::remove_all(tmp);
+}
+
+// A template that names its module's variant's fields (`Shape::Rect`) names
+// that struct wherever it is instantiated: a program's own `Shape::Rect` is
+// another type, and each module that instantiates the template gets the
+// template's.
+TEST(Module, ATemplateNamesItsModulesVariantFieldsWhereverInstantiated) {
+  auto tmp = (paykan::test::tempDir() / "pkn_ms_template_variant").string();
+  std::filesystem::remove_all(tmp);
+  writeFile(tmp, "shapes.pkn",
+            "enum Shape { Empty, Rect(w: int, h: int) }\n"
+            "fn scaled<T>(r: view Shape::Rect, k: T) -> int {\n"
+            "  return r.w * r.h * int(k);\n"
+            "}\n"
+            "class Holder<T> { r: Shape::Rect; t: T; }\n");
+  writeFile(tmp, "other.pkn",
+            "import shapes;\n"
+            "enum Shape { Empty, Rect(w: Str, h: Str) }\n"
+            "fn run() -> int {\n"
+            "  match move Shape::Rect(\"ab\", \"cd\") {\n"
+            "    r: Rect { return shapes::Holder<int>(move r, 4).t; }\n"
+            "    _ { return 0; }\n"
+            "  }\n"
+            "}\n");
+  auto main = writeFile(tmp, "main.pkn", R"(
+import shapes;
+enum Shape { Empty, Rect(w: int, h: int) }
+fn main() -> int {
+  match Shape::Rect(2, 3) {
+    r: Rect { return shapes::scaled(r, 3); }
+    _ { return 0; }
+  }
+}
+)");
+  expectOneError(semaCheckFile(main, tmp),
+                 "main.pkn:6:37: error: argument 1 of 'shapes::scaled<int>' "
+                 "has type 'Shape::Rect', expected 'shapes::Shape::Rect'",
+                 tmp);
+  auto viaOther = writeFile(tmp, "main2.pkn",
+                            "import other;\n"
+                            "fn main() -> int { return other::run(); }\n");
+  expectOneError(semaCheckFile(viaOther, tmp),
+                 "other.pkn:5:42: error: argument 1 of 'Holder<int>' has "
+                 "type 'Shape::Rect', expected 'shapes::Shape::Rect'",
+                 tmp);
+  std::filesystem::remove_all(tmp);
+}
+
+// Two modules' templates of one name make instances of one name (#428), so
+// a program that imports both modules' `Box<int>` is rejected at the
+// second import, not given one of them for both.
+TEST(Module, TwoModulesInstancesOfOneNameAreReportedAtTheImport) {
+  auto tmp =
+      (paykan::test::tempDir() / "pkn_ms_instances_two_modules").string();
+  std::filesystem::remove_all(tmp);
+  writeFile(tmp, "m.pkn",
+            "class Box<T> { v: T; view fn tag() -> Str { return \"m\"; } }\n"
+            "fn mk() -> Box<int> { return Box<int>(1); }\n"
+            "struct Pair<T> { a: T; b: int; }\n"
+            "fn pair() -> Pair<int> { return Pair<int>(1, 2); }\n");
+  writeFile(tmp, "other.pkn",
+            "class Box<T> { v: T; view fn tag() -> Str { return \"o\"; } }\n"
+            "fn mk() -> Box<int> { return Box<int>(1); }\n");
+  writeFile(tmp, "pairs.pkn",
+            "struct Pair<T> { s: Str; a: T; }\n"
+            "fn pair() -> Pair<int> { return Pair<int>(\"x\", 7); }\n");
+  auto main = writeFile(tmp, "main.pkn",
+                        "import m;\nimport other;\n"
+                        "fn main() -> int { return 0; }\n");
+  expectOneError(semaCheckFile(main, tmp),
+                 "main.pkn:2:1: error: import of module 'other': "
+                 "instantiation 'Box<int>' of 'other::Box' conflicts with "
+                 "the instantiation 'Box<int>' of 'm::Box'",
+                 tmp);
+  auto structs = writeFile(tmp, "main2.pkn",
+                           "import m;\nimport pairs;\n"
+                           "fn main() -> int { return pairs::pair().a; }\n");
+  auto r = semaCheckFile(structs, tmp);
+  EXPECT_NE(r.Diagnostics.find(
+                "main2.pkn:2:1: error: import of module 'pairs': "
+                "instantiation 'Pair<int>' of 'pairs::Pair' conflicts with "
+                "the instantiation 'Pair<int>' of 'm::Pair'"),
+            std::string::npos)
+      << r.Diagnostics;
+  EXPECT_EQ(r.ErrorCount, 1u) << r.Diagnostics;
+  std::filesystem::remove_all(tmp);
+}
+
+// In module `a`, a type of its submodule `a::b` is `a::b`'s: it is named
+// through the qualifier `a`'s import gives it, not as `a`'s own.
+TEST(Module, ASubmodulesTypeIsNotTheModulesOwn) {
+  auto tmp = (paykan::test::tempDir() / "pkn_ms_submodule_type").string();
+  std::filesystem::remove_all(tmp);
+  writeFile(tmp, "a/b.pkn", "class Node { v: int; }\n");
+  writeFile(tmp, "a.pkn",
+            "import a::b as q;\n"
+            "class Node { s: Str; }\n"
+            "fn f() -> int {\n"
+            "  let n: Node = q::Node(1);\n"
+            "  return 0;\n"
+            "}\n");
+  auto main = writeFile(tmp, "main.pkn",
+                        "import a;\nfn main() -> int { return a::f(); }\n");
+  expectOneError(semaCheckFile(main, tmp),
+                 "a.pkn:4:3: error: initializer of type 'q::Node' does not "
+                 "match declared type 'Node' for variable 'n'",
+                 tmp);
   std::filesystem::remove_all(tmp);
 }

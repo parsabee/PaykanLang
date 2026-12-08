@@ -33,6 +33,12 @@ namespace paykan::lowering {
 
 using pir::Val;
 
+/// The type name @p name as a program's text shows it: each type in it by
+/// the name its module writes (`Pair<Node>` for `Pair<$lib::tree::Node>`),
+/// a type being named by its module in the program
+/// (Sema::canonicalTypeName).
+std::string writtenTypeName(const std::string &name);
+
 /// Ownership classification of an emitted expression value: Borrowed values
 /// are left alone by the consumer, Owned ones are torn down by it (a tracked
 /// raw string temporary with PaykanString_destroy, a fresh +1 box with
@@ -113,7 +119,9 @@ struct ProgramLowering {
   /// `$<module>::T::f` for a `static fn` of one of its types.  That is the
   /// longest prefix naming a lowered module (a submodule's name has its
   /// parent's as a prefix), and @p symbol is set to the rest, the name
-  /// there; nullptr when no prefix does.
+  /// as the module writes it (the module names a `static fn` of its type
+  /// by the type's canonical name, all of @p name); nullptr when no prefix
+  /// does.
   const pir::Module *hiddenOrigin(const std::string &name,
                                   std::string &symbol) const;
 };
