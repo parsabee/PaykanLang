@@ -4007,6 +4007,37 @@ ast::Type *Sema::ExprChecker::checkMethodCall(ast::MethodCallExpr *node) {
     node->setResolvedType(recvTy);
     return recvTy;
   }
+  // `r.clone()` of a result whose value is held `shared` (the place keeps
+  // the form, resolveFallibleAnnotation), or of an optional of one:
+  // Copyable in that form, its clone is the copy, held as the receiver is
+  // (qualifierOf).  One held `mutex` or `atomic shared` is not cloned yet
+  // (isHandleResult).
+  if (node->getMethodName() == names::kMethodClone &&
+      node->getNumArguments() == 0 &&
+      ast::isa<ast::FallibleType>(ast::stripOptional(recvTy))) {
+    const ast::Qualifier q = S.qualifierOf(node->getReceiver());
+    if (q.Form != ast::QualForm::Unique) {
+      if (!S.isCopyablePart(recvTy, q)) {
+        S.error(node->getLocation(),
+                "'" + Sema::formName(q, recvTy) +
+                    "' is not Cloneable: a result whose parts are not "
+                    "Copyable is not Cloneable yet");
+        return nullptr;
+      }
+      if (Sema::isHandleResult(recvTy, q)) {
+        S.error(node->getLocation(),
+                "'" + Sema::formName(q, recvTy) +
+                    "' is not Cloneable yet: a result stored in that form "
+                    "does not " +
+                    (q.Form == ast::QualForm::Mutex ? "make its value a cell"
+                                                    : "freeze its value"));
+        return nullptr;
+      }
+      node->setCloneIsCopy(true);
+      node->setResolvedType(recvTy);
+      return recvTy;
+    }
+  }
 
   // A method cannot be called on an optional receiver (it may be None),
   // but for the builtin `Showable`'s `toString()` of an optional whose value

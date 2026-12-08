@@ -737,7 +737,7 @@ ast::Type *Sema::throughBound(ast::Expr *e, ast::Type *ty) {
 
 std::string Sema::tryOfPlaceText(const ast::Expr *p) {
   ast::Type *ty = const_cast<ast::Expr *>(p)->getResolvedType();
-  if (ty && isCopyable(ty))
+  if (ty && isCopyablePart(ty, qualifierOf(p)))
     return "(try " + placeText(p) + ")";
   const auto *id = ast::dyn_cast<ast::Identifier>(p);
   if (!id || !isOwnedBinder(id) || LoopDepth > 0)
@@ -1197,7 +1197,7 @@ bool Sema::resultEquality(const ast::BinaryExpr *node, ast::Type *lhs,
               ast::dyn_cast<ast::FallibleType>(e == node->getLHS() ? lhs : rhs))
         tryFits = tryFits &&
                   unfitMembers(ft->getErrorTypes(), x.Declared).empty() &&
-                  (isCallish(e) || isCopyable(ft));
+                  (isCallish(e) || isCopyablePart(ft, qualifierOf(e)));
     const std::string how = tryFits ? "'match' or 'try'" : "'match'";
     ast::Type *value = ast::cast<ast::FallibleType>(tagged)->getSuccessType();
     if (isResult(other)) {

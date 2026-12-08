@@ -435,8 +435,21 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   bool isCopyable(ast::Type *ty, std::string *why = nullptr);
   /// isCopyable of a part held with qualifier @p q: a `shared` reference
   /// or a handle copies, a unique one (`mutable` or not) does not.
+  /// @p asPart: @p ty is a part of the value copied (a field, an element),
+  /// where a handle result (isHandleResult) is not copied yet.
   bool isCopyablePart(ast::Type *ty, ast::Qualifier q,
-                      std::string *why = nullptr);
+                      std::string *why = nullptr, bool asPart = false);
+  /// Whether @p ty held in @p q is a result, or an optional of one, whose
+  /// value is held `mutex` or `atomic shared`.  Such a result copies as
+  /// itself on its own thread, as `y = x` did before #491, but not yet as
+  /// a part of another value, by `clone()` or into a task: a result stored
+  /// in that form from a unique one does not make its value a cell, or
+  /// freeze it (#494), so a copy on another thread would count a plain
+  /// object from two threads.
+  static bool isHandleResult(ast::Type *ty, ast::Qualifier q);
+  /// Set by a caller of isCopyablePart: a handle result met as a part
+  /// records its form here.
+  ast::QualForm *HeldHandleResult = nullptr;
   /// Whether a value of @p ty has a `clone()` (the built-in `Cloneable`,
   /// #369): every Copyable type, `Str`, a class with an `impl Cloneable
   /// for` block (its own or a superclass's), a struct with one, and a

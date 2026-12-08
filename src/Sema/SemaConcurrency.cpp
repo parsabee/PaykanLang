@@ -856,7 +856,33 @@ ast::Type *Sema::checkAtomicMethodCall(ast::MethodCallExpr *node,
 // -- Copyable and the send check (docs/design/concurrency.md, "Copies and
 // `move`", "The send check")
 
-bool Sema::isCopyablePart(ast::Type *ty, ast::Qualifier q, std::string *why) {
+bool Sema::isHandleResult(ast::Type *ty, ast::Qualifier q) {
+  return (q.Form == ast::QualForm::Mutex ||
+          q.Form == ast::QualForm::AtomicShared) &&
+         ty && ast::isa<ast::FallibleType>(ast::stripOptional(ty));
+}
+
+bool Sema::isCopyablePart(ast::Type *ty, ast::Qualifier q, std::string *why,
+                          bool asPart) {
+  // A result's success is in its place's form (the place keeps `shared` of
+  // `shared Node ! E`, resolveFallibleAnnotation), and each of its errors
+  // is unique: through an optional of it too.
+  if (const ast::Type *t = ty ? ast::stripOptional(ty) : nullptr;
+      t && ast::isa<ast::FallibleType>(t)) {
+    const auto *ft = ast::cast<ast::FallibleType>(t);
+    if (!isCopyablePart(ft->getSuccessType(), q, why))
+      return false;
+    for (ast::Type *m : ft->getErrorTypes())
+      if (!isCopyable(m, why))
+        return false;
+    // A handle result is not copied as a part yet (isHandleResult).
+    if (asPart && isHandleResult(ty, q)) {
+      if (HeldHandleResult)
+        *HeldHandleResult = q.Form;
+      return false;
+    }
+    return true;
+  }
   if (ty && ast::isRefType(ty))
     return q.Form == ast::QualForm::Shared ||
            q.Form == ast::QualForm::AtomicShared ||
@@ -866,19 +892,26 @@ bool Sema::isCopyablePart(ast::Type *ty, ast::Qualifier q, std::string *why) {
 
 bool Sema::isCopyable(ast::Type *ty, std::string *why) {
   auto part = [&](const std::string &what, ast::Type *t, ast::Qualifier q) {
+    // (A result is named with its form: `(atomic shared Node ! E)?`.)
     if (why && why->empty())
-      *why = what + " ('" + qualifiedName(q, t) + "')";
+      *why = what + " ('" +
+             (ast::isa<ast::FallibleType>(ast::stripOptional(t))
+                  ? formName(q, t)
+                  : qualifiedName(q, t)) +
+             "')";
   };
   if (!ty || ast::isa<ast::PoisonType>(ty) || ast::isa<ast::BuiltinType>(ty) ||
       ast::isa<ast::AtomicType>(ty))
     return true;
   // A qualified type argument (#368): `T` with T = `shared Node` copies.
   if (auto *qt = ast::dyn_cast<ast::QualifiedType>(ty))
-    return isCopyablePart(qt->getInnerType(), qt->getQualifier(), why);
+    return isCopyablePart(qt->getInnerType(), qt->getQualifier(), why,
+                          /*asPart=*/true);
   if (auto *ot = ast::dyn_cast<ast::OptionalType>(ty))
     return isCopyable(ot->getInnerType(), why);
   if (auto *ft = ast::dyn_cast<ast::FixedArrayType>(ty)) {
-    if (isCopyablePart(ft->getElementType(), ft->getElemQual(), why))
+    if (isCopyablePart(ft->getElementType(), ft->getElemQual(), why,
+                       /*asPart=*/true))
       return true;
     part("elements", ft->getElementType(), ft->getElemQual());
     return false;
@@ -899,7 +932,7 @@ bool Sema::isCopyable(ast::Type *ty, std::string *why) {
     const auto &types = st->getElementTypes();
     for (size_t i = 0; i < types.size() && i < st->getNumFields(); ++i) {
       const ast::Qualifier q = st->findFieldQualifier(st->getFieldName(i));
-      if (!isCopyablePart(types[i], q, why)) {
+      if (!isCopyablePart(types[i], q, why, /*asPart=*/true)) {
         part("field '" + st->getFieldName(i) + "'", types[i], q);
         return false;
       }
@@ -909,7 +942,8 @@ bool Sema::isCopyable(ast::Type *ty, std::string *why) {
   if (auto *tt = ast::dyn_cast<ast::TupleType>(ty)) {
     const auto &types = tt->getElementTypes();
     for (size_t i = 0; i < types.size(); ++i)
-      if (!isCopyablePart(types[i], tt->getElemQual(i), why)) {
+      if (!isCopyablePart(types[i], tt->getElemQual(i), why,
+                          /*asPart=*/true)) {
         part("element '." + std::to_string(i) + "'", types[i],
              tt->getElemQual(i));
         return false;
@@ -1645,23 +1679,43 @@ bool Sema::checkSendArgs(ast::SourceLocation loc,
     } else if (place && !moved) {
       // A value holding references: a Copyable one (shared parts, handles)
       // copies; one holding a unique part moves.
+      // (A result's success is in the argument's form.  One held `mutex`
+      // or `atomic shared` is not copied into a task yet, alone or as a
+      // part: isHandleResult.)
       std::string part;
-      if (!isCopyable(ty, &part)) {
+      ast::QualForm handle = ast::QualForm::Unique;
+      ast::QualForm *const saved = std::exchange(HeldHandleResult, &handle);
+      bool copies = isCopyablePart(ty, q, &part);
+      HeldHandleResult = saved;
+      if (copies && isHandleResult(ty, q)) {
+        handle = q.Form;
+        copies = false;
+      }
+      if (!copies) {
         noteArchetypeCopy(arg->getLocation(), ty, "to copy it into a task");
+        const std::string tyText =
+            q.Form != ast::QualForm::Unique ? formName(q, ty) : typeName(ty);
         std::string msg = "cannot copy '";
         msg += text;
         msg += "' (";
         if (part.empty()) {
-          msg += "a move-only '";
-          msg += typeName(ty);
+          msg += handle == ast::QualForm::Unique ? "a move-only '" : "a '";
+          msg += tyText;
           msg += "'";
         } else {
           msg += "a '";
-          msg += typeName(ty);
+          msg += tyText;
           msg += "' holding ";
           msg += part;
         }
-        msg += ") into a task: write 'move ";
+        if (handle == ast::QualForm::Unique)
+          msg += ") into a task: write 'move ";
+        else if (handle == ast::QualForm::Mutex)
+          msg += ") into a task yet: a result stored in that form does not "
+                 "make its value a cell; write 'move ";
+        else
+          msg += ") into a task yet: a result stored in that form does not "
+                 "freeze its value; write 'move ";
         msg += text;
         msg += "' to transfer it";
         error(arg->getLocation(), msg);
@@ -2172,7 +2226,13 @@ ast::Type *Sema::checkPartialMove(ast::UnaryExpr *node,
       node->setMoveIsCopy(true);
       continue;
     }
-    if (q.Form != ast::QualForm::Unique) {
+    // A result's value is in the field's form, and its errors are unique:
+    // one that is not Copyable so (`shared Node ! Status`) is a unique part.
+    const bool uniqueResult = x == ma &&
+                              ast::isa<ast::FallibleType>(ast::stripOptional(
+                                  link->getResolvedType())) &&
+                              !isCopyablePart(link->getResolvedType(), q);
+    if (q.Form != ast::QualForm::Unique && !uniqueResult) {
       error(loc, "cannot move '" + placeText(link) + "': it is '" +
                      qualifiedName(q, link->getResolvedType()) +
                      "', not a unique part of '" + name + "'");
@@ -3296,19 +3356,36 @@ bool Sema::checkCopyRule(ast::Expr *src, ast::SourceLocation loc,
         CurrentClassCtx->ViewMethod)
       return true;
   }
+  // (A result's success is in the place's form, and its errors are unique.)
   const ast::Qualifier sq = qualifierOf(src);
+  const bool result = ast::isa<ast::FallibleType>(ast::stripOptional(ty));
   std::string part;
-  if (sq.Form != ast::QualForm::Unique || isCopyablePart(ty, sq, &part))
+  // (A result held `mutex` or `atomic shared` is not copied as a part yet:
+  // isHandleResult.)
+  ast::QualForm handle = ast::QualForm::Unique;
+  ast::QualForm *const saved = std::exchange(HeldHandleResult, &handle);
+  const bool copies = (sq.Form != ast::QualForm::Unique && !result) ||
+                      isCopyablePart(ty, sq, &part);
+  HeldHandleResult = saved;
+  if (copies)
     return true;
   const std::string text = placeText(inner);
   noteArchetypeCopy(src->getLocation(), ty, "to copy it");
+  // A result in another form is named with its success's qualifier.
+  const std::string tyText =
+      sq.Form != ast::QualForm::Unique ? formName(sq, ty) : typeName(ty);
   std::string msg = "cannot copy '" + text + "'";
   if (ast::isRefType(ty))
     msg += " (a unique '" + qualifiedName(sq, ty) + "')";
   else if (part.empty())
-    msg += " (a '" + typeName(ty) + "')";
+    msg += " (a '" + tyText + "')";
+  else if (handle != ast::QualForm::Unique)
+    msg += " yet: '" + tyText + "' holds " + part +
+           ", and a result stored in that form does not " +
+           (handle == ast::QualForm::Mutex ? "make its value a cell"
+                                           : "freeze its value");
   else
-    msg += ": '" + typeName(ty) + "' holds unique " + part;
+    msg += ": '" + tyText + "' holds unique " + part;
   const auto *id = ast::dyn_cast<ast::Identifier>(inner);
   const VarKind kind = id ? varKind(id->getName()) : VarKind::Plain;
   // A Cloneable value has a copy too (#369).

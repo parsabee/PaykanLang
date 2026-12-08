@@ -2140,7 +2140,7 @@ Val ModuleLowering::visitFuncDecl(ast::FuncDecl *node) {
       params.push_back(canonicalizeDeclType(p.ParamType));
     pir::Function *task = declareAsyncTask(fn, retAstTy, AsyncReceiver::None);
     nameParams(*task, 0, node->getParams());
-    emitAsyncStart(*fn, *task, params, AsyncReceiver::None);
+    emitAsyncStart(*fn, *task, params, node->getParams(), AsyncReceiver::None);
     fn = task;
   }
   {
@@ -2195,6 +2195,7 @@ bool ModuleLowering::asyncResultOnHeap(const ast::Type *result) {
 void ModuleLowering::emitAsyncStart(pir::Function &start,
                                     const pir::Function &task,
                                     const std::vector<ast::Type *> &params,
+                                    const std::vector<ast::Param> &decls,
                                     AsyncReceiver receiver) {
   FunctionStateGuard state(*this, &start, nullptr, /*methodClassTy=*/nullptr);
   std::vector<Val> args;
@@ -2207,13 +2208,16 @@ void ModuleLowering::emitAsyncStart(pir::Function &start,
     args.push_back(receiver == AsyncReceiver::Object ? B.box(self, "self.box")
                                                      : self);
   }
-  for (ast::Type *ty : params) {
+  for (size_t i = 0; i < params.size(); ++i) {
+    ast::Type *ty = params[i];
     Val v = param(at++);
     if (ast::isMemType(ty)) {
       MemLayout l = memLayout(ty);
       Val heap = callRuntime(names::kPaykanMalloc, {Val::i64(l.Size)}, "arg");
       B.memCopy(heap, v, Val::i64(l.Size));
-      if (holdsUnique(ty))
+      // (A result's success is in the parameter's form: a `mutex` one is
+      // a handle, which the task holds a reference of its own to.)
+      if (holdsUnique(ty, i < decls.size() ? decls[i].Qual : ast::Qualifier{}))
         B.memZero(v, Val::i64(l.Size));
       else
         emitMemRetain(heap, ty);

@@ -131,7 +131,8 @@ std::string Sema::claimReason(ast::Type *ty, const TraitRef &tr) {
         return "a struct with a '__deinit__' is move-only";
       for (size_t i = 0; i < st->getNumFields(); ++i) {
         const ast::Qualifier q = st->findFieldQualifier(st->getFieldName(i));
-        if (!isCopyablePart(st->getElementType(i), q))
+        if (!isCopyablePart(st->getElementType(i), q, nullptr,
+                            /*asPart=*/true))
           return notCopyable("its field '" + st->getFieldName(i) + "'",
                              st->getElementType(i), q);
       }
@@ -141,7 +142,8 @@ std::string Sema::claimReason(ast::Type *ty, const TraitRef &tr) {
         if (const ast::StructType *p = et->getPayload(v))
           for (size_t i = 0; i < p->getNumFields(); ++i) {
             const ast::Qualifier q = p->findFieldQualifier(p->getFieldName(i));
-            if (!isCopyablePart(p->getElementType(i), q))
+            if (!isCopyablePart(p->getElementType(i), q, nullptr,
+                                /*asPart=*/true))
               return notCopyable("its field '" + p->getFieldName(i) +
                                      "' of variant '" + *et->getVariants()[v] +
                                      "'",

@@ -1372,13 +1372,15 @@ fn main() -> int {
 }
 
 TEST(ErrorResultCodeGen, TryOfAPlaceGivesItsReference) {
-  // `try r` of a Copyable result and `try move r` of a move-only one, whose
-  // success is a reference: the `try` holds the one it gives, which its
-  // reader takes or lets go of.
+  // `try r` of a Copyable result (a `shared` value and a struct error) and
+  // `try move r` of a move-only one, whose success is a reference: the
+  // `try` holds the one it gives, which its reader takes or lets go of.
   EXPECT_EQ(run(R"pkn(class W { n: int; }
 impl W { view fn get() -> int { return self.n; } }
-fn sw(k: int) -> shared W ! A {
-  if k == 1 { raise A(); }
+struct D is Raisable { code: int; }
+impl D { view fn message() -> Str => "D"; }
+fn sw(k: int) -> shared W ! D {
+  if k == 1 { raise D(1); }
   return W(k);
 }
 fn uw(k: int) -> W ! A {
@@ -1389,24 +1391,28 @@ fn us(k: int) -> Str ! A {
   if k == 1 { raise A(); }
   return "s" + Str(k);
 }
-fn g(k: int) -> int ! A {
+fn gs(k: int) -> int ! D {
   let r = sw(k);
   let w = try r;
   let n = (try r).get();
+  return w.get() + n;
+}
+fn g(k: int) -> int ! A {
   let u = uw(k);
   let v = try move u;
   let s = us(k);
-  return w.get() + n + v.get() + (try move s).len();
+  return v.get() + (try move s).len();
 }
 fn main() -> int {
   for k in 0..3 {
+    match gs(k) { v: int { io::println(v); } ! d: D { io::println("D"); } }
     match g(k) { v: int { io::println(v); } ! a: A { io::println("A"); } }
   }
   return 0;
 }
 )pkn",
                 "TryOfAPlace"),
-            "2\nA\n8\n");
+            "0\n2\nD\nA\n4\n4\n");
 }
 
 TEST(ErrorResultCodeGen, ATupleLiteralConvertsItsElements) {
@@ -2784,4 +2790,296 @@ fn main() -> int {
                 "moved out"),
             "value 2\nerror from make\nvalue 3\nerror from make\n"
             "error first\nerror from a tuple\nvalue 1\n");
+}
+
+TEST(ErrorResultCodeGen, AResultWithASharedValueIsCopiedNotMoved) {
+  // `shared Node ! D` is Copyable: the callee's copy is another owner of the
+  // `Node`, retained, and the caller's value stays as it was.  So for a
+  // `mutex` value (a handle), an optional of a result, a lambda, a function
+  // value, a `view fn` of a class and of a struct, a struct's field, a
+  // tuple's element, an array of structs, a capture and a repeated element.
+  EXPECT_EQ(run(R"pkn(class Node { id: int; }
+struct D is Raisable { code: int; }
+impl D { view fn message() -> Str => "D"; }
+struct H { r: shared Node ! D; }
+class K { view fn take(x: shared Node ! D) { } }
+struct SK { a: int; }
+impl SK { view fn take(x: shared Node ! D) { } }
+fn take(x: shared Node ! D) { }
+fn takeM(x: mutex Node ! D) { }
+fn takeO(o: (shared Node ! D)?) { }
+fn takeH(h: H) { }
+fn takeT(t: (shared Node ! D, int)) { }
+fn takeA(a: H[2]) { }
+fn show(x: shared Node ! D) {
+  match x { n: shared Node { io::print(Str(n.id) + " "); } ! e: D { } }
+}
+fn main() -> int {
+  x: shared Node ! D = Node(1);
+  take(x);
+  show(x);
+  m: mutex Node ! D = Node(2);
+  takeM(m);
+  match m {
+    n: mutex Node { lock n as v: view { io::print(Str(v.id) + " "); } }
+    ! e: D { }
+  }
+  o: (shared Node ! D)? = Node(3);
+  takeO(o);
+  match o { r: shared Node ! D { show(r); } None { io::print("None "); } }
+  let f = fn(y: shared Node ! D) { };
+  f(x);
+  let g: (shared Node ! D) -> void = take;
+  g(x);
+  K().take(x);
+  SK(0).take(x);
+  show(x);
+  let h = H(Node(4));
+  takeH(h);
+  show(h.r);
+  let t: (shared Node ! D, int) = (Node(5), 0);
+  takeT(t);
+  show(t.0);
+  let a = [H(Node(6)), H(Node(7))];
+  takeA(a);
+  show(a[1].r);
+  let c = fn() { take(x); };
+  c();
+  let r = [x; 3];
+  show(x);
+  io::println("");
+  return 0;
+}
+)pkn",
+                "shared value copied"),
+            "1 2 3 1 4 5 7 1 \n");
+}
+
+TEST(ErrorResultCodeGen, AResultWithAMutexValueMovesIntoATask) {
+  // The task takes the handle to the cell, in a function and in a class's
+  // and a struct's method, and writes under its lock; the cell dies once.
+  EXPECT_EQ(run(R"pkn(class Node { id: int; }
+struct D is Raisable { code: int; }
+impl D { view fn message() -> Str => "D"; }
+async fn bump(x: mutex Node ! D) -> int {
+  r = 0;
+  match x {
+    n: mutex Node { lock n as v: inout { v.id += 1; r = v.id; } }
+    ! e: D { }
+  }
+  return r;
+}
+class K { async view fn get(x: mutex Node ! D) -> int { return 5; } }
+struct SK { a: int; }
+impl SK { async view fn get(x: mutex Node ! D) -> int { return 6; } }
+async fn main() -> int {
+  x: mutex Node ! D = Node(7);
+  io::println(Str(await bump(move x)));
+  y: mutex Node ! D = Node(1);
+  io::println(Str(await K().get(move y)));
+  z: mutex Node ! D = Node(2);
+  io::println(Str(await SK(1).get(move z)));
+  return 0;
+}
+)pkn",
+                "mutex value into a task"),
+            "8\n5\n6\n");
+}
+
+TEST(ErrorResultCodeGen, AResultWithASharedValueClonesAsItsCopy) {
+  // `r.clone()` of a Copyable result held `shared` is the copy: another
+  // owner of the `Node`, held as `r` is (so `take(y)` copies `y`), an
+  // error's copy, an optional's and a field's too.  (One held `atomic
+  // shared` is not cloned yet, #494.)
+  EXPECT_EQ(run(R"pkn(class Node { id: int; }
+struct D is Raisable { code: int; }
+impl D { view fn message() -> Str => "D" + Str(self.code); }
+struct H { r: shared Node ! D; }
+fn take(x: shared Node ! D) { }
+fn show(x: view Node ! D) {
+  match x {
+    n: Node { io::print(Str(n.id) + " "); }
+    ! e: D { io::print(e.message() + " "); }
+  }
+}
+fn fail() -> shared Node ! D { raise D(4); }
+fn main() -> int {
+  x: shared Node ! D = Node(1);
+  y = x.clone();
+  take(y);
+  show(x);
+  show(y);
+  e: shared Node ! D = fail();
+  f = e.clone();
+  show(f);
+  o: (shared Node ! D)? = Node(2);
+  p = o.clone();
+  match p { r: shared Node ! D { show(r); } None { io::print("None "); } }
+  h = H(Node(3));
+  z = h.r.clone();
+  show(z);
+  show(h.r);
+  io::println("");
+  return 0;
+}
+)pkn",
+                "shared value cloned"),
+            "1 1 D4 2 3 3 \n");
+}
+
+TEST(ErrorResultCodeGen, AResultHeldAsAHandleCopiesAsItselfOnItsThread) {
+  // A result held `atomic shared` or `mutex` copies as itself on its own
+  // thread: into a by-value parameter, a local and out of a frozen
+  // object's field, each a new owner of the value.  A struct holding one
+  // moves (not copied as a part yet, #494), and each object dies once.
+  EXPECT_EQ(run(R"pkn(class Node { id: int; }
+struct D is Raisable { code: int; }
+impl D { view fn message() -> Str => "D"; }
+struct H { r: atomic shared Node ! D; }
+class C { r: atomic shared Node ! D; }
+fn takeS(x: atomic shared Node ! D) -> int {
+  match x { n: atomic shared Node { return n.id; } ! e: D { return 0; } }
+}
+fn takeM(x: mutex Node ! D) -> int {
+  r = 0;
+  match x {
+    n: mutex Node { lock n as v: inout { v.id += 1; r = v.id; } }
+    ! e: D { }
+  }
+  return r;
+}
+fn takeH(h: H) -> int { return takeS(h.r); }
+fn main() -> int {
+  a: Node ! D = Node(1);
+  s: atomic shared Node ! D = move a;
+  t = s;
+  io::println(Str(takeS(s) + takeS(s) + takeS(t)));
+  m: mutex Node ! D = Node(4);
+  takeM(m);
+  io::println(Str(takeM(m)));
+  u: Node ! D = Node(7);
+  c: atomic shared C = C(move u);
+  io::println(Str(takeS(c.r) + takeS(c.r)));
+  h = H(Node(9));
+  io::println(Str(takeH(move h)));
+  return 0;
+}
+)pkn",
+                "handle result copied on its thread"),
+            "3\n6\n14\n9\n");
+}
+
+TEST(ErrorResultCodeGen, AResultWithASharedValueAndAUniqueErrorMoves) {
+  // `shared Node ! Status` holds the error's message uniquely: it moves, out
+  // of a field and a tuple too, and each object dies once.
+  EXPECT_EQ(run(R"pkn(import ::error as err;
+class Node { id: int; }
+struct H { r: shared Node ! err::Status; }
+fn show(r: shared Node ! err::Status) {
+  match r {
+    n: shared Node { io::println(Str(n.id)); }
+    ! e: err::Status { io::println(e.message()); }
+  }
+}
+fn take(h: H) { show(move h.r); }
+fn takeT(t: (shared Node ! err::Status, int)) {
+  a, _ = move t;
+  show(move a);
+}
+fn fail() -> shared Node ! err::Status {
+  raise err::Status(err::Code::NotFound, "gone");
+}
+fn main() -> int {
+  x: shared Node ! err::Status = Node(1);
+  show(move x);
+  let h = H(Node(2));
+  take(move h);
+  let t: (shared Node ! err::Status, int) = (Node(3), 0);
+  takeT(move t);
+  take(H(fail()));
+  return 0;
+}
+)pkn",
+                "unique error moved"),
+            "1\n2\n3\ngone\n");
+}
+
+TEST(ErrorResultCodeGen, AResultWithSeveralErrorsAndASharedValueIsCopied) {
+  // With several errors in any order, `shared Node ! D | E` copies as one
+  // with one error does: into a parameter, a `mutex` one, an optional, a
+  // field, a tuple's element, a capture, a clone and a `try` that widens,
+  // its error side too; the caller's value stays.  One unique error among
+  // them (`Status`) moves it, and each object dies once.
+  EXPECT_EQ(run(R"pkn(import ::error as err;
+class Node { id: int; }
+struct D is Raisable { code: int; }
+impl D { view fn message() -> Str => "D"; }
+struct E is Raisable { code: int; }
+impl E { view fn message() -> Str => "E"; }
+struct H { r: shared Node ! E | D; }
+fn show(x: shared Node ! D | E) {
+  match x {
+    n: shared Node { io::print(Str(n.id) + " "); }
+    ! d: D { io::print("D "); }
+    e: _ { io::print("rest "); }
+  }
+}
+fn take(x: shared Node ! D | E) { }
+fn takeM(x: mutex Node ! E | D) { }
+fn takeO(o: (shared Node ! D | E)?) { }
+fn takeH(h: H) { }
+fn takeT(t: (shared Node ! D | E, int)) { }
+fn wide(x: shared Node ! D | E) -> shared Node ! E | err::Status | D {
+  let n = try x;
+  return n;
+}
+fn fail() -> shared Node ! D | E { raise E(9); }
+fn showS(r: shared Node ! D | err::Status) {
+  match r {
+    n: shared Node { io::print(Str(n.id) + " "); }
+    ! e: err::Status { io::print(e.message() + " "); }
+    ! d: D { io::print("D "); }
+  }
+}
+fn moveH(r: shared Node ! D | err::Status) { showS(move r); }
+fn gone() -> shared Node ! D | err::Status {
+  raise err::Status(err::Code::NotFound, "gone");
+}
+fn main() -> int {
+  x: shared Node ! D | E = Node(1);
+  take(x);
+  show(x);
+  m: mutex Node ! D | E = Node(2);
+  takeM(m);
+  match m {
+    n: mutex Node { lock n as v: view { io::print(Str(v.id) + " "); } }
+    e: _ { }
+  }
+  o: (shared Node ! E | D)? = Node(3);
+  takeO(o);
+  match o { r: shared Node ! D | E { show(r); } None { io::print("None "); } }
+  let h = H(Node(4));
+  takeH(h);
+  show(h.r);
+  let t: (shared Node ! D | E, int) = (Node(5), 0);
+  takeT(t);
+  show(t.0);
+  let c = fn() { take(x); };
+  c();
+  let y = x.clone();
+  show(y);
+  match wide(x) { n: shared Node { io::print(Str(n.id) + " "); } e: _ { } }
+  show(x);
+  let f = fail();
+  take(f);
+  show(f);
+  showS(gone());
+  s: shared Node ! D | err::Status = Node(6);
+  moveH(move s);
+  io::println("");
+  return 0;
+}
+)pkn",
+                "several errors copied"),
+            "1 2 3 4 5 1 1 1 rest gone 6 \n");
 }

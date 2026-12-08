@@ -915,6 +915,19 @@ samples/concurrency/README.md.
 
 ### Fixed
 
+- A result whose value is `shared` or `mutex` (`shared Node ! E`) passed by value was
+  copied by Sema and moved by the lowering: the callee took the caller's storage and let
+  the `Node` go at its end, so the caller's later use read through a null reference
+  (SIGSEGV), and an optional of such a result became None. The result's success is in its
+  place's form, and each of its errors is unique: a copy retains the `Node` and leaves the
+  caller's value as it was, for a parameter of a function, a method, a lambda and a
+  function value, with one error or several (`shared Node ! D | E`).
+  A struct field or a tuple element of type `shared Node ! E` copies too (`'H' holds
+  unique field 'r'` before), and `r.clone()` of one is the copy, held as `r` is (`'Node !
+  E' is not Cloneable` before). One with an error that holds a unique reference (`shared
+  Node ! err::Status`, `shared Node ! D | err::Status`) is moved, as an `int ! err::Status`
+  is (`cannot copy 'x': 'shared Node ! Status' holds unique field 'msg' ('Str?'); write
+  'move x' to transfer it`), and `move h.r` takes it out of a field.
 - A `match` on a result in a generic function whose type-parameter arm is given an
   optional (`v: T` with `T` = `Str?`, on a `T ! E`) was rejected: `'Str' is not an error of
   'Str? ! Status'`. The arm takes the success whole, `Str?`, as a type-parameter arm does

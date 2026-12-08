@@ -975,13 +975,15 @@ pir::LocalId ModuleLowering::declareMemVar(const std::string &name,
 
 void ModuleLowering::declareMemParam(const std::string &name,
                                      const pir::Value &arg, ast::Type *ty,
-                                     ast::ParamMode mode) {
+                                     ast::ParamMode mode, ast::Qualifier qual) {
   Val addr(pir::Operand::value(arg), Type::Ptr);
   if (mode == ast::ParamMode::Value) {
     // The callee's own copy: what it changes, the caller's value keeps.  A
     // value holding a unique reference reaches here only by moving or as a
     // temporary, so its references are taken over, and the caller's
-    // teardown of its storage finds zeros: nothing is counted twice.
+    // teardown of its storage finds zeros: nothing is counted twice.  (A
+    // result's success is in the parameter's form: `shared Node ! E`
+    // copies.)
     MemLayout l = memLayout(ty);
     pir::LocalId local = B.addMemLocal(name, l.Size, l.Align);
     Val own = B.localAddr(local, name + ".addr");
@@ -992,7 +994,7 @@ void ModuleLowering::declareMemParam(const std::string &name,
       CurrentScope->declare(name, local, ty);
       return;
     }
-    if (holdsUnique(ty))
+    if (holdsUnique(ty, qual))
       B.memZero(addr, Val::i64(l.Size));
     else
       emitMemRetain(own, ty);

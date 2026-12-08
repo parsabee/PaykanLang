@@ -526,6 +526,7 @@ private:
   /// starts @p task and returns the handle.
   void emitAsyncStart(pir::Function &start, const pir::Function &task,
                       const std::vector<ast::Type *> &params,
+                      const std::vector<ast::Param> &decls,
                       AsyncReceiver receiver);
 
   // -- Ownership predicates
@@ -681,6 +682,9 @@ private:
   /// Whether a value of type @p ty holds a unique reference: it reaches a
   /// by-value parameter or a new owner only by moving.
   static bool holdsUnique(const ast::Type *ty);
+  /// holdsUnique of a value held in a place, or a part, of form @p q: a
+  /// unique reference only when @p q is unique, except a result's errors.
+  static bool holdsUnique(const ast::Type *ty, ast::Qualifier q);
   /// Whether `move` @p u moves the bytes out of a place of a type held in
   /// memory, leaving zeros: what they own has one owner again at once.
   static bool movesBytes(const ast::UnaryExpr *u);
@@ -1582,7 +1586,8 @@ private:
   /// address of the caller's value: copied for a by-value one, the address
   /// kept for a `view` or `inout` one.
   void declareMemParam(const std::string &name, const pir::Value &arg,
-                       ast::Type *ty, ast::ParamMode mode);
+                       ast::Type *ty, ast::ParamMode mode,
+                       ast::Qualifier qual = {});
   /// A temporary for a call's result of type @p ty (held in memory): its
   /// address, passed as the call's last argument, where the callee writes
   /// the result.

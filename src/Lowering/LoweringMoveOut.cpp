@@ -197,8 +197,7 @@ bool ModuleLowering::holdsUnique(const ast::Type *ty) {
   if (!ty || ast::isFunctionValue(ty) || ast::isa<ast::AtomicType>(ty))
     return false; // a function value's closure and a cell's handle copy
   if (const auto *qt = ast::dyn_cast<ast::QualifiedType>(ty))
-    return qt->getQualifier().Form == ast::QualForm::Unique &&
-           holdsUnique(qt->getInnerType());
+    return holdsUnique(qt->getInnerType(), qt->getQualifier());
   if (const auto *ot = ast::dyn_cast<ast::OptionalType>(ty))
     return holdsUnique(ot->getInnerType());
   if (ast::isCountedRef(ty))
@@ -231,23 +230,37 @@ bool ModuleLowering::holdsUnique(const ast::Type *ty) {
     if (st->getDeinitMethod())
       return true;
     for (size_t i = 0; i < st->getArity(); ++i)
-      if (st->findFieldQualifier(st->getFieldName(i)).Form ==
-              ast::QualForm::Unique &&
-          holdsUnique(st->getElementType(i)))
+      if (holdsUnique(st->getElementType(i),
+                      st->findFieldQualifier(st->getFieldName(i))))
         return true;
     return false;
   }
   if (const auto *tt = ast::dyn_cast<ast::TupleType>(ty)) {
     for (size_t i = 0; i < tt->getArity(); ++i)
-      if (tt->getElemQual(i).Form == ast::QualForm::Unique &&
-          holdsUnique(tt->getElementType(i)))
+      if (holdsUnique(tt->getElementType(i), tt->getElemQual(i)))
         return true;
     return false;
   }
   if (const auto *ft = ast::dyn_cast<ast::FixedArrayType>(ty))
-    return ft->getElemQual().Form == ast::QualForm::Unique &&
-           holdsUnique(ft->getElementType());
+    return holdsUnique(ft->getElementType(), ft->getElemQual());
   return false;
+}
+
+bool ModuleLowering::holdsUnique(const ast::Type *ty, ast::Qualifier q) {
+  // A result's success is in its place's form (Sema keeps `shared` of
+  // `shared Node ! E` on the place), and each of its errors is unique:
+  // through an optional of it too.
+  const auto *ot = ty ? ast::dyn_cast<ast::OptionalType>(ty) : nullptr;
+  if (const ast::Type *t = ot ? ot->getInnerType() : ty;
+      const auto *ft = t ? ast::dyn_cast<ast::FallibleType>(t) : nullptr) {
+    if (holdsUnique(ft->getSuccessType(), q))
+      return true;
+    for (const ast::Type *m : ft->getErrorTypes())
+      if (holdsUnique(m))
+        return true;
+    return false;
+  }
+  return q.Form == ast::QualForm::Unique && holdsUnique(ty);
 }
 
 bool ModuleLowering::movesBytes(const ast::UnaryExpr *u) {

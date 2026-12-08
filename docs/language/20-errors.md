@@ -533,8 +533,8 @@ What a result can do is what such an enum can do:
 
 | | A result `T ! E` (and an error set value) |
 |---|---|
-| Copyable | when the success and every error are (a result of `int` and a Copyable struct error is; of a `Str` or a class error, it is move-only, and moves as a tagged union does) |
-| Cloneable | when it is Copyable: `r.clone()` compiles exactly then, and is its one method (`'Str ! E' is not Cloneable: a result whose parts are not Copyable is not Cloneable yet`) |
+| Copyable | when the success, in its form, and every error are (a result of `int` and a Copyable struct error is, and so is a `shared Node ! E` or a `mutex Node ! E` with one: a copy is another owner of the `Node`; of a `Str`, a unique `Node` or a class error, it is move-only, and moves as a tagged union does) |
+| Cloneable | when it is Copyable: `r.clone()` compiles exactly then, is the copy, held as `r` is (the clone of a `shared Node ! E` is a `shared Node ! E` naming the same `Node`), and is its one method (`'Str ! E' is not Cloneable: a result whose parts are not Copyable is not Cloneable yet`) |
 | Sendable | when the success and every error are |
 | In a `parallel for` body | read, as an array's element too, when the success and every error are values (numbers, `bool`, `char`, enums, and structs, tuples and optionals of them): `xs: (int ! E)[4]` with a struct `E` is bound `inout` at the loop's variable, `match xs[i] { n: inout int { ... } ... }` |
 | Hashable | no |

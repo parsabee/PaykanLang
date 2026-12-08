@@ -393,7 +393,8 @@ void ModuleLowering::lowerClassMethod(ast::ClassDecl *node, ast::ClassType *ct,
     pir::Function *body = declareAsyncTask(fn, resultTy, AsyncReceiver::Object);
     body->Params[0].Name = kSelf;
     nameParams(*body, 1, funcDecl->getParams());
-    emitAsyncStart(*fn, *body, md->getParamTypes(), AsyncReceiver::Object);
+    emitAsyncStart(*fn, *body, md->getParamTypes(), funcDecl->getParams(),
+                   AsyncReceiver::Object);
     fn = body;
   }
   FunctionStateGuard fnState(*this, fn, resultTy, ct);

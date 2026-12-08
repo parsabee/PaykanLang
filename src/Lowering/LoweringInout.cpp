@@ -329,7 +329,7 @@ size_t ModuleLowering::declareParam(const std::string &name,
     return 2;
   }
   if (ast::isMemType(astTy)) {
-    declareMemParam(name, arg, canonicalizeDeclType(astTy), mode);
+    declareMemParam(name, arg, canonicalizeDeclType(astTy), mode, qual);
     return 1;
   }
   pir::LocalId local = B.addLocal(name, arg.Ty);

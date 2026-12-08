@@ -4016,6 +4016,347 @@ fn main() -> int { return 0; }
                 "reference is aliased on its own thread"});
 }
 
+TEST(ErrorResult, AResultsValueCopiesInItsPlacesForm) {
+  // The place holds the value's qualifier (`shared` of `shared Node ! D`):
+  // a result is Copyable when its value in that form and its error are, in
+  // a variable, a parameter, a field, a tuple's element, an optional, a
+  // capture and a repeated element, and its clone is the copy (one held
+  // `atomic shared` is not cloned yet:
+  // AResultHeldAsAHandleCopiesOnlyAsItselfYet).
+  expectOk(check(R"pkn(class Node { id: int; view fn get() -> int => self.id; }
+struct D is Raisable { code: int; }
+impl D { view fn message() -> Str => "D"; }
+struct H { r: shared Node ! D; }
+fn take(x: shared Node ! D) { }
+fn takeH(h: H) { }
+fn takeT(t: (shared Node ! D, int)) { }
+fn takeO(o: (shared Node ! D)?) { }
+fn takeM(x: mutex Node ! D) { }
+fn takeS(x: atomic shared Node ! D) { }
+fn f(x: shared Node ! D, m: mutex Node ! D, s: atomic shared Node ! D,
+     o: (shared Node ! D)?) {
+  take(x);
+  let y = x;
+  takeM(m);
+  takeS(s);
+  takeO(o);
+  let h = H(x);
+  takeH(h);
+  let h2 = h;
+  let t: (shared Node ! D, int) = (x, 1);
+  takeT(t);
+  let u = t;
+  let c = fn() { take(x); };
+  c();
+  let a = [x; 2];
+  let x2 = x.clone();
+  take(x2);
+  let o2 = o.clone();
+  takeO(o2);
+  let r2 = h.r.clone();
+  take(r2);
+  take(x);
+}
+fn g(x: shared Node ! D) -> int ! D {
+  let n = (try x).get();
+  take(x);
+  return n;
+}
+fn main() -> int { return 0; }
+)pkn"));
+}
+
+TEST(ErrorResult, AResultsErrorKeepsItMoveOnlyInAnyForm) {
+  // A copy of a `shared` value is another owner; a unique error (a class,
+  // a `Status` holding its message) is moved, in any form of the value,
+  // and named with that form.  A unique value is moved as before, and a
+  // `shared` one never crosses to a task.
+  expectErrors(check(R"pkn(import ::error as err;
+class Node { id: int; view fn get() -> int => self.id; }
+struct D is Raisable { code: int; }
+impl D { view fn message() -> Str => "D"; }
+struct H { r: shared Node ! err::Status; }
+fn take(x: shared Node ! err::Status) { }
+fn takeA(x: shared Node ! A) { }
+fn takeU(x: mutable Node ! D) { }
+fn takeH(v: H) { take(v.r); }
+fn moveH(v: H) { take(move v.r); }
+async fn send(x: mutex Node ! err::Status) { }
+async fn sendS(x: shared Node ! D) { }
+fn f(x: shared Node ! err::Status, a: shared Node ! A,
+     u: mutable Node ! D, m: mutex Node ! err::Status, s: shared Node ! D) {
+  take(x);
+  let y = x;
+  let c = fn() { take(x); };
+  takeA(a);
+  takeU(u);
+  await send(m);
+  await sendS(s);
+}
+fn g(x: shared Node ! A) -> int ! A {
+  let n = try x.get();
+  return n;
+}
+fn h(x: shared Node ! D) -> int ! D {
+  let n = try x.get();
+  return n;
+}
+fn main() -> int { return 0; }
+)pkn"),
+               {"cannot copy 'v.r': 'shared Node ! Status' holds unique field "
+                "'msg' ('Str?'); write 'move v.r' to take it (which ends 'v')",
+                "cannot copy 'x': 'shared Node ! Status' holds unique field "
+                "'msg' ('Str?'); write 'move x' to transfer it",
+                "cannot copy 'x': 'shared Node ! Status' holds unique field "
+                "'msg' ('Str?'); write 'move x' to transfer it",
+                "cannot capture 'x' (a move-only 'shared Node ! Status'): a "
+                "function captures by copy",
+                "cannot copy 'a' (a 'shared Node ! A'); write 'move a' to "
+                "transfer it",
+                "cannot copy 'u' (a 'Node ! D'); write 'move u' to transfer it",
+                "cannot copy 'm' (a 'mutex Node ! Status' holding field 'msg' "
+                "('Str?')) into a task: write 'move m' to transfer it",
+                "cannot send 's' (a 'shared Node ! D'): a 'shared' reference "
+                "is aliased on its own thread",
+                "'try' does not unwrap the variable 'x' ('Node ! A') inside "
+                "its operand: write '(try move x).get()'",
+                "'try' does not unwrap the variable 'x' ('Node ! D') inside "
+                "its operand: write '(try x).get()'"});
+}
+
+TEST(ErrorResult, AResultHeldAsAHandleCopiesOnlyAsItselfYet) {
+  // A result stored in a `mutex` or `atomic shared` form does not make its
+  // value a cell, or freeze it, yet (#494): a copy on another thread would
+  // count a plain object from two threads.  So it copies as itself on its
+  // own thread, as before, but moves into a task (alone, in an optional
+  // and as a struct's field), is not cloned, and is not copied as a part
+  // of a struct or an enum's payload.  The conversion on store (#494)
+  // makes these copies.
+  expectErrors(check(R"pkn(class Node { id: int; }
+struct D is Raisable { code: int; }
+impl D { view fn message() -> Str => "D"; }
+struct H { r: atomic shared Node ! D; }
+struct G { o: (mutex Node ! D)?; }
+enum E { A(r: atomic shared Node ! D), B }
+class Q { h: H; }
+async fn sendM(x: mutex Node ! D) { }
+async fn sendS(x: atomic shared Node ! D) { }
+async fn sendH(h: H) { }
+async fn sendO(o: (mutex Node ! D)?) { }
+class K { async view fn send(x: mutex Node ! D) { } }
+fn takeM(x: mutex Node ! D) { }
+fn takeS(x: atomic shared Node ! D) { }
+fn takeH(h: H) { }
+fn f(m: mutex Node ! D, s: atomic shared Node ! D, h: H,
+     o: (mutex Node ! D)?, g: G, e: E, c: atomic shared Q) {
+  takeM(m);
+  takeS(s);
+  t = s;
+  takeS(c.h.r);
+  takeH(h);
+  g2 = g;
+  e2 = e;
+  h2 = c.h;
+  s2 = s.clone();
+  await sendM(m);
+  await K().send(m);
+  await sendS(s);
+  await sendH(h);
+  await sendO(o);
+  await sendM(move m);
+  await sendS(move s);
+  await sendH(move h);
+}
+fn main() -> int { return 0; }
+)pkn"),
+               {"cannot copy 'h' yet: 'H' holds field 'r' ('atomic shared "
+                "Node ! D'), and a result stored in that form does not freeze "
+                "its value; write 'move h' to transfer it",
+                "cannot copy 'g' yet: 'G' holds field 'o' ('(mutex Node ! "
+                "D)?'), and a result stored in that form does not make its "
+                "value a cell; write 'move g' to transfer it",
+                "cannot copy 'e' yet: 'E' holds field 'r' ('atomic shared "
+                "Node ! D'), and a result stored in that form does not freeze "
+                "its value; write 'move e' to transfer it",
+                "cannot copy 'c.h' yet: 'H' holds field 'r' ('atomic shared "
+                "Node ! D'), and a result stored in that form does not freeze "
+                "its value",
+                "'atomic shared Node ! D' is not Cloneable yet: a result "
+                "stored in that form does not freeze its value",
+                "cannot copy 'm' (a 'mutex Node ! D') into a task yet: a "
+                "result stored in that form does not make its value a cell; "
+                "write 'move m' to transfer it",
+                "cannot copy 'm' (a 'mutex Node ! D') into a task yet: a "
+                "result stored in that form does not make its value a cell; "
+                "write 'move m' to transfer it",
+                "cannot copy 's' (an 'atomic shared Node ! D') into a task "
+                "yet: a result stored in that form does not freeze its value; "
+                "write 'move s' to transfer it",
+                "cannot copy 'h' (an 'H' holding field 'r' ('atomic shared "
+                "Node ! D')) into a task yet: a result stored in that form "
+                "does not freeze its value; write 'move h' to transfer it",
+                "cannot copy 'o' (a '(mutex Node ! D)?') into a task yet: a "
+                "result stored in that form does not make its value a cell; "
+                "write 'move o' to transfer it"});
+}
+
+TEST(ErrorResult, AResultInAnotherFormIsNamedWithIt) {
+  // A result held `shared` is named with its value's form, the qualifier on
+  // the value: when it cannot be cloned or captured.  A `mutable` reference
+  // is unique.
+  expectErrors(check(R"pkn(import ::error as err;
+class Node { id: int; }
+fn take(o: (shared Node ! err::Status)?) { }
+fn main() -> int {
+  x: shared Node ! err::Status = Node(1);
+  y = x.clone();
+  o: (shared Node ! err::Status)? = Node(2);
+  p = o.clone();
+  f = fn() { take(o); };
+  n: mutable Node = Node(3);
+  g = fn() -> int { return n.id; };
+  return 0;
+}
+)pkn"),
+               {"'shared Node ! Status' is not Cloneable: a result whose parts "
+                "are not Copyable is not Cloneable yet",
+                "'(shared Node ! Status)?' is not Cloneable: a result whose "
+                "parts are not Copyable is not Cloneable yet",
+                "cannot capture 'o' (a move-only '(shared Node ! Status)?'): a "
+                "function captures by copy",
+                "cannot capture 'n' (a unique 'mutable Node'): a function "
+                "captures by copy; declare it 'shared mutable Node' (and then, "
+                "to keep no owner, capture a 'weak' local of it)"});
+}
+
+TEST(ErrorResult, AResultWithSeveralErrorsCopiesInItsPlacesForm) {
+  // With several errors, a result in a `shared` place is Copyable when its
+  // value in that form and every error are, in any member order: as one
+  // with one error (AResultsValueCopiesInItsPlacesForm), and through a
+  // match with a marked arm and an `e: _`, and a `try` that widens.
+  expectOk(check(R"pkn(import ::error as err;
+class Node { id: int; view fn get() -> int => self.id; }
+struct D is Raisable { code: int; }
+impl D { view fn message() -> Str => "D"; }
+struct E is Raisable { code: int; }
+impl E { view fn message() -> Str => "E"; }
+struct H { r: shared Node ! E | D; }
+fn take(x: shared Node ! D | E) { }
+fn takeH(h: H) { }
+fn takeT(t: (shared Node ! D | E, int)) { }
+fn takeO(o: (shared Node ! E | D)?) { }
+fn takeM(x: mutex Node ! D | E) { }
+fn takeS(x: atomic shared Node ! D | E) { }
+fn f(x: shared Node ! D | E, m: mutex Node ! E | D,
+     s: atomic shared Node ! D | E, o: (shared Node ! D | E)?) {
+  take(x);
+  let y = x;
+  takeM(m);
+  takeS(s);
+  takeO(o);
+  let h = H(x);
+  takeH(h);
+  let h2 = h;
+  let t: (shared Node ! E | D, int) = (x, 1);
+  takeT(t);
+  let u = t;
+  let c = fn() { take(x); };
+  c();
+  let a = [x; 2];
+  let x2 = x.clone();
+  take(x2);
+  let o2 = o.clone();
+  takeO(o2);
+  let r2 = h.r.clone();
+  take(r2);
+  match x {
+    n: shared Node { }
+    ! d: D { }
+    e: _ { }
+  }
+  take(x);
+}
+fn g(x: shared Node ! D | E) -> int ! D | E | err::Status {
+  let n = (try x).get();
+  take(x);
+  return n;
+}
+fn main() -> int { return 0; }
+)pkn"));
+}
+
+TEST(ErrorResult, AResultWithSeveralErrorsKeepsAUniqueErrorMoveOnly) {
+  // One unique error among several (a `Status`, a class) makes the result
+  // move-only in any form of its value, named with that form; a `shared`
+  // one never crosses to a task, and one held `atomic shared` is not
+  // cloned or copied into a task yet
+  // (AResultHeldAsAHandleCopiesOnlyAsItselfYet).
+  expectErrors(check(R"pkn(import ::error as err;
+class Node { id: int; view fn get() -> int => self.id; }
+struct D is Raisable { code: int; }
+impl D { view fn message() -> Str => "D"; }
+struct E is Raisable { code: int; }
+impl E { view fn message() -> Str => "E"; }
+struct H { r: shared Node ! D | err::Status; }
+fn take(x: shared Node ! err::Status | D) { }
+fn takeA(x: shared Node ! D | A) { }
+fn takeH(v: H) { take(v.r); }
+fn moveH(v: H) { take(move v.r); }
+async fn send(x: mutex Node ! D | err::Status) { }
+async fn sendS(x: shared Node ! D | E) { }
+async fn sendA(x: atomic shared Node ! D | E) { }
+fn f(x: shared Node ! D | err::Status, a: shared Node ! A | D,
+     m: mutex Node ! D | err::Status, s: shared Node ! D | E,
+     z: atomic shared Node ! E | D) {
+  take(x);
+  let y = x;
+  let c = fn() { take(x); };
+  let x2 = x.clone();
+  takeA(a);
+  await send(m);
+  await sendS(s);
+  await sendA(z);
+  let z2 = z.clone();
+  await sendA(move z);
+}
+fn g(x: shared Node ! D | A) -> int ! D | A | E {
+  let n = try x.get();
+  return n;
+}
+fn h(x: shared Node ! E | D) -> int ! D | E | A {
+  let n = try x.get();
+  return n;
+}
+fn main() -> int { return 0; }
+)pkn"),
+               {"cannot copy 'v.r': 'shared Node ! D | Status' holds unique "
+                "field 'msg' ('Str?'); write 'move v.r' to take it (which "
+                "ends 'v')",
+                "cannot copy 'x': 'shared Node ! D | Status' holds unique "
+                "field 'msg' ('Str?'); write 'move x' to transfer it",
+                "cannot copy 'x': 'shared Node ! D | Status' holds unique "
+                "field 'msg' ('Str?'); write 'move x' to transfer it",
+                "cannot capture 'x' (a move-only 'shared Node ! D | Status'): "
+                "a function captures by copy",
+                "'shared Node ! D | Status' is not Cloneable: a result whose "
+                "parts are not Copyable is not Cloneable yet",
+                "cannot copy 'a' (a 'shared Node ! A | D'); write 'move a' to "
+                "transfer it",
+                "cannot copy 'm' (a 'mutex Node ! D | Status' holding field "
+                "'msg' ('Str?')) into a task: write 'move m' to transfer it",
+                "cannot send 's' (a 'shared Node ! D | E'): a 'shared' "
+                "reference is aliased on its own thread",
+                "cannot copy 'z' (an 'atomic shared Node ! D | E') into a task "
+                "yet: a result stored in that form does not freeze its value; "
+                "write 'move z' to transfer it",
+                "'atomic shared Node ! D | E' is not Cloneable yet: a result "
+                "stored in that form does not freeze its value",
+                "'try' does not unwrap the variable 'x' ('Node ! A | D') "
+                "inside its operand: write '(try move x).get()'",
+                "'try' does not unwrap the variable 'x' ('Node ! D | E') "
+                "inside its operand: write '(try x).get()'"});
+}
+
 // -- Visibility
 
 TEST(ErrorResult, PrivateErrorsInPublicSignatures) {
