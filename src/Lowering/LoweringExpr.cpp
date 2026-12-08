@@ -676,7 +676,7 @@ Val ModuleLowering::ExprEmitter::visitBinaryExpr(ast::BinaryExpr *node) {
     if (ast::isa<ast::OptionalType>(lt) || ast::isa<ast::OptionalType>(rt) ||
         ast::isa<ast::TupleType>(lt) || ast::isFunctionValue(lt) ||
         ast::isFunctionValue(rt) || ast::isTaggedUnion(lt)) {
-      // (A result or a set value compares as its carrier: the same case,
+      // (A result compares as its carrier: the same case,
       // then equal values.)
       Val eq = ast::isa<ast::TupleType>(lt)
                    ? L.emitTupleEquals(node->getLHS(), node->getRHS())

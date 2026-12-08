@@ -292,12 +292,7 @@ bool sharesStorageIn(const ast::Type *ty,
     if (std::find(seen.begin(), seen.end(), ty) != seen.end())
       return false;
     seen.push_back(ty);
-    if (shares(ft->getSuccessType()))
-      return true;
-    for (const ast::Type *m : ft->getErrorTypes())
-      if (shares(m))
-        return true;
-    return false;
+    return shares(ft->getSuccessType()) || shares(ft->getErrorType());
   }
   if (const auto *ot = ast::dyn_cast<ast::OptionalType>(ty))
     return shares(ot->getInnerType());

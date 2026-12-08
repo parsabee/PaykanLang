@@ -1252,16 +1252,14 @@ bool Sema::checkTraitImpl(ast::ImplDecl *im, ast::Type *ty) {
       if (auto *rf = ast::dyn_cast<ast::FallibleType>(sig.Ret))
         if (auto *mf = ast::dyn_cast<ast::FallibleType>(m->getReturnType());
             mf && mf->getSuccessType() == rf->getSuccessType())
-          if (std::vector<ast::Type *> added =
-                  unfitMembers(mf->getErrorTypes(), rf->getErrorTypes());
-              !added.empty()) {
-            ast::Type *want = rf->getErrorTypes().front();
+          if (ast::Type *want = rf->getErrorType();
+              !errorInto(mf->getErrorType(), want)) {
             msg += ": an implementation may declare the requirement's error "
                    "type ('" +
                    typeName(want) + "'), ";
             if (ast::isa<ast::ClassType>(want))
               msg += "a subclass of it, ";
-            msg += "or none, not " + quotedList(added);
+            msg += "or none, not '" + typeName(mf->getErrorType()) + "'";
           }
       error(m->getLocation().isValid() ? m->getLocation() : im->getLocation(),
             msg);
@@ -1292,7 +1290,7 @@ bool Sema::sameSignature(const ast::MethodDecl *m, const ast::FuncDecl *req,
       return true;
     auto *hf = ast::dyn_cast<ast::FallibleType>(have);
     return hf && hf->getSuccessType() == wf->getSuccessType() &&
-           unfitMembers(hf->getErrorTypes(), wf->getErrorTypes()).empty();
+           errorInto(hf->getErrorType(), wf->getErrorType());
   };
   bool same = m->isView() == req->isView() &&
               m->isShared() == req->isShared() &&

@@ -2377,9 +2377,9 @@ private:
   /// While a `match` arm binds a name: whether the subject is a `view`, so
   /// that the name is one too.
   bool MatchSubjectIsView = false;
-  /// While an `inout` arm of a result binds one of its errors: a set member
-  /// takes no qualifier, so the success's form does not decide whether the
-  /// arm may change it (constPlace).
+  /// While an `inout` arm of a result binds its error: an error type takes
+  /// no qualifier, so the success's form does not decide whether the arm
+  /// may change it (constPlace).
   bool InoutArmBindsError = false;
   /// The variable a place starts from: `c` for `c`, `c.a.n`, `c.xs[i]` and
   /// `c.t.0`; null for anything else (a call).
@@ -3040,41 +3040,36 @@ private:
   /// program's `impl` blocks: run now when they are known, else when they
   /// are (checkPendingRaisables).
   struct PendingRaisable {
-    ast::Type *Member;
+    ast::Type *ErrorType;
     std::string ResultText;
     ast::SourceLocation Loc;
   };
   std::vector<PendingRaisable> PendingRaisables;
   bool RaisablesKnown = false;
-  bool checkMemberRaisable(const PendingRaisable &p);
+  bool checkErrorRaisable(const PendingRaisable &p);
   bool checkPendingRaisables();
   /// Whether @p ty implements Raisable: a class or a struct with an `impl
   /// Raisable for` block (a class through a superclass's too).
   bool isRaisable(ast::Type *ty);
-  /// The errors a value of @p ty may be: a result's, or @p ty itself (a
-  /// single error type).
-  static std::vector<ast::Type *> errorsOf(ast::Type *ty);
-  /// The member of @p set an error of type @p x goes into: itself, or a
-  /// superclass of it (at most one: no two members are related); null when
-  /// none.
-  static ast::Type *memberInto(ast::Type *x,
-                               const std::vector<ast::Type *> &set);
-  /// The members of @p src that do not go into @p dst, in @p src's order.
+  /// The error type @p declared when an error of type @p x goes into it:
+  /// @p x is that type, or a subclass of it; null when it does not (or when
+  /// @p declared is null).
+  static ast::Type *errorInto(ast::Type *x, ast::Type *declared);
+  /// The errors of @p errs that do not go into the error type @p declared
+  /// (null: none does), in @p errs's order.
   static std::vector<ast::Type *>
-  unfitMembers(const std::vector<ast::Type *> &src,
-               const std::vector<ast::Type *> &dst);
-  /// The set @p set with the errors @p added in: one a member takes adds
-  /// nothing, and one a member derives from replaces that member, so that
-  /// no two members are related (an advised set compiles).
+  unfitErrors(const std::vector<ast::Type *> &errs, ast::Type *declared);
+  /// The errors @p errs with the errors @p added in: one that goes into an
+  /// error of @p errs adds nothing, and one an error derives from replaces
+  /// that error, so that no two of them are related.
   static std::vector<ast::Type *>
-  withMembers(std::vector<ast::Type *> set,
+  mergeErrors(std::vector<ast::Type *> errs,
               const std::vector<ast::Type *> &added);
-  /// The one error type a function declaring @p declared (none, or one
-  /// error type) may declare to return the errors @p added too: the one
-  /// withMembers leaves, else the nearest Raisable class they all extend
-  /// (@p base then says so: "a base class of 'A' and 'B'"); null when there
-  /// is none.
-  ast::Type *declarableError(const std::vector<ast::Type *> &declared,
+  /// The one error type a function declaring @p declared (null for none)
+  /// may declare to return the errors @p added too: the one mergeErrors
+  /// leaves, else the nearest Raisable class they all extend (@p base then
+  /// says so: "a base class of 'A' and 'B'"); null when there is none.
+  ast::Type *declarableError(ast::Type *declared,
                              const std::vector<ast::Type *> &added,
                              std::string &base);
   /// Whether @p src is a result that converts into @p dst
@@ -3093,7 +3088,8 @@ private:
   static std::string quotedList(const std::vector<ast::Type *> &types);
 
   /// What an error that leaves the code being checked meets: the declared
-  /// set of the function, method or lambda, and how messages name it.
+  /// error type of the function, method or lambda, and how messages name
+  /// it.
   struct ErrorExit {
     enum class Kind : uint8_t {
       Outside,  ///< no function (a module-level `let`)
@@ -3101,7 +3097,7 @@ private:
       Main,     ///< `main` (core: cannot fail)
       Init,     ///< `__init__`
       Deinit,   ///< `__deinit__`
-      Fixed,    ///< its set is fixed elsewhere: Reason says where
+      Fixed,    ///< its error type is fixed elsewhere: Reason says where
     };
     Kind K = Kind::Outside;
     /// `'load'`, `the lambda`.
@@ -3109,15 +3105,15 @@ private:
     /// The result as written in messages: `-> Config ! IoError`, or empty
     /// when it returns nothing.
     std::string Arrow;
-    /// The declared set (empty when the result is not a result).
-    std::vector<ast::Type *> Declared;
+    /// The declared error type (null when the result is not a result).
+    ast::Type *Declared = nullptr;
     /// The success type (void when it returns nothing).
     ast::Type *Success = nullptr;
-    /// For Fixed: `it implements 'Source.read' ('-> Str ! A | B')`.
+    /// For Fixed: `it implements 'Source.read' ('-> Str ! IoError')`.
     std::string Reason;
-    /// For a trait implementation's method: the requirement's set, which
-    /// the method may declare up to.
-    std::vector<ast::Type *> Ceiling;
+    /// For a trait implementation's method: the requirement's error type,
+    /// which the method may declare, or a subclass of it (null: none).
+    ast::Type *Ceiling = nullptr;
     /// Its result is inferred from its expression (`fn f() => e;`): the
     /// success is that expression's type, known once it is checked.
     bool Inferred = false;
@@ -3212,34 +3208,34 @@ private:
                       const std::vector<ast::Type *> &paramTys);
   /// visitVarDecl's: a lambda stored in a variable of a function type.
   void noteLambdaStored(const ast::VarDecl *node, ast::Type *declTy);
-  /// `==` and `!=` with a result or a set value on either side: true when
+  /// `==` and `!=` with a result on either side: true when
   /// it decides them, with @p out bool for two of one type (a tagged
   /// union's) and null after reporting any other pair; false otherwise.
   bool resultEquality(const ast::BinaryExpr *node, ast::Type *lhs,
                       ast::Type *rhs, ast::Type *&out);
-  /// Whether a result or a set value of type @p ty compares by @p op as
-  /// its carrier: its success and its errors do, nested ones included.
+  /// Whether a result of type @p ty compares by @p op as its carrier: its
+  /// success and its error do, nested ones included.
   bool comparesAsCarrier(ast::Type *ty, ast::BinaryOpcode op);
   /// Whether values of types @p a and @p b compare by @p op (`==`, `!=`),
-  /// as visitBinaryExpr allows them: of one type (a result or a set value's
-  /// carrier comparing), numbers that promote, parts differing only in
+  /// as visitBinaryExpr allows them: of one type (a result's carrier
+  /// comparing), numbers that promote, parts differing only in
   /// their forms, related classes, two optionals of such; @p bExpr, of
   /// type @p b, a numeric literal that takes a number's type.
   bool valuesCompare(ast::Type *a, ast::Type *b, const ast::Expr *bExpr,
                      ast::BinaryOpcode op);
-  /// A conditional's arms of which one is a result or a set value the other
+  /// A conditional's arms of which one is a result the other
   /// converts into: that type, else null.
   ast::Type *joinResultArms(ast::Type *a, ast::Type *b);
-  /// A method call on a result or a set value: @p out its type (null after
+  /// A method call on a result: @p out its type (null after
   /// an error) when it is one, and true; false for any other receiver.
   bool resultMethodCall(ast::MethodCallExpr *node, ast::Type *recvTy,
                         ast::Type *&out);
-  /// resolveType of a result or a set value annotation.
+  /// resolveType of a result annotation.
   ast::Type *resolveResultAnnotation(ast::Type *ty, ast::SourceLocation loc,
                                      const TypeContext &context);
-  /// visitReturnStmt's rule 1 for a returned result whose set is larger:
-  /// true when it reported one.
-  bool reportReturnedSet(const ast::ReturnStmt *node, ast::Type *valTy);
+  /// visitReturnStmt's rule 1 for a returned result whose error type does
+  /// not go into the function's: true when it reported one.
+  bool reportReturnedResult(const ast::ReturnStmt *node, ast::Type *valTy);
   /// visitReturnStmt's advice for an error of the function's result
   /// returned as a value (an error leaves only by `raise`): true when it
   /// reported one.
@@ -3287,7 +3283,7 @@ private:
   /// The well-formedness of a declared result @p ret (resolved) of @p fn.
   bool checkResultWellFormed(const ast::FuncDecl *fn, ast::Type *ret,
                              bool native);
-  /// The result-mode match: a subject of a result or a set value.
+  /// The result-mode match: a subject of a result.
   bool checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy);
   /// By varKey: the locals written with a type and the parameters of an
   /// instance's code, with that type (read when a call asks).

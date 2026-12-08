@@ -96,8 +96,7 @@ void heldStructNames(const ast::Type *ty, const StringSet &structs,
     held(ot->getInnerType());
   } else if (const auto *rt = ast::dyn_cast<ast::FallibleType>(ty)) {
     held(rt->getSuccessType());
-    for (const ast::Type *e : rt->getErrorTypes())
-      held(e);
+    held(rt->getErrorType());
   }
 }
 
@@ -495,12 +494,8 @@ bool Sema::holdsStruct(const ast::Type *ty, const ast::StructType *target,
   if (const auto *ft = ast::dyn_cast<ast::FallibleType>(ty)) {
     if (!seen.insert(ty).second)
       return false; // looked into by another path
-    if (holdsStruct(ft->getSuccessType(), target, seen))
-      return true;
-    for (const ast::Type *m : ft->getErrorTypes())
-      if (holdsStruct(m, target, seen))
-        return true;
-    return false;
+    return holdsStruct(ft->getSuccessType(), target, seen) ||
+           holdsStruct(ft->getErrorType(), target, seen);
   }
   // An enum holds its variants' fields (those resolved so far: an
   // instantiation of a generic enum is populated as it is made).
@@ -1109,8 +1104,7 @@ ValueLayout valueLayout(const ast::Type *ty) {
       l.Align = std::max(l.Align, el.Align);
     };
     add(ft->getSuccessType());
-    for (const ast::Type *m : ft->getErrorTypes())
-      add(m);
+    add(ft->getErrorType());
     return {alignUp(l.Size, l.Align), l.Align};
   }
   return {8, 8}; // a reference or an enum

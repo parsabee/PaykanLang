@@ -103,11 +103,10 @@ class ASTContext {
       FunctionTypes;
 
   // -- Error results (docs/language/20-errors.md)
-  // Canonical FallibleType per (success, canonical members), lazily
-  // created by getFallibleType; the parts are canonical, so identity is
-  // pointer identity.
-  std::map<std::pair<Type *, std::vector<Type *>>, FallibleType *>
-      FallibleTypes;
+  // Canonical FallibleType per (success, error type), lazily created by
+  // getFallibleType; the parts are canonical, so identity is pointer
+  // identity.
+  std::map<std::pair<Type *, Type *>, FallibleType *> FallibleTypes;
   /// The interned nodes of the map above: a FallibleType that is not one
   /// is a parsed annotation (or a template's copy of one).
   std::set<const Type *> InternedResultTypes;
@@ -245,23 +244,17 @@ public:
                                 std::vector<Qualifier> paramQuals = {},
                                 Qualifier resultQual = {});
 
-  /// An error set's canonical member list (docs/language/20-errors.md):
-  /// @p members (each canonical) sorted bytewise by their typeName
-  /// spelling, with duplicates removed.  The order is the ABI: every module
-  /// computes the same one for the same set.
-  static std::vector<Type *>
-  canonicalMembers(const std::vector<Type *> &members);
-  /// The canonical result `success ! members` (members canonicalised as
-  /// above): @p success itself when no member is left (`T ! never` is `T`),
-  /// else the interned FallibleType.  A success that is itself a result
-  /// stays the success: `(int ! A) ! B` is never `int ! A | B`.
-  Type *getFallibleType(Type *success, std::vector<Type *> members);
+  /// The canonical result `success ! error` (docs/language/20-errors.md),
+  /// both parts canonical: @p success itself when @p error is null (no
+  /// error is left), else the interned FallibleType.  A success that is
+  /// itself a result stays the success: `(int ! A) ! B`.
+  Type *getFallibleType(Type *success, Type *error);
   /// Whether @p ty is a result made by the function above, not a parsed
   /// annotation.
   bool isInternedResultType(const Type *ty) const {
     return InternedResultTypes.count(ty) != 0;
   }
-  /// Whether the program has a result or a set value anywhere.
+  /// Whether the program has a result anywhere.
   bool hasResultTypes() const { return !InternedResultTypes.empty(); }
 
   /// Return the canonical BuiltinType* for a given Kind.

@@ -216,33 +216,15 @@ FunctionType *ASTContext::getFunctionType(std::vector<Type *> paramTys,
 
 // -- Error results (docs/language/20-errors.md)
 
-std::vector<Type *>
-ASTContext::canonicalMembers(const std::vector<Type *> &members) {
-  std::vector<std::pair<std::string, Type *>> named;
-  named.reserve(members.size());
-  for (Type *m : members)
-    named.emplace_back(typeName(m), m);
-  std::stable_sort(
-      named.begin(), named.end(),
-      [](const auto &a, const auto &b) { return a.first < b.first; });
-  std::vector<Type *> out;
-  out.reserve(named.size());
-  for (size_t i = 0; i < named.size(); ++i)
-    if (i == 0 || named[i].first != named[i - 1].first)
-      out.push_back(named[i].second);
-  return out;
-}
-
-Type *ASTContext::getFallibleType(Type *success, std::vector<Type *> members) {
-  members = canonicalMembers(members);
-  if (members.empty())
+Type *ASTContext::getFallibleType(Type *success, Type *error) {
+  if (!error)
     return success;
-  auto key = std::make_pair(success, members);
+  auto key = std::make_pair(success, error);
   auto it = FallibleTypes.find(key);
   if (it != FallibleTypes.end())
     return it->second;
-  auto *ft = make<FallibleType>(SourceLocation(), success, std::move(members));
-  FallibleTypes[std::move(key)] = ft;
+  auto *ft = make<FallibleType>(SourceLocation(), success, error);
+  FallibleTypes[key] = ft;
   InternedResultTypes.insert(ft);
   return ft;
 }
@@ -385,21 +367,15 @@ std::string typeName(Type *ty) {
     return isa<FunctionType>(inner) || isa<FallibleType>(inner) ? "(" + s + ")"
                                                                 : s;
   };
-  auto members = [](const std::vector<Type *> &types) {
-    std::string s;
-    for (size_t i = 0; i < types.size(); ++i)
-      s += (i ? " | " : "") + typeName(types[i]);
-    return s;
-  };
-  // `int ! A | B`, `! E` (no value), and `(int ! A) ! B`, `((int) -> int) !
-  // A` for a success that is a result or a function type; a function type's
+  // `int ! A`, `! E` (no value), and `(int ! A) ! B`, `((int) -> int) ! A`
+  // for a success that is a result or a function type; a function type's
   // result is not parenthesised: `(int) -> int ! A`.
   if (auto *ft = dyn_cast<FallibleType>(ty)) {
     auto *bt = dyn_cast<BuiltinType>(ft->getSuccessType());
     if (bt && bt->getTypeKind() == BuiltinType::Void)
-      return "! " + members(ft->getErrorTypes());
+      return "! " + typeName(ft->getErrorType());
     return suffixed(ft->getSuccessType()) + " ! " +
-           members(ft->getErrorTypes());
+           typeName(ft->getErrorType());
   }
   // A part's qualifier (#368) is written before it: `(int, shared Node)`.
   auto qualified = [](const Qualifier &q, Type *part) {

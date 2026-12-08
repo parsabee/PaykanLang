@@ -87,15 +87,13 @@ TEST(ErrorResult, ResultTypeForms) {
   auto *a = dyn_cast<FallibleType>(ps[0]);
   ASSERT_NE(a, nullptr);
   EXPECT_EQ(typeName(a->getSuccessType()), "int");
-  ASSERT_EQ(a->getNumErrors(), 1u);
-  EXPECT_EQ(typeName(a->getErrorTypes()[0]), "A");
+  EXPECT_EQ(typeName(a->getErrorType()), "A");
   // The location: the success type's first token to the error type's last.
   EXPECT_EQ(a->getLocation(), SourceLocation(1, 9, 1, 16));
   auto *b = dyn_cast<FallibleType>(ps[1]);
   ASSERT_NE(b, nullptr);
-  EXPECT_EQ(b->getNumErrors(), 1u);
   EXPECT_EQ(typeName(b), "int ! B<int>");
-  EXPECT_TRUE(isa<GenericType>(b->getErrorTypes()[0]));
+  EXPECT_TRUE(isa<GenericType>(b->getErrorType()));
   // `! E`: no value, the shared `void` its success; from its `!`.
   auto *c = dyn_cast<FallibleType>(ps[2]);
   ASSERT_NE(c, nullptr);
@@ -135,10 +133,9 @@ fn f(x: int ! E) -> int ! E {
   // the destructuring target, the lambda's parameter and result, the
   // function type's parameter and result, and the type arguments.
   for (const char *line :
-       {"FallibleType <7:21-7:28> 1 errors", "FallibleType <8:6-8:13> 1 errors",
-        "FallibleType <13:12-13:15> 1 errors",
-        "FallibleType <14:9-14:16> 1 errors",
-        "FallibleType <15:13-15:20> 1 errors"})
+       {"FallibleType <7:21-7:28>", "FallibleType <8:6-8:13>",
+        "FallibleType <13:12-13:15>", "FallibleType <14:9-14:16>",
+        "FallibleType <15:13-15:20>"})
     EXPECT_TRUE(has(dump, line)) << line << "\n" << dump;
 }
 
@@ -172,8 +169,8 @@ TEST(ErrorResult, SuffixesAndParentheses) {
   ASSERT_NE(e, nullptr);
   auto *inner = dyn_cast<FallibleType>(e->getSuccessType());
   ASSERT_NE(inner, nullptr);
-  EXPECT_EQ(typeName(inner->getErrorTypes()[0]), "A");
-  EXPECT_EQ(typeName(e->getErrorTypes()[0]), "B");
+  EXPECT_EQ(typeName(inner->getErrorType()), "A");
+  EXPECT_EQ(typeName(e->getErrorType()), "B");
   EXPECT_EQ(typeName(e), "(int ! A) ! B");
   // Redundant parentheses are allowed, and not kept.
   auto *f = dyn_cast<FallibleType>(ps[5]);
@@ -283,7 +280,7 @@ TEST(ErrorResult, TypeArguments) {
 TEST(ErrorResult, DumpedTree) {
   auto dump = dumpAST("fn f() -> int ! A { }\n");
   ASSERT_FALSE(dump.empty());
-  EXPECT_TRUE(has(dump, "  |-FallibleType <1:11-1:18> 1 errors\n"
+  EXPECT_TRUE(has(dump, "  |-FallibleType <1:11-1:18>\n"
                         "  | |-BuiltinType 'int'\n"
                         "  | `-ClassType <1:17-1:18> 'A'\n"))
       << dump;

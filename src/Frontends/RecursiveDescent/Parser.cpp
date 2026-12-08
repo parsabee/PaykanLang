@@ -99,10 +99,10 @@ unsigned typeLevels(const Type *ty) {
   if (auto *f = dyn_cast<FunctionType>(ty))
     return 1 + std::max(deepest(f->getParamTypes()),
                         typeLevels(f->getReturnType()));
-  // A result is a level over its success and over each member.
+  // A result is a level over its success and over its error type.
   if (auto *f = dyn_cast<FallibleType>(ty))
     return 1 + std::max(typeLevels(f->getSuccessType()),
-                        deepest(f->getErrorTypes()));
+                        typeLevels(f->getErrorType()));
   if (auto *q = dyn_cast<QualifiedType>(ty))
     return q->getInnerType() ? typeLevels(q->getInnerType()) : 0;
   if (auto *a = dyn_cast<AtomicType>(ty))
@@ -3125,8 +3125,7 @@ Type *Parser::parseResult(SourceLocation start, Type *success) {
   Type *errorTy = parseErrorType();
   if (!errorTy)
     return nullptr;
-  auto *result = Ctx.make<FallibleType>(span(start), success,
-                                        std::vector<Type *>{errorTy});
+  auto *result = Ctx.make<FallibleType>(span(start), success, errorTy);
   // `int ! E?`, `int ! E[3]`: a suffix after the error type.
   if (at(Tok::Question) || at(Tok::LBracket)) {
     const SourceLocation where = cur().Loc;
@@ -3173,8 +3172,7 @@ Type *Parser::parseResult(SourceLocation start, Type *success) {
       return nullptr;
     }
     error(where, "a result has one error type: write '" +
-                     typeName(Ctx.make<FallibleType>(
-                         where, result, std::vector<Type *>{more})) +
+                     typeName(Ctx.make<FallibleType>(where, result, more)) +
                      "' for a result whose value is a result");
     return nullptr;
   }

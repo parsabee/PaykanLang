@@ -6381,7 +6381,7 @@ bool Sema::visitReturnStmt(ast::ReturnStmt *node) {
     // A result whose set is larger than the function's (rule 1), or one of
     // its errors, which leaves only by `raise`.
     if (!assignable &&
-        (reportReturnedSet(node, valTy) || reportReturnedError(node, valTy)))
+        (reportReturnedResult(node, valTy) || reportReturnedError(node, valTy)))
       return false;
     if (!assignable) {
       if (!diagnoseOptionalNarrowing(node->getLocation(), CurrentReturnType,

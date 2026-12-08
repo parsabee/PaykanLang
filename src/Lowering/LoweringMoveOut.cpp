@@ -212,12 +212,7 @@ bool ModuleLowering::holdsUnique(const ast::Type *ty) {
   // A result holds its success or its error in place, as a tagged union
   // does its variants' fields.
   if (const auto *ft = ast::dyn_cast<ast::FallibleType>(ty)) {
-    if (holdsUnique(ft->getSuccessType()))
-      return true;
-    for (const ast::Type *m : ft->getErrorTypes())
-      if (holdsUnique(m))
-        return true;
-    return false;
+    return holdsUnique(ft->getSuccessType()) || holdsUnique(ft->getErrorType());
   }
   if (const auto *st = ast::dyn_cast<ast::StructType>(ty)) {
     // A struct with a `__deinit__` is one value, wherever its bytes go

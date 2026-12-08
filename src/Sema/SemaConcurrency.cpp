@@ -45,10 +45,7 @@ bool isPlainValue(ast::Type *ty) {
     if (!(bt && bt->getTypeKind() == ast::BuiltinType::Void) &&
         !isPlainValue(success))
       return false;
-    for (ast::Type *m : ft->getErrorTypes())
-      if (!isPlainValue(m))
-        return false;
-    return true;
+    return isPlainValue(ft->getErrorType());
   }
   auto *et = ast::dyn_cast<ast::EnumType>(ty);
   if (!et)
@@ -919,12 +916,8 @@ bool Sema::isCopyable(ast::Type *ty, std::string *why) {
   // A result, as a tagged union: its success and its error
   // (docs/language/20-errors.md).
   if (auto *ft = ast::dyn_cast<ast::FallibleType>(ty)) {
-    if (!isCopyable(ft->getSuccessType(), why))
-      return false;
-    for (ast::Type *m : errorsOf(ty))
-      if (!isCopyable(m, why))
-        return false;
-    return true;
+    return isCopyable(ft->getSuccessType(), why) &&
+           isCopyable(ft->getErrorType(), why);
   }
   // A function value: its closure, when it has one, is shared by its
   // copies (a copy counts it), and holds copies of Copyable captures and
@@ -1291,10 +1284,7 @@ std::string Sema::uncrossable(ast::Type *ty, ast::Qualifier q,
     if (std::string why = uncrossable(ft->getSuccessType(), q, path, held);
         !why.empty())
       return why;
-    for (ast::Type *m : errorsOf(ty))
-      if (std::string why = uncrossable(m, {}, path, held); !why.empty())
-        return why;
-    return "";
+    return uncrossable(ft->getErrorType(), {}, path, held);
   }
   // A reference: by its qualifier, then by what the object holds.
   // (The value itself is named with its type by whoever asks.)
@@ -3398,14 +3388,11 @@ static std::string formText(const ast::Qualifier &q, ast::Type *ty) {
       ft ? ast::dyn_cast<ast::BuiltinType>(ft->getSuccessType()) : nullptr;
   if (!ft || (bt && bt->getTypeKind() == ast::BuiltinType::Void))
     return form + " " + typeName(ty);
-  std::string members;
-  for (ast::Type *m : ft->getErrorTypes())
-    members += (members.empty() ? "" : " | ") + typeName(m);
   const std::string success = formText(q, ft->getSuccessType());
   return (ast::isa<ast::FallibleType>(ft->getSuccessType())
               ? "(" + success + ")"
               : success) +
-         " ! " + members;
+         " ! " + typeName(ft->getErrorType());
 }
 
 std::string Sema::formName(ast::Qualifier q, ast::Type *ty) {

@@ -214,8 +214,7 @@ std::vector<uint8_t> writeInterface(const Interface &iface);
 /// function and method flags known, kMethodPure only on a class's virtual
 /// method (not `__init__`, `___init__` or `destroy`), and an IMPL record
 /// naming a CLASS or STRUCT record of the blob and a built-in trait an
-/// `impl` block implements, with (type, trait) sorted and unique, and an
-/// ERRORS record naming at least one member, none empty or named twice.
+/// `impl` block implements, with (type, trait) sorted and unique.
 StatusOr<Interface> readInterface(std::span<const uint8_t> bytes,
                                   std::string_view expectedModule);
 

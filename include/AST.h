@@ -271,12 +271,11 @@ class Expr : public ASTNode {
   // `int?`: the coerced type is the optional and the lowering makes the
   // value its present value, see wrapsInOptional).  nullptr = no conversion.
   Type *CoercedType = nullptr;
-  // Set by Sema when the value converts into a result or an error set's
-  // value at its use (docs/language/20-errors.md, "Conversions"): a value
-  // into a result as its success, a result into one with a larger set, an
-  // error into a set value, a set value into a larger one.  The type is the
-  // destination's; the lowering builds the destination's carrier from the
-  // value.  nullptr = no such conversion.
+  // Set by Sema when the value converts into a result at its use
+  // (docs/language/20-errors.md, "Conversions"): a value into a result as
+  // its success, or a result into one whose error type is a base class of
+  // its own.  The type is the destination's; the lowering builds the
+  // destination's carrier from the value.  nullptr = no such conversion.
   Type *ResultCoercion = nullptr;
   // Set by Sema on a call of a function or method with an `inout` result
   // (`-> inout T`): its value is the storage it names, not a temporary.
@@ -2371,34 +2370,28 @@ public:
   }
 };
 
-/// A result (docs/language/20-errors.md): `T ! E`, `T ! A | B`, or `! E`,
-/// which has no value (its success is the shared `void`).  Either the
-/// success, a value of the success type, or one of the error types.  A parsed
-/// one holds the error types as written, stubs with their locations; the
-/// canonical one holds the canonical set (sorted, expanded, no duplicates).
-/// A success that is itself a result stays one: `(int ! A) ! B` is never
-/// `int ! A | B`.
+/// A result (docs/language/20-errors.md): `T ! E`, or `! E`, which has no
+/// value (its success is the shared `void`).  Either the success, a value of
+/// the success type, or the error type.  A parsed one holds the error type as
+/// written, a stub with its location; the canonical one holds it resolved.
+/// A success that is itself a result stays one: `(int ! A) ! B`.
 class FallibleType : public Type {
   Type *Success;
-  std::vector<Type *> Errors;
-  /// On an instantiation's copy (ASTCloner): the type parameters its
-  /// template wrote as members, which the copy holds substituted.  Sema
-  /// reports them (a set cannot name a type parameter yet).
-  std::vector<const std::string *> ParamMembers;
+  Type *Error;
+  /// On an instantiation's copy (ASTCloner): the type parameter its
+  /// template wrote as the error type, which the copy holds substituted.
+  /// Sema reports it (an error type cannot be a type parameter yet).
+  const std::string *ParamError = nullptr;
 
 public:
-  FallibleType(SourceLocation loc, Type *success, std::vector<Type *> errors)
-      : Type(NK_FallibleType, loc), Success(success),
-        Errors(std::move(errors)) {}
+  FallibleType(SourceLocation loc, Type *success, Type *error)
+      : Type(NK_FallibleType, loc), Success(success), Error(error) {}
 
   /// The success type: `void` for `! E`.
   Type *getSuccessType() const { return Success; }
-  const std::vector<Type *> &getErrorTypes() const { return Errors; }
-  size_t getNumErrors() const { return Errors.size(); }
-  const std::vector<const std::string *> &getParamMembers() const {
-    return ParamMembers;
-  }
-  void addParamMember(const std::string *name) { ParamMembers.push_back(name); }
+  Type *getErrorType() const { return Error; }
+  const std::string *getParamError() const { return ParamError; }
+  void setParamError(const std::string *name) { ParamError = name; }
 
   static bool classof(const ASTNode *N) {
     return N->getKind() == NK_FallibleType;
@@ -3144,9 +3137,9 @@ inline bool isPayloadEnum(const Type *ty) {
   return et && et->hasPayloads();
 }
 
-/// Returns true for a value held as a tagged union: a payload enum, a result
-/// (`T ! E`, `! E`) or an error-set value (`A | B`), whose carrier is laid out
-/// as an enum's (docs/language/20-errors.md).
+/// Returns true for a value held as a tagged union: a payload enum or a
+/// result (`T ! E`, `! E`), whose carrier is laid out as an enum's
+/// (docs/language/20-errors.md).
 inline bool isTaggedUnion(const Type *ty) {
   return ty && (isPayloadEnum(ty) || isa<FallibleType>(ty));
 }
@@ -3222,17 +3215,13 @@ inline bool holdsDeinitIn(const Type *ty, std::vector<const Type *> &seen) {
     return holdsDeinitIn(ft->getElementType(), seen);
   if (const auto *st = dyn_cast<StructType>(ty); st && st->getDeinitMethod())
     return true;
-  // A result or a set value holds its success and its members in place.
+  // A result holds its success and its error in place.
   if (const auto *ft = dyn_cast<FallibleType>(ty)) {
     if (std::find(seen.begin(), seen.end(), ty) != seen.end())
       return false;
     seen.push_back(ty);
-    if (holdsDeinitIn(ft->getSuccessType(), seen))
-      return true;
-    for (const Type *m : ft->getErrorTypes())
-      if (holdsDeinitIn(m, seen))
-        return true;
-    return false;
+    return holdsDeinitIn(ft->getSuccessType(), seen) ||
+           holdsDeinitIn(ft->getErrorType(), seen);
   }
   const auto *tt = dyn_cast<TupleType>(ty);
   const auto *et = tt ? nullptr : dyn_cast<EnumType>(ty);

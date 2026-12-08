@@ -1591,7 +1591,7 @@ private:
       Type *error = errorType(f, e);
       if (!error)
         return nullptr;
-      return Ctx.make<FallibleType>(loc, success, std::vector<Type *>{error});
+      return Ctx.make<FallibleType>(loc, success, error);
     }
     if (e.Text == "generic-type") {
       const std::string *name =

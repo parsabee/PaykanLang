@@ -792,8 +792,8 @@ void ModuleLowering::emitWriteBack(const Scope::WriteBack &wb) {
   // as a variant or an optional is made, then assigned like any value.
   MemLayout l = memLayout(wb.PlaceTy);
   if (!ast::isMemType(wb.BindTy)) {
-    // A scalar or a reference, a variant's one field (a result's, a set
-    // value's): the place takes a reference of its own.
+    // A scalar or a reference, a variant's one field (a result's): the
+    // place takes a reference of its own.
     pir::LocalId whole = B.addMemLocal("arm.value", l.Size, l.Align);
     Val value = B.localAddr(whole, "arm.value.addr");
     B.memZero(value, Val::i64(l.Size));

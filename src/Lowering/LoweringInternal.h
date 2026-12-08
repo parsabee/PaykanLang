@@ -253,9 +253,9 @@ private:
     /// memory, n is the part at `Offset`, after the word `Header` (a
     /// variant's tag, an optional's presence flag; none for the whole).
     /// A scalar or a reference n is stored there.  An n that is itself a
-    /// tagged union of several of the subject's cases (a set value, a
-    /// narrower result) goes back as the case its tag names: `Tags` maps
-    /// each of n's tags to the subject's.
+    /// tagged union of several of the subject's cases (the whole result)
+    /// goes back as the case its tag names: `Tags` maps each of n's tags to
+    /// the subject's.
     struct WriteBack {
       const ast::MatchArm *Arm;
       pir::LocalId Place;
@@ -1635,31 +1635,31 @@ private:
   Val emitPayloadEnumMatch(ast::MatchStmt *node);
   // -- Error results (LoweringErrors.cpp, docs/language/20-errors.md)
   //
-  // A result (`T ! E`, `! E`) or an error set's value (`A | B`) is held in
-  // memory as its carrier, a tagged union laid out as an enum's: variant 0
-  // is the success (its value the one field, none for `! E` or a set
-  // value), variant i the i-th error of the canonical set.  A raise and a
-  // failing `try` write the function's result as a `return` does, then
-  // leave by a `return`'s way out.
+  // A result (`T ! E`, `! E`) is held in memory as its carrier, a tagged
+  // union laid out as an enum's: variant 0 is the success (its value the
+  // one field, none for `! E`), variant 1 the error.  A raise and a failing
+  // `try` write the function's result as a `return` does, then leave by a
+  // `return`'s way out.
 
-  /// Whether @p ty is a result or a set value.
+  /// Whether @p ty is a result.
   static bool isResultType(const ast::Type *ty) {
     return ty && ast::isa<ast::FallibleType>(ty);
   }
-  /// The errors of the result or set value @p ty, in canonical order.
-  static const std::vector<ast::Type *> &errorsOf(const ast::Type *ty);
-  /// The carrier of the result or set value @p ty, made once.
+  /// The error type of the result @p ty.
+  static ast::Type *errorOf(const ast::Type *ty) {
+    return ast::cast<ast::FallibleType>(ty)->getErrorType();
+  }
+  /// The carrier of the result @p ty, made once.
   ast::EnumType *resultCarrier(ast::Type *ty);
   std::unordered_map<const ast::Type *, ast::EnumType *> ResultCarriers;
   /// The tagged union a value of @p ty is held as: a payload enum itself,
-  /// the carrier of a result or a set value, or null for any other type.
+  /// the carrier of a result, or null for any other type.
   ast::EnumType *payloadEnum(ast::Type *ty);
-  /// The tag an error of type @p err has in the result or set value @p ty:
-  /// its member's index plus one, the member equal to it or else the class
-  /// member it derives from (docs/language/20-errors.md, "Error sets"); -1 when
-  /// there is none.
+  /// The tag an error of type @p err has in the result @p ty: 1 when @p err
+  /// is its error type or a subclass of it (docs/language/20-errors.md); -1
+  /// when it is neither.
   int64_t errorTag(ast::Type *ty, ast::Type *err);
-  /// Whether @p e converts into a result or a set value where it is used
+  /// Whether @p e converts into a result where it is used
   /// (Expr::getResultCoercion), and is not the value being converted.
   bool isResultWrap(const ast::Expr *e) const {
     return e->getResultCoercion() && e != ResultUnwrapped;
@@ -1673,13 +1673,12 @@ private:
   }
   /// Whether an argument @p e is passed as a value held in memory.
   bool isMemArg(ast::Expr *e) const { return ast::isMemType(argType(e)); }
-  /// Write @p e converted into the result or set value @p dstTy at @p dst,
-  /// fresh storage: a value as the success, an error as its member, a
-  /// result or a set value widened; @p raised, an error or a set value
-  /// raised into the function's result.
+  /// Write @p e converted into the result @p dstTy at @p dst, fresh
+  /// storage: a value as the success, an error as the error, a result
+  /// widened; @p raised, an error raised into the function's result.
   void emitResultConvert(ast::Expr *e, ast::Type *dstTy, const Val &dst,
                          bool raised = false);
-  /// Widen the result or set value of type @p srcTy at @p src, a temporary
+  /// Widen the result of type @p srcTy at @p src, a temporary
   /// whose payload moves (its region is zeroed), into fresh storage of type
   /// @p dstTy at @p dst.  With @p errorsOnly the success is never there.
   void emitWiden(const Val &src, ast::Type *srcTy, ast::Type *dstTy,
@@ -1759,7 +1758,7 @@ private:
     TryHoldMark(const TryHoldMark &) = delete;
     TryHoldMark &operator=(const TryHoldMark &) = delete;
   };
-  /// `match` on a result or a set value (result mode).
+  /// `match` on a result (result mode).
   Val emitResultMatch(ast::MatchStmt *node);
   /// The result type the method @p mc calls declares, when a call through
   /// a bound gives it the requirement's result instead

@@ -179,12 +179,10 @@ std::string Sema::privateTypeIn(ast::Type *ty) {
   if (auto *ft = ast::dyn_cast<ast::FallibleType>(ty)) {
     if (std::string p = privateTypeIn(ft->getSuccessType()); !p.empty())
       return p;
-    for (ast::Type *m : ft->getErrorTypes())
-      if (std::string p = privateTypeIn(m); !p.empty()) {
-        PrivateInErrorType = true;
-        return p;
-      }
-    return "";
+    std::string p = privateTypeIn(ft->getErrorType());
+    if (!p.empty())
+      PrivateInErrorType = true;
+    return p;
   }
   if (auto *ot = ast::dyn_cast<ast::OptionalType>(ty))
     return privateTypeIn(ot->getInnerType());

@@ -48,13 +48,11 @@ namespace sema {
 ///   suffix := '[]'                            -- slice of the type so far
 ///           | '[' INT ']'+                    -- fixed-size array of it
 ///           | '?'                             -- optional of the type so far
-///   result := type ' ! ' errs | '! ' errs     -- a result (`! E`: no value)
-///           | type (' | ' name)+              -- an error set's value
-///   errs   := name (' | ' name)*              -- its errors
+///   result := type ' ! ' name | '! ' name     -- a result (`! E`: no value)
 ///
-/// (docs/language/20-errors.md.)  A result or a set value is parenthesised
-/// where a suffix follows it, `(int ! A)?`, as a function type is; its
-/// members are names, in any order (the set is made canonical again).
+/// (docs/language/20-errors.md.)  A result is parenthesised where a suffix
+/// follows it, `(int ! A)?`, as a function type is; its error type is a
+/// name.
 ///
 /// Suffixes apply left to right, mirroring how ast::typeName spells nesting:
 /// "Str?[]" is a slice of optional strings, "int[2]?" would be an optional
@@ -186,7 +184,7 @@ static ast::Type *parseExportedType(ast::ASTContext &ctx,
     ast::Type *error = parseExportedError(ctx, text, pos);
     if (!error)
       return nullptr;
-    return ctx.getFallibleType(ctx.getVoidTy(), {error});
+    return ctx.getFallibleType(ctx.getVoidTy(), error);
   }
   ast::Type *ty = parseExportedPlainType(ctx, text, pos, qual);
   if (!ty)
@@ -201,7 +199,7 @@ static ast::Type *parseExportedType(ast::ASTContext &ctx,
     ast::Type *success = std::exchange(qual, ast::Qualifier{}).isUnique()
                              ? ty
                              : ctx.getQualifiedType(qual, ty);
-    return ctx.getFallibleType(success, {error});
+    return ctx.getFallibleType(success, error);
   }
   return ty;
 }
