@@ -207,16 +207,14 @@ static ast::Type *parseExportedType(ast::ASTContext &ctx,
   if (!ty)
     return nullptr;
   if (text.compare(pos, 3, " ! ") == 0) {
-    // The success holds the qualifier written before it (`mutable C ! E`);
-    // a result takes none of its own.
+    // The qualifier written before the success (`shared C ! E`) stays in
+    // @p qual: the slot keeps it, over a result of the plain type, as
+    // Sema::resolveFallibleAnnotation makes a written one.
     pos += 3;
     std::vector<ast::Type *> members;
     if (!parseExportedMembers(ctx, text, pos, members))
       return nullptr;
-    ast::Type *success = std::exchange(qual, ast::Qualifier{}).isUnique()
-                             ? ty
-                             : ctx.getQualifiedType(qual, ty);
-    return ctx.getFallibleType(success, std::move(members));
+    return ctx.getFallibleType(ty, std::move(members));
   }
   if (text.compare(pos, 3, " | ") == 0 && qual.isUnique()) {
     pos += 3;

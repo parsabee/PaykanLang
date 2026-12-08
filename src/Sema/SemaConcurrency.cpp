@@ -2810,6 +2810,13 @@ bool Sema::checkQualifierApplies(ast::Qualifier q, ast::Type *inner,
                                  ast::SourceLocation loc) {
   if (q.isUnique() || !inner)
     return true;
+  // A result's qualifier is its value's: `shared Node ! E` keeps `shared` in
+  // the slot and the result holds `Node` (resolveFallibleAnnotation).  So a
+  // qualifier over a result, as a type argument gives it (`T` with T =
+  // `shared Node ! E`), applies where it applies to the value.
+  if (const auto *ft = ast::dyn_cast<ast::FallibleType>(inner);
+      ft && ft->getSuccessType() != Ctx.getVoidTy())
+    return checkQualifierApplies(q, ft->getSuccessType(), loc);
   // A struct, a tuple or an array is a value wherever it is, whatever it
   // holds: it takes no qualifier.  One to share, or to freeze for every
   // thread, goes in a `mem::Box<T>`, an object (`atomic shared
