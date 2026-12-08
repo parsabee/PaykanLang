@@ -142,9 +142,10 @@ inline constexpr const char *kTraitSendable = "Sendable";
 /// `__deinit__` doing nothing unless it declares one.  Never implemented
 /// with a block.
 inline constexpr const char *kTraitDeinitializable = "Deinitializable";
-/// `view fn message() -> Str`: the types a `raise` takes and a result's
-/// error type is (docs/language/20-errors.md).  A class or a struct
-/// implements it with an `impl Raisable for` block.  No other type does.
+/// `view fn message() -> Str`: the types a `raise` takes and an error set
+/// holds (docs/language/20-errors.md).  A class or a struct implements it
+/// with an `impl Raisable for` block; an error-set value implements it
+/// through its members.  No other type does.
 inline constexpr const char *kTraitRaisable = "Raisable";
 inline constexpr const char *kMethodMessage = "message";
 inline constexpr const char *kMethodClone = "clone";

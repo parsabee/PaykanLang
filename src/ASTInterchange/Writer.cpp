@@ -395,10 +395,11 @@ private:
       type(fnt->getReturnType());
       close();
     } else if (const auto *ft = dyn_cast<FallibleType>(t)) {
-      // The success (`void` for `! E`), then the error type.
+      // The success (`void` for `! E`), then the error types.
       open("fallible-type", ft);
       type(ft->getSuccessType());
-      type(ft->getErrorType());
+      for (const Type *e : ft->getErrorTypes())
+        type(e);
       close();
     } else if (const auto *gt = dyn_cast<GenericType>(t)) {
       open("generic-type", gt);

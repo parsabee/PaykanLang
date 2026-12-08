@@ -46,7 +46,6 @@ enum class PartTag : uint32_t {
 /// `impl` block implements (names::isImplBuiltinTrait).  STRUCT (9) is the
 /// prototype's record for a struct type (docs/language/11-structs.md): a
 /// name, fields and methods, like a CLASS without a superclass or a vtable.
-/// Tag 10 is unused.
 enum class DeclTag : uint8_t {
   Enum = 1,
   Class = 2,
