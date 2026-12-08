@@ -671,6 +671,57 @@ fn main() -> int { return 0; }
   }
 }
 
+// So is any other error a block's arguments make in an error's member, of
+// one error or of a set: a bound of the member's own template it breaks,
+// or a member that is not Raisable.  Each was reported at the trait's
+// member, as a success's part is not, and once for two blocks with the
+// same arguments, or, a member not Raisable, twice at one place, which a
+// debug build aborted on.
+TEST(Traits, AnErrorMemberABlockMakesWrongIsTheBlocksError) {
+  const std::string decls = R"(class A;
+impl A { view fn message() -> Str { return "A"; } }
+impl Raisable for A;
+class V<T is Copyable> { v: T; }
+impl V<T> { view fn message() -> Str { return "V"; } }
+impl Raisable for V<T>;
+class W<T> { v: T; }
+class Node { n: int; }
+class C { n: int; }
+class D { n: int; }
+)";
+  const std::string copy = "error: 'Node' does not implement trait 'Copyable', "
+                           "which 'V' requires of 'T': a unique reference, a "
+                           "'Str' or a task is move-only\n";
+  struct Case {
+    const char *Trait;
+    const char *Arg;
+    std::string Error;
+  };
+  const Case cases[] = {
+      {"trait Two<Q> { view fn t() -> int ! A | V<Q>; }", "Node", copy},
+      {"trait Two<Q> { view fn t() -> int ! V<Q>; }", "Node", copy},
+      {"trait Two<Q> { view fn t() -> int ! A | W<Q>; }", "int",
+       "error: 'W<int>' in 'int ! A | W<int>' does not implement trait "
+       "'Raisable'\n"},
+  };
+  for (const Case &c : cases) {
+    const std::string src = decls + c.Trait + "\nimpl Two<" + c.Arg +
+                            "> for C;\nimpl Two<" + c.Arg +
+                            "> for D;\nfn main() -> int { return 0; }\n";
+    auto r = semaCheck(src);
+    EXPECT_FALSE(r.Ok) << c.Trait;
+    // At each block; the trait's line has only the blocks' notes.
+    EXPECT_EQ(countOf(r.Diagnostics, ":12:1: " + c.Error), 1u)
+        << c.Trait << r.Diagnostics;
+    EXPECT_EQ(countOf(r.Diagnostics, ":13:1: " + c.Error), 1u)
+        << c.Trait << r.Diagnostics;
+    EXPECT_EQ(countOf(r.Diagnostics, ":11:"),
+              countOf(r.Diagnostics, ":11:31: note: in the result of method "
+                                     "'t' of trait 'Two<"))
+        << c.Trait << r.Diagnostics;
+  }
+}
+
 // An instance a requirement makes for a block, which the trait's own
 // failed check does not stand for, reports its own error: the trait's
 // failure drops what the requirement asked of the block, and nothing the

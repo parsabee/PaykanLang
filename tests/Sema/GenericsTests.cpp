@@ -2275,6 +2275,59 @@ impl Conv<int ! err::Status> for N { view fn cv() -> int { return 4; } } impl Co
   }
 }
 
+// What a use's arguments make wrong in such a bound's error set is the
+// use's error, at it, as what they make wrong in its success is: two
+// members made one, a member not Raisable, or a member's own bound broken.
+// Each was reported where the bound writes the member, the same error for
+// every use, which a debug build aborted on at the second.
+TEST(Generics, ABoundsErrorSetAUseMakesWrongIsTheUsesError) {
+  const std::string decls = R"(class V<T> { v: T; }
+impl V<T> { view fn message() -> Str { return "V"; } }
+impl Raisable for V<T>;
+class V2<T is Copyable> { v: T; }
+impl V2<T> { view fn message() -> Str { return "V"; } }
+impl Raisable for V2<T>;
+class W<T> { v: T; }
+class Base; impl Base { view fn message() -> Str { return "B"; } } impl Raisable for Base;
+class Node { n: int; }
+trait Conv<Q> { view fn cv() -> int; }
+class N { n: int; }
+)";
+  struct Case {
+    const char *Impl; // N's
+    const char *Bound;
+    const char *Arg;
+    std::string Error;
+  };
+  const Case cases[] = {
+      {"int ! V<int>", "Conv<A ! V<int> | V<A>>", "1",
+       "error: 'V<int>' is named twice in 'int ! V<int> | V<int>'"},
+      {"int ! Base", "Conv<A ! Base | W<A>>", "1",
+       "error: 'W<int>' in 'int ! Base | W<int>' does not implement trait "
+       "'Raisable'"},
+      {"Node ! V2<int>", "Conv<A ! V2<A>>", "Node(1)",
+       "error: 'Node' does not implement trait 'Copyable', which 'V2' "
+       "requires of 'T': a unique reference, a 'Str' or a task is "
+       "move-only"},
+  };
+  for (const Case &c : cases) {
+    const std::string program =
+        decls + "impl Conv<" + c.Impl +
+        "> for N { view fn cv() -> int { return 4; } }\nfn f<A, B is " +
+        c.Bound +
+        ">(a: A, b: view B) -> int { return b.cv(); }\nfn main() -> int {\n  "
+        "x = f(" +
+        c.Arg + ", N(1));\n  y = f(" + c.Arg + ", N(1));\n  return 0;\n}\n";
+    auto r = semaCheck(program);
+    EXPECT_FALSE(r.Ok) << program;
+    EXPECT_EQ(r.ErrorCount, 2u) << program << r.Diagnostics;
+    for (const char *use : {":15:7: ", ":16:7: "}) {
+      EXPECT_EQ(countOf(r.Diagnostics, use + c.Error + "\n"), 1u)
+          << use << program << r.Diagnostics;
+    }
+  }
+}
+
 namespace {
 /// The declarations after a template's block in the programs below.
 const char *kTraitDecls = "trait Conv<Q> { view fn conv() -> int; }\n"

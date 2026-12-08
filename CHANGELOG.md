@@ -1346,9 +1346,14 @@ wrote into the cell, which then aborted the next `lock`. All three are now `'c' 
   two related (an instance of a generic class derives from what its template extends:
   `int ! Base | W<Q>`), and the rest is each use's. A block's error notes the part of the
   requirement it is in (`in parameter 'o' of method 'cv' of trait 'Conv<Node>'`), and a
-  result's error is at the block too (it was at the requirement), a set whose members the
-  block's arguments make one included (`int ! V<int> | V<Q>` for a `Two<int>`). Some forms no argument makes right were taken for each use's in a bound,
-  and are now one error where they are written, in a bound as in a requirement: a qualifier
+  result's error is at the block too (it was at the requirement): a set whose members the
+  block's arguments make one (`int ! V<int> | V<Q>` for a `Two<int>`), and a member whose own
+  bound they break or that they make not Raisable (`int ! A | V<Q>` of a `class V<T is
+  Copyable>` for a `Two<Node>`). What a use's arguments make wrong in a bound's error set is
+  likewise that use's error, at it, as in the bound's success (`B is Conv<A ! V<int> | V<A>>`
+  with `int` for `A`), where it was reported at the bound for every use, which a debug build
+  aborted on. Some forms no argument makes right were taken for each use's in a bound, and
+  are now one error where they are written, in a bound as in a requirement: a qualifier
   on a tuple or a struct's or enum's instance, or on its optional (`shared (A, int)`,
   `mutex (A, int)`, `shared Pair<A>?`), `atomic A?`, `atomic Self`, a fixed-size array or a
   cell as a result's value (`A[3] ! err::Status`), a function value where a template needs
@@ -1361,11 +1366,13 @@ wrote into the cell, which then aborted the next `lock`. All three are now `'c' 
   `ARequirementWrongForEveryImplementationIsTheTraits`,
   `ARequirementsPartABlockBreaksIsNotedForTheBlock`,
   `AnErrorSetABlockMakesWrongIsTheBlocksError`,
+  `AnErrorMemberABlockMakesWrongIsTheBlocksError`,
   `AnInstanceARequirementMakesKeepsItsOwnError` and
   `AQualifierWrittenOnABorrowInARequirementIsTheTraitsError`; tests/CodeGen/TraitTests.cpp,
   `RequirementsNamingSelfOrAParameterRun` and `ARequirementsResultWithSeveralErrorsRuns`;
   tests/Sema/GenericsTests.cpp,
-  `ABoundsResultThatNamesAParameterIsEachUses` and
+  `ABoundsResultThatNamesAParameterIsEachUses`,
+  `ABoundsErrorSetAUseMakesWrongIsTheUsesError` and
   `ABoundWrongWhateverItsParameterIsIsReportedWhereItIsWritten`).
 
 ### Removed

@@ -197,7 +197,9 @@ atomic Self` is one, and so is a qualifier written on a borrow (`f: (view shared
 int`), whatever the argument is. So is an error set that names a parameter, names a member
 twice or holds two related ones (`-> Q ! Base | Sub`, or `Base | W<Q>` with `class W<T>
 extn Base`). Members that only a block's arguments make one (`-> int ! V<int> | V<Q>` for
-`impl Two<int> for C`) are that block's error.
+`impl Two<int> for C`) are that block's error, and so is a member whose own bound they break
+or that they make not Raisable (`-> int ! A | V<Q>` of a `class V<T is Copyable>` for `impl
+Two<Node> for C`).
 
 `Self` also names the enclosing class in a class's own methods, those of its body and of
 its `impl` blocks; not in a `static fn`, where it is an unknown type.

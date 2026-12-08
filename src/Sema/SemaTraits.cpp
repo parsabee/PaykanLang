@@ -1969,7 +1969,12 @@ bool Sema::checkBounds(const ast::Decl *tmpl, const std::string &name,
       if (std::find(written.begin(), written.end(), spelled) != written.end())
         continue;
       written.push_back(std::move(spelled));
+      // What these arguments make wrong in it is this use's, at `loc`, an
+      // error set's member included (resolvingForUse).
+      const std::optional<size_t> outer =
+          std::exchange(ResolvingBoundUse, InstantiationStack.size());
       auto tr = resolveTraitRef(b, subst, loc);
+      ResolvingBoundUse = outer;
       if (!tr) {
         ok = false;
         continue;

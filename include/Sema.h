@@ -4309,6 +4309,19 @@ private:
     return ResolvingRequirement &&
            InstantiationStack.size() == ResolvingRequirement->Depth;
   }
+  /// How many instantiations deep checkBounds resolves a bound's trait for
+  /// one use's arguments, while it does: what the arguments make wrong in
+  /// it is the use's.
+  std::optional<size_t> ResolvingBoundUse;
+  /// Whether what is resolved now is a type that a use's arguments
+  /// complete, ResolvingRequirement's own or a bound's for a use, and not
+  /// an instantiation it makes: a part of it that is wrong is reported at
+  /// the use, not where the part is written (resolveFallibleAnnotation,
+  /// resolveErrorMembers), as the parts resolveType reports at its location
+  /// are.
+  bool resolvingForUse() const {
+    return inOwnRequirement() || ResolvingBoundUse == InstantiationStack.size();
+  }
   /// The send check of an `async fn`'s result (checkAsyncDecl).
   struct PendingAsyncResult {
     const ast::FuncDecl *Fn;

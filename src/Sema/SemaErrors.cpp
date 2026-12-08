@@ -171,9 +171,13 @@ bool Sema::resolveErrorMembers(const std::vector<ast::Type *> &written,
   bool ok = true;
   // The members as written, each once.
   std::vector<ast::Type *> all;
+  // (A requirement's for a block is the block's, and a bound's for a use
+  // the use's: what their arguments make wrong in a member, the member's
+  // own bounds, its Raisable or two members made one, is at it.)
+  const bool forUse = resolvingForUse();
   for (ast::Type *w : written) {
     const ast::SourceLocation at =
-        w->getLocation().isValid() ? w->getLocation() : loc;
+        w->getLocation().isValid() && !forUse ? w->getLocation() : loc;
     ast::Type *m = resolveType(w, at, context);
     (void)takeQualifier(); // a member takes none (the parser's rule)
     if (!m) {
@@ -181,10 +185,7 @@ bool Sema::resolveErrorMembers(const std::vector<ast::Type *> &written,
       continue;
     }
     if (std::find(all.begin(), all.end(), m) != all.end()) {
-      // (A requirement's for a block is the block's, which made the two
-      // one: at it.)
-      error(inOwnRequirement() ? loc : at,
-            "'" + typeName(m) + "' is named twice in " + setText);
+      error(at, "'" + typeName(m) + "' is named twice in " + setText);
       ok = false;
       continue;
     }
@@ -253,10 +254,11 @@ bool Sema::checkUnrelatedMembers(const std::vector<ast::Type *> &members,
 ast::Type *Sema::resolveFallibleAnnotation(ast::FallibleType *ft,
                                            ast::SourceLocation loc,
                                            const TypeContext &context) {
-  // (A requirement's for a block is the block's: at it.)
+  // (A requirement's for a block is the block's, and a bound's for a use
+  // the use's: at it.)
   const ast::SourceLocation at =
-      ft->getLocation().isValid() && !inOwnRequirement() ? ft->getLocation()
-                                                         : loc;
+      ft->getLocation().isValid() && !resolvingForUse() ? ft->getLocation()
+                                                        : loc;
   // A member its template wrote as a type parameter (generics over error
   // sets come later).
   if (!ft->getParamMembers().empty()) {
