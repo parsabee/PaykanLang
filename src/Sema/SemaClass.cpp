@@ -3777,11 +3777,13 @@ bool Sema::unifyTypes(ast::Type *pattern, ast::Type *actual,
   // `T ! S` against a result `U ! S'` binds T to U (a nested result's
   // success is the inner result), and against a value U (it converts into
   // the result as its success) binds T to U; the argument check then widens
-  // the error type, or refuses a borrow (docs/language/20-errors.md).
+  // the set, or refuses a borrow (docs/language/20-errors.md).
   if (auto *pf = ast::dyn_cast<ast::FallibleType>(pattern)) {
     if (auto *af = ast::dyn_cast<ast::FallibleType>(actual))
       return unifyTypes(pf->getSuccessType(), af->getSuccessType(), typeParams,
                         bindings, conflict);
+    if (ast::isa<ast::ErrorSetType>(actual))
+      return true; // no value: left to the argument check
     return unifyTypes(pf->getSuccessType(), actual, typeParams, bindings,
                       conflict);
   }

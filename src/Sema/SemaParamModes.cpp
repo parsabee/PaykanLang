@@ -604,10 +604,11 @@ bool Sema::checkInoutArgs(const ast::Expr *call, const ast::ParamModes &modes,
       }
     }
     if (modes.mode(i) == ast::ParamMode::View && argTy &&
-        ast::isa<ast::FallibleType>(paramTys[i]) &&
+        (ast::isa<ast::FallibleType>(paramTys[i]) ||
+         ast::isa<ast::ErrorSetType>(paramTys[i])) &&
         !typesEqual(argTy, paramTys[i])) {
-      // A borrow of a result names storage of its own layout: no widening on
-      // the way (docs/language/20-errors.md).
+      // A borrow of a result or a set value names storage of its own
+      // layout: no widening on the way (docs/language/20-errors.md).
       error(arg->getLocation(),
             "argument " + std::to_string(i + 1) + " of '" + callee +
                 "' has type '" + typeName(argTy) + "', but 'view' parameter '" +

@@ -541,15 +541,26 @@ void ASTPrinter::visitFunctionType(FunctionType *node) {
 }
 
 void ASTPrinter::visitFallibleType(FallibleType *node) {
-  // The success type, then the error type.
+  // "FallibleType 2 errors": the success type, then the error types.
   header("FallibleType", node);
-  OS << "\n";
+  OS << " " << node->getNumErrors() << " errors\n";
   {
     ChildScope cs(*this, false);
     visit(node->getSuccessType());
   }
-  ChildScope cs(*this, true);
-  visit(node->getErrorType());
+  for (size_t i = 0; i < node->getNumErrors(); ++i) {
+    ChildScope cs(*this, i + 1 == node->getNumErrors());
+    visit(node->getErrorTypes()[i]);
+  }
+}
+
+void ASTPrinter::visitErrorSetType(ErrorSetType *node) {
+  header("ErrorSetType", node);
+  OS << " " << node->getMembers().size() << " types\n";
+  for (size_t i = 0; i < node->getMembers().size(); ++i) {
+    ChildScope cs(*this, i + 1 == node->getMembers().size());
+    visit(node->getMembers()[i]);
+  }
 }
 
 void ASTPrinter::visitStructType(StructType *node) {
