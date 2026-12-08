@@ -489,6 +489,12 @@ TEST(Traits, ARequirementNamingSelfOrAParameterIsEachImplementations) {
        "impl Conv<Node> for C { view fn cv(o: shared Node, p: Node?) -> "
        "(Node, C) { return (Node(1), C(2)); } }",
        "fn g<Q>(o: shared Q, p: Q?) -> int { return 0; }"},
+      {"trait Mk<Q> { view fn make(o: view Other<Q>) -> Q ! Nf | "
+       "err::Status; }",
+       "impl Mk<int> for C { view fn make(o: view Other<int>) -> int ! "
+       "err::Status | Nf { return o.w; } }",
+       "fn g<Q is Copyable>(o: view Other<Q>) -> int ! err::Status | Nf { "
+       "return 0; }"},
       {"trait Mk<Q> { view fn make() -> Q ! err::Status; }",
        "impl Mk<int> for C { view fn make() -> int ! err::Status { return 1; "
        "} }",
@@ -507,6 +513,9 @@ class Key {
   }
 }
 impl Hashable for Key { view fn hash() -> int { return self.n; } }
+class Nf;
+impl Nf { view fn message() -> Str { return "Nf"; } }
+impl Raisable for Nf;
 )";
   for (const Case &c : cases)
     for (const std::string &rest :
@@ -638,6 +647,30 @@ fn main() -> int { return 0; }
   EXPECT_EQ(countOf(r.Diagnostics, ".pkn:6:"), 2u) << r.Diagnostics;
 }
 
+// Two members of a requirement's error set that a block's arguments make
+// one are the block's error, at it, with a note where the requirement
+// writes its result; a block whose arguments keep them apart meets the
+// requirement, its set in any order.
+TEST(Traits, AnErrorSetABlockMakesWrongIsTheBlocksError) {
+  auto r = semaCheck(R"(class V<T> { v: T; }
+impl V<T> { view fn message() -> Str { return "V"; } }
+impl Raisable for V<T>;
+trait Two<Q> { view fn t() -> int ! V<int> | V<Q>; }
+class C { n: int; }
+class D { n: int; }
+impl Two<int> for C;
+impl Two<bool> for D { view fn t() -> int ! V<bool> | V<int> { return 1; } }
+fn main() -> int { return 0; }
+)");
+  EXPECT_FALSE(r.Ok);
+  EXPECT_EQ(r.ErrorCount, 1u) << r.Diagnostics;
+  for (const char *line :
+       {":7:1: error: 'V<int>' is named twice in 'int ! V<int> | V<int>'\n",
+        ":4:31: note: in the result of method 't' of trait 'Two<int>'\n"}) {
+    EXPECT_EQ(countOf(r.Diagnostics, line), 1u) << line << r.Diagnostics;
+  }
+}
+
 // An instance a requirement makes for a block, which the trait's own
 // failed check does not stand for, reports its own error: the trait's
 // failure drops what the requirement asked of the block, and nothing the
@@ -754,9 +787,33 @@ TEST(Traits, ARequirementWrongForEveryImplementationIsTheTraits) {
       {"view fn cv() -> (Self, Nope)",
        "method 'cv' of trait 'Conv' element 1 has unknown class type 'Nope'"},
       {"view fn cv() -> int ! Q",
-       "a result's error type cannot be a type parameter ('Q') yet"},
+       "an error set cannot name a type parameter ('Q') yet"},
       {"view fn cv() -> Q ! Nope",
-       "the error type of 'Q ! Nope' has unknown class type 'Nope'"},
+       "the error set of 'Q ! Nope' has unknown class type 'Nope'"},
+      // A set: no member a parameter, each member resolved, none named
+      // twice and no two related, whatever the parameter is.
+      {"view fn cv() -> int ! err::Status | Q",
+       "an error set cannot name a type parameter ('Q') yet"},
+      {"view fn cv() -> Q ! Base | Nope",
+       "the error set of 'Q ! Base | Nope' has unknown class type 'Nope'"},
+      {"view fn cv() -> Q ! Base | Base",
+       "'Base' is named twice in 'Q ! Base | Base'"},
+      {"view fn cv() -> ! Sub | Q", // (the parameter first)
+       "an error set cannot name a type parameter ('Q') yet"},
+      {"view fn cv() -> Self ! Sub | err::Status | Base",
+       "'Sub' and 'Base' are both in 'Self ! Sub | err::Status | Base', and "
+       "'Sub' is a subclass of 'Base': 'Self ! Base | Status' carries it, "
+       "and a '! Sub' arm matches it"},
+      // (An instance of a generic class derives from what its template
+      // extends, whatever its arguments are.)
+      {"view fn cv() -> int ! Base | Wr<Q>",
+       "'Wr<Q>' and 'Base' are both in 'int ! Base | Wr<Q>', and 'Wr<Q>' is "
+       "a subclass of 'Base': 'int ! Base' carries it, and a '! Wr<Q>' arm "
+       "matches it"},
+      {"view fn cv() -> Other<Q> ! Base | Sub | Ch<Q>",
+       "'Sub' and 'Base' are both in 'Other<Q> ! Base | Sub | Ch<Q>', and "
+       "'Sub' is a subclass of 'Base': 'Other<Q> ! Base | Ch<Q>' carries it, "
+       "and a '! Sub' arm matches it"},
       {"view fn cv(o: (Q, Other<Node>)) -> int",
        "'Node' does not implement trait 'Copyable', which 'Other' requires "
        "of 'W': a unique reference, a 'Str' or a task is move-only",
@@ -798,6 +855,9 @@ TEST(Traits, ARequirementWrongForEveryImplementationIsTheTraits) {
       {"view fn cv() -> atomic Q ! err::Status",
        "a result's value cannot be an 'atomic' cell yet ('atomic Q ! "
        "err::Status'): hold the cell in a class"},
+      {"view fn cv() -> Q[3] ! Base | err::Status",
+       "a result's value cannot be a fixed-size array yet ('Q[3] ! Base | "
+       "err::Status')"},
       {"view fn cv() -> HSet<(Q) -> int>",
        "'(Q) -> int' does not implement trait 'Hashable', which 'HSet' "
        "requires of 'K'"},
@@ -817,7 +877,10 @@ TEST(Traits, ARequirementWrongForEveryImplementationIsTheTraits) {
                            "class Node { n: int; }\n"
                            "struct HSet<K is Hashable> { k: K; } "
                            "struct SPair<W> { a: W; b: int; } "
-                           "enum Ch<W> { A(v: W), B }\n"
+                           "enum Ch<W> { A(v: W), B } class Base; impl Base "
+                           "{ view fn message() -> Str { return \"B\"; } } "
+                           "impl Raisable for Base; class Sub extn Base; "
+                           "class Wr<T> extn Base;\n"
                            "trait Conv<Q> { ";
   const std::vector<std::string> impls = {
       "", "class C { n: int; }\nimpl Conv<int> for C;\n",

@@ -155,6 +155,64 @@ TEST(Traits, RequirementsNamingSelfOrAParameterRun) {
   guard.expectNoLeaks("trait requirements");
 }
 
+// A requirement whose result names a trait's parameter, with several
+// errors: an implementation declares the set in any order or leaves errors
+// out, and a call through a bound widens it with `try` and matches the
+// errors left with `e: _`.
+TEST(Traits, ARequirementsResultWithSeveralErrorsRuns) {
+  LeakGuard guard;
+  auto r = compileAndRun(R"pkn(import ::io;
+    class A;
+    impl A { view fn message() -> Str { return "A"; } }
+    impl Raisable for A;
+    class B;
+    impl B { view fn message() -> Str { return "B"; } }
+    impl Raisable for B;
+    class Base;
+    impl Base { view fn message() -> Str { return "Base"; } }
+    impl Raisable for Base;
+    class Other<W is Copyable> { w: W; }
+    trait Conv<Q> { view fn cv(o: view Other<Q>, k: int) -> Q ! A | B; }
+    class C { n: int; }
+    impl Conv<int> for C {
+      view fn cv(o: view Other<int>, k: int) -> int ! B | A {
+        if k == 1 { raise A(); }
+        if k == 2 { raise B(); }
+        return o.w + self.n;
+      }
+    }
+    class D { n: int; }
+    impl Conv<bool> for D {
+      view fn cv(o: view Other<bool>, k: int) -> bool ! A {
+        if k == 1 { raise A(); }
+        return o.w;
+      }
+    }
+    fn widen<T is Conv<int>>(t: view T, k: int) -> int ! A | Base | B {
+      if k == 3 { raise Base(); }
+      return try t.cv(Other<int>(4), k);
+    }
+    fn main() -> int {
+      c = C(3);
+      for k in 0..4 {
+        match widen(c, k) {
+          v: int { io::println(Str(v)); }
+          ! A { io::println("A"); }
+          e: _ { io::println(e.message()); }
+        }
+      }
+      match D(1).cv(Other<bool>(True), 1) {
+        v: bool { io::println(Str(v)); }
+        ! A { io::println("A"); }
+      }
+      return 0;
+    }
+  )pkn");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "7\nA\nB\nBase\nA\n");
+  guard.expectNoLeaks("a requirement's error set");
+}
+
 // A template of another module bounded by `Showable` takes the importer's
 // class, whose `toString` override it calls.
 TEST(Traits, ShowBoundAcrossModules) {

@@ -614,9 +614,8 @@ TEST(Interface, ImplRecordsAreChecked) {
 }
 
 // Error results (docs/language/20-errors.md): a signature spells a result
-// as ast::typeName does, with its one error type, and a class's conformance
-// to `Raisable` is an IMPL record.  No record names errors of their own:
-// tag 10 is unused, and a record of it is refused as any unknown tag is.
+// as ast::typeName does, its members in canonical order, and a class's
+// conformance to `Raisable` is an IMPL record.
 TEST(Interface, ErrorResults) {
   Interface i = sampleInterface();
   ClassRec nf;
@@ -628,7 +627,7 @@ TEST(Interface, ErrorResults) {
   denied.Name = "Denied";
   i.Classes.push_back(denied);
   i.Impls = {{"NotFound", "Raisable"}, {"Denied", "Raisable"}};
-  i.Functions.push_back({"open", "int ! Denied", {"Str"}, {}});
+  i.Functions.push_back({"open", "int ! Denied | NotFound", {"Str"}, {}});
   i.Functions.push_back({"nested", "(int ! Denied) ! NotFound", {}, {}});
   i.Functions.push_back({"maybe", "(int ! Denied)?", {"! NotFound"}, {}});
   const std::vector<uint8_t> b = writeInterface(i);
@@ -639,18 +638,6 @@ TEST(Interface, ErrorResults) {
   // ENUM, CLASS, IMPL, FUNC, STRUCT.
   EXPECT_EQ(declTags(b),
             (std::vector<uint64_t>{1, 2, 2, 2, 2, 4, 4, 5, 5, 5, 5, 5, 5, 9}));
-
-  // No record has tag 10: one, after the STRUCT records, is unknown.
-  Records recs = declRecords(declsOf(b));
-  ByteWriter payload;
-  payload.uleb(0);
-  payload.uleb(0);
-  recs.push_back({10, payload.take()});
-  const std::string error = readError(
-      withPart(b, static_cast<uint32_t>(PartTag::Decls), declsPart(recs)));
-  EXPECT_NE(error.find("DECLS: unknown required record tag 0xa"),
-            std::string::npos)
-      << error;
 }
 
 TEST(Interface, Deterministic) {

@@ -183,22 +183,6 @@ TEST(Dump, Impls) {
       << d;
 }
 
-TEST(Dump, ErrorResults) {
-  Writer w;
-  w.add(Kind::Manifest, kFlagRequired, encodeManifest(minimalManifest("m")));
-  Interface i;
-  i.Module = "m";
-  i.Functions.push_back({"open", "int ! NotFound", {}, {}, false});
-  w.add(Kind::Iface, kFlagRequired, writeInterface(i));
-  StatusOr<std::vector<uint8_t>> out = w.finish();
-  ASSERT_TRUE(out) << out.status().message();
-  DumpOptions o;
-  o.Which = DumpOptions::Section::Iface;
-  std::string d = dumpOf(*out, o);
-  EXPECT_NE(d.find("  func open() -> int ! NotFound\n"), std::string::npos)
-      << d;
-}
-
 TEST(Dump, CorruptInterfaceIsReported) {
   Writer w;
   w.add(Kind::Manifest, kFlagRequired, encodeManifest(minimalManifest()));

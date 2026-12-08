@@ -2384,9 +2384,9 @@ private:
   /// While a `match` arm binds a name: whether the subject is a `view`, so
   /// that the name is one too.
   bool MatchSubjectIsView = false;
-  /// While an `inout` arm of a result binds its error: an error type takes
-  /// no qualifier, so the success's form does not decide whether the arm
-  /// may change it (constPlace).
+  /// While an `inout` arm of a result binds one of its errors: a set member
+  /// takes no qualifier, so the success's form does not decide whether the
+  /// arm may change it (constPlace).
   bool InoutArmBindsError = false;
   /// The variable a place starts from: `c` for `c`, `c.a.n`, `c.xs[i]` and
   /// `c.t.0`; null for anything else (a call).
@@ -3037,56 +3037,49 @@ private:
   ast::Type *resolveFallibleAnnotation(ast::FallibleType *ft,
                                        ast::SourceLocation loc,
                                        const TypeContext &context);
-  /// A result's error type @p written resolved and checked: an error type;
-  /// null after an error.  @p resultText says where, as messages quote it
-  /// ("'int ! A'").
-  ast::Type *resolveErrorType(ast::Type *written, const std::string &resultText,
-                              ast::SourceLocation loc,
-                              const TypeContext &context);
-  /// An error type's check that it implements Raisable, which needs the
+  /// The members written in @p written (a result's) resolved and checked:
+  /// an error type each and none named twice; the canonical list, or false
+  /// after an error.  @p setText says where, as messages quote it
+  /// ("'int ! A | B'").
+  bool resolveErrorMembers(const std::vector<ast::Type *> &written,
+                           const std::string &setText, ast::SourceLocation loc,
+                           const TypeContext &context,
+                           std::vector<ast::Type *> &out);
+  /// A member's check that it implements Raisable, which needs the
   /// program's `impl` blocks: run now when they are known, else when they
   /// are (checkPendingRaisables).
   struct PendingRaisable {
-    ast::Type *ErrorType;
-    std::string ResultText;
+    ast::Type *Member;
+    std::string SetText;
     ast::SourceLocation Loc;
   };
   std::vector<PendingRaisable> PendingRaisables;
   bool RaisablesKnown = false;
-  bool checkErrorRaisable(const PendingRaisable &p);
+  bool checkMemberRaisable(const PendingRaisable &p);
   bool checkPendingRaisables();
   /// Whether @p ty implements Raisable: a class or a struct with an `impl
-  /// Raisable for` block (a class through a superclass's too).
+  /// Raisable for` block (a class through a superclass's too), or an
+  /// error-set value.
   bool isRaisable(ast::Type *ty);
-  /// The error type @p declared when an error of type @p x goes into it:
-  /// @p x is that type, or a subclass of it; null when it does not (or when
-  /// @p declared is null).
-  static ast::Type *errorInto(ast::Type *x, ast::Type *declared);
-  /// The errors of @p errs that do not go into the error type @p declared
-  /// (null: none does), in @p errs's order.
+  /// The errors a value of @p ty may be: a result's members, a set value's,
+  /// or @p ty itself (a single error type).
+  static std::vector<ast::Type *> errorsOf(ast::Type *ty);
+  /// The member of @p set an error of type @p x goes into: itself, or a
+  /// superclass of it (at most one: no two members are related); null when
+  /// none.
+  static ast::Type *memberInto(ast::Type *x,
+                               const std::vector<ast::Type *> &set);
+  /// The members of @p src that do not go into @p dst, in @p src's order.
   static std::vector<ast::Type *>
-  unfitErrors(const std::vector<ast::Type *> &errs, ast::Type *declared);
-  /// The errors @p errs with the errors @p added in: one that goes into an
-  /// error of @p errs adds nothing, and one an error derives from replaces
-  /// that error, so that no two of them are related.
+  unfitMembers(const std::vector<ast::Type *> &src,
+               const std::vector<ast::Type *> &dst);
+  /// The set @p set with the errors @p added in: one a member takes adds
+  /// nothing, and one a member derives from replaces that member, so that
+  /// no two members are related (an advised set compiles).
   static std::vector<ast::Type *>
-  mergeErrors(std::vector<ast::Type *> errs,
+  withMembers(std::vector<ast::Type *> set,
               const std::vector<ast::Type *> &added);
-  /// The one error type a function declaring @p declared (null for none)
-  /// may declare to return the errors @p added too: the one mergeErrors
-  /// leaves, else the nearest Raisable class they all extend that the
-  /// function can name (@p base then says so: "a base class of 'A' and
-  /// 'B'"); null when there is none.  @p publicExit: the function's result
-  /// is part of its module's public surface, so a private type is not one
-  /// it can name.
-  ast::Type *declarableError(ast::Type *declared,
-                             const std::vector<ast::Type *> &added,
-                             std::string &base, bool publicExit);
-  /// Whether a function can name @p ty as its error type: not a type
-  /// private to another module, nor, when @p publicExit, one private to
-  /// this one.
-  bool canNameError(ast::Type *ty, bool publicExit);
-  /// Whether @p src is a result that converts into @p dst
+  /// Whether @p src is a result or a set value that converts into @p dst
   /// (docs/language/20-errors.md, "Conversions"), or @p dst a result whose
   /// success @p src converts to.  Called by isAssignable.
   bool resultAssignable(ast::Type *dst, ast::Type *src) const;
@@ -3098,12 +3091,19 @@ private:
       ty = ft->getSuccessType();
     return ty == Ctx.getVoidTy();
   }
+  /// No two members of @p members related by inheritance; @p success is
+  /// the result's, for the advice, and so are @p unresolved, members not
+  /// resolved yet (a trait's requirement leaves those that name a
+  /// parameter to each implementation: checkBoundArgument).
+  bool checkUnrelatedMembers(const std::vector<ast::Type *> &members,
+                             const std::string &setText, ast::Type *success,
+                             ast::SourceLocation loc,
+                             const std::vector<ast::Type *> &unresolved = {});
   /// `'A' and 'B'` (a list of quoted type names).
   static std::string quotedList(const std::vector<ast::Type *> &types);
 
   /// What an error that leaves the code being checked meets: the declared
-  /// error type of the function, method or lambda, and how messages name
-  /// it.
+  /// set of the function, method or lambda, and how messages name it.
   struct ErrorExit {
     enum class Kind : uint8_t {
       Outside,  ///< no function (a module-level `let`)
@@ -3111,7 +3111,7 @@ private:
       Main,     ///< `main` (core: cannot fail)
       Init,     ///< `__init__`
       Deinit,   ///< `__deinit__`
-      Fixed,    ///< its error type is fixed elsewhere: Reason says where
+      Fixed,    ///< its set is fixed elsewhere: Reason says where
     };
     Kind K = Kind::Outside;
     /// `'load'`, `the lambda`.
@@ -3119,19 +3119,15 @@ private:
     /// The result as written in messages: `-> Config ! IoError`, or empty
     /// when it returns nothing.
     std::string Arrow;
-    /// The declared error type (null when the result is not a result).
-    ast::Type *Declared = nullptr;
+    /// The declared set (empty when the result is not a result).
+    std::vector<ast::Type *> Declared;
     /// The success type (void when it returns nothing).
     ast::Type *Success = nullptr;
-    /// For Fixed: `it implements 'Source.read' ('-> Str ! IoError')`.
+    /// For Fixed: `it implements 'Source.read' ('-> Str ! A | B')`.
     std::string Reason;
-    /// For a trait implementation's method: the requirement's error type,
-    /// which the method may declare, or a subclass of it (null: none).
-    ast::Type *Ceiling = nullptr;
-    /// Its result is part of its module's public surface (a public
-    /// function, or a public method of a public type): the error type it
-    /// declares cannot be a private type.
-    bool Public = false;
+    /// For a trait implementation's method: the requirement's set, which
+    /// the method may declare up to.
+    std::vector<ast::Type *> Ceiling;
     /// Its result is inferred from its expression (`fn f() => e;`): the
     /// success is that expression's type, known once it is checked.
     bool Inferred = false;
@@ -3165,8 +3161,8 @@ private:
   std::unordered_map<const ast::LambdaExpr *, LambdaExpectation>
       LambdaExpectations;
   /// Rule 1 for errors @p errs leaving from @p source (`'parseInt'`, the
-  /// call they come from) at @p loc; false after reporting the ones the exit
-  /// does not take.
+  /// set's source) at @p loc; false after reporting the ones the exit does
+  /// not take.
   bool checkErrorsLeave(const std::vector<ast::Type *> &errs,
                         const std::string &source, ast::SourceLocation loc);
 
@@ -3226,34 +3222,34 @@ private:
                       const std::vector<ast::Type *> &paramTys);
   /// visitVarDecl's: a lambda stored in a variable of a function type.
   void noteLambdaStored(const ast::VarDecl *node, ast::Type *declTy);
-  /// `==` and `!=` with a result on either side: true when
+  /// `==` and `!=` with a result or a set value on either side: true when
   /// it decides them, with @p out bool for two of one type (a tagged
   /// union's) and null after reporting any other pair; false otherwise.
   bool resultEquality(const ast::BinaryExpr *node, ast::Type *lhs,
                       ast::Type *rhs, ast::Type *&out);
-  /// Whether a result of type @p ty compares by @p op as its carrier: its
-  /// success and its error do, nested ones included.
+  /// Whether a result or a set value of type @p ty compares by @p op as
+  /// its carrier: its success and its errors do, nested ones included.
   bool comparesAsCarrier(ast::Type *ty, ast::BinaryOpcode op);
   /// Whether values of types @p a and @p b compare by @p op (`==`, `!=`),
-  /// as visitBinaryExpr allows them: of one type (a result's carrier
-  /// comparing), numbers that promote, parts differing only in
+  /// as visitBinaryExpr allows them: of one type (a result or a set value's
+  /// carrier comparing), numbers that promote, parts differing only in
   /// their forms, related classes, two optionals of such; @p bExpr, of
   /// type @p b, a numeric literal that takes a number's type.
   bool valuesCompare(ast::Type *a, ast::Type *b, const ast::Expr *bExpr,
                      ast::BinaryOpcode op);
-  /// A conditional's arms of which one is a result the other
+  /// A conditional's arms of which one is a result or a set value the other
   /// converts into: that type, else null.
   ast::Type *joinResultArms(ast::Type *a, ast::Type *b);
-  /// A method call on a result: @p out its type (null after
+  /// A method call on a result or a set value: @p out its type (null after
   /// an error) when it is one, and true; false for any other receiver.
   bool resultMethodCall(ast::MethodCallExpr *node, ast::Type *recvTy,
                         ast::Type *&out);
-  /// resolveType of a result annotation.
+  /// resolveType of a result or a set value annotation.
   ast::Type *resolveResultAnnotation(ast::Type *ty, ast::SourceLocation loc,
                                      const TypeContext &context);
-  /// visitReturnStmt's rule 1 for a returned result whose error type does
-  /// not go into the function's: true when it reported one.
-  bool reportReturnedResult(const ast::ReturnStmt *node, ast::Type *valTy);
+  /// visitReturnStmt's rule 1 for a returned result whose set is larger:
+  /// true when it reported one.
+  bool reportReturnedSet(const ast::ReturnStmt *node, ast::Type *valTy);
   /// visitReturnStmt's advice for an error of the function's result
   /// returned as a value (an error leaves only by `raise`): true when it
   /// reported one.
@@ -3285,6 +3281,9 @@ private:
                    const std::string **head = nullptr) const;
   /// How rule 1 names the source of a covered expression: `'parseInt'`.
   std::string errorSource(const ast::Expr *e) const;
+  /// The source a set value bound by `e: _` came from (its match's subject's
+  /// source), by binding variable key.
+  std::unordered_map<std::string, std::string> SetValueSources;
 
   /// Rule 2's check of an expression statement of type @p ty.
   bool checkResultUsed(ast::Expr *e, ast::Type *ty);
@@ -3301,7 +3300,7 @@ private:
   /// The well-formedness of a declared result @p ret (resolved) of @p fn.
   bool checkResultWellFormed(const ast::FuncDecl *fn, ast::Type *ret,
                              bool native);
-  /// The result-mode match: a subject of a result.
+  /// The result-mode match: a subject of a result or a set value.
   bool checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy);
   /// By varKey: the locals written with a type and the parameters of an
   /// instance's code, with that type (read when a call asks).
@@ -3491,9 +3490,9 @@ private:
   /// The pending `e: _` arms' binding types (rule 3 reads whether one may
   /// hold the success), by binding variable key.
   std::unordered_map<std::string, ast::Type *> WildcardSuccess;
-  /// Set by privateTypeIn: the private type it found is a result's error
-  /// type (a message says "its error type").
-  bool PrivateInErrorType = false;
+  /// Set by privateTypeIn: the private type it found is a member of an
+  /// error set (a message says "its error set").
+  bool PrivateInErrorSet = false;
 
   void registerBuiltinTraits();
   /// Register the module's traits by name (their signatures are checked by

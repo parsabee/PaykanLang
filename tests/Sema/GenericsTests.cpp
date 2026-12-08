@@ -2212,32 +2212,51 @@ TEST(Generics, ABoundAnArgumentMakesRightIsAccepted) {
 
 // A bound's type argument that is a result naming a parameter is each
 // use's too (`Conv<A ! err::Status>` asks for `Conv<int ! err::Status>`
-// with `int` for `A`), and its error type is checked where the bound is
-// written: no parameter (none is an error type yet), and one that names
-// none, as each use resolves it.  Base took a result for a type naming no
-// parameter and resolved it there: `unknown class type 'A'`.
+// with `int` for `A`), and its error set is checked where the bound is
+// written: no member a parameter (a set cannot name one yet), and the
+// members that name none as each use resolves them, none named twice and
+// no two related.  Base took a result for a type naming no parameter and
+// resolved it there: `unknown class type 'A'`.
 TEST(Generics, ABoundsResultThatNamesAParameterIsEachUses) {
   const std::string decls = R"(import ::error as err;
 trait Conv<Q> { view fn cv() -> int; }
-class Node { n: int; }
+class Node { n: int; } class Base; impl Base { view fn message() -> Str { return "B"; } } impl Raisable for Base; class Sub extn Base; class Wr<T> extn Base;
 class N { n: int; }
-impl Conv<int ! err::Status> for N { view fn cv() -> int { return 4; } }
+impl Conv<int ! err::Status> for N { view fn cv() -> int { return 4; } } impl Conv<int ! Base | err::Status> for N;
 )";
-  const std::string ok =
-      decls + "fn f<A, B is Conv<A ! err::Status>>(a: A, b: view B) -> int { "
-              "return b.cv(); }\nfn main() -> int { return f(1, N(1)); }\n";
-  auto r = semaCheck(ok);
-  EXPECT_TRUE(r.Ok) << ok << r.Diagnostics;
+  for (const char *bound :
+       {"Conv<A ! err::Status>", "Conv<A ! err::Status | Base>"}) {
+    const std::string ok =
+        decls + "fn f<A, B is " + bound +
+        ">(a: A, b: view B) -> int { return b.cv(); }\nfn main() -> int { "
+        "return f(1, N(1)); }\n";
+    auto r = semaCheck(ok);
+    EXPECT_TRUE(r.Ok) << ok << r.Diagnostics;
+  }
   struct Case {
     const char *Bound;
     const char *Error;
   };
   for (const Case &c :
        {Case{"Conv<int ! A>",
-             "6:19: error: a result's error type cannot be a type parameter "
-             "('A') yet"},
-        Case{"Conv<A ! Nope>", "6:23: error: the error type of 'A ! Nope' "
+             "6:19: error: an error set cannot name a type parameter ('A') "
+             "yet"},
+        Case{"Conv<A ! Nope>", "6:23: error: the error set of 'A ! Nope' "
                                "has unknown class type 'Nope'"},
+        // A set's members, as each use resolves them.
+        Case{"Conv<int ! err::Status | A>",
+             "6:19: error: an error set cannot name a type parameter ('A') "
+             "yet"},
+        Case{"Conv<A ! Base | Base>",
+             "6:30: error: 'Base' is named twice in 'A ! Base | Base'"},
+        Case{"Conv<A ! err::Status | Sub | Base>",
+             "6:19: error: 'Sub' and 'Base' are both in 'A ! err::Status | "
+             "Sub | Base', and 'Sub' is a subclass of 'Base': 'A ! Base | "
+             "Status' carries it, and a '! Sub' arm matches it"},
+        Case{"Conv<A ! Wr<A> | Base>",
+             "6:19: error: 'Wr<A>' and 'Base' are both in 'A ! Wr<A> | "
+             "Base', and 'Wr<A>' is a subclass of 'Base': 'A ! Base' carries "
+             "it, and a '! Wr<A>' arm matches it"},
         // What no result holds yet, whatever the parameter is.
         Case{"Conv<A[3] ! err::Status>",
              "6:19: error: a result's value cannot be a fixed-size array yet "
