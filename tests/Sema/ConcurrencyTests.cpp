@@ -3089,16 +3089,14 @@ impl Cc { view fn message() -> Str { return "c"; } }
                           "aliased on its own thread (of class 'Zed', derived "
                           "from 'B')";
   for (const std::string set : {"A | B", "B | A"}) {
-    auto r = semaCheck(errors + R"(class Zed extn B { z: shared In; }
-class Beta extn B { b: shared In; }
-async fn f(n: int) -> int ! )" +
-                       set +
-                       R"( {
-  if n > 0 { raise A(); }
-  return 1;
-}
-fn main() -> int { return 0; }
-)");
+    std::string src = errors;
+    src += "class Zed extn B { z: shared In; }\n"
+           "class Beta extn B { b: shared In; }\n"
+           "async fn f(n: int) -> int ! ";
+    src += set;
+    src += " {\n  if n > 0 { raise A(); }\n  return 1;\n}\n"
+           "fn main() -> int { return 0; }\n";
+    auto r = semaCheck(src);
     expectErrors(r, {(":10:1: error: the result of 'async fn' 'f' (an 'int ! "
                       "A | B') cannot cross to the task's awaiter: " +
                       zed + "\n")
