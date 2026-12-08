@@ -4084,9 +4084,7 @@ TEST(ErrorResult, AResultsValueCopiesInItsPlacesForm) {
   // The place holds the value's qualifier (`shared` of `shared Node ! D`):
   // a result is Copyable when its value in that form and its error are, in
   // a variable, a parameter, a field, a tuple's element, an optional, a
-  // capture and a repeated element, and its clone is the copy (one held
-  // `atomic shared` is not cloned yet:
-  // AResultHeldAsAHandleCopiesOnlyAsItselfYet).
+  // capture and a repeated element, and its clone is the copy.
   expectOk(check(R"pkn(class Node { id: int; view fn get() -> int => self.id; }
 struct D is Raisable { code: int; }
 impl D { view fn message() -> Str => "D"; }
@@ -4115,6 +4113,8 @@ fn f(x: shared Node ! D, m: mutex Node ! D, s: atomic shared Node ! D,
   let a = [x; 2];
   let x2 = x.clone();
   take(x2);
+  let s2 = s.clone();
+  takeS(s2);
   let o2 = o.clone();
   takeO(o2);
   let r2 = h.r.clone();
@@ -4188,15 +4188,13 @@ fn main() -> int { return 0; }
                 "its operand: write '(try x).get()'"});
 }
 
-TEST(ErrorResult, AResultHeldAsAHandleCopiesOnlyAsItselfYet) {
-  // A result stored in a `mutex` or `atomic shared` form does not make its
-  // value a cell, or freeze it, yet (#494): a copy on another thread would
-  // count a plain object from two threads.  So it copies as itself on its
-  // own thread, as before, but moves into a task (alone, in an optional
-  // and as a struct's field), is not cloned, and is not copied as a part
-  // of a struct or an enum's payload.  The conversion on store (#494)
-  // makes these copies.
-  expectErrors(check(R"pkn(class Node { id: int; }
+TEST(ErrorResult, AResultHeldAsAHandleCopiesAsItself) {
+  // A result stored in a `mutex` or `atomic shared` form made its value a
+  // cell, or froze it, where it was stored (#494): a copy is a handle to
+  // the cell or the frozen object, on any thread.  So it copies into a
+  // task (alone, in an optional and as a struct's field), is cloned, and
+  // is copied as a part of a struct or an enum's payload.
+  expectOk(check(R"pkn(class Node { id: int; }
 struct D is Raisable { code: int; }
 impl D { view fn message() -> Str => "D"; }
 struct H { r: atomic shared Node ! D; }
@@ -4232,36 +4230,7 @@ fn f(m: mutex Node ! D, s: atomic shared Node ! D, h: H,
   await sendH(move h);
 }
 fn main() -> int { return 0; }
-)pkn"),
-               {"cannot copy 'h' yet: 'H' holds field 'r' ('atomic shared "
-                "Node ! D'), and a result stored in that form does not freeze "
-                "its value; write 'move h' to transfer it",
-                "cannot copy 'g' yet: 'G' holds field 'o' ('(mutex Node ! "
-                "D)?'), and a result stored in that form does not make its "
-                "value a cell; write 'move g' to transfer it",
-                "cannot copy 'e' yet: 'E' holds field 'r' ('atomic shared "
-                "Node ! D'), and a result stored in that form does not freeze "
-                "its value; write 'move e' to transfer it",
-                "cannot copy 'c.h' yet: 'H' holds field 'r' ('atomic shared "
-                "Node ! D'), and a result stored in that form does not freeze "
-                "its value",
-                "'atomic shared Node ! D' is not Cloneable yet: a result "
-                "stored in that form does not freeze its value",
-                "cannot copy 'm' (a 'mutex Node ! D') into a task yet: a "
-                "result stored in that form does not make its value a cell; "
-                "write 'move m' to transfer it",
-                "cannot copy 'm' (a 'mutex Node ! D') into a task yet: a "
-                "result stored in that form does not make its value a cell; "
-                "write 'move m' to transfer it",
-                "cannot copy 's' (an 'atomic shared Node ! D') into a task "
-                "yet: a result stored in that form does not freeze its value; "
-                "write 'move s' to transfer it",
-                "cannot copy 'h' (an 'H' holding field 'r' ('atomic shared "
-                "Node ! D')) into a task yet: a result stored in that form "
-                "does not freeze its value; write 'move h' to transfer it",
-                "cannot copy 'o' (a '(mutex Node ! D)?') into a task yet: a "
-                "result stored in that form does not make its value a cell; "
-                "write 'move o' to transfer it"});
+)pkn"));
 }
 
 TEST(ErrorResult, AResultInAnotherFormIsNamedWithIt) {
@@ -4352,9 +4321,9 @@ fn main() -> int { return 0; }
 TEST(ErrorResult, AResultWithSeveralErrorsKeepsAUniqueErrorMoveOnly) {
   // One unique error among several (a `Status`, a class) makes the result
   // move-only in any form of its value, named with that form; a `shared`
-  // one never crosses to a task, and one held `atomic shared` is not
-  // cloned or copied into a task yet
-  // (AResultHeldAsAHandleCopiesOnlyAsItselfYet).
+  // one never crosses to a task.  One held `atomic shared` is a frozen
+  // object's handle, cloned and copied into a task (#494,
+  // AResultHeldAsAHandleCopiesAsItself).
   expectErrors(check(R"pkn(import ::error as err;
 class Node { id: int; view fn get() -> int => self.id; }
 struct D is Raisable { code: int; }
@@ -4410,15 +4379,339 @@ fn main() -> int { return 0; }
                 "'msg' ('Str?')) into a task: write 'move m' to transfer it",
                 "cannot send 's' (a 'shared Node ! D | E'): a 'shared' "
                 "reference is aliased on its own thread",
-                "cannot copy 'z' (an 'atomic shared Node ! D | E') into a task "
-                "yet: a result stored in that form does not freeze its value; "
-                "write 'move z' to transfer it",
-                "'atomic shared Node ! D | E' is not Cloneable yet: a result "
-                "stored in that form does not freeze its value",
                 "'try' does not unwrap the variable 'x' ('Node ! A | D') "
                 "inside its operand: write '(try move x).get()'",
                 "'try' does not unwrap the variable 'x' ('Node ! D | E') "
                 "inside its operand: write '(try x).get()'"});
+}
+
+TEST(ErrorResult, AStoreOfAResultConvertsItsValueAsAPlainOne) {
+  // A result's value is in its place's form (the place keeps the `shared`
+  // of `shared Node ! E`), and converts as the plain reference does at
+  // every store: a variable, an assignment, a conditional, a parameter (a
+  // function's, a method's, a lambda's), a return, a class's field (by its
+  // constructor and assigned), a struct's, a variant's, a tuple's and an
+  // array's element, an optional of a result and a `move`; `try` gives the
+  // value in its form; a new value made `atomic shared` is send-checked.
+  // Each is the plain store's error (#494).
+  expectErrors(
+      check(R"pkn(import ::error as err;
+class Node { id: int; }
+class Holder { f: Node ! err::Status; }
+struct Pair { f: Node ! err::Status; }
+enum Slot { Full(f: mutable Node ! err::Status), Empty }
+class K { view fn bump(x: mutable Node ! err::Status) { } }
+class Cell { n: shared Node; }
+fn r(s: shared Node) -> shared Node ! err::Status { return s; }
+fn rm(g: mutex Node) -> mutex Node ! err::Status { return g; }
+fn ra(g: atomic shared Node) -> atomic shared Node ! err::Status { return g; }
+fn mk(s: shared Node) -> Cell ! err::Status { return Cell(s); }
+fn bump(x: mutable Node ! err::Status) { }
+fn up(q: shared Node ! err::Status) -> mutable Node ! err::Status {
+  return move q;
+}
+fn viaTry(s: shared Node) -> int ! err::Status {
+  let v: mutable Node = try r(s);
+  return 0;
+}
+fn f(s: shared Node, g: mutex Node, h: atomic shared Node,
+     q: shared Node ! err::Status) {
+  bump(r(s));
+  K().bump(r(s));
+  a: mutable Node ! err::Status = Node(0);
+  a = r(s);
+  let c: mutable Node ! err::Status = if s.id > 0 then r(s) else r(s);
+  let o: Holder = Holder(r(s));
+  let w: mutable Holder = Holder(Node(0));
+  w.f = r(s);
+  let p = Pair(r(s));
+  let b = Slot::Full(r(s));
+  let t: (Node ! err::Status, int) = (r(s), 0);
+  let xs: (Node ! err::Status)[1] = [r(s)];
+  let op: (mutable Node ! err::Status)? = r(s);
+  let l = fn(z: mutable Node ! err::Status) { };
+  l(r(s));
+  let u: Node ! err::Status = move q;
+  let sm: shared mutable Node ! err::Status = r(s);
+  let m1: mutable Node ! err::Status = rm(g);
+  let m2: mutable Node ! err::Status = ra(h);
+  let m3: mutex Node ! err::Status = r(s);
+  let m4: atomic shared Cell ! err::Status = mk(s);
+}
+fn main() -> int { return 0; }
+)pkn"),
+      {"cannot store a 'shared Node' in the result, a 'mutable' "
+       "reference: a 'shared' reference is stored only as 'shared'",
+       "cannot store a 'shared Node' in variable 'v', a 'mutable' "
+       "reference",
+       "cannot store a 'shared Node' in parameter 1 of 'bump', a "
+       "'mutable' reference",
+       "cannot store a 'shared Node' in parameter 1 of 'bump', a "
+       "'mutable' reference",
+       "cannot store a 'shared Node' in variable 'a', a 'mutable' "
+       "reference",
+       "cannot store a 'shared Node' in variable 'c', a 'mutable' "
+       "reference",
+       "cannot store a 'shared Node' in parameter 1 of 'Holder', a "
+       "unique reference",
+       "cannot store a 'shared Node' in field 'f', a unique reference",
+       "cannot store a 'shared Node' in parameter 1 of 'Pair', a "
+       "unique reference",
+       "cannot store a 'shared Node' in field 'f' of 'Slot::Full', a "
+       "'mutable' reference",
+       "cannot store a 'shared Node' in an element of the tuple, a "
+       "unique reference",
+       "cannot store a 'shared Node' in an element of the array, a "
+       "unique reference",
+       "cannot store a 'shared Node' in variable 'op', a 'mutable' "
+       "reference",
+       "cannot store a 'shared Node' in parameter 1 of 'l', a unique "
+       "reference",
+       "cannot store a 'shared Node' in variable 'u', a unique "
+       "reference",
+       "cannot store a 'shared Node' in variable 'sm', a 'shared "
+       "mutable' reference",
+       "cannot store a 'mutex Node' in variable 'm1', a 'mutable' "
+       "reference: a 'mutex' cell is stored only as 'mutex'",
+       "cannot store an 'atomic shared Node' in variable 'm2', a "
+       "'mutable' reference: an 'atomic shared' reference is stored "
+       "only as 'atomic shared'",
+       "cannot store a 'shared Node' in variable 'm3', a 'mutex' cell: "
+       "a 'shared' reference is stored only as 'shared'",
+       "cannot make 'mk(...)' (a 'Cell ! Status') 'atomic shared': "
+       "field 'n' is 'shared Node': a 'shared' reference is aliased on "
+       "its own thread"});
+}
+
+TEST(ErrorResult, ADestructuringOrABorrowOfAResultTakesItsValuesForm) {
+  // A destructuring into existing or annotated variables stores a result's
+  // value as the plain reference: it keeps a `shared` one `shared` and makes
+  // no cell or frozen object.  A result held `mutex` is a cell, whose
+  // contents are reached in a `lock` block, not borrowed by a function's,
+  // a method's, a function value's or a template's `inout` or `view`
+  // parameter (#494).
+  expectErrors(
+      check(R"pkn(import ::error as err;
+import ::memory as mem;
+class Node { id: int; }
+class K { view fn put(a: inout Node ! err::Status) { } }
+fn r(s: shared Node) -> shared Node ! err::Status { return s; }
+fn make(i: int) -> Node ! err::Status { return Node(i); }
+fn put(a: inout Node ! err::Status) { a = make(5); }
+fn read(a: view Node ! err::Status) { }
+fn f(s: shared Node) {
+  x: mutable Node ! err::Status = make(0);
+  y = 0;
+  let t = (r(s), 1);
+  x, y = move t;
+  g: mutex Node ! err::Status = make(0);
+  let t2 = (make(1), 1);
+  g, y = move t2;
+  z: atomic shared Node ! err::Status = make(0);
+  let t3 = (make(1), 1);
+  z, y = move t3;
+  let t4 = (make(1), 1);
+  w: mutex Node ! err::Status, v: int = move t4;
+  put(g);
+  read(g);
+  K().put(g);
+  let p = put;
+  p(g);
+  n: mutable Node ! err::Status = make(2);
+  mem::swap(g, n);
+}
+fn main() -> int { return 0; }
+)pkn"),
+      {"cannot store element 0 of the tuple (a 'shared Node') in variable "
+       "'x', a 'mutable Node': a 'shared' reference is stored only as "
+       "'shared'",
+       "cannot store element 0 of the tuple (a 'Node') in variable 'g', a "
+       "'mutex Node': a destructuring makes no cell or frozen object",
+       "cannot store element 0 of the tuple (a 'Node') in variable 'z', an "
+       "'atomic shared Node': a destructuring makes no cell or frozen object",
+       "cannot store element 0 of the tuple (a 'Node') in variable 'w', a "
+       "'mutex Node': a destructuring makes no cell or frozen object",
+       "'g' is a 'mutex Node ! Status': a cell's contents are reached in a "
+       "'lock' block, not borrowed by 'inout' parameter 'a' of 'put'",
+       "'g' is a 'mutex Node ! Status': a cell's contents are reached in a "
+       "'lock' block, not borrowed by 'view' parameter 'a' of 'read'",
+       "'g' is a 'mutex Node ! Status': a cell's contents are reached in a "
+       "'lock' block, not borrowed by 'inout' parameter 'a' of 'put'",
+       "'g' is a 'mutex Node ! Status': a cell's contents are reached in a "
+       "'lock' block, not borrowed by 'inout' parameter '1' of 'p'",
+       "'g' is a 'mutex Node ! Status': a cell's contents are reached in a "
+       "'lock' block, not borrowed by 'inout' parameter 'a' of "
+       "'::memory::swap<Node ! Status>'"});
+}
+
+TEST(ErrorResult, AStoreOfAResultWithSeveralErrorsConvertsItsValue) {
+  // The same with several errors after `!`, in either order: a store that
+  // widens the errors (`shared Node ! D` into `Node ! E | D`, a return into
+  // a larger set) compares the value's form too, and so do a `try` of a
+  // result with several errors, a destructuring, an `inout` or a `view`
+  // borrow, the send check before a freeze and a generic call (#494).
+  expectErrors(
+      check(R"pkn(class Node { id: int; }
+struct D is Raisable { code: int; }
+impl D { view fn message() -> Str => "D"; }
+struct E is Raisable { code: int; }
+impl E { view fn message() -> Str => "E"; }
+struct F is Raisable { code: int; }
+impl F { view fn message() -> Str => "F"; }
+class Cell { n: shared Node; }
+fn r(s: shared Node) -> shared Node ! D | E { return s; }
+fn r1(s: shared Node) -> shared Node ! D { return s; }
+fn make(i: int) -> Node ! E | D { return Node(i); }
+fn mk(s: shared Node) -> Cell ! D | E { return Cell(s); }
+fn mx() -> mutex Node ! D | E { return Node(1); }
+fn id<T>(x: T) -> T { return x; }
+fn put(a: inout Node ! D | E) { }
+fn look(a: view Node ! D | E) { }
+fn wide(s: shared Node) -> Node ! D | E { return r1(s); }
+fn viaTry(s: shared Node) -> int ! D | E | F {
+  let v: mutable Node = try r(s);
+  t = try r(s);
+  let u: mutable Node = move t;
+  return 0;
+}
+fn f(s: shared Node) {
+  let a: mutable Node ! D | E = r(s);
+  let b: Node ! E | D = r1(s);
+  let c: mutex Node ! D | E = r(s);
+  d: mutable Node ! D | E = make(0);
+  k = 0;
+  let t = (r(s), 2);
+  d, k = move t;
+  m: mutex Node ! D | E = make(0);
+  let w = (make(3), 4);
+  m, k = move w;
+  put(m);
+  look(m);
+  let z: atomic shared Cell ! D | E = mk(s);
+  match id(mx()) {
+    n: Node { }
+    ! e: D { }
+    ! e: E { }
+  }
+}
+fn main() -> int { return 0; }
+)pkn"),
+      {"cannot store a 'shared Node' in the result, a unique reference: a "
+       "'shared' reference is stored only as 'shared'",
+       "cannot store a 'shared Node' in variable 'v', a 'mutable' "
+       "reference",
+       "cannot store a 'shared Node' in variable 'u', a 'mutable' "
+       "reference",
+       "cannot store a 'shared Node' in variable 'a', a 'mutable' "
+       "reference",
+       "cannot store a 'shared Node' in variable 'b', a unique reference",
+       "cannot store a 'shared Node' in variable 'c', a 'mutex' cell: a "
+       "'shared' reference is stored only as 'shared'",
+       "cannot store element 0 of the tuple (a 'shared Node') in variable "
+       "'d', a 'mutable Node': a 'shared' reference is stored only as "
+       "'shared'",
+       "cannot store element 0 of the tuple (a 'Node') in variable 'm', a "
+       "'mutex Node': a destructuring makes no cell or frozen object",
+       "'m' is a 'mutex Node ! D | E': a cell's contents are reached in a "
+       "'lock' block, not borrowed by 'inout' parameter 'a' of 'put'",
+       "'m' is a 'mutex Node ! D | E': a cell's contents are reached in a "
+       "'lock' block, not borrowed by 'view' parameter 'a' of 'look'",
+       "cannot make 'mk(...)' (a 'Cell ! D | E') 'atomic shared': field "
+       "'n' is 'shared Node': a 'shared' reference is aliased on its own "
+       "thread",
+       "cannot store a 'mutex Node' in parameter 1 of 'id<Node ! D | E>', "
+       "a unique reference: a 'mutex' cell is stored only as 'mutex'"});
+}
+
+TEST(ErrorResult, AStoreOfAResultWithSeveralErrorsKeepsItsValuesForm) {
+  // What is accepted with several errors: a `shared` value widened into a
+  // larger set and kept `shared`, `try` of one into a `shared` variable and
+  // straight into a wider result, inferred tuples and arrays of them, and
+  // a unique value widened into each form (#494).
+  expectOk(check(R"pkn(class Node { id: int; }
+struct D is Raisable { code: int; }
+impl D { view fn message() -> Str => "D"; }
+struct E is Raisable { code: int; }
+impl E { view fn message() -> Str => "E"; }
+struct F is Raisable { code: int; }
+impl F { view fn message() -> Str => "F"; }
+fn r(s: shared Node) -> shared Node ! D | E { return s; }
+fn r1(s: shared Node) -> shared Node ! D { return s; }
+fn make(i: int) -> Node ! D { return Node(i); }
+fn w(s: shared Node) -> shared Node ! D | E { return r1(s); }
+fn tw(s: shared Node) -> shared Node ! D | E | F {
+  let v: shared Node = try r(s);
+  return v;
+}
+fn tw2(s: shared Node) -> shared Node ! F | E | D { return try r(s); }
+fn cell(i: int) -> mutex Node ! E | D { return make(i); }
+fn frozen(i: int) -> atomic shared Node ! D | E { return make(i); }
+fn idOf(x: shared Node ! E | D | F) -> int {
+  match x { n: shared Node { return n.id; } e: _ { return -1; } }
+}
+fn main() -> int {
+  let s: shared Node = Node(1);
+  let a: shared Node ! D | E = r1(s);
+  let b = (r(s), 2);
+  let c = [r(s); 2];
+  m: mutable Node ! E | D = make(1);
+  n: shared mutable Node ! D | E = make(2);
+  q: mutex Node ! D | E = make(3);
+  g: atomic shared Node ! E | D = make(4);
+  return idOf(w(s)) + idOf(tw(s)) + idOf(tw2(s)) + idOf(a) + idOf(b.0) +
+         idOf(c[1]);
+}
+)pkn"));
+}
+
+TEST(ErrorResult, AStoreOfAResultKeepsItsValuesForm) {
+  // A `shared` value stays `shared` through each way in, a unique one goes
+  // into any form, an inferred tuple or array of `shared` results holds
+  // them `shared`, and `try` hands a `shared` value on as one (#494).
+  expectOk(check(R"pkn(struct D is Raisable { code: int; }
+impl D { view fn message() -> Str => "D"; }
+class Node { id: int; }
+class Holder { f: shared Node ! D; }
+struct Pair { f: shared Node ! D; }
+enum Slot { Full(f: shared Node ! D), Empty }
+class K { view fn take(x: shared Node ! D) -> int => idOf(x); }
+fn r(s: shared Node) -> shared Node ! D { return s; }
+fn make(i: int) -> Node ! D { return Node(i); }
+fn idOf(x: shared Node ! D) -> int {
+  match x { v: shared Node { return v.id; } ! e: D { return -1; } }
+}
+fn up(q: shared Node ! D) -> shared Node ! D { return q; }
+fn viaTry(s: shared Node) -> int ! D {
+  let v: shared Node = try r(s);
+  let w = try r(s);
+  let u: shared Node = w;
+  return v.id + u.id;
+}
+fn main() -> int {
+  let s: shared Node = Node(1);
+  total = idOf(r(s)) + K().take(r(s));
+  a: shared Node ! D = make(0);
+  a = r(s);
+  let c: shared Node ! D = if s.id > 0 then r(s) else make(5);
+  total += idOf(a) + idOf(c) + idOf(up(r(s)));
+  let h = Holder(r(s));
+  let p = Pair(r(s));
+  let b = Slot::Full(r(s));
+  let t = (r(s), 0);
+  let t2: (shared Node ! D, int) = t;
+  let xs = [r(s), r(s)];
+  let ys = [a; 3];
+  let o: (shared Node ! D)? = r(s);
+  let f = fn(z: shared Node ! D) -> int => idOf(z);
+  total += idOf(h.f) + idOf(p.f) + idOf(t2.0) + idOf(xs[1]) + idOf(ys[2]) +
+           f(r(s));
+  m: mutable Node ! D = make(1);
+  n: shared mutable Node ! D = make(1);
+  q: mutex Node ! D = make(1);
+  g: atomic shared Node ! D = make(1);
+  return total;
+}
+)pkn"));
 }
 
 // -- Visibility

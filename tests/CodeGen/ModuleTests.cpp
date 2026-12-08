@@ -989,3 +989,154 @@ fn main() -> int {
 
   std::filesystem::remove_all(tmpDir);
 }
+
+// Another module's `mutex` and `atomic shared` results, which that module
+// makes a cell and freezes as it returns them (#494): the importer takes
+// them as the module wrote them, locks the cell and reads the frozen
+// object, from two tasks each.
+TEST(Module, AnImportedResultMadeACellOrFrozenIsUsedAsOne) {
+  auto tmpDir = paykan::test::tempDir() / "pkn_cg_result_made";
+  std::filesystem::remove_all(tmpDir);
+  writeTempFile(tmpDir.string(), "lib/m.pkn", R"(class Node {
+  id: int;
+}
+
+struct D is Raisable {
+  code: int;
+}
+
+impl D {
+  view fn message() -> Str => "D";
+}
+
+fn make(i: int) -> Node ! D {
+  return Node(i);
+}
+
+fn cell(i: int) -> mutex Node ! D {
+  return make(i);
+}
+
+fn frozen(i: int) -> atomic shared Node ! D {
+  x = make(i);
+  y = make(0);
+  return if i > 0 then x else y;
+}
+)");
+  auto mainPath = writeTempFile(tmpDir.string(), "main.pkn", R"(import ::io;
+import lib::m;
+
+async fn bump(c: mutex m::Node ! m::D) -> int {
+  match c {
+    v: mutex m::Node { lock v as n: inout { n.id += 1; } }
+    ! e: m::D { }
+  }
+  return 0;
+}
+
+async fn read(f: atomic shared m::Node ! m::D) -> int {
+  match f { v: atomic shared m::Node { return v.id; } ! e: m::D { return -1; } }
+}
+
+fn main() -> int {
+  c = m::cell(41);
+  let t1 = bump(c);
+  let t2 = bump(c);
+  let d = await t1 + await t2;
+  match c {
+    v: mutex m::Node { lock v as n: view { io::println(Str(n.id + d)); } }
+    ! e: m::D { }
+  }
+  f = m::frozen(7);
+  let t3 = read(f);
+  let t4 = read(f);
+  io::println(Str(await t3 + await t4));
+  return 0;
+}
+)");
+
+  LeakGuard g;
+  auto r = compileAndRunFile(mainPath);
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.ExitCode, 0);
+  EXPECT_EQ(r.StdOut, "43\n14\n");
+  g.expectNoLeaks("AnImportedResultMadeACellOrFrozenIsUsedAsOne");
+
+  std::filesystem::remove_all(tmpDir);
+}
+
+// The same with several errors after `!`, in either order: the module
+// widens a `Node ! D` into each as it returns it.
+TEST(Module, AnImportedResultWithSeveralErrorsMadeACellOrFrozenIsUsedAsOne) {
+  auto tmpDir = paykan::test::tempDir() / "pkn_cg_set_result_made";
+  std::filesystem::remove_all(tmpDir);
+  writeTempFile(tmpDir.string(), "lib/m.pkn", R"(class Node {
+  id: int;
+}
+
+struct D is Raisable {
+  code: int;
+}
+
+impl D {
+  view fn message() -> Str => "D";
+}
+
+struct E is Raisable {
+  code: int;
+}
+
+impl E {
+  view fn message() -> Str => "E";
+}
+
+fn make(i: int) -> Node ! D {
+  return Node(i);
+}
+
+fn cell(i: int) -> mutex Node ! D | E {
+  return make(i);
+}
+
+fn frozen(i: int) -> atomic shared Node ! E | D {
+  return make(i);
+}
+)");
+  auto mainPath = writeTempFile(tmpDir.string(), "main.pkn", R"(import ::io;
+import lib::m;
+
+async fn bump(x: mutex m::Node ! m::D | m::E) -> int {
+  r = 0;
+  match x {
+    n: mutex m::Node { lock n as v: inout { v.id += 1; r = v.id; } }
+    e: _ { }
+  }
+  return r;
+}
+
+async fn read(x: atomic shared m::Node ! m::D | m::E) -> int {
+  match x { n: atomic shared m::Node { return n.id; } e: _ { return 0; } }
+}
+
+fn main() -> int {
+  let c = m::cell(40);
+  let t1 = bump(c);
+  let t2 = bump(c);
+  let f = m::frozen(7);
+  let t3 = read(f);
+  let t4 = read(f);
+  io::println(Str(await t1 + await t2) + " " + Str(await t3 + await t4));
+  return 0;
+}
+)");
+
+  LeakGuard g;
+  auto r = compileAndRunFile(mainPath);
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.ExitCode, 0);
+  EXPECT_EQ(r.StdOut, "83 14\n");
+  g.expectNoLeaks(
+      "AnImportedResultWithSeveralErrorsMadeACellOrFrozenIsUsedAsOne");
+
+  std::filesystem::remove_all(tmpDir);
+}

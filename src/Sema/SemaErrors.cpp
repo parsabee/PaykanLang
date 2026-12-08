@@ -802,14 +802,15 @@ ast::Type *Sema::ExprChecker::visitTryExpr(ast::TryExpr *node) {
     return nullptr;
   ast::Expr *operand = node->getOperand();
   // The operand itself, a place or any other expression of a result: read
-  // into the `try` as into a variable (an owning slot).  (A call unwrapped
-  // already gives its success, which may be a result itself: it stays.)
+  // into the `try` as into a variable (an owning slot), which keeps its
+  // value's form (qualifierOf).  (A call unwrapped already gives its
+  // success, which may be a result itself: it stays.)
   const bool operandCovered =
       std::find(frame.Covered.begin(), frame.Covered.end(), operand) !=
       frame.Covered.end();
   if (auto *ft = ast::dyn_cast<ast::FallibleType>(ty); ft && !operandCovered) {
-    if (!S.checkQualifiedFlow(ast::Qualifier{}, operand, "the value of 'try'",
-                              operand->getLocation()))
+    if (!S.checkQualifiedFlow(S.qualifierOf(operand), operand,
+                              "the value of 'try'", operand->getLocation()))
       return nullptr;
     // A borrow's value stays with its owner, as a `return` or a `raise` of
     // it does: only a Copyable result is copied out.

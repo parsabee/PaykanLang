@@ -2083,3 +2083,64 @@ TEST(Module, AnImportedResultWithSeveralErrorsKeepsItsValuesQualifier) {
       withoutLocations(imported));
   std::filesystem::remove_all(tmp);
 }
+
+// Another module's result with several errors is stored as its value is
+// (#494): a `try` of it into a `mutable` variable, a return into a larger
+// set, a store that drops `shared`, and a `mutex` one into a `mutable` one
+// are refused, as with the module in the same file.
+static const char *const kStoredSetResultsModule = R"(import ::error as err;
+class Node { id: int; }
+class Gone is Raisable;
+impl Gone { view fn message() -> Str { return "gone"; } }
+fn r(s: shared Node) -> shared Node ! err::Status | Gone { return s; }
+fn mx() -> mutex Node ! Gone | err::Status { return Node(1); }
+)";
+
+static const char *const kStoredSetResultsMain = R"(import ::error as err;
+import lib::m;
+class Far is Raisable;
+impl Far { view fn message() -> Str { return "far"; } }
+fn a(s: shared m::Node) -> int ! err::Status | m::Gone {
+  t = try m::r(s);
+  let u: mutable m::Node = move t;
+  return 0;
+}
+fn b(s: shared m::Node) -> m::Node ! err::Status | m::Gone | Far {
+  return m::r(s);
+}
+fn c(s: shared m::Node) {
+  let x: m::Node ! err::Status | m::Gone = m::r(s);
+  let k: mutable m::Node ! m::Gone | err::Status = m::mx();
+}
+fn main() -> int { return 0; }
+)";
+
+TEST(Module, AnImportedResultWithSeveralErrorsIsStoredAsItsValue) {
+  auto tmp = (paykan::test::tempDir() / "pkn_ms_set_result_store").string();
+  std::filesystem::remove_all(tmp);
+  writeFile(tmp, "lib/m.pkn", kStoredSetResultsModule);
+  auto main = writeFile(tmp, "main.pkn", kStoredSetResultsMain);
+  auto r = semaCheckFile(main, tmp);
+  EXPECT_FALSE(r.Ok);
+  const std::string shared = "a 'shared' reference is stored only as 'shared'";
+  const std::string imported =
+      "main.pkn:7:3: error: cannot store a 'shared Node' in variable 'u', a "
+      "'mutable' reference: " +
+      shared +
+      "\n"
+      "main.pkn:11:3: error: cannot store a 'shared Node' in the result, a "
+      "unique reference: " +
+      shared +
+      "\n"
+      "main.pkn:14:3: error: cannot store a 'shared Node' in variable 'x', a "
+      "unique reference: " +
+      shared +
+      "\n"
+      "main.pkn:15:3: error: cannot store a 'mutex Node' in variable 'k', a "
+      "'mutable' reference: a 'mutex' cell is stored only as 'mutex'\n";
+  EXPECT_EQ(diagSummary(r.Diagnostics), imported);
+  EXPECT_EQ(
+      oneFileMessages(tmp, kStoredSetResultsModule, kStoredSetResultsMain),
+      withoutLocations(imported));
+  std::filesystem::remove_all(tmp);
+}

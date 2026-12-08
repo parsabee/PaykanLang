@@ -456,7 +456,13 @@ The rules of the spelling ([the grammar](../grammar.md#5-types) has them in full
   error is changed whatever the success's qualifier
   ([Matching a result](#matching-a-result-result-mode)). A result whose success is a result,
   and an optional result, have the innermost success's form: `(mutable K ! E) ! F`,
-  `(mutable K ! E)?`.
+  `(mutable K ! E)?`. That form converts as the plain one does
+  ([Conversions](19-concurrency.md#conversions)), wherever a result is stored, passed or
+  returned, with one error or several and when the store widens them. A `shared K ! E`
+  goes only where a `shared K` would: not into a `K ! E`, and not into a `K ! E | F`
+  either (`cannot store a 'shared K' in variable 'a', a 'mutable' reference: ...`). A new
+  value in a result stored as `mutex K ! E` or `atomic shared K ! E` is made a cell, or
+  frozen, there. `try r` gives `r`'s value in that form.
 - **A nested result** takes parentheses: `(int ! A) ! B` is a result whose success is the
   result `int ! A`. It is never flattened into `int ! A | B`: the inner errors are a value
   the outer function gives, not errors it leaves with.

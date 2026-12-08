@@ -944,6 +944,22 @@ samples/concurrency/README.md.
   'Node ! E' is a value`. A qualifier over a result is its value's, as when it is written
   before the value, so it is taken where the value takes it, and the arms keep its form
   (`'shared' qualifies a reference; 'int' is a value` for `shared int ! E`) (#490).
+- A result was stored with no look at its value's form, so a `shared Node ! E` went into a
+  `mutable Node ! E` (or a `Node ! E`, a `shared mutable Node ! E`, a `mutex Node ! E`), and
+  a `mutex` or `atomic shared` one into a `mutable` one: the object other names held
+  `shared` was then written, a frozen object changed and a cell written with no lock. Its
+  value is now stored as the plain value is, in a variable, an assignment, a parameter (of a
+  function, a method, a lambda), a return, a class's or a struct's field, a variant's field,
+  a tuple's or an array's element, a destructuring and an optional of the result, with one
+  error or several and where the store widens the errors (`shared Node ! D` into `Node ! D |
+  E`), with the plain value's error (`cannot store a 'shared Node' in variable 'a', a
+  'mutable' reference: a 'shared' reference is stored only as 'shared'`). `try e` has the
+  form of `e`'s value. A new value in a result stored as `mutex` is made a cell there, and
+  one stored as `atomic shared` frozen, after the send check, as a plain one is: `let m:
+  mutex Node ! E = make();` aborted at its first `lock` ("cannot take a lock"). A result
+  held `mutex` is not borrowed by an `inout` or a `view` parameter, as a plain cell is not.
+  So a result held `mutex` or `atomic shared` is copied into a task and as a part of a
+  struct or a variant, as its handle is; an `atomic shared` one is also cloned.
 - A `match` on a result in a generic function whose type-parameter arm is given an
   optional (`v: T` with `T` = `Str?`, on a `T ! E`) was rejected: `'Str' is not an error of
   'Str? ! Status'`. The arm takes the success whole, `Str?`, as a type-parameter arm does

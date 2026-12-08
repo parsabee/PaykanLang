@@ -4010,8 +4010,7 @@ ast::Type *Sema::ExprChecker::checkMethodCall(ast::MethodCallExpr *node) {
   // `r.clone()` of a result whose value is held `shared` (the place keeps
   // the form, resolveFallibleAnnotation), or of an optional of one:
   // Copyable in that form, its clone is the copy, held as the receiver is
-  // (qualifierOf).  One held `mutex` or `atomic shared` is not cloned yet
-  // (isHandleResult).
+  // (qualifierOf): a cell's handle, a frozen object, a `shared` reference.
   if (node->getMethodName() == names::kMethodClone &&
       node->getNumArguments() == 0 &&
       ast::isa<ast::FallibleType>(ast::stripOptional(recvTy))) {
@@ -4022,15 +4021,6 @@ ast::Type *Sema::ExprChecker::checkMethodCall(ast::MethodCallExpr *node) {
                 "'" + Sema::formName(q, recvTy) +
                     "' is not Cloneable: a result whose parts are not "
                     "Copyable is not Cloneable yet");
-        return nullptr;
-      }
-      if (Sema::isHandleResult(recvTy, q)) {
-        S.error(node->getLocation(),
-                "'" + Sema::formName(q, recvTy) +
-                    "' is not Cloneable yet: a result stored in that form "
-                    "does not " +
-                    (q.Form == ast::QualForm::Mutex ? "make its value a cell"
-                                                    : "freeze its value"));
         return nullptr;
       }
       node->setCloneIsCopy(true);
@@ -4629,9 +4619,10 @@ Sema::ExprChecker::visitArrayLiteralExpr(ast::ArrayLiteralExpr *node) {
     return nullptr;
   }
   // The elements' form (#368): `[s, t]` of `shared` references is an
-  // array of them, which a unique temporary joins as a variable would.
+  // array of them, which a unique temporary joins as a variable would; so
+  // is one of results whose value is such a reference (#494).
   ast::Qualifier elemQual;
-  if (ast::isRefType(elemTy))
+  if (ast::isRefType(elemTy) || ast::resultReference(elemTy))
     for (ast::Expr *e : node->getElements()) {
       const ast::Qualifier q = S.qualifierOf(e);
       if (q.Form != ast::QualForm::Shared || q == elemQual)
@@ -5031,12 +5022,14 @@ Sema::ExprChecker::visitTupleLiteralExpr(ast::TupleLiteralExpr *node) {
     }
     // The tuple owns its elements: a move-only one moves in (#369), and
     // each converts into its element's form (#368), the slot's or, with
-    // none, its own `shared` one (`(1, s)` is an `(int, shared Node)`).
+    // none, its own `shared` one (`(1, s)` is an `(int, shared Node)`), a
+    // result's value's too (#494).
     ast::Qualifier q;
     if (expectedTT)
       q = expectedTT->getElemQual(i);
     else if (const ast::Qualifier own = S.qualifierOf(elem);
-             own.Form == ast::QualForm::Shared && ast::isRefType(ty))
+             own.Form == ast::QualForm::Shared &&
+             (ast::isRefType(ty) || ast::resultReference(ty)))
       q = own;
     if (!S.checkQualifiedFlow(q, elem, "an element of the tuple",
                               elem->getLocation(), /*implicitMove=*/false,
@@ -5201,11 +5194,15 @@ bool Sema::visitDestructureStmt(ast::DestructureStmt *node) {
     return bindTargetsAfterError();
   // Element @p i's form (#368) into a target held as @p want: as it is,
   // or a unique reference into a `shared` one (the tuple is a temporary or
-  // moved, under the copy rule); else the error, and false.
+  // moved, under the copy rule); else the error, and false.  A result whose
+  // value is a reference is held in that reference's form, and named as it
+  // (ast::resultReference, #494).
   auto elementFlows = [&](size_t i, ast::Qualifier want,
                           const std::string &name, ast::SourceLocation loc) {
     const ast::Qualifier have = tt->getElemQual(i);
     ast::Type *elemTy = tt->getElementType(i);
+    if (ast::Type *held = ast::resultReference(elemTy))
+      elemTy = held;
     if (have == want || !ast::isRefType(elemTy) ||
         (have.isUnique() && (want.Form == ast::QualForm::Unique ||
                              want.Form == ast::QualForm::Shared)))

@@ -1690,6 +1690,20 @@ private:
   /// @p dstTy at @p dst.  With @p errorsOnly the success is never there.
   void emitWiden(const Val &src, ast::Type *srcTy, ast::Type *dstTy,
                  const Val &dst, bool errorsOnly = false);
+  /// Whether @p e is a result (or an optional of one) whose unique value
+  /// Sema made a cell or a frozen object where it is stored
+  /// (Sema::materializeFlow), and is not being made so already.
+  bool makesResult(const ast::Expr *e) const;
+  /// The type of what @p e writes in memory, where makesResult(@p e): its
+  /// conversion's, its optional's or its own.
+  ast::Type *madeResultType(ast::Expr *e);
+  /// Make the value of the result of type @p ty at @p addr, which owns it,
+  /// what @p form says, through optionals and nested results: a cell
+  /// (`mutex`) or a frozen object (`atomic shared`).  A None or an error
+  /// stays as it is.
+  void emitResultMade(const Val &addr, ast::Type *ty, ast::QualForm form);
+  /// The expression whose result makesResult is making now.
+  const ast::Expr *MadeResult = nullptr;
   /// @p v as a temporary the caller may move out of: a temporary as it is,
   /// a place copied (its references retained).
   Val ownedTemporary(const MemValue &v, ast::Type *ty, const std::string &name);
@@ -1697,6 +1711,11 @@ private:
   /// the `raise` being lowered hands on (its last use): its bytes leave
   /// it, and its teardown finds zeros.
   bool leavesAtTail(const ast::Expr *e);
+  /// Whether @p e leaves at the tail (leavesAtTail) into the result being
+  /// made a cell or a frozen object (MadeResult): that result itself, a
+  /// branch of its conditional, or the value an optional or a result wraps
+  /// there.  Its bytes leave it, so the cell or the freeze has one owner.
+  bool leavesIntoMade(const ast::Expr *e);
   /// The storage a `return`, a `raise` or a failing `try` writes the
   /// function's result to: the caller's slot, or in a task a new heap block.
   Val resultDestination();
