@@ -806,21 +806,20 @@ impl Denied {
   view fn retry() -> bool { return False; }
 }
 
-fn open(path: Str) -> int ! NotFound {
+fn open(path: Str) -> int ! NotFound | Denied {
+  if path == "/root" { raise Denied(move path, 13); }
   raise NotFound(move path, 2);
-}
-
-fn guard(path: Str) -> int ! Denied {
-  raise Denied(move path, 13);
 }
 
 fn main() -> int {
   match open("/tmp/x") {
     n: int { io::println(Str(n)); }
     ! e: NotFound { io::println("not found: " + e.message()); }
+    ! d: Denied { io::println("denied: " + Str(d.retry())); }
   }
-  match guard("/root") {
+  match open("/root") {
     n: int { io::println(Str(n)); }
+    ! e: NotFound { io::println("not found: " + e.message()); }
     ! d: Denied { io::println(d.message() + ", retry: " + Str(d.retry())); }
   }
   return 0;

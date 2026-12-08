@@ -3072,6 +3072,70 @@ fn main() -> int { return make(); }
       << imported.Diagnostics;
 }
 
+// An error of a result, or of a set value, is sent as its class, and so
+// is each class derived from it: the first declared that cannot cross is
+// named as derived from the error, whatever order the members are written
+// in and whatever classes lie between.
+TEST(Concurrency, TheFirstDeclaredClassDerivedFromAnErrorIsNamed) {
+  const std::string errors = R"(class In { v: int; }
+class A is Raisable;
+impl A { view fn message() -> Str { return "a"; } }
+class B is Raisable;
+impl B { view fn message() -> Str { return "b"; } }
+class Cc is Raisable;
+impl Cc { view fn message() -> Str { return "c"; } }
+)";
+  const std::string zed = "field 'z' is 'shared In': a 'shared' reference is "
+                          "aliased on its own thread (of class 'Zed', derived "
+                          "from 'B')";
+  for (const std::string set : {"A | B", "B | A"}) {
+    std::string src = errors;
+    src += "class Zed extn B { z: shared In; }\n"
+           "class Beta extn B { b: shared In; }\n"
+           "async fn f(n: int) -> int ! ";
+    src += set;
+    src += " {\n  if n > 0 { raise A(); }\n  return 1;\n}\n"
+           "fn main() -> int { return 0; }\n";
+    auto r = semaCheck(src);
+    expectErrors(r, {(":10:1: error: the result of 'async fn' 'f' (an 'int ! "
+                      "A | B') cannot cross to the task's awaiter: " +
+                      zed + "\n")
+                         .c_str()});
+  }
+  auto deep = semaCheck(errors + R"(class C1 extn B { m: int; }
+class C2 extn C1 { a: shared In; }
+fn need<T is Sendable>(x: T) -> int { return 1; }
+fn g(n: int) -> int ! A | B {
+  if n > 0 { raise A(); }
+  return 1;
+}
+fn main() -> int { return need(g(1)); }
+)");
+  expectErrors(deep, {":15:27: error: 'int ! A | B' does not implement trait "
+                      "'Sendable', which 'need' requires of 'T': field 'a' is "
+                      "'shared In': a 'shared' reference is aliased on its "
+                      "own thread (of class 'C2', derived from 'B')\n"});
+  auto left = semaCheck(errors + R"(class Zed extn B { z: shared In; }
+class Beta extn B { b: shared In; }
+fn need<T is Sendable>(x: T) -> int { return 1; }
+fn g(n: int) -> int ! A | B | Cc {
+  if n > 0 { raise A(); }
+  return 1;
+}
+fn main() -> int {
+  match g(1) {
+    v: int { return v; }
+    ! a: A { return 2; }
+    e: _ { return need(move e); }
+  }
+}
+)");
+  expectErrors(left, {(":19:19: error: 'B | Cc' does not implement trait "
+                       "'Sendable', which 'need' requires of 'T': " +
+                       zed + "\n")
+                          .c_str()});
+}
+
 TEST(Concurrency, AnAtomicPlaceThroughSeveralFieldsIsItsHandle) {
   auto r = semaCheck(R"(class P { a: atomic int[2]; n: atomic int; }
 class Q { p: P; }

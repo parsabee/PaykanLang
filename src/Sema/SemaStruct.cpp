@@ -96,7 +96,11 @@ void heldStructNames(const ast::Type *ty, const StringSet &structs,
     held(ot->getInnerType());
   } else if (const auto *rt = ast::dyn_cast<ast::FallibleType>(ty)) {
     held(rt->getSuccessType());
-    held(rt->getErrorType());
+    for (const ast::Type *e : rt->getErrorTypes())
+      held(e);
+  } else if (const auto *es = ast::dyn_cast<ast::ErrorSetType>(ty)) {
+    for (const ast::Type *m : es->getMembers())
+      held(m);
   }
 }
 
@@ -490,12 +494,20 @@ bool Sema::holdsStruct(const ast::Type *ty, const ast::StructType *target,
   // An optional struct or tuple holds its value in place.
   if (const auto *ot = ast::dyn_cast<ast::OptionalType>(ty))
     return holdsStruct(ot->getInnerType(), target, seen);
-  // A result holds its success and its error in place.
-  if (const auto *ft = ast::dyn_cast<ast::FallibleType>(ty)) {
+  // A result holds its success and its errors in place, a set value its
+  // members.
+  if (ast::isa<ast::FallibleType>(ty) || ast::isa<ast::ErrorSetType>(ty)) {
     if (!seen.insert(ty).second)
       return false; // looked into by another path
-    return holdsStruct(ft->getSuccessType(), target, seen) ||
-           holdsStruct(ft->getErrorType(), target, seen);
+    const auto *ft = ast::dyn_cast<ast::FallibleType>(ty);
+    if (ft && holdsStruct(ft->getSuccessType(), target, seen))
+      return true;
+    for (const ast::Type *m :
+         ft ? ft->getErrorTypes()
+            : ast::cast<ast::ErrorSetType>(ty)->getMembers())
+      if (holdsStruct(m, target, seen))
+        return true;
+    return false;
   }
   // An enum holds its variants' fields (those resolved so far: an
   // instantiation of a generic enum is populated as it is made).
@@ -1093,18 +1105,23 @@ ValueLayout valueLayout(const ast::Type *ty) {
       }
     return {alignUp(l.Size, l.Align), l.Align};
   }
-  // A result: its carrier, a tagged union whose variant 0 is the success
-  // (none for `! E`) and variant 1 the error, each a one-field payload
-  // (docs/language/20-errors.md).
-  if (const auto *ft = ast::dyn_cast<ast::FallibleType>(ty)) {
+  // A result or a set value: its carrier, a tagged union whose variant 0
+  // is the success (none for `! E` and a set value) and variant i the i-th
+  // member, each a one-field payload (docs/language/20-errors.md).
+  if (ast::isa<ast::FallibleType>(ty) || ast::isa<ast::ErrorSetType>(ty)) {
     ValueLayout l{8, 8};
     auto add = [&](const ast::Type *part) {
       const ValueLayout el = valueLayout(part);
       l.Size = alignUp(l.Size, el.Align) + el.Size;
       l.Align = std::max(l.Align, el.Align);
     };
-    add(ft->getSuccessType());
-    add(ft->getErrorType());
+    const auto *ft = ast::dyn_cast<ast::FallibleType>(ty);
+    if (ft)
+      add(ft->getSuccessType());
+    for (const ast::Type *m :
+         ft ? ft->getErrorTypes()
+            : ast::cast<ast::ErrorSetType>(ty)->getMembers())
+      add(m);
     return {alignUp(l.Size, l.Align), l.Align};
   }
   return {8, 8}; // a reference or an enum

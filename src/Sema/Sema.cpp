@@ -296,11 +296,12 @@ bool Sema::isAssignable(ast::Type *dst, ast::Type *src) const {
   if (dst == src)
     return true;
 
-  // A result (docs/language/20-errors.md, "Conversions").
-  if (ast::isa<ast::FallibleType>(dst))
+  // A result or a set value (docs/language/20-errors.md, "Conversions").
+  if (ast::isa<ast::FallibleType>(dst) || ast::isa<ast::ErrorSetType>(dst))
     return resultAssignable(dst, src);
   // Nothing else takes one: a result is unwrapped by `try` or `match`.
-  if (ast::isa<ast::FallibleType>(src) && !ast::isa<ast::OptionalType>(dst))
+  if ((ast::isa<ast::FallibleType>(src) || ast::isa<ast::ErrorSetType>(src)) &&
+      !ast::isa<ast::OptionalType>(dst))
     return false;
 
   // A slice takes a fixed-size array of exactly its element type, of any
@@ -334,15 +335,16 @@ bool Sema::isAssignable(ast::Type *dst, ast::Type *src) const {
   //   (or, for `float?`, an `int` after promotion) widens to a present
   //   value, but an `S?` only converts to `T?` when the representation is
   //   the same: `int?` -> `float?` would have to convert and is rejected.
-  //   So is the optional of a result: converting into one rebuilds its
-  //   carrier, which only a present value's conversion does
-  //   (checkAssignable), so `S?` -> `T?` needs one of the same type.
+  //   So is the optional of a result or of a set value: converting into
+  //   one rebuilds its carrier, which only a present value's conversion
+  //   does (checkAssignable), so `S?` -> `T?` needs one of the same set.
   if (auto *dstOT = ast::dyn_cast<ast::OptionalType>(dst)) {
     ast::Type *inner = dstOT->getInnerType();
     if (ast::isa<ast::BuiltinType>(inner))
       if (auto *srcOT = ast::dyn_cast<ast::OptionalType>(src))
         return srcOT->getInnerType() == inner;
-    if (ast::isa<ast::FallibleType>(inner))
+    if (ast::isa<ast::FallibleType>(inner) ||
+        ast::isa<ast::ErrorSetType>(inner))
       if (auto *srcOT = ast::dyn_cast<ast::OptionalType>(src)) {
         ast::Type *from = srcOT->getInnerType();
         return from == inner ||
@@ -424,9 +426,10 @@ bool Sema::isAssignable(ast::Type *dst, ast::Type *src) const {
 bool Sema::checkAssignable(ast::Type *dst, ast::Type *srcTy, ast::Expr *src) {
   // A value into a result is its success (docs/language/20-errors.md,
   // "Conversions"): checked as into the success type, `None` and literals
-  // included.  A result converts by isAssignable.
+  // included.  A result or a set value converts by isAssignable.
   if (auto *df = dst ? ast::dyn_cast<ast::FallibleType>(dst) : nullptr;
       df && srcTy && !ast::isa<ast::FallibleType>(srcTy) &&
+      !ast::isa<ast::ErrorSetType>(srcTy) &&
       df->getSuccessType() != Ctx.getVoidTy()) {
     const bool ok = checkAssignable(df->getSuccessType(), srcTy, src);
     // The lowering makes the result's success of the value.
@@ -508,16 +511,21 @@ bool Sema::checkAssignable(ast::Type *dst, ast::Type *srcTy, ast::Expr *src) {
   if (src &&
       (ast::wrapsInOptional(dst, srcTy) || ast::dyn_cast<ast::SliceType>(dst)))
     src->setCoercedType(dst);
-  // A result widened: the lowering rebuilds the destination's carrier from
-  // the value.
+  // A result widened, an error into a set value, a set value into a larger
+  // one: the lowering rebuilds the destination's carrier from the value.
   if (src)
-    src->setResultCoercion(
-        dst && ast::isa<ast::FallibleType>(dst) && dst != srcTy ? dst
-                                                                : nullptr);
-  // Into the optional of one (`(int ! E)?` of a value): the present value
+    src->setResultCoercion(dst &&
+                                   (ast::isa<ast::FallibleType>(dst) ||
+                                    ast::isa<ast::ErrorSetType>(dst)) &&
+                                   dst != srcTy
+                               ? dst
+                               : nullptr);
+  // Into the optional of one (`(int ! A | B)?` of an error): the present value
   // is the converted one.
   if (auto *ot = dst ? ast::dyn_cast<ast::OptionalType>(dst) : nullptr;
-      src && ot && ast::isa<ast::FallibleType>(ot->getInnerType()) &&
+      src && ot &&
+      (ast::isa<ast::FallibleType>(ot->getInnerType()) ||
+       ast::isa<ast::ErrorSetType>(ot->getInnerType())) &&
       srcTy != dst && srcTy != ot->getInnerType() &&
       !ast::isa<ast::OptionalType>(srcTy)) {
     src->setCoercedType(dst);
@@ -609,18 +617,20 @@ ast::Type *Sema::adoptLiteralElements(ast::Type *dst, ast::Type *srcTy,
     ast::Type *t = e->getResolvedType();
     if (!t)
       return t;
-    // A value or a result converted into a result slot
-    // (docs/language/20-errors.md, "Conversions"), `None` into a `T? ! E`
-    // too.
-    if (ast::isa<ast::FallibleType>(d) && t != d &&
-        (isAssignable(d, t) || t == Ctx.getNoneTy()) &&
+    // A value, an error or a result converted into a result or a set
+    // value slot (docs/language/20-errors.md, "Conversions"), `None` into
+    // a `T? ! E` too.
+    if ((ast::isa<ast::FallibleType>(d) || ast::isa<ast::ErrorSetType>(d)) &&
+        t != d && (isAssignable(d, t) || t == Ctx.getNoneTy()) &&
         checkAssignable(d, t, e))
       return d;
-    // A value into the optional of one (`True` into `(bool ! E)?`): its
-    // present value, converted, as in checkAssignable.
+    // A value or an error into the optional of one (`True` into `(bool !
+    // E)?`): its present value, converted, as in checkAssignable.
     if (auto *od = ast::dyn_cast<ast::OptionalType>(d);
-        od && ast::isa<ast::FallibleType>(od->getInnerType()) && t != d &&
-        t != Ctx.getNoneTy() && !ast::isa<ast::OptionalType>(t) &&
+        od &&
+        (ast::isa<ast::FallibleType>(od->getInnerType()) ||
+         ast::isa<ast::ErrorSetType>(od->getInnerType())) &&
+        t != d && t != Ctx.getNoneTy() && !ast::isa<ast::OptionalType>(t) &&
         isAssignable(d, t) && checkAssignable(d, t, e))
       return d;
     if (t == Ctx.getNoneTy()) {
@@ -849,8 +859,8 @@ static int64_t elementAlign(const ast::Type *ty) {
 }
 
 int64_t Sema::fixedElementBytes(const ast::Type *ty) {
-  // A tagged union, a result's carrier too: its tag, then its variants'
-  // fields in place.
+  // A tagged union, a result's or a set value's carrier too: its tag, then
+  // its variants' fields in place.
   if (ast::isTaggedUnion(ty))
     return valueSize(ty);
   if (ast::isa<ast::EnumType>(ty))
@@ -1109,8 +1119,8 @@ ast::Type *Sema::resolveType(ast::Type *ty, ast::SourceLocation loc,
     return resolveAtomicAnnotation(at, loc, context, flags);
   if (ast::isa<ast::TaskType>(ty))
     return ty; // canonical already: never written by a program
-  // A result (docs/language/20-errors.md).
-  if (ast::isa<ast::FallibleType>(ty))
+  // A result or a set value (docs/language/20-errors.md).
+  if (ast::isa<ast::FallibleType>(ty) || ast::isa<ast::ErrorSetType>(ty))
     return resolveResultAnnotation(ty, loc, context);
   // A parameter's slice, resolved already.
   if (ast::isa<ast::SliceType>(ty))
@@ -1439,15 +1449,17 @@ ast::Type *Sema::resolveSliceAnnotation(ast::ArrayType *at,
       msg += " cannot be an array yet";
     } else if (flags.Fixed) {
       // Here a fixed-size array would do.
-      // (A function type or a result takes its suffix in parentheses, as
-      // typeName writes them.)
+      // (A function type, a result or a set value takes its suffix in
+      // parentheses, as typeName writes them.)
       const ast::Type *et = at->getElementType();
       const std::string elem = typeName(at->getElementType());
-      msg += ", and an array has a length ('" +
-             (ast::isa<ast::FunctionType>(et) || ast::isa<ast::FallibleType>(et)
-                  ? "(" + elem + ")"
-                  : elem) +
-             "[3]')";
+      msg +=
+          ", and an array has a length ('" +
+          (ast::isa<ast::FunctionType>(et) || ast::isa<ast::FallibleType>(et) ||
+                   ast::isa<ast::ErrorSetType>(et)
+               ? "(" + elem + ")"
+               : elem) +
+          "[3]')";
     }
     error(loc, msg);
     return nullptr;
@@ -1868,8 +1880,8 @@ bool Sema::bindArmName(ast::MatchArm *arm, const ast::Expr *subject,
   // The binding holds its subject's form (#368: on a `shared Obj`, `p:
   // Node` binds a `shared Node`), which a qualifier written on the arm must
   // be; a borrow's arm takes none written, but a type argument's.
-  // A result's arm that binds its error holds it unique, whatever the
-  // success's form: an error type takes no qualifier.
+  // A result's or a set value's arm that binds errors holds them unique,
+  // whatever the success's form: a set member takes no qualifier.
   const ast::Type *taggedTy =
       const_cast<ast::Expr *>(subject)->getResolvedType();
   if (const auto *qt =
@@ -1880,8 +1892,10 @@ bool Sema::bindArmName(ast::MatchArm *arm, const ast::Expr *subject,
   // (An error of the value's type, `! e: Status` on a `Status ! Status`, is
   // known by its side: checkResultMatch sets it.)
   const bool bindsError =
-      taggedFt && (arm->takesError() || (bindTy != taggedFt->getSuccessType() &&
-                                         !ast::isa<ast::FallibleType>(bindTy)));
+      (taggedFt &&
+       (arm->takesError() || (bindTy != taggedFt->getSuccessType() &&
+                              !ast::isa<ast::FallibleType>(bindTy)))) ||
+      (taggedTy && ast::isa<ast::ErrorSetType>(taggedTy));
   const ast::Qualifier form =
       bindsError ? ast::Qualifier{} : qualifierOf(subject);
   if (!written.isUnique() && arm->getMode() != ast::ParamMode::Value &&
@@ -1943,9 +1957,10 @@ bool Sema::bindArmName(ast::MatchArm *arm, const ast::Expr *subject,
     // local is for what it names, a call's `inout` result too; a T written
     // through it fits there.
     const std::string what = "'inout' arm '" + name + "'";
-    // A result's arm goes back as its case, whatever it binds; an
-    // optional's primitive or enum cannot yet.
-    const bool tagged = taggedFt != nullptr;
+    // A result's (or an error set value's) arm goes back as its case,
+    // whatever it binds; an optional's primitive or enum cannot yet.
+    const bool tagged =
+        taggedFt || (taggedTy && ast::isa<ast::ErrorSetType>(taggedTy));
     if (!ast::isa<ast::Identifier>(subject) &&
         !ast::isa<ast::MemberAccessExpr>(subject) &&
         !ast::isa<ast::SubscriptExpr>(subject) && !isInoutResult(subject))
@@ -3256,14 +3271,14 @@ ast::Type *Sema::ExprChecker::visitBinaryExpr(ast::BinaryExpr *node) {
       return {};
     return " (convert the '" + typeName(other) + "' with 'Str(...)')";
   };
-  // A result compares only with one of its own type.
+  // A result or a set value compares only with one of its own type.
   if (ast::Type *t = nullptr; S.resultEquality(node, lhsTy, rhsTy, t))
     return t;
   if (!lhsTy->hasBinaryOp(node->getOpcode(), rhsTy)) {
     const bool bitwise = node->getOpcode() == ast::BinaryOpcode::BitAnd ||
                          node->getOpcode() == ast::BinaryOpcode::BitOr ||
                          node->getOpcode() == ast::BinaryOpcode::BitXor;
-    // Two results of one type have `==` and `!=` alone.
+    // Two results or set values of one type have `==` and `!=` alone.
     const ast::BinaryOpcode op = node->getOpcode();
     const bool ordering =
         lhsTy == rhsTy &&
@@ -3273,6 +3288,9 @@ ast::Type *Sema::ExprChecker::visitBinaryExpr(ast::BinaryExpr *node) {
     if (ordering && ast::isa<ast::FallibleType>(lhsTy))
       orderHint = " (a result has no order, only '==' and '!='; take its "
                   "value with 'match' to order it)";
+    else if (ordering && ast::isa<ast::ErrorSetType>(lhsTy))
+      orderHint = " (a set value has no order, only '==' and '!='; take its "
+                  "member with 'match' to order it)";
     S.error(node->getLocation(),
             "operator '" + std::string(node->getOpcodeStr()) +
                 "' is not defined for types '" + typeName(lhsTy) + "' and '" +
@@ -4109,7 +4127,7 @@ ast::Type *Sema::ExprChecker::checkMethodCall(ast::MethodCallExpr *node) {
     node->setResolvedType(builtinResult);
     return builtinResult;
   }
-  // A result's methods (docs/language/20-errors.md).
+  // A result's or a set value's methods (docs/language/20-errors.md).
   if (ast::Type *out = nullptr; S.resultMethodCall(node, recvTy, out))
     return out;
   if (!ct && !st) {
@@ -4909,7 +4927,7 @@ ast::Type *Sema::ExprChecker::visitTernaryExpr(ast::TernaryExpr *node) {
     return joined;
   }
 
-  // A result takes the other arm when it converts into it.
+  // A result or a set value takes the other arm when it converts into it.
   if (ast::Type *joined = S.joinResultArms(trueTy, falseTy)) {
     // The other arm converts into it (the lowering builds the carrier).
     for (ast::Expr *arm : {node->getTrueExpr(), node->getFalseExpr()})
@@ -5848,8 +5866,7 @@ bool Sema::visitTranslationUnit(ast::TranslationUnit *node) {
     if (auto *et = Ctx.lookupEnumType(ed->getName());
         et && !noteEnumTraits(ed, et, {}))
       ok = false;
-  // What implements Raisable is known: the results' error types are
-  // checked.
+  // What implements Raisable is known: the error sets' members are checked.
   if (!checkPendingRaisables())
     ok = false;
   if (!checkBoundDecls(node))
@@ -6378,10 +6395,10 @@ bool Sema::visitReturnStmt(ast::ReturnStmt *node) {
         !CurrentReturnType ||
         checkAssignable(CurrentReturnType, valTy, node->getReturnValue());
     ImplicitMoveSource = savedImplicit;
-    // A result whose error type does not go into the function's (rule 1),
-    // or an error, which leaves only by `raise`.
+    // A result whose set is larger than the function's (rule 1), or one of
+    // its errors, which leaves only by `raise`.
     if (!assignable &&
-        (reportReturnedResult(node, valTy) || reportReturnedError(node, valTy)))
+        (reportReturnedSet(node, valTy) || reportReturnedError(node, valTy)))
       return false;
     if (!assignable) {
       if (!diagnoseOptionalNarrowing(node->getLocation(), CurrentReturnType,
@@ -6874,9 +6891,23 @@ bool detail::matchIsExhaustive(ast::MatchStmt *ms) {
   if (hasWildcard)
     return true;
   // A `match` on a result handles every case (Sema reports one that does
-  // not).
+  // not); one on a set value, every member, or the arms above a `_`.
   if (subjTy && ast::isa<ast::FallibleType>(subjTy))
     return true;
+  if (auto *st = subjTy ? ast::dyn_cast<ast::ErrorSetType>(subjTy) : nullptr) {
+    std::vector<ast::Type *> left = st->getMembers();
+    for (ast::MatchArm *arm : ms->getArms())
+      if (!arm->isWildcard() && !arm->isLiteral()) {
+        if (auto *named = arm->getArmType() ? ast::dyn_cast<ast::ErrorSetType>(
+                                                  arm->getArmType())
+                                            : nullptr)
+          for (ast::Type *m : named->getMembers())
+            std::erase(left, m);
+        else
+          std::erase(left, arm->getArmType());
+      }
+    return left.empty();
+  }
   // A wildcard-less match is exhaustive iff its arms cover the whole value
   // domain of the subject: every variant of an enum subject, both True and
   // False literals for a bool subject, or — for an optional subject — the
@@ -8315,7 +8346,8 @@ bool Sema::visitMatchStmt(ast::MatchStmt *node) {
   MatchMovesGuard matchMoves(*this, node);
 
   // A `!` arm takes an error of a result, where an arm can take the value
-  // or an error.  On any other subject no arm is marked.
+  // or an error.  On any other subject, an error set's value included
+  // (every arm on it names an error), no arm is marked.
   if (!ast::isa<ast::FallibleType>(subjectTy)) {
     bool unmarked = true;
     for (const ast::MatchArm *arm : node->getArms())
@@ -8328,16 +8360,18 @@ bool Sema::visitMatchStmt(ast::MatchStmt *node) {
     if (!unmarked)
       return false;
   }
-  // Result mode (docs/language/20-errors.md): a result.
-  if (ast::isa<ast::FallibleType>(subjectTy))
+  // Result mode (docs/language/20-errors.md): a result or a set value.
+  if (ast::isa<ast::FallibleType>(subjectTy) ||
+      ast::isa<ast::ErrorSetType>(subjectTy))
     return checkResultMatch(node, subjectTy);
-  // `e: _` binds what the arms above leave of a result; any other mode
-  // names its cases.
+  // `e: _` binds what the arms above leave of a result or a set; any other
+  // mode names its cases.
   for (const ast::MatchArm *arm : node->getArms())
     if (arm->isWildcard() && arm->hasBinding()) {
       error(arm->getLocation(),
             "'" + arm->getBinding() +
-                ": _' binds what the arms above leave of a result; on " +
+                ": _' binds what the arms above leave of a result or an error "
+                "set; on " +
                 (std::string_view("aeiouAEIOU")
                              .find(typeName(subjectTy).front()) !=
                          std::string_view::npos
@@ -8619,7 +8653,8 @@ bool Sema::checkOptionalMatch(ast::MatchStmt *node,
                  ast::isa<ast::FunctionType>(inner) ||
                  ast::isa<ast::EnumType>(inner) ||
                  ast::isa<ast::TupleType>(inner) ||
-                 ast::isa<ast::FallibleType>(inner)) {
+                 ast::isa<ast::FallibleType>(inner) ||
+                 ast::isa<ast::ErrorSetType>(inner)) {
         // `int?`: the `int` arm unwraps the present value, a plain `int`;
         // likewise the function type of a `((int) -> int)?`, the enum of a
         // `Suit?`, the tuple or the struct of a `(int, Str)?` / `P?`, and

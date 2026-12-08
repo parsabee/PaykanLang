@@ -6305,6 +6305,102 @@ fn main() -> int {
   fs::remove_all(p.Dir);
 }
 
+// The same with results of several errors as the type arguments: an
+// `int ! A | B` (spelt `int ! B | A` too), the set value `A | B` an `e: _`
+// holds, and the one error `B` another `e: _` holds.  The module makes each
+// instance, and another module and the program make it again.
+TEST(Pkm, AGenericNativesInstancesOfSeveralErrorsAreEachModulesOwn) {
+  REQUIRE_BACKEND();
+  EveryPathProject p;
+  p.Dir = fs::temp_directory_path() /
+          ("pkm_native_error_instances_" + std::to_string(getpid()));
+  fs::remove_all(p.Dir);
+  writeFile(p.Dir / "lib" / "natives.pkn",
+            R"(native fn copyOf<T>(x: view T) -> T = "PaykanType_copy";
+native fn exchange<T>(a: inout T, b: inout T) = "Paykan_mem_swap";
+class A is Raisable { n: int; }
+impl A { fn __init__(n: int) { self.n = n; } }
+impl Raisable for A { view fn message() -> Str { return "A" + Str(self.n); } }
+class B is Raisable { s: Str; }
+impl B { fn __init__(s: Str) { self.s = move s; } }
+impl Raisable for B { view fn message() -> Str { return "B" + self.s; } }
+fn pick(k: int) -> int ! A | B {
+  if k == 0 { raise A(1); }
+  if k == 1 { raise B("x"); }
+  return k;
+}
+fn kept(k: int) -> int ! B | A { return copyOf(pick(k)); }
+fn swapped(k: int) -> int ! A | B {
+  x = pick(k);
+  y = pick(9);
+  exchange(x, y);
+  return y;
+}
+fn left(k: int) -> Str {
+  match pick(k) {
+    v: int { return Str(v); }
+    e: _ { return copyOf(e).message(); }
+  }
+}
+)");
+  writeFile(p.Dir / "lib" / "other.pkn",
+            R"(import lib::natives as n;
+fn show(r: int ! n::B | n::A) -> Str {
+  match r {
+    v: int { return Str(v); }
+    ! e: n::A { return e.message(); }
+    ! e: n::B { return e.message(); }
+  }
+}
+fn again(k: int) -> Str {
+  x = n::pick(k);
+  y = n::pick(5);
+  n::exchange(x, y);
+  return show(n::copyOf(x)) + show(move y);
+}
+fn left(k: int) -> Str {
+  match n::pick(k) {
+    v: int { return Str(v); }
+    ! n::A { return "a"; }
+    e: _ { return n::copyOf(e).message(); }
+  }
+}
+)");
+  writeFile(p.Dir / "ok.pkn",
+            R"(import ::io;
+import lib::natives as n;
+import lib::other as o;
+fn main() -> int {
+  io::println(o::show(n::kept(1)) + " " + o::show(n::swapped(0)) + " " + n::left(0) + n::left(1) + n::left(7) + " " + o::again(0) + " " + o::left(0) + o::left(1) + o::left(3));
+  d = n::copyOf<int ! n::B | n::A>(n::pick(0));
+  x = n::pick(4);
+  y = n::pick(1);
+  n::exchange(x, y);
+  io::println(o::show(move d) + " " + o::show(move x) + " " + o::show(move y));
+  match n::pick(1) {
+    v: int { return v; }
+    e: _ { io::println(n::copyOf(e).message()); }
+  }
+  return 0;
+}
+)");
+  p.Libs = {"natives", "other"};
+  p.Mixed = "natives";
+  p.Ok = "ok.pkn";
+  p.OkOutput = "Bx A1 A1Bx7 5A1 aBx3\nA1 Bx 4\nBx\n";
+  expectOnEveryPath(p);
+  const std::string file = (p.Dir / "pk" / "lib" / "natives.pkm").string();
+  auto check = run(std::string(kPaykan) + " pkm check " + file);
+  EXPECT_EQ(check.out, file + ": usable\n");
+  auto iface = run(std::string(kPaykan) + " pkm dump --section=iface " + file);
+  ASSERT_EQ(iface.exitCode, 0) << iface.out;
+  EXPECT_TRUE(contains(iface.out, "  func pick(int) -> int ! A | B"))
+      << iface.out;
+  EXPECT_FALSE(contains(iface.out, "copyOf<")) << iface.out;
+  EXPECT_FALSE(contains(iface.out, "exchange<")) << iface.out;
+  fs::remove_all(p.Dir);
+}
+
 // Only `::memory`'s `Buffer<T>` holds the runtime's buffer object, and only
 // its `Box<T>` is read through its field: a module built under another
 // name of the standard library's kind (`--module-name=::mybuf`) and found
@@ -6379,28 +6475,25 @@ fn main() -> int {
 }
 
 // Error results across modules (docs/language/20-errors.md): a module
-// exports `fn open() -> int ! FileError`, a class error with subclasses, and
-// a template whose body names it; an importer with an error class of its
-// own extending the module's `try`s and `match`es them, from the source,
-// the cache entry and a prebuilt module file.
+// exports `fn open() -> int ! Denied | NotFound`, a class error and a
+// template whose body raises one; an importer whose own set orders the
+// errors otherwise (its tags differ) `try`s and `match`es them, from the
+// source, the cache entry and a prebuilt module file.
 TEST(Pkm, ErrorResultsAcrossModules) {
   REQUIRE_BACKEND();
   const fs::path dir =
       fs::temp_directory_path() / ("pkm_errors_" + std::to_string(getpid()));
   fs::remove_all(dir);
   writeFile(dir / "files.pkn",
-            "class FileError is Raisable {\n"
-            "  view fn message() -> Str { return \"file error\"; }\n}\n"
-            "class NotFound extn FileError {\n"
-            "  what: Str;\n"
-            "  view fn message() -> Str { return \"not found: \" + "
-            "self.what; }\n}\n"
+            "class NotFound { what: Str; }\n"
             "impl NotFound {\n"
-            "  fn __init__(what: Str) { __super__(); self.what = move what; "
-            "}\n}\n"
-            "class Denied extn FileError {\n"
-            "  view fn message() -> Str { return \"denied\"; }\n}\n"
-            "fn open(k: int) -> int ! FileError {\n"
+            "  view fn message() -> Str { return \"not found: \" + "
+            "self.what; } }\n"
+            "impl Raisable for NotFound;\n"
+            "class Denied;\n"
+            "impl Denied { view fn message() -> Str { return \"denied\"; } }\n"
+            "impl Raisable for Denied;\n"
+            "fn open(k: int) -> int ! NotFound | Denied {\n"
             "  if k == 1 { raise NotFound(\"x\"); }\n"
             "  if k == 2 { raise Denied(); }\n"
             "  return k;\n}\n"
@@ -6408,14 +6501,16 @@ TEST(Pkm, ErrorResultsAcrossModules) {
             "  if k == 1 { raise NotFound(\"n\"); }\n"
             "  return 5;\n}\n"
             "fn check(c: bool) -> ! Denied { if c { raise Denied(); } }\n"
-            "fn first<T>(x: T, k: int) -> T ! FileError {\n"
+            "fn first<T>(x: T, k: int) -> T ! NotFound | Denied {\n"
             "  if k == 1 { raise Denied(); }\n"
             "  return x;\n}\n");
   writeFile(dir / "main.pkn",
             "import ::io;\nimport files;\n"
-            "class Mine extn files::FileError {\n"
-            "  view fn message() -> Str { return \"mine\"; }\n}\n"
-            "fn use(k: int) -> int ! files::FileError {\n"
+            "class Mine;\n"
+            "impl Mine { view fn message() -> Str { return \"mine\"; } }\n"
+            "impl Raisable for Mine;\n"
+            "fn use(k: int) -> int ! files::Denied | Mine | files::NotFound "
+            "{\n"
             "  if k == 9 { raise Mine(); }\n"
             "  return try files::open(k) * 10;\n}\n"
             "fn main() -> int {\n"
@@ -6434,8 +6529,7 @@ TEST(Pkm, ErrorResultsAcrossModules) {
             "io::println(\"checked\"); } }\n"
             "  match files::first(\"s\", 1) {\n"
             "    s: Str { }\n"
-            "    ! e: files::FileError { io::println(\"first \" + "
-            "e.message()); }\n  }\n"
+            "    e: _ { io::println(\"first \" + e.message()); }\n  }\n"
             "  return 0;\n}\n");
   const char *kOutput = "value 0\nnot found: x\nother denied\nmine\nnested 5\n"
                         "checked\nfirst denied\n";
@@ -6453,13 +6547,14 @@ TEST(Pkm, ErrorResultsAcrossModules) {
   runs("", "source");
   const std::string warm = runs("--verbose", "cache");
   EXPECT_TRUE(contains(warm, "module files: cache ")) << warm;
-  // The interface: the signatures with their error types, and the errors'
-  // conformance.
+  // The interface: the signatures with their sets, and the errors'
+  // conformances.
   auto dump = paykan("pkm dump --section=iface .paykan_cache/files.pkm");
   for (const char *line :
-       {"  func open(int) -> int ! FileError",
+       {"  func open(int) -> int ! Denied | NotFound",
         "  func nested(int) -> (int ! Denied) ! NotFound",
-        "  func check(bool) -> ! Denied", "  impl Raisable for FileError"})
+        "  func check(bool) -> ! Denied", "  impl Raisable for Denied",
+        "  impl Raisable for NotFound"})
     EXPECT_TRUE(contains(dump.out, line)) << line << "\n" << dump.out;
   // Prebuilt, its source gone.
   ASSERT_EQ(paykan("--emit-pkm files.pkn").exitCode, 0);
@@ -6467,40 +6562,6 @@ TEST(Pkm, ErrorResultsAcrossModules) {
   fs::remove_all(dir / ".paykan_cache");
   const std::string pre = runs("--verbose", "prebuilt");
   EXPECT_TRUE(contains(pre, "module files: prebuilt files.pkm usable")) << pre;
-  fs::remove_all(dir);
-}
-
-// The base-class advice never names a class private to another module: it
-// passes it for the nearest public one above, or gives none.
-TEST(Pkm, TheAdvisedBaseIsNeverAnotherModulesPrivateClass) {
-  const fs::path dir = fs::temp_directory_path() /
-                       ("pkm_error_base_" + std::to_string(getpid()));
-  fs::remove_all(dir);
-  writeFile(dir / "lib.pkn",
-            "class Root is Raisable { view fn message() -> Str => \"r\"; }\n"
-            "class _Mid extn Root;\n"
-            "class LibA extn _Mid;\nclass LibB extn _Mid;\n"
-            "class _Top is Raisable { view fn message() -> Str => \"t\"; }\n"
-            "class LibC extn _Top;\nclass LibD extn _Top;\n"
-            "fn fb() -> int ! LibB { raise LibB(); }\n"
-            "fn fd() -> int ! LibD { raise LibD(); }\n");
-  writeFile(dir / "main.pkn",
-            "import lib;\n"
-            "fn _f() -> int ! lib::LibA { return try lib::fb(); }\n"
-            "fn _g() -> int ! lib::LibC { return try lib::fd(); }\n"
-            "fn main() -> int { return 0; }\n");
-  auto r = run("cd " + dir.string() + " && " + paykanCmd() +
-               " --check-only --no-module-cache main.pkn");
-  EXPECT_NE(r.exitCode, 0) << r.out;
-  EXPECT_TRUE(contains(r.out, "'_f' does not return it ('-> int ! LibA'): "
-                              "handle it with 'match', or declare a base "
-                              "class of 'LibA' and 'LibB' ('-> int ! Root')"))
-      << r.out;
-  EXPECT_TRUE(contains(r.out, "'_g' does not return it ('-> int ! LibC'): "
-                              "handle it with 'match'\n"))
-      << r.out;
-  EXPECT_FALSE(contains(r.out, "_Mid")) << r.out;
-  EXPECT_FALSE(contains(r.out, "_Top")) << r.out;
   fs::remove_all(dir);
 }
 
