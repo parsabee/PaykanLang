@@ -2893,19 +2893,20 @@ TEST(Lowering, AReplacedValueGoesAfterTheStoreWhereADeinitMayReachIt) {
 TEST(Lowering, AResultIsSetAsideWhenAnyOfItsErrorsMayRunADeinit) {
   // A result's old value is set aside, and let go after the store, when
   // one of its errors runs a `__deinit__`, wherever that error is in the
-  // set; one whose errors run none is let go of first.
+  // set; one whose errors run none is let go of first.  The errors are
+  // objects of final classes: a struct with a `__deinit__` is set aside
+  // whatever holds it, and an object of a class another module may derive
+  // from may run one.  `R` sorts after `P`, so a walk that stopped at a
+  // result's first error would miss it.
   const char *src = R"(
     struct P { n: int; }
     impl P { view fn message() -> Str => "p"; }
     impl Raisable for P;
-    struct Q { n: int; }
+    final class Q { n: int; }
     impl Q { view fn message() -> Str => "q"; }
     impl Raisable for Q;
-    struct R { n: int; }
-    impl R {
-      view fn message() -> Str => "r";
-      fn __deinit__() { }
-    }
+    final class R { n: int; fn __deinit__() { } }
+    impl R { view fn message() -> Str => "r"; }
     impl Raisable for R;
     class H {
       a: int ! P | Q;
