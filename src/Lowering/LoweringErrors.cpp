@@ -645,6 +645,29 @@ Val ModuleLowering::emitResultMatch(ast::MatchStmt *node) {
     }
   }
 
+  // An arm naming a superclass of several members (#471) binds the object
+  // of the case the subject holds, taken as one case's is below.  Sema
+  // refuses such an arm `inout`.
+  auto bindSuperclass = [&](const std::vector<int64_t> &tags,
+                            const std::string &name, ast::Type *bindTy) {
+    pir::LocalId local = B.addLocal(name, Type::Box);
+    pir::Switch *ts = B.openSwitch(B.ptrLoad(addr, Type::I64, "tag"));
+    for (int64_t t : tags) {
+      B.enter(B.addCase(ts, Val::i64(t)));
+      const Val from = B.ptrAdd(
+          addr, Val::i64(variantPayloadOffset(et, static_cast<size_t>(t))),
+          "variant.addr");
+      Val box = B.ptrLoad(from, Type::Box, name);
+      if (holdsUnique(bindTy))
+        B.ptrStore(from, Val::null(Type::Box));
+      else
+        emitRetain(box, /*lend=*/false, bindTy);
+      B.store(local, box);
+      B.leave();
+    }
+    CurrentScope->declare(name, local, bindTy);
+  };
+
   // Each arm's body, once, with its binding.
   pir::Switch *s = B.openSwitch(B.load(chosen, "match.arm"));
   for (size_t k = 0; k < plans.size(); ++k) {
@@ -664,7 +687,10 @@ Val ModuleLowering::emitResultMatch(ast::MatchStmt *node) {
       ScopeGuard armGuard(*this);
       const std::string &name = arm->getBinding();
       ast::Type *bindTy = arm->getBindType();
-      if (p.Tags.size() > 1 && payloadEnum(bindTy)) {
+      if (p.Tags.size() > 1 && ast::isa<ast::ClassType>(bindTy)) {
+        bindSuperclass(p.Tags, name, bindTy);
+        emitArmBody(arm);
+      } else if (p.Tags.size() > 1) {
         // Several cases: a set value, or a narrower result, of the cases
         // the arm takes, their payloads moved out of the match's slot (a
         // Copyable one copied when the subject is held elsewhere).
@@ -714,27 +740,6 @@ Val ModuleLowering::emitResultMatch(ast::MatchStmt *node) {
         if (inout)
           CurrentScope->WriteBacks.push_back(
               {arm, *place, local, subjTy, bindTy, 0, Val(), std::move(back)});
-        emitArmBody(arm);
-      } else if (p.Tags.size() > 1) {
-        // Several members as their superclass (#471): the object of the
-        // case the subject holds, taken as one case's is below.  (Sema
-        // refuses such an arm `inout`.)
-        pir::LocalId local = B.addLocal(name, Type::Box);
-        pir::Switch *ts = B.openSwitch(B.ptrLoad(addr, Type::I64, "tag"));
-        for (int64_t t : p.Tags) {
-          B.enter(B.addCase(ts, Val::i64(t)));
-          const Val from = B.ptrAdd(
-              addr, Val::i64(variantPayloadOffset(et, static_cast<size_t>(t))),
-              "variant.addr");
-          Val box = B.ptrLoad(from, Type::Box, name);
-          if (holdsUnique(bindTy))
-            B.ptrStore(from, Val::null(Type::Box));
-          else
-            emitRetain(box, /*lend=*/false, bindTy);
-          B.store(local, box);
-          B.leave();
-        }
-        CurrentScope->declare(name, local, bindTy);
         emitArmBody(arm);
       } else {
         // One case: its payload's field.
