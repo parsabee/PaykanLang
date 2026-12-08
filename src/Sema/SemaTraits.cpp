@@ -156,9 +156,10 @@ void Sema::registerBuiltinTraits() {
   // Deinitializable (#378): every class, by the `__deinit__` it declares
   // or by none (traitImplOwner).  The method is nothing a bound calls.
   builtin(names::kTraitDeinitializable, nullptr, nullptr, {});
-  // Raisable (docs/language/20-errors.md): what `raise` takes and a
-  // result's error type is.  A class or a struct implements it with an
-  // `impl Raisable for` block (traitImplOwner); nothing by default.
+  // Raisable (docs/language/20-errors.md): what `raise` takes and an error
+  // set holds.  A class or a struct implements it with an `impl Raisable
+  // for` block, an error-set value through its members (traitImplOwner);
+  // nothing by default.
   builtin(names::kTraitRaisable, names::kMethodMessage, Ctx.getStrTy(), {});
   std::vector<ast::Type *> cloneable = values;
   cloneable.push_back(Ctx.getStrTy());
@@ -947,16 +948,18 @@ const ast::Type *Sema::traitImplOwner(ast::Type *ty, const TraitRef &tr) {
         return c;
     return nullptr;
   }
-  // A result (docs/language/20-errors.md) answers as a tagged union: a
-  // ValueType, Copyable and Cloneable by its parts; it is not Raisable,
-  // Showable or Hashable.
-  if (ast::isa<ast::FallibleType>(ty)) {
+  // A result or a set value (docs/language/20-errors.md) answers as a
+  // tagged union: a ValueType, Copyable and Cloneable by its parts; a set
+  // value is Raisable through its members; neither is Showable or Hashable.
+  if (ast::isa<ast::FallibleType>(ty) || ast::isa<ast::ErrorSetType>(ty)) {
     if (isBuiltinTrait(names::kTraitValueType))
       return ty;
     if (isBuiltinTrait(names::kTraitCopyable))
       return isCopyable(ty) ? ty : nullptr;
     if (isBuiltinTrait(names::kTraitCloneable))
       return isCloneable(ty) ? ty : nullptr;
+    if (isBuiltinTrait(names::kTraitRaisable))
+      return ast::isa<ast::ErrorSetType>(ty) ? ty : nullptr;
     return nullptr;
   }
   // A qualified type argument (#368): Copyable and Cloneable by its form
@@ -1011,8 +1014,8 @@ bool Sema::hasText(ast::Type *ty, std::string *why) {
 }
 
 bool Sema::hasText(ast::Type *ty, std::string *why, TextQuery &query) {
-  // A result has none: `try` or `match` it first.
-  if (ast::isa<ast::FallibleType>(ty))
+  // A result or a set value has none: `try` or `match` it first.
+  if (ast::isa<ast::FallibleType>(ty) || ast::isa<ast::ErrorSetType>(ty))
     return false;
   // An optional has its value's text, and "None".
   if (auto *ot = ast::dyn_cast<ast::OptionalType>(ty))
@@ -1247,20 +1250,17 @@ bool Sema::checkTraitImpl(ast::ImplDecl *im, ast::Type *ty) {
       msg += "' of trait '";
       msg += trait;
       msg += "'";
-      // Only the error types differ: another one
-      // (docs/language/20-errors.md, rule 4).
+      // Only the sets differ: a larger one (docs/language/20-errors.md,
+      // rule 4).
       if (auto *rf = ast::dyn_cast<ast::FallibleType>(sig.Ret))
         if (auto *mf = ast::dyn_cast<ast::FallibleType>(m->getReturnType());
             mf && mf->getSuccessType() == rf->getSuccessType())
-          if (ast::Type *want = rf->getErrorType();
-              !errorInto(mf->getErrorType(), want)) {
-            msg += ": an implementation may declare the requirement's error "
-                   "type ('" +
-                   typeName(want) + "'), ";
-            if (ast::isa<ast::ClassType>(want))
-              msg += "a subclass of it, ";
-            msg += "or none, not '" + typeName(mf->getErrorType()) + "'";
-          }
+          if (std::vector<ast::Type *> added =
+                  unfitMembers(mf->getErrorTypes(), rf->getErrorTypes());
+              !added.empty())
+            msg += ": an implementation may leave errors out of the trait's "
+                   "set, not add any (" +
+                   quotedList(added) + ")";
       error(m->getLocation().isValid() ? m->getLocation() : im->getLocation(),
             msg);
       ok = false;
@@ -1277,9 +1277,9 @@ bool Sema::checkTraitImpl(ast::ImplDecl *im, ast::Type *ty) {
 
 bool Sema::sameSignature(const ast::MethodDecl *m, const ast::FuncDecl *req,
                          const RequiredSig &sig) {
-  // An implementation's result may declare the requirement's error type, a
-  // subclass of it, or none (docs/language/20-errors.md, rule 4): its
-  // success is the same, its error type fits.
+  // An implementation's result may leave errors out of the requirement's
+  // set (docs/language/20-errors.md, rule 4): its success is the same, its
+  // set fits (none at all, too).
   auto resultMeets = [&](ast::Type *have, ast::Type *want) {
     if (typesEqual(have, want))
       return true;
@@ -1290,7 +1290,7 @@ bool Sema::sameSignature(const ast::MethodDecl *m, const ast::FuncDecl *req,
       return true;
     auto *hf = ast::dyn_cast<ast::FallibleType>(have);
     return hf && hf->getSuccessType() == wf->getSuccessType() &&
-           errorInto(hf->getErrorType(), wf->getErrorType());
+           unfitMembers(hf->getErrorTypes(), wf->getErrorTypes()).empty();
   };
   bool same = m->isView() == req->isView() &&
               m->isShared() == req->isShared() &&

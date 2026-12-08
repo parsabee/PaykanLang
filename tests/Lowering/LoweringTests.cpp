@@ -5958,27 +5958,25 @@ TEST(Lowering, AReadInUseAcrossAnAwaitIsHeld) {
 
 namespace {
 
-/// An error, a class error and its subclass, and the functions that raise,
-/// `try` and widen them.
+/// Two errors and the functions that raise, `try` and widen them.
 const char *kResults = R"pkn(class A;
 impl A { view fn message() -> Str { return "A"; } }
 impl Raisable for A;
-class Base;
-impl Base { view fn message() -> Str { return "Base"; } }
-impl Raisable for Base;
-class Sub extn Base;
+class B;
+impl B { view fn message() -> Str { return "B"; } }
+impl Raisable for B;
 fn f(c: bool) -> int ! A {
   let s = "held";
   if c { raise A(); }
   return s.len();
 }
-fn g(c: bool) -> int ! A {
+fn g(c: bool) -> int ! A | B {
   let s = "held";
   let n = try f(c);
   return n + s.len();
 }
-fn w() -> int ! Base {
-  let r: int ! Sub = 2;
+fn w() -> int ! A | B {
+  let r: int ! B = 2;
   return r;
 }
 fn h(c: bool) -> ! A {
@@ -6018,13 +6016,13 @@ TEST(Lowering, ATryBranchesOnTheTagAndItsFailureEdgeIsAReturn) {
   ASSERT_NE(failed, std::string::npos) << g;
   const size_t edge = g.find("  if %try.failed.", failed);
   ASSERT_NE(edge, std::string::npos) << g;
-  // The failure edge: A (tag 1 of the callee's `int ! A`) moves to tag 1
-  // of the function's, its payload zeroed in the temporary; the
-  // statement's scope is released; `ret`.
+  // The failure edge: A (tag 1 of `int ! A`) moves to tag 1 of `int ! A |
+  // B`, its payload zeroed in the temporary; the statement's scope is
+  // released; `ret`.
   const size_t end = g.find("\n  }\n", edge);
   const std::string fail = g.substr(edge, end - edge);
   EXPECT_NE(fail.find("switch %widen.tag."), std::string::npos) << fail;
-  EXPECT_NE(fail.find("mem.zero %result.2, 24\n        ptr.store %result.2, "
+  EXPECT_NE(fail.find("mem.zero %result.2, 32\n        ptr.store %result.2, "
                       "1\n"),
             std::string::npos)
       << fail;
@@ -6034,16 +6032,16 @@ TEST(Lowering, ATryBranchesOnTheTagAndItsFailureEdgeIsAReturn) {
   EXPECT_NE(g.find("%try.value.addr.", end), std::string::npos) << g;
 }
 
-TEST(Lowering, AWideningSwitchCopiesEachCase) {
+TEST(Lowering, AWideningSwitchRemapsEachTag) {
   Lowered l = lower(kResults);
   ASSERT_TRUE(l.Ok) << l.Error;
   const std::string w = function(l.Text, "w");
-  // `int ! Sub` into `int ! Base`: the success to variant 0, Sub (tag 1)
-  // to tag 1, at its offset.
+  // `int ! B` into `int ! A | B`: the success to variant 0, B (tag 1) to
+  // tag 2, at its offset.
   EXPECT_NE(w.find("switch %widen.tag."), std::string::npos) << w;
-  EXPECT_EQ(count(w, "      mem.zero %result.1, 24\n"), 2u) << w;
-  EXPECT_NE(w.find("ptr.store %result.1, 1\n"), std::string::npos) << w;
-  EXPECT_NE(w.find("ptr.add %result.1, 16\n"), std::string::npos) << w;
+  EXPECT_EQ(count(w, "      mem.zero %result.1, 32\n"), 2u) << w;
+  EXPECT_NE(w.find("ptr.store %result.1, 2\n"), std::string::npos) << w;
+  EXPECT_NE(w.find("ptr.add %result.1, 24\n"), std::string::npos) << w;
 }
 
 TEST(Lowering, AReturnOfANoValueResultWritesTheSuccess) {

@@ -1282,7 +1282,25 @@ TEST(Module, AModuleIsCheckedAsAProgramIs) {
        "impl Counter { static fn make() -> Counter ! A { return Counter(1); } "
        "}\n"
        "fn g() -> int { let c = Counter::make(); return 0; }\n",
-       "the error type of 'Counter ! A' has unknown class type 'A'"},
+       "the error set of 'Counter ! A' has unknown class type 'A'"},
+      // Several errors of the module's own: the advice names them as the
+      // module writes them, in a declared set and in a match's arms.
+      {"class A is Raisable;\n"
+       "impl A { view fn message() -> Str { return \"a\"; } }\n"
+       "class B is Raisable;\n"
+       "impl B { view fn message() -> Str { return \"b\"; } }\n"
+       "fn f(i: int) -> int ! B | A {\n"
+       "  if i == 0 { raise A(); }\n"
+       "  if i == 1 { raise B(); }\n"
+       "  return i;\n"
+       "}\n"
+       "fn g() -> int { return try f(1); }\n"
+       "fn h() -> int ! B { match f(2) { n: int { return n; } } }\n"
+       "class Sub extn A;\n"
+       "fn k() -> int ! A | Sub { return 1; }\n",
+       "'A' and 'B' from 'f' are not handled, and 'g' does not return them "
+       "('-> int'): handle them with 'match', or declare them ('-> int ! A | "
+       "B')"},
       {"struct S { s: S; }\n",
        "module.pkn:1:1: error: struct 'S' contains itself: a field holds an "
        "'S'"},

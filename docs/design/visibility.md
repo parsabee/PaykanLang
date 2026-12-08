@@ -124,9 +124,9 @@ field, a private method and the members of a private type may name private
 types freely, which is how the standard library's `HashMap<K, V>` holds a
 `_Table<K, V>`, whose buckets are a `mem::Buffer<shared mutable _Entry<K, V>?>`.
 
-A result's error type is part of a signature too ([Errors](../language/20-errors.md)): a
-public function's, field's or method's result `int ! _Bad` would hand the importer an error
-it cannot name, and is rejected as a private success type is.
+An error set is part of a signature too ([Errors](../language/20-errors.md)): a public
+function's, field's or method's result `int ! _Bad` would hand the importer an error it
+cannot name, and is rejected as a private success type is.
 
 ## What the exporter does
 
@@ -147,7 +147,7 @@ reads the underscores.
 | An importer naming a private type | `'m::_T' is private to module 'm'` |
 | A top-level declaration named `__f` | `function '__f': the '__' prefix makes a member private to its class or struct; a module's own function is spelled '_f'` |
 | A public signature naming a private type | `'make' is public but its result names the private type '_Node'; make the function private or the type public` (likewise `parameter 'n'`, `field 'head' of 'List'`, `method 'peek' of 'List'`) |
-| A public signature whose error type names a private type | `'load' is public but its error type names the private type '_Bad'; make the function private or the type public` (likewise `the error type of parameter 'r'`, and for a field or a method) |
+| A public signature whose error set names a private type | `'load' is public but its error set names the private type '_Bad'; make the function private or the type public` (likewise `the error set of parameter 'r'`, and for a field or a method) |
 
 ## Open questions
 

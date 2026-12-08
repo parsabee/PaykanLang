@@ -350,7 +350,12 @@ A message names a type bare when it is the only type of its name the file knows.
 another shares the name, it names the type the way the file would write it, through the
 qualifier the file's import gives its module (`initializer of type 'tree::Node' does not
 match declared type 'graph::Node'`). A type of a module the file does not import is named
-by its module's path (`lib::tree::Node`).
+by its module's path (`lib::tree::Node`). The code a message advises spells another
+module's type through that qualifier, so that it compiles where it is written: `declare
+them ('-> int ! a::Denied | a::NotFound')`. Errors are types like any other, so one result
+may carry two modules' errors of one name, `int ! a::NotFound | b::NotFound`, and a
+`match` tells them apart by the arms `! e: a::NotFound` and `! e: b::NotFound`
+([Errors](20-errors.md)).
 
 The instances of generic types are not per module yet. A file's generic function `Box<T>`
 and `m::Box`, both instantiated as `Box<int>`, are an error for now, reported where the

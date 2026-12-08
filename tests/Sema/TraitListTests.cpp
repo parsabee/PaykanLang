@@ -423,7 +423,7 @@ impl Denied {
   view fn twice() -> int => self.code * 2;
 }
 class Empty;
-fn find(n: int) -> int ! Bad {
+fn find(n: int) -> int ! NotFound | Denied {
   if n == 0 {
     raise NotFound(404);
   }
@@ -479,9 +479,7 @@ class Q { v: int; }
 struct R { v: int; }
 impl R { view fn message() -> Str => "r"; }
 class W is Named { view fn name() -> Str => "w"; }
-fn fq() -> ! Q { }
-fn fr() -> ! R { }
-fn fw() -> ! W { }
+fn fails() -> ! Q | R | W { }
 class Gen<T> { v: T; }
 impl Gen<T> { fn __init__(v: T) { self.v = move v; } }
 class Bad { n: Node; }
@@ -509,23 +507,23 @@ fn main() -> int {
        ":3:17: error: class 'Holder' cannot derive 'clone': its field 'n' "
        "('Node') has no clone: a class is Cloneable only when declared so: "
        "declare it 'class Node is Cloneable'; write the 'clone' instead",
-       ":13:14: error: 'Q' in '! Q' does not implement trait "
+       ":13:17: error: 'Q' in '! Q | R | W' does not implement trait "
        "'Raisable': declare it 'class Q is Raisable', and add 'view fn "
        "message() -> Str' in an 'impl Q' block",
-       ":14:14: error: 'R' in '! R' does not implement trait "
+       ":13:21: error: 'R' in '! Q | R | W' does not implement trait "
        "'Raisable': declare it 'struct R is Raisable'\n",
-       ":15:14: error: 'W' in '! W' does not implement trait "
+       ":13:25: error: 'W' in '! Q | R | W' does not implement trait "
        "'Raisable': add 'Raisable' to W's 'is' list, and add 'view fn "
        "message() -> Str' in an 'impl W' block",
-       ":21:11: error: class 'Node' is not Cloneable: declare it 'class Node "
+       ":19:11: error: class 'Node' is not Cloneable: declare it 'class Node "
        "is Cloneable' to derive its 'clone', or write one",
-       ":22:11: error: class 'Gen<int>' is not Cloneable: declare it 'class "
+       ":20:11: error: class 'Gen<int>' is not Cloneable: declare it 'class "
        "Gen<T> is Cloneable' to derive its 'clone', or write one",
        // Declared so, it could not derive one.
-       ":23:11: error: class 'Bad' is not Cloneable: it cannot derive a "
+       ":21:11: error: class 'Bad' is not Cloneable: it cannot derive a "
        "'clone' (its field 'n' ('Node') has no clone): write one",
        // Its own field is the clone being derived.
-       ":24:11: error: class 'Link' is not Cloneable: declare it 'class Link "
+       ":22:11: error: class 'Link' is not Cloneable: declare it 'class Link "
        "is Cloneable' to derive its 'clone', or write one"});
   EXPECT_EQ(r.Diagnostics.find("impl Cloneable for"), std::string::npos)
       << r.Diagnostics;
@@ -554,9 +552,7 @@ struct R is Raisable { v: int; }
 impl R { view fn message() -> Str => "r"; }
 class W is Named & Raisable { view fn name() -> Str => "w"; }
 impl W { view fn message() -> Str => "w"; }
-fn fq() -> ! Q { }
-fn fr() -> ! R { }
-fn fw() -> ! W { }
+fn fails() -> ! Q | R | W { }
 class Gen<T> is Cloneable { v: T; }
 impl Gen<T> { fn __init__(v: T) { self.v = move v; } }
 class Link is Cloneable { next: Link?; }

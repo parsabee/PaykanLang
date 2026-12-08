@@ -64,8 +64,8 @@ ast::Type *ModuleLowering::memShapeOf(ast::Type *ty) {
   if (ast::isMemOptional(ty))
     return ASTCtx.getTupleType(
         {ASTCtx.getBoolTy(), ast::cast<ast::OptionalType>(ty)->getInnerType()});
-  // A tagged union: its tag, then each variant's fields (a result's
-  // carrier's too).
+  // A tagged union: its tag, then each variant's fields (a result's or a
+  // set value's carrier's).
   if (ast::EnumType *et = payloadEnum(ty))
     return enumCarrier(et);
   return ty;

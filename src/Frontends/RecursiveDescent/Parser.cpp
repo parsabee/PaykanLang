@@ -99,10 +99,10 @@ unsigned typeLevels(const Type *ty) {
   if (auto *f = dyn_cast<FunctionType>(ty))
     return 1 + std::max(deepest(f->getParamTypes()),
                         typeLevels(f->getReturnType()));
-  // A result is a level over its success and over its error type.
+  // A result is a level over its success and over each member.
   if (auto *f = dyn_cast<FallibleType>(ty))
     return 1 + std::max(typeLevels(f->getSuccessType()),
-                        typeLevels(f->getErrorType()));
+                        deepest(f->getErrorTypes()));
   if (auto *q = dyn_cast<QualifiedType>(ty))
     return q->getInnerType() ? typeLevels(q->getInnerType()) : 0;
   if (auto *a = dyn_cast<AtomicType>(ty))
@@ -1051,11 +1051,11 @@ ClassDecl *Parser::parseClassDecl() {
 
 // traitList ::= "is" typeAnnotation ( "&" typeAnnotation )*
 //
-// `is` is a word of two places only: a type declaration's header, between its
-// name, type parameters and superclass and its `{` (or a class's `;`), where it
-// starts the list of the traits the type declares, and a type parameter after
-// its name, where it starts the parameter's bounds.  It is an identifier
-// everywhere else.
+// `is` is a word of two places only: a type declaration's header, between
+// its name, type parameters and superclass and its `{` (or a class's `;`),
+// where it starts the list of the traits the type declares, and a type
+// parameter after its name, where it starts the parameter's bounds.  It is
+// an identifier everywhere else.
 bool Parser::atWordIs() { return at(Tok::Ident) && cur().Text == "is"; }
 
 bool Parser::atWordExtends() { return at(Tok::Ident) && cur().Text == "extn"; }
@@ -1837,8 +1837,8 @@ FuncDecl *Parser::parseFuncDecl(FuncKind kind) {
       return nullptr;
     if (at(Tok::KwRaise)) {
       // `fn f() -> ! E => raise E();`: `raise` is a statement, which the
-      // body in braces holds.  Without a result type, no error type is
-      // inferred: the advice names none.
+      // body in braces holds.  Without a result type, no set is inferred:
+      // the advice names none.
       const SourceLocation raiseLoc = consume().Loc;
       const size_t operandFrom = Pos;
       Expr *raised = parseExpression();
@@ -3039,8 +3039,9 @@ Type *Parser::parsePrimaryType() {
   return Ctx.make<ClassType>(span(start), intern(name), nullptr);
 }
 
-// typeAnnotation ::= plainAnnotation ( "!" errorType )?
-//                  | "!" errorType                   -- no value: `! E`
+// typeAnnotation ::= plainAnnotation ( "!" errorSet )?
+//                  | "!" errorSet                    -- no value: `! E`
+// errorSet       ::= errorType ( "|" errorType )*
 // errorType      ::= IDENT | modulePath "::" IDENT
 //                  | IDENT "<" typeArgList ">" | modulePath "::" IDENT "<"
 //                  typeArgList ">"
@@ -3048,20 +3049,21 @@ Type *Parser::parsePrimaryType() {
 // A result (docs/language/20-errors.md).  `!` binds loosest: the suffixes
 // and a qualifier are the success's (`int? ! E`, `mutable C ! E`), and a
 // result is made optional, an array or another result's success in
-// parentheses (`(int ! E)?`, `(int ! A) ! B`).
+// parentheses (`(int ! E)?`, `(int ! A) ! B`).  `|` separates the members
+// only here, after a type's `!`.
 Type *Parser::parseTypeAnnotation() {
   SourceLocation start = cur().Loc;
   if (at(Tok::Not))
-    return parseResult(start, nullptr);
+    return parseErrorSet(start, nullptr);
   Type *ty = parsePlainAnnotation();
   if (!ty || !at(Tok::Not))
     return ty;
-  return parseResult(start, ty);
+  return parseErrorSet(start, ty);
 }
 
-std::string Parser::errorTypeText() {
-  // Up to a token that ends a type where one is written (`{ => ; , ) > =
-  // in`), or a `|`, which no type takes, with `()` and `[]` balanced.
+std::string Parser::errorMemberText() {
+  // Up to a `|` or a token that ends a type where one is written (`{ => ;
+  // , ) > = in`), with `()` and `[]` balanced.
   size_t k = 0;
   unsigned depth = 0;
   for (;; ++k) {
@@ -3088,23 +3090,65 @@ std::string Parser::errorTypeText() {
   return k == 0 ? std::string(cur().Text) : sourceText(0, k - 1);
 }
 
-Type *Parser::parseErrorType() {
+Type *Parser::parseErrorMember(const char *after) {
   // A name: an error type.
   if (at(Tok::Ident) && cur().Text != names::kTypeVoid)
     return parsePrimaryType();
-  // What else starts a type is a type that cannot be an error.
+  // What else starts a type is a type that cannot be a member.
   if (at(Tok::Ident) || at(Tok::LParen) || at(Tok::KwMutable) ||
       at(Tok::KwShared) || at(Tok::KwMutex) || at(Tok::KwAtomic) ||
       at(Tok::KwView) || at(Tok::KwInout)) {
-    error(cur().Loc, "a result's error is the name of an error type, not '" +
-                         errorTypeText() + "'");
+    error(cur().Loc, "an error set's member is the name of an error type, "
+                     "not '" +
+                         errorMemberText() + "'");
     return nullptr;
   }
-  errorAtCurrent("expected an error type after '!'");
+  errorAtCurrent(std::string("expected an error type after ") + after);
   return nullptr;
 }
 
-Type *Parser::parseResult(SourceLocation start, Type *success) {
+bool Parser::parseErrorMembers(std::vector<Type *> &out) {
+  const char *after = "'!'";
+  for (;;) {
+    Type *member = parseErrorMember(after);
+    if (!member)
+      return false;
+    out.push_back(member);
+    const bool doublePipe = at(Tok::Pipe) && kind(1) == Tok::Pipe;
+    if (doublePipe || at(Tok::PipeAssign)) {
+      // `A || B`, `A |= B`: the separator is `|`.  The bad separator is two
+      // tokens for `||` (a `|` then a `|`) and one for `|=`.
+      const size_t sep = doublePipe ? 2 : 1;
+      const SourceLocation loc = cur().Loc;
+      std::string set;
+      for (const Type *t : out)
+        set += typeName(const_cast<Type *>(t)) + " | ";
+      Type *next = nullptr;
+      if (kind(sep) == Tok::Ident) {
+        const size_t saved = Pos;
+        const SourceLocation savedEnd = PrevEnd;
+        for (size_t i = 0; i < sep; ++i)
+          consume();
+        ++Speculating;
+        next = parseErrorMember(after);
+        --Speculating;
+        Pos = saved;
+        PrevEnd = savedEnd;
+      }
+      if (next)
+        error(loc, "an error set separates its types with '|': '" + set +
+                       typeName(next) + "'");
+      else
+        error(loc, "an error set separates its types with '|'");
+      return false;
+    }
+    if (!accept(Tok::Pipe))
+      return true;
+    after = "'|'";
+  }
+}
+
+Type *Parser::parseErrorSet(SourceLocation start, Type *success) {
   const bool written = success != nullptr;
   if (!written)
     success = Ctx.getVoidTy();
@@ -3114,7 +3158,7 @@ Type *Parser::parseResult(SourceLocation start, Type *success) {
     return nullptr;
   }
   // A level over the success (with the levels inside it), as a suffix is;
-  // the error type is one level in.
+  // the members are one level in.
   const unsigned outer = Depth;
   SavedDepth savedDepth(*this);
   Depth += typeLevels(success);
@@ -3122,21 +3166,24 @@ Type *Parser::parseResult(SourceLocation start, Type *success) {
     return nullptr;
   Depth = outer + 1;
   consume(); // '!'
-  Type *errorTy = parseErrorType();
-  if (!errorTy)
+  std::vector<Type *> errors;
+  if (!parseErrorMembers(errors))
     return nullptr;
-  auto *result = Ctx.make<FallibleType>(span(start), success, errorTy);
-  // `int ! E?`, `int ! E[3]`: a suffix after the error type.
+  auto *result = Ctx.make<FallibleType>(span(start), success, errors);
+  // `int ! E?`, `int ! E[3]`: a suffix after the set.
   if (at(Tok::Question) || at(Tok::LBracket)) {
     const SourceLocation where = cur().Loc;
     const std::string spelled = typeName(result);
     if (kind() == Tok::Question) {
-      std::string msg = "a result's error takes no suffix: write '(" + spelled +
+      std::string msg = "an error set takes no suffix: write '(" + spelled +
                         ")?' for an optional result";
-      if (written && !isa<OptionalType>(success))
+      if (written && !isa<OptionalType>(success)) {
+        std::string members;
+        for (size_t i = 0; i < errors.size(); ++i)
+          members += (i ? " | " : "") + typeName(errors[i]);
         msg += ", or '" + typeName(Ctx.make<OptionalType>(where, success)) +
-               " ! " + typeName(errorTy) +
-               "' for a result whose value is optional";
+               " ! " + members + "' for a result whose value is optional";
+      }
       error(where, msg);
       return nullptr;
     }
@@ -3152,26 +3199,31 @@ Type *Parser::parseResult(SourceLocation start, Type *success) {
       end = ++k;
     }
     const std::string suffix = end ? sourceText(0, end - 1) : std::string("[]");
-    error(where, "a result's error takes no suffix: write '(" + spelled + ")" +
+    error(where, "an error set takes no suffix: write '(" + spelled + ")" +
                      suffix + "' for an array of results");
     return nullptr;
   }
-  // `int ! A ! B`: one error type, or a result whose value is a result.
+  // `int ! A ! B`: one set, or a result whose value is a result.
   if (at(Tok::Not)) {
     const SourceLocation where = cur().Loc;
     const size_t saved = Pos;
     const SourceLocation savedEnd = PrevEnd;
     consume(); // '!'
+    std::vector<Type *> more;
     ++Speculating;
-    Type *more = parseErrorType();
+    const bool ok = parseErrorMembers(more);
     --Speculating;
     Pos = saved;
     PrevEnd = savedEnd;
-    if (!more) {
-      error(where, "a result has one error type");
+    if (!ok) {
+      error(where, "a type has one error set");
       return nullptr;
     }
-    error(where, "a result has one error type: write '" +
+    std::vector<Type *> all = errors;
+    all.insert(all.end(), more.begin(), more.end());
+    error(where, "a type has one error set: write '" +
+                     typeName(Ctx.make<FallibleType>(where, success, all)) +
+                     "', or '" +
                      typeName(Ctx.make<FallibleType>(where, result, more)) +
                      "' for a result whose value is a result");
     return nullptr;

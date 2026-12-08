@@ -142,9 +142,8 @@ You use a built-in trait every time you print: `io::println` is declared
   nor is what holds one. `T is Sendable` bounds a template that sends its value (see
   [Sendable](#sendable)).
 - The built-in trait `Raisable` (`view fn message() -> Str`) is the trait of errors: a class
-  or a struct that lists it (`struct ParseError is Raisable`) can be raised and named as a
-  result's error type, `-> int ! ParseError` (see [Raisable](#raisable) and
-  [Errors](20-errors.md)).
+  or a struct that lists it (`struct ParseError is Raisable`) can be raised and named in a result's error
+  set, `-> int ! ParseError` (see [Raisable](#raisable) and [Errors](20-errors.md)).
 - `struct S is Name` and `impl Name for S { ... }` declare that struct `S` implements `Name`
   too, with the same rules (see [Structs](11-structs.md)).
 - `fn f<T is Showable & Into<int>>(...)` and `class Box<T is Named>` bound their type
@@ -855,7 +854,7 @@ reads no such value of the enclosing function either. `impl Sendable for C` is a
 ## Raisable
 
 `Raisable` is the trait of errors ([Errors](20-errors.md)): a type may be raised, and named
-as a result's error type (`-> int ! ParseError`), when it implements it.
+in a result's error set (`-> int ! ParseError`), when it implements it.
 
 ```pkn
 trait Raisable {
@@ -865,16 +864,16 @@ trait Raisable {
 
 A class or a struct implements it by listing it, `class ParseError is Raisable`, with its
 `message()` in its body or an `impl` block, or with an `impl Raisable for X` block that holds
-`message()`; a class's subclasses implement it through the class, as every trait. No builtin
-type, tuple, optional, array, function type or result does, and an enum cannot yet (an enum
-has no `impl` blocks).
+`message()`; a class's subclasses implement it through the class, as every trait. An error
+set's value (`e: _` binding what several arms leave) implements it too, its `message()` the
+one of the error it holds. No builtin type, tuple, optional, array, function type or result
+does, and an enum cannot yet (an enum has no `impl` blocks).
 
-A trait's requirement may be fallible: `trait Source { view fn read() -> Str ! ReadError; }`.
-An implementation meets it with the trait's signature, with a subclass of the requirement's
-error type, or with no error, so `view fn read() -> Str` meets it; another error type does
-not: `'view fn read() -> Str ! Busy' of class 'G' does not match 'view fn read() -> Str !
-ReadError' of trait 'Source': an implementation may declare the requirement's error type
-('ReadError'), a subclass of it, or none, not 'Busy'`. A call on the
+A trait's requirement may be fallible: `trait Source { view fn read() -> Str ! A | B; }`. An
+implementation meets it with the trait's signature or with a smaller error set, none
+included, so `view fn read() -> Str` meets it; a larger set does not: `'view fn read() -> Str
+! A | C' of class 'G' does not match 'view fn read() -> Str ! A | B' of trait 'Source': an
+implementation may leave errors out of the trait's set, not add any ('C')`. A call on the
 implementing type has its own signature, and a call through a bound in generic code, on a
 value written as the bounded type parameter, the trait's ([Generic
 code](20-errors.md#generic-code)).
@@ -900,7 +899,7 @@ declares one; it cannot be implemented`. As a bound, `T is Deinitializable` take
 |-------|---------|
 | Empty body | `trait Tag {}`: `trait 'Tag' has no methods: write 'trait Tag;' without a body`; `impl Tag for A {}`: `'impl Tag for A' adds no methods: write 'impl Tag for A;' without a body`; `impl A {}` or `impl A;`: `'impl A' adds nothing: remove it`. A body that holds only comments is empty too; each is a syntax error at its `{` (see [Marker traits](#marker-traits)) |
 | Trait name taken | A trait is named like a class, enum, function or another trait, or a built-in trait (`Showable`, `Hashable`, `ValueType`, `Copyable`, `Cloneable`, `Sendable`, `Deinitializable`, `Raisable`: `'Copyable' is a builtin trait and cannot be redeclared`); likewise a class, struct, enum or function named like a built-in trait |
-| Another error type | An implementation's method declares an error type its requirement does not take: `... an implementation may declare the requirement's error type ('A'), a subclass of it, or none, not 'C'` (`a subclass of it, ` only where `A` is a class; see [Raisable](#raisable)) |
+| A larger error set | An implementation's method declares an error its requirement does not: `... an implementation may leave errors out of the trait's set, not add any ('C')` (see [Raisable](#raisable)) |
 | Bad requirement | A requirement names an unknown type, repeats a method's name, has two parameters of one name or one named like a type (`fn m(u8: int)`) or `self`, or is `__init__`, `__deinit__` or `destroy` |
 | Missing or mismatched method | The class has no method a requirement names, or its signature differs; for a trait of an `is` list, at its entry: `'B' is 'Named' but has no method 'name': add 'view fn name() -> Str' in an 'impl B' block` (an enum's: `... an enum has no methods yet (an 'impl' block is a class's or a struct's)`) |
 | A generic method for a requirement | The type's only method of a requirement's name has type parameters of its own: `method 'map' of 'Box<int>' is generic and cannot meet the requirement 'map' of trait 'Mapper'` |

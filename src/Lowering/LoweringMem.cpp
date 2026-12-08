@@ -59,9 +59,21 @@ bool holdsRef(const ast::Type *ty) {
     for (const ast::Type *e : tt->getElementTypes())
       if (holdsRef(e))
         return true;
-  // A result holds its success and its error (its carrier's variants).
+  // A result or a set value holds its success and its errors (its
+  // carrier's variants).
   if (const auto *ft = ast::dyn_cast<ast::FallibleType>(ty)) {
-    return holdsRef(ft->getSuccessType()) || holdsRef(ft->getErrorType());
+    if (holdsRef(ft->getSuccessType()))
+      return true;
+    for (const ast::Type *m : ft->getErrorTypes())
+      if (holdsRef(m))
+        return true;
+    return false;
+  }
+  if (const auto *st = ast::dyn_cast<ast::ErrorSetType>(ty)) {
+    for (const ast::Type *m : st->getMembers())
+      if (holdsRef(m))
+        return true;
+    return false;
   }
   // A tagged union holds each variant's fields.
   if (const auto *et = ast::dyn_cast<ast::EnumType>(ty))
@@ -171,7 +183,7 @@ int64_t ModuleLowering::tupleElementOffset(const ast::TupleType *tt, size_t i) {
 }
 
 ast::Type *ModuleLowering::memTypeOf(ast::Expr *e) {
-  // A value converted into a result is the carrier made of
+  // A value converted into a result or a set value is the carrier made of
   // it (emitResultConvert), or the optional that carrier is the present
   // value of.
   if (isResultWrap(e))
@@ -266,7 +278,7 @@ void ModuleLowering::releaseSliceCopy(const Val &copy, const Val &len,
 }
 
 ModuleLowering::MemValue ModuleLowering::emitMemRead(ast::Expr *e) {
-  // A value converted into a result: the carrier, in a
+  // A value converted into a result or a set value: the carrier, in a
   // temporary (wrapped first when it is an optional's present value).
   if (isResultWrap(e) && !wrapsBeforeConverting(e)) {
     ast::Type *ty = e->getResultCoercion();
@@ -546,7 +558,7 @@ void ModuleLowering::forEachSlotUpTo(const Val &base, int64_t from,
 }
 
 void ModuleLowering::emitMemRetain(const Val &addr, ast::Type *ty) {
-  // A class value of a result's is never null (neverNull).
+  // A class value of a set value's is never null (neverNull).
   forEachMemRef(addr, ty, [&](const Val &box, ast::Type *refTy) {
     emitRetain(box, /*lend=*/false, refTy);
   });
@@ -794,7 +806,7 @@ Val ModuleLowering::ownElementRead(ast::Expr *node, const Val &elem,
 }
 
 void ModuleLowering::emitMemInit(ast::Expr *e, const Val &dst) {
-  // A value converted into a result: the carrier is built
+  // A value converted into a result or a set value: the carrier is built
   // in place (wrapped first when it is an optional's present value).
   if (isResultWrap(e) && !wrapsBeforeConverting(e)) {
     emitResultConvert(e, e->getResultCoercion(), dst);
@@ -1181,7 +1193,8 @@ void ModuleLowering::appendTupleLayout(std::vector<int64_t> &words,
     // An optional enum: the presence flag at the entry's offset, then a
     // whole entry for the value (Runtime.h, "Tuples"), as an optional
     // struct's is; an enum without fields is the payload of an inline
-    // optional (8 bytes in).  An optional result is one of its carrier.
+    // optional (8 bytes in).  An optional result or set value is one of
+    // its carrier.
     ast::Type *optValue =
         ast::isa<ast::OptionalType>(e) ? ast::stripOptional(e) : nullptr;
     if (auto *et = !optValue ? nullptr

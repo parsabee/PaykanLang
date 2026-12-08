@@ -292,9 +292,6 @@ TEST(ASTInterchange, RejectsMalformedInput) {
       {"(paykan-ast 1 (unit (var \"x\" _ _)))",
        "1:21: (var ...) is not a top-level declaration (import, enum, class, "
        "struct, fn, trait, impl)"},
-      {"(paykan-ast 1 (unit (errors \"X\" (named-type \"A\"))))",
-       "1:21: (errors ...) is not a top-level declaration (import, enum, "
-       "class, struct, fn, trait, impl)"},
       {"(paykan-ast 1 (unit (import false \"\")))",
        "1:21: (import ...) names no module"},
       {"(paykan-ast 1 (unit (import maybe \"\")))",
@@ -673,15 +670,14 @@ TEST(ASTInterchange, NestingLimitIsTheFrontends) {
                         ")");
        }},
       // Error results (docs/language/20-errors.md): `try` is a prefix
-      // operator; a result is a level over its success and its error
-      // type.
+      // operator; a result is a level over its success and its members.
       {"try prefixes",
        [](int n) { return mainOf("x = " + repeat("try ", n) + "a;"); },
        [](int n) {
          return mainAst("(assign (ident \"x\") " +
                         nest("(try ", "(ident \"a\")", ")", n) + ")");
        }},
-      {"error types",
+      {"error set members",
        [](int n) {
          return mainOf("x: int ! " + nest("B<", "int", ">", n - 1) + " = y;");
        },
@@ -772,11 +768,10 @@ TEST(Interchange, ErrorResultsRoundTrip) {
               ("paykan_interchange_err_" + std::to_string(::getpid()) + ".pkn");
   {
     std::ofstream(path)
-        << "class Wrap<T>;\n"
-           "class NotFound;\n"
+        << "class NotFound;\n"
            "fn f(a: int? ! A, b: (int ! A)?, c: (int ! A) ! B, "
            "d: (int) -> int ! A, e: ((int) -> int) ! A, g: mutable C ! A, "
-           "h: (int ! A, Str)) -> ! NotFound {\n"
+           "h: (int ! A, Str)) -> ! NotFound | io::Denied | Wrap<int> {\n"
            "  x = try a.m() + 1;\n"
            "  y = try await t;\n"
            "  if x > 0 { raise NotFound(); }\n"
@@ -790,10 +785,10 @@ TEST(Interchange, ErrorResultsRoundTrip) {
   std::filesystem::remove(path);
   std::string text = write(*driver.getRoot());
   for (const char *tag :
-       {"(fallible-type", "(raise", "(try", "(wildcard-arm @9:26-9:43 \"e\""})
+       {"(fallible-type", "(raise", "(try", "(wildcard-arm @8:26-8:43 \"e\""})
     EXPECT_NE(text.find(tag), std::string::npos) << tag << "\n" << text;
   // `! E`'s success is `void`; a nested result's is a result.
-  EXPECT_NE(text.find("(fallible-type @3:136-3:146\n"
+  EXPECT_NE(text.find("(fallible-type @2:136-2:171\n"
                       "        (named-type \"void\")"),
             std::string::npos)
       << text;
@@ -815,29 +810,27 @@ TEST(Interchange, ErrorResultChecks) {
                           "(params (param \"x\" ";
   for (const Case &c : {
            Case{"(fallible-type (named-type \"int\"))",
-                "(fallible-type ...) is missing an error type"},
-           Case{"(fallible-type (named-type \"int\") (named-type \"A\") "
-                "(named-type \"B\"))",
-                "a result has one error type"},
+                "an error set needs at least one error type"},
            Case{"(fallible-type)", "(fallible-type ...) is missing the "
                                    "success type"},
            Case{"(fallible-type (named-type \"int\") (named-type \"void\"))",
-                "a result's error is the name of an error type, not 'void'"},
+                "an error set's member is the name of an error type, not "
+                "'void'"},
            Case{"(fallible-type (named-type \"int\") (tuple-type (named-type "
                 "\"A\") (named-type \"B\")))",
-                "a result's error is the name of an error type "
+                "an error set's member is the name of an error type "
                 "(named-type, generic-type), not (tuple-type ...)"},
            Case{"(fallible-type (named-type \"int\") (fallible-type "
                 "(named-type \"int\") (named-type \"A\")))",
-                "a result's error is the name of an error type "
+                "an error set's member is the name of an error type "
                 "(named-type, generic-type), not (fallible-type ...)"},
            Case{"(fallible-type (named-type \"int\") (qualified-type "
                 "\"shared\" (named-type \"A\")))",
-                "a result's error is the name of an error type "
+                "an error set's member is the name of an error type "
                 "(named-type, generic-type), not (qualified-type ...)"},
            Case{"(fallible-type (named-type \"int\") (fn-type (params) "
                 "(named-type \"int\")))",
-                "a result's error is the name of an error type "
+                "an error set's member is the name of an error type "
                 "(named-type, generic-type), not (fn-type ...)"},
            Case{"(fallible-type (qualified-type \"shared\") (named-type "
                 "\"A\"))",
@@ -864,8 +857,7 @@ TEST(Interchange, ErrorResultChecks) {
         "(optional-type (fallible-type (named-type \"int\") (named-type "
         "\"A\")))",
         "(fallible-type (named-type \"void\") (generic-type \"W\" (named-type "
-        "\"int\")))",
-        "(fallible-type (named-type \"int\") (named-type \"m::E\"))"}) {
+        "\"int\")) (named-type \"m::E\"))"}) {
     ast::ASTContext ctx;
     std::string error;
     EXPECT_NE(read(pre + good + ")) _ (block))))", ctx, error), nullptr)
@@ -1743,11 +1735,11 @@ TEST(ASTInterchange, ErrorArms) {
   parser::ParserDriver driver("recursive-descent");
   auto path = std::filesystem::temp_directory_path() /
               ("paykan_interchange_arm_" + std::to_string(::getpid()) + ".pkn");
-  std::ofstream(path) << "fn f(r: A ! A) {\n"
+  std::ofstream(path) << "fn f(r: A ! A | B) {\n"
                          "  match r {\n"
                          "    a: A { }\n"
                          "    ! e: inout A { }\n"
-                         "    ! S { }\n"
+                         "    ! B { }\n"
                          "  }\n"
                          "}\n";
   ASSERT_EQ(driver.parseFile(path.string()), 0);

@@ -2583,8 +2583,8 @@ bool ModuleLowering::isOptionalWrap(const ast::Expr *expr) {
 }
 
 bool ModuleLowering::isMemOptionalWrap(const ast::Expr *expr) {
-  // (A value converted into a result whose optional it is the present
-  // value of: the conversion, then the wrap.)
+  // (A value converted into a result or a set value whose optional it is
+  // the present value of: the conversion, then the wrap.)
   return ast::isMemOptional(expr->getCoercedType()) &&
          (ast::wrapsInOptional(expr->getCoercedType(),
                                expr->getResolvedType()) ||

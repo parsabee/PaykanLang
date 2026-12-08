@@ -718,6 +718,37 @@ TEST(Scaling, TheSendCheckWalksAChainOfSubclassesOnce) {
   }
 }
 
+// The same chain under an error: a result is sent as its errors, a set
+// value left by a `match` as its members, and each as the classes derived
+// from it.
+TEST(Scaling, TheSendCheckWalksAChainOfErrorSubclassesOnce) {
+  ScratchDir dir("send-error-chain");
+  std::string classes =
+      "class A is Raisable;\n"
+      "impl A { view fn message() -> Str { return \"a\"; } }\n"
+      "class Cc is Raisable;\n"
+      "impl Cc { view fn message() -> Str { return \"c\"; } }\n"
+      "class C0 is Raisable { n: int; }\n"
+      "impl C0 { view fn message() -> Str { return \"c0\"; } }\n";
+  for (int k = 1; k < 40; ++k)
+    classes += numbered("class C# extn ", k) + numbered("C#;\n", k - 1);
+  for (const std::string use :
+       {"async fn f(n: int) -> int ! A | C0 {\n"
+        "  if n > 0 { raise A(); }\n  return 1;\n}\n"
+        "fn main() -> int { return 0; }\n",
+        "fn need<T is Sendable>(x: T) -> int { return 1; }\n"
+        "fn g(n: int) -> int ! A | C0 | Cc {\n"
+        "  if n > 0 { raise A(); }\n  return 1;\n}\n"
+        "fn main() -> int {\n  match g(1) {\n    v: int { return v; }\n"
+        "    ! a: A { return 0; }\n"
+        "    e: _ { return need(move e); }\n  }\n}\n"}) {
+    const std::string path = dir.write("chain.pkn", classes + use);
+    Timed t = timed(std::string(kPaykan) + " --check-only " + path + " 2>&1");
+    ASSERT_EQ(t.ExitCode, 0) << t.Out;
+    EXPECT_LT(t.Seconds, 1 * slowdown()) << use;
+  }
+}
+
 // A class whose two fields are of one class, and so on 30 deep: the send
 // check walked the last class once for each of its 2^30 paths, and 22
 // classes took 40 s.  A class found crossable is not walked again in the

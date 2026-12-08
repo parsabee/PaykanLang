@@ -130,6 +130,7 @@ public:
     NK_NoneType, // a `None` not yet given its optional type (Sema-internal)
     NK_FunctionType,
     NK_FallibleType, // `T ! E`, `! E` (docs/language/20-errors.md)
+    NK_ErrorSetType, // `A | B`, a set's value (Sema-internal)
     NK_GenericType,  // must stay the last Type kind (see Type::classof)
 
     // Match arm (child of MatchStmt, not a Stmt itself)
@@ -271,11 +272,12 @@ class Expr : public ASTNode {
   // `int?`: the coerced type is the optional and the lowering makes the
   // value its present value, see wrapsInOptional).  nullptr = no conversion.
   Type *CoercedType = nullptr;
-  // Set by Sema when the value converts into a result at its use
-  // (docs/language/20-errors.md, "Conversions"): a value into a result as
-  // its success, or a result into one whose error type is a base class of
-  // its own.  The type is the destination's; the lowering builds the
-  // destination's carrier from the value.  nullptr = no such conversion.
+  // Set by Sema when the value converts into a result or an error set's
+  // value at its use (docs/language/20-errors.md, "Conversions"): a value
+  // into a result as its success, a result into one with a larger set, an
+  // error into a set value, a set value into a larger one.  The type is the
+  // destination's; the lowering builds the destination's carrier from the
+  // value.  nullptr = no such conversion.
   Type *ResultCoercion = nullptr;
   // Set by Sema on a call of a function or method with an `inout` result
   // (`-> inout T`): its value is the storage it names, not a temporary.
@@ -2377,31 +2379,55 @@ public:
   }
 };
 
-/// A result (docs/language/20-errors.md): `T ! E`, or `! E`, which has no
-/// value (its success is the shared `void`).  Either the success, a value of
-/// the success type, or the error type.  A parsed one holds the error type as
-/// written, a stub with its location; the canonical one holds it resolved.
-/// A success that is itself a result stays one: `(int ! A) ! B`.
+/// A result (docs/language/20-errors.md): `T ! E`, `T ! A | B`, or `! E`,
+/// which has no value (its success is the shared `void`).  Either the
+/// success, a value of the success type, or one of the error types.  A parsed
+/// one holds the error types as written, stubs with their locations; the
+/// canonical one holds the canonical set (sorted, flattened, no duplicates).
+/// A success that is itself a result stays one: `(int ! A) ! B` is never
+/// `int ! A | B`.
 class FallibleType : public Type {
   Type *Success;
-  Type *Error;
-  /// On an instantiation's copy (ASTCloner): the type parameter its
-  /// template wrote as the error type, which the copy holds substituted.
-  /// Sema reports it (an error type cannot be a type parameter yet).
-  const std::string *ParamError = nullptr;
+  std::vector<Type *> Errors;
+  /// On an instantiation's copy (ASTCloner): the type parameters its
+  /// template wrote as members, which the copy holds substituted.  Sema
+  /// reports them (a set cannot name a type parameter yet).
+  std::vector<const std::string *> ParamMembers;
 
 public:
-  FallibleType(SourceLocation loc, Type *success, Type *error)
-      : Type(NK_FallibleType, loc), Success(success), Error(error) {}
+  FallibleType(SourceLocation loc, Type *success, std::vector<Type *> errors)
+      : Type(NK_FallibleType, loc), Success(success),
+        Errors(std::move(errors)) {}
 
   /// The success type: `void` for `! E`.
   Type *getSuccessType() const { return Success; }
-  Type *getErrorType() const { return Error; }
-  const std::string *getParamError() const { return ParamError; }
-  void setParamError(const std::string *name) { ParamError = name; }
+  const std::vector<Type *> &getErrorTypes() const { return Errors; }
+  size_t getNumErrors() const { return Errors.size(); }
+  const std::vector<const std::string *> &getParamMembers() const {
+    return ParamMembers;
+  }
+  void addParamMember(const std::string *name) { ParamMembers.push_back(name); }
 
   static bool classof(const ASTNode *N) {
     return N->getKind() == NK_FallibleType;
+  }
+};
+
+/// A value of one of several error types, `A | B` (docs/language/20-errors.md):
+/// what an `e: _` arm binds when the arms above leave more than one.  Only
+/// Sema makes one, canonical, with at least two members; no program writes
+/// one.
+class ErrorSetType : public Type {
+  std::vector<Type *> Members;
+
+public:
+  ErrorSetType(SourceLocation loc, std::vector<Type *> members)
+      : Type(NK_ErrorSetType, loc), Members(std::move(members)) {}
+
+  const std::vector<Type *> &getMembers() const { return Members; }
+
+  static bool classof(const ASTNode *N) {
+    return N->getKind() == NK_ErrorSetType;
   }
 };
 
@@ -3150,11 +3176,12 @@ inline bool isPayloadEnum(const Type *ty) {
   return et && et->hasPayloads();
 }
 
-/// Returns true for a value held as a tagged union: a payload enum or a
-/// result (`T ! E`, `! E`), whose carrier is laid out as an enum's
-/// (docs/language/20-errors.md).
+/// Returns true for a value held as a tagged union: a payload enum, a result
+/// (`T ! E`, `! E`) or an error-set value (`A | B`), whose carrier is laid out
+/// as an enum's (docs/language/20-errors.md).
 inline bool isTaggedUnion(const Type *ty) {
-  return ty && (isPayloadEnum(ty) || isa<FallibleType>(ty));
+  return ty &&
+         (isPayloadEnum(ty) || isa<FallibleType>(ty) || isa<ErrorSetType>(ty));
 }
 
 /// Returns true for an optional of a scalar, `int?`, `float?`, `bool?`,
@@ -3228,13 +3255,19 @@ inline bool holdsDeinitIn(const Type *ty, std::vector<const Type *> &seen) {
     return holdsDeinitIn(ft->getElementType(), seen);
   if (const auto *st = dyn_cast<StructType>(ty); st && st->getDeinitMethod())
     return true;
-  // A result holds its success and its error in place.
-  if (const auto *ft = dyn_cast<FallibleType>(ty)) {
+  // A result or a set value holds its success and its members in place.
+  if (isa<FallibleType>(ty) || isa<ErrorSetType>(ty)) {
     if (std::find(seen.begin(), seen.end(), ty) != seen.end())
       return false;
     seen.push_back(ty);
-    return holdsDeinitIn(ft->getSuccessType(), seen) ||
-           holdsDeinitIn(ft->getErrorType(), seen);
+    const auto *ft = dyn_cast<FallibleType>(ty);
+    if (ft && holdsDeinitIn(ft->getSuccessType(), seen))
+      return true;
+    for (const Type *m :
+         ft ? ft->getErrorTypes() : cast<ErrorSetType>(ty)->getMembers())
+      if (holdsDeinitIn(m, seen))
+        return true;
+    return false;
   }
   const auto *tt = dyn_cast<TupleType>(ty);
   const auto *et = tt ? nullptr : dyn_cast<EnumType>(ty);
