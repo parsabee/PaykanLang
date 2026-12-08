@@ -918,6 +918,14 @@ samples/concurrency/README.md.
 
 ### Fixed
 
+- A compiler built with AddressSanitizer on macOS failed `paykan build` now and then with
+  `linking failed (cc exited with 137)`, and the sanitizer test suites with it, on whichever
+  program it hit. The compiler started `cc` with `fork` and `execvp`, and the fork handlers
+  the child runs (libSystem's allocates) could find the sanitizer's lock corrupt and kill
+  the child before it started `cc`. It starts its tools, the linker and a program the plugin
+  host runs, with `posix_spawn` now, which runs no code of the compiler's process in the
+  child, on macOS and Linux alike. A tool is still found and run as `execvp` ran it: a bare
+  name on the tool's own `$PATH`, a script without a `#!` line by `/bin/sh` (#426).
 - A `match` on a result in a generic function whose type-parameter arm is given an
   optional (`v: T` with `T` = `Str?`, on a `T ! E`) was rejected: `'Str' is not an error of
   'Str? ! Status'`. The arm takes the success whole, `Str?`, as a type-parameter arm does
