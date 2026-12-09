@@ -657,7 +657,20 @@ Three places compare types exactly, sets included:
 - **Function types**: a `(int) -> int ! A` is not a `(int) -> int ! A | B`, nor is a `(int) ->
   int`. A lambda adapts one where needed: `fn(x: int) -> int ! A | B => try f(x)`.
 - **A conditional's branches and an array literal's elements** follow the usual rule (one's
-  type converts to the other's); the compiler never unions two sets for them.
+  type converts to the other's); the compiler never unions two sets for them. With
+  `h() -> int ! Base` and `g() -> int ! Sub`, `if c then h() else g()` and `[h(), g()]` both
+  hold `int ! Base`, the array an `(int ! Base)[2]`. An error joins a set value that holds it
+  the same way: with `e` an `A | B` (from an `e: _` arm), `[move e, A()]` is an `(A | B)[2]`.
+  An array literal takes the type of any of its elements that every element converts into:
+  `[fa(), fb(), fab()]` of an `int ! A`, an `int ! B` and an `int ! A | B` is an
+  `(int ! A | B)[3]`, but `[fa(), fb()]` is an error
+  (`array literal has inconsistent element types: 'int ! A' and 'int ! B'`). Write the type
+  they convert into, `xs: (int ! A | B)[2] = [fa(), fb()]`, or `(int ! Base)[2]` when `A` and
+  `B` are subclasses of `Base`. A plain value never joins a result in an array literal, since
+  without a destination its elements agree on their own (see
+  [Optionals](12-optionals.md#literals-take-their-destinations-types)): `[h(), 0]` is an error
+  where `if c then h() else 0` is an `int ! Base`, so write the array's type,
+  `xs: (int ! Base)[2] = [h(), 0]`.
 
 ## Rule 1: every error that leaves a function is declared
 

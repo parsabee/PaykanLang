@@ -576,6 +576,160 @@ fn main() -> int { return 0; }
                 "'r' has type 'int ! A | B'"});
 }
 
+TEST(ErrorResult, AnArrayLiteralJoinsItsResultsAsAConditionalDoes) {
+  // Two results or set values join as a conditional's arms do (#500): the
+  // one the other converts into, never a union.  A later element may be the
+  // one all convert into.  Each element converts into the joined type.
+  expectOk(check(R"pkn(class Node { v: int; }
+fn hb() -> int ! Base { raise Base(); }
+fn hs() -> int ! Sub { raise Sub(); }
+fn nb() -> shared Node ! Base { return Node(1); }
+fn ns() -> shared Node ! Sub { return Node(2); }
+fn vb() -> ! Base { }
+fn vs() -> ! Sub { }
+fn fba() -> int ! B | A { return 2; }
+fn fc() -> int ! C { raise C(); }
+fn fabc() -> int ! A | B | C { return 3; }
+fn g(c: bool) {
+  let pick = if c then hb() else hs();
+  let xs = [hb(), hs()];
+  a: (int ! Base)[2] = move xs;
+  let ys = [hs(), hb(), hs()];
+  b: (int ! Base)[3] = move ys;
+  let ss = [ns(), nb()];
+  match ss[0] { n: Node { } ! e: Base { } }
+  let vv = [vs(), vb()];
+  d: (! Base)[2] = move vv;
+  let zs = [fa(), fab(), fba(), fb()];
+  e: (int ! A | B)[4] = move zs;
+  let ws = [fa(), fb(), fab()];
+  f: (int ! A | B)[3] = move ws;
+  let us = [fa(), fb(), fc(), fabc()];
+  h: (int ! A | B | C)[4] = move us;
+  let nn = [[hb(), hs()], [hs(), hb()]];
+  k: (int ! Base)[2][2] = move nn;
+  match fab() {
+    n: int { }
+    x: _ {
+      match fabc() {
+        m: int { }
+        y: _ {
+          let es = [move x, move y];
+          match es[0] { p: A { } q: B { } r: C { } }
+        }
+      }
+    }
+  }
+}
+fn main() -> int { return 0; }
+)pkn"));
+  // What a conditional cannot join stays refused, and so does a value
+  // beside a result: the elements agree on their own.
+  expectErrors(check(R"pkn(class Animal;
+class Dog extn Animal;
+fn hb() -> int ! Base { raise Base(); }
+fn hs() -> int ! Sub { raise Sub(); }
+fn vb() -> ! Base { }
+fn fc() -> int ! C { raise C(); }
+fn da() -> Dog ! A { return Dog(); }
+fn aa() -> Animal ! A { return Animal(); }
+fn g() {
+  let a = [hb(), 1];
+  let b = [1, hs()];
+  let c = [fa(), fb()];
+  let d = [fa(), fb(), fc(), fab()];
+  let e = [da(), aa()];
+  let f = [vb(), hb()];
+  let h = [A(), fa()];
+}
+fn main() -> int { return 0; }
+)pkn"),
+               {"array literal has inconsistent element types: "
+                "'int ! Base' and 'int'",
+                "array literal has inconsistent element types: "
+                "'int' and 'int ! Sub'",
+                "array literal has inconsistent element types: "
+                "'int ! A' and 'int ! B'",
+                "array literal has inconsistent element types: "
+                "'int ! A | B' and 'int ! C'",
+                "array literal has inconsistent element types: "
+                "'Dog ! A' and 'Animal ! A'",
+                "array literal has inconsistent element types: "
+                "'! Base' and 'int ! Base'",
+                "array literal has inconsistent element types: "
+                "'A' and 'int ! A'"});
+}
+
+TEST(ErrorResult, AnArrayLiteralJoinsAnErrorBesideASetValue) {
+  // An error beside a set value it is a member of joins as a conditional's
+  // arms do (#500): `[move e, A()]` is an `(A | B)[2]`, though no type can be
+  // written for it.  Errors that first joined to their common class still
+  // find the set value after them.
+  expectOk(check(R"pkn(fn fbc() -> int ! Base | C { return 1; }
+fn g(c: bool) {
+  match fab() {
+    n: int { }
+    e: _ {
+      let pick = if c then move e else B();
+      match pick { a: A { } b: B { } }
+    }
+  }
+  match fab() {
+    n: int { }
+    e: _ {
+      let es = [move e, A()];
+      match es[1] { a: A { } b: B { } }
+    }
+  }
+  match fab() {
+    n: int { }
+    e: _ {
+      let es = [A(), B(), move e, B()];
+      match es[0] { a: A { } b: B { } }
+    }
+  }
+  match fbc() {
+    n: int { }
+    e: _ {
+      let es = [Sub(), move e, C(), Base()];
+      match es[0] { b: Base { } c: C { } }
+    }
+  }
+}
+fn main() -> int { return 0; }
+)pkn"));
+  // An error the set does not hold, a result and a plain value stay apart,
+  // as in a conditional.
+  expectErrors(check(R"pkn(fn g() {
+  match fab() {
+    n: int { }
+    e: _ { let es = [move e, C()]; }
+  }
+  match fab() {
+    n: int { }
+    e: _ { let es = [A(), B(), C(), move e]; }
+  }
+  match fab() {
+    n: int { }
+    e: _ { let es = [fa(), move e]; }
+  }
+  match fab() {
+    n: int { }
+    e: _ { let es = [move e, 1]; }
+  }
+}
+fn main() -> int { return 0; }
+)pkn"),
+               {"array literal has inconsistent element types: "
+                "'A | B' and 'C'",
+                "array literal has inconsistent element types: "
+                "'Obj' and 'A | B'",
+                "array literal has inconsistent element types: "
+                "'int ! A' and 'A | B'",
+                "array literal has inconsistent element types: "
+                "'A | B' and 'int'"});
+}
+
 TEST(ErrorResult, AnErrorReturnedIntoAResultIsAdvisedToRaise) {
   // An error of the function's result leaves only by `raise`: a `return`
   // of one is advised the `raise`, for a function, a method, a lambda and

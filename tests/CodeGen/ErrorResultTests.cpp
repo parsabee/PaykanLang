@@ -163,6 +163,156 @@ fn main() -> int {
       "value 2\nB\nassigned B\nassigned 2\n");
 }
 
+TEST(ErrorResultCodeGen, AnArrayLiteralWidensItsResults) {
+  // An array literal's results join as a conditional's arms do (#500): each
+  // element is rebuilt as the joined type, a subclass error keeps its class,
+  // a set's errors keep theirs, and set values join a larger one.
+  EXPECT_EQ(run(R"pkn(class Node { v: int; }
+fn hb(ok: bool) -> int ! Base { if ok { return 1; } raise Base(); }
+fn hs(ok: bool) -> int ! Sub { if ok { return 2; } raise Sub(); }
+fn nb(ok: bool) -> shared Node ! Base { if ok { return Node(3); } raise Base(); }
+fn ns(ok: bool) -> shared Node ! Sub { if ok { return Node(4); } raise Sub(); }
+fn vb(ok: bool) -> ! Base { if not ok { raise Base(); } }
+fn vs(ok: bool) -> ! Sub { if not ok { raise Sub(); } }
+fn ja(ok: bool) -> int ! A { if ok { return 5; } raise A(); }
+fn jb(ok: bool) -> int ! B { if ok { return 6; } raise B(); }
+fn ba(ok: bool) -> int ! B | A { if ok { return 7; } raise B(); }
+fn abc(k: int) -> int ! A | B | Cc {
+  if k == 0 { return 8; }
+  if k == 1 { raise A(); }
+  raise Cc();
+}
+fn base(r: view int ! Base) {
+  match r {
+    n: int { io::println(Str(n)); }
+    ! s: Sub { io::println("Sub"); }
+    ! e: Base { io::println("Base"); }
+  }
+}
+fn set(r: view int ! A | B | Cc) {
+  match r {
+    n: int { io::println(Str(n)); }
+    ! e: A { io::println("A"); }
+    ! e: B { io::println("B"); }
+    ! e: Cc { io::println("C"); }
+  }
+}
+fn main() -> int {
+  let xs = [hb(True), hs(False), hs(True), hb(False)];
+  for i in 0..4 { base(xs[i]); }
+  let nn = [[hs(False), hb(True)], [hb(False), hs(True)]];
+  for i in 0..2 { for j in 0..2 { base(nn[i][j]); } }
+  let ss = [ns(True), nb(False), ns(False), nb(True)];
+  for i in 0..4 {
+    match ss[i] {
+      n: Node { io::println(Str(n.v)); }
+      ! s: Sub { io::println("Sub"); }
+      ! e: Base { io::println("Base"); }
+    }
+  }
+  let vv = [vs(False), vb(True), vb(False)];
+  for i in 0..3 {
+    match vv[i] {
+      void { io::println("ok"); }
+      ! s: Sub { io::println("Sub"); }
+      ! e: Base { io::println("Base"); }
+    }
+  }
+  let ws = [ja(False), jb(False), ba(True), abc(2), abc(0)];
+  for i in 0..5 { set(ws[i]); }
+  match abc(1) {
+    n: int { }
+    x: _ {
+      match ba(False) {
+        m: int { }
+        y: _ {
+          let es = [move y, move x];
+          for i in 0..2 {
+            match es[i] {
+              a: A { io::println("set A"); }
+              b: B { io::println("set B"); }
+              c: Cc { io::println("set C"); }
+            }
+          }
+        }
+      }
+    }
+  }
+  return 0;
+}
+)pkn",
+                "ArrayLiteralWidens"),
+            "1\nSub\n2\nBase\nSub\n1\nBase\n2\n4\nBase\nSub\n3\nSub\nok\nBase\n"
+            "A\nB\n7\nC\n8\nset B\nset A\n");
+}
+
+TEST(ErrorResultCodeGen, AnArrayLiteralJoinsAnErrorBesideASetValue) {
+  // An error beside a set value it is a member of joins as a conditional's
+  // arms do (#500): each error is rebuilt as a set value of its own class,
+  // a heap-holding error included, and the errors before the set value
+  // that first joined to their common class find it too.
+  EXPECT_EQ(run(R"pkn(class Named { name: Str; }
+impl Named {
+  fn __init__(name: Str) { self.name = move name; }
+  view fn message() -> Str { return "named " + self.name; }
+}
+impl Raisable for Named;
+fn nb(k: int) -> int ! Named | B {
+  if k == 0 { return 1; }
+  if k == 1 { raise Named("r" + Str(k)); }
+  raise B();
+}
+fn bc(k: int) -> int ! Base | Cc {
+  if k == 0 { return 2; }
+  if k == 1 { raise Sub(); }
+  raise Cc();
+}
+fn main() -> int {
+  match nb(2) {
+    n: int { }
+    e: _ {
+      let es = [Named("one"), move e, Named("two")];
+      for i in 0..3 {
+        match es[i] {
+          x: Named { io::println(x.message()); }
+          b: B { io::println("B"); }
+        }
+      }
+    }
+  }
+  match nb(1) {
+    n: int { }
+    e: _ {
+      let es = [Named("p"), B(), move e, B()];
+      for i in 0..4 {
+        match es[i] {
+          x: Named { io::println(x.message()); }
+          b: B { io::println("B"); }
+        }
+      }
+    }
+  }
+  match bc(2) {
+    n: int { }
+    e: _ {
+      let es = [Sub(), move e, Base(), Cc()];
+      for i in 0..4 {
+        match es[i] {
+          s: Sub { io::println("Sub"); }
+          b: Base { io::println("Base"); }
+          c: Cc { io::println("C"); }
+        }
+      }
+    }
+  }
+  return 0;
+}
+)pkn",
+                "ErrorBesideSetValue"),
+            "named one\nB\nnamed two\nnamed p\nB\nnamed r1\nB\nSub\nC\nBase\n"
+            "C\n");
+}
+
 namespace {
 
 /// What the cleanup tests share: objects and values whose `__deinit__`s

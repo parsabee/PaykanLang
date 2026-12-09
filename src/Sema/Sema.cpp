@@ -490,6 +490,9 @@ bool Sema::checkAssignable(ast::Type *dst, ast::Type *srcTy, ast::Expr *src) {
     giveNoneType(src, dst);
     return true;
   }
+  // No slot type (one already reported) takes nothing.
+  if (!dst)
+    return false;
   // A literal whose elements take the destination's element types (`[1, 2]`
   // into `int?[]`, `(None, "a")` into `(int?, Str)`, nested literals): retype
   // the literal and mark each element that is wrapped.
@@ -4547,6 +4550,42 @@ Sema::ExprChecker::visitArrayLiteralExpr(ast::ArrayLiteralExpr *node) {
         // stronger (#368): `[(1, s), (2, Node(2))]` holds `shared` parts,
         // which each element then converts into (checkAssignable).
         if (ast::Type *joined = S.joinPartForms(elemTy, ty)) {
+          elemTy = joined;
+          continue;
+        }
+        // Results and set values join as a conditional's arms do (#500):
+        // `[h(), g()]` of an `int ! Base` and an `int ! Sub` is an
+        // `(int ! Base)[2]`, and `[move e, A()]` with `e` an `A | B` an
+        // `(A | B)[2]`; each element converts into it.  Sets are never
+        // unioned, but this element or a later one may be the one every
+        // element so far converts into: `[fa(), fb(), fab()]` with
+        // `fab() -> int ! A | B`, or `[A(), B(), move e]`, whose first two
+        // joined to their common class.  A plain value never takes a
+        // result's success: the elements agree on their own.
+        const auto carrier = [](ast::Type *t) {
+          return ast::isa<ast::FallibleType>(t) ||
+                 ast::isa<ast::ErrorSetType>(t);
+        };
+        const auto joinsInto = [&](ast::Type *to, ast::Type *from) {
+          if (from == S.Ctx.getNoneTy() || typesEqual(to, from))
+            return true;
+          return S.joinResultArms(to, from) == to &&
+                 (carrier(from) || ast::isa<ast::ErrorSetType>(to));
+        };
+        ast::Type *joined = joinsInto(elemTy, ty)   ? elemTy
+                            : joinsInto(ty, elemTy) ? ty
+                                                    : nullptr;
+        for (size_t k = i; !joined && k < elemTys.size(); ++k) {
+          if (!carrier(elemTys[k]) || (k > i && elemTys[k] == elemTys[k - 1]))
+            continue;
+          bool all = true;
+          for (size_t j = 0; all && j <= i; ++j)
+            all = (j > 0 && elemTys[j] == elemTys[j - 1]) ||
+                  joinsInto(elemTys[k], elemTys[j]);
+          if (all)
+            joined = elemTys[k];
+        }
+        if (joined) {
           elemTy = joined;
           continue;
         }
