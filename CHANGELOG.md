@@ -915,6 +915,21 @@ samples/concurrency/README.md.
 
 ### Fixed
 
+- A method in a class's body that implements a requirement of a trait the class lists
+  (`class C is Source { view fn read() -> Str { ... } }`) was advised to declare an error
+  the requirement's set does not take, `or declare it ('-> Str ! C')`, which the trait
+  check then refused. It is told what one in an `impl` block is: `'read' cannot return it:
+  it implements 'Source.read' ('-> Str ! A | B')`, and is advised only errors the set
+  takes (a member, or a subclass of one). A method that implements two traits'
+  requirements, in the class's body or in an `impl` block, is advised only errors both
+  sets take (`it implements 'Source.read' ('-> Str ! A | Base') and 'Narrow.read' ('-> Str
+  ! Sub | B')`), and a method a subclass inherits fits the subclass's requirements too
+  (`it implements 'Source.read' ('-> Str ! A') for 'R'`), a generic subclass's too. Each
+  requirement is named once, for the class or the first subclass that implements it. An
+  override, or a method another overrides, keeps its set exactly, whatever requirement it
+  implements; a method a generic subclass overrides (`class Q<T> extn P`) was advised to
+  declare an error, which the override then refused, and is now told `it is overridden by
+  'Q.m' ('-> int ! A')`.
 - A `match` on a result in a generic function whose type-parameter arm is given an
   optional (`v: T` with `T` = `Str?`, on a `T ! E`) was rejected: `'Str' is not an error of
   'Str? ! Status'`. The arm takes the success whole, `Str?`, as a type-parameter arm does

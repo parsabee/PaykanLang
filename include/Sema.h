@@ -3115,14 +3115,20 @@ private:
     ast::Type *Success = nullptr;
     /// For Fixed: `it implements 'Source.read' ('-> Str ! A | B')`.
     std::string Reason;
-    /// For a trait implementation's method: the requirement's set, which
-    /// the method may declare up to.
+    /// For a trait implementation's method: the errors the set of each
+    /// requirement it meets takes (of the one, or the more derived of two
+    /// related members of two), which the method may declare up to.
     std::vector<ast::Type *> Ceiling;
     /// Its result is inferred from its expression (`fn f() => e;`): the
     /// success is that expression's type, known once it is checked.
     bool Inferred = false;
   };
+  /// A method's Kind is Function here even where another rule fixes its
+  /// set: limitErrorExit says which, for an error that does not fit.
   ErrorExit errorExit();
+  /// Of a method's @p x: the override it is, or the requirements it meets,
+  /// which fix its set (Fixed, with Reason and Ceiling).
+  void limitErrorExit(ErrorExit &x);
   /// The function or lambda whose body is being checked (errorExit's).
   const void *exitOwner() const;
   /// Rule 1's errors in an expression whose type is the inferred result of

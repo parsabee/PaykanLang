@@ -694,3 +694,34 @@ TEST(Scaling, AnIsListIsAsCheapAsItsBlocks) {
   EXPECT_LT(oneList.Seconds, 1.5 * oneBlocks.Seconds + 0.2 * slowdown())
       << oneBlocks.Seconds;
 }
+
+// Each `try` and `raise` looked for what fixes its method's set (an
+// override, or the requirements the method meets for its class and the
+// subclasses that inherit it), walking every class of the module, even
+// when its errors fit the declared set: 600 `try`s in a method of a class
+// with 4,000 subclasses took 1.5 s against their calls' 0.3 s.  The walk
+// is made for an error that does not fit only.
+TEST(Scaling, ATryWhoseErrorsFitLooksAtNoSubclass) {
+  ScratchDir dir("tries");
+  auto check = [&](const char *call) {
+    std::string src = "class A is Raisable {\n"
+                      "  view fn message() -> Str => \"a\";\n}\n"
+                      "trait T { fn m() -> int ! A; }\n"
+                      "fn fa() -> int ! A { raise A(); }\n"
+                      "fn fi() -> int { return 1; }\n"
+                      "class P {\n  fn m() -> int ! A {\n";
+    for (int k = 0; k < 600; ++k)
+      src += numbered("    let v# = ", k) + call + ";\n";
+    src += "    return 0;\n  }\n}\n" +
+           repeated("class C# extn P is T;\n", 4000) +
+           "fn main() -> int { return 0; }\n";
+    const std::string path = dir.write("tries.pkn", src);
+    return timed(std::string(kPaykan) + " --check-only " + path + " 2>&1");
+  };
+  Timed calls = check("fi()");
+  ASSERT_EQ(calls.ExitCode, 0) << calls.Out.substr(0, 2000);
+  Timed tries = check("try fa()");
+  ASSERT_EQ(tries.ExitCode, 0) << tries.Out.substr(0, 2000);
+  EXPECT_LT(tries.Seconds, 1.5 * calls.Seconds + 0.2 * slowdown())
+      << calls.Seconds;
+}
