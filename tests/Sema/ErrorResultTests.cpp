@@ -1184,6 +1184,154 @@ fn main() -> int { return 0; }
 )pkn"));
 }
 
+// The advice names only errors the function can name. A public function,
+// or a public method of a public type, passes an error private to the
+// module for the nearest Raisable class above it that is public, and is
+// advised no declaration when there is none; a private function, a method
+// of a private type and a lambda may name the private class.
+TEST(ErrorResult, TheAdvisedErrorsAreOnesTheFunctionCanName) {
+  const char *decls =
+      R"pkn(class Root is Raisable { view fn message() -> Str => "r"; }
+class _Mid extn Root;
+class _Leaf extn _Mid;
+class PX extn Root;
+class _Solo is Raisable { view fn message() -> Str => "s"; }
+class QX extn _Solo;
+struct _SE is Raisable { n: int; }
+impl _SE { view fn message() -> Str => "e"; }
+fn _fl() -> int ! _Leaf { raise _Leaf(); }
+fn _fs() -> int ! _Solo { raise _Solo(); }
+fn _fbl() -> int ! B | _Leaf { raise B(); }
+fn _fls() -> int ! _Leaf | _Solo { raise _Solo(); }
+fn _fbls() -> int ! B | _Leaf | _Solo { raise B(); }
+trait Src { view fn read() -> int ! Root | A; }
+trait _Narrow { view fn read() -> int ! _Mid; }
+)pkn";
+  expectErrors(
+      check(std::string(decls) + R"pkn(fn f() -> int ! PX { return try _fl(); }
+fn g() -> int ! B { return try _fl(); }
+fn h() -> int ! PX { raise _Leaf(); }
+fn q() -> int ! QX { return try _fs(); }
+fn r() -> int ! QX { raise _Solo(); }
+fn s() -> int { raise _SE(1); }
+fn t() -> int { return try _fbl(); }
+fn u() -> int { return try _fls(); }
+fn v() -> int ! B {
+  match _fbls() {
+    n: int { return n; }
+    ! e: B { raise e; }
+    e: _ { raise e; }
+  }
+}
+fn i() => try _fl();
+fn j() => try _fls();
+fn _p() -> int ! PX { return try _fl(); }
+fn _ps() -> int ! QX { raise _Solo(); }
+class Pub {
+  view fn m() -> int ! PX { return try _fl(); }
+  view fn _m() -> int ! PX { return try _fl(); }
+}
+impl Pub { static fn st() -> int { return try _fl(); } }
+class _Priv { view fn m() -> int ! PX { return try _fl(); } }
+fn k() -> int {
+  let l = fn() -> int ! PX { return try _fl(); };
+  return 0;
+}
+class R1;
+impl Src for R1 { view fn read() -> int { return try _fl(); } }
+class R2 is Src { view fn read() -> int { raise _Leaf(); } }
+class R3;
+impl _Narrow for R3 { view fn read() -> int { return try _fl(); } }
+class _R4;
+impl _Narrow for _R4 { view fn read() -> int { return try _fl(); } }
+fn main() -> int { return 0; }
+)pkn"),
+      {"'_Leaf' from '_fl' is not handled, and 'f' does not return it ('-> "
+       "int ! PX'): handle it with 'match', or declare a base class of it "
+       "('-> int ! Root')",
+       "'_Leaf' from '_fl' is not handled, and 'g' does not return it ('-> "
+       "int ! B'): handle it with 'match', or declare a base class of it "
+       "('-> int ! B | Root')",
+       "'raise' leaves 'h' with a '_Leaf', which it does not return ('-> int "
+       "! PX'): declare a base class of it ('-> int ! Root')",
+       "'_Solo' from '_fs' is not handled, and 'q' does not return it ('-> "
+       "int ! QX'): handle it with 'match'\n",
+       "'raise' leaves 'r' with a '_Solo', which it does not return ('-> int "
+       "! QX')\n",
+       "'raise' leaves 's' with an '_SE', which it does not return ('-> "
+       "int')\n",
+       "'B' and '_Leaf' from '_fbl' are not handled, and 't' does not return "
+       "them ('-> int'): handle them with 'match', or declare them, with a "
+       "base class for '_Leaf' ('-> int ! B | Root')",
+       "'_Leaf' and '_Solo' from '_fls' are not handled, and 'u' does not "
+       "return them ('-> int'): handle them with 'match'\n",
+       "'_Leaf' and '_Solo' from '_fbls' are not handled, and 'v' does not "
+       "return them ('-> int ! B'): handle them with 'match'\n",
+       "'_Leaf' from '_fl' is not handled, and 'i' does not return it (its "
+       "result is inferred, and an error set never is): handle it with "
+       "'match', or declare a base class of it ('-> int ! Root')",
+       "'_Leaf' and '_Solo' from '_fls' are not handled, and 'j' does not "
+       "return them (its result is inferred, and an error set never is): "
+       "handle them with 'match'\n",
+       "'_Leaf' from '_fl' is not handled, and '_p' does not return it ('-> "
+       "int ! PX'): handle it with 'match', or declare it ('-> int ! PX | "
+       "_Leaf')",
+       "'raise' leaves '_ps' with a '_Solo', which it does not return ('-> "
+       "int ! QX'): declare it ('-> int ! _Solo')",
+       "'_Leaf' from '_fl' is not handled, and 'm' does not return it ('-> "
+       "int ! PX'): handle it with 'match', or declare a base class of it "
+       "('-> int ! Root')",
+       "'_Leaf' from '_fl' is not handled, and '_m' does not return it ('-> "
+       "int ! PX'): handle it with 'match', or declare it ('-> int ! PX | "
+       "_Leaf')",
+       "'_Leaf' from '_fl' is not handled, and 'Pub::st' does not return it "
+       "('-> int'): handle it with 'match', or declare a base class of it "
+       "('-> int ! Root')",
+       "'_Leaf' from '_fl' is not handled, and 'm' does not return it ('-> "
+       "int ! PX'): handle it with 'match', or declare it ('-> int ! PX | "
+       "_Leaf')",
+       "'_Leaf' from '_fl' is not handled, and the lambda does not return it "
+       "('-> int ! PX'): handle it with 'match', or declare it ('-> int ! PX "
+       "| _Leaf')",
+       "'_Leaf' from '_fl' is not handled, and 'read' does not return it "
+       "('-> int'): handle it with 'match', or declare a base class of it "
+       "('-> int ! Root')",
+       "'raise' leaves 'read' with a '_Leaf', which it does not return ('-> "
+       "int'): declare a base class of it ('-> int ! Root')",
+       // 'Root' is above the requirement's '_Mid': no advice.
+       "'_Leaf' from '_fl' is not handled, and 'read' does not return it "
+       "('-> int'): handle it with 'match'\n",
+       "'_Leaf' from '_fl' is not handled, and 'read' does not return it "
+       "('-> int'): handle it with 'match', or declare it ('-> int ! "
+       "_Leaf')"});
+  // Applied literally, the advice compiles.
+  expectOk(check(std::string(decls) +
+                 R"pkn(fn f() -> int ! Root { return try _fl(); }
+fn g() -> int ! B | Root { return try _fl(); }
+fn h() -> int ! Root { raise _Leaf(); }
+fn t() -> int ! B | Root { return try _fbl(); }
+fn i() -> int ! Root => try _fl();
+fn _p() -> int ! PX | _Leaf { return try _fl(); }
+fn _ps() -> int ! _Solo { raise _Solo(); }
+class Pub {
+  view fn m() -> int ! Root { return try _fl(); }
+  view fn _m() -> int ! PX | _Leaf { return try _fl(); }
+}
+impl Pub { static fn st() -> int ! Root { return try _fl(); } }
+class _Priv { view fn m() -> int ! PX | _Leaf { return try _fl(); } }
+fn k() -> int {
+  let l = fn() -> int ! PX | _Leaf { return try _fl(); };
+  return 0;
+}
+class R1;
+impl Src for R1 { view fn read() -> int ! Root { return try _fl(); } }
+class R2 is Src { view fn read() -> int ! Root { raise _Leaf(); } }
+class _R4;
+impl _Narrow for _R4 { view fn read() -> int ! _Leaf { return try _fl(); } }
+fn main() -> int { return 0; }
+)pkn"));
+}
+
 TEST(ErrorResult, WhereAnErrorCannotLeave) {
   expectErrors(check(R"pkn(class Counts { total: int; }
 fn g(m: mutex Counts) -> int ! A {

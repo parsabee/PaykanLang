@@ -915,6 +915,17 @@ samples/concurrency/README.md.
 
 ### Fixed
 
+- The advice to declare an error that leaves a function could name a class private to the
+  module in a public function (`'_Hidden' from '_fh' is not handled, and 'f' does not
+  return it ('-> int ! PX'): handle it with 'match', or declare it ('-> int ! _Hidden')`),
+  which the check that a public function's signature names only public types then
+  refused. A public function, or a public method of a public type, is advised the nearest
+  error class above such an error that it can name (`declare a base class of it ('-> int !
+  Root')`, or `declare them, with a base class for '_Leaf' ('-> int ! B | Root')` among
+  several), one the requirement's set takes for a trait's method, and no declaration when
+  there is none: a `try` is advised only the `match`. A private function, a method of a
+  private type and a lambda are still advised their module's private class. The same holds
+  for a `raise`, a set value raised, and an inferred result.
 - A method in a class's body that implements a requirement of a trait the class lists
   (`class C is Source { view fn read() -> Str { ... } }`) was advised to declare an error
   the requirement's set does not take, `or declare it ('-> Str ! C')`, which the trait
