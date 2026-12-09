@@ -3903,7 +3903,9 @@ fn main() -> int { return 0; }
 TEST(ErrorResult, ASuperclassArmTakesTheMembersUnderIt) {
   // A '!' arm naming a superclass of members takes each of them the arms
   // above left, counts for them and leaves the rest to `e: _`; an arm on a
-  // set value does the same, and the match on it is exhaustive (#471).
+  // set value does the same, and the match on it is exhaustive (#471).  A
+  // rejected 'inout' binding still takes them, so an arm after it naming
+  // one is unreachable because of that arm.
   expectOk(check(R"pkn(class Animal { view fn message() -> Str; }
 impl Raisable for Animal;
 class Dog extn Animal { view fn message() -> Str { return "dog"; } }
@@ -3982,6 +3984,8 @@ fn back(r: inout (int ! Dog | Cat | A)) {
   match r {
     n: int { }
     ! a: inout Animal { }
+    ! l: Lab { }
+    ! d: Dog { }
     _ { }
   }
   match r {
@@ -4015,6 +4019,11 @@ fn main() -> int { return 0; }
                 "'inout' arm 'a' cannot bind 'Cat' and 'Dog' as their "
                 "superclass 'Animal': an object of 'Animal' written through "
                 "it need not be one of them; bind it without 'inout'",
+                // Lines count kErrors' 17: the arms after the 'inout' one.
+                ":46:5: error: unreachable arm: the 'Animal' arm above "
+                "already matches it",
+                ":47:5: error: unreachable arm: the 'Animal' arm above "
+                "already matches it",
                 "'Base' is not an error of 'int ! A | Cat | Dog': a '!' arm "
                 "names one of its errors",
                 "the 'match' on 'int ! A | Cat | Dog' does not handle 'A'"});

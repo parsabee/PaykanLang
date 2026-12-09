@@ -2899,29 +2899,30 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
         auto *armCt = ast::cast<ast::ClassType>(armTy);
         if (taken.empty()) {
           unreachable(takerOf(under.front()));
-        } else if (arm->hasBinding() &&
-                   arm->getMode() == ast::ParamMode::Inout) {
-          // What it binds goes back as the member's error, which an object
-          // of the superclass written through it need not be.
-          error(arm->getLocation(),
-                "'inout' arm '" + arm->getBinding() + "' cannot bind " +
-                    quotedList(taken) + " as " +
-                    (taken.size() == 1 ? "its" : "their") + " superclass '" +
-                    typeName(armTy) + "': an object of '" + typeName(armTy) +
-                    "' written through it need not be " +
-                    (taken.size() == 1 ? "one" : "one of them") +
-                    "; bind it without 'inout'");
-          ok = false;
-          for (ast::Type *m : taken)
-            std::erase(left, m);
         } else {
+          // The arm takes them even when its binding is rejected below, so
+          // an arm after it naming one of them names this arm.
           for (ast::Type *m : taken) {
             std::erase(left, m);
             takenBySuperclass.emplace_back(m, armCt);
           }
           classesTaken.push_back(armCt);
-          bindTy = armTy;
-          arm->setTakesError(true);
+          if (arm->hasBinding() && arm->getMode() == ast::ParamMode::Inout) {
+            // What it binds goes back as the member's error, which an
+            // object of the superclass written through it need not be.
+            error(arm->getLocation(),
+                  "'inout' arm '" + arm->getBinding() + "' cannot bind " +
+                      quotedList(taken) + " as " +
+                      (taken.size() == 1 ? "its" : "their") + " superclass '" +
+                      typeName(armTy) + "': an object of '" + typeName(armTy) +
+                      "' written through it need not be " +
+                      (taken.size() == 1 ? "one" : "one of them") +
+                      "; bind it without 'inout'");
+            ok = false;
+          } else {
+            bindTy = armTy;
+            arm->setTakesError(true);
+          }
         }
       } else {
         // An unmarked arm that is not the value names neither side; a

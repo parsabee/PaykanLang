@@ -927,7 +927,7 @@ samples/concurrency/README.md.
   `int ! Dog | Cat | Rock` takes a `Dog` and a `Cat` as an `Animal`, so an arm after it for
   either, or for a subclass of either, is unreachable, `e: _` after it holds the `Rock`, and
   it counts for both in the exhaustiveness check. Such an arm cannot be `inout` (`'inout' arm
-  'a' cannot bind 'Dog' and 'Cat' as their superclass 'Animal': ...`), since an `Animal`
+  'a' cannot bind 'Cat' and 'Dog' as their superclass 'Animal': ...`), since an `Animal`
   written through it need not be either. An arm may name an abstract class, and
   `a 'match' arm cannot name abstract class 'Shape': an object is of it only while it is
   being constructed` is gone. An arm naming the subject's own class matches every object the

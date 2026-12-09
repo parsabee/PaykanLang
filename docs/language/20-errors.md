@@ -873,8 +873,8 @@ A `match` on a result, or on an error set value, is in **result mode**
   arms above left, binding it as an `Animal`, and handles them: an arm after it for `Dog`,
   `Cat` or a subclass of either is `unreachable arm: the 'Animal' arm above already matches
   it`, and `e: _` after it holds the `Rock`. Unmarked, it is `'Animal' is a superclass of
-  'Dog' and 'Cat', errors of 'int ! Dog | Cat | Rock', and an error arm starts with '!':
-  write '! a: Animal'`. It cannot be `inout`: `'inout' arm 'a' cannot bind 'Dog' and 'Cat'
+  'Cat' and 'Dog', errors of 'int ! Cat | Dog | Rock', and an error arm starts with '!':
+  write '! a: Animal'`. It cannot be `inout`: `'inout' arm 'a' cannot bind 'Cat' and 'Dog'
   as their superclass 'Animal': an object of 'Animal' written through it need not be one of
   them; bind it without 'inout'`. No two errors of a set are related
   ([Error sets](#error-sets)), so the arm names no error of the set itself.
@@ -1304,10 +1304,10 @@ cannot grow panics (`out of memory: ...`).
 | `'r' is a 'view' parameter; 'try' cannot take its value`; `'r' is a 'match' binding, a borrow of 'o' ('match move o' binds what it owns); 'try' cannot take its value` | a `try` of a borrow that is not Copyable |
 | `cannot store a 'shared A' in the raised error, a unique reference: a 'shared' reference is stored only as 'shared'` | raising a `shared` reference |
 | `the 'match' on 'int ! A \| B' does not handle 'B': add a '! B' arm, or an 'e: _' or '_' arm` (`... add their arms ('int' and '! B'), ...` for several) | a `match` on a result that leaves a case |
-| `'NotFound' is an error of 'int ! NotFound', and an error arm starts with '!': write '! e: NotFound'` (`'A \| B' is a set of errors of ...` for a type parameter that stands for a set value, `'Sub' is a subclass of 'Base', an error of ...` for a strict subclass, `'Animal' is a superclass of 'Dog' and 'Cat', errors of ...` for a superclass of some) | an unmarked arm naming an error, a set of errors (through a type parameter), a strict subclass of a class error or a superclass of some, not the value |
+| `'NotFound' is an error of 'int ! NotFound', and an error arm starts with '!': write '! e: NotFound'` (`'A \| B' is a set of errors of ...` for a type parameter that stands for a set value, `'Sub' is a subclass of 'Base', an error of ...` for a strict subclass, `'Animal' is a superclass of 'Cat' and 'Dog', errors of ...` for a superclass of some) | an unmarked arm naming an error, a set of errors (through a type parameter), a strict subclass of a class error or a superclass of some, not the value |
 | `'C' is neither the value nor an error of 'int ! A \| B': an unmarked arm names the value type ('int'), and a '!' arm one of its errors` (`... neither the success nor an error of '! A \| B': an unmarked arm names 'void' (its success) ...`; `'int ! A' is the whole result, not its value or an error: ...` for the subject's own type) | an unmarked arm naming another type, or a result that is not the value |
 | `unreachable arm: the 'A' arm above already matches it`; `unreachable arm: the arms above match every value of 'int ! A'` | an arm after the cases it names are taken |
-| `'inout' arm 'a' cannot bind 'Dog' and 'Cat' as their superclass 'Animal': an object of 'Animal' written through it need not be one of them; bind it without 'inout'` (`'Dog' as its superclass ... need not be one; ...` for one) | an `inout` arm naming a superclass of errors |
+| `'inout' arm 'a' cannot bind 'Cat' and 'Dog' as their superclass 'Animal': an object of 'Animal' written through it need not be one of them; bind it without 'inout'` (`'Dog' as its superclass ... need not be one; ...` for one) | an `inout` arm naming a superclass of errors |
 | `'k' is immutable (a 'K ! A'; write 'mutable K ! A' to change it); it cannot be bound by 'inout' arm 'x'` (`... it cannot be passed to 'inout' parameter 'r'`) | an `inout` arm on a reference success, or an `inout` argument, of a result that is not `mutable` |
 | `'r' is immutable (a '(K ! A) ! B'; write '(mutable K ! A) ! B' to change it); it cannot be bound by 'inout' arm 'inner'` (`'(mutable K ! A)?'` for an optional result) | the same through a nested or an optional result, whose form is its innermost success's |
 | `'e' is immutable (an 'N' error, which takes no qualifier; move it into a 'mutable N' variable to change it)` | changing an error an arm owns |
