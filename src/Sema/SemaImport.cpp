@@ -2045,6 +2045,10 @@ std::string Sema::shownText(const std::string &msg, bool code,
           std::string_view(names::kHiddenQualPrefix).size(),
           canonical.size() - std::string_view(names::kHiddenQualPrefix).size() -
               std::string_view(names::kQualSep).size() - shortName.size());
+      // Code in another module's template is that module's code, which
+      // names its own types bare, as the template is written.
+      if (code && CurrentOrigin && CurrentOrigin->Module == module)
+        return shortName;
       const std::string *qualifier = nullptr;
       for (const auto &[q, imp] : ImportQualifiers)
         if (imp.Module == module &&

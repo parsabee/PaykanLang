@@ -6845,7 +6845,7 @@ TEST(Pkm, TheAdvisedErrorIsOneTheFunctionCanName) {
   EXPECT_NE(r.exitCode, 0) << r.out;
   EXPECT_TRUE(contains(r.out, "'f' does not return it ('-> int'): handle it "
                               "with 'match', or declare a base class of it "
-                              "('-> int ! LibA')"))
+                              "('-> int ! lib::LibA')"))
       << r.out;
   EXPECT_TRUE(contains(r.out, "'_g' does not return it ('-> int'): handle it "
                               "with 'match', or declare it ('-> int ! "
@@ -6853,16 +6853,16 @@ TEST(Pkm, TheAdvisedErrorIsOneTheFunctionCanName) {
       << r.out;
   EXPECT_TRUE(contains(r.out, "'raise' leaves 'h' with a '_Mine', which it "
                               "does not return ('-> int'): declare a base "
-                              "class of it ('-> int ! LibA')"))
+                              "class of it ('-> int ! lib::LibA')"))
       << r.out;
   EXPECT_FALSE(contains(r.out, "_Mid")) << r.out;
   // Applied literally, the advice compiles.
-  writeFile(dir / "main.pkn", decls +
-                                  "fn f() -> int ! LibA { return try _fm(); }\n"
-                                  "fn _g() -> int ! _Mine { return try _fm(); "
-                                  "}\n"
-                                  "fn h() -> int ! LibA { raise _Mine(); }\n"
-                                  "fn main() -> int { return 0; }\n");
+  writeFile(dir / "main.pkn",
+            decls + "fn f() -> int ! lib::LibA { return try _fm(); }\n"
+                    "fn _g() -> int ! _Mine { return try _fm(); "
+                    "}\n"
+                    "fn h() -> int ! lib::LibA { raise _Mine(); }\n"
+                    "fn main() -> int { return 0; }\n");
   r = run("cd " + dir.string() + " && " + paykanCmd() +
           " --check-only --no-module-cache main.pkn");
   EXPECT_EQ(r.exitCode, 0) << r.out;
@@ -7461,11 +7461,12 @@ TEST(Pkm, AnImportedResultKeepsItsValuesQualifier) {
   fs::create_directories(dir / "pre/lib");
   ASSERT_EQ(paykan("--emit-pkm lib/m.pkn -o pre/lib/m.pkm").exitCode, 0);
   auto dump = paykan("pkm dump pre/lib/m.pkm --section=iface");
-  EXPECT_TRUE(
-      contains(dump.out, "func same(shared Node) -> shared Node ! Status"))
+  EXPECT_TRUE(contains(dump.out, "func same(shared $lib::m::Node) -> shared "
+                                 "$lib::m::Node ! $::error::Status"))
       << dump.out;
-  EXPECT_TRUE(contains(dump.out, "func several(shared mutable Node) -> shared "
-                                 "mutable Node ! Gone | Status"))
+  EXPECT_TRUE(contains(dump.out, "func several(shared mutable $lib::m::Node) "
+                                 "-> shared mutable $lib::m::Node ! "
+                                 "$::error::Status | $lib::m::Gone"))
       << dump.out;
   fs::remove_all(dir / "lib");
   fs::remove_all(dir / ".paykan_cache");

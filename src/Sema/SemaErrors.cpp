@@ -1241,18 +1241,23 @@ bool Sema::visitRaiseStmt(ast::RaiseStmt *node) {
       msg += "cannot return: " + x.Reason;
     } else {
       // Only an error the function can name, or the nearest base of it
-      // that it can (declarableErrors); with none, no declaration.
+      // that it can (declarableErrors); with none, no declaration.  The
+      // declaration is code, as the `try` advice's is (adviceName).
       std::vector<ast::Type *> declarable;
       std::vector<ast::Type *> replaced;
       msg += "does not return (" +
              (x.Arrow.empty() ? std::string("it returns nothing")
                               : "'" + x.Arrow + "'") +
              ")";
-      if (declarableErrors(x, {ty}, declarable, replaced))
-        msg += ": declare " + declaredWhat(false, replaced, "") + " ('-> " +
-               typeName(Ctx.getFallibleType(
-                   x.Success, withMembers(x.Declared, declarable))) +
-               "')";
+      if (declarableErrors(x, {ty}, declarable, replaced)) {
+        std::vector<std::string> imports;
+        const std::string advice =
+            adviceName(typeName(Ctx.getFallibleType(
+                           x.Success, withMembers(x.Declared, declarable))),
+                       imports);
+        msg += ": " + importsFirst(imports) + "declare " +
+               declaredWhat(false, replaced, "") + " ('-> " + advice + "')";
+      }
     }
     error(node->getLocation(), msg);
     ok = false;
