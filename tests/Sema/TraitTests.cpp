@@ -19,6 +19,14 @@ void expectAll(const SemaResult &r, std::initializer_list<const char *> diags) {
                                                         << r.Diagnostics;
 }
 
+size_t countOf(const std::string &haystack, const std::string &needle) {
+  size_t n = 0;
+  for (size_t at = haystack.find(needle); at != std::string::npos;
+       at = haystack.find(needle, at + needle.size()))
+    ++n;
+  return n;
+}
+
 } // namespace
 
 // Requirements met by the `impl` block and by the class body, a generic
@@ -436,6 +444,522 @@ fn main() -> int { return A().m(1, 2); }
 )");
   EXPECT_TRUE(ok.Ok) << ok.Diagnostics;
   EXPECT_EQ(ok.ErrorCount, 0) << ok.Diagnostics;
+}
+
+// A requirement that names `Self` or a type parameter of its trait is what
+// each implementation makes it, as a generic function's signature is for
+// each instance: a template whose parameter is bounded (`view Other<Q>` of
+// an `Other<W is Copyable>`, `cl::HashMap<K, int>`, `cl::HashSet<Self>`) and
+// a cell (`atomic Q`) are accepted with no implementation, and with one
+// that meets them.  Base resolved each with `Obj` for `Self` and the
+// parameters, and refused the trait for what `Obj` cannot be (`'Obj' does
+// not implement trait 'Copyable', which 'Other' requires of 'W'`).
+TEST(Traits, ARequirementNamingSelfOrAParameterIsEachImplementations) {
+  struct Case {
+    const char *Trait;
+    const char *Impl;    // meets it
+    const char *Generic; // the same signature in a generic function
+  };
+  const std::vector<Case> cases = {
+      {"trait Conv<Q> { view fn cv(o: view Other<Q>) -> int; }",
+       "impl Conv<int> for C { view fn cv(o: view Other<int>) -> int { "
+       "return o.w; } }",
+       "fn g<Q is Copyable>(o: view Other<Q>) -> int { return 0; }"},
+      {"trait Same { view fn same(o: view Other<Self>) -> int; }",
+       "impl Same for S { view fn same(o: view Other<S>) -> int { return 1; "
+       "} }",
+       "fn g<Q is Copyable>(o: view Other<Q>) -> int { return 0; }"},
+      {"trait Keyed { view fn peers() -> cl::HashSet<Self>; }",
+       "impl Keyed for Key { view fn peers() -> cl::HashSet<Key> { return "
+       "cl::HashSet<Key>(); } }",
+       "fn g<Q is Hashable>() -> cl::HashSet<Q> { return cl::HashSet<Q>(); }"},
+      {"trait Index<K> { view fn table() -> cl::HashMap<K, int>; }",
+       "impl Index<int> for C { view fn table() -> cl::HashMap<int, int> { "
+       "return cl::HashMap<int, int>(); } }",
+       "fn g<K>(m: view cl::HashMap<K, int>) -> int { return 0; }"},
+      {"trait Index<K> { view fn count(m: view cl::HashMap<K, int>) -> int; }",
+       "impl Index<int> for C { view fn count(m: view cl::HashMap<int, int>) "
+       "-> int { return 2; } }",
+       "fn g<K>(m: view cl::HashMap<K, int>) -> int { return 0; }"},
+      {"trait Conv<Q> { view fn cv(o: atomic Q) -> int; }",
+       "impl Conv<int> for C { view fn cv(o: atomic int) -> int { return 3; "
+       "} }",
+       "fn g<Q>(o: atomic Q) -> int { return 0; }"},
+      {"trait Conv<Q> { view fn cv(o: shared Q, p: Q?) -> (Q, Self); }",
+       "impl Conv<Node> for C { view fn cv(o: shared Node, p: Node?) -> "
+       "(Node, C) { return (Node(1), C(2)); } }",
+       "fn g<Q>(o: shared Q, p: Q?) -> int { return 0; }"},
+      {"trait Mk<Q> { view fn make(o: view Other<Q>) -> Q ! Nf | "
+       "err::Status; }",
+       "impl Mk<int> for C { view fn make(o: view Other<int>) -> int ! "
+       "err::Status | Nf { return o.w; } }",
+       "fn g<Q is Copyable>(o: view Other<Q>) -> int ! err::Status | Nf { "
+       "return 0; }"},
+      {"trait Mk<Q> { view fn make() -> Q ! err::Status; }",
+       "impl Mk<int> for C { view fn make() -> int ! err::Status { return 1; "
+       "} }",
+       "fn g<Q>(q: Q) -> Q ! err::Status { return q; }"},
+  };
+  const std::string decls = R"(import ::collections as cl;
+import ::error as err;
+class Other<W is Copyable> { w: W; }
+class Node { n: int; }
+class C { n: int; }
+struct S { n: int; }
+class Key {
+  n: int;
+  view fn equals(other: Obj) -> bool {
+    match other { k: Key { return k.n == self.n; } _ { return False; } }
+  }
+}
+impl Hashable for Key { view fn hash() -> int { return self.n; } }
+class Nf;
+impl Nf { view fn message() -> Str { return "Nf"; } }
+impl Raisable for Nf;
+)";
+  for (const Case &c : cases)
+    for (const std::string &rest :
+         {std::string(), std::string(c.Impl), std::string(c.Generic)}) {
+      std::string program = decls;
+      program.append(c.Trait).append("\n").append(rest).append(
+          "\nfn main() -> int { return 0; }\n");
+      auto r = semaCheck(program);
+      EXPECT_TRUE(r.Ok) << program << r.Diagnostics;
+      EXPECT_EQ(r.ErrorCount, 0u) << program << r.Diagnostics;
+    }
+}
+
+// An implementation whose `Self` or trait arguments break a requirement's
+// signature is an error at its block, with the types it gives: one for
+// each block, and one for each instance of a template's block, which says
+// which instance it is.
+TEST(Traits, ARequirementAnImplementationBreaksIsTheBlocksError) {
+  auto r = semaCheck(R"(class Other<W is Copyable> { w: W; }
+class Node { n: int; }
+trait Conv<Q> { view fn cv(o: view Other<Q>) -> int; }
+trait Cell<Q> { view fn get(o: atomic Q) -> int; }
+class C { n: int; }
+class D { n: int; }
+impl Conv<Node> for C { view fn cv(o: int) -> int { return 1; } }
+impl Conv<int> for D { view fn cv(o: view Other<int>) -> int { return 1; } }
+impl Cell<Node> for C { view fn get(o: int) -> int { return 1; } }
+impl Cell<Str> for D { view fn get(o: int) -> int { return 1; } }
+class Bx<T> { v: T; }
+impl Cell<T> for Bx<T> { view fn get(o: atomic int) -> int { return 1; } }
+fn main() -> int {
+  let a = Bx<int>(1);
+  let b = Bx<Node>(Node(1));
+  return 0;
+}
+)");
+  EXPECT_FALSE(r.Ok);
+  const std::string copy = "'Node' does not implement trait 'Copyable', which "
+                           "'Other' requires of 'W': a unique reference, a "
+                           "'Str' or a task is move-only\n";
+  const std::string cell = "'atomic' holds a number, a 'bool', a 'char' or a "
+                           "fixed array of them, not '";
+  EXPECT_EQ(countOf(r.Diagnostics, ":7:1: error: " + copy), 1u)
+      << r.Diagnostics;
+  EXPECT_EQ(countOf(r.Diagnostics, copy), 1u) << r.Diagnostics;
+  EXPECT_EQ(countOf(r.Diagnostics, cell), 3u) << r.Diagnostics;
+  EXPECT_EQ(countOf(r.Diagnostics, ":9:1: error: " + cell + "Node'"), 1u)
+      << r.Diagnostics;
+  EXPECT_EQ(countOf(r.Diagnostics, ":10:1: error: " + cell + "Str'"), 1u)
+      << r.Diagnostics;
+  EXPECT_EQ(countOf(r.Diagnostics, ":12:1: error: " + cell + "Node'"), 1u)
+      << r.Diagnostics;
+  EXPECT_EQ(countOf(r.Diagnostics, ":15:11: note: in instantiation of "
+                                   "'Bx<Node>' requested here"),
+            1u)
+      << r.Diagnostics;
+  // Nothing wrong at the trait: each error notes the part of the
+  // requirement it is in, with the block's arguments, there.
+  EXPECT_EQ(countOf(r.Diagnostics, ".pkn:3:"), 1u) << r.Diagnostics;
+  EXPECT_EQ(countOf(r.Diagnostics, ":3:28: note: in parameter 'o' of method "
+                                   "'cv' of trait 'Conv<Node>'\n"),
+            1u)
+      << r.Diagnostics;
+  EXPECT_EQ(countOf(r.Diagnostics, ".pkn:4:"), 3u) << r.Diagnostics;
+  EXPECT_EQ(countOf(r.Diagnostics, ":4:29: note: in parameter 'o' of method "
+                                   "'get' of trait 'Cell<Node>'\n"),
+            2u)
+      << r.Diagnostics;
+  // The instance's block: its error, then the requirement, then the
+  // instance.
+  const size_t inBx = r.Diagnostics.find(":12:1: error: ");
+  const size_t inGet =
+      r.Diagnostics.find(":4:29: note: in parameter 'o' of method 'get'", inBx);
+  const size_t inInst = r.Diagnostics.find(":15:11: note: ", inGet);
+  EXPECT_NE(inBx, std::string::npos) << r.Diagnostics;
+  EXPECT_NE(inGet, std::string::npos) << r.Diagnostics;
+  EXPECT_NE(inInst, std::string::npos) << r.Diagnostics;
+}
+
+// What a block's arguments make wrong in a requirement is the block's, at
+// it, a result's error included, and each error notes where the
+// requirement writes the part it is in: two blocks of one trait are two
+// errors, and two requirements one block breaks are two, each with its own
+// note.  Base reported a result's error at the requirement, with nothing
+// saying which block it was for.
+TEST(Traits, ARequirementsPartABlockBreaksIsNotedForTheBlock) {
+  auto r = semaCheck(R"(import ::collections as cl;
+import ::error as err;
+class Other<W is Copyable> { w: W; }
+class Node { n: int; }
+trait R<A> { view fn r() -> A ! err::Status; }
+trait Conv<Q> { view fn cv(o: view Other<Q>) -> int; view fn dv() -> cl::HashSet<Q>; }
+class C { n: int; }
+class D { n: int; }
+impl R<atomic int> for C;
+impl R<atomic bool> for D;
+impl Conv<Node> for C;
+fn main() -> int { return 0; }
+)");
+  EXPECT_FALSE(r.Ok);
+  // (And the two methods `C` does not write, the waiting checks' blocks'.)
+  EXPECT_EQ(r.ErrorCount, 6u) << r.Diagnostics;
+  const std::string cell = "error: a result's value cannot be an 'atomic' "
+                           "cell yet ('atomic ";
+  EXPECT_EQ(countOf(r.Diagnostics, ":9:1: " + cell +
+                                       "int ! Status'): hold the cell in a "
+                                       "class\n"),
+            1u)
+      << r.Diagnostics;
+  EXPECT_EQ(countOf(r.Diagnostics, ":10:1: " + cell +
+                                       "bool ! Status'): hold the cell in a "
+                                       "class\n"),
+            1u)
+      << r.Diagnostics;
+  for (const char *note :
+       {":5:29: note: in the result of method 'r' of trait 'R<atomic int>'\n",
+        ":5:29: note: in the result of method 'r' of trait 'R<atomic "
+        "bool>'\n",
+        ":11:1: error: 'Node' does not implement trait 'Copyable', which "
+        "'Other' requires of 'W': a unique reference, a 'Str' or a task is "
+        "move-only\n",
+        ":6:28: note: in parameter 'o' of method 'cv' of trait 'Conv<Node>'\n",
+        ":11:1: error: 'Node' does not implement trait 'Hashable', which "
+        "'cl::HashSet' requires of 'K'\n",
+        ":6:70: note: in the result of method 'dv' of trait 'Conv<Node>'\n"}) {
+    EXPECT_EQ(countOf(r.Diagnostics, note), 1u) << note << r.Diagnostics;
+  }
+  EXPECT_EQ(countOf(r.Diagnostics, ":5:29: error"), 0u) << r.Diagnostics;
+  EXPECT_EQ(countOf(r.Diagnostics, ".pkn:6:"), 2u) << r.Diagnostics;
+}
+
+// Two members of a requirement's error set that a block's arguments make
+// one are the block's error, at it, with a note where the requirement
+// writes its result; a block whose arguments keep them apart meets the
+// requirement, its set in any order.
+TEST(Traits, AnErrorSetABlockMakesWrongIsTheBlocksError) {
+  auto r = semaCheck(R"(class V<T> { v: T; }
+impl V<T> { view fn message() -> Str { return "V"; } }
+impl Raisable for V<T>;
+trait Two<Q> { view fn t() -> int ! V<int> | V<Q>; }
+class C { n: int; }
+class D { n: int; }
+impl Two<int> for C;
+impl Two<bool> for D { view fn t() -> int ! V<bool> | V<int> { return 1; } }
+fn main() -> int { return 0; }
+)");
+  EXPECT_FALSE(r.Ok);
+  EXPECT_EQ(r.ErrorCount, 1u) << r.Diagnostics;
+  for (const char *line :
+       {":7:1: error: 'V<int>' is named twice in 'int ! V<int> | V<int>'\n",
+        ":4:31: note: in the result of method 't' of trait 'Two<int>'\n"}) {
+    EXPECT_EQ(countOf(r.Diagnostics, line), 1u) << line << r.Diagnostics;
+  }
+}
+
+// So is any other error a block's arguments make in an error's member, of
+// one error or of a set: a bound of the member's own template it breaks,
+// or a member that is not Raisable.  Each was reported at the trait's
+// member, as a success's part is not, and once for two blocks with the
+// same arguments, or, a member not Raisable, twice at one place, which a
+// debug build aborted on.
+TEST(Traits, AnErrorMemberABlockMakesWrongIsTheBlocksError) {
+  const std::string decls = R"(class A;
+impl A { view fn message() -> Str { return "A"; } }
+impl Raisable for A;
+class V<T is Copyable> { v: T; }
+impl V<T> { view fn message() -> Str { return "V"; } }
+impl Raisable for V<T>;
+class W<T> { v: T; }
+class Node { n: int; }
+class C { n: int; }
+class D { n: int; }
+)";
+  const std::string copy = "error: 'Node' does not implement trait 'Copyable', "
+                           "which 'V' requires of 'T': a unique reference, a "
+                           "'Str' or a task is move-only\n";
+  struct Case {
+    const char *Trait;
+    const char *Arg;
+    std::string Error;
+  };
+  const Case cases[] = {
+      {"trait Two<Q> { view fn t() -> int ! A | V<Q>; }", "Node", copy},
+      {"trait Two<Q> { view fn t() -> int ! V<Q>; }", "Node", copy},
+      {"trait Two<Q> { view fn t() -> int ! A | W<Q>; }", "int",
+       "error: 'W<int>' in 'int ! A | W<int>' does not implement trait "
+       "'Raisable'\n"},
+  };
+  for (const Case &c : cases) {
+    const std::string src = decls + c.Trait + "\nimpl Two<" + c.Arg +
+                            "> for C;\nimpl Two<" + c.Arg +
+                            "> for D;\nfn main() -> int { return 0; }\n";
+    auto r = semaCheck(src);
+    EXPECT_FALSE(r.Ok) << c.Trait;
+    // At each block, each noted at the requirement's result; nothing else
+    // on the trait's line.
+    EXPECT_EQ(countOf(r.Diagnostics, ":12:1: " + c.Error), 1u)
+        << c.Trait << r.Diagnostics;
+    EXPECT_EQ(countOf(r.Diagnostics, ":13:1: " + c.Error), 1u)
+        << c.Trait << r.Diagnostics;
+    const std::string note = std::string(":11:31: note: in the result of "
+                                         "method 't' of trait 'Two<") +
+                             c.Arg + ">'\n";
+    EXPECT_EQ(countOf(r.Diagnostics, note), 2u) << c.Trait << r.Diagnostics;
+    EXPECT_EQ(countOf(r.Diagnostics, ":11:"), 2u) << c.Trait << r.Diagnostics;
+  }
+}
+
+// An instance a requirement makes for a block, which the trait's own
+// failed check does not stand for, reports its own error: the trait's
+// failure drops what the requirement asked of the block, and nothing the
+// instance asked of itself.  It was lost (the instance is made once).
+TEST(Traits, AnInstanceARequirementMakesKeepsItsOwnError) {
+  auto r = semaCheck(R"(class Other<W is Copyable> { w: W; }
+class Node { n: int; }
+class Holder<X> { o: Other<X>?; }
+trait Conv<Q> { view fn a(o: view Other<Node>) -> int; view fn b() -> Holder<Q>; }
+class C { n: int; }
+impl Conv<Node> for C;
+fn main() -> int { h = Holder<Node>(None); return 0; }
+)");
+  EXPECT_FALSE(r.Ok);
+  const std::string copy = "'Node' does not implement trait 'Copyable', which "
+                           "'Other' requires of 'W': a unique reference, a "
+                           "'Str' or a task is move-only\n";
+  EXPECT_EQ(countOf(r.Diagnostics, ":4:27: error: " + copy), 1u)
+      << r.Diagnostics;
+  EXPECT_EQ(countOf(r.Diagnostics, ":3:19: error: " + copy), 1u)
+      << r.Diagnostics;
+  EXPECT_EQ(countOf(r.Diagnostics,
+                    "note: in instantiation of 'Holder<Node>' requested here"),
+            1u)
+      << r.Diagnostics;
+}
+
+// A qualifier written on a borrow in a requirement is wrong whatever the
+// trait's arguments are, an argument with that qualifier too: one error at
+// the trait, which no block meets.  (A borrow's form that only the
+// argument gives stands.)  Before, the argument's own qualifier was taken
+// for the one written, and the program ran.
+TEST(Traits, AQualifierWrittenOnABorrowInARequirementIsTheTraitsError) {
+  const std::string decls = R"(class Node { n: int; }
+class C { n: int; }
+)";
+  struct Case {
+    const char *Trait;
+    const char *Impl;
+    const char *Error;
+  };
+  const std::string borrow =
+      " is 'view shared mutable': a borrow carries no qualifier; a 'view' "
+      "takes every form of the object (read-only through it) and an 'inout' "
+      "a 'mutable' or 'shared mutable' one; write it without 'shared "
+      "mutable'\n";
+  for (const Case &c :
+       {Case{"trait Conv<Q> { view fn get(f: (view shared mutable Q) -> int) "
+             "-> int; }",
+             "impl Conv<shared mutable Node> for C { view fn get(f: (view "
+             "Node) -> int) -> int { return 7; } }",
+             "3:29: error: parameter 'f' of method 'get' of trait 'Conv' "
+             "parameter 1"},
+        Case{"trait Cell { view fn get(f: (view shared mutable Self) -> int) "
+             "-> int; }",
+             "impl Cell for C { view fn get(f: (view C) -> int) -> int { "
+             "return 7; } }",
+             "3:26: error: parameter 'f' of method 'get' of trait 'Cell' "
+             "parameter 1"}}) {
+    for (const std::string &rest : {std::string(), std::string(c.Impl)}) {
+      std::string program = decls;
+      program.append(c.Trait).append("\n").append(rest).append(
+          "\nfn main() -> int { return 0; }\n");
+      auto r = semaCheck(program);
+      EXPECT_FALSE(r.Ok) << program;
+      EXPECT_EQ(r.ErrorCount, 1u) << program << r.Diagnostics;
+      EXPECT_EQ(countOf(r.Diagnostics, std::string(c.Error) + borrow), 1u)
+          << program << r.Diagnostics;
+    }
+  }
+  // With none written, the argument's form stands.
+  auto ok = semaCheck(
+      decls + R"(trait Conv<Q> { view fn get(f: (view Q) -> int) -> int; }
+impl Conv<shared mutable Node> for C { view fn get(f: (view Node) -> int) -> int { return 7; } }
+fn main() -> int { return 0; }
+)");
+  EXPECT_TRUE(ok.Ok) << ok.Diagnostics;
+}
+
+// A requirement wrong whatever `Self` and the trait's parameters are is
+// the trait's error: one, where the requirement is written, worded with the
+// parameter's name, whether the trait is implemented or not, and its
+// implementations add none.  So is a part that names no parameter, a
+// template's bound checked once the `impl` blocks are known included.
+// (Base worded these with `Obj` for the parameter: `'(Obj, int)'`.)
+TEST(Traits, ARequirementWrongForEveryImplementationIsTheTraits) {
+  struct Case {
+    const char *Sig;
+    const char *Error;
+    bool Waits = false; // a bound checked once the blocks are known
+  };
+  const std::vector<Case> cases = {
+      {"view fn cv(o: atomic (Q, int)) -> int",
+       "'atomic' holds a number, a 'bool', a 'char' or a fixed array of "
+       "them, not '(Q, int)'"},
+      {"view fn cv(o: atomic Other<Q>) -> int",
+       "'atomic' holds a number, a 'bool', a 'char' or a fixed array of "
+       "them, not 'Other<Q>': an object crosses threads as 'atomic shared "
+       "Other<Q>' (frozen) or 'mutex Other<Q>'"},
+      {"view fn cv(o: Q[]) -> int",
+       "parameter 'o' of method 'cv' of trait 'Conv' has type 'Q[]': a slice "
+       "can only be a 'view' or 'inout' parameter"},
+      {"view fn cv(o: shared (Q) -> int) -> int",
+       "a function value takes no qualifier ('shared (Q) -> int'): it is "
+       "Copyable, and its copies share its closure"},
+      {"view fn cv(o: (mutable Other<Q>, int)) -> int",
+       "an element takes no 'mutable': it is written as its variable is (a "
+       "'let' variable's never), as a unique field is as its object is"},
+      {"view fn cv() -> Other<Other<Q>>",
+       "'Other<Q>' does not implement trait 'Copyable', which 'Other' "
+       "requires of 'W': a unique reference, a 'Str' or a task is "
+       "move-only"},
+      {"view fn cv(o: Nope<Q>) -> int", "unknown generic class 'Nope'"},
+      {"view fn cv() -> (Self, Nope)",
+       "method 'cv' of trait 'Conv' element 1 has unknown class type 'Nope'"},
+      {"view fn cv() -> int ! Q",
+       "an error set cannot name a type parameter ('Q') yet"},
+      {"view fn cv() -> Q ! Nope",
+       "the error set of 'Q ! Nope' has unknown class type 'Nope'"},
+      // A set: no member a parameter, each member resolved, none named
+      // twice and no two related, whatever the parameter is.
+      {"view fn cv() -> int ! err::Status | Q",
+       "an error set cannot name a type parameter ('Q') yet"},
+      {"view fn cv() -> Q ! Base | Nope",
+       "the error set of 'Q ! Base | Nope' has unknown class type 'Nope'"},
+      {"view fn cv() -> Q ! Base | Base",
+       "'Base' is named twice in 'Q ! Base | Base'"},
+      {"view fn cv() -> ! Sub | Q", // (the parameter first)
+       "an error set cannot name a type parameter ('Q') yet"},
+      {"view fn cv() -> Self ! Sub | err::Status | Base",
+       "'Sub' and 'Base' are both in 'Self ! Sub | err::Status | Base', and "
+       "'Sub' is a subclass of 'Base': 'Self ! Base | Status' carries it, "
+       "and a '! Sub' arm matches it"},
+      // (An instance of a generic class derives from what its template
+      // extends, whatever its arguments are.)
+      {"view fn cv() -> int ! Base | Wr<Q>",
+       "'Wr<Q>' and 'Base' are both in 'int ! Base | Wr<Q>', and 'Wr<Q>' is "
+       "a subclass of 'Base': 'int ! Base' carries it, and a '! Wr<Q>' arm "
+       "matches it"},
+      {"view fn cv() -> Other<Q> ! Base | Sub | Ch<Q>",
+       "'Sub' and 'Base' are both in 'Other<Q> ! Base | Sub | Ch<Q>', and "
+       "'Sub' is a subclass of 'Base': 'Other<Q> ! Base | Ch<Q>' carries it, "
+       "and a '! Sub' arm matches it"},
+      {"view fn cv(o: (Q, Other<Node>)) -> int",
+       "'Node' does not implement trait 'Copyable', which 'Other' requires "
+       "of 'W': a unique reference, a 'Str' or a task is move-only",
+       true},
+      {"view fn cv(o: view Other<Node>) -> Q",
+       "'Node' does not implement trait 'Copyable', which 'Other' requires "
+       "of 'W': a unique reference, a 'Str' or a task is move-only",
+       true},
+      // `Self` is a class or a struct, never what a cell holds; an optional
+      // is no number, a tuple no object; a result holds no fixed-size array
+      // or cell yet; a function value is not Hashable; and a borrow is
+      // written with no qualifier.
+      {"view fn cv(o: atomic Self) -> int",
+       "'atomic' holds a number, a 'bool', a 'char' or a fixed array of "
+       "them, not 'Self'"},
+      {"view fn cv(o: atomic Q?) -> int",
+       "'atomic' holds a number, a 'bool', a 'char' or a fixed array of "
+       "them, not 'Q?'"},
+      {"view fn cv(o: mutex (Q, int)) -> int",
+       "'mutex' holds an object for now, not '(Q, int)': wrap the value in a "
+       "class"},
+      {"view fn cv(o: shared (Q, int)) -> int",
+       "'shared' qualifies a reference; '(Q, int)' is a value: box it "
+       "('mem::Box<(Q, int)>') to share what it holds"},
+      // An instance of a generic struct or enum is a value too, and so is
+      // its optional.
+      {"view fn cv(o: shared SPair<Q>?) -> int",
+       "'shared' qualifies a reference; 'SPair<Q>?' is a value: box it "
+       "('mem::Box<SPair<Q>?>') to share what it holds"},
+      {"view fn cv(o: mutex Ch<Q>?) -> int",
+       "'mutex' holds an object for now, not 'Ch<Q>?': wrap the value in a "
+       "class"},
+      {"view fn cv() -> mutable SPair<Self>?",
+       "'mutable' applies to objects; 'SPair<Self>?' is a value: its storage "
+       "is rewritten by assignment, which 'let' fixes"},
+      {"view fn cv() -> Q[3] ! err::Status",
+       "a result's value cannot be a fixed-size array yet ('Q[3] ! "
+       "err::Status')"},
+      {"view fn cv() -> atomic Q ! err::Status",
+       "a result's value cannot be an 'atomic' cell yet ('atomic Q ! "
+       "err::Status'): hold the cell in a class"},
+      {"view fn cv() -> Q[3] ! Base | err::Status",
+       "a result's value cannot be a fixed-size array yet ('Q[3] ! Base | "
+       "err::Status')"},
+      {"view fn cv() -> HSet<(Q) -> int>",
+       "'(Q) -> int' does not implement trait 'Hashable', which 'HSet' "
+       "requires of 'K'"},
+      {"view fn cv(f: (view shared Q) -> int) -> int",
+       "parameter 'f' of method 'cv' of trait 'Conv' parameter 1 is 'view "
+       "shared': a borrow carries no qualifier; a 'view' takes every form of "
+       "the object (read-only through it) and an 'inout' a 'mutable' or "
+       "'shared mutable' one; write it without 'shared'"},
+      {"view fn cv(f: (inout mutable Self) -> int) -> int",
+       "parameter 'f' of method 'cv' of trait 'Conv' parameter 1 is 'inout "
+       "mutable': a borrow carries no qualifier; a 'view' takes every form of "
+       "the object (read-only through it) and an 'inout' a 'mutable' or "
+       "'shared mutable' one; write it without 'mutable'"},
+  };
+  const std::string head = "import ::error as err;\n"
+                           "class Other<W is Copyable> { w: W; }\n"
+                           "class Node { n: int; }\n"
+                           "struct HSet<K is Hashable> { k: K; } "
+                           "struct SPair<W> { a: W; b: int; } "
+                           "enum Ch<W> { A(v: W), B } class Base; impl Base "
+                           "{ view fn message() -> Str { return \"B\"; } } "
+                           "impl Raisable for Base; class Sub extn Base; "
+                           "class Wr<T> extn Base;\n"
+                           "trait Conv<Q> { ";
+  const std::vector<std::string> impls = {
+      "", "class C { n: int; }\nimpl Conv<int> for C;\n",
+      "class C { n: int; }\nimpl Conv<int> for C;\n"
+      "class D { n: int; }\nimpl Conv<bool> for D;\n"
+      "class Bx<T> { v: T; }\nimpl Conv<T> for Bx<T>;\n"
+      "fn f() -> int { let a = Bx<int>(1); let b = Bx<Str>(\"x\"); "
+      "return 0; }\n"};
+  for (const Case &c : cases)
+    for (const std::string &rest : impls) {
+      std::string program = head;
+      program.append(c.Sig).append("; }\n").append(rest).append(
+          "fn main() -> int { return 0; }\n");
+      auto r = semaCheck(program);
+      EXPECT_FALSE(r.Ok) << program;
+      EXPECT_EQ(countOf(r.Diagnostics, ".pkn:5:"), 1u)
+          << program << r.Diagnostics;
+      EXPECT_EQ(
+          countOf(r.Diagnostics, ": error: " + std::string(c.Error) + "\n"), 1u)
+          << program << r.Diagnostics;
+      // (A block of a trait whose requirement waits for the `impl` blocks
+      // is checked against it before the wait ends.)
+      if (!c.Waits) {
+        EXPECT_EQ(r.ErrorCount, 1u) << program << r.Diagnostics;
+      }
+    }
 }
 
 // A trait is no type.  Where one was meant a type parameter bounded by it

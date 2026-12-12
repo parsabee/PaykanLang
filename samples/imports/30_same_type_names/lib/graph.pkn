@@ -1,0 +1,8 @@
+// A `Node` of its own: `graph::Node` beside `tree::Node`.
+class Node {
+  label: Str;
+}
+
+fn make(label: Str) -> Node {
+  return Node(move label);
+}

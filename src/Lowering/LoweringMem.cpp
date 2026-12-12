@@ -278,6 +278,30 @@ void ModuleLowering::releaseSliceCopy(const Val &copy, const Val &len,
 }
 
 ModuleLowering::MemValue ModuleLowering::emitMemRead(ast::Expr *e) {
+  // A result whose value Sema made a cell or a frozen object here: read
+  // into a temporary of its own, made so there (#494).  A place's value is
+  // unique: a variable a `return` hands on leaves with its bytes, so the
+  // freeze finds one owner; any other is copied, its references retained.
+  if (makesResult(e)) {
+    ast::Type *ty = madeResultType(e);
+    const ast::Expr *saved = std::exchange(MadeResult, e);
+    MemValue v = emitMemRead(e);
+    MadeResult = saved;
+    if (!v.Addr)
+      return v;
+    if (!v.Temp && leavesAtTail(e)) {
+      MemLayout l = memLayout(ty);
+      pir::LocalId tmp = B.addMemLocal("made", l.Size, l.Align);
+      Val addr = B.localAddr(tmp, "made.addr");
+      B.memCopy(addr, v.Addr, Val::i64(l.Size));
+      B.memZero(v.Addr, Val::i64(l.Size));
+      v = {addr, /*Temp=*/true};
+    } else if (!v.Temp) {
+      v = {copyToTemporary(v.Addr, ty, "made"), /*Temp=*/true};
+    }
+    emitResultMade(v.Addr, ty, e->getMaterialize());
+    return v;
+  }
   // A value converted into a result or a set value: the carrier, in a
   // temporary (wrapped first when it is an optional's present value).
   if (isResultWrap(e) && !wrapsBeforeConverting(e)) {
@@ -465,9 +489,10 @@ Val ModuleLowering::emitMemAddress(ast::Expr *e) {
   // `move v` of a value held in memory (the prototype): the value where it
   // is; Sema has ended `v`, whose teardown still drops its own references
   // (a copy of the bytes retains the references among them).
+  // (Not one whose result is made a cell or frozen: emitMemRead's.)
   if (auto *u = ast::dyn_cast<ast::UnaryExpr>(e);
       u && u->getOpcode() == ast::UnaryOpcode::Move && !movesBytes(u) &&
-      !(isMemOptionalWrap(e) && e != UnwrappedExpr))
+      !(isMemOptionalWrap(e) && e != UnwrappedExpr) && !makesResult(e))
     return emitMemAddress(u->getOperand());
   MemValue v = emitMemValue(e);
   // The temporary is what emitMemValue built: a tuple or a struct made the
@@ -806,6 +831,22 @@ Val ModuleLowering::ownElementRead(ast::Expr *node, const Val &elem,
 }
 
 void ModuleLowering::emitMemInit(ast::Expr *e, const Val &dst) {
+  // A result whose value Sema made a cell or a frozen object here: written,
+  // then made so in place (#494); a variable a `return` hands on, made so
+  // as it leaves (emitMemRead).
+  if (makesResult(e)) {
+    ast::Type *ty = madeResultType(e);
+    if (leavesAtTail(e)) {
+      if (MemValue v = emitMemRead(e); v.Addr)
+        B.memCopy(dst, v.Addr, Val::i64(memLayout(ty).Size));
+      return;
+    }
+    const ast::Expr *saved = std::exchange(MadeResult, e);
+    emitMemInit(e, dst);
+    MadeResult = saved;
+    emitResultMade(dst, ty, e->getMaterialize());
+    return;
+  }
   // A value converted into a result or a set value: the carrier is built
   // in place (wrapped first when it is an optional's present value).
   if (isResultWrap(e) && !wrapsBeforeConverting(e)) {
@@ -830,9 +871,10 @@ void ModuleLowering::emitMemInit(ast::Expr *e, const Val &dst) {
   }
   ast::Type *ty = e == UnwrappedExpr ? e->getResolvedType() : memTypeOf(e);
   // A local a `return` hands on (Sema: its last use) leaves with its
-  // bytes when it holds a struct with a `__deinit__` (#378): the result is
-  // the value, and the local's teardown finds zeros.
-  if (ast::holdsDeinit(ty) && leavesAtTail(e)) {
+  // bytes when it holds a struct with a `__deinit__` (#378), or when its
+  // result is made a cell or frozen there (#494): the result is the value,
+  // and the local's teardown finds zeros.
+  if ((ast::holdsDeinit(ty) && leavesAtTail(e)) || leavesIntoMade(e)) {
     MemValue from = emitMemRead(e);
     if (from.Addr && !from.Temp) {
       const Val size = Val::i64(memLayout(ty).Size);
@@ -975,13 +1017,15 @@ pir::LocalId ModuleLowering::declareMemVar(const std::string &name,
 
 void ModuleLowering::declareMemParam(const std::string &name,
                                      const pir::Value &arg, ast::Type *ty,
-                                     ast::ParamMode mode) {
+                                     ast::ParamMode mode, ast::Qualifier qual) {
   Val addr(pir::Operand::value(arg), Type::Ptr);
   if (mode == ast::ParamMode::Value) {
     // The callee's own copy: what it changes, the caller's value keeps.  A
     // value holding a unique reference reaches here only by moving or as a
     // temporary, so its references are taken over, and the caller's
-    // teardown of its storage finds zeros: nothing is counted twice.
+    // teardown of its storage finds zeros: nothing is counted twice.  (A
+    // result's success is in the parameter's form: `shared Node ! E`
+    // copies.)
     MemLayout l = memLayout(ty);
     pir::LocalId local = B.addMemLocal(name, l.Size, l.Align);
     Val own = B.localAddr(local, name + ".addr");
@@ -992,7 +1036,7 @@ void ModuleLowering::declareMemParam(const std::string &name,
       CurrentScope->declare(name, local, ty);
       return;
     }
-    if (holdsUnique(ty))
+    if (holdsUnique(ty, qual))
       B.memZero(addr, Val::i64(l.Size));
     else
       emitMemRetain(own, ty);
@@ -1060,7 +1104,7 @@ std::string ModuleLowering::callLabel(const ast::Expr *e) const {
           PL.hiddenOrigin(name, symbol) == own->second)
         return "'" + symbol + "'";
     }
-    return "'" + sema::Sema::displayName(name) + "'";
+    return "'" + sema::Sema::plainDisplayName(name) + "'";
   }
   if (const auto *mc = ast::dyn_cast<ast::MethodCallExpr>(e))
     return "'" + mc->getMethodName() + "'";
@@ -1080,7 +1124,8 @@ Val ModuleLowering::emitMemResultSlot(ast::Type *ty) {
   return B.localAddr(tmp, "res.addr");
 }
 
-void ModuleLowering::emitMemAssign(const Val &dst, ast::Expr *value) {
+void ModuleLowering::emitMemAssign(const Val &dst, ast::Type *placeTy,
+                                   ast::Expr *value, bool reached) {
   // A literal is built in a temporary first: its elements may read the
   // value it replaces (`xs = [xs[1], xs[0]];`, `t = (t.1, t.0);`).
   ast::Type *ty = memTypeOf(value);
@@ -1091,25 +1136,30 @@ void ModuleLowering::emitMemAssign(const Val &dst, ast::Expr *value) {
   // The new references are taken before the old ones go (`xs = xs;`).
   if (!src.Temp)
     emitMemRetain(src.Addr, ty);
-  const Val old = emitMemSetAside(dst, ty);
+  // The old value is the place's: of its type, whose release may run a
+  // `__deinit__` where the new value's may not.
+  const Val old = emitMemSetAside(dst, placeTy, reached);
   B.memCopy(dst, src.Addr, Val::i64(memLayout(ty).Size));
   if (!src.Temp) // as in emitMemInit
     emitMemMovedOut(value->leavesTemporary() ? src.Addr : dst, ty);
   if (old)
-    emitMemRelease(old, ty);
+    emitMemRelease(old, placeTy);
   releaseMemTemps(mark);
 }
 
-Val ModuleLowering::emitMemSetAside(const Val &dst, ast::Type *ty) {
-  if (!ast::holdsDeinit(ty)) {
+Val ModuleLowering::emitMemSetAside(const Val &dst, ast::Type *ty,
+                                    bool reached) {
+  // A `__deinit__` is the program's code, a struct's in the value or an
+  // object's that dies with it: it may reach the storage the value is in,
+  // through another reference to the object that holds it, and read or
+  // assign it.  So the value leaves the storage first, and is destroyed
+  // once the new one is there, as a reference that is replaced is released
+  // after the store (releaseAfterStore).  A value that runs a struct's
+  // `__deinit__` goes so wherever it is (#378).
+  if (!ast::holdsDeinit(ty) && !releaseAfterStore(ty, reached)) {
     emitMemRelease(dst, ty);
     return Val();
   }
-  // A `__deinit__` is the program's code: it may reach the storage the
-  // value is in, through another reference to the object that holds it,
-  // and read or assign it.  So the value leaves the storage first, and is
-  // destroyed once the new one is there, as a reference that is replaced
-  // is released after the store.
   const MemLayout l = memLayout(ty);
   const pir::LocalId slot = B.addMemLocal("mem.old", l.Size, l.Align);
   const Val old = B.localAddr(slot, "mem.old.addr");
@@ -1117,7 +1167,76 @@ Val ModuleLowering::emitMemSetAside(const Val &dst, ast::Type *ty) {
   return old;
 }
 
+bool ModuleLowering::releaseAfterStore(ast::Type *ty, bool reached) {
+  return reached && mayRunDeinit(ty);
+}
+
+bool ModuleLowering::placeMayBeReached(ast::Expr *place) {
+  // A struct's field and a fixed-size array's element are in the storage
+  // of what holds them; an object's field, a slice's element and what a
+  // call's `inout` result names are not the function's own.
+  for (;;) {
+    if (auto *ma = ast::dyn_cast<ast::MemberAccessExpr>(place)) {
+      if (!getExprStructType(ma->getReceiver()))
+        return true;
+      place = ma->getReceiver();
+    } else if (auto *se = ast::dyn_cast<ast::SubscriptExpr>(place)) {
+      if (!ast::isa<ast::FixedArrayType>(se->getArray()->getResolvedType()))
+        return true;
+      place = se->getArray();
+    } else {
+      break;
+    }
+  }
+  const auto *id = ast::dyn_cast<ast::Identifier>(place);
+  return !id || variableMayBeReached(id->getName());
+}
+
+ast::Type *ModuleLowering::variablePlaceType(const std::string &name,
+                                             ast::Type *valueTy) {
+  // An `inout` name's storage is of the type it is declared with; a
+  // variable's own, of its type (a value held in memory is never narrowed
+  // to its value's, as a reference variable is).
+  ast::Type *ty = CurrentScope->inoutType(name) != Type::Void
+                      ? CurrentScope->inoutPlaceType(name)
+                      : CurrentScope->lookupASTType(name);
+  return ty ? ty : valueTy;
+}
+
+bool ModuleLowering::variableMayBeReached(const std::string &name) {
+  // The value a struct's `__init__` makes is where its caller's temporary
+  // is (lowerStructDecl), which no other code names.
+  if (name == names::kSelf && StructInit && B.function() == StructInit)
+    return false;
+  return CurrentScope->inoutType(name) != Type::Void;
+}
+
 // -- Tuples and structs: their layouts, text and equality
+
+std::string writtenTypeName(const std::string &name) {
+  auto nameChar = [](char c) {
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+           (c >= '0' && c <= '9') || c == '_';
+  };
+  std::string shown;
+  for (size_t i = 0; i < name.size(); ++i) {
+    if (name[i] != '$' || (i > 0 && nameChar(name[i - 1]))) {
+      shown += name[i];
+      continue;
+    }
+    // A type's canonical name, `$<module>::<name>`: its last part.
+    size_t end = i + 1;
+    while (end < name.size() && (nameChar(name[end]) || name[end] == ':'))
+      ++end;
+    const size_t sep = name.rfind(names::kQualSep, end);
+    if (sep == std::string::npos || sep <= i) {
+      shown += name[i];
+      continue;
+    }
+    i = sep + std::string_view(names::kQualSep).size() - 1;
+  }
+  return shown;
+}
 
 namespace {
 
@@ -1152,7 +1271,7 @@ void ModuleLowering::appendTupleLayout(std::vector<int64_t> &words,
     appendName(words,
                *st->getVariantEnum()->getVariants()[st->getVariantIndex()]);
   else if (st)
-    appendName(words, st->getName());
+    appendName(words, writtenTypeName(st->getName()));
   for (size_t i = 0; i < t->getArity(); ++i) {
     ast::Type *e = t->getElementType(i);
     const int64_t off = tupleElementOffset(t, i);

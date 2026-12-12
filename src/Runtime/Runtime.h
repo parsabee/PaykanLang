@@ -175,11 +175,14 @@ enum {
   PAYKAN_SLOT_WALK = 3,      // void (*)(PaykanObject *self): freezes what
                              //   the object holds (the prototype's
                              //   `atomic shared`, Paykan_freeze)
-  PAYKAN_OBJECT_SLOTS = 4,
+  PAYKAN_SLOT_PARENT = 4,    // PaykanMethod *(*)(PaykanObject *self): the
+                             //   vtable of the class's superclass
+                             //   (Paykan_instance_of)
+  PAYKAN_OBJECT_SLOTS = 5,
   // String
-  PAYKAN_SLOT_STRING_LENGTH = 4, // int64_t (*)(PaykanObject *self)
-  PAYKAN_SLOT_STRING_CONCAT = 5, // void (*)(PaykanObject *self, *other)
-  PAYKAN_STRING_SLOTS = 6
+  PAYKAN_SLOT_STRING_LENGTH = 5, // int64_t (*)(PaykanObject *self)
+  PAYKAN_SLOT_STRING_CONCAT = 6, // void (*)(PaykanObject *self, *other)
+  PAYKAN_STRING_SLOTS = 7
 };
 
 struct PaykanObject {
@@ -218,6 +221,16 @@ static inline PaykanMethod *Paykan_vtable_of(const void *obj) {
 PaykanObject *PaykanObject_new(void);
 /// The walk of an object holding no references: nothing (the prototype).
 void PaykanObject_walk(PaykanObject *self);
+/// The parent slot of a class whose superclass is `Obj`, the runtime's own
+/// classes': `Obj`'s vtable.  `Obj`'s own slot holds it too, never called
+/// (Paykan_instance_of stops at `Obj`).
+PaykanMethod *PaykanObject_parent(PaykanObject *self);
+/// Whether @p obj is one of the class whose vtable is @p vtable or of a
+/// subclass of it: a class arm of a `match` (docs/language/08-match.md).
+/// It follows the parent slots from the object's vtable up to `Obj`'s, so
+/// an object being constructed is one of the classes whose `__init__` has
+/// made it one so far.  1 or 0.
+int64_t Paykan_instance_of(PaykanObject *obj, PaykanMethod *vtable);
 /// `atomic shared`: @p obj and what it uniquely holds, through its walk
 /// slot, become counted atomically (PAYKAN_REF_ATOMIC + 1 each), so any
 /// thread may hold them.  Stops the program if something else still holds

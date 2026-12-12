@@ -294,27 +294,70 @@ fn main() -> int {
   }
 }
 
-// ─── ERR: two modules exporting different types under one name ──────────────
+// ─── Two modules each declaring a type of one name (#464) ─────────────────
+//
+// A type belongs to the module that declares it: `list::Node` and
+// `tree::Node` are two types, and so is the program's own `Node`.  A message
+// that could confuse them names each through its module's path, and names
+// a type by its short name otherwise.
 
-TEST(Module, SameClassNameFromTwoModulesErr) {
+TEST(Module, SameClassNameFromTwoModules) {
   auto tmp = (paykan::test::tempDir() / "pkn_ms_dup_class").string();
   std::filesystem::remove_all(tmp);
   writeFile(tmp, "list.pkn",
             "class Node { v: int; }\n"
-            "impl Node { fn __init__() { self.v = 1; } }\n");
+            "impl Node { fn __init__() { self.v = 1; } }\n"
+            "fn take(n: Node) -> int { return n.v; }\n");
   writeFile(tmp, "tree.pkn",
             "class Node { l: int; r: int; }\n"
             "impl Node { fn __init__() { self.l = 0; self.r = 0; } }\n");
   auto main = writeFile(tmp, "main.pkn", R"(
 import list;
 import tree;
-fn main() -> int { n = tree::Node(); return n.l; }
+class Node { q: int; }
+fn main() -> int {
+  n = tree::Node();
+  m: list::Node = list::Node();
+  own = Node(2);
+  return n.l + list::take(move m) + own.q;
+}
 )");
   auto r = semaCheckFile(main, tmp);
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+
+  auto wrong = writeFile(tmp, "wrong.pkn", R"(import list;
+import tree;
+class Node { q: int; }
+fn main() -> int {
+  n = tree::Node();
+  a: list::Node = n;
+  b: Node = list::Node();
+  return list::take(tree::Node());
+}
+)");
+  r = semaCheckFile(wrong, tmp);
   EXPECT_FALSE(r.Ok);
-  EXPECT_NE(r.Diagnostics.find("import of module 'tree': class 'Node' "
-                               "conflicts with a type of the same name"),
-            std::string::npos)
+  EXPECT_EQ(diagSummary(r.Diagnostics),
+            "wrong.pkn:6:3: error: initializer of type 'tree::Node' does not "
+            "match declared type 'list::Node' for variable 'a'\n"
+            "wrong.pkn:7:3: error: initializer of type 'list::Node' does not "
+            "match declared type 'Node' for variable 'b'\n"
+            "wrong.pkn:8:21: error: argument 1 of 'list::take' has type "
+            "'tree::Node', expected 'list::Node'\n")
+      << r.Diagnostics;
+
+  // With one `Node` in sight, it is named by its short name.
+  auto one = writeFile(tmp, "one.pkn", R"(import list;
+fn main() -> int {
+  n = list::Node();
+  c: int = n;
+  return c;
+}
+)");
+  r = semaCheckFile(one, tmp);
+  EXPECT_EQ(diagSummary(r.Diagnostics),
+            "one.pkn:4:3: error: initializer of type 'Node' does not match "
+            "declared type 'int' for variable 'c'\n")
       << r.Diagnostics;
   std::filesystem::remove_all(tmp);
 }
@@ -404,42 +447,41 @@ TEST(Module, UnknownExportedTypeOfANestedModuleIsReportedOnce) {
   std::filesystem::remove_all(tmp);
 }
 
-// ─── ERR: a local class clashing with an imported type (#79) ─────────────────
+// ─── A program's type named like an imported one (#79, #464) ──────────────
 //
-// Only the clash is reported: the module's other classes stay declared, and a
-// call by the clashing name is not reported again.
+// The program's `K` is its own, beside `lib::K`; the bare name means the
+// program's, the qualified one the module's.
 
-TEST(Module, LocalClassClashingWithImportReportedOnce) {
+TEST(Module, LocalClassNamedLikeAnImportedOne) {
   auto tmp = (paykan::test::tempDir() / "pkn_ms_clash_class").string();
   std::filesystem::remove_all(tmp);
-  writeFile(tmp, "lib.pkn", "class K;\nimpl K { fn __init__() { } }\n");
+  writeFile(tmp, "lib.pkn",
+            "class K { n: int; }\nimpl K { fn __init__() { self.n = 1; } }\n"
+            "fn make() -> K { return K(); }\n");
   auto main = writeFile(tmp, "main.pkn", R"(
 import lib;
-class K;
+class K { s: Str; }
 class Fine;
 impl Fine { fn __init__() { } }
-fn main() -> int { k = K(); f = Fine(); return 0; }
+fn main() -> int {
+  k = K("k");
+  f = Fine();
+  m: lib::K = lib::make();
+  return m.n + lib::K().n;
+}
 )");
   auto r = semaCheckFile(main, tmp);
-  EXPECT_FALSE(r.Ok);
-  EXPECT_NE(r.Diagnostics.find("class 'K' conflicts with an imported type of "
-                               "the same name"),
-            std::string::npos)
-      << r.Diagnostics;
-  EXPECT_EQ(r.Diagnostics.find("undeclared"), std::string::npos)
-      << r.Diagnostics;
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
   std::filesystem::remove_all(tmp);
 }
 
-// ─── ERR: an imported module's type clashing with another's (SW-33) ─────────
+// ─── An imported module's types named like another's (SW-33, #464) ────────
 //
-// The import fails at its first clash, each clashing type reported, and the
-// module injects nothing: its functions, methods and aliases would name the
-// other module's type (`e::mk().code + 1` was "operator '+' is not defined
-// for types 'Code' and 'int'", `::error`'s `Status` field), so every
-// `e::` use is a follow-on of the import's errors.
+// `lib::e` declares a `Status` and a `Code`, as `::error` does, which
+// `::io` reaches: each is its module's, and the whole of `lib::e` is
+// imported.
 
-TEST(Module, AnImportWhoseTypeClashesInjectsNothing) {
+TEST(Module, AnImportsTypesNamedLikeAnothersAreItsOwn) {
   auto tmp = (paykan::test::tempDir() / "pkn_ms_clash_inject").string();
   std::filesystem::remove_all(tmp);
   writeFile(tmp, "lib/e.pkn",
@@ -459,15 +501,7 @@ fn main() -> int {
 }
 )");
   auto r = semaCheckFile(main, tmp);
-  EXPECT_FALSE(r.Ok);
-  EXPECT_EQ(diagSummary(r.Diagnostics),
-            "main.pkn:2:1: error: import of module 'lib::e': enum 'Code' "
-            "conflicts with a type of the same name declared by module "
-            "'::error' (type names are global across imports)\n"
-            "main.pkn:2:1: error: import of module 'lib::e': class 'Status' "
-            "conflicts with a type of the same name declared by module "
-            "'::error' (type names are global across imports)\n")
-      << r.Diagnostics;
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
   std::filesystem::remove_all(tmp);
 }
 
@@ -766,7 +800,6 @@ TEST(Module, ReimplementImportedConformanceErr) {
   writeFile(tmp, "lib/keys.pkn", kKeysLibModule);
   auto main = writeFile(tmp, "main.pkn", R"(import lib::keys;
 impl Hashable for keys::Key { view fn hash() -> int { return 1; } }
-impl Hashable for Key { view fn hash() -> int { return 1; } }
 impl Hashable for keys::CK { view fn hash() -> int { return 1; } }
 fn main() -> int { return 0; }
 )");
@@ -775,9 +808,7 @@ fn main() -> int { return 0; }
   for (const char *d :
        {"main.pkn:2:1: error: an 'impl' block for a struct of another module "
         "is not supported yet",
-        "main.pkn:3:1: error: an 'impl' block for a struct of another module "
-        "is not supported yet",
-        "main.pkn:4:1: error: an 'impl' block for a class of another module "
+        "main.pkn:3:1: error: an 'impl' block for a class of another module "
         "is not supported yet"})
     EXPECT_NE(r.Diagnostics.find(d), std::string::npos) << d << "\n"
                                                         << r.Diagnostics;
@@ -1330,29 +1361,31 @@ fn main() -> int {
 TEST(Module, AHiddenQualifierIsShownAsTheModulesPath) {
   using paykan::sema::DiagEngine;
   using paykan::sema::Sema;
-  EXPECT_EQ(Sema::displayName("$lib::box::f"), "lib::box::f");
-  EXPECT_EQ(Sema::displayName("$::io::println<Str>"), "::io::println<Str>");
-  EXPECT_EQ(Sema::displayName("($shapes::Leaf, $::memory::Box<int>)[]"),
+  EXPECT_EQ(Sema::plainDisplayName("$lib::box::f"), "lib::box::f");
+  EXPECT_EQ(Sema::plainDisplayName("$::io::println<Str>"),
+            "::io::println<Str>");
+  EXPECT_EQ(Sema::plainDisplayName("($shapes::Leaf, $::memory::Box<int>)[]"),
             "(shapes::Leaf, ::memory::Box<int>)[]");
-  EXPECT_EQ(Sema::displayName("'cv' is in 'impl Conv<$::collections::List<"
-                              "$lib::gen::Node>> for Box<T is Hashable>'"),
+  EXPECT_EQ(Sema::plainDisplayName("'cv' is in 'impl Conv<$::collections::List<"
+                                   "$lib::gen::Node>> for Box<T is Hashable>'"),
             "'cv' is in 'impl Conv<::collections::List<lib::gen::Node>> for "
             "Box<T is Hashable>'");
   for (const char *same :
        {"f$task", "'$'", "$rt.panic", "$", "x $ y", "a$b::c", "Box<int>::of"})
-    EXPECT_EQ(Sema::displayName(same), same);
-  EXPECT_EQ(Sema::displayName("the C symbol '" + DiagEngine::verbatim("$m::x") +
-                              "' of '$lib::f'"),
+    EXPECT_EQ(Sema::plainDisplayName(same), same);
+  EXPECT_EQ(Sema::plainDisplayName("the C symbol '" +
+                                   DiagEngine::verbatim("$m::x") +
+                                   "' of '$lib::f'"),
             "the C symbol '" + DiagEngine::verbatim("$m::x") + "' of 'lib::f'");
   // Advice spells a system module's name as code writes it, by the module's
   // path without its `::`, and another's as a diagnostic shows it.
-  EXPECT_EQ(Sema::adviceName("$::collections::List"), "collections::List");
-  EXPECT_EQ(Sema::adviceName("$::collections::HashMap<$lib::gen::Node, "
-                             "$::memory::Box<int>>"),
+  EXPECT_EQ(Sema::plainAdviceName("$::collections::List"), "collections::List");
+  EXPECT_EQ(Sema::plainAdviceName("$::collections::HashMap<$lib::gen::Node, "
+                                  "$::memory::Box<int>>"),
             "collections::HashMap<lib::gen::Node, memory::Box<int>>");
   for (const char *same : {"lib::gen::Node", "cl::List<int>", "f$task", "$",
                            "$rt.panic", "Box<int>::of"})
-    EXPECT_EQ(Sema::adviceName(same), same);
+    EXPECT_EQ(Sema::plainAdviceName(same), same);
 }
 
 // What a `lock` block may call of another module is in that module's
@@ -1750,5 +1783,397 @@ TEST(Module, AQualifiersExportedSpellingIsReadBack) {
     EXPECT_FALSE(s);
     EXPECT_EQ(s.message(), what + bad.Spelling + "'");
   }
+  std::filesystem::remove_all(tmp);
+}
+
+// @p summary (diagSummary's) with each error's and note's location, which
+// differs between an import and one file, and every `m::` dropped.
+static std::string withoutLocations(const std::string &summary) {
+  std::istringstream in(summary);
+  std::string out;
+  for (std::string line; std::getline(in, line);) {
+    size_t kind = line.find(": error: ");
+    if (kind == std::string::npos)
+      kind = line.find(": note: ");
+    std::string text = kind == std::string::npos ? line : line.substr(kind);
+    for (size_t at = text.find("m::"); at != std::string::npos;
+         at = text.find("m::"))
+      text.erase(at, 3);
+    out += text + "\n";
+  }
+  return out;
+}
+
+// The errors of @p main checked with @p module in the same file, in place of
+// its `import lib::m;` (withoutLocations).
+static std::string oneFileMessages(const std::string &tmp, const char *module,
+                                   std::string main) {
+  for (const std::string_view drop :
+       {"import ::error as err;\n", "import lib::m;\n", "m::"})
+    for (size_t at = main.find(drop); at != std::string::npos;
+         at = main.find(drop, at))
+      main.erase(at, drop.size());
+  auto path = writeFile(tmp, "one.pkn", std::string(module) + main);
+  auto r = semaCheckFile(path, tmp);
+  EXPECT_FALSE(r.Ok);
+  return withoutLocations(diagSummary(r.Diagnostics));
+}
+
+// A result's qualifier covers its value, and the declaration's slot keeps
+// it over a result of the plain type (Sema::resolveFallibleAnnotation): an
+// importer reads `shared Node ! Status` back as that pair, in a function's
+// result, a field, a tuple's element, a function type's result and
+// parameter, a method's result and an instance's member (`T ! Status` with
+// T = `shared Node`), and through the importer's own generic function
+// (`id<T>` with T = `shared Node ! Status`).  Each arm moved into `mutable`
+// gets the error it gets with the module and the program in one file, and
+// so do an override and an argument that drop the `shared`.
+static const char *const kSharedResultsModule = R"(import ::error as err;
+
+class Node {
+  id: int;
+}
+
+class Holder {
+  f: shared Node ! err::Status;
+}
+
+class Base {
+  n: shared Node;
+  fn get() -> shared Node ! err::Status { return self.n; }
+}
+
+class Box<T is Copyable> {
+  v: T;
+  view fn get() -> T ! err::Status { return self.v; }
+}
+
+fn r(s: shared Node) -> shared Node ! err::Status { return s; }
+fn rm(s: shared mutable Node) -> shared mutable Node ! err::Status { return s; }
+fn ro(s: shared Node) -> shared Node? ! err::Status { return s; }
+fn tup(s: shared Node) -> (int, shared Node ! err::Status) { return (1, r(s)); }
+fn fun() -> (shared Node) -> shared Node ! err::Status { return r; }
+fn bx(s: shared Node) -> Box<shared Node> { return Box<shared Node>(s); }
+fn apply(f: (shared Node ! err::Status) -> int, s: shared Node) -> int { return f(s); }
+)";
+
+static const char *const kSharedResultsMain = R"(import ::error as err;
+import lib::m;
+
+class D extn m::Base {
+  fn get() -> m::Node ! err::Status { return m::Node(3); }
+}
+
+fn h(x: m::Node ! err::Status) -> int { return 0; }
+
+fn main() -> int {
+  let s: shared m::Node = m::Node(1);
+  let w: shared mutable m::Node = m::Node(2);
+  match m::r(s) {
+    v: m::Node { let u: mutable m::Node = move v; }
+    ! e: err::Status { }
+  }
+  match m::rm(w) {
+    v: m::Node { let u: mutable m::Node = move v; }
+    ! e: err::Status { }
+  }
+  match m::ro(s) {
+    v: m::Node? { let u: mutable m::Node? = move v; }
+    ! e: err::Status { }
+  }
+  i, x = m::tup(s);
+  match move x {
+    v: m::Node { let u: mutable m::Node = move v; }
+    ! e: err::Status { }
+  }
+  let g = m::fun();
+  match g(s) {
+    v: m::Node { let u: mutable m::Node = move v; }
+    ! e: err::Status { }
+  }
+  let o = m::Holder(m::r(s));
+  match o.f {
+    v: m::Node { let u: m::Node = v; }
+    ! e: err::Status { }
+  }
+  let b: mutable m::Base = m::Base(s);
+  match b.get() {
+    v: m::Node { let u: mutable m::Node = move v; }
+    ! e: err::Status { }
+  }
+  match m::bx(s).get() {
+    v: m::Node { let u: mutable m::Node = move v; }
+    ! e: err::Status { }
+  }
+  match id(m::r(s)) {
+    v: m::Node { let u: mutable m::Node = move v; }
+    ! e: err::Status { }
+  }
+  return m::apply(h, s);
+}
+
+fn id<T>(x: T) -> T { return x; }
+)";
+
+TEST(Module, AnImportedResultKeepsItsValuesQualifier) {
+  auto tmp = (paykan::test::tempDir() / "pkn_ms_result_qualifier").string();
+  std::filesystem::remove_all(tmp);
+  writeFile(tmp, "lib/m.pkn", kSharedResultsModule);
+  auto main = writeFile(tmp, "main.pkn", kSharedResultsMain);
+  auto r = semaCheckFile(main, tmp);
+  EXPECT_FALSE(r.Ok);
+  const std::string shared = "a 'shared' reference is stored only as 'shared'";
+  const std::string toMutable = "in variable 'u', a 'mutable' reference: ";
+  const std::string imported =
+      "main.pkn:5:3: error: override of 'Base.get() -> Node ! Status' takes "
+      "and gives the forms it does: its result is 'Node ! Status', not "
+      "'shared Node ! Status'\n"
+      "main.pkn:14:18: error: cannot store a 'shared Node' " +
+      toMutable + shared +
+      "\n"
+      "main.pkn:18:18: error: cannot store a 'shared mutable Node' " +
+      toMutable +
+      "a 'shared mutable' reference is stored only as 'shared mutable'\n"
+      "main.pkn:22:19: error: cannot store a 'shared Node?' " +
+      toMutable + shared +
+      "\n"
+      "main.pkn:27:18: error: cannot store a 'shared Node' " +
+      toMutable + shared +
+      "\n"
+      "main.pkn:32:18: error: cannot store a 'shared Node' " +
+      toMutable + shared +
+      "\n"
+      "main.pkn:37:18: error: cannot store a 'shared Node' in variable 'u', "
+      "a unique reference: " +
+      shared +
+      "\n"
+      "main.pkn:42:18: error: cannot store a 'shared Node' " +
+      toMutable + shared +
+      "\n"
+      "main.pkn:46:18: error: cannot store a 'shared Node' " +
+      toMutable + shared +
+      "\n"
+      "main.pkn:50:18: error: cannot store a 'shared Node' " +
+      toMutable + shared +
+      "\n"
+      "main.pkn:53:19: error: argument 1 of 'm::apply' has type '(Node ! "
+      "Status) -> int', expected '(shared Node ! Status) -> int'\n";
+  EXPECT_EQ(diagSummary(r.Diagnostics), imported);
+
+  // The same with the module and the program in one file: the same errors,
+  // with no `m::` in the function's name.
+  EXPECT_EQ(oneFileMessages(tmp, kSharedResultsModule, kSharedResultsMain),
+            withoutLocations(imported));
+  std::filesystem::remove_all(tmp);
+}
+
+// The same with several errors after `!`, written in any order: the slot
+// keeps the qualifier over a result of the plain type and its set.  The
+// arms that take one error, `_`, and an `e: _` that holds the set the arms
+// above leave don't change what the value arm binds.
+static const char *const kSharedSetResultsModule = R"(import ::error as err;
+
+class Node {
+  id: int;
+}
+
+class Gone is Raisable;
+impl Gone {
+  view fn message() -> Str { return "gone"; }
+}
+
+class Holder {
+  f: shared Node ! err::Status | Gone;
+}
+
+class Base {
+  n: shared Node;
+  fn get() -> shared Node ! err::Status | Gone { return self.n; }
+}
+
+class Box<T is Copyable> {
+  v: T;
+  view fn get() -> T ! Gone | err::Status { return self.v; }
+}
+
+fn r(s: shared Node) -> shared Node ! err::Status | Gone { return s; }
+fn rm(s: shared mutable Node) -> shared mutable Node ! Gone | err::Status { return s; }
+fn ro(s: shared Node) -> shared Node? ! err::Status | Gone { return s; }
+fn tup(s: shared Node) -> (int, shared Node ! err::Status | Gone) { return (1, r(s)); }
+fn fun() -> (shared Node) -> shared Node ! err::Status | Gone { return r; }
+fn bx(s: shared Node) -> Box<shared Node> { return Box<shared Node>(s); }
+fn apply(f: (shared Node ! err::Status | Gone) -> int, s: shared Node) -> int { return f(s); }
+)";
+
+static const char *const kSharedSetResultsMain = R"(import ::error as err;
+import lib::m;
+
+class D extn m::Base {
+  fn get() -> m::Node ! err::Status | m::Gone { return m::Node(3); }
+}
+
+fn h(x: m::Node ! m::Gone | err::Status) -> int { return 0; }
+
+fn main() -> int {
+  let s: shared m::Node = m::Node(1);
+  let w: shared mutable m::Node = m::Node(2);
+  match m::r(s) {
+    v: m::Node { let u: mutable m::Node = move v; }
+    ! e: err::Status { }
+    ! g: m::Gone { }
+  }
+  match m::rm(w) {
+    ! e: err::Status { }
+    v: m::Node { let u: mutable m::Node = move v; }
+    _ { }
+  }
+  match m::ro(s) {
+    v: m::Node? { let u: mutable m::Node? = move v; }
+    ! e: m::Gone { }
+    e: _ { }
+  }
+  i, x = m::tup(s);
+  match move x {
+    v: m::Node { let u: mutable m::Node = move v; }
+    e: _ { }
+  }
+  let g = m::fun();
+  match g(s) {
+    v: m::Node { let u: mutable m::Node = move v; }
+    e: _ { }
+  }
+  let o = m::Holder(m::r(s));
+  match o.f {
+    v: m::Node { let u: m::Node = v; }
+    e: _ { }
+  }
+  let b: mutable m::Base = m::Base(s);
+  match b.get() {
+    v: m::Node { let u: mutable m::Node = move v; }
+    e: _ { }
+  }
+  match m::bx(s).get() {
+    v: m::Node { let u: mutable m::Node = move v; }
+    e: _ { }
+  }
+  match id(m::r(s)) {
+    v: m::Node { let u: mutable m::Node = move v; }
+    e: _ { }
+  }
+  return m::apply(h, s);
+}
+
+fn id<T>(x: T) -> T { return x; }
+)";
+
+TEST(Module, AnImportedResultWithSeveralErrorsKeepsItsValuesQualifier) {
+  auto tmp = (paykan::test::tempDir() / "pkn_ms_set_result_qualifier").string();
+  std::filesystem::remove_all(tmp);
+  writeFile(tmp, "lib/m.pkn", kSharedSetResultsModule);
+  auto main = writeFile(tmp, "main.pkn", kSharedSetResultsMain);
+  auto r = semaCheckFile(main, tmp);
+  EXPECT_FALSE(r.Ok);
+  const std::string shared = "a 'shared' reference is stored only as 'shared'";
+  const std::string toMutable = "in variable 'u', a 'mutable' reference: ";
+  const std::string imported =
+      "main.pkn:5:3: error: override of 'Base.get() -> Node ! Gone | Status' "
+      "takes and gives the forms it does: its result is 'Node ! Gone | "
+      "Status', not 'shared Node ! Gone | Status'\n"
+      "main.pkn:14:18: error: cannot store a 'shared Node' " +
+      toMutable + shared +
+      "\n"
+      "main.pkn:20:18: error: cannot store a 'shared mutable Node' " +
+      toMutable +
+      "a 'shared mutable' reference is stored only as 'shared mutable'\n"
+      "main.pkn:24:19: error: cannot store a 'shared Node?' " +
+      toMutable + shared +
+      "\n"
+      "main.pkn:30:18: error: cannot store a 'shared Node' " +
+      toMutable + shared +
+      "\n"
+      "main.pkn:35:18: error: cannot store a 'shared Node' " +
+      toMutable + shared +
+      "\n"
+      "main.pkn:40:18: error: cannot store a 'shared Node' in variable 'u', "
+      "a unique reference: " +
+      shared +
+      "\n"
+      "main.pkn:45:18: error: cannot store a 'shared Node' " +
+      toMutable + shared +
+      "\n"
+      "main.pkn:49:18: error: cannot store a 'shared Node' " +
+      toMutable + shared +
+      "\n"
+      "main.pkn:53:18: error: cannot store a 'shared Node' " +
+      toMutable + shared +
+      "\n"
+      "main.pkn:56:19: error: argument 1 of 'm::apply' has type '(Node ! "
+      "Gone | Status) -> int', expected '(shared Node ! Gone | Status) -> "
+      "int'\n";
+  EXPECT_EQ(diagSummary(r.Diagnostics), imported);
+  EXPECT_EQ(
+      oneFileMessages(tmp, kSharedSetResultsModule, kSharedSetResultsMain),
+      withoutLocations(imported));
+  std::filesystem::remove_all(tmp);
+}
+
+// Another module's result with several errors is stored as its value is
+// (#494): a `try` of it into a `mutable` variable, a return into a larger
+// set, a store that drops `shared`, and a `mutex` one into a `mutable` one
+// are refused, as with the module in the same file.
+static const char *const kStoredSetResultsModule = R"(import ::error as err;
+class Node { id: int; }
+class Gone is Raisable;
+impl Gone { view fn message() -> Str { return "gone"; } }
+fn r(s: shared Node) -> shared Node ! err::Status | Gone { return s; }
+fn mx() -> mutex Node ! Gone | err::Status { return Node(1); }
+)";
+
+static const char *const kStoredSetResultsMain = R"(import ::error as err;
+import lib::m;
+class Far is Raisable;
+impl Far { view fn message() -> Str { return "far"; } }
+fn a(s: shared m::Node) -> int ! err::Status | m::Gone {
+  t = try m::r(s);
+  let u: mutable m::Node = move t;
+  return 0;
+}
+fn b(s: shared m::Node) -> m::Node ! err::Status | m::Gone | Far {
+  return m::r(s);
+}
+fn c(s: shared m::Node) {
+  let x: m::Node ! err::Status | m::Gone = m::r(s);
+  let k: mutable m::Node ! m::Gone | err::Status = m::mx();
+}
+fn main() -> int { return 0; }
+)";
+
+TEST(Module, AnImportedResultWithSeveralErrorsIsStoredAsItsValue) {
+  auto tmp = (paykan::test::tempDir() / "pkn_ms_set_result_store").string();
+  std::filesystem::remove_all(tmp);
+  writeFile(tmp, "lib/m.pkn", kStoredSetResultsModule);
+  auto main = writeFile(tmp, "main.pkn", kStoredSetResultsMain);
+  auto r = semaCheckFile(main, tmp);
+  EXPECT_FALSE(r.Ok);
+  const std::string shared = "a 'shared' reference is stored only as 'shared'";
+  const std::string imported =
+      "main.pkn:7:3: error: cannot store a 'shared Node' in variable 'u', a "
+      "'mutable' reference: " +
+      shared +
+      "\n"
+      "main.pkn:11:3: error: cannot store a 'shared Node' in the result, a "
+      "unique reference: " +
+      shared +
+      "\n"
+      "main.pkn:14:3: error: cannot store a 'shared Node' in variable 'x', a "
+      "unique reference: " +
+      shared +
+      "\n"
+      "main.pkn:15:3: error: cannot store a 'mutex Node' in variable 'k', a "
+      "'mutable' reference: a 'mutex' cell is stored only as 'mutex'\n";
+  EXPECT_EQ(diagSummary(r.Diagnostics), imported);
+  EXPECT_EQ(
+      oneFileMessages(tmp, kStoredSetResultsModule, kStoredSetResultsMain),
+      withoutLocations(imported));
   std::filesystem::remove_all(tmp);
 }

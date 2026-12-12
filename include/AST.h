@@ -2034,6 +2034,11 @@ public:
         Methods(std::move(methods)), TypeParams(std::move(typeParams)) {}
 
   const std::string &getName() const { return *Name; }
+  /// Sema names a module's own type by its module (canonicalTypeName).
+  void setName(const std::string &internedName) { Name = &internedName; }
+  void setSuperClassName(const std::string &internedName) {
+    SuperClassName = &internedName;
+  }
   const std::string &getSuperClassName() const { return *SuperClassName; }
   bool hasSuperClass() const { return !SuperClassName->empty(); }
 
@@ -2091,6 +2096,8 @@ public:
         Fields(std::move(fields)), TypeParams(std::move(typeParams)) {}
 
   const std::string &getName() const { return *Name; }
+  /// Sema names a module's own type by its module (canonicalTypeName).
+  void setName(const std::string &internedName) { Name = &internedName; }
   const std::vector<VarDecl *> &getFields() const { return Fields; }
   size_t getNumFields() const { return Fields.size(); }
   const std::vector<FuncDecl *> &getMethods() const { return Methods; }
@@ -2563,6 +2570,8 @@ public:
   void setTraits(std::vector<Type *> traits) { Traits = std::move(traits); }
 
   const std::string &getName() const { return *Name; }
+  /// Sema names a module's own type by its module (canonicalTypeName).
+  void setName(const std::string &internedName) { Name = &internedName; }
   const std::vector<const std::string *> &getVariants() const {
     return Variants;
   }
@@ -2610,6 +2619,10 @@ public:
         TypeParams(std::move(typeParams)) {}
 
   const std::string &getTypeName() const { return *TypeName; }
+  /// Sema names a module's own type by its module (canonicalTypeName).
+  void setTypeName(const std::string &internedName) {
+    TypeName = &internedName;
+  }
   const std::vector<FuncDecl *> &getMethods() const { return Methods; }
   Type *getTrait() const { return Trait; }
   /// The generic type's parameters, by the names the block gives them.
@@ -3296,6 +3309,25 @@ inline Type *stripOptional(Type *ty) {
   if (auto *ot = dyn_cast<OptionalType>(ty))
     return ot->getInnerType();
   return ty;
+}
+
+/// The value of a result, or of an optional of one, through nested results
+/// and optionals of them, when it is a reference (`Node` of `Node ! E`,
+/// `Node?` of `(Node? ! A)? ! B`); null for any other type.  Its place's
+/// qualifier is that reference's form (the place keeps the `shared` of
+/// `shared Node ! E`): it converts as the reference does, and a cell or a
+/// frozen object is made of it, in the success.
+inline Type *resultReference(Type *ty) {
+  Type *t = ty;
+  bool result = false;
+  while (t)
+    if (auto *ft = dyn_cast<FallibleType>(stripOptional(t))) {
+      result = true;
+      t = ft->getSuccessType();
+    } else {
+      break;
+    }
+  return result && isRefType(t) ? t : nullptr;
 }
 
 /// Whether a value of type @p ty may be a string literal's static object

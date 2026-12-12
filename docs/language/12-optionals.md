@@ -91,8 +91,7 @@ Output:
 ```
 
 Inside the first arm, `h` is a plain `int`. With a class type the present arm matches every
-object of that class *or any subclass*, unlike a class `match` on a non-optional value,
-which compares exact classes.
+object of that class *or any subclass*, as a class arm does on a non-optional value.
 
 To just test for presence, compare with `None`: `x == None` and `x != None` work on any
 optional. But a test does not unwrap: after `if x != None` the type of `x` is still `T?`,
@@ -368,7 +367,7 @@ it absent, and a `match` on it tells the classes apart as on any class optional:
 ```pkn
 fn describe(o: view Obj?) -> Str {
   match o {
-    d: Dog { return "a dog"; }       // exactly a Dog
+    d: Dog { return "a dog"; }       // a Dog, or one of a subclass
     s: Str { return "the text " + s; }
     x: Obj { return "some object"; } // any other present value
     None   { return "nothing"; }
@@ -401,13 +400,14 @@ match maybe {
 }
 ```
 
-- The arm naming the wrapped type `T` matches **every** present value and binds it as `T`. This
-  differs from a class-typed subject, where a type arm is an exact-runtime-type test: for an
+- The arm naming the wrapped type `T` matches **every** present value and binds it as `T`,
+  as a class arm on a class-typed subject matches every object of its class: for an
   optional, the `T` arm is the "present" pattern. The binding is a copy of the reference,
   which reads the object; to change it, match a `mutable` variable or field with an `inout` arm,
   `t: inout Task { … }` ([Borrowing the subject](08-match.md#borrowing-the-subject)).
-- An arm naming a **strict subclass** of `T` matches on exact runtime type, as in type mode,
-  and must come before the `T` arm (an arm after the `T` arm is unreachable and rejected):
+- An arm naming a **strict subclass** of `T` matches a present value of that class or of a
+  subclass of it, as in type mode, and must come before the `T` arm (an arm after the `T`
+  arm is unreachable and rejected, as is one after the arm of a class it derives from):
 
   ```pkn
   match maybe {

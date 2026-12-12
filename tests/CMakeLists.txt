@@ -553,6 +553,7 @@ add_executable(driver_tests
     Driver/PkmTests.cpp
     Driver/TraitListTests.cpp
     Driver/ScalingTests.cpp
+    Driver/SpawnTests.cpp
 )
 target_compile_definitions(driver_tests
     PRIVATE PAYKAN_BIN="$<TARGET_FILE:paykan>"
@@ -562,10 +563,12 @@ target_compile_definitions(driver_tests
             PAYKAN_TEST_ACCEPTED_VERSIONS="${PAYKAN_TEST_ACCEPTED_VERSIONS}"
             PAYKAN_EXPECTED_DEFAULT_BACKEND="${PAYKAN_DEFAULT_BACKEND}"
 )
+# paykan_backend_toolchain: toolchain::spawn (Driver/SpawnTests.cpp).
 target_link_libraries(driver_tests
     PRIVATE gtest_main
             paykan_pkm
             paykan_pir
+            paykan_backend_toolchain
             paykan_compile_options
 )
 # paykan_build_id: BuildId.h, the build ID the cache tests expect.

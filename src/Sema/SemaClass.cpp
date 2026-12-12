@@ -366,9 +366,9 @@ bool Sema::checkInitFieldsAssigned(
     if (auto *ms = ast::dyn_cast<ast::MatchStmt>(s)) {
       // Analyse every arm (so returns within are validated), then apply
       // exhaustiveness: only an exhaustive match (wildcard arm, every enum
-      // variant, both bool literals, or None + the wrapped type for an
-      // optional subject — see detail::matchIsExhaustive) can guarantee
-      // assignments.
+      // variant, both bool literals, the subject's class for a class
+      // subject, or None + the wrapped type for an optional subject — see
+      // detail::matchIsExhaustive) can guarantee assignments.
       checkUses(ms->getSubject(), in, false);
       BitSet out = full;
       bool anyFallThrough = false;
@@ -535,6 +535,18 @@ bool Sema::checkClassDecls(const std::vector<ast::ClassDecl *> &classDecls) {
       superClass = Ctx.getObjTy();
     Ctx.preRegisterClassType(cd->getName(), superClass)
         ->setFinal(cd->isFinal());
+  }
+  // A superclass entered first; the order of declaration is the source's
+  // (the send check names the first declared class derived from what is
+  // sent that cannot cross, #431).
+  {
+    std::vector<ast::ClassType *> inSource;
+    inSource.reserve(accepted.size());
+    for (auto *cd : accepted)
+      inSource.push_back(Ctx.lookupClassType(cd->getName()));
+    Ctx.orderClasses(inSource);
+    for (auto *cd : accepted)
+      Ctx.placeClass(Ctx.lookupClassType(cd->getName()), cd->getLocation());
   }
 
   // Phase 4: Populate field types and method signatures for each class.  A
@@ -1336,6 +1348,17 @@ bool Sema::rejectReservedDestroy(const ast::FuncDecl *fn, ast::Type *owner) {
               std::string(typeKindWord(owner)) + " '" + typeName(owner) + "'");
     return true;
   }
+  // So is its `__parent`, its superclass's vtable, which a class arm of a
+  // `match` follows (#471). Only a class has one: a struct, with no
+  // superclass, keeps the name free.
+  if (fn->getName() == names::kMethodParent &&
+      ast::isa<ast::ClassType>(owner)) {
+    error(fn->getLocation(),
+          "'__parent' is reserved for the compiler-generated superclass "
+          "link and cannot be declared in class '" +
+              typeName(owner) + "'");
+    return true;
+  }
   // A class's `destroy` is emitted for it (releasing the fields and freeing
   // the object) and is final; a struct, a value, is never destroyed.
   if (fn->getName() != names::kMethodDestroy)
@@ -2061,8 +2084,12 @@ bool Sema::visitClassDecl(ast::ClassDecl *node) {
 bool Sema::registerGenericTemplates(ast::TranslationUnit *tu) {
   bool ok = true;
   LocalClassNames.clear();
-  for (auto *cd : tu->getClassDecls())
+  // By its canonical name and as the module writes it (`Node`), before the
+  // classes are registered (qualifyOwnTypes).
+  for (auto *cd : tu->getClassDecls()) {
     LocalClassNames.insert(cd->getName());
+    LocalClassNames.insert(shortTypeName(cd->getName()));
+  }
   // Every template's name, whatever the declaration order: a template is
   // a type a parameter must not shadow, before and after its registration.
   StringSet templateNames;
@@ -3175,7 +3202,7 @@ void Sema::reportInstantiationClash(const ast::Decl *tmpl,
                                                         : "type";
     error(loc, "instantiation '" + instName + "' of '" + shown(tmpl) +
                    "' conflicts with an imported " + kind +
-                   " of the same name (type names are global across imports)");
+                   " of the same name");
     auto origin = ImportedTypeOrigins.find(instName);
     if (origin == ImportedTypeOrigins.end())
       return;
@@ -3220,7 +3247,7 @@ void Sema::reportInstantiationClash(const ast::Decl *tmpl,
   error(subject.Request.RequestLoc,
         "instantiation '" + instName + "' of '" + shown(subject.Template) +
             "' conflicts with the instantiation '" + instName + "' of '" +
-            shown(rival.Template) + "' (type names are global across imports)");
+            shown(rival.Template) + "'");
   InstantiationStack = std::move(frames);
   noteDecl(rival.Template);
   Diags.setSourceInfo(rival.Request.File, rival.Request.Lines);
@@ -3304,8 +3331,8 @@ ast::ClassType *Sema::instantiateClass(const std::string &name,
                    tmpl->getTypeParamBounds(), args, loc))
     return nullptr;
 
-  // Class names are global across imports, so an instantiation is named by
-  // its template's own name, however it was spelled here.
+  // An instantiation is named by its template's own name, however it was
+  // spelled here: it is one class in every module that uses it.
   const ModuleTemplates *origin = foreignOrigin(tmpl);
   const std::string instName = typeInstanceName(tmpl->getName(), args);
   noteInstantiationRequest(instName);
@@ -3448,6 +3475,15 @@ ast::ClassType *Sema::instantiateClass(const std::string &name,
 
   ast::ClassType *ct = Ctx.preRegisterClassType(instName, superClass);
   ct->setFinal(tmpl->isFinal());
+  // It is declared, in the order of declaration, where the module first
+  // names it: the outermost request in its own source (#431).
+  // (InstantiationStack ends with this request.)
+  for (const InstantiationFrame &outer : InstantiationStack)
+    if (outer.Lines == OwnSourceLines && outer.File == OwnSourceName &&
+        outer.RequestLoc.isValid()) {
+      Ctx.placeClass(ct, outer.RequestLoc);
+      break;
+    }
   // Cache before populating: a self-referential field (`next: Node<T>`)
   // resolves to this very type instead of recursing.
   ClassInstantiations[instName] = ct;
@@ -3648,7 +3684,8 @@ std::string Sema::instantiateFunction(const std::string &name,
   // exported the instantiation (an imported function under the module's
   // hidden qualifier): that one is called, as an imported concrete
   // instantiation of a struct is used (instantiateStruct).  A native one is
-  // made here, as it crosses into C by its template's rules.
+  // made here, as it crosses into C by its template's rules: no module
+  // exports one (exportModuleInfo), so every module makes its own.
   if (const FunctionSig *sig = origin ? lookupFunction(instName) : nullptr;
       sig && sig->IsBuiltin && !tmpl->isNative()) {
     FuncInstantiations[instName] = true;
@@ -4647,9 +4684,13 @@ void Sema::injectInstantiations(ast::TranslationUnit *tu) {
         place(s->second);
     if (auto e = ConstructsEdges.find(cd->getName());
         e != ConstructsEdges.end())
-      for (const auto &dep : e->second)
-        if (auto d = byName.find(dep); d != byName.end())
+      for (const auto &dep : e->second) {
+        // As the call spelled it: a type of the module's own by its
+        // canonical name.
+        const ast::ClassType *ct = Ctx.lookupClassType(dep);
+        if (auto d = byName.find(ct ? ct->getName() : dep); d != byName.end())
           place(d->second);
+      }
     done.insert(cd->getName());
     ordered.push_back(cd);
   };

@@ -23,6 +23,7 @@
 #include "Names.h"
 
 #include <cassert>
+#include <utility>
 
 namespace paykan::lowering {
 
@@ -107,10 +108,15 @@ void ModuleLowering::lowerStructMethod(ast::StructDecl *sd, ast::StructType *st,
     pir::Function *task = declareAsyncTask(fn, resultTy, AsyncReceiver::Struct);
     task->Params[0].Name = kSelf;
     nameParams(*task, 1, funcDecl->getParams());
-    emitAsyncStart(*fn, *task, md->getParamTypes(), AsyncReceiver::Struct);
+    emitAsyncStart(*fn, *task, md->getParamTypes(), funcDecl->getParams(),
+                   AsyncReceiver::Struct);
     fn = task;
   }
   FunctionStateGuard fnState(*this, fn, resultTy, /*methodClassTy=*/nullptr);
+  // The `self` of an `__init__` is the value it makes, which no other code
+  // has yet (variableMayBeReached).
+  const pir::Function *outerInit = std::exchange(
+      StructInit, funcDecl->getName() == kMethodInit ? fn : StructInit);
   {
     ScopeGuard guard(*this);
     // `self` names the receiver's storage, as an `inout` parameter of the
@@ -123,6 +129,7 @@ void ModuleLowering::lowerStructMethod(ast::StructDecl *sd, ast::StructType *st,
                          funcDecl->getParams()[i].Qual);
     emitBody(funcDecl->getBody());
   }
+  StructInit = outerInit;
   emitImplicitReturn(fn->Sig);
 }
 
@@ -278,7 +285,8 @@ Val ModuleLowering::lowerStructFieldAssign(ast::MemberAssignStmt *node,
   if (!addr)
     return Val();
   if (ast::isMemType(fieldTy)) {
-    emitMemAssign(addr, node->getValue());
+    emitMemAssign(addr, fieldTy, node->getValue(),
+                  placeMayBeReached(node->getReceiver()));
   } else if (ast::isCountedRef(fieldTy)) {
     // The slot owns a box: the new reference is taken before the old one
     // goes (`p.s = p.s;`); a zeroed slot's null box releases as nothing.

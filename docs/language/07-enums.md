@@ -620,8 +620,8 @@ holds it in field 'tail'`), and a recursive one goes through a class, as `Expr` 
 - A type parameter may have bounds (`enum Sorted<T is Ord>`), checked at each instantiation
   ([Traits](06-traits.md)).
 - An imported generic enum is spelled with its module's qualifier: `opt::Maybe<int>`,
-  `opt::Maybe::Just(1)`. Type names are global across imports, so `Maybe<int>` is one enum
-  whether the module, its importer or another module made it
+  `opt::Maybe::Just(1)`. `opt::Maybe<int>` is one enum whether the module, its importer
+  or another module made it
   ([Generics: Modules](13-generics.md#modules)).
 - The standard library has no `Result` enum: a function that can fail returns an error
   result, `T ! E`, which a `match` takes apart by type ([Errors](20-errors.md)).

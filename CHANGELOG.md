@@ -58,16 +58,18 @@ samples/concurrency/README.md.
   that makes no value. `raise e;` leaves the function with an error, as a `return` does;
   `try f()`, a prefix operator like `await`, gives the success of the call it covers or
   passes its error up; and a `match` on a result, in the new result mode, names the success
-  type and the error types, with `e: _` binding what the arms above leave. The compiler
-  checks four rules: every error that can leave a function is in its declared set (`'B' from
-  'fab' is not handled, and 'g' does not return it ('-> int ! A'): handle it with 'match', or
-  declare it ('-> int ! A | B')`), with the places that cannot fail (`main`, `__init__`,
-  `__deinit__`, a `lock` block, a `parallel for` body, a borrowed result) and those whose set
-  is fixed (a trait implementation, an override, a lambda passed as a function type); a
-  call's result is never dropped on the spot (`the result of 'f' ('int ! A') is not used:
-  ...`); `raise` takes only errors; and error sets are part of every signature: function
-  types (compared exactly), lambdas, trait requirements (an implementation may declare
-  fewer errors) and `async fn`s, whose task's result is the `T ! E`. An error is a class or
+  type and the error types (or a subclass of a class error, or a superclass of class
+  errors, a test of the error's class), with `e: _` binding what the arms above leave. The
+  compiler checks four rules: every error that can leave a function is in its declared set
+  (`'B' from 'fab' is not handled, and 'g' does not return it ('-> int ! A'): handle it with
+  'match', or declare it ('-> int ! A | B')`), with the places that cannot fail (`main`,
+  `__init__`, `__deinit__`, a `lock` block, a `parallel for` body, a borrowed result) and
+  those whose set is fixed (a trait implementation, an override, a lambda passed as a
+  function type); a call's result is never dropped on the spot (`the result of 'f' ('int !
+  A') is not used: ...`); `raise` takes only errors; and error sets are part of every
+  signature: function types (compared exactly), lambdas, trait requirements (an
+  implementation may declare fewer errors) and `async fn`s, whose task's result is the
+  `T ! E`. An error is a class or
   a struct that implements the new builtin trait `Raisable` (`view fn message() -> Str`),
   and like every builtin trait's, its name cannot be given to a class, struct, enum,
   function or trait (no program in the repository used it). `err::Status` implements it.
@@ -106,8 +108,8 @@ samples/concurrency/README.md.
   the `!` arm the error, and the two are counted apart for exhaustiveness (`the 'match' on
   'A ! A' does not handle the error 'A': add a '! A' arm, or an 'e: _' or '_' arm`; a
   second unmarked arm is `unreachable arm: the 'A' arm above takes the value of 'A ! A':
-  write '! e: A' for the error`). On a `Sub ! Base`, `! s: Sub` is the exact test of the
-  error's class (a `Sub` raised goes in as a `Base`).
+  write '! e: A' for the error`). On a `Sub ! Base`, `! s: Sub` is the test of the error's
+  class (a `Sub` raised goes in as a `Base`).
   An arm's side is written, so a template's arms take the same side in every instance; one
   whose type is an error and not the value in an instance asks for the mark there, the arm
   spelled as the template's module writes it (`write '! x: W<U>'`, `'! e: err::Status'`).
@@ -462,13 +464,8 @@ samples/concurrency/README.md.
   error results, `io::File ! err::Status` and `! err::Status`: see the `::io` and
   `::memory` entry below), and a printed one reads `Status(code: NotFound, msg: No such
   file or directory)`. The old names are simply unknown, with no message of
-  their own. Type names are global across an import graph, so where a program imports
-  `::error`, `::io`, `::memory` or `::collections`, neither the program nor a
-  module it imports can declare its own `Status` or `Code`, as neither could declare an
-  `Error` or an `ErrorCode` (docs/stdlib/index.md). A library that declares a `Status` or
-  a `Code` and imports nothing compiles, and a program that imports it next to `::io`
-  does not (`import of module 'lib::st': struct 'Status' conflicts with a type of the same
-  name declared by module '::error'`).
+  their own. A program or module may declare its own `Status` or `Code` beside them: a
+  type belongs to its module (see Fixed).
 - **Breaking:** `::io` and `::memory` report a failure as an error result (#396;
   docs/language/20-errors.md): a function that makes a value and can fail returns
   `T ! err::Status`, and one that makes none `! err::Status`, in place of a
@@ -912,9 +909,165 @@ samples/concurrency/README.md.
   `"r"`, `"w"`, `"a"`, `"r+"`, `"w+"` and `"a+"` (`io::open("notes.txt", io::Mode::Read)`).
   A mode `fopen` does not take, or one holding a NUL byte, can no longer be written, so
   `open` raises `InvalidArgument` only for a path holding one (docs/stdlib/io.md, "`Mode`").
+- **Breaking:** a class arm of a `match` matches an object of its class or of any subclass
+  of it, the same test whatever the subject's type (#471; docs/language/08-match.md,
+  "Subclasses and arm order"). It was a test of the exact class, but for the arm that
+  unwraps an optional, so `d: Dog` took a `Labrador` on a `Dog?` and not on an `Animal`.
+  The first arm that matches runs, so an arm for a subclass goes before its superclass's;
+  after it, or after an arm of the same class, it is `unreachable arm: the 'Dog' arm above
+  already matches it`, as an arm after the one unwrapping an optional already was. This
+  holds on an object, on an optional's strict subclass arms, on a result's error arms
+  (`! s: Sub` takes an error of a subclass of `Sub`) and on an error set's value. An error
+  arm may also name a superclass of some of the errors: `! a: Animal` on an
+  `int ! Dog | Cat | Rock` takes a `Dog` and a `Cat` as an `Animal`, so an arm after it for
+  either, or for a subclass of either, is unreachable, `e: _` after it holds the `Rock`, and
+  it counts for both in the exhaustiveness check. Such an arm cannot be `inout` (`'inout' arm
+  'a' cannot bind 'Cat' and 'Dog' as their superclass 'Animal': ...`), since an `Animal`
+  written through it need not be either. An arm may name an abstract class, and
+  `a 'match' arm cannot name abstract class 'Shape': an object is of it only while it is
+  being constructed` is gone. An arm naming the subject's own class matches every object the
+  subject holds, so it makes the `match` exhaustive, for the "always returns" and
+  field-initialisation analyses. An object being constructed is one of the classes whose
+  `__init__` has made it one so far. Each class has a new compiler-generated vtable slot,
+  `__parent`, after `__walk` (`Runtime.h`'s `PAYKAN_SLOT_PARENT`, slot 4; `Str`'s `len` and
+  `concat` move to 5 and 6): it returns the superclass's vtable, which the runtime's new
+  `Paykan_instance_of` follows (docs/pir.md, §5). A class cannot declare it
+  (`'__parent' is reserved for the compiler-generated superclass link and cannot be
+  declared in class 'C'`); a struct, with no superclass, still may. The `match` in
+  samples/codegen/14_match.pkn that showed a `Labrador` missing the `Dog` arm shows it
+  taking it.
 
 ### Fixed
 
+- A compiler built with AddressSanitizer on macOS failed `paykan build` now and then with
+  `linking failed (cc exited with 137)`, and the sanitizer test suites with it, on whichever
+  program it hit. The compiler started `cc` with `fork` and `execvp`, and the fork handlers
+  the child runs (libSystem's allocates) could find the sanitizer's lock corrupt and kill
+  the child before it started `cc`. It starts its tools, the linker and a program the plugin
+  host runs, with `posix_spawn` now, which runs no code of the compiler's process in the
+  child, on macOS and Linux alike. A tool is still found and run as `execvp` ran it: a bare
+  name on the tool's own `$PATH`, a script without a `#!` line by `/bin/sh` (#426).
+- An assignment let go of the value it replaced before it stored the new one: an object's
+  reference field released the old object first, and a value held in memory (a buffer, a
+  struct, a tuple, an array, an optional, a result, a function value) was released where
+  it was, in an object's field, through an `inout` parameter, a slice, a destructuring and
+  an `inout` arm's write-back. A `__deinit__` run by that release, which reached the place
+  through another reference to what held it, found the freed value there: it read freed
+  memory, and the program crashed, stopped with a false panic or printed what it found,
+  and a `__deinit__` that assigned the place let the old value go a second time (`an
+  object was kept by its '__deinit__': -1 reference(s) to it remain`). The new value is
+  stored first and the old one goes after, wherever its release may run a `__deinit__` and
+  other code may reach the place (docs/language/05-classes.md). `HashMap.clear`,
+  `HashSet.clear`, `LinkedList.clear` and the `clear` of `Stack` and `Queue` set the count
+  to 0 before the elements go, so a `__deinit__` they run finds the container empty
+  (#421).
+- A type belongs to the module that declares it, as a function does: type names
+  were global across an import graph, so two imported modules could not both declare a
+  `Node`, and a program that imported `::io` could not declare its own `Mode`, `File` or
+  `Status` (`enum 'Mode' conflicts with an imported type of the same name`). Each module's
+  types are its own now: `tree::Node` and `graph::Node` are two types, and so are a
+  program's `Status` and `err::Status`, which it reaches through `::io`. A message names
+  a type bare when no other type the file knows shares its name, and through its module
+  when one does: by the qualifier the file's import gives the module (`initializer of
+  type 'tree::Node' does not match declared type 'graph::Node'`), or by the module's path
+  when the file does not import it (`lib::tree::Node`). Advice spells another module's
+  type by that qualifier, so that it compiles where it is applied (`declare them ('-> int
+  ! a::Denied | a::NotFound')`), and a type of a module the file does not import by its
+  path, after saying to import it (`import '::error' and declare it ('-> int !
+  error::Status')`). One result may carry errors of one name from several modules
+  (`int ! a::NotFound | b::NotFound`), and a set lists its members in one order in every
+  file, a standard library module's errors first (`int ! Status | Alpha`). The instances of generic types
+  are still named by the template's name (`Box<int>`), so two templates' instances of one
+  name still conflict (docs/language/15-modules.md, "Types Belong to Their Module").
+- The send check walked each class derived from the class of what is sent once for every
+  path to it, so its time doubled with each class of a chain of subclasses: a valid
+  program with a chain of 24 classes and one send, or a `Sendable` bound, took 88 s to
+  check, and a class whose two fields are of one class, 22 deep, 40 s. A class, struct or
+  enum found crossable is walked once per question now, and a chain of 40 takes 0.02 s.
+  The check of a module's classes derived from one it sends walked every class again for
+  each of them, so 200 classes, each holding its superclass's type, took 57 s; it keeps
+  what it found crossable from one class to the next, and adds 0.1 s.
+  The error for a derived class that cannot cross named the one a hash table met first
+  (`field 'g' is 'shared In': ... (of class 'Gamma', derived from 'Base')` where `Zed` was
+  declared first), and renaming an unrelated class could change it. It names the first
+  one in the order of declaration (a module's classes in source order, an instance of a
+  generic class where the module first names it, imported classes in import order, each
+  module's in the order it declares them) that declares a field that cannot cross, as
+  derived from the class sent (`(of class 'C2', derived from 'C0')`, not `(of class 'C2',
+  derived from 'C1') (of class 'C1', derived from 'C0')`), and a field of the class itself
+  before any derived class's. Each error of a result sent (`int ! A | B`), and each member
+  of a set value left by a `match`, is checked the same way, as its class.
+- A result whose value is `shared` or `mutex` (`shared Node ! E`) passed by value was
+  copied by Sema and moved by the lowering: the callee took the caller's storage and let
+  the `Node` go at its end, so the caller's later use read through a null reference
+  (SIGSEGV), and an optional of such a result became None. The result's success is in its
+  place's form, and each of its errors is unique: a copy retains the `Node` and leaves the
+  caller's value as it was, for a parameter of a function, a method, a lambda and a
+  function value, with one error or several (`shared Node ! D | E`).
+  A struct field or a tuple element of type `shared Node ! E` copies too (`'H' holds
+  unique field 'r'` before), and `r.clone()` of one is the copy, held as `r` is (`'Node !
+  E' is not Cloneable` before). One with an error that holds a unique reference (`shared
+  Node ! err::Status`, `shared Node ! D | err::Status`) is moved, as an `int ! err::Status`
+  is (`cannot copy 'x': 'shared Node ! Status' holds unique field 'msg' ('Str?'); write
+  'move x' to transfer it`), and `move h.r` takes it out of a field.
+- An importer dropped the qualifier of a result's value in another module's types: a
+  function's `-> shared Node ! err::Status` (or `! err::Status | Gone`), a field, a tuple's
+  element, a function type's result or parameter, a method's result and an instance's
+  `T ! E` with `T` = `shared Node` came back as a unique `Node ! Status`, from source, the
+  cache and a prebuilt `.pkm` alike. The arm could be moved into `mutable`, written and
+  sent to a task while the object's other references held it `shared`, and a
+  `mutex Node ! E`'s arm was read as a plain object; an override or an argument that
+  dropped the `shared` was taken, and one that kept it refused. The importer now sees the
+  type as the module wrote it, as it is with the module in the same file (#490).
+- A qualifier over a result as a whole was refused, though `shared Node ! E` is taken:
+  `id(r(s))` with `fn id<T>(x: T) -> T` and an `r` returning `shared Node ! E`,
+  `id<shared Node ! E>(...)`, `cl::List<shared Node ! E>`, a function returning
+  `(shared Node ! E)[2]` and `x: shared = r(s)` gave `'shared' qualifies a reference;
+  'Node ! E' is a value`. A qualifier over a result is its value's, as when it is written
+  before the value, so it is taken where the value takes it, and the arms keep its form
+  (`'shared' qualifies a reference; 'int' is a value` for `shared int ! E`) (#490).
+- A result was stored with no look at its value's form, so a `shared Node ! E` went into a
+  `mutable Node ! E` (or a `Node ! E`, a `shared mutable Node ! E`, a `mutex Node ! E`), and
+  a `mutex` or `atomic shared` one into a `mutable` one: the object other names held
+  `shared` was then written, a frozen object changed and a cell written with no lock. Its
+  value is now stored as the plain value is, in a variable, an assignment, a parameter (of a
+  function, a method, a lambda), a return, a class's or a struct's field, a variant's field,
+  a tuple's or an array's element, a destructuring and an optional of the result, with one
+  error or several and where the store widens the errors (`shared Node ! D` into `Node ! D |
+  E`), with the plain value's error (`cannot store a 'shared Node' in variable 'a', a
+  'mutable' reference: a 'shared' reference is stored only as 'shared'`). `try e` has the
+  form of `e`'s value. A new value in a result stored as `mutex` is made a cell there, and
+  one stored as `atomic shared` frozen, after the send check, as a plain one is: `let m:
+  mutex Node ! E = make();` aborted at its first `lock` ("cannot take a lock"). A result
+  held `mutex` is not borrowed by an `inout` or a `view` parameter, as a plain cell is not.
+  So a result held `mutex` or `atomic shared` is copied into a task and as a part of a
+  struct or a variant, as its handle is; an `atomic shared` one is also cloned.
+- The advice to declare an error that leaves a function could name a class private to the
+  module in a public function (`'_Hidden' from '_fh' is not handled, and 'f' does not
+  return it ('-> int ! PX'): handle it with 'match', or declare it ('-> int ! _Hidden')`),
+  which the check that a public function's signature names only public types then
+  refused. A public function, or a public method of a public type, is advised the nearest
+  error class above such an error that it can name (`declare a base class of it ('-> int !
+  Root')`, or `declare them, with a base class for '_Leaf' ('-> int ! B | Root')` among
+  several), one the requirement's set takes for a trait's method, and no declaration when
+  there is none: a `try` is advised only the `match`. A private function, a method of a
+  private type and a lambda are still advised their module's private class. The same holds
+  for a `raise`, a set value raised, and an inferred result.
+- A method in a class's body that implements a requirement of a trait the class lists
+  (`class C is Source { view fn read() -> Str { ... } }`) was advised to declare an error
+  the requirement's set does not take, `or declare it ('-> Str ! C')`, which the trait
+  check then refused. It is told what one in an `impl` block is: `'read' cannot return it:
+  it implements 'Source.read' ('-> Str ! A | B')`, and is advised only errors the set
+  takes (a member, or a subclass of one). A method that implements two traits'
+  requirements, in the class's body or in an `impl` block, is advised only errors both
+  sets take (`it implements 'Source.read' ('-> Str ! A | Base') and 'Narrow.read' ('-> Str
+  ! Sub | B')`), and a method a subclass inherits fits the subclass's requirements too
+  (`it implements 'Source.read' ('-> Str ! A') for 'R'`), a generic subclass's too. Each
+  requirement is named once, for the class or the first subclass that implements it. An
+  override, or a method another overrides, keeps its set exactly, whatever requirement it
+  implements; a method a generic subclass overrides (`class Q<T> extn P`) was advised to
+  declare an error, which the override then refused, and is now told `it is overridden by
+  'Q.m' ('-> int ! A')`.
 - An array literal of results was refused where a conditional of the same two joined them:
   `[h(), g()]` with `h() -> int ! Base` and `g() -> int ! Sub` gave `array literal has
   inconsistent element types: 'int ! Base' and 'int ! Sub'`. An array literal's results and
@@ -1333,6 +1486,73 @@ wrote into the cell, which then aborted the next `lock`. All three are now `'c' 
   the left's move (docs/language/02-basics.md, "Evaluation order"; src/Sema/Sema.cpp,
   SemaConcurrency.cpp; tests/Sema/MoveTests.cpp, `EqualityChecksItsOperandsInTheOrderTheyRun`
   and `EqualityChecksItsRightOperandAfterTheLeftOnesMoves`).
+- A trait whose requirement names `Self` or one of its type parameters in a template whose
+  parameter is bounded (`view fn cv(o: view Other<Q>) -> int` of a `class Other<W is
+  Copyable>`, `-> cl::HashSet<Self>`, `-> cl::HashMap<K, int>`) or in a cell (`o: atomic Q`)
+  was rejected, implemented or not: its requirements were resolved where it is declared with
+  `Obj` for `Self` and every parameter, and it reported what `Obj` cannot be (`'Obj' does not
+  implement trait 'Copyable', which 'Other' requires of 'W'`). The trait now checks there what
+  no implementation changes, as a template checks its bounds, with no stand-in: a type that
+  names no parameter, a template's name and arity, and a form no argument makes right, which
+  is one error at the requirement worded with the parameter (`'atomic' holds a number, a
+  'bool', a 'char' or a fixed array of them, not '(Q, int)'`, where it said `'(Obj, int)'`),
+  and no block repeats it. What the rest is, each `impl ... for` block decides with its type
+  and its trait's arguments, and one that breaks it is an error at the block: `impl Conv<Node>
+  for C` is `'Node' does not implement trait 'Copyable', which 'Other' requires of 'W'` there,
+  and `impl Conv<int> for C` meets it. A result there (`-> Q ! A | B`) is the same, and so is
+  one in a template's bound, `B is Conv<A ! err::Status>`, which was refused where it is
+  written (`type argument 1 of trait 'Conv' has unknown class type 'A'`): its error set is
+  checked there, no member a parameter (`int ! A`: `an error set cannot name a type parameter
+  ('A') yet`), the members that name none as each use resolves them, none named twice and no
+  two related (an instance of a generic class derives from what its template extends:
+  `int ! Base | W<Q>`), and the rest is each use's. A block's error notes the part of the
+  requirement it is in (`in parameter 'o' of method 'cv' of trait 'Conv<Node>'`), and a
+  result's error is at the block too (it was at the requirement): a set whose members the
+  block's arguments make one (`int ! V<int> | V<Q>` for a `Two<int>`), and a member whose own
+  bound they break or that they make not Raisable (`int ! A | V<Q>` of a `class V<T is
+  Copyable>` for a `Two<Node>`; two blocks with the same arguments reported a member not
+  Raisable twice at the requirement, which a debug build aborted on). What a use's arguments
+  make wrong in a bound's error set is likewise that use's error, at it, as in the bound's
+  success (`B is Conv<A ! V<int> | V<A>>` with `int` for `A`), where it was reported at the
+  bound for every use, which a debug build aborted on. Some forms no argument makes right
+  were taken for each use's in a bound, and are now one error where they are written, in a
+  bound as in a requirement: a qualifier on a tuple or a struct's or enum's instance, or on
+  its optional (`shared (A, int)`, `mutex (A, int)`, `shared Pair<A>?`), `atomic A?`, `atomic
+  Self`, a fixed-size array or a cell as a result's value (`A[3] ! err::Status`), a function
+  value where a template needs `Hashable` or `Showable`, and a qualifier written on a borrow
+  of a parameter (`(view shared A) -> int`), which a matching argument made pass
+  (docs/language/06-traits.md, "Declaring and Implementing"; src/Sema/SemaTraits.cpp:
+  `checkTraitDecls`, `checkRequirement`, `checkTraitImpl`, `checkBoundArgument`,
+  `checkBounds`; SemaErrors.cpp, `resolveErrorMembers`;
+  tests/Sema/TraitTests.cpp, `ARequirementNamingSelfOrAParameterIsEachImplementations`,
+  `ARequirementAnImplementationBreaksIsTheBlocksError`,
+  `ARequirementWrongForEveryImplementationIsTheTraits`,
+  `ARequirementsPartABlockBreaksIsNotedForTheBlock`,
+  `AnErrorSetABlockMakesWrongIsTheBlocksError`,
+  `AnErrorMemberABlockMakesWrongIsTheBlocksError`,
+  `AnInstanceARequirementMakesKeepsItsOwnError` and
+  `AQualifierWrittenOnABorrowInARequirementIsTheTraitsError`; tests/CodeGen/TraitTests.cpp,
+  `RequirementsNamingSelfOrAParameterRun` and `ARequirementsResultWithSeveralErrorsRuns`;
+  tests/Sema/GenericsTests.cpp,
+  `ABoundsResultThatNamesAParameterIsEachUses`,
+  `ABoundsErrorSetAUseMakesWrongIsTheUsesError` and
+  `ABoundWrongWhateverItsParameterIsIsReportedWhereItIsWritten`).
+- An instance of a generic native function that its own module made (`copyOf<int>` in a
+  function of `lib`, or in a method of a `Cell<Str>` or `Holder<Str>` it made) could be
+  made by no other module of the program. An importer makes its own, which crosses into C
+  by the template's rules, and it was refused, even where the program only called a method
+  of the type the module made: `'lib::copyOf<int>' is a builtin function and cannot be
+  redeclared`. The module's interface listed the instance though its code keeps none (its
+  own calls go to C directly), so its cache entry was rebuilt on every run, and every
+  importer refused a prebuilt `.pkm` of it, one that calls no native function too, as
+  `pkm check` did (`has an IFACE section that does not match its CODE: function
+  'copyOf<int>' is not in CODE`). A module's interface lists no instance of its own generic
+  native functions, and every module that calls one makes it, whether the module comes from
+  its source, its cache entry or a prebuilt file. That holds for a type argument that is a
+  result of several errors (`copyOf<int ! A | B>`, written in either order) or a set value
+  an `e: _` arm holds (`copyOf<A | B>`) too (docs/design/pkm.md; src/Sema/SemaImport.cpp;
+  tests/Driver/PkmTests.cpp, `AGenericNativesInstancesAreEachModulesOwnOnEveryPath` and
+  `AGenericNativesInstancesOfSeveralErrorsAreEachModulesOwn`).
 
 ### Removed
 

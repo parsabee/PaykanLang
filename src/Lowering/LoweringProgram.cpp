@@ -165,14 +165,26 @@ bool ModuleLowering::processImports(ast::TranslationUnit *tu) {
       }
       // Every function the module defines is reachable under this import
       // site's qualifier and under the full module path.
+      // A function named after a type of the module (its constructor, a
+      // `static fn`) is named by the type's canonical name there
+      // (`$lib::tree::Node`), and qualified here by the name the module
+      // writes (`tree::Node`).
+      const std::string ownHead =
+          std::string(kHiddenQualPrefix) + canonical + kQualSep;
       for (const auto &fn : defMod->Functions) {
         if (!defMod->defines(fn))
           continue;
-        ImportedFunctions[qualifier + kQualSep + fn.Name] = {defMod->Name,
-                                                             fn.Name};
+        const std::string written = fn.Name.starts_with(ownHead)
+                                        ? fn.Name.substr(ownHead.size())
+                                        : fn.Name;
+        auto bind = [&](const std::string &head) {
+          std::string key = head;
+          key.append(kQualSep).append(written);
+          ImportedFunctions[key] = {defMod->Name, fn.Name};
+        };
+        bind(qualifier);
         if (qualifier != modulePath)
-          ImportedFunctions[modulePath + kQualSep + fn.Name] = {defMod->Name,
-                                                                fn.Name};
+          bind(modulePath);
       }
     }
   }

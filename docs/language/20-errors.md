@@ -456,7 +456,13 @@ The rules of the spelling ([the grammar](../grammar.md#5-types) has them in full
   error is changed whatever the success's qualifier
   ([Matching a result](#matching-a-result-result-mode)). A result whose success is a result,
   and an optional result, have the innermost success's form: `(mutable K ! E) ! F`,
-  `(mutable K ! E)?`.
+  `(mutable K ! E)?`. That form converts as the plain one does
+  ([Conversions](19-concurrency.md#conversions)), wherever a result is stored, passed or
+  returned, with one error or several and when the store widens them. A `shared K ! E`
+  goes only where a `shared K` would: not into a `K ! E`, and not into a `K ! E | F`
+  either (`cannot store a 'shared K' in variable 'a', a 'mutable' reference: ...`). A new
+  value in a result stored as `mutex K ! E` or `atomic shared K ! E` is made a cell, or
+  frozen, there. `try r` gives `r`'s value in that form.
 - **A nested result** takes parentheses: `(int ! A) ! B` is a result whose success is the
   result `int ! A`. It is never flattened into `int ! A | B`: the inner errors are a value
   the outer function gives, not errors it leaves with.
@@ -510,6 +516,47 @@ An **error set** is the set of errors a result may hold. Sets compare by their m
   test for it (see [Matching a result](#matching-a-result-result-mode)).
 - **Every member is an error**: `'Str' in 'int ! Str' does not implement trait 'Raisable'`.
 
+Members may still share a base class that is not in the set, and a `!` arm naming it takes
+each of them ([Matching a result](#matching-a-result-result-mode)):
+
+```pkn
+import ::io;
+
+class Animal { view fn message() -> Str; }
+impl Raisable for Animal;
+class Dog extn Animal { view fn message() -> Str { return "a dog"; } }
+class Cat extn Animal { view fn message() -> Str { return "a cat"; } }
+struct Rock is Raisable { weight: int; }
+impl Rock { view fn message() -> Str { return "a rock"; } }
+
+fn find(k: int) -> int ! Dog | Cat | Rock {
+  if k == 0 { raise Dog(); }
+  if k == 1 { raise Cat(); }
+  if k == 2 { raise Rock(3); }
+  return k;
+}
+
+fn main() -> int {
+  for k in 0..4 {
+    match find(k) {
+      n: int { io::println("found " + Str(n)); }
+      ! a: Animal { io::println("an animal: " + a.message()); }
+      e: _ { io::println("something else: " + e.message()); }
+    }
+  }
+  return 0;
+}
+```
+
+Output:
+
+```
+an animal: a dog
+an animal: a cat
+something else: a rock
+found 3
+```
+
 A public function, method or field may not name a private error ([Modules](15-modules.md))
 through its result: an importer never receives an error it cannot name.
 
@@ -533,15 +580,15 @@ What a result can do is what such an enum can do:
 
 | | A result `T ! E` (and an error set value) |
 |---|---|
-| Copyable | when the success and every error are (a result of `int` and a Copyable struct error is; of a `Str` or a class error, it is move-only, and moves as a tagged union does) |
-| Cloneable | when it is Copyable: `r.clone()` compiles exactly then, and is its one method (`'Str ! E' is not Cloneable: a result whose parts are not Copyable is not Cloneable yet`) |
+| Copyable | when the success, in its form, and every error are (a result of `int` and a Copyable struct error is, and so is a `shared Node ! E` or a `mutex Node ! E` with one: a copy is another owner of the `Node`; of a `Str`, a unique `Node` or a class error, it is move-only, and moves as a tagged union does) |
+| Cloneable | when it is Copyable: `r.clone()` compiles exactly then, is the copy, held as `r` is (the clone of a `shared Node ! E` is a `shared Node ! E` naming the same `Node`), and is its one method (`'Str ! E' is not Cloneable: a result whose parts are not Copyable is not Cloneable yet`) |
 | Sendable | when the success and every error are |
 | In a `parallel for` body | read, as an array's element too, when the success and every error are values (numbers, `bool`, `char`, enums, and structs, tuples and optionals of them): `xs: (int ! E)[4]` with a struct `E` is bound `inout` at the loop's variable, `match xs[i] { n: inout int { ... } ... }` |
 | Hashable | no |
 | Showable | no: `io::println(r)` is `'int ! E' does not implement trait 'Showable', which 'io::println' requires of 'T'`. `try io::println(parse(s))` prints the value |
 | `==`, `!=` | with a result of the same type: equal when both hold the success and the values are equal, or the same error and the errors are equal ([Comparing results](#comparing-results)) |
 | `<`, `<=`, `>`, `>=` | no: `operator '<' is not defined for types 'int ! E' and 'int ! E' (a result has no order, ...)` |
-| a qualifier | none of its own (`'shared' qualifies a reference; 'int ! E' is a value`); the success may have one |
+| a qualifier | none of its own: a qualifier over a result is its success's (`shared Node ! E` holds a `shared Node`, and so does `T` with `T` = `shared Node ! E`), and one the success does not take is refused (`'shared' qualifies a reference; 'int' is a value`) |
 
 An error set value has `message()`, the message of the error it holds.
 
@@ -689,7 +736,12 @@ set:
   => try parse(s);`) says `(its result is inferred, and an error set never is)` and is advised
   that result with every error its expression lets leave (`'-> int ! ParseError'`). The
   advised set never holds two related classes: a base replaces its subclass (`'-> int !
-  Base'`, not `'-> int ! Base | Sub'`).
+  Base'`, not `'-> int ! Base | Sub'`). It names only errors the function can name: never a
+  class private to another module, and for a public function or a public method of a public
+  type, never a private one. Such an error is passed for the nearest error class above it that
+  the function can name (`declare a base class of it ('-> int ! Root')`, `declare them, with a
+  base class for '_Leaf' ('-> int ! B | Root')`); without one, a `try` is advised only the
+  `match`, and a `raise` nothing.
 - **`raise e;` with `e` an error set value** (an `e: _` binding): as for `try`, naming where
   the set came from.
 - **`return r;` of a result** whose set is larger than the declared one: as for `try`.
@@ -703,7 +755,7 @@ Some functions cannot declare an error, and the advice is then to handle it:
 | `__deinit__` | `... and a '__deinit__' cannot fail: handle it with 'match'`; `'raise' cannot leave '__deinit__': it runs as a value is destroyed, and cannot fail` |
 | a `lock` block | `'try' cannot pass an error out of a 'lock' block: handle it with 'match' inside it`; `'raise' cannot leave a 'lock' block` |
 | a `parallel for` body | `'try' cannot pass an error out of a 'parallel for' body: handle it with 'match' inside it`; `'raise' cannot leave a 'parallel for' body` |
-| a trait implementation's method, when the trait's set lacks the error too | `'C' from 'g' is not handled, and 'read' cannot return it: it implements 'Source.read' ('-> Str ! A \| B'): handle it with 'match'` |
+| a method that implements a trait's requirement, in an `impl` block or the class's body, when the trait's set lacks the error too (when it implements two, both sets must take it; a method a subclass inherits implements the subclass's) | `'C' from 'g' is not handled, and 'read' cannot return it: it implements 'Source.read' ('-> Str ! A \| B'): handle it with 'match'` (`... and 'Narrow.read' (...)`, `... ('-> Str ! A \| B') for 'R2'`) |
 | a method that overrides another, or that another overrides | `'B' from 'g' is not handled, and 'm' cannot return it: it overrides 'P.m' ('-> int ! A'): handle it with 'match'` (or `it is overridden by 'Q.m' (...)`) |
 | a function with a borrowed result | `'A' from 'g' is not handled, and 'get' cannot return it: a borrowed result ('-> view Str') cannot fail: handle it with 'match'` |
 | a lambda whose type is fixed by where it goes (an argument, an annotated `let`) | `'A' from 'g' is not handled, and the lambda cannot return it: it is passed as a '(int) -> int' (parameter 'f' of 'apply'): handle it with 'match'` (or `it is stored as a '(int) -> int ! B' ('h')`) |
@@ -829,15 +881,27 @@ A `match` on a result, or on an error set value, is in **result mode**
   every arm names an error and **no arm is marked**: `e: NotFound { }`, `s: Sub { }`. So an
   inner `match e { b: B { } _ { } }` is the same text whether `e` holds a `B` or a `B | C`.
   A `!` arm there is `a '!' arm takes an error of a result; on an 'A | B' drop the '!'`.
-- **A `!` arm naming a strict subclass of a class error** (`! s: Sub { }` on an `int ! Base`)
-  is an exact runtime test of the error's class, as in type mode, and comes before the `Base`
-  arm (after it, `unreachable arm: the 'Base' arm above already matches it`). It does not
-  count towards handling `Base`. On a `Base ! Base` an unmarked `s: Sub { }` asks for the
-  mark, since `Sub` is not exactly the success type: no arm tests the class of the value. On a
-  `Sub ! Base` an unmarked `s: Sub { }` is the value, and `! s: Sub { }` the exact test of the
+- **A `!` arm naming a strict subclass of a class error** (`! s: Sub { }` on an
+  `int ! Base`) is a runtime test of the error's class, as in type mode: it takes an error
+  of `Sub` or of a subclass of it, and comes before the `Base` arm (after it,
+  `unreachable arm: the 'Base' arm above already matches it`; after the arm of a class `Sub`
+  derives from, the same with that class). It may name an abstract class, and does not count
+  towards handling `Base`. On a `Base ! Base` an unmarked `s: Sub { }` asks for the mark,
+  since `Sub` is not exactly the success type: no arm tests the class of the value. On a
+  `Sub ! Base` an unmarked `s: Sub { }` is the value, and `! s: Sub { }` the test of the
   error's class (a `Sub` raised goes in as a `Base`); a second unmarked `Sub` arm after the
   value's is `unreachable arm: the 'Sub' arm above takes the value of 'Sub ! Base': write
   '! s: Sub' for the error`.
+- **A `!` arm naming a superclass of some errors** (`! a: Animal { }` on an
+  `int ! Dog | Cat | Rock`, `Dog` and `Cat` subclasses of `Animal`) takes each of them the
+  arms above left, binding it as an `Animal`, and handles them: an arm after it for `Dog`,
+  `Cat` or a subclass of either is `unreachable arm: the 'Animal' arm above already matches
+  it`, and `e: _` after it holds the `Rock`. Unmarked, it is `'Animal' is a superclass of
+  'Cat' and 'Dog', errors of 'int ! Cat | Dog | Rock', and an error arm starts with '!':
+  write '! a: Animal'`. It cannot be `inout`: `'inout' arm 'a' cannot bind 'Cat' and 'Dog'
+  as their superclass 'Animal': an object of 'Animal' written through it need not be one of
+  them; bind it without 'inout'`. No two errors of a set are related
+  ([Error sets](#error-sets)), so the arm names no error of the set itself.
 - **`e: _ { }`** binds what the arms above leave, and **`_ { }`** drops it. Either is last.
 - A `match` on a result **must handle every case**: `the 'match' on 'int ! A | B' does not
   handle 'B': add a '! B' arm, or an 'e: _' or '_' arm` (or `does not handle the value
@@ -1264,9 +1328,10 @@ cannot grow panics (`out of memory: ...`).
 | `'r' is a 'view' parameter; 'try' cannot take its value`; `'r' is a 'match' binding, a borrow of 'o' ('match move o' binds what it owns); 'try' cannot take its value` | a `try` of a borrow that is not Copyable |
 | `cannot store a 'shared A' in the raised error, a unique reference: a 'shared' reference is stored only as 'shared'` | raising a `shared` reference |
 | `the 'match' on 'int ! A \| B' does not handle 'B': add a '! B' arm, or an 'e: _' or '_' arm` (`... add their arms ('int' and '! B'), ...` for several) | a `match` on a result that leaves a case |
-| `'NotFound' is an error of 'int ! NotFound', and an error arm starts with '!': write '! e: NotFound'` (`'A \| B' is a set of errors of ...` for a type parameter that stands for a set value, `'Sub' is a subclass of 'Base', an error of ...` for a strict subclass) | an unmarked arm naming an error, a set of errors (through a type parameter) or a strict subclass of a class error, not the value |
+| `'NotFound' is an error of 'int ! NotFound', and an error arm starts with '!': write '! e: NotFound'` (`'A \| B' is a set of errors of ...` for a type parameter that stands for a set value, `'Sub' is a subclass of 'Base', an error of ...` for a strict subclass, `'Animal' is a superclass of 'Cat' and 'Dog', errors of ...` for a superclass of some) | an unmarked arm naming an error, a set of errors (through a type parameter), a strict subclass of a class error or a superclass of some, not the value |
 | `'C' is neither the value nor an error of 'int ! A \| B': an unmarked arm names the value type ('int'), and a '!' arm one of its errors` (`... neither the success nor an error of '! A \| B': an unmarked arm names 'void' (its success) ...`; `'int ! A' is the whole result, not its value or an error: ...` for the subject's own type) | an unmarked arm naming another type, or a result that is not the value |
 | `unreachable arm: the 'A' arm above already matches it`; `unreachable arm: the arms above match every value of 'int ! A'` | an arm after the cases it names are taken |
+| `'inout' arm 'a' cannot bind 'Cat' and 'Dog' as their superclass 'Animal': an object of 'Animal' written through it need not be one of them; bind it without 'inout'` (`'Dog' as its superclass ... need not be one; ...` for one) | an `inout` arm naming a superclass of errors |
 | `'k' is immutable (a 'K ! A'; write 'mutable K ! A' to change it); it cannot be bound by 'inout' arm 'x'` (`... it cannot be passed to 'inout' parameter 'r'`) | an `inout` arm on a reference success, or an `inout` argument, of a result that is not `mutable` |
 | `'r' is immutable (a '(K ! A) ! B'; write '(mutable K ! A) ! B' to change it); it cannot be bound by 'inout' arm 'inner'` (`'(mutable K ! A)?'` for an optional result) | the same through a nested or an optional result, whose form is its innermost success's |
 | `'e' is immutable (an 'N' error, which takes no qualifier; move it into a 'mutable N' variable to change it)` | changing an error an arm owns |

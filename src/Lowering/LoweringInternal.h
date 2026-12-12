@@ -33,6 +33,12 @@ namespace paykan::lowering {
 
 using pir::Val;
 
+/// The type name @p name as a program's text shows it: each type in it by
+/// the name its module writes (`Pair<Node>` for `Pair<$lib::tree::Node>`),
+/// a type being named by its module in the program
+/// (Sema::canonicalTypeName).
+std::string writtenTypeName(const std::string &name);
+
 /// Ownership classification of an emitted expression value: Borrowed values
 /// are left alone by the consumer, Owned ones are torn down by it (a tracked
 /// raw string temporary with PaykanString_destroy, a fresh +1 box with
@@ -113,7 +119,9 @@ struct ProgramLowering {
   /// `$<module>::T::f` for a `static fn` of one of its types.  That is the
   /// longest prefix naming a lowered module (a submodule's name has its
   /// parent's as a prefix), and @p symbol is set to the rest, the name
-  /// there; nullptr when no prefix does.
+  /// as the module writes it (the module names a `static fn` of its type
+  /// by the type's canonical name, all of @p name); nullptr when no prefix
+  /// does.
   const pir::Module *hiddenOrigin(const std::string &name,
                                   std::string &symbol) const;
 };
@@ -233,6 +241,10 @@ private:
     /// `inout` parameters declared in this scope: their local holds the
     /// address of the caller's storage, of this type.
     std::unordered_map<std::string, pir::Type> InoutVars;
+    /// The type each of them was declared with, which an assignment never
+    /// narrows as it does ASTTypeMap's (visitAssignStmt): the type of the
+    /// storage it names.
+    std::unordered_map<std::string, ast::Type *> InoutPlaceTypes;
     /// The function's names for storage it never hands on: a method's
     /// `self`, its `inout`, `view` and slice parameters (markStable).
     std::unordered_set<std::string> StableVars;
@@ -265,6 +277,9 @@ private:
       int64_t Offset;
       Val Header;
       std::vector<std::pair<int64_t, int64_t>> Tags = {};
+      /// Whether the code a release runs may reach the subject's storage
+      /// (placeMayBeReached): the replaced value goes after the store.
+      bool Reached;
     };
     std::vector<WriteBack> WriteBacks;
 
@@ -305,6 +320,9 @@ private:
     /// The type an `inout` parameter @p name points to; Void for any other
     /// variable.
     pir::Type inoutType(const std::string &name) const;
+    /// The type of the storage the `inout` name @p name names, as it was
+    /// declared; null for any other variable.
+    ast::Type *inoutPlaceType(const std::string &name) const;
     /// Mark @p name, declared in this scope, as storage the function never
     /// hands on: what it names outlives the function's own variables, which
     /// it may hand on at their last use (docs/pir.md §12).
@@ -526,6 +544,7 @@ private:
   /// starts @p task and returns the handle.
   void emitAsyncStart(pir::Function &start, const pir::Function &task,
                       const std::vector<ast::Type *> &params,
+                      const std::vector<ast::Param> &decls,
                       AsyncReceiver receiver);
 
   // -- Ownership predicates
@@ -681,6 +700,9 @@ private:
   /// Whether a value of type @p ty holds a unique reference: it reaches a
   /// by-value parameter or a new owner only by moving.
   static bool holdsUnique(const ast::Type *ty);
+  /// holdsUnique of a value held in a place, or a part, of form @p q: a
+  /// unique reference only when @p q is unique, except a result's errors.
+  static bool holdsUnique(const ast::Type *ty, ast::Qualifier q);
   /// Whether `move` @p u moves the bytes out of a place of a type held in
   /// memory, leaving zeros: what they own has one owner again at once.
   static bool movesBytes(const ast::UnaryExpr *u);
@@ -760,6 +782,14 @@ private:
   /// has it.  Nothing for a type none of whose values runs one.
   const Effect &deinitEffect(ast::Type *ty, bool exact);
   std::map<std::pair<const ast::Type *, bool>, Effect> DeinitEffects;
+  /// Whether letting go of a value of type @p ty may run a `__deinit__` at
+  /// all: a struct's it holds, or one of an object that may die with it,
+  /// as deinitEffect walks them.  So for an object of a class another
+  /// module may derive from, a function value's closure and a type not
+  /// known here.  (deinitEffect does not say: a `__deinit__` that only
+  /// reads has no effect.)
+  bool mayRunDeinit(ast::Type *ty);
+  std::unordered_map<const ast::Type *, bool> MayRunDeinit;
   /// The deinitEffect of the values that may die in the call @p by or where
   /// its result is let go of: what it is handed for good and what it hands
   /// back.  Nothing for any other expression.
@@ -1207,12 +1237,19 @@ private:
   /// borrow ref arguments as raw objects, user methods consume boxes).
   pir::Signature slotSignature(ast::ClassType *ct, ast::MethodDecl *md);
   pir::Signature constructorSignature(ast::ClassType *ct);
+  /// Whether the object @p rawObjPtr is one of class @p ct or of a
+  /// subclass of it, a class arm's test (#471); true without a test where
+  /// @p known, the class the subject's type names, says so.
+  Val emitIsInstance(const Val &rawObjPtr, ast::ClassType *ct,
+                     ast::ClassType *known);
   Val emitIsExactType(const Val &rawObjPtr, ast::ClassType *ct);
   void declareClass(ast::ClassDecl *node);
   Val lowerClassDecl(ast::ClassDecl *node);
   void emitDestructor(ast::ClassDecl *node, ast::ClassType *ct);
   /// The class's walk (the concurrency prototype's freeze).
   void emitWalk(ast::ClassDecl *node, ast::ClassType *ct);
+  /// The class's superclass link, its superclass's vtable (#471).
+  void emitParent(ast::ClassDecl *node, ast::ClassType *ct);
   /// The body of @p fn, the function of @p ct's pure virtual @p method:
   /// Paykan_panic_pure_virtual, then unreachable.
   void emitPureVirtualTrap(pir::Function *fn, ast::ClassType *ct,
@@ -1569,20 +1606,51 @@ private:
   /// (zero without one), declared in the current scope: its local.
   pir::LocalId declareMemVar(const std::string &name, ast::Type *ty,
                              ast::Expr *init);
-  /// Copy the value of @p value into the place at @p dst (an assignment:
-  /// @p value may read @p dst).
-  void emitMemAssign(const Val &dst, ast::Expr *value);
+  /// Copy the value of @p value into the place of type @p placeTy at
+  /// @p dst (an assignment: @p value may read @p dst), which the code a
+  /// release runs may reach when @p reached (placeMayBeReached).  The value
+  /// replaced is of the place's type, which may be wider than the new
+  /// one's (a tuple of a subclass in a tuple of its base).
+  void emitMemAssign(const Val &dst, ast::Type *placeTy, ast::Expr *value,
+                     bool reached);
   /// Lets go of the value of @p ty at @p dst, which the caller stores over
-  /// next.  One that runs a struct's `__deinit__` is moved to a slot of its
-  /// own instead, whose address is returned: the caller releases it once
-  /// the new value is in place (#378).  A null Val when it was released
-  /// where it is.
-  Val emitMemSetAside(const Val &dst, ast::Type *ty);
+  /// next.  One that runs a struct's `__deinit__` (#378), or one whose
+  /// release may run any where that code may reach @p dst
+  /// (releaseAfterStore), is moved to a slot of its own instead, whose
+  /// address is returned: the caller releases it once the new value is in
+  /// place.  A null Val when it was released where it is.
+  Val emitMemSetAside(const Val &dst, ast::Type *ty, bool reached);
+  /// Whether an assignment that replaces a value of type @p ty lets go of
+  /// it after the new one is stored: when letting go of it may run a
+  /// `__deinit__` (mayRunDeinit), the program's code, and that code may
+  /// reach the place (@p reached), where it must find the new value.
+  /// Elsewhere the two orders are alike, and the old one goes first.
+  bool releaseAfterStore(ast::Type *ty, bool reached);
+  /// Whether the code a release runs (a `__deinit__`) may reach the
+  /// storage the assignment target @p place names: through another
+  /// reference to the object it is in, through the name the caller gave
+  /// it, or through a slice.  Not a variable that holds its value here
+  /// (variableMayBeReached), nor a struct's field or a fixed-size array's
+  /// element in one, at any depth.
+  bool placeMayBeReached(ast::Expr *place);
+  /// Whether such code may reach the variable @p name's storage: that of an
+  /// `inout` name or a struct method's `self`, which is its caller's.  Not
+  /// that of a variable that holds its value in place (a lambda captures a
+  /// copy), nor the value a struct's `__init__` makes (StructInit), which
+  /// no other code has yet.
+  bool variableMayBeReached(const std::string &name);
+  /// The type of the storage the variable @p name names, which an
+  /// assignment replaces: an `inout` name's declared type, never one an
+  /// assignment narrowed; @p valueTy when nothing is known.
+  ast::Type *variablePlaceType(const std::string &name, ast::Type *valueTy);
+  /// The `__init__` of a struct being emitted (lowerStructMethod).
+  const pir::Function *StructInit = nullptr;
   /// A parameter @p name of a type held in memory, whose value @p arg is the
   /// address of the caller's value: copied for a by-value one, the address
   /// kept for a `view` or `inout` one.
   void declareMemParam(const std::string &name, const pir::Value &arg,
-                       ast::Type *ty, ast::ParamMode mode);
+                       ast::Type *ty, ast::ParamMode mode,
+                       ast::Qualifier qual = {});
   /// A temporary for a call's result of type @p ty (held in memory): its
   /// address, passed as the call's last argument, where the callee writes
   /// the result.
@@ -1685,6 +1753,20 @@ private:
   /// @p dstTy at @p dst.  With @p errorsOnly the success is never there.
   void emitWiden(const Val &src, ast::Type *srcTy, ast::Type *dstTy,
                  const Val &dst, bool errorsOnly = false);
+  /// Whether @p e is a result (or an optional of one) whose unique value
+  /// Sema made a cell or a frozen object where it is stored
+  /// (Sema::materializeFlow), and is not being made so already.
+  bool makesResult(const ast::Expr *e) const;
+  /// The type of what @p e writes in memory, where makesResult(@p e): its
+  /// conversion's, its optional's or its own.
+  ast::Type *madeResultType(ast::Expr *e);
+  /// Make the value of the result of type @p ty at @p addr, which owns it,
+  /// what @p form says, through optionals and nested results: a cell
+  /// (`mutex`) or a frozen object (`atomic shared`).  A None or an error
+  /// stays as it is.
+  void emitResultMade(const Val &addr, ast::Type *ty, ast::QualForm form);
+  /// The expression whose result makesResult is making now.
+  const ast::Expr *MadeResult = nullptr;
   /// @p v as a temporary the caller may move out of: a temporary as it is,
   /// a place copied (its references retained).
   Val ownedTemporary(const MemValue &v, ast::Type *ty, const std::string &name);
@@ -1692,6 +1774,11 @@ private:
   /// the `raise` being lowered hands on (its last use): its bytes leave
   /// it, and its teardown finds zeros.
   bool leavesAtTail(const ast::Expr *e);
+  /// Whether @p e leaves at the tail (leavesAtTail) into the result being
+  /// made a cell or a frozen object (MadeResult): that result itself, a
+  /// branch of its conditional, or the value an optional or a result wraps
+  /// there.  Its bytes leave it, so the cell or the freeze has one owner.
+  bool leavesIntoMade(const ast::Expr *e);
   /// The storage a `return`, a `raise` or a failing `try` writes the
   /// function's result to: the caller's slot, or in a task a new heap block.
   Val resultDestination();
@@ -1913,11 +2000,13 @@ private:
   /// value (the local @p binding, of type @p bindTy; the part at @p offset
   /// after @p header of a value held in memory): n goes back to the
   /// subject's storage, of type @p placeTy, whose address @p place holds
-  /// (emitMatchPlace), after its last use, or on a way out of the arm's
-  /// scope before it (Scope::WriteBack).
+  /// (emitMatchPlace) and which the code a release runs may reach when
+  /// @p reached (placeMayBeReached), after its last use, or on a way out
+  /// of the arm's scope before it (Scope::WriteBack).
   void bindInoutArm(const ast::MatchArm *arm, pir::LocalId binding,
-                    pir::LocalId place, ast::Type *placeTy, ast::Type *bindTy,
-                    int64_t offset = 0, const Val &header = Val());
+                    pir::LocalId place, bool reached, ast::Type *placeTy,
+                    ast::Type *bindTy, int64_t offset = 0,
+                    const Val &header = Val());
   /// The body of @p arm, in the arm's scope: an `inout` binding bound by
   /// bindInoutArm is written back after the statement of its last use
   /// (MatchArm::bindingUses), so what the arm does to the subject after
