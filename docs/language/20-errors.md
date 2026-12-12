@@ -676,7 +676,12 @@ set:
   => try parse(s);`) says `(its result is inferred, and an error set never is)` and is advised
   that result with every error its expression lets leave (`'-> int ! ParseError'`). The
   advised set never holds two related classes: a base replaces its subclass (`'-> int !
-  Base'`, not `'-> int ! Base | Sub'`).
+  Base'`, not `'-> int ! Base | Sub'`). It names only errors the function can name: never a
+  class private to another module, and for a public function or a public method of a public
+  type, never a private one. Such an error is passed for the nearest error class above it that
+  the function can name (`declare a base class of it ('-> int ! Root')`, `declare them, with a
+  base class for '_Leaf' ('-> int ! B | Root')`); without one, a `try` is advised only the
+  `match`, and a `raise` nothing.
 - **`raise e;` with `e` an error set value** (an `e: _` binding): as for `try`, naming where
   the set came from.
 - **`return r;` of a result** whose set is larger than the declared one: as for `try`.

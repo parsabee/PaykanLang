@@ -119,6 +119,25 @@ Sema::withMembers(std::vector<ast::Type *> set,
   return set;
 }
 
+bool Sema::canNameError(ast::Type *ty, bool publicExit) {
+  // (privateTypeIn notes a private member of a set for its own message.)
+  const bool savedInSet = std::exchange(PrivateInErrorSet, false);
+  const std::string priv = privateTypeIn(ty);
+  PrivateInErrorSet = savedInSet;
+  if (priv.empty())
+    return true;
+  if (publicExit)
+    return false;
+  // The code is its module's: another module's template, checked here,
+  // names that module's private types and no others.
+  if (CurrentOrigin) {
+    auto origin = ImportedTypeOrigins.find(priv);
+    return origin != ImportedTypeOrigins.end() &&
+           origin->second == CurrentOrigin->Module;
+  }
+  return !isOthersPrivateType(priv);
+}
+
 std::vector<ast::Type *>
 Sema::unfitMembers(const std::vector<ast::Type *> &src,
                    const std::vector<ast::Type *> &dst) {
@@ -401,6 +420,26 @@ Sema::ErrorExit Sema::errorExit() {
   const std::string name = method ? CurrentClassCtx->MethodName
                                   : writtenName(displayName(fn->getName()));
   x.Who = "'" + name + "'";
+  // As the public surface check reads it (declareFunctionSignature, a
+  // class's and a block's methods), in the module that declares it: an
+  // instance of another module's template, checked here, is named under
+  // that module's hidden qualifier (`$lib::_gen<int>`, `$lib::_Box<int>`).
+  auto declared = [&](const std::string &n) {
+    if (!CurrentOrigin)
+      return n;
+    const std::string home =
+        hiddenQualifier(CurrentOrigin->Module) + names::kQualSep;
+    return n.starts_with(home) ? n.substr(home.size()) : n;
+  };
+  if (method) {
+    const std::string owner =
+        CurrentClassCtx->ClassType ? CurrentClassCtx->ClassType->getName()
+        : CurrentClassCtx->Struct  ? CurrentClassCtx->Struct->getName()
+                                   : std::string();
+    x.Public = !names::isPrivateName(name) && !isModuleOwnName(declared(owner));
+  } else {
+    x.Public = !isModuleOwnName(declared(fn->getName()));
+  }
   if (!method && fn->getName() == names::kMain) {
     x.K = ErrorExit::Kind::Main;
     return x;
@@ -605,6 +644,49 @@ void Sema::limitErrorExit(ErrorExit &x) {
     overrides();
 }
 
+bool Sema::declarableErrors(const ErrorExit &x,
+                            const std::vector<ast::Type *> &added,
+                            std::vector<ast::Type *> &out,
+                            std::vector<ast::Type *> &replaced) {
+  out.clear();
+  replaced.clear();
+  const bool ceiling = x.K == ErrorExit::Kind::Fixed;
+  for (ast::Type *u : added) {
+    ast::Type *named = nullptr;
+    if (canNameError(u, x.Public)) {
+      named = u;
+    } else if (auto *ct = ast::dyn_cast<ast::ClassType>(u)) {
+      for (ast::ClassType *c = ct->getSuperClass(); c; c = c->getSuperClass())
+        if (isRaisable(c) && canNameError(c, x.Public)) {
+          named = c;
+          break;
+        }
+    }
+    // A base above the ceiling's member does not go into it, nor does any
+    // class above that base.
+    if (!named || (ceiling && !memberInto(named, x.Ceiling)))
+      return false;
+    if (named != u)
+      replaced.push_back(u);
+    out.push_back(named);
+  }
+  return true;
+}
+
+namespace {
+/// How the advice names what it declares: `it`, `them`, or, where
+/// declarableErrors passed some for a base, `a base class of it` and
+/// `them, with a base class for '_H'`.
+std::string declaredWhat(bool several, const std::vector<ast::Type *> &replaced,
+                         const std::string &replacedList) {
+  if (replaced.empty())
+    return several ? "them" : "it";
+  if (!several)
+    return "a base class of it";
+  return "them, with a base class for " + replacedList;
+}
+} // namespace
+
 bool Sema::checkErrorsLeave(const std::vector<ast::Type *> &errs,
                             const std::string &source,
                             ast::SourceLocation loc) {
@@ -641,19 +723,29 @@ bool Sema::checkErrorsLeave(const std::vector<ast::Type *> &errs,
     }
     [[fallthrough]];
   case ErrorExit::Kind::Function: {
+    // The advice names only errors the function can name: an error it
+    // cannot is passed for the nearest base it can, and with none there is
+    // no declaration to advise.
+    std::vector<ast::Type *> declarable;
+    std::vector<ast::Type *> replaced;
+    const bool canDeclare = declarableErrors(x, unfit, declarable, replaced);
     // Its result is the expression's type, known at its `return`.
     if (x.Inferred) {
-      InferredExitErrors.push_back({exitOwner(), loc, msg + x.Who, unfit});
+      InferredExitErrors.push_back({exitOwner(), loc, msg + x.Who, unfit,
+                                    std::move(declarable), canDeclare,
+                                    std::move(replaced)});
       return false;
     }
-    const std::string advice =
-        "-> " + typeName(Ctx.getFallibleType(x.Success,
-                                             withMembers(x.Declared, unfit)));
     msg += x.Who + " does not return " + them + " (" +
            (x.Arrow.empty() ? std::string("it returns nothing")
                             : "'" + x.Arrow + "'") +
-           "): handle " + them + " with 'match', or declare " + them + " ('" +
-           advice + "')";
+           "): handle " + them + " with 'match'";
+    if (canDeclare)
+      msg += ", or declare " +
+             declaredWhat(several, replaced, quotedList(replaced)) + " ('-> " +
+             typeName(Ctx.getFallibleType(
+                 x.Success, withMembers(x.Declared, declarable))) +
+             "')";
     break;
   }
   }
@@ -672,15 +764,21 @@ void Sema::reportInferredExits(ast::Type *result) {
   auto mine = [&](const InferredExitError &p) { return p.Owner == owner; };
   // The result written out, its set holding every error its expression
   // lets leave, so that the advice applied compiles.
+  // An error the function cannot name is passed for the nearest base it
+  // can (declarableErrors); with none, there is no result to advise.
   std::string advice;
-  if (result && result != Ctx.getVoidTy()) {
+  if (result && result != Ctx.getVoidTy() &&
+      std::all_of(InferredExitErrors.begin(), InferredExitErrors.end(),
+                  [&](const InferredExitError &p) {
+                    return !mine(p) || p.CanDeclare;
+                  })) {
     auto *ft = ast::dyn_cast<ast::FallibleType>(result);
     std::vector<ast::Type *> declared;
     if (ft)
       declared = ft->getErrorTypes();
     for (const InferredExitError &p : InferredExitErrors)
       if (mine(p))
-        declared = withMembers(std::move(declared), p.Unfit);
+        declared = withMembers(std::move(declared), p.Declarable);
     advice = "-> " + typeName(Ctx.getFallibleType(
                          ft ? ft->getSuccessType() : result, declared));
   }
@@ -696,7 +794,8 @@ void Sema::reportInferredExits(ast::Type *result) {
     msg += " with 'match'";
     if (!advice.empty()) {
       msg += ", or declare ";
-      msg += them;
+      msg +=
+          declaredWhat(p.Unfit.size() > 1, p.Replaced, quotedList(p.Replaced));
       msg += " ('" + advice + "')";
     }
     error(p.Loc, msg);
@@ -1085,12 +1184,19 @@ bool Sema::visitRaiseStmt(ast::RaiseStmt *node) {
         (x.Ceiling.empty() || !memberInto(ty, x.Ceiling))) {
       msg += "cannot return: " + x.Reason;
     } else {
-      const std::vector<ast::Type *> declared = withMembers(x.Declared, {ty});
+      // Only an error the function can name, or the nearest base of it
+      // that it can (declarableErrors); with none, no declaration.
+      std::vector<ast::Type *> declarable;
+      std::vector<ast::Type *> replaced;
       msg += "does not return (" +
              (x.Arrow.empty() ? std::string("it returns nothing")
                               : "'" + x.Arrow + "'") +
-             "): declare it ('-> " +
-             typeName(Ctx.getFallibleType(x.Success, declared)) + "')";
+             ")";
+      if (declarableErrors(x, {ty}, declarable, replaced))
+        msg += ": declare " + declaredWhat(false, replaced, "") + " ('-> " +
+               typeName(Ctx.getFallibleType(
+                   x.Success, withMembers(x.Declared, declarable))) +
+               "')";
     }
     error(node->getLocation(), msg);
     ok = false;
