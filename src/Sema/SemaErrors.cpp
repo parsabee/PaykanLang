@@ -2644,12 +2644,45 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
   bool successLeft = ft != nullptr;
   std::vector<ast::Type *> left = members;
   auto everyCaseTaken = [&] { return !successLeft && left.empty(); };
-  // The strict subclasses an arm above tests for exactly.
-  std::vector<ast::Type *> exactTaken;
+  // The classes an arm above takes every error of, a strict subclass of a
+  // member or a superclass of some: an arm takes an error of its class or
+  // of a subclass of it (#471).
+  std::vector<ast::ClassType *> classesTaken;
+  // The arm above that takes every error of class @p t, or null.
+  auto takenBy = [&](ast::Type *t) -> ast::ClassType * {
+    auto *ct = ast::dyn_cast<ast::ClassType>(t);
+    if (!ct)
+      return nullptr;
+    for (ast::ClassType *above : classesTaken)
+      if (ct->isSubtypeOf(above))
+        return above;
+    return nullptr;
+  };
+  // The members a superclass's arm took, with that superclass: an arm
+  // after it naming one of them is unreachable because of it.
+  std::vector<std::pair<ast::Type *, ast::ClassType *>> takenBySuperclass;
+  auto takerOf = [&](ast::Type *m) -> ast::Type * {
+    for (auto &[member, by] : takenBySuperclass)
+      if (member == m)
+        return by;
+    return m;
+  };
+  // The members that are strict subclasses of the class @p t: the errors a
+  // marked arm naming a superclass of them takes, every one of which is of
+  // its class.  No two members are related, so @p t is no member then.
+  auto membersUnder = [&](ast::Type *t) {
+    std::vector<ast::Type *> under;
+    if (auto *ct = ast::dyn_cast<ast::ClassType>(t))
+      for (ast::Type *m : members)
+        if (auto *mc = ast::dyn_cast<ast::ClassType>(m);
+            mc && mc != ct && mc->isSubtypeOf(ct))
+          under.push_back(m);
+    return under;
+  };
   // What the type @p t of an arm is of the subject's errors, as a '!' arm
   // reads it: one of them, a set of them (a type parameter that stands for
-  // a set value), or a strict subclass of a class one (`is an error`); empty
-  // where it is none of these.
+  // a set value), a strict subclass of a class one, or a superclass of
+  // some (`is an error`); empty where it is none of these.
   auto errorArmNames = [&](ast::Type *t) -> std::string {
     if (ast::isa<ast::FallibleType>(t))
       return "";
@@ -2662,6 +2695,9 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
                                                      : "is a set of errors";
     if (ast::Type *base = memberInto(t, members); base && base != t)
       return "is a subclass of '" + typeName(base) + "', an error";
+    if (const std::vector<ast::Type *> under = membersUnder(t); !under.empty())
+      return "is a superclass of " + quotedList(under) +
+             (under.size() == 1 ? ", an error" : ", errors");
     return "";
   };
   bool ok = true;
@@ -2780,11 +2816,13 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
       };
       // A type a marked arm reads as errors of the subject though it is the
       // value's type too: a strict subclass of a class error (`! s: Sub` on
-      // a `Sub ! Base`, tested exactly), or a set of its errors (`! e: T` on
-      // a `T ! A | B`, `T` an `A | B`).  Never a result (`! x: Str ! B`).
+      // a `Sub ! Base`, a class test), a superclass of some (`! a: Animal`
+      // on an `Animal ! Dog`), or a set of its errors (`! e: T` on a `T ! A |
+      // B`, `T` an `A | B`).  Never a result (`! x: Str ! B`).
       auto namesErrors = [&](ast::Type *t) {
         return !ast::isa<ast::FallibleType>(t) &&
-               unfitMembers(errorsOf(t), members).empty();
+               (unfitMembers(errorsOf(t), members).empty() ||
+                !membersUnder(t).empty());
       };
       // An unmarked arm of a result takes its value: an arm naming an
       // error that is not the value is the arm written for the error
@@ -2807,16 +2845,16 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
         ast::Type *base = memberInto(armTy, members);
         bool markable =
             base && std::find(left.begin(), left.end(), base) != left.end() &&
-            (base == armTy ||
-             (std::find(exactTaken.begin(), exactTaken.end(), armTy) ==
-                  exactTaken.end() &&
-              !ast::cast<ast::ClassType>(armTy)->isAbstract()));
-        if (!base && namesErrors(armTy)) {
-          const std::vector<ast::Type *> named = errorsOf(armTy);
-          markable = std::any_of(named.begin(), named.end(), [&](auto *n) {
+            (base == armTy || !takenBy(armTy));
+        auto anyLeft = [&](const std::vector<ast::Type *> &named) {
+          return std::any_of(named.begin(), named.end(), [&](auto *n) {
             return std::find(left.begin(), left.end(), n) != left.end();
           });
-        }
+        };
+        if (!base && !membersUnder(armTy).empty())
+          markable = anyLeft(membersUnder(armTy));
+        else if (!base && namesErrors(armTy))
+          markable = anyLeft(errorsOf(armTy));
         if (markable)
           unmarkedAdvice = "unreachable arm: the '" + typeName(armTy) +
                            "' arm above takes the value of '" + subjName +
@@ -2862,7 +2900,7 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
           if (std::find(left.begin(), left.end(), n) != left.end())
             taken.push_back(n);
         if (taken.empty()) {
-          unreachable(named.size() == 1 ? named.front() : armTy);
+          unreachable(named.size() == 1 ? takerOf(named.front()) : armTy);
         } else {
           for (ast::Type *n : taken)
             std::erase(left, n);
@@ -2871,21 +2909,54 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
         }
       } else if (ast::Type *base = memberInto(armTy, members);
                  base && base != armTy) {
-        // A strict subclass of a class member: an exact runtime test on the
-        // errors of that member's tag, before its arm.
-        auto *armCt = ast::cast<ast::ClassType>(armTy);
+        // A strict subclass of a class member: a runtime class test on the
+        // errors of that member's tag, before its arm, which takes an error
+        // of the class or of a subclass of it.
         if (std::find(left.begin(), left.end(), base) == left.end()) {
-          unreachable(base);
-        } else if (std::find(exactTaken.begin(), exactTaken.end(), armTy) !=
-                   exactTaken.end()) {
-          unreachable(armTy);
-        } else if (armCt->isAbstract()) {
-          reportAbstractArm(arm, armCt);
-          ok = false;
+          unreachable(takerOf(base));
+        } else if (ast::ClassType *above = takenBy(armTy)) {
+          unreachable(above);
         } else {
-          exactTaken.push_back(armTy);
+          classesTaken.push_back(ast::cast<ast::ClassType>(armTy));
           bindTy = armTy;
           arm->setTakesError(true);
+        }
+      } else if (const std::vector<ast::Type *> under = membersUnder(armTy);
+                 !under.empty()) {
+        // A superclass of some members: every error of theirs is of its
+        // class, so the arm takes those the arms above left, as an object
+        // of the superclass.
+        std::vector<ast::Type *> taken;
+        for (ast::Type *m : under)
+          if (std::find(left.begin(), left.end(), m) != left.end())
+            taken.push_back(m);
+        auto *armCt = ast::cast<ast::ClassType>(armTy);
+        if (taken.empty()) {
+          unreachable(takerOf(under.front()));
+        } else {
+          // The arm takes them even when its binding is rejected below, so
+          // an arm after it naming one of them names this arm.
+          for (ast::Type *m : taken) {
+            std::erase(left, m);
+            takenBySuperclass.emplace_back(m, armCt);
+          }
+          classesTaken.push_back(armCt);
+          if (arm->hasBinding() && arm->getMode() == ast::ParamMode::Inout) {
+            // What it binds goes back as the member's error, which an
+            // object of the superclass written through it need not be.
+            error(arm->getLocation(),
+                  "'inout' arm '" + arm->getBinding() + "' cannot bind " +
+                      quotedList(taken) + " as " +
+                      (taken.size() == 1 ? "its" : "their") + " superclass '" +
+                      typeName(armTy) + "': an object of '" + typeName(armTy) +
+                      "' written through it need not be " +
+                      (taken.size() == 1 ? "one" : "one of them") +
+                      "; bind it without 'inout'");
+            ok = false;
+          } else {
+            bindTy = armTy;
+            arm->setTakesError(true);
+          }
         }
       } else {
         // An unmarked arm that is not the value names neither side; a

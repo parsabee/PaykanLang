@@ -29,6 +29,7 @@ PaykanMethod PaykanBuffer_vtable[PAYKAN_OBJECT_SLOTS] = {
     [PAYKAN_SLOT_TO_STRING] = (PaykanMethod)PaykanObject_toString,
     [PAYKAN_SLOT_EQUALS] = (PaykanMethod)PaykanObject_equals,
     [PAYKAN_SLOT_WALK] = (PaykanMethod)PaykanBuffer_walk,
+    [PAYKAN_SLOT_PARENT] = (PaykanMethod)PaykanObject_parent,
 };
 
 static void *buffer_value(const PaykanBuffer *buf, int64_t i) {

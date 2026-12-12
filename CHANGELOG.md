@@ -58,16 +58,18 @@ samples/concurrency/README.md.
   that makes no value. `raise e;` leaves the function with an error, as a `return` does;
   `try f()`, a prefix operator like `await`, gives the success of the call it covers or
   passes its error up; and a `match` on a result, in the new result mode, names the success
-  type and the error types, with `e: _` binding what the arms above leave. The compiler
-  checks four rules: every error that can leave a function is in its declared set (`'B' from
-  'fab' is not handled, and 'g' does not return it ('-> int ! A'): handle it with 'match', or
-  declare it ('-> int ! A | B')`), with the places that cannot fail (`main`, `__init__`,
-  `__deinit__`, a `lock` block, a `parallel for` body, a borrowed result) and those whose set
-  is fixed (a trait implementation, an override, a lambda passed as a function type); a
-  call's result is never dropped on the spot (`the result of 'f' ('int ! A') is not used:
-  ...`); `raise` takes only errors; and error sets are part of every signature: function
-  types (compared exactly), lambdas, trait requirements (an implementation may declare
-  fewer errors) and `async fn`s, whose task's result is the `T ! E`. An error is a class or
+  type and the error types (or a subclass of a class error, or a superclass of class
+  errors, a test of the error's class), with `e: _` binding what the arms above leave. The
+  compiler checks four rules: every error that can leave a function is in its declared set
+  (`'B' from 'fab' is not handled, and 'g' does not return it ('-> int ! A'): handle it with
+  'match', or declare it ('-> int ! A | B')`), with the places that cannot fail (`main`,
+  `__init__`, `__deinit__`, a `lock` block, a `parallel for` body, a borrowed result) and
+  those whose set is fixed (a trait implementation, an override, a lambda passed as a
+  function type); a call's result is never dropped on the spot (`the result of 'f' ('int !
+  A') is not used: ...`); `raise` takes only errors; and error sets are part of every
+  signature: function types (compared exactly), lambdas, trait requirements (an
+  implementation may declare fewer errors) and `async fn`s, whose task's result is the
+  `T ! E`. An error is a class or
   a struct that implements the new builtin trait `Raisable` (`view fn message() -> Str`),
   and like every builtin trait's, its name cannot be given to a class, struct, enum,
   function or trait (no program in the repository used it). `err::Status` implements it.
@@ -106,8 +108,8 @@ samples/concurrency/README.md.
   the `!` arm the error, and the two are counted apart for exhaustiveness (`the 'match' on
   'A ! A' does not handle the error 'A': add a '! A' arm, or an 'e: _' or '_' arm`; a
   second unmarked arm is `unreachable arm: the 'A' arm above takes the value of 'A ! A':
-  write '! e: A' for the error`). On a `Sub ! Base`, `! s: Sub` is the exact test of the
-  error's class (a `Sub` raised goes in as a `Base`).
+  write '! e: A' for the error`). On a `Sub ! Base`, `! s: Sub` is the test of the error's
+  class (a `Sub` raised goes in as a `Base`).
   An arm's side is written, so a template's arms take the same side in every instance; one
   whose type is an error and not the value in an instance asks for the mark there, the arm
   spelled as the template's module writes it (`write '! x: W<U>'`, `'! e: err::Status'`).
@@ -912,6 +914,33 @@ samples/concurrency/README.md.
   `"r"`, `"w"`, `"a"`, `"r+"`, `"w+"` and `"a+"` (`io::open("notes.txt", io::Mode::Read)`).
   A mode `fopen` does not take, or one holding a NUL byte, can no longer be written, so
   `open` raises `InvalidArgument` only for a path holding one (docs/stdlib/io.md, "`Mode`").
+- **Breaking:** a class arm of a `match` matches an object of its class or of any subclass
+  of it, the same test whatever the subject's type (#471; docs/language/08-match.md,
+  "Subclasses and arm order"). It was a test of the exact class, but for the arm that
+  unwraps an optional, so `d: Dog` took a `Labrador` on a `Dog?` and not on an `Animal`.
+  The first arm that matches runs, so an arm for a subclass goes before its superclass's;
+  after it, or after an arm of the same class, it is `unreachable arm: the 'Dog' arm above
+  already matches it`, as an arm after the one unwrapping an optional already was. This
+  holds on an object, on an optional's strict subclass arms, on a result's error arms
+  (`! s: Sub` takes an error of a subclass of `Sub`) and on an error set's value. An error
+  arm may also name a superclass of some of the errors: `! a: Animal` on an
+  `int ! Dog | Cat | Rock` takes a `Dog` and a `Cat` as an `Animal`, so an arm after it for
+  either, or for a subclass of either, is unreachable, `e: _` after it holds the `Rock`, and
+  it counts for both in the exhaustiveness check. Such an arm cannot be `inout` (`'inout' arm
+  'a' cannot bind 'Cat' and 'Dog' as their superclass 'Animal': ...`), since an `Animal`
+  written through it need not be either. An arm may name an abstract class, and
+  `a 'match' arm cannot name abstract class 'Shape': an object is of it only while it is
+  being constructed` is gone. An arm naming the subject's own class matches every object the
+  subject holds, so it makes the `match` exhaustive, for the "always returns" and
+  field-initialisation analyses. An object being constructed is one of the classes whose
+  `__init__` has made it one so far. Each class has a new compiler-generated vtable slot,
+  `__parent`, after `__walk` (`Runtime.h`'s `PAYKAN_SLOT_PARENT`, slot 4; `Str`'s `len` and
+  `concat` move to 5 and 6): it returns the superclass's vtable, which the runtime's new
+  `Paykan_instance_of` follows (docs/pir.md, §5). A class cannot declare it
+  (`'__parent' is reserved for the compiler-generated superclass link and cannot be
+  declared in class 'C'`); a struct, with no superclass, still may. The `match` in
+  samples/codegen/14_match.pkn that showed a `Labrador` missing the `Dog` arm shows it
+  taking it.
 
 ### Fixed
 

@@ -1907,13 +1907,9 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
 
   // Optional-mode match checking: the subject is `T?`.  A type arm naming `T`
   // itself matches every non-None value (and binds it as `T`); a type arm
-  // naming a strict subclass of `T` matches on exact runtime type as in class
-  // mode; a `None` literal arm or `_` covers the absent case.
+  // naming a strict subclass of `T` tests the present value's class as in
+  // class mode; a `None` literal arm or `_` covers the absent case.
   bool checkOptionalMatch(ast::MatchStmt *node, ast::OptionalType *subjectTy);
-
-  /// A type arm that tests for the exact class @p armCt, which is abstract:
-  /// no object has that class, so the arm can never run.
-  void reportAbstractArm(const ast::MatchArm *arm, const ast::ClassType *armCt);
 
   // -- Import resolution
 
