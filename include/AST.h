@@ -3298,6 +3298,25 @@ inline Type *stripOptional(Type *ty) {
   return ty;
 }
 
+/// The value of a result, or of an optional of one, through nested results
+/// and optionals of them, when it is a reference (`Node` of `Node ! E`,
+/// `Node?` of `(Node? ! A)? ! B`); null for any other type.  Its place's
+/// qualifier is that reference's form (the place keeps the `shared` of
+/// `shared Node ! E`): it converts as the reference does, and a cell or a
+/// frozen object is made of it, in the success.
+inline Type *resultReference(Type *ty) {
+  Type *t = ty;
+  bool result = false;
+  while (t)
+    if (auto *ft = dyn_cast<FallibleType>(stripOptional(t))) {
+      result = true;
+      t = ft->getSuccessType();
+    } else {
+      break;
+    }
+  return result && isRefType(t) ? t : nullptr;
+}
+
 /// Whether a value of type @p ty may be a string literal's static object
 /// (#363, Expr::isUnshared): a `Str`, or the `Obj` a `Str` is seen as, also
 /// under an optional.  @p str and @p obj are the context's two types.

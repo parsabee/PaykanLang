@@ -456,7 +456,13 @@ The rules of the spelling ([the grammar](../grammar.md#5-types) has them in full
   error is changed whatever the success's qualifier
   ([Matching a result](#matching-a-result-result-mode)). A result whose success is a result,
   and an optional result, have the innermost success's form: `(mutable K ! E) ! F`,
-  `(mutable K ! E)?`.
+  `(mutable K ! E)?`. That form converts as the plain one does
+  ([Conversions](19-concurrency.md#conversions)), wherever a result is stored, passed or
+  returned, with one error or several and when the store widens them. A `shared K ! E`
+  goes only where a `shared K` would: not into a `K ! E`, and not into a `K ! E | F`
+  either (`cannot store a 'shared K' in variable 'a', a 'mutable' reference: ...`). A new
+  value in a result stored as `mutex K ! E` or `atomic shared K ! E` is made a cell, or
+  frozen, there. `try r` gives `r`'s value in that form.
 - **A nested result** takes parentheses: `(int ! A) ! B` is a result whose success is the
   result `int ! A`. It is never flattened into `int ! A | B`: the inner errors are a value
   the outer function gives, not errors it leaves with.
@@ -541,7 +547,7 @@ What a result can do is what such an enum can do:
 | Showable | no: `io::println(r)` is `'int ! E' does not implement trait 'Showable', which 'io::println' requires of 'T'`. `try io::println(parse(s))` prints the value |
 | `==`, `!=` | with a result of the same type: equal when both hold the success and the values are equal, or the same error and the errors are equal ([Comparing results](#comparing-results)) |
 | `<`, `<=`, `>`, `>=` | no: `operator '<' is not defined for types 'int ! E' and 'int ! E' (a result has no order, ...)` |
-| a qualifier | none of its own (`'shared' qualifies a reference; 'int ! E' is a value`); the success may have one |
+| a qualifier | none of its own: a qualifier over a result is its success's (`shared Node ! E` holds a `shared Node`, and so does `T` with `T` = `shared Node ! E`), and one the success does not take is refused (`'shared' qualifies a reference; 'int' is a value`) |
 
 An error set value has `message()`, the message of the error it holds.
 

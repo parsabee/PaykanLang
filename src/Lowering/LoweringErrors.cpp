@@ -128,6 +128,18 @@ bool ModuleLowering::leavesAtTail(const ast::Expr *e) {
          CurrentScope->inoutType(id->getName()) == Type::Void;
 }
 
+bool ModuleLowering::leavesIntoMade(const ast::Expr *e) {
+  if (!MadeResult || !leavesAtTail(e))
+    return false;
+  std::function<bool(const ast::Expr *)> in = [&](const ast::Expr *r) {
+    if (r == e)
+      return true;
+    const auto *te = ast::dyn_cast<ast::TernaryExpr>(r);
+    return te && (in(te->getTrueExpr()) || in(te->getFalseExpr()));
+  };
+  return in(MadeResult);
+}
+
 void ModuleLowering::emitResultConvert(ast::Expr *e, ast::Type *dstTy,
                                        const Val &dst, bool raised) {
   ast::Type *srcTy = e->getResolvedType();
@@ -249,6 +261,67 @@ void ModuleLowering::emitWiden(const Val &src, ast::Type *srcTy,
     moveVariant(i + 1, to);
     B.leave();
   }
+}
+
+// -- A result whose value becomes a cell or a frozen object
+
+bool ModuleLowering::makesResult(const ast::Expr *e) const {
+  return e && e != MadeResult && e->getMaterialize() != ast::QualForm::Unique &&
+         ast::resultReference(const_cast<ast::Expr *>(e)->getResolvedType());
+}
+
+ast::Type *ModuleLowering::madeResultType(ast::Expr *e) {
+  // As emitMemInit and emitMemRead write it.
+  if (isResultWrap(e) && !wrapsBeforeConverting(e))
+    return e->getResultCoercion();
+  return e == UnwrappedExpr ? e->getResolvedType() : memTypeOf(e);
+}
+
+void ModuleLowering::emitResultMade(const Val &addr, ast::Type *ty,
+                                    ast::QualForm form) {
+  // An optional of a result: its present value.
+  if (ast::isMemOptional(ty)) {
+    auto *ot = ast::cast<ast::OptionalType>(ty);
+    pir::If *s = B.openIf(B.ptrLoad(addr, Type::Bool, "made.present"),
+                          /*withElse=*/false);
+    B.enter(*s->Then);
+    emitResultMade(B.ptrAdd(addr, Val::i64(memOptionalPayloadOffset(ot)),
+                            "made.value.addr"),
+                   ot->getInnerType(), form);
+    B.leave();
+    return;
+  }
+  // A result: its success (variant 0), the value in its payload's one
+  // field.
+  if (auto *ft = ast::dyn_cast<ast::FallibleType>(ty)) {
+    ast::EnumType *et = payloadEnum(ty);
+    if (!et || !et->getPayload(0))
+      return;
+    Val ok = B.cmp(CmpPred::Eq, B.ptrLoad(addr, Type::I64, "made.tag"),
+                   Val::i64(0), "made.ok");
+    pir::If *s = B.openIf(ok, /*withElse=*/false);
+    B.enter(*s->Then);
+    emitResultMade(
+        B.ptrAdd(addr, Val::i64(variantPayloadOffset(et, 0)), "made.ok.addr"),
+        ft->getSuccessType(), form);
+    B.leave();
+    return;
+  }
+  if (!ast::isRefType(ty))
+    return;
+  // The reference (an optional's None stays None), as emitAsShared makes a
+  // new one: the cell takes the +1 box; a frozen object is counted
+  // atomically from here on.
+  Val box = B.ptrLoad(addr, Type::Box, "made.box");
+  pir::If *s =
+      B.openIf(B.cmp(CmpPred::Ne, box, Val::null(Type::Box), "made.some"),
+               /*withElse=*/false);
+  B.enter(*s->Then);
+  if (form == ast::QualForm::Mutex)
+    B.ptrStore(addr, callRuntime(names::kPaykanMutexNew, {box}, "cell"));
+  else
+    callRuntime(names::kPaykanFreeze, {emitSharedGet(box, "frozen")});
+  B.leave();
 }
 
 // -- Leaving with a result

@@ -856,14 +856,7 @@ ast::Type *Sema::checkAtomicMethodCall(ast::MethodCallExpr *node,
 // -- Copyable and the send check (docs/design/concurrency.md, "Copies and
 // `move`", "The send check")
 
-bool Sema::isHandleResult(ast::Type *ty, ast::Qualifier q) {
-  return (q.Form == ast::QualForm::Mutex ||
-          q.Form == ast::QualForm::AtomicShared) &&
-         ty && ast::isa<ast::FallibleType>(ast::stripOptional(ty));
-}
-
-bool Sema::isCopyablePart(ast::Type *ty, ast::Qualifier q, std::string *why,
-                          bool asPart) {
+bool Sema::isCopyablePart(ast::Type *ty, ast::Qualifier q, std::string *why) {
   // A result's success is in its place's form (the place keeps `shared` of
   // `shared Node ! E`, resolveFallibleAnnotation), and each of its errors
   // is unique: through an optional of it too.
@@ -875,12 +868,6 @@ bool Sema::isCopyablePart(ast::Type *ty, ast::Qualifier q, std::string *why,
     for (ast::Type *m : ft->getErrorTypes())
       if (!isCopyable(m, why))
         return false;
-    // A handle result is not copied as a part yet (isHandleResult).
-    if (asPart && isHandleResult(ty, q)) {
-      if (HeldHandleResult)
-        *HeldHandleResult = q.Form;
-      return false;
-    }
     return true;
   }
   if (ty && ast::isRefType(ty))
@@ -905,13 +892,11 @@ bool Sema::isCopyable(ast::Type *ty, std::string *why) {
     return true;
   // A qualified type argument (#368): `T` with T = `shared Node` copies.
   if (auto *qt = ast::dyn_cast<ast::QualifiedType>(ty))
-    return isCopyablePart(qt->getInnerType(), qt->getQualifier(), why,
-                          /*asPart=*/true);
+    return isCopyablePart(qt->getInnerType(), qt->getQualifier(), why);
   if (auto *ot = ast::dyn_cast<ast::OptionalType>(ty))
     return isCopyable(ot->getInnerType(), why);
   if (auto *ft = ast::dyn_cast<ast::FixedArrayType>(ty)) {
-    if (isCopyablePart(ft->getElementType(), ft->getElemQual(), why,
-                       /*asPart=*/true))
+    if (isCopyablePart(ft->getElementType(), ft->getElemQual(), why))
       return true;
     part("elements", ft->getElementType(), ft->getElemQual());
     return false;
@@ -932,7 +917,7 @@ bool Sema::isCopyable(ast::Type *ty, std::string *why) {
     const auto &types = st->getElementTypes();
     for (size_t i = 0; i < types.size() && i < st->getNumFields(); ++i) {
       const ast::Qualifier q = st->findFieldQualifier(st->getFieldName(i));
-      if (!isCopyablePart(types[i], q, why, /*asPart=*/true)) {
+      if (!isCopyablePart(types[i], q, why)) {
         part("field '" + st->getFieldName(i) + "'", types[i], q);
         return false;
       }
@@ -942,8 +927,7 @@ bool Sema::isCopyable(ast::Type *ty, std::string *why) {
   if (auto *tt = ast::dyn_cast<ast::TupleType>(ty)) {
     const auto &types = tt->getElementTypes();
     for (size_t i = 0; i < types.size(); ++i)
-      if (!isCopyablePart(types[i], tt->getElemQual(i), why,
-                          /*asPart=*/true)) {
+      if (!isCopyablePart(types[i], tt->getElemQual(i), why)) {
         part("element '." + std::to_string(i) + "'", types[i],
              tt->getElemQual(i));
         return false;
@@ -1679,19 +1663,10 @@ bool Sema::checkSendArgs(ast::SourceLocation loc,
     } else if (place && !moved) {
       // A value holding references: a Copyable one (shared parts, handles)
       // copies; one holding a unique part moves.
-      // (A result's success is in the argument's form.  One held `mutex`
-      // or `atomic shared` is not copied into a task yet, alone or as a
-      // part: isHandleResult.)
+      // (A result's success is in the argument's form: a cell's handle, or
+      // a frozen object, copies.)
       std::string part;
-      ast::QualForm handle = ast::QualForm::Unique;
-      ast::QualForm *const saved = std::exchange(HeldHandleResult, &handle);
-      bool copies = isCopyablePart(ty, q, &part);
-      HeldHandleResult = saved;
-      if (copies && isHandleResult(ty, q)) {
-        handle = q.Form;
-        copies = false;
-      }
-      if (!copies) {
+      if (!isCopyablePart(ty, q, &part)) {
         noteArchetypeCopy(arg->getLocation(), ty, "to copy it into a task");
         const std::string tyText =
             q.Form != ast::QualForm::Unique ? formName(q, ty) : typeName(ty);
@@ -1699,7 +1674,7 @@ bool Sema::checkSendArgs(ast::SourceLocation loc,
         msg += text;
         msg += "' (";
         if (part.empty()) {
-          msg += handle == ast::QualForm::Unique ? "a move-only '" : "a '";
+          msg += "a move-only '";
           msg += tyText;
           msg += "'";
         } else {
@@ -1708,14 +1683,7 @@ bool Sema::checkSendArgs(ast::SourceLocation loc,
           msg += "' holding ";
           msg += part;
         }
-        if (handle == ast::QualForm::Unique)
-          msg += ") into a task: write 'move ";
-        else if (handle == ast::QualForm::Mutex)
-          msg += ") into a task yet: a result stored in that form does not "
-                 "make its value a cell; write 'move ";
-        else
-          msg += ") into a task yet: a result stored in that form does not "
-                 "freeze its value; write 'move ";
+        msg += ") into a task: write 'move ";
         msg += text;
         msg += "' to transfer it";
         error(arg->getLocation(), msg);
@@ -1802,7 +1770,9 @@ bool Sema::checkBorrowQualifiers(const ast::ParamModes &modes,
     if (modes.mode(i) == ast::ParamMode::Value)
       continue;
     ast::Type *ty = args[i]->getResolvedType();
-    if (!ty || !ast::isRefType(ty))
+    // A result whose value is a reference is held in that reference's form
+    // (ast::resultReference, #494): a cell's is reached in a `lock` block.
+    if (!ty || (!ast::isRefType(ty) && !ast::resultReference(ty)))
       continue;
     // A `shared` object passes to a `view` or an `inout` as a unique one
     // does, with no retain or release; an immutable one is frozen
@@ -2733,6 +2703,10 @@ ast::Qualifier Sema::qualifierOf(const ast::Expr *e) {
       return f;
     return t;
   }
+  // `try e` gives e's value, in the form e's place (or its call's result)
+  // keeps for it: the success of a `shared Node ! E` is a `shared Node`.
+  if (const auto *te = ast::dyn_cast<ast::TryExpr>(e))
+    return qualifierOf(te->getOperand());
   if (const auto *u = ast::dyn_cast<ast::UnaryExpr>(e)) {
     if (u->getOpcode() == ast::UnaryOpcode::Move)
       return qualifierOf(u->getOperand());
@@ -2870,6 +2844,13 @@ bool Sema::checkQualifierApplies(ast::Qualifier q, ast::Type *inner,
                                  ast::SourceLocation loc) {
   if (q.isUnique() || !inner)
     return true;
+  // A result's qualifier is its value's: `shared Node ! E` keeps `shared` in
+  // the slot and the result holds `Node` (resolveFallibleAnnotation).  So a
+  // qualifier over a result, as a type argument gives it (`T` with T =
+  // `shared Node ! E`), applies where it applies to the value.
+  if (const auto *ft = ast::dyn_cast<ast::FallibleType>(inner);
+      ft && ft->getSuccessType() != Ctx.getVoidTy())
+    return checkQualifierApplies(q, ft->getSuccessType(), loc);
   // A struct, a tuple or an array is a value wherever it is, whatever it
   // holds: it takes no qualifier.  One to share, or to freeze for every
   // thread, goes in a `mem::Box<T>`, an object (`atomic shared
@@ -3119,13 +3100,18 @@ bool Sema::checkQualifiedFlow(ast::Qualifier dst, ast::Expr *src,
     return ok;
   }
   ast::Type *ty = src ? src->getResolvedType() : nullptr;
+  // A result's value is a reference when its innermost success is one: its
+  // place keeps that reference's form (`shared` of `shared Node ! E`,
+  // resolveFallibleAnnotation), so it converts as the reference does, and
+  // is named as it.
+  ast::Type *const held = ast::resultReference(ty);
   // A value (a function value too) copies: the forms are of references,
   // so it skips the conversions below, but not the copy rule, which sees
   // the unique references it holds.
   const bool value = ty && !ast::isa<ast::PoisonType>(ty) &&
                      !ast::isRefType(ast::stripOptional(ty)) &&
                      !ast::isa<ast::AtomicType>(ty) &&
-                     !ast::isa<ast::TaskType>(ty);
+                     !ast::isa<ast::TaskType>(ty) && !held;
   // A task handle read from a variable into an owning slot (a result,
   // another variable) leaves with it: the variable is spent, as by
   // `await` (the prototype's typestate, checkTasksAwaited).
@@ -3166,8 +3152,8 @@ bool Sema::checkQualifiedFlow(ast::Qualifier dst, ast::Expr *src,
         dst.isUnique() && !dst.Mutable
             ? std::string("a unique reference")
             : std::string("a '") + dst.spelling() + noun(dst);
-    error(loc, "cannot store a '" + qualifiedName(sq, ty) + "' in " + what +
-                   ", " + slot + ": " +
+    error(loc, "cannot store a '" + qualifiedName(sq, held ? held : ty) +
+                   "' in " + what + ", " + slot + ": " +
                    (sq.Form != ast::QualForm::Unique
                         ? std::string("a '") + sq.spelling() + noun(sq) +
                               " is stored only as '" + sq.spelling() + "'"
@@ -3216,8 +3202,12 @@ bool Sema::materializeFlow(ast::Qualifier dst, ast::Expr *src,
       u && u->getOpcode() == ast::UnaryOpcode::Move)
     inner = u->getOperand();
   ast::Type *ty = src->getResolvedType();
-  if (std::string why = unsent(
-          ty, sq, loc, std::string("to make it '") + dst.spelling() + "'");
+  // A result's value is what is made (its error stays unique): the
+  // lowering makes the cell, or freezes the object, in its success.
+  ast::Type *const held = ast::resultReference(ty);
+  if (std::string why =
+          unsent(held ? held : ty, sq, loc,
+                 std::string("to make it '") + dst.spelling() + "'");
       !why.empty()) {
     error(loc, "cannot make '" + placeText(inner) + "' (a '" +
                    qualifiedName(sq, ty) + "') '" + dst.spelling() +
@@ -3360,14 +3350,8 @@ bool Sema::checkCopyRule(ast::Expr *src, ast::SourceLocation loc,
   const ast::Qualifier sq = qualifierOf(src);
   const bool result = ast::isa<ast::FallibleType>(ast::stripOptional(ty));
   std::string part;
-  // (A result held `mutex` or `atomic shared` is not copied as a part yet:
-  // isHandleResult.)
-  ast::QualForm handle = ast::QualForm::Unique;
-  ast::QualForm *const saved = std::exchange(HeldHandleResult, &handle);
-  const bool copies = (sq.Form != ast::QualForm::Unique && !result) ||
-                      isCopyablePart(ty, sq, &part);
-  HeldHandleResult = saved;
-  if (copies)
+  if ((sq.Form != ast::QualForm::Unique && !result) ||
+      isCopyablePart(ty, sq, &part))
     return true;
   const std::string text = placeText(inner);
   noteArchetypeCopy(src->getLocation(), ty, "to copy it");
@@ -3379,11 +3363,6 @@ bool Sema::checkCopyRule(ast::Expr *src, ast::SourceLocation loc,
     msg += " (a unique '" + qualifiedName(sq, ty) + "')";
   else if (part.empty())
     msg += " (a '" + tyText + "')";
-  else if (handle != ast::QualForm::Unique)
-    msg += " yet: '" + tyText + "' holds " + part +
-           ", and a result stored in that form does not " +
-           (handle == ast::QualForm::Mutex ? "make its value a cell"
-                                           : "freeze its value");
   else
     msg += ": '" + tyText + "' holds unique " + part;
   const auto *id = ast::dyn_cast<ast::Identifier>(inner);
