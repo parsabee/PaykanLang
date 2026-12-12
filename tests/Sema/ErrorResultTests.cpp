@@ -4599,20 +4599,20 @@ fn h(x: shared Node ! E | D) -> int ! D | E | A {
 }
 fn main() -> int { return 0; }
 )pkn"),
-               {"cannot copy 'v.r': 'shared Node ! D | Status' holds unique "
+               {"cannot copy 'v.r': 'shared Node ! Status | D' holds unique "
                 "field 'msg' ('Str?'); write 'move v.r' to take it (which "
                 "ends 'v')",
-                "cannot copy 'x': 'shared Node ! D | Status' holds unique "
+                "cannot copy 'x': 'shared Node ! Status | D' holds unique "
                 "field 'msg' ('Str?'); write 'move x' to transfer it",
-                "cannot copy 'x': 'shared Node ! D | Status' holds unique "
+                "cannot copy 'x': 'shared Node ! Status | D' holds unique "
                 "field 'msg' ('Str?'); write 'move x' to transfer it",
-                "cannot capture 'x' (a move-only 'shared Node ! D | Status'): "
+                "cannot capture 'x' (a move-only 'shared Node ! Status | D'): "
                 "a function captures by copy",
-                "'shared Node ! D | Status' is not Cloneable: a result whose "
+                "'shared Node ! Status | D' is not Cloneable: a result whose "
                 "parts are not Copyable is not Cloneable yet",
                 "cannot copy 'a' (a 'shared Node ! A | D'); write 'move a' to "
                 "transfer it",
-                "cannot copy 'm' (a 'mutex Node ! D | Status' holding field "
+                "cannot copy 'm' (a 'mutex Node ! Status | D' holding field "
                 "'msg' ('Str?')) into a task: write 'move m' to transfer it",
                 "cannot send 's' (a 'shared Node ! D | E'): a 'shared' "
                 "reference is aliased on its own thread",
