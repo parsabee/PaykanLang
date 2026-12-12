@@ -2251,8 +2251,8 @@ impl Conv<int ! err::Status> for N { view fn cv() -> int { return 4; } } impl Co
              "6:30: error: 'Base' is named twice in 'A ! Base | Base'"},
         Case{"Conv<A ! err::Status | Sub | Base>",
              "6:19: error: 'Sub' and 'Base' are both in 'A ! err::Status | "
-             "Sub | Base', and 'Sub' is a subclass of 'Base': 'A ! Base | "
-             "Status' carries it, and a '! Sub' arm matches it"},
+             "Sub | Base', and 'Sub' is a subclass of 'Base': 'A ! err::Status "
+             "| Base' carries it, and a '! Sub' arm matches it"},
         Case{"Conv<A ! Wr<A> | Base>",
              "6:19: error: 'Wr<A>' and 'Base' are both in 'A ! Wr<A> | "
              "Base', and 'Wr<A>' is a subclass of 'Base': 'A ! Base' carries "

@@ -208,6 +208,43 @@ fn main() -> int { return 0; }
 )pkn"));
 }
 
+// A `raise`'s advice is code, as a `try`'s is: an error of a module the
+// file does not import is named after saying to import it, and one of a
+// module it imports by the import's qualifier.
+TEST(ErrorResult, RaiseAdviceImportsTheModuleOfTheErrorItNames) {
+  const char *program = R"pkn(IMPORT
+fn r() -> int {
+  match io::open("x.txt", io::Mode::Read) {
+    file: io::File { return 1; }
+    e: _ { raise move e; }
+  }
+}
+fn main() -> int { return 0; }
+)pkn";
+  auto with = [&](const std::string &imports) {
+    std::string text = program;
+    text.replace(text.find("IMPORT"), 6, imports);
+    return check(text);
+  };
+  expectErrors(with("import ::io;"),
+               {"'raise' leaves 'r' with a 'Status', which it does not return "
+                "('-> int'): import '::error' and declare it ('-> int ! "
+                "error::Status')"});
+  expectErrors(with("import ::io;\nimport ::error as err;"),
+               {"'raise' leaves 'r' with a 'Status', which it does not return "
+                "('-> int'): declare it ('-> int ! err::Status')"});
+  expectOk(check(R"pkn(import ::io;
+import ::error;
+fn r() -> int ! error::Status {
+  match io::open("x.txt", io::Mode::Read) {
+    file: io::File { return 1; }
+    e: _ { raise move e; }
+  }
+}
+fn main() -> int { return 0; }
+)pkn"));
+}
+
 // -- Results as values
 
 TEST(ErrorResult, ResultsAreValues) {
