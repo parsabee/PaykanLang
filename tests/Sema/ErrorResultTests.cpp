@@ -1279,6 +1279,154 @@ fn main() -> int { return 0; }
 )pkn"));
 }
 
+// The advice names only errors the function can name. A public function,
+// or a public method of a public type, passes an error private to the
+// module for the nearest Raisable class above it that is public, and is
+// advised no declaration when there is none; a private function, a method
+// of a private type and a lambda may name the private class.
+TEST(ErrorResult, TheAdvisedErrorsAreOnesTheFunctionCanName) {
+  const char *decls =
+      R"pkn(class Root is Raisable { view fn message() -> Str => "r"; }
+class _Mid extn Root;
+class _Leaf extn _Mid;
+class PX extn Root;
+class _Solo is Raisable { view fn message() -> Str => "s"; }
+class QX extn _Solo;
+struct _SE is Raisable { n: int; }
+impl _SE { view fn message() -> Str => "e"; }
+fn _fl() -> int ! _Leaf { raise _Leaf(); }
+fn _fs() -> int ! _Solo { raise _Solo(); }
+fn _fbl() -> int ! B | _Leaf { raise B(); }
+fn _fls() -> int ! _Leaf | _Solo { raise _Solo(); }
+fn _fbls() -> int ! B | _Leaf | _Solo { raise B(); }
+trait Src { view fn read() -> int ! Root | A; }
+trait _Narrow { view fn read() -> int ! _Mid; }
+)pkn";
+  expectErrors(
+      check(std::string(decls) + R"pkn(fn f() -> int ! PX { return try _fl(); }
+fn g() -> int ! B { return try _fl(); }
+fn h() -> int ! PX { raise _Leaf(); }
+fn q() -> int ! QX { return try _fs(); }
+fn r() -> int ! QX { raise _Solo(); }
+fn s() -> int { raise _SE(1); }
+fn t() -> int { return try _fbl(); }
+fn u() -> int { return try _fls(); }
+fn v() -> int ! B {
+  match _fbls() {
+    n: int { return n; }
+    ! e: B { raise e; }
+    e: _ { raise e; }
+  }
+}
+fn i() => try _fl();
+fn j() => try _fls();
+fn _p() -> int ! PX { return try _fl(); }
+fn _ps() -> int ! QX { raise _Solo(); }
+class Pub {
+  view fn m() -> int ! PX { return try _fl(); }
+  view fn _m() -> int ! PX { return try _fl(); }
+}
+impl Pub { static fn st() -> int { return try _fl(); } }
+class _Priv { view fn m() -> int ! PX { return try _fl(); } }
+fn k() -> int {
+  let l = fn() -> int ! PX { return try _fl(); };
+  return 0;
+}
+class R1;
+impl Src for R1 { view fn read() -> int { return try _fl(); } }
+class R2 is Src { view fn read() -> int { raise _Leaf(); } }
+class R3;
+impl _Narrow for R3 { view fn read() -> int { return try _fl(); } }
+class _R4;
+impl _Narrow for _R4 { view fn read() -> int { return try _fl(); } }
+fn main() -> int { return 0; }
+)pkn"),
+      {"'_Leaf' from '_fl' is not handled, and 'f' does not return it ('-> "
+       "int ! PX'): handle it with 'match', or declare a base class of it "
+       "('-> int ! Root')",
+       "'_Leaf' from '_fl' is not handled, and 'g' does not return it ('-> "
+       "int ! B'): handle it with 'match', or declare a base class of it "
+       "('-> int ! B | Root')",
+       "'raise' leaves 'h' with a '_Leaf', which it does not return ('-> int "
+       "! PX'): declare a base class of it ('-> int ! Root')",
+       "'_Solo' from '_fs' is not handled, and 'q' does not return it ('-> "
+       "int ! QX'): handle it with 'match'\n",
+       "'raise' leaves 'r' with a '_Solo', which it does not return ('-> int "
+       "! QX')\n",
+       "'raise' leaves 's' with an '_SE', which it does not return ('-> "
+       "int')\n",
+       "'B' and '_Leaf' from '_fbl' are not handled, and 't' does not return "
+       "them ('-> int'): handle them with 'match', or declare them, with a "
+       "base class for '_Leaf' ('-> int ! B | Root')",
+       "'_Leaf' and '_Solo' from '_fls' are not handled, and 'u' does not "
+       "return them ('-> int'): handle them with 'match'\n",
+       "'_Leaf' and '_Solo' from '_fbls' are not handled, and 'v' does not "
+       "return them ('-> int ! B'): handle them with 'match'\n",
+       "'_Leaf' from '_fl' is not handled, and 'i' does not return it (its "
+       "result is inferred, and an error set never is): handle it with "
+       "'match', or declare a base class of it ('-> int ! Root')",
+       "'_Leaf' and '_Solo' from '_fls' are not handled, and 'j' does not "
+       "return them (its result is inferred, and an error set never is): "
+       "handle them with 'match'\n",
+       "'_Leaf' from '_fl' is not handled, and '_p' does not return it ('-> "
+       "int ! PX'): handle it with 'match', or declare it ('-> int ! PX | "
+       "_Leaf')",
+       "'raise' leaves '_ps' with a '_Solo', which it does not return ('-> "
+       "int ! QX'): declare it ('-> int ! _Solo')",
+       "'_Leaf' from '_fl' is not handled, and 'm' does not return it ('-> "
+       "int ! PX'): handle it with 'match', or declare a base class of it "
+       "('-> int ! Root')",
+       "'_Leaf' from '_fl' is not handled, and '_m' does not return it ('-> "
+       "int ! PX'): handle it with 'match', or declare it ('-> int ! PX | "
+       "_Leaf')",
+       "'_Leaf' from '_fl' is not handled, and 'Pub::st' does not return it "
+       "('-> int'): handle it with 'match', or declare a base class of it "
+       "('-> int ! Root')",
+       "'_Leaf' from '_fl' is not handled, and 'm' does not return it ('-> "
+       "int ! PX'): handle it with 'match', or declare it ('-> int ! PX | "
+       "_Leaf')",
+       "'_Leaf' from '_fl' is not handled, and the lambda does not return it "
+       "('-> int ! PX'): handle it with 'match', or declare it ('-> int ! PX "
+       "| _Leaf')",
+       "'_Leaf' from '_fl' is not handled, and 'read' does not return it "
+       "('-> int'): handle it with 'match', or declare a base class of it "
+       "('-> int ! Root')",
+       "'raise' leaves 'read' with a '_Leaf', which it does not return ('-> "
+       "int'): declare a base class of it ('-> int ! Root')",
+       // 'Root' is above the requirement's '_Mid': no advice.
+       "'_Leaf' from '_fl' is not handled, and 'read' does not return it "
+       "('-> int'): handle it with 'match'\n",
+       "'_Leaf' from '_fl' is not handled, and 'read' does not return it "
+       "('-> int'): handle it with 'match', or declare it ('-> int ! "
+       "_Leaf')"});
+  // Applied literally, the advice compiles.
+  expectOk(check(std::string(decls) +
+                 R"pkn(fn f() -> int ! Root { return try _fl(); }
+fn g() -> int ! B | Root { return try _fl(); }
+fn h() -> int ! Root { raise _Leaf(); }
+fn t() -> int ! B | Root { return try _fbl(); }
+fn i() -> int ! Root => try _fl();
+fn _p() -> int ! PX | _Leaf { return try _fl(); }
+fn _ps() -> int ! _Solo { raise _Solo(); }
+class Pub {
+  view fn m() -> int ! Root { return try _fl(); }
+  view fn _m() -> int ! PX | _Leaf { return try _fl(); }
+}
+impl Pub { static fn st() -> int ! Root { return try _fl(); } }
+class _Priv { view fn m() -> int ! PX | _Leaf { return try _fl(); } }
+fn k() -> int {
+  let l = fn() -> int ! PX | _Leaf { return try _fl(); };
+  return 0;
+}
+class R1;
+impl Src for R1 { view fn read() -> int ! Root { return try _fl(); } }
+class R2 is Src { view fn read() -> int ! Root { raise _Leaf(); } }
+class _R4;
+impl _Narrow for _R4 { view fn read() -> int ! _Leaf { return try _fl(); } }
+fn main() -> int { return 0; }
+)pkn"));
+}
+
 TEST(ErrorResult, WhereAnErrorCannotLeave) {
   expectErrors(check(R"pkn(class Counts { total: int; }
 fn g(m: mutex Counts) -> int ! A {
@@ -1492,6 +1640,218 @@ fn main() -> int { return 0; }
                 "'B' from 'fab' is not handled, and 'n' cannot return it: it "
                 "is overridden by 'Q2.n' ('-> int ! A'): handle it with "
                 "'match'"});
+}
+
+TEST(ErrorResult, TraitMethodsInTheClassBody) {
+  // A method in the class's body meets the requirement of a trait its
+  // `is` list names, as one in an `impl` block does: a generic class's
+  // too, and one that meets two traits' requirements fits both sets.
+  // A method a subclass inherits meets the subclass's requirements.
+  expectErrors(check(R"pkn(trait Source { view fn read() -> Str ! A | Base; }
+trait Narrow { view fn read() -> Str ! Sub | B; }
+trait Wide { view fn read() -> Str ! A | B; }
+trait Plain { view fn n() -> int; }
+class Sub2 extn Base;
+fn fc() -> int ! C { raise C(); }
+fn fbase() -> int ! Base { raise Base(); }
+fn fsub() -> int ! Sub { raise Sub(); }
+fn fsub2() -> int ! Sub2 { raise Sub2(); }
+class F is Source {
+  view fn read() -> Str { let x = try fc(); return "f"; }
+}
+class G is Source {
+  view fn read() -> Str { raise C(); }
+}
+class H<T> is Source {
+  view fn read() -> Str { let x = try fc(); return "h"; }
+}
+class K is Source {
+  view fn read() -> Str { let x = try fsub(); return "k"; }
+}
+class K2 is Source {
+  view fn read() -> Str ! A | Sub { let x = try fsub2(); return "k"; }
+}
+class M is Source & Narrow {
+  view fn read() -> Str { let x = try fbase(); return "m"; }
+}
+class M2 is Source & Narrow {
+  view fn read() -> Str { let x = try fb(); return "m"; }
+}
+class J;
+impl Source for J { view fn read() -> Str { let x = try fbase(); return "j"; } }
+impl Narrow for J;
+class W is Wide {
+  view fn read() -> Str {
+    match fab() {
+      n: int { return "w"; }
+      e: _ { raise e; }
+    }
+  }
+}
+class N is Plain {
+  view fn n() -> int { return try fa(); }
+}
+class R;
+impl R { view fn read() -> Str { let x = try fc(); return "r"; } }
+class R2 extn R is Source;
+class S {
+  view fn read() -> Str { let x = try fc(); return "s"; }
+}
+class S2<T> extn S is Source;
+class P is Source {
+  view fn read() -> Str ! Sub { let x = try fbase(); return "p"; }
+}
+class Q extn P {
+  view fn read() -> Str ! Sub { let x = try fa(); return "q"; }
+}
+class V {
+  fn m() -> int ! A { let x = try fab(); return 1; }
+}
+class V2<T> extn V {
+  fn m() -> int ! A { return 2; }
+}
+fn main() -> int { let h = H<int>(); return 0; }
+)pkn"),
+               {"'C' from 'fc' is not handled, and 'read' cannot return it: "
+                "it implements 'Source.read' ('-> Str ! A | Base'): handle "
+                "it with 'match'",
+                "'raise' leaves 'read' with a 'C', which it cannot return: it "
+                "implements 'Source.read' ('-> Str ! A | Base')",
+                // The generic class's, once for its instance.
+                "'C' from 'fc' is not handled, and 'read' cannot return it: "
+                "it implements 'Source.read' ('-> Str ! A | Base'): handle "
+                "it with 'match'",
+                // A subclass of a member fits it.
+                "'Sub' from 'fsub' is not handled, and 'read' does not return "
+                "it ('-> Str'): handle it with 'match', or declare it ('-> "
+                "Str ! Sub')",
+                "'Sub2' from 'fsub2' is not handled, and 'read' does not "
+                "return it ('-> Str ! A | Sub'): handle it with 'match', or "
+                "declare it ('-> Str ! A | Sub | Sub2')",
+                // Each of two sets must take it.
+                "'Base' from 'fbase' is not handled, and 'read' cannot return "
+                "it: it implements 'Source.read' ('-> Str ! A | Base') and "
+                "'Narrow.read' ('-> Str ! Sub | B'): handle it with 'match'",
+                "'B' from 'fb' is not handled, and 'read' cannot return it: it "
+                "implements 'Source.read' ('-> Str ! A | Base') and "
+                "'Narrow.read' ('-> Str ! Sub | B'): handle it with 'match'",
+                // So in a trait's block, the other trait's block beside it.
+                "'Base' from 'fbase' is not handled, and 'read' cannot return "
+                "it: it implements 'Source.read' ('-> Str ! A | Base') and "
+                "'Narrow.read' ('-> Str ! Sub | B'): handle it with 'match'",
+                // A set value the requirement's set holds.
+                "'A' and 'B' from 'fab' are not handled, and 'read' does not "
+                "return them ('-> Str'): handle them with 'match', or declare "
+                "them ('-> Str ! A | B')",
+                "'A' from 'fa' is not handled, and 'n' cannot return it: it "
+                "implements 'Plain.n' ('-> int'): handle it with 'match'",
+                "'C' from 'fc' is not handled, and 'read' cannot return it: "
+                "it implements 'Source.read' ('-> Str ! A | Base') for 'R2': "
+                "handle it with 'match'",
+                // A generic subclass, by its superclass.
+                "'C' from 'fc' is not handled, and 'read' cannot return it: "
+                "it implements 'Source.read' ('-> Str ! A | Base') for 'S2': "
+                "handle it with 'match'",
+                // A method another overrides, or an override, keeps its
+                // set exactly, whatever requirement it meets.
+                "'Base' from 'fbase' is not handled, and 'read' cannot return "
+                "it: it is overridden by 'Q.read' ('-> Str ! Sub'): handle it "
+                "with 'match'",
+                "'A' from 'fa' is not handled, and 'read' cannot return it: "
+                "it overrides 'P.read' ('-> Str ! Sub'): handle it with "
+                "'match'",
+                "'B' from 'fab' is not handled, and 'm' cannot return it: it "
+                "is overridden by 'V2.m' ('-> int ! A'): handle it with "
+                "'match'"});
+  // The advice, applied, compiles.
+  expectOk(check(R"pkn(trait Source { view fn read() -> Str ! A | Base; }
+trait Narrow { view fn read() -> Str ! Sub | B; }
+trait Wide { view fn read() -> Str ! A | B; }
+class Sub2 extn Base;
+fn fsub() -> int ! Sub { raise Sub(); }
+fn fsub2() -> int ! Sub2 { raise Sub2(); }
+class K is Source {
+  view fn read() -> Str ! Sub { let x = try fsub(); return "k"; }
+}
+class K2 is Source {
+  view fn read() -> Str ! A | Sub | Sub2 { let x = try fsub2(); return "k"; }
+}
+class K3 is Source {
+  view fn read() -> Str ! Sub | Sub2 {
+    let x = try fsub();
+    let y = try fsub2();
+    return "k";
+  }
+}
+class M is Source & Narrow {
+  view fn read() -> Str ! Sub { let x = try fsub(); return "m"; }
+}
+class H<T> is Source & Narrow {
+  view fn read() -> Str ! Sub { let x = try fsub(); return "h"; }
+}
+class W is Wide {
+  view fn read() -> Str ! A | B {
+    match fab() {
+      n: int { return "w"; }
+      e: _ { raise e; }
+    }
+  }
+}
+class S {
+  view fn read() -> Str ! Sub { let x = try fsub(); return "s"; }
+}
+class S2<T> extn S is Source & Narrow;
+fn main() -> int {
+  let h = H<int>();
+  let s = S2<int>();
+  return 0;
+}
+)pkn"));
+}
+
+TEST(ErrorResult, EachRequirementIsNamedOnce) {
+  // A requirement met for the class and for its subclasses, or for
+  // several subclasses, is named once: for the class, or for the first
+  // subclass that meets it, a superclass before its subclasses (so never
+  // for a block refused as one its superclass's makes).  Three or more are
+  // listed with commas.
+  expectErrors(check(R"pkn(trait Source { view fn read() -> Str ! A; }
+trait Wide { view fn read() -> Str ! A | Base; }
+trait Mid { view fn read() -> Str ! A | Sub; }
+class Sub2 extn Base;
+class P { view fn read() -> Str { let v = try fb(); return "p"; } }
+class R1 extn P is Source;
+class R2 extn P is Source;
+class R3 extn P is Source;
+class R4 extn R3;
+impl Source for R4;
+class Q is Wide { view fn read() -> Str { let v = try fc(); return "q"; } }
+class Q1 extn Q is Wide;
+class X5 extn X4;
+impl Source for X5;
+class X { view fn read() -> Str { let v = try fb(); return "x"; } }
+class X4 extn X is Source;
+class Y is Wide { view fn read() -> Str { raise Sub2(); } }
+class Y1 extn Y is Mid;
+class Y2 extn Y1 is Source;
+class Y3 extn Y is Source;
+fn fc() -> int ! C { raise C(); }
+fn main() -> int { return 0; }
+)pkn"),
+               {"class 'R4' already implements 'Source' (through 'R3')",
+                "'B' from 'fb' is not handled, and 'read' cannot return it: "
+                "it implements 'Source.read' ('-> Str ! A') for 'R1': handle "
+                "it with 'match'",
+                "'C' from 'fc' is not handled, and 'read' cannot return it: "
+                "it implements 'Wide.read' ('-> Str ! A | Base'): handle it "
+                "with 'match'",
+                "'B' from 'fb' is not handled, and 'read' cannot return it: "
+                "it implements 'Source.read' ('-> Str ! A') for 'X4': handle "
+                "it with 'match'",
+                "'raise' leaves 'read' with a 'Sub2', which it cannot return: "
+                "it implements 'Wide.read' ('-> Str ! A | Base'), "
+                "'Mid.read' ('-> Str ! A | Sub') for 'Y1' and 'Source.read' "
+                "('-> Str ! A') for 'Y3'"});
 }
 
 TEST(ErrorResult, BorrowedResultsCannotFail) {

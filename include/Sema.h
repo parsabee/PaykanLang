@@ -3122,6 +3122,11 @@ private:
   static std::vector<ast::Type *>
   withMembers(std::vector<ast::Type *> set,
               const std::vector<ast::Type *> &added);
+  /// Whether a function can name @p ty as an error of its result: not a
+  /// type private to another module than the code's (CurrentOrigin's, in
+  /// another module's template), nor, when @p publicExit, one private to
+  /// that module.
+  bool canNameError(ast::Type *ty, bool publicExit);
   /// Whether @p src is a result or a set value that converts into @p dst
   /// (docs/language/20-errors.md, "Conversions"), or @p dst a result whose
   /// success @p src converts to.  Called by isAssignable.
@@ -3168,14 +3173,33 @@ private:
     ast::Type *Success = nullptr;
     /// For Fixed: `it implements 'Source.read' ('-> Str ! A | B')`.
     std::string Reason;
-    /// For a trait implementation's method: the requirement's set, which
-    /// the method may declare up to.
+    /// For a trait implementation's method: the errors the set of each
+    /// requirement it meets takes (of the one, or the more derived of two
+    /// related members of two), which the method may declare up to.
     std::vector<ast::Type *> Ceiling;
     /// Its result is inferred from its expression (`fn f() => e;`): the
     /// success is that expression's type, known once it is checked.
     bool Inferred = false;
+    /// Its result is part of its module's public surface (a public
+    /// function, or a public method of a public type): an error it
+    /// declares cannot be a private type.
+    bool Public = false;
   };
+  /// A method's Kind is Function here even where another rule fixes its
+  /// set: limitErrorExit says which, for an error that does not fit.
   ErrorExit errorExit();
+  /// Of a method's @p x: the override it is, or the requirements it meets,
+  /// which fix its set (Fixed, with Reason and Ceiling).
+  void limitErrorExit(ErrorExit &x);
+  /// The errors @p added as the exit @p x may declare them, in @p out:
+  /// each one, or where the function cannot name it (canNameError), the
+  /// nearest Raisable class above it that it can name; with a ceiling
+  /// (Fixed), one that goes into it.  False, with no advice to give, when
+  /// one of them has none.  @p replaced: the errors passed for a base.
+  bool declarableErrors(const ErrorExit &x,
+                        const std::vector<ast::Type *> &added,
+                        std::vector<ast::Type *> &out,
+                        std::vector<ast::Type *> &replaced);
   /// The function or lambda whose body is being checked (errorExit's).
   const void *exitOwner() const;
   /// Rule 1's errors in an expression whose type is the inferred result of
@@ -3186,6 +3210,11 @@ private:
     ast::SourceLocation Loc;
     std::string Head; ///< `'A' from 'g' is not handled, and 'f' `
     std::vector<ast::Type *> Unfit;
+    /// Unfit as the function may declare them (declarableErrors), with
+    /// whether it can, and the ones passed for a base.
+    std::vector<ast::Type *> Declarable;
+    bool CanDeclare = false;
+    std::vector<ast::Type *> Replaced;
   };
   std::vector<InferredExitError> InferredExitErrors;
   /// Report the InferredExitErrors of the function or lambda being checked,

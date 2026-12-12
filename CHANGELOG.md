@@ -1042,6 +1042,32 @@ samples/concurrency/README.md.
   held `mutex` is not borrowed by an `inout` or a `view` parameter, as a plain cell is not.
   So a result held `mutex` or `atomic shared` is copied into a task and as a part of a
   struct or a variant, as its handle is; an `atomic shared` one is also cloned.
+- The advice to declare an error that leaves a function could name a class private to the
+  module in a public function (`'_Hidden' from '_fh' is not handled, and 'f' does not
+  return it ('-> int ! PX'): handle it with 'match', or declare it ('-> int ! _Hidden')`),
+  which the check that a public function's signature names only public types then
+  refused. A public function, or a public method of a public type, is advised the nearest
+  error class above such an error that it can name (`declare a base class of it ('-> int !
+  Root')`, or `declare them, with a base class for '_Leaf' ('-> int ! B | Root')` among
+  several), one the requirement's set takes for a trait's method, and no declaration when
+  there is none: a `try` is advised only the `match`. A private function, a method of a
+  private type and a lambda are still advised their module's private class. The same holds
+  for a `raise`, a set value raised, and an inferred result.
+- A method in a class's body that implements a requirement of a trait the class lists
+  (`class C is Source { view fn read() -> Str { ... } }`) was advised to declare an error
+  the requirement's set does not take, `or declare it ('-> Str ! C')`, which the trait
+  check then refused. It is told what one in an `impl` block is: `'read' cannot return it:
+  it implements 'Source.read' ('-> Str ! A | B')`, and is advised only errors the set
+  takes (a member, or a subclass of one). A method that implements two traits'
+  requirements, in the class's body or in an `impl` block, is advised only errors both
+  sets take (`it implements 'Source.read' ('-> Str ! A | Base') and 'Narrow.read' ('-> Str
+  ! Sub | B')`), and a method a subclass inherits fits the subclass's requirements too
+  (`it implements 'Source.read' ('-> Str ! A') for 'R'`), a generic subclass's too. Each
+  requirement is named once, for the class or the first subclass that implements it. An
+  override, or a method another overrides, keeps its set exactly, whatever requirement it
+  implements; a method a generic subclass overrides (`class Q<T> extn P`) was advised to
+  declare an error, which the override then refused, and is now told `it is overridden by
+  'Q.m' ('-> int ! A')`.
 - A `match` on a result in a generic function whose type-parameter arm is given an
   optional (`v: T` with `T` = `Str?`, on a `T ! E`) was rejected: `'Str' is not an error of
   'Str? ! Status'`. The arm takes the success whole, `Str?`, as a type-parameter arm does

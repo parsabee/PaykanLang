@@ -6822,6 +6822,153 @@ TEST(Pkm, ErrorResultsAcrossModules) {
   fs::remove_all(dir);
 }
 
+// The advice to declare an error a public function cannot name passes it
+// for the nearest base it can, never a class private to another module:
+// '_Mine' extends 'lib::LibA', whose base '_Mid' is private to 'lib'.
+TEST(Pkm, TheAdvisedErrorIsOneTheFunctionCanName) {
+  const fs::path dir = fs::temp_directory_path() /
+                       ("pkm_error_nameable_" + std::to_string(getpid()));
+  fs::remove_all(dir);
+  writeFile(dir / "lib.pkn",
+            "class Root is Raisable { view fn message() -> Str => \"r\"; }\n"
+            "class _Mid extn Root;\n"
+            "class LibA extn _Mid;\n");
+  const std::string decls = "import lib;\n"
+                            "class _Mine extn lib::LibA;\n"
+                            "fn _fm() -> int ! _Mine { raise _Mine(); }\n";
+  writeFile(dir / "main.pkn", decls + "fn f() -> int { return try _fm(); }\n"
+                                      "fn _g() -> int { return try _fm(); }\n"
+                                      "fn h() -> int { raise _Mine(); }\n"
+                                      "fn main() -> int { return 0; }\n");
+  auto r = run("cd " + dir.string() + " && " + paykanCmd() +
+               " --check-only --no-module-cache main.pkn");
+  EXPECT_NE(r.exitCode, 0) << r.out;
+  EXPECT_TRUE(contains(r.out, "'f' does not return it ('-> int'): handle it "
+                              "with 'match', or declare a base class of it "
+                              "('-> int ! lib::LibA')"))
+      << r.out;
+  EXPECT_TRUE(contains(r.out, "'_g' does not return it ('-> int'): handle it "
+                              "with 'match', or declare it ('-> int ! "
+                              "_Mine')"))
+      << r.out;
+  EXPECT_TRUE(contains(r.out, "'raise' leaves 'h' with a '_Mine', which it "
+                              "does not return ('-> int'): declare a base "
+                              "class of it ('-> int ! lib::LibA')"))
+      << r.out;
+  EXPECT_FALSE(contains(r.out, "_Mid")) << r.out;
+  // Applied literally, the advice compiles.
+  writeFile(dir / "main.pkn",
+            decls + "fn f() -> int ! lib::LibA { return try _fm(); }\n"
+                    "fn _g() -> int ! _Mine { return try _fm(); "
+                    "}\n"
+                    "fn h() -> int ! lib::LibA { raise _Mine(); }\n"
+                    "fn main() -> int { return 0; }\n");
+  r = run("cd " + dir.string() + " && " + paykanCmd() +
+          " --check-only --no-module-cache main.pkn");
+  EXPECT_EQ(r.exitCode, 0) << r.out;
+  fs::remove_all(dir);
+}
+
+// Another module's template, checked where it is instantiated, is advised
+// as in its own module: a private generic function and a method of a
+// private generic class may declare that module's private class, a public
+// one only a public base, and none a class private to the importer.
+TEST(Pkm, ATemplateIsAdvisedTheErrorsItsModuleCanName) {
+  const fs::path dir = fs::temp_directory_path() /
+                       ("pkm_error_nameable_tmpl_" + std::to_string(getpid()));
+  fs::remove_all(dir);
+  const std::string decls =
+      "class Root is Raisable { view fn message() -> Str => \"r\"; }\n"
+      "class _Solo is Raisable { view fn message() -> Str => \"s\"; }\n"
+      "class _Leaf extn Root;\n"
+      "fn _fs() -> int ! _Solo { raise _Solo(); }\n"
+      "fn _fl() -> int ! _Leaf { raise _Leaf(); }\n";
+  writeFile(dir / "lib.pkn",
+            decls + "fn _a<T>(t: T) -> int { return try _fs(); }\n"
+                    "fn _b<T>(t: T) -> int { return try _fl(); }\n"
+                    "fn pubA<T>(t: T) -> int { return try _fl(); }\n"
+                    "fn pubS<T>(t: T) -> int { return try _fs(); }\n"
+                    "class _Box<T> {\n"
+                    "  v: T;\n"
+                    "  fn m() -> int { return try _fl(); }\n"
+                    "}\n"
+                    "impl _Box<T> { fn __init__(v: T) { self.v = move v; } }\n"
+                    "class PBox<T> {\n"
+                    "  v: T;\n"
+                    "  fn m() -> int { return try _fl(); }\n"
+                    "  fn _p() -> int { return try _fs(); }\n"
+                    "}\n"
+                    "impl PBox<T> { fn __init__(v: T) { self.v = move v; } }\n"
+                    "fn _raiseT<T is Raisable>(t: T) -> int { raise move t; }\n"
+                    "fn go<T>(t: T) -> int {\n"
+                    "  return _a(1) + _b(1) + pubA(1) + pubS(1) + "
+                    "_Box(1).m() + PBox(1).m() + PBox(1)._p();\n"
+                    "}\n"
+                    "fn goT<T is Raisable>(t: T) -> int { return "
+                    "_raiseT(move t); }\n");
+  writeFile(dir / "main.pkn",
+            "import lib;\n"
+            "class _Mine is Raisable { view fn message() -> Str => \"m\"; }\n"
+            "fn main() -> int { return lib::go(1) + lib::goT(_Mine()); }\n");
+  auto r = run("cd " + dir.string() + " && " + paykanCmd() +
+               " --check-only --no-module-cache main.pkn");
+  EXPECT_NE(r.exitCode, 0) << r.out;
+  for (const char *advice :
+       {"'lib::_a' does not return it ('-> int'): handle it with 'match', or "
+        "declare it ('-> int ! _Solo')",
+        "'lib::_b' does not return it ('-> int'): handle it with 'match', or "
+        "declare it ('-> int ! _Leaf')",
+        "'lib::pubA' does not return it ('-> int'): handle it with 'match', "
+        "or declare a base class of it ('-> int ! Root')",
+        "'lib::pubS' does not return it ('-> int'): handle it with 'match'\n",
+        "'m' does not return it ('-> int'): handle it with 'match', or "
+        "declare it ('-> int ! _Leaf')",
+        "'m' does not return it ('-> int'): handle it with 'match', or "
+        "declare a base class of it ('-> int ! Root')",
+        "'_p' does not return it ('-> int'): handle it with 'match', or "
+        "declare it ('-> int ! _Solo')",
+        "'raise' leaves 'lib::_raiseT' with a '_Mine', which it does not "
+        "return ('-> int')\n"}) {
+    EXPECT_TRUE(contains(r.out, advice)) << advice << "\n" << r.out;
+  }
+  // Applied literally in lib, the advice compiles.
+  writeFile(dir / "lib.pkn",
+            decls + "fn _a<T>(t: T) -> int ! _Solo { return try _fs(); }\n"
+                    "fn _b<T>(t: T) -> int ! _Leaf { return try _fl(); }\n"
+                    "fn pubA<T>(t: T) -> int ! Root { return try _fl(); }\n"
+                    "class _Box<T> {\n"
+                    "  v: T;\n"
+                    "  fn m() -> int ! _Leaf { return try _fl(); }\n"
+                    "}\n"
+                    "impl _Box<T> { fn __init__(v: T) { self.v = move v; } }\n"
+                    "class PBox<T> {\n"
+                    "  v: T;\n"
+                    "  fn m() -> int ! Root { return try _fl(); }\n"
+                    "  fn _p() -> int ! _Solo { return try _fs(); }\n"
+                    "}\n"
+                    "impl PBox<T> { fn __init__(v: T) { self.v = move v; } }\n"
+                    "fn go<T>(t: T) -> int ! Root {\n"
+                    "  s = 0;\n"
+                    "  match _a(1) { n: int { s = s + n; } ! e: _Solo { s = s "
+                    "+ 1; } }\n"
+                    "  match PBox(1)._p() { n: int { s = s + n; } ! e: _Solo "
+                    "{ s = s + 2; } }\n"
+                    "  return s + try _b(1) + try pubA(1) + try _Box(1).m() + "
+                    "try PBox(1).m();\n"
+                    "}\n");
+  writeFile(dir / "main.pkn", "import lib;\n"
+                              "fn main() -> int {\n"
+                              "  match lib::go(1) {\n"
+                              "    n: int { return n; }\n"
+                              "    ! e: lib::Root { return 7; }\n"
+                              "  }\n"
+                              "}\n");
+  r = run("cd " + dir.string() + " && " + paykanCmd() +
+          " --no-module-cache main.pkn");
+  EXPECT_EQ(r.exitCode, 7) << r.out;
+  fs::remove_all(dir);
+}
+
 // A template with an error arm (`! e: E { }`) travels in its module file
 // with its mark: from the source, the cache and prebuilt, an importer's
 // instances take the side each arm is written with, also where `T` makes

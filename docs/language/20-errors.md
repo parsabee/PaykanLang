@@ -723,7 +723,12 @@ set:
   => try parse(s);`) says `(its result is inferred, and an error set never is)` and is advised
   that result with every error its expression lets leave (`'-> int ! ParseError'`). The
   advised set never holds two related classes: a base replaces its subclass (`'-> int !
-  Base'`, not `'-> int ! Base | Sub'`).
+  Base'`, not `'-> int ! Base | Sub'`). It names only errors the function can name: never a
+  class private to another module, and for a public function or a public method of a public
+  type, never a private one. Such an error is passed for the nearest error class above it that
+  the function can name (`declare a base class of it ('-> int ! Root')`, `declare them, with a
+  base class for '_Leaf' ('-> int ! B | Root')`); without one, a `try` is advised only the
+  `match`, and a `raise` nothing.
 - **`raise e;` with `e` an error set value** (an `e: _` binding): as for `try`, naming where
   the set came from.
 - **`return r;` of a result** whose set is larger than the declared one: as for `try`.
@@ -737,7 +742,7 @@ Some functions cannot declare an error, and the advice is then to handle it:
 | `__deinit__` | `... and a '__deinit__' cannot fail: handle it with 'match'`; `'raise' cannot leave '__deinit__': it runs as a value is destroyed, and cannot fail` |
 | a `lock` block | `'try' cannot pass an error out of a 'lock' block: handle it with 'match' inside it`; `'raise' cannot leave a 'lock' block` |
 | a `parallel for` body | `'try' cannot pass an error out of a 'parallel for' body: handle it with 'match' inside it`; `'raise' cannot leave a 'parallel for' body` |
-| a trait implementation's method, when the trait's set lacks the error too | `'C' from 'g' is not handled, and 'read' cannot return it: it implements 'Source.read' ('-> Str ! A \| B'): handle it with 'match'` |
+| a method that implements a trait's requirement, in an `impl` block or the class's body, when the trait's set lacks the error too (when it implements two, both sets must take it; a method a subclass inherits implements the subclass's) | `'C' from 'g' is not handled, and 'read' cannot return it: it implements 'Source.read' ('-> Str ! A \| B'): handle it with 'match'` (`... and 'Narrow.read' (...)`, `... ('-> Str ! A \| B') for 'R2'`) |
 | a method that overrides another, or that another overrides | `'B' from 'g' is not handled, and 'm' cannot return it: it overrides 'P.m' ('-> int ! A'): handle it with 'match'` (or `it is overridden by 'Q.m' (...)`) |
 | a function with a borrowed result | `'A' from 'g' is not handled, and 'get' cannot return it: a borrowed result ('-> view Str') cannot fail: handle it with 'match'` |
 | a lambda whose type is fixed by where it goes (an argument, an annotated `let`) | `'A' from 'g' is not handled, and the lambda cannot return it: it is passed as a '(int) -> int' (parameter 'f' of 'apply'): handle it with 'match'` (or `it is stored as a '(int) -> int ! B' ('h')`) |

@@ -31,6 +31,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <unordered_set>
 
 namespace paykan {
 namespace sema {
@@ -116,6 +117,25 @@ Sema::withMembers(std::vector<ast::Type *> set,
     set.push_back(u);
   }
   return set;
+}
+
+bool Sema::canNameError(ast::Type *ty, bool publicExit) {
+  // (privateTypeIn notes a private member of a set for its own message.)
+  const bool savedInSet = std::exchange(PrivateInErrorSet, false);
+  const std::string priv = privateTypeIn(ty);
+  PrivateInErrorSet = savedInSet;
+  if (priv.empty())
+    return true;
+  if (publicExit)
+    return false;
+  // The code is its module's: another module's template, checked here,
+  // names that module's private types and no others.
+  if (CurrentOrigin) {
+    auto origin = ImportedTypeOrigins.find(priv);
+    return origin != ImportedTypeOrigins.end() &&
+           origin->second == CurrentOrigin->Module;
+  }
+  return !isOthersPrivateType(priv);
 }
 
 std::vector<ast::Type *>
@@ -445,6 +465,26 @@ Sema::ErrorExit Sema::errorExit() {
   const std::string name = method ? CurrentClassCtx->MethodName
                                   : writtenName(displayName(fn->getName()));
   x.Who = "'" + name + "'";
+  // As the public surface check reads it (declareFunctionSignature, a
+  // class's and a block's methods), in the module that declares it: an
+  // instance of another module's template, checked here, is named under
+  // that module's hidden qualifier (`$lib::_gen<int>`, `$lib::_Box<int>`).
+  auto declared = [&](const std::string &n) {
+    if (!CurrentOrigin)
+      return n;
+    const std::string home =
+        hiddenQualifier(CurrentOrigin->Module) + names::kQualSep;
+    return n.starts_with(home) ? n.substr(home.size()) : n;
+  };
+  if (method) {
+    const std::string owner =
+        CurrentClassCtx->ClassType ? CurrentClassCtx->ClassType->getName()
+        : CurrentClassCtx->Struct  ? CurrentClassCtx->Struct->getName()
+                                   : std::string();
+    x.Public = !names::isPrivateName(name) && !isModuleOwnName(declared(owner));
+  } else {
+    x.Public = !isModuleOwnName(declared(fn->getName()));
+  }
   if (!method && fn->getName() == names::kMain) {
     x.K = ErrorExit::Kind::Main;
     return x;
@@ -462,83 +502,235 @@ Sema::ErrorExit Sema::errorExit() {
     x.Reason = "a borrowed result ('" + x.Arrow + "') cannot fail";
     return x;
   }
-  if (!method)
-    return x;
-  // A trait implementation's method: its set fits the requirement's. The
-  // method meets it in the trait's own block, or in another block of the
-  // type (`impl F { ... }` beside `impl Source for F;`).
-  const ast::FuncDecl *decl = nullptr;
-  const ast::ImplDecl *block = blockOfFunction(fn, decl);
-  std::vector<const ast::ImplDecl *> traitBlocks;
-  if (block && block->getTrait()) {
-    traitBlocks.push_back(block);
-  } else if (block) {
-    auto add = [&](const std::vector<ast::ImplDecl *> &blocks) {
-      for (const ast::ImplDecl *im : blocks)
-        if (im->getTrait() && im->getTypeName() == block->getTypeName())
-          traitBlocks.push_back(im);
+  return x;
+}
+
+void Sema::limitErrorExit(ErrorExit &x) {
+  // A method's set, which another rule may fix: computed only for an error
+  // that does not fit it, as it walks the module's classes.
+  const ast::FuncDecl *fn = CurrentResult.Fn;
+  if (x.K != ErrorExit::Kind::Function || !fn || !CurrentClassCtx ||
+      CurrentClassCtx->MethodName.empty())
+    return;
+  const std::string &name = CurrentClassCtx->MethodName;
+  ast::Type *ret = CurrentReturnType;
+  // The module's subclasses of the class whose method it is (a generic
+  // one by its superclass, which is not generic), each after its
+  // superclasses.
+  ast::ClassType *ct = CurrentClassCtx->ClassType;
+  std::vector<std::pair<size_t, const ast::ClassDecl *>> byDepth;
+  if (ct && Unit) {
+    auto depth = [](const ast::ClassType *c) {
+      size_t d = 0;
+      for (; c; c = c->getSuperClass())
+        ++d;
+      return d;
     };
-    if (auto it = ImplsByClass.find(block->getTypeName());
-        it != ImplsByClass.end())
-      add(it->second);
-    for (const auto &[tmpl, blocks] : TemplateImpls)
-      add(blocks);
+    for (const ast::ClassDecl *cd : Unit->getClassDecls())
+      if (ast::ClassType *sub = Ctx.lookupClassType(cd->getName());
+          sub && sub != ct && sub->isSubtypeOf(ct))
+        byDepth.push_back({depth(sub), cd});
+    for (const ast::ClassDecl *cd : Unit->getGenericClassDecls())
+      if (ast::ClassType *super =
+              cd->hasSuperClass() ? Ctx.lookupClassType(cd->getSuperClassName())
+                                  : nullptr;
+          super && super->isSubtypeOf(ct))
+        byDepth.push_back({depth(super) + 1, cd});
   }
-  for (const ast::ImplDecl *tb : traitBlocks) {
-    const std::string trait = traitAnnotationName(tb->getTrait());
-    auto t = Traits.find(trait);
-    if (t != Traits.end())
-      for (const ast::FuncDecl *req : t->second.Decl->getMethods())
-        if (req->getName() == name) {
-          // The requirement's result as the trait writes it.
-          std::string arrow;
-          if (req->getReturnType()) {
-            arrow = "-> ";
-            arrow += typeName(req->getReturnType());
-          }
-          x.K = ErrorExit::Kind::Fixed;
-          x.Reason = "it implements '" + trait;
-          x.Reason += "." + name + "' ('";
-          x.Reason += arrow;
-          x.Reason += "')";
-          if (auto *rf =
-                  req->getReturnType()
-                      ? ast::dyn_cast<ast::FallibleType>(
-                            const_cast<ast::Type *>(req->getReturnType()))
-                      : nullptr) {
-            // Members as the trait resolves them, by name.
-            for (ast::Type *m : rf->getErrorTypes())
-              if (ast::Type *r = Ctx.lookupType(typeName(m)))
-                x.Ceiling.push_back(r);
-          }
-          return x;
-        }
-  }
-  // An override, or a method another overrides: the same set exactly.
-  if (ast::ClassType *ct = CurrentClassCtx->ClassType) {
+  std::stable_sort(
+      byDepth.begin(), byDepth.end(),
+      [](const auto &a, const auto &b) { return a.first < b.first; });
+  std::vector<const ast::ClassDecl *> subclasses;
+  subclasses.reserve(byDepth.size());
+  for (const auto &[d, cd] : byDepth)
+    subclasses.push_back(cd);
+  // An override, or a method another overrides: the same set exactly, as
+  // one vtable slot has one result.
+  auto overrides = [&] {
+    if (!ct)
+      return false;
     for (ast::ClassType *s = ct->getSuperClass(); s; s = s->getSuperClass())
       if (ast::MethodDecl *m = s->findMethod(name); m && m->isVirtual()) {
         x.K = ErrorExit::Kind::Fixed;
         x.Reason = "it overrides '" + displayName(s->getName()) + "." + name +
                    "' ('-> " + typeName(m->getReturnType()) + "')";
-        return x;
+        return true;
       }
-    if (Unit)
-      for (const ast::ClassDecl *cd : Unit->getClassDecls()) {
-        ast::ClassType *sub = Ctx.lookupClassType(cd->getName());
-        if (!sub || sub == ct || !sub->isSubtypeOf(ct))
-          continue;
-        for (const ast::FuncDecl *m : cd->getMethods())
-          if (m->getName() == name) {
-            x.K = ErrorExit::Kind::Fixed;
-            x.Reason = "it is overridden by '" + cd->getName() + "." + name +
-                       "' ('-> " + typeName(ret) + "')";
-            return x;
-          }
-      }
+    for (const ast::ClassDecl *cd : subclasses)
+      for (const ast::FuncDecl *m : cd->getMethods())
+        if (m->getName() == name) {
+          x.K = ErrorExit::Kind::Fixed;
+          x.Reason = "it is overridden by '" + cd->getName() + "." + name +
+                     "' ('-> " + typeName(ret) + "')";
+          return true;
+        }
+    return false;
+  };
+  const ast::FuncDecl *decl = nullptr;
+  const ast::ImplDecl *block = blockOfFunction(fn, decl);
+  // A method of the class's body is in its vtable: that rule holds
+  // whatever requirement it meets too.
+  if (!block && overrides())
+    return;
+  // A trait implementation's method: its set fits the set of each
+  // requirement it meets.  The type's trait blocks say which: the ones it
+  // writes (`impl Source for F`), and the ones its `is` list stands for.
+  // The method is in one of them, in another block of the type (`impl F {
+  // ... }` beside `impl Source for F;`), or in the class's body (an
+  // instance's, whose blocks are copies under its own name).
+  std::string owner;
+  if (block)
+    owner = block->getTypeName();
+  else if (ct)
+    owner = ct->getName();
+  // The types whose trait blocks count, in order: the owner, then each
+  // subclass that inherits the method (one that declared it would
+  // override it, or be refused) and meets its traits' requirements with
+  // it.  An instance's blocks are found in one pass over the templates'.
+  std::vector<std::string> types;
+  if (!owner.empty())
+    types.push_back(owner);
+  for (const ast::ClassDecl *cd : subclasses)
+    types.push_back(cd->getName());
+  StringMap<std::vector<ast::ImplDecl *>> instanceBlocks;
+  for (const std::string &t : types)
+    instanceBlocks[t];
+  for (const auto &[tmpl, blocks] : TemplateImpls)
+    for (ast::ImplDecl *im : blocks)
+      if (auto it = instanceBlocks.find(im->getTypeName());
+          it != instanceBlocks.end())
+        it->second.push_back(im);
+  // Each block, with the subclass it is of (empty: the type's own).
+  std::vector<std::pair<const ast::ImplDecl *, std::string>> traitBlocks;
+  std::unordered_set<const ast::ImplDecl *> seenBlocks;
+  auto add = [&](const ast::ImplDecl *im, const std::string &sub) {
+    if (im->getTrait() && !im->isNegative() && seenBlocks.insert(im).second)
+      traitBlocks.push_back({im, sub});
+  };
+  if (block)
+    add(block, "");
+  for (size_t i = 0; i < types.size(); ++i) {
+    const std::string sub = i == 0 && !owner.empty() ? "" : types[i];
+    if (auto it = ImplsByClass.find(types[i]); it != ImplsByClass.end())
+      for (const ast::ImplDecl *im : it->second)
+        if (im->getTypeName() == types[i])
+          add(im, sub);
+    for (const ast::ImplDecl *im : instanceBlocks[types[i]])
+      add(im, sub);
   }
-  return x;
+  // The requirements it meets, each once (named for the type that meets it
+  // first: its own, or a subclass's after any superclass's), and the
+  // errors each of their sets takes: an error fits two sets when it goes
+  // into a member of each, so into the more derived of two related members
+  // (single inheritance: no error goes into two unrelated classes).
+  std::unordered_set<const ast::FuncDecl *> met;
+  std::vector<std::string> reasons;
+  for (const auto &[tb, sub] : traitBlocks) {
+    const std::string trait = traitAnnotationName(tb->getTrait());
+    auto t = Traits.find(trait);
+    if (t == Traits.end())
+      continue;
+    for (const ast::FuncDecl *req : t->second.Decl->getMethods()) {
+      if (req->getName() != name)
+        continue;
+      if (!met.insert(req).second)
+        break;
+      // The requirement's result as the trait writes it.
+      std::string reason = "'" + trait;
+      reason += "." + name + "' ('";
+      if (req->getReturnType()) {
+        reason += "-> ";
+        reason += typeName(req->getReturnType());
+      }
+      reason += "')";
+      if (!sub.empty())
+        reason += " for '" + sub + "'";
+      reasons.push_back(std::move(reason));
+      auto *rf = req->getReturnType()
+                     ? ast::dyn_cast<ast::FallibleType>(
+                           const_cast<ast::Type *>(req->getReturnType()))
+                     : nullptr;
+      // Members as the trait resolves them, by name.
+      std::vector<ast::Type *> set;
+      if (rf)
+        for (ast::Type *m : rf->getErrorTypes())
+          if (ast::Type *r = Ctx.lookupType(typeName(m)))
+            set.push_back(r);
+      if (reasons.size() == 1) {
+        x.Ceiling = std::move(set);
+      } else {
+        std::vector<ast::Type *> both;
+        for (ast::Type *a : x.Ceiling)
+          for (ast::Type *b : set) {
+            ast::Type *lower = memberInto(a, {b})   ? a
+                               : memberInto(b, {a}) ? b
+                                                    : nullptr;
+            if (lower &&
+                std::find(both.begin(), both.end(), lower) == both.end())
+              both.push_back(lower);
+          }
+        x.Ceiling = std::move(both);
+      }
+      break;
+    }
+  }
+  if (!reasons.empty()) {
+    // `'A.read' ('-> Str ! E'), 'B.read' ('-> Str ! E') and ...`.
+    x.Reason = "it implements ";
+    for (size_t i = 0; i < reasons.size(); ++i)
+      x.Reason += (i == 0                    ? ""
+                   : i + 1 == reasons.size() ? " and "
+                                             : ", ") +
+                  reasons[i];
+    x.K = ErrorExit::Kind::Fixed;
+    return;
+  }
+  if (block)
+    overrides();
 }
+
+bool Sema::declarableErrors(const ErrorExit &x,
+                            const std::vector<ast::Type *> &added,
+                            std::vector<ast::Type *> &out,
+                            std::vector<ast::Type *> &replaced) {
+  out.clear();
+  replaced.clear();
+  const bool ceiling = x.K == ErrorExit::Kind::Fixed;
+  for (ast::Type *u : added) {
+    ast::Type *named = nullptr;
+    if (canNameError(u, x.Public)) {
+      named = u;
+    } else if (auto *ct = ast::dyn_cast<ast::ClassType>(u)) {
+      for (ast::ClassType *c = ct->getSuperClass(); c; c = c->getSuperClass())
+        if (isRaisable(c) && canNameError(c, x.Public)) {
+          named = c;
+          break;
+        }
+    }
+    // A base above the ceiling's member does not go into it, nor does any
+    // class above that base.
+    if (!named || (ceiling && !memberInto(named, x.Ceiling)))
+      return false;
+    if (named != u)
+      replaced.push_back(u);
+    out.push_back(named);
+  }
+  return true;
+}
+
+namespace {
+/// How the advice names what it declares: `it`, `them`, or, where
+/// declarableErrors passed some for a base, `a base class of it` and
+/// `them, with a base class for '_H'`.
+std::string declaredWhat(bool several, const std::vector<ast::Type *> &replaced,
+                         const std::string &replacedList) {
+  if (replaced.empty())
+    return several ? "them" : "it";
+  if (!several)
+    return "a base class of it";
+  return "them, with a base class for " + replacedList;
+}
+} // namespace
 
 bool Sema::checkErrorsLeave(const std::vector<ast::Type *> &errs,
                             const std::string &source,
@@ -547,6 +739,7 @@ bool Sema::checkErrorsLeave(const std::vector<ast::Type *> &errs,
   std::vector<ast::Type *> unfit = unfitMembers(errs, x.Declared);
   if (unfit.empty())
     return true;
+  limitErrorExit(x);
   const bool several = unfit.size() > 1;
   std::string msg = quotedList(unfit) + " from " + source +
                     (several ? " are" : " is") + " not handled, and ";
@@ -575,23 +768,36 @@ bool Sema::checkErrorsLeave(const std::vector<ast::Type *> &errs,
     }
     [[fallthrough]];
   case ErrorExit::Kind::Function: {
+    // The advice names only errors the function can name: an error it
+    // cannot is passed for the nearest base it can, and with none there is
+    // no declaration to advise.
+    std::vector<ast::Type *> declarable;
+    std::vector<ast::Type *> replaced;
+    const bool canDeclare = declarableErrors(x, unfit, declarable, replaced);
     // Its result is the expression's type, known at its `return`.
     if (x.Inferred) {
-      InferredExitErrors.push_back({exitOwner(), loc, msg + x.Who, unfit});
+      InferredExitErrors.push_back({exitOwner(), loc, msg + x.Who, unfit,
+                                    std::move(declarable), canDeclare,
+                                    std::move(replaced)});
       return false;
     }
-    // Code: another module's errors by its qualifier, and a module no
-    // import names imported first (adviceName).
-    std::vector<std::string> imports;
-    const std::string advice =
-        "-> " + adviceName(typeName(Ctx.getFallibleType(
-                               x.Success, withMembers(x.Declared, unfit))),
-                           imports);
     msg += x.Who + " does not return " + them + " (" +
            (x.Arrow.empty() ? std::string("it returns nothing")
                             : "'" + x.Arrow + "'") +
-           "): handle " + them + " with 'match', or " + importsFirst(imports) +
-           "declare " + them + " ('" + advice + "')";
+           "): handle " + them + " with 'match'";
+    if (canDeclare) {
+      // Code: another module's errors by its qualifier, and a module no
+      // import names imported first (adviceName).
+      std::vector<std::string> imports;
+      const std::string advice =
+          "-> " +
+          adviceName(typeName(Ctx.getFallibleType(
+                         x.Success, withMembers(x.Declared, declarable))),
+                     imports);
+      msg += ", or " + importsFirst(imports) + "declare " +
+             declaredWhat(several, replaced, quotedList(replaced)) + " ('" +
+             advice + "')";
+    }
     break;
   }
   }
@@ -610,16 +816,22 @@ void Sema::reportInferredExits(ast::Type *result) {
   auto mine = [&](const InferredExitError &p) { return p.Owner == owner; };
   // The result written out, its set holding every error its expression
   // lets leave, so that the advice applied compiles.
+  // An error the function cannot name is passed for the nearest base it
+  // can (declarableErrors); with none, there is no result to advise.
   std::string advice;
   std::vector<std::string> imports;
-  if (result && result != Ctx.getVoidTy()) {
+  if (result && result != Ctx.getVoidTy() &&
+      std::all_of(InferredExitErrors.begin(), InferredExitErrors.end(),
+                  [&](const InferredExitError &p) {
+                    return !mine(p) || p.CanDeclare;
+                  })) {
     auto *ft = ast::dyn_cast<ast::FallibleType>(result);
     std::vector<ast::Type *> declared;
     if (ft)
       declared = ft->getErrorTypes();
     for (const InferredExitError &p : InferredExitErrors)
       if (mine(p))
-        declared = withMembers(std::move(declared), p.Unfit);
+        declared = withMembers(std::move(declared), p.Declarable);
     advice =
         "-> " + adviceName(typeName(Ctx.getFallibleType(
                                ft ? ft->getSuccessType() : result, declared)),
@@ -637,7 +849,8 @@ void Sema::reportInferredExits(ast::Type *result) {
     msg += " with 'match'";
     if (!advice.empty()) {
       msg += ", or " + importsFirst(imports) + "declare ";
-      msg += them;
+      msg +=
+          declaredWhat(p.Unfit.size() > 1, p.Replaced, quotedList(p.Replaced));
       msg += " ('" + advice + "')";
     }
     error(p.Loc, msg);
@@ -912,7 +1125,7 @@ ast::Type *Sema::ExprChecker::visitTryExpr(ast::TryExpr *node) {
 
 bool Sema::visitRaiseStmt(ast::RaiseStmt *node) {
   ast::Expr *operand = node->getError();
-  const ErrorExit x = errorExit();
+  ErrorExit x = errorExit();
   // Where it cannot leave from.
   if (x.K == ErrorExit::Kind::Outside) {
     error(node->getLocation(), "'raise' is outside a function");
@@ -1020,21 +1233,31 @@ bool Sema::visitRaiseStmt(ast::RaiseStmt *node) {
     ok = checkErrorsLeave(errorsOf(ty), errorSource(operand),
                           operand->getLocation());
   } else if (!memberInto(ty, x.Declared)) {
+    limitErrorExit(x);
     std::string msg = "'raise' leaves " + x.Who + " with " +
                       article(typeName(ty)) + ", which it ";
     if (x.K == ErrorExit::Kind::Fixed &&
         (x.Ceiling.empty() || !memberInto(ty, x.Ceiling))) {
       msg += "cannot return: " + x.Reason;
     } else {
-      const std::vector<ast::Type *> declared = withMembers(x.Declared, {ty});
-      // Code, as the `try` advice is (adviceName).
-      std::vector<std::string> imports;
-      const std::string advice = adviceName(
-          typeName(Ctx.getFallibleType(x.Success, declared)), imports);
+      // Only an error the function can name, or the nearest base of it
+      // that it can (declarableErrors); with none, no declaration.  The
+      // declaration is code, as the `try` advice's is (adviceName).
+      std::vector<ast::Type *> declarable;
+      std::vector<ast::Type *> replaced;
       msg += "does not return (" +
              (x.Arrow.empty() ? std::string("it returns nothing")
                               : "'" + x.Arrow + "'") +
-             "): " + importsFirst(imports) + "declare it ('-> " + advice + "')";
+             ")";
+      if (declarableErrors(x, {ty}, declarable, replaced)) {
+        std::vector<std::string> imports;
+        const std::string advice =
+            adviceName(typeName(Ctx.getFallibleType(
+                           x.Success, withMembers(x.Declared, declarable))),
+                       imports);
+        msg += ": " + importsFirst(imports) + "declare " +
+               declaredWhat(false, replaced, "") + " ('-> " + advice + "')";
+      }
     }
     error(node->getLocation(), msg);
     ok = false;
