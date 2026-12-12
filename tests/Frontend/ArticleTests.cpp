@@ -164,6 +164,51 @@ TEST(Article, AVerbatimStretchIsPrintedAsItIs) {
             "an 'int' a 'int'");
 }
 
+// What makes a name is a letter, a digit or an underscore, up to the ends
+// of each range: a quoted 'Atom' and 'abs' are names and get an article, a
+// name that is only a digit is still a name, and a trailing letter at the
+// end of a range keeps the name whole (so 'xz' is read as a word, which
+// takes "a", not as the letter "x", which would take "an").
+TEST(Article, TheEndsOfTheNameCharacterRangesAreNameCharacters) {
+  EXPECT_EQ(printed("a 'Atom'"), "an 'Atom'");
+  EXPECT_EQ(printed("a 'abs'"), "an 'abs'");
+  EXPECT_EQ(printed("a 'xz'"), "a 'xz'");
+  EXPECT_EQ(printed("a 'xZ'"), "a 'xZ'");
+  EXPECT_EQ(printed("an '0'"), "a '0'");
+  EXPECT_EQ(printed("an '9'"), "a '9'");
+}
+
+// A letter before a digit is read by the letter's name, whichever digit
+// follows it.
+TEST(Article, ALetterBeforeAnyDigitIsReadByItsName) {
+  EXPECT_EQ(printed("a 'f0'"), "an 'f0'");
+  EXPECT_EQ(printed("a 'f9'"), "an 'f9'");
+}
+
+// Initials are read letter by letter whichever capitals they start with.
+TEST(Article, InitialsAtTheEndsOfTheCapitalRange) {
+  EXPECT_EQ(printed("a 'APIClient'"), "an 'APIClient'");
+  EXPECT_EQ(printed("a 'XZCodec'"), "an 'XZCodec'");
+}
+
+// "u" is "you" unless a consonant closes its syllable, and an "ur" is read
+// by what follows it: the cases the rule is written for.
+TEST(Article, UIsYouUnlessAConsonantClosesTheSyllable) {
+  EXPECT_EQ(printed("a 'up'"), "an 'up'");
+  EXPECT_EQ(printed("a 'urn'"), "an 'urn'");
+  EXPECT_EQ(printed("an 'uranium'"), "a 'uranium'");
+  EXPECT_EQ(printed("an 'uri'"), "a 'uri'");
+}
+
+// Only the whole word "one" or "once" is said like "won".  A longer word
+// that merely begins with those letters is read by its own first sound, so
+// it takes "an" like any other "o".
+TEST(Article, OnlyTheWholeWordOnceIsSaidLikeWon) {
+  EXPECT_EQ(printed("a 'Ones'"), "an 'Ones'");
+  EXPECT_EQ(printed("a 'Onceabc'"), "an 'Onceabc'");
+  EXPECT_EQ(printed("a 'Oncez'"), "an 'Oncez'");
+}
+
 TEST(Article, EveryArticleOfAMessageIsChosen) {
   EXPECT_EQ(printed("A 'int' is not a 'Obj', nor a 'Node'"),
             "An 'int' is not an 'Obj', nor a 'Node'");

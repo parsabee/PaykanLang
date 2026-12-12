@@ -76,6 +76,7 @@ add_executable(sema_tests
     Sema/ErrorResultTests.cpp
     Sema/ConcurrencyTests.cpp
     Sema/DiagnosticsTableTests.cpp
+    Sema/SemaDiagnosticsTests.cpp
     Sema/MoveTests.cpp
     Sema/QualifierTests.cpp
     Sema/QualifiedPartTests.cpp
@@ -742,6 +743,7 @@ add_executable(frontend_tests
     Frontend/RecoveryTests.cpp
     Frontend/SnippetTests.cpp
     Frontend/ArticleTests.cpp
+    Frontend/DiagEngineTests.cpp
     Frontend/FuzzSmokeTests.cpp
     Frontend/DifferentialTests.cpp
 )
