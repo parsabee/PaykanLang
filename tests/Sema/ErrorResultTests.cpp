@@ -208,6 +208,43 @@ fn main() -> int { return 0; }
 )pkn"));
 }
 
+// A `raise`'s advice is code, as a `try`'s is: an error of a module the
+// file does not import is named after saying to import it, and one of a
+// module it imports by the import's qualifier.
+TEST(ErrorResult, RaiseAdviceImportsTheModuleOfTheErrorItNames) {
+  const char *program = R"pkn(IMPORT
+fn r() -> int {
+  match io::open("x.txt", io::Mode::Read) {
+    file: io::File { return 1; }
+    e: _ { raise move e; }
+  }
+}
+fn main() -> int { return 0; }
+)pkn";
+  auto with = [&](const std::string &imports) {
+    std::string text = program;
+    text.replace(text.find("IMPORT"), 6, imports);
+    return check(text);
+  };
+  expectErrors(with("import ::io;"),
+               {"'raise' leaves 'r' with a 'Status', which it does not return "
+                "('-> int'): import '::error' and declare it ('-> int ! "
+                "error::Status')"});
+  expectErrors(with("import ::io;\nimport ::error as err;"),
+               {"'raise' leaves 'r' with a 'Status', which it does not return "
+                "('-> int'): declare it ('-> int ! err::Status')"});
+  expectOk(check(R"pkn(import ::io;
+import ::error;
+fn r() -> int ! error::Status {
+  match io::open("x.txt", io::Mode::Read) {
+    file: io::File { return 1; }
+    e: _ { raise move e; }
+  }
+}
+fn main() -> int { return 0; }
+)pkn"));
+}
+
 // -- Results as values
 
 TEST(ErrorResult, ResultsAreValues) {
@@ -5076,20 +5113,20 @@ fn h(x: shared Node ! E | D) -> int ! D | E | A {
 }
 fn main() -> int { return 0; }
 )pkn"),
-               {"cannot copy 'v.r': 'shared Node ! D | Status' holds unique "
+               {"cannot copy 'v.r': 'shared Node ! Status | D' holds unique "
                 "field 'msg' ('Str?'); write 'move v.r' to take it (which "
                 "ends 'v')",
-                "cannot copy 'x': 'shared Node ! D | Status' holds unique "
+                "cannot copy 'x': 'shared Node ! Status | D' holds unique "
                 "field 'msg' ('Str?'); write 'move x' to transfer it",
-                "cannot copy 'x': 'shared Node ! D | Status' holds unique "
+                "cannot copy 'x': 'shared Node ! Status | D' holds unique "
                 "field 'msg' ('Str?'); write 'move x' to transfer it",
-                "cannot capture 'x' (a move-only 'shared Node ! D | Status'): "
+                "cannot capture 'x' (a move-only 'shared Node ! Status | D'): "
                 "a function captures by copy",
-                "'shared Node ! D | Status' is not Cloneable: a result whose "
+                "'shared Node ! Status | D' is not Cloneable: a result whose "
                 "parts are not Copyable is not Cloneable yet",
                 "cannot copy 'a' (a 'shared Node ! A | D'); write 'move a' to "
                 "transfer it",
-                "cannot copy 'm' (a 'mutex Node ! D | Status' holding field "
+                "cannot copy 'm' (a 'mutex Node ! Status | D' holding field "
                 "'msg' ('Str?')) into a task: write 'move m' to transfer it",
                 "cannot send 's' (a 'shared Node ! D | E'): a 'shared' "
                 "reference is aliased on its own thread",
