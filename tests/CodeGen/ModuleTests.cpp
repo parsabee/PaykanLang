@@ -153,6 +153,51 @@ fn main() -> int {
   std::filesystem::remove_all(tmpDir);
 }
 
+// A class arm matches the objects of the class's subclasses in other modules
+// (#471): a module's function tests an importer's subclass of its class, and
+// the importer tests its own class whose superclass is the module's.
+TEST(Module, AClassArmMatchesASubclassOfAnotherModule) {
+  auto tmpDir = paykan::test::tempDir() / "pkn_cg_subclass_arm";
+  std::filesystem::remove_all(tmpDir);
+  std::filesystem::create_directories(tmpDir);
+
+  writeTempFile(tmpDir.string(), "zoo.pkn", R"(
+class Animal;
+class Dog extn Animal;
+fn kind(a: view Animal) -> int {
+  match a {
+    d: Dog { return 1; }
+    _ { return 2; }
+  }
+}
+)");
+
+  auto mainPath = writeTempFile(tmpDir.string(), "main.pkn", R"(
+import zoo;
+class Labrador extn zoo::Dog;
+class Puppy extn Labrador;
+fn mine(o: view Obj) -> int {
+  match o {
+    l: Labrador { return 10; }
+    d: zoo::Dog { return 20; }
+    _ { return 30; }
+  }
+}
+fn main() -> int {
+  let p = Puppy();
+  return zoo::kind(p) + zoo::kind(zoo::Animal()) * 4 + mine(p) +
+         mine(zoo::Dog()) * 2 + mine("x") * 4;
+}
+)");
+
+  auto r = compileAndRunFile(mainPath);
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  // 1 + 2 * 4 + 10 + 20 * 2 + 30 * 4 = 179
+  EXPECT_EQ(r.ExitCode, 179);
+
+  std::filesystem::remove_all(tmpDir);
+}
+
 // An imported class used as a qualified type `mod::Type` in a function
 // parameter must compile and run end-to-end.
 TEST(Module, QualifiedTypeParamRuns) {

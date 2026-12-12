@@ -398,7 +398,7 @@ fn main() -> int {
 }
 
 TEST(ErrorResultCodeGen, ArmsOfAResult) {
-  // A strict subclass's arm tests the class exactly; a borrowing `match`'s
+  // A strict subclass's arm tests the error's class; a borrowing `match`'s
   // `e: _` takes one error, or several.
   EXPECT_EQ(run(R"pkn(fn sub(k: int) -> int ! Base | A {
   if k == 1 { raise Sub(); }
@@ -422,7 +422,7 @@ fn main() -> int {
   for k in 0..3 {
     match sub(k) {
       n: int { io::println("value " + Str(n)); }
-      ! s: Sub { io::println("exact " + s.message()); }
+      ! s: Sub { io::println("sub " + s.message()); }
       ! b: Base { io::println("base " + b.message()); }
       ! a: A { }
     }
@@ -441,12 +441,109 @@ fn main() -> int {
 }
 )pkn",
                 "Arms"),
-            "value 3\nexact Base\nbase Base\nb\nseveral B\nagain B\n");
+            "value 3\nsub Base\nbase Base\nb\nseveral B\nagain B\n");
+}
+
+TEST(ErrorResultCodeGen, ASubclassArmTakesTheErrorsOfItsSubclasses) {
+  // A strict subclass's arm takes an error of its class or of a subclass
+  // of it, the first arm that does, and may name an abstract class (#471).
+  EXPECT_EQ(run(R"pkn(class Leaf extn Sub;
+fn name(s: view Sub) -> Str {
+  match s {
+    l: Leaf { return "Leaf"; }
+    _ { return "Sub"; }
+  }
+}
+class Shaped extn Base { view fn kind() -> Str; }
+class Round extn Shaped { view fn kind() -> Str { return "round"; } }
+fn fail(k: int) -> int ! Base {
+  if k == 0 { raise Leaf(); }
+  if k == 1 { raise Sub(); }
+  if k == 2 { raise Round(); }
+  if k == 3 { raise Base(); }
+  return k;
+}
+fn main() -> int {
+  for k in 0..5 {
+    match fail(k) {
+      n: int { io::println("value " + Str(n)); }
+      ! s: Sub { io::println("sub " + name(s)); }
+      ! r: Shaped { io::println("shaped " + r.kind()); }
+      e: _ { io::println("rest " + e.message()); }
+    }
+  }
+  return 0;
+}
+)pkn",
+                "SubclassArms"),
+            "sub Leaf\nsub Sub\nshaped round\nrest Base\nvalue 4\n");
+}
+
+TEST(ErrorResultCodeGen, ASuperclassArmTakesSeveralErrors) {
+  // A '!' arm naming a superclass of members takes each of them, after
+  // the class tests above it, and binds the object as the superclass: a
+  // borrow of the result, or the object itself on `match move` (#471).
+  EXPECT_EQ(run(R"pkn(class Animal { view fn message() -> Str; }
+impl Raisable for Animal;
+class Dog extn Animal { view fn message() -> Str { return "dog"; } }
+class Lab extn Dog { view fn message() -> Str { return "lab"; } }
+class Cat extn Animal { view fn message() -> Str { return "cat"; } }
+fn pick(k: int) -> int ! Dog | Cat | A {
+  if k == 0 { raise Dog(); }
+  if k == 1 { raise Cat(); }
+  if k == 2 { raise A(); }
+  if k == 3 { raise Lab(); }
+  return k;
+}
+fn keep(k: int) -> Animal? {
+  let r = pick(k);
+  match move r {
+    n: int { return None; }
+    ! a: Animal { return a; }
+    _ { return None; }
+  }
+}
+fn inner(k: int) -> Str {
+  match pick(k) {
+    n: int { return "value"; }
+    e: _ {
+      match e {
+        d: Dog { return "set dog " + d.message(); }
+        a: Animal { return "set animal " + a.message(); }
+        _ { return "set rest"; }
+      }
+    }
+  }
+}
+fn main() -> int {
+  for k in 0..5 {
+    let r = pick(k);
+    match r {
+      n: int { io::println("value " + Str(n)); }
+      ! l: Lab { io::println("lab"); }
+      ! a: Animal { io::println("animal " + a.message()); }
+      e: _ { io::println("rest " + e.message()); }
+    }
+    match keep(k) {
+      a: Animal { io::println("kept " + a.message()); }
+      None { }
+    }
+    io::println(inner(k));
+  }
+  return 0;
+}
+)pkn",
+                "SuperclassArms"),
+            "animal dog\nkept dog\nset dog dog\n"
+            "animal cat\nkept cat\nset animal cat\n"
+            "rest A\nset rest\n"
+            "lab\nkept lab\nset dog lab\n"
+            "value 4\nvalue\n");
 }
 
 TEST(ErrorResultCodeGen, ArmsOfASetValue) {
   // No arm on a set value (an `e: _` holding several errors) is marked: a
-  // strict subclass's arm tests the class exactly, an inner match on an
+  // strict subclass's arm tests the error's class, an inner match on an
   // `e: _` reads the same on one error and on several, and an instance at
   // a set type takes the arms as written.
   EXPECT_EQ(run(R"pkn(fn pick(k: int) -> ! A | B | Base {
@@ -460,7 +557,7 @@ fn show(k: int) {
     void { }
     e: _ {
       match e {
-        s: Sub { io::println("exact " + s.message()); }
+        s: Sub { io::println("sub " + s.message()); }
         b: B { io::println("b"); }
         x: _ { io::println("rest " + x.message()); }
       }
@@ -521,7 +618,7 @@ fn main() -> int {
 }
 )pkn",
                 "SetArms"),
-            "rest A\nb\nexact Base\nrest Base\nleft B\n12\n20 20 30 5\n");
+            "rest A\nb\nsub Base\nrest Base\nleft B\n12\n20 20 30 5\n");
 }
 
 TEST(ErrorResultCodeGen, InoutKeepsWhatWasWritten) {
@@ -2294,7 +2391,7 @@ fn main() -> int {
 
 TEST(ErrorResultCodeGen, AnInstancesSubclassArmKeepsItsTemplatesSide) {
   // At `T = Sub`, on a `Sub ! Base`, each arm takes the side it is
-  // written with: `! s: Sub` the exact test of a raised `Sub`, an unmarked
+  // written with: `! s: Sub` the class test of a raised `Sub`, an unmarked
   // `Sub` or `T` arm the value, as at `T = int`.
   EXPECT_EQ(run(R"pkn(fn mk<T>(t: T, k: int) -> T ! Base {
   if k == 0 { return t; }

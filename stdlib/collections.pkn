@@ -414,11 +414,12 @@ impl LinkedList<T> {
     return False;
   }
 
-  // Remove every element.
+  // Remove every element.  The count goes first: the elements' `__deinit__`s,
+  // which run as the head goes, find an empty list.
   fn clear() {
-    self.__head = None;
-    self.__tail = None;
     self.__len = 0;
+    self.__tail = None;
+    self.__head = None;
   }
 
   // Take node `n` out of the chain and return its element, which moves
@@ -711,10 +712,11 @@ impl _Table<K, V> {
     return False;
   }
 
-  // Remove every key.
+  // Remove every key.  The count goes first: the `__deinit__`s of what the
+  // old buckets hold, which run as they go, find an empty table.
   fn clear() {
-    self.__buckets = _buffer<shared mutable _Entry<K, V>?>(8);
     self.__size = 0;
+    self.__buckets = _buffer<shared mutable _Entry<K, V>?>(8);
   }
 
   // The entry of key `k`, whose hash is `h`, or None.

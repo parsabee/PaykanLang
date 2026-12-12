@@ -525,11 +525,13 @@ Val ModuleLowering::emitResultMatch(ast::MatchStmt *node) {
 
   // Each arm's tags, in order: the success (0), its members (named, or,
   // for a type parameter's set value, those the arms above left), a strict
-  // subclass's member's with an exact class test, or for `_` what is left.
+  // subclass's member's with a class test (one of it or of a subclass of
+  // it, #471), a superclass's members those above left, or for `_` what is
+  // left.
   struct Plan {
     ast::MatchArm *Arm;
     std::vector<int64_t> Tags;
-    ast::ClassType *Exact = nullptr;
+    ast::ClassType *Test = nullptr;
   };
   std::vector<Plan> plans;
   std::vector<int64_t> left;
@@ -568,16 +570,33 @@ Val ModuleLowering::emitResultMatch(ast::MatchStmt *node) {
       } else {
         // A strict subclass of member t: tested, its tag stays.
         p.Tags.push_back(t);
-        p.Exact = ast::dyn_cast<ast::ClassType>(armTy);
-        if (p.Exact)
-          if (auto *canonical = ASTCtx.lookupClassType(p.Exact->getName()))
-            p.Exact = canonical;
+        p.Test = ast::dyn_cast<ast::ClassType>(armTy);
+        if (p.Test)
+          if (auto *canonical = ASTCtx.lookupClassType(p.Test->getName()))
+            p.Test = canonical;
+      }
+    } else if (auto *armCt = ast::dyn_cast<ast::ClassType>(armTy)) {
+      // A superclass of some members: each of theirs the arms above left,
+      // found by name as errorTag finds a member.
+      const std::string want = armCt->getName();
+      for (size_t i = 0; i < members.size(); ++i) {
+        auto *mc = ast::dyn_cast<ast::ClassType>(members[i]);
+        if (mc)
+          if (auto *canonical = ASTCtx.lookupClassType(mc->getName()))
+            mc = canonical;
+        for (const ast::ClassType *c = mc ? mc->getSuperClass() : nullptr; c;
+             c = c->getSuperClass())
+          if (c->getName() == want) {
+            if (take(static_cast<int64_t>(i) + 1))
+              p.Tags.push_back(static_cast<int64_t>(i) + 1);
+            break;
+          }
       }
     }
     plans.push_back(std::move(p));
   }
 
-  // The arm each tag takes: the first whose tags hold it, after the exact
+  // The arm each tag takes: the first whose tags hold it, after the class
   // tests of the subclass arms before it.
   const Val none = Val::i64(-1);
   pir::LocalId chosen = B.addLocal("match.arm", Type::I64);
@@ -596,12 +615,12 @@ Val ModuleLowering::emitResultMatch(ast::MatchStmt *node) {
         const Plan &p = plans[k];
         if (std::find(p.Tags.begin(), p.Tags.end(), t) == p.Tags.end())
           continue;
-        if (!p.Exact) {
+        if (!p.Test) {
           if (!tested) {
             B.store(chosen, Val::i64(static_cast<int64_t>(k)));
             break;
           }
-          // (An exact test above may have chosen already.)
+          // (A class test above may have chosen already.)
           Val open = B.cmp(CmpPred::Eq, B.load(chosen, "match.arm"), none,
                            "match.open");
           B.store(chosen, B.select(open, Val::i64(static_cast<int64_t>(k)),
@@ -609,22 +628,45 @@ Val ModuleLowering::emitResultMatch(ast::MatchStmt *node) {
           break;
         }
         tested = true;
-        // The object's exact class.
+        // The object's class, or a superclass of it.
         Val box = B.ptrLoad(
             B.ptrAdd(addr,
                      Val::i64(variantPayloadOffset(et, static_cast<size_t>(t))),
                      "variant.addr"),
             Type::Box, "err.box");
-        Val isExact = emitIsExactType(emitSharedGet(box, "err.obj"), p.Exact);
+        Val is = emitIsInstance(emitSharedGet(box, "err.obj"), p.Test, nullptr);
         Val open =
             B.cmp(CmpPred::Eq, B.load(chosen, "match.arm"), none, "match.open");
-        Val pick = B.select(open, isExact, Val::boolean(false), "match.pick");
+        Val pick = B.select(open, is, Val::boolean(false), "match.pick");
         B.store(chosen, B.select(pick, Val::i64(static_cast<int64_t>(k)),
                                  B.load(chosen, "match.arm"), "match.arm"));
       }
       B.leave();
     }
   }
+
+  // An arm naming a superclass of several members (#471) binds the object
+  // of the case the subject holds, taken as one case's is below.  Sema
+  // refuses such an arm `inout`.
+  auto bindSuperclass = [&](const std::vector<int64_t> &tags,
+                            const std::string &name, ast::Type *bindTy) {
+    pir::LocalId local = B.addLocal(name, Type::Box);
+    pir::Switch *ts = B.openSwitch(B.ptrLoad(addr, Type::I64, "tag"));
+    for (int64_t t : tags) {
+      B.enter(B.addCase(ts, Val::i64(t)));
+      const Val from = B.ptrAdd(
+          addr, Val::i64(variantPayloadOffset(et, static_cast<size_t>(t))),
+          "variant.addr");
+      Val box = B.ptrLoad(from, Type::Box, name);
+      if (holdsUnique(bindTy))
+        B.ptrStore(from, Val::null(Type::Box));
+      else
+        emitRetain(box, /*lend=*/false, bindTy);
+      B.store(local, box);
+      B.leave();
+    }
+    CurrentScope->declare(name, local, bindTy);
+  };
 
   // Each arm's body, once, with its binding.
   pir::Switch *s = B.openSwitch(B.load(chosen, "match.arm"));
@@ -645,7 +687,10 @@ Val ModuleLowering::emitResultMatch(ast::MatchStmt *node) {
       ScopeGuard armGuard(*this);
       const std::string &name = arm->getBinding();
       ast::Type *bindTy = arm->getBindType();
-      if (p.Tags.size() > 1) {
+      if (p.Tags.size() > 1 && ast::isa<ast::ClassType>(bindTy)) {
+        bindSuperclass(p.Tags, name, bindTy);
+        emitArmBody(arm);
+      } else if (p.Tags.size() > 1) {
         // Several cases: a set value, or a narrower result, of the cases
         // the arm takes, their payloads moved out of the match's slot (a
         // Copyable one copied when the subject is held elsewhere).
@@ -694,7 +739,8 @@ Val ModuleLowering::emitResultMatch(ast::MatchStmt *node) {
         CurrentScope->declare(name, local, bindTy);
         if (inout)
           CurrentScope->WriteBacks.push_back(
-              {arm, *place, local, subjTy, bindTy, 0, Val(), std::move(back)});
+              {arm, *place, local, subjTy, bindTy, 0, Val(), std::move(back),
+               placeMayBeReached(node->getSubject())});
         emitArmBody(arm);
       } else {
         // One case: its payload's field.
@@ -712,7 +758,8 @@ Val ModuleLowering::emitResultMatch(ast::MatchStmt *node) {
           takeFromMatchSlot(arm, own, from, bindTy);
           CurrentScope->declare(name, local, bindTy);
           if (arm->getMode() == ast::ParamMode::Inout && place)
-            bindInoutArm(arm, local, *place, subjTy, bindTy,
+            bindInoutArm(arm, local, *place,
+                         placeMayBeReached(node->getSubject()), subjTy, bindTy,
                          variantPayloadOffset(et, static_cast<size_t>(t)),
                          Val::i64(t));
         } else {
@@ -733,7 +780,8 @@ Val ModuleLowering::emitResultMatch(ast::MatchStmt *node) {
           }
           CurrentScope->declare(name, local, bindTy);
           if (arm->getMode() == ast::ParamMode::Inout && place)
-            bindInoutArm(arm, local, *place, subjTy, bindTy,
+            bindInoutArm(arm, local, *place,
+                         placeMayBeReached(node->getSubject()), subjTy, bindTy,
                          variantPayloadOffset(et, static_cast<size_t>(t)),
                          Val::i64(t));
         }

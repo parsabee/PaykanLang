@@ -2034,6 +2034,11 @@ public:
         Methods(std::move(methods)), TypeParams(std::move(typeParams)) {}
 
   const std::string &getName() const { return *Name; }
+  /// Sema names a module's own type by its module (canonicalTypeName).
+  void setName(const std::string &internedName) { Name = &internedName; }
+  void setSuperClassName(const std::string &internedName) {
+    SuperClassName = &internedName;
+  }
   const std::string &getSuperClassName() const { return *SuperClassName; }
   bool hasSuperClass() const { return !SuperClassName->empty(); }
 
@@ -2091,6 +2096,8 @@ public:
         Fields(std::move(fields)), TypeParams(std::move(typeParams)) {}
 
   const std::string &getName() const { return *Name; }
+  /// Sema names a module's own type by its module (canonicalTypeName).
+  void setName(const std::string &internedName) { Name = &internedName; }
   const std::vector<VarDecl *> &getFields() const { return Fields; }
   size_t getNumFields() const { return Fields.size(); }
   const std::vector<FuncDecl *> &getMethods() const { return Methods; }
@@ -2563,6 +2570,8 @@ public:
   void setTraits(std::vector<Type *> traits) { Traits = std::move(traits); }
 
   const std::string &getName() const { return *Name; }
+  /// Sema names a module's own type by its module (canonicalTypeName).
+  void setName(const std::string &internedName) { Name = &internedName; }
   const std::vector<const std::string *> &getVariants() const {
     return Variants;
   }
@@ -2610,6 +2619,10 @@ public:
         TypeParams(std::move(typeParams)) {}
 
   const std::string &getTypeName() const { return *TypeName; }
+  /// Sema names a module's own type by its module (canonicalTypeName).
+  void setTypeName(const std::string &internedName) {
+    TypeName = &internedName;
+  }
   const std::vector<FuncDecl *> &getMethods() const { return Methods; }
   Type *getTrait() const { return Trait; }
   /// The generic type's parameters, by the names the block gives them.

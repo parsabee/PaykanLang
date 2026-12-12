@@ -904,12 +904,14 @@ void Sema::ParSafety::expr(ast::Expr *e) {
 
 void Sema::ParSafety::call(ast::CallExpr *ce) {
   exprs(ce->getArguments());
-  const std::string &name = ce->getCalleeName();
+  // The constructor or a `static fn` of a type of the module's own by the
+  // type's canonical name, as Bodies holds its code.
+  const std::string name = S.functionKey(ce->getCalleeName());
   const ast::SourceLocation loc = ce->getLocation();
   if (ce->getVariantEnum())
     return;
   if (ce->calleeIsValue())
-    return functionValue(loc, name);
+    return functionValue(loc, ce->getCalleeName());
   if (name == names::kMethodSuper) {
     auto *ct = ast::dyn_cast<ast::ClassType>(Current->Owner);
     ast::ClassType *super = ct ? ct->getSuperClass() : nullptr;
@@ -925,7 +927,7 @@ void Sema::ParSafety::call(ast::CallExpr *ce) {
     return valueMethod(typeOf(ce->getArguments()[0]), names::kMethodToString,
                        loc);
   const FunctionSig *sig = S.lookupFunction(name);
-  std::string shown = name;
+  std::string shown = ce->getCalleeName();
   if (shown.starts_with(names::kHiddenQualPrefix))
     shown.erase(0, std::string_view(names::kHiddenQualPrefix).size());
   if (sig && sig->Async) {

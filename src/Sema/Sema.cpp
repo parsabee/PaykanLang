@@ -80,21 +80,31 @@ void Sema::declareFunction(std::string_view name, ast::Type *retTy,
 }
 
 const Sema::FunctionSig *Sema::lookupFunction(std::string_view name) const {
+  // A function named after one of the module's own types (its constructor,
+  // a `static fn`), as the module's code spells it, is the type's.
   auto it = FunctionTable.find(name);
+  if (it == FunctionTable.end())
+    it = FunctionTable.find(functionKey(name));
   return it != FunctionTable.end() ? &it->second : nullptr;
 }
 
-bool Sema::checkDeclNameAvailable(const std::string &name,
+bool Sema::checkDeclNameAvailable(const std::string &declared,
                                   ast::SourceLocation loc, DeclKind kind) {
+  // A type of the module's own by the name the module writes, which is the
+  // one a builtin, a trait or a template would take; the module's own
+  // types are found by it too (ASTContext::ownTypeName).
+  const std::string name =
+      isOwnTypeName(declared) ? shortTypeName(declared) : declared;
   // A builtin type's name (`int`, `u8`, `void`, ...; the parser resolves
   // them before any declaration is seen) is nobody's to declare.
   if (ast::BuiltinType::Kind builtin; ast::builtinKindOfName(name, builtin)) {
     error(loc, "'" + name + "' is a builtin type and cannot be redeclared");
     return false;
   }
-  // Type names are global across an import graph (docs/language/
-  // 15-modules.md): a declaration named like a class, struct or enum an
-  // import reached conflicts with it, whatever it declares.
+  // A type an import reached is named by its module (canonicalTypeName),
+  // but an instantiation of a generic type by its template's short name
+  // (#428): a declaration named like one conflicts with it, whatever it
+  // declares (`Result<int, int>`, an instance of a generic function).
   const bool imported = ImportedTypeOrigins.count(name) != 0;
   const auto importConflict = [&] {
     const char *what = "function";
@@ -215,6 +225,13 @@ void Sema::error(ast::SourceLocation loc, const std::string &msg) {
     std::string key = Diags.getSourceName() + '\0' +
                       std::to_string(loc.getLineStart()) + ":" +
                       std::to_string(loc.getColumnStart()) + ":" + shown;
+    // (Each part of a requirement a block resolves is a place of its own.)
+    if (ResolvingRequirement)
+      key.append(1, '\0')
+          .append(std::to_string(ResolvingRequirement->PartLoc.getLineStart()))
+          .append(1, ':')
+          .append(
+              std::to_string(ResolvingRequirement->PartLoc.getColumnStart()));
     for (const InstantiationFrame &f : InstantiationStack)
       key.append(1, '\0')
           .append(f.Name)
@@ -232,15 +249,28 @@ void Sema::error(ast::SourceLocation loc, const std::string &msg) {
   // (clones keep their locations); say which instantiation was being checked
   // and where it was requested, innermost first, like a C++ compiler.  A
   // request in another module's template is shown in that module's file.
-  if (InstantiationStack.empty())
+  // An error in a requirement resolved for a block is the block's: say which
+  // part of which requirement, where it is written, in its place among them.
+  const BlockRequirement *req =
+      ResolvingRequirement &&
+              ResolvingRequirement->Depth <= InstantiationStack.size()
+          ? ResolvingRequirement
+          : nullptr;
+  if (InstantiationStack.empty() && !req)
     return;
   const std::string file = Diags.getSourceName();
   const std::vector<std::string> *lines = Diags.getSourceLines();
-  for (auto it = InstantiationStack.rbegin(); it != InstantiationStack.rend();
-       ++it) {
-    Diags.setSourceInfo(it->File, it->Lines);
-    Diags.note(it->RequestLoc, "in instantiation of '" + displayName(it->Name) +
-                                   "' requested here");
+  for (size_t i = InstantiationStack.size();; --i) {
+    if (req && i == req->Depth) {
+      Diags.setSourceInfo(req->File, req->Lines);
+      Diags.note(req->PartLoc, "in " + displayName(req->Part));
+    }
+    if (i == 0)
+      break;
+    const InstantiationFrame &f = InstantiationStack[i - 1];
+    Diags.setSourceInfo(f.File, f.Lines);
+    Diags.note(f.RequestLoc, "in instantiation of '" + displayName(f.Name) +
+                                 "' requested here");
   }
   Diags.setSourceInfo(file, lines);
 }
@@ -1310,17 +1340,6 @@ ast::Type *Sema::resolveClassNameAnnotation(ast::ClassType *ct,
   }
   if (isImportClashUse(ct->getName()))
     return nullptr;
-  // A private type of an imported module, spelled bare: it is that
-  // module's own (a qualified spelling is reported below).
-  if (names::isModulePrivateName(ct->getName()) &&
-      ct->getName().find(names::kQualSep) == std::string::npos &&
-      ct->getName().find('<') == std::string::npos) // not an instantiation
-    if (auto o = ImportedTypeOrigins.find(ct->getName());
-        o != ImportedTypeOrigins.end()) {
-      error(loc,
-            "'" + ct->getName() + "' is private to module '" + o->second + "'");
-      return nullptr;
-    }
   // The parser emits a ClassType stub for any unknown type name; it may in
   // fact be an enum or a struct, which are resolved here before falling
   // back to classes.
@@ -3778,7 +3797,7 @@ Sema::ExprChecker::checkCallAfterArgs(ast::CallExpr *node, ast::Type *expected,
   // A call by the name of a rejected declaration, or to the constructor of
   // an erroneous class, was already reported at the declaration.  (A builtin
   // keeps its name, and its calls are checked as usual.)
-  if (S.ErroneousNames.count(node->getCalleeName()) &&
+  if (S.ErroneousNames.count(S.functionKey(node->getCalleeName())) &&
       !(sig && sig->IsBuiltin)) {
     ++S.SuppressedFollowOns;
     return sig ? sig->ReturnType : nullptr;
@@ -3818,7 +3837,7 @@ Sema::ExprChecker::checkCallAfterArgs(ast::CallExpr *node, ast::Type *expected,
         (sep == std::string::npos ||
          !S.isFailedImportUse(callee.substr(0, sep))))
       S.error(node->getLocation(),
-              "call to undeclared function '" + displayName(callee) + "'");
+              "call to undeclared function '" + S.displayName(callee) + "'");
     return nullptr;
   }
 
@@ -3847,10 +3866,10 @@ Sema::ExprChecker::checkCallAfterArgs(ast::CallExpr *node, ast::Type *expected,
   }
 
   if (argTypes.size() != sig->ParamTypes.size()) {
-    std::string msg = "function '" + displayName(node->getCalleeName()) +
+    std::string msg = "function '" + S.displayName(node->getCalleeName()) +
                       "' expects " + std::to_string(sig->ParamTypes.size()) +
                       " argument(s), got " + std::to_string(argTypes.size());
-    if (auto d = S.DefaultInits.find(node->getCalleeName());
+    if (auto d = S.DefaultInits.find(S.functionKey(node->getCalleeName()));
         d != S.DefaultInits.end()) {
       msg += " (it has no '";
       msg += names::kMethodInit;
@@ -3878,7 +3897,7 @@ Sema::ExprChecker::checkCallAfterArgs(ast::CallExpr *node, ast::Type *expected,
                                      argTypes[i])) {
       S.error(argExpr->getLocation(),
               "argument " + std::to_string(i + 1) + " of '" +
-                  displayName(node->getCalleeName()) + "' has type '" +
+                  S.displayName(node->getCalleeName()) + "' has type '" +
                   typeName(argTypes[i]) + "', expected '" +
                   typeName(sig->ParamTypes[i]) + "'" +
                   sliceArgNote(sig->ParamTypes[i], argTypes[i]));
@@ -3888,7 +3907,7 @@ Sema::ExprChecker::checkCallAfterArgs(ast::CallExpr *node, ast::Type *expected,
   // (the concurrency prototype's send check).
   if (sig->Async && !S.checkSendArgs(node, *sig))
     return nullptr;
-  const std::string callee = displayName(node->getCalleeName());
+  const std::string callee = S.displayName(node->getCalleeName());
   // A by-value parameter is an owning slot (the prototype): what flows
   // into it converts and, under the copy rule, moves.  A builtin borrows;
   // an imported function of Paykan code does not.
@@ -4204,7 +4223,7 @@ ast::Type *Sema::ExprChecker::checkMethodCall(ast::MethodCallExpr *node) {
         : lt == std::string::npos
             ? "it is not declared Cloneable and has no 'clone'"
             : "its generic class '" +
-                  Sema::displayName(ct->getName().substr(0, lt)) +
+                  S.displayName(ct->getName().substr(0, lt)) +
                   "' is not declared Cloneable";
     S.error(node->getLocation(),
             !unmet.empty()
@@ -5365,6 +5384,12 @@ SemaContext Sema::run(ast::TranslationUnit *tu) {
     FailedModules = &localFailedModules;
   if (!ImportDepth)
     ImportDepth = &localImportDepth;
+  // A module's own types are named by its hidden qualifier (OwnTypeQualifier).
+  if (OpenWorld && !ModuleName.empty()) {
+    OwnTypeQualifier = hiddenQualifier(ModuleName);
+    Ctx.setOwnTypeQualifier(OwnTypeQualifier);
+  }
+
   claimImportQualifiers(tu->getImports());
   for (auto *imp : tu->getImports())
     processImport(imp);
@@ -5762,7 +5787,46 @@ ast::Type *Sema::checkConversion(ast::CallExpr *node,
 
 // -- Top-level
 
+void Sema::qualifyOwnTypes(ast::TranslationUnit *tu) {
+  if (OwnTypeQualifier.empty())
+    return;
+  StringSet &own = OwnTypeNames;
+  auto rename = [&](auto *decl) {
+    own.insert(decl->getName());
+    decl->setName(Ctx.intern(canonicalTypeName(decl->getName())));
+  };
+  for (auto *cd : tu->getClassDecls())
+    rename(cd);
+  for (auto *sd : tu->getStructDecls())
+    rename(sd);
+  for (auto *ed : tu->getEnumDecls())
+    rename(ed);
+  for (auto *cd : tu->getClassDecls())
+    if (own.count(cd->getSuperClassName()))
+      cd->setSuperClassName(
+          Ctx.intern(canonicalTypeName(cd->getSuperClassName())));
+  for (auto *cd : tu->getGenericClassDecls())
+    if (own.count(cd->getSuperClassName()))
+      cd->setSuperClassName(
+          Ctx.intern(canonicalTypeName(cd->getSuperClassName())));
+  // A block that gives the type parameters names one of them too, unless a
+  // generic type has the name (`impl A<T>` for a class `A` is reported as
+  // one that is not generic, as in a program).
+  StringSet generic;
+  for (auto *cd : tu->getGenericClassDecls())
+    generic.insert(cd->getName());
+  for (auto *sd : tu->getGenericStructDecls())
+    generic.insert(sd->getName());
+  for (auto *ed : tu->getGenericEnumDecls())
+    generic.insert(ed->getName());
+  for (auto *im : tu->getImplDecls())
+    if (own.count(im->getTypeName()) &&
+        (im->getTypeParams().empty() || !generic.count(im->getTypeName())))
+      im->setTypeName(Ctx.intern(canonicalTypeName(im->getTypeName())));
+}
+
 bool Sema::visitTranslationUnit(ast::TranslationUnit *node) {
+  qualifyOwnTypes(node);
   // The module's functions by name, before any binder is checked.
   for (const auto *decls :
        {&node->getFuncDecls(), &node->getGenericFuncDecls()})
@@ -6047,7 +6111,7 @@ bool Sema::visitEnumDecl(ast::EnumDecl *node) {
     // (populateStructs): its fields resolve, and are held in place, as a
     // struct's are.  It has no constructor: `E::V(1)` makes the enum.
     const std::string &name =
-        Ctx.intern(node->getName() + names::kQualSep + variant);
+        Ctx.intern(names::variantStructName(node->getName(), variant));
     auto *sd =
         Ctx.make<ast::StructDecl>(fields.front()->getLocation(), name, fields);
     auto *st = Ctx.registerStructType(name, sd->getLocation());
@@ -6870,6 +6934,10 @@ bool detail::matchIsExhaustive(ast::MatchStmt *ms) {
   unsigned variantArms = 0;               // enum-subject variant arms
   bool trueArm = false, falseArm = false; // bool-subject literal coverage
   bool noneArm = false, innerArm = false; // optional-subject coverage
+  // A class subject: an arm naming its class (or a superclass) matches every
+  // object it holds (#471).
+  auto *subjCt = ast::dyn_cast<ast::ClassType>(subjTy); // null-safe
+  bool classArm = false;
   for (ast::MatchArm *arm : ms->getArms()) {
     if (arm->isWildcard()) {
       hasWildcard = true;
@@ -6878,6 +6946,9 @@ bool detail::matchIsExhaustive(ast::MatchStmt *ms) {
       // For `T?` the arm naming T itself matches every non-None value.
       if (optTy && arm->getArmType() == optTy->getInnerType())
         innerArm = true;
+      if (auto *armCt = ast::dyn_cast<ast::ClassType>(arm->getArmType());
+          subjCt && armCt && subjCt->isSubtypeOf(armCt))
+        classArm = true;
     } else if (ast::isa<ast::NoneLiteral>(arm->getLiteralPattern())) {
       noneArm = true;
     } else if (auto *bl =
@@ -6891,7 +6962,8 @@ bool detail::matchIsExhaustive(ast::MatchStmt *ms) {
   if (hasWildcard)
     return true;
   // A `match` on a result handles every case (Sema reports one that does
-  // not); one on a set value, every member, or the arms above a `_`.
+  // not); one on a set value, every member, or the arms above a `_`.  An
+  // arm naming a superclass of members takes them (#471).
   if (subjTy && ast::isa<ast::FallibleType>(subjTy))
     return true;
   if (auto *st = subjTy ? ast::dyn_cast<ast::ErrorSetType>(subjTy) : nullptr) {
@@ -6903,6 +6975,11 @@ bool detail::matchIsExhaustive(ast::MatchStmt *ms) {
                                             : nullptr)
           for (ast::Type *m : named->getMembers())
             std::erase(left, m);
+        else if (auto *armCt = ast::dyn_cast<ast::ClassType>(arm->getArmType()))
+          std::erase_if(left, [&](ast::Type *m) {
+            auto *mc = ast::dyn_cast<ast::ClassType>(m);
+            return mc && mc->isSubtypeOf(armCt);
+          });
         else
           std::erase(left, arm->getArmType());
       }
@@ -6910,13 +6987,16 @@ bool detail::matchIsExhaustive(ast::MatchStmt *ms) {
   }
   // A wildcard-less match is exhaustive iff its arms cover the whole value
   // domain of the subject: every variant of an enum subject, both True and
-  // False literals for a bool subject, or — for an optional subject — the
-  // `None` case plus the wrapped type itself (a strict subclass arm only
-  // covers its exact runtime type).  Sema has already validated the arms
+  // False literals for a bool subject, the subject's class for a class
+  // subject, or — for an optional subject — the `None` case plus the
+  // wrapped type itself (a strict subclass arm covers only the objects of
+  // its class and its subclasses).  Sema has already validated the arms
   // (these analyses run only after the body type-checks cleanly), so each
   // variant arm names a distinct, valid variant — counting them suffices.
   if (!subjTy)
     return false;
+  if (classArm)
+    return true;
   if (optTy)
     return noneArm && innerArm;
   if (auto *et = ast::dyn_cast<ast::EnumType>(subjTy))
@@ -7402,7 +7482,7 @@ bool Sema::inferResults(const std::vector<ast::FuncDecl *> &fns) {
 }
 
 bool Sema::inferResultOf(const std::string &name, ast::SourceLocation loc) {
-  auto it = InferredFunctions.find(name);
+  auto it = InferredFunctions.find(functionKey(name));
   if (it == InferredFunctions.end())
     return true;
   InferredFunction &fn = it->second;
@@ -8420,16 +8500,11 @@ bool Sema::visitMatchStmt(ast::MatchStmt *node) {
     return false;
   }
 
-  // Helper: return true if `sub` is a subclass of (or equal to) `super`.
-  auto isSubclassOf = [](ast::ClassType *sub, ast::ClassType *super) -> bool {
-    for (auto *c = sub; c; c = c->getSuperClass())
-      if (c == super)
-        return true;
-    return false;
-  };
-
   bool ok = true;
   bool seenWildcard = false;
+  // The classes the arms above name: an arm matches an object of its class
+  // or of a subclass of it, and the first arm that matches is taken (#471).
+  std::vector<ast::ClassType *> taken;
 
   for (ast::MatchArm *arm : node->getArms()) {
     if (seenWildcard) {
@@ -8484,25 +8559,31 @@ bool Sema::visitMatchStmt(ast::MatchStmt *node) {
         //    (Matching Obj against Obj arms is always allowed since every class
         //    descends from Obj; the subjectCt == Ctx.getObjTy() case passes
         //    trivially because every armCt IS a subclass of Obj.)
-        if (!isSubclassOf(armCt, subjectCt)) {
+        auto above =
+            std::find_if(taken.begin(), taken.end(), [&](ast::ClassType *t) {
+              return armCt->isSubtypeOf(t);
+            });
+        if (!armCt->isSubtypeOf(subjectCt)) {
           error(arm->getLocation(), "type '" + typeName(armCt) +
                                         "' is not a subclass of '" +
                                         subjectCt->getName() + "'");
           ok = false;
-        } else if (armCt->isAbstract()) {
-          // An arm is an exact-class test, and an object is of an abstract
-          // class only while it is being constructed (its `__init__` has
-          // assigned its fields, its subclass's has not), which no arm can
-          // rely on.
-          reportAbstractArm(arm, armCt);
+        } else if (above != taken.end()) {
+          // Every object of the class is one of a class an arm above
+          // names, which takes it.
+          error(arm->getLocation(), "unreachable arm: the '" +
+                                        typeName(*above) +
+                                        "' arm above already matches it");
           ok = false;
         } else if (!checkNotMutex(node->getSubject(), arm->getLocation())) {
-          // The exact-class test reads a cell's contents, which a `lock`
-          // block reaches (#368: it tested the cell).  The binding's uses
-          // in the body follow from it.
+          // The class test reads a cell's contents, which a `lock` block
+          // reaches (#368: it tested the cell).  The binding's uses in the
+          // body follow from it.
           ok = false;
           armCt = nullptr;
         }
+        if (armCt && armCt->isSubtypeOf(subjectCt))
+          taken.push_back(armCt);
         // A qualifier a type argument gave an arm without a binding tests
         // nothing; one written must be the subject's form (#368).
         if (armCt && !arm->hasBinding() && !written.FromArgument &&
@@ -8542,28 +8623,20 @@ bool Sema::visitMatchStmt(ast::MatchStmt *node) {
   return ok;
 }
 
-void Sema::reportAbstractArm(const ast::MatchArm *arm,
-                             const ast::ClassType *armCt) {
-  error(arm->getLocation(),
-        "a 'match' arm cannot name abstract class '" +
-            displayName(armCt->getName()) +
-            "': an object is of it only while it is being constructed");
-}
-
 // Optional-mode match: the subject is `T?`.
 //
 //   match maybe {
+//     s: Sub { … }   // present and of class Sub or a subclass of it
 //     n: T   { … }   // present: n is the unwrapped T (any runtime subtype)
-//     s: Sub { … }   // present AND exactly of class Sub (a strict subclass)
 //     None   { … }   // absent
 //     _      { … }   // anything not matched above
 //   }
 //
 // The arm naming the wrapped type T is the "present" pattern: it matches
-// every non-None value regardless of runtime subtype (unlike class mode,
-// where a type arm is an exact-type test) — that is what makes it an
-// unwrap.  A strict-subclass arm keeps class-mode exact-type semantics.  The
-// match is exhaustive with `_`, or with both a `None` arm and a T arm.
+// every non-None value, as a class arm matches every object of its class
+// (#471) — that is what makes it an unwrap.  A strict-subclass arm tests
+// the present value as a class-mode arm does.  The match is exhaustive with
+// `_`, or with both a `None` arm and a T arm.
 bool Sema::checkOptionalMatch(ast::MatchStmt *node,
                               ast::OptionalType *subjectTy) {
   ast::Type *inner = subjectTy->getInnerType();
@@ -8572,6 +8645,8 @@ bool Sema::checkOptionalMatch(ast::MatchStmt *node,
 
   bool ok = true;
   bool seenWildcard = false, seenNone = false, seenInner = false;
+  // The strict subclasses the arms above name (#471).
+  std::vector<ast::ClassType *> taken;
 
   for (ast::MatchArm *arm : node->getArms()) {
     if (seenWildcard) {
@@ -8634,10 +8709,17 @@ bool Sema::checkOptionalMatch(ast::MatchStmt *node,
                     "' (the match subject has type '" + subjName + "')");
           ok = false;
         } else {
-          // The arm naming T unwraps any present value, so T may be
-          // abstract; a strict subclass's arm is an exact-class test.
-          if (armCt != innerCt && armCt->isAbstract()) {
-            reportAbstractArm(arm, armCt);
+          // The arm naming T unwraps any present value; a strict subclass's
+          // arm is a class test, which an arm above for a class it is one
+          // of has taken.
+          auto above =
+              std::find_if(taken.begin(), taken.end(), [&](ast::ClassType *t) {
+                return armCt->isSubtypeOf(t);
+              });
+          if (armCt != innerCt && above != taken.end()) {
+            error(arm->getLocation(), "unreachable arm: the '" +
+                                          typeName(*above) +
+                                          "' arm above already matches it");
             ok = false;
             bindTy = armCt;
           } else if (armCt != innerCt &&
@@ -8648,6 +8730,8 @@ bool Sema::checkOptionalMatch(ast::MatchStmt *node,
           } else {
             bindTy = armCt;
           }
+          if (armCt != innerCt)
+            taken.push_back(armCt);
         }
       } else if (ast::isa<ast::BuiltinType>(inner) ||
                  ast::isa<ast::FunctionType>(inner) ||
