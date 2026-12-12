@@ -2882,3 +2882,48 @@ fn main() -> int {
             "value 2\nerror from make\nvalue 3\nerror from make\n"
             "error first\nerror from a tuple\nvalue 1\n");
 }
+
+TEST(ErrorResultCodeGen, AQualifierOverAResultIsItsValues) {
+  // A `shared` result given to a generic function, inferred or written
+  // (`id<T>` with T = `shared K ! A | B`), an array of them returned and a
+  // variable's lone `shared`: the arms read the object the caller holds,
+  // and a `shared mutable` one is written through.  Each object dies once.
+  EXPECT_EQ(run(R"pkn(class K { v: int; }
+fn r(s: shared K, fail: bool) -> shared K ! A | B {
+  if fail { raise B(); }
+  return s;
+}
+fn rm(s: shared mutable K) -> shared mutable K ! A { return s; }
+fn id<T>(x: T) -> T { return x; }
+fn many(s: shared K) -> (shared K ! A | B)[2] {
+  return [r(s, False), r(s, True)];
+}
+fn show(x: shared K ! A | B) {
+  match x {
+    k: K { io::println("value " + Str(k.v)); }
+    e: _ { io::println("error " + e.message()); }
+  }
+}
+fn main() -> int {
+  let s: shared K = K(1);
+  show(id(r(s, False)));
+  show(id<shared K ! A | B>(r(s, True)));
+  let w: shared mutable K = K(2);
+  match id(rm(w)) {
+    k: K { k.v = 3; }
+    ! e: A { }
+  }
+  let y: shared = r(s, False);
+  show(move y);
+  let a = many(s);
+  match a[1] {
+    k: K { }
+    e: _ { io::println("element " + e.message()); }
+  }
+  io::println(Str(s.v) + " " + Str(w.v));
+  return 0;
+}
+)pkn",
+                "AQualifierOverAResultIsItsValues"),
+            "value 1\nerror B\nvalue 1\nelement B\n1 3\n");
+}

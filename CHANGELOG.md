@@ -997,6 +997,22 @@ samples/concurrency/README.md.
   derived from 'C1') (of class 'C1', derived from 'C0')`), and a field of the class itself
   before any derived class's. Each error of a result sent (`int ! A | B`), and each member
   of a set value left by a `match`, is checked the same way, as its class.
+- An importer dropped the qualifier of a result's value in another module's types: a
+  function's `-> shared Node ! err::Status` (or `! err::Status | Gone`), a field, a tuple's
+  element, a function type's result or parameter, a method's result and an instance's
+  `T ! E` with `T` = `shared Node` came back as a unique `Node ! Status`, from source, the
+  cache and a prebuilt `.pkm` alike. The arm could be moved into `mutable`, written and
+  sent to a task while the object's other references held it `shared`, and a
+  `mutex Node ! E`'s arm was read as a plain object; an override or an argument that
+  dropped the `shared` was taken, and one that kept it refused. The importer now sees the
+  type as the module wrote it, as it is with the module in the same file (#490).
+- A qualifier over a result as a whole was refused, though `shared Node ! E` is taken:
+  `id(r(s))` with `fn id<T>(x: T) -> T` and an `r` returning `shared Node ! E`,
+  `id<shared Node ! E>(...)`, `cl::List<shared Node ! E>`, a function returning
+  `(shared Node ! E)[2]` and `x: shared = r(s)` gave `'shared' qualifies a reference;
+  'Node ! E' is a value`. A qualifier over a result is its value's, as when it is written
+  before the value, so it is taken where the value takes it, and the arms keep its form
+  (`'shared' qualifies a reference; 'int' is a value` for `shared int ! E`) (#490).
 - A `match` on a result in a generic function whose type-parameter arm is given an
   optional (`v: T` with `T` = `Str?`, on a `T ! E`) was rejected: `'Str' is not an error of
   'Str? ! Status'`. The arm takes the success whole, `Str?`, as a type-parameter arm does

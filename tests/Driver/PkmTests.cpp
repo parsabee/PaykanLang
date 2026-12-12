@@ -7126,3 +7126,206 @@ TEST(Pkm, TraitListsReachAnImporter) {
   EXPECT_TRUE(contains(bad.out, claim)) << bad.out;
   fs::remove_all(dir);
 }
+
+// A module's `-> shared Node ! err::Status` reaches an importer as that,
+// from source, the cache and a prebuilt file: its arm is a `shared Node`,
+// which no `mutable` variable takes (so no task writes the object the
+// caller holds `shared`), and which the importer may keep as `shared` and
+// write through a `shared mutable` one.  The same holds for a `shared
+// mutable` and a `shared Node?` result, a tuple's element, a function
+// type's result, a field, a result with several errors and the importer's
+// generic function given one (`id<T>` with T = `shared Node ! E`).  Each
+// route checks the refusals before it runs the passing program, which is
+// what writes the cache.
+TEST(Pkm, AnImportedResultKeepsItsValuesQualifier) {
+  REQUIRE_BACKEND();
+  const fs::path dir = fs::temp_directory_path() /
+                       ("pkm_result_qualifier_" + std::to_string(getpid()));
+  fs::remove_all(dir);
+  writeFile(dir / "lib/m.pkn",
+            "import ::error as err;\n"
+            "class Node {\n  id: int;\n}\n"
+            "class Gone is Raisable;\n"
+            "impl Gone {\n"
+            "  view fn message() -> Str { return \"gone\"; }\n}\n"
+            "class Holder {\n  f: shared Node ! err::Status;\n}\n"
+            "fn same(s: shared Node) -> shared Node ! err::Status {\n"
+            "  return s;\n}\n"
+            "fn both(s: shared mutable Node) -> shared mutable Node ! "
+            "err::Status {\n  return s;\n}\n"
+            "fn maybe(s: shared Node) -> shared Node? ! err::Status {\n"
+            "  return s;\n}\n"
+            "fn pair(s: shared Node) -> (int, shared Node ! err::Status) {\n"
+            "  return (1, same(s));\n}\n"
+            "fn fun() -> (shared Node) -> shared Node ! err::Status {\n"
+            "  return same;\n}\n"
+            "fn several(s: shared mutable Node) -> shared mutable Node ! "
+            "err::Status | Gone {\n  return s;\n}\n");
+  writeFile(dir / "uses.pkn", "import ::io;\n"
+                              "import ::error as err;\n"
+                              "import lib::m;\n"
+                              "fn main() -> int {\n"
+                              "  let s: shared m::Node = m::Node(1);\n"
+                              "  match m::same(s) {\n"
+                              "    v: m::Node {\n"
+                              "      let t: shared m::Node = v;\n"
+                              "      io::println(Str(t.id + v.id));\n"
+                              "    }\n"
+                              "    ! e: err::Status { }\n"
+                              "  }\n"
+                              "  let w: shared mutable m::Node = m::Node(2);\n"
+                              "  match m::both(w) {\n"
+                              "    v: m::Node { v.id = 40; }\n"
+                              "    ! e: err::Status { }\n"
+                              "  }\n"
+                              "  match m::several(w) {\n"
+                              "    v: m::Node { v.id += 2; }\n"
+                              "    e: _ { }\n"
+                              "  }\n"
+                              "  match id(m::several(w)) {\n"
+                              "    v: m::Node { v.id += 1; }\n"
+                              "    e: _ { }\n"
+                              "  }\n"
+                              "  match id(m::same(s)) {\n"
+                              "    v: m::Node { io::println(Str(v.id)); }\n"
+                              "    ! e: err::Status { }\n"
+                              "  }\n"
+                              "  io::println(Str(s.id) + \" \" + Str(w.id));\n"
+                              "  return 0;\n}\n"
+                              "fn id<T>(x: T) -> T { return x; }\n");
+  writeFile(dir / "main.pkn", "import ::io;\n"
+                              "import ::error as err;\n"
+                              "import lib::m;\n"
+                              "async fn bump(g: mutex m::Node) -> int {\n"
+                              "  lock g as n: inout {\n"
+                              "    n.id += 100;\n"
+                              "  }\n"
+                              "  return 0;\n}\n"
+                              "fn main() -> int {\n"
+                              "  let s: shared m::Node = m::Node(1);\n"
+                              "  match m::same(s) {\n"
+                              "    v: m::Node {\n"
+                              "      w: mutable m::Node = move v;\n"
+                              "      w.id = 9;\n"
+                              "      let g: mutex m::Node = move w;\n"
+                              "      let r = await bump(g);\n"
+                              "    }\n"
+                              "    ! e: err::Status { }\n"
+                              "  }\n"
+                              "  io::println(Str(s.id));\n"
+                              "  return 0;\n}\n");
+  writeFile(dir / "shapes.pkn",
+            "import ::error as err;\n"
+            "import lib::m;\n"
+            "fn main() -> int {\n"
+            "  let s: shared m::Node = m::Node(1);\n"
+            "  let w: shared mutable m::Node = m::Node(2);\n"
+            "  match m::both(w) {\n"
+            "    v: m::Node { let u: mutable m::Node = move v; }\n"
+            "    ! e: err::Status { }\n"
+            "  }\n"
+            "  match m::maybe(s) {\n"
+            "    v: m::Node? { let u: mutable m::Node? = move v; }\n"
+            "    ! e: err::Status { }\n"
+            "  }\n"
+            "  i, x = m::pair(s);\n"
+            "  match move x {\n"
+            "    v: m::Node { let u: mutable m::Node = move v; }\n"
+            "    ! e: err::Status { }\n"
+            "  }\n"
+            "  let g = m::fun();\n"
+            "  match g(s) {\n"
+            "    v: m::Node { let u: mutable m::Node = move v; }\n"
+            "    ! e: err::Status { }\n"
+            "  }\n"
+            "  let o = m::Holder(m::same(s));\n"
+            "  match o.f {\n"
+            "    v: m::Node { let u: m::Node = v; }\n"
+            "    ! e: err::Status { }\n"
+            "  }\n"
+            "  match m::several(w) {\n"
+            "    ! e: err::Status { }\n"
+            "    v: m::Node { let u: mutable m::Node = move v; }\n"
+            "    e: _ { }\n"
+            "  }\n"
+            "  match id(m::same(s)) {\n"
+            "    v: m::Node { let u: mutable m::Node = move v; }\n"
+            "    ! e: err::Status { }\n"
+            "  }\n"
+            "  return 0;\n}\n"
+            "fn id<T>(x: T) -> T { return x; }\n");
+  const std::string shared = "a 'shared' reference is stored only as 'shared'";
+  const std::string toMutable = "in variable 'u', a 'mutable' reference: ";
+  const std::vector<std::string> shapeErrors = {
+      "shapes.pkn:7:18: error: cannot store a 'shared mutable Node' " +
+          toMutable +
+          "a 'shared mutable' reference is stored only as 'shared mutable'",
+      "shapes.pkn:11:19: error: cannot store a 'shared Node?' " + toMutable +
+          shared,
+      "shapes.pkn:16:18: error: cannot store a 'shared Node' " + toMutable +
+          shared,
+      "shapes.pkn:21:18: error: cannot store a 'shared Node' " + toMutable +
+          shared,
+      "shapes.pkn:26:18: error: cannot store a 'shared Node' in variable 'u', "
+      "a unique reference: " +
+          shared,
+      "shapes.pkn:31:18: error: cannot store a 'shared mutable Node' " +
+          toMutable +
+          "a 'shared mutable' reference is stored only as 'shared mutable'",
+      "shapes.pkn:35:18: error: cannot store a 'shared Node' " + toMutable +
+          shared,
+  };
+  auto paykan = [&](const std::string &args) {
+    return run("cd " + dir.string() + " && " + paykanCmd() + " " + args +
+               " 2>&1");
+  };
+  // The refusals, checked only (which writes no cache); gives the issue's
+  // program's verbose output, which names where lib::m came from.
+  auto refuse = [&](const std::string &flags, const std::string &how) {
+    auto r = paykan(flags + " --verbose --check-only main.pkn");
+    EXPECT_NE(r.exitCode, 0) << how;
+    EXPECT_TRUE(
+        contains(r.out, "main.pkn:14:7: error: cannot store a 'shared Node' in "
+                        "variable 'w', a 'mutable' reference: " +
+                            shared))
+        << how << ": " << r.out;
+    auto s = paykan(flags + " --check-only shapes.pkn");
+    EXPECT_NE(s.exitCode, 0) << how;
+    for (const std::string &error : shapeErrors) {
+      EXPECT_TRUE(contains(s.out, error)) << how << ": " << s.out;
+    }
+    return r.out;
+  };
+  auto runs = [&](const std::string &flags, const std::string &how) {
+    auto r = paykan(flags + " uses.pkn");
+    EXPECT_EQ(r.exitCode, 0) << how << ": " << r.out;
+    EXPECT_TRUE(contains(r.out, "2\n1\n1 43\n")) << how << ": " << r.out;
+  };
+  const std::string source = refuse("", "source");
+  EXPECT_TRUE(
+      contains(source, "module lib::m: no cache entry; building from source"))
+      << source;
+  runs("", "source");
+  const std::string cached = refuse("", "cache");
+  EXPECT_TRUE(
+      contains(cached, "module lib::m: cache .paykan_cache/lib/m.pkm usable"))
+      << cached;
+  runs("", "cache");
+  fs::create_directories(dir / "pre/lib");
+  ASSERT_EQ(paykan("--emit-pkm lib/m.pkn -o pre/lib/m.pkm").exitCode, 0);
+  auto dump = paykan("pkm dump pre/lib/m.pkm --section=iface");
+  EXPECT_TRUE(contains(dump.out, "func same(shared $lib::m::Node) -> shared "
+                                 "$lib::m::Node ! $::error::Status"))
+      << dump.out;
+  EXPECT_TRUE(contains(dump.out, "func several(shared mutable $lib::m::Node) "
+                                 "-> shared mutable $lib::m::Node ! "
+                                 "$::error::Status | $lib::m::Gone"))
+      << dump.out;
+  fs::remove_all(dir / "lib");
+  fs::remove_all(dir / ".paykan_cache");
+  const std::string pre = refuse("--module-path=pre", "prebuilt");
+  EXPECT_TRUE(contains(pre, "module lib::m: prebuilt pre/lib/m.pkm usable"))
+      << pre;
+  runs("--module-path=pre", "prebuilt");
+  fs::remove_all(dir);
+}

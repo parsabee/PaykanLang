@@ -3817,6 +3817,70 @@ fn mkb() -> (K ! N) ! B2 { raise B2(1); }
 )pkn"));
 }
 
+TEST(ErrorResult, AQualifierOverAResultIsItsValues) {
+  // `shared K ! E` keeps `shared` in the slot over a result of the plain
+  // `K`, so a qualifier over a result applies where it applies to the
+  // value: a type argument (inferred or written), an array's element in a
+  // function's result and a variable's lone qualifier are taken, and the
+  // instance's arms keep the value's form.
+  const char *decls = R"pkn(class K { v: int; }
+fn r(s: shared K) -> shared K ! A | B { return s; }
+fn r1(s: shared K) -> shared K ! A { return s; }
+fn rm(s: shared mutable K) -> shared mutable K ! B { return s; }
+fn id<T>(x: T) -> T { return x; }
+fn n(i: int) -> int ! A { return i; }
+fn many(s: shared K) -> (shared K ! A | B)[2] { return [r(s), r(s)]; }
+)pkn";
+  expectOk(check(std::string(decls) + R"pkn(fn main() -> int {
+  let s: shared K = K(1);
+  match id(r(s)) {
+    x: K { let t: shared K = x; }
+    e: _ { }
+  }
+  match id<shared K ! A>(r1(s)) {
+    x: K { }
+    ! e: A { }
+  }
+  let w: shared mutable K = K(2);
+  match id(rm(w)) {
+    x: K { x.v = 3; }
+    ! e: B { }
+  }
+  let y: shared = r(s);
+  let a = many(s);
+  match a[1] {
+    x: K { }
+    e: _ { }
+  }
+  return w.v;
+}
+)pkn"));
+  // The value's form stays in the instance; a qualifier its value does not
+  // take is refused as it is there.
+  expectErrors(check(std::string(decls) + R"pkn(fn main() -> int {
+  let s: shared K = K(1);
+  match id(r(s)) {
+    x: K { let u: mutable K = move x; }
+    e: _ { }
+  }
+  match id<shared K ! A>(r1(s)) {
+    x: K { x.v = 2; }
+    ! e: A { }
+  }
+  match id<shared int ! A>(n(1)) {
+    x: int { }
+    ! e: A { }
+  }
+  return 0;
+}
+)pkn"),
+               {"cannot store a 'shared K' in variable 'u', a 'mutable' "
+                "reference: a 'shared' reference is stored only as 'shared'",
+                "'x' is immutable (a 'shared K'; write 'shared mutable K' to "
+                "change it); cannot assign to its field 'v'",
+                "'shared' qualifies a reference; 'int' is a value"});
+}
+
 TEST(ErrorResult, AnInoutErrorArmOnAnElementOfSharedResults) {
   // An element's `shared` is its success's form: an error arm changes the
   // error, which takes no qualifier, as on a local or a field; the success

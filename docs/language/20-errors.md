@@ -582,7 +582,7 @@ What a result can do is what such an enum can do:
 | Showable | no: `io::println(r)` is `'int ! E' does not implement trait 'Showable', which 'io::println' requires of 'T'`. `try io::println(parse(s))` prints the value |
 | `==`, `!=` | with a result of the same type: equal when both hold the success and the values are equal, or the same error and the errors are equal ([Comparing results](#comparing-results)) |
 | `<`, `<=`, `>`, `>=` | no: `operator '<' is not defined for types 'int ! E' and 'int ! E' (a result has no order, ...)` |
-| a qualifier | none of its own (`'shared' qualifies a reference; 'int ! E' is a value`); the success may have one |
+| a qualifier | none of its own: a qualifier over a result is its success's (`shared Node ! E` holds a `shared Node`, and so does `T` with `T` = `shared Node ! E`), and one the success does not take is refused (`'shared' qualifies a reference; 'int' is a value`) |
 
 An error set value has `message()`, the message of the error it holds.
 
