@@ -8,6 +8,26 @@ fn show(l: view collections::LinkedList<Str>) -> Str {
   return collections::listToString(l.toList()) + " len=" + Str(l.len());
 }
 
+// An element whose `__deinit__` looks at the list it is in: `clear` empties
+// the list before its elements go, so each finds it empty.
+class ListHolder {
+  items: collections::LinkedList<Watcher>;
+}
+
+class Watcher {
+  h: shared mutable ListHolder;
+  id: int;
+
+  fn __deinit__() {
+    if self.h.items.isEmpty() {
+      io::println("watcher " + Str(self.id) + " sees an empty list");
+    } else {
+      io::println("watcher " + Str(self.id) + " sees "
+          + Str(self.h.items.front().id) + " first");
+    }
+  }
+}
+
 fn main() -> int {
   l: mutable = collections::LinkedList<Str>();
   io::println(show(l) + " " + Str(l.isEmpty()));
@@ -75,5 +95,10 @@ fn main() -> int {
   s.push(9);
   s.clear();
   io::println(Str(q.len() + s.len()));
+  let watched: shared mutable = ListHolder(collections::LinkedList<Watcher>());
+  watched.items.pushBack(Watcher(watched, 1));
+  watched.items.pushBack(Watcher(watched, 2));
+  watched.items.clear();
+  io::println("cleared " + Str(watched.items.len()));
   return 0;
 }

@@ -524,6 +524,9 @@ Things to know about `__deinit__`:
   call a `shared fn` on it. It can read and change the fields, call the object's other
   methods, and lend `self` to a `view` or `inout` parameter (`registry.note(self)`).
 - What it drops is destroyed where it is dropped, as in any function.
+- An assignment stores its new value before it lets go of the one it replaces. A
+  `__deinit__` that runs as the old value goes and reaches the place through another
+  reference (`self.h.r`) finds the new value there, and a value it stores there stays.
 - It has no `await` in it, and it is never called by name (`c.__deinit__()` is an error).
 - It waits for nothing. An object may be let go of inside a `lock` block, and its
   `__deinit__` runs there, so it takes no lock, runs no `parallel for`, and calls only
@@ -1279,6 +1282,16 @@ A `__deinit__` is the program's code, and runs as any of it does: the object can
 (to a `view` parameter, and to `==` and `io::println` where the rule below lets its `equals`
 and `toString` run), and an object the code drops is
 destroyed where it is dropped, not once the object being destroyed is done.
+
+An assignment lets go of the value it replaces after the new one is in its place: in an
+object's field, in what an `inout` parameter, an `inout` local, an `inout` result or a
+struct method's `self` names, in an element of a slice and in an `inout` arm's write-back,
+for a reference and for a value held in memory (a buffer, a struct, a tuple, an array, an
+optional, a result, a function value) alike. So a `__deinit__` that the old value's end
+runs, and that reads or assigns the place through another reference to what holds it,
+finds the new value there, and what it assigns stays: `h.r = None` lets go of the object
+`h.r` held once `h.r` is None, and a `__deinit__` of that object that writes `self.h.r =
+Res(self.h, 2)` leaves the new object in `h.r`.
 
 It runs wherever the object's last reference goes, inside a `lock` block too, by no call
 the block writes. So a `__deinit__` is held to a block's rule

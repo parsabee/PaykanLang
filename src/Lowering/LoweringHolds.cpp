@@ -1956,6 +1956,76 @@ const ModuleLowering::Effect &ModuleLowering::deinitEffect(ast::Type *ty,
   return DeinitEffects[key] = std::move(e);
 }
 
+bool ModuleLowering::mayRunDeinit(ast::Type *ty) {
+  if (auto it = MayRunDeinit.find(ty); it != MayRunDeinit.end())
+    return it->second;
+  // deinitEffect's walk, for an object of any class derived from the one a
+  // slot names, stopped at the first `__deinit__` it finds.
+  bool runs = false;
+  std::unordered_set<const ast::Type *> seen;
+  std::vector<ast::Type *> work = {ty};
+  while (!work.empty() && !runs) {
+    ast::Type *t = slotType(work.back());
+    work.pop_back();
+    if (!t) {
+      runs = true;
+      break;
+    }
+    if (!seen.insert(t).second || ast::isa<ast::BuiltinType>(t))
+      continue;
+    if (auto *et = ast::dyn_cast<ast::EnumType>(t)) {
+      for (size_t i = 0; i < et->getNumVariants(); ++i)
+        if (ast::StructType *p = et->getPayload(i))
+          work.push_back(p);
+    } else if (auto *st = ast::dyn_cast<ast::StructType>(t)) {
+      runs = st->getDeinitMethod() != nullptr;
+      for (size_t i = 0; i < st->getNumFields(); ++i) {
+        ast::Type *elem = bufferElementOf(st, st->getFieldName(i));
+        work.push_back(elem ? elem : st->getElementType(i));
+      }
+    } else if (auto *tt = ast::dyn_cast<ast::TupleType>(t)) {
+      work.insert(work.end(), tt->getElementTypes().begin(),
+                  tt->getElementTypes().end());
+    } else if (auto *ft = ast::dyn_cast<ast::FixedArrayType>(t)) {
+      work.push_back(ft->getElementType());
+    } else if (auto *rt = ast::dyn_cast<ast::FallibleType>(t);
+               rt && rt->getParamMembers().empty()) {
+      // A result holds its success or one of its errors.
+      work.push_back(rt->getSuccessType());
+      work.insert(work.end(), rt->getErrorTypes().begin(),
+                  rt->getErrorTypes().end());
+    } else if (auto *set = ast::dyn_cast<ast::ErrorSetType>(t)) {
+      // A set value holds one of its members.
+      work.insert(work.end(), set->getMembers().begin(),
+                  set->getMembers().end());
+    } else if (auto *ct = ast::dyn_cast<ast::ClassType>(t)) {
+      if (ct->isBuiltin() && ct->getName() == names::kString)
+        continue;
+      if (!isExactClass(ct) && !isClosedClass(ct)) {
+        runs = true; // a class derived from it elsewhere may declare one
+        break;
+      }
+      std::vector<ast::ClassType *> classes = {ct};
+      if (auto sub = Subclasses.find(ct); sub != Subclasses.end())
+        classes.insert(classes.end(), sub->second.begin(), sub->second.end());
+      for (ast::ClassType *k : classes)
+        for (ast::ClassType *c = k; c && !c->isBuiltin();
+             c = c->getSuperClass()) {
+          runs = runs || c->getDeinitMethod() != nullptr;
+          // What it holds may die with it (the object a weak field names
+          // stays).
+          for (const auto &[name, fieldTy] : c->getFields())
+            if (!c->isWeakField(name))
+              work.push_back(fieldTy);
+        }
+    } else {
+      // A function value's closure, or a type not known here.
+      runs = true;
+    }
+  }
+  return MayRunDeinit[ty] = runs;
+}
+
 ModuleLowering::Effect ModuleLowering::methodEffect(ast::ClassType *ct,
                                                     const std::string &name) {
   const ast::MethodDecl *md = ct->findMethod(name);

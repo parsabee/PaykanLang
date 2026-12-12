@@ -1080,7 +1080,8 @@ Val ModuleLowering::emitMemResultSlot(ast::Type *ty) {
   return B.localAddr(tmp, "res.addr");
 }
 
-void ModuleLowering::emitMemAssign(const Val &dst, ast::Expr *value) {
+void ModuleLowering::emitMemAssign(const Val &dst, ast::Type *placeTy,
+                                   ast::Expr *value, bool reached) {
   // A literal is built in a temporary first: its elements may read the
   // value it replaces (`xs = [xs[1], xs[0]];`, `t = (t.1, t.0);`).
   ast::Type *ty = memTypeOf(value);
@@ -1091,30 +1092,79 @@ void ModuleLowering::emitMemAssign(const Val &dst, ast::Expr *value) {
   // The new references are taken before the old ones go (`xs = xs;`).
   if (!src.Temp)
     emitMemRetain(src.Addr, ty);
-  const Val old = emitMemSetAside(dst, ty);
+  // The old value is the place's: of its type, whose release may run a
+  // `__deinit__` where the new value's may not.
+  const Val old = emitMemSetAside(dst, placeTy, reached);
   B.memCopy(dst, src.Addr, Val::i64(memLayout(ty).Size));
   if (!src.Temp) // as in emitMemInit
     emitMemMovedOut(value->leavesTemporary() ? src.Addr : dst, ty);
   if (old)
-    emitMemRelease(old, ty);
+    emitMemRelease(old, placeTy);
   releaseMemTemps(mark);
 }
 
-Val ModuleLowering::emitMemSetAside(const Val &dst, ast::Type *ty) {
-  if (!ast::holdsDeinit(ty)) {
+Val ModuleLowering::emitMemSetAside(const Val &dst, ast::Type *ty,
+                                    bool reached) {
+  // A `__deinit__` is the program's code, a struct's in the value or an
+  // object's that dies with it: it may reach the storage the value is in,
+  // through another reference to the object that holds it, and read or
+  // assign it.  So the value leaves the storage first, and is destroyed
+  // once the new one is there, as a reference that is replaced is released
+  // after the store (releaseAfterStore).  A value that runs a struct's
+  // `__deinit__` goes so wherever it is (#378).
+  if (!ast::holdsDeinit(ty) && !releaseAfterStore(ty, reached)) {
     emitMemRelease(dst, ty);
     return Val();
   }
-  // A `__deinit__` is the program's code: it may reach the storage the
-  // value is in, through another reference to the object that holds it,
-  // and read or assign it.  So the value leaves the storage first, and is
-  // destroyed once the new one is there, as a reference that is replaced
-  // is released after the store.
   const MemLayout l = memLayout(ty);
   const pir::LocalId slot = B.addMemLocal("mem.old", l.Size, l.Align);
   const Val old = B.localAddr(slot, "mem.old.addr");
   B.memCopy(old, dst, Val::i64(l.Size));
   return old;
+}
+
+bool ModuleLowering::releaseAfterStore(ast::Type *ty, bool reached) {
+  return reached && mayRunDeinit(ty);
+}
+
+bool ModuleLowering::placeMayBeReached(ast::Expr *place) {
+  // A struct's field and a fixed-size array's element are in the storage
+  // of what holds them; an object's field, a slice's element and what a
+  // call's `inout` result names are not the function's own.
+  for (;;) {
+    if (auto *ma = ast::dyn_cast<ast::MemberAccessExpr>(place)) {
+      if (!getExprStructType(ma->getReceiver()))
+        return true;
+      place = ma->getReceiver();
+    } else if (auto *se = ast::dyn_cast<ast::SubscriptExpr>(place)) {
+      if (!ast::isa<ast::FixedArrayType>(se->getArray()->getResolvedType()))
+        return true;
+      place = se->getArray();
+    } else {
+      break;
+    }
+  }
+  const auto *id = ast::dyn_cast<ast::Identifier>(place);
+  return !id || variableMayBeReached(id->getName());
+}
+
+ast::Type *ModuleLowering::variablePlaceType(const std::string &name,
+                                             ast::Type *valueTy) {
+  // An `inout` name's storage is of the type it is declared with; a
+  // variable's own, of its type (a value held in memory is never narrowed
+  // to its value's, as a reference variable is).
+  ast::Type *ty = CurrentScope->inoutType(name) != Type::Void
+                      ? CurrentScope->inoutPlaceType(name)
+                      : CurrentScope->lookupASTType(name);
+  return ty ? ty : valueTy;
+}
+
+bool ModuleLowering::variableMayBeReached(const std::string &name) {
+  // The value a struct's `__init__` makes is where its caller's temporary
+  // is (lowerStructDecl), which no other code names.
+  if (name == names::kSelf && StructInit && B.function() == StructInit)
+    return false;
+  return CurrentScope->inoutType(name) != Type::Void;
 }
 
 // -- Tuples and structs: their layouts, text and equality

@@ -652,6 +652,9 @@ Val ModuleLowering::lowerMemberAssignStmt(ast::MemberAssignStmt *node) {
   ast::Type *fieldASTTy = fieldASTType(ct, node->getFieldName());
   assert(fieldASTTy && "Sema should have verified field exists");
 
+  // A field's first value in `__init__` replaces nothing (emitInitBody).
+  // Any other replaces what another reference to the object may reach.
+  const bool first = FirstFieldStores.count(node) != 0;
   if (auto *at = ast::dyn_cast<ast::AtomicType>(fieldASTTy)) {
     // An `atomic` field (the prototype): one operation on its cell.
     if (!emitAtomicFieldAssign(node, at, ct, objPtr))
@@ -659,7 +662,7 @@ Val ModuleLowering::lowerMemberAssignStmt(ast::MemberAssignStmt *node) {
   } else if (ast::isMemType(fieldASTTy)) {
     emitMemAssign(B.fieldAddr(objPtr, ct->getName(), node->getFieldName(),
                               node->getFieldName() + ".addr"),
-                  node->getValue());
+                  fieldASTTy, node->getValue(), /*reached=*/!first);
   } else if (fieldASTTy && ast::isCountedRef(fieldASTTy)) {
     // The slot owns a box (or, for a `weak` field, a weak reference):
     // retain/steal the new one, release the old one.
@@ -691,8 +694,6 @@ Val ModuleLowering::lowerMemberAssignStmt(ast::MemberAssignStmt *node) {
                       : emitSharedNew(rhs, "field.shared");
     }
 
-    // A field's first value in `__init__` replaces nothing (emitInitBody).
-    const bool first = FirstFieldStores.count(node) != 0;
     if (ct->isWeakField(node->getFieldName())) {
       // The field takes a weak reference to the object; the +1 handed over
       // is dropped, and so is the old weak reference (null-safe).
@@ -707,17 +708,25 @@ Val ModuleLowering::lowerMemberAssignStmt(ast::MemberAssignStmt *node) {
       return Val();
     }
 
-    // Release the old value only if it is non-null.
-    if (!first) {
-      Val old = B.fieldLoad(objPtr, ct->getName(), node->getFieldName(),
+    // Release the old value only if it is non-null, and after the store
+    // when a `__deinit__` it runs may reach the field (releaseAfterStore).
+    const Val old =
+        first ? Val()
+              : B.fieldLoad(objPtr, ct->getName(), node->getFieldName(),
                             Type::Box, "old.field");
+    auto releaseOld = [&] {
       Val isNull = B.cmp(CmpPred::Eq, old, Val::null(Type::Box), "is.null");
       pir::If *s = B.openIf(isNull, true);
       B.enter(*s->Else);
       emitRelease(old);
       B.leave();
-    }
+    };
+    const bool after = old && releaseAfterStore(fieldASTTy, /*reached=*/true);
+    if (old && !after)
+      releaseOld();
     B.fieldStore(objPtr, ct->getName(), node->getFieldName(), newShared);
+    if (after)
+      releaseOld();
   } else {
     Val rhs = emitExpr(node->getValue());
     if (!rhs)
