@@ -343,6 +343,20 @@ IfaceBlob
 | 5 | `INST` | yes | instantiations provided and requested (§4.5) |
 | 7 | `DIAG` | no | display file name (project-relative) and per-declaration positions for "declared here" notes (§8.6) |
 
+A class, struct or enum belongs to its module (docs/language/15-modules.md,
+"Types Belong to Their Module"), and a string-typed record names it by its
+canonical name, the module's hidden qualifier (§4.8) and its name:
+`$geometry::shapes::Rect`, `$::error::Status`, in the module's own records
+and in an importer's that spell it alike, so two modules' `Node`s are two
+names.  The struct of the fields of such an enum's variant is
+`$geometry::shapes::Shape.Rect`, not `$geometry::shapes::Shape::Rect`, which
+is the name of type `Rect` of a module `geometry::shapes::Shape`; a
+program's own enum's is `Shape::Rect`.  A function record of a constructor
+or a static function keeps the name the module writes (`Rect`,
+`Rect::unit`), which the importer binds under the module's qualifiers.  An
+instantiation keeps the template's name with canonical arguments
+(`List<$lib::tree::Node>`, §4.4).
+
 A qualifier (docs/language/19-concurrency.md) is part of the type of a
 parameter, a field or a result, and a string-typed record spells it before
 the type's name, as a declaration writes it: `mutable Cell`, `shared mutable

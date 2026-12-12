@@ -462,13 +462,8 @@ samples/concurrency/README.md.
   error results, `io::File ! err::Status` and `! err::Status`: see the `::io` and
   `::memory` entry below), and a printed one reads `Status(code: NotFound, msg: No such
   file or directory)`. The old names are simply unknown, with no message of
-  their own. Type names are global across an import graph, so where a program imports
-  `::error`, `::io`, `::memory` or `::collections`, neither the program nor a
-  module it imports can declare its own `Status` or `Code`, as neither could declare an
-  `Error` or an `ErrorCode` (docs/stdlib/index.md). A library that declares a `Status` or
-  a `Code` and imports nothing compiles, and a program that imports it next to `::io`
-  does not (`import of module 'lib::st': struct 'Status' conflicts with a type of the same
-  name declared by module '::error'`).
+  their own. A program or module may declare its own `Status` or `Code` beside them: a
+  type belongs to its module (see Fixed).
 - **Breaking:** `::io` and `::memory` report a failure as an error result (#396;
   docs/language/20-errors.md): a function that makes a value and can fail returns
   `T ! err::Status`, and one that makes none `! err::Status`, in place of a
@@ -915,6 +910,24 @@ samples/concurrency/README.md.
 
 ### Fixed
 
+- A type belongs to the module that declares it, as a function does: type names
+  were global across an import graph, so two imported modules could not both declare a
+  `Node`, and a program that imported `::io` could not declare its own `Mode`, `File` or
+  `Status` (`enum 'Mode' conflicts with an imported type of the same name`). Each module's
+  types are its own now: `tree::Node` and `graph::Node` are two types, and so are a
+  program's `Status` and `err::Status`, which it reaches through `::io`. A message names
+  a type bare when no other type the file knows shares its name, and through its module
+  when one does: by the qualifier the file's import gives the module (`initializer of
+  type 'tree::Node' does not match declared type 'graph::Node'`), or by the module's path
+  when the file does not import it (`lib::tree::Node`). Advice spells another module's
+  type by that qualifier, so that it compiles where it is applied (`declare them ('-> int
+  ! a::Denied | a::NotFound')`), and a type of a module the file does not import by its
+  path, after saying to import it (`import '::error' and declare it ('-> int !
+  error::Status')`). One result may carry errors of one name from several modules
+  (`int ! a::NotFound | b::NotFound`), and a set lists its members in one order in every
+  file, a standard library module's errors first (`int ! Status | Alpha`). The instances of generic types
+  are still named by the template's name (`Box<int>`), so two templates' instances of one
+  name still conflict (docs/language/15-modules.md, "Types Belong to Their Module").
 - The send check walked each class derived from the class of what is sent once for every
   path to it, so its time doubled with each class of a chain of subclasses: a valid
   program with a chain of 24 classes and one send, or a `Sendable` bound, took 88 s to

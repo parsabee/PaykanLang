@@ -929,22 +929,26 @@ d = gen::Box<int>(1);     // the same class as c's
   at the request. A bound by the module's own trait is the exception: the
   importer cannot instantiate such a template yet, which is reported at the
   request ([Traits](06-traits.md#not-supported-yet)).
-- **One class per instantiation per program.** Class names are global
-  across imports, so `Box<int>` is one class whoever instantiates it: the
-  template's module, the importer, or another importer. Values pass between
-  them, and inference sees through them (a `fn peek<T>(b: Box<T>)` of
-  `lib::gen` binds `T = int` from a `Box<int>` any of them made). An
-  instantiation is compiled once per program.
-- Declaring your own `class Box<T>` and instantiating `Box<int>` in a module
-  that also imports `lib::gen`'s `Box<int>`, or instantiating both your
-  `Box<Str>` and `gen::Box<Str>`, is an error: type names are global across
-  the import graph. It is one error, at your module's own instantiation
-  (`instantiation 'Box<Str>' of 'Box' conflicts with the instantiation
-  'Box<Str>' of 'lib::gen::Box'`), also when the other is made inside
-  another module's template, with notes at the other template's declaration
-  and at where it is instantiated; for an instantiation an import brings in,
-  at that import. This holds for a library's private templates too
-  ([the standard library](../stdlib/index.md)).
+- **One class per instantiation per program.** `gen::Box<int>` is one class
+  whoever instantiates it: the template's module, the importer, or another
+  importer. Values pass between them, and inference sees through them (a
+  `fn peek<T>(b: Box<T>)` of `lib::gen` binds `T = int` from a `Box<int>` any
+  of them made). An instantiation is compiled once per program.
+- Instances are not per module yet: they are named by the template's name
+  and their arguments, so your own `class Box<T>` instantiated as `Box<Str>`
+  in a module that also makes `gen::Box<Str>` (itself, through an import, or
+  inside another module's template) is an error for now. It is one error, at
+  your module's own instantiation (`instantiation 'Box<Str>' of 'Box'
+  conflicts with the instantiation 'Box<Str>' of 'lib::gen::Box'`), with
+  notes at the other template's declaration and at where it is
+  instantiated; for an instantiation an import brings in, at that import.
+  Two imported modules' instances of one name are an error at the second
+  import (`import of module 'other': instantiation 'Box<int>' of
+  'other::Box' conflicts with the instantiation 'Box<int>' of 'm::Box'`).
+  This holds for a library's private templates too
+  ([the standard library](../stdlib/index.md)). A type that is not generic
+  is its module's, whatever its name
+  ([Modules](15-modules.md#types-belong-to-their-module)).
 - A generic class's or struct's `impl` blocks go with it, `impl Trait for`
   blocks too, and each instantiation checks their methods as the module
   would check its own, whichever module makes it: an importer's
@@ -1014,7 +1018,7 @@ d = gen::Box<int>(1);     // the same class as c's
 | Instantiation depth exceeded | self-instantiation with a growing argument, 17 deep: `instantiating 'Bad<…>' exceeds the maximum instantiation depth (16); a generic class may not instantiate itself with an ever-growing type argument` |
 | Instantiation name too long | an instantiation inside one of its own template's that grows its type arguments from that one's, and a name over 4,096 characters, `n: C<(T, T, T)>?`: `instantiating 'C<((((((int, …' inside an instantiation of 'C' exceeds the maximum instantiation name length (4096 characters; this one has 4374); a generic class may not instantiate itself with an ever-growing type argument` |
 | Bounds that grow their own instance | a bound that names an instance of its own template with a growing argument, checked before the instance is made, at a use: `class G<W is Conv<G<(W, int)>>>`, `checking the bounds of 'G<…>' exceeds the maximum instantiation depth (16); a generic class may not name itself in its bounds with an ever-growing type argument`; growing faster, `G<(W, W, W)>`, a name over 4,096 characters with an argument nested more deeply than the first's: `checking the bounds of 'G<(((((((N, N, N), …' inside a check of the bounds of 'G' exceeds the maximum instantiation name length (4096 characters; this one has 8748); …` |
-| Instantiation name clash | this module's `Box<Str>` and an imported template's (also one a library's private template makes, `::collections`' `_Table<int, int>`), or an imported class `Box<int>`: one error, at this module's own instantiation, with notes at the other template's declaration and instantiation, or at the import |
+| Instantiation name clash | this module's `Box<Str>` and an imported template's (also one a library's private template makes, `::collections`' `_Table<int, int>`), or an imported class `Box<int>`: one error, at this module's own instantiation, with notes at the other template's declaration and instantiation, or at the import; two imported modules' instances of one name (`m::Box<int>`, `other::Box<int>`): one error, at the second import |
 | Instantiation named like a function | this module's generic function named like an imported template, both instantiated with the same arguments (`fn Buffer<T>` and `mem::Buffer<int>`): one error, either way round: `instantiation 'Buffer<int>' of '::memory::Buffer' conflicts with the instantiation 'Buffer<int>' of the generic function 'Buffer'` at the type's request when the function's instance comes first, `instantiation 'Buffer<int>' conflicts with an imported function of the same name` at the function's request after a struct's or a class's, and `function 'Buffer<int>' conflicts with an imported type of the same name` at the function after an enum's or when its own signature makes the type (`fn Buffer<T>(x: T) -> mem::Buffer<T>`) |
 
 ## Not Supported Yet

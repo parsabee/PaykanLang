@@ -3178,8 +3178,7 @@ TEST(Generics, AnInstantiationNamedLikeAnotherTemplatesIsOneError) {
       "'_Heap<int>' here\n";
   const std::string clash =
       ": error: instantiation '_Heap<int>' of '_Heap' conflicts with the "
-      "instantiation '_Heap<int>' of '::collections::_Heap' (type names are "
-      "global across imports)\n";
+      "instantiation '_Heap<int>' of '::collections::_Heap'\n";
   // Either order: the error at the program's `_Heap<int>`, the request of
   // the PriorityQueue<int> that led to the library's last.
   struct Order {
@@ -3237,8 +3236,7 @@ TEST(Generics, AnInstantiationNamedLikeAnotherTemplatesIsOneError) {
                              "}\n";
   const std::string imported =
       ": error: instantiation 'Buffer<Str>' of 'Buffer' conflicts with an "
-      "imported struct of the same name (type names are global across "
-      "imports)\n"
+      "imported struct of the same name\n"
       "memory.pkn: note: '::memory::Buffer' is declared here\n";
   const std::string through =
       "input.pkn:1:1: note: the struct 'Buffer<Str>' of module '::memory' "

@@ -2073,8 +2073,12 @@ bool Sema::visitClassDecl(ast::ClassDecl *node) {
 bool Sema::registerGenericTemplates(ast::TranslationUnit *tu) {
   bool ok = true;
   LocalClassNames.clear();
-  for (auto *cd : tu->getClassDecls())
+  // By its canonical name and as the module writes it (`Node`), before the
+  // classes are registered (qualifyOwnTypes).
+  for (auto *cd : tu->getClassDecls()) {
     LocalClassNames.insert(cd->getName());
+    LocalClassNames.insert(shortTypeName(cd->getName()));
+  }
   // Every template's name, whatever the declaration order: a template is
   // a type a parameter must not shadow, before and after its registration.
   StringSet templateNames;
@@ -3187,7 +3191,7 @@ void Sema::reportInstantiationClash(const ast::Decl *tmpl,
                                                         : "type";
     error(loc, "instantiation '" + instName + "' of '" + shown(tmpl) +
                    "' conflicts with an imported " + kind +
-                   " of the same name (type names are global across imports)");
+                   " of the same name");
     auto origin = ImportedTypeOrigins.find(instName);
     if (origin == ImportedTypeOrigins.end())
       return;
@@ -3232,7 +3236,7 @@ void Sema::reportInstantiationClash(const ast::Decl *tmpl,
   error(subject.Request.RequestLoc,
         "instantiation '" + instName + "' of '" + shown(subject.Template) +
             "' conflicts with the instantiation '" + instName + "' of '" +
-            shown(rival.Template) + "' (type names are global across imports)");
+            shown(rival.Template) + "'");
   InstantiationStack = std::move(frames);
   noteDecl(rival.Template);
   Diags.setSourceInfo(rival.Request.File, rival.Request.Lines);
@@ -3316,8 +3320,8 @@ ast::ClassType *Sema::instantiateClass(const std::string &name,
                    tmpl->getTypeParamBounds(), args, loc))
     return nullptr;
 
-  // Class names are global across imports, so an instantiation is named by
-  // its template's own name, however it was spelled here.
+  // An instantiation is named by its template's own name, however it was
+  // spelled here: it is one class in every module that uses it.
   const ModuleTemplates *origin = foreignOrigin(tmpl);
   const std::string instName = typeInstanceName(tmpl->getName(), args);
   noteInstantiationRequest(instName);
@@ -4669,9 +4673,13 @@ void Sema::injectInstantiations(ast::TranslationUnit *tu) {
         place(s->second);
     if (auto e = ConstructsEdges.find(cd->getName());
         e != ConstructsEdges.end())
-      for (const auto &dep : e->second)
-        if (auto d = byName.find(dep); d != byName.end())
+      for (const auto &dep : e->second) {
+        // As the call spelled it: a type of the module's own by its
+        // canonical name.
+        const ast::ClassType *ct = Ctx.lookupClassType(dep);
+        if (auto d = byName.find(ct ? ct->getName() : dep); d != byName.end())
           place(d->second);
+      }
     done.insert(cd->getName());
     ordered.push_back(cd);
   };

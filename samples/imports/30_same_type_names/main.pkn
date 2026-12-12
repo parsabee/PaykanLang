@@ -1,0 +1,35 @@
+// OK: a type belongs to the module that declares it, as a function does
+// (issue #464).  Two imported modules each declare a `Node`, the main file
+// declares a third, and its own `Mode` and `Status` sit beside `::io`'s
+// `io::Mode` and the `err::Status` that `::io` uses.
+//
+// expect-stdout: 1a
+// expect-stdout: 3
+// expect-stdout: Fast
+// expect-stdout: True
+
+import ::io;
+import lib::tree;
+import lib::graph;
+
+class Node {
+  count: int;
+}
+
+enum Mode { Fast, Slow }
+
+struct Status {
+  ok: bool;
+}
+
+fn main() -> int {
+  let t = tree::make(1);
+  let g: graph::Node = graph::make("a");
+  io::print(tree::depth(t));
+  io::println(g.label);
+  let n = Node(3);
+  io::println(n.count);
+  io::println(Mode::Fast);
+  io::println(Status(True).ok);
+  return 0;
+}

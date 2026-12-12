@@ -51,6 +51,8 @@ class ASTContext {
 
   // Registry of all class types, keyed by name.
   std::unordered_map<std::string, ClassType *> ClassTypes;
+  /// See setOwnTypeQualifier.
+  std::string OwnTypeQualifier;
   // The same classes, each once, in the order they entered the registry
   // (orderClasses may change it), with each one's place in it, and the
   // classes directly derived from each.
@@ -304,7 +306,23 @@ public:
                                   ClassType *superClass = nullptr);
 
   /// Look up a registered class type by name.  Returns nullptr if not found.
+  /// A module's own type is registered under its canonical name
+  /// (`$lib::tree::Node`, Sema::canonicalTypeName); the module's code spells
+  /// it bare, so a name found nowhere is looked up again under the
+  /// module's own qualifier (setOwnTypeQualifier).  The same holds for
+  /// enums and structs.
   ClassType *lookupClassType(const std::string &name) const;
+
+  /// The hidden qualifier (`$lib::tree`) under which the module this
+  /// context holds registers its own types; empty for a program's main
+  /// module, whose types keep their bare names.
+  void setOwnTypeQualifier(std::string qualifier) {
+    OwnTypeQualifier = std::move(qualifier);
+  }
+  const std::string &getOwnTypeQualifier() const { return OwnTypeQualifier; }
+  /// @p name under the own qualifier, or "" when there is none or @p name
+  /// is qualified already.
+  std::string ownTypeName(const std::string &name) const;
 
   /// Create and register a new (empty) EnumType.  Variants are added to the
   /// returned type via addVariant().  Returns nullptr if the name is taken.

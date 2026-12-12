@@ -3693,14 +3693,43 @@ TEST(Lowering, ImportedFunctionsAndClassesAreExternItems) {
   EXPECT_NE(t.find("extern fn @\"lib::Adder\"(i64) -> box module \""),
             std::string::npos)
       << t;
-  EXPECT_NE(t.find("extern class Adder module \""), std::string::npos) << t;
+  // A class is named by its module in every module ("$lib::Adder"), and
+  // its constructor qualified as the call sites qualify it.
+  EXPECT_NE(t.find("extern fn @\"lib::Adder\"(i64) -> box module \"lib\" "
+                   "symbol @\"$lib::Adder\"\n"),
+            std::string::npos)
+      << t;
+  EXPECT_NE(t.find("extern class \"$lib::Adder\" module \""), std::string::npos)
+      << t;
   std::string m = function(t, "main");
   EXPECT_NE(m.find("call @\"lib::twice\"("), std::string::npos) << m;
   EXPECT_NE(m.find("call @\"lib::Adder\"("), std::string::npos) << m;
   EXPECT_NE(m.find("field.load %"), std::string::npos) << m;
   // lib defines the class and its functions once.
-  EXPECT_NE(t.find("class Adder {"), std::string::npos) << t;
-  EXPECT_NE(t.find("fn @Adder.add("), std::string::npos) << t;
+  EXPECT_NE(t.find("class \"$lib::Adder\" {"), std::string::npos) << t;
+  EXPECT_NE(t.find("fn @\"$lib::Adder.add\"("), std::string::npos) << t;
+}
+
+// A module's abstract class is named by its module in the PIR
+// ("$lib::Shape"), and its pure method's trap names it as the module
+// writes it, as a panic is read.
+TEST(Lowering, APureMethodsTrapNamesItsClassAsWritten) {
+  auto dir = std::filesystem::temp_directory_path() /
+             ("lowering_pure_" + std::to_string(getpid()));
+  std::filesystem::create_directories(dir);
+  std::ofstream(dir / "lib.pkn")
+      << "class Shape { view fn area() -> int; }\n"
+         "class Sq extn Shape { view fn area() -> int => 4; }\n"
+         "fn make() -> Shape { return Sq(); }\n";
+  auto l = lower("import lib;\n"
+                 "fn main() -> int { return lib::make().area(); }\n",
+                 dir.string());
+  std::filesystem::remove_all(dir);
+  ASSERT_TRUE(l.Ok) << l.Error;
+  const std::string &t = l.Text;
+  EXPECT_NE(t.find("class \"$lib::Shape\" {"), std::string::npos) << t;
+  EXPECT_NE(t.find("cstr @.str0 = \"Shape\" len 5\n"), std::string::npos) << t;
+  EXPECT_EQ(t.find("= \"$lib::Shape\" len"), std::string::npos) << t;
 }
 
 // A method another module compiles is not read here, and may be
@@ -3792,7 +3821,8 @@ TEST(Lowering, ModulesAreNamedByTheirCanonicalModuleName) {
                    "symbol @tag\n"),
             std::string::npos)
       << t;
-  EXPECT_NE(t.find("extern class K module \"b::c::util\""), std::string::npos)
+  EXPECT_NE(t.find("extern class \"$b::c::util::K\" module \"b::c::util\""),
+            std::string::npos)
       << t;
 }
 
