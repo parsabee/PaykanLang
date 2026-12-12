@@ -7314,11 +7314,12 @@ TEST(Pkm, AnImportedResultKeepsItsValuesQualifier) {
   fs::create_directories(dir / "pre/lib");
   ASSERT_EQ(paykan("--emit-pkm lib/m.pkn -o pre/lib/m.pkm").exitCode, 0);
   auto dump = paykan("pkm dump pre/lib/m.pkm --section=iface");
-  EXPECT_TRUE(
-      contains(dump.out, "func same(shared Node) -> shared Node ! Status"))
+  EXPECT_TRUE(contains(dump.out, "func same(shared $lib::m::Node) -> shared "
+                                 "$lib::m::Node ! $::error::Status"))
       << dump.out;
-  EXPECT_TRUE(contains(dump.out, "func several(shared mutable Node) -> shared "
-                                 "mutable Node ! Gone | Status"))
+  EXPECT_TRUE(contains(dump.out, "func several(shared mutable $lib::m::Node) "
+                                 "-> shared mutable $lib::m::Node ! "
+                                 "$::error::Status | $lib::m::Gone"))
       << dump.out;
   fs::remove_all(dir / "lib");
   fs::remove_all(dir / ".paykan_cache");

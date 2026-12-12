@@ -244,11 +244,11 @@ bool Sema::checkUnrelatedMembers(const std::vector<ast::Type *> &members,
       // first (adviceName). (Spelled, not interned: @p success or an
       // unresolved member may be an annotation.)
       std::vector<std::string> imports;
-      const std::string carrier = adviceName(
-          typeName(Ctx.make<ast::FallibleType>(
-              ast::SourceLocation(), success,
-              ast::ASTContext::canonicalMembers(rest))),
-          imports);
+      const std::string carrier =
+          adviceName(typeName(Ctx.make<ast::FallibleType>(
+                         ast::SourceLocation(), success,
+                         ast::ASTContext::canonicalMembers(rest))),
+                     imports);
       // The arm that tests it is marked: `! Sub`.
       const std::string subArm = adviceName(typeName(sub), imports);
       if (!imports.empty())
@@ -1027,11 +1027,14 @@ bool Sema::visitRaiseStmt(ast::RaiseStmt *node) {
       msg += "cannot return: " + x.Reason;
     } else {
       const std::vector<ast::Type *> declared = withMembers(x.Declared, {ty});
+      // Code, as the `try` advice is (adviceName).
+      std::vector<std::string> imports;
+      const std::string advice = adviceName(
+          typeName(Ctx.getFallibleType(x.Success, declared)), imports);
       msg += "does not return (" +
              (x.Arrow.empty() ? std::string("it returns nothing")
                               : "'" + x.Arrow + "'") +
-             "): declare it ('-> " +
-             typeName(Ctx.getFallibleType(x.Success, declared)) + "')";
+             "): " + importsFirst(imports) + "declare it ('-> " + advice + "')";
     }
     error(node->getLocation(), msg);
     ok = false;

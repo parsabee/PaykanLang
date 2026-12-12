@@ -2188,7 +2188,8 @@ public:
   /// and a system module's name by the module's path without its `::`
   /// (`collections::List`), which qualifies the module in a file that
   /// imports it, where its canonical name (`::collections::List`)
-  /// qualifies it in none.
+  /// qualifies it in none.  In another module's template (CurrentOrigin),
+  /// the code is that module's, and names its own types bare.
   std::string adviceName(const std::string &name) const {
     return shownText(name, /*code=*/true);
   }

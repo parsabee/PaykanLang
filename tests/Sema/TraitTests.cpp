@@ -855,7 +855,8 @@ TEST(Traits, ARequirementWrongForEveryImplementationIsTheTraits) {
        "an error set cannot name a type parameter ('Q') yet"},
       {"view fn cv() -> Self ! Sub | err::Status | Base",
        "'Sub' and 'Base' are both in 'Self ! Sub | err::Status | Base', and "
-       "'Sub' is a subclass of 'Base': 'Self ! Base | Status' carries it, "
+       "'Sub' is a subclass of 'Base': 'Self ! err::Status | Base' carries "
+       "it, "
        "and a '! Sub' arm matches it"},
       // (An instance of a generic class derives from what its template
       // extends, whatever its arguments are.)
