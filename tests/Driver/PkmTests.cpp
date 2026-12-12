@@ -1722,10 +1722,10 @@ TEST(Pkm, CodeAProgramCannotUseIsNotUsed) {
                 "function '@lib::a::Shape.__init__' takes a void "
                 "parameter\n");
   expectNotUsed("slot", code([](Module &m) {
-                  named(m.Classes, "Seg").VTable[4].Target.clear();
+                  named(m.Classes, "Seg").VTable[5].Target.clear();
                 }),
                 "has an IFACE section that does not match its CODE: class "
-                "'lib::b::Seg': slot 4 ('area') of its vtable is empty in "
+                "'lib::b::Seg': slot 5 ('area') of its vtable is empty in "
                 "CODE");
   expectNotUsed("copy", code([](Module &m) {
                   named(m.Classes, "Box<int>").VTable[0].Target.clear();
@@ -1735,7 +1735,7 @@ TEST(Pkm, CodeAProgramCannotUseIsNotUsed) {
                 "CODE");
   expectNotUsed("target", rename("$lib::b::Line.extra", "$lib::b::Line.extrb"),
                 "has an IFACE section that does not match its CODE: class "
-                "'lib::b::Line': slot 6 ('extra') of its vtable names "
+                "'lib::b::Line': slot 7 ('extra') of its vtable names "
                 "'@lib::b::Line.extrb' in CODE, which is not the class's or "
                 "an ancestor's method 'extra'");
   expectNotUsed("init",
@@ -3278,9 +3278,9 @@ TEST(Pkm, PureVirtualMethodsAcrossModules) {
   EXPECT_TRUE(contains(ok.out, "live blocks       : 0")) << ok.out;
   auto bad = paykan("--check-only bad.pkn");
   EXPECT_NE(bad.exitCode, 0);
-  EXPECT_TRUE(contains(bad.out, "bad.pkn:3:13: error: a 'match' arm cannot "
-                                "name abstract class 'Half'"))
-      << bad.out;
+  // An arm may name the abstract class (#471): the construction is the
+  // one error.
+  EXPECT_FALSE(contains(bad.out, "bad.pkn:3:")) << bad.out;
   EXPECT_TRUE(contains(bad.out, "bad.pkn:7:7: error: cannot instantiate "
                                 "abstract class 'Half': 'Shape.area' has no "
                                 "implementation"))
@@ -3763,9 +3763,10 @@ TEST(Pkm, ModuleCodeKeepsNoLendMark) {
     auto code = paykan(std::string("pkm dump --section=code ") + file);
     ASSERT_EQ(code.exitCode, 0) << code.out;
     EXPECT_TRUE(contains(code.out, "shared fn @Pair<Str>.both(")) << code.out;
-    // Slot 4: after destroy, toString, equals and the prototype's walk.
-    EXPECT_TRUE(contains(code.out, " [4] (lent %x.6)\n")) << code.out;
-    EXPECT_TRUE(contains(code.out, " [4] (lent %x.9)\n")) << code.out;
+    // Slot 5: after destroy, toString, equals, the prototype's walk and
+    // the superclass link.
+    EXPECT_TRUE(contains(code.out, " [5] (lent %x.6)\n")) << code.out;
+    EXPECT_TRUE(contains(code.out, " [5] (lent %x.9)\n")) << code.out;
     EXPECT_FALSE(contains(code.out, "retain %x.6\n")) << code.out;
     EXPECT_FALSE(contains(code.out, "retain nonnull %x.6\n")) << code.out;
     EXPECT_FALSE(contains(code.out, "retain lend")) << code.out;

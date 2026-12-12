@@ -304,6 +304,110 @@ TEST(PIRDeadCode, RootsChooseWhatAModuleKeeps) {
   EXPECT_TRUE(module(p, "deep").findFunction("f"));
 }
 
+// A subclass's `__parent` names its superclass; the superclass's
+// constructor, of the same name, nobody calls.
+const char *const kParentLink = R"(module "main"
+extern vtable @$rt.PaykanObject_vtable
+
+class Base {
+  vtable {
+    destroy = @Base.destroy : (obj) -> void
+    __parent = @Base.__parent : (obj) -> ptr
+  }
+}
+
+class Sub : Base {
+  vtable {
+    destroy = @Base.destroy : (obj) -> void
+    __parent = @Sub.__parent : (obj) -> ptr
+  }
+}
+
+fn @Base.destroy(%self.1: obj) -> void {
+  free %self.1
+  ret
+}
+
+fn @Base.__parent(%self.1: obj) -> ptr {
+  %vtable.parent.2 = vtable.addr @$rt.PaykanObject_vtable
+  ret %vtable.parent.2
+}
+
+fn @Sub.__parent(%self.1: obj) -> ptr {
+  %vtable.parent.2 = vtable.addr Base
+  ret %vtable.parent.2
+}
+
+fn @Base() -> obj {
+  %obj.1 = new Base
+  ret %obj.1
+}
+
+fn @Sub() -> obj {
+  %obj.1 = new Sub
+  ret %obj.1
+}
+
+fn @main() -> i64 {
+  %s.1 = call @Sub()
+  ret 0
+}
+)";
+
+TEST(PIRDeadCode, AParentLinkReachesTheSuperclassNotItsConstructor) {
+  Program p = parse(kParentLink);
+  ASSERT_TRUE(verify(p).empty()) << formatErrors(verify(p));
+  dropDeadCode(p, Roots::entryPoint(p));
+  EXPECT_TRUE(verify(p).empty()) << formatErrors(verify(p));
+  const Module &main = module(p, "main");
+  EXPECT_TRUE(main.findClass("Base"));
+  EXPECT_TRUE(main.findClass("Sub"));
+  for (const char *kept : {"Sub", "Sub.__parent", "Base.__parent"})
+    EXPECT_TRUE(main.findFunction(kept)) << kept;
+  EXPECT_FALSE(main.findFunction("Base"));
+}
+
+// A struct's method named `__parent` is an ordinary body: a name it refers
+// to reaches the class and the function of that name, as any body's does.
+const char *const kStructParent = R"(module "main"
+class Dog {
+  vtable {
+    destroy = @Dog.destroy : (obj) -> void
+  }
+}
+
+fn @Dog.destroy(%self.1: obj) -> void {
+  free %self.1
+  ret
+}
+
+fn @Dog() -> obj {
+  %obj.1 = new Dog
+  ret %obj.1
+}
+
+fn @S.__parent() -> i64 {
+  %obj.1 = new Dog
+  ret 0
+}
+
+fn @main() -> i64 {
+  %r.1 = call @S.__parent()
+  ret 0
+}
+)";
+
+TEST(PIRDeadCode, AStructsParentMethodIsAnOrdinaryBody) {
+  Program p = parse(kStructParent);
+  ASSERT_TRUE(verify(p).empty()) << formatErrors(verify(p));
+  dropDeadCode(p, Roots::entryPoint(p));
+  EXPECT_TRUE(verify(p).empty()) << formatErrors(verify(p));
+  const Module &main = module(p, "main");
+  EXPECT_TRUE(main.findClass("Dog"));
+  for (const char *kept : {"S.__parent", "Dog"})
+    EXPECT_TRUE(main.findFunction(kept)) << kept;
+}
+
 TEST(PIRDeadCode, ReferencesAreEachNameOnceInOrder) {
   Program p = parse(kUnreachable);
   const Function *main = module(p, "main").findFunction("main");

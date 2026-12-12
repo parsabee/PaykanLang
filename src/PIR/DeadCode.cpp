@@ -4,6 +4,8 @@
 
 #include "paykan/pir/DeadCode.h"
 
+#include "Names.h"
+
 #include <algorithm>
 #include <unordered_map>
 #include <unordered_set>
@@ -13,10 +15,14 @@ namespace paykan::pir {
 
 namespace {
 
-/// Collects the names a body refers to, each once.
+/// Collects the names a body refers to, each once: all of them, and apart
+/// the functions and globals (its callees and `@sym` operands) and the
+/// classes (the instructions' class names).
 class ReferenceCollector {
 public:
   std::vector<std::string> Names;
+  std::vector<std::string> Symbols;
+  std::vector<std::string> ClassNames;
 
   void block(const Block &b) {
     for (const Stmt &s : b.Stmts)
@@ -24,22 +30,32 @@ public:
   }
 
 private:
-  std::unordered_set<std::string> Seen;
+  std::unordered_set<std::string> Seen, SeenSymbols, SeenClasses;
 
   void name(const std::string &n) {
     if (!n.empty() && Seen.insert(n).second)
       Names.push_back(n);
   }
+  void symbol(const std::string &n) {
+    name(n);
+    if (!n.empty() && SeenSymbols.insert(n).second)
+      Symbols.push_back(n);
+  }
+  void className(const std::string &n) {
+    name(n);
+    if (!n.empty() && SeenClasses.insert(n).second)
+      ClassNames.push_back(n);
+  }
   void operand(const Operand &o) {
     if (const auto *s = std::get_if<SymbolRef>(&o.V))
-      name(s->Name);
+      symbol(s->Name);
   }
 
   void stmt(const Instr &in) {
     for (const Operand &o : in.Args)
       operand(o);
-    name(in.Callee);
-    name(in.ClassName);
+    symbol(in.Callee);
+    className(in.ClassName);
   }
   void stmt(const If &s) {
     operand(s.Cond);
@@ -181,9 +197,30 @@ private:
     return it == ByName.end() || it->second == self ? nullptr : &it->second;
   }
 
+  /// Whether @p f is the compiler-generated `__parent` of a class of
+  /// module @p i (a struct's method of that name is an ordinary one).
+  bool isParentLink(size_t i, const Function &f) const {
+    static const std::string suffix =
+        std::string(names::kNameSep) + names::kMethodParent;
+    if (!f.Name.ends_with(suffix))
+      return false;
+    const std::string cls = f.Name.substr(0, f.Name.size() - suffix.size());
+    return Items[i].Classes.count(cls) != 0;
+  }
+
   void visit(size_t i, const Function &f) {
     const Module &m = *Items[i].M;
-    if (!f.IsExtern) {
+    if (!f.IsExtern && isParentLink(i, f)) {
+      // A `__parent` names its class's superclass, which the class reaches
+      // anyway; the superclass's constructor, of the same name, it does
+      // not reach.
+      ReferenceCollector c;
+      c.block(f.Body);
+      for (const std::string &n : c.Symbols)
+        symbol(i, n);
+      for (const std::string &n : c.ClassNames)
+        klass(i, n);
+    } else if (!f.IsExtern) {
       for (const std::string &n : references(f))
         name(i, n);
     } else if (m.isCompiled(f)) {

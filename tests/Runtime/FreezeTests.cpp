@@ -106,13 +106,14 @@ void Holder_walk(PaykanObject *self) {
 
 static_assert(PAYKAN_SLOT_DESTROY == 0 && PAYKAN_SLOT_TO_STRING == 1 &&
                   PAYKAN_SLOT_EQUALS == 2 && PAYKAN_SLOT_WALK == 3 &&
-                  PAYKAN_OBJECT_SLOTS == 4,
+                  PAYKAN_SLOT_PARENT == 4 && PAYKAN_OBJECT_SLOTS == 5,
               "the vtable below lists the slots in order");
 PaykanMethod Holder_vtable[PAYKAN_OBJECT_SLOTS] = {
     reinterpret_cast<PaykanMethod>(&Holder_destroy),
     reinterpret_cast<PaykanMethod>(&PaykanObject_toString),
     reinterpret_cast<PaykanMethod>(&PaykanObject_equals),
     reinterpret_cast<PaykanMethod>(&Holder_walk),
+    reinterpret_cast<PaykanMethod>(&PaykanObject_parent),
 };
 
 /// A holder of the boxes given (which become its), boxed (strong 1).

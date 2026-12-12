@@ -695,6 +695,9 @@ Status checkCodeMatchesInterface(const pir::Module &code,
     if (sig && self == pir::Type::Obj && m.Name == names::kMethodEquals &&
         sig->Ret == pir::Type::Bool)
       sig->Ret = pir::Type::I64;
+    // The superclass link returns its superclass's vtable.
+    if (sig && self == pir::Type::Obj && m.Name == names::kMethodParent)
+      sig->Ret = pir::Type::Ptr;
     return sig;
   };
   // `___init__`, the module's own initializer, is `C.__init__`.

@@ -17,3 +17,6 @@ queue [first, second, third] peek=first
 first second len=1
 third fourth True
 0
+watcher 1 sees an empty list
+watcher 2 sees an empty list
+cleared 0

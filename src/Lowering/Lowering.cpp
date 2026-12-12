@@ -148,8 +148,10 @@ void ModuleLowering::Scope::declareAlias(const std::string &name,
     SharedVars.insert(name); // never in DeclOrder: `of`'s scope releases it
   if (stable)
     StableVars.insert(name);
-  if (pointee != pir::Type::Void)
+  if (pointee != pir::Type::Void) {
     InoutVars[name] = pointee;
+    InoutPlaceTypes[name] = inoutPlaceType(of);
+  }
 }
 
 bool ModuleLowering::Scope::isStable(const std::string &name) const {
@@ -1188,7 +1190,8 @@ Val ModuleLowering::visitAssignStmt(ast::AssignStmt *node) {
     Val dst = CurrentScope->inoutType(name) != Type::Void
                   ? B.load(local, name + ".addr")
                   : B.localAddr(local, name + ".addr");
-    emitMemAssign(dst, node->getValue());
+    emitMemAssign(dst, variablePlaceType(name, ty), node->getValue(),
+                  variableMayBeReached(name));
     return Val();
   }
   // A new value assigned to a `mutex` or `atomic shared` variable becomes

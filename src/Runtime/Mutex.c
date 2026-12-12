@@ -42,6 +42,7 @@ PaykanMethod PaykanMutex_vtable[PAYKAN_OBJECT_SLOTS] = {
     [PAYKAN_SLOT_TO_STRING] = (PaykanMethod)PaykanMutex_toString,
     [PAYKAN_SLOT_EQUALS] = (PaykanMethod)PaykanMutex_equals,
     [PAYKAN_SLOT_WALK] = (PaykanMethod)PaykanObject_walk,
+    [PAYKAN_SLOT_PARENT] = (PaykanMethod)PaykanObject_parent,
 };
 
 PaykanShared *PaykanMutex_new(PaykanShared *payload) {

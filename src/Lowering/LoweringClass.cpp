@@ -89,6 +89,9 @@ pir::Signature ModuleLowering::methodSignature(ast::MethodDecl *md) {
   // call sites convert the result back to bool.
   if (md->getName() == kMethodEquals && sig.Ret == Type::Bool)
     sig.Ret = Type::I64;
+  // The superclass link returns its superclass's vtable (emitParent).
+  if (md->getName() == kMethodParent)
+    sig.Ret = Type::Ptr;
   return sig;
 }
 
@@ -138,11 +141,15 @@ const char *ModuleLowering::builtinMethodSymbol(ast::ClassType *ct,
       return kPaykanObjectEquals;
     if (name == kMethodWalk)
       return kPaykanObjectWalk;
+    if (name == kMethodParent)
+      return kPaykanObjectParent;
     return nullptr;
   }
   if (ct == ASTCtx.getStrTy()) {
     if (name == kMethodWalk)
       return kPaykanObjectWalk;
+    if (name == kMethodParent)
+      return kPaykanObjectParent;
     if (name == kMethodDestroy)
       return kPaykanStringDestroy;
     if (name == kMethodToString)
@@ -214,6 +221,25 @@ pir::Class *ModuleLowering::getOrCreateClass(ast::ClassType *ct) {
   return &cls;
 }
 
+Val ModuleLowering::emitIsInstance(const Val &rawObjPtr, ast::ClassType *ct,
+                                   ast::ClassType *known) {
+  // What the subject's type says already: an object of the class (`known`
+  // is one of it).  So is every object of `Obj`.
+  for (ast::ClassType *c = known; c; c = c->getSuperClass())
+    if (c == ct)
+      return Val::boolean(true);
+  if (ct == ASTCtx.getObjTy())
+    return Val::boolean(true);
+  // `Str` is final: an object of it is of no subclass.
+  if (ct->isBuiltin())
+    return emitIsExactType(rawObjPtr, ct);
+  getOrCreateClass(ct);
+  Val vt = B.vtableAddr(ct->getName(), "vtable.expected." + ct->getName());
+  Val is =
+      callRuntime(kPaykanInstanceOf, {rawObjPtr, vt}, "is." + ct->getName());
+  return B.cmp(CmpPred::Ne, is, Val::i64(0), "is." + ct->getName());
+}
+
 Val ModuleLowering::emitIsExactType(const Val &rawObjPtr, ast::ClassType *ct) {
   Val loaded = B.vtableLoad(rawObjPtr, "vtable." + ct->getName());
   Val expected;
@@ -248,7 +274,8 @@ void ModuleLowering::declareClass(ast::ClassDecl *node) {
   // synthetic destructor declared below.
   for (auto *funcDecl : node->getMethods()) {
     if (funcDecl->getName() == kMethodDestroy ||
-        funcDecl->getName() == kMethodWalk)
+        funcDecl->getName() == kMethodWalk ||
+        funcDecl->getName() == kMethodParent)
       continue;
     if (auto *md = ct->findMethod(funcDecl->getName())) {
       pir::Function *fn =
@@ -267,6 +294,10 @@ void ModuleLowering::declareClass(ast::ClassDecl *node) {
   pir::Function *walk = getOrCreateFunction(
       node->getName() + kNameSep + kMethodWalk, {{Type::Obj}, Type::Void});
   walk->Params[0].Name = kSelf;
+  // The superclass link (#471): generated like the walk.
+  pir::Function *parent = getOrCreateFunction(
+      node->getName() + kNameSep + kMethodParent, {{Type::Obj}, Type::Ptr});
+  parent->Params[0].Name = kSelf;
   // Constructor `Class(initParams...) -> box`; an abstract class, which
   // nothing constructs, has none (its `__init__` is its subclasses').
   if (ct->isAbstract())
@@ -369,7 +400,8 @@ void ModuleLowering::emitPureVirtualTrap(pir::Function *fn, ast::ClassType *ct,
 void ModuleLowering::lowerClassMethod(ast::ClassDecl *node, ast::ClassType *ct,
                                       ast::FuncDecl *funcDecl) {
   if (funcDecl->getName() == kMethodDestroy ||
-      funcDecl->getName() == kMethodWalk)
+      funcDecl->getName() == kMethodWalk ||
+      funcDecl->getName() == kMethodParent)
     return;
   auto *md = ct->findMethod(funcDecl->getName());
   if (!md)
@@ -438,10 +470,11 @@ Val ModuleLowering::lowerClassDecl(ast::ClassDecl *node) {
   for (auto *funcDecl : node->getMethods())
     lowerClassMethod(node, ct, funcDecl);
 
-  // 2. The synthetic destructor (so the destroy slot names it), and the
-  //    walk (the concurrency prototype).
+  // 2. The synthetic destructor (so the destroy slot names it), the walk
+  //    (the concurrency prototype) and the superclass link.
   emitDestructor(node, ct);
   emitWalk(node, ct);
+  emitParent(node, ct);
 
   // 3. Vtable targets: the most-derived concrete function per slot.
   const auto &vtable = ct->getVTable();
@@ -499,6 +532,24 @@ void ModuleLowering::emitWalk(ast::ClassDecl *node, ast::ClassType *ct) {
                 {emitSharedGet(box, fname + ".obj"), Val::i64(unique ? 1 : 0)});
   }
   B.emitRetVoid();
+}
+
+// `ptr Class.__parent(obj self)`: the vtable of the class's superclass,
+// `Obj`'s for a class that names none, which Paykan_instance_of follows
+// from an object's vtable to test it for a class arm of a `match` (#471).
+// A superclass of another module is an extern class, whose vtable address
+// may be taken.
+void ModuleLowering::emitParent(ast::ClassDecl *node, ast::ClassType *ct) {
+  pir::Function *fn = FuncByName.at(node->getName() + kNameSep + kMethodParent);
+  FunctionStateGuard fnState(*this, fn, nullptr, ct);
+  ast::ClassType *super = ct->getSuperClass();
+  if (!super || super->isBuiltin()) {
+    B.emitRet(
+        B.vtableAddrExtern(externVTable(kPaykanObjectVtable), "vtable.parent"));
+    return;
+  }
+  getOrCreateClass(super);
+  B.emitRet(B.vtableAddr(super->getName(), "vtable.parent"));
 }
 
 // `void Class.destroy(obj self)`: the user `destroy` body (if any), then a
@@ -601,6 +652,9 @@ Val ModuleLowering::lowerMemberAssignStmt(ast::MemberAssignStmt *node) {
   ast::Type *fieldASTTy = fieldASTType(ct, node->getFieldName());
   assert(fieldASTTy && "Sema should have verified field exists");
 
+  // A field's first value in `__init__` replaces nothing (emitInitBody).
+  // Any other replaces what another reference to the object may reach.
+  const bool first = FirstFieldStores.count(node) != 0;
   if (auto *at = ast::dyn_cast<ast::AtomicType>(fieldASTTy)) {
     // An `atomic` field (the prototype): one operation on its cell.
     if (!emitAtomicFieldAssign(node, at, ct, objPtr))
@@ -608,7 +662,7 @@ Val ModuleLowering::lowerMemberAssignStmt(ast::MemberAssignStmt *node) {
   } else if (ast::isMemType(fieldASTTy)) {
     emitMemAssign(B.fieldAddr(objPtr, ct->getName(), node->getFieldName(),
                               node->getFieldName() + ".addr"),
-                  node->getValue());
+                  fieldASTTy, node->getValue(), /*reached=*/!first);
   } else if (fieldASTTy && ast::isCountedRef(fieldASTTy)) {
     // The slot owns a box (or, for a `weak` field, a weak reference):
     // retain/steal the new one, release the old one.
@@ -640,8 +694,6 @@ Val ModuleLowering::lowerMemberAssignStmt(ast::MemberAssignStmt *node) {
                       : emitSharedNew(rhs, "field.shared");
     }
 
-    // A field's first value in `__init__` replaces nothing (emitInitBody).
-    const bool first = FirstFieldStores.count(node) != 0;
     if (ct->isWeakField(node->getFieldName())) {
       // The field takes a weak reference to the object; the +1 handed over
       // is dropped, and so is the old weak reference (null-safe).
@@ -656,17 +708,25 @@ Val ModuleLowering::lowerMemberAssignStmt(ast::MemberAssignStmt *node) {
       return Val();
     }
 
-    // Release the old value only if it is non-null.
-    if (!first) {
-      Val old = B.fieldLoad(objPtr, ct->getName(), node->getFieldName(),
+    // Release the old value only if it is non-null, and after the store
+    // when a `__deinit__` it runs may reach the field (releaseAfterStore).
+    const Val old =
+        first ? Val()
+              : B.fieldLoad(objPtr, ct->getName(), node->getFieldName(),
                             Type::Box, "old.field");
+    auto releaseOld = [&] {
       Val isNull = B.cmp(CmpPred::Eq, old, Val::null(Type::Box), "is.null");
       pir::If *s = B.openIf(isNull, true);
       B.enter(*s->Else);
       emitRelease(old);
       B.leave();
-    }
+    };
+    const bool after = old && releaseAfterStore(fieldASTTy, /*reached=*/true);
+    if (old && !after)
+      releaseOld();
     B.fieldStore(objPtr, ct->getName(), node->getFieldName(), newShared);
+    if (after)
+      releaseOld();
   } else {
     Val rhs = emitExpr(node->getValue());
     if (!rhs)

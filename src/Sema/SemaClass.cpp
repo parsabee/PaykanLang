@@ -366,9 +366,9 @@ bool Sema::checkInitFieldsAssigned(
     if (auto *ms = ast::dyn_cast<ast::MatchStmt>(s)) {
       // Analyse every arm (so returns within are validated), then apply
       // exhaustiveness: only an exhaustive match (wildcard arm, every enum
-      // variant, both bool literals, or None + the wrapped type for an
-      // optional subject — see detail::matchIsExhaustive) can guarantee
-      // assignments.
+      // variant, both bool literals, the subject's class for a class
+      // subject, or None + the wrapped type for an optional subject — see
+      // detail::matchIsExhaustive) can guarantee assignments.
       checkUses(ms->getSubject(), in, false);
       BitSet out = full;
       bool anyFallThrough = false;
@@ -1346,6 +1346,17 @@ bool Sema::rejectReservedDestroy(const ast::FuncDecl *fn, ast::Type *owner) {
           "'__walk' is reserved for the compiler-generated walk and cannot "
           "be declared in " +
               std::string(typeKindWord(owner)) + " '" + typeName(owner) + "'");
+    return true;
+  }
+  // So is its `__parent`, its superclass's vtable, which a class arm of a
+  // `match` follows (#471). Only a class has one: a struct, with no
+  // superclass, keeps the name free.
+  if (fn->getName() == names::kMethodParent &&
+      ast::isa<ast::ClassType>(owner)) {
+    error(fn->getLocation(),
+          "'__parent' is reserved for the compiler-generated superclass "
+          "link and cannot be declared in class '" +
+              typeName(owner) + "'");
     return true;
   }
   // A class's `destroy` is emitted for it (releasing the fields and freeing

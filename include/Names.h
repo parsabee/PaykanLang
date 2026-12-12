@@ -108,6 +108,9 @@ inline constexpr const char *kMethodCompareExchange = "compareExchange";
 /// The walk every class has after `equals` (the concurrency prototype):
 /// freezes what the object holds, for `atomic shared`.
 inline constexpr const char *kMethodWalk = "__walk";
+/// The superclass link every class has after the walk: its superclass's
+/// vtable, which a class arm of a `match` follows (#471).
+inline constexpr const char *kMethodParent = "__parent";
 
 // Traits
 inline constexpr const char *kTraitShowable =
@@ -235,6 +238,10 @@ inline constexpr const char *kPaykanObjectDestroy = "PaykanObject_destroy";
 inline constexpr const char *kPaykanObjectToString = "PaykanObject_toString";
 inline constexpr const char *kPaykanObjectEquals = "PaykanObject_equals";
 inline constexpr const char *kPaykanObjectWalk = "PaykanObject_walk";
+// A class's superclass link, and the class test of a `match` arm that
+// follows it (#471).
+inline constexpr const char *kPaykanObjectParent = "PaykanObject_parent";
+inline constexpr const char *kPaykanInstanceOf = "Paykan_instance_of";
 // The concurrency prototype's freeze (`atomic shared`): an object and
 // what it holds become immortal, counted nowhere.
 inline constexpr const char *kPaykanFreeze = "Paykan_freeze";
@@ -643,6 +650,8 @@ inline constexpr const char *kCodeGenRequiredSymbols[] = {
     kPaykanMutexLock,
     kPaykanMutexUnlock,
     kPaykanObjectWalk,
+    kPaykanObjectParent,
+    kPaykanInstanceOf,
     kPaykanFreeze,
     kPaykanFreezeMem,
     kPaykanWalkChild,

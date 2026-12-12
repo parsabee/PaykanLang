@@ -36,6 +36,22 @@ fn sortedKeys(m: view collections::HashMap<Str, int>) -> Str {
   return collections::listToString(ks);
 }
 
+// A value whose `__deinit__` looks at the map it is in: `clear` empties the
+// map before its values go, so each finds it empty.
+class MapHolder {
+  map: collections::HashMap<int, Watcher>;
+}
+
+class Watcher {
+  h: shared mutable MapHolder;
+  id: int;
+
+  fn __deinit__() {
+    io::println("watcher " + Str(self.id) + " sees " + Str(self.h.map.len())
+        + " " + Str(self.h.map.containsKey(self.id)));
+  }
+}
+
 fn main() -> int {
   counts = collections::HashMap<Str, int>();
   io::println(Str(counts.len()) + " " + Str(counts.isEmpty()));
@@ -121,5 +137,10 @@ fn main() -> int {
   pts.add(Point(0, 0));
   pts.add(Point(0, 0));
   io::println(Str(pts.len()) + " " + Str(pts.contains(Point(0, 0))));
+  let watched: shared mutable = MapHolder(collections::HashMap<int, Watcher>());
+  watched.map.put(1, Watcher(watched, 1));
+  watched.map.put(2, Watcher(watched, 2));
+  watched.map.clear();
+  io::println("cleared " + Str(watched.map.len()));
   return 0;
 }

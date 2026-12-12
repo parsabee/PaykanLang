@@ -4901,7 +4901,7 @@ TEST(Driver, RunLoadsAnArchiveOfNativeObjects) {
 }
 
 // A C compiler that cannot be started is reported as such (finding 81):
-// spawn learns of the failed exec through a close-on-exec pipe, where `build`
+// spawn learns of the failed exec from posix_spawn's result, where `build`
 // said `exec of '...' failed` and then `linking failed (... exited with
 // 127)`, as if the compiler had run.  So it is when paykan's parent left
 // SIGCHLD ignored, which paykan inherits: its children are then reaped for

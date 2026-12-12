@@ -1,0 +1,24 @@
+// ERROR: a type arm matches an object of its class or of a subclass of it,
+// and the first arm that matches runs, so an arm for a subclass after its
+// superclass's can never run (an arm may name an abstract class, as Shape):
+//   unreachable arm: the 'Shape' arm above already matches it
+class Shape {
+  view fn area() -> float;
+}
+
+class Square extn Shape {
+  side: float;
+  view fn area() -> float { return self.side * self.side; }
+}
+
+fn describe(o: Obj) -> int {
+  match o {
+    Shape { return 1; }
+    Square { return 2; }
+    _ { return 0; }
+  }
+}
+
+fn main() -> int {
+  return describe(Square(2.0));
+}
