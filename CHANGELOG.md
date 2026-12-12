@@ -1068,6 +1068,14 @@ samples/concurrency/README.md.
   implements; a method a generic subclass overrides (`class Q<T> extn P`) was advised to
   declare an error, which the override then refused, and is now told `it is overridden by
   'Q.m' ('-> int ! A')`.
+- An array literal of results was refused where a conditional of the same two joined them:
+  `[h(), g()]` with `h() -> int ! Base` and `g() -> int ! Sub` gave `array literal has
+  inconsistent element types: 'int ! Base' and 'int ! Sub'`. An array literal's results and
+  set values join as a conditional's arms do, to the one the others convert into, and each
+  element converts into it: `[h(), g()]` is an `(int ! Base)[2]`, `[fa(), fb(), fab()]` of an
+  `int ! A`, an `int ! B` and an `int ! A | B` an `(int ! A | B)[3]`, and `[move e, A()]`
+  with `e` an `A | B` an `(A | B)[2]`. Two sets are never unioned, and a plain value beside a
+  result is still an error.
 - A `match` on a result in a generic function whose type-parameter arm is given an
   optional (`v: T` with `T` = `Str?`, on a `T ! E`) was rejected: `'Str' is not an error of
   'Str? ! Status'`. The arm takes the success whole, `Str?`, as a type-parameter arm does

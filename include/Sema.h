@@ -3309,8 +3309,9 @@ private:
   /// type @p b, a numeric literal that takes a number's type.
   bool valuesCompare(ast::Type *a, ast::Type *b, const ast::Expr *bExpr,
                      ast::BinaryOpcode op);
-  /// A conditional's arms of which one is a result or a set value the other
-  /// converts into: that type, else null.
+  /// Two types (a conditional's arms, an array literal's elements) of which
+  /// one is a result or a set value the other converts into: that type, else
+  /// null.
   ast::Type *joinResultArms(ast::Type *a, ast::Type *b);
   /// A method call on a result or a set value: @p out its type (null after
   /// an error) when it is one, and true; false for any other receiver.

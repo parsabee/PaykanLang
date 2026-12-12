@@ -406,8 +406,10 @@ Output:
 ```
 
 On its own, a literal is an array of its elements' common type: `int` and `float` give
-`float`, and objects of different classes give their nearest common ancestor
-(`[Dog(), Cat()]` is an `Animal[2]`). Elements without one are an error: `array literal has
+`float`, objects of different classes give their nearest common ancestor
+(`[Dog(), Cat()]` is an `Animal[2]`), and results give the one the others convert into
+(`[h(), g()]` of an `int ! Base` and an `int ! Sub` is an `(int ! Base)[2]`, see
+[Errors](20-errors.md#conversions)). Elements without one are an error: `array literal has
 inconsistent element types: 'int' and 'Str'`.
 
 A literal that flows into a `T[n]` (a declaration's type, an assignment, an argument, a
