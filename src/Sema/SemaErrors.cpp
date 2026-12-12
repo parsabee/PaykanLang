@@ -171,9 +171,13 @@ bool Sema::resolveErrorMembers(const std::vector<ast::Type *> &written,
   bool ok = true;
   // The members as written, each once.
   std::vector<ast::Type *> all;
+  // (A requirement's for a block is the block's, and a bound's for a use
+  // the use's: what their arguments make wrong in a member, the member's
+  // own bounds, its Raisable or two members made one, is at it.)
+  const bool forUse = resolvingForUse();
   for (ast::Type *w : written) {
     const ast::SourceLocation at =
-        w->getLocation().isValid() ? w->getLocation() : loc;
+        w->getLocation().isValid() && !forUse ? w->getLocation() : loc;
     ast::Type *m = resolveType(w, at, context);
     (void)takeQualifier(); // a member takes none (the parser's rule)
     if (!m) {
@@ -186,11 +190,13 @@ bool Sema::resolveErrorMembers(const std::vector<ast::Type *> &written,
       continue;
     }
     all.push_back(m);
-    PendingRaisable p{m, setText, at};
+    PendingRaisable p{m, setText, at, {}};
     if (RaisablesKnown) {
       if (!checkMemberRaisable(p))
         ok = false;
     } else {
+      if (inOwnRequirement())
+        p.Requirement = *ResolvingRequirement;
       PendingRaisables.push_back(std::move(p));
     }
   }
@@ -202,24 +208,42 @@ bool Sema::resolveErrorMembers(const std::vector<ast::Type *> &written,
 
 bool Sema::checkUnrelatedMembers(const std::vector<ast::Type *> &members,
                                  const std::string &setText, ast::Type *success,
-                                 ast::SourceLocation loc) {
+                                 ast::SourceLocation loc,
+                                 const std::vector<ast::Type *> &unresolved) {
   // A subclass goes into the set as its base, so every error has one tag.
-  for (ast::Type *sub : members) {
-    auto *sc = ast::dyn_cast<ast::ClassType>(sub);
-    if (!sc)
-      continue;
+  // An unresolved instance of a generic class derives from what its
+  // template extends, whatever its arguments are (a superclass is never
+  // generic), and no member derives from it.
+  std::vector<std::pair<ast::Type *, ast::ClassType *>> subs;
+  for (ast::Type *m : members)
+    if (auto *sc = ast::dyn_cast<ast::ClassType>(m))
+      subs.emplace_back(m, sc);
+  for (ast::Type *u : unresolved)
+    if (const auto *gt = ast::dyn_cast<ast::GenericType>(u))
+      if (auto t = ClassTemplates.find(gt->getName());
+          t != ClassTemplates.end() && t->second->hasSuperClass())
+        if (ast::ClassType *super =
+                Ctx.lookupClassType(t->second->getSuperClassName()))
+          subs.emplace_back(u, super);
+  for (const auto &[sub, sc] : subs) {
+    const bool instance = sub != sc; // (sc is its template's superclass)
     for (ast::Type *base : members) {
       auto *bc = ast::dyn_cast<ast::ClassType>(base);
-      if (!bc || bc == sc || !sc->isSubtypeOf(bc))
+      if (!bc || (!instance && bc == sc) || (bc != sc && !sc->isSubtypeOf(bc)))
         continue;
       std::vector<ast::Type *> rest = members;
+      rest.insert(rest.end(), unresolved.begin(), unresolved.end());
       std::erase(rest, sub);
       std::string msg =
           "'" + typeName(sub) + "' and '" + typeName(base) + "' are both in ";
       msg += setText;
       msg += ", and '" + typeName(sub) + "' is a subclass of '" +
              typeName(base) + "': '";
-      msg += typeName(Ctx.getFallibleType(success, rest));
+      // (Spelled, not interned: @p success or an unresolved member may be
+      // an annotation.)
+      msg += typeName(
+          Ctx.make<ast::FallibleType>(ast::SourceLocation(), success,
+                                      ast::ASTContext::canonicalMembers(rest)));
       // The arm that tests it is marked: `! Sub`.
       msg += "' carries it, and a '! " + typeName(sub) + "' arm matches it";
       error(loc, msg);
@@ -232,8 +256,11 @@ bool Sema::checkUnrelatedMembers(const std::vector<ast::Type *> &members,
 ast::Type *Sema::resolveFallibleAnnotation(ast::FallibleType *ft,
                                            ast::SourceLocation loc,
                                            const TypeContext &context) {
+  // (A requirement's for a block is the block's, and a bound's for a use
+  // the use's: at it.)
   const ast::SourceLocation at =
-      ft->getLocation().isValid() ? ft->getLocation() : loc;
+      ft->getLocation().isValid() && !resolvingForUse() ? ft->getLocation()
+                                                        : loc;
   // A member its template wrote as a type parameter (generics over error
   // sets come later).
   if (!ft->getParamMembers().empty()) {
@@ -342,9 +369,16 @@ bool Sema::checkPendingRaisables() {
   RaisablesKnown = true;
   bool ok = true;
   std::vector<PendingRaisable> pending = std::exchange(PendingRaisables, {});
-  for (const PendingRaisable &p : pending)
+  for (PendingRaisable &p : pending) {
+    // A block's requirement's member: noted with the requirement's part,
+    // as when it is checked at once.
+    p.Requirement.Depth = InstantiationStack.size();
+    BlockRequirement *const saved = std::exchange(
+        ResolvingRequirement, p.Requirement.Trait ? &p.Requirement : nullptr);
     if (!checkMemberRaisable(p))
       ok = false;
+    ResolvingRequirement = saved;
+  }
   return ok;
 }
 

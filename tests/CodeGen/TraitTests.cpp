@@ -98,6 +98,121 @@ TEST(Traits, BoundedGenericsRun) {
   guard.expectNoLeaks("traits");
 }
 
+// A requirement that names `Self` or a trait's parameter in a template
+// whose parameter is bounded, or in a cell, is each implementation's: these
+// run, called on the class and through bounds.
+TEST(Traits, RequirementsNamingSelfOrAParameterRun) {
+  LeakGuard guard;
+  auto r = compileAndRun(R"pkn(import ::io;
+    import ::collections as cl;
+    class Other<W is Copyable> { w: W; }
+    trait Conv<Q> { view fn cv(o: view Other<Q>) -> int; }
+    trait Index<K> { view fn table() -> cl::HashMap<K, int>; }
+    trait Keyed { view fn peers() -> cl::HashSet<Self>; }
+    trait Cell<Q> { view fn get(o: atomic Q) -> int; }
+    class Key {
+      n: int;
+      view fn equals(other: Obj) -> bool {
+        match other { k: Key { return k.n == self.n; } _ { return False; } }
+      }
+    }
+    impl Hashable for Key { view fn hash() -> int { return self.n; } }
+    impl Conv<int> for Key {
+      view fn cv(o: view Other<int>) -> int { return o.w + self.n; }
+    }
+    impl Index<int> for Key {
+      view fn table() -> cl::HashMap<int, int> {
+        m = cl::HashMap<int, int>();
+        m.put(self.n, 10);
+        return m;
+      }
+    }
+    impl Keyed for Key {
+      view fn peers() -> cl::HashSet<Key> {
+        s = cl::HashSet<Key>();
+        s.add(Key(1));
+        s.add(Key(2));
+        s.add(Key(1));
+        return s;
+      }
+    }
+    impl Cell<int> for Key {
+      view fn get(o: atomic int) -> int { return o + 1; }
+    }
+    fn through<T is Conv<int> & Keyed>(t: view T) -> Str {
+      return Str(t.cv(Other<int>(5))) + "/" + Str(t.peers().len());
+    }
+    fn main() -> int {
+      k = Key(2);
+      io::println(Str(k.cv(Other<int>(5))) + " " + Str(k.table().getOr(2, 0)) +
+                  " " + Str(k.peers().len()) + " " + Str(k.get(3)) + " " +
+                  through(k));
+      return 0;
+    }
+  )pkn");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "7 10 2 4 7/2\n");
+  guard.expectNoLeaks("trait requirements");
+}
+
+// A requirement whose result names a trait's parameter, with several
+// errors: an implementation declares the set in any order or leaves errors
+// out, and a call through a bound widens it with `try` and matches the
+// errors left with `e: _`.
+TEST(Traits, ARequirementsResultWithSeveralErrorsRuns) {
+  LeakGuard guard;
+  auto r = compileAndRun(R"pkn(import ::io;
+    class A;
+    impl A { view fn message() -> Str { return "A"; } }
+    impl Raisable for A;
+    class B;
+    impl B { view fn message() -> Str { return "B"; } }
+    impl Raisable for B;
+    class Base;
+    impl Base { view fn message() -> Str { return "Base"; } }
+    impl Raisable for Base;
+    class Other<W is Copyable> { w: W; }
+    trait Conv<Q> { view fn cv(o: view Other<Q>, k: int) -> Q ! A | B; }
+    class C { n: int; }
+    impl Conv<int> for C {
+      view fn cv(o: view Other<int>, k: int) -> int ! B | A {
+        if k == 1 { raise A(); }
+        if k == 2 { raise B(); }
+        return o.w + self.n;
+      }
+    }
+    class D { n: int; }
+    impl Conv<bool> for D {
+      view fn cv(o: view Other<bool>, k: int) -> bool ! A {
+        if k == 1 { raise A(); }
+        return o.w;
+      }
+    }
+    fn widen<T is Conv<int>>(t: view T, k: int) -> int ! A | Base | B {
+      if k == 3 { raise Base(); }
+      return try t.cv(Other<int>(4), k);
+    }
+    fn main() -> int {
+      c = C(3);
+      for k in 0..4 {
+        match widen(c, k) {
+          v: int { io::println(Str(v)); }
+          ! A { io::println("A"); }
+          e: _ { io::println(e.message()); }
+        }
+      }
+      match D(1).cv(Other<bool>(True), 1) {
+        v: bool { io::println(Str(v)); }
+        ! A { io::println("A"); }
+      }
+      return 0;
+    }
+  )pkn");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "7\nA\nB\nBase\nA\n");
+  guard.expectNoLeaks("a requirement's error set");
+}
+
 // A template of another module bounded by `Showable` takes the importer's
 // class, whose `toString` override it calls.
 TEST(Traits, ShowBoundAcrossModules) {

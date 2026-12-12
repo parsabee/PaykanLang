@@ -2044,6 +2044,45 @@ TEST(Generics, ABoundWrongWhateverItsParameterIsIsReportedWhereItIsWritten) {
        "borrow carries no qualifier; a 'view' takes every form of the object "
        "(read-only through it) and an 'inout' a 'mutable' or 'shared "
        "mutable' one; write it without 'shared'"},
+      // So is one written on a borrow of a parameter, whatever the argument
+      // is: a borrow is written with none (#433).  (Base took one the
+      // argument also has for the argument's.)
+      {"Conv<(view shared A) -> int>",
+       "type argument 1 of trait 'Conv' parameter 1 is 'view shared': a "
+       "borrow carries no qualifier; a 'view' takes every form of the object "
+       "(read-only through it) and an 'inout' a 'mutable' or 'shared "
+       "mutable' one; write it without 'shared'"},
+      {"Conv<(inout mutable A?) -> int>",
+       "type argument 1 of trait 'Conv' parameter 1 is 'inout mutable': a "
+       "borrow carries no qualifier; a 'view' takes every form of the object "
+       "(read-only through it) and an 'inout' a 'mutable' or 'shared "
+       "mutable' one; write it without 'mutable'"},
+      // A tuple, or an instance of a generic struct or enum, is a value
+      // whatever its arguments are: it takes no qualifier.
+      {"Conv<shared (A, int)>",
+       "'shared' qualifies a reference; '(A, int)' is a value: box it "
+       "('mem::Box<(A, int)>') to share what it holds"},
+      {"Conv<mutable (A, int)?>",
+       "'mutable' applies to objects; '(A, int)?' is a value: its storage is "
+       "rewritten by assignment, which 'let' fixes"},
+      {"Conv<mutex HPair<int, A>>",
+       "'mutex' holds an object for now, not 'HPair<int, A>': wrap the value "
+       "in a class"},
+      // And so is its optional, though ast::isRefType takes the optional of
+      // an instance not resolved yet for an object's.
+      {"Conv<shared HPair<int, A>?>",
+       "'shared' qualifies a reference; 'HPair<int, A>?' is a value: box it "
+       "('mem::Box<HPair<int, A>?>') to share what it holds"},
+      {"Conv<mutex E3<int, A, NI>?>",
+       "'mutex' holds an object for now, not 'E3<int, A, NI>?': wrap the "
+       "value in a class"},
+      // An optional is no number, whatever it holds.
+      {"Conv<atomic A?>", "'atomic' holds a number, a 'bool', a 'char' or a "
+                          "fixed array of them, not 'A?'"},
+      // A function value is never Hashable, whatever its parts are.
+      {"Conv<HPair<(A) -> int, int>>",
+       "'(A) -> int' does not implement trait 'Hashable', which 'HPair' "
+       "requires of 'K'"},
       {"Conv<shared (A) -> int>",
        "a function value takes no qualifier ('shared (A) -> int'): it is "
        "Copyable, and its copies share its closure"},
@@ -2127,9 +2166,8 @@ TEST(Generics, ABoundWrongWhateverItsParameterIsIsReportedWhereItIsWritten) {
 // A bound that names a parameter is not wrong where an argument makes it
 // right, however a form there reads for another: `atomic A` for an `int`,
 // `shared A` for an object, `A[]` as a borrow's slice, a fixed-size array as
-// a function value's result, a qualifier a part takes, one a borrow takes
-// as its argument's own form (`(view shared A) -> int` for a `shared
-// Node`), `mutable` on an element for a `shared mutable` argument,
+// a function value's result, a qualifier a part takes, `mutable` on an
+// element for a `shared mutable` argument,
 // `Copyable` of a shared object or of a struct's instance, and an
 // instance's bound that names another of its parameters, which is given an
 // argument (`W is Conv<K>` of an `X3<int, A, NI>`, where `NI` implements
@@ -2152,7 +2190,6 @@ TEST(Generics, ABoundAnArgumentMakesRightIsAccepted) {
                             "Conv<HPair<int, Other<A>>>",
                             "Conv<(atomic A, int)>",
                             "Conv<Other<A>?>",
-                            "Conv<(view shared A) -> int>",
                             "Conv<(mutable A, int)>",
                             "Conv<atomic shared A>",
                             "Conv<(shared A, int)>",
@@ -2171,6 +2208,124 @@ TEST(Generics, ABoundAnArgumentMakesRightIsAccepted) {
       auto r = semaCheck(program);
       EXPECT_TRUE(r.Ok) << program << r.Diagnostics;
     }
+}
+
+// A bound's type argument that is a result naming a parameter is each
+// use's too (`Conv<A ! err::Status>` asks for `Conv<int ! err::Status>`
+// with `int` for `A`), and its error set is checked where the bound is
+// written: no member a parameter (a set cannot name one yet), and the
+// members that name none as each use resolves them, none named twice and
+// no two related.  Base took a result for a type naming no parameter and
+// resolved it there: `unknown class type 'A'`.
+TEST(Generics, ABoundsResultThatNamesAParameterIsEachUses) {
+  const std::string decls = R"(import ::error as err;
+trait Conv<Q> { view fn cv() -> int; }
+class Node { n: int; } class Base; impl Base { view fn message() -> Str { return "B"; } } impl Raisable for Base; class Sub extn Base; class Wr<T> extn Base;
+class N { n: int; }
+impl Conv<int ! err::Status> for N { view fn cv() -> int { return 4; } } impl Conv<int ! Base | err::Status> for N;
+)";
+  for (const char *bound :
+       {"Conv<A ! err::Status>", "Conv<A ! err::Status | Base>"}) {
+    const std::string ok =
+        decls + "fn f<A, B is " + bound +
+        ">(a: A, b: view B) -> int { return b.cv(); }\nfn main() -> int { "
+        "return f(1, N(1)); }\n";
+    auto r = semaCheck(ok);
+    EXPECT_TRUE(r.Ok) << ok << r.Diagnostics;
+  }
+  struct Case {
+    const char *Bound;
+    const char *Error;
+  };
+  for (const Case &c :
+       {Case{"Conv<int ! A>",
+             "6:19: error: an error set cannot name a type parameter ('A') "
+             "yet"},
+        Case{"Conv<A ! Nope>", "6:23: error: the error set of 'A ! Nope' "
+                               "has unknown class type 'Nope'"},
+        // A set's members, as each use resolves them.
+        Case{"Conv<int ! err::Status | A>",
+             "6:19: error: an error set cannot name a type parameter ('A') "
+             "yet"},
+        Case{"Conv<A ! Base | Base>",
+             "6:30: error: 'Base' is named twice in 'A ! Base | Base'"},
+        Case{"Conv<A ! err::Status | Sub | Base>",
+             "6:19: error: 'Sub' and 'Base' are both in 'A ! err::Status | "
+             "Sub | Base', and 'Sub' is a subclass of 'Base': 'A ! Base | "
+             "Status' carries it, and a '! Sub' arm matches it"},
+        Case{"Conv<A ! Wr<A> | Base>",
+             "6:19: error: 'Wr<A>' and 'Base' are both in 'A ! Wr<A> | "
+             "Base', and 'Wr<A>' is a subclass of 'Base': 'A ! Base' carries "
+             "it, and a '! Wr<A>' arm matches it"},
+        // What no result holds yet, whatever the parameter is.
+        Case{"Conv<A[3] ! err::Status>",
+             "6:19: error: a result's value cannot be a fixed-size array yet "
+             "('A[3] ! err::Status')"},
+        Case{"Conv<atomic A ! err::Status>",
+             "6:19: error: a result's value cannot be an 'atomic' cell yet "
+             "('atomic A ! err::Status'): hold the cell in a class"}}) {
+    const std::string program =
+        decls + "fn f<A, B is " + c.Bound +
+        ">(a: A, b: B) -> int { return 0; }\nfn main() -> int { return 0; }\n";
+    auto bad = semaCheck(program);
+    EXPECT_FALSE(bad.Ok) << program;
+    EXPECT_EQ(bad.ErrorCount, 1u) << program << bad.Diagnostics;
+    EXPECT_EQ(countOf(bad.Diagnostics, std::string(c.Error) + "\n"), 1u)
+        << program << bad.Diagnostics;
+  }
+}
+
+// What a use's arguments make wrong in such a bound's error set is the
+// use's error, at it, as what they make wrong in its success is: two
+// members made one, a member not Raisable, or a member's own bound broken.
+// Each was reported where the bound writes the member, the same error for
+// every use, which a debug build aborted on at the second.
+TEST(Generics, ABoundsErrorSetAUseMakesWrongIsTheUsesError) {
+  const std::string decls = R"(class V<T> { v: T; }
+impl V<T> { view fn message() -> Str { return "V"; } }
+impl Raisable for V<T>;
+class V2<T is Copyable> { v: T; }
+impl V2<T> { view fn message() -> Str { return "V"; } }
+impl Raisable for V2<T>;
+class W<T> { v: T; }
+class Base; impl Base { view fn message() -> Str { return "B"; } } impl Raisable for Base;
+class Node { n: int; }
+trait Conv<Q> { view fn cv() -> int; }
+class N { n: int; }
+)";
+  struct Case {
+    const char *Impl; // N's
+    const char *Bound;
+    const char *Arg;
+    std::string Error;
+  };
+  const Case cases[] = {
+      {"int ! V<int>", "Conv<A ! V<int> | V<A>>", "1",
+       "error: 'V<int>' is named twice in 'int ! V<int> | V<int>'"},
+      {"int ! Base", "Conv<A ! Base | W<A>>", "1",
+       "error: 'W<int>' in 'int ! Base | W<int>' does not implement trait "
+       "'Raisable'"},
+      {"Node ! V2<int>", "Conv<A ! V2<A>>", "Node(1)",
+       "error: 'Node' does not implement trait 'Copyable', which 'V2' "
+       "requires of 'T': a unique reference, a 'Str' or a task is "
+       "move-only"},
+  };
+  for (const Case &c : cases) {
+    const std::string program =
+        decls + "impl Conv<" + c.Impl +
+        "> for N { view fn cv() -> int { return 4; } }\nfn f<A, B is " +
+        c.Bound +
+        ">(a: A, b: view B) -> int { return b.cv(); }\nfn main() -> int {\n  "
+        "x = f(" +
+        c.Arg + ", N(1));\n  y = f(" + c.Arg + ", N(1));\n  return 0;\n}\n";
+    auto r = semaCheck(program);
+    EXPECT_FALSE(r.Ok) << program;
+    EXPECT_EQ(r.ErrorCount, 2u) << program << r.Diagnostics;
+    for (const char *use : {":15:7: ", ":16:7: "}) {
+      EXPECT_EQ(countOf(r.Diagnostics, use + c.Error + "\n"), 1u)
+          << use << program << r.Diagnostics;
+    }
+  }
 }
 
 namespace {

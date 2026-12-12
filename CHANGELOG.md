@@ -1333,6 +1333,57 @@ wrote into the cell, which then aborted the next `lock`. All three are now `'c' 
   the left's move (docs/language/02-basics.md, "Evaluation order"; src/Sema/Sema.cpp,
   SemaConcurrency.cpp; tests/Sema/MoveTests.cpp, `EqualityChecksItsOperandsInTheOrderTheyRun`
   and `EqualityChecksItsRightOperandAfterTheLeftOnesMoves`).
+- A trait whose requirement names `Self` or one of its type parameters in a template whose
+  parameter is bounded (`view fn cv(o: view Other<Q>) -> int` of a `class Other<W is
+  Copyable>`, `-> cl::HashSet<Self>`, `-> cl::HashMap<K, int>`) or in a cell (`o: atomic Q`)
+  was rejected, implemented or not: its requirements were resolved where it is declared with
+  `Obj` for `Self` and every parameter, and it reported what `Obj` cannot be (`'Obj' does not
+  implement trait 'Copyable', which 'Other' requires of 'W'`). The trait now checks there what
+  no implementation changes, as a template checks its bounds, with no stand-in: a type that
+  names no parameter, a template's name and arity, and a form no argument makes right, which
+  is one error at the requirement worded with the parameter (`'atomic' holds a number, a
+  'bool', a 'char' or a fixed array of them, not '(Q, int)'`, where it said `'(Obj, int)'`),
+  and no block repeats it. What the rest is, each `impl ... for` block decides with its type
+  and its trait's arguments, and one that breaks it is an error at the block: `impl Conv<Node>
+  for C` is `'Node' does not implement trait 'Copyable', which 'Other' requires of 'W'` there,
+  and `impl Conv<int> for C` meets it. A result there (`-> Q ! A | B`) is the same, and so is
+  one in a template's bound, `B is Conv<A ! err::Status>`, which was refused where it is
+  written (`type argument 1 of trait 'Conv' has unknown class type 'A'`): its error set is
+  checked there, no member a parameter (`int ! A`: `an error set cannot name a type parameter
+  ('A') yet`), the members that name none as each use resolves them, none named twice and no
+  two related (an instance of a generic class derives from what its template extends:
+  `int ! Base | W<Q>`), and the rest is each use's. A block's error notes the part of the
+  requirement it is in (`in parameter 'o' of method 'cv' of trait 'Conv<Node>'`), and a
+  result's error is at the block too (it was at the requirement): a set whose members the
+  block's arguments make one (`int ! V<int> | V<Q>` for a `Two<int>`), and a member whose own
+  bound they break or that they make not Raisable (`int ! A | V<Q>` of a `class V<T is
+  Copyable>` for a `Two<Node>`; two blocks with the same arguments reported a member not
+  Raisable twice at the requirement, which a debug build aborted on). What a use's arguments
+  make wrong in a bound's error set is likewise that use's error, at it, as in the bound's
+  success (`B is Conv<A ! V<int> | V<A>>` with `int` for `A`), where it was reported at the
+  bound for every use, which a debug build aborted on. Some forms no argument makes right
+  were taken for each use's in a bound, and are now one error where they are written, in a
+  bound as in a requirement: a qualifier on a tuple or a struct's or enum's instance, or on
+  its optional (`shared (A, int)`, `mutex (A, int)`, `shared Pair<A>?`), `atomic A?`, `atomic
+  Self`, a fixed-size array or a cell as a result's value (`A[3] ! err::Status`), a function
+  value where a template needs `Hashable` or `Showable`, and a qualifier written on a borrow
+  of a parameter (`(view shared A) -> int`), which a matching argument made pass
+  (docs/language/06-traits.md, "Declaring and Implementing"; src/Sema/SemaTraits.cpp:
+  `checkTraitDecls`, `checkRequirement`, `checkTraitImpl`, `checkBoundArgument`,
+  `checkBounds`; SemaErrors.cpp, `resolveErrorMembers`;
+  tests/Sema/TraitTests.cpp, `ARequirementNamingSelfOrAParameterIsEachImplementations`,
+  `ARequirementAnImplementationBreaksIsTheBlocksError`,
+  `ARequirementWrongForEveryImplementationIsTheTraits`,
+  `ARequirementsPartABlockBreaksIsNotedForTheBlock`,
+  `AnErrorSetABlockMakesWrongIsTheBlocksError`,
+  `AnErrorMemberABlockMakesWrongIsTheBlocksError`,
+  `AnInstanceARequirementMakesKeepsItsOwnError` and
+  `AQualifierWrittenOnABorrowInARequirementIsTheTraitsError`; tests/CodeGen/TraitTests.cpp,
+  `RequirementsNamingSelfOrAParameterRun` and `ARequirementsResultWithSeveralErrorsRuns`;
+  tests/Sema/GenericsTests.cpp,
+  `ABoundsResultThatNamesAParameterIsEachUses`,
+  `ABoundsErrorSetAUseMakesWrongIsTheUsesError` and
+  `ABoundWrongWhateverItsParameterIsIsReportedWhereItIsWritten`).
 
 ### Removed
 
