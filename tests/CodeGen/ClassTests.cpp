@@ -672,22 +672,30 @@ TEST(MatchCodeGen, BindingMethodCall) {
   EXPECT_EQ(r.StdOut, "Woof\n");
 }
 
-// Exact-type dispatch: Labrador does NOT match Dog arm.
-TEST(MatchCodeGen, ExactTypeLabradorNotDog) {
+// A class arm matches its class and its subclasses (#471), and the first
+// arm that matches is taken: a Labrador takes the Labrador arm above the
+// Dog arm, and a Dog the Dog arm.
+TEST(MatchCodeGen, MostDerivedArmFirst) {
   auto r = compileAndRun(withFns(kMatchHierarchy, R"(
     a: Animal = Labrador();
     match a {
-      Dog      { io::println("dog"); }
       Labrador { io::println("labrador"); }
+      Dog      { io::println("dog"); }
+      _        { io::println("other"); }
+    }
+    b: Animal = Dog();
+    match b {
+      Labrador { io::println("labrador"); }
+      Dog      { io::println("dog"); }
       _        { io::println("other"); }
     }
   )"));
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
-  EXPECT_EQ(r.StdOut, "labrador\n");
+  EXPECT_EQ(r.StdOut, "labrador\ndog\n");
 }
 
-// Exact-type dispatch: Labrador falls to wildcard when only Dog arm present.
-TEST(MatchCodeGen, LabradorFallsToWildcard) {
+// A Labrador is a Dog: it takes the Dog arm.
+TEST(MatchCodeGen, LabradorTakesTheDogArm) {
   auto r = compileAndRun(withFns(kMatchHierarchy, R"(
     a: Animal = Labrador();
     match a {
@@ -697,7 +705,7 @@ TEST(MatchCodeGen, LabradorFallsToWildcard) {
     }
   )"));
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
-  EXPECT_EQ(r.StdOut, "other\n");
+  EXPECT_EQ(r.StdOut, "dog\n");
 }
 
 // Match inside a function: match-as-sole-return path.
@@ -720,7 +728,7 @@ TEST(MatchCodeGen, MatchInFunction) {
     io::println(describe(Labrador()));
   )"));
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
-  EXPECT_EQ(r.StdOut, "dog\ncat\nbird\nunknown\n");
+  EXPECT_EQ(r.StdOut, "dog\ncat\nbird\ndog\n");
 }
 
 // Multiple match statements in sequence on the same subject.
@@ -796,8 +804,9 @@ TEST(MatchCodeGen, SubjectIsCallExpr) {
   EXPECT_EQ(r.StdOut, "dog\ncat\n");
 }
 
-// Three-level hierarchy: exact-type dispatch at every level.
-TEST(MatchCodeGen, DeepInheritanceExactType) {
+// Three-level hierarchy, the most derived arm first: each object takes the
+// arm of its own class.
+TEST(MatchCodeGen, DeepInheritanceMostDerivedFirst) {
   auto r = compileAndRun(withFns(R"(
     class A;
     impl A { fn __init__() {} }
@@ -831,6 +840,140 @@ TEST(MatchCodeGen, DeepInheritanceExactType) {
   )"));
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
   EXPECT_EQ(r.StdOut, "A\nB\nC\n");
+}
+
+// One arm spelling is one test, whatever the subject's static type (#471):
+// a Labrador takes `d: Dog` through a `view Animal`, through a `Dog`
+// variable, and through a `Dog?`.
+TEST(MatchCodeGen, AClassArmIsTheSameTestOnEverySubject) {
+  auto r = compileAndRun(R"(import ::io;
+class Animal;
+class Dog extn Animal;
+class Labrador extn Dog;
+
+fn kind(a: view Animal) -> Str {
+  match a {
+    d: Dog { return "dog"; }
+    _ { return "not a dog"; }
+  }
+}
+
+fn kindOpt(a: view Animal?) -> Str {
+  match a {
+    d: Dog { return "dog"; }
+    None { return "none"; }
+    _ { return "not a dog"; }
+  }
+}
+
+fn main() -> int {
+  let l = Labrador();
+  let asDog: Dog = Labrador();
+  io::println(kind(l));
+  io::println(kind(asDog));
+  io::println(kindOpt(Labrador()));
+  io::println(kind(Animal()));
+  io::println(kindOpt(Animal()));
+  io::println(kindOpt(None));
+  return 0;
+}
+)");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "dog\ndog\ndog\nnot a dog\nnot a dog\nnone\n");
+}
+
+// An arm may name an abstract class: it matches the objects of its
+// subclasses.
+TEST(MatchCodeGen, AnArmMayNameAnAbstractClass) {
+  auto r = compileAndRun(R"(import ::io;
+class Shape { view fn area() -> int; }
+class Square extn Shape { view fn area() -> int { return 4; } }
+
+fn name(s: view Obj) -> Str {
+  match s {
+    x: Shape { return "shape " + Str(x.area()); }
+    _ { return "other"; }
+  }
+}
+
+fn main() -> int {
+  io::println(name(Square()));
+  io::println(name("text"));
+  return 0;
+}
+)");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "shape 4\nother\n");
+}
+
+// A struct has no superclass link: its `__parent` is an ordinary method
+// (#471), here one implementing a trait's, a generic struct's and one
+// whose body makes an object.
+TEST(MatchCodeGen, AStructsParentIsAnOrdinaryMethod) {
+  auto r = compileAndRun(R"(import ::io;
+trait P { view fn __parent() -> int; }
+struct S is P { x: int; }
+impl S {
+  view fn __parent() -> int { return self.x; }
+  view fn get() -> int { return self.__parent(); }
+}
+struct G<T> { v: T; }
+impl G<T is Copyable> {
+  view fn __parent() -> T { return self.v; }
+  view fn get() -> T { return self.__parent(); }
+}
+class Dog { view fn bark() -> int { return 7; } }
+struct H { d: Dog; }
+impl H {
+  view fn __parent() -> int { let d = Dog(); return d.bark() + self.d.bark(); }
+  view fn get() -> int { return self.__parent(); }
+}
+fn main() -> int {
+  io::println(Str(S(5).get()));
+  io::println(Str(G(9).get()));
+  io::println(Str(H(Dog()).get()));
+  return 0;
+}
+)");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "5\n9\n14\n");
+}
+
+// While a superclass's `__init__` runs the object is one of the superclass
+// (docs/language/05-classes.md, "Every field before self"): an arm for the
+// subclass does not take it yet, the superclass's does.
+TEST(MatchCodeGen, AnObjectBeingConstructedIsOfTheClassesInitializedSoFar) {
+  auto r = compileAndRun(R"(import ::io;
+fn what(o: view Obj) -> Str {
+  match o {
+    l: Leaf { return "leaf"; }
+    b: Base { return "base"; }
+    _ { return "other"; }
+  }
+}
+class Base { n: int; }
+impl Base {
+  fn __init__() {
+    self.n = 1;
+    io::println("in Base: " + what(self));
+  }
+}
+class Leaf extn Base { m: int; }
+impl Leaf {
+  fn __init__() {
+    __super__();
+    self.m = 2;
+    io::println("in Leaf: " + what(self));
+  }
+}
+fn main() -> int {
+  let l = Leaf();
+  io::println("done: " + what(l));
+  return 0;
+}
+)");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "in Base: base\nin Leaf: leaf\ndone: leaf\n");
 }
 
 // Arm with a local Str variable (tests that arm scope cleanup is correct).

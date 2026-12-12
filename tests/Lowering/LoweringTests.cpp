@@ -3074,7 +3074,7 @@ TEST(Lowering, StringMatchSubjectIsAStrReleasedOnEveryExit) {
   EXPECT_EQ(count(fn, "release"), 0u) << fn;
 }
 
-TEST(Lowering, ClassMatchComparesVTablesAndBindsAnOwnedVariable) {
+TEST(Lowering, ClassMatchTestsClassesAndBindsAnOwnedVariable) {
   auto l = lower(R"(import ::io;
     class A;
     impl A { fn __init__() {} }
@@ -3092,12 +3092,15 @@ TEST(Lowering, ClassMatchComparesVTablesAndBindsAnOwnedVariable) {
   )");
   ASSERT_TRUE(l.Ok) << l.Error;
   std::string m = function(l.Text, "main");
-  EXPECT_NE(m.find("vtable.load %"), std::string::npos) << m;
+  // B's arm asks the runtime whether the object is one of B or of a
+  // subclass of it (#471); A's, the class of the subject's type, holds
+  // without a test.
   EXPECT_NE(m.find("vtable.addr B"), std::string::npos) << m;
-  EXPECT_NE(m.find("vtable.addr A"), std::string::npos) << m;
+  EXPECT_EQ(count(m, "call @$rt.Paykan_instance_of("), 1u) << m;
+  EXPECT_EQ(m.find("vtable.addr A"), std::string::npos) << m;
   // Each class is tested in turn, A only while B failed, then a switch on
   // the first that held, with the wildcard as its default.
-  EXPECT_EQ(count(m, "select %is."), 2u) << m;
+  EXPECT_EQ(count(m, "select %is."), 1u) << m;
   EXPECT_EQ(count(m, "if %match.open."), 1u) << m;
   EXPECT_NE(m.find("switch %match.arm."), std::string::npos) << m;
   // The binding is an owned box local: the arm takes over the subject box

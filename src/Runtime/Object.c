@@ -18,7 +18,25 @@ PaykanMethod PaykanObject_vtable[PAYKAN_OBJECT_SLOTS] = {
     [PAYKAN_SLOT_TO_STRING] = (PaykanMethod)PaykanObject_toString,
     [PAYKAN_SLOT_EQUALS] = (PaykanMethod)PaykanObject_equals,
     [PAYKAN_SLOT_WALK] = (PaykanMethod)PaykanObject_walk,
+    [PAYKAN_SLOT_PARENT] = (PaykanMethod)PaykanObject_parent,
 };
+
+// -- Class tests
+
+PaykanMethod *PaykanObject_parent(PaykanObject *self) {
+  (void)self;
+  return PaykanObject_vtable;
+}
+
+int64_t Paykan_instance_of(PaykanObject *obj, PaykanMethod *vtable) {
+  if (vtable == PaykanObject_vtable)
+    return 1;
+  for (PaykanMethod *vt = Paykan_vtable_of(obj); vt != PaykanObject_vtable;
+       vt = ((PaykanMethod * (*)(PaykanObject *)) vt[PAYKAN_SLOT_PARENT])(obj))
+    if (vt == vtable)
+      return 1;
+  return 0;
+}
 
 // -- The walk and the freeze (the concurrency prototype)
 

@@ -230,6 +230,10 @@ Val ModuleLowering::visitMatchStmt(ast::MatchStmt *node) {
   ast::Type *primInner =
       optTy && ast::isValueOptional(optTy) ? optTy->getInnerType() : nullptr;
 
+  // The class the subject's type names (the one an optional wraps): every
+  // object it holds is one of it.
+  ast::ClassType *subjCt = ast::dyn_cast<ast::ClassType>(
+      optTy ? optTy->getInnerType() : node->getSubject()->getResolvedType());
   struct TypeArm {
     ast::ClassType *CT;
     ast::Type *BindTy;
@@ -245,8 +249,9 @@ Val ModuleLowering::visitMatchStmt(ast::MatchStmt *node) {
           {nullptr, arm->getBindType(), /*MatchesAnySome=*/true, arm});
       continue;
     }
-    // A class arm is an exact-type test; the arm naming an optional's
-    // wrapped class matches every present value.
+    // A class arm tests for an object of its class or of a subclass of it
+    // (#471); the arm naming an optional's wrapped class matches every
+    // present value.
     ast::ClassType *armCt = ast::dyn_cast<ast::ClassType>(arm->getArmType());
     bool matchesAnySome = optTy && arm->getArmType() == optTy->getInnerType();
     assert((armCt || matchesAnySome) &&
@@ -327,7 +332,7 @@ Val ModuleLowering::visitMatchStmt(ast::MatchStmt *node) {
         [&](size_t i) -> Val {
           if (typeArms[i].MatchesAnySome)
             return Val::boolean(true);
-          return emitIsExactType(subjRaw, typeArms[i].CT);
+          return emitIsInstance(subjRaw, typeArms[i].CT, subjCt);
         },
         emitTypeArmBody, emitDefault);
   };

@@ -1447,8 +1447,8 @@ match <expr> {
 }
 ```
 
-- A type arm matches only an object whose class is exactly the given type (a subclass does
-  not match).
+- A type arm matches an object of the given class or of any subclass of it; the first arm
+  that matches runs.
 - An optional binding (`name: Type`) introduces a local variable in that arm.
 - `_` matches anything; must be the last arm.
 - `match` is a statement, not an expression.

@@ -1980,7 +1980,7 @@ fn main() -> int { return 0; }
 
 TEST(ErrorResult, AMarkedArmReadsAValueTypeThatNamesErrors) {
   // A marked arm whose type is the success reads it as errors of the set
-  // where it names them: a strict subclass of a class error is the exact
+  // where it names them: a strict subclass of a class error is the class
   // test.
   expectOk(check(R"pkn(fn sub(r: Sub ! Base) -> int {
   match r {
@@ -2577,7 +2577,7 @@ fn main() -> int { return others(A()) + others(1); }
 
 TEST(ErrorResult, AnInstancesSubclassArmKeepsItsTemplatesSide) {
   // An instance whose value is a strict subclass of an error (`Sub ! Base`
-  // at `T = Sub`) reads its arms as written: `! s: Sub` is the exact test
+  // at `T = Sub`) reads its arms as written: `! s: Sub` is the class test
   // of the error's class, and an unmarked `Sub` arm the value.
   expectOk(check(R"pkn(fn mk<T>(t: T, k: int) -> T ! Base {
   if k == 0 { return t; }
@@ -3848,8 +3848,9 @@ fn main() -> int { return 0; }
 }
 
 TEST(ErrorResult, StrictSubclassArms) {
-  // A strict subclass of a member is a runtime test before the
-  // member's arm; it covers nothing.
+  // A strict subclass of a member is a runtime test before the member's
+  // arm, which takes an error of it or of a subclass of it (#471), an
+  // abstract one too; it covers nothing.
   expectErrors(check(R"pkn(fn fbase() -> int ! Base { raise Sub(); }
 fn g() -> int {
   match fbase() {
@@ -3880,11 +3881,152 @@ fn twice() -> int {
     n: int { return n; }
   }
 }
+class Leaf extn Sub;
+class Shaped extn Base { view fn kind() -> Str; }
+fn deeper() -> int {
+  match fbase() {
+    ! s: Sub { return 1; }
+    ! l: Leaf { return 3; }
+    ! p: Shaped { return 4; }
+    ! b: Base { return 2; }
+    n: int { return n; }
+  }
+}
 fn main() -> int { return 0; }
 )pkn"),
                {"unreachable arm: the 'Base' arm above already matches it",
                 "the 'match' on 'int ! Base' does not handle 'Base'",
+                "unreachable arm: the 'Sub' arm above already matches it",
                 "unreachable arm: the 'Sub' arm above already matches it"});
+}
+
+TEST(ErrorResult, ASuperclassArmTakesTheMembersUnderIt) {
+  // A '!' arm naming a superclass of members takes each of them the arms
+  // above left, counts for them and leaves the rest to `e: _`; an arm on a
+  // set value does the same, and the match on it is exhaustive (#471).  A
+  // rejected 'inout' binding still takes them, so an arm after it naming
+  // one is unreachable because of that arm.
+  expectOk(check(R"pkn(class Animal { view fn message() -> Str; }
+impl Raisable for Animal;
+class Dog extn Animal { view fn message() -> Str { return "dog"; } }
+class Lab extn Dog;
+class Cat extn Animal { view fn message() -> Str { return "cat"; } }
+fn pick(k: int) -> int ! Dog | Cat | A {
+  if k == 0 { raise Lab(); }
+  if k == 1 { raise Cat(); }
+  if k == 2 { raise A(); }
+  return k;
+}
+fn all(k: int) -> int {
+  match pick(k) {
+    n: int { return n; }
+    ! l: Lab { return 1; }
+    ! a: Animal { return a.message().len(); }
+    ! A { return 3; }
+  }
+}
+fn rest(k: int) -> int ! A {
+  match pick(k) {
+    n: int { return n; }
+    ! a: Animal { return 0; }
+    e: _ { raise e; }
+  }
+}
+fn onTheSet(k: int) -> int {
+  match pick(k) {
+    n: int { return n; }
+    e: _ {
+      match e {
+        d: Dog { return 1; }
+        a: Animal { return 2; }
+        x: A { return 3; }
+      }
+    }
+  }
+}
+fn one(k: int) -> int ! Lab {
+  if k == 0 { raise Lab(); }
+  return k;
+}
+fn wider(k: int) -> int {
+  match one(k) {
+    n: int { return n; }
+    ! a: Animal { return 1; }
+  }
+}
+fn main() -> int { return 0; }
+)pkn"));
+  expectErrors(check(R"pkn(class Animal;
+impl Animal { view fn message() -> Str { return "a"; } }
+impl Raisable for Animal;
+class Dog extn Animal;
+class Lab extn Dog;
+class Cat extn Animal;
+fn pick() -> int ! Dog | Cat | A { return 1; }
+fn after() {
+  match pick() {
+    n: int { }
+    ! a: Animal { }
+    ! d: Dog { }
+    ! l: Lab { }
+    ! A { }
+    ! o: Obj { }
+  }
+}
+fn unmarked() {
+  match pick() {
+    n: int { }
+    a: Animal { }
+    _ { }
+  }
+}
+fn back(r: inout (int ! Dog | Cat | A)) {
+  match r {
+    n: int { }
+    ! a: inout Animal { }
+    ! l: Lab { }
+    ! d: Dog { }
+    _ { }
+  }
+  match r {
+    n: int { }
+    ! d: inout Dog { d = Lab(); }
+    ! a: Animal { }
+    ! A { }
+  }
+}
+fn unrelated() {
+  match pick() {
+    n: int { }
+    ! b: Base { }
+    _ { }
+  }
+}
+fn left() -> int {
+  match pick() {
+    n: int { return n; }
+    ! a: Animal { return 1; }
+  }
+}
+fn main() -> int { return 0; }
+)pkn"),
+               {"unreachable arm: the 'Animal' arm above already matches it",
+                "unreachable arm: the 'Animal' arm above already matches it",
+                "unreachable arm: the 'Animal' arm above already matches it",
+                "'Animal' is a superclass of 'Cat' and 'Dog', errors of 'int "
+                "! A | Cat | Dog', and an error arm starts with '!': write '! "
+                "a: Animal'",
+                "'inout' arm 'a' cannot bind 'Cat' and 'Dog' as their "
+                "superclass 'Animal': an object of 'Animal' written through "
+                "it need not be one of them; bind it without 'inout'",
+                // Lines count kErrors' 17: the arms after the 'inout' one.
+                ":46:5: error: unreachable arm: the 'Animal' arm above "
+                "already matches it",
+                ":47:5: error: unreachable arm: the 'Animal' arm above "
+                "already matches it",
+                "'Base' is not an error of 'int ! A | Cat | Dog': a '!' arm "
+                "names one of its errors",
+                "the 'match' on 'int ! A | Cat | Dog' does not handle 'A'"});
 }
 
 TEST(ErrorResult, FlowThroughRaise) {

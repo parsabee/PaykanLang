@@ -74,6 +74,8 @@ bool namesParam(const ast::Type *ann, const StringSet &params) {
     return namesParam(at->getInnerType(), params);
   if (const auto *tt = ast::dyn_cast<ast::TaskType>(ann))
     return namesParam(tt->getInnerType(), params);
+  if (const auto *rt = ast::dyn_cast<ast::FallibleType>(ann))
+    return namesParam(rt->getSuccessType(), params) || any(rt->getErrorTypes());
   if (const auto *ot = ast::dyn_cast<ast::OptionalType>(ann))
     return namesParam(ot->getInnerType(), params);
   if (const auto *at = ast::dyn_cast<ast::ArrayType>(ann))
@@ -205,11 +207,11 @@ bool Sema::checkTraitDecls(ast::TranslationUnit *tu) {
     auto it = Traits.find(td->getName());
     if (it == Traits.end() || it->second.Decl != td)
       continue; // rejected by declareTraits
-    // The signatures resolve with `Self` and the type parameters standing
-    // for any class.
-    Subst placeholders{{std::string(names::kSelfType), Ctx.getObjTy()}};
+    // `Self` and the type parameters are each implementation's: what a
+    // signature is for them is checked at its block (checkTraitImpl).
+    StringSet params{std::string(names::kSelfType)};
     for (auto *p : td->getTypeParams())
-      placeholders[*p] = Ctx.getObjTy();
+      params.insert(*p);
     StringSet seen;
     for (auto *fn : td->getMethods()) {
       if (!seen.insert(fn->getName()).second) {
@@ -233,10 +235,13 @@ bool Sema::checkTraitDecls(ast::TranslationUnit *tu) {
         paramsOk =
             paramsOk && checkBinderName(p.getName(), p.Loc,
                                         /*binds=*/false, "a parameter name");
-      RequiredSig sig;
-      if (!paramsOk ||
-          !resolveRequirement(fn, placeholders, td->getName(), sig) ||
-          (fn->isAsync() && !checkAsyncModes(fn))) {
+      // A check that waits for the `impl` blocks is the trait's, and
+      // fails for every implementation (checkPendingBounds).
+      const ast::Decl *const savedOf = std::exchange(CheckingBoundsOf, td);
+      const bool sigOk =
+          paramsOk && checkRequirement(fn, params, td->getName());
+      CheckingBoundsOf = savedOf;
+      if (!sigOk || (fn->isAsync() && !checkAsyncModes(fn))) {
         it->second.Erroneous = true;
         ok = false;
       }
@@ -245,15 +250,72 @@ bool Sema::checkTraitDecls(ast::TranslationUnit *tu) {
   return ok;
 }
 
+bool Sema::checkRequirement(const ast::FuncDecl *fn, const StringSet &params,
+                            const std::string &traitName) {
+  // As resolveRequirement resolves it, part by part, with nothing put for
+  // `Self` or a type parameter: `view Other<Q>` of an `Other<W is
+  // Copyable>` is a requirement for a `Conv<int>` and an error for a
+  // `Conv<Str>`, and `atomic Q` one for a `Conv<int>` and an error for a
+  // `Conv<Node>`.  `atomic (Q, int)` is an error for every argument.
+  ast::ASTCloner cloner(Ctx, {});
+  const TypeFlags none{false, false, false, nullptr, 0};
+  const std::string what =
+      "method '" + fn->getName() + "' of trait '" + traitName + "'";
+  if (ast::Type *ret = fn->getReturnType()) {
+    if (namesParam(ret, params)) {
+      if (!checkBoundArgument(ret, params, fn->getLocation(), what,
+                              PartKind::Whole, none))
+        return false;
+    } else if (!resolveType(cloner.cloneType(ret), fn->getLocation(), what)) {
+      return false;
+    }
+  }
+  for (const auto &p : fn->getParams()) {
+    if (p.getName() == names::kSelf) {
+      error(p.Loc, "'self' cannot be used as a parameter name of " + what +
+                       "; it is the implicit receiver");
+      return false;
+    }
+    const std::string param = "parameter '" + p.getName() + "' of " + what;
+    if (namesParam(p.ParamType, params)) {
+      if (!checkBoundArgument(p.ParamType, params, p.Loc, param,
+                              PartKind::Whole, none))
+        return false;
+    } else if (!resolveValueType(cloner.cloneType(p.ParamType), p.Loc, param)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 bool Sema::resolveRequirement(const ast::FuncDecl *fn, const Subst &subst,
-                              const std::string &traitName, RequiredSig &out) {
+                              const std::string &traitName, RequiredSig &out,
+                              ast::SourceLocation block,
+                              const ast::Decl *trait) {
   ast::ASTCloner cloner(Ctx, subst);
   const std::string what =
       "method '" + fn->getName() + "' of trait '" + traitName + "'";
+  // For a block: what is wrong is its own, reported at it, and noted where
+  // the requirement writes the part it is in (Sema::error).
+  BlockRequirement here{
+      trait, InstantiationStack.size(), {},
+      {},    Diags.getSourceName(),     Diags.getSourceLines()};
+  struct Resolving {
+    Sema &S;
+    BlockRequirement *Saved;
+    Resolving(Sema &s, BlockRequirement *r)
+        : S(s), Saved(std::exchange(s.ResolvingRequirement, r)) {}
+    ~Resolving() { S.ResolvingRequirement = Saved; }
+    Resolving(const Resolving &) = delete;
+    Resolving &operator=(const Resolving &) = delete;
+  } resolving(*this, block.isValid() ? &here : ResolvingRequirement);
   out.Ret = Ctx.getVoidTy();
-  if (fn->getReturnType()) {
-    out.Ret = resolveType(cloner.cloneType(fn->getReturnType()),
-                          fn->getLocation(), what);
+  if (ast::Type *ret = fn->getReturnType()) {
+    here.Part = "the result of " + what;
+    here.PartLoc =
+        ret->getLocation().isValid() ? ret->getLocation() : fn->getLocation();
+    out.Ret = resolveType(cloner.cloneType(ret),
+                          block.isValid() ? block : fn->getLocation(), what);
     if (!out.Ret)
       return false;
     out.RetQual = takeQualifier();
@@ -268,8 +330,10 @@ bool Sema::resolveRequirement(const ast::FuncDecl *fn, const Subst &subst,
                        "; it is the implicit receiver");
       return false;
     }
-    auto *t = resolveValueType(cloner.cloneType(p.ParamType), p.Loc,
-                               "parameter '" + p.getName() + "' of " + what);
+    here.Part = "parameter '" + p.getName() + "' of " + what;
+    here.PartLoc = p.Loc;
+    auto *t = resolveValueType(cloner.cloneType(p.ParamType),
+                               block.isValid() ? block : p.Loc, here.Part);
     if (!t)
       return false;
     out.Params.push_back(t);
@@ -481,6 +545,12 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
       if (q.Form != ast::QualForm::Unique)
         return checkPartQualifier(q, kind, loc);
       return true;
+    case BoundShape::Value:
+      // A tuple, or an instance of a generic struct or enum, is a value
+      // whatever its arguments are, and so is its optional: it takes no
+      // qualifier.  (ast::isRefType takes the optional of an instance not
+      // resolved yet for an object's.)
+      return checkQualifierApplies(q, inner, loc, /*isValue=*/true);
     default:
       // What a value is told to do is each use's to say (box it, or not),
       // and an array's elements take it as they are.
@@ -499,10 +569,13 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
     const ast::Type *element = inner;
     if (const auto *ft = ast::dyn_cast<ast::FixedArrayType>(inner))
       element = ft->getElementType();
-    // `atomic A`, `atomic A[4]`, `atomic A?`: a parameter's, or what is
-    // said of it.  (An `atomic` it holds is no number, whatever that holds:
-    // `atomic atomic A`.)
-    if (boundShape(element) == BoundShape::Param ||
+    // `atomic A`, `atomic A[4]`: a parameter's, or what is said of it.  An
+    // optional is no number, whatever it holds (`atomic A?`), nor is an
+    // `atomic` (`atomic atomic A`), and `Self`, a class or a struct, is
+    // never one.
+    const auto *ct = ast::dyn_cast<ast::ClassType>(element);
+    if ((ct && !(ct->getName() == names::kSelfType &&
+                 params.count(std::string(names::kSelfType)))) ||
         ast::isa<ast::QualifiedType>(element))
       return true;
     error(loc,
@@ -609,10 +682,13 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
         if (!checkBoundArgument(p, params, loc, what, PartKind::FunctionPart,
                                 part))
           return false;
-        // The qualifier written on an object (on a parameter, its own form
-        // joins it).
+        // A qualifier written on a borrow of an object or a parameter is
+        // wrong whatever the argument is: a borrow is written with none,
+        // and one only the argument gives stands (#433).
         const auto *qt = ast::dyn_cast<ast::QualifiedType>(p);
-        if (qt && boundShape(qt->getInnerType()) == BoundShape::Object &&
+        const BoundShape shape =
+            qt ? boundShape(qt->getInnerType()) : BoundShape::Other;
+        if ((shape == BoundShape::Object || shape == BoundShape::Param) &&
             !checkBorrowQualifier(qt->getQualifier(), mode, what.str(), loc))
           return false;
         continue;
@@ -666,6 +742,66 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
       }
     }
     return true;
+  }
+  if (auto *rt = ast::dyn_cast<ast::FallibleType>(ann)) {
+    // resolveFallibleAnnotation: the set, none of whose members is a
+    // parameter (a set cannot name one yet, whatever its argument is), and
+    // whose members that name none are resolved as each use resolves them,
+    // none named twice and no two related; then the success.
+    const ast::SourceLocation at =
+        rt->getLocation().isValid() ? rt->getLocation() : loc;
+    for (ast::Type *member : rt->getErrorTypes()) {
+      if (const auto *ct = ast::dyn_cast<ast::ClassType>(member);
+          ct && params.count(ct->getName())) {
+        error(at, "an error set cannot name a type parameter ('" +
+                      ct->getName() + "') yet");
+        return false;
+      }
+    }
+    // A member that names a parameter (an instance of a generic error) is
+    // each use's, and so are the duplicates and relations it may make.
+    std::vector<ast::Type *> plain;
+    std::vector<ast::Type *> named;
+    ast::ASTCloner cloner(Ctx, {});
+    for (ast::Type *member : rt->getErrorTypes())
+      (namesParam(member, params) ? named : plain)
+          .push_back(cloner.cloneType(member));
+    const std::string setText = "'" + typeName(rt) + "'";
+    TypeContext what("the error set of " + setText);
+    what.setBlockTrait(); // no type parameter can stand there
+    what.setFunction(context.function());
+    std::vector<ast::Type *> members;
+    if (!resolveErrorMembers(plain, setText, at, what, members))
+      return false;
+    ast::Type *success = rt->getSuccessType();
+    if (!namesParam(success, params)) {
+      ast::Qualifier q;
+      ast::Type *resolved = resolveBoundPart(
+          success, loc, context, kind, {true, false, false, nullptr, 0}, q);
+      return resolved &&
+             checkUnrelatedMembers(members, setText, resolved, at, named);
+    }
+    if (!checkBoundArgument(success, params, loc, context, kind,
+                            {true, false, false, nullptr, 0}))
+      return false;
+    // Then what no result holds yet, whatever its arguments are: a
+    // fixed-size array or a cell.  (Whether a parameter may be held in a
+    // result is each use's.)
+    const ast::Type *held = success;
+    while (const auto *qt = ast::dyn_cast<ast::QualifiedType>(held))
+      held = qt->getInnerType();
+    if (ast::isa<ast::FixedArrayType>(held)) {
+      error(at, "a result's value cannot be a fixed-size array yet ('" +
+                    typeName(rt) + "')");
+      return false;
+    }
+    if (ast::isa<ast::AtomicType>(held)) {
+      error(at, "a result's value cannot be an 'atomic' cell yet ('" +
+                    typeName(rt) + "'): hold the cell in a class");
+      return false;
+    }
+    // Two related members are wrong whatever the arguments are.
+    return checkUnrelatedMembers(members, setText, success, at, named);
   }
   return true; // a task: what it holds is each use's
 }
@@ -753,15 +889,33 @@ bool Sema::checkBoundInstance(const ast::GenericType *gt,
     return false;
   for (size_t i = 0; i < args.size() && i < tbounds->size(); ++i) {
     ast::Type *written = gt->getArgs()[i];
-    if (args[i] || boundShape(written) != BoundShape::Object)
-      continue;
-    for (ast::Type *b : (*tbounds)[i])
-      if (namesBuiltinTrait(b) &&
-          traitAnnotationName(b) == names::kTraitCopyable) {
-        error(loc, unmetBoundError(typeName(written), names::kTraitCopyable,
-                                   name, *(*tparams)[i], kUniqueMoveOnly));
-        return false;
+    const BoundShape shape = args[i] ? BoundShape::Other : boundShape(written);
+    if (shape == BoundShape::Object) {
+      for (ast::Type *b : (*tbounds)[i])
+        if (namesBuiltinTrait(b) &&
+            traitAnnotationName(b) == names::kTraitCopyable) {
+          error(loc, unmetBoundError(typeName(written), names::kTraitCopyable,
+                                     name, *(*tparams)[i], kUniqueMoveOnly));
+          return false;
+        }
+    } else if (shape == BoundShape::Function) {
+      // A function value (or its optional), whatever its parts are, is
+      // never Showable, Hashable, Raisable or Deinitializable
+      // (traitImplOwner).  (Whether it is Sendable is its captures', each
+      // use's.)
+      for (ast::Type *b : (*tbounds)[i]) {
+        if (!namesBuiltinTrait(b))
+          continue;
+        const std::string trait = traitAnnotationName(b);
+        if (trait == names::kTraitShowable || trait == names::kTraitHashable ||
+            trait == names::kTraitRaisable ||
+            trait == names::kTraitDeinitializable) {
+          error(loc, unmetBoundError(typeName(written), trait, name,
+                                     *(*tparams)[i], ""));
+          return false;
+        }
       }
+    }
   }
   StringSet open;
   for (size_t i = 0; i < args.size(); ++i)
@@ -1180,7 +1334,7 @@ bool Sema::checkTraitImpl(ast::ImplDecl *im, ast::Type *ty) {
     TraitImpls[ty].push_back(*tr);
   if (listed)
     ListedConformances.push_back({ty, *tr, writtenTrait(im)});
-  if (tr->Trait->Erroneous) {
+  if (tr->Trait->Erroneous || BadBounds.count(tr->Trait->Decl)) {
     ++SuppressedFollowOns; // its requirements were reported with it
     return false;
   }
@@ -1193,8 +1347,11 @@ bool Sema::checkTraitImpl(ast::ImplDecl *im, ast::Type *ty) {
   StringSet required;
   for (auto *req : tr->Trait->Decl->getMethods()) {
     required.insert(req->getName());
+    // What the requirement is for this `Self` and these arguments, which
+    // checkTraitDecls left to each block: an error here is the block's.
     RequiredSig sig;
-    if (!resolveRequirement(req, subst, trait, sig)) {
+    if (!resolveRequirement(req, subst, trait, sig, im->getLocation(),
+                            tr->Trait->Decl)) {
       ok = false;
       continue;
     }
@@ -1740,9 +1897,11 @@ bool Sema::checkBounds(const ast::Decl *tmpl, const std::string &name,
       (!CheckingPendingBounds && !Archetypes &&
        !std::all_of(args.begin(), args.end(),
                     [&](const ast::Type *a) { return isWhole(a); }))) {
-    PendingBoundChecks.push_back({tmpl, &params, &bounds, name, args, loc,
-                                  CurrentOrigin, InstantiationStack,
-                                  CheckingBoundsOf});
+    PendingBoundChecks.push_back(
+        {tmpl, &params, &bounds, name, args, loc, CurrentOrigin,
+         InstantiationStack, CheckingBoundsOf,
+         ResolvingRequirement ? *ResolvingRequirement : BlockRequirement{},
+         inOwnRequirement()});
     return true;
   }
   if (BadBounds.count(tmpl)) {
@@ -1810,7 +1969,12 @@ bool Sema::checkBounds(const ast::Decl *tmpl, const std::string &name,
       if (std::find(written.begin(), written.end(), spelled) != written.end())
         continue;
       written.push_back(std::move(spelled));
+      // What these arguments make wrong in it is this use's, at `loc`, an
+      // error set's member included (resolvingForUse).
+      const std::optional<size_t> outer =
+          std::exchange(ResolvingBoundUse, InstantiationStack.size());
       auto tr = resolveTraitRef(b, subst, loc);
+      ResolvingBoundUse = outer;
       if (!tr) {
         ok = false;
         continue;
@@ -1902,6 +2066,10 @@ bool Sema::checkPendingBounds() {
     // int>` give `int` to two.
     for (const std::string *p : *pc.Params)
       asked.append(1, '\0').append(*p);
+    // And a part of a requirement, which a block asked for it in, is a
+    // place of its own.
+    if (pc.Requirement.Trait)
+      asked.append(1, '\0').append(at(pc.Requirement.PartLoc));
     for (const InstantiationFrame &f : pc.Frames)
       asked.append(1, '\0')
           .append(f.Name)
@@ -1911,6 +2079,13 @@ bool Sema::checkPendingBounds() {
           .append(f.File);
     if (!made.insert(std::move(asked)).second)
       continue;
+    // Asked for by a requirement for a block, of a trait whose own checks
+    // failed: the error is the trait's, reported where it is written.
+    if (pc.OwnRequirement && BadBounds.count(pc.Requirement.Trait)) {
+      ++SuppressedFollowOns;
+      ok = false;
+      continue;
+    }
     // Asked for in an instantiation whose bounds failed: one a check made
     // at the request would not have made (KF-6).
     if (std::any_of(pc.Frames.begin(), pc.Frames.end(),
@@ -1928,6 +2103,8 @@ bool Sema::checkPendingBounds() {
     // instantiations in progress there.
     std::vector<InstantiationFrame> savedStack =
         std::exchange(InstantiationStack, std::move(pc.Frames));
+    BlockRequirement *const savedRequirement = std::exchange(
+        ResolvingRequirement, pc.Requirement.Trait ? &pc.Requirement : nullptr);
     {
       OriginSource inOrigin(*this, pc.Origin);
       if (!checkBounds(pc.Template, pc.Name, *pc.Params, *pc.Bounds, pc.Args,
@@ -1938,6 +2115,7 @@ bool Sema::checkPendingBounds() {
           BadBounds.insert(pc.BoundOf);
       }
     }
+    ResolvingRequirement = savedRequirement;
     InstantiationStack = std::move(savedStack);
   }
   CheckingPendingBounds = saved;

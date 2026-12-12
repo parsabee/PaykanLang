@@ -1,7 +1,7 @@
 // OK: on an optional subject, the arm naming the wrapped type unwraps any
 // present value, whatever its class, so it may name an abstract class
 // (docs/language/08-match.md, "Optional Mode"); the concrete subclass's arm
-// before it is an exact test, as in type mode.
+// before it tests the value's class, as in type mode.
 class Shape {
   view fn area() -> float;
 }

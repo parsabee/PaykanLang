@@ -38,7 +38,9 @@ std::vector<std::string> references(const Function &f);
 /// reaches, the modules themselves staying.  A root reaches:
 ///
 /// * from a function definition, the names its body refers to
-///   (references()); from a compiled declaration, its Uses;
+///   (references()); from a class's `__parent`, its functions and globals
+///   and its classes apart (a superclass's constructor is not reached
+///   through it); from a compiled declaration, its Uses;
 /// * from an extern naming another module, that module's definition (in
 ///   its PIR or compiled);
 /// * from a class, its superclass and its vtable's functions; from an
