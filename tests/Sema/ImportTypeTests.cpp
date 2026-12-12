@@ -2125,9 +2125,9 @@ TEST(Module, AnImportedResultWithSeveralErrorsKeepsItsValuesQualifier) {
   const std::string shared = "a 'shared' reference is stored only as 'shared'";
   const std::string toMutable = "in variable 'u', a 'mutable' reference: ";
   const std::string imported =
-      "main.pkn:5:3: error: override of 'Base.get() -> Node ! Gone | Status' "
-      "takes and gives the forms it does: its result is 'Node ! Gone | "
-      "Status', not 'shared Node ! Gone | Status'\n"
+      "main.pkn:5:3: error: override of 'Base.get() -> Node ! Status | Gone' "
+      "takes and gives the forms it does: its result is 'Node ! Status | "
+      "Gone', not 'shared Node ! Status | Gone'\n"
       "main.pkn:14:18: error: cannot store a 'shared Node' " +
       toMutable + shared +
       "\n"
@@ -2157,7 +2157,7 @@ TEST(Module, AnImportedResultWithSeveralErrorsKeepsItsValuesQualifier) {
       toMutable + shared +
       "\n"
       "main.pkn:56:19: error: argument 1 of 'm::apply' has type '(Node ! "
-      "Gone | Status) -> int', expected '(shared Node ! Gone | Status) -> "
+      "Status | Gone) -> int', expected '(shared Node ! Status | Gone) -> "
       "int'\n";
   EXPECT_EQ(diagSummary(r.Diagnostics), imported);
   EXPECT_EQ(
