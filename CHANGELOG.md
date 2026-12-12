@@ -997,6 +997,19 @@ samples/concurrency/README.md.
   derived from 'C1') (of class 'C1', derived from 'C0')`), and a field of the class itself
   before any derived class's. Each error of a result sent (`int ! A | B`), and each member
   of a set value left by a `match`, is checked the same way, as its class.
+- A result whose value is `shared` or `mutex` (`shared Node ! E`) passed by value was
+  copied by Sema and moved by the lowering: the callee took the caller's storage and let
+  the `Node` go at its end, so the caller's later use read through a null reference
+  (SIGSEGV), and an optional of such a result became None. The result's success is in its
+  place's form, and each of its errors is unique: a copy retains the `Node` and leaves the
+  caller's value as it was, for a parameter of a function, a method, a lambda and a
+  function value, with one error or several (`shared Node ! D | E`).
+  A struct field or a tuple element of type `shared Node ! E` copies too (`'H' holds
+  unique field 'r'` before), and `r.clone()` of one is the copy, held as `r` is (`'Node !
+  E' is not Cloneable` before). One with an error that holds a unique reference (`shared
+  Node ! err::Status`, `shared Node ! D | err::Status`) is moved, as an `int ! err::Status`
+  is (`cannot copy 'x': 'shared Node ! Status' holds unique field 'msg' ('Str?'); write
+  'move x' to transfer it`), and `move h.r` takes it out of a field.
 - An importer dropped the qualifier of a result's value in another module's types: a
   function's `-> shared Node ! err::Status` (or `! err::Status | Gone`), a field, a tuple's
   element, a function type's result or parameter, a method's result and an instance's
@@ -1013,6 +1026,22 @@ samples/concurrency/README.md.
   'Node ! E' is a value`. A qualifier over a result is its value's, as when it is written
   before the value, so it is taken where the value takes it, and the arms keep its form
   (`'shared' qualifies a reference; 'int' is a value` for `shared int ! E`) (#490).
+- A result was stored with no look at its value's form, so a `shared Node ! E` went into a
+  `mutable Node ! E` (or a `Node ! E`, a `shared mutable Node ! E`, a `mutex Node ! E`), and
+  a `mutex` or `atomic shared` one into a `mutable` one: the object other names held
+  `shared` was then written, a frozen object changed and a cell written with no lock. Its
+  value is now stored as the plain value is, in a variable, an assignment, a parameter (of a
+  function, a method, a lambda), a return, a class's or a struct's field, a variant's field,
+  a tuple's or an array's element, a destructuring and an optional of the result, with one
+  error or several and where the store widens the errors (`shared Node ! D` into `Node ! D |
+  E`), with the plain value's error (`cannot store a 'shared Node' in variable 'a', a
+  'mutable' reference: a 'shared' reference is stored only as 'shared'`). `try e` has the
+  form of `e`'s value. A new value in a result stored as `mutex` is made a cell there, and
+  one stored as `atomic shared` frozen, after the send check, as a plain one is: `let m:
+  mutex Node ! E = make();` aborted at its first `lock` ("cannot take a lock"). A result
+  held `mutex` is not borrowed by an `inout` or a `view` parameter, as a plain cell is not.
+  So a result held `mutex` or `atomic shared` is copied into a task and as a part of a
+  struct or a variant, as its handle is; an `atomic shared` one is also cloned.
 - A `match` on a result in a generic function whose type-parameter arm is given an
   optional (`v: T` with `T` = `Str?`, on a `T ! E`) was rejected: `'Str' is not an error of
   'Str? ! Status'`. The arm takes the success whole, `Str?`, as a type-parameter arm does

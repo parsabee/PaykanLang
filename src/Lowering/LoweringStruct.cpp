@@ -108,7 +108,8 @@ void ModuleLowering::lowerStructMethod(ast::StructDecl *sd, ast::StructType *st,
     pir::Function *task = declareAsyncTask(fn, resultTy, AsyncReceiver::Struct);
     task->Params[0].Name = kSelf;
     nameParams(*task, 1, funcDecl->getParams());
-    emitAsyncStart(*fn, *task, md->getParamTypes(), AsyncReceiver::Struct);
+    emitAsyncStart(*fn, *task, md->getParamTypes(), funcDecl->getParams(),
+                   AsyncReceiver::Struct);
     fn = task;
   }
   FunctionStateGuard fnState(*this, fn, resultTy, /*methodClassTy=*/nullptr);

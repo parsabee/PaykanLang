@@ -278,6 +278,30 @@ void ModuleLowering::releaseSliceCopy(const Val &copy, const Val &len,
 }
 
 ModuleLowering::MemValue ModuleLowering::emitMemRead(ast::Expr *e) {
+  // A result whose value Sema made a cell or a frozen object here: read
+  // into a temporary of its own, made so there (#494).  A place's value is
+  // unique: a variable a `return` hands on leaves with its bytes, so the
+  // freeze finds one owner; any other is copied, its references retained.
+  if (makesResult(e)) {
+    ast::Type *ty = madeResultType(e);
+    const ast::Expr *saved = std::exchange(MadeResult, e);
+    MemValue v = emitMemRead(e);
+    MadeResult = saved;
+    if (!v.Addr)
+      return v;
+    if (!v.Temp && leavesAtTail(e)) {
+      MemLayout l = memLayout(ty);
+      pir::LocalId tmp = B.addMemLocal("made", l.Size, l.Align);
+      Val addr = B.localAddr(tmp, "made.addr");
+      B.memCopy(addr, v.Addr, Val::i64(l.Size));
+      B.memZero(v.Addr, Val::i64(l.Size));
+      v = {addr, /*Temp=*/true};
+    } else if (!v.Temp) {
+      v = {copyToTemporary(v.Addr, ty, "made"), /*Temp=*/true};
+    }
+    emitResultMade(v.Addr, ty, e->getMaterialize());
+    return v;
+  }
   // A value converted into a result or a set value: the carrier, in a
   // temporary (wrapped first when it is an optional's present value).
   if (isResultWrap(e) && !wrapsBeforeConverting(e)) {
@@ -465,9 +489,10 @@ Val ModuleLowering::emitMemAddress(ast::Expr *e) {
   // `move v` of a value held in memory (the prototype): the value where it
   // is; Sema has ended `v`, whose teardown still drops its own references
   // (a copy of the bytes retains the references among them).
+  // (Not one whose result is made a cell or frozen: emitMemRead's.)
   if (auto *u = ast::dyn_cast<ast::UnaryExpr>(e);
       u && u->getOpcode() == ast::UnaryOpcode::Move && !movesBytes(u) &&
-      !(isMemOptionalWrap(e) && e != UnwrappedExpr))
+      !(isMemOptionalWrap(e) && e != UnwrappedExpr) && !makesResult(e))
     return emitMemAddress(u->getOperand());
   MemValue v = emitMemValue(e);
   // The temporary is what emitMemValue built: a tuple or a struct made the
@@ -806,6 +831,22 @@ Val ModuleLowering::ownElementRead(ast::Expr *node, const Val &elem,
 }
 
 void ModuleLowering::emitMemInit(ast::Expr *e, const Val &dst) {
+  // A result whose value Sema made a cell or a frozen object here: written,
+  // then made so in place (#494); a variable a `return` hands on, made so
+  // as it leaves (emitMemRead).
+  if (makesResult(e)) {
+    ast::Type *ty = madeResultType(e);
+    if (leavesAtTail(e)) {
+      if (MemValue v = emitMemRead(e); v.Addr)
+        B.memCopy(dst, v.Addr, Val::i64(memLayout(ty).Size));
+      return;
+    }
+    const ast::Expr *saved = std::exchange(MadeResult, e);
+    emitMemInit(e, dst);
+    MadeResult = saved;
+    emitResultMade(dst, ty, e->getMaterialize());
+    return;
+  }
   // A value converted into a result or a set value: the carrier is built
   // in place (wrapped first when it is an optional's present value).
   if (isResultWrap(e) && !wrapsBeforeConverting(e)) {
@@ -830,9 +871,10 @@ void ModuleLowering::emitMemInit(ast::Expr *e, const Val &dst) {
   }
   ast::Type *ty = e == UnwrappedExpr ? e->getResolvedType() : memTypeOf(e);
   // A local a `return` hands on (Sema: its last use) leaves with its
-  // bytes when it holds a struct with a `__deinit__` (#378): the result is
-  // the value, and the local's teardown finds zeros.
-  if (ast::holdsDeinit(ty) && leavesAtTail(e)) {
+  // bytes when it holds a struct with a `__deinit__` (#378), or when its
+  // result is made a cell or frozen there (#494): the result is the value,
+  // and the local's teardown finds zeros.
+  if ((ast::holdsDeinit(ty) && leavesAtTail(e)) || leavesIntoMade(e)) {
     MemValue from = emitMemRead(e);
     if (from.Addr && !from.Temp) {
       const Val size = Val::i64(memLayout(ty).Size);
@@ -975,13 +1017,15 @@ pir::LocalId ModuleLowering::declareMemVar(const std::string &name,
 
 void ModuleLowering::declareMemParam(const std::string &name,
                                      const pir::Value &arg, ast::Type *ty,
-                                     ast::ParamMode mode) {
+                                     ast::ParamMode mode, ast::Qualifier qual) {
   Val addr(pir::Operand::value(arg), Type::Ptr);
   if (mode == ast::ParamMode::Value) {
     // The callee's own copy: what it changes, the caller's value keeps.  A
     // value holding a unique reference reaches here only by moving or as a
     // temporary, so its references are taken over, and the caller's
-    // teardown of its storage finds zeros: nothing is counted twice.
+    // teardown of its storage finds zeros: nothing is counted twice.  (A
+    // result's success is in the parameter's form: `shared Node ! E`
+    // copies.)
     MemLayout l = memLayout(ty);
     pir::LocalId local = B.addMemLocal(name, l.Size, l.Align);
     Val own = B.localAddr(local, name + ".addr");
@@ -992,7 +1036,7 @@ void ModuleLowering::declareMemParam(const std::string &name,
       CurrentScope->declare(name, local, ty);
       return;
     }
-    if (holdsUnique(ty))
+    if (holdsUnique(ty, qual))
       B.memZero(addr, Val::i64(l.Size));
     else
       emitMemRetain(own, ty);

@@ -262,8 +262,9 @@ Val ModuleLowering::ExprEmitter::emitBuiltinClone(ast::MethodCallExpr *node) {
   ast::Expr *recv = node->getReceiver();
   ast::Type *ty = recv->getResolvedType();
   // A reference held `shared`, `atomic shared` or `mutex` (#368): the
-  // same object, a reference of the call's own.
-  if (node->cloneIsCopy())
+  // same object, a reference of the call's own.  (A result held so is a
+  // copy of its bytes, below.)
+  if (node->cloneIsCopy() && !ast::isMemType(ty))
     return L.emitAsShared(recv);
   // Held in memory: a copy of its bytes, its unique references cloned, in
   // the temporary that is the call's result.

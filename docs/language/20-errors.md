@@ -456,7 +456,13 @@ The rules of the spelling ([the grammar](../grammar.md#5-types) has them in full
   error is changed whatever the success's qualifier
   ([Matching a result](#matching-a-result-result-mode)). A result whose success is a result,
   and an optional result, have the innermost success's form: `(mutable K ! E) ! F`,
-  `(mutable K ! E)?`.
+  `(mutable K ! E)?`. That form converts as the plain one does
+  ([Conversions](19-concurrency.md#conversions)), wherever a result is stored, passed or
+  returned, with one error or several and when the store widens them. A `shared K ! E`
+  goes only where a `shared K` would: not into a `K ! E`, and not into a `K ! E | F`
+  either (`cannot store a 'shared K' in variable 'a', a 'mutable' reference: ...`). A new
+  value in a result stored as `mutex K ! E` or `atomic shared K ! E` is made a cell, or
+  frozen, there. `try r` gives `r`'s value in that form.
 - **A nested result** takes parentheses: `(int ! A) ! B` is a result whose success is the
   result `int ! A`. It is never flattened into `int ! A | B`: the inner errors are a value
   the outer function gives, not errors it leaves with.
@@ -574,8 +580,8 @@ What a result can do is what such an enum can do:
 
 | | A result `T ! E` (and an error set value) |
 |---|---|
-| Copyable | when the success and every error are (a result of `int` and a Copyable struct error is; of a `Str` or a class error, it is move-only, and moves as a tagged union does) |
-| Cloneable | when it is Copyable: `r.clone()` compiles exactly then, and is its one method (`'Str ! E' is not Cloneable: a result whose parts are not Copyable is not Cloneable yet`) |
+| Copyable | when the success, in its form, and every error are (a result of `int` and a Copyable struct error is, and so is a `shared Node ! E` or a `mutex Node ! E` with one: a copy is another owner of the `Node`; of a `Str`, a unique `Node` or a class error, it is move-only, and moves as a tagged union does) |
+| Cloneable | when it is Copyable: `r.clone()` compiles exactly then, is the copy, held as `r` is (the clone of a `shared Node ! E` is a `shared Node ! E` naming the same `Node`), and is its one method (`'Str ! E' is not Cloneable: a result whose parts are not Copyable is not Cloneable yet`) |
 | Sendable | when the success and every error are |
 | In a `parallel for` body | read, as an array's element too, when the success and every error are values (numbers, `bool`, `char`, enums, and structs, tuples and optionals of them): `xs: (int ! E)[4]` with a struct `E` is bound `inout` at the loop's variable, `match xs[i] { n: inout int { ... } ... }` |
 | Hashable | no |
