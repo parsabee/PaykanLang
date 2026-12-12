@@ -353,9 +353,12 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// a temporary.
   ast::Qualifier qualifierOf(const ast::Expr *e);
   /// Whether @p q may qualify a value of type @p inner (an error names why
-  /// not).
+  /// not).  @p isValue says @p inner is a value whatever it holds, which
+  /// ast::isRefType cannot tell of a type not resolved yet: the optional of
+  /// an instance of a generic struct or enum in a bound's type argument or
+  /// a requirement (checkBoundArgument).
   bool checkQualifierApplies(ast::Qualifier q, ast::Type *inner,
-                             ast::SourceLocation loc);
+                             ast::SourceLocation loc, bool isValue = false);
   /// A reference @p src stored into an owning slot of qualifier @p dst (a
   /// variable, field, element, by-value parameter or result): the
   /// conversion rules, what a unique value becomes there (Materialize),
@@ -536,6 +539,8 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// being its success's: "(mutable K ! N) ! B2"; qualifiedName's otherwise.
   static std::string formName(ast::Qualifier q, ast::Type *ty);
   /// The source text of a place, for diagnostics: `x`, `x.f`, `xs[i]`.
+  /// A message shows it (error()): a callee in it keeps its hidden
+  /// qualifiers (`pick<$lib::C>(...)`), which displayName shows.
   static std::string placeText(const ast::Expr *e);
   /// How a `move` ended a variable: where, and whether on some paths only
   /// (then By names the branch or loop whose paths joined).  Predicted: a
@@ -1361,6 +1366,10 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
     TypeArgument, // `List<shared Node>`
     Element,      // `(int, shared Node)`, `shared Node[4]`, `shared Node[]`
     FunctionPart, // `(shared Node) -> shared mutable Node`
+    // No part: a whole place's type, a trait requirement's parameter or
+    // result, as checkBoundArgument looks at it (checkRequirement).  Its
+    // qualifier is its declaration's, which checkQualifierApplies judges.
+    Whole,
   };
   /// One part being resolved: its kind, and the qualifier written (or
   /// substituted) on it.
@@ -1585,7 +1594,7 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
                           ast::SourceLocation loc);
   /// Whether a declaration's name is its module's own (`_f`, `_T`,
   /// `_T::f`): the first segment is private to the module.
-  static bool isModuleOwnName(const std::string &name);
+  bool isModuleOwnName(const std::string &name) const;
   /// The canonical name of the module that declares @p ty (for an
   /// instantiation, its template's), "" for this module's own or a builtin.
   std::string moduleOf(ast::Type *ty);
@@ -1900,13 +1909,9 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
 
   // Optional-mode match checking: the subject is `T?`.  A type arm naming `T`
   // itself matches every non-None value (and binds it as `T`); a type arm
-  // naming a strict subclass of `T` matches on exact runtime type as in class
-  // mode; a `None` literal arm or `_` covers the absent case.
+  // naming a strict subclass of `T` tests the present value's class as in
+  // class mode; a `None` literal arm or `_` covers the absent case.
   bool checkOptionalMatch(ast::MatchStmt *node, ast::OptionalType *subjectTy);
-
-  /// A type arm that tests for the exact class @p armCt, which is abstract:
-  /// no object has that class, so the arm can never run.
-  void reportAbstractArm(const ast::MatchArm *arm, const ast::ClassType *armCt);
 
   // -- Import resolution
 
@@ -1968,10 +1973,10 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
 
   /// Defining module (canonical name, ModuleName.h) of every class/enum this
   /// Sema has reconstructed from an import, or instantiated from another
-  /// module's template, keyed by canonical type name.
-  /// Type names are global across the import graph, so reconstructing a type
-  /// whose name is already bound to a type from a different module is an
-  /// error rather than a silent merge of two unrelated types.
+  /// module's template, keyed by canonical type name: a type of a module
+  /// is named by it (`$lib::tree::Node`, canonicalTypeName), so a type
+  /// reached through several imports is one type, and two modules' types
+  /// of one short name are two.
   StringMap<std::string> ImportedTypeOrigins;
 
   /// Every module qualifier this file's imports bind (each import's alias or
@@ -2007,6 +2012,7 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// `name::member`, is an imported type's name that a declaration of this
   /// module took as well (SW-33): the declaration's error was reported, and
   /// a use of the name here means that declaration, not the imported type.
+  /// Only an instantiation's name can be both (checkDeclNameAvailable).
   bool isImportClashUse(std::string_view name);
 
   /// Errors reported inside imported modules, through their own DiagEngine
@@ -2170,15 +2176,42 @@ public:
   static std::string hiddenQualifier(const std::string &canonical);
   /// @p name as diagnostics show it: each name in it under a hidden
   /// qualifier (`$lib::box::f`, `Box<$lib::box::Node>`) by its module's
-  /// path (`lib::box::f`, `Box<lib::box::Node>`).  Every message error(),
-  /// warning() and note() report is shown so, whatever names it spells.
-  static std::string displayName(const std::string &name);
+  /// path (`lib::box::f`, `Box<lib::box::Node>`), but a type's canonical
+  /// name (canonicalTypeName) as shownText shows it.  Every message
+  /// error(), warning() and note() report is shown so, whatever names it
+  /// spells.
+  std::string displayName(const std::string &name) const {
+    return shownText(name);
+  }
   /// @p name as a message's advice spells it, for code to write: as
-  /// displayName shows it, but a system module's name by the module's path
-  /// without its `::` (`collections::List`), which qualifies the module in
-  /// a file that imports it, where its canonical name
-  /// (`::collections::List`) qualifies it in none.
-  static std::string adviceName(const std::string &name);
+  /// displayName shows it, but another module's type always by its path,
+  /// and a system module's name by the module's path without its `::`
+  /// (`collections::List`), which qualifies the module in a file that
+  /// imports it, where its canonical name (`::collections::List`)
+  /// qualifies it in none.
+  std::string adviceName(const std::string &name) const {
+    return shownText(name, /*code=*/true);
+  }
+  /// adviceName, adding to @p imports (once each) every module it spells a
+  /// type of by its path because no import of this file names it: code
+  /// that names such a type compiles once the file imports its module
+  /// (`lib::b::NotFound` after `import lib::b;`, `error::Status` after
+  /// `import ::error;`), and the advice says so (importsFirst).
+  std::string adviceName(const std::string &name,
+                         std::vector<std::string> &imports) const {
+    return shownText(name, /*code=*/true, &imports);
+  }
+  /// What advice says before its code when the code needs @p imports
+  /// (adviceName): "import 'lib::b' and ", "import '::error' and 'lib::b',
+  /// and "; nothing when it needs none.
+  static std::string importsFirst(const std::vector<std::string> &imports);
+  /// @p imports quoted as a list: "'lib::b'", "'::error' and 'lib::b'".
+  static std::string importList(const std::vector<std::string> &imports);
+  /// displayName for code that has no Sema: every hidden qualifier taken
+  /// off, a type's included.
+  static std::string plainDisplayName(const std::string &name);
+  /// adviceName for code that has no Sema, the same way.
+  static std::string plainAdviceName(const std::string &name);
 
   /// Global cache of already-analyzed modules, keyed by the resolved path
   /// of the file they came from (a source, or a .pkm).
@@ -2244,7 +2277,8 @@ public:
   /// See OpenWorld.
   void setOpenWorld(bool open) { OpenWorld = open; }
   /// The canonical name of the module being checked (`::io`, `a::util`, a
-  /// program's main module's): see SystemModule and MemoryModule.
+  /// program's main module's): see SystemModule, MemoryModule and
+  /// OwnTypeQualifier.
   void setModuleName(std::string_view canonical);
 
 private:
@@ -3038,13 +3072,28 @@ private:
                            const std::string &setText, ast::SourceLocation loc,
                            const TypeContext &context,
                            std::vector<ast::Type *> &out);
+  /// A requirement of a trait, resolved for an implementation's block
+  /// (resolveRequirement): the trait, how many instantiations deep the
+  /// block is (InstantiationStack's size), and the part of the requirement
+  /// being resolved, where it is written, in which file.
+  struct BlockRequirement {
+    const ast::Decl *Trait = nullptr;
+    size_t Depth = 0;
+    std::string Part; // "parameter 'o' of method 'cv' of trait 'Conv<int>'"
+    ast::SourceLocation PartLoc;
+    std::string File;
+    const std::vector<std::string> *Lines = nullptr;
+  };
   /// A member's check that it implements Raisable, which needs the
   /// program's `impl` blocks: run now when they are known, else when they
-  /// are (checkPendingRaisables).
+  /// are (checkPendingRaisables).  A member of a block's own requirement
+  /// keeps the requirement (its Trait null otherwise), noted with its
+  /// error as when it is checked at once.
   struct PendingRaisable {
     ast::Type *Member;
     std::string SetText;
     ast::SourceLocation Loc;
+    BlockRequirement Requirement;
   };
   std::vector<PendingRaisable> PendingRaisables;
   bool RaisablesKnown = false;
@@ -3085,10 +3134,13 @@ private:
     return ty == Ctx.getVoidTy();
   }
   /// No two members of @p members related by inheritance; @p success is
-  /// the result's, for the advice.
+  /// the result's, for the advice, and so are @p unresolved, members not
+  /// resolved yet (a trait's requirement leaves those that name a
+  /// parameter to each implementation: checkBoundArgument).
   bool checkUnrelatedMembers(const std::vector<ast::Type *> &members,
                              const std::string &setText, ast::Type *success,
-                             ast::SourceLocation loc);
+                             ast::SourceLocation loc,
+                             const std::vector<ast::Type *> &unresolved = {});
   /// `'A' and 'B'` (a list of quoted type names).
   static std::string quotedList(const std::vector<ast::Type *> &types);
 
@@ -3489,10 +3541,25 @@ private:
   /// checkTraitDecls, once classes can be named).
   bool declareTraits(ast::TranslationUnit *tu);
   bool checkTraitDecls(ast::TranslationUnit *tu);
+  /// Check @p fn, a requirement of the trait @p traitName, for what no
+  /// implementation changes, with `Self` and the trait's type parameters,
+  /// @p params, as parameters (no stand-in is put for one): a type that
+  /// names none of them resolves, and one that names one is checked by
+  /// checkBoundArgument, as a bound's type argument is.  What the rest is
+  /// is each implementation's, with its `Self` and its trait's arguments
+  /// (checkTraitImpl).  False after reporting the first that is wrong.
+  bool checkRequirement(const ast::FuncDecl *fn, const StringSet &params,
+                        const std::string &traitName);
   /// @p fn's signature with @p subst applied (`Self` and the trait's type
-  /// parameters); false after reporting a type that does not resolve.
+  /// parameters); false after reporting a type that does not resolve.  For
+  /// an implementation's block, @p block is where it is and @p trait the
+  /// trait's declaration: what is wrong is reported there, with a note at
+  /// the part of the requirement it is in (ResolvingRequirement).  Else
+  /// where the requirement writes it.
   bool resolveRequirement(const ast::FuncDecl *fn, const Subst &subst,
-                          const std::string &traitName, RequiredSig &out);
+                          const std::string &traitName, RequiredSig &out,
+                          ast::SourceLocation block = {},
+                          const ast::Decl *trait = nullptr);
   /// The trait the annotation @p ref names, given as many type arguments
   /// as it takes; nullptr after reporting at @p loc why not.  Resolves no
   /// type argument.  @p block is the `impl` block whose type parameters
@@ -3735,9 +3802,11 @@ private:
   /// are, in the order it looks: a part that names none, resolved (a copy)
   /// as every use resolves it (`(A, Other<Node>)`); a form no type
   /// argument takes (`A[]`, `A[4]`, `atomic (A, int)`, `atomic Other<A>`,
-  /// `mutex Gen<A>`, `mutex A`); a template, by its name and
-  /// arity; and the bounds that the template's arguments naming no
-  /// parameter, or an object, do not meet (`cl::HashMap<float, A>`,
+  /// `atomic A?`, `atomic Self` of a trait's requirement, `mutex Gen<A>`,
+  /// `mutex A`, `shared (A, int)`, `(view shared A) -> int`, `A[3] !
+  /// err::Status`, a function value where `Hashable` is needed); a template,
+  /// by its name and arity; and the bounds that the template's arguments naming
+  /// no parameter, or an object, do not meet (`cl::HashMap<float, A>`,
   /// `Other<Gen<A>>`).  What a parameter decides, or what is said of it, is
   /// each use's (`Conv<atomic A>`, `Conv<shared (A, int)>`).
   /// @p kind and @p flags are what resolveType is given for @p ann.
@@ -3832,6 +3901,46 @@ private:
   /// Whether the module being checked is one of the standard library's
   /// (`::name`).
   bool SystemModule = false;
+  /// The canonical name of the module being checked (setModuleName).
+  std::string ModuleName;
+  /// A type belongs to the module that declares it (docs/language/
+  /// 15-modules.md, "A type belongs to its module"): a module checked as
+  /// one (an import, or `--emit-pkm`: OpenWorld) names each class, struct
+  /// and enum it declares under its hidden qualifier, `$lib::tree::Node`
+  /// (canonicalTypeName), the name the type has in every module of the
+  /// program.  This is that qualifier, set by run(); empty for a program's
+  /// main module, whose types keep their bare names (nothing imports it).
+  std::string OwnTypeQualifier;
+  /// The canonical name of the module's own type @p name as written.
+  std::string canonicalTypeName(const std::string &name) const;
+  /// The canonical name @p name of a type without its module's hidden
+  /// qualifier, as its module writes it (`Node` for `$lib::tree::Node`);
+  /// any other name as it is.
+  std::string shortTypeName(const std::string &name) const;
+  /// Whether @p name is under the module's own qualifier: a type of its own
+  /// by its canonical name, or a function of one (`$lib::tree::Node::make`);
+  /// not a submodule's type (`$lib::tree::sub::Node`), which is under it
+  /// too.
+  bool isOwnTypeName(std::string_view name) const;
+  /// The names the module writes for the types qualifyOwnTypes named.
+  StringSet OwnTypeNames;
+  /// The name a function @p name of the module's code is known by: a
+  /// constructor or a `static fn` of the module's own type, which the code
+  /// spells by the name it writes (`Node::make`), by the type's canonical
+  /// name (`$lib::tree::Node::make`), as FunctionTable, the checks' maps
+  /// and the lowering hold it; any other name as it is.
+  std::string functionKey(std::string_view name) const;
+  /// Name each class, struct and enum the module declares, and the `impl`
+  /// blocks and superclasses that name one, by canonicalTypeName.
+  void qualifyOwnTypes(ast::TranslationUnit *tu);
+  /// @p msg as a message shows it: displayName's, but a type's canonical
+  /// name bare (`Node`) when it is this module's, or the only type of its
+  /// name this module knows, and by its module's path (`lib::tree::Node`)
+  /// otherwise; with @p code, as adviceName spells it (another module's
+  /// type always by its path), adding to @p unimported, when given, each
+  /// module it spells by its path because no import of this file names it.
+  std::string shownText(const std::string &msg, bool code = false,
+                        std::vector<std::string> *unimported = nullptr) const;
   /// Whether it is `::memory`, whose `Buffer<T>` and `Box<T>` are the ones
   /// read in place (isMemoryType).
   bool MemoryModule = false;
@@ -4193,9 +4302,10 @@ private:
       InstanceFrames;
   /// Where each class, struct and enum instantiation made here was first
   /// requested, by instantiation name: its template, the request, and the
-  /// instantiations it was requested in (InstantiationStack then).  Type
-  /// names are global, so another template's instantiation of the name
-  /// clashes with it (OD-9), and the clash is shown at both (SW-28).
+  /// instantiations it was requested in (InstantiationStack then).  An
+  /// instantiation is named by its template's short name, so another
+  /// template's instantiation of the name clashes with it (OD-9, #428), and
+  /// the clash is shown at both (SW-28).
   struct InstantiationSite {
     const ast::Decl *Template = nullptr;
     InstantiationFrame Request;
@@ -4240,13 +4350,49 @@ private:
     std::vector<InstantiationFrame> Frames;
     /// The template whose bounds asked for it (CheckingBoundsOf), if any:
     /// a bound its check fails for is wrong for every use (BadBounds).
+    /// A trait's, for its requirements (checkTraitDecls): one wrong for
+    /// every implementation.
     const ast::Decl *BoundOf = nullptr;
+    /// The requirement an implementation's block resolved when it was
+    /// asked for (ResolvingRequirement), if any (else its Trait is null):
+    /// noted with its error.  One the requirement's own types asked for,
+    /// rather than an instantiation they made (OwnRequirement), is not
+    /// made once the trait's own checks failed (BadBounds), which were the
+    /// error.
+    BlockRequirement Requirement;
+    bool OwnRequirement = false;
   };
   std::vector<PendingBoundCheck> PendingBoundChecks;
   /// Set while checkPendingBounds runs the checks that waited.
   bool CheckingPendingBounds = false;
-  /// The template whose bounds checkBoundDecls checks, while it does.
+  /// The template whose bounds checkBoundDecls checks, or the trait whose
+  /// requirements checkTraitDecls checks, while it does.
   const ast::Decl *CheckingBoundsOf = nullptr;
+  /// The requirement checkTraitImpl resolves for a block, while it does
+  /// (resolveRequirement), and a waiting check it asked for while that
+  /// check is made (checkPendingBounds).  An error then is noted with the
+  /// part of the requirement it is in (Sema::error).
+  BlockRequirement *ResolvingRequirement = nullptr;
+  /// Whether what is resolved now is ResolvingRequirement's own type, and
+  /// not an instantiation it makes: what is wrong is the block's, and is
+  /// reported at it (resolveFallibleAnnotation).
+  bool inOwnRequirement() const {
+    return ResolvingRequirement &&
+           InstantiationStack.size() == ResolvingRequirement->Depth;
+  }
+  /// How many instantiations deep checkBounds resolves a bound's trait for
+  /// one use's arguments, while it does: what the arguments make wrong in
+  /// it is the use's.
+  std::optional<size_t> ResolvingBoundUse;
+  /// Whether what is resolved now is a type that a use's arguments
+  /// complete, ResolvingRequirement's own or a bound's for a use, and not
+  /// an instantiation it makes: a part of it that is wrong is reported at
+  /// the use, not where the part is written (resolveFallibleAnnotation,
+  /// resolveErrorMembers), as the parts resolveType reports at its location
+  /// are.
+  bool resolvingForUse() const {
+    return inOwnRequirement() || ResolvingBoundUse == InstantiationStack.size();
+  }
   /// The send check of an `async fn`'s result (checkAsyncDecl).
   struct PendingAsyncResult {
     const ast::FuncDecl *Fn;

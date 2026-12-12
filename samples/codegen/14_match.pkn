@@ -2,10 +2,10 @@
 //
 // Covers BOTH modes of match:
 //
-//   TYPE MODE  (subject is a class type) — runtime downcasting dispatch via
-//              vtable identity. Arms name a class type, optionally with a
-//              binding (`name: Type`). Comparison is *exact* type (a subclass
-//              does not match a parent arm).
+//   TYPE MODE  (subject is a class type) — runtime downcasting dispatch on
+//              the object's class. Arms name a class type, optionally with a
+//              binding (`name: Type`). An arm matches an object of its class
+//              or of a subclass of it, and the first arm that matches wins.
 //
 //   VALUE MODE (subject is a builtin type: int/float/bool/char/Str) — value
 //              comparison against a literal pattern. Arms are literals written
@@ -71,6 +71,16 @@ fn describeAnimal(x: Animal) -> Str {
   return "unreachable";
 }
 
+// The most derived arm goes first: placed after the Dog arm, the Labrador
+// arm could never run. A Labrador takes its own arm, a plain Dog the next.
+fn dogKind(x: view Animal) -> Str {
+  match x {
+    Labrador { return "Labrador"; }
+    Dog { return "Dog, past the Labrador arm"; }
+    _ { return "other"; }
+  }
+}
+
 // match inside a helper function (value mode).
 fn classify(n: int) -> Str {
   match n {
@@ -127,18 +137,19 @@ fn main() -> int {
     }
   }
 
-  // --- A5: exact-type comparison — a Labrador does NOT match the Dog arm ---
+  // --- A5: a subclass matches its superclass's arm — a Labrador is a Dog ---
   let e: Animal = Labrador();
   match e {
     Cat { io::println("A5: cat"); }
-    Dog { io::println("A5: Dog"); }
-    Labrador {
-      io::println("A5: Labrador");
+    Dog {
+      io::println("A5: Dog");
     }
     _ {
       io::println("A5: other");
     }
   }
+  io::println("A5: " + dogKind(Labrador()));
+  io::println("A5: " + dogKind(Dog()));
 
   // --- A6: no arm matches -> wildcard ---
   let f: Animal = Bird();

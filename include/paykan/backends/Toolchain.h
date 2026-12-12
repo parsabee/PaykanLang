@@ -62,8 +62,10 @@ void setPackageRuntime(std::string lib, std::string includeDir);
 std::string executableDir();
 
 /// Run @p path with @p argv0 and then @p args as the child's argv and
-/// @p extraEnv added to the environment.  Returns the exit status, 128 +
-/// signal, or -1 with a message on @p errs when it could not be run.
+/// @p extraEnv added to the environment.  A @p path without a slash is
+/// looked up on the $PATH of that environment, as execvp does.  Returns the
+/// exit status, 128 + signal, or -1 with a message on @p errs when it could
+/// not be run.
 int spawn(const std::string &path, const std::vector<std::string> &args,
           const std::string &argv0,
           const std::vector<std::pair<std::string, std::string>> &extraEnv,

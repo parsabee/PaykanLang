@@ -128,10 +128,13 @@ StatusOr<ModuleContents> readModuleContents(const pkm::File &file,
   StatusOr<pkm::Interface> iface =
       pkm::readInterface(file.section(pkm::Kind::Iface), canonical);
   if (!iface)
-    return Status::error("has a bad IFACE section: " +
-                         iface.status().message());
+    return Status::error(
+        "has a bad IFACE section: " +
+        names::withoutHiddenPrefixes(iface.status().message()));
+  // (Each message names a type by its module, as a message shows it.)
   if (Status s = checkInterface(*iface); !s)
-    return Status::error("has a bad IFACE section: " + s.message());
+    return Status::error("has a bad IFACE section: " +
+                         names::withoutHiddenPrefixes(s.message()));
   out.Iface = std::move(*iface);
   // CODE is read now, not when the program is lowered: a file whose code
   // is bad is unusable (a cache entry is rebuilt, a prebuilt file rejected
@@ -147,11 +150,12 @@ StatusOr<ModuleContents> readModuleContents(const pkm::File &file,
     return Status::error("has a bad CODE section: it names module '" +
                          (*code).Name + "'");
   if (auto errors = pir::verify(*code); !errors.empty())
-    return Status::error("has a bad CODE section: it does not verify:\n" +
-                         pir::formatErrors(errors));
+    return Status::error(
+        "has a bad CODE section: it does not verify:\n" +
+        names::withoutHiddenPrefixes(pir::formatErrors(errors)));
   if (Status s = checkCodeMatchesInterface(*code, out.Iface); !s)
     return Status::error("has an IFACE section that does not match its CODE: " +
-                         s.message());
+                         names::withoutHiddenPrefixes(s.message()));
   out.Code = std::move(*code);
   // The type names and the templates are Sema's to read.
   if (readFrontend) {
@@ -525,7 +529,7 @@ Status ModuleResolver::checkImportedTypes(const pkm::Interface &iface) const {
         why += "it records ";
         why += kind;
         why += " '" + r.Name + "' of that module, which it does not depend on";
-        return Status::error(why);
+        return Status::error(names::withoutHiddenPrefixes(why));
       }
       // Sorted by name (readInterface, built()).
       const auto &defs = theirs(it->second->Iface);
@@ -539,7 +543,7 @@ Status ModuleResolver::checkImportedTypes(const pkm::Interface &iface) const {
         why += "its ";
         why += kind;
         why += " '" + r.Name + "' is not the one that module describes";
-        return Status::error(why);
+        return Status::error(names::withoutHiddenPrefixes(why));
       }
     }
     return Status::ok();
@@ -586,7 +590,7 @@ Status ModuleResolver::checkLinks(const pir::Module &code) const {
   if (errors.empty())
     return Status::ok();
   return Status::error("it does not match the modules it names:\n" +
-                       pir::formatErrors(errors));
+                       names::withoutHiddenPrefixes(pir::formatErrors(errors)));
 }
 
 // -- Sema's reports

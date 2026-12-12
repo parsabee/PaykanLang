@@ -2117,7 +2117,7 @@ TEST(Driver, ErrorsInAnImportedTemplateNameEveryNameByItsModule) {
     EXPECT_EQ(r.exitCode, 1) << cmd << "\n" << r.out;
     for (const char *message :
          {"main.pkn:6:10: error: no method 'cv' on type 'Box<Mine>': 'cv' is "
-          "in 'impl Conv<::collections::List<lib::g::Node>> for Box<T is "
+          "in 'impl Conv<::collections::List<Node>> for Box<T is "
           "Hashable>', and 'Mine' is not 'Hashable'\n",
           "lib/g.pkn:8:17: error: field 'm' in class 'Hold<int>' type "
           "argument 1 of '::collections::List' has type 'int[]': a slice can "
@@ -4901,7 +4901,7 @@ TEST(Driver, RunLoadsAnArchiveOfNativeObjects) {
 }
 
 // A C compiler that cannot be started is reported as such (finding 81):
-// spawn learns of the failed exec through a close-on-exec pipe, where `build`
+// spawn learns of the failed exec from posix_spawn's result, where `build`
 // said `exec of '...' failed` and then `linking failed (... exited with
 // 127)`, as if the compiler had run.  So it is when paykan's parent left
 // SIGCHLD ignored, which paykan inherits: its children are then reaped for

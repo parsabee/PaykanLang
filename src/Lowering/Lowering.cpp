@@ -148,8 +148,10 @@ void ModuleLowering::Scope::declareAlias(const std::string &name,
     SharedVars.insert(name); // never in DeclOrder: `of`'s scope releases it
   if (stable)
     StableVars.insert(name);
-  if (pointee != pir::Type::Void)
+  if (pointee != pir::Type::Void) {
     InoutVars[name] = pointee;
+    InoutPlaceTypes[name] = inoutPlaceType(of);
+  }
 }
 
 bool ModuleLowering::Scope::isStable(const std::string &name) const {
@@ -406,9 +408,10 @@ pir::Function *ModuleLowering::declareExternFrom(const pir::Function &fn,
     return it->second;
   // The local name is the one the call sites use: qualified for a function
   // (so it cannot clash with this module's own `tag` or another module's),
-  // the plain symbol for a class's generated function (class names are
-  // global).  Should it still be taken, any free name will do: calls refer
-  // to the declaration, and backends link through Module + Symbol.
+  // the plain symbol for a class's generated function (a class is named by
+  // its module in every module, Sema::canonicalTypeName).  Should it still
+  // be taken, any free name will do: calls refer to the declaration, and
+  // backends link through Module + Symbol.
   std::string name = localName;
   for (unsigned n = 1; FuncByName.count(name); ++n)
     name = localName + kExternDupSep + std::to_string(n);
@@ -426,6 +429,12 @@ pir::Function *ModuleLowering::declareExternFrom(const pir::Function &fn,
 pir::Function *ModuleLowering::lookupFunction(const std::string &name) {
   if (auto it = FuncByName.find(name); it != FuncByName.end())
     return it->second;
+  // A function named after a type of the module's own (its constructor, a
+  // `static fn`), as the module's code spells it: the type has its
+  // canonical name (ASTContext::ownTypeName).
+  if (std::string own = ASTCtx.ownTypeName(name); !own.empty())
+    if (auto it = FuncByName.find(own); it != FuncByName.end())
+      return it->second;
   // The module that defines it, and its symbol there.
   const pir::Module *def = nullptr;
   std::string symbol = name;
@@ -442,6 +451,10 @@ pir::Function *ModuleLowering::lookupFunction(const std::string &name) {
     def = byName(*co); // the constructor of an instantiation there
   } else {
     def = PL.hiddenOrigin(name, symbol); // named in a module's template
+    // A `static fn` of one of its types is named by the type's canonical
+    // name there too (`$m::T::f`).
+    if (def && !def->findFunction(symbol) && def->findFunction(name))
+      symbol = name;
   }
   if (!def || def->Name == Mod.Name)
     return nullptr;
@@ -1177,7 +1190,8 @@ Val ModuleLowering::visitAssignStmt(ast::AssignStmt *node) {
     Val dst = CurrentScope->inoutType(name) != Type::Void
                   ? B.load(local, name + ".addr")
                   : B.localAddr(local, name + ".addr");
-    emitMemAssign(dst, node->getValue());
+    emitMemAssign(dst, variablePlaceType(name, ty), node->getValue(),
+                  variableMayBeReached(name));
     return Val();
   }
   // A new value assigned to a `mutex` or `atomic shared` variable becomes

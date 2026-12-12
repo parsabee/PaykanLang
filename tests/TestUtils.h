@@ -195,6 +195,47 @@ inline SemaResult semaCheck(const std::string &source) {
   return {semaCtx.Ok, diagOS.str(), semaCtx.ErrorCount};
 }
 
+namespace detail {
+/// semaCheck, as a program (no @p module) or as the module @p module, with
+/// the diagnostics naming the file `module.pkn`.
+inline SemaResult semaCheckAs(const std::string &source,
+                              const std::string *module) {
+  auto [parseOk, driver] = parse(source);
+  if (!parseOk)
+    return {false, "parse error", 1};
+  std::ostringstream diagOS;
+  sema::DiagEngine diag(diagOS);
+  diag.setSourceInfo(driver->getCurrentFile(), &driver->getSourceLines());
+  sema::Sema sema(driver->getASTContext(), diag, "", driver->getFrontendName());
+  if (module) {
+    sema.setOpenWorld(true);
+    sema.setModuleName(*module);
+  }
+  auto semaCtx = sema.run(driver->getRoot());
+  std::string text = diagOS.str();
+  const std::string file = driver->getCurrentFile();
+  for (size_t at; !file.empty() && (at = text.find(file)) != std::string::npos;)
+    text.replace(at, file.size(), "module.pkn");
+  return {semaCtx.Ok, text, semaCtx.ErrorCount};
+}
+} // namespace detail
+
+/// Run semantic analysis on @p source as the module @p module is checked
+/// when a program imports it, or `--emit-pkm` writes it: an open world,
+/// whose types are named by the module (`$probe::mod::Node`).  The
+/// diagnostics name the file `module.pkn`, so that they can be set beside
+/// semaCheckNamed's.
+inline SemaResult semaCheckModule(const std::string &source,
+                                  const std::string &module = "probe::mod") {
+  return detail::semaCheckAs(source, &module);
+}
+
+/// semaCheck, with the diagnostics naming the file `module.pkn` as
+/// semaCheckModule's do.
+inline SemaResult semaCheckNamed(const std::string &source) {
+  return detail::semaCheckAs(source, nullptr);
+}
+
 /// A module that declares a generic enum, for a program to import as a
 /// module's template (`import result as res;`, `res::Result<int, Str>`):
 /// the standard library has none.

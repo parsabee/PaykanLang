@@ -55,24 +55,23 @@ What the modules have in common:
   one is rejected (`'__table' is private to 'HashMap<int, int>': it is reachable only from
   its own methods`, `'memory::_new' is private to module '::memory'`). These pages do not
   document them.
-- **Type names are global** across an import graph, so a program that imports `::io` (which
-  imports `::error`) cannot declare its own `File`, `Status` or `Code`
-  (`class 'File' conflicts with an imported type of the same name`, `enum 'Code' ...`).
-  A generic type's name (`List`, `HashMap`) is not a type, so a program may
-  declare its own `List`, a class or a generic `List<T>`; but the names of
-  instantiations are global too. A program's own `List<int>` next to
-  `collections::List<int>` is an error, `instantiation 'List<int>' of 'List' conflicts
-  with the instantiation 'List<int>' of '::collections::List' (type names are global
-  across imports)`: give a generic type of your own a name of its own.
+- **Short type names.** The library's types are its modules' own
+  ([Modules](../language/15-modules.md#types-belong-to-their-module)), so a program that
+  imports `::io` (which imports `::error`) may declare its own `File`, `Status` or `Code`:
+  `io::File` and `err::Status` are other types. A generic type's name (`List`, `HashMap`)
+  is not a type either, so a program may declare its own `List`, a class or a generic
+  `List<T>`. The names of instantiations are not per module yet: a program's own
+  `List<int>` next to `collections::List<int>` is an error for now, `instantiation
+  'List<int>' of 'List' conflicts with the instantiation 'List<int>' of
+  '::collections::List'`.
 - **Reserved private names.** `::collections` declares the private templates `_Node`
   (of `LinkedList`, `Stack` and `Queue`), `_Entry` and `_Table` (of `HashMap` and
-  `HashSet`) and `_Heap` (of the priority queues), and the private struct `_Pieces`. A
-  program that imports it cannot declare a `_Pieces`, and its own `_Node<int>` conflicts
-  with the one a `Stack<int>` uses: `instantiation '_Node<int>' of '_Node' conflicts with
-  the instantiation '_Node<int>' of '::collections::_Node'`, reported at the program's
-  instantiation, with notes at the library's declaration and where the library
-  instantiates it. The library's function names are not reserved: a program may declare
-  its own `fn print`.
+  `HashSet`) and `_Heap` (of the priority queues). Until instances are per module, a
+  program's own `_Node<int>` conflicts with the one a `Stack<int>` uses: `instantiation
+  '_Node<int>' of '_Node' conflicts with the instantiation '_Node<int>' of
+  '::collections::_Node'`, reported at the program's instantiation, with notes at the
+  library's declaration and where the library instantiates it. The library's function and
+  type names are not reserved: a program may declare its own `fn print` or `_Pieces`.
 - **Sized numeric types** ([`u8`, `i32`, `unsigned`, `f32`, ...](../language/02-basics.md#sized-numeric-types))
   are elements and keys like `int` and `float` (`List<u8>`, `HashMap<u32, Str>`,
   `Box<f32>`), and a literal passed to a container's method takes the element or key type.

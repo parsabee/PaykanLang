@@ -184,6 +184,52 @@ fn main() -> int {
   EXPECT_EQ(call.ErrorCount, 2) << call.Diagnostics;
 }
 
+// A class's `__parent` is its compiler-generated superclass link (#471), so
+// no `impl` block of a class declares one, generic classes included. A
+// struct has no superclass: its `__parent` is an ordinary private method,
+// which may implement a trait's.
+TEST(Class, ParentIsReservedInAClassNotInAStruct) {
+  auto r = semaCheck(R"(class A { x: int; }
+impl A { static fn __parent() -> int { return 1; } }
+class B { x: int; }
+impl B { view fn __parent() -> int { return 2; } }
+class G<T> { v: T; }
+impl G<T> { view fn __parent() -> int { return 3; } }
+fn main() -> int {
+  let g = G(1);
+  return 0;
+}
+)");
+  EXPECT_FALSE(r.Ok);
+  const char *const kReserved =
+      "'__parent' is reserved for the compiler-generated superclass link and "
+      "cannot be declared in ";
+  for (const std::string &where :
+       {"2:17: error: " + std::string(kReserved) + "class 'A'",
+        "4:10: error: " + std::string(kReserved) + "class 'B'",
+        "6:13: error: " + std::string(kReserved) + "class 'G<int>'"})
+    EXPECT_NE(r.Diagnostics.find(where), std::string::npos) << where << "\n"
+                                                            << r.Diagnostics;
+  EXPECT_EQ(r.ErrorCount, 3) << r.Diagnostics;
+
+  auto structs = semaCheck(R"(trait P { view fn __parent() -> int; }
+struct S is P { x: int; }
+impl S {
+  view fn __parent() -> int { return self.x; }
+  static fn __parent2() -> int { return 1; }
+}
+struct Q<T> { v: T; }
+impl Q<T is Copyable> { view fn __parent() -> T { return self.v; } }
+struct R { x: int; }
+impl R { static fn __parent() -> int { return 4; } }
+fn main() -> int {
+  let q = Q(1);
+  return S(1).x + q.v;
+}
+)");
+  EXPECT_TRUE(structs.Ok) << structs.Diagnostics;
+}
+
 // -- Duplicate definitions
 
 TEST(Class, DuplicateName) {
@@ -210,9 +256,9 @@ TEST(Class, DuplicateMethod) {
 
 // Regression: `class print` used to silently replace the builtin `print`.
 // The standard library's names (io::print, io::File, err::Status) are not
-// reserved: a program may name its own classes so.  (Type names are still
-// global across an import graph, so one that imports ::io cannot also
-// declare a `File`: docs/design/pkm.md, module-local type names.)
+// reserved: a program may name its own classes so, one that imports ::io
+// too (a type belongs to the module that declares it: io::File and the
+// program's File are two types, docs/language/15-modules.md).
 TEST(Class, TheStandardLibrarysNamesAreNotReserved) {
   auto r = semaCheck("class print;\n"
                      "impl print { fn __init__() {} }\n"
@@ -220,22 +266,17 @@ TEST(Class, TheStandardLibrarysNamesAreNotReserved) {
                      "fn main() -> int { p = print(); return 0; }\n");
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
   r = semaCheck("import ::io;\nclass File;\n"
-                "fn main() -> int { return 0; }\n");
-  EXPECT_NE(
-      r.Diagnostics.find(
-          "class 'File' conflicts with an imported type of the same name"),
-      std::string::npos)
-      << r.Diagnostics;
+                "fn main() -> int { f = File(); return 0; }\n");
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
 }
 
-// Finding 44: a declaration of any kind named like a type an import reached
-// conflicts with it, in the words of the class case above, an enum's too
-// (it was "redefinition of enum 'Code'", and a struct or enum named
-// like an imported type of the other kind "'Status' is already declared as
-// a struct").  Two enums of the program stay a redefinition.  A generic type
-// of a module (`Result`) leaves its name free: the program's own `Result`
-// is a class of its own, next to `res::Result<T, E>`.
-TEST(Class, ADeclarationNamedLikeAnImportedTypeConflictsWithIt) {
+// A declaration of any kind named like a type an import reached is the
+// program's own (#464): `::io` reaches `err::Code` and `err::Status`, and
+// declares `io::File`, none of which takes the name.  Two enums of the
+// program stay a redefinition.  A generic type of a module (`Result`)
+// leaves its name free too: the program's own `Result` is a class of its
+// own, next to `res::Result<T, E>`.
+TEST(Class, ADeclarationNamedLikeAnImportedTypeIsItsOwn) {
   auto r = semaCheck(R"(import ::io;
 enum Code { A }
 enum Status { B }
@@ -245,34 +286,17 @@ enum E { Y }
 fn main() -> int { return 0; }
 )");
   EXPECT_FALSE(r.Ok);
-  for (const char *d :
-       {"2:1: error: enum 'Code' conflicts with an imported type of the "
-        "same name",
-        "3:1: error: enum 'Status' conflicts with an imported type of the "
-        "same name",
-        "4:1: error: trait 'File' conflicts with an imported type of the "
-        "same name",
-        "6:1: error: redefinition of enum 'E'"})
-    EXPECT_NE(r.Diagnostics.find(d), std::string::npos) << d << "\n"
-                                                        << r.Diagnostics;
-  EXPECT_EQ(r.ErrorCount, 4) << r.Diagnostics;
+  EXPECT_NE(r.Diagnostics.find("6:1: error: redefinition of enum 'E'"),
+            std::string::npos)
+      << r.Diagnostics;
+  EXPECT_EQ(r.ErrorCount, 1) << r.Diagnostics;
 
   auto kinds = semaCheck(R"(import ::io;
 struct Code { x: int; }
 fn Status() -> int { return 1; }
-fn main() -> int { return 0; }
+fn main() -> int { c = Code(Status()); io::println(c.x); return 0; }
 )");
-  EXPECT_FALSE(kinds.Ok);
-  for (const char *d :
-       {"2:1: error: struct 'Code' conflicts with an imported type of "
-        "the same name",
-        "3:1: error: function 'Status' conflicts with an imported type of "
-        "the same name"})
-    EXPECT_NE(kinds.Diagnostics.find(d), std::string::npos)
-        << d << "\n"
-        << kinds.Diagnostics;
-  EXPECT_EQ(kinds.Diagnostics.find("already declared"), std::string::npos)
-      << kinds.Diagnostics;
+  EXPECT_TRUE(kinds.Ok) << kinds.Diagnostics;
 
   auto own = semaCheckBeside({{"result.pkn", kResultModule}}, R"(import ::io;
 import result as res;
@@ -748,6 +772,81 @@ TEST(Class, MatchDeepInheritance) {
     }
   )");
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
+}
+
+// A class arm matches its class and its subclasses (#471): one after the
+// arm of a class it is one of can never run, and is reported, also for the
+// same class twice; one for its superclass after it is fine.
+TEST(Class, MatchSubclassArmAfterItsSuperclassIsUnreachable) {
+  auto r = semaCheck(R"(
+    class Animal;
+    class Dog extn Animal;
+    class Labrador extn Dog;
+    class Cat extn Animal;
+    fn f(x: Animal) -> int {
+      match x {
+        Dog { return 1; }
+        Cat { return 2; }
+        Labrador { return 3; }
+        d: Dog { return 4; }
+        Animal { return 5; }
+      }
+    }
+    fn main() -> int { return 0; }
+  )");
+  EXPECT_FALSE(r.Ok);
+  EXPECT_EQ(r.ErrorCount, 2u) << r.Diagnostics;
+  EXPECT_NE(r.Diagnostics.find("10:9: error: unreachable arm: the 'Dog' arm "
+                               "above already matches it"),
+            std::string::npos)
+      << r.Diagnostics;
+  EXPECT_NE(r.Diagnostics.find("11:9: error: unreachable arm: the 'Dog' arm "
+                               "above already matches it"),
+            std::string::npos)
+      << r.Diagnostics;
+}
+
+// An arm naming the subject's class matches every object the subject holds: the
+// match is exhaustive, for the "always returns" and field-initialisation
+// analyses.
+TEST(Class, MatchArmOfTheSubjectsClassIsExhaustive) {
+  auto r = semaCheck(R"(
+    class Animal;
+    class Dog extn Animal;
+    class Pen { n: int; }
+    impl Pen {
+      fn __init__(a: Animal) {
+        match a {
+          Dog { self.n = 1; }
+          Animal { self.n = 2; }
+        }
+      }
+    }
+    fn f(x: Animal) -> int {
+      match x {
+        Dog { return 1; }
+        Animal { return 2; }
+      }
+    }
+    fn g(x: Dog) -> int {
+      match x {
+        d: Dog { return 2; }
+      }
+    }
+    fn main() -> int { return f(Dog()) + g(Dog()) + Pen(Dog()).n; }
+  )");
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+  auto missing = semaCheck(R"(
+    class Animal;
+    class Dog extn Animal;
+    fn f(x: Animal) -> int {
+      match x {
+        Dog { return 1; }
+      }
+    }
+    fn main() -> int { return 0; }
+  )");
+  EXPECT_FALSE(missing.Ok);
 }
 
 TEST(Class, MatchMissingWildcardWithFallthrough) {
