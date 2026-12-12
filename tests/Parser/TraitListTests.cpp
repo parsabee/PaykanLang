@@ -143,7 +143,7 @@ fn main() -> int { return 0; }
 }
 
 // `is` is a keyword only in a type declaration's header and a type
-// parameter's bounds, as `errors` is one only at the top level.
+// parameter's bounds.
 TEST(TraitList, IsIsAnIdentifierElsewhere) {
   auto [ok, driver] = parse(R"(
 class Is { is: int; }

@@ -190,10 +190,6 @@ private:
   ast::EnumDecl *parseEnumDecl();
   ast::ImplDecl *parseImplDecl();
   ast::TraitDecl *parseTraitDecl();
-  /// `errors Name = A | B;` (at `errors`, the top level's only).
-  ast::ErrorSetDecl *parseErrorsDecl();
-  /// At `errors IDENT =`: an `errors` declaration starts here.
-  bool atErrorsDecl();
   /// At the word `is`: in a type declaration's header it starts the list
   /// of the traits the type declares (`class B extn A is Named { ... }`),
   /// and after a type parameter's name its bounds (`<T is Named>`).  It is
@@ -295,9 +291,9 @@ private:
   /// success is `void`), written from @p start, at its `!`: the error set,
   /// and the result.
   ast::Type *parseErrorSet(ast::SourceLocation start, ast::Type *success);
-  /// The members of an error set, after @p after (`'!'`, `'='`), at least
-  /// one, separated by `|`, into @p out.
-  bool parseErrorMembers(std::vector<ast::Type *> &out, const char *after);
+  /// The members of an error set, after its `!`, at least one, separated
+  /// by `|`, into @p out.
+  bool parseErrorMembers(std::vector<ast::Type *> &out);
   /// One member of an error set, after @p after: a name, qualified or with
   /// type arguments.
   ast::Type *parseErrorMember(const char *after);

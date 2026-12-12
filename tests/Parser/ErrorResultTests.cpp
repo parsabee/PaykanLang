@@ -3,8 +3,8 @@
 // Parser tests: error results (docs/language/20-errors.md, docs/grammar.md
 // sections 5 to 7): the result types `T ! E`, `T ! A | B` and `! E` and how
 // they bind with suffixes, qualifiers, parentheses and function types; the
-// `raise` statement, the `try` prefix operator, `errors` declarations and
-// the `e: _` arm; and every syntax error of the forms, each advice parsed.
+// `raise` statement, the `try` prefix operator and the `e: _` arm; and every
+// syntax error of the forms, each advice parsed.
 
 #include "ASTPrinter.h"
 #include "TestUtils.h"
@@ -112,7 +112,6 @@ TEST(ErrorResult, ResultTypeForms) {
 
 TEST(ErrorResult, ResultsInEveryPlaceATypeIsWritten) {
   auto dump = dumpAST(R"(
-errors FileErrors = NotFound | Denied;
 class C { r: int ! E; }
 struct S { r: int ! E; }
 enum V { A(r: int ! E), B }
@@ -130,17 +129,15 @@ fn f(x: int ! E) -> int ! E {
 }
 )");
   ASSERT_FALSE(dump.empty());
-  EXPECT_TRUE(has(dump, "ErrorSetDecl <2:1-2:39> 'FileErrors' 2 types"))
-      << dump;
   // The class's and the struct's fields, the variant's field, the trait's
   // result, the parameter and the result, the local, the loop's variable,
   // the destructuring target, the lambda's parameter and result, the
   // function type's parameter and result, and the type arguments.
   for (const char *line :
-       {"FallibleType <7:21-7:28> 1 errors", "FallibleType <8:6-8:13> 1 errors",
-        "FallibleType <13:12-13:15> 1 errors",
-        "FallibleType <14:9-14:16> 1 errors",
-        "FallibleType <15:13-15:20> 1 errors"})
+       {"FallibleType <6:21-6:28> 1 errors", "FallibleType <7:6-7:13> 1 errors",
+        "FallibleType <12:12-12:15> 1 errors",
+        "FallibleType <13:9-13:16> 1 errors",
+        "FallibleType <14:13-14:20> 1 errors"})
     EXPECT_TRUE(has(dump, line)) << line << "\n" << dump;
 }
 
@@ -511,49 +508,34 @@ TEST(ErrorResult, RaiseAndTryAreKeywords) {
   EXPECT_FALSE(parse("fn raise() { }\n").Ok);
   EXPECT_FALSE(parse("fn f(try: int) { }\n").Ok);
   EXPECT_FALSE(parse("class raise;\n").Ok);
-  // `errors` is a word of the top level only.
-  EXPECT_TRUE(parse("fn f(errors: int) { errors = errors + 1; }\n").Ok);
-  EXPECT_TRUE(parse("import samples::errors::m;\n").Ok);
 }
 
-// -- `errors` declarations
+// -- `errors` is a name
 
-TEST(ErrorResult, ErrorsDeclarations) {
-  auto r = parse("errors FileErrors = NotFound | Denied;\n"
-                 "errors One = io::Closed;\n"
-                 "errors All = FileErrors | Parse<int> | io::Closed;\n");
-  ASSERT_TRUE(r.Ok);
-  const auto &sets = r.Driver->getRoot()->getErrorSetDecls();
-  ASSERT_EQ(sets.size(), 3u);
-  EXPECT_EQ(sets[0]->getName(), "FileErrors");
-  EXPECT_EQ(sets[0]->getLocation(), SourceLocation(1, 1, 1, 39));
-  ASSERT_EQ(sets[0]->getMembers().size(), 2u);
-  EXPECT_EQ(typeName(sets[0]->getMembers()[1]), "Denied");
-  ASSERT_EQ(sets[1]->getMembers().size(), 1u);
-  EXPECT_EQ(typeName(sets[1]->getMembers()[0]), "io::Closed");
-  ASSERT_EQ(sets[2]->getMembers().size(), 3u);
-  EXPECT_TRUE(isa<GenericType>(sets[2]->getMembers()[1]));
-  auto dump = dumpAST("errors E = A | B;\n");
-  EXPECT_TRUE(has(dump, "`-ErrorSetDecl <1:1-1:18> 'E' 2 types\n"
-                        "  |-ClassType <1:12-1:13> 'A'\n"
-                        "  `-ClassType <1:16-1:17> 'B'\n"))
-      << dump;
-  EXPECT_EQ(firstError("errors X = ;\n"),
-            "1:12: unexpected ';'; expected an error type after '='");
-  EXPECT_EQ(firstError("errors X = A || B;\n"),
-            "1:14: an error set separates its types with '|': 'A | B'");
-  EXPECT_EQ(firstError("errors X = A\nfn f() { }\n"),
-            "2:1: unexpected 'fn'; expected ';' after the error set");
-  EXPECT_EQ(firstError("errors X = A | shared B;\n"),
-            "1:16: an error set's member is the name of an error type, not "
-            "'shared B'");
-  // Anything else at the top level names `errors` among the declarations.
+// `errors` is a name everywhere: a top-level line `errors X = A | B;` gets
+// the one error any item the top level does not take gets.
+TEST(ErrorResult, ErrorsIsAName) {
+  const std::string top = "1:1: unexpected identifier 'errors'; expected "
+                          "'import', 'class', 'struct', 'enum', 'trait', "
+                          "'impl', 'fn' or 'native' at top level";
+  auto r = parseWithDiags("errors X = A | B;\nfn f() { }\n");
+  EXPECT_FALSE(r.Ok);
+  EXPECT_EQ(r.Diags.size(), 1u);
+  EXPECT_EQ(firstError("errors X = A | B;\nfn f() { }\n"), top);
+  EXPECT_EQ(firstError("errors X = A;\n"), top);
+  EXPECT_FALSE(parse("fn f() { errors X = A; }\n").Ok);
   EXPECT_EQ(firstError("let x = 1;\n"),
             "1:1: unexpected 'let'; expected 'import', 'class', 'struct', "
-            "'enum', 'trait', 'impl', 'fn', 'native' or 'errors' at top level "
-            "('let' only starts a local declaration: 'let x = 1;')");
-  // Not inside a function.
-  EXPECT_FALSE(parse("fn f() { errors X = A; }\n").Ok);
+            "'enum', 'trait', 'impl', 'fn' or 'native' at top level ('let' "
+            "only starts a local declaration: 'let x = 1;')");
+  EXPECT_TRUE(parse("class errors;\nfn f() -> int ! errors { }\n").Ok);
+  EXPECT_TRUE(parse("struct S { errors: int; }\nenum E { errors }\n").Ok);
+  EXPECT_TRUE(parse("fn errors() { }\n").Ok);
+  EXPECT_TRUE(parse("fn f(errors: int) { errors = errors + 1; }\n").Ok);
+  EXPECT_TRUE(parse("fn f() { let errors = 1; match g() { ! errors: E { } "
+                    "errors: _ { } } }\n")
+                  .Ok);
+  EXPECT_TRUE(parse("import samples::errors::m;\nimport ::io as errors;\n").Ok);
 }
 
 // -- Match arms
@@ -621,7 +603,7 @@ TEST(ErrorResult, ErrorArmMark) {
                  "    ! NotFound { }\n"
                  "    ! e: inout Missing { }\n"
                  "    ! e: view Missing { }\n"
-                 "    !e: FileErrors { }\n"
+                 "    !e: Denied { }\n"
                  "    _ { }\n"
                  "  }\n"
                  "}\n");

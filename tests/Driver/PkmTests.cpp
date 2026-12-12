@@ -6285,8 +6285,8 @@ fn main() -> int {
 }
 
 // Error results across modules (docs/language/20-errors.md): a module
-// exports `fn open() -> int ! Denied | NotFound`, a class error, a named set
-// and a template whose body names it; an importer whose own set orders the
+// exports `fn open() -> int ! Denied | NotFound`, a class error and a
+// template whose body raises one; an importer whose own set orders the
 // errors otherwise (its tags differ) `try`s and `match`es them, from the
 // source, the cache entry and a prebuilt module file.
 TEST(Pkm, ErrorResultsAcrossModules) {
@@ -6303,8 +6303,7 @@ TEST(Pkm, ErrorResultsAcrossModules) {
             "class Denied;\n"
             "impl Denied { view fn message() -> Str { return \"denied\"; } }\n"
             "impl Raisable for Denied;\n"
-            "errors FileErrors = NotFound | Denied;\n"
-            "fn open(k: int) -> int ! FileErrors {\n"
+            "fn open(k: int) -> int ! NotFound | Denied {\n"
             "  if k == 1 { raise NotFound(\"x\"); }\n"
             "  if k == 2 { raise Denied(); }\n"
             "  return k;\n}\n"
@@ -6312,7 +6311,7 @@ TEST(Pkm, ErrorResultsAcrossModules) {
             "  if k == 1 { raise NotFound(\"n\"); }\n"
             "  return 5;\n}\n"
             "fn check(c: bool) -> ! Denied { if c { raise Denied(); } }\n"
-            "fn first<T>(x: T, k: int) -> T ! FileErrors {\n"
+            "fn first<T>(x: T, k: int) -> T ! NotFound | Denied {\n"
             "  if k == 1 { raise Denied(); }\n"
             "  return x;\n}\n");
   writeFile(dir / "main.pkn",
@@ -6324,7 +6323,6 @@ TEST(Pkm, ErrorResultsAcrossModules) {
             "{\n"
             "  if k == 9 { raise Mine(); }\n"
             "  return try files::open(k) * 10;\n}\n"
-            "fn named(e: files::FileErrors) -> Str { return e.message(); }\n"
             "fn main() -> int {\n"
             "  for k in 0..3 {\n"
             "    match use(k) {\n"
@@ -6341,12 +6339,10 @@ TEST(Pkm, ErrorResultsAcrossModules) {
             "io::println(\"checked\"); } }\n"
             "  match files::first(\"s\", 1) {\n"
             "    s: Str { }\n"
-            "    ! e: files::FileErrors { io::println(\"first \" + "
-            "e.message()); }\n  }\n"
-            "  io::println(named(files::Denied()));\n"
+            "    e: _ { io::println(\"first \" + e.message()); }\n  }\n"
             "  return 0;\n}\n");
   const char *kOutput = "value 0\nnot found: x\nother denied\nmine\nnested 5\n"
-                        "checked\nfirst denied\ndenied\n";
+                        "checked\nfirst denied\n";
   auto paykan = [&](const std::string &args) {
     return run("cd " + dir.string() + " && " + paykanCmd() + " " + args);
   };
@@ -6361,14 +6357,13 @@ TEST(Pkm, ErrorResultsAcrossModules) {
   runs("", "source");
   const std::string warm = runs("--verbose", "cache");
   EXPECT_TRUE(contains(warm, "module files: cache ")) << warm;
-  // The interface: the signatures with their sets, the named set, and the
-  // errors' conformances.
+  // The interface: the signatures with their sets, and the errors'
+  // conformances.
   auto dump = paykan("pkm dump --section=iface .paykan_cache/files.pkm");
   for (const char *line :
        {"  func open(int) -> int ! Denied | NotFound",
         "  func nested(int) -> (int ! Denied) ! NotFound",
-        "  func check(bool) -> ! Denied",
-        "  errors FileErrors = Denied | NotFound", "  impl Raisable for Denied",
+        "  func check(bool) -> ! Denied", "  impl Raisable for Denied",
         "  impl Raisable for NotFound"})
     EXPECT_TRUE(contains(dump.out, line)) << line << "\n" << dump.out;
   // Prebuilt, its source gone.

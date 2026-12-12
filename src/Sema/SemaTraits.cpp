@@ -316,8 +316,6 @@ const Sema::TraitInfo *Sema::lookUpTrait(ast::Type *ref,
                       StructTemplates.count(name) || EnumTemplates.count(name);
     if (type)
       error(loc, "'" + name + "' is not a trait");
-    else if (isErrorSetName(name))
-      error(loc, "'" + name + "' is an error set, not a trait");
     else if (param)
       // (An `is` entry's block is not one the program wrote.)
       error(loc, "'" + name + "' is a type parameter of " +

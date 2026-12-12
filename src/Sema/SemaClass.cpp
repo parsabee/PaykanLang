@@ -1440,13 +1440,10 @@ bool Sema::checkImplDecls(ast::TranslationUnit *tu) {
       why = "'" + name + "' is not a generic " + typeKindWord(target) +
             ": write 'impl ";
       why += name + "'";
-    } else if (!target && isErrorSetName(name))
-      why = "'impl' for error set '" + name +
-            "': an error set is its errors, which have their own blocks";
-    else if (!target && !isFailedImportUse(name) &&
-             // An `is` entry's type was declared: what kept it from being
-             // registered was reported there.
-             !im->isListEntry())
+    } else if (!target && !isFailedImportUse(name) &&
+               // An `is` entry's type was declared: what kept it from being
+               // registered was reported there.
+               !im->isListEntry())
       why = "'impl' for undefined class '" + name + "'";
     if (!why.empty())
       error(im->getLocation(), why);

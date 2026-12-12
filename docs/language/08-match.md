@@ -834,9 +834,8 @@ match parse(text) {
 - **The success arm** names the success type and takes the success whatever its runtime
   class, as an optional's `T` arm does. On `! E` it is `void { … }`, which binds nothing.
   An arm on a result that is not marked always takes the success.
-- **An error arm starts with `!`**: `! e: NotFound { … }` names an error of the set, or an
-  `errors` declaration whose members are all in it, and binds the error (or the named set's
-  value). It takes an error, never the value, also where a type is both, as in
+- **An error arm starts with `!`**: `! e: NotFound { … }` names an error of the set and
+  binds the error. It takes an error, never the value, also where a type is both, as in
   `err::Status ! err::Status`; there the `match` handles both (or leaves one to `_` or
   `e: _`):
 
@@ -853,11 +852,10 @@ match parse(text) {
   error: drop the '!'`, and on a subject that is not a result `a '!' arm takes an error of a
   result; on an 'Animal' drop the '!'`.
 - **The mark belongs to a match on a result only**, where an arm can take the value or an
-  error. On an error set's value (`A | B`: an `e: _` that holds errors, a parameter of a
-  named set), as on a single error, every arm names an error and none is marked
-  (`e: NotFound { … }`, `e: FileErrors { … }`), so an inner `match e { b: B { … } _ { … } }`
-  reads the same whether `e` is a `B` or a `B | C`. A `!` arm there is `a '!' arm takes an
-  error of a result; on an 'A | B' drop the '!'`.
+  error. On an error set's value (`A | B`: an `e: _` that holds errors), as on a single
+  error, every arm names an error and none is marked (`e: NotFound { … }`), so an inner
+  `match e { b: B { … } _ { … } }` reads the same whether `e` is a `B` or a `B | C`. A `!`
+  arm there is `a '!' arm takes an error of a result; on an 'A | B' drop the '!'`.
 - **An arm naming a strict subclass of a class error**, `! s: Sub { … }`, is an exact runtime
   test, as in type mode, and comes before the arm of the error it derives from.
 - **`e: _ { … }`** binds what the arms above leave: one error as itself, several as an error
@@ -1020,9 +1018,9 @@ match f.readln() {
 | `None` arm outside optional mode | A `None` literal arm on a non-optional subject |
 | Unreachable arm after the `T` arm | A type arm follows the `T` arm of an optional-mode `match` |
 | Not an error of the result | An unmarked result-mode arm names a type that is neither the success nor an error of the set: `'C' is neither the value nor an error of 'int ! A \| B': an unmarked arm names the value type ('int'), and a '!' arm one of its errors`; so does one naming a result that is not the value (`'Str ! B' is neither ...`), and for the subject's own type `'int ! A' is the whole result, not its value or an error: ...`; on an error set's value, `'int' is not an error of 'A \| B'` |
-| Error arm without its mark | An unmarked arm on a result names an error of the set, a named set of them or a strict subclass of a class error, not the value: `'NotFound' is an error of 'int ! NotFound', and an error arm starts with '!': write '! e: NotFound'` (`'A \| B' is a set of errors of ...`, `'Sub' is a subclass of 'Base', an error of ...`). An arm that has an error of its own marked (unreachable, `inout` on a call) has that error instead |
+| Error arm without its mark | An unmarked arm on a result names an error of the set, a set of them (a type parameter that stands for a set value) or a strict subclass of a class error, not the value: `'NotFound' is an error of 'int ! NotFound', and an error arm starts with '!': write '! e: NotFound'` (`'A \| B' is a set of errors of ...`, `'Sub' is a subclass of 'Base', an error of ...`). An arm that has an error of its own marked (unreachable, `inout` on a call) has that error instead |
 | Unhandled case of a result | A result-mode `match` leaves the success or an error to no arm: `the 'match' on 'int ! A \| B' does not handle 'B': add a '! B' arm, or an 'e: _' or '_' arm` (several: `add their arms ('int' and '! B'), ...`) |
-| Error arm for the value | On a result whose value is also an error (`A ! A`), an unmarked arm takes the value, so a second one is `unreachable arm: the 'A' arm above takes the value of 'A ! A': write '! e: A' for the error` (on an `AB ! A \| B`, while errors of the set are left, `write '! w: AB' for the error`), and an unhandled error is `the 'match' on 'A ! A' does not handle the error 'A': add a '! A' arm, or an 'e: _' or '_' arm` |
+| Error arm for the value | On a result whose value is also an error (`A ! A`), an unmarked arm takes the value, so a second one is `unreachable arm: the 'A' arm above takes the value of 'A ! A': write '! e: A' for the error` (on a `T ! A \| B` whose `T` is an `A \| B`, while errors of the set are left, `write '! w: T' for the error`), and an unhandled error is `the 'match' on 'A ! A' does not handle the error 'A': add a '! A' arm, or an 'e: _' or '_' arm` |
 | `!` on the value's arm | A `!` arm names the success, which is not an error: `'int' is the value of 'int ! A', not an error: drop the '!'` (or `'void' is the success of '! A', ...`) |
 | `!` on an arm that is no error | A `!` arm names a type that is not an error of the set: `'B' is not an error of 'int ! A': a '!' arm names one of its errors` |
 | `!` on a subject that is not a result | A `!` arm on a subject that is not a result, an error set's value included: `a '!' arm takes an error of a result; on an 'Animal' drop the '!'` (`on an 'A \| B' drop the '!'`) |

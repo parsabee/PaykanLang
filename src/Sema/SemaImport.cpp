@@ -493,8 +493,6 @@ static void sortModuleInfo(Sema::ModuleInfo &info) {
             byLocalThenName);
   std::sort(info.ExportedFunctions.begin(), info.ExportedFunctions.end(),
             [](const auto &a, const auto &b) { return a.Name < b.Name; });
-  std::sort(info.ExportedErrorSets.begin(), info.ExportedErrorSets.end(),
-            [](const auto &a, const auto &b) { return a.Name < b.Name; });
   // The conformances come from TraitImpls, keyed by pointer: sorted, their
   // order is deterministic.
   std::sort(info.ExportedImpls.begin(), info.ExportedImpls.end(),
@@ -759,20 +757,6 @@ Sema::ModuleInfo Sema::exportModuleInfo(ast::TranslationUnit *tu,
     fi.Waits = sig.Waits;
     info.ExportedFunctions.push_back(std::move(fi));
   }
-  // The module's named error sets, as their members (a set that failed
-  // stopped the module already).
-  for (ast::ErrorSetDecl *es : tu->getErrorSetDecls()) {
-    auto found = ErrorSets.find(es->getName());
-    if (found == ErrorSets.end() ||
-        found->second.St != ErrorSetInfo::State::Done)
-      continue;
-    const ErrorSetInfo *set = &found->second;
-    ModuleInfo::ErrorSetExport ex;
-    ex.Name = es->getName();
-    for (ast::Type *m : set->Members)
-      ex.Members.push_back(exportedSpelling(m));
-    info.ExportedErrorSets.push_back(std::move(ex));
-  }
   sortModuleInfo(info);
   return info;
 }
@@ -852,8 +836,6 @@ pkm::Interface Sema::toInterface(const ModuleInfo &info) {
                            ei.PayloadVariants});
   for (auto &ii : info.ExportedImpls)
     iface.Impls.push_back({ii.TypeName, ii.Trait});
-  for (auto &es : info.ExportedErrorSets)
-    iface.ErrorSets.push_back({es.Name, es.Members});
   return iface;
 }
 
@@ -894,8 +876,6 @@ Sema::ModuleInfo Sema::fromInterface(const pkm::Interface &iface) {
                                   er.OriginModule, er.PayloadVariants});
   for (auto &ir : iface.Impls)
     info.ExportedImpls.push_back({ir.TypeName, ir.Trait});
-  for (auto &er : iface.ErrorSets)
-    info.ExportedErrorSets.push_back({er.Name, er.Members});
   sortModuleInfo(info);
   return info;
 }
@@ -1034,10 +1014,6 @@ Status Sema::checkInterfaceTypes(const pkm::Interface &iface) {
                              f.ReturnTypeName, f.ParamTypeNames);
         !s)
       return s;
-  for (const pkm::ErrorsRec &e : iface.ErrorSets)
-    for (const std::string &m : e.Members)
-      if (unknown(m))
-        return unknownType("a member of error set '" + e.Name + "'", m);
   return Status::ok();
 }
 
@@ -1778,37 +1754,6 @@ bool Sema::injectModule(const ModuleInfo &info, const std::string &qualifier,
   bool ok = registerExportedTypes();
   if (ok && !registerExportedImpls())
     ok = false;
-  // Its named error sets, as qualifier::name and fullModulePath::name: an
-  // alias of their members, resolved already.
-  for (const auto &es : info.ExportedErrorSets) {
-    if (!ok || (!hiddenInject && names::isModulePrivateName(es.Name)))
-      continue;
-    std::vector<ast::Type *> members;
-    for (const std::string &m : es.Members) {
-      ast::Type *ty = resolveExportedType(Ctx, m);
-      if (auto *qt = ty ? ast::dyn_cast<ast::QualifiedType>(ty) : nullptr)
-        ty = qt->getInnerType();
-      if (!ty) {
-        std::string msg =
-            "module '" + moduleName + "': a member of error set '";
-        msg += es.Name;
-        msg += "' has unknown type '";
-        msg += m;
-        msg += "'";
-        error(loc, msg);
-        ok = false;
-        break;
-      }
-      members.push_back(ty);
-    }
-    if (!ok)
-      break;
-    for (const std::string &q : {qualifier, fullModulePath}) {
-      ErrorSetInfo &set = ErrorSets[q + names::kQualSep + es.Name];
-      set.St = ErrorSetInfo::State::Done;
-      set.Members = Ctx.canonicalMembers(members);
-    }
-  }
   for (auto &fi : info.ExportedFunctions) {
     if (!hiddenInject && isModuleOwnName(fi.Name))
       continue; // the module's own: a private function or type's constructor
@@ -2011,9 +1956,6 @@ Sema::exportTemplates(ast::TranslationUnit *tu, const std::string &canonical) {
   }
   for (auto *ed : tu->getEnumDecls())
     types.insert(ed->getName());
-  // A named error set is named as a type (`-> int ! FileErrors`).
-  for (auto *es : tu->getErrorSetDecls())
-    types.insert(es->getName());
   for (auto *cd : tu->getGenericClassDecls()) {
     generics.insert(cd->getName());
     callees.insert(cd->getName());
@@ -2184,8 +2126,7 @@ Sema::decodeTemplates(std::span<const uint8_t> bytes,
     return Status::error("TMPL: the bodies do not read: " + err.str());
   if (!tu->getImports().empty() || !tu->getClassDecls().empty() ||
       !tu->getFuncDecls().empty() || !tu->getEnumDecls().empty() ||
-      !tu->getTraitDecls().empty() || !tu->getStructDecls().empty() ||
-      !tu->getErrorSetDecls().empty())
+      !tu->getTraitDecls().empty() || !tu->getStructDecls().empty())
     return Status::error("TMPL: the bodies hold more than templates");
   auto mt = std::make_shared<ModuleTemplates>();
   mt->Module = canonical;

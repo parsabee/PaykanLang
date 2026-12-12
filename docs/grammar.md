@@ -66,14 +66,11 @@ final  raise  try  and  or  not
 `for` loop variable, and the discard statement `_ = e;`); `_x` is an
 identifier.  `raise` and `try` ([Errors](language/20-errors.md))
 are reserved because each starts a statement where an identifier can also
-start one (`raise(x);`, `try(x);` would be calls).  `errors` is not a
-keyword: it is a word of the top level only, an `errorsDecl` (§4) where an
-identifier `errors` is followed by an identifier and `=`, and an ordinary
-name everywhere else (a variable, a module path's part).  Nor is `is`: it is
-a word of two places only, a type declaration's header, a `traitList` (§4)
-between a class's, struct's or enum's name, type parameters and superclass
-and its `{` (or a class's `;`), and a `typeParam` after its name, where it
-starts the parameter's bounds (`<T is Showable & Eq>`); it is an ordinary
+start one (`raise(x);`, `try(x);` would be calls).  `is` is not a keyword:
+it is a word of two places only, a type declaration's header, a
+`traitList` (§4) between a class's, struct's or enum's name, type
+parameters and superclass and its `{` (or a class's `;`), and a
+`typeParam` after its name, where it starts the parameter's bounds (`<T is Showable & Eq>`); it is an ordinary
 name everywhere else (`fn is()`, `let is = 1`).  Nor is `extn`: it is a
 word of a class's header only, after its name and type parameters, where it
 names the superclass (`class Dog extn Animal`), and an ordinary name
@@ -182,13 +179,12 @@ one tuple-index token (`\.[0-9]+`, longest match at the dot).
 translationUnit ::= topLevelDecl*
 topLevelDecl    ::= importDecl | classDecl | structDecl | funcDecl
                   | nativeFuncDecl | enumDecl | traitDecl | implDecl
-                  | errorsDecl
 ```
 
 Declarations may appear in any order. The AST keeps them in lists by kind
-(imports, enums, structs, classes, functions, traits, `impl` blocks, named
-error sets), each in source order, with generic structs, generic classes and
-generic functions in three further lists.
+(imports, enums, structs, classes, functions, traits, `impl` blocks), each in
+source order, with generic structs, generic classes and generic functions in
+three further lists.
 
 ## 3. Imports
 
@@ -423,28 +419,6 @@ borrow carries no qualifier; a 'view' takes every form of the object
 (read-only through it) and an 'inout' a 'mutable' or 'shared mutable' one; write it without 'mutable'`; `the result of 'f' is 'view shared':
 ...`, `local 'x' is 'inout shared mutable': ...`).
 
-An `errors` declaration names an error set
-([Errors](language/20-errors.md)):
-
-```
-errorsDecl  ::= "errors" IDENT "=" errorType ( "|" errorType )* ";"
-```
-
-- It is recognised at the top level only, as an identifier `errors`
-  followed by an identifier and `=` (§1); the recovery from a syntax error
-  before it stops there as at a keyword that starts a declaration (§9).
-- It builds an `ErrorSetDecl` (its name and its members as written), kept
-  in the translation unit's list of named sets.  It has no type
-  parameters.  A member is an error type's name (`errorType`, §5), or the
-  name of another set, which Sema expands; one member is allowed.
-- A reference to the set (`T ! FileErrors`, `io::FileErrors`) is an
-  ordinary `ClassType` stub, which Sema resolves: the parser needs no
-  lookup.
-- The members are a level of nesting (§9).  The errors in a member are a
-  result's (§5): `errors X = A || B;` is `an error set separates its types
-  with '|': 'A | B'`; with nothing after the `=`, `unexpected ';'; expected
-  an error type after '='`.
-
 ## 5. Types
 
 ```
@@ -509,9 +483,8 @@ as are the types a qualifier and `atomic` cover.
   function is `((A) -> B) ! E`.
 - A set's members are names, qualified or with type arguments: no
   qualifier, suffix, tuple, function type or `void` is one.  `|` separates
-  members only after a type's `!` (and in an `errors` declaration, §4);
-  everywhere else it is the bitwise or.  A bare `A | B` is never a written
-  type: a set of several members is named by an `errors` declaration.
+  members only after a type's `!`; everywhere else it is the bitwise or.  A
+  bare `A | B` is never a written type.
 - `! E` is the only spelling of a result without a value, and may start
   any annotation: a parameter, a local, a field, a function type's result
   (`() -> ! E`), a type argument (`Box<! E>`).  `void ! E` is a syntax
@@ -1088,9 +1061,9 @@ column, as `--dump-ast` prints them. Rules that every frontend follows:
   an empty file gives `<1:1-1:1>`.
 - A `FallibleType` spans its success type's first token (its `!` for `!
   E`) to the end of its last member; parentheses around it are not part of
-  it.  A `RaiseStmt` spans `raise` to its `;`, a `TryExpr` `try` to the end
-  of its operand, and an `ErrorSetDecl` `errors` to its `;`.  A wildcard
-  arm with a binding (`e: _ { }`) spans the binding to its block's `}`.
+  it.  A `RaiseStmt` spans `raise` to its `;`, and a `TryExpr` `try` to the
+  end of its operand.  A wildcard arm with a binding (`e: _ { }`) spans the
+  binding to its block's `}`.
 - Builtin and bootstrap types resolved at parse time (`int`, `Str`, ...)
   carry no location; `ClassType` stubs, `ArrayType` (`T[]`),
   `FixedArrayType` (`T[n]`), `OptionalType`, `TupleType`, `GenericType`,
@@ -1118,7 +1091,7 @@ statement boundary (`;`, or the `}` of the enclosing block, matching braces
 on the way), at the next class, struct, `impl` or trait member (`fn`,
 `view fn`, `static`, `;`, `}`) and at the next top-level declaration
 (`import`, `class`, `struct`, `enum`, `trait`, `impl` followed by a name or
-`!`, `fn`, `view fn`, `native`, `errors X =`; an `async fn` at its `fn`), so
+`!`, `fn`, `view fn`, `native`; an `async fn` at its `fn`), so
 one file can report several independent errors.  A `lock` statement and a
 `parallel for` recover as the other statements do. Past the nesting limit it skips the
 block, the brackets or the parentheses one level too deep whole, through
@@ -1146,9 +1119,8 @@ parameters and its result, and a lambda's result type; each type
 suffix (`[]`, `[N]`, `?`), around the levels of the type it wraps, so that
 `B<int>[][]` is three levels deep, as its AST is; a result's `!`, around
 the levels of its success type, and its members, one level in (`B<int> !
-B<int>` is two deep); and an `errors` declaration's members. The AST interchange
-reader counts the same levels in the AST it reads, which has no
-parentheses: there an operand that needs them where it stands (`a + (b +
+B<int>` is two deep). The AST interchange reader counts the same levels in
+the AST it reads, which has no parentheses: there an operand that needs them where it stands (`a + (b +
 c)`, `(a == b) == c`, `(a << b) << c`, `-(a + b)`, `(a + b).m()`, `(if c
 then a else b) + d`) is the level its parenthesis is
 ([`plugins/ast-format.md`](plugins/ast-format.md) section 3).
@@ -1271,6 +1243,5 @@ specification does not. Every frontend must reject them (the
   B`; a result whose value is a result is `(int ! A) ! B`), a suffix after
   the set (`int ! E?`, `int ! E[3]`), `void ! E`, a member that is not a
   name (`int ! shared E`, `int ! (A, B)`, `int ! void`), a bare `A | B` as
-  a type, `raise` without an error or as an expression, an `errors`
-  declaration inside a function, and the arm forms `_: T { }` and `e: view
-  _ { }`.
+  a type, `raise` without an error or as an expression, and the arm forms
+  `_: T { }` and `e: view _ { }`.

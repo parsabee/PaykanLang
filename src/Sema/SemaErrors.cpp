@@ -5,8 +5,7 @@
 //
 // A result `T ! E` is a value of the success type `T` or of one of the
 // error types of its set `E`; `! E` has no value on success.  An error set
-// is canonical (ASTContext::canonicalMembers): its members expanded from the
-// named sets (`errors FileErrors = NotFound | Denied;`), sorted by their
+// is canonical (ASTContext::canonicalMembers): its members sorted by their
 // spelling and without duplicates, so `A | B` and `B | A` are one type.  An
 // error is a class or a struct that implements the builtin trait `Raisable`
 // (`view fn message() -> Str`), and no two members of a set are related by
@@ -164,140 +163,30 @@ bool Sema::resultAssignable(ast::Type *dst, ast::Type *src) const {
   return false;
 }
 
-// -- Named sets
-
-bool Sema::declareErrorSets(ast::TranslationUnit *tu) {
-  bool ok = true;
-  for (ast::ErrorSetDecl *es : tu->getErrorSetDecls()) {
-    if (!checkDeclNameAvailable(es->getName(), es->getLocation(),
-                                DeclKind::ErrorSet)) {
-      ok = false;
-      continue;
-    }
-    ErrorSets[es->getName()].Decl = es;
-  }
-  return ok;
-}
-
-const Sema::ErrorSetInfo *Sema::resolveErrorSet(const std::string &name) {
-  auto it = ErrorSets.find(name);
-  if (it == ErrorSets.end())
-    return nullptr;
-  ErrorSetInfo &info = it->second;
-  switch (info.St) {
-  case ErrorSetInfo::State::Done:
-    return &info;
-  case ErrorSetInfo::State::Failed:
-    ++SuppressedFollowOns;
-    return &info;
-  case ErrorSetInfo::State::InProgress:
-    error(info.Decl->getLocation(), "error set '" + name + "' names itself");
-    info.St = ErrorSetInfo::State::Failed;
-    return &info;
-  case ErrorSetInfo::State::Pending:
-    break;
-  }
-  info.St = ErrorSetInfo::State::InProgress;
-  const std::string setText = "error set '" + name + "'";
-  TypeContext what(setText);
-  what.setBlockTrait(); // no type parameter can stand there
-  std::vector<ast::Type *> members;
-  const bool ok = resolveErrorMembers(info.Decl->getMembers(), setText,
-                                      /*named=*/true, info.Decl->getLocation(),
-                                      what, members);
-  // (A cycle reported above failed it on the way.)
-  if (info.St == ErrorSetInfo::State::Failed)
-    return &info;
-  if (!ok) {
-    info.St = ErrorSetInfo::State::Failed;
-    return &info;
-  }
-  if (!checkUnrelatedMembers(members, setText, nullptr,
-                             info.Decl->getLocation())) {
-    info.St = ErrorSetInfo::State::Failed;
-    return &info;
-  }
-  info.Members = std::move(members);
-  info.St = ErrorSetInfo::State::Done;
-  return &info;
-}
-
-bool Sema::resolveErrorSets(ast::TranslationUnit *tu) {
-  bool ok = true;
-  for (ast::ErrorSetDecl *es : tu->getErrorSetDecls()) {
-    auto it = ErrorSets.find(es->getName());
-    if (it == ErrorSets.end() || it->second.Decl != es)
-      continue; // its name was refused
-    const ErrorSetInfo *info = resolveErrorSet(es->getName());
-    if (!info || info->St != ErrorSetInfo::State::Done) {
-      ok = false;
-      continue;
-    }
-    // A public set is a public surface: an importer names its members.
-    if (isModuleOwnName(es->getName()))
-      continue;
-    for (ast::Type *m : info->Members)
-      if (std::string priv = privateTypeIn(m); !priv.empty()) {
-        error(es->getLocation(), "error set '" + es->getName() +
-                                     "' is public but names the private "
-                                     "type '" +
-                                     priv +
-                                     "'; make the error set private or the "
-                                     "type public");
-        ReportedPrivateMembers.insert(priv);
-        ok = false;
-        break;
-      }
-  }
-  return ok;
-}
-
 bool Sema::resolveErrorMembers(const std::vector<ast::Type *> &written,
-                               const std::string &setText, bool named,
+                               const std::string &setText,
                                ast::SourceLocation loc,
                                const TypeContext &context,
                                std::vector<ast::Type *> &out) {
   bool ok = true;
+  // The members as written, each once.
   std::vector<ast::Type *> all;
-  // The members as written, each once: a type, or a named set by name.
-  std::vector<const void *> direct;
-  auto once = [&](const void *key, const std::string &shown,
-                  ast::SourceLocation at) {
-    if (std::find(direct.begin(), direct.end(), key) != direct.end()) {
-      error(at, "'" + shown + "' is named twice in " + setText);
-      ok = false;
-      return false;
-    }
-    direct.push_back(key);
-    return true;
-  };
   for (ast::Type *w : written) {
     const ast::SourceLocation at =
         w->getLocation().isValid() ? w->getLocation() : loc;
-    if (auto *ct = ast::dyn_cast<ast::ClassType>(w);
-        ct && isErrorSetName(ct->getName()) &&
-        !Ctx.lookupClassType(ct->getName())) {
-      const ErrorSetInfo *info = resolveErrorSet(ct->getName());
-      if (!info || info->St != ErrorSetInfo::State::Done) {
-        ok = false;
-        continue;
-      }
-      if (once(info, ct->getName(), at))
-        all.insert(all.end(), info->Members.begin(), info->Members.end());
-      continue;
-    }
     ast::Type *m = resolveType(w, at, context);
     (void)takeQualifier(); // a member takes none (the parser's rule)
     if (!m) {
       ok = false;
       continue;
     }
-    // (A named set of one member resolves to the member: named twice when
-    // the member is too.)
-    if (!once(m, typeName(m), at))
+    if (std::find(all.begin(), all.end(), m) != all.end()) {
+      error(at, "'" + typeName(m) + "' is named twice in " + setText);
+      ok = false;
       continue;
+    }
     all.push_back(m);
-    PendingRaisable p{m, setText, named, at};
+    PendingRaisable p{m, setText, at};
     if (RaisablesKnown) {
       if (!checkMemberRaisable(p))
         ok = false;
@@ -325,18 +214,14 @@ bool Sema::checkUnrelatedMembers(const std::vector<ast::Type *> &members,
         continue;
       std::vector<ast::Type *> rest = members;
       std::erase(rest, sub);
-      const std::string carrier =
-          success ? typeName(Ctx.getFallibleType(success, rest))
-                  : typeName(Ctx.getErrorSetType(rest));
       std::string msg =
           "'" + typeName(sub) + "' and '" + typeName(base) + "' are both in ";
       msg += setText;
       msg += ", and '" + typeName(sub) + "' is a subclass of '" +
              typeName(base) + "': '";
-      msg += carrier;
-      // On a result, the arm that tests it is marked: `! Sub`.
-      msg += "' carries it, and a '" + std::string(success ? "! " : "") +
-             typeName(sub) + "' arm matches it";
+      msg += typeName(Ctx.getFallibleType(success, rest));
+      // The arm that tests it is marked: `! Sub`.
+      msg += "' carries it, and a '! " + typeName(sub) + "' arm matches it";
       error(loc, msg);
       return false;
     }
@@ -363,8 +248,7 @@ ast::Type *Sema::resolveFallibleAnnotation(ast::FallibleType *ft,
   what.setBlockTrait(); // no type parameter can stand there
   what.setFunction(context.function());
   std::vector<ast::Type *> members;
-  if (!resolveErrorMembers(ft->getErrorTypes(), setText, /*named=*/false, at,
-                           what, members))
+  if (!resolveErrorMembers(ft->getErrorTypes(), setText, at, what, members))
     return nullptr;
   ast::Type *success = ft->getSuccessType();
   if (auto *bt = ast::dyn_cast<ast::BuiltinType>(success);
@@ -1482,19 +1366,6 @@ bool Sema::resultMethodCall(ast::MethodCallExpr *node, ast::Type *recvTy,
     return true;
   }
   return false;
-}
-
-bool Sema::reportSetCall(const ast::CallExpr *node) {
-  const std::string &callee = node->getCalleeName();
-  if (!isErrorSetName(callee))
-    return false;
-  const ErrorSetInfo *info = resolveErrorSet(callee);
-  std::string msg = "'" + callee + "' is an error set";
-  if (info && info->St == ErrorSetInfo::State::Done)
-    msg += "; make one of its errors: '" + typeName(info->Members.front()) +
-           "(...)'";
-  error(node->getLocation(), msg);
-  return true;
 }
 
 ast::Type *Sema::resolveResultAnnotation(ast::Type *ty, ast::SourceLocation loc,
@@ -2742,8 +2613,9 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
   // The strict subclasses an arm above tests for exactly.
   std::vector<ast::Type *> exactTaken;
   // What the type @p t of an arm is of the subject's errors, as a '!' arm
-  // reads it: one of them, a named set of them, or a strict subclass of a
-  // class one (`is an error`); empty where it is none of these.
+  // reads it: one of them, a set of them (a type parameter that stands for
+  // a set value), or a strict subclass of a class one (`is an error`); empty
+  // where it is none of these.
   auto errorArmNames = [&](ast::Type *t) -> std::string {
     if (ast::isa<ast::FallibleType>(t))
       return "";
@@ -2874,8 +2746,8 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
       };
       // A type a marked arm reads as errors of the subject though it is the
       // value's type too: a strict subclass of a class error (`! s: Sub` on
-      // a `Sub ! Base`, tested exactly), or a set of its errors (`! e: AB`
-      // on an `AB ! A | B`).  Never a result (`! x: Str ! B`).
+      // a `Sub ! Base`, tested exactly), or a set of its errors (`! e: T` on
+      // a `T ! A | B`, `T` an `A | B`).  Never a result (`! x: Str ! B`).
       auto namesErrors = [&](ast::Type *t) {
         return !ast::isa<ast::FallibleType>(t) &&
                unfitMembers(errorsOf(t), members).empty();
@@ -2885,7 +2757,7 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
       // without its mark.  So is one naming the value's type after the
       // value was taken, where it names errors left too: an error of the
       // value's type, a strict subclass of one no arm above tests, or a
-      // set of errors some of which are left (`w: AB` on an `AB ! A | B`).
+      // set of errors some of which are left (`w: T` on a `T ! A | B`).
       // Either is read as marked, so the arm counts for the errors it
       // names, and reported once.  On a set value, which has no value,
       // every arm names an error unmarked.
@@ -2949,8 +2821,8 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
                    return std::find(members.begin(), members.end(), n) !=
                           members.end();
                  })) {
-        // One member, or a named set of members: the arm takes those the
-        // arms above left.
+        // One member, or a set of members (a type parameter's set value):
+        // the arm takes those the arms above left.
         std::vector<ast::Type *> taken;
         for (ast::Type *n : named)
           if (std::find(left.begin(), left.end(), n) != left.end())

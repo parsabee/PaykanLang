@@ -97,8 +97,7 @@ is otherwise a name too.
 
 | Node | Meaning |
 |---|---|
-| `(unit LOC DECL...)` | the file. Each `DECL` is an `import`, `enum`, `struct`, `class`, `fn`, `trait`, `impl` or `errors`, in any order |
-| `(errors LOC NAME TYPE TYPE...)` | `errors FileErrors = NotFound \| Denied;`, a named error set ([Errors](../language/20-errors.md)): the name, then the members, at least one, each a `named-type` or a `generic-type` (never `void`); a member may name another set (new in 0.4.0) |
+| `(unit LOC DECL...)` | the file. Each `DECL` is an `import`, `enum`, `struct`, `class`, `fn`, `trait` or `impl`, in any order |
 | `(import LOC SYSTEM BASE MODULE...)` | `import`. `SYSTEM` is `true` for `import ::name`, else `false`; `BASE` is the path before the last segment (`"a::b"` for `import a::b::m`, `""` for none); at least one `MODULE` |
 | `(module NAME ALIAS)` | one imported module; `ALIAS` is a string, `""` for none (`import m as x` has `(module "m" "x")`; `import a::{m, n}` has two) |
 | `(enum LOC NAME (type-params NAME...)? IS? VARIANT...)` | `enum E { A, B }`: the name, then the variants, at least one. A generic enum's type parameters follow its name, at least one (`enum M<T>` is `(enum "M" (type-params "T") ...)`); an enum that is not generic has no `type-params`. `IS` is its `is` list, before the variants (below). A variant without fields is its `NAME`; one with fields is `(variant NAME VAR...)`, each field a `var` with a type and no initialiser (`B(x: int)` is `(variant "B" (var "x" (named-type "int") _))`) |
@@ -206,10 +205,9 @@ a `ternary`'s fields, the arguments of a call, the elements of an `array`
 or a `tuple`, a `subscript`'s index, a `lambda`'s result type, a type's
 arguments, elements, parameters and result, the type an `array-type`,
 `fixed-array-type` or `optional-type` wraps, a `fallible-type`'s success
-type and its members, and an `errors` declaration's members are each a level
-in. The operand of a `try` is a level in, as a `unary`'s is. The AST
-has no parentheses, but an operand the grammar writes in them is a level
-too, as its parenthesis is: a `ternary` as an operand, a `binary` as the
+type and its members are each a level in. The operand of a `try` is a level
+in, as a `unary`'s is. The AST has no parentheses, but an operand the
+grammar writes in them is a level too, as its parenthesis is: a `ternary` as an operand, a `binary` as the
 right operand of one of the same or a higher precedence or the left
 operand of one of a higher precedence, a comparison as an operand of a
 comparison, a shift (`shl`, `shr`) as an operand of a shift, a `binary` as
@@ -228,9 +226,8 @@ function that is neither a class's method nor a trait's, `(native ...)` on
 a method, `(qual static)` outside an `impl` block, a `decl` without an
 initialiser that is not `weak`, a `value-arm` whose pattern is not a
 literal, an `enum` without a variant, a `match` without an arm, a binding on
-a `value-arm`, a `fallible-type` or an `errors` without a member or with one
-that is not a name or is `void`, a `fallible-type` whose success is a
-qualifier alone, a `qualified-type` or an `atomic-type` over a
+a `value-arm`, a `fallible-type` without a member or with one that is not
+a name or is `void`, a `fallible-type` whose success is a qualifier alone, a `qualified-type` or an `atomic-type` over a
 `fallible-type` (the qualifier covers the success), a `lock` whose binding is not a `view`
 or `inout` without an initialiser, a `qualified-type` whose qualifier is
 not one of its five spellings or whose type is a `qualified-type` (`a type
@@ -239,8 +236,7 @@ where it stands: `"a b"`, a keyword, or a qualified `"io::x"` as a
 variable's name). A module's templates in a `.pkm` (its TMPL section,
 [`../design/pkm.md`](../design/pkm.md)) are read with the compiler's own
 canonical names (`$::io::_print`), which a frontend's AST cannot name, and
-hold templates only: an `errors` declaration there is refused as any other
-declaration that is not a template is. A `type-arm` there ends with
+hold templates only. A `type-arm` there ends with
 `(spelled STR)`, the arm's type as the module's source writes it, for the
 advice of an importer's instance; a frontend's text never has it.
 Everything else (unknown names, types that don't match, ...) is Sema's job,

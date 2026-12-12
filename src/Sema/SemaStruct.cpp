@@ -71,31 +71,20 @@ namespace {
 /// a struct named outright, as an element of a tuple or a fixed-size array,
 /// as the value of an optional (`P?` holds its P in place; a slice, a class
 /// and a type argument hold nothing in place), or as a result's success or
-/// error (`int ! P`, and a named set's members, @p setMembers).  An enum
-/// holds the structs of its variants' fields (@p enumPayloads).  @p ty is a
-/// parser annotation: a struct, an enum or a named set is a ClassType stub.
-/// @p seenSets: the named sets looked into already, met again through
-/// another set.
-void heldStructNames(
-    const ast::Type *ty, const StringSet &structs,
-    const StringMap<std::vector<std::string>> &enumPayloads,
-    const StringMap<const std::vector<ast::Type *> *> &setMembers,
-    std::vector<std::string> &seenSets, std::vector<std::string> &out) {
+/// error (`int ! P`).  An enum holds the structs of its variants' fields
+/// (@p enumPayloads).  @p ty is a parser annotation: a struct or an enum is
+/// a ClassType stub.
+void heldStructNames(const ast::Type *ty, const StringSet &structs,
+                     const StringMap<std::vector<std::string>> &enumPayloads,
+                     std::vector<std::string> &out) {
   const auto held = [&](const ast::Type *part) {
-    heldStructNames(part, structs, enumPayloads, setMembers, seenSets, out);
+    heldStructNames(part, structs, enumPayloads, out);
   };
   if (const auto *ct = ast::dyn_cast<ast::ClassType>(ty)) {
     if (structs.count(ct->getName()))
       out.push_back(ct->getName());
     if (auto it = enumPayloads.find(ct->getName()); it != enumPayloads.end())
       out.insert(out.end(), it->second.begin(), it->second.end());
-    if (auto it = setMembers.find(ct->getName());
-        it != setMembers.end() && std::find(seenSets.begin(), seenSets.end(),
-                                            ct->getName()) == seenSets.end()) {
-      seenSets.push_back(ct->getName());
-      for (const ast::Type *m : *it->second)
-        held(m);
-    }
   } else if (const auto *st = ast::dyn_cast<ast::StructType>(ty)) {
     out.push_back(st->getName());
   } else if (const auto *tt = ast::dyn_cast<ast::TupleType>(ty)) {
@@ -137,12 +126,6 @@ bool Sema::populateStructs() {
   // first, so its size is known when the holder's is computed.  A struct
   // that holds itself, through other structs or not, has no size: it is
   // reported once, where the cycle closes, and left without fields.
-  // A named set's members as written (resolveErrorSets resolves them
-  // later): a value of the set holds its struct members in place.
-  StringMap<const std::vector<ast::Type *> *> setMembers;
-  for (const auto &[setName, info] : ErrorSets)
-    if (info.Decl)
-      setMembers[setName] = &info.Decl->getMembers();
   StringMap<uint8_t> color; // 0 = white, 1 = in progress, 2 = done
   std::vector<std::string> path;
   StringSet reported;
@@ -196,9 +179,7 @@ bool Sema::populateStructs() {
     path.push_back(name);
     for (auto *field : sd->getFields()) {
       std::vector<std::string> held;
-      std::vector<std::string> seenSets;
-      heldStructNames(field->getType(), names, EnumPayloadStructs, setMembers,
-                      seenSets, held);
+      heldStructNames(field->getType(), names, EnumPayloadStructs, held);
       for (const std::string &h : held)
         if (auto it = byName.find(h); it != byName.end())
           visit(it->second);

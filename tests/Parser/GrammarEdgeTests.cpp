@@ -306,7 +306,7 @@ TEST(GrammarEdge, NestingLimitIsTheSameOnEveryFrontend) {
   expectLimit("complements",
               [](int n) { return inMain("x = " + repeat("~", n) + "a;"); });
   // `try` is a prefix operator; a result is a level over its success and
-  // over its members, and an `errors` declaration's members are a level in.
+  // over its members.
   expectLimit("try prefixes",
               [](int n) { return inMain("x = " + repeat("try ", n) + "a;"); });
   expectLimit("error set members", [](int n) {
@@ -316,10 +316,6 @@ TEST(GrammarEdge, NestingLimitIsTheSameOnEveryFrontend) {
   expectLimit("results of type applications", [](int n) {
     return inMain("x: " + repeat("B<", n - 1) + "int" + repeat(">", n - 1) +
                   " ! A = 1;");
-  });
-  expectLimit("error set declarations", [](int n) {
-    return "errors X = " + repeat("B<", n) + "int" + repeat(">", n) + ";\n" +
-           inMain("");
   });
   // A shift as a shift's operand is in parentheses, a level, as a
   // comparison of a comparison is (neither chains).
@@ -749,11 +745,6 @@ TEST(GrammarEdge, ErrorSetFormsOfOtherLanguagesAreRejected) {
   EXPECT_FALSE(parse("fn f() { raise; }").Ok);
   EXPECT_FALSE(parse("fn f() { x = raise e; }").Ok);
   EXPECT_FALSE(parse("fn f() { g = fn() -> ! E => raise e; }").Ok);
-  // `errors` declares a set at the top level only, of names.
-  EXPECT_FALSE(parse("fn f() { errors X = A; }").Ok);
-  EXPECT_FALSE(parse("errors X = A ! B;").Ok);
-  EXPECT_FALSE(parse("errors X;").Ok);
-  EXPECT_FALSE(parse("errors <T> X = A;").Ok);
   // The forms that are written so parse.
   EXPECT_TRUE(parse("fn f(x: int ! A | B, y: ! A, z: (int ! A)?) -> int? ! "
                     "A { match g() { e: _ { } } }")

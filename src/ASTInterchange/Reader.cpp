@@ -718,12 +718,11 @@ private:
     std::vector<ImplDecl *> impls;
     std::vector<TraitDecl *> traits;
     std::vector<StructDecl *> structs, genericStructs;
-    std::vector<ErrorSetDecl *> errorSets;
     for (const SExpr *d : f.rest()) {
       if (d->K != SExpr::List) {
         fail(*d, "expected a declaration: (import ...), (enum ...), "
-                 "(class ...), (struct ...), (fn ...), (trait ...), "
-                 "(impl ...) or (errors ...)");
+                 "(class ...), (struct ...), (fn ...), (trait ...) or "
+                 "(impl ...)");
         return nullptr;
       }
       if (d->Text == "import") {
@@ -747,13 +746,10 @@ private:
       } else if (d->Text == "trait") {
         if (auto *t = traitDecl(*d))
           traits.push_back(t);
-      } else if (d->Text == "errors") {
-        if (auto *es = errorsDecl(*d))
-          errorSets.push_back(es);
       } else {
         fail(*d, "(" + d->Text +
                      " ...) is not a top-level declaration (import, enum, "
-                     "class, struct, fn, trait, impl, errors)");
+                     "class, struct, fn, trait, impl)");
       }
       if (failed())
         return nullptr;
@@ -762,21 +758,7 @@ private:
         loc, std::move(imports), std::move(classes), std::move(funcs),
         std::move(enums), std::move(genericClasses), std::move(genericFuncs),
         std::move(impls), std::move(traits), std::move(structs),
-        std::move(genericStructs), std::move(genericEnums),
-        std::move(errorSets));
-  }
-
-  /// `(errors LOC NAME TYPE TYPE...)`: `errors X = A | B;`.
-  ErrorSetDecl *errorsDecl(const SExpr &e) {
-    Fields f(*this, e);
-    SourceLocation loc = f.location();
-    const std::string *name = f.name("the error set's name");
-    if (!name)
-      return nullptr;
-    std::vector<Type *> members;
-    if (!errorMembers(f, e, members))
-      return nullptr;
-    return Ctx.make<ErrorSetDecl>(loc, *name, std::move(members));
+        std::move(genericStructs), std::move(genericEnums));
   }
 
   /// The members of an error set, the remaining fields of @p f, one level

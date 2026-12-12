@@ -37,8 +37,8 @@ samples/concurrency/README.md.
   list. The standard library, the samples and the documentation now use the lists, and the
   messages that told how to make a class Cloneable or a type Raisable advise its list
   instead of an empty block (`class 'Node' is not Cloneable: declare it 'class Node is
-  Cloneable' to derive its 'clone', or write one`; `'Q' in error set 'E' does not
-  implement trait 'Raisable': add 'Raisable' to Q's 'is' list`).
+  Cloneable' to derive its 'clone', or write one`; `'Q' in 'int ! Q' does not implement
+  trait 'Raisable': add 'Raisable' to Q's 'is' list`).
 - The discard statement (docs/language/02-basics.md, "Discarding a value"): `_ = e;`, and
   `let _ = e;`, evaluates `e` and drops its value, as the expression statement `e;` does,
   with the same checks. What `e` makes is let go of at the statement, a variable named alone
@@ -58,8 +58,7 @@ samples/concurrency/README.md.
   that makes no value. `raise e;` leaves the function with an error, as a `return` does;
   `try f()`, a prefix operator like `await`, gives the success of the call it covers or
   passes its error up; and a `match` on a result, in the new result mode, names the success
-  type and the error types, with `e: _` binding what the arms above leave. `errors
-  ConfigErrors = Missing | BadNumber;` names a set at a module's top level. The compiler
+  type and the error types, with `e: _` binding what the arms above leave. The compiler
   checks four rules: every error that can leave a function is in its declared set (`'B' from
   'fab' is not handled, and 'g' does not return it ('-> int ! A'): handle it with 'match', or
   declare it ('-> int ! A | B')`), with the places that cannot fail (`main`, `__init__`,
@@ -91,33 +90,31 @@ samples/concurrency/README.md.
   `try` first releasing what its statement holds, and every task a function started is
   awaited before them (`task 't' is not awaited before this 'try', which may pass an error
   up: ...`). A result is laid out as a tagged union (docs/pir.md, "Results"), and a
-  module's interface spells its results and records its named sets (`ERRORS`,
-  docs/design/pkm.md). Not yet: enum errors, type parameters in error sets, a fallible
-  `main` and the methods `.or`, `.orElse`, `.isOk` and `.err`. `::io` and `::memory` raise
-  `err::Status` (see Changed). **Breaking**: `raise` and `try` are keywords and no longer
-  identifiers. `errors` stays an identifier: it starts a declaration only at a module's top
-  level, before a name and `=`. The one expression that parses otherwise,
-  `g(a < b, !c > (d))`, is now the generic call `a<b, !c>(d)`, which no valid program wrote
-  (in 0.3 it compared the `bool` `!c` with `>`, which is not defined on `bool`).
+  module's interface spells its results (docs/design/pkm.md). Not yet: enum errors, type
+  parameters in error sets, a fallible `main` and the methods `.or`, `.orElse`, `.isOk`
+  and `.err`. `::io` and `::memory` raise `err::Status` (see Changed). **Breaking**:
+  `raise` and `try` are keywords and no longer identifiers. The one expression that parses
+  otherwise, `g(a < b, !c > (d))`, is now the generic call `a<b, !c>(d)`, which no valid
+  program wrote (in 0.3 it compared the `bool` `!c` with `>`, which is not defined on
+  `bool`).
   In a `match` on a result (docs/language/20-errors.md, "Matching a result: result mode"),
   every arm that takes an error starts with `!`, so an error arm has one spelling:
-  `! e: NotFound { ... }`, `! NotFound { ... }`, `! e: inout NotFound { ... }`,
-  `! e: FileErrors { ... }`; an arm without it always takes the value, and `_` and `e: _`
-  take what the arms above leave. Where one type is both the success
-  and an error, as in the `err::Status ! err::Status` that `copy` on a
-  `mem::Buffer<err::Status>` returns, the unmarked arm takes the value and the `!` arm the
-  error, and the two are counted apart for exhaustiveness (`the 'match' on 'A ! A' does not
-  handle the error 'A': add a '! A' arm, or an 'e: _' or '_' arm`; a second unmarked arm is
-  `unreachable arm: the 'A' arm above takes the value of 'A ! A': write '! e: A' for the
-  error`). On a `Sub ! Base`, `! s: Sub` is the exact test of the error's class (a `Sub`
-  raised goes in as a `Base`), and on an `AB ! A | B`, `! e: AB` takes the set's errors.
+  `! e: NotFound { ... }`, `! NotFound { ... }`, `! e: inout NotFound { ... }`; an arm
+  without it always takes the value, and `_` and `e: _` take what the arms above leave.
+  Where one type is both the success and an error, as in the `err::Status ! err::Status`
+  that `copy` on a `mem::Buffer<err::Status>` returns, the unmarked arm takes the value and
+  the `!` arm the error, and the two are counted apart for exhaustiveness (`the 'match' on
+  'A ! A' does not handle the error 'A': add a '! A' arm, or an 'e: _' or '_' arm`; a
+  second unmarked arm is `unreachable arm: the 'A' arm above takes the value of 'A ! A':
+  write '! e: A' for the error`). On a `Sub ! Base`, `! s: Sub` is the exact test of the
+  error's class (a `Sub` raised goes in as a `Base`).
   An arm's side is written, so a template's arms take the same side in every instance; one
   whose type is an error and not the value in an instance asks for the mark there, the arm
   spelled as the template's module writes it (`write '! x: W<U>'`, `'! e: err::Status'`).
   The mark belongs to a match on a result only, where an arm can take the value or an
-  error: on an error set's value (an `A | B`, an `e: _` that holds errors, a parameter of a
-  named set), as on a single error, every arm names an error and none is marked, so an
-  inner `match e { b: B { ... } _ { ... } }` is the same text whether `e` is a `B` or a
+  error: on an error set's value (an `A | B`, an `e: _` that holds errors), as on a single
+  error, every arm names an error and none is marked, so an inner
+  `match e { b: B { ... } _ { ... } }` is the same text whether `e` is a `B` or a
   `B | C`. An error arm of a result written without its `!` is an error with the fix,
   the arm's binding, mode and type kept (`'NotFound' is an error of 'int ! NotFound', and an
   error arm starts with '!': write '! e: NotFound'`), reported once, the arm counted as the

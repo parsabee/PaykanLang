@@ -30,8 +30,6 @@ public:
     // sorts the declarations into the lists by kind again.
     for (auto *d : tu.getImports())
       importDecl(*d);
-    for (auto *d : tu.getErrorSetDecls())
-      errorsDecl(*d);
     for (auto *d : tu.getGenericEnumDecls())
       enumDecl(*d);
     for (auto *d : tu.getEnumDecls())
@@ -315,15 +313,6 @@ private:
       open("weak");
       close();
     }
-    close();
-  }
-
-  /// `errors X = A | B;`: (errors LOC NAME TYPE TYPE...).
-  void errorsDecl(const ErrorSetDecl &d) {
-    open("errors", &d);
-    str(d.getName());
-    for (const Type *t : d.getMembers())
-      type(t);
     close();
   }
 

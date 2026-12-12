@@ -95,19 +95,14 @@ TEST(Recovery, TopLevelBoundaries) {
   EXPECT_EQ(errorLines(r), (std::vector<size_t>{1, 2, 3, 5}));
 }
 
-// An `errors` declaration (`errors X =`) starts a top-level declaration, as
-// a keyword does: the recovery from the error before it stops there, and
-// the recovery from one inside it goes on to the next declaration.
-TEST(Recovery, ErrorsDeclarationBoundaries) {
-  auto r = parse("garbage tokens here\n"                  // 1
-                 "errors FileErrors = A | B;\n"           // 2: parsed
-                 "fn f( { }\n"                            // 3
-                 "errors Broken = A ||\n"                 // 4
-                 "fn g() -> int ! FileErrors { x = ; }\n" // 5
-                 "errors errors = C;\n"                   // 6: parsed
+// A top-level line `errors X = A | B;` is one error, and the recovery stops
+// at the next declaration.
+TEST(Recovery, ErrorsLineIsOneError) {
+  auto r = parse("errors X = A | B;\n" // 1
+                 "fn f( { }\n"         // 2
                  "fn main() -> int { return 0; }\n");
-  EXPECT_EQ(r.Errors, 4u);
-  EXPECT_EQ(errorLines(r), (std::vector<size_t>{1, 3, 4, 5}));
+  EXPECT_EQ(r.Errors, 2u);
+  EXPECT_EQ(errorLines(r), (std::vector<size_t>{1, 2}));
 }
 
 TEST(Recovery, MatchArmBoundaries) {

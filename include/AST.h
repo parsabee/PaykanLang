@@ -52,7 +52,6 @@ class EnumDecl;
 class ImplDecl;
 class TraitDecl;
 class StructDecl;
-class ErrorSetDecl;
 class StructType;
 class EnumType;
 
@@ -69,7 +68,6 @@ public:
     NK_EnumDecl,
     NK_ImplDecl,
     NK_TraitDecl,
-    NK_ErrorSetDecl, // `errors X = A | B;` (docs/language/20-errors.md)
     NK_StructDecl,
 
     // Statements
@@ -2140,7 +2138,6 @@ private:
   std::vector<StructDecl *> StructDecls;
   std::vector<StructDecl *> GenericStructDecls;
   std::vector<EnumDecl *> GenericEnumDecls;
-  std::vector<ErrorSetDecl *> ErrorSetDecls;
 
 public:
   TranslationUnit(SourceLocation loc, std::vector<ImportDecl *> imports,
@@ -2153,8 +2150,7 @@ public:
                   std::vector<TraitDecl *> traits = {},
                   std::vector<StructDecl *> structs = {},
                   std::vector<StructDecl *> genericStructs = {},
-                  std::vector<EnumDecl *> genericEnums = {},
-                  std::vector<ErrorSetDecl *> errorSets = {})
+                  std::vector<EnumDecl *> genericEnums = {})
       : ASTNode(NK_TranslationUnit, loc), Imports(std::move(imports)),
         ClassDecls(std::move(classes)), FuncDecls(std::move(funcs)),
         EnumDecls(std::move(enums)),
@@ -2162,8 +2158,7 @@ public:
         GenericFuncDecls(std::move(genericFuncs)), ImplDecls(std::move(impls)),
         TraitDecls(std::move(traits)), StructDecls(std::move(structs)),
         GenericStructDecls(std::move(genericStructs)),
-        GenericEnumDecls(std::move(genericEnums)),
-        ErrorSetDecls(std::move(errorSets)) {}
+        GenericEnumDecls(std::move(genericEnums)) {}
 
   const std::vector<ImportDecl *> &getImports() const { return Imports; }
   const std::vector<ClassDecl *> &getClassDecls() const { return ClassDecls; }
@@ -2187,10 +2182,6 @@ public:
   /// instantiation of which Sema makes an enum of its own.
   const std::vector<EnumDecl *> &getGenericEnumDecls() const {
     return GenericEnumDecls;
-  }
-  /// The named error sets (`errors FileErrors = NotFound | Denied;`).
-  const std::vector<ErrorSetDecl *> &getErrorSetDecls() const {
-    return ErrorSetDecls;
   }
   /// Append an instantiated struct (Sema).
   void addStructDecl(StructDecl *sd) { StructDecls.push_back(sd); }
@@ -2385,7 +2376,7 @@ public:
 /// which has no value (its success is the shared `void`).  Either the
 /// success, a value of the success type, or one of the error types.  A parsed
 /// one holds the error types as written, stubs with their locations; the
-/// canonical one holds the canonical set (sorted, expanded, no duplicates).
+/// canonical one holds the canonical set (sorted, flattened, no duplicates).
 /// A success that is itself a result stays one: `(int ! A) ! B` is never
 /// `int ! A | B`.
 class FallibleType : public Type {
@@ -2418,7 +2409,7 @@ public:
 /// A value of one of several error types, `A | B` (docs/language/20-errors.md):
 /// what an `e: _` arm binds when the arms above leave more than one.  Only
 /// Sema makes one, canonical, with at least two members; no program writes
-/// one (a set with several members is named by an `errors` declaration).
+/// one.
 class ErrorSetType : public Type {
   std::vector<Type *> Members;
 
@@ -2661,29 +2652,6 @@ public:
   const std::vector<FuncDecl *> &getMethods() const { return Methods; }
 
   static bool classof(const ASTNode *N) { return N->getKind() == NK_TraitDecl; }
-};
-
-// `errors FileErrors = NotFound | Denied;` (docs/language/20-errors.md): a
-// name for an error set, at the top level only.  A member may name another
-// set, which Sema expands; a reference to the set (`T ! FileErrors`) is an
-// ordinary class type stub that Sema resolves to it.
-class ErrorSetDecl : public Decl {
-  const std::string *Name; // interned
-  std::vector<Type *> Members;
-
-public:
-  ErrorSetDecl(SourceLocation loc, const std::string &internedName,
-               std::vector<Type *> members)
-      : Decl(NK_ErrorSetDecl, loc), Name(&internedName),
-        Members(std::move(members)) {}
-
-  const std::string &getName() const { return *Name; }
-  /// The members as written, at least one.
-  const std::vector<Type *> &getMembers() const { return Members; }
-
-  static bool classof(const ASTNode *N) {
-    return N->getKind() == NK_ErrorSetDecl;
-  }
 };
 
 // -- `is` lists (docs/language/06-traits.md)

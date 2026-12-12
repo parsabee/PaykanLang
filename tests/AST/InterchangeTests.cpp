@@ -288,10 +288,10 @@ TEST(ASTInterchange, RejectsMalformedInput) {
       {"(paykan-ast 1 (block))", "1:15: expected (unit ...)"},
       {"(paykan-ast 1 (unit \"x\"))",
        "1:21: expected a declaration: (import ...), (enum ...), (class ...), "
-       "(struct ...), (fn ...), (trait ...), (impl ...) or (errors ...)"},
+       "(struct ...), (fn ...), (trait ...) or (impl ...)"},
       {"(paykan-ast 1 (unit (var \"x\" _ _)))",
        "1:21: (var ...) is not a top-level declaration (import, enum, class, "
-       "struct, fn, trait, impl, errors)"},
+       "struct, fn, trait, impl)"},
       {"(paykan-ast 1 (unit (import false \"\")))",
        "1:21: (import ...) names no module"},
       {"(paykan-ast 1 (unit (import maybe \"\")))",
@@ -670,8 +670,7 @@ TEST(ASTInterchange, NestingLimitIsTheFrontends) {
                         ")");
        }},
       // Error results (docs/language/20-errors.md): `try` is a prefix
-      // operator; a result is a level over its success and its members,
-      // and an `errors` declaration's members are a level in.
+      // operator; a result is a level over its success and its members.
       {"try prefixes",
        [](int n) { return mainOf("x = " + repeat("try ", n) + "a;"); },
        [](int n) {
@@ -695,14 +694,6 @@ TEST(ASTInterchange, NestingLimitIsTheFrontends) {
          return mainAst("(decl (var \"x\" (fallible-type " +
                         nest("(generic-type \"B\" ", kInt, ")", n - 1) +
                         " (named-type \"A\")) (ident \"y\")))");
-       }},
-      {"error set declarations",
-       [](int n) {
-         return "errors X = " + nest("B<", "int", ">", n) + ";\n" + mainOf("");
-       },
-       [](int n) {
-         return "(paykan-ast 1 (unit (errors \"X\" " +
-                nest("(generic-type \"B\" ", kInt, ")", n) + ")))";
        }},
       {"complements",
        [](int n) { return mainOf("x = " + repeat("~", n) + "a;"); },
@@ -777,11 +768,10 @@ TEST(Interchange, ErrorResultsRoundTrip) {
               ("paykan_interchange_err_" + std::to_string(::getpid()) + ".pkn");
   {
     std::ofstream(path)
-        << "errors FileErrors = NotFound | io::Denied | Wrap<int>;\n"
-           "class NotFound;\n"
+        << "class NotFound;\n"
            "fn f(a: int? ! A, b: (int ! A)?, c: (int ! A) ! B, "
            "d: (int) -> int ! A, e: ((int) -> int) ! A, g: mutable C ! A, "
-           "h: (int ! A, Str)) -> ! FileErrors {\n"
+           "h: (int ! A, Str)) -> ! NotFound | io::Denied | Wrap<int> {\n"
            "  x = try a.m() + 1;\n"
            "  y = try await t;\n"
            "  if x > 0 { raise NotFound(); }\n"
@@ -794,11 +784,11 @@ TEST(Interchange, ErrorResultsRoundTrip) {
   ASSERT_EQ(driver.parseFile(path.string()), 0);
   std::filesystem::remove(path);
   std::string text = write(*driver.getRoot());
-  for (const char *tag : {"(errors @1:1-1:55 \"FileErrors\"", "(fallible-type",
-                          "(raise", "(try", "(wildcard-arm @9:26-9:43 \"e\""})
+  for (const char *tag :
+       {"(fallible-type", "(raise", "(try", "(wildcard-arm @8:26-8:43 \"e\""})
     EXPECT_NE(text.find(tag), std::string::npos) << tag << "\n" << text;
   // `! E`'s success is `void`; a nested result's is a result.
-  EXPECT_NE(text.find("(fallible-type @3:136-3:148\n"
+  EXPECT_NE(text.find("(fallible-type @2:136-2:171\n"
                       "        (named-type \"void\")"),
             std::string::npos)
       << text;
@@ -806,7 +796,6 @@ TEST(Interchange, ErrorResultsRoundTrip) {
   std::string error;
   ast::TranslationUnit *back = read(text, ctx, error);
   ASSERT_NE(back, nullptr) << error;
-  ASSERT_EQ(back->getErrorSetDecls().size(), 1u);
   EXPECT_EQ(dump(back), dump(driver.getRoot()));
   EXPECT_EQ(write(*back), text);
 }
@@ -876,14 +865,6 @@ TEST(Interchange, ErrorResultChecks) {
   }
   ast::ASTContext ctx;
   std::string error;
-  EXPECT_EQ(read("(paykan-ast 1 (unit (errors \"X\")))", ctx, error), nullptr);
-  EXPECT_EQ(error, "1:21: an error set needs at least one error type");
-  EXPECT_EQ(read("(paykan-ast 1 (unit (errors \"a b\" (named-type \"A\"))))",
-                 ctx, error),
-            nullptr);
-  EXPECT_NE(error.find("expected an identifier: the error set's name"),
-            std::string::npos)
-      << error;
   EXPECT_EQ(read("(paykan-ast 1 (unit (fn \"f\" (type-params) (params) _ "
                  "(block (raise)))))",
                  ctx, error),
@@ -905,18 +886,6 @@ TEST(Interchange, ErrorResultChecks) {
                  ctx, error),
             nullptr)
       << error;
-}
-
-// A module's templates (its TMPL section) hold templates only: an `errors`
-// declaration there is refused as the other declarations are.
-TEST(Interchange, TemplatesHoldNoErrorSets) {
-  pkm::Templates t;
-  t.File = "m.pkn";
-  t.Ast = kReal + " (unit (errors \"X\" (named-type \"A\"))))\n";
-  auto decoded = sema::Sema::decodeTemplates(pkm::writeTemplates(t), "m");
-  ASSERT_FALSE(decoded);
-  EXPECT_EQ(decoded.status().message(),
-            "TMPL: the bodies hold more than templates");
 }
 
 // The reader holds the AST to the frontends' chain limit too, counting the

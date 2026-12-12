@@ -78,18 +78,12 @@ void ASTPrinter::visitTranslationUnit(TranslationUnit *node) {
       node->getGenericStructDecls().size() + node->getStructDecls().size() +
       node->getClassDecls().size() + node->getFuncDecls().size() +
       node->getGenericClassDecls().size() + node->getGenericFuncDecls().size() +
-      node->getTraitDecls().size() + listed.size() +
-      node->getErrorSetDecls().size();
+      node->getTraitDecls().size() + listed.size();
   size_t idx = 0;
   for (auto *imp : node->getImports()) {
     ++idx;
     ChildScope cs(*this, idx == total);
     visitImportDecl(imp);
-  }
-  for (auto *es : node->getErrorSetDecls()) {
-    ++idx;
-    ChildScope cs(*this, idx == total);
-    visitErrorSetDecl(es);
   }
   for (auto *en : node->getGenericEnumDecls()) {
     ++idx;
@@ -563,16 +557,6 @@ void ASTPrinter::visitFallibleType(FallibleType *node) {
 void ASTPrinter::visitErrorSetType(ErrorSetType *node) {
   header("ErrorSetType", node);
   OS << " " << node->getMembers().size() << " types\n";
-  for (size_t i = 0; i < node->getMembers().size(); ++i) {
-    ChildScope cs(*this, i + 1 == node->getMembers().size());
-    visit(node->getMembers()[i]);
-  }
-}
-
-void ASTPrinter::visitErrorSetDecl(ErrorSetDecl *node) {
-  header("ErrorSetDecl", node);
-  OS << " '" << node->getName() << "' " << node->getMembers().size()
-     << " types\n";
   for (size_t i = 0; i < node->getMembers().size(); ++i) {
     ChildScope cs(*this, i + 1 == node->getMembers().size());
     visit(node->getMembers()[i]);

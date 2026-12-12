@@ -354,8 +354,8 @@ void Parser::skipToTopLevelBoundary() {
         return;
       break;
     case Tok::Ident:
-      // `errors X =`: an `errors` declaration; `impl X`: a block.
-      if (depth == 0 && (atErrorsDecl() || atWordImpl(true)))
+      // `impl X`: a block.
+      if (depth == 0 && atWordImpl(true))
         return;
       break;
     case Tok::LBrace:
@@ -541,7 +541,6 @@ TranslationUnit *Parser::parseTranslationUnit() {
   std::vector<ImplDecl *> impls;
   std::vector<TraitDecl *> traits;
   std::vector<StructDecl *> structs, genericStructs;
-  std::vector<ErrorSetDecl *> errorSets;
   // The unit's location starts at 1:1 and ends with its last declaration;
   // an empty unit is <1:1-1:1>.
   SourceLocation loc(1, 1, 1, 1);
@@ -638,16 +637,8 @@ TranslationUnit *Parser::parseTranslationUnit() {
           ok = false;
         break;
       }
-      // `errors X = A | B;`: `errors` is a word of the top level only.
-      if (atErrorsDecl()) {
-        if (auto *d = parseErrorsDecl())
-          errorSets.push_back(d);
-        else
-          ok = false;
-        break;
-      }
       errorAtCurrent("expected 'import', 'class', 'struct', 'enum', 'trait', "
-                     "'impl', 'fn', 'native' or 'errors' at top level");
+                     "'impl', 'fn' or 'native' at top level");
       ok = false;
       break;
     }
@@ -664,31 +655,7 @@ TranslationUnit *Parser::parseTranslationUnit() {
       loc, std::move(imports), std::move(classes), std::move(funcs),
       std::move(enums), std::move(genericClasses), std::move(genericFuncs),
       std::move(impls), std::move(traits), std::move(structs),
-      std::move(genericStructs), std::move(genericEnums), std::move(errorSets));
-}
-
-// -- Error sets
-//
-// errorsDecl ::= "errors" IDENT "=" errorType ( "|" errorType )* ";"
-
-bool Parser::atErrorsDecl() {
-  return at(Tok::Ident) && cur().Text == "errors" && kind(1) == Tok::Ident &&
-         kind(2) == Tok::Assign;
-}
-
-ErrorSetDecl *Parser::parseErrorsDecl() {
-  SourceLocation start = consume().Loc; // "errors"
-  const std::string &name = intern(consume().Text);
-  consume(); // '='
-  // The members are a level in, as a result's are.
-  if (!enterNesting())
-    return nullptr;
-  std::vector<Type *> members;
-  const bool ok = parseErrorMembers(members, "'='");
-  leaveNesting();
-  if (!ok || !expect(Tok::Semi, "after the error set"))
-    return nullptr;
-  return Ctx.make<ErrorSetDecl>(span(start), name, std::move(members));
+      std::move(genericStructs), std::move(genericEnums));
 }
 
 // -- Imports
@@ -1084,11 +1051,11 @@ ClassDecl *Parser::parseClassDecl() {
 
 // traitList ::= "is" typeAnnotation ( "&" typeAnnotation )*
 //
-// `is` is a word of two places only, as `errors` is of the top level: a
-// type declaration's header, between its name, type parameters and
-// superclass and its `{` (or a class's `;`), where it starts the list of
-// the traits the type declares, and a type parameter after its name, where
-// it starts the parameter's bounds.  It is an identifier everywhere else.
+// `is` is a word of two places only: a type declaration's header, between
+// its name, type parameters and superclass and its `{` (or a class's `;`),
+// where it starts the list of the traits the type declares, and a type
+// parameter after its name, where it starts the parameter's bounds.  It is
+// an identifier everywhere else.
 bool Parser::atWordIs() { return at(Tok::Ident) && cur().Text == "is"; }
 
 bool Parser::atWordExtends() { return at(Tok::Ident) && cur().Text == "extn"; }
@@ -3124,7 +3091,7 @@ std::string Parser::errorMemberText() {
 }
 
 Type *Parser::parseErrorMember(const char *after) {
-  // A name: an error type, or a set named by an `errors` declaration.
+  // A name: an error type.
   if (at(Tok::Ident) && cur().Text != names::kTypeVoid)
     return parsePrimaryType();
   // What else starts a type is a type that cannot be a member.
@@ -3140,7 +3107,8 @@ Type *Parser::parseErrorMember(const char *after) {
   return nullptr;
 }
 
-bool Parser::parseErrorMembers(std::vector<Type *> &out, const char *after) {
+bool Parser::parseErrorMembers(std::vector<Type *> &out) {
+  const char *after = "'!'";
   for (;;) {
     Type *member = parseErrorMember(after);
     if (!member)
@@ -3199,7 +3167,7 @@ Type *Parser::parseErrorSet(SourceLocation start, Type *success) {
   Depth = outer + 1;
   consume(); // '!'
   std::vector<Type *> errors;
-  if (!parseErrorMembers(errors, "'!'"))
+  if (!parseErrorMembers(errors))
     return nullptr;
   auto *result = Ctx.make<FallibleType>(span(start), success, errors);
   // `int ! E?`, `int ! E[3]`: a suffix after the set.
@@ -3243,7 +3211,7 @@ Type *Parser::parseErrorSet(SourceLocation start, Type *success) {
     consume(); // '!'
     std::vector<Type *> more;
     ++Speculating;
-    const bool ok = parseErrorMembers(more, "'!'");
+    const bool ok = parseErrorMembers(more);
     --Speculating;
     Pos = saved;
     PrevEnd = savedEnd;

@@ -46,16 +46,12 @@ enum class PartTag : uint32_t {
 /// `impl` block implements (names::isImplBuiltinTrait).  STRUCT (9) is the
 /// prototype's record for a struct type (docs/language/11-structs.md): a
 /// name, fields and methods, like a CLASS without a superclass or a vtable.
-/// ERRORS (10) is a named error set (docs/language/20-errors.md): `Str
-/// name; uleb n; Str members[n]`, the members spelled as types are, in the
-/// set's canonical order.
 enum class DeclTag : uint8_t {
   Enum = 1,
   Class = 2,
   Impl = 4,
   Func = 5,
-  Struct = 9,
-  Errors = 10
+  Struct = 9
 };
 
 /// A MODS entry (§3.3): index 0 is the module itself (hashes zero), the
@@ -193,14 +189,6 @@ struct EnumRec {
   bool operator==(const EnumRec &) const = default;
 };
 
-/// An `errors` declaration: `errors Name = A | B;`, with its members
-/// expanded and in canonical order (a set's members are types).
-struct ErrorsRec {
-  std::string Name;
-  std::vector<std::string> Members;
-  bool operator==(const ErrorsRec &) const = default;
-};
-
 struct Interface {
   std::string Module; ///< canonical name (MODS[0])
   bool System = false;
@@ -210,7 +198,6 @@ struct Interface {
   std::vector<EnumRec> Enums;
   std::vector<StructRec> Structs;
   std::vector<ImplRec> Impls;
-  std::vector<ErrorsRec> ErrorSets;
   std::string DisplayFile; ///< DIAG: project-relative; "" writes no DIAG
   bool operator==(const Interface &) const = default;
 };
@@ -226,8 +213,7 @@ std::vector<uint8_t> writeInterface(const Interface &iface);
 /// function and method flags known, kMethodPure only on a class's virtual
 /// method (not `__init__`, `___init__` or `destroy`), and an IMPL record
 /// naming a CLASS or STRUCT record of the blob and a built-in trait an
-/// `impl` block implements, with (type, trait) sorted and unique, and an
-/// ERRORS record naming at least one member, none empty or named twice.
+/// `impl` block implements, with (type, trait) sorted and unique.
 StatusOr<Interface> readInterface(std::span<const uint8_t> bytes,
                                   std::string_view expectedModule);
 

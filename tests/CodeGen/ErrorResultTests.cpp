@@ -369,8 +369,7 @@ class Node { v: int; }
 struct Tag { s: shared Node; }
 impl Tag { view fn message() -> Str { return "tag " + Str(self.s.v); } }
 impl Raisable for Tag;
-errors Mixed = Errno | Other;
-fn code(k: int) -> int ! Mixed {
+fn code(k: int) -> int ! Errno | Other {
   if k == 1 { raise Errno(1); }
   if k == 2 { raise Other(); }
   return 0;
@@ -446,29 +445,38 @@ fn main() -> int {
 }
 
 TEST(ErrorResultCodeGen, ArmsOfASetValue) {
-  // No arm on a set value is marked: a strict subclass's arm tests the
-  // class exactly, a named set's arm takes its members, an inner match on
-  // an `e: _` reads the same on one error and on several, and an instance
-  // at a set type takes the arms as written.
-  EXPECT_EQ(run(R"pkn(errors ABase = A | Base;
-errors Three = A | B | Base;
-fn pick(k: int) -> Three {
-  if k == 0 { return A(); }
-  if k == 1 { return B(); }
-  if k == 2 { return Sub(); }
-  return Base();
+  // No arm on a set value (an `e: _` holding several errors) is marked: a
+  // strict subclass's arm tests the class exactly, an inner match on an
+  // `e: _` reads the same on one error and on several, and an instance at
+  // a set type takes the arms as written.
+  EXPECT_EQ(run(R"pkn(fn pick(k: int) -> ! A | B | Base {
+  if k == 0 { raise A(); }
+  if k == 1 { raise B(); }
+  if k == 2 { raise Sub(); }
+  raise Base();
 }
-fn show(e: Three) {
-  match e {
-    s: Sub { io::println("exact " + s.message()); }
-    x: ABase { io::println("named " + x.message()); }
-    b: B { io::println("b"); }
+fn show(k: int) {
+  match pick(k) {
+    void { }
+    e: _ {
+      match e {
+        s: Sub { io::println("exact " + s.message()); }
+        b: B { io::println("b"); }
+        x: _ { io::println("rest " + x.message()); }
+      }
+    }
   }
 }
 fn generic<T>(t: T) -> int {
   match t {
     b: B { return 1; }
     _ { return 2; }
+  }
+}
+fn viaGeneric(k: int) -> int {
+  match pick(k) {
+    void { return 0; }
+    e: _ { return generic(move e); }
   }
 }
 fn inner<R>(r: R) -> int {
@@ -494,10 +502,11 @@ fn three(k: int) -> int ! A | B | Cc {
 }
 fn main() -> int {
   for k in 0..4 {
-    show(pick(k));
+    show(k);
   }
   match pick(1) {
-    a: A { }
+    void { }
+    ! a: A { }
     e: _ {
       match e {
         b: B { io::println("left " + b.message()); }
@@ -505,14 +514,14 @@ fn main() -> int {
       }
     }
   }
-  io::println(Str(generic(pick(1))) + Str(generic(pick(0))));
+  io::println(Str(viaGeneric(1)) + Str(viaGeneric(0)));
   io::println(Str(inner(two(1))) + " " + Str(inner(three(1))) + " " +
               Str(inner(three(2))) + " " + Str(inner(two(5))));
   return 0;
 }
 )pkn",
                 "SetArms"),
-            "named A\nb\nexact Base\nnamed Base\nleft B\n12\n20 20 30 5\n");
+            "rest A\nb\nexact Base\nrest Base\nleft B\n12\n20 20 30 5\n");
 }
 
 TEST(ErrorResultCodeGen, InoutKeepsWhatWasWritten) {
@@ -574,8 +583,8 @@ fn main() -> int {
 }
 
 TEST(ErrorResultCodeGen, AnInoutArmWritesBackWhateverItBinds) {
-  // An `inout` arm on a result or a set value goes back as its case, whatever
-  // it binds: a scalar, enum, `Str`, class or optional success (a
+  // An `inout` arm on a result or a set value goes back as its case,
+  // whatever it binds: a scalar, enum, `Str`, class or optional success (a
   // reference one `mutable`), a class error replaced (the old object
   // released, the new one retained) or changed, a struct error; an
   // assignment of the subject after the binding's last use stays.
@@ -591,8 +600,8 @@ impl Raisable for Bad;
 class K { v: int; }
 impl K { fn __init__(v: int) { self.v = v; } }
 enum Suit { Hearts, Spades }
-errors MissBad = Miss | Bad;
 fn miss(n: int) -> int ! Miss { raise Miss(n); }
+fn missBad() -> ! Miss | Bad { raise Miss(2); }
 fn show(r: view (int ! Miss)) {
   match r {
     n: int { io::println("int " + Str(n)); }
@@ -634,12 +643,17 @@ fn main() -> int {
     x: Suit { match x { Spades { io::println("spades"); } _ { io::println("hearts"); } } }
     ! e: Miss { }
   }
-  v: MissBad = Miss(2);
-  match v { m: inout Miss { m = Miss(77); } x: inout Bad { } }
-  match v { m: Miss { io::println(m.message()); } x: Bad { } }
-  v = Bad(1);
-  match v { m: inout Miss { } x: inout Bad { x.n = 8; } }
-  io::println(v.message());
+  match missBad() {
+    void { }
+    e: _ {
+      v = move e;
+      match v { m: inout Miss { m = Miss(77); } x: inout Bad { } }
+      match v { m: Miss { io::println(m.message()); } x: Bad { } }
+      v = Bad(1);
+      match v { m: inout Miss { } x: inout Bad { x.n = 8; } }
+      io::println(v.message());
+    }
+  }
   return 0;
 }
 )pkn",
@@ -648,10 +662,10 @@ fn main() -> int {
             "K 10\nNone\nK? 4\nspades\nMiss 77\nBad 8\n");
 }
 
-TEST(ErrorResultCodeGen, AnInoutArmOfANamedSetGoesBackAsItsCase) {
-  // A named set's `inout` arm binds a set value, which goes back as the case
-  // its tag names; a struct error with a `__deinit__` runs it once, when it
-  // is replaced.  A strict subclass's arm, and its base's, write back too.
+TEST(ErrorResultCodeGen, AnInoutErrorArmGoesBackAsItsCase) {
+  // An error's `inout` arm goes back as the case its tag names: a strict
+  // subclass's arm, and its base's; a struct error with a `__deinit__` runs
+  // it once, when it is replaced.
   EXPECT_EQ(run(R"pkn(class Gone { n: int; }
 impl Gone {
   fn __init__(n: int) { self.n = n; }
@@ -667,7 +681,6 @@ impl Dd {
   fn __deinit__() { io::println("deinit Dd " + Str(self.n)); }
 }
 impl Raisable for Dd;
-errors GoneDd = Gone | Dd;
 fn three(k: int) -> int ! Gone | B | Dd {
   if k == 1 { raise Gone(1); }
   if k == 2 { raise Late(2); }
@@ -685,14 +698,8 @@ fn show(r: view (int ! Gone | B | Dd)) {
   }
 }
 fn main() -> int {
-  r = three(1);
-  match r { n: int { } ! e: inout GoneDd { e = Dd(9); } ! b: B { } }
-  show(r);
   r = three(3);
-  match r { n: int { } ! e: inout GoneDd { e = Gone(4); } ! b: B { } }
-  show(r);
-  r = three(3);
-  match r { n: int { } ! e: inout GoneDd { } ! b: B { } }
+  match r { n: int { } ! g: inout Gone { } ! d: inout Dd { } ! b: B { } }
   show(r);
   r = three(2);
   match r { ! l: inout Late { l = Late(l.n + 20); } n: int { } e: _ { } }
@@ -707,8 +714,7 @@ fn main() -> int {
 }
 )pkn",
                 "InoutSets"),
-            "Dd 9\ndeinit Dd 9\ndeinit Dd 3\nGone 4\nDd 3\n"
-            "deinit Dd 3\nlate Gone 22\nGone 23\ndeinit Dd 1\nDd 40\n"
+            "Dd 3\ndeinit Dd 3\nlate Gone 22\nGone 23\ndeinit Dd 1\nDd 40\n"
             "deinit Dd 40\n");
 }
 
@@ -934,7 +940,6 @@ TEST(ErrorResultCodeGen, ResultsAsValues) {
   // nested result, an optional set value, `cl::List`, `mem::Buffer`.
   EXPECT_EQ(run(R"pkn(import ::collections as cl;
 import ::memory as mem;
-errors FileErrors = A | B;
 fn fa(c: bool) -> int ! A { if c { raise A(); } return 1; }
 fn fs(c: bool) -> Str ! A | B { if c { raise B(); } return "s"; }
 fn nested(c: int) -> (int ! A) ! B {
@@ -950,6 +955,16 @@ fn show(r: view int ! A) {
     ! e: A { io::println("error A"); }
   }
 }
+fn ab(c: bool) -> ! A | B { if c { raise B(); } raise A(); }
+fn opt<T>(x: T) -> T? { return move x; }
+fn showOpt<T>(o: T?) {
+  match move o { x: T { io::println("opt " + x.message()); } None { } }
+}
+fn keep<T>(x: T) -> cl::List<T> {
+  l = cl::List<T>();
+  l.push(move x);
+  return l;
+}
 fn main() -> int {
   let h = Holder(fa(True));
   show(h.r);
@@ -964,8 +979,14 @@ fn main() -> int {
   show(arr[1]);
   let o: (int ! A)? = fa(False);
   match o { r: int ! A { show(r); } _ { } }
-  let fe: FileErrors? = B();
-  match fe { e: FileErrors { io::println("opt " + e.message()); } _ { } }
+  match ab(False) {
+    void { }
+    e: _ {
+      fe = opt(move e);
+      fe = B();
+      showOpt(move fe);
+    }
+  }
   for c in 0..3 {
     match nested(c) {
       r: int ! A { show(r); }
@@ -978,10 +999,14 @@ fn main() -> int {
   show(xs.at(0));
   let popped = xs.pop();
   show(popped);
-  es = cl::List<FileErrors>();
-  es.push(A());
-  es.push(B());
-  match es.at(1) { e: _ { io::println("list " + e.message()); } }
+  match ab(False) {
+    void { }
+    e: _ {
+      es = keep(move e);
+      es.push(B());
+      match es.at(1) { x: _ { io::println("list " + x.message()); } }
+    }
+  }
   buf = mem::Buffer<int ! A>();
   let st = buf.push(fa(True));
   show(buf.at(0));
@@ -1387,7 +1412,12 @@ fn main() -> int {
 TEST(ErrorResultCodeGen, ATupleLiteralConvertsItsElements) {
   // Into a tuple of results: a value as the success, a result widened, an
   // error into a set value, `None` into a `T? ! E`, a nested literal.
-  EXPECT_EQ(run(R"pkn(errors AB = A | B;
+  EXPECT_EQ(run(R"pkn(fn ab() -> ! A | B { raise A(); }
+fn setPair<T>(x: T) {
+  let y: (T, Str) = (B(), "set");
+  g, h = move y;
+  match g { aa: A { } bb: B { io::println(bb.message()); } }
+}
 fn src(k: int) -> Str ! A {
   if k == 1 { raise A(); }
   return "ok" + Str(k);
@@ -1405,13 +1435,11 @@ fn two(k: int) -> (Str ! A | B, Str) { return (src(k), "s" + Str(k)); }
 fn main() -> int {
   for k in 0..2 {
     let t: (Str ! A | B, int) = (src(k), k);
-    let x: (AB, Str) = (B(), "set");
     let o: (int? ! A, (Str ! A | B, int)) = (None, ("in", 1));
     let q = two(k);
     a, b = move t;
     io::println(show(move a));
-    g, h = move x;
-    match g { aa: A { } bb: B { io::println(bb.message()); } }
+    match ab() { void { } e: _ { setPair(move e); } }
     i, j = move o;
     io::println(showo(move i));
     n, z = move j;
@@ -1541,11 +1569,14 @@ impl SC {
 impl Raisable for SC;
 struct D { s: Str; }
 impl D { fn __deinit__() { io::println("drop D " + self.s); } }
-errors BC = SB | SC;
 fn param(x: SB) -> ! SB { raise x; }
 fn local() -> int ! SB { let x = SB("local"); raise x; }
-fn setValue() -> int ! A | SB | SC { let x: BC = SB("set"); raise x; }
-fn setParam(x: BC) -> D ! A | BC { raise x; }
+fn bc() -> ! SB | SC { raise SB("set"); }
+fn setValue() -> int ! A | SB | SC {
+  match bc() { void { return 0; } e: _ { let x = move e; raise x; } }
+}
+fn sc() -> ! SB | SC { raise SC("set param"); }
+fn setParam<T>(x: T) -> D ! A | SB | SC { raise x; }
 fn f(i: int) -> D ! SB | SC {
   if i == 1 { raise SB("f" + Str(i)); }
   if i == 2 { raise SC("f" + Str(i)); }
@@ -1563,7 +1594,7 @@ fn main() -> int {
   match param(SB("param")) { void { } ! e: SB { io::println("caught " + e.tag); } }
   match local() { v: int { } ! e: SB { io::println("caught " + e.tag); } }
   match setValue() { v: int { } e: _ { io::println("caught " + e.message()); } }
-  show(setParam(SC("set param")));
+  match sc() { void { } e: _ { show(setParam(move e)); } }
   for i in 0..3 {
     show(wildcard(i));
     match oneArm(i) { d: D { io::println("ok " + d.s); } e: _ { io::println("caught " + e.message()); } }
@@ -1773,10 +1804,9 @@ struct P { n: int; }
 impl P { view fn message() -> Str { return "P" + Str(self.n); } }
 impl Raisable for P;
 fn pi(n: int) -> int ! P { if n < 0 { raise P(0 - n); } return n; }
-errors DC = D | Ce;
 fn di(n: int) -> int ! D { if n < 0 { raise D(0 - n); } return n; }
 fn ks(n: int) -> K ! Ce { if n < 0 { raise Ce(0 - n); } return K(n); }
-fn ss(n: int) -> Str ! DC {
+fn ss(n: int) -> Str ! D | Ce {
   if n < 0 { raise D(0 - n); }
   if n > 100 { raise Ce(n); }
   return "s" + Str(n);
@@ -1797,8 +1827,19 @@ fn nest2(n: int) -> (int ! Ce) ! D {
 }
 fn mkCe(n: int) -> int ! Ce { raise Ce(n); }
 fn vv(n: int) -> ! D { if n < 0 { raise D(0 - n); } }
-fn dc(n: int) -> DC { if n < 0 { return D(0 - n); } return Ce(n); }
-struct Holder { r: int ! D; s: Str ! DC; }
+fn dc(n: int) -> ! D | Ce { if n < 0 { raise D(0 - n); } raise Ce(n); }
+fn sameError(i: int, j: int) -> bool {
+  match dc(i) {
+    void { return False; }
+    e: _ {
+      match dc(j) {
+        void { return False; }
+        f: _ { return e == f; }
+      }
+    }
+  }
+}
+struct Holder { r: int ! D; s: Str ! D | Ce; }
 fn fa(k: int) -> int ! A { if k < 0 { raise A(); } return k; }
 fn b(x: bool) -> Str { if x { return "T"; } return "F"; }
 fn main() -> int {
@@ -1825,9 +1866,8 @@ fn main() -> int {
   // ! D
   io::println(b(vv(1) == vv(2)) + b(vv(-1) == vv(-1)) + b(vv(1) != vv(-1)));
   // set values
-  x = dc(-1);
-  y = dc(-1);
-  io::println(b(x == y) + b(dc(3) == dc(3)) + b(dc(3) != dc(-3)) + b(x == dc(4)));
+  io::println(b(sameError(-1, -1)) + b(sameError(3, 3)) +
+              b(not sameError(3, -3)) + b(sameError(-1, 4)));
   // fields and list elements
   h = Holder(di(2), ss(2));
   io::println(b(h.r == di(2)) + b(h.s == ss(2)) + b(h.s == ss(-2)));
@@ -1872,7 +1912,10 @@ fn main() -> int {
             "drop D1\n"
             "drop D1\n"
             "TTT\n"
+            "drop D1\n"
+            "drop D1\n"
             "drop D3\n"
+            "drop D1\n"
             "TTTF\n"
             "drop D2\n"
             "TTF\n"
@@ -1882,9 +1925,7 @@ fn main() -> int {
             "TFT\n"
             "TT\n"
             "5\n"
-            "s1\n"
-            "drop D1\n"
-            "drop D1\n");
+            "s1\n");
 }
 
 TEST(ErrorResultCodeGen, AComparisonBorrowsItsOperands) {
@@ -2098,18 +2139,24 @@ fn main() -> int {
 
 TEST(ErrorResultCodeGen, AMarkedArmTestsTheClassOfAnErrorThatIsTheValuesType) {
   // On a `Sub ! Base`, `v: Sub` takes the value and `! s: Sub` a raised
-  // `Sub`, which went in as a `Base`; on an `AB ! A | B`, `! e: AB` takes
-  // either error.
-  EXPECT_EQ(run(R"pkn(errors AB = A | B;
-fn mk(k: int) -> Sub ! Base {
+  // `Sub`, which went in as a `Base`; on a `T ! A | B` whose `T` is an
+  // `A | B`, `! e: T` takes either error.
+  EXPECT_EQ(run(R"pkn(fn mk(k: int) -> Sub ! Base {
   if k == 0 { return Sub(); }
   if k == 1 { raise Sub(); }
   raise Base();
 }
-fn pick(k: int) -> AB ! A | B {
+fn pick<T>(x: T, k: int) -> T ! A | B {
   if k == 0 { raise A(); }
   raise B();
 }
+fn both<T>(x: T, k: int) {
+  match pick(move x, k) {
+    v: T { io::println("value " + v.message()); }
+    ! e: T { io::println("error " + e.message()); }
+  }
+}
+fn ab() -> ! A | B { raise A(); }
 fn main() -> int {
   for k in 0..3 {
     match mk(k) {
@@ -2119,10 +2166,7 @@ fn main() -> int {
     }
   }
   for k in 0..2 {
-    match pick(k) {
-      v: AB { io::println("value " + v.message()); }
-      ! e: AB { io::println("error " + e.message()); }
-    }
+    match ab() { void { } e: _ { both(move e, k); } }
   }
   return 0;
 }

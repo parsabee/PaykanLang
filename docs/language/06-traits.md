@@ -864,10 +864,10 @@ trait Raisable {
 
 A class or a struct implements it by listing it, `class ParseError is Raisable`, with its
 `message()` in its body or an `impl` block, or with an `impl Raisable for X` block that holds
-`message()`; a class's subclasses implement it through the class, as every trait. An error set's value (`e: _` binding what several arms leave, a variable of a named
-set) implements it too, its `message()` the one of the error it holds. No builtin type,
-tuple, optional, array, function type or result does, and an enum cannot yet (an enum has no
-`impl` blocks).
+`message()`; a class's subclasses implement it through the class, as every trait. An error
+set's value (`e: _` binding what several arms leave) implements it too, its `message()` the
+one of the error it holds. No builtin type, tuple, optional, array, function type or result
+does, and an enum cannot yet (an enum has no `impl` blocks).
 
 A trait's requirement may be fallible: `trait Source { view fn read() -> Str ! A | B; }`. An
 implementation meets it with the trait's signature or with a smaller error set, none

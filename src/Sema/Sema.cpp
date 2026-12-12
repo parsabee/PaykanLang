@@ -113,9 +113,6 @@ bool Sema::checkDeclNameAvailable(const std::string &name,
     case DeclKind::Struct:
       what = "struct";
       break;
-    case DeclKind::ErrorSet:
-      what = "error set";
-      break;
     }
     error(loc, std::string(what) + " '" + name +
                    "' conflicts with an imported type of the same name");
@@ -169,12 +166,6 @@ bool Sema::checkDeclNameAvailable(const std::string &name,
       error(loc, "redefinition of function '" + name + "'");
     else
       error(loc, "'" + name + "' is already declared as a function");
-    return false;
-  }
-  if (ErrorSets.count(name)) {
-    error(loc, kind == DeclKind::ErrorSet
-                   ? "redefinition of error set '" + name + "'"
-                   : "'" + name + "' is already declared as an error set");
     return false;
   }
   if (auto t = Traits.find(name); t != Traits.end()) {
@@ -529,7 +520,7 @@ bool Sema::checkAssignable(ast::Type *dst, ast::Type *srcTy, ast::Expr *src) {
                                    dst != srcTy
                                ? dst
                                : nullptr);
-  // Into the optional of one (`FileErrors?` of an error): the present value
+  // Into the optional of one (`(int ! A | B)?` of an error): the present value
   // is the converted one.
   if (auto *ot = dst ? ast::dyn_cast<ast::OptionalType>(dst) : nullptr;
       src && ot &&
@@ -1330,14 +1321,6 @@ ast::Type *Sema::resolveClassNameAnnotation(ast::ClassType *ct,
             "'" + ct->getName() + "' is private to module '" + o->second + "'");
       return nullptr;
     }
-  // A named error set (docs/language/20-errors.md) is its members' value:
-  // the one member, or the set value of several.
-  if (isErrorSetName(ct->getName()) && !Ctx.lookupClassType(ct->getName())) {
-    const ErrorSetInfo *info = resolveErrorSet(ct->getName());
-    if (!info || info->St != ErrorSetInfo::State::Done)
-      return nullptr;
-    return Ctx.getErrorSetType(info->Members);
-  }
   // The parser emits a ClassType stub for any unknown type name; it may in
   // fact be an enum or a struct, which are resolved here before falling
   // back to classes.
@@ -2092,7 +2075,6 @@ bool Sema::isTypeNameForVariable(const std::string &name) const {
   return Ctx.lookupClassType(name) || Ctx.lookupEnumType(name) ||
          Ctx.lookupStructType(name) || ClassTemplates.count(name) ||
          StructTemplates.count(name) || EnumTemplates.count(name) ||
-         ErrorSets.count(name) ||
          (CurrentTypeParams && CurrentTypeParams->count(name)) ||
          name == names::kObj || name == names::kString ||
          (ast::builtinKindOfName(name, kind) && kind != ast::BuiltinType::Void);
@@ -3831,9 +3813,6 @@ Sema::ExprChecker::checkCallAfterArgs(ast::CallExpr *node, ast::Type *expected,
               "and every object is one of a class");
       return nullptr;
     }
-    // A named error set has no constructor: its errors do.
-    if (S.reportSetCall(node))
-      return nullptr;
     const auto sep = callee.rfind(names::kQualSep);
     if (!S.isFailedImportUse(callee) && !S.isImportClashUse(callee) &&
         (sep == std::string::npos ||
@@ -5783,9 +5762,6 @@ ast::Type *Sema::checkConversion(ast::CallExpr *node,
 
 // -- Top-level
 
-// (Checked by resolveErrorSets, SemaErrors.cpp.)
-bool Sema::visitErrorSetDecl(ast::ErrorSetDecl *) { return true; }
-
 bool Sema::visitTranslationUnit(ast::TranslationUnit *node) {
   // The module's functions by name, before any binder is checked.
   for (const auto *decls :
@@ -5806,10 +5782,6 @@ bool Sema::visitTranslationUnit(ast::TranslationUnit *node) {
     ok = false;
   // Traits by name first: no other declaration may take one's name.
   if (!declareTraits(node))
-    ok = false;
-  // Then the error sets' names (docs/language/20-errors.md), which a type
-  // annotation may name from here on; each is resolved when first named.
-  if (!declareErrorSets(node))
     ok = false;
   // `impl` blocks by their class or struct, whose methods they join in
   // checkClassDecls / populateStructs (a generic class's, in
@@ -5861,9 +5833,6 @@ bool Sema::visitTranslationUnit(ast::TranslationUnit *node) {
     InstantiationStack = std::move(savedStack);
   }
   DeferredOptionalChecks.clear();
-  // The error sets no field or signature has named yet.
-  if (!resolveErrorSets(node))
-    ok = false;
   // Every type's name is known: the fields of a template that was not
   // instantiated yet are checked as an instantiation's would be, in the
   // order the templates are written.
@@ -8689,7 +8658,7 @@ bool Sema::checkOptionalMatch(ast::MatchStmt *node,
         // `int?`: the `int` arm unwraps the present value, a plain `int`;
         // likewise the function type of a `((int) -> int)?`, the enum of a
         // `Suit?`, the tuple or the struct of a `(int, Str)?` / `P?`, and
-        // the result or set value of an `(int ! E)?` / `FileErrors?`.
+        // the result of an `(int ! E)?`.
         if (resolvedArmTy != inner) {
           error(arm->getLocation(),
                 "match arm type '" + typeName(resolvedArmTy) +

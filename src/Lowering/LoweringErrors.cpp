@@ -523,9 +523,9 @@ Val ModuleLowering::emitResultMatch(ast::MatchStmt *node) {
     tag = B.ptrLoad(addr, Type::I64, "result.tag");
   }
 
-  // Each arm's tags, in order: the success (0), its members (named, or a
-  // named set's, those the arms above left), a strict subclass's member's
-  // with an exact class test, or for `_` what is left.
+  // Each arm's tags, in order: the success (0), its members (named, or,
+  // for a type parameter's set value, those the arms above left), a strict
+  // subclass's member's with an exact class test, or for `_` what is left.
   struct Plan {
     ast::MatchArm *Arm;
     std::vector<int64_t> Tags;
