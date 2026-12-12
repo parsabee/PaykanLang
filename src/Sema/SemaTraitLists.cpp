@@ -344,12 +344,16 @@ std::string Sema::missingListMethod(const ast::ImplDecl *im, ast::Type *ty,
 }
 
 const ast::Decl *Sema::ownTypeDecl(const std::string &type) const {
-  if (!Unit || type.find(names::kQualSep) != std::string::npos ||
-      ImportedTypeOrigins.count(type))
-    return nullptr;
-  // An instance, `Box<int>`, is declared by its generic type.
+  // An instance, `Box<int>`, is declared by its generic type (whatever
+  // module its arguments' types are of).  A type of the module's own is
+  // named by its canonical name, as its declaration is (qualifyOwnTypes).
   const size_t lt = type.find('<');
   const std::string name = type.substr(0, lt);
+  if (!Unit ||
+      (!isOwnTypeName(name) &&
+       name.find(names::kQualSep) != std::string::npos) ||
+      ImportedTypeOrigins.count(type))
+    return nullptr;
   if (lt == std::string::npos) {
     for (const ast::ClassDecl *cd : Unit->getClassDecls())
       if (cd->getName() == name)

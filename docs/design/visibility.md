@@ -173,9 +173,8 @@ Each with the default taken here.
 5. **Should a single underscore mean anything?**  Yes: private to the
    module.  A top-level `__` name is an error rather than a synonym, so each
    prefix has one meaning.
-6. **Should a private type's name be the module's own too?**  Not yet: type
-   names are global across an import graph (one canonical name per type, as
-   `docs/language/15-modules.md` says), so two modules still cannot both
-   declare a `_Node`.  Privacy here is about reach, not naming; module-local
-   canonical names would be a change of their own (`docs/design/pkm.md`
-   §3.6).
+6. **Should a private type's name be the module's own too?**  Yes, as
+   every type's is: a type belongs to the module that declares it
+   (`docs/language/15-modules.md`, "Types Belong to Their Module"), so two
+   modules may both declare a `_Node`.  Privacy is about reach, not
+   naming.

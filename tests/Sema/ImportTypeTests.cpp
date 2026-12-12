@@ -294,27 +294,70 @@ fn main() -> int {
   }
 }
 
-// ─── ERR: two modules exporting different types under one name ──────────────
+// ─── Two modules each declaring a type of one name (#464) ─────────────────
+//
+// A type belongs to the module that declares it: `list::Node` and
+// `tree::Node` are two types, and so is the program's own `Node`.  A message
+// that could confuse them names each through its module's path, and names
+// a type by its short name otherwise.
 
-TEST(Module, SameClassNameFromTwoModulesErr) {
+TEST(Module, SameClassNameFromTwoModules) {
   auto tmp = (paykan::test::tempDir() / "pkn_ms_dup_class").string();
   std::filesystem::remove_all(tmp);
   writeFile(tmp, "list.pkn",
             "class Node { v: int; }\n"
-            "impl Node { fn __init__() { self.v = 1; } }\n");
+            "impl Node { fn __init__() { self.v = 1; } }\n"
+            "fn take(n: Node) -> int { return n.v; }\n");
   writeFile(tmp, "tree.pkn",
             "class Node { l: int; r: int; }\n"
             "impl Node { fn __init__() { self.l = 0; self.r = 0; } }\n");
   auto main = writeFile(tmp, "main.pkn", R"(
 import list;
 import tree;
-fn main() -> int { n = tree::Node(); return n.l; }
+class Node { q: int; }
+fn main() -> int {
+  n = tree::Node();
+  m: list::Node = list::Node();
+  own = Node(2);
+  return n.l + list::take(move m) + own.q;
+}
 )");
   auto r = semaCheckFile(main, tmp);
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+
+  auto wrong = writeFile(tmp, "wrong.pkn", R"(import list;
+import tree;
+class Node { q: int; }
+fn main() -> int {
+  n = tree::Node();
+  a: list::Node = n;
+  b: Node = list::Node();
+  return list::take(tree::Node());
+}
+)");
+  r = semaCheckFile(wrong, tmp);
   EXPECT_FALSE(r.Ok);
-  EXPECT_NE(r.Diagnostics.find("import of module 'tree': class 'Node' "
-                               "conflicts with a type of the same name"),
-            std::string::npos)
+  EXPECT_EQ(diagSummary(r.Diagnostics),
+            "wrong.pkn:6:3: error: initializer of type 'tree::Node' does not "
+            "match declared type 'list::Node' for variable 'a'\n"
+            "wrong.pkn:7:3: error: initializer of type 'list::Node' does not "
+            "match declared type 'Node' for variable 'b'\n"
+            "wrong.pkn:8:21: error: argument 1 of 'list::take' has type "
+            "'tree::Node', expected 'list::Node'\n")
+      << r.Diagnostics;
+
+  // With one `Node` in sight, it is named by its short name.
+  auto one = writeFile(tmp, "one.pkn", R"(import list;
+fn main() -> int {
+  n = list::Node();
+  c: int = n;
+  return c;
+}
+)");
+  r = semaCheckFile(one, tmp);
+  EXPECT_EQ(diagSummary(r.Diagnostics),
+            "one.pkn:4:3: error: initializer of type 'Node' does not match "
+            "declared type 'int' for variable 'c'\n")
       << r.Diagnostics;
   std::filesystem::remove_all(tmp);
 }
@@ -404,42 +447,41 @@ TEST(Module, UnknownExportedTypeOfANestedModuleIsReportedOnce) {
   std::filesystem::remove_all(tmp);
 }
 
-// ─── ERR: a local class clashing with an imported type (#79) ─────────────────
+// ─── A program's type named like an imported one (#79, #464) ──────────────
 //
-// Only the clash is reported: the module's other classes stay declared, and a
-// call by the clashing name is not reported again.
+// The program's `K` is its own, beside `lib::K`; the bare name means the
+// program's, the qualified one the module's.
 
-TEST(Module, LocalClassClashingWithImportReportedOnce) {
+TEST(Module, LocalClassNamedLikeAnImportedOne) {
   auto tmp = (paykan::test::tempDir() / "pkn_ms_clash_class").string();
   std::filesystem::remove_all(tmp);
-  writeFile(tmp, "lib.pkn", "class K;\nimpl K { fn __init__() { } }\n");
+  writeFile(tmp, "lib.pkn",
+            "class K { n: int; }\nimpl K { fn __init__() { self.n = 1; } }\n"
+            "fn make() -> K { return K(); }\n");
   auto main = writeFile(tmp, "main.pkn", R"(
 import lib;
-class K;
+class K { s: Str; }
 class Fine;
 impl Fine { fn __init__() { } }
-fn main() -> int { k = K(); f = Fine(); return 0; }
+fn main() -> int {
+  k = K("k");
+  f = Fine();
+  m: lib::K = lib::make();
+  return m.n + lib::K().n;
+}
 )");
   auto r = semaCheckFile(main, tmp);
-  EXPECT_FALSE(r.Ok);
-  EXPECT_NE(r.Diagnostics.find("class 'K' conflicts with an imported type of "
-                               "the same name"),
-            std::string::npos)
-      << r.Diagnostics;
-  EXPECT_EQ(r.Diagnostics.find("undeclared"), std::string::npos)
-      << r.Diagnostics;
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
   std::filesystem::remove_all(tmp);
 }
 
-// ─── ERR: an imported module's type clashing with another's (SW-33) ─────────
+// ─── An imported module's types named like another's (SW-33, #464) ────────
 //
-// The import fails at its first clash, each clashing type reported, and the
-// module injects nothing: its functions, methods and aliases would name the
-// other module's type (`e::mk().code + 1` was "operator '+' is not defined
-// for types 'Code' and 'int'", `::error`'s `Status` field), so every
-// `e::` use is a follow-on of the import's errors.
+// `lib::e` declares a `Status` and a `Code`, as `::error` does, which
+// `::io` reaches: each is its module's, and the whole of `lib::e` is
+// imported.
 
-TEST(Module, AnImportWhoseTypeClashesInjectsNothing) {
+TEST(Module, AnImportsTypesNamedLikeAnothersAreItsOwn) {
   auto tmp = (paykan::test::tempDir() / "pkn_ms_clash_inject").string();
   std::filesystem::remove_all(tmp);
   writeFile(tmp, "lib/e.pkn",
@@ -459,15 +501,7 @@ fn main() -> int {
 }
 )");
   auto r = semaCheckFile(main, tmp);
-  EXPECT_FALSE(r.Ok);
-  EXPECT_EQ(diagSummary(r.Diagnostics),
-            "main.pkn:2:1: error: import of module 'lib::e': enum 'Code' "
-            "conflicts with a type of the same name declared by module "
-            "'::error' (type names are global across imports)\n"
-            "main.pkn:2:1: error: import of module 'lib::e': class 'Status' "
-            "conflicts with a type of the same name declared by module "
-            "'::error' (type names are global across imports)\n")
-      << r.Diagnostics;
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
   std::filesystem::remove_all(tmp);
 }
 
@@ -766,7 +800,6 @@ TEST(Module, ReimplementImportedConformanceErr) {
   writeFile(tmp, "lib/keys.pkn", kKeysLibModule);
   auto main = writeFile(tmp, "main.pkn", R"(import lib::keys;
 impl Hashable for keys::Key { view fn hash() -> int { return 1; } }
-impl Hashable for Key { view fn hash() -> int { return 1; } }
 impl Hashable for keys::CK { view fn hash() -> int { return 1; } }
 fn main() -> int { return 0; }
 )");
@@ -775,9 +808,7 @@ fn main() -> int { return 0; }
   for (const char *d :
        {"main.pkn:2:1: error: an 'impl' block for a struct of another module "
         "is not supported yet",
-        "main.pkn:3:1: error: an 'impl' block for a struct of another module "
-        "is not supported yet",
-        "main.pkn:4:1: error: an 'impl' block for a class of another module "
+        "main.pkn:3:1: error: an 'impl' block for a class of another module "
         "is not supported yet"})
     EXPECT_NE(r.Diagnostics.find(d), std::string::npos) << d << "\n"
                                                         << r.Diagnostics;
@@ -1330,29 +1361,80 @@ fn main() -> int {
 TEST(Module, AHiddenQualifierIsShownAsTheModulesPath) {
   using paykan::sema::DiagEngine;
   using paykan::sema::Sema;
-  EXPECT_EQ(Sema::displayName("$lib::box::f"), "lib::box::f");
-  EXPECT_EQ(Sema::displayName("$::io::println<Str>"), "::io::println<Str>");
-  EXPECT_EQ(Sema::displayName("($shapes::Leaf, $::memory::Box<int>)[]"),
+  EXPECT_EQ(Sema::plainDisplayName("$lib::box::f"), "lib::box::f");
+  EXPECT_EQ(Sema::plainDisplayName("$::io::println<Str>"),
+            "::io::println<Str>");
+  EXPECT_EQ(Sema::plainDisplayName("($shapes::Leaf, $::memory::Box<int>)[]"),
             "(shapes::Leaf, ::memory::Box<int>)[]");
-  EXPECT_EQ(Sema::displayName("'cv' is in 'impl Conv<$::collections::List<"
-                              "$lib::gen::Node>> for Box<T is Hashable>'"),
+  EXPECT_EQ(Sema::plainDisplayName("'cv' is in 'impl Conv<$::collections::List<"
+                                   "$lib::gen::Node>> for Box<T is Hashable>'"),
             "'cv' is in 'impl Conv<::collections::List<lib::gen::Node>> for "
             "Box<T is Hashable>'");
   for (const char *same :
        {"f$task", "'$'", "$rt.panic", "$", "x $ y", "a$b::c", "Box<int>::of"})
-    EXPECT_EQ(Sema::displayName(same), same);
-  EXPECT_EQ(Sema::displayName("the C symbol '" + DiagEngine::verbatim("$m::x") +
-                              "' of '$lib::f'"),
+    EXPECT_EQ(Sema::plainDisplayName(same), same);
+  EXPECT_EQ(Sema::plainDisplayName("the C symbol '" +
+                                   DiagEngine::verbatim("$m::x") +
+                                   "' of '$lib::f'"),
             "the C symbol '" + DiagEngine::verbatim("$m::x") + "' of 'lib::f'");
   // Advice spells a system module's name as code writes it, by the module's
   // path without its `::`, and another's as a diagnostic shows it.
-  EXPECT_EQ(Sema::adviceName("$::collections::List"), "collections::List");
-  EXPECT_EQ(Sema::adviceName("$::collections::HashMap<$lib::gen::Node, "
-                             "$::memory::Box<int>>"),
+  EXPECT_EQ(Sema::plainAdviceName("$::collections::List"), "collections::List");
+  EXPECT_EQ(Sema::plainAdviceName("$::collections::HashMap<$lib::gen::Node, "
+                                  "$::memory::Box<int>>"),
             "collections::HashMap<lib::gen::Node, memory::Box<int>>");
   for (const char *same : {"lib::gen::Node", "cl::List<int>", "f$task", "$",
                            "$rt.panic", "Box<int>::of"})
-    EXPECT_EQ(Sema::adviceName(same), same);
+    EXPECT_EQ(Sema::plainAdviceName(same), same);
+}
+
+// Advice in an instance of another module's template is for that module's
+// code: it names the module's own errors bare, as the template is written,
+// and so it compiles where it is applied.
+TEST(Module, AdviceInAnotherModulesTemplateNamesItsOwnErrorsBare) {
+  auto tmp = (paykan::test::tempDir() / "pkn_template_advice_names").string();
+  std::filesystem::remove_all(tmp);
+  const std::string decls =
+      "class Solo is Raisable { view fn message() -> Str => \"s\"; }\n"
+      "fn fs() -> int ! Solo { raise Solo(); }\n";
+  writeFile(tmp, "lib/m.pkn",
+            decls + "fn a<T>(t: T) -> int { return try fs(); }\n"
+                    "fn r<T>(t: T) -> int { raise Solo(); }\n");
+  auto main = writeFile(tmp, "main.pkn",
+                        "import lib::m;\n"
+                        "fn main() -> int { return m::a(1) + m::r(1); }\n");
+  auto r = semaCheckFile(main, tmp);
+  EXPECT_FALSE(r.Ok);
+  EXPECT_NE(r.Diagnostics.find("'lib::m::a' does not return it ('-> int'): "
+                               "handle it with 'match', or declare it ('-> "
+                               "int ! Solo')"),
+            std::string::npos)
+      << r.Diagnostics;
+  EXPECT_NE(r.Diagnostics.find("'raise' leaves 'lib::m::r' with a 'Solo', "
+                               "which it does not return ('-> int'): declare "
+                               "it ('-> int ! Solo')"),
+            std::string::npos)
+      << r.Diagnostics;
+  EXPECT_EQ(r.Diagnostics.find("m::Solo"), std::string::npos) << r.Diagnostics;
+  // Applied in the module, the advice compiles.  (In a directory of its
+  // own: the process keeps the module it analyzed by its file.)
+  const std::string applied = tmp + "_applied";
+  std::filesystem::remove_all(applied);
+  writeFile(applied, "lib/m.pkn",
+            decls + "fn a<T>(t: T) -> int ! Solo { return try fs(); }\n"
+                    "fn r<T>(t: T) -> int ! Solo { raise Solo(); }\n");
+  main = writeFile(applied, "main.pkn",
+                   "import lib::m;\n"
+                   "fn main() -> int {\n"
+                   "  match m::a(1) {\n"
+                   "    n: int { return n; }\n"
+                   "    ! m::Solo { return 1; }\n"
+                   "  }\n"
+                   "}\n");
+  r = semaCheckFile(main, applied);
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+  std::filesystem::remove_all(tmp);
+  std::filesystem::remove_all(applied);
 }
 
 // What a `lock` block may call of another module is in that module's

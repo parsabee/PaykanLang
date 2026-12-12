@@ -238,14 +238,23 @@ bool Sema::checkUnrelatedMembers(const std::vector<ast::Type *> &members,
           "'" + typeName(sub) + "' and '" + typeName(base) + "' are both in ";
       msg += setText;
       msg += ", and '" + typeName(sub) + "' is a subclass of '" +
-             typeName(base) + "': '";
-      // (Spelled, not interned: @p success or an unresolved member may be
-      // an annotation.)
-      msg += typeName(
-          Ctx.make<ast::FallibleType>(ast::SourceLocation(), success,
-                                      ast::ASTContext::canonicalMembers(rest)));
+             typeName(base) + "': ";
+      // Code, as the result and the arm are written: another module's
+      // types by its qualifier, and a module no import names imported
+      // first (adviceName). (Spelled, not interned: @p success or an
+      // unresolved member may be an annotation.)
+      std::vector<std::string> imports;
+      const std::string carrier =
+          adviceName(typeName(Ctx.make<ast::FallibleType>(
+                         ast::SourceLocation(), success,
+                         ast::ASTContext::canonicalMembers(rest))),
+                     imports);
       // The arm that tests it is marked: `! Sub`.
-      msg += "' carries it, and a '! " + typeName(sub) + "' arm matches it";
+      const std::string subArm = adviceName(typeName(sub), imports);
+      if (!imports.empty())
+        msg += "with " + importList(imports) + " imported, ";
+      msg += "'" + carrier;
+      msg += "' carries it, and a '! " + subArm + "' arm matches it";
       error(loc, msg);
       return false;
     }
@@ -290,9 +299,11 @@ ast::Type *Sema::resolveFallibleAnnotation(ast::FallibleType *ft,
     if (!success)
       return nullptr;
     if (success == Ctx.getVoidTy()) {
-      error(at, context.str() + " cannot have type 'void ! ...': write '" +
-                    typeName(Ctx.getFallibleType(Ctx.getVoidTy(), members)) +
-                    "'");
+      std::vector<std::string> imports;
+      const std::string code = adviceName(
+          typeName(Ctx.getFallibleType(Ctx.getVoidTy(), members)), imports);
+      error(at, context.str() + " cannot have type 'void ! ...': " +
+                    importsFirst(imports) + "write '" + code + "'");
       return nullptr;
     }
     if (ast::isa<ast::FixedArrayType>(success)) {
@@ -569,14 +580,18 @@ bool Sema::checkErrorsLeave(const std::vector<ast::Type *> &errs,
       InferredExitErrors.push_back({exitOwner(), loc, msg + x.Who, unfit});
       return false;
     }
+    // Code: another module's errors by its qualifier, and a module no
+    // import names imported first (adviceName).
+    std::vector<std::string> imports;
     const std::string advice =
-        "-> " + typeName(Ctx.getFallibleType(x.Success,
-                                             withMembers(x.Declared, unfit)));
+        "-> " + adviceName(typeName(Ctx.getFallibleType(
+                               x.Success, withMembers(x.Declared, unfit))),
+                           imports);
     msg += x.Who + " does not return " + them + " (" +
            (x.Arrow.empty() ? std::string("it returns nothing")
                             : "'" + x.Arrow + "'") +
-           "): handle " + them + " with 'match', or declare " + them + " ('" +
-           advice + "')";
+           "): handle " + them + " with 'match', or " + importsFirst(imports) +
+           "declare " + them + " ('" + advice + "')";
     break;
   }
   }
@@ -596,6 +611,7 @@ void Sema::reportInferredExits(ast::Type *result) {
   // The result written out, its set holding every error its expression
   // lets leave, so that the advice applied compiles.
   std::string advice;
+  std::vector<std::string> imports;
   if (result && result != Ctx.getVoidTy()) {
     auto *ft = ast::dyn_cast<ast::FallibleType>(result);
     std::vector<ast::Type *> declared;
@@ -604,8 +620,10 @@ void Sema::reportInferredExits(ast::Type *result) {
     for (const InferredExitError &p : InferredExitErrors)
       if (mine(p))
         declared = withMembers(std::move(declared), p.Unfit);
-    advice = "-> " + typeName(Ctx.getFallibleType(
-                         ft ? ft->getSuccessType() : result, declared));
+    advice =
+        "-> " + adviceName(typeName(Ctx.getFallibleType(
+                               ft ? ft->getSuccessType() : result, declared)),
+                           imports);
   }
   for (const InferredExitError &p : InferredExitErrors) {
     if (!mine(p))
@@ -618,7 +636,7 @@ void Sema::reportInferredExits(ast::Type *result) {
     msg += them;
     msg += " with 'match'";
     if (!advice.empty()) {
-      msg += ", or declare ";
+      msg += ", or " + importsFirst(imports) + "declare ";
       msg += them;
       msg += " ('" + advice + "')";
     }
@@ -1008,11 +1026,14 @@ bool Sema::visitRaiseStmt(ast::RaiseStmt *node) {
       msg += "cannot return: " + x.Reason;
     } else {
       const std::vector<ast::Type *> declared = withMembers(x.Declared, {ty});
+      // Code, as the `try` advice is (adviceName).
+      std::vector<std::string> imports;
+      const std::string advice = adviceName(
+          typeName(Ctx.getFallibleType(x.Success, declared)), imports);
       msg += "does not return (" +
              (x.Arrow.empty() ? std::string("it returns nothing")
                               : "'" + x.Arrow + "'") +
-             "): declare it ('-> " +
-             typeName(Ctx.getFallibleType(x.Success, declared)) + "')";
+             "): " + importsFirst(imports) + "declare it ('-> " + advice + "')";
     }
     error(node->getLocation(), msg);
     ok = false;
@@ -3022,15 +3043,21 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
       return t == success ? "the error '" + typeName(t) + "'"
                           : "'" + typeName(t) + "'";
     };
-    auto armName = [&](ast::Type *t) { return "a '! " + typeName(t) + "'"; };
+    // The arms are code: another module's types by its qualifier, and a
+    // module no import names imported first.
+    std::vector<std::string> imports;
+    auto armName = [&](ast::Type *t) {
+      return "a '! " + adviceName(typeName(t), imports) + "'";
+    };
     std::string cases;
     std::string arm;
     if (successLeft) {
       cases = success == Ctx.getVoidTy()
                   ? std::string("success")
                   : "the value ('" + typeName(success) + "')";
-      arm = success == Ctx.getVoidTy() ? std::string("a 'void'")
-                                       : article(typeName(success));
+      arm = success == Ctx.getVoidTy()
+                ? std::string("a 'void'")
+                : article(adviceName(typeName(success), imports));
     }
     if (!left.empty()) {
       std::string errs;
@@ -3048,9 +3075,9 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
     // Each arm as it starts: the value's unmarked, an error's marked.
     std::vector<std::string> starts;
     if (successLeft)
-      starts.push_back("'" + typeName(success) + "'");
+      starts.push_back("'" + adviceName(typeName(success), imports) + "'");
     for (ast::Type *t : left)
-      starts.push_back("'! " + typeName(t) + "'");
+      starts.push_back("'! " + adviceName(typeName(t), imports) + "'");
     std::string their = "their arms (";
     for (size_t i = 0; i < starts.size(); ++i) {
       if (i)
@@ -3058,10 +3085,13 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
       their += starts[i];
     }
     their += ")";
-    error(node->getLocation(), "the 'match' on '" + subjName +
-                                   "' does not handle " + cases + ": add " +
-                                   (several ? their : arm + " arm") +
-                                   ", or an 'e: _' or '_' arm");
+    // Where the arms need an import, the fallback needs none.
+    error(node->getLocation(),
+          "the 'match' on '" + subjName + "' does not handle " + cases + ": " +
+              importsFirst(imports) + "add " +
+              (several ? their : arm + " arm") +
+              (imports.empty() ? ", or an" : ", or add an") +
+              " 'e: _' or '_' arm");
     ok = false;
   }
   return ok;

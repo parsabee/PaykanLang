@@ -464,13 +464,8 @@ samples/concurrency/README.md.
   error results, `io::File ! err::Status` and `! err::Status`: see the `::io` and
   `::memory` entry below), and a printed one reads `Status(code: NotFound, msg: No such
   file or directory)`. The old names are simply unknown, with no message of
-  their own. Type names are global across an import graph, so where a program imports
-  `::error`, `::io`, `::memory` or `::collections`, neither the program nor a
-  module it imports can declare its own `Status` or `Code`, as neither could declare an
-  `Error` or an `ErrorCode` (docs/stdlib/index.md). A library that declares a `Status` or
-  a `Code` and imports nothing compiles, and a program that imports it next to `::io`
-  does not (`import of module 'lib::st': struct 'Status' conflicts with a type of the same
-  name declared by module '::error'`).
+  their own. A program or module may declare its own `Status` or `Code` beside them: a
+  type belongs to its module (see Fixed).
 - **Breaking:** `::io` and `::memory` report a failure as an error result (#396;
   docs/language/20-errors.md): a function that makes a value and can fail returns
   `T ! err::Status`, and one that makes none `! err::Status`, in place of a
@@ -966,6 +961,42 @@ samples/concurrency/README.md.
   `HashSet.clear`, `LinkedList.clear` and the `clear` of `Stack` and `Queue` set the count
   to 0 before the elements go, so a `__deinit__` they run finds the container empty
   (#421).
+- A type belongs to the module that declares it, as a function does: type names
+  were global across an import graph, so two imported modules could not both declare a
+  `Node`, and a program that imported `::io` could not declare its own `Mode`, `File` or
+  `Status` (`enum 'Mode' conflicts with an imported type of the same name`). Each module's
+  types are its own now: `tree::Node` and `graph::Node` are two types, and so are a
+  program's `Status` and `err::Status`, which it reaches through `::io`. A message names
+  a type bare when no other type the file knows shares its name, and through its module
+  when one does: by the qualifier the file's import gives the module (`initializer of
+  type 'tree::Node' does not match declared type 'graph::Node'`), or by the module's path
+  when the file does not import it (`lib::tree::Node`). Advice spells another module's
+  type by that qualifier, so that it compiles where it is applied (`declare them ('-> int
+  ! a::Denied | a::NotFound')`), and a type of a module the file does not import by its
+  path, after saying to import it (`import '::error' and declare it ('-> int !
+  error::Status')`). One result may carry errors of one name from several modules
+  (`int ! a::NotFound | b::NotFound`), and a set lists its members in one order in every
+  file, a standard library module's errors first (`int ! Status | Alpha`). The instances of generic types
+  are still named by the template's name (`Box<int>`), so two templates' instances of one
+  name still conflict (docs/language/15-modules.md, "Types Belong to Their Module").
+- The send check walked each class derived from the class of what is sent once for every
+  path to it, so its time doubled with each class of a chain of subclasses: a valid
+  program with a chain of 24 classes and one send, or a `Sendable` bound, took 88 s to
+  check, and a class whose two fields are of one class, 22 deep, 40 s. A class, struct or
+  enum found crossable is walked once per question now, and a chain of 40 takes 0.02 s.
+  The check of a module's classes derived from one it sends walked every class again for
+  each of them, so 200 classes, each holding its superclass's type, took 57 s; it keeps
+  what it found crossable from one class to the next, and adds 0.1 s.
+  The error for a derived class that cannot cross named the one a hash table met first
+  (`field 'g' is 'shared In': ... (of class 'Gamma', derived from 'Base')` where `Zed` was
+  declared first), and renaming an unrelated class could change it. It names the first
+  one in the order of declaration (a module's classes in source order, an instance of a
+  generic class where the module first names it, imported classes in import order, each
+  module's in the order it declares them) that declares a field that cannot cross, as
+  derived from the class sent (`(of class 'C2', derived from 'C0')`, not `(of class 'C2',
+  derived from 'C1') (of class 'C1', derived from 'C0')`), and a field of the class itself
+  before any derived class's. Each error of a result sent (`int ! A | B`), and each member
+  of a set value left by a `match`, is checked the same way, as its class.
 - A `match` on a result in a generic function whose type-parameter arm is given an
   optional (`v: T` with `T` = `Str?`, on a `T ! E`) was rejected: `'Str' is not an error of
   'Str? ! Status'`. The arm takes the success whole, `Str?`, as a type-parameter arm does
@@ -1427,6 +1458,22 @@ wrote into the cell, which then aborted the next `lock`. All three are now `'c' 
   `ABoundsResultThatNamesAParameterIsEachUses`,
   `ABoundsErrorSetAUseMakesWrongIsTheUsesError` and
   `ABoundWrongWhateverItsParameterIsIsReportedWhereItIsWritten`).
+- An instance of a generic native function that its own module made (`copyOf<int>` in a
+  function of `lib`, or in a method of a `Cell<Str>` or `Holder<Str>` it made) could be
+  made by no other module of the program. An importer makes its own, which crosses into C
+  by the template's rules, and it was refused, even where the program only called a method
+  of the type the module made: `'lib::copyOf<int>' is a builtin function and cannot be
+  redeclared`. The module's interface listed the instance though its code keeps none (its
+  own calls go to C directly), so its cache entry was rebuilt on every run, and every
+  importer refused a prebuilt `.pkm` of it, one that calls no native function too, as
+  `pkm check` did (`has an IFACE section that does not match its CODE: function
+  'copyOf<int>' is not in CODE`). A module's interface lists no instance of its own generic
+  native functions, and every module that calls one makes it, whether the module comes from
+  its source, its cache entry or a prebuilt file. That holds for a type argument that is a
+  result of several errors (`copyOf<int ! A | B>`, written in either order) or a set value
+  an `e: _` arm holds (`copyOf<A | B>`) too (docs/design/pkm.md; src/Sema/SemaImport.cpp;
+  tests/Driver/PkmTests.cpp, `AGenericNativesInstancesAreEachModulesOwnOnEveryPath` and
+  `AGenericNativesInstancesOfSeveralErrorsAreEachModulesOwn`).
 
 ### Removed
 

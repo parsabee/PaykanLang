@@ -1203,10 +1203,12 @@ TEST(Pkm, EmitPkmAndDump) {
        {"#0 MANIFEST", "#1 IFACE", "#2 CODE", "#3 SYMIDX", "#4 OBJ",
         "module geometry::shapes", "contents 0x41 (HAS_CODE,HAS_OBJECT)",
         "obj: ", "  backend \"mlir\"\n  format \"llvm-bc\"",
-        "display_file \"geometry/shapes.pkn\"", "class Rect super \"\"",
-        "method area() -> int", "func describe(Rect) -> Str",
-        "func Rect(int, int) -> Rect", "payloads 0", "pir:\n",
-        "module \"geometry::shapes\""})
+        "display_file \"geometry/shapes.pkn\"",
+        // A type by its canonical name, its constructor by the module's.
+        "class $geometry::shapes::Rect super \"\"", "method area() -> int",
+        "func describe($geometry::shapes::Rect) -> Str",
+        "func Rect(int, int) -> $geometry::shapes::Rect", "payloads 0",
+        "pir:\n", "module \"geometry::shapes\""})
     EXPECT_TRUE(contains(dump.out, expected)) << expected << "\n" << dump.out;
   EXPECT_FALSE(contains(dump.out, p.Dir.string())) << dump.out;
   auto code = run(std::string(kPaykan) + " pkm dump --section=code " +
@@ -1546,10 +1548,16 @@ void rewriteCode(const fs::path &path,
                  });
 }
 
+/// The record of @p records named @p name; a type of the module by its
+/// short name (`Shape` for `$lib::a::Shape`, its canonical name).
 template <typename Record>
 Record &named(std::vector<Record> &records, const std::string &name) {
   auto it = std::find_if(records.begin(), records.end(),
                          [&](const Record &r) { return r.Name == name; });
+  if (it == records.end())
+    it = std::find_if(records.begin(), records.end(), [&](const Record &r) {
+      return r.Name.starts_with("$") && r.Name.ends_with("::" + name);
+    });
   EXPECT_NE(it, records.end()) << name;
   return *it;
 }
@@ -1621,13 +1629,15 @@ TEST(Pkm, AnInterfaceThatDisagreesIsNotUsed) {
   expectNotUsed("slot", iface([](Interface &i) {
                   named(i.Classes, "Shape").Methods[0].Name = "";
                 }),
-                "has a bad IFACE section: the vtable of class 'Line' does "
-                "not start with the slots of its superclass 'Shape'");
+                "has a bad IFACE section: the vtable of class 'lib::b::Line' "
+                "does not start with the slots of its superclass "
+                "'lib::a::Shape'");
   expectNotUsed("copy", iface([](Interface &i) {
                   named(i.Classes, "Shape").Fields[0].TypeName = "Str";
                 }),
                 "has an IFACE section that does not match module 'lib::a': "
-                "its class 'Shape' is not the one that module describes",
+                "its class 'lib::a::Shape' is not the one that module "
+                "describes",
                 /*checkSeesIt=*/false);
   expectNotUsed("type", iface([](Interface &i) {
                   named(i.Functions, "Line").ReturnTypeName = "";
@@ -1635,7 +1645,7 @@ TEST(Pkm, AnInterfaceThatDisagreesIsNotUsed) {
                 "has a bad IFACE section: return type of function 'Line' has "
                 "unknown type ''");
   expectNotUsed("signature", iface([](Interface &i) {
-                  named(i.Functions, "mk").ReturnTypeName = "Seg";
+                  named(i.Functions, "mk").ReturnTypeName = "$lib::b::Seg";
                 }),
                 "has an IFACE section that does not match its CODE: function "
                 "'mk' is (ptr) -> void in CODE, () -> box by its types in "
@@ -1651,7 +1661,8 @@ TEST(Pkm, AnInterfaceThatDisagreesIsNotUsed) {
                         m.ParamTypeNames[0] = "int?";
                 }),
                 "has an IFACE section that does not match its CODE: method "
-                "'Line.__init__' is (obj, i64, i64, i64) -> void in CODE, "
+                "'lib::b::Line.__init__' is (obj, i64, i64, i64) -> void in "
+                "CODE, "
                 "(obj, opt_i64, i64, i64) -> void by its types in IFACE");
   // A native function is the module's function that calls C.
   expectNotUsed("native", iface([](Interface &i) {
@@ -1708,26 +1719,29 @@ TEST(Pkm, CodeAProgramCannotUseIsNotUsed) {
                       paykan::pir::Type::Void;
                 }),
                 "has a bad CODE section: it does not verify:\nlib::b: "
-                "function '@Shape.__init__' takes a void parameter\n");
+                "function '@lib::a::Shape.__init__' takes a void "
+                "parameter\n");
   expectNotUsed("slot", code([](Module &m) {
                   named(m.Classes, "Seg").VTable[5].Target.clear();
                 }),
                 "has an IFACE section that does not match its CODE: class "
-                "'Seg': slot 5 ('area') of its vtable is empty in CODE");
+                "'lib::b::Seg': slot 5 ('area') of its vtable is empty in "
+                "CODE");
   expectNotUsed("copy", code([](Module &m) {
                   named(m.Classes, "Box<int>").VTable[0].Target.clear();
                 }),
                 "has an IFACE section that does not match its CODE: class "
                 "'Box<int>': slot 0 ('destroy') of its vtable is empty in "
                 "CODE");
-  expectNotUsed("target", rename("Line.extra", "Line.extrb"),
+  expectNotUsed("target", rename("$lib::b::Line.extra", "$lib::b::Line.extrb"),
                 "has an IFACE section that does not match its CODE: class "
-                "'Line': slot 7 ('extra') of its vtable names '@Line.extrb' "
-                "in CODE, which is not the class's or an ancestor's method "
-                "'extra'");
-  expectNotUsed("init", rename("Line.__init__", "Line.__inix__"),
+                "'lib::b::Line': slot 7 ('extra') of its vtable names "
+                "'@lib::b::Line.extrb' in CODE, which is not the class's or "
+                "an ancestor's method 'extra'");
+  expectNotUsed("init",
+                rename("$lib::b::Line.__init__", "$lib::b::Line.__inix__"),
                 "has an IFACE section that does not match its CODE: method "
-                "'Line.__init__' is not in CODE");
+                "'lib::b::Line.__init__' is not in CODE");
   // The constructor of the copy of `Box<int>`, which `bx` calls, linked
   // by another name than the one the compiled code calls: the program's
   // link missed it.
@@ -1751,8 +1765,9 @@ TEST(Pkm, CodeAProgramCannotUseIsNotUsed) {
                   fn(m, "Seg").Sig.Ret = paykan::pir::Type::Void;
                 }),
                 "has an IFACE section that does not match its CODE: class "
-                "'Seg': its constructor is (i64, i64, i64, i64) -> void in "
-                "CODE, its initializer (obj, i64, i64, i64, i64) -> void");
+                "'lib::b::Seg': its constructor is (i64, i64, i64, i64) -> "
+                "void in CODE, its initializer (obj, i64, i64, i64, i64) -> "
+                "void");
   // A struct result is written where a last parameter points.
   expectNotUsed("result", code([&](Module &m) {
                   fn(m, "mk").Sig.Params[0] = paykan::pir::Type::Obj;
@@ -1764,16 +1779,16 @@ TEST(Pkm, CodeAProgramCannotUseIsNotUsed) {
                   named(m.Classes, "Seg").Fields[0].Name = "";
                 }),
                 "has a bad CODE section: it does not verify:\nlib::b: class "
-                "'Seg': its fields do not begin with those of its superclass "
-                "'Line'\n");
+                "'lib::b::Seg': its fields do not begin with those of its "
+                "superclass 'lib::b::Line'\n");
   // `lib::a`'s Shape, and the layouts that begin with it, changed alike.
   expectNotUsed("link", code([](Module &m) {
                   for (const char *c : {"Shape", "Line", "Seg"})
                     named(m.Classes, c).Fields[0].Ty = paykan::pir::Type::F64;
                 }),
                 "has a bad CODE section: it does not match the modules it "
-                "names:\nlib::b: extern class 'Shape' has a different layout "
-                "than its definition in module 'lib::a'\n",
+                "names:\nlib::b: extern class 'lib::a::Shape' has a different "
+                "layout than its definition in module 'lib::a'\n",
                 /*checkSeesIt=*/false);
 }
 
@@ -1879,7 +1894,8 @@ TEST(Pkm, ParamModesAcrossModules) {
   auto dump = p.paykan("pkm dump --section=iface base.pkm");
   for (const char *sig :
        {"func twice(view int) -> int", "func bump(inout int) -> void",
-        "func Counter(view int) -> Counter", "func Cell(inout int) -> Cell",
+        "func Counter(view int) -> $base::Counter",
+        "func Cell(inout int) -> $base::Cell",
         "method add(view int) -> int flags 0x0",
         "method take(inout int) -> void flags 0x2",
         "method __init__(view int) -> void flags 0x0"})
@@ -2171,8 +2187,10 @@ TEST(Pkm, AnOptOutOfSendableIsInTheModuleFile) {
                      "pinned.pkn");
   ASSERT_EQ(made.exitCode, 0) << made.out;
   auto dump = paykan("pkm dump --section=iface lib/pinned.pkm");
-  EXPECT_TRUE(contains(dump.out, "impl !Sendable for Handle")) << dump.out;
-  EXPECT_TRUE(contains(dump.out, "impl !Sendable for Loop")) << dump.out;
+  EXPECT_TRUE(contains(dump.out, "impl !Sendable for $::pinned::Handle"))
+      << dump.out;
+  EXPECT_TRUE(contains(dump.out, "impl !Sendable for $::pinned::Loop"))
+      << dump.out;
   auto r = paykan("--check-only --error-limit=0 --module-path=lib main.pkn");
   EXPECT_NE(r.exitCode, 0);
   const std::string pinned = "which its module keeps on the thread that made "
@@ -2531,8 +2549,9 @@ TEST(Pkm, AFinalClassIsFinalForAnImporter) {
                      "shapes.pkn");
   ASSERT_EQ(made.exitCode, 0) << made.out;
   auto dump = paykan("pkm dump --section=iface lib/shapes.pkm");
-  EXPECT_TRUE(contains(dump.out, "  final class Leaf super")) << dump.out;
-  EXPECT_TRUE(contains(dump.out, "\n  class Open super")) << dump.out;
+  EXPECT_TRUE(contains(dump.out, "  final class $shapes::Leaf super"))
+      << dump.out;
+  EXPECT_TRUE(contains(dump.out, "\n  class $shapes::Open super")) << dump.out;
   for (const char *args :
        {"--module-path=lib main.pkn", "--module-path=lib main.pkn"}) {
     auto r = paykan(args);
@@ -2705,7 +2724,8 @@ fn main() -> int {
   auto tmpl = paykan("pkm dump --section=tmpl lib/geo.pkm");
   EXPECT_TRUE(contains(tmpl.out, "  impls 2\n    struct 0\n    type\n"))
       << tmpl.out;
-  EXPECT_TRUE(contains(tmpl.out, "(impl @10:1-24:2 \"Point\"")) << tmpl.out;
+  EXPECT_TRUE(contains(tmpl.out, "(impl @10:1-24:2 \"$geo::Point\""))
+      << tmpl.out;
   auto iface = paykan("pkm dump --section=iface lib/geo.pkm");
   EXPECT_TRUE(contains(iface.out, "area")) << iface.out;
   for (const char *name : {"scaled", "fold", "weighed", "make"})
@@ -2877,7 +2897,7 @@ TEST(Pkm, AGenericMethodsStoresAreItsModulesToCount) {
   // The module's `show`: the field it lends is held across the call.
   auto pir = paykan("--no-module-cache --emit-pir main.pkn");
   ASSERT_EQ(pir.exitCode, 0) << pir.out;
-  const size_t show = pir.out.find("\nfn @C.show(");
+  const size_t show = pir.out.find("\nfn @\"$c::C.show\"(");
   ASSERT_NE(show, std::string::npos) << pir.out;
   const std::string body =
       pir.out.substr(show, pir.out.find("\n}", show) - show);
@@ -3111,7 +3131,7 @@ TEST(Pkm, AnImportersSubclassOfAClassAModuleSends) {
   }
   ASSERT_EQ(paykan("--emit-pkm lib.pkn").exitCode, 0);
   auto dump = paykan("pkm dump --section=iface lib.pkm");
-  EXPECT_TRUE(contains(dump.out, "impl crosses for Shape")) << dump.out;
+  EXPECT_TRUE(contains(dump.out, "impl crosses for $lib::Shape")) << dump.out;
   EXPECT_FALSE(contains(dump.out, "impl crosses for Kept")) << dump.out;
   fs::remove(dir / "lib.pkn");
   fs::remove_all(dir / ".paykan_cache");
@@ -3311,7 +3331,7 @@ TEST(Pkm, DefaultInitAcrossModules) {
   EXPECT_TRUE(contains(pkm.out, "3 n4 18\n")) << pkm.out;
   EXPECT_TRUE(contains(pkm.out, "live blocks       : 0")) << pkm.out;
   auto dump = paykan("pkm dump --section=iface geo.pkm");
-  EXPECT_TRUE(contains(dump.out, "func Named(int, int, Str) -> Named"))
+  EXPECT_TRUE(contains(dump.out, "func Named(int, int, Str) -> $geo::Named"))
       << dump.out;
   fs::remove_all(dir);
 }
@@ -3369,13 +3389,15 @@ TEST(Pkm, StructsAcrossModules) {
   EXPECT_TRUE(contains(pkm.out, "live blocks       : 0")) << pkm.out;
   auto dump = paykan("pkm dump --section=iface geo.pkm");
   for (const char *line :
-       {"struct Point [local from \"geo\"]", "    field x: int",
+       {"struct $geo::Point [local from \"geo\"]", "    field x: int",
         "    method __init__(int, int) -> void flags 0x0",
         "    method sum() -> int flags 0x6",
         "    method shift(int) -> void flags 0x4",
-        "struct Named [local from \"geo\"]", "    field name: Str",
-        "func Point(int, int) -> Point", "func Point::origin() -> Point",
-        "func Named(Point, Str) -> Named", "func make(int) -> Named"})
+        "struct $geo::Named [local from \"geo\"]", "    field name: Str",
+        "func Point(int, int) -> $geo::Point",
+        "func Point::origin() -> $geo::Point",
+        "func Named($geo::Point, Str) -> $geo::Named",
+        "func make(int) -> $geo::Named"})
     EXPECT_TRUE(contains(dump.out, line)) << line << "\n" << dump.out;
   fs::remove_all(dir);
 }
@@ -3498,7 +3520,8 @@ TEST(Pkm, BorrowedResultsAcrossModules) {
       << useslots.out;
   EXPECT_FALSE(contains(useslots.out, "useslots.pkn:4:")) << useslots.out;
   auto dump = paykan("pkm dump --section=iface base.pkm");
-  EXPECT_TRUE(contains(dump.out, "method peek() -> view Counter flags 0x2"))
+  EXPECT_TRUE(
+      contains(dump.out, "method peek() -> view $base::Counter flags 0x2"))
       << dump.out;
   EXPECT_TRUE(contains(dump.out, "method count() -> inout int flags 0x0"))
       << dump.out;
@@ -3670,9 +3693,10 @@ TEST(Pkm, AModuleFileAssumesNothingOfItsClassesSubclasses) {
   auto paykan = [&](const std::string &args) {
     return run("cd " + dir.string() + " && " + paykanCmd() + " " + args);
   };
-  // The function's text in @p text.
-  auto put = [](const std::string &text) {
-    const size_t start = text.find("fn @\"HashMap<Str, Dog>.put\"(");
+  // The function's text in @p text, where the class is named @p dog (the
+  // module names its own type by its canonical name).
+  auto put = [](const std::string &text, const std::string &dog) {
+    const size_t start = text.find("fn @\"HashMap<Str, " + dog + ">.put\"(");
     if (start == std::string::npos)
       return std::string();
     return text.substr(start, text.find("\n}\n", start) - start);
@@ -3682,8 +3706,8 @@ TEST(Pkm, AModuleFileAssumesNothingOfItsClassesSubclasses) {
   ASSERT_EQ(paykan("--emit-pkm dogs.pkn").exitCode, 0);
   auto code = paykan("pkm dump --section=code dogs.pkm");
   ASSERT_EQ(code.exitCode, 0) << code.out;
-  const std::string program = put(pir.out);
-  const std::string module = put(code.out);
+  const std::string program = put(pir.out, "Dog");
+  const std::string module = put(code.out, "$dogs::Dog");
   ASSERT_FALSE(program.empty()) << pir.out;
   ASSERT_FALSE(module.empty()) << code.out;
   EXPECT_TRUE(contains(program, "= ptr.load box, %self.addr.8 stable\n"))
@@ -4571,7 +4595,7 @@ TEST(Pkm, FunctionTypesAcrossModules) {
        {"func twice((int) -> int) -> (int) -> int",
         "func each(view int[], (view int, inout int) -> void) -> int",
         "    field onClick: (Str) -> Str",
-        "func Button(Str, (Str) -> Str) -> Button"})
+        "func Button(Str, (Str) -> Str) -> $ops::Button"})
     EXPECT_TRUE(contains(dump.out, line)) << line << "\n" << dump.out;
   fs::remove_all(dir);
 }
@@ -4659,7 +4683,9 @@ TEST(Pkm, PrivateNamesAreTheModulesOwn) {
           "'_twice' of 'Pub' is private to module 'lib::shapes'",
           "'_make' of 'Pub' is private to module 'lib::shapes'",
           "'shapes::_GenHidden' is private to module 'lib::shapes'",
-          "'_Node' is private to module 'lib::shapes'",
+          // Spelled bare, it is no type of the file's (a type is its
+          // module's).
+          "variable 'b' has unknown class type '_Node'",
           "'shapes::Conn' cannot be constructed here: its initializer "
           "'___init__' is private to module 'lib::shapes'"})
       EXPECT_TRUE(contains(bad.out, line)) << when << ": " << line << "\n"
@@ -4815,9 +4841,9 @@ TEST(Pkm, WeakFieldsAcrossModules) {
   EXPECT_TRUE(contains(pkm.out, expected)) << pkm.out;
   EXPECT_TRUE(contains(pkm.out, "live blocks       : 0")) << pkm.out;
   auto dump = paykan("pkm dump --section=iface tree.pkm");
-  for (const char *line :
-       {"    field name: Str", "    weak field parent: shared mutable Node?",
-        "    field first: shared mutable Node?"})
+  for (const char *line : {"    field name: Str",
+                           "    weak field parent: shared mutable $tree::Node?",
+                           "    field first: shared mutable $tree::Node?"})
     EXPECT_TRUE(contains(dump.out, line)) << line << "\n" << dump.out;
   fs::remove_all(dir);
 }
@@ -5241,27 +5267,32 @@ TEST(Pkm, ConformancesAcrossModules) {
   // subclass of CK; m2's those of the instantiations it made.
   auto keys = p.paykan(kPaykan, "pkm dump --section=iface pk/lib/keys.pkm");
   ASSERT_EQ(keys.exitCode, 0) << keys.out;
-  EXPECT_TRUE(contains(keys.out, "  impl Hashable for CK\n"
-                                 "  impl Hashable for GBox<int>\n"
-                                 "  impl Hashable for Key\n"
-                                 "  impl Hashable for Keyed<int>\n"
-                                 "  impl Raisable for Status\n"
-                                 "  impl Hashable for _Priv\n"))
+  EXPECT_TRUE(contains(keys.out, "  impl Raisable for $::error::Status\n"
+                                 "  impl Hashable for $lib::keys::CK\n"
+                                 "  impl Hashable for $lib::keys::Key\n"
+                                 "  impl Hashable for $lib::keys::_Priv\n"))
+      << keys.out;
+  EXPECT_TRUE(contains(keys.out, "  impl Hashable for GBox<int>\n"
+                                 "  impl Hashable for Keyed<int>\n"))
       << keys.out;
   EXPECT_FALSE(contains(keys.out, "Named")) << keys.out;
   auto mid = p.paykan(kPaykan, "pkm dump --section=iface pk/lib/mid.pkm");
   ASSERT_EQ(mid.exitCode, 0) << mid.out;
-  EXPECT_TRUE(contains(mid.out, "  struct Key [imported from \"lib::keys\"]"))
+  EXPECT_TRUE(contains(mid.out, "  struct $lib::keys::Key [imported from "
+                                "\"lib::keys\"]"))
       << mid.out;
-  EXPECT_TRUE(contains(mid.out, "  impl Hashable for Key\n")) << mid.out;
-  EXPECT_TRUE(contains(mid.out, "  class MSub super \"CK\" [local from "
+  EXPECT_TRUE(contains(mid.out, "  impl Hashable for $lib::keys::Key\n"))
+      << mid.out;
+  EXPECT_TRUE(contains(mid.out, "  class $lib::mid::MSub super "
+                                "\"$lib::keys::CK\" [local from "
                                 "\"lib::mid\"]\n"))
       << mid.out;
   EXPECT_FALSE(contains(mid.out, "for MSub")) << mid.out;
   auto m2 = p.paykan(kPaykan, "pkm dump --section=iface pk/lib/m2.pkm");
   ASSERT_EQ(m2.exitCode, 0) << m2.out;
   EXPECT_TRUE(contains(m2.out, "  impl Hashable for GBox<bool>\n")) << m2.out;
-  EXPECT_TRUE(contains(m2.out, "  impl Hashable for Keyed<Key>\n")) << m2.out;
+  EXPECT_TRUE(contains(m2.out, "  impl Hashable for Keyed<$lib::keys::Key>\n"))
+      << m2.out;
 
   // keys' templates carry every `impl` block of its generic types, `impl
   // Trait for` blocks too: GBox's plain, Hashable and Named blocks, and
@@ -5377,9 +5408,10 @@ TEST(Pkm, AForgedConformanceIsRejected) {
     ASSERT_EQ(i.Impls.size(), 1u);
     i.Impls[0].Trait = "Named";
   };
+  // (A record names the module's type by its module: `$keys::Key`.)
   const char *notBuiltin = "has a bad IFACE section: DECLS: 'impl Named for "
-                           "Key': 'Named' is not a built-in trait an 'impl' "
-                           "block implements";
+                           "keys::Key': 'Named' is not a built-in trait an "
+                           "'impl' block implements";
 
   // The cache entry, then the one rebuilt in its place.
   ASSERT_EQ(paykan("main.pkn").exitCode, 5);
@@ -5415,7 +5447,7 @@ TEST(Pkm, AForgedConformanceIsRejected) {
 
   writeFile(dir / "keys.pkm", pristine);
   rewriteIface(dir / "keys.pkm", "keys", [](paykan::pkm::Interface &i) {
-    i.Impls.push_back({"Plain", "Hashable"});
+    i.Impls.push_back({"$keys::Plain", "Hashable"});
   });
   auto plain = paykan("main.pkn");
   EXPECT_NE(plain.exitCode, 0) << plain.out;
@@ -5459,6 +5491,7 @@ TEST(Pkm, AnInterfaceThatDoesNotMatchItsCodeIsRejected) {
   ASSERT_EQ(paykan("--emit-pkm geo.pkn").exitCode, 0);
   fs::rename(dir / "geo.pkn", dir / "geo.src");
   const std::string pristine = slurp(dir / "geo.pkm");
+  // (A record names the module's class by its canonical name.)
   auto classNamed = [](paykan::pkm::Interface &i,
                        const std::string &name) -> paykan::pkm::ClassRec & {
     for (auto &c : i.Classes)
@@ -5482,35 +5515,36 @@ TEST(Pkm, AnInterfaceThatDoesNotMatchItsCodeIsRejected) {
   const Case cases[] = {
       {"a class renamed",
        [&](paykan::pkm::Interface &i) {
-         classNamed(i, "Circle").Name = "Circle2";
+         classNamed(i, "$geo::Circle").Name = "$geo::Circle2";
        },
-       mismatch + "class 'Circle2' is not in CODE"},
+       mismatch + "class 'geo::Circle2' is not in CODE"},
       {"a superclass renamed",
        [&](paykan::pkm::Interface &i) {
-         classNamed(i, "Circle").SuperClassName = "";
+         classNamed(i, "$geo::Circle").SuperClassName = "";
        },
-       mismatch + "class 'Circle': its superclass is 'Shape' in CODE, '' "
-                  "in IFACE"},
+       mismatch +
+           "class 'geo::Circle': its superclass is 'geo::Shape' in CODE, '' "
+           "in IFACE"},
       {"a vtable slot renamed",
        [&](paykan::pkm::Interface &i) {
-         renameSlot(classNamed(i, "Shape"));
-         renameSlot(classNamed(i, "Circle"));
+         renameSlot(classNamed(i, "$geo::Shape"));
+         renameSlot(classNamed(i, "$geo::Circle"));
        },
-       mismatch + "class 'Circle': slot 2 of its vtable is 'equals' in "
+       mismatch + "class 'geo::Circle': slot 2 of its vtable is 'equals' in "
                   "CODE, 'equal?' in IFACE"},
       {"a field renamed",
        [&](paykan::pkm::Interface &i) {
-         classNamed(i, "Circle").Fields.front().FieldName = "radius";
+         classNamed(i, "$geo::Circle").Fields.front().FieldName = "radius";
        },
-       mismatch + "class 'Circle': its own fields are (r, d) in CODE, "
+       mismatch + "class 'geo::Circle': its own fields are (r, d) in CODE, "
                   "(radius, d) in IFACE"},
       // An importer lays a class out in the order of its fields.
       {"fields reordered",
        [&](paykan::pkm::Interface &i) {
-         auto &fields = classNamed(i, "Circle").Fields;
+         auto &fields = classNamed(i, "$geo::Circle").Fields;
          std::swap(fields[0], fields[1]);
        },
-       mismatch + "class 'Circle': its own fields are (r, d) in CODE, (d, "
+       mismatch + "class 'geo::Circle': its own fields are (r, d) in CODE, (d, "
                   "r) in IFACE"},
       {"a function renamed",
        [](paykan::pkm::Interface &i) {
@@ -5523,14 +5557,18 @@ TEST(Pkm, AnInterfaceThatDoesNotMatchItsCodeIsRejected) {
       // vtable from its superclass's.
       {"a superclass it does not describe",
        [&](paykan::pkm::Interface &i) {
-         classNamed(i, "Circle").SuperClassName = "ahape";
+         classNamed(i, "$geo::Circle").SuperClassName = "ahape";
        },
-       "has a bad IFACE section: class 'Circle' extends 'ahape', which it "
+       "has a bad IFACE section: class 'geo::Circle' extends 'ahape', which "
+       "it "
        "does not describe"},
       {"an inherited slot renamed in the subclass alone",
-       [&](paykan::pkm::Interface &i) { renameSlot(classNamed(i, "Circle")); },
-       "has a bad IFACE section: the vtable of class 'Circle' does not start "
-       "with the slots of its superclass 'Shape'"},
+       [&](paykan::pkm::Interface &i) {
+         renameSlot(classNamed(i, "$geo::Circle"));
+       },
+       "has a bad IFACE section: the vtable of class 'geo::Circle' does not "
+       "start "
+       "with the slots of its superclass 'geo::Shape'"},
   };
   for (const Case &c : cases) {
     writeFile(dir / "geo.pkm", pristine);
@@ -6212,6 +6250,413 @@ fn main() -> int {
   fs::remove_all(p.Dir);
 }
 
+// An instance of a generic native function is made by every module that
+// calls it, the template's own among them: `natives` makes `copyOf<int>`,
+// `copyOf<Str>` (in the methods of its `Cell<Str>` and `Holder<Str>` too)
+// and `exchange<int>`, and `left`, `right` and the program make them again,
+// on every path the modules come from.  The module's interface lists none of
+// them, so its file agrees with its code; its other functions, its instance
+// of an ordinary generic function (`same<int>`, which `left` calls) and the
+// constructors of the types it made are still in it.  One call writes its
+// type argument, `n::copyOf<int>(6)`, so a written one is covered too; the
+// others are inferred.  (An importer's was refused,
+// `'lib::natives::copyOf<int>' is a builtin function and cannot be redeclared`,
+// and the module's file said `function 'copyOf<int>' is not in CODE`: its cache
+// entry was rebuilt on every run and a prebuilt file was refused.)
+TEST(Pkm, AGenericNativesInstancesAreEachModulesOwnOnEveryPath) {
+  REQUIRE_BACKEND();
+  EveryPathProject p;
+  p.Dir = fs::temp_directory_path() /
+          ("pkm_native_instances_" + std::to_string(getpid()));
+  fs::remove_all(p.Dir);
+  writeFile(p.Dir / "lib" / "natives.pkn",
+            R"(native fn copyOf<T>(x: view T) -> T = "PaykanType_copy";
+native fn exchange<T>(a: inout T, b: inout T) = "Paykan_mem_swap";
+struct Cell<T> { v: T; }
+impl Cell<T> { view fn copied() -> T { return copyOf(self.v); } }
+class Holder<T> {
+  v: T;
+  view fn copied() -> T { return copyOf(self.v); }
+}
+impl Holder<T> { fn __init__(v: T) { self.v = move v; } }
+fn same<T>(x: T) -> T { return x; }
+fn twice(n: int) -> int { return same(copyOf(n)) + copyOf(n); }
+fn swapped(a: int, b: int) -> int {
+  x = a;
+  y = b;
+  exchange(x, y);
+  return x * 10 + y;
+}
+fn cell(s: Str) -> Cell<Str> { return Cell(move s); }
+fn holder(s: Str) -> Holder<Str> { return Holder(move s); }
+)");
+  writeFile(p.Dir / "lib" / "left.pkn",
+            R"(import lib::natives as n;
+fn left() -> int { return n::copyOf(n::same(1)) + n::twice(2); }
+fn leftStr() -> Str {
+  return n::copyOf("l" + "eft") + n::cell("c").copied() + n::holder("h").copied();
+}
+)");
+  writeFile(p.Dir / "lib" / "right.pkn",
+            R"(import lib::natives as n;
+fn right() -> int {
+  a = 3;
+  b = 4;
+  n::exchange(a, b);
+  return a * 10 + b + n::swapped(1, 2);
+}
+fn rightStr() -> Str {
+  s: mutable = "r";
+  t: mutable = "s";
+  n::exchange(s, t);
+  return s + t + n::holder("k").copied();
+}
+)");
+  writeFile(p.Dir / "ok.pkn",
+            R"(import ::io;
+import lib::natives as n;
+import lib::left;
+import lib::right;
+fn main() -> int {
+  io::println(Str(left::left()) + " " + left::leftStr() + " " + Str(right::right()) + " " + right::rightStr());
+  io::println(Str(n::copyOf<int>(6)) + " " + n::copyOf("m") + n::cell("y").copied() + n::holder("z").copied() + " " + Str(n::swapped(5, 6)));
+  return 0;
+}
+)");
+  p.Libs = {"natives", "left", "right"};
+  p.Mixed = "natives";
+  p.Ok = "ok.pkn";
+  p.OkOutput = "5 leftch 64 srk\n6 myz 65\n";
+  expectOnEveryPath(p);
+  const std::string file = (p.Dir / "pk" / "lib" / "natives.pkm").string();
+  auto check = run(std::string(kPaykan) + " pkm check " + file);
+  EXPECT_EQ(check.out, file + ": usable\n");
+  auto iface = run(std::string(kPaykan) + " pkm dump --section=iface " + file);
+  ASSERT_EQ(iface.exitCode, 0) << iface.out;
+  EXPECT_TRUE(contains(iface.out, "  func twice(int) -> int\n")) << iface.out;
+  EXPECT_TRUE(contains(iface.out, "  func same<int>(int) -> int")) << iface.out;
+  EXPECT_TRUE(contains(iface.out, "  func Cell<Str>(Str) -> Cell<Str>"))
+      << iface.out;
+  EXPECT_TRUE(contains(iface.out, "  func Holder<Str>(Str) -> Holder<Str>"))
+      << iface.out;
+  EXPECT_FALSE(contains(iface.out, "copyOf<")) << iface.out;
+  EXPECT_FALSE(contains(iface.out, "exchange<")) << iface.out;
+  fs::remove_all(p.Dir);
+}
+
+// The same with results of several errors as the type arguments: an
+// `int ! A | B` (spelt `int ! B | A` too), the set value `A | B` an `e: _`
+// holds, and the one error `B` another `e: _` holds.  The module makes each
+// instance, and another module and the program make it again.
+TEST(Pkm, AGenericNativesInstancesOfSeveralErrorsAreEachModulesOwn) {
+  REQUIRE_BACKEND();
+  EveryPathProject p;
+  p.Dir = fs::temp_directory_path() /
+          ("pkm_native_error_instances_" + std::to_string(getpid()));
+  fs::remove_all(p.Dir);
+  writeFile(p.Dir / "lib" / "natives.pkn",
+            R"(native fn copyOf<T>(x: view T) -> T = "PaykanType_copy";
+native fn exchange<T>(a: inout T, b: inout T) = "Paykan_mem_swap";
+class A is Raisable { n: int; }
+impl A { fn __init__(n: int) { self.n = n; } }
+impl Raisable for A { view fn message() -> Str { return "A" + Str(self.n); } }
+class B is Raisable { s: Str; }
+impl B { fn __init__(s: Str) { self.s = move s; } }
+impl Raisable for B { view fn message() -> Str { return "B" + self.s; } }
+fn pick(k: int) -> int ! A | B {
+  if k == 0 { raise A(1); }
+  if k == 1 { raise B("x"); }
+  return k;
+}
+fn kept(k: int) -> int ! B | A { return copyOf(pick(k)); }
+fn swapped(k: int) -> int ! A | B {
+  x = pick(k);
+  y = pick(9);
+  exchange(x, y);
+  return y;
+}
+fn left(k: int) -> Str {
+  match pick(k) {
+    v: int { return Str(v); }
+    e: _ { return copyOf(e).message(); }
+  }
+}
+)");
+  writeFile(p.Dir / "lib" / "other.pkn",
+            R"(import lib::natives as n;
+fn show(r: int ! n::B | n::A) -> Str {
+  match r {
+    v: int { return Str(v); }
+    ! e: n::A { return e.message(); }
+    ! e: n::B { return e.message(); }
+  }
+}
+fn again(k: int) -> Str {
+  x = n::pick(k);
+  y = n::pick(5);
+  n::exchange(x, y);
+  return show(n::copyOf(x)) + show(move y);
+}
+fn left(k: int) -> Str {
+  match n::pick(k) {
+    v: int { return Str(v); }
+    ! n::A { return "a"; }
+    e: _ { return n::copyOf(e).message(); }
+  }
+}
+)");
+  writeFile(p.Dir / "ok.pkn",
+            R"(import ::io;
+import lib::natives as n;
+import lib::other as o;
+fn main() -> int {
+  io::println(o::show(n::kept(1)) + " " + o::show(n::swapped(0)) + " " + n::left(0) + n::left(1) + n::left(7) + " " + o::again(0) + " " + o::left(0) + o::left(1) + o::left(3));
+  d = n::copyOf<int ! n::B | n::A>(n::pick(0));
+  x = n::pick(4);
+  y = n::pick(1);
+  n::exchange(x, y);
+  io::println(o::show(move d) + " " + o::show(move x) + " " + o::show(move y));
+  match n::pick(1) {
+    v: int { return v; }
+    e: _ { io::println(n::copyOf(e).message()); }
+  }
+  return 0;
+}
+)");
+  p.Libs = {"natives", "other"};
+  p.Mixed = "natives";
+  p.Ok = "ok.pkn";
+  p.OkOutput = "Bx A1 A1Bx7 5A1 aBx3\nA1 Bx 4\nBx\n";
+  expectOnEveryPath(p);
+  const std::string file = (p.Dir / "pk" / "lib" / "natives.pkm").string();
+  auto check = run(std::string(kPaykan) + " pkm check " + file);
+  EXPECT_EQ(check.out, file + ": usable\n");
+  auto iface = run(std::string(kPaykan) + " pkm dump --section=iface " + file);
+  ASSERT_EQ(iface.exitCode, 0) << iface.out;
+  EXPECT_TRUE(contains(iface.out, "  func pick(int) -> int ! "
+                                  "$lib::natives::A | $lib::natives::B"))
+      << iface.out;
+  EXPECT_FALSE(contains(iface.out, "copyOf<")) << iface.out;
+  EXPECT_FALSE(contains(iface.out, "exchange<")) << iface.out;
+  fs::remove_all(p.Dir);
+}
+
+// Types belong to their module with results of several errors too: two
+// modules each declare a `NotFound`, a third and the program each declare
+// another, and one result carries all of them.  A `try` widens into it, an
+// `e: _` holds what its arms leave, results compare, and a list of such
+// results passes between a module and the program both ways.  The advice
+// in a message spells another module's error by its qualifier, and one the
+// file reaches only through another module by its path, after saying to
+// import that module: applied with the import (`applied.pkn`), it compiles.
+TEST(Pkm, ErrorsOfOneNameFromSeveralModulesInOneResultOnEveryPath) {
+  REQUIRE_BACKEND();
+  EveryPathProject p;
+  p.Dir = fs::temp_directory_path() /
+          ("pkm_errors_of_one_name_" + std::to_string(getpid()));
+  fs::remove_all(p.Dir);
+  writeFile(p.Dir / "lib" / "a.pkn",
+            R"(class NotFound is Raisable { key: Str; }
+impl Raisable for NotFound {
+  view fn message() -> Str { return "a: no " + self.key; }
+}
+class Denied is Raisable;
+impl Raisable for Denied {
+  view fn message() -> Str { return "a: denied"; }
+}
+fn get(i: int) -> int ! NotFound | Denied {
+  if i == 1 { raise NotFound("one"); }
+  if i == 2 { raise Denied(); }
+  return i * 10;
+}
+)");
+  writeFile(p.Dir / "lib" / "b.pkn",
+            R"(class NotFound is Raisable { code: int; }
+impl Raisable for NotFound {
+  view fn message() -> Str { return "b: no " + Str(self.code); }
+}
+fn find(i: int) -> Str ! NotFound {
+  if i == 3 { raise NotFound(3); }
+  return "found";
+}
+)");
+  writeFile(p.Dir / "lib" / "c.pkn",
+            R"(import ::collections as cl;
+import lib::a;
+import lib::b;
+class NotFound is Raisable;
+impl Raisable for NotFound {
+  view fn message() -> Str { return "c: no"; }
+}
+fn mix(i: int) -> int ! a::NotFound | b::NotFound | NotFound {
+  if i == 5 { raise NotFound(); }
+  s = try b::find(i);
+  match a::get(i) {
+    n: int { return n + int(s.len()); }
+    ! a::Denied { return -1; }
+    e: _ { raise e; }
+  }
+}
+fn rest(i: int) -> ! b::NotFound | NotFound | a::NotFound {
+  match mix(i) {
+    int { }
+    e: _ { raise e; }
+  }
+}
+fn one(i: int) -> int ! b::NotFound | a::NotFound {
+  if i == 1 { raise a::NotFound("list"); }
+  if i == 2 { raise b::NotFound(4); }
+  return i;
+}
+fn results() -> cl::List<int ! b::NotFound | a::NotFound> {
+  xs = cl::List<int ! a::NotFound | b::NotFound>();
+  for i in 0..3 { xs.push(one(i)); }
+  return xs;
+}
+fn failures(xs: view cl::List<int ! a::NotFound | b::NotFound>) -> int {
+  n = 0;
+  for i in unsigned(0)..xs.len() {
+    match xs.at(i) {
+      int { }
+      _ { n += 1; }
+    }
+  }
+  return n;
+}
+fn count<T>(xs: view cl::List<T>) -> unsigned => xs.len();
+)");
+  writeFile(p.Dir / "ok.pkn",
+            R"(import ::io;
+import ::collections as cl;
+import lib::a;
+import lib::b;
+import lib::c;
+class NotFound is Raisable;
+impl Raisable for NotFound {
+  view fn message() -> Str { return "main: no"; }
+}
+fn all(i: int) -> int ! a::NotFound | b::NotFound | c::NotFound | NotFound | a::Denied {
+  if i == 6 { raise NotFound(); }
+  return try c::mix(i) + try a::get(0);
+}
+fn show(i: int) -> Str {
+  match all(i) {
+    n: int { return Str(n); }
+    ! e: b::NotFound { return "B " + e.message(); }
+    ! e: a::NotFound { return "A " + e.message(); }
+    e: _ { return e.message(); }
+  }
+}
+fn left(i: int) -> ! c::NotFound | a::Denied | NotFound {
+  match all(i) {
+    int { }
+    ! b::NotFound { }
+    ! a::NotFound { }
+    e: _ { raise e; }
+  }
+}
+fn main() -> int {
+  for i in 0..7 {
+    io::println(show(i));
+    match left(i) {
+      ! e: NotFound { io::println("own " + e.message()); }
+      ! e: c::NotFound { io::println("c " + e.message()); }
+      ! e: a::Denied { io::println(e.message()); }
+      _ { io::println("none"); }
+    }
+  }
+  io::println(Str(c::rest(0) == c::rest(7)) + " " + Str(c::rest(5) == c::rest(5)) + " " + Str(c::rest(0) == c::rest(1)));
+  xs = c::results();
+  xs.push(c::one(2));
+  mine = cl::List<int ! b::NotFound | a::NotFound>();
+  mine.push(c::one(1));
+  mine.push(7);
+  io::println(Str(c::failures(xs)) + " " + Str(c::failures(mine)) + " " + Str(c::count(mine)));
+  while xs.len() > unsigned(0) {
+    match xs.removeAt(unsigned(0)) {
+      n: int { io::println("n " + Str(n)); }
+      ! e: a::NotFound { io::println(e.message()); }
+      ! e: b::NotFound { io::println(e.message()); }
+    }
+  }
+  return 0;
+}
+)");
+  writeFile(p.Dir / "advice.pkn",
+            R"(import lib::a;
+import lib::c;
+class Sub extn a::Denied;
+fn f() -> int ! a::Denied | Sub { return 1; }
+fn g() -> int ! a::Denied { return try c::mix(2); }
+fn h(i: int) => try a::get(i);
+fn main() -> int {
+  match c::mix(1) {
+    v: int { return v; }
+    ! a::NotFound { return 1; }
+  }
+  return 0;
+}
+)");
+  p.Libs = {"a", "b", "c"};
+  p.Mixed = "b";
+  p.Rejected = {
+      {"advice.pkn",
+       "advice.pkn:4:11: error: 'Sub' and 'Denied' are both in 'int ! "
+       "a::Denied | Sub', and 'Sub' is a subclass of 'Denied': 'int ! "
+       "a::Denied' carries it, and a '! Sub' arm matches it\n"
+       "advice.pkn:6:21: error: 'Denied' and 'a::NotFound' from "
+       "'a::get' are not handled, and 'h' does not return them (its "
+       "result is inferred, and an error set never is): handle them "
+       "with 'match', or declare them ('-> int ! a::Denied | "
+       "a::NotFound')\n"
+       "advice.pkn:5:40: error: 'a::NotFound', 'lib::b::NotFound' and "
+       "'c::NotFound' from 'c::mix' are not handled, and 'g' does not "
+       "return them ('-> int ! Denied'): handle them with 'match', or "
+       "import 'lib::b' and declare them ('-> int ! a::Denied | "
+       "a::NotFound | lib::b::NotFound | c::NotFound')\n"
+       "advice.pkn:8:3: error: the 'match' on 'int ! a::NotFound | "
+       "lib::b::NotFound | c::NotFound' does not handle "
+       "'lib::b::NotFound' and 'c::NotFound': import 'lib::b' and add "
+       "their arms ('! lib::b::NotFound' and '! c::NotFound'), or add an "
+       "'e: _' or '_' arm\n"}};
+  p.Ok = "ok.pkn";
+  p.OkOutput =
+      "5\nnone\nA a: no one\nnone\n-1\nnone\nB b: no 3\nnone\n45\n"
+      "none\nc: no\nc c: no\nmain: no\nown main: no\nTrue False False\n"
+      "3 1 2\nn 0\na: no list\nb: no 4\nb: no 4\n";
+  expectOnEveryPath(p);
+  // The advice applied, with the import it names.
+  writeFile(p.Dir / "applied.pkn",
+            R"(import lib::a;
+import lib::b;
+import lib::c;
+fn g() -> int ! a::Denied | a::NotFound | lib::b::NotFound | c::NotFound { return try c::mix(2); }
+fn main() -> int {
+  match c::mix(1) {
+    v: int { return v; }
+    ! a::NotFound { }
+    ! lib::b::NotFound { return 2; }
+    ! c::NotFound { return 3; }
+  }
+  match g() {
+    n: int { return n + 1; }
+    e: _ { return 4; }
+  }
+}
+)");
+  auto applied =
+      run("cd " + p.Dir.string() + " && " + paykanCmd() + " applied.pkn");
+  EXPECT_EQ(applied.exitCode, 0) << applied.out;
+  EXPECT_EQ(applied.out, "") << applied.out;
+  const std::string file = (p.Dir / "pk" / "lib" / "c.pkm").string();
+  auto iface = run(std::string(kPaykan) + " pkm dump --section=iface " + file);
+  ASSERT_EQ(iface.exitCode, 0) << iface.out;
+  EXPECT_TRUE(contains(iface.out, "  func mix(int) -> int ! $lib::a::NotFound "
+                                  "| $lib::b::NotFound | $lib::c::NotFound"))
+      << iface.out;
+  fs::remove_all(p.Dir);
+}
+
 // Only `::memory`'s `Buffer<T>` holds the runtime's buffer object, and only
 // its `Box<T>` is read through its field: a module built under another
 // name of the standard library's kind (`--module-name=::mybuf`) and found
@@ -6362,10 +6807,11 @@ TEST(Pkm, ErrorResultsAcrossModules) {
   // conformances.
   auto dump = paykan("pkm dump --section=iface .paykan_cache/files.pkm");
   for (const char *line :
-       {"  func open(int) -> int ! Denied | NotFound",
-        "  func nested(int) -> (int ! Denied) ! NotFound",
-        "  func check(bool) -> ! Denied", "  impl Raisable for Denied",
-        "  impl Raisable for NotFound"})
+       {"  func open(int) -> int ! $files::Denied | $files::NotFound",
+        "  func nested(int) -> (int ! $files::Denied) ! $files::NotFound",
+        "  func check(bool) -> ! $files::Denied",
+        "  impl Raisable for $files::Denied",
+        "  impl Raisable for $files::NotFound"})
     EXPECT_TRUE(contains(dump.out, line)) << line << "\n" << dump.out;
   // Prebuilt, its source gone.
   ASSERT_EQ(paykan("--emit-pkm files.pkn").exitCode, 0);

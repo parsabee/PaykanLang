@@ -632,7 +632,7 @@ Status checkInterface(const pkm::Interface &iface) {
   std::set<std::string> others, variants;
   for (const pkm::EnumRec &e : iface.Enums)
     for (const std::string &v : e.PayloadVariants)
-      variants.insert(e.Name + names::kQualSep + v);
+      variants.insert(names::variantStructName(e.Name, v));
   for (const pkm::StructRec &s : iface.Structs) {
     others.insert(s.Name);
     if (!variants.count(s.Name) && !initializes(s.Methods))
@@ -838,10 +838,17 @@ Status checkCodeMatchesInterface(const pir::Module &code,
       abstract.insert(c.Name);
   // Each function, a native one's too: CODE has the function that calls C,
   // which takes and returns what any other does.
+  // A function named after a type of the module (its constructor, a
+  // `static fn`) is recorded by the name the module writes (`Node`), and
+  // named in CODE by the type's canonical name (`$lib::tree::Node`).
+  const std::string ownHead =
+      std::string(names::kHiddenQualPrefix) + iface.Module + names::kQualSep;
   for (const pkm::FuncRec &fr : iface.Functions) {
-    if (abstract.count(fr.Name))
+    if (abstract.count(fr.Name) || abstract.count(ownHead + fr.Name))
       continue;
     const pir::Function *f = index.defined(fr.Name);
+    if (!f && !iface.Module.empty())
+      f = index.defined(ownHead + fr.Name);
     if (!f)
       return Status::error("function '" + fr.Name + "' is not in CODE");
     if (Status s = checkSignature("function", fr.Name, *f,

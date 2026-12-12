@@ -1060,7 +1060,7 @@ std::string ModuleLowering::callLabel(const ast::Expr *e) const {
           PL.hiddenOrigin(name, symbol) == own->second)
         return "'" + symbol + "'";
     }
-    return "'" + sema::Sema::displayName(name) + "'";
+    return "'" + sema::Sema::plainDisplayName(name) + "'";
   }
   if (const auto *mc = ast::dyn_cast<ast::MethodCallExpr>(e))
     return "'" + mc->getMethodName() + "'";
@@ -1169,6 +1169,31 @@ bool ModuleLowering::variableMayBeReached(const std::string &name) {
 
 // -- Tuples and structs: their layouts, text and equality
 
+std::string writtenTypeName(const std::string &name) {
+  auto nameChar = [](char c) {
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+           (c >= '0' && c <= '9') || c == '_';
+  };
+  std::string shown;
+  for (size_t i = 0; i < name.size(); ++i) {
+    if (name[i] != '$' || (i > 0 && nameChar(name[i - 1]))) {
+      shown += name[i];
+      continue;
+    }
+    // A type's canonical name, `$<module>::<name>`: its last part.
+    size_t end = i + 1;
+    while (end < name.size() && (nameChar(name[end]) || name[end] == ':'))
+      ++end;
+    const size_t sep = name.rfind(names::kQualSep, end);
+    if (sep == std::string::npos || sep <= i) {
+      shown += name[i];
+      continue;
+    }
+    i = sep + std::string_view(names::kQualSep).size() - 1;
+  }
+  return shown;
+}
+
 namespace {
 
 /// Append @p name as a layout writes it (Runtime.h, "Structs"): its length,
@@ -1202,7 +1227,7 @@ void ModuleLowering::appendTupleLayout(std::vector<int64_t> &words,
     appendName(words,
                *st->getVariantEnum()->getVariants()[st->getVariantIndex()]);
   else if (st)
-    appendName(words, st->getName());
+    appendName(words, writtenTypeName(st->getName()));
   for (size_t i = 0; i < t->getArity(); ++i) {
     ast::Type *e = t->getElementType(i);
     const int64_t off = tupleElementOffset(t, i);

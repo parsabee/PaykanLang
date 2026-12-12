@@ -80,21 +80,31 @@ void Sema::declareFunction(std::string_view name, ast::Type *retTy,
 }
 
 const Sema::FunctionSig *Sema::lookupFunction(std::string_view name) const {
+  // A function named after one of the module's own types (its constructor,
+  // a `static fn`), as the module's code spells it, is the type's.
   auto it = FunctionTable.find(name);
+  if (it == FunctionTable.end())
+    it = FunctionTable.find(functionKey(name));
   return it != FunctionTable.end() ? &it->second : nullptr;
 }
 
-bool Sema::checkDeclNameAvailable(const std::string &name,
+bool Sema::checkDeclNameAvailable(const std::string &declared,
                                   ast::SourceLocation loc, DeclKind kind) {
+  // A type of the module's own by the name the module writes, which is the
+  // one a builtin, a trait or a template would take; the module's own
+  // types are found by it too (ASTContext::ownTypeName).
+  const std::string name =
+      isOwnTypeName(declared) ? shortTypeName(declared) : declared;
   // A builtin type's name (`int`, `u8`, `void`, ...; the parser resolves
   // them before any declaration is seen) is nobody's to declare.
   if (ast::BuiltinType::Kind builtin; ast::builtinKindOfName(name, builtin)) {
     error(loc, "'" + name + "' is a builtin type and cannot be redeclared");
     return false;
   }
-  // Type names are global across an import graph (docs/language/
-  // 15-modules.md): a declaration named like a class, struct or enum an
-  // import reached conflicts with it, whatever it declares.
+  // A type an import reached is named by its module (canonicalTypeName),
+  // but an instantiation of a generic type by its template's short name
+  // (#428): a declaration named like one conflicts with it, whatever it
+  // declares (`Result<int, int>`, an instance of a generic function).
   const bool imported = ImportedTypeOrigins.count(name) != 0;
   const auto importConflict = [&] {
     const char *what = "function";
@@ -1330,17 +1340,6 @@ ast::Type *Sema::resolveClassNameAnnotation(ast::ClassType *ct,
   }
   if (isImportClashUse(ct->getName()))
     return nullptr;
-  // A private type of an imported module, spelled bare: it is that
-  // module's own (a qualified spelling is reported below).
-  if (names::isModulePrivateName(ct->getName()) &&
-      ct->getName().find(names::kQualSep) == std::string::npos &&
-      ct->getName().find('<') == std::string::npos) // not an instantiation
-    if (auto o = ImportedTypeOrigins.find(ct->getName());
-        o != ImportedTypeOrigins.end()) {
-      error(loc,
-            "'" + ct->getName() + "' is private to module '" + o->second + "'");
-      return nullptr;
-    }
   // The parser emits a ClassType stub for any unknown type name; it may in
   // fact be an enum or a struct, which are resolved here before falling
   // back to classes.
@@ -3798,7 +3797,7 @@ Sema::ExprChecker::checkCallAfterArgs(ast::CallExpr *node, ast::Type *expected,
   // A call by the name of a rejected declaration, or to the constructor of
   // an erroneous class, was already reported at the declaration.  (A builtin
   // keeps its name, and its calls are checked as usual.)
-  if (S.ErroneousNames.count(node->getCalleeName()) &&
+  if (S.ErroneousNames.count(S.functionKey(node->getCalleeName())) &&
       !(sig && sig->IsBuiltin)) {
     ++S.SuppressedFollowOns;
     return sig ? sig->ReturnType : nullptr;
@@ -3838,7 +3837,7 @@ Sema::ExprChecker::checkCallAfterArgs(ast::CallExpr *node, ast::Type *expected,
         (sep == std::string::npos ||
          !S.isFailedImportUse(callee.substr(0, sep))))
       S.error(node->getLocation(),
-              "call to undeclared function '" + displayName(callee) + "'");
+              "call to undeclared function '" + S.displayName(callee) + "'");
     return nullptr;
   }
 
@@ -3867,10 +3866,10 @@ Sema::ExprChecker::checkCallAfterArgs(ast::CallExpr *node, ast::Type *expected,
   }
 
   if (argTypes.size() != sig->ParamTypes.size()) {
-    std::string msg = "function '" + displayName(node->getCalleeName()) +
+    std::string msg = "function '" + S.displayName(node->getCalleeName()) +
                       "' expects " + std::to_string(sig->ParamTypes.size()) +
                       " argument(s), got " + std::to_string(argTypes.size());
-    if (auto d = S.DefaultInits.find(node->getCalleeName());
+    if (auto d = S.DefaultInits.find(S.functionKey(node->getCalleeName()));
         d != S.DefaultInits.end()) {
       msg += " (it has no '";
       msg += names::kMethodInit;
@@ -3898,7 +3897,7 @@ Sema::ExprChecker::checkCallAfterArgs(ast::CallExpr *node, ast::Type *expected,
                                      argTypes[i])) {
       S.error(argExpr->getLocation(),
               "argument " + std::to_string(i + 1) + " of '" +
-                  displayName(node->getCalleeName()) + "' has type '" +
+                  S.displayName(node->getCalleeName()) + "' has type '" +
                   typeName(argTypes[i]) + "', expected '" +
                   typeName(sig->ParamTypes[i]) + "'" +
                   sliceArgNote(sig->ParamTypes[i], argTypes[i]));
@@ -3908,7 +3907,7 @@ Sema::ExprChecker::checkCallAfterArgs(ast::CallExpr *node, ast::Type *expected,
   // (the concurrency prototype's send check).
   if (sig->Async && !S.checkSendArgs(node, *sig))
     return nullptr;
-  const std::string callee = displayName(node->getCalleeName());
+  const std::string callee = S.displayName(node->getCalleeName());
   // A by-value parameter is an owning slot (the prototype): what flows
   // into it converts and, under the copy rule, moves.  A builtin borrows;
   // an imported function of Paykan code does not.
@@ -4224,7 +4223,7 @@ ast::Type *Sema::ExprChecker::checkMethodCall(ast::MethodCallExpr *node) {
         : lt == std::string::npos
             ? "it is not declared Cloneable and has no 'clone'"
             : "its generic class '" +
-                  Sema::displayName(ct->getName().substr(0, lt)) +
+                  S.displayName(ct->getName().substr(0, lt)) +
                   "' is not declared Cloneable";
     S.error(node->getLocation(),
             !unmet.empty()
@@ -5385,6 +5384,12 @@ SemaContext Sema::run(ast::TranslationUnit *tu) {
     FailedModules = &localFailedModules;
   if (!ImportDepth)
     ImportDepth = &localImportDepth;
+  // A module's own types are named by its hidden qualifier (OwnTypeQualifier).
+  if (OpenWorld && !ModuleName.empty()) {
+    OwnTypeQualifier = hiddenQualifier(ModuleName);
+    Ctx.setOwnTypeQualifier(OwnTypeQualifier);
+  }
+
   claimImportQualifiers(tu->getImports());
   for (auto *imp : tu->getImports())
     processImport(imp);
@@ -5782,7 +5787,46 @@ ast::Type *Sema::checkConversion(ast::CallExpr *node,
 
 // -- Top-level
 
+void Sema::qualifyOwnTypes(ast::TranslationUnit *tu) {
+  if (OwnTypeQualifier.empty())
+    return;
+  StringSet &own = OwnTypeNames;
+  auto rename = [&](auto *decl) {
+    own.insert(decl->getName());
+    decl->setName(Ctx.intern(canonicalTypeName(decl->getName())));
+  };
+  for (auto *cd : tu->getClassDecls())
+    rename(cd);
+  for (auto *sd : tu->getStructDecls())
+    rename(sd);
+  for (auto *ed : tu->getEnumDecls())
+    rename(ed);
+  for (auto *cd : tu->getClassDecls())
+    if (own.count(cd->getSuperClassName()))
+      cd->setSuperClassName(
+          Ctx.intern(canonicalTypeName(cd->getSuperClassName())));
+  for (auto *cd : tu->getGenericClassDecls())
+    if (own.count(cd->getSuperClassName()))
+      cd->setSuperClassName(
+          Ctx.intern(canonicalTypeName(cd->getSuperClassName())));
+  // A block that gives the type parameters names one of them too, unless a
+  // generic type has the name (`impl A<T>` for a class `A` is reported as
+  // one that is not generic, as in a program).
+  StringSet generic;
+  for (auto *cd : tu->getGenericClassDecls())
+    generic.insert(cd->getName());
+  for (auto *sd : tu->getGenericStructDecls())
+    generic.insert(sd->getName());
+  for (auto *ed : tu->getGenericEnumDecls())
+    generic.insert(ed->getName());
+  for (auto *im : tu->getImplDecls())
+    if (own.count(im->getTypeName()) &&
+        (im->getTypeParams().empty() || !generic.count(im->getTypeName())))
+      im->setTypeName(Ctx.intern(canonicalTypeName(im->getTypeName())));
+}
+
 bool Sema::visitTranslationUnit(ast::TranslationUnit *node) {
+  qualifyOwnTypes(node);
   // The module's functions by name, before any binder is checked.
   for (const auto *decls :
        {&node->getFuncDecls(), &node->getGenericFuncDecls()})
@@ -6067,7 +6111,7 @@ bool Sema::visitEnumDecl(ast::EnumDecl *node) {
     // (populateStructs): its fields resolve, and are held in place, as a
     // struct's are.  It has no constructor: `E::V(1)` makes the enum.
     const std::string &name =
-        Ctx.intern(node->getName() + names::kQualSep + variant);
+        Ctx.intern(names::variantStructName(node->getName(), variant));
     auto *sd =
         Ctx.make<ast::StructDecl>(fields.front()->getLocation(), name, fields);
     auto *st = Ctx.registerStructType(name, sd->getLocation());
@@ -7438,7 +7482,7 @@ bool Sema::inferResults(const std::vector<ast::FuncDecl *> &fns) {
 }
 
 bool Sema::inferResultOf(const std::string &name, ast::SourceLocation loc) {
-  auto it = InferredFunctions.find(name);
+  auto it = InferredFunctions.find(functionKey(name));
   if (it == InferredFunctions.end())
     return true;
   InferredFunction &fn = it->second;

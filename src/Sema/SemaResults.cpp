@@ -46,9 +46,10 @@ std::string Sema::placeText(const ast::Expr *e) {
   if (const auto *mc = ast::dyn_cast<ast::MethodCallExpr>(e))
     return placeText(mc->getReceiver()) + "." + mc->getMethodName() +
            (mc->getArguments().empty() ? "()" : "(...)");
+  // (The callee as Sema names it: a message shows its hidden qualifiers
+  // as error() does, a type of the module's own as the module writes it.)
   if (const auto *ce = ast::dyn_cast<ast::CallExpr>(e))
-    return Sema::displayName(ce->getCalleeName()) +
-           (ce->getArguments().empty() ? "()" : "(...)");
+    return ce->getCalleeName() + (ce->getArguments().empty() ? "()" : "(...)");
   if (const auto *t = ast::dyn_cast<ast::TryExpr>(e))
     return "try " + placeText(t->getOperand());
   if (const auto *u = ast::dyn_cast<ast::UnaryExpr>(e);

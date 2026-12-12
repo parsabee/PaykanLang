@@ -99,7 +99,7 @@ TEST(Poison, EveryUseOfAPoisonedVariableIsSilent) {
       "m = a; io::println(m);",                // copy
       "match a { _ { io::println(\"m\"); } }", // match subject
       "o: Obj = a; io::println(o);",           // typed declaration
-      "e: Status = a; io::println(e);",        // a type of the standard library
+      "e: io::Mode = a; io::println(e);",      // a type of the standard library
       "u, v = a; io::println(u); io::println(v);", // destructuring source
       "io::println(a.toString().len());",          // chained calls
   };
@@ -317,16 +317,13 @@ TEST(Poison, ColliderDoesNotSilenceTheOriginal) {
       << r.Diagnostics;
 }
 
-// A declaration named like a type an import reached is rejected, and a use
-// of its name here means it, so the uses are follow-ons of that error
-// (SW-33).  Each was taken for the imported type of the name (`::error`'s,
-// which `::io` imports) and reported again: "enum 'Code' has no
-// variant 'A'", "operator '+' is not defined for types 'Code' and
-// 'int'", "call to undeclared function 'Status::A'".  The imported type is
-// still named through its module.
-TEST(Poison, UsesOfADeclarationNamedLikeAnImportedTypeAreSilent) {
+// A declaration named like a type an import reached is the program's own
+// (#464), and a use of its name here means it (SW-33 rejected the
+// declaration and poisoned its uses while type names were global across
+// imports).  The imported type is still named through its module.
+TEST(Poison, ADeclarationNamedLikeAnImportedTypeIsTheProgramsOwn) {
   struct Case {
-    const char *Decl, *Uses, *Declared;
+    const char *Decl, *Uses;
   };
   for (const Case &c :
        {Case{"enum Code { A, B }\n",
@@ -337,13 +334,11 @@ TEST(Poison, UsesOfADeclarationNamedLikeAnImportedTypeAreSilent) {
              "  io::println(Str(Code::A == Code::B));\n"
              "  y: Code = Code::A;\n"
              "  return f(y);\n"
-             "}\n",
-             "enum 'Code'"},
+             "}\n"},
         Case{"class Status { code: int; }\n",
              "class Sub extn Status;\n"
-             "fn f(e: Status) -> int { return e.code + 1; }\n"
-             "fn main() -> int { x = Status(3); return f(x) + x.code; }\n",
-             "class 'Status'"},
+             "fn f(e: view Status) -> int { return e.code + 1; }\n"
+             "fn main() -> int { x = Status(3); return f(x) + x.code; }\n"},
         Case{"struct Status { code: int; }\n",
              "impl Status {\n"
              "  static fn make() -> Status => Status(1);\n"
@@ -352,28 +347,26 @@ TEST(Poison, UsesOfADeclarationNamedLikeAnImportedTypeAreSilent) {
              "fn main() -> int {\n"
              "  x = Status::make();\n"
              "  return x.twice() + Status(2).code;\n"
-             "}\n",
-             "struct 'Status'"},
+             "}\n"},
         Case{"fn Status(x: int) -> int { return x; }\n",
-             "fn main() -> int { return Status(3) + 1; }\n",
-             "function 'Status'"},
+             "fn main() -> int { return Status(3) + 1; }\n"},
         Case{"enum Status { A(x: int), B }\n",
              "fn main() -> int {\n"
              "  e = Status::A(3);\n"
              "  match e { a: A { return a.x; } B { return 0; } }\n"
-             "}\n",
-             "enum 'Status'"}})
-    expectOnly(std::string("import ::io;\n") + c.Decl + c.Uses,
-               std::string("2:1: error: ") + c.Declared +
-                   " conflicts with an imported type of the same name");
+             "}\n"}}) {
+    auto r = semaCheck(std::string("import ::io;\n") + c.Decl + c.Uses);
+    EXPECT_TRUE(r.Ok) << c.Decl << r.Diagnostics;
+  }
   auto r = semaCheck("import ::error as err;\n"
                      "class Status { code: int; }\n"
                      "fn f(e: err::Status) -> err::Code => e.code;\n"
                      "fn main() -> int {\n"
                      "  x = f(err::Status(err::Code::Other, None));\n"
-                     "  return 0;\n"
+                     "  s = Status(1);\n"
+                     "  return s.code;\n"
                      "}\n");
-  EXPECT_EQ(r.ErrorCount, 1u) << r.Diagnostics;
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
 }
 
 // A class whose superclass is in error is registered on Obj, so it matches

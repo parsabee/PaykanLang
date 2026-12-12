@@ -150,6 +150,101 @@ fn main() -> int {
 )pkn"));
 }
 
+// Advice that names an error of a module the file does not import says to
+// import it first: `error::Status` is no type of a file that imports only
+// `::io`, until it imports `::error`.  Applied with the import, it compiles;
+// a file that imports the module is advised by its qualifier, no import.
+TEST(ErrorResult, AdviceImportsTheModuleOfAnErrorItNames) {
+  const char *program = R"pkn(IMPORT
+fn f() -> int {
+  file = try io::open("x.txt", io::Mode::Read);
+  return 0;
+}
+fn g() => try io::open("x.txt", io::Mode::Read);
+fn h() -> int {
+  match io::open("x.txt", io::Mode::Read) {
+    file: io::File { return 1; }
+  }
+}
+fn main() -> int { return 0; }
+)pkn";
+  auto with = [&](const std::string &imports) {
+    std::string text = program;
+    text.replace(text.find("IMPORT"), 6, imports);
+    return check(text);
+  };
+  expectErrors(
+      with("import ::io;"),
+      {"'Status' from 'io::open' is not handled, and 'f' does not return it "
+       "('-> int'): handle it with 'match', or import '::error' and declare "
+       "it ('-> int ! error::Status')",
+       "'Status' from 'io::open' is not handled, and 'g' does not return it "
+       "(its result is inferred, and an error set never is): handle it with "
+       "'match', or import '::error' and declare it ('-> io::File ! "
+       "error::Status')",
+       "the 'match' on 'File ! Status' does not handle 'Status': import "
+       "'::error' and add a '! error::Status' arm, or add an 'e: _' or '_' "
+       "arm"});
+  expectErrors(
+      with("import ::io;\nimport ::error as err;"),
+      {"handle it with 'match', or declare it ('-> int ! err::Status')",
+       "handle it with 'match', or declare it ('-> io::File ! err::Status')",
+       "the 'match' on 'File ! Status' does not handle 'Status': add a '! "
+       "err::Status' arm, or an 'e: _' or '_' arm"});
+  expectOk(check(R"pkn(import ::io;
+import ::error;
+fn f() -> int ! error::Status {
+  file = try io::open("x.txt", io::Mode::Read);
+  return 0;
+}
+fn g() -> io::File ! error::Status => try io::open("x.txt", io::Mode::Read);
+fn h() -> int {
+  match io::open("x.txt", io::Mode::Read) {
+    file: io::File { return 1; }
+    ! error::Status { return 2; }
+  }
+}
+fn main() -> int { return 0; }
+)pkn"));
+}
+
+// A `raise`'s advice is code, as a `try`'s is: an error of a module the
+// file does not import is named after saying to import it, and one of a
+// module it imports by the import's qualifier.
+TEST(ErrorResult, RaiseAdviceImportsTheModuleOfTheErrorItNames) {
+  const char *program = R"pkn(IMPORT
+fn r() -> int {
+  match io::open("x.txt", io::Mode::Read) {
+    file: io::File { return 1; }
+    e: _ { raise move e; }
+  }
+}
+fn main() -> int { return 0; }
+)pkn";
+  auto with = [&](const std::string &imports) {
+    std::string text = program;
+    text.replace(text.find("IMPORT"), 6, imports);
+    return check(text);
+  };
+  expectErrors(with("import ::io;"),
+               {"'raise' leaves 'r' with a 'Status', which it does not return "
+                "('-> int'): import '::error' and declare it ('-> int ! "
+                "error::Status')"});
+  expectErrors(with("import ::io;\nimport ::error as err;"),
+               {"'raise' leaves 'r' with a 'Status', which it does not return "
+                "('-> int'): declare it ('-> int ! err::Status')"});
+  expectOk(check(R"pkn(import ::io;
+import ::error;
+fn r() -> int ! error::Status {
+  match io::open("x.txt", io::Mode::Read) {
+    file: io::File { return 1; }
+    e: _ { raise move e; }
+  }
+}
+fn main() -> int { return 0; }
+)pkn"));
+}
+
 // -- Results as values
 
 TEST(ErrorResult, ResultsAreValues) {
