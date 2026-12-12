@@ -3669,7 +3669,8 @@ std::string Sema::instantiateFunction(const std::string &name,
   // exported the instantiation (an imported function under the module's
   // hidden qualifier): that one is called, as an imported concrete
   // instantiation of a struct is used (instantiateStruct).  A native one is
-  // made here, as it crosses into C by its template's rules.
+  // made here, as it crosses into C by its template's rules: no module
+  // exports one (exportModuleInfo), so every module makes its own.
   if (const FunctionSig *sig = origin ? lookupFunction(instName) : nullptr;
       sig && sig->IsBuiltin && !tmpl->isNative()) {
     FuncInstantiations[instName] = true;
