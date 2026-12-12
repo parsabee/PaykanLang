@@ -1388,6 +1388,55 @@ TEST(Module, AHiddenQualifierIsShownAsTheModulesPath) {
     EXPECT_EQ(Sema::plainAdviceName(same), same);
 }
 
+// Advice in an instance of another module's template is for that module's
+// code: it names the module's own errors bare, as the template is written,
+// and so it compiles where it is applied.
+TEST(Module, AdviceInAnotherModulesTemplateNamesItsOwnErrorsBare) {
+  auto tmp = (paykan::test::tempDir() / "pkn_template_advice_names").string();
+  std::filesystem::remove_all(tmp);
+  const std::string decls =
+      "class Solo is Raisable { view fn message() -> Str => \"s\"; }\n"
+      "fn fs() -> int ! Solo { raise Solo(); }\n";
+  writeFile(tmp, "lib/m.pkn",
+            decls + "fn a<T>(t: T) -> int { return try fs(); }\n"
+                    "fn r<T>(t: T) -> int { raise Solo(); }\n");
+  auto main = writeFile(tmp, "main.pkn",
+                        "import lib::m;\n"
+                        "fn main() -> int { return m::a(1) + m::r(1); }\n");
+  auto r = semaCheckFile(main, tmp);
+  EXPECT_FALSE(r.Ok);
+  EXPECT_NE(r.Diagnostics.find("'lib::m::a' does not return it ('-> int'): "
+                               "handle it with 'match', or declare it ('-> "
+                               "int ! Solo')"),
+            std::string::npos)
+      << r.Diagnostics;
+  EXPECT_NE(r.Diagnostics.find("'raise' leaves 'lib::m::r' with a 'Solo', "
+                               "which it does not return ('-> int'): declare "
+                               "it ('-> int ! Solo')"),
+            std::string::npos)
+      << r.Diagnostics;
+  EXPECT_EQ(r.Diagnostics.find("m::Solo"), std::string::npos) << r.Diagnostics;
+  // Applied in the module, the advice compiles.  (In a directory of its
+  // own: the process keeps the module it analyzed by its file.)
+  const std::string applied = tmp + "_applied";
+  std::filesystem::remove_all(applied);
+  writeFile(applied, "lib/m.pkn",
+            decls + "fn a<T>(t: T) -> int ! Solo { return try fs(); }\n"
+                    "fn r<T>(t: T) -> int ! Solo { raise Solo(); }\n");
+  main = writeFile(applied, "main.pkn",
+                   "import lib::m;\n"
+                   "fn main() -> int {\n"
+                   "  match m::a(1) {\n"
+                   "    n: int { return n; }\n"
+                   "    ! m::Solo { return 1; }\n"
+                   "  }\n"
+                   "}\n");
+  r = semaCheckFile(main, applied);
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+  std::filesystem::remove_all(tmp);
+  std::filesystem::remove_all(applied);
+}
+
 // What a `lock` block may call of another module is in that module's
 // interface: a function, a struct's method and a class's that may wait are
 // refused, the others are called.  A class the importer could derive from
