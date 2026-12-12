@@ -159,8 +159,10 @@ bool Sema::captureVariable(const std::string &name, ast::Type *ty, Scope *owner,
       const ast::Qualifier q = qualifierOfVar(name);
       noteArchetypeCopy(loc, ty, "to capture it");
       error(loc,
-            "cannot capture '" + name + "' (a unique '" + qualifiedName(q, ty) +
-                "'): a function captures by copy" +
+            "cannot capture '" + name + "' (a " +
+                // (A result in another form holds a unique error.)
+                (q.Form == ast::QualForm::Unique ? "unique" : "move-only") +
+                " '" + formName(q, ty) + "'): a function captures by copy" +
                 (ast::isRefType(ast::stripOptional(ty))
                      ? "; declare it '" +
                            qualifiedName(

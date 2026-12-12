@@ -343,6 +343,20 @@ IfaceBlob
 | 5 | `INST` | yes | instantiations provided and requested (§4.5) |
 | 7 | `DIAG` | no | display file name (project-relative) and per-declaration positions for "declared here" notes (§8.6) |
 
+A class, struct or enum belongs to its module (docs/language/15-modules.md,
+"Types Belong to Their Module"), and a string-typed record names it by its
+canonical name, the module's hidden qualifier (§4.8) and its name:
+`$geometry::shapes::Rect`, `$::error::Status`, in the module's own records
+and in an importer's that spell it alike, so two modules' `Node`s are two
+names.  The struct of the fields of such an enum's variant is
+`$geometry::shapes::Shape.Rect`, not `$geometry::shapes::Shape::Rect`, which
+is the name of type `Rect` of a module `geometry::shapes::Shape`; a
+program's own enum's is `Shape::Rect`.  A function record of a constructor
+or a static function keeps the name the module writes (`Rect`,
+`Rect::unit`), which the importer binds under the module's qualifiers.  An
+instantiation keeps the template's name with canonical arguments
+(`List<$lib::tree::Node>`, §4.4).
+
 A qualifier (docs/language/19-concurrency.md) is part of the type of a
 parameter, a field or a result, and a string-typed record spells it before
 the type's name, as a declaration writes it: `mutable Cell`, `shared mutable
@@ -801,9 +815,13 @@ without erasure or `INST` (§4.5 stays the plan for erased copies):
 - **Identity.** A class instantiation is named `Box<int>`, as a local one
   (open question 3 stands); an instantiation the importer meets as an
   imported class of the template's module is that class. A function
-  instantiation is `$<module>::f<int>`. Type names are unique across a
-  program (Sema rejects two types of one name anywhere in its imports), so
-  one name is one instantiation program-wide.
+  instantiation is `$<module>::f<int>`; one the template's module made is
+  in its `IFACE`, and an importer calls it. An instance of a generic native
+  function is the exception: `IFACE` lists none, and every module that
+  calls one makes it, which crosses into C by its template's rules (the
+  module's own calls go to C directly, so its `CODE` keeps none). Type
+  names are unique across a program (Sema rejects two types of one name
+  anywhere in its imports), so one name is one instantiation program-wide.
 - **Generic methods.** A method or `static fn` with type parameters of its
   own is a template of its type, whichever kind the type is.  An importer
   finds it by the type: for an instantiation, through the template it was

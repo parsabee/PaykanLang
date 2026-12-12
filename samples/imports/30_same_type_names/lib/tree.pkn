@@ -1,0 +1,12 @@
+// A `Node` of its own: `tree::Node` beside `graph::Node`.
+class Node {
+  depth: int;
+}
+
+fn make(d: int) -> Node {
+  return Node(d);
+}
+
+fn depth(n: view Node) -> int {
+  return n.depth;
+}

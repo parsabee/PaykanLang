@@ -132,3 +132,148 @@ fn main() -> int { w: mutable mid::Wrap = mid::Wrap(); t = w.get(); return t.twi
 
   std::filesystem::remove_all(tmpDir);
 }
+
+// A type belongs to its module (#464): the struct of variant `T` of module
+// `lib`'s enum `Node` and module `lib::Node`'s struct `T` are two types,
+// though both are `T` of a `lib::Node`, and a program that imports both
+// modules uses each as its own.
+TEST(Module, AVariantsFieldsAreNotASubmodulesTypeOfTheirName) {
+  auto tmpDir = paykan::test::tempDir() / "pkn_cg_variant_vs_submodule";
+  std::filesystem::remove_all(tmpDir);
+  writeTempFile(tmpDir.string(), "lib.pkn", R"(
+enum Node { T(x: int), U }
+fn mk() -> Node { return Node::T(5); }
+)");
+  writeTempFile(tmpDir.string(), "lib/Node.pkn", R"(
+struct T { x: Str; }
+fn mk() -> T { return T("hello"); }
+fn show(t: T) -> Str { return t.x.clone(); }
+)");
+  auto mainPath = writeTempFile(tmpDir.string(), "main.pkn", R"(
+import ::io;
+import lib::Node as nd;
+import lib;
+fn main() -> int {
+  let t = nd::mk();
+  io::println(t.x);
+  io::println(nd::show(nd::mk()));
+  io::println(lib::mk());
+  n = 0;
+  match lib::mk() {
+    v: T { n = v.x; }
+    _ {}
+  }
+  return n;
+}
+)");
+  LeakGuard leaks;
+  auto r = compileAndRunFile(mainPath);
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "hello\nhello\nT(x: 5)\n");
+  EXPECT_EQ(r.ExitCode, 5);
+  leaks.expectNoLeaks("a variant's fields beside a submodule's type");
+  std::filesystem::remove_all(tmpDir);
+}
+
+// A module's function whose result is inferred through a `static fn` of the
+// module's own type has that result (#464), in the module and where it is
+// imported.
+TEST(Module, AResultInferredThroughAStaticFnOfTheModulesType) {
+  auto tmpDir = paykan::test::tempDir() / "pkn_cg_infer_static";
+  std::filesystem::remove_all(tmpDir);
+  writeTempFile(tmpDir.string(), "m/inf.pkn", R"(
+struct V { x: int; }
+impl V { static fn origin() => V(4); }
+fn g() => V::origin().x;
+fn v() => V::origin();
+)");
+  auto mainPath = writeTempFile(tmpDir.string(), "main.pkn", R"(
+import m::inf;
+fn main() -> int { return inf::g() + inf::v().x; }
+)");
+  auto r = compileAndRunFile(mainPath);
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.ExitCode, 8);
+  std::filesystem::remove_all(tmpDir);
+}
+
+// A module's templates name its enum's variant's fields as a type
+// (`Shape::Rect`): in a generic function's signature and body and in a
+// generic class's field. An importer's instances use the module's struct.
+TEST(Module, ATemplateNamesItsModulesVariantFields) {
+  auto tmpDir = paykan::test::tempDir() / "pkn_cg_template_variant";
+  std::filesystem::remove_all(tmpDir);
+  writeTempFile(tmpDir.string(), "shapes.pkn", R"(
+enum Shape { Empty, Rect(w: int, h: int) }
+fn rectArea(r: view Shape::Rect) => r.w * r.h;
+fn scaled<T>(r: view Shape::Rect, k: T) -> int { return r.w * r.h * int(k); }
+fn areaOf<T>(s: view Shape, k: T) -> int {
+  match s {
+    r: Rect {
+      rr: view Shape::Rect = r;
+      return rectArea(rr) * int(k);
+    }
+    _ { return 0; }
+  }
+}
+class Holder<T> {
+  r: Shape::Rect;
+  t: T;
+  view fn area() -> int { return self.r.w * self.r.h; }
+}
+)");
+  auto mainPath = writeTempFile(tmpDir.string(), "main.pkn", R"(
+import ::io;
+import shapes;
+fn main() -> int {
+  let s = shapes::Shape::Rect(2, 3);
+  io::println(shapes::areaOf(s, 2));
+  match move s {
+    r: Rect {
+      io::println(shapes::scaled(r, 3));
+      let h = shapes::Holder<Str>(move r, "x");
+      io::println(h.area());
+    }
+    _ {}
+  }
+  return 0;
+}
+)");
+  LeakGuard leaks;
+  auto r = compileAndRunFile(mainPath);
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "12\n18\n6\n");
+  EXPECT_EQ(r.ExitCode, 0);
+  leaks.expectNoLeaks("a template naming its module's variant's fields");
+  std::filesystem::remove_all(tmpDir);
+}
+
+// An importer names an imported enum's variant's fields through the
+// module's qualifier or its path (`tree::Kind::Inner`,
+// `lib::tree::Kind::Inner`), and so does another module's template.
+TEST(Module, AnImportedEnumsVariantFieldsAreNamedThroughItsQualifier) {
+  auto tmpDir = paykan::test::tempDir() / "pkn_cg_imported_variant";
+  std::filesystem::remove_all(tmpDir);
+  writeTempFile(tmpDir.string(), "lib/tree.pkn",
+                "enum Kind { Leaf, Inner(n: int) }\n");
+  writeTempFile(tmpDir.string(), "lib/use.pkn", R"(
+import lib::tree as tt;
+fn deep<T>(v: view tt::Kind::Inner, t: T) -> int { return v.n + int(t); }
+)");
+  auto mainPath = writeTempFile(tmpDir.string(), "main.pkn", R"(
+import lib::tree;
+import lib::use;
+fn f(v: view tree::Kind::Inner) -> int { return v.n; }
+fn g(v: view lib::tree::Kind::Inner) -> int { return v.n; }
+fn main() -> int {
+  match tree::Kind::Inner(3) {
+    i: Inner { return f(i) + g(i) + use::deep(i, 2); }
+    _ { return 0; }
+  }
+}
+)");
+  auto r = compileAndRunFile(mainPath);
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.ExitCode, 11);
+  std::filesystem::remove_all(tmpDir);
+}

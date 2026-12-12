@@ -11,6 +11,9 @@
 #include "SemaInternal.h"
 
 #include <algorithm>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
 
 namespace paykan::sema {
 
@@ -65,6 +68,48 @@ bool isPlainValue(ast::Type *ty) {
         return false;
   return true;
 }
+
+/// The classes, structs, enums and set values Sema::uncrossable has found
+/// crossable while one question is asked of it from outside the walk, each
+/// walked once (#431): a chain of subclasses, or a struct with two fields
+/// of one type, would otherwise be walked once for every path to each of
+/// its types.  What is on the way is assumed crossable, and a failure ends
+/// the whole walk, so an answer found holds until the question ends, when
+/// it is dropped; a run of questions (CrossableQuestion) keeps the answers
+/// of each that finds nothing.
+struct CrossableMemo {
+  std::unordered_set<const ast::Type *> Types;
+  /// Types, in the order they were found.
+  std::vector<const ast::Type *> Found;
+  /// The questions, and runs of them, being asked.
+  unsigned Asking = 0;
+
+  void add(const ast::Type *t) {
+    if (Types.insert(t).second)
+      Found.push_back(t);
+  }
+  /// Drop what was found after the first @p kept.
+  void dropAfter(size_t kept) {
+    while (Found.size() > kept) {
+      Types.erase(Found.back());
+      Found.pop_back();
+    }
+  }
+};
+thread_local CrossableMemo Crossable;
+
+/// One question asked of Sema::uncrossable, or a run of them: what is
+/// found crossable is dropped when the outermost ends.
+class CrossableQuestion {
+public:
+  CrossableQuestion() { ++Crossable.Asking; }
+  ~CrossableQuestion() {
+    if (--Crossable.Asking == 0)
+      Crossable.dropAfter(0);
+  }
+  CrossableQuestion(const CrossableQuestion &) = delete;
+  CrossableQuestion &operator=(const CrossableQuestion &) = delete;
+};
 
 } // namespace
 
@@ -495,18 +540,25 @@ bool Sema::checkCrossedClasses(const ast::TranslationUnit *tu) {
     std::vector<InstantiationFrame> Frames;
   };
   std::vector<Report> reports;
-  std::unordered_set<const ast::ClassType *> checked;
-  for (const auto &[name, other] : Ctx.getClassTypes()) {
+  // One run of questions: a class found crossable for one class is not
+  // walked again for the next (#431).  The answers of a question that
+  // finds a class that cannot cross are dropped, since they may rest on
+  // it.
+  const CrossableQuestion run;
+  for (ast::ClassType *other : Ctx.getClassesInOrder()) {
     const ast::ClassType *ct = other->getSuperClass();
     while (ct && !crossed.count(ct))
       ct = ct->getSuperClass();
-    if (!ct || !checked.insert(other).second)
+    if (!ct)
       continue;
     std::string why;
     {
       // A subclass of what is sent is sent as it.
       const bool saved = std::exchange(RecordCrossings, true);
+      const size_t kept = Crossable.Found.size();
       why = uncrossable(other, {}, "");
+      if (!why.empty())
+        Crossable.dropAfter(kept);
       RecordCrossings = saved;
     }
     if (why.empty())
@@ -857,6 +909,19 @@ ast::Type *Sema::checkAtomicMethodCall(ast::MethodCallExpr *node,
 // `move`", "The send check")
 
 bool Sema::isCopyablePart(ast::Type *ty, ast::Qualifier q, std::string *why) {
+  // A result's success is in its place's form (the place keeps `shared` of
+  // `shared Node ! E`, resolveFallibleAnnotation), and each of its errors
+  // is unique: through an optional of it too.
+  if (const ast::Type *t = ty ? ast::stripOptional(ty) : nullptr;
+      t && ast::isa<ast::FallibleType>(t)) {
+    const auto *ft = ast::cast<ast::FallibleType>(t);
+    if (!isCopyablePart(ft->getSuccessType(), q, why))
+      return false;
+    for (ast::Type *m : ft->getErrorTypes())
+      if (!isCopyable(m, why))
+        return false;
+    return true;
+  }
   if (ty && ast::isRefType(ty))
     return q.Form == ast::QualForm::Shared ||
            q.Form == ast::QualForm::AtomicShared ||
@@ -866,8 +931,13 @@ bool Sema::isCopyablePart(ast::Type *ty, ast::Qualifier q, std::string *why) {
 
 bool Sema::isCopyable(ast::Type *ty, std::string *why) {
   auto part = [&](const std::string &what, ast::Type *t, ast::Qualifier q) {
+    // (A result is named with its form: `(atomic shared Node ! E)?`.)
     if (why && why->empty())
-      *why = what + " ('" + qualifiedName(q, t) + "')";
+      *why = what + " ('" +
+             (ast::isa<ast::FallibleType>(ast::stripOptional(t))
+                  ? formName(q, t)
+                  : qualifiedName(q, t)) +
+             "')";
   };
   if (!ty || ast::isa<ast::PoisonType>(ty) || ast::isa<ast::BuiltinType>(ty) ||
       ast::isa<ast::AtomicType>(ty))
@@ -1092,6 +1162,7 @@ static bool isInstanceOf(const std::string &name, std::string_view base) {
 }
 
 void Sema::setModuleName(std::string_view canonical) {
+  ModuleName = canonical;
   SystemModule = canonical.starts_with(module_name::kSep);
   MemoryModule = canonical == names::kModuleMemory;
 }
@@ -1180,6 +1251,7 @@ bool Sema::checkParallelBufferCall(const ast::MethodCallExpr *node,
 
 std::string Sema::uncrossable(ast::Type *ty, ast::Qualifier q,
                               const std::string &path, bool held) {
+  const CrossableQuestion question;
   // The reason's subject: the value itself, or the part of it at @p path (a
   // tuple's element, and an element's element, is `.1`, `.0.1`; a part of
   // each element of an array or a buffer is `[].1`, `items[].cache`).  It
@@ -1229,18 +1301,29 @@ std::string Sema::uncrossable(ast::Type *ty, ast::Qualifier q,
                        path, /*held=*/true);
   // A type reached again on the way (a list's `next: Node?`, a struct that
   // holds a container of itself) is being checked already.
-  static thread_local std::vector<const ast::Type *> onTheWay;
+  // (Each with the number of times it is: a chain of subclasses puts
+  // hundreds on the way, #431.)
+  static thread_local std::unordered_map<const ast::Type *, unsigned> onTheWay;
   struct OnTheWay {
-    explicit OnTheWay(const ast::Type *t) { onTheWay.push_back(t); }
-    ~OnTheWay() { onTheWay.pop_back(); }
+    const ast::Type *T;
+    explicit OnTheWay(const ast::Type *t) : T(t) { ++onTheWay[t]; }
+    ~OnTheWay() {
+      if (auto it = onTheWay.find(T); --it->second == 0)
+        onTheWay.erase(it);
+    }
     OnTheWay(const OnTheWay &) = delete;
     OnTheWay &operator=(const OnTheWay &) = delete;
   };
   auto already = [&](const ast::Type *t) {
-    return std::find(onTheWay.begin(), onTheWay.end(), t) != onTheWay.end() ||
+    return onTheWay.count(t) || Crossable.Types.count(t) ||
            // Found Sendable by itself (isSendable), nothing on the way
            // assumed.
            (SendableTypes && !RecordCrossings && SendableTypes->count(t));
+  };
+  // @p t, walked, crosses: "".
+  auto crosses = [&](const ast::Type *t) {
+    Crossable.add(t);
+    return std::string();
   };
   // A type its module keeps on the thread that made it (#378).
   auto pinned = [&](const ast::Type *t, const std::string &name) {
@@ -1260,8 +1343,10 @@ std::string Sema::uncrossable(ast::Type *ty, ast::Qualifier q,
     if (already(st))
       return "";
     const OnTheWay walking(st);
-    if (ast::Type *elem = bufferElementType(st))
-      return uncrossable(elem, {}, path, /*held=*/true);
+    if (ast::Type *elem = bufferElementType(st)) {
+      std::string why = uncrossable(elem, {}, path, /*held=*/true);
+      return why.empty() ? crosses(st) : why;
+    }
     const auto &types = st->getElementTypes();
     for (size_t i = 0; i < types.size() && i < st->getNumFields(); ++i) {
       const std::string &f = st->getFieldName(i);
@@ -1270,7 +1355,7 @@ std::string Sema::uncrossable(ast::Type *ty, ast::Qualifier q,
       if (!why.empty())
         return why;
     }
-    return "";
+    return crosses(st);
   }
   if (auto *tt = ast::dyn_cast<ast::TupleType>(ty)) {
     const auto &types = tt->getElementTypes();
@@ -1290,7 +1375,7 @@ std::string Sema::uncrossable(ast::Type *ty, ast::Qualifier q,
       if (ast::StructType *p = et->getPayload(i))
         if (std::string why = uncrossable(p, {}, path, held); !why.empty())
           return why;
-    return "";
+    return crosses(et);
   }
   // A result or a set value, walked as a tagged union: its success and
   // each member (docs/language/20-errors.md).
@@ -1305,7 +1390,10 @@ std::string Sema::uncrossable(ast::Type *ty, ast::Qualifier q,
     for (ast::Type *m : errorsOf(ty))
       if (std::string why = uncrossable(m, {}, path, held); !why.empty())
         return why;
-    return "";
+    // A set value is its members, each walked as itself; a result's
+    // success is walked with the qualifier it is reached by, so a result
+    // is walked again (#431).
+    return ast::isa<ast::ErrorSetType>(ty) ? crosses(ty) : std::string();
   }
   // A reference: by its qualifier, then by what the object holds.
   // (The value itself is named with its type by whoever asks.)
@@ -1332,42 +1420,58 @@ std::string Sema::uncrossable(ast::Type *ty, ast::Qualifier q,
     UnsentArchetype = ct;
     return at("a '" + *param + "', which is not bounded 'Sendable'");
   }
-  // A class's own and inherited fields.
   if (already(ct))
     return "";
   const OnTheWay walking(ct);
   // Only what is sent: asking whether a type is Sendable sends nothing.
   if (RecordCrossings)
     CrossedClasses.insert(ct);
-  std::string why;
-  // A value typed as this class may be of a class derived from it.
-  for (const auto &[name, other] : Ctx.getClassTypes()) {
-    if (other == ct || !why.empty())
-      continue;
-    for (const ast::ClassType *c = other->getSuperClass(); c;
-         c = c->getSuperClass())
-      if (c == ct) {
-        why = uncrossable(other, q, path, held);
-        if (!why.empty())
-          why += " (of class '" + other->getName() + "', derived from '" +
-                 ct->getName() + "')";
-        break;
-      }
-  }
-  for (const ast::ClassType *c = ct; c && why.empty(); c = c->getSuperClass())
+  // The fields @p c declares.
+  auto fieldsOf = [&](const ast::ClassType *c) -> std::string {
     for (const auto &[f, fty] : c->getFields()) {
       const std::string sub = part(f);
-      if (c->isWeakField(f)) {
-        why = "field '" + sub +
-              "' is 'weak': a 'weak' reference watches an object of its own "
-              "thread";
-        break;
-      }
-      why = uncrossable(fty, c->findFieldQualifier(f), sub);
-      if (!why.empty())
-        break;
+      if (c->isWeakField(f))
+        return "field '" + sub +
+               "' is 'weak': a 'weak' reference watches an object of its "
+               "own thread";
+      if (std::string why = uncrossable(fty, c->findFieldQualifier(f), sub);
+          !why.empty())
+        return why;
     }
-  return why;
+    return "";
+  };
+  // The class's own and inherited fields.
+  for (const ast::ClassType *c = ct; c; c = c->getSuperClass())
+    if (std::string why = fieldsOf(c); !why.empty())
+      return why;
+  // A value typed as this class may be of a class derived from it, at any
+  // depth.  Each is sent as this class, and adds the fields it declares
+  // (its inherited ones are walked here, or as the class it derives from):
+  // the first that cannot cross, in the order the classes were declared,
+  // is named (#431).  One on the way (the value's own class, reached
+  // through a field of its base's type) has its fields walked there, and
+  // one found crossable needs no walk.
+  std::vector<const ast::ClassType *> walked;
+  for (const ast::ClassType *d : Ctx.getDerivedClasses(ct)) {
+    if (already(d))
+      continue;
+    const OnTheWay walkingDerived(d);
+    if (RecordCrossings)
+      CrossedClasses.insert(d);
+    std::string why = pinned(d, d->getName());
+    if (why.empty())
+      why = fieldsOf(d);
+    if (!why.empty())
+      return why + " (of class '" + d->getName() + "', derived from '" +
+             ct->getName() + "')";
+    walked.push_back(d);
+  }
+  // Each derived class walked crosses too: what it inherits was walked as
+  // this class or a class derived from it, and so was every class derived
+  // from it.
+  for (const ast::ClassType *d : walked)
+    crosses(d);
+  return crosses(ct);
 }
 
 bool Sema::isSendable(ast::Type *ty) {
@@ -1645,19 +1749,23 @@ bool Sema::checkSendArgs(ast::SourceLocation loc,
     } else if (place && !moved) {
       // A value holding references: a Copyable one (shared parts, handles)
       // copies; one holding a unique part moves.
+      // (A result's success is in the argument's form: a cell's handle, or
+      // a frozen object, copies.)
       std::string part;
-      if (!isCopyable(ty, &part)) {
+      if (!isCopyablePart(ty, q, &part)) {
         noteArchetypeCopy(arg->getLocation(), ty, "to copy it into a task");
+        const std::string tyText =
+            q.Form != ast::QualForm::Unique ? formName(q, ty) : typeName(ty);
         std::string msg = "cannot copy '";
         msg += text;
         msg += "' (";
         if (part.empty()) {
           msg += "a move-only '";
-          msg += typeName(ty);
+          msg += tyText;
           msg += "'";
         } else {
           msg += "a '";
-          msg += typeName(ty);
+          msg += tyText;
           msg += "' holding ";
           msg += part;
         }
@@ -1748,7 +1856,9 @@ bool Sema::checkBorrowQualifiers(const ast::ParamModes &modes,
     if (modes.mode(i) == ast::ParamMode::Value)
       continue;
     ast::Type *ty = args[i]->getResolvedType();
-    if (!ty || !ast::isRefType(ty))
+    // A result whose value is a reference is held in that reference's form
+    // (ast::resultReference, #494): a cell's is reached in a `lock` block.
+    if (!ty || (!ast::isRefType(ty) && !ast::resultReference(ty)))
       continue;
     // A `shared` object passes to a `view` or an `inout` as a unique one
     // does, with no retain or release; an immutable one is frozen
@@ -2172,7 +2282,13 @@ ast::Type *Sema::checkPartialMove(ast::UnaryExpr *node,
       node->setMoveIsCopy(true);
       continue;
     }
-    if (q.Form != ast::QualForm::Unique) {
+    // A result's value is in the field's form, and its errors are unique:
+    // one that is not Copyable so (`shared Node ! Status`) is a unique part.
+    const bool uniqueResult = x == ma &&
+                              ast::isa<ast::FallibleType>(ast::stripOptional(
+                                  link->getResolvedType())) &&
+                              !isCopyablePart(link->getResolvedType(), q);
+    if (q.Form != ast::QualForm::Unique && !uniqueResult) {
       error(loc, "cannot move '" + placeText(link) + "': it is '" +
                      qualifiedName(q, link->getResolvedType()) +
                      "', not a unique part of '" + name + "'");
@@ -2673,6 +2789,10 @@ ast::Qualifier Sema::qualifierOf(const ast::Expr *e) {
       return f;
     return t;
   }
+  // `try e` gives e's value, in the form e's place (or its call's result)
+  // keeps for it: the success of a `shared Node ! E` is a `shared Node`.
+  if (const auto *te = ast::dyn_cast<ast::TryExpr>(e))
+    return qualifierOf(te->getOperand());
   if (const auto *u = ast::dyn_cast<ast::UnaryExpr>(e)) {
     if (u->getOpcode() == ast::UnaryOpcode::Move)
       return qualifierOf(u->getOperand());
@@ -2807,14 +2927,22 @@ std::string Sema::functionValueQualifierError(ast::Qualifier q,
 }
 
 bool Sema::checkQualifierApplies(ast::Qualifier q, ast::Type *inner,
-                                 ast::SourceLocation loc) {
+                                 ast::SourceLocation loc, bool isValue) {
   if (q.isUnique() || !inner)
     return true;
+  // A result's qualifier is its value's: `shared Node ! E` keeps `shared` in
+  // the slot and the result holds `Node` (resolveFallibleAnnotation).  So a
+  // qualifier over a result, as a type argument gives it (`T` with T =
+  // `shared Node ! E`), applies where it applies to the value.
+  if (const auto *ft = ast::dyn_cast<ast::FallibleType>(inner);
+      ft && ft->getSuccessType() != Ctx.getVoidTy())
+    return checkQualifierApplies(q, ft->getSuccessType(), loc);
   // A struct, a tuple or an array is a value wherever it is, whatever it
   // holds: it takes no qualifier.  One to share, or to freeze for every
   // thread, goes in a `mem::Box<T>`, an object (`atomic shared
   // mem::Box<Buffer<float>>`).
-  const bool ref = ast::isRefType(inner) || ast::isa<ast::AtomicType>(inner);
+  const bool ref =
+      !isValue && (ast::isRefType(inner) || ast::isa<ast::AtomicType>(inner));
   // A weak declaration's form is its parser's: what it may name is
   // checkWeakType's to say.
   if (ResolvingWeakDecl && q.Form == ast::QualForm::Shared && !ref)
@@ -2856,7 +2984,7 @@ bool Sema::checkQualifierApplies(ast::Qualifier q, ast::Type *inner,
     }
     return true;
   case ast::QualForm::Mutex:
-    if (!ast::isRefType(inner)) {
+    if (isValue || !ast::isRefType(inner)) {
       error(loc, std::string("'") + q.spelling() +
                      "' holds an object for now, not '" + typeName(inner) +
                      "': wrap the value in a class");
@@ -2943,6 +3071,8 @@ bool Sema::checkPartQualifier(ast::Qualifier q, PartKind kind,
       return false;
     }
     return true;
+  case PartKind::Whole:
+    return true; // the declaration's (checkQualifierApplies)
   }
   return true;
 }
@@ -3059,13 +3189,18 @@ bool Sema::checkQualifiedFlow(ast::Qualifier dst, ast::Expr *src,
     return ok;
   }
   ast::Type *ty = src ? src->getResolvedType() : nullptr;
+  // A result's value is a reference when its innermost success is one: its
+  // place keeps that reference's form (`shared` of `shared Node ! E`,
+  // resolveFallibleAnnotation), so it converts as the reference does, and
+  // is named as it.
+  ast::Type *const held = ast::resultReference(ty);
   // A value (a function value too) copies: the forms are of references,
   // so it skips the conversions below, but not the copy rule, which sees
   // the unique references it holds.
   const bool value = ty && !ast::isa<ast::PoisonType>(ty) &&
                      !ast::isRefType(ast::stripOptional(ty)) &&
                      !ast::isa<ast::AtomicType>(ty) &&
-                     !ast::isa<ast::TaskType>(ty);
+                     !ast::isa<ast::TaskType>(ty) && !held;
   // A task handle read from a variable into an owning slot (a result,
   // another variable) leaves with it: the variable is spent, as by
   // `await` (the prototype's typestate, checkTasksAwaited).
@@ -3106,8 +3241,8 @@ bool Sema::checkQualifiedFlow(ast::Qualifier dst, ast::Expr *src,
         dst.isUnique() && !dst.Mutable
             ? std::string("a unique reference")
             : std::string("a '") + dst.spelling() + noun(dst);
-    error(loc, "cannot store a '" + qualifiedName(sq, ty) + "' in " + what +
-                   ", " + slot + ": " +
+    error(loc, "cannot store a '" + qualifiedName(sq, held ? held : ty) +
+                   "' in " + what + ", " + slot + ": " +
                    (sq.Form != ast::QualForm::Unique
                         ? std::string("a '") + sq.spelling() + noun(sq) +
                               " is stored only as '" + sq.spelling() + "'"
@@ -3156,8 +3291,12 @@ bool Sema::materializeFlow(ast::Qualifier dst, ast::Expr *src,
       u && u->getOpcode() == ast::UnaryOpcode::Move)
     inner = u->getOperand();
   ast::Type *ty = src->getResolvedType();
-  if (std::string why = unsent(
-          ty, sq, loc, std::string("to make it '") + dst.spelling() + "'");
+  // A result's value is what is made (its error stays unique): the
+  // lowering makes the cell, or freezes the object, in its success.
+  ast::Type *const held = ast::resultReference(ty);
+  if (std::string why =
+          unsent(held ? held : ty, sq, loc,
+                 std::string("to make it '") + dst.spelling() + "'");
       !why.empty()) {
     error(loc, "cannot make '" + placeText(inner) + "' (a '" +
                    qualifiedName(sq, ty) + "') '" + dst.spelling() +
@@ -3296,19 +3435,25 @@ bool Sema::checkCopyRule(ast::Expr *src, ast::SourceLocation loc,
         CurrentClassCtx->ViewMethod)
       return true;
   }
+  // (A result's success is in the place's form, and its errors are unique.)
   const ast::Qualifier sq = qualifierOf(src);
+  const bool result = ast::isa<ast::FallibleType>(ast::stripOptional(ty));
   std::string part;
-  if (sq.Form != ast::QualForm::Unique || isCopyablePart(ty, sq, &part))
+  if ((sq.Form != ast::QualForm::Unique && !result) ||
+      isCopyablePart(ty, sq, &part))
     return true;
   const std::string text = placeText(inner);
   noteArchetypeCopy(src->getLocation(), ty, "to copy it");
+  // A result in another form is named with its success's qualifier.
+  const std::string tyText =
+      sq.Form != ast::QualForm::Unique ? formName(sq, ty) : typeName(ty);
   std::string msg = "cannot copy '" + text + "'";
   if (ast::isRefType(ty))
     msg += " (a unique '" + qualifiedName(sq, ty) + "')";
   else if (part.empty())
-    msg += " (a '" + typeName(ty) + "')";
+    msg += " (a '" + tyText + "')";
   else
-    msg += ": '" + typeName(ty) + "' holds unique " + part;
+    msg += ": '" + tyText + "' holds unique " + part;
   const auto *id = ast::dyn_cast<ast::Identifier>(inner);
   const VarKind kind = id ? varKind(id->getName()) : VarKind::Plain;
   // A Cloneable value has a copy too (#369).

@@ -1447,8 +1447,8 @@ match <expr> {
 }
 ```
 
-- A type arm matches only an object whose class is exactly the given type (a subclass does
-  not match).
+- A type arm matches an object of the given class or of any subclass of it; the first arm
+  that matches runs.
 - An optional binding (`name: Type`) introduces a local variable in that arm.
 - `_` matches anything; must be the last arm.
 - `match` is a statement, not an expression.
@@ -1533,16 +1533,14 @@ fn float(x: int) -> int { ... }    // error: 'float' is a builtin type and canno
 ```
 
 The names of the standard library (`print`, `println`, `open`, `File`, `Status`, ...) are
-not builtins: a program may declare its own `fn print` or `class File`. Type names are
-global across an import graph, though ([Modules](15-modules.md)), so a program that imports
-`::io` cannot also declare a class, struct, enum, trait or function named `File`, `Status`
-or `Code` (`class 'File' conflicts with an imported type of the same name`, `enum
-'Code' ...`). A generic type of a module, such as `List`, is named through
-its module (`collections::List<int>`) and leaves its name free: a program may declare its
-own `List`. The names of instantiations are global too, though: a program's own
-`List<int>` next to `collections::List<int>` is an error (`instantiation 'List<int>' of
-'List' conflicts with the instantiation 'List<int>' of '::collections::List' (type names
-are global across imports)`; see [the standard library](../stdlib/index.md#quick-summary)).
+not builtins: a program may declare its own `fn print` or `class File`, also where it
+imports `::io`: a type belongs to its module ([Modules](15-modules.md#types-belong-to-their-module)),
+so the program's `File` and `io::File` are two types. A generic type of a module, such as
+`List`, is named through its module (`collections::List<int>`) and leaves its name free: a
+program may declare its own `List`. The names of instantiations are not per module yet: a
+program's own `List<int>` next to `collections::List<int>` is an error for now
+(`instantiation 'List<int>' of 'List' conflicts with the instantiation 'List<int>' of
+'::collections::List'`; see [the standard library](../stdlib/index.md#quick-summary)).
 
 The same rule applies between user declarations: `fn Point()` next to `class Point` is
 rejected with `'Point' is already declared as a class`, and a function or class cannot

@@ -2823,6 +2823,114 @@ TEST(Lowering, AnInitsFirstAssignmentOfAFieldReleasesNoOldValue) {
   EXPECT_NE(kid.find("field.load %self.12, Kid.s\n"), std::string::npos) << kid;
 }
 
+// The value an assignment replaces goes after the store where letting go of
+// it may run a `__deinit__`, an object's that dies with it (through a
+// buffer too), which may reach the place through another reference: an
+// object's field, what an `inout` name names (#421).  Where none may run
+// (an object of a class no other module may derive from runs only those
+// this one knows of), and in a variable's own storage, which no other code
+// reaches, it goes first, where it is, as it did.
+TEST(Lowering, AReplacedValueGoesAfterTheStoreWhereADeinitMayReachIt) {
+  const char *src = R"(
+    import ::memory as mem;
+    final class Plain { n: int; }
+    final class Res { n: int; fn __deinit__() { } }
+    class Open { n: int; }
+    class H {
+      p: Plain?;
+      r: Res?;
+      o: Open?;
+      ps: mem::Buffer<Plain>;
+      rs: mem::Buffer<Res>;
+    }
+    fn put(slot: inout Res?, other: inout Plain?) {
+      slot = Res(4);
+      other = Plain(4);
+    }
+    fn main() -> int {
+      let h: shared mutable = H(None, None, None, mem::Buffer<Plain>(),
+                                mem::Buffer<Res>());
+      h.p = Plain(1);
+      h.r = Res(1);
+      h.o = Open(1);
+      h.ps = mem::Buffer<Plain>();
+      h.rs = mem::Buffer<Res>();
+      t = (Res(2), 1);
+      t = (Res(3), 2);
+      put(h.r, h.p);
+      return 0;
+    }
+  )";
+  // Whether the field @p f is stored before its old value is released.
+  auto storesFirst = [](const std::string &m, const std::string &f) {
+    const size_t load = m.find(", H." + f + "\n");
+    return m.find(", H." + f + ", ", load) < m.find("release %old.", load);
+  };
+  for (lowering::World world :
+       {lowering::World::Open, lowering::World::Closed}) {
+    auto l = lower(src, "", lowering::Copies::Shared, world);
+    ASSERT_TRUE(l.Ok) << l.Error;
+    const std::string m = function(l.Text, "main");
+    EXPECT_FALSE(storesFirst(m, "p")) << m;
+    EXPECT_TRUE(storesFirst(m, "r")) << m;
+    EXPECT_EQ(storesFirst(m, "o"), world == lowering::World::Open) << m;
+    // Only the buffer of objects that run one is set aside, not the one of
+    // `Plain`s, nor the local tuple.
+    EXPECT_EQ(count(m, " = local.addr %mem.old."), 1u) << m;
+    EXPECT_LT(m.find(", H.rs\n"), m.find(" = local.addr %mem.old.")) << m;
+    // Through an `inout` name: the `Res` after the store, the `Plain`
+    // before it.
+    const std::string put = function(l.Text, "put");
+    const size_t second = put.find("call @Plain(");
+    EXPECT_LT(put.find("ptr.store %slot."), put.find("release %old.box."))
+        << put;
+    EXPECT_LT(put.find("release %old.box.", second),
+              put.find("ptr.store %other.", second))
+        << put;
+  }
+}
+
+TEST(Lowering, AResultIsSetAsideWhenAnyOfItsErrorsMayRunADeinit) {
+  // A result's old value is set aside, and let go after the store, when
+  // one of its errors runs a `__deinit__`, wherever that error is in the
+  // set; one whose errors run none is let go of first.  The errors are
+  // objects of final classes: a struct with a `__deinit__` is set aside
+  // whatever holds it, and an object of a class another module may derive
+  // from may run one.  `R` sorts after `P`, so a walk that stopped at a
+  // result's first error would miss it.
+  const char *src = R"(
+    struct P { n: int; }
+    impl P { view fn message() -> Str => "p"; }
+    impl Raisable for P;
+    final class Q { n: int; }
+    impl Q { view fn message() -> Str => "q"; }
+    impl Raisable for Q;
+    final class R { n: int; fn __deinit__() { } }
+    impl R { view fn message() -> Str => "r"; }
+    impl Raisable for R;
+    class H {
+      a: int ! P | Q;
+      b: int ! P | R;
+    }
+    fn q() -> int ! P | Q { raise Q(1); }
+    fn r() -> int ! P | R { raise R(1); }
+    fn main() -> int {
+      let h: shared mutable = H(0, 0);
+      h.a = q();
+      h.b = r();
+      return 0;
+    }
+  )";
+  for (lowering::World world :
+       {lowering::World::Open, lowering::World::Closed}) {
+    auto l = lower(src, "", lowering::Copies::Shared, world);
+    ASSERT_TRUE(l.Ok) << l.Error;
+    const std::string m = function(l.Text, "main");
+    EXPECT_EQ(count(m, " = local.addr %mem.old."), 1u) << m;
+    EXPECT_LT(m.find(", H.b\n"), m.find(" = local.addr %mem.old.")) << m;
+  }
+}
+
 TEST(Lowering, CallRootedFieldReadRetainsTheFieldAndReleasesTheReceiver) {
   auto l = lower(R"(
     class H { s: shared Str; }
@@ -2966,7 +3074,7 @@ TEST(Lowering, StringMatchSubjectIsAStrReleasedOnEveryExit) {
   EXPECT_EQ(count(fn, "release"), 0u) << fn;
 }
 
-TEST(Lowering, ClassMatchComparesVTablesAndBindsAnOwnedVariable) {
+TEST(Lowering, ClassMatchTestsClassesAndBindsAnOwnedVariable) {
   auto l = lower(R"(import ::io;
     class A;
     impl A { fn __init__() {} }
@@ -2984,12 +3092,15 @@ TEST(Lowering, ClassMatchComparesVTablesAndBindsAnOwnedVariable) {
   )");
   ASSERT_TRUE(l.Ok) << l.Error;
   std::string m = function(l.Text, "main");
-  EXPECT_NE(m.find("vtable.load %"), std::string::npos) << m;
+  // B's arm asks the runtime whether the object is one of B or of a
+  // subclass of it (#471); A's, the class of the subject's type, holds
+  // without a test.
   EXPECT_NE(m.find("vtable.addr B"), std::string::npos) << m;
-  EXPECT_NE(m.find("vtable.addr A"), std::string::npos) << m;
+  EXPECT_EQ(count(m, "call @$rt.Paykan_instance_of("), 1u) << m;
+  EXPECT_EQ(m.find("vtable.addr A"), std::string::npos) << m;
   // Each class is tested in turn, A only while B failed, then a switch on
   // the first that held, with the wildcard as its default.
-  EXPECT_EQ(count(m, "select %is."), 2u) << m;
+  EXPECT_EQ(count(m, "select %is."), 1u) << m;
   EXPECT_EQ(count(m, "if %match.open."), 1u) << m;
   EXPECT_NE(m.find("switch %match.arm."), std::string::npos) << m;
   // The binding is an owned box local: the arm takes over the subject box
@@ -3693,14 +3804,43 @@ TEST(Lowering, ImportedFunctionsAndClassesAreExternItems) {
   EXPECT_NE(t.find("extern fn @\"lib::Adder\"(i64) -> box module \""),
             std::string::npos)
       << t;
-  EXPECT_NE(t.find("extern class Adder module \""), std::string::npos) << t;
+  // A class is named by its module in every module ("$lib::Adder"), and
+  // its constructor qualified as the call sites qualify it.
+  EXPECT_NE(t.find("extern fn @\"lib::Adder\"(i64) -> box module \"lib\" "
+                   "symbol @\"$lib::Adder\"\n"),
+            std::string::npos)
+      << t;
+  EXPECT_NE(t.find("extern class \"$lib::Adder\" module \""), std::string::npos)
+      << t;
   std::string m = function(t, "main");
   EXPECT_NE(m.find("call @\"lib::twice\"("), std::string::npos) << m;
   EXPECT_NE(m.find("call @\"lib::Adder\"("), std::string::npos) << m;
   EXPECT_NE(m.find("field.load %"), std::string::npos) << m;
   // lib defines the class and its functions once.
-  EXPECT_NE(t.find("class Adder {"), std::string::npos) << t;
-  EXPECT_NE(t.find("fn @Adder.add("), std::string::npos) << t;
+  EXPECT_NE(t.find("class \"$lib::Adder\" {"), std::string::npos) << t;
+  EXPECT_NE(t.find("fn @\"$lib::Adder.add\"("), std::string::npos) << t;
+}
+
+// A module's abstract class is named by its module in the PIR
+// ("$lib::Shape"), and its pure method's trap names it as the module
+// writes it, as a panic is read.
+TEST(Lowering, APureMethodsTrapNamesItsClassAsWritten) {
+  auto dir = std::filesystem::temp_directory_path() /
+             ("lowering_pure_" + std::to_string(getpid()));
+  std::filesystem::create_directories(dir);
+  std::ofstream(dir / "lib.pkn")
+      << "class Shape { view fn area() -> int; }\n"
+         "class Sq extn Shape { view fn area() -> int => 4; }\n"
+         "fn make() -> Shape { return Sq(); }\n";
+  auto l = lower("import lib;\n"
+                 "fn main() -> int { return lib::make().area(); }\n",
+                 dir.string());
+  std::filesystem::remove_all(dir);
+  ASSERT_TRUE(l.Ok) << l.Error;
+  const std::string &t = l.Text;
+  EXPECT_NE(t.find("class \"$lib::Shape\" {"), std::string::npos) << t;
+  EXPECT_NE(t.find("cstr @.str0 = \"Shape\" len 5\n"), std::string::npos) << t;
+  EXPECT_EQ(t.find("= \"$lib::Shape\" len"), std::string::npos) << t;
 }
 
 // A method another module compiles is not read here, and may be
@@ -3792,7 +3932,8 @@ TEST(Lowering, ModulesAreNamedByTheirCanonicalModuleName) {
                    "symbol @tag\n"),
             std::string::npos)
       << t;
-  EXPECT_NE(t.find("extern class K module \"b::c::util\""), std::string::npos)
+  EXPECT_NE(t.find("extern class \"$b::c::util::K\" module \"b::c::util\""),
+            std::string::npos)
       << t;
 }
 

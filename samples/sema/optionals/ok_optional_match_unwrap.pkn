@@ -2,7 +2,7 @@ import ::io;
 
 // Optional types: `match` is the unwrap.  A `Node` arm binds
 // every present value, `None` (or `_`) covers the absent case, and a strict
-// subclass arm matches on exact runtime type.
+// subclass arm matches a value of its class or of a subclass of it.
 class Node {
   v: int;
   next: Node?;

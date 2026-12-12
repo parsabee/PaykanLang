@@ -51,6 +51,27 @@ class ASTContext {
 
   // Registry of all class types, keyed by name.
   std::unordered_map<std::string, ClassType *> ClassTypes;
+  /// See setOwnTypeQualifier.
+  std::string OwnTypeQualifier;
+  // The same classes, each once, in the order they entered the registry
+  // (orderClasses may change it), with each one's place in it, and the
+  // classes directly derived from each.
+  std::vector<ClassType *> ClassOrder;
+  std::unordered_map<const ClassType *, size_t> ClassIndex;
+  std::unordered_map<const ClassType *, std::vector<ClassType *>>
+      DirectSubclasses;
+  // Where the module being checked declares, or first names, each of the
+  // classes placeClass was given, and the place in ClassOrder of the first
+  // of them, where they all go (classBefore).
+  std::unordered_map<const ClassType *, SourceLocation> ClassPlaces;
+  size_t PlacedAt = 0;
+  // getDerivedClasses's answers, until the order changes.
+  mutable std::unordered_map<const ClassType *, std::vector<ClassType *>>
+      DerivedClasses;
+  /// Note @p ct, entering the registry, in ClassOrder.
+  void noteClassOrder(ClassType *ct);
+  /// Whether @p a comes before @p b in getClassesInOrder.
+  bool classBefore(const ClassType *a, const ClassType *b) const;
 
   // Registry of all enum types, keyed by name.  Enum types are nominal value
   // types backed by i64; they are NOT class types and live in their own map.
@@ -285,7 +306,23 @@ public:
                                   ClassType *superClass = nullptr);
 
   /// Look up a registered class type by name.  Returns nullptr if not found.
+  /// A module's own type is registered under its canonical name
+  /// (`$lib::tree::Node`, Sema::canonicalTypeName); the module's code spells
+  /// it bare, so a name found nowhere is looked up again under the
+  /// module's own qualifier (setOwnTypeQualifier).  The same holds for
+  /// enums and structs.
   ClassType *lookupClassType(const std::string &name) const;
+
+  /// The hidden qualifier (`$lib::tree`) under which the module this
+  /// context holds registers its own types; empty for a program's main
+  /// module, whose types keep their bare names.
+  void setOwnTypeQualifier(std::string qualifier) {
+    OwnTypeQualifier = std::move(qualifier);
+  }
+  const std::string &getOwnTypeQualifier() const { return OwnTypeQualifier; }
+  /// @p name under the own qualifier, or "" when there is none or @p name
+  /// is qualified already.
+  std::string ownTypeName(const std::string &name) const;
 
   /// Create and register a new (empty) EnumType.  Variants are added to the
   /// returned type via addVariant().  Returns nullptr if the name is taken.
@@ -336,6 +373,29 @@ public:
   const std::unordered_map<std::string, ClassType *> &getClassTypes() const {
     return ClassTypes;
   }
+
+  /// Every class in the registry, each once, in the order of declaration:
+  /// imported classes in import order, each module's in the order it
+  /// declares them, then the module's own classes in source order, an
+  /// instance of a generic class where the module first names it.  A class
+  /// the module did not declare or name enters the order where it entered
+  /// the registry.  Unlike getClassTypes, a walk over it does not depend on
+  /// the standard library's hash.
+  std::vector<ClassType *> getClassesInOrder() const;
+
+  /// The classes derived from @p ct at any depth, in getClassesInOrder's
+  /// order.
+  std::vector<ClassType *> getDerivedClasses(const ClassType *ct) const;
+
+  /// Put @p classes, each registered, in this order among the places they
+  /// hold in the order (an imported module's classes in the order it
+  /// declares them, whatever order their superclasses made them enter in).
+  void orderClasses(const std::vector<ClassType *> &classes);
+
+  /// Note that the module being checked declares @p ct, or first names it
+  /// (an instance of a generic class), at @p at.  The classes noted go
+  /// together, at the place of the first one noted, in source order.
+  void placeClass(ClassType *ct, SourceLocation at);
 };
 
 /// Canonical display name for a type: builtin keyword ("int", "float", …),

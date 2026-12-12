@@ -7,14 +7,14 @@
 #include "Platform.h"
 
 // -- Platform headers
-// POSIX (every supported platform): process spawning (fork, execvp, a
-// close-on-exec pipe, waitpid), mkdtemp, getpid and access, and the dynamic
-// loader (dlopen / dlsym; in libc on current glibc and on macOS, libdl on older
-// glibc: CMAKE_DL_LIBS).
+// POSIX (every supported platform): process spawning (posix_spawn,
+// waitpid), mkdtemp, getpid and access, and the dynamic loader (dlopen /
+// dlsym; in libc on current glibc and on macOS, libdl on older glibc:
+// CMAKE_DL_LIBS).
 #if !defined(_WIN32)
 #include <dlfcn.h>
 #endif
-#include <fcntl.h>
+#include <spawn.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -75,31 +75,43 @@ std::string osExecutablePath() {
 #endif
 }
 
+/// Calls @p visit with each place a command @p name is looked for on the
+/// search path @p dirs (a $PATH value), in order, until it returns true:
+/// `<dir>/<name>`, an empty entry meaning the current directory.
+template <typename Visit>
+void forEachOnPath(std::string_view dirs, const std::string &name,
+                   Visit visit) {
+  size_t start = 0;
+  while (start <= dirs.size()) {
+    size_t colon = dirs.find(':', start);
+    std::string_view dir = dirs.substr(start, colon == std::string_view::npos
+                                                  ? std::string_view::npos
+                                                  : colon - start);
+    fs::path cand = fs::path(dir.empty() ? std::string_view(".") : dir) / name;
+    if (visit(cand) || colon == std::string_view::npos)
+      return;
+    start = colon + 1;
+  }
+}
+
 /// The canonical path of the first executable @p name on $PATH, or "".
 /// An empty $PATH entry means the current directory.
 std::string searchPath(const std::string &name) {
   const char *pathEnv = std::getenv("PATH");
   if (!pathEnv)
     return "";
-  std::string dirs = pathEnv;
-  size_t start = 0;
-  while (start <= dirs.size()) {
-    size_t colon = dirs.find(':', start);
-    std::string dir = dirs.substr(
-        start, colon == std::string::npos ? std::string::npos : colon - start);
-    fs::path cand = fs::path(dir.empty() ? "." : dir) / name;
+  std::string found;
+  forEachOnPath(pathEnv, name, [&](const fs::path &cand) {
     std::error_code ec;
-    if (access(cand.c_str(), X_OK) == 0)
-      return fs::canonical(cand, ec).string();
-    if (colon == std::string::npos)
-      break;
-    start = colon + 1;
-  }
-  return "";
+    if (access(cand.c_str(), X_OK) != 0)
+      return false;
+    found = fs::canonical(cand, ec).string();
+    return true;
+  });
+  return found;
 }
 
-/// The process's environment: what a child is started with, and what
-/// execvp reads.
+/// The process's environment: what a child is started with.
 char **&environment() {
 #if defined(__APPLE__)
   return *_NSGetEnviron();
@@ -130,6 +142,86 @@ std::vector<std::string> childEnvironment(
   return env;
 }
 
+/// The value of the variable @p name in @p envp, as getenv finds it (the
+/// first entry), or nullptr.
+const char *environmentValue(char *const *envp, std::string_view name) {
+  for (char *const *e = envp; e && *e; ++e) {
+    std::string_view entry(*e);
+    if (entry.size() > name.size() && entry[name.size()] == '=' &&
+        entry.substr(0, name.size()) == name)
+      return *e + name.size() + 1;
+  }
+  return nullptr;
+}
+
+/// The search path execvp uses when $PATH is not set.
+constexpr const char *kDefaultSearchPath =
+#if defined(__APPLE__)
+    "/usr/bin:/bin";
+#else
+    "/bin:/usr/bin";
+#endif
+
+/// posix_spawn of the file @p file with @p argv and @p envp, into @p pid;
+/// 0 or the errno of the exec.  A file the system will not start for its
+/// format (ENOEXEC: a script without a `#!` line) is run by /bin/sh, as
+/// execvp does: posix_spawnp does that on macOS, and not on glibc or musl.
+int spawnFile(pid_t &pid, const char *file, std::vector<char *> &argv,
+              char *const *envp) {
+  int error = posix_spawn(&pid, file, nullptr, nullptr, argv.data(), envp);
+  if (error != ENOEXEC)
+    return error;
+  // sh <file> <args>: argv without its argv[0], after "sh" and the file.
+  std::vector<char *> shArgv;
+  shArgv.reserve(argv.size() + 1);
+  shArgv.push_back(const_cast<char *>("sh"));
+  shArgv.push_back(const_cast<char *>(file));
+  shArgv.insert(shArgv.end(), argv.begin() + 1, argv.end());
+  return posix_spawn(&pid, "/bin/sh", nullptr, nullptr, shArgv.data(), envp);
+}
+
+/// Start @p path as execvp would run it, into @p pid; 0 or the errno of the
+/// exec.  A path with a '/' is the file; a bare name is looked up on the
+/// $PATH of @p envp, the child's (the default search path when it has
+/// none), in order: a place that has no such file, or one that cannot be
+/// run (EACCES: not executable, a directory, or a directory on the way that
+/// cannot be searched) is passed over, and when no place could be run the
+/// error is EACCES if one was seen, else ENOENT.
+int spawnCommand(pid_t &pid, const std::string &path, std::vector<char *> &argv,
+                 char *const *envp) {
+  if (path.empty())
+    return ENOENT;
+  if (path.find('/') != std::string::npos)
+    return spawnFile(pid, path.c_str(), argv, envp);
+  const char *dirs = environmentValue(envp, "PATH");
+  int result = ENOENT;
+  bool sawDenied = false;
+  forEachOnPath(dirs ? dirs : kDefaultSearchPath, path,
+                [&](const fs::path &cand) {
+                  // A place with no such file is passed over without a
+                  // child started for it.
+                  int error = access(cand.c_str(), F_OK) == 0
+                                  ? spawnFile(pid, cand.c_str(), argv, envp)
+                                  : errno;
+                  switch (error) {
+                  case EACCES:
+                    sawDenied = true;
+                    return false;
+                  case ENOENT:
+                  case ENOTDIR:
+                  case ELOOP:
+                  case ENAMETOOLONG:
+                    return false;
+                  default: // 0, or an error no other place would change
+                    result = error;
+                    return true;
+                  }
+                });
+  if (result == ENOENT && sawDenied)
+    return EACCES;
+  return result;
+}
+
 } // namespace
 
 std::string executablePath() {
@@ -147,77 +239,42 @@ int spawn(const std::string &path, const std::vector<std::string> &args,
   for (const auto &a : args)
     cargv.push_back(const_cast<char *>(a.c_str()));
   cargv.push_back(nullptr);
-  // The child's environment is made here: between fork and exec the child
-  // of a process that may have threads calls only what is safe there, and
-  // setenv is not.
+  // The child's environment: the process's own, or that with @p extraEnv
+  // added.  It is handed to posix_spawn, which sets nothing in the child.
   std::vector<std::string> env;
   std::vector<char *> cenv;
+  char **envp = environment();
   if (!extraEnv.empty()) {
     env = childEnvironment(extraEnv);
     for (std::string &entry : env)
       cenv.push_back(entry.data());
     cenv.push_back(nullptr);
+    envp = cenv.data();
   }
-  auto cannotRun = [&](int error) {
+  // posix_spawn, not fork and exec: no code of this process runs in the
+  // child before the exec.  fork runs the fork handlers in the child, and
+  // libSystem's allocates there; under AddressSanitizer on macOS that
+  // allocation could find the sanitizer's lock corrupt and the child was
+  // killed before it started the tool (`cc exited with 137`).  macOS makes
+  // the child in the kernel, and glibc (2.24 and later) and musl start it
+  // with clone: neither runs a fork handler, and both report an exec that
+  // failed through the result, as the errno of the exec.  The $PATH search
+  // is spawnCommand's, not posix_spawnp's, which reads this process's $PATH
+  // rather than the child's.
+  pid_t pid = 0;
+  int error = spawnCommand(pid, path, cargv, envp);
+  if (error != 0) {
     errs << "cannot run '" << path << "': " << std::strerror(error) << "\n";
     return -1;
-  };
-  // A failed exec comes back through a pipe whose ends close on exec: the
-  // child writes execvp's errno there before it exits, and a successful
-  // exec closes the child's end, so the parent reads the errno or end of
-  // file.  pipe and fcntl, as macOS has no pipe2; nothing else in the
-  // compiler starts processes, so no other child inherits the ends before
-  // they are marked.
-  int report[2];
-  if (pipe(report) != 0)
-    return cannotRun(errno);
-  for (int fd : report)
-    if (fcntl(fd, F_SETFD, FD_CLOEXEC) != 0) {
-      int error = errno;
-      close(report[0]);
-      close(report[1]);
-      return cannotRun(error);
-    }
-  pid_t pid = fork();
-  if (pid < 0) {
-    int error = errno;
-    close(report[0]);
-    close(report[1]);
-    return cannotRun(error);
   }
-  if (pid == 0) {
-    close(report[0]);
-    if (!cenv.empty())
-      environment() = cenv.data();
-    execvp(path.c_str(), cargv.data());
-    int err = errno;
-    ssize_t written = write(report[1], &err, sizeof err);
-    (void)written; // the parent then sees no errno, only the 127
-    _exit(127);
-  }
-  close(report[1]);
-  int execErrno = 0;
-  ssize_t got = 0;
-  do
-    got = read(report[0], &execErrno, sizeof execErrno);
-  while (got < 0 && errno == EINTR);
-  close(report[0]);
   int status = 0;
-  int waitErrno = 0;
   while (waitpid(pid, &status, 0) < 0)
-    if (errno != EINTR) {
-      waitErrno = errno;
-      break;
+    if (int waitErrno = errno; waitErrno != EINTR) {
+      // With SIGCHLD ignored, a parent's children are reaped for it and no
+      // wait for one succeeds (ECHILD).
+      errs << "waitpid failed: " << std::strerror(waitErrno) << "\n";
+      return -1;
     }
-  // A failed exec first: its errno came through the pipe whether or not
-  // the child could be waited for (with SIGCHLD ignored, a parent's
-  // children are reaped for it and waitpid fails with ECHILD).
-  if (got == static_cast<ssize_t>(sizeof execErrno))
-    return cannotRun(execErrno);
-  if (waitErrno != 0) {
-    errs << "waitpid failed: " << std::strerror(waitErrno) << "\n";
-    return -1;
-  }
   if (WIFEXITED(status))
     return WEXITSTATUS(status);
   if (WIFSIGNALED(status))

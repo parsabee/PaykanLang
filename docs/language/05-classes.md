@@ -524,6 +524,9 @@ Things to know about `__deinit__`:
   call a `shared fn` on it. It can read and change the fields, call the object's other
   methods, and lend `self` to a `view` or `inout` parameter (`registry.note(self)`).
 - What it drops is destroyed where it is dropped, as in any function.
+- An assignment stores its new value before it lets go of the one it replaces. A
+  `__deinit__` that runs as the old value goes and reaches the place through another
+  reference (`self.h.r`) finds the new value there, and a value it stores there stays.
 - It has no `await` in it, and it is never called by name (`c.__deinit__()` is an error).
 - It waits for nothing. An object may be let go of inside a `lock` block, and its
   `__deinit__` runs there, so it takes no lock, runs no `parallel for`, and calls only
@@ -595,7 +598,9 @@ the string ([To a string](04-strings-and-conversions.md#to-a-string)).
 
 ## Checking the class at run time
 
-A `match` on an object compares its **exact** runtime class against each arm, and an arm of
+A `match` on an object tests its runtime class against each arm in turn. An arm naming a
+class matches an object of that class **or of any subclass of it**, as everywhere else a
+subclass's object is one of its superclass, and the first arm that matches runs. An arm of
 the form `name: Class` binds the object with that type:
 
 ```pkn
@@ -618,19 +623,34 @@ class Rect extn Shape {
 impl Rect {
   fn __init__(w: float, h: float) { __super__(); self.w = w; self.h = h; }
 }
+class Square extn Rect;
+
+impl Square {
+  fn __init__(side: float) { __super__(side, side); }
+}
 
 fn describe(s: Shape) -> Str {
   match s {
     c: Circle { return "a circle of radius " + Str(c.r); }
+    q: Square { return "a square of side " + Str(q.w); }
     r: Rect   { return "a " + Str(r.w) + " by " + Str(r.h) + " rectangle"; }
     _         { return "some shape"; }
   }
 }
 
+fn kind(s: Shape) -> Str {
+  match s {
+    r: Rect { return "four corners"; }
+    _       { return "no corners"; }
+  }
+}
+
 fn main() -> int {
   io::println(describe(Circle(1.5)));
+  io::println(describe(Square(2.0)));
   io::println(describe(Rect(2.0, 3.0)));
   io::println(describe(Shape()));
+  io::println(kind(Square(1.0)));
   return 0;
 }
 ```
@@ -639,14 +659,19 @@ Output:
 
 ```
 a circle of radius 1.5
+a square of side 2
 a 2 by 3 rectangle
 some shape
+four corners
 ```
 
-The arm matches only the exact class, never a subclass of it. The `_` arm catches
-everything else. When you can, prefer a virtual method over a `match` on classes: adding a
-new subclass then does not require updating every `match`. [Match](08-match.md#type-mode--matching-on-the-runtime-class)
-has the full rules.
+A `Square` is a `Rect`, so the `Rect` arm of `kind` takes it. In `describe` the `Square`
+arm comes first: placed after the `Rect` arm it could never run, and it is rejected as
+`unreachable arm: the 'Rect' arm above already matches it`. An arm may name an abstract
+class too, which every object of its subclasses is. The `_` arm catches everything else.
+When you can, prefer a virtual method over a `match` on classes: adding a new subclass then
+does not require updating every `match`.
+[Match](08-match.md#type-mode--matching-on-the-runtime-class) has the full rules.
 
 ## Project: the `Task` class
 
@@ -752,7 +777,10 @@ The rest of this chapter gives the precise rules.
   same way: the compiler-generated walk of a class's references, which freezing an object as
   `atomic shared` runs ([Concurrency](19-concurrency.md#atomic-shared-frozen-objects)); a
   method or `static fn` named `__walk` is `'__walk' is reserved for the compiler-generated
-  walk and cannot be declared in class 'C'`.
+  walk and cannot be declared in class 'C'`. So is `__parent`, the link to the superclass
+  that a class arm of a `match` follows: `'__parent' is reserved for the compiler-generated
+  superclass link and cannot be declared in class 'C'`. A struct has no superclass, so its
+  `impl` block may have a `__parent` of its own.
 
 ---
 
@@ -1255,6 +1283,16 @@ A `__deinit__` is the program's code, and runs as any of it does: the object can
 and `toString` run), and an object the code drops is
 destroyed where it is dropped, not once the object being destroyed is done.
 
+An assignment lets go of the value it replaces after the new one is in its place: in an
+object's field, in what an `inout` parameter, an `inout` local, an `inout` result or a
+struct method's `self` names, in an element of a slice and in an `inout` arm's write-back,
+for a reference and for a value held in memory (a buffer, a struct, a tuple, an array, an
+optional, a result, a function value) alike. So a `__deinit__` that the old value's end
+runs, and that reads or assigns the place through another reference to what holds it,
+finds the new value there, and what it assigns stays: `h.r = None` lets go of the object
+`h.r` held once `h.r` is None, and a `__deinit__` of that object that writes `self.h.r =
+Res(self.h, 2)` leaves the new object in `h.r`.
+
 It runs wherever the object's last reference goes, inside a `lock` block too, by no call
 the block writes. So a `__deinit__` is held to a block's rule
 ([What a `lock` block calls](19-concurrency.md#what-a-lock-block-calls)): it takes no lock
@@ -1360,7 +1398,9 @@ impl SportsCar {
   in an `impl` block with its body (`'__init__' has no body: an initializer needs one`),
   and `destroy` cannot be written at all (`'destroy' is reserved for the compiler-generated
   destructor and cannot be declared`), nor `__walk`, the walk the compiler generates
-  (`'__walk' is reserved for the compiler-generated walk and cannot be declared`).
+  (`'__walk' is reserved for the compiler-generated walk and cannot be declared`), nor
+  `__parent`, the link to the superclass (`'__parent' is reserved for the
+  compiler-generated superclass link and cannot be declared`).
 - A class is **abstract** when a slot of its vtable is pure virtual: declared without a body
   in the class or a superclass, and implemented by none of them. Abstractness is never
   declared; the compiler works it out from the vtable. A subclass implements a pure virtual
@@ -1396,13 +1436,8 @@ impl SportsCar {
   'Tile' has no body, but its superclass 'Square' implements it: an implemented method
   cannot become pure virtual again`. A pure virtual method may be declared pure again in a
   subclass (with the same signature); it stays unimplemented.
-- A `match` arm cannot name an abstract class. An arm tests for the exact class, and an
-  object is of an abstract class only while it is being constructed, from where the
-  class's `__init__` has assigned its fields to where the subclass's `__init__` has
-  assigned its own; no constructed object is of it, and no arm should depend on that
-  moment: `a 'match' arm cannot name abstract class 'Shape': an object is of it only while
-  it is being constructed`. The arm that unwraps a `Shape?` is not an exact test and is
-  fine ([Match](08-match.md#valid-arm-types)).
+- A `match` arm may name an abstract class: `s: Shape { ... }` matches an object of any
+  subclass of `Shape` ([Match](08-match.md#subclasses-and-arm-order)).
 - A generic class's pure virtual methods follow the same rules in each instantiation. A
   superclass cannot be generic ([Generics](13-generics.md#declaring-a-generic-class)), so
   nothing can implement them: a generic class with one is abstract in every instantiation,
@@ -1518,9 +1553,11 @@ every `Obj` value is an object of a class (or a `Str`), `Obj()` is an error (`ca
 | `equals`   | `view fn equals(other: Obj) -> bool` | Identity (pointer) comparison |
 | `destroy`  | (compiler-generated)                 | Frees the object             |
 | `__walk`   | (compiler-generated)                 | Freezes what the object holds when it is made `atomic shared` ([Concurrency](19-concurrency.md#atomic-shared-frozen-objects)) |
+| `__parent` | (compiler-generated)                 | Links the class to its superclass, for a class arm of a `match` ([Checking the class at run time](#checking-the-class-at-run-time)) |
 
-Override `toString` and `equals` in your class to customise behaviour. `destroy` and `__walk`
-are generated by the compiler and are final: neither can be declared, overridden or called.
+Override `toString` and `equals` in your class to customise behaviour. `destroy`, `__walk`
+and `__parent` are generated by the compiler and are final: none can be declared,
+overridden or called.
 
 The `==` and `!=` operators are defined in terms of `equals`: `a == b` evaluates `a.equals(b)`
 and `a != b` its negation, dispatched through the vtable. So overriding `equals` also changes how
@@ -1578,11 +1615,11 @@ created for that argument list. See [Generics](13-generics.md).
 | A qualifier after `weak` but `mutable` | `parent: weak shared Node?;`: `'weak' takes 'mutable' or nothing: 'weak Node?' names a 'shared' object, 'weak mutable Node?' a 'shared mutable' one` |
 | Override of `destroy` | A class declares its own `fn destroy()` or `static fn destroy()`, in its body or an `impl` block: `'destroy' is reserved for the compiler-generated destructor and cannot be declared in class 'A'` |
 | Declaration of `__walk` | A class declares a method or `static fn` named `__walk`, in its body or an `impl` block: `'__walk' is reserved for the compiler-generated walk and cannot be declared in class 'C'` (the walk freezes what an `atomic shared` object holds, [Concurrency](19-concurrency.md#atomic-shared-frozen-objects)) |
+| Declaration of `__parent` | A class declares a method or `static fn` named `__parent`: `'__parent' is reserved for the compiler-generated superclass link and cannot be declared in class 'C'` |
 | Override signature mismatch | Override has a different parameter or return type than the base method |
 | Constructing an abstract class | `Shape()` where a pure virtual method of `Shape` has no implementation: `cannot instantiate abstract class 'Shape': 'Shape.area' has no implementation` |
 | Pure virtual over an implementation | A subclass declares without a body a method its superclass implements |
 | Bodiless function outside a class body | `fn f();` at the top level: `function 'f' has no body: ...`; in an `impl` block: `'f' in an 'impl' block has no body: ...`, `'f' has no body: a 'static fn' needs one` or `'__init__' has no body: an initializer needs one` (syntax errors) |
-| `match` arm naming an abstract class | `s: Shape { ... }`: `a 'match' arm cannot name abstract class 'Shape': an object is of it only while it is being constructed` |
 | Override changes a parameter mode | Override drops, adds or changes a parameter's `view` / `inout` |
 | Override changes `view fn` | Override of a `view fn` is not one, or an override of another method is one |
 | `view fn __init__` or a free `view fn` | `__init__` sets up `self`; a free function has no `self` |

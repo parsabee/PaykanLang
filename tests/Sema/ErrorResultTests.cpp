@@ -150,6 +150,64 @@ fn main() -> int {
 )pkn"));
 }
 
+// Advice that names an error of a module the file does not import says to
+// import it first: `error::Status` is no type of a file that imports only
+// `::io`, until it imports `::error`.  Applied with the import, it compiles;
+// a file that imports the module is advised by its qualifier, no import.
+TEST(ErrorResult, AdviceImportsTheModuleOfAnErrorItNames) {
+  const char *program = R"pkn(IMPORT
+fn f() -> int {
+  file = try io::open("x.txt", io::Mode::Read);
+  return 0;
+}
+fn g() => try io::open("x.txt", io::Mode::Read);
+fn h() -> int {
+  match io::open("x.txt", io::Mode::Read) {
+    file: io::File { return 1; }
+  }
+}
+fn main() -> int { return 0; }
+)pkn";
+  auto with = [&](const std::string &imports) {
+    std::string text = program;
+    text.replace(text.find("IMPORT"), 6, imports);
+    return check(text);
+  };
+  expectErrors(
+      with("import ::io;"),
+      {"'Status' from 'io::open' is not handled, and 'f' does not return it "
+       "('-> int'): handle it with 'match', or import '::error' and declare "
+       "it ('-> int ! error::Status')",
+       "'Status' from 'io::open' is not handled, and 'g' does not return it "
+       "(its result is inferred, and an error set never is): handle it with "
+       "'match', or import '::error' and declare it ('-> io::File ! "
+       "error::Status')",
+       "the 'match' on 'File ! Status' does not handle 'Status': import "
+       "'::error' and add a '! error::Status' arm, or add an 'e: _' or '_' "
+       "arm"});
+  expectErrors(
+      with("import ::io;\nimport ::error as err;"),
+      {"handle it with 'match', or declare it ('-> int ! err::Status')",
+       "handle it with 'match', or declare it ('-> io::File ! err::Status')",
+       "the 'match' on 'File ! Status' does not handle 'Status': add a '! "
+       "err::Status' arm, or an 'e: _' or '_' arm"});
+  expectOk(check(R"pkn(import ::io;
+import ::error;
+fn f() -> int ! error::Status {
+  file = try io::open("x.txt", io::Mode::Read);
+  return 0;
+}
+fn g() -> io::File ! error::Status => try io::open("x.txt", io::Mode::Read);
+fn h() -> int {
+  match io::open("x.txt", io::Mode::Read) {
+    file: io::File { return 1; }
+    ! error::Status { return 2; }
+  }
+}
+fn main() -> int { return 0; }
+)pkn"));
+}
+
 // -- Results as values
 
 TEST(ErrorResult, ResultsAreValues) {
@@ -2340,7 +2398,7 @@ fn main() -> int { return 0; }
 
 TEST(ErrorResult, AMarkedArmReadsAValueTypeThatNamesErrors) {
   // A marked arm whose type is the success reads it as errors of the set
-  // where it names them: a strict subclass of a class error is the exact
+  // where it names them: a strict subclass of a class error is the class
   // test.
   expectOk(check(R"pkn(fn sub(r: Sub ! Base) -> int {
   match r {
@@ -2937,7 +2995,7 @@ fn main() -> int { return others(A()) + others(1); }
 
 TEST(ErrorResult, AnInstancesSubclassArmKeepsItsTemplatesSide) {
   // An instance whose value is a strict subclass of an error (`Sub ! Base`
-  // at `T = Sub`) reads its arms as written: `! s: Sub` is the exact test
+  // at `T = Sub`) reads its arms as written: `! s: Sub` is the class test
   // of the error's class, and an unmarked `Sub` arm the value.
   expectOk(check(R"pkn(fn mk<T>(t: T, k: int) -> T ! Base {
   if k == 0 { return t; }
@@ -4082,6 +4140,70 @@ fn mkb() -> (K ! N) ! B2 { raise B2(1); }
 )pkn"));
 }
 
+TEST(ErrorResult, AQualifierOverAResultIsItsValues) {
+  // `shared K ! E` keeps `shared` in the slot over a result of the plain
+  // `K`, so a qualifier over a result applies where it applies to the
+  // value: a type argument (inferred or written), an array's element in a
+  // function's result and a variable's lone qualifier are taken, and the
+  // instance's arms keep the value's form.
+  const char *decls = R"pkn(class K { v: int; }
+fn r(s: shared K) -> shared K ! A | B { return s; }
+fn r1(s: shared K) -> shared K ! A { return s; }
+fn rm(s: shared mutable K) -> shared mutable K ! B { return s; }
+fn id<T>(x: T) -> T { return x; }
+fn n(i: int) -> int ! A { return i; }
+fn many(s: shared K) -> (shared K ! A | B)[2] { return [r(s), r(s)]; }
+)pkn";
+  expectOk(check(std::string(decls) + R"pkn(fn main() -> int {
+  let s: shared K = K(1);
+  match id(r(s)) {
+    x: K { let t: shared K = x; }
+    e: _ { }
+  }
+  match id<shared K ! A>(r1(s)) {
+    x: K { }
+    ! e: A { }
+  }
+  let w: shared mutable K = K(2);
+  match id(rm(w)) {
+    x: K { x.v = 3; }
+    ! e: B { }
+  }
+  let y: shared = r(s);
+  let a = many(s);
+  match a[1] {
+    x: K { }
+    e: _ { }
+  }
+  return w.v;
+}
+)pkn"));
+  // The value's form stays in the instance; a qualifier its value does not
+  // take is refused as it is there.
+  expectErrors(check(std::string(decls) + R"pkn(fn main() -> int {
+  let s: shared K = K(1);
+  match id(r(s)) {
+    x: K { let u: mutable K = move x; }
+    e: _ { }
+  }
+  match id<shared K ! A>(r1(s)) {
+    x: K { x.v = 2; }
+    ! e: A { }
+  }
+  match id<shared int ! A>(n(1)) {
+    x: int { }
+    ! e: A { }
+  }
+  return 0;
+}
+)pkn"),
+               {"cannot store a 'shared K' in variable 'u', a 'mutable' "
+                "reference: a 'shared' reference is stored only as 'shared'",
+                "'x' is immutable (a 'shared K'; write 'shared mutable K' to "
+                "change it); cannot assign to its field 'v'",
+                "'shared' qualifies a reference; 'int' is a value"});
+}
+
 TEST(ErrorResult, AnInoutErrorArmOnAnElementOfSharedResults) {
   // An element's `shared` is its success's form: an error arm changes the
   // error, which takes no qualifier, as on a local or a field; the success
@@ -4208,8 +4330,9 @@ fn main() -> int { return 0; }
 }
 
 TEST(ErrorResult, StrictSubclassArms) {
-  // A strict subclass of a member is a runtime test before the
-  // member's arm; it covers nothing.
+  // A strict subclass of a member is a runtime test before the member's
+  // arm, which takes an error of it or of a subclass of it (#471), an
+  // abstract one too; it covers nothing.
   expectErrors(check(R"pkn(fn fbase() -> int ! Base { raise Sub(); }
 fn g() -> int {
   match fbase() {
@@ -4240,11 +4363,152 @@ fn twice() -> int {
     n: int { return n; }
   }
 }
+class Leaf extn Sub;
+class Shaped extn Base { view fn kind() -> Str; }
+fn deeper() -> int {
+  match fbase() {
+    ! s: Sub { return 1; }
+    ! l: Leaf { return 3; }
+    ! p: Shaped { return 4; }
+    ! b: Base { return 2; }
+    n: int { return n; }
+  }
+}
 fn main() -> int { return 0; }
 )pkn"),
                {"unreachable arm: the 'Base' arm above already matches it",
                 "the 'match' on 'int ! Base' does not handle 'Base'",
+                "unreachable arm: the 'Sub' arm above already matches it",
                 "unreachable arm: the 'Sub' arm above already matches it"});
+}
+
+TEST(ErrorResult, ASuperclassArmTakesTheMembersUnderIt) {
+  // A '!' arm naming a superclass of members takes each of them the arms
+  // above left, counts for them and leaves the rest to `e: _`; an arm on a
+  // set value does the same, and the match on it is exhaustive (#471).  A
+  // rejected 'inout' binding still takes them, so an arm after it naming
+  // one is unreachable because of that arm.
+  expectOk(check(R"pkn(class Animal { view fn message() -> Str; }
+impl Raisable for Animal;
+class Dog extn Animal { view fn message() -> Str { return "dog"; } }
+class Lab extn Dog;
+class Cat extn Animal { view fn message() -> Str { return "cat"; } }
+fn pick(k: int) -> int ! Dog | Cat | A {
+  if k == 0 { raise Lab(); }
+  if k == 1 { raise Cat(); }
+  if k == 2 { raise A(); }
+  return k;
+}
+fn all(k: int) -> int {
+  match pick(k) {
+    n: int { return n; }
+    ! l: Lab { return 1; }
+    ! a: Animal { return a.message().len(); }
+    ! A { return 3; }
+  }
+}
+fn rest(k: int) -> int ! A {
+  match pick(k) {
+    n: int { return n; }
+    ! a: Animal { return 0; }
+    e: _ { raise e; }
+  }
+}
+fn onTheSet(k: int) -> int {
+  match pick(k) {
+    n: int { return n; }
+    e: _ {
+      match e {
+        d: Dog { return 1; }
+        a: Animal { return 2; }
+        x: A { return 3; }
+      }
+    }
+  }
+}
+fn one(k: int) -> int ! Lab {
+  if k == 0 { raise Lab(); }
+  return k;
+}
+fn wider(k: int) -> int {
+  match one(k) {
+    n: int { return n; }
+    ! a: Animal { return 1; }
+  }
+}
+fn main() -> int { return 0; }
+)pkn"));
+  expectErrors(check(R"pkn(class Animal;
+impl Animal { view fn message() -> Str { return "a"; } }
+impl Raisable for Animal;
+class Dog extn Animal;
+class Lab extn Dog;
+class Cat extn Animal;
+fn pick() -> int ! Dog | Cat | A { return 1; }
+fn after() {
+  match pick() {
+    n: int { }
+    ! a: Animal { }
+    ! d: Dog { }
+    ! l: Lab { }
+    ! A { }
+    ! o: Obj { }
+  }
+}
+fn unmarked() {
+  match pick() {
+    n: int { }
+    a: Animal { }
+    _ { }
+  }
+}
+fn back(r: inout (int ! Dog | Cat | A)) {
+  match r {
+    n: int { }
+    ! a: inout Animal { }
+    ! l: Lab { }
+    ! d: Dog { }
+    _ { }
+  }
+  match r {
+    n: int { }
+    ! d: inout Dog { d = Lab(); }
+    ! a: Animal { }
+    ! A { }
+  }
+}
+fn unrelated() {
+  match pick() {
+    n: int { }
+    ! b: Base { }
+    _ { }
+  }
+}
+fn left() -> int {
+  match pick() {
+    n: int { return n; }
+    ! a: Animal { return 1; }
+  }
+}
+fn main() -> int { return 0; }
+)pkn"),
+               {"unreachable arm: the 'Animal' arm above already matches it",
+                "unreachable arm: the 'Animal' arm above already matches it",
+                "unreachable arm: the 'Animal' arm above already matches it",
+                "'Animal' is a superclass of 'Cat' and 'Dog', errors of 'int "
+                "! A | Cat | Dog', and an error arm starts with '!': write '! "
+                "a: Animal'",
+                "'inout' arm 'a' cannot bind 'Cat' and 'Dog' as their "
+                "superclass 'Animal': an object of 'Animal' written through "
+                "it need not be one of them; bind it without 'inout'",
+                // Lines count kErrors' 17: the arms after the 'inout' one.
+                ":46:5: error: unreachable arm: the 'Animal' arm above "
+                "already matches it",
+                ":47:5: error: unreachable arm: the 'Animal' arm above "
+                "already matches it",
+                "'Base' is not an error of 'int ! A | Cat | Dog': a '!' arm "
+                "names one of its errors",
+                "the 'match' on 'int ! A | Cat | Dog' does not handle 'A'"});
 }
 
 TEST(ErrorResult, FlowThroughRaise) {
@@ -4374,6 +4638,640 @@ fn main() -> int { return 0; }
                {"the result of 'async fn' 'f' (an 'int ! Bad') cannot cross to "
                 "the task's awaiter: field 's' is 'shared N': a 'shared' "
                 "reference is aliased on its own thread"});
+}
+
+TEST(ErrorResult, AResultsValueCopiesInItsPlacesForm) {
+  // The place holds the value's qualifier (`shared` of `shared Node ! D`):
+  // a result is Copyable when its value in that form and its error are, in
+  // a variable, a parameter, a field, a tuple's element, an optional, a
+  // capture and a repeated element, and its clone is the copy.
+  expectOk(check(R"pkn(class Node { id: int; view fn get() -> int => self.id; }
+struct D is Raisable { code: int; }
+impl D { view fn message() -> Str => "D"; }
+struct H { r: shared Node ! D; }
+fn take(x: shared Node ! D) { }
+fn takeH(h: H) { }
+fn takeT(t: (shared Node ! D, int)) { }
+fn takeO(o: (shared Node ! D)?) { }
+fn takeM(x: mutex Node ! D) { }
+fn takeS(x: atomic shared Node ! D) { }
+fn f(x: shared Node ! D, m: mutex Node ! D, s: atomic shared Node ! D,
+     o: (shared Node ! D)?) {
+  take(x);
+  let y = x;
+  takeM(m);
+  takeS(s);
+  takeO(o);
+  let h = H(x);
+  takeH(h);
+  let h2 = h;
+  let t: (shared Node ! D, int) = (x, 1);
+  takeT(t);
+  let u = t;
+  let c = fn() { take(x); };
+  c();
+  let a = [x; 2];
+  let x2 = x.clone();
+  take(x2);
+  let s2 = s.clone();
+  takeS(s2);
+  let o2 = o.clone();
+  takeO(o2);
+  let r2 = h.r.clone();
+  take(r2);
+  take(x);
+}
+fn g(x: shared Node ! D) -> int ! D {
+  let n = (try x).get();
+  take(x);
+  return n;
+}
+fn main() -> int { return 0; }
+)pkn"));
+}
+
+TEST(ErrorResult, AResultsErrorKeepsItMoveOnlyInAnyForm) {
+  // A copy of a `shared` value is another owner; a unique error (a class,
+  // a `Status` holding its message) is moved, in any form of the value,
+  // and named with that form.  A unique value is moved as before, and a
+  // `shared` one never crosses to a task.
+  expectErrors(check(R"pkn(import ::error as err;
+class Node { id: int; view fn get() -> int => self.id; }
+struct D is Raisable { code: int; }
+impl D { view fn message() -> Str => "D"; }
+struct H { r: shared Node ! err::Status; }
+fn take(x: shared Node ! err::Status) { }
+fn takeA(x: shared Node ! A) { }
+fn takeU(x: mutable Node ! D) { }
+fn takeH(v: H) { take(v.r); }
+fn moveH(v: H) { take(move v.r); }
+async fn send(x: mutex Node ! err::Status) { }
+async fn sendS(x: shared Node ! D) { }
+fn f(x: shared Node ! err::Status, a: shared Node ! A,
+     u: mutable Node ! D, m: mutex Node ! err::Status, s: shared Node ! D) {
+  take(x);
+  let y = x;
+  let c = fn() { take(x); };
+  takeA(a);
+  takeU(u);
+  await send(m);
+  await sendS(s);
+}
+fn g(x: shared Node ! A) -> int ! A {
+  let n = try x.get();
+  return n;
+}
+fn h(x: shared Node ! D) -> int ! D {
+  let n = try x.get();
+  return n;
+}
+fn main() -> int { return 0; }
+)pkn"),
+               {"cannot copy 'v.r': 'shared Node ! Status' holds unique field "
+                "'msg' ('Str?'); write 'move v.r' to take it (which ends 'v')",
+                "cannot copy 'x': 'shared Node ! Status' holds unique field "
+                "'msg' ('Str?'); write 'move x' to transfer it",
+                "cannot copy 'x': 'shared Node ! Status' holds unique field "
+                "'msg' ('Str?'); write 'move x' to transfer it",
+                "cannot capture 'x' (a move-only 'shared Node ! Status'): a "
+                "function captures by copy",
+                "cannot copy 'a' (a 'shared Node ! A'); write 'move a' to "
+                "transfer it",
+                "cannot copy 'u' (a 'Node ! D'); write 'move u' to transfer it",
+                "cannot copy 'm' (a 'mutex Node ! Status' holding field 'msg' "
+                "('Str?')) into a task: write 'move m' to transfer it",
+                "cannot send 's' (a 'shared Node ! D'): a 'shared' reference "
+                "is aliased on its own thread",
+                "'try' does not unwrap the variable 'x' ('Node ! A') inside "
+                "its operand: write '(try move x).get()'",
+                "'try' does not unwrap the variable 'x' ('Node ! D') inside "
+                "its operand: write '(try x).get()'"});
+}
+
+TEST(ErrorResult, AResultHeldAsAHandleCopiesAsItself) {
+  // A result stored in a `mutex` or `atomic shared` form made its value a
+  // cell, or froze it, where it was stored (#494): a copy is a handle to
+  // the cell or the frozen object, on any thread.  So it copies into a
+  // task (alone, in an optional and as a struct's field), is cloned, and
+  // is copied as a part of a struct or an enum's payload.
+  expectOk(check(R"pkn(class Node { id: int; }
+struct D is Raisable { code: int; }
+impl D { view fn message() -> Str => "D"; }
+struct H { r: atomic shared Node ! D; }
+struct G { o: (mutex Node ! D)?; }
+enum E { A(r: atomic shared Node ! D), B }
+class Q { h: H; }
+async fn sendM(x: mutex Node ! D) { }
+async fn sendS(x: atomic shared Node ! D) { }
+async fn sendH(h: H) { }
+async fn sendO(o: (mutex Node ! D)?) { }
+class K { async view fn send(x: mutex Node ! D) { } }
+fn takeM(x: mutex Node ! D) { }
+fn takeS(x: atomic shared Node ! D) { }
+fn takeH(h: H) { }
+fn f(m: mutex Node ! D, s: atomic shared Node ! D, h: H,
+     o: (mutex Node ! D)?, g: G, e: E, c: atomic shared Q) {
+  takeM(m);
+  takeS(s);
+  t = s;
+  takeS(c.h.r);
+  takeH(h);
+  g2 = g;
+  e2 = e;
+  h2 = c.h;
+  s2 = s.clone();
+  await sendM(m);
+  await K().send(m);
+  await sendS(s);
+  await sendH(h);
+  await sendO(o);
+  await sendM(move m);
+  await sendS(move s);
+  await sendH(move h);
+}
+fn main() -> int { return 0; }
+)pkn"));
+}
+
+TEST(ErrorResult, AResultInAnotherFormIsNamedWithIt) {
+  // A result held `shared` is named with its value's form, the qualifier on
+  // the value: when it cannot be cloned or captured.  A `mutable` reference
+  // is unique.
+  expectErrors(check(R"pkn(import ::error as err;
+class Node { id: int; }
+fn take(o: (shared Node ! err::Status)?) { }
+fn main() -> int {
+  x: shared Node ! err::Status = Node(1);
+  y = x.clone();
+  o: (shared Node ! err::Status)? = Node(2);
+  p = o.clone();
+  f = fn() { take(o); };
+  n: mutable Node = Node(3);
+  g = fn() -> int { return n.id; };
+  return 0;
+}
+)pkn"),
+               {"'shared Node ! Status' is not Cloneable: a result whose parts "
+                "are not Copyable is not Cloneable yet",
+                "'(shared Node ! Status)?' is not Cloneable: a result whose "
+                "parts are not Copyable is not Cloneable yet",
+                "cannot capture 'o' (a move-only '(shared Node ! Status)?'): a "
+                "function captures by copy",
+                "cannot capture 'n' (a unique 'mutable Node'): a function "
+                "captures by copy; declare it 'shared mutable Node' (and then, "
+                "to keep no owner, capture a 'weak' local of it)"});
+}
+
+TEST(ErrorResult, AResultWithSeveralErrorsCopiesInItsPlacesForm) {
+  // With several errors, a result in a `shared` place is Copyable when its
+  // value in that form and every error are, in any member order: as one
+  // with one error (AResultsValueCopiesInItsPlacesForm), and through a
+  // match with a marked arm and an `e: _`, and a `try` that widens.
+  expectOk(check(R"pkn(import ::error as err;
+class Node { id: int; view fn get() -> int => self.id; }
+struct D is Raisable { code: int; }
+impl D { view fn message() -> Str => "D"; }
+struct E is Raisable { code: int; }
+impl E { view fn message() -> Str => "E"; }
+struct H { r: shared Node ! E | D; }
+fn take(x: shared Node ! D | E) { }
+fn takeH(h: H) { }
+fn takeT(t: (shared Node ! D | E, int)) { }
+fn takeO(o: (shared Node ! E | D)?) { }
+fn takeM(x: mutex Node ! D | E) { }
+fn takeS(x: atomic shared Node ! D | E) { }
+fn f(x: shared Node ! D | E, m: mutex Node ! E | D,
+     s: atomic shared Node ! D | E, o: (shared Node ! D | E)?) {
+  take(x);
+  let y = x;
+  takeM(m);
+  takeS(s);
+  takeO(o);
+  let h = H(x);
+  takeH(h);
+  let h2 = h;
+  let t: (shared Node ! E | D, int) = (x, 1);
+  takeT(t);
+  let u = t;
+  let c = fn() { take(x); };
+  c();
+  let a = [x; 2];
+  let x2 = x.clone();
+  take(x2);
+  let o2 = o.clone();
+  takeO(o2);
+  let r2 = h.r.clone();
+  take(r2);
+  match x {
+    n: shared Node { }
+    ! d: D { }
+    e: _ { }
+  }
+  take(x);
+}
+fn g(x: shared Node ! D | E) -> int ! D | E | err::Status {
+  let n = (try x).get();
+  take(x);
+  return n;
+}
+fn main() -> int { return 0; }
+)pkn"));
+}
+
+TEST(ErrorResult, AResultWithSeveralErrorsKeepsAUniqueErrorMoveOnly) {
+  // One unique error among several (a `Status`, a class) makes the result
+  // move-only in any form of its value, named with that form; a `shared`
+  // one never crosses to a task.  One held `atomic shared` is a frozen
+  // object's handle, cloned and copied into a task (#494,
+  // AResultHeldAsAHandleCopiesAsItself).
+  expectErrors(check(R"pkn(import ::error as err;
+class Node { id: int; view fn get() -> int => self.id; }
+struct D is Raisable { code: int; }
+impl D { view fn message() -> Str => "D"; }
+struct E is Raisable { code: int; }
+impl E { view fn message() -> Str => "E"; }
+struct H { r: shared Node ! D | err::Status; }
+fn take(x: shared Node ! err::Status | D) { }
+fn takeA(x: shared Node ! D | A) { }
+fn takeH(v: H) { take(v.r); }
+fn moveH(v: H) { take(move v.r); }
+async fn send(x: mutex Node ! D | err::Status) { }
+async fn sendS(x: shared Node ! D | E) { }
+async fn sendA(x: atomic shared Node ! D | E) { }
+fn f(x: shared Node ! D | err::Status, a: shared Node ! A | D,
+     m: mutex Node ! D | err::Status, s: shared Node ! D | E,
+     z: atomic shared Node ! E | D) {
+  take(x);
+  let y = x;
+  let c = fn() { take(x); };
+  let x2 = x.clone();
+  takeA(a);
+  await send(m);
+  await sendS(s);
+  await sendA(z);
+  let z2 = z.clone();
+  await sendA(move z);
+}
+fn g(x: shared Node ! D | A) -> int ! D | A | E {
+  let n = try x.get();
+  return n;
+}
+fn h(x: shared Node ! E | D) -> int ! D | E | A {
+  let n = try x.get();
+  return n;
+}
+fn main() -> int { return 0; }
+)pkn"),
+               {"cannot copy 'v.r': 'shared Node ! D | Status' holds unique "
+                "field 'msg' ('Str?'); write 'move v.r' to take it (which "
+                "ends 'v')",
+                "cannot copy 'x': 'shared Node ! D | Status' holds unique "
+                "field 'msg' ('Str?'); write 'move x' to transfer it",
+                "cannot copy 'x': 'shared Node ! D | Status' holds unique "
+                "field 'msg' ('Str?'); write 'move x' to transfer it",
+                "cannot capture 'x' (a move-only 'shared Node ! D | Status'): "
+                "a function captures by copy",
+                "'shared Node ! D | Status' is not Cloneable: a result whose "
+                "parts are not Copyable is not Cloneable yet",
+                "cannot copy 'a' (a 'shared Node ! A | D'); write 'move a' to "
+                "transfer it",
+                "cannot copy 'm' (a 'mutex Node ! D | Status' holding field "
+                "'msg' ('Str?')) into a task: write 'move m' to transfer it",
+                "cannot send 's' (a 'shared Node ! D | E'): a 'shared' "
+                "reference is aliased on its own thread",
+                "'try' does not unwrap the variable 'x' ('Node ! A | D') "
+                "inside its operand: write '(try move x).get()'",
+                "'try' does not unwrap the variable 'x' ('Node ! D | E') "
+                "inside its operand: write '(try x).get()'"});
+}
+
+TEST(ErrorResult, AStoreOfAResultConvertsItsValueAsAPlainOne) {
+  // A result's value is in its place's form (the place keeps the `shared`
+  // of `shared Node ! E`), and converts as the plain reference does at
+  // every store: a variable, an assignment, a conditional, a parameter (a
+  // function's, a method's, a lambda's), a return, a class's field (by its
+  // constructor and assigned), a struct's, a variant's, a tuple's and an
+  // array's element, an optional of a result and a `move`; `try` gives the
+  // value in its form; a new value made `atomic shared` is send-checked.
+  // Each is the plain store's error (#494).
+  expectErrors(
+      check(R"pkn(import ::error as err;
+class Node { id: int; }
+class Holder { f: Node ! err::Status; }
+struct Pair { f: Node ! err::Status; }
+enum Slot { Full(f: mutable Node ! err::Status), Empty }
+class K { view fn bump(x: mutable Node ! err::Status) { } }
+class Cell { n: shared Node; }
+fn r(s: shared Node) -> shared Node ! err::Status { return s; }
+fn rm(g: mutex Node) -> mutex Node ! err::Status { return g; }
+fn ra(g: atomic shared Node) -> atomic shared Node ! err::Status { return g; }
+fn mk(s: shared Node) -> Cell ! err::Status { return Cell(s); }
+fn bump(x: mutable Node ! err::Status) { }
+fn up(q: shared Node ! err::Status) -> mutable Node ! err::Status {
+  return move q;
+}
+fn viaTry(s: shared Node) -> int ! err::Status {
+  let v: mutable Node = try r(s);
+  return 0;
+}
+fn f(s: shared Node, g: mutex Node, h: atomic shared Node,
+     q: shared Node ! err::Status) {
+  bump(r(s));
+  K().bump(r(s));
+  a: mutable Node ! err::Status = Node(0);
+  a = r(s);
+  let c: mutable Node ! err::Status = if s.id > 0 then r(s) else r(s);
+  let o: Holder = Holder(r(s));
+  let w: mutable Holder = Holder(Node(0));
+  w.f = r(s);
+  let p = Pair(r(s));
+  let b = Slot::Full(r(s));
+  let t: (Node ! err::Status, int) = (r(s), 0);
+  let xs: (Node ! err::Status)[1] = [r(s)];
+  let op: (mutable Node ! err::Status)? = r(s);
+  let l = fn(z: mutable Node ! err::Status) { };
+  l(r(s));
+  let u: Node ! err::Status = move q;
+  let sm: shared mutable Node ! err::Status = r(s);
+  let m1: mutable Node ! err::Status = rm(g);
+  let m2: mutable Node ! err::Status = ra(h);
+  let m3: mutex Node ! err::Status = r(s);
+  let m4: atomic shared Cell ! err::Status = mk(s);
+}
+fn main() -> int { return 0; }
+)pkn"),
+      {"cannot store a 'shared Node' in the result, a 'mutable' "
+       "reference: a 'shared' reference is stored only as 'shared'",
+       "cannot store a 'shared Node' in variable 'v', a 'mutable' "
+       "reference",
+       "cannot store a 'shared Node' in parameter 1 of 'bump', a "
+       "'mutable' reference",
+       "cannot store a 'shared Node' in parameter 1 of 'bump', a "
+       "'mutable' reference",
+       "cannot store a 'shared Node' in variable 'a', a 'mutable' "
+       "reference",
+       "cannot store a 'shared Node' in variable 'c', a 'mutable' "
+       "reference",
+       "cannot store a 'shared Node' in parameter 1 of 'Holder', a "
+       "unique reference",
+       "cannot store a 'shared Node' in field 'f', a unique reference",
+       "cannot store a 'shared Node' in parameter 1 of 'Pair', a "
+       "unique reference",
+       "cannot store a 'shared Node' in field 'f' of 'Slot::Full', a "
+       "'mutable' reference",
+       "cannot store a 'shared Node' in an element of the tuple, a "
+       "unique reference",
+       "cannot store a 'shared Node' in an element of the array, a "
+       "unique reference",
+       "cannot store a 'shared Node' in variable 'op', a 'mutable' "
+       "reference",
+       "cannot store a 'shared Node' in parameter 1 of 'l', a unique "
+       "reference",
+       "cannot store a 'shared Node' in variable 'u', a unique "
+       "reference",
+       "cannot store a 'shared Node' in variable 'sm', a 'shared "
+       "mutable' reference",
+       "cannot store a 'mutex Node' in variable 'm1', a 'mutable' "
+       "reference: a 'mutex' cell is stored only as 'mutex'",
+       "cannot store an 'atomic shared Node' in variable 'm2', a "
+       "'mutable' reference: an 'atomic shared' reference is stored "
+       "only as 'atomic shared'",
+       "cannot store a 'shared Node' in variable 'm3', a 'mutex' cell: "
+       "a 'shared' reference is stored only as 'shared'",
+       "cannot make 'mk(...)' (a 'Cell ! Status') 'atomic shared': "
+       "field 'n' is 'shared Node': a 'shared' reference is aliased on "
+       "its own thread"});
+}
+
+TEST(ErrorResult, ADestructuringOrABorrowOfAResultTakesItsValuesForm) {
+  // A destructuring into existing or annotated variables stores a result's
+  // value as the plain reference: it keeps a `shared` one `shared` and makes
+  // no cell or frozen object.  A result held `mutex` is a cell, whose
+  // contents are reached in a `lock` block, not borrowed by a function's,
+  // a method's, a function value's or a template's `inout` or `view`
+  // parameter (#494).
+  expectErrors(
+      check(R"pkn(import ::error as err;
+import ::memory as mem;
+class Node { id: int; }
+class K { view fn put(a: inout Node ! err::Status) { } }
+fn r(s: shared Node) -> shared Node ! err::Status { return s; }
+fn make(i: int) -> Node ! err::Status { return Node(i); }
+fn put(a: inout Node ! err::Status) { a = make(5); }
+fn read(a: view Node ! err::Status) { }
+fn f(s: shared Node) {
+  x: mutable Node ! err::Status = make(0);
+  y = 0;
+  let t = (r(s), 1);
+  x, y = move t;
+  g: mutex Node ! err::Status = make(0);
+  let t2 = (make(1), 1);
+  g, y = move t2;
+  z: atomic shared Node ! err::Status = make(0);
+  let t3 = (make(1), 1);
+  z, y = move t3;
+  let t4 = (make(1), 1);
+  w: mutex Node ! err::Status, v: int = move t4;
+  put(g);
+  read(g);
+  K().put(g);
+  let p = put;
+  p(g);
+  n: mutable Node ! err::Status = make(2);
+  mem::swap(g, n);
+}
+fn main() -> int { return 0; }
+)pkn"),
+      {"cannot store element 0 of the tuple (a 'shared Node') in variable "
+       "'x', a 'mutable Node': a 'shared' reference is stored only as "
+       "'shared'",
+       "cannot store element 0 of the tuple (a 'Node') in variable 'g', a "
+       "'mutex Node': a destructuring makes no cell or frozen object",
+       "cannot store element 0 of the tuple (a 'Node') in variable 'z', an "
+       "'atomic shared Node': a destructuring makes no cell or frozen object",
+       "cannot store element 0 of the tuple (a 'Node') in variable 'w', a "
+       "'mutex Node': a destructuring makes no cell or frozen object",
+       "'g' is a 'mutex Node ! Status': a cell's contents are reached in a "
+       "'lock' block, not borrowed by 'inout' parameter 'a' of 'put'",
+       "'g' is a 'mutex Node ! Status': a cell's contents are reached in a "
+       "'lock' block, not borrowed by 'view' parameter 'a' of 'read'",
+       "'g' is a 'mutex Node ! Status': a cell's contents are reached in a "
+       "'lock' block, not borrowed by 'inout' parameter 'a' of 'put'",
+       "'g' is a 'mutex Node ! Status': a cell's contents are reached in a "
+       "'lock' block, not borrowed by 'inout' parameter '1' of 'p'",
+       "'g' is a 'mutex Node ! Status': a cell's contents are reached in a "
+       "'lock' block, not borrowed by 'inout' parameter 'a' of "
+       "'::memory::swap<Node ! Status>'"});
+}
+
+TEST(ErrorResult, AStoreOfAResultWithSeveralErrorsConvertsItsValue) {
+  // The same with several errors after `!`, in either order: a store that
+  // widens the errors (`shared Node ! D` into `Node ! E | D`, a return into
+  // a larger set) compares the value's form too, and so do a `try` of a
+  // result with several errors, a destructuring, an `inout` or a `view`
+  // borrow, the send check before a freeze and a generic call (#494).
+  expectErrors(
+      check(R"pkn(class Node { id: int; }
+struct D is Raisable { code: int; }
+impl D { view fn message() -> Str => "D"; }
+struct E is Raisable { code: int; }
+impl E { view fn message() -> Str => "E"; }
+struct F is Raisable { code: int; }
+impl F { view fn message() -> Str => "F"; }
+class Cell { n: shared Node; }
+fn r(s: shared Node) -> shared Node ! D | E { return s; }
+fn r1(s: shared Node) -> shared Node ! D { return s; }
+fn make(i: int) -> Node ! E | D { return Node(i); }
+fn mk(s: shared Node) -> Cell ! D | E { return Cell(s); }
+fn mx() -> mutex Node ! D | E { return Node(1); }
+fn id<T>(x: T) -> T { return x; }
+fn put(a: inout Node ! D | E) { }
+fn look(a: view Node ! D | E) { }
+fn wide(s: shared Node) -> Node ! D | E { return r1(s); }
+fn viaTry(s: shared Node) -> int ! D | E | F {
+  let v: mutable Node = try r(s);
+  t = try r(s);
+  let u: mutable Node = move t;
+  return 0;
+}
+fn f(s: shared Node) {
+  let a: mutable Node ! D | E = r(s);
+  let b: Node ! E | D = r1(s);
+  let c: mutex Node ! D | E = r(s);
+  d: mutable Node ! D | E = make(0);
+  k = 0;
+  let t = (r(s), 2);
+  d, k = move t;
+  m: mutex Node ! D | E = make(0);
+  let w = (make(3), 4);
+  m, k = move w;
+  put(m);
+  look(m);
+  let z: atomic shared Cell ! D | E = mk(s);
+  match id(mx()) {
+    n: Node { }
+    ! e: D { }
+    ! e: E { }
+  }
+}
+fn main() -> int { return 0; }
+)pkn"),
+      {"cannot store a 'shared Node' in the result, a unique reference: a "
+       "'shared' reference is stored only as 'shared'",
+       "cannot store a 'shared Node' in variable 'v', a 'mutable' "
+       "reference",
+       "cannot store a 'shared Node' in variable 'u', a 'mutable' "
+       "reference",
+       "cannot store a 'shared Node' in variable 'a', a 'mutable' "
+       "reference",
+       "cannot store a 'shared Node' in variable 'b', a unique reference",
+       "cannot store a 'shared Node' in variable 'c', a 'mutex' cell: a "
+       "'shared' reference is stored only as 'shared'",
+       "cannot store element 0 of the tuple (a 'shared Node') in variable "
+       "'d', a 'mutable Node': a 'shared' reference is stored only as "
+       "'shared'",
+       "cannot store element 0 of the tuple (a 'Node') in variable 'm', a "
+       "'mutex Node': a destructuring makes no cell or frozen object",
+       "'m' is a 'mutex Node ! D | E': a cell's contents are reached in a "
+       "'lock' block, not borrowed by 'inout' parameter 'a' of 'put'",
+       "'m' is a 'mutex Node ! D | E': a cell's contents are reached in a "
+       "'lock' block, not borrowed by 'view' parameter 'a' of 'look'",
+       "cannot make 'mk(...)' (a 'Cell ! D | E') 'atomic shared': field "
+       "'n' is 'shared Node': a 'shared' reference is aliased on its own "
+       "thread",
+       "cannot store a 'mutex Node' in parameter 1 of 'id<Node ! D | E>', "
+       "a unique reference: a 'mutex' cell is stored only as 'mutex'"});
+}
+
+TEST(ErrorResult, AStoreOfAResultWithSeveralErrorsKeepsItsValuesForm) {
+  // What is accepted with several errors: a `shared` value widened into a
+  // larger set and kept `shared`, `try` of one into a `shared` variable and
+  // straight into a wider result, inferred tuples and arrays of them, and
+  // a unique value widened into each form (#494).
+  expectOk(check(R"pkn(class Node { id: int; }
+struct D is Raisable { code: int; }
+impl D { view fn message() -> Str => "D"; }
+struct E is Raisable { code: int; }
+impl E { view fn message() -> Str => "E"; }
+struct F is Raisable { code: int; }
+impl F { view fn message() -> Str => "F"; }
+fn r(s: shared Node) -> shared Node ! D | E { return s; }
+fn r1(s: shared Node) -> shared Node ! D { return s; }
+fn make(i: int) -> Node ! D { return Node(i); }
+fn w(s: shared Node) -> shared Node ! D | E { return r1(s); }
+fn tw(s: shared Node) -> shared Node ! D | E | F {
+  let v: shared Node = try r(s);
+  return v;
+}
+fn tw2(s: shared Node) -> shared Node ! F | E | D { return try r(s); }
+fn cell(i: int) -> mutex Node ! E | D { return make(i); }
+fn frozen(i: int) -> atomic shared Node ! D | E { return make(i); }
+fn idOf(x: shared Node ! E | D | F) -> int {
+  match x { n: shared Node { return n.id; } e: _ { return -1; } }
+}
+fn main() -> int {
+  let s: shared Node = Node(1);
+  let a: shared Node ! D | E = r1(s);
+  let b = (r(s), 2);
+  let c = [r(s); 2];
+  m: mutable Node ! E | D = make(1);
+  n: shared mutable Node ! D | E = make(2);
+  q: mutex Node ! D | E = make(3);
+  g: atomic shared Node ! E | D = make(4);
+  return idOf(w(s)) + idOf(tw(s)) + idOf(tw2(s)) + idOf(a) + idOf(b.0) +
+         idOf(c[1]);
+}
+)pkn"));
+}
+
+TEST(ErrorResult, AStoreOfAResultKeepsItsValuesForm) {
+  // A `shared` value stays `shared` through each way in, a unique one goes
+  // into any form, an inferred tuple or array of `shared` results holds
+  // them `shared`, and `try` hands a `shared` value on as one (#494).
+  expectOk(check(R"pkn(struct D is Raisable { code: int; }
+impl D { view fn message() -> Str => "D"; }
+class Node { id: int; }
+class Holder { f: shared Node ! D; }
+struct Pair { f: shared Node ! D; }
+enum Slot { Full(f: shared Node ! D), Empty }
+class K { view fn take(x: shared Node ! D) -> int => idOf(x); }
+fn r(s: shared Node) -> shared Node ! D { return s; }
+fn make(i: int) -> Node ! D { return Node(i); }
+fn idOf(x: shared Node ! D) -> int {
+  match x { v: shared Node { return v.id; } ! e: D { return -1; } }
+}
+fn up(q: shared Node ! D) -> shared Node ! D { return q; }
+fn viaTry(s: shared Node) -> int ! D {
+  let v: shared Node = try r(s);
+  let w = try r(s);
+  let u: shared Node = w;
+  return v.id + u.id;
+}
+fn main() -> int {
+  let s: shared Node = Node(1);
+  total = idOf(r(s)) + K().take(r(s));
+  a: shared Node ! D = make(0);
+  a = r(s);
+  let c: shared Node ! D = if s.id > 0 then r(s) else make(5);
+  total += idOf(a) + idOf(c) + idOf(up(r(s)));
+  let h = Holder(r(s));
+  let p = Pair(r(s));
+  let b = Slot::Full(r(s));
+  let t = (r(s), 0);
+  let t2: (shared Node ! D, int) = t;
+  let xs = [r(s), r(s)];
+  let ys = [a; 3];
+  let o: (shared Node ! D)? = r(s);
+  let f = fn(z: shared Node ! D) -> int => idOf(z);
+  total += idOf(h.f) + idOf(p.f) + idOf(t2.0) + idOf(xs[1]) + idOf(ys[2]) +
+           f(r(s));
+  m: mutable Node ! D = make(1);
+  n: shared mutable Node ! D = make(1);
+  q: mutex Node ! D = make(1);
+  g: atomic shared Node ! D = make(1);
+  return total;
+}
+)pkn"));
 }
 
 // -- Visibility

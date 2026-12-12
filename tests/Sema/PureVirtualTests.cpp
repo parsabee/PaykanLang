@@ -294,14 +294,16 @@ fn main() -> int {
 
 // -- `match` arms
 
-// A type arm is an exact-class test: one naming an abstract class can never
-// run, with or without a binding, whatever the subject's type.
-TEST(PureVirtual, TypeArmNamingAnAbstractClassIsUnreachable) {
+// A type arm tests for its class or a subclass of it (#471): one naming an
+// abstract class matches the objects of its subclasses, with or without a
+// binding, whatever the subject's type.  An arm for a subclass after it
+// can never run.
+TEST(PureVirtual, TypeArmMayNameAnAbstractClass) {
   auto r = semaCheck(withShapes(R"(
 fn f(o: Obj, s: Shape) -> int {
   match o {
-    Shape { return 1; }
     Square { return 2; }
+    Shape { return 1; }
     _ { }
   }
   match s {
@@ -310,24 +312,35 @@ fn f(o: Obj, s: Shape) -> int {
   }
   return 0;
 }
+fn main() -> int {
+  io::println(Str(f("x", Square("s", 2.0))));
+  return 0;
+}
+)"));
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+
+  auto bad = semaCheck(withShapes(R"(
+fn f(o: Obj) -> int {
+  match o {
+    Shape { return 1; }
+    Square { return 2; }
+    _ { return 0; }
+  }
+}
 fn main() -> int { return 0; }
 )"));
-  EXPECT_FALSE(r.Ok);
-  EXPECT_NE(r.Diagnostics.find("a 'match' arm cannot name abstract class "
-                               "'Shape': an object is of it only while it is "
-                               "being constructed"),
+  EXPECT_FALSE(bad.Ok);
+  EXPECT_NE(bad.Diagnostics.find("unreachable arm: the 'Shape' arm above "
+                                 "already matches it"),
             std::string::npos)
-      << r.Diagnostics;
-  EXPECT_NE(r.Diagnostics.find("a 'match' arm cannot name abstract class "
-                               "'Polygon'"),
-            std::string::npos)
-      << r.Diagnostics;
-  EXPECT_EQ(r.ErrorCount, 2u) << r.Diagnostics;
+      << bad.Diagnostics;
+  EXPECT_EQ(bad.ErrorCount, 1u) << bad.Diagnostics;
 }
 
 // On an optional, the arm naming the wrapped type unwraps any present value,
-// so it may be abstract; a strict subclass's arm is an exact test again.
-TEST(PureVirtual, OptionalArmsUnwrapAnAbstractTypeButTestNoAbstractSubclass) {
+// so it may be abstract; a strict subclass's arm tests the value's class,
+// and may be abstract too.
+TEST(PureVirtual, OptionalArmsMayNameAbstractClasses) {
   auto ok = semaCheck(withShapes(R"(
 fn f(s: Shape?, p: Polygon?) -> Str {
   match p {
@@ -344,7 +357,7 @@ fn main() -> int { return 0; }
 )"));
   EXPECT_TRUE(ok.Ok) << ok.Diagnostics;
 
-  auto bad = semaCheck(withShapes(R"(
+  auto abstractArm = semaCheck(withShapes(R"(
 fn f(s: Shape?) -> Str {
   match s {
     p: Polygon { return p.label(); }
@@ -354,9 +367,22 @@ fn f(s: Shape?) -> Str {
 }
 fn main() -> int { return 0; }
 )"));
+  EXPECT_TRUE(abstractArm.Ok) << abstractArm.Diagnostics;
+
+  auto bad = semaCheck(withShapes(R"(
+fn f(s: Shape?) -> Str {
+  match s {
+    p: Polygon { return p.label(); }
+    q: Square { return q.label(); }
+    None { return "none"; }
+    _ { return "other"; }
+  }
+}
+fn main() -> int { return 0; }
+)"));
   EXPECT_FALSE(bad.Ok);
-  EXPECT_NE(bad.Diagnostics.find("a 'match' arm cannot name abstract class "
-                                 "'Polygon'"),
+  EXPECT_NE(bad.Diagnostics.find("unreachable arm: the 'Polygon' arm above "
+                                 "already matches it"),
             std::string::npos)
       << bad.Diagnostics;
   EXPECT_EQ(bad.ErrorCount, 1u) << bad.Diagnostics;
@@ -627,6 +653,12 @@ class Square extn shapes::Polygon {
   side: float;
   view fn area() -> float { return self.side * self.side; }
 }
+fn f(o: Obj) -> int {
+  match o {
+    shapes::Polygon { return 1; }
+    _ { return 0; }
+  }
+}
 fn main() -> int {
   s: shapes::Shape = Square("s", 2.0);
   io::println(s.report());
@@ -640,12 +672,6 @@ fn main() -> int {
 import geo::shapes;
 class Half extn shapes::Polygon;
 class Wrong extn shapes::Polygon { view fn area() -> int { return 1; } }
-fn f(o: Obj) -> int {
-  match o {
-    shapes::Polygon { return 1; }
-    _ { return 0; }
-  }
-}
 fn main() -> int {
   a = shapes::Shape("a");
   b = shapes::Polygon("b");
@@ -658,10 +684,6 @@ fn main() -> int {
   EXPECT_FALSE(r.Ok);
   EXPECT_NE(r.Diagnostics.find("override of 'Polygon.area() -> float' has "
                                "incompatible signature 'Wrong.area() -> int'"),
-            std::string::npos)
-      << r.Diagnostics;
-  EXPECT_NE(r.Diagnostics.find("a 'match' arm cannot name abstract class "
-                               "'Polygon'"),
             std::string::npos)
       << r.Diagnostics;
   EXPECT_EQ(count(r.Diagnostics, "cannot instantiate abstract class 'Shape': "
@@ -677,6 +699,6 @@ fn main() -> int {
                                "'Shape.area' has no implementation"),
             std::string::npos)
       << r.Diagnostics;
-  EXPECT_EQ(r.ErrorCount, 6u) << r.Diagnostics;
+  EXPECT_EQ(r.ErrorCount, 5u) << r.Diagnostics;
   std::filesystem::remove_all(dir);
 }
