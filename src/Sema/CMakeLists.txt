@@ -17,6 +17,7 @@ add_library(paykan_sema STATIC
     SemaVisibility.cpp
     SemaConcurrency.cpp
     SemaParSafe.cpp
+    SemaRecursion.cpp
     SemaArchetypes.cpp
     NativeABI.cpp
 )

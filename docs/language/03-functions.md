@@ -1083,6 +1083,40 @@ Output:
 fib(20) = 6765
 ```
 
+A recursion needs a path that does not recurse. A function whose every path reaches the
+call has none, so nothing it is given makes it return, and it is an error:
+
+```pkn
+fn f(x: int) -> int => f(x);
+
+fn main() -> int {
+  return f(1);
+}
+```
+
+Error:
+
+```
+main.pkn:1:24: error: 'f' never returns: it always calls itself (give it a path that returns without the call)
+```
+
+- A cycle of them is the same: `fn a(n: int) -> int => b(n);` with `fn b(n: int) -> int =>
+  a(n);` is `'a' never returns: it always calls 'b', which always calls 'a' (give one of
+  them a path that returns without the call)`, with the rest of the cycle noted where each
+  call is (`'b' always calls 'a' here`).
+- A path that does not recurse is all it takes, and anything that chooses is one: a `return`
+  before the call, an `if`, a `match` arm, the sides of `if ... then ... else`, the right
+  side of `and` or `or`, or a loop body, which may run no time at all. `fib` above has two.
+- A call the function makes to reach another is reached too: `return helper(f(n));` calls
+  `f` to call `helper` at all, and so does a call in an `if`'s condition.
+- A call inside a lambda is the lambda's, not the function's: it runs where the lambda is
+  called.
+- A generic is checked per instantiation, which is what the error names (`'loopy<int>'`);
+  another module's template is checked where that module instantiates it. A method is left
+  alone, since a call of one may reach an override.
+- A function whose *result type* is inferred cannot use itself at all, whatever its paths
+  are ([Expression Bodies](#expression-bodies)).
+
 ---
 
 ## Native Functions
@@ -1284,6 +1318,7 @@ backend](../c-backend.md)).
 | Non-void return without value | `return;` in non-void function |
 | Return type mismatch | Returned expression type ≠ declared return type |
 | Missing return | A path through a non-void function that does not end in a `return` (or a `raise`) |
+| A function that can only recurse | Every path through the body reaches a call to the function itself, or to one whose every path calls back (see [Recursive Functions](#recursive-functions)) |
 | An error the function does not declare | A `raise` or a `try` that may leave with an error the result's set does not hold (see [Errors](20-errors.md#rule-1-every-error-that-leaves-a-function-is-declared)) |
 | A result dropped | A call whose result (`T ! E`) is the value of an expression statement (see [Errors](20-errors.md#rule-2-a-result-is-not-dropped)) |
 | Bad entry point | `main` that does not return `int`, or takes anything but `args: view Str[]` |

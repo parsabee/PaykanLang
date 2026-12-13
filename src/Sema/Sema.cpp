@@ -6066,6 +6066,10 @@ bool Sema::visitTranslationUnit(ast::TranslationUnit *node) {
   // a `parallel for` body calls can be judged, and what importers will read.
   if (ok && !hasErrors() && !checkParSafety(node))
     ok = false;
+  // And a function that can only call itself is known: the calls each body
+  // always makes are over every instantiation too.
+  if (ok && !hasErrors() && !checkEndlessRecursion(node))
+    ok = false;
 
   // The suggestions need every body checked, and are noise next to errors.
   if (ok && !hasErrors())
