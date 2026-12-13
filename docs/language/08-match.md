@@ -176,6 +176,60 @@ an unmarked arm names the success type and an arm that starts with `!` an error 
 (`! e: ParseError { }`), and `e: _` binds whatever the arms above it leave. Such a `match` must
 handle every case; [Result Mode](#result-mode--handling-a-t--e) below gives the rules.
 
+## One arm
+
+Where one case is the interesting one, the arm is written after **`as`**, in place of the
+braces, as a `lock` statement names its cell's contents
+([Concurrency](19-concurrency.md)). The block runs for what the arm names, and anything
+else the subject may be is passed over:
+
+```pkn
+import ::io;
+
+class Shape;
+class Circle extn Shape { r: int; }
+
+fn main() -> int {
+  let s: Str? = "hello";
+  match s as text: view Str {
+    io::println(text);
+  }
+
+  let shape: Shape = Circle(3);
+  match shape as c: view Circle {
+    io::println("radius " + Str(c.r));
+  }
+
+  let plain: Shape = Shape();
+  match plain as c: view Circle {
+    io::println("not printed");
+  }
+  io::println("after");
+  return 0;
+}
+```
+
+Output:
+
+```
+hello
+radius 3
+after
+```
+
+The arm after `as` is written exactly as it is written in the braces, and means the same
+thing: a binding and its type (`text: view Str`), a type or a variant alone (`match shape as
+Circle { }`, `match st as Waiting { }`), or an error arm (`! e: Bad { }`). The binding is in
+scope in the block alone, an `inout` one is written back to the subject there, and `match
+move x as p: P { }` moves the subject as it does in the full form.
+
+A subject whose every case must be taken is the one this form does not shorten. A result is
+such a subject: `match parse(s) as v: int { }` is `the 'match' on 'int ! ParseError' does not
+handle 'ParseError'`, as a `match` with that one arm in braces is. An error is never passed
+over, so a result is written with all of its arms.
+
+---
+
 ## Project: task priorities
 
 Each task gets a priority. The enum has three variants; `priorityName` turns one into text,
@@ -252,7 +306,8 @@ The rest of this chapter gives the precise rules.
 
 ## Quick Summary
 
-- Syntax: `match <expr> { arm … }`. Each arm is `pattern { statements }`.
+- Syntax: `match <expr> { arm … }`. Each arm is `pattern { statements }`. One arm alone is
+  written after `as`, without the braces: `match <expr> as <arm>` ([One arm](#one-arm)).
 - **`match` is a statement, not an expression**: it does not produce a value. Arms act by
   running statements (assigning, calling, `return`ing).
 - Arm patterns:

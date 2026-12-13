@@ -249,6 +249,71 @@ TEST(MatchArm, Modes) {
   }
 }
 
+// ─── One arm, after `as` ───────────────────────────────────────────────────
+
+// `match s as str: view Str { }`: the arm is written after `as`, as it is
+// written in the braces, and the statement holds that one arm.
+TEST(MatchArm, OneArmAfterAs) {
+  auto [ok, driver] = parse(R"(fn main() -> int {
+  match s as str: view Str { }
+  match t as n: inout int { }
+  match v as b: B { }
+  match st as Waiting { }
+  match r as ! e: Bad { }
+  match u as e: _ { }
+  match move w as d: Dog { }
+  return 0;
+})");
+  ASSERT_TRUE(ok);
+  namespace ast = paykan::ast;
+  const auto &stmts =
+      driver->getRoot()->getFuncDecls()[0]->getBody()->getStatements();
+  struct Case {
+    const char *Binding;
+    ast::ParamMode Mode;
+    bool Marked;
+  };
+  const Case cases[] = {
+      {"str", ast::ParamMode::View, false}, {"n", ast::ParamMode::Inout, false},
+      {"b", ast::ParamMode::Value, false},  {"", ast::ParamMode::Value, false},
+      {"e", ast::ParamMode::Value, true},   {"e", ast::ParamMode::Value, false},
+      {"d", ast::ParamMode::Value, false}};
+  for (size_t i = 0; i < std::size(cases); ++i) {
+    const auto *match = ast::cast<ast::MatchStmt>(stmts[i]);
+    ASSERT_EQ(match->getArms().size(), 1u) << i;
+    const ast::MatchArm *arm = match->getArms()[0];
+    EXPECT_EQ(arm->getBinding(), cases[i].Binding) << i;
+    EXPECT_EQ(arm->getMode(), cases[i].Mode) << i;
+    EXPECT_EQ(arm->hasErrorMark(), cases[i].Marked) << i;
+  }
+  // `move` covers the subject, not the arm.
+  EXPECT_TRUE(ast::isa<ast::UnaryExpr>(
+      ast::cast<ast::MatchStmt>(stmts[6])->getSubject()));
+}
+
+// What the one-arm form reports: an arm that is not there, and the brace
+// the full form needs.
+TEST(MatchArm, OneArmErrors) {
+  if (testFrontend() != "recursive-descent")
+    return;
+  const char *const cases[][2] = {
+      {"match s as { }", "expected a type"},
+      {"match s as str: view Str", "unexpected 'return'; expected '{'"},
+      {"match s str: view Str { }",
+       "expected '{' after the match subject, or 'as' for one arm"},
+      {"match s as ! ! e: Bad { }", "an error arm takes one '!': drop the "
+                                    "second '!'"},
+      {"match s as ! _ { }", "'_' takes what the arms above leave, error or "
+                             "not: drop the '!'"},
+  };
+  for (const auto &c : cases) {
+    std::string src =
+        std::string("fn main() -> int {\n  ") + c[0] + "\n  return 0;\n}";
+    std::string errs = parseErrors(src);
+    EXPECT_NE(errs.find(c[1]), std::string::npos) << src << "\n" << errs;
+  }
+}
+
 // A result may be a borrow, written where its type goes: `-> view T` or
 // `-> inout T`.
 TEST(BorrowedResult, Syntax) {

@@ -2733,14 +2733,26 @@ Stmt *Parser::parseLockStmt() {
   return Ctx.make<LockStmt>(span(start), cell, binding, body);
 }
 
-// matchStmt ::= "match" expression "{" matchArm+ "}"
+// matchStmt ::= "match" expression ( "{" matchArm+ "}" | "as" matchArm )
 Stmt *Parser::parseMatchStmt() {
   SourceLocation start = consume().Loc; // "match"
   Expr *subject = parseExpression();
   if (!subject)
     return nullptr;
+  if (accept(Tok::KwAs)) {
+    // `match s as str: view Str { }`: one arm, written after `as` as it
+    // would be written in the braces, and named there as a `lock`
+    // statement names its cell's contents.  Anything else the subject may
+    // be is passed over, so the arms for it are not written; a subject
+    // whose every case must be taken, a result, still needs them all.
+    MatchArm *arm = parseMatchArm();
+    if (!arm)
+      return nullptr;
+    return Ctx.make<MatchStmt>(span(start), subject,
+                               std::vector<MatchArm *>{arm});
+  }
   SourceLocation open = cur().Loc;
-  if (!expect(Tok::LBrace, "after the match subject"))
+  if (!expect(Tok::LBrace, "after the match subject, or 'as' for one arm"))
     return nullptr;
   if (!enterNesting())
     return nullptr;
