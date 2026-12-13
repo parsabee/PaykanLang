@@ -603,6 +603,40 @@ TEST(Interface, TraitRecordsRoundTrip) {
             "DECLS: method 'm' of a trait is marked pure virtual (at byte 6)");
 }
 
+// A conformance to a generic trait names it with its type arguments
+// (`$lib::Conv<int>`), which the TRAIT record that declares the trait does
+// not carry: the record the IMPL is matched against is the one for the name
+// before the arguments.
+TEST(Interface, AConformanceNamesAGenericTraitWithItsArguments) {
+  Interface i = implSample();
+  i.Traits = {{"$geometry::shapes::Conv",
+               {{"to", "#2", {}, kMethodView, {}},
+                {"from", "#2", {"#1"}, kMethodShared, {}}}}};
+  i.Impls.push_back({"CK", "$geometry::shapes::Conv<int>"});
+  i.Impls.push_back(
+      {"Key", "$geometry::shapes::Conv<::collections::List<int>>"});
+  const std::vector<uint8_t> b = writeInterface(i);
+  StatusOr<Interface> back = readInterface(b, "geometry::shapes");
+  ASSERT_TRUE(back) << back.status().message();
+  EXPECT_EQ(*back, sorted(i));
+  EXPECT_EQ(writeInterface(*back), b);
+
+  // A name whose arguments are no pair of brackets around something names
+  // no trait the blob declares, whatever it looks like.
+  for (const char *trait :
+       {"$geometry::shapes::Conv<", "$geometry::shapes::Conv<int",
+        "$geometry::shapes::Conv<>", "<int>",
+        "$geometry::shapes::Other<int>"}) {
+    Interface bad = i;
+    bad.Impls = {{"Key", trait}};
+    EXPECT_EQ(readError(writeInterface(bad)),
+              "DECLS: 'impl " + std::string(trait) + " for Key': '" + trait +
+                  "' is neither a built-in trait an 'impl' block implements "
+                  "nor a trait of this interface (at byte 2)")
+        << trait;
+  }
+}
+
 TEST(Interface, ImplRecordsAreChecked) {
   const Interface good = implSample();
   auto rejects = [&](std::vector<ImplRec> impls) {

@@ -276,6 +276,19 @@ std::string implShown(const ImplRec &i) {
   return "impl " + i.Trait + " for " + i.TypeName;
 }
 
+/// The trait an IMPL record's name names, without the type arguments of a
+/// generic one (`$lib::Conv<int>` is a conformance to `$lib::Conv`), which
+/// is the name a TRAIT record declares it by.  A name whose arguments are
+/// not a pair of brackets around something is left whole: no trait is
+/// declared by it, so it is rejected.
+std::string traitOfImpl(const std::string &trait) {
+  const size_t lt = trait.find('<');
+  if (lt == std::string::npos || lt == 0 || trait.back() != '>' ||
+      lt + 2 > trait.size() - 1)
+    return trait;
+  return trait.substr(0, lt);
+}
+
 struct PartView {
   uint32_t Tag = 0, Flags = 0;
   std::span<const uint8_t> Bytes;
@@ -646,11 +659,14 @@ Status Reader::readDecls(Interface &out) {
           const std::string shown = implShown(i);
           // A built-in trait an `impl` block gives, or one of the blob's own
           // TRAIT records, which sort before every IMPL (tag 3 < 4) and so
-          // are all read by now.
+          // are all read by now.  A generic trait is named with its type
+          // arguments ('$lib::Conv<int>'), which the record declaring it
+          // does not carry: the trait is the name before them.
+          const std::string trait = traitOfImpl(i.Trait);
           if (!names::isImplBuiltinTrait(i.Trait) &&
               std::none_of(
                   out.Traits.begin(), out.Traits.end(),
-                  [&](const TraitRec &t) { return t.Name == i.Trait; })) {
+                  [&](const TraitRec &t) { return t.Name == trait; })) {
             v.fail("'" + shown + "': '" + i.Trait +
                    "' is neither a built-in trait an 'impl' block implements "
                    "nor a trait of this interface");

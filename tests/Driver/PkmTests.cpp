@@ -7279,6 +7279,96 @@ TEST(Pkm, TraitListsReachAnImporter) {
   fs::remove_all(dir);
 }
 
+// A module's generic trait (`trait Conv<Q>`), from its source, the cache and
+// a prebuilt file: the importer implements it for a class of its own, bounds
+// its own template by it, and the module's bounded template takes either
+// type.  The module's own conformance names the trait with its type
+// arguments (`$lib::g::Conv<int>`), which the TRAIT record that declares it
+// does not carry.
+TEST(Pkm, AGenericTraitReachesAnImporter) {
+  REQUIRE_BACKEND();
+  const fs::path dir = fs::temp_directory_path() /
+                       ("pkm_generic_trait_" + std::to_string(getpid()));
+  fs::remove_all(dir);
+  writeFile(dir / "lib" / "g.pkn",
+            "trait Conv<Q> {\n"
+            "  view fn to(x: Q) -> int;\n}\n"
+            "class Dog { n: int; }\n"
+            "impl Dog { fn __init__(n: int) { self.n = n; } }\n"
+            "impl Conv<int> for Dog {\n"
+            "  view fn to(x: int) -> int => x + self.n;\n}\n"
+            "fn pick<T is Conv<int>>(v: view T) -> int { return v.to(1); }\n");
+  writeFile(
+      dir / "main.pkn",
+      "import ::io;\nimport lib::g;\n"
+      "class Robot { k: int; }\n"
+      "impl Robot { fn __init__(k: int) { self.k = k; } }\n"
+      "impl g::Conv<int> for Robot {\n"
+      "  view fn to(x: int) -> int => x * self.k;\n}\n"
+      "fn twice<T is g::Conv<int>>(v: view T) -> int {\n"
+      "  return v.to(2) + v.to(2);\n}\n"
+      "fn main() -> int {\n"
+      "  let d = g::Dog(5);\n"
+      "  let r = Robot(3);\n"
+      "  let s = Robot(4);\n"
+      "  io::println(Str(g::pick(d)) + \" \" + Str(g::pick(r)) + \" \" +\n"
+      "              Str(twice(s)));\n"
+      "  return 0;\n}\n");
+  writeFile(dir / "bad.pkn",
+            "import lib::g;\n"
+            "class Rock { n: int; }\n"
+            "impl Rock { fn __init__(n: int) { self.n = n; } }\n"
+            "fn main() -> int {\n"
+            "  let r = Rock(1);\n"
+            "  return g::pick(r);\n}\n");
+  auto paykan = [&](const std::string &args) {
+    return run("cd " + dir.string() + " && " + paykanCmd() + " " + args);
+  };
+  // 1 + 5, 1 * 3, 2 * 4 twice.
+  const std::string expected = "6 3 16\n";
+  const std::string claim =
+      "bad.pkn:6:10: error: 'Rock' does not implement trait 'Conv<int>', "
+      "which 'g::pick' requires of 'T'";
+  auto source = paykan("--verbose main.pkn");
+  ASSERT_EQ(source.exitCode, 0) << source.out;
+  EXPECT_TRUE(builtFromSource(source.out, "lib::g")) << source.out;
+  EXPECT_TRUE(contains(source.out, expected)) << source.out;
+  auto bad = paykan("--check-only bad.pkn");
+  EXPECT_NE(bad.exitCode, 0);
+  EXPECT_TRUE(contains(bad.out, claim)) << bad.out;
+  auto cached = paykan("--verbose main.pkn");
+  ASSERT_EQ(cached.exitCode, 0) << cached.out;
+  EXPECT_TRUE(contains(cached.out,
+                       "module lib::g: cache .paykan_cache/lib/g.pkm usable"))
+      << cached.out;
+  EXPECT_TRUE(contains(cached.out, expected)) << cached.out;
+  // Prebuilt, the source gone: the conformance and the trait come from the
+  // file's own records.
+  fs::create_directories(dir / "pk" / "lib");
+  auto made =
+      paykan("--emit-pkm --module-name=lib::g -o pk/lib/g.pkm lib/g.pkn");
+  ASSERT_EQ(made.exitCode, 0) << made.out;
+  auto dump = paykan("pkm dump pk/lib/g.pkm --section=iface");
+  ASSERT_EQ(dump.exitCode, 0) << dump.out;
+  EXPECT_TRUE(contains(dump.out, "  trait $lib::g::Conv\n"
+                                 "    requires to(#2) -> int flags 0x2\n"))
+      << dump.out;
+  EXPECT_TRUE(contains(dump.out, "impl $lib::g::Conv<int> for $lib::g::Dog"))
+      << dump.out;
+  fs::remove(dir / "lib" / "g.pkn");
+  fs::remove_all(dir / ".paykan_cache");
+  auto prebuilt = paykan("--verbose --module-path=pk main.pkn");
+  ASSERT_EQ(prebuilt.exitCode, 0) << prebuilt.out;
+  EXPECT_TRUE(
+      contains(prebuilt.out, "module lib::g: prebuilt pk/lib/g.pkm usable"))
+      << prebuilt.out;
+  EXPECT_TRUE(contains(prebuilt.out, expected)) << prebuilt.out;
+  bad = paykan("--check-only --module-path=pk bad.pkn");
+  EXPECT_NE(bad.exitCode, 0);
+  EXPECT_TRUE(contains(bad.out, claim)) << bad.out;
+  fs::remove_all(dir);
+}
+
 // A module's `-> shared Node ! err::Status` reaches an importer as that,
 // from source, the cache and a prebuilt file: its arm is a `shared Node`,
 // which no `mutable` variable takes (so no task writes the object the
