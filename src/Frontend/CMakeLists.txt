@@ -1,7 +1,6 @@
-# paykan_frontend -- the frontend interface (include/paykan/Frontend.h), the
-# plugin registry (include/paykan/Registry.h) and the ParserDriver facade that
-# parses a file with the selected frontend.  Standard C++ only; it knows no
-# frontend by name except the build's default.
+# paykan_frontend -- the ParserDriver facade that reads a file, wires the
+# diagnostics and parses it (include/ParserDriver.h), and the limits and
+# shared diagnostics of include/paykan/Frontend.h.
 
 add_library(paykan_frontend STATIC
     ParserDriver.cpp
@@ -11,13 +10,9 @@ target_include_directories(paykan_frontend
     PUBLIC ${PROJECT_SOURCE_DIR}/include
 )
 
-target_compile_definitions(paykan_frontend
-    PRIVATE PAYKAN_DEFAULT_FRONTEND="${PAYKAN_DEFAULT_FRONTEND}"
-)
-
 target_link_libraries(paykan_frontend
-    PUBLIC  paykan_plugin
-            paykan_ast
+    PUBLIC  paykan_ast
             paykan_diag
+            paykan_frontend_recursive_descent
     PRIVATE paykan_compile_options
 )

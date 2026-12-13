@@ -11,8 +11,7 @@
 # CMake package, the empty system plugin directory
 # lib/paykan/plugins/<version> and the standard library
 # lib/paykan/stdlib/<version>, plus the license as
-# share/doc/paykanlang/copyright and its NOTICE next to it.  The frontend test support
-# (PaykanTestSupport.cmake, its own install component) is left out.
+# share/doc/paykanlang/copyright and its NOTICE next to it.
 # `paykan` finds the runtime, the plugin directory and the standard library
 # relative to its own executable, so /usr/bin/paykan uses /usr/lib and
 # /usr/include.
@@ -50,11 +49,10 @@ set(CPACK_PACKAGE_DESCRIPTION_SUMMARY
 set(CPACK_PACKAGE_DESCRIPTION
     "PaykanLang (.pkn) is a statically-typed, object-oriented language with
 automatic reference counting, a module system and generics.  This package
-holds the paykan compiler (the recursive-descent frontend and the mlir
-backend, which runs programs with LLVM's JIT, builds executables, linking them
-with the system C compiler, and prints C11 with --emit-c), its runtime, its
-standard library, and the headers and CMake package for building frontend and
-backend plugins.")
+holds the paykan compiler (the mlir backend runs programs with LLVM's JIT,
+builds executables, linking them with the system C compiler, and prints C11
+with --emit-c), its runtime, its standard library, and the headers and CMake
+package for building backend plugins.")
 set(CPACK_RESOURCE_FILE_LICENSE "${PROJECT_SOURCE_DIR}/LICENSE")
 set(CPACK_PACKAGE_VERSION_MAJOR ${PAYKAN_VERSION_MAJOR})
 set(CPACK_PACKAGE_VERSION_MINOR ${PAYKAN_VERSION_MINOR})
@@ -62,8 +60,7 @@ set(CPACK_PACKAGE_VERSION_PATCH ${PAYKAN_VERSION_PATCH})
 set(CPACK_PACKAGE_VERSION ${PAYKAN_VERSION})
 set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
 
-# What goes in: the default install component (everything but the frontend
-# test support) and the license.
+# What goes in: the default install component and the license.
 set(CPACK_INSTALL_CMAKE_PROJECTS
     "${CMAKE_BINARY_DIR};${PROJECT_NAME};Unspecified;/"
     "${CMAKE_BINARY_DIR};${PROJECT_NAME};DebianDocs;/")

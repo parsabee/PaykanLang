@@ -1,20 +1,19 @@
 // Copyright (c) 2026 Parsa Bagheri
 // SPDX-License-Identifier: Apache-2.0
-// Plugin registry shared by frontends and backends.
+// The plugin registry.
 //
-// A plugin implements one of the compiler's interfaces (frontend::Frontend,
-// backend::Backend) and is registered under a name.  There are two kinds:
+// A plugin implements the compiler's backend::Backend interface and is
+// registered under a name.  There are two kinds:
 //   - Built-in plugins, linked into paykan.  Registration is static: the
 //     library defines one plugin::Registration object (see
-//     PAYKAN_REGISTER_FRONTEND and PAYKAN_REGISTER_BACKEND), and the build
-//     links the library into the executable whole, so the object's
-//     constructor runs before main().
+//     PAYKAN_REGISTER_BACKEND), and the build links the library into the
+//     executable whole, so the object's constructor runs before main().
 //   - Loaded plugins: shared libraries with the C interface of
 //     paykan/plugin_api.h, found and checked at startup by the plugin loader
 //     (paykan/PluginLoader.h), which registers an adapter for each of their
-//     frontends/backends with the file it came from (Entry::Path).
-// The driver then lists and selects plugins by name (--frontend=,
-// --backend=), the same way for both.
+//     backends with the file it came from (Entry::Path).
+// The driver then lists and selects plugins by name (--backend=), the same
+// way for both.
 //
 // Nothing here depends on any plugin: the registry is part of the standard
 // C++ core and never includes a plugin header.

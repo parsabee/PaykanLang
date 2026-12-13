@@ -25,18 +25,18 @@ std::string dumpOf(const std::vector<uint8_t> &b, DumpOptions opts = {}) {
 // The section hashes depend on the release version, which the manifest and
 // the interface carry: a version bump regenerates them.
 const char *const kGolden =
-    R"(pkm 0.3.0, 6 sections, table sha256 0d3b7e4c05bebbff
+    R"(pkm 0.3.0, 6 sections, table sha256 04c3722ea2186244
 iface_hash 010b5ba8ab8f260f7079008cce1e7d87ff35e9bf4f32e3c4e2aff72ba81348ad
 tmpl_hash 0000000000000000000000000000000000000000000000000000000000000000
 code_hash 31635559fa224a2c41eac6c6a0ecf6e9b08ee0747deaf38cbf2f08365f54f4c6
-module_hash dca8acfde2ac9a55ece27243925e58f97951069785778ca37d56f0f9881fe7ec
+module_hash 42bc0a4a3c77e528b6d7157a45febde8055bfadb3300946ecd24cdaca990cc47
 sections:
-  #0 MANIFEST flags REQUIRED offset 0x1c0 size 426 sha256 f367142a3504783b
-  #1 IFACE flags REQUIRED offset 0x370 size 640 sha256 010b5ba8ab8f260f
-  #2 CODE flags REQUIRED offset 0x5f0 size 21 sha256 31635559fa224a2c
-  #3 SYMIDX flags - offset 0x608 size 6 sha256 12643e6ba7fdc1f1
-  #4 PAYLOAD flags INSTANCED offset 0x610 size 11 sha256 18e9d2416680ac3c
-  #5 PAYLOAD flags INSTANCED offset 0x620 size 19 sha256 6d8555986ae05822
+  #0 MANIFEST flags REQUIRED offset 0x1c0 size 399 sha256 a835cc9de5fb686b
+  #1 IFACE flags REQUIRED offset 0x350 size 640 sha256 010b5ba8ab8f260f
+  #2 CODE flags REQUIRED offset 0x5d0 size 21 sha256 31635559fa224a2c
+  #3 SYMIDX flags - offset 0x5e8 size 6 sha256 12643e6ba7fdc1f1
+  #4 PAYLOAD flags INSTANCED offset 0x5f0 size 11 sha256 18e9d2416680ac3c
+  #5 PAYLOAD flags INSTANCED offset 0x600 size 19 sha256 6d8555986ae05822
 manifest:
   module geometry::shapes
   contents 0x1 (HAS_CODE)
@@ -50,7 +50,6 @@ manifest:
   source sha256 41cf6794ba4200b839c53531555f0f3998df4cbb01a4d5cb0b94e3ca5e23947d size 1234
   libraries 1
     RUNTIME "paykan_runtime" version "0.2.0" abi 0.3.0 flags 0x1
-  frontend "recursive-descent" "0.2.0" plugin ""
   producer "paykan" "0.2.0-rc1"
   plugin_api 0.3.0
   opt_pipeline ""

@@ -3,6 +3,9 @@
 
 #include "ParserDriver.h"
 
+#include "paykan/Frontend.h"
+#include "paykan/frontends/RecursiveDescent.h"
+
 #include <cerrno>
 #include <cstdio>
 #include <cstring> // strerror
@@ -13,20 +16,10 @@
 #include <system_error>
 #include <vector>
 
-#ifndef PAYKAN_DEFAULT_FRONTEND
-#error "PAYKAN_DEFAULT_FRONTEND must be defined by the build"
-#endif
-
 namespace paykan {
-
-std::string_view frontend::defaultFrontend() { return PAYKAN_DEFAULT_FRONTEND; }
-
 namespace parser {
 
 struct ParserDriver::Impl {
-  std::string FrontendName;
-  frontend::Options Opts;
-
   /// Arena that owns all AST nodes created during parsing.
   ast::ASTContext Ctx;
   /// Root of the parsed AST (owned by Ctx).
@@ -41,21 +34,12 @@ struct ParserDriver::Impl {
   sema::DiagEngine *Diags = nullptr;
 };
 
-ParserDriver::ParserDriver(std::string_view frontendName,
-                           frontend::Options opts)
-    : PImpl(std::make_unique<Impl>()) {
-  PImpl->FrontendName = frontendName.empty()
-                            ? std::string(frontend::defaultFrontend())
-                            : std::string(frontendName);
-  PImpl->Opts = opts;
-}
+ParserDriver::ParserDriver() : PImpl(std::make_unique<Impl>()) {}
 
 ParserDriver::~ParserDriver() = default;
 
-/// What parseFile and dumpTokens share: the frontend instance and the file's
-/// text.
+/// What parseFile and dumpTokens share: the file's text.
 struct ParserDriver::Prepared {
-  std::unique_ptr<frontend::Frontend> FE;
   std::string Source;
 };
 
@@ -76,10 +60,10 @@ int ParserDriver::parseFile(const std::string &filename) {
   if (!prepare(filename, diag, p))
     return 1;
 
-  frontend::ParseResult r =
-      p.FE->parse(filename, p.Source, im.Ctx, diag, im.Opts);
-  im.Root = r.Root;
-  im.ErrorCount = r.ErrorCount;
+  frontend::recursive_descent::ParseOutput out =
+      frontend::recursive_descent::parseSource(im.Ctx, p.Source, &diag);
+  im.Root = out.Root;
+  im.ErrorCount = out.ErrorCount;
   return (im.Root == nullptr || im.ErrorCount > 0) ? 1 : 0;
 }
 
@@ -93,21 +77,17 @@ int ParserDriver::dumpTokens(const std::string &filename, std::ostream &os) {
   Prepared p;
   if (!prepare(filename, diag, p))
     return 1;
-  // The frontend reports lexical errors through diag, so they carry the
-  // file's name and lines as syntax errors do; any of them fails the dump.
+  // The lexer reports lexical errors through diag, so they carry the file's
+  // name and lines as syntax errors do; any of them fails the dump.  The
+  // listing is complete whatever they are: the bad bytes are skipped.
   unsigned before = diag.getErrorCount();
-  if (!p.FE->dumpTokens(filename, p.Source, os, diag)) {
-    ++im.ErrorCount;
-    diag.error(ast::SourceLocation(), "frontend '" + im.FrontendName +
-                                          "' does not support --dump-tokens");
-    return 1;
-  }
+  frontend::recursive_descent::dumpTokens(p.Source, os, &diag);
   im.ErrorCount = diag.getErrorCount() - before;
   return im.ErrorCount > 0 ? 1 : 0;
 }
 
-/// Create the frontend and read @p filename into @p out.  On failure reports
-/// the reason through @p diag (counting it as an error) and returns false.
+/// Read @p filename into @p out.  On failure reports the reason through
+/// @p diag (counting it as an error) and returns false.
 bool ParserDriver::prepare(const std::string &filename, sema::DiagEngine &diag,
                            Prepared &out) {
   Impl &im = *PImpl;
@@ -121,28 +101,12 @@ bool ParserDriver::prepare(const std::string &filename, sema::DiagEngine &diag,
     return false;
   };
 
-  // A frontend built with a PaykanLang version this one does not accept is
-  // registered but never instantiated (paykan/Registry.h, #103).
-  // Nor is a name two plugins provide (paykan/PluginLoader.h, #141),
-  // whether or not the first of them is compatible: report the ambiguity,
-  // which names both files, first.
-  const auto *entry = frontend::Registry::get().find(im.FrontendName);
-  if (entry && !entry->Conflict.empty())
-    return fail("cannot use frontend '" + im.FrontendName +
-                "' (ambiguous: " + entry->Conflict + ")");
-  if (entry && !entry->Compatible)
-    return fail("cannot use frontend '" + im.FrontendName +
-                "' (incompatible: " + entry->Incompatibility + ")");
-  out.FE = frontend::Registry::get().create(im.FrontendName);
-  if (!out.FE)
-    return fail("unknown frontend '" + im.FrontendName + "'");
-
   // The file by the name its diagnostics give it (an import's path as it
   // is shown from where paykan runs), else as given.
   const std::string &shown =
       diag.getSourceName().empty() ? filename : diag.getSourceName();
 
-  // Read the whole file; the frontend parses the text.  A file that cannot
+  // Read the whole file; the parser works on the text.  A file that cannot
   // be opened is a diagnostic with no location (there is no source to point
   // at) and a failed parse; library code never exit()s the process.
   //
@@ -207,10 +171,6 @@ const std::vector<std::string> &ParserDriver::getSourceLines() const {
 
 void ParserDriver::setDiagEngine(sema::DiagEngine *diag) {
   PImpl->Diags = diag;
-}
-
-const std::string &ParserDriver::getFrontendName() const {
-  return PImpl->FrontendName;
 }
 
 } // namespace parser

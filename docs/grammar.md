@@ -1,16 +1,9 @@
 # Paykan grammar
 
-This document is the specification of Paykan's concrete syntax. Every
-frontend implements it: the in-tree recursive-descent frontend
-(`src/Frontends/RecursiveDescent`, the default) and every out-of-tree
-frontend plugin ([writing-a-frontend-plugin.md](writing-a-frontend-plugin.md)). An
-out-of-tree frontend must follow this specification: it must build exactly
-the same AST as the recursive-descent frontend for every input and must
-accept and reject the same inputs. The parser and Sema suites and the
-differential check (`tests/Frontend/DifferentialTests.cpp`), which a plugin
-runs against its frontend with `paykan_add_frontend_tests`, enforce it.
-When the grammar changes, this file changes first, then the
-recursive-descent frontend; out-of-tree frontends follow.
+This document is the specification of Paykan's concrete syntax. The frontend,
+a recursive-descent parser (`src/Frontends/RecursiveDescent`), implements it,
+and the parser and Sema suites enforce it. When the grammar changes, this file
+changes first, then the frontend.
 
 Notation: EBNF. `"x"` is a literal, `A?` optional, `A*` zero or more, `A+`
 one or more, `A | B` alternatives, `( ... )` grouping. Terminals are in
@@ -111,7 +104,7 @@ Any other byte is a lexical error (`invalid character 'X'`).
   (`-` is a separate token, with no special case after it); 2^64 or more is
   out of range (`integer is out of range: 18446744073709551616 (an integer
   literal is at most 18446744073709551615)`). Sema checks a literal against
-  the type its context gives it, on every frontend: one above
+  the type its context gives it: one above
   9223372036854775807 needs an unsigned or float context, so `INT64_MIN` is
   written as the expression `-9223372036854775807 - 1`, while the match
   pattern `-9223372036854775808` (§6) is `INT64_MIN`. Where the grammar
@@ -145,11 +138,9 @@ Any other byte is a lexical error (`invalid character 'X'`).
   `0..n` is `0` `..` `n` (a range), never the float `0.` and a `.`.
 - `CHAR` escapes: `\n` `\t` `\r` `\\` `\'` `\0`; any other `\X` is `X`.
   A character literal missing its closing quote before the end of the line
-  or file is an error (`unterminated character literal`).  With the
-  recursive-descent frontend, a literal holding more than one character
-  before its closing quote (`'ab'`) is one error (`character literal must
-  contain exactly one character ...`); another frontend may report it as
-  unterminated.
+  or file is an error (`unterminated character literal`).  A literal
+  holding more than one character before its closing quote (`'ab'`) is one
+  error (`character literal must contain exactly one character ...`).
 - `STRING` escapes: `\n` `\t` `\r` `\\` `\"` `\0`; any other `\X` is kept
   verbatim as the two characters `\X`. String literals are single-line: a
   raw newline before the closing quote is an error (`unterminated string
@@ -170,8 +161,7 @@ A run of digits immediately after a `.` (no whitespace between) is a tuple
 index, not a number: `t.0.1` is `t` `.` `0` `.` `1`, never `t` `.` `0.1`. A
 tuple index must not have leading zeros (`tuple index must not have leading
 zeros: .00`) and must fit in 64 bits. `t. 0` (whitespace after the dot) is
-a syntax error. A scanner-generated frontend can implement the rule with
-one tuple-index token (`\.[0-9]+`, longest match at the dot).
+a syntax error.
 
 ## 2. Translation unit
 
@@ -292,7 +282,7 @@ A method of an `impl` block and a `static fn` may have `typeParams` of their
 own, next to their type's: a generic method
 ([language/13-generics.md](language/13-generics.md#generic-methods)).  Four
 places take none, and `<` after the name is a syntax error there, each a
-text of `include/paykan/Frontend.h` that every frontend reports:
+text of `include/paykan/Frontend.h`:
 
 - a class body's method, pure virtual or not (`a class body's method cannot
   have type parameters of its own: its methods are virtual, and a generic
@@ -610,8 +600,7 @@ The syntax errors of a result, each at the offending token:
   so `mutable` after it is the syntax error above.
 - A qualifier alone (`x: shared = e;`, `let c: mutable = e;`, §6) is a
   `QualifiedType` with no inner type: the type is the initializer's, which
-  Sema infers.  The recursive-descent frontend reads the bare qualifier
-  wherever `=`, `;`, `,` or `)` directly follows it, so a parameter `x:
+  Sema infers.  The parser reads the bare qualifier wherever `=`, `;`, `,` or `)` directly follows it, so a parameter `x:
   shared`, a field `f: shared;`, a destructuring target and a `weak` or
   borrow declaration's type parse too, and Sema allows it in a variable
   declaration only (`'mutable' needs a type here ('mutable T'); only a variable
@@ -734,8 +723,7 @@ stringLiteral ::= STRING+                  -- adjacent pieces, joined (§1)
   `x: int;` is not a statement.  Only a `weakDecl` (`w: weak Node?;`) may
   leave out its
   initializer, and Sema rejects a `DeclStmt` of any other `VarDecl` without
-  one, whichever frontend built it (`variable 'x' needs an initial value
-  ...`).
+  one (`variable 'x' needs an initial value ...`).
 - `letDecl` declares one local that cannot be reassigned
   (`VarDecl::isLet`); its type, when not written, is its initializer's.
   The `VarDecl` and its `DeclStmt` start at `let`.  `let` starts nothing
@@ -822,8 +810,8 @@ stringLiteral ::= STRING+                  -- adjacent pieces, joined (§1)
   `integer is out of range: -9223372036854775809`, spanning the `-` and the
   number.
   Anything else after the `-` is a syntax error (`unexpected '-'; expected
-  a type`).  Sema rejects a pattern that is not a literal, whichever
-  frontend built it (`a value-match arm's pattern must be a literal ...`).
+  a type`).  Sema rejects a pattern that is not a literal (`a value-match
+  arm's pattern must be a literal ...`).
   A binding may borrow the subject, `n: view T` or `n: inout T`
   (`MatchArm::getMode`); with
   the mode before the name (`view n: T`) the syntax error shows the fix.
@@ -990,13 +978,10 @@ generic call. It is a generic call exactly when a `typeArgList` followed by
 `>` `(` fits at that point (`first<int>(xs)`, `Box<Str>("v")`,
 `lib::Box<int>(1)`); otherwise `<` is the relational operator.
 
-The recursive-descent frontend decides this by speculatively parsing the type
-argument list. An LALR(1) frontend can decide it in its scanner instead: a
-`<` right after an identifier is scanned ahead over type-list tokens to the
-matching `>`, and opens type arguments if `(` follows. Both readings agree on
-every input: in `f(a < b, c) > (d)` the `)` closes the call's own parenthesis
-before any `>`, so it is a comparison of `f(a < b, c)` with `(d)` either
-way, with the same AST.  A type argument may be a result (§5), so the
+The parser decides this by speculatively parsing the type argument list.
+In `f(a < b, c) > (d)` the `)` closes the call's own parenthesis before any
+`>`, so it is a comparison of `f(a < b, c)` with `(d)`.  A type argument may
+be a result (§5), so the
 scanner admits `!` where a type starts, and `|` in a type list only after
 a `!` at the same bracket depth: `a < b | c > (d)` is never a generic call.
 
@@ -1033,15 +1018,15 @@ a separate production: it is the generic-call form above. The builtin type
 names `int`, `float`, `bool`, `char`, `void` and the sized numeric types
 (`u8`, `i32`, `unsigned`, `f32`, ...) are ordinary `IDENT`s (they are
 resolved as type names, not reserved by the scanner), so `int<float>(f)`
-parses exactly like `Box<int>(1)`. Every frontend builds a `CallExpr` whose
+parses exactly like `Box<int>(1)`. The parser builds a `CallExpr` whose
 callee is the target name, with one type argument and one argument. Sema
 tells a conversion apart from a generic constructor by its callee.
 
 ## 8. AST and source locations
 
-Every frontend produces the node kinds in `include/AST.h`. Locations are
+The parser produces the node kinds in `include/AST.h`. Locations are
 `<line:col-line:col>` with 1-based lines and columns and an exclusive end
-column, as `--dump-ast` prints them. Rules that every frontend follows:
+column, as `--dump-ast` prints them. The rules it follows:
 
 - A token's location is its first byte to one past its last byte.
 - A composite node spans from the first byte of its first token to one past
@@ -1081,12 +1066,9 @@ and at most `--error-limit=N` errors (20 by default) are printed
 ([The paykan command](language/17-the-paykan-command.md)).
 So do the lexical errors `--dump-tokens` finds: it lists every token, then
 fails.
-The messages listed in this document are binding (tests assert on them);
-the wording of other syntax errors (`unexpected X; expected Y`) is up to
-each frontend, and the differential check compares ASTs and accept/reject,
-not message text.
+The messages listed in this document are binding (tests assert on them).
 
-The recursive-descent frontend recovers from a syntax error at the next
+The parser recovers from a syntax error at the next
 statement boundary (`;`, or the `}` of the enclosing block, matching braces
 on the way), at the next class, struct, `impl` or trait member (`fn`,
 `view fn`, `static`, `;`, `}`) and at the next top-level declaration
@@ -1097,12 +1079,11 @@ one file can report several independent errors.  A `lock` statement and a
 block, the brackets or the parentheses one level too deep whole, through
 their closer, and after an `if`'s or an `elif`'s block one level too deep
 the rest of its `elif` and `else` branches, deeper still, so the limit is
-the only error the construct gives. Another
-frontend may recover less (for example only at `;` inside a block). Any
+the only error the construct gives. Any
 error makes the parse fail; a file with errors is never handed to Sema.
 
 Nesting deeper than 512 levels is rejected with `nesting too deep (more
-than 512 levels)` by every frontend, so that pathological input can
+than 512 levels)`, so that pathological input can
 overflow the stack neither of the parser nor of the passes after it. Each
 of these is a level: a block, and a function's or a lambda's `=>` body,
 which stands for one; an `elif`, which is the `if` of an else branch (so
@@ -1123,7 +1104,7 @@ B<int>` is two deep). The AST interchange reader counts the same levels in
 the AST it reads, which has no parentheses: there an operand that needs them where it stands (`a + (b +
 c)`, `(a == b) == c`, `(a << b) << c`, `-(a + b)`, `(a + b).m()`, `(if c
 then a else b) + d`) is the level its parenthesis is
-([`plugins/ast-format.md`](plugins/ast-format.md) section 3).
+([`ast-format.md`](ast-format.md) section 3).
 
 Imports nest at most 256 modules deep: the main file's import is one
 level, an import in that module two, and an import 257 levels down is
@@ -1137,7 +1118,7 @@ from source that leads to it.
 
 A source file larger than 256 MiB (268435456 bytes) is rejected with
 `'<file>' is too large for a source file (more than 256 MiB)` before it is
-parsed, whichever the frontend: a regular file by its size, before it is
+parsed: a regular file by its size, before it is
 read, and a pipe or a device (`/dev/stdin`, `<(...)`, `/dev/zero`) once it
 has given more than that.  A module file is held to the same size
 ([module files](design/pkm.md#16-limits)).
@@ -1182,7 +1163,7 @@ grows it makes (`class G<W is Conv<G<(W, int)>> & Into<G<(W, bool)>>>`): one
 error.
 
 A chain of more than 2048 links is rejected with `nesting too deep (more
-than 2048 levels)` by every frontend, for the same reason. Each binary
+than 2048 levels)`, for the same reason. Each binary
 operator is a link over its two operands, and each postfix suffix (a call
 `(...)`, a field `.f`, a method call `.m(...)`, a tuple index `.0`, a
 subscript `[i]`) over the expression it applies to and its arguments or
@@ -1205,18 +1186,13 @@ expression (there is no '>>>': '>>' of an unsigned value shifts in zeros)`.
 A syntax error at a `>` directly followed by `>` or `>=` names it `'>>'`
 or `'>>='` (`unexpected '>>='; expected ')' to close the argument list`).
 
-Every frontend reports lexical and syntax errors in source order, and
-locate the common ones alike (a tuple index with leading zeros at its `.`,
-an unclosed `[]` type suffix where the `]` is missing). Beyond that the
-diagnostics are not part of the differential check: each frontend words its
-syntax errors and recovers in its own way, so the location of the first
-error can differ by a token, and the follow-on errors can differ.
+Lexical and syntax errors are reported in source order.
 
 ## 10. Forms that are easy to accept by accident
 
 A generated grammar can accept a few forms by accident that this
-specification does not. Every frontend must reject them (the
-`GrammarEdge` parser tests check it), and the samples never use them:
+specification does not. The parser rejects them (the `GrammarEdge` parser
+tests check it), and the samples never use them:
 
 - A leading comma in an argument list, array literal or parameter list:
   `f(, 1)`, `[, 1]`, `fn f(, a: int)`.

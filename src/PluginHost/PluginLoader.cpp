@@ -11,7 +11,6 @@
 #include "Version.h"
 
 #include "paykan/Backend.h"
-#include "paykan/Frontend.h"
 #include "paykan/Registry.h"
 #include "paykan/backends/Toolchain.h"
 #include "paykan/plugin_api.h"
@@ -100,16 +99,8 @@ template <typename T> const T &elementAt(const T *array, size_t i) {
   return *reinterpret_cast<const T *>(base + i * size_t(array[0].struct_size));
 }
 
-/// The plugin's frontends (none when its descriptor predates them).
-std::pair<size_t, const PaykanFrontend *> frontendsOf(const PaykanPlugin &p) {
-  if (!host::pluginHasFrontends(p))
-    return {0, nullptr};
-  return {p.num_frontends, p.frontends};
-}
-
-/// Check one descriptor array of @p kind ("backend", "frontend"): the
-/// stride, the names, and @p checkOne for each element.  "" when it is
-/// well-formed.
+/// Check one descriptor array of @p kind ("backend"): the stride, the names,
+/// and @p checkOne for each element.  "" when it is well-formed.
 template <typename T, typename Check>
 std::string checkArray(const char *kind, size_t n, const T *array,
                        size_t minSize, Check checkOne) {
@@ -147,12 +138,10 @@ std::string checkArray(const char *kind, size_t n, const T *array,
   return "";
 }
 
-/// Check the frontend and backend descriptors of @p p; "" when they are
-/// well-formed.
+/// Check the backend descriptors of @p p; "" when they are well-formed.
 std::string checkDescriptors(const PaykanPlugin &p) {
-  auto [numFrontends, frontends] = frontendsOf(p);
-  if (!p.num_backends && !numFrontends)
-    return "it provides no frontend and no backend";
+  if (!p.num_backends)
+    return "it provides no backend";
   std::string why =
       checkArray("backend", p.num_backends, p.backends, host::kMinBackendSize,
                  [](const PaykanBackend &b) -> std::string {
@@ -164,15 +153,6 @@ std::string checkDescriptors(const PaykanPlugin &p) {
                  });
   if (!why.empty())
     return why;
-  why = checkArray("frontend", numFrontends, frontends, host::kMinFrontendSize,
-                   [](const PaykanFrontend &f) -> std::string {
-                     return f.parse ? "" : "has no parse callback";
-                   });
-  if (!why.empty())
-    return why;
-  if (numFrontends && !p.free_memory)
-    return "it provides frontends but no free_memory (to release their "
-           "ASTs)";
   return "";
 }
 
@@ -276,16 +256,11 @@ void loadFile(PluginFile &f) {
   f.Version = p->version ? p->version : "";
   loadedLibraries().push_back({handle, p});
 
-  // 4. Register.  An incompatible plugin's frontends and backends are
-  //    registered without a factory: listed with the reason, never callable.
+  // 4. Register.  An incompatible plugin's backends are registered without a
+  //    factory: listed with the reason, never callable.
   bool compatible = isCompatibleBuildVersion(p->build_version);
   std::string reason =
       compatible ? "" : incompatibilityReason(p->build_version);
-  auto [numFrontends, frontends] = frontendsOf(*p);
-  registerAll(frontend::Registry::get(), "frontend", numFrontends, frontends,
-              *p, f, compatible, reason, [p](const PaykanFrontend *fe) {
-                return host::makeFrontendAdapter(p, fe);
-              });
   registerAll(backend::Registry::get(), "backend", p->num_backends, p->backends,
               *p, f, compatible, reason, [](const PaykanBackend *b) {
                 return host::makeBackendAdapter(b);

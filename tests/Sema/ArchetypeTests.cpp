@@ -252,13 +252,12 @@ fn a() -> int { b = lib::Box<int>(1); return b.v; }
 import a;
 fn main() -> int { return a::a(); }
 )");
-  paykan::parser::ParserDriver drv(paykan::test::testFrontend());
+  paykan::parser::ParserDriver drv;
   ASSERT_EQ(drv.parseFile((dir / "main.pkn").string()), 0);
   std::ostringstream os;
   paykan::sema::DiagEngine diags(os);
   diags.setSourceInfo(drv.getCurrentFile(), &drv.getSourceLines());
-  paykan::sema::Sema sema(drv.getASTContext(), diags, dir.string(),
-                          drv.getFrontendName());
+  paykan::sema::Sema sema(drv.getASTContext(), diags, dir.string());
   const bool ok = sema.run(drv.getRoot()).Ok;
   std::filesystem::remove_all(dir);
   EXPECT_FALSE(ok);

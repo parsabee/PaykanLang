@@ -78,7 +78,7 @@ including building from source, and runs your first program.
 - **[The standard library](stdlib/index.md)** documents every module a program can import:
   `::io`, `::error`, `::collections`, `::memory` and `::math`.
 - **[Implementation and plugins](internals.md)** describes the compiler's IR, its backend
-  and C output, and how to write your own frontend or backend as a plugin.
+  and C output, and how to write your own backend as a plugin.
 
 Every program with its output shown in this documentation is run by the project's test suite, so the
 output shown is what the current compiler prints.

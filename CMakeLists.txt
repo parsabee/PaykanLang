@@ -31,9 +31,8 @@ endif()
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)   # compile_commands.json for clangd/LSP
 # Position-independent code everywhere, so a plugin module may link the
-# installed static libraries into itself (a C++ frontend that reuses the
-# core's AST and interchange writer internally, say: tests/OutOfTree/
-# frontend-tests/RDPlugin.cpp).  Plugins never link them into paykan.
+# installed static libraries into itself (a C++ backend that reuses the
+# core's PIR parser internally, say).  Plugins never link them into paykan.
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
@@ -62,7 +61,7 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
 
 include(SanitizerSetup)     # -> PAYKAN_ASAN / PAYKAN_UBSAN / PAYKAN_TSAN options
 include(CoverageSetup)      # -> PAYKAN_COVERAGE option (LLVM source coverage)
-include(PaykanPlugins)      # -> PAYKAN_FRONTENDS / PAYKAN_BACKENDS, plugin helpers
+include(PaykanPlugins)      # -> PAYKAN_BACKENDS, plugin helpers
 # The mlir backend's LLVM 22 and MLIR: found (-DLLVM_DIR), or downloaded once.
 include(LLVMSetup)          # -> paykan_llvm       INTERFACE target
 include(MLIRSetup)          # -> MLIR's package, mlir_tablegen()
@@ -73,10 +72,6 @@ include(MLIRSetup)          # -> MLIR's package, mlir_tablegen()
 # GoogleTest is fetched only when a suite needs it and no installed one is
 # found.
 include(PaykanTests)        # -> PAYKAN_ENABLED_TEST_SUITES, paykan_test_suite_enabled()
-# The frontend test suites and the samples corpus, installed as sources for
-# out-of-tree frontends (cmake/PaykanTestSupport.cmake).
-option(PAYKAN_INSTALL_TEST_SUPPORT
-    "Install the frontend test suites and the samples corpus for out-of-tree frontends" ON)
 if(PAYKAN_TESTS_NEED_GTEST)
     include(GTestSetup)     # -> gtest, gmock       installed or via FetchContent
 endif()
@@ -195,5 +190,4 @@ endif()
 
 # -- Install rules and the find_package(Paykan) package -----------------------
 include(PaykanExport)
-include(PaykanTestSupport)  # -> the frontend test suites for out-of-tree frontends
 include(Packaging)         # -> CPack: the Debian package (cpack -G DEB)

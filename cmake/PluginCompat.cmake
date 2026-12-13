@@ -1,15 +1,15 @@
 # The plugin compatibility list: the one place that says which plugin builds
 # this PaykanLang release accepts (#103).
 #
-# Every frontend and backend plugin records the PaykanLang version it was
-# BUILT WITH: PAYKAN_REGISTER_FRONTEND / PAYKAN_REGISTER_BACKEND capture
+# Every backend plugin records the PaykanLang version it was
+# BUILT WITH: PAYKAN_REGISTER_BACKEND captures
 # PAYKAN_PLUGIN_BUILD_VERSION from the installed headers the plugin is
 # compiled against (include/paykan/PluginCompat.h.in).  The registry accepts a
 # plugin only if that version is one of PAYKAN_PLUGIN_COMPATIBLE_VERSIONS;
 # any other plugin is listed as incompatible and never instantiated
 # (include/paykan/Registry.h).  The same list is exported in the CMake package
 # (PaykanConfig.cmake), so an out-of-tree plugin fails at configure time
-# instead (paykan_add_frontend_plugin / paykan_add_backend_plugin).
+# instead (paykan_add_backend_plugin).
 #
 # Versions are compared as exact strings, pre-release label included:
 # "1.2.3" accepts plugins built with "1.2.3" only, not "1.2.3-rc1" or
@@ -23,10 +23,9 @@
 #     plugins are built with it.  It is never spelled out here, so a version
 #     bump needs no change to this file.
 #   - Add an older version (a literal, after ${PAYKAN_VERSION}) only when
-#     plugins built with it still work with this release: Frontend.h,
-#     Backend.h, Registry.h, the AST and ASTContext a frontend sees, PIR,
-#     and the runtime ABI (Runtime.h) are unchanged since it, or changed
-#     compatibly.  Drop it as soon as one of them changes incompatibly.
+#     plugins built with it still work with this release: Backend.h,
+#     Registry.h, PIR and the runtime ABI (Runtime.h) are unchanged since
+#     it, or changed compatibly.  Drop it as soon as one of them changes incompatibly.
 #   - Say in the CHANGELOG entry of the release which versions it accepts.
 #
 # Provides (after PAYKAN_VERSION is set):
@@ -43,9 +42,8 @@ endif()
 set(PAYKAN_PLUGIN_COMPATIBLE_VERSIONS
     "${PAYKAN_VERSION}"
     # Older versions this release still accepts go here, one per line.
-    # (None in 0.3.0: the AST a frontend sees, PIR and the runtime ABI
-    # changed incompatibly since 0.2, a lending function taking the
-    # ownership mask.)
+    # (None in 0.3.0: PIR and the runtime ABI changed incompatibly since
+    # 0.2, a lending function taking the ownership mask.)
 )
 
 # The plugin API is versioned by the release, like every format

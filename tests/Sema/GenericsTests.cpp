@@ -1097,15 +1097,14 @@ std::string writeProjectFile(const std::filesystem::path &dir,
 }
 
 SemaResult semaCheckFile(const std::string &path) {
-  paykan::parser::ParserDriver driver(paykan::test::testFrontend());
+  paykan::parser::ParserDriver driver;
   if (driver.parseFile(path) != 0)
     return {false, "parse error", 1};
   std::ostringstream os;
   paykan::sema::DiagEngine diag(os);
   diag.setSourceInfo(driver.getCurrentFile(), &driver.getSourceLines());
   paykan::sema::Sema sema(driver.getASTContext(), diag,
-                          std::filesystem::path(path).parent_path().string(),
-                          driver.getFrontendName());
+                          std::filesystem::path(path).parent_path().string());
   auto ctx = sema.run(driver.getRoot());
   return {ctx.Ok, os.str(), ctx.ErrorCount};
 }
@@ -1260,9 +1259,8 @@ fn main() -> int { a = s::twice(1); b = s::twice(2); return 0; }
 // same message with different notes or at another location is not, and
 // neither is a repeat with no location or with inexact locations.  The
 // check is an assertion in the library, so it needs a library built with
-// assertions: PAYKAN_TEST_LIBRARY_NDEBUG marks an installed one built
-// without (paykan_add_frontend_tests).
-#if !defined(NDEBUG) && !defined(PAYKAN_TEST_LIBRARY_NDEBUG)
+// assertions.
+#ifndef NDEBUG
 TEST(Generics, DiagEngineRejectsIdenticalRepeat) {
   const paykan::ast::SourceLocation a(4, 7, 4, 26);
   const paykan::ast::SourceLocation b(5, 7, 5, 26);

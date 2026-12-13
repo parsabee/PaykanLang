@@ -2,7 +2,7 @@
 #   Plugin/ AST/ ASTInterchange/ Diag/ Frontend/ ASTPrinter/ Sema/ PIR/
 #   PKM/ Modules/ Backend/ Lowering/
 #                     – the core (standard C++ only)
-#   Frontends/<name>/ – frontend plugins, built when listed in PAYKAN_FRONTENDS
+#   Frontends/RecursiveDescent/ – the lexer and parser
 #   Backends/MLIR/    – the mlir backend, the in-tree backend plugin (its
 #                       dialect in Dialect/); Backends/LLVM/JIT/ and CodeGen/
 #                       are its LLVM half: the JIT, the bitcode cache and
@@ -18,12 +18,8 @@ add_subdirectory(Plugin)
 add_subdirectory(AST)
 add_subdirectory(ASTInterchange)
 add_subdirectory(Diag)
+add_subdirectory(Frontends/RecursiveDescent)
 add_subdirectory(Frontend)
-foreach(fe IN LISTS PAYKAN_FRONTENDS)
-    if(fe STREQUAL "recursive-descent")
-        add_subdirectory(Frontends/RecursiveDescent)
-    endif()
-endforeach()
 add_subdirectory(ASTPrinter)
 add_subdirectory(PIR)
 add_subdirectory(PKM)

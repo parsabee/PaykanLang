@@ -1918,9 +1918,6 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// The directory of the file currently being analyzed.
   std::string ProjectRoot;
 
-  /// The frontend imported modules are parsed with ("" = the default).
-  std::string FrontendName;
-
   /// Canonical names of the modules currently being imported (for cycle
   /// detection).
   StringSet *ImportStack = nullptr;
@@ -5013,12 +5010,8 @@ private:
   void injectInstantiations(ast::TranslationUnit *tu);
 
 public:
-  /// @p frontendName names the frontend used to parse imported modules; ""
-  /// selects the build's default.  The driver passes the frontend it parsed
-  /// the main file with, so one program is parsed by one frontend.
   explicit Sema(ast::ASTContext &ctx, DiagEngine &diags,
-                const std::string &projectRoot = "",
-                const std::string &frontendName = "");
+                const std::string &projectRoot = "");
 
   /// How run() checks the program's entry point, `main` (#132).  A module
   /// that is imported, or analysed on its own, needs none; a program that is

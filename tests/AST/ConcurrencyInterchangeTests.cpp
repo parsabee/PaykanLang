@@ -146,7 +146,7 @@ std::string paramOf(const std::string &type) {
 // An `async fn` ends with `(async)`, after the body and after a `(qual
 // view)` / `(qual static)`, before an `(inferred)`.
 TEST(ConcurrencyInterchange, AsyncFn) {
-  parser::ParserDriver driver("recursive-descent");
+  parser::ParserDriver driver;
   ast::TranslationUnit *tu =
       parseProgram(driver,
                    "async fn f(n: int) -> int { return n; }\n"
@@ -204,7 +204,7 @@ TEST(ConcurrencyInterchange, AsyncFn) {
 // A `parallel for` ends with `(parallel)`, after the `(inclusive)` of
 // `..=`.
 TEST(ConcurrencyInterchange, ParallelFor) {
-  parser::ParserDriver driver("recursive-descent");
+  parser::ParserDriver driver;
   ast::TranslationUnit *tu =
       parseProgram(driver,
                    "fn f(xs: view float[]) -> float {\n"
@@ -274,7 +274,7 @@ TEST(ConcurrencyInterchange, ParallelFor) {
 // the binding as a `var` with no type, no initialiser and its mode, `(qual
 // inout)` or `(qual view)`, then the body.
 TEST(ConcurrencyInterchange, LockBlocks) {
-  parser::ParserDriver driver("recursive-descent");
+  parser::ParserDriver driver;
   ast::TranslationUnit *tu =
       parseProgram(driver,
                    "fn f(c: mutex Counts) -> int {\n"
@@ -363,7 +363,7 @@ TEST(ConcurrencyInterchange, LockBlocks) {
 // parameter, a field, a local and a result alike.  It is a type, not a
 // `(qual ...)` mode; the bare type, unique and immutable, is unwritten.
 TEST(ConcurrencyInterchange, QualifiedTypes) {
-  parser::ParserDriver driver("recursive-descent");
+  parser::ParserDriver driver;
   ast::TranslationUnit *tu = parseProgram(
       driver,
       "class Pair {\n"
@@ -536,7 +536,7 @@ TEST(ConcurrencyInterchange, QualifiedTypes) {
 // `x: shared = e`, with the type inferred, is a `(qualified-type LOC
 // "shared")` with no inner type.
 TEST(ConcurrencyInterchange, InferredQualifiedLocals) {
-  parser::ParserDriver driver("recursive-descent");
+  parser::ParserDriver driver;
   ast::TranslationUnit *tu = parseProgram(driver,
                                           "fn f(b: shared Node) {\n"
                                           "  y: shared = b;\n"
@@ -611,7 +611,7 @@ TEST(ConcurrencyInterchange, InferredQualifiedLocals) {
 // and a result alike; a task's type, `(task-type LOC TYPE)`, which no
 // program writes, reads and writes the same way.
 TEST(ConcurrencyInterchange, AtomicTypes) {
-  parser::ParserDriver driver("recursive-descent");
+  parser::ParserDriver driver;
   ast::TranslationUnit *tu =
       parseProgram(driver,
                    "class S {\n"
@@ -695,7 +695,7 @@ TEST(ConcurrencyInterchange, AtomicTypes) {
 // `move x`, `move x.f` and `await t` are `(unary LOC move EXPR)` and
 // `(unary LOC await EXPR)`, operators beside `neg`, `not` and `bitnot`.
 TEST(ConcurrencyInterchange, MoveAndAwait) {
-  parser::ParserDriver driver("recursive-descent");
+  parser::ParserDriver driver;
   ast::TranslationUnit *tu =
       parseProgram(driver,
                    "async fn g(n: Node) -> int { return 1; }\n"

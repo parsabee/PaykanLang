@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The AST interchange format (paykan/ast/Interchange.h,
-// docs/plugins/ast-format.md):
+// docs/ast-format.md):
 //   - the round trip over the whole samples corpus: the recursive-descent
 //     frontend's AST, written and read back, is the same AST (its --dump-ast
 //     text, and its interchange text, are identical);
@@ -15,6 +15,7 @@
 #include "ASTPrinter.h"
 #include "ParserDriver.h"
 #include "Sema.h"
+#include "paykan/Frontend.h"
 #include "paykan/ast/Interchange.h"
 #include "paykan/pkm/Templates.h"
 
@@ -115,7 +116,7 @@ std::vector<std::filesystem::path> corpus() {
 TEST(ASTInterchange, RoundTripsTheSamplesCorpus) {
   unsigned roundTripped = 0;
   for (const auto &file : corpus()) {
-    parser::ParserDriver driver("recursive-descent");
+    parser::ParserDriver driver;
     std::ostringstream quiet;
     sema::DiagEngine diag(quiet);
     driver.setDiagEngine(&diag);
@@ -134,7 +135,7 @@ TEST(ASTInterchange, RoundTripsTheSamplesCorpus) {
 }
 
 TEST(ASTInterchange, WritesTheDocumentedForm) {
-  parser::ParserDriver driver("recursive-descent");
+  parser::ParserDriver driver;
   auto path = std::filesystem::temp_directory_path() /
               ("paykan_interchange_" + std::to_string(::getpid()) + ".pkn");
   {
@@ -490,7 +491,7 @@ std::unique_ptr<parser::ParserDriver> parseSource(const std::string &source) {
               ("paykan_interchange_" + std::to_string(::getpid()) + "_" +
                std::to_string(counter++) + ".pkn");
   std::ofstream(path) << source;
-  auto driver = std::make_unique<parser::ParserDriver>("recursive-descent");
+  auto driver = std::make_unique<parser::ParserDriver>();
   std::ostringstream quiet;
   sema::DiagEngine diag(quiet);
   driver->setDiagEngine(&diag);
@@ -763,7 +764,7 @@ TEST(ASTInterchange, NestingLimitIsTheFrontends) {
 // Error results (docs/language/20-errors.md): every new form, written and
 // read back, is the same AST; `--emit-ast` writes the documented tags.
 TEST(Interchange, ErrorResultsRoundTrip) {
-  parser::ParserDriver driver("recursive-descent");
+  parser::ParserDriver driver;
   auto path = std::filesystem::temp_directory_path() /
               ("paykan_interchange_err_" + std::to_string(::getpid()) + ".pkn");
   {
@@ -995,7 +996,7 @@ TEST(ASTInterchange, TheDeepestProgramRoundTrips) {
 
 // A `view fn` ends with `(qual view)`; nothing else qualifies a function.
 TEST(ASTInterchange, ViewFn) {
-  parser::ParserDriver driver("recursive-descent");
+  parser::ParserDriver driver;
   auto path =
       std::filesystem::temp_directory_path() /
       ("paykan_interchange_view_" + std::to_string(::getpid()) + ".pkn");
@@ -1059,7 +1060,7 @@ TEST(ASTInterchange, BorrowedResults) {
 
 // A parameter's mode is the optional `(qual view)` / `(qual inout)` item.
 TEST(ASTInterchange, ParamModes) {
-  parser::ParserDriver driver("recursive-descent");
+  parser::ParserDriver driver;
   auto path =
       std::filesystem::temp_directory_path() /
       ("paykan_interchange_modes_" + std::to_string(::getpid()) + ".pkn");
@@ -1183,7 +1184,7 @@ TEST(ASTInterchange, FixedArrayTypes) {
 // `[v; n]` is `(array-repeat EXPR INT)`, the value and its count (at least
 // 1), and reads back as the same literal.
 TEST(ASTInterchange, RepeatArrayLiterals) {
-  parser::ParserDriver driver("recursive-descent");
+  parser::ParserDriver driver;
   auto path =
       std::filesystem::temp_directory_path() /
       ("paykan_interchange_repeat_" + std::to_string(::getpid()) + ".pkn");
@@ -1732,7 +1733,7 @@ TEST(ASTInterchange, MatchArmModes) {
 // An error arm (`! e: E { }`) ends with `(error)`; an arm without it, as
 // every arm written before the mark, reads unmarked.
 TEST(ASTInterchange, ErrorArms) {
-  parser::ParserDriver driver("recursive-descent");
+  parser::ParserDriver driver;
   auto path = std::filesystem::temp_directory_path() /
               ("paykan_interchange_arm_" + std::to_string(::getpid()) + ".pkn");
   std::ofstream(path) << "fn f(r: A ! A | B) {\n"
@@ -1919,7 +1920,8 @@ TEST(ASTInterchange, WriteRefusesACheckedAST) {
   std::ostringstream os;
   std::string error;
   EXPECT_FALSE(ic::write(*tu, os, error));
-  EXPECT_EQ(error, "a type no frontend produces (the AST was already checked)");
+  EXPECT_EQ(error,
+            "a type the parser never produces (the AST was already checked)");
   auto *nobody =
       ctx.make<ast::FuncDecl>(ast::SourceLocation(), ctx.intern("g"),
                               std::vector<ast::Param>{}, nullptr, nullptr);
@@ -1938,7 +1940,7 @@ TEST(ASTInterchange, WriteRefusesACheckedAST) {
 // (`lambda`) and calls of function values that are not named
 // (`call-value`) round-trip (docs/language/14-function-types.md).
 TEST(Interchange, FunctionTypesRoundTrip) {
-  parser::ParserDriver driver("recursive-descent");
+  parser::ParserDriver driver;
   auto path = std::filesystem::temp_directory_path() /
               ("paykan_interchange_fn_" + std::to_string(::getpid()) + ".pkn");
   {
@@ -1998,7 +2000,7 @@ TEST(Interchange, InferredLambdaResults) {
 // A function written `=> expression` with no result type is marked as a
 // lambda is: `_` for the result type and a trailing (inferred).
 TEST(Interchange, InferredFunctionResults) {
-  parser::ParserDriver driver("recursive-descent");
+  parser::ParserDriver driver;
   auto path =
       std::filesystem::temp_directory_path() /
       ("paykan_interchange_inferred_" + std::to_string(::getpid()) + ".pkn");
@@ -2033,7 +2035,7 @@ TEST(Interchange, InferredFunctionResults) {
 }
 
 TEST(Interchange, TraitsRoundTrip) {
-  parser::ParserDriver driver("recursive-descent");
+  parser::ParserDriver driver;
   auto path =
       std::filesystem::temp_directory_path() /
       ("paykan_interchange_trait_" + std::to_string(::getpid()) + ".pkn");
@@ -2063,7 +2065,7 @@ TEST(Interchange, TraitsRoundTrip) {
 
 // A `final class` ends with `(final)`, which takes no fields.
 TEST(Interchange, FinalClassesRoundTrip) {
-  parser::ParserDriver driver("recursive-descent");
+  parser::ParserDriver driver;
   auto path =
       std::filesystem::temp_directory_path() /
       ("paykan_interchange_final_" + std::to_string(::getpid()) + ".pkn");
@@ -2098,7 +2100,7 @@ TEST(Interchange, FinalClassesRoundTrip) {
 }
 
 TEST(Interchange, ImplBlockRoundTrips) {
-  parser::ParserDriver driver("recursive-descent");
+  parser::ParserDriver driver;
   auto path =
       std::filesystem::temp_directory_path() /
       ("paykan_interchange_impl_" + std::to_string(::getpid()) + ".pkn");
@@ -2140,7 +2142,7 @@ TEST(Interchange, ImplBlockRoundTrips) {
 // the interchange form, written under their printed names (`u64` and `i64`
 // are `unsigned` and `int`) and read back to the same builtin types.
 TEST(Interchange, SizedTypesRoundTrip) {
-  parser::ParserDriver driver("recursive-descent");
+  parser::ParserDriver driver;
   auto path =
       std::filesystem::temp_directory_path() /
       ("paykan_interchange_sized_" + std::to_string(::getpid()) + ".pkn");
@@ -2175,7 +2177,7 @@ TEST(Interchange, SizedTypesRoundTrip) {
 // A module-private initializer, `___init__`, is written as spelled and read
 // back as the initializer with its mark.
 TEST(Interchange, ModulePrivateInitializerRoundTrips) {
-  parser::ParserDriver driver("recursive-descent");
+  parser::ParserDriver driver;
   auto path =
       std::filesystem::temp_directory_path() /
       ("paykan_interchange_init_" + std::to_string(::getpid()) + ".pkn");
@@ -2226,7 +2228,7 @@ ast::TranslationUnit *parseProgram(parser::ParserDriver &driver,
 // A class's pure virtual method (docs/language/05-classes.md) has `_` for
 // its body, as a trait method has, and reads back as a method without one.
 TEST(Interchange, PureVirtualMethodsRoundTrip) {
-  parser::ParserDriver driver("recursive-descent");
+  parser::ParserDriver driver;
   ast::TranslationUnit *tu =
       parseProgram(driver,
                    "class Shape {\n"
@@ -2484,7 +2486,7 @@ TEST(Interchange, ASuperclassIsNotGeneric) {
       << error;
 }
 
-// An `(int ...)` value spans 64 bits (docs/plugins/ast-format.md): an int64,
+// An `(int ...)` value spans 64 bits (docs/ast-format.md): an int64,
 // or one without a sign up to 18446744073709551615, a literal above
 // INT64_MAX that the writer writes back as it reads it.  The other integer
 // fields stay int64s.  Sema checks a wide literal as the frontend's
@@ -2554,7 +2556,7 @@ TEST(ASTInterchange, IntegersSpanSixtyFourBits) {
       << diagOS.str();
 }
 
-// The bitwise operators are written by name (docs/plugins/ast-format.md):
+// The bitwise operators are written by name (docs/ast-format.md):
 // `~` is `bitnot`, never `not`, and each reads back to its operator, the
 // compound assignments as the binary operators they are.
 TEST(Interchange, BitwiseOperatorsRoundTrip) {
@@ -2595,7 +2597,7 @@ TEST(Interchange, BitwiseOperatorsRoundTrip) {
   EXPECT_EQ(write(*back), text);
 }
 
-// The traits a type declares in its header (docs/plugins/ast-format.md):
+// The traits a type declares in its header (docs/ast-format.md):
 // `(is ...)` after the type parameters, for a class, a struct and an enum;
 // a class without a body has no fields and no methods.
 TEST(ASTInterchange, TraitListsRoundTrip) {
@@ -2693,7 +2695,7 @@ TEST(ASTInterchange, TheListsBlocksAreNotWritten) {
   ASSERT_NE(parsed, nullptr);
   std::ostringstream diags;
   sema::DiagEngine diag(diags);
-  sema::Sema sema(parsed->getASTContext(), diag, "", parsed->getFrontendName());
+  sema::Sema sema(parsed->getASTContext(), diag, "");
   ASSERT_TRUE(sema.run(parsed->getRoot()).Ok) << diags.str();
   EXPECT_GT(parsed->getRoot()->getImplDecls().size(), 2u);
   const std::string after = write(*parsed->getRoot());

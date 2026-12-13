@@ -323,8 +323,8 @@ TEST(Driver, VersionFlagPrintsVersion) {
   EXPECT_EQ(rc, 0);
   EXPECT_NE(out.find("PaykanLang"), std::string::npos);
   EXPECT_NE(out.find(paykan::kVersion), std::string::npos);
-  // The build's frontends and backends are listed too.
-  EXPECT_NE(out.find("frontend "), std::string::npos) << out;
+  // The build's backends are listed too.
+  EXPECT_NE(out.find("backend "), std::string::npos) << out;
 }
 
 TEST(Driver, ShortVersionFlagMatchesLong) {
@@ -344,9 +344,9 @@ TEST(Driver, ShortVersionFlagMatchesLong) {
 #error "PAYKAN_TEST_ACCEPTED_VERSIONS must be defined via CMake"
 #endif
 
-// A driver with the build's plugins plus "old-frontend" and "old-backend",
-// built with PaykanLang 0.0.9 (Driver/IncompatiblePlugins.cpp).  Their
-// factories abort, so any instantiation fails the test.
+// A driver with the build's plugins plus "old-backend", built with PaykanLang
+// 0.0.9 (Driver/IncompatiblePlugins.cpp).  Its factory aborts, so any
+// instantiation fails the test.
 static const char *kPaykanIncompat = PAYKAN_INCOMPATIBLE_PLUGINS_BIN;
 
 static std::string incompatibleReason() {
@@ -380,7 +380,7 @@ TEST(Driver, VersionListsEveryPluginAsCompatible) {
                        PAYKAN_TEST_ACCEPTED_VERSIONS);
   const std::string compatible = std::string(" (built with PaykanLang ") +
                                  paykan::kVersion + ", compatible)";
-  unsigned frontends = 0, backends = 0, otherLines = 0;
+  unsigned backends = 0, otherLines = 0;
   for (size_t i = 2; i < ls.size(); ++i) {
     const std::string &l = ls[i];
     // Then the plugin API, the standard library and the plugin directories
@@ -391,13 +391,10 @@ TEST(Driver, VersionListsEveryPluginAsCompatible) {
     }
     EXPECT_NE(l.find(compatible), std::string::npos) << l;
     EXPECT_EQ(l.find("incompatible"), std::string::npos) << l;
-    frontends += l.rfind("frontend ", 0) == 0;
     backends += l.rfind("backend ", 0) == 0;
   }
-  EXPECT_TRUE(hasLine(out, "frontend recursive-descent" + compatible)) << out;
-  EXPECT_GE(frontends, 1u);
   EXPECT_GE(backends, 1u);
-  EXPECT_EQ(frontends + backends + otherLines, ls.size() - 2) << out;
+  EXPECT_EQ(backends + otherLines, ls.size() - 2) << out;
   // Where the system imports come from (the build tree's, here).
   EXPECT_NE(out.find("\nstandard library: "), std::string::npos) << out;
   EXPECT_TRUE(hasLine(out, "plugin API " +
@@ -412,25 +409,15 @@ TEST(Driver, VersionMarksAnIncompatiblePlugin) {
   auto [rc, out] = run(std::string(kPaykanIncompat) + " --version 2>&1");
   ASSERT_EQ(rc, 0) << out;
   EXPECT_TRUE(
-      hasLine(out, "frontend old-frontend (" + incompatibleReason() + ")"))
-      << out;
-  EXPECT_TRUE(
       hasLine(out, "backend old-backend (" + incompatibleReason() + ")"))
       << out;
-  EXPECT_TRUE(hasLine(out, std::string("frontend recursive-descent (built "
-                                       "with PaykanLang ") +
-                               paykan::kVersion + ", compatible)"))
+  EXPECT_NE(out.find(std::string("\nbackend mlir (built with PaykanLang ") +
+                     paykan::kVersion + ", compatible)"),
+            std::string::npos)
       << out;
 }
 
 TEST(Driver, ListingShowsAnIncompatiblePlugin) {
-  auto fe = run(std::string(kPaykanIncompat) + " --list-frontends 2>&1");
-  ASSERT_EQ(fe.exitCode, 0) << fe.out;
-  EXPECT_TRUE(hasLine(fe.out, "old-frontend (" + incompatibleReason() + ")"))
-      << fe.out;
-  // The compatible ones are listed as usual.
-  EXPECT_TRUE(hasLine(fe.out, "recursive-descent (default)")) << fe.out;
-
   auto be = run(std::string(kPaykanIncompat) + " --list-backends 2>&1");
   ASSERT_EQ(be.exitCode, 0) << be.out;
   EXPECT_TRUE(hasLine(be.out, "old-backend (" + incompatibleReason() + ")"))
@@ -445,42 +432,33 @@ TEST(Driver, ListingShowsAnIncompatiblePlugin) {
 // before anything is parsed or compiled, and never instantiates it.
 TEST(Driver, SelectingAnIncompatiblePluginFails) {
   auto src = writeTmp("fn main() -> int { return 0; }");
-  for (const std::string kind : {"frontend", "backend"}) {
-    const std::string plugin = "old-" + kind;
-    std::string expected = "paykan: cannot use ";
-    expected += kind;
-    expected += " '" + plugin + "' (";
-    expected += incompatibleReason();
-    expected += ")\n";
-    for (const std::string args :
-         {" --check-only ", " --emit-source ", " --dump-ast ", " "}) {
-      std::string cmd = kPaykanIncompat;
-      cmd += " --" + kind;
-      cmd += "=" + plugin;
-      cmd += args;
-      cmd += src;
-      cmd += " 2>&1";
-      auto [rc, out] = run(cmd);
-      EXPECT_EQ(rc, 2) << cmd << "\n" << out;
-      EXPECT_EQ(out, expected) << cmd;
-    }
-    std::string spaced = kPaykanIncompat;
-    spaced += " --" + kind;
-    spaced += " " + plugin;
-    spaced += " --check-only ";
-    spaced += src;
-    spaced += " 2>&1";
-    auto r = run(spaced);
-    EXPECT_EQ(r.exitCode, 2) << spaced << "\n" << r.out;
-    EXPECT_EQ(r.out, expected) << spaced;
+  const std::string expected = "paykan: cannot use backend 'old-backend' (" +
+                               incompatibleReason() + ")\n";
+  for (const std::string args :
+       {" --check-only ", " --emit-source ", " --dump-ast ", " "}) {
+    std::string cmd = kPaykanIncompat;
+    cmd += " --backend=old-backend";
+    cmd += args;
+    cmd += src;
+    cmd += " 2>&1";
+    auto [rc, out] = run(cmd);
+    EXPECT_EQ(rc, 2) << cmd << "\n" << out;
+    EXPECT_EQ(out, expected) << cmd;
   }
+  std::string spaced = kPaykanIncompat;
+  spaced += " --backend old-backend --check-only ";
+  spaced += src;
+  spaced += " 2>&1";
+  auto r = run(spaced);
+  EXPECT_EQ(r.exitCode, 2) << spaced << "\n" << r.out;
+  EXPECT_EQ(r.out, expected) << spaced;
   // The compatible plugins of the same driver still work.
   auto ok =
       run(std::string(kPaykanIncompat) + " --check-only " + src + " 2>&1");
   EXPECT_EQ(ok.exitCode, 0) << ok.out;
-  auto okFe = run(std::string(kPaykanIncompat) +
-                  " --frontend=recursive-descent --dump-ast " + src + " 2>&1");
-  EXPECT_EQ(okFe.exitCode, 0) << okFe.out;
+  auto okBe = run(std::string(kPaykanIncompat) + " --backend=mlir --dump-ast " +
+                  src + " 2>&1");
+  EXPECT_EQ(okBe.exitCode, 0) << okBe.out;
   std::filesystem::remove(src);
 }
 
@@ -551,61 +529,6 @@ TEST(Driver, DefaultBackendRunsPrograms) {
   EXPECT_EQ(out2, out);
 }
 
-// -- The --frontend / --list-frontends flags
-
-TEST(Driver, ListFrontendsNamesTheDefault) {
-  auto [rc, out] = run(std::string(kPaykan) + " --list-frontends 2>&1");
-  EXPECT_EQ(rc, 0);
-  // Every build has a default frontend, marked in the listing.
-  EXPECT_NE(out.find(" (default)"), std::string::npos) << out;
-}
-
-TEST(Driver, EveryListedFrontendParses) {
-  auto listed = run(std::string(kPaykan) + " --list-frontends 2>&1");
-  ASSERT_EQ(listed.exitCode, 0);
-  auto src = writeTmp("fn main() -> int { return 0; }");
-  size_t pos = 0;
-  unsigned count = 0;
-  while (pos < listed.out.size()) {
-    size_t eol = listed.out.find('\n', pos);
-    std::string line = listed.out.substr(pos, eol - pos);
-    pos = (eol == std::string::npos) ? listed.out.size() : eol + 1;
-    std::string name = line.substr(0, line.find(' '));
-    if (name.empty())
-      continue;
-    ++count;
-    std::string cmd = kPaykan;
-    cmd += " --frontend=";
-    cmd += name;
-    cmd += " --check-only ";
-    cmd += src;
-    cmd += " 2>&1";
-    auto [rc, out] = run(cmd);
-    EXPECT_EQ(rc, 0) << name << ": " << out;
-    std::string spacedCmd = kPaykan;
-    spacedCmd += " --frontend ";
-    spacedCmd += name;
-    spacedCmd += " --check-only ";
-    spacedCmd += src;
-    spacedCmd += " 2>&1";
-    auto spaced = run(spacedCmd);
-    EXPECT_EQ(spaced.exitCode, 0) << name << ": " << spaced.out;
-  }
-  std::filesystem::remove(src);
-  EXPECT_GE(count, 1u);
-}
-
-// The frontends --list-frontends names.
-static std::vector<std::string> listedFrontends() {
-  std::vector<std::string> names;
-  auto listed = run(std::string(kPaykan) + " --list-frontends 2>&1");
-  std::istringstream lines(listed.out);
-  for (std::string line; std::getline(lines, line);)
-    if (auto name = line.substr(0, line.find(' ')); !name.empty())
-      names.push_back(name);
-  return names;
-}
-
 static size_t countErrors(const std::string &out) {
   size_t n = 0;
   for (size_t at = out.find(" error: "); at != std::string::npos;
@@ -615,12 +538,9 @@ static size_t countErrors(const std::string &out) {
 }
 
 // A missing or ill-typed `main` (or an empty file) is one Sema error with a
-// source location, on every frontend -- not a PIR verifier failure (#132).
-// --check-only accepts a module without `main` but still checks a declared
-// one.
+// source location -- not a PIR verifier failure (#132).  --check-only accepts
+// a module without `main` but still checks a declared one.
 TEST(Driver, EntryPointIsCheckedWithASourceLocation) {
-  auto frontends = listedFrontends();
-  ASSERT_FALSE(frontends.empty());
   struct Case {
     std::string Source;
     std::string Error; // the one error, after the file name
@@ -641,43 +561,30 @@ TEST(Driver, EntryPointIsCheckedWithASourceLocation) {
       {"fn main(args: inout Str[]) -> int { return 0; }\n",
        must + "'fn main(inout Str[]) -> int'", 1},
   };
-  for (const auto &fe : frontends) {
-    const std::string paykan = std::string(kPaykan) + " --frontend=" + fe;
-    for (const auto &c : cases) {
-      auto src = writeTmp(c.Source);
-      std::string expected = src;
-      expected += c.Error;
-      for (const char *mode : {" ", " --emit-pir ", " -o /dev/null build "}) {
-        std::string cmd = paykan;
-        cmd += mode;
-        cmd += src;
-        cmd += " 2>&1";
-        auto [rc, out] = run(cmd);
-        EXPECT_EQ(rc, 1) << cmd << "\n" << out;
-        EXPECT_EQ(countErrors(out), 1u) << cmd << "\n" << out;
-        EXPECT_NE(out.find(expected), std::string::npos) << cmd << "\n" << out;
-        EXPECT_EQ(out.find("PIR verification"), std::string::npos) << out;
-      }
-      std::string cmd = paykan;
-      cmd += " --check-only ";
+  for (const auto &c : cases) {
+    auto src = writeTmp(c.Source);
+    std::string expected = src;
+    expected += c.Error;
+    for (const char *mode : {" ", " --emit-pir ", " -o /dev/null build "}) {
+      std::string cmd = kPaykan;
+      cmd += mode;
       cmd += src;
       cmd += " 2>&1";
       auto [rc, out] = run(cmd);
-      EXPECT_EQ(rc, c.CheckOnlyExit) << cmd << "\n" << out;
-      EXPECT_EQ(countErrors(out), c.CheckOnlyExit ? 1u : 0u) << out;
-      std::filesystem::remove(src);
+      EXPECT_EQ(rc, 1) << cmd << "\n" << out;
+      EXPECT_EQ(countErrors(out), 1u) << cmd << "\n" << out;
+      EXPECT_NE(out.find(expected), std::string::npos) << cmd << "\n" << out;
+      EXPECT_EQ(out.find("PIR verification"), std::string::npos) << out;
     }
+    std::string cmd = kPaykan;
+    cmd += " --check-only ";
+    cmd += src;
+    cmd += " 2>&1";
+    auto [rc, out] = run(cmd);
+    EXPECT_EQ(rc, c.CheckOnlyExit) << cmd << "\n" << out;
+    EXPECT_EQ(countErrors(out), c.CheckOnlyExit ? 1u : 0u) << out;
+    std::filesystem::remove(src);
   }
-}
-
-TEST(Driver, UnknownFrontendIsRejected) {
-  auto src = writeTmp("fn main() -> int { return 0; }");
-  auto [rc, out] = run(std::string(kPaykan) + " --frontend=no-such-frontend " +
-                       src + " 2>&1");
-  std::filesystem::remove(src);
-  EXPECT_NE(rc, 0);
-  EXPECT_NE(out.find("unknown frontend 'no-such-frontend'"), std::string::npos)
-      << out;
 }
 
 // -- The --dump-tokens flag
@@ -685,8 +592,7 @@ TEST(Driver, UnknownFrontendIsRejected) {
 TEST(Driver, DumpTokensPrintsTheTokenStream) {
   auto src = writeTmp("fn main() -> int {\n  return 42;\n}\n");
   auto [rc, out] =
-      run(std::string(kPaykan) +
-          " --frontend=recursive-descent --dump-tokens " + src + " 2>&1");
+      run(std::string(kPaykan) + " --dump-tokens " + src + " 2>&1");
   std::filesystem::remove(src);
   EXPECT_EQ(rc, 0) << out;
   EXPECT_NE(out.find("1:1-1:3 KW_FN fn\n"), std::string::npos) << out;
@@ -859,7 +765,7 @@ TEST(Driver, FixedArrayIndexOutOfBoundsPanics) {
 // #117: a user function spelled like the runtime's panic, with its very
 // signature, is an ordinary function: it runs when called, and a division by
 // zero still reaches the runtime's panic (message, stdout flushed, SIGABRT),
-// on every frontend, with `paykan run` and a built executable.
+// with `paykan run` and a built executable.
 TEST(Driver, UserPanicNamedFunctionLeavesTheRuntimePanicAlone) {
   REQUIRE_BACKEND();
   auto src = writeTmp("import ::io; fn Paykan_panic_div_by_zero() { "
@@ -872,40 +778,23 @@ TEST(Driver, UserPanicNamedFunctionLeavesTheRuntimePanicAlone) {
                       "  return 0;\n"
                       "}\n");
   auto exe = src + ".exe";
-  auto listed = run(std::string(kPaykan) + " --list-frontends 2>&1");
-  ASSERT_EQ(listed.exitCode, 0);
-  std::istringstream lines(listed.out);
-  unsigned count = 0;
-  for (std::string line; std::getline(lines, line);) {
-    std::string fe = line.substr(0, line.find(' '));
-    if (fe.empty())
-      continue;
-    ++count;
-    std::string runCmd = paykanRun();
-    runCmd += " --frontend=";
-    runCmd += fe;
-    std::string build = runCmd;
-    build += " -o ";
-    build += exe;
-    build += " build ";
-    build += src;
-    build += " 2>&1";
-    auto [brc, bout] = run(build);
-    ASSERT_EQ(brc, 0) << fe << ": " << bout;
-    std::string runSrc = runCmd;
-    runSrc += " ";
-    runSrc += src;
-    for (const std::string &cmd : {runSrc, exe}) {
-      std::string merged = "exec 3>&1 2>/dev/null; (";
-      merged += cmd;
-      merged += ") 2>&3";
-      auto [rc, both] = run(merged);
-      EXPECT_EQ(rc, 128 + SIGABRT) << fe << ": " << cmd;
-      EXPECT_EQ(both, "user fn\npaykan: integer division or modulo by zero\n")
-          << fe << ": " << cmd;
-    }
+  std::string build = paykanRun();
+  build += " -o ";
+  build += exe;
+  build += " build ";
+  build += src;
+  build += " 2>&1";
+  auto [brc, bout] = run(build);
+  ASSERT_EQ(brc, 0) << bout;
+  for (const std::string &cmd : {paykanRun() + " " + src, exe}) {
+    std::string merged = "exec 3>&1 2>/dev/null; (";
+    merged += cmd;
+    merged += ") 2>&3";
+    auto [rc, both] = run(merged);
+    EXPECT_EQ(rc, 128 + SIGABRT) << cmd;
+    EXPECT_EQ(both, "user fn\npaykan: integer division or modulo by zero\n")
+        << cmd;
   }
-  EXPECT_GE(count, 1u);
   std::filesystem::remove(src);
   std::filesystem::remove(exe);
 }
@@ -1174,7 +1063,7 @@ TEST(Driver, IntDivNonZeroSucceeds) {
 
 // A chain at the limit, 2048 links (docs/grammar.md section 9), compiles and
 // runs, on every path, and its AST is written (--emit-ast); one link more is
-// the frontend's error.  Typing and lowering such a chain overflowed the
+// the parser's error.  Typing and lowering such a chain overflowed the
 // stack, and its AST could not be written.
 TEST(Driver, ChainAtTheLimitRunsAndWritesItsAST) {
   REQUIRE_BACKEND();
@@ -4531,7 +4420,7 @@ TEST(Driver, AnUnwritableStandardOutputIsAnError) {
         " --emit-pir hello.pkn", " --emit-mlir=pir hello.pkn",
         " --emit-ast hello.pkn", " --dump-ast hello.pkn",
         " --dump-tokens hello.pkn", " --help", " --version", " --list-backends",
-        " --list-frontends", " pkm dump lib.pkm", " pkm check lib.pkm"}) {
+        " pkm dump lib.pkm", " pkm check lib.pkm"}) {
     // Standard error to the pipe, standard output to /dev/full.
     auto [rc, out] = run("cd " + dir.string() + " && " + paykanRun() + args +
                          " 2>&1 >/dev/full");
@@ -4675,8 +4564,7 @@ fn main() -> int {
 // --version, -v and --list-* answer after `pkm` too, as --help does, where
 // they said "cannot open ''" (finding 72).
 TEST(Driver, InformationOptionsAnswerAfterPkm) {
-  for (const char *option :
-       {"--version", "-v", "--list-backends", "--list-frontends"}) {
+  for (const char *option : {"--version", "-v", "--list-backends"}) {
     auto plain = run(std::string(kPaykan) + " " + option + " 2>&1");
     auto afterPkm = run(std::string(kPaykan) + " pkm " + option + " 2>&1");
     EXPECT_EQ(afterPkm.exitCode, 0) << option << ": " << afterPkm.out;
@@ -4839,7 +4727,7 @@ TEST(Driver, MalformedCommandLinesAreReportedAsWritten) {
       {"--Output " + src, "unknown command line argument '--Output'"},
       {"-Ofast " + src, "unknown command line argument '-Ofast'"},
       {"build " + src + " -o ''", "option '-o' requires a value"},
-      {"--frontend= " + src, "option '--frontend' requires a value"},
+      {"--backend= " + src, "option '--backend' requires a value"},
       {"--check-only " + src + " --O", "option '--O' requires a value"},
       {"--emit-pkm " + src + " extra",
        "unexpected argument 'extra' (--emit-pkm takes one file and no "
@@ -5071,34 +4959,6 @@ TEST(Driver, EmitCKeepsAnImportWhoseCacheEntryCannotBeWritten) {
   EXPECT_NE(list.out.find("/io.pkm\n"), std::string::npos) << list.out;
   EXPECT_EQ(list.out.find("x.pkm"), std::string::npos) << list.out;
   EXPECT_TRUE(std::filesystem::is_regular_file(dir / ".paykan_cache"));
-  std::filesystem::remove_all(dir);
-}
-
-// A module file names the frontend that parsed its source with its version,
-// this paykan's for the built-in one (finding 103: the version was always
-// empty), in a cache entry and in an --emit-pkm file alike.
-TEST(Driver, ModuleFilesNameTheirFrontendAndItsVersion) {
-  REQUIRE_BACKEND();
-  auto dir = freshDir("frontend_record");
-  std::filesystem::create_directories(dir / "lib");
-  std::ofstream(dir / "lib" / "twice.pkn")
-      << "fn twice(x: int) -> int { return 2 * x; }\n";
-  std::ofstream(dir / "main.pkn")
-      << "import lib::twice;\nfn main() -> int { return lib::twice::twice(0); "
-         "}\n";
-  auto cd = "cd " + dir.string() + " && " + paykanRun();
-  auto r = run(cd + " main.pkn 2>&1");
-  ASSERT_EQ(r.exitCode, 0) << r.out;
-  auto e = run(cd + " --emit-pkm lib/twice.pkn -o twice.pkm 2>&1");
-  ASSERT_EQ(e.exitCode, 0) << e.out;
-  const std::string line = std::string("  frontend \"recursive-descent\" \"") +
-                           paykan::kVersion + "\" plugin \"\"\n";
-  for (const char *file : {".paykan_cache/lib/twice.pkm", "twice.pkm"}) {
-    auto [rc, out] = run("cd " + dir.string() + " && " + std::string(kPaykan) +
-                         " pkm dump --section=manifest " + file + " 2>&1");
-    EXPECT_EQ(rc, 0) << file << ": " << out;
-    EXPECT_NE(out.find(line), std::string::npos) << file << ":\n" << out;
-  }
   std::filesystem::remove_all(dir);
 }
 

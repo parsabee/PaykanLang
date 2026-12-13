@@ -147,9 +147,6 @@ void dumpManifest(const Manifest &m, std::ostream &os) {
     os << "    " << libKindName(l.Kind) << " " << quoted(l.Name) << " version "
        << quoted(l.Version) << " abi " << versionString(l.Abi) << " flags "
        << detail::hex(l.Flags) << "\n";
-  os << "  frontend " << quoted(m.Frontend.Name) << " "
-     << quoted(m.Frontend.Version) << " plugin " << quoted(m.Frontend.Plugin)
-     << "\n";
   os << "  producer " << quoted(m.Producer.Tool) << " "
      << quoted(m.Producer.Version) << "\n";
   os << "  plugin_api " << versionString(m.PluginApi) << "\n";

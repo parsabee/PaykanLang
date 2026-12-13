@@ -1,17 +1,15 @@
 # The AST interchange format
 
-A frontend plugin returns the program it parsed as text in this format
-([`plugin-api.md`](plugin-api.md#frontends)). `paykan` reads it, checks it,
-and hands the AST to Sema exactly as if the built-in recursive-descent
-frontend had built it. The format is a small S-expression language: easy to
-produce from any language, easy to read in a diff.
+The parsed program as text: a small S-expression language, easy to read in a
+diff. A module's generic templates are stored in it (a `.pkm`'s TMPL section,
+[`design/pkm.md`](design/pkm.md)); `paykan` reads them back, checks them,
+and hands the AST to Sema exactly as if the parser had just built it.
 
 The format's version is the PaykanLang release's, like every format's
-(`PAYKAN_AST_FORMAT_VERSION` in `plugin_api.h`, the release version packed as
-major * 10000 + minor * 100 + patch); the text spells it dotted, `0.3.0`. The core's
-writer and reader are [`include/paykan/ast/Interchange.h`](../../include/paykan/ast/Interchange.h);
-`paykan --emit-ast program.pkn` prints any program in this format, which is
-the quickest way to see what a frontend must produce.
+(`kFormatVersion`, the release version packed as
+major * 10000 + minor * 100 + patch); the text spells it dotted, `0.3.0`. The
+writer and reader are [`include/paykan/ast/Interchange.h`](../include/paykan/ast/Interchange.h),
+and `paykan --emit-ast program.pkn` prints any program in it:
 
 ```text
 $ cat hello.pkn
@@ -54,14 +52,13 @@ $ paykan --emit-ast hello.pkn
 - A **location** is `@line:column-line:column` (1-based; the start and the
   end of the node in the source). It is optional and, when present, is the
   first field of a list. A missing location means "unknown"; diagnostics
-  about such a node have no position, so a frontend should give every node
-  one. Locations may be coarse: nodes can share one, and the same error
-  about each of them is reported for each.
+  about such a node have no position. Locations may be coarse: nodes can
+  share one, and the same error about each of them is reported for each.
 - `_` stands for an absent field ("none").
 - Whitespace (space, tab, newline, carriage return) separates atoms; `;`
   starts a comment that runs to the end of the line.
 - Nesting is limited to 4112 lists (`kMaxDepth`), which holds every AST
-  within the frontends' limits; deeper input is rejected.
+  within the parser's limits; deeper input is rejected.
 
 The whole text is one list:
 
@@ -79,7 +76,7 @@ In the tables, `LOC` is the optional location, `NAME` a name (below),
 that class, `BLOCK` a `(block ...)`, `X?` means "X or `_`", and `X...` zero
 or more.
 
-A `NAME` is a string the grammar writes there ([`../grammar.md`](../grammar.md)
+A `NAME` is a string the grammar writes there ([`grammar.md`](grammar.md)
 section 1): an identifier, `[_a-zA-Z][_a-zA-Z0-9]*` and not a keyword or
 `_`.  Where the grammar writes a module path, a name may be qualified,
 identifiers joined by `::`: the callee of a `call` (`"io::println"`,
@@ -87,7 +84,7 @@ identifiers joined by `::`: the callee of a `call` (`"io::println"`,
 function value `io::println`), the name of a `named-type` or a
 `generic-type` (`"m::T"`), an `impl`'s `TYPE`, a class's `SUPER` and an
 `import`'s `BASE`.  An untyped parameter's type parameter, and its type, is
-`typeof(x)` ([`../language/03-functions.md`](../language/03-functions.md#untyped-parameters)),
+`typeof(x)` ([`language/03-functions.md`](language/03-functions.md#untyped-parameters)),
 and the field a `member-assign` assigns may be a tuple index (`"0"`, for
 `t.0 = e`, which Sema rejects).  A string that may be `""` (an alias, a
 binding, a superclass, a destructuring target or a `for` loop's variable)
@@ -101,16 +98,16 @@ is otherwise a name too.
 | `(import LOC SYSTEM BASE MODULE...)` | `import`. `SYSTEM` is `true` for `import ::name`, else `false`; `BASE` is the path before the last segment (`"a::b"` for `import a::b::m`, `""` for none); at least one `MODULE` |
 | `(module NAME ALIAS)` | one imported module; `ALIAS` is a string, `""` for none (`import m as x` has `(module "m" "x")`; `import a::{m, n}` has two) |
 | `(enum LOC NAME (type-params NAME...)? IS? VARIANT...)` | `enum E { A, B }`: the name, then the variants, at least one. A generic enum's type parameters follow its name, at least one (`enum M<T>` is `(enum "M" (type-params "T") ...)`); an enum that is not generic has no `type-params`. `IS` is its `is` list, before the variants (below). A variant without fields is its `NAME`; one with fields is `(variant NAME VAR...)`, each field a `var` with a type and no initialiser (`B(x: int)` is `(variant "B" (var "x" (named-type "int") _))`) |
-| `(class LOC NAME SUPER (type-params NAME...) IS? (fields VAR...) (methods FN...) (final)?)` | a class; a `final class` ends with `(final)`, and `IS` is its `is` list (below). `class B extn A;`, a class without a body, has no fields and no methods: it is the only way to write one, and `class B extn A {}` is the parser's error (`class 'B' has no fields or methods: write 'class B extn A;' without a body`). `SUPER` is the superclass's name or `""`, never one with type arguments (`"Half<int>"` is the parser's `a superclass cannot be generic: ...`); a generic class has type parameters. Each field is a `var` with a type and no initialiser. A method may have `_` in place of its body: a pure virtual method, `fn area() -> float;` ([`../language/05-classes.md`](../language/05-classes.md#pure-virtual-methods)) |
-| `(struct LOC NAME (type-params NAME...) IS? (fields VAR...))` | a struct ([`../language/11-structs.md`](../language/11-structs.md)): the name, the type parameters of a generic one, its `is` list (below), and its fields (at least one), each a `var` with a type and no initialiser. A struct body has no methods: they are in its `impl` blocks |
-| `(is TYPE TYPE...)` | `IS`, the traits a class, struct or enum declares in its header, `class B extn A is Named & Into<int> { ... }` ([Traits](../language/06-traits.md)): at least one, each as written, at its own location. A `named-type` there is the name as written, at its location, a builtin type's too (`is int`, which Sema says is no trait); a declaration without a list has no `is`. An entry is what `impl Named for B;` written after the declaration is, and the writer never writes that block: Sema makes it from the list (new in 0.4.0) |
+| `(class LOC NAME SUPER (type-params NAME...) IS? (fields VAR...) (methods FN...) (final)?)` | a class; a `final class` ends with `(final)`, and `IS` is its `is` list (below). `class B extn A;`, a class without a body, has no fields and no methods: it is the only way to write one, and `class B extn A {}` is the parser's error (`class 'B' has no fields or methods: write 'class B extn A;' without a body`). `SUPER` is the superclass's name or `""`, never one with type arguments (`"Half<int>"` is the parser's `a superclass cannot be generic: ...`); a generic class has type parameters. Each field is a `var` with a type and no initialiser. A method may have `_` in place of its body: a pure virtual method, `fn area() -> float;` ([`language/05-classes.md`](language/05-classes.md#pure-virtual-methods)) |
+| `(struct LOC NAME (type-params NAME...) IS? (fields VAR...))` | a struct ([`language/11-structs.md`](language/11-structs.md)): the name, the type parameters of a generic one, its `is` list (below), and its fields (at least one), each a `var` with a type and no initialiser. A struct body has no methods: they are in its `impl` blocks |
+| `(is TYPE TYPE...)` | `IS`, the traits a class, struct or enum declares in its header, `class B extn A is Named & Into<int> { ... }` ([Traits](language/06-traits.md)): at least one, each as written, at its own location. A `named-type` there is the name as written, at its location, a builtin type's too (`is int`, which Sema says is no trait); a declaration without a list has no `is`. An entry is what `impl Named for B;` written after the declaration is, and the writer never writes that block: Sema makes it from the list (new in 0.4.0) |
 | `(bound NAME TYPE...)` | in `type-params`, in place of `NAME`: a type parameter with bounds, the traits as types (`T is Showable & Into<int>` is `(bound "T" (named-type "Showable") (generic-type "Into" ...))`) |
-| `(fn LOC NAME (type-params NAME...) (params PARAM...) TYPE? QUAL? BLOCK QUAL? ASYNC? SHARED? INFERRED?)` | a function or method; the `TYPE` is the return type, `_` for none. A free function, a method of an `impl` block that is not `__init__` or `__deinit__` and a `static fn` may have type parameters; a class body's method, `__init__`, `__deinit__`, a method of an `impl` block with `(for TRAIT)` and a trait's method have none, and the reader reports one that does with the parser's text (`a class body's method cannot have type parameters of its own: ...`; `__init__` and `__deinit__` by their names wherever they are). A borrowed result has `(qual view)` or `(qual inout)` after its `TYPE` (`-> view Str` is `(named-type "Str") (qual view)`), a `view fn` ends with `(qual view)` and a `static fn`, an `impl` block's only, with `(qual static)`. `ASYNC` is `(async)` for an `async fn` ([`../design/concurrency.md`](../design/concurrency.md), the concurrency prototype), a function, a method, a `static fn` or a trait's requirement whose call is a task: it follows the body and its `QUAL`. `SHARED` is `(shared)` for a `shared fn` or a `shared view fn` (after `ASYNC`'s place), a method whose `self` is shared ([`../language/05-classes.md`](../language/05-classes.md#methods-that-hand-on-self-shared-fn)); on any other function it is Sema's error. `INFERRED` is `(inferred)` for `fn double(x: int) => x * 2;`, whose result type Sema infers: `_` for its `TYPE` and a body of one `return` of a value, as a lambda's |
+| `(fn LOC NAME (type-params NAME...) (params PARAM...) TYPE? QUAL? BLOCK QUAL? ASYNC? SHARED? INFERRED?)` | a function or method; the `TYPE` is the return type, `_` for none. A free function, a method of an `impl` block that is not `__init__` or `__deinit__` and a `static fn` may have type parameters; a class body's method, `__init__`, `__deinit__`, a method of an `impl` block with `(for TRAIT)` and a trait's method have none, and the reader reports one that does with the parser's text (`a class body's method cannot have type parameters of its own: ...`; `__init__` and `__deinit__` by their names wherever they are). A borrowed result has `(qual view)` or `(qual inout)` after its `TYPE` (`-> view Str` is `(named-type "Str") (qual view)`), a `view fn` ends with `(qual view)` and a `static fn`, an `impl` block's only, with `(qual static)`. `ASYNC` is `(async)` for an `async fn` ([`design/concurrency.md`](design/concurrency.md), the concurrency prototype), a function, a method, a `static fn` or a trait's requirement whose call is a task: it follows the body and its `QUAL`. `SHARED` is `(shared)` for a `shared fn` or a `shared view fn` (after `ASYNC`'s place), a method whose `self` is shared ([`language/05-classes.md`](language/05-classes.md#methods-that-hand-on-self-shared-fn)); on any other function it is Sema's error. `INFERRED` is `(inferred)` for `fn double(x: int) => x * 2;`, whose result type Sema infers: `_` for its `TYPE` and a body of one `return` of a value, as a lambda's |
 | `(impl LOC TYPE (type-params NAME...)? ((for TRAIT) \| (not TRAIT))? (methods FN...))` | an `impl` block: `TYPE` is the type's name as written (`"A"`, `"geo::Point"`). The block of a generic type has its type parameters (`impl Box<T>` is `(impl "Box" (type-params "T") ...)`). `impl Showable for A` has `(for TRAIT)`, the trait as a type; `impl !Sendable for A;` has `(not TRAIT)` in its place, a type opted out of a trait its structure gives it (Sema takes it for `Sendable`, in the standard library). A block of a trait that adds no methods, `impl Tag for A;`, has `(methods)`; the parser takes no inherent block without methods |
 | `(trait LOC NAME (type-params NAME...) (methods FN...))` | a trait. Its methods are signatures: each `fn` has `_` in place of its body, and none is generic. A trait without methods, `trait Tag;`, has `(methods)` |
 | `(fn LOC NAME (type-params NAME...) (params PARAM...) TYPE? QUAL? (native STRING))` | a `native fn` (#198), a top-level function only: the C symbol in place of the body; a generic one has type parameters |
 | `(param LOC NAME TYPE QUAL?)` | one parameter; `QUAL` is its mode, `(qual view)` or `(qual inout)`, absent for an ordinary (by-value) parameter: `n: inout int` is `(param "n" (named-type "int") (qual inout))`. Its `LOC` is where `n: inout int` is written, which an error about the parameter shows and `--emit-ast` writes (new in 0.3.0); without one, the parameter is at its `fn`'s or `lambda`'s |
-| `(var LOC NAME TYPE? EXPR? MODE? LET? WEAK?)` | a variable or field declaration: `x: int = 1` is `(var "x" (named-type "int") (int 1))`. `MODE` is `(qual view)` or `(qual inout)` for a local borrow, which has an initialiser (but a `lock` block's binding, below) and is never a field or `let`: `v: view = k;` is `(var "v" _ (ident "k") (qual view))`. `LET` is `(let)` for a `let` local, which has an initialiser and is never a field: `let n = 1;` is `(var "n" _ (int 1) (let))`. `WEAK` is `(weak)` for a `weak` local or class field ([`../language/16-memory.md`](../language/16-memory.md)), which has a type or an initialiser and is never a borrow or `let`. Its type is the `shared` form (`weak mutable`: `shared mutable`), as the recursive-descent frontend builds it: `w: weak Node? = n;` is `(var "w" (qualified-type "shared" (optional-type (named-type "Node"))) (ident "n") (weak))` |
+| `(var LOC NAME TYPE? EXPR? MODE? LET? WEAK?)` | a variable or field declaration: `x: int = 1` is `(var "x" (named-type "int") (int 1))`. `MODE` is `(qual view)` or `(qual inout)` for a local borrow, which has an initialiser (but a `lock` block's binding, below) and is never a field or `let`: `v: view = k;` is `(var "v" _ (ident "k") (qual view))`. `LET` is `(let)` for a `let` local, which has an initialiser and is never a field: `let n = 1;` is `(var "n" _ (int 1) (let))`. `WEAK` is `(weak)` for a `weak` local or class field ([`language/16-memory.md`](language/16-memory.md)), which has a type or an initialiser and is never a borrow or `let`. Its type is the `shared` form (`weak mutable`: `shared mutable`), as the parser builds it: `w: weak Node? = n;` is `(var "w" (qualified-type "shared" (optional-type (named-type "Node"))) (ident "n") (weak))` |
 
 ### Types
 
@@ -121,14 +118,14 @@ is otherwise a name too.
 | `(fixed-array-type LOC TYPE INT)` | `T[n]`, a fixed-size array of `INT` (at least 1) elements: `int[3]` is `(fixed-array-type (named-type "int") 3)`. `INT` can be the symbol `_` instead, a length inferred from the initializer (`int[_]`) |
 | `(optional-type LOC TYPE)` | `T?` (not of `void`, not of another optional) |
 | `(tuple-type LOC TYPE TYPE TYPE...)` | `(T1, T2, ...)`, at least two |
-| `(fn-type LOC (params (param TYPE QUAL?)...) TYPE)` | a function type ([`../language/14-function-types.md`](../language/14-function-types.md)): `(int, view Str) -> bool` is `(fn-type (params (param (named-type "int")) (param (named-type "Str") (qual view))) (named-type "bool"))`; the result type is never `_` (`void` is `(named-type "void")`) |
+| `(fn-type LOC (params (param TYPE QUAL?)...) TYPE)` | a function type ([`language/14-function-types.md`](language/14-function-types.md)): `(int, view Str) -> bool` is `(fn-type (params (param (named-type "int")) (param (named-type "Str") (qual view))) (named-type "bool"))`; the result type is never `_` (`void` is `(named-type "void")`) |
 | `(generic-type LOC NAME TYPE TYPE...)` | `Box<int>`, `Pair<Str, int>`, `m::Box<int>` |
-| `(atomic-type LOC TYPE)` | `atomic T` (the concurrency prototype, [`../design/concurrency.md`](../design/concurrency.md)), the type of a place that is an atomic cell: `let hits: atomic int = 0;` has `(atomic-type (named-type "int"))`, and a class's field `n: atomic float;` the same with no initialiser. Sema checks that `T` is a number type, `bool` or `char` |
-| `(qualified-type LOC STR TYPE?)` | a qualifier on a place's type, or on a part of a type (a type argument, a tuple's element, an array's element, a function type's parameter or result: [`../language/19-concurrency.md`](../language/19-concurrency.md#qualifiers-in-a-type)) (the concurrency prototype): `STR` is the qualifier as spelled, `"mutable"`, `"shared"`, `"shared mutable"`, `"atomic shared"` or `"mutex"` (the bare type, immutable and unique, is unwritten, and `atomic T` is an `atomic-type`; any other spelling is refused: `unknown qualifier "mut" (mutable, shared, shared mutable, atomic shared, mutex)`), then the type it qualifies, which is absent when the declaration infers it: `p: shared mutable Node` is `(param "p" (qualified-type "shared mutable" (named-type "Node")))`, and `x: mutable = e;` has `(qualified-type "mutable")` |
-| `(fallible-type LOC TYPE TYPE TYPE...)` | a result ([Errors](../language/20-errors.md)): the success type, then the error types as written, at least one, each a `named-type` or a `generic-type` (never `void`). `int ! A \| B` is `(fallible-type (named-type "int") (named-type "A") (named-type "B"))`, and `! E`, which has no value, has `(named-type "void")` as its success. The success is any type but a qualifier alone, a result included: `(int ! A) ! B` is a `fallible-type` whose success is one. A qualifier or `atomic` covers the success, never the result: `mutable C ! E` is `(fallible-type (qualified-type "mutable" (named-type "C")) (named-type "E"))` (new in 0.4.0) |
+| `(atomic-type LOC TYPE)` | `atomic T` (the concurrency prototype, [`design/concurrency.md`](design/concurrency.md)), the type of a place that is an atomic cell: `let hits: atomic int = 0;` has `(atomic-type (named-type "int"))`, and a class's field `n: atomic float;` the same with no initialiser. Sema checks that `T` is a number type, `bool` or `char` |
+| `(qualified-type LOC STR TYPE?)` | a qualifier on a place's type, or on a part of a type (a type argument, a tuple's element, an array's element, a function type's parameter or result: [`language/19-concurrency.md`](language/19-concurrency.md#qualifiers-in-a-type)) (the concurrency prototype): `STR` is the qualifier as spelled, `"mutable"`, `"shared"`, `"shared mutable"`, `"atomic shared"` or `"mutex"` (the bare type, immutable and unique, is unwritten, and `atomic T` is an `atomic-type`; any other spelling is refused: `unknown qualifier "mut" (mutable, shared, shared mutable, atomic shared, mutex)`), then the type it qualifies, which is absent when the declaration infers it: `p: shared mutable Node` is `(param "p" (qualified-type "shared mutable" (named-type "Node")))`, and `x: mutable = e;` has `(qualified-type "mutable")` |
+| `(fallible-type LOC TYPE TYPE TYPE...)` | a result ([Errors](language/20-errors.md)): the success type, then the error types as written, at least one, each a `named-type` or a `generic-type` (never `void`). `int ! A \| B` is `(fallible-type (named-type "int") (named-type "A") (named-type "B"))`, and `! E`, which has no value, has `(named-type "void")` as its success. The success is any type but a qualifier alone, a result included: `(int ! A) ! B` is a `fallible-type` whose success is one. A qualifier or `atomic` covers the success, never the result: `mutable C ! E` is `(fallible-type (qualified-type "mutable" (named-type "C")) (named-type "E"))` (new in 0.4.0) |
 | `(task-type LOC TYPE)` | the type of a task, an `async fn`'s result before `await`. No source spells it (a task is what a call of an `async fn` is), so the writer never meets one; the reader accepts it so that a tree holding one reads back |
 
-A `named-type` is resolved the way the recursive-descent frontend resolves a
+A `named-type` is resolved the way the parser resolves a
 name: a builtin type or a class the compiler predefines (`Str`, `Obj`, ...)
 is that type, and any other name (and every qualified one) is left for Sema
 to resolve, which reports unknown names.
@@ -146,7 +143,7 @@ to resolve, which reports unknown names.
 | `(target LOC STR TYPE?)` | one destructuring target: the name (`""` for `_`) and its annotation |
 | `(expr LOC EXPR)` | an expression statement, and a discard (`_ = e;`, `let _ = e;`), which is one |
 | `(return LOC EXPR?)` | `return;` / `return e;` |
-| `(raise LOC EXPR)` | `raise e;` ([Errors](../language/20-errors.md)): the error is required (new in 0.4.0) |
+| `(raise LOC EXPR)` | `raise e;` ([Errors](language/20-errors.md)): the error is required (new in 0.4.0) |
 | `(if LOC EXPR BLOCK ELSE)` | `ELSE` is a `block`, another `if` (`elif`), or `_` |
 | `(while LOC EXPR BLOCK)` | |
 | `(lock LOC EXPR VAR BLOCK)` | `lock cell as v: inout { ... }` (the concurrency prototype): the cell, an expression naming a `mutex` place; the binding, a `var` with no type, no initialiser and `(qual inout)` or `(qual view)`, the one borrow written without an initialiser (`v: view` is `(var "v" _ _ (qual view))`); then the body |
@@ -161,7 +158,7 @@ to resolve, which reports unknown names.
 
 | Node | Meaning |
 |---|---|
-| `(int LOC INT)` | an integer literal: `INT` is -9223372036854775808 to 18446744073709551615. A value above 9223372036854775807 is a literal of 2^63 or more (`0xFFFF_FFFF_FFFF_FFFF` is `(int 18446744073709551615)`), which Sema checks against its context's type as the frontend's ([`../design/bitwise.md`](../design/bitwise.md)); a negative one is a value arm's negative number. Every other `INT` field is a 64-bit signed integer |
+| `(int LOC INT)` | an integer literal: `INT` is -9223372036854775808 to 18446744073709551615. A value above 9223372036854775807 is a literal of 2^63 or more (`0xFFFF_FFFF_FFFF_FFFF` is `(int 18446744073709551615)`), which Sema checks against its context's type ([`design/bitwise.md`](design/bitwise.md)); a negative one is a value arm's negative number. Every other `INT` field is a 64-bit signed integer |
 | `(float LOC FLOAT)` | a float literal: a number, or `inf`, `-inf`, `nan`. The writer prints 17 significant digits, so the value reads back exactly |
 | `(bool LOC true)`, `(bool LOC false)` | |
 | `(char LOC INT)` | a character literal: its byte value, 0 to 255 (`'a'` is 97) |
@@ -169,10 +166,10 @@ to resolve, which reports unknown names.
 | `(none LOC)` | `None` |
 | `(ident LOC NAME)` | a name |
 | `(unary LOC OP EXPR)` | `OP` is `neg` (`-x`), `not` (`not x`), `bitnot` (`~x`), `move` (`move x`, `move x.f`: the concurrency prototype) or `await` (`await e`) |
-| `(try LOC EXPR)` | `try e` ([Errors](../language/20-errors.md)): a prefix operator, as a `unary`'s (new in 0.4.0) |
-| `(binary LOC OP EXPR EXPR)` | `OP` is one of `add sub mul div mod lt gt le ge eq ne and or bitand bitor bitxor shl shr`: `and` and `or` are the logical `and` and `or` operators, and `bitand bitor bitxor shl shr` are `& \| ^ << >>` ([`../design/bitwise.md`](../design/bitwise.md)) |
+| `(try LOC EXPR)` | `try e` ([Errors](language/20-errors.md)): a prefix operator, as a `unary`'s (new in 0.4.0) |
+| `(binary LOC OP EXPR EXPR)` | `OP` is one of `add sub mul div mod lt gt le ge eq ne and or bitand bitor bitxor shl shr`: `and` and `or` are the logical `and` and `or` operators, and `bitand bitor bitxor shl shr` are `& \| ^ << >>` ([`design/bitwise.md`](design/bitwise.md)) |
 | `(ternary LOC EXPR EXPR EXPR)` | `c ? a : b` |
-| `(call LOC NAME (type-args TYPE...) (owner-args TYPE...)? EXPR...)` | `f(a, b)`, `first<int>(xs)`, `Point(1, 2)`, `m::f(x)` (the qualified name as one string). `type-args` holds the type arguments written after the name's last part, the function's own. `owner-args`, present when it has any, holds those written after the owner type of a `static fn` or of a generic enum's variant: `Box<int>::of(1)` is `(call "Box::of" (type-args) (owner-args (named-type "int")) (int 1))`, and `Box<int>::withTag<Str>(7, "a")` has `(type-args (named-type "Str")) (owner-args (named-type "int"))` ([`../language/13-generics.md`](../language/13-generics.md#generic-methods)) |
+| `(call LOC NAME (type-args TYPE...) (owner-args TYPE...)? EXPR...)` | `f(a, b)`, `first<int>(xs)`, `Point(1, 2)`, `m::f(x)` (the qualified name as one string). `type-args` holds the type arguments written after the name's last part, the function's own. `owner-args`, present when it has any, holds those written after the owner type of a `static fn` or of a generic enum's variant: `Box<int>::of(1)` is `(call "Box::of" (type-args) (owner-args (named-type "int")) (int 1))`, and `Box<int>::withTag<Str>(7, "a")` has `(type-args (named-type "Str")) (owner-args (named-type "int"))` ([`language/13-generics.md`](language/13-generics.md#generic-methods)) |
 | `(method-call LOC EXPR NAME (type-args TYPE...)? EXPR...)` | `recv.m(a, b)`; a generic method's written type arguments follow its name, at least one: `b.map<float>(f)` is `(method-call (ident "b") "map" (type-args (named-type "float")) (ident "f"))` |
 | `(member LOC EXPR NAME)` | `recv.field` |
 | `(subscript LOC EXPR EXPR)` | `arr[i]` |
@@ -196,9 +193,9 @@ kind, an empty name where one is required, a tuple or destructuring with
 fewer than two elements, an `array-repeat` count below 1, a byte value out
 of range, a malformed location, an unknown escape, a version it does not
 read, and nesting beyond the limits: more than 4112 lists, and more than
-the frontends' 512 levels or 2048 links of a chain (`nesting too deep (more
+the parser's 512 levels or 2048 links of a chain (`nesting too deep (more
 than 512 levels)`, `nesting too deep (more than 2048 levels)`), counted in
-the AST as [`../grammar.md`](../grammar.md) section 9 counts them in the
+the AST as [`grammar.md`](grammar.md) section 9 counts them in the
 source. A block's statements, the members of a declaration's body, a
 `match`'s arms, an `if` that is an `else` branch, the operand of a `unary`,
 a `ternary`'s fields, the arguments of a call, the elements of an `array`
@@ -220,8 +217,8 @@ and 512 levels of it are `nesting too deep`. A `binary`, `call-value`,
 `member`, `method-call`, `tuple-index` and `subscript` (and the target of a
 `member-assign` or a `subscript-assign`) is a link over the deepest of its
 fields. It
-also makes the grammar's own checks that the recursive-descent frontend
-makes while parsing (`void?`, nested optionals, `_` for the body of a
+also makes the grammar's own checks that the parser makes while parsing
+(`void?`, nested optionals, `_` for the body of a
 function that is neither a class's method nor a trait's, `(native ...)` on
 a method, `(qual static)` outside an `impl` block, a `decl` without an
 initialiser that is not `weak`, a `value-arm` whose pattern is not a
@@ -234,44 +231,30 @@ not one of its five spellings or whose type is a `qualified-type` (`a type
 takes one qualifier`), and a `NAME` the grammar does not write
 where it stands: `"a b"`, a keyword, or a qualified `"io::x"` as a
 variable's name). A module's templates in a `.pkm` (its TMPL section,
-[`../design/pkm.md`](../design/pkm.md)) are read with the compiler's own
-canonical names (`$::io::_print`), which a frontend's AST cannot name, and
+[`design/pkm.md`](design/pkm.md)) are read with the compiler's own
+canonical names (`$::io::_print`), which a parsed program cannot name, and
 hold templates only. A `type-arm` there ends with
 `(spelled STR)`, the arm's type as the module's source writes it, for the
-advice of an importer's instance; a frontend's text never has it.
+advice of an importer's instance; the text of a parsed program never has it.
 Everything else (unknown names, types that don't match, ...) is Sema's job,
-with the same diagnostics as for any frontend.
+with the same diagnostics as for a program read from source.
 
-When the reader rejects a frontend's output, compiling fails with
+The positions a rejection gives are in the AST text, not the source.
 
-```text
-error: frontend 'mine' returned an invalid AST: 12:7: (frob ...) is not an expression
-```
+## 4. Notes
 
-The positions are in the AST text, not the source: use `--emit-ast` and a
-frontend that reads the format back (`src/Frontends/ASTText`) to look at
-it.
-
-## 4. Writing a producer
-
-- Build your own tree and print it; the format is a direct rendering of the
-  grammar ([`../grammar.md`](../grammar.md)), one node per construct.
-- Every frontend must build exactly the same AST as the recursive-descent
-  frontend for the same input. Compare your output with
-  `paykan --emit-ast` (or `--dump-ast`) over many programs; the test
-  support does it over the whole corpus
-  ([`../writing-a-frontend-plugin.md`](../writing-a-frontend-plugin.md)).
-- Locations: the recursive-descent frontend's rules are in
-  [`../grammar.md`](../grammar.md); `--emit-ast` shows them for any program.
+- The format is a direct rendering of the grammar
+  ([`grammar.md`](grammar.md)), one node per construct.
+- Locations follow the parser's rules, in [`grammar.md`](grammar.md);
+  `--emit-ast` and `--dump-ast` show them for any program.
 - The writer's layout (one list per line, two-space indentation) is not
   part of the format: any whitespace works.
 
 ## 5. Stability
 
 The format is versioned by the release: every PaykanLang release has its own
-version (`PAYKAN_AST_FORMAT_VERSION`), and a reader accepts only its own, so
-a frontend plugin's AST is read by the release whose headers it was built
-with (a plugin is accepted only by a release that lists its build version,
-[`overview.md`](overview.md)). The core's tests write and read back the AST of every program in the
-samples corpus and check that the result is identical
+version (`kFormatVersion`), and a reader accepts only its own, so a `.pkm`
+written by another release is never read (its manifest is checked first,
+[`design/pkm.md`](design/pkm.md)). The tests write and read back the AST
+of every program in the samples corpus and check that the result is identical
 (`tests/AST/InterchangeTests.cpp`).

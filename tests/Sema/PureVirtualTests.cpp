@@ -613,14 +613,13 @@ std::string writeModuleFile(const std::filesystem::path &dir,
 
 SemaResult semaCheckMain(const std::string &mainPath, const std::string &root) {
   paykan::sema::Sema::ModuleCache.clear();
-  paykan::parser::ParserDriver drv(testFrontend());
+  paykan::parser::ParserDriver drv;
   if (drv.parseFile(mainPath) != 0)
     return {false, "parse error", 1};
   std::ostringstream os;
   paykan::sema::DiagEngine diag(os);
   diag.setSourceInfo(drv.getCurrentFile(), &drv.getSourceLines());
-  paykan::sema::Sema sema(drv.getASTContext(), diag, root,
-                          drv.getFrontendName());
+  paykan::sema::Sema sema(drv.getASTContext(), diag, root);
   auto ctx = sema.run(drv.getRoot());
   return {ctx.Ok, os.str(), ctx.ErrorCount};
 }

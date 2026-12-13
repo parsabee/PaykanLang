@@ -4,9 +4,8 @@
 // subscript or method receiver, as a match subject, a
 // conversion argument, a tuple / array element, an optional) is a Str object
 // built from the literal, never its raw C string, and is released like any
-// other string temporary.  Each program runs with every frontend on the
-// backend under test, and must print the expected output and leave zero live
-// heap blocks.
+// other string temporary.  Each program runs on the backend under test, and
+// must print the expected output and leave zero live heap blocks.
 
 #include "CodeGenTestUtils.h"
 #include <gtest/gtest.h>
@@ -16,22 +15,20 @@ using namespace paykan::test;
 
 namespace {
 
-void expectRunsOnEveryFrontend(const char *label, const std::string &source,
-                               const std::string &expected) {
-  for (const std::string &fe : frontend::Registry::get().names()) {
-    LeakGuard g;
-    auto r = compileAndRunWithFrontend(source, fe);
-    ASSERT_TRUE(r.CompileOk) << label << " [" << fe << "]: " << r.StdErr;
-    EXPECT_EQ(r.ExitCode, 0) << label << " [" << fe << "]: " << r.StdErr;
-    EXPECT_EQ(r.StdOut, expected) << label << " [" << fe << "]";
-    g.expectNoLeaks((std::string(label) + " [" + fe + "]").c_str());
-  }
+void expectRuns(const char *label, const std::string &source,
+                const std::string &expected) {
+  LeakGuard g;
+  auto r = compileAndRun(source);
+  ASSERT_TRUE(r.CompileOk) << label << ": " << r.StdErr;
+  EXPECT_EQ(r.ExitCode, 0) << label << ": " << r.StdErr;
+  EXPECT_EQ(r.StdOut, expected) << label;
+  g.expectNoLeaks(label);
 }
 
 } // namespace
 
 TEST(LiteralObject, Subscript) {
-  expectRunsOnEveryFrontend("Subscript", R"(import ::io;
+  expectRuns("Subscript", R"(import ::io;
     fn main() -> int {
       c = "ab"[1];
       io::println(Str(c));
@@ -40,11 +37,11 @@ TEST(LiteralObject, Subscript) {
       return 0;
     }
   )",
-                            "b\nx\ny\nz\n");
+             "b\nx\ny\nz\n");
 }
 
 TEST(LiteralObject, SubscriptAsMatchSubjectAndConversionArgument) {
-  expectRunsOnEveryFrontend("SubscriptMatch", R"(import ::io;
+  expectRuns("SubscriptMatch", R"(import ::io;
     fn main() -> int {
       match "a\nb"[1] {
         '\n' { io::println("newline"); }
@@ -59,11 +56,11 @@ TEST(LiteralObject, SubscriptAsMatchSubjectAndConversionArgument) {
       return 0;
     }
   )",
-                            "newline\ny\nlit\n42\n");
+             "newline\ny\nlit\n42\n");
 }
 
 TEST(LiteralObject, LiteralInEveryValuePosition) {
-  expectRunsOnEveryFrontend("Positions", R"(import ::io;
+  expectRuns("Positions", R"(import ::io;
     fn consume(s: Str) -> int { return s.len(); }
     fn give() -> Str { return "ret"; }
     fn main() -> int {
@@ -78,11 +75,11 @@ TEST(LiteralObject, LiteralInEveryValuePosition) {
       return 0;
     }
   )",
-                            "lit\nlit\n3\ntyped\nlitx\nret\n");
+             "lit\nlit\n3\ntyped\nlitx\nret\n");
 }
 
 TEST(LiteralObject, MethodReceiver) {
-  expectRunsOnEveryFrontend("Receiver", R"(import ::io;
+  expectRuns("Receiver", R"(import ::io;
     fn main() -> int {
       io::println(Str<int>("abc".len()));
       io::println("str".toString());
@@ -90,11 +87,11 @@ TEST(LiteralObject, MethodReceiver) {
       return 0;
     }
   )",
-                            "3\nstr\nTrueTrue\n");
+             "3\nstr\nTrueTrue\n");
 }
 
 TEST(LiteralObject, TupleArrayAndOptionalElements) {
-  expectRunsOnEveryFrontend("Elements", R"(import ::io;
+  expectRuns("Elements", R"(import ::io;
     fn first(t: (Str, int)) -> Str { return t.0.clone(); }
     fn opt(b: bool) -> Str? {
       if b { return "some"; }
@@ -120,11 +117,11 @@ TEST(LiteralObject, TupleArrayAndOptionalElements) {
       return 0;
     }
   )",
-                            "tup\narg\nm1m2\nzyw\nq\nopt\nopt2\nsome\nnone\n");
+             "tup\narg\nm1m2\nzyw\nq\nopt\nopt2\nsome\nnone\n");
 }
 
 TEST(LiteralObject, ExpressionStatementAndFields) {
-  expectRunsOnEveryFrontend("Fields", R"(import ::io;
+  expectRuns("Fields", R"(import ::io;
     class K {
       name: Str;
       tag: Str?;
@@ -143,14 +140,14 @@ TEST(LiteralObject, ExpressionStatementAndFields) {
       return 0;
     }
   )",
-                            "k2\nt\n");
+             "k2\nt\n");
 }
 
 // Adjacent string literals (#197) are one literal, joined at compile time:
 // it prints, compares, matches and is used as an object exactly as the
 // single literal it spells.
 TEST(LiteralObject, AdjacentPiecesAreOneLiteral) {
-  expectRunsOnEveryFrontend("AdjacentPiecesAreOneLiteral", R"(import ::io;
+  expectRuns("AdjacentPiecesAreOneLiteral", R"(import ::io;
     fn main() -> int {
       io::println("this message is far too long "
                   "to fit on one line");
@@ -167,7 +164,7 @@ TEST(LiteralObject, AdjacentPiecesAreOneLiteral) {
       return 0;
     }
   )",
-                            "this message is far too long to fit on one "
-                            "line\nTrue 3 c\nmatched\nusage: tool <file>\n"
-                            "  -o <file>   output\n");
+             "this message is far too long to fit on one "
+             "line\nTrue 3 c\nmatched\nusage: tool <file>\n"
+             "  -o <file>   output\n");
 }

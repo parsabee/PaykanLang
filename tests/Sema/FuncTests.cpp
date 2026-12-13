@@ -237,7 +237,7 @@ SemaResult semaCheckProgram(const std::string &source,
                             paykan::sema::Sema::EntryPoint check =
                                 paykan::sema::Sema::EntryPoint::Required) {
   auto path = writeTempFile(source);
-  paykan::parser::ParserDriver drv(testFrontend());
+  paykan::parser::ParserDriver drv;
   std::ostringstream os;
   paykan::sema::DiagEngine diag(os);
   diag.setSourceInfo("prog.pkn", &drv.getSourceLines());
@@ -246,7 +246,7 @@ SemaResult semaCheckProgram(const std::string &source,
   std::filesystem::remove(path);
   if (rc != 0)
     return {false, "parse error: " + os.str(), drv.getErrorCount()};
-  paykan::sema::Sema sema(drv.getASTContext(), diag, "", drv.getFrontendName());
+  paykan::sema::Sema sema(drv.getASTContext(), diag, "");
   sema.setEntryPointCheck(check);
   auto ctx = sema.run(drv.getRoot());
   return {ctx.Ok, os.str(), ctx.ErrorCount};

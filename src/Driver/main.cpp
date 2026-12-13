@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Parsa Bagheri
 // SPDX-License-Identifier: Apache-2.0
-// The paykan driver: frontend -> Sema -> backend, selected by name.
+// The paykan driver: frontend -> Sema -> backend.
 
 #include "ASTPrinter.h"
 #include "DiagEngine.h"
@@ -190,8 +190,6 @@ void printVersion(const paykan::plugin::LoadReport &plugins) {
     sep = ", ";
   }
   std::cout << "\n";
-  for (const auto &e : paykan::frontend::Registry::get().entries())
-    std::cout << "frontend " << e.Name << compatibility(e) << origin(e) << "\n";
   for (const auto &e : paykan::backend::Registry::get().entries()) {
     std::cout << "backend " << e.Name << compatibility(e);
     if (e.Compatible)
@@ -228,50 +226,12 @@ void printVersion(const paykan::plugin::LoadReport &plugins) {
   printRejected(plugins);
 }
 
-/// Record in @p opts the frontend @p name that parses the program, as its
-/// module files keep it (docs/design/pkm.md §2.2, tag 0x20): a built-in
-/// frontend has this paykan's version and no plugin; a plugin's frontend
-/// has the plugin's own version, and the plugin is named by its descriptor
-/// (else by its file's name).
-void recordFrontend(const std::string &name,
-                    const paykan::plugin::LoadReport &plugins,
-                    paykan::modules::ResolverOptions &opts) {
-  opts.FrontendName = name;
-  const auto *e = paykan::frontend::Registry::get().find(name);
-  if (!e || e->Path.empty()) {
-    opts.FrontendVersion = paykan::kVersion;
-    return;
-  }
-  for (const auto &f : plugins.Files)
-    if (f.Path == e->Path) {
-      opts.FrontendVersion = f.Version;
-      opts.FrontendPlugin =
-          f.Name.empty() ? std::filesystem::path(f.Path).filename().string()
-                         : f.Name;
-    }
-}
-
-// --list-frontends / --list-backends: one line per plugin,
+// --list-backends: one line per plugin,
 // "<name>[ (default)][: <description>][ [<file>]]",
 // "<name> (incompatible: <why>)[ [<file>]]" for a plugin this paykan does
 // not accept, or "<name> (ambiguous: <why>)[ [<file>]]" for a name two
 // plugins provide; then a "rejected plugin <file>: <why>" line for every
 // plugin file that could not be loaded.
-void listFrontends(const paykan::plugin::LoadReport &plugins) {
-  for (const auto &e : paykan::frontend::Registry::get().entries()) {
-    std::cout << e.Name;
-    if (!e.Conflict.empty())
-      std::cout << " (ambiguous: " << e.Conflict << ")";
-    else if (!e.Compatible)
-      std::cout << " (incompatible: " << e.Incompatibility << ")";
-    else if (e.Name == paykan::frontend::defaultFrontend())
-      std::cout << " (default)";
-    if (e.Compatible && e.Conflict.empty() && !e.Description.empty())
-      std::cout << ": " << e.Description;
-    std::cout << origin(e) << "\n";
-  }
-  printRejected(plugins);
-}
 
 void listBackends(const paykan::plugin::LoadReport &plugins) {
   for (const auto &e : paykan::backend::Registry::get().entries()) {
@@ -812,8 +772,7 @@ int main(int argc, char *argv[]) {
   }
   // `pkm` loads no plugin, but --version and --list-* (which need them)
   // still answer after it.
-  if (opts.Cmd == Command::Pkm &&
-      !(opts.ShowVersion || opts.ListFrontends || opts.ListBackends)) {
+  if (opts.Cmd == Command::Pkm && !(opts.ShowVersion || opts.ListBackends)) {
     if (!parsed.Error.empty())
       return fail(parsed.Error + ". Try: '" + argv[0] + " --help'");
     return pkmTool(opts);
@@ -839,10 +798,6 @@ int main(int argc, char *argv[]) {
     printVersion(plugins);
     return finishStdout(EXIT_SUCCESS);
   }
-  if (opts.ListFrontends) {
-    listFrontends(plugins);
-    return finishStdout(EXIT_SUCCESS);
-  }
   if (opts.ListBackends) {
     listBackends(plugins);
     return finishStdout(EXIT_SUCCESS);
@@ -856,9 +811,6 @@ int main(int argc, char *argv[]) {
                 << "\n";
       return kExitIncompatiblePlugin;
     }
-  if (!opts.Frontend.empty() &&
-      !paykan::frontend::Registry::get().find(opts.Frontend))
-    return fail(unknownPlugin("frontend", opts.Frontend, plugins));
   if (!opts.Backend.empty() &&
       !paykan::backend::Registry::get().find(opts.Backend))
     return fail(unknownPlugin("backend", opts.Backend, plugins));
@@ -867,20 +819,15 @@ int main(int argc, char *argv[]) {
   // built-in plugins, always compatible, but they go through the same check
   // (a loaded plugin may clash with one).
   {
-    std::string feName = opts.Frontend.empty()
-                             ? std::string(paykan::frontend::defaultFrontend())
-                             : opts.Frontend;
     std::string beName = opts.Backend.empty()
                              ? std::string(paykan::backend::defaultBackend())
                              : opts.Backend;
-    for (const std::string &msg :
-         {checkCompatible(paykan::frontend::Registry::get(), "frontend",
-                          feName),
-          checkCompatible(paykan::backend::Registry::get(), "backend", beName)})
-      if (!msg.empty()) {
-        std::cerr << "paykan: " << msg << "\n";
-        return kExitIncompatiblePlugin;
-      }
+    if (std::string msg = checkCompatible(paykan::backend::Registry::get(),
+                                          "backend", beName);
+        !msg.empty()) {
+      std::cerr << "paykan: " << msg << "\n";
+      return kExitIncompatiblePlugin;
+    }
   }
 
   if (opts.Cmd == Command::Build)
@@ -895,10 +842,7 @@ int main(int argc, char *argv[]) {
   // address over now is safe -- the vector itself never moves.
   paykan::sema::DiagEngine diag(std::cerr);
   diag.setErrorLimit(opts.ErrorLimit);
-  paykan::frontend::Options feOpts;
-  feOpts.TraceParsing = opts.TraceParsing;
-  feOpts.TraceScanning = opts.TraceScanning;
-  paykan::parser::ParserDriver driver(opts.Frontend, feOpts);
+  paykan::parser::ParserDriver driver;
   diag.setSourceInfo(opts.InputFilename, &driver.getSourceLines());
   driver.setDiagEngine(&diag);
 
@@ -920,7 +864,8 @@ int main(int argc, char *argv[]) {
     return finishStdout(EXIT_SUCCESS);
   }
   if (opts.EmitAST) {
-    // What a frontend plugin returns (docs/plugins/ast-format.md).
+    // The AST in the interchange format (docs/ast-format.md), the form a
+    // module's templates are stored in.
     return printOutput(opts, nullptr, [&](std::ostream &os) {
       std::string error;
       if (!paykan::ast::interchange::write(*root, os, error))
@@ -958,7 +903,6 @@ int main(int argc, char *argv[]) {
   // there is no source, the source otherwise (docs/design/pkm.md §8).
   paykan::modules::ResolverOptions resolverOpts;
   resolverOpts.ProjectRoot = projectRoot;
-  recordFrontend(driver.getFrontendName(), plugins, resolverOpts);
   resolverOpts.ModulePath = modulePath(opts);
   resolverOpts.ReadCache = !opts.RebuildModules && !opts.NoModuleCache;
   resolverOpts.WriteCache = !opts.NoModuleCache;
@@ -982,8 +926,7 @@ int main(int argc, char *argv[]) {
   // Sema reuses the DiagEngine constructed above (already carrying the
   // source info for the parsed file), so error counts accumulate across
   // passes and all diagnostics share one output stream.
-  paykan::sema::Sema sema(driver.getASTContext(), diag, projectRoot,
-                          driver.getFrontendName());
+  paykan::sema::Sema sema(driver.getASTContext(), diag, projectRoot);
   sema.setResolver(&resolver);
   sema.setOpenWorld(opts.EmitPkm);
   sema.setModuleName(mainName);

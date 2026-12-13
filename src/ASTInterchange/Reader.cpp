@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The AST interchange format's reader (paykan/ast/Interchange.h,
-// docs/plugins/ast-format.md).  Two steps: the text is read into a tree of
+// docs/ast-format.md).  Two steps: the text is read into a tree of
 // lists and atoms (the S-expression syntax), then each node is built from
 // its list, checking the tag, the number and the kind of its fields, and the
 // shape rules the grammar gives the AST (a function body is a block, a tuple
@@ -460,7 +460,7 @@ private:
   /// field's role, for the message), in a frontend's text.
   bool checkName(const SExpr &at, const std::string &s, NameKind kind,
                  const std::string &what) {
-    if (From != Origin::Frontend || isName(s, kind))
+    if (From != Origin::Source || isName(s, kind))
       return true;
     // Quoted as the format writes it: a plugin's name can hold any byte.
     fail(at, "expected " + std::string(nameKindText(kind)) + ": " + what +
@@ -666,7 +666,7 @@ private:
     return true;
   }
 
-  /// An integer literal's value (docs/plugins/ast-format.md): an int64, or a
+  /// An integer literal's value (docs/ast-format.md): an int64, or a
   /// value without a sign up to 2^64-1, whose bits go to @p bits with
   /// @p above set (a literal above INT64_MAX, docs/design/bitwise.md).
   bool literalInteger(const SExpr &e, int64_t &bits, bool &above) {
@@ -1097,7 +1097,7 @@ private:
     // `class Full extn Half<int>`, which the grammar does not have: the
     // recursive-descent frontend's error.
     if (const SExpr *at = name && !f.atEnd() ? f.peekList() : nullptr;
-        at && From == Origin::Frontend && at->K == SExpr::String &&
+        at && From == Origin::Source && at->K == SExpr::String &&
         at->Text.find('<') != std::string::npos &&
         isPath(std::string_view(at->Text).substr(0, at->Text.find('<'))))
       return fail(*at, std::string(frontend::kGenericSuperclass)), nullptr;

@@ -1,8 +1,7 @@
 // Copyright (c) 2026 Parsa Bagheri
 // SPDX-License-Identifier: Apache-2.0
-// Grammar corners where frontends have disagreed with docs/grammar.md (see
-// its section 10).  These run on every frontend, out-of-tree ones included
-// (paykan_add_frontend_tests, docs/writing-a-frontend-plugin.md).
+// Grammar corners where the parser has disagreed with docs/grammar.md (see
+// its section 10).
 
 #include "TestUtils.h"
 #include <gtest/gtest.h>
@@ -223,7 +222,7 @@ TEST(GrammarEdge, ShiftRightNextToGenerics) {
             "unexpected '>='; expected '>' to close the type argument list");
 }
 
-// -- The nesting limit is the same on every frontend (#120)
+// -- The nesting limit (#120)
 //
 // docs/grammar.md section 9: nesting deeper than 512 levels is rejected with
 // `nesting too deep`.  Each construct is built exactly at the limit (accepted)
@@ -243,47 +242,39 @@ std::string inMain(const std::string &stmts) {
   return "import ::io; fn main() -> int { " + stmts + " return 0; }\n";
 }
 
-// Parse @p src with every frontend: true if every one accepts it; false if
-// every one rejects it, first with `nesting too deep (more than @p limit
-// levels)`.
-bool parsesOnEveryFrontend(const std::string &src, const std::string &what,
-                           unsigned limit = 512) {
+// Parse @p src: true when it is accepted; false when it is rejected, whose
+// first error must be `nesting too deep (more than @p limit levels)`.
+bool parsesWithinLimit(const std::string &src, const std::string &what,
+                       unsigned limit = 512) {
   auto path = writeTempFile(src);
-  int accepted = 0, rejected = 0;
-  for (const std::string &fe : paykan::frontend::Registry::get().names()) {
-    paykan::parser::ParserDriver drv(fe);
-    std::ostringstream os;
-    paykan::sema::DiagEngine diag(os);
-    drv.setDiagEngine(&diag);
-    if (drv.parseFile(path) == 0) {
-      ++accepted;
-      continue;
-    }
-    ++rejected;
-    // The first error is the nesting error (recursive descent may report
-    // follow-on errors after it).
+  paykan::parser::ParserDriver drv;
+  std::ostringstream os;
+  paykan::sema::DiagEngine diag(os);
+  drv.setDiagEngine(&diag);
+  const bool accepted = drv.parseFile(path) == 0;
+  if (!accepted) {
+    // The first error is the nesting error (the parser may report follow-on
+    // errors after it).
     const std::string text = os.str();
     EXPECT_EQ(text.find("error: "),
               text.find("error: nesting too deep (more than " +
                         std::to_string(limit) + " levels)"))
-        << fe << ", " << what << ":\n"
+        << what << ":\n"
         << text.substr(0, 2000);
   }
   std::filesystem::remove(path);
-  EXPECT_TRUE(accepted == 0 || rejected == 0)
-      << "frontends disagree on " << what;
-  return rejected == 0;
+  return accepted;
 }
 
 // The construct @p make(n) nests n levels inside the function body.
 template <typename F> void expectLimit(const char *what, F make) {
-  EXPECT_TRUE(parsesOnEveryFrontend(make(511), std::string(what) + " x511"));
-  EXPECT_FALSE(parsesOnEveryFrontend(make(512), std::string(what) + " x512"));
+  EXPECT_TRUE(parsesWithinLimit(make(511), std::string(what) + " x511"));
+  EXPECT_FALSE(parsesWithinLimit(make(512), std::string(what) + " x512"));
 }
 
 } // namespace
 
-TEST(GrammarEdge, NestingLimitIsTheSameOnEveryFrontend) {
+TEST(GrammarEdge, NestingLimitIsFiveHundredAndTwelve) {
   expectLimit("blocks",
               [](int n) { return inMain(repeat("{ ", n) + repeat("} ", n)); });
   expectLimit("if statements", [](int n) {
@@ -380,12 +371,12 @@ TEST(GrammarEdge, NestingLimitIsTheSameOnEveryFrontend) {
     return inMain(s);
   });
   // Empty brackets at the limit add no level.
-  EXPECT_TRUE(parsesOnEveryFrontend(
+  EXPECT_TRUE(parsesWithinLimit(
       inMain(repeat("{ ", 511) + "f(); x = []; " + repeat("} ", 511)),
       "empty brackets at the limit"));
 }
 
-// -- The chain limit is the same on every frontend (#17)
+// -- The chain limit (#17)
 //
 // docs/grammar.md section 9: each binary operator and each postfix suffix is
 // a link of a chain over the deeper of its operands, and a chain of more
@@ -398,9 +389,9 @@ namespace {
 // The chain @p make(n) is n links long.
 template <typename F> void expectChainLimit(const char *what, F make) {
   EXPECT_TRUE(
-      parsesOnEveryFrontend(make(2048), std::string(what) + " x2048", 2048));
+      parsesWithinLimit(make(2048), std::string(what) + " x2048", 2048));
   EXPECT_FALSE(
-      parsesOnEveryFrontend(make(2049), std::string(what) + " x2049", 2048));
+      parsesWithinLimit(make(2049), std::string(what) + " x2049", 2048));
 }
 
 // @p n copies of @p term joined by @p op: n - 1 links.
@@ -413,7 +404,7 @@ std::string joined(const std::string &term, const std::string &op, int n) {
 
 } // namespace
 
-TEST(GrammarEdge, ChainLimitIsTheSameOnEveryFrontend) {
+TEST(GrammarEdge, ChainLimitIsTwoThousandAndFortyEight) {
   expectChainLimit("+ chains", [](int n) {
     return inMain("x = " + joined("1", " + ", n + 1) + ";");
   });
@@ -475,17 +466,16 @@ TEST(GrammarEdge, NestingTooDeepInBlocksIsTheOnlyError) {
         "class C { fn m() -> int { " + blocks + " return 0; } }\n" +
             inMain("")}) {
     auto path = writeTempFile(src);
-    for (const std::string &fe : paykan::frontend::Registry::get().names()) {
-      paykan::parser::ParserDriver drv(fe);
+    {
+      paykan::parser::ParserDriver drv;
       std::ostringstream os;
       paykan::sema::DiagEngine diag(os);
       drv.setDiagEngine(&diag);
-      EXPECT_NE(drv.parseFile(path), 0) << fe;
-      EXPECT_EQ(drv.getErrorCount(), 1u) << fe << ":\n" << os.str();
+      EXPECT_NE(drv.parseFile(path), 0);
+      EXPECT_EQ(drv.getErrorCount(), 1u) << os.str();
       EXPECT_NE(os.str().find("error: nesting too deep (more than 512 "
                               "levels)"),
                 std::string::npos)
-          << fe << ":\n"
           << os.str();
     }
     std::filesystem::remove(path);
@@ -504,18 +494,18 @@ TEST(GrammarEdge, PathologicalNestingIsRejectedNotCrashed) {
       src += repeat(o, 100000) + repeat("} ", 100000);
     else
       src += "x = " + repeat(o, 100000) + "1;";
-    EXPECT_FALSE(parsesOnEveryFrontend(src + " return 0; }", open));
+    EXPECT_FALSE(parsesWithinLimit(src + " return 0; }", open));
   }
   // And 100,000 links of a chain, in Sema and the lowering (#17).
   for (const char *link : {" + 1", ".m()", ".0", "[0]"}) {
-    EXPECT_FALSE(parsesOnEveryFrontend(
-        inMain("x = a" + repeat(link, 100000) + ";"), link, 2048));
+    EXPECT_FALSE(parsesWithinLimit(inMain("x = a" + repeat(link, 100000) + ";"),
+                                   link, 2048));
   }
   for (const char *suffix : {"() -> ", "[]", "[1]", "?[]"}) {
     const std::string s(suffix);
     const std::string type =
         s == "() -> " ? repeat(s, 100000) + "int" : "int" + repeat(s, 100000);
-    EXPECT_FALSE(parsesOnEveryFrontend(
+    EXPECT_FALSE(parsesWithinLimit(
         "fn g(x: " + type + ") -> int { return 0; }\n" + inMain(""), suffix));
   }
 }
@@ -524,19 +514,17 @@ TEST(GrammarEdge, PathologicalNestingIsRejectedNotCrashed) {
 
 namespace {
 
-// The diagnostics every frontend prints for @p src, by frontend.
-std::vector<std::string> diagnosticsOfEveryFrontend(const std::string &src) {
+// The diagnostics the parser prints for @p src.
+std::vector<std::string> diagnosticsOf(const std::string &src) {
   auto path = writeTempFile(src);
   std::vector<std::string> out;
-  for (const std::string &fe : paykan::frontend::Registry::get().names()) {
-    paykan::parser::ParserDriver drv(fe);
-    std::ostringstream os;
-    paykan::sema::DiagEngine diag(os);
-    diag.setSourceInfo("t.pkn", nullptr);
-    drv.setDiagEngine(&diag);
-    EXPECT_NE(drv.parseFile(path), 0) << fe;
-    out.push_back(os.str());
-  }
+  paykan::parser::ParserDriver drv;
+  std::ostringstream os;
+  paykan::sema::DiagEngine diag(os);
+  diag.setSourceInfo("t.pkn", nullptr);
+  drv.setDiagEngine(&diag);
+  EXPECT_NE(drv.parseFile(path), 0);
+  out.push_back(os.str());
   std::filesystem::remove(path);
   return out;
 }
@@ -545,20 +533,20 @@ std::vector<std::string> diagnosticsOfEveryFrontend(const std::string &src) {
 
 TEST(GrammarEdge, CommonErrorsAreLocatedAlike) {
   for (const auto &d :
-       diagnosticsOfEveryFrontend("fn main() -> int { x = t.00; return 0; }"))
+       diagnosticsOf("fn main() -> int { x = t.00; return 0; }"))
     EXPECT_EQ(d.rfind("t.pkn:1:25: error: tuple index must not have leading "
                       "zeros: .00\n",
                       0),
               0u)
         << d;
-  for (const auto &d : diagnosticsOfEveryFrontend(
+  for (const auto &d : diagnosticsOf(
            "class C { items: Str[ cell; }\nfn main() -> int { return 0; }"))
     EXPECT_EQ(d.rfind("t.pkn:1:23: error: ", 0), 0u) << d;
   // A lexical error after a syntax error is reported after it, although the
   // recursive-descent parser lexes it first, while looking ahead for a
   // generic call: diagnostics come in source order.
-  for (const auto &d : diagnosticsOfEveryFrontend(
-           "fn main() -> int { x = f<int, @>(1) + ; return 0; }")) {
+  for (const auto &d :
+       diagnosticsOf("fn main() -> int { x = f<int, @>(1) + ; return 0; }")) {
     EXPECT_NE(d.find("t.pkn:1:31: error: invalid character '@'"),
               std::string::npos)
         << d;
@@ -683,7 +671,7 @@ TEST(GrammarEdge, NumberLiteralsOfOtherLanguagesAreRejected) {
 // frontend alike: the magnitude of INT64_MIN after a `-` too.  Sema checks
 // it against its context's type (tests/Sema/SizedTypeTests.cpp,
 // LiteralRangesAtTheLimits and Int64MinIsStillWrittenAsAnExpression).
-TEST(GrammarEdge, WideLiteralsParseOnEveryFrontend) {
+TEST(GrammarEdge, WideLiteralsParse) {
   for (const char *expr : {"-9223372036854775808", "5 - 9223372036854775808",
                            "9223372036854775808"}) {
     auto r = parseWithDiags(std::string("fn main() -> int {\n  let x = ") +
@@ -720,7 +708,7 @@ TEST(GrammarEdge, ShiftFormsOfOtherLanguagesAreRejected) {
     const std::string src = std::string("fn main() -> int {\n  ") +
                             c.Statement + "\n  return 0;\n}\n";
     EXPECT_FALSE(parse(src).Ok) << c.Statement;
-    for (const auto &d : diagnosticsOfEveryFrontend(src))
+    for (const auto &d : diagnosticsOf(src))
       EXPECT_NE(d.find(std::string("error: ") + c.Error), std::string::npos)
           << c.Statement << "\n"
           << d;

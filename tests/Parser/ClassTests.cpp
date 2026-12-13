@@ -3,6 +3,7 @@
 // Parser tests: class declarations, inheritance, member access, match
 
 #include "TestUtils.h"
+#include "paykan/Frontend.h"
 #include <gtest/gtest.h>
 
 using namespace paykan::test;

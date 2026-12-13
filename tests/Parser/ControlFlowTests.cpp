@@ -546,8 +546,6 @@ TEST(ControlFlow, MalformedDiscardIsOneError) {
     auto r = parseWithDiags(std::string("fn main() -> int {\n  ") + c[0] +
                             "\n  return 0;\n}\n");
     EXPECT_FALSE(r.Ok) << c[0];
-    if (testFrontend() != "recursive-descent")
-      continue; // the wording of a syntax error is the frontend's
     EXPECT_EQ(r.Diags.size(), 1u) << c[0] << "\n" << r.Text;
     EXPECT_NE(r.Text.find(c[1]), std::string::npos) << c[0] << "\n" << r.Text;
   }

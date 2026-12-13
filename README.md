@@ -29,8 +29,8 @@ Release builds are published for macOS (Apple Silicon) and Linux (x86_64 and ARM
 platform and a Debian package for Linux (each with its SHA-256 sum). A tarball holds
 `bin/paykan`, the runtime and its header; unpack it
 anywhere and put its `bin/` on the `PATH`. The release builds (the tarballs, which the Homebrew
-formula installs, and the Debian package) have the recursive-descent frontend and the `mlir`
-backend, with LLVM linked in statically, so nothing else needs installing. `paykan run` runs a
+formula installs, and the Debian package) have the `mlir` backend, with LLVM linked in
+statically, so nothing else needs installing. `paykan run` runs a
 program in process; `paykan build` links executables with the system C compiler, so a C
 compiler (`cc`) must be installed to build them. Or build from source (below).
 
@@ -75,7 +75,7 @@ A tap of this repository from an earlier release moves there with
 
 ### Plugins
 
-A frontend or backend built for your PaykanLang version plugs into the `paykan` you
+A backend built for your PaykanLang version plugs into the `paykan` you
 installed, with no rebuild: plugins are shared libraries with a C interface
 ([`include/paykan/plugin_api.h`](include/paykan/plugin_api.h)), so they can be written in
 any language that exposes C functions. `paykan` loads the files named with
@@ -89,20 +89,14 @@ cp libpaykan_backend_print_pir.so ~/.paykan/plugins/0.3.0/   # or `cmake --insta
 paykan --backend=print-pir --emit-source hello.pkn
 paykan --list-backends    # every backend, with the file a plugin came from
 paykan --no-plugins ...   # only the built-in plugins (and --plugin files)
-
-# A frontend: install PaykanLang, install the plugin, select it.
-cmake --install build-bison            # PaykanLang_Bison_Frontend, into the plugin directory
-paykan --frontend=bison program.pkn
 ```
 
 A plugin built for another version, or that fails to load, is listed with the reason and
 can't be selected (exit status 2). [`docs/plugins/overview.md`](docs/plugins/overview.md)
 explains discovery, the checks and what they guarantee;
-[`docs/writing-a-backend.md`](docs/writing-a-backend.md) and
-[`docs/writing-a-frontend-plugin.md`](docs/writing-a-frontend-plugin.md) show how to write one
-([`src/Backends/PrintPIR`](src/Backends/PrintPIR) and [`src/Frontends/ASTText`](src/Frontends/ASTText),
-in C). A frontend returns the program
-in the [AST interchange format](docs/plugins/ast-format.md); a backend receives it as PIR text.
+[`docs/writing-a-backend.md`](docs/writing-a-backend.md) shows how to write one
+([`src/Backends/PrintPIR`](src/Backends/PrintPIR), in C). A backend receives the program as
+PIR text.
 
 ---
 
@@ -132,18 +126,10 @@ cmake --build build --parallel "$(getconf _NPROCESSORS_ONLN)"
 # cmake -B build -DLLVM_DIR=<llvm>/lib/cmake/llvm
 ```
 
-The frontend (lexer + parser) is pluggable. `-DPAYKAN_FRONTENDS=<list>` lists the in-tree
-frontends to build; today that is `recursive-descent` (standard C++ only), which is always
-built and is the default. Out-of-tree frontends are plugins that the installed `paykan`
-loads at run time (see [Plugins](#plugins)), selected with `--frontend=<name>`
-(`--list-frontends` prints them). Every frontend implements
-[`docs/grammar.md`](docs/grammar.md) and must build the same AST as the recursive-descent
-frontend; [`docs/writing-a-frontend-plugin.md`](docs/writing-a-frontend-plugin.md) explains how to write
-one and how to run PaykanLang's parser and Sema suites against it. The reference example is
-the Bison frontend, [PaykanLang_Bison_Frontend](https://github.com/parsabee/PaykanLang_Bison_Frontend).
-`--dump-tokens` prints a frontend's token stream.
+The frontend (lexer + parser) is a recursive-descent parser in standard C++, implementing
+[`docs/grammar.md`](docs/grammar.md). `--dump-tokens` prints its token stream.
 
-The backend is pluggable too. The in-tree backend is `mlir`, always built and the default: it
+The backend is pluggable. The in-tree backend is `mlir`, always built and the default: it
 imports PIR into an MLIR dialect, lowers it once, and takes it to LLVM IR (the ORC JIT for
 `run`, native objects linked by the system C compiler for `build`, `--emit-llvm`) and, through
 MLIR's EmitC, to strict ISO C11 (`--emit-c`); [`docs/design/mlir-backend.md`](docs/design/mlir-backend.md)
@@ -155,9 +141,8 @@ default (`mlir (default)`). Other backends are plugins that the installed `payka
 time (see [Plugins](#plugins)).
 Every backend consumes the Paykan IR described in [`docs/pir.md`](docs/pir.md);
 [`docs/writing-a-backend.md`](docs/writing-a-backend.md) explains how to write one, as a
-loadable plugin for an installed `paykan` (see [Plugins](#plugins)) or in tree, and
-[`docs/writing-a-frontend-plugin.md`](docs/writing-a-frontend-plugin.md) does the same for
-frontends. Each release lists the plugin build versions it accepts; a plugin built with another
+loadable plugin for an installed `paykan` (see [Plugins](#plugins)) or in tree.
+Each release lists the plugin build versions it accepts; a plugin built with another
 version is listed as incompatible and can't be selected
 ([plugin compatibility](docs/writing-a-backend.md#7-plugin-compatibility)).
 
@@ -184,10 +169,9 @@ cmake --install build --prefix /usr/local
 paykan program.pkn              # run a source file (same as `paykan run program.pkn`)
 paykan build program.pkn -o prog # compile a native executable
 paykan --backend=NAME program.pkn # pick a backend (--list-backends prints them)
-paykan --frontend=NAME program.pkn # pick a frontend (--list-frontends prints them)
 paykan --check-only program.pkn # stop after type-checking (no codegen)
 paykan --dump-ast program.pkn   # print the parsed AST
-paykan --emit-ast program.pkn   # print it in the AST interchange format (docs/plugins/ast-format.md)
+paykan --emit-ast program.pkn   # print it in the AST interchange format (docs/ast-format.md)
 paykan --emit-pir program.pkn   # print the backend-neutral IR (docs/pir.md)
 paykan --emit-source program.pkn # print the backend's output (the mlir backend's: LLVM IR)
 paykan --emit-c program.pkn     # print the program's C (strict ISO C11, through MLIR's EmitC)

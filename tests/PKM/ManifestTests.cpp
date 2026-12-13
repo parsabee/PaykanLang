@@ -88,9 +88,8 @@ TEST(Manifest, CanonicalOrdering) {
     ASSERT_TRUE(r.uleb(t) && r.uleb(len) && r.skip(size_t(len)));
     tags.push_back(t);
   }
-  EXPECT_EQ(tags,
-            (std::vector<uint64_t>{0x01, 0x03, 0x05, 0x07, 0x09, 0x0B, 0x0D,
-                                   0x0F, 0x11, 0x20, 0x22, 0x24, 0x28}));
+  EXPECT_EQ(tags, (std::vector<uint64_t>{0x01, 0x03, 0x05, 0x07, 0x09, 0x0B,
+                                         0x0D, 0x0F, 0x11, 0x22, 0x24, 0x28}));
   b = encodeManifest(minimalManifest());
   r = paykan::support::ByteReader(b);
   r.skip(8);

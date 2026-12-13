@@ -95,14 +95,6 @@ inline void restoreFd(int fd, int saved) {
   close(saved);
 }
 
-/// The frontend the tests parse with: PAYKAN_TEST_FRONTEND when set (the
-/// per-frontend CTest entries set it), otherwise the build's default.
-inline std::string testFrontend() {
-  if (const char *fe = std::getenv("PAYKAN_TEST_FRONTEND"); fe && *fe)
-    return fe;
-  return std::string(frontend::defaultFrontend());
-}
-
 /// The AST of @p driver printed with ASTPrinter, or "" after a failed parse.
 inline std::string dumpAST(parser::ParserDriver &driver) {
   if (!driver.getRoot())
@@ -114,12 +106,6 @@ inline std::string dumpAST(parser::ParserDriver &driver) {
 }
 
 /// Parse source code. Returns {success, driver (moved)}.
-///
-/// Every frontend must build the same AST and accept the same inputs
-/// (docs/grammar.md), so when more than one is built the source is also
-/// parsed with every other registered frontend and the results compared;
-/// a difference fails the calling test.  This makes every test input part
-/// of the differential check.
 struct ParseResult {
   bool Ok;
   std::unique_ptr<parser::ParserDriver> Driver;
@@ -127,29 +113,8 @@ struct ParseResult {
 
 inline ParseResult parse(const std::string &source) {
   auto path = writeTempFile(source);
-  std::string primary = testFrontend();
-  auto driver = std::make_unique<parser::ParserDriver>(primary);
+  auto driver = std::make_unique<parser::ParserDriver>();
   int rc = driver->parseFile(path);
-
-  for (const std::string &other : frontend::Registry::get().names()) {
-    if (other == primary)
-      continue;
-    parser::ParserDriver otherDriver(other);
-    std::ostringstream quiet; // the primary parse already printed them
-    sema::DiagEngine diag(quiet);
-    otherDriver.setDiagEngine(&diag);
-    int otherRc = otherDriver.parseFile(path);
-    EXPECT_EQ(rc == 0, otherRc == 0) << "frontends '" << primary << "' and '"
-                                     << other << "' disagree on accepting:\n"
-                                     << source;
-    if (rc == 0 && otherRc == 0) {
-      EXPECT_EQ(dumpAST(*driver), dumpAST(otherDriver))
-          << "frontends '" << primary << "' and '" << other
-          << "' build different ASTs for:\n"
-          << source;
-    }
-  }
-
   std::filesystem::remove(path);
   return {rc == 0, std::move(driver)};
 }
@@ -165,7 +130,7 @@ struct DiagParseResult {
 
 inline DiagParseResult parseWithDiags(const std::string &source) {
   auto path = writeTempFile(source);
-  parser::ParserDriver driver(testFrontend());
+  parser::ParserDriver driver;
   std::ostringstream os;
   sema::DiagEngine diag(os);
   diag.setSourceInfo(path, &driver.getSourceLines());
@@ -190,7 +155,7 @@ inline SemaResult semaCheck(const std::string &source) {
   std::ostringstream diagOS;
   sema::DiagEngine diag(diagOS);
   diag.setSourceInfo(driver->getCurrentFile(), &driver->getSourceLines());
-  sema::Sema sema(driver->getASTContext(), diag, "", driver->getFrontendName());
+  sema::Sema sema(driver->getASTContext(), diag, "");
   auto semaCtx = sema.run(driver->getRoot());
   return {semaCtx.Ok, diagOS.str(), semaCtx.ErrorCount};
 }
@@ -206,7 +171,7 @@ inline SemaResult semaCheckAs(const std::string &source,
   std::ostringstream diagOS;
   sema::DiagEngine diag(diagOS);
   diag.setSourceInfo(driver->getCurrentFile(), &driver->getSourceLines());
-  sema::Sema sema(driver->getASTContext(), diag, "", driver->getFrontendName());
+  sema::Sema sema(driver->getASTContext(), diag, "");
   if (module) {
     sema.setOpenWorld(true);
     sema.setModuleName(*module);
@@ -256,13 +221,12 @@ semaCheckBeside(const std::vector<std::pair<std::string, std::string>> &modules,
     std::ofstream(dir / name) << text;
   std::ofstream(dir / "main.pkn") << source;
   SemaResult result{false, "parse error", 1};
-  parser::ParserDriver driver(testFrontend());
+  parser::ParserDriver driver;
   if (driver.parseFile((dir / "main.pkn").string()) == 0) {
     std::ostringstream diagOS;
     sema::DiagEngine diag(diagOS);
     diag.setSourceInfo(driver.getCurrentFile(), &driver.getSourceLines());
-    sema::Sema sema(driver.getASTContext(), diag, dir.string(),
-                    driver.getFrontendName());
+    sema::Sema sema(driver.getASTContext(), diag, dir.string());
     auto semaCtx = sema.run(driver.getRoot());
     result = {semaCtx.Ok, diagOS.str(), semaCtx.ErrorCount};
   }
@@ -275,7 +239,7 @@ semaCheckBeside(const std::vector<std::pair<std::string, std::string>> &modules,
 inline SemaResult semaCheckAST(ast::ASTContext &ctx, ast::TranslationUnit *tu) {
   std::ostringstream diagOS;
   sema::DiagEngine diag(diagOS);
-  sema::Sema sema(ctx, diag, "", testFrontend());
+  sema::Sema sema(ctx, diag, "");
   auto semaCtx = sema.run(tu);
   return {semaCtx.Ok, diagOS.str(), semaCtx.ErrorCount};
 }

@@ -5,7 +5,7 @@
 // structs and functions, as the module resolved them, for an importer to
 // instantiate without the module's source.
 //
-// The bodies are the AST interchange text (docs/plugins/ast-format.md) of a
+// The bodies are the AST interchange text (docs/ast-format.md) of a
 // unit that holds the templates and their `impl` blocks, every name the
 // module declares or imports spelled `$<canonical module>::name`
 // (Sema::exportTemplates); this library only frames them and never parses

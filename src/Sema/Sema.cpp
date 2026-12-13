@@ -66,9 +66,8 @@ Sema::ScopeGuard::~ScopeGuard() { S.CurrentScope = ScopeObj->Parent; }
 // -- Helpers
 
 Sema::Sema(ast::ASTContext &ctx, DiagEngine &diags,
-           const std::string &projectRoot, const std::string &frontendName)
-    : Diags(diags), Ctx(ctx), ProjectRoot(projectRoot),
-      FrontendName(frontendName) {}
+           const std::string &projectRoot)
+    : Diags(diags), Ctx(ctx), ProjectRoot(projectRoot) {}
 
 void Sema::declareFunction(std::string_view name, ast::Type *retTy,
                            std::vector<ast::Type *> paramTys, bool isBuiltin) {
@@ -5433,7 +5432,6 @@ SemaContext Sema::run(ast::TranslationUnit *tu) {
   if (!Resolver) {
     modules::ResolverOptions opts;
     opts.ProjectRoot = ProjectRoot;
-    opts.FrontendName = FrontendName;
     opts.ReadCache = false;
     opts.WriteCache = false;
     opts.ReadFrontend = readImport;

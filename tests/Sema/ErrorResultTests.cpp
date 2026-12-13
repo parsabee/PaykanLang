@@ -3771,13 +3771,12 @@ fn main() -> int { return h(G(), G(), 0) + h(F(), F(), 0); }
     for (size_t at; (at = text.find("CALL")) != std::string::npos;)
       text.replace(at, 4, call);
     std::ofstream(dir / "main.pkn") << text;
-    paykan::parser::ParserDriver drv(testFrontend());
+    paykan::parser::ParserDriver drv;
     EXPECT_EQ(drv.parseFile((dir / "main.pkn").string()), 0);
     std::ostringstream os;
     paykan::sema::DiagEngine diag(os);
     diag.setSourceInfo(drv.getCurrentFile(), &drv.getSourceLines());
-    paykan::sema::Sema sema(drv.getASTContext(), diag, dir.string(),
-                            drv.getFrontendName());
+    paykan::sema::Sema sema(drv.getASTContext(), diag, dir.string());
     auto ctx = sema.run(drv.getRoot());
     return SemaResult{ctx.Ok, os.str(), ctx.ErrorCount};
   };

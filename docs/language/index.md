@@ -70,8 +70,8 @@ managed by automatic reference counting: there is no garbage collector.
 20. [Errors](20-errors.md): functions that fail, `T ! E` and error sets, `raise`, `try`,
     handling an error with `match`, the `Raisable` trait, and results as values.
 
-The [grammar](../grammar.md) is the specification of the concrete syntax that every
-frontend implements.
+The [grammar](../grammar.md) is the specification of the concrete syntax the frontend
+implements.
 
 ## Conventions
 

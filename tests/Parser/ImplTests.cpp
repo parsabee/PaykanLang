@@ -3,6 +3,7 @@
 // Parser tests: `impl` blocks and `static fn` (#216).
 
 #include "TestUtils.h"
+#include "paykan/Frontend.h"
 #include <gtest/gtest.h>
 
 using namespace paykan::test;

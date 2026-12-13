@@ -247,7 +247,6 @@ G = gating (a mismatch yields a verdict), I = informational.
 | `0x0D` | `deps` | `list<Dep>` | G | direct imports only, sorted by canonical name; §2.3 |
 | `0x0F` | `source` | `{hash sha256; u64 size}` | G (cache) / I (prebuilt) | the module's source file exactly as read. Absent for generated modules |
 | `0x11` | `libraries` | `list<Lib>` | G (link) | §2.4 |
-| `0x20` | `frontend` | `{str name, version, plugin}` | I | which frontend parsed the source: a built-in frontend's name, the core version and an empty `plugin`, or a plugin's frontend's name, the plugin's own version and the plugin's name (its descriptor's, else its file's). **Decision: recorded, not gating.** Frontends must produce identical ASTs (differential tests enforce it); the record answers "who produced this" when they do not |
 | `0x22` | `producer` | `{str tool, version}` | I | `"paykan"`, `kVersion`; a third-party writer names itself |
 | `0x24` | `plugin_api` | `u32` | I | `PAYKAN_PLUGIN_API_VERSION` of the producer; gating per payload, not per module |
 | `0x26` | `opt_pipeline` | `str` | I | `""` in v0.3.0 (`CODE` is pre-pass PIR, §5.9). Reserved for #97 |
@@ -654,7 +653,7 @@ manifest's `HAS_TEMPLATES` bit.
 **As implemented** (`include/paykan/pkm/Templates.h`): the bodies are those
 of the source imports of §4.8, already resolved by renaming, so they need no
 node codec of their own. The section frames the [AST interchange
-format](../plugins/ast-format.md) text of a unit holding the module's
+format](../ast-format.md) text of a unit holding the module's
 generic classes, structs, enums and functions and their `impl` blocks,
 `impl Trait for` blocks too (§4.8), as
 `Sema::exportTemplates` produced them (an enum has no `impl` block, and its
@@ -681,7 +680,7 @@ TmplSection
 `Sema::encodeTemplates` writes it and `Sema::decodeTemplates` reads the
 unit back (`interchange::read`, with `Origin::Templates`: the renamed
 `$<module>::name` strings of §4.8 are no names a frontend's AST may hold,
-docs/plugins/ast-format.md §3) into an `ASTContext` of its own, which the
+docs/ast-format.md §3) into an `ASTContext` of its own, which the
 importer's `ModuleTemplates` keeps alive; an importer then registers and
 instantiates the templates exactly as a source import's. The interchange
 text is the release's (its version is the release's, like every format), so
@@ -1571,7 +1570,7 @@ direct importers, and theirs only if their own interface changed; a generic
 body edit rebuilds only value-specialising importers and synthetic units;
 diamonds load once; a toolchain bump rebuilds every cache entry on first
 use; a corrupt cache entry is rebuilt; a corrupt prebuilt file is an error.
-Sema never reads `core`/`frontend` to decide; it decides on the interface
+Sema never reads `core` to decide; it decides on the interface
 format numbers alone, which is what lets an installed stdlib outlive patch
 releases.
 

@@ -61,8 +61,8 @@ does not parse still ends with `parsing failed with N error(s)`, which counts ev
 A warning is printed the same way and stops nothing. Most come from checking the program,
 and `--check-only` prints them too; the one for a slice's elements copied to the heap
 ([Evaluation order](02-basics.md#evaluation-order)) comes from compiling it: `run`, `build`,
-`--emit-pkm`, `--list-modules` and the `--emit-*` options but `--emit-ast` print it, and
-`--check-only` never does. An imported module prints it only when it is compiled from its
+`--emit-pkm`, `--list-modules` and the `--emit-*` options but `--emit-ast`
+print it, and `--check-only` never does. An imported module prints it only when it is compiled from its
 source, not when it is read from its cache entry or a prebuilt module file. No option turns
 a warning off.
 Each error shows its line with a caret under the place, and the lines above and below it. A
@@ -88,7 +88,6 @@ where they change nothing, as `-O<n>` and `--stats` are with `--check-only`.
 | `-o <file>` | the output file of `build`, of `--emit-pkm`, of `pkm extract`, and of the `--emit-*` options, which print to standard output without it. It goes in a directory that exists, and is not one: `build` checks its executable before it compiles anything |
 | `-O<n>` | optimization level, `0` to `3` (also `-O <n>` and `-O=<n>`); the default is `2`, and `-O0` compiles fastest and is easiest to debug |
 | `--backend=<name>` | the backend to compile with (see below) |
-| `--frontend=<name>` | the parser to read the source with; the built-in one, `recursive-descent`, is the default |
 | `--track-heap` | run with heap tracking and print the allocation statistics to standard error at exit ([Memory](16-memory.md)). It applies to `run`, and `build` rejects it: an executable `build` wrote tracks its heap when it runs with `PAYKAN_TRACK_HEAP` set |
 | `--check-only` | parse and type-check, then stop: no code is generated and nothing runs. It also accepts a module that has no `main`, which makes it handy for checking a library module on its own |
 | `--emit-pkm` | compile one module and write its `.pkm` module file to `-o <file>`, in a directory that exists, or next to the source, then stop. The module may have no `main`. Like `build`, it takes no program arguments, so `-o` may follow the file. The module is named by its path from the current directory (`geometry/shapes.pkn`, or `./geometry/shapes.pkn`, is `geometry::shapes`), or by its file name when the path is absolute or goes up (`../shapes.pkn` is `shapes`); each part of the name must be an identifier, not a keyword (no import could name `x::if`), or `--module-name` must name it |
@@ -100,7 +99,6 @@ where they change nothing, as `-O<n>` and `--stats` are with `--check-only`.
 | `--stats` | print what the compiler's passes over PIR did on standard error, once the last of them ran: the [transfers](16-memory.md#transfers-at-a-last-use) the moves at last use made and the retains and releases they removed, and the retains and releases the [reference-count elimination](16-memory.md#reference-counts-the-compiler-removes) removed, in the program and in the modules built from source in this run ([PIR](../pir.md#12-passes)) |
 | `--object=<files>` | link these object files or archives (comma-separated; repeatable): they define the program's `native fn`s ([Native functions](03-functions.md#native-functions)) |
 | `--error-limit=N` | print at most `N` errors, then a note that the limit was reached (default `20`; `0` prints every error); warnings and notes do not count |
-| `--trace-parser`, `--trace-scanner` | a frontend that has debugging traces prints them on standard error while it parses, and the command goes on as without them; the built-in frontend has none, so with it they change nothing |
 | `--` | ends `paykan`'s options: a file name starting with `-` can follow |
 
 ### Looking inside the compiler
@@ -121,9 +119,9 @@ error:
 | `--emit-source` | the selected backend's output, whatever its language (the mlir backend's is LLVM IR) |
 | `--emit-pir` | PIR, the backend-neutral intermediate representation ([PIR](../pir.md)), as the backend gets it: what `main` reaches |
 | `--list-modules` | the module file of each imported module whose compiled code the program links, one per line (the standard library's, a cache entry, a prebuilt module's): the files whose objects `--emit-c`'s C is linked with ([The C output](../c-backend.md)) |
-| `--emit-ast` | the parsed program in the AST interchange format ([AST format](../plugins/ast-format.md)) |
+| `--emit-ast` | the parsed program in the AST interchange format ([AST format](../ast-format.md)) |
 | `--dump-ast` | the parsed program as a readable tree |
-| `--dump-tokens` | the token stream, for frontends that support it; a lexical error is reported as a syntax error is, and the listing is printed whole, but `paykan` exits with status 1 |
+| `--dump-tokens` | the token stream; a lexical error is reported as a syntax error is, and the listing is printed whole, but `paykan` exits with status 1 |
 
 `--emit-pir` is a good way to see what the compiler does with your code, including the
 reference counting it inserts:
@@ -158,16 +156,15 @@ fn @"$::io::println<Str>"(%value.1: box) -> void {
 
 | Option | Effect |
 |--------|--------|
-| `--version`, `-v` | the version, the frontends and backends with their versions, the plugin directories and the standard library's |
+| `--version`, `-v` | the version, the backends with their versions, the plugin directories and the standard library's |
 | `--help`, `-h` | a summary of every option |
 | `--list-backends` | the available backends; the default is marked `(default)` |
-| `--list-frontends` | the available frontends |
 
 ### Plugins
 
 | Option | Effect |
 |--------|--------|
-| `--plugin=<file>` | load a frontend or backend plugin from a shared library (repeatable) |
+| `--plugin=<file>` | load a backend plugin from a shared library (repeatable) |
 | `--no-plugins` | do not search the plugin directories (files named with `--plugin` still load) |
 
 [Extending PaykanLang](../internals.md#extending-paykanlang) explains plugins.

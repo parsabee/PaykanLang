@@ -1,9 +1,9 @@
 # DefaultConfigure.cmake -- the DefaultConfigure ctest (#123).
 # Configures the source tree with no options but the enclosing build's LLVM
 # (what packagers run, with the LLVM they have; tests are off by default) in a
-# scratch build directory and checks that the defaults are the core: the
-# recursive-descent frontend and the mlir backend, with nothing downloaded or
-# built from third-party sources (no third-party/ or _deps/ directory).
+# scratch build directory and checks that the default is the core: the mlir
+# backend, with nothing downloaded or built from third-party sources (no
+# third-party/ or _deps/ directory).
 # Configure only: nothing is compiled.
 #
 #   cmake -DSOURCE_DIR=<src> -DBINARY_DIR=<scratch> -DGENERATOR=<gen>
@@ -37,14 +37,11 @@ set(failures "")
 if(NOT rc EQUAL 0)
     string(APPEND failures "  configure failed (${rc})\n")
 endif()
-foreach(expected
-        "Frontends: recursive-descent (default: recursive-descent)"
-        "Backends: mlir (default: mlir)")
-    string(FIND "${log}" "${expected}" at)
-    if(at EQUAL -1)
-        string(APPEND failures "  missing '${expected}'\n")
-    endif()
-endforeach()
+set(expected "Backends: mlir (default: mlir)")
+string(FIND "${log}" "${expected}" at)
+if(at EQUAL -1)
+    string(APPEND failures "  missing '${expected}'\n")
+endif()
 foreach(dir third-party _deps)
     if(EXISTS "${BINARY_DIR}/${dir}")
         string(APPEND failures "  ${dir}/ was created\n")
@@ -59,4 +56,4 @@ if(failures)
     message(FATAL_ERROR "DefaultConfigure: a plain configure is not the core build:\n"
                         "${failures}--- configure output ---\n${log}")
 endif()
-message(STATUS "DefaultConfigure: recursive-descent + mlir, nothing downloaded")
+message(STATUS "DefaultConfigure: mlir, nothing downloaded")

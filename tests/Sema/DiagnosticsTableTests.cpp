@@ -2250,7 +2250,7 @@ std::string diagnosticsOf(const Row &row) {
 
 // The design document is the repository's: a frontend plugin built against
 // an installation runs the rows above with no document to compare them to
-// (cmake/PaykanFrontendTests.cmake.in defines no PAYKAN_DESIGN_DOCS_DIR).
+// (an out-of-tree build defines no PAYKAN_DESIGN_DOCS_DIR).
 #ifdef PAYKAN_DESIGN_DOCS_DIR
 /// One row of the document's tables: its situation, and each message of
 /// its second cell (a text in backticks) with whether "warning: " stands

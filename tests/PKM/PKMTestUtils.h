@@ -42,7 +42,6 @@ inline Manifest sampleManifest() {
   m.Libraries.push_back({static_cast<uint8_t>(LibKind::Runtime),
                          "paykan_runtime", "0.2.0", kVersionNumber,
                          kLibRequiredAtLink});
-  m.Frontend = {"recursive-descent", "0.2.0", ""};
   m.Producer = {"paykan", "0.2.0-rc1"};
   m.PluginApi = kVersionNumber;
   m.OptPipeline = "";

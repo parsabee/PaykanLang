@@ -319,7 +319,7 @@ TEST(Tuple, DestructureDoesNotStealPlainAssignment) {
 // `_ = e;` is a discard statement, not a single-target destructuring: it
 // evaluates the value and drops it (docs/grammar.md, discardStmt).  Both
 // spellings build a plain expression statement whose span starts at the
-// `_` or the `let`, as docs/plugins/ast-format.md promises plugins.
+// `_` or the `let`, as docs/ast-format.md says.
 TEST(Tuple, DiscardIsNotASingleTargetDestructure) {
   auto dump = dumpAST(R"(
     fn main() -> int {

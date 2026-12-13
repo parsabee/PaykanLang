@@ -73,8 +73,8 @@ If you tapped the compiler's repository for an earlier release, point the tap at
 repository once: `brew tap --custom-remote parsabee/paykanlang https://github.com/parsabee/homebrew-paykanlang`.
 
 The release tarballs, the Debian package and the Homebrew formula (which installs the
-release tarballs) hold the same compiler: the default frontend and the `mlir` backend,
-with LLVM linked in statically, so nothing else needs installing.
+release tarballs) hold the same compiler: the `mlir` backend with LLVM linked in
+statically, so nothing else needs installing.
 
 ### From source
 
@@ -106,14 +106,13 @@ $ cmake --install build --prefix /usr/local
 
 ### Checking the installation
 
-`paykan --version` prints the version and lists the frontend and backends the compiler
-has, with the standard library it uses and the plugin directories it searches:
+`paykan --version` prints the version and lists the backends the compiler has, with the
+standard library it uses and the plugin directories it searches:
 
 ```text
 $ paykan --version
 PaykanLang <version>
 accepts plugins built with PaykanLang <version>
-frontend recursive-descent (built with PaykanLang <version>, compatible)
 backend mlir (built with PaykanLang <version>, compatible): MLIR <llvm-version>
 plugin API <version>
 standard library: <prefix>/lib/paykan/stdlib/<version>

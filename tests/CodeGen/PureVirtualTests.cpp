@@ -7,8 +7,7 @@
 // mixed subclasses and an `impl` method of the abstract class.  While a
 // class's `__init__` runs the object is one of that class, so the abstract
 // class's `__init__` reaches the slot's own target, the trap.  Each program
-// runs with every frontend, prints what it should and leaves zero live heap
-// blocks.
+// prints what it should and leaves zero live heap blocks.
 
 #include "CodeGenTestUtils.h"
 #include <gtest/gtest.h>
@@ -23,16 +22,14 @@ using namespace paykan::test;
 
 namespace {
 
-void expectRunsOnEveryFrontend(const char *label, const std::string &source,
-                               const std::string &expected) {
-  for (const std::string &fe : frontend::Registry::get().names()) {
-    LeakGuard g;
-    auto r = compileAndRunWithFrontend(source, fe);
-    ASSERT_TRUE(r.CompileOk) << label << " [" << fe << "]: " << r.StdErr;
-    EXPECT_EQ(r.ExitCode, 0) << label << " [" << fe << "]: " << r.StdErr;
-    EXPECT_EQ(r.StdOut, expected) << label << " [" << fe << "]";
-    g.expectNoLeaks((std::string(label) + " [" + fe + "]").c_str());
-  }
+void expectRuns(const char *label, const std::string &source,
+                const std::string &expected) {
+  LeakGuard g;
+  auto r = compileAndRun(source);
+  ASSERT_TRUE(r.CompileOk) << label << ": " << r.StdErr;
+  EXPECT_EQ(r.ExitCode, 0) << label << ": " << r.StdErr;
+  EXPECT_EQ(r.StdOut, expected) << label;
+  g.expectNoLeaks(label);
 }
 
 /// An abstract root with a field, an `__init__` and three pure methods; an
@@ -102,7 +99,7 @@ std::string withShapes(const std::string &rest) {
 } // namespace
 
 TEST(PureVirtual, CallsThroughAnAbstractTypedVariable) {
-  expectRunsOnEveryFrontend("Variable", withShapes(R"(
+  expectRuns("Variable", withShapes(R"(
 fn main() -> int {
   s: Shape = Square("a", 2.0);
   io::println(s.report());
@@ -113,13 +110,13 @@ fn main() -> int {
   return 0;
 }
 )"),
-                            "square a: 4 / 8\n"
-                            "rect b: 3 / 7\n"
-                            "0.25 square\n");
+             "square a: 4 / 8\n"
+             "rect b: 3 / 7\n"
+             "0.25 square\n");
 }
 
 TEST(PureVirtual, ArrayOfDifferentSubclasses) {
-  expectRunsOnEveryFrontend("Array", withShapes(R"(
+  expectRuns("Array", withShapes(R"(
 fn total(shapes: view Shape[]) -> float {
   sum = 0.0;
   i = 0;
@@ -140,14 +137,14 @@ fn main() -> int {
   return 0;
 }
 )"),
-                            "square a\nrect b\nsquare c\ntotal 11\n");
+             "square a\nrect b\nsquare c\ntotal 11\n");
 }
 
 // `report`, an `impl` method of the abstract class, and `label`, one of its
 // own virtual methods, call the pure ones through the vtable; so does a
 // static function of the abstract class.
 TEST(PureVirtual, ImplMethodOfTheAbstractClassCallsPureOnes) {
-  expectRunsOnEveryFrontend("Impl", R"(import ::io;
+  expectRuns("Impl", R"(import ::io;
 class Counter {
   n: int;
   fn step() -> int;
@@ -177,7 +174,7 @@ fn main() -> int {
   return 0;
 }
 )",
-                            "6 20\n");
+             "6 20\n");
 }
 
 // While a class's `__init__` runs, the object is one of that class, as in
@@ -185,7 +182,7 @@ fn main() -> int {
 // implementation, never a subclass's that would read a field the subclass
 // has not assigned yet; the constructed object is one of its own class.
 TEST(PureVirtual, EachInitSeesItsOwnClass) {
-  expectRunsOnEveryFrontend("Init", R"(import ::io;
+  expectRuns("Init", R"(import ::io;
 class Shape {
   tag: Str;
   view fn kind() -> Str { return "shape"; }
@@ -222,8 +219,8 @@ fn main() -> int {
   return 0;
 }
 )",
-                            "made as a shape, then a square; square\n"
-                            "made as a shape, then a square; tile of 1\n");
+             "made as a shape, then a square; square\n"
+             "made as a shape, then a square; tile of 1\n");
 }
 
 // An `__init__` gives `self` away neither strongly (a method borrows its
@@ -327,7 +324,7 @@ fn main() -> int { return 0; }
 // matched and unwrapped: every reference is released.  The Rect moves from
 // the field to the box and on to the tuple (`mem::replace`).
 TEST(PureVirtual, AbstractTypesHoldAndReleaseTheirObjects) {
-  expectRunsOnEveryFrontend("Types", withShapes(R"(
+  expectRuns("Types", withShapes(R"(
 import ::memory as mem;
 class Box<T> { item: T; }
 class Scene {
@@ -355,12 +352,12 @@ fn main() -> int {
   return 0;
 }
 )"),
-                            "square s: 9 / 12\nrect r, square t, other\n");
+             "square s: 9 / 12\nrect r, square t, other\n");
 }
 
 // A generic class implementing an abstract class's methods is concrete.
 TEST(PureVirtual, GenericSubclassImplementsThem) {
-  expectRunsOnEveryFrontend("Generic", R"(import ::io;
+  expectRuns("Generic", R"(import ::io;
 class Named { view fn name() -> Str; }
 class Tagged<T> extn Named {
   tag: T;
@@ -372,7 +369,7 @@ fn main() -> int {
   return 0;
 }
 )",
-                            "tag 1, tag two\n");
+             "tag 1, tag two\n");
 }
 
 // The trap: a pure virtual slot's target calls Paykan_panic_pure_virtual.

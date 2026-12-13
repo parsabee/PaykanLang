@@ -1212,12 +1212,7 @@ const Sema::ModuleInfo *Sema::loadModule(const std::string &canonical,
   // a bare one-line fallback.  Mirrors the wiring in src/Driver/main.cpp:
   // SourceLines lives in the driver and is filled by parseFile before the
   // parser runs, so handing its address over now is safe.
-  // The standard library is written in Paykan: a system module is parsed
-  // by the default frontend, whichever one the program's files use
-  // (`--frontend=ast-text` reads the program's AST, not the library's).
-  const bool system = canonical.starts_with(names::kQualSep);
-  const std::string moduleFrontend = system ? std::string() : FrontendName;
-  auto importDriverPtr = std::make_shared<parser::ParserDriver>(moduleFrontend);
+  auto importDriverPtr = std::make_shared<parser::ParserDriver>();
   // Diagnostics name the module's file by its path from the source root.
   DiagEngine importDiag(Diags.getOS());
   importDiag.shareErrorLimit(Diags); // one compilation's errors
@@ -1266,9 +1261,8 @@ const Sema::ModuleInfo *Sema::loadModule(const std::string &canonical,
   // Run Sema on the imported module, reusing the same engine.
   // On the heap: a chain of imports nests one of these per module, so the
   // native stack holds only the calls (kMaxImportDepth).
-  auto importSemaPtr =
-      std::make_unique<Sema>(importDriverPtr->getASTContext(), importDiag,
-                             ProjectRoot, moduleFrontend);
+  auto importSemaPtr = std::make_unique<Sema>(importDriverPtr->getASTContext(),
+                                              importDiag, ProjectRoot);
   Sema &importSema = *importSemaPtr;
   if (ImportStack)
     ImportStack->insert(canonical);

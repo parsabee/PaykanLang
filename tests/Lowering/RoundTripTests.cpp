@@ -66,7 +66,7 @@ bool lowerFile(const std::string &path, pir::Program &program,
   // Each file is its own program, as in a separate driver run: Sema's
   // process-wide module cache must not carry modules over.
   sema::Sema::ModuleCache.clear();
-  parser::ParserDriver driver(test::testFrontend());
+  parser::ParserDriver driver;
   std::ostringstream diagOS;
   sema::DiagEngine diag(diagOS);
   diag.setSourceInfo(path, &driver.getSourceLines());
@@ -79,7 +79,7 @@ bool lowerFile(const std::string &path, pir::Program &program,
   if (!hasMain)
     return false;
   std::string root = std::filesystem::path(path).parent_path().string();
-  sema::Sema sema(driver.getASTContext(), diag, root, driver.getFrontendName());
+  sema::Sema sema(driver.getASTContext(), diag, root);
   auto ctx = sema.run(driver.getRoot());
   if (!ctx)
     return false;

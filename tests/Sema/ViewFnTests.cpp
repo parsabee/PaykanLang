@@ -26,15 +26,14 @@ std::string writeModule(const std::filesystem::path &dir,
 
 /// Sema over the file @p path, importing from its directory.
 SemaResult semaCheckPath(const std::string &path) {
-  paykan::parser::ParserDriver drv(testFrontend());
+  paykan::parser::ParserDriver drv;
   if (drv.parseFile(path) != 0)
     return {false, "parse error", 1};
   std::ostringstream os;
   paykan::sema::DiagEngine diag(os);
   diag.setSourceInfo(drv.getCurrentFile(), &drv.getSourceLines());
   paykan::sema::Sema sema(drv.getASTContext(), diag,
-                          std::filesystem::path(path).parent_path().string(),
-                          drv.getFrontendName());
+                          std::filesystem::path(path).parent_path().string());
   auto ctx = sema.run(drv.getRoot());
   return {ctx.Ok, os.str(), ctx.ErrorCount};
 }

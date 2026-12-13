@@ -92,10 +92,6 @@ struct Manifest {
     uint32_t Flags = 0;
     bool operator==(const Lib &) const = default;
   };
-  struct FrontendInfo {
-    std::string Name, Version, Plugin;
-    bool operator==(const FrontendInfo &) const = default;
-  };
   struct ProducerInfo {
     std::string Tool, Version;
     bool operator==(const ProducerInfo &) const = default;
@@ -113,7 +109,6 @@ struct Manifest {
   std::optional<SourceInfo> Source;
   std::vector<Lib> Libraries;
   // Informational; a default value is not written.
-  FrontendInfo Frontend;
   ProducerInfo Producer;
   uint32_t PluginApi = 0;
   std::string OptPipeline;

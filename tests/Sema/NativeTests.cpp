@@ -424,8 +424,7 @@ TEST(Native, ASymbolThatIsNoCIdentifierIsRejected) {
   std::ostringstream os;
   paykan::sema::DiagEngine diag(os);
   diag.setSourceInfo(driver->getCurrentFile(), &driver->getSourceLines());
-  paykan::sema::Sema sema(driver->getASTContext(), diag, "",
-                          driver->getFrontendName());
+  paykan::sema::Sema sema(driver->getASTContext(), diag, "");
   EXPECT_FALSE(sema.run(driver->getRoot()).Ok);
   EXPECT_NE(os.str().find("the C symbol 'a b' of native function 'f' is not "
                           "a C identifier"),

@@ -5,8 +5,8 @@
 // `PaykanString_new`, `Paykan_println` or `Paykan_panic_div_by_zero` is an
 // ordinary program function, with a different signature or the runtime's
 // own, and the program's runtime calls still reach the runtime.  Each program
-// runs with every frontend on the backend under test, and must print the
-// expected output and leave zero live heap blocks.  (The runtime's
+// runs on the backend under test, and must print the expected output and
+// leave zero live heap blocks.  (The runtime's
 // division-by-zero panic next to a user `Paykan_panic_div_by_zero` is
 // checked in DriverTests.cpp, as a panic aborts the process.)
 
@@ -18,16 +18,14 @@ using namespace paykan::test;
 
 namespace {
 
-void expectRunsOnEveryFrontend(const char *label, const std::string &source,
-                               const std::string &expected) {
-  for (const std::string &fe : frontend::Registry::get().names()) {
-    LeakGuard g;
-    auto r = compileAndRunWithFrontend(source, fe);
-    ASSERT_TRUE(r.CompileOk) << label << " [" << fe << "]: " << r.StdErr;
-    EXPECT_EQ(r.ExitCode, 0) << label << " [" << fe << "]: " << r.StdErr;
-    EXPECT_EQ(r.StdOut, expected) << label << " [" << fe << "]";
-    g.expectNoLeaks((std::string(label) + " [" + fe + "]").c_str());
-  }
+void expectRuns(const char *label, const std::string &source,
+                const std::string &expected) {
+  LeakGuard g;
+  auto r = compileAndRun(source);
+  ASSERT_TRUE(r.CompileOk) << label << ": " << r.StdErr;
+  EXPECT_EQ(r.ExitCode, 0) << label << ": " << r.StdErr;
+  EXPECT_EQ(r.StdOut, expected) << label;
+  g.expectNoLeaks(label);
 }
 
 } // namespace
@@ -35,7 +33,7 @@ void expectRunsOnEveryFrontend(const char *label, const std::string &source,
 // Signatures unlike the runtime's: these used to be an ICE (an assertion in
 // the lowering, or a PIR verification failure).
 TEST(RuntimeName, UserFunctionsWithOtherSignatures) {
-  expectRunsOnEveryFrontend("OtherSignatures", R"(import ::io;
+  expectRuns("OtherSignatures", R"(import ::io;
     fn PaykanString_new(x: int) -> int { return x + 1; }
     fn Paykan_println(a: int, b: int) -> int { return a * b; }
     fn Paykan_panic_div_by_zero(x: int) -> Str { return "user " + Str(x); }
@@ -51,15 +49,14 @@ TEST(RuntimeName, UserFunctionsWithOtherSignatures) {
       return 0;
     }
   )",
-                            "hi\nab\n3\n42\nuser 5\n9\n");
+             "hi\nab\n3\n42\nuser 5\n9\n");
 }
 
 // The runtime's own signatures (or as close as Paykan types spell them):
 // these used to be a silent miscompile (the user function ran in place of
 // the runtime's) or a crash.
 TEST(RuntimeName, UserFunctionsWithTheRuntimeSignatures) {
-  expectRunsOnEveryFrontend(
-      "SameSignatures", R"(import ::io;
+  expectRuns("SameSignatures", R"(import ::io;
     fn Paykan_panic_div_by_zero() { io::println("user div"); }
     fn Paykan_panic_int_to_char(n: int) { io::println("user char " + Str(n)); }
     fn Paykan_println(s: Str) { io::print("[" + s + "]\n"); }
@@ -83,5 +80,5 @@ TEST(RuntimeName, UserFunctionsWithTheRuntimeSignatures) {
       return 0;
     }
   )",
-      "user div\nuser char 300\n5\nA\n[x]\ns1\nNone\nTrue\n4\n");
+             "user div\nuser char 300\n5\nA\n[x]\ns1\nNone\nTrue\n4\n");
 }

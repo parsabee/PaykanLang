@@ -1,32 +1,27 @@
 // Copyright (c) 2026 Parsa Bagheri
 // SPDX-License-Identifier: Apache-2.0
-// Parses one source file with a registered frontend.
+// Parses one source file.
 
 #pragma once
 
 #include "AST.h"
 #include "ASTContext.h"
 #include "DiagEngine.h"
-#include "paykan/Frontend.h"
 
+#include <iosfwd>
 #include <memory>
 #include <string>
-#include <string_view>
 #include <vector>
 
 namespace paykan::parser {
 
 /// The facade through which the driver, Sema (for imports) and the tests
 /// parse a file.  It owns the AST arena, reads the file, wires the
-/// diagnostics, and hands the text to the selected frontend plugin
-/// (paykan/Frontend.h).
+/// diagnostics, and hands the text to the frontend
+/// (paykan/frontends/RecursiveDescent.h).
 class ParserDriver {
 public:
-  /// @p frontendName selects a registered frontend; "" means the build's
-  /// default (frontend::defaultFrontend()).  An unknown name is reported when
-  /// parseFile() is called.
-  explicit ParserDriver(std::string_view frontendName = "",
-                        frontend::Options opts = {});
+  ParserDriver();
   ~ParserDriver();
 
   // Non-copyable, non-movable (owns the AST arena).
@@ -55,13 +50,10 @@ public:
   /// Must be called before parseFile(); nullptr falls back to stderr.
   void setDiagEngine(sema::DiagEngine *diag);
 
-  /// The name of the frontend this driver parses with.
-  const std::string &getFrontendName() const;
-
   /// Write the token stream of @p filename to @p os (--dump-tokens).  Returns
-  /// 0 on success, non-zero when the file cannot be read, the frontend has
-  /// no token dump or the source has a lexical error (each reported through
-  /// the diagnostics like parseFile, and counted in getErrorCount).
+  /// 0 on success, non-zero when the file cannot be read or the source has a
+  /// lexical error (each reported through the diagnostics like parseFile, and
+  /// counted in getErrorCount).
   int dumpTokens(const std::string &filename, std::ostream &os);
 
 private:

@@ -15,7 +15,7 @@ namespace {
 /// it parses.
 std::string parseErrors(const std::string &source) {
   auto path = writeTempFile(source);
-  paykan::parser::ParserDriver driver(testFrontend());
+  paykan::parser::ParserDriver driver;
   std::ostringstream os;
   paykan::sema::DiagEngine diag(os);
   driver.setDiagEngine(&diag);
@@ -77,8 +77,6 @@ TEST(ParamMode, KeywordsOnlyMarkAParameterType) {
     auto [ok, _] = parse(src);
     EXPECT_FALSE(ok) << src;
   }
-  if (testFrontend() != "recursive-descent")
-    return; // the wording of a syntax error is the frontend's
   EXPECT_NE(parseErrors(cases[0]).find(
                 "error: unexpected 'inout'; expected an expression ('inout' "
                 "only marks the type of a parameter or a local: 'fn f(x: "
@@ -110,8 +108,6 @@ TEST(ParamMode, ModeBeforeTheNameShowsTheFix) {
                       "\nfn main() -> int { return 0; }";
     auto [ok, _] = parse(src);
     EXPECT_FALSE(ok) << src;
-    if (testFrontend() != "recursive-descent")
-      continue;
     std::string errs = parseErrors(src);
     EXPECT_NE(errs.find("goes after the colon, before the type: " +
                         std::string(c[1])),
@@ -162,8 +158,6 @@ TEST(LocalBorrow, Errors) {
         "\n  return 0;\n}";
     auto [ok, _] = parse(src);
     EXPECT_FALSE(ok) << src;
-    if (testFrontend() != "recursive-descent")
-      continue;
     std::string errs = parseErrors(src);
     EXPECT_NE(errs.find(c[1]), std::string::npos) << src << "\n" << errs;
   }
@@ -197,8 +191,6 @@ TEST(ViewFn, MarksAMethod) {
     auto [bad, _] = parse(src);
     EXPECT_FALSE(bad) << src;
   }
-  if (testFrontend() != "recursive-descent")
-    return;
   EXPECT_NE(parseErrors("fn main() -> int { return view; }")
                 .find("('view' only marks the type of a parameter or a local: "
                       "'fn f(x: view int)', 'y: view = x;'; or a method that "
@@ -232,8 +224,6 @@ TEST(MatchArm, Modes) {
         "MatchArm binding='b'\n"})
     EXPECT_NE(dump.find(arm), std::string::npos) << arm << "\n" << dump;
 
-  if (testFrontend() != "recursive-descent")
-    return;
   const char *const cases[][2] = {
       {"view d: Dog { }", "'view' goes after the colon, before the type: "
                           "write 'd: view Dog'"},

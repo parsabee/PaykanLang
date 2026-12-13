@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The AST interchange format's writer (paykan/ast/Interchange.h,
-// docs/plugins/ast-format.md).  One list per node, each child list on a line
+// docs/ast-format.md).  One list per node, each child list on a line
 // of its own, indented two spaces per level; atoms stay on their node's line.
 
 #include "Names.h"
@@ -99,7 +99,7 @@ private:
 
   /// False (with the error) once the output would nest deeper than read()
   /// accepts: such a tree has no interchange form.  It bounds the recursion
-  /// here too (the recursive-descent frontend builds an `int?[]...` or a
+  /// here too (the parser builds an `int?[]...` or a
   /// `(int, (int, ...))` of any depth, for one).
   bool enter() {
     if (Depth < kMaxDepth)
@@ -410,7 +410,7 @@ private:
     } else {
       // EnumType, StructType, SliceType and PoisonType exist only after
       // Sema (a struct is named in a parsed AST: a `named-type`).
-      fail("a type no frontend produces (the AST was already checked)");
+      fail("a type the parser never produces (the AST was already checked)");
       none();
     }
   }

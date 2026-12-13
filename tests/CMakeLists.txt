@@ -58,14 +58,7 @@ target_link_libraries(parser_tests
             paykan_compile_options
 )
 paykan_link_plugins(parser_tests)
-# The parser tests run once per enabled frontend; TestUtils.h reads
-# PAYKAN_TEST_FRONTEND to pick the one under test (and compares every
-# parse against the other enabled frontends).
-foreach(fe IN LISTS PAYKAN_FRONTENDS)
-    add_test(NAME ParserTests.${fe} COMMAND parser_tests)
-    set_tests_properties(ParserTests.${fe} PROPERTIES
-        ENVIRONMENT "PAYKAN_TEST_FRONTEND=${fe}")
-endforeach()
+add_test(NAME ParserTests COMMAND parser_tests)
 endif()
 
 # --- Sema tests (sema) -------------------------------------------------------
@@ -131,11 +124,7 @@ target_link_libraries(sema_tests
             paykan_compile_options
 )
 paykan_link_plugins(sema_tests)
-foreach(fe IN LISTS PAYKAN_FRONTENDS)
-    add_test(NAME SemaTests.${fe} COMMAND sema_tests)
-    set_tests_properties(SemaTests.${fe} PROPERTIES
-        ENVIRONMENT "PAYKAN_TEST_FRONTEND=${fe}")
-endforeach()
+add_test(NAME SemaTests COMMAND sema_tests)
 endif()
 
 # The backends that run programs, each of which the codegen, driver and
@@ -409,10 +398,6 @@ function(paykan_test_plugin name subdir)
     paykan_test_plugin_from(test_plugin.c ${name} ${subdir} ${ARGN})
     set(PAYKAN_TEST_PLUGIN_TARGETS ${PAYKAN_TEST_PLUGIN_TARGETS} PARENT_SCOPE)
 endfunction()
-function(paykan_test_frontend name subdir)
-    paykan_test_plugin_from(test_frontend.c ${name} ${subdir} ${ARGN})
-    set(PAYKAN_TEST_PLUGIN_TARGETS ${PAYKAN_TEST_PLUGIN_TARGETS} PARENT_SCOPE)
-endfunction()
 function(paykan_test_plugin_from source name subdir)
     set(target paykan_test_plugin_${name})
     add_library(${target} MODULE Plugin/modules/${source})
@@ -450,14 +435,7 @@ paykan_test_plugin(none none [=[TP_NAME="test-none"]=] TP_NUM_BACKENDS=0)
 paykan_test_plugin(tiny tiny [=[TP_NAME="test-tiny"]=] TP_PLUGIN_SIZE=4)
 paykan_test_plugin(short short [=[TP_NAME="test-short"]=] TP_PLUGIN_SIZE=16)
 paykan_test_plugin(bshort bshort [=[TP_NAME="test-bshort"]=] TP_BACKEND_SIZE=8)
-paykan_test_plugin(early early [=[TP_NAME="test-early"]=]
-    "TP_PLUGIN_SIZE=offsetof(PaykanPlugin, num_frontends)")
 paykan_test_plugin(future future [=[TP_NAME="test-future"]=] TP_FUTURE)
-paykan_test_frontend(fe fe)
-paykan_test_frontend(fe_old fe_old [=[TP_NAME="test-fe-old"]=] [=[TP_BUILD_VERSION="0.0.9"]=])
-paykan_test_frontend(fe_nofree fe_nofree [=[TP_NAME="test-fe-nofree"]=] TP_NO_FREE)
-paykan_test_frontend(fe_noparse fe_noparse [=[TP_NAME="test-fe-noparse"]=] TP_NO_PARSE)
-paykan_test_frontend(fe_clash fe_clash [=[TP_NAME="recursive-descent"]=])
 paykan_test_plugin(dup_a dup [=[TP_NAME="dup"]=])
 paykan_test_plugin(dup_b dup [=[TP_NAME="dup"]=])
 paykan_test_plugin(dup_old dupold [=[TP_NAME="dup"]=] [=[TP_BUILD_VERSION="0.0.9"]=])
@@ -730,11 +708,8 @@ if(PAYKAN_TEST_SUITE_c_strict)
     endif()
 endif()
 
-# --- Frontend tests: lexer, recovery and fuzz smoke of the recursive-descent --
-# --- frontend; and the differential check of every enabled frontend over -----
-# --- the samples corpus (an out-of-tree frontend runs the fuzz smoke and -----
-# --- differential tests, and the parser and Sema suites, through ------------
-# --- paykan_add_frontend_tests: cmake/PaykanTestSupport.cmake) (frontend) ----
+# --- Frontend tests: the lexer, parser recovery, the diagnostic snippets -----
+# --- and the fuzz smoke test. (frontend) -------------------------------------
 paykan_test_suite(frontend PAYKAN_TEST_SUITE_frontend)
 if(PAYKAN_TEST_SUITE_frontend)
 add_executable(frontend_tests
@@ -743,7 +718,6 @@ add_executable(frontend_tests
     Frontend/SnippetTests.cpp
     Frontend/ArticleTests.cpp
     Frontend/FuzzSmokeTests.cpp
-    Frontend/DifferentialTests.cpp
 )
 target_compile_definitions(frontend_tests
     PRIVATE PAYKAN_SAMPLES_DIR="${CMAKE_SOURCE_DIR}/samples"
@@ -849,37 +823,8 @@ if(PAYKAN_TEST_SUITE_out_of_tree AND NOT PAYKAN_SANITIZER_FLAGS
                 -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
                 ${PAYKAN_OOT_ARGS}
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/OutOfTree/PluginCompat.cmake)
-endif()
-
-# --- The exported frontend test support: install this tree, build the -------
-# --- parser, Sema and frontend suites against it with ------------------------
-# --- paykan_add_frontend_tests() for the installation's recursive-descent ---
-# --- frontend and run them (tests/OutOfTree/FrontendTests.cmake), as an -----
-# --- out-of-tree frontend does. Skipped for instrumented builds, like -------
-# --- PrintPIROutOfTree.
-paykan_test_suite(out-of-tree PAYKAN_TEST_SUITE_out_of_tree)
-if(PAYKAN_TEST_SUITE_out_of_tree AND PAYKAN_INSTALL_TEST_SUPPORT
-   AND NOT PAYKAN_SANITIZER_FLAGS AND NOT PAYKAN_COVERAGE_FLAGS)
-    # The installation's mlir backend links LLVM and MLIR: this build's.
-    set(PAYKAN_OOT_FE_ARGS -DLLVM_DIR=${LLVM_DIR})
-    if(googletest_SOURCE_DIR)
-        list(APPEND PAYKAN_OOT_FE_ARGS -DGTEST_SOURCE_DIR=${googletest_SOURCE_DIR})
-    elseif(GTest_DIR)
-        list(APPEND PAYKAN_OOT_FE_ARGS -DGTest_DIR=${GTest_DIR})
-    endif()
-    add_test(NAME FrontendTestsOutOfTree
-        COMMAND ${CMAKE_COMMAND}
-                -DPAYKAN_BUILD_DIR=${CMAKE_BINARY_DIR}
-                -DPAYKAN_SOURCE_DIR=${CMAKE_SOURCE_DIR}
-                -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/frontend-tests-out-of-tree
-                -DGENERATOR=${CMAKE_GENERATOR}
-                -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}
-                -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
-                ${PAYKAN_OOT_FE_ARGS}
-                -P ${CMAKE_CURRENT_SOURCE_DIR}/OutOfTree/FrontendTests.cmake)
-    # They all install this build tree (and write its install_manifest.txt).
-    set_tests_properties(PrintPIROutOfTree PluginCompatOutOfTree
-                         FrontendTestsOutOfTree PROPERTIES
+    # They both install this build tree (and write its install_manifest.txt).
+    set_tests_properties(PrintPIROutOfTree PluginCompatOutOfTree PROPERTIES
         RESOURCE_LOCK paykan_install)
 endif()
 

@@ -137,27 +137,25 @@ defaults:
     values: { title: Plugins overview, parent: Implementation and plugins, nav_order: 3 }
   - scope: { path: writing-a-backend.md }
     values: { title: Writing a backend, parent: Implementation and plugins, nav_order: 4 }
-  - scope: { path: writing-a-frontend-plugin.md }
-    values: { title: Writing a frontend plugin, parent: Implementation and plugins, nav_order: 5 }
   - scope: { path: plugins/plugin-api.md }
-    values: { title: The plugin API, parent: Implementation and plugins, nav_order: 6 }
-  - scope: { path: plugins/ast-format.md }
-    values: { title: AST interchange format, parent: Implementation and plugins, nav_order: 7 }
+    values: { title: The plugin API, parent: Implementation and plugins, nav_order: 5 }
+  - scope: { path: ast-format.md }
+    values: { title: AST interchange format, parent: Implementation and plugins, nav_order: 6 }
   - scope: { path: plugins/pir-for-backends.md }
-    values: { title: PIR for backend plugins, parent: Implementation and plugins, nav_order: 8 }
+    values: { title: PIR for backend plugins, parent: Implementation and plugins, nav_order: 7 }
   - scope: { path: design/pkm.md }
-    values: { title: "Design: the .pkm module file", parent: Implementation and plugins, nav_order: 9 }
+    values: { title: "Design: the .pkm module file", parent: Implementation and plugins, nav_order: 8 }
   - scope: { path: design/function-types.md }
-    values: { title: "Design: function types", parent: Implementation and plugins, nav_order: 10 }
+    values: { title: "Design: function types", parent: Implementation and plugins, nav_order: 9 }
   - scope: { path: design/visibility.md }
-    values: { title: "Design: private members", parent: Implementation and plugins, nav_order: 11 }
+    values: { title: "Design: private members", parent: Implementation and plugins, nav_order: 10 }
   - scope: { path: design/sized-types.md }
-    values: { title: "Design: sized primitive types", parent: Implementation and plugins, nav_order: 12 }
+    values: { title: "Design: sized primitive types", parent: Implementation and plugins, nav_order: 11 }
   - scope: { path: design/weak-references.md }
-    values: { title: "Design: weak references", parent: Implementation and plugins, nav_order: 13 }
+    values: { title: "Design: weak references", parent: Implementation and plugins, nav_order: 12 }
   - scope: { path: design/mlir-backend.md }
-    values: { title: "Design: the MLIR backend", parent: Implementation and plugins, nav_order: 14 }
+    values: { title: "Design: the MLIR backend", parent: Implementation and plugins, nav_order: 13 }
   - scope: { path: design/bitwise.md }
-    values: { title: "Design: bitwise operators", parent: Implementation and plugins, nav_order: 15 }
+    values: { title: "Design: bitwise operators", parent: Implementation and plugins, nav_order: 14 }
   - scope: { path: design/concurrency.md }
-    values: { title: "Design: concurrency and ownership", parent: Implementation and plugins, nav_order: 16 }
+    values: { title: "Design: concurrency and ownership", parent: Implementation and plugins, nav_order: 15 }

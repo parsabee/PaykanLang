@@ -28,8 +28,7 @@ constexpr Flag kFlags[] = {
     {"check-only", &Options::CheckOnly,
      "Run parsing and semantic analysis only (no codegen)"},
     {"dump-ast", &Options::DumpAST, "Print the AST in tree form"},
-    {"dump-tokens", &Options::DumpTokens,
-     "Print the token stream (frontends that support it)"},
+    {"dump-tokens", &Options::DumpTokens, "Print the token stream"},
     {"emit-ast", &Options::EmitAST,
      "Print the parsed AST in the AST interchange format and exit"},
     {"emit-source", &Options::EmitSource,
@@ -39,8 +38,6 @@ constexpr Flag kFlags[] = {
     {"emit-pkm", &Options::EmitPkm,
      "Write the module's .pkm file (-o <file>, or next to the input) and "
      "exit"},
-    {"list-frontends", &Options::ListFrontends,
-     "List the available frontends and exit"},
     {"list-backends", &Options::ListBackends,
      "List the available backends and exit"},
     {"list-modules", &Options::ListModules,
@@ -59,10 +56,6 @@ constexpr Flag kFlags[] = {
     {"track-heap", &Options::TrackHeap,
      "Run with heap tracking and dump statistics (incl. leaks) at exit; "
      "a built program tracks its heap under PAYKAN_TRACK_HEAP"},
-    {"trace-parser", &Options::TraceParsing,
-     "Enable the frontend's parser debug traces, if it has them"},
-    {"trace-scanner", &Options::TraceScanning,
-     "Enable the frontend's scanner debug traces, if it has them"},
 };
 
 /// The PIR passes the driver runs (docs/pir.md §12), which --pir-skip may
@@ -104,7 +97,7 @@ constexpr std::string_view kMLIRStages[] = {"pir", "scf", "llvm", "emitc"};
 
 /// `--<key>=<value>` or `--<key> <value>`.  Returns true when @p name is this
 /// option; @p value is then set, or @p error on a missing value, which names
-/// the option as it was @p spelled (`-o`, `--frontend`).
+/// the option as it was @p spelled (`-o`, `--backend`).
 bool valueOption(std::string_view name, std::string_view spelled,
                  const char *key, int &i, int argc, const char *const *argv,
                  std::string &value, std::string &error) {
@@ -178,7 +171,7 @@ ParseResult parseCommandLine(int argc, const char *const *argv) {
 
   for (int i = 1; i < argc; ++i) {
     std::string_view arg = argv[i];
-    // The option as given, for its messages (`-o`, `--frontend`).
+    // The option as given, for its messages (`-o`, `--backend`).
     std::string_view spelled = arg.substr(0, arg.find('='));
 
     // For `run`, everything after the source file belongs to the program.
@@ -331,9 +324,7 @@ ParseResult parseCommandLine(int argc, const char *const *argv) {
       o.ModulePath.push_back(std::move(dir));
       continue;
     }
-    if (valueOption(name, spelled, "frontend", i, argc, argv, o.Frontend,
-                    r.Error) ||
-        valueOption(name, spelled, "backend", i, argc, argv, o.Backend,
+    if (valueOption(name, spelled, "backend", i, argc, argv, o.Backend,
                     r.Error) ||
         valueOption(name, spelled, "section", i, argc, argv, o.PkmSection,
                     r.Error) ||
@@ -491,8 +482,7 @@ ParseResult parseCommandLine(int argc, const char *const *argv) {
       return r;
     }
   }
-  bool infoOnly =
-      o.ShowHelp || o.ShowVersion || o.ListFrontends || o.ListBackends;
+  bool infoOnly = o.ShowHelp || o.ShowVersion || o.ListBackends;
   if (!infoOnly && o.InputFilename.empty())
     r.Error = o.Cmd == Command::Pkm
                   ? (sawVerb ? "no module file specified"
@@ -541,8 +531,6 @@ void printUsage(std::ostream &os, const char *argv0) {
         "the shared\n"
      << "                      lowering; llvm: the LLVM dialect; emitc: "
         "EmitC, the C)\n"
-     << "  --frontend=<name> - Parse with the named frontend "
-        "(--list-frontends)\n"
      << "  --backend=<name>  - Generate code with the named backend "
         "(--list-backends)\n"
      << "  --plugin=<file>   - Load a plugin library (repeatable; see "

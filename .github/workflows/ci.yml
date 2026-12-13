@@ -16,9 +16,9 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# Every job builds the default configuration: the recursive-descent frontend
-# and the mlir backend, the only in-tree one (#123), whose LLVM 22 with MLIR
-# the configure downloads once into build/third-party (cached per job kind).
+# Every job builds the default configuration: the mlir backend, the only
+# in-tree one (#123), whose LLVM 22 with MLIR the configure downloads once
+# into build/third-party (cached per job kind).
 #
 # A pull request builds and runs only the test suites its changes can affect
 # (scripts/affected_tests.py, the "changes" job); a push builds them all.
@@ -376,10 +376,9 @@ jobs:
   # ---------------------------------------------------------------------------
   # The packager's build and the installed paykan (#77, #123, #141): a plain
   # configure (tests are off by default) downloads nothing but LLVM, not even
-  # GoogleTest, and builds the core: the recursive-descent frontend and the
-  # mlir backend.  Installed, its paykan runs and builds programs, and the
-  # example backend and frontend plugins build against the installed package
-  # alone and load into it.
+  # GoogleTest, and builds the core: the parser and the mlir backend.
+  # Installed, its paykan runs and builds programs, and the example backend
+  # plugin builds against the installed package alone and loads into it.
   # ---------------------------------------------------------------------------
   install-linux:
     name: Install | Linux x86-64
@@ -428,11 +427,11 @@ jobs:
           test "$(cat backends.log)" = "$(grep '^mlir (default)' backends.log)"
 
       # Plugins load into the INSTALLED paykan with no rebuild (#141): the
-      # example backend and frontend are built against the installation
-      # alone, then loaded with --plugin, from $PAYKAN_PLUGIN_PATH and from
-      # the installation's plugin directory, with PaykanLang's build tree
-      # deleted and its source tree moved away.
-      - name: Load the example plugins into the installed paykan
+      # example backend is built against the installation alone, then loaded
+      # with --plugin, from $PAYKAN_PLUGIN_PATH and from the installation's
+      # plugin directory, with PaykanLang's build tree deleted and its source
+      # tree moved away.
+      - name: Load the example plugin into the installed paykan
         run: |
           set -euo pipefail
           prefix="$RUNNER_TEMP/paykan-prefix"
@@ -440,12 +439,10 @@ jobs:
           cmake --install build --prefix "$prefix"
           mkdir -p "$ex"
           cp -R src/Backends/PrintPIR "$ex/print-pir"
-          cp -R src/Frontends/ASTText "$ex/ast-text-frontend"
           cp samples/codegen/01_literals.pkn "$ex/hello.pkn"
-          for p in print-pir ast-text-frontend; do
-            cmake -S "$ex/$p" -B "$ex/build-$p" -G Ninja -DCMAKE_PREFIX_PATH="$prefix"
-            cmake --build "$ex/build-$p"
-          done
+          cmake -S "$ex/print-pir" -B "$ex/build-print-pir" -G Ninja \
+            -DCMAKE_PREFIX_PATH="$prefix"
+          cmake --build "$ex/build-print-pir"
           rm -rf build
           src="$GITHUB_WORKSPACE"
           cd "$RUNNER_TEMP"
@@ -462,18 +459,12 @@ jobs:
           # 2. $PAYKAN_PLUGIN_PATH
           PAYKAN_PLUGIN_PATH="$ex/build-print-pir" "$paykan" --backend=print-pir \
             --emit-source "$ex/hello.pkn" | diff driver.pir -
-          # 3. installed into the plugin directory, the plugin builds gone
-          for p in print-pir ast-text-frontend; do
-            cmake --install "$ex/build-$p"
-            rm -rf "$ex/build-$p"
-          done
+          # 3. installed into the plugin directory, the plugin build gone
+          cmake --install "$ex/build-print-pir"
+          rm -rf "$ex/build-print-pir"
           ls "$prefix"/lib/paykan/plugins/*/
           "$paykan" --version
           "$paykan" --backend=print-pir --emit-source "$ex/hello.pkn" | diff driver.pir -
-          # A program given as an AST, through the frontend plugin.
-          mkdir -p "$ex/ast"
-          "$paykan" --emit-ast "$ex/hello.pkn" > "$ex/ast/hello.pkn"
-          "$paykan" --frontend=ast-text --emit-pir "$ex/ast/hello.pkn" | diff driver.pir -
           if "$paykan" --no-plugins --list-backends | grep print-pir; then
             echo "error: --no-plugins still loads the installed plugins"
             exit 1

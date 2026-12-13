@@ -19,7 +19,7 @@ namespace {
 /// it parses.
 std::string parseErrors(const std::string &source) {
   auto path = writeTempFile(source);
-  paykan::parser::ParserDriver driver(testFrontend());
+  paykan::parser::ParserDriver driver;
   std::ostringstream os;
   paykan::sema::DiagEngine diag(os);
   driver.setDiagEngine(&diag);
@@ -34,8 +34,6 @@ std::string parseErrors(const std::string &source) {
 void expectRejected(const std::string &source, const char *message) {
   auto [ok, _] = parse(source);
   EXPECT_FALSE(ok) << source;
-  if (testFrontend() != "recursive-descent")
-    return; // the wording of a syntax error is the frontend's
   std::string errs = parseErrors(source);
   EXPECT_NE(errs.find(message), std::string::npos) << source << "\n" << errs;
 }

@@ -103,7 +103,7 @@ public:
   // Whether every construct the diagnostics are about has a location of its
   // own, as the built-in frontend's AST does (the default).  A frontend
   // plugin's AST may carry coarse locations or none
-  // (docs/plugins/ast-format.md), where two constructs share one: the
+  // (docs/ast-format.md), where two constructs share one: the
   // double-report guard is then off, since the same error about each is no
   // repeat.
   void setExactLocations(bool exact) { ExactLocations = exact; }

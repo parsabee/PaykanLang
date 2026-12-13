@@ -1,6 +1,6 @@
-# Install rules and the `find_package(Paykan)` package, so that a backend or
-# frontend can be written out of tree against the installed interfaces and
-# linked into a custom `paykan` build (docs/writing-a-backend.md).
+# Install rules and the `find_package(Paykan)` package, so that a backend can
+# be written out of tree against the installed interfaces and linked into a
+# custom `paykan` build (docs/writing-a-backend.md).
 #
 # Installed layout (relative to the prefix):
 #   bin/paykan                        the driver with the built-in plugins
@@ -13,12 +13,11 @@
 #   lib/cmake/Paykan/                 PaykanConfig.cmake + exported targets
 #   include/paykan/Runtime.h          the runtime ABI (C)
 #   include/paykan/compiler/          the compiler's headers (AST.h, Sema.h,
-#                                     paykan/Frontend.h, paykan/Backend.h, ...)
+#                                     paykan/Backend.h, ...)
 #
 # Exported targets are namespaced Paykan:: and lose their paykan_ prefix:
 # Paykan::plugin, Paykan::backend, Paykan::pir, Paykan::frontend,
-# Paykan::driver, ... plus every built plugin (Paykan::frontend_recursive_descent,
-# Paykan::backend_mlir, ...).
+# Paykan::driver, ... plus every built plugin (Paykan::backend_mlir, ...).
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
@@ -34,6 +33,7 @@ set(PAYKAN_EXPORT_TARGETS
     paykan_ast
     paykan_ast_interchange
     paykan_diag
+    paykan_frontend_recursive_descent
     paykan_frontend
     paykan_ast_printer
     paykan_pkm

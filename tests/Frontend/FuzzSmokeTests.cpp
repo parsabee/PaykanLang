@@ -1,10 +1,12 @@
 // Copyright (c) 2026 Parsa Bagheri
 // SPDX-License-Identifier: Apache-2.0
 // Parser fuzz smoke test: random and mutated inputs must never crash, hang or
-// leak any enabled frontend (the ASan/LSan CI job checks the leaks).
-// Deterministic (fixed seeds) so a failure reproduces.
+// leak (the ASan/LSan CI job checks the leaks).  Deterministic (fixed seeds)
+// so a failure reproduces.
 
-#include "paykan/Frontend.h"
+#include "ASTContext.h"
+#include "DiagEngine.h"
+#include "paykan/frontends/RecursiveDescent.h"
 
 #include <gtest/gtest.h>
 
@@ -36,20 +38,15 @@ public:
   size_t below(size_t n) { return n ? static_cast<size_t>(next() % n) : 0; }
 };
 
-/// Parse once with every enabled frontend, discarding diagnostics.  A
-/// frontend may fail, but must report why.
+/// Parse once, discarding diagnostics.  The parse may fail, but must report
+/// why.
 void parseQuietly(const std::string &src) {
-  for (const std::string &name : paykan::frontend::Registry::get().names()) {
-    auto fe = paykan::frontend::Registry::get().create(name);
-    ASSERT_NE(fe, nullptr) << name;
-    paykan::ast::ASTContext ctx;
-    std::ostringstream os;
-    paykan::sema::DiagEngine diag(os);
-    auto out = fe->parse("fuzz.pkn", src, ctx, diag, {});
-    if (!out.Root) {
-      EXPECT_GT(out.ErrorCount, 0u) << name;
-    }
-  }
+  paykan::ast::ASTContext ctx;
+  std::ostringstream os;
+  paykan::sema::DiagEngine diag(os);
+  auto out = paykan::frontend::recursive_descent::parseSource(ctx, src, &diag);
+  if (!out.Root)
+    EXPECT_GT(out.ErrorCount, 0u);
 }
 
 std::vector<std::string> loadCorpus() {

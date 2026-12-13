@@ -9,8 +9,7 @@ and translates it one instruction at a time.
 
 Backends are plugins, of two kinds:
 
-- **Loadable plugins** (sections 1 to 3; frontends work the same way,
-  [`writing-a-frontend-plugin.md`](writing-a-frontend-plugin.md)): a shared
+- **Loadable plugins** (sections 1 to 3): a shared
   library with the C interface of
   [`include/paykan/plugin_api.h`](../include/paykan/plugin_api.h),
   written in any language that can export a C function, and loaded at run
@@ -296,8 +295,7 @@ PaykanLang version the plugin was built with (`PAYKAN_PLUGIN_BUILD_VERSION`
 from the installed headers it is compiled against; see
 [Plugin compatibility](#7-plugin-compatibility)). Nothing references
 that object, so the plugin library must be linked **whole** into the driver;
-the CMake helpers below do that. Frontends register the same way with
-`PAYKAN_REGISTER_FRONTEND` ([`include/paykan/Frontend.h`](../include/paykan/Frontend.h)).
+the CMake helpers below do that.
 
 ### In tree
 
@@ -349,16 +347,16 @@ one LLVM's release archives install beside it, or `-DMLIR_DIR=...`):
 cmake -B build -DCMAKE_PREFIX_PATH=/opt/paykan -DLLVM_DIR=<llvm>/lib/cmake/llvm
 ```
 
-A plain configure of Paykan builds the recursive-descent frontend and the
-mlir backend, and downloads LLVM 22 (MLIR included) into
+A plain configure of Paykan builds the mlir backend, and downloads LLVM 22
+(MLIR included) into
 `<paykan-build>/third-party/llvm` unless `LLVM_DIR` names one, so `<llvm>`
 above is that directory or the LLVM you passed.
 
 `find_package(Paykan)` provides the imported targets `Paykan::backend`,
 `Paykan::pir`, `Paykan::frontend`, `Paykan::sema`, `Paykan::ast`,
 `Paykan::runtime`, `Paykan::driver` and one target per installed plugin
-(`Paykan::backend_mlir`, `Paykan::frontend_recursive_descent`, ...), the variables
-`PAYKAN_BACKENDS` / `PAYKAN_FRONTENDS` / `PAYKAN_PLUGINS`, the installed
+(`Paykan::backend_mlir`, ...), the variables
+`PAYKAN_BACKENDS` / `PAYKAN_PLUGINS`, the installed
 runtime's location `PAYKAN_RUNTIME_LIBRARY` / `PAYKAN_RUNTIME_INCLUDE_DIR`,
 the installation's version `PAYKAN_TOOLCHAIN_VERSION` and the plugin build
 versions it accepts `PAYKAN_PLUGIN_COMPATIBLE_VERSIONS`,
@@ -371,7 +369,7 @@ path of every imported target.
 
 ## 5. Testing without the frontend
 
-PIR has a text form, so backend tests need neither a frontend nor the
+PIR has a text form, so backend tests need neither the parser nor the
 lowering:
 
 ```cpp
@@ -443,7 +441,7 @@ PaykanLang version it was **built with**, and each release carries an explicit
   `plugin_api.h`'s own version unless the build defines it
   (`paykan_add_backend_plugin` defines it as `BUILT_WITH`, or the
   installation's version). A built-in or static C++ plugin's
-  `PAYKAN_REGISTER_BACKEND` / `PAYKAN_REGISTER_FRONTEND` pass the
+  `PAYKAN_REGISTER_BACKEND` passes the
   `PAYKAN_PLUGIN_BUILD_VERSION` of the installed `paykan/PluginCompat.h`
   (`include/paykan/compiler/paykan/` under the prefix) to the registry along
   with the name and the factory.
@@ -487,9 +485,9 @@ PaykanLang version it was **built with**, and each release carries an explicit
   include it in bug reports. The built-in plugins go through the same check
   and are always compatible: they are built with the release's own version,
   which is always the first entry of its list.
-- **At configure time.** `paykan_add_backend_plugin()` /
-  `paykan_add_frontend_plugin()` fail with a `FATAL_ERROR` when the installed
-  Paykan does not accept the version the plugin is built with:
+- **At configure time.** `paykan_add_backend_plugin()` fails with a
+  `FATAL_ERROR` when the installed Paykan does not accept the version the
+  plugin is built with:
 
   ```text
   Paykan backend plugin 'paykan_backend_mine' is incompatible: built with
@@ -511,8 +509,7 @@ PaykanLang version it was **built with**, and each release carries an explicit
 list starts with `${PAYKAN_VERSION}`, so a version bump needs no change to it.
 Add an older version after it only if plugins built with that version still
 work with this release: the PIR text, the runtime ABI (`Runtime.h`), and for
-static C++ plugins `Frontend.h`, `Backend.h`, `Registry.h` and the AST and
-`ASTContext` a frontend sees, are unchanged since, or changed only
-compatibly (a loadable plugin of another release fails the plugin API check
-anyway). Drop it when any of them changes incompatibly. The CHANGELOG entry of each release states which plugin build
+static C++ plugins `Backend.h` and `Registry.h`, are unchanged since, or
+changed only compatibly (a loadable plugin of another release fails the
+plugin API check anyway). Drop it when any of them changes incompatibly. The CHANGELOG entry of each release states which plugin build
 versions it accepts.
