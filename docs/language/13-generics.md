@@ -955,10 +955,10 @@ d = gen::Box<int>(1);     // the same class as c's
   `gen::Box<float>` is an error when `Box<float>` is one in `lib::gen`, even
   for a method the importer never calls. `impl Hashable for Box<T>` makes
   every instantiation `Hashable`. A block of the module's own trait gives an
-  importer's instantiation its methods, not the trait: an importer cannot
-  name another module's traits yet
+  importer's instantiation that trait as well as its methods, and the
+  importer may name the trait itself
   ([#147](https://github.com/parsabee/PaykanLang/issues/147),
-  [Traits](06-traits.md#not-supported-yet)).
+  [Traits](06-traits.md#traits-across-modules)).
 - A type's [generic methods](#generic-methods) and generic `static fn`s go
   with it too, those of a class or struct that is not generic included: an
   importer calls `lib::Point`'s `p.scaled<int>(...)` and

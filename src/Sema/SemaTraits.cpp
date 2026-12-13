@@ -1064,7 +1064,14 @@ std::string Sema::traitRefName(const TraitRef &tr) {
 }
 
 bool Sema::sameTraitRef(const TraitRef &a, const TraitRef &b) {
-  bool same = a.Trait == b.Trait && a.Args.size() == b.Args.size();
+  // One trait is one declaration.  Another module's is registered under
+  // every qualifier that reaches it, its hidden one included (injectModule),
+  // so one trait has a TraitInfo per name: a conformance recorded through
+  // one name satisfies a bound resolved through another.
+  const bool sameTrait =
+      a.Trait == b.Trait ||
+      (a.Trait && b.Trait && a.Trait->Decl && a.Trait->Decl == b.Trait->Decl);
+  bool same = sameTrait && a.Args.size() == b.Args.size();
   for (size_t i = 0; same && i < a.Args.size(); ++i)
     same = typesEqual(a.Args[i], b.Args[i]);
   return same;
@@ -1788,20 +1795,24 @@ bool Sema::checkForeignBounds(const ast::Decl *tmpl, const std::string &name,
                               const ast::TypeParamBounds &bounds,
                               ast::SourceLocation loc) {
   // A bound of another module's template that is not a built-in trait is
-  // that module's own trait (a module names no other module's traits):
-  // never resolved here, where a trait of that name is this module's own
-  // and another trait (#147).  Reported now: it waits for nothing.
+  // that module's own trait (a module names no other module's traits).  It
+  // travels with the templates and is registered under the module's hidden
+  // qualifier (injectTemplates), which is how the bound spells it, so it
+  // resolves here to the trait the module declared and the instantiation is
+  // checked against it like any other.  What does not resolve is reported
+  // now: it waits for nothing.
   const ModuleTemplates *from = foreignOrigin(tmpl);
   if (!from)
     return true;
   bool ok = true;
   for (size_t i = 0; i < bounds.size() && i < params.size(); ++i)
-    for (ast::Type *b : bounds[i])
-      if (!namesBuiltinTrait(b)) {
-        reportForeignTraitBound(name, *params[i], traitAnnotationName(b),
-                                from->Module, loc);
-        ok = false;
-      }
+    for (ast::Type *b : bounds[i]) {
+      if (namesBuiltinTrait(b) || Traits.count(traitAnnotationName(b)))
+        continue;
+      reportForeignTraitBound(name, *params[i], traitAnnotationName(b),
+                              from->Module, loc);
+      ok = false;
+    }
   return ok;
 }
 
@@ -2011,11 +2022,34 @@ bool Sema::checkBounds(const ast::Decl *tmpl, const std::string &name,
         }
         error(loc, unmetBoundError(typeName(args[i]), traitRefName(*tr), name,
                                    *params[i], why));
+        noteSameNamedTrait(*tr, args[i]);
         ok = false;
       }
     }
   }
   return ok;
+}
+
+void Sema::noteSameNamedTrait(const TraitRef &tr, ast::Type *arg) {
+  if (!tr.Trait || !tr.Trait->Decl || tr.Trait->IsBuiltin)
+    return;
+  // A trait this module declares under the same name is another trait, and
+  // implementing it satisfies no bound of the one the template names.  Said
+  // only when the argument does implement it: otherwise the bound is unmet
+  // for the plain reason the error gives.
+  auto own = Traits.find(tr.Trait->Decl->getName());
+  if (own == Traits.end() || own->second.Decl == tr.Trait->Decl ||
+      own->second.IsBuiltin || !own->second.Decl)
+    return;
+  if (!traitImplOwner(arg, TraitRef{&own->second, tr.Args}))
+    return;
+  const std::string file = Diags.getSourceName();
+  const std::vector<std::string> *lines = Diags.getSourceLines();
+  Diags.setSourceInfo(OwnSourceName, OwnSourceLines);
+  Diags.note(own->second.Decl->getLocation(),
+             "'" + typeName(arg) + "' implements this module's trait '" +
+                 own->second.Decl->getName() + "', which is a different trait");
+  Diags.setSourceInfo(file, lines);
 }
 
 std::string Sema::unmetBoundError(const std::string &arg,

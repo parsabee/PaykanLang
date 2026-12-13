@@ -267,6 +267,10 @@ public:
   StructDecl *cloneTemplate(StructDecl *sd);
   ImplDecl *cloneTemplate(ImplDecl *im);
   EnumDecl *cloneTemplate(EnumDecl *ed);
+  /// A trait with its requirements: the names its requirements' annotations
+  /// spell are renamed like a body's, its own name is not (an importer
+  /// qualifies it, injectTemplates).
+  TraitDecl *cloneTemplate(TraitDecl *td);
   /// The type parameters' bounds of a template, cloned.
   TypeParamBounds cloneBounds(const TypeParamBounds &bounds);
   /// A declaration's `is` list, cloned.

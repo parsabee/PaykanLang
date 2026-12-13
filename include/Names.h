@@ -173,6 +173,16 @@ inline bool isImplBuiltinTrait(std::string_view n) {
   return n == kTraitHashable || n == kTraitCloneable || n == kTraitRaisable ||
          n == kImplCrosses || n == kImplNotSendable;
 }
+/// Every trait the compiler declares itself, which a module's own `trait`
+/// cannot take the name of and a module interface never carries as a TRAIT
+/// record (docs/design/pkm.md §3.5): the ones an `impl ... for` block gives
+/// above, and those a type's structure or its `Obj` root decides.
+inline bool isBuiltinTrait(std::string_view n) {
+  return isImplBuiltinTrait(n) || n == kTraitShowable ||
+         n == kTraitShowableWas || n == kTraitValueType ||
+         n == kTraitCopyable || n == kTraitSendable ||
+         n == kTraitDeinitializable;
+}
 inline constexpr const char *kSelfType = "Self"; ///< The implementing type
 inline constexpr const char *kMethodLength = "len";
 inline constexpr const char *kMethodConcat = "concat";

@@ -943,14 +943,12 @@ declares one; it cannot be implemented`. As a bound, `T is Deinitializable` take
 | Trait as a type | A trait is used where a type is expected (`variable 'n' names trait 'Named', which is not a type (use a type parameter bounded by it: '<T is Named>')`); in a method or `static fn` of a generic type's `impl` block, and in a lambda in one, the advice names a parameter the method can declare, one neither the block nor the method has (`'<U is Named>'` in `impl Box<T>`); in a type argument of an `impl` block's trait, `impl Conv<Named> for Box<T>`, in a method of an `impl ... for` block and in a block's `__init__` and `__deinit__`, without the advice: a block has no type parameters of its own, and bounds its type's by built-in traits only, the methods of an `impl ... for` block have none of their own, an `__init__` takes its type's and a `__deinit__` takes nothing |
 | Trait as a superclass | `class C extn T` for a trait `T`: `superclass 'T' of class 'C' is a trait, not a class: a class implements a trait with 'impl T for C { ... }'` |
 
-## Not Supported Yet
+## Traits Across Modules
 
-Traits of another module. An importer cannot name one, in a bound, an `is` list or an `impl ... for`,
-and a type's conformance to one is not in the module interface. A template of that module
-bounded by one, directly or through a template it uses (an unbounded `fn wrap<T>` calling
-`greet<T is Named>`, or a method of a generic class that does), cannot be instantiated from
-the importer ([#147](https://github.com/parsabee/PaykanLang/issues/147)). The error is
-reported where the importer asks for the instantiation, with a note at the use:
+An importer names another module's trait wherever a trait goes — a bound, an `is` list, an
+`impl ... for` block — and a type's conformance to one is part of the module's interface, so
+a template of that module bounded by one is instantiated like any other
+([#147](https://github.com/parsabee/PaykanLang/issues/147)):
 
 ```pkn
 // file: lib.pkn
@@ -968,8 +966,51 @@ import ::io;
 
 import lib;
 
+class Cat is lib::Named { view fn name() -> Str { return "Tom"; } }
+
+fn twice<T is lib::Named>(x: view T) -> Str { return x.name() + x.name(); }
+
 fn main() -> int {
   io::println(lib::wrap(1));
+  io::println(lib::greet(Cat()));
+  io::println(twice<lib::Dog>(lib::Dog()));
+  return 0;
+}
+```
+
+Output:
+
+```
+hello, Rex
+hello, Tom
+RexRex
+```
+
+The trait travels with the module (`docs/design/pkm.md` §4), and a bound of the module spells
+it by the module, so it is that trait and no other. A trait the importer declares under the
+same name is a **different trait**: implementing it satisfies no bound of the module's, and
+the note says which one the type does implement.
+
+```pkn
+// file: lib.pkn
+trait Named { view fn name() -> Str; }
+
+class Dog is Named { view fn name() -> Str { return "Rex"; } }
+
+fn greet<T is Named>(x: view T) -> Str { return "hello, " + x.name(); }
+```
+
+```pkn
+import ::io;
+
+import lib;
+
+trait Named { view fn name() -> Str; }
+
+class Cat is Named { view fn name() -> Str { return "Tom"; } }
+
+fn main() -> int {
+  io::println(lib::greet(Cat()));
   return 0;
 }
 ```
@@ -977,22 +1018,22 @@ fn main() -> int {
 Error:
 
 ```
-main.pkn:6:15: error: 'lib::wrap<int>' cannot be instantiated here: it uses 'lib::greet', which requires 'T' to implement trait 'Named' of module 'lib', and another module's traits are not supported yet (#147)
-lib.pkn:8:34: note: 'lib::greet' is used here
+main.pkn:10:15: error: 'Cat' does not implement trait 'Named', which 'lib::greet' requires of 'T'
+main.pkn:5:1: note: 'Cat' implements this module's trait 'Named', which is a different trait
 ```
 
-Calling `lib::greet` itself is reported at the call: `'lib::greet' requires 'T' to
-implement trait 'Named' of module 'lib', ...`. A use two templates deep or more (a generic
-function of `lib` calling one that calls `greet`, or a template of a third module calling
-`lib::wrap`) is reported at the importer's request, as above, with a note at each request
-between it and the use. A trait the importer declares under the same name is another
-trait, and never satisfies such a bound, of a function, a class, a struct or an enum. An
-`impl Named for Box<T>` block of the module gives an importer's `lib::Box<Str>` its
-methods, not the trait.
+A trait whose name starts with an underscore is [private to its
+module](15-modules.md#private-to-the-module), as any other declaration is: `lib::_Hidden` is
+`'lib::_Hidden' is private to module 'lib'`.
 
-Also not supported yet: `impl ... for` a built-in type, an enum or a class of another
-module, default methods, `static fn` requirements and requirements with type parameters
-of their own.
+## Not Supported Yet
+
+`impl ... for` a built-in type, an enum, or a class of another module
+([#526](https://github.com/parsabee/PaykanLang/issues/526)), default methods, `static fn`
+requirements, requirements with type parameters of their own, and a conditional `impl`
+block bounded by anything but a built-in trait
+([#478](https://github.com/parsabee/PaykanLang/issues/478)): `impl Box<T is Named>` is `the
+bounds of an 'impl' block name built-in traits ('Cloneable', 'Copyable', ...), not 'Named'`.
 
 There are no trait objects, by design: a trait is a bound on a type parameter, never a
 type of its own, and a class hierarchy is what dispatches at run time (see

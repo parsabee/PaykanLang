@@ -5260,11 +5260,12 @@ TEST(Pkm, ConformancesAcrossModules) {
     fs::rename(p.Dir / "keys.away", p.Dir / "lib" / "keys.pkn");
   }
 
-  // keys' interface records the conformances of its types, its private
-  // struct's, those of the instantiations it made and of the types it
-  // describes again (`err::Status`'s Raisable), not a user trait's;
-  // mid's records those of the types it describes again, and none of its
-  // subclass of CK; m2's those of the instantiations it made.
+  // keys' interface records its own traits and the conformances of its
+  // types, its private struct's, those of the instantiations it made and of
+  // the types it describes again (`err::Status`'s Raisable), a trait of its
+  // own included, which it names by its hidden qualifier; mid's records
+  // those of the types it describes again, and none of its subclass of CK;
+  // m2's those of the instantiations it made.
   auto keys = p.paykan(kPaykan, "pkm dump --section=iface pk/lib/keys.pkm");
   ASSERT_EQ(keys.exitCode, 0) << keys.out;
   EXPECT_TRUE(contains(keys.out, "  impl Raisable for $::error::Status\n"
@@ -5275,7 +5276,11 @@ TEST(Pkm, ConformancesAcrossModules) {
   EXPECT_TRUE(contains(keys.out, "  impl Hashable for GBox<int>\n"
                                  "  impl Hashable for Keyed<int>\n"))
       << keys.out;
-  EXPECT_FALSE(contains(keys.out, "Named")) << keys.out;
+  EXPECT_TRUE(contains(keys.out, "  trait $lib::keys::Named\n"
+                                 "    requires name() -> Str flags 0x2\n"))
+      << keys.out;
+  EXPECT_TRUE(contains(keys.out, "  impl $lib::keys::Named for GBox<int>\n"))
+      << keys.out;
   auto mid = p.paykan(kPaykan, "pkm dump --section=iface pk/lib/mid.pkm");
   ASSERT_EQ(mid.exitCode, 0) << mid.out;
   EXPECT_TRUE(contains(mid.out, "  struct $lib::keys::Key [imported from "
@@ -5294,9 +5299,10 @@ TEST(Pkm, ConformancesAcrossModules) {
   EXPECT_TRUE(contains(m2.out, "  impl Hashable for Keyed<$lib::keys::Key>\n"))
       << m2.out;
 
-  // keys' templates carry every `impl` block of its generic types, `impl
-  // Trait for` blocks too: GBox's plain, Hashable and Named blocks, and
-  // Keyed's Hashable block.
+  // keys' templates carry its traits and every `impl` block of its generic
+  // types, `impl Trait for` blocks too: GBox's plain, Hashable and Named
+  // blocks, and Keyed's Hashable block.  A block's trait of the module's own
+  // is spelled by the hidden qualifier, as a bound naming it is.
   auto tmpl = p.paykan(kPaykan, "pkm dump --section=tmpl pk/lib/keys.pkm");
   ASSERT_EQ(tmpl.exitCode, 0) << tmpl.out;
   EXPECT_TRUE(contains(tmpl.out, "  impls 4\n    class 0\n    class 0\n"
@@ -5311,7 +5317,9 @@ TEST(Pkm, ConformancesAcrossModules) {
   };
   EXPECT_EQ(count("(for\n"), 3u) << tmpl.out;
   EXPECT_EQ(count(" \"Hashable\"))\n"), 2u) << tmpl.out;
-  EXPECT_EQ(count(" \"Named\"))\n"), 1u) << tmpl.out;
+  EXPECT_EQ(count(" \"$lib::keys::Named\"))\n"), 1u) << tmpl.out;
+  EXPECT_TRUE(contains(tmpl.out, "    (trait @21:1-21:39 \"Named\"\n"))
+      << tmpl.out;
 }
 
 // The conformances are part of the interface: adding or removing one makes
@@ -5410,8 +5418,9 @@ TEST(Pkm, AForgedConformanceIsRejected) {
   };
   // (A record names the module's type by its module: `$keys::Key`.)
   const char *notBuiltin = "has a bad IFACE section: DECLS: 'impl Named for "
-                           "keys::Key': 'Named' is not a built-in trait an "
-                           "'impl' block implements";
+                           "keys::Key': 'Named' is neither a built-in trait "
+                           "an 'impl' block implements nor a trait of this "
+                           "interface";
 
   // The cache entry, then the one rebuilt in its place.
   ASSERT_EQ(paykan("main.pkn").exitCode, 5);
@@ -5722,12 +5731,13 @@ void expectOnEveryPath(const EveryPathProject &p) {
 
 } // namespace
 
-// A template of another module bounded by that module's own trait is
-// reported at the importer's request (#147), and a bound checked once the
-// `impl` blocks are known in the template's file, whether the module comes
-// from its source, the cache, or a prebuilt file, on run, build and
-// --emit-c alike; the module's function that is not generic runs on each.
-TEST(Pkm, AForeignTraitBoundIsReportedOnEveryPath) {
+// A bound checked once the `impl` blocks are known in the template's file
+// is reported there, whether the module comes from its source, the cache,
+// or a prebuilt file, on run, build and --emit-c alike; the module's
+// function that is not generic runs on each.  A template bounded by the
+// module's own trait is instantiated on every path (#147, #469): the trait
+// travels with the templates, so `pets::wrap` compiles and runs.
+TEST(Pkm, ADeferredBoundIsReportedOnEveryPath) {
   REQUIRE_BACKEND();
   EveryPathProject p;
   p.Dir = fs::temp_directory_path() /
@@ -5769,12 +5779,7 @@ class Holder<T> {
        "lib/pets.pkn:10:3: error: '_F' does not implement trait 'Hashable', "
        "which 'lib::pets::Set' requires of 'K'\n"
        "main.pkn:3:11: note: in instantiation of 'Holder<int>' requested "
-       "here\n"
-       "main.pkn:4:32: error: 'lib::pets::wrap<int>' cannot be instantiated "
-       "here: it uses 'lib::pets::greet', which requires 'T' to implement "
-       "trait 'Named' of module 'lib::pets', and another module's traits are "
-       "not supported yet (#147)\n"
-       "lib/pets.pkn:5:34: note: 'lib::pets::greet' is used here\n"}};
+       "here\n"}};
   p.Ok = "ok.pkn";
   p.OkOutput = "hello, Rex hello, Rex\n";
   expectOnEveryPath(p);
@@ -5785,8 +5790,8 @@ class Holder<T> {
 // module comes from its source, the cache or a prebuilt file, and an
 // importer's instantiation checks them as the module would check its own:
 // an `impl Hashable for` block's body, a block of the module's own trait,
-// whose methods it gets but not the trait, and an `impl Showable for` block of
-// a class.  An importer's subclass of the module's Hashable class is
+// whose methods and trait both it gets (#147), and an `impl Showable for`
+// block of a class.  An importer's subclass of the module's Hashable class is
 // Hashable through it, and cannot repeat the conformance.
 TEST(Pkm, TraitBlocksAndSubclassesOnEveryPath) {
   REQUIRE_BACKEND();
@@ -7269,6 +7274,96 @@ TEST(Pkm, TraitListsReachAnImporter) {
       << prebuilt.out;
   EXPECT_TRUE(contains(prebuilt.out, expected)) << prebuilt.out;
   bad = paykan("--check-only --module-path=lib bad.pkn");
+  EXPECT_NE(bad.exitCode, 0);
+  EXPECT_TRUE(contains(bad.out, claim)) << bad.out;
+  fs::remove_all(dir);
+}
+
+// A module's generic trait (`trait Conv<Q>`), from its source, the cache and
+// a prebuilt file: the importer implements it for a class of its own, bounds
+// its own template by it, and the module's bounded template takes either
+// type.  The module's own conformance names the trait with its type
+// arguments (`$lib::g::Conv<int>`), which the TRAIT record that declares it
+// does not carry.
+TEST(Pkm, AGenericTraitReachesAnImporter) {
+  REQUIRE_BACKEND();
+  const fs::path dir = fs::temp_directory_path() /
+                       ("pkm_generic_trait_" + std::to_string(getpid()));
+  fs::remove_all(dir);
+  writeFile(dir / "lib" / "g.pkn",
+            "trait Conv<Q> {\n"
+            "  view fn to(x: Q) -> int;\n}\n"
+            "class Dog { n: int; }\n"
+            "impl Dog { fn __init__(n: int) { self.n = n; } }\n"
+            "impl Conv<int> for Dog {\n"
+            "  view fn to(x: int) -> int => x + self.n;\n}\n"
+            "fn pick<T is Conv<int>>(v: view T) -> int { return v.to(1); }\n");
+  writeFile(
+      dir / "main.pkn",
+      "import ::io;\nimport lib::g;\n"
+      "class Robot { k: int; }\n"
+      "impl Robot { fn __init__(k: int) { self.k = k; } }\n"
+      "impl g::Conv<int> for Robot {\n"
+      "  view fn to(x: int) -> int => x * self.k;\n}\n"
+      "fn twice<T is g::Conv<int>>(v: view T) -> int {\n"
+      "  return v.to(2) + v.to(2);\n}\n"
+      "fn main() -> int {\n"
+      "  let d = g::Dog(5);\n"
+      "  let r = Robot(3);\n"
+      "  let s = Robot(4);\n"
+      "  io::println(Str(g::pick(d)) + \" \" + Str(g::pick(r)) + \" \" +\n"
+      "              Str(twice(s)));\n"
+      "  return 0;\n}\n");
+  writeFile(dir / "bad.pkn",
+            "import lib::g;\n"
+            "class Rock { n: int; }\n"
+            "impl Rock { fn __init__(n: int) { self.n = n; } }\n"
+            "fn main() -> int {\n"
+            "  let r = Rock(1);\n"
+            "  return g::pick(r);\n}\n");
+  auto paykan = [&](const std::string &args) {
+    return run("cd " + dir.string() + " && " + paykanCmd() + " " + args);
+  };
+  // 1 + 5, 1 * 3, 2 * 4 twice.
+  const std::string expected = "6 3 16\n";
+  const std::string claim =
+      "bad.pkn:6:10: error: 'Rock' does not implement trait 'Conv<int>', "
+      "which 'g::pick' requires of 'T'";
+  auto source = paykan("--verbose main.pkn");
+  ASSERT_EQ(source.exitCode, 0) << source.out;
+  EXPECT_TRUE(builtFromSource(source.out, "lib::g")) << source.out;
+  EXPECT_TRUE(contains(source.out, expected)) << source.out;
+  auto bad = paykan("--check-only bad.pkn");
+  EXPECT_NE(bad.exitCode, 0);
+  EXPECT_TRUE(contains(bad.out, claim)) << bad.out;
+  auto cached = paykan("--verbose main.pkn");
+  ASSERT_EQ(cached.exitCode, 0) << cached.out;
+  EXPECT_TRUE(contains(cached.out,
+                       "module lib::g: cache .paykan_cache/lib/g.pkm usable"))
+      << cached.out;
+  EXPECT_TRUE(contains(cached.out, expected)) << cached.out;
+  // Prebuilt, the source gone: the conformance and the trait come from the
+  // file's own records.
+  fs::create_directories(dir / "pk" / "lib");
+  auto made =
+      paykan("--emit-pkm --module-name=lib::g -o pk/lib/g.pkm lib/g.pkn");
+  ASSERT_EQ(made.exitCode, 0) << made.out;
+  auto dump = paykan("pkm dump pk/lib/g.pkm --section=iface");
+  ASSERT_EQ(dump.exitCode, 0) << dump.out;
+  EXPECT_TRUE(contains(dump.out, "  trait $lib::g::Conv\n"
+                                 "    requires to(#2) -> int flags 0x2\n"))
+      << dump.out;
+  EXPECT_TRUE(contains(dump.out, "impl $lib::g::Conv<int> for $lib::g::Dog"))
+      << dump.out;
+  fs::remove(dir / "lib" / "g.pkn");
+  fs::remove_all(dir / ".paykan_cache");
+  auto prebuilt = paykan("--verbose --module-path=pk main.pkn");
+  ASSERT_EQ(prebuilt.exitCode, 0) << prebuilt.out;
+  EXPECT_TRUE(
+      contains(prebuilt.out, "module lib::g: prebuilt pk/lib/g.pkm usable"))
+      << prebuilt.out;
+  EXPECT_TRUE(contains(prebuilt.out, expected)) << prebuilt.out;
+  bad = paykan("--check-only --module-path=pk bad.pkn");
   EXPECT_NE(bad.exitCode, 0);
   EXPECT_TRUE(contains(bad.out, claim)) << bad.out;
   fs::remove_all(dir);

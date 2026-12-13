@@ -2136,6 +2136,20 @@ public:
       bool operator==(const ImplInfo &) const = default;
     };
     std::vector<ImplInfo> ExportedImpls;
+    /// The traits the module declares, each with the methods it requires
+    /// (pkm TRAIT, docs/design/pkm.md §3.5).  An importer names them
+    /// (`m::Greet` in an `is` list, a bound or an `impl ... for`) and so can
+    /// instantiate a template of the module bounded by one.  A built-in
+    /// trait is never listed: every module has those.  Nor is a trait the
+    /// module merely reached through its own imports, which it does not
+    /// re-export (docs/language/15-modules.md, "Non-Transitivity").  Sorted
+    /// by name.
+    struct TraitInfo {
+      std::string Name;
+      std::vector<ClassInfo::MethodInfo> Methods;
+      bool operator==(const TraitInfo &) const = default;
+    };
+    std::vector<TraitInfo> ExportedTraits;
     /// The module's generic classes and functions; null when it has none.
     std::shared_ptr<const ModuleTemplates> Templates;
     bool operator==(const ModuleInfo &) const = default;
@@ -2152,6 +2166,13 @@ public:
     std::vector<ast::FuncDecl *> Functions;
     std::vector<ast::StructDecl *> Structs;
     std::vector<ast::EnumDecl *> Enums;
+    /// The module's own traits, whole: a requirement's annotations are not
+    /// resolved where the trait is declared (what `Self` and a type
+    /// parameter mean is each implementation's, checkRequirement), so an
+    /// importer resolves them itself and needs the declaration as written,
+    /// with the names in it spelled by the hidden qualifier like a body's.
+    /// The IFACE TRAIT records say which traits these are (pkm::TraitRec).
+    std::vector<ast::TraitDecl *> Traits;
     /// The `impl` blocks of each of Classes and Structs, `impl Trait for`
     /// blocks too: a built-in trait's gives an importer's instantiation the
     /// trait, a block of the module's own trait only its methods (#147,
@@ -4016,6 +4037,11 @@ private:
   /// The error for @p arg, given for @p param of template @p tmpl, which
   /// does not implement @p trait, a bound of it, for the reason @p why
   /// ("" for none) (checkBounds).
+  /// A note for an unmet bound of another module's trait @p tr: that this
+  /// module declares a trait of the same name, which @p arg implements and
+  /// which is a different trait.  Nothing when it does not, or when the
+  /// trait is this module's own or built in.
+  void noteSameNamedTrait(const TraitRef &tr, ast::Type *arg);
   static std::string unmetBoundError(const std::string &arg,
                                      const std::string &trait,
                                      const std::string &tmpl,

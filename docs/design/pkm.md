@@ -462,10 +462,13 @@ by the release (§11): nothing is bumped.
 An `IMPL` record (tag 4), a type's conformance to a trait, is written in a
 prototype form, `Str for; Str trait`: `for` is a type the blob describes
 with a `CLASS` or `STRUCT` record, spelled as that record names it (`Key`,
-`GBox<int>`), and `trait` a built-in trait an `impl ... for` block
+`GBox<int>`), and `trait` either a built-in trait an `impl ... for` block
 implements, which is only `Hashable` (`names::isImplBuiltinTrait`: every
 class has `Showable` through `Obj`, and `ValueType` follows from a type's
-structure).  A record is written for a conformance the type has itself,
+structure), or a trait the blob declares with a `TRAIT` record, named as
+that record names it.  A generic trait is named with its type arguments
+(`$lib::Conv<int>`), which no `TRAIT` record carries, so the record a
+conformance is matched against is the one for the name before them.  A record is written for a conformance the type has itself,
 never for one a subclass has through its superclass, and lists no
 methods: they are in the type's record, with the `impl` bit.  The records
 are sorted by `(for, trait)` and unique, after the `CLASS` records and
@@ -531,7 +534,7 @@ MFlags     u8    1 STATIC (#167), 2 MUT_SELF (#167/#169), 4 FINAL (#18), 8 OVERR
 Sig        Ty ret, uleb n, params[n] { Str name; Ty type; u8 conv }      conv: 0, the only value (#98 part 2 retired it: a call chooses per argument whether it hands it over or lends it, in CODE, §5.5)
 Attrs      uleb n, attrs[n] { Str name; uleb m; params[m] { Str name; Const value } }   #171, exported attributes only
 Const      u8 tag: 0 none, 1 int sleb, 2 float f64, 3 bool u8, 4 char u8, 5 enum (Ty, uleb variant), 6 tuple (uleb n, Const[n]), 7 str Str (attribute parameters only)
-Bounds     uleb n, traits[n] { Mod; Str trait; uleb k; Ty[k] }           #147; empty today
+Bounds     uleb n, traits[n] { Mod; Str trait; uleb k; Ty[k] }           #147; empty today: a template's bounds travel as written, in TMPL (§4)
 TypeParams uleb n, params[n] { Str name; Bounds bounds }
 ```
 
@@ -541,8 +544,8 @@ Records, sorted by `(tag, name)`:
 |---|---|---|
 | 1 | `ENUM` | `Str name; Vis; Attrs; Ty self; uleb n; variants[n] { Str name; Attrs }` (variant value = index) |
 | 2 | `CLASS` | `Str name; Vis (0 or 3); Attrs; u8 cflags (bit0 FINAL class); Ty self; Ty super;` own fields in declaration order `fields[] { Str name; Vis; Ty; Attrs }`; the **complete vtable** in slot order, inherited slots included, `slots[] { Str name; Vis; MFlags; Sig; Ty owner }` (`owner` = the class whose method fills the slot); non-virtual own methods `direct[] { Str name; Vis; MFlags; Sig }` (private #19 and static #167); `u8 has_init; Sig init`; class statics `statics[] { Str name; Vis; u8 sflags(bit0 LET, bit1 MUT); Ty; Attrs; Const value }` (#170); `impls[] Decl` (#147). Abstractness is **not** stored: importers recompute it from `PURE` slots (#18) |
-| 3 | `TRAIT` | `Str name; Vis; Attrs; TypeParams; methods[] { Str name; MFlags; Sig; Tmpl body }` (#147; `body` valid iff `DEFAULT`, a template over the trait's parameters plus implicit `Self` = `T_PARAM n`) |
-| 4 | `IMPL` | `trait { Mod; Str; uleb k; Ty[k] }; Ty for; provided[] { Str name; Sig }` (#147; orphan rule enforced by the exporter). As implemented: the §3.2 prototype record, for built-in traits only; the orphan rule is the language's (an `impl ... for` lives in its type's module), so a conformance is written by its type's module and copied by every module that describes the type |
+| 3 | `TRAIT` | `Str name; Vis; Attrs; TypeParams; methods[] { Str name; MFlags; Sig; Tmpl body }` (#147; `body` valid iff `DEFAULT`, a template over the trait's parameters plus implicit `Self` = `T_PARAM n`). As implemented: the §3.2 prototype record, `Str name; methods[] { Str name; Sig; u8 flags }`, naming the trait by the module's hidden qualifier, as its `CLASS` records and its conformances to the trait do. A requirement's signature is spelled as written, with `Self` and the trait's type parameters by position (`#1`, `#2`, ...): what a requirement means is each implementation's, so nothing resolves it here, and the declaration an importer resolves against travels whole in `TMPL`, with the names in it under the hidden qualifier like a body's |
+| 4 | `IMPL` | `trait { Mod; Str; uleb k; Ty[k] }; Ty for; provided[] { Str name; Sig }` (#147; orphan rule enforced by the exporter). As implemented: the §3.2 prototype record, for a built-in trait an `impl` block gives or a trait of this blob's own `TRAIT` records, a generic one with its type arguments (`$lib::Conv<int>`); the orphan rule is the language's (an `impl ... for` lives in its type's module), so a conformance is written by its type's module and copied by every module that describes the type |
 | 5 | `FUNC` | `Str name; Vis; Attrs; Sig` — only functions declared by this module; imports are never re-exported |
 | 6 | `CONST` | `Str name; Vis; Attrs; Ty; Const value` (#170 module-level `let`; `value` tag 0 for object initialisers, reached through the module's accessor in `CODE`) |
 | 7 | `TEMPLATE_CLASS` | `Str name; Vis (0/3); Attrs; TypeParams; u8 tflags (bit0 ERASABLE, §4.5); Ty super (concrete); fields[] { Str name; Vis; Ty }; methods[] { Str name; Vis; MFlags; Sig }; u8 has_init; Sig init; Tmpl body` |
@@ -621,6 +624,17 @@ and the module joins `FailedModules`.
 | **B. name-resolved AST** (free names resolved at export to canonical references; type annotations resolved to `TYPES` entries with `T_PARAM`; expressions untyped) | **decision**: instantiation reuses `ASTCloner` + Sema unchanged; hygienic; frontend-independent; per-instantiation diagnostics as today |
 | C. "template PIR" | rejected: PIR depends on `T` in kind (`i64`/`f64`/`bool`/`char` slot vs `box`), in ARC (retain/release only for boxes), in boxing and `match`; specialising it would need a polymorphic second IR |
 | D. fully typed AST | rejected: expression types depend on `T` |
+
+`TMPL` also carries the module's own **traits**, whole (#147).  A
+requirement is not resolved where its trait is declared — what `Self` and a
+type parameter mean is each implementation's — so an importer resolves it
+itself and needs the declaration as written, with the names in it under the
+hidden qualifier like a body's.  That is also how a template's bounds spell
+the trait, so a bound of another module resolves to the trait that module
+declared and never to one of the importer's with the same name.  The
+`IFACE` `TRAIT` records (§3.5) say which traits those are, and a `CLASS` or
+`STRUCT` record's conformance to one is an `IMPL` record naming it the same
+way.
 
 So the module ships, per exported generic: its **signature** (`IFACE`),
 its **body as resolved AST** (`TMPL`), and, when the template is erasable,

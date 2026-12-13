@@ -923,14 +923,13 @@ fn main() -> int {
 }
 
 // A template of another module bounded by that module's own trait, directly
-// or through a template its body uses, cannot be instantiated here (#147):
-// reported where this module asks for the instantiation, once for each type
-// parameter, and never satisfied by this module's trait of the same name,
-// whether the template is a function, a class, a struct or an enum and the
-// trait generic or not.  So is a chain of templates whose bodies ask for
-// the next (two of the module's, or one of a third module's calling one of
-// it), with a note at each request between.  A built-in bound, a
-// non-generic function and the module's own code are unaffected.
+// or through a template its body uses, is instantiated here like any other
+// (#147, #469): the trait travels with the module's templates and the bound
+// resolves to it, whether the template is a function, a class, a struct or
+// an enum, whatever the chain of templates between the request and the
+// bound, and whether the type that meets it is the module's own or this
+// module's.  A built-in bound and the module's own instantiations are
+// unaffected.
 TEST(Module, ForeignTraitBound) {
   auto tmp = paykan::test::tempDir() / "pkn_ms_foreign_bound";
   std::filesystem::remove_all(tmp);
@@ -980,145 +979,66 @@ enum EW<T is Named> { A(v: T), B }
 fn cv<T is Conv<int>>(x: view T) -> int { return x.conv(); }
 fn two<A is Named, B is Named>(a: view A, b: view B) -> Str { return a.name() + b.name(); }
 )");
-  const std::string kImporterTrait = R"(import ::io;
-import lib;
-trait Named { view fn name() -> Str; }
-class Cat { view fn name() -> Str { return "Tom"; } }
-impl Named for Cat;
-fn main() -> int { io::println(lib::greet(Cat())); return 0; }
-)";
-  // An unrelated trait of the same name is not that one either.
-  const std::string kUnrelatedTrait = R"(import ::io;
-import lib;
-trait Named { view fn other() -> int; }
-class Cat { view fn name() -> Str { return "Tom"; } view fn other() -> int { return 1; } }
-impl Named for Cat;
-fn main() -> int { io::println(lib::greet(Cat())); return 0; }
-)";
   struct Case {
-    std::string Dir, File, Source, Expected;
+    std::string Dir, File, Source;
   };
-  auto needs = [](const std::string &param, const std::string &trait) {
-    return "requires '" + param + "' to implement trait '" + trait +
-           "' of module 'lib', and another module's traits are not supported "
-           "yet (#147)\n";
-  };
-  const std::string kRequires = needs("T", "Named");
-  const std::string kOtherNamed =
-      "c1.pkn:2:1: note: this module's trait 'Named' is a different trait\n";
-  const Case cases[] = {
+  const Case met[] = {
+      // The module's own type, at the call and through a template that asks
+      // for the bounded one: a function, a class, two uses in one body.
       {t27, "b.pkn",
        "import ::io;\nimport lib;\nfn main() -> int { "
-       "io::println(lib::greet(lib::Dog())); return 0; }\n",
-       "b.pkn:3:32: error: 'lib::greet' " + kRequires},
+       "io::println(lib::greet(lib::Dog())); return 0; }\n"},
       {t27, "a.pkn",
        "import ::io;\nimport lib;\nfn main() -> int { "
-       "io::println(lib::wrap(1)); return 0; }\n",
-       "a.pkn:3:32: error: 'lib::wrap<int>' cannot be instantiated here: it "
-       "uses 'lib::greet', which " +
-           kRequires + "lib.pkn:5:34: note: 'lib::greet' is used here\n"},
-      // Two uses in the body are one request.
+       "io::println(lib::wrap(1)); return 0; }\n"},
       {t27, "twice.pkn",
        "import ::io;\nimport lib;\nfn main() -> int { "
-       "io::println(lib::wrap2(1)); return 0; }\n",
-       "twice.pkn:3:32: error: 'lib::wrap2<int>' cannot be instantiated here: "
-       "it uses 'lib::greet', which " +
-           kRequires + "lib.pkn:8:35: note: 'lib::greet' is used here\n"},
+       "io::println(lib::wrap2(1)); return 0; }\n"},
       {t27, "d.pkn",
        "import ::io;\nimport lib;\nfn main() -> int { h = lib::Holder<int>(1); "
-       "io::println(lib::wrapn()); return 0; }\n",
-       "d.pkn:3:24: error: 'Holder<int>' cannot be instantiated here: it uses "
-       "'lib::greet', which " +
-           kRequires + "lib.pkn:7:50: note: 'lib::greet' is used here\n"},
-      // In this module's own template, once for its instantiations.
+       "io::println(lib::wrapn()); return 0; }\n"},
+      // In this module's own template, for each of its instantiations.
       {t27, "mine.pkn",
        "import ::io;\nimport lib;\nfn mine<T>(x: T) -> Str { return "
        "lib::greet(lib::Dog()); }\nfn main() -> int { io::println(mine(1) + "
-       "mine(True)); return 0; }\n",
-       "mine.pkn:3:34: error: 'lib::greet' " + kRequires +
-           "mine.pkn:4:32: note: in instantiation of 'mine<int>' requested "
-           "here\n"},
-      {t27, "c2.pkn", kImporterTrait,
-       "c2.pkn:6:32: error: 'lib::greet' " + kRequires +
-           "c2.pkn:3:1: note: this module's trait 'Named' is a different "
-           "trait\n"},
-      {t27, "c3.pkn", kUnrelatedTrait,
-       "c3.pkn:6:32: error: 'lib::greet' " + kRequires +
-           "c3.pkn:3:1: note: this module's trait 'Named' is a different "
-           "trait\n"},
-      // A field and the `__init__` that assigns it are one request.
+       "mine(True)); return 0; }\n"},
+      // A field and the `__init__` that assigns it, and a class reached
+      // through another of the module's templates.
       {defer, "main.pkn",
        "import lib;\nclass M { h: lib::Holder<int>; }\nimpl M { fn __init__() "
        "{ self.h = lib::Holder<int>(); } }\nfn main() -> int { m = M(); "
-       "return 0; }\n",
-       "main.pkn:2:11: error: 'Holder<int>' cannot be instantiated here: it "
-       "uses 'lib::Gen', which " +
-           kRequires + "lib.pkn:7:3: note: 'lib::Gen' is used here\n"},
+       "return 0; }\n"},
       {defer, "main2.pkn",
        "import lib;\nstruct S { k: lib::Gen<lib::Dog>; }\nfn main() -> int { "
-       "return 0; }\n",
-       "main2.pkn:2:12: error: 'lib::Gen' " + kRequires},
-      // The instantiations between the request and the use are noted.
+       "return 0; }\n"},
       {defer, "main3.pkn",
        "import lib;\nclass M { o: lib::Outer<int>; }\nfn main() -> int { "
-       "return 0; }\n",
-       "main3.pkn:2:11: error: 'Outer<int>' cannot be instantiated here: it "
-       "uses 'lib::Gen', which " +
-           kRequires +
-           "lib.pkn:10:16: note: 'lib::Gen' is used here\n"
-           "lib.pkn:11:18: note: in instantiation of 'Mid<int>' requested "
-           "here\n"},
-      // The request of w2 is in w1's body, checked after the request of w1:
-      // the request of w1 is reported, and w2's is noted.
+       "return 0; }\n"},
+      // Two templates deep, and a third module's template asking for one of
+      // the module's.
       {deep, "a.pkn",
        "import ::io;\nimport lib;\nfn main() -> int { "
-       "io::println(lib::w1(1)); return 0; }\n",
-       "a.pkn:3:32: error: 'lib::w1<int>' cannot be instantiated here: it "
-       "uses 'lib::greet', which " +
-           kRequires +
-           "lib.pkn:5:32: note: 'lib::greet' is used here\n"
-           "lib.pkn:6:32: note: in instantiation of 'lib::w2<int>' requested "
-           "here\n"},
-      // So is a request of wrap by a third module's template.
+       "io::println(lib::w1(1)); return 0; }\n"},
       {t27, "chain.pkn",
        "import ::io;\nimport lib2;\nfn main() -> int { "
-       "io::println(lib2::go(1)); return 0; }\n",
-       "chain.pkn:3:32: error: 'lib2::go<int>' cannot be instantiated here: "
-       "it uses 'lib::greet', which " +
-           kRequires +
-           "lib.pkn:5:34: note: 'lib::greet' is used here\n"
-           "lib2.pkn:2:32: note: in instantiation of 'lib::wrap<int>' "
-           "requested here\n"},
-      // This module's trait of that name satisfies no bound of a class, a
-      // struct or an enum of lib either, and each parameter is reported.
+       "io::println(lib2::go(1)); return 0; }\n"},
+      // This module's own type in the module's trait, in the bound of a
+      // class, a struct, an enum, a generic trait and two parameters.
       {cap, "c1.pkn",
-       "import lib;\ntrait Named { view fn name() -> Str; }\n"
-       "class Cat { view fn name() -> Str { return \"Tom\"; } }\n"
-       "impl Named for Cat;\nclass Hold { a: lib::Gen<Cat>; }\n"
+       "import lib;\nclass Cat is lib::Named "
+       "{ view fn name() -> Str { return \"Tom\"; } }\n"
+       "class Hold { a: lib::Gen<Cat>; }\n"
        "fn main() -> int {\n  s = lib::SW<Cat>(Cat());\n"
        "  e = lib::EW<Cat>::B;\n  t = lib::two(Cat(), Cat());\n"
-       "  return 0;\n}\n",
-       "c1.pkn:5:14: error: 'lib::Gen' " + needs("T", "Named") + kOtherNamed +
-           "c1.pkn:7:7: error: 'lib::SW' " + needs("T", "Named") + kOtherNamed +
-           "c1.pkn:8:7: error: 'lib::EW' " + needs("T", "Named") + kOtherNamed +
-           "c1.pkn:9:7: error: 'lib::two' " + needs("A", "Named") +
-           kOtherNamed + "c1.pkn:9:7: error: 'lib::two' " +
-           needs("B", "Named") + kOtherNamed},
-      // Nor does a generic trait of that name.
+       "  return 0;\n}\n"},
       {cap, "c2.pkn",
-       "import lib;\ntrait Conv<U> { view fn conv() -> U; }\n"
-       "class Cat { view fn conv() -> int { return 3; } }\n"
-       "impl Conv<int> for Cat;\n"
-       "fn main() -> int { return lib::cv(Cat()); }\n",
-       "c2.pkn:5:27: error: 'lib::cv' " + needs("T", "Conv") +
-           "c2.pkn:2:1: note: this module's trait 'Conv' is a different "
-           "trait\n"},
+       "import lib;\nclass Cat is lib::Conv<int> "
+       "{ view fn conv() -> int { return 1; } }\n"
+       "fn main() -> int { return lib::cv(Cat()); }\n"},
   };
-  for (const Case &c : cases) {
+  for (const Case &c : met) {
     auto r = semaCheckFile(writeFile(c.Dir, c.File, c.Source), c.Dir);
-    EXPECT_FALSE(r.Ok) << c.File;
-    EXPECT_EQ(diagSummary(r.Diagnostics), c.Expected) << c.File << "\n"
-                                                      << r.Diagnostics;
+    EXPECT_TRUE(r.Ok) << c.File << "\n" << r.Diagnostics;
   }
 
   // A built-in bound, a function that is not generic, and the module's own
@@ -1136,6 +1056,155 @@ fn main() -> int { io::println(lib::greet(Cat())); return 0; }
                             "Holder<int>(3).say() + shw(4); return 0; }\n"),
       tmp.string());
   EXPECT_TRUE(own.Ok) << own.Diagnostics;
+  std::filesystem::remove_all(tmp);
+}
+
+// An importer names another module's trait (#147): in an `is` list, in an
+// `impl ... for` block and in a bound of its own, for its own types and the
+// module's alike, and a type of its own then meets the module's bounds.  A
+// trait whose name starts with an underscore stays private to its module.
+TEST(Module, AnImportedTraitIsNamedAndImplemented) {
+  auto tmp = (paykan::test::tempDir() / "pkn_ms_imported_trait").string();
+  std::filesystem::remove_all(tmp);
+  writeFile(tmp, "lib.pkn", R"(trait Greet { view fn greet() -> Str; }
+trait _Hidden { view fn hidden() -> int; }
+class Person is Greet { name: Str; }
+impl Person {
+  fn __init__(name: Str) { self.name = move name; }
+  view fn greet() -> Str { return "hi " + self.name; }
+}
+fn announce<T is Greet>(x: view T) -> Str { return x.greet(); }
+)");
+  auto main = writeFile(tmp, "main.pkn", R"(
+import lib;
+
+class Robot is lib::Greet { id: int; }
+impl Robot {
+  fn __init__(id: int) { self.id = id; }
+  view fn greet() -> Str { return "beep"; }
+}
+
+struct Rock { n: int; }
+impl Rock { fn __init__() { self.n = 0; } }
+impl lib::Greet for Rock { view fn greet() -> Str { return "..."; } }
+
+fn twice<T is lib::Greet>(x: view T) -> Str { return x.greet() + x.greet(); }
+
+fn main() -> int {
+  s = lib::announce<Robot>(Robot(1)) + lib::announce<Rock>(Rock())
+    + twice<Robot>(Robot(2)) + twice<lib::Person>(lib::Person("ada"));
+  return 0;
+}
+)");
+  auto r = semaCheckFile(main, tmp);
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+
+  // A private trait of the module is not the importer's to name.
+  auto hidden = semaCheckFile(
+      writeFile(tmp, "hidden.pkn",
+                "import lib;\nclass C is lib::_Hidden { v: int; }\n"
+                "fn main() -> int { return 0; }\n"),
+      tmp);
+  EXPECT_FALSE(hidden.Ok);
+  EXPECT_NE(hidden.Diagnostics.find("'lib::_Hidden' is private to module "
+                                    "'lib'"),
+            std::string::npos)
+      << hidden.Diagnostics;
+  std::filesystem::remove_all(tmp);
+}
+
+// A trait this module declares under the name of another module's is
+// another trait: implementing it satisfies no bound of that module's
+// template, of a function, a class, a struct, an enum or a generic trait,
+// and each type parameter is reported.  The note says which trait the
+// argument does implement, so the two are not confused.
+TEST(Module, ALocalTraitOfTheSameNameIsAnotherTrait) {
+  auto tmp = paykan::test::tempDir() / "pkn_ms_same_named_trait";
+  std::filesystem::remove_all(tmp);
+  const std::string one = (tmp / "one").string();
+  const std::string cap = (tmp / "cap").string();
+  writeFile(one, "lib.pkn", R"(trait Named { view fn name() -> Str; }
+class Dog is Named { view fn name() -> Str { return "Rex"; } }
+fn greet<T is Named>(x: view T) -> Str { return "hello, " + x.name(); }
+)");
+  writeFile(cap, "lib.pkn", R"(trait Named { view fn name() -> Str; }
+trait Conv<U> { view fn conv() -> U; }
+class Gen<T is Named> { v: T; }
+struct SW<T is Named> { v: T; }
+enum EW<T is Named> { A(v: T), B }
+fn cv<T is Conv<int>>(x: view T) -> int { return x.conv(); }
+fn two<A is Named, B is Named>(a: view A, b: view B) -> Str { return a.name() + b.name(); }
+)");
+  // The same requirement, and an unrelated one under that name.
+  const char *kSame = R"(import ::io;
+import lib;
+trait Named { view fn name() -> Str; }
+class Cat is Named { view fn name() -> Str { return "Tom"; } }
+fn main() -> int { io::println(lib::greet(Cat())); return 0; }
+)";
+  const char *kUnrelated = R"(import ::io;
+import lib;
+trait Named { view fn other() -> int; }
+class Cat is Named { view fn name() -> Str { return "Tom"; } view fn other() -> int { return 1; } }
+fn main() -> int { io::println(lib::greet(Cat())); return 0; }
+)";
+  for (const char *source : {kSame, kUnrelated}) {
+    auto r = semaCheckFile(writeFile(one, "main.pkn", source), one);
+    EXPECT_FALSE(r.Ok);
+    EXPECT_EQ(diagSummary(r.Diagnostics),
+              "main.pkn:5:32: error: 'Cat' does not implement trait 'Named', "
+              "which 'lib::greet' requires of 'T'\n"
+              "main.pkn:3:1: note: 'Cat' implements this module's trait "
+              "'Named', which is a different trait\n")
+        << r.Diagnostics;
+  }
+
+  // A class, a struct, an enum, two parameters at once, and a generic
+  // trait.
+  auto r = semaCheckFile(
+      writeFile(cap, "c1.pkn",
+                "import lib;\ntrait Named { view fn name() -> Str; }\n"
+                "class Cat is Named { view fn name() -> Str { return \"Tom\"; "
+                "} }\nclass Hold { a: lib::Gen<Cat>; }\n"
+                "fn main() -> int {\n  s = lib::SW<Cat>(Cat());\n"
+                "  e = lib::EW<Cat>::B;\n  t = lib::two(Cat(), Cat());\n"
+                "  return 0;\n}\n"),
+      cap);
+  EXPECT_FALSE(r.Ok);
+  const std::string note =
+      "c1.pkn:2:1: note: 'Cat' implements this module's trait 'Named', which "
+      "is a different trait\n";
+  EXPECT_EQ(diagSummary(r.Diagnostics),
+            "c1.pkn:4:14: error: 'Cat' does not implement trait 'Named', "
+            "which 'lib::Gen' requires of 'T'\n" +
+                note +
+                "c1.pkn:6:7: error: 'Cat' does not implement trait 'Named', "
+                "which 'lib::SW' requires of 'T'\n" +
+                note +
+                "c1.pkn:7:7: error: 'Cat' does not implement trait 'Named', "
+                "which 'lib::EW' requires of 'T'\n" +
+                note +
+                "c1.pkn:8:7: error: 'Cat' does not implement trait 'Named', "
+                "which 'lib::two' requires of 'A'\n" +
+                note +
+                "c1.pkn:8:7: error: 'Cat' does not implement trait 'Named', "
+                "which 'lib::two' requires of 'B'\n" +
+                note)
+      << r.Diagnostics;
+
+  auto gen = semaCheckFile(
+      writeFile(cap, "c2.pkn",
+                "import lib;\ntrait Conv<U> { view fn conv() -> U; }\n"
+                "class Cat is Conv<int> { view fn conv() -> int { return 1; } "
+                "}\nfn main() -> int { return lib::cv(Cat()); }\n"),
+      cap);
+  EXPECT_FALSE(gen.Ok);
+  EXPECT_EQ(diagSummary(gen.Diagnostics),
+            "c2.pkn:4:27: error: 'Cat' does not implement trait 'Conv<int>', "
+            "which 'lib::cv' requires of 'T'\n"
+            "c2.pkn:2:1: note: 'Cat' implements this module's trait 'Conv', "
+            "which is a different trait\n")
+      << gen.Diagnostics;
   std::filesystem::remove_all(tmp);
 }
 
@@ -1292,10 +1361,12 @@ fn main() -> int { return 0; }
         "import of module 'lib': the interface says 'Ghost' implements "
         "'Hashable', but it describes no class or struct 'Ghost'",
         "import of module 'lib': the interface says 'Key' implements 'Named', "
-        "which is not a built-in trait an 'impl' block implements",
+        "which is neither a built-in trait an 'impl' block implements nor a "
+        "trait the module declares",
         "import of module 'lib': the interface says 'Key' implements "
         "'Showable', "
-        "which is not a built-in trait an 'impl' block implements",
+        "which is neither a built-in trait an 'impl' block implements nor a "
+        "trait the module declares",
         "import of module 'lib': the interface says 'Plain' implements "
         "'Hashable', but it has no method 'view fn hash() -> int'"})
     EXPECT_NE(r.Diagnostics.find(expected), std::string::npos)
@@ -1342,12 +1413,13 @@ fn main() -> int {
       diagSummary(r.Diagnostics),
       "main.pkn:6:11: error: no method 'other' on type 'Box<Node>'\n"
       "main.pkn:7:11: error: no method 'conv' on type 'Box<Node>': "
-      "'conv' is in 'impl Conv for Box<T is Copyable>', and 'Node' is not "
+      "'conv' is in 'impl widgets::Conv for Box<T is Copyable>', and 'Node' "
+      "is not "
       "'Copyable'\n"
       "main.pkn:8:11: error: no method 'get' on type 'Box<Node>': 'get' "
       "is in 'impl Box<T is Copyable>', and 'Node' is not 'Copyable'\n"
       "main.pkn:9:11: error: no method 'into2' on type 'Box<Node>': "
-      "'into2' is in 'impl Into2<widgets::Wrap<T>> for Box<T is "
+      "'into2' is in 'impl widgets::Into2<widgets::Wrap<T>> for Box<T is "
       "Copyable>', and 'Node' is not 'Copyable'\n"
       "main.pkn:10:10: error: no method 'nosuch' on type 'Box<Node>'\n")
       << r.Diagnostics;
