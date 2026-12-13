@@ -1117,6 +1117,16 @@ main.pkn:1:24: error: 'f' never returns: it always calls itself (give it a path 
 - A function whose *result type* is inferred cannot use itself at all, whatever its paths
   are ([Expression Bodies](#expression-bodies)).
 
+A recursion that does have a base case but goes too deep before it — a `fib(-1)`, or a list
+long enough — runs out of stack, and the program says so and dies of the fault as it always
+did:
+
+```
+paykan: stack overflow: a call went too deep (an endless recursion?)
+```
+
+(In a sanitizer build the sanitizer's own report takes its place.)
+
 ---
 
 ## Native Functions

@@ -1035,6 +1035,21 @@ PaykanShared **Paykan_args_new(int argc, char **argv, int64_t *count);
 /// Release the @p count strings and the slice itself.
 void Paykan_args_free(PaykanShared **args, int64_t count);
 
+// -- Stack guard
+//
+// A call that goes too deep -- an endless recursion, or a recursion whose
+// base case the program never reaches -- touches the page under the stack,
+// and the system faults it: without this the program dies with nothing
+// printed.  The entry point installs a handler before `main` runs, on the
+// one thread the runtime has; it writes one line for a fault in or just
+// below the stack and lets the program die of the signal as it would have,
+// so the exit status is the same and a fault anywhere else says nothing
+// extra.  A sanitizer reports the overflow itself, so this is a no-op in a
+// sanitized build, as it is on a system with no sigaltstack.
+
+/// Install the handler, once; a second call does nothing.
+void Paykan_stack_guard_install(void);
+
 // -- Pluggable heap allocator
 //
 // Every heap allocation of the runtime and of generated code (object structs
