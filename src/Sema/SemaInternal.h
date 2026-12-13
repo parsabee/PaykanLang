@@ -7,6 +7,7 @@
 #pragma once
 
 #include "AST.h"
+#include "StringMap.h"
 
 #include <cassert>
 #include <string>
@@ -53,6 +54,11 @@ bool isCallish(const ast::Expr *e);
 
 /// `a 'X'` or `an 'X'`, by the spelling's first letter.
 std::string article(const std::string &spelling);
+
+/// Whether the type annotation @p ann names one of @p params, where an
+/// instance's copy puts its type arguments (ASTCloner::cloneType): a struct
+/// is named, and not made of its fields.
+bool namesParam(const ast::Type *ann, const StringSet &params);
 
 } // namespace detail
 } // namespace sema

@@ -3714,3 +3714,46 @@ fn main() -> int {
                 "AQualifierOverAResultIsItsValues"),
             "value 1\nerror B\nvalue 1\nelement B\n1 3\n");
 }
+
+// A set whose member is a type parameter bounded `is Raisable` (docs/
+// language/20-errors.md): each instance carries the error its argument
+// names, a `try` passes it up, and a generic class holds the result.
+TEST(ErrorResultCodeGen, AGenericErrorSetCarriesEachInstancesError) {
+  EXPECT_EQ(run(R"pkn(fn pick<E is Raisable>(r: int ! E, d: int) -> int {
+  match r {
+    v: int { return v; }
+    ! e: E { io::println(e.message()); return d; }
+  }
+}
+fn fa(k: int) -> int ! A { if k < 0 { raise A(); } return k; }
+fn fb(k: int) -> int ! B { if k < 0 { raise B(); } return k; }
+fn chain<E is Raisable>(r: int ! E) -> int ! E { let v = try move r; return v * 2; }
+struct Bad { code: int; }
+impl Bad { view fn message() -> Str { return "bad " + Str(self.code); } }
+impl Raisable for Bad;
+fn fbad(k: int) -> int ! Bad { if k < 0 { raise Bad(4); } return k; }
+class Hold<E is Raisable> { r: int ! E; }
+impl Hold<E is Raisable> {
+  view fn take(d: int) -> int {
+    match self.r {
+      v: int { return v; }
+      ! e: E { io::println("held " + e.message()); return d; }
+    }
+  }
+}
+fn main() -> int {
+  io::println(Str(pick(fa(5), 1)));
+  io::println(Str(pick(fa(-1), 1)));
+  io::println(Str(pick(fb(-1), 2)));
+  match chain(fa(3)) {
+    n: int { io::println(Str(n)); }
+    ! e: A { io::println("no"); }
+  }
+  io::println(Str(Hold(fbad(-1)).take(9)));
+  io::println(Str(Hold(fbad(2)).take(9)));
+  return 0;
+}
+)pkn",
+                "generic error set"),
+            "5\nA\n1\nB\n2\n6\nheld bad 4\n9\n2\n");
+}

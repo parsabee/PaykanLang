@@ -772,25 +772,16 @@ Type *ASTCloner::cloneType(Type *ty) {
     Type *success = cloneType(ft->getSuccessType());
     bool changed = Foreign || success != ft->getSuccessType();
     std::vector<Type *> errors;
-    std::vector<const std::string *> params = ft->getParamMembers();
     errors.reserve(ft->getNumErrors());
     for (auto *e : ft->getErrorTypes()) {
       Type *c = cloneType(e);
       changed |= c != e;
       errors.push_back(c);
-      // A member naming a type parameter: remembered, for Sema (a set
-      // cannot name one yet).
-      if (const auto *ct = dyn_cast<ClassType>(e);
-          ct && Subst.count(ct->getName()))
-        params.push_back(&in(ct->getName()));
     }
     if (!changed)
       return ty;
-    auto *copy =
-        Ctx.make<FallibleType>(ft->getLocation(), success, std::move(errors));
-    for (const std::string *p : params)
-      copy->addParamMember(&in(*p));
-    return copy;
+    return Ctx.make<FallibleType>(ft->getLocation(), success,
+                                  std::move(errors));
   }
   if (auto *st = dyn_cast<ErrorSetType>(ty)) {
     bool changed = Foreign;

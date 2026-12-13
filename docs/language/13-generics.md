@@ -243,9 +243,16 @@ returned from an `async fn` or handed to a template that needs `T is Sendable` (
 'Sendable': declare 'T is Sendable' to send it to a task`). A parameter bounded `Copyable` has
 no archetype, so what it sends is checked per instance.
 
-Only copies and sends are reported. Everything else an archetype lacks (`+`, `Str(x)`, a
-method) is checked per instance, as before. The check runs only when the module has no other
-error.
+A parameter named in an **error set** is reported the same way, by its missing `E is
+Raisable` ([Raisable](06-traits.md#raisable)): every member of a set is an error, and only
+the bound says so of a parameter, whatever its instances are given (`'E' is not 'Raisable':
+declare 'E is Raisable' to name it in an error set`). A parameter bounded `Copyable` has no
+archetype, so the member it stands for is checked per instance ([A type parameter as an
+error](20-errors.md#a-type-parameter-as-an-error)).
+
+Only copies, sends and a set's members are reported. Everything else an archetype lacks
+(`+`, `Str(x)`, a method) is checked per instance, as before. The check runs only when the
+module has no other error.
 
 A parameter bounded by a trait other than `Copyable` (`K is Hashable`, `T is Showable`,
 `T is ValueType`) is an archetype too, which meets the bound, whatever another archetype makes
@@ -1010,7 +1017,7 @@ d = gen::Box<int>(1);     // the same class as c's
 | Name reuse | a class or function named like a generic declaration |
 | Error inside an instantiation | any ordinary error in a body, reported with the instantiation note |
 | A result dropped in an instance | an expression statement whose callee writes its result with `!` (`-> U ! E`): `the result of 'f' ('int ! E') is not used: ...`, with the instantiation note; one whose callee writes a `T` bound to a result is not reported ([Errors](20-errors.md#rule-2-a-result-is-not-dropped)) |
-| A type parameter in an error set | `-> U ! E` with `E` a type parameter: `an error set cannot name a type parameter ('E') yet` |
+| A type parameter in an error set without the bound | `-> U ! E` with `E` a type parameter the template does not bound `is Raisable`, used or not: `'E' is not 'Raisable': declare 'E is Raisable' to name it in an error set` ([The archetype check](#the-archetype-check)) |
 | A conditional block's method on another instance | a method or `static fn` of an `impl Box<T is Copyable>` block, called on a `Box<Node>`: `no method 'get' on type 'Box<Node>': 'get' is in 'impl Box<T is Copyable>', and 'Node' is not 'Copyable'` |
 | Copy of a parameter without bounds | a template's copy of an unbounded `T`, used or not: `'T' is not 'Copyable': declare 'T is Copyable' to copy it` ([The archetype check](#the-archetype-check)) |
 | Send of a parameter without bounds | a template's send of a `T` not bounded `Sendable`, used or not: `'T' is not 'Sendable': declare 'T is Sendable' to send it to a task` ([The archetype check](#the-archetype-check)) |
@@ -1024,7 +1031,7 @@ d = gen::Box<int>(1);     // the same class as c's
 ## Not Supported Yet
 
 Variance, default type arguments, explicit specialisation, generic superclasses, generic
-trait requirements, type parameters as an error set's members ([Errors](20-errors.md#not-supported-yet)), generic methods in a class body (a virtual method has one vtable slot),
+trait requirements, generic methods in a class body (a virtual method has one vtable slot),
 and a generic method or function as a function value. Each instantiation is compiled on its
 own, also over class-type arguments; sharing one compiled copy among those would be an
 optimisation a program cannot observe.

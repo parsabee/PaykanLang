@@ -3805,9 +3805,35 @@ bool Sema::unifyTypes(ast::Type *pattern, ast::Type *actual,
   // the result as its success) binds T to U; the argument check then widens
   // the set, or refuses a borrow (docs/language/20-errors.md).
   if (auto *pf = ast::dyn_cast<ast::FallibleType>(pattern)) {
-    if (auto *af = ast::dyn_cast<ast::FallibleType>(actual))
-      return unifyTypes(pf->getSuccessType(), af->getSuccessType(), typeParams,
-                        bindings, conflict);
+    if (auto *af = ast::dyn_cast<ast::FallibleType>(actual)) {
+      if (!unifyTypes(pf->getSuccessType(), af->getSuccessType(), typeParams,
+                      bindings, conflict))
+        return false;
+      // The set binds a parameter it names (`int ! E` against an `int !
+      // Bad` binds E to Bad): the members the pattern writes are struck
+      // off, and what is left over goes to the one member that names a
+      // parameter.  Two left over would need a set, which is no type
+      // argument, and are left to the argument check (the one it names must
+      // then be written).
+      std::vector<ast::Type *> open;
+      std::vector<ast::Type *> rest(af->getErrorTypes().begin(),
+                                    af->getErrorTypes().end());
+      for (ast::Type *m : pf->getErrorTypes()) {
+        if (detail::namesParam(m, typeParams)) {
+          open.push_back(m);
+          continue;
+        }
+        auto it = std::find_if(rest.begin(), rest.end(), [&](ast::Type *had) {
+          return typesEqual(m, had) || typeName(m) == typeName(had);
+        });
+        if (it != rest.end())
+          rest.erase(it);
+      }
+      if (open.size() != 1 || rest.size() != 1)
+        return true;
+      return unifyTypes(open.front(), rest.front(), typeParams, bindings,
+                        conflict);
+    }
     if (ast::isa<ast::ErrorSetType>(actual))
       return true; // no value: left to the argument check
     return unifyTypes(pf->getSuccessType(), actual, typeParams, bindings,

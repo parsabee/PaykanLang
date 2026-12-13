@@ -261,8 +261,7 @@ bool ModuleLowering::reachesObject(const ast::Type *ty) {
     return false;
   }
   // A result holds its success or one of its errors.
-  if (const auto *rt = ast::dyn_cast<ast::FallibleType>(ty);
-      rt && rt->getParamMembers().empty())
+  if (const auto *rt = ast::dyn_cast<ast::FallibleType>(ty))
     return reachesObject(rt->getSuccessType()) ||
            std::any_of(rt->getErrorTypes().begin(), rt->getErrorTypes().end(),
                        [&](const ast::Type *e) { return reachesObject(e); });
@@ -1801,8 +1800,7 @@ const ModuleLowering::Effect &ModuleLowering::dropEffect(ast::Type *ty) {
                   tt->getElementTypes().end());
     } else if (auto *ft = ast::dyn_cast<ast::FixedArrayType>(t)) {
       work.push_back(ft->getElementType());
-    } else if (auto *rt = ast::dyn_cast<ast::FallibleType>(t);
-               rt && rt->getParamMembers().empty()) {
+    } else if (auto *rt = ast::dyn_cast<ast::FallibleType>(t)) {
       // A result holds its success or one of its errors.
       work.push_back(rt->getSuccessType());
       work.insert(work.end(), rt->getErrorTypes().begin(),
@@ -1914,8 +1912,7 @@ const ModuleLowering::Effect &ModuleLowering::deinitEffect(ast::Type *ty,
         work.push_back({elem, false});
     } else if (auto *ft = ast::dyn_cast<ast::FixedArrayType>(t)) {
       work.push_back({ft->getElementType(), false});
-    } else if (auto *rt = ast::dyn_cast<ast::FallibleType>(t);
-               rt && rt->getParamMembers().empty()) {
+    } else if (auto *rt = ast::dyn_cast<ast::FallibleType>(t)) {
       // A result holds its success or one of its errors, of a class derived
       // from the one it names, perhaps.
       work.push_back({rt->getSuccessType(), false});
@@ -1988,8 +1985,7 @@ bool ModuleLowering::mayRunDeinit(ast::Type *ty) {
                   tt->getElementTypes().end());
     } else if (auto *ft = ast::dyn_cast<ast::FixedArrayType>(t)) {
       work.push_back(ft->getElementType());
-    } else if (auto *rt = ast::dyn_cast<ast::FallibleType>(t);
-               rt && rt->getParamMembers().empty()) {
+    } else if (auto *rt = ast::dyn_cast<ast::FallibleType>(t)) {
       // A result holds its success or one of its errors.
       work.push_back(rt->getSuccessType());
       work.insert(work.end(), rt->getErrorTypes().begin(),

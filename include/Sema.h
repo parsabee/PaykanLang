@@ -3944,9 +3944,20 @@ private:
                          const std::string &what, bool view = false);
   /// In the archetype check, the type parameter of the template whose own
   /// code is being checked that @p archetype stands for, when neither the
-  /// template nor the `impl` block of the method being checked bounds it
-  /// `Sendable` (#378); null when one does, and in any other code.
+  /// template nor the `impl` block of the method being checked bounds it by
+  /// the built-in trait @p trait; null when one does, and in any other code.
+  const std::string *unboundArchetype(const ast::ClassType *archetype,
+                                      std::string_view trait);
+  /// unboundArchetype for `Sendable` (#378).
   const std::string *unsendableArchetype(const ast::ClassType *archetype);
+  /// In the archetype check, @p member is a member of an error set of the
+  /// template whose own code is being checked and is the archetype of a type
+  /// parameter `E` of it: recorded as "'E' is not 'Raisable': declare 'E is
+  /// Raisable' " + @p what.  Every member of a set is Raisable (docs/
+  /// language/20-errors.md), and only the bound says so for a parameter,
+  /// whatever the arguments its instances are given are.
+  void noteArchetypeRaisable(ast::SourceLocation loc, const ast::Type *member,
+                             const std::string &what);
   /// The archetype uncrossable last refused for that.
   const ast::ClassType *UnsentArchetype = nullptr;
   /// The classes and structs a module opted out of `Sendable` (`impl
