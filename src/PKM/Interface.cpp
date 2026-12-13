@@ -120,8 +120,9 @@ std::vector<uint8_t> writeInterface(const Interface &iface) {
 
   // DECLS sorted by (tag, name): ENUM, CLASS, IMPL, FUNC, STRUCT.
   ByteWriter decls;
-  decls.uleb(iface.Enums.size() + iface.Classes.size() + iface.Impls.size() +
-             iface.Functions.size() + iface.Structs.size());
+  decls.uleb(iface.Enums.size() + iface.Classes.size() + iface.Traits.size() +
+             iface.Impls.size() + iface.Functions.size() +
+             iface.Structs.size());
   // A class's or a struct's methods: each, then every method's modes when
   // one has any, then every method's result mode when one returns a
   // borrow.
@@ -171,6 +172,12 @@ std::vector<uint8_t> writeInterface(const Interface &iface) {
         v.u8(f.Weak ? kFieldWeak : 0);
       }
       writeMethods(v, c->Methods);
+    });
+  // TRAIT: the module's own traits, each with the methods it requires.
+  for (const TraitRec *t : sortedByName(iface.Traits))
+    record(decls, static_cast<uint64_t>(DeclTag::Trait), [&](ByteWriter &v) {
+      v.uleb(strs.intern(t->Name));
+      writeMethods(v, t->Methods);
     });
   // IMPL by (type, trait): `Str for; Str trait`.
   std::vector<const ImplRec *> impls;
@@ -485,6 +492,10 @@ Status Reader::readMods(Interface &out) {
   return Status::ok();
 }
 
+/// What a run of method records belongs to: the rules differ (a vtable slot
+/// is a class's alone, and a struct has no `shared fn`).
+enum class MethodOwner { Class, Struct, Trait };
+
 Status Reader::readDecls(Interface &out) {
   // (tag, key) of the previous record, for the sort and uniqueness check:
   // a record's @p key is its name (an IMPL's its type and trait), @p shown
@@ -507,12 +518,16 @@ Status Reader::readDecls(Interface &out) {
   };
   // Whose method @p m is, for the error, when it cannot be pure virtual;
   // nullptr when it can.  Only a class's virtual method can, a vtable slot
-  // a subclass implements: never a struct's (a struct has no vtable), an
-  // `impl` block's, an initializer or `destroy` (compiler-generated).
+  // a subclass implements: never a struct's (a struct has no vtable), a
+  // trait's requirement (a declaration, which every implementation
+  // defines), an `impl` block's, an initializer or `destroy`
+  // (compiler-generated).
   auto neverPure = [](const ClassRec::Method &m,
-                      bool ofStruct) -> const char * {
-    if (ofStruct)
+                      MethodOwner owner) -> const char * {
+    if (owner == MethodOwner::Struct)
       return "a struct";
+    if (owner == MethodOwner::Trait)
+      return "a trait";
     if (m.Flags & kMethodImpl)
       return "an 'impl' block";
     if (m.Name == names::kMethodInit ||
@@ -521,10 +536,10 @@ Status Reader::readDecls(Interface &out) {
       return "a class";
     return nullptr;
   };
-  // A class's or (@p ofStruct) a struct's methods, then the modes and
+  // The methods of the @p owner the records belong to, then the modes and
   // result modes every method has when any does.
   auto readMethods = [&](ByteReader &v, std::vector<ClassRec::Method> &out,
-                         bool ofStruct) {
+                         MethodOwner owner) {
     uint64_t n;
     if (!detail::readCount(v, n, 4))
       return false;
@@ -536,17 +551,20 @@ Status Reader::readDecls(Interface &out) {
       if (m.Flags & ~kMethodKnownFlags)
         return v.fail("method '" + m.Name + "' has unknown flags " +
                       detail::hex(m.Flags & ~kMethodKnownFlags));
-      if (const char *owner = neverPure(m, ofStruct);
-          owner && (m.Flags & kMethodPure))
-        return v.fail("method '" + m.Name + "' of " + owner +
+      if (const char *never = neverPure(m, owner);
+          never && (m.Flags & kMethodPure))
+        return v.fail("method '" + m.Name + "' of " + never +
                       " is marked pure virtual");
-      // A `shared fn` is a class's method, never an initializer or destroy.
+      // A `shared fn` is a class's method or a trait's requirement of one,
+      // never an initializer or destroy.
       if ((m.Flags & kMethodShared) &&
-          (ofStruct || m.Name == names::kMethodInit ||
+          (owner == MethodOwner::Struct || m.Name == names::kMethodInit ||
            m.Name == names::kMethodInitModulePrivate ||
            m.Name == names::kMethodDestroy || m.Name == names::kMethodDeinit))
         return v.fail("method '" + m.Name + "' of " +
-                      (ofStruct ? "a struct" : "a class") +
+                      (owner == MethodOwner::Struct  ? "a struct"
+                       : owner == MethodOwner::Trait ? "a trait"
+                                                     : "a class") +
                       " is marked 'shared fn'");
     }
     if (v.remaining() > 0) // every method's modes
@@ -590,10 +608,31 @@ Status Reader::readDecls(Interface &out) {
               return true;
             f.Weak = fflags & kFieldWeak;
           }
-          if (!readMethods(v, c.Methods, /*ofStruct=*/false))
+          if (!readMethods(v, c.Methods, MethodOwner::Class))
             return true;
           if (ordered(tag, c.Name, c.Name))
             out.Classes.push_back(std::move(c));
+          return true;
+        }
+        case DeclTag::Trait: {
+          TraitRec t;
+          if (!str(v, t.Name))
+            return true;
+          if (t.Name.empty()) {
+            v.fail("a TRAIT record names no trait");
+            return true;
+          }
+          if (names::isBuiltinTrait(t.Name)) {
+            v.fail("'" + t.Name +
+                   "' is a built-in trait, which a module never declares");
+            return true;
+          }
+          // A requirement is a declaration, never a definition: it fills no
+          // vtable slot of its own and has no body here.
+          if (!readMethods(v, t.Methods, MethodOwner::Trait))
+            return true;
+          if (ordered(tag, t.Name, t.Name))
+            out.Traits.push_back(std::move(t));
           return true;
         }
         case DeclTag::Impl: {
@@ -605,9 +644,16 @@ Status Reader::readDecls(Interface &out) {
             return true;
           }
           const std::string shown = implShown(i);
-          if (!names::isImplBuiltinTrait(i.Trait)) {
+          // A built-in trait an `impl` block gives, or one of the blob's own
+          // TRAIT records, which sort before every IMPL (tag 3 < 4) and so
+          // are all read by now.
+          if (!names::isImplBuiltinTrait(i.Trait) &&
+              std::none_of(
+                  out.Traits.begin(), out.Traits.end(),
+                  [&](const TraitRec &t) { return t.Name == i.Trait; })) {
             v.fail("'" + shown + "': '" + i.Trait +
-                   "' is not a built-in trait an 'impl' block implements");
+                   "' is neither a built-in trait an 'impl' block implements "
+                   "nor a trait of this interface");
             return true;
           }
           // NUL is in no STRS string (validUtf8): the key orders as the
@@ -628,7 +674,7 @@ Status Reader::readDecls(Interface &out) {
           for (ClassRec::Field &f : s.Fields)
             if (!str(v, f.FieldName) || !str(v, f.TypeName))
               return true;
-          if (!readMethods(v, s.Methods, /*ofStruct=*/true))
+          if (!readMethods(v, s.Methods, MethodOwner::Struct))
             return true;
           if (ordered(tag, s.Name, s.Name))
             out.Structs.push_back(std::move(s));

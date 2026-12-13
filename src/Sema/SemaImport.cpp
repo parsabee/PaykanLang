@@ -495,6 +495,9 @@ static void sortModuleInfo(Sema::ModuleInfo &info) {
             byLocalThenName);
   std::sort(info.ExportedFunctions.begin(), info.ExportedFunctions.end(),
             [](const auto &a, const auto &b) { return a.Name < b.Name; });
+  // The traits come from the Traits map, whose order is the string map's.
+  std::sort(info.ExportedTraits.begin(), info.ExportedTraits.end(),
+            [](const auto &a, const auto &b) { return a.Name < b.Name; });
   // The conformances come from TraitImpls, keyed by pointer: sorted, their
   // order is deterministic.
   std::sort(info.ExportedImpls.begin(), info.ExportedImpls.end(),
@@ -623,10 +626,32 @@ Sema::ModuleInfo Sema::exportModuleInfo(ast::TranslationUnit *tu,
     auto it = TraitImpls.find(ty);
     if (it == TraitImpls.end())
       return;
-    for (const TraitRef &tr : it->second)
-      if (tr.Trait->IsBuiltin && tr.Args.empty() &&
-          names::isImplBuiltinTrait(tr.Trait->Decl->getName()))
-        info.ExportedImpls.push_back({name, tr.Trait->Decl->getName()});
+    for (const TraitRef &tr : it->second) {
+      if (!tr.Trait->Decl)
+        continue;
+      const std::string &trait = tr.Trait->Decl->getName();
+      if (tr.Trait->IsBuiltin) {
+        // No built-in trait takes type arguments.
+        if (tr.Args.empty() && names::isImplBuiltinTrait(trait))
+          info.ExportedImpls.push_back({name, trait});
+        continue;
+      }
+      // A conformance to one of the module's own traits, which travels with
+      // its templates: named by the hidden qualifier the importer registers
+      // the trait under (injectTemplates), the one a bound also spells.
+      // Another module's trait is not the module's to export a conformance
+      // to (the orphan rule), and is registered under its own qualifier.
+      if (!OwnTypeQualifier.empty() && Traits.count(trait)) {
+        const std::string qualified =
+            OwnTypeQualifier + names::kQualSep + trait;
+        // A generic trait with its arguments, spelled as an instantiation
+        // (`$lib::Conv<int>`), which the importer reads back with
+        // parseInstantiationName.
+        info.ExportedImpls.push_back(
+            {name, tr.Args.empty() ? qualified
+                                   : instantiationName(qualified, tr.Args)});
+      }
+    }
   };
   // A class the module's code sends to another thread (CrossedClasses, its
   // own and its imports'): an importer's class derived from it is sent as
@@ -736,6 +761,50 @@ Sema::ModuleInfo Sema::exportModuleInfo(ast::TranslationUnit *tu,
         ei.PayloadVariants.push_back(*et->getVariants()[i]);
     }
     info.ExportedEnums.push_back(std::move(ei));
+  }
+
+  // The traits the module declares (docs/language/15-modules.md): an
+  // importer names them and may bound a template by one.  A requirement's
+  // annotations are spelled as written, with `Self` and the trait's type
+  // parameters by position (`#1`, `#2`, ... as ast::traitSpelling writes
+  // them): nothing resolves them here, since what a requirement means is
+  // each implementation's (checkTraitImpl), and the declaration an importer
+  // resolves against travels whole, in the module's templates.
+  for (const auto &[name, trait] : Traits) {
+    // A built-in (every module has those), one whose requirements did not
+    // check, or another module's, registered under its qualified name.
+    if (trait.IsBuiltin || trait.Erroneous || !trait.Decl ||
+        name != trait.Decl->getName())
+      continue;
+    std::vector<const std::string *> spelled{&Ctx.intern(names::kSelfType)};
+    const auto &params = trait.Decl->getTypeParams();
+    spelled.insert(spelled.end(), params.begin(), params.end());
+    auto spell = [&](ast::Type *t) {
+      return t ? ast::traitSpelling(Ctx, t, spelled)
+               : std::string(names::kTypeVoid);
+    };
+    ModuleInfo::TraitInfo ti;
+    // By the hidden qualifier, as the blob's classes and its conformances
+    // to the trait name it: one trait program-wide, whatever a module that
+    // imports it calls the qualifier.
+    ti.Name = OwnTypeQualifier.empty()
+                  ? name
+                  : OwnTypeQualifier + names::kQualSep + name;
+    for (const ast::FuncDecl *fn : trait.Decl->getMethods()) {
+      ModuleInfo::ClassInfo::MethodInfo mi;
+      mi.Name = fn->getName();
+      mi.ReturnTypeName = spell(fn->getReturnType());
+      for (const auto &p : fn->getParams())
+        mi.ParamTypeNames.push_back(spell(p.ParamType));
+      mi.Flags =
+          static_cast<uint8_t>((fn->isView() ? ast::MethodDecl::View : 0) |
+                               (fn->isShared() ? ast::MethodDecl::Shared : 0) |
+                               (fn->isAsync() ? ast::MethodDecl::Async : 0));
+      mi.Modes = ast::paramModes(fn->getParams());
+      mi.Modes.Result = fn->getResultMode();
+      ti.Methods.push_back(std::move(mi));
+    }
+    info.ExportedTraits.push_back(std::move(ti));
   }
 
   // Free functions and constructors declared by the module.  Functions the
@@ -851,6 +920,14 @@ pkm::Interface Sema::toInterface(const ModuleInfo &info) {
   for (auto &ei : info.ExportedEnums)
     iface.Enums.push_back({ei.Name, ei.Variants, ei.IsLocal, ei.OriginModule,
                            ei.PayloadVariants});
+  for (auto &ti : info.ExportedTraits) {
+    pkm::TraitRec tr;
+    tr.Name = ti.Name;
+    for (auto &m : ti.Methods)
+      tr.Methods.push_back({m.Name, m.ReturnTypeName, m.ParamTypeNames, m.Flags,
+                            toModeRecs(m.Modes)});
+    iface.Traits.push_back(std::move(tr));
+  }
   for (auto &ii : info.ExportedImpls)
     iface.Impls.push_back({ii.TypeName, ii.Trait});
   return iface;
@@ -891,6 +968,14 @@ Sema::ModuleInfo Sema::fromInterface(const pkm::Interface &iface) {
   for (auto &er : iface.Enums)
     info.ExportedEnums.push_back({er.Name, er.Variants, er.IsLocal,
                                   er.OriginModule, er.PayloadVariants});
+  for (auto &tr : iface.Traits) {
+    ModuleInfo::TraitInfo ti;
+    ti.Name = tr.Name;
+    for (auto &m : tr.Methods)
+      ti.Methods.push_back({m.Name, m.ReturnTypeName, m.ParamTypeNames, m.Flags,
+                            fromModeRecs(m.Modes)});
+    info.ExportedTraits.push_back(std::move(ti));
+  }
   for (auto &ir : iface.Impls)
     info.ExportedImpls.push_back({ir.TypeName, ir.Trait});
   sortModuleInfo(info);
@@ -1721,7 +1806,19 @@ bool Sema::injectModule(const ModuleInfo &info, const std::string &qualifier,
       ast::Type *ty = Ctx.lookupStructType(ii.TypeName);
       if (!ty)
         ty = Ctx.lookupClassType(ii.TypeName);
-      auto t = Traits.find(ii.Trait);
+      // A generic trait is named with its arguments (`$lib::Conv<int>`).
+      std::string traitName = ii.Trait;
+      std::vector<ast::Type *> traitArgs;
+      if (std::string base; parseInstantiationName(ii.Trait, base, traitArgs)) {
+        if (std::find(traitArgs.begin(), traitArgs.end(), nullptr) !=
+            traitArgs.end()) {
+          error(loc, says + ", whose type arguments do not resolve");
+          ok = false;
+          continue;
+        }
+        traitName = std::move(base);
+      }
+      auto t = Traits.find(traitName);
       if (!ty) {
         error(loc, says + ", but it describes no class or struct '" +
                        ii.TypeName + "'");
@@ -1741,14 +1838,19 @@ bool Sema::injectModule(const ModuleInfo &info, const std::string &qualifier,
         NotSendable.insert(ty);
         continue;
       }
-      if (t == Traits.end() || !t->second.IsBuiltin ||
-          !names::isImplBuiltinTrait(ii.Trait)) {
-        error(loc, says + ", which is not a built-in trait an 'impl' block "
-                          "implements");
+      // A built-in trait an `impl` block gives, or one of the module's own,
+      // which its templates carry and injectTemplates registered under the
+      // qualifier the record names it by.
+      const bool own = t != Traits.end() && !t->second.IsBuiltin &&
+                       !names::isBuiltinTrait(traitName);
+      if (!own && (t == Traits.end() || !t->second.IsBuiltin ||
+                   !names::isImplBuiltinTrait(ii.Trait))) {
+        error(loc, says + ", which is neither a built-in trait an 'impl' block "
+                          "implements nor a trait the module declares");
         ok = false;
         continue;
       }
-      const TraitRef tr{&t->second, {}};
+      const TraitRef tr{&t->second, std::move(traitArgs)};
       // The same conformance reached again (another import path, the hidden
       // qualifier, a superclass's): one fact.
       if (traitImplOwner(ty, tr))
@@ -1803,10 +1905,27 @@ bool Sema::injectModule(const ModuleInfo &info, const std::string &qualifier,
     return true;
   };
 
-  // Types first (function signatures name them) with their conformances,
-  // then functions as qualifier::name and fullModulePath::name, then
-  // templates.
+  // The module's own traits, which travel with its templates: registered
+  // before the conformances, which name them, and before any bound of a
+  // template resolves one.  A private trait is the module's own alone, so
+  // only the hidden qualifier reaches it.
+  auto registerExportedTraits = [&]() {
+    if (!info.Templates)
+      return;
+    for (const std::string &q :
+         {qualifier, fullModulePath, hiddenQualifier(info.Templates->Module)}) {
+      const bool hidden = q == hiddenQualifier(info.Templates->Module);
+      for (auto *td : info.Templates->Traits)
+        if (hidden || !names::isModulePrivateName(td->getName()))
+          Traits[q + names::kQualSep + td->getName()].Decl = td;
+    }
+  };
+
+  // Types first (function signatures name them) with the traits they may
+  // implement and their conformances, then functions as qualifier::name and
+  // fullModulePath::name, then templates.
   bool ok = registerExportedTypes();
+  registerExportedTraits();
   if (ok && !registerExportedImpls())
     ok = false;
   for (auto &fi : info.ExportedFunctions) {
@@ -2207,7 +2326,8 @@ Sema::exportTemplates(ast::TranslationUnit *tu, const std::string &canonical) {
   }
   if (tu->getGenericClassDecls().empty() && tu->getGenericFuncDecls().empty() &&
       tu->getGenericStructDecls().empty() &&
-      tu->getGenericEnumDecls().empty() && members.empty())
+      tu->getGenericEnumDecls().empty() && tu->getTraitDecls().empty() &&
+      members.empty())
     return nullptr;
   // What the module declares, by the names its bodies use for them.
   // (A type of its own has its canonical name, its hidden qualifier's:
@@ -2243,6 +2363,15 @@ Sema::exportTemplates(ast::TranslationUnit *tu, const std::string &canonical) {
     callees.insert(fn->getName());
   for (auto *fn : tu->getGenericFuncDecls())
     callees.insert(fn->getName());
+  // A trait is named where a type is, in a bound or an `is` list, so its
+  // name is spelled like a type's: an importer resolves `$<module>::Greet`
+  // to the trait this module declared, never to one of its own.  One with
+  // type parameters (`Conv<int>`) is written like a generic's, so it is
+  // spelled through that hook instead.
+  for (auto *td : tu->getTraitDecls()) {
+    types.insert(td->getName());
+    generics.insert(td->getName());
+  }
 
   auto mt = std::make_shared<ModuleTemplates>();
   mt->Module = canonical;
@@ -2349,6 +2478,10 @@ Sema::exportTemplates(ast::TranslationUnit *tu, const std::string &canonical) {
   for (auto *ed : tu->getGenericEnumDecls())
     if (EnumTemplates.count(ed->getName()))
       mt->Enums.push_back(cloner.cloneTemplate(ed));
+  for (auto *td : tu->getTraitDecls())
+    if (auto it = Traits.find(td->getName());
+        it != Traits.end() && it->second.Decl == td && !it->second.Erroneous)
+      mt->Traits.push_back(cloner.cloneTemplate(td));
   for (const auto &[im, fns] : members) {
     std::vector<ast::FuncDecl *> copies;
     for (ast::FuncDecl *fn : fns)
@@ -2391,8 +2524,8 @@ std::vector<uint8_t> Sema::encodeTemplates(const ModuleTemplates &mt,
     t.Impls.push_back({pkm::Templates::OwnerKind::Type, 0});
   }
   ast::TranslationUnit unit(ast::SourceLocation(), {}, {}, {}, {}, mt.Classes,
-                            mt.Functions, std::move(impls), {}, {}, mt.Structs,
-                            mt.Enums);
+                            mt.Functions, std::move(impls), mt.Traits, {},
+                            mt.Structs, mt.Enums);
   std::ostringstream os;
   if (!ast::interchange::write(unit, os, error))
     return {};
@@ -2415,7 +2548,7 @@ Sema::decodeTemplates(std::span<const uint8_t> bytes,
     return Status::error("TMPL: the bodies do not read: " + err.str());
   if (!tu->getImports().empty() || !tu->getClassDecls().empty() ||
       !tu->getFuncDecls().empty() || !tu->getEnumDecls().empty() ||
-      !tu->getTraitDecls().empty() || !tu->getStructDecls().empty())
+      !tu->getStructDecls().empty())
     return Status::error("TMPL: the bodies hold more than templates");
   auto mt = std::make_shared<ModuleTemplates>();
   mt->Module = canonical;
@@ -2426,6 +2559,8 @@ Sema::decodeTemplates(std::span<const uint8_t> bytes,
   mt->Functions = tu->getGenericFuncDecls();
   mt->Structs = tu->getGenericStructDecls();
   mt->Enums = tu->getGenericEnumDecls();
+  // The module's own traits, which its bounds and `is` lists name.
+  mt->Traits = tu->getTraitDecls();
   const auto &impls = tu->getImplDecls();
   if (impls.size() != t->Impls.size())
     return Status::error("TMPL: " + std::to_string(impls.size()) +

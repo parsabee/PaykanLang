@@ -28,6 +28,7 @@ Interface sorted(Interface i) {
   std::sort(i.Classes.begin(), i.Classes.end(), byName);
   std::sort(i.Enums.begin(), i.Enums.end(), byName);
   std::sort(i.Structs.begin(), i.Structs.end(), byName);
+  std::sort(i.Traits.begin(), i.Traits.end(), byName);
   std::sort(i.Impls.begin(), i.Impls.end(), [](const auto &a, const auto &b) {
     return std::tie(a.TypeName, a.Trait) < std::tie(b.TypeName, b.Trait);
   });
@@ -543,10 +544,63 @@ TEST(Interface, OptOutsOfSendable) {
     Interface bad = implSample();
     bad.Impls = {{"Key", trait}};
     EXPECT_NE(readError(writeInterface(bad))
-                  .find("is not a built-in trait an 'impl' block implements"),
+                  .find("is neither a built-in trait an 'impl' block "
+                        "implements nor a trait of this interface"),
               std::string::npos)
         << trait;
   }
+}
+
+// TRAIT records (§3.5): a module's own traits with the methods each
+// requires, sorted and unique by name, round-tripping with the rest of the
+// blob.  A conformance to one is an IMPL record naming it, which the reader
+// accepts because the blob declares it; a built-in trait is never a module's
+// to declare.
+TEST(Interface, TraitRecordsRoundTrip) {
+  Interface i = implSample();
+  TraitRec named;
+  named.Name = "$geometry::shapes::Named";
+  named.Methods = {{"name", "Str", {}, kMethodView, {}}};
+  TraitRec sink;
+  sink.Name = "$geometry::shapes::Sink";
+  sink.Methods = {{"take", "void", {"int"}, 0, {}},
+                  {"peek", "int", {}, kMethodView | kMethodShared, {}}};
+  i.Traits = {sink, named};
+  i.Impls.push_back({"Key", "$geometry::shapes::Named"});
+  const std::vector<uint8_t> b = writeInterface(i);
+  StatusOr<Interface> back = readInterface(b, "geometry::shapes");
+  ASSERT_TRUE(back) << back.status().message();
+  EXPECT_EQ(*back, sorted(i));
+  // Sorted by name, whatever order they were written in.
+  ASSERT_EQ((*back).Traits.size(), 2u);
+  EXPECT_EQ((*back).Traits[0].Name, "$geometry::shapes::Named");
+  EXPECT_EQ((*back).Traits[1].Name, "$geometry::shapes::Sink");
+
+  // The rejections, from a blob whose IMPL records name built-in traits
+  // alone: a conformance to a trait the records no longer declare would be
+  // the first error instead.
+  auto rejects = [&](const Interface &bad) {
+    return readError(writeInterface(bad));
+  };
+  Interface unnamed = implSample();
+  unnamed.Traits = {{"", {}}};
+  EXPECT_EQ(rejects(unnamed),
+            "DECLS: a TRAIT record names no trait (at byte 1)");
+  for (const char *builtin : {"Hashable", "Showable", "Cloneable"}) {
+    Interface builtinTrait = implSample();
+    builtinTrait.Traits = {{builtin, {}}};
+    EXPECT_EQ(rejects(builtinTrait),
+              "DECLS: '" + std::string(builtin) +
+                  "' is a built-in trait, which a module never declares (at "
+                  "byte 1)")
+        << builtin;
+  }
+  // A requirement is a declaration, so it fills no vtable slot.
+  Interface pure = implSample();
+  pure.Traits = {{"$geometry::shapes::P",
+                  {{"m", "void", {}, kMethodView | kMethodPure, {}}}}};
+  EXPECT_EQ(rejects(pure),
+            "DECLS: method 'm' of a trait is marked pure virtual (at byte 6)");
 }
 
 TEST(Interface, ImplRecordsAreChecked) {
@@ -556,11 +610,14 @@ TEST(Interface, ImplRecordsAreChecked) {
     bad.Impls = std::move(impls);
     return readError(writeInterface(bad));
   };
+  // A trait the blob does not declare with a TRAIT record, whether it is
+  // built in but no block's to implement (`Showable`, `ValueType`) or no
+  // trait at all.
   for (const char *trait : {"Named", "Showable", "ValueType", ""})
     EXPECT_EQ(rejects({{"Key", trait}}),
               "DECLS: 'impl " + std::string(trait) + " for Key': '" + trait +
-                  "' is not a built-in trait an 'impl' block implements (at "
-                  "byte 2)")
+                  "' is neither a built-in trait an 'impl' block implements "
+                  "nor a trait of this interface (at byte 2)")
         << trait;
   EXPECT_EQ(rejects({{"", "Hashable"}}),
             "DECLS: an IMPL record names no type (at byte 2)");

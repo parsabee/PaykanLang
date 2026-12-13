@@ -203,6 +203,16 @@ void dumpIface(const File &f, std::ostream &os) {
          << ((m.Flags & kMethodParSafe) ? " par-safe" : "")
          << ((m.Flags & kMethodWaits) ? " waits" : "") << "\n";
   }
+  for (const TraitRec &t : i.Traits) {
+    os << "  trait " << t.Name << "\n";
+    for (const ClassRec::Method &m : t.Methods)
+      os << "    requires " << m.Name << "("
+         << params(m.ParamTypeNames, m.Modes) << ") -> " << result(m.Modes)
+         << m.ReturnTypeName << " flags "
+         << detail::hex(m.Flags & ~(kMethodParSafe | kMethodWaits))
+         << ((m.Flags & kMethodParSafe) ? " par-safe" : "")
+         << ((m.Flags & kMethodWaits) ? " waits" : "") << "\n";
+  }
   for (const ImplRec &im : i.Impls)
     os << "  impl " << im.Trait << " for " << im.TypeName << "\n";
   for (const FuncRec &fn : i.Functions)

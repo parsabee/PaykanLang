@@ -40,15 +40,18 @@ enum class PartTag : uint32_t {
   Diag = 7
 };
 
-/// DECLS record tags (§3.5); TRAIT, CONST and TEMPLATE_* are not written by
-/// the prototype.  IMPL is written in its prototype form, `Str for; Str
-/// trait`, for a CLASS or STRUCT record's conformance to a built-in trait an
-/// `impl` block implements (names::isImplBuiltinTrait).  STRUCT (9) is the
+/// DECLS record tags (§3.5); CONST and TEMPLATE_* are not written by the
+/// prototype.  IMPL is written in its prototype form, `Str for; Str trait`,
+/// for a CLASS or STRUCT record's conformance to a built-in trait an `impl`
+/// block implements (names::isImplBuiltinTrait).  STRUCT (9) is the
 /// prototype's record for a struct type (docs/language/11-structs.md): a
 /// name, fields and methods, like a CLASS without a superclass or a vtable.
+/// TRAIT (3) carries a module's own traits, in the prototype's form: a name
+/// and its requirements, each a method record.
 enum class DeclTag : uint8_t {
   Enum = 1,
   Class = 2,
+  Trait = 3,
   Impl = 4,
   Func = 5,
   Struct = 9
@@ -168,6 +171,17 @@ struct StructRec {
   bool operator==(const StructRec &) const = default;
 };
 
+/// ModuleInfo::TraitInfo: a trait the module declares, with the methods it
+/// requires.  A requirement is a method record whose flags say how it is
+/// written (`view fn`, `shared fn`); a built-in trait is never written, and
+/// nor is a trait the module merely reached through its own imports (names
+/// are not re-exported, docs/language/15-modules.md).
+struct TraitRec {
+  std::string Name;
+  std::vector<ClassRec::Method> Methods;
+  bool operator==(const TraitRec &) const = default;
+};
+
 /// ModuleInfo::ImplInfo: `impl Trait for TypeName`, a conformance recorded
 /// on the type itself (a subclass has its superclass's).
 struct ImplRec {
@@ -197,6 +211,7 @@ struct Interface {
   std::vector<ClassRec> Classes;
   std::vector<EnumRec> Enums;
   std::vector<StructRec> Structs;
+  std::vector<TraitRec> Traits;
   std::vector<ImplRec> Impls;
   std::string DisplayFile; ///< DIAG: project-relative; "" writes no DIAG
   bool operator==(const Interface &) const = default;

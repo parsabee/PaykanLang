@@ -5260,11 +5260,12 @@ TEST(Pkm, ConformancesAcrossModules) {
     fs::rename(p.Dir / "keys.away", p.Dir / "lib" / "keys.pkn");
   }
 
-  // keys' interface records the conformances of its types, its private
-  // struct's, those of the instantiations it made and of the types it
-  // describes again (`err::Status`'s Raisable), not a user trait's;
-  // mid's records those of the types it describes again, and none of its
-  // subclass of CK; m2's those of the instantiations it made.
+  // keys' interface records its own traits and the conformances of its
+  // types, its private struct's, those of the instantiations it made and of
+  // the types it describes again (`err::Status`'s Raisable), a trait of its
+  // own included, which it names by its hidden qualifier; mid's records
+  // those of the types it describes again, and none of its subclass of CK;
+  // m2's those of the instantiations it made.
   auto keys = p.paykan(kPaykan, "pkm dump --section=iface pk/lib/keys.pkm");
   ASSERT_EQ(keys.exitCode, 0) << keys.out;
   EXPECT_TRUE(contains(keys.out, "  impl Raisable for $::error::Status\n"
@@ -5275,7 +5276,11 @@ TEST(Pkm, ConformancesAcrossModules) {
   EXPECT_TRUE(contains(keys.out, "  impl Hashable for GBox<int>\n"
                                  "  impl Hashable for Keyed<int>\n"))
       << keys.out;
-  EXPECT_FALSE(contains(keys.out, "Named")) << keys.out;
+  EXPECT_TRUE(contains(keys.out, "  trait $lib::keys::Named\n"
+                                 "    requires name() -> Str flags 0x2\n"))
+      << keys.out;
+  EXPECT_TRUE(contains(keys.out, "  impl $lib::keys::Named for GBox<int>\n"))
+      << keys.out;
   auto mid = p.paykan(kPaykan, "pkm dump --section=iface pk/lib/mid.pkm");
   ASSERT_EQ(mid.exitCode, 0) << mid.out;
   EXPECT_TRUE(contains(mid.out, "  struct $lib::keys::Key [imported from "
@@ -5294,9 +5299,10 @@ TEST(Pkm, ConformancesAcrossModules) {
   EXPECT_TRUE(contains(m2.out, "  impl Hashable for Keyed<$lib::keys::Key>\n"))
       << m2.out;
 
-  // keys' templates carry every `impl` block of its generic types, `impl
-  // Trait for` blocks too: GBox's plain, Hashable and Named blocks, and
-  // Keyed's Hashable block.
+  // keys' templates carry its traits and every `impl` block of its generic
+  // types, `impl Trait for` blocks too: GBox's plain, Hashable and Named
+  // blocks, and Keyed's Hashable block.  A block's trait of the module's own
+  // is spelled by the hidden qualifier, as a bound naming it is.
   auto tmpl = p.paykan(kPaykan, "pkm dump --section=tmpl pk/lib/keys.pkm");
   ASSERT_EQ(tmpl.exitCode, 0) << tmpl.out;
   EXPECT_TRUE(contains(tmpl.out, "  impls 4\n    class 0\n    class 0\n"
@@ -5311,7 +5317,9 @@ TEST(Pkm, ConformancesAcrossModules) {
   };
   EXPECT_EQ(count("(for\n"), 3u) << tmpl.out;
   EXPECT_EQ(count(" \"Hashable\"))\n"), 2u) << tmpl.out;
-  EXPECT_EQ(count(" \"Named\"))\n"), 1u) << tmpl.out;
+  EXPECT_EQ(count(" \"$lib::keys::Named\"))\n"), 1u) << tmpl.out;
+  EXPECT_TRUE(contains(tmpl.out, "    (trait @21:1-21:39 \"Named\"\n"))
+      << tmpl.out;
 }
 
 // The conformances are part of the interface: adding or removing one makes
@@ -5410,8 +5418,9 @@ TEST(Pkm, AForgedConformanceIsRejected) {
   };
   // (A record names the module's type by its module: `$keys::Key`.)
   const char *notBuiltin = "has a bad IFACE section: DECLS: 'impl Named for "
-                           "keys::Key': 'Named' is not a built-in trait an "
-                           "'impl' block implements";
+                           "keys::Key': 'Named' is neither a built-in trait "
+                           "an 'impl' block implements nor a trait of this "
+                           "interface";
 
   // The cache entry, then the one rebuilt in its place.
   ASSERT_EQ(paykan("main.pkn").exitCode, 5);
@@ -5722,12 +5731,13 @@ void expectOnEveryPath(const EveryPathProject &p) {
 
 } // namespace
 
-// A template of another module bounded by that module's own trait is
-// reported at the importer's request (#147), and a bound checked once the
-// `impl` blocks are known in the template's file, whether the module comes
-// from its source, the cache, or a prebuilt file, on run, build and
-// --emit-c alike; the module's function that is not generic runs on each.
-TEST(Pkm, AForeignTraitBoundIsReportedOnEveryPath) {
+// A bound checked once the `impl` blocks are known in the template's file
+// is reported there, whether the module comes from its source, the cache,
+// or a prebuilt file, on run, build and --emit-c alike; the module's
+// function that is not generic runs on each.  A template bounded by the
+// module's own trait is instantiated on every path (#147, #469): the trait
+// travels with the templates, so `pets::wrap` compiles and runs.
+TEST(Pkm, ADeferredBoundIsReportedOnEveryPath) {
   REQUIRE_BACKEND();
   EveryPathProject p;
   p.Dir = fs::temp_directory_path() /
@@ -5769,12 +5779,7 @@ class Holder<T> {
        "lib/pets.pkn:10:3: error: '_F' does not implement trait 'Hashable', "
        "which 'lib::pets::Set' requires of 'K'\n"
        "main.pkn:3:11: note: in instantiation of 'Holder<int>' requested "
-       "here\n"
-       "main.pkn:4:32: error: 'lib::pets::wrap<int>' cannot be instantiated "
-       "here: it uses 'lib::pets::greet', which requires 'T' to implement "
-       "trait 'Named' of module 'lib::pets', and another module's traits are "
-       "not supported yet (#147)\n"
-       "lib/pets.pkn:5:34: note: 'lib::pets::greet' is used here\n"}};
+       "here\n"}};
   p.Ok = "ok.pkn";
   p.OkOutput = "hello, Rex hello, Rex\n";
   expectOnEveryPath(p);
@@ -5785,8 +5790,8 @@ class Holder<T> {
 // module comes from its source, the cache or a prebuilt file, and an
 // importer's instantiation checks them as the module would check its own:
 // an `impl Hashable for` block's body, a block of the module's own trait,
-// whose methods it gets but not the trait, and an `impl Showable for` block of
-// a class.  An importer's subclass of the module's Hashable class is
+// whose methods and trait both it gets (#147), and an `impl Showable for`
+// block of a class.  An importer's subclass of the module's Hashable class is
 // Hashable through it, and cannot repeat the conformance.
 TEST(Pkm, TraitBlocksAndSubclassesOnEveryPath) {
   REQUIRE_BACKEND();

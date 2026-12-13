@@ -1296,6 +1296,18 @@ FuncDecl *ASTCloner::cloneTemplate(FuncDecl *fn) {
   return out;
 }
 
+TraitDecl *ASTCloner::cloneTemplate(TraitDecl *td) {
+  std::vector<const std::string *> params;
+  for (auto *p : td->getTypeParams())
+    params.push_back(&in(*p));
+  std::vector<FuncDecl *> methods;
+  methods.reserve(td->getMethods().size());
+  for (FuncDecl *fn : td->getMethods())
+    methods.push_back(cloneTemplate(fn));
+  return Ctx.make<TraitDecl>(td->getLocation(), in(td->getName()),
+                             std::move(params), std::move(methods));
+}
+
 ClassDecl *ASTCloner::cloneTemplate(ClassDecl *cd) {
   ClassDecl *copy = cloneClassDecl(cd, cd->getName());
   std::vector<const std::string *> params;

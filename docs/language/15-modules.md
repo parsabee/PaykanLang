@@ -189,17 +189,17 @@ primitive types) need no import.
 
 ## What Can Be Imported
 
-A module exposes its top-level **function** (`fn`), **class**, **struct** and **enum**
-declarations. There is no explicit `export` keyword: everything declared at the top
+A module exposes its top-level **function** (`fn`), **class**, **struct**, **enum** and
+**trait** declarations. There is no explicit `export` keyword: everything declared at the top
 level is importable under the chosen qualifier or alias, except the names that start with an
-underscore, which are [private to the module](#private-to-the-module). A module's **traits**
-are not exported yet: an importer cannot name `m::Trait` in a bound or an `impl ... for`
-(`unknown trait 'm::Trait'`), and a template of `m` bounded by one, directly or through a
-template it uses, cannot be instantiated there (`... another module's traits are not
-supported yet (#147)`; see [Traits](06-traits.md#not-supported-yet)). A type's
-conformance to a built-in trait is exported with it: `struct Key is Hashable` with its `hash`
-(or an `impl Hashable for Key` block) in the module makes `m::Key` a `HashMap` key in its
-importers ([Traits](06-traits.md#hashable)).
+underscore, which are [private to the module](#private-to-the-module). An importer names a
+trait as it names a type — `m::Trait` in a bound, an `is` list or an `impl ... for` — and so
+can instantiate a template of `m` bounded by one
+([Traits](06-traits.md#traits-across-modules)). A trait the importer declares under the same
+name is a different trait, and satisfies no bound of `m`'s. A type's conformance is exported
+with it, to a built-in trait and to one of the module's own alike: `struct Key is Hashable`
+with its `hash` (or an `impl Hashable for Key` block) in the module makes `m::Key` a
+`HashMap` key in its importers ([Traits](06-traits.md#hashable)).
 
 An imported enum is named like any other qualified type. Use `mod::Enum` (or `Alias::Enum`, or
 the full `path::to::mod::Enum`) wherever a type is expected, and `mod::Enum::Variant` to name a

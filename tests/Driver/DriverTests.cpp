@@ -2067,11 +2067,12 @@ TEST(Driver, ErrorsInAnImportedTemplateNameItsGenericsPlainly) {
 
 // And every other name of the module, or of a module it imports, that an
 // error at an importer's instance of its template spells, wherever in the
-// message it is: a type argument of the trait of a block whose bound the
-// instance does not meet, a template in a field's type, a function the body
-// calls.  Each by its module's path (`::collections::List<lib::g::Node>`),
-// from the module's source and from a prebuilt module file alike: the hidden
-// qualifier (`$lib::g::`) is the compiler's own.
+// message it is: the trait of a block whose bound the instance does not meet
+// and that trait's type argument, a template in a field's type, a function
+// the body calls.  Each by its module's path
+// (`::collections::List<lib::g::Node>`), from the module's source and from a
+// prebuilt module file alike: the hidden qualifier (`$lib::g::`) is the
+// compiler's own.
 TEST(Driver, ErrorsInAnImportedTemplateNameEveryNameByItsModule) {
   auto dir = std::filesystem::temp_directory_path() /
              ("drv_hidden_names_all_" + std::to_string(getpid()));
@@ -2117,7 +2118,7 @@ TEST(Driver, ErrorsInAnImportedTemplateNameEveryNameByItsModule) {
     EXPECT_EQ(r.exitCode, 1) << cmd << "\n" << r.out;
     for (const char *message :
          {"main.pkn:6:10: error: no method 'cv' on type 'Box<Mine>': 'cv' is "
-          "in 'impl Conv<::collections::List<Node>> for Box<T is "
+          "in 'impl lib::g::Conv<::collections::List<Node>> for Box<T is "
           "Hashable>', and 'Mine' is not 'Hashable'\n",
           "lib/g.pkn:8:17: error: field 'm' in class 'Hold<int>' type "
           "argument 1 of '::collections::List' has type 'int[]': a slice can "
