@@ -82,6 +82,7 @@ add_executable(sema_tests
     Sema/MatchBindingTests.cpp
     Sema/ArchetypeTests.cpp
     Sema/FuncTests.cpp
+    Sema/RecursionTests.cpp
     Sema/NativeTests.cpp
     Sema/ControlFlowTests.cpp
     Sema/ClassTests.cpp

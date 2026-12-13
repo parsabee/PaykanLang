@@ -745,6 +745,9 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// checked.
   struct ParSafety;
   bool checkParSafety(ast::TranslationUnit *tu);
+  /// A function that can only call itself (SemaRecursion.cpp), once every
+  /// body and instantiation is checked.
+  bool checkEndlessRecursion(ast::TranslationUnit *tu);
   /// An importer may derive classes from this module's: set for an import
   /// and for `--emit-pkm`.  Without it, a module with a `main` is a program
   /// and knows every class derived from its own.

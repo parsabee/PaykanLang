@@ -490,6 +490,9 @@ inline constexpr const char *kPaykanHeapSetTracking =
     "Paykan_heap_set_tracking";
 inline constexpr const char *kPaykanHeapDump = "Paykan_heap_dump";
 inline constexpr const char *kPaykanHeapLiveBlocks = "Paykan_heap_live_blocks";
+// What an executable's entry code calls before the program's `main`: the
+// handler that says a call went too deep (src/Runtime/Stack.c).
+inline constexpr const char *kPaykanStackGuard = "Paykan_stack_guard_install";
 inline constexpr const char *kPaykanHeapLiveBytes = "Paykan_heap_live_bytes";
 
 // -- Environment variables

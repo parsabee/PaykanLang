@@ -70,6 +70,9 @@ Status addEntryPoint(llvm::Module &module) {
 
   auto *bb = llvm::BasicBlock::Create(ctx, "entry", entry);
   b.SetInsertPoint(bb);
+  // A call that goes too deep says so, instead of faulting without a word
+  // (the C path's main() installs the same handler).
+  b.CreateCall(fn(names::kPaykanStackGuard, voidTy, {}));
   // PAYKAN_TRACK_HEAP: select the tracking allocator before the program
   // allocates anything (the C path's main() does the same).
   llvm::Value *trackEnv =

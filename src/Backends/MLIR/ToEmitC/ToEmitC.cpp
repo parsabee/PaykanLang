@@ -1108,6 +1108,8 @@ void addEntryPoint(Unit &u) {
   b.setInsertionPointToEnd(m.getBody());
   std::ostringstream c;
   c << "int main(int argc, char **argv) {\n"
+    // A call that goes too deep says so, instead of faulting without a word.
+    << "  " << names::kPaykanStackGuard << "();\n"
     << "  int track = getenv(\"" << names::kPaykanTrackHeapEnv
     << "\") != NULL;\n"
     << "  if (track) {\n"

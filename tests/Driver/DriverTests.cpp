@@ -5449,3 +5449,45 @@ TEST(Driver, AProgramsModuleMayShareALibraryModulesName) {
   }
   std::filesystem::remove_all(dir);
 }
+
+// A call that goes too deep says so (Runtime.h, "Stack guard"): the program
+// recurses to a depth no stack holds, and the handler the entry point
+// installed writes one line before the program dies of the signal, which is
+// what it died of before.  On both paths, the entry point the backend adds
+// and the `main()` the C holds, at -O0: a deeper optimisation may turn this
+// call into a jump, which recurses forever instead of running out of stack.
+TEST(Driver, ACallThatGoesTooDeepSaysSo) {
+#if defined(PAYKAN_TEST_SANITIZED)
+  GTEST_SKIP() << "a sanitizer runtime reports a stack overflow itself";
+#else
+  REQUIRE_BACKEND();
+  auto dir = freshDir("stack_overflow");
+  const auto src = (dir / "deep.pkn").string();
+  // Not an endless recursion -- Sema rejects one (docs/language/
+  // 03-functions.md, "Recursion") -- a base case this many calls away.
+  std::ofstream(src) << "fn down(n: int) -> int {\n"
+                        "  if n == 0 { return 0; }\n"
+                        "  return 1 + down(n - 1);\n"
+                        "}\n"
+                        "fn main() -> int { return down(100000000); }\n";
+  const std::string said =
+      "paykan: stack overflow: a call went too deep (an endless recursion?)";
+
+  const std::string exe = (dir / "deep").string();
+  auto built = run(paykanRun() + " -O0 build -o " + shellWord(exe) + " " +
+                   shellWord(src) + " 2>&1");
+  ASSERT_EQ(built.exitCode, 0) << built.out;
+  auto ran = run(shellWord(exe) + " 2>&1");
+  EXPECT_NE(ran.exitCode, 0) << ran.out;
+  EXPECT_NE(ran.out.find(said), std::string::npos) << ran.out;
+
+  CPath cpath(dir);
+  const std::string cexe = (dir / "deep-c").string();
+  auto cBuilt = cpath.build(src, "-O0", cexe);
+  ASSERT_EQ(cBuilt.exitCode, 0) << cBuilt.out;
+  auto cRan = run(shellWord(cexe) + " 2>&1");
+  EXPECT_NE(cRan.exitCode, 0) << cRan.out;
+  EXPECT_NE(cRan.out.find(said), std::string::npos) << cRan.out;
+  std::filesystem::remove_all(dir);
+#endif
+}
