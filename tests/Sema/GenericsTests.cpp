@@ -2213,10 +2213,10 @@ TEST(Generics, ABoundAnArgumentMakesRightIsAccepted) {
 // A bound's type argument that is a result naming a parameter is each
 // use's too (`Conv<A ! err::Status>` asks for `Conv<int ! err::Status>`
 // with `int` for `A`), and its error set is checked where the bound is
-// written: no member a parameter (a set cannot name one yet), and the
-// members that name none as each use resolves them, none named twice and
-// no two related.  Base took a result for a type naming no parameter and
-// resolved it there: `unknown class type 'A'`.
+// written: the members that name no parameter as each use resolves them,
+// none named twice and no two related.  A member that names one is each
+// use's, Raisable there.  Base took a result for a type naming no parameter
+// and resolved it there: `unknown class type 'A'`.
 TEST(Generics, ABoundsResultThatNamesAParameterIsEachUses) {
   const std::string decls = R"(import ::error as err;
 trait Conv<Q> { view fn cv() -> int; }
@@ -2233,20 +2233,37 @@ impl Conv<int ! err::Status> for N { view fn cv() -> int { return 4; } } impl Co
     auto r = semaCheck(ok);
     EXPECT_TRUE(r.Ok) << ok << r.Diagnostics;
   }
+  // A member that names the parameter, which the use's argument makes a
+  // type of its own: Raisable there, as a written member is at the bound.
+  struct Member {
+    const char *Bound;
+    const char *Arg;  // one the conformance is found with
+    const char *Said; // the set an `int` makes, which is not Raisable
+  };
+  for (const Member &m : {Member{"Conv<int ! A>", "err::Status", "int ! int"},
+                          Member{"Conv<int ! err::Status | A>", "Base",
+                                 "int ! err::Status | int"}}) {
+    const std::string use =
+        std::string("fn g<A, B is ") + m.Bound +
+        ">(b: view B) -> int { return b.cv(); }\nfn main() -> int { return g<";
+    auto r = semaCheck(decls + use + m.Arg + ", N>(N(1)); }\n");
+    EXPECT_TRUE(r.Ok) << m.Bound << r.Diagnostics;
+    auto bad = semaCheck(decls + use + "int, N>(N(1)); }\n");
+    EXPECT_FALSE(bad.Ok) << m.Bound;
+    EXPECT_EQ(countOf(bad.Diagnostics,
+                      ":7:27: error: 'int' in '" + std::string(m.Said) +
+                          "' does not implement trait 'Raisable'\n"),
+              1u)
+        << m.Bound << bad.Diagnostics;
+  }
   struct Case {
     const char *Bound;
     const char *Error;
   };
   for (const Case &c :
-       {Case{"Conv<int ! A>",
-             "6:19: error: an error set cannot name a type parameter ('A') "
-             "yet"},
-        Case{"Conv<A ! Nope>", "6:23: error: the error set of 'A ! Nope' "
+       {Case{"Conv<A ! Nope>", "6:23: error: the error set of 'A ! Nope' "
                                "has unknown class type 'Nope'"},
         // A set's members, as each use resolves them.
-        Case{"Conv<int ! err::Status | A>",
-             "6:19: error: an error set cannot name a type parameter ('A') "
-             "yet"},
         Case{"Conv<A ! Base | Base>",
              "6:30: error: 'Base' is named twice in 'A ! Base | Base'"},
         Case{"Conv<A ! err::Status | Sub | Base>",

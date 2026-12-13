@@ -2389,10 +2389,6 @@ public:
 class FallibleType : public Type {
   Type *Success;
   std::vector<Type *> Errors;
-  /// On an instantiation's copy (ASTCloner): the type parameters its
-  /// template wrote as members, which the copy holds substituted.  Sema
-  /// reports them (a set cannot name a type parameter yet).
-  std::vector<const std::string *> ParamMembers;
 
 public:
   FallibleType(SourceLocation loc, Type *success, std::vector<Type *> errors)
@@ -2403,10 +2399,6 @@ public:
   Type *getSuccessType() const { return Success; }
   const std::vector<Type *> &getErrorTypes() const { return Errors; }
   size_t getNumErrors() const { return Errors.size(); }
-  const std::vector<const std::string *> &getParamMembers() const {
-    return ParamMembers;
-  }
-  void addParamMember(const std::string *name) { ParamMembers.push_back(name); }
 
   static bool classof(const ASTNode *N) {
     return N->getKind() == NK_FallibleType;

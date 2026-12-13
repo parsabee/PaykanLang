@@ -15,6 +15,7 @@
 #include "ModuleName.h"
 #include "Names.h"
 #include "Sema.h"
+#include "SemaInternal.h"
 
 #include <algorithm>
 
@@ -53,10 +54,9 @@ std::string fnSignature(bool async, bool shared, bool view,
 constexpr const char *kUniqueMoveOnly =
     "a unique reference, a 'Str' or a task is move-only";
 
-/// Whether the type annotation @p ann names one of @p params, where an
-/// instance's copy puts its type arguments (ASTCloner::cloneType): a struct
-/// is named, and not made of its fields.
-bool namesParam(const ast::Type *ann, const StringSet &params) {
+} // namespace
+
+bool detail::namesParam(const ast::Type *ann, const StringSet &params) {
   auto any = [&](const std::vector<ast::Type *> &parts) {
     return std::any_of(parts.begin(), parts.end(), [&](const ast::Type *t) {
       return namesParam(t, params);
@@ -89,7 +89,7 @@ bool namesParam(const ast::Type *ann, const StringSet &params) {
   return false; // a built-in type, an enum
 }
 
-} // namespace
+using detail::namesParam;
 
 void Sema::registerBuiltinTraits() {
   // `trait <name> { view fn <method>() -> <ret>; }`, or `trait <name>;`
@@ -744,20 +744,11 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
     return true;
   }
   if (auto *rt = ast::dyn_cast<ast::FallibleType>(ann)) {
-    // resolveFallibleAnnotation: the set, none of whose members is a
-    // parameter (a set cannot name one yet, whatever its argument is), and
-    // whose members that name none are resolved as each use resolves them,
-    // none named twice and no two related; then the success.
+    // resolveFallibleAnnotation: the set, whose members that name no
+    // parameter are resolved as each use resolves them, none named twice and
+    // no two related; then the success.
     const ast::SourceLocation at =
         rt->getLocation().isValid() ? rt->getLocation() : loc;
-    for (ast::Type *member : rt->getErrorTypes()) {
-      if (const auto *ct = ast::dyn_cast<ast::ClassType>(member);
-          ct && params.count(ct->getName())) {
-        error(at, "an error set cannot name a type parameter ('" +
-                      ct->getName() + "') yet");
-        return false;
-      }
-    }
     // A member that names a parameter (an instance of a generic error) is
     // each use's, and so are the duplicates and relations it may make.
     std::vector<ast::Type *> plain;

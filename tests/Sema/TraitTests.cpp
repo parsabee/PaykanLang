@@ -839,20 +839,16 @@ TEST(Traits, ARequirementWrongForEveryImplementationIsTheTraits) {
       {"view fn cv(o: Nope<Q>) -> int", "unknown generic class 'Nope'"},
       {"view fn cv() -> (Self, Nope)",
        "method 'cv' of trait 'Conv' element 1 has unknown class type 'Nope'"},
-      {"view fn cv() -> int ! Q",
-       "an error set cannot name a type parameter ('Q') yet"},
       {"view fn cv() -> Q ! Nope",
        "the error set of 'Q ! Nope' has unknown class type 'Nope'"},
-      // A set: no member a parameter, each member resolved, none named
-      // twice and no two related, whatever the parameter is.
-      {"view fn cv() -> int ! err::Status | Q",
-       "an error set cannot name a type parameter ('Q') yet"},
+      // A set: each member that names no parameter resolved, none named
+      // twice and no two related, whatever the parameter is.  (A member
+      // that names one is each implementation's:
+      // ARequirementsSetMayNameTheTraitsParameter.)
       {"view fn cv() -> Q ! Base | Nope",
        "the error set of 'Q ! Base | Nope' has unknown class type 'Nope'"},
       {"view fn cv() -> Q ! Base | Base",
        "'Base' is named twice in 'Q ! Base | Base'"},
-      {"view fn cv() -> ! Sub | Q", // (the parameter first)
-       "an error set cannot name a type parameter ('Q') yet"},
       {"view fn cv() -> Self ! Sub | err::Status | Base",
        "'Sub' and 'Base' are both in 'Self ! Sub | err::Status | Base', and "
        "'Sub' is a subclass of 'Base': 'Self ! err::Status | Base' carries "
@@ -961,6 +957,61 @@ TEST(Traits, ARequirementWrongForEveryImplementationIsTheTraits) {
         EXPECT_EQ(r.ErrorCount, 1u) << program << r.Diagnostics;
       }
     }
+}
+
+// A requirement's error set may name the trait's own type parameter (`view
+// fn read() -> int ! E` of a `Source<E>`).  A trait's parameters take no
+// bounds, so that every member of a set is Raisable is checked of the
+// argument each `impl ... for` block gives, where the requirement is
+// resolved; a template's own parameter is bounded `is Raisable` instead
+// (Generics.AnErrorSetNamesAParameterBoundedRaisable).
+TEST(Traits, ARequirementsSetMayNameTheTraitsParameter) {
+  const std::string decls =
+      "class Base; impl Base { view fn message() -> Str { return \"B\"; } }\n"
+      "impl Raisable for Base;\n"
+      "class Sub extn Base;\n"
+      "trait Source<E> { view fn read() -> int ! E; }\n"
+      "trait Twice<E> { view fn read() -> ! Sub | E; }\n"
+      "class Dog { n: int; }\n";
+  // The trait on its own: nothing stands for its parameter yet.
+  auto alone = semaCheck(decls + "fn main() -> int { return 0; }\n");
+  EXPECT_TRUE(alone.Ok) << alone.Diagnostics;
+  // A block whose argument is Raisable, and a bound that asks for it: the
+  // method is the requirement's with the argument put in.
+  auto ok = semaCheck(decls + R"(impl Source<Base> for Dog {
+  view fn read() -> int ! Base { if self.n < 0 { raise Base(); } return self.n; }
+}
+fn total<T is Source<Base>>(d: view T) -> int {
+  match d.read() {
+    v: int { return v; }
+    ! e: Base { return -1; }
+  }
+}
+fn main() -> int { return total(Dog(5)); }
+)");
+  EXPECT_TRUE(ok.Ok) << ok.Diagnostics;
+  // A member of the set a block makes concrete must implement Raisable,
+  // and the trait's instance is named.
+  auto bad = semaCheck(
+      decls +
+      "impl Source<int> for Dog { view fn read() -> int ! int { return 1; } }\n"
+      "fn main() -> int { return 0; }\n");
+  EXPECT_FALSE(bad.Ok);
+  expectAll(bad,
+            {"error: 'int' in 'int ! int' does not implement trait 'Raisable'",
+             "note: in the result of method 'read' of trait 'Source<int>'"});
+  // The parameter beside a written member, and after it.
+  auto both = semaCheck(
+      decls + "impl Twice<Base> for Dog { view fn read() -> ! Sub { } }\n"
+              "fn main() -> int { return 0; }\n");
+  EXPECT_FALSE(both.Ok);
+  expectAll(both, {"error: 'Sub' and 'Base' are both in '! Sub | Base'"});
+  auto twice = semaCheck(
+      decls + "class Other; impl Other { view fn message() -> Str { return "
+              "\"O\"; } }\nimpl Raisable for Other;\n"
+              "impl Twice<Other> for Dog { view fn read() -> ! Sub { } }\n"
+              "fn main() -> int { return 0; }\n");
+  EXPECT_TRUE(twice.Ok) << twice.Diagnostics;
 }
 
 // A trait is no type.  Where one was meant a type parameter bounded by it

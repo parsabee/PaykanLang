@@ -7369,6 +7369,87 @@ TEST(Pkm, AGenericTraitReachesAnImporter) {
   fs::remove_all(dir);
 }
 
+// A module's template whose error set names a type parameter bounded `is
+// Raisable` reaches an importer from source, the cache and a prebuilt file:
+// the importer instantiates it with an error of its own, and the bound
+// refuses a type that is no error.
+TEST(Pkm, AGenericErrorSetReachesAnImporter) {
+  REQUIRE_BACKEND();
+  const fs::path dir = fs::temp_directory_path() /
+                       ("pkm_generic_set_" + std::to_string(getpid()));
+  fs::remove_all(dir);
+  writeFile(dir / "lib" / "g.pkn",
+            "class Lost is Raisable;\n"
+            "impl Lost { view fn message() -> Str { return \"lost\"; } }\n"
+            "fn lost(k: int) -> int ! Lost {\n"
+            "  if k < 0 { raise Lost(); }\n  return k;\n}\n"
+            "fn orElse<E is Raisable>(r: int ! E, d: int) -> int {\n"
+            "  match r { v: int { return v; } ! e: E { return d; } }\n}\n"
+            "class Hold<E is Raisable> { r: int ! E; }\n"
+            "impl Hold<E is Raisable> {\n"
+            "  view fn pick(d: int) -> int {\n"
+            "    match self.r { v: int { return v; } ! e: E { return d; } }\n"
+            "  }\n}\n");
+  writeFile(
+      dir / "main.pkn",
+      "import ::io;\nimport lib::g;\n"
+      "struct Mine { code: int; }\n"
+      "impl Mine {\n"
+      "  view fn message() -> Str { return \"mine \" + Str(self.code); }\n"
+      "}\n"
+      "impl Raisable for Mine;\n"
+      "fn mine(k: int) -> int ! Mine {\n"
+      "  if k < 0 { raise Mine(2); }\n  return k;\n}\n"
+      "fn main() -> int {\n"
+      "  io::println(Str(g::orElse(mine(4), 6)) + \" \" +\n"
+      "              Str(g::orElse(mine(-1), 6)) + \" \" +\n"
+      "              Str(g::Hold<Mine>(mine(3)).pick(8)) + \" \" +\n"
+      "              Str(g::Hold<Mine>(mine(-1)).pick(8)) + \" \" +\n"
+      "              Str(g::orElse(g::lost(-1), 7)));\n"
+      "  return 0;\n}\n");
+  writeFile(dir / "bad.pkn",
+            "import lib::g;\n"
+            "fn main() -> int { return g::orElse<int>(1, 2); }\n");
+  auto paykan = [&](const std::string &args) {
+    return run("cd " + dir.string() + " && " + paykanCmd() + " " + args);
+  };
+  const std::string expected = "4 6 3 8 7\n";
+  const std::string claim =
+      "bad.pkn:2:27: error: 'int' does not implement trait 'Raisable', which "
+      "'g::orElse' requires of 'E'";
+  auto source = paykan("--verbose main.pkn");
+  ASSERT_EQ(source.exitCode, 0) << source.out;
+  EXPECT_TRUE(builtFromSource(source.out, "lib::g")) << source.out;
+  EXPECT_TRUE(contains(source.out, expected)) << source.out;
+  auto bad = paykan("--check-only bad.pkn");
+  EXPECT_NE(bad.exitCode, 0);
+  EXPECT_TRUE(contains(bad.out, claim)) << bad.out;
+  auto cached = paykan("--verbose main.pkn");
+  ASSERT_EQ(cached.exitCode, 0) << cached.out;
+  EXPECT_TRUE(contains(cached.out,
+                       "module lib::g: cache .paykan_cache/lib/g.pkm usable"))
+      << cached.out;
+  EXPECT_TRUE(contains(cached.out, expected)) << cached.out;
+  // Prebuilt, the source gone: the template and its bound come from the
+  // file's own records.
+  fs::create_directories(dir / "pk" / "lib");
+  auto made =
+      paykan("--emit-pkm --module-name=lib::g -o pk/lib/g.pkm lib/g.pkn");
+  ASSERT_EQ(made.exitCode, 0) << made.out;
+  fs::remove(dir / "lib" / "g.pkn");
+  fs::remove_all(dir / ".paykan_cache");
+  auto prebuilt = paykan("--verbose --module-path=pk main.pkn");
+  ASSERT_EQ(prebuilt.exitCode, 0) << prebuilt.out;
+  EXPECT_TRUE(
+      contains(prebuilt.out, "module lib::g: prebuilt pk/lib/g.pkm usable"))
+      << prebuilt.out;
+  EXPECT_TRUE(contains(prebuilt.out, expected)) << prebuilt.out;
+  bad = paykan("--check-only --module-path=pk bad.pkn");
+  EXPECT_NE(bad.exitCode, 0);
+  EXPECT_TRUE(contains(bad.out, claim)) << bad.out;
+  fs::remove_all(dir);
+}
+
 // A module's `-> shared Node ! err::Status` reaches an importer as that,
 // from source, the cache and a prebuilt file: its arm is a `shared Node`,
 // which no `mutable` variable takes (so no task writes the object the

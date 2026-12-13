@@ -1190,6 +1190,103 @@ A call through a function value is read by the function value's type, also in an
 code: dropping the result of `f(x)` with `f: (int) -> T` is the error there when `T` is bound
 to a result.
 
+### A type parameter as an error
+
+A type parameter may be a **member of an error set**, so that a template works on whatever
+error its caller has. Every member of a set implements `Raisable`, and only a bound says so
+of a parameter, so the parameter is declared `is Raisable`:
+
+```pkn
+import ::io;
+
+struct Bad {
+  code: int;
+}
+
+impl Bad {
+  view fn message() -> Str { return "bad " + Str(self.code); }
+}
+
+impl Raisable for Bad;
+
+class Gone;
+
+impl Gone {
+  view fn message() -> Str { return "gone"; }
+}
+
+impl Raisable for Gone;
+
+fn orElse<E is Raisable>(r: int ! E, d: int) -> int {
+  match r {
+    v: int { return v; }
+    ! e: E { io::println(e.message()); return d; }
+  }
+}
+
+fn parse(n: int) -> int ! Bad {
+  if n < 0 { raise Bad(n); }
+  return n;
+}
+
+fn weigh(n: int) -> int ! Gone {
+  if n == 0 { raise Gone(); }
+  return n * 10;
+}
+
+fn main() -> int {
+  io::println(Str(orElse(parse(7), 1)));
+  io::println(Str(orElse(parse(-2), 1)));
+  io::println(Str(orElse(weigh(0), 2)));
+  return 0;
+}
+```
+
+Output:
+
+```
+7
+bad -2
+1
+gone
+2
+```
+
+The set is written as any other type is: in a parameter, a result (`-> int ! E`, which a
+`try` passes up), a field of a generic class or struct, a variant's payload, and beside
+members written out (`int ! Base | E`). Each instance carries the error its argument names,
+and the bound refuses one that is no error: `orElse<int>(…)` is `'int' does not implement
+trait 'Raisable', which 'orElse' requires of 'E'`.
+
+**The bound is asked for at the template.** A parameter in a set without it is reported where
+the template writes it, whether or not any instance asks for it, as a missing `T is Copyable`
+is ([The archetype check](13-generics.md#the-archetype-check)):
+
+```
+error: 'E' is not 'Raisable': declare 'E is Raisable' to name it in an error set
+```
+
+**The argument's own result gives it.** `int ! E` against an `int ! Bad` binds `E` to `Bad`,
+after the members the template writes are struck off (`int ! Base | E` against an `int !
+Base | Bad`), and so does the type the result flows into (`let x: int ! Bad = make(1);` with
+`fn make<E is Raisable>(v: int) -> int ! E`). Where two errors are left over, the set the
+parameter stands for is not a type, and it is written: `orElse(either(), 3)`, where `either()`
+returns an `int ! Bad | Gone`, is `cannot infer type parameter 'E' of 'orElse' from the call
+arguments`.
+
+A fallible function value carries its set the same way, so a higher-order template takes one
+of whatever error:
+
+```pkn
+fn mapAll<T, U, E is Raisable>(xs: view cl::List<T>, f: (view T) -> U ! E) -> cl::List<U> ! E
+```
+
+A trait's type parameters take no bounds, so a requirement that names one in its set (`trait
+Source<E> { view fn read() -> int ! E; }`) is checked where the trait is implemented, of the
+argument that `impl ... for` block gives: `impl Source<int> for Dog` is `'int' in 'int ! int'
+does not implement trait 'Raisable'`, noted `in the result of method 'read' of trait
+'Source<int>'`.
+
 ## Ownership and cleanup
 
 - **`raise e` moves `e`**, as `return e` does ([`return`
@@ -1301,6 +1398,7 @@ cannot grow panics (`out of memory: ...`).
 | `'A' is named twice in 'int ! A \| A'` | a member written twice in one set |
 | `'Str' in 'int ! Str' does not implement trait 'Raisable'` | a member that is not an error; for a type of the program, its list: `...: declare it 'class Q is Raisable'` (`add 'Raisable' to Q's 'is' list` when it has one), with `, and add 'view fn message() -> Str' in an 'impl Q' block` when it has no `message` |
 | `'Sub' and 'Base' are both in 'int ! Base \| Sub', and 'Sub' is a subclass of 'Base': 'int ! Base' carries it, and a '! Sub' arm matches it` | two members related by inheritance |
+| `'E' is not 'Raisable': declare 'E is Raisable' to name it in an error set` | a type parameter as a member of a set, without the bound; at the template, whether it has an instance or not ([A type parameter as an error](#a-type-parameter-as-an-error)) |
 | `the error set of 'int ! Raisable' names trait 'Raisable', which is not a type` | the trait named as a member |
 | `'Raisable' is a builtin trait and cannot be redeclared` | a class, struct, enum, function or trait named `Raisable` |
 | `'load' is public but its error set names the private type '_Bad'; make the function private or the type public` | a public function, field or method whose result names a private error (`... the error set of parameter 'r' names ...` for a parameter) |
@@ -1363,10 +1461,10 @@ statements](../grammar.md#6-statements).
 
 - **Enum errors**: an enum has no `impl` blocks yet, so it cannot implement `Raisable`; wrap
   it in a struct.
-- **Generic error sets**: a type parameter as a set's member (`fn map<T, U, E>(..., f: (T) ->
-  U ! E) -> cl::List<U> ! E`) is `an error set cannot name a type parameter ('E') yet`, and
-  there is no `never`, the set of no errors. A higher-order function takes a fallible function
-  of one written set.
+- **The set of no errors**: there is no `never`, so no template is generic over whether its
+  function argument can fail; a higher-order function takes a fallible function of one
+  written set, or of a parameter bounded `is Raisable` ([A type parameter as an
+  error](#a-type-parameter-as-an-error)).
 - **Methods of a result** (`.or`, `.orElse`, `.isOk`, `.err`) and **a fallible `main`**: `main`
   cannot fail, so a program handles every error before it returns.
 - **Widening a function value's set** and a Showable result.

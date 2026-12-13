@@ -290,13 +290,10 @@ ast::Type *Sema::resolveFallibleAnnotation(ast::FallibleType *ft,
   const ast::SourceLocation at =
       ft->getLocation().isValid() && !resolvingForUse() ? ft->getLocation()
                                                         : loc;
-  // A member its template wrote as a type parameter (generics over error
-  // sets come later).
-  if (!ft->getParamMembers().empty()) {
-    error(at, "an error set cannot name a type parameter ('" +
-                  *ft->getParamMembers().front() + "') yet");
-    return nullptr;
-  }
+  // (A member its template wrote as a type parameter arrives with the
+  // argument put in, as every part of an instance's annotation does: it is
+  // resolved and checked Raisable here, as a written one is, and the bound
+  // the template needs for it is asked by the archetype check.)
   const size_t deferred = DeferredOptionalChecks.size();
   const std::string setText = "'" + typeName(ft) + "'";
   // The members first: the success's qualifier is what the slot keeps.
@@ -366,6 +363,9 @@ bool Sema::isRaisable(ast::Type *ty) {
 bool Sema::checkMemberRaisable(const PendingRaisable &p) {
   if (isRaisable(p.Member))
     return true;
+  // A member a template wrote as a type parameter: the bound it needs,
+  // reported at the template by the archetype check (`E is Raisable`).
+  noteArchetypeRaisable(p.Loc, p.Member, "to name it in an error set");
   const std::string name = typeName(p.Member);
   std::string msg = "'" + name + "' in " + p.SetText +
                     " does not implement trait '" + names::kTraitRaisable + "'";

@@ -5579,3 +5579,126 @@ fn main() -> int { return 0; }
       {"argument 1 of 'peek<int>' has type 'int ! A', but 'view' "
        "parameter 'r' has type 'int ! A | B'"});
 }
+
+// -- Generic error sets (a type parameter as a member)
+
+TEST(ErrorResult, AnErrorSetNamesAParameterBoundedRaisable) {
+  // A type parameter bounded `is Raisable` is a member of a set anywhere a
+  // type is written: a function's parameter and its result, a `try` that
+  // passes the error up, a field of a generic class or struct, a variant's
+  // payload, a generic method's signature, and beside a written member.
+  expectOk(check(R"pkn(fn orElse<E is Raisable>(r: int ! E, d: int) -> int {
+  match r { v: int { return v; } ! e: E { return d; } }
+}
+fn twice<E is Raisable>(r: int ! E) -> int ! E { let v = try move r; return v + v; }
+fn both<E is Raisable>(r: int ! Base | E, d: int) -> int {
+  match r {
+    v: int { return v; }
+    ! e: Base { return 1; }
+    ! e: E { return d; }
+  }
+}
+class Hold<E is Raisable> { r: int ! E; }
+impl Hold<E is Raisable> {
+  view fn pick(d: int) -> int {
+    match self.r { v: int { return v; } ! e: E { return d; } }
+  }
+}
+struct Pair<E is Raisable> { a: int ! E; b: int; }
+enum Step<E is Raisable> { Done(v: int), Next(r: int ! E) }
+class Runner;
+impl Runner {
+  view fn run<E is Raisable>(r: int ! E, d: int) -> int {
+    match r { v: int { return v; } ! e: E { return d; } }
+  }
+}
+fn main() -> int {
+  let a = orElse(fa(), 3);
+  let b = Hold(fa()).pick(4);
+  let c = Pair<A>(fa(), 5);
+  let d = Step<A>::Next(fa());
+  let e = Runner().run(fa(), 6);
+  let f = both<A>(fa(), 7);
+  match twice(fa()) { n: int { return n; } ! x: A { return a + b + c.b + e + f; } }
+}
+)pkn"));
+}
+
+TEST(ErrorResult, AParameterInASetWithoutTheBoundIsAskedForIt) {
+  // Every member of a set implements Raisable, and only the bound says so
+  // of a type parameter, whatever the arguments its instances are given
+  // are: the template is asked for it, by the archetype check, whether it
+  // has an instance or not (docs/language/13-generics.md).
+  const char *asked = "'E' is not 'Raisable': declare 'E is Raisable' to name "
+                      "it in an error set";
+  for (const char *tmpl : {"fn f<E>(r: int ! E) -> int { return 0; }",
+                           "fn f<E>(d: int) -> int ! E { return d; }",
+                           "fn f<E>(r: int ! Base | E) -> int { return 0; }",
+                           "class Hold<E> { r: int ! E; }",
+                           "struct Pair<E> { a: int ! E; b: int; }",
+                           "enum Step<E> { Done(v: int), Next(r: int ! E) }",
+                           R"pkn(class Runner;
+impl Runner { view fn run<E>(r: int ! E) -> int { return 0; } })pkn",
+                           // A local of the template's body, too.
+                           R"pkn(fn f<E>(x: int) -> int {
+  let r: int ! E = x;
+  match r { v: int { return v; } ! e: E { return 0; } }
+})pkn"}) {
+    const std::string program =
+        std::string(tmpl) + "\nfn main() -> int { return 0; }\n";
+    expectErrors(check(program), {asked});
+  }
+  // The bound of the `impl` block of a generic method answers for it too.
+  expectOk(check(R"pkn(class Hold<E is Raisable> { r: int ! E; }
+impl Hold<E> {
+  view fn pick(d: int) -> int {
+    match self.r { v: int { return v; } ! e: E { return d; } }
+  }
+}
+fn main() -> int { return Hold(fa()).pick(1); }
+)pkn"));
+}
+
+TEST(ErrorResult, AGenericSetIsInferredFromTheArgumentsResult) {
+  // `int ! E` against an `int ! A` binds E to A, and the members the
+  // pattern writes are struck off first (`int ! Base | E` against an
+  // `int ! Base | A`).  The result's slot binds it too.
+  expectOk(check(R"pkn(fn orElse<E is Raisable>(r: int ! E, d: int) -> int {
+  match r { v: int { return v; } ! e: E { return d; } }
+}
+fn both<E is Raisable>(r: int ! Base | E, d: int) -> int {
+  match r {
+    v: int { return v; }
+    ! e: Base { return 1; }
+    ! e: E { return d; }
+  }
+}
+fn make<E is Raisable>(v: int) -> int ! E { return v; }
+fn baseOrA() -> int ! Base | A { return 2; }
+fn main() -> int {
+  let x: int ! A = make(1);
+  return orElse(fa(), 3) + orElse(fb(), 4) + both(baseOrA(), 5);
+}
+)pkn"));
+  // Two members left over would need a set, which is no type argument: the
+  // one the pattern names is written.
+  expectErrors(
+      check(R"pkn(fn orElse<E is Raisable>(r: int ! E, d: int) -> int {
+  match r { v: int { return v; } ! e: E { return d; } }
+}
+fn main() -> int { return orElse(fab(), 3); }
+)pkn"),
+      {"cannot infer type parameter 'E' of 'orElse' from the call arguments"});
+}
+
+TEST(ErrorResult, AGenericSetsArgumentImplementsRaisable) {
+  // The bound is checked of every instance, as any is: `int` is no error.
+  expectErrors(
+      check(R"pkn(fn orElse<E is Raisable>(r: int ! E, d: int) -> int {
+  match r { v: int { return v; } ! e: E { return d; } }
+}
+fn main() -> int { return orElse<int>(fa(), 3); }
+)pkn"),
+      {"'int' does not implement trait 'Raisable', which 'orElse' requires of "
+       "'E'"});
+}

@@ -260,6 +260,11 @@ void Sema::noteArchetypeCopy(ast::SourceLocation loc, const ast::Type *ty,
 }
 
 const std::string *Sema::unsendableArchetype(const ast::ClassType *archetype) {
+  return unboundArchetype(archetype, names::kTraitSendable);
+}
+
+const std::string *Sema::unboundArchetype(const ast::ClassType *archetype,
+                                          std::string_view trait) {
   if (!Archetypes || InstantiatingTemplates.empty())
     return nullptr;
   // Only in the code of a template's own instance (noteArchetypeCopy).
@@ -293,19 +298,18 @@ const std::string *Sema::unsendableArchetype(const ast::ClassType *archetype) {
   if (method)
     if (auto it = ImplMethodBlocks.find(method); it != ImplMethodBlocks.end())
       block = it->second;
-  auto sendable = [&](const ast::TypeParamBounds *bs, size_t i) {
+  auto bounded = [&](const ast::TypeParamBounds *bs, size_t i) {
     if (bs && i < bs->size())
       for (ast::Type *b : (*bs)[i])
-        if (namesBuiltinTrait(b) &&
-            traitAnnotationName(b) == names::kTraitSendable)
+        if (namesBuiltinTrait(b) && traitAnnotationName(b) == trait)
           return true;
     return false;
   };
   for (size_t i = 0; i < args->size() && i < params->size(); ++i) {
     if ((*args)[i] != archetype)
       continue;
-    if (sendable(bounds, i) ||
-        (block && sendable(&block->getTypeParamBounds(), i)))
+    if (bounded(bounds, i) ||
+        (block && bounded(&block->getTypeParamBounds(), i)))
       return nullptr;
     if (block && block->getTypeParams().size() == params->size())
       return block->getTypeParams()[i];
@@ -349,6 +353,39 @@ void Sema::noteArchetypeSend(ast::SourceLocation loc, ast::Type *ty,
                              const std::string &what) {
   if (Archetypes)
     static_cast<void>(unsent(ty, {}, loc, what, /*sent=*/false));
+}
+
+void Sema::noteArchetypeRaisable(ast::SourceLocation loc,
+                                 const ast::Type *member,
+                                 const std::string &what) {
+  if (!Archetypes)
+    return;
+  // A member of a set is a class or a struct: a parameter's argument stands
+  // there whole, so only its own archetype is one (`int ! %E`).
+  const auto *ct = ast::dyn_cast<ast::ClassType>(member);
+  if (!ct || !Archetypes->Classes.count(ct))
+    return;
+  const std::string *param = unboundArchetype(ct, names::kTraitRaisable);
+  if (!param)
+    return;
+  std::string msg;
+  // An untyped parameter's type is a parameter no source can name; its
+  // result is written with one, as a set's member is.
+  if (const std::string_view untyped = names::untypedParamOf(*param);
+      !untyped.empty()) {
+    msg = "parameter '";
+    msg += untyped;
+    msg += "' takes any type, which may not be 'Raisable': write its type "
+           "with a type parameter bounded 'Raisable', ";
+  } else {
+    msg = "'" + *param + "' is not 'Raisable': declare '" + *param +
+          " is Raisable' ";
+  }
+  msg += what;
+  const std::string key = std::to_string(loc.getLineStart()) + ":" +
+                          std::to_string(loc.getColumnStart()) + ":" + msg;
+  if (Archetypes->Seen.insert(key).second)
+    Archetypes->Copies.push_back({loc, msg});
 }
 
 bool Sema::checkArchetypes() {
