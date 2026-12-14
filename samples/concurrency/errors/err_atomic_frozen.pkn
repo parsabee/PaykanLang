@@ -1,0 +1,32 @@
+// An `atomic` object is frozen for every thread: nothing writes it, its
+// `atomic` fields included, and it never converts back into a form that
+// could.  Each line marked `error` is rejected by Sema.
+import ::io;
+
+class Limits {
+  lo: int;
+  hi: int;
+}
+class Config {
+  name: Str;
+  limits: Limits;
+  hits: atomic int;
+  fn rename(n: Str) { self.name = move n; }
+}
+struct Pair {
+  a: int;
+  b: int;
+}
+
+fn main() -> int {
+  let cfg: atomic = Config("demo", Limits(0, 100), 0);
+  cfg.limits.hi = 5;                 // error: frozen, through a field
+  cfg.name = "x";                    // error: frozen
+  cfg.rename("y");                   // error: `rename` is not a `view fn`
+  cfg.hits += 1;                     // error: its cells are read, not written
+  let u: Config = cfg;               // error: none back
+  let m: mutable Config = cfg;       // error: not into `mutable` either
+  let w: atomic mutable Config = cfg;  // error: nor into the form that writes its cells
+  let k: atomic Pair = Pair(1, 2);   // error: qualifies a reference
+  return 0;
+}

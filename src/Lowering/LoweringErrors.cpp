@@ -800,7 +800,7 @@ Val ModuleLowering::emitResultMatch(ast::MatchStmt *node) {
             const int64_t size = memLayout(pl).Size;
             B.memCopy(into, from, Val::i64(size));
             takeFromMatchSlot(arm, into, from, pl);
-            if (takeDeinit && ast::holdsDeinit(pl)) {
+            if (takeDeinit && place && ast::holdsDeinit(pl)) {
               const Val part = B.ptrAdd(B.load(*place, "subj.addr"),
                                         Val::i64(off), "subj.part.addr");
               B.memCopy(into, part, Val::i64(size));
@@ -810,7 +810,7 @@ Val ModuleLowering::emitResultMatch(ast::MatchStmt *node) {
           B.leave();
         }
         CurrentScope->declare(name, local, bindTy);
-        if (inout)
+        if (inout && place)
           CurrentScope->WriteBacks.push_back(
               {arm, *place, local, subjTy, bindTy, 0, Val(), std::move(back),
                placeMayBeReached(node->getSubject())});

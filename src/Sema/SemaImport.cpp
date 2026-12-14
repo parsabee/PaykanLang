@@ -42,8 +42,8 @@ namespace sema {
 /// past it.  Grammar (the output language of ast::typeName):
 ///
 ///   type  := qual? base suffix*
-///   qual  := 'mutable ' | 'shared ' | 'shared mutable ' | 'atomic shared '
-///          | 'mutex '                         -- a part's form (#368)
+///   qual  := 'mutable ' | 'shared ' | 'shared mutable ' | 'atomic '
+///          | 'atomic mutable ' | 'mutex '     -- a part's form (#368)
 ///   base  := '(' type (', ' type)+ ')'        -- tuple (arity >= 2)
 ///          | 'atomic ' name ('[' INT ']')?    -- a cell, or one of an array
 ///          | name                             -- builtin / class / enum
@@ -74,6 +74,28 @@ namespace sema {
 /// the name, which is registered under exactly that spelling.  Returns nullptr
 /// (leaving @p pos wherever it stopped) if the text is malformed or a base
 /// name is unknown in @p ctx.
+/// What the name of a cell's type starts with (`atomic int`, `atomic
+/// int[4]`): the word, then what it holds, a builtin type.  `atomic Node`
+/// is the qualifier of a frozen object instead, and `atomic atomic int[2]`
+/// is that qualifier over a cell.
+static constexpr std::string_view kExportedCell = "atomic ";
+
+/// Whether a cell's type is spelled at @p pos in @p text: the name after
+/// `atomic ` is a builtin type's, what a cell holds.  (`void` is one, and
+/// no cell holds it: it is read here and refused as the cell it spells.)
+static bool atExportedCell(const std::string &text, size_t pos) {
+  if (text.compare(pos, kExportedCell.size(), kExportedCell) != 0)
+    return false;
+  const size_t start = pos + kExportedCell.size();
+  size_t end = start;
+  while (end < text.size() &&
+         std::isalnum(static_cast<unsigned char>(text[end])))
+    ++end;
+  ast::BuiltinType::Kind kind;
+  return ast::builtinKindOfName(
+      std::string_view(text).substr(start, end - start), kind);
+}
+
 /// The qualifier spelled at @p pos in @p text (`shared mutable `, ...), moving
 /// @p pos past it; the bare form, and @p pos unmoved, when none is.
 static ast::Qualifier readExportedQualifier(const std::string &text,
@@ -83,12 +105,20 @@ static ast::Qualifier readExportedQualifier(const std::string &text,
   const bool fromArgument = pos < text.size() && text[pos] == '@';
   if (fromArgument)
     ++pos;
+  if (atExportedCell(text, pos)) {
+    // `atomic int`: a cell, not the qualifier of a frozen object, as the
+    // source reads `atomic` over a value (resolveQualifiedAnnotation).
+    if (fromArgument)
+      --pos;
+    return {};
+  }
   struct Spelled {
     const char *Prefix;
     ast::Qualifier Q;
   };
   static const Spelled kQualifiers[] = {
-      {"atomic shared ", {ast::QualForm::AtomicShared, false}},
+      {"atomic mutable ", {ast::QualForm::Atomic, true}},
+      {"atomic ", {ast::QualForm::Atomic, false}},
       {"shared mutable ", {ast::QualForm::Shared, true}},
       {"mutex ", {ast::QualForm::Mutex, true}},
       {"shared ", {ast::QualForm::Shared, false}},
@@ -96,7 +126,11 @@ static ast::Qualifier readExportedQualifier(const std::string &text,
   };
   for (const Spelled &sp : kQualifiers) {
     const std::string_view prefix(sp.Prefix);
-    if (text.compare(pos, prefix.size(), prefix) == 0) {
+    // A type follows the qualifier, and no type's name is empty or starts
+    // with a space: `atomic ` alone, or `atomic  int`, is one name, and an
+    // unknown one, reported whole.
+    if (text.compare(pos, prefix.size(), prefix) == 0 &&
+        pos + prefix.size() < text.size() && text[pos + prefix.size()] != ' ') {
       pos += prefix.size();
       ast::Qualifier q = sp.Q;
       q.FromArgument = fromArgument;
@@ -107,10 +141,6 @@ static ast::Qualifier readExportedQualifier(const std::string &text,
     --pos; // no qualifier follows: not one
   return {};
 }
-
-/// What the name of a cell's type starts with (`atomic int`, `atomic
-/// int[4]`); `atomic shared `, a qualifier, is read before it.
-static constexpr std::string_view kExportedCell = "atomic ";
 
 /// Whether a length, `[4]`, is spelled at @p pos in @p text.
 static bool atExportedLength(const std::string &text, size_t pos) {
@@ -246,7 +276,7 @@ static ast::Type *parseExportedPlainType(ast::ASTContext &ctx,
     ty = ctx.getTaskType(resultQual.isUnique()
                              ? result
                              : ctx.getQualifiedType(resultQual, result));
-  } else if (text.compare(pos, kExportedCell.size(), kExportedCell) == 0) {
+  } else if (atExportedCell(text, pos)) {
     // A cell, as typeName spells one: what it holds by name, then the
     // length of a cell of an array.
     pos += kExportedCell.size();

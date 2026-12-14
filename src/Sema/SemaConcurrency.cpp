@@ -158,9 +158,9 @@ bool Sema::checkParallelRead(const ast::Expr *node, const std::string &name,
   // counted by the body.
   if (ast::Type *elem = bufferElementType(ty); elem && value(elem))
     return true;
-  // A handle: a `mutex` cell or an `atomic shared` object.
+  // A handle: a `mutex` cell or an `atomic` object.
   if (const ast::Qualifier q = qualifierOfVar(name);
-      q.Form == ast::QualForm::Mutex || q.Form == ast::QualForm::AtomicShared)
+      q.Form == ast::QualForm::Mutex || q.Form == ast::QualForm::Atomic)
     return true;
   ast::Type *elem = nullptr;
   if (auto *a = ast::dyn_cast<ast::ArrayType>(ty))
@@ -431,10 +431,14 @@ ast::AtomicType *Sema::arrayCellArg(const ast::Expr *arg, ast::Type *ty) {
 bool Sema::checkArrayCellArg(const ast::Expr *arg, ast::AtomicType *cell,
                              ast::Type *param) {
   // A template's parameter may be a cell under the qualifier it writes
-  // (`mutable T` of a `Kept<atomic int[2]>`).
+  // (`mutable T` of a `Kept<atomic int[2]>`), and `atomic T` is the cell
+  // itself where T is a number (resolveQualifiedAnnotation).
   if (const auto *q =
-          param ? ast::dyn_cast<ast::QualifiedType>(param) : nullptr)
+          param ? ast::dyn_cast<ast::QualifiedType>(param) : nullptr) {
+    if (q->getQualifier().Form == ast::QualForm::Atomic)
+      return true;
     param = q->getInnerType();
+  }
   if (!param || ast::isa<ast::AtomicType>(param))
     return true;
   // The place, as its read names it (`a` of `move a`).
@@ -806,6 +810,8 @@ bool Sema::checkAtomicMemberAssign(ast::MemberAssignStmt *node,
                                    "': it is written by element");
     return false;
   }
+  if (!checkCellWritable(node->getReceiver(), &place, node->getLocation()))
+    return false;
   auto kind = checkAtomicValue(&place, value, at, node->getLocation(), valTy);
   if (!kind)
     return false;
@@ -815,6 +821,84 @@ bool Sema::checkAtomicMemberAssign(ast::MemberAssignStmt *node,
   node->setAtomicKind(*kind);
   warnAtomicEveryIteration(&place, node->getLocation());
   return true;
+}
+
+/// A cell is written through a reference that may change its cells: a
+/// frozen object's (`atomic T`) are read and never written, while an
+/// `atomic mutable T` is held for exactly that.  @p place is the cell.
+bool Sema::checkCellWritable(const ast::Expr *recv, const ast::Expr *place,
+                             ast::SourceLocation loc) {
+  // The reference the cell is reached through, and every one on the way:
+  // a field of a frozen object is frozen too, whatever it holds.
+  for (const ast::Expr *p = recv; p;) {
+    const ast::Qualifier q = qualifierOf(p);
+    if (q.Form == ast::QualForm::Atomic && !q.Mutable) {
+      ast::Type *ty =
+          ast::stripOptional(const_cast<ast::Expr *>(p)->getResolvedType());
+      error(loc, "'" + placeText(p) + "' is frozen (an '" + formName(q, ty) +
+                     "'); its cell '" + placeText(place) +
+                     "' is read, not written: hold it as an '" +
+                     formName(ast::Qualifier{ast::QualForm::Atomic, true}, ty) +
+                     "' to change its cells");
+      return false;
+    }
+    if (const auto *ma = ast::dyn_cast<ast::MemberAccessExpr>(p))
+      p = ma->getReceiver();
+    else if (const auto *se = ast::dyn_cast<ast::SubscriptExpr>(p))
+      p = se->getArray();
+    else if (const auto *ti = ast::dyn_cast<ast::TupleIndexExpr>(p))
+      p = ti->getTuple();
+    else
+      break;
+  }
+  // `self.f`: the method writes a cell of its own object, so it is not
+  // called on a frozen one (checkFrozenCellCalls, once every body is
+  // checked, as the call may be written before the body).
+  if (CurrentMethodUse)
+    if (const ast::Identifier *root = placeRoot(recv);
+        root && root->getName() == names::kSelf)
+      CurrentMethodUse->WritesCell = true;
+  return true;
+}
+
+/// Each class @p ct inherits from, and each that inherits from it: a method
+/// called on a reference to @p ct may be any of theirs.
+static bool relatedClass(const ast::ClassType *ct,
+                         const ast::ClassType *other) {
+  for (const ast::ClassType *c = ct; c; c = c->getSuperClass())
+    if (c == other)
+      return true;
+  for (const ast::ClassType *c = other; c; c = c->getSuperClass())
+    if (c == ct)
+      return true;
+  return false;
+}
+
+bool Sema::checkFrozenCellCalls() {
+  bool ok = true;
+  for (const FrozenCellCall &call : FrozenCellCalls) {
+    const MethodUse *writer = nullptr;
+    for (const MethodUse &use : MethodUses)
+      if (use.WritesCell && use.Class && use.Decl &&
+          use.Decl->getName() == call.Method &&
+          relatedClass(call.Class, use.Class)) {
+        writer = &use;
+        break;
+      }
+    if (!writer)
+      continue;
+    ast::Type *ty = const_cast<ast::ClassType *>(call.Class);
+    error(call.Loc,
+          "'" + call.Method +
+              "' writes an 'atomic' field of its object, and '" +
+              call.Receiver + "' is frozen (an '" + formName(call.Form, ty) +
+              "'): hold it as an '" +
+              formName(ast::Qualifier{ast::QualForm::Atomic, true}, ty) +
+              "' to change its cells");
+    ok = false;
+  }
+  FrozenCellCalls.clear();
+  return ok;
 }
 
 ast::Type *Sema::checkAtomicMethodCall(ast::MethodCallExpr *node,
@@ -841,8 +925,14 @@ ast::Type *Sema::checkAtomicMethodCall(ast::MethodCallExpr *node,
                                    "'compareExchange(expected, desired)'");
     return nullptr;
   }
-  // Both change the cell, which a `let` variable's name never does (a cell
-  // field of a `let` object is the object's own, and changes).
+  // Both change the cell, so a frozen object's is not theirs, and neither
+  // is a `let` variable's name (a cell field of a `let` object is the
+  // object's own, and changes).
+  if (const auto *ma =
+          ast::dyn_cast<ast::MemberAccessExpr>(node->getReceiver());
+      ma && !checkCellWritable(ma->getReceiver(), node->getReceiver(),
+                               node->getLocation()))
+    return nullptr;
   const ast::Expr *base = node->getReceiver();
   if (const auto *se = ast::dyn_cast<ast::SubscriptExpr>(base))
     base = se->getArray();
@@ -923,15 +1013,14 @@ bool Sema::isCopyablePart(ast::Type *ty, ast::Qualifier q, std::string *why) {
     return true;
   }
   if (ty && ast::isRefType(ty))
-    return q.Form == ast::QualForm::Shared ||
-           q.Form == ast::QualForm::AtomicShared ||
+    return q.Form == ast::QualForm::Shared || q.Form == ast::QualForm::Atomic ||
            q.Form == ast::QualForm::Mutex;
   return isCopyable(ty, why);
 }
 
 bool Sema::isCopyable(ast::Type *ty, std::string *why) {
   auto part = [&](const std::string &what, ast::Type *t, ast::Qualifier q) {
-    // (A result is named with its form: `(atomic shared Node ! E)?`.)
+    // (A result is named with its form: `(atomic Node ! E)?`.)
     if (why && why->empty())
       *why = what + " ('" +
              (ast::isa<ast::FallibleType>(ast::stripOptional(t))
@@ -1401,7 +1490,7 @@ std::string Sema::uncrossable(ast::Type *ty, ast::Qualifier q,
     return (path.empty() && !held ? std::string()
                                   : at("'" + qualifiedName(q, ty) + "': ")) +
            "a 'shared' reference is aliased on its own thread";
-  if (q.Form == ast::QualForm::Mutex || q.Form == ast::QualForm::AtomicShared)
+  if (q.Form == ast::QualForm::Mutex || q.Form == ast::QualForm::Atomic)
     return ""; // a handle: its contents were checked when it was made
   auto *ct = ast::dyn_cast<ast::ClassType>(ty);
   if (!ct || ct == Ctx.getStrTy())
@@ -1639,7 +1728,7 @@ bool Sema::checkAsyncMethodCall(const ast::MethodCallExpr *call,
                     "') cannot cross to its task: " + why);
           return false;
         }
-        handles = handles && q.Form == ast::QualForm::AtomicShared;
+        handles = handles && q.Form == ast::QualForm::Atomic;
         return true;
       };
   if (!crosses(call->getReceiver()))
@@ -1717,7 +1806,7 @@ bool Sema::checkSendArgs(ast::SourceLocation loc,
                        ast::isa<ast::SubscriptExpr>(inner) ||
                        ast::isa<ast::TupleIndexExpr>(inner);
     const std::string text = placeText(inner);
-    // A handle (`mutex`, `atomic shared`) is copied; a `shared`
+    // A handle (`mutex`, `atomic`) is copied; a `shared`
     // reference never crosses; a unique one (`mutable` or not) crosses by
     // `move`, or as a temporary of the caller's.
     if (ast::isRefType(ty)) {
@@ -1729,8 +1818,7 @@ bool Sema::checkSendArgs(ast::SourceLocation loc,
         ok = false;
         continue;
       }
-      if (q.Form == ast::QualForm::Mutex ||
-          q.Form == ast::QualForm::AtomicShared)
+      if (q.Form == ast::QualForm::Mutex || q.Form == ast::QualForm::Atomic)
         continue; // a handle: another reference to the same cell or object
       if (place && !moved) {
         noteArchetypeCopy(arg->getLocation(), ty, "to copy it into a task");
@@ -1871,7 +1959,7 @@ bool Sema::checkBorrowQualifiers(const ast::ParamModes &modes,
     // callee may keep a copy of it (its clone is the copy) or trade it for
     // another (`mem::replace`): it takes a reference of exactly that form.
     // A `view` also takes a fresh unique value, which nothing else holds and
-    // which becomes that form (frozen, for `atomic shared`).  An `inout` of
+    // which becomes that form (frozen, for `atomic`).  An `inout` of
     // a `mutable` T takes a unique one, a `view` of one any form.
     const ast::Qualifier want = i < quals.size() ? quals[i] : ast::Qualifier{};
     const bool copied =
@@ -2946,7 +3034,7 @@ bool Sema::checkQualifierApplies(ast::Qualifier q, ast::Type *inner,
     return checkQualifierApplies(q, ft->getSuccessType(), loc);
   // A struct, a tuple or an array is a value wherever it is, whatever it
   // holds: it takes no qualifier.  One to share, or to freeze for every
-  // thread, goes in a `mem::Box<T>`, an object (`atomic shared
+  // thread, goes in a `mem::Box<T>`, an object (`atomic
   // mem::Box<Buffer<float>>`).
   const bool ref =
       !isValue && (ast::isRefType(inner) || ast::isa<ast::AtomicType>(inner));
@@ -2984,9 +3072,25 @@ bool Sema::checkQualifierApplies(ast::Qualifier q, ast::Type *inner,
       return false;
     }
     return true;
-  case ast::QualForm::AtomicShared:
+  case ast::QualForm::Atomic:
     if (!ref) {
-      error(loc, "'atomic shared' qualifies a reference; " + value);
+      // `atomic` over a number is the cell, and never reaches here
+      // (resolveAtomicAnnotation); `atomic mutable` over one is the object
+      // form written on a value.
+      if (q.Mutable && !sharesStorage(inner))
+        error(loc, "an 'atomic' cell is written by its operations and takes "
+                   "no 'mutable'; 'atomic mutable' holds an object whose "
+                   "cells change, not '" +
+                       typeName(inner) + "'");
+      else
+        error(loc, std::string("'") + q.spelling() +
+                       "' qualifies a reference; " + value);
+      return false;
+    }
+    if (q.Mutable && ast::isa<ast::AtomicType>(inner)) {
+      error(loc, "an 'atomic' cell is written by its operations and takes no "
+                 "'mutable': 'atomic mutable' holds an object whose cells "
+                 "change");
       return false;
     }
     return true;
@@ -3070,8 +3174,7 @@ bool Sema::checkPartQualifier(ast::Qualifier q, PartKind kind,
     }
     return true;
   case PartKind::FunctionPart:
-    if (q.Form == ast::QualForm::AtomicShared ||
-        q.Form == ast::QualForm::Mutex) {
+    if (q.Form == ast::QualForm::Atomic || q.Form == ast::QualForm::Mutex) {
       error(loc, spelled +
                      " cannot qualify a function type's parameter or result "
                      "yet: it takes 'mutable', 'shared' or 'shared mutable'");
@@ -3182,7 +3285,7 @@ bool Sema::checkQualifiedFlow(ast::Qualifier dst, ast::Expr *src,
     branches(te);
     if (ok && materialize &&
         (dst.Form == ast::QualForm::Mutex ||
-         dst.Form == ast::QualForm::AtomicShared) &&
+         dst.Form == ast::QualForm::Atomic) &&
         anyNew && anyForm) {
       error(loc, "a conditional flowing into " + what + " (" +
                      qualifiedName(dst, src->getResolvedType()) +
@@ -3272,7 +3375,7 @@ bool Sema::checkQualifiedFlow(ast::Qualifier dst, ast::Expr *src,
   //  - a `mutable` slot, where it may be appended to;
   //  - a field, an element or a payload (@p stored): written as what holds
   //    it is, which may gain `mutable` by `move` with no flow of the string;
-  //  - any other form, `shared`, `shared mutable`, `atomic shared`, a cell:
+  //  - any other form, `shared`, `shared mutable`, `atomic`, a cell:
   //    several names hold it, a change shows through all of them, and a
   //    `weak` reference sees it go.
   // So the object is never in a place `concat` can reach, and a read of
@@ -3589,9 +3692,12 @@ static std::string immutableText(const std::string &what,
   case ast::QualForm::Shared:
     return what + " is immutable (a '" + in(ast::QualForm::Shared, false) +
            "'; write '" + in(ast::QualForm::Shared, true) + "' to change it)";
-  case ast::QualForm::AtomicShared:
-    return what + " is frozen (an '" + in(ast::QualForm::AtomicShared, false) +
-           "')";
+  case ast::QualForm::Atomic:
+    // `atomic mutable` changes the object's cells, and nothing else.
+    if (q.Mutable)
+      return what + " is an '" + in(ast::QualForm::Atomic, true) +
+             "', which changes its 'atomic' fields and nothing else";
+    return what + " is frozen (an '" + in(ast::QualForm::Atomic, false) + "')";
   case ast::QualForm::Mutex: // mutable always
     break;
   }
@@ -3726,7 +3832,10 @@ std::string Sema::constPlace(const ast::Expr *e) {
           declared = ct->findFieldQualifier(ma->getFieldName());
         else if (const auto *st = ast::dyn_cast<ast::StructType>(rt))
           declared = st->findFieldQualifier(ma->getFieldName());
-        if (!declared.Mutable)
+        // An `atomic mutable` field's `mutable` buys its own `atomic` fields
+        // (checkAtomicMemberAssign), never the rest of the object, so no root
+        // makes the rest writable: the form itself is what to report.
+        if (!declared.Mutable || declared.Form == ast::QualForm::Atomic)
           return immutableText("field '" + ma->getFieldName() + "'", q, ty);
       } else if (q.Form != ast::QualForm::Unique &&
                  (ast::isa<ast::SubscriptExpr>(p) ||

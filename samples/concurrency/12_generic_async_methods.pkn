@@ -30,12 +30,12 @@ impl Meter {
 }
 
 fn main() -> int {
-  let frozen: atomic shared Box<int> = Box<int>(5);
+  let frozen: atomic Box<int> = Box<int>(5);
   let text = frozen.later("abc");     // U = Str, inferred
   let size = frozen.later<int>(5);    // U written out
   io::println(await text + " " + await size);
 
-  let meter: atomic shared Meter = Meter(1);
+  let meter: atomic Meter = Meter(1);
   let a = meter.sized<int>(1234);
   let b = meter.sized("seven..");
   io::println(Str(await a) + " " + Str(await b));

@@ -14,7 +14,7 @@ import bumps;
 fn main() -> int {
   let b: mutable = gen::Box<int>(8);
   let p = gen::Pair<int, bool>(4, False);
-  let s: atomic shared gen::Box<int> = gen::Box<int>(5);
+  let s: atomic gen::Box<int> = gen::Box<int>(5);
   let sum = b.plain() + makes::one(2) + makes::two(3) + bumps::three(6)
       + b.bump(9);
   io::println(Str(sum) + " " + Str(p.second()) + " " + Str(await s.later())

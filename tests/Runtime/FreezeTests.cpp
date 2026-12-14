@@ -5,7 +5,7 @@
 // src/Runtime/Object.c), what a unique value goes through on its way into an
 // Unit tests for the freeze (Paykan_freeze and Paykan_freeze_mem,
 // src/Runtime/Object.c), what a unique value goes through on its way into an
-// `atomic shared` slot: it and each object it uniquely holds become counted
+// `atomic` slot: it and each object it uniquely holds become counted
 // atomically (PAYKAN_REF_ATOMIC + 1), by the object's walk slot (`__walk`,
 // which the lowering generates per class; PaykanBuffer_walk for a buffer).
 
@@ -191,19 +191,19 @@ TEST(FreezeDeathTest, AValueSomethingElseHoldsStopsTheProgram) {
   PaykanShared *s = str("held");
   Paykan_retain(s);
   EXPECT_DEATH(Paykan_freeze(obj(s)),
-               "a value made 'atomic shared' is still borrowed");
+               "a value made 'atomic' is still borrowed");
   Paykan_release(s);
   PaykanShared *a = str("a");
   Paykan_retain(a);
   PaykanShared *h = holder(a, nullptr, {str("p"), nullptr});
   EXPECT_DEATH(Paykan_freeze(obj(h)),
-               "a value made 'atomic shared' is still borrowed");
+               "a value made 'atomic' is still borrowed");
   Paykan_release(h);
   Paykan_release(a);
   PaykanShared *w = str("w");
   PaykanWeak *weak = Paykan_weak_new(w);
   EXPECT_DEATH(Paykan_freeze(obj(w)),
-               "a value made 'atomic shared' is still borrowed");
+               "a value made 'atomic' is still borrowed");
   Paykan_weak_release(weak);
   Paykan_release(w);
 }

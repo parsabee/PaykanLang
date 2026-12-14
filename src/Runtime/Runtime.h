@@ -145,7 +145,7 @@ typedef struct PaykanObject PaykanWeak;
 // A strong count below PAYKAN_REF_ATOMIC is counted plainly, by the one
 // thread the object is on, and one that would reach it panics rather than
 // wrap.  From PAYKAN_REF_ATOMIC up it is a cell's or that of an object in an
-// `atomic shared` value, PAYKAN_REF_ATOMIC + n, counted atomically by the
+// `atomic` value, PAYKAN_REF_ATOMIC + n, counted atomically by the
 // functions, and PAYKAN_REF_MAX is an immortal object (stdin), which no
 // retain or release writes.  The inline fast paths make one compare against
 // PAYKAN_REF_ATOMIC whatever the object, and no write from another thread
@@ -174,7 +174,7 @@ enum {
                              //   PaykanShared *other, uint64_t owned)
   PAYKAN_SLOT_WALK = 3,      // void (*)(PaykanObject *self): freezes what
                              //   the object holds (the prototype's
-                             //   `atomic shared`, Paykan_freeze)
+                             //   `atomic`, Paykan_freeze)
   PAYKAN_SLOT_PARENT = 4,    // PaykanMethod *(*)(PaykanObject *self): the
                              //   vtable of the class's superclass
                              //   (Paykan_instance_of)
@@ -231,7 +231,7 @@ PaykanMethod *PaykanObject_parent(PaykanObject *self);
 /// an object being constructed is one of the classes whose `__init__` has
 /// made it one so far.  1 or 0.
 int64_t Paykan_instance_of(PaykanObject *obj, PaykanMethod *vtable);
-/// `atomic shared`: @p obj and what it uniquely holds, through its walk
+/// `atomic`: @p obj and what it uniquely holds, through its walk
 /// slot, become counted atomically (PAYKAN_REF_ATOMIC + 1 each), so any
 /// thread may hold them.  Stops the program if something else still holds
 /// any of it.

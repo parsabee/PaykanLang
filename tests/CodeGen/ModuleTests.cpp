@@ -1035,7 +1035,7 @@ fn main() -> int {
   std::filesystem::remove_all(tmpDir);
 }
 
-// Another module's `mutex` and `atomic shared` results, which that module
+// Another module's `mutex` and `atomic` results, which that module
 // makes a cell and freezes as it returns them (#494): the importer takes
 // them as the module wrote them, locks the cell and reads the frozen
 // object, from two tasks each.
@@ -1062,7 +1062,7 @@ fn cell(i: int) -> mutex Node ! D {
   return make(i);
 }
 
-fn frozen(i: int) -> atomic shared Node ! D {
+fn frozen(i: int) -> atomic Node ! D {
   x = make(i);
   y = make(0);
   return if i > 0 then x else y;
@@ -1079,8 +1079,8 @@ async fn bump(c: mutex m::Node ! m::D) -> int {
   return 0;
 }
 
-async fn read(f: atomic shared m::Node ! m::D) -> int {
-  match f { v: atomic shared m::Node { return v.id; } ! e: m::D { return -1; } }
+async fn read(f: atomic m::Node ! m::D) -> int {
+  match f { v: atomic m::Node { return v.id; } ! e: m::D { return -1; } }
 }
 
 fn main() -> int {
@@ -1143,7 +1143,7 @@ fn cell(i: int) -> mutex Node ! D | E {
   return make(i);
 }
 
-fn frozen(i: int) -> atomic shared Node ! E | D {
+fn frozen(i: int) -> atomic Node ! E | D {
   return make(i);
 }
 )");
@@ -1159,8 +1159,8 @@ async fn bump(x: mutex m::Node ! m::D | m::E) -> int {
   return r;
 }
 
-async fn read(x: atomic shared m::Node ! m::D | m::E) -> int {
-  match x { n: atomic shared m::Node { return n.id; } e: _ { return 0; } }
+async fn read(x: atomic m::Node ! m::D | m::E) -> int {
+  match x { n: atomic m::Node { return n.id; } e: _ { return 0; } }
 }
 
 fn main() -> int {

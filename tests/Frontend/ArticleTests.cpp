@@ -33,7 +33,7 @@ TEST(Article, AVowelSoundTakesAn) {
   EXPECT_EQ(printed("'x' is a 'int'"), "'x' is an 'int'");
   EXPECT_EQ(printed("a 'inout' parameter"), "an 'inout' parameter");
   EXPECT_EQ(printed("a 'async fn' is called"), "an 'async fn' is called");
-  EXPECT_EQ(printed("a 'atomic shared Node'"), "an 'atomic shared Node'");
+  EXPECT_EQ(printed("a 'atomic Node'"), "an 'atomic Node'");
   EXPECT_EQ(printed("a 'unsigned'"), "an 'unsigned'");
   EXPECT_EQ(printed("a 'Entry<int>'"), "an 'Entry<int>'");
   EXPECT_EQ(printed("a 'Upper'"), "an 'Upper'");

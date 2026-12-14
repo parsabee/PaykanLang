@@ -106,7 +106,7 @@ inline constexpr const char *kMethodEquals = "equals";
 inline constexpr const char *kMethodExchange = "exchange";
 inline constexpr const char *kMethodCompareExchange = "compareExchange";
 /// The walk every class has after `equals` (the concurrency prototype):
-/// freezes what the object holds, for `atomic shared`.
+/// freezes what the object holds, for `atomic`.
 inline constexpr const char *kMethodWalk = "__walk";
 /// The superclass link every class has after the walk: its superclass's
 /// vtable, which a class arm of a `match` follows (#471).
@@ -252,7 +252,7 @@ inline constexpr const char *kPaykanObjectWalk = "PaykanObject_walk";
 // follows it (#471).
 inline constexpr const char *kPaykanObjectParent = "PaykanObject_parent";
 inline constexpr const char *kPaykanInstanceOf = "Paykan_instance_of";
-// The concurrency prototype's freeze (`atomic shared`): an object and
+// The concurrency prototype's freeze (`atomic`): an object and
 // what it holds become immortal, counted nowhere.
 inline constexpr const char *kPaykanFreeze = "Paykan_freeze";
 inline constexpr const char *kPaykanFreezeMem = "Paykan_freeze_mem";

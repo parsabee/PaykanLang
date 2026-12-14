@@ -1,12 +1,12 @@
 // Copyright (c) 2026 Parsa Bagheri
 // SPDX-License-Identifier: Apache-2.0
 // Sema tests: the qualifiers of the concurrency prototype on places (the
-// bare type, `mutable`, `shared`, `shared mutable`, `atomic shared`, `mutex`),
+// bare type, `mutable`, `shared`, `shared mutable`, `atomic`, `mutex`),
 // the writes each one buys, the conversions between them, and the
 // copy rule (docs/design/concurrency.md, "Ownership";
 // samples/concurrency/README.md).  The bare type is immutable and costs
 // nothing; every word added buys one thing: `mutable` the writes through the
-// owner, `shared` several owners, `atomic shared` an object frozen for
+// owner, `shared` several owners, `atomic` an object frozen for
 // every thread, `mutex` an object written under a lock.
 
 #include "TestUtils.h"
@@ -101,9 +101,9 @@ std::string immutable(const std::string &what, const std::string &ty) {
 }
 
 /// The head of a refused write through @p what, a frozen object of type
-/// @p ty (`atomic shared T`): nothing makes it writable.
+/// @p ty (`atomic T`): nothing makes it writable.
 std::string frozen(const std::string &what, const std::string &ty) {
-  return "error: " + what + " is frozen (an 'atomic shared " + ty + "')";
+  return "error: " + what + " is frozen (an 'atomic " + ty + "')";
 }
 
 /// The message of a qualifier written on a borrow: @p what is `parameter
@@ -129,7 +129,7 @@ std::string noQualifierOnBorrow(const std::string &what,
 // as a conversion and by every other form as a copy, a `mutable T`
 // read from a place by every form as a copy, while `move x` of either goes
 // anywhere, `mutable` into the bare type included.  A `shared` reference
-// (`shared T`, `shared mutable T`), a frozen object (`atomic shared T`) and a
+// (`shared T`, `shared mutable T`), a frozen object (`atomic T`) and a
 // cell (`mutex T`) convert only as they are, as a copy.  Each of the
 // 48 pairs, in a variable.
 TEST(Qualifier, ConversionsBetweenForms) {
@@ -137,16 +137,12 @@ TEST(Qualifier, ConversionsBetweenForms) {
     const char *Qual; // "" is unique
     const char *Expr;
   };
-  const From froms[] = {{"", "a"},
-                        {"", "move a"},
-                        {"mutable", "m"},
-                        {"mutable", "move m"},
-                        {"shared", "s"},
-                        {"shared mutable", "sm"},
-                        {"atomic shared", "ac"},
-                        {"mutex", "lm"}};
-  const char *const intos[] = {
-      "", "mutable", "shared", "shared mutable", "atomic shared", "mutex"};
+  const From froms[] = {{"", "a"},        {"", "move a"},
+                        {"mutable", "m"}, {"mutable", "move m"},
+                        {"shared", "s"},  {"shared mutable", "sm"},
+                        {"atomic", "ac"}, {"mutex", "lm"}};
+  const char *const intos[] = {"",       "mutable", "shared", "shared mutable",
+                               "atomic", "mutex"};
   auto typeOf = [](const std::string &qual) {
     return qual.empty() ? std::string("Node") : qual + " Node";
   };
@@ -169,7 +165,7 @@ fn main() -> int {
   let m: mutable Node = Node(2);
   let s: shared Node = Node(3);
   let sm: shared mutable Node = Node(4);
-  let ac: atomic shared Node = Node(5);
+  let ac: atomic Node = Node(5);
   let lm: mutex Node = Node(6);
   )" + decl + R"(
   return 0;
@@ -202,8 +198,8 @@ fn main() -> int {
   // A declaration writes the qualifier with its type, or alone with the
   // type inferred (`x: shared mutable = e`, `y: mutable = e`, `let z: shared =
   // e`); a moved `mutable T` flows into every form, a moved `T` into every form
-  // too, `mutable T`, `shared mutable T`, `mutex T` and `atomic shared
-  // T` included, and a temporary into `shared T` or `atomic shared T` as it is.
+  // too, `mutable T`, `shared mutable T`, `mutex T` and `atomic
+  // T` included, and a temporary into `shared T` or `atomic T` as it is.
   auto ok = semaCheck(R"(class Node { id: int; }
 fn main() -> int {
   let a = Node(1);
@@ -214,7 +210,7 @@ fn main() -> int {
   let m3: mutable Node = Node(11);
   let sm: shared mutable Node = move m3;
   let m4: mutable Node = Node(12);
-  let ac: atomic shared Node = move m4;
+  let ac: atomic Node = move m4;
   let m5: mutable Node = Node(13);
   let l: mutex Node = move m5;
   let b = Node(2);
@@ -222,18 +218,18 @@ fn main() -> int {
   let c = Node(3);
   let cs: shared mutable Node = move c;
   let d = Node(4);
-  let da: atomic shared Node = move d;
+  let da: atomic Node = move d;
   let e = Node(5);
   let el: mutex Node = move e;
   let f = Node(6);
   let fs: shared Node = move f;
   let f2 = Node(14);
-  let fa: atomic shared Node = move f2;
+  let fa: atomic Node = move f2;
   let fs2: shared Node = Node(15);
-  let fa2: atomic shared Node = Node(16);
+  let fa2: atomic Node = Node(16);
   let s2: shared Node = s;
   let sm2: shared mutable Node = sm;
-  let ac2: atomic shared Node = ac;
+  let ac2: atomic Node = ac;
   let l2: mutex Node = l;
   x: shared mutable = Node(7);
   y: mutable = Node(8);
@@ -241,7 +237,7 @@ fn main() -> int {
   let m6: mutable Node = Node(17);
   let w: mutable = move m6;
   let u2 = Node(18);
-  let v: atomic shared = move u2;
+  let v: atomic = move u2;
   t: mutable Node = Node(9);
   return s2.id + sm2.id + ac2.id + bm.id + cs.id + da.id + fs.id + fa.id + fs2.id + fa2.id + x.id + y.id + z.id + w.id + v.id + t.id;
 })");
@@ -255,12 +251,12 @@ fn main() -> int {
 // `mutable` only by `move` (`h.m = move u2`).
 TEST(Qualifier, ConversionsAtParametersFieldsAndResults) {
   auto r = semaCheck(R"(class Node { id: int; }
-class Holder { u: Node; m: mutable Node; s: shared Node; sm: shared mutable Node; ac: atomic shared Node; l: mutex Node; }
+class Holder { u: Node; m: mutable Node; s: shared Node; sm: shared mutable Node; ac: atomic Node; l: mutex Node; }
 fn uniq(n: Node) -> int { return n.id; }
 fn mt(n: mutable Node) -> int { return n.id; }
 fn shr(n: shared Node) -> int { return n.id; }
 fn shm(n: shared mutable Node) -> int { return n.id; }
-fn atc(n: atomic shared Node) -> int { return n.id; }
+fn atc(n: atomic Node) -> int { return n.id; }
 fn lck(n: mutex Node) -> int { return 0; }
 fn giveU(m: mutable Node) -> Node { return m; }
 fn giveM(u: Node) -> mutable Node { return u; }
@@ -269,14 +265,14 @@ fn giveM2(u: Node) -> mutable Node { return move u; }
 fn giveT() -> mutable Node { return Node(0); }
 fn giveS(s: shared mutable Node) -> shared Node { return s; }
 fn giveSM(s: shared Node) -> shared mutable Node { return s; }
-fn giveAC(u: Node) -> atomic shared Node { return u; }
+fn giveAC(u: Node) -> atomic Node { return u; }
 fn giveL(s: shared Node) -> mutex Node { return s; }
 fn main() -> int {
   let u = Node(1);
   let m: mutable Node = Node(2);
   let s: shared Node = Node(3);
   let sm: shared mutable Node = Node(4);
-  let ac: atomic shared Node = Node(5);
+  let ac: atomic Node = Node(5);
   let l: mutex Node = Node(6);
   let h: mutable Holder = Holder(Node(0), Node(0), Node(0), Node(0), Node(0), Node(0));
   n = uniq(Node(0)) + mt(Node(0)) + shr(Node(0)) + shm(Node(0)) + atc(Node(0)) + lck(Node(0));
@@ -312,7 +308,7 @@ fn main() -> int {
 })");
   EXPECT_EQ(r.ErrorCount, 27u) << r.Diagnostics;
   const std::string u = "Node", m = "mutable Node", s = "shared Node",
-                    sm = "shared mutable Node", ac = "atomic shared Node",
+                    sm = "shared mutable Node", ac = "atomic Node",
                     l = "mutex Node";
   expectErrors(
       r, {(":11:40: " + cannotStore(u, "the result", m)).c_str(),
@@ -396,7 +392,7 @@ fn main() -> int {
   sc.id = 1;
   sc.tick();
   sc.inner.x = 3;
-  let cfg: atomic shared Config = Config("demo", Limits(0, 100));
+  let cfg: atomic Config = Config("demo", Limits(0, 100));
   cfg.limits.hi = 5;
   cfg.limits.widen();
   cfg.name = "x";
@@ -591,11 +587,13 @@ fn main() -> int {
 // A value (`int`, `bool`, a struct, a tuple, a fixed array) takes no
 // qualifier, wherever it is declared: a variable, a parameter, a field or
 // a result.  `mutable` on a value is what `let` already decides (its storage
-// is rewritten by assignment); `shared`, `shared mutable` and `atomic shared`
-// qualify a reference; the prototype's `mutex` holds an object.  A value
+// is rewritten by assignment); `shared`, `shared mutable` and `atomic`
+// qualify a reference, `atomic` over a value being the cell instead
+// (`atomic int`, `atomic int[2]`); the prototype's `mutex` holds an
+// object.  A value
 // that holds a reference gets the hint to box it.  (`shared Node[2]` is an
 // array of two shared references, #368: `shared` binds to the elements;
-// `atomic shared` covers the whole type.)  A `Str`, an optional
+// `atomic` covers the whole type.)  A `Str`, an optional
 // reference and a `mem::Box` are references and take every form; a
 // `mem::Box` is written through `get()` under `mutable`, read by `value()`.
 TEST(Qualifier, ValuesTakeNoQualifier) {
@@ -610,24 +608,24 @@ fn main() -> int {
   let k: mutable int = 1;
   let w: shared int = 2;
   let b: shared bool = True;
-  let ac: atomic shared int = 1;
-  let p: atomic shared P = P(1);
+  let ac: atomic int = 1;
+  let p: atomic P = P(1);
   let sp: shared P = P(1);
   let cp: mutable P = P(1);
   let t: shared (int, int) = (1, 2);
-  let ta: atomic shared (int, int) = (1, 2);
+  let ta: atomic (int, int) = (1, 2);
   let arr: mutable int[2] = [1, 2];
-  let aa: atomic shared int[2] = [1, 2];
+  let aa: atomic int[2] = [1, 2];
   let l: mutex int = 1;
   let lp: mutex P = P(1);
   let lt: mutex (int, int) = (1, 2);
-  let bp: atomic shared Pair = Pair(Node(4), 1);
+  let bp: atomic Pair = Pair(Node(4), 1);
   let ct: mutable (int, Node) = (1, Node(2));
   let sm: shared mutable P = P(1);
-  let san: atomic shared Node[2] = [Node(1), Node(2)];
+  let san: atomic Node[2] = [Node(1), Node(2)];
   return 0;
 })");
-  EXPECT_EQ(r.ErrorCount, 23u) << r.Diagnostics;
+  EXPECT_EQ(r.ErrorCount, 21u) << r.Diagnostics;
   const std::string kMutable = "error: 'mutable' applies to objects; '";
   const std::string kLet =
       "' is a value: its storage is rewritten by assignment, which 'let' "
@@ -635,7 +633,7 @@ fn main() -> int {
   const std::string kShared = "error: 'shared' qualifies a reference; '";
   const std::string kSharedMutable =
       "error: 'shared mutable' qualifies a reference; '";
-  const std::string kAtomic = "error: 'atomic shared' qualifies a reference; '";
+  const std::string kAtomic = "error: 'atomic' qualifies a reference; '";
   const std::string kMutex = "error: 'mutex' holds an object for now, not '";
   const std::string kMutexMutable =
       "error: 'mutex' holds an object for now, not '";
@@ -649,14 +647,12 @@ fn main() -> int {
        (":9:3: " + kMutable + "int" + kLet).c_str(),
        (":10:3: " + kShared + "int' is a value").c_str(),
        (":11:3: " + kShared + "bool' is a value").c_str(),
-       (":12:3: " + kAtomic + "int' is a value").c_str(),
        (":13:3: " + kAtomic + "P' is a value").c_str(),
        (":14:3: " + kShared + "P' is a value").c_str(),
        (":15:3: " + kMutable + "P" + kLet).c_str(),
        (":16:3: " + kShared + "(int, int)' is a value").c_str(),
        (":17:3: " + kAtomic + "(int, int)' is a value").c_str(),
        (":18:3: " + kMutable + "int[2]" + kLet).c_str(),
-       (":19:3: " + kAtomic + "int[2]' is a value").c_str(),
        (":20:3: " + kMutex + "int': wrap the value in a class").c_str(),
        (":21:3: " + kMutexMutable + "P': wrap the value in a class").c_str(),
        (":22:3: " + kMutex + "(int, int)': wrap the value in a class").c_str(),
@@ -674,7 +670,7 @@ fn main() -> int {
 class Node { id: int; }
 struct Pair { left: Node; n: int; }
 fn main() -> int {
-  let st: atomic shared Str = "x";
+  let st: atomic Str = "x";
   let ss: shared Str = "y";
   let cs: Str = "z";
   let ms: mutable Str = "w";
@@ -682,8 +678,8 @@ fn main() -> int {
   let ns: shared Node? = None;
   let cn: Node? = Node(1);
   let mn: mutable Node? = Node(2);
-  let an: atomic shared Node? = Node(3);
-  let bp: atomic shared mem::Box<Pair> = mem::Box(Pair(Node(3), 4));
+  let an: atomic Node? = Node(3);
+  let bp: atomic mem::Box<Pair> = mem::Box(Pair(Node(3), 4));
   let sb: shared mem::Box<Pair> = mem::Box(Pair(Node(5), 6));
   let mb: mutable mem::Box<Pair> = mem::Box(Pair(Node(7), 8));
   mb.get().n = 9;
@@ -695,11 +691,12 @@ fn main() -> int {
   EXPECT_EQ(ok.ErrorCount, 0u) << ok.Diagnostics;
 }
 
-// `atomic T` is the cell of a number, a `bool` or a `char`, wherever it is
-// declared: `atomic int` stays the cell.  A class is not a cell's value: an
-// object crosses threads frozen (`atomic shared N`) or under a lock
-// (`mutex N`), and the message names both forms, with the class.
-TEST(Qualifier, AtomicHoldsAValueNotAnObject) {
+// `atomic T` is the cell of a number, a `bool` or a `char` over a value,
+// and the frozen object over a reference: `atomic int` is the cell,
+// `atomic Node` the object every thread reads.  A value that is neither,
+// a struct or a tuple, is no cell's contents and no reference either, and
+// the message names the forms a reference takes.
+TEST(Qualifier, AtomicHoldsAValueOrFreezesAnObject) {
   auto ok = semaCheck(R"(class Box { n: atomic int; done: atomic bool; }
 fn f(c: atomic int) -> int { return c; }
 fn main() -> int {
@@ -714,33 +711,41 @@ fn main() -> int {
   EXPECT_TRUE(ok.Ok) << ok.Diagnostics;
   EXPECT_EQ(ok.ErrorCount, 0u) << ok.Diagnostics;
 
-  auto r = semaCheck(R"(class Node { id: int; }
+  // A reference of every shape: a class, a string, an optional, and a cell
+  // of an array (an array of references is a value, as `shared` has it).
+  auto refs = semaCheck(R"(class Node { id: int; }
 class Holder { n: atomic Node; }
 fn f(n: atomic Node) -> int { return 1; }
 fn g() -> atomic Node { return Node(1); }
 fn main() -> int {
   let a: atomic Node = Node(2);
   let s: atomic Str = "s";
+  let o: atomic Node? = Node(3);
+  let c: atomic int[2] = [1, 2];
+  return a.id + s.len() + c[0];
+})");
+  EXPECT_TRUE(refs.Ok) << refs.Diagnostics;
+  EXPECT_EQ(refs.ErrorCount, 0u) << refs.Diagnostics;
+
+  auto r = semaCheck(R"(struct P { x: int; }
+class Holder { p: atomic P; }
+fn f(p: atomic P) -> int { return 1; }
+fn g() -> atomic (int, int) { return (1, 2); }
+fn main() -> int {
+  let a: atomic P = P(2);
+  let t: atomic (int, int) = (1, 2);
   k: atomic int = 3;
   k += 1;
   return k;
 })");
   EXPECT_EQ(r.ErrorCount, 5u) << r.Diagnostics;
-  const std::string node =
-      ": error: 'atomic' holds a number, a 'bool', a 'char' or a fixed array "
-      "of "
-      "them, not 'Node': an "
-      "object crosses threads as 'atomic shared Node' (frozen) or "
-      "'mutex Node'";
-  const std::string str =
-      ": error: 'atomic' holds a number, a 'bool', a 'char' or a fixed array "
-      "of "
-      "them, not 'Str': an "
-      "object crosses threads as 'atomic shared Str' (frozen) or "
-      "'mutex Str'";
-  expectErrors(r, {(":2:16" + node).c_str(), (":3:6" + node).c_str(),
-                   (":4:1" + node).c_str(), (":6:3" + node).c_str(),
-                   (":7:3" + str).c_str()});
+  const std::string p = ": error: 'atomic' qualifies a reference; 'P' is a "
+                        "value";
+  const std::string tuple = ": error: 'atomic' qualifies a reference; "
+                            "'(int, int)' is a value";
+  expectErrors(r, {(":2:16" + p).c_str(), (":3:6" + p).c_str(),
+                   (":4:1" + tuple).c_str(), (":6:3" + p).c_str(),
+                   (":7:3" + tuple).c_str()});
 }
 
 // A borrow is written with no qualifier, as a parameter, a result or a
@@ -754,7 +759,7 @@ fn a(n: view mutable Node) -> int { return n.id; }
 fn b(n: inout shared mutable Node) { }
 fn c(n: view shared Node) -> int { return n.id; }
 fn d(n: inout mutable Node) { }
-fn e(n: view atomic shared Node) -> int { return n.id; }
+fn e(n: view atomic Node) -> int { return n.id; }
 fn f(n: inout mutex Node) { }
 fn g(n: view shared mutable Node) -> int { return n.id; }
 fn h(n: inout Node) -> inout shared mutable Node { return n; }
@@ -776,8 +781,7 @@ fn main() -> int {
        (":4:6: " + noQualifierOnBorrow(param, "view shared", "view")).c_str(),
        (":5:6: " + noQualifierOnBorrow(param, "inout mutable", "inout"))
            .c_str(),
-       (":6:6: " + noQualifierOnBorrow(param, "view atomic shared", "view"))
-           .c_str(),
+       (":6:6: " + noQualifierOnBorrow(param, "view atomic", "view")).c_str(),
        (":7:6: " + noQualifierOnBorrow(param, "inout mutex", "inout")).c_str(),
        (":8:6: " + noQualifierOnBorrow(param, "view shared mutable", "view"))
            .c_str(),
@@ -813,7 +817,7 @@ fn main() -> int {
   s: shared mutable Node = Node(2);
   c = Node(3);
   sc: shared Node = Node(4);
-  ac: atomic shared Node = Node(5);
+  ac: atomic Node = Node(5);
   l: mutex Node = Node(6);
   grow(u);
   grow(s);
@@ -917,7 +921,7 @@ fn main() -> int {
   sh.left.id = 1;
   sh.right.id = 2;
   sh.s.id = 3;
-  let ac: atomic shared Deep = Deep(Node(1), 2);
+  let ac: atomic Deep = Deep(Node(1), 2);
   ac.left.id = 1;
   ac.left.tick();
   let al = ac.left;
@@ -1019,7 +1023,7 @@ fn main() -> int {
   let i = move mm;
   i.id = 7;
   let j: Node = move i;
-  let ac: atomic shared Node = Node(8);
+  let ac: atomic Node = Node(8);
   let k = ac;
   k.id = 1;
   let kk: Node = k;
@@ -1044,7 +1048,7 @@ fn main() -> int {
        (":20:3: " + cannotStore("Node", "variable 'g'", "mutable Node"))
            .c_str(),
        (":29:3: " + frozen("'k'", "Node") + field).c_str(),
-       (":30:3: " + cannotStore("atomic shared Node", "variable 'kk'", "Node"))
+       (":30:3: " + cannotStore("atomic Node", "variable 'kk'", "Node"))
            .c_str(),
        (":34:3: " + cannotStore("mutex Node", "variable 'nu'", "Node"))
            .c_str()});
@@ -1212,7 +1216,7 @@ fn byValue(n: Node) -> Node { return n; }
 fn take(n: Node) -> int { return n.id; }
 fn takeMutable(n: mutable Node) -> int { return n.id; }
 fn takeShared(n: shared Node) -> int { return n.id; }
-fn takeAtomic(n: atomic shared Node) -> int { return n.id; }
+fn takeAtomic(n: atomic Node) -> int { return n.id; }
 fn look(n: view Node) -> int { return n.id; }
 fn main() -> int {
   let a = Node(2);
@@ -1221,7 +1225,7 @@ fn main() -> int {
   let t = s;
   let sm: shared mutable Node = Node(5);
   let sm2 = sm;
-  let ac: atomic shared Node = Node(6);
+  let ac: atomic Node = Node(6);
   let ac2 = ac;
   let l: mutex Node = Node(7);
   let l2 = l;
@@ -1234,7 +1238,7 @@ fn main() -> int {
   let b = Node(11);
   let bs: shared Node = move b;
   let c = Node(12);
-  let ca: atomic shared Node = move c;
+  let ca: atomic Node = move c;
   let d: mutable Node = Node(13);
   let dm: shared mutable Node = move d;
   lock l2 as held: view { n = n + held.id; }
@@ -1259,7 +1263,7 @@ fn main() -> int {
   let m: mutable Node = Node(5);
   let md = m;
   let sm: shared mutable Node = m;
-  let ac: atomic shared Node = a;
+  let ac: atomic Node = a;
   return n + b.id + h2.k + k.id + arr[0].id + md.id + sm.id + ac.id + make().id;
 })";
   auto r = semaCheck(copies);

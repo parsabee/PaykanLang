@@ -2,7 +2,7 @@
 // (docs/design/concurrency.md).  The bare type is the cheapest form, a
 // unique reference nothing writes; every qualifier adds something: `mutable`
 // writes through the owner, `shared` several owners, `shared mutable` several
-// owners with writes, `atomic shared` an object frozen for every thread,
+// owners with writes, `atomic` an object frozen for every thread,
 // `mutex` an object written under a lock.  The conversions between
 // them; a `view` parameter taking every form; a `shared mutable` field, which
 // keeps its writes under a `mutable` root and under an immutable one.
@@ -54,7 +54,7 @@ fn main() -> int {
   let q = Pair(Node(3, "l"), Node(4, "r"));
   let ro = q.right;                     // an immutable root too: `ro` is `shared mutable Node`
 
-  let f: atomic shared = Node(5, "f");  // frozen for every thread: from a temporary or by `move`
+  let f: atomic = Node(5, "f");  // frozen for every thread: from a temporary or by `move`
   io::println(describe(f));
 
   let l: mutex = Node(6, "l");     // written under its lock, in an `inout` block

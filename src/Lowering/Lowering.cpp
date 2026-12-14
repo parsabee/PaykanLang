@@ -1194,7 +1194,7 @@ Val ModuleLowering::visitAssignStmt(ast::AssignStmt *node) {
                   variableMayBeReached(name));
     return Val();
   }
-  // A new value assigned to a `mutex` or `atomic shared` variable becomes
+  // A new value assigned to a `mutex` or `atomic` variable becomes
   // a cell, or is frozen, at this use (Sema's mark), as it does stored in a
   // field: emitAsShared makes it so.
   if (node->getValue()->getMaterialize() != ast::QualForm::Unique &&
@@ -2790,9 +2790,9 @@ Val ModuleLowering::emitAsShared(ast::Expr *expr, bool lend) {
     B.leave();
     return B.load(out, "cell");
   }
-  // A unique value flowing into an `atomic shared` slot: the object and
+  // A unique value flowing into an `atomic` slot: the object and
   // everything it holds are counted atomically from this use on.
-  if (expr->getMaterialize() == ast::QualForm::AtomicShared) {
+  if (expr->getMaterialize() == ast::QualForm::Atomic) {
     // A variable returned moves: the freeze finds one owner.
     Val box;
     auto *id = ast::dyn_cast<ast::Identifier>(expr);

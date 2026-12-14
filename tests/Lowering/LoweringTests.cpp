@@ -5525,7 +5525,7 @@ fn main() -> int {
   let g = b.grow(8);
   let x = b.at(3) + b.get(2);
   let n = b.len();
-  let bx: atomic shared mem::Box<mem::Buffer<float>> = mem::Box(move b);
+  let bx: atomic mem::Box<mem::Buffer<float>> = mem::Box(move b);
   let y = bx.value().at(1);
   return 0;
 }

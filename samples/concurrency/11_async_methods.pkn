@@ -52,7 +52,7 @@ async fn run() -> int {
 fn main() -> int {
   let shape: Shape = Doubled(21);
   let area = await shape.area();
-  let frozen: atomic shared = Shape(1);
+  let frozen: atomic = Shape(1);
   let seven = frozen.area();
   io::println(Str(area) + " " + Str(await seven + 6));
   let t = run();

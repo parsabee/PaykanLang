@@ -2552,7 +2552,7 @@ fn main() -> int {
   let b = a;
   let c = io::stdin();
   match c.write("x") { _ { } }
-  let frozen: atomic shared = mem::Box(io::stdin());
+  let frozen: atomic = mem::Box(io::stdin());
   match frozen.get().readln() { _ { } }
   match frozen.value().readln() { _ { } }
   let sh: shared mutable = mem::Box(io::stdin());
@@ -2568,7 +2568,7 @@ fn main() -> int {
         "transfer it",
         ":16:9: error: 'c' is declared with 'let'; its value cannot change, "
         "and 'write' is not a 'view fn'",
-        ":18:9: error: 'frozen' is frozen (an 'atomic shared Box<File>'); "
+        ":18:9: error: 'frozen' is frozen (an 'atomic Box<File>'); "
         "'get' is not a 'view fn'",
         ":19:9: error: the result of 'value' is a 'view'; 'readln' is not a "
         "'view fn'",

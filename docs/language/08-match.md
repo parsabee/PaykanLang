@@ -602,7 +602,7 @@ object. On a `shared mutable Animal`, the binding writes the object too.
 You may write the form on the arm, `d: shared Dog`. It must then be the subject's, `mutable`
 included: `d: mutable Dog` takes a `mutable` subject, such as a `mutable` variable or a call's `inout`
 result. An arm with no binding follows the same rule
-(`the arm matches part of a 'shared Animal': its type is 'shared Dog', not 'atomic shared
+(`the arm matches part of a 'shared Animal': its type is 'shared Dog', not 'atomic
 Dog'`).
 
 ```pkn
@@ -677,7 +677,7 @@ A conditional subject is held in one form, so each of its branches must have it.
 `None` branch is allowed, and so is a new object becoming `shared`:
 
 ```
-'n' binds part of a conditional whose branches have two forms, 'shared mutable Base' and 'atomic shared Base': a binding holds one
+'n' binds part of a conditional whose branches have two forms, 'shared mutable Base' and 'atomic Base': a binding holds one
 ```
 
 A `mutex` subject's class is its contents' class, and only a `lock` block reaches the
@@ -1119,7 +1119,7 @@ match f.readln() {
 | `view` binding changed or passed on | A `name: view T` binding is assigned, written through, passed to a parameter that is not `view`, or stored; or the subject's variable changes while it is live |
 | Arm qualifier not the subject's form | A qualifier written on a type arm, with a binding or without, is not the subject's form, `mutable` included (`'d' binds part of a 'shared Animal': its type is 'shared Dog', not 'shared mutable Dog'`, `the arm matches part of ...`) |
 | Qualifier on a borrowing arm | A `view` or `inout` arm is written with a qualifier (`'view' arm 'd' takes no qualifier ('shared mutable'): a borrow binds the subject whatever its form`) |
-| Conditional subject of two forms | A binding's subject is a conditional whose branches are held in two forms (`'n' binds part of a conditional whose branches have two forms, 'shared mutable Base' and 'atomic shared Base': a binding holds one`) |
+| Conditional subject of two forms | A binding's subject is a conditional whose branches are held in two forms (`'n' binds part of a conditional whose branches have two forms, 'shared mutable Base' and 'atomic Base': a binding holds one`) |
 | Cell's contents outside a `lock` | A type arm tests the class of a `mutex` subject, or a value-mode `match` compares one (`'c' is a 'mutex Str': reach its contents in 'lock c as c: view { }' (or 'inout')`) |
 | `inout` binding of something else | A `name: inout T` arm's subject is not a variable, a field or a call's `inout` result, is `self`, a `let` local, a `view` or a `weak` reference, or is an optional primitive or enum; or the subject's variable is used while the binding is live |
 | Arm body type error | Any type error inside an arm body |

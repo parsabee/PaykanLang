@@ -86,9 +86,9 @@ TEST(QualifiedPart, EachPartTakesItsForms) {
 class Node { v: int; }
 fn main() -> int {
   a: (int, mutable Node) = (1, Node(1));
-  b: (int, atomic shared Node) = (1, Node(1));
+  b: (int, atomic Node) = (1, Node(1));
   c: cl::List<mutex Node> = cl::List<mutex Node>();
-  d: (atomic shared Node) -> int = fn(n: atomic shared Node) => 1;
+  d: (atomic Node) -> int = fn(n: atomic Node) => 1;
   e: (view shared Node) -> int = fn(n: view Node) => 1;
   g: cl::List<shared int> = cl::List<shared int>();
   return 0;
@@ -98,10 +98,10 @@ fn main() -> int {
       r, {":4:3: error: an element takes no 'mutable': it is written as its "
           "variable "
           "is",
-          ":5:3: error: 'atomic shared' cannot qualify an element yet",
+          ":5:3: error: 'atomic' cannot qualify an element yet",
           ":6:3: error: 'mutex' cannot qualify a type argument yet: a "
           "cell's contents are reached in a 'lock' block",
-          ":7:3: error: 'atomic shared' cannot qualify a function type's "
+          ":7:3: error: 'atomic' cannot qualify a function type's "
           "parameter or result yet",
           ":8:3: error: variable 'e' parameter 1 is 'view shared': a borrow "
           "carries no qualifier",
@@ -110,7 +110,7 @@ fn main() -> int {
 class Node { v: int; }
 fn main() -> int {
   a: cl::List<mutable Node> = cl::List<mutable Node>();
-  b: cl::List<atomic shared Node> = cl::List<atomic shared Node>();
+  b: cl::List<atomic Node> = cl::List<atomic Node>();
   c: (mutable Node) -> shared Node = fn(n: mutable Node) -> shared Node { return move n; };
   d: shared Node?[2] = [None, Node(1)];
   return 0;
@@ -364,7 +364,7 @@ fn main() -> int {
   w: shared mutable Node = Node(3);
   ro: shared Node = Node(4);
   put(w, ro);
-  f = dup<atomic shared Node>(u);
+  f = dup<atomic Node>(u);
   m: shared mutable Node = Node(5);
   let back: mutable Node = mem::replace(m, Node(6));
   return 0;
@@ -379,8 +379,8 @@ fn main() -> int {
        "copy of",
        ":12:3: error: cannot infer type parameter 'T' of 'put': deduced as "
        "both 'shared mutable Node' and 'shared Node'",
-       ":13:31: error: cannot pass 'u' (a 'mutable Node') to parameter 'x' of "
-       "'dup<atomic shared Node>', a 'view atomic shared Node'",
+       ":13:24: error: cannot pass 'u' (a 'mutable Node') to parameter 'x' of "
+       "'dup<atomic Node>', a 'view atomic Node'",
        ":15:3: error: cannot store a 'shared mutable Node' in variable 'back', "
        "a "
        "'mutable' reference: a 'shared mutable' reference is stored only as "
@@ -504,7 +504,7 @@ fn dup<T is Cloneable>(x: view T) -> T { return x.clone(); }
 fn make() -> Node { return Node(1); }
 fn main() -> int {
   a = dup<shared mutable Node>(Node(1));
-  b = dup<atomic shared Node>(make());
+  b = dup<atomic Node>(make());
   u: mutable Node = Node(2);
   c = dup<shared Node>(move u);
   return a.id + b.id + c.id;

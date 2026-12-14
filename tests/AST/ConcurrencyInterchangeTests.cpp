@@ -5,7 +5,7 @@
 // the concurrency prototype (docs/design/concurrency.md,
 // samples/concurrency/README.md): an `async fn`, a `parallel for`, a `lock`
 // block, the qualifiers on a place's type (`mutable`, `shared`, `shared
-// mutable`, `atomic shared`, `mutex`, and `x: shared = e` with the type
+// mutable`, `atomic`, `mutex`, and `x: shared = e` with the type
 // inferred), `atomic T`, and the `move` and `await` operators.  As
 // InterchangeTests.cpp does for the rest of the language:
 //   - each round-trips: the recursive-descent frontend's AST, written and
@@ -369,11 +369,11 @@ TEST(ConcurrencyInterchange, QualifiedTypes) {
       "class Pair {\n"
       "  left: mutable Node;\n"
       "  right: shared Node;\n"
-      "  cfg: atomic shared Node;\n"
+      "  cfg: atomic Node;\n"
       "  cell: mutex Node;\n"
       "}\n"
       "fn f(a: mutable Node, b: shared Node, c: shared mutable Node, "
-      "d: atomic shared Node, g: mutex Node) -> mutex Node {\n"
+      "d: atomic Node, g: mutex Node) -> mutex Node {\n"
       "  let x: mutable Node = a;\n"
       "  let y: shared mutable Node = c;\n"
       "  return g;\n"
@@ -388,8 +388,8 @@ TEST(ConcurrencyInterchange, QualifiedTypes) {
         "(named-type @2:17-2:21 \"Node\")) _)",
         "(var @3:3-3:21 \"right\" (qualified-type @3:10-3:21 \"shared\" "
         "(named-type @3:17-3:21 \"Node\")) _)",
-        "(var @4:3-4:26 \"cfg\" (qualified-type @4:8-4:26 \"atomic shared\" "
-        "(named-type @4:22-4:26 \"Node\")) _)",
+        "(var @4:3-4:19 \"cfg\" (qualified-type @4:8-4:19 \"atomic\" "
+        "(named-type @4:15-4:19 \"Node\")) _)",
         "(var @5:3-5:19 \"cell\" (qualified-type @5:9-5:19 \"mutex\" "
         "(named-type @5:15-5:19 \"Node\")) _)",
         "(param @7:6-7:21 \"a\" (qualified-type @7:9-7:21 \"mutable\" "
@@ -398,13 +398,13 @@ TEST(ConcurrencyInterchange, QualifiedTypes) {
         "(named-type @7:33-7:37 \"Node\")))",
         "(param @7:39-7:61 \"c\" (qualified-type @7:42-7:61 \"shared mutable\" "
         "(named-type @7:57-7:61 \"Node\")))",
-        "(param @7:63-7:84 \"d\" (qualified-type @7:66-7:84 \"atomic shared\" "
-        "(named-type @7:80-7:84 \"Node\")))",
+        "(param @7:63-7:77 \"d\" (qualified-type @7:66-7:77 \"atomic\" "
+        "(named-type @7:73-7:77 \"Node\")))",
         // The result's, where the return type goes.
-        "(param @7:86-7:99 \"g\" (qualified-type @7:89-7:99 \"mutex\" "
-        "(named-type @7:95-7:99 \"Node\")))) (qualified-type @7:104-7:114 "
-        "\"mutex\" (named-type @7:110-7:114 \"Node\")) (block "
-        "@7:116-7:116",
+        "(param @7:79-7:92 \"g\" (qualified-type @7:82-7:92 \"mutex\" "
+        "(named-type @7:88-7:92 \"Node\")))) (qualified-type @7:97-7:107 "
+        "\"mutex\" (named-type @7:103-7:107 \"Node\")) (block "
+        "@7:109-7:109",
         "(var @8:3-8:26 \"x\" (qualified-type @8:10-8:22 \"mutable\" "
         "(named-type @8:18-8:22 \"Node\")) (ident @8:25-8:26 \"a\") (let))",
         "(var @9:3-9:33 \"y\" (qualified-type @9:10-9:29 \"shared mutable\" "
@@ -422,12 +422,11 @@ TEST(ConcurrencyInterchange, QualifiedTypes) {
     bool Mutable;
     const char *Spelling;
   };
-  const Expected params[] = {
-      {ast::QualForm::Unique, true, "mutable"},
-      {ast::QualForm::Shared, false, "shared"},
-      {ast::QualForm::Shared, true, "shared mutable"},
-      {ast::QualForm::AtomicShared, false, "atomic shared"},
-      {ast::QualForm::Mutex, true, "mutex"}};
+  const Expected params[] = {{ast::QualForm::Unique, true, "mutable"},
+                             {ast::QualForm::Shared, false, "shared"},
+                             {ast::QualForm::Shared, true, "shared mutable"},
+                             {ast::QualForm::Atomic, false, "atomic"},
+                             {ast::QualForm::Mutex, true, "mutex"}};
   auto *f = back->getFuncDecls()[0];
   ASSERT_EQ(f->getParams().size(), 5u);
   for (size_t i = 0; i < 5; ++i) {
@@ -446,16 +445,16 @@ TEST(ConcurrencyInterchange, QualifiedTypes) {
   EXPECT_STREQ(ast::cast<ast::QualifiedType>(fields[2]->getType())
                    ->getQualifier()
                    .spelling(),
-               "atomic shared");
+               "atomic");
   const std::string d = dump(back);
-  EXPECT_NE(d.find("QualifiedType <7:104-7:114> 'mutex'\n"), std::string::npos)
+  EXPECT_NE(d.find("QualifiedType <7:97-7:107> 'mutex'\n"), std::string::npos)
       << d;
   EXPECT_EQ(d, dump(tu));
   EXPECT_EQ(write(*back), text);
 
   // Without locations, each spelling reads.
   for (const char *spelling :
-       {"mutable", "shared", "shared mutable", "atomic shared", "mutex"}) {
+       {"mutable", "shared", "shared mutable", "atomic", "mutex"}) {
     ast::TranslationUnit *hand =
         read(paramOf("(qualified-type \"" + std::string(spelling) +
                      "\" (named-type \"Node\"))"),
@@ -470,22 +469,14 @@ TEST(ConcurrencyInterchange, QualifiedTypes) {
     const char *Type;
     const char *Error;
   };
-  const char *const kForms = "(mutable, shared, shared mutable, atomic shared, "
-                             "mutex)";
+  const char *const kForms = "(mutable, shared, shared mutable, atomic, "
+                             "atomic mutable, mutex)";
   for (const Case &c :
        {Case{"(qualified-type \"mut\" (named-type \"Node\"))",
              "unknown qualifier \"mut\" "},
-        // Unique is unwritten, and `atomic T` is an (atomic-type ...).
+        // Unique is unwritten.
         Case{"(qualified-type \"\" (named-type \"Node\"))",
              "unknown qualifier \"\" "},
-        Case{"(qualified-type \"atomic\" (named-type \"int\"))",
-             "unknown qualifier \"atomic\" "},
-        // The forms the parser rejects are unknown here too: a frozen
-        // object and a cell take no `mutable`.
-        Case{"(qualified-type \"atomic shared mutable\" (named-type \"Node\"))",
-             "unknown qualifier \"atomic shared mutable\" "},
-        Case{"(qualified-type \"atomic mutable\" (named-type \"int\"))",
-             "unknown qualifier \"atomic mutable\" "},
         // As written: the form first, one space, in lower case.
         Case{"(qualified-type \"mutable shared\" (named-type \"Node\"))",
              "unknown qualifier \"mutable shared\" "},
@@ -515,9 +506,10 @@ TEST(ConcurrencyInterchange, QualifiedTypes) {
              "(named-type \"Node\")))",
              "a type takes one qualifier: \"shared\" qualifies a qualified "
              "type"},
+        // (`atomic T` is a qualified type, written either way.)
         Case{"(qualified-type \"shared\" (atomic-type (named-type "
              "\"int\")))",
-             "a type takes one qualifier: \"shared\" qualifies an atomic "
+             "a type takes one qualifier: \"shared\" qualifies a qualified "
              "type"},
         // A qualifier is not a parameter's mode.
         Case{"(named-type \"Node\") (qual shared)",
@@ -525,9 +517,8 @@ TEST(ConcurrencyInterchange, QualifiedTypes) {
         Case{"(named-type \"Node\") (qual mutable)",
              "expected (qual view) or (qual inout)"}})
     expectRejected(paramOf(c.Type), c.Error);
-  for (const char *spelling :
-       {"mut", "mutex mutable", "mutable mutex", "", "atomic",
-        "atomic shared mutable", "mutable shared"})
+  for (const char *spelling : {"mut", "mutex mutable", "mutable mutex", "",
+                               "mutable shared", "mutable atomic"})
     expectRejected(paramOf("(qualified-type \"" + std::string(spelling) +
                            "\" (named-type \"Node\"))"),
                    kForms);
@@ -542,7 +533,7 @@ TEST(ConcurrencyInterchange, InferredQualifiedLocals) {
                                           "  y: shared = b;\n"
                                           "  z: shared mutable = b;\n"
                                           "  w: mutable = b;\n"
-                                          "  v: atomic shared = b;\n"
+                                          "  v: atomic = b;\n"
                                           "  t: mutex = b;\n"
                                           "}\n",
                                           "inferred");
@@ -559,8 +550,8 @@ TEST(ConcurrencyInterchange, InferredQualifiedLocals) {
         "(ident @3:23-3:24 \"b\"))",
         "(var @4:3-4:17 \"w\" (qualified-type @4:6-4:13 \"mutable\") (ident "
         "@4:16-4:17 \"b\"))",
-        "(var @5:3-5:23 \"v\" (qualified-type @5:6-5:19 \"atomic shared\") "
-        "(ident @5:22-5:23 \"b\"))",
+        "(var @5:3-5:16 \"v\" (qualified-type @5:6-5:12 \"atomic\") "
+        "(ident @5:15-5:16 \"b\"))",
         "(var @6:3-6:15 \"t\" (qualified-type @6:6-6:11 \"mutex\") "
         "(ident @6:14-6:15 \"b\"))"})
     EXPECT_NE(one.find(form), std::string::npos) << form << "\n" << text;
@@ -607,9 +598,11 @@ TEST(ConcurrencyInterchange, InferredQualifiedLocals) {
   EXPECT_EQ(bare->getInnerType(), nullptr);
 }
 
-// `atomic T` is `(atomic-type LOC TYPE)`, on a field, a parameter, a local
-// and a result alike; a task's type, `(task-type LOC TYPE)`, which no
-// program writes, reads and writes the same way.
+// `atomic T` is a `(qualified-type LOC "atomic" TYPE)`, as every form is,
+// on a field, a parameter, a local or a result; a reader that writes
+// `(atomic-type LOC TYPE)` for it is read the same way.  Which of the two
+// `atomic T` names, the cell or the frozen object, is Sema's to say from
+// the type (resolveQualifiedAnnotation).
 TEST(ConcurrencyInterchange, AtomicTypes) {
   parser::ParserDriver driver("recursive-descent");
   ast::TranslationUnit *tu =
@@ -628,16 +621,17 @@ TEST(ConcurrencyInterchange, AtomicTypes) {
   const std::string text = write(*tu);
   const std::string one = flat(text);
   for (const char *form :
-       {"(var @2:3-2:19 \"hits\" (atomic-type @2:9-2:19 (named-type \"int\")) "
-        "_)",
-        "(var @3:3-3:20 \"done\" (atomic-type @3:9-3:20 (named-type \"bool\")) "
-        "_)",
-        "(param @5:6-5:19 \"c\" (atomic-type @5:9-5:19 (named-type \"int\")))) "
-        "(atomic-type @5:24-5:34 (named-type \"int\")) (block @5:36-5:36",
-        "(var @6:3-6:19 \"a\" (atomic-type @6:6-6:15 (named-type \"i8\")) (int "
-        "@6:18-6:19 1))",
-        "(var @7:3-7:26 \"w\" (atomic-type @7:10-7:20 (named-type \"f32\")) "
-        "(float @7:23-7:26 1.5) (let))"})
+       {"(var @2:3-2:19 \"hits\" (qualified-type @2:9-2:19 \"atomic\" "
+        "(named-type \"int\")) _)",
+        "(var @3:3-3:20 \"done\" (qualified-type @3:9-3:20 \"atomic\" "
+        "(named-type \"bool\")) _)",
+        "(param @5:6-5:19 \"c\" (qualified-type @5:9-5:19 \"atomic\" "
+        "(named-type \"int\")))) (qualified-type @5:24-5:34 \"atomic\" "
+        "(named-type \"int\")) (block @5:36-5:36",
+        "(var @6:3-6:19 \"a\" (qualified-type @6:6-6:15 \"atomic\" "
+        "(named-type \"i8\")) (int @6:18-6:19 1))",
+        "(var @7:3-7:26 \"w\" (qualified-type @7:10-7:20 \"atomic\" "
+        "(named-type \"f32\")) (float @7:23-7:26 1.5) (let))"})
     EXPECT_NE(one.find(form), std::string::npos) << form << "\n" << text;
   ast::ASTContext ctx;
   std::string error;
@@ -646,22 +640,25 @@ TEST(ConcurrencyInterchange, AtomicTypes) {
   // The inner type is the builtin, as a named type's is.
   const auto &fields = back->getClassDecls()[0]->getFields();
   ASSERT_EQ(fields.size(), 2u);
-  EXPECT_EQ(ast::cast<ast::AtomicType>(fields[0]->getType())->getInnerType(),
-            ctx.getIntTy());
-  EXPECT_EQ(ast::cast<ast::AtomicType>(fields[1]->getType())->getInnerType(),
-            ctx.getBoolTy());
+  auto qualified = [](const ast::Type *ty) {
+    const auto *qt = ast::cast<ast::QualifiedType>(ty);
+    EXPECT_EQ(qt->getQualifier().Form, ast::QualForm::Atomic);
+    EXPECT_FALSE(qt->getQualifier().Mutable);
+    return qt->getInnerType();
+  };
+  EXPECT_EQ(qualified(fields[0]->getType()), ctx.getIntTy());
+  EXPECT_EQ(qualified(fields[1]->getType()), ctx.getBoolTy());
   auto *f = back->getFuncDecls()[0];
-  EXPECT_EQ(
-      ast::cast<ast::AtomicType>(f->getParams()[0].ParamType)->getInnerType(),
-      ctx.getIntTy());
-  EXPECT_EQ(ast::cast<ast::AtomicType>(f->getReturnType())->getInnerType(),
-            ctx.getIntTy());
+  EXPECT_EQ(qualified(f->getParams()[0].ParamType), ctx.getIntTy());
+  EXPECT_EQ(qualified(f->getReturnType()), ctx.getIntTy());
   const std::string d = dump(back);
-  EXPECT_NE(d.find("AtomicType <5:24-5:34>\n"), std::string::npos) << d;
+  EXPECT_NE(d.find("QualifiedType <5:24-5:34> 'atomic'\n"), std::string::npos)
+      << d;
   EXPECT_EQ(d, dump(tu));
   EXPECT_EQ(write(*back), text);
 
-  // Without locations; and a task's type.
+  // Without locations; `(atomic-type ...)`, which a reader of its own may
+  // write; and a task's type.
   ast::TranslationUnit *hand =
       read(fnOf("(decl (var \"n\" (atomic-type (named-type \"int\")) (int 0))) "
                 "(decl (var \"t\" (task-type (named-type \"int\")) (ident "
@@ -669,10 +666,13 @@ TEST(ConcurrencyInterchange, AtomicTypes) {
            ctx, error);
   ASSERT_NE(hand, nullptr) << error;
   const std::string handDump = dump(hand);
-  EXPECT_NE(handDump.find("AtomicType\n"), std::string::npos) << handDump;
+  EXPECT_NE(handDump.find("QualifiedType 'atomic'\n"), std::string::npos)
+      << handDump;
   EXPECT_NE(handDump.find("TaskType\n"), std::string::npos) << handDump;
   const std::string again = write(*hand);
   EXPECT_NE(again.find("(task-type\n"), std::string::npos) << again;
+  // Written back as the qualifier, the one spelling.
+  EXPECT_NE(again.find("\"atomic\""), std::string::npos) << again;
   ast::ASTContext ctx2;
   ast::TranslationUnit *back2 = read(again, ctx2, error);
   ASSERT_NE(back2, nullptr) << error;

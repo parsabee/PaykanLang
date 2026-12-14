@@ -207,19 +207,21 @@ public:
 /// How a reference is held and shared (the concurrency prototype): unique
 /// (unwritten, immutable), `mutable` (written through its owner), `shared`
 /// (aliases on one thread, immutable; `shared mutable`, written through any),
-/// `atomic shared` (counted atomically, frozen, read by every thread) or
-/// `mutex` (a cell written in `lock` blocks, mutable always).  The bare type
+/// `atomic` (counted atomically, read by every thread and frozen;
+/// `atomic mutable`, whose `atomic` fields alone are written) or `mutex`
+/// (a cell written in `lock` blocks, mutable always).  The bare type
 /// is the cheapest form; every word buys one thing at one cost.  A qualifier
 /// belongs to a place (a variable, parameter, field or result): the type it
 /// qualifies stays the plain type.
-enum class QualForm : uint8_t { Unique, Shared, AtomicShared, Mutex };
+enum class QualForm : uint8_t { Unique, Shared, Atomic, Mutex };
 
 /// The form of a reference (docs/design/concurrency.md): the bare type is
 /// unique and immutable, the cheapest form; `mutable` adds writes through the
 /// owner, `shared` several owners (`shared mutable`, writes through any of
-/// them), `atomic shared` an object frozen for every thread, `mutex` an
-/// object written under a lock (its Mutable is always true).  A value takes
-/// none: `let` decides its storage.
+/// them), `atomic` an object every thread holds, counted atomically and
+/// frozen (`atomic mutable`, whose `atomic` fields are cells it may change),
+/// `mutex` an object written under a lock (its Mutable is always true).  A
+/// value takes none: `let` decides its storage.
 struct Qualifier {
   QualForm Form = QualForm::Unique;
   bool Mutable = false; // `mutable T`, `shared mutable T`, `mutex T`
@@ -233,25 +235,32 @@ struct Qualifier {
   /// The bare type: unique, immutable.
   bool isUnique() const { return Form == QualForm::Unique && !Mutable; }
   /// Read-only through this reference: every form without `mutable`.
-  bool isConst() const { return !Mutable; }
+  /// Nothing is written through a reference of this form: a bare `T` or
+  /// `shared T`, and an `atomic` one of either kind, whose `mutable` grants
+  /// its `atomic` fields alone (each written by an atomic operation of its
+  /// own, checkAtomicMemberAssign), never its other fields.
+  bool isConst() const { return !Mutable || Form == QualForm::Atomic; }
   bool operator==(const Qualifier &o) const {
     return Form == o.Form && Mutable == o.Mutable;
   }
   /// The form alone, without Sema's mark.
   Qualifier form() const { return {Form, Mutable}; }
-  /// The spelling: "", "mutable", "shared", "shared mutable", "atomic shared"
-  /// or "mutex".
+  /// The spelling: "", "mutable", "shared", "shared mutable", "atomic",
+  /// "atomic mutable" or "mutex".
   const char *spelling() const;
   /// A small number naming the form, for the keys that intern the types a
   /// qualified part belongs to (ASTContext).
   uint8_t code() const {
     return static_cast<uint8_t>(static_cast<uint8_t>(Form) << 1 | Mutable);
   }
-  /// `shared`, `shared mutable` or `atomic shared`: a reference that several
-  /// owners hold, so its copy is another owner (Copyable).
+  /// `shared`, `shared mutable`, `atomic` or `atomic mutable`: a reference
+  /// that several owners hold, so its copy is another owner (Copyable).
   bool isSharedForm() const {
-    return Form == QualForm::Shared || Form == QualForm::AtomicShared;
+    return Form == QualForm::Shared || Form == QualForm::Atomic;
   }
+  /// `atomic T`: every thread holds it and none writes it, its `atomic`
+  /// fields included (`atomic mutable T` may change those cells).
+  bool isFrozen() const { return Form == QualForm::Atomic && !Mutable; }
 };
 
 /// The codes of @p quals (Qualifier::code), for interning keys.
@@ -290,9 +299,9 @@ class Expr : public ASTNode {
   // reads it where it is for the whole call (a value held in memory is
   // passed by its address and not copied).
   bool ViewedByCall = false;
-  // Set by Sema when a unique value flows into a `mutex` or `atomic shared
-  // const` slot (the concurrency prototype): the lowering makes a cell of it,
-  // or freezes it, at this use.
+  // Set by Sema when a unique value flows into a `mutex` or `atomic` slot
+  // (the concurrency prototype): the lowering makes a cell of it, or
+  // freezes it, at this use.
   QualForm Materialize = QualForm::Unique;
   // Set by Sema when a value flows into a slot of an `atomic` type (a
   // parameter, a result): the slot's type; the lowering makes a new cell
@@ -314,7 +323,7 @@ class Expr : public ASTNode {
   // stored in a place a string may be changed through or several names hold
   // (#363): a `mutable` slot, a field, an element or a payload, what an `inout`
   // binding names, a native function's parameter, a slot of any other form
-  // (`shared`, `shared mutable`, `atomic shared`, `mutex`), and a
+  // (`shared`, `shared mutable`, `atomic`, `mutex`), and a
   // temporary that is the receiver of `concat`.  Its value is not a literal's
   // shared static object there: the lowering makes a literal a new string, and
   // any other value its own (PaykanString_owned).  A `mutable` parameter is not
@@ -1470,7 +1479,7 @@ private:
   // (`obj.cb(1)` with `cb: (int) -> int`): a call through the field's value.
   bool FieldCall = false;
   // Set by Sema on `x.clone()` of a `T` whose type argument is a reference
-  // held `shared`, `atomic shared` or `mutex` (#368): Copyable, so its clone
+  // held `shared`, `atomic` or `mutex` (#368): Copyable, so its clone
   // is the copy, the same object.
   bool CloneIsCopy = false;
   // Set by Sema on an awaited call of an async `view fn` of a struct whose
@@ -2348,7 +2357,7 @@ public:
 };
 
 /// A qualified type as written (the concurrency prototype): `mutable T`,
-/// `shared T`, `shared mutable T`, `atomic shared T`, `mutex T`, or, in a
+/// `shared T`, `shared mutable T`, `atomic T`, `mutex T`, or, in a
 /// declaration, the qualifier alone (`x: shared = e;`, Inner null).  Sema
 /// resolves it to the inner type and records the qualifier on the place, or
 /// on the part of a type it is (#368: a tuple's element, an array's

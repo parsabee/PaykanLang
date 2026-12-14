@@ -48,7 +48,7 @@ fn main() -> int {
   let o = any(move h);                  // error: field 'job.cache' is shared
   let f = fn() => 3;
   let c = call(move f);                 // error: a function value, whose captures are not known
-  let k: atomic shared = Holder(Job("k", Cache(2)));   // error: cannot freeze: field 'job.cache' is shared
+  let k: atomic = Holder(Job("k", Cache(2)));   // error: cannot freeze: field 'job.cache' is shared
   s: shared mutable = Job("s", Cache(3));
   grow(s);                              // fine: a shared mutable object passes to inout, with no retain or release
   show(s);                              // fine: a view takes every form

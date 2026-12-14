@@ -664,16 +664,15 @@ fn @scale(%p.1: box, %by.2: i64, %xs.3: ptr, %n.4: i64, %acc.5: ptr) -> box {
             }),
             "");
   // Behind every qualifier a template writes before its type argument too
-  // (`atomic shared T`; `Slot<shared T>`, whose argument's own has an `@`).
-  for (const char *cell :
-       {"atomic shared atomic int[2]", "@shared atomic int[2]",
-        "@mutable atomic int[2]", "@atomic shared atomic u8[2]?",
-        "mutex atomic bool[3]"})
+  // (`atomic T`; `Slot<shared T>`, whose argument's own has an `@`).
+  for (const char *cell : {"atomic atomic int[2]", "@shared atomic int[2]",
+                           "@mutable atomic int[2]", "@atomic atomic u8[2]?",
+                           "mutex atomic bool[3]"})
     EXPECT_EQ(param(cell), scale + "(box, box, ptr, i64, ptr) -> box by its "
                                    "types in IFACE")
         << cell;
-  // A frozen object is no cell: `atomic shared` is a qualifier.
-  EXPECT_EQ(param("atomic shared Point[2]"),
+  // A frozen object is no cell: `atomic` is a qualifier.
+  EXPECT_EQ(param("atomic Point[2]"),
             scale + "(box, ptr, ptr, i64, ptr) -> box by its types in IFACE");
   // An array of optional handles is an array, held in memory, and a slice
   // of them a slice (a template's `T?[2]` and `T?[]`): the suffix after a

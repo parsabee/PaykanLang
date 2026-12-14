@@ -2289,7 +2289,7 @@ TEST(Pkm, AnImportsDroppedImplMethodOfAClassCopy) {
             "import bumps;\n"
             "fn main() -> int {\n"
             "  b: mutable = gen::Box<int>(8);\n"
-            "  let s: atomic shared gen::Box<int> = gen::Box<int>(5);\n"
+            "  let s: atomic gen::Box<int> = gen::Box<int>(5);\n"
             "  let sum = b.plain() + makes::one(2) + bumps::three(6) + "
             "b.bump(9);\n"
             "  io::println(Str(sum) + \" \" + Str(await s.later()) + \" \" +\n"
@@ -6110,7 +6110,7 @@ fn main() -> int {
   c::mark(hits, 1);
   c::mark(hits, 1);
   hits[2] += 4;
-  let tally: atomic shared c::Tally = c::Tally(hits, False, u8(250));
+  let tally: atomic mutable c::Tally = c::Tally(hits, False, u8(250));
   tally.hits[0] += 5;
   tally.done = True;
   tally.level += 10;
@@ -6206,7 +6206,7 @@ fn main() -> int {
 // slice of optional handles (`T?[2]` and `T?[]` with a cell for `T`, which
 // are `atomic int?[2]` and `atomic int?[]` in the interface: a suffix after
 // the `?` is the optional's), and a cell of an array behind the qualifier a
-// template writes before its argument (`atomic shared T`, and `Slot<shared
+// template writes before its argument (`atomic T`, and `Slot<shared
 // T>`, whose argument's own has an `@`).  A module's interface describes
 // every instance the module makes, in a function's body too.  (The first
 // two were unknown types to an importer.  The others read as arrays held in
@@ -6227,7 +6227,7 @@ fn pairs() -> int {
   let k = K<atomic int>([None, None], 2);
   return k.count(k.v);
 }
-class F<T> { v: atomic shared T; n: int; }
+class F<T> { v: atomic T; n: int; }
 fn frozen() -> int {
   let f = F<atomic int[2]>([1; 2], 2);
   f.v[0] += 1;

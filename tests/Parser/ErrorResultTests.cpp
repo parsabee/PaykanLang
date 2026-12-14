@@ -242,7 +242,7 @@ TEST(ErrorResult, QualifiersCoverTheSuccess) {
   EXPECT_TRUE(q->getQualifier().Mutable);
   EXPECT_EQ(typeName(a), "mutable C ! A");
   EXPECT_EQ(typeName(ps[1]), "shared mutable C ! A");
-  EXPECT_TRUE(isa<AtomicType>(cast<FallibleType>(ps[2])->getSuccessType()));
+  EXPECT_EQ(typeName(ps[2]), "atomic int ! A");
   // `-> view T ! E` parses (the mode is read before the type); Sema rejects
   // it.
   auto *fn = r.Driver->getRoot()->getFuncDecls()[0];

@@ -1128,7 +1128,7 @@ ast::MethodDecl *Sema::declareMethod(ast::FuncDecl *method, ast::Type *owner,
 }
 
 void Sema::declareConstructor(ast::ClassDecl *cd, ast::ClassType *ct,
-                              bool again) {
+                              [[maybe_unused]] bool again) {
   auto *initDecl = ct->findMethod(names::kMethodInit);
   std::vector<ast::Type *> ctorParams;
   if (initDecl)
@@ -1340,7 +1340,7 @@ bool Sema::rejectReservedDestroy(const ast::FuncDecl *fn, ast::Type *owner) {
   if (fn->getName() == names::kMethodDeinit && fn->isStatic())
     return !checkDeinitDecl(fn, owner);
   // A class's `__walk` (the prototype) is emitted for it too: the walk of
-  // its references that freezes an `atomic shared` object.
+  // its references that freezes an `atomic` object.
   if (fn->getName() == names::kMethodWalk) {
     error(fn->getLocation(),
           "'__walk' is reserved for the compiler-generated walk and cannot "
@@ -3793,6 +3793,25 @@ bool Sema::unifyTypes(ast::Type *pattern, ast::Type *actual,
   // `(shared Node) -> int`, #368), T is the plain type, as the form is the
   // pattern's.
   if (auto *qt = ast::dyn_cast<ast::QualifiedType>(pattern)) {
+    // `atomic T` and `atomic T[2]` are the cell where T is a number
+    // (resolveQualifiedAnnotation): the argument is the cell, and T binds
+    // to what it holds, as against the cell written as a type below.
+    if (auto *at = ast::dyn_cast<ast::AtomicType>(actual);
+        at && qt->getQualifier().Form == ast::QualForm::Atomic) {
+      ast::Type *inner = qt->getInnerType();
+      auto *pa = inner ? ast::dyn_cast<ast::FixedArrayType>(inner) : nullptr;
+      auto *aa = ast::dyn_cast<ast::FixedArrayType>(at->getInnerType());
+      if (pa || aa) {
+        // Another length is the argument check's; an array against a value
+        // binds nothing.
+        if (!pa || !aa)
+          return true;
+        return unifyTypes(pa->getElementType(), aa->getElementType(),
+                          typeParams, bindings, conflict);
+      }
+      return unifyTypes(inner, at->getInnerType(), typeParams, bindings,
+                        conflict);
+    }
     if (auto *aq = ast::dyn_cast<ast::QualifiedType>(actual);
         aq && aq->getQualifier() == qt->getQualifier())
       actual = aq->getInnerType();

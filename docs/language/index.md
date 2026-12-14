@@ -64,8 +64,8 @@ managed by automatic reference counting: there is no garbage collector.
 18. [Appendix: a calculator](18-appendix-calculator.md): a complete multi-module program,
     walked through.
 19. [Concurrency and ownership](19-concurrency.md): the qualifiers on references (the bare
-    type, immutable and unique; `mutable`, `shared`, `shared mutable`, `atomic`, `mutex`,
-    `atomic shared`), `move`, tasks with `async fn` and `await`, the send check,
+    type, immutable and unique; `mutable`, `shared`, `shared mutable`, `atomic`,
+    `atomic mutable`, `mutex`), `move`, tasks with `async fn` and `await`, the send check,
     `parallel for`, `lock` blocks, atomic cells, frozen objects and `Copyable`.
 20. [Errors](20-errors.md): functions that fail, `T ! E` and error sets, `raise`, `try`,
     handling an error with `match`, the `Raisable` trait, and results as values.

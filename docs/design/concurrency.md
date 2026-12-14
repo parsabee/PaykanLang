@@ -21,7 +21,14 @@ sharing across threads, with no `atomic shared` and `atomic` only on
 numbers (37); and, on 2026-11-03, the mutable model: the draft's `const` is
 dropped, the bare type is immutable and `mutable` buys the writes ([Syntax](#syntax)), with a
 sentence marked "(the mutable model, owner 2026-11-03: ...)" wherever a `const`
-form below reads differently now.  The rules recorded under those decisions come from the
+form below reads differently now.  On 2026-12-13 the frozen form became one
+word: `atomic shared T` is `atomic T`, the object counted atomically and read
+by every thread, its `atomic` fields included, and `atomic mutable T` is that
+object with its `atomic` fields alone written; so every `atomic shared` below
+is spelled `atomic`, and `atomic shared mutable`, an error there, is
+`atomic mutable` ([`atomic shared`](#atomic-shared), [the
+chapter](../language/19-concurrency.md#atomic-frozen-objects)).
+The rules recorded under those decisions come from the
 discussion, so every rule cited as decision 33, 36 or 37 beyond that is
 proposed; owner may change.  A prototype of the qualifier, `move`, send,
 `atomic`, `mutex` and `parallel for` sections is on branch
@@ -1488,6 +1495,15 @@ operations; an object crosses threads as 'atomic shared T' (frozen) or
 
 ### `atomic shared`
 
+(Owner, 2026-12-13: the frozen form is one word, `atomic T`, and
+`atomic mutable T` is that object with its `atomic` fields alone written;
+read every `atomic shared` of this section as `atomic`, and every
+`atomic shared mutable`, an error here, as `atomic mutable`, which is a form
+of its own that converts into neither direction.  The `cfg.hits += 1` of the
+example below is now the error `'cfg' is frozen (an 'atomic Config'); its cell
+'cfg.hits' is read, not written: hold it as an 'atomic mutable Config' to
+change its cells`.)
+
 `atomic shared T` shares a value read-only across threads (decision 37).
 There is no `atomic shared`: across threads, state that changes is a `mutex`,
 and `atomic` alone stays numbers.  `T` passes the send check and
@@ -2473,16 +2489,17 @@ checks of the language chapters, docs/language/, with tests of their own.
 
 | Situation | Message |
 |---|---|
-| qualifier on a value | `'shared' qualifies a reference; 'int' is a value`; `'shared' qualifies a reference; 'int[3]' is a value`; `'atomic shared' qualifies a reference; 'int' is a value` |
-| qualifier on a struct, tuple or array that holds references | `'atomic shared' qualifies a reference; 'Pair' is a value: box it ('mem::Box<Pair>') to share what it holds`; `'atomic shared' qualifies a reference; 'Node[3]' is a value: hold it in a class to share what it holds` |
+| qualifier on a value | `'shared' qualifies a reference; 'int' is a value`; `'shared' qualifies a reference; 'int[3]' is a value`; `'atomic' qualifies a reference; '(int, int)' is a value` |
+| qualifier on a struct, tuple or array that holds references | `'atomic' qualifies a reference; 'Pair' is a value: box it ('mem::Box<Pair>') to share what it holds`; `'atomic' qualifies a reference; 'Node[3]' is a value: hold it in a class to share what it holds` |
 | `mutable` on a value | `'mutable' applies to objects; 'int' is a value: its storage is rewritten by assignment, which 'let' fixes`; `'mutable' applies to objects; 'Pair' is a value: its storage is rewritten by assignment, which 'let' fixes` |
 | qualifier on a function value | `a function value takes no qualifier ('mutable () -> int'): it is Copyable, and its copies share its closure` |
 | two qualifiers, or `mutable` first (the parser) | `a type takes one qualifier: 'mutex atomic' is two`; `a type takes one qualifier: 'shared mutable shared' is two`; `'mutable shared' is spelled 'shared mutable': the form first, then the writes` |
-| `mutable` on a frozen object or a cell (the parser) | `'atomic shared mutable T' would be written from several threads with no lock; write 'atomic shared T' to freeze it, or 'mutex T' to change it under a lock`; `an 'atomic' cell takes no 'mutable': it changes by its operations; an object crosses threads as 'atomic shared T' (frozen) or 'mutex T'`; `'mutex mutable' is spelled 'mutex': a mutex is mutable already`; `'mutable mutex' is spelled 'mutex': a mutex is mutable already` |
-| what a cell holds | `'atomic' holds a number, a 'bool', a 'char' or a fixed array of them, not 'Node': an object crosses threads as 'atomic shared Node' (frozen) or 'mutex Node'`; `'mutex' holds an object for now, not 'int': wrap the value in a class`; `field 'c' in struct 'P' has type 'atomic int': a struct cannot hold an 'atomic' field yet (hold the cell in a class)` |
+| `mutable` on a frozen object or a cell (the parser) | `'mutable atomic' is spelled 'atomic mutable': the form first, then the writes`; `'mutex mutable' is spelled 'mutex': a mutex is mutable already`; `'mutable mutex' is spelled 'mutex': a mutex is mutable already` |
+| `mutable` on a cell | `an 'atomic' cell is written by its operations and takes no 'mutable'; 'atomic mutable' holds an object whose cells change, not 'int'` |
+| what a cell holds | `'mutex' holds an object for now, not 'int': wrap the value in a class`; `field 'c' in struct 'P' has type 'atomic int': a struct cannot hold an 'atomic' field yet (hold the cell in a class)` |
 | qualifier on a borrow | `parameter 'n' is 'inout mutable': a borrow carries no qualifier; a 'view' takes every form of the object (read-only through it) and an 'inout' a 'mutable' or 'shared mutable' one; write it without 'mutable'`; `parameter 'n' is 'view mutable': a borrow carries no qualifier; a 'view' takes every form of the object (read-only through it) and an 'inout' a 'mutable' or 'shared mutable' one; write it without 'mutable'` |
 | qualifier on a type argument that has a form already | `'mutex' cannot qualify the type argument 'shared Job': a type takes one qualifier, and 'mutex' and 'shared' are two`; `'mutable' cannot qualify the type argument 'shared Job': a 'shared' reference is never written through`; `'mutex' cannot qualify a type argument yet: a cell's contents are reached in a 'lock' block, which a template's code does not write` |
-| conversion between forms | `cannot store a 'shared Node' in variable 'u', a unique reference: a 'shared' reference is stored only as 'shared'`; `cannot store a 'shared Node' in variable 'u', an 'atomic shared' reference: a 'shared' reference is stored only as 'shared'`; `cannot store a 'shared Node' in variable 'u', a 'shared mutable' reference: a 'shared' reference is stored only as 'shared'`; `cannot store a 'shared mutable Node' in variable 'u', a 'shared' reference: a 'shared mutable' reference is stored only as 'shared mutable'`; `cannot store an 'atomic shared Node' in variable 'u', a unique reference: an 'atomic shared' reference is stored only as 'atomic shared'` |
+| conversion between forms | `cannot store a 'shared Node' in variable 'u', a unique reference: a 'shared' reference is stored only as 'shared'`; `cannot store a 'shared Node' in variable 'u', an 'atomic' reference: a 'shared' reference is stored only as 'shared'`; `cannot store a 'shared Node' in variable 'u', a 'shared mutable' reference: a 'shared' reference is stored only as 'shared'`; `cannot store a 'shared mutable Node' in variable 'u', a 'shared' reference: a 'shared mutable' reference is stored only as 'shared mutable'`; `cannot store an 'atomic Node' in variable 'u', a unique reference: an 'atomic' reference is stored only as 'atomic'` |
 | gaining `mutable` | `cannot store a 'Node' in variable 'm', a 'mutable' reference: a reference gains 'mutable' only by 'move'`; `cannot store a 'Node' in variable 'm', a 'mutex' cell: a reference becomes a 'mutex' only by 'move'` |
 | a `weak` reference to a unique object | `cannot store 'a' (a 'Node') in variable 'w', a 'weak Node?': a 'weak' reference names a 'shared' object; declare 'a' 'shared Node'` |
 
@@ -2491,8 +2508,9 @@ checks of the language chapters, docs/language/, with tests of their own.
 | Situation | Message |
 |---|---|
 | write through an immutable reference (a field, a method that is no `view fn`, an `inout` argument, an element, a nested field, a `shared` field, a `shared` reference) | `'cfg' is immutable (a 'Config'; write 'mutable Config' to change it); cannot assign to its field 'path'`; `'cfg' is immutable (a 'Config'; write 'mutable Config' to change it); 'rename' is not a 'view fn'`; `'cfg' is immutable (a 'Config'; write 'mutable Config' to change it); it cannot be passed to 'inout' parameter 'p'`; `'cfg' is immutable (a 'Config'; write 'mutable Config' to change it); cannot assign to its elements`; `'cfg' is immutable (a 'Config'; write 'mutable Config' to change it); cannot assign to 'cfg.limits.hi'`; `field 'lim' is immutable (a 'shared Limits'; write 'shared mutable Limits' to change it); cannot assign to 'cfg.lim.lo'`; `'cfg' is immutable (a 'shared Config'; write 'shared mutable Config' to change it); cannot assign to its field 'path'` |
-| write through a frozen object | `'cfg' is frozen (an 'atomic shared Config'); cannot assign to its field 'path'`; `'cfg' is frozen (an 'atomic shared Config'); 'rename' is not a 'view fn'`; `'cfg' is frozen (an 'atomic shared Config'); it cannot be passed to 'inout' parameter 'p'`; `cannot move 'cfg.path': 'cfg' is an 'atomic shared Config', which other references reach` |
-| call of a `shared fn` through another form | `'add' is a 'shared fn', which takes its receiver as a 'shared mutable Node'; 'root' is a 'Node': declare it 'shared mutable Node'`; `'add' is a 'shared fn', which takes its receiver as a 'shared mutable Node'; 'self' is borrowed in 'reset': make it a 'shared fn' too`; `'peek' is a 'shared view fn', which takes its receiver as a 'shared Config'; 'cfg' is an 'atomic shared Config': declare it 'shared Config'` |
+| write through a frozen object | `'cfg' is frozen (an 'atomic Config'); cannot assign to its field 'path'`; `'cfg' is frozen (an 'atomic Config'); 'rename' is not a 'view fn'`; `'cfg' is frozen (an 'atomic Config'); it cannot be passed to 'inout' parameter 'p'`; `cannot move 'cfg.path': 'cfg' is an 'atomic Config', which other references reach` |
+| a cell of a frozen object (written, or written by a method called on it) | `'st' is frozen (an 'atomic Stats'); its cell 'st.served' is read, not written: hold it as an 'atomic mutable Stats' to change its cells`; `'bump' writes an 'atomic' field of its object, and 'st' is frozen (an 'atomic Stats'): hold it as an 'atomic mutable Stats' to change its cells` |
+| call of a `shared fn` through another form | `'add' is a 'shared fn', which takes its receiver as a 'shared mutable Node'; 'root' is a 'Node': declare it 'shared mutable Node'`; `'add' is a 'shared fn', which takes its receiver as a 'shared mutable Node'; 'self' is borrowed in 'reset': make it a 'shared fn' too`; `'peek' is a 'shared view fn', which takes its receiver as a 'shared Config'; 'cfg' is an 'atomic Config': declare it 'shared Config'` |
 | override of a `shared fn`, or by one | `override of 'add' must be a 'shared fn', like the method it overrides (a call of either takes its receiver as the overridden method says)`; `override of 'add' cannot be a 'shared fn': the method it overrides is not (a call of either takes its receiver as the overridden method says)` |
 | storing `self` (in a method, in a `view fn`, in a struct's method) | `cannot copy 'self' (a unique 'mutable Node'); a method borrows its receiver (a 'shared fn' hands on a shared one)`; `'self' is read-only in 'view fn me'; it cannot be stored, only read or passed to a 'view' parameter`; `cannot copy 'self': 'P' holds unique field 'name' ('Str'); a method borrows its receiver: write 'self.clone()' to copy it` |
 | capturing `self` | `cannot capture 'self': a method borrows its receiver, and a function captures by copy; a 'shared fn' may capture it, or a 'weak' local of it ('me: weak mutable = self;')` |
@@ -2502,8 +2520,8 @@ checks of the language chapters, docs/language/, with tests of their own.
 | Situation | Message |
 |---|---|
 | binding of a unique place stored | `'n' is a 'match' binding, a borrow of 'x' ('match move x' binds what it owns); it cannot be stored, only read or passed to a 'view' parameter` |
-| binding qualifier | `'p' binds part of a 'shared Obj': its type is 'shared Node', not 'atomic shared Node'` |
-| binding a conditional of two forms | `'n' binds part of a conditional whose branches have two forms, 'shared mutable Base' and 'atomic shared Base': a binding holds one` |
+| binding qualifier | `'p' binds part of a 'shared Obj': its type is 'shared Node', not 'atomic Node'` |
+| binding a conditional of two forms | `'n' binds part of a conditional whose branches have two forms, 'shared mutable Base' and 'atomic Base': a binding holds one` |
 
 **Cells and `lock` blocks**
 
@@ -2526,7 +2544,7 @@ checks of the language chapters, docs/language/, with tests of their own.
 
 | Situation | Message |
 |---|---|
-| making a value `atomic shared` or `mutex` (a `shared` field, a nested one, an `Obj`, through a type argument) | `cannot make 'Settings(...)' (a 'Settings') 'atomic shared': field 'cache' is 'shared Cache': a 'shared' reference is aliased on its own thread`; `cannot make 'Settings(...)' (a 'Settings') 'mutex': field 'cache' is 'shared Cache': a 'shared' reference is aliased on its own thread`; `cannot make 'Outer(...)' (an 'Outer') 'atomic shared': field 's.cache' is 'shared Cache': a 'shared' reference is aliased on its own thread`; `cannot make 'o' (an 'Obj') 'atomic shared': it is an 'Obj', which may be any class`; `cannot make 'x' (a 'Job') 'mutex': field 'cache' is 'shared Cache': a 'shared' reference is aliased on its own thread` |
+| making a value `atomic` or `mutex` (a `shared` field, a nested one, an `Obj`, through a type argument) | `cannot make 'Settings(...)' (a 'Settings') 'atomic': field 'cache' is 'shared Cache': a 'shared' reference is aliased on its own thread`; `cannot make 'Settings(...)' (a 'Settings') 'mutex': field 'cache' is 'shared Cache': a 'shared' reference is aliased on its own thread`; `cannot make 'Outer(...)' (an 'Outer') 'atomic': field 's.cache' is 'shared Cache': a 'shared' reference is aliased on its own thread`; `cannot make 'o' (an 'Obj') 'atomic': it is an 'Obj', which may be any class`; `cannot make 'x' (a 'Job') 'mutex': field 'cache' is 'shared Cache': a 'shared' reference is aliased on its own thread` |
 | send check: an argument of an `async fn` (a `shared` field, a nested one, a `shared` reference, a function value, an `Obj`, an array's elements, an element of a tuple's element, a part of each element of an array, a `weak` field) | `cannot send 'j' (a 'Job'): field 'cache' is 'shared Cache': a 'shared' reference is aliased on its own thread`; `cannot send 'a' (an 'A'): field 'b.job.cache' is 'shared Cache': a 'shared' reference is aliased on its own thread`; `'c' is 'shared Cache': it never crosses to a task (a 'shared' reference is aliased on its own thread)`; `cannot send 'f' (a '() -> int'): it is a function value, whose captures are not known`; `cannot send 'o' (an 'Obj'): it is an 'Obj', which may be any class`; `cannot send 'a' (a 'shared Cache[2]'): it holds 'shared Cache': a 'shared' reference is aliased on its own thread`; `cannot send this value (a '((int, shared Cache), int)'): element '.0.1' is 'shared Cache': a 'shared' reference is aliased on its own thread`; `cannot send 'a' (a '(int, shared Cache)[2]'): element '[].1' is 'shared Cache': a 'shared' reference is aliased on its own thread`; `cannot send 'x' (a 'Watch'): field 'w' is 'weak': a 'weak' reference watches an object of its own thread` |
 | a class derived from one that is sent | `cannot send 'w' (a 'Widget'): field 'onClick' is 'shared Handler': a 'shared' reference is aliased on its own thread (of class 'Button', derived from 'Widget')`; `class 'Button<shared Handler>' extends 'Widget', which is sent to another thread: field 'onClick' is 'shared Handler': a 'shared' reference is aliased on its own thread` |
 
@@ -2580,7 +2598,7 @@ checks of the language chapters, docs/language/, with tests of their own.
 | virtual call another module may override | `a 'parallel for' body cannot call 'Shape.area', which a class derived from 'Shape' may override` |
 
 Run-time panics, printed after `paykan: `: `a value moved out of 'q.jobs'
-is still borrowed`, `a value made 'atomic shared' is still borrowed`, and `lock taken twice: code that a 'lock' block ran locks the cell the block
+is still borrowed`, `a value made 'atomic' is still borrowed`, and `lock taken twice: code that a 'lock' block ran locks the cell the block
 holds, and would wait for ever` (a backstop: the compiler lets no block run
 such code).
 

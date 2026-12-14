@@ -1,7 +1,7 @@
 // The concurrency prototype: heap buffers in a `parallel for`.  A
 // `mem::Buffer<T>` of numbers that the enclosing function owns is read at
 // any index and written at the loop's variable only; a frozen one, boxed
-// (`atomic shared mem::Box<mem::Buffer<T>>`), is read by every thread with
+// (`atomic mem::Box<mem::Buffer<T>>`), is read by every thread with
 // no reference counting.  Element reads are a bounds check and a load.
 // A `set` in a `parallel for` body is dropped with `_ { }`: the body cannot
 // pass an error up, and its index is in range.
@@ -35,7 +35,7 @@ fn main() -> int {
     match ys.set(unsigned(i), xs.at(unsigned(i)) * 2.0) { _ { } }
   }
   // Frozen in a box: a handle every thread reads.
-  let frozen: atomic shared = mem::Box(move xs);
+  let frozen: atomic = mem::Box(move xs);
   s = 0.0;
   parallel for i in 0..n {
     let u = unsigned(i);

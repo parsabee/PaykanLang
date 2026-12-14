@@ -1,7 +1,7 @@
 // The concurrency prototype: `atomic` cells (docs/design/concurrency.md).
 // `atomic` on every number type, `bool` and `char`; `exchange` and
-// `compareExchange`; handles; `atomic` fields of a frozen class, bumped
-// from tasks and from a `parallel for`.
+// `compareExchange`; handles; the `atomic` fields of an `atomic mutable`
+// object, bumped from tasks and from a `parallel for`.
 // expect-stdout: i8 -126, u8 4, f32 1.75, bool True (was False), char b (was a)
 // expect-stdout: n 9 True False
 // expect-stdout: n 20, m 20, k 4
@@ -18,8 +18,8 @@ class Stats {
   done: atomic bool;
 }
 
-// Every worker sees the same frozen Stats; its atomic fields are cells.
-async fn record(st: atomic shared Stats, id: int, n: int) -> int {
+// Every worker sees the same Stats; its `atomic` fields are cells it writes.
+async fn record(st: atomic mutable Stats, id: int, n: int) -> int {
   for i in 0..n {
     st.served += 1;
     st.bytes += 0.5;
@@ -66,8 +66,8 @@ fn main() -> int {
   k += 1;
   io::println("n " + Str(n) + ", m " + Str(m) + ", k " + Str(k));
 
-  // fields: a class holds cells; a frozen object's cells still change
-  let st: atomic shared = Stats("s", 0, 0.0, False);
+  // fields: a class holds cells; an `atomic mutable` object's cells change
+  let st: atomic mutable = Stats("s", 0, 0.0, False);
   let t1 = record(st, 1, 1000);
   let t2 = record(st, 2, 1000);
   let t3 = record(st, 3, 1000);
@@ -77,7 +77,7 @@ fn main() -> int {
   h += 1;
   io::println(st.name + " served " + Str(st.served) + ", bytes " + Str(st.bytes)
       + ", done " + Str(st.done) + ", ids " + Str(ids));
-  // a parallel loop over a frozen object's cells
+  // a parallel loop over the object's cells
   parallel for i in 0..100 { if i % 2 == 0 { st.served -= 1; } }
   found = 2951;
   io::println("served " + Str(st.served) + " "
