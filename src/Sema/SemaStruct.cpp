@@ -463,7 +463,7 @@ bool Sema::declareDefaultInit(ast::StructDecl *sd, ast::StructType *st) {
 }
 
 void Sema::declareConstructor(ast::StructDecl *sd, ast::StructType *st,
-                              bool again) {
+                              [[maybe_unused]] bool again) {
   auto *initDecl = st->findMethod(names::kMethodInit);
   std::vector<ast::Type *> ctorParams;
   if (initDecl)

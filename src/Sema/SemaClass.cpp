@@ -1128,7 +1128,7 @@ ast::MethodDecl *Sema::declareMethod(ast::FuncDecl *method, ast::Type *owner,
 }
 
 void Sema::declareConstructor(ast::ClassDecl *cd, ast::ClassType *ct,
-                              bool again) {
+                              [[maybe_unused]] bool again) {
   auto *initDecl = ct->findMethod(names::kMethodInit);
   std::vector<ast::Type *> ctorParams;
   if (initDecl)
