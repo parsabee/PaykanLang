@@ -161,3 +161,32 @@ fn main() -> int {
   EXPECT_EQ(r.StdOut, "21ba1TrueTrue\n");
   g.expectNoLeaks("ASwapBoundAnotherWayIsTheRuntimes");
 }
+
+// A lambda written before a move of what it captures holds its own copy,
+// so the move after it is the variable's last use and the call still
+// reads the object: a capture is a copy of the reference, and one owner
+// goes with each.  (Written after the move, the capture is refused:
+// tests/Sema/MoveTests.cpp.)
+TEST(Moves, ACaptureMadeBeforeAMoveStillReadsTheObject) {
+  LeakGuard g;
+  auto r = compileAndRun(R"pkn(import ::io;
+class Job {
+  n: int;
+}
+fn keep(j: shared Job) -> int { return j.n; }
+fn apply(f: () -> int) -> int { return f(); }
+fn main() -> int {
+  s: shared Job = Job(7);
+  f = fn() -> int { return s.n; };
+  n = keep(move s);
+  io::println(Str(n + f()));
+  k = fn() -> int { return 2; };
+  io::println(Str(k() + apply(move k)));
+  return 0;
+}
+)pkn");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.ExitCode, 0) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "14\n4\n");
+  g.expectNoLeaks("ACaptureMadeBeforeAMoveStillReadsTheObject");
+}

@@ -179,6 +179,21 @@ bool Sema::captureVariable(const std::string &name, ast::Type *ty, Scope *owner,
                      "' cell) yet: pass it to the function as an argument");
       return false;
     }
+    // A capture is a use of the variable where the lambda is written, so
+    // not one after a move of it there: the moves of that body decide it,
+    // not the lambda's own, which are set aside while its body is checked
+    // (checkLambda).  Checked in that body's scope, so that a use typed
+    // before the operand that runs before it is decided in the order they
+    // run (MovesInRunOrder), as a read in the lambda's place is.
+    if (lc.OuterMoves) {
+      MovedMap bodyMoves = std::exchange(MovedVars, *lc.OuterMoves);
+      Scope *bodyScope = std::exchange(FunctionScope, lc.OuterFunctionScope);
+      const bool live = checkNotMoved(name, loc, lc.Node, owner);
+      FunctionScope = bodyScope;
+      MovedVars = std::move(bodyMoves);
+      if (!live)
+        return false;
+    }
     if (name == names::kSelf) {
       const ClassContext *outer = lc.Outer;
       // A method borrows its receiver, and a capture is a copy: the
@@ -332,7 +347,8 @@ ast::Type *Sema::checkLambda(ast::LambdaExpr *node) {
     std::unordered_map<std::string, ast::SourceLocation> savedTasks =
         std::exchange(TaskLocals, {});
     LambdaStack.push_back({node, CurrentScope, savedClassCtx, savedMethodUse,
-                           Borrows, savedResult.Fn});
+                           Borrows, savedResult.Fn, &savedMoves,
+                           savedFunctionScope});
     for (size_t i = 0; i < node->getParams().size(); ++i) {
       const ast::Param &p = node->getParams()[i];
       CurrentScope->declare(p.getName(), paramTys[i]);
