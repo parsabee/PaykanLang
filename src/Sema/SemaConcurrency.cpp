@@ -746,7 +746,7 @@ bool Sema::checkAtomicAssign(ast::AssignStmt *node, ast::AtomicType *at) {
                                node->getLocation());
   if (!kind)
     return false;
-  if (!checkNotMoved(node->getVarName(), node->getLocation()))
+  if (!checkNotMoved(node->getVarName(), node->getLocation(), node))
     return false;
   node->setAtomicKind(*kind);
   warnAtomicEveryIteration(node->getLHS(), node->getLocation());
@@ -816,7 +816,7 @@ bool Sema::checkAtomicMemberAssign(ast::MemberAssignStmt *node,
   if (!kind)
     return false;
   if (const ast::Identifier *root = placeRoot(node->getReceiver());
-      root && !checkNotMoved(root->getName(), node->getLocation()))
+      root && !checkNotMoved(root->getName(), node->getLocation(), root))
     return false;
   node->setAtomicKind(*kind);
   warnAtomicEveryIteration(&place, node->getLocation());
@@ -2686,8 +2686,9 @@ ast::Type *Sema::checkMove(ast::UnaryExpr *node) {
   return ty;
 }
 
-bool Sema::checkNotMoved(const std::string &name, ast::SourceLocation loc) {
-  std::string key = varKey(name);
+bool Sema::checkNotMoved(const std::string &name, ast::SourceLocation loc,
+                         const ast::ASTNode *node, const Scope *owner) {
+  std::string key = owner ? varKey(owner, name) : varKey(name);
   auto moved = MovedVars.find(key);
   // Typed before an operand that runs before it, a use is decided in the
   // order they run (MovesInRunOrder).  (A use in a lambda's body, or in a
@@ -2697,14 +2698,14 @@ bool Sema::checkNotMoved(const std::string &name, ast::SourceLocation loc) {
                                                           : nullptr;
   if (moved == MovedVars.end()) {
     if (record)
-      record->Uses.push_back({std::move(key), name, loc, std::nullopt});
+      record->Uses.push_back({std::move(key), name, loc, node, std::nullopt});
     return true;
   }
   // After a move made since such operands began to be typed, the use is an
   // error all the same, but which move it runs after is known only once
   // what runs before them is typed.
   if (record && !record->Root->count(key)) {
-    record->Uses.push_back({std::move(key), name, loc, moved->second});
+    record->Uses.push_back({std::move(key), name, loc, node, moved->second});
     return false;
   }
   reportMoved(name, moved->second, loc);
@@ -2774,7 +2775,11 @@ void Sema::MovesInRunOrder::finish() {
   // A `move` the first operand did not make was refused, with an error of
   // its own (or the operand stopped at an error before it).
   const bool refused = S.Diags.getErrorCount() != Errors;
-  std::vector<ast::SourceLocation> reported;
+  // A use is told from another by its node and its variable, not by where
+  // it is: a frontend may give the nodes of a line one location
+  // (docs/plugins/ast-format.md), and each of those uses is its own error,
+  // while one node typed twice is one use however often it was typed.
+  std::vector<std::pair<const ast::ASTNode *, std::string_view>> reported;
   for (CheckedUse &use : Record.Uses) {
     if (!Before.count(use.Key))
       if (auto moved = S.MovedVars.find(use.Key); moved != S.MovedVars.end())
@@ -2783,11 +2788,13 @@ void Sema::MovesInRunOrder::finish() {
       Outer->Uses.push_back(std::move(use));
       continue;
     }
+    const std::pair<const ast::ASTNode *, std::string_view> which{use.Node,
+                                                                  use.Key};
     if (!use.After || (use.After->Predicted && refused) ||
-        std::find(reported.begin(), reported.end(), use.Loc) != reported.end())
+        std::find(reported.begin(), reported.end(), which) != reported.end())
       continue;
     S.reportMoved(use.Name, *use.After, use.Loc);
-    reported.push_back(use.Loc);
+    reported.push_back(which);
   }
   // What the second moved stays moved; of a variable both move, the
   // first's move is kept (the second's was a use after it).

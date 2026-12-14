@@ -13,6 +13,70 @@ samples/concurrency/README.md.
 
 ### Added
 
+- One `match` arm written after `as` (#395; docs/language/08-match.md, "One arm"): `match s
+  as str: view Str { ... }` and `match v as b: view B { ... }` run the block for what the
+  arm names and pass over anything else the subject may be, which is what a `match` of one
+  arm already did. The arm after `as` is any arm, read as it is read in the braces: a
+  binding and its type, a mode on it (`as p: inout P`), a type or a fieldless variant alone
+  (`match v as B { }`, `match st as Waiting { }`), or an error arm (`as ! e: Bad { }`);
+  `move` covers the subject as before (`match move x as p: P { }`). The statement is the
+  `MatchStmt` it would be with that arm in the braces, so every rule of an arm holds
+  unchanged, among them the one this form does not shorten: a result's every case must be
+  taken, so `match parse(s) as v: int { }` is `the 'match' on 'int ! ParseError' does not
+  handle 'ParseError'`, as that one arm in braces is. There is no `else` block; where the
+  other case matters, the full `match` is written. Without the `as` a `{` is still expected
+  (`expected '{' after the match subject, or 'as' for one arm`). `as` was already the word
+  for this shape, in `lock c as x: inout { }`.
+- A type parameter as a member of an error set (#396; docs/language/20-errors.md, "A type
+  parameter as an error"): `fn orElse<E is Raisable>(r: int ! E, d: int) -> int` works on
+  whatever error its caller has. The parameter is declared `is Raisable`, since every
+  member of a set implements it and only a bound says so of a parameter; one without the
+  bound is reported where the template writes it, whether or not any instance asks for it,
+  as a missing `T is Copyable` is (`'E' is not 'Raisable': declare 'E is Raisable' to name
+  it in an error set`). The set is written where any type is: a parameter, a result (which
+  a `try` passes up), a field of a generic class or struct, a variant's payload, a generic
+  method's signature, a local, and beside members written out (`int ! Base | E`). The
+  parameter is inferred from an argument's own result, after the members the template
+  writes are struck off, and from the type the result flows into (`let x: int ! Bad =
+  make(1);`); where two errors are left over the set is no type argument and is written
+  (`cannot infer type parameter 'E' of 'orElse' from the call arguments`). A trait's type
+  parameters take no bounds, so a requirement that names one in its set (`trait Source<E> {
+  view fn read() -> int ! E; }`) is checked where the trait is implemented, of that block's
+  argument (`'int' in 'int ! int' does not implement trait 'Raisable'`), and a bound's type
+  argument (`B is Conv<int ! A>`) at each use.
+- A module's traits cross a module boundary: an importer names them (`lib::Greet`),
+  implements them (`impl lib::Greet for Rock`, `class Robot is lib::Greet`) and bounds its
+  own templates by them, and a bounded template of another module now checks its instances
+  against the trait that module declared instead of being rejected for naming a trait the
+  importer cannot see. The interface carries a TRAIT record per trait the module declares
+  (DECLS tag 3) with the requirements it asks for, the declaration itself travelling whole
+  in TMPL, since what a requirement means is each implementation's. A trait is named where
+  a type is, so its name carries the hidden qualifier as a type's does: one trait
+  program-wide, whatever a module calls it, and a conformance to the module's own trait is
+  exported with it, a generic trait with its type arguments (`$lib::Conv<int>`). A trait
+  reached under two qualifiers is one trait, so a conformance recorded through one name
+  satisfies a bound resolved through another, while an importer's trait of the same name
+  stays a different trait, which the unmet-bound error says.
+- A function whose every path reaches a call to itself is rejected: it has no path that
+  does not recurse, so nothing it is given makes it return, and it either runs the stack out
+  or, where the backend turns the call into a jump, runs forever. The calls a body always
+  makes are those a walk from its entry reaches through what runs in order -- a statement
+  after a statement, a call's arguments, an operand -- stopping at anything that chooses: an
+  `if`, a `match`, a loop body, the sides of `if ... then ... else`, the right side of `and`
+  or `or`. A lambda's body is not entered, since it runs where the lambda is called. A cycle
+  is the error whether it is one function or several, with the rest of the cycle noted at
+  each call, and it is taken once every body and instantiation is checked, so a generic is
+  judged per instantiation and named by it. A method is left alone, since a call of one may
+  reach an override.
+- A stack overflow says so. A recursion whose base case the program never reaches touches
+  the page under the stack and the system faults it, and the program died with nothing
+  printed. A program's entry point now installs a handler before `main` runs, on both paths
+  (the one the backend adds and the `main()` the C holds), which runs on a stack of its own,
+  since the program's is full, writes one line for a fault in or just below the stack, and
+  returns with the default action already put back: the faulting instruction runs again and
+  the program dies of the signal exactly as it did before, with the exit status it always
+  had. A fault anywhere else says nothing extra, and a sanitizer's handler is left alone,
+  since it reports the overflow itself and says more about it.
 - Traits in a type's header (docs/language/06-traits.md, "Listing traits: `is`"). A class,
   a struct or an enum lists the traits it implements after its name, type parameters and
   superclass: `class Box<T> extn Base is Named & Into<int> { ... }`, `struct Status
@@ -92,9 +156,8 @@ samples/concurrency/README.md.
   `try` first releasing what its statement holds, and every task a function started is
   awaited before them (`task 't' is not awaited before this 'try', which may pass an error
   up: ...`). A result is laid out as a tagged union (docs/pir.md, "Results"), and a
-  module's interface spells its results (docs/design/pkm.md). Not yet: enum errors, type
-  parameters in error sets, a fallible `main` and the methods `.or`, `.orElse`, `.isOk`
-  and `.err`. `::io` and `::memory` raise `err::Status` (see Changed). **Breaking**:
+  module's interface spells its results (docs/design/pkm.md). Not yet: enum errors, the set
+  of no errors, a fallible `main` and the methods `.or`, `.orElse`, `.isOk` and `.err`. `::io` and `::memory` raise `err::Status` (see Changed). **Breaking**:
   `raise` and `try` are keywords and no longer identifiers. The one expression that parses
   otherwise, `g(a < b, !c > (d))`, is now the generic call `a<b, !c>(d)`, which no valid
   program wrote (in 0.3 it compared the `bool` `!c` with `>`, which is not defined on
@@ -946,6 +1009,26 @@ samples/concurrency/README.md.
   taking it.
 
 ### Fixed
+
+- A lambda written after a `move` of a variable could still capture it, and the program
+  compiled: with a `shared` reference it then read through the null reference the move left
+  and died of SIGSEGV. A capture is a use of the variable where the lambda is written, so it
+  is checked against the moves of that body, as they stand there: the error is the one a
+  read in the lambda's place gets, for a move before it, a move on one path of an `if` or a
+  `match`, a Copyable value, and in the right operand of a comparison whose left operand
+  moves the variable (checked in the order the operands run). A capture made before the move
+  still holds its own copy, a lambda parameter named like the variable is no capture, what
+  the lambda's body moves stays its own, and a capture that cannot be made at all keeps its
+  own error. A call through a function value after a `move` of it was not checked either,
+  though `g = f;` in that place was refused: the call reads the variable, so it is now
+  checked as every other read is (nothing went wrong at run time, since a function value is
+  copied) (#420).
+- Two uses after a move in one comparison printed as one error where the frontend gives the
+  nodes of a line one location, which docs/plugins/ast-format.md allows: the uses the
+  comparison's operands are checked for, in the order they run, were told apart by their
+  location alone. They are told apart by their node and their variable now, so a node typed
+  twice is still one error (an argument a generic call types again) while two nodes that
+  share a location are one error each (#420).
 
 - A compiler built with AddressSanitizer on macOS failed `paykan build` now and then with
   `linking failed (cc exited with 137)`, and the sanitizer test suites with it, on whichever

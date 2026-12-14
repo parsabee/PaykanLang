@@ -255,6 +255,13 @@ store it in a local or pass it to any parameter, and the copy holds the referenc
 capture does (`fn constant<T>(x: T) -> () -> T { return fn() -> T { return x; }; }` works
 for every Copyable `T`).
 
+A capture is a **use of the variable where the lambda is written**, so it comes under the
+move rules there ([Concurrency](19-concurrency.md)): a lambda written after a `move` of what
+it would capture gets the error a read in its place gets (`'s' was moved at 6:12; it cannot
+be used after the move`, and `'s' may have been moved (by the 'if' at ..., at ...)` where one
+path moved it). Written before the move, the capture holds its own copy, and the move is the
+variable's last use. What the lambda's own body moves is the lambda's own.
+
 A move-only value cannot be captured: a unique object, a `Str`, a container, or a struct,
 tuple, array or optional holding one (`cannot capture 's' (a unique 'Str'): a function
 captures by copy; declare it 'shared Str' (and then, to keep no owner, capture a 'weak'
@@ -524,6 +531,8 @@ Output:
 | Capturing a borrow or `self` | a `view` or `inout` parameter or local, a borrowing `match` binding, `self` in a method that is not a `shared fn`, a struct method's `self` |
 | A qualified function value | `f: shared (int) -> int`; `mutable`, `atomic`, `mutex` likewise |
 | Capturing a borrowed variable | `x: inout = k;` then `fn() -> int { return k; }` while `x` is live; a reference a live `view` local views |
+| Capturing what was moved | `n = keep(move s);` then `fn() -> int { return s.n; }`; a `move` on one path of an `if` likewise |
+| Calling what was moved | `x = takeF(move f);` then `f()`, as `g = f;` there is refused |
 | A lambda body's rule | `break` outside its own loop, a missing `return`, a duplicate parameter |
 | A closure as an object | `io::println(f)`, `o: Obj = f`, `f.toString()`, `show(f)` with `T is Showable`; the same for a tuple, struct or enum holding `f` |
 

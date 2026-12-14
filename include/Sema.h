@@ -248,6 +248,17 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   struct ClassContext;
   struct FunctionSig;
   struct MethodUse;
+  /// How a `move` ended a variable: where, and whether on some paths only
+  /// (then By names the branch or loop whose paths joined).  Predicted: a
+  /// `move` of an operand that runs first but is typed second, made while
+  /// the other is typed (MovesInRunOrder).
+  struct MovedState {
+    ast::SourceLocation At;
+    bool Maybe = false;
+    std::string By;
+    bool Predicted = false;
+  };
+  using MovedMap = std::unordered_map<std::string, MovedState>;
   struct Borrow;
   /// A lambda whose body is being checked: its node, the scope its
   /// parameters live in (the names used inside that resolve outside it are
@@ -265,6 +276,11 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
     std::vector<Borrow> OuterBorrows;
     /// The function it is written in (null in another lambda's body).
     const ast::FuncDecl *OuterFn = nullptr;
+    /// The moves made in the body the lambda is written in, as they stand
+    /// where it is written, and that body's scope: a capture is a use of
+    /// the variable there, so it is no use after a move of it.
+    const MovedMap *OuterMoves = nullptr;
+    Scope *OuterFunctionScope = nullptr;
   };
   std::vector<LambdaContext> LambdaStack;
   /// Check a lambda: its signature, its body as a function's, and the
@@ -542,17 +558,6 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// A message shows it (error()): a callee in it keeps its hidden
   /// qualifiers (`pick<$lib::C>(...)`), which displayName shows.
   static std::string placeText(const ast::Expr *e);
-  /// How a `move` ended a variable: where, and whether on some paths only
-  /// (then By names the branch or loop whose paths joined).  Predicted: a
-  /// `move` of an operand that runs first but is typed second, made while
-  /// the other is typed (MovesInRunOrder).
-  struct MovedState {
-    ast::SourceLocation At;
-    bool Maybe = false;
-    std::string By;
-    bool Predicted = false;
-  };
-  using MovedMap = std::unordered_map<std::string, MovedState>;
   /// The variables a `move` has ended, by varKey: a forward "maybe moved"
   /// set over the body (the design's SemaMoves).
   MovedMap MovedVars;
@@ -952,18 +957,27 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// Whether @p ty is what an `atomic` cell holds: a number, a `bool`, a
   /// `char`, or a fixed-size array of them.
   static bool isAtomicContents(ast::Type *ty);
-  /// Error at @p loc (and false) when @p name was moved.
-  bool checkNotMoved(const std::string &name, ast::SourceLocation loc);
+  /// Error at @p loc (and false) when @p name was moved.  @p owner: the
+  /// scope that declares it, where the current one does not reach it (a
+  /// capture, checked in the lambda's body against the moves of the body
+  /// the lambda is written in).
+  /// @p node: the use itself, which tells it from another use that shares
+  /// its location.
+  bool checkNotMoved(const std::string &name, ast::SourceLocation loc,
+                     const ast::ASTNode *node, const Scope *owner = nullptr);
   /// The error for a use at @p loc of @p name, which @p st ended.
   void reportMoved(const std::string &name, const MovedState &st,
                    ast::SourceLocation loc);
   /// A use checkNotMoved checked while an operand is typed before one that
-  /// runs before it: the variable's key, its name, where the use is, and
-  /// the move it runs after as far as is known then (none: it passed).
+  /// runs before it: the variable's key, its name, where the use is, the
+  /// node it is (which tells two uses apart where a frontend gives them one
+  /// location, and one node typed twice apart from two nodes), and the move
+  /// it runs after as far as is known then (none: it passed).
   struct CheckedUse {
     std::string Key;
     std::string Name;
     ast::SourceLocation Loc;
+    const ast::ASTNode *Node;
     std::optional<MovedState> After;
   };
   /// The uses checkNotMoved checked in the body @c Body (a FunctionScope),
