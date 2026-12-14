@@ -77,7 +77,7 @@ impl Sendable for Node;
 impl !Sendable for Mine;
 impl !Hashable for Mine;
 fn main() -> int {
-  let f: atomic shared = Node(3);
+  let f: atomic = Node(3);
   let s: shared = Node(5);
   let o: Obj = Node(6);
   let opt: Node? = Node(7);
@@ -123,18 +123,18 @@ fn main() -> int {
 }
 
 // A template is checked once against its bounds (#373): what it sends, makes
-// `atomic shared` or `mutex`, returns from an `async fn` or gives to a
+// `atomic` or `mutex`, returns from an `async fn` or gives to a
 // template that needs it is a `T is Sendable`, the template's or its `impl`
 // block's.
 TEST(Traits, ATemplateSendsWhatItsBoundsSay) {
   auto r = semaCheck(R"(import ::collections as cl;
 fn need<T is Sendable>(x: view T) -> int { return 1; }
 async fn total<T is Sendable>(xs: cl::List<T>) -> int { return xs.len(); }
-fn publish<T is Sendable>(x: T) -> atomic shared T { return move x; }
+fn publish<T is Sendable>(x: T) -> atomic T { return move x; }
 async fn eat<T>(x: T) -> int { return 1; }
 async fn back<T>(x: T) -> T { return move x; }
 fn relay<T>(x: T) -> int { return await eat(move x); }
-fn freeze<T>(x: T) -> int { let f: atomic shared T = move x; return 1; }
+fn freeze<T>(x: T) -> int { let f: atomic T = move x; return 1; }
 fn cell<T>(x: T) -> int { let c: mutex T = move x; return 1; }
 fn ask<T>(x: view T) -> int { return need(x); }
 fn list<T>(xs: cl::List<T>) -> int { return await total(move xs); }
@@ -156,7 +156,7 @@ fn main() -> int { return fine(1); }
        ":7:45: error: 'T' is not 'Sendable': declare 'T is Sendable' to send "
        "it to a task",
        ":8:29: error: 'T' is not 'Sendable': declare 'T is Sendable' to make "
-       "it 'atomic shared'",
+       "it 'atomic'",
        ":9:27: error: 'T' is not 'Sendable': declare 'T is Sendable' to make "
        "it 'mutex'",
        ":10:38: error: 'T' is not 'Sendable': declare 'T is Sendable' for "
@@ -535,20 +535,20 @@ impl Raisable for Nf;
 // which instance it is.
 TEST(Traits, ARequirementAnImplementationBreaksIsTheBlocksError) {
   auto r = semaCheck(R"(class Other<W is Copyable> { w: W; }
-class Node { n: int; }
+class Node { n: int; } struct P { n: int; } struct Q2 { n: int; }
 trait Conv<Q> { view fn cv(o: view Other<Q>) -> int; }
 trait Cell<Q> { view fn get(o: atomic Q) -> int; }
 class C { n: int; }
 class D { n: int; }
 impl Conv<Node> for C { view fn cv(o: int) -> int { return 1; } }
 impl Conv<int> for D { view fn cv(o: view Other<int>) -> int { return 1; } }
-impl Cell<Node> for C { view fn get(o: int) -> int { return 1; } }
-impl Cell<Str> for D { view fn get(o: int) -> int { return 1; } }
+impl Cell<P> for C { view fn get(o: int) -> int { return 1; } }
+impl Cell<Q2> for D { view fn get(o: int) -> int { return 1; } }
 class Bx<T> { v: T; }
 impl Cell<T> for Bx<T> { view fn get(o: atomic int) -> int { return 1; } }
 fn main() -> int {
   let a = Bx<int>(1);
-  let b = Bx<Node>(Node(1));
+  let b = Bx<P>(P(1));
   return 0;
 }
 )");
@@ -556,20 +556,22 @@ fn main() -> int {
   const std::string copy = "'Node' does not implement trait 'Copyable', which "
                            "'Other' requires of 'W': a unique reference, a "
                            "'Str' or a task is move-only\n";
-  const std::string cell = "'atomic' holds a number, a 'bool', a 'char' or a "
-                           "fixed array of them, not '";
+  const std::string cell = "'atomic' qualifies a reference; '";
   EXPECT_EQ(countOf(r.Diagnostics, ":7:1: error: " + copy), 1u)
       << r.Diagnostics;
   EXPECT_EQ(countOf(r.Diagnostics, copy), 1u) << r.Diagnostics;
   EXPECT_EQ(countOf(r.Diagnostics, cell), 3u) << r.Diagnostics;
-  EXPECT_EQ(countOf(r.Diagnostics, ":9:1: error: " + cell + "Node'"), 1u)
+  EXPECT_EQ(countOf(r.Diagnostics, ":9:1: error: " + cell + "P' is a value"),
+            1u)
       << r.Diagnostics;
-  EXPECT_EQ(countOf(r.Diagnostics, ":10:1: error: " + cell + "Str'"), 1u)
+  EXPECT_EQ(countOf(r.Diagnostics, ":10:1: error: " + cell + "Q2' is a value"),
+            1u)
       << r.Diagnostics;
-  EXPECT_EQ(countOf(r.Diagnostics, ":12:1: error: " + cell + "Node'"), 1u)
+  EXPECT_EQ(countOf(r.Diagnostics, ":12:1: error: " + cell + "P' is a value"),
+            1u)
       << r.Diagnostics;
   EXPECT_EQ(countOf(r.Diagnostics, ":15:11: note: in instantiation of "
-                                   "'Bx<Node>' requested here"),
+                                   "'Bx<P>' requested here"),
             1u)
       << r.Diagnostics;
   // Nothing wrong at the trait: each error notes the part of the
@@ -581,7 +583,7 @@ fn main() -> int {
       << r.Diagnostics;
   EXPECT_EQ(countOf(r.Diagnostics, ".pkn:4:"), 3u) << r.Diagnostics;
   EXPECT_EQ(countOf(r.Diagnostics, ":4:29: note: in parameter 'o' of method "
-                                   "'get' of trait 'Cell<Node>'\n"),
+                                   "'get' of trait 'Cell<P>'\n"),
             2u)
       << r.Diagnostics;
   // The instance's block: its error, then the requirement, then the
@@ -817,12 +819,11 @@ TEST(Traits, ARequirementWrongForEveryImplementationIsTheTraits) {
   };
   const std::vector<Case> cases = {
       {"view fn cv(o: atomic (Q, int)) -> int",
-       "'atomic' holds a number, a 'bool', a 'char' or a fixed array of "
-       "them, not '(Q, int)'"},
-      {"view fn cv(o: atomic Other<Q>) -> int",
-       "'atomic' holds a number, a 'bool', a 'char' or a fixed array of "
-       "them, not 'Other<Q>': an object crosses threads as 'atomic shared "
-       "Other<Q>' (frozen) or 'mutex Other<Q>'"},
+       "'atomic' qualifies a reference; '(Q, int)' is a value: box it "
+       "('mem::Box<(Q, int)>') to share what it holds"},
+      {"view fn cv(o: atomic SPair<Q>) -> int",
+       "'atomic' qualifies a reference; 'SPair<Q>' is a value: box it "
+       "('mem::Box<SPair<Q>>') to share what it holds"},
       {"view fn cv(o: Q[]) -> int",
        "parameter 'o' of method 'cv' of trait 'Conv' has type 'Q[]': a slice "
        "can only be a 'view' or 'inout' parameter"},
@@ -876,12 +877,12 @@ TEST(Traits, ARequirementWrongForEveryImplementationIsTheTraits) {
       // is no number, a tuple no object; a result holds no fixed-size array
       // or cell yet; a function value is not Hashable; and a borrow is
       // written with no qualifier.
-      {"view fn cv(o: atomic Self) -> int",
-       "'atomic' holds a number, a 'bool', a 'char' or a fixed array of "
-       "them, not 'Self'"},
-      {"view fn cv(o: atomic Q?) -> int",
-       "'atomic' holds a number, a 'bool', a 'char' or a fixed array of "
-       "them, not 'Q?'"},
+      {"view fn cv(o: atomic (Self, int)) -> int",
+       "'atomic' qualifies a reference; '(Self, int)' is a value: box it "
+       "('mem::Box<(Self, int)>') to share what it holds"},
+      {"view fn cv(o: atomic Ch<Q>?) -> int",
+       "'atomic' qualifies a reference; 'Ch<Q>?' is a value: box it "
+       "('mem::Box<Ch<Q>?>') to share what it holds"},
       {"view fn cv(o: mutex (Q, int)) -> int",
        "'mutex' holds an object for now, not '(Q, int)': wrap the value in a "
        "class"},
@@ -902,9 +903,9 @@ TEST(Traits, ARequirementWrongForEveryImplementationIsTheTraits) {
       {"view fn cv() -> Q[3] ! err::Status",
        "a result's value cannot be a fixed-size array yet ('Q[3] ! "
        "err::Status')"},
-      {"view fn cv() -> atomic Q ! err::Status",
-       "a result's value cannot be an 'atomic' cell yet ('atomic Q ! "
-       "err::Status'): hold the cell in a class"},
+      {"view fn cv() -> atomic int ! err::Status",
+       "a result's value cannot be an 'atomic' cell yet ('atomic int ! "
+       "Status'): hold the cell in a class"},
       {"view fn cv() -> Q[3] ! Base | err::Status",
        "a result's value cannot be a fixed-size array yet ('Q[3] ! Base | "
        "err::Status')"},

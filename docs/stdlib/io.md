@@ -722,7 +722,7 @@ A `File` is a struct with a `__deinit__`, which closes the file
 - **Sharing goes through a box.** A file used under several names is held in a
   `mem::Box<io::File>` ([`::memory`](memory.md)). Reads and writes change the file, so they
   go through `get()`, which needs the box `shared mutable`: `b.get().readln()`. A frozen box
-  (`atomic shared`) gives only `value()`, a `view`, through which nothing reads or writes.
+  (`atomic`) gives only `value()`, a `view`, through which nothing reads or writes.
   The file is closed when the box goes.
 - `write`, `readln`, `readbytes` and `read` are plain `fn`s: each changes the file, so none
   can be called through a `view` (`'f' is a 'view' parameter; 'readln' is not a 'view

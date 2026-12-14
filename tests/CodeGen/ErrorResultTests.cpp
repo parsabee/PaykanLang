@@ -3174,17 +3174,17 @@ fn main() -> int {
 }
 
 TEST(ErrorResultCodeGen, AResultHeldAsAHandleCopiesAsItselfOnItsThread) {
-  // A result held `atomic shared` or `mutex` copies as itself on its own
+  // A result held `atomic` or `mutex` copies as itself on its own
   // thread: into a by-value parameter, a local and out of a frozen
   // object's field, each a new owner of the value.  A struct holding one
   // moves, and each object dies once.
   EXPECT_EQ(run(R"pkn(class Node { id: int; }
 struct D is Raisable { code: int; }
 impl D { view fn message() -> Str => "D"; }
-struct H { r: atomic shared Node ! D; }
-class C { r: atomic shared Node ! D; }
-fn takeS(x: atomic shared Node ! D) -> int {
-  match x { n: atomic shared Node { return n.id; } ! e: D { return 0; } }
+struct H { r: atomic Node ! D; }
+class C { r: atomic Node ! D; }
+fn takeS(x: atomic Node ! D) -> int {
+  match x { n: atomic Node { return n.id; } ! e: D { return 0; } }
 }
 fn takeM(x: mutex Node ! D) -> int {
   r = 0;
@@ -3197,14 +3197,14 @@ fn takeM(x: mutex Node ! D) -> int {
 fn takeH(h: H) -> int { return takeS(h.r); }
 fn main() -> int {
   a: Node ! D = Node(1);
-  s: atomic shared Node ! D = move a;
+  s: atomic Node ! D = move a;
   t = s;
   io::println(Str(takeS(s) + takeS(s) + takeS(t)));
   m: mutex Node ! D = Node(4);
   takeM(m);
   io::println(Str(takeM(m)));
   u: Node ! D = Node(7);
-  c: atomic shared C = C(move u);
+  c: atomic C = C(move u);
   io::println(Str(takeS(c.r) + takeS(c.r)));
   h = H(Node(9));
   io::println(Str(takeH(move h)));
@@ -3217,7 +3217,7 @@ fn main() -> int {
 
 TEST(ErrorResultCodeGen, AResultStoredAsACellOrFrozenMakesItsValueSo) {
   // A unique value in a result stored as `mutex` is made a cell there, and
-  // one stored as `atomic shared` is frozen, as a plain one is (#494):
+  // one stored as `atomic` is frozen, as a plain one is (#494):
   // through a variable, an assignment, a parameter, a method's and a
   // lambda's, a return (of a call and of a local), a class's field (by its
   // constructor and assigned), a struct's, a variant's, an optional of the
@@ -3226,7 +3226,7 @@ TEST(ErrorResultCodeGen, AResultStoredAsACellOrFrozenMakesItsValueSo) {
 struct D is Raisable { code: int; }
 impl D { view fn message() -> Str => "D" + Str(self.code); }
 class H { f: mutex Node ! D; }
-struct P { f: atomic shared Node ! D; }
+struct P { f: atomic Node ! D; }
 enum S { Full(f: mutex Node ! D), Empty }
 fn bump(m: mutex Node ! D) -> int {
   r = -1;
@@ -3239,15 +3239,15 @@ fn bump(m: mutex Node ! D) -> int {
 class K { view fn take(m: mutex Node ! D) -> int => bump(move m); }
 fn make(i: int) -> Node ! D { return Node(i); }
 fn fail() -> Node ! D { raise D(4); }
-fn read(a: atomic shared Node ! D) -> int {
-  match a { v: atomic shared Node { return v.id; } ! e: D { return -1; } }
+fn read(a: atomic Node ! D) -> int {
+  match a { v: atomic Node { return v.id; } ! e: D { return -1; } }
 }
 fn retM(i: int) -> mutex Node ! D { return make(i); }
 fn retLocal(i: int) -> mutex Node ! D {
   let a = make(i);
   return a;
 }
-fn retA(i: int) -> atomic shared Node ! D { return make(i); }
+fn retA(i: int) -> atomic Node ! D { return make(i); }
 fn show(m: mutex Node ! D) {
   match m {
     v: mutex Node { lock v as n: view { io::print(Str(n.id) + " "); } }
@@ -3286,7 +3286,7 @@ fn main() -> int {
   show(move ma);
   let me: mutex Node ! D = fail();
   show(move me);
-  let at: atomic shared Node ! D = make(19);
+  let at: atomic Node ! D = make(19);
   io::println(Str(read(move at)));
   return 0;
 }
@@ -3326,21 +3326,21 @@ fn show(m: mutex Node ! D | E) {
     e: _ { io::print(e.message() + " "); }
   }
 }
-fn read(a: atomic shared Node ! E | D) -> int {
-  match a { v: atomic shared Node { return v.id; } e: _ { return -1; } }
+fn read(a: atomic Node ! E | D) -> int {
+  match a { v: atomic Node { return v.id; } e: _ { return -1; } }
 }
 fn retW(i: int) -> mutex Node ! D | E { return make(i); }
 fn retWL(i: int) -> mutex Node ! E | D {
   let a = makeE(i, False);
   return a;
 }
-fn retA(i: int) -> atomic shared Node ! D | E { return makeE(i, False); }
+fn retA(i: int) -> atomic Node ! D | E { return makeE(i, False); }
 fn tw(i: int) -> mutex Node ! D | E | F {
   let a = try makeDE(i);
   return a;
 }
 fn twr(i: int) -> (mutex Node ! D | E) ! F { return makeDE(i); }
-async fn rd(x: atomic shared Node ! E | D) -> int => read(move x);
+async fn rd(x: atomic Node ! E | D) -> int => read(move x);
 async fn bump(x: mutex Node ! D | E) -> int {
   r = 0;
   match x {
@@ -3360,7 +3360,7 @@ fn main() -> int {
   show(retW(5));
   show(retWL(6));
   io::print(Str(read(retA(7))) + " ");
-  let at: atomic shared Node ! E | D = make(8);
+  let at: atomic Node ! E | D = make(8);
   io::print(Str(read(move at)) + " ");
   match tw(9) {
     v: mutex Node { lock v as n: view { io::print(Str(n.id) + " "); } }
@@ -3375,7 +3375,7 @@ fn main() -> int {
   m4: mutex Node ! D | E = makeDE(12);
   m4 = makeE(13, False);
   show(move m4);
-  let a: atomic shared Node ! E | D = make(5);
+  let a: atomic Node ! E | D = make(5);
   let t1 = rd(a);
   let t2 = rd(a.clone());
   let c: mutex Node ! D | E = make(0);
@@ -3392,7 +3392,7 @@ fn main() -> int {
 TEST(ErrorResultCodeGen, ADestructuredOrBorrowedResultKeepsItsValuesForm) {
   // A destructuring stores a `shared` result's value in a `shared` result
   // and a unique one in a `mutable` one; a `view` borrows a result held
-  // `shared` or `atomic shared`, and an `inout` a unique one (#494).  The
+  // `shared` or `atomic`, and an `inout` a unique one (#494).  The
   // `shared` object is never written, and each object dies once.
   EXPECT_EQ(run(R"pkn(class Node { id: int; }
 struct D is Raisable { code: int; }
@@ -3414,7 +3414,7 @@ fn main() -> int {
   b, k = move u;
   match b { n: inout Node { n.id += 10; } ! e: D { } }
   io::print(Str(peek(b)) + " ");
-  g: atomic shared Node ! D = make(5);
+  g: atomic Node ! D = make(5);
   setTo(b, 6);
   io::println(Str(peek(a)) + " " + Str(k) + " " + Str(peek(b)) + " " +
               Str(peek(g)) + " " + Str(s.id));
@@ -3428,17 +3428,17 @@ fn main() -> int {
 TEST(ErrorResultCodeGen, AResultMadeACellOrFrozenIsCopiedAcrossThreads) {
   // Made a cell or frozen where it is stored (#494), a result's value is
   // copied as a handle into tasks and `parallel for` bodies: by itself, by
-  // its clone (an `atomic shared` one's), in a struct and out of a frozen
+  // its clone (an `atomic` one's), in a struct and out of a frozen
   // object's field.  The writes are made under the cell's lock, and every
   // count is atomic.
   EXPECT_EQ(run(R"pkn(class Node { id: int; }
 struct D is Raisable { code: int; }
 impl D { view fn message() -> Str => "D"; }
-struct H { r: atomic shared Node ! D; }
-class C { r: atomic shared Node ! D; }
+struct H { r: atomic Node ! D; }
+class C { r: atomic Node ! D; }
 fn make(i: int) -> Node ! D { return Node(i); }
-fn idOf(x: atomic shared Node ! D) -> int {
-  match x { n: atomic shared Node { return n.id; } ! e: D { return 0; } }
+fn idOf(x: atomic Node ! D) -> int {
+  match x { n: atomic Node { return n.id; } ! e: D { return 0; } }
 }
 async fn bump(x: mutex Node ! D) -> int {
   for i in 0..100 {
@@ -3446,13 +3446,13 @@ async fn bump(x: mutex Node ! D) -> int {
   }
   return 0;
 }
-async fn read(x: atomic shared Node ! D) -> int {
+async fn read(x: atomic Node ! D) -> int {
   s = 0;
   for i in 0..100 { s += idOf(x); }
   return s;
 }
 async fn readH(h: H) -> int { return idOf(h.r); }
-async fn readC(c: atomic shared C) -> int {
+async fn readC(c: atomic C) -> int {
   s = 0;
   for i in 0..100 { s += idOf(c.r); }
   return s;
@@ -3464,13 +3464,13 @@ fn main() -> int {
   let d1 = await t1;
   let d2 = await t2;
   match m { n: mutex Node { lock n as v: view { io::println(Str(v.id)); } } ! e: D { } }
-  s: atomic shared Node ! D = make(1);
+  s: atomic Node ! D = make(1);
   let t3 = read(s);
   let t4 = read(s.clone());
   h = H(make(2));
   let t5 = readH(h);
   let t6 = readH(h);
-  c: atomic shared C = C(make(3));
+  c: atomic C = C(make(3));
   let t7 = readC(c);
   io::println(Str(await t3 + await t4 + await t5 + await t6 + await t7));
   total = 0;
@@ -3488,7 +3488,7 @@ fn main() -> int {
 
 TEST(ErrorResultCodeGen, AVariableReturnedIntoACellOrFrozenResultLeaves) {
   // A local or a by-value parameter a `return` hands on into a `mutex` or
-  // an `atomic shared` result leaves with its bytes (#494): through a
+  // an `atomic` result leaves with its bytes (#494): through a
   // conditional's branch (of two locals, or of a local and a call), and as
   // the value an optional or an outer result wraps, from a function, a
   // lambda and an `async fn`.  The freeze finds one owner, and the cell
@@ -3497,29 +3497,29 @@ TEST(ErrorResultCodeGen, AVariableReturnedIntoACellOrFrozenResultLeaves) {
 struct D is Raisable { code: int; }
 impl D { view fn message() -> Str => "D"; }
 fn make(i: int) -> Node ! D { return Node(i); }
-fn idA(a: atomic shared Node ! D) -> int {
-  match a { v: atomic shared Node { return v.id; } ! e: D { return -1; } }
+fn idA(a: atomic Node ! D) -> int {
+  match a { v: atomic Node { return v.id; } ! e: D { return -1; } }
 }
 fn idM(m: mutex Node ! D) -> int {
   r = -1;
   match m { v: mutex Node { lock v as n: view { r = n.id; } } ! e: D { } }
   return r;
 }
-fn pick(c: int) -> atomic shared Node ! D {
+fn pick(c: int) -> atomic Node ! D {
   x = make(1);
   y = make(2);
   return if c > 0 then x else y;
 }
-fn mix(c: int) -> atomic shared Node ! D {
+fn mix(c: int) -> atomic Node ! D {
   x = make(3);
   return if c > 0 then x else make(4);
 }
-fn opt(c: int, p: Node ! D) -> (atomic shared Node ! D)? {
+fn opt(c: int, p: Node ! D) -> (atomic Node ! D)? {
   x = make(5);
   if c > 0 { return p; }
   return x;
 }
-fn outer(c: int) -> (atomic shared Node ! D) ! D {
+fn outer(c: int) -> (atomic Node ! D) ! D {
   x = make(7);
   if c > 0 { return x; }
   return if c == 0 then x else make(8);
@@ -3529,7 +3529,7 @@ fn pickM(c: int) -> (mutex Node ! D)? {
   y = make(10);
   return if c > 0 then x else y;
 }
-async fn later(c: int) -> (atomic shared Node ! D)? {
+async fn later(c: int) -> (atomic Node ! D)? {
   x = make(11);
   y = make(12);
   return if c > 0 then x else y;
@@ -3537,17 +3537,17 @@ async fn later(c: int) -> (atomic shared Node ! D)? {
 fn main() -> int {
   io::print(Str(idA(pick(1))) + " " + Str(idA(pick(0))) + " ");
   io::print(Str(idA(mix(1))) + " " + Str(idA(mix(0))) + " ");
-  match opt(1, make(6)) { v: atomic shared Node ! D { io::print(Str(idA(v)) + " "); } None { } }
-  match opt(0, make(6)) { v: atomic shared Node ! D { io::print(Str(idA(v)) + " "); } None { } }
-  match outer(1) { v: atomic shared Node ! D { io::print(Str(idA(v)) + " "); } ! e: D { } }
-  match outer(-1) { v: atomic shared Node ! D { io::print(Str(idA(v)) + " "); } ! e: D { } }
+  match opt(1, make(6)) { v: atomic Node ! D { io::print(Str(idA(v)) + " "); } None { } }
+  match opt(0, make(6)) { v: atomic Node ! D { io::print(Str(idA(v)) + " "); } None { } }
+  match outer(1) { v: atomic Node ! D { io::print(Str(idA(v)) + " "); } ! e: D { } }
+  match outer(-1) { v: atomic Node ! D { io::print(Str(idA(v)) + " "); } ! e: D { } }
   match pickM(0) { v: mutex Node ! D { io::print(Str(idM(v)) + " "); } None { } }
-  let f = fn(c: int) -> (atomic shared Node ! D) ! D {
+  let f = fn(c: int) -> (atomic Node ! D) ! D {
     x = make(13);
     return x;
   };
-  match f(1) { v: atomic shared Node ! D { io::print(Str(idA(v)) + " "); } ! e: D { } }
-  match await later(0) { v: atomic shared Node ! D { io::println(Str(idA(v))); } None { } }
+  match f(1) { v: atomic Node ! D { io::print(Str(idA(v)) + " "); } ! e: D { } }
+  match await later(0) { v: atomic Node ! D { io::println(Str(idA(v))); } None { } }
   return 0;
 }
 )pkn",

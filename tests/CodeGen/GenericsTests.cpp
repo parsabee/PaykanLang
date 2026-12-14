@@ -731,7 +731,7 @@ fn main() -> int {
   let also = Tally::of(2.5, fn(x: float) => int(x * 2.0));
   io::println(Str(made.n) + " " + Str(also.n));
 
-  let frozen: atomic shared Box<int> = Box<int>(5);
+  let frozen: atomic Box<int> = Box<int>(5);
   let text = frozen.later("abc");
   let size = frozen.later<int>(5);
   io::println(await text + " " + await size);

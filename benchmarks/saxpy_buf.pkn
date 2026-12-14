@@ -33,7 +33,7 @@ fn main(args: view Str[]) -> int {
       return 1;
     }
   }
-  let xs: atomic shared = mem::Box(move a);
+  let xs: atomic = mem::Box(move a);
   let k = 0.5;
   best = 0;
   total = 0;

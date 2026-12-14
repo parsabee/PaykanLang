@@ -4845,8 +4845,8 @@ fn takeH(h: H) { }
 fn takeT(t: (shared Node ! D, int)) { }
 fn takeO(o: (shared Node ! D)?) { }
 fn takeM(x: mutex Node ! D) { }
-fn takeS(x: atomic shared Node ! D) { }
-fn f(x: shared Node ! D, m: mutex Node ! D, s: atomic shared Node ! D,
+fn takeS(x: atomic Node ! D) { }
+fn f(x: shared Node ! D, m: mutex Node ! D, s: atomic Node ! D,
      o: (shared Node ! D)?) {
   take(x);
   let y = x;
@@ -4940,7 +4940,7 @@ fn main() -> int { return 0; }
 }
 
 TEST(ErrorResult, AResultHeldAsAHandleCopiesAsItself) {
-  // A result stored in a `mutex` or `atomic shared` form made its value a
+  // A result stored in a `mutex` or `atomic` form made its value a
   // cell, or froze it, where it was stored (#494): a copy is a handle to
   // the cell or the frozen object, on any thread.  So it copies into a
   // task (alone, in an optional and as a struct's field), is cloned, and
@@ -4948,20 +4948,20 @@ TEST(ErrorResult, AResultHeldAsAHandleCopiesAsItself) {
   expectOk(check(R"pkn(class Node { id: int; }
 struct D is Raisable { code: int; }
 impl D { view fn message() -> Str => "D"; }
-struct H { r: atomic shared Node ! D; }
+struct H { r: atomic Node ! D; }
 struct G { o: (mutex Node ! D)?; }
-enum E { A(r: atomic shared Node ! D), B }
+enum E { A(r: atomic Node ! D), B }
 class Q { h: H; }
 async fn sendM(x: mutex Node ! D) { }
-async fn sendS(x: atomic shared Node ! D) { }
+async fn sendS(x: atomic Node ! D) { }
 async fn sendH(h: H) { }
 async fn sendO(o: (mutex Node ! D)?) { }
 class K { async view fn send(x: mutex Node ! D) { } }
 fn takeM(x: mutex Node ! D) { }
-fn takeS(x: atomic shared Node ! D) { }
+fn takeS(x: atomic Node ! D) { }
 fn takeH(h: H) { }
-fn f(m: mutex Node ! D, s: atomic shared Node ! D, h: H,
-     o: (mutex Node ! D)?, g: G, e: E, c: atomic shared Q) {
+fn f(m: mutex Node ! D, s: atomic Node ! D, h: H,
+     o: (mutex Node ! D)?, g: G, e: E, c: atomic Q) {
   takeM(m);
   takeS(s);
   t = s;
@@ -5030,9 +5030,9 @@ fn takeH(h: H) { }
 fn takeT(t: (shared Node ! D | E, int)) { }
 fn takeO(o: (shared Node ! E | D)?) { }
 fn takeM(x: mutex Node ! D | E) { }
-fn takeS(x: atomic shared Node ! D | E) { }
+fn takeS(x: atomic Node ! D | E) { }
 fn f(x: shared Node ! D | E, m: mutex Node ! E | D,
-     s: atomic shared Node ! D | E, o: (shared Node ! D | E)?) {
+     s: atomic Node ! D | E, o: (shared Node ! D | E)?) {
   take(x);
   let y = x;
   takeM(m);
@@ -5072,7 +5072,7 @@ fn main() -> int { return 0; }
 TEST(ErrorResult, AResultWithSeveralErrorsKeepsAUniqueErrorMoveOnly) {
   // One unique error among several (a `Status`, a class) makes the result
   // move-only in any form of its value, named with that form; a `shared`
-  // one never crosses to a task.  One held `atomic shared` is a frozen
+  // one never crosses to a task.  One held `atomic` is a frozen
   // object's handle, cloned and copied into a task (#494,
   // AResultHeldAsAHandleCopiesAsItself).
   expectErrors(check(R"pkn(import ::error as err;
@@ -5088,10 +5088,10 @@ fn takeH(v: H) { take(v.r); }
 fn moveH(v: H) { take(move v.r); }
 async fn send(x: mutex Node ! D | err::Status) { }
 async fn sendS(x: shared Node ! D | E) { }
-async fn sendA(x: atomic shared Node ! D | E) { }
+async fn sendA(x: atomic Node ! D | E) { }
 fn f(x: shared Node ! D | err::Status, a: shared Node ! A | D,
      m: mutex Node ! D | err::Status, s: shared Node ! D | E,
-     z: atomic shared Node ! E | D) {
+     z: atomic Node ! E | D) {
   take(x);
   let y = x;
   let c = fn() { take(x); };
@@ -5143,7 +5143,7 @@ TEST(ErrorResult, AStoreOfAResultConvertsItsValueAsAPlainOne) {
   // function's, a method's, a lambda's), a return, a class's field (by its
   // constructor and assigned), a struct's, a variant's, a tuple's and an
   // array's element, an optional of a result and a `move`; `try` gives the
-  // value in its form; a new value made `atomic shared` is send-checked.
+  // value in its form; a new value made `atomic` is send-checked.
   // Each is the plain store's error (#494).
   expectErrors(
       check(R"pkn(import ::error as err;
@@ -5155,7 +5155,7 @@ class K { view fn bump(x: mutable Node ! err::Status) { } }
 class Cell { n: shared Node; }
 fn r(s: shared Node) -> shared Node ! err::Status { return s; }
 fn rm(g: mutex Node) -> mutex Node ! err::Status { return g; }
-fn ra(g: atomic shared Node) -> atomic shared Node ! err::Status { return g; }
+fn ra(g: atomic Node) -> atomic Node ! err::Status { return g; }
 fn mk(s: shared Node) -> Cell ! err::Status { return Cell(s); }
 fn bump(x: mutable Node ! err::Status) { }
 fn up(q: shared Node ! err::Status) -> mutable Node ! err::Status {
@@ -5165,7 +5165,7 @@ fn viaTry(s: shared Node) -> int ! err::Status {
   let v: mutable Node = try r(s);
   return 0;
 }
-fn f(s: shared Node, g: mutex Node, h: atomic shared Node,
+fn f(s: shared Node, g: mutex Node, h: atomic Node,
      q: shared Node ! err::Status) {
   bump(r(s));
   K().bump(r(s));
@@ -5187,7 +5187,7 @@ fn f(s: shared Node, g: mutex Node, h: atomic shared Node,
   let m1: mutable Node ! err::Status = rm(g);
   let m2: mutable Node ! err::Status = ra(h);
   let m3: mutex Node ! err::Status = r(s);
-  let m4: atomic shared Cell ! err::Status = mk(s);
+  let m4: atomic Cell ! err::Status = mk(s);
 }
 fn main() -> int { return 0; }
 )pkn"),
@@ -5224,12 +5224,12 @@ fn main() -> int { return 0; }
        "mutable' reference",
        "cannot store a 'mutex Node' in variable 'm1', a 'mutable' "
        "reference: a 'mutex' cell is stored only as 'mutex'",
-       "cannot store an 'atomic shared Node' in variable 'm2', a "
-       "'mutable' reference: an 'atomic shared' reference is stored "
-       "only as 'atomic shared'",
+       "cannot store an 'atomic Node' in variable 'm2', a "
+       "'mutable' reference: an 'atomic' reference is stored "
+       "only as 'atomic'",
        "cannot store a 'shared Node' in variable 'm3', a 'mutex' cell: "
        "a 'shared' reference is stored only as 'shared'",
-       "cannot make 'mk(...)' (a 'Cell ! Status') 'atomic shared': "
+       "cannot make 'mk(...)' (a 'Cell ! Status') 'atomic': "
        "field 'n' is 'shared Node': a 'shared' reference is aliased on "
        "its own thread"});
 }
@@ -5258,7 +5258,7 @@ fn f(s: shared Node) {
   g: mutex Node ! err::Status = make(0);
   let t2 = (make(1), 1);
   g, y = move t2;
-  z: atomic shared Node ! err::Status = make(0);
+  z: atomic Node ! err::Status = make(0);
   let t3 = (make(1), 1);
   z, y = move t3;
   let t4 = (make(1), 1);
@@ -5279,7 +5279,7 @@ fn main() -> int { return 0; }
        "cannot store element 0 of the tuple (a 'Node') in variable 'g', a "
        "'mutex Node': a destructuring makes no cell or frozen object",
        "cannot store element 0 of the tuple (a 'Node') in variable 'z', an "
-       "'atomic shared Node': a destructuring makes no cell or frozen object",
+       "'atomic Node': a destructuring makes no cell or frozen object",
        "cannot store element 0 of the tuple (a 'Node') in variable 'w', a "
        "'mutex Node': a destructuring makes no cell or frozen object",
        "'g' is a 'mutex Node ! Status': a cell's contents are reached in a "
@@ -5338,7 +5338,7 @@ fn f(s: shared Node) {
   m, k = move w;
   put(m);
   look(m);
-  let z: atomic shared Cell ! D | E = mk(s);
+  let z: atomic Cell ! D | E = mk(s);
   match id(mx()) {
     n: Node { }
     ! e: D { }
@@ -5367,7 +5367,7 @@ fn main() -> int { return 0; }
        "'lock' block, not borrowed by 'inout' parameter 'a' of 'put'",
        "'m' is a 'mutex Node ! D | E': a cell's contents are reached in a "
        "'lock' block, not borrowed by 'view' parameter 'a' of 'look'",
-       "cannot make 'mk(...)' (a 'Cell ! D | E') 'atomic shared': field "
+       "cannot make 'mk(...)' (a 'Cell ! D | E') 'atomic': field "
        "'n' is 'shared Node': a 'shared' reference is aliased on its own "
        "thread",
        "cannot store a 'mutex Node' in parameter 1 of 'id<Node ! D | E>', "
@@ -5396,7 +5396,7 @@ fn tw(s: shared Node) -> shared Node ! D | E | F {
 }
 fn tw2(s: shared Node) -> shared Node ! F | E | D { return try r(s); }
 fn cell(i: int) -> mutex Node ! E | D { return make(i); }
-fn frozen(i: int) -> atomic shared Node ! D | E { return make(i); }
+fn frozen(i: int) -> atomic Node ! D | E { return make(i); }
 fn idOf(x: shared Node ! E | D | F) -> int {
   match x { n: shared Node { return n.id; } e: _ { return -1; } }
 }
@@ -5408,7 +5408,7 @@ fn main() -> int {
   m: mutable Node ! E | D = make(1);
   n: shared mutable Node ! D | E = make(2);
   q: mutex Node ! D | E = make(3);
-  g: atomic shared Node ! E | D = make(4);
+  g: atomic Node ! E | D = make(4);
   return idOf(w(s)) + idOf(tw(s)) + idOf(tw2(s)) + idOf(a) + idOf(b.0) +
          idOf(c[1]);
 }
@@ -5459,7 +5459,7 @@ fn main() -> int {
   m: mutable Node ! D = make(1);
   n: shared mutable Node ! D = make(1);
   q: mutex Node ! D = make(1);
-  g: atomic shared Node ! D = make(1);
+  g: atomic Node ! D = make(1);
   return total;
 }
 )pkn"));

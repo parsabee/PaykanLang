@@ -419,7 +419,7 @@ fn main() -> int {
 }
 
 // A variable returned into a result of another form, `shared`, `shared
-// mutable`, `mutex` or `atomic shared`, is a string of its own from
+// mutable`, `mutex` or `atomic`, is a string of its own from
 // there
 // (#363): its box is taken without the dispatch's hook (emitAsSharedRaw).
 TEST(StringLiterals, AReturnedVariableIsUnsharedForItsResult) {
@@ -437,7 +437,7 @@ fn un(o: Str?) -> shared mutable Str {
 }
 fn opt(o: Str?) -> shared mutable Str? { return o; }
 fn lk(s: Str) -> mutex Str { return s; }
-fn fr(s: Str) -> atomic shared Str { return s; }
+fn fr(s: Str) -> atomic Str { return s; }
 fn weakly(s: Str) -> shared Str? { return s; }
 fn mutableOf(s: Str) -> mutable Str { return s; }
 fn main() -> int {

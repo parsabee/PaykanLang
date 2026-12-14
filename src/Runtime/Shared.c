@@ -46,7 +46,7 @@ PAYKAN_NORETURN static void count_overflow(const char *kind, int limit) {
 // -- Strong references
 
 // A count below PAYKAN_REF_ATOMIC is one thread's, plain.  A cell's, or that
-// of an object in an `atomic shared` value, is PAYKAN_REF_ATOMIC + n, on any
+// of an object in an `atomic` value, is PAYKAN_REF_ATOMIC + n, on any
 // thread (docs/design/concurrency.md, "Atomic counts"); an immortal object's
 // is never written.
 

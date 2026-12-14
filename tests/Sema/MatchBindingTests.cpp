@@ -50,7 +50,7 @@ class Node extn Base { w: int; }
 fn main() -> int {
   s: shared Base = Node(1, 2);
   match s { n: Node { n.w = 3; } _ { } }
-  match s { n: atomic shared Node { } _ { } }
+  match s { n: atomic Node { } _ { } }
   match s { n: shared mutable Node { } _ { } }
   o: shared mutable Node? = Node(4, 5);
   match o { n: view shared mutable Node { } None { } }
@@ -64,7 +64,7 @@ fn main() -> int {
       {":5:23: error: 'n' is immutable (a 'shared Node'; write 'shared "
        "mutable Node' to change it)",
        ":6:13: error: 'n' binds part of a 'shared Base': its type is "
-       "'shared Node', not 'atomic shared Node'",
+       "'shared Node', not 'atomic Node'",
        ":7:13: error: 'n' binds part of a 'shared Base': its type is "
        "'shared Node', not 'shared mutable Node'",
        ":9:13: error: 'view' arm 'n' takes no qualifier ('shared mutable'): "
@@ -135,7 +135,7 @@ TEST(MatchBinding, AnArmWithoutABindingIsInItsSubjectsForm) {
 class Node extn Base { w: int; }
 fn main() -> int {
   s: shared Base = Node(1, 2);
-  match s { atomic shared Node { } _ { } }
+  match s { atomic Node { } _ { } }
   o: shared Node? = Node(3, 4);
   match o { mutex Node { } None { } }
   match s { shared Node { } _ { } }
@@ -144,7 +144,7 @@ fn main() -> int {
 }
 )");
   expectErrors(r, {":5:13: error: the arm matches part of a 'shared Base': its "
-                   "type is 'shared Node', not 'atomic shared Node'",
+                   "type is 'shared Node', not 'atomic Node'",
                    ":7:13: error: the arm matches part of a 'shared Node?': "
                    "its type is 'shared Node', not 'mutex Node'"});
   EXPECT_EQ(r.Diagnostics.find(":8:"), std::string::npos) << r.Diagnostics;
@@ -208,7 +208,7 @@ class Node extn Base { w: int; }
 class H { b: mutable Base; fn slot() -> inout Base { return self.b; } }
 fn main() -> int {
   let sm: shared mutable Base = Node(1, 2);
-  let fz: atomic shared Base = Node(3, 4);
+  let fz: atomic Base = Node(3, 4);
   let u: mutable Base = Node(5, 6);
   let u2: mutable Base = Node(7, 8);
   let s: shared Base = Node(9, 10);
@@ -230,19 +230,18 @@ fn main() -> int {
 }
 )");
   expectErrors(
-      r,
-      {":13:34: error: 'n' binds part of a conditional whose branches have "
-       "two forms, 'shared mutable Base' and 'atomic shared Base': a binding "
-       "holds one",
-       ":14:32: error: 'n' binds part of a conditional whose branches have "
-       "two forms, 'shared Base' and 'mutable Base': a binding holds one",
-       ":15:51: error: cannot move 'n': it is a 'view' borrow, and what it "
-       "names stays with its owner",
-       ":16:38: error: cannot move 'n': it is a 'view' borrow, and what it "
-       "names stays with its owner",
-       ":21:3: error: 'ls' is a 'mutex Str': reach its contents in 'lock ls",
-       ":23:14: error: 'lc' is a 'mutex Base': reach its contents in 'lock "
-       "lc"});
+      r, {":13:34: error: 'n' binds part of a conditional whose branches have "
+          "two forms, 'shared mutable Base' and 'atomic Base': a binding "
+          "holds one",
+          ":14:32: error: 'n' binds part of a conditional whose branches have "
+          "two forms, 'shared Base' and 'mutable Base': a binding holds one",
+          ":15:51: error: cannot move 'n': it is a 'view' borrow, and what it "
+          "names stays with its owner",
+          ":16:38: error: cannot move 'n': it is a 'view' borrow, and what it "
+          "names stays with its owner",
+          ":21:3: error: 'ls' is a 'mutex Str': reach its contents in 'lock ls",
+          ":23:14: error: 'lc' is a 'mutex Base': reach its contents in 'lock "
+          "lc"});
   for (const char *line : {":17:", ":18:", ":19:", ":23:2", ":23:3"})
     EXPECT_EQ(r.Diagnostics.find(line), std::string::npos) << line << "\n"
                                                            << r.Diagnostics;
@@ -257,7 +256,7 @@ TEST(MatchBinding, AConditionalsCellBranchIsReachedInALockBlock) {
 class Node extn Base { w: int; }
 class W { b: mutable Base; }
 fn main() -> int {
-  let fz: atomic shared Base = Node(1, 2);
+  let fz: atomic Base = Node(1, 2);
   let lc: mutex Base = Node(3, 4);
   let wsm: shared mutable W = W(Node(5, 6));
   let lw: mutex W = W(Node(7, 8));

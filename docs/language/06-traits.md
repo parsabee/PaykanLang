@@ -124,7 +124,7 @@ You use a built-in trait every time you print: `io::println` is declared
   [ValueType](#valuetype)).
 - The built-in trait `Copyable` has no methods and is never implemented: a type is
   Copyable by what it holds. A number, `bool`, `char`, a `shared` reference (`shared T` or
-  `shared mutable T`) and an `atomic`, `atomic shared` or `mutex` handle are, and so are a
+  `shared mutable T`) and an `atomic`, `atomic mutable` or `mutex` handle are, and so are a
   struct, a tuple, a fixed-size array, an optional and an enum of such parts, and a
   function value (its copies share its closure); a unique reference, a `Str`, a container
   and a task are not. `T is Copyable`
@@ -137,7 +137,7 @@ You use a built-in trait every time you print: `io::println` is declared
 - The built-in trait `Sendable` has no methods and is never implemented: a type is Sendable
   when its ownership can move to another thread, which is what the send check of a task's
   argument finds. A number, `bool`, `char`, a `Str`, a unique object, a struct, a tuple, an
-  array, an optional and an enum whose parts are, and an `atomic`, `atomic shared` or
+  array, an optional and an enum whose parts are, and an `atomic`, `atomic mutable` or
   `mutex` handle are; a `shared` or `weak` reference, a function value and an `Obj` are not,
   nor is what holds one. `T is Sendable` bounds a template that sends its value (see
   [Sendable](#sendable)).
@@ -188,13 +188,14 @@ view Other<Q>) -> int; }` is met by `impl Conv<int> for C { view fn cv(o: view O
 -> int { ... } }`, and `impl Conv<Node> for C` is an error at that block (`'Node' does not
 implement trait 'Copyable', which 'Other' requires of 'W'`), with a note at the part of the
 requirement it is in (`in parameter 'o' of method 'cv' of trait 'Conv<Node>'`); so are
-`-> cl::HashSet<Self>` for a type that is not Hashable and `o: atomic Q` for a `Conv<Node>`.
+`-> cl::HashSet<Self>` for a type that is not Hashable and `o: atomic Q` for a
+`Conv<(int, bool)>` (`'atomic' qualifies a reference; '(int, bool)' is a value`).
 What no block can make right is the trait's error, once, where the requirement is written:
 an unknown type, a template given the wrong number of type arguments, or a form that is
-wrong whatever the parameter is (`o: atomic (Q, int)`: `'atomic' holds a number, a 'bool', a
-'char' or a fixed array of them, not '(Q, int)'`). `Self` is a class or a struct, so `o:
-atomic Self` is one, and so is a qualifier written on a borrow (`f: (view shared Q) ->
-int`), whatever the argument is. So is an error set that names a parameter, names a member
+wrong whatever the parameter is (`o: atomic (Q, int)`: `'atomic' qualifies a reference;
+'(Q, int)' is a value: box it ('mem::Box<(Q, int)>') to share what it holds`). `Self` is a
+class or a struct, so `o: atomic (Self, int)` is one, and so is a qualifier written on a
+borrow (`f: (view shared Q) -> int`), whatever the argument is. So is an error set that names a parameter, names a member
 twice or holds two related ones (`-> Q ! Base | Sub`, or `Base | W<Q>` with `class W<T>
 extn Base`). Members that only a block's arguments make one (`-> int ! V<int> | V<Q>` for
 `impl Two<int> for C`) are that block's error, and so is a member whose own bound they break
@@ -571,7 +572,7 @@ The standard library's `memory::Box<T is ValueType>` holds one in a shared objec
 `Copyable` is a built-in trait with no methods, of the types a program may copy freely
 ([Ownership transfers](16-memory.md#ownership-transfers)). It is structural: a type is
 Copyable by what it holds, and no `impl` block gives it. A number, `bool`, `char`, a
-`shared` reference (`shared T` or `shared mutable T`) and an `atomic`, `atomic shared` or
+`shared` reference (`shared T` or `shared mutable T`) and an `atomic`, `atomic mutable` or
 `mutex` handle are Copyable, and so are a struct, a tuple, a fixed-size array and an
 optional whose every part is (a struct's `shared` field counts), and an enum whose every
 variant's fields are (`enum Color { Red, Green }` is; `enum Shape { Named(s: Str), Empty }`
@@ -665,7 +666,7 @@ trait Cloneable { view fn clone() -> Self; }
 ```
 
 `clone` is a `view fn`, so it is called through every form of a value: a plain or `mutable`
-one, a `shared` one, a frozen `atomic shared` one and a `view`. It returns a new value with
+one, a `shared` one, a frozen `atomic` one and a `view`. It returns a new value with
 one owner, which a `mutable` variable takes as it takes a temporary (`m: mutable = n.clone();`).
 
 - Every Copyable type is Cloneable: its clone is the copy. So a template bounded by
@@ -784,13 +785,13 @@ exactly when that check finds nothing against it. Like `Copyable` it is structur
 - a number, `bool`, `char` and a `Str`;
 - a unique object (a `T` or a `mutable T`) whose fields, own and inherited, are Sendable;
 - a struct, a tuple, a fixed-size array, an optional and an enum whose parts are;
-- an `atomic`, `atomic shared` or `mutex` handle, whose contents were checked when it was
+- an `atomic`, `atomic mutable` or `mutex` handle, whose contents were checked when it was
   made;
 - not a `shared` or `weak` reference, whose object is aliased on its own thread, not a
   function value, whose captures are not known, and not an `Obj`, which may be any class.
 
 A task's argument, the receiver of an async method, the result of an `async fn` and a value
-made `atomic shared` or `mutex` are Sendable. `T is Sendable` says so of a type parameter, so
+made `atomic` or `mutex` are Sendable. `T is Sendable` says so of a type parameter, so
 that a template is checked once, where it is written, and an instance that does not meet
 the bound is refused where it is asked for, with the reason:
 
@@ -806,7 +807,7 @@ async fn total<T is Sendable>(xs: cl::List<T>) -> unsigned {
   return xs.len();
 }
 
-fn publish<T is Sendable>(x: T) -> atomic shared T {
+fn publish<T is Sendable>(x: T) -> atomic T {
   return move x;
 }
 
@@ -857,7 +858,7 @@ thread`. A method that sends the type's `T` can instead go in a conditional `imp
 `impl Box<T is Sendable> { ... }`, which only the instances that meet the bound have.
 
 There is no second trait for sharing between threads: threads share an object only frozen
-(`atomic shared`), behind a lock (`mutex`) or as a single atomic value, and each of
+(`atomic`), behind a lock (`mutex`) or as a single atomic value, and each of
 those is made by a send.
 
 A type its structure makes Sendable may be tied to the thread that made it, a native handle
@@ -933,7 +934,7 @@ declares one; it cannot be implemented`. As a bound, `T is Deinitializable` take
 | `impl Copyable` | `impl Copyable for X`, for a class or a struct: `'Copyable' is built in: a type is Copyable by what it holds, and cannot be implemented` (see [Copyable](#copyable)) |
 | `impl Deinitializable` | `impl Deinitializable for X`: `'Deinitializable' is built in: ...` (see [Deinitializable](#deinitializable)) |
 | `impl Sendable`, `impl !Sendable` | `impl Sendable for X`: `'Sendable' is built in: a type is Sendable by what it holds, and cannot be implemented (...)`; `impl !Sendable for X;` outside the standard library; `impl !Hashable for X;` (`only 'Sendable' is opted out of`) (see [Sendable](#sendable)) |
-| Not Sendable | A type argument that fails `T is Sendable`; a template that sends a `T`, makes it `atomic shared` or `mutex`, or returns it from an `async fn`, without the bound: `'T' is not 'Sendable': declare 'T is Sendable' to send it to a task` |
+| Not Sendable | A type argument that fails `T is Sendable`; a template that sends a `T`, makes it `atomic` or `mutex`, or returns it from an `async fn`, without the bound: `'T' is not 'Sendable': declare 'T is Sendable' to send it to a task` |
 | Not Cloneable | `x.clone()` of a class that neither lists `Cloneable` nor has an `impl Cloneable for` block, of a struct, tuple or array with a part that is not Cloneable, or of an enum whose payloads are not Copyable; a type argument that fails `T is Cloneable` (see [Cloneable](#cloneable)). For a class of the program, the message advises its list (`class 'Node' is not Cloneable: declare it 'class Node is Cloneable' to derive its 'clone', or write one`, or `add 'Cloneable' to Node's 'is' list` when it has one), or says why no `clone` could be derived (`it cannot derive a 'clone' (its field 'n' ('Item') has no clone): write one`) |
 | `clone` not derived | `class C is Cloneable` or `impl Cloneable for C;` for a class with a unique field whose type is not Cloneable: `class 'C' cannot derive 'clone': its field ...` at the entry, `'impl Cloneable for C;' cannot derive 'clone': its field ...` at the block |
 | Inherited `clone` | A subclass of a Cloneable class that neither lists `Cloneable` nor has an `impl Cloneable for` block of its own: `class 'D' inherits 'Cloneable' from 'C', whose 'clone' makes a 'C': ...`; a `clone` returning another class: `'view fn clone() -> C' of class 'D' does not match 'view fn clone() -> D' of trait 'Cloneable'` |

@@ -1869,8 +1869,10 @@ std::string paramBoundProgram(const std::string &line,
 TEST(Generics, ABoundThatNamesAParameterIsEachUsesAsItIsWritten) {
   struct Case {
     const char *Bound;
-    const char *Implementer; // implements the trait with `int` for A
-    const char *Unmet;       // a use's error with `Node` for A
+    const char *Implementer;  // implements the trait with `int` for A
+    const char *Unmet;        // a use's error with Bad for A
+    const char *Bad = "Node"; // the type the bound is wrong for
+    const char *BadValue = "Node(1)";
   };
   const std::vector<Case> cases = {
       {"Conv<Other<A>>", "N1",
@@ -1879,10 +1881,11 @@ TEST(Generics, ABoundThatNamesAParameterIsEachUsesAsItIsWritten) {
       {"Conv<HOther<A>>", "N2",
        "'Node' does not implement trait 'Hashable', which 'HOther' requires "
        "of 'W'"},
+      // (`atomic A` is the cell for a number and the frozen object for a
+      // reference: a tuple is neither.)
       {"Conv<atomic A>", "N3",
-       "'atomic' holds a number, a 'bool', a 'char' or a fixed array of "
-       "them, not 'Node': an object crosses threads as 'atomic shared Node' "
-       "(frozen) or 'mutex Node'"},
+       "'atomic' qualifies a reference; '(int, bool)' is a value",
+       "(int, bool)", "(1, True)"},
       {"Conv<Other<(A, bool)>>", "N4",
        "'(Node, bool)' does not implement trait 'Copyable', which 'Other' "
        "requires of 'W': it holds move-only element '.0' ('Node')"},
@@ -1914,7 +1917,7 @@ TEST(Generics, ABoundThatNamesAParameterIsEachUsesAsItIsWritten) {
       // (A class is not `Copyable`: the template's own bound says so.)
       if (t.Bounded)
         continue;
-      const std::string bad = use("Node", "Node(1)");
+      const std::string bad = use(c.Bad, c.BadValue);
       const std::string twice =
           program(bad + " " + replacedIn(bad, "let u", "let w"));
       auto r = semaCheck(twice);
@@ -2026,18 +2029,15 @@ TEST(Generics, ABoundWrongWhateverItsParameterIsIsReportedWhereItIsWritten) {
        "type argument 1 of trait 'Conv' element 0 has type 'A[]': a slice can "
        "only be a 'view' or 'inout' parameter, and a tuple element cannot be "
        "an array yet"},
-      {"Conv<atomic (A, int)>", "'atomic' holds a number, a 'bool', a 'char' "
-                                "or a fixed array of them, not '(A, int)'"},
-      {"Conv<atomic Other<A>>",
-       "'atomic' holds a number, a 'bool', a 'char' or a fixed array of them, "
-       "not 'Other<A>': an object crosses threads as 'atomic shared "
-       "Other<A>' (frozen) or 'mutex Other<A>'"},
+      {"Conv<atomic (A, int)>",
+       "'atomic' qualifies a reference; '(A, int)' is a value: box it "
+       "('mem::Box<(A, int)>') to share what it holds"},
       {"Conv<mutex Other<A>>", "'mutex' " + mutexArg},
       {"Conv<(mutable Other<A>, int)>",
        "an element takes no 'mutable': it is written as its variable is (a "
        "'let' variable's never), as a unique field is as its object is"},
-      {"Conv<(A) -> atomic shared Other<A>>",
-       "'atomic shared' cannot qualify a function type's parameter or result "
+      {"Conv<(A) -> atomic Other<A>>",
+       "'atomic' cannot qualify a function type's parameter or result "
        "yet: it takes 'mutable', 'shared' or 'shared mutable'"},
       {"Conv<(view shared Other<A>) -> int>",
        "type argument 1 of trait 'Conv' parameter 1 is 'view shared': a "
@@ -2076,9 +2076,6 @@ TEST(Generics, ABoundWrongWhateverItsParameterIsIsReportedWhereItIsWritten) {
       {"Conv<mutex E3<int, A, NI>?>",
        "'mutex' holds an object for now, not 'E3<int, A, NI>?': wrap the "
        "value in a class"},
-      // An optional is no number, whatever it holds.
-      {"Conv<atomic A?>", "'atomic' holds a number, a 'bool', a 'char' or a "
-                          "fixed array of them, not 'A?'"},
       // A function value is never Hashable, whatever its parts are.
       {"Conv<HPair<(A) -> int, int>>",
        "'(A) -> int' does not implement trait 'Hashable', which 'HPair' "
@@ -2099,10 +2096,6 @@ TEST(Generics, ABoundWrongWhateverItsParameterIsIsReportedWhereItIsWritten) {
       // A parameter's own form joins the qualifier into the one written, or
       // into none: one no part of its kind takes, whatever the argument is.
       {"Conv<mutex A>", "'mutex' " + mutexArg},
-      {"Conv<(atomic shared A, int)>",
-       "'atomic shared' cannot qualify an element yet: a tuple's or an "
-       "array's element is 'shared' or 'shared mutable' (a frozen object or a "
-       "cell goes in a struct's field)"},
       {"Conv<(mutex A) -> int>",
        "'mutex' cannot qualify a function type's parameter or result yet: it "
        "takes 'mutable', 'shared' or 'shared mutable'"},
@@ -2130,10 +2123,7 @@ TEST(Generics, ABoundWrongWhateverItsParameterIsIsReportedWhereItIsWritten) {
       // parameters: each is checked.
       {"Conv<(HN<int, A>, HN<A, int>)>",
        "'int' does not implement trait 'Named', which 'HN' requires of 'V'"},
-      // An `atomic` holds no `atomic`, and an array no more elements than
-      // the most, whatever `A` is.
-      {"Conv<atomic atomic A>", "'atomic' holds a number, a 'bool', a 'char' "
-                                "or a fixed array of them, not 'atomic A'"},
+      // An array holds no more elements than the most, whatever `A` is.
       {"Conv<(A) -> A[100000000000]>",
        "type argument 1 of trait 'Conv' result has type 'A[100000000000]', "
        "which is too big: a fixed-size array holds at most 16384 elements"},
@@ -2183,7 +2173,7 @@ TEST(Generics, ABoundAnArgumentMakesRightIsAccepted) {
                             "Conv<shared Other<A>>",
                             "Conv<(shared Other<A>, int)>",
                             "Conv<(A) -> shared mutable Other<A>>",
-                            "Conv<atomic shared Other<A>>",
+                            "Conv<atomic Other<A>>",
                             "Conv<mutable Other<A>>",
                             "Conv<(view Other<A>) -> int>",
                             "Conv<HPair<A, int>>",
@@ -2191,7 +2181,7 @@ TEST(Generics, ABoundAnArgumentMakesRightIsAccepted) {
                             "Conv<(atomic A, int)>",
                             "Conv<Other<A>?>",
                             "Conv<(mutable A, int)>",
-                            "Conv<atomic shared A>",
+                            "Conv<atomic A>",
                             "Conv<(shared A, int)>",
                             "Conv<Other<shared Other<A>>>",
                             "Conv<Other<HOther<A>>>",
@@ -2278,9 +2268,9 @@ impl Conv<int ! err::Status> for N { view fn cv() -> int { return 4; } } impl Co
         Case{"Conv<A[3] ! err::Status>",
              "6:19: error: a result's value cannot be a fixed-size array yet "
              "('A[3] ! err::Status')"},
-        Case{"Conv<atomic A ! err::Status>",
+        Case{"Conv<atomic int ! err::Status>",
              "6:19: error: a result's value cannot be an 'atomic' cell yet "
-             "('atomic A ! err::Status'): hold the cell in a class"}}) {
+             "('atomic int ! Status'): hold the cell in a class"}}) {
     const std::string program =
         decls + "fn f<A, B is " + c.Bound +
         ">(a: A, b: B) -> int { return 0; }\nfn main() -> int { return 0; }\n";
@@ -3988,15 +3978,12 @@ TEST(Generics, ARepeatedBoundThatDoesNotResolveIsReportedOnce) {
 
 // A type argument of a use's bounds is made once for the use: two bounds,
 // of one parameter or of two, that name one that does not resolve for the
-// use's arguments (`atomic A` for a class `A`, an `Other<A>` whose bound
+// use's arguments (`atomic A` for a struct `A`, an `Other<A>` whose bound
 // `A` does not meet) are one error at the use, and another use is one of
 // its own.  (Each bound resolved it, and reported it: the same diagnostic
 // twice, which the double-report guard aborts on.)
 TEST(Generics, AUseMakesEachTypeArgumentOfItsBoundsOnce) {
-  const char *kAtomicNode =
-      "'atomic' holds a number, a 'bool', a 'char' or a fixed array of them, "
-      "not 'Node': an object crosses threads as 'atomic shared Node' (frozen) "
-      "or 'mutex Node'";
+  const char *kAtomicP = "'atomic' qualifies a reference; 'P' is a value";
   const char *kOtherNode =
       "'Node' does not implement trait 'Copyable', which 'Other' requires of "
       "'W': a unique reference, a 'Str' or a task is move-only";
@@ -4009,14 +3996,14 @@ TEST(Generics, AUseMakesEachTypeArgumentOfItsBoundsOnce) {
       {"fn f<A, B is Conv<atomic A> & Into<atomic A>>(a: view A, b: view B) "
        "-> "
        "int { return 1; }",
-       "f(Node(1), Node(2))", kAtomicNode},
+       "f(P(1), Node(2))", kAtomicP},
       {"fn f<A, B is Conv<atomic A>, C is Into<atomic A>>(a: view A, b: view "
        "B, "
        "c: view C) -> int { return 1; }",
-       "f(Node(1), Node(2), Node(3))", kAtomicNode},
+       "f(P(1), Node(2), Node(3))", kAtomicP},
       {"fn f<A, B is Conv<(atomic A, int)> & Into<(atomic A, bool)>>(a: view "
        "A, b: view B) -> int { return 1; }",
-       "f(Node(1), Node(2))", kAtomicNode},
+       "f(P(1), Node(2))", kAtomicP},
       {"fn f<A, C, B is Conv<Other<A>> & Conv<Other<C>>>(a: view A, c: view "
        "C, "
        "b: view B) -> int { return 1; }",
@@ -4030,8 +4017,9 @@ TEST(Generics, AUseMakesEachTypeArgumentOfItsBoundsOnce) {
     std::string program = "trait Conv<Q> { view fn cv() -> int; }\n"
                           "trait Into<Q> { view fn into() -> int; }\n"
                           "class Other<W is Copyable> { w: W; }\n";
-    program.append(c.Decl).append("\nclass Node { n: int; }\nfn main() -> int "
-                                  "{ let a = ");
+    program.append(c.Decl).append(
+        "\nclass Node { n: int; } struct P { n: int; }\nfn main() -> int "
+        "{ let a = ");
     const size_t first = program.size() - program.rfind('\n');
     program.append(c.Use).append("; let b = ");
     const size_t second = program.size() - program.rfind('\n');
@@ -4064,10 +4052,8 @@ TEST(Generics, AnAnnotationThatNamesAFailingInstanceTwiceIsOneError) {
     const char *Error;
   };
   const std::vector<Bound> bounds = {
-      {"Conv<atomic A>", "Node",
-       "'atomic' holds a number, a 'bool', a 'char' or a fixed array of "
-       "them, not 'Node': an object crosses threads as 'atomic shared Node' "
-       "(frozen) or 'mutex Node'"},
+      {"Conv<atomic A>", "Pt",
+       "'atomic' qualifies a reference; 'Pt' is a value"},
       {"Conv<shared A>", "int",
        "'shared' qualifies a reference; 'int' is a value"},
       {"Conv<Other<A>>", "Node",
@@ -4093,7 +4079,7 @@ TEST(Generics, AnAnnotationThatNamesAFailingInstanceTwiceIsOneError) {
       const std::string pair = std::string("Pair<") + b.Arg + ", N>";
       const std::string other = std::string("Pair<") + b.Arg + ", N2>";
       std::string program = "trait Conv<Q> { view fn cv() -> int; }\n"
-                            "class Gen<W> { w: W; }\n"
+                            "class Gen<W> { w: W; } struct Pt { n: int; }\n"
                             "class Other<W is Copyable> { w: W; }\n"
                             "class N { n: int; }\n"
                             "class N2 { n: int; }\n"

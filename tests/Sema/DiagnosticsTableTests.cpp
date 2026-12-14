@@ -558,28 +558,28 @@ fn main() -> int {
 )pkn"},
     {"qualifier on a value",
      By::Sema, "error",
-     "'atomic shared' qualifies a reference; 'int' is a value",
+     "'atomic' qualifies a reference; '(int, int)' is a value",
      R"pkn(fn main() -> int {
-  let k: atomic shared int = 1;
+  let k: atomic (int, int) = (1, 2);
   return 0;
 }
 )pkn"},
     {"qualifier on a struct, tuple or array that holds references",
      By::Sema, "error",
-     "'atomic shared' qualifies a reference; 'Pair' is a value: box it ('mem::Box<Pair>') to share what it holds",
+     "'atomic' qualifies a reference; 'Pair' is a value: box it ('mem::Box<Pair>') to share what it holds",
      R"pkn(class Node { key: int; }
 struct Pair { left: Node; n: int; }
 fn main() -> int {
-  let p: atomic shared Pair = Pair(Node(6), 1);
+  let p: atomic Pair = Pair(Node(6), 1);
   return 0;
 }
 )pkn"},
     {"qualifier on a struct, tuple or array that holds references",
      By::Sema, "error",
-     "'atomic shared' qualifies a reference; 'Node[3]' is a value: hold it in a class to share what it holds",
+     "'atomic' qualifies a reference; 'Node[3]' is a value: hold it in a class to share what it holds",
      R"pkn(class Node { key: int; }
 fn main() -> int {
-  let p: atomic shared Node[3] = [Node(1), Node(2), Node(3)];
+  let p: atomic Node[3] = [Node(1), Node(2), Node(3)];
   return 0;
 }
 )pkn"},
@@ -614,7 +614,7 @@ fn main() -> int {
      "a type takes one qualifier: 'mutex atomic' is two",
      R"pkn(class Config { key: int; }
 fn main() -> int {
-  let c: mutex atomic shared Config = Config(1);
+  let c: mutex atomic Config = Config(1);
   return 0;
 }
 )pkn"},
@@ -638,19 +638,18 @@ fn main() -> int {
 )pkn"},
     {"`mutable` on a frozen object or a cell (the parser)",
      By::Parser, "error",
-     "'atomic shared mutable T' would be written from several threads with no lock; write 'atomic shared T' to freeze it, or 'mutex T' to change it under a lock",
+     "'mutable atomic' is spelled 'atomic mutable': the form first, then the writes",
      R"pkn(class Node { key: int; }
 fn main() -> int {
-  let c: atomic shared mutable Node = Node(1);
+  let c: mutable atomic Node = Node(1);
   return 0;
 }
 )pkn"},
-    {"`mutable` on a frozen object or a cell (the parser)",
-     By::Parser, "error",
-     "an 'atomic' cell takes no 'mutable': it changes by its operations; an object crosses threads as 'atomic shared T' (frozen) or 'mutex T'",
-     R"pkn(class Node { key: int; }
-fn main() -> int {
-  let c: atomic mutable Node = Node(1);
+    {"`mutable` on a cell",
+     By::Sema, "error",
+     "an 'atomic' cell is written by its operations and takes no 'mutable'; 'atomic mutable' holds an object whose cells change, not 'int'",
+     R"pkn(fn main() -> int {
+  let k: atomic mutable int = 1;
   return 0;
 }
 )pkn"},
@@ -669,15 +668,6 @@ fn main() -> int {
      R"pkn(class Node { key: int; }
 fn main() -> int {
   let c: mutable mutex Node = Node(1);
-  return 0;
-}
-)pkn"},
-    {"what a cell holds",
-     By::Sema, "error",
-     "'atomic' holds a number, a 'bool', a 'char' or a fixed array of them, not 'Node': an object crosses threads as 'atomic shared Node' (frozen) or 'mutex Node'",
-     R"pkn(class Node { key: int; }
-fn main() -> int {
-  let o: atomic Node = Node(1);
   return 0;
 }
 )pkn"},
@@ -753,11 +743,11 @@ fn main() -> int {
 )pkn"},
     {"conversion between forms",
      By::Sema, "error",
-     "cannot store a 'shared Node' in variable 'u', an 'atomic shared' reference: a 'shared' reference is stored only as 'shared'",
+     "cannot store a 'shared Node' in variable 'u', an 'atomic' reference: a 'shared' reference is stored only as 'shared'",
      R"pkn(class Node { key: int; }
 fn main() -> int {
   let s: shared = Node(1);
-  let u: atomic shared Node = s;
+  let u: atomic Node = s;
   return 0;
 }
 )pkn"},
@@ -783,10 +773,10 @@ fn main() -> int {
 )pkn"},
     {"conversion between forms",
      By::Sema, "error",
-     "cannot store an 'atomic shared Node' in variable 'u', a unique reference: an 'atomic shared' reference is stored only as 'atomic shared'",
+     "cannot store an 'atomic Node' in variable 'u', a unique reference: an 'atomic' reference is stored only as 'atomic'",
      R"pkn(class Node { key: int; }
 fn main() -> int {
-  let f: atomic shared = Node(1);
+  let f: atomic = Node(1);
   let u: Node = f;
   return 0;
 }
@@ -899,45 +889,68 @@ fn main() -> int {
 )pkn"},
     {"write through a frozen object",
      By::Sema, "error",
-     "'cfg' is frozen (an 'atomic shared Config'); cannot assign to its field 'path'",
+     "'cfg' is frozen (an 'atomic Config'); cannot assign to its field 'path'",
      R"pkn(class Config { path: Str; }
 fn main() -> int {
-  let cfg: atomic shared = Config("p");
+  let cfg: atomic = Config("p");
   cfg.path = "x";
   return 0;
 }
 )pkn"},
     {"write through a frozen object",
      By::Sema, "error",
-     "'cfg' is frozen (an 'atomic shared Config'); 'rename' is not a 'view fn'",
+     "'cfg' is frozen (an 'atomic Config'); 'rename' is not a 'view fn'",
      R"pkn(class Config {
   path: Str;
   fn rename(n: Str) { self.path = move n; }
 }
 fn main() -> int {
-  let cfg: atomic shared = Config("p");
+  let cfg: atomic = Config("p");
   cfg.rename("y");
   return 0;
 }
 )pkn"},
     {"write through a frozen object",
      By::Sema, "error",
-     "'cfg' is frozen (an 'atomic shared Config'); it cannot be passed to 'inout' parameter 'p'",
+     "'cfg' is frozen (an 'atomic Config'); it cannot be passed to 'inout' parameter 'p'",
      R"pkn(class Config { path: Str; }
 fn setp(p: inout Str) { }
 fn main() -> int {
-  let cfg: atomic shared = Config("p");
+  let cfg: atomic = Config("p");
   setp(cfg.path);
   return 0;
 }
 )pkn"},
     {"write through a frozen object",
      By::Sema, "error",
-     "cannot move 'cfg.path': 'cfg' is an 'atomic shared Config', which other references reach",
+     "cannot move 'cfg.path': 'cfg' is an 'atomic Config', which other references reach",
      R"pkn(class Config { path: Str; }
 fn main() -> int {
-  let cfg: atomic shared = Config("p");
+  let cfg: atomic = Config("p");
   let n = move cfg.path;
+  return 0;
+}
+)pkn"},
+    {"a cell of a frozen object (written, or written by a method called on it)",
+     By::Sema, "error",
+     "'st' is frozen (an 'atomic Stats'); its cell 'st.served' is read, not written: hold it as an 'atomic mutable Stats' to change its cells",
+     R"pkn(class Stats { served: atomic int; }
+fn main() -> int {
+  let st: atomic = Stats(0);
+  st.served += 1;
+  return 0;
+}
+)pkn"},
+    {"a cell of a frozen object (written, or written by a method called on it)",
+     By::Sema, "error",
+     "'bump' writes an 'atomic' field of its object, and 'st' is frozen (an 'atomic Stats'): hold it as an 'atomic mutable Stats' to change its cells",
+     R"pkn(class Stats {
+  served: atomic int;
+  view fn bump() { self.served += 1; }
+}
+fn main() -> int {
+  let st: atomic = Stats(0);
+  st.bump();
   return 0;
 }
 )pkn"},
@@ -968,13 +981,13 @@ fn main() -> int {
 )pkn"},
     {"call of a `shared fn` through another form",
      By::Sema, "error",
-     "'peek' is a 'shared view fn', which takes its receiver as a 'shared Config'; 'cfg' is an 'atomic shared Config': declare it 'shared Config'",
+     "'peek' is a 'shared view fn', which takes its receiver as a 'shared Config'; 'cfg' is an 'atomic Config': declare it 'shared Config'",
      R"pkn(class Config {
   path: Str;
   shared view fn peek() -> int { return 1; }
 }
 fn main() -> int {
-  let cfg: atomic shared = Config("p");
+  let cfg: atomic = Config("p");
   return cfg.peek();
 }
 )pkn"},
@@ -1060,12 +1073,12 @@ fn main() -> int {
 )pkn"},
     {"binding qualifier",
      By::Sema, "error",
-     "'p' binds part of a 'shared Obj': its type is 'shared Node', not 'atomic shared Node'",
+     "'p' binds part of a 'shared Obj': its type is 'shared Node', not 'atomic Node'",
      R"pkn(class Node { key: int; }
 fn main() -> int {
   let s: shared Obj = Node(1);
   match s {
-    p: atomic shared Node { }
+    p: atomic Node { }
     _ { }
   }
   return 0;
@@ -1073,12 +1086,12 @@ fn main() -> int {
 )pkn"},
     {"binding a conditional of two forms",
      By::Sema, "error",
-     "'n' binds part of a conditional whose branches have two forms, 'shared mutable Base' and 'atomic shared Base': a binding holds one",
+     "'n' binds part of a conditional whose branches have two forms, 'shared mutable Base' and 'atomic Base': a binding holds one",
      R"pkn(class Base { v: int; }
 class Node extn Base { w: int; }
 fn main() -> int {
   let sm: shared mutable Base = Node(1, 2);
-  let fz: atomic shared Base = Node(3, 4);
+  let fz: atomic Base = Node(3, 4);
   c = True;
   match (if c then sm else fz) { n: Node { } _ { } }
   return 0;
@@ -1413,17 +1426,17 @@ fn main() -> int {
   return 0;
 }
 )pkn"},
-    {"making a value `atomic shared` or `mutex` (a `shared` field, a nested one, an `Obj`, through a type argument)",
+    {"making a value `atomic` or `mutex` (a `shared` field, a nested one, an `Obj`, through a type argument)",
      By::Sema, "error",
-     "cannot make 'Settings(...)' (a 'Settings') 'atomic shared': field 'cache' is 'shared Cache': a 'shared' reference is aliased on its own thread",
+     "cannot make 'Settings(...)' (a 'Settings') 'atomic': field 'cache' is 'shared Cache': a 'shared' reference is aliased on its own thread",
      R"pkn(class Cache { hits: int; }
 class Settings { name: Str; cache: shared Cache; }
 fn main() -> int {
-  let k: atomic shared = Settings("k", Cache(2));
+  let k: atomic = Settings("k", Cache(2));
   return 0;
 }
 )pkn"},
-    {"making a value `atomic shared` or `mutex` (a `shared` field, a nested one, an `Obj`, through a type argument)",
+    {"making a value `atomic` or `mutex` (a `shared` field, a nested one, an `Obj`, through a type argument)",
      By::Sema, "error",
      "cannot make 'Settings(...)' (a 'Settings') 'mutex': field 'cache' is 'shared Cache': a 'shared' reference is aliased on its own thread",
      R"pkn(class Cache { hits: int; }
@@ -1433,28 +1446,28 @@ fn main() -> int {
   return 0;
 }
 )pkn"},
-    {"making a value `atomic shared` or `mutex` (a `shared` field, a nested one, an `Obj`, through a type argument)",
+    {"making a value `atomic` or `mutex` (a `shared` field, a nested one, an `Obj`, through a type argument)",
      By::Sema, "error",
-     "cannot make 'Outer(...)' (an 'Outer') 'atomic shared': field 's.cache' is 'shared Cache': a 'shared' reference is aliased on its own thread",
+     "cannot make 'Outer(...)' (an 'Outer') 'atomic': field 's.cache' is 'shared Cache': a 'shared' reference is aliased on its own thread",
      R"pkn(class Cache { hits: int; }
 class Settings { name: Str; cache: shared Cache; }
 class Outer { s: Settings; }
 fn main() -> int {
-  let k: atomic shared = Outer(Settings("k", Cache(2)));
+  let k: atomic = Outer(Settings("k", Cache(2)));
   return 0;
 }
 )pkn"},
-    {"making a value `atomic shared` or `mutex` (a `shared` field, a nested one, an `Obj`, through a type argument)",
+    {"making a value `atomic` or `mutex` (a `shared` field, a nested one, an `Obj`, through a type argument)",
      By::Sema, "error",
-     "cannot make 'o' (an 'Obj') 'atomic shared': it is an 'Obj', which may be any class",
+     "cannot make 'o' (an 'Obj') 'atomic': it is an 'Obj', which may be any class",
      R"pkn(class Cache { hits: int; }
 fn main() -> int {
   let o: Obj = Cache(2);
-  let k: atomic shared Obj = move o;
+  let k: atomic Obj = move o;
   return 0;
 }
 )pkn"},
-    {"making a value `atomic shared` or `mutex` (a `shared` field, a nested one, an `Obj`, through a type argument)",
+    {"making a value `atomic` or `mutex` (a `shared` field, a nested one, an `Obj`, through a type argument)",
      By::Sema, "error",
      "cannot make 'x' (a 'Job') 'mutex': field 'cache' is 'shared Cache': a 'shared' reference is aliased on its own thread",
      R"pkn(class Cache { hits: int; }
@@ -2074,7 +2087,7 @@ fn main() -> int {
      "cannot assign to 'cfg' in a 'parallel for' body: a variable of the enclosing function is not changed by an iteration (a number changes by a reduction, an 'atomic' variable by its operations)",
      R"pkn(class Config { lo: int; }
 fn main() -> int {
-  cfg: atomic shared Config = Config(0);
+  cfg: atomic Config = Config(0);
   parallel for i in 0..4 {
     cfg = Config(i);
   }
@@ -2097,7 +2110,7 @@ fn main() -> int {
      "'cfg' is moved in a 'parallel for' body: what the enclosing function holds changes only by a reduction of a variable, or at the loop's variable in an array",
      R"pkn(class Config { lo: int; }
 fn main() -> int {
-  cfg: atomic shared Config = Config(0);
+  cfg: atomic Config = Config(0);
   parallel for i in 0..4 {
     let mine = move cfg;
   }
@@ -2109,7 +2122,7 @@ fn main() -> int {
      "'cfg' is bound 'inout' in a 'parallel for' body: what the enclosing function holds changes only by a reduction of a variable, or at the loop's variable in an array",
      R"pkn(class Config { lo: int; }
 fn main() -> int {
-  cfg: atomic shared Config = Config(0);
+  cfg: atomic Config = Config(0);
   parallel for i in 0..4 {
     r: inout = cfg;
   }

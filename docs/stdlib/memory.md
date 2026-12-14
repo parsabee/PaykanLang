@@ -280,7 +280,7 @@ trait 'ValueType', which 'memory::Box' requires of 'T'`): it is shared by refere
 |--------|------|
 | `Box<T>(v: T)` | A box holding `v` |
 | `fn get() -> inout T` | The value's storage |
-| `view fn value() -> view T` | The value, read only: the read of any box, a plain, `view` or frozen (`atomic shared`) one |
+| `view fn value() -> view T` | The value, read only: the read of any box, a plain, `view` or frozen (`atomic`) one |
 
 `get()` returns `inout T`, the value's storage: read it (`pair.get().1`), pass it to an
 `inout` parameter, assign to one of its fields (`pt.get().x = 5` for a struct), or assign
@@ -289,10 +289,10 @@ a place to assign to (`b.get() = 5` is `left-hand side of '=' must be an identif
 access, or subscript`). `get` is not a `view fn`, so it needs a `mutable` box: a plain one is
 not read through it (`'b' is immutable (a 'Box<int>'; write 'mutable Box<int>' to change it);
 'get' is not a 'view fn'` for `let b = mem::Box(0); b.get()`), nor is a `view` of one or a
-frozen `atomic shared` one. `value()` is a `view fn`, and reads any box: a `view T`, which
+frozen `atomic` one. `value()` is a `view fn`, and reads any box: a `view T`, which
 cannot be assigned
 ([Concurrency](../language/19-concurrency.md#values-take-no-qualifier-membox) reads a plain
-box through it, and [`atomic shared`](../language/19-concurrency.md#atomic-shared-frozen-objects)
+box through it, and [`atomic`](../language/19-concurrency.md#atomic-frozen-objects)
 a frozen one).
 
 ```pkn

@@ -928,7 +928,7 @@ fn main() -> int {
   s = 0;
   parallel for i in 0..8 { s += b.at(pick(i)) + b.get(pick(i + 1)); }
   io::println(s);
-  let bx: atomic shared = mem::Box(move b);
+  let bx: atomic = mem::Box(move b);
   t = 0;
   parallel for i in 0..8 { t += bx.value().at(pick(i)); }
   io::println(t);

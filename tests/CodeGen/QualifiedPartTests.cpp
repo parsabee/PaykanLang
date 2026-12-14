@@ -178,7 +178,7 @@ TEST(QualifiedPart, ATemplatesSharedValuesCloneAsTheirCopy) {
   g.expectNoLeaks("ATemplatesSharedValuesCloneAsTheirCopy");
 }
 
-// A fresh object lent to a `view T` with T = `atomic shared Node` is
+// A fresh object lent to a `view T` with T = `atomic Node` is
 // frozen there, as one flowing into a slot of that form is, so the tasks
 // that share the clone (its copy) count it atomically; and `move n.value`
 // of a type argument's form in a template is a copy that leaves the field.
@@ -188,9 +188,9 @@ TEST(QualifiedPart, AFreshValueTakesTheBorrowsFormAtRunTime) {
     class Cell<T> { value: T; }
     fn dup<T is Cloneable>(x: view T) -> T { return x.clone(); }
     fn take<T>(c: Cell<T>) -> T { return move c.value; }
-    async fn read(n: atomic shared Node) -> int { return n.id; }
+    async fn read(n: atomic Node) -> int { return n.id; }
     fn main() -> int {
-      let f = dup<atomic shared Node>(Node(7));
+      let f = dup<atomic Node>(Node(7));
       let t = read(f);
       let u = read(f);
       s: shared mutable Node = Node(1);

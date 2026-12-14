@@ -1778,7 +1778,7 @@ TEST(Module, ACellsExportedSpellingIsReadBack) {
                                           "atomic int?[2]",
                                           "atomic int?[]",
                                           "atomic bool[3]?[2]",
-                                          "atomic shared atomic u8[2]?"};
+                                          "atomic atomic u8[2]?"};
   // As typeName names each type; a declaration's qualifier is no part of
   // it, and a task is a `Task<T>` to a reader.
   const std::vector<std::string> named = {"atomic int",
@@ -1812,11 +1812,12 @@ TEST(Module, ACellsExportedSpellingIsReadBack) {
       Sema::checkInterfaceTypes(Sema::toInterface(moduleOf(cells)));
   EXPECT_TRUE(ok) << ok.message();
 
+  // (`atomic Str`, `atomic Obj` and `atomic atomic int` are no cells: they
+  // are the frozen object and the cell under its qualifier, read as those.)
   for (const char *bad :
-       {"atomic", "atomic ", "atomic  int", "atomic Str", "atomic Obj",
-        "atomic void", "atomic Cell", "atomic int[]", "atomic int[0]",
-        "atomic int[3", "atomic int[2][3]", "atomic int[2][]", "atomic int?[0]",
-        "atomic (int, int)", "atomic atomic int", "atomic int x"}) {
+       {"atomic", "atomic ", "atomic  int", "atomic void", "atomic int[]",
+        "atomic int[0]", "atomic int[3", "atomic int[2][3]", "atomic int[2][]",
+        "atomic int?[0]", "atomic int x"}) {
     SCOPED_TRACE(bad);
     const std::string what = "parameter 1 of function 'p0' has unknown type '" +
                              std::string(bad) + "'";

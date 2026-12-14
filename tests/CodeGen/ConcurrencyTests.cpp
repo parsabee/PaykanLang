@@ -3,14 +3,14 @@
 // Codegen / E2E tests for the concurrency prototype
 // (docs/design/concurrency.md, samples/concurrency/README.md): tasks
 // (`async fn`, `await`), `parallel for`, `atomic` and `mutex` cells,
-// `atomic shared` objects, `move` and the qualifiers at run time.  Each
+// `atomic` objects, `move` and the qualifiers at run time.  Each
 // test compiles and runs a small program through the mlir backend's JIT, which
 // loads MLIR's async runtime and LLVM's OpenMP runtime when a program uses
 // them, and checks its exact output.
 //
 // Two things decide which tests check the heap:
 //
-// * An `atomic` cell, a `mutex` cell and a frozen (`atomic shared`)
+// * An `atomic` cell, a `mutex` cell and a frozen (`atomic`)
 //   object are immortal in the prototype: their counts are PAYKAN_REF_MAX
 //   and they are never freed (the samples README, "What is not").  A
 //   program that makes one leaks it by design, so those tests run without
@@ -395,7 +395,7 @@ TEST(Concurrency, BorrowsAcrossAnAwait) {
       let t = tick(2);
       return use(h.label, await t);
     }
-    fn frozen(h: atomic shared Holder) -> int {
+    fn frozen(h: atomic Holder) -> int {
       return await h.p.sum() + await h.nm.size();
     }
     fn main() -> int {
@@ -407,7 +407,7 @@ TEST(Concurrency, BorrowsAcrossAnAwait) {
       io::println(Str(w) + " " + Str(g) + " " + Str(viaView(h)) + " " +
                   Str(viaInout(p, Pair(1, 1))) + " " + Str(own));
       s: shared mutable = Holder(Pair(0, 0), Named("n", 0), "shared");
-      let f: atomic shared = Holder(Pair(5, 6), Named("xyz", 1), "f");
+      let f: atomic = Holder(Pair(5, 6), Named("xyz", 1), "f");
       io::println(Str(held(s)) + " " + Str(frozen(f)));
       return 0;
     })");
@@ -507,7 +507,7 @@ TEST(Concurrency, AsyncMethodsAndValuesInMemory) {
     fn main() -> int {
       let t = run();
       await t;
-      let h: atomic shared = C(4);
+      let h: atomic = C(4);
       let u = h.get(1);
       let v = h.get(2);
       io::println(Str(await u + await v));
@@ -761,7 +761,7 @@ TEST(Concurrency, AtomicHandlesShareACell) {
     fn bump(c: atomic int, by: int) { c += by; }
     fn read(c: atomic int) -> int { return c; }
     fn fresh(v: int) -> atomic int { return v; }
-    async fn hit(st: atomic shared Stats, n: int) -> int {
+    async fn hit(st: atomic mutable Stats, n: int) -> int {
       for i in 0..n { st.served += 1; }
       return n;
     }
@@ -776,7 +776,7 @@ TEST(Concurrency, AtomicHandlesShareACell) {
       k = fresh(3);
       k += 1;
       io::println(Str(k) + " " + Str(a));
-      let st: atomic shared Stats = Stats("s", 0);
+      let st: atomic mutable Stats = Stats("s", 0);
       let t1 = hit(st, 500);
       let t2 = hit(st, 500);
       let n = await t1 + await t2;
@@ -834,9 +834,9 @@ TEST(Concurrency, MutexCellIsReachedInLockBlocks) {
   EXPECT_EQ(r.ExitCode, 0);
 }
 
-// -- atomic shared
+// -- atomic
 
-// A unique object flowing into an `atomic shared` slot is frozen with
+// A unique object flowing into an `atomic` slot is frozen with
 // everything it holds (here a Str, an object and an array); the handle
 // copies into three tasks, which read the graph with no count, and main
 // reads it after them.  The frozen object is immortal: no heap check.
@@ -844,12 +844,12 @@ TEST(Concurrency, AtomicSharedObjectIsReadByTasks) {
   auto r = compileAndRun(R"(import ::io;
     class Limits { lo: int; hi: int; }
     class Config { name: Str; limits: Limits; weights: float[4]; }
-    async fn score(cfg: atomic shared Config, x: int) -> int {
+    async fn score(cfg: atomic Config, x: int) -> int {
       if x < cfg.limits.lo or x > cfg.limits.hi { return 0; }
       return x * cfg.name.len() + int(cfg.weights[x % 4]);
     }
     fn main() -> int {
-      let cfg: atomic shared Config =
+      let cfg: atomic Config =
           Config("demo", Limits(0, 100), [1.0, 2.0, 3.0, 4.0]);
       let a = score(cfg, 7);
       let b = score(cfg, 8);
@@ -865,7 +865,7 @@ TEST(Concurrency, AtomicSharedObjectIsReadByTasks) {
   EXPECT_EQ(r.ExitCode, 0);
 }
 
-// A unique object stored in an `atomic shared` field is frozen at the
+// A unique object stored in an `atomic` field is frozen at the
 // store, with what it holds, and one stored in a `mutex` field becomes
 // a cell there: in `__init__` and in a later assignment through a `mutable`
 // reference, as in a variable or a parameter.  Tasks read the frozen field
@@ -881,7 +881,7 @@ TEST(Concurrency, AFieldStoreFreezesOrMakesACell) {
     class Item { v: int; child: Item?; }
     class Account { balance: int; }
     class Bank {
-      catalog: atomic shared Item;
+      catalog: atomic Item;
       account: mutex Account;
       view fn deposit(n: int) -> int {
         total = 0;
@@ -895,7 +895,7 @@ TEST(Concurrency, AFieldStoreFreezesOrMakesACell) {
         self.account = Account(10);
       }
     }
-    async fn read(c: atomic shared Item) -> int {
+    async fn read(c: atomic Item) -> int {
       match c.child {
         ch: Item { return c.v + ch.v; }
         None { return c.v; }
@@ -937,7 +937,7 @@ TEST(Concurrency, AtomicSharedBoxedBufferIsReadInAParallelFor) {
       buf = mem::Buffer<float>();
       let grown = buf.grow(unsigned(1000));
       for i in 0..1000 { let e = buf.set(unsigned(i), float(i)); }
-      let xs: atomic shared mem::Box<mem::Buffer<float>> = mem::Box(move buf);
+      let xs: atomic mem::Box<mem::Buffer<float>> = mem::Box(move buf);
       s = 0.0;
       parallel for i in 0..1000 { s += xs.value().at(unsigned(i)); }
       io::println(Str(s) + " " + Str(xs.value().len()) + " "
@@ -1075,7 +1075,7 @@ TEST(Concurrency, CellsAndFrozenValuesAreFreedByTheirLastHandle) {
     class Count { n: atomic int; }
     fn bump(c: atomic int) { c += 1; }
     fn same(c: atomic int) -> atomic int { return c; }
-    async fn read(c: atomic shared Item) -> int { return c.v; }
+    async fn read(c: atomic Item) -> int { return c.v; }
     async fn add(l: mutex Item, n: int) -> int {
       for i in 0..n { lock l as a: inout { a.v += 1; } }
       return n;
@@ -1087,7 +1087,7 @@ TEST(Concurrency, CellsAndFrozenValuesAreFreedByTheirLastHandle) {
       h += 1;
       let c = Count(a);
       c.n += 1;
-      let f: atomic shared Item = Item(1, Item(2, None, "in"), "out");
+      let f: atomic Item = Item(1, Item(2, None, "in"), "out");
       let t = read(f);
       let u = read(f);
       l: mutex Item = Item(10, None, "cell");
@@ -1196,8 +1196,8 @@ TEST(Concurrency, AHoldOfAPartOfAFrozenValueKeepsItAlive) {
   auto r = compileAndRun(R"(import ::io;
     class K { v: int; }
     class C { name: Str; opt: K?; }
-    class H { cfg: atomic shared C; }
-    fn mk() -> atomic shared C { return C("a" + Str(1), K(4)); }
+    class H { cfg: atomic C; }
+    fn mk() -> atomic C { return C("a" + Str(1), K(4)); }
     fn look(n: view Str, h: shared mutable H) -> int {
       h.cfg = C("r", None);
       return n.len();
@@ -1206,7 +1206,7 @@ TEST(Concurrency, AHoldOfAPartOfAFrozenValueKeepsItAlive) {
       io::println(mk().name);
       let h: shared mutable H = H(C("o" + Str(2), None));
       io::println(Str(look(h.cfg.name, h)));
-      r: atomic shared C = C("s", K(1));
+      r: atomic C = C("s", K(1));
       match r.opt {
         k: K { r = C("t", None); io::println(Str(k.v)); }
         None { }
@@ -1342,8 +1342,8 @@ TEST(Concurrency, AVariableReturnedIntoAFrozenResultMoves) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     class C { id: int; }
-    fn f() -> atomic shared C { let c = C(1); return c; }
-    fn g(c: C) -> atomic shared C { return c; }
+    fn f() -> atomic C { let c = C(1); return c; }
+    fn g(c: C) -> atomic C { return c; }
     fn main() -> int {
       io::println(Str(f().id + g(C(2)).id));
       return 0;

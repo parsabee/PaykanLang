@@ -233,6 +233,18 @@ bool Sema::checkSharedReceiver(const ast::MethodCallExpr *call,
 
 bool Sema::checkMethodReceiver(const ast::MethodCallExpr *call,
                                const ast::MethodDecl *method) {
+  // A frozen object's cells are read, never written: a method that writes
+  // one is not called on it, `view fn` or not.  Which methods those are is
+  // known once every body is checked, so the call is kept until then
+  // (checkFrozenCellCalls).
+  if (const ast::Qualifier q = qualifierOf(call->getReceiver());
+      q.Form == ast::QualForm::Atomic && !q.Mutable)
+    if (ast::Type *ty =
+            ast::stripOptional(call->getReceiver()->getResolvedType()))
+      if (const auto *ct = ast::dyn_cast<ast::ClassType>(ty))
+        FrozenCellCalls.push_back({ct, call->getMethodName(),
+                                   placeText(call->getReceiver()), q,
+                                   call->getLocation()});
   if (method->isView())
     return true;
   // `self.m()` in a method that may change `self`: whether that changes

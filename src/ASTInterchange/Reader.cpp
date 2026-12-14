@@ -1450,7 +1450,8 @@ private:
                nullptr;
       return Ctx.make<FixedArrayType>(loc, elem, n);
     }
-    // The concurrency prototype: `atomic T`, a task's type (never written
+    // The concurrency prototype: `atomic T`, which the qualifier spells as
+    // well (and the parser writes that way), a task's type (never written
     // by a program, kept for an AST that has one), and a qualified type
     // (`shared Node`; `shared` alone where the type is inferred).
     if (e.Text == "atomic-type" || e.Text == "task-type") {
@@ -1467,7 +1468,8 @@ private:
                        "result"),
                nullptr;
       if (e.Text == "atomic-type")
-        return Ctx.make<AtomicType>(loc, inner);
+        return Ctx.make<QualifiedType>(loc, Qualifier{QualForm::Atomic, false},
+                                       inner);
       return Ctx.make<TaskType>(loc, inner);
     }
     if (e.Text == "qualified-type") {
@@ -1481,14 +1483,16 @@ private:
         qual = {QualForm::Shared, false};
       else if (*spelling == "shared mutable")
         qual = {QualForm::Shared, true};
-      else if (*spelling == "atomic shared")
-        qual = {QualForm::AtomicShared, false};
+      else if (*spelling == "atomic")
+        qual = {QualForm::Atomic, false};
+      else if (*spelling == "atomic mutable")
+        qual = {QualForm::Atomic, true};
       else if (*spelling == "mutex")
         qual = {QualForm::Mutex, true};
       else
         return fail(e, "unknown qualifier \"" + *spelling +
-                           "\" (mutable, shared, shared mutable, atomic "
-                           "shared, mutex)"),
+                           "\" (mutable, shared, shared mutable, atomic, "
+                           "atomic mutable, mutex)"),
                nullptr;
       // No level of its own, as the parser counts none (docs/grammar.md
       // section 9): the type it qualifies is never another qualified one.
@@ -1503,12 +1507,9 @@ private:
                          "result: \"" +
                              *spelling + "\" qualifies a fallible type"),
                  nullptr;
-        if (isa<QualifiedType>(inner) || isa<AtomicType>(inner))
+        if (isa<QualifiedType>(inner))
           return fail(e, "a type takes one qualifier: \"" + *spelling +
-                             "\" qualifies " +
-                             (isa<AtomicType>(inner) ? "an atomic"
-                                                     : "a qualified") +
-                             " type"),
+                             "\" qualifies a qualified type"),
                  nullptr;
       }
       if (!f.done())

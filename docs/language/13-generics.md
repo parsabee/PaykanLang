@@ -238,7 +238,7 @@ instance of a generic class is derived where it is first named. So a block bound
 'Base')`). Name the subclass's instance first.
 
 A parameter sent to another thread is reported the same way, by its missing `T is Sendable`
-([Sendable](06-traits.md#sendable)): a `T` given to a task, made `atomic shared` or `mutex`,
+([Sendable](06-traits.md#sendable)): a `T` given to a task, made `atomic` or `mutex`,
 returned from an `async fn` or handed to a template that needs `T is Sendable` (`'T' is not
 'Sendable': declare 'T is Sendable' to send it to a task`). A parameter bounded `Copyable` has
 no archetype, so what it sends is checked per instance.

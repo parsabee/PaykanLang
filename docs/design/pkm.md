@@ -360,7 +360,7 @@ instantiation keeps the template's name with canonical arguments
 A qualifier (docs/language/19-concurrency.md) is part of the type of a
 parameter, a field or a result, and a string-typed record spells it before
 the type's name, as a declaration writes it: `mutable Cell`, `shared mutable
-Node?`, `atomic shared Config` (the bare form spells none).  An importer
+Node?`, `atomic Config`, `atomic mutable Config` (the bare form spells none).  An importer
 reads it back as the declaration's qualifier (`Sema::injectModule`), so a
 call of `fn make() -> mutable Cell` writes through its result there as in the
 module.  A part of a type takes a qualifier too (#368), which the string
@@ -389,13 +389,15 @@ int?`, the only suffix a cell takes (Sema has no array and no slice of
 handles); the optional handle takes the suffixes of any type, `atomic
 int?[2]` for a template's `T?[2]`.  A qualifier before a cell is the one a
 template writes on its type argument, `mutable atomic int` for a `mutable
-T`, `atomic shared atomic int[2]` for an `atomic shared T`, and with the
-`@` of a type argument's own, `@shared atomic int[2]`.  `atomic shared`
-before a type is the qualifier of a frozen object, read first, and never a
-cell.  An importer rebuilds the cell's type from the spelling
+T`, `atomic atomic int[2]` for an `atomic T`, and with the
+`@` of a type argument's own, `@shared atomic int[2]`.  `atomic` reads as
+the cell when the name directly after it is a number type, `bool`, `char`
+or `void`, and as the qualifier of a frozen object otherwise (`atomic Str`,
+`atomic Config`), the two being one word in the source as well.  An
+importer rebuilds the cell's type from the spelling
 (`Sema::injectModule`), and a file that spells anything else after `atomic`
-(an object, `atomic Str`; a length of zero; a second length) names an
-unknown type.
+(`atomic void`; a length of zero, a missing length, a second length;
+another word after the type) names an unknown type.
 
 Parameter modes (`view`, `inout`) are appended to the string-typed records
 written today (`include/paykan/pkm/Interface.h`): `uleb n, (u8 mode, Str

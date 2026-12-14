@@ -301,18 +301,49 @@ struct Held {
 /// the name of what it holds, then the one length of a cell of an array
 /// (`atomic int`, `atomic int[4]`), behind the qualifiers a template writes
 /// before its type argument, if it has any (`mutable atomic int`, a
-/// `mutable T`; `atomic shared atomic int[2]`, an `atomic shared T`;
-/// `@shared atomic int[2]`, the argument of a `Slot<shared T>`).  `atomic
-/// shared` is a qualifier, and names no cell.  A suffix after a cell is no
-/// part of it: `atomic int?[2]` is an array, of optional handles.
+/// `mutable T`; `atomic atomic int[2]`, an `atomic T`;
+/// `@shared atomic int[2]`, the argument of a `Slot<shared T>`).  A suffix
+/// after a cell is no part of it: `atomic int?[2]` is an array, of optional
+/// handles.
 bool isCell(std::string_view type) {
+  static constexpr std::string_view kAtomic = "atomic ";
+  // `atomic` names a cell when what follows is a builtin type, what a cell
+  // holds, and the qualifier of a frozen object when it is a reference's
+  // name (sema::atExportedCell reads the two apart the same way).
+  const auto names = [](std::string_view rest) {
+    if (!rest.starts_with(kAtomic))
+      return false;
+    rest.remove_prefix(kAtomic.size());
+    const size_t end = static_cast<size_t>(
+        std::find_if_not(rest.begin(), rest.end(),
+                         [](char c) {
+                           return std::isalnum(static_cast<unsigned char>(c)) !=
+                                  0;
+                         }) -
+        rest.begin());
+    // What a cell holds (ast::builtinKindOfName, `void` aside, which no
+    // cell holds): read here by name, as this library sees no AST.
+    static constexpr std::string_view kContents[] = {
+        names::kTypeInt,      names::kTypeI8,    names::kTypeI16,
+        names::kTypeI32,      names::kTypeI64,   names::kTypeU8,
+        names::kTypeU16,      names::kTypeU32,   names::kTypeU64,
+        names::kTypeUnsigned, names::kTypeFloat, names::kTypeF16,
+        names::kTypeF32,      names::kTypeF64,   names::kTypeBool,
+        names::kTypeChar};
+    const std::string_view name = rest.substr(0, end);
+    return std::find(std::begin(kContents), std::end(kContents), name) !=
+           std::end(kContents);
+  };
   static constexpr std::string_view kQualifiers[] = {
-      "atomic shared ", "shared mutable ", "mutex ", "shared ", "mutable "};
+      "atomic mutable ", "atomic ", "shared mutable ",
+      "mutex ",          "shared ", "mutable "};
   for (bool qualified = true; qualified;) {
     qualified = false;
     // The `@` of a type argument's own qualifier.
     if (type.starts_with('@'))
       type.remove_prefix(1);
+    if (names(type))
+      break; // the cell itself, not a qualifier before it
     for (std::string_view q : kQualifiers)
       if (type.starts_with(q)) {
         type.remove_prefix(q.size());
@@ -320,8 +351,7 @@ bool isCell(std::string_view type) {
         break;
       }
   }
-  static constexpr std::string_view kAtomic = "atomic ";
-  if (!type.starts_with(kAtomic))
+  if (!names(type))
     return false;
   type.remove_prefix(kAtomic.size());
   const auto alnum = [](char c) {

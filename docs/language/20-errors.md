@@ -461,7 +461,7 @@ The rules of the spelling ([the grammar](../grammar.md#5-types) has them in full
   returned, with one error or several and when the store widens them. A `shared K ! E`
   goes only where a `shared K` would: not into a `K ! E`, and not into a `K ! E | F`
   either (`cannot store a 'shared K' in variable 'a', a 'mutable' reference: ...`). A new
-  value in a result stored as `mutex K ! E` or `atomic shared K ! E` is made a cell, or
+  value in a result stored as `mutex K ! E` or `atomic K ! E` is made a cell, or
   frozen, there. `try r` gives `r`'s value in that form.
 - **A nested result** takes parentheses: `(int ! A) ! B` is a result whose success is the
   result `int ! A`. It is never flattened into `int ! A | B`: the inner errors are a value

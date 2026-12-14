@@ -558,7 +558,7 @@ std::string Sema::reachOf(const ast::Expr *p, bool through, bool &written) {
   if (through) {
     const ast::Qualifier q = qualifierOf(p);
     if (q.Form != ast::QualForm::Unique) {
-      if (!(q.Form == ast::QualForm::AtomicShared ||
+      if (!(q.Form == ast::QualForm::Atomic ||
             (q.Form == ast::QualForm::Shared && !q.Mutable)))
         written = true;
       return std::string("through '") + q.form().spelling() + "' reference '" +

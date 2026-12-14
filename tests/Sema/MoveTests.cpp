@@ -664,7 +664,7 @@ fn main() -> int {
 }
 
 // What `move x.f` refuses: the variable is used after it (the field left,
-// the holder ended); a `shared`, frozen (`atomic shared`) or `weak` field
+// the holder ended); a `shared`, frozen (`atomic`) or `weak` field
 // is not a unique part of the variable (anywhere on the chain), and a field
 // of `self`, of a `view` or `inout` parameter, of a captured (`shared`) or
 // `weak` variable, or of a temporary is not a field of an owned variable, with
@@ -682,7 +682,7 @@ class Inner {
 class Holder {
   job: Job;
   other: shared Job;
-  fixed: atomic shared Job;
+  fixed: atomic Job;
   back: weak Job?;
   n: int;
   inner: Inner;
@@ -741,8 +741,8 @@ fn main() -> int {
                     "after the move"),
         std::string(":32:16: error: cannot move 'b.other': it is 'shared "
                     "Job', not a unique part of 'b'"),
-        std::string(":34:16: error: cannot move 'c.fixed': it is 'atomic "
-                    "shared Job', not a unique part of 'c'"),
+        std::string(":34:16: error: cannot move 'c.fixed': it is 'atomic"
+                    " Job', not a unique part of 'c'"),
         std::string(":36:17: error: cannot move 'd.back': it is a 'weak' "
                     "field, which owns nothing"),
         std::string(":40:16: error: cannot move 'f.inner.other': it is "

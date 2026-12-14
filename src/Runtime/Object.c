@@ -129,13 +129,13 @@ void Paykan_freeze(PaykanObject *obj) {
   if (!obj || obj->strong >= PAYKAN_REF_ATOMIC)
     return;
   if (obj->strong != 1 || obj->weak != 0)
-    Paykan_runtime_panic("a value made 'atomic shared' is still borrowed");
+    Paykan_runtime_panic("a value made 'atomic' is still borrowed");
   PaykanWalk *w = &g_walk;
   w->mode = kWalkFreeze;
   w->failed = 0;
   Paykan_vcall_walk(obj);
   if (!walk_drain(w))
-    Paykan_runtime_panic("a value made 'atomic shared' is still borrowed");
+    Paykan_runtime_panic("a value made 'atomic' is still borrowed");
   obj->strong = PAYKAN_REF_ATOMIC + 1;
 }
 

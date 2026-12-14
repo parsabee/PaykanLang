@@ -40,6 +40,6 @@ fn main() -> int {
   let k: mutable int = 1;               // error: `mutable` applies to objects; `let` fixes a value
   let v: mutable Pair = Pair(Node(5, "p"), 1);   // error: a struct is a value too
   let f: shared int = 2;                // error: `shared` qualifies a reference
-  let p: atomic shared Pair = Pair(Node(6, "q"), 1);   // error: a struct is a value: box it
+  let p: atomic Pair = Pair(Node(6, "q"), 1);   // error: a struct is a value: box it
   return 0;
 }

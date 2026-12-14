@@ -1762,7 +1762,7 @@ private:
   ast::Type *madeResultType(ast::Expr *e);
   /// Make the value of the result of type @p ty at @p addr, which owns it,
   /// what @p form says, through optionals and nested results: a cell
-  /// (`mutex`) or a frozen object (`atomic shared`).  A None or an error
+  /// (`mutex`) or a frozen object (`atomic`).  A None or an error
   /// stays as it is.
   void emitResultMade(const Val &addr, ast::Type *ty, ast::QualForm form);
   /// The expression whose result makesResult is making now.

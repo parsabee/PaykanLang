@@ -526,7 +526,13 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
     // resolveQualifiedAnnotation: the inner type, then what the qualifier
     // qualifies, as checkQualifierApplies and checkPartQualifier say.
     ast::Type *inner = qt->getInnerType();
-    if (!checkBoundArgument(inner, params, loc, context, kind, flags))
+    // A fixed array under `atomic` is the cell's contents, wherever the
+    // cell is (resolveQualifiedAnnotation).
+    TypeFlags innerFlags = flags;
+    if (qt->getQualifier().Form == ast::QualForm::Atomic &&
+        ast::isa<ast::FixedArrayType>(inner))
+      innerFlags.Fixed = true;
+    if (!checkBoundArgument(inner, params, loc, context, kind, innerFlags))
       return false;
     const ast::Qualifier q = qt->getQualifier();
     switch (boundShape(inner)) {
@@ -541,8 +547,10 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
       // A parameter's own form joins it: into the one written, or into no
       // form at all (joinQualifiers), but for `mutable`, which a `shared
       // mutable` argument's takes.  One no part of this kind takes is wrong
-      // whatever the argument is (`Conv<mutex A>`).
-      if (q.Form != ast::QualForm::Unique)
+      // whatever the argument is (`Conv<mutex A>`).  `atomic A` is not one
+      // of those: over a number it is the cell, which every part holds, and
+      // over a reference the frozen object, which each use is judged on.
+      if (q.Form != ast::QualForm::Unique && q.Form != ast::QualForm::Atomic)
         return checkPartQualifier(q, kind, loc);
       return true;
     case BoundShape::Value:

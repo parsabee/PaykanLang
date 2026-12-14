@@ -707,7 +707,7 @@ TEST(Scaling, TheSendCheckWalksAChainOfSubclassesOnce) {
   for (int k = 1; k < 40; ++k)
     classes += numbered("class C# extn ", k) + numbered("C#;\n", k - 1);
   for (const std::string use :
-       {"fn share(b: C0) -> atomic shared C0 { return move b; }\n"
+       {"fn share(b: C0) -> atomic C0 { return move b; }\n"
         "fn main() -> int {\n  let a = share(C0(1));\n  return 0;\n}\n",
         "fn need<T is Sendable>(x: T) -> int { return 1; }\n"
         "fn main() -> int { return need(C0(1)) - 1; }\n"}) {
@@ -760,7 +760,7 @@ TEST(Scaling, TheSendCheckWalksAClassReachedByManyPathsOnce) {
   for (int k = n - 1; k >= 0; --k)
     src += numbered("class K# { ", k) + numbered("a: K#; ", k + 1) +
            numbered("b: K#; }\n", k + 1);
-  src += "fn share(k: K0) -> atomic shared K0 { return move k; }\n"
+  src += "fn share(k: K0) -> atomic K0 { return move k; }\n"
          "fn main() -> int { return 0; }\n";
   const std::string path = dir.write("paths.pkn", src);
   Timed t = timed(std::string(kPaykan) + " --check-only " + path + " 2>&1");
@@ -779,7 +779,7 @@ TEST(Scaling, TheCrossedClassCheckWalksEachClassOnce) {
   for (int k = 1; k < 200; ++k)
     src += numbered("class C# extn ", k) + numbered("C# { ", k - 1) +
            numbered("g#: ", k) + numbered("C#?; }\n", k - 1);
-  src += "fn share(b: C0) -> atomic shared C0 { return move b; }\n"
+  src += "fn share(b: C0) -> atomic C0 { return move b; }\n"
          "fn main() -> int { return 0; }\n";
   const std::string path = dir.write("crossed.pkn", src);
   Timed t = timed(std::string(kPaykan) + " --check-only " + path + " 2>&1");

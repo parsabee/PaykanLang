@@ -163,7 +163,7 @@ async fn run(f: F) -> int {
   return a + b + g;
 }
 fn main() -> int {
-  let h: atomic shared = C(4);
+  let h: atomic = C(4);
   let u = h.get();
   parallel for i in 0..2 { let x = h.get(); }
   return await u;
@@ -229,7 +229,7 @@ fn main() -> int {
   let a = True and await t == 1;
   let u = f();
   let b = if True then await u else 2;
-  let h: atomic shared = C(1);
+  let h: atomic = C(1);
   c: mutable = C(2);
   let v = (if True then h else c).get();
   return 0;
@@ -290,14 +290,14 @@ fn main() -> int {
 TEST(Concurrency, AsyncRequirements) {
   auto r = semaCheck(R"(class Node { v: int; }
 trait AGen<T> { async fn agen() -> T; }
-trait Maker { async view fn make() -> atomic shared Node; }
+trait Maker { async view fn make() -> atomic Node; }
 trait Count { async view fn count() -> int; }
-class B { h: atomic shared Node; }
-impl AGen<atomic shared Node> for B {
-  async fn agen() -> atomic shared Node { return self.h; }
+class B { h: atomic Node; }
+impl AGen<atomic Node> for B {
+  async fn agen() -> atomic Node { return self.h; }
 }
 impl Maker for B {
-  async view fn make() -> atomic shared Node { return Node(1); }
+  async view fn make() -> atomic Node { return Node(1); }
 }
 impl Count for B {
   view fn count() -> int { return 1; }
@@ -633,7 +633,7 @@ fn viaView(h: view Holder) -> int { return await h.p.sum(); }
 fn viaInout(p: inout Pair, q: view Pair, n: view Named) -> int {
   return await p.bump() + await p.sum() + await q.sum() + await n.size();
 }
-fn frozen(h: atomic shared Holder) -> int {
+fn frozen(h: atomic Holder) -> int {
   return await h.p.sum() + await h.nm.size();
 }
 fn main() -> int {
@@ -799,11 +799,11 @@ fn pick(a: view Named, b: view Named, first: bool) -> view Named {
   return if first then a else b;
 }
 fn imm(h: shared Holder) -> int { return await h.nm.size(); }
-fn frozen(f: atomic shared Holder) -> int { return await f.nm.size(); }
-fn both(f: atomic shared Holder, g: shared Holder) -> int {
+fn frozen(f: atomic Holder) -> int { return await f.nm.size(); }
+fn both(f: atomic Holder, g: shared Holder) -> int {
   return await pick(f.nm, g.nm, False).size();
 }
-fn one(f: atomic shared Holder, s: shared mutable Holder) -> int {
+fn one(f: atomic Holder, s: shared mutable Holder) -> int {
   return await pick(f.nm, s.nm, False).size();
 }
 fn main() -> int { return 0; }
@@ -1102,17 +1102,17 @@ fn main() -> int {
 
 // What crosses: a moved unique reference, a temporary (`move` before one
 // does nothing), a class whose reference field is a handle, a cell's
-// handle and the handles of an `atomic shared` object and a `mutex`
+// handle and the handles of an `atomic` object and a `mutex`
 // cell, each copied into any number of tasks, and a `Str` temporary.
 TEST(Concurrency, HandlesAndTemporariesCrossToATask) {
   auto r = semaCheck(R"(class Cache { hits: atomic int; }
-class Job { name: Str; cache: atomic shared Cache; }
+class Job { name: Str; cache: atomic mutable Cache; }
 class Node { id: int; }
 class Counts { total: int; }
 async fn consume(n: Node) -> int { return n.id; }
 async fn run(j: Job, x: int) -> int { j.cache.hits += 1; return j.name.len() + x; }
 async fn cell(c: atomic int) -> int { return c; }
-async fn frozen(n: atomic shared Node) -> int { return n.id; }
+async fn frozen(n: atomic Node) -> int { return n.id; }
 async fn guarded(c: mutex Counts) -> int { lock c as v: inout { v.total += 1; } return 1; }
 async fn opt(n: Node?) -> int { return 1; }
 async fn name(s: Str) -> int { return s.len(); }
@@ -1121,12 +1121,12 @@ fn main() -> int {
   let t1 = consume(move b);
   let t2 = consume(Node(3));
   let t3 = consume(move Node(4));
-  let shared_cache: atomic shared Cache = Cache(0);
+  let shared_cache: atomic mutable Cache = Cache(0);
   let t4 = run(Job("job", shared_cache), 3);
   let k: atomic int = 0;
   let t5 = cell(k);
   let t6 = cell(k);
-  let fr: atomic shared Node = Node(5);
+  let fr: atomic Node = Node(5);
   let t7 = frozen(fr);
   let t8 = frozen(fr);
   let lk: mutex Counts = Counts(0);
@@ -1144,7 +1144,7 @@ fn main() -> int {
   EXPECT_EQ(r.ErrorCount, 0u) << r.Diagnostics;
 }
 
-// At a conversion to `atomic shared` or `mutex`, the object is frozen
+// At a conversion to `atomic` or `mutex`, the object is frozen
 // or made a cell with everything it holds, so the send check runs on its
 // fields, named by path.  A unique value converts, moved or a temporary,
 // `mutable` or not.
@@ -1156,16 +1156,16 @@ class Fun { f: () -> int; }
 class Any { o: Obj; }
 class Node { id: int; }
 fn main() -> int {
-  let k: atomic shared Holder = Holder(Job("k", Cache(2)));
+  let k: atomic Holder = Holder(Job("k", Cache(2)));
   let l: mutex Holder = Holder(Job("l", Cache(3)));
   let m: mutex Fun = Fun(fn() => 1);
-  let a: atomic shared Any = Any(Node(0));
+  let a: atomic Any = Any(Node(0));
   let n = Node(1);
-  let f: atomic shared Node = move n;
+  let f: atomic Node = move n;
   let g: mutex Node = Node(2);
-  let h: atomic shared Node = Node(3);
+  let h: atomic Node = Node(3);
   let c: mutable Node = Node(4);
-  let v: atomic shared Node = move c;
+  let v: atomic Node = move c;
   return f.id + h.id + v.id;
 })");
   EXPECT_EQ(r.ErrorCount, 4u) << r.Diagnostics;
@@ -1173,18 +1173,17 @@ fn main() -> int {
       "field 'job.cache' is 'shared Cache': a 'shared' reference is aliased "
       "on its own thread";
   expectErrors(
-      r,
-      {(":8:3: error: cannot make 'Holder(...)' (a 'Holder') 'atomic "
-        "shared': " +
-        shared)
-           .c_str(),
-       (":9:3: error: cannot make 'Holder(...)' (a 'Holder') 'mutex': " +
-        shared)
-           .c_str(),
-       ":10:3: error: cannot make 'Fun(...)' (a 'Fun') 'mutex': field "
-       "'f' is a function value, whose captures are not known",
-       ":11:3: error: cannot make 'Any(...)' (an 'Any') 'atomic shared': field "
-       "'o' is an 'Obj', which may be any class"});
+      r, {(":8:3: error: cannot make 'Holder(...)' (a 'Holder') 'atomic"
+           "': " +
+           shared)
+              .c_str(),
+          (":9:3: error: cannot make 'Holder(...)' (a 'Holder') 'mutex': " +
+           shared)
+              .c_str(),
+          ":10:3: error: cannot make 'Fun(...)' (a 'Fun') 'mutex': field "
+          "'f' is a function value, whose captures are not known",
+          ":11:3: error: cannot make 'Any(...)' (an 'Any') 'atomic': field "
+          "'o' is an 'Obj', which may be any class"});
   expectCleanLines(r, {":12:", ":13:", ":14:", ":15:", ":16:", ":17:"});
 }
 
@@ -1251,7 +1250,7 @@ fn main() -> int {
 // -- `parallel for`
 
 // A body reads the enclosing function's values, arrays of values, `atomic`
-// variables and handles (an `atomic shared` object's fields, a `mutex`
+// variables and handles (an `atomic` object's fields, a `mutex`
 // cell under a `lock`), declares what it likes, changes an outer number by
 // a reduction (`+=`, `-=`, `*=`, under an `if`, a `match` or an inner loop
 // too), bumps an atomic, and writes an `inout` or outer array at the loop's
@@ -1278,9 +1277,9 @@ fn main() -> int {
   xs = [0.0; 100];
   ys = [0.0; 100];
   hits: atomic int = 0;
-  let cfg: atomic shared Config = Config(0, 50);
+  let cfg: atomic Config = Config(0, 50);
   let counts: mutex Counts = Counts(0);
-  let st: atomic shared Stats = Stats(0);
+  let st: atomic mutable Stats = Stats(0);
   total = 0;
   prod = 1;
   parallel for i in 0..n {
@@ -1922,7 +1921,7 @@ TEST(Concurrency, ParallelForCanCallAllOfMath) {
     EXPECT_FALSE(paykan::sema::isParSafeNative(symbol)) << symbol;
 }
 
-// An `atomic` variable of the enclosing function (an `atomic shared`
+// An `atomic` variable of the enclosing function (an `atomic`
 // object's field too) changed by a statement of the body itself changes on
 // every iteration, which bounces its cache line between cores: a warning,
 // not an error, and none for a change under an `if`, a `match` or an inner
@@ -1931,7 +1930,7 @@ TEST(Concurrency, AnAtomicChangedEveryIterationWarns) {
   auto r = semaCheck(R"(class Stats { served: atomic int; }
 fn main() -> int {
   hits: atomic int = 0;
-  let st: atomic shared Stats = Stats(0);
+  let st: atomic mutable Stats = Stats(0);
   parallel for i in 0..100 {
     hits += 1;
     st.served += 1;
@@ -1971,7 +1970,7 @@ fn main() -> int {
 // `self.f = p` in `__init__`) is a handle to the same cell, so a handle
 // passes to an `atomic` parameter and comes back from an `atomic` result;
 // any other value makes a new cell.  The `atomic` fields of an
-// `atomic shared` object still change, in a task or a parallel body.
+// `atomic mutable` object still change, in a task or a parallel body.
 TEST(Concurrency, AtomicPlaces) {
   auto r = semaCheck(
       R"(class Stats { name: Str; served: atomic int; bytes: atomic float; done: atomic bool; }
@@ -1981,7 +1980,7 @@ impl Stats {
   }
 }
 class Box { n: atomic int; }
-async fn record(st: atomic shared Stats, id: int, n: int) -> int {
+async fn record(st: atomic mutable Stats, id: int, n: int) -> int {
   for i in 0..n { st.served += 1; st.bytes += 0.5; }
   return id;
 }
@@ -2010,7 +2009,7 @@ fn main() -> int {
   k2 = same(k);
   k2 -= 1;
   let shared_n: atomic int = 1;
-  let st: atomic shared Stats = Stats("s", shared_n);
+  let st: atomic mutable Stats = Stats("s", shared_n);
   let t1 = record(st, 1, 10);
   let ids = await t1;
   st.done = True;
@@ -2080,6 +2079,42 @@ fn fresh(v: int) -> atomic int { return v; })");
   expectCleanLines(r, {":9:", ":10:", ":11:", ":12:", ":13:", ":14:", ":16:"});
 }
 
+// An `atomic mutable` field's `mutable` buys its own `atomic` fields and
+// nothing else of the object it holds, whatever root it is reached through:
+// a `mutable` holder does not make the rest of the object writable, as a
+// `shared mutable` field's holder does.  Its cells are written through any
+// root, and a frozen field's are written through none.
+TEST(Concurrency, AnAtomicMutableFieldWritesItsCellsThroughAnyRoot) {
+  auto r = semaCheck(R"(class Cache {
+  hits: atomic int;
+  n: int;
+  fn setn(v: int) { self.n = v; }
+  view fn read() -> int { return self.n; }
+}
+class Job { cache: atomic mutable Cache; frozen: atomic Cache; }
+fn main() -> int {
+  let c: atomic mutable = Cache(0, 1);
+  let f: atomic = Cache(0, 1);
+  j: mutable = Job(c, f);
+  j.cache.hits += 1;
+  let seen = j.cache.read();
+  j.cache.n = 42;
+  j.cache.setn(7);
+  j.frozen.hits += 1;
+  let ro = j.frozen.read();
+  return 0;
+})");
+  EXPECT_EQ(r.ErrorCount, 3u) << r.Diagnostics;
+  const std::string cells =
+      ": error: field 'cache' is an 'atomic mutable Cache', which changes its "
+      "'atomic' fields and nothing else; ";
+  expectErrors(r, {(":14:3" + cells + "cannot assign to 'j.cache.n'").c_str(),
+                   (":15:3" + cells + "'setn' is not a 'view fn'").c_str(),
+                   ":16:3: error: 'j.frozen' is frozen (an 'atomic Cache'); "
+                   "its cell 'j.frozen.hits' is read, not written: hold it as "
+                   "an 'atomic mutable Cache' to change its cells"});
+}
+
 // What an `atomic` place refuses: a `Str` (or any reference) inside, a
 // struct field (a struct is copied whole), an assignment whose right side
 // reads the place (`x = x * 2`, through a call, a conditional, the place
@@ -2111,7 +2146,7 @@ fn main() -> int {
   hits = b.n;
   return 0;
 })");
-  EXPECT_EQ(r.ErrorCount, 14u) << r.Diagnostics;
+  EXPECT_EQ(r.ErrorCount, 13u) << r.Diagnostics;
   const std::string separately =
       "' is 'atomic': this operator reads and writes it separately; its "
       "atomic operations are '+=', '-=', 'exchange' and 'compareExchange'";
@@ -2130,10 +2165,6 @@ fn main() -> int {
                 (":6:3" + hitsReads).c_str(),
                 (":7:3: error: 'hits" + separately).c_str(),
                 (":8:3: error: 'hits" + separately).c_str(),
-                ":9:3: error: 'atomic' holds a number, a 'bool', a 'char' or a "
-                "fixed array of them, "
-                "not 'Str': an object crosses threads as 'atomic shared "
-                "Str' (frozen) or 'mutex Str'",
                 (":11:3" + bnReads).c_str(), (":12:3" + bnReads).c_str(),
                 (":13:3" + bnReads).c_str(), (":14:3" + hitsReads).c_str(),
                 (":15:3" + hitsReads).c_str(), (":16:3" + hitsReads).c_str(),
@@ -2143,7 +2174,7 @@ fn main() -> int {
                 ":19:3: error: cannot add a 'float' to 'hits', an 'atomic "
                 "int'"});
   // NOLINTEND(bugprone-suspicious-missing-comma)
-  expectCleanLines(r, {":20:", ":21:", ":22:"});
+  expectCleanLines(r, {":9:", ":20:", ":21:", ":22:"});
 }
 
 // `exchange` and `compareExchange` are the only methods of an atomic place:
@@ -2897,13 +2928,13 @@ fn main() -> int { return 0; }
 TEST(Concurrency, AwaitKeepsTheFormOfTheResult) {
   auto r = semaCheck(R"(class R { v: int; }
 async fn cell(x: mutex R) -> mutex R { return x; }
-async fn frozen(x: atomic shared R) -> atomic shared R { return x; }
+async fn frozen(x: atomic R) -> atomic R { return x; }
 fn main() -> int {
   let c: mutex R = R(1);
   let t = cell(c);
   let r = await t;
   let bad = r.v;
-  let f: atomic shared R = R(2);
+  let f: atomic R = R(2);
   let u = frozen(f);
   w: mutable R = await u;
   lock r as v: view { }
@@ -2911,8 +2942,8 @@ fn main() -> int {
 }
 )");
   expectErrors(r, {":8:13: error: 'r' is a 'mutex R'",
-                   "an 'atomic shared' reference is stored only as 'atomic "
-                   "shared'"});
+                   "an 'atomic' reference is stored only as 'atomic"
+                   "'"});
   expectCleanLines(r, {":12:"});
 }
 
@@ -2920,7 +2951,7 @@ TEST(Concurrency, ADerivedClassThatCannotCrossKeepsItsBaseFromCrossing) {
   auto r = semaCheck(R"(class K { v: int; }
 class Base { v: int; }
 class D extn Base { w: weak K?; }
-fn f(b: Base) { let r: atomic shared Base = move b; }
+fn f(b: Base) { let r: atomic Base = move b; }
 fn main() -> int { return 0; }
 )");
   expectErrors(r, {"(of class 'D', derived from 'Base')"});
@@ -2947,13 +2978,13 @@ TEST(Concurrency, TheFirstDeclaredDerivedClassThatCannotCrossIsNamed) {
     why.append(n).append("', derived from ");
     auto sent =
         semaCheck("class In { v: int; }\nclass Base { n: int; }\n" + classes +
-                  "fn share(b: Base) -> atomic shared Base { return "
+                  "fn share(b: Base) -> atomic Base { return "
                   "move b; }\n"
                   "fn main() -> int {\n  let x = share(Base(1));\n"
                   "  return 0;\n}\n");
     EXPECT_NE(sent.Diagnostics.find(
-                  ":7:43: error: cannot make 'b' (a 'Base') 'atomic shared': " +
-                  why + "'Base')"),
+                  ":7:36: error: cannot make 'b' (a 'Base') 'atomic': " + why +
+                  "'Base')"),
               std::string::npos)
         << sent.Diagnostics;
     auto bound =
@@ -2972,7 +3003,7 @@ TEST(Concurrency, TheFirstDeclaredDerivedClassThatCannotCrossIsNamed) {
       derived.replace(at, 9, "extn Mid");
     auto imported = semaCheckBeside(
         {{"lib.pkn", "class Base { n: int; }\n"
-                     "fn share(b: Base) -> atomic shared Base { return move "
+                     "fn share(b: Base) -> atomic Base { return move "
                      "b; }\n"}},
         "import lib;\nclass In { v: int; }\nclass Mid extn lib::Base;\n" +
             derived + "fn main() -> int { return 0; }\n");
@@ -2992,16 +3023,16 @@ TEST(Concurrency, ADerivedClassIsNamedOfTheClassSent) {
 class C0 { n: int; }
 class C1 extn C0 { m: int; }
 class C2 extn C1 { a: shared In; }
-fn share(b: C0) -> atomic shared C0 { return move b; }
+fn share(b: C0) -> atomic C0 { return move b; }
 class Base { s: shared In; }
 class D extn Base { d: shared In; }
-fn send(b: Base) -> atomic shared Base { return move b; }
+fn send(b: Base) -> atomic Base { return move b; }
 fn main() -> int { return 0; }
 )");
-  expectErrors(r, {":5:39: error: cannot make 'b' (a 'C0') 'atomic shared': "
+  expectErrors(r, {":5:32: error: cannot make 'b' (a 'C0') 'atomic': "
                    "field 'a' is 'shared In': a 'shared' reference is aliased "
                    "on its own thread (of class 'C2', derived from 'C0')\n",
-                   ":8:42: error: cannot make 'b' (a 'Base') 'atomic shared': "
+                   ":8:35: error: cannot make 'b' (a 'Base') 'atomic': "
                    "field 's' is 'shared In': a 'shared' reference is aliased "
                    "on its own thread\n"});
 }
@@ -3014,16 +3045,16 @@ TEST(Concurrency, AClassOnTheWayIsNotWalkedAgainAsADerivedClass) {
   auto r = semaCheck(R"(class In { v: int; }
 class A;
 class B extn A { a: A?; s: shared In; }
-fn share(b: B) -> atomic shared B { return move b; }
+fn share(b: B) -> atomic B { return move b; }
 class P;
 class Q extn P { r: Q?; s: shared In; }
-fn send(p: P) -> atomic shared P { return move p; }
+fn send(p: P) -> atomic P { return move p; }
 fn main() -> int { return 0; }
 )");
-  expectErrors(r, {":4:37: error: cannot make 'b' (a 'B') 'atomic shared': "
+  expectErrors(r, {":4:30: error: cannot make 'b' (a 'B') 'atomic': "
                    "field 's' is 'shared In': a 'shared' reference is aliased "
                    "on its own thread\n",
-                   ":7:36: error: cannot make 'p' (a 'P') 'atomic shared': "
+                   ":7:29: error: cannot make 'p' (a 'P') 'atomic': "
                    "field 's' is 'shared In': a 'shared' reference is aliased "
                    "on its own thread (of class 'Q', derived from 'P')\n"});
 }
@@ -3037,11 +3068,11 @@ class Base { n: int; }
 class Zed extn Mid { a: shared In; }
 class Beta extn Base { b: shared In; }
 class Mid extn Base { m: shared In; }
-fn share(b: Base) -> atomic shared Base { return move b; }
+fn share(b: Base) -> atomic Base { return move b; }
 fn main() -> int { return 0; }
 )");
-  expectErrors(later, {":6:43: error: cannot make 'b' (a 'Base') 'atomic "
-                       "shared': field 'a' is 'shared In': a 'shared' "
+  expectErrors(later, {":6:36: error: cannot make 'b' (a 'Base') 'atomic"
+                       "': field 'a' is 'shared In': a 'shared' "
                        "reference is aliased on its own thread (of class "
                        "'Zed', derived from 'Base')\n"});
   auto instance = semaCheck(R"(class In { v: int; }
@@ -3049,11 +3080,11 @@ class Base { n: int; }
 class Holder<T> extn Base { t: T; }
 fn make() -> int { let h = Holder<shared In>(1, In(2)); return 0; }
 class Zed extn Base { a: shared In; }
-fn share(b: Base) -> atomic shared Base { return move b; }
+fn share(b: Base) -> atomic Base { return move b; }
 fn main() -> int { return make(); }
 )");
   expectErrors(instance,
-               {":6:43: error: cannot make 'b' (a 'Base') 'atomic shared': "
+               {":6:36: error: cannot make 'b' (a 'Base') 'atomic': "
                 "field 't' is 'shared In': a 'shared' reference is aliased on "
                 "its own thread (of class 'Holder<shared In>', derived from "
                 "'Base')\n"});
@@ -3062,10 +3093,10 @@ fn main() -> int { return make(); }
                    "class Zed extn Base { a: shared In; }\n"
                    "class Beta extn Base { b: shared In; }\n"}},
       "import lib;\n"
-      "fn share(b: lib::Base) -> atomic shared lib::Base { return move b; }\n"
+      "fn share(b: lib::Base) -> atomic lib::Base { return move b; }\n"
       "fn main() -> int { return 0; }\n");
   EXPECT_NE(imported.Diagnostics.find(
-                ":2:53: error: cannot make 'b' (a 'Base') 'atomic shared': "
+                ":2:46: error: cannot make 'b' (a 'Base') 'atomic': "
                 "field 'a' is 'shared In': a 'shared' reference is aliased on "
                 "its own thread (of class 'Zed', derived from 'Base')"),
             std::string::npos)
@@ -3251,7 +3282,7 @@ TEST(Concurrency, ADerivedClassThatCannotCrossIsFoundOnceAllInstancesExist) {
   auto r = semaCheck(R"(class In { v: int; }
 class Base { n: int; }
 class D<T> extn Base { c: T; }
-fn share(b: Base) -> atomic shared Base { return move b; }
+fn share(b: Base) -> atomic Base { return move b; }
 fn main() -> int {
   s: shared In = In(1);
   let f = share(D<shared In>(1, s));
@@ -3277,9 +3308,9 @@ class B3 extn B2;
 class D1<T> extn B1 { c: T; }
 class D3<T> extn B3 { c: T; }
 class D2<T> extn B2 { c: T; }
-fn share1(b: B1) -> atomic shared B1 { return move b; }
-fn share2(b: B2) -> atomic shared B2 { return move b; }
-fn share3(b: B3) -> atomic shared B3 { return move b; }
+fn share1(b: B1) -> atomic B1 { return move b; }
+fn share2(b: B2) -> atomic B2 { return move b; }
+fn share3(b: B3) -> atomic B3 { return move b; }
 fn main() -> int {
   s: shared In = In(1);
   let f = share1(D1<shared In>(1, s));
@@ -3652,8 +3683,8 @@ async fn quiet(n: int) -> int { return n + 1; }
 async fn relay(n: int) -> int { return await quiet(n); }
 async fn main() -> int {
   counts: mutex Counts = Counts(0);
-  let j: atomic shared = Job(counts, 1);
-  let b: atomic shared Base = Base(1);
+  let j: atomic = Job(counts, 1);
+  let b: atomic Base = Base(1);
   t = quiet(0);
   n = await t;
   lock counts as c: inout {

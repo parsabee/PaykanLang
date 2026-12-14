@@ -1215,13 +1215,25 @@ ast::Type *Sema::resolveQualifiedAnnotation(ast::QualifiedType *qt,
                    " T'); only a variable declaration infers it");
     return nullptr;
   }
-  FixedArrayAllowed = flags.Fixed;
+  // A fixed array under `atomic` is the cell's contents, held in the object.
+  FixedArrayAllowed =
+      flags.Fixed || (written.Form == ast::QualForm::Atomic &&
+                      ast::isa<ast::FixedArrayType>(qt->getInnerType()));
   InferredLengthAllowed = flags.Inferred;
   SliceAllowed = flags.Slice;
   NoArrayHolder = flags.NoArray;
   ast::Type *inner = resolveType(qt->getInnerType(), loc, context);
   if (!inner)
     return nullptr;
+  // `atomic int`, `atomic bool`, `atomic f32[4]`: over a value, `atomic` is
+  // a cell, which no qualifier slot holds (`atomic mutable` over one is
+  // reported by checkQualifierApplies below).  Over a reference it is the
+  // object form: every thread holds it, its count is atomic, and nothing is
+  // written through it but its cells, and those only when it is `mutable`.
+  if (written.Form == ast::QualForm::Atomic && !written.Mutable &&
+      !ast::isRefType(inner) && isAtomicContents(inner) &&
+      typeSlot().isUnique())
+    return Ctx.getAtomicType(inner);
   // `shared Node[4]` is four shared references: `shared` and `shared mutable`
   // bind to the primary type (docs/design/concurrency.md, "Syntax"), so
   // on an array of references they qualify its elements.
@@ -1256,19 +1268,18 @@ ast::Type *Sema::resolveQualifiedAnnotation(ast::QualifiedType *qt,
     }
     const bool unwritable =
         written == ast::Qualifier{ast::QualForm::Unique, true};
-    error(loc,
-          std::string("'") + written.spelling() +
-              "' cannot qualify the type argument '" +
-              qualifiedName(held, inner) + "': " +
-              (unwritable ? std::string(held.Form == ast::QualForm::AtomicShared
-                                            ? "an '"
-                                            : "a '") +
-                                held.spelling() +
-                                "' reference is never written through"
-                          : std::string("a type takes one qualifier, "
-                                        "and '") +
-                                written.spelling() + "' and '" +
-                                held.spelling() + "' are two"));
+    error(loc, std::string("'") + written.spelling() +
+                   "' cannot qualify the type argument '" +
+                   qualifiedName(held, inner) + "': " +
+                   (unwritable ? std::string(held.Form == ast::QualForm::Atomic
+                                                 ? "an '"
+                                                 : "a '") +
+                                     held.spelling() +
+                                     "' reference is never written through"
+                               : std::string("a type takes one qualifier, "
+                                             "and '") +
+                                     written.spelling() + "' and '" +
+                                     held.spelling() + "' are two"));
     return nullptr;
   }
   if (!qt->isCanonical() && !(q == held))
@@ -1289,7 +1300,18 @@ ast::Type *Sema::resolveQualifiedAnnotation(ast::QualifiedType *qt,
   return inner;
 }
 
+bool Sema::isAtomicContents(ast::Type *ty) {
+  ast::Type *element = ty;
+  if (auto *ft = ast::dyn_cast<ast::FixedArrayType>(ty))
+    element = ft->getElementType();
+  const auto *bt = ast::dyn_cast<ast::BuiltinType>(element);
+  return bt && bt->getTypeKind() != ast::BuiltinType::Void;
+}
+
 // `atomic T`: T is a number, a `bool`, a `char` or a fixed array of them.
+// (A written `atomic T` is a QualifiedType, which resolves to this where T
+// is a value; an AtomicType annotation comes from a module's interface, a
+// template's copy or the AST format.)
 ast::Type *Sema::resolveAtomicAnnotation(ast::AtomicType *at,
                                          ast::SourceLocation loc,
                                          const TypeContext &context,
@@ -1299,11 +1321,7 @@ ast::Type *Sema::resolveAtomicAnnotation(ast::AtomicType *at,
   ast::Type *inner = resolveType(at->getInnerType(), loc, context);
   if (!inner)
     return nullptr;
-  ast::Type *element = inner;
-  if (auto *ft = ast::dyn_cast<ast::FixedArrayType>(inner))
-    element = ft->getElementType();
-  auto *bt = ast::dyn_cast<ast::BuiltinType>(element);
-  if (!bt || bt->getTypeKind() == ast::BuiltinType::Void) {
+  if (!isAtomicContents(inner)) {
     error(loc, notAtomicContentsError(typeName(inner), ast::isRefType(inner)));
     return nullptr;
   }
@@ -1317,9 +1335,11 @@ std::string Sema::notAtomicContentsError(const std::string &type, bool object) {
   msg += "'";
   if (object) {
     // An object crosses threads frozen or behind a lock.
-    msg += ": an object crosses threads as 'atomic shared ";
+    msg += ": an object crosses threads as 'atomic ";
     msg += type;
-    msg += "' (frozen) or 'mutex ";
+    msg += "' (frozen, its cells changed by 'atomic mutable ";
+    msg += type;
+    msg += "') or 'mutex ";
     msg += type;
     msg += "'";
   }
@@ -1936,7 +1956,7 @@ bool Sema::bindArmName(ast::MatchArm *arm, const ast::Expr *subject,
   }
   // A conditional is held in its true branch's form (qualifierOf), which
   // each branch must have, a `None` aside: a frozen object is never bound
-  // `shared mutable`, a `shared mutable` one never `atomic shared`.  A new
+  // `shared mutable`, a `shared mutable` one never `atomic`.  A new
   // object may become `shared` (only a whole conditional is made a cell or
   // frozen); storage of a unique one never does.
   if (ast::isRefType(bindTy) && ast::isa<ast::TernaryExpr>(subject)) {
@@ -4001,7 +4021,7 @@ ast::Type *Sema::ExprChecker::checkMethodCall(ast::MethodCallExpr *node) {
       return nullptr;
 
   // `x.clone()` in a template's code of a reference whose form a type
-  // argument gave, `shared`, `atomic shared` or `mutex` (#368: a `T` with
+  // argument gave, `shared`, `atomic` or `mutex` (#368: a `T` with
   // T = `shared Node`, an element of a `T[]`): T is Copyable, and a
   // Copyable type's clone is its copy, the same object.  A form the
   // template or the program writes (`s: shared Node`) is cloned by its
@@ -6069,6 +6089,10 @@ bool Sema::visitTranslationUnit(ast::TranslationUnit *node) {
   // And a function that can only call itself is known: the calls each body
   // always makes are over every instantiation too.
   if (ok && !hasErrors() && !checkEndlessRecursion(node))
+    ok = false;
+  // And which methods write a cell of their own object, so a call of one on
+  // a frozen object can be reported.
+  if (ok && !hasErrors() && !checkFrozenCellCalls())
     ok = false;
 
   // The suggestions need every body checked, and are noise next to errors.
