@@ -939,6 +939,26 @@ samples/concurrency/README.md.
 
 ### Fixed
 
+- A lambda written after a `move` of a variable could still capture it, and the program
+  compiled: with a `shared` reference it then read through the null reference the move left
+  and died of SIGSEGV. A capture is a use of the variable where the lambda is written, so it
+  is checked against the moves of that body, as they stand there: the error is the one a
+  read in the lambda's place gets, for a move before it, a move on one path of an `if` or a
+  `match`, a Copyable value, and in the right operand of a comparison whose left operand
+  moves the variable (checked in the order the operands run). A capture made before the move
+  still holds its own copy, a lambda parameter named like the variable is no capture, what
+  the lambda's body moves stays its own, and a capture that cannot be made at all keeps its
+  own error. A call through a function value after a `move` of it was not checked either,
+  though `g = f;` in that place was refused: the call reads the variable, so it is now
+  checked as every other read is (nothing went wrong at run time, since a function value is
+  copied) (#420).
+- Two uses after a move in one comparison printed as one error where the frontend gives the
+  nodes of a line one location, which docs/plugins/ast-format.md allows: the uses the
+  comparison's operands are checked for, in the order they run, were told apart by their
+  location alone. They are told apart by their node and their variable now, so a node typed
+  twice is still one error (an argument a generic call types again) while two nodes that
+  share a location are one error each (#420).
+
 - A compiler built with AddressSanitizer on macOS failed `paykan build` now and then with
   `linking failed (cc exited with 137)`, and the sanitizer test suites with it, on whichever
   program it hit. The compiler started `cc` with `fork` and `execvp`, and the fork handlers

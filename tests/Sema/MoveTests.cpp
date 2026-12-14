@@ -897,3 +897,124 @@ fn main() -> int {
 )");
   EXPECT_TRUE(ok.Ok) << ok.Diagnostics;
 }
+
+// A capture is a use of the variable where the lambda is written, so a
+// lambda written after a move of it captures nothing: the error is the one
+// a read in its place gets, for a move before it, a move on one path of an
+// `if`, a Copyable value, and in the right operand of a comparison the left
+// one moves in (typed first, checked in the order they run).  The capture
+// is recorded in the body the lambda is written in, not in the lambda's
+// own, whose moves are its own.
+TEST(Move, ALambdaCapturesNothingMovedWhereItIsWritten) {
+  auto r = semaCheck(R"(class Job {
+  n: int;
+}
+struct P {
+  n: int;
+}
+fn keep(j: shared Job) -> int { return j.n; }
+fn takeP(p: P) -> int { return p.n; }
+fn apply(f: () -> int) -> int { return f(); }
+fn tupN(n: int) -> (int, int) { return (n, 1); }
+fn main() -> int {
+  s: shared Job = Job(7);
+  n = keep(move s);
+  f = fn() -> int { return s.n; };
+  s1: shared Job = Job(7);
+  c = 1 > 0;
+  if c { keep(move s1); }
+  f1 = fn() -> int { return s1.n; };
+  p = P(1);
+  n2 = takeP(move p);
+  m2 = apply(fn() -> int { return p.n; });
+  s3: shared Job = Job(7);
+  x3 = (keep(move s3), 1) == tupN(apply(fn() -> int { return s3.n; }));
+  s4: shared Job = Job(7);
+  y4 = keep(move s4) + apply(fn() -> int { return s4.n; });
+  return n + n2 + m2 + y4;
+}
+)");
+  EXPECT_EQ(r.ErrorCount, 5u) << r.Diagnostics;
+  expectErrors(
+      r, {":14:28: error: 's' was moved at 13:12; it cannot be used after the "
+          "move",
+          ":18:29: error: 's1' may have been moved (by the 'if' at 17:3, at "
+          "17:15); it cannot be used after a move",
+          ":21:35: error: 'p' was moved at 20:14; it cannot be used after the "
+          "move",
+          ":23:62: error: 's3' was moved at 23:14; it cannot be used after the "
+          "move",
+          ":25:51: error: 's4' was moved at 25:13; it cannot be used after the "
+          "move"});
+
+  // A capture made before the move, a parameter named like the moved
+  // variable (no capture), and what the lambda's own body moves.
+  auto fine = semaCheck(R"(class Job {
+  n: int;
+}
+fn keep(j: shared Job) -> int { return j.n; }
+fn main() -> int {
+  s: shared Job = Job(7);
+  f = fn() -> int { return s.n; };
+  n = keep(move s);
+  t: shared Job = Job(3);
+  m = keep(move t);
+  g = fn(t: int) -> int { return t + 1; };
+  h = fn() -> int { u: shared Job = Job(5); return keep(move u); };
+  return n + f() + m + g(1) + h();
+}
+)");
+  EXPECT_TRUE(fine.Ok) << fine.Diagnostics;
+
+  // A capture that cannot be made at all keeps its own error, moved or not.
+  auto unique = semaCheck(R"(class Job {
+  n: int;
+}
+fn eat(j: Job) -> int { return j.n; }
+fn main() -> int {
+  a = Job(1);
+  n = eat(move a);
+  f = fn() -> int { return a.n; };
+  return n + f();
+}
+)");
+  expectErrors(unique,
+               {":8:28: error: cannot capture 'a' (a unique 'Job'): a function "
+                "captures by copy"});
+  EXPECT_EQ(unique.Diagnostics.find("was moved"), std::string::npos)
+      << unique.Diagnostics;
+}
+
+// A call through a function value reads the variable, so it is checked
+// after a move of it as every other read is, in a plain statement and in
+// the right operand of a comparison. A function value is copied, so the
+// call would run; the variable is spent all the same.
+TEST(Move, ACallThroughAFunctionValueIsCheckedAfterItsMove) {
+  auto r = semaCheck(R"(fn takeF(f: () -> int) -> int { return f(); }
+fn tupN(n: int) -> (int, int) { return (n, 1); }
+fn main() -> int {
+  k = 5;
+  f = fn() -> int { return k; };
+  x = takeF(move f);
+  g = fn() -> int { return 1; };
+  z = (takeF(move g), 1) == tupN(g());
+  return x + f();
+}
+)");
+  EXPECT_EQ(r.ErrorCount, 2u) << r.Diagnostics;
+  expectErrors(
+      r, {":8:34: error: 'g' was moved at 8:14; it cannot be used after the "
+          "move",
+          ":9:14: error: 'f' was moved at 6:13; it cannot be used after the "
+          "move"});
+
+  // A call of one that was not moved, a call before the move, and a call of
+  // the parameter inside the function that took it.
+  auto fine = semaCheck(R"(fn takeF(f: () -> int) -> int { return f(); }
+fn main() -> int {
+  k = fn() -> int { return 2; };
+  return k() + takeF(move k);
+}
+)");
+  EXPECT_TRUE(fine.Ok) << fine.Diagnostics;
+}

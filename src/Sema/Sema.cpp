@@ -2516,7 +2516,7 @@ ast::Type *Sema::ExprChecker::visitIdentifier(ast::Identifier *node) {
   // The concurrency prototype: not after a `move`, only values and handles
   // in a `parallel for` body, and an `atomic` variable's read is its
   // value unless its handle is wanted.
-  if (ty && !S.checkNotMoved(node->getName(), node->getLocation()))
+  if (ty && !S.checkNotMoved(node->getName(), node->getLocation(), node))
     return nullptr;
   if (ty && !S.ParallelStack.empty() &&
       !S.checkParallelRead(node, node->getName(), ty, node->getLocation()))
@@ -3571,6 +3571,11 @@ Sema::ExprChecker::checkCallBeforeArgs(ast::CallExpr *node, ast::Type *expected,
     S.checkNotBorrowed(name, node->getLocation());
     varTy = S.checkIdentLive(name, node->getLocation());
     if (!varTy)
+      return nullptr;
+    // Not after a `move` of it, as any other read of the variable is: a
+    // function value is copied, so the call runs, but the variable is
+    // spent (`takeF(move f); f();`).
+    if (!S.checkNotMoved(name, node->getLocation(), node))
       return nullptr;
     if (!S.LambdaStack.empty() &&
         !S.captureVariable(name, varTy, S.CurrentScope->findOwner(name),
