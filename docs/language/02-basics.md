@@ -1452,6 +1452,8 @@ match <expr> {
 - An optional binding (`name: Type`) introduces a local variable in that arm.
 - `_` matches anything; must be the last arm.
 - `match` is a statement, not an expression.
+- One arm alone is written after `as`, in place of the braces: `match a as d: Dog { … }`
+  runs the block for a `Dog` and passes over anything else ([One arm](08-match.md#one-arm)).
 
 ```pkn
 a: Animal = Dog();

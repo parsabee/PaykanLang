@@ -204,7 +204,9 @@ True
   unwrapped with an arm naming the type: `d: Direction { ... }`. Such an optional holds its
   value in place, at most 64 bytes of it ([Optional Enums, Tuples and
   Structs](#optional-enums-tuples-and-structs)).
-- There is no `?.`, `??` or `if let` shorthand in this release; `match` is the way to unwrap.
+- There is no `?.` or `??` shorthand in this release; `match` is the way to unwrap. Where
+  `None` is nothing to do, the one-arm form is the whole statement: `match s as str: view
+  Str { … }` ([One arm](08-match.md#one-arm)).
 - The standard library says "nothing" with optionals too: a file read returns a result
   whose `value` is a `Str?`, `None` at the end of the file. [Input and
   output](../stdlib/io.md) shows how to `match` on those.

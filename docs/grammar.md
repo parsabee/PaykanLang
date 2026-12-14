@@ -663,7 +663,7 @@ lockStmt  ::= "lock" expression "as" IDENT ":" ( "view" | "inout" ) block
 destructureTargets ::= destructureTarget ( "," destructureTarget )+
 destructureTarget  ::= IDENT | IDENT ":" typeAnnotation | "_"
 
-matchStmt ::= "match" expression "{" matchArm+ "}"
+matchStmt ::= "match" expression ( "{" matchArm+ "}" | "as" matchArm )
 matchArm  ::= "!"? typeArm                     -- "!": an error arm
             | IDENT ":" "_" block                -- binds what the arms above leave
             | literal block
@@ -674,6 +674,15 @@ typeArm   ::= typeAnnotation block
 literal   ::= INT | FLOAT | BOOL | CHAR | stringLiteral | NONE
 stringLiteral ::= STRING+                  -- adjacent pieces, joined (§1)
 ```
+
+- A `match` of **one arm** writes it after `as`, in place of the braces
+  (`match s as str: view Str { }`, [One
+  arm](language/08-match.md#one-arm)): the arm is any `matchArm`, read as
+  it is read in the braces, and the statement is a `MatchStmt` of that one
+  arm, no different from the braced form with one.  Without the `as` a
+  `{` is expected: `match s str: Str { }` is `expected '{' after the match
+  subject, or 'as' for one arm`.  Whether one arm is enough for the
+  subject is Sema's (a result's every case must be taken).
 
 - `!` before a type arm marks an **error arm** (`! e: NotFound { }`), which
   takes an error of a result, never its value ([Matching a

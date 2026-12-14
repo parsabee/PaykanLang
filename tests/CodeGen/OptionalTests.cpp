@@ -982,3 +982,41 @@ fn main() -> int {
   EXPECT_EQ(r.StdOut, "9 -1\nt8\n9 -2\n");
   g.expectNoLeaks("ValueOf64BytesInPlaceAndBiggerBoxed");
 }
+
+// `match s as p: inout P { }`: one arm, written after `as`.  It runs the
+// block for what it names and passes over the rest, an `inout` binding
+// written back to the subject as in the braces, and an object the arm does
+// not take is released as the match leaves it.
+TEST(Optional, OneArmAfterAs) {
+  LeakGuard g;
+  auto r = compileAndRun(R"pkn(import ::io;
+    struct P { x: int; s: Str; }
+    class Base { v: int; }
+    class Node extn Base { w: int; }
+    enum Step { Done(v: int), Waiting }
+    fn mk(v: int) -> Base { if v > 0 { return Node(v, v * 2); } return Base(v); }
+    fn main() -> int {
+      po: P? = P(2, "z");
+      match po as p: inout P { p.x = 9; p.s = "w"; }
+      match po as p: view P { io::println(p); }
+      none: P? = None;
+      match none as p: view P { io::println("not printed"); }
+
+      match mk(3) as n: view Node { io::println("node " + Str(n.w)); }
+      match mk(-1) as n: view Node { io::println("not printed"); }
+      match mk(5) as Node { io::println("a Node"); }
+
+      st: Step = Step::Done(7);
+      match st as d: Done { io::println("done " + Str(d.v)); }
+      match st as Waiting { io::println("not printed"); }
+
+      s: Str? = "tail";
+      match s as t: view Str { io::println(t); }
+      io::println("after");
+      return 0;
+    }
+  )pkn");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "P(x: 9, s: w)\nnode 6\na Node\ndone 7\ntail\nafter\n");
+  g.expectNoLeaks("OneArmAfterAs");
+}

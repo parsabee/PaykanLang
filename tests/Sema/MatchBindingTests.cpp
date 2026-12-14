@@ -302,3 +302,73 @@ fn main() -> int {
   EXPECT_EQ(none.Diagnostics.find(":7:"), std::string::npos)
       << none.Diagnostics;
 }
+
+// ─── One arm, after `as` ───────────────────────────────────────────────────
+
+// `match s as str: view Str { }` is the `match` it is written for, of one
+// arm: the binding is its subject's form, borrows it as the mode says, is
+// in scope in the block alone, and what the subject may be besides is
+// passed over.
+TEST(MatchBinding, OneArmAfterAsIsCheckedAsTheArmItIs) {
+  auto fine = semaCheck(R"(import ::io;
+class Base { v: int; }
+class Node extn Base { w: int; }
+enum Step { Done(v: int), Waiting }
+fn main() -> int {
+  s: mutable Str? = "a";
+  match s as str: inout Str { str = str + "b"; }
+  match s as str: view Str { io::println(str); }
+  b: shared Base = Node(1, 2);
+  match b as n: shared Node { io::println(Str(n.w)); }
+  match b as Node { io::println("a Node"); }
+  st: Step = Step::Done(7);
+  match st as d: Done { io::println(Str(d.v)); }
+  match st as Waiting { io::println("waiting"); }
+  n: int? = 3;
+  match n as k: int { io::println(Str(k)); }
+  return 0;
+}
+)");
+  EXPECT_TRUE(fine.Ok) << fine.Diagnostics;
+
+  // The arm's own rules hold: a mode the subject's form does not allow, a
+  // type that cannot be what the subject is, and a binding the block ends.
+  auto bad = semaCheck(R"(import ::io;
+class Base { v: int; }
+class Node extn Base { w: int; }
+class Other { v: int; }
+fn main() -> int {
+  s: Str? = "a";
+  match s as str: inout Str { }
+  b: Base = Node(1, 2);
+  match b as o: view Other { }
+  match b as n: view Node { }
+  io::println(Str(n.w));
+  return 0;
+}
+)");
+  expectErrors(bad, {":7:9: error: 's' is immutable",
+                     ":9:14: error: type 'Other' is not a subclass of 'Base'",
+                     ":11:19: error: use of undeclared variable 'n'"});
+}
+
+// A result's every case must be taken, so one arm is not enough for one:
+// the `as` form is checked for that as the braces are.
+TEST(MatchBinding, OneArmAfterAsTakesEveryCaseOfAResult) {
+  auto r = semaCheck(R"(import ::io;
+struct Bad { code: int; }
+impl Bad { view fn message() -> Str { return "bad"; } }
+impl Raisable for Bad;
+fn parse(n: int) -> int ! Bad { if n < 0 { raise Bad(n); } return n; }
+fn main() -> int {
+  match parse(3) as v: int { io::println(Str(v)); }
+  match parse(3) as ! e: Bad { io::println(e.message()); }
+  return 0;
+}
+)");
+  expectErrors(r, {":7:3: error: the 'match' on 'int ! Bad' does not handle "
+                   "'Bad': add a '! Bad' arm, or an 'e: _' or '_' arm",
+                   ":8:3: error: the 'match' on 'int ! Bad' does not handle "
+                   "the value ('int'): add an 'int' arm, or an 'e: _' or '_' "
+                   "arm"});
+}
