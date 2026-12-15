@@ -134,7 +134,7 @@ std::vector<uint8_t> writeInterface(const Interface &iface) {
     for (const ClassRec::Method &m : methods) {
       v.uleb(strs.intern(m.Name));
       writeSig(v, strs, m.ReturnTypeName, m.ParamTypeNames);
-      v.u8(m.Flags);
+      v.u16(m.Flags);
       modes |= !m.Modes.Modes.empty();
       results |= m.Modes.Result != kModeValue;
     }
@@ -559,7 +559,7 @@ Status Reader::readDecls(Interface &out) {
     out.resize(static_cast<size_t>(n));
     for (ClassRec::Method &m : out) {
       if (!str(v, m.Name) || !str(v, m.ReturnTypeName) ||
-          !strList(v, m.ParamTypeNames) || !v.u8(m.Flags))
+          !strList(v, m.ParamTypeNames) || !v.u16(m.Flags))
         return false;
       if (m.Flags & ~kMethodKnownFlags)
         return v.fail("method '" + m.Name + "' has unknown flags " +

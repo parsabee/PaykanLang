@@ -72,27 +72,31 @@ inline constexpr uint8_t kModeValue = 0;
 inline constexpr uint8_t kModeView = 1;
 inline constexpr uint8_t kModeInout = 2;
 
-/// A method record's flags byte (ast::MethodDecl's flags).
-inline constexpr uint8_t kMethodPrivate = 1 << 0;
-inline constexpr uint8_t kMethodView = 1 << 1; ///< a `view fn`
-inline constexpr uint8_t kMethodImpl = 1 << 2; ///< an `impl` block's method
+/// A method record's flags, two bytes (ast::MethodDecl's flags).
+inline constexpr uint16_t kMethodPrivate = 1 << 0;
+inline constexpr uint16_t kMethodView = 1 << 1; ///< a `view fn`
+inline constexpr uint16_t kMethodImpl = 1 << 2; ///< an `impl` block's method
 /// A `shared fn`: its `self` is a shared reference, so only a receiver
 /// held `shared` calls it.
-inline constexpr uint8_t kMethodShared = 1 << 3;
+inline constexpr uint16_t kMethodShared = 1 << 3;
 /// A pure virtual method: a class's vtable slot with no definition (§3.5's
 /// PURE bit).  Never an `impl` method's, a struct's, an initializer's or
 /// `destroy`'s (readInterface rejects it there).
-inline constexpr uint8_t kMethodPure = 1 << 4;
+inline constexpr uint16_t kMethodPure = 1 << 4;
 /// A `parallel for` body may call it (ast::MethodDecl::ParSafe).
-inline constexpr uint8_t kMethodParSafe = 1 << 5;
+inline constexpr uint16_t kMethodParSafe = 1 << 5;
 /// An `async fn` (ast::MethodDecl::Async): its return type is the task's.
-inline constexpr uint8_t kMethodAsync = 1 << 6;
+inline constexpr uint16_t kMethodAsync = 1 << 6;
 /// A `lock` block cannot call it (ast::MethodDecl::Waits): it may wait, or
 /// runs what its module could not resolve.
-inline constexpr uint8_t kMethodWaits = 1 << 7;
-inline constexpr uint8_t kMethodKnownFlags =
+inline constexpr uint16_t kMethodWaits = 1 << 7;
+/// An `atomic fn` (ast::MethodDecl::Atomic): it writes its object's
+/// `atomic` fields and nothing else of it, so an `atomic` receiver calls it
+/// where a plain `fn`, which may write any field, is refused.
+inline constexpr uint16_t kMethodAtomic = 1 << 8;
+inline constexpr uint16_t kMethodKnownFlags =
     kMethodPrivate | kMethodView | kMethodImpl | kMethodShared | kMethodPure |
-    kMethodParSafe | kMethodAsync | kMethodWaits;
+    kMethodParSafe | kMethodAsync | kMethodWaits | kMethodAtomic;
 
 /// The modes of a signature's parameters (ast::ParamModes): one per
 /// parameter with its name, or none when every parameter is by value, and
@@ -145,7 +149,7 @@ struct ClassRec {
     std::string Name;
     std::string ReturnTypeName;
     std::vector<std::string> ParamTypeNames;
-    uint8_t Flags = 0; ///< kMethod* bits
+    uint16_t Flags = 0; ///< kMethod* bits
     ModeRecs Modes;
     bool operator==(const Method &) const = default;
   };

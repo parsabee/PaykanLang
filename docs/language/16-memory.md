@@ -499,7 +499,7 @@ another does.
 
 - **Copyable** values copy freely: numbers, `bool`, `char`, `shared T` and `shared mutable T`
   references (a copy is another owner of the same object, and is counted), `atomic`,
-  `atomic mutable` and `mutex` handles, function values (a copy shares the closure and
+  `atomic` and `mutex` handles, function values (a copy shares the closure and
   counts it; one with no captures is just a function's address), and a struct, a tuple, a
   fixed-size array, an optional or an enum made only of those
   ([Copyable](06-traits.md#copyable)).

@@ -339,6 +339,7 @@ void Parser::skipToTopLevelBoundary() {
       return;
     case Tok::KwView:
     case Tok::KwShared:
+    case Tok::KwAtomic:
       if (depth == 0 && atMethodStart())
         return;
       break;
@@ -399,6 +400,7 @@ void Parser::skipToMemberBoundary() {
       return;
     case Tok::KwView:
     case Tok::KwShared:
+    case Tok::KwAtomic:
       if (depth == 0 && atMethodStart())
         return;
       break;
@@ -583,6 +585,7 @@ TranslationUnit *Parser::parseTranslationUnit() {
       break;
     case Tok::KwShared:
     case Tok::KwView:
+    case Tok::KwAtomic:
       if (!atMethodStart()) {
         errorAtCurrent("expected 'import', 'class', 'struct', 'enum', 'trait', "
                        "'impl' or 'fn' at top level");
@@ -1635,6 +1638,10 @@ FuncDecl *Parser::parseFuncDecl(FuncKind kind) {
   const bool async = !native && accept(Tok::KwAsync);
   // `shared fn`, `shared view fn` (a method whose `self` is shared; Sema).
   const bool shared = !native && accept(Tok::KwShared);
+  // `atomic fn`: a method that writes its object's `atomic` fields and
+  // nothing else of it.  `atomic view fn` parses; that the two are never
+  // both is Sema's to say, as a free `view fn` is.
+  const bool atomicMethod = !native && accept(Tok::KwAtomic);
   bool view = !native && accept(Tok::KwView); // `view fn` (a method; see Sema)
   consume();                                  // "fn", or "native" before it
   if (native && !expect(Tok::KwFn, "after 'native'"))
@@ -1767,6 +1774,7 @@ FuncDecl *Parser::parseFuncDecl(FuncKind kind) {
                                   nullptr);
     fn->setView(view);
     fn->setShared(shared);
+    fn->setAtomicMethod(atomicMethod);
     fn->setAsync(async);
     fn->setResultMode(resultMode);
     fn->setModulePrivateInit(modulePrivateInit);
@@ -1820,6 +1828,7 @@ FuncDecl *Parser::parseFuncDecl(FuncKind kind) {
                                   nullptr, std::move(typeParams));
     fn->setView(view);
     fn->setShared(shared);
+    fn->setAtomicMethod(atomicMethod);
     fn->setAsync(async);
     fn->setResultMode(resultMode);
     fn->setModulePrivateInit(modulePrivateInit);
@@ -1891,6 +1900,7 @@ FuncDecl *Parser::parseFuncDecl(FuncKind kind) {
   fn->setInferredResult(expressionBody && !retTy);
   fn->setView(view);
   fn->setShared(shared);
+  fn->setAtomicMethod(atomicMethod);
   fn->setAsync(async);
   fn->setResultMode(resultMode);
   fn->setModulePrivateInit(modulePrivateInit);
@@ -3245,16 +3255,17 @@ Type *Parser::parseErrorSet(SourceLocation start, Type *success) {
 
 // plainAnnotation ::= qualifier? primaryType suffixes
 // qualifier      ::= "mutable" | "shared" "mutable"?
-//                  | "atomic" "mutable"?          -- or a cell of a number
+//                  | "atomic"                    -- or a cell of a number
 //                  | "mutex"
 //
 // The bare type is immutable and the cheapest form (docs/design/
 // concurrency.md); each word buys one thing at one cost: `mutable`, writes
-// through the owner; `shared`, several owners; `atomic`, an object frozen
-// for every thread, counted atomically, whose `atomic mutable` grants its
-// cells alone; `mutex`, an object written under a lock, which is mutable
-// already.  `mutex mutable` and `mutable mutex` are errors naming the
-// forms that exist.
+// through the owner; `shared`, several owners; `atomic`, an object every
+// thread holds, counted atomically, whose `atomic` fields are its cells;
+// `mutex`, an object written under a lock, which is mutable already.
+// `atomic` takes no `mutable` (its cells are what it writes), and
+// `mutex mutable` and `mutable mutex` are errors naming the forms that
+// exist.
 //
 // A qualifier covers the whole type.  In a declaration it may stand alone,
 // with the type inferred (`x: shared = e;`).  A type takes one qualifier.
@@ -3276,11 +3287,6 @@ Type *Parser::parsePlainAnnotation() {
                            " mutable': the form first, then the writes");
       return nullptr;
     }
-    if (at(Tok::KwAtomic)) {
-      error(cur().Loc, "'mutable atomic' is spelled 'atomic mutable': the "
-                       "form first, then the writes");
-      return nullptr;
-    }
     qual.Mutable = true;
   } else if (accept(Tok::KwShared)) {
     qual.Form = QualForm::Shared;
@@ -3291,12 +3297,12 @@ Type *Parser::parsePlainAnnotation() {
     qual.Form = QualForm::Mutex;
     qual.Mutable = true;
   } else if (accept(Tok::KwAtomic)) {
-    // `atomic T`: a cell holding a number, or an object every thread holds
-    // and none writes; `atomic mutable T`, one whose cells it changes.
-    // Which of the two `atomic T` is, the type decides, in Sema
-    // (resolveQualifiedAnnotation).
+    // `atomic T`: a cell holding a number, or an object every thread holds,
+    // whose ordinary fields are read and whose `atomic` fields are cells.
+    // Which of the two it is, the type decides, in Sema
+    // (resolveQualifiedAnnotation).  A trailing `mutable` is two qualifiers,
+    // reported below.
     qual.Form = QualForm::Atomic;
-    qual.Mutable = accept(Tok::KwMutable);
   } else {
     qualified = false;
   }

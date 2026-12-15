@@ -233,19 +233,11 @@ bool Sema::checkSharedReceiver(const ast::MethodCallExpr *call,
 
 bool Sema::checkMethodReceiver(const ast::MethodCallExpr *call,
                                const ast::MethodDecl *method) {
-  // A frozen object's cells are read, never written: a method that writes
-  // one is not called on it, `view fn` or not.  Which methods those are is
-  // known once every body is checked, so the call is kept until then
-  // (checkFrozenCellCalls).
-  if (const ast::Qualifier q = qualifierOf(call->getReceiver());
-      q.Form == ast::QualForm::Atomic && !q.Mutable)
-    if (ast::Type *ty =
-            ast::stripOptional(call->getReceiver()->getResolvedType()))
-      if (const auto *ct = ast::dyn_cast<ast::ClassType>(ty))
-        FrozenCellCalls.push_back({ct, call->getMethodName(),
-                                   placeText(call->getReceiver()), q,
-                                   call->getLocation()});
-  if (method->isView())
+  // An `atomic fn` writes its object's `atomic` fields and nothing else of
+  // it, as a `view fn` writes none of them: every receiver calls either, an
+  // `atomic` one (whose cells are what it writes) included.  Neither changes
+  // an ordinary field, so no other receiver check is their concern.
+  if (method->isAtomicMethod() || method->isView())
     return true;
   // `self.m()` in a method that may change `self`: whether that changes
   // `self` depends on m, which the warning works out once every body is

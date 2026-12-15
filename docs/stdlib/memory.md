@@ -292,7 +292,7 @@ not read through it (`'b' is immutable (a 'Box<int>'; write 'mutable Box<int>' t
 frozen `atomic` one. `value()` is a `view fn`, and reads any box: a `view T`, which
 cannot be assigned
 ([Concurrency](../language/19-concurrency.md#values-take-no-qualifier-membox) reads a plain
-box through it, and [`atomic`](../language/19-concurrency.md#atomic-frozen-objects)
+box through it, and [`atomic`](../language/19-concurrency.md#atomic-objects)
 a frozen one).
 
 ```pkn

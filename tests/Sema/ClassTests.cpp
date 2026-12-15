@@ -2568,8 +2568,8 @@ fn main() -> int {
         "transfer it",
         ":16:9: error: 'c' is declared with 'let'; its value cannot change, "
         "and 'write' is not a 'view fn'",
-        ":18:9: error: 'frozen' is frozen (an 'atomic Box<File>'); "
-        "'get' is not a 'view fn'",
+        ":18:9: error: 'frozen' is an 'atomic Box<File>', which changes its "
+        "'atomic' fields and nothing else; 'get' is not a 'view fn'",
         ":19:9: error: the result of 'value' is a 'view'; 'readln' is not a "
         "'view fn'",
         ":22:32: error: 'File' does not implement trait 'Copyable', which "

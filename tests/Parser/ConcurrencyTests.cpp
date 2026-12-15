@@ -669,31 +669,28 @@ TEST(Qualifiers, AMutexTakesNoMutable) {
 }
 
 // The thread-crossing object is `atomic T`: the reference crosses threads,
-// its count is atomic, and nothing writes it.  `atomic mutable T` is the one
-// whose `atomic` fields are written, and nothing else of it.  A cell is
-// written the same way (`atomic int`); which of the two a type is, Sema
-// decides (resolveQualifiedAnnotation).
-TEST(Qualifiers, AtomicIsFrozen) {
+// its count is atomic, its ordinary fields are read, and its `atomic` fields
+// are the cells it writes.  A cell is written the same way (`atomic int`);
+// which of the two a type is, Sema decides (resolveQualifiedAnnotation).
+// `atomic` takes no `mutable`: its cells are what it writes.
+TEST(Qualifiers, AtomicTakesNoMutable) {
   auto [ok, driver] = parse(R"(class Node { id: int; }
 fn f(n: atomic Node) -> atomic Node { return n; }
 fn main() -> int {
   let a: atomic Node = Node(1);
   b: atomic = a;
-  let c: atomic mutable Node = Node(2);
-  d: atomic mutable = c;
   let e: atomic int = 1;
   return 0;
 })");
   ASSERT_TRUE(ok);
-  // One QualifiedType, spelled `atomic` or `atomic mutable`, around the
-  // class (or around nothing, in a local whose type is inferred).
-  auto expectForm = [](const ast::Type *ty, bool mutble, bool inferred) {
+  // One QualifiedType, spelled `atomic`, around the class (or around
+  // nothing, in a local whose type is inferred).
+  auto expectForm = [](const ast::Type *ty, bool inferred) {
     const auto *q = ast::dyn_cast<ast::QualifiedType>(ty);
     ASSERT_NE(q, nullptr);
     EXPECT_EQ(q->getQualifier().Form, ast::QualForm::Atomic);
-    EXPECT_EQ(q->getQualifier().Mutable, mutble);
-    EXPECT_STREQ(q->getQualifier().spelling(),
-                 mutble ? "atomic mutable" : "atomic");
+    EXPECT_FALSE(q->getQualifier().Mutable);
+    EXPECT_STREQ(q->getQualifier().spelling(), "atomic");
     if (inferred)
       EXPECT_EQ(q->getInnerType(), nullptr);
     else
@@ -703,32 +700,30 @@ fn main() -> int {
   const auto &fns = driver->getRoot()->getFuncDecls();
   ASSERT_EQ(fns.size(), 2u);
   ASSERT_EQ(fns[0]->getParams().size(), 1u);
-  expectForm(fns[0]->getParams()[0].ParamType, false, false);
-  expectForm(fns[0]->getReturnType(), false, false);
+  expectForm(fns[0]->getParams()[0].ParamType, false);
+  expectForm(fns[0]->getReturnType(), false);
   const auto &stmts = fns[1]->getBody()->getStatements();
-  ASSERT_EQ(stmts.size(), 6u);
+  ASSERT_EQ(stmts.size(), 4u);
   auto localType = [&](size_t i) {
     return ast::cast<ast::VarDecl>(
                ast::cast<ast::DeclStmt>(stmts[i])->getDecl())
         ->getType();
   };
-  expectForm(localType(0), false, false);
-  expectForm(localType(1), false, true);
-  expectForm(localType(2), true, false);
-  expectForm(localType(3), true, true);
-  expectForm(localType(4), false, false);
+  expectForm(localType(0), false);
+  expectForm(localType(1), true);
+  expectForm(localType(2), false);
 
-  // `mutable` goes after the form, never before it, and `mutex` is mutable
-  // already, so it joins neither word.
+  // `atomic` writes its own cells, so `mutable` joins it on neither side,
+  // over an object or over a cell: each is a second qualifier.
   const char *const cases[][2] = {
       {"x: mutable atomic Node = a;",
-       "'mutable atomic' is spelled 'atomic mutable': the form first, then "
-       "the writes"},
+       "a type takes one qualifier: 'mutable atomic' is two"},
       {"x: mutable atomic int = 1;",
-       "'mutable atomic' is spelled 'atomic mutable': the form first, then "
-       "the writes"},
-      {"x: atomic mutable mutable Node = a;",
-       "a type takes one qualifier: 'atomic mutable mutable' is two"},
+       "a type takes one qualifier: 'mutable atomic' is two"},
+      {"x: atomic mutable Node = a;",
+       "a type takes one qualifier: 'atomic mutable' is two"},
+      {"x: atomic mutable int = 1;",
+       "a type takes one qualifier: 'atomic mutable' is two"},
   };
   for (const auto &c : cases)
     expectRejected(inMain(c[0]), c[1]);
@@ -736,8 +731,12 @@ fn main() -> int {
        {"fn f(x: mutable atomic Node) { }", "fn f() -> mutable atomic Node { }",
         "class C { n: mutable atomic Node; }"})
     expectRejected(atTopLevel(decl),
-                   "'mutable atomic' is spelled 'atomic mutable': the form "
-                   "first, then the writes");
+                   "a type takes one qualifier: 'mutable atomic' is two");
+  for (const char *decl :
+       {"fn f(x: atomic mutable Node) { }", "fn f() -> atomic mutable Node { }",
+        "class C { n: atomic mutable Node; }"})
+    expectRejected(atTopLevel(decl),
+                   "a type takes one qualifier: 'atomic mutable' is two");
 }
 
 // -- The keywords

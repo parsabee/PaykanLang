@@ -1266,6 +1266,11 @@ private:
     const SExpr *shared = f.optionalList("shared");
     if (shared && !shared->Items.empty())
       return fail(*shared, "(shared) takes no fields"), nullptr;
+    // An `atomic fn` ends with `(atomic)`, as a `shared fn` does; where one
+    // may be, and that it is never a `view fn`, is Sema's to say.
+    const SExpr *atomicFn = f.optionalList("atomic");
+    if (atomicFn && !atomicFn->Items.empty())
+      return fail(*atomicFn, "(atomic) takes no fields"), nullptr;
     // A free function, an `impl` block's method and a `static fn` are
     // generic, as the grammar has it (#353): a class body's method, a
     // constructor, a deinitializer and an `impl ... for` block's method are
@@ -1307,6 +1312,7 @@ private:
     fn->setStatic(isStatic);
     fn->setAsync(async != nullptr);
     fn->setShared(shared != nullptr);
+    fn->setAtomicMethod(atomicFn != nullptr);
     fn->setResultMode(resultMode);
     fn->setModulePrivateInit(modulePrivateInit);
     fn->setTypeParamBounds(std::move(bounds));
@@ -1485,14 +1491,12 @@ private:
         qual = {QualForm::Shared, true};
       else if (*spelling == "atomic")
         qual = {QualForm::Atomic, false};
-      else if (*spelling == "atomic mutable")
-        qual = {QualForm::Atomic, true};
       else if (*spelling == "mutex")
         qual = {QualForm::Mutex, true};
       else
         return fail(e, "unknown qualifier \"" + *spelling +
                            "\" (mutable, shared, shared mutable, atomic, "
-                           "atomic mutable, mutex)"),
+                           "mutex)"),
                nullptr;
       // No level of its own, as the parser counts none (docs/grammar.md
       // section 9): the type it qualifies is never another qualified one.

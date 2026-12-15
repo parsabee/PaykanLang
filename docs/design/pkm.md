@@ -13,7 +13,7 @@ Status: **partly implemented.** What `paykan` ships today:
   of §3.2, but `DECLS` holds only `ENUM`, `CLASS`, `IMPL`, `FUNC` and
   `STRUCT` records whose types are type-name strings
   (`include/paykan/pkm/Interface.h`), `TYPES` and `INST` are empty, and no
-  record carries `Vis`, `MFlags` or `Attrs` (a method's flags byte is the
+  record carries `Vis`, `MFlags` or `Attrs` (a method's flags, two bytes, are the
   prototype's own, §3.2, its pure virtual bit `PURE`'s);
 - the module system of §8 in a prototype form: `paykan_modules`
   (`include/paykan/modules/ModuleResolver.h`) resolves an import to its
@@ -360,7 +360,7 @@ instantiation keeps the template's name with canonical arguments
 A qualifier (docs/language/19-concurrency.md) is part of the type of a
 parameter, a field or a result, and a string-typed record spells it before
 the type's name, as a declaration writes it: `mutable Cell`, `shared mutable
-Node?`, `atomic Config`, `atomic mutable Config` (the bare form spells none).  An importer
+Node?`, `atomic Config` (the bare form spells none).  An importer
 reads it back as the declaration's qualifier (`Sema::injectModule`), so a
 call of `fn make() -> mutable Cell` writes through its result there as in the
 module.  A part of a type takes a qualifier too (#368), which the string
@@ -429,15 +429,20 @@ itself and bit 1 for a `final class`, from which an importer derives no class
 (docs/language/05-classes.md, "Final classes").  Each field of a `CLASS`
 record carries a flags byte after its type name (bit 0: a `weak` field,
 docs/design/weak-references.md); a `STRUCT` record's fields have none.  A
-method of a `CLASS` or `STRUCT` record carries one after its signature,
-`ast::MethodDecl`'s flags (`kMethod*` in `include/paykan/pkm/Interface.h`:
+method of a `CLASS` or `STRUCT` record carries two after its signature,
+little-endian, `ast::MethodDecl`'s flags (`kMethod*` in
+`include/paykan/pkm/Interface.h`:
 bit 0 `Private`, which nothing sets (a member's privacy is its name's,
 docs/design/visibility.md), bit 1 a `view fn`, bit 2 an `impl` block's
 method, bit 3 a `shared fn` (its `self` is shared, so only a receiver held
 `shared` calls it, docs/language/05-classes.md), bit 4 a pure virtual
 method, docs/language/05-classes.md, the value §3.5 gives `PURE`, bit 5
 par-safe, bit 6 an `async fn`, bit 7 one that waits, as a `FUNC` record's
-bit 3); every bit has a meaning, and a reader rejects the pure bit on a struct's method, an `impl` block's,
+bit 3, bit 8 an `atomic fn`, which writes its object's `atomic` fields and
+nothing else of it, so an `atomic` receiver calls it where a plain `fn` is
+refused, docs/language/19-concurrency.md); every bit of the first byte
+and bit 8 have a meaning, the rest of the second none, and a reader rejects
+the pure bit on a struct's method, an `impl` block's,
 an initializer (`__init__`, `___init__`) or `destroy`, and the shared bit on
 a struct's method, an initializer or `destroy`.  A `CLASS` record lists the complete vtable, so
 an importer works out from the pure bits which classes are abstract; that

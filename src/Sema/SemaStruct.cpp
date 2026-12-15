@@ -938,6 +938,15 @@ bool Sema::visitStructDecl(ast::StructDecl *node) {
       ok = false;
       continue;
     }
+    // Nor is it ever frozen, so it has no form to hold its cells open: a
+    // struct's cells are written through the place the struct is in.
+    if (method->isAtomicMethod()) {
+      error(method->getLocation(),
+            "a struct's method cannot be an 'atomic fn': its 'self' is the "
+            "receiver's storage, a value, which is never frozen");
+      ok = false;
+      continue;
+    }
     std::optional<TypeParamScope> params;
     implTypeParamScope(params, method);
 

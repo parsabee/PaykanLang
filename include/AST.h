@@ -207,21 +207,22 @@ public:
 /// How a reference is held and shared (the concurrency prototype): unique
 /// (unwritten, immutable), `mutable` (written through its owner), `shared`
 /// (aliases on one thread, immutable; `shared mutable`, written through any),
-/// `atomic` (counted atomically, read by every thread and frozen;
-/// `atomic mutable`, whose `atomic` fields alone are written) or `mutex`
-/// (a cell written in `lock` blocks, mutable always).  The bare type
-/// is the cheapest form; every word buys one thing at one cost.  A qualifier
-/// belongs to a place (a variable, parameter, field or result): the type it
-/// qualifies stays the plain type.
+/// `atomic` (counted atomically, read by every thread, its ordinary fields
+/// immutable and its `atomic` fields cells) or `mutex` (a cell written in
+/// `lock` blocks, mutable always).  The bare type is the cheapest form;
+/// every word buys one thing at one cost.  A qualifier belongs to a place
+/// (a variable, parameter, field or result): the type it qualifies stays
+/// the plain type.
 enum class QualForm : uint8_t { Unique, Shared, Atomic, Mutex };
 
 /// The form of a reference (docs/design/concurrency.md): the bare type is
 /// unique and immutable, the cheapest form; `mutable` adds writes through the
 /// owner, `shared` several owners (`shared mutable`, writes through any of
-/// them), `atomic` an object every thread holds, counted atomically and
-/// frozen (`atomic mutable`, whose `atomic` fields are cells it may change),
-/// `mutex` an object written under a lock (its Mutable is always true).  A
-/// value takes none: `let` decides its storage.
+/// them), `atomic` an object every thread holds, counted atomically, whose
+/// ordinary fields are read and whose `atomic` fields are cells, `mutex` an
+/// object written under a lock (its Mutable is always true).  A value takes
+/// none: `let` decides its storage.  `atomic` takes no `mutable`: its cells
+/// are what it writes.
 struct Qualifier {
   QualForm Form = QualForm::Unique;
   bool Mutable = false; // `mutable T`, `shared mutable T`, `mutex T`
@@ -234,33 +235,30 @@ struct Qualifier {
 
   /// The bare type: unique, immutable.
   bool isUnique() const { return Form == QualForm::Unique && !Mutable; }
-  /// Read-only through this reference: every form without `mutable`.
-  /// Nothing is written through a reference of this form: a bare `T` or
-  /// `shared T`, and an `atomic` one of either kind, whose `mutable` grants
-  /// its `atomic` fields alone (each written by an atomic operation of its
-  /// own, checkAtomicMemberAssign), never its other fields.
-  bool isConst() const { return !Mutable || Form == QualForm::Atomic; }
+  /// Read-only through this reference: every form without `mutable`, which
+  /// `atomic` never takes.  No ordinary field is written through a reference
+  /// of this form -- a bare `T`, a `shared T` or an `atomic T` -- though an
+  /// `atomic T`'s own `atomic` fields are cells, each written by an atomic
+  /// operation of its own (checkAtomicMemberAssign).
+  bool isConst() const { return !Mutable; }
   bool operator==(const Qualifier &o) const {
     return Form == o.Form && Mutable == o.Mutable;
   }
   /// The form alone, without Sema's mark.
   Qualifier form() const { return {Form, Mutable}; }
-  /// The spelling: "", "mutable", "shared", "shared mutable", "atomic",
-  /// "atomic mutable" or "mutex".
+  /// The spelling: "", "mutable", "shared", "shared mutable", "atomic" or
+  /// "mutex".
   const char *spelling() const;
   /// A small number naming the form, for the keys that intern the types a
   /// qualified part belongs to (ASTContext).
   uint8_t code() const {
     return static_cast<uint8_t>(static_cast<uint8_t>(Form) << 1 | Mutable);
   }
-  /// `shared`, `shared mutable`, `atomic` or `atomic mutable`: a reference
-  /// that several owners hold, so its copy is another owner (Copyable).
+  /// `shared`, `shared mutable` or `atomic`: a reference that several owners
+  /// hold, so its copy is another owner (Copyable).
   bool isSharedForm() const {
     return Form == QualForm::Shared || Form == QualForm::Atomic;
   }
-  /// `atomic T`: every thread holds it and none writes it, its `atomic`
-  /// fields included (`atomic mutable T` may change those cells).
-  bool isFrozen() const { return Form == QualForm::Atomic && !Mutable; }
 };
 
 /// The codes of @p quals (Qualifier::code), for interning keys.
@@ -606,6 +604,11 @@ private:
   bool Static = false; // `static fn`: an `impl` block's function, no `self`
   bool Async = false;  // `async fn`: a task (docs/design/concurrency.md)
   bool Shared = false; // `shared fn`: a method whose `self` is shared
+  // `atomic fn`: a method that writes its object's `atomic` fields and
+  // nothing else of it, so an `atomic` receiver may call it where a plain
+  // `fn`, which may write any field, is refused (docs/language/
+  // 19-concurrency.md).
+  bool AtomicMethod = false;
   // Written `___init__` (Names.h): the initializer, private to its module.
   bool ModulePrivateInit = false;
   bool InferredResult = false; // `fn double(x: int) => x * 2;`
@@ -672,6 +675,9 @@ public:
   /// (docs/language/05-classes.md, "Methods that hand on self").
   bool isShared() const { return Shared; }
   void setShared(bool shared) { Shared = shared; }
+  /// `atomic fn`: writes its object's `atomic` fields and nothing else of it.
+  bool isAtomicMethod() const { return AtomicMethod; }
+  void setAtomicMethod(bool v) { AtomicMethod = v; }
 
   /// Declared `static fn` in an `impl` block: called as `Type::name()`.
   bool isStatic() const { return Static; }
@@ -1644,7 +1650,10 @@ const char *strParseMethod(BuiltinType::Kind kind);
 // Method declaration (name + signature + flags)
 class MethodDecl : public Decl {
 public:
-  enum Flags : uint8_t {
+  // A method's facts an importer reads, who has not its body.  Nine of
+  // them, so the set is two bytes wide, as the `.pkm` interface writes it
+  // (docs/design/pkm.md §3.5).
+  enum Flags : uint16_t {
     None = 0,
     Private = 1 << 0,
     View = 1 << 1,   // `view fn`: does not change `self`
@@ -1662,13 +1671,18 @@ public:
     // A `lock` block cannot call it: it may wait, or runs what the compiler
     // cannot resolve (Sema::checkParSafety), as its module's importers read.
     Waits = 1 << 7,
+    // `atomic fn`: writes its object's `atomic` fields and nothing else of
+    // it, so an `atomic` receiver may call it where a plain `fn`, which may
+    // write any field, may not.  Read by its module's importers, who have
+    // not its body.
+    Atomic = 1 << 8,
   };
 
 private:
   const std::string *Name; // points into ASTContext::StringPool (stable)
   Type *ReturnType;
   std::vector<Type *> ParamTypes;
-  uint8_t MethodFlags;
+  uint16_t MethodFlags;
   ParamModes Modes;               // `n: inout int`
   bool ModulePrivateInit = false; // the type's `___init__` (Names.h)
   // An instance's method whose result is a result its template wrote as a
@@ -1686,7 +1700,7 @@ private:
 
 public:
   MethodDecl(SourceLocation loc, const std::string &internedName, Type *retTy,
-             std::vector<Type *> params, uint8_t flags = None)
+             std::vector<Type *> params, uint16_t flags = None)
       : Decl(NK_MethodDecl, loc), Name(&internedName), ReturnType(retTy),
         ParamTypes(std::move(params)), MethodFlags(flags) {}
 
@@ -1728,6 +1742,10 @@ public:
   bool isParSafe() const { return MethodFlags & ParSafe; }
   bool isAsync() const { return MethodFlags & Async; }
   bool waits() const { return MethodFlags & Waits; }
+  /// `atomic fn`: writes its object's `atomic` fields and nothing else of
+  /// it, so an `atomic` receiver may call it where a plain `fn` may not
+  /// (Sema::checkMethodReceiver).
+  bool isAtomicMethod() const { return MethodFlags & Atomic; }
   void setParSafe(bool v) {
     MethodFlags = v ? MethodFlags | ParSafe : MethodFlags & ~ParSafe;
   }

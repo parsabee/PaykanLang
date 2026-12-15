@@ -43,7 +43,7 @@ namespace sema {
 ///
 ///   type  := qual? base suffix*
 ///   qual  := 'mutable ' | 'shared ' | 'shared mutable ' | 'atomic '
-///          | 'atomic mutable ' | 'mutex '     -- a part's form (#368)
+///          | 'mutex '                         -- a part's form (#368)
 ///   base  := '(' type (', ' type)+ ')'        -- tuple (arity >= 2)
 ///          | 'atomic ' name ('[' INT ']')?    -- a cell, or one of an array
 ///          | name                             -- builtin / class / enum
@@ -117,7 +117,6 @@ static ast::Qualifier readExportedQualifier(const std::string &text,
     ast::Qualifier Q;
   };
   static const Spelled kQualifiers[] = {
-      {"atomic mutable ", {ast::QualForm::Atomic, true}},
       {"atomic ", {ast::QualForm::Atomic, false}},
       {"shared mutable ", {ast::QualForm::Shared, true}},
       {"mutex ", {ast::QualForm::Mutex, true}},
@@ -636,15 +635,16 @@ Sema::ModuleInfo Sema::exportModuleInfo(ast::TranslationUnit *tu,
     for (size_t i = 0; i < m->getParamTypes().size(); ++i)
       mi.ParamTypeNames.push_back(
           exportedTypeName(m->getParamQual(i), m->getParamTypes()[i]));
-    mi.Flags =
-        static_cast<uint8_t>((m->isPrivate() ? ast::MethodDecl::Private : 0) |
-                             (m->isView() ? ast::MethodDecl::View : 0) |
-                             (m->isImpl() ? ast::MethodDecl::Impl : 0) |
-                             (m->isShared() ? ast::MethodDecl::Shared : 0) |
-                             (m->isPure() ? ast::MethodDecl::Pure : 0) |
-                             (m->isParSafe() ? ast::MethodDecl::ParSafe : 0) |
-                             (m->isAsync() ? ast::MethodDecl::Async : 0) |
-                             (m->waits() ? ast::MethodDecl::Waits : 0));
+    mi.Flags = static_cast<uint16_t>(
+        (m->isPrivate() ? ast::MethodDecl::Private : 0) |
+        (m->isAtomicMethod() ? ast::MethodDecl::Atomic : 0) |
+        (m->isView() ? ast::MethodDecl::View : 0) |
+        (m->isImpl() ? ast::MethodDecl::Impl : 0) |
+        (m->isShared() ? ast::MethodDecl::Shared : 0) |
+        (m->isPure() ? ast::MethodDecl::Pure : 0) |
+        (m->isParSafe() ? ast::MethodDecl::ParSafe : 0) |
+        (m->isAsync() ? ast::MethodDecl::Async : 0) |
+        (m->waits() ? ast::MethodDecl::Waits : 0));
     mi.Modes = m->getParamModes();
     return mi;
   };
@@ -826,10 +826,11 @@ Sema::ModuleInfo Sema::exportModuleInfo(ast::TranslationUnit *tu,
       mi.ReturnTypeName = spell(fn->getReturnType());
       for (const auto &p : fn->getParams())
         mi.ParamTypeNames.push_back(spell(p.ParamType));
-      mi.Flags =
-          static_cast<uint8_t>((fn->isView() ? ast::MethodDecl::View : 0) |
-                               (fn->isShared() ? ast::MethodDecl::Shared : 0) |
-                               (fn->isAsync() ? ast::MethodDecl::Async : 0));
+      mi.Flags = static_cast<uint16_t>(
+          (fn->isView() ? ast::MethodDecl::View : 0) |
+          (fn->isAtomicMethod() ? ast::MethodDecl::Atomic : 0) |
+          (fn->isShared() ? ast::MethodDecl::Shared : 0) |
+          (fn->isAsync() ? ast::MethodDecl::Async : 0));
       mi.Modes = ast::paramModes(fn->getParams());
       mi.Modes.Result = fn->getResultMode();
       ti.Methods.push_back(std::move(mi));
@@ -885,7 +886,8 @@ static_assert(ast::MethodDecl::Private == pkm::kMethodPrivate &&
                   ast::MethodDecl::Pure == pkm::kMethodPure &&
                   ast::MethodDecl::ParSafe == pkm::kMethodParSafe &&
                   ast::MethodDecl::Async == pkm::kMethodAsync &&
-                  ast::MethodDecl::Waits == pkm::kMethodWaits,
+                  ast::MethodDecl::Waits == pkm::kMethodWaits &&
+                  ast::MethodDecl::Atomic == pkm::kMethodAtomic,
               "the IFACE method flag bits are ast::MethodDecl's");
 
 // The IFACE records' parameter modes (pkm::kMode*, a byte per parameter,

@@ -292,7 +292,7 @@ ASTContext::ClassTypeBuilder::addOp(UnaryOpcode op) {
 
 ASTContext::ClassTypeBuilder &
 ASTContext::ClassTypeBuilder::method(const std::string &name, Type *retTy,
-                                     std::vector<Type *> params, uint8_t flags,
+                                     std::vector<Type *> params, uint16_t flags,
                                      ParamModes modes) {
   auto *m = Ctx.make<MethodDecl>(SourceLocation(), Ctx.intern(name), retTy,
                                  std::move(params), flags);

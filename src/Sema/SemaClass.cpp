@@ -890,7 +890,7 @@ static bool isSubclassType(const ast::Type *sub, const ast::Type *super) {
 
 ast::MethodDecl *Sema::declareMethod(ast::FuncDecl *method, ast::Type *owner,
                                      const ast::MethodDecl *overridden,
-                                     uint8_t flags, bool &ok) {
+                                     uint16_t flags, bool &ok) {
   const std::string className = typeName(owner);
   struct SelfGuard {
     ast::Type *&Slot, *Saved;
@@ -1105,6 +1105,8 @@ ast::MethodDecl *Sema::declareMethod(ast::FuncDecl *method, ast::Type *owner,
     flags |= ast::MethodDecl::View;
   if (method->isShared())
     flags |= ast::MethodDecl::Shared;
+  if (method->isAtomicMethod())
+    flags |= ast::MethodDecl::Atomic;
   auto *mdecl =
       Ctx.make<ast::MethodDecl>(method->getLocation(), method->getName(), retTy,
                                 std::move(paramTys), flags);
@@ -1968,10 +1970,16 @@ bool Sema::visitClassDecl(ast::ClassDecl *node) {
       CurrentScope->declare(names::kSelf, ct);
       // `self` is written in every method but a `view fn` (`__init__`
       // builds it); an `inout` parameter is the borrow's writes.  A
-      // `shared fn`'s is shared: a Copyable reference it may hand on.
-      CurrentScope->Quals[names::kSelf] = ast::Qualifier{
-          method->isShared() ? ast::QualForm::Shared : ast::QualForm::Unique,
-          !method->isView()};
+      // `shared fn`'s is shared: a Copyable reference it may hand on.  An
+      // `atomic fn`'s is an `atomic`, which is what the method promises:
+      // its object's `atomic` fields are written and the rest of it is
+      // read, as every holder of that form has it.
+      CurrentScope->Quals[names::kSelf] =
+          method->isAtomicMethod()
+              ? ast::Qualifier{ast::QualForm::Atomic}
+              : ast::Qualifier{method->isShared() ? ast::QualForm::Shared
+                                                  : ast::QualForm::Unique,
+                               !method->isView()};
       for (size_t i = 0; i < method->getParams().size(); ++i) {
         const ast::Param &p = method->getParams()[i];
         CurrentScope->declare(p.getName(), paramTys[i]);

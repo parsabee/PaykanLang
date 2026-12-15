@@ -6110,7 +6110,7 @@ fn main() -> int {
   c::mark(hits, 1);
   c::mark(hits, 1);
   hits[2] += 4;
-  let tally: atomic mutable c::Tally = c::Tally(hits, False, u8(250));
+  let tally: atomic c::Tally = c::Tally(hits, False, u8(250));
   tally.hits[0] += 5;
   tally.done = True;
   tally.level += 10;

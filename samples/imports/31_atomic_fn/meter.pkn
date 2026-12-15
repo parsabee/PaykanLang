@@ -1,0 +1,21 @@
+// Module: meter — an `atomic fn` across an import.
+class Meter {
+  ticks: atomic int;
+  name: Str;
+}
+
+impl Meter {
+  // Writes its object's `atomic` fields and nothing else of it.  That is in
+  // the signature, so an importer, who has not this body, knows an `atomic
+  // Meter` may call it -- where `rename` below, which writes an ordinary
+  // field, is refused.
+  atomic fn tick() { self.ticks += 1; }
+  fn rename(n: Str)           { self.name = move n; }
+  view fn reading() -> int    { return self.ticks; }
+  view fn label() -> view Str { return self.name; }
+}
+
+// Counts in the caller's meter, whatever thread runs this.
+fn bump(m: atomic Meter) {
+  m.tick();
+}

@@ -22,12 +22,14 @@ numbers (37); and, on 2026-11-03, the mutable model: the draft's `const` is
 dropped, the bare type is immutable and `mutable` buys the writes ([Syntax](#syntax)), with a
 sentence marked "(the mutable model, owner 2026-11-03: ...)" wherever a `const`
 form below reads differently now.  On 2026-12-13 the frozen form became one
-word: `atomic shared T` is `atomic T`, the object counted atomically and read
-by every thread, its `atomic` fields included, and `atomic mutable T` is that
-object with its `atomic` fields alone written; so every `atomic shared` below
-is spelled `atomic`, and `atomic shared mutable`, an error there, is
-`atomic mutable` ([`atomic shared`](#atomic-shared), [the
-chapter](../language/19-concurrency.md#atomic-frozen-objects)).
+word: `atomic shared T` is `atomic T`, so every `atomic shared` below is
+spelled `atomic`.  On 2026-12-14 the two `atomic` forms became one: an
+`atomic T`'s ordinary fields are read and its `atomic` fields are the cells
+it writes, from any thread, so nothing is frozen and `atomic mutable T` is
+gone (`a type takes one qualifier: 'atomic mutable' is two`); read every
+`atomic mutable` below as `atomic`, and every `atomic shared mutable`, an
+error there, the same way ([`atomic shared`](#atomic-shared), [the
+chapter](../language/19-concurrency.md#atomic-objects)).
 The rules recorded under those decisions come from the
 discussion, so every rule cited as decision 33, 36 or 37 beyond that is
 proposed; owner may change.  A prototype of the qualifier, `move`, send,
@@ -1491,18 +1493,18 @@ counter's cell instead of storing into it; `b = a` of a struct holding an
 `atomic shared` (decision 37).  (The mutable model, owner 2026-11-03: and
 `atomic mutable T` is `an 'atomic' cell takes no 'mutable': it changes by its
 operations; an object crosses threads as 'atomic shared T' (frozen) or
-'mutex T'`.)
+'mutex T'`.  Owner 2026-12-14: it is now `a type takes one qualifier: 'atomic
+mutable' is two`, the parser's.)
 
 ### `atomic shared`
 
-(Owner, 2026-12-13: the frozen form is one word, `atomic T`, and
-`atomic mutable T` is that object with its `atomic` fields alone written;
-read every `atomic shared` of this section as `atomic`, and every
-`atomic shared mutable`, an error here, as `atomic mutable`, which is a form
-of its own that converts into neither direction.  The `cfg.hits += 1` of the
-example below is now the error `'cfg' is frozen (an 'atomic Config'); its cell
-'cfg.hits' is read, not written: hold it as an 'atomic mutable Config' to
-change its cells`.)
+(Owner, 2026-12-13 and 2026-12-14: the form is one word, `atomic T`, and
+there is one of it; read every `atomic shared` of this section as `atomic`,
+and every `atomic shared mutable`, an error here, the same way.  Its ordinary
+fields are read and its `atomic` fields are the cells it writes, so the
+`cfg.hits += 1` of the example below is now accepted, while a write to an
+ordinary field is `'cfg' is an 'atomic Config', which changes its 'atomic'
+fields and nothing else; cannot assign to its field 'path'`.)
 
 `atomic shared T` shares a value read-only across threads (decision 37).
 There is no `atomic shared`: across threads, state that changes is a `mutex`,
@@ -2493,9 +2495,8 @@ checks of the language chapters, docs/language/, with tests of their own.
 | qualifier on a struct, tuple or array that holds references | `'atomic' qualifies a reference; 'Pair' is a value: box it ('mem::Box<Pair>') to share what it holds`; `'atomic' qualifies a reference; 'Node[3]' is a value: hold it in a class to share what it holds` |
 | `mutable` on a value | `'mutable' applies to objects; 'int' is a value: its storage is rewritten by assignment, which 'let' fixes`; `'mutable' applies to objects; 'Pair' is a value: its storage is rewritten by assignment, which 'let' fixes` |
 | qualifier on a function value | `a function value takes no qualifier ('mutable () -> int'): it is Copyable, and its copies share its closure` |
-| two qualifiers, or `mutable` first (the parser) | `a type takes one qualifier: 'mutex atomic' is two`; `a type takes one qualifier: 'shared mutable shared' is two`; `'mutable shared' is spelled 'shared mutable': the form first, then the writes` |
-| `mutable` on a frozen object or a cell (the parser) | `'mutable atomic' is spelled 'atomic mutable': the form first, then the writes`; `'mutex mutable' is spelled 'mutex': a mutex is mutable already`; `'mutable mutex' is spelled 'mutex': a mutex is mutable already` |
-| `mutable` on a cell | `an 'atomic' cell is written by its operations and takes no 'mutable'; 'atomic mutable' holds an object whose cells change, not 'int'` |
+| two qualifiers, or `mutable` first (the parser) | `a type takes one qualifier: 'mutex atomic' is two`; `a type takes one qualifier: 'shared mutable shared' is two`; `'mutable shared' is spelled 'shared mutable': the form first, then the writes`; `a type takes one qualifier: 'mutable atomic' is two` |
+| `mutable` on an `atomic` object or a cell (the parser) | `a type takes one qualifier: 'atomic mutable' is two`; `'mutex mutable' is spelled 'mutex': a mutex is mutable already`; `'mutable mutex' is spelled 'mutex': a mutex is mutable already` |
 | what a cell holds | `'mutex' holds an object for now, not 'int': wrap the value in a class`; `field 'c' in struct 'P' has type 'atomic int': a struct cannot hold an 'atomic' field yet (hold the cell in a class)` |
 | qualifier on a borrow | `parameter 'n' is 'inout mutable': a borrow carries no qualifier; a 'view' takes every form of the object (read-only through it) and an 'inout' a 'mutable' or 'shared mutable' one; write it without 'mutable'`; `parameter 'n' is 'view mutable': a borrow carries no qualifier; a 'view' takes every form of the object (read-only through it) and an 'inout' a 'mutable' or 'shared mutable' one; write it without 'mutable'` |
 | qualifier on a type argument that has a form already | `'mutex' cannot qualify the type argument 'shared Job': a type takes one qualifier, and 'mutex' and 'shared' are two`; `'mutable' cannot qualify the type argument 'shared Job': a 'shared' reference is never written through`; `'mutex' cannot qualify a type argument yet: a cell's contents are reached in a 'lock' block, which a template's code does not write` |
@@ -2508,8 +2509,8 @@ checks of the language chapters, docs/language/, with tests of their own.
 | Situation | Message |
 |---|---|
 | write through an immutable reference (a field, a method that is no `view fn`, an `inout` argument, an element, a nested field, a `shared` field, a `shared` reference) | `'cfg' is immutable (a 'Config'; write 'mutable Config' to change it); cannot assign to its field 'path'`; `'cfg' is immutable (a 'Config'; write 'mutable Config' to change it); 'rename' is not a 'view fn'`; `'cfg' is immutable (a 'Config'; write 'mutable Config' to change it); it cannot be passed to 'inout' parameter 'p'`; `'cfg' is immutable (a 'Config'; write 'mutable Config' to change it); cannot assign to its elements`; `'cfg' is immutable (a 'Config'; write 'mutable Config' to change it); cannot assign to 'cfg.limits.hi'`; `field 'lim' is immutable (a 'shared Limits'; write 'shared mutable Limits' to change it); cannot assign to 'cfg.lim.lo'`; `'cfg' is immutable (a 'shared Config'; write 'shared mutable Config' to change it); cannot assign to its field 'path'` |
-| write through a frozen object | `'cfg' is frozen (an 'atomic Config'); cannot assign to its field 'path'`; `'cfg' is frozen (an 'atomic Config'); 'rename' is not a 'view fn'`; `'cfg' is frozen (an 'atomic Config'); it cannot be passed to 'inout' parameter 'p'`; `cannot move 'cfg.path': 'cfg' is an 'atomic Config', which other references reach` |
-| a cell of a frozen object (written, or written by a method called on it) | `'st' is frozen (an 'atomic Stats'); its cell 'st.served' is read, not written: hold it as an 'atomic mutable Stats' to change its cells`; `'bump' writes an 'atomic' field of its object, and 'st' is frozen (an 'atomic Stats'): hold it as an 'atomic mutable Stats' to change its cells` |
+| write through an `atomic` object | `'cfg' is an 'atomic Config', which changes its 'atomic' fields and nothing else; cannot assign to its field 'path'`; `'cfg' is an 'atomic Config', which changes its 'atomic' fields and nothing else; 'rename' is not a 'view fn'`; `'cfg' is an 'atomic Config', which changes its 'atomic' fields and nothing else; it cannot be passed to 'inout' parameter 'p'`; `cannot move 'cfg.path': 'cfg' is an 'atomic Config', which other references reach` |
+| a cell written by a `view fn` of its own object | `'self.served' is a cell of a 'view fn''s object, and a 'view fn' writes nothing of it: declare an 'atomic fn' to write its object's 'atomic' fields` |
 | call of a `shared fn` through another form | `'add' is a 'shared fn', which takes its receiver as a 'shared mutable Node'; 'root' is a 'Node': declare it 'shared mutable Node'`; `'add' is a 'shared fn', which takes its receiver as a 'shared mutable Node'; 'self' is borrowed in 'reset': make it a 'shared fn' too`; `'peek' is a 'shared view fn', which takes its receiver as a 'shared Config'; 'cfg' is an 'atomic Config': declare it 'shared Config'` |
 | override of a `shared fn`, or by one | `override of 'add' must be a 'shared fn', like the method it overrides (a call of either takes its receiver as the overridden method says)`; `override of 'add' cannot be a 'shared fn': the method it overrides is not (a call of either takes its receiver as the overridden method says)` |
 | storing `self` (in a method, in a `view fn`, in a struct's method) | `cannot copy 'self' (a unique 'mutable Node'); a method borrows its receiver (a 'shared fn' hands on a shared one)`; `'self' is read-only in 'view fn me'; it cannot be stored, only read or passed to a 'view' parameter`; `cannot copy 'self': 'P' holds unique field 'name' ('Str'); a method borrows its receiver: write 'self.clone()' to copy it` |

@@ -124,7 +124,7 @@ You use a built-in trait every time you print: `io::println` is declared
   [ValueType](#valuetype)).
 - The built-in trait `Copyable` has no methods and is never implemented: a type is
   Copyable by what it holds. A number, `bool`, `char`, a `shared` reference (`shared T` or
-  `shared mutable T`) and an `atomic`, `atomic mutable` or `mutex` handle are, and so are a
+  `shared mutable T`) and an `atomic` or `mutex` handle are, and so are a
   struct, a tuple, a fixed-size array, an optional and an enum of such parts, and a
   function value (its copies share its closure); a unique reference, a `Str`, a container
   and a task are not. `T is Copyable`
@@ -137,7 +137,7 @@ You use a built-in trait every time you print: `io::println` is declared
 - The built-in trait `Sendable` has no methods and is never implemented: a type is Sendable
   when its ownership can move to another thread, which is what the send check of a task's
   argument finds. A number, `bool`, `char`, a `Str`, a unique object, a struct, a tuple, an
-  array, an optional and an enum whose parts are, and an `atomic`, `atomic mutable` or
+  array, an optional and an enum whose parts are, and an `atomic` or
   `mutex` handle are; a `shared` or `weak` reference, a function value and an `Obj` are not,
   nor is what holds one. `T is Sendable` bounds a template that sends its value (see
   [Sendable](#sendable)).
@@ -572,7 +572,7 @@ The standard library's `memory::Box<T is ValueType>` holds one in a shared objec
 `Copyable` is a built-in trait with no methods, of the types a program may copy freely
 ([Ownership transfers](16-memory.md#ownership-transfers)). It is structural: a type is
 Copyable by what it holds, and no `impl` block gives it. A number, `bool`, `char`, a
-`shared` reference (`shared T` or `shared mutable T`) and an `atomic`, `atomic mutable` or
+`shared` reference (`shared T` or `shared mutable T`) and an `atomic` or
 `mutex` handle are Copyable, and so are a struct, a tuple, a fixed-size array and an
 optional whose every part is (a struct's `shared` field counts), and an enum whose every
 variant's fields are (`enum Color { Red, Green }` is; `enum Shape { Named(s: Str), Empty }`
@@ -785,7 +785,7 @@ exactly when that check finds nothing against it. Like `Copyable` it is structur
 - a number, `bool`, `char` and a `Str`;
 - a unique object (a `T` or a `mutable T`) whose fields, own and inherited, are Sendable;
 - a struct, a tuple, a fixed-size array, an optional and an enum whose parts are;
-- an `atomic`, `atomic mutable` or `mutex` handle, whose contents were checked when it was
+- an `atomic` or `mutex` handle, whose contents were checked when it was
   made;
 - not a `shared` or `weak` reference, whose object is aliased on its own thread, not a
   function value, whose captures are not known, and not an `Obj`, which may be any class.

@@ -13,6 +13,20 @@ samples/concurrency/README.md.
 
 ### Added
 
+- `atomic fn`, a method that writes its object's `atomic` fields and nothing else of it
+  (docs/language/19-concurrency.md, "`atomic` objects"): an `atomic` receiver calls it
+  where a plain `fn`, which may write any field, is refused (`'st' is an 'atomic Stats',
+  which changes its 'atomic' fields and nothing else; 'rename' is not a 'view fn'`). The
+  marker is part of the signature and travels in the module interface, so the rule holds
+  for an imported class exactly as for one at hand; it was read out of the method's body
+  before, which an importer has not, so the same program compiled once the class moved into
+  a module. A `view fn` writes nothing of its object, its cells included (`'self.served' is
+  a cell of a 'view fn''s object, and a 'view fn' writes nothing of it: declare an 'atomic
+  fn' to write its object's 'atomic' fields`), and no method is both (`a method is an
+  'atomic fn' or a 'view fn', not both`). An initializer, a free function and a struct's
+  method cannot be one, and an override matches the method it overrides. A plain `fn` may
+  still write a cell; its receiver is one that can change anything.
+
 - One `match` arm written after `as` (#395; docs/language/08-match.md, "One arm"): `match s
   as str: view Str { ... }` and `match v as b: view B { ... }` run the block for what the
   arm names and pass over anything else the subject may be, which is what a `match` of one
@@ -258,7 +272,7 @@ samples/concurrency/README.md.
   code for copies and sends of its own parameters and of its type's.
 - A method can be `async`: a class's, an `impl` block's, a trait's requirement and a `static fn`
   (#368). An override keeps its slot's colour. The receiver crosses to the task under the send
-  check, and unless it is a handle (`atomic`, `atomic mutable`) the call is awaited where it is written. A
+  check, and unless it is a handle (`atomic`) the call is awaited where it is written. A
   module that declares an `async fn` can be imported (but not one that declares `async fn main`,
   a program's entry point), and a task's parameter or result can be a struct, a tuple, an array
   or an optional. The C of `--emit-c` runs a task where it is called, so it keeps the code of a
@@ -352,9 +366,9 @@ samples/concurrency/README.md.
   an `inout` parameter (`'x' is immutable (a 'T'; write 'mutable T' to change it); cannot assign
   to its field 'f'`). Every word added buys one thing at one cost: `mutable T` writes through the
   owner; `shared T` several owners on one thread, immutable, and `shared mutable T` several owners
-  with writes; `atomic T` an object frozen for every thread, or, over a value, the cell
-  of a number, `bool` or `char`, and `atomic mutable T` that object with its `atomic`
-  fields alone written; `mutex T` an object
+  with writes; `atomic T` an object every thread holds, counted atomically, whose ordinary
+  fields are read and whose `atomic` fields are its cells, or, over a value, the cell
+  of a number, `bool` or `char`; `mutex T` an object
   written under a lock, in `lock c as v: inout { }`, and mutable already.
   `self` is mutable in every method but a `view fn`; a unique field follows its root and is
   never written `mutable`, while a `shared mutable` field keeps its writes through any root; an
@@ -363,11 +377,11 @@ samples/concurrency/README.md.
   `match` binding that owns what it binds is in the subject's form. `mutable T` flows
   into `T`; `T` gains `mutable` only by `move` or straight from a temporary (`cannot store a 'T' in variable 'v', a 'mutable' reference: a reference gains 'mutable' only by
   'move'`); `shared T` and
-  `shared mutable T`, a frozen object and a cell convert only as they are. The rejected
+  `shared mutable T`, an `atomic` object and a cell convert only as they are. The rejected
   spellings: `mutable` on a value (`'mutable' applies to
   objects; 'int' is a value: its storage is rewritten by assignment, which 'let' fixes`),
-  `mutable atomic T` (`'mutable atomic' is spelled 'atomic mutable': the form first, then
-  the writes`), `atomic mutable T` over a value (a cell is written by its operations),
+  `atomic mutable T` and `mutable atomic T`, over an object or a cell (`a type takes one
+  qualifier: 'atomic mutable' is two`: an `atomic` writes its own cells),
   `mutable shared T` (`'mutable shared' is
   spelled 'shared mutable': the form first, then the writes`), `mutex mutable T` and `mutable
   mutex T` (`'mutex mutable' is spelled 'mutex': a mutex is mutable already`), and a second
@@ -391,16 +405,14 @@ samples/concurrency/README.md.
   warning; a cell field of a `let` object is the object's own, and changes.  A copy of an
   atomic place (`m = n`) is another handle to its cell, and `let m = n` a read-only copy of
   its value.
-- `atomic T` over a reference: an object frozen with everything it holds by `__walk`, the
-  compiler-generated walk of a class's references in a slot of every vtable (*Changed*); read
-  with no count, and immutable as every bare type is, its `atomic` fields included (`'st' is
-  frozen (an 'atomic Stats'); its cell 'st.served' is read, not written: hold it as an
-  'atomic mutable Stats' to change its cells`, and `'bump' writes an 'atomic' field of its
-  object, and 'st' is frozen (an 'atomic Stats'): ...` for a method that writes one).
-- `atomic mutable T`: that object with its `atomic` fields alone written, each by an atomic
-  operation of its own, and every other access a frozen object's. It is a form of its own:
-  it neither converts into `atomic T` nor back (`cannot store an 'atomic Cache' in variable
-  'c', an 'atomic mutable' reference: an 'atomic' reference is stored only as 'atomic'`).
+- `atomic T` over a reference: an object counted atomically with everything it holds by
+  `__walk`, the compiler-generated walk of a class's references in a slot of every vtable
+  (*Changed*); read with no count, its ordinary fields immutable as every bare type's are
+  (`'st' is an 'atomic Stats', which changes its 'atomic' fields and nothing else; cannot
+  assign to its field 'name'`) and its `atomic` fields the cells it writes, each by an
+  atomic operation of its own and from any thread.  It is a form of its own, stored only as
+  itself (`cannot store an 'atomic Cache' in variable 'c', a unique reference: an 'atomic'
+  reference is stored only as 'atomic'`).
 - The send check, at an async call's arguments, an `async fn`'s result and every conversion to
   `atomic` or `mutex`: a `shared` or `weak` part, a function value or an `Obj`
   cannot cross.
