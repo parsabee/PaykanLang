@@ -1971,12 +1971,12 @@ bool Sema::visitClassDecl(ast::ClassDecl *node) {
       // `self` is written in every method but a `view fn` (`__init__`
       // builds it); an `inout` parameter is the borrow's writes.  A
       // `shared fn`'s is shared: a Copyable reference it may hand on.  An
-      // `atomic fn`'s is an `atomic mutable`, which is what the method
-      // promises: its object's `atomic` fields are written and the rest of
-      // it is read, as every holder of that form has it.
+      // `atomic fn`'s is an `atomic`, which is what the method promises:
+      // its object's `atomic` fields are written and the rest of it is
+      // read, as every holder of that form has it.
       CurrentScope->Quals[names::kSelf] =
           method->isAtomicMethod()
-              ? ast::Qualifier{ast::QualForm::Atomic, /*Mutable=*/true}
+              ? ast::Qualifier{ast::QualForm::Atomic}
               : ast::Qualifier{method->isShared() ? ast::QualForm::Shared
                                                   : ast::QualForm::Unique,
                                !method->isView()};

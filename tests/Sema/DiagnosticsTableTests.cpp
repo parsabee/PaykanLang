@@ -636,24 +636,33 @@ fn main() -> int {
   return 0;
 }
 )pkn"},
-    {"`mutable` on a frozen object or a cell (the parser)",
+    {"two qualifiers, or `mutable` first (the parser)",
      By::Parser, "error",
-     "'mutable atomic' is spelled 'atomic mutable': the form first, then the writes",
+     "a type takes one qualifier: 'mutable atomic' is two",
      R"pkn(class Node { key: int; }
 fn main() -> int {
   let c: mutable atomic Node = Node(1);
   return 0;
 }
 )pkn"},
-    {"`mutable` on a cell",
-     By::Sema, "error",
-     "an 'atomic' cell is written by its operations and takes no 'mutable'; 'atomic mutable' holds an object whose cells change, not 'int'",
+    {"`mutable` on an `atomic` object or a cell (the parser)",
+     By::Parser, "error",
+     "a type takes one qualifier: 'atomic mutable' is two",
+     R"pkn(class Node { key: int; }
+fn main() -> int {
+  let c: atomic mutable Node = Node(1);
+  return 0;
+}
+)pkn"},
+    {"`mutable` on an `atomic` object or a cell (the parser)",
+     By::Parser, "error",
+     "a type takes one qualifier: 'atomic mutable' is two",
      R"pkn(fn main() -> int {
   let k: atomic mutable int = 1;
   return 0;
 }
 )pkn"},
-    {"`mutable` on a frozen object or a cell (the parser)",
+    {"`mutable` on an `atomic` object or a cell (the parser)",
      By::Parser, "error",
      "'mutex mutable' is spelled 'mutex': a mutex is mutable already",
      R"pkn(class Node { key: int; }
@@ -662,7 +671,7 @@ fn main() -> int {
   return 0;
 }
 )pkn"},
-    {"`mutable` on a frozen object or a cell (the parser)",
+    {"`mutable` on an `atomic` object or a cell (the parser)",
      By::Parser, "error",
      "'mutable mutex' is spelled 'mutex': a mutex is mutable already",
      R"pkn(class Node { key: int; }
@@ -887,9 +896,9 @@ fn main() -> int {
   return 0;
 }
 )pkn"},
-    {"write through a frozen object",
+    {"write through an `atomic` object",
      By::Sema, "error",
-     "'cfg' is frozen (an 'atomic Config'); cannot assign to its field 'path'",
+     "'cfg' is an 'atomic Config', which changes its 'atomic' fields and nothing else; cannot assign to its field 'path'",
      R"pkn(class Config { path: Str; }
 fn main() -> int {
   let cfg: atomic = Config("p");
@@ -897,9 +906,9 @@ fn main() -> int {
   return 0;
 }
 )pkn"},
-    {"write through a frozen object",
+    {"write through an `atomic` object",
      By::Sema, "error",
-     "'cfg' is frozen (an 'atomic Config'); 'rename' is not a 'view fn'",
+     "'cfg' is an 'atomic Config', which changes its 'atomic' fields and nothing else; 'rename' is not a 'view fn'",
      R"pkn(class Config {
   path: Str;
   fn rename(n: Str) { self.path = move n; }
@@ -910,9 +919,9 @@ fn main() -> int {
   return 0;
 }
 )pkn"},
-    {"write through a frozen object",
+    {"write through an `atomic` object",
      By::Sema, "error",
-     "'cfg' is frozen (an 'atomic Config'); it cannot be passed to 'inout' parameter 'p'",
+     "'cfg' is an 'atomic Config', which changes its 'atomic' fields and nothing else; it cannot be passed to 'inout' parameter 'p'",
      R"pkn(class Config { path: Str; }
 fn setp(p: inout Str) { }
 fn main() -> int {
@@ -921,36 +930,13 @@ fn main() -> int {
   return 0;
 }
 )pkn"},
-    {"write through a frozen object",
+    {"write through an `atomic` object",
      By::Sema, "error",
      "cannot move 'cfg.path': 'cfg' is an 'atomic Config', which other references reach",
      R"pkn(class Config { path: Str; }
 fn main() -> int {
   let cfg: atomic = Config("p");
   let n = move cfg.path;
-  return 0;
-}
-)pkn"},
-    {"a cell of a frozen object (written, or written by a method called on it)",
-     By::Sema, "error",
-     "'st' is frozen (an 'atomic Stats'); its cell 'st.served' is read, not written: hold it as an 'atomic mutable Stats' to change its cells",
-     R"pkn(class Stats { served: atomic int; }
-fn main() -> int {
-  let st: atomic = Stats(0);
-  st.served += 1;
-  return 0;
-}
-)pkn"},
-    {"a cell of a frozen object (written, or written by a method called on it)",
-     By::Sema, "error",
-     "'bump' writes an 'atomic' field of its object, and 'st' is frozen (an 'atomic Stats'): hold it as an 'atomic mutable Stats' to change its cells",
-     R"pkn(class Stats {
-  served: atomic int;
-  atomic fn bump() { self.served += 1; }
-}
-fn main() -> int {
-  let st: atomic = Stats(0);
-  st.bump();
   return 0;
 }
 )pkn"},

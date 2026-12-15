@@ -1,31 +1,34 @@
 // OK: an `atomic fn` of another module's class (docs/language/19-concurrency.md,
-// "`atomic` frozen objects").  The marker is in the module's interface, so a
-// frozen receiver refuses the call with the class imported exactly as it does
-// with the class at hand: `'tick' writes an 'atomic' field of its object, and
-// 'frozen' is frozen (an 'atomic Meter'): hold it as an 'atomic mutable
-// Meter' to change its cells`.  A `view fn` reads a frozen object's cell.
+// "`atomic` objects").  The marker is in the module's interface, so an
+// `atomic` receiver calls `tick` with the class imported exactly as it does
+// with the class at hand, while `rename`, a plain `fn` of the same class, is
+// refused.  A copy of an `atomic` reference is another owner of the one
+// object, so every owner counts in the one cell.
 // expect-stdout: m 3 (demo)
 // expect-stdout: parallel 8
-// expect-stdout: frozen 0 (cold)
+// expect-stdout: alias 2 2
 import ::io;
 import meter as mt;
 
 fn main() -> int {
-  let m: atomic mutable = mt::Meter(0, "demo");
+  let m: atomic = mt::Meter(0, "demo");
   m.tick();
   mt::bump(m);
   mt::bump(m);
   io::println("m " + Str(m.reading()) + " (" + m.label() + ")");
 
   // Every iteration counts in the one cell, with no lock.
-  let p: atomic mutable = mt::Meter(0, "par");
+  let p: atomic = mt::Meter(0, "par");
   parallel for i in 0..8 {
     mt::bump(p);
   }
   io::println("parallel " + Str(p.reading()));
 
-  // Frozen: read, never written -- its cells included.
-  let frozen: atomic = mt::Meter(0, "cold");
-  io::println("frozen " + Str(frozen.reading()) + " (" + frozen.label() + ")");
+  // Two owners of the one object: a tick through either is read through both.
+  let a: atomic = mt::Meter(0, "two");
+  let b: atomic = a;
+  a.tick();
+  mt::bump(b);
+  io::println("alias " + Str(a.reading()) + " " + Str(b.reading()));
   return 0;
 }

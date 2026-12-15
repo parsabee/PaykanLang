@@ -274,7 +274,7 @@ method: one that does not change `self`, one whose `self` is a shared
 reference
 ([language/05-classes.md](language/05-classes.md#methods-that-hand-on-self-shared-fn)),
 and one that writes its object's `atomic` fields and nothing else of it
-([language/19-concurrency.md](language/19-concurrency.md#atomic-frozen-objects));
+([language/19-concurrency.md](language/19-concurrency.md#atomic-objects));
 on a free function any of them parses and is a semantic error.  `atomic fn`
 is never `view fn` too (`a method is an 'atomic fn' or a 'view fn', not
 both`), and elsewhere `atomic` starts a type qualifier, so only `fn` after
@@ -562,8 +562,8 @@ The syntax errors of a result, each at the offending token:
   that never writes the object, and each word buys one thing: `mutable T` (one
   owner, who writes it), `shared T` and `shared mutable T` (aliases on one
   thread, writing or not), `atomic T` (a cell holding a number,
-  or an object every thread reads and none writes), `atomic mutable T` (that
-  object, whose `atomic` fields alone change) and `mutex T` (a cell written in `lock` blocks, §6, mutable
+  or an object every thread holds, whose ordinary fields are read and whose
+  `atomic` fields are its cells) and `mutex T` (a cell written in `lock` blocks, §6, mutable
   already).  It is a `QualifiedType` node (the `Qualifier`, its form and its `mutable`, and
   the inner type) around the whole annotation, suffixes included: `shared
   N?` and `atomic Str?` are a `QualifiedType` over an
@@ -581,16 +581,15 @@ The syntax errors of a result, each at the offending token:
   'shared mutable': the form first, then the writes`.  A mutex is written
   under its lock, so it takes no `mutable`: `mutex mutable N` is `'mutex
   mutable' is spelled 'mutex': a mutex is mutable already`, and `mutable mutex
-  N` the same with `'mutable mutex'`.  A cell is written by its operations,
-  so it takes none either: `atomic mutable int` is `an 'atomic' cell is
-  written by its operations and takes no 'mutable'; 'atomic mutable' holds an
-  object whose cells change, not 'int'` (Sema's, which reads the inner type),
-  and `mutable atomic N` is `'mutable atomic' is spelled 'atomic mutable': the
-  form first, then the writes`.  A type takes one qualifier: a second one
+  N` the same with `'mutable mutex'`.  An `atomic` writes its own cells, over
+  an object or a cell alike, so it takes none either, on neither side.  A type
+  takes one qualifier: a second one
   after it is a syntax error at the second (`a type takes one qualifier:
   'shared mutable shared' is two`, `... 'shared atomic' is two`, `... 'mutex
   atomic' is two` for `mutex atomic C`, `... 'atomic shared' is two`, `...
-  'atomic atomic' is two`, `... 'mutable mutable' is two`).  A qualifier
+  'atomic atomic' is two`, `... 'mutable mutable' is two`, `... 'atomic
+  mutable' is two` for `atomic mutable N` and `atomic mutable int`, `...
+  'mutable atomic' is two`).  A qualifier
   parses wherever a type does, a parameter's, a field's, a result's, a
   type argument, a tuple's element, a function type's parameter and result
   and a `match` binding's included; which places take which is Sema's (a
@@ -619,7 +618,7 @@ The syntax errors of a result, each at the offending token:
   declaration infers it`).  Where anything else follows, the qualifier
   needs a type (`fn f() -> shared {`: `unexpected '{'; expected a type`).
   `atomic` alone infers like the rest (`x: atomic = 0;` is a cell, `let c:
-  atomic mutable = Cache(0);` an object whose cells change).
+  atomic = Cache(0);` an object whose cells change).
 
 ## 6. Statements
 
@@ -779,7 +778,7 @@ stringLiteral ::= STRING+                  -- adjacent pieces, joined (§1)
   qualifier and no type (a `QualifiedType` with no inner type, §5): the
   type is the initializer's, which Sema infers, as for a borrow.  Every
   qualifier has the form (`y: shared mutable = e;`, `z: atomic = e;`,
-  `c: atomic mutable = e;`, `w: mutex = e;`).
+  `w: mutex = e;`).
 - A condition is not parenthesised (`if x > 0 {`, `while i < n {`); it ends
   at the block's `{`, which no expression consumes outside brackets except a
   lambda's body.  Parentheses around it are a parenthesised expression, so

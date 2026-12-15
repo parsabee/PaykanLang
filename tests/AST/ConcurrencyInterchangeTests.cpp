@@ -470,7 +470,7 @@ TEST(ConcurrencyInterchange, QualifiedTypes) {
     const char *Error;
   };
   const char *const kForms = "(mutable, shared, shared mutable, atomic, "
-                             "atomic mutable, mutex)";
+                             "mutex)";
   for (const Case &c :
        {Case{"(qualified-type \"mut\" (named-type \"Node\"))",
              "unknown qualifier \"mut\" "},
@@ -482,6 +482,9 @@ TEST(ConcurrencyInterchange, QualifiedTypes) {
              "unknown qualifier \"mutable shared\" "},
         Case{"(qualified-type \"mutable mutex\" (named-type \"Node\"))",
              "unknown qualifier \"mutable mutex\" "},
+        // `atomic` writes its own cells, and takes no `mutable`.
+        Case{"(qualified-type \"atomic mutable\" (named-type \"Node\"))",
+             "unknown qualifier \"atomic mutable\" "},
         Case{"(qualified-type \"mutex mutable\" (named-type \"Node\"))",
              "unknown qualifier \"mutex mutable\" "},
         Case{"(qualified-type \"shared  mutable\" (named-type \"Node\"))",

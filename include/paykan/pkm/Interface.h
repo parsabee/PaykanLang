@@ -91,8 +91,8 @@ inline constexpr uint16_t kMethodAsync = 1 << 6;
 /// runs what its module could not resolve.
 inline constexpr uint16_t kMethodWaits = 1 << 7;
 /// An `atomic fn` (ast::MethodDecl::Atomic): it writes its object's
-/// `atomic` fields and nothing else of it, so an `atomic mutable` receiver
-/// calls it and a frozen one does not.
+/// `atomic` fields and nothing else of it, so an `atomic` receiver calls it
+/// where a plain `fn`, which may write any field, is refused.
 inline constexpr uint16_t kMethodAtomic = 1 << 8;
 inline constexpr uint16_t kMethodKnownFlags =
     kMethodPrivate | kMethodView | kMethodImpl | kMethodShared | kMethodPure |

@@ -775,7 +775,7 @@ The rest of this chapter gives the precise rules.
   for the compiler-generated destructor and cannot be declared in class 'A'` (and in a
   struct's `impl` block `... in struct 'P' (a struct has none)`). `__walk` is reserved the
   same way: the compiler-generated walk of a class's references, which freezing an object as
-  `atomic` runs ([Concurrency](19-concurrency.md#atomic-frozen-objects)); a
+  `atomic` runs ([Concurrency](19-concurrency.md#atomic-objects)); a
   method or `static fn` named `__walk` is `'__walk' is reserved for the compiler-generated
   walk and cannot be declared in class 'C'`. So is `__parent`, the link to the superclass
   that a class arm of a `match` follows: `'__parent' is reserved for the compiler-generated
@@ -1552,7 +1552,7 @@ every `Obj` value is an object of a class (or a `Str`), `Obj()` is an error (`ca
 | `toString` | `view fn toString() -> Str`          | Returns `Object@<address>` (a per-class name is planned) |
 | `equals`   | `view fn equals(other: Obj) -> bool` | Identity (pointer) comparison |
 | `destroy`  | (compiler-generated)                 | Frees the object             |
-| `__walk`   | (compiler-generated)                 | Freezes what the object holds when it is made `atomic` ([Concurrency](19-concurrency.md#atomic-frozen-objects)) |
+| `__walk`   | (compiler-generated)                 | Freezes what the object holds when it is made `atomic` ([Concurrency](19-concurrency.md#atomic-objects)) |
 | `__parent` | (compiler-generated)                 | Links the class to its superclass, for a class arm of a `match` ([Checking the class at run time](#checking-the-class-at-run-time)) |
 
 Override `toString` and `equals` in your class to customise behaviour. `destroy`, `__walk`
@@ -1614,7 +1614,7 @@ created for that argument list. See [Generics](13-generics.md).
 | `weak` before the field's name | `weak parent: Node?;`, the spelling of earlier releases: `'weak' goes after the colon, before the type: write 'parent: weak Node?' (a weak reference names a 'shared' object, 'weak mutable' a 'shared mutable' one)` |
 | A qualifier after `weak` but `mutable` | `parent: weak shared Node?;`: `'weak' takes 'mutable' or nothing: 'weak Node?' names a 'shared' object, 'weak mutable Node?' a 'shared mutable' one` |
 | Override of `destroy` | A class declares its own `fn destroy()` or `static fn destroy()`, in its body or an `impl` block: `'destroy' is reserved for the compiler-generated destructor and cannot be declared in class 'A'` |
-| Declaration of `__walk` | A class declares a method or `static fn` named `__walk`, in its body or an `impl` block: `'__walk' is reserved for the compiler-generated walk and cannot be declared in class 'C'` (the walk freezes what an `atomic` object holds, [Concurrency](19-concurrency.md#atomic-frozen-objects)) |
+| Declaration of `__walk` | A class declares a method or `static fn` named `__walk`, in its body or an `impl` block: `'__walk' is reserved for the compiler-generated walk and cannot be declared in class 'C'` (the walk freezes what an `atomic` object holds, [Concurrency](19-concurrency.md#atomic-objects)) |
 | Declaration of `__parent` | A class declares a method or `static fn` named `__parent`: `'__parent' is reserved for the compiler-generated superclass link and cannot be declared in class 'C'` |
 | Override signature mismatch | Override has a different parameter or return type than the base method |
 | Constructing an abstract class | `Shape()` where a pure virtual method of `Shape` has no implementation: `cannot instantiate abstract class 'Shape': 'Shape.area' has no implementation` |

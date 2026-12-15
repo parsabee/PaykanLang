@@ -110,8 +110,8 @@ const char *Qualifier::spelling() const {
     return Mutable ? "mutable" : "";
   case QualForm::Shared:
     return Mutable ? "shared mutable" : "shared";
-  case QualForm::Atomic:
-    return Mutable ? "atomic mutable" : "atomic";
+  case QualForm::Atomic: // takes no `mutable`: its cells are what it writes
+    return "atomic";
   case QualForm::Mutex:
     return "mutex";
   }

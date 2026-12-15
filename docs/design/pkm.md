@@ -360,7 +360,7 @@ instantiation keeps the template's name with canonical arguments
 A qualifier (docs/language/19-concurrency.md) is part of the type of a
 parameter, a field or a result, and a string-typed record spells it before
 the type's name, as a declaration writes it: `mutable Cell`, `shared mutable
-Node?`, `atomic Config`, `atomic mutable Config` (the bare form spells none).  An importer
+Node?`, `atomic Config` (the bare form spells none).  An importer
 reads it back as the declaration's qualifier (`Sema::injectModule`), so a
 call of `fn make() -> mutable Cell` writes through its result there as in the
 module.  A part of a type takes a qualifier too (#368), which the string
@@ -439,8 +439,8 @@ method, bit 3 a `shared fn` (its `self` is shared, so only a receiver held
 method, docs/language/05-classes.md, the value §3.5 gives `PURE`, bit 5
 par-safe, bit 6 an `async fn`, bit 7 one that waits, as a `FUNC` record's
 bit 3, bit 8 an `atomic fn`, which writes its object's `atomic` fields and
-nothing else of it, so an `atomic mutable` receiver calls it and a frozen
-one does not, docs/language/19-concurrency.md); every bit of the first byte
+nothing else of it, so an `atomic` receiver calls it where a plain `fn` is
+refused, docs/language/19-concurrency.md); every bit of the first byte
 and bit 8 have a meaning, the rest of the second none, and a reader rejects
 the pure bit on a struct's method, an `impl` block's,
 an initializer (`__init__`, `___init__`) or `destroy`, and the shared bit on

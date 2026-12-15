@@ -6,15 +6,16 @@ class Meter {
 
 impl Meter {
   // Writes its object's `atomic` fields and nothing else of it.  That is in
-  // the signature, so an importer, who has not this body, knows it: a
-  // frozen `atomic Meter` refuses the call and an `atomic mutable` makes
-  // it.
+  // the signature, so an importer, who has not this body, knows an `atomic
+  // Meter` may call it -- where `rename` below, which writes an ordinary
+  // field, is refused.
   atomic fn tick() { self.ticks += 1; }
+  fn rename(n: Str)           { self.name = move n; }
   view fn reading() -> int    { return self.ticks; }
   view fn label() -> view Str { return self.name; }
 }
 
 // Counts in the caller's meter, whatever thread runs this.
-fn bump(m: atomic mutable Meter) {
+fn bump(m: atomic Meter) {
   m.tick();
 }

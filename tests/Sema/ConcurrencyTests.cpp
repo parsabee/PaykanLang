@@ -1131,7 +1131,7 @@ fn main() -> int {
 // cell, each copied into any number of tasks, and a `Str` temporary.
 TEST(Concurrency, HandlesAndTemporariesCrossToATask) {
   auto r = semaCheck(R"(class Cache { hits: atomic int; }
-class Job { name: Str; cache: atomic mutable Cache; }
+class Job { name: Str; cache: atomic Cache; }
 class Node { id: int; }
 class Counts { total: int; }
 async fn consume(n: Node) -> int { return n.id; }
@@ -1146,7 +1146,7 @@ fn main() -> int {
   let t1 = consume(move b);
   let t2 = consume(Node(3));
   let t3 = consume(move Node(4));
-  let shared_cache: atomic mutable Cache = Cache(0);
+  let shared_cache: atomic Cache = Cache(0);
   let t4 = run(Job("job", shared_cache), 3);
   let k: atomic int = 0;
   let t5 = cell(k);
@@ -1304,7 +1304,7 @@ fn main() -> int {
   hits: atomic int = 0;
   let cfg: atomic Config = Config(0, 50);
   let counts: mutex Counts = Counts(0);
-  let st: atomic mutable Stats = Stats(0);
+  let st: atomic Stats = Stats(0);
   total = 0;
   prod = 1;
   parallel for i in 0..n {
@@ -1955,7 +1955,7 @@ TEST(Concurrency, AnAtomicChangedEveryIterationWarns) {
   auto r = semaCheck(R"(class Stats { served: atomic int; }
 fn main() -> int {
   hits: atomic int = 0;
-  let st: atomic mutable Stats = Stats(0);
+  let st: atomic Stats = Stats(0);
   parallel for i in 0..100 {
     hits += 1;
     st.served += 1;
@@ -1995,7 +1995,7 @@ fn main() -> int {
 // `self.f = p` in `__init__`) is a handle to the same cell, so a handle
 // passes to an `atomic` parameter and comes back from an `atomic` result;
 // any other value makes a new cell.  The `atomic` fields of an
-// `atomic mutable` object still change, in a task or a parallel body.
+// `atomic` object still change, in a task or a parallel body.
 TEST(Concurrency, AtomicPlaces) {
   auto r = semaCheck(
       R"(class Stats { name: Str; served: atomic int; bytes: atomic float; done: atomic bool; }
@@ -2005,7 +2005,7 @@ impl Stats {
   }
 }
 class Box { n: atomic int; }
-async fn record(st: atomic mutable Stats, id: int, n: int) -> int {
+async fn record(st: atomic Stats, id: int, n: int) -> int {
   for i in 0..n { st.served += 1; st.bytes += 0.5; }
   return id;
 }
@@ -2034,7 +2034,7 @@ fn main() -> int {
   k2 = same(k);
   k2 -= 1;
   let shared_n: atomic int = 1;
-  let st: atomic mutable Stats = Stats("s", shared_n);
+  let st: atomic Stats = Stats("s", shared_n);
   let t1 = record(st, 1, 10);
   let ids = await t1;
   st.done = True;
@@ -2104,40 +2104,38 @@ fn fresh(v: int) -> atomic int { return v; })");
   expectCleanLines(r, {":9:", ":10:", ":11:", ":12:", ":13:", ":14:", ":16:"});
 }
 
-// An `atomic mutable` field's `mutable` buys its own `atomic` fields and
-// nothing else of the object it holds, whatever root it is reached through:
-// a `mutable` holder does not make the rest of the object writable, as a
-// `shared mutable` field's holder does.  Its cells are written through any
-// root, and a frozen field's are written through none.
-TEST(Concurrency, AnAtomicMutableFieldWritesItsCellsThroughAnyRoot) {
+// An `atomic` field holds an object whose own `atomic` fields are written
+// and nothing else of it, whatever root it is reached through: a `mutable`
+// holder does not make the rest of the object writable, as a `shared
+// mutable` field's holder does.  Its cells are written through any root.
+TEST(Concurrency, AnAtomicFieldWritesItsCellsThroughAnyRoot) {
   auto r = semaCheck(R"(class Cache {
   hits: atomic int;
   n: int;
   fn setn(v: int) { self.n = v; }
   view fn read() -> int { return self.n; }
 }
-class Job { cache: atomic mutable Cache; frozen: atomic Cache; }
+class Job { cache: atomic Cache; other: atomic Cache; }
 fn main() -> int {
-  let c: atomic mutable = Cache(0, 1);
+  let c: atomic = Cache(0, 1);
   let f: atomic = Cache(0, 1);
   j: mutable = Job(c, f);
   j.cache.hits += 1;
   let seen = j.cache.read();
   j.cache.n = 42;
   j.cache.setn(7);
-  j.frozen.hits += 1;
-  let ro = j.frozen.read();
+  j.other.hits += 1;
+  let ro = j.other.read();
   return 0;
 })");
-  EXPECT_EQ(r.ErrorCount, 3u) << r.Diagnostics;
+  EXPECT_EQ(r.ErrorCount, 2u) << r.Diagnostics;
   const std::string cells =
-      ": error: field 'cache' is an 'atomic mutable Cache', which changes its "
+      ": error: field 'cache' is an 'atomic Cache', which changes its "
       "'atomic' fields and nothing else; ";
   expectErrors(r, {(":14:3" + cells + "cannot assign to 'j.cache.n'").c_str(),
-                   (":15:3" + cells + "'setn' is not a 'view fn'").c_str(),
-                   ":16:3: error: 'j.frozen' is frozen (an 'atomic Cache'); "
-                   "its cell 'j.frozen.hits' is read, not written: hold it as "
-                   "an 'atomic mutable Cache' to change its cells"});
+                   (":15:3" + cells + "'setn' is not a 'view fn'").c_str()});
+  // A cell is written through either root, and a `view fn` reads either.
+  expectCleanLines(r, {":12:", ":13:", ":16:", ":17:"});
 }
 
 // What an `atomic` place refuses: a `Str` (or any reference) inside, a
@@ -2147,11 +2145,12 @@ fn main() -> int {
 // other than `+=` and `-=`, and a value of another type stored or added.
 // `x = x + 1` is `x += 1`, a store of another cell's value is a store.
 // An `atomic fn` says in its signature that it writes its object's `atomic`
-// fields, so a frozen receiver refuses it wherever the class comes from.
-// The fact used to be read out of the method's body, which an importer has
-// not, and the same program compiled when the class moved to a module: a
-// frozen object's cells were written through a method with no lock.
-TEST(Concurrency, AFrozenReceiverRefusesAnAtomicFnOfAnImportedClass) {
+// fields and nothing else, so an `atomic` receiver calls it wherever the
+// class comes from, where a plain `fn` of the same class is refused.  The
+// fact lives in the module's interface: it used to be read out of the
+// method's body, which an importer has not, so the marker is what carries
+// it across an import.
+TEST(Concurrency, AnAtomicReceiverCallsAnAtomicFnOfAnImportedClass) {
   auto dir = tempDir() / "atomic_fn_modules";
   std::filesystem::remove_all(dir);
   writeModule(dir, "meter.pkn",
@@ -2165,26 +2164,23 @@ TEST(Concurrency, AFrozenReceiverRefusesAnAtomicFnOfAnImportedClass) {
   auto r = semaCheckPath(writeModule(dir, "main.pkn", R"(import meter;
 fn audit(x: atomic meter::Meter) -> int {
   x.tick();
+  x.setn(1);
   return x.read();
 }
 fn main() -> int {
-  m: atomic mutable = meter::Meter(0, 0);
+  let m: atomic = meter::Meter(0, 0);
   m.tick();
   m.setn(1);
-  let f: atomic = meter::Meter(0, 0);
-  f.tick();
-  return audit(f) + m.read();
+  return audit(m) + m.read();
 })"));
-  expectErrors(
-      r, {":3:3: error: 'tick' writes an 'atomic' field of its object, and 'x' "
-          "is frozen (an 'atomic Meter'): hold it as an 'atomic mutable "
-          "Meter' to change its cells",
-          ":9:3: error: 'm' is an 'atomic mutable Meter', which changes its "
-          "'atomic' fields and nothing else; 'setn' is not a 'view fn'",
-          ":11:3: error: 'tick' writes an 'atomic' field of its object, and "
-          "'f' is frozen (an 'atomic Meter'): hold it as an 'atomic mutable "
-          "Meter' to change its cells"});
-  EXPECT_EQ(r.ErrorCount, 3u) << r.Diagnostics;
+  const std::string plain =
+      " is an 'atomic Meter', which changes its 'atomic' fields and nothing "
+      "else; 'setn' is not a 'view fn'";
+  expectErrors(r, {(":4:3: error: 'x'" + plain).c_str(),
+                   (":10:3: error: 'm'" + plain).c_str()});
+  EXPECT_EQ(r.ErrorCount, 2u) << r.Diagnostics;
+  // The `atomic fn` and the `view fn` are both called on an `atomic`.
+  expectCleanLines(r, {":3:", ":5:", ":9:", ":11:"});
   std::filesystem::remove_all(dir);
 }
 

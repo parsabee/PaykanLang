@@ -16,7 +16,7 @@ ones in `errors/` show what Sema rejects (each line marked `error`).
 | `05_mutex.pkn` | a `mutex` cell shared by tasks, written in `lock c as v: inout { }` and read in `: view` blocks |
 | `06_atomic_frozen.pkn` | an `atomic` object frozen with everything it holds, read by every task without a count |
 | `../imports/31_atomic_fn/` | an `atomic fn` of another module's class: the marker rides in the interface, so a frozen receiver refuses it across an import |
-| `07_atomic.pkn` | `atomic` on every number type, `bool` and `char`; the `atomic` fields of an `atomic mutable` object; `exchange` and `compareExchange`; handles |
+| `07_atomic.pkn` | `atomic` on every number type, `bool` and `char`; the `atomic` fields of an `atomic` object; `exchange` and `compareExchange`; handles |
 | `08_moves.pkn` | precise moves: a move on one path, revival by assignment, moves in loops, `break`, a partial move `move h.job` |
 | `09_send.pkn` | the send check on what a task takes and returns; `Copyable` as a generic bound; a `view` taking every form |
 | `10_buffers.pkn` | heap buffers in a `parallel for`: one of the enclosing function read at any index and written at the loop's variable, and one frozen in a box read by every thread |
@@ -28,7 +28,7 @@ ones in `errors/` show what Sema rejects (each line marked `error`).
 | `errors/err_lock_calls.pkn` | what a `lock` block cannot call: a function that takes a lock, runs a `parallel for`, awaits or reads input, directly or through what it calls, a task whose body waits, and a function value |
 | `errors/err_deinit_waits.pkn` | a `__deinit__` is held to a `lock` block's rule: no lock, no call of what takes one, no function value; an `atomic` count and printing are fine |
 | `errors/err_atomic_frozen.pkn` | writing through a frozen `atomic` object, its cells included, calling an `atomic fn` on one, converting it back, qualifying a value |
-| `errors/err_atomic.pkn` | operations that would read and write a cell separately, `atomic` of a tuple, `atomic mutable` of a value, a cell in a struct |
+| `errors/err_atomic.pkn` | operations that would read and write a cell separately, `atomic` of a tuple, a cell in a struct |
 | `errors/err_atomic_spellings.pkn` | the spellings the parser rejects: `mutable atomic`, `mutable shared`, `mutable mutex` and `mutex mutable`, a second qualifier |
 | `errors/err_moves.pkn` | "may have been moved" after an `if` or `match`, a loop that does not assign again, moving a viewed variable, a move beside a borrow in one call, a partial move of a `shared` field |
 | `errors/err_buffers.pkn` | a buffer written at another index than the loop's variable, or reshaped, in a parallel body |
@@ -46,7 +46,7 @@ ones in `errors/` show what Sema rejects (each line marked `error`).
   `x: shared = e` and `c: atomic = e` with the type inferred), and `lock cell
   as c: inout|view { }`.
 * **Qualifiers** (Sema): the bare type (unique, immutable), `mutable`,
-  `shared`, `shared mutable`, `atomic`, `atomic mutable` and `mutex` on
+  `shared`, `shared mutable`, `atomic` and `mutex` on
   variables, parameters, fields and results, and on the parts of a type
   (#368: `List<shared Node>`, `(int, shared Node)`, `shared Node[3]`,
   `(shared Node) -> int`).  Every word added buys
@@ -85,23 +85,20 @@ ones in `errors/` show what Sema rejects (each line marked `error`).
   mutable' is spelled 'mutex': a mutex is mutable already` (`'mutable
   mutex'` for the second).
 * **`atomic T` over a reference**: a unique value flowing into such a slot is
-  frozen with everything it holds (a vtable walk, `__walk`, visits every
-  class's reference fields and every buffer's elements), after the send
+  counted atomically with everything it holds (a vtable walk, `__walk`, visits
+  every class's reference fields and every buffer's elements), after the send
   check of its contents; the handle then copies anywhere, and reads
-  inside count nothing.  Nothing writes it, its `atomic` fields included
-  (`'st' is frozen (an 'atomic Stats'); its cell 'st.served' is read, not
-  written: hold it as an 'atomic mutable Stats' to change its cells`, and
-  `'bump' writes an 'atomic' field of its object, and 'st' is frozen (an
-  'atomic Stats'): ...` for a method that writes one).  A method that writes
-  its object's `atomic` fields says so: it is an `atomic fn`, which every
-  receiver whose cells may change calls and a frozen one refuses.  The
+  inside count nothing.  Its ordinary fields are read and never written
+  (`'st' is an 'atomic Stats', which changes its 'atomic' fields and nothing
+  else; cannot assign to its field 'name'`); its `atomic` fields are the
+  cells it writes, each by an atomic operation of its own, from any thread.
+  A method that writes one of those cells says so: it is an `atomic fn`,
+  which an `atomic` receiver calls where a plain `fn` is refused.  The
   marker is in the signature, so it holds for an imported class as for one
   at hand; a `view fn` writes nothing of its object, its cells included, and
-  no method is both.  `atomic mutable T` is that object with its
-  `atomic` fields alone written, each by an atomic operation of its own; it
-  is a form of its own, and neither converts into the other.  The writes come
-  after the form, so `mutable atomic N` is the parse error `'mutable atomic'
-  is spelled 'atomic mutable': the form first, then the writes`, and a value
+  no method is both.  `atomic` takes no `mutable` on either side, so
+  `atomic mutable N` and `mutable atomic N` are the parse error `a type takes
+  one qualifier`, and a value
   that is no cell's contents takes no `atomic` at all (`'atomic' qualifies a
   reference; 'Pair' is a value: box it ('mem::Box<Pair>') to share what it
   holds`).

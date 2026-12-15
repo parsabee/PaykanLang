@@ -1,6 +1,7 @@
-// An `atomic` object is frozen for every thread: nothing writes it, its
-// `atomic` fields included, and it never converts back into a form that
-// could.  Each line marked `error` is rejected by Sema.
+// An `atomic` object is held by every thread: its ordinary fields are read
+// and never written, its `atomic` fields are the cells it does write, and it
+// never converts back into a form that could write the rest.  Each line
+// marked `error` is rejected by Sema.
 import ::io;
 
 class Limits {
@@ -12,8 +13,8 @@ class Config {
   limits: Limits;
   hits: atomic int;
   fn rename(n: Str) { self.name = move n; }
-  // Writes its object's `atomic` fields and nothing else of it: every
-  // receiver whose cells may change calls it, a frozen one does not.
+  // Writes its object's `atomic` fields and nothing else of it, so an
+  // `atomic` receiver calls it where `rename` is refused.
   atomic fn bump() { self.hits += 1; }
 }
 struct Pair {
@@ -23,14 +24,13 @@ struct Pair {
 
 fn main() -> int {
   let cfg: atomic = Config("demo", Limits(0, 100), 0);
-  cfg.limits.hi = 5;                 // error: frozen, through a field
-  cfg.name = "x";                    // error: frozen
-  cfg.rename("y");                   // error: `rename` is not a `view fn`
-  cfg.hits += 1;                     // error: its cells are read, not written
-  cfg.bump();                        // error: an `atomic fn` on a frozen receiver
+  cfg.hits += 1;                     // fine: its `atomic` field is a cell
+  cfg.bump();                        // fine: an `atomic fn` writes just those
+  cfg.limits.hi = 5;                 // error: an ordinary field, through a field
+  cfg.name = "x";                    // error: an ordinary field
+  cfg.rename("y");                   // error: `rename` is neither a `view fn` nor an `atomic fn`
   let u: Config = cfg;               // error: none back
   let m: mutable Config = cfg;       // error: not into `mutable` either
-  let w: atomic mutable Config = cfg;  // error: nor into the form that writes its cells
   let k: atomic Pair = Pair(1, 2);   // error: qualifies a reference
   return 0;
 }

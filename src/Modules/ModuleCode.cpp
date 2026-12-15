@@ -335,8 +335,7 @@ bool isCell(std::string_view type) {
            std::end(kContents);
   };
   static constexpr std::string_view kQualifiers[] = {
-      "atomic mutable ", "atomic ", "shared mutable ",
-      "mutex ",          "shared ", "mutable "};
+      "atomic ", "shared mutable ", "mutex ", "shared ", "mutable "};
   for (bool qualified = true; qualified;) {
     qualified = false;
     // The `@` of a type argument's own qualifier.

@@ -761,7 +761,7 @@ TEST(Concurrency, AtomicHandlesShareACell) {
     fn bump(c: atomic int, by: int) { c += by; }
     fn read(c: atomic int) -> int { return c; }
     fn fresh(v: int) -> atomic int { return v; }
-    async fn hit(st: atomic mutable Stats, n: int) -> int {
+    async fn hit(st: atomic Stats, n: int) -> int {
       for i in 0..n { st.served += 1; }
       return n;
     }
@@ -776,7 +776,7 @@ TEST(Concurrency, AtomicHandlesShareACell) {
       k = fresh(3);
       k += 1;
       io::println(Str(k) + " " + Str(a));
-      let st: atomic mutable Stats = Stats("s", 0);
+      let st: atomic Stats = Stats("s", 0);
       let t1 = hit(st, 500);
       let t2 = hit(st, 500);
       let n = await t1 + await t2;

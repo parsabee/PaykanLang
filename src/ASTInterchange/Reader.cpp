@@ -1491,14 +1491,12 @@ private:
         qual = {QualForm::Shared, true};
       else if (*spelling == "atomic")
         qual = {QualForm::Atomic, false};
-      else if (*spelling == "atomic mutable")
-        qual = {QualForm::Atomic, true};
       else if (*spelling == "mutex")
         qual = {QualForm::Mutex, true};
       else
         return fail(e, "unknown qualifier \"" + *spelling +
                            "\" (mutable, shared, shared mutable, atomic, "
-                           "atomic mutable, mutex)"),
+                           "mutex)"),
                nullptr;
       // No level of its own, as the parser counts none (docs/grammar.md
       // section 9): the type it qualifies is never another qualified one.

@@ -1226,13 +1226,11 @@ ast::Type *Sema::resolveQualifiedAnnotation(ast::QualifiedType *qt,
   if (!inner)
     return nullptr;
   // `atomic int`, `atomic bool`, `atomic f32[4]`: over a value, `atomic` is
-  // a cell, which no qualifier slot holds (`atomic mutable` over one is
-  // reported by checkQualifierApplies below).  Over a reference it is the
+  // a cell, which no qualifier slot holds.  Over a reference it is the
   // object form: every thread holds it, its count is atomic, and nothing is
-  // written through it but its cells, and those only when it is `mutable`.
-  if (written.Form == ast::QualForm::Atomic && !written.Mutable &&
-      !ast::isRefType(inner) && isAtomicContents(inner) &&
-      typeSlot().isUnique())
+  // written through it but its own `atomic` fields.
+  if (written.Form == ast::QualForm::Atomic && !ast::isRefType(inner) &&
+      isAtomicContents(inner) && typeSlot().isUnique())
     return Ctx.getAtomicType(inner);
   // `shared Node[4]` is four shared references: `shared` and `shared mutable`
   // bind to the primary type (docs/design/concurrency.md, "Syntax"), so
@@ -1334,12 +1332,10 @@ std::string Sema::notAtomicContentsError(const std::string &type, bool object) {
   msg += type;
   msg += "'";
   if (object) {
-    // An object crosses threads frozen or behind a lock.
+    // An object crosses threads counted atomically or behind a lock.
     msg += ": an object crosses threads as 'atomic ";
     msg += type;
-    msg += "' (frozen, its cells changed by 'atomic mutable ";
-    msg += type;
-    msg += "') or 'mutex ";
+    msg += "' (read, its 'atomic' fields its cells) or 'mutex ";
     msg += type;
     msg += "'";
   }

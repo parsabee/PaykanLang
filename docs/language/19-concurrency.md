@@ -1275,7 +1275,7 @@ total 2000, sum 2000, ids 3
 The lock buys the writes, so a mutex is mutable already and takes no `mutable`: `mutex
 mutable T` and `mutable mutex T` are syntax errors (`'mutex mutable' is spelled 'mutex': a
 mutex is mutable already`). What nothing writes needs no lock: `atomic T`
-([below](#atomic-frozen-objects)) reads it from every thread.
+([below](#atomic-objects)) reads it from every thread.
 
 A `lock` block holds the mutex for its whole length, so nothing in it may wait for anything
 else: no `await`, no nested `lock`, no `parallel for`, and no `return`, `break` or `continue`
@@ -1403,7 +1403,7 @@ block what reads and writes the contents.
 `atomic T` is a cell holding one number, `bool` or `char` that any thread may change with
 one atomic operation at a time. `T` is any number type (`int`, `float`, `u8`, `f32`, ...),
 `bool`, `char` or a [fixed array of them](#atomic-arrays). Over a reference the same word
-is the frozen object instead ([below](#atomic-frozen-objects)); over any other value it is
+is the frozen object instead ([below](#atomic-objects)); over any other value it is
 an error. A read of the place is an
 atomic load and `=` an atomic store; `+=` and `-=` are one atomic add or subtract (an
 integer wraps like `+`, a float adds by a compare-and-swap loop); `x.exchange(v)` stores
@@ -1477,8 +1477,9 @@ its value ('let n: int')`. A cell field of a `let` object is the object's own, a
 (`st.served += 2` above). An operation
 that would read the cell and write it separately is an error: a read of the place on the
 right of an assignment to it, and every compound operator but `+=` and `-=`. A cell takes no
-`mutable`, since its operations are its writes (`atomic mutable` holds an object whose
-cells change, [below](#atomic-frozen-objects)). A value that is no cell's contents and no
+`mutable`, since its operations are its writes, and nor does the object form
+([below](#atomic-objects)): `atomic mutable` is two qualifiers, which no type takes. A
+value that is no cell's contents and no
 reference either, a struct or a tuple, takes no `atomic` at all, and a struct cannot hold a
 cell yet:
 
@@ -1491,7 +1492,6 @@ fn main() -> int {
   hits: atomic int = 0;
   hits = hits * 2 + 1;
   hits *= 2;
-  let k: atomic mutable int = 1;
   let t: atomic (int, int) = (1, 2);
   return 0;
 }
@@ -1503,7 +1503,6 @@ Error:
 field 'c' in struct 'P' has type 'atomic int': a struct cannot hold an 'atomic' field yet (hold the cell in a class)
 'hits' is 'atomic': 'hits = ...' reads and writes it separately; write 'hits += e', or use 'exchange' or 'compareExchange'
 'hits' is 'atomic': this operator reads and writes it separately; its atomic operations are '+=', '-=', 'exchange' and 'compareExchange'
-an 'atomic' cell is written by its operations and takes no 'mutable'; 'atomic mutable' holds an object whose cells change, not 'int'
 'atomic' qualifies a reference; '(int, int)' is a value
 ```
 
@@ -1547,16 +1546,18 @@ An array is read and written by element, and an element is never lent:
 
 An index outside the array stops the program.
 
-## `atomic`: frozen objects
+## `atomic` objects
 
-Data that every thread reads and none changes is shared as `atomic T`: the
-object is **frozen** with everything it holds, and its reference is a handle that copies
-anywhere. A unique object, a `T` or a `mutable T`, flowing into an `atomic` slot is
-send-checked and then frozen by a walk over the objects it holds, through its fields, arrays
-and buffers; reading a frozen object counts nothing, so the threads share no written memory.
-Access is what a bare reference gives: no field is assigned, only `view fn`s are called, and
-its `atomic` fields are read and never written. An object whose counters do change as the
-threads read it is held `atomic mutable T` ([below](#atomic-mutable-the-cells-change)).
+Data every thread reads is shared as `atomic T`: the object's counts become atomic along
+with everything it holds, and its reference is a handle that copies anywhere. A unique
+object, a `T` or a `mutable T`, flowing into an `atomic` slot is send-checked and then
+converted by a walk over the objects it holds, through its fields, arrays and buffers;
+reading it counts nothing, so the threads share no written memory.
+
+Its ordinary fields are what a bare reference gives: none is assigned, and only `view fn`s
+are called. Its `atomic` fields are the exception -- those are cells, written by their own
+atomic operations from any thread ([below](#the-cells-change)), which is why `atomic` takes
+no `mutable`: its cells are what it writes.
 
 ```pkn
 import ::io;
@@ -1637,8 +1638,8 @@ Output:
 sum = 299995 of 100000
 ```
 
-Nothing is written through an `atomic` reference, nothing converts it back, and an
-object with a part that cannot cross cannot be frozen:
+No ordinary field is written through an `atomic` reference, nothing converts it back, and
+an object with a part that cannot cross cannot be made one:
 
 ```pkn
 class Cache {
@@ -1673,17 +1674,17 @@ fn main() -> int {
 Error:
 
 ```
-'cfg' is frozen (an 'atomic Config'); cannot assign to 'cfg.limits.hi'
-'cfg' is frozen (an 'atomic Config'); 'rename' is not a 'view fn'
+'cfg' is an 'atomic Config', which changes its 'atomic' fields and nothing else; cannot assign to 'cfg.limits.hi'
+'cfg' is an 'atomic Config', which changes its 'atomic' fields and nothing else; 'rename' is not a 'view fn'
 cannot store an 'atomic Config' in variable 'u', a unique reference: an 'atomic' reference is stored only as 'atomic'
 cannot make 'Holder(...)' (a 'Holder') 'atomic': field 'cache' is 'shared Cache': a 'shared' reference is aliased on its own thread
 ```
 
-The word says one thing: the reference crosses threads, its count is atomic, and the object
-is read there. `mutable` after it grants one thing more, the `atomic` fields
-([below](#atomic-mutable-the-cells-change)); the other spellings are held to their one form
-the same way, with the writes after the form (`shared mutable`, `mutex`, never `mutable
-shared`) and one qualifier to a type.
+The word says one thing: the reference crosses threads, its count is atomic, and the
+object's ordinary fields are read there. It takes no `mutable`, since its `atomic` fields
+are what it writes ([below](#the-cells-change)); the other spellings are held to their one
+form the same way, with the writes after the form (`shared mutable`, `mutex`, never
+`mutable shared`) and one qualifier to a type.
 
 ```pkn
 class Node {
@@ -1705,9 +1706,9 @@ a type takes one qualifier: 'shared mutable shared' is two
 ```
 
 Those are syntax errors, so nothing past the parser checks such a program. A `shared`
-reference, aliased on one thread, does not convert into `atomic`, although neither is
-written ([Conversions](#conversions)): a frozen object is made from a unique reference,
-whose object nothing else holds.
+reference, aliased on one thread, does not convert into `atomic`, although neither writes an
+ordinary field ([Conversions](#conversions)): an `atomic` object is made from a unique
+reference, whose object nothing else holds.
 
 ```pkn
 class Node {
@@ -1728,14 +1729,12 @@ Error:
 cannot store a 'shared Node' in variable 'f', an 'atomic' reference: a 'shared' reference is stored only as 'shared'
 ```
 
-### `atomic mutable`: the cells change
+### The cells change
 
-`atomic mutable T` is that object with its cells open to every thread: its `atomic` fields
-are written, each by an atomic operation of its own, and nothing else of it is. Every other
-access is a frozen object's, so a field that is no cell is read and never assigned, and a
-method that is no `view fn` is not called. It is a form of its own, not a conversion: an
-`atomic T` is not stored as an `atomic mutable T`, nor the other way about, so a counter
-several threads bump is declared `atomic mutable` where the object is made.
+An `atomic T`'s `atomic` fields are open to every thread: each is written by an atomic
+operation of its own, and nothing else of the object is. So a field that is no cell is read
+and never assigned, and a method that is neither a `view fn` nor an `atomic fn` is not
+called.
 
 ```pkn
 import ::io;
@@ -1746,13 +1745,13 @@ class Stats {
   done: atomic bool;
 }
 
-async fn record(st: atomic mutable Stats, n: int) -> int {
+async fn record(st: atomic Stats, n: int) -> int {
   for i in 0..n { st.served += 1; }
   return n;
 }
 
 fn main() -> int {
-  let st: atomic mutable Stats = Stats("s", 0, False);
+  let st: atomic Stats = Stats("s", 0, False);
   let a = record(st, 1000);
   let b = record(st, 1000);
   let ids = await a + await b;
@@ -1768,7 +1767,7 @@ Output:
 s served 2000, done True
 ```
 
-An `atomic T` holds those cells read-only:
+A field that is no cell stays read-only, however many threads hold the object:
 
 ```pkn
 class Stats {
@@ -1788,14 +1787,14 @@ fn main() -> int {
 Error:
 
 ```
-'st' is frozen (an 'atomic Stats'); its cell 'st.served' is read, not written: hold it as an 'atomic mutable Stats' to change its cells
-'st' is frozen (an 'atomic Stats'); cannot assign to its field 'name'
+'st' is an 'atomic Stats', which changes its 'atomic' fields and nothing else; cannot assign to its field 'name'
 ```
 
-A method that writes a cell of its own object says so: it is an `atomic fn`, which every
-receiver whose cells may change calls and a frozen one does not. A `view fn` writes nothing
-of its object, its cells included, so writing one there is an error; a plain `fn` may write
-a cell, and takes a receiver that can change anything.
+A method that writes a cell of its own object says so: it is an `atomic fn`, which an
+`atomic` receiver calls where a plain `fn` -- which may write any field -- is refused. The
+marker is in the class's signature, so an importer, who has not the body, knows it too. A
+`view fn` writes nothing of its object, its cells included, so writing one there is an
+error:
 
 ```pkn
 class Stats {
@@ -1803,12 +1802,10 @@ class Stats {
 }
 
 impl Stats {
-  atomic fn bump() { self.served += 1; }
+  view fn bump() { self.served += 1; }
 }
 
 fn main() -> int {
-  let st: atomic Stats = Stats(0);
-  st.bump();
   return 0;
 }
 ```
@@ -1816,7 +1813,35 @@ fn main() -> int {
 Error:
 
 ```
-'bump' writes an 'atomic' field of its object, and 'st' is frozen (an 'atomic Stats'): hold it as an 'atomic mutable Stats' to change its cells
+'self.served' is a cell of a 'view fn''s object, and a 'view fn' writes nothing of it: declare an 'atomic fn' to write its object's 'atomic' fields
+```
+
+Declared `atomic fn`, it is called on an `atomic` receiver, while a plain `fn` of the same
+class is not:
+
+```pkn
+class Stats {
+  name: Str;
+  served: atomic int;
+}
+
+impl Stats {
+  atomic fn bump() { self.served += 1; }
+  fn rename(n: Str) { self.name = move n; }
+}
+
+fn main() -> int {
+  let st: atomic Stats = Stats("s", 0);
+  st.bump();
+  st.rename("t");
+  return 0;
+}
+```
+
+Error:
+
+```
+'st' is an 'atomic Stats', which changes its 'atomic' fields and nothing else; 'rename' is not a 'view fn'
 ```
 
 ## `Copyable`
@@ -1919,19 +1944,20 @@ that the finished feature needs; what `parallel for` costs, and why, is in
   none (`T`: unique, one owner, nothing writes it; the cheapest), `mutable T` (one owner, who
   writes it), `shared T` (aliases on one thread, none writing), `shared mutable T` (aliases that
   write), `atomic T` (over a value, a cell holding a number, `bool` or `char`; over a
-  reference, a frozen object counted atomically, whose `atomic mutable T` writes its cells
-  and nothing else), `mutex T` (a cell holding an object written under its mutex). A
+  reference, an object counted atomically, whose ordinary fields are read and whose
+  `atomic` fields are its cells), `mutex T` (a cell holding an object written under its mutex). A
   struct, a tuple or an array takes none, and so does a number; `mem::Box<T>` does. A part of a type takes one, as part of the type: a type argument
   (`List<shared Node>`, every form but `mutex`), a tuple's or an array's element (`shared`
   or `shared mutable`: `shared Node[4]` is four shared references) and a function type's
   parameter or result (`mutable`, `shared`, `shared mutable`). A `shared` argument binds a by-value
   or `inout` `T` to its form, which is Copyable.
 - A unique reference converts into every form; `mutable T` flows into `T` freely, and `T` gains
-  `mutable` only by `move` or as a temporary; a `shared` reference, a frozen object and a cell
+  `mutable` only by `move` or as a temporary; a `shared` reference, an `atomic` object and a cell
   convert only as they are (`shared T` and `shared mutable T` never into each other). Nothing
   converts back.
-- Through an immutable reference (`T`, `shared T`, a frozen object) no field is assigned, no
-  method but a `view fn` is called, and nothing is passed to `inout`; a unique field follows
+- Through an immutable reference (`T`, `shared T`, `atomic T`) no ordinary field is
+  assigned, no method but a `view fn` is called -- plus, on an `atomic T`, an `atomic fn` --
+  and nothing is passed to `inout`; a unique field follows
   its root, a `shared mutable` field keeps its writes through any root. `self` is mutable
   in every method but a `view fn`.
 - A `view T` parameter takes every form of the object, an `inout T` a `mutable` or `shared mutable`
@@ -1955,17 +1981,15 @@ that the finished feature needs; what `parallel for` costs, and why, is in
   `compareExchange(expected, desired) -> bool`. A copy of an atomic place is another handle
   (`let m = n` a read-only copy of the value); a value makes a new cell. A cell takes no
   `mutable`, and a `let` one is a warning: nothing changes it through its name.
-- `atomic T` over a reference: frozen with everything it holds after the send check;
-  immutable access, its `atomic` fields read and never written;
-  `atomic mem::Box<mem::Buffer<T>>` is a frozen buffer a `parallel for` reads through
-  `value()`.
-- `atomic mutable T`: that object with its `atomic` fields written, by their own atomic
-  operations, and nothing else of it; a form of its own, which neither converts into
-  `atomic T` nor comes from it.
-- The parser holds every qualifier to its form: `mutable shared T`, `mutable atomic T`,
-  `mutex mutable T`, `mutable mutex T`, two qualifiers on one type and
-  any `const` are syntax errors, and `atomic mutable` over a value, which no cell takes, is
-  Sema's.
+- `atomic T` over a reference: counted atomically with everything it holds after the send
+  check; its ordinary fields read and never written, its `atomic` fields written by their
+  own atomic operations and nothing else of it;
+  `atomic mem::Box<mem::Buffer<T>>` is a buffer a `parallel for` reads through `value()`.
+  A method that writes one of those cells is an `atomic fn`, which an `atomic` receiver
+  calls where a plain `fn` is refused.
+- The parser holds every qualifier to its form: `mutable shared T`,
+  `mutex mutable T`, `mutable mutex T`, two qualifiers on one type (`atomic mutable T` and
+  `mutable atomic T` among them) and any `const` are syntax errors.
 - `Copyable` is a built-in, structural trait: numbers, `bool`, `char`, `shared` references,
   handles and values of such parts. `T is Copyable` bounds a template; `impl Copyable for X`
   is an error. A move-only value read from a place flows into an owning slot by `move`, a
@@ -1983,8 +2007,7 @@ that the finished feature needs; what `parallel for` costs, and why, is in
 | `shared mutable T` | an object | aliases on one thread | by every alias | never | a `mutable T`, or `move` of a `T`, or a new object |
 | `atomic T` | a cell of a number, `bool` or `char` | handles on any thread | by its atomic operations | as a handle | a value (a new cell); another handle (the same cell) |
 | `mutex T` | a cell of an object behind a mutex | handles on any thread | in `lock ... as v: inout` blocks | as a handle | a `mutable T`, or `move` of a `T`, or a new object, after the send check |
-| `atomic T` | a frozen object, counted atomically | handles on any thread | never | as a handle | a unique reference, moved or new, after the send check |
-| `atomic mutable T` | that object, its cells written | handles on any thread | by the `atomic` fields' operations | as a handle | a unique reference, moved or new, after the send check |
+| `atomic T` | an object counted atomically | handles on any thread | by the `atomic` fields' operations, and no other way | as a handle | a unique reference, moved or new, after the send check |
 
 A qualifier is written before the type of a variable (`let n: mutable Node = ...`, or alone,
 `let n: mutable = ...`), a parameter (`cfg: atomic Config`), a field (`hits: atomic
@@ -1993,19 +2016,19 @@ before a part of a type: a type argument, a tuple's element, an array's elements
 function type's parameter or result (`List<shared Node>`, `(int, shared Node)`, `shared
 Node[4]`, `(shared Node) -> int`, [Qualifiers in a type](#qualifiers-in-a-type)). Each
 word buys one thing: `mutable`, the writes through the owner; `shared`, several owners;
-`atomic`, a reference that crosses threads, counted atomically, whose object is read there
-(`atomic mutable`, whose `atomic` fields alone are written); `mutex`, an
+`atomic`, a reference that crosses threads, counted atomically, whose ordinary fields are
+read there and whose `atomic` fields are its cells; `mutex`, an
 object written under a lock, which is mutable already (`'mutex mutable' is spelled 'mutex': a
 mutex is mutable already`). A type takes one qualifier (`a type takes one qualifier:
 'shared mutable shared' is two`), and the writes are written after the form (`'mutable shared' is
-spelled 'shared mutable': the form first, then the writes`, `'mutable atomic' is spelled
-'atomic mutable': the form first, then the writes`). Those are syntax errors. `shared`,
+spelled 'shared mutable': the form first, then the writes`). `atomic` takes no `mutable` on
+either side, since its cells are what it writes (`a type takes one qualifier: 'atomic
+mutable' is two`). Those are syntax errors. `shared`,
 `shared mutable` and `atomic` qualify a reference: on a value
 (`shared int`, `shared mutable Point`, `shared int[2]`, `atomic Pair`) each is an error,
 and so is `mutable` on one (`'mutable' applies to objects; 'int' is a value: its storage is
 rewritten by assignment, which 'let' fixes`). Over a value `atomic` is the cell, which takes
-a number, `bool` or `char` and no `mutable` (`an 'atomic' cell is written by its operations
-and takes no 'mutable'; 'atomic mutable' holds an object whose cells change, not 'int'`).
+a number, `bool` or `char`.
 `mutex` holds an object in this version (`mutex int` is
 an error: wrap the value in a class).
 
@@ -2014,15 +2037,14 @@ an error: wrap the value in a class).
 The declared type of the destination converts, in every declaration, assignment, argument,
 return and store:
 
-| Into \ from | a new object, or `move` of a `T` or `mutable T` | `shared` | `shared mutable` | `atomic` | `atomic mutable` | a cell, `mutex` |
-|---|---|---|---|---|---|---|
-| `T` | moves | error | error | error | error | error |
-| `mutable T` | moves | error | error | error | error | error |
-| `shared` | converts | copies | error | error | error | error |
-| `shared mutable` | converts | error | copies | error | error | error |
-| `atomic` | send check, then frozen | error | error | copies | error | error |
-| `atomic mutable` | send check, then frozen | error | error | error | copies | error |
-| `mutex` | send check, then a new cell | error | error | error | error | copies, the same form |
+| Into \ from | a new object, or `move` of a `T` or `mutable T` | `shared` | `shared mutable` | `atomic` | a cell, `mutex` |
+|---|---|---|---|---|---|
+| `T` | moves | error | error | error | error |
+| `mutable T` | moves | error | error | error | error |
+| `shared` | converts | copies | error | error | error |
+| `shared mutable` | converts | error | copies | error | error |
+| `atomic` | send check, then counted atomically | error | error | copies | error |
+| `mutex` | send check, then a new cell | error | error | error | copies, the same form |
 
 A unique reference converts into every form, and gains `mutable` only by `move` or as a
 temporary. A `T` or a `mutable T` read from a place (a variable, a parameter, a field) without
@@ -2033,7 +2055,7 @@ it 'shared Node'`, [Ownership transfers](16-memory.md#ownership-transfers)), and
 'mutable' only by 'move'`. Every other form is stored only as it is: `cannot store a 'shared mutable
 Node' in variable 'r', a 'shared' reference: a 'shared mutable' reference is stored only as
 'shared mutable'`, and the same for a `shared Node` into a `Node` or an `atomic
-Node`, an `atomic Config` into a `Config` or an `atomic mutable Config`, a `mutex Node` into
+Node`, an `atomic Config` into a `Config`, a `mutex Node` into
 a `Node`.
 A `view T` parameter takes every form of `T`; an `inout T` takes a `mutable` or `shared mutable`
 one.
@@ -2071,8 +2093,8 @@ one.
   value that passes the send check (`the result of 'async fn' 'give' (a 'shared Job') cannot
   cross to the task's awaiter`). A struct, a tuple, an array or an optional crosses as a number
   does; a function value does not.
-- An async method's receiver crosses to the task. A receiver that is no handle (`atomic`,
-  `atomic mutable`) is lent for the task, so the call is awaited where it is written (`'c.read()' lends 'c' to the
+- An async method's receiver crosses to the task. A receiver that is no handle (`atomic`)
+  is lent for the task, so the call is awaited where it is written (`'c.read()' lends 'c' to the
   task it starts: 'await' it where it is called`; an `await` of something else, as in `await
   c.dup().n`, names the call: `'await' the call itself, '(await c.dup())'`). An override keeps
   its slot's colour (`override of 'get' must be an 'async fn', like the method it overrides`),
@@ -2115,7 +2137,7 @@ one.
   (`'async fn main' is a program's entry point: a module that others import cannot declare
   one`). In this version `await` is allowed in an ordinary function too, and blocks the thread.
 - The send check at an async call's arguments: a number, a `bool`, a `char`, a `Str`, a
-  handle (a cell, `mutex`, `atomic`, `atomic mutable`) and a unique object, a `T` or a `mutable T`,
+  handle (a cell, `mutex`, `atomic`) and a unique object, a `T` or a `mutable T`,
   whose fields, own and inherited and through structs, tuples, arrays, optionals and enum
   payloads, all cross. A unique object crosses by `move` or as a temporary; copying one into
   a task is an error (`cannot copy 'a' (a unique 'Node') into a task: write 'move a' to
@@ -2191,9 +2213,8 @@ one.
   the compiler cannot resolve ([What a `lock` block calls](#what-a-lock-block-calls)).
 - **`atomic T`, the cell.** Over a value, `T` is a number type, `bool`, `char` or a fixed
   array of them; any other value takes no `atomic` at all (`'atomic' qualifies a reference;
-  '(int, int)' is a value`). A cell takes no `mutable` (`an 'atomic' cell is written by its
-  operations and takes no 'mutable'; 'atomic mutable' holds an object whose cells change,
-  not 'int'`). A read is an atomic load, `=` an atomic store,
+  '(int, int)' is a value`). A cell takes no `mutable`, since its operations are its writes
+  (`a type takes one qualifier: 'atomic mutable' is two`). A read is an atomic load, `=` an atomic store,
   `+=` and `-=` one atomic operation (integers wrap; `f32` and `f16` round on every store;
   narrow integers wrap on reads); `x.exchange(v)` returns the value found;
   `x.compareExchange(expected, desired)
@@ -2203,28 +2224,24 @@ one.
   place (a declaration without `let`, an argument, a result, `self.f = p` in `__init__`) is
   another handle to the cell, a `let` declaration a copy of its value; any other value flowing into an `atomic` slot makes a new cell. A struct
   cannot hold an `atomic` field in this version; a class can.
-- **`atomic T`, the frozen object.** Over a reference, `atomic` says the reference crosses
+- **`atomic T`, the object.** Over a reference, `atomic` says the reference crosses
   threads and its count is atomic. A unique object, a `T` or a
   `mutable T`, flowing into an `atomic` slot is send-checked (`cannot make 'Holder(...)'
-  (a 'Holder') 'atomic': field 'cache' is 'shared Cache'`) and frozen: a walk visits
+  (a 'Holder') 'atomic': field 'cache' is 'shared Cache'`) and converted: a walk visits
   every object it holds through its fields, arrays and buffers; a `shared` reference does
   not convert into the slot. The handle copies anywhere, and reads through it count nothing.
-  Access is immutable (`'cfg' is frozen (an 'atomic Config'); cannot assign to its
-  field 'hi'`, `'cfg' is frozen (an 'atomic Config'); 'rename' is not a 'view fn'`), its
-  `atomic` fields included (`'st' is frozen (an 'atomic Stats'); its cell 'st.served' is
-  read, not written: hold it as an 'atomic mutable Stats' to change its cells`), and a
-  method that writes one is not called on it: such a method is an `atomic fn`, which a
-  frozen receiver refuses (`'bump' writes an 'atomic' field of its object, and 'st' is
-  frozen (an 'atomic Stats')`). `atomic` of a value that is no cell's contents is an error
-  (`'atomic' qualifies a reference; 'Pair' is a value: box it ('mem::Box<Pair>') to
+  Its ordinary fields are immutable (`'cfg' is an 'atomic Config', which changes its
+  'atomic' fields and nothing else; cannot assign to its field 'hi'`, the same head and
+  `'rename' is not a 'view fn'`); its `atomic` fields are cells, written by their own atomic
+  operations from any thread. A method that writes one is an `atomic fn`, which an `atomic`
+  receiver calls where a plain `fn` is refused; the marker is in the class's signature, so
+  an importer knows it without the body. It takes no `mutable` on either side (`a type takes
+  one qualifier: 'atomic mutable' is two`, a syntax error), and it is stored only as itself
+  (`cannot store an 'atomic Cache' in variable 'c', a unique reference: an 'atomic'
+  reference is stored only as 'atomic'`). `atomic` of a value that is no cell's contents is
+  an error (`'atomic' qualifies a reference; 'Pair' is a value: box it ('mem::Box<Pair>') to
   share what it holds`): `let xs: atomic mem::Box<mem::Buffer<float>> = mem::Box(move
-  b)` freezes the box, the buffer and its elements.
-- **`atomic mutable T`.** That object with its `atomic` fields written, each by its own
-  atomic operation, and nothing else of it: every other access is a frozen object's. It is
-  a form of its own, stored only as itself (`cannot store an 'atomic Cache' in variable 'c',
-  an 'atomic mutable' reference: an 'atomic' reference is stored only as 'atomic'`), and
-  `mutable` comes after the form (`'mutable atomic' is spelled 'atomic mutable': the form
-  first, then the writes`, a syntax error).
+  b)` converts the box, the buffer and its elements.
 
 ## Limits for now
 
@@ -2235,7 +2252,7 @@ one.
 - A task handle has one operation, `await`, which spends it; the compiler requires every
   handle in a variable to be awaited (or moved) before its scope ends, so that no task is
   dropped while it runs, and does not follow one stored in a field, an element or a tuple.
-- An async method's receiver that is no handle (`atomic`, `atomic mutable`) has to be awaited where the
+- An async method's receiver that is no handle (`atomic`) has to be awaited where the
   call is written. The contents of a `mutex` object are reached only in a `lock` block, where
   `await` is not allowed, so no async method runs on them.
 - A part of a type takes some forms only ([Qualifiers in a type](#qualifiers-in-a-type)):
@@ -2258,11 +2275,11 @@ one.
 
 | Error | Trigger |
 |-------|---------|
-| Conversion refused | `let u: Node = s` with `s: shared Node`; `let m: mutable Node = a` with `a` a `Node` read from a place (`a reference gains 'mutable' only by 'move'`), and `let l: mutex Node = a` likewise (`a reference becomes a 'mutex' only by 'move'`); a `shared mutable` into a `shared` slot or back; a `shared` into an `atomic` slot; an `atomic` or an `atomic mutable` into anything but its own form; a `mutex` into anything but `mutex` |
+| Conversion refused | `let u: Node = s` with `s: shared Node`; `let m: mutable Node = a` with `a` a `Node` read from a place (`a reference gains 'mutable' only by 'move'`), and `let l: mutex Node = a` likewise (`a reference becomes a 'mutex' only by 'move'`); a `shared mutable` into a `shared` slot or back; a `shared` into an `atomic` slot; an `atomic` into anything but `atomic`; a `mutex` into anything but `mutex` |
 | Qualifier on a value | `shared int`, `shared mutable Point`, `shared int[2]`, `atomic Pair`; `mutable int`, `mutable (int, int)` (`'mutable' applies to objects; ... which 'let' fixes`) |
 | Qualifier on a part of a type | `(int, mutable Node)` (`an element takes no 'mutable'`); `(int, atomic Node)`, `List<mutex Node>`, `(atomic Node) -> int`; `(view shared Node) -> int` (a borrow); `mutable T` with T = `shared Node`, `shared T` with T = `shared mutable Node`; a `shared Node` into a `Node` element (`let t: (int, Node) = (1, s)`); an array literal of `shared` and `shared mutable` elements |
 | Qualifier on a borrow | `n: view mutable Node`, `n: inout shared Node` |
-| Spelling (syntax errors) | `mutable shared N`; `mutex mutable N`, `mutable mutex N`; `mutable atomic N`; `shared mutable shared N` and any second qualifier; `atomic mutable int` and `atomic P` with `P` a struct (Sema's) |
+| Spelling (syntax errors) | `mutable shared N`; `mutex mutable N`, `mutable mutex N`; `atomic mutable N`, `mutable atomic N`, `atomic mutable int`; `shared mutable shared N` and any second qualifier; `atomic P` with `P` a struct (Sema's) |
 | Write through an immutable reference | `cfg.name = "x"` with `cfg` a `Config` (`'cfg' is immutable (a 'Config'; write 'mutable Config' to change it); cannot assign to its field 'name'`); `c.xs[0] = 1` (`cannot assign to its elements`); through a `shared` field (`field 'cache' is immutable (a 'shared Cache'; write 'shared mutable Cache' to change it)`), a frozen object (`'cfg' is frozen (an 'atomic Config')`); `mark(cfg)` to an `inout` parameter (`it cannot be passed to 'inout' parameter 'n'`); a `match` binding |
 | Non-`view` method on an immutable reference | `cfg.rename("y")`, `ro.get()`, `s.concat("b")` with `s` a `Str` (`'s' is immutable (a 'Str'; write 'mutable Str' to change it); 'concat' is not a 'view fn'`) |
 | Copy into a task | `consume(a)` with `a` a unique `Node` |

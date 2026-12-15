@@ -100,10 +100,12 @@ std::string immutable(const std::string &what, const std::string &ty) {
          (shared ? "shared mutable " : "mutable ") + bare + "' to change it)";
 }
 
-/// The head of a refused write through @p what, a frozen object of type
-/// @p ty (`atomic T`): nothing makes it writable.
+/// The head of a refused write through @p what, an `atomic` object of type
+/// @p ty: its `atomic` fields are the only ones it changes, and nothing
+/// makes the rest writable.
 std::string frozen(const std::string &what, const std::string &ty) {
-  return "error: " + what + " is frozen (an 'atomic " + ty + "')";
+  return "error: " + what + " is an 'atomic " + ty +
+         "', which changes its 'atomic' fields and nothing else";
 }
 
 /// The message of a qualifier written on a borrow: @p what is `parameter

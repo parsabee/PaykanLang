@@ -823,34 +823,11 @@ bool Sema::checkAtomicMemberAssign(ast::MemberAssignStmt *node,
   return true;
 }
 
-/// A cell is written through a reference that may change its cells: a
-/// frozen object's (`atomic T`) are read and never written, while an
-/// `atomic mutable T` is held for exactly that.  @p place is the cell.
+/// A cell is written through the reference that reaches it: every form may
+/// change an object's cells, which are what an `atomic` object writes, so
+/// only a `view fn`'s own object refuses.  @p place is the cell.
 bool Sema::checkCellWritable(const ast::Expr *recv, const ast::Expr *place,
                              ast::SourceLocation loc) {
-  // The reference the cell is reached through, and every one on the way:
-  // a field of a frozen object is frozen too, whatever it holds.
-  for (const ast::Expr *p = recv; p;) {
-    const ast::Qualifier q = qualifierOf(p);
-    if (q.Form == ast::QualForm::Atomic && !q.Mutable) {
-      ast::Type *ty =
-          ast::stripOptional(const_cast<ast::Expr *>(p)->getResolvedType());
-      error(loc, "'" + placeText(p) + "' is frozen (an '" + formName(q, ty) +
-                     "'); its cell '" + placeText(place) +
-                     "' is read, not written: hold it as an '" +
-                     formName(ast::Qualifier{ast::QualForm::Atomic, true}, ty) +
-                     "' to change its cells");
-      return false;
-    }
-    if (const auto *ma = ast::dyn_cast<ast::MemberAccessExpr>(p))
-      p = ma->getReceiver();
-    else if (const auto *se = ast::dyn_cast<ast::SubscriptExpr>(p))
-      p = se->getArray();
-    else if (const auto *ti = ast::dyn_cast<ast::TupleIndexExpr>(p))
-      p = ti->getTuple();
-    else
-      break;
-  }
   // `self.f`: a `view fn` writes nothing of its object, its cells included,
   // so writing one is an `atomic fn`'s (whose receiver says the cells may
   // change) or a plain `fn`'s (whose receiver may change anything).
@@ -3030,32 +3007,14 @@ bool Sema::checkQualifierApplies(ast::Qualifier q, ast::Type *inner,
       return false;
     }
     return true;
+  // `atomic` over a number is the cell, and never reaches here
+  // (resolveAtomicAnnotation); over anything else it names a reference, as
+  // `shared` does.
   case ast::QualForm::Shared:
+  case ast::QualForm::Atomic:
     if (!ref) {
       error(loc, std::string("'") + q.spelling() + "' qualifies a reference; " +
                      value);
-      return false;
-    }
-    return true;
-  case ast::QualForm::Atomic:
-    if (!ref) {
-      // `atomic` over a number is the cell, and never reaches here
-      // (resolveAtomicAnnotation); `atomic mutable` over one is the object
-      // form written on a value.
-      if (q.Mutable && !sharesStorage(inner))
-        error(loc, "an 'atomic' cell is written by its operations and takes "
-                   "no 'mutable'; 'atomic mutable' holds an object whose "
-                   "cells change, not '" +
-                       typeName(inner) + "'");
-      else
-        error(loc, std::string("'") + q.spelling() +
-                       "' qualifies a reference; " + value);
-      return false;
-    }
-    if (q.Mutable && ast::isa<ast::AtomicType>(inner)) {
-      error(loc, "an 'atomic' cell is written by its operations and takes no "
-                 "'mutable': 'atomic mutable' holds an object whose cells "
-                 "change");
       return false;
     }
     return true;
@@ -3658,11 +3617,9 @@ static std::string immutableText(const std::string &what,
     return what + " is immutable (a '" + in(ast::QualForm::Shared, false) +
            "'; write '" + in(ast::QualForm::Shared, true) + "' to change it)";
   case ast::QualForm::Atomic:
-    // `atomic mutable` changes the object's cells, and nothing else.
-    if (q.Mutable)
-      return what + " is an '" + in(ast::QualForm::Atomic, true) +
-             "', which changes its 'atomic' fields and nothing else";
-    return what + " is frozen (an '" + in(ast::QualForm::Atomic, false) + "')";
+    // An `atomic` object changes its cells, and nothing else of itself.
+    return what + " is an '" + in(ast::QualForm::Atomic, false) +
+           "', which changes its 'atomic' fields and nothing else";
   case ast::QualForm::Mutex: // mutable always
     break;
   }
@@ -3797,9 +3754,9 @@ std::string Sema::constPlace(const ast::Expr *e) {
           declared = ct->findFieldQualifier(ma->getFieldName());
         else if (const auto *st = ast::dyn_cast<ast::StructType>(rt))
           declared = st->findFieldQualifier(ma->getFieldName());
-        // An `atomic mutable` field's `mutable` buys its own `atomic` fields
-        // (checkAtomicMemberAssign), never the rest of the object, so no root
-        // makes the rest writable: the form itself is what to report.
+        // An `atomic` field holds an object whose own `atomic` fields are
+        // written (checkAtomicMemberAssign), never the rest of it, so no
+        // root makes the rest writable: the form itself is what to report.
         if (!declared.Mutable || declared.Form == ast::QualForm::Atomic)
           return immutableText("field '" + ma->getFieldName() + "'", q, ty);
       } else if (q.Form != ast::QualForm::Unique &&

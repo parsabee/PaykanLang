@@ -234,24 +234,10 @@ bool Sema::checkSharedReceiver(const ast::MethodCallExpr *call,
 bool Sema::checkMethodReceiver(const ast::MethodCallExpr *call,
                                const ast::MethodDecl *method) {
   // An `atomic fn` writes its object's `atomic` fields and nothing else of
-  // it: every receiver whose cells may change calls it, and a frozen one
-  // (`atomic T`), whose cells are read and never written, does not.  It
-  // changes no ordinary field, so no other receiver check is its concern.
-  if (method->isAtomicMethod()) {
-    const ast::Qualifier q = qualifierOf(call->getReceiver());
-    if (q.Form != ast::QualForm::Atomic || q.Mutable)
-      return true;
-    ast::Type *ty = ast::stripOptional(call->getReceiver()->getResolvedType());
-    error(call->getLocation(),
-          "'" + call->getMethodName() +
-              "' writes an 'atomic' field of its object, and '" +
-              placeText(call->getReceiver()) + "' is frozen (an '" +
-              formName(q, ty) + "'): hold it as an '" +
-              formName(ast::Qualifier{ast::QualForm::Atomic, true}, ty) +
-              "' to change its cells");
-    return false;
-  }
-  if (method->isView())
+  // it, as a `view fn` writes none of them: every receiver calls either, an
+  // `atomic` one (whose cells are what it writes) included.  Neither changes
+  // an ordinary field, so no other receiver check is their concern.
+  if (method->isAtomicMethod() || method->isView())
     return true;
   // `self.m()` in a method that may change `self`: whether that changes
   // `self` depends on m, which the warning works out once every body is
