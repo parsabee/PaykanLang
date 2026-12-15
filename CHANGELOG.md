@@ -13,6 +13,21 @@ samples/concurrency/README.md.
 
 ### Added
 
+- `atomic fn`, a method that writes its object's `atomic` fields and nothing else of it
+  (docs/language/19-concurrency.md, "`atomic` frozen objects"): every receiver whose cells
+  may change calls it, and a frozen one (`atomic T`), whose cells are read and never
+  written, does not (`'bump' writes an 'atomic' field of its object, and 'st' is frozen (an
+  'atomic Stats'): hold it as an 'atomic mutable Stats' to change its cells`). The marker
+  is part of the signature and travels in the module interface, so the rule holds for an
+  imported class exactly as for one at hand; it was read out of the method's body before,
+  which an importer has not, so the same program compiled once the class moved into a
+  module. A `view fn` writes nothing of its object, its cells included (`'self.served' is a
+  cell of a 'view fn''s object, and a 'view fn' writes nothing of it: declare an 'atomic
+  fn' to write its object's 'atomic' fields`), and no method is both (`a method is an
+  'atomic fn' or a 'view fn', not both`). An initializer, a free function and a struct's
+  method cannot be one, and an override matches the method it overrides. A plain `fn` may
+  still write a cell; its receiver is one that can change anything.
+
 - One `match` arm written after `as` (#395; docs/language/08-match.md, "One arm"): `match s
   as str: view Str { ... }` and `match v as b: view B { ... }` run the block for what the
   arm names and pass over anything else the subject may be, which is what a `match` of one

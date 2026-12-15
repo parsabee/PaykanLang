@@ -6095,11 +6095,6 @@ bool Sema::visitTranslationUnit(ast::TranslationUnit *node) {
   // always makes are over every instantiation too.
   if (ok && !hasErrors() && !checkEndlessRecursion(node))
     ok = false;
-  // And which methods write a cell of their own object, so a call of one on
-  // a frozen object can be reported.
-  if (ok && !hasErrors() && !checkFrozenCellCalls())
-    ok = false;
-
   // The suggestions need every body checked, and are noise next to errors.
   if (ok && !hasErrors())
     warnMissingViewFns();

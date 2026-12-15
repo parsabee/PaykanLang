@@ -191,7 +191,7 @@ public:
     /// Declare a virtual method and add it to the class (updates the vtable).
     ClassTypeBuilder &method(const std::string &name, Type *retTy,
                              std::vector<Type *> params = {},
-                             uint8_t flags = MethodDecl::None,
+                             uint16_t flags = MethodDecl::None,
                              ParamModes modes = {});
 
     /// Add an instance field.

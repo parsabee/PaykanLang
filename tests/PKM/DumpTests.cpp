@@ -25,18 +25,18 @@ std::string dumpOf(const std::vector<uint8_t> &b, DumpOptions opts = {}) {
 // The section hashes depend on the release version, which the manifest and
 // the interface carry: a version bump regenerates them.
 const char *const kGolden =
-    R"(pkm 0.3.0, 6 sections, table sha256 0d3b7e4c05bebbff
-iface_hash 010b5ba8ab8f260f7079008cce1e7d87ff35e9bf4f32e3c4e2aff72ba81348ad
+    R"(pkm 0.3.0, 6 sections, table sha256 1c9c24426a15cbf0
+iface_hash 465454b01743bed6101b426c5b750670fee0c17881809851e02e8c8dc8c0bf1b
 tmpl_hash 0000000000000000000000000000000000000000000000000000000000000000
 code_hash 31635559fa224a2c41eac6c6a0ecf6e9b08ee0747deaf38cbf2f08365f54f4c6
-module_hash dca8acfde2ac9a55ece27243925e58f97951069785778ca37d56f0f9881fe7ec
+module_hash bbd5c988f5a27a8f423a5c86e137396cab96356e09f180d233c7cf8e15051ba6
 sections:
   #0 MANIFEST flags REQUIRED offset 0x1c0 size 426 sha256 f367142a3504783b
-  #1 IFACE flags REQUIRED offset 0x370 size 640 sha256 010b5ba8ab8f260f
-  #2 CODE flags REQUIRED offset 0x5f0 size 21 sha256 31635559fa224a2c
-  #3 SYMIDX flags - offset 0x608 size 6 sha256 12643e6ba7fdc1f1
-  #4 PAYLOAD flags INSTANCED offset 0x610 size 11 sha256 18e9d2416680ac3c
-  #5 PAYLOAD flags INSTANCED offset 0x620 size 19 sha256 6d8555986ae05822
+  #1 IFACE flags REQUIRED offset 0x370 size 648 sha256 465454b01743bed6
+  #2 CODE flags REQUIRED offset 0x5f8 size 21 sha256 31635559fa224a2c
+  #3 SYMIDX flags - offset 0x610 size 6 sha256 12643e6ba7fdc1f1
+  #4 PAYLOAD flags INSTANCED offset 0x618 size 11 sha256 18e9d2416680ac3c
+  #5 PAYLOAD flags INSTANCED offset 0x628 size 19 sha256 6d8555986ae05822
 manifest:
   module geometry::shapes
   contents 0x1 (HAS_CODE)

@@ -12,6 +12,9 @@ class Config {
   limits: Limits;
   hits: atomic int;
   fn rename(n: Str) { self.name = move n; }
+  // Writes its object's `atomic` fields and nothing else of it: every
+  // receiver whose cells may change calls it, a frozen one does not.
+  atomic fn bump() { self.hits += 1; }
 }
 struct Pair {
   a: int;
@@ -24,6 +27,7 @@ fn main() -> int {
   cfg.name = "x";                    // error: frozen
   cfg.rename("y");                   // error: `rename` is not a `view fn`
   cfg.hits += 1;                     // error: its cells are read, not written
+  cfg.bump();                        // error: an `atomic fn` on a frozen receiver
   let u: Config = cfg;               // error: none back
   let m: mutable Config = cfg;       // error: not into `mutable` either
   let w: atomic mutable Config = cfg;  // error: nor into the form that writes its cells

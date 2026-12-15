@@ -288,6 +288,10 @@ private:
       open("shared");
       close();
     }
+    if (d.isAtomicMethod()) { // `atomic fn`: it writes its object's cells
+      open("atomic");
+      close();
+    }
     if (d.hasInferredResult()) {
       open("inferred");
       close();

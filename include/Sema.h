@@ -935,21 +935,6 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   unsigned ConditionalOperand = 0;
   /// `move x`: the variable's type, and x ends; nullptr after an error.
   ast::Type *checkMove(ast::UnaryExpr *node);
-  /// A method call on a frozen receiver (`atomic T`), kept until every body
-  /// is checked: whether the method writes a cell of `self` is known only
-  /// then (MethodUse::WritesCell).
-  struct FrozenCellCall {
-    const ast::ClassType *Class = nullptr;
-    std::string Method;
-    std::string Receiver;
-    ast::Qualifier Form;
-    ast::SourceLocation Loc;
-  };
-  std::vector<FrozenCellCall> FrozenCellCalls;
-  /// Report each call of a method that writes a cell of `self` on a frozen
-  /// receiver; false when any was reported.  Run once every body is
-  /// checked, as checkParSafety is.
-  bool checkFrozenCellCalls();
   /// Error at @p loc (and false) when the cell @p place, reached through
   /// @p recv, is a frozen object's: those are read, never written.
   bool checkCellWritable(const ast::Expr *recv, const ast::Expr *place,
@@ -1065,10 +1050,6 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
     /// it, which a `view fn` cannot, so whether the template's method could
     /// be one depends on the instance.
     bool CopiesTypeArgument = false;
-    /// Writes an `atomic` field of `self` (a cell): a frozen object's cells
-    /// are read and never written, so the method is not called on one
-    /// (checkFrozenCellCalls), `view fn` or not.
-    bool WritesCell = false;
     std::vector<std::string> SelfCalls; // `self.m()` of a non-`view fn` m
   };
   std::deque<MethodUse> MethodUses; // stable addresses for CurrentMethodUse
@@ -2130,7 +2111,7 @@ public:
         std::string Name;
         std::string ReturnTypeName;
         std::vector<std::string> ParamTypeNames;
-        uint8_t Flags = 0;     // ast::MethodDecl::Flags
+        uint16_t Flags = 0;    // ast::MethodDecl::Flags
         ast::ParamModes Modes; // `n: inout int`
         bool operator==(const MethodInfo &) const = default;
       };
@@ -2834,7 +2815,7 @@ private:
   /// usable (an override that does not match) is reported and clears @p ok.
   ast::MethodDecl *declareMethod(ast::FuncDecl *method, ast::Type *owner,
                                  const ast::MethodDecl *overridden,
-                                 uint8_t flags, bool &ok);
+                                 uint16_t flags, bool &ok);
 
   /// Phase 4 for the `impl` blocks of @p cd's class: their methods join it.
   /// Those of the block @p only alone, when given.

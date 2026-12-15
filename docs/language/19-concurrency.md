@@ -1792,8 +1792,10 @@ Error:
 'st' is frozen (an 'atomic Stats'); cannot assign to its field 'name'
 ```
 
-A method that writes a cell of its own object is not called on one either, `view fn` or not.
-Which methods those are is known once every body is checked, so the call is reported then:
+A method that writes a cell of its own object says so: it is an `atomic fn`, which every
+receiver whose cells may change calls and a frozen one does not. A `view fn` writes nothing
+of its object, its cells included, so writing one there is an error; a plain `fn` may write
+a cell, and takes a receiver that can change anything.
 
 ```pkn
 class Stats {
@@ -1801,7 +1803,7 @@ class Stats {
 }
 
 impl Stats {
-  view fn bump() { self.served += 1; }
+  atomic fn bump() { self.served += 1; }
 }
 
 fn main() -> int {
@@ -2211,9 +2213,9 @@ one.
   field 'hi'`, `'cfg' is frozen (an 'atomic Config'); 'rename' is not a 'view fn'`), its
   `atomic` fields included (`'st' is frozen (an 'atomic Stats'); its cell 'st.served' is
   read, not written: hold it as an 'atomic mutable Stats' to change its cells`), and a
-  method that writes one is not called on it, `view fn` or not (`'bump' writes an 'atomic'
-  field of its object, and 'st' is frozen (an 'atomic Stats')`), which is known once every
-  body is checked. `atomic` of a value that is no cell's contents is an error
+  method that writes one is not called on it: such a method is an `atomic fn`, which a
+  frozen receiver refuses (`'bump' writes an 'atomic' field of its object, and 'st' is
+  frozen (an 'atomic Stats')`). `atomic` of a value that is no cell's contents is an error
   (`'atomic' qualifies a reference; 'Pair' is a value: box it ('mem::Box<Pair>') to
   share what it holds`): `let xs: atomic mem::Box<mem::Buffer<float>> = mem::Box(move
   b)` freezes the box, the buffer and its elements.

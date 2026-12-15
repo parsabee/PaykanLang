@@ -47,6 +47,32 @@ bool Sema::checkViewFnDecl(const ast::FuncDecl *method,
               "constructor's result, held as its caller declares");
     return false;
   }
+  // An `atomic fn` writes its object's `atomic` fields; a `view fn` writes
+  // nothing of it.  No method is both.
+  if (method->isAtomicMethod() && method->isView()) {
+    error(method->getLocation(),
+          "a method is an 'atomic fn' or a 'view fn', not both: a 'view fn' "
+          "writes nothing, its object's 'atomic' fields included");
+    return false;
+  }
+  if (method->isAtomicMethod() && method->getName() == names::kMethodInit) {
+    error(method->getLocation(),
+          "'" + std::string(names::kMethodInit) +
+              "' cannot be an 'atomic fn': it sets up every field of "
+              "'self', not its 'atomic' ones alone");
+    return false;
+  }
+  if (base && base->isAtomicMethod() != method->isAtomicMethod()) {
+    error(method->getLocation(),
+          "override of '" + method->getName() + "' " +
+              (base->isAtomicMethod()
+                   ? "must be an 'atomic fn', like the method it overrides"
+                   : "cannot be an 'atomic fn': the method it overrides is "
+                     "not") +
+              " (a call of either takes its receiver as the overridden "
+              "method says)");
+    return false;
+  }
   if (base && base->isShared() != method->isShared()) {
     error(method->getLocation(),
           "override of '" + method->getName() + "' " +
@@ -76,9 +102,11 @@ bool Sema::rejectFreeViewFns(ast::TranslationUnit *tu) {
   bool ok = true;
   for (auto *fns : {&tu->getFuncDecls(), &tu->getGenericFuncDecls()})
     for (auto *fn : *fns)
-      if (fn->isView() || fn->isShared()) {
-        error(fn->getLocation(), std::string("only a method can be a '") +
-                                     (fn->isShared() ? "shared" : "view") +
+      if (fn->isView() || fn->isShared() || fn->isAtomicMethod()) {
+        error(fn->getLocation(), std::string("only a method can be an '") +
+                                     (fn->isShared()         ? "shared"
+                                      : fn->isAtomicMethod() ? "atomic"
+                                                             : "view") +
                                      " fn': '" + fn->getName() +
                                      "' is a free function, with no 'self'");
         ok = false;
@@ -163,6 +191,10 @@ void Sema::warnMissingViewFns() {
       // A `shared fn` hands on a `shared mutable` self, which a `view fn`'s is
       // not: it is no family to suggest the marker for.
       changes |= m->Decl->isShared();
+      // Nor is an `atomic fn`, which writes its object's cells: a `view fn`
+      // writes nothing of its object, so the marker it is already declared
+      // with is the narrower one, and suggesting `view` would be an error.
+      changes |= m->Decl->isAtomicMethod();
     }
     if (introducedHere && !changes &&
         (intro ? !intro->isView() : isGeneric && !generic.T.Fn->isView()))

@@ -53,10 +53,15 @@ private:
   const Token &peek(size_t k = 0);
   const Token &cur() { return peek(0); }
   Tok kind(size_t k = 0) { return peek(k).Kind; }
-  /// At a method: `fn`, `view fn`, `shared fn` or `shared view fn`.
+  /// At a method: `fn`, `view fn`, `shared fn`, `shared view fn` or
+  /// `atomic fn`.  (`atomic` starts a type qualifier everywhere else, so
+  /// only `fn` after it makes this a method; a field's `atomic` follows its
+  /// name and a colon, never starting a declaration.)
   bool atMethodStart() {
     size_t k = kind() == Tok::KwAsync ? 1 : 0;
     if (kind(k) == Tok::KwShared)
+      ++k;
+    if (kind(k) == Tok::KwAtomic)
       ++k;
     if (kind(k) == Tok::KwView)
       ++k;

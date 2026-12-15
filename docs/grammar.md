@@ -269,10 +269,16 @@ without parentheses: 'B'`; `a variant's field is a value: write 'x: T'` for
 a mode); a variant is made with a call of its qualified name, `E::B(1, s)`,
 and bound by a `match` arm, `b: B { ... }`
 ([language/07-enums.md](language/07-enums.md#variants-with-fields)).
-`view fn` and `shared fn` (`shared view fn` both) mark a method: one that
-does not change `self`, and one whose `self` is a shared reference
-([language/05-classes.md](language/05-classes.md#methods-that-hand-on-self-shared-fn));
-on a free function either parses and is a semantic error.
+`view fn`, `shared fn` (`shared view fn` both) and `atomic fn` mark a
+method: one that does not change `self`, one whose `self` is a shared
+reference
+([language/05-classes.md](language/05-classes.md#methods-that-hand-on-self-shared-fn)),
+and one that writes its object's `atomic` fields and nothing else of it
+([language/19-concurrency.md](language/19-concurrency.md#atomic-frozen-objects));
+on a free function any of them parses and is a semantic error.  `atomic fn`
+is never `view fn` too (`a method is an 'atomic fn' or a 'view fn', not
+both`), and elsewhere `atomic` starts a type qualifier, so only `fn` after
+it makes it a method's mark.
 A struct body holds fields only, at least one: a method goes in an `impl`
 block, and a struct has no superclass (`struct S extn T`)
 ([language/11-structs.md](language/11-structs.md)); both are syntax errors

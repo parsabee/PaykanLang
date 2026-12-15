@@ -606,6 +606,11 @@ private:
   bool Static = false; // `static fn`: an `impl` block's function, no `self`
   bool Async = false;  // `async fn`: a task (docs/design/concurrency.md)
   bool Shared = false; // `shared fn`: a method whose `self` is shared
+  // `atomic fn`: a method that writes its object's `atomic` fields and
+  // nothing else of it, so an `atomic mutable` receiver may call it where a
+  // plain `fn` is refused (docs/language/19-concurrency.md).  A frozen
+  // receiver refuses it: a frozen object's cells are read, never written.
+  bool AtomicMethod = false;
   // Written `___init__` (Names.h): the initializer, private to its module.
   bool ModulePrivateInit = false;
   bool InferredResult = false; // `fn double(x: int) => x * 2;`
@@ -672,6 +677,9 @@ public:
   /// (docs/language/05-classes.md, "Methods that hand on self").
   bool isShared() const { return Shared; }
   void setShared(bool shared) { Shared = shared; }
+  /// `atomic fn`: writes its object's `atomic` fields and nothing else of it.
+  bool isAtomicMethod() const { return AtomicMethod; }
+  void setAtomicMethod(bool v) { AtomicMethod = v; }
 
   /// Declared `static fn` in an `impl` block: called as `Type::name()`.
   bool isStatic() const { return Static; }
@@ -1644,7 +1652,10 @@ const char *strParseMethod(BuiltinType::Kind kind);
 // Method declaration (name + signature + flags)
 class MethodDecl : public Decl {
 public:
-  enum Flags : uint8_t {
+  // A method's facts an importer reads, who has not its body.  Nine of
+  // them, so the set is two bytes wide, as the `.pkm` interface writes it
+  // (docs/design/pkm.md §3.5).
+  enum Flags : uint16_t {
     None = 0,
     Private = 1 << 0,
     View = 1 << 1,   // `view fn`: does not change `self`
@@ -1662,13 +1673,17 @@ public:
     // A `lock` block cannot call it: it may wait, or runs what the compiler
     // cannot resolve (Sema::checkParSafety), as its module's importers read.
     Waits = 1 << 7,
+    // `atomic fn`: writes its object's `atomic` fields and nothing else of
+    // it, so an `atomic mutable` receiver may call it and a frozen one may
+    // not.  Read by its module's importers, who have not its body.
+    Atomic = 1 << 8,
   };
 
 private:
   const std::string *Name; // points into ASTContext::StringPool (stable)
   Type *ReturnType;
   std::vector<Type *> ParamTypes;
-  uint8_t MethodFlags;
+  uint16_t MethodFlags;
   ParamModes Modes;               // `n: inout int`
   bool ModulePrivateInit = false; // the type's `___init__` (Names.h)
   // An instance's method whose result is a result its template wrote as a
@@ -1686,7 +1701,7 @@ private:
 
 public:
   MethodDecl(SourceLocation loc, const std::string &internedName, Type *retTy,
-             std::vector<Type *> params, uint8_t flags = None)
+             std::vector<Type *> params, uint16_t flags = None)
       : Decl(NK_MethodDecl, loc), Name(&internedName), ReturnType(retTy),
         ParamTypes(std::move(params)), MethodFlags(flags) {}
 
@@ -1728,6 +1743,10 @@ public:
   bool isParSafe() const { return MethodFlags & ParSafe; }
   bool isAsync() const { return MethodFlags & Async; }
   bool waits() const { return MethodFlags & Waits; }
+  /// `atomic fn`: writes its object's `atomic` fields and nothing else of
+  /// it, so an `atomic mutable` receiver may call it and a frozen one may
+  /// not (Sema::checkAtomicMethodReceiver).
+  bool isAtomicMethod() const { return MethodFlags & Atomic; }
   void setParSafe(bool v) {
     MethodFlags = v ? MethodFlags | ParSafe : MethodFlags & ~ParSafe;
   }

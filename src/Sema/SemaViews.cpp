@@ -233,18 +233,24 @@ bool Sema::checkSharedReceiver(const ast::MethodCallExpr *call,
 
 bool Sema::checkMethodReceiver(const ast::MethodCallExpr *call,
                                const ast::MethodDecl *method) {
-  // A frozen object's cells are read, never written: a method that writes
-  // one is not called on it, `view fn` or not.  Which methods those are is
-  // known once every body is checked, so the call is kept until then
-  // (checkFrozenCellCalls).
-  if (const ast::Qualifier q = qualifierOf(call->getReceiver());
-      q.Form == ast::QualForm::Atomic && !q.Mutable)
-    if (ast::Type *ty =
-            ast::stripOptional(call->getReceiver()->getResolvedType()))
-      if (const auto *ct = ast::dyn_cast<ast::ClassType>(ty))
-        FrozenCellCalls.push_back({ct, call->getMethodName(),
-                                   placeText(call->getReceiver()), q,
-                                   call->getLocation()});
+  // An `atomic fn` writes its object's `atomic` fields and nothing else of
+  // it: every receiver whose cells may change calls it, and a frozen one
+  // (`atomic T`), whose cells are read and never written, does not.  It
+  // changes no ordinary field, so no other receiver check is its concern.
+  if (method->isAtomicMethod()) {
+    const ast::Qualifier q = qualifierOf(call->getReceiver());
+    if (q.Form != ast::QualForm::Atomic || q.Mutable)
+      return true;
+    ast::Type *ty = ast::stripOptional(call->getReceiver()->getResolvedType());
+    error(call->getLocation(),
+          "'" + call->getMethodName() +
+              "' writes an 'atomic' field of its object, and '" +
+              placeText(call->getReceiver()) + "' is frozen (an '" +
+              formName(q, ty) + "'): hold it as an '" +
+              formName(ast::Qualifier{ast::QualForm::Atomic, true}, ty) +
+              "' to change its cells");
+    return false;
+  }
   if (method->isView())
     return true;
   // `self.m()` in a method that may change `self`: whether that changes

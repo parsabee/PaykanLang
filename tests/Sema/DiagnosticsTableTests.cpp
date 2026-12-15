@@ -946,11 +946,22 @@ fn main() -> int {
      "'bump' writes an 'atomic' field of its object, and 'st' is frozen (an 'atomic Stats'): hold it as an 'atomic mutable Stats' to change its cells",
      R"pkn(class Stats {
   served: atomic int;
-  view fn bump() { self.served += 1; }
+  atomic fn bump() { self.served += 1; }
 }
 fn main() -> int {
   let st: atomic = Stats(0);
   st.bump();
+  return 0;
+}
+)pkn"},
+    {"a cell written by a `view fn` of its own object",
+     By::Sema, "error",
+     "'self.served' is a cell of a 'view fn''s object, and a 'view fn' writes nothing of it: declare an 'atomic fn' to write its object's 'atomic' fields",
+     R"pkn(class Stats {
+  served: atomic int;
+  view fn bump() { self.served += 1; }
+}
+fn main() -> int {
   return 0;
 }
 )pkn"},

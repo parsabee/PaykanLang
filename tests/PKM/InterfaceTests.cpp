@@ -297,7 +297,16 @@ TEST(Interface, ResultModes) {
       readInterface(writeInterface(borrows), "geometry::shapes");
   ASSERT_TRUE(back) << back.status().message();
   EXPECT_EQ(*back, borrows);
-  EXPECT_LT(writeInterface(i).size(), writeInterface(borrows).size());
+  // Result modes cost bytes.  A part is padded to an 8-byte boundary
+  // (writeInterface's align(8)), so an interface's size is quantised: the
+  // comparison needs a difference bigger than the padding, which one mode
+  // per method and per function gives.
+  Interface everyBorrow = borrows;
+  for (ClassRec::Method &m : everyBorrow.Classes[0].Methods)
+    m.Modes.Result = kModeView;
+  for (FuncRec &f : everyBorrow.Functions)
+    f.Modes.Result = kModeView;
+  EXPECT_LT(writeInterface(i).size(), writeInterface(everyBorrow).size());
 
   Interface bad = borrows;
   bad.Functions[2].Modes.Result = 3;
@@ -449,8 +458,10 @@ TEST(Interface, PureVirtualMethods) {
               std::string::npos)
         << slotless;
   }
-  // (Every bit of a method's flags byte has a meaning: none is unknown.)
-  static_assert(kMethodKnownFlags == 0xff);
+  // (Every bit a method's flags use has a meaning: none is unknown.  Nine
+  // of them, so the field is two bytes; the rest of the second must stay
+  // unknown, so a reader rejects a file that sets one.)
+  static_assert(kMethodKnownFlags == 0x1ff);
   // A `shared fn` is a class's method other than its initializer and its
   // destroy (Sema rejects the others).
   for (const char *notShared : {"__init__", "___init__", "destroy"}) {
@@ -600,7 +611,7 @@ TEST(Interface, TraitRecordsRoundTrip) {
   pure.Traits = {{"$geometry::shapes::P",
                   {{"m", "void", {}, kMethodView | kMethodPure, {}}}}};
   EXPECT_EQ(rejects(pure),
-            "DECLS: method 'm' of a trait is marked pure virtual (at byte 6)");
+            "DECLS: method 'm' of a trait is marked pure virtual (at byte 7)");
 }
 
 // A conformance to a generic trait names it with its type arguments

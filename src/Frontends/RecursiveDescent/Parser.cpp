@@ -339,6 +339,7 @@ void Parser::skipToTopLevelBoundary() {
       return;
     case Tok::KwView:
     case Tok::KwShared:
+    case Tok::KwAtomic:
       if (depth == 0 && atMethodStart())
         return;
       break;
@@ -399,6 +400,7 @@ void Parser::skipToMemberBoundary() {
       return;
     case Tok::KwView:
     case Tok::KwShared:
+    case Tok::KwAtomic:
       if (depth == 0 && atMethodStart())
         return;
       break;
@@ -583,6 +585,7 @@ TranslationUnit *Parser::parseTranslationUnit() {
       break;
     case Tok::KwShared:
     case Tok::KwView:
+    case Tok::KwAtomic:
       if (!atMethodStart()) {
         errorAtCurrent("expected 'import', 'class', 'struct', 'enum', 'trait', "
                        "'impl' or 'fn' at top level");
@@ -1635,6 +1638,10 @@ FuncDecl *Parser::parseFuncDecl(FuncKind kind) {
   const bool async = !native && accept(Tok::KwAsync);
   // `shared fn`, `shared view fn` (a method whose `self` is shared; Sema).
   const bool shared = !native && accept(Tok::KwShared);
+  // `atomic fn`: a method that writes its object's `atomic` fields and
+  // nothing else of it.  `atomic view fn` parses; that the two are never
+  // both is Sema's to say, as a free `view fn` is.
+  const bool atomicMethod = !native && accept(Tok::KwAtomic);
   bool view = !native && accept(Tok::KwView); // `view fn` (a method; see Sema)
   consume();                                  // "fn", or "native" before it
   if (native && !expect(Tok::KwFn, "after 'native'"))
@@ -1767,6 +1774,7 @@ FuncDecl *Parser::parseFuncDecl(FuncKind kind) {
                                   nullptr);
     fn->setView(view);
     fn->setShared(shared);
+    fn->setAtomicMethod(atomicMethod);
     fn->setAsync(async);
     fn->setResultMode(resultMode);
     fn->setModulePrivateInit(modulePrivateInit);
@@ -1820,6 +1828,7 @@ FuncDecl *Parser::parseFuncDecl(FuncKind kind) {
                                   nullptr, std::move(typeParams));
     fn->setView(view);
     fn->setShared(shared);
+    fn->setAtomicMethod(atomicMethod);
     fn->setAsync(async);
     fn->setResultMode(resultMode);
     fn->setModulePrivateInit(modulePrivateInit);
@@ -1891,6 +1900,7 @@ FuncDecl *Parser::parseFuncDecl(FuncKind kind) {
   fn->setInferredResult(expressionBody && !retTy);
   fn->setView(view);
   fn->setShared(shared);
+  fn->setAtomicMethod(atomicMethod);
   fn->setAsync(async);
   fn->setResultMode(resultMode);
   fn->setModulePrivateInit(modulePrivateInit);

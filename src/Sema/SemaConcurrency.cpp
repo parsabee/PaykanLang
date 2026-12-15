@@ -851,54 +851,19 @@ bool Sema::checkCellWritable(const ast::Expr *recv, const ast::Expr *place,
     else
       break;
   }
-  // `self.f`: the method writes a cell of its own object, so it is not
-  // called on a frozen one (checkFrozenCellCalls, once every body is
-  // checked, as the call may be written before the body).
-  if (CurrentMethodUse)
+  // `self.f`: a `view fn` writes nothing of its object, its cells included,
+  // so writing one is an `atomic fn`'s (whose receiver says the cells may
+  // change) or a plain `fn`'s (whose receiver may change anything).
+  if (CurrentClassCtx && CurrentClassCtx->ViewMethod)
     if (const ast::Identifier *root = placeRoot(recv);
-        root && root->getName() == names::kSelf)
-      CurrentMethodUse->WritesCell = true;
+        root && root->getName() == names::kSelf) {
+      error(loc, "'" + placeText(place) +
+                     "' is a cell of a 'view fn''s object, and a 'view fn' "
+                     "writes nothing of it: declare an 'atomic fn' to write "
+                     "its object's 'atomic' fields");
+      return false;
+    }
   return true;
-}
-
-/// Each class @p ct inherits from, and each that inherits from it: a method
-/// called on a reference to @p ct may be any of theirs.
-static bool relatedClass(const ast::ClassType *ct,
-                         const ast::ClassType *other) {
-  for (const ast::ClassType *c = ct; c; c = c->getSuperClass())
-    if (c == other)
-      return true;
-  for (const ast::ClassType *c = other; c; c = c->getSuperClass())
-    if (c == ct)
-      return true;
-  return false;
-}
-
-bool Sema::checkFrozenCellCalls() {
-  bool ok = true;
-  for (const FrozenCellCall &call : FrozenCellCalls) {
-    const MethodUse *writer = nullptr;
-    for (const MethodUse &use : MethodUses)
-      if (use.WritesCell && use.Class && use.Decl &&
-          use.Decl->getName() == call.Method &&
-          relatedClass(call.Class, use.Class)) {
-        writer = &use;
-        break;
-      }
-    if (!writer)
-      continue;
-    ast::Type *ty = const_cast<ast::ClassType *>(call.Class);
-    error(call.Loc,
-          "'" + call.Method +
-              "' writes an 'atomic' field of its object, and '" +
-              call.Receiver + "' is frozen (an '" + formName(call.Form, ty) +
-              "'): hold it as an '" +
-              formName(ast::Qualifier{ast::QualForm::Atomic, true}, ty) +
-              "' to change its cells");
-    ok = false;
-  }
-  FrozenCellCalls.clear();
-  return ok;
 }
 
 ast::Type *Sema::checkAtomicMethodCall(ast::MethodCallExpr *node,
