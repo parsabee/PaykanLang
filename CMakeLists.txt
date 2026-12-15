@@ -91,6 +91,15 @@ endif()
 add_library(paykan_compile_options INTERFACE)
 target_compile_options(paykan_compile_options INTERFACE
     -Wall -Wextra -Wpedantic
+    # LLVM's HandleLLVMOptions (cmake/LLVMSetup.cmake) puts its own warning
+    # set in CMAKE_<LANG>_FLAGS, which every target carries before these
+    # options; among them is -Wno-unused-parameter.  These come last and so
+    # decide, but only as long as -Wextra covers what LLVM turned off: name
+    # the ones to hold on to, so a warning the project relies on cannot go
+    # away with a change in LLVM's set.  A parameter read only by an
+    # `assert` is unused once NDEBUG is defined, so this one fires in a
+    # Release build alone ([[maybe_unused]] is the answer there).
+    -Wunused-parameter
     # Warnings are errors, except in a target that sets PAYKAN_NO_WERROR (the
     # targets that include LLVM headers: cmake/LLVMSetup.cmake).
     $<$<NOT:$<BOOL:$<TARGET_PROPERTY:PAYKAN_NO_WERROR>>>:-Werror>

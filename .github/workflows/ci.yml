@@ -319,6 +319,44 @@ jobs:
         run: ctest --test-dir build --output-on-failure --parallel 4
 
   # ---------------------------------------------------------------------------
+  # Release build (Apple Silicon, the default Apple clang), the configuration
+  # release.yml's macos-arm64 job ships: Unix Makefiles, the defaults, tests
+  # off.  Without it the only Release build on a pull request is the Linux
+  # one, and what breaks a Release build of Apple clang alone -- a parameter
+  # read only by an `assert`, unused once NDEBUG is defined -- reaches no job
+  # until the release tag is pushed.  Build only: the Linux Release job above
+  # runs the suite.
+  # ---------------------------------------------------------------------------
+  release-macos:
+    name: Release | macOS ARM64
+    runs-on: macos-15
+    needs: changes
+    steps:
+      - uses: actions/checkout@v4
+
+      # The prebuilt LLVM links with zstd (cmake/LLVMSetup.cmake).
+      - name: Install system dependencies
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: brew list zstd > /dev/null 2>&1 || brew install zstd
+
+      - name: Cache third-party dependencies
+        uses: actions/cache@v4
+        with:
+          path: build/third-party
+          key: third-party-macos-arm64-${{ hashFiles('cmake/LLVMSetup.cmake', 'cmake/GTestSetup.cmake') }}
+
+      - name: Configure (Release, the defaults)
+        run: >-
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -G "Unix Makefiles"
+          -DPAYKAN_BUILD_TESTS=OFF -DPAYKAN_RELEASE=ON
+
+      - name: Build
+        run: >-
+          cmake --build build --parallel "$(getconf _NPROCESSORS_ONLN)"
+          --target paykan paykan_runtime paykan_stdlib
+
+  # ---------------------------------------------------------------------------
   # Code coverage (LLVM source-based) + floor gate.
   # Builds an instrumented tree with the vendored clang, runs the suite, and
   # fails if total first-party line coverage drops below the floor.
