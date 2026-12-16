@@ -4129,7 +4129,7 @@ bool Sema::inferTypeArgs(const std::string &templateName,
   bool cellsOk = true;
   for (size_t i = 0; argExprs && i < argTypes.size() && i < argExprs->size();
        ++i)
-    if (ast::AtomicType *cell = arrayCellArg((*argExprs)[i], argTypes[i]))
+    if (ast::AtomicArrayType *cell = arrayCellArg((*argExprs)[i], argTypes[i]))
       cellsOk =
           checkArrayCellArg((*argExprs)[i], cell, paramTypes[i]) && cellsOk;
   if (!cellsOk)

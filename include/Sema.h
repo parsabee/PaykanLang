@@ -867,16 +867,17 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// array is read by element).
   bool checkAtomicReadable(ast::AtomicType *at, const std::string &what,
                            ast::SourceLocation loc);
-  /// The cell of an array that the argument @p arg, typed @p ty to infer
-  /// its call's type arguments, gives as its handle (WantArrayCellHandle);
-  /// null for any other argument.
-  static ast::AtomicType *arrayCellArg(const ast::Expr *arg, ast::Type *ty);
+  /// The cell of an array that the argument @p arg, typed @p ty, gives as
+  /// its handle -- which is the only thing it gives; null for any other
+  /// argument.
+  static ast::AtomicArrayType *arrayCellArg(const ast::Expr *arg,
+                                            ast::Type *ty);
   /// A cell of an array @p cell, which the argument @p arg gave as its
   /// handle (arrayCellArg), for a parameter of type @p param, the
   /// template's (inferTypeArgs) or the instance's: an `atomic` parameter
   /// takes it, and any other refuses it, as a read of the cell is refused
   /// (checkAtomicReadable).
-  bool checkArrayCellArg(const ast::Expr *arg, ast::AtomicType *cell,
+  bool checkArrayCellArg(const ast::Expr *arg, ast::AtomicArrayType *cell,
                          ast::Type *param);
   bool checkAtomicElementAssign(ast::SubscriptAssignStmt *node,
                                 ast::FixedArrayType *ft);
