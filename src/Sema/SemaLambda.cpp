@@ -158,19 +158,22 @@ bool Sema::captureVariable(const std::string &name, ast::Type *ty, Scope *owner,
         !isCopyablePart(ty, qualifierOfVar(name))) {
       const ast::Qualifier q = qualifierOfVar(name);
       noteArchetypeCopy(loc, ty, "to capture it");
-      error(loc,
-            "cannot capture '" + name + "' (a " +
-                // (A result in another form holds a unique error.)
-                (q.Form == ast::QualForm::Unique ? "unique" : "move-only") +
-                " '" + formName(q, ty) + "'): a function captures by copy" +
-                (ast::isRefType(ast::stripOptional(ty))
-                     ? "; declare it '" +
-                           qualifiedName(
-                               ast::Qualifier{ast::QualForm::Shared, q.Mutable},
-                               ty) +
-                           "' (and then, to keep no owner, capture a 'weak' "
-                           "local of it)"
-                     : std::string()));
+      error(
+          loc,
+          "cannot capture '" + name + "' (a " +
+              // (A result in another form holds a unique error.)
+              (q.Form == ast::QualForm::Unique ? "unique" : "move-only") +
+              " '" + formName(q, ty) + "'): a function captures by copy" +
+              // `shared`, the form that buys the copy: `mutable` on top
+              // of it is what writing through the copy asks for, and the
+              // write itself says so where it is made.
+              (ast::isRefType(ast::stripOptional(ty))
+                   ? "; declare it '" +
+                         qualifiedName(
+                             ast::Qualifier{ast::QualForm::Shared, false}, ty) +
+                         "' (and then, to keep no owner, capture a 'weak' "
+                         "local of it)"
+                   : std::string()));
       return false;
     }
     // An `atomic` cell's handle is not captured yet.
@@ -356,11 +359,7 @@ ast::Type *Sema::checkLambda(ast::LambdaExpr *node) {
       if (p.Mode != ast::ParamMode::Value)
         CurrentScope->Kinds[p.getName()] =
             p.Mode == ast::ParamMode::View ? VarKind::View : VarKind::Inout;
-      ast::Qualifier q = p.Qual;
-      // (a shared form, a template argument\'s, is its own: #368)
-      if (p.Mode == ast::ParamMode::Inout && q.Form == ast::QualForm::Unique)
-        q.Mutable = true; // the borrow's writes
-      CurrentScope->Quals[p.getName()] = q;
+      CurrentScope->Quals[p.getName()] = p.Qual;
     }
     CurrentResult = {ast::ParamMode::Value, nullptr, CurrentScope};
     TryBarrier ownCalls(*this); // a `try` around the lambda covers none

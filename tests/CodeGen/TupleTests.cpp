@@ -295,7 +295,7 @@ TEST(Tuple, TupleFieldInClass) {
       fn __init__(p: (int, Str)) { self.pair = move p; }
     }
     fn main() -> int {
-      h: mutable Holder = Holder((9, "nine"));
+      h: Holder = Holder((9, "nine"));
       a, b = h.get();
       io::println(Str<int>(a) + b);
       io::println(h.pair);
@@ -452,7 +452,7 @@ TEST(Tuple, LiteralsTakeTheDestinationsOptionalElementTypes) {
       nb: int? = None;
       tbl: (Str, int?)[3] = [("a", 1), ("b", nb), ("c", None)];
       io::println(val(tbl[0].1) + " " + val(tbl[1].1) + " " + val(tbl[2].1));
-      h: mutable = Holder();
+      h = Holder();
       h.put([("m", 4), ("n", nb), ("q", 6)]);
       h.t[1] = ("o", 5);
       h.t[2] = ("p", None);
@@ -585,12 +585,12 @@ TEST(Tuple, TupleFieldIsReleasedWithItsObject) {
     }
     impl Holder { fn __init__(s: Str) { self.t = (move s, Node(1)); self.n = 0; } }
     fn make(s: Str) -> Holder {
-      h: mutable = Holder(s + "!");
+      h = Holder(s + "!");
       h.t = (h.t.0 + "?", None);
       return h;
     }
     fn main() -> int {
-      h: mutable = Holder("a");
+      h = Holder("a");
       io::println(h.t);
       h.t = ("b", Node(2));
       io::println(h.t);
@@ -727,7 +727,7 @@ TEST(Tuple, GenericClassOfATuple) {
     }
     impl Box<T> { fn __init__(v: T) { self.item = move v; } }
     fn main() -> int {
-      b: mutable = Box<(Str, int)>(("a" + "b", 1));
+      b = Box<(Str, int)>(("a" + "b", 1));
       io::println(b.get());
       io::println(b.get().0);
       b.put(("c", 2));
@@ -821,7 +821,7 @@ TEST(Tuple, ReturnedFromAMethod) {
     }
     impl Counter { fn __init__(name: Str) { self.n = 0; self.name = move name; } }
     fn main() -> int {
-      c: mutable = Counter("c");
+      c = Counter("c");
       i, s = c.next();
       io::println(Str<int>(i) + s);
       io::println(c.next());

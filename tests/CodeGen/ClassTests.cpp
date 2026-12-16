@@ -111,7 +111,7 @@ TEST(Class, FieldReadWrite) {
     }
   )",
                                  R"(
-    p: mutable Point = Point(0, 0);
+    p: Point = Point(0, 0);
     p.x = 3;
     p.y = 7;
     io::println(Str<int>(p.x));
@@ -182,7 +182,7 @@ TEST(Class, FieldReassign) {
     }
   )",
                                  R"(
-    m: mutable Mutable = Mutable(10);
+    m: Mutable = Mutable(10);
     m.set(99);
     io::println(Str<int>(m.val));
   )"));
@@ -221,7 +221,7 @@ TEST(Class, MethodWithParam) {
     }
   )",
                                  R"(
-    a: mutable Acc = Acc(0);
+    a: Acc = Acc(0);
     a.add(5);
     a.add(3);
     io::println(Str<int>(a.total));
@@ -517,7 +517,7 @@ TEST(Class, MethodWithLoop) {
     }
   )",
                                  R"(
-    s: mutable Summer = Summer(0);
+    s: Summer = Summer(0);
     s.sumTo(5);
     io::println(Str<int>(s.total));
   )"));

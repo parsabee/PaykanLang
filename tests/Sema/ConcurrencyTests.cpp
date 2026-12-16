@@ -255,7 +255,7 @@ fn main() -> int {
   let u = f();
   let b = if True then await u else 2;
   let h: atomic = C(1);
-  c: mutable = C(2);
+  c = C(2);
   let v = (if True then h else c).get();
   return 0;
 }
@@ -451,7 +451,7 @@ class C {
   n: int;
   async view fn dup() -> C { return C(self.n); }
   async view fn eat(o: Node) -> int { return o.v + self.n; }
-  async view fn made() -> mutable Node { return Node(self.n); }
+  async view fn made() -> Node { return Node(self.n); }
 }
 fn main() -> int {
   let u = C(2);
@@ -480,7 +480,7 @@ fn main() -> int {
 // with the parameters it calls them with.
 TEST(Concurrency, ATasksTypeAndTheNamesTheCompilerCalls) {
   auto r = semaCheck(R"(class Node { id: int; }
-async fn fresh(id: int) -> mutable Node { return Node(id); }
+async fn fresh(id: int) -> Node { return Node(id); }
 async fn plain(id: int) -> Node { return Node(id); }
 trait AMaker { async view fn amake() -> Node; }
 class Base {
@@ -492,12 +492,12 @@ class Base {
 }
 impl Base { fn __init__(k: int) { self.k = k; } }
 class Der extn Base {
-  async view fn amake() -> mutable Node { return Node(2); }
+  async view fn amake() -> Node { return Node(2); }
 }
 impl Der { fn __init__() { __super__(0); } }
 class F {
   n: int;
-  async view fn amake() -> mutable Node { return Node(4); }
+  async view fn amake() -> Node { return Node(4); }
 }
 impl AMaker for F;
 fn main() -> int {
@@ -662,7 +662,7 @@ fn frozen(h: atomic Holder) -> int {
   return await h.p.sum() + await h.nm.size();
 }
 fn main() -> int {
-  h: mutable = Holder(Pair(1, 2), Named("ab", 3));
+  h = Holder(Pair(1, 2), Named("ab", 3));
   p = Pair(3, 4);
   return await h.nm.size() + await h.p.bump() + await p.grow();
 }
@@ -695,7 +695,7 @@ fn pick(a: inout int, b: inout int, first: bool) -> inout int {
   return if first then a else b;
 }
 fn viaResult(c: shared mutable Counter) -> int {
-  o: mutable = Outer(Holder(Counter(1), Counter(2), c));
+  o = Outer(Holder(Counter(1), Counter(2), c));
   x: inout = o.slot().sh.n;
   let e = await tick(1);
   x = x + e;
@@ -727,7 +727,7 @@ fn ownSlots(s: shared mutable Counter) -> int {
   x: inout = s;
   let e = await tick(7);
   x = Counter(e);
-  h: mutable = Holder(Counter(1), Counter(2), Counter(3));
+  h = Holder(Counter(1), Counter(2), Counter(3));
   y: inout = h.sh;
   let f = await tick(9);
   y = Counter(f);
@@ -1189,7 +1189,7 @@ fn main() -> int {
   let f: atomic Node = move n;
   let g: mutex Node = Node(2);
   let h: atomic Node = Node(3);
-  let c: mutable Node = Node(4);
+  let c: Node = Node(4);
   let v: atomic Node = move c;
   return f.id + h.id + v.id;
 })");
@@ -2153,7 +2153,7 @@ class Job { cache: atomic Cache; other: atomic Cache; }
 fn main() -> int {
   let c: atomic = Cache(0, 1);
   let f: atomic = Cache(0, 1);
-  j: mutable = Job(c, f);
+  j = Job(c, f);
   j.cache.hits += 1;
   let seen = j.cache.read();
   j.cache.n = 42;
@@ -2630,10 +2630,10 @@ fn main() -> int { return 0; }
 TEST(Concurrency, APartOfAConditionalIsAPartOfItsBranches) {
   auto r = semaCheck(R"(
 class N { v: int; }
-class W { c: mutable N; }
+class W { c: N; }
 impl N { shared view fn share() -> shared N { return self; } }
 fn f(w: inout W) -> inout W { return w; }
-fn copied(a: mutable W, b: mutable W, p: bool) -> int {
+fn copied(a: W, b: W, p: bool) -> int {
   s = (if p then a else b).c;
   return s.v;
 }
@@ -2641,7 +2641,7 @@ fn fromInout(a: inout W, b: inout W, p: bool) -> int {
   let s = (if p then f(a) else f(b)).c;
   return s.v;
 }
-fn shared1(a: mutable W, b: mutable W, p: bool) -> int {
+fn shared1(a: W, b: W, p: bool) -> int {
   let s = (if p then a else b).c.share();
   return s.v;
 }
@@ -2699,7 +2699,7 @@ class N { v: int; }
 class K { v: int; }
 impl K { fn t(a: inout N) -> N { return N(1); } }
 fn main() -> int {
-  k: mutable K = K(1);
+  k: K = K(1);
   a: N[1] = [N(1)];
   let x = k.t(a[0], 1);
   return 0;
@@ -2712,14 +2712,14 @@ TEST(Concurrency, APartPastATemporaryHandleIsAPlace) {
   auto r = semaCheck(R"(
 class N { v: int; }
 impl N { shared view fn me() -> shared N { return self; } }
-class H { n: mutable N; }
+class H { n: N; }
 struct P { n: N; }
 class B { p: P; }
 fn id(h: shared mutable H) -> shared mutable H { return h; }
 fn same(b: shared B) -> shared B { return b; }
 fn f(x: P) -> int { return x.n.v; }
 fn copied(h: shared mutable H) -> int {
-  x: mutable N = id(h).n;
+  x: N = id(h).n;
   return x.v;
 }
 fn shared1(h: shared mutable H) -> int {
@@ -2736,10 +2736,10 @@ fn main() -> int { return 0; }
 TEST(Concurrency, AUniqueTemporarysPartIsNoPlace) {
   auto r = semaCheck(R"(
 class N { v: int; }
-class H { n: mutable N; }
+class H { n: N; }
 fn mk() -> H { return H(N(1)); }
 fn g() -> int {
-  x: mutable N = mk().n;
+  x: N = mk().n;
   return x.v;
 }
 fn main() -> int { return 0; }
@@ -2801,7 +2801,7 @@ fn main() -> int {
   let n = seen.exchange(True);
   return 0;
 }
-fn f(c: mutable C) { c.a = [True; 4]; }
+fn f(c: C) { c.a = [True; 4]; }
 )");
   expectErrors(
       r,
@@ -2815,7 +2815,7 @@ fn f(c: mutable C) { c.a = [True; 4]; }
        "no handle to share",
        ":11:11: error: 'atomic bool[4]' has no method 'exchange': an array "
        "is used by element",
-       ":14:22: error: 'c.a' is an 'atomic bool[4]': it is written by "
+       ":14:14: error: 'c.a' is an 'atomic bool[4]': it is written by "
        "element"});
 }
 
@@ -2962,7 +2962,7 @@ fn main() -> int {
   let b = n.compareExchange(1 + 1, 2);
   let k = 1;
   let c = n.compareExchange(k, 2);
-  m: mutable B = B(1);
+  m: B = B(1);
   let d = n.compareExchange(m.e, 2);
   e = 1;
   let f = n.compareExchange(e, 2);
@@ -3082,7 +3082,7 @@ fn main() -> int {
   let bad = r.v;
   let f: atomic R = R(2);
   let u = frozen(f);
-  w: mutable R = await u;
+  w: R = await u;
   lock r as v: view { }
   return 0;
 }
@@ -3331,7 +3331,7 @@ fn main() -> int { return 0; }
 TEST(Concurrency, AnAtomicPlaceHasNoAddress) {
   auto r = semaCheck(R"(class C { n: atomic int; }
 fn bump(x: inout int) { x += 1; }
-fn f(c: mutable C) {
+fn f(c: C) {
   a: atomic int = 1;
   bump(a);
   bump(c.n);

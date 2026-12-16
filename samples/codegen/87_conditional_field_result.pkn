@@ -78,8 +78,8 @@ fn add(s: inout Str) {
 }
 
 fn main() -> int {
-  a: mutable = K(1, "a" + "");
-  b: mutable = K(2, "b" + "");
+  a = K(1, "a" + "");
+  b = K(2, "b" + "");
   p: inout = pick(a, b, True);
   p = p + 10;
   bump(pick(a, b, False));
@@ -87,15 +87,15 @@ fn main() -> int {
   q = q + "!";
   add(pickS(a, b, True));
   io::println(Str(a.n) + " " + Str(b.n) + " " + a.s + " " + b.s);
-  d: mutable = K(3, "d" + "");
+  d = K(3, "d" + "");
   bump(nest(a, b, d, True, False));
   bump(nest(a, b, d, False, True));
   t = (K(4, "t" + ""), 0);
   u = (K(5, "u" + ""), 0);
   bump(tup(t, u, False));
   io::println(Str(b.n) + " " + Str(d.n) + " " + Str(t.0.n) + " " + Str(u.0.n));
-  let x: mutable = T(6, K(0, "x" + ""));
-  y: mutable = T(7, K(0, "y" + ""));
+  let x = T(6, K(0, "x" + ""));
+  y = T(7, K(0, "y" + ""));
   bump(x.either(y, True));
   bump(x.either(y, False));
   io::println(Str(x.n) + " " + Str(y.n) + " " + x.name(y, False)
@@ -104,7 +104,7 @@ fn main() -> int {
   // used: the write goes to that object, which stays alive until then.
   let h: shared mutable = H(K(8, "h" + ""));
   let g = h;
-  e: mutable = K(9, "e" + "");
+  e = K(9, "e" + "");
   r: inout = pickS(h.k, e, True);
   g.k = K(0, "new" + "");
   r = r + "?";

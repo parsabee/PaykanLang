@@ -42,7 +42,7 @@ TEST(Let, IsAnOrdinaryLocalOtherwise) {
     fn main() -> int {
       let n = 3;
       let f: float = 2;
-      let p: mutable Point = Point(1);
+      let p: Point = Point(1);
       ps = [Point(2)];
       p.x = n;
       ps[0].x = p.x;

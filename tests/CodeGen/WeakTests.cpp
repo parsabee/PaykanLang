@@ -195,10 +195,10 @@ TEST(Weak, PassedReturnedAndStored) {
     fn main() -> int {
       x: shared = P(5);
       w: weak = x;
-      h: mutable = Holder();
+      h = Holder();
       h.item = w;
       h.peek = x;
-      h2: mutable = Holder();
+      h2 = Holder();
       h2.peek = h.peek;
       io::println(take(w) + " " + look(w) + " " + take(pass(w)) + " " + take(h.item) +
               " " + take(h.peek) + " " + take(h2.peek));
@@ -229,13 +229,13 @@ TEST(Weak, InheritedAndGenericFields) {
     class Cell<T> { value: T; next: weak Cell<T>?; }
     impl Cell<T> { fn __init__(v: T) { self.value = move v; self.next = None; } }
     fn main() -> int {
-      d: mutable = Derived("d");
+      d = Derived("d");
       e: shared = Derived("e");
       d.owner = e;
       match d.owner { o: Derived { io::println(o.tag); } _ { io::println("other"); } }
       e = Derived("f");
       match d.owner { o: Base { io::println("alive"); } None { io::println("gone"); } }
-      c1: mutable = Cell<int>(1);
+      c1 = Cell<int>(1);
       c2: shared = Cell<int>(2);
       c1.next = c2;
       match c1.next { n: Cell<int> { io::println(Str(n.value)); } None { io::println("none"); } }
@@ -326,7 +326,7 @@ TEST(Weak, CursorInAViewMethod) {
       }
     }
     fn main() -> int {
-      c: mutable = Chain();
+      c = Chain();
       io::println(show(c));
       c.push(1);
       c.push(2);

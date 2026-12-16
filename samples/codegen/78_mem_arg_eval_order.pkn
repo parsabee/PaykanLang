@@ -369,7 +369,7 @@ fn main() -> int {
   b = boxed();
   let y3 = lookOn(b.w.p, b);
   b = boxed();
-  let ticker: mutable = Ticker(0);
+  let ticker = Ticker(0);
   let y4 = first(b.p, ticker.next());
   io::println("through a name for a field: " + Str(y1) + " " + y2 + " "
       + Str(y3) + " " + Str(y4));

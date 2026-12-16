@@ -418,7 +418,7 @@ that add to it take it as an `inout` parameter:
 
 ```pkn
 // from: samples/imports/12_calc/main.pkn
-  history: mutable = Ring(("", 0.0));
+  history = Ring(("", 0.0));
 ```
 
 ### Evaluating a statement
@@ -427,7 +427,7 @@ that add to it take it as an `inout` parameter:
 optional `error` field with a `match`, and then matches on the optional target name to decide
 between printing an assignment and printing an expression's value. It changes the
 environment, which it shares with the parser, so it takes it as a `shared mutable` reference,
-and the history in place, an `inout` parameter. The parser it makes is `mutable`, since parsing
+and the history in place, an `inout` parameter. The parser it makes is its own, since parsing
 moves it along its input, and is given a copy of the statement, `src.clone()`, as is the
 history, since `evalStatement` prints `src` too:
 
@@ -435,7 +435,7 @@ history, since `evalStatement` prints `src` too:
 // from: samples/imports/12_calc/main.pkn
 fn evalStatement(src: Str, env: shared mutable hashmap::HashMap,
                  history: inout Ring<(Str, float)>, quiet: bool) {
-  let p: mutable = parser::Parser(src.clone(), env);
+  let p = parser::Parser(src.clone(), env);
   target, value = p.parseStatement();
 
   match p.error {

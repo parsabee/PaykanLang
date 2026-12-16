@@ -618,7 +618,7 @@ TEST(Class, MatchBindingInScope) {
   auto r = semaCheck(R"(
     class Dog { name: Str; }
     fn main() -> int {
-      x: mutable Obj = Dog("");
+      x: Obj = Dog("");
       match x { d: inout Dog { d.name = "Rex"; } _ {} }
       return 0;
     }
@@ -1862,7 +1862,7 @@ TEST(ClassRecovery, UndefinedSuperclassStillDeclaresTheClass) {
       "impl D { fn __init__() { __super__(); } }\n"
       "class Ok;\n"
       "impl Ok { fn __init__() { } }",
-      "c: mutable = C();\nc.y = 4;\nd = D();\nn = d.inherited();\no = Ok();\n"
+      "c = C();\nc.y = 4;\nd = D();\nn = d.inherited();\no = Ok();\n"
       "return d.get();"));
   EXPECT_FALSE(r.Ok);
   EXPECT_NE(r.Diagnostics.find("superclass 'Missing' of class 'C' is not "
@@ -2022,7 +2022,7 @@ fn main() -> int {
 )");
   EXPECT_EQ(r.ErrorCount, 15u) << r.Diagnostics;
   for (const char *want :
-       {":8:5: error: cannot copy 'self' (a unique 'mutable Node'); a method "
+       {":8:5: error: cannot copy 'self' (a unique 'Node'); a method "
         "borrows its receiver",
         ":9:5: error: cannot copy 'self'", ":10:10: error: cannot copy 'self'",
         ":11:34: error: cannot capture 'self'",
@@ -2112,7 +2112,7 @@ fn under(c: Under) -> Str { return move c.name; }
 fn plain(c: Plain) -> Str { return move c.name; }
 fn held(h: Holder) -> Str { return move h.o.name; }
 fn holder(h: Holder) -> Plain { return move h.p; }
-fn swapped(c: mutable Own) -> Str { return mem::replace(c.name, ""); }
+fn swapped(c: Own) -> Str { return mem::replace(c.name, ""); }
 fn main() -> int { return 0; }
 )");
   for (const char *want :
@@ -2425,7 +2425,7 @@ fn main() -> int {
     l: Lock { clear(o); }
     None { }
   }
-  let d: mutable = Desk(Lock("b"), 0);
+  let d = Desk(Lock("b"), 0);
   match d.o {
     l: Lock { d.o = None; }
     None { }
@@ -2491,9 +2491,9 @@ fn mkh(s: Str) -> H { return H(Lock(move s), 0); }
 fn mks(s: Str) -> shared mutable Session { return Session(Lock(move s), 0); }
 fn mkl(s: Str) -> Loud { return Loud(Lock(move s)); }
 fn main() -> int {
-  s: mutable = Session(Lock("a"), 0);
+  s = Session(Lock("a"), 0);
   match s.held { l: Lock { s.release(); } None { } }
-  p: mutable = Pool(Session(Lock("b"), 0));
+  p = Pool(Session(Lock("b"), 0));
   match p.s.held { l: Lock { p.reset(); } None { } }
   match pin(s).held { l: Lock { s.held = None; } None { } }
   v: view = mkh("d").o;
@@ -2722,7 +2722,7 @@ fn main() -> int {
   parallel for i in 0..4 { total += loud(i); }
   parallel for i in 0..4 { total += held(i); }
   parallel for i in 0..4 { let b = mk(i); total += b.n; }
-  parallel for i in 0..4 { s: mutable = Slot(None, Base(i)); clear(s); }
+  parallel for i in 0..4 { s = Slot(None, Base(i)); clear(s); }
   parallel for i in 0..4 { lock cell as c: inout { c.b = Base(i); } }
   parallel for i in 0..4 { lock cell as c: view { total += c.b.n; } }
   parallel for i in 0..4 { let g = Guard(i); total += g.n; }

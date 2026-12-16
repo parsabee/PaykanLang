@@ -242,7 +242,7 @@ fn main() -> int {
   // hand-off keeps every hand-off before it, to the variable's release, a
   // copy.
   io::println("field read: " + fieldRead());
-  let wk: mutable = Walker(Node("one" + Str(1)), "");
+  let wk = Walker(Node("one" + Str(1)), "");
   io::println("method: " + wk.step(Node("two" + Str(2))) + " | " + wk.log);
   io::println("view: " + viewed());
 

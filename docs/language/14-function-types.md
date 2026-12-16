@@ -306,7 +306,7 @@ is shared: a `shared view fn`, whose `self` is `shared`, with `me: weak = self;`
 `shared fn`, whose `self` is `shared mutable`, with `me: weak mutable = self;` ([Weak
 References](16-memory.md#weak-references)). In a plain method or a `view fn`, `self` is the
 borrow of a unique receiver, which no weak reference may name (`cannot store 'self' (a
-'mutable Counter') in variable 'me', a 'weak Counter?': a 'weak' reference names a 'shared'
+'Counter') in variable 'me', a 'weak Counter?': a 'weak' reference names a 'shared'
 object; a 'shared view fn' has a 'shared' 'self'`). The closure reads the object as it is
 when it runs: through `weak` it reads a `shared` reference, and through `weak mutable` a `shared
 mutable` one, which it may change the object through:
@@ -382,7 +382,7 @@ fn plus(a: int, b: int) -> int { return a + b; }
 
 fn main() -> int {
   let ops: Op[2] = [Op("plus", plus), Op("times", fn(a: int, b: int) -> int { return a * b; })];
-  let h: mutable = Handler(None);
+  let h = Handler(None);
   h.cb = fn(s: Str) -> Str { return s + "!"; };
   match h.cb {
     f: (Str) -> Str { io::println(f(ops[0].name.clone()) + " " + f(ops[1].name.clone())); }
@@ -529,7 +529,7 @@ Output:
 | Assigning a captured name | `n = 1; g = fn() { n = 2; };`; `bump(n)` inside the lambda; `p.x = 2` for a captured struct |
 | Capturing a move-only value | `s = "a"; fn() => s.len()`; a unique object, a container, or a value holding one |
 | Capturing a borrow or `self` | a `view` or `inout` parameter or local, a borrowing `match` binding, `self` in a method that is not a `shared fn`, a struct method's `self` |
-| A qualified function value | `f: shared (int) -> int`; `mutable`, `atomic`, `mutex` likewise |
+| A qualified function value | `f: shared (int) -> int`; `atomic` and `mutex` likewise |
 | Capturing a borrowed variable | `x: inout = k;` then `fn() -> int { return k; }` while `x` is live; a reference a live `view` local views |
 | Capturing what was moved | `n = keep(move s);` then `fn() -> int { return s.n; }`; a `move` on one path of an `if` likewise |
 | Calling what was moved | `x = takeF(move f);` then `f()`, as `g = f;` there is refused |

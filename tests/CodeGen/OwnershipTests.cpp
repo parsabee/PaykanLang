@@ -43,7 +43,7 @@ namespace {
 void expectSelfIsBorrowed(const std::string &source, const std::string &cls) {
   auto r = compileAndRun(source);
   EXPECT_FALSE(r.CompileOk) << source;
-  EXPECT_NE(r.StdErr.find("cannot copy 'self' (a unique 'mutable " + cls +
+  EXPECT_NE(r.StdErr.find("cannot copy 'self' (a unique '" + cls +
                           "'); a method borrows its receiver (a 'shared fn' "
                           "hands on a shared one)"),
             std::string::npos)
@@ -82,7 +82,7 @@ TEST(Ownership, ReturnSelf) {
       x: int;
       fn me() -> B { return self; }
     }
-    fn main() -> int { b: mutable = B(1); c = b.me(); return c.x; }
+    fn main() -> int { b = B(1); c = b.me(); return c.x; }
   )",
                        "B");
 }
@@ -116,7 +116,7 @@ TEST(Ownership, ReturnSelfChained) {
       x: int;
       fn bump() -> B { self.x = self.x + 1; return self; }
     }
-    fn main() -> int { b: mutable = B(0); c = b.bump().bump(); return c.x; }
+    fn main() -> int { b = B(0); c = b.bump().bump(); return c.x; }
   )",
                        "B");
 }
@@ -151,7 +151,7 @@ TEST(Ownership, PassSelfAsArgument) {
       fn send() { probe(self); }
     }
     fn probe(b: B) { }
-    fn main() -> int { b: mutable = B(1); b.send(); return 0; }
+    fn main() -> int { b = B(1); b.send(); return 0; }
   )",
                        "B");
 }
@@ -191,7 +191,7 @@ TEST(Ownership, AssignSelfToLocal) {
         return y.x;
       }
     }
-    fn main() -> int { a: mutable = A(7); return a.grab(); }
+    fn main() -> int { a = A(7); return a.grab(); }
   )",
                        "A");
 }
@@ -310,7 +310,7 @@ TEST(Ownership, MatchBindingMemberAssign) {
     }
     fn main() -> int {
       o: Obj = A();
-      h: mutable Holder = Holder(A());
+      h: Holder = Holder(A());
       match move o {
         b: A { h.a = move b; }
         _ { io::println("no"); }
@@ -426,7 +426,7 @@ TEST(Ownership, ArrayFieldReassign) {
       fn __init__(a: Str[2]) { self.arr = move a; }
     }
     fn main() -> int {
-      h: mutable H = H([Str(1), Str(2)]);
+      h: H = H([Str(1), Str(2)]);
       h.arr = [Str(7), h.arr[0].clone()];
       io::println(h.arr[0] + h.arr[1] + Str<int>(h.arr.len()));
       return 0;
@@ -505,7 +505,7 @@ TEST(Ownership, NestedMemberAccessUnwrapsBox) {
       fn __init__(a0: A) { self.a = move a0; }
     }
     fn main() -> int {
-      h: mutable H = H(A());
+      h: H = H(A());
       io::println(Str<int>(h.a.x));
       h.a.x = 9;
       io::println(Str<int>(h.a.x));
@@ -541,7 +541,7 @@ TEST(Ownership, AssignNarrowsBaseVar) {
       fn __init__() { __super__(); }
     }
     fn main() -> int {
-      d: mutable Dog = Dog();
+      d: Dog = Dog();
       a: Animal = Animal();
       a = move d;
       io::println(a.speak());
@@ -961,7 +961,7 @@ TEST(Ownership, AnInoutResultInAnInoutArgumentsObjectStaysAlive) {
       io::println("passed on: " + put(pick(h.b), h) + " " + h.b.k);
       h = mk();
       c = h;
-      p: mutable = P(1);
+      p = P(1);
       m: inout = p.pick(h.b);
       c.b = B("zero" + Str(0));
       w = B("three" + Str(3));
@@ -1090,15 +1090,15 @@ TEST(Ownership, AnInoutResultInAnObjectReachedThroughAFieldIsAnError) {
         fn slot() -> inout Str { )") +
                            ret + R"( }
       }
-      fn put(x: inout Str, h: mutable H) {
+      fn put(x: inout Str, h: H) {
         h.c = C("zero" + Str(0));
         y = C("three" + Str(3));
         x = "five" + Str(5);
       }
       fn main() -> int {
-        h: mutable = H(C("one" + Str(1)));
+        h = H(C("one" + Str(1)));
         put(h.slot(), h);
-        d: mutable = h;
+        d = h;
         x: inout = h.slot();
         d.c = C("zero" + Str(0));
         y = C("three" + Str(3));
@@ -1389,7 +1389,7 @@ TEST(Ownership, AReleaseInACalleesCalleeStillHoldsTheRead) {
       h = mk();
       h.b = D("first" + Str(1), 1);
       io::println("virtual: " + h.b.viaVirt(h));
-      w: mutable = W(S(B("first" + Str(1), 1)));
+      w = W(S(B("first" + Str(1), 1)));
       io::println("struct: " + w.s.b.s + w.s.reset() + w.s.b.s);
       h = mk();
       io::println("number: " + h.b.s + Str(h.b.bump()) + Str(h.b.count()));
@@ -1467,14 +1467,14 @@ TEST(Ownership, AReadACallReplacesThroughANarrowedPlaceLivesThroughIt) {
       p.node = Node("o" + Str(2));
       return "!";
     }
-    fn local(p: mutable Pair) -> Str { return p.node.name + replace(p); }
+    fn local(p: Pair) -> Str { return p.node.name + replace(p); }
     fn main() -> int {
-      h: mutable = Holder();
+      h = Holder();
       r = run(h);
       io::println("arm: " + Str(r) + " " + h.state());
       h2: shared mutable = Holder();
       h2.b = Plain(1, "abc");
-      w: mutable = Wrap(h2);
+      w = Wrap(h2);
       match h2.b {
         s: inout Plain {
           s = Plain(2, "fresh");
@@ -1642,7 +1642,7 @@ TEST(Ownership, AProgramsVirtualCallsHoldOnlyWhatTheirOverridesMayLetGo) {
       }
     }
     fn main() -> int {
-      h: mutable = Holder(Item("old" + Str(0)), Hush(), Shout());
+      h = Holder(Item("old" + Str(0)), Hush(), Shout());
       p = Probe(h.item);
       io::println(h.viaQuiet() + " " + p.state());
       io::println(h.viaLoud() + " " + p.state() + " " + h.item.name);
@@ -1921,7 +1921,7 @@ TEST(Ownership, AStringIsReadBeforeItsIndex) {
       c1 = h.b.a[g(h)].clone();
       h.b = B("ab" + Str(1), ["a" + Str(1), "b"]);
       c2 = h.b.s[g(h)];
-      t: mutable = "ab" + Str(1);
+      t = "ab" + Str(1);
       c3 = t[bump(t)];
       io::println(c1 + " " + Str(c2) + " " + Str(c3) + " " + h.b.s + " " + t);
       return 0;
@@ -1975,8 +1975,8 @@ TEST(Ownership, ALentParameterTheCalleeKeepsLivesAsLongAsItsKeeper) {
       return "!";
     }
     fn main() -> int {
-      h: mutable = Holder(None);
-      k: mutable = Holder(None);
+      h = Holder(None);
+      k = Holder(None);
       n: shared = Node("n");
       probe = Probe(n);
       h.take(n);

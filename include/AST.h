@@ -205,27 +205,32 @@ public:
 // -- Reference qualifiers (docs/design/concurrency.md, "The qualifiers")
 
 /// How a reference is held and shared (the concurrency prototype): unique
-/// (unwritten, immutable), `mutable` (written through its owner), `shared`
-/// (aliases on one thread, immutable; `shared mutable`, written through any),
-/// `atomic` (counted atomically, read by every thread, its ordinary fields
-/// immutable and its `atomic` fields cells) or `mutex` (a cell written in
-/// `lock` blocks, mutable always).  The bare type is the cheapest form;
-/// every word buys one thing at one cost.  A qualifier belongs to a place
-/// (a variable, parameter, field or result): the type it qualifies stays
-/// the plain type.
+/// (one owner, which writes through it), `shared` (aliases on one thread,
+/// immutable; `shared mutable`, written through any), `atomic` (counted
+/// atomically, read by every thread, its ordinary fields immutable and its
+/// `atomic` fields cells) or `mutex` (a cell written in `lock` blocks,
+/// mutable always).  The bare type is the cheapest form; every word buys
+/// one thing at one cost.  A qualifier belongs to a place (a variable,
+/// parameter, field or result): the type it qualifies stays the plain type.
 enum class QualForm : uint8_t { Unique, Shared, Atomic, Mutex };
 
 /// The form of a reference (docs/design/concurrency.md): the bare type is
-/// unique and immutable, the cheapest form; `mutable` adds writes through the
-/// owner, `shared` several owners (`shared mutable`, writes through any of
-/// them), `atomic` an object every thread holds, counted atomically, whose
-/// ordinary fields are read and whose `atomic` fields are cells, `mutex` an
-/// object written under a lock (its Mutable is always true).  A value takes
-/// none: `let` decides its storage.  `atomic` takes no `mutable`: its cells
-/// are what it writes.
+/// unique, the cheapest form, and written through its one owner; `shared`
+/// buys several owners (immutable through them; `shared mutable`, writes
+/// through any of them), `atomic` an object every thread holds, counted
+/// atomically, whose ordinary fields are read and whose `atomic` fields are
+/// cells, `mutex` an object written under a lock.  A value takes none:
+/// `let` decides its storage.  `atomic` takes no `mutable`: its cells are
+/// what it writes.
 struct Qualifier {
   QualForm Form = QualForm::Unique;
-  bool Mutable = false; // `mutable T`, `shared mutable T`, `mutex T`
+  /// Writable through a reference of this form: a unique one always (its
+  /// owner is the only one that sees the write), a `shared` one only when
+  /// it is `shared mutable`, a `mutex` always, an `atomic` never.  So the
+  /// bit varies with what the program writes for `shared` alone; on a place
+  /// reached through another (a unique field under a `shared` receiver) it
+  /// is what that root allows (qualifierOf).
+  bool Mutable = true;
   /// Sema's mark on a declaration's qualifier that a template's type
   /// argument gave (#368: a `T` with T = `shared Node`), not one written on
   /// it: a borrow keeps it, and the clone of such a value is its copy (T's
@@ -233,21 +238,21 @@ struct Qualifier {
   /// it, and the composite types drop it.
   bool FromArgument = false;
 
-  /// The bare type: unique, immutable.
-  bool isUnique() const { return Form == QualForm::Unique && !Mutable; }
-  /// Read-only through this reference: every form without `mutable`, which
-  /// `atomic` never takes.  No ordinary field is written through a reference
-  /// of this form -- a bare `T`, a `shared T` or an `atomic T` -- though an
-  /// `atomic T`'s own `atomic` fields are cells, each written by an atomic
-  /// operation of its own (checkAtomicMemberAssign).
+  /// The bare type: one owner.
+  bool isUnique() const { return Form == QualForm::Unique; }
+  /// Read-only through this reference: a `shared` one that is not `shared
+  /// mutable`, an `atomic` one (which takes no `mutable`), or a place
+  /// reached through such a root.  No ordinary field is written through a
+  /// reference of this form, though an `atomic T`'s own `atomic` fields are
+  /// cells, each written by an atomic operation of its own
+  /// (checkAtomicMemberAssign).
   bool isConst() const { return !Mutable; }
   bool operator==(const Qualifier &o) const {
     return Form == o.Form && Mutable == o.Mutable;
   }
   /// The form alone, without Sema's mark.
   Qualifier form() const { return {Form, Mutable}; }
-  /// The spelling: "", "mutable", "shared", "shared mutable", "atomic" or
-  /// "mutex".
+  /// The spelling: "", "shared", "shared mutable", "atomic" or "mutex".
   const char *spelling() const;
   /// A small number naming the form, for the keys that intern the types a
   /// qualified part belongs to (ASTContext).

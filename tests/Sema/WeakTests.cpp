@@ -232,7 +232,7 @@ TEST(Weak, LocalOfAViewReadsAsAView) {
         cur: weak = self.head;
         match cur { n: Node { n.v = 9; n.bump(); take(n); } None { } }
       }
-      view fn keep(k: mutable Keep) {
+      view fn keep(k: Keep) {
         cur: weak = self.head;
         match cur { n: Node { k.n = n; } None { } }
       }
@@ -318,7 +318,7 @@ TEST(Weak, IsOtherwiseAnOptional) {
       w = o;
       w = None;
       w = u;
-      h: mutable = Holder(None, None);
+      h = Holder(None, None);
       h.item = w;
       h.peek = x;
       h.peek = h.peek;

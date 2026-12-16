@@ -986,11 +986,7 @@ bool Sema::visitStructDecl(ast::StructDecl *node) {
         const ast::Param &p = method->getParams()[i];
         CurrentScope->declare(p.getName(), paramTys[i]);
         declareParamWritten(p);
-        ast::Qualifier q = p.Qual;
-        // (a shared form, a template argument\'s, is its own: #368)
-        if (p.Mode == ast::ParamMode::Inout && q.Form == ast::QualForm::Unique)
-          q.Mutable = true; // the borrow's writes
-        CurrentScope->Quals[p.getName()] = q;
+        CurrentScope->Quals[p.getName()] = p.Qual;
       }
       declareParamKinds(method);
 

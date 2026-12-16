@@ -45,10 +45,10 @@ fn main() -> int {
   let a = Job("a");
   n = keep(move a);
   n = n + a.name.len();
-  b: mutable = Job("b");
+  b = Job("b");
   keep(move b);
   b.name = "x";
-  c: mutable = Job("c");
+  c = Job("c");
   keep(move c);
   grab(c);
   d = Job("d");
@@ -431,11 +431,11 @@ fn main() -> int {
   n = n + lookH(b, move b);
   let c = Holder(Job("c"));
   n = n + lookJ(c.job, move c);
-  let d: mutable Job = Job("d");
+  let d: Job = Job("d");
   n = n + d.take(move d);
   let e = Job("e");
   n = n + e.peek(move e);
-  f: mutable = Job("f");
+  f = Job("f");
   n = n + grab(f, move f);
   let g = Job("g");
   n = n + look2(move g, g);

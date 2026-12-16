@@ -228,7 +228,7 @@ TEST(ErrorResult, FunctionTypes) {
 // A qualifier covers the plain type inside the `!`: the set describes the
 // function's exit, not the value's storage.
 TEST(ErrorResult, QualifiersCoverTheSuccess) {
-  auto r = parse("fn f(a: mutable C ! A, b: shared mutable C ! A, "
+  auto r = parse("fn f(a: mutex C ! A, b: shared mutable C ! A, "
                  "c: atomic int ! A) -> view T ! E { }\n");
   ASSERT_TRUE(r.Ok);
   auto ps = paramTypes(r);
@@ -240,7 +240,7 @@ TEST(ErrorResult, QualifiersCoverTheSuccess) {
   auto *q = dyn_cast<QualifiedType>(a->getSuccessType());
   ASSERT_NE(q, nullptr);
   EXPECT_TRUE(q->getQualifier().Mutable);
-  EXPECT_EQ(typeName(a), "mutable C ! A");
+  EXPECT_EQ(typeName(a), "mutex C ! A");
   EXPECT_EQ(typeName(ps[1]), "shared mutable C ! A");
   EXPECT_EQ(typeName(ps[2]), "atomic int ! A");
   // `-> view T ! E` parses (the mode is read before the type); Sema rejects
@@ -316,9 +316,8 @@ TEST(ErrorResult, SetSyntaxErrors) {
                                 "error type, not '(A, B)'"},
            Case{"int ! void", "1:17: an error set's member is the name of an "
                               "error type, not 'void'"},
-           Case{"int ! A | mutable B", "1:21: an error set's member is the "
-                                       "name of an error type, not 'mutable "
-                                       "B'"},
+           Case{"int ! A | mutex B", "1:21: an error set's member is the "
+                                     "name of an error type, not 'mutex B'"},
            Case{"void ! E", "1:11: a result without a value is written '! E', "
                             "not 'void ! E'"},
        })

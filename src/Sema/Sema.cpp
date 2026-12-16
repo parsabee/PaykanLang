@@ -1242,13 +1242,13 @@ ast::Type *Sema::resolveQualifiedAnnotation(ast::QualifiedType *qt,
     if (failed)
       return nullptr;
   }
-  // What the inner annotation held: a template's type argument (`mutable T`
-  // with T = `shared mutable Node`, `mutable T?` with T = `shared Node`).  A
-  // qualifier written on T joins it (#368).
+  // What the inner annotation held: a template's type argument (`T` with
+  // T = `shared mutable Node`, `T?` with T = `shared Node`).  A qualifier
+  // written on T joins it (#368).
   const ast::Qualifier held = std::exchange(slot, ast::Qualifier{});
-  // Marked as a type argument's when the argument gave the form: `mutable T`
-  // with T = `shared mutable Node` is, `shared mutable T` with T = `mutable
-  // Node` is the template's own.
+  // Marked as a type argument's when the argument gave the form: `T` with
+  // T = `shared mutable Node` is, `shared mutable T` with T = `Node` is the
+  // template's own.
   bool substituted = qt->isCanonical() || held.FromArgument;
   ast::Qualifier q = written;
   if (!joinQualifiers(written, held, q)) {
@@ -1264,35 +1264,19 @@ ast::Type *Sema::resolveQualifiedAnnotation(ast::QualifiedType *qt,
                           : ""));
       return nullptr;
     }
-    const bool unwritable =
-        written == ast::Qualifier{ast::QualForm::Unique, true};
     error(loc, std::string("'") + written.spelling() +
                    "' cannot qualify the type argument '" +
-                   qualifiedName(held, inner) + "': " +
-                   (unwritable ? std::string(held.Form == ast::QualForm::Atomic
-                                                 ? "an '"
-                                                 : "a '") +
-                                     held.spelling() +
-                                     "' reference is never written through"
-                               : std::string("a type takes one qualifier, "
-                                             "and '") +
-                                     written.spelling() + "' and '" +
-                                     held.spelling() + "' are two"));
+                   qualifiedName(held, inner) +
+                   "': a type takes one qualifier, and '" + written.spelling() +
+                   "' and '" + held.spelling() + "' are two");
     return nullptr;
   }
   if (!qt->isCanonical() && !(q == held))
     substituted = false; // the written qualifier gave the form
   if (!checkQualifierApplies(q, inner, loc))
     return nullptr;
-  if (inTypePart()) {
-    // A template's `mutable` on an element (`(T, int)` with T = `mutable Node`)
-    // is the element's own: an element is written as its variable is.
-    if (substituted && PartFrames.back().Kind == PartKind::Element &&
-        q == ast::Qualifier{ast::QualForm::Unique, true})
-      q = {};
-    if (!checkPartQualifier(q, PartFrames.back().Kind, loc))
-      return nullptr;
-  }
+  if (inTypePart() && !checkPartQualifier(q, PartFrames.back().Kind, loc))
+    return nullptr;
   q.FromArgument = substituted;
   slot = q;
   return inner;
@@ -2020,9 +2004,7 @@ bool Sema::bindArmName(ast::MatchArm *arm, const ast::Expr *subject,
       // form (#368), so `mem::replace` through it trades shared references.
       CurrentScope->Kinds[name] = VarKind::Inout;
       CurrentScope->Quals[name] =
-          form.Form == ast::QualForm::Unique
-              ? ast::Qualifier{ast::QualForm::Unique, true}
-              : form;
+          form.Form == ast::QualForm::Unique ? ast::Qualifier{} : form;
       return true;
     }
     if (!msg.empty())
@@ -2042,8 +2024,6 @@ bool Sema::bindArmName(ast::MatchArm *arm, const ast::Expr *subject,
       CurrentScope->ViewSubjects[name] = subject;
     } else {
       view = false;
-      if (bindsError)
-        CurrentScope->OwnedErrors.insert(name);
     }
     // A `view` of a subject that is a borrow itself counts nothing (#368):
     // the subject's holder keeps the object for the whole arm.  A binding
@@ -2074,7 +2054,7 @@ bool Sema::checkArmForm(const ast::Expr *subject, ast::Type *bindTy,
                         ast::Qualifier written, const std::string &who,
                         ast::SourceLocation loc) {
   // A result's form is its success's, a reference's at any depth
-  // (`mutable K ! N`, `(mutable K ! N) ! B`), as an optional's is.
+  // (`shared K ! N`, `(shared K ! N) ! B`), as an optional's is.
   const auto holdsRef = [](ast::Type *ty) {
     for (auto *ft = ast::dyn_cast<ast::FallibleType>(ty); ft;
          ft = ast::dyn_cast<ast::FallibleType>(ty)) {
@@ -2084,20 +2064,10 @@ bool Sema::checkArmForm(const ast::Expr *subject, ast::Type *bindTy,
     }
     return false;
   };
+  // A binding that writes no qualifier takes the subject whatever its form.
   if (written.isUnique() || (!ast::isRefType(bindTy) && !holdsRef(bindTy)))
     return true;
-  // An `inout` result names writable storage, as a `mutable` place is; so
-  // does a conditional of such branches.  A `None` branch is no storage,
-  // and the binding is then immutable (qualifierOf), as a `mutable` would not
-  // be.
-  ast::Qualifier form = qualifierOf(subject);
-  std::function<bool(const ast::Expr *)> writable = [&](const ast::Expr *b) {
-    if (const auto *te = ast::dyn_cast<ast::TernaryExpr>(b))
-      return writable(te->getTrueExpr()) && writable(te->getFalseExpr());
-    return b->isInoutResult() || qualifierOf(b).Mutable;
-  };
-  if (form.Form == ast::QualForm::Unique && writable(subject))
-    form.Mutable = true;
+  const ast::Qualifier form = qualifierOf(subject);
   if (written.Form == form.Form && written.Mutable == form.Mutable)
     return true;
   error(loc, who + " part of a '" +
@@ -6443,7 +6413,8 @@ bool Sema::visitAssignStmt(ast::AssignStmt *node) {
         sharesStorage(valTy) ? qualifierOf(node->getValue()) : ast::Qualifier{};
     CurrentScope->Quals[varName] = q;
     if (!checkQualifiedFlow(q, node->getValue(), "variable '" + varName + "'",
-                            node->getLocation()))
+                            node->getLocation(), /*implicitMove=*/false,
+                            /*materialize=*/true, /*stored=*/true))
       return false;
     return viewOk;
   }
@@ -6489,13 +6460,13 @@ bool Sema::visitAssignStmt(ast::AssignStmt *node) {
                       CurrentScope->lookup(varName),
                       "variable '" + varName + "'", node->getLocation()))
     return false;
-  // (An `inout` binding names storage of its lender's, which is a place a
-  // string may be changed through: #363.)
+  // (A variable is storage a string is changed in place through, an
+  // `inout` binding the storage of its lender's: #363.)
   if (kind != VarKind::Weak && kind != VarKind::WeakView &&
       !checkQualifiedFlow(qualifierOfVar(varName), node->getValue(),
                           "variable '" + varName + "'", node->getLocation(),
                           /*implicitMove=*/false, /*materialize=*/true,
-                          /*stored=*/kind == VarKind::Inout))
+                          /*stored=*/true))
     return false;
 
   return viewOk;
@@ -6604,8 +6575,8 @@ bool Sema::visitReturnStmt(ast::ReturnStmt *node) {
               qualifiedName(have, valTy) + "'";
       // A `view` of a type argument's shared form, a frozen object's or a
       // cell's lends exactly that form (#368): the template's code may keep
-      // a copy of it, as the argument's.  A unique one (`mutable Node`) copies
-      // for no T, and a `view` of it reads any form.
+      // a copy of it, as the argument's.  A unique one copies for no T, and
+      // a `view` of it reads any form.
       if (why.empty() && CurrentResult.Mode == ast::ParamMode::View &&
           CurrentResultQual.FromArgument &&
           (CurrentResultQual.isSharedForm() ||
@@ -7438,11 +7409,7 @@ bool Sema::visitFuncDecl(ast::FuncDecl *node) {
       const ast::Param &p = node->getParams()[i];
       CurrentScope->declare(p.getName(), paramTypes[i]);
       declareParamWritten(p);
-      ast::Qualifier q = p.Qual;
-      // (a shared form, a template argument\'s, is its own: #368)
-      if (p.Mode == ast::ParamMode::Inout && q.Form == ast::QualForm::Unique)
-        q.Mutable = true; // the borrow's writes
-      CurrentScope->Quals[p.getName()] = q;
+      CurrentScope->Quals[p.getName()] = p.Qual;
     }
     declareParamKinds(node);
     // The concurrency prototype: the function's own moves, task handles,
@@ -7951,7 +7918,8 @@ bool Sema::visitVarDecl(ast::VarDecl *node) {
       !node->isWeak() &&
       !checkQualifiedFlow(qual, node->getInitExpr(),
                           "variable '" + node->getName() + "'",
-                          node->getLocation()))
+                          node->getLocation(), /*implicitMove=*/false,
+                          /*materialize=*/true, /*stored=*/true))
     viewOk = false;
   // A local borrow of a type argument's form (`v: view T` with T = `shared
   // Node`, #368) takes that form, as a parameter of it does.
@@ -7991,11 +7959,6 @@ bool Sema::visitVarDecl(ast::VarDecl *node) {
     error(node->getLocation(), "'self' cannot be bound 'inout': " + why);
     viewOk = false;
   }
-  // An `inout` local is the borrow's writes (a unique one's: a shared
-  // form is its own, #368).
-  if (node->getMode() == ast::ParamMode::Inout && sharesStorage(declTy) &&
-      qual.Form == ast::QualForm::Unique)
-    qual.Mutable = true;
   node->setQualifier(qual);
 
   // A `let` cell of its own (the prototype): nothing changes it through its

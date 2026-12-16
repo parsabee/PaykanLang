@@ -1483,9 +1483,7 @@ private:
       if (!spelling)
         return nullptr;
       Qualifier qual;
-      if (*spelling == "mutable")
-        qual = {QualForm::Unique, true};
-      else if (*spelling == "shared")
+      if (*spelling == "shared")
         qual = {QualForm::Shared, false};
       else if (*spelling == "shared mutable")
         qual = {QualForm::Shared, true};
@@ -1495,8 +1493,7 @@ private:
         qual = {QualForm::Mutex, true};
       else
         return fail(e, "unknown qualifier \"" + *spelling +
-                           "\" (mutable, shared, shared mutable, atomic, "
-                           "mutex)"),
+                           "\" (shared, shared mutable, atomic, mutex)"),
                nullptr;
       // No level of its own, as the parser counts none (docs/grammar.md
       // section 9): the type it qualifies is never another qualified one.

@@ -213,9 +213,6 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
     /// The qualifier of each reference bound here (the prototype); absent
     /// for unique.
     StringMap<ast::Qualifier> Quals;
-    /// The arms' bindings here that own an error (of a temporary, or with
-    /// `match move`): unique and immutable, as an error takes no qualifier.
-    StringSet OwnedErrors;
     /// The scope's number, unique in the program (ScopeGuard): with a name,
     /// the key of a variable's state (varKey).
     unsigned Id = 0;
@@ -382,12 +379,13 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// @p implicitMove: @p src,
   /// an owned local or by-value parameter, leaves as by `move` (a `return`,
   /// always its last use).
-  /// @p stored: the slot is one a string may be changed in place through
-  /// whatever its own qualifier says: a field, an element or a payload
-  /// (written as what holds it is), what an `inout` binding names, or a
-  /// native function's parameter (#363, Expr::isUnshared).  A `mutable`
-  /// parameter is the callee's to make its own (the lowering's
-  /// declareParam): not every caller sees that it is `mutable`.
+  /// @p stored: the slot is storage the string stays in, which a change in
+  /// place is made through: a variable, a field, an element, a payload,
+  /// what an `inout` binding names, or a native function's parameter (#363,
+  /// Expr::isUnshared).  A reference on its way elsewhere is no such place:
+  /// a by-value parameter is the callee's to make its own (the lowering's
+  /// declareParam, since not every caller sees the parameter's qualifier),
+  /// and a result is owned where its caller stores it.
   bool checkQualifiedFlow(ast::Qualifier dst, ast::Expr *src,
                           const std::string &what, ast::SourceLocation loc,
                           bool implicitMove = false, bool materialize = true,

@@ -1,6 +1,7 @@
-// The bare type is a unique reference nothing writes; `mutable` adds the
-// writes, and a reference gains it only by `move`.  Each line marked
-// `error` is rejected by Sema.
+// The bare type is a unique reference, written through the one owner it
+// has; a `shared` one is read-only until `shared mutable` buys the writes,
+// and the forms convert only as they are.  Each line marked `error` is
+// rejected by Sema.
 import ::io;
 
 class Node {
@@ -21,24 +22,23 @@ fn change(n: inout Node) {
 }
 
 fn main() -> int {
-  let c = Node(1, "c");                 // the bare type: immutable
+  let c: shared = Node(1, "c");         // several owners, none of them writing
   c.id = 5;                             // error: cannot assign to a field through it
   c.name.concat("!");                   // error: `concat` writes the string: not a `view fn`
-  n = Node(2, "n");
-  change(n);                            // error: an `inout` parameter writes; `n` is immutable
-  let g = Bag([1, 2, 3, 4]);
+  change(c);                            // error: an `inout` parameter writes; `c` is `shared`
+  let g: shared = Bag([1, 2, 3, 4]);
   g.items[0] = 9;                           // error: cannot assign to its elements
   g.clear();                                // error: `clear` is not a `view fn`
-  let m: mutable Node = c;                  // error: a reference gains `mutable` only by `move`
-  let w: mutable Node = move c;             // fine: moved in
+  let o = Node(2, "o");                 // the bare type: written through its owner
+  o.id = 5;                             // fine: nobody else holds it
+  let m = o;                            // error: a unique reference is moved, never copied
+  let w: Node = move o;             // fine: moved in
   w.id = 7;
   let s: shared = Node(3, "s");
   let sm: shared mutable Node = s;          // error: `shared` and `shared mutable` convert only as they are
   let sm2: shared mutable = Node(4, "sm");
   let s2: shared Node = sm2;            // error: nor the other way
   let u: Node = s;                      // error: a `shared` reference never becomes unique
-  let k: mutable int = 1;               // error: `mutable` applies to objects; `let` fixes a value
-  let v: mutable Pair = Pair(Node(5, "p"), 1);   // error: a struct is a value too
   let f: shared int = 2;                // error: `shared` qualifies a reference
   let p: atomic Pair = Pair(Node(6, "q"), 1);   // error: a struct is a value: box it
   return 0;

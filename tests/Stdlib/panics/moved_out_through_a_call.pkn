@@ -5,7 +5,7 @@ class Node {
   v: int;
 }
 class H {
-  n: mutable Node;
+  n: Node;
 }
 
 fn id(h: shared mutable H) -> shared mutable H {

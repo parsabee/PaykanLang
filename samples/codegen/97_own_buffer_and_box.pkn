@@ -56,7 +56,7 @@ fn main() -> int {
   match xs.push(1.5) { _ { } }
   match xs.push(2.5) { _ { } }
   match xs.push(3.5) { _ { } }
-  let own: mutable = Box<float>(move xs);
+  let own = Box<float>(move xs);
   let n = own.get().len();
   let x = own.get().at(0);
   io::println(Str(n) + " " + Str(x) + " " + Str(own.value().len()));
@@ -64,7 +64,7 @@ fn main() -> int {
   // The standard library's, beside them: read in place.
   ys = mem::Buffer<float>();
   match ys.push(4.5) { _ { } }
-  let boxed: mutable = mem::Box(move ys);
+  let boxed = mem::Box(move ys);
   io::println(Str(boxed.value().at(0)) + " " + Str(boxed.get().len()));
   return 0;
 }

@@ -66,32 +66,32 @@ struct P { name: Str; n: int; }
 class C { name: Str; }
 class D { p: P; t: (Str, int); }
 fn lit() -> Str { return "lit"; }
-fn litMutable() -> mutable Str { let a = "tmp"; return move a; }
+fn litMutable() -> Str { let a = "tmp"; return move a; }
 fn grow(s: inout Str) { s.concat("+"); }
-fn own(s: mutable Str) -> Str { s.concat("~"); return move s; }
+fn own(s: Str) -> Str { s.concat("~"); return move s; }
 fn main() -> int {
   for round in 0..2 {
     let a = "abc";
-    b: mutable = move a;              // gains mutable by move
+    b = move a;              // gains mutable by move
     b.concat("!");
     u = ("tup", 1);               // an element is written as its variable is
     u.0.concat("?");
     p = P("pp", 1);
     p.name.concat("#");
-    c: mutable = C(lit());            // a unique field, as its object is
+    c = C(lit());            // a unique field, as its object is
     c.name.concat("$");
-    d: mutable = D(P("dp", 2), ("dt", 3));
+    d = D(P("dp", 2), ("dt", 3));
     d.p.name.concat("%");
     d.t.0.concat("^");
-    x: mutable Str = lit();
+    x: Str = lit();
     x.concat("&");
     grow(x);
     arr = ["e1", "e2"];
     arr[round].concat("*");
     let y = own("own");
-    z: mutable = litMutable();
+    z = litMutable();
     z.concat("@");
-    fresh: mutable Str = "new";       // a literal in a `mutable` slot is a new string
+    fresh: Str = "new";       // a literal in a `mutable` slot is a new string
     fresh.concat(".");
     io::println(b + " " + u.0 + " " + p.name + " " + c.name + " " + d.p.name + " " + d.t.0 + " " + x + " " + arr[0] + arr[1] + " " + y + " " + z + " " + fresh);
   }
@@ -164,7 +164,7 @@ TEST(StringLiterals, AWeakReferenceSeesASharedStringGo) {
 class Holder { s: shared Str?; }
 fn name() -> Str { return "named"; }
 fn main() -> int {
-  h: mutable = Holder("held");
+  h = Holder("held");
   w: weak = h.s;
   let before = if w == None then "gone" else "there";
   h.s = None;
@@ -209,18 +209,18 @@ fn next(n: inout int) -> int { n = n + 1; return 0; }
 fn main() -> int {
   for round in 0..2 {
     // an earlier read of a place names the string a later change is made to
-    s: mutable Str = lit();
+    s: Str = lit();
     io::println(s + grow(s));
-    c: mutable = C(lit());
+    c = C(lit());
     io::println(c.name + c.bang());
     // an argument that replaces the receiver's place
     c.name.concat(c.reset());
     io::println(c.name);
-    r: mutable Str = lit();
+    r: Str = lit();
     r.concat(repl(r));
     io::println(r);
     // through chains, and a tuple lent to an argument
-    d: mutable = D(C(lit()));
+    d = D(C(lit()));
     d.c.name.concat("+a");
     objs = [C(lit()), C(lit())];
     n = 0;
@@ -238,17 +238,17 @@ fn main() -> int {
     (if round == 0 then s else r).concat("~");
     io::println(objs[0].name + " " + s + " " + r + " " + Str(n));
     // through natives, an `inout` binding and a payload
-    x: mutable Str = lit();
+    x: Str = lit();
     let old = mem::replace(x, "new");
     x.concat("!");
-    y: mutable Str = lit();
+    y: Str = lit();
     mem::swap(x, y);
     y.concat("#");
     set(x, "set");
     x.concat("$");
     m = Maybe::Just("just");
     match m { j: inout Just { j.text.concat("%"); } _ {} }
-    shown: mutable Str = "nothing";
+    shown: Str = "nothing";
     match m { j: Just { shown = j.text.clone(); } _ {} }
     io::println(old + " " + x + " " + y + " " + shown);
   }
@@ -276,36 +276,36 @@ TEST(StringLiterals, AMutableParameterIsItsFunctionsOwn) {
   auto r = compileAndRun(R"pkn(import ::io;
 struct S { n: int; }
 impl S {
-  view fn equals(s: mutable Str) -> bool { s.concat("!"); io::println(s); return True; }
+  view fn equals(s: Str) -> bool { s.concat("!"); io::println(s); return True; }
   view fn same(s: shared mutable Str) -> bool { s.concat("="); io::println(s); return True; }
 }
 class K {
   n: int;
-  view fn equals(other: mutable Obj) -> bool {
+  view fn equals(other: Obj) -> bool {
     match other { s: inout Str { s.concat("!"); io::println(s); } _ {} }
     return True;
   }
 }
 class B { view fn take(s: Str) -> Str { return s; } }
-class D extn B { view fn take(s: mutable Str) -> Str { s.concat("!"); return move s; } }
+class D extn B { view fn take(s: Str) -> Str { s.concat("!"); return move s; } }
 class C { name: Str; }
-impl C { static fn make(s: mutable Str) -> Str { s.concat("s"); return move s; } }
+impl C { static fn make(s: Str) -> Str { s.concat("s"); return move s; } }
 struct Ops { f: (Str) -> Str; }
 fn lit() -> Str { return "lit"; }
-fn app(s: mutable Str) -> Str { s.concat("!"); return move s; }
-fn apply(f: (mutable Str) -> Str, s: Str) -> Str { return f(move s); }
+fn app(s: Str) -> Str { s.concat("!"); return move s; }
+fn apply(f: (Str) -> Str, s: Str) -> Str { return f(move s); }
 fn twice<T>(f: (T) -> T, x: T) -> T { return f(f(move x)); }
-fn opt(o: mutable Obj?) -> Str {
+fn opt(o: Obj?) -> Str {
   match o { s: inout Str { s.concat("?"); return s.clone(); } _ {} }
   return "none";
 }
-async fn later(s: mutable Str) -> Str { s.concat("@"); return move s; }
+async fn later(s: Str) -> Str { s.concat("@"); return move s; }
 fn main() -> int {
   for round in 0..2 {
     // a function value: a named function's, a lambda, a parameter, a field,
     // an element, a static fn's, a generic function's parameter
     let f = app;
-    let g = fn(s: mutable Str) -> Str { s.concat("~"); return move s; };
+    let g = fn(s: Str) -> Str { s.concat("~"); return move s; };
     let o = Ops(app);
     let fs = [app, app];
     let m = C::make;
@@ -313,7 +313,7 @@ fn main() -> int {
                 apply(g, lit()) + o.f("o") + fs[round]("e") + m("m") +
                 twice(app, "t"));
     // an override that adds `mutable`, called through its base
-    b: mutable B = D();
+    b: B = D();
     io::println(b.take("b") + b.take(lit()));
     // a method named `equals` is lent its argument, as `==` lends it
     let v = S(1);
@@ -373,19 +373,19 @@ fn lit() -> Str { return "lit"; }
 fn objOf() -> Obj { return "obj"; }
 fn st(w: bool) -> Str { return if w then "gone" else "there"; }
 fn g(o: Obj) -> Str {
-  p: mutable Obj = move o;
+  p: Obj = move o;
   match p { s: inout Str { s.concat("?"); return s.clone(); } _ {} }
   return "d";
 }
 fn main() -> int {
   for round in 0..2 {
     let o: Obj = "lit";
-    p: mutable Obj = move o;
+    p: Obj = move o;
     match p { s: inout Str { s.concat("!"); } _ {} }
-    q: mutable Obj = objOf();
+    q: Obj = objOf();
     match q { s: inout Str { s.concat("1"); } _ {} }
     let o2: Obj = lit();
-    h: mutable = H(move o2);
+    h = H(move o2);
     match h.o { s: inout Str { s.concat("2"); } _ {} }
     let o3: Obj = lit();
     let a: shared mutable Obj = move o3;
@@ -393,7 +393,7 @@ fn main() -> int {
     match a { s: Str { s.concat("3"); } _ {} }
     l = cl::List<Obj>();
     l.push("lo");
-    e: mutable = l.pop();
+    e = l.pop();
     match e { s: inout Str { s.concat("4"); } _ {} }
     io::println(p.toString() + " " + q.toString() + " " + h.o.toString() + " " +
                 b.toString() + " " + e.toString() + " " + g("arg") + g(lit()));
@@ -439,7 +439,7 @@ fn opt(o: Str?) -> shared mutable Str? { return o; }
 fn lk(s: Str) -> mutex Str { return s; }
 fn fr(s: Str) -> atomic Str { return s; }
 fn weakly(s: Str) -> shared Str? { return s; }
-fn mutableOf(s: Str) -> mutable Str { return s; }
+fn mutableOf(s: Str) -> Str { return s; }
 fn main() -> int {
   for round in 0..2 {
     let a = sh("a");
@@ -470,7 +470,7 @@ fn main() -> int {
     let fz = fr("frozen");
     let fz2 = fz;
     mutableOf("m").concat("8");
-    m: mutable = mutableOf("m");
+    m = mutableOf("m");
     m.concat("9");
     io::println(fz + fz2 + m);
     x: shared Str? = weakly("w");
@@ -504,12 +504,12 @@ TEST(StringLiterals, AStringTemporaryIsMoved) {
 fn lit() -> Str { return "lit"; }
 fn main() -> int {
   for r in 0..2 {
-    x: mutable Str = move "lit";
+    x: Str = move "lit";
     x.concat("!");
-    y: mutable Str = move ("a" + Str(r));
+    y: Str = move ("a" + Str(r));
     y.concat("?");
     let z: Str = move "bare";
-    w: mutable = move lit();
+    w = move lit();
     w.concat("#");
     io::println(x + y + z + w + " " + lit() + "lit" + "bare");
   }

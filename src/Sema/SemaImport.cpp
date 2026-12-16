@@ -121,7 +121,6 @@ static ast::Qualifier readExportedQualifier(const std::string &text,
       {"shared mutable ", {ast::QualForm::Shared, true}},
       {"mutex ", {ast::QualForm::Mutex, true}},
       {"shared ", {ast::QualForm::Shared, false}},
-      {"mutable ", {ast::QualForm::Unique, true}},
   };
   for (const Spelled &sp : kQualifiers) {
     const std::string_view prefix(sp.Prefix);

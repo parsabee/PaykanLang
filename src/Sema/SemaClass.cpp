@@ -1976,7 +1976,7 @@ bool Sema::visitClassDecl(ast::ClassDecl *node) {
       // read, as every holder of that form has it.
       CurrentScope->Quals[names::kSelf] =
           method->isAtomicMethod()
-              ? ast::Qualifier{ast::QualForm::Atomic}
+              ? ast::Qualifier{ast::QualForm::Atomic, /*Mutable=*/false}
               : ast::Qualifier{method->isShared() ? ast::QualForm::Shared
                                                   : ast::QualForm::Unique,
                                !method->isView()};
@@ -1984,11 +1984,7 @@ bool Sema::visitClassDecl(ast::ClassDecl *node) {
         const ast::Param &p = method->getParams()[i];
         CurrentScope->declare(p.getName(), paramTys[i]);
         declareParamWritten(p);
-        ast::Qualifier q = p.Qual;
-        // (a shared form, a template argument\'s, is its own: #368)
-        if (p.Mode == ast::ParamMode::Inout && q.Form == ast::QualForm::Unique)
-          q.Mutable = true;
-        CurrentScope->Quals[p.getName()] = q;
+        CurrentScope->Quals[p.getName()] = p.Qual;
       }
       declareParamKinds(method);
       CurrentResultQual = method->getResultQual(); // the prototype
@@ -3795,8 +3791,8 @@ bool Sema::unifyTypes(ast::Type *pattern, ast::Type *actual,
       actual == Ctx.getNoneTy() ||
       (aq && aq->getInnerType() == Ctx.getNoneTy()))
     return true;
-  // `mutable T`, `shared T` & co. (the prototype): the form is the slot's, the
-  // type parameter is the plain type.
+  // `shared T` & co. (the prototype): the form is the slot's, the type
+  // parameter is the plain type.
   // Against a part of the same form (`(shared T) -> int` against a
   // `(shared Node) -> int`, #368), T is the plain type, as the form is the
   // pattern's.
@@ -4152,9 +4148,9 @@ bool Sema::inferTypeArgs(const std::string &templateName,
     // one.  A `view` binds the plain type.
     ast::Type *actual = argTypes[i];
     if (i < argForms.size() && !argForms[i].isUnique() && actual) {
-      // Through a written qualifier too (`x: mutable T` given a `shared mutable
-      // Node` binds T to it, which `mutable` joins); one of the argument's own
-      // form takes the plain type (unifyTypes).
+      // Through a written qualifier too (`x: shared T` given a `shared
+      // Node` binds T to it, which `shared` joins); one of the argument's
+      // own form takes the plain type (unifyTypes).
       ast::Type *p = paramTypes[i];
       if (auto *qt = p ? ast::dyn_cast<ast::QualifiedType>(p) : nullptr;
           qt && qt->getInnerType())

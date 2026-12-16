@@ -106,8 +106,8 @@ std::optional<int64_t> ForStmt::constantStep() const {
 
 const char *Qualifier::spelling() const {
   switch (Form) {
-  case QualForm::Unique:
-    return Mutable ? "mutable" : "";
+  case QualForm::Unique: // the bare type: nothing is written for it
+    return "";
   case QualForm::Shared:
     return Mutable ? "shared mutable" : "shared";
   case QualForm::Atomic: // takes no `mutable`: its cells are what it writes
@@ -699,21 +699,6 @@ Type *ASTCloner::cloneType(Type *ty) {
   }
   if (auto *qt = dyn_cast<QualifiedType>(ty)) {
     Type *inner = qt->getInnerType() ? cloneType(qt->getInnerType()) : nullptr;
-    // `mutable T` (or `mutable T?`) of a type argument that is a value is that
-    // value: a template's `mutable` joins T's own form, as its `T?` does T's
-    // None (docs/design/concurrency.md, "Generics and Copyable"), and a
-    // value's storage is rewritten by assignment, so it has no writes to add
-    // (a written `mutable int` is still an error).  Only `mutable` joins so:
-    // `shared` on a value stays an error.
-    const Type *written = qt->getInnerType();
-    if (const auto *ot = written ? dyn_cast<OptionalType>(written) : nullptr)
-      written = ot->getInnerType();
-    if (const auto *param = written ? dyn_cast<ClassType>(written) : nullptr;
-        param && Subst.count(param->getName()) &&
-        qt->getQualifier() == Qualifier{QualForm::Unique, true} && inner &&
-        !isRefType(inner) && !isa<AtomicType>(inner) &&
-        !isa<QualifiedType>(inner))
-      return inner;
     return Ctx.make<QualifiedType>(qt->getLocation(), qt->getQualifier(),
                                    inner);
   }

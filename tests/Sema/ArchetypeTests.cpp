@@ -358,7 +358,7 @@ class Box<T is Copyable> { v: T; fn get() -> T { return self.v; } }
 impl Box<T> { fn __init__(v: T) { self.v = move v; } }
 fn main() -> int {
   s: shared mutable Node = Node(1);
-  b: mutable Box<shared mutable Node> = Box<shared mutable Node>(s);
+  b: Box<shared mutable Node> = Box<shared mutable Node>(s);
   let g = b.get();
   return g.k - 1;
 }
@@ -373,7 +373,7 @@ fn keep<T is Copyable>(c: bool, x: view T, u: view Node) -> T {
 }
 fn main() -> int {
   s: shared Node = Node(0);
-  n: mutable Node = Node(1);
+  n: Node = Node(1);
   let a = keep<shared Node>(True, s, n);
   return a.v;
 }
@@ -576,8 +576,8 @@ fn f<T is Copyable, U>(c: bool, t: view T, u: view U) -> T {
 }
 fn main() -> int {
   a: shared mutable Node = Node(1);
-  b: mutable Node = Node(2);
-  let z = f<shared mutable Node, mutable Node>(False, a, b);
+  b: Node = Node(2);
+  let z = f<shared mutable Node, Node>(False, a, b);
   return z.v;
 }
 )");
@@ -590,7 +590,7 @@ class Box<T is Copyable> {
 impl Box<T> { fn __init__(v: T) { self.v = move v; } }
 fn main() -> int {
   s: shared mutable Node = Node(1);
-  b: mutable Box<shared mutable Node> = Box<shared mutable Node>(s);
+  b: Box<shared mutable Node> = Box<shared mutable Node>(s);
   let g = b.get(False, s);
   return g.k - 1;
 }
@@ -610,7 +610,7 @@ class Box<T is Copyable> { v: T; other: Node; view fn peek() -> view T { return 
 impl Box<T> { fn __init__(v: T) { self.v = move v; self.other = Node(2); } }
 fn main() -> int {
   s: shared mutable Node = Node(1);
-  n: mutable Node = Node(2);
+  n: Node = Node(2);
   let a = pick<shared mutable Node>(s, n);
   let b = Box<shared mutable Node>(Node(3));
   return 0;
@@ -638,8 +638,8 @@ class Node { id: int; }
 class Box<T> { v: T; view fn peek() -> view T { return self.v; } }
 impl Box<T> { fn __init__(v: T) { self.v = move v; } }
 fn main() -> int {
-  let b = Box<mutable Node>(Node(1));
-  let m = cl::HashMap<Str, mutable Node>();
+  let b = Box<Node>(Node(1));
+  let m = cl::HashMap<Str, Node>();
   return b.peek().id;
 }
 )");
@@ -650,13 +650,13 @@ fn main() -> int {
 // two calls of one `inout` result, say the same thing.
 TEST(Archetype, BranchesWithOneErrorReportItOnce) {
   auto r = semaCheck(R"(class Node { v: int; }
-class B { n: mutable Node; fn get() -> inout Node { return self.n; } }
+class B { n: Node; fn get() -> inout Node { return self.n; } }
 fn main() -> int {
   let s: shared Node = Node(1);
   let t: shared Node = Node(2);
   c = True;
-  a: mutable Node = if c then s else t;
-  b: mutable B = B(Node(3));
+  a: Node = if c then s else t;
+  b: B = B(Node(3));
   let k = if c then b.get() else b.get();
   return 0;
 }

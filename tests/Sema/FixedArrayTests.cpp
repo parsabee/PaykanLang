@@ -162,7 +162,7 @@ TEST(FixedArray, Fields) {
     class Box<T> { xs: T[2]; }
     fn total(xs: view int[3]) -> int { return xs[0] + xs[1] + xs[2]; }
     fn main() -> int {
-      g: mutable = Grid([[1, 2, 3], [4, 5, 6]], ["a", "b"]);
+      g = Grid([[1, 2, 3], [4, 5, 6]], ["a", "b"]);
       g.cells[0] = [7, 8, 9];
       g.tags = [g.tags[1].clone(), "c"];
       b = Box<int>([1, 2]);
@@ -318,7 +318,7 @@ fn main() -> int {
   mem::swap(ss[0], ss[1]);
   e: inout Str = ss[1];
   e = "r";
-  b: mutable = Bag();
+  b = Bag();
   mem::swap(b.items[0], b.items[1]);
   r: inout = b.at(0);
   r = "c";

@@ -770,7 +770,7 @@ class C { n: int; }
   const std::string borrow =
       " is 'view shared mutable': a borrow carries no qualifier; a 'view' "
       "takes every form of the object (read-only through it) and an 'inout' "
-      "a 'mutable' or 'shared mutable' one; write it without 'shared "
+      "a unique or a 'shared mutable' one; write it without 'shared "
       "mutable'\n";
   for (const Case &c :
        {Case{"trait Conv<Q> { view fn get(f: (view shared mutable Q) -> int) "
@@ -830,9 +830,6 @@ TEST(Traits, ARequirementWrongForEveryImplementationIsTheTraits) {
       {"view fn cv(o: shared (Q) -> int) -> int",
        "a function value takes no qualifier ('shared (Q) -> int'): it is "
        "Copyable, and its copies share its closure"},
-      {"view fn cv(o: (mutable Other<Q>, int)) -> int",
-       "an element takes no 'mutable': it is written as its variable is (a "
-       "'let' variable's never), as a unique field is as its object is"},
       {"view fn cv() -> Other<Other<Q>>",
        "'Other<Q>' does not implement trait 'Copyable', which 'Other' "
        "requires of 'W': a unique reference, a 'Str' or a task is "
@@ -897,9 +894,9 @@ TEST(Traits, ARequirementWrongForEveryImplementationIsTheTraits) {
       {"view fn cv(o: mutex Ch<Q>?) -> int",
        "'mutex' holds an object for now, not 'Ch<Q>?': wrap the value in a "
        "class"},
-      {"view fn cv() -> mutable SPair<Self>?",
-       "'mutable' applies to objects; 'SPair<Self>?' is a value: its storage "
-       "is rewritten by assignment, which 'let' fixes"},
+      {"view fn cv() -> shared SPair<Self>?",
+       "'shared' qualifies a reference; 'SPair<Self>?' is a value: box it "
+       "('mem::Box<SPair<Self>?>') to share what it holds"},
       {"view fn cv() -> Q[3] ! err::Status",
        "a result's value cannot be a fixed-size array yet ('Q[3] ! "
        "err::Status')"},
@@ -915,13 +912,13 @@ TEST(Traits, ARequirementWrongForEveryImplementationIsTheTraits) {
       {"view fn cv(f: (view shared Q) -> int) -> int",
        "parameter 'f' of method 'cv' of trait 'Conv' parameter 1 is 'view "
        "shared': a borrow carries no qualifier; a 'view' takes every form of "
-       "the object (read-only through it) and an 'inout' a 'mutable' or "
+       "the object (read-only through it) and an 'inout' a unique or a "
        "'shared mutable' one; write it without 'shared'"},
-      {"view fn cv(f: (inout mutable Self) -> int) -> int",
+      {"view fn cv(f: (inout atomic Self) -> int) -> int",
        "parameter 'f' of method 'cv' of trait 'Conv' parameter 1 is 'inout "
-       "mutable': a borrow carries no qualifier; a 'view' takes every form of "
-       "the object (read-only through it) and an 'inout' a 'mutable' or "
-       "'shared mutable' one; write it without 'mutable'"},
+       "atomic': a borrow carries no qualifier; a 'view' takes every form of "
+       "the object (read-only through it) and an 'inout' a unique or a "
+       "'shared mutable' one; write it without 'atomic'"},
   };
   const std::string head = "import ::error as err;\n"
                            "class Other<W is Copyable> { w: W; }\n"

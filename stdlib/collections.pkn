@@ -260,7 +260,7 @@ fn listOf<T is Cloneable>(xs: view T[]) -> List<T> {
 // string so far for each element.  `out` is a string of its own (each use
 // of a literal is a new one), so the appends change no other.
 fn listToString<T is Showable>(xs: view List<T>) -> Str {
-  let out: mutable = "[";
+  let out = "[";
   i: unsigned = 0;
   while i < xs.len() {
     if i > 0 { out.concat(", "); }
@@ -478,7 +478,7 @@ impl LinkedList<T is Cloneable> {
 // derived clone would share the nodes, which are `shared`.
 impl Cloneable for LinkedList<T is Cloneable> {
   view fn clone() -> LinkedList<T> {
-    let out: mutable = LinkedList<T>();
+    let out = LinkedList<T>();
     cur: weak mutable = self.__head; // the cursor: no reference copied out of self
     while True {
       match cur {
@@ -853,7 +853,7 @@ impl _Table<K, V is Cloneable> {
 // derived clone would share the entries, which are `shared`.
 impl Cloneable for _Table<K is Cloneable, V is Cloneable> {
   view fn clone() -> _Table<K, V> {
-    let out: mutable = _Table<K, V>();
+    let out = _Table<K, V>();
     i: unsigned = 0;
     while i < self.__buckets.len() {
       cur: weak mutable = self.__buckets.at(i);

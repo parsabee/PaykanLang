@@ -99,8 +99,9 @@ How an argument is passed depends on its type, and a [mode](#parameter-modes-vie
 can change it. Without a mode, the parameter is the function's own: a value type is copied
 in, and an object or a string is handed over, so the caller writes `move s` for a variable
 it gives up, `s.clone()` for a copy, or passes a temporary; a `shared` reference copies
-([Ownership transfers](16-memory.md#ownership-transfers)). The function changes the object
-only where the parameter says `mutable`:
+([Ownership transfers](16-memory.md#ownership-transfers)). The function writes through
+the parameter, and the caller sees the change where it still holds the object, through a
+`shared mutable` parameter:
 
 ```pkn
 import ::io;
@@ -150,13 +151,12 @@ the caller hands the object over (`move p`, or a temporary such as `P()`), gives
 `p.clone()`, or passes a `shared` reference, which the caller and the function then both
 hold. A function that only reads an argument takes it as a `view` instead, and one that
 changes it in place as an `inout` ([Parameter modes](#parameter-modes-view-and-inout)), so
-the caller keeps it. A plain `p: P` parameter reads it: no field can be assigned through it and only a
-`view fn` can be called on it (`'p' is immutable (a 'P'; write 'mutable P' to change it);
-cannot assign to its field 'x'`), and a `P` or a `mutable P` argument fits it. A `p: mutable P`
-parameter may change the object, and a field it assigns or a method that changes the
-object is seen by the caller; its argument is a `mutable P` too, or a temporary such as `P()`
-(`cannot store a 'P' in parameter 3 of 'f', a 'mutable' reference: a reference gains 'mutable'
-only by 'move'`; [Variables](02-basics.md#variables--declarations)). A caller that keeps a
+the caller keeps it. A plain `p: P` parameter owns the object, so it assigns the fields and calls the methods;
+the caller handed the object over, so it sees none of that. A `p: shared mutable P`
+parameter writes an object the caller keeps, and a field it assigns or a method that
+changes the object is seen there; its argument is a `shared mutable P` too, or a temporary
+such as `P()` (`cannot copy 'a' (a unique 'P'); write 'move a' to transfer it, or declare
+it 'shared P'`; [Variables](02-basics.md#variables--declarations)). A caller that keeps a
 `shared` object alive for the whole call lends it, and the function changes no reference
 count unless it keeps the object (see [Borrowed parameters](16-memory.md#borrowed-parameters)).
 Assigning to the parameter makes it refer to another object; the caller's variable is
@@ -272,7 +272,7 @@ fn show(c: view Counter, label: view Str) {
 }
 
 fn main() -> int {
-  let c: mutable = Counter();
+  let c = Counter();
   c.tick();
   show(c, "ticks");
   return 0;
@@ -345,8 +345,8 @@ fn swap(a: inout Str, b: inout Str) {
 }
 
 fn main() -> int {
-  x: mutable = "left";
-  y: mutable = "right";
+  x = "left";
+  y = "right";
   swap(x, y);
   io::println(x + " " + y);
   return 0;
@@ -361,17 +361,17 @@ right left
 
 A string is move-only, so it leaves the caller's storage only in exchange for another:
 `mem::replace(a, v)` returns what `a` held and stores `v` there, and `let t = a;` is an
-error (`cannot copy 'a' (a unique 'mutable Str'); it is an 'inout' borrow, and what it names stays with its owner: write 'a.clone()' to copy it`). The standard library's `mem::swap` does what this
+error (`cannot copy 'a' (a unique 'Str'); it is an 'inout' borrow, and what it names stays with its owner: write 'a.clone()' to copy it`). The standard library's `mem::swap` does what this
 `swap` does, for any type ([::memory](../stdlib/memory.md)).
 
 The argument must be one of:
 
 - a local variable (not a `let` one: `'k' is declared with 'let' and cannot be passed to
-  'inout' parameter 'n'`), declared `mutable` when it holds an object or a string (`x: mutable =
-  "left";` above);
-- a plain (by-value) parameter, a `mutable` one when it holds an object or a string;
+  'inout' parameter 'n'`);
+- a plain (by-value) parameter;
 - another `inout` parameter, whose address is passed on;
-- a field of a `mutable` object: `obj.f`, `self.f`, or a chain such as `a.b.f`;
+- a field of an object its owner writes through, or of a `shared mutable` one: `obj.f`,
+  `self.f`, or a chain such as `a.b.f`;
 - an element of a fixed-size array that is one of these, or a field of one: `xs[i]`,
   `self.grid[i][j]`, `ps[1].n`. The element is in the array's own bytes, so its address is
   passed, after the index's bounds check.
@@ -565,7 +565,7 @@ fn shout(s: inout Str) -> Str {
 }
 
 fn main() -> int {
-  s: mutable = "hi";
+  s = "hi";
   let t = s + shout(s); // the s read before shout changes it
   io::println(t + " " + s);
   return 0;
@@ -600,7 +600,7 @@ fn swap(s: inout Shelf) -> Str {
 }
 
 fn main() -> int {
-  shelf: mutable = Shelf(Box("old"));
+  shelf = Shelf(Box("old"));
   let t = shelf.box.label + swap(shelf); // the label read before swap replaces the box
   io::println(t + " " + shelf.box.label);
   return 0;
@@ -762,7 +762,7 @@ fn pick(a: inout int, b: inout int, first: bool) -> inout int {
 fn bump(n: inout int) { n = n + 1; }
 
 fn main() -> int {
-  let b: mutable = Box();
+  let b = Box();
   x: inout = b.num();
   x = x + 10;      // writes b.k
   bump(b.num());   // passed on as b.k's storage
@@ -892,7 +892,7 @@ fn countOf(c: inout Counter) -> inout int { return c.n; }
 fn bump(n: inout int) { n = n + 1; }
 
 fn main() -> int {
-  let p: mutable = Panel(Counter(1), 10);
+  let p = Panel(Counter(1), 10);
   bump(p.total());        // in p
   bump(p.c.count());      // in p.c, the receiver
   bump(countOf(p.c));     // in the object the argument refers to

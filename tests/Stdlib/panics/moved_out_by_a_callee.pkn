@@ -5,7 +5,7 @@ class Node {
   v: int;
 }
 class H {
-  n: mutable Node;
+  n: Node;
 }
 
 // Moves out of what its caller named: the check is the caller's.

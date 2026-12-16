@@ -5,7 +5,7 @@ class Node {
   v: int;
 }
 class H {
-  n: mutable Node;
+  n: Node;
 }
 
 fn g(h: shared mutable H, n: view Node) -> int {
