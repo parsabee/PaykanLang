@@ -720,9 +720,10 @@ TEST(Concurrency, AtomicExchangeAndCompareExchange) {
 
 // A first assignment from an atomic place takes its handle: `m = n`
 // shares n's cell, `h = st.served` the field's, `k = fresh(3)` the new cell
-// the call returns; a declaration typed with the number (`x: int = n`) and
-// a `let` one (`let v = n`, a read-only copy) take its value.  Cells are
-// immortal: no heap check.
+// the call returns, and `let v = n` shares n's cell too -- `let` fixes which
+// cell the name holds, not the number in it, so `v` reads 7 after `n += 1`.
+// Only a declaration typed with the number (`x: int = n`) takes the value.
+// Cells are immortal: no heap check.
 TEST(Concurrency, AFirstAssignmentOfAnAtomicPlaceTakesItsHandle) {
   auto r = compileAndRun(R"(import ::io;
     class Stats { served: atomic int; }
@@ -746,7 +747,7 @@ TEST(Concurrency, AFirstAssignmentOfAnAtomicPlaceTakesItsHandle) {
     }
   )");
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
-  EXPECT_EQ(r.StdOut, "7 7 2 4 16 6\n");
+  EXPECT_EQ(r.StdOut, "7 7 2 4 16 7\n");
   EXPECT_EQ(r.ExitCode, 0);
 }
 

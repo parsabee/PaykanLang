@@ -1135,11 +1135,13 @@ fn main() -> int {
 }
 
 // An object held in a value (a struct field, an array element, a tuple
-// element) follows the variable's `let`, not `mutable`, which a value never
-// takes: under a `let` variable the value's own storage (its field, its
-// element), what `inout` may take of it and the objects it holds are all
-// fixed, and without `let` every one of them is written through the value.
-TEST(Qualifier, ObjectsHeldInAValueFollowTheVariable) {
+// element) is its own, not the variable's: `let` fixes the storage it names,
+// and a field or an element holding a reference names the reference, never
+// what it points at, so the object is written and its methods called through
+// a `let` variable exactly as through one without.  What `let` keeps is the
+// value's own storage -- its field, its element -- and what `inout` may
+// rebind of it, each of which really does rewrite that storage.
+TEST(Qualifier, ObjectsHeldInAValueAreTheirOwn) {
   auto r = semaCheck(R"(class Node { id: int; fn tick() { self.id += 1; } }
 struct Pair { left: Node; n: int; }
 fn grow(n: inout Node) { n.id = 2; }
@@ -1168,36 +1170,18 @@ fn main() -> int {
   u.0.tick();
   return p.left.id + q.n + arr[0].id + t.0.id + brr[0].id + u.0.id;
 })");
-  EXPECT_EQ(r.ErrorCount, 9u) << r.Diagnostics;
-  const std::string held =
-      ", and so are the objects it holds; drop 'let' to change them; ";
+  EXPECT_EQ(r.ErrorCount, 3u) << r.Diagnostics;
   expectErrors(
-      r, {(":6:3: error: 'p' is declared with 'let'" + held +
-           "cannot assign to 'p.left.id'")
-              .c_str(),
-          (":7:3: error: 'p' is declared with 'let'" + held +
-           "'tick' is not a 'view fn'")
-              .c_str(),
-          ":8:3: error: 'p' is declared with 'let'; its fields are part of "
+      r, {":8:3: error: 'p' is declared with 'let'; its fields are part of "
           "its value and cannot be assigned",
           ":9:8: error: 'p' is declared with 'let' and cannot be passed to "
           "'inout' parameter 'n'",
-          (":15:3: error: 'arr' is declared with 'let'" + held +
-           "cannot assign to 'arr[0].id'")
-              .c_str(),
-          (":16:3: error: 'arr' is declared with 'let'" + held +
-           "'tick' is not a 'view fn'")
-              .c_str(),
           ":17:3: error: 'arr' is declared with 'let'; its elements are part "
-          "of its value and cannot be assigned",
-          (":19:3: error: 't' is declared with 'let'" + held +
-           "cannot assign to 't.0.id'")
-              .c_str(),
-          (":20:3: error: 't' is declared with 'let'" + held +
-           "'tick' is not a 'view fn'")
-              .c_str()});
-  expectCleanLines(r, {":11:", ":12:", ":13:", ":21:", ":22:", ":23:", ":24:",
-                       ":25:", ":26:"});
+          "of its value and cannot be assigned"});
+  // The object writes: through the `let` half (6, 7, 15, 16, 19, 20) and
+  // the half without it (11, 12, 13, 22, 23, 25, 26) alike.
+  expectCleanLines(r, {":6:", ":7:", ":11:", ":12:", ":13:", ":15:", ":16:",
+                       ":19:", ":20:", ":22:", ":23:", ":25:", ":26:"});
 }
 
 // The copy rule: a move-only value read from a place (a unique

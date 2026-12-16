@@ -1117,7 +1117,7 @@ fn main() -> int {
      "'seen' is an 'atomic bool[64]': it is read by element",
      R"pkn(fn main() -> int {
   seen: atomic bool[64] = [False; 64];
-  let s = seen;
+  let s: bool[64] = seen;
   return 0;
 }
 )pkn"},

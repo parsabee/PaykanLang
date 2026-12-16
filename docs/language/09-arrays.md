@@ -488,7 +488,7 @@ import ::io;
 class Counter { n: int; }
 
 fn main() -> int {
-  cs: Counter[3] = [Counter(0); 3];   // three counters
+  let cs: Counter[3] = [Counter(0); 3];   // three counters
   cs[1].n = 5;
   let ts = [(0, "zero"); 2];
   io::println(Str(cs[0].n) + " " + Str(cs[1].n) + " " + ts[1].1);
@@ -668,7 +668,7 @@ class Counter { n: int; }
 
 fn main() -> int {
   let cs: Counter[2] = [Counter(1), Counter(2)];
-  moved = move cs;         // the two counters, now held by moved
+  let moved = move cs;     // the two counters, now held by moved
   moved[0].n = 10;
   names: Str[2] = ["ann", "bob"];
   names[1] = names[0] + "!";

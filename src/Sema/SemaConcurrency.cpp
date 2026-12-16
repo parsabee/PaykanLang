@@ -3672,13 +3672,12 @@ bool Sema::valueRootWritable(const ast::Expr *e) {
 std::string Sema::constPlace(const ast::Expr *e) {
   // The place as reached (qualifierOf: a unique field follows its root, a
   // `shared` one reads immutable under an immutable root).  A value (a
-  // struct, an array, a tuple, a number) is written as its `let` allows,
-  // and so are the objects it holds.  A unique link that is immutable is
+  // struct, an array, a tuple, a number) is written as its `let` allows;
+  // the objects it holds are their own.  A unique link that is immutable is
   // so because of its root, which is what to change, as is a `shared mutable`
   // field read under an immutable root: the walk reports the first link
   // that is immutable by its own declaration, else the root.  A `mutex`
   // cell's contents are reached in a `lock` block (checkNotMutex).
-  bool throughObject = false; // an object reached from the value
   // A result whose success is a reference is changed as an optional of
   // that reference is: through a `mutable` success (`mutable K ! E`), and
   // its form is the success's (docs/language/20-errors.md).  So is one
@@ -3708,15 +3707,12 @@ std::string Sema::constPlace(const ast::Expr *e) {
     ast::Type *ty = const_cast<ast::Expr *>(p)->getResolvedType();
     const bool ref = holdsRef(ty);
     if (const auto *id = ast::dyn_cast<ast::Identifier>(p)) {
-      if (!ref) {
-        // The value's own storage is `let`'s business (letValueRoot); the
-        // objects it holds follow it too.
-        if (throughObject && varKind(id->getName()) == VarKind::Let)
-          return "'" + id->getName() +
-                 "' is declared with 'let', and so are the objects it holds; "
-                 "drop 'let' to change them";
+      // The value's own storage is `let`'s business (letValueRoot) and so is
+      // what `inout` may rebind of it, but the objects it holds are their
+      // own: `let` fixes the storage it names, and a field or an element
+      // holding a reference names the reference, never what it points at.
+      if (!ref)
         return "";
-      }
       const ast::Qualifier q = qualifierOfVar(id->getName());
       if (q.Form == ast::QualForm::Mutex)
         return "";
@@ -3737,7 +3733,6 @@ std::string Sema::constPlace(const ast::Expr *e) {
     }
     const auto *ma = ast::dyn_cast<ast::MemberAccessExpr>(p);
     if (ref) {
-      throughObject = true;
       const ast::Qualifier q = qualifierOf(p);
       if (!q.isConst() || q.Form == ast::QualForm::Mutex)
         return "";

@@ -1452,7 +1452,14 @@ through its name, so `=`, `+=`, `-=`, `exchange` and `compareExchange` on
 it are errors and a cell that changes is declared without `let`; a `let`
 atomic is a warning, since an atomic matters only when threads change it;
 `let m = n` is a read-only copy of the value, `m = n` another handle; a
-cell field of a `let` object is the object's own, and changes.)
+cell field of a `let` object is the object's own, and changes.
+Owner, 2026-12-15: a copy of an atomic place is another handle **however the
+declaration is spelled**, `let` or not, as the sample under [Copies and
+`move`](#copies-and-move) already had it -- `let` fixes which cell the
+name holds, and a snapshot is taken by naming the number's type
+(`let v: int = n`).  The warning follows: it is only for a `let` cell of its
+own, never for a handle, where advising its value would freeze the number the
+cell held.)
 
 ```pkn
 fn bump(b: inout bool) { b = True; }

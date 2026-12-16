@@ -7767,10 +7767,13 @@ bool Sema::visitVarDecl(ast::VarDecl *node) {
     ast::Type *expectedInit = declTy;
     if (!declTy || ast::isa<ast::AtomicType>(declTy)) {
       // An `atomic` variable, field or parameter named as the initializer
-      // (`j = k`, `n: atomic int = st.hits`): its handle.  A `let` with no
-      // type (`let j = k`) is a read-only copy: it takes the value.
-      WantAtomicHandle =
-          isPlaceChain(node->getInitExpr()) && !(node->isLet() && !declTy);
+      // (`j = k`, `n: atomic int = st.hits`, `let j = k`): its handle.  A
+      // cell copies as another handle to it however the declaration is
+      // spelled, `let` or not -- `let` fixes the storage, and the storage
+      // of a handle is which cell it names.  A value makes a new cell; a
+      // snapshot of one is taken by naming the number's type (`let v: int =
+      // k`), which is a different declaration, not a quieter spelling.
+      WantAtomicHandle = isPlaceChain(node->getInitExpr());
       if (auto *at = ast::dyn_cast<ast::AtomicType>(declTy))
         expectedInit = at->getInnerType();
     }

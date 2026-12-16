@@ -146,7 +146,7 @@ fn viaTuple(t: (S, int)) -> int {
 }
 
 fn viaArray(arr: C[2]) -> int {
-  b = move arr;
+  let b = move arr;
   b[0].p = P(2, 2, 2);
   b[1].xs = [2, 2, 2];
   return b[0].p.a + b[1].xs[0];

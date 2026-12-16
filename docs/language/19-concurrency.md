@@ -1411,10 +1411,11 @@ integer wraps like `+`, a float adds by a compare-and-swap loop); `x.exchange(v)
 only if the cell holds `expected`, bit for bit, and returns whether it did; when it did not,
 it writes the value it found into `expected`, which is therefore a variable of the cell's
 type (a loop retries with what it just read). A variable, a parameter, a
-result or a class field can be `atomic`. A copy of an atomic place (`m = n`, an argument, a
-result, a field assigned in `__init__`) is another **handle** to the same cell, and `let m =
-n` a read-only copy of its value;
-a plain value flowing into an `atomic` slot makes a new cell:
+result or a class field can be `atomic`. A copy of an atomic place (`m = n`, `let m = n`, an
+argument, a result, a field assigned in `__init__`) is another **handle** to the same cell,
+`let` or not -- `let` fixes which cell the name holds, and a read-only name for a counter
+other threads bump is what it spells. A plain value flowing into an `atomic` slot makes a new
+cell, and a snapshot of one is taken by naming the number's type (`let v: int = n`):
 
 ```pkn
 import ::io;
@@ -1515,8 +1516,9 @@ field 'c' in struct 'P' has type 'atomic int': a struct cannot hold an 'atomic' 
 `atomic T[n]` is one cell of `n` atomic elements, used by element: `a[i]` is an atomic load,
 `a[i] = v` an atomic store, `a[i] += v` and `-=` one atomic add or subtract, and
 `a[i].exchange(v)` and `a[i].compareExchange(expected, desired)` work as on a single cell.
-`a.len()` is its length. A copy of the place (`m = a`, an argument) is another handle to the
-whole array; an element has no handle of its own.
+`a.len()` is its length. A copy of the place (`m = a`, `let m = a`, an argument) is another
+handle to the whole array; an element has no handle of its own, and the array's value is read
+by element, so asking for it whole (`let v: bool[64] = seen`) is an error.
 
 ```pkn
 import ::io;
@@ -1982,9 +1984,9 @@ that the finished feature needs; what `parallel for` costs, and why, is in
   `await`, nested `lock`, `parallel for`, `return`, `break`, `continue`, `raise` or a `try`
   that may pass an error up inside.
 - `atomic T`: a read is a load, `=` a store, `+=` and `-=` atomic; `exchange(v)` and
-  `compareExchange(expected, desired) -> bool`. A copy of an atomic place is another handle
-  (`let m = n` a read-only copy of the value); a value makes a new cell. A cell takes no
-  `mutable`, and a `let` one is a warning: nothing changes it through its name.
+  `compareExchange(expected, desired) -> bool`. A copy of an atomic place is another handle,
+  `let` or not; a value makes a new cell, and `let v: int = n` a snapshot. A cell takes no
+  `mutable`, and a `let` cell of its own is a warning: nothing changes it through its name.
 - `atomic T` over a reference: counted atomically with everything it holds after the send
   check; its ordinary fields read and never written, its `atomic` fields written by their
   own atomic operations and nothing else of it;
@@ -2225,8 +2227,9 @@ one.
   -> bool` stores `desired` if the cell holds `expected`. A read of the place on the right of
   an assignment to it, and every other compound operator, is an error, since it would read
   and write separately (`x = x + 1` is `x += 1`, the parser's rewriting). A copy of an atomic
-  place (a declaration without `let`, an argument, a result, `self.f = p` in `__init__`) is
-  another handle to the cell, a `let` declaration a copy of its value; any other value flowing into an `atomic` slot makes a new cell. A struct
+  place (a declaration, `let` or not, an argument, a result, `self.f = p` in `__init__`) is
+  another handle to the cell; any other value flowing into an `atomic` slot makes a new cell,
+  and naming the number's type (`let v: int = n`) takes a snapshot instead. A struct
   cannot hold an `atomic` field in this version; a class can.
 - **`atomic T`, the object.** Over a reference, `atomic` says the reference crosses
   threads and its count is atomic. A unique object, a `T` or a
@@ -2269,9 +2272,10 @@ one.
 - A task is held by a variable: not in a tuple or an array, and not as a type argument.
 - `mutex` holds an object, not a value: wrap a value in a class.
 - An object held in a struct, a tuple or an array is reached through the value, which takes
-  no `mutable`: the variable's `let` fixes the value's own storage and the objects it holds
-  (`'p' is declared with 'let', and so are the objects it holds; drop 'let' to change
-  them`), and without `let` their fields are written through it. A `shared mutable` field keeps
+  no `mutable`: the variable's `let` fixes the value's own storage (`'p' is declared with
+  'let'; its fields are part of its value and cannot be assigned`) and what `inout` may
+  rebind of it, while the objects it holds are their own and their fields are written
+  through it either way. A `shared mutable` field keeps
   its writes through a struct too.
 - The wording of the diagnostics is not final.
 
