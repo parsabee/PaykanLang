@@ -7995,23 +7995,29 @@ bool Sema::visitVarDecl(ast::VarDecl *node) {
     qual.Mutable = true;
   node->setQualifier(qual);
 
-  // A `let` cell (the prototype): nothing changes it through its name, and
-  // an atomic matters only when threads change it.  Its value is the
-  // alternative where one can be taken: from a value or a place, not from
-  // a call's new cell.
+  // A `let` cell of its own (the prototype): nothing changes it through its
+  // name, and an atomic matters only when threads change it.  A cell the
+  // initializer names is the exception, since this declaration is a second
+  // handle to it: that one is changed through its own name (by another
+  // thread, at that), and a read-only name for such a counter is what `let`
+  // spells.  Its value is the alternative where one can be taken: from a
+  // value or a place, not from a call's new cell -- and never for a handle,
+  // where freezing the number the cell held is the opposite of what the
+  // declaration asks for.
   if (auto *at = ast::dyn_cast<ast::AtomicType>(declTy); at && node->isLet()) {
     const ast::Expr *init = node->getInitExpr();
-    const bool valueForm =
-        init && (isPlaceChain(init) || !init->getResolvedType() ||
-                 !ast::isa<ast::AtomicType>(init->getResolvedType()));
-    warning(node->getLocation(),
-            "'" + node->getName() +
-                "' is a 'let' atomic: nothing changes it through its name, "
-                "and an atomic matters only when threads change it; declare "
-                "it without 'let'" +
-                (valueForm ? ", or as its value ('let " + node->getName() +
-                                 ": " + typeName(at->getInnerType()) + "')"
-                           : std::string()));
+    const auto *initTy = init ? init->getResolvedType() : nullptr;
+    const bool fromCell = initTy && ast::isa<ast::AtomicType>(initTy);
+    if (!fromCell || !isPlaceChain(init))
+      warning(node->getLocation(),
+              "'" + node->getName() +
+                  "' is a 'let' atomic: nothing changes it through its name, "
+                  "and an atomic matters only when threads change it; declare "
+                  "it without 'let'" +
+                  (init && !fromCell
+                       ? ", or as its value ('let " + node->getName() + ": " +
+                             typeName(at->getInnerType()) + "')"
+                       : std::string()));
   }
 
   // Register the variable in the current scope.  An inferred type (`let x =

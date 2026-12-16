@@ -1444,10 +1444,11 @@ fn main() -> int {
   let missed = n.compareExchange(expected, 1);   // False: it holds 9, now in 'expected'
   m = n;                                       // another handle to n's cell
   m += 1;
+  let b: atomic int = n;                       // a read-only name for that cell
   bump(n, 10);
   k = fresh(3);                                // its own cell
   k += 1;
-  io::println("n " + Str(n) + " " + Str(swapped) + " " + Str(missed) + ", m " + Str(m) + ", k " + Str(k));
+  io::println("n " + Str(n) + " " + Str(swapped) + " " + Str(missed) + ", m " + Str(m) + ", b " + Str(b) + ", k " + Str(k));
 
   let st = Stats("s", 0, False);               // fields: the object holds cells
   st.served += 2;
@@ -1463,7 +1464,7 @@ Output:
 
 ```
 i8 -126, f32 1.75, char b (was a)
-n 20 True False, m 20, k 4
+n 20 True False, m 20, b 20, k 4
 s served 3, done True
 ```
 
@@ -1471,9 +1472,12 @@ A `let` atomic is never assigned to and never changes through its name: `=`, `+=
 on it are `'n' is declared with 'let' and cannot be reassigned`, and `exchange` or
 `compareExchange` `'n' is declared with 'let' and cannot be changed by 'exchange'`, so a
 cell that changes is declared without `let`. An atomic matters only when threads change
-it, so a `let` one is a warning, `'n' is a 'let' atomic: nothing changes it through its
-name, and an atomic matters only when threads change it; declare it without 'let', or as
-its value ('let n: int')`. A cell field of a `let` object is the object's own, and changes
+it, so a `let` cell of its own is a warning, `'n' is a 'let' atomic: nothing changes it
+through its name, and an atomic matters only when threads change it; declare it without
+'let', or as its value ('let n: int')`. A `let` whose initializer names another cell
+(`let b: atomic int = n` above) is a second handle to that one, changed through the other
+name, and is how a read-only name for a counter is spelled, so it does not warn. A cell
+field of a `let` object is the object's own, and changes
 (`st.served += 2` above). An operation
 that would read the cell and write it separately is an error: a read of the place on the
 right of an assignment to it, and every compound operator but `+=` and `-=`. A cell takes no

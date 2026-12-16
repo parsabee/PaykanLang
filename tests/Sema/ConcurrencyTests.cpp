@@ -2104,6 +2104,40 @@ fn fresh(v: int) -> atomic int { return v; })");
   expectCleanLines(r, {":9:", ":10:", ":11:", ":12:", ":13:", ":14:", ":16:"});
 }
 
+// A `let` cell whose initializer names another cell is a second handle to
+// that one: it is changed through the other name, by another thread at
+// that, and a read-only name for such a counter is what `let` spells.  It
+// does not warn, and its value is no alternative -- that would freeze the
+// number the cell held, which is the opposite of the declaration.  A cell
+// of its own still warns, whether it comes from a value or from a call.
+TEST(Concurrency, ALetCellThatNamesAnotherCellIsAHandleToIt) {
+  auto r = semaCheck(R"(class Stats { served: atomic int; }
+fn main() -> int {
+  n: atomic int = 1;
+  let st = Stats(0);
+  let b: atomic int = n;
+  let f: atomic int = st.served;
+  let c: atomic int = 1;
+  let d: atomic int = fresh(2);
+  n += 10;
+  st.served += 5;
+  return b + f + c + d;
+}
+fn fresh(v: int) -> atomic int { return v; })");
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+  EXPECT_EQ(r.ErrorCount, 0u) << r.Diagnostics;
+  const std::string letAtomic =
+      "' is a 'let' atomic: nothing changes it through its name, and an "
+      "atomic matters only when threads change it; declare it without 'let'";
+  for (const std::string &diag :
+       {":7:3: warning: 'c" + letAtomic + ", or as its value ('let c: int')",
+        ":8:3: warning: 'd" + letAtomic + "\n"})
+    EXPECT_NE(r.Diagnostics.find(diag), std::string::npos) << diag << "\n"
+                                                           << r.Diagnostics;
+  EXPECT_EQ(countWarnings(r), 2u) << r.Diagnostics;
+  expectCleanLines(r, {":5:", ":6:"});
+}
+
 // An `atomic` field holds an object whose own `atomic` fields are written
 // and nothing else of it, whatever root it is reached through: a `mutable`
 // holder does not make the rest of the object writable, as a `shared
