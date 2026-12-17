@@ -96,6 +96,16 @@ std::string cannotCopy(const std::string &place, const std::string &ty) {
          "shared " + ty + "'";
 }
 
+/// The message of a refused copy of @p place, a field of @p owner holding a
+/// unique reference of type @p ty: taking the field ends the owner, so that
+/// is what the message offers, or the field declared `shared`.
+std::string cannotCopyField(const std::string &place, const std::string &owner,
+                            const std::string &ty) {
+  return "error: cannot copy '" + place + "' (a unique '" + ty +
+         "'); write 'move " + place + "' to take it (which ends '" + owner +
+         "'), or declare the field 'shared " + ty + "'";
+}
+
 /// The head of a refused write through @p what (`'x'`, `field 'f'`), a
 /// `shared` reference of type @p ty (`shared Node`): `shared mutable` is the
 /// form the message offers.
@@ -293,9 +303,7 @@ fn main() -> int {
   const std::string u = "Node", s = "shared Node", sm = "shared mutable Node",
                     ac = "atomic Node", l = "mutex Node";
   expectErrors(
-      r, {":9:32: error: cannot copy 'h.u' (a unique 'Node'); write 'move "
-          "h.u' to take it (which ends 'h'), or declare the field 'shared "
-          "Node'",
+      r, {(":9:32: " + cannotCopyField("h.u", "h", u)).c_str(),
           (":12:51: " + cannotStore(sm, "the result", s)).c_str(),
           (":13:52: " + cannotStore(s, "the result", sm)).c_str(),
           (":15:42: " + cannotStore(s, "the result", l)).c_str(),
