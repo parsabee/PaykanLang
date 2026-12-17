@@ -652,7 +652,7 @@ A result has no order: `<`, `<=`, `>` and `>=` are not defined on it.
 
 The success type may be any type a variant's field may be, plus `void` (as `! E`): an optional,
 a tuple, a struct, a class, a function value, an error set value, a result. A fixed-size array
-is not one yet (`a result's value cannot be a fixed-size array yet ('int[3] ! E')`), nor is an
+is not one (`a result's value cannot be a fixed-size array ('int[3] ! E')`), nor is an
 `atomic` cell, which every copy of the result would share (`a result's value cannot be an
 'atomic' cell yet ('atomic int ! E'): hold the cell in a class`), nor a borrow. A result holds
 its success and its errors in place, so a struct that holds a result of itself contains itself
@@ -1407,7 +1407,7 @@ cannot grow panics (`out of memory: ...`).
 | `'load' is public but its error set names the private type '_Bad'; make the function private or the type public` | a public function, field or method whose result names a private error (`... the error set of parameter 'r' names ...` for a parameter) |
 | `a borrowed result cannot fail: return the value ('-> Str ! E')` | `-> view T ! E`, `-> inout T ! E` |
 | `a 'native fn' cannot fail: C has no error results; return a code, and raise in a Paykan function that calls it` | a `native fn` whose result is written with `!` |
-| `a result's value cannot be a fixed-size array yet ('int[3] ! E')` | a fixed-size array as the success |
+| `a result's value cannot be a fixed-size array ('int[3] ! E')` | a fixed-size array as the success |
 | `a result's value cannot be an 'atomic' cell yet ('atomic int ! E'): hold the cell in a class` | an `atomic` cell as the success |
 | `'raise' leaves 'g' with an 'A', which it does not return ('-> int ! B'): declare it ('-> int ! A \| B')` | rule 1: a `raise` of an undeclared error |
 | `'A' from 'f' is not handled, and 'g' does not return it ('-> int'): handle it with 'match', or declare it ('-> int ! A')` | rule 1: a `try`, a `raise` of a set value, or a `return` of a result with undeclared errors |

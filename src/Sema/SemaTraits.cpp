@@ -790,7 +790,7 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
     while (const auto *qt = ast::dyn_cast<ast::QualifiedType>(held))
       held = qt->getInnerType();
     if (ast::isa<ast::FixedArrayType>(held)) {
-      error(at, "a result's value cannot be a fixed-size array yet ('" +
+      error(at, "a result's value cannot be a fixed-size array ('" +
                     typeName(rt) + "')");
       return false;
     }

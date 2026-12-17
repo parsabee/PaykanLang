@@ -2260,7 +2260,7 @@ impl Conv<int ! err::Status> for N { view fn cv() -> int { return 4; } } impl Co
              "it, and a '! Wr<A>' arm matches it"},
         // What no result holds yet, whatever the parameter is.
         Case{"Conv<A[3] ! err::Status>",
-             "6:19: error: a result's value cannot be a fixed-size array yet "
+             "6:19: error: a result's value cannot be a fixed-size array "
              "('A[3] ! err::Status')"},
         Case{"Conv<atomic int ! err::Status>",
              "6:19: error: a result's value cannot be an 'atomic' cell yet "

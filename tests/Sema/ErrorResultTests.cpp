@@ -593,7 +593,7 @@ fn main() -> int { return 0; }
                 "A')",
                 "a 'native fn' cannot fail: C has no error results; return a "
                 "code, and raise in a Paykan function that calls it",
-                "a result's value cannot be a fixed-size array yet ('int[3] ! "
+                "a result's value cannot be a fixed-size array ('int[3] ! "
                 "A')",
                 "a result's value cannot be an 'atomic' cell yet ('atomic int "
                 "! A'): hold the cell in a class",

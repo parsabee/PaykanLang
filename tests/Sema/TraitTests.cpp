@@ -898,13 +898,13 @@ TEST(Traits, ARequirementWrongForEveryImplementationIsTheTraits) {
        "'shared' qualifies a reference; 'SPair<Self>?' is a value: box it "
        "('mem::Box<SPair<Self>?>') to share what it holds"},
       {"view fn cv() -> Q[3] ! err::Status",
-       "a result's value cannot be a fixed-size array yet ('Q[3] ! "
+       "a result's value cannot be a fixed-size array ('Q[3] ! "
        "err::Status')"},
       {"view fn cv() -> atomic int ! err::Status",
        "a result's value cannot be an 'atomic' cell yet ('atomic int ! "
        "Status'): hold the cell in a class"},
       {"view fn cv() -> Q[3] ! Base | err::Status",
-       "a result's value cannot be a fixed-size array yet ('Q[3] ! Base | "
+       "a result's value cannot be a fixed-size array ('Q[3] ! Base | "
        "err::Status')"},
       {"view fn cv() -> HSet<(Q) -> int>",
        "'(Q) -> int' does not implement trait 'Hashable', which 'HSet' "

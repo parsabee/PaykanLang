@@ -324,7 +324,7 @@ ast::Type *Sema::resolveFallibleAnnotation(ast::FallibleType *ft,
       return nullptr;
     }
     if (ast::isa<ast::FixedArrayType>(success)) {
-      error(at, "a result's value cannot be a fixed-size array yet ('" +
+      error(at, "a result's value cannot be a fixed-size array ('" +
                     typeName(ft) + "')");
       return nullptr;
     }
