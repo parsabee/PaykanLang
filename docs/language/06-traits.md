@@ -665,9 +665,9 @@ is only ever used with `int`: `'T' is not 'Copyable': declare 'T is Copyable' to
 trait Cloneable { view fn clone() -> Self; }
 ```
 
-`clone` is a `view fn`, so it is called through every form of a value: a plain or `mutable`
+`clone` is a `view fn`, so it is called through every form of a value: a unique
 one, a `shared` one, a frozen `atomic` one and a `view`. It returns a new value with
-one owner, which a `mutable` variable takes as it takes a temporary (`m: mutable = n.clone();`).
+one owner, which a variable takes as it takes a temporary (`m = n.clone();`).
 
 - Every Copyable type is Cloneable: its clone is the copy. So a template bounded by
   `T is Cloneable` takes numbers and `shared` references as well as `Str`: a `T` whose
@@ -715,7 +715,7 @@ fn main() -> int {
   let t = s.clone();                      // a new string: s is still s
   let pair = twoOf((1, "one"));           // a tuple of Cloneable parts
   let owner: shared mutable Tag = Tag("me");
-  let a: mutable = Note("a", Tag("todo"), owner);
+  let a = Note("a", Tag("todo"), owner);
   let b = a.clone();                      // the derived clone
   a.tag.label = "done";                   // b's tag is its own
   owner.label = "us";                     // b's owner is a's
@@ -783,7 +783,7 @@ exactly when that check finds nothing against it. Like `Copyable` it is structur
 `impl` block gives it:
 
 - a number, `bool`, `char` and a `Str`;
-- a unique object (a `T` or a `mutable T`) whose fields, own and inherited, are Sendable;
+- a unique object (a `T`) whose fields, own and inherited, are Sendable;
 - a struct, a tuple, a fixed-size array, an optional and an enum whose parts are;
 - an `atomic` or `mutex` handle, whose contents were checked when it was
   made;

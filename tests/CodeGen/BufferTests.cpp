@@ -55,7 +55,7 @@ void expectRuns(const std::string &main, const std::string &expected) {
 TEST(Buffer, StartsWithThreeZeroedSlots) {
   expectRuns(R"(import ::io;
     fn main() -> int {
-      b: mutable = Buffer<int>();
+      b = Buffer<int>();
       io::println(Str<int>(b.len()));
       b.set(0, 10);
       b.set(2, 30);
@@ -70,7 +70,7 @@ TEST(Buffer, StartsWithThreeZeroedSlots) {
 TEST(Buffer, ReserveGrowAndShrinkChangeTheLength) {
   expectRuns(R"(import ::io;
     fn main() -> int {
-      b: mutable = Buffer<float>();
+      b = Buffer<float>();
       b.grow(2);
       b.set(4, 2.5);
       io::println(Str<int>(b.len()) + " " + Str<float>(b.get(4)));
@@ -96,14 +96,14 @@ TEST(Buffer, HoldsReferences) {
     }
     impl Cloneable for P;
     fn main() -> int {
-      s: mutable = Buffer<Str>();
+      s = Buffer<Str>();
       s.set(0, "a");
       s.set(1, "b");
       s.set(2, "c");
       s.set(1, "B");
       io::println(s.get(0) + s.get(1) + s.get(2));
       s.shrink(2);
-      ps: mutable = Buffer<P>();
+      ps = Buffer<P>();
       p = P(42);
       ps.set(1, p.clone());
       ps.set(2, move p);
@@ -123,7 +123,7 @@ TEST(Buffer, OptionalSlotsStartAsNone) {
       }
     }
     fn main() -> int {
-      b: mutable = Buffer<Str?>();
+      b = Buffer<Str?>();
       b.set(2, "x");
       show(b.get(0));
       show(b.get(2));
@@ -146,8 +146,8 @@ TEST(Buffer, HoldsOptionalValuesOfEverySize) {
       match o { v: int { return Str<int>(v); } None { return "-"; } }
     }
     fn main() -> int {
-      cs: mutable = Buffer<char?>();
-      ns: mutable = Buffer<int?>();
+      cs = Buffer<char?>();
+      ns = Buffer<int?>();
       cs.grow(20);
       ns.grow(20);
       i: int = 0;
@@ -171,13 +171,13 @@ TEST(Buffer, HoldsOptionalValuesOfEverySize) {
 TEST(Buffer, HoldsBoolsAndCopiesOut) {
   expectRuns(R"(import ::io;
     fn main() -> int {
-      b: mutable = Buffer<bool>();
+      b = Buffer<bool>();
       b.grow(13);
       b.set(1, True);
       b.set(15, True);
       io::println(Str<bool>(b.get(0)) + " " + Str<bool>(b.get(1)) + " " +
               Str<bool>(b.copy(15)));
-      s: mutable = Buffer<Str>();
+      s = Buffer<Str>();
       s.set(0, "x");
       t: Str = s.copy(0);
       s.set(0, "y");
@@ -203,7 +203,7 @@ TEST(Buffer, HoldsTuples) {
       match o { v: int { return Str<int>(v); } None { return "-"; } }
     }
     fn main() -> int {
-      b: mutable = Buffer<(Str, Node, int?)>();
+      b = Buffer<(Str, Node, int?)>();
       b.set(0, ("a", Node(1), 1));
       b.set(1, ("b" + "b", Node(2), None));
       b.set(2, ("c", Node(1), 3));
@@ -219,7 +219,7 @@ TEST(Buffer, HoldsTuples) {
       io::println(Str<int>(b.len()) + " " + b.get(4).0);
       b.shrink(3);
       io::println(b.get(0));
-      ps: mutable = Buffer<(int, float)>();
+      ps = Buffer<(int, float)>();
       ps.set(1, (2, 0.5));
       p = ps.get(1);
       io::println(p);
@@ -424,9 +424,9 @@ native fn bGrow<T>(b: inout Obj, by: int) = "PaykanBuffer_tryGrow";
 native fn bPut<T>(b: inout Obj, i: int, v: view T) -> int = "PaykanBuffer_set";
 fn main() -> int {
   // results ::memory does not declare: a bool, none, an int
-  s: mutable Obj = bNew<Str>(2);
+  s: Obj = bNew<Str>(2);
   if bIsSet<Str>(s, 0) { io::println("set"); } else { io::println("unset"); }
-  n: mutable Obj = bNew<int>(2);
+  n: Obj = bNew<int>(2);
   bCheck<int>(n, 1);
   bGrow<int>(n, 1);
   r = bPut<int>(n, 2, 7);
@@ -454,7 +454,7 @@ impl Guard {
   fn __deinit__() { io::println("guard " + Str(self.id)); }
 }
 fn main() -> int {
-  g: mutable Obj = bNew<Guard>(1);
+  g: Obj = bNew<Guard>(1);
   one = Guard(1);
   bSet<Guard>(g, 0, one);
   io::println("stored " + Str(one.id));
@@ -687,7 +687,7 @@ fn main() -> int {
   b = mem::Buffer<int>();
   let e2 = b.push(42);
   let e3 = b.push(43);
-  let h: mutable = Holder(move a, move b);
+  let h = Holder(move a, move b);
   io::println(h.value().at(0));
   io::println(h.value().len());
   io::println(h.get().at(1));
@@ -696,14 +696,14 @@ fn main() -> int {
   let e4 = xs.push(1.5);
   let e5 = xs.push(2.5);
   let e6 = xs.push(3.5);
-  let own: mutable = Box<float>(move xs);
+  let own = Box<float>(move xs);
   io::println(own.get().len());
   io::println(own.get().at(0));
   io::println(own.value().len());
   // The standard library's, beside them: read in place, as before.
   c = mem::Buffer<int>();
   let e7 = c.push(5);
-  let bx: mutable = mem::Box(move c);
+  let bx = mem::Box(move c);
   io::println(bx.value().at(0));
   io::println(bx.get().len());
   return 0;

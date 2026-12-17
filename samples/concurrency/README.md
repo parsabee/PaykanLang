@@ -40,33 +40,32 @@ ones in `errors/` show what Sema rejects (each line marked `error`).
 * **Syntax**: keywords `move`, `async`, `await`, `parallel`, `atomic`,
   `shared`, `mutable`, `mutex` and `lock`.  `async fn f(...) -> T`, `await
   e`, `move x`, `move x.f`, `parallel for i in a..b { }`, the qualifiers
-  on any place's type (`let m: mutable Node`, `p: shared mutable Node` as a
-  parameter, `hits: atomic int`, `cfg: atomic Config` or `st: atomic
-  mutable Stats` as a field, `-> mutex Counts` as a result; `n: mutable = e`,
+  on any place's type (`let m: shared Node`, `p: shared mutable Node` as a
+  parameter, `hits: atomic int` and `cfg: atomic Config` as a field, `->
+  mutex Counts` as a result;
   `x: shared = e` and `c: atomic = e` with the type inferred), and `lock cell
   as c: inout|view { }`.
-* **Qualifiers** (Sema): the bare type (unique, immutable), `mutable`,
-  `shared`, `shared mutable`, `atomic` and `mutex` on
+* **Qualifiers** (Sema): the bare type (unique, written through its one
+  owner), `shared`, `shared mutable`, `atomic` and `mutex` on
   variables, parameters, fields and results, and on the parts of a type
   (#368: `List<shared Node>`, `(int, shared Node)`, `shared Node[3]`,
   `(shared Node) -> int`).  Every word added buys
-  one thing, and the bare type costs nothing: a reference is immutable
-  unless written `mutable`, so through it there is no field assignment, no
-  method that is not a `view fn` and no passing to `inout`, and what it
-  holds reads immutable (a unique field follows its root and is never
-  written `mutable`; a `shared mutable` field keeps its writes through any root).
-  `self` is mutable in every method but a `view fn`; a `match` binding of
-  a place is a borrow of it (a `view`, or an `inout` arm), and `match move
-  x` owns the parts; an object held in a struct,
-  tuple or array follows the variable's `let`.  `mutable T` flows into `T`;
-  `T` gains `mutable` only by `move` or straight from a temporary; `T` or
-  `mutable T` moves into `atomic T`, frozen then; `shared` and `shared
+  one thing, and the bare type costs nothing: its object has one owner, so a
+  write through it is seen by no other name of the object, and its fields are
+  assigned, its methods called and it goes to `inout` (a unique field follows
+  its root; a `shared mutable` field keeps its writes through any root).  A
+  `shared` reference reads only, until `shared mutable` buys the writes.
+  `self` is written through in every method but a `view fn`; a `match`
+  binding of a place is a borrow of it (a `view`, or an `inout` arm), and
+  `match move x` owns the parts; an object held in a struct,
+  tuple or array follows the variable's `let`.  A unique reference flows into
+  every other form, and becomes a `mutex` cell only by `move` or straight from
+  a temporary; it moves into `atomic T`, frozen then; `shared` and `shared
   mutable`, a frozen object and a cell convert only as they are.  `const` is
-  gone, and `mutable` goes on no value (`let` alone decides whether a number,
-  struct, tuple or array is rewritten), no borrow, no cell and no frozen
-  object.
+  gone, and a qualifier goes on no value (`let` alone decides whether a number,
+  struct, tuple or array is rewritten) and on no borrow.
   A borrow is written with no qualifier: a `view` parameter takes every
-  form of the object, an `inout` a `mutable` or `shared mutable` one, neither
+  form of the object, an `inout` a unique or a `shared mutable` one, neither
   counting it, and no borrow reaches a mutex.  The copy rule holds: a move-only value read from a place (a
   unique reference, a `Str`, a container, or a struct, tuple or array
   holding one) flows into an owning slot only by `move` (or as a
@@ -96,8 +95,8 @@ ones in `errors/` show what Sema rejects (each line marked `error`).
   which an `atomic` receiver calls where a plain `fn` is refused.  The
   marker is in the signature, so it holds for an imported class as for one
   at hand; a `view fn` writes nothing of its object, its cells included, and
-  no method is both.  `atomic` takes no `mutable` on either side, so
-  `atomic mutable N` and `mutable atomic N` are the parse error `a type takes
+  no method is both.  `atomic` takes no `mutable` after it, so
+  `atomic mutable N` is the parse error `a type takes
   one qualifier`, and a value
   that is no cell's contents takes no `atomic` at all (`'atomic' qualifies a
   reference; 'Pair' is a value: box it ('mem::Box<Pair>') to share what it
@@ -155,12 +154,12 @@ ones in `errors/` show what Sema rejects (each line marked `error`).
   handle stored in a field, an element or a tuple is not followed.
 * **The send check**: at an async call's arguments, at the declaration of
   an `async fn`'s result, and at every conversion to `atomic` or
-  `mutex`.  A number, a `Str`, a cell, a handle and a unique class, bare
-  or `mutable`, whose fields (own and inherited, through structs, tuples, arrays,
+  `mutex`.  A number, a `Str`, a cell, a handle and a unique class,
+  whose fields (own and inherited, through structs, tuples, arrays,
   optionals and enum payloads) are all crossable cross; a `shared` or
   `weak` part, a function value and an `Obj` do not, and the error names
-  the field (`field 'job.cache' is 'shared Cache'`).  A unique reference,
-  bare or `mutable`, crosses by `move` or as a temporary; a value holding a
+  the field (`field 'job.cache' is 'shared Cache'`).  A unique reference
+  crosses by `move` or as a temporary; a value holding a
   unique part moves too, one of `shared` parts and handles copies.
 * **`Copyable`**: a built-in, structural trait: numbers, `bool`, `char`,
   `shared` references (a `T` whose argument is `shared Node` too),

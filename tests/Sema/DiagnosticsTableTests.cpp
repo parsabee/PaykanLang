@@ -106,7 +106,7 @@ fn main() -> int {
 )pkn"},
     {"copy of a borrow (a `view` parameter, a `view` local, an `inout` parameter, an `inout` local)",
      By::Sema, "error",
-     "cannot copy 'n' (a unique 'mutable Node'); it is an 'inout' borrow, and what it names stays with its owner",
+     "cannot copy 'n' (a unique 'Node'); it is an 'inout' borrow, and what it names stays with its owner",
      R"pkn(class Node { key: int; }
 fn f(n: inout Node) -> int {
   let b = n;
@@ -116,10 +116,10 @@ fn main() -> int { return 0; }
 )pkn"},
     {"copy of a borrow (a `view` parameter, a `view` local, an `inout` parameter, an `inout` local)",
      By::Sema, "error",
-     "cannot copy 'x' (a unique 'mutable Node'); it is an 'inout' borrow, and what it names stays with its owner",
+     "cannot copy 'x' (a unique 'Node'); it is an 'inout' borrow, and what it names stays with its owner",
      R"pkn(class Node { key: int; }
 fn main() -> int {
-  a: mutable = Node(1);
+  a = Node(1);
   x: inout = a;
   let b = x;
   return 0;
@@ -246,7 +246,7 @@ fn main() -> int {
 )pkn"},
     {"copy of a part (an array's element, an optional one, a tuple's element, a field of an owned variable, of an `inout` borrow)",
      By::Sema, "error",
-     "cannot copy 'xs[0]' (a unique 'mutable Node'); an element leaves its array by 'mem::replace'",
+     "cannot copy 'xs[0]' (a unique 'Node'); an element leaves its array by 'mem::replace'",
      R"pkn(class Node { key: int; }
 fn main() -> int {
   xs = [Node(1), Node(2)];
@@ -256,7 +256,7 @@ fn main() -> int {
 )pkn"},
     {"copy of a part (an array's element, an optional one, a tuple's element, a field of an owned variable, of an `inout` borrow)",
      By::Sema, "error",
-     "cannot copy 'xs[0]' (a unique 'mutable Node?'); an element leaves its array by 'mem::replace' or 'mem::take'",
+     "cannot copy 'xs[0]' (a unique 'Node?'); an element leaves its array by 'mem::replace' or 'mem::take'",
      R"pkn(class Node { key: int; }
 fn main() -> int {
   xs: Node?[2] = [Node(1), None];
@@ -266,7 +266,7 @@ fn main() -> int {
 )pkn"},
     {"copy of a part (an array's element, an optional one, a tuple's element, a field of an owned variable, of an `inout` borrow)",
      By::Sema, "error",
-     "cannot copy 't.0' (a unique 'mutable Node'): an element leaves its tuple only with the others; destructure it ('a, b = move t;'), or declare the element 'shared mutable Node'",
+     "cannot copy 't.0' (a unique 'Node'): an element leaves its tuple only with the others; destructure it ('a, b = move t;'), or declare the element 'shared Node'",
      R"pkn(class Node { key: int; }
 fn main() -> int {
   t = (Node(1), 2);
@@ -287,7 +287,7 @@ fn main() -> int {
 )pkn"},
     {"copy of a part (an array's element, an optional one, a tuple's element, a field of an owned variable, of an `inout` borrow)",
      By::Sema, "error",
-     "cannot copy 'h.node' (a unique 'mutable Node'); write 'mem::replace(h.node, v)' to take it in exchange, or declare the field 'shared mutable Node'",
+     "cannot copy 'h.node' (a unique 'Node'); write 'mem::replace(h.node, v)' to take it in exchange, or declare the field 'shared Node'",
      R"pkn(class Node { key: int; }
 class Holder { node: Node; }
 fn f(h: inout Holder) -> int {
@@ -444,7 +444,7 @@ fn main() -> int { return 0; }
      R"pkn(class Node { key: int; }
 fn keep(n: Node) -> int { return n.key; }
 fn main() -> int {
-  a: mutable = Node(1);
+  a = Node(1);
   x: inout = a;
   return keep(move x);
 }
@@ -492,7 +492,7 @@ fn main() -> int {
      R"pkn(class Node { key: int; }
 fn keep(n: Node) -> int { return n.key; }
 fn main() -> int {
-  l: mutable = Node(1);
+  l = Node(1);
   x: inout = l;
   n = keep(move l);
   x.key = 2;
@@ -505,7 +505,7 @@ fn main() -> int {
      R"pkn(fn shout(x: inout Str) -> Str { x.concat("!"); return "b"; }
 fn both(a: view Str, b: Str) -> int { return a.len() + b.len(); }
 fn main() -> int {
-  s: mutable = "a";
+  s = "a";
   return both(s, shout(s));
 }
 )pkn"},
@@ -583,29 +583,28 @@ fn main() -> int {
   return 0;
 }
 )pkn"},
-    {"`mutable` on a value",
-     By::Sema, "error",
-     "'mutable' applies to objects; 'int' is a value: its storage is rewritten by assignment, which 'let' fixes",
+    {"`mutable` alone (the parser)",
+     By::Parser, "error",
+     "'mutable' is what 'shared' takes to buy the writes ('shared mutable T'): a reference with one owner is written through it",
      R"pkn(fn main() -> int {
   let k: mutable int = 1;
   return 0;
 }
 )pkn"},
-    {"`mutable` on a value",
-     By::Sema, "error",
-     "'mutable' applies to objects; 'Pair' is a value: its storage is rewritten by assignment, which 'let' fixes",
+    {"`mutable` alone (the parser)",
+     By::Parser, "error",
+     "'mutable' is what 'shared' takes to buy the writes ('shared mutable T'): a reference with one owner is written through it",
      R"pkn(class Node { key: int; }
-struct Pair { left: Node; n: int; }
 fn main() -> int {
-  let v: mutable Pair = Pair(Node(5), 1);
+  let c: mutable Node = Node(1);
   return 0;
 }
 )pkn"},
     {"qualifier on a function value",
      By::Sema, "error",
-     "a function value takes no qualifier ('mutable () -> int'): it is Copyable, and its copies share its closure",
+     "a function value takes no qualifier ('shared () -> int'): it is Copyable, and its copies share its closure",
      R"pkn(fn main() -> int {
-  let f: mutable () -> int = fn() -> int { return 1; };
+  let f: shared () -> int = fn() -> int { return 1; };
   return 0;
 }
 )pkn"},
@@ -636,9 +635,9 @@ fn main() -> int {
   return 0;
 }
 )pkn"},
-    {"two qualifiers, or `mutable` first (the parser)",
+    {"`mutable` alone (the parser)",
      By::Parser, "error",
-     "a type takes one qualifier: 'mutable atomic' is two",
+     "'mutable' is what 'shared' takes to buy the writes ('shared mutable T'): a reference with one owner is written through it",
      R"pkn(class Node { key: int; }
 fn main() -> int {
   let c: mutable atomic Node = Node(1);
@@ -698,16 +697,16 @@ fn main() -> int { return 0; }
 )pkn"},
     {"qualifier on a borrow",
      By::Sema, "error",
-     "parameter 'n' is 'inout mutable': a borrow carries no qualifier; a 'view' takes every form of the object (read-only through it) and an 'inout' a 'mutable' or 'shared mutable' one; write it without 'mutable'",
+     "parameter 'n' is 'inout shared': a borrow carries no qualifier; a 'view' takes every form of the object (read-only through it) and an 'inout' a unique or a 'shared mutable' one; write it without \'shared\'",
      R"pkn(class Node { key: int; }
-fn f(n: inout mutable Node) -> int { return 0; }
+fn f(n: inout shared Node) -> int { return 0; }
 fn main() -> int { return 0; }
 )pkn"},
     {"qualifier on a borrow",
      By::Sema, "error",
-     "parameter 'n' is 'view mutable': a borrow carries no qualifier; a 'view' takes every form of the object (read-only through it) and an 'inout' a 'mutable' or 'shared mutable' one; write it without 'mutable'",
+     "parameter 'n' is 'view atomic': a borrow carries no qualifier; a 'view' takes every form of the object (read-only through it) and an 'inout' a unique or a 'shared mutable' one; write it without \'atomic\'",
      R"pkn(class Node { key: int; }
-fn f(n: view mutable Node) -> int { return 0; }
+fn f(n: view atomic Node) -> int { return 0; }
 fn main() -> int { return 0; }
 )pkn"},
     {"qualifier on a type argument that has a form already",
@@ -715,16 +714,6 @@ fn main() -> int { return 0; }
      "'mutex' cannot qualify the type argument 'shared Job': a type takes one qualifier, and 'mutex' and 'shared' are two",
      R"pkn(class Job { n: int; }
 fn hold<T>(x: mutex T) -> int { return 0; }
-fn main() -> int {
-  let j: shared = Job(1);
-  return hold<shared Job>(j);
-}
-)pkn"},
-    {"qualifier on a type argument that has a form already",
-     By::Sema, "error",
-     "'mutable' cannot qualify the type argument 'shared Job': a 'shared' reference is never written through",
-     R"pkn(class Job { n: int; }
-fn hold<T>(x: mutable T) -> int { return 0; }
 fn main() -> int {
   let j: shared = Job(1);
   return hold<shared Job>(j);
@@ -790,17 +779,7 @@ fn main() -> int {
   return 0;
 }
 )pkn"},
-    {"gaining `mutable`",
-     By::Sema, "error",
-     "cannot store a 'Node' in variable 'm', a 'mutable' reference: a reference gains 'mutable' only by 'move'",
-     R"pkn(class Node { key: int; }
-fn main() -> int {
-  let c = Node(1);
-  let m: mutable Node = c;
-  return 0;
-}
-)pkn"},
-    {"gaining `mutable`",
+    {"becoming a cell",
      By::Sema, "error",
      "cannot store a 'Node' in variable 'm', a 'mutex' cell: a reference becomes a 'mutex' only by 'move'",
      R"pkn(class Node { key: int; }
@@ -822,55 +801,55 @@ fn main() -> int {
 )pkn"},
     {"write through an immutable reference (a field, a method that is no `view fn`, an `inout` argument, an element, a nested field, a `shared` field, a `shared` reference)",
      By::Sema, "error",
-     "'cfg' is immutable (a 'Config'; write 'mutable Config' to change it); cannot assign to its field 'path'",
+     "'cfg' is immutable (a 'shared Config'; write 'shared mutable Config' to change it); cannot assign to its field 'path'",
      R"pkn(class Config { path: Str; }
 fn main() -> int {
-  cfg = Config("p");
+  cfg: shared = Config("p");
   cfg.path = "x";
   return 0;
 }
 )pkn"},
     {"write through an immutable reference (a field, a method that is no `view fn`, an `inout` argument, an element, a nested field, a `shared` field, a `shared` reference)",
      By::Sema, "error",
-     "'cfg' is immutable (a 'Config'; write 'mutable Config' to change it); 'rename' is not a 'view fn'",
+     "'cfg' is immutable (a 'shared Config'; write 'shared mutable Config' to change it); 'rename' is not a 'view fn'",
      R"pkn(class Config {
   path: Str;
   fn rename(n: Str) { self.path = move n; }
 }
 fn main() -> int {
-  cfg = Config("p");
+  cfg: shared = Config("p");
   cfg.rename("y");
   return 0;
 }
 )pkn"},
     {"write through an immutable reference (a field, a method that is no `view fn`, an `inout` argument, an element, a nested field, a `shared` field, a `shared` reference)",
      By::Sema, "error",
-     "'cfg' is immutable (a 'Config'; write 'mutable Config' to change it); it cannot be passed to 'inout' parameter 'p'",
+     "'cfg' is immutable (a 'shared Config'; write 'shared mutable Config' to change it); it cannot be passed to 'inout' parameter 'p'",
      R"pkn(class Config { path: Str; }
 fn mark(p: inout Config) { }
 fn main() -> int {
-  cfg = Config("p");
+  cfg: shared = Config("p");
   mark(cfg);
   return 0;
 }
 )pkn"},
     {"write through an immutable reference (a field, a method that is no `view fn`, an `inout` argument, an element, a nested field, a `shared` field, a `shared` reference)",
      By::Sema, "error",
-     "'cfg' is immutable (a 'Config'; write 'mutable Config' to change it); cannot assign to its elements",
+     "'cfg' is immutable (a 'shared Config'; write 'shared mutable Config' to change it); cannot assign to its elements",
      R"pkn(class Config { xs: int[2]; }
 fn main() -> int {
-  cfg = Config([1, 2]);
+  cfg: shared = Config([1, 2]);
   cfg.xs[0] = 1;
   return 0;
 }
 )pkn"},
     {"write through an immutable reference (a field, a method that is no `view fn`, an `inout` argument, an element, a nested field, a `shared` field, a `shared` reference)",
      By::Sema, "error",
-     "'cfg' is immutable (a 'Config'; write 'mutable Config' to change it); cannot assign to 'cfg.limits.hi'",
+     "'cfg' is immutable (a 'shared Config'; write 'shared mutable Config' to change it); cannot assign to 'cfg.limits.hi'",
      R"pkn(class Limits { lo: int; hi: int; }
 class Config { limits: Limits; }
 fn main() -> int {
-  cfg = Config(Limits(0, 1));
+  cfg: shared = Config(Limits(0, 1));
   cfg.limits.hi = 5;
   return 0;
 }
@@ -881,7 +860,7 @@ fn main() -> int {
      R"pkn(class Limits { lo: int; }
 class Config { lim: shared Limits; }
 fn main() -> int {
-  cfg: mutable = Config(Limits(0));
+  cfg = Config(Limits(0));
   cfg.lim.lo = 1;
   return 0;
 }
@@ -1018,7 +997,7 @@ fn main() -> int {
 )pkn"},
     {"storing `self` (in a method, in a `view fn`, in a struct's method)",
      By::Sema, "error",
-     "cannot copy 'self' (a unique 'mutable Node'); a method borrows its receiver (a 'shared fn' hands on a shared one)",
+     "cannot copy 'self' (a unique 'Node'); a method borrows its receiver (a 'shared fn' hands on a shared one)",
      R"pkn(class Node {
   key: int;
   fn me() -> int { let s = self; return 0; }
@@ -1175,7 +1154,7 @@ fn main() -> int {
      "'o' is not a 'mutex': a 'lock' block takes a 'mutex' variable, field or parameter",
      R"pkn(class Counts { total: int; }
 fn main() -> int {
-  o: mutable = Counts(0);
+  o = Counts(0);
   lock o as m: inout { }
   return 0;
 }

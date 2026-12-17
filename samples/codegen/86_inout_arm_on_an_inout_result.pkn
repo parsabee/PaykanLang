@@ -118,7 +118,7 @@ fn main() -> int {
   io::println(Str(b.a.n) + " " + Str(b.q) + " " + Str(b.calls));
   io::println(early(b) + " " + Str(b.e) + " " + Str(b.calls));
   // On an `inout` parameter, and written back on `continue` and `break`.
-  b2: mutable = B(E::R(2, "c" + ""), Animal(0), None, 0);
+  b2 = B(E::R(2, "c" + ""), Animal(0), None, 0);
   viaParam(b2);
   i = 0;
   while i < 3 {
@@ -143,7 +143,7 @@ fn main() -> int {
     A { io::print("A "); }
   }
   io::println(Str(b2.e) + " " + Str(x) + " " + Str(y));
-  let c: mutable = Cell(E::R(4, "c" + ""));
+  let c = Cell(E::R(4, "c" + ""));
   match c.slot() {
     r: inout R { r.w = 40; }
     A { }

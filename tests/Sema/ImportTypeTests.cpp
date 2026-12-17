@@ -135,7 +135,7 @@ TEST(Module, MethodReturnsChainedModuleLocalClassOk) {
   auto main = writeFile(tmp, "main.pkn", R"(
 import shapes;
 fn main() -> int {
-  m: mutable shapes::Mid = shapes::Mid();
+  m: shapes::Mid = shapes::Mid();
   z: shapes::Zeta = m.alpha().make();
   return z.v;
 }
@@ -222,7 +222,7 @@ TEST(Module, TransitiveTypeFlowsThroughSignaturesOk) {
   auto main = writeFile(tmp, "main.pkn", R"(
 import mid;
 fn main() -> int {
-  w: mutable mid::Wrap = mid::Wrap();
+  w: mid::Wrap = mid::Wrap();
   t = w.get();            // leaf's Thing, reached through mid's signature
   u = mid::make();
   m = w.getMode();
@@ -242,7 +242,7 @@ TEST(Module, TransitiveTypeNotNameableThroughMiddleErr) {
   auto main = writeFile(tmp, "main.pkn", R"(
 import mid;
 fn main() -> int {
-  w: mutable mid::Wrap = mid::Wrap();
+  w: mid::Wrap = mid::Wrap();
   t: mid::Thing = w.get();   // names are not re-exported
   return t.val();
 }
@@ -280,7 +280,7 @@ TEST(Module, TransitiveTypeIdentityWithDirectImportOk) {
     writeFile(tmp, "mid.pkn", kMidModule);
     auto main = writeFile(tmp, "main.pkn", std::string(order) + R"(
 fn main() -> int {
-  w: mutable mid::Wrap = mid::Wrap();
+  w: mid::Wrap = mid::Wrap();
   t: leaf::Thing = w.get();
   m: leaf::Mode = w.getMode();
   n: int = w.put(leaf::Thing(3));
@@ -1628,7 +1628,7 @@ class Session { closed: atomic int; id: int; }
 impl Session { fn __deinit__() { self.closed += 1; } }
 class Tally { hits: atomic u8[3]; done: atomic bool; }
 class Opt<T> { v: T?; }
-class Kept<T> { v: mutable T; }
+class Kept<T> { v: T; }
 fn empty() -> Opt<atomic char> { return Opt<atomic char>(None); }
 fn kept() -> Kept<atomic int> { return Kept<atomic int>(fresh(1)); }
 )";
@@ -1676,8 +1676,7 @@ async fn main() -> int {
 
 // The types an importer rebuilds are the module's: a cell is no `int`, a
 // cell of an array no cell of a number, and each is named as the module
-// wrote it.  Only a cell of an object that is not `mutable` changes (`c.id`,
-// against `s.closed` above).
+// wrote it.
 TEST(Module, AnImportedAtomicTypeIsTheModules) {
   auto tmp = (paykan::test::tempDir() / "pkn_ms_atomic_types").string();
   std::filesystem::remove_all(tmp);
@@ -1718,9 +1717,7 @@ fn main() -> int {
       "main.pkn:11:16: error: 'x::Tally(...).hits' is an 'atomic u8[3]': it "
       "is read by element\n"
       "main.pkn:12:3: error: initializer of type 'atomic char?' does not "
-      "match declared type 'Str' for variable 'o'\n"
-      "main.pkn:14:3: error: 'c' is immutable (a 'Session'; write 'mutable "
-      "Session' to change it); cannot assign to its field 'id'\n")
+      "match declared type 'Str' for variable 'o'\n")
       << r.Diagnostics;
   std::filesystem::remove_all(tmp);
 }
@@ -1731,7 +1728,7 @@ fn main() -> int {
 // `char`, by name, and its one length makes it a cell of an array; `?`
 // after it is the optional handle of a template's `T?`, which takes the
 // suffixes any type does (`T?[2]`, `T?[]`), and a qualifier before it the
-// one a template's member writes (`mutable T`).  Anything else is no type:
+// one a template's member writes (`shared T`).  Anything else is no type:
 // an object in a cell, an array or a slice of handles, a length of zero.
 TEST(Module, ACellsExportedSpellingIsReadBack) {
   auto tmp = paykan::test::tempDir() / "pkn_ms_atomic_spelling";
@@ -1773,7 +1770,7 @@ TEST(Module, ACellsExportedSpellingIsReadBack) {
                                           "(atomic int, atomic char[2])",
                                           "(atomic int) -> atomic int",
                                           "async Task<atomic int>",
-                                          "mutable atomic int",
+                                          "shared atomic int",
                                           "shared atomic int[2]",
                                           "atomic int?[2]",
                                           "atomic int?[]",
@@ -1831,10 +1828,11 @@ TEST(Module, ACellsExportedSpellingIsReadBack) {
   std::filesystem::remove_all(tmp);
 }
 
-// A qualifier in a module's interface, read back by an importer: each of
-// the forms that write is the one the parameter takes, so a `Str` read from
-// a variable goes into none of them without `move`, and the reason names
-// the form.  A word that is no qualifier, or a second one, is no type.
+// A qualifier in a module's interface, read back by an importer: the form
+// is the one the parameter takes, so a `Str` read from a variable reaches a
+// `shared mutable` parameter only as a copy (the copy rule's) and a `mutex`
+// one only by `move`, each reason naming the form.  A word that is no
+// qualifier, or a second one, is no type.
 TEST(Module, AQualifiersExportedSpellingIsReadBack) {
   auto tmp = paykan::test::tempDir() / "pkn_ms_qualifier_spelling";
   std::filesystem::remove_all(tmp);
@@ -1867,17 +1865,13 @@ TEST(Module, AQualifiersExportedSpellingIsReadBack) {
     return diagSummary(r.Diagnostics);
   };
 
-  const std::vector<std::string> forms = {"mutable Str", "shared mutable Str",
-                                          "mutex Str"};
+  const std::vector<std::string> forms = {"shared mutable Str", "mutex Str"};
   EXPECT_EQ(check(forms),
-            "main.pkn:4:11: error: cannot store a 'Str' in parameter 1 of "
-            "'lib::p0', a 'mutable' reference: a reference gains 'mutable' "
-            "only by 'move'\n"
+            "main.pkn:4:11: error: cannot copy 's0' (a unique 'Str'); write "
+            "'move s0' to transfer it, 's0.clone()' to copy it, or declare "
+            "it 'shared Str'\n"
             "main.pkn:6:11: error: cannot store a 'Str' in parameter 1 of "
-            "'lib::p1', a 'shared mutable' reference: a reference gains "
-            "'mutable' only by 'move'\n"
-            "main.pkn:8:11: error: cannot store a 'Str' in parameter 1 of "
-            "'lib::p2', a 'mutex' cell: a reference becomes a 'mutex' only "
+            "'lib::p1', a 'mutex' cell: a reference becomes a 'mutex' only "
             "by 'move'\n");
   paykan::Status ok =
       Sema::checkInterfaceTypes(Sema::toInterface(moduleOf(forms)));
@@ -1890,8 +1884,9 @@ TEST(Module, AQualifiersExportedSpellingIsReadBack) {
   };
   for (const Bad &bad :
        {Bad{"mut Str", "mut Str"}, Bad{"lock Str", "lock Str"},
+        Bad{"mutable Str", "mutable Str"},
         Bad{"mutex mutable Str", "mutable Str"},
-        Bad{"mutable mutex Str", "mutex Str"},
+        Bad{"mutable mutex Str", "mutable mutex Str"},
         Bad{"mutex shared Str", "shared Str"},
         Bad{"shared mutex Str", "mutex Str"},
         Bad{"mutex mutex Str", "mutex Str"}, Bad{"mutex", "mutex"}}) {
@@ -1947,9 +1942,9 @@ static std::string oneFileMessages(const std::string &tmp, const char *module,
 // result, a field, a tuple's element, a function type's result and
 // parameter, a method's result and an instance's member (`T ! Status` with
 // T = `shared Node`), and through the importer's own generic function
-// (`id<T>` with T = `shared Node ! Status`).  Each arm moved into `mutable`
-// gets the error it gets with the module and the program in one file, and
-// so do an override and an argument that drop the `shared`.
+// (`id<T>` with T = `shared Node ! Status`).  Each arm moved into a unique
+// variable gets the error it gets with the module and the program in one file,
+// and so do an override and an argument that drop the `shared`.
 static const char *const kSharedResultsModule = R"(import ::error as err;
 
 class Node {
@@ -1992,25 +1987,25 @@ fn main() -> int {
   let s: shared m::Node = m::Node(1);
   let w: shared mutable m::Node = m::Node(2);
   match m::r(s) {
-    v: m::Node { let u: mutable m::Node = move v; }
+    v: m::Node { let u: m::Node = move v; }
     ! e: err::Status { }
   }
   match m::rm(w) {
-    v: m::Node { let u: mutable m::Node = move v; }
+    v: m::Node { let u: m::Node = move v; }
     ! e: err::Status { }
   }
   match m::ro(s) {
-    v: m::Node? { let u: mutable m::Node? = move v; }
+    v: m::Node? { let u: m::Node? = move v; }
     ! e: err::Status { }
   }
   i, x = m::tup(s);
   match move x {
-    v: m::Node { let u: mutable m::Node = move v; }
+    v: m::Node { let u: m::Node = move v; }
     ! e: err::Status { }
   }
   let g = m::fun();
   match g(s) {
-    v: m::Node { let u: mutable m::Node = move v; }
+    v: m::Node { let u: m::Node = move v; }
     ! e: err::Status { }
   }
   let o = m::Holder(m::r(s));
@@ -2018,17 +2013,17 @@ fn main() -> int {
     v: m::Node { let u: m::Node = v; }
     ! e: err::Status { }
   }
-  let b: mutable m::Base = m::Base(s);
+  let b: m::Base = m::Base(s);
   match b.get() {
-    v: m::Node { let u: mutable m::Node = move v; }
+    v: m::Node { let u: m::Node = move v; }
     ! e: err::Status { }
   }
   match m::bx(s).get() {
-    v: m::Node { let u: mutable m::Node = move v; }
+    v: m::Node { let u: m::Node = move v; }
     ! e: err::Status { }
   }
   match id(m::r(s)) {
-    v: m::Node { let u: mutable m::Node = move v; }
+    v: m::Node { let u: m::Node = move v; }
     ! e: err::Status { }
   }
   return m::apply(h, s);
@@ -2045,7 +2040,7 @@ TEST(Module, AnImportedResultKeepsItsValuesQualifier) {
   auto r = semaCheckFile(main, tmp);
   EXPECT_FALSE(r.Ok);
   const std::string shared = "a 'shared' reference is stored only as 'shared'";
-  const std::string toMutable = "in variable 'u', a 'mutable' reference: ";
+  const std::string toMutable = "in variable 'u', a unique reference: ";
   const std::string imported =
       "main.pkn:5:3: error: override of 'Base.get() -> Node ! Status' takes "
       "and gives the forms it does: its result is 'Node ! Status', not "
@@ -2140,28 +2135,28 @@ fn main() -> int {
   let s: shared m::Node = m::Node(1);
   let w: shared mutable m::Node = m::Node(2);
   match m::r(s) {
-    v: m::Node { let u: mutable m::Node = move v; }
+    v: m::Node { let u: m::Node = move v; }
     ! e: err::Status { }
     ! g: m::Gone { }
   }
   match m::rm(w) {
     ! e: err::Status { }
-    v: m::Node { let u: mutable m::Node = move v; }
+    v: m::Node { let u: m::Node = move v; }
     _ { }
   }
   match m::ro(s) {
-    v: m::Node? { let u: mutable m::Node? = move v; }
+    v: m::Node? { let u: m::Node? = move v; }
     ! e: m::Gone { }
     e: _ { }
   }
   i, x = m::tup(s);
   match move x {
-    v: m::Node { let u: mutable m::Node = move v; }
+    v: m::Node { let u: m::Node = move v; }
     e: _ { }
   }
   let g = m::fun();
   match g(s) {
-    v: m::Node { let u: mutable m::Node = move v; }
+    v: m::Node { let u: m::Node = move v; }
     e: _ { }
   }
   let o = m::Holder(m::r(s));
@@ -2169,17 +2164,17 @@ fn main() -> int {
     v: m::Node { let u: m::Node = v; }
     e: _ { }
   }
-  let b: mutable m::Base = m::Base(s);
+  let b: m::Base = m::Base(s);
   match b.get() {
-    v: m::Node { let u: mutable m::Node = move v; }
+    v: m::Node { let u: m::Node = move v; }
     e: _ { }
   }
   match m::bx(s).get() {
-    v: m::Node { let u: mutable m::Node = move v; }
+    v: m::Node { let u: m::Node = move v; }
     e: _ { }
   }
   match id(m::r(s)) {
-    v: m::Node { let u: mutable m::Node = move v; }
+    v: m::Node { let u: m::Node = move v; }
     e: _ { }
   }
   return m::apply(h, s);
@@ -2196,7 +2191,7 @@ TEST(Module, AnImportedResultWithSeveralErrorsKeepsItsValuesQualifier) {
   auto r = semaCheckFile(main, tmp);
   EXPECT_FALSE(r.Ok);
   const std::string shared = "a 'shared' reference is stored only as 'shared'";
-  const std::string toMutable = "in variable 'u', a 'mutable' reference: ";
+  const std::string toMutable = "in variable 'u', a unique reference: ";
   const std::string imported =
       "main.pkn:5:3: error: override of 'Base.get() -> Node ! Status | Gone' "
       "takes and gives the forms it does: its result is 'Node ! Status | "
@@ -2240,8 +2235,8 @@ TEST(Module, AnImportedResultWithSeveralErrorsKeepsItsValuesQualifier) {
 }
 
 // Another module's result with several errors is stored as its value is
-// (#494): a `try` of it into a `mutable` variable, a return into a larger
-// set, a store that drops `shared`, and a `mutex` one into a `mutable` one
+// (#494): a `try` of it into a unique variable, a return into a larger
+// set, a store that drops `shared`, and a `mutex` one into a unique one
 // are refused, as with the module in the same file.
 static const char *const kStoredSetResultsModule = R"(import ::error as err;
 class Node { id: int; }
@@ -2257,7 +2252,7 @@ class Far is Raisable;
 impl Far { view fn message() -> Str { return "far"; } }
 fn a(s: shared m::Node) -> int ! err::Status | m::Gone {
   t = try m::r(s);
-  let u: mutable m::Node = move t;
+  let u: m::Node = move t;
   return 0;
 }
 fn b(s: shared m::Node) -> m::Node ! err::Status | m::Gone | Far {
@@ -2265,7 +2260,7 @@ fn b(s: shared m::Node) -> m::Node ! err::Status | m::Gone | Far {
 }
 fn c(s: shared m::Node) {
   let x: m::Node ! err::Status | m::Gone = m::r(s);
-  let k: mutable m::Node ! m::Gone | err::Status = m::mx();
+  let k: m::Node ! m::Gone | err::Status = m::mx();
 }
 fn main() -> int { return 0; }
 )";
@@ -2280,7 +2275,7 @@ TEST(Module, AnImportedResultWithSeveralErrorsIsStoredAsItsValue) {
   const std::string shared = "a 'shared' reference is stored only as 'shared'";
   const std::string imported =
       "main.pkn:7:3: error: cannot store a 'shared Node' in variable 'u', a "
-      "'mutable' reference: " +
+      "unique reference: " +
       shared +
       "\n"
       "main.pkn:11:3: error: cannot store a 'shared Node' in the result, a "
@@ -2292,7 +2287,7 @@ TEST(Module, AnImportedResultWithSeveralErrorsIsStoredAsItsValue) {
       shared +
       "\n"
       "main.pkn:15:3: error: cannot store a 'mutex Node' in variable 'k', a "
-      "'mutable' reference: a 'mutex' cell is stored only as 'mutex'\n";
+      "unique reference: a 'mutex' cell is stored only as 'mutex'\n";
   EXPECT_EQ(diagSummary(r.Diagnostics), imported);
   EXPECT_EQ(
       oneFileMessages(tmp, kStoredSetResultsModule, kStoredSetResultsMain),

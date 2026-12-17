@@ -115,7 +115,7 @@ TEST(QualifiedPart, EveryContainerTakesASharedTypeArgument) {
     enum Opt<T> { Some(v: T), Nada }
     fn main() -> int {
       s: shared mutable Node = Node(1);
-      ll: mutable = cl::LinkedList<shared mutable Node>();
+      ll = cl::LinkedList<shared mutable Node>();
       ll.pushBack(s);
       ll.pushFront(Node(2));
       back = ll.popBack();
@@ -167,7 +167,7 @@ TEST(QualifiedPart, ATemplatesSharedValuesCloneAsTheirCopy) {
       l = cl::listOf<shared mutable Node>(arr);
       l.get(0).id = 5;
       io::print(" " + Str(s.id));
-      c: mutable = s.clone();
+      c = s.clone();
       c.id = 9;
       io::println(" " + Str(s.id) + " " + Str(c.id));
       return 0;

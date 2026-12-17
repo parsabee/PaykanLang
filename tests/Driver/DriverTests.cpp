@@ -1688,23 +1688,25 @@ TEST(Driver, PirSkipLeavesPassesOut) {
                         "}\n");
   auto imported =
       run(paykan + " --pir-skip=lending --emit-pir " + reads + " 2>&1");
-  std::filesystem::remove(reads);
   EXPECT_EQ(imported.exitCode, 0) << imported.out;
-  const size_t push = imported.out.find("\nshared fn @List<Str>.push(%");
   const size_t println =
       imported.out.find("shared fn @\"$::io::println<Str>\"(");
-  ASSERT_NE(push, std::string::npos) << imported.out;
   ASSERT_NE(println, std::string::npos) << imported.out;
-  const std::string pushBody =
-      imported.out.substr(push, imported.out.find("\n}\n", push) - push);
   const std::string printlnBody = imported.out.substr(
       println, imported.out.find("\n}\n", println) - println);
-  EXPECT_EQ(pushBody.find("    retain %v.2\n"), std::string::npos) << pushBody;
-  EXPECT_NE(pushBody.find(", owned(%v.own.3) %v."), std::string::npos)
-      << pushBody;
+  // The module being compiled lends nothing, the pass being out; the
+  // imported `println<Str>` keeps the conditional retain its lent parameter
+  // needs, as it was compiled.
+  EXPECT_EQ(imported.out.find("(lent %"), std::string::npos) << imported.out;
   EXPECT_NE(printlnBody.find("  if %value.lent.3 {\n    retain %value.1\n"),
             std::string::npos)
       << printlnBody;
+  auto lending = run(paykan + " --emit-pir " + reads + " 2>&1");
+  EXPECT_EQ(lending.exitCode, 0) << lending.out;
+  EXPECT_NE(lending.out.find("call @\"$::io::println<Str>\"(lent %line."),
+            std::string::npos)
+      << lending.out;
+  std::filesystem::remove(reads);
   auto unknown =
       run(paykan + " --pir-skip=lending,folding --check-only " + src + " 2>&1");
   EXPECT_NE(unknown.exitCode, 0);
@@ -2897,7 +2899,7 @@ class Towers {
   moves: int;
 }
 impl Towers {
-  fn pushDisk(disk: mutable Disk, pile: int) {
+  fn pushDisk(disk: Disk, pile: int) {
     let top = mem::take(self.piles[pile]);
     disk.next = move top;
     self.piles[pile] = move disk;
@@ -2906,7 +2908,7 @@ impl Towers {
     let top = mem::take(self.piles[pile]);
     match move top {
       d: Disk {
-        out: mutable = move d;
+        out = move d;
         self.piles[pile] = mem::take(out.next);
         return move out;
       }
@@ -2943,7 +2945,7 @@ fn show(s: view Shape) -> Str {
 }
 fn main() -> int {
   // the Towers shape: a disk leaves a pile and joins another by moves
-  t: mutable = Towers([None, None, None], 0);
+  t = Towers([None, None, None], 0);
   i = 7;
   while i > 0 {
     t.pushDisk(Disk(i, None), 0);
@@ -2952,11 +2954,11 @@ fn main() -> int {
   t.moveDisks(7, 0, 1);
   io::println(Str(t.moves) + " " + Str(t.height(0)) + " " + Str(t.height(1)));
   // objects and strings
-  a: mutable Str = "a" + Str(1);
-  b: mutable Str = "b";
+  a: Str = "a" + Str(1);
+  b: Str = "b";
   mem::swap(a, b);
   let was = mem::replace(a, "c");
-  o: mutable Disk? = Disk(5, None);
+  o: Disk? = Disk(5, None);
   let got = mem::take(o);
   match got {
     d: Disk { io::println(a + b + was + " " + Str(d.size) + " " + Str(o == None)); }
@@ -2983,7 +2985,7 @@ fn main() -> int {
   mem::swap(fa, fb);
   io::println(Str(x) + Str(y) + " " + Str(g) + Str(f) + " " + p.name + Str(p.disk.size) + q.name + Str(q.disk.size) + r.name + Str(r.disk.size) + " " + u.0 + Str(v.1) + " " + show(s1) + ", " + show(s2) + " " + Str(fa(3)) + " " + Str(fb(3)));
   // a container's value moved out of its node
-  l: mutable = cl::LinkedList<Pair>();
+  l = cl::LinkedList<Pair>();
   l.pushBack(Pair("first", Disk(8, None)));
   l.pushBack(Pair("second", Disk(9, None)));
   let front = l.popFront();
@@ -4584,16 +4586,18 @@ TEST(Driver, RunTracksTheHeapUnderPaykanTrackHeap) {
 }
 
 // A string literal is one static object for all its evaluations (#363): a
-// loop that compares against one, passes one and prints with one makes no
-// string, so what the program allocates does not grow with its iterations.
-// (Each literal made a string of two heap blocks, every time, before.)
+// loop that compares against one, lends one and reads one makes no string,
+// so what the program allocates does not grow with its iterations.  Where a
+// literal comes to rest instead -- a variable, a field, a by-value parameter
+// -- it is that place's own string, since its owner writes through it
+// (AStoredStringIsTestedInPlaceForALiteral).
 TEST(Driver, AStringLiteralAllocatesNothing) {
   REQUIRE_BACKEND();
   auto dir = freshDir("literals");
   auto allocations = [&](int rounds, const char *args) {
     std::ofstream(dir / "lit.pkn")
         << "import ::io;\n"
-           "fn isBrace(c: Str) -> bool { return c == \"{\"; }\n"
+           "fn isBrace(c: view Str) -> bool { return c == \"{\"; }\n"
            "fn main() -> int {\n"
            "  n = 0;\n"
            "  for i in 0.." +
@@ -4601,8 +4605,7 @@ TEST(Driver, AStringLiteralAllocatesNothing) {
                " {\n"
                "    if isBrace(\"x\") { n += 1; }\n"
                "    if isBrace(\"{\") { n += 2; }\n"
-               "    let kept = \"kept\";\n"
-               "    n += kept.len() - 4;\n"
+               "    n += \"kept\".len() - 4;\n"
                "  }\n"
                "  io::println(\"done\");\n"
                "  return n / " +

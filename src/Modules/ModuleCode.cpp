@@ -300,11 +300,10 @@ struct Held {
 /// Whether the IFACE type @p type is a cell and nothing more: `atomic` and
 /// the name of what it holds, then the one length of a cell of an array
 /// (`atomic int`, `atomic int[4]`), behind the qualifiers a template writes
-/// before its type argument, if it has any (`mutable atomic int`, a
-/// `mutable T`; `atomic atomic int[2]`, an `atomic T`;
-/// `@shared atomic int[2]`, the argument of a `Slot<shared T>`).  A suffix
-/// after a cell is no part of it: `atomic int?[2]` is an array, of optional
-/// handles.
+/// before its type argument, if it has any (`atomic atomic int[2]`, an
+/// `atomic T`; `@shared atomic int[2]`, the argument of a
+/// `Slot<shared T>`).  A suffix after a cell is no part of it:
+/// `atomic int?[2]` is an array, of optional handles.
 bool isCell(std::string_view type) {
   static constexpr std::string_view kAtomic = "atomic ";
   // `atomic` names a cell when what follows is a builtin type, what a cell
@@ -335,7 +334,7 @@ bool isCell(std::string_view type) {
            std::end(kContents);
   };
   static constexpr std::string_view kQualifiers[] = {
-      "atomic ", "shared mutable ", "mutex ", "shared ", "mutable "};
+      "atomic ", "shared mutable ", "mutex ", "shared "};
   for (bool qualified = true; qualified;) {
     qualified = false;
     // The `@` of a type argument's own qualifier.

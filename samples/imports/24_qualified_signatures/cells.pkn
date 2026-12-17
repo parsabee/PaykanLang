@@ -7,12 +7,12 @@ class Cell {
   shared fn me() -> shared mutable Cell? { return self; }
 }
 
-fn make(n: int) -> mutable Cell {
+fn make(n: int) -> Cell {
   return Cell(n, None);
 }
 
 // Links `a` to `b` and hands `a` back.
-fn link(a: mutable Cell, b: shared mutable Cell) -> mutable Cell {
+fn link(a: Cell, b: shared mutable Cell) -> Cell {
   a.next = b;
   return a;
 }

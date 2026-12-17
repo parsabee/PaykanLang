@@ -213,9 +213,6 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
     /// The qualifier of each reference bound here (the prototype); absent
     /// for unique.
     StringMap<ast::Qualifier> Quals;
-    /// The arms' bindings here that own an error (of a temporary, or with
-    /// `match move`): unique and immutable, as an error takes no qualifier.
-    StringSet OwnedErrors;
     /// The scope's number, unique in the program (ScopeGuard): with a name,
     /// the key of a variable's state (varKey).
     unsigned Id = 0;
@@ -382,12 +379,13 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// @p implicitMove: @p src,
   /// an owned local or by-value parameter, leaves as by `move` (a `return`,
   /// always its last use).
-  /// @p stored: the slot is one a string may be changed in place through
-  /// whatever its own qualifier says: a field, an element or a payload
-  /// (written as what holds it is), what an `inout` binding names, or a
-  /// native function's parameter (#363, Expr::isUnshared).  A `mutable`
-  /// parameter is the callee's to make its own (the lowering's
-  /// declareParam): not every caller sees that it is `mutable`.
+  /// @p stored: the slot is storage the string stays in, which a change in
+  /// place is made through: a variable, a field, an element, a payload,
+  /// what an `inout` binding names, or a native function's parameter (#363,
+  /// Expr::isUnshared).  A reference on its way elsewhere is no such place:
+  /// a by-value parameter is the callee's to make its own (the lowering's
+  /// declareParam, since not every caller sees the parameter's qualifier),
+  /// and a result is owned where its caller stores it.
   bool checkQualifiedFlow(ast::Qualifier dst, ast::Expr *src,
                           const std::string &what, ast::SourceLocation loc,
                           bool implicitMove = false, bool materialize = true,
@@ -869,16 +867,17 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// array is read by element).
   bool checkAtomicReadable(ast::AtomicType *at, const std::string &what,
                            ast::SourceLocation loc);
-  /// The cell of an array that the argument @p arg, typed @p ty to infer
-  /// its call's type arguments, gives as its handle (WantArrayCellHandle);
-  /// null for any other argument.
-  static ast::AtomicType *arrayCellArg(const ast::Expr *arg, ast::Type *ty);
+  /// The cell of an array that the argument @p arg, typed @p ty, gives as
+  /// its handle -- which is the only thing it gives; null for any other
+  /// argument.
+  static ast::AtomicArrayType *arrayCellArg(const ast::Expr *arg,
+                                            ast::Type *ty);
   /// A cell of an array @p cell, which the argument @p arg gave as its
   /// handle (arrayCellArg), for a parameter of type @p param, the
   /// template's (inferTypeArgs) or the instance's: an `atomic` parameter
   /// takes it, and any other refuses it, as a read of the cell is refused
   /// (checkAtomicReadable).
-  bool checkArrayCellArg(const ast::Expr *arg, ast::AtomicType *cell,
+  bool checkArrayCellArg(const ast::Expr *arg, ast::AtomicArrayType *cell,
                          ast::Type *param);
   bool checkAtomicElementAssign(ast::SubscriptAssignStmt *node,
                                 ast::FixedArrayType *ft);

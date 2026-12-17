@@ -3,8 +3,8 @@
 // Parser tests: the syntax of the concurrency prototype
 // (docs/design/concurrency.md, samples/concurrency/README.md): `async fn`,
 // `await` and `move`, `parallel for`, the `lock` block, and the qualifiers
-// in a type annotation (`mutable`, `shared`, `shared mutable`, `atomic`,
-// `mutex`).  What the forms mean is Sema's (tests/Sema); here is what the
+// in a type annotation (`shared`, `shared mutable`, `atomic`, `mutex`).
+// What the forms mean is Sema's (tests/Sema); here is what the
 // parser takes, the AST it builds and the error it gives.
 
 #include "TestUtils.h"
@@ -350,9 +350,9 @@ TEST(Lock, Errors) {
 // -- Qualifiers
 
 // A qualifier goes after the colon (or the arrow), before the type, and
-// covers the whole type: `mutable`, `shared`, `shared mutable`, `atomic
-// shared` and `mutex` make a QualifiedType around it,
-// `atomic T` an AtomicType; the bare type, unique and immutable, has none. In a
+// covers the whole type: `shared`, `shared mutable`, `atomic shared` and
+// `mutex` make a QualifiedType around it, `atomic T` an AtomicType; the bare
+// type, whose one owner writes through it, has no qualifier at all.  In a
 // local declaration the qualifier may stand alone, with the type inferred.  The
 // parser records the qualifier in the type only; Sema moves it to the place
 // (Param::Qual, VarDecl's and FuncDecl's qualifier).
@@ -360,7 +360,7 @@ TEST(Qualifiers, OnFieldsParametersLocalsAndResults) {
   auto [ok, driver] = parse(R"(class Node {
   id: int;
   right: shared Node;
-  left: mutable Node;
+  left: Node;
   both: shared mutable Node;
   cfg: atomic Node;
   counts: mutex Node;
@@ -370,21 +370,21 @@ TEST(Qualifiers, OnFieldsParametersLocalsAndResults) {
 struct Pair {
   left: shared Node;
 }
-fn f(a: mutable Node, b: shared Node, c: shared mutable Node,
+fn f(a: Node, b: shared Node, c: shared mutable Node,
      d: atomic Node, e: mutex Node, h: atomic float, n: int)
     -> mutex Node { return e; }
 fn g() -> shared Node { return a; }
 fn h() -> atomic int { return 1; }
 fn main() -> int {
-  let a: mutable Node = Node();
+  let a: shared Node = Node();
   b: shared = a;
   c: shared mutable = a;
   let d: mutex = a;
   e: atomic = a;
-  f: mutable = a;
+  f: Node = a;
   let g: atomic int = 1;
   h: shared Node[] = a;
-  i: mutable Node? = None;
+  i: Node? = None;
   let k: List<shared Node> = a;
   l: (shared Node, int) = b;
   m: mutex = a;
@@ -397,7 +397,8 @@ fn main() -> int {
         "VarDecl <3:3-3:21> 'right' type\n",
         "QualifiedType <3:10-3:21> 'shared'\n",
         "ClassType <3:17-3:21> 'Node'\n",
-        "QualifiedType <4:9-4:21> 'mutable'\n",
+        // the bare type carries no QualifiedType at all
+        "VarDecl <4:3-4:13> 'left' type\n", "ClassType <4:9-4:13> 'Node'\n",
         "QualifiedType <5:9-5:28> 'shared mutable'\n",
         "QualifiedType <6:8-6:19> 'atomic'\n",
         "QualifiedType <7:11-7:21> 'mutex'\n",
@@ -410,8 +411,8 @@ fn main() -> int {
         "QualifiedType <17:11-17:22> 'shared'\n",
         "QualifiedType <18:11-18:21> 'atomic'\n",
         // locals, with the type written
-        "VarDecl <20:3-20:31> 'a' let type\n",
-        "QualifiedType <20:10-20:22> 'mutable'\n",
+        "VarDecl <20:3-20:30> 'a' let type\n",
+        "QualifiedType <20:10-20:21> 'shared'\n",
         "VarDecl <26:3-26:24> 'g' let type\n",
         "QualifiedType <26:10-26:20> 'atomic'\n",
         // ... and inferred: the QualifiedType has no inner type
@@ -421,13 +422,12 @@ fn main() -> int {
         "VarDecl <23:3-23:19> 'd' let type\n",
         "QualifiedType <23:10-23:15> 'mutex'\n",
         "QualifiedType <24:6-24:12> 'atomic'\n",
-        "QualifiedType <25:6-25:13> 'mutable'\n",
+        "VarDecl <25:3-25:14> 'f' type\n", "ClassType <25:6-25:10> 'Node'\n",
         "QualifiedType <31:6-31:11> 'mutex'\n",
         // the qualifier covers an array, an optional, and goes inside a
         // generic's argument or a tuple's element
         "QualifiedType <27:6-27:19> 'shared'\n", "ArrayType <27:13-27:19>\n",
-        "QualifiedType <28:6-28:19> 'mutable'\n",
-        "OptionalType <28:14-28:19>\n", "GenericType <29:10-29:27> 'List'\n",
+        "OptionalType <28:6-28:11>\n", "GenericType <29:10-29:27> 'List'\n",
         "QualifiedType <29:15-29:26> 'shared'\n",
         "TupleType <30:6-30:24> 2 elements\n",
         "QualifiedType <30:7-30:18> 'shared'\n"})
@@ -438,7 +438,7 @@ fn main() -> int {
   ASSERT_EQ(fns.size(), 4u);
   const auto &params = fns[0]->getParams();
   ASSERT_EQ(params.size(), 7u);
-  EXPECT_STREQ(qualifierOf(params[0].ParamType), "mutable");
+  EXPECT_EQ(qualifierOf(params[0].ParamType), nullptr);
   EXPECT_STREQ(qualifierOf(params[1].ParamType), "shared");
   EXPECT_STREQ(qualifierOf(params[2].ParamType), "shared mutable");
   EXPECT_STREQ(qualifierOf(params[3].ParamType), "atomic");
@@ -451,14 +451,12 @@ fn main() -> int {
     EXPECT_EQ(p.Mode, ast::ParamMode::Value) << p.getName();
     EXPECT_TRUE(p.Qual.isUnique()) << p.getName(); // Sema fills it in
   }
-  // Each form is its own Form, with `mutable` on top of it.
+  // Each form is its own Form; `mutable` goes on top of `shared`, and the
+  // bare type is written with no qualifier for the parser to record.
   auto qualifier = [&](size_t i) {
     return ast::cast<ast::QualifiedType>(params[i].ParamType)->getQualifier();
   };
-  EXPECT_TRUE(ast::isa<ast::ClassType>(
-      ast::cast<ast::QualifiedType>(params[0].ParamType)->getInnerType()));
-  EXPECT_EQ(qualifier(0), (ast::Qualifier{ast::QualForm::Unique, true}));
-  EXPECT_FALSE(qualifier(0).isUnique());
+  EXPECT_TRUE(ast::isa<ast::ClassType>(params[0].ParamType));
   EXPECT_EQ(qualifier(1), (ast::Qualifier{ast::QualForm::Shared, false}));
   EXPECT_EQ(qualifier(2), (ast::Qualifier{ast::QualForm::Shared, true}));
   EXPECT_EQ(qualifier(3), (ast::Qualifier{ast::QualForm::Atomic, false}));
@@ -481,7 +479,7 @@ fn main() -> int {
   };
   EXPECT_NE(ast::cast<ast::QualifiedType>(localType(0))->getInnerType(),
             nullptr);
-  for (size_t i : {1u, 2u, 3u, 4u, 5u, 11u})
+  for (size_t i : {1u, 2u, 3u, 4u, 11u})
     EXPECT_EQ(ast::cast<ast::QualifiedType>(localType(i))->getInnerType(),
               nullptr)
         << "local " << i;
@@ -491,8 +489,8 @@ fn main() -> int {
             (ast::Qualifier{ast::QualForm::Shared, true}));
   EXPECT_EQ(ast::cast<ast::QualifiedType>(localType(4))->getQualifier().Form,
             ast::QualForm::Atomic);
-  EXPECT_EQ(ast::cast<ast::QualifiedType>(localType(5))->getQualifier(),
-            (ast::Qualifier{ast::QualForm::Unique, true}));
+  // `f: Node = a;`: the bare type, written with no qualifier around it.
+  EXPECT_TRUE(ast::isa<ast::ClassType>(localType(5)));
   EXPECT_EQ(ast::cast<ast::QualifiedType>(localType(11))->getQualifier(),
             (ast::Qualifier{ast::QualForm::Mutex, true}));
   // `let g: atomic int = 1;`: a cell, written as the object form is.
@@ -508,12 +506,12 @@ fn main() -> int {
 // type), and on a `match` arm's binding or a destructuring target.
 TEST(Qualifiers, FormsSemaJudges) {
   auto [ok, driver] = parse(R"(class C { n: shared; }
-fn f(x: view shared C, y: inout mutable C, z: shared, w: mutable, v: int)
+fn f(x: view shared C, y: inout atomic C, z: shared, w: mutex, v: int)
     -> view shared C { return x; }
 fn main() -> int {
   j: view shared C = a;
-  k: inout mutable = a;
-  match a { n: shared C { } m: view mutable C { } _ { } }
+  k: inout atomic = a;
+  match a { n: shared C { } m: view atomic C { } _ { } }
   p: shared C, q = (1, 2);
   return 0;
 })");
@@ -523,11 +521,11 @@ fn main() -> int {
   EXPECT_EQ(params[0].Mode, ast::ParamMode::View);
   EXPECT_STREQ(qualifierOf(params[0].ParamType), "shared");
   EXPECT_EQ(params[1].Mode, ast::ParamMode::Inout);
-  EXPECT_STREQ(qualifierOf(params[1].ParamType), "mutable");
+  EXPECT_STREQ(qualifierOf(params[1].ParamType), "atomic");
   EXPECT_STREQ(qualifierOf(params[2].ParamType), "shared");
   EXPECT_EQ(ast::cast<ast::QualifiedType>(params[2].ParamType)->getInnerType(),
             nullptr);
-  EXPECT_STREQ(qualifierOf(params[3].ParamType), "mutable");
+  EXPECT_STREQ(qualifierOf(params[3].ParamType), "mutex");
   EXPECT_EQ(ast::cast<ast::QualifiedType>(params[3].ParamType)->getInnerType(),
             nullptr);
   const auto *fn = driver->getRoot()->getFuncDecls()[0];
@@ -542,10 +540,10 @@ fn main() -> int {
        {"'f' view 'x' inout 'y' -> view\n",
         "VarDecl <5:3-5:23> 'j' view type\n",
         "QualifiedType <5:11-5:19> 'shared'\n",
-        "VarDecl <6:3-6:23> 'k' inout type\n",
-        "QualifiedType <6:12-6:19> 'mutable'\n", "MatchArm binding='n'\n",
+        "VarDecl <6:3-6:22> 'k' inout type\n",
+        "QualifiedType <6:12-6:18> 'atomic'\n", "MatchArm binding='n'\n",
         "QualifiedType <7:16-7:24> 'shared'\n", "MatchArm binding='m' view\n",
-        "QualifiedType <7:37-7:46> 'mutable'\n"})
+        "QualifiedType <7:37-7:45> 'atomic'\n"})
     EXPECT_NE(dump.find(line), std::string::npos) << line << "\n" << dump;
 }
 
@@ -558,8 +556,6 @@ TEST(Qualifiers, OneQualifierBeforeTheType) {
   const char *const cases[][2] = {
       {"x: shared shared Node = a;",
        "a type takes one qualifier: 'shared shared' is two"},
-      {"x: mutable mutable Node = a;",
-       "a type takes one qualifier: 'mutable mutable' is two"},
       {"x: shared mutable shared Node = a;",
        "a type takes one qualifier: 'shared mutable shared' is two"},
       {"x: shared mutable mutable Node = a;",
@@ -584,8 +580,6 @@ TEST(Qualifiers, OneQualifierBeforeTheType) {
        "a type takes one qualifier: 'atomic atomic' is two"},
       {"x: shared;", "unexpected ';'; expected '=' (a variable declaration "
                      "needs an initial value)"},
-      {"x: mutable;", "unexpected ';'; expected '=' (a variable declaration "
-                      "needs an initial value)"},
       {"x: shared mutable;", "unexpected ';'; expected '=' (a variable "
                              "declaration needs an initial value)"},
       {"x: mutex = ;", "unexpected ';'; expected an expression"},
@@ -616,11 +610,35 @@ TEST(Qualifiers, OneQualifierBeforeTheType) {
        "unexpected 'mutable'; expected a field ('name: Type;') or a method "
        "('fn') in the class body"},
       {"fn f() -> shared { }", "unexpected '{'; expected a type"},
-      {"fn f() -> mutable { }", "unexpected '{'; expected a type"},
       {"fn f() -> atomic { }", "unexpected '{'; expected a type"},
   };
   for (const auto &c : topLevel)
     expectRejected(atTopLevel(c[0]), c[1]);
+}
+
+// `mutable` is the word `shared` takes to buy the writes, and names no form
+// of its own: a reference with one owner is written through the bare type,
+// since no other name of the object sees the write.  Written alone -- before
+// a type, before `atomic`, before a second `mutable`, or with the type
+// inferred -- it is rejected at the word, wherever the type is written.
+TEST(Qualifiers, MutableNamesNoFormOfItsOwn) {
+  const char *const kMutableAlone =
+      "'mutable' is what 'shared' takes to buy the writes ('shared mutable "
+      "T'): a reference with one owner is written through it";
+  for (const char *stmt :
+       {"x: mutable Node = a;", "let x: mutable Node = a;",
+        "x: mutable int = 1;", "x: mutable Node? = a;", "x: mutable = a;",
+        "x: mutable;", "x: mutable mutable Node = a;",
+        "x: mutable atomic Node = a;", "x: mutable atomic int = 1;",
+        "k: inout mutable = a;", "j: view mutable Node = a;",
+        "match a { n: mutable Node { } _ { } }"})
+    expectRejected(inMain(stmt), kMutableAlone);
+  for (const char *decl :
+       {"fn f(x: mutable Node) { }", "fn f(x: inout mutable Node) { }",
+        "fn f() -> mutable Node { }", "fn f() -> mutable { }",
+        "fn f() -> mutable atomic Node { }", "class C { n: mutable Node; }",
+        "class C { n: mutable; }", "struct S { n: mutable Node; }"})
+    expectRejected(atTopLevel(decl), kMutableAlone);
 }
 
 // `mutable` comes after the form it adds writes to: `shared mutable`.
@@ -713,13 +731,11 @@ fn main() -> int {
   expectForm(localType(1), true);
   expectForm(localType(2), false);
 
-  // `atomic` writes its own cells, so `mutable` joins it on neither side,
-  // over an object or over a cell: each is a second qualifier.
+  // `atomic` writes its own cells, so `mutable` never follows it, over an
+  // object or over a cell: it is a second qualifier.  Written in front of
+  // `atomic` the word is rejected on its own account, before `atomic` is
+  // reached (MutableNamesNoFormOfItsOwn).
   const char *const cases[][2] = {
-      {"x: mutable atomic Node = a;",
-       "a type takes one qualifier: 'mutable atomic' is two"},
-      {"x: mutable atomic int = 1;",
-       "a type takes one qualifier: 'mutable atomic' is two"},
       {"x: atomic mutable Node = a;",
        "a type takes one qualifier: 'atomic mutable' is two"},
       {"x: atomic mutable int = 1;",
@@ -727,11 +743,6 @@ fn main() -> int {
   };
   for (const auto &c : cases)
     expectRejected(inMain(c[0]), c[1]);
-  for (const char *decl :
-       {"fn f(x: mutable atomic Node) { }", "fn f() -> mutable atomic Node { }",
-        "class C { n: mutable atomic Node; }"})
-    expectRejected(atTopLevel(decl),
-                   "a type takes one qualifier: 'mutable atomic' is two");
   for (const char *decl :
        {"fn f(x: atomic mutable Node) { }", "fn f() -> atomic mutable Node { }",
         "class C { n: atomic mutable Node; }"})
@@ -764,8 +775,8 @@ TEST(ConcurrencyKeywords, AreNotIdentifiers) {
       EXPECT_FALSE(ok) << src;
     }
   }
-  // As a type: the qualifiers are one, and take one `mutable` after the
-  // form (the Qualifiers tests); the rest never name a type.
+  // As a type: a qualifier is one word, or `shared mutable` (the Qualifiers
+  // tests); the rest never name a type.
   for (const char *kw : {"move", "async", "await", "parallel", "lock"})
     expectRejected(
         inMain(("x: " + std::string(kw) + " = 1;").c_str()),

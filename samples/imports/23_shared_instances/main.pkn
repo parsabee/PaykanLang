@@ -26,11 +26,11 @@ fn setsSlot(h: inout Holder)
             -> Str => h.slot.v + Str(h.slot.set("other" + "?"));
 
 fn main() -> int {
-  c: mutable = cells::cellOf("old" + "?");
+  c = cells::cellOf("old" + "?");
   io::println(reads(c));
   io::println(replaces(c));
   io::println(reads(c));
-  h: mutable = Holder(cells::slotOf("first" + "."));
+  h = Holder(cells::slotOf("first" + "."));
   io::println(readsSlot(h));
   io::println(setsSlot(h));
   io::println(readsSlot(h));

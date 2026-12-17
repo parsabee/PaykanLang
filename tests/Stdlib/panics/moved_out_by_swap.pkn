@@ -5,11 +5,11 @@ class Node {
   v: int;
 }
 class H {
-  n: mutable Node;
+  n: Node;
 }
 
 fn g(h: shared mutable H, n: view Node) -> int {
-  x: mutable Node = Node(2);
+  x: Node = Node(2);
   mem::swap(h.n, x);
   return x.v + n.v;
 }

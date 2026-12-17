@@ -29,7 +29,7 @@ class Watcher {
 }
 
 fn main() -> int {
-  l: mutable = collections::LinkedList<Str>();
+  l = collections::LinkedList<Str>();
   io::println(show(l) + " " + Str(l.isEmpty()));
   l.pushBack("b");
   l.pushBack("c");
@@ -53,16 +53,16 @@ fn main() -> int {
   io::println(show(l));
 
   // Elements of any type: an enum, an optional, a tuple.
-  suits: mutable = collections::LinkedList<Suit>();
+  suits = collections::LinkedList<Suit>();
   suits.pushBack(Suit::Spades);
   suits.pushFront(Suit::Hearts);
   io::println(Str(suits.popBack() == Suit::Spades) + " " + Str(suits.len()));
-  pairs: mutable = collections::LinkedList<(int, Str)>();
+  pairs = collections::LinkedList<(int, Str)>();
   pairs.pushBack((1, "one"));
   pairs.pushBack((2, "two"));
   p = pairs.popFront();
   io::println(Str(p.0) + p.1 + " " + Str(pairs.contains((2, "two"))));
-  opts: mutable = collections::LinkedList<int?>();
+  opts = collections::LinkedList<int?>();
   opts.pushBack(None);
   opts.pushBack(3);
   io::println(Str(opts.contains(None)) + " " + Str(opts.len()));

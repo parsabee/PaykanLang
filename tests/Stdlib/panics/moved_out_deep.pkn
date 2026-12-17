@@ -8,7 +8,7 @@ class Node {
   leaf: Leaf;
 }
 class H {
-  n: mutable Node;
+  n: Node;
 }
 
 // What the moved value holds uniquely is walked too.

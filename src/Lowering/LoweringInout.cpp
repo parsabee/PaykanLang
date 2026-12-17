@@ -346,9 +346,9 @@ size_t ModuleLowering::declareParam(const std::string &name,
   if (mode == ast::ParamMode::View)
     B.markView(local);
   Val value(pir::Operand::value(arg), arg.Ty);
-  // A `mutable` string is the function's to change in place: never a literal's
-  // static object, whatever its caller knew of the parameter.
-  if (mode == ast::ParamMode::Value && arg.Ty == Type::Box && qual.Mutable &&
+  // A by-value string parameter is the function's own, and the function
+  // changes it in place: never a literal's static object.
+  if (mode == ast::ParamMode::Value && arg.Ty == Type::Box &&
       qual.Form == ast::QualForm::Unique &&
       ast::mayBeStringLiteral(astTy, ASTCtx.getStrTy(), ASTCtx.getObjTy()))
     value = callRuntime(names::kPaykanStringOwned, {value}, name + ".str");

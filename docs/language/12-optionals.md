@@ -124,7 +124,7 @@ impl Person {
 }
 
 fn main() -> int {
-  let p: mutable = Person("Ada");
+  let p = Person("Ada");
   io::println(p.contact());
   p.email = "ada@example.org";
   io::println(p.contact());
@@ -281,7 +281,7 @@ fn setDue(list: inout TaskList, title: view Str, due: Str) {
 }
 
 fn main() -> int {
-  list: mutable = TaskList();
+  list = TaskList();
   list.add("file taxes");
   list.add("buy milk");
   setDue(list, "file taxes", "April 15");
@@ -405,7 +405,7 @@ match maybe {
 - The arm naming the wrapped type `T` matches **every** present value and binds it as `T`,
   as a class arm on a class-typed subject matches every object of its class: for an
   optional, the `T` arm is the "present" pattern. The binding is a copy of the reference,
-  which reads the object; to change it, match a `mutable` variable or field with an `inout` arm,
+  which reads the object; to change it, match a variable or field with an `inout` arm,
   `t: inout Task { … }` ([Borrowing the subject](08-match.md#borrowing-the-subject)).
 - An arm naming a **strict subclass** of `T` matches a present value of that class or of a
   subclass of it, as in type mode, and must come before the `T` arm (an arm after the `T`

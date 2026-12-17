@@ -412,7 +412,7 @@ bool Sema::isElementOfPlace(const ast::Expr *e) {
 
 bool Sema::checkAtomicReadable(ast::AtomicType *at, const std::string &what,
                                ast::SourceLocation loc) {
-  if (!ast::isa<ast::FixedArrayType>(at->getInnerType()))
+  if (!ast::isa<ast::AtomicArrayType>(at))
     return true;
   error(loc, "'" + what + "' is an '" + typeName(at) +
                  "': it is read by "
@@ -420,18 +420,15 @@ bool Sema::checkAtomicReadable(ast::AtomicType *at, const std::string &what,
   return false;
 }
 
-ast::AtomicType *Sema::arrayCellArg(const ast::Expr *arg, ast::Type *ty) {
-  auto *at = ty ? ast::dyn_cast<ast::AtomicType>(ty) : nullptr;
-  return at && isPlaceChain(arg) &&
-                 ast::isa<ast::FixedArrayType>(at->getInnerType())
-             ? at
-             : nullptr;
+ast::AtomicArrayType *Sema::arrayCellArg(const ast::Expr *arg, ast::Type *ty) {
+  auto *at = ty ? ast::dyn_cast<ast::AtomicArrayType>(ty) : nullptr;
+  return at && isPlaceChain(arg) ? at : nullptr;
 }
 
-bool Sema::checkArrayCellArg(const ast::Expr *arg, ast::AtomicType *cell,
+bool Sema::checkArrayCellArg(const ast::Expr *arg, ast::AtomicArrayType *cell,
                              ast::Type *param) {
   // A template's parameter may be a cell under the qualifier it writes
-  // (`mutable T` of a `Kept<atomic int[2]>`), and `atomic T` is the cell
+  // (`shared T` of a `Kept<atomic int[2]>`), and `atomic T` is the cell
   // itself where T is a number (resolveQualifiedAnnotation).
   if (const auto *q =
           param ? ast::dyn_cast<ast::QualifiedType>(param) : nullptr) {
@@ -736,7 +733,7 @@ bool Sema::checkAtomicAssign(ast::AssignStmt *node, ast::AtomicType *at) {
                                    "reassigned");
     return false;
   }
-  if (ast::isa<ast::FixedArrayType>(at->getInnerType())) {
+  if (ast::isa<ast::AtomicArrayType>(at)) {
     error(node->getLocation(), "'" + node->getVarName() + "' is an '" +
                                    typeName(at) +
                                    "': it is written by element");
@@ -804,7 +801,7 @@ bool Sema::checkAtomicMemberAssign(ast::MemberAssignStmt *node,
   // Synthetic member access of the field: the place the value goes to.
   ast::MemberAccessExpr place(node->getLocation(), node->getReceiver(),
                               node->getFieldName());
-  if (ast::isa<ast::FixedArrayType>(at->getInnerType()) && !inInit) {
+  if (ast::isa<ast::AtomicArrayType>(at) && !inInit) {
     error(node->getLocation(), "'" + placeText(&place) + "' is an '" +
                                    typeName(at) +
                                    "': it is written by element");
@@ -1838,7 +1835,7 @@ bool Sema::checkBorrowQualifier(ast::Qualifier q, ast::ParamMode mode,
   error(loc, what + " is '" + m + " " + q.spelling() +
                  "': a borrow carries no qualifier; a 'view' takes every "
                  "form of the object (read-only through it) and an 'inout' "
-                 "a 'mutable' or 'shared mutable' one; write it without '" +
+                 "a unique or a 'shared mutable' one; write it without '" +
                  q.spelling() + "'");
   return false;
 }
@@ -1901,8 +1898,8 @@ bool Sema::checkBorrowQualifiers(const ast::ParamModes &modes,
     // callee may keep a copy of it (its clone is the copy) or trade it for
     // another (`mem::replace`): it takes a reference of exactly that form.
     // A `view` also takes a fresh unique value, which nothing else holds and
-    // which becomes that form (frozen, for `atomic`).  An `inout` of
-    // a `mutable` T takes a unique one, a `view` of one any form.
+    // which becomes that form (frozen, for `atomic`).  An `inout` of a
+    // unique T takes a unique one, a `view` of one any form.
     const ast::Qualifier want = i < quals.size() ? quals[i] : ast::Qualifier{};
     const bool copied =
         want.isSharedForm() || want.Form == ast::QualForm::Mutex;
@@ -2999,13 +2996,7 @@ bool Sema::checkQualifierApplies(ast::Qualifier q, ast::Type *inner,
            : ": box it ('mem::Box<" + typeName(inner) +
                  ">') to share what it holds");
   switch (q.Form) {
-  case ast::QualForm::Unique: // `mutable`
-    if (!ref) {
-      error(loc, "'mutable' applies to objects; '" + typeName(inner) +
-                     "' is a value: its storage is rewritten by assignment, "
-                     "which 'let' fixes");
-      return false;
-    }
+  case ast::QualForm::Unique: // the bare type, reported above
     return true;
   // `atomic` over a number is the cell, and never reaches here
   // (resolveAtomicAnnotation); over anything else it names a reference, as
@@ -3044,22 +3035,15 @@ bool Sema::isArgumentForm(ast::Qualifier q, ast::Type *ty) const {
 bool Sema::joinQualifiers(ast::Qualifier outer, ast::Qualifier inner,
                           ast::Qualifier &out) {
   // docs/design/concurrency.md, "Generics and Copyable": a qualifier
-  // written on `T` joins T's own, as `T?` joins T's None.
-  const ast::Qualifier uniqueMutable{ast::QualForm::Unique, true};
+  // written on `T` joins T's own, as `T?` joins T's None.  A bare `T` is the
+  // argument's own form, and a unique argument takes the qualifier written
+  // on it; two forms are two qualifiers, which no type takes.
   if (outer.isUnique() || outer == inner) {
     out = inner;
     return true;
   }
-  if (inner.isUnique() ||
-      inner == uniqueMutable) { // a unique argument takes it
+  if (inner.isUnique()) {
     out = outer;
-    return true;
-  }
-  // `mutable T` with T = `shared mutable Node` writes through what is written
-  // through already.
-  if (outer == uniqueMutable &&
-      inner == ast::Qualifier{ast::QualForm::Shared, true}) {
-    out = inner;
     return true;
   }
   return false;
@@ -3083,12 +3067,6 @@ bool Sema::checkPartQualifier(ast::Qualifier q, PartKind kind,
     }
     return true;
   case PartKind::Element:
-    if (q.Form == ast::QualForm::Unique) { // `mutable`
-      error(loc, "an element takes no 'mutable': it is written as its variable "
-                 "is (a 'let' variable's never), as a unique field is as its "
-                 "object is");
-      return false;
-    }
     if (q.Form != ast::QualForm::Shared) {
       error(loc, spelled +
                      " cannot qualify an element yet: a tuple's or an array's "
@@ -3101,7 +3079,7 @@ bool Sema::checkPartQualifier(ast::Qualifier q, PartKind kind,
     if (q.Form == ast::QualForm::Atomic || q.Form == ast::QualForm::Mutex) {
       error(loc, spelled +
                      " cannot qualify a function type's parameter or result "
-                     "yet: it takes 'mutable', 'shared' or 'shared mutable'");
+                     "yet: it takes 'shared' or 'shared mutable'");
       return false;
     }
     return true;
@@ -3257,13 +3235,16 @@ bool Sema::checkQualifiedFlow(ast::Qualifier dst, ast::Expr *src,
   }
   const bool place = isCopyPlace(inner);
   const ast::Qualifier sq = qualifierOf(src);
-  // The conversions: a unique reference flows into any form, and gains
-  // `mutable` only by `move` (or as a temporary, which nobody else holds),
-  // so becomes a `mutex`, which is mutable, only so; a `shared` reference, a
-  // frozen object and a cell convert only as they are.
+  // The conversions: a unique reference flows into any form, and becomes a
+  // `mutex` cell only by `move` (or as a temporary, which nobody else
+  // holds), since a cell is reached in a `lock` block and the name it was
+  // read from reaches it outside one; a `shared` reference, a frozen object
+  // and a cell convert only as they are.  (A unique reference read from a
+  // place and not moved is the copy rule's: it has one owner, whatever the
+  // slot it flows into.)
   bool ok = value || sq == dst;
   if (!ok && sq.Form == ast::QualForm::Unique)
-    ok = sq.Mutable || !dst.Mutable || moved || !place;
+    ok = dst.Form != ast::QualForm::Mutex || moved || !place;
   if (!ok) {
     // The slot by its form: its type may be wider than the value's (an
     // `Obj`, a superclass).
@@ -3272,18 +3253,14 @@ bool Sema::checkQualifiedFlow(ast::Qualifier dst, ast::Expr *src,
       return q.Form == ast::QualForm::Mutex ? "' cell" : "' reference";
     };
     const std::string slot =
-        dst.isUnique() && !dst.Mutable
-            ? std::string("a unique reference")
-            : std::string("a '") + dst.spelling() + noun(dst);
+        dst.isUnique() ? std::string("a unique reference")
+                       : std::string("a '") + dst.spelling() + noun(dst);
     error(loc, "cannot store a '" + qualifiedName(sq, held ? held : ty) +
                    "' in " + what + ", " + slot + ": " +
                    (sq.Form != ast::QualForm::Unique
                         ? std::string("a '") + sq.spelling() + noun(sq) +
                               " is stored only as '" + sq.spelling() + "'"
-                    : dst.Form == ast::QualForm::Mutex
-                        ? std::string("a reference becomes a 'mutex' only by "
-                                      "'move'")
-                        : std::string("a reference gains 'mutable' only by "
+                        : std::string("a reference becomes a 'mutex' only by "
                                       "'move'")));
     return false;
   }
@@ -3291,23 +3268,21 @@ bool Sema::checkQualifiedFlow(ast::Qualifier dst, ast::Expr *src,
     return false;
   // A string literal is one static object for every evaluation (#363),
   // which nothing can tell from a string of its own while it is where no
-  // string is changed in place: in a bare `Str` variable or parameter
-  // (neither is lent `inout`, appended to or assigned through), or on its
-  // way through an expression.  Anywhere else a unique `Str` is stored, it
-  // is made a string of its own there (the lowering: PaykanString_owned; a
-  // literal is simply a new string):
-  //  - a `mutable` slot, where it may be appended to;
-  //  - a field, an element or a payload (@p stored): written as what holds
-  //    it is, which may gain `mutable` by `move` with no flow of the string;
-  //  - any other form, `shared`, `shared mutable`, `atomic`, a cell:
+  // string is changed in place: on its way through an expression, into a
+  // parameter or out of a result.  Where it comes to rest it is made a
+  // string of its own (the lowering: PaykanString_owned; a literal is
+  // simply a new string), because that storage is one `concat` can reach:
+  //  - a unique place (@p stored), a variable, a field, an element or a
+  //    payload: written through its owner, so appended to and lent `inout`;
+  //  - any shared form, `shared`, `shared mutable`, `atomic`, a cell:
   //    several names hold it, a change shows through all of them, and a
   //    `weak` reference sees it go.
-  // So the object is never in a place `concat` can reach, and a read of
-  // such a place always names the string a later change is made to.
-  // A `Str` held as an `Obj` is one still: a `match` gives it back.
+  // So a read of such a place always names the string a later change is
+  // made to.  A `Str` held as an `Obj` is one still: a `match` gives it
+  // back.
   if (!value && sq.Form == ast::QualForm::Unique &&
       ast::mayBeStringLiteral(ty, Ctx.getStrTy(), Ctx.getObjTy()) &&
-      (stored || dst.Mutable || dst.Form != ast::QualForm::Unique))
+      (stored || dst.Form != ast::QualForm::Unique))
     src->setUnshared();
   return checkCopyRule(src, loc, implicitMove);
 }
@@ -3493,9 +3468,12 @@ bool Sema::checkCopyRule(ast::Expr *src, ast::SourceLocation loc,
   // A Cloneable value has a copy too (#369).
   const std::string clone =
       isCloneable(ty) ? "'" + text + ".clone()' to copy it" : std::string();
+  // `shared`, the form that buys the copy: `mutable` on top of it is what
+  // writing through the copy asks for, and the write itself says so where
+  // it is made.
   const std::string shared =
       ast::isRefType(ty)
-          ? qualifiedName(ast::Qualifier{ast::QualForm::Shared, sq.Mutable}, ty)
+          ? qualifiedName(ast::Qualifier{ast::QualForm::Shared, false}, ty)
           : std::string();
   if (id && id->getName() == names::kSelf)
     // (Only an object has a `shared fn`.)
@@ -3604,6 +3582,7 @@ std::string Sema::formName(ast::Qualifier q, ast::Type *ty) {
 
 /// Why @p what (a variable, a field) cannot be written: its form @p q, of
 /// an object of type @p ty, is immutable, with the form that would allow it.
+/// Empty for a form that writes: a unique reference, a cell.
 static std::string immutableText(const std::string &what,
                                  const ast::Qualifier &q, ast::Type *ty) {
   const auto in = [&](ast::QualForm form, bool writes) {
@@ -3611,8 +3590,9 @@ static std::string immutableText(const std::string &what,
   };
   switch (q.Form) {
   case ast::QualForm::Unique:
-    return what + " is immutable (a '" + typeName(ty) + "'; write '" +
-           in(ast::QualForm::Unique, true) + "' to change it)";
+    // Immutable only under an immutable root, which is what to change: the
+    // walk reports that root, never the unique link on the way to it.
+    break;
   case ast::QualForm::Shared:
     return what + " is immutable (a '" + in(ast::QualForm::Shared, false) +
            "'; write '" + in(ast::QualForm::Shared, true) + "' to change it)";
@@ -3679,10 +3659,10 @@ std::string Sema::constPlace(const ast::Expr *e) {
   // that is immutable by its own declaration, else the root.  A `mutex`
   // cell's contents are reached in a `lock` block (checkNotMutex).
   // A result whose success is a reference is changed as an optional of
-  // that reference is: through a `mutable` success (`mutable K ! E`), and
-  // its form is the success's (docs/language/20-errors.md).  So is one
-  // whose success holds a reference so in turn, a result or an optional of
-  // one (`(mutable K ! E) ! F`, `(mutable K ! E)?`): its form is the
+  // that reference is: through its success, whose form it keeps
+  // (docs/language/20-errors.md, a `shared K ! E` reads immutable).  So is
+  // one whose success holds a reference so in turn, a result or an optional
+  // of one (`(shared K ! E) ! F`, `(shared K ! E)?`): its form is the
   // innermost success's.  Errors take no qualifier: an arm binding one
   // changes it whatever the form.  (The walk goes down a type's tree, into
   // no class, so it ends.)
@@ -3718,17 +3698,6 @@ std::string Sema::constPlace(const ast::Expr *e) {
         return "";
       if (!q.isConst())
         return "";
-      // An arm's own error: no qualifier can be written on it, so it
-      // changes in a variable it is moved into.
-      for (const Scope *s = CurrentScope; s; s = s->Parent)
-        if (s->contains(id->getName())) {
-          if (s->OwnedErrors.count(id->getName()))
-            return "'" + id->getName() + "' is immutable (a '" + typeName(ty) +
-                   "' error, which takes no qualifier; move it into a '" +
-                   formName(ast::Qualifier{ast::QualForm::Unique, true}, ty) +
-                   "' variable to change it)";
-          break;
-        }
       return immutableText("'" + id->getName() + "'", q, ty);
     }
     const auto *ma = ast::dyn_cast<ast::MemberAccessExpr>(p);

@@ -14,7 +14,7 @@ class Worker {
 }
 
 fn look(j: view Job, q: shared mutable Q) -> int {
-  w: mutable Worker = Worker(q);
+  w: Worker = Worker(q);
   let t = w.next();
   return j.id + t.id;
 }

@@ -370,7 +370,7 @@ TEST(Scaling, AppendingToAStringGrowsItWhereItIs) {
   const std::string appends =
       dir.write("appends.pkn", "import ::io;\n"
                                "fn main() -> int {\n"
-                               "  let s: mutable = \"\";\n"
+                               "  let s = \"\";\n"
                                "  for _ in 0..1600000 {\n"
                                "    s.concat(\"x\");\n"
                                "  }\n"

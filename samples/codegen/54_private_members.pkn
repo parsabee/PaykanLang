@@ -34,7 +34,7 @@ class Counter {
 
 impl Counter {
   static fn make(n: int) -> Counter {
-    let c: mutable = Counter(0, n);
+    let c = Counter(0, n);
     c.__count = 10;
     return c;
   }
@@ -93,7 +93,7 @@ impl Box<T> {
 fn main() -> int {
   let c: shared mutable = Counter::make(3);
   c.tick();
-  let d: mutable = Counter(0, 1);
+  let d = Counter(0, 1);
   d.copyFrom(c);
   let add = c.adder();
   io::println(Str(c.value()) + " " + Str(d.value()) + " " + c.name() + " "
@@ -106,7 +106,7 @@ fn main() -> int {
       + Str(p == P(2, 0)));
 
   let chain = _Node(1, _Node(2, _Node(3, None)));
-  let b: mutable = Box("s");
+  let b = Box("s");
   b.set("t");
   let o = Box("u");
   b.take(move o);

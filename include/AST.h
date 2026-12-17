@@ -123,7 +123,9 @@ public:
     NK_TupleType,
     NK_StructType, // a TupleType with a name and named fields (see TupleType)
     NK_SliceType,
-    NK_AtomicType,    // `atomic int` (the concurrency prototype)
+    // The two `atomic` cells, adjacent: AtomicType::classof is their range.
+    NK_AtomicCellType,  // `atomic int` (the concurrency prototype)
+    NK_AtomicArrayType, // `atomic int[4]`: one cell of atomic elements
     NK_TaskType,      // the result of an async call (the concurrency prototype)
     NK_QualifiedType, // `shared T`, `const T`, ... as written (the prototype)
     NK_PoisonType,
@@ -205,27 +207,32 @@ public:
 // -- Reference qualifiers (docs/design/concurrency.md, "The qualifiers")
 
 /// How a reference is held and shared (the concurrency prototype): unique
-/// (unwritten, immutable), `mutable` (written through its owner), `shared`
-/// (aliases on one thread, immutable; `shared mutable`, written through any),
-/// `atomic` (counted atomically, read by every thread, its ordinary fields
-/// immutable and its `atomic` fields cells) or `mutex` (a cell written in
-/// `lock` blocks, mutable always).  The bare type is the cheapest form;
-/// every word buys one thing at one cost.  A qualifier belongs to a place
-/// (a variable, parameter, field or result): the type it qualifies stays
-/// the plain type.
+/// (one owner, which writes through it), `shared` (aliases on one thread,
+/// immutable; `shared mutable`, written through any), `atomic` (counted
+/// atomically, read by every thread, its ordinary fields immutable and its
+/// `atomic` fields cells) or `mutex` (a cell written in `lock` blocks,
+/// mutable always).  The bare type is the cheapest form; every word buys
+/// one thing at one cost.  A qualifier belongs to a place (a variable,
+/// parameter, field or result): the type it qualifies stays the plain type.
 enum class QualForm : uint8_t { Unique, Shared, Atomic, Mutex };
 
 /// The form of a reference (docs/design/concurrency.md): the bare type is
-/// unique and immutable, the cheapest form; `mutable` adds writes through the
-/// owner, `shared` several owners (`shared mutable`, writes through any of
-/// them), `atomic` an object every thread holds, counted atomically, whose
-/// ordinary fields are read and whose `atomic` fields are cells, `mutex` an
-/// object written under a lock (its Mutable is always true).  A value takes
-/// none: `let` decides its storage.  `atomic` takes no `mutable`: its cells
-/// are what it writes.
+/// unique, the cheapest form, and written through its one owner; `shared`
+/// buys several owners (immutable through them; `shared mutable`, writes
+/// through any of them), `atomic` an object every thread holds, counted
+/// atomically, whose ordinary fields are read and whose `atomic` fields are
+/// cells, `mutex` an object written under a lock.  A value takes none:
+/// `let` decides its storage.  `atomic` takes no `mutable`: its cells are
+/// what it writes.
 struct Qualifier {
   QualForm Form = QualForm::Unique;
-  bool Mutable = false; // `mutable T`, `shared mutable T`, `mutex T`
+  /// Writable through a reference of this form: a unique one always (its
+  /// owner is the only one that sees the write), a `shared` one only when
+  /// it is `shared mutable`, a `mutex` always, an `atomic` never.  So the
+  /// bit varies with what the program writes for `shared` alone; on a place
+  /// reached through another (a unique field under a `shared` receiver) it
+  /// is what that root allows (qualifierOf).
+  bool Mutable = true;
   /// Sema's mark on a declaration's qualifier that a template's type
   /// argument gave (#368: a `T` with T = `shared Node`), not one written on
   /// it: a borrow keeps it, and the clone of such a value is its copy (T's
@@ -233,21 +240,21 @@ struct Qualifier {
   /// it, and the composite types drop it.
   bool FromArgument = false;
 
-  /// The bare type: unique, immutable.
-  bool isUnique() const { return Form == QualForm::Unique && !Mutable; }
-  /// Read-only through this reference: every form without `mutable`, which
-  /// `atomic` never takes.  No ordinary field is written through a reference
-  /// of this form -- a bare `T`, a `shared T` or an `atomic T` -- though an
-  /// `atomic T`'s own `atomic` fields are cells, each written by an atomic
-  /// operation of its own (checkAtomicMemberAssign).
+  /// The bare type: one owner.
+  bool isUnique() const { return Form == QualForm::Unique; }
+  /// Read-only through this reference: a `shared` one that is not `shared
+  /// mutable`, an `atomic` one (which takes no `mutable`), or a place
+  /// reached through such a root.  No ordinary field is written through a
+  /// reference of this form, though an `atomic T`'s own `atomic` fields are
+  /// cells, each written by an atomic operation of its own
+  /// (checkAtomicMemberAssign).
   bool isConst() const { return !Mutable; }
   bool operator==(const Qualifier &o) const {
     return Form == o.Form && Mutable == o.Mutable;
   }
   /// The form alone, without Sema's mark.
   Qualifier form() const { return {Form, Mutable}; }
-  /// The spelling: "", "mutable", "shared", "shared mutable", "atomic" or
-  /// "mutex".
+  /// The spelling: "", "shared", "shared mutable", "atomic" or "mutex".
   const char *spelling() const;
   /// A small number naming the form, for the keys that intern the types a
   /// qualified part belongs to (ASTContext).
@@ -2341,21 +2348,68 @@ public:
   }
 };
 
-/// `atomic T` (docs/design/concurrency.md, the prototype): a cell holding a
-/// number, which any thread reads and changes by atomic operations; a copy
-/// of the variable is another handle to the same cell.  A reference, held
-/// as a box; canonical per element type (ASTContext::getAtomicType).
+/// A cell `atomic` names (docs/design/concurrency.md, the prototype): one
+/// heap object that any thread reads and changes by atomic operations, held
+/// as a box, whose copy is another handle to the same cell.  Either one cell
+/// of a number (AtomicCellType) or one of several (AtomicArrayType) -- two
+/// runtime objects, and never the same thing to anything that lowers them,
+/// so which one it is belongs to the type rather than to a walk of what it
+/// holds.  `atomic Node` is no cell at all and no AtomicType: a reference
+/// every thread holds is the `atomic` *form*, QualForm::Atomic.
 class AtomicType : public Type {
   Type *InnerType;
 
-public:
-  AtomicType(SourceLocation loc, Type *inner)
-      : Type(NK_AtomicType, loc), InnerType(inner) {}
+protected:
+  AtomicType(NodeKind kind, SourceLocation loc, Type *inner)
+      : Type(kind, loc), InnerType(inner) {}
 
+public:
+  /// What one cell holds (AtomicCellType), or the array of them
+  /// (AtomicArrayType): the type the `atomic` was written over.
   Type *getInnerType() const { return InnerType; }
 
   static bool classof(const ASTNode *N) {
-    return N->getKind() == NK_AtomicType;
+    return N->getKind() >= NK_AtomicCellType &&
+           N->getKind() <= NK_AtomicArrayType;
+  }
+};
+
+/// `atomic T` over a number (`atomic int`, `atomic bool`, `atomic char`,
+/// `atomic float`): one cell, read as the number it holds wherever a number
+/// is wanted and taken as a handle where a cell is.  Canonical per number
+/// type (ASTContext::getAtomicCellType).
+class AtomicCellType : public AtomicType {
+public:
+  AtomicCellType(SourceLocation loc, Type *inner)
+      : AtomicType(NK_AtomicCellType, loc, inner) {}
+
+  static bool classof(const ASTNode *N) {
+    return N->getKind() == NK_AtomicCellType;
+  }
+};
+
+/// `atomic T[n]`: one cell of `n` atomic elements, a runtime object of its
+/// own (PaykanAtomicArray).  It is used by element -- `a[i]` is an atomic
+/// load, `a[i] = v` a store -- and never read whole, so a place of this
+/// type is **always** its handle, whatever is wanted of it.  That is why it
+/// needs no state on the side to say so.  Canonical per array type
+/// (ASTContext::getAtomicArrayType).
+class AtomicArrayType : public AtomicType {
+public:
+  AtomicArrayType(SourceLocation loc, FixedArrayType *inner)
+      : AtomicType(NK_AtomicArrayType, loc, inner) {}
+
+  /// The array of cells itself, which carries the element type and the
+  /// length.
+  FixedArrayType *getArrayType() const {
+    return cast<FixedArrayType>(getInnerType());
+  }
+  /// The number each element holds.
+  Type *getElementType() const { return getArrayType()->getElementType(); }
+  int64_t getLength() const { return getArrayType()->getLength(); }
+
+  static bool classof(const ASTNode *N) {
+    return N->getKind() == NK_AtomicArrayType;
   }
 };
 

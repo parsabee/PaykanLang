@@ -429,7 +429,7 @@ fn count() -> int {
 import lib::gen;
 import mid;
 fn main() -> int {
-  b: mutable = mid::make(30);
+  b = mid::make(30);
   b.set(b.get() + gen::Box<int>(4).get());
   pair: gen::Box<int>[2] = [move b, mid::make(0)];
   return pair[0].get() + mid::count() + gen::sum(pair, 1);

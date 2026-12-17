@@ -399,7 +399,7 @@ TEST(Concurrency, BorrowsAcrossAnAwait) {
       return await h.p.sum() + await h.nm.size();
     }
     fn main() -> int {
-      h: mutable = Holder(Pair(1, 2), Named("ab", 3), "lbl");
+      h = Holder(Pair(1, 2), Named("ab", 3), "lbl");
       let w = await h.work();
       p = Pair(3, 4);
       let g = await p.grow();
@@ -907,7 +907,7 @@ TEST(Concurrency, AFieldStoreFreezesOrMakesACell) {
       return n;
     }
     fn main() -> int {
-      let b: mutable = Bank();
+      let b = Bank();
       let r0 = read(b.catalog);
       let r1 = read(b.catalog);
       let w0 = work(b.account, 500);
@@ -1148,7 +1148,7 @@ TEST(Concurrency, CompareExchangeWritesTheValueFound) {
       t: atomic bool = True;
       be = False;
       let bno = t.compareExchange(be, False);
-      m: mutable B = B(0);
+      m: B = B(0);
       let fieldNo = n.compareExchange(m.e, 1);
       io::println(Str(no) + " " + Str(e) + " " + Str(ok) + " " + Str(n) + " "
           + Str(fno) + " " + Str(fe) + " " + Str(cno) + " " + Str(ce) + " "
@@ -1251,11 +1251,11 @@ TEST(Concurrency, AnOperationHoldsItsCellWhileLaterOperandsRun) {
     fn rep(o: inout C) -> int { o = C(2); return 0; }
     fn mk() -> atomic int[3] { return [7, 8, 9]; }
     fn main() -> int {
-      o: mutable C = C(1);
+      o: C = C(1);
       let x = o.n.exchange(rep(o));
-      p: mutable C = C(3);
+      p: C = C(3);
       let y = p.a[rep(p)];
-      q: mutable C = C(5);
+      q: C = C(5);
       q.a[0] = rep(q);
       io::println(Str(x) + " " + Str(y) + " " + Str(mk()[1]));
       return 0;
@@ -1386,7 +1386,7 @@ TEST(Concurrency, AHandleInAHeldReadIsRetainedOnce) {
   auto r = compileAndRun(R"(class C { n: atomic int; }
     fn f(c: atomic int, o: inout C) -> int { return 1; }
     fn main() -> int {
-      o: mutable C = C(1);
+      o: C = C(1);
       f(o.n, o);
       p = C(1);
       h: atomic int = (move p).n;

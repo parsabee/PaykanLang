@@ -162,7 +162,7 @@ impl Counter {
     }
     return self.n;
   }
-  static fn twice(c: mutable Counter) -> int { return c.run(2); }
+  static fn twice(c: Counter) -> int { return c.run(2); }
 }
 class ByTwo extn Counter {
   fn step() -> int { return 2; }
@@ -171,8 +171,8 @@ class ByTen extn Counter {
   fn step() -> int { return 10; }
 }
 fn main() -> int {
-  a: mutable Counter = ByTwo();
-  b: mutable Counter = ByTen();
+  a: Counter = ByTwo();
+  b: Counter = ByTen();
   io::println(Str(a.run(3)) + " " + Str(Counter::twice(move b)));
   return 0;
 }
@@ -241,11 +241,10 @@ impl Widget {
 fn main() -> int { p: shared mutable = Panel(None); w = Widget(p); return 0; }
 )");
   EXPECT_FALSE(weak.CompileOk);
-  EXPECT_NE(
-      weak.StdErr.find("cannot store 'self' (a 'mutable Widget') in field "
-                       "'kid', a 'weak Widget?': a 'weak' reference "
-                       "names a 'shared' object"),
-      std::string::npos)
+  EXPECT_NE(weak.StdErr.find("cannot store 'self' (a 'Widget') in field "
+                             "'kid', a 'weak Widget?': a 'weak' reference "
+                             "names a 'shared' object"),
+            std::string::npos)
       << weak.StdErr;
   auto r = compileAndRun(R"(
 class Panel { kid: Widget?; }
@@ -257,7 +256,7 @@ impl Widget {
 fn main() -> int { p: shared mutable = Panel(None); w = Widget(p); return 0; }
 )");
   EXPECT_FALSE(r.CompileOk);
-  EXPECT_NE(r.StdErr.find("cannot copy 'self' (a unique 'mutable Widget'); a "
+  EXPECT_NE(r.StdErr.find("cannot copy 'self' (a unique 'Widget'); a "
                           "method borrows its receiver (a 'shared fn' hands "
                           "on a shared one)"),
             std::string::npos)
@@ -316,7 +315,7 @@ impl Shape {
 fn main() -> int { return 0; }
 )");
   EXPECT_FALSE(r.CompileOk);
-  EXPECT_NE(r.StdErr.find("cannot copy 'self' (a unique 'mutable Shape'); a "
+  EXPECT_NE(r.StdErr.find("cannot copy 'self' (a unique 'Shape'); a "
                           "method borrows its receiver (a 'shared fn' hands "
                           "on a shared one)"),
             std::string::npos)
@@ -342,13 +341,13 @@ fn describe(o: view Obj) -> Str {
   }
 }
 fn main() -> int {
-  scene: mutable = Scene(Rect("r", 1.0, 2.0), None);
+  scene = Scene(Rect("r", 1.0, 2.0), None);
   scene.extra = Square("s", 3.0);
   match scene.extra {
     e: Shape { io::println(e.report()); }
     None { io::println("none"); }
   }
-  box: mutable = Box<Shape>(mem::replace<Shape>(scene.main, Square("m", 1.0)));
+  box = Box<Shape>(mem::replace<Shape>(scene.main, Square("m", 1.0)));
   pair: (Shape, int) = (mem::replace<Shape>(box.item, Square("i", 1.0)), 2);
   o: Obj = Square("t", 1.0);
   io::println(describe(pair.0) + ", " + describe(o) + ", " + describe(box));

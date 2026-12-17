@@ -296,7 +296,7 @@ TEST(FunctionType, EqualWhenTheCodeAndTheClosureAre) {
       f = fn(x: int) -> int { return x + 1; };
       g = f;                           // the same closure
       h = fn(x: int) -> int { return x + 1; };
-      b: mutable = Box(f);
+      b = Box(f);
       b.set(h);
       k = b.get() == h;                // a view of a function value: compared, not stored
       fs: ((int) -> int)[2] = [f, h];
@@ -348,7 +348,7 @@ TEST(FunctionType, FunctionValuesAreValues) {
       q = p;
       io::println(Str(k(3)) + " " + Str(q.f(3)) + " " + Str(p.g == None) + " " +
               Str(q.f == p.f));
-      h: mutable = Holder(None);
+      h = Holder(None);
       e = h.cb == None;
       h.cb = adder(10);
       io::println(Str(e) + " " + Str(h.cb != None));
@@ -384,18 +384,17 @@ TEST(FunctionType, FunctionValuesAreValues) {
   auto e = compileAndRun(R"(
     fn square(x: int) -> int { return x * x; }
     class Runner { run: (int) -> int; }
-    fn clear(x: mutable Runner) -> int { x.run = square; return 2; }
+    fn clear(x: Runner) -> int { x.run = square; return 2; }
     fn main() -> int {
-      run: mutable = Runner(square);
+      run = Runner(square);
       return run.run(clear(run));
     }
   )");
   EXPECT_FALSE(e.CompileOk);
-  EXPECT_NE(
-      e.StdErr.find("cannot copy 'run' (a unique 'mutable Runner'); write "
-                    "'move run' to transfer it, or declare it 'shared "
-                    "mutable Runner'"),
-      std::string::npos)
+  EXPECT_NE(e.StdErr.find("cannot copy 'run' (a unique 'Runner'); write "
+                          "'move run' to transfer it, or declare it 'shared "
+                          "Runner'"),
+            std::string::npos)
       << e.StdErr;
 }
 
@@ -430,7 +429,7 @@ fn plus(a: int, b: int) -> int { return a + b; }
 fn main() -> int {
   sq = ops::square;                    // an imported function as a value
   t = ops::twice(ops::square);         // a closure made in the other module
-  b: mutable = ops::Button("b", fn(l: Str) -> Str { return l + "!"; });
+  b = ops::Button("b", fn(l: Str) -> Str { return l + "!"; });
   c = ops::makeCounter(41);
   o = ops::Op("plus", plus);
   k: (int) -> int = ops::twice(fn(x: int) -> int { return x + 1; });

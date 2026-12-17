@@ -45,19 +45,18 @@ object to `q`, and `p` cannot be read again, while `q = p` is an error
 ([Ownership transfers](#ownership-transfers)). Two names refer to the **same** object only
 when its reference is `shared` (or `shared mutable`, to change it): then assigning one variable
 to another makes both names refer to it, and a change through one is visible through the
-other. A reference is **immutable unless it is written `mutable`**: through a plain `Point` the
-object's fields are read and its `view fn`s called, and nothing is assigned; a `mutable Point`
-is the reference that changes it. A `mutable` reference is handed on as a plain one freely, and
-a plain one becomes `mutable` only by `move` ([Objects are
-references](05-classes.md#objects-are-references); [Concurrency](19-concurrency.md) has the
-qualifiers in full).
+other. **A reference with one owner is written through**: through a plain `Point` the object's
+fields are assigned and its methods called, since no other name of the object sees the
+write. A `shared` reference is read only, and `shared mutable` buys back the writes
+([Objects are references](05-classes.md#objects-are-references);
+[Concurrency](19-concurrency.md) has the qualifiers in full).
 
 ```pkn
 a: int = 1;
 b: int = a;      // independent copy
 b = 2;           // a is still 1
 
-p: mutable Point = Point(1, 2);
+p: Point = Point(1, 2);
 q = move p;      // the same object, now q's: p is gone
 
 s: shared mutable Point = Point(1, 2);
@@ -413,7 +412,7 @@ impl Node {
 }
 
 fn main() -> int {
-  let a: mutable = Node("a", None, None);
+  let a = Node("a", None, None);
   let b: shared = Node("b", None, None);
   let c: shared mutable = Node("c", None, None);
   c.tail = a;
@@ -427,8 +426,8 @@ fn main() -> int {
 Error:
 
 ```
-cannot store 'self' (a 'mutable Node') in field 'tail', a 'weak mutable Node?': a 'weak mutable' reference names a 'shared mutable' object; a 'shared fn' has a 'shared mutable' 'self'
-cannot store 'a' (a 'mutable Node') in field 'tail', a 'weak mutable Node?': a 'weak mutable' reference names a 'shared mutable' object; declare 'a' 'shared mutable Node'
+cannot store 'self' (a 'Node') in field 'tail', a 'weak mutable Node?': a 'weak mutable' reference names a 'shared mutable' object; a 'shared fn' has a 'shared mutable' 'self'
+cannot store 'a' (a 'Node') in field 'tail', a 'weak mutable Node?': a 'weak mutable' reference names a 'shared mutable' object; declare 'a' 'shared mutable Node'
 cannot store 'b' (a 'shared Node') in field 'tail', a 'weak mutable Node?': a 'weak mutable' reference names a 'shared mutable' object
 cannot store 'c' (a 'shared mutable Node') in variable 'w', a 'weak Node?': a 'weak' reference names a 'shared' object
 cannot pass 'b' (a 'shared Node') to parameter 'tail' of 'Node', a 'weak mutable' field's: a 'weak mutable' reference names a 'shared mutable' object
@@ -503,7 +502,7 @@ another does.
   counts it; one with no captures is just a function's address), and a struct, a tuple, a
   fixed-size array, an optional or an enum made only of those
   ([Copyable](06-traits.md#copyable)).
-- **Move-only** values are a unique reference (`T` or `mutable T`, a class's reference without
+- **Move-only** values are a unique reference (a `T`, a class's reference without
   `shared`), a `Str`, a container (`collections::List<T>`, `memory::Buffer<T>`, of numbers
   too), a task handle, and every struct, tuple, array, optional or enum holding one.
 
@@ -656,8 +655,8 @@ as mem;`):
 - `mem::take(slot)`, for a `T?` slot, returns what it holds and leaves `None`;
 - `mem::swap(a, b)` exchanges the values of two places.
 
-Each takes its places as `inout` parameters, so a field is one of a `mutable` object, and a
-variable is one that is not `let` (a `mutable` one when it holds an object or a string). An array
+Each takes its places as `inout` parameters, so a field is one of an object its owner
+writes through, or of a `shared mutable` one, and a variable is one that is not `let`. An array
 element cannot be passed to an `inout` parameter yet, so these do not reach one: an element
 of a fixed-size array is assigned, and copied out with `clone()`.
 
@@ -675,11 +674,11 @@ class Holder {
 }
 
 fn main() -> int {
-  let h: mutable = Holder(Node("first"), Node("spare"));
+  let h = Holder(Node("first"), Node("spare"));
   let old = mem::replace(h.node, Node("second"));   // h keeps a node: the new one
   let spare = mem::take(h.spare);                   // h.spare is None now
-  a: mutable = "left";
-  b: mutable = "right";
+  a = "left";
+  b = "right";
   mem::swap(a, b);
   io::println(old.name + " " + h.node.name + " " + Str(h.spare == None) + " " + a + " " + b);
   match spare {
@@ -941,7 +940,7 @@ fn main() -> int {
   let a: shared Node = Node("a");
   let w = Watcher(a);
   show(a);                    // lent: main reads a again below
-  h: mutable = Holder(None);
+  h = Holder(None);
   keep(h, a);                 // lent too: the field takes its own
   h.n = None;
   io::println("after the field let go: " + state(w));
@@ -976,10 +975,10 @@ objects. `--stats` counts the arguments lent and the parameters
 `Str` is a heap, reference-counted class. String literals and the results of `+` concatenation
 are reference-counted objects like any other, and a `Str` is move-only as every unique object
 is: it is handed on by `move`, copied by `s.clone()` (a new string) or shared as a `shared
-Str`. A string is an object, so it is written through
-a `mutable Str` only: `concat` appends to it in place (`let s = "a"; s.concat("b");` is `'s' is
-immutable (a 'Str'; write 'mutable Str' to change it); 'concat' is not a 'view fn'`), where
-`s + "b"` reads `s` and makes a new string.
+Str`. A string is an object, so its owner writes
+through it: `concat` appends to it in place, where `s + "b"` reads `s` and makes a new
+string. A `shared Str` is read only (`'s' is immutable (a 'shared Str'; write 'shared
+mutable Str' to change it); 'concat' is not a 'view fn'`).
 
 An array `T[n]` is a value, not an object: it has no box and no count of its own, and lives
 where its variable or field does, inline in the stack frame or in the object. How it treats its
@@ -1085,7 +1084,7 @@ shared safely across threads — is part of the language's stated direction towa
 concurrency and heterogeneous execution, and is on the roadmap rather than in this release.
 Do not assume that sharing a reference-counted object across threads is safe today.
 The concurrency prototype's checks keep each counted reference on one thread at a time: a
-plain or `mutable` reference crosses by `move`; an object every thread reads is frozen first, as
+unique reference crosses by `move`; an object every thread reads is frozen first, as
 an `atomic T`, and one several threads write is a `mutex T`, written under its
 lock; an `atomic` cell and a frozen object are not counted. [Concurrency](19-concurrency.md)
 describes which references may cross a thread.
@@ -1101,9 +1100,10 @@ describes which references may cross a thread.
   parameters; several names hold one object only when its reference is `shared`, so a change
   through one name is seen through another only then.
 - A reference keeps its object alive for exactly as long as it is reachable.
-- A reference changes its object only when it is written `mutable`: through a plain `T` the
-  object is read, its `view fn`s are called and it is never passed to an `inout` parameter,
-  so an object no `mutable` reference names is not changed
+- A reference with one owner writes through: through a plain `T` the object's fields are
+  assigned, its methods called and it is passed to an `inout` parameter, and no other name
+  of the object sees any of it.  A `shared` reference reads the object, and `shared
+  mutable` writes through it, so a change several names see is written as one
   ([Objects are references](05-classes.md#objects-are-references)).
 - `destroy` runs automatically and releases everything an object owns, transitively.
 - A `weak` reference never keeps an object alive and never dangles: it reads as `None` once

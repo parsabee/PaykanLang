@@ -770,7 +770,7 @@ TEST(Interchange, ErrorResultsRoundTrip) {
     std::ofstream(path)
         << "class NotFound;\n"
            "fn f(a: int? ! A, b: (int ! A)?, c: (int ! A) ! B, "
-           "d: (int) -> int ! A, e: ((int) -> int) ! A, g: mutable C ! A, "
+           "d: (int) -> int ! A, e: ((int) -> int) ! A, g: shared C ! A, "
            "h: (int ! A, Str)) -> ! NotFound | io::Denied | Wrap<int> {\n"
            "  x = try a.m() + 1;\n"
            "  y = try await t;\n"
@@ -788,7 +788,7 @@ TEST(Interchange, ErrorResultsRoundTrip) {
        {"(fallible-type", "(raise", "(try", "(wildcard-arm @8:26-8:43 \"e\""})
     EXPECT_NE(text.find(tag), std::string::npos) << tag << "\n" << text;
   // `! E`'s success is `void`; a nested result's is a result.
-  EXPECT_NE(text.find("(fallible-type @2:136-2:171\n"
+  EXPECT_NE(text.find("(fallible-type @2:135-2:170\n"
                       "        (named-type \"void\")"),
             std::string::npos)
       << text;
@@ -835,10 +835,10 @@ TEST(Interchange, ErrorResultChecks) {
            Case{"(fallible-type (qualified-type \"shared\") (named-type "
                 "\"A\"))",
                 "a result's success type is a type, not a qualifier alone"},
-           Case{"(qualified-type \"mutable\" (fallible-type (named-type "
+           Case{"(qualified-type \"mutex\" (fallible-type (named-type "
                 "\"C\") (named-type \"A\")))",
                 "a qualifier covers a result's success type, not the result: "
-                "\"mutable\" qualifies a fallible type"},
+                "\"mutex\" qualifies a fallible type"},
            Case{"(atomic-type (fallible-type (named-type \"int\") "
                 "(named-type \"A\")))",
                 "'atomic' covers a result's success type, not the result"},

@@ -872,16 +872,16 @@ fn main() -> int {
   f: float ! Miss = 1.5;
   match f { x: inout float { x = x * 2.0; } ! e: Miss { } }
   match f { x: float { io::println(Str(x)); } ! e: Miss { } }
-  s: mutable Str ! Miss = "hi";
+  s: Str ! Miss = "hi";
   match s { x: inout Str { x = x + " there"; } ! e: Miss { } }
   match s { x: Str { io::println(x); } ! e: Miss { } }
-  k: mutable K ! Miss = K(1);
+  k: K ! Miss = K(1);
   match k { x: inout K { x = K(x.v + 9); } ! e: Miss { } }
   match k { x: K { io::println("K " + Str(x.v)); } ! e: Miss { } }
   o: int? ! Miss = 3;
   match o { x: inout int? { x = None; } ! e: Miss { } }
   match o { x: int? { io::println(Str(x)); } ! e: Miss { } }
-  ok: mutable K? ! Miss = None;
+  ok: K? ! Miss = None;
   match ok { x: inout K? { x = K(4); } ! e: Miss { } }
   match ok { x: K? { match x { y: K { io::println("K? " + Str(y.v)); } None { } } } ! e: Miss { } }
   su: Suit ! Miss = Suit::Hearts;
@@ -990,7 +990,7 @@ fn show(r: view (int ! Miss)) {
 fn bump(r: inout (int ! Miss)) {
   match r { n: inout int { n = n * 2; } ! e: inout Miss { e = Miss(e.n * 2); } }
 }
-fn edit(h: mutable Holder) -> Holder {
+fn edit(h: Holder) -> Holder {
   match h.r { k: inout K? { k = K(3); } ! e: Miss { } }
   match h.arr[0] { n: inout int { n = 10; } ! e: Miss { } }
   return h;
@@ -1002,7 +1002,7 @@ fn main() -> int {
   q = miss(4);
   bump(q);
   show(q);
-  h: mutable Holder = Holder();
+  h: Holder = Holder();
   h = edit(move h);
   match h.r { k: K? { match k { x: K { io::println("K " + Str(x.v)); } None { } } } ! e: Miss { } }
   show(h.arr[0]);
@@ -1136,7 +1136,7 @@ fn reraise(r: inout (int ! Miss)) -> ! Miss {
 }
 fn missI(n: int) -> int ! Miss { raise Miss(n); }
 fn main() -> int {
-  s: mutable Str ! Miss = "s";
+  s: Str ! Miss = "s";
   match viaRaise(s, True) { void { } ! b: B { io::println("raised"); } }
   show(s);
   match viaRaise(s, False) { void { } ! b: B { } }
@@ -1510,7 +1510,7 @@ fn main() -> int {
   let b = Counter(10);
   match b.get(False) { n: int { io::println(Str(n)); } ! e: A { } }
   match b.get(True) { n: int { } ! e: A { io::println("get A"); } }
-  let m: mutable = Counter(1);
+  let m = Counter(1);
   match m.set(True) { void { } ! e: A { io::println("set A " + Str(m.n)); } }
   match Counter::make(False) { x: Counter { io::println("made " + Str(x.n)); } ! e: A { } }
   let p = Pt(4);
@@ -1957,7 +1957,7 @@ fn main() -> int {
   h.r = 7;
   h.o = True;
   match h.r { v: int { io::println(v); } _ { } }
-  k: mutable = K("a");
+  k = K("a");
   k.r = "b" + Str(1);
   match k.r { s: Str { io::println(s); } _ { } }
   arr = [fa(), fa()];
@@ -2216,7 +2216,7 @@ fn eqi(a: inout (K ! Ce), b: K ! Ce) -> bool { return a != b; }
 fn tf(x: bool) -> Str { if x { return "T"; } return "F"; }
 fn main() -> int {
   // Forms that differ compare: a 'mutable', a 'shared' and a plain result.
-  m: mutable K ! Ce = K(1);
+  m: K ! Ce = K(1);
   k = ks(1);
   sh: shared K ! Ce = K(1);
   let l = ks(-1);
@@ -2335,13 +2335,13 @@ fn main() -> int {
       ! B { io::println("b"); }
     }
   }
-  r: mutable N ! N = N(5);
+  r: N ! N = N(5);
   match r {
     v: inout N { v = N(v.n + 1); }
     ! e: inout N { e = N(e.n + 100); }
   }
   show(r);
-  q: mutable N ! N = N(0);
+  q: N ! N = N(0);
   match make(1) {
     v: N { q = move v; }
     e: _ { match move e { n: N { q = N(n.n); } _ { } } }
@@ -2374,7 +2374,7 @@ impl N {
 impl Raisable for N;
 fn fail() -> N ! N { raise N(1); }
 fn main() -> int {
-  r: mutable N ! N = fail();
+  r: N ! N = fail();
   match r {
     v: inout N { v = N(v.n + 1); }
     ! e: inout N { e = N(e.n + 100); }
@@ -3266,7 +3266,7 @@ fn main() -> int {
   show(retM(7));
   show(retLocal(8));
   io::print(Str(read(retA(9))) + " ");
-  let h: mutable H = H(make(10));
+  let h: H = H(make(10));
   io::print(Str(bump(h.f)) + " ");
   h.f = make(11);
   io::print(Str(bump(h.f)) + " ");
@@ -3409,7 +3409,7 @@ fn main() -> int {
   k = 0;
   let t = (r(s), 2);
   a, k = move t;
-  b: mutable Node ! D = make(0);
+  b: Node ! D = make(0);
   let u = (make(3), 4);
   b, k = move u;
   match b { n: inout Node { n.id += 10; } ! e: D { } }

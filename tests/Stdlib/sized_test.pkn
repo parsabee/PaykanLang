@@ -78,7 +78,7 @@ fn main() -> int {
   io::println(Str(bigs.pop()) + " " + Str(bigs.pop()));
 
   // A LinkedList<i32> and a Stack<u8>.
-  ints: mutable = collections::LinkedList<i32>();
+  ints = collections::LinkedList<i32>();
   ints.pushBack(-2147483648);
   ints.pushFront(2147483647);
   io::println(Str(ints.front()) + " " + Str(ints.back()) + " "

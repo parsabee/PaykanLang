@@ -135,7 +135,7 @@ fn defineConstants(env: shared mutable hashmap::HashMap) {
 // Evaluate one statement line (an assignment or a bare expression) and print.
 fn evalStatement(src: Str, env: shared mutable hashmap::HashMap,
                  history: inout Ring<(Str, float)>, quiet: bool) {
-  let p: mutable = parser::Parser(src.clone(), env);
+  let p = parser::Parser(src.clone(), env);
   target, value = p.parseStatement();
 
   match p.error {
@@ -391,7 +391,7 @@ fn main(args: view Str[]) -> int {
 
   let env: shared mutable = hashmap::HashMap();
   defineConstants(env);
-  history: mutable = Ring(("", 0.0));
+  history = Ring(("", 0.0));
   if runDemo { demo(env, history); }
 
   // Batch mode: walk the arguments again and evaluate every expression, in

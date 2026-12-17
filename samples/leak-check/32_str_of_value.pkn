@@ -107,7 +107,7 @@ fn main() -> int {
       + " " + Str(absent));
 
   // Of a call, a field, a list's element and a generic value.
-  let bx: mutable = Box(make(9), "x");
+  let bx = Box(make(9), "x");
   xs = collections::List<Node>();
   xs.push(make(10));
   io::println(Str(make(8)) + " " + Str(bx.node) + " " + Str(xs.at(0)) + " "
@@ -126,7 +126,7 @@ fn main() -> int {
   let first = Str(h.c);
   arm(h, 2);
   io::println(first + " " + h.c.toString());
-  let a: mutable = A(B(C("one" + Str(1), fn() {})));
+  let a = A(B(C("one" + Str(1), fn() {})));
   armB(a.b, 3);
   let third = Str(a.b.c);
   armB(a.b, 4);

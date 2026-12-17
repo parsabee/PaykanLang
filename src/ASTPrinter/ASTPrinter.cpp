@@ -575,8 +575,15 @@ void ASTPrinter::visitSliceType(SliceType *node) {
   visit(node->getElementType());
 }
 
-void ASTPrinter::visitAtomicType(AtomicType *node) {
-  header("AtomicType", node);
+void ASTPrinter::visitAtomicCellType(AtomicCellType *node) {
+  header("AtomicCellType", node);
+  OS << "\n";
+  ChildScope cs(*this, true);
+  visit(node->getInnerType());
+}
+
+void ASTPrinter::visitAtomicArrayType(AtomicArrayType *node) {
+  header("AtomicArrayType", node);
   OS << "\n";
   ChildScope cs(*this, true);
   visit(node->getInnerType());

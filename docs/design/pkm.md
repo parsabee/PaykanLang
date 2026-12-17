@@ -359,14 +359,14 @@ instantiation keeps the template's name with canonical arguments
 
 A qualifier (docs/language/19-concurrency.md) is part of the type of a
 parameter, a field or a result, and a string-typed record spells it before
-the type's name, as a declaration writes it: `mutable Cell`, `shared mutable
+the type's name, as a declaration writes it: `mutex Cell`, `shared mutable
 Node?`, `atomic Config` (the bare form spells none).  An importer
 reads it back as the declaration's qualifier (`Sema::injectModule`), so a
-call of `fn make() -> mutable Cell` writes through its result there as in the
-module.  A part of a type takes a qualifier too (#368), which the string
+call of `fn make() -> shared mutable Node` writes through its result there as
+in the module.  A part of a type takes a qualifier too (#368), which the string
 spells before the part as `ast::typeName` does: a tuple's element `(int,
 shared Node)`, a type argument `List<shared mutable Node>`, a function type's
-parameter and result `(shared Node) -> mutable Node`, and an array's
+parameter and result `(shared Node) -> shared mutable Node`, and an array's
 elements, whose `shared` or `shared mutable` is written before the type
 (`shared Node[4]`, four shared references), as the source grammar reads
 it.  A declaration's qualifier that a template's type argument gave a
@@ -388,7 +388,7 @@ after it is the optional handle a template's `T?` makes of a cell, `atomic
 int?`, the only suffix a cell takes (Sema has no array and no slice of
 handles); the optional handle takes the suffixes of any type, `atomic
 int?[2]` for a template's `T?[2]`.  A qualifier before a cell is the one a
-template writes on its type argument, `mutable atomic int` for a `mutable
+template writes on its type argument, `shared atomic int` for a `shared
 T`, `atomic atomic int[2]` for an `atomic T`, and with the
 `@` of a type argument's own, `@shared atomic int[2]`.  `atomic` reads as
 the cell when the name directly after it is a number type, `bool`, `char`

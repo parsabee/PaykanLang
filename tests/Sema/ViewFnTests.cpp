@@ -74,7 +74,7 @@ class Counter {
   view fn i() { t: inout = self.n; }
   view fn child() -> Child { return self.c; }
   view fn ok() -> int {
-    o: mutable = Child();
+    o = Child();
     o.tick();
     return self.n + self.xs.len() + self.c.k;
   }
@@ -163,8 +163,8 @@ impl Counter {
   fn __init__() { self.n = 0; }
 }
 fn main() -> int {
-  let c: mutable Counter = Counter();
-  let s: mutable Str = "abc";
+  let c: Counter = Counter();
+  let s: Str = "abc";
   let xs = [1, 2];
   c.tick();
   s.concat("d");
@@ -239,8 +239,8 @@ impl Square {
 class Box<T is Copyable> { v: T; n: int; fn get() -> T { return self.v; } fn count() -> int { return self.n; } }
 impl Box<T> { fn __init__(v: T) { self.v = move v; self.n = 1; } }
 fn main() -> int {
-  b: mutable = Box<int>(1);
-  c: mutable = Box<bool>(True);
+  b = Box<int>(1);
+  c = Box<bool>(True);
   return Shape().twice() + b.get() + (if c.get() then 1 else 0) + b.count() + c.count();
 }
 fn twiceOf(n: int) -> int { return 2 * n; }
@@ -280,8 +280,8 @@ impl C {
 class Box<T> { v: T; }
 impl Box<T> { fn size<U>(u: view U) -> int { return 1; } }
 fn main() -> int {
-  x: mutable = C(1);
-  b: mutable = Box<int>(1);
+  x = C(1);
+  b = Box<int>(1);
   return x.a() + b.size(2) - 2;
 }
 )");
@@ -317,14 +317,14 @@ TEST(ViewFn, AGenericMethodIsWarnedAboutForEveryInstance) {
       "impl Cell<T> { fn __init__(v: T) { self.v = move v; } }\n"
       "struct Pt { x: int; }\n";
   const std::string warning = "never changes 'self': make it a 'view fn'";
-  auto both = semaCheck(
-      boxes + "fn main() -> int {\n"
-              "  a = Box<int>(1, 2); b = Box<Pt>(Pt(5), 3);\n"
-              "  c: mutable = Cell<int>(4); d: mutable = Cell<Pt>(Pt(6));\n"
-              "  io::println(Str(a.get() + a.count() + b.count() + "
-              "c.get() + b.get().x + d.get().x));\n"
-              "  return 0;\n"
-              "}\n");
+  auto both =
+      semaCheck(boxes + "fn main() -> int {\n"
+                        "  a = Box<int>(1, 2); b = Box<Pt>(Pt(5), 3);\n"
+                        "  c = Cell<int>(4); d = Cell<Pt>(Pt(6));\n"
+                        "  io::println(Str(a.get() + a.count() + b.count() + "
+                        "c.get() + b.get().x + d.get().x));\n"
+                        "  return 0;\n"
+                        "}\n");
   EXPECT_TRUE(both.Ok) << both.Diagnostics;
   EXPECT_EQ(both.Diagnostics.find("'get' " + warning), std::string::npos)
       << both.Diagnostics;
@@ -334,11 +334,10 @@ TEST(ViewFn, AGenericMethodIsWarnedAboutForEveryInstance) {
   EXPECT_EQ(both.Diagnostics.find("'count' never"),
             both.Diagnostics.rfind("'count' never"))
       << both.Diagnostics;
-  auto ints =
-      semaCheck(boxes + "fn main() -> int {\n"
-                        "  a = Box<int>(1, 2); c: mutable = Cell<int>(4);\n"
-                        "  return a.get() + c.get() + a.first();\n"
-                        "}\n");
+  auto ints = semaCheck(boxes + "fn main() -> int {\n"
+                                "  a = Box<int>(1, 2); c = Cell<int>(4);\n"
+                                "  return a.get() + c.get() + a.first();\n"
+                                "}\n");
   EXPECT_TRUE(ints.Ok) << ints.Diagnostics;
   for (const char *quiet : {"'get' ", "'first' "})
     EXPECT_EQ(ints.Diagnostics.find(quiet + warning), std::string::npos)
@@ -440,10 +439,10 @@ impl Late {
   fn mid() -> int { return self.n; }
 }
 fn main() -> int {
-  b: mutable = Bag<Str>("s", 1);
-  c: mutable = Bag<int>(2, 3);
-  e: mutable = Early(4);
-  l: mutable = Late(5);
+  b = Bag<Str>("s", 1);
+  c = Bag<int>(2, 3);
+  e = Early(4);
+  l = Late(5);
   return b.size(1) + c.size("x") + e.zeta() + e.alpha() + l.mid();
 }
 )");
@@ -490,9 +489,9 @@ impl Pair<T is Hashable> {
 }
 struct Pt { x: int; }
 fn main() -> int {
-  s: mutable = Two<Str>("s", 2);
-  f: mutable = Two<float>(1.5, 1);
-  g: mutable = Two<Pt>(Pt(1), 5);
+  s = Two<Str>("s", 2);
+  f = Two<float>(1.5, 1);
+  g = Two<Pt>(Pt(1), 5);
   p = Pair<Str>("p", 3);
   q = Pair<float>(2.5, 4);
   return s.which() + f.which() + g.which() + s.tick() + f.tick() + s.size(1) +
@@ -574,15 +573,15 @@ class Root { n: int; fn name() -> int { return self.n; } }
 class Leaf<T> extn Root { v: T; }
 impl Named for Leaf<T>;
 fn main() -> int {
-  c: mutable = C(1);
+  c = C(1);
   s = S(2);
-  k: mutable = Kid(3);
-  b: mutable = Base(4);
-  f: mutable = Two<float>(1.5, 5);
-  t: mutable = Two<Str>("t", 6);
+  k = Kid(3);
+  b = Base(4);
+  f = Two<float>(1.5, 5);
+  t = Two<Str>("t", 6);
   p = Pair<float>(2.5, 7);
   q = Pair<Str>("q", 8);
-  r: mutable = Root(9);
+  r = Root(9);
   return c.name() + s.name() + s.conv() + s.extra() + s.plain() + k.name() +
          b.other() + f.name() + f.label() + t.name() + t.label() + p.name() +
          q.name() + r.name();
@@ -622,7 +621,7 @@ TEST(ViewFn, AcrossModules) {
 class Q extn base::P { fn get() -> int { return 1; } }
 impl Q { fn __init__() { __super__(); } }
 fn main() -> int {
-  let p: mutable base::P = base::P();
+  let p: base::P = base::P();
   p.set(2);
   return p.get();
 })"));
@@ -658,7 +657,7 @@ fn main() -> int {
   let c: shared mutable = Counter(1);
   c.add(2).twice();
   let t = Counter(10).add(5);
-  b: mutable = Board(None);
+  b = Board(None);
   c.post(b);
   let f = c.later();
   let k: shared = Counter(3);
@@ -680,7 +679,7 @@ TEST(ViewFn, ASharedFnTakesASharedReceiver) {
   fn keepIt() -> () -> int { return fn() -> int => self.n; }
 }
 fn main() -> int {
-  let u: mutable = Counter(1);
+  let u = Counter(1);
   u.add();
   let m: shared mutable = Counter(2);
   m.same();
@@ -689,7 +688,7 @@ fn main() -> int {
   EXPECT_FALSE(calls.Ok);
   expectAll(
       calls,
-      {":5:27: error: cannot copy 'self' (a unique 'mutable Counter'); a "
+      {":5:27: error: cannot copy 'self' (a unique 'Counter'); a "
        "method borrows its receiver (a 'shared fn' hands on a shared "
        "one)",
        ":6:16: error: 'add' is a 'shared fn', which takes its receiver "
@@ -701,7 +700,7 @@ fn main() -> int {
        ":8:52: error: cannot capture 'self': a method borrows its "
        "receiver",
        ":12:3: error: 'add' is a 'shared fn', which takes its receiver "
-       "as a 'shared mutable Counter'; 'u' is a 'mutable Counter': declare it "
+       "as a 'shared mutable Counter'; 'u' is a 'Counter': declare it "
        "'shared mutable Counter'",
        ":14:3: error: 'same' is a 'shared view fn', which takes its "
        "receiver as a 'shared Counter'; 'm' is a 'shared mutable Counter': "
@@ -752,14 +751,14 @@ class Slow extn counter::Counter { fn add(by: int) -> shared mutable counter::Co
 fn main() -> int {
   let c: shared mutable = counter::Counter(1);
   c.add(2).add(3);
-  let u: mutable = counter::Counter(1);
+  let u = counter::Counter(1);
   u.add(1);
   return c.value();
 })"));
   EXPECT_FALSE(r.Ok);
   expectAll(r, {":2:36: error: override of 'add' must be a 'shared fn'",
                 ":7:3: error: 'add' is a 'shared fn', which takes its receiver "
-                "as a 'shared mutable Counter'; 'u' is a 'mutable Counter'"});
+                "as a 'shared mutable Counter'; 'u' is a 'Counter'"});
   EXPECT_EQ(r.ErrorCount, 2u) << r.Diagnostics;
   std::filesystem::remove_all(dir);
 }

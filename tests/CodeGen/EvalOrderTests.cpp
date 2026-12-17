@@ -293,9 +293,9 @@ fn bumpN(n: inout int) -> int { n = 9; return 0; }
 fn reads(c: view C) -> int => c.p.a;
 struct Pair { p: P; q: P; }
 fn main() -> int {
-  c: mutable = fresh();
+  c = fresh();
   io::println(Str(firstN(c.n, bumpN(c.n))));
-  s: mutable = "hi";
+  s = "hi";
   io::println(s + shout(s));
   d: shared mutable = D(fresh());
   io::println(Str(first(d.c.p, swapIn(d))));

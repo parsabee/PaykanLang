@@ -142,8 +142,8 @@ std::string Sema::frozenPlace(const ast::Expr *e, bool borrows, bool copy) {
     break;
   }
   // An immutable reference, or an immutable link on the way, never changes
-  // (the bare type is immutable; `mutable` is written for the writes); a copy
-  // of what it names may still be taken.
+  // (a `shared` one, a frozen object, or a place reached through such a
+  // root); a copy of what it names may still be taken.
   if (!copy)
     if (std::string why = constPlace(e); !why.empty())
       return why;
