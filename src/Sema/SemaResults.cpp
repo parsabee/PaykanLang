@@ -242,7 +242,8 @@ std::string Sema::borrowedResultError(const ast::Expr *e, bool holder) {
   const Scope *owner = CurrentScope ? CurrentScope->findOwner(name) : nullptr;
   // A `match` arm's name for a `view` is part of the subject, which cannot
   // change while the arm runs.
-  if (owner && varKind(name) == VarKind::ViewBinding)
+  if (owner && (varKind(name) == VarKind::ViewBinding ||
+                varKind(name) == VarKind::ViewLocal))
     if (auto it = owner->ViewSubjects.find(name);
         it != owner->ViewSubjects.end())
       return borrowedResultError(it->second);

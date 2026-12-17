@@ -2032,6 +2032,11 @@ bool Sema::bindArmName(ast::MatchArm *arm, const ast::Expr *subject,
     bool view = true;
     if (arm->getMode() == ast::ParamMode::View) {
       CurrentScope->Kinds[name] = VarKind::ViewLocal;
+      // It views the subject's storage, as a plain binding of a place does:
+      // `n: view Node` on `self.head` reads part of `self`, so a `view`
+      // result of it is part of `self` too.
+      if (readsStorage(subject))
+        CurrentScope->ViewSubjects[name] = subject;
     } else if (MatchSubjectIsView ||
                (readsStorage(subject) && !isCopyablePart(bindTy, form))) {
       // A binding of a `view` subject is a `view`; so is a plain binding of
