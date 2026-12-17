@@ -1013,7 +1013,7 @@ class Holder { nm: Named; on: Named?; }
 fn viaMatch() -> int {
   o: Named? = Named("ab", 3);
   match o {
-    n: Named { return await n.size(); }
+    n: view Named { return await n.size(); }
     None { return 0; }
   }
   return 1;
@@ -1029,7 +1029,7 @@ fn notOwned(h: shared mutable Holder) -> int {
 }
 fn notOwnedArm(h: shared mutable Holder) -> int {
   match h.on {
-    n: Named { return await n.size(); }
+    n: view Named { return await n.size(); }
     None { return 0; }
   }
   return 1;
@@ -1040,7 +1040,7 @@ fn main() -> int { return viaMatch() + viaViewLocal(); }
   expectErrors(r, {":21:16: error: 'v' is reached through 'shared mutable' "
                    "reference 'h' and is not Copyable; it cannot be lent to "
                    "an awaited call",
-                   ":25:29: error: 'n' is reached through 'shared mutable' "
+                   ":25:34: error: 'n' is reached through 'shared mutable' "
                    "reference 'h' and is not Copyable"});
   expectCleanLines(r, {":9:", ":17:"});
 }
@@ -3383,7 +3383,7 @@ class O { o: In?; }
 async fn run(i: O) -> int { return 1; }
 fn f(n: O) -> int {
   match n.o {
-    x: In { let t = run(move n); return x.v + await t; }
+    x: view In { let t = run(move n); return x.v + await t; }
     None { return 0; }
   }
 }
@@ -3395,7 +3395,7 @@ fn g(e: In?) -> In? {
 }
 fn main() -> int { return 0; }
 )");
-  expectErrors(r, {":6:25: error: 'n' is read by a 'match' binding"});
+  expectErrors(r, {":6:30: error: 'n' is read by a 'match' binding"});
   expectCleanLines(r, {":12:"});
 }
 

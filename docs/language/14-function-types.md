@@ -320,7 +320,7 @@ class Counter {
     me: weak = self;
     return fn(d: int) -> int {
       match me {
-        c: Counter { return c.n + d; }
+        c: view Counter { return c.n + d; }
         None { return d; }
       }
     };
@@ -329,7 +329,7 @@ class Counter {
     me: weak mutable = self;
     return fn() -> int {
       match me {
-        c: Counter { c.n = c.n + 1; return c.n; }
+        c: shared mutable Counter { c.n = c.n + 1; return c.n; }
         None { return 0; }
       }
     };

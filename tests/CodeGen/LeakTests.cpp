@@ -612,7 +612,7 @@ TEST(Leak, ForLoopBodyLocals) {
         if i == 1 { break; }
       }
       match kept {
-        d: Dog { io::println("kept " + d.name); }
+        d: view Dog { io::println("kept " + d.name); }
         None { }
       }
       return 0;

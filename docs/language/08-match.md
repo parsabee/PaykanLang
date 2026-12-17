@@ -313,9 +313,10 @@ The rest of this chapter gives the precise rules.
 - Arm patterns:
   - `TypeName { … }`: type/variant pattern, no binding.
   - `name: TypeName { … }`: type pattern that **binds** the narrowed object to `name`; on
-    an enum, `name: Variant { … }` binds the variant's fields. On a variable or a field,
-    a binding of a move-only part is a borrow of it, a `view`; `match move x { … }` binds
-    owned parts and moves `x` ([Bindings](#bindings)).
+    an enum, `name: Variant { … }` binds the variant's fields. It is the **owning**
+    spelling, so where the `match` reads its subject — a variable, a parameter, a field —
+    an arm binding a move-only part says how it binds instead, and `match move x { … }`
+    moves `x` and binds owned parts ([Bindings](#bindings)).
   - `name: view TypeName { … }` / `name: inout TypeName { … }`: the binding borrows the
     subject, read-only or as its storage ([Borrowing the subject](#borrowing-the-subject)).
   - `literal { … }`: value pattern (`int`, `float`, `bool`, `char`, or `Str` literal, or
@@ -495,22 +496,51 @@ match x {
 }
 ```
 
-What a binding may do with what it names depends on what is matched:
+What a binding may do with what it names depends on what is matched. Where the `match`
+**reads** its subject — a variable, a parameter or a field, a call's `inout` result, or a
+conditional with a branch that is one of these — an arm that binds a move-only part (an
+object, a `Str`, a value holding one) says how it binds:
 
-- On a variable, a parameter or a field (or a call's `inout` result, or a conditional with
-  a branch that is one of these), a binding of a move-only part (an object, a `Str`, a
-  value holding one) is a **borrow** of the subject, a `view`: the subject keeps
-  the object, and the binding reads it, calls its `view fn` methods and is passed on to
-  `view` parameters, but is not stored, moved, returned or written through (the errors are
-  below). A copy of it is made with `clone()` when its type is
-  [Cloneable](06-traits.md#cloneable).
-- `match move x` binds owned parts instead: `x` is moved at the `match`, as by `move x`,
-  and the arm owns what it binds, which it may store, return or hand on with `move d`;
-  under a unique subject the binding writes the object too.
+- `d: view Dog` **borrows** the subject: the subject keeps the object, and the binding
+  reads it, calls its `view fn` methods and is passed on to `view` parameters, but is not
+  stored, moved, returned or written through (the errors are below). A copy of it is made
+  with `clone()` when its type is [Cloneable](06-traits.md#cloneable).
+- `d: inout Dog` borrows it to change the object in place
+  ([Borrowing the subject](#borrowing-the-subject)).
+- `d: shared Dog`, `d: shared mutable Dog` copy the reference the subject holds, which
+  asks the subject for that form ([A qualified subject](#a-qualified-subject)).
+
+The bare spelling, `d: Dog`, is the **owning** one, so the subject must be one the `match`
+takes:
+
+- `match move x` moves `x` at the `match`, as by `move x`, and the arm owns what it binds,
+  which it may store, return or hand on with `move d`; under a unique subject the binding
+  writes the object too.
 - On a temporary (a call's result, a constructor), the binding owns what it binds, as a
   local does.
-- A Copyable part (a number, a `bool`, an enum of such fields) is copied into the
-  binding.
+
+A Copyable part (a number, a `bool`, an enum of such fields) is copied into the binding
+whatever the subject, so its arm is written bare.
+
+```pkn
+class Animal { n: int; }
+class Dog extn Animal;
+
+fn main() -> int {
+  let a: Animal = Dog(1);
+  match a {
+    d: Dog { }
+    _ { }
+  }
+  return 0;
+}
+```
+
+Error:
+
+```
+'d' binds part of 'a', which the 'match' reads: write 'd: view Dog' to read it, or 'd: inout Dog' to change it
+```
 
 An owned binding is in the subject's form ([A qualified subject](#a-qualified-subject)):
 under a `shared` subject it reads the object and calls its `view fn` methods (`'d' is
@@ -530,7 +560,7 @@ fn show(d: view Dog) -> int { return d.n; }
 fn main() -> int {
   let a: Animal = Dog(1);
   match a {
-    d: Dog { io::println(show(d)); }               // a borrow: a keeps the Dog
+    d: view Dog { io::println(show(d)); }               // a borrow: a keeps the Dog
     _ { }
   }
   match move a {
@@ -557,7 +587,7 @@ fn keep(d: Dog) -> int { return d.n; }
 fn main() -> int {
   let a: Animal = Dog(1);
   match a {
-    d: Dog {
+    d: view Dog {
       d.n = 2;
       let e = d;
       let k = keep(d);
@@ -571,7 +601,7 @@ fn main() -> int {
 Error:
 
 ```
-'d' is a 'match' binding, a borrow of 'a' ('match move a' binds what it owns); cannot assign to its field 'n'
+'d' is a 'view' local; cannot assign to its field 'n'
 'd' is a 'match' binding, a borrow of 'a' ('match move a' binds what it owns); it cannot be stored, only read or passed to a 'view' parameter
 'd' is a 'match' binding, a borrow of 'a' ('match move a' binds what it owns); it can only be passed to a 'view' parameter, and parameter 1 of 'keep' is not one
 ```
@@ -616,14 +646,14 @@ fn main() -> int {
   let m: shared mutable Animal = Dog(2);
   kept: shared Dog? = None;
   match s {
-    d: Dog { kept = d; }             // a 'shared Dog', copied out
+    d: shared Dog { kept = d; }           // a 'shared Dog', copied out
     _ { }
   }
   match m {
     d: shared mutable Dog { d.n = 3; }   // the form, written
     _ { }
   }
-  match kept { d: Dog { io::println(Str(d.n)); } None { } }
+  match kept { d: view Dog { io::println(Str(d.n)); } None { } }
   io::println(Str(m.n));
   return 0;
 }
@@ -1131,6 +1161,7 @@ match f.readln() {
 | Binding redeclaration | An arm body redeclares the arm's binding name |
 | Binding named `self` | In a method's body, an arm's binding is named `self`, which names the method's object or receiver (`'self' cannot be used as a variable name in method 'm' of class 'C'; it is the implicit receiver`) |
 | `view` binding changed or passed on | A `name: view T` binding is assigned, written through, passed to a parameter that is not `view`, or stored; or the subject's variable changes while it is live |
+| Bare arm of a subject the `match` reads | An arm binding a move-only part of a variable, a parameter, a field or a call's `inout` result is written bare, which is the owning spelling: `'d' binds part of 'a', which the 'match' reads: write 'd: view Dog' to read it, or 'd: inout Dog' to change it` (under a `shared` subject, `or 'd: shared Dog' to copy it`) |
 | Arm qualifier not the subject's form | A qualifier written on a type arm, with a binding or without, is not the subject's form, `mutable` included (`'d' binds part of a 'shared Animal': its type is 'shared Dog', not 'shared mutable Dog'`, `the arm matches part of ...`) |
 | Qualifier on a borrowing arm | A `view` or `inout` arm is written with a qualifier (`'view' arm 'd' takes no qualifier ('shared mutable'): a borrow binds the subject whatever its form`) |
 | Conditional subject of two forms | A binding's subject is a conditional whose branches are held in two forms (`'n' binds part of a conditional whose branches have two forms, 'shared mutable Base' and 'atomic Base': a binding holds one`) |

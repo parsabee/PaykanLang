@@ -251,7 +251,7 @@ fn main() -> int {
   c.post(b);
   let fresh = Counter(10).add(5);
   match b.last {
-    k: Counter { io::println(Str(c.value()) + " " + Str(k.value()) + " " + Str(fresh.value())); }
+    k: view Counter { io::println(Str(c.value()) + " " + Str(k.value()) + " " + Str(fresh.value())); }
     None       { }
   }
   return 0;
@@ -630,16 +630,16 @@ impl Square {
 
 fn describe(s: Shape) -> Str {
   match s {
-    c: Circle { return "a circle of radius " + Str(c.r); }
-    q: Square { return "a square of side " + Str(q.w); }
-    r: Rect   { return "a " + Str(r.w) + " by " + Str(r.h) + " rectangle"; }
+    c: view Circle { return "a circle of radius " + Str(c.r); }
+    q: view Square { return "a square of side " + Str(q.w); }
+    r: view Rect   { return "a " + Str(r.w) + " by " + Str(r.h) + " rectangle"; }
     _         { return "some shape"; }
   }
 }
 
 fn kind(s: Shape) -> Str {
   match s {
-    r: Rect { return "four corners"; }
+    r: view Rect { return "four corners"; }
     _       { return "no corners"; }
   }
 }

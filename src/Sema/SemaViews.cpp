@@ -40,7 +40,8 @@ const ast::Identifier *Sema::placeRoot(const ast::Expr *e) {
   return ast::dyn_cast<ast::Identifier>(placeBase(e));
 }
 
-std::string Sema::frozenPlace(const ast::Expr *e, bool borrows, bool copy) {
+std::string Sema::frozenPlace(const ast::Expr *e, bool borrows, bool copy,
+                              std::string_view written) {
   if (const BorrowResult *r = borrowResultOf(e))
     if (r->Mode == ast::ParamMode::View)
       return "the result of '" + r->Callee + "' is a 'view'";
@@ -91,20 +92,29 @@ std::string Sema::frozenPlace(const ast::Expr *e, bool borrows, bool copy) {
   case VarKind::View:
     return "'" + name + "' is a 'view' parameter";
   case VarKind::ViewLocal:
-    return "'" + name + "' is a 'view' local";
   case VarKind::ViewBinding: {
-    // Of a subject the function owns (the copy rule's borrowed binding): a
-    // `match move` binds what it owns instead.
-    for (const Scope *s = CurrentScope; s; s = s->Parent)
-      if (auto it = s->ViewSubjects.find(name); it != s->ViewSubjects.end()) {
-        if (isOwnedBinder(placeRoot(it->second)) &&
-            ast::isa<ast::Identifier>(it->second))
-          return "'" + name + "' is a 'match' binding, a borrow of '" +
-                 placeText(it->second) + "' ('match move " +
-                 placeText(it->second) + "' binds what it owns)";
-        break;
-      }
-    return "'" + name + "' is bound to a 'view'";
+    // An arm's binding of a subject the function owns, whether the arm says
+    // it borrows (`e: view A`, a ViewLocal) or binds a move-only part of a
+    // place by the copy rule (a ViewBinding): a `match move` binds what it
+    // owns instead.  Only an arm records a subject; a `view` local of its
+    // own records none.  For an arm that asked to borrow, that advice fits
+    // only where the value has to leave the borrow (@p copy: raised,
+    // `try`-ed, stored, passed on); where the complaint is the read-only
+    // borrow itself (a write through it, a call of what is no `view fn`),
+    // that is what to say -- the arm asked for it.
+    const bool local = varKind(name) == VarKind::ViewLocal;
+    if (copy || !local)
+      for (const Scope *s = CurrentScope; s; s = s->Parent)
+        if (auto it = s->ViewSubjects.find(name); it != s->ViewSubjects.end()) {
+          if (isOwnedBinder(placeRoot(it->second)) &&
+              ast::isa<ast::Identifier>(it->second))
+            return "'" + name + "' is a 'match' binding, a borrow of '" +
+                   placeText(it->second) + "' ('match move " +
+                   placeText(it->second) + "' binds what it owns)";
+          break;
+        }
+    return local ? "'" + name + "' is a 'view' local"
+                 : "'" + name + "' is bound to a 'view'";
   }
   case VarKind::WeakView:
     return "'" + name + "' is a 'weak' local of a 'view'";
@@ -147,12 +157,13 @@ std::string Sema::frozenPlace(const ast::Expr *e, bool borrows, bool copy) {
   if (!copy)
     if (std::string why = constPlace(e); !why.empty())
       return why;
-  return borrows ? viewedBy(name) : "";
+  return borrows ? viewedBy(name, written.empty() ? placeText(e) : written)
+                 : "";
 }
 
 bool Sema::checkChangeable(const ast::Expr *e, const std::string &what,
-                           ast::SourceLocation loc) {
-  std::string why = frozenPlace(e);
+                           ast::SourceLocation loc, std::string_view written) {
+  std::string why = frozenPlace(e, /*borrows=*/true, /*copy=*/false, written);
   if (why.empty())
     return true;
   error(loc, why + "; " + what);

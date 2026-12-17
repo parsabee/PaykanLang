@@ -35,7 +35,7 @@ fn find(head: shared Node?, key: int) -> shared Node? {
   cur: shared Node? = head;
   while cur != None {
     match cur {
-      n: Node {
+      n: shared Node {
         if n.v == key { return n; }   // Node widens to Node?
         cur = n.next;
       }
@@ -51,7 +51,7 @@ fn render(head: shared Node?) -> Str {
   first = True;
   while cur != None {
     match cur {
-      n: Node {
+      n: shared Node {
         if not first { out = out + ", "; }
         out = out + Str(n.v);
         first = False;

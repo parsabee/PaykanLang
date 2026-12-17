@@ -65,7 +65,7 @@ impl Button {
     me: weak mutable Button? = self;
     self.onClick = fn() -> Str {
       match me {
-        b: Button {
+        b: view Button {
           return "clicked " + b.label;
         }
         None { return "no button"; }
@@ -118,7 +118,7 @@ fn main() -> int {
   let l: shared = Label("read-only");
   t: weak = l;
   match t {
-    x: Label {
+    x: shared Label {
       let s: shared Label = x;
       io::println(s.text);
     }

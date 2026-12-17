@@ -19,7 +19,7 @@ import ::memory;
 fn code(r: ! err::Status) -> Str {
   match r {
     void { return "Ok"; }
-    e: _ { return err::name(e.code); }
+    e: view _ { return err::name(e.code); }
   }
 }
 
@@ -107,7 +107,7 @@ enum Shape { Named(s: Str), Empty }
 fn code(r: ! err::Status) -> Str {
   match r {
     void { return "Ok"; }
-    e: _ { return err::name(e.code); }
+    e: view _ { return err::name(e.code); }
   }
 }
 
@@ -364,7 +364,7 @@ fn main() -> int {
   mem::swap(x, y);
   io::println(old.name + " " + s.top.name + " " + Str(s.spare == None) + " " + x + y);
   match spare {
-    n: Node { io::println(n.name); }
+    n: view Node { io::println(n.name); }
     None { }
   }
   return 0;

@@ -939,8 +939,8 @@ import ::memory as mem;
 
 fn show(r: err::Status ! err::Status) {
   match r {
-    s: err::Status   { io::println("stored " + s.message()); }
-    ! e: err::Status { io::println("failed " + Str(e.code == err::Code::OutOfRange)); }
+    s: view err::Status   { io::println("stored " + s.message()); }
+    ! e: view err::Status { io::println("failed " + Str(e.code == err::Code::OutOfRange)); }
   }
 }
 
@@ -1025,8 +1025,9 @@ A `_` binding says how it binds what it takes, as a named type's arm does: `e: v
 it and `e: inout _` changes it in place.
 
 Bindings follow variant mode ([Bindings](08-match.md#bindings)): on a variable, a parameter or
-a field, a move-only part is bound as a `view` borrow, and on a temporary, or with `match move
-r`, the arm owns it. A borrowing binding cannot be raised (`'e' is a 'match' binding, a borrow
+a field, an arm binding a move-only part says how it binds (`view`, `inout`, or the subject's
+`shared` form), and the bare spelling owns it, so it takes a temporary or `match move r`. A
+borrowing binding cannot be raised (`'e' is a 'match' binding, a borrow
 of 'r' ('match move r' binds what it owns); it cannot be raised`): `match move r` lets the arm
 raise what it binds. A `view` arm borrows as in variant mode. An `inout` arm works as in
 variant mode, whatever it binds: its subject is a place an `inout` argument could be, and its
@@ -1074,7 +1075,7 @@ fn main() -> int {
   }
   match r {
     n: int { io::println(Str(n)); }
-    ! e: Missing { io::println(e.message()); }
+    ! e: view Missing { io::println(e.message()); }
   }
   return 0;
 }
@@ -1111,7 +1112,7 @@ template writes means the same in every instance:
     parameters by position, under any names, so in `impl P<Y, X>` of a `class P<X, Y>` a
     parameter written `Y` is the class's `X`, with `X`'s bounds and the block's own;
   - an `e: _` that holds exactly the value of a result written `S ! A` (`match r { ! a: A
-    { } e: _ { e.read() } }` with `r: S ! A`) or made so by a call (`wrap(move s)`,
+    { } e: view _ { e.read() } }` with `r: S ! A`) or made so by a call (`wrap(move s)`,
     `id(move r)`);
   - an inferred local, a local copied from one of these, a destructured element that is
     one, an element of a tuple or an array literal's local (`xs = [move s]; xs[0]`, nested
@@ -1166,8 +1167,8 @@ import ::error as err;
 
 fn side<T>(r: T ! err::Status) -> Str {
   match r {
-    v: T { return "value"; }
-    ! e: err::Status { return "error " + e.message(); }
+    v: view T { return "value"; }
+    ! e: view err::Status { return "error " + e.message(); }
   }
 }
 
@@ -1222,7 +1223,7 @@ impl Raisable for Gone;
 fn orElse<E is Raisable>(r: int ! E, d: int) -> int {
   match r {
     v: int { return v; }
-    ! e: E { io::println(e.message()); return d; }
+    ! e: view E { io::println(e.message()); return d; }
   }
 }
 

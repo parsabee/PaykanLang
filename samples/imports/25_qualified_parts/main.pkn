@@ -28,7 +28,7 @@ fn main() -> int {
   s.items.get(0).n += 2;
   io::print(" | " + Str(i.n));
   match s.ends[0] {
-    e: shelf::Item { e.n -= 2; }
+    e: inout shelf::Item { e.n -= 2; }
     None { }
   }
   io::println(" " + Str(i.n) + " | " + Str(s.items.len()) + " "

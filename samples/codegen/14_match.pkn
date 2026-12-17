@@ -115,7 +115,7 @@ fn main() -> int {
   // --- A3: binding + field access ---
   let d: Animal = Labrador();
   match d {
-    lab: Labrador {
+    lab: view Labrador {
       io::println("A3: " + lab.name);
     }
     Dog {
@@ -129,7 +129,7 @@ fn main() -> int {
   // --- A4: binding + method call (dispatch through the binding) ---
   let plainDog: Animal = Dog();
   match plainDog {
-    dog: Dog {
+    dog: view Dog {
       io::println("A4: " + dog.speak());
     }
     _ {

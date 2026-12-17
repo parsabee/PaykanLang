@@ -13,7 +13,7 @@ import text;
 
 fn show(r: Str?) {
   match r {
-    s: Str {
+    s: view Str {
       io::println("found: " + s);
     }
     None { io::println("not found"); }

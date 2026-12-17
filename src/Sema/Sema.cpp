@@ -1940,6 +1940,56 @@ bool Sema::bindArmName(ast::MatchArm *arm, const ast::Expr *subject,
     declarePoisoned(CurrentScope, name);
     return false;
   }
+  // A name that cannot be bound at all is reported before how it binds: the
+  // form is no help when the binding itself is refused.
+  if (!checkBinderName(name, arm->getLocation()) ||
+      !checkNotSelf(name, arm->getLocation())) {
+    declarePoisoned(CurrentScope, name);
+    return false;
+  }
+  // How the arm spells what it binds: a wildcard arm writes `_` for whatever
+  // the arms above leave, and an error arm keeps its `!`.
+  const std::string spelt = arm->isWildcard() ? "_" : typeName(bindTy);
+  const std::string mark = arm->hasErrorMark() ? "! " : "";
+  // A borrow reads storage, and a subject the `match` owns (`match move x`,
+  // or a temporary) has none to lend: there the bare spelling is the owning
+  // one, whatever the arm binds -- an error included, which takes no
+  // qualifier but is owned all the same.  (An `inout` arm of one is refused
+  // below, for wanting a variable or a field to match on.)
+  if (!MatchSubjectIsView && arm->getMode() == ast::ParamMode::View &&
+      !readsStorage(subject)) {
+    error(arm->getLocation(),
+          "'view' arm '" + name +
+              "' borrows what the 'match' owns: bind it by its own name ('" +
+              mark + name + ": " + spelt + "')");
+    declarePoisoned(CurrentScope, name);
+    return false;
+  }
+  // An arm says how it binds a place: `view` to read it, `inout` to change
+  // it, or a form the subject has, to copy the reference in it.  A part that
+  // copies on its own out of a unique place (a number, a Copyable value) is
+  // no choice, and keeps the bare spelling.  An error arm says it too: the
+  // `!` names the side it binds, which is no word about how, so an arm of an
+  // error is an arm like any other.
+  if (!MatchSubjectIsView && !ArmSideUnmarked && written.isUnique() &&
+      arm->getMode() == ast::ParamMode::Value && readsStorage(subject) &&
+      (!isCopyablePart(bindTy, form) || !form.isUnique())) {
+    std::vector<std::string> ways{"'" + mark + name + ": view " + spelt +
+                                  "' to read it"};
+    if (form.isUnique() || form.Mutable)
+      ways.push_back("'" + mark + name + ": inout " + spelt + "' to change it");
+    // An error takes no qualifier, and a `_` binding none yet: only a mode.
+    if (!form.isUnique() && !arm->isWildcard() && !bindsError)
+      ways.push_back("'" + name + ": " + formName(form.form(), bindTy) +
+                     "' to copy it");
+    std::string msg = "'" + name + "' binds part of '" + placeText(subject) +
+                      "', which the 'match' reads: write ";
+    for (size_t i = 0; i < ways.size(); ++i)
+      msg += (i == 0 ? "" : i + 1 == ways.size() ? ", or " : ", ") + ways[i];
+    error(arm->getLocation(), msg);
+    declarePoisoned(CurrentScope, name);
+    return false;
+  }
   // A conditional is held in its true branch's form (qualifierOf), which
   // each branch must have, a `None` aside: a frozen object is never bound
   // `shared mutable`, a `shared mutable` one never `atomic`.  A new
@@ -1977,10 +2027,7 @@ bool Sema::bindArmName(ast::MatchArm *arm, const ast::Expr *subject,
       return false;
     }
   }
-  if (!checkBinderName(name, arm->getLocation()) ||
-      !checkNotSelf(name, arm->getLocation())) {
-    // Reported.
-  } else if (arm->getMode() == ast::ParamMode::Inout) {
+  if (arm->getMode() == ast::ParamMode::Inout) {
     // `n: inout T` is another name for the subject's storage, as an `inout`
     // local is for what it names, a call's `inout` result too; a T written
     // through it fits there.
@@ -2090,7 +2137,10 @@ bool Sema::checkArmForm(const ast::Expr *subject, ast::Type *bindTy,
   if (written.isUnique() || (!ast::isRefType(bindTy) && !holdsRef(bindTy)))
     return true;
   const ast::Qualifier form = qualifierOf(subject);
-  if (written.Form == form.Form && written.Mutable == form.Mutable)
+  // Narrowing is the arm's to ask for: a `shared mutable` subject binds as
+  // `shared`, which buys fewer writes than the subject has, never more.
+  // Asking for writes it has not is what the message below refuses.
+  if (written.Form == form.Form && (form.Mutable || !written.Mutable))
     return true;
   error(loc, who + " part of a '" +
                  formName(form,
@@ -8199,7 +8249,8 @@ bool Sema::visitMemberAssignStmt(ast::MemberAssignStmt *node) {
           path ? "cannot assign to '" + placeText(node->getReceiver()) + "." +
                      node->getFieldName() + "'"
                : "cannot assign to its field '" + node->getFieldName() + "'",
-          node->getLocation()))
+          node->getLocation(),
+          placeText(node->getReceiver()) + "." + node->getFieldName()))
     return false;
 
   // The copy of the target in a compound assignment's value would report

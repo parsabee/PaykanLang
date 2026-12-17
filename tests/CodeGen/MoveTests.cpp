@@ -96,7 +96,7 @@ fn main() -> int {
   o: Disk? = Disk(5, None);
   let got = mem::take(o);
   match got {
-    d: Disk { io::println(a + b + was + " " + Str(d.size) + " " + Str(o == None)); }
+    d: view Disk { io::println(a + b + was + " " + Str(d.size) + " " + Str(o == None)); }
     _ {}
   }
   // numbers, and values held in memory

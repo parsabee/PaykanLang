@@ -60,7 +60,7 @@ fn show(r: view Note ! Note) -> Str {
 fn keep<T>(r: T ! Note) -> Str {
   match r {
     v: T { return "kept " + Str(v); }
-    ! e: Note { return "raised " + Str(e.n); }
+    ! e: view Note { return "raised " + Str(e.n); }
   }
 }
 

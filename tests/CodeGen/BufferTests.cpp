@@ -246,7 +246,7 @@ import ::memory as mem;
 fn must(r: ! err::Status) {
   match r {
     void { }
-    e: _ { io::println(e.message()); }
+    e: view _ { io::println(e.message()); }
   }
 }
 class Node { id: int; }
@@ -371,7 +371,7 @@ import ::memory as mem;
 fn must(r: ! err::Status) {
   match r {
     void { }
-    e: _ { io::println(e.message()); }
+    e: view _ { io::println(e.message()); }
   }
 }
 class Holder { items: mem::Buffer<Tracked>; }
@@ -382,7 +382,7 @@ class Tracked {
 impl Tracked {
   fn __deinit__() {
     match self.home {
-      h: Holder { io::println("drop " + Str(self.id) + ": slot 0 holds " + Str(h.items.at(0).id) + " of " + Str(h.items.len())); }
+      h: view Holder { io::println("drop " + Str(self.id) + ": slot 0 holds " + Str(h.items.at(0).id) + " of " + Str(h.items.len())); }
       _ { io::println("drop " + Str(self.id)); }
     }
   }
@@ -493,7 +493,7 @@ class Tracked {
 impl Tracked {
   fn __deinit__() {
     match self.home {
-      h: Holder {
+      h: shared mutable Holder {
         io::println("drop " + Str(self.id) + " act " + Str(self.act) + " len " + Str(h.items.len()));
         if self.act == 1 { e = h.items.push(Tracked(self.id * 10, 0, None)); }
         if self.act == 2 and h.items.len() > 0 { e = h.items.set(0, Tracked(self.id * 10, 0, None)); }

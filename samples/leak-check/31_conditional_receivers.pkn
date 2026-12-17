@@ -86,7 +86,7 @@ fn main() -> int {
   shout((if a.n == 5 then b else a).name);
   io::println(Str(b.n) + " " + b.name);
   match (if a.n == 5 then a else b).next {
-    nx: Node { io::println("next " + nx.name); }
+    nx: view Node { io::println("next " + nx.name); }
     _ { io::println("no next"); }
   }
   a.next = None;

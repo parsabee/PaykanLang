@@ -283,7 +283,7 @@ TEST(Regression, CallRootedObjectSubscript) {
       ps: Point[1] = [mk()[1]];
       io::println(Str<int>(ps[0].x));
       match mk()[0] {
-        pp: Point { io::println(Str<int>(pp.x)); }
+        pp: view Point { io::println(Str<int>(pp.x)); }
       }
       return 0;
     }

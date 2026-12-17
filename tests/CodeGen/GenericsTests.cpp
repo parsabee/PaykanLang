@@ -195,7 +195,7 @@ TEST(Generics, MatchOnInstantiation) {
   auto r = compileAndRun(withMain(std::string(kBox) + R"(
     fn describe(o: Obj) -> Str {
       match o {
-        b: Box<int> { return "Box<int> holding " + Str<int>(b.v); }
+        b: view Box<int> { return "Box<int> holding " + Str<int>(b.v); }
         Box<Str> { return "Box<Str>"; }
         _ { return "other"; }
       }

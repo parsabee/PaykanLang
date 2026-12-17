@@ -313,7 +313,7 @@ fn main() -> int {
   box: weak mutable = b;
   b.origin.peer = Watcher(fn() {
     match box {
-      x: Box { x.origin = point::Point(100, 200, None); }
+      x: shared mutable Box { x.origin = point::Point(100, 200, None); }
       None { }
     }
   });
@@ -1154,7 +1154,7 @@ async fn bump(x: mutex m::Node ! m::D | m::E) -> int {
   r = 0;
   match x {
     n: mutex m::Node { lock n as v: inout { v.id += 1; r = v.id; } }
-    e: _ { }
+    e: view _ { }
   }
   return r;
 }

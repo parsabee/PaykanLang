@@ -245,7 +245,7 @@ TEST(Enum, VariantsMadeAndMatched) {
     n = 0;
     match e {
       A { n = 1; }
-      b: B { n = b.x + b.s.len(); }
+      b: view B { n = b.x + b.s.len(); }
       c: view C { n = 3; }
     }
     match f {
@@ -366,7 +366,7 @@ TEST(Enum, VariantBindingsChecked) {
   expectTaggedError("e = E::A; match e { a: A { } _ { } }",
                     "variant 'A' of enum 'E' has no fields to bind: write the "
                     "arm 'A { ... }'");
-  expectTaggedError("e = E::A; match e { b: B { n = b.z; } _ { } }",
+  expectTaggedError("e = E::A; match e { b: view B { n = b.z; } _ { } }",
                     "no field 'z' in variant 'B' of enum 'E'");
   expectTaggedError("e = E::A; b: E::B = e;",
                     "initializer of type 'E' does not match declared type "

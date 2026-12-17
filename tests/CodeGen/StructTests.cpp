@@ -643,7 +643,7 @@ fn main() -> int {
     None { }
   }
   match h.o {
-    g: Guard { io::println("see " + Str(g.id)); }
+    g: view Guard { io::println("see " + Str(g.id)); }
     None { }
   }
   s = Slot::Full(Guard(3), 1);
@@ -652,7 +652,7 @@ fn main() -> int {
     Empty { }
   }
   match s {
-    f: Full { io::println("full " + Str(f.g.id) + " " + Str(f.n)); }
+    f: view Full { io::println("full " + Str(f.g.id) + " " + Str(f.n)); }
     Empty { }
   }
   s = Slot::Empty;
@@ -679,7 +679,7 @@ impl Guard {
   fn __deinit__() {
     io::println("release " + Str(self.id));
     match self.b {
-      b: Board { b.top = "replaced by " + Str(self.id); }
+      b: shared mutable Board { b.top = "replaced by " + Str(self.id); }
       None { }
     }
   }
@@ -747,7 +747,7 @@ fn main() -> int {
   let a = (await task(15)).g;         io::println("awaited " + Str(a.id));
   let q = C(G(17)).f;                 io::println("object " + Str(q.id));
   match mko(16).o {
-    g: G { io::println("arm " + Str(g.id)); }
+    g: view G { io::println("arm " + Str(g.id)); }
     None { }
   }
   io::println("end");
@@ -853,10 +853,10 @@ fn main() -> int {
   io::println("still held: " + Str(s.held != None));
   let c = True;
   match (if c then mkh("b").o else mkh("c").o) {
-    l: Lock { io::println("holding " + l.name); }
+    l: view Lock { io::println("holding " + l.name); }
     None { }
   }
-  match mks("d").held { l: Lock { io::println("holding " + l.name); } None { } }
+  match mks("d").held { l: view Lock { io::println("holding " + l.name); } None { } }
   match part(mkh("e")) { l: Lock { io::println("holding " + l.name); } None { } }
   io::println("end");
   return 0;
@@ -913,7 +913,7 @@ fn text(path: view Str) -> Str {
 fn must(r: ! err::Status) {
   match r {
     void { }
-    e: _ { io::println(e.message()); }
+    e: view _ { io::println(e.message()); }
   }
 }
 )pkn";

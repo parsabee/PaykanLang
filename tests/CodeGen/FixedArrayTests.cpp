@@ -188,8 +188,8 @@ TEST(FixedArray, AnElementIsAnInoutPlace) {
     fn main() -> int {
       xs: Node?[3] = [None, Node(1), None];
       let a = mem::take(xs[1]);
-      match a { n: Node { io::print(Str(n.v)); } None { io::print("-"); } }
-      match xs[1] { n: Node { io::println(" kept"); } None { io::println(" taken"); } }
+      match a { n: view Node { io::print(Str(n.v)); } None { io::print("-"); } }
+      match xs[1] { n: view Node { io::println(" kept"); } None { io::println(" taken"); } }
       ns: int[2] = [1, 2];
       i = 1;
       bump(ns[0]); bump(ns[i]); bump(ns[i]);
@@ -207,7 +207,7 @@ TEST(FixedArray, AnElementIsAnInoutPlace) {
       mem::swap(ss[0], ss[1]);
       ys: Node?[2] = [Node(5), None];
       match ys[0] { n: inout Node { n = Node(n.v + 10); } None { } }
-      match ys[0] { n: Node { io::print(Str(n.v) + " "); } None { } }
+      match ys[0] { n: view Node { io::print(Str(n.v) + " "); } None { } }
       b = Bag();
       grow(b.items[0]);
       grow(b.at(2));
@@ -260,7 +260,7 @@ TEST(FixedArray, ElementsOfReferenceTypes) {
     io::println(grid[0][0] + grid[1][1] + grid[1][2] + row[1]);
     os: Str?[2] = [None, "x"];
     match os[1] {
-      s: Str { io::println("some " + s); }
+      s: view Str { io::println("some " + s); }
       None { io::println("none"); }
     }
     ts: (int, Str)[2] = [(1, "one"), (2, "two")];
@@ -660,11 +660,11 @@ TEST(FixedArray, RepeatLiteralsOfReferences) {
       ns: Node?[3] = [None; 3];
       ns[1] = mem::replace(nodes[0], Node(0));
       match ns[1] {
-        n: Node { io::println("node " + Str(n.v)); }
+        n: view Node { io::println("node " + Str(n.v)); }
         None { io::println("none"); }
       }
       match ns[2] {
-        n: Node { io::println("node " + Str(n.v)); }
+        n: view Node { io::println("node " + Str(n.v)); }
         None { io::println("none"); }
       }
       c = Counter(0);

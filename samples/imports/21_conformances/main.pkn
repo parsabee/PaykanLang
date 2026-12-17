@@ -97,7 +97,7 @@ fn main() -> int {
     Nothing {}
   }
   match slots.o {
-    some: Some { io::println(Str(a0) + " " + Str(some.v.v)); }
+    some: view Some { io::println(Str(a0) + " " + Str(some.v.v)); }
     No {}
   }
   return 0;

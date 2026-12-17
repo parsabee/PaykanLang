@@ -189,7 +189,7 @@ async fn run(n: int) -> int {
     if noisy(i) > 2 { best = N(i); cnt += 1; }
   }
   r = cnt;
-  match best { v: N { r += v.v; } None { } }
+  match best { v: view N { r += v.v; } None { } }
   return r;
 }
 async fn early(i: int) -> int {
@@ -1587,10 +1587,10 @@ TEST(Driver, StatsCountTheMovesAtLastUse) {
 // module's code.
 TEST(Driver, StatsCountTheReferenceCountElimination) {
   REQUIRE_BACKEND();
-  auto src = writeTmp("class N { n: int; next: N?; }\n"
+  auto src = writeTmp("class N { n: int; next: shared N?; }\n"
                       "fn sum(x: N) -> int {\n"
                       "  match x.next {\n"
-                      "    m: N { return x.n + m.n; }\n"
+                      "    m: shared N { return x.n + m.n; }\n"
                       "    None { return x.n; }\n"
                       "  }\n"
                       "}\n"
@@ -2961,7 +2961,7 @@ fn main() -> int {
   o: Disk? = Disk(5, None);
   let got = mem::take(o);
   match got {
-    d: Disk { io::println(a + b + was + " " + Str(d.size) + " " + Str(o == None)); }
+    d: view Disk { io::println(a + b + was + " " + Str(d.size) + " " + Str(o == None)); }
     _ {}
   }
   // numbers, and values held in memory
@@ -3362,8 +3362,9 @@ TEST(Driver, FileUpdateModesKeepEveryWrite) {
       << "import ::io; import ::error as err;\n"
          "fn shown(r: Str ! err::Status) -> Str {\n"
          "  match r {\n"
-         "    s: Str { return \"<\" + s + \">\"; }\n"
-         "    ! e: err::Status { return \"<\" + err::name(e.code) + \">\"; }\n"
+         "    s: view Str { return \"<\" + s + \">\"; }\n"
+         "    ! e: view err::Status { return \"<\" + err::name(e.code) + "
+         "\">\"; }\n"
          "  }\n"
          "}\n"
          "fn fill(path: view Str) -> ! err::Status {\n"

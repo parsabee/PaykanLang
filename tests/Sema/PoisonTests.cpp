@@ -599,7 +599,8 @@ TEST(BinderName, MatchBindingsRejectReservedNames) {
                         "io::println(Str(Point.x)); } _ { } }"),
       kPointMsg);
   expectOneBinderError(
-      wrapMain("s: Str? = None;\n match s { Str: Str { } None { } }"), kStrMsg);
+      wrapMain("s: Str? = None;\n match s { Str: view Str { } None { } }"),
+      kStrMsg);
 }
 
 // A local never takes the name of a function of the module (a generic or a

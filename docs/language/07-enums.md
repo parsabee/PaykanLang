@@ -385,13 +385,13 @@ u = Shape::Rect(1);       // error: variant 'Rect' of enum 'Shape' has 2 field(s
 An arm `name: Variant { … }` runs when the value is that variant and binds `name` to its
 fields, read as a struct's are (`r.w`). When the fields are Copyable, the binding is a copy,
 as a by-value parameter is. When one of them is move-only (a `Str`, an object) and the
-subject is a variable, a parameter or a field, the binding is a borrow of the subject's
-fields, a `view`: it is read and passed to `view` parameters, as `describe(o)` below, but
-not stored, moved or written; `match move a` gives the arm the fields to own, and ends `a`
-([Borrowing the subject](08-match.md#borrowing-the-subject)). With `view` (`r: view Rect`)
-the binding is read-only, and with `inout` (`r: inout Rect`) it stands for the subject,
-which the arm sets to the variant it holds after its last use, so writing through it
-changes the subject:
+subject is a variable, a parameter or a field, the arm says how it binds: with `view`
+(`o: view Open`) it borrows the subject's fields read-only, read and passed to `view`
+parameters, as `describe(o)` below, but not stored, moved or written; with `inout`
+(`r: inout Rect`) it stands for the subject, which the arm sets to the variant it holds
+after its last use, so writing through it changes the subject. The bare `o: Open` owns the
+fields, so `match move a` is what gives them, and ends `a`
+([Borrowing the subject](08-match.md#borrowing-the-subject)):
 
 ```pkn
 import ::io;
@@ -416,7 +416,7 @@ fn main() -> int {
   a = Account::Open("ada", 10);
   deposit(a, 5);
   match a {
-    o: Open { io::println(describe(o)); }
+    o: view Open { io::println(describe(o)); }
     _ { }
   }
   c = Account::Closed;

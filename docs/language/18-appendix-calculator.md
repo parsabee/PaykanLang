@@ -439,7 +439,7 @@ fn evalStatement(src: Str, env: shared mutable hashmap::HashMap,
   target, value = p.parseStatement();
 
   match p.error {
-    msg: Str {
+    msg: view Str {
       io::printerrln("error: " + msg);
       return;
     }
@@ -453,7 +453,7 @@ fn evalStatement(src: Str, env: shared mutable hashmap::HashMap,
   env.put("ans", value);
   history.add((src.clone(), value));
   match target {
-    name: Str {
+    name: view Str {
       env.put(name, value);
       if quiet {
         io::println(show(value));

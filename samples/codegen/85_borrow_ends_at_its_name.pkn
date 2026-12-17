@@ -104,14 +104,14 @@ fn main() -> int {
       on = N("b");
       let m = fn(n: int) -> int => n + 1;
       match on {
-        x: N { io::println(x.s + " " + Str(m(1))); }
+        x: view N { io::println(x.s + " " + Str(m(1))); }
         None { }
       }
     }
     None { }
   }
   match on {
-    x: N { io::println(x.s); }
+    x: view N { io::println(x.s); }
     None { }
   }
   return 0;

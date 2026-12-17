@@ -632,10 +632,11 @@ TEST(OptionalNone, ObjOptionalIsAnOrdinaryOptional) {
   expectError(withNode("y: Obj? = None; n: Node? = move y;"),
               "initializer of type 'Obj?' does not match declared type "
               "'Node?'");
-  expectError(std::string(kNodeClass) +
-                  "fn f(o: Obj?) -> int { match o { x: view Obj { return 1; } } }\n"
-                  "fn main() -> int { return 0; }\n",
-              "does not always return a value");
+  expectError(
+      std::string(kNodeClass) +
+          "fn f(o: Obj?) -> int { match o { x: view Obj { return 1; } } }\n"
+          "fn main() -> int { return 0; }\n",
+      "does not always return a value");
   expectError(std::string(kNodeClass) +
                   "fn f(o: Obj?) -> int {\n"
                   "  match o { x: Obj { return 1; } n: Node { return 2; } "

@@ -277,7 +277,7 @@ TEST(Optional, ParamAndReturnThroughFunctions) {
     fn pass(n: Node?) -> Node? { return n; }
     fn unwrapOr(n: Node?, d: int) -> int {
       match n {
-        x: Node { return x.v; }
+        x: view Node { return x.v; }
         None    { return d; }
       }
     }
@@ -372,8 +372,8 @@ TEST(Optional, SubclassArmThenInnerArm) {
   auto r = compileAndRun(std::string(kNode) + R"pkn(import ::io;
     fn kind(n: Node?) -> Str {
       match n {
-        l: Leaf { return "leaf " + Str<int>(l.v); }
-        x: Node { return "node " + Str<int>(x.v); }
+        l: view Leaf { return "leaf " + Str<int>(l.v); }
+        x: view Node { return "node " + Str<int>(x.v); }
         None    { return "none"; }
       }
     }
@@ -383,7 +383,7 @@ TEST(Optional, SubclassArmThenInnerArm) {
       io::println(kind(None));
       a: Node? = Leaf(3);
       match a {
-        n: Node { io::println("inner arm takes a subclass instance"); }
+        n: view Node { io::println("inner arm takes a subclass instance"); }
         None    { }
       }
       return 0;
@@ -471,7 +471,7 @@ TEST(Optional, BreakContinueReturnInsideOptionalMatch) {
       cur: weak = head;
       while (True) {
         match cur {
-          n: Link {
+          n: shared Link {
             cur = n.next;
             if (n.v <= limit) { continue; }
             return n.v;
@@ -588,7 +588,7 @@ TEST(Optional, ObjSubjectMatchUnchanged) {
       }
       o = "text";
       match o {
-        s: Str { io::println(s); }
+        s: view Str { io::println(s); }
         _      { io::println("other"); }
       }
       return 0;
@@ -654,7 +654,7 @@ fn main() -> int {
     None          { io::println("not found"); }
   }
   match a.next {
-    n: list::Node {
+    n: view list::Node {
       match n.tail() {
         list::Node { io::println("has tail"); }
         _          { io::println("no tail"); }
@@ -687,7 +687,7 @@ TEST(OptionalTuple, TupleWithOptionalElements) {
     fn show(t: (Node?, int)) -> Str {
       x, k = move t;
       match x {
-        n: Node { return "some " + Str<int>(n.v) + "/" + Str<int>(k); }
+        n: view Node { return "some " + Str<int>(n.v) + "/" + Str<int>(k); }
         None    { return "none/" + Str<int>(k); }
       }
     }
@@ -729,7 +729,7 @@ import lib;
 fn main() -> int {
   x, k = lib::mk(lib::Node(3));
   match x {
-    n: lib::Node { io::println(Str<int>(n.v + k)); }
+    n: view lib::Node { io::println(Str<int>(n.v + k)); }
     None         { io::println("none"); }
   }
   y, j = lib::mk(None);
@@ -776,7 +776,7 @@ fn main() -> int {
   io::println(a == c);
   t: (int, Str)? = (3, "c");
   io::println(t);
-  match t { v: (int, Str) { io::println(v.1); } None { } }
+  match t { v: view (int, Str) { io::println(v.1); } None { } }
   s = pick(True);
   match s { x: Suit { io::println(x == Suit::Spades); } None { io::println("none"); } }
   io::println(pick(False) == None);
@@ -837,13 +837,13 @@ TEST(Optional, StructWithReferencesWrappedAsAnArgument) {
       io::println(take(Item("x", Node(1))));
       h = Holder(Item("y", Node(2)));
       match h.v {
-        i: Item { io::println(i.name + Str(i.node.n)); }
+        i: view Item { io::println(i.name + Str(i.node.n)); }
         None { io::println("none"); }
       }
       m = Maybe((1, "a"));
       io::println(m.v != None);
       match m.v {
-        t: (int, Str) { io::println(t); }
+        t: view (int, Str) { io::println(t); }
         None { io::println("none"); }
       }
       l = collections::List<(int, Str)?>();
@@ -935,17 +935,17 @@ fn main() -> int {
   d: (int, P?) = (5, P(6, 7));
   e: (int, (int, (Str, int)?)?) = (8, (9, ("z", 10)));
   f: ((Str, Str)?, (Str, Str)?)[2] = [(("a", "b"), None), (None, ("c", "d"))];
-  match a.1 { v: (Str, Str) { io::println(v.0 + v.1); } None { io::println("none a"); } }
-  match b.1 { v: (Str, Str) { io::println(v.0 + v.1); } None { io::println("none b"); } }
+  match a.1 { v: view (Str, Str) { io::println(v.0 + v.1); } None { io::println("none a"); } }
+  match b.1 { v: view (Str, Str) { io::println(v.0 + v.1); } None { io::println("none b"); } }
   match c.0 { v: (int, int) { io::println(Str(v.0 + v.1)); } None { io::println("none c"); } }
   match d.1 { pt: P { io::println(Str(pt.x * pt.y)); } None { io::println("none d"); } }
   match e.1 {
-    v: (int, (Str, int)?) {
+    v: view (int, (Str, int)?) {
       match v.1 { w: (Str, int) { io::println(w.0 + Str(v.0 + w.1)); } None { io::println("none e2"); } }
     }
     None { io::println("none e"); }
   }
-  match f[1].1 { v: (Str, Str) { io::println(v.0 + v.1); } None { io::println("none f"); } }
+  match f[1].1 { v: view (Str, Str) { io::println(v.0 + v.1); } None { io::println("none f"); } }
   io::println(a.toString() + " " + b.toString() + " " + e.toString() + " " + d.toString());
   a = (11, ("p", "q"));
   io::println(a.toString());
@@ -969,11 +969,11 @@ import ::memory;
 struct Eight { a: int; b: int; c: int; d: int; e: int; f: int; g: int; h: int; }
 struct Nine { a: int; b: int; c: int; d: int; e: int; f: int; g: int; h: int; i: int; }
 fn pick(x: Eight?) -> int { match x { e: Eight { return e.a + e.h; } None { return -1; } } }
-fn boxed(n: memory::Box<Nine>?) -> int { match n { b: memory::Box<Nine> { return b.value().i; } None { return -2; } } }
+fn boxed(n: memory::Box<Nine>?) -> int { match n { b: view memory::Box<Nine> { return b.value().i; } None { return -2; } } }
 fn main() -> int {
   t: (Str, int, int, int, int, int, int, int)? = ("t", 2, 3, 4, 5, 6, 7, 8);
   io::println(Str(pick(Eight(1, 2, 3, 4, 5, 6, 7, 8))) + " " + Str(pick(None)));
-  match t { v: (Str, int, int, int, int, int, int, int) { io::println(v.0 + Str(v.7)); } None { io::println("none"); } }
+  match t { v: view (Str, int, int, int, int, int, int, int) { io::println(v.0 + Str(v.7)); } None { io::println("none"); } }
   io::println(Str(boxed(memory::Box<Nine>(Nine(1, 2, 3, 4, 5, 6, 7, 8, 9)))) + " " + Str(boxed(None)));
   return 0;
 }
@@ -1002,8 +1002,8 @@ TEST(Optional, OneArmAfterAs) {
       none: P? = None;
       match none as p: view P { io::println("not printed"); }
 
-      match mk(3) as n: view Node { io::println("node " + Str(n.w)); }
-      match mk(-1) as n: view Node { io::println("not printed"); }
+      match mk(3) as n: Node { io::println("node " + Str(n.w)); }
+      match mk(-1) as n: Node { io::println("not printed"); }
       match mk(5) as Node { io::println("a Node"); }
 
       st: Step = Step::Done(7);

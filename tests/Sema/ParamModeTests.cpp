@@ -1522,8 +1522,9 @@ fn main() -> int {
   expectErrors(
       r, {":18:7: error: 'd' is a 'view' local; 'tick' is not a 'view fn'",
           ":19:7: error: 'd' is a 'view' local; cannot assign to its field 'n'",
-          ":20:12: error: 'd' is a 'view' local; it can only be passed to a "
-          "'view' parameter, and parameter 1 of 'keep' is not one",
+          ":20:12: error: 'd' is a 'match' binding, a borrow of 'a' ('match "
+          "move a' binds what it owns); it can only be passed to a 'view' "
+          "parameter, and parameter 1 of 'keep' is not one",
           ":22:7: error: 'a' is viewed by 'view' local 'd' until 'd' is last "
           "used; 'tick' is not a 'view fn'",
           ":30:22: error: cannot assign to 'view' local 'x'"});

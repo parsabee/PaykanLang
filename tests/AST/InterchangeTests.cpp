@@ -1778,7 +1778,7 @@ TEST(ASTInterchange, ErrorArms) {
               ("paykan_interchange_arm_" + std::to_string(::getpid()) + ".pkn");
   std::ofstream(path) << "fn f(r: A ! A | B) {\n"
                          "  match r {\n"
-                         "    a: A { }\n"
+                         "    a: view A { }\n"
                          "    ! e: inout A { }\n"
                          "    ! B { }\n"
                          "  }\n"
@@ -1806,7 +1806,7 @@ TEST(ASTInterchange, ErrorArms) {
   EXPECT_EQ(d, dump(driver.getRoot()));
   EXPECT_NE(d.find("MatchArm error binding='e' inout\n"), std::string::npos)
       << d;
-  EXPECT_NE(d.find("MatchArm binding='a'\n"), std::string::npos) << d;
+  EXPECT_NE(d.find("MatchArm binding='a' view\n"), std::string::npos) << d;
   EXPECT_EQ(write(*back), text);
 
   const std::string pre = "(paykan-ast 1 (unit (fn \"f\" (type-params) "

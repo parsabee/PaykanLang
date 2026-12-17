@@ -2010,8 +2010,8 @@ fn main() -> int {
   }
   let o = m::Holder(m::r(s));
   match o.f {
-    v: m::Node { let u: m::Node = v; }
-    ! e: err::Status { }
+    v: shared m::Node { let u: m::Node = v; }
+    ! e: view err::Status { }
   }
   let b: m::Base = m::Base(s);
   match b.get() {
@@ -2060,7 +2060,7 @@ TEST(Module, AnImportedResultKeepsItsValuesQualifier) {
       "main.pkn:32:18: error: cannot store a 'shared Node' " +
       toMutable + shared +
       "\n"
-      "main.pkn:37:18: error: cannot store a 'shared Node' in variable 'u', "
+      "main.pkn:37:25: error: cannot store a 'shared Node' in variable 'u', "
       "a unique reference: " +
       shared +
       "\n"
@@ -2161,8 +2161,8 @@ fn main() -> int {
   }
   let o = m::Holder(m::r(s));
   match o.f {
-    v: m::Node { let u: m::Node = v; }
-    e: _ { }
+    v: shared m::Node { let u: m::Node = v; }
+    e: view _ { }
   }
   let b: m::Base = m::Base(s);
   match b.get() {
@@ -2211,7 +2211,7 @@ TEST(Module, AnImportedResultWithSeveralErrorsKeepsItsValuesQualifier) {
       "main.pkn:35:18: error: cannot store a 'shared Node' " +
       toMutable + shared +
       "\n"
-      "main.pkn:40:18: error: cannot store a 'shared Node' in variable 'u', "
+      "main.pkn:40:25: error: cannot store a 'shared Node' in variable 'u', "
       "a unique reference: " +
       shared +
       "\n"

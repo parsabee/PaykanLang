@@ -473,6 +473,12 @@ bool Sema::startBorrow(const ast::Expr *place, const std::string &by,
   }
   const size_t before = Borrows.size();
   borrowRoots(place, by, inout, block, end);
+  // What the borrow holds, as written: a borrow of one part of a variable
+  // leaves its other parts alone (`self.next` and `self.n`).
+  for (size_t i = before; i < Borrows.size(); ++i) {
+    Borrows[i].Place = placeText(place);
+    Borrows[i].At = place->getLocation();
+  }
   if (reached.empty())
     return true;
   // A place rooted in no variable (a call's result, a conditional) keeps
@@ -484,6 +490,7 @@ bool Sema::startBorrow(const ast::Expr *place, const std::string &by,
   const ast::UnaryExpr *wait = awaitIn(place);
   for (size_t i = before; i < Borrows.size(); ++i) {
     Borrows[i].Reached = reached;
+    // The entry a rootless place pushed above has none yet.
     Borrows[i].Place = placeText(place);
     Borrows[i].At = place->getLocation();
     Borrows[i].AcrossWait = wait != nullptr;
@@ -506,6 +513,23 @@ void Sema::borrowRoots(const ast::Expr *place, const std::string &by,
     for (const ast::Expr *from : r->From)
       borrowRoots(from, by, inout, block, end);
     return;
+  }
+  // A part read through an `atomic` reference: the read copies the reference
+  // the cell holds, and the arm's own hold keeps that object alive, so the
+  // variable may take another while the binding lives.
+  for (const ast::Expr *p = place;;) {
+    const ast::Expr *base = nullptr;
+    if (const auto *ma = ast::dyn_cast<ast::MemberAccessExpr>(p))
+      base = ma->getReceiver();
+    else if (const auto *se = ast::dyn_cast<ast::SubscriptExpr>(p))
+      base = se->getArray();
+    else if (const auto *ti = ast::dyn_cast<ast::TupleIndexExpr>(p))
+      base = ti->getTuple();
+    else
+      break;
+    if (qualifierOf(base).Form == ast::QualForm::Atomic)
+      return;
+    p = base;
   }
   const ast::Identifier *root = placeRoot(place);
   if (!root)
@@ -781,11 +805,31 @@ bool Sema::visitArmBody(ast::MatchArm *arm, const ast::Expr *subject) {
   return ok;
 }
 
-const Sema::Borrow *Sema::activeBorrow(const std::string &name,
-                                       bool inout) const {
+/// Whether two places of one variable may name the same storage: one is the
+/// other, or a part of it (`self.next` and `self.next.n`, not `self.n`).  A
+/// path through a subscript or a call reaches a part the text does not name
+/// (`xs[i]`, `b.peek()`), so where such paths part they may still meet.
+static bool placesOverlap(std::string_view a, std::string_view b) {
+  auto opaque = [](std::string_view p) {
+    return p.find('[') != std::string_view::npos ||
+           p.find('(') != std::string_view::npos;
+  };
+  if (a.empty() || b.empty())
+    return true;
+  if (a.size() > b.size())
+    std::swap(a, b);
+  if (b.compare(0, a.size(), a) != 0)
+    return opaque(a) || opaque(b);
+  return b.size() == a.size() || b[a.size()] == '.' || b[a.size()] == '[' ||
+         opaque(a);
+}
+
+const Sema::Borrow *Sema::activeBorrow(const std::string &name, bool inout,
+                                       std::string_view place) const {
   const Scope *owner = CurrentScope ? CurrentScope->findOwner(name) : nullptr;
   for (const Borrow &b : Borrows)
-    if (b.Root == name && b.Inout == inout && b.RootScope == owner)
+    if (b.Root == name && b.Inout == inout && b.RootScope == owner &&
+        placesOverlap(b.Place, place))
       return &b;
   return nullptr;
 }
@@ -802,8 +846,9 @@ bool Sema::checkNotBorrowed(const std::string &name, ast::SourceLocation loc) {
   return false;
 }
 
-std::string Sema::viewedBy(const std::string &name) const {
-  const Borrow *b = activeBorrow(name, /*inout=*/false);
+std::string Sema::viewedBy(const std::string &name,
+                           std::string_view place) const {
+  const Borrow *b = activeBorrow(name, /*inout=*/false, place);
   if (!b)
     return "";
   return "'" + name + "' is viewed by 'view' local '" + b->By + "' until '" +

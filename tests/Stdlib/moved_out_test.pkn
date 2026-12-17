@@ -196,7 +196,7 @@ class Machine {
 // An arm that binds nothing lets go of the subject, whatever its siblings do.
 fn step(m: shared mutable Machine) -> int {
   match m.s {
-    r: Running { return r.j.id; }
+    r: view Running { return r.j.id; }
     Waiting {
       let old = mem::replace(m.s, State::Idle);
       return 2;

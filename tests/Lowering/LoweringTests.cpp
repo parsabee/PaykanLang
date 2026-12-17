@@ -471,11 +471,11 @@ class H {
 
 fn fields(h: H) -> int {
   match h.o {
-    x: C { return x.p.a; }
+    x: view C { return x.p.a; }
     None { }
   }
   match h.c {
-    y: C { return y.p.a; }
+    y: view C { return y.p.a; }
   }
   return 0;
 }
@@ -1341,7 +1341,7 @@ TEST(Lowering, AReadIsHeldAcrossACallThatMayRunADeinit) {
       n: int;
       fn __deinit__() {
         match self.w {
-          b: Board { b.top = Label("new"); }
+          b: shared mutable Board { b.top = Label("new"); }
           None { }
         }
       }
@@ -3115,7 +3115,7 @@ TEST(Lowering, MatchBindingOnAVariableSubjectAcquiresItsBox) {
     fn main() -> int {
       x: A = A(1);
       match x {
-        a: A { io::println(Str<int>(a.v)); }
+        a: view A { io::println(Str<int>(a.v)); }
       }
       return 0;
     }
@@ -3168,9 +3168,9 @@ TEST(Lowering, ReassigningTheSubjectInsideAnArmKeepsTheBindingAlive) {
     class B extn A { view fn name() -> Str { return "B"; } }
     impl B { fn __init__() { __super__(); } }
     fn main() -> int {
-      x: A = B();
+      x: shared mutable A = B();
       match x {
-        b: B { x = A(); io::println(b.name()); }
+        b: shared mutable B { x = A(); io::println(b.name()); }
         _ { }
       }
       return 0;
@@ -5701,11 +5701,11 @@ fn peek(o: view Base) -> int {
   return t;
 }
 fn own() -> int {
-  b: Base = Node(1, 2);
-  match b { n: Node { return n.w; } _ { return 0; } }
+  b: shared Base = Node(1, 2);
+  match b { n: shared Node { return n.w; } _ { return 0; } }
 }
 impl Base {
-  shared fn m() -> int { match self { n: Node { return n.w; } _ { return 0; } } }
+  shared fn m() -> int { match self { n: shared mutable Node { return n.w; } _ { return 0; } } }
 }
 fn main() -> int {
   s: shared mutable Base = Node(6, 7);

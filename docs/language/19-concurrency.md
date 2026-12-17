@@ -242,8 +242,9 @@ Cache'; write 'shared mutable Cache' to change it); cannot assign to its field '
 unique field carries no word of its own, since it follows its root. A `match` binding is in
 its subject's form, and a qualifier written on its arm must be that form
 ([A qualified subject](08-match.md#a-qualified-subject)):
-- On a variable or a field, a binding of a unique move-only part is a borrow of it, a
-  `view`, and a binding of a `shared` part is a copy of the reference.
+- On a variable or a field, an arm binding a move-only part says how it binds: `view` or
+  `inout` borrows it, and under a `shared` subject `shared` (or `shared mutable`) copies
+  the reference.
 - `match move x` binds owned parts in the subject's form, which write under a unique or
   `shared mutable` subject and read under a `shared` one.
 - An `inout` binding on a unique or `shared mutable` place writes what it names in place.

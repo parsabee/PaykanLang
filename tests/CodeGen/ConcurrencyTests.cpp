@@ -898,7 +898,7 @@ TEST(Concurrency, AFieldStoreFreezesOrMakesACell) {
     }
     async fn read(c: atomic Item) -> int {
       match c.child {
-        ch: Item { return c.v + ch.v; }
+        ch: view Item { return c.v + ch.v; }
         None { return c.v; }
       }
     }
@@ -1208,8 +1208,10 @@ TEST(Concurrency, AHoldOfAPartOfAFrozenValueKeepsItAlive) {
       let h: shared mutable H = H(C("o" + Str(2), None));
       io::println(Str(look(h.cfg.name, h)));
       r: atomic C = C("s", K(1));
+      // The arm holds the reference the read copied, so the cell is set
+      // again while the arm still has what it held.
       match r.opt {
-        k: K { r = C("t", None); io::println(Str(k.v)); }
+        k: view K { r = C("t", None); io::println(Str(k.v)); }
         None { }
       }
       return 0;
@@ -1370,7 +1372,7 @@ TEST(Concurrency, CompareExchangeHoldsWhatExpectedIsIn) {
       w: shared mutable W = W(B(0), None);
       n.compareExchange(w.b.e, rep(w));
       match w.c {
-        c: B { io::println(Str(c.e)); }
+        c: view B { io::println(Str(c.e)); }
         None { }
       }
       return 0;

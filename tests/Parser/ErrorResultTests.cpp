@@ -639,8 +639,9 @@ TEST(ErrorResult, ErrorArmSyntaxErrors) {
     const char *Arm, *Error, *Fixed;
   };
   const Case cases[] = {
-      {"! ! e: A { }", "1:24: an error arm takes one '!': drop the second '!'",
-       "! e: A { }"},
+      {"! ! e: view A { }",
+       "1:24: an error arm takes one '!': drop the second '!'",
+       "! e: view A { }"},
       {"!!A { }", "1:23: an error arm takes one '!': drop the second '!'",
        "!A { }"},
       {"! _ { }",

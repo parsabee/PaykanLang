@@ -27,10 +27,10 @@ void expectErrors(const SemaResult &r,
 
 } // namespace
 
-// A downcast binding keeps its subject's form: on a `shared Base` it is a
-// `shared Node`, copied out freely and read-only; on a `shared mutable` one it
-// is written through.  Writing the form on the arm is optional, and a
-// written form must be the subject's too.
+// A downcast binding of a `shared` place writes the subject's form: on a
+// `shared Base` it is a `shared Node`, copied out freely and read-only; on a
+// `shared mutable` one it is written through.  A `view` or `inout` arm
+// borrows it instead, and a written form must be the subject's.
 TEST(MatchBinding, ABindingHoldsItsSubjectsForm) {
   auto r = semaCheck(R"(class Base { v: int; }
 class Node extn Base { w: int; }
@@ -38,9 +38,10 @@ fn main() -> int {
   s: shared Base = Node(1, 2);
   m: shared mutable Base = Node(3, 4);
   kept: shared Node? = None;
-  match s { n: Node { kept = n; } _ { } }
+  k = 0;
+  match s { n: view Node { k = k + n.w; } _ { } }
   match s { n: shared Node { kept = n; } _ { } }
-  match m { n: Node { n.w = 5; } _ { } }
+  match m { n: inout Node { n.w = 5; } _ { } }
   match m { n: shared mutable Node { n.w = 6; } _ { } }
   return 0;
 }
@@ -50,7 +51,7 @@ fn main() -> int {
 class Node extn Base { w: int; }
 fn main() -> int {
   s: shared Base = Node(1, 2);
-  match s { n: Node { n.w = 3; } _ { } }
+  match s { n: inout Node { n.w = 3; } _ { } }
   match s { n: atomic Node { } _ { } }
   match s { n: shared mutable Node { } _ { } }
   o: shared mutable Node? = Node(4, 5);
@@ -62,8 +63,8 @@ fn main() -> int {
 )");
   expectErrors(
       bad,
-      {":5:23: error: 'n' is immutable (a 'shared Node'; write 'shared "
-       "mutable Node' to change it)",
+      {":5:9: error: 's' is immutable (a 'shared Base'; write 'shared "
+       "mutable Base' to change it); it cannot be bound by 'inout' arm 'n'",
        ":6:13: error: 'n' binds part of a 'shared Base': its type is "
        "'shared Node', not 'atomic Node'",
        ":7:13: error: 'n' binds part of a 'shared Base': its type is "
@@ -167,7 +168,7 @@ fn main() -> int {
   let d: mutex Node = Node(7, 8);
   d.w = 9;
   p: mutex Node? = d;
-  match p { n: Node { n.w = 9; } None { } }
+  match p { n: view Node { n.w = 9; } None { } }
   return 0;
 }
 )");
@@ -178,7 +179,7 @@ fn main() -> int {
        "view { }' (or 'inout')",
        ":7:13: error: 'o' is a 'mutex Base?': reach its contents in 'lock o",
        ":9:3: error: 'd' is a 'mutex Node': reach its contents in 'lock d",
-       ":11:23: error: 'n' is a 'mutex Node': reach its contents in 'lock n"});
+       ":11:28: error: 'n' is a 'mutex Node': reach its contents in 'lock n"});
   auto fine = semaCheck(R"(class Base { v: int; }
 class Node extn Base { w: int; }
 fn main() -> int {
@@ -188,7 +189,7 @@ fn main() -> int {
   }
   o: mutex Base? = c;
   match o {
-    b: Base { lock b as v: view { match v { n: Node { } _ { } } } }
+    b: view Base { lock b as v: view { match v { n: Node { } _ { } } } }
     None { }
   }
   return 0;

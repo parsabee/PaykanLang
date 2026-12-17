@@ -132,7 +132,7 @@ fn main() -> int {
     let s = S("sfield", 1); let s2 = s; s.name.concat("!");
     let o: shared mutable Str? = "opt";
     let o2 = o;
-    match o { x: Str { x.concat("!"); } _ {} }
+    match o { x: inout Str { x.concat("!"); } _ {} }
     let g = Box<shared mutable Str>("gen"); let gv = g.v; g.v.concat("!");
     let r = made(); let r2 = r; r.concat("!");
     let v = madeVia(); let v2 = v; v.concat("!");
@@ -249,7 +249,7 @@ fn main() -> int {
     m = Maybe::Just("just");
     match m { j: inout Just { j.text.concat("%"); } _ {} }
     shown: Str = "nothing";
-    match m { j: Just { shown = j.text.clone(); } _ {} }
+    match m { j: view Just { shown = j.text.clone(); } _ {} }
     io::println(old + " " + x + " " + y + " " + shown);
   }
   io::println(lit() + " " + "new" + " " + "set" + " " + "just" + " " + "other");
@@ -390,7 +390,7 @@ fn main() -> int {
     let o3: Obj = lit();
     let a: shared mutable Obj = move o3;
     let b = a;
-    match a { s: Str { s.concat("3"); } _ {} }
+    match a { s: inout Str { s.concat("3"); } _ {} }
     l = cl::List<Obj>();
     l.push("lo");
     e = l.pop();
@@ -459,7 +459,7 @@ fn main() -> int {
     e.concat("5");
     let f = opt("f");
     let f2 = f;
-    match f { z: Str { z.concat("6"); } _ {} }
+    match f { z: inout Str { z.concat("6"); } _ {} }
     let h = fn(s: Str) -> shared mutable Str => s;
     let i = h("i");
     let i2 = i;

@@ -25,7 +25,7 @@ class Counter {
     me: weak mutable = self;
     return fn(d: int) -> int {
       match me {
-        c: Counter { return c.__count + d; }
+        c: view Counter { return c.__count + d; }
         None { return d; }
       }
     };

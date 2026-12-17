@@ -242,7 +242,7 @@ TEST(Ownership, MatchBindingVarDecls) {
     fn main() -> int {
       o: shared Obj = A();
       match o {
-        b: A {
+        b: shared A {
           c: shared A = b;
           d = b;
           io::println(Str<int>(c.x + d.x));
@@ -340,7 +340,7 @@ TEST(Ownership, MatchBindingCopied) {
     fn main() -> int {
       o: shared Obj = A();
       match o {
-        b: A {
+        b: shared A {
           c = b;
           io::println(Str<int>(c.x));
         }
@@ -1865,7 +1865,7 @@ TEST(Ownership, WhatAnInitReplacesDiesWhereItIsReplaced) {
       wk: weak = x;
       p = Pair(move x, Node("y"), wk);
       match p.c {
-        c: Node { io::println(p.a.name + " " + c.name); }
+        c: view Node { io::println(p.a.name + " " + c.name); }
         None { io::println("no c"); }
       }
       p = Pair(Node("z"), None, None);
@@ -1881,7 +1881,7 @@ TEST(Ownership, WhatAnInitReplacesDiesWhereItIsReplaced) {
       k = Kid(move a, Node("b"), wa);
       io::println(t.n.name + " " + k.s.name + " " + k.t.name);
       match l.o {
-        o: Node { io::println(o.name); }
+        o: view Node { io::println(o.name); }
         None { io::println("no o"); }
       }
       return 0;

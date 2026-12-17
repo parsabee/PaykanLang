@@ -92,7 +92,7 @@ TEST(Weak, FieldsBreakCycles) {
       w: weak mutable = root;
       root = Node("other");
       io::println(b.path());
-      match w { n: Node { io::println(n.name); } None { io::println("root gone"); } }
+      match w { n: view Node { io::println(n.name); } None { io::println("root gone"); } }
       return 0;
     }
   )");
@@ -123,7 +123,7 @@ TEST(Weak, LambdasCaptureWeakly) {
         me: weak mutable Button? = self;
         self.onClick = fn() -> Str {
           match me {
-            b: Button { return "clicked " + b.label; }
+            b: view Button { return "clicked " + b.label; }
             None { return "no button"; }
           }
         };
@@ -187,7 +187,7 @@ TEST(Weak, PassedReturnedAndStored) {
   auto r = compileAndRun(R"(import ::io;
     class P { v: int; }
     impl P { fn __init__(v: int) { self.v = v; } }
-    fn take(p: shared P?) -> Str { match p { q: P { return Str(q.v); } None { return "none"; } } }
+    fn take(p: shared P?) -> Str { match p { q: view P { return Str(q.v); } None { return "none"; } } }
     fn look(p: view P?) -> Str { match p { q: P { return Str(q.v); } None { return "none"; } } }
     fn pass(p: shared P?) -> shared P? { return p; }
     class Holder { item: shared P?; peek: weak P?; }
@@ -232,15 +232,15 @@ TEST(Weak, InheritedAndGenericFields) {
       d = Derived("d");
       e: shared = Derived("e");
       d.owner = e;
-      match d.owner { o: Derived { io::println(o.tag); } _ { io::println("other"); } }
+      match d.owner { o: view Derived { io::println(o.tag); } _ { io::println("other"); } }
       e = Derived("f");
-      match d.owner { o: Base { io::println("alive"); } None { io::println("gone"); } }
+      match d.owner { o: view Base { io::println("alive"); } None { io::println("gone"); } }
       c1 = Cell<int>(1);
       c2: shared = Cell<int>(2);
       c1.next = c2;
-      match c1.next { n: Cell<int> { io::println(Str(n.value)); } None { io::println("none"); } }
+      match c1.next { n: view Cell<int> { io::println(Str(n.value)); } None { io::println("none"); } }
       c2 = Cell<int>(3);
-      match c1.next { n: Cell<int> { io::println(Str(n.value)); } None { io::println("none"); } }
+      match c1.next { n: view Cell<int> { io::println(Str(n.value)); } None { io::println("none"); } }
       return 0;
     }
   )");
@@ -309,7 +309,7 @@ TEST(Weak, CursorInAViewMethod) {
         cur: weak = self.head;
         while cur != None {
           match cur {
-            n: Node {
+            n: shared Node {
               if n.v == v { return n; }
               cur = n.next;
             }
@@ -334,7 +334,7 @@ TEST(Weak, CursorInAViewMethod) {
       io::println(show(c));
       kept: shared Node? = c.find(2);
       c = Chain();
-      match kept { n: Node { io::println(Str(n.v)); } None { io::println("gone"); } }
+      match kept { n: view Node { io::println(Str(n.v)); } None { io::println("gone"); } }
       return 0;
     }
   )");
@@ -354,9 +354,9 @@ TEST(Weak, StringsAndObjects) {
       o: shared Obj = "an " + "object";
       wo: weak Obj? = o;
       wn: weak Obj? = None;
-      match ws { t: Str { io::println(t); } None { io::println("gone"); } }
+      match ws { t: view Str { io::println(t); } None { io::println("gone"); } }
       s = "x";
-      match ws { t: Str { io::println(t); } None { io::println("gone"); } }
+      match ws { t: view Str { io::println(t); } None { io::println("gone"); } }
       io::println(Str(wo == None) + " " + Str(wn == None));
       o = "another";
       io::println(Str(wo == None));

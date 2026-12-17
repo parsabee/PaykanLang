@@ -145,7 +145,7 @@ fn pass() -> ! Bad {
   let r = found();
   match r {
     n: int { }
-    ! e: Bad { raise e; }
+    ! e: view Bad { raise e; }
   }
 }
 fn main() -> int { return 0; }
@@ -176,7 +176,7 @@ fn main() -> int { return 0; }
 impl Bad { view fn message() -> Str { return "bad"; } }
 impl Raisable for Bad;
 fn take(o: (Str ! Bad)?) -> Str ! Bad {
-  match o { r: Str ! Bad { return try r; } None { return "none"; } }
+  match o { r: view Str ! Bad { return try r; } None { return "none"; } }
 }
 fn main() -> int { return 0; }
 )pkn"},
@@ -1041,7 +1041,7 @@ fn main() -> int {
   x: Node? = Node(1);
   kept: Node? = None;
   match x {
-    n: Node { kept = n; }
+    n: view Node { kept = n; }
     None { }
   }
   return 0;

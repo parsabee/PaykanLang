@@ -158,10 +158,10 @@ fn main() -> int {
   match n { 3 { keep(move b); } _ { keep(move b); } }
   n = n + keep(b);
   c = Job("c");
-  match o { x: Job { keep(move c); } }
+  match o { x: view Job { keep(move c); } }
   n = n + keep(c);
   d = Job("d");
-  match o { x: Job { keep(move d); return n; } None { } }
+  match o { x: view Job { keep(move d); return n; } None { } }
   n = n + keep(move d);
   e = Job("e");
   match n { 3 { keep(move e); e = Job("ee"); } _ { } }
@@ -175,7 +175,7 @@ fn main() -> int {
           ":13:16: error: 'b' was moved at 12:22; it cannot be used after the "
           "move",
           ":16:16: error: 'c' may have been moved (by the 'match' at 15:3, "
-          "at 15:27); it cannot be used after a move"});
+          "at 15:32); it cannot be used after a move"});
   for (const char *line : {":19:", ":22:"})
     EXPECT_EQ(r.Diagnostics.find(std::string(".pkn") + line), std::string::npos)
         << line << "\n"

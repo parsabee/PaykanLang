@@ -71,8 +71,8 @@ fn save(readOnly: bool) -> ! ReadOnly {
 fn show(r: int ! Missing | BadNumber | OutOfRange) {
   match r {
     n: int { io::println("port " + Str(n)); }
-    ! e: Missing { io::println(e.message()); }
-    e: _ { io::println(e.message()); }
+    ! e: view Missing { io::println(e.message()); }
+    e: view _ { io::println(e.message()); }
   }
 }
 
@@ -109,7 +109,7 @@ fn main() -> int {
   }
   let later: (int ! Missing)? = None;
   match later {
-    r: int ! Missing { }
+    r: view int ! Missing { }
     _ { io::println("none yet"); }
   }
   return 0;

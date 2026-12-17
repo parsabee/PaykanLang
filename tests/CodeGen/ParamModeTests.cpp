@@ -658,7 +658,7 @@ TEST(LocalBorrow, InoutArmsWriteThrough) {
         None { }
       }
       match o {
-        y: Dog { io::print("dog" + Str(y.get()) + " "); }
+        y: view Dog { io::print("dog" + Str(y.get()) + " "); }
         _ { }
       }
       adopt(a);

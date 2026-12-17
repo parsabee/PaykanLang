@@ -336,10 +336,10 @@ fn opt() -> int? ! A { return None; }
 fn sets(r: int ! A | B, q: int ! A | B) -> bool {
   match r {
     n: int { return False; }
-    x: _ {
+    x: view _ {
       match q {
         m: int { return False; }
-        y: _ { return x == y and y != x; }
+        y: view _ { return x == y and y != x; }
       }
     }
   }
@@ -373,10 +373,10 @@ fn fs() -> int ! S { return 1; }
 fn sets(r: int ! A | B, q: int ! A | C) {
   match r {
     n: int { }
-    x: _ {
+    x: view _ {
       match q {
         m: int { }
-        y: _ {
+        y: view _ {
           let d = x == A();
           let e = x == y;
           let g = x >= x;
@@ -458,14 +458,14 @@ fn main() -> int {
   r = fa();
   match r {
     n: int { let a = n == 3; }
-    ! e: A { }
+    ! e: view A { }
   }
   match fab() {
     n: int { }
     x: _ {
       match x {
-        a: A { let d = a == A(); }
-        b: B { }
+        a: view A { let d = a == A(); }
+        b: view B { }
       }
     }
   }
@@ -692,7 +692,7 @@ fn g(c: bool) {
   let ys = [hs(), hb(), hs()];
   b: (int ! Base)[3] = move ys;
   let ss = [ns(), nb()];
-  match ss[0] { n: Node { } ! e: Base { } }
+  match ss[0] { n: view Node { } ! e: view Base { } }
   let vv = [vs(), vb()];
   d: (! Base)[2] = move vv;
   let zs = [fa(), fab(), fba(), fb()];
@@ -710,7 +710,7 @@ fn g(c: bool) {
         m: int { }
         y: _ {
           let es = [move x, move y];
-          match es[0] { p: A { } q: B { } r: C { } }
+          match es[0] { p: view A { } q: view B { } r: view C { } }
         }
       }
     }
@@ -766,28 +766,28 @@ fn g(c: bool) {
     n: int { }
     e: _ {
       let pick = if c then move e else B();
-      match pick { a: A { } b: B { } }
+      match pick { a: view A { } b: view B { } }
     }
   }
   match fab() {
     n: int { }
     e: _ {
       let es = [move e, A()];
-      match es[1] { a: A { } b: B { } }
+      match es[1] { a: view A { } b: view B { } }
     }
   }
   match fab() {
     n: int { }
     e: _ {
       let es = [A(), B(), move e, B()];
-      match es[0] { a: A { } b: B { } }
+      match es[0] { a: view A { } b: view B { } }
     }
   }
   match fbc() {
     n: int { }
     e: _ {
       let es = [Sub(), move e, C(), Base()];
-      match es[0] { b: Base { } c: C { } }
+      match es[0] { b: view Base { } c: view C { } }
     }
   }
 }
@@ -989,7 +989,7 @@ fn element(xs: view D[]) -> int ! D { return xs[0]; }
 fn copied(e: view S) -> int ! S { return e; }
 fn text(e: view T) -> int ! T { return e; }
 fn set(r: view (int ! A | B)) -> int ! A | B {
-  match r { n: int { return n; } e: _ { return e; } }
+  match r { n: int { return n; } e: view _ { return e; } }
 }
 fn either(c: bool, a: view D, b: view D) -> int ! D {
   return if c then a else b;
@@ -1123,77 +1123,77 @@ fn see(r: view int ! A) { }
   expectErrors(check(std::string(decls) + R"pkn(class H {
   r: int ! A;
   fn param(q: int ! A) -> int ! A {
-    match q { n: int { return n; } ! e: A { return e; } }
+    match q { n: int { return n; } ! e: view A { return e; } }
   }
   fn field() -> int ! A {
-    match self.r { n: int { return n; } ! e: A { return e; } }
+    match self.r { n: int { return n; } ! e: view A { return e; } }
   }
 }
 fn local() -> int ! A {
   let r = fa();
-  match r { n: int { return n; } ! e: A { return e; } }
+  match r { n: int { return n; } ! e: view A { return e; } }
 }
 fn set() -> int ! A | B {
   r = fab2();
-  match r { n: int { return n; } e: _ { return e; } }
+  match r { n: int { return n; } e: view _ { return e; } }
 }
 fn rest() -> int ! A {
   r = fa();
-  match r { n: int { return n; } e: _ { return e; } }
+  match r { n: int { return n; } e: view _ { return e; } }
 }
 fn copyable(r: int ! D) -> int ! D {
-  match r { n: int { return n; } ! e: D { return e; } }
+  match r { n: int { return n; } ! e: view D { return e; } }
 }
 fn optional(o: A?) -> int ! A {
-  match o { a: A { return a; } None { return 0; } }
+  match o { a: view A { return a; } None { return 0; } }
 }
 fn down(o: Obj) -> int ! A {
-  match o { a: A { return a; } _ { return 0; } }
+  match o { a: view A { return a; } _ { return 0; } }
 }
 fn inner(c: bool) -> int ! A {
   r = fa();
   if c {
-    match r { n: int { return n; } ! e: A { if c { return e; } } }
+    match r { n: int { return n; } ! e: view A { if c { return e; } } }
   }
   return 0;
 }
 fn renewed() -> int ! A {
   for i in 0..2 {
     r = fa();
-    match r { n: int { see(fa()); } ! e: A { return e; } }
+    match r { n: int { see(fa()); } ! e: view A { return e; } }
   }
   return 0;
 }
 fn lambda() -> int {
   for i in 0..2 {
     l = fn(r: int ! A) -> int ! A {
-      match r { n: int { return n; } ! e: A { return e; } }
+      match r { n: int { return n; } ! e: view A { return e; } }
     };
   }
   return 0;
 }
 fn borrowed(r: view int ! A) -> int ! A {
-  match r { n: int { return n; } ! e: A { return e; } }
+  match r { n: int { return n; } ! e: view A { return e; } }
 }
 fn after() -> int ! A {
   r = fa();
-  match r { n: int { see(fa()); } ! e: A { return e; } }
+  match r { n: int { see(fa()); } ! e: view A { return e; } }
   see(r);
   return 1;
 }
 fn inArm() -> int ! A {
   r = fa();
-  match r { n: int { see(r); return n; } ! e: A { return e; } }
+  match r { n: int { see(r); return n; } ! e: view A { return e; } }
 }
 fn loop() -> int ! A {
   r = fa();
   for i in 0..2 {
-    match r { n: int { see(fa()); } ! e: A { return e; } }
+    match r { n: int { see(fa()); } ! e: view A { return e; } }
   }
   return 0;
 }
 fn copied(r: view int ! D) -> int ! D {
-  match r { n: int { return n; } ! e: D { return e; } }
+  match r { n: int { return n; } ! e: view D { return e; } }
 }
 fn pair(p: (A, int)) -> int ! A { return p.0; }
 fn triple() -> int ! A {
@@ -1672,7 +1672,7 @@ fn main() -> int {
   b: (Str ! S)[2] = ["x", "y"];
   c: (int ! S | A)[2] = [1, 2];
   parallel for i in 0..2 {
-    match a[i] { n: int { } ! e: A { } }
+    match a[i] { n: int { } ! e: view A { } }
     match b[i] { s: Str { } ! e: S { } }
     match c[i] { n: int { } e: _ { } }
   }
@@ -2169,7 +2169,7 @@ impl W { view fn peek() -> Str ! A { return try self.r; } }
 fn param(r: view Str ! A) -> Str ! A { return try r; }
 fn field(h: view H) -> Str ! A { let s = try h.s; return s; }
 fn binding(o: (Str ! A)?) -> Str ! A {
-  match o { r: Str ! A { return try r; } None { return "none"; } }
+  match o { r: view Str ! A { return try r; } None { return "none"; } }
 }
 fn owned(o: (Str ! A)?) -> Str ! A {
   match move o { r: Str ! A { return try move r; } None { return "none"; } }
@@ -2289,7 +2289,7 @@ fn bind() -> ! A {
   let r = fa();
   match r {
     n: int { }
-    ! e: A { raise e; }
+    ! e: view A { raise e; }
   }
 }
 fn shared1() -> ! A { let s = mk(); raise s; }
@@ -2392,35 +2392,35 @@ fn aa() -> A ! A { return A(); }
 fn aab() -> A ! A | B { return A(); }
 fn both(r: A ! A) -> int {
   match r {
-    a: A { return 1; }
-    ! e: A { return 2; }
+    a: view A { return 1; }
+    ! e: view A { return 2; }
   }
 }
 fn marked(r: A ! A | B) -> int {
   match r {
     ! A { return 1; }
-    ! e: B { return 2; }
-    a: A { return 3; }
+    ! e: view B { return 2; }
+    a: view A { return 3; }
   }
 }
 fn plain(r: int ! A) -> int {
   match r {
     n: int { return n; }
-    ! e: A { return 0; }
+    ! e: view A { return 0; }
   }
 }
 fn sets(r: int ! A | B | C) -> int {
   match r {
     n: int { return n; }
     ! C { return 2; }
-    e: _ { return 1; }
+    e: view _ { return 1; }
   }
 }
 fn sub(r: int ! Base) -> int {
   match r {
     n: int { return n; }
-    ! s: Sub { return 1; }
-    ! b: Base { return 2; }
+    ! s: view Sub { return 1; }
+    ! b: view Base { return 2; }
   }
 }
 fn rest(r: A ! A) -> int ! A {
@@ -2448,14 +2448,14 @@ fn borrows() {
 }
 fn nested(r: (A ! A) ! A) -> int {
   match r {
-    inner: A ! A { return 1; }
-    ! e: A { return 2; }
+    inner: view A ! A { return 1; }
+    ! e: view A { return 2; }
   }
 }
 fn wider(r: Obj ! A) -> int {
   match r {
-    o: Obj { return 1; }
-    ! a: A { return 2; }
+    o: view Obj { return 1; }
+    ! a: view A { return 2; }
   }
 }
 fn main() -> int {
@@ -2475,12 +2475,12 @@ fn main() -> int {
 TEST(ErrorResult, AnErrorArmCountsApartFromTheValue) {
   expectErrors(check(R"pkn(fn value(r: A ! A) {
   match r {
-    a: A { }
+    a: view A { }
   }
 }
 fn error(r: A ! A) {
   match r {
-    ! e: A { }
+    ! e: view A { }
   }
 }
 fn neither(r: A ! A | B) {
@@ -2490,21 +2490,21 @@ fn neither(r: A ! A | B) {
 }
 fn twice(r: A ! A) {
   match r {
-    a: A { }
+    a: view A { }
     e: inout A { }
   }
 }
 fn again(r: A ! A) {
   match r {
-    ! e: A { }
+    ! e: view A { }
     ! f: A { }
-    a: A { }
+    a: view A { }
   }
 }
 fn taken(r: A ! A) {
   match r {
-    a: A { }
-    ! e: A { }
+    a: view A { }
+    ! e: view A { }
     x: A { }
   }
 }
@@ -2524,7 +2524,7 @@ fn main() -> int { return 0; }
   // The advice, applied, compiles.
   expectOk(check(R"pkn(fn twice(r: A ! A) {
   match r {
-    a: A { }
+    a: view A { }
     ! e: inout A { }
   }
 }
@@ -2539,7 +2539,7 @@ enum Color { Red, Green }
 fn value(r: int ! A) {
   match r {
     ! n: int { }
-    ! e: A { }
+    ! e: view A { }
   }
 }
 fn success(r: ! A) {
@@ -2593,9 +2593,9 @@ TEST(ErrorResult, AMarkedArmReadsAValueTypeThatNamesErrors) {
   // test.
   expectOk(check(R"pkn(fn sub(r: Sub ! Base) -> int {
   match r {
-    v: Sub { return 1; }
-    ! s: Sub { return 2; }
-    ! b: Base { return 3; }
+    v: view Sub { return 1; }
+    ! s: view Sub { return 2; }
+    ! b: view Base { return 3; }
   }
 }
 fn main() -> int { return 0; }
@@ -2603,22 +2603,22 @@ fn main() -> int { return 0; }
   // Each is reported once, with no other error after it.
   expectErrors(check(R"pkn(fn again(r: Sub ! Base) -> int {
   match r {
-    v: Sub { return 1; }
-    s: Sub { return 2; }
-    ! b: Base { return 3; }
+    v: view Sub { return 1; }
+    s: view Sub { return 2; }
+    ! b: view Base { return 3; }
   }
 }
 fn late(r: Sub ! Base) -> int {
   match r {
-    v: Sub { return 1; }
-    ! b: Base { return 3; }
-    ! s: Sub { return 2; }
+    v: view Sub { return 1; }
+    ! b: view Base { return 3; }
+    ! s: view Sub { return 2; }
   }
 }
 fn result(r: A ! A | B) -> int {
   match r {
-    v: A { return 1; }
-    ! e: A { return 2; }
+    v: view A { return 1; }
+    ! e: view A { return 2; }
     ! x: Str ! B { return 3; }
     _ { return 4; }
   }
@@ -2627,7 +2627,7 @@ fn related() -> Sub ! Base | Sub { return Sub(); }
 fn main() -> int { return 0; }
 )pkn"),
                {"unreachable arm: the 'Sub' arm above takes the value of 'Sub "
-                "! Base': write '! s: Sub' for the error",
+                "! Base': write '! s: view Sub' for the error",
                 "unreachable arm: the 'Base' arm above already matches it",
                 "'Str ! B' is not an error of 'A ! A | B': a '!' arm names "
                 "one of its errors",
@@ -2651,7 +2651,7 @@ fn sub(r: int ! Base) -> int {
   match r {
     n: int { return n; }
     ARM { return 1; }
-    ! b: Base { return 2; }
+    ! b: view Base { return 2; }
   }
 }
 fn place(r: inout (int ! A)) {
@@ -2693,8 +2693,8 @@ fn main() -> int { return 0; }
        "'! a: A'",
        "'Status' is an error of 'int ! Status', and an error arm starts with "
        "'!': write '! e: err::Status'"});
-  expectOk(check(program({"! a: A", "! B", "! s: Sub", "! e: inout A", "! a: A",
-                          "! e: err::Status"})));
+  expectOk(check(program({"! a: view A", "! B", "! s: view Sub", "! e: inout A",
+                          "! a: A", "! e: view err::Status"})));
   // A type parameter that stands for a set value names a set of errors: its
   // arm asks for the mark too, in the template's spelling.
   auto generic = [](const std::string &arm) {
@@ -2718,7 +2718,7 @@ fn main() -> int {
   expectErrors(check(generic("e: T")),
                {"'A | B' is a set of errors of 'int ! A | B | C', and an "
                 "error arm starts with '!': write '! e: T'"});
-  expectOk(check(generic("! e: T")));
+  expectOk(check(generic("! e: view T")));
   // Once per arm: the arm counts for the error it names, so the `match`
   // handles every case.  An arm that has an error of its own marked has
   // that error instead of the advice, which applied would only bring it
@@ -2727,13 +2727,13 @@ fn main() -> int {
   expectErrors(check(R"pkn(fn once(r: int ! A) -> int {
   match r {
     n: int { return n; }
-    a: A { return 1; }
+    a: view A { return 1; }
   }
 }
 fn again(r: int ! A) -> int {
   match r {
     n: int { return n; }
-    ! a: A { return 1; }
+    ! a: view A { return 1; }
     x: A { return 2; }
   }
 }
@@ -2754,7 +2754,7 @@ fn part() {
 }
 fn main() -> int { return 0; }
 )pkn"),
-               {"write '! a: A'",
+               {"write '! a: view A'",
                 "unreachable arm: the 'A' arm above already matches it",
                 "unreachable arm: the 'A' arm above already matches it",
                 "unreachable arm: the 'Base' arm above already matches it",
@@ -2817,7 +2817,7 @@ TEST(ErrorResult, NoArmOnASetValueIsMarked) {
     std::string text = R"pkn(fn named(r: int ! A | B) -> int {
   match r {
     n: int { return n; }
-    e: _ {
+    e: view _ {
       match e {
         ARM { return 1; }
         ARM { return 2; }
@@ -2828,7 +2828,7 @@ TEST(ErrorResult, NoArmOnASetValueIsMarked) {
 fn wide(r: int ! A | B | C) -> int {
   match r {
     n: int { return n; }
-    e: _ {
+    e: view _ {
       match e {
         ARM { return 1; }
         _ { return 2; }
@@ -2839,8 +2839,8 @@ fn wide(r: int ! A | B | C) -> int {
 fn left(r: int ! A | B | Base) -> int {
   match r {
     n: int { return n; }
-    ! a: A { return 1; }
-    e: _ {
+    ! a: view A { return 1; }
+    e: view _ {
       match e {
         ARM { return 2; }
         ARM { return 3; }
@@ -2878,12 +2878,12 @@ fn main() -> int {
       text.replace(text.find("ARM"), 3, arm);
     return text;
   };
-  expectOk(check(
-      program({"a: A", "B", "c: C", "s: Sub", "b: B", "a: inout A", "x: A"})));
+  expectOk(check(program(
+      {"a: A", "B", "c: C", "s: Sub", "b: B", "a: inout A", "x: view A"})));
   // A `!` arm there is the error of a mark in any other mode, one per arm.
   expectErrors(
       check(program({"! a: A", "! B", "! c: C", "! s: Sub", "! b: B",
-                     "! a: inout A", "! x: A"})),
+                     "! a: inout A", "! x: view A"})),
       {"a '!' arm takes an error of a result; on an 'A | B' drop the '!'",
        "a '!' arm takes an error of a result; on an 'A | B' drop the '!'",
        "a '!' arm takes an error of a result; on an 'A | B | C' drop the '!'",
@@ -2896,7 +2896,7 @@ fn main() -> int {
   expectErrors(check(R"pkn(fn other(r: int ! A | B) -> int {
   match r {
     v: int { return v; }
-    e: _ {
+    e: view _ {
       match e {
         n: int { return 1; }
         C { return 2; }
@@ -2908,9 +2908,9 @@ fn main() -> int {
 fn twice(r: int ! A | B) -> int {
   match r {
     k: int { return k; }
-    e: _ {
+    e: view _ {
       match e {
-        a: A { return 1; }
+        a: view A { return 1; }
         x: A { return 2; }
         v: void { return 3; }
         _ { return 4; }
@@ -2934,8 +2934,8 @@ TEST(ErrorResult, AnInnerMatchReadsTheSameOnOneErrorAndOnASet) {
   expectOk(check(R"pkn(fn t<T>(r: T) -> int {
   match r {
     n: int { return 0; }
-    ! a: A { return 1; }
-    e: _ {
+    ! a: view A { return 1; }
+    e: view _ {
       match e {
         b: B { return 2; }
         _ { return 3; }
@@ -2945,7 +2945,7 @@ TEST(ErrorResult, AnInnerMatchReadsTheSameOnOneErrorAndOnASet) {
 }
 fn one(x: A) -> int {
   match x {
-    a: A { return 1; }
+    a: view A { return 1; }
   }
   return 0;
 }
@@ -2960,8 +2960,8 @@ fn main() -> int {
   expectErrors(check(R"pkn(fn t<T>(r: T) -> int {
   match r {
     n: int { return 0; }
-    ! a: A { return 1; }
-    e: _ {
+    ! a: view A { return 1; }
+    e: view _ {
       match e {
         ! b: B { return 2; }
         _ { return 3; }
@@ -2990,8 +2990,8 @@ TEST(ErrorResult, AnUnmarkedResultArmNamesNeitherSide) {
 fn nested() -> (int ! B) ! A { return ib(); }
 fn side<T>(r: T ! A) -> int {
   match r {
-    v: T { return 1; }
-    ! a: A { return 2; }
+    v: view T { return 1; }
+    ! a: view A { return 2; }
   }
 }
 fn main() -> int {
@@ -3000,7 +3000,7 @@ fn main() -> int {
     r: int ! B {
       match r {
         v: int { n = v; }
-        ! b: B { n = 2; }
+        ! b: view B { n = 2; }
       }
     }
     ! a: A { n = 3; }
@@ -3010,13 +3010,13 @@ fn main() -> int {
     e: _ {
       match e {
         v: int { n = n + v; }
-        ! b: B { n = n + 2; }
+        ! b: view B { n = n + 2; }
       }
     }
   }
   o: (int ! B)? = ib();
   match o {
-    r: int ! B { n = n + 1; }
+    r: view int ! B { n = n + 1; }
     None { n = n + 2; }
   }
   return n + side(nested());
@@ -3049,7 +3049,7 @@ fn three() -> int {
 fn four(r: int ! A | B) -> int {
   match r {
     n: int { return n; }
-    s: _ {
+    s: view _ {
       match s {
         x: Str ! B { return 1; }
         _ { return 2; }
@@ -3087,20 +3087,20 @@ TEST(ErrorResult, AnInstancesArmKeepsItsTemplatesSide) {
   expectOk(check(R"pkn(fn aa() -> A ! A { return A(); }
 fn param<T>(r: T ! A) -> int {
   match r {
-    v: T { return 1; }
-    ! e: A { return 2; }
+    v: view T { return 1; }
+    ! e: view A { return 2; }
   }
 }
 fn rest<T>(r: T ! A) -> int {
   match r {
-    ! e: A { return 2; }
+    ! e: view A { return 2; }
     _ { return 1; }
   }
 }
 fn local<T>(x: T) -> int {
   r: T ! A = move x;
   match r {
-    ! e: A { return 2; }
+    ! e: view A { return 2; }
     _ { return 1; }
   }
 }
@@ -3113,8 +3113,8 @@ fn concrete<T>(x: T) -> int {
 fn inferred<T>(x: T) -> int {
   r = aa();
   match r {
-    a: A { return 1; }
-    ! e: A { return 2; }
+    a: view A { return 1; }
+    ! e: view A { return 2; }
   }
 }
 fn wrap<T>(x: T) -> T ! A { return x; }
@@ -3128,7 +3128,7 @@ class Holder<T> {
   r: T ! A;
   fn side() -> int {
     match self.r {
-      ! e: A { return 2; }
+      ! e: view A { return 2; }
       _ { return 1; }
     }
   }
@@ -3156,8 +3156,8 @@ fn others<T>(x: T) -> int {
 }
 fn marked<T>(r: T ! A) -> int {
   match r {
-    ! v: T { return 1; }
-    ! e: A { return 2; }
+    ! v: view T { return 1; }
+    ! e: view A { return 2; }
   }
 }
 fn main() -> int { return others(A()) + others(1) + marked<int>(1); }
@@ -3198,7 +3198,7 @@ fn sb(k: int) -> Sub ! Base {
 }
 fn param<T>(r: T ! Base) -> int {
   match r {
-    ! s: Sub { return 1; }
+    ! s: view Sub { return 1; }
     _ { return 2; }
   }
 }
@@ -3211,9 +3211,9 @@ fn concrete<T>(x: T, k: int) -> int {
 }
 fn withParam<T>(r: T ! Base) -> int {
   match r {
-    v: T { return 1; }
-    ! s: Sub { return 2; }
-    ! b: Base { return 3; }
+    v: view T { return 1; }
+    ! s: view Sub { return 2; }
+    ! b: view Base { return 3; }
   }
 }
 fn otherMarked<T>(t: T, k: int) -> int {
@@ -3240,7 +3240,7 @@ class Holder<T> {
   r: T ! Base;
   fn side() -> int {
     match self.r {
-      ! s: Sub { return 1; }
+      ! s: view Sub { return 1; }
       _ { return 2; }
     }
   }
@@ -3425,14 +3425,14 @@ fn through<S is Source>(s: S, p: (G, S), o: S?, w: S, t: S, q: (G, S),
   cp = move pp;
   n = n + wide(cp.0.read(k));
   match r {
-    ! ea: A { }
+    ! ea: view A { }
     e: view _ { n = n + wide(e.read(k)); }
   }
   match move rm {
     ! ea: A { }
     e: _ {
       match e {
-        ! eb: B { }
+        ! eb: view B { }
         e3: view _ { n = n + wide(e3.read(k)); }
       }
     }
@@ -3482,7 +3482,7 @@ fn own<S is Source>(s: S, g: G, p: (G, S), q: ((G, int), S),
   gs = [move g2];
   n = n + narrow(gs[0].read(k));
   match rg {
-    ! ea: A { }
+    ! ea: view A { }
     e: view _ { n = n + narrow(e.read(k)); }
   }
   match wrapg(move s2) {
@@ -3831,18 +3831,18 @@ fn main() -> int {
     text.replace(text.find("MADE"), 4, made);
     return text;
   };
-  const SemaResult r = check(program("s: Sub", "x: Sub", "y: Sub"));
+  const SemaResult r = check(program("s: view Sub", "x: Sub", "y: Sub"));
   expectErrors(r, {"'Sub' is a subclass of 'Base', an error of 'int ! Base', "
                    "and an error arm starts with '!': write '! y: Sub'"});
   EXPECT_NE(r.Diagnostics.find("in instantiation of 'made<I, int>'"),
             std::string::npos)
       << r.Diagnostics;
-  expectOk(check(program("! s: Sub", "! x: Sub", "! y: Sub")));
-  expectOk(check(program("s: Sub", "x: Sub", "y: U")));
+  expectOk(check(program("! s: view Sub", "! x: Sub", "! y: Sub")));
+  expectOk(check(program("s: view Sub", "x: Sub", "y: U")));
   // An arm written with a type parameter is advised as written.
   const std::string param = R"pkn(fn g<T, U>(r: T ! Base, u: U) -> int {
   match r {
-    v: T { return 1; }
+    v: view T { return 1; }
     ARM { return 2; }
     _ { return 3; }
   }
@@ -3890,7 +3890,7 @@ fn main() -> int {
                 "'W<Str>' is an error of 'int ! W<Str>', and an error arm "
                 "starts with '!': write '! x: W<U>'"});
   std::string marked = built;
-  marked.replace(marked.find("ARM"), 3, "! x: W<U>");
+  marked.replace(marked.find("ARM"), 3, "! x: view W<U>");
   expectOk(check(marked));
   // An `inout` arm on a call is the arm's own error; an arm naming the
   // subject's whole result is neither side; a second arm of the value's
@@ -4058,32 +4058,32 @@ fn g(r: inout (int ! A), q: inout ((int, int) ! S),
   }
   match t {
     x: inout Str { x = "y"; }
-    ! e: A { }
+    ! e: view A { }
   }
   match k {
     x: inout K { x = K(); }
-    ! e: A { }
+    ! e: view A { }
   }
   match o {
     x: inout int? { x = None; }
-    ! e: A { }
+    ! e: view A { }
   }
   match u {
     x: inout Suit { x = Suit::Spades; }
-    ! e: A { }
+    ! e: view A { }
   }
   match f {
     x: inout float { x = 2.0; }
-    ! e: A { }
+    ! e: view A { }
   }
   match nr {
     i: inout int ! A {
       match i {
         n: inout int { n = 3; }
-        ! e: A { }
+        ! e: view A { }
       }
     }
-    ! b: B { }
+    ! b: view B { }
   }
 }
 fn main() -> int { return 0; }
@@ -4123,7 +4123,7 @@ fn main() -> int {
     ! e: inout N { e.n = 3; }
   }
   match k {
-    x: K { }
+    x: view K { }
     ! e: inout N { e = N(4); }
   }
   bump(k);
@@ -4136,7 +4136,7 @@ fn main() -> int {
   s: Str ! N = "s";
   match s {
     t: inout Str { t = "u"; }
-    ! e: N { }
+    ! e: view N { }
   }
   i: int ! N = 1;
   match i {
@@ -4187,7 +4187,7 @@ impl Raisable for B2;
 fn bump(r: inout (K ! N)) {
   match r {
     x: inout K { x.v = x.v + 1; }
-    ! e: N { }
+    ! e: view N { }
   }
 }
 fn bumpo(o: inout (K ! N)?) { }
@@ -4200,7 +4200,7 @@ fn mkb() -> (K ! N) ! B2 { raise B2(1); }
     inner: inout (K ! N) {
       match inner {
         x: inout K { x.v = 9; }
-        ! e: N { }
+        ! e: view N { }
       }
       bump(inner);
     }
@@ -4216,12 +4216,12 @@ fn mkb() -> (K ! N) ! B2 { raise B2(1); }
   s: (shared K ! N) ! B2 = K(1);
   match s {
     inner: inout (K ! N) { }
-    ! e: B2 { }
+    ! e: view B2 { }
   }
   t: (K ! N)? ! B2 = K(1);
   match t {
     inner: inout (K ! N)? { }
-    ! e: B2 { }
+    ! e: view B2 { }
   }
   m: (K ! N) ! B2 = K(1);
   match move m {
@@ -4244,7 +4244,7 @@ fn mkb() -> (K ! N) ! B2 { raise B2(1); }
     inner: inout (K ! N) {
       match inner {
         x: inout K { x.v = 9; }
-        ! e: N { }
+        ! e: view N { }
       }
       bump(inner);
     }
@@ -4260,16 +4260,16 @@ fn mkb() -> (K ! N) ! B2 { raise B2(1); }
   s: (shared mutable K ! N) ! B2 = K(1);
   match s {
     inner: inout (K ! N) { }
-    ! e: B2 { }
+    ! e: view B2 { }
   }
   t: (K ! N)? ! B2 = K(1);
   match t {
     inner: inout (K ! N)? { }
-    ! e: B2 { }
+    ! e: view B2 { }
   }
   q = mkb();
   match q {
-    inner: K ! N { }
+    inner: view K ! N { }
     ! e: inout B2 { e.n = 3; }
   }
   m: (K ! N) ! B2 = K(1);
@@ -4277,7 +4277,7 @@ fn mkb() -> (K ! N) ! B2 { raise B2(1); }
     inner: K ! N {
       match inner {
         x: inout K { x.v = 4; }
-        ! e: N { }
+        ! e: view N { }
       }
     }
     ! e: B2 { }
@@ -4287,10 +4287,10 @@ fn mkb() -> (K ! N) ! B2 { raise B2(1); }
     inner: inout (int ! N) {
       match inner {
         x: inout int { x = 50; }
-        ! e: N { }
+        ! e: view N { }
       }
     }
-    ! e: B2 { }
+    ! e: view B2 { }
   }
   return 0;
 }
@@ -4329,8 +4329,8 @@ fn many(s: shared K) -> (shared K ! A | B)[2] { return [r(s), r(s)]; }
   let y: shared = r(s);
   let a = many(s);
   match a[1] {
-    x: K { }
-    e: _ { }
+    x: view K { }
+    e: view _ { }
   }
   return w.v;
 }
@@ -4373,7 +4373,7 @@ impl Raisable for N;
   expectOk(check(std::string(decls) + R"pkn(fn main() -> int {
   a: (shared K ! N)[2] = [K(1), K(2)];
   match a[0] {
-    x: K { }
+    x: view K { }
     ! e: inout N { e.n = 4; }
   }
   m: (shared mutable K ! N)[1] = [K(1)];
@@ -4388,7 +4388,7 @@ impl Raisable for N;
   a: (shared K ! N)[2] = [K(1), K(2)];
   match a[0] {
     x: inout K { }
-    ! e: N { }
+    ! e: view N { }
   }
   return 0;
 }
@@ -4459,8 +4459,8 @@ fn g() {
     e: _ {
       let x = move e;
       match x {
-        b: B { }
-        c: C { }
+        b: view B { }
+        c: view C { }
       }
     }
   }
@@ -4625,9 +4625,9 @@ fn onTheSet(k: int) -> int {
     n: int { return n; }
     e: _ {
       match e {
-        d: Dog { return 1; }
-        a: Animal { return 2; }
-        x: A { return 3; }
+        d: view Dog { return 1; }
+        a: view Animal { return 2; }
+        x: view A { return 3; }
       }
     }
   }
@@ -4679,7 +4679,7 @@ fn back(r: inout (int ! Dog | Cat | A)) {
   match r {
     n: int { }
     ! d: inout Dog { d = Lab(); }
-    ! a: Animal { }
+    ! a: view Animal { }
     ! A { }
   }
 }
@@ -5601,14 +5601,14 @@ TEST(ErrorResult, AnErrorSetNamesAParameterBoundedRaisable) {
   // passes the error up, a field of a generic class or struct, a variant's
   // payload, a generic method's signature, and beside a written member.
   expectOk(check(R"pkn(fn orElse<E is Raisable>(r: int ! E, d: int) -> int {
-  match r { v: int { return v; } ! e: E { return d; } }
+  match r { v: int { return v; } ! e: view E { return d; } }
 }
 fn twice<E is Raisable>(r: int ! E) -> int ! E { let v = try move r; return v + v; }
 fn both<E is Raisable>(r: int ! Base | E, d: int) -> int {
   match r {
     v: int { return v; }
-    ! e: Base { return 1; }
-    ! e: E { return d; }
+    ! e: view Base { return 1; }
+    ! e: view E { return d; }
   }
 }
 class Hold<E is Raisable> { r: int ! E; }
@@ -5622,7 +5622,7 @@ enum Step<E is Raisable> { Done(v: int), Next(r: int ! E) }
 class Runner;
 impl Runner {
   view fn run<E is Raisable>(r: int ! E, d: int) -> int {
-    match r { v: int { return v; } ! e: E { return d; } }
+    match r { v: int { return v; } ! e: view E { return d; } }
   }
 }
 fn main() -> int {
@@ -5677,13 +5677,13 @@ TEST(ErrorResult, AGenericSetIsInferredFromTheArgumentsResult) {
   // pattern writes are struck off first (`int ! Base | E` against an
   // `int ! Base | A`).  The result's slot binds it too.
   expectOk(check(R"pkn(fn orElse<E is Raisable>(r: int ! E, d: int) -> int {
-  match r { v: int { return v; } ! e: E { return d; } }
+  match r { v: int { return v; } ! e: view E { return d; } }
 }
 fn both<E is Raisable>(r: int ! Base | E, d: int) -> int {
   match r {
     v: int { return v; }
-    ! e: Base { return 1; }
-    ! e: E { return d; }
+    ! e: view Base { return 1; }
+    ! e: view E { return d; }
   }
 }
 fn make<E is Raisable>(v: int) -> int ! E { return v; }
@@ -5697,7 +5697,7 @@ fn main() -> int {
   // one the pattern names is written.
   expectErrors(
       check(R"pkn(fn orElse<E is Raisable>(r: int ! E, d: int) -> int {
-  match r { v: int { return v; } ! e: E { return d; } }
+  match r { v: int { return v; } ! e: view E { return d; } }
 }
 fn main() -> int { return orElse(fab(), 3); }
 )pkn"),
@@ -5708,7 +5708,7 @@ TEST(ErrorResult, AGenericSetsArgumentImplementsRaisable) {
   // The bound is checked of every instance, as any is: `int` is no error.
   expectErrors(
       check(R"pkn(fn orElse<E is Raisable>(r: int ! E, d: int) -> int {
-  match r { v: int { return v; } ! e: E { return d; } }
+  match r { v: int { return v; } ! e: view E { return d; } }
 }
 fn main() -> int { return orElse<int>(fa(), 3); }
 )pkn"),

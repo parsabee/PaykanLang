@@ -33,7 +33,7 @@ impl Counter {
   static fn make(n: int) -> Counter { c = Counter(0, n); c.__count = 1; c.__bump(1); return c; }
   fn reset() { self.__count = 0; }
   fn copyFrom(o: view Counter) { self.__count = o.__count; }
-  shared view fn later() -> (int) -> int { me: weak = self; return fn(d: int) -> int { match me { m: Counter { return m.__count + d; } None { return d; } } }; }
+  shared view fn later() -> (int) -> int { me: weak = self; return fn(d: int) -> int { match me { m: view Counter { return m.__count + d; } None { return d; } } }; }
 }
 trait Named { view fn name() -> Str; }
 impl Named for Counter { view fn name() -> Str { return "C" + Str(self.__count); } }

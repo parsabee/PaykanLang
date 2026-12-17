@@ -31,12 +31,12 @@ impl B {
 
 fn main() -> int {
   x: A = B();
-  match x {
+  match move x {
     b: B {
       x = A();
       io::println(b.name());
     }
-    _ { io::println("other"); }
+    _ { x = A(); io::println("other"); }
   }
   io::println(x.name());
   return 0;

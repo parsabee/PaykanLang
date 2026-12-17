@@ -18,7 +18,7 @@ fn main() -> int {
   let b = cells::make(5);
   b.bump();
   match a.next {
-    n: cells::Cell { n.bump(); }
+    n: shared mutable cells::Cell { n.bump(); }
   }
   io::println(Str(a.n) + " " + Str(b.n) + " " + Str(s.n));
   return 0;

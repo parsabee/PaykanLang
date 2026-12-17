@@ -54,7 +54,7 @@ fn main() -> int {
   io::println(Str(widths(2) + Slot(3).v));
   let w: Node = Word("while");
   match w {
-    x: Word { io::println(x.toString() + " " + Str(x.n)); }
+    x: view Word { io::println(x.toString() + " " + Str(x.n)); }
     _ { io::println("a node"); }
   }
   return 0;

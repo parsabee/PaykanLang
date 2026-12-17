@@ -114,15 +114,6 @@ std::string letFields(const std::string &name) {
          "cannot be assigned";
 }
 
-/// The message of a write to @p place refused through @p binding, a borrow
-/// arm of @p subject: the arm reads what it does not own.
-std::string armBorrow(const std::string &binding, const std::string &subject,
-                      const std::string &place) {
-  return "error: '" + binding + "' is a 'match' binding, a borrow of '" +
-         subject + "' ('match move " + subject +
-         "' binds what it owns); cannot assign to '" + place + "'";
-}
-
 /// The head of a refused write through @p what (`'x'`, `field 'f'`), a
 /// `shared` reference of type @p ty (`shared Node`): `shared mutable` is the
 /// form the message offers.
@@ -1018,9 +1009,9 @@ fn main() -> int {
 // A `match move` binding takes no qualifier: it owns the subject in the
 // subject's form, so one of a unique subject reads, writes and calls any
 // method, and one of a `shared` subject only reads.  A plain binding of a
-// place is a borrow, a `view`: it reads and writes nothing, whatever the
-// subject's form.  An `inout` arm borrows a writable place that is not
-// `let`, and a `view` arm reads without a copy.
+// place says how it binds: an `inout` arm borrows a writable place that is
+// not `let`, a `view` arm reads without a copy, and a bare arm of a place is
+// refused -- it is the owning spelling, which only `match move` gives.
 TEST(Qualifier, AMatchBindingFollowsItsSubject) {
   auto r = semaCheck(
       R"(class Node { id: int; fn tick() { self.id += 1; } view fn get() -> int { return self.id; } }
@@ -1045,8 +1036,8 @@ fn main() -> int {
   EXPECT_EQ(r.ErrorCount, 3u) << r.Diagnostics;
   const std::string x = immutable("'x'", "shared Node");
   expectErrors(
-      r, {":11:23: error: 'x' is a 'match' binding, a borrow of 'm' ('match "
-          "move m' binds what it owns); cannot assign to its field 'id'",
+      r, {":11:13: error: 'x' binds part of 'm', which the 'match' reads: "
+          "write 'x: view Node' to read it, or 'x: inout Node' to change it",
           (":15:36: " + x + "; cannot assign to its field 'id'").c_str(),
           (":15:46: " + x + "; 'tick' is not a 'view fn'").c_str()});
   // A `move` binding of a unique subject written and called (5, 7, 13), an
@@ -1145,7 +1136,9 @@ fn main() -> int {
   EXPECT_EQ(r.ErrorCount, 3u) << r.Diagnostics;
   const std::string frozen = letFields("st");
   expectErrors(r, {(":9:7: " + frozen).c_str(), (":11:22: " + frozen).c_str(),
-                   (":16:15: " + armBorrow("d", "bt", "d.c.sent")).c_str()});
+                   ":16:5: error: 'd' binds part of 'bt', which the 'match' "
+                   "reads: write 'd: view State::Live' to read it, or "
+                   "'d: inout State::Live' to change it"});
   // The object's own writes, through the `let` (7, 8) and without it (22),
   // and the payload's own storage where no `let` holds it (23).
   expectCleanLines(r, {":7:", ":8:", ":22:", ":23:"});

@@ -79,7 +79,7 @@ native fn _unreachableView<T>(owner: view Obj)
 fn _check(r: ! err::Status) {
   match r {
     void { }
-    ! e: err::Status { _panic("out of memory: " + e.message()); }
+    ! e: view err::Status { _panic("out of memory: " + e.message()); }
   }
 }
 
@@ -312,7 +312,7 @@ impl LinkedList<T> {
   fn pushFront(v: T) {
     let n: shared mutable = _Node<T>(move v, self.__head, None);
     match self.__head {
-      h: _Node<T> { h.prev = n; }
+      h: shared mutable _Node<T> { h.prev = n; }
       None { self.__tail = n; }
     }
     self.__head = n;
@@ -322,7 +322,7 @@ impl LinkedList<T> {
   // Add `v`, which moves in, after the last element.
   fn pushBack(v: T) {
     match self.__tail {
-      t: _Node<T> {
+      t: shared mutable _Node<T> {
         let n: shared mutable = _Node<T>(move v, None, t);
         t.next = n;
         self.__tail = n;
@@ -335,7 +335,7 @@ impl LinkedList<T> {
   // Remove the first element and return it: it moves out.
   fn popFront() -> T {
     match self.__head {
-      h: _Node<T> { return self.__take(h); }
+      h: shared mutable _Node<T> { return self.__take(h); }
       None { return _fail<T>("popFront on an empty LinkedList"); }
     }
   }
@@ -343,7 +343,7 @@ impl LinkedList<T> {
   // Remove the last element and return it: it moves out.
   fn popBack() -> T {
     match self.__tail {
-      t: _Node<T> { return self.__take(t); }
+      t: shared mutable _Node<T> { return self.__take(t); }
       None { return _fail<T>("popBack on an empty LinkedList"); }
     }
   }
@@ -351,7 +351,7 @@ impl LinkedList<T> {
   // The first element.
   view fn front() -> view T {
     match self.__head {
-      n: _Node<T> {
+      n: shared mutable _Node<T> {
         return n.value;
       }
       None { }
@@ -363,7 +363,7 @@ impl LinkedList<T> {
   // The last element.
   view fn back() -> view T {
     match self.__tail {
-      n: _Node<T> {
+      n: shared mutable _Node<T> {
         return n.value;
       }
       None { }
@@ -377,7 +377,7 @@ impl LinkedList<T> {
     cur: weak mutable = self.__head; // the cursor: no reference copied out of self
     while True {
       match cur {
-        n: _Node<T> {
+        n: shared mutable _Node<T> {
           if n.value == v {
             return True;
           }
@@ -398,7 +398,7 @@ impl LinkedList<T> {
     cur = self.__head;
     while True {
       match cur {
-        node: _Node<T> {
+        node: shared mutable _Node<T> {
           if node.value == v {
             if self.__len != n {
               return False;
@@ -426,11 +426,11 @@ impl LinkedList<T> {
   // out.
   fn __take(n: shared mutable _Node<T>) -> T {
     match n.prev {
-      p: _Node<T> { p.next = n.next; }
+      p: shared mutable _Node<T> { p.next = n.next; }
       None { self.__head = n.next; }
     }
     match n.next {
-      x: _Node<T> { x.prev = n.prev; }
+      x: shared mutable _Node<T> { x.prev = n.prev; }
       None { self.__tail = n.prev; }
     }
     n.next = None;
@@ -463,7 +463,7 @@ impl LinkedList<T is Cloneable> {
     cur: weak mutable = self.__head; // the cursor: no reference copied out of self
     while True {
       match cur {
-        n: _Node<T> {
+        n: shared mutable _Node<T> {
           out.push(n.value.clone());
           cur = n.next;
         }
@@ -482,7 +482,7 @@ impl Cloneable for LinkedList<T is Cloneable> {
     cur: weak mutable = self.__head; // the cursor: no reference copied out of self
     while True {
       match cur {
-        n: _Node<T> {
+        n: shared mutable _Node<T> {
           out.pushBack(n.value.clone());
           cur = n.next;
         }
@@ -693,10 +693,10 @@ impl _Table<K, V> {
     cur = self.__buckets.get(b);
     while True {
       match cur {
-        e: _Entry<K, V> {
+        e: shared mutable _Entry<K, V> {
           if e.hash == h and e.key == k {
             match prev {
-              p: _Entry<K, V> { p.next = e.next; }
+              p: shared mutable _Entry<K, V> { p.next = e.next; }
               None { _check(self.__buckets.set(b, e.next)); }
             }
             e.next = None;
@@ -724,7 +724,7 @@ impl _Table<K, V> {
     cur = self.__buckets.get(_bucket(h, self.__buckets.len()));
     while True {
       match cur {
-        e: _Entry<K, V> {
+        e: shared mutable _Entry<K, V> {
           if e.hash == h and e.key == k {
             return e;
           }
@@ -742,7 +742,7 @@ impl _Table<K, V> {
       return e.value;
     }
     match e.next {
-      n: _Entry<K, V> { return self.__valueIn(n, k, h); }
+      n: shared mutable _Entry<K, V> { return self.__valueIn(n, k, h); }
       None {
         _panic("HashMap.at of a key it does not have");
         return _unreachableView<V>(self);
@@ -757,7 +757,9 @@ impl _Table<K, V> {
       return e.value;
     }
     match e.next {
-      n: _Entry<K, V> { return self.__valueOr(n, k, h, otherwise); }
+      n: shared mutable _Entry<K, V> {
+        return self.__valueOr(n, k, h, otherwise);
+      }
       None { return otherwise; }
     }
   }
@@ -771,7 +773,7 @@ impl _Table<K, V> {
       done = False;
       while not done {
         match cur {
-          e: _Entry<K, V> {
+          e: shared mutable _Entry<K, V> {
             let next = e.next;
             let b = _bucket(e.hash, n);
             e.next = fresh.get(b);

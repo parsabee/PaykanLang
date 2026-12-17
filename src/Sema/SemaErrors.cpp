@@ -1726,7 +1726,11 @@ std::string Sema::textBeforeArrow(ast::SourceLocation from,
 std::string Sema::movableMatchSubject(const std::string &binding) {
   const Scope *owner =
       CurrentScope ? CurrentScope->findOwner(binding) : nullptr;
-  if (!owner || varKind(binding) != VarKind::ViewBinding)
+  // A borrowing arm of a place, whether it says so (`e: view A`) or binds a
+  // move-only part by the copy rule: both borrow the subject, and `match
+  // move` is what ends the borrow.
+  if (!owner || (varKind(binding) != VarKind::ViewBinding &&
+                 varKind(binding) != VarKind::ViewLocal))
     return "";
   auto it = owner->ViewSubjects.find(binding);
   if (it == owner->ViewSubjects.end())
@@ -3232,10 +3236,19 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
         error(arm->getLocation(), msg);
         ok = false;
       }
+      // An arm whose side is already wrong (an error arm without its `!`) is
+      // not told how it binds on top of that.
+      bool bound = false;
+      if (arm->hasBinding() && bindTy) {
+        const bool savedSide =
+            std::exchange(ArmSideUnmarked, !unmarkedAdvice.empty());
+        bound = bindArmName(arm, subject, bindTy, written);
+        ArmSideUnmarked = savedSide;
+      }
       if (arm->hasBinding()) {
         if (!bindTy) {
           declarePoisoned(CurrentScope, arm->getBinding());
-        } else if (!bindArmName(arm, subject, bindTy, written)) {
+        } else if (!bound) {
           ok = false;
         } else if (!CurrentScope->declare(arm->getBinding(), bindTy)) {
           error(arm->getLocation(),

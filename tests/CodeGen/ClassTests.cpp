@@ -89,7 +89,7 @@ TEST(Class, DefaultInitChainsAndStoresEveryField) {
       io::println(Str(c.speed) + " " + c.name + " " + Str(b.speed) + " " +
               Str(b.xs.len()) + " " + b.pair.1 + " " + x.v.label);
       match l.next {
-        m: Node { io::println(l.label + m.label); }
+        m: view Node { io::println(l.label + m.label); }
         None { io::println("none"); }
       }
       return 0;
@@ -638,7 +638,7 @@ TEST(MatchCodeGen, BindingIntField) {
                                  R"(
     s: Shape = Rect(4, 5);
     match s {
-      r: Rect { io::println(Str<int>(r.w)); io::println(Str<int>(r.h)); }
+      r: view Rect { io::println(Str<int>(r.w)); io::println(Str<int>(r.h)); }
       _       { io::println("other"); }
     }
   )"));
@@ -651,7 +651,7 @@ TEST(MatchCodeGen, BindingStrField) {
   auto r = compileAndRun(withFns(kMatchHierarchy, R"(
     a: Animal = Labrador();
     match a {
-      lab: Labrador { io::println(lab.name); }
+      lab: view Labrador { io::println(lab.name); }
       _             { io::println("other"); }
     }
   )"));
@@ -664,7 +664,7 @@ TEST(MatchCodeGen, BindingMethodCall) {
   auto r = compileAndRun(withFns(kMatchHierarchy, R"(
     a: Animal = Dog();
     match a {
-      dog: Dog { io::println(dog.speak()); }
+      dog: view Dog { io::println(dog.speak()); }
       _        { io::println("other"); }
     }
   )"));
@@ -766,7 +766,7 @@ TEST(MatchCodeGen, ControlFlowInArm) {
                                  R"(
     n: Node = Leaf(7);
     match n {
-      leaf: Leaf {
+      leaf: view Leaf {
         if leaf.val > 5 {
           io::println("big");
         } else {
@@ -1311,9 +1311,9 @@ TEST(Class, EqualsWithMatchBoundArgument) {
     x: Obj = "7";
     y: Obj = "7";
     match x {
-      a: Str {
+      a: view Str {
         match y {
-          b: Str { io::println(Str<bool>(a.equals(b))); }
+          b: view Str { io::println(Str<bool>(a.equals(b))); }
           _ {}
         }
       }
@@ -1374,7 +1374,7 @@ TEST(Class, FieldsOfAConditionalReceiver) {
     shout((if a.n == 5 then b else a).name);
     io::println(Str(b.n) + " " + b.name);
     match (if a.n == 5 then a else b).next {
-      nx: Node { io::println("next " + nx.name); }
+      nx: view Node { io::println("next " + nx.name); }
       _ { io::println("no next"); }
     }
     a.next = None;
@@ -1535,7 +1535,7 @@ class Bomb {
   n: int;
   fn __deinit__() {
     match self.w {
-      b: Board { b.top = Label("new" + Str(b.top.text.len())); }
+      b: shared mutable Board { b.top = Label("new" + Str(b.top.text.len())); }
       None { }
     }
   }
@@ -1646,7 +1646,7 @@ class Res {
   child: Res?;
   fn __deinit__() {
     match self.h.r {
-      x: Res { io::println(Str(self.id) + " sees " + Str(x.id)); }
+      x: view Res { io::println(Str(self.id) + " sees " + Str(x.id)); }
       None { io::println(Str(self.id) + " sees None"); }
     }
   }
@@ -2238,19 +2238,19 @@ fn main() -> int {
   put(h.res, 7);
   match h.res {
     n: inout int { other.res = fail(other, 8); n = 80; }
-    e: _ { }
+    e: view _ { }
   }
   h.res = oops(9);
   match h.res {
     ! o: inout Oops { other.res = fail(other, 10); o.n = 90; }
     n: int { }
-    e: _ { }
+    e: view _ { }
   }
   h.res = fail(h, 11);
   match h.res {
     ! r: inout Res { other.res = fail(other, 12); r.id = 110; }
     n: int { }
-    e: _ { }
+    e: view _ { }
   }
   h.res = 0;
   return 0;

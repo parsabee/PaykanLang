@@ -10,7 +10,7 @@ import ::memory as mem;
 fn code(r: ! err::Status) -> Str {
   match r {
     void { return "Ok"; }
-    e: _ { return err::name(e.code); }
+    e: view _ { return err::name(e.code); }
   }
 }
 
@@ -18,7 +18,7 @@ fn code(r: ! err::Status) -> Str {
 fn must(r: ! err::Status) {
   match r {
     void { }
-    e: _ { io::println("unexpected " + err::name(e.code)); }
+    e: view _ { io::println("unexpected " + err::name(e.code)); }
   }
 }
 
@@ -26,7 +26,7 @@ fn must(r: ! err::Status) {
 fn codeOf<T>(r: view T ! err::Status) -> Str {
   match r {
     v: T { return "Ok"; }
-    e: _ { return err::name(e.code); }
+    e: view _ { return err::name(e.code); }
   }
 }
 
@@ -34,7 +34,7 @@ fn codeOf<T>(r: view T ! err::Status) -> Str {
 fn shown<T is Showable>(r: view T ! err::Status) -> Str {
   match r {
     v: T { return v.toString(); }
-    e: _ { return err::name(e.code); }
+    e: view _ { return err::name(e.code); }
   }
 }
 

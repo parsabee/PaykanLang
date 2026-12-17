@@ -4826,8 +4826,8 @@ TEST(Pkm, WeakFieldsAcrossModules) {
             "  io::print(a.path() + \" \");\n"
             "  root = tree::Node(\"other\");\n"
             "  io::print(a.path() + \" \");\n"
-            "  match w { n: tree::Node { io::println(n.name); } None { "
-            "io::println(\"gone\"); } }\n"
+            "  match w { n: shared mutable tree::Node { io::println(n.name); "
+            "} None { io::println(\"gone\"); } }\n"
             "  return 0;\n}\n");
   auto paykan = [&](const std::string &args) {
     return run("cd " + dir.string() + " && " + paykanCmd() + " " + args);
@@ -5162,7 +5162,7 @@ fn main() -> int {
   slots = Slots();
   a0 = 0;
   match slots.m { j: Just { a0 = j.v.a; } Nothing {} }
-  match slots.o { some: Some { io::println(Str(a0) + " " + Str(some.v.v)); } No {} }
+  match slots.o { some: view Some { io::println(Str(a0) + " " + Str(some.v.v)); } No {} }
   return 0;
 }
 )");
@@ -6395,8 +6395,8 @@ fn left(k: int) -> Str {
 fn show(r: int ! n::B | n::A) -> Str {
   match r {
     v: int { return Str(v); }
-    ! e: n::A { return e.message(); }
-    ! e: n::B { return e.message(); }
+    ! e: view n::A { return e.message(); }
+    ! e: view n::B { return e.message(); }
   }
 }
 fn again(k: int) -> Str {
@@ -6787,7 +6787,8 @@ TEST(Pkm, ErrorResultsAcrossModules) {
             "  match use(9) { n: int { } e: _ { io::println(e.message()); } }\n"
             "  match files::nested(0) {\n"
             "    r: int ! files::Denied { match r { n: int { "
-            "io::println(\"nested \" + Str(n)); } ! e: files::Denied { } } }\n"
+            "io::println(\"nested \" + Str(n)); } ! e: view files::Denied { } "
+            "} }\n"
             "    ! e: files::NotFound { }\n  }\n"
             "  match files::check(True) { void { } ! e: files::Denied { "
             "io::println(\"checked\"); } }\n"
@@ -6995,16 +6996,16 @@ TEST(Pkm, ErrorArmsReachAnImporter) {
             "  return Failed(0);\n}\n"
             "fn side<T>(r: T ! Failed) -> Str {\n"
             "  match r {\n"
-            "    v: T { return \"value\"; }\n"
-            "    ! e: Failed { return e.message(); }\n  }\n}\n"
+            "    v: view T { return \"value\"; }\n"
+            "    ! e: view Failed { return e.message(); }\n  }\n}\n"
             "fn marked<T>(r: T ! Failed) -> Str {\n"
             "  match r {\n"
-            "    ! e: Failed { return \"marked \" + e.message(); }\n"
+            "    ! e: view Failed { return \"marked \" + e.message(); }\n"
             "    _ { return \"value\"; }\n  }\n}\n"
             "fn both(r: Failed ! Failed) -> Str {\n"
             "  match r {\n"
-            "    f: Failed { return \"value\"; }\n"
-            "    ! e: Failed { return \"both \" + e.message(); }\n  }\n}\n"
+            "    f: view Failed { return \"value\"; }\n"
+            "    ! e: view Failed { return \"both \" + e.message(); }\n  }\n}\n"
             "fn made<T>(x: T, k: int) -> Str {\n"
             "  match make(k) {\n"
             "    f: Failed { return \"value\"; }\n"
@@ -7082,11 +7083,11 @@ TEST(Pkm, AnImportersAdviceSpellsAnArmAsItsModuleWritesIt) {
            "class W<X> is Raisable;\n"
            "impl W<X> { view fn message() -> Str => \"w\"; }\n"
            "fn st<T>(r: T ! err::Status) -> int {\n"
-           "  match r { v: T { return 0; } " +
-           mark + "e: err::Status { return 1; } }\n}\n" +
+           "  match r { v: view T { return 0; } " +
+           mark + "e: view err::Status { return 1; } }\n}\n" +
            "fn ww<U>(r: int ! W<U>) -> int {\n"
            "  match r { n: int { return n; } " +
-           mark + "x: W<U> { return 1; } }\n}\n" +
+           mark + "x: view W<U> { return 1; } }\n}\n" +
            "class H<T> { r: T ! Failed; }\n"
            "impl H<T> {\n"
            "  fn __init__(r: T ! Failed) { self.r = move r; }\n"
@@ -7116,10 +7117,10 @@ TEST(Pkm, AnImportersAdviceSpellsAnArmAsItsModuleWritesIt) {
     auto r = paykan(flags + " --check-only main.pkn");
     EXPECT_NE(r.exitCode, 0) << how;
     for (const char *want :
-         {"holds.pkn:7:32: error: 'Status' is an error of 'int ! Status', "
-          "and an error arm starts with '!': write '! e: err::Status'",
+         {"holds.pkn:7:37: error: 'Status' is an error of 'int ! Status', "
+          "and an error arm starts with '!': write '! e: view err::Status'",
           "holds.pkn:10:34: error: 'W<Mine>' is an error of 'int ! W<Mine>', "
-          "and an error arm starts with '!': write '! x: W<U>'",
+          "and an error arm starts with '!': write '! x: view W<U>'",
           "holds.pkn:16:39: error: 'Failed' is an error of 'int ! Failed', "
           "and an error arm starts with '!': write '! e: Failed'",
           "holds.pkn:22:39: error: 'Failed' is an error of 'int ! Failed', "
@@ -7387,7 +7388,7 @@ TEST(Pkm, AGenericErrorSetReachesAnImporter) {
             "fn lost(k: int) -> int ! Lost {\n"
             "  if k < 0 { raise Lost(); }\n  return k;\n}\n"
             "fn orElse<E is Raisable>(r: int ! E, d: int) -> int {\n"
-            "  match r { v: int { return v; } ! e: E { return d; } }\n}\n"
+            "  match r { v: int { return v; } ! e: view E { return d; } }\n}\n"
             "class Hold<E is Raisable> { r: int ! E; }\n"
             "impl Hold<E is Raisable> {\n"
             "  view fn pick(d: int) -> int {\n"
@@ -7566,8 +7567,8 @@ TEST(Pkm, AnImportedResultKeepsItsValuesQualifier) {
             "  }\n"
             "  let o = m::Holder(m::same(s));\n"
             "  match o.f {\n"
-            "    v: m::Node { let u: m::Node = v; }\n"
-            "    ! e: err::Status { }\n"
+            "    v: shared m::Node { let u: m::Node = v; }\n"
+            "    ! e: view err::Status { }\n"
             "  }\n"
             "  match m::several(w) {\n"
             "    ! e: err::Status { }\n"
@@ -7592,7 +7593,7 @@ TEST(Pkm, AnImportedResultKeepsItsValuesQualifier) {
           shared,
       "shapes.pkn:21:18: error: cannot store a 'shared Node' " + toUnique +
           shared,
-      "shapes.pkn:26:18: error: cannot store a 'shared Node' in variable 'u', "
+      "shapes.pkn:26:25: error: cannot store a 'shared Node' in variable 'u', "
       "a unique reference: " +
           shared,
       "shapes.pkn:31:18: error: cannot store a 'shared mutable Node' " +

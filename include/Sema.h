@@ -2416,12 +2416,17 @@ private:
   /// change either.  With @p copy, only whether a copy of @p e may share
   /// what can change through it is asked (viewOf): a lambda's captured
   /// copy is its own, read-only but not a `view`.
+  /// @p written is the storage the answer is about, as placeText writes it,
+  /// where that is a part of @p e: writing `self.n` goes through `self`, so
+  /// `self` must not be a `view`, while a live `view` of `self.next` names
+  /// other storage and keeps nothing of `self.n`.  "" asks about @p e.
   std::string frozenPlace(const ast::Expr *e, bool borrows = true,
-                          bool copy = false);
+                          bool copy = false, std::string_view written = {});
   /// Error at @p loc (and false) when the place @p e cannot be changed;
   /// @p what ends the diagnostic ("cannot assign to its field 'n'").
+  /// @p written is the storage written (frozenPlace).
   bool checkChangeable(const ast::Expr *e, const std::string &what,
-                       ast::SourceLocation loc);
+                       ast::SourceLocation loc, std::string_view written = {});
   /// A call of @p method, a `shared fn`, on the receiver of @p call: the
   /// method hands its `self` on, so the receiver is held in that shared
   /// form (`shared mutable T`, `shared T` for a `shared view fn`), or is a
@@ -2474,6 +2479,10 @@ private:
   /// takes no qualifier, so the success's form does not decide whether the
   /// arm may change it (constPlace).
   bool InoutArmBindsError = false;
+  /// While an arm of a result binds a name, its side already being wrong (an
+  /// error arm written without its `!`): what side it binds is the better
+  /// error, so how it binds is not reported over it.
+  bool ArmSideUnmarked = false;
   /// The variable a place starts from: `c` for `c`, `c.a.n`, `c.xs[i]` and
   /// `c.t.0`; null for anything else (a call).
   static const ast::Identifier *placeRoot(const ast::Expr *e);
@@ -2680,13 +2689,19 @@ private:
   /// last use (MatchArm::bindingUses).
   bool visitArmBody(ast::MatchArm *arm, const ast::Expr *subject);
   /// The live borrow (`inout` or `view`) of the variable @p name, or null.
-  const Borrow *activeBorrow(const std::string &name, bool inout) const;
+  /// @p place, as placeText writes it, is the storage asked about: a borrow
+  /// of another part of the variable is none of it.  "" asks about the
+  /// variable itself, which every borrow of it names.
+  const Borrow *activeBorrow(const std::string &name, bool inout,
+                             std::string_view place = "") const;
   /// Error at @p loc (and false) when variable @p name is named by a live
   /// `inout` local, and so cannot be used.
   bool checkNotBorrowed(const std::string &name, ast::SourceLocation loc);
   /// Why variable @p name cannot change while a `view` local of it is live,
-  /// as the start of a diagnostic; "" when none is.
-  std::string viewedBy(const std::string &name) const;
+  /// as the start of a diagnostic; "" when none is.  @p place is the storage
+  /// asked about (activeBorrow).
+  std::string viewedBy(const std::string &name,
+                       std::string_view place = "") const;
   /// An override @p method keeps each parameter's mode of @p base.
   bool checkOverrideModes(const ast::FuncDecl *method,
                           const ast::MethodDecl *base);

@@ -369,7 +369,7 @@ fn main() -> int {
   root = Node("other");       // the first root dies: it was held by nothing else
   io::println(a.path() + " " + Str(w == None));
   match u {
-    n: Node { n.name = "b"; io::println(a.name); }   // n is a 'shared mutable Node'
+    n: shared mutable Node { n.name = "b"; io::println(a.name); }   // the form
     None { io::println("gone"); }
   }
   return 0;
@@ -682,7 +682,7 @@ fn main() -> int {
   mem::swap(a, b);
   io::println(old.name + " " + h.node.name + " " + Str(h.spare == None) + " " + a + " " + b);
   match spare {
-    n: Node { io::println(n.name); }
+    n: view Node { io::println(n.name); }
     None { }
   }
   return 0;
@@ -696,16 +696,18 @@ first second True right left
 spare
 ```
 
-### `match` bindings borrow
+### `match` bindings say how they bind
 
-On a variable, a parameter or a field, a `match` arm's binding of a move-only part is a
-borrow of the subject, a `view`: the subject keeps the object, and the binding reads it and
-is passed to `view` parameters, but is not stored, moved, returned or written through (`'n'
-is a 'match' binding, a borrow of 'x' ('match move x' binds what it owns); it cannot be
-stored, only read or passed to a 'view' parameter`).
-`match move x { n: Node { ... } }` binds owned parts instead, and moves `x`; an `n: inout
-Node` arm writes through to the subject; the binding of a temporary (`match find() { ... }`)
-is owned, as a local is; and a Copyable part is copied ([Bindings](08-match.md#bindings)).
+On a variable, a parameter or a field, a `match` arm that binds a move-only part says how
+it binds: `n: view Node` borrows the subject, which keeps the object, and the binding reads
+it and is passed to `view` parameters, but is not stored, moved, returned or written
+through (`'n' is a 'match' binding, a borrow of 'x' ('match move x' binds what it owns); it
+cannot be stored, only read or passed to a 'view' parameter`); an `n: inout Node` arm writes
+through to the subject; and on a `shared` subject `n: shared Node` copies the reference.
+The bare `n: Node` owns what it binds, so it takes a subject the `match` takes:
+`match move x { n: Node { ... } }` moves `x`, and the binding of a temporary
+(`match find() { ... }`) is owned, as a local is. A Copyable part is copied whatever the
+subject ([Bindings](08-match.md#bindings)).
 
 ### When an object is destroyed
 
@@ -852,7 +854,7 @@ class Node {
 }
 
 class List {
-  head: Node?;
+  head: shared mutable Node?;
 }
 
 fn clear(l: shared mutable List) -> int {
@@ -863,7 +865,7 @@ fn clear(l: shared mutable List) -> int {
 fn main() -> int {
   let l: shared mutable List = List(Node("first"));
   match l.head {
-    n: Node {
+    n: shared mutable Node {
       let k = clear(l);
       io::println(n.name + " " + Str(k));   // n lives until the match ends
     }

@@ -1,4 +1,4 @@
-// expect-panic: a value moved out of 'o' is still borrowed
+// expect-panic: a value moved out of 'k.o' is still borrowed
 import ::io;
 import ::memory as mem;
 
@@ -6,12 +6,24 @@ class Node {
   v: int;
 }
 
+class Holder {
+  o: Node?;
+}
+
+// Takes the holder's value out through the handle it is given.
+fn steal(k: shared mutable Holder) -> Node? {
+  return mem::take(k.o);
+}
+
 fn main() -> int {
-  o: Node? = Node(1);
-  match o {
-    // 'n' reads the value 'o' holds: the path is not owned while it lives.
-    n: Node {
-      let t = mem::take(o);
+  let h: shared mutable = Holder(Node(1));
+  // Another handle to the same holder: the write goes through `g`, which is
+  // no path of `h`, so only the run-time check sees it.
+  let g: shared mutable = h;
+  match h.o {
+    // 'n' reads the value 'h.o' holds: the path is not owned while it lives.
+    n: view Node {
+      let t = steal(g);
       io::println(Str(n.v));
     }
     None { }

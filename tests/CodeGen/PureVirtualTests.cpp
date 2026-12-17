@@ -344,7 +344,7 @@ fn main() -> int {
   scene = Scene(Rect("r", 1.0, 2.0), None);
   scene.extra = Square("s", 3.0);
   match scene.extra {
-    e: Shape { io::println(e.report()); }
+    e: view Shape { io::println(e.report()); }
     None { io::println("none"); }
   }
   box = Box<Shape>(mem::replace<Shape>(scene.main, Square("m", 1.0)));
