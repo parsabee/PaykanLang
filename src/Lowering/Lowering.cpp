@@ -1937,9 +1937,9 @@ Val ModuleLowering::emitAtomicAdd(ast::Type *inner, const Val &cell,
 
 Val ModuleLowering::emitAtomicElementAssign(ast::SubscriptAssignStmt *node) {
   using K = ast::AssignStmt::AtomicKind;
-  auto *at = ast::cast<ast::AtomicType>(node->getArray()->getResolvedType());
-  ast::Type *elem =
-      ast::cast<ast::FixedArrayType>(at->getInnerType())->getElementType();
+  auto *aa =
+      ast::cast<ast::AtomicArrayType>(node->getArray()->getResolvedType());
+  ast::Type *elem = aa->getElementType();
   ast::Expr *value =
       node->getAtomicKind() == K::Store
           ? node->getValue()

@@ -133,7 +133,14 @@ AtomicType *ASTContext::getAtomicType(Type *innerTy) {
   auto it = AtomicTypes.find(innerTy);
   if (it != AtomicTypes.end())
     return it->second;
-  auto *at = make<AtomicType>(SourceLocation(), innerTy);
+  // Which cell it is follows from what the `atomic` was written over, and is
+  // settled here, once: an array of them where it is an array, one cell of a
+  // number otherwise.  Nothing downstream looks inside to tell them apart.
+  AtomicType *at = nullptr;
+  if (auto *fa = dyn_cast<FixedArrayType>(innerTy))
+    at = make<AtomicArrayType>(SourceLocation(), fa);
+  else
+    at = make<AtomicCellType>(SourceLocation(), innerTy);
   AtomicTypes[innerTy] = at;
   return at;
 }

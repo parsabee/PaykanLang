@@ -2517,8 +2517,7 @@ ast::Type *Sema::ExprChecker::visitIdentifier(ast::Identifier *node) {
     return nullptr;
   if (auto *at = ast::dyn_cast<ast::AtomicType>(ty)) {
     if (std::exchange(S.WantAtomicHandle, false) ||
-        (arrayCellHandle &&
-         ast::isa<ast::FixedArrayType>(at->getInnerType()))) {
+        (arrayCellHandle && ast::isa<ast::AtomicArrayType>(at))) {
       node->setAtomicHandle(true);
       return at;
     }
@@ -3766,7 +3765,7 @@ Sema::ExprChecker::checkCallAfterArgs(ast::CallExpr *node, ast::Type *expected,
       for (size_t i = 0; i < argTypes.size() && i < made->ParamTypes.size();
            ++i) {
         ast::Expr *arg = node->getArguments()[i];
-        if (ast::AtomicType *cell = Sema::arrayCellArg(arg, argTypes[i])) {
+        if (ast::AtomicArrayType *cell = Sema::arrayCellArg(arg, argTypes[i])) {
           if (!S.checkArrayCellArg(arg, cell, made->ParamTypes[i]))
             return nullptr;
         } else if (ast::isa<ast::AtomicType>(made->ParamTypes[i]) &&
@@ -4357,7 +4356,7 @@ ast::Type *Sema::ExprChecker::checkMethodCall(ast::MethodCallExpr *node) {
     // inferTypeArgs.)
     if (genericCall && Sema::movesPlace(argExpr))
       S.WantAtomicHandle = false; // typed once: what it moved, it moved
-    if (ast::AtomicType *cell =
+    if (ast::AtomicArrayType *cell =
             genericCall ? Sema::arrayCellArg(argExpr, inferredFrom[i])
                         : nullptr) {
       S.WantAtomicHandle = false;
@@ -4489,8 +4488,7 @@ Sema::ExprChecker::visitMemberAccessExpr(ast::MemberAccessExpr *node) {
     // otherwise its value, read atomically.
     if (auto *at = ast::dyn_cast<ast::AtomicType>(fty)) {
       if (std::exchange(S.WantAtomicHandle, false) ||
-          (arrayCellHandle &&
-           ast::isa<ast::FixedArrayType>(at->getInnerType()))) {
+          (arrayCellHandle && ast::isa<ast::AtomicArrayType>(at))) {
         node->setAtomicHandle(true);
         node->setResolvedType(at);
         return at;
@@ -4819,24 +4817,23 @@ ast::Type *Sema::ExprChecker::visitSubscriptExpr(ast::SubscriptExpr *node) {
     S.noteParallelElementRead(node);
   if (!S.checkNotMutex(node->getArray(), node->getLocation()))
     return nullptr;
-  if (auto *at = ast::dyn_cast<ast::AtomicType>(arrayTy))
-    if (auto *ft = ast::dyn_cast<ast::FixedArrayType>(at->getInnerType())) {
-      auto *idx = visit(node->getIndex());
-      if (!idx)
-        return nullptr;
-      if (idx != S.Ctx.getIntTy()) {
-        S.error(node->getIndex()->getLocation(),
-                "array index must be 'int', got '" + typeName(idx) + "'");
-        return nullptr;
-      }
-      if (!S.checkFixedIndex(ft, node->getIndex()))
-        return nullptr;
-      node->setAtomicElement(true);
-      ast::Type *elem = ft->getElementType();
-      ast::Type *ty = wantElementHandle ? S.Ctx.getAtomicType(elem) : elem;
-      node->setResolvedType(ty);
-      return ty;
+  if (auto *aa = ast::dyn_cast<ast::AtomicArrayType>(arrayTy)) {
+    auto *idx = visit(node->getIndex());
+    if (!idx)
+      return nullptr;
+    if (idx != S.Ctx.getIntTy()) {
+      S.error(node->getIndex()->getLocation(),
+              "array index must be 'int', got '" + typeName(idx) + "'");
+      return nullptr;
     }
+    if (!S.checkFixedIndex(aa->getArrayType(), node->getIndex()))
+      return nullptr;
+    node->setAtomicElement(true);
+    ast::Type *elem = aa->getElementType();
+    ast::Type *ty = wantElementHandle ? S.Ctx.getAtomicType(elem) : elem;
+    node->setResolvedType(ty);
+    return ty;
+  }
 
   // An optional array / string cannot be indexed (it may be None).
   if (auto *ot = ast::dyn_cast<ast::OptionalType>(arrayTy)) {
@@ -8212,9 +8209,8 @@ bool Sema::visitSubscriptAssignStmt(ast::SubscriptAssignStmt *node) {
   WantAtomicHandle = false;
   if (!arrTy)
     return false;
-  if (auto *at = ast::dyn_cast<ast::AtomicType>(arrTy))
-    if (auto *ft = ast::dyn_cast<ast::FixedArrayType>(at->getInnerType()))
-      return checkAtomicElementAssign(node, ft);
+  if (auto *aa = ast::dyn_cast<ast::AtomicArrayType>(arrTy))
+    return checkAtomicElementAssign(node, aa->getArrayType());
   // An optional cannot be indexed (it may be None).
   if (auto *ot = ast::dyn_cast<ast::OptionalType>(arrTy)) {
     errorOptionalUnwrap(node->getLocation(), ot);

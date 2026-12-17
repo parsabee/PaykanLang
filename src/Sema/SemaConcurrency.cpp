@@ -412,7 +412,7 @@ bool Sema::isElementOfPlace(const ast::Expr *e) {
 
 bool Sema::checkAtomicReadable(ast::AtomicType *at, const std::string &what,
                                ast::SourceLocation loc) {
-  if (!ast::isa<ast::FixedArrayType>(at->getInnerType()))
+  if (!ast::isa<ast::AtomicArrayType>(at))
     return true;
   error(loc, "'" + what + "' is an '" + typeName(at) +
                  "': it is read by "
@@ -420,15 +420,12 @@ bool Sema::checkAtomicReadable(ast::AtomicType *at, const std::string &what,
   return false;
 }
 
-ast::AtomicType *Sema::arrayCellArg(const ast::Expr *arg, ast::Type *ty) {
-  auto *at = ty ? ast::dyn_cast<ast::AtomicType>(ty) : nullptr;
-  return at && isPlaceChain(arg) &&
-                 ast::isa<ast::FixedArrayType>(at->getInnerType())
-             ? at
-             : nullptr;
+ast::AtomicArrayType *Sema::arrayCellArg(const ast::Expr *arg, ast::Type *ty) {
+  auto *at = ty ? ast::dyn_cast<ast::AtomicArrayType>(ty) : nullptr;
+  return at && isPlaceChain(arg) ? at : nullptr;
 }
 
-bool Sema::checkArrayCellArg(const ast::Expr *arg, ast::AtomicType *cell,
+bool Sema::checkArrayCellArg(const ast::Expr *arg, ast::AtomicArrayType *cell,
                              ast::Type *param) {
   // A template's parameter may be a cell under the qualifier it writes
   // (`shared T` of a `Kept<atomic int[2]>`), and `atomic T` is the cell
@@ -736,7 +733,7 @@ bool Sema::checkAtomicAssign(ast::AssignStmt *node, ast::AtomicType *at) {
                                    "reassigned");
     return false;
   }
-  if (ast::isa<ast::FixedArrayType>(at->getInnerType())) {
+  if (ast::isa<ast::AtomicArrayType>(at)) {
     error(node->getLocation(), "'" + node->getVarName() + "' is an '" +
                                    typeName(at) +
                                    "': it is written by element");
@@ -804,7 +801,7 @@ bool Sema::checkAtomicMemberAssign(ast::MemberAssignStmt *node,
   // Synthetic member access of the field: the place the value goes to.
   ast::MemberAccessExpr place(node->getLocation(), node->getReceiver(),
                               node->getFieldName());
-  if (ast::isa<ast::FixedArrayType>(at->getInnerType()) && !inInit) {
+  if (ast::isa<ast::AtomicArrayType>(at) && !inInit) {
     error(node->getLocation(), "'" + placeText(&place) + "' is an '" +
                                    typeName(at) +
                                    "': it is written by element");

@@ -208,7 +208,7 @@ void ModuleLowering::emitDerivedClone(pir::Function *fn, ast::ClassType *ct) {
     // An `atomic` field: a cell of its own, holding the value it has now.
     if (auto *at = ast::dyn_cast<ast::AtomicType>(fty)) {
       Val cell = B.fieldLoad(self, cls, fname, Type::Box, fname);
-      if (ast::isa<ast::FixedArrayType>(at->getInnerType())) {
+      if (ast::isa<ast::AtomicArrayType>(at)) {
         B.fieldStore(obj, cls, fname,
                      callRuntime(names::kPaykanAtomicArrayClone,
                                  {emitSharedGet(cell, fname + ".obj")},

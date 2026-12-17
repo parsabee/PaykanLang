@@ -123,7 +123,9 @@ public:
     NK_TupleType,
     NK_StructType, // a TupleType with a name and named fields (see TupleType)
     NK_SliceType,
-    NK_AtomicType,    // `atomic int` (the concurrency prototype)
+    // The two `atomic` cells, adjacent: AtomicType::classof is their range.
+    NK_AtomicCellType,  // `atomic int` (the concurrency prototype)
+    NK_AtomicArrayType, // `atomic int[4]`: one cell of atomic elements
     NK_TaskType,      // the result of an async call (the concurrency prototype)
     NK_QualifiedType, // `shared T`, `const T`, ... as written (the prototype)
     NK_PoisonType,
@@ -2346,21 +2348,68 @@ public:
   }
 };
 
-/// `atomic T` (docs/design/concurrency.md, the prototype): a cell holding a
-/// number, which any thread reads and changes by atomic operations; a copy
-/// of the variable is another handle to the same cell.  A reference, held
-/// as a box; canonical per element type (ASTContext::getAtomicType).
+/// A cell `atomic` names (docs/design/concurrency.md, the prototype): one
+/// heap object that any thread reads and changes by atomic operations, held
+/// as a box, whose copy is another handle to the same cell.  Either one cell
+/// of a number (AtomicCellType) or one of several (AtomicArrayType) -- two
+/// runtime objects, and never the same thing to anything that lowers them,
+/// so which one it is belongs to the type rather than to a walk of what it
+/// holds.  `atomic Node` is no cell at all and no AtomicType: a reference
+/// every thread holds is the `atomic` *form*, QualForm::Atomic.
 class AtomicType : public Type {
   Type *InnerType;
 
-public:
-  AtomicType(SourceLocation loc, Type *inner)
-      : Type(NK_AtomicType, loc), InnerType(inner) {}
+protected:
+  AtomicType(NodeKind kind, SourceLocation loc, Type *inner)
+      : Type(kind, loc), InnerType(inner) {}
 
+public:
+  /// What one cell holds (AtomicCellType), or the array of them
+  /// (AtomicArrayType): the type the `atomic` was written over.
   Type *getInnerType() const { return InnerType; }
 
   static bool classof(const ASTNode *N) {
-    return N->getKind() == NK_AtomicType;
+    return N->getKind() >= NK_AtomicCellType &&
+           N->getKind() <= NK_AtomicArrayType;
+  }
+};
+
+/// `atomic T` over a number (`atomic int`, `atomic bool`, `atomic char`,
+/// `atomic float`): one cell, read as the number it holds wherever a number
+/// is wanted and taken as a handle where a cell is.  Canonical per number
+/// type (ASTContext::getAtomicCellType).
+class AtomicCellType : public AtomicType {
+public:
+  AtomicCellType(SourceLocation loc, Type *inner)
+      : AtomicType(NK_AtomicCellType, loc, inner) {}
+
+  static bool classof(const ASTNode *N) {
+    return N->getKind() == NK_AtomicCellType;
+  }
+};
+
+/// `atomic T[n]`: one cell of `n` atomic elements, a runtime object of its
+/// own (PaykanAtomicArray).  It is used by element -- `a[i]` is an atomic
+/// load, `a[i] = v` a store -- and never read whole, so a place of this
+/// type is **always** its handle, whatever is wanted of it.  That is why it
+/// needs no state on the side to say so.  Canonical per array type
+/// (ASTContext::getAtomicArrayType).
+class AtomicArrayType : public AtomicType {
+public:
+  AtomicArrayType(SourceLocation loc, FixedArrayType *inner)
+      : AtomicType(NK_AtomicArrayType, loc, inner) {}
+
+  /// The array of cells itself, which carries the element type and the
+  /// length.
+  FixedArrayType *getArrayType() const {
+    return cast<FixedArrayType>(getInnerType());
+  }
+  /// The number each element holds.
+  Type *getElementType() const { return getArrayType()->getElementType(); }
+  int64_t getLength() const { return getArrayType()->getLength(); }
+
+  static bool classof(const ASTNode *N) {
+    return N->getKind() == NK_AtomicArrayType;
   }
 };
 
