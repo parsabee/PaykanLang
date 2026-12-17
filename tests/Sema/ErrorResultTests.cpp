@@ -3400,7 +3400,7 @@ fn through<S is Source>(s: S, p: (G, S), o: S?, w: S, t: S, q: (G, S),
                         b9: S, b10: S, k: int) -> int {
   n = wide(s.read(k)) + wide(p.1.read(k));
   match o {
-    v: S { n = n + wide(v.read(k)); }
+    v: view S { n = n + wide(v.read(k)); }
     None { }
   }
   v = move w;
@@ -3426,14 +3426,14 @@ fn through<S is Source>(s: S, p: (G, S), o: S?, w: S, t: S, q: (G, S),
   n = n + wide(cp.0.read(k));
   match r {
     ! ea: A { }
-    e: _ { n = n + wide(e.read(k)); }
+    e: view _ { n = n + wide(e.read(k)); }
   }
   match move rm {
     ! ea: A { }
     e: _ {
       match e {
         ! eb: B { }
-        e3: _ { n = n + wide(e3.read(k)); }
+        e3: view _ { n = n + wide(e3.read(k)); }
       }
     }
   }
@@ -3483,7 +3483,7 @@ fn own<S is Source>(s: S, g: G, p: (G, S), q: ((G, int), S),
   n = n + narrow(gs[0].read(k));
   match rg {
     ! ea: A { }
-    e: _ { n = n + narrow(e.read(k)); }
+    e: view _ { n = n + narrow(e.read(k)); }
   }
   match wrapg(move s2) {
     ! ea: A { }
