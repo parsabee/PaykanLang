@@ -397,7 +397,7 @@ stores that would need the unwrapped value.
 
 ```pkn
 match maybe {
-  n: Node { io::println(Str<int>(n.v)); }   // present — any Node, whatever its runtime subclass
+  n: view Node { io::println(Str<int>(n.v)); }   // present — any Node, whatever its runtime subclass
   None    { io::println("nothing"); }     // absent
 }
 ```

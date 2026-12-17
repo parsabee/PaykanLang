@@ -5934,7 +5934,7 @@ TEST(Lowering, AMatchBindingNothingDoesNotHoldItsSubject) {
     }
     fn g(h: shared mutable H) -> int {
       match h.o {
-        n: Node { return n.v; }
+        n: view Node { return n.v; }
         None { return 0; }
       }
     }

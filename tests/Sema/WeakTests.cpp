@@ -147,7 +147,7 @@ TEST(Weak, NestedCaptureIsReadOnly) {
           let n = look(me);
           let keep: shared B? = me;
           v: view B? = me;
-          match me { x: B { let sum = x.n + n; } None { } }
+          match me { x: view B { let sum = x.n + n; } None { } }
           return if me == None then n else look(keep);
         };
       };
@@ -190,7 +190,7 @@ TEST(Weak, LocalMayNameWhatAViewNames) {
       view fn first() -> int {
         h: weak = self.head;
         match h {
-          n: Node { return n.v; }
+          n: view Node { return n.v; }
           None { return -1; }
         }
       }
@@ -238,7 +238,7 @@ TEST(Weak, LocalOfAViewReadsAsAView) {
       }
       view fn later() -> () -> int {
         cur: weak = self.head;
-        return fn() -> int { match cur { n: Node { return n.v; } None { return 0; } } };
+        return fn() -> int { match cur { n: view Node { return n.v; } None { return 0; } } };
       }
     }
     class Ring {
@@ -276,13 +276,13 @@ TEST(Weak, MatchedPartOfSelfReturnsAsAView) {
       head: shared Node?;
       view fn front() -> view Str {
         match self.head {
-          n: Node { return n.v; }
+          n: view Node { return n.v; }
           None { return "none"; }
         }
       }
       view fn second() -> view Str {
         cur: weak = self.head;
-        match cur { n: Node { return n.v; } None { return "none"; } }
+        match cur { n: view Node { return n.v; } None { return "none"; } }
       }
     }
     fn main() -> int { return 0; }
@@ -327,7 +327,7 @@ TEST(Weak, IsOtherwiseAnOptional) {
       n = take(w) + look(w) + take(pass(w)) + take(h.peek);
       b = w == None;
       c = w == u;
-      match w { p: Point { n = n + p.x; } None { } }
+      match w { p: view Point { n = n + p.x; } None { } }
       match u { p: view Point { n = n + p.x; } None { } }
       f = fn() -> bool { return w == None; };
       { w: weak = x; }

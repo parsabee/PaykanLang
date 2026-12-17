@@ -712,7 +712,7 @@ hello 4
 
 - What a `-> view T` function returns must be part of `self` or of a `view` or `inout`
   parameter: the parameter itself, a field or an element reached from it, a `match` arm's
-  name for a `view` of one (`match self.head { n: Node { return n.v; } ... }`), or the
+  name for a `view` of one (`match self.head { n: view Node { return n.v; } ... }`), or the
   borrowed result of another call that borrows only those. A conditional is one when each
   branch is, and a field of a conditional's object when it is one on each branch
   (`return (if c then a else b).name;` with `a` and `b` `view` parameters). A new value, a

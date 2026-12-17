@@ -67,17 +67,17 @@ TEST(Optional, ClassSomeAndNone) {
       a: Node? = Node(1);
       b: Node? = None;
       match a {
-        n: Node { io::println(Str<int>(n.v)); }
+        n: view Node { io::println(Str<int>(n.v)); }
         None    { io::println("none"); }
       }
       match b {
-        n: Node { io::println(Str<int>(n.v)); }
+        n: view Node { io::println(Str<int>(n.v)); }
         None    { io::println("none"); }
       }
       b = move a;            // hand over
       a = None;
       match b {
-        n: Node { io::println(Str<int>(n.v)); }
+        n: view Node { io::println(Str<int>(n.v)); }
         _       { io::println("none"); }
       }
       return 0;
@@ -305,7 +305,7 @@ TEST(Optional, MethodWithOptionalParamAndReturn) {
       view fn first() -> view Node? { return self.head; }
       fn firstOr(d: int) -> int {
         match self.head {
-          n: Node { return n.v; }
+          n: view Node { return n.v; }
           None    { return d; }
         }
       }
@@ -320,7 +320,7 @@ TEST(Optional, MethodWithOptionalParamAndReturn) {
       l.link(Node(3));
       io::println(Str<int>(l.firstOr(-1)));
       match l.first() {
-        n: Node { io::println(Str<int>(n.v)); }
+        n: view Node { io::println(Str<int>(n.v)); }
         None    { io::println("none"); }
       }
       l.link(None);
