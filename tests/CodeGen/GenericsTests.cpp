@@ -235,7 +235,7 @@ TEST(Generics, EqualityDispatchesToEquals) {
       view fn get() -> view T { return self.v; }
       view fn equals(other: Obj) -> bool {
         match other {
-          o: Box<T> { return o.v == self.v; }
+          o: view Box<T> { return o.v == self.v; }
           _ { return False; }
         }
       }

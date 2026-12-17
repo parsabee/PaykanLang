@@ -5078,7 +5078,7 @@ class CK {
   v: int;
   view fn equals(other: Obj) -> bool {
     match other {
-      p: CK { return p.v == self.v; }
+      p: view CK { return p.v == self.v; }
       _ { return False; }
     }
   }
@@ -5106,7 +5106,7 @@ fn mkBox() -> GBox<int> { return GBox<int>(1); }
 fn mk() -> keys::Key { return keys::Key(1, 2); }
 fn mkc() -> keys::CK { return keys::CK(4); }
 class MSub extn keys::CK {
-  view fn equals(other: Obj) -> bool { match other { p: MSub { return p.v == self.v; } _ { return False; } } }
+  view fn equals(other: Obj) -> bool { match other { p: view MSub { return p.v == self.v; } _ { return False; } } }
 }
 impl MSub { fn __init__(v: int) { __super__(v); } }
 fn mksub(v: int) -> MSub { return MSub(v); }
@@ -5129,7 +5129,7 @@ import lib::mid;
 import lib::m2;
 import lib::lib2;
 class Sub extn keys::CK {
-  view fn equals(other: Obj) -> bool { match other { p: Sub { return p.v == self.v; } _ { return False; } } }
+  view fn equals(other: Obj) -> bool { match other { p: view Sub { return p.v == self.v; } _ { return False; } } }
 }
 impl Sub { fn __init__(v: int) { __super__(v); } }
 fn h<T is Hashable>(x: view T) -> int { return x.hash(); }

@@ -16,7 +16,7 @@ class CK {
   v: int;
   view fn equals(other: Obj) -> bool {
     match other {
-      p: CK { return p.v == self.v; }
+      p: view CK { return p.v == self.v; }
       _ { return False; }
     }
   }

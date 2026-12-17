@@ -29,7 +29,7 @@ import lib::m2;
 class Sub extn keys::CK {
   view fn equals(other: Obj) -> bool {
     match other {
-      p: Sub { return p.v == self.v; }
+      p: view Sub { return p.v == self.v; }
       _ { return False; }
     }
   }

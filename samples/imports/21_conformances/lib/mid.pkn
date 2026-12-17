@@ -15,7 +15,7 @@ fn mkc() -> keys::CK {
 class MSub extn keys::CK {
   view fn equals(other: Obj) -> bool {
     match other {
-      p: MSub { return p.v == self.v; }
+      p: view MSub { return p.v == self.v; }
       _ { return False; }
     }
   }

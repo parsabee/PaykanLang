@@ -199,8 +199,8 @@ TEST(Optional, CompareTwoOptionals) {
       x: int;
       view fn equals(other: Obj) -> bool {
         match other {
-          p: Pt { return p.x == self.x; }
-          _     { return False; }
+          p: view Pt { return p.x == self.x; }
+          _          { return False; }
         }
       }
     }

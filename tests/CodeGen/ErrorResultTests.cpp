@@ -2033,7 +2033,7 @@ class Ce {
   code: int;
   view fn equals(other: Obj) -> bool {
     match other {
-      c: Ce { return self.code == c.code; }
+      c: view Ce { return self.code == c.code; }
       _ { return False; }
     }
   }
@@ -2047,7 +2047,7 @@ class K {
   v: int;
   view fn equals(other: Obj) -> bool {
     match other {
-      k: K { return self.v == k.v; }
+      k: view K { return self.v == k.v; }
       _ { return False; }
     }
   }
@@ -2189,7 +2189,7 @@ TEST(ErrorResultCodeGen, AComparisonBorrowsItsOperands) {
   code: int;
   view fn equals(other: Obj) -> bool {
     match other {
-      c: Ce { return self.code == c.code; }
+      c: view Ce { return self.code == c.code; }
       _ { return False; }
     }
   }
@@ -2203,7 +2203,7 @@ class K {
   v: int;
   view fn equals(other: Obj) -> bool {
     match other {
-      k: K { return self.v == k.v; }
+      k: view K { return self.v == k.v; }
       _ { return False; }
     }
   }

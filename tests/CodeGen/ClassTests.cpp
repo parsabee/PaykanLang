@@ -1235,8 +1235,8 @@ TEST(Class, EqualsOperatorUsesOverrideWithSelfMatch) {
       cents: int;
       view fn equals(o: Obj) -> bool {
         match o {
-          m: Money { return self.cents == m.cents; }
-          _        { return False; }
+          m: view Money { return self.cents == m.cents; }
+          _             { return False; }
         }
       }
     }

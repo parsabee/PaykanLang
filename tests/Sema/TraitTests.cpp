@@ -509,7 +509,7 @@ struct S { n: int; }
 class Key {
   n: int;
   view fn equals(other: Obj) -> bool {
-    match other { k: Key { return k.n == self.n; } _ { return False; } }
+    match other { k: view Key { return k.n == self.n; } _ { return False; } }
   }
 }
 impl Hashable for Key { view fn hash() -> int { return self.n; } }

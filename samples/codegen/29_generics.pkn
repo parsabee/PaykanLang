@@ -16,7 +16,7 @@ class Box<T> is Cloneable {
   fn set(v: T)            { self.v = move v; }
   view fn equals(other: Obj) -> bool {
     match other {
-      o: Box<T> {
+      o: view Box<T> {
         return o.get() == self.v;
       }
       _ { return False; }

@@ -11,7 +11,7 @@ class Point {
   }
   view fn equals(other: Obj) -> bool {
     match other {
-      p: Point {
+      p: view Point {
         return p.x == self.x and p.y == self.y;
       }
       _ { return False; }
@@ -31,7 +31,7 @@ class Hooked {
       None { }
     }
     match other {
-      o: Hooked { return o.id == self.id; }
+      o: view Hooked { return o.id == self.id; }
       _ { return False; }
     }
   }
