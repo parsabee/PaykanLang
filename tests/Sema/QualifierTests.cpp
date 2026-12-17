@@ -106,6 +106,23 @@ std::string cannotCopyField(const std::string &place, const std::string &owner,
          "'), or declare the field 'shared " + ty + "'";
 }
 
+/// The message of a write refused because @p name, declared with `let`,
+/// holds in its own value the storage the write lands in.
+std::string letFields(const std::string &name) {
+  return "error: '" + name +
+         "' is declared with 'let'; its fields are part of its value and "
+         "cannot be assigned";
+}
+
+/// The message of a write to @p place refused through @p binding, a borrow
+/// arm of @p subject: the arm reads what it does not own.
+std::string armBorrow(const std::string &binding, const std::string &subject,
+                      const std::string &place) {
+  return "error: '" + binding + "' is a 'match' binding, a borrow of '" +
+         subject + "' ('match move " + subject +
+         "' binds what it owns); cannot assign to '" + place + "'";
+}
+
 /// The head of a refused write through @p what (`'x'`, `field 'f'`), a
 /// `shared` reference of type @p ty (`shared Node`): `shared mutable` is the
 /// form the message offers.
@@ -1025,18 +1042,18 @@ fn main() -> int {
   match lm { x: inout Node { x.id = 6; } }
   return m.id + k;
 })");
-  EXPECT_EQ(r.ErrorCount, 4u) << r.Diagnostics;
+  EXPECT_EQ(r.ErrorCount, 3u) << r.Diagnostics;
   const std::string x = immutable("'x'", "shared Node");
   expectErrors(
       r, {":11:23: error: 'x' is a 'match' binding, a borrow of 'm' ('match "
           "move m' binds what it owns); cannot assign to its field 'id'",
           (":15:36: " + x + "; cannot assign to its field 'id'").c_str(),
-          (":15:46: " + x + "; 'tick' is not a 'view fn'").c_str(),
-          ":17:9: error: 'lm' is declared with 'let' and cannot be bound by "
-          "'inout' arm 'x'"});
+          (":15:46: " + x + "; 'tick' is not a 'view fn'").c_str()});
   // A `move` binding of a unique subject written and called (5, 7, 13), an
-  // `inout` arm (9) and a `view` arm (10).
-  expectCleanLines(r, {":5:", ":7:", ":9:", ":10:", ":13:"});
+  // `inout` arm (9) and a `view` arm (10), and an `inout` arm of a `let`
+  // subject (17), which takes the `let` with it: the object it names is its
+  // own, and `lm.id` is written the same way without the arm.
+  expectCleanLines(r, {":5:", ":7:", ":9:", ":10:", ":13:", ":17:"});
 }
 
 // An object held in a value (a struct field, an array element, a tuple
@@ -1087,6 +1104,51 @@ fn main() -> int {
   // the half without it (11, 12, 13, 22, 23, 25, 26) alike.
   expectCleanLines(r, {":6:", ":7:", ":11:", ":12:", ":13:", ":15:", ":16:",
                        ":19:", ":20:", ":22:", ":23:", ":25:", ":26:"});
+}
+
+// A `let` subject lends its storage to an `inout` arm as a `let` of its
+// own, so a tagged union's payload is reached the way a struct's field is:
+// the objects it points to are their own and the arm writes them, while the
+// payload's own storage stays frozen and the blame for it names the
+// subject, no `let` having been written on the binding.  A borrow arm is
+// unchanged, and so is a subject without `let`.
+TEST(Qualifier, AnArmOfALetUnionReachesWhatItsPayloadPointsTo) {
+  auto r = semaCheck(
+      R"(class Conn { sent: int; fn tick() { self.sent += 1; } }
+enum State { Idle, Live(c: Conn), Count(k: int) }
+fn main() -> int {
+  let st = State::Live(Conn(0));
+  match st {
+    a: inout Live {
+      a.c.sent = 1;
+      a.c.tick();
+      a.c = Conn(9);
+    }
+    b: inout Count { b.k = 2; }
+    Idle { }
+  }
+  let bt = State::Live(Conn(0));
+  match bt {
+    d: Live { d.c.sent = 3; }
+    _ { }
+  }
+  ct = State::Live(Conn(0));
+  match ct {
+    e: inout Live {
+      e.c.sent = 4;
+      e.c = Conn(5);
+    }
+    _ { }
+  }
+  return 0;
+})");
+  EXPECT_EQ(r.ErrorCount, 3u) << r.Diagnostics;
+  const std::string frozen = letFields("st");
+  expectErrors(r, {(":9:7: " + frozen).c_str(), (":11:22: " + frozen).c_str(),
+                   (":16:15: " + armBorrow("d", "bt", "d.c.sent")).c_str()});
+  // The object's own writes, through the `let` (7, 8) and without it (22),
+  // and the payload's own storage where no `let` holds it (23).
+  expectCleanLines(r, {":7:", ":8:", ":22:", ":23:"});
 }
 
 // The copy rule: a move-only value read from a place (a unique reference, or

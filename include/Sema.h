@@ -210,6 +210,11 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
     /// The subject a ViewBinding names a `view` of: a `view` result may be
     /// part of it.
     StringMap<const ast::Expr *> ViewSubjects;
+    /// For an arm that binds a `let` subject: the `let` variable it is part
+    /// of.  The binding is a Let of its own, so what the subject holds in its
+    /// own value stays frozen; this is the name to blame for it, the binding
+    /// being no `let` anyone wrote.
+    StringMap<std::string> LetSubjects;
     /// The qualifier of each reference bound here (the prototype); absent
     /// for unique.
     StringMap<ast::Qualifier> Quals;
@@ -313,6 +318,10 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
 
   /// The kind of variable @p name where it is bound (innermost first).
   VarKind varKind(std::string_view name) const;
+
+  /// The `let` variable @p name binds part of (Scope::LetSubjects), or ""
+  /// when @p name is not such a binding.
+  std::string letSubject(std::string_view name) const;
   /// Error at @p loc (and false) unless variable @p name may be assigned.
   bool checkReassignable(const std::string &name, ast::SourceLocation loc);
 
@@ -2390,7 +2399,12 @@ private:
   /// Why the place @p place cannot be @p use ("passed to 'inout' parameter
   /// 'n'", "named by 'inout' local 'x'"): an array element (not yet), a
   /// string's character, `self`, a `let` local or a `view`; "" when it can.
-  std::string inoutPlaceError(const ast::Expr *place, const std::string &use);
+  /// Why @p place cannot be named by an `inout` (and so @p use), or "".
+  /// @p letRootOk passes over a `let` root, for the one caller that binds a
+  /// `let` subject as a `let` of its own: nothing is reassigned through a
+  /// name that is read-only itself.
+  std::string inoutPlaceError(const ast::Expr *place, const std::string &use,
+                              bool letRootOk = false);
 
   // -- What cannot change through a `view` (SemaViews.cpp)
 

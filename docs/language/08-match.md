@@ -747,12 +747,21 @@ Output:
 - The subject must be a place an `inout` argument could be: a variable, a field or a call's
   `inout` result (`match b.slot() { … }`, with `slot` returning `inout`), holding an object
   it is written through when it holds one (`a: Animal` above), not another expression
-  (`'inout' arm 'd' needs a variable or a field to match on`), `self`, a `let` local, a
+  (`'inout' arm 'd' needs a variable or a field to match on`), `self`, a
   `shared` object (`'a' is immutable (a 'shared Animal'; write 'shared mutable Animal' to
   change it); it cannot be bound by 'inout' arm 'd'`) or a `view` (`'v' is a 'view'
   parameter; it cannot be bound by 'inout' arm 'd'`).
   While the binding is live, what the call borrowed (its receiver, its `inout` arguments)
   is borrowed by it.
+- A `let` subject lends its storage to the arm as a `let` of its own: the objects it holds
+  are their own and the arm writes them (`a.c.sent = 1` where the payload holds a `Conn`),
+  while what the subject holds in its own value stays frozen (`a.c = Conn(9)`, and `b.k = 2`
+  where the payload is an `int`: `'st' is declared with 'let'; its fields are part of its
+  value and cannot be assigned`, naming the subject, no `let` having been written on the
+  binding). Nothing is reassigned through a binding that is read-only itself, so the `let`
+  travels with it rather than refusing it; an arm's body is right here, unlike a parameter's,
+  which is compiled apart and can carry no such restriction (so passing a `let`'s field to an
+  `inout` parameter is still refused).
 - The subject's storage is found once, when the `match` starts, and the binding's value is
   read there: a call on the way to it (`b.slot().a`, or `mk().a`), or the subject's own call
   (`b.slot()`), runs once, and the binding goes back to that storage, wherever another

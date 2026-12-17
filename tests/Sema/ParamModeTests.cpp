@@ -1588,15 +1588,17 @@ fn main() -> int {
        ":18:26: error: 'self' is read-only in 'view fn peek'; it cannot be "
        "bound by 'inout' arm 'd'",
        ":25:9: error: 'inout' arm 'd' needs a variable or a field to match on",
-       ":27:9: error: 'fixed' is declared with 'let' and cannot be bound by "
-       "'inout' arm 'd'",
        ":29:9: error: 'inout' arm 'k' cannot change the 'int' inside an "
        "optional yet",
        ":33:7: error: 'a' is borrowed by 'inout' local 'd' until 'd' is last "
        "used; it cannot be used before then",
        ":34:7: error: cannot assign value of type 'Animal' to variable 'd' of "
        "type 'Dog'"});
-  EXPECT_EQ(r.ErrorCount, 8u) << r.Diagnostics;
+  EXPECT_EQ(r.ErrorCount, 7u) << r.Diagnostics;
+  // A `let` subject (27) lends its storage to the arm as a `let`: the
+  // object it names is its own, and nothing is reassigned through a
+  // binding that is read-only itself.
+  EXPECT_EQ(r.Diagnostics.find(":27:"), std::string::npos) << r.Diagnostics;
   // After d's last use the subject can be used again.
   EXPECT_EQ(r.Diagnostics.find(":36:"), std::string::npos) << r.Diagnostics;
 }

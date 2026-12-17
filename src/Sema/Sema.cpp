@@ -1086,8 +1086,14 @@ const ast::TupleIndexExpr *Sema::tupleElementHolding(const ast::Expr *e) {
 
 std::string Sema::letValueRoot(const ast::Expr *e) {
   for (;;) {
-    if (const auto *id = ast::dyn_cast<ast::Identifier>(e))
-      return varKind(id->getName()) == VarKind::Let ? id->getName() : "";
+    if (const auto *id = ast::dyn_cast<ast::Identifier>(e)) {
+      if (varKind(id->getName()) != VarKind::Let)
+        return "";
+      // An arm binding part of a `let` is a `let` of its own; the name to
+      // blame is the one the `let` was written on.
+      const std::string subject = letSubject(id->getName());
+      return subject.empty() ? id->getName() : subject;
+    }
     // An element of a fixed-size array, a field of a struct or an element
     // of a tuple is part of the value that holds it.
     if (const auto *se = ast::dyn_cast<ast::SubscriptExpr>(e)) {
@@ -1979,6 +1985,14 @@ bool Sema::bindArmName(ast::MatchArm *arm, const ast::Expr *subject,
     // local is for what it names, a call's `inout` result too; a T written
     // through it fits there.
     const std::string what = "'inout' arm '" + name + "'";
+    // A `let` subject lends its storage as a `let`: the arm reaches the
+    // objects it holds, which are their own, while what the subject holds in
+    // its own value stays frozen.  Nothing is reassigned through the
+    // binding, which is read-only itself, so the `let` travels with it
+    // rather than refusing it -- an arm's body is right here, unlike a
+    // parameter's, which is compiled apart and can take no restriction with
+    // it (so `grow(p.left)` keeps the `let`).
+    const std::string letRoot = letValueRoot(subject);
     // A result's (or an error set value's) arm goes back as its case,
     // whatever it binds; an optional's primitive or enum cannot yet.
     const bool tagged =
@@ -1993,7 +2007,7 @@ bool Sema::bindArmName(ast::MatchArm *arm, const ast::Expr *subject,
             "' inside an optional yet";
     else {
       const bool saved = std::exchange(InoutArmBindsError, bindsError);
-      msg = inoutPlaceError(subject, "bound by " + what);
+      msg = inoutPlaceError(subject, "bound by " + what, !letRoot.empty());
       InoutArmBindsError = saved;
     }
     if (msg.empty() && !checkParallelWrite(subject, nullptr, "bound 'inout'",
@@ -2002,7 +2016,10 @@ bool Sema::bindArmName(ast::MatchArm *arm, const ast::Expr *subject,
     } else if (msg.empty()) {
       // The storage's writes; a `shared mutable` subject's binding is that
       // form (#368), so `mem::replace` through it trades shared references.
-      CurrentScope->Kinds[name] = VarKind::Inout;
+      CurrentScope->Kinds[name] =
+          letRoot.empty() ? VarKind::Inout : VarKind::Let;
+      if (!letRoot.empty())
+        CurrentScope->LetSubjects[name] = letRoot;
       CurrentScope->Quals[name] =
           form.Form == ast::QualForm::Unique ? ast::Qualifier{} : form;
       return true;
@@ -6235,6 +6252,16 @@ Sema::VarKind Sema::varKind(std::string_view name) const {
     return it == s->Kinds.end() ? VarKind::Plain : it->second;
   }
   return VarKind::Plain;
+}
+
+std::string Sema::letSubject(std::string_view name) const {
+  for (const Scope *s = CurrentScope; s; s = s->Parent) {
+    if (!s->contains(name))
+      continue;
+    auto it = s->LetSubjects.find(name);
+    return it == s->LetSubjects.end() ? std::string() : it->second;
+  }
+  return std::string();
 }
 
 bool Sema::checkReassignable(const std::string &name, ast::SourceLocation loc) {
