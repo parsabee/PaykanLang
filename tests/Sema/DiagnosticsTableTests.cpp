@@ -1069,7 +1069,7 @@ fn main() -> int {
   let sm: shared mutable Base = Node(1, 2);
   let fz: atomic Base = Node(3, 4);
   c = True;
-  match (if c then sm else fz) { n: Node { } _ { } }
+  match (if c then sm else fz) { n: view Node { } _ { } }
   return 0;
 }
 )pkn"},

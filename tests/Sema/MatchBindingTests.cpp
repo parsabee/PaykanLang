@@ -216,13 +216,13 @@ fn main() -> int {
   h: H = H(Node(11, 12));
   c = True;
   owned: Node? = None;
-  match (if c then sm else fz) { n: Node { } _ { } }
-  match (if c then u else s) { n: Node { } _ { } }
-  match (if c then u else u2) { n: Node { owned = move n; } _ { } }
-  match h.slot() { n: Node { owned = move n; } _ { } }
-  match h.slot() { n: Node { } _ { } }
-  match (if c then s else Node(13, 14)) { n: Node { } _ { } }
-  match (if c then sm else None) { n: Node { n.w = 1; } _ { } }
+  match (if c then sm else fz) { n: view Node { } _ { } }
+  match (if c then u else s) { n: view Node { } _ { } }
+  match (if c then u else u2) { n: view Node { owned = move n; } _ { } }
+  match h.slot() { n: view Node { owned = move n; } _ { } }
+  match h.slot() { n: view Node { } _ { } }
+  match (if c then s else Node(13, 14)) { n: view Node { } _ { } }
+  match (if c then sm else None) { n: shared mutable Node { n.w = 1; } _ { } }
   let ls: mutex Str = "a";
   match ls { "a" { } _ { } }
   let lc: mutex Base = Node(15, 16);
@@ -236,9 +236,9 @@ fn main() -> int {
           "holds one",
           ":14:32: error: 'n' binds part of a conditional whose branches have "
           "two forms, 'shared Base' and 'Base': a binding holds one",
-          ":15:51: error: cannot move 'n': it is a 'view' borrow, and what it "
+          ":15:56: error: cannot move 'n': it is a 'view' borrow, and what it "
           "names stays with its owner",
-          ":16:38: error: cannot move 'n': it is a 'view' borrow, and what it "
+          ":16:43: error: cannot move 'n': it is a 'view' borrow, and what it "
           "names stays with its owner",
           ":21:3: error: 'ls' is a 'mutex Str': reach its contents in 'lock ls",
           ":23:14: error: 'lc' is a 'mutex Base': reach its contents in 'lock "
@@ -263,7 +263,7 @@ fn main() -> int {
   let lw: mutex W = W(Node(7, 8));
   c = True;
   match (if c then fz else lc) { Node { } _ { } }
-  match (if c then wsm else lw).b { n: Node { } _ { } }
+  match (if c then wsm else lw).b { n: view Node { } _ { } }
   let ls: mutex Str = "a";
   let s: shared Str = "b";
   match (if c then s else ls) { "a" { } _ { } }
@@ -281,8 +281,8 @@ fn main() -> int {
   h2: H = H(Node(3, 4));
   u: Base = Node(5, 6);
   c = True;
-  match (if c then h.slot() else u) { n: Node { } _ { } }
-  match (if c then h.slot() else h2.slot()) { n: Node { } _ { } }
+  match (if c then h.slot() else u) { n: view Node { } _ { } }
+  match (if c then h.slot() else h2.slot()) { n: view Node { } _ { } }
   return 0;
 }
 )");
