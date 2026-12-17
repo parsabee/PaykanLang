@@ -1021,6 +1021,9 @@ So on `int ! A | B | C`, after `n: int` and `a: A`, an `e: _` is a `B | C`, and 
 passes it up. An `e: _` on a subject of another mode is `'e: _' binds what the arms above
 leave of a result or an error set; on an 'Animal' write '_', or name a type`.
 
+A `_` binding says how it binds what it takes, as a named type's arm does: `e: view _` reads
+it and `e: inout _` changes it in place.
+
 Bindings follow variant mode ([Bindings](08-match.md#bindings)): on a variable, a parameter or
 a field, a move-only part is bound as a `view` borrow, and on a temporary, or with `match move
 r`, the arm owns it. A borrowing binding cannot be raised (`'e' is a 'match' binding, a borrow

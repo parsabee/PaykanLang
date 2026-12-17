@@ -564,15 +564,20 @@ TEST(ErrorResult, WildcardArmBinding) {
   EXPECT_TRUE(parse("fn f() { match g() { v: void { } } }\n").Ok);
 }
 
+TEST(ErrorResult, WildcardArmTakesAMode) {
+  // `e: _` says how it binds what the arms above leave, as a named type's
+  // arm does.
+  auto view = dumpAST("fn f() { match g() { e: view _ { } } }\n");
+  EXPECT_TRUE(has(view, "MatchArm wildcard binding='e' view\n")) << view;
+  auto inout = dumpAST("fn f() { match g() { e: inout _ { } } }\n");
+  EXPECT_TRUE(has(inout, "MatchArm wildcard binding='e' inout\n")) << inout;
+  // The mode still goes after the colon.
+  EXPECT_EQ(firstError("fn f() { match g() { view e: _ { } } }\n"),
+            "1:22: 'view' goes after the colon, before the type: write "
+            "'e: view _'");
+}
+
 TEST(ErrorResult, ArmSyntaxErrors) {
-  const std::string mode =
-      firstError("fn f() { match g() { e: view _ { } } }\n");
-  EXPECT_EQ(mode, "1:25: a '_' binding takes no mode: write 'e: _'");
-  EXPECT_TRUE(
-      parse("fn f() { match g() { " + quoted(mode, "write ") + " { } } }\n")
-          .Ok);
-  EXPECT_EQ(firstError("fn f() { match g() { e: inout _ { } } }\n"),
-            "1:25: a '_' binding takes no mode: write 'e: _'");
   const std::string unbound =
       firstError("fn f() { match g() { _: NotFound { } } }\n");
   EXPECT_EQ(unbound, "1:22: an arm without a binding names its type alone: "

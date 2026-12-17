@@ -837,9 +837,9 @@ stringLiteral ::= STRING+                  -- adjacent pieces, joined (§1)
   (`MatchArm::getMode`); with
   the mode before the name (`view n: T`) the syntax error shows the fix.
   `e: _` is the wildcard arm with a binding: it binds what the arms above
-  leave ([Errors](language/20-errors.md)).  It takes no
-  mode (`e: view _` is `a '_' binding takes no mode: write 'e: _'`, at the
-  mode), and an arm without a binding names its type alone (`_: NotFound`
+  leave ([Errors](language/20-errors.md)).  It takes a mode as a named
+  type's arm does (`e: view _`, `e: inout _`),
+  and an arm without a binding names its type alone (`_: NotFound`
   is `an arm without a binding names its type alone: write the arm as
   'NotFound'`, at the `_`).  The success arm of a `! E` is `void { }`, a
   type arm; a binding on it (`v: void`) is Sema's error.

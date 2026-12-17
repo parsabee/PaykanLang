@@ -1928,10 +1928,17 @@ private:
       if (body)
         arm = Ctx.make<MatchArm>(loc, *binding, pattern, body);
     } else if (e.Text == "wildcard-arm") {
+      ParamMode mode = ParamMode::Value;
+      if (!paramMode(f, mode))
+        return nullptr;
+      if (mode != ParamMode::Value && binding->empty())
+        return fail(e, "an arm without a binding has no mode"), nullptr;
       CompoundStmt *body = block(f, "the arm's body");
-      if (body)
+      if (body) {
         arm = Ctx.make<MatchArm>(loc, *binding, static_cast<Type *>(nullptr),
                                  body);
+        arm->setMode(mode);
+      }
     } else {
       return fail(e, "(" + e.Text +
                          " ...) is not a match arm (type-arm, value-arm, "

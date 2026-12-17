@@ -1613,11 +1613,17 @@ void Parser::prefixModeError() {
   std::string fix = "x: " + mode + " int";
   if (at(Tok::Ident) && kind(1) == Tok::Colon) {
     std::string name(consume().Text);
-    consume();     // ":"
-    ++Speculating; // a bad type is not reported on its own
-    Type *ty = parseTypeAnnotation();
-    --Speculating;
-    fix = name + ": " + mode + " " + (ty ? typeName(ty) : "T");
+    consume(); // ":"
+    if (at(Tok::Underscore)) {
+      // `view e: _`: the wildcard arm's binding, which takes a mode too.
+      consume();
+      fix = name + ": " + mode + " _";
+    } else {
+      ++Speculating; // a bad type is not reported on its own
+      Type *ty = parseTypeAnnotation();
+      --Speculating;
+      fix = name + ": " + mode + " " + (ty ? typeName(ty) : "T");
+    }
   }
   error(modeTok.Loc, "'" + mode +
                          "' goes after the colon, before the type: write '" +
@@ -2889,23 +2895,20 @@ MatchArm *Parser::parseMatchArm() {
     if (at(Tok::Ident) && kind(1) == Tok::Colon) {
       binding = &intern(consume().Text);
       consume(); // ':'
-      if ((at(Tok::KwView) || at(Tok::KwInout)) && kind(1) == Tok::Underscore) {
-        error(cur().Loc,
-              "a '_' binding takes no mode: write '" + *binding + ": _'");
-        return nullptr;
-      }
       if (at(Tok::KwView) || at(Tok::KwInout))
         mode =
             consume().Kind == Tok::KwView ? ParamMode::View : ParamMode::Inout;
     }
-    // `e: _ { }`: the wildcard arm, binding what the arms above leave.
-    if (!binding->empty() && mode == ParamMode::Value &&
-        accept(Tok::Underscore)) {
+    // `e: _ { }`: the wildcard arm, binding what the arms above leave.  It
+    // says how it binds them as a named type's arm does: `e: view _`.
+    if (!binding->empty() && accept(Tok::Underscore)) {
       CompoundStmt *body = parseBlock();
       if (!body)
         return nullptr;
-      return Ctx.make<MatchArm>(span(start), *binding,
-                                static_cast<Type *>(nullptr), body);
+      auto *wild = Ctx.make<MatchArm>(span(start), *binding,
+                                      static_cast<Type *>(nullptr), body);
+      wild->setMode(mode);
+      return wild;
     }
     armType = parseTypeAnnotation();
     if (!armType)

@@ -1013,6 +1013,10 @@ variant, or both `bool` values) is needed only where every path must produce a r
 a `match` that ends a non-`void` function by returning from each arm; without it the function
 is rejected with "does not always return a value".
 
+On a result or an error set, `_` may bind what the arms above leave
+([Errors](20-errors.md)), and such a binding says how it binds it as a named type's arm does:
+`e: view _` reads it, `e: inout _` changes it in place.
+
 ---
 
 ## Arm Bodies

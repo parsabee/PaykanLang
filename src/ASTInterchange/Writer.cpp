@@ -567,6 +567,13 @@ private:
         } else {
           open("wildcard-arm", arm);
           str(arm->getBinding());
+          // `e: view _` says how it binds what the arms above leave, as a
+          // named type's arm does.
+          if (arm->getMode() != ParamMode::Value) {
+            open("qual");
+            sym(paramModeName(arm->getMode()));
+            close();
+          }
         }
         block(arm->getBody());
         if (arm->hasErrorMark()) {

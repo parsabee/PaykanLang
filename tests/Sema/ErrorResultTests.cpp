@@ -4481,6 +4481,60 @@ fn main() -> int { return 0; }
 )pkn"));
 }
 
+TEST(ErrorResult, AWildcardBindingTakesAMode) {
+  // `e: _` says how it binds what the arms above leave, as a named type's
+  // arm does: `e: view _` reads it, `e: inout _` changes it in place.
+  expectOk(check(R"pkn(class N { n: int; }
+impl N { view fn message() -> Str { return "N"; } }
+impl Raisable for N;
+fn fn1() -> int ! N { raise N(1); }
+fn g() -> int {
+  r = fn1();
+  match r {
+    v: int { return v; }
+    e: inout _ { e.n = e.n + 1; return e.n; }
+  }
+}
+fn h() -> int {
+  r = fn1();
+  match r {
+    v: int { return v; }
+    e: view _ { return e.n; }
+  }
+}
+fn main() -> int { return 0; }
+)pkn"));
+  // A `view` binding reads; the write is refused as any `view` local's is.
+  expectErrors(check(R"pkn(class N { n: int; }
+impl N { view fn message() -> Str { return "N"; } }
+impl Raisable for N;
+fn fn1() -> int ! N { raise N(1); }
+fn g() -> int {
+  r = fn1();
+  match r {
+    v: int { return v; }
+    e: view _ { e.n = 9; return 1; }
+  }
+}
+fn main() -> int { return 0; }
+)pkn"),
+               {"'e' is a 'view' local; cannot assign to its field 'n'"});
+  // The subject of an `inout` one is a place, as a named type's arm needs.
+  expectErrors(check(R"pkn(class N { n: int; }
+impl N { view fn message() -> Str { return "N"; } }
+impl Raisable for N;
+fn fn1() -> int ! N { raise N(1); }
+fn g() -> int {
+  match fn1() {
+    v: int { return v; }
+    e: inout _ { return e.n; }
+  }
+}
+fn main() -> int { return 0; }
+)pkn"),
+               {"'inout' arm 'e' needs a variable or a field to match on"});
+}
+
 TEST(ErrorResult, StrictSubclassArms) {
   // A strict subclass of a member is a runtime test before the member's
   // arm, which takes an error of it or of a subclass of it (#471), an

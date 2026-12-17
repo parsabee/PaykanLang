@@ -1428,6 +1428,47 @@ TEST(ASTInterchange, OnlyATypeArmAndAWildcardArmHaveABinding) {
       << error;
 }
 
+TEST(ASTInterchange, AWildcardArmsBindingTakesAMode) {
+  const std::string pre = "(paykan-ast 1 (unit (fn \"f\" (type-params) "
+                          "(params) _ (block (match (ident \"x\") ";
+  for (const char *mode : {"view", "inout"}) {
+    ast::ASTContext ctx;
+    std::string error;
+    auto *tu =
+        read(pre + "(wildcard-arm \"w\" (qual " + mode + ") (block)))))))", ctx,
+             error);
+    ASSERT_NE(tu, nullptr) << error;
+    auto *m = ast::cast<ast::MatchStmt>(
+        tu->getFuncDecls()[0]->getBody()->getStatements()[0]);
+    EXPECT_TRUE(m->getArms()[0]->isWildcard());
+    EXPECT_EQ(ast::paramModeName(m->getArms()[0]->getMode()),
+              std::string(mode));
+    // And back out again.
+    const std::string text = write(*tu);
+    EXPECT_NE(text.find("(wildcard-arm \"w\"\n            (qual " +
+                        std::string(mode) + ")"),
+              std::string::npos)
+        << text;
+  }
+  {
+    // `_ { }` binds nothing, so it says nothing about how.
+    ast::ASTContext ctx;
+    std::string error;
+    EXPECT_EQ(
+        read(pre + "(wildcard-arm \"\" (qual view) (block)))))))", ctx, error),
+        nullptr);
+    EXPECT_EQ(error, "1:80: an arm without a binding has no mode");
+  }
+  {
+    ast::ASTContext ctx;
+    std::string error;
+    EXPECT_EQ(read(pre + "(wildcard-arm \"w\" (qual shared) (block)))))))", ctx,
+                   error),
+              nullptr);
+    EXPECT_EQ(error, "1:98: expected (qual view) or (qual inout)");
+  }
+}
+
 // A NAME is what the grammar writes where it stands (docs/grammar.md
 // sections 1 and 5): an identifier, not a keyword; a qualified name only
 // for a callee, a type, an enum, a superclass, an `impl`'s type and an
