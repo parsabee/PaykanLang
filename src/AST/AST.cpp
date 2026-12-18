@@ -336,21 +336,39 @@ void BuiltinType::initOps() {
   }
 }
 
+// -- MethodTable
+
+void MethodTable::add(MethodDecl *m) {
+  // __init__ is a static constructor helper, and __deinit__ is called by the
+  // generated `destroy`: neither is reached by its name.
+  if (m->getName() == names::kMethodInit)
+    InitMethod = m;
+  else if (m->getName() == names::kMethodDeinit)
+    DeinitMethod = m;
+  else
+    ImplMethods.push_back(m);
+}
+
+MethodDecl *MethodTable::find(const std::string &name) const {
+  if (name == names::kMethodInit)
+    return InitMethod;
+  if (name == names::kMethodDeinit)
+    return DeinitMethod;
+  for (auto *m : ImplMethods)
+    if (m->getName() == name)
+      return m;
+  return nullptr;
+}
+
 // -- ClassType
 
 void ClassType::addMethod(MethodDecl *m) {
-  // __init__ is a static constructor helper — it has no vtable slot.
-  if (m->getName() == names::kMethodInit) {
-    InitMethod = m;
-    return;
-  }
-  // Nor has __deinit__: the generated `destroy` calls it.
-  if (m->getName() == names::kMethodDeinit) {
-    DeinitMethod = m;
-    return;
-  }
-  if (m->isImpl()) {
-    ImplMethods.push_back(m);
+  // Everything but a virtual method goes in the table: the `__init__` and
+  // the `__deinit__`, which have no vtable slot, and an `impl` block's
+  // method, which is called directly and never overridden.
+  if (m->isImpl() || m->getName() == names::kMethodInit ||
+      m->getName() == names::kMethodDeinit) {
+    Methods.add(m);
     return;
   }
   // Check if this overrides an existing slot.
@@ -392,17 +410,15 @@ int ClassType::getVTableIndex(const std::string &name) const {
 }
 
 MethodDecl *ClassType::findMethod(const std::string &name) const {
-  // __init__ lives outside the vtable.
-  if (name == names::kMethodInit)
-    return InitMethod; // nullptr if not declared in this class
-  if (name == names::kMethodDeinit)
-    return DeinitMethod; // the class's own, like it
+  // __init__ and __deinit__ live outside the vtable: the class's own, null
+  // where it declares none.
+  if (name == names::kMethodInit || name == names::kMethodDeinit)
+    return Methods.find(name);
   auto it = VTableIndex.find(name);
   if (it != VTableIndex.end())
     return VTable[it->second];
-  for (auto *m : ImplMethods)
-    if (m->getName() == name)
-      return m;
+  if (MethodDecl *m = Methods.find(name))
+    return m;
   // Walk up the inheritance chain.
   if (SuperClass)
     return SuperClass->findMethod(name);
@@ -411,7 +427,7 @@ MethodDecl *ClassType::findMethod(const std::string &name) const {
 
 ClassType *ClassType::implOwner(const std::string &name) {
   for (ClassType *c = this; c; c = c->SuperClass)
-    for (auto *m : c->ImplMethods)
+    for (auto *m : c->Methods.impls())
       if (m->getName() == name)
         return c;
   return nullptr;
@@ -421,31 +437,6 @@ bool ClassType::isSubtypeOf(const ClassType *other) const {
   if (this == other)
     return true;
   return SuperClass ? SuperClass->isSubtypeOf(other) : false;
-}
-
-// -- StructType
-
-void StructType::addMethod(MethodDecl *m) {
-  if (m->getName() == names::kMethodInit) {
-    InitMethod = m;
-    return;
-  }
-  if (m->getName() == names::kMethodDeinit) {
-    DeinitMethod = m;
-    return;
-  }
-  ImplMethods.push_back(m);
-}
-
-MethodDecl *StructType::findMethod(const std::string &name) const {
-  if (name == names::kMethodInit)
-    return InitMethod;
-  if (name == names::kMethodDeinit)
-    return DeinitMethod;
-  for (auto *m : ImplMethods)
-    if (m->getName() == name)
-      return m;
-  return nullptr;
 }
 
 // -- ASTCloner

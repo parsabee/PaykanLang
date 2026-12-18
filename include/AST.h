@@ -54,6 +54,7 @@ class TraitDecl;
 class StructDecl;
 class StructType;
 class EnumType;
+class MethodTable;
 
 // Base AST node with LLVM-style RTTI
 class ASTNode {
@@ -469,6 +470,14 @@ public:
   /// Returns true if this type supports the given binary operator at all.
   bool hasOp(BinaryOpcode op) const {
     return (BinaryOps >> static_cast<unsigned>(op)) & 1u;
+  }
+
+  /// The methods this type declares (MethodTable), or null for a type that
+  /// declares none: every type but the three a program names, a class, a
+  /// struct and an enum.  A class keeps its vtable on top of the table.
+  virtual MethodTable *methods() { return nullptr; }
+  const MethodTable *methods() const {
+    return const_cast<Type *>(this)->methods();
   }
 
   static bool classof(const ASTNode *N) {
@@ -1771,6 +1780,41 @@ public:
   }
 };
 
+// The methods a named type declares: a class, a struct or an enum.
+//
+// The methods of its `impl` blocks, in declaration order, each called
+// directly by name, with its `__init__` and `__deinit__` kept apart, since
+// neither is called by name: the constructor is reached as the type's own
+// name and the destructor by the code that destroys a value.  A class keeps
+// its vtable on top of this table (ClassType), and a subclass inherits the
+// table's methods through ClassType::findMethod.
+class MethodTable {
+  std::vector<MethodDecl *> ImplMethods;
+  MethodDecl *InitMethod = nullptr;
+  MethodDecl *DeinitMethod = nullptr;
+
+public:
+  /// Record @p m: the `__init__`, the `__deinit__`, or a method called by
+  /// name.  A class keeps its virtual methods out of here, in its vtable
+  /// (ClassType::addMethod).
+  void add(MethodDecl *m);
+  /// Take back an `impl` method add() took (one the archetype check made of
+  /// a generic method, which is no method of the type).
+  void dropImpl(const MethodDecl *m) {
+    ImplMethods.erase(std::remove(ImplMethods.begin(), ImplMethods.end(), m),
+                      ImplMethods.end());
+  }
+  /// Take back the `__init__` add() set: the default one, which a bounded
+  /// block that joins later replaces (Sema::joinLateImpls).
+  void dropInit() { InitMethod = nullptr; }
+  /// The `impl` method named @p name, the `__init__` or the `__deinit__`,
+  /// or null.
+  MethodDecl *find(const std::string &name) const;
+  const std::vector<MethodDecl *> &impls() const { return ImplMethods; }
+  MethodDecl *init() const { return InitMethod; }
+  MethodDecl *deinit() const { return DeinitMethod; }
+};
+
 // Class type (reference type with vtable)
 //
 // Holds the class name, optional superclass pointer, instance fields,
@@ -1802,17 +1846,11 @@ class ClassType : public Type {
   // O(1) index: method name -> vtable slot index. Kept in sync with VTable.
   std::unordered_map<std::string, int> VTableIndex;
 
-  // The class initialiser (__init__), stored separately because it is a
-  // static function, not a virtual method, and has no vtable slot.
-  MethodDecl *InitMethod = nullptr;
-  // Its `__deinit__`, when it declares one: the class's own like
-  // `__init__`, called by the generated `destroy` and by nothing else.
-  MethodDecl *DeinitMethod = nullptr;
-
-  // The methods of its `impl` blocks, in declaration order.  They are called
-  // directly, so they have no vtable slot, and a subclass inherits them
-  // through findMethod.
-  std::vector<MethodDecl *> ImplMethods;
+  // Its `impl` methods, its `__init__` (a static function, not a virtual
+  // method, so it has no vtable slot) and its `__deinit__` (the class's own
+  // like `__init__`, called by the generated `destroy` and by nothing
+  // else).
+  MethodTable Methods;
 
   // When true, no user class may inherit from this type.
   bool Final = false;
@@ -1921,31 +1959,30 @@ public:
   // -- Methods
 
   void addMethod(MethodDecl *m);
+  MethodTable *methods() override { return &Methods; }
   /// Take back an `impl` method added by addMethod (one the archetype
   /// check made of a generic method, which is no method of the type).
-  void dropImplMethod(const MethodDecl *m) {
-    ImplMethods.erase(std::remove(ImplMethods.begin(), ImplMethods.end(), m),
-                      ImplMethods.end());
-  }
+  void dropImplMethod(const MethodDecl *m) { Methods.dropImpl(m); }
   /// Take back the `__init__` addMethod set: the default one, which a
   /// bounded block that joins later replaces (Sema::joinLateImpls).
-  void dropInitMethod() { InitMethod = nullptr; }
+  void dropInitMethod() { Methods.dropInit(); }
 
   /// Reset the vtable to start with the parent's slots (re-inherit).
   /// Call this after the parent's methods are fully populated.
   void reinheritVTable(ClassType *parent) {
     VTable = parent->VTable;
     rebuildVTableIndex();
-    // Do NOT inherit InitMethod — every class has its own or none.
+    // Do NOT inherit the parent's `__init__` — every class has its own or
+    // none.
   }
 
   /// The `__deinit__` this class declares, or null.
-  MethodDecl *getDeinitMethod() const { return DeinitMethod; }
+  MethodDecl *getDeinitMethod() const { return Methods.deinit(); }
   const std::vector<MethodDecl *> &getVTable() const { return VTable; }
   size_t getVTableSize() const { return VTable.size(); }
   /// The `impl` methods this class declares (not its superclasses').
   const std::vector<MethodDecl *> &getImplMethods() const {
-    return ImplMethods;
+    return Methods.impls();
   }
 
   /// Whether the class is abstract: a slot of its vtable is pure virtual,
@@ -2519,6 +2556,9 @@ class EnumType : public Type {
   // payload is a tagged union, a value held in memory (isMemType): its tag,
   // then each payload in place (docs/language/07-enums.md).
   std::vector<StructType *> Payloads;
+  // The methods of its `impl` blocks, as a struct's: called directly, with
+  // the value for their `self`.
+  MethodTable Methods;
 
 public:
   EnumType(SourceLocation loc, const std::string &internedName)
@@ -2548,6 +2588,22 @@ public:
     return Variants;
   }
   size_t getNumVariants() const { return Variants.size(); }
+
+  // -- Methods
+
+  /// Add an `impl` method, or the `__init__`.
+  void addMethod(MethodDecl *m) { Methods.add(m); }
+  MethodTable *methods() override { return &Methods; }
+  /// Take back an `impl` method added by addMethod (one the archetype
+  /// check made of a generic method, which is no method of the type).
+  void dropImplMethod(const MethodDecl *m) { Methods.dropImpl(m); }
+  /// The `impl` method named @p name, or nullptr.
+  MethodDecl *findMethod(const std::string &name) const {
+    return Methods.find(name);
+  }
+  const std::vector<MethodDecl *> &getImplMethods() const {
+    return Methods.impls();
+  }
 
   /// Return the underlying value (declaration index) of a variant, or -1 if
   /// the name is not a variant of this enum.
@@ -2929,14 +2985,12 @@ class StructType : public TupleType {
   const std::string *Name; // points into ASTContext::StringPool (stable)
   std::vector<std::string> FieldNames; // parallel to the element types
   std::vector<Qualifier> FieldQuals;   // parallel too (the prototype)
-  // The methods of its `impl` blocks, in declaration order (no vtable: each
-  // is called directly), and its `__init__`, kept apart like a class's.
-  std::vector<MethodDecl *> ImplMethods;
-  MethodDecl *InitMethod = nullptr;
-  // Its `__deinit__`, when it declares one (#378): it runs where a value of
-  // the struct is destroyed, and a value of it has one byte more, after
-  // its fields, that says whether it is one still (not moved out).
-  MethodDecl *DeinitMethod = nullptr;
+  // The methods of its `impl` blocks (no vtable: each is called directly),
+  // its `__init__`, and its `__deinit__` when it declares one (#378): that
+  // runs where a value of the struct is destroyed, and a value of it has one
+  // byte more, after its fields, that says whether it is one still (not
+  // moved out).
+  MethodTable Methods;
   // The payload of an enum's variant (`E::V` for `V(x: int)`): its enum and
   // the variant's index.  It has no constructor: `E::V(1)` makes the enum.
   EnumType *VariantEnum = nullptr;
@@ -2990,24 +3044,24 @@ public:
   // -- Methods
 
   /// Add an `impl` method, or the `__init__`.
-  void addMethod(MethodDecl *m);
+  void addMethod(MethodDecl *m) { Methods.add(m); }
+  MethodTable *methods() override { return &Methods; }
   /// Take back an `impl` method added by addMethod (one the archetype
   /// check made of a generic method, which is no method of the type).
-  void dropImplMethod(const MethodDecl *m) {
-    ImplMethods.erase(std::remove(ImplMethods.begin(), ImplMethods.end(), m),
-                      ImplMethods.end());
-  }
+  void dropImplMethod(const MethodDecl *m) { Methods.dropImpl(m); }
   /// Take back the `__init__` addMethod set: the default one, which a
   /// bounded block that joins later replaces (Sema::joinLateImpls).
-  void dropInitMethod() { InitMethod = nullptr; }
+  void dropInitMethod() { Methods.dropInit(); }
   /// The `impl` method (or `__init__`) named @p name, or nullptr.
-  MethodDecl *findMethod(const std::string &name) const;
-  const std::vector<MethodDecl *> &getImplMethods() const {
-    return ImplMethods;
+  MethodDecl *findMethod(const std::string &name) const {
+    return Methods.find(name);
   }
-  MethodDecl *getInitMethod() const { return InitMethod; }
+  const std::vector<MethodDecl *> &getImplMethods() const {
+    return Methods.impls();
+  }
+  MethodDecl *getInitMethod() const { return Methods.init(); }
   /// The `__deinit__` this struct declares, or null.
-  MethodDecl *getDeinitMethod() const { return DeinitMethod; }
+  MethodDecl *getDeinitMethod() const { return Methods.deinit(); }
 
   static bool classof(const ASTNode *N) {
     return N->getKind() == NK_StructType;

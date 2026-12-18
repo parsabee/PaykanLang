@@ -32,11 +32,12 @@ const char *Sema::typeKindWord(const ast::Type *ty) {
 }
 
 ast::MethodDecl *Sema::methodOf(ast::Type *ty, const std::string &name) {
+  // A class's own search walks up its chain; every other named type has its
+  // method table and nothing else.
   if (auto *ct = ast::dyn_cast<ast::ClassType>(ty))
     return ct->findMethod(name);
-  if (auto *st = ast::dyn_cast<ast::StructType>(ty))
-    return st->findMethod(name);
-  return nullptr;
+  const ast::MethodTable *mt = ty ? ty->methods() : nullptr;
+  return mt ? mt->find(name) : nullptr;
 }
 
 bool Sema::declareStructs(ast::TranslationUnit *tu) {
