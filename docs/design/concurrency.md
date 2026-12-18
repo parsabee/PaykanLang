@@ -1468,7 +1468,13 @@ declaration is spelled**, `let` or not, as the sample under [Copies and
 name holds, and a snapshot is taken by naming the number's type
 (`let v: int = n`).  The warning follows: it is only for a `let` cell of its
 own, never for a handle, where advising its value would freeze the number the
-cell held.)
+cell held.  Owner, 2026-12-18: there is **no handle**.  A cell is the storage
+it names, so a copy would be a second cell holding the first's value, which is
+no counter at all: `atomic T` and `atomic T[n]` are move-only, reached by
+`move`, by a `view` parameter, or as a new cell made from a value, as C++'s
+`std::atomic` and Rust's `AtomicUsize` are.  The warning is then unconditional
+for a `let` cell, there being no handle to except, and the snapshot
+(`let v: int = n`) is what stands in for the copy.)
 
 ```pkn
 fn bump(b: inout bool) { b = True; }
@@ -1479,7 +1485,7 @@ let was = seen[3].exchange(True);
 hits = hits + 1;           // error: 'hits' is 'atomic': 'hits = hits + 1' reads and writes it separately; write 'hits += 1'
 hits *= 2;                 // error: '*=' is not an atomic operation on 'hits': use '+=', '-=', 'exchange' or 'compareExchange'
 let all: bool[64] = seen;  // error: 'seen' is an 'atomic bool[64]': it is read by element
-bump(seen[3]);             // error: 'seen[3]' is an element of an 'atomic bool[64]': it has no handle and cannot be lent
+bump(seen[3]);             // error: 'seen[3]' is an element of an 'atomic bool[64]': it is no cell of its own and cannot be lent
 ```
 
 Any read of an atomic place on the right of an `=` to that place
@@ -1505,6 +1511,12 @@ is an ordinary Copyable handle: a copy shares the cell and `=` rebinds the
 slot, as the Buffer natives do, so `HashMap<Str, atomic int>.set` replaces a
 counter's cell instead of storing into it; `b = a` of a struct holding an
 `atomic` likewise rebinds `b`'s handles (proposed; owner may change).
+(Owner, 2026-12-18: no copy binds a cell, so the only operand that names one
+is a `move`, a `view` argument or the receiver of the cell's own operations;
+a value flowing into an `atomic` slot still makes a new cell.  A `V` that is
+`atomic int` is move-only in a template too, so `HashMap<Str, atomic int>`
+stores and borrows its counters (`put`, `at`) and has no `get` or `values`,
+whose `V is Cloneable` a cell does not meet.)
 `atomic` on a reference is an error: a reference shared across threads is
 `atomic shared` (decision 37).  (The mutable model, owner 2026-11-03: and
 `atomic mutable T` is `an 'atomic' cell takes no 'mutable': it changes by its
@@ -2546,8 +2558,9 @@ checks of the language chapters, docs/language/, with tests of their own.
 |---|---|
 | an `atomic` read and written separately | `'hits' is 'atomic': 'hits = ...' reads and writes it separately; write 'hits += e', or use 'exchange' or 'compareExchange'`; `'hits' is 'atomic': this operator reads and writes it separately; its atomic operations are '+=', '-=', 'exchange' and 'compareExchange'` |
 | a cell added to where it holds no number | `'done' is an 'atomic bool': 'bool' has no arithmetic, so neither '+=' nor '-='; its atomic operations are '=', 'exchange' and 'compareExchange'` |
+| a cell copied | `cannot copy 'n' (an 'atomic int'); write 'move n' to transfer it, or 'let v: int = n' to take its value` |
 | an `atomic` array used whole | `'seen' is an 'atomic bool[64]': it is read by element` |
-| lending an `atomic` | `'seen[3]' is an element of an 'atomic bool[64]': it has no handle and cannot be passed to 'inout' parameter 'b'`; `'hits' is 'atomic': it has no address and cannot be passed to 'inout' parameter 'n'`; `'hits' is 'atomic': it has no address and cannot be named by 'inout' local 'x'`; `'seen[3]' is an element of an 'atomic bool[64]': it has no handle to share; declare 'h' with its type to read it` |
+| lending an `atomic` | `'seen[3]' is an element of an 'atomic bool[64]': it is no cell of its own and cannot be passed to 'inout' parameter 'b'`; `'hits' is 'atomic': it has no address and cannot be passed to 'inout' parameter 'n'`; `'hits' is 'atomic': it has no address and cannot be named by 'inout' local 'x'`; `'seen[3]' is an element of an 'atomic bool[64]': it is no cell of its own; declare 'h' with its type to read it` |
 | `mutex` contents outside a `lock` block | `'st.counts' is a 'mutex Counts': reach its contents in 'lock st.counts as c: view { }' (or 'inout')` |
 | `lock` operand | `'o' is not a 'mutex': a 'lock' block takes a 'mutex' variable, field or parameter` |
 | `raise` or `try` in a `lock` block | `'raise' cannot leave a 'lock' block`; `'try' cannot pass an error out of a 'lock' block: handle it with 'match' inside it` |

@@ -505,7 +505,7 @@ bool Sema::checkAssignable(ast::Type *dst, ast::Type *srcTy, ast::Expr *src) {
           "'" + placeText(src) + "' is an element of an '" +
               typeName(
                   const_cast<ast::Expr *>(se->getArray())->getResolvedType()) +
-              "': it has no handle to share");
+              "': it is no cell of its own");
       return false;
     }
     src->setNewAtomicCell(at);
@@ -4057,7 +4057,7 @@ ast::Type *Sema::ExprChecker::checkMethodCall(ast::MethodCallExpr *node) {
       ot && ast::isa<ast::AtomicType>(ot->getInnerType()) &&
       node->getMethodName() == names::kMethodClone) {
     S.error(node->getLocation(),
-            "'clone' of an optional 'atomic' handle is not supported yet");
+            "'clone' of an optional 'atomic' cell is not supported yet");
     return nullptr;
   }
   if (!S.checkNotMutex(node->getReceiver(), node->getLocation()))
@@ -6433,9 +6433,10 @@ bool Sema::visitAssignStmt(ast::AssignStmt *node) {
                        CurrentScope->findOwner(node->getVarName()),
                        node->getLocation()))
     return false;
-  // A first assignment from an `atomic` place (`m = n`, `h = st.hits`)
-  // takes its handle, as `let m = n` does (visitVarDecl): a copy of an
-  // atomic place is another handle to its cell.
+  // A first assignment from an `atomic` place (`m = n`, `h = st.hits`) names
+  // the cell, as `let m = n` does (visitVarDecl), so it is refused as the
+  // copy of a cell -- with the advice to name the number's type instead --
+  // and not read as a snapshot nobody asked for.
   WantAtomicHandle = !CurrentScope->findOwner(node->getVarName()) &&
                      isPlaceChain(node->getValue());
   auto *valTy = resolveExprType(node->getValue(), expected);
@@ -6447,7 +6448,7 @@ bool Sema::visitAssignStmt(ast::AssignStmt *node) {
           "'" + placeText(se) + "' is an element of an '" +
               typeName(
                   const_cast<ast::Expr *>(se->getArray())->getResolvedType()) +
-              "': it has no handle to share; declare '" + varName +
+              "': it is no cell of its own; declare '" + varName +
               "' with its type to read it");
     declarePoisoned(CurrentScope, varName);
     return false;
@@ -8078,29 +8079,26 @@ bool Sema::visitVarDecl(ast::VarDecl *node) {
   }
   node->setQualifier(qual);
 
-  // A `let` cell of its own (the prototype): nothing changes it through its
-  // name, and an atomic matters only when threads change it.  A cell the
-  // initializer names is the exception, since this declaration is a second
-  // handle to it: that one is changed through its own name (by another
-  // thread, at that), and a read-only name for such a counter is what `let`
-  // spells.  Its value is the alternative where one can be taken: from a
-  // value or a place, not from a call's new cell -- and never for a handle,
-  // where freezing the number the cell held is the opposite of what the
-  // declaration asks for.
+  // A `let` cell: nothing changes it through its name, and no other thread
+  // reaches it either -- a `parallel for` body is refused the write and a
+  // task takes no borrow -- so an atomic buys the declaration nothing.  Its
+  // value is the alternative where one can be taken: from a value or a
+  // place, not from a call's new cell or a cell moved in, where freezing
+  // the number the cell held is the opposite of what the declaration asks
+  // for.
   if (auto *at = ast::dyn_cast<ast::AtomicType>(declTy); at && node->isLet()) {
     const ast::Expr *init = node->getInitExpr();
     const auto *initTy = init ? init->getResolvedType() : nullptr;
     const bool fromCell = initTy && ast::isa<ast::AtomicType>(initTy);
-    if (!fromCell || !isPlaceChain(init))
-      warning(node->getLocation(),
-              "'" + node->getName() +
-                  "' is a 'let' atomic: nothing changes it through its name, "
-                  "and an atomic matters only when threads change it; declare "
-                  "it without 'let'" +
-                  (init && !fromCell
-                       ? ", or as its value ('let " + node->getName() + ": " +
-                             typeName(at->getInnerType()) + "')"
-                       : std::string()));
+    warning(node->getLocation(),
+            "'" + node->getName() +
+                "' is a 'let' atomic: nothing changes it through its name, "
+                "and an atomic matters only when threads change it; declare "
+                "it without 'let'" +
+                (init && !fromCell
+                     ? ", or as its value ('let " + node->getName() + ": " +
+                           typeName(at->getInnerType()) + "')"
+                     : std::string()));
   }
 
   // Register the variable in the current scope.  An inferred type (`let x =
@@ -8660,7 +8658,7 @@ bool Sema::visitMatchStmt(ast::MatchStmt *node) {
   if (auto *ot = ast::dyn_cast<ast::OptionalType>(subjectTy);
       ot && ast::isa<ast::AtomicType>(ot->getInnerType())) {
     error(node->getSubject()->getLocation(),
-          "a 'match' on an optional 'atomic' handle is not supported yet");
+          "a 'match' on an optional 'atomic' cell is not supported yet");
     return false;
   }
   if (auto *optTy = ast::dyn_cast<ast::OptionalType>(subjectTy))

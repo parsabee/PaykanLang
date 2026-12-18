@@ -1,10 +1,10 @@
 // The concurrency prototype: `atomic` cells (docs/design/concurrency.md).
 // `atomic` on every number type, `bool` and `char`; `exchange` and
-// `compareExchange`; handles; the `atomic` fields of an `atomic` object,
-// bumped from tasks and from a `parallel for`.
+// `compareExchange`; a cell moved and a cell borrowed; the `atomic` fields
+// of an `atomic` object, bumped from tasks and from a `parallel for`.
 // expect-stdout: i8 -126, u8 4, f32 1.75, bool True (was False), char b (was a)
 // expect-stdout: n 9 True False
-// expect-stdout: n 20, m 20, k 4
+// expect-stdout: m 20, k 4
 // expect-stdout: s served 3001, bytes 1500, done True, ids 6
 // expect-stdout: served 2951 True 0
 // expect-stdout: seen True False 4, hits 3 5
@@ -27,9 +27,9 @@ async fn record(st: atomic Stats, id: int, n: int) -> int {
   return id;
 }
 
-fn bump(c: atomic int, by: int) {
+fn bump(c: view atomic int, by: int) {
   c += by;
-}   // a handle parameter
+}   // a borrow: the caller's own cell
 
 fn fresh(v: int) -> atomic int {
   return v;
@@ -58,13 +58,14 @@ fn main() -> int {
   let missed = n.compareExchange(expected, 1);    // False: it holds 9, now in 'expected'
   io::println("n " + Str(n) + " " + Str(swapped) + " " + Str(missed));
 
-  // handles: a copy of an atomic place is another handle to its cell
-  m = n;
-  m += 1;
+  // a cell is the storage it names: a borrow reaches it, a `move` carries
+  // it over, and a call's result is a cell of its own
   bump(n, 10);
+  m = move n;
+  m += 1;
   k = fresh(3);
   k += 1;
-  io::println("n " + Str(n) + ", m " + Str(m) + ", k " + Str(k));
+  io::println("m " + Str(m) + ", k " + Str(k));
 
   // fields: a class holds cells; an `atomic` object's own cells change
   let st: atomic = Stats("s", 0, 0.0, False);
@@ -73,8 +74,7 @@ fn main() -> int {
   let t3 = record(st, 3, 1000);
   let ids = await t1 + await t2 + await t3;
   st.done = True;
-  h = st.served;                        // a handle to the field's cell
-  h += 1;
+  bump(st.served, 1);                   // the field's cell, borrowed
   io::println(st.name + " served " + Str(st.served) + ", bytes " + Str(st.bytes)
       + ", done " + Str(st.done) + ", ids " + Str(ids));
   // a parallel loop over the object's cells

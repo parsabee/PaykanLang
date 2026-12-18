@@ -497,14 +497,16 @@ is **Copyable** or **move-only**, and which it is decides what reading it from o
 another does.
 
 - **Copyable** values copy freely: numbers, `bool`, `char`, `shared T` and `shared mutable T`
-  references (a copy is another owner of the same object, and is counted), `atomic`,
-  `atomic` and `mutex` handles, function values (a copy shares the closure and
+  references (a copy is another owner of the same object, and is counted), `atomic` and
+  `mutex` handles of an object, function values (a copy shares the closure and
   counts it; one with no captures is just a function's address), and a struct, a tuple, a
   fixed-size array, an optional or an enum made only of those
   ([Copyable](06-traits.md#copyable)).
 - **Move-only** values are a unique reference (a `T`, a class's reference without
   `shared`), a `Str`, a container (`collections::List<T>`, `memory::Buffer<T>`, of numbers
-  too), a task handle, and every struct, tuple, array, optional or enum holding one.
+  too), an `atomic` cell (`atomic int`, `atomic T[n]`: it is the storage it names, so a copy
+  would be a second cell), a task handle, and every struct, tuple, array, optional or enum
+  holding one.
 
 A move-only value read from a place (a variable, a parameter, a field, an element) goes into
 an **owning slot**, a variable's initialisation or assignment, a plain (by-value) parameter

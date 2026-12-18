@@ -6132,13 +6132,14 @@ fn main() -> int {
   fs::remove_all(p.Dir);
 }
 
-// A cell crosses a module boundary (`atomic int`, `atomic int[3]`): a
-// handle goes to another module's function and comes back from one, a
-// class of the module holds cells and an importer's subclass adds one and
-// overrides a method that takes and returns a handle, a cell of an array
-// is changed by element on both sides, and a template of the module is
-// instantiated with a cell by the module, by a second module and by the
-// program.  The program prints what it prints as one file, without a leak,
+// A cell crosses a module boundary (`atomic int`, `atomic int[3]`): one is
+// borrowed by another module's function and a new one comes back from one, a
+// class of the module holds a cell and a frozen object whose cell its method
+// writes, an importer's subclass adds cells of its own and overrides a method
+// that borrows one, a cell of an array is changed by element on both sides,
+// and a template of the module is instantiated with a cell by the module, by
+// a second module and by the program, which reaches the cell it holds as a
+// `view`.  The program prints what it prints as one file, without a leak,
 // and a wrong argument is refused by the cell's type, whether the modules
 // come from their sources, the cache or prebuilt files.  An importer read
 // no cell's type before (`has unknown type 'atomic int'`), and a module
@@ -6151,21 +6152,22 @@ TEST(Pkm, AtomicTypesOnEveryPath) {
       fs::temp_directory_path() / ("pkm_atomic_" + std::to_string(getpid()));
   fs::remove_all(p.Dir);
   writeFile(p.Dir / "lib" / "cells.pkn",
-            R"(fn bump(c: atomic int) { c += 1; }
+            R"(class Count { n: atomic int; }
+fn bump(c: view atomic int) { c += 1; }
 fn fresh(v: int) -> atomic int { return v; }
-fn same(c: atomic int) -> atomic int { return c; }
+fn same(c: atomic int) -> atomic int { return move c; }
 fn zeros() -> atomic int[3] { return [0; 3]; }
-fn mark(a: atomic int[3], i: int) { a[i] += 1; }
-fn total(a: atomic int[3]) -> int { return a[0] + a[1] + a[2]; }
-fn each(f: (atomic int) -> int, c: atomic int) -> int { return f(c); }
+fn mark(a: view atomic int[3], i: int) { a[i] += 1; }
+fn total(a: view atomic int[3]) -> int { return a[0] + a[1] + a[2]; }
+fn each(f: (view atomic int) -> int, c: view atomic int) -> int { return f(c); }
 class Session {
-  closed: atomic int;
+  closed: atomic Count;
   id: int;
-  fn close(by: atomic int) -> atomic int {
+  fn close(by: view atomic int) -> int {
     self.id += 1;
     by += self.id;
-    self.closed += 1;
-    return by;
+    self.closed.n += 1;
+    return self.id;
   }
 }
 class Tally { hits: atomic int[3]; done: atomic bool; level: atomic u8; }
@@ -6173,16 +6175,16 @@ impl Tally {
   view fn sum() -> int { return self.hits[0] + self.hits[1] + self.hits[2]; }
 }
 class Slot<T> { v: T; }
-impl Slot<T is Copyable> { view fn get() -> T { return self.v; } }
+impl Slot<T> { view fn cell() -> view T { return self.v; } }
 class Kept<T> { v: T; }
-fn slot(c: atomic int) -> Slot<atomic int> { return Slot<atomic int>(c); }
+fn slot(v: int) -> Slot<atomic int> { return Slot<atomic int>(v); }
 fn kept(v: int) -> Kept<atomic int[2]> { return Kept<atomic int[2]>([v; 2]); }
 )");
   writeFile(p.Dir / "lib" / "pool.pkn",
             R"(import lib::cells as c;
 class Pool { slots: c::Slot<atomic int[3]>; n: atomic int; }
 fn pool(n: atomic int) -> Pool {
-  return Pool(c::Slot<atomic int[3]>(c::zeros()), n);
+  return Pool(c::Slot<atomic int[3]>(c::zeros()), move n);
 }
 fn flag() -> c::Slot<atomic bool> { return c::Slot<atomic bool>(True); }
 )");
@@ -6202,66 +6204,64 @@ import lib::cells as c;
 import lib::pool;
 
 class Timed extn c::Session {
-  ticks: atomic int;
-  fn close(by: atomic int) -> atomic int {
+  ticks: atomic c::Count;
+  own: atomic int;
+  fn close(by: view atomic int) -> int {
     self.id += 1;
     by += 100;
-    self.ticks += 1;
-    return self.ticks;
+    self.own += 1;
+    let v: int = self.own;
+    self.ticks.n += v;
+    return self.id;
   }
 }
 
-fn twice(x: atomic int) -> int { x += x; return x; }
+fn twice(x: view atomic int) -> int { x += x; let v: int = x; return v; }
 
 fn main() -> int {
-  n: atomic int = 0;
-  c::bump(n);
+  let cnt: atomic c::Count = c::Count(0);
+  c::bump(cnt.n);
   k = c::fresh(3);
   k += 1;
-  m = c::same(n);
+  m = c::same(c::fresh(10));
   m += 10;
-  io::println(Str(n) + " " + Str(k) + " " + Str(c::each(twice, k)) + " " + Str(k));
+  io::println(Str(cnt.n) + " " + Str(k) + " " + Str(c::each(twice, k)) + " " + Str(m));
 
-  s: c::Session = c::Session(n, 5);
+  s: c::Session = c::Session(cnt, 5);
   r = s.close(k);
-  r += 1;
-  t: atomic int = 0;
-  d: c::Session = Timed(n, 7, t);
+  let ticks: atomic c::Count = c::Count(0);
+  d: c::Session = Timed(cnt, 7, ticks, 0);
   q = d.close(k);
-  q += 1;
-  d.closed += 1;
-  io::println(Str(n) + " " + Str(k) + " " + Str(t));
+  d.closed.n += 1;
+  io::println(Str(cnt.n) + " " + Str(k) + " " + Str(ticks.n) + " " + Str(r) + " " + Str(q));
 
   hits = c::zeros();
   c::mark(hits, 1);
   c::mark(hits, 1);
   hits[2] += 4;
-  let tally: atomic c::Tally = c::Tally(hits, False, u8(250));
+  let tally: atomic c::Tally = c::Tally([0; 3], False, u8(250));
   tally.hits[0] += 5;
+  c::mark(tally.hits, 2);
   tally.done = True;
   tally.level += 10;
   parallel for i in 0..40 {
-    if i % 10 == 0 { c::bump(n); c::mark(hits, 0); }
+    if i % 10 == 0 { c::bump(cnt.n); c::mark(hits, 0); }
   }
-  io::println(Str(c::total(hits)) + " " + Str(tally.sum()) + " " + Str(tally.done) + " " + Str(tally.level) + " " + Str(n));
+  io::println(Str(c::total(hits)) + " " + Str(tally.sum()) + " " + Str(tally.done) + " " + Str(tally.level) + " " + Str(cnt.n));
 
-  let sl = c::slot(n);
-  h = sl.get();
-  h += 1;
+  let sl = c::slot(5);
+  c::bump(sl.cell());
   let own = c::Slot<atomic f32>(f32(1.5));
-  o = own.get();
-  o += 0.25;
-  o2 = own.get();
+  own.v += 0.25;
   let kept = c::kept(4);
   kept.v[1] += 3;
   let mine = c::Kept<atomic int>(c::fresh(8));
   mine.v += 1;
-  let p = pool::pool(n);
-  arr = p.slots.get();
-  arr[2] += 6;
+  let p = pool::pool(0);
+  c::mark(p.slots.cell(), 2);
   p.n += 1;
-  fl = pool::flag().get();
-  io::println(Str(n) + " " + Str(o2) + " " + Str(kept.v[0] + kept.v[1]) + " " + Str(mine.v) + " " + Str(c::total(arr)) + " " + Str(fl));
+  let fl = pool::flag();
+  io::println(Str(sl.v) + " " + Str(own.v) + " " + Str(kept.v[0] + kept.v[1]) + " " + Str(mine.v) + " " + Str(c::total(p.slots.cell())) + " " + Str(fl.v));
   return 0;
 }
 )");
@@ -6276,18 +6276,19 @@ fn main() -> int {
        "bad.pkn:6:11: error: argument 1 of 'c::mark' has type 'atomic int', "
        "expected 'atomic int[3]'\n"}};
   p.Ok = "ok.pkn";
-  p.OkOutput = "11 4 8 8\n13 115 2\n15 15 True 4 17\n19 1.75 11 9 6 True\n";
+  p.OkOutput = "1 4 8 20\n3 114 1 6 8\n10 6 True 4 7\n6 1.75 11 9 1 True\n";
   expectOnEveryPath(p);
   fs::remove_all(p.Dir);
 }
 
 // A `__deinit__` takes no lock (it may run in a `lock` block), so what it
-// counts across threads it counts in a cell: a module's class holds the
-// cell and its `__deinit__` adds to it, for an object the importer lets go
-// of, for one a `parallel for` body makes, and after the `__deinit__` of an
-// importer's subclass, which adds to a cell of its own.  On every path the
-// module comes from: its source, the cache entry an earlier run wrote, and
-// a prebuilt file with the source gone.
+// counts across threads it counts in a cell: a module's class holds a frozen
+// object whose cell its `__deinit__` adds to, for an object the importer lets
+// go of, for one a `parallel for` body makes, and after the `__deinit__` of an
+// importer's subclass, which adds to a cell of its own.  A cell is move-only,
+// so the module's own cell crosses the import by `move` instead.  On every
+// path the module comes from: its source, the cache entry an earlier run
+// wrote, and a prebuilt file with the source gone.
 TEST(Pkm, ADeinitCountsInACellOfItsModule) {
   REQUIRE_BACKEND();
   EveryPathProject p;
@@ -6295,35 +6296,37 @@ TEST(Pkm, ADeinitCountsInACellOfItsModule) {
           ("pkm_atomic_deinit_" + std::to_string(getpid()));
   fs::remove_all(p.Dir);
   writeFile(p.Dir / "lib" / "sessions.pkn",
-            R"(fn bump(c: atomic int) { c += 1; }
+            R"(class Counter { n: atomic int; }
+fn bump(c: view atomic int) { c += 1; }
 fn fresh(v: int) -> atomic int { return v; }
-class Session { closed: atomic int; id: int; }
-impl Session { fn __deinit__() { self.closed += 1; } }
+class Session { closed: atomic Counter; id: int; }
+impl Session { fn __deinit__() { self.closed.n += 1; } }
 )");
   writeFile(p.Dir / "main.pkn",
             R"(import ::io;
 import lib::sessions as x;
-class Logged extn x::Session { seen: atomic int; }
-impl Logged { fn __deinit__() { self.seen += self.id; } }
+class Logged extn x::Session { seen: atomic x::Counter; }
+impl Logged { fn __deinit__() { self.seen.n += self.id; } }
 fn main() -> int {
-  n: atomic int = 0;
-  x::bump(n);
+  let n: atomic x::Counter = x::Counter(0);
+  x::bump(n.n);
   { let s = x::Session(n, 4); }
-  io::println(n);
-  seen = x::fresh(0);
+  io::println(n.n);
+  let seen: atomic x::Counter = x::Counter(0);
+  k = x::fresh(3);
   {
     let l = Logged(n, 5, seen);
     let m: x::Session = Logged(n, 6, seen);
   }
   parallel for i in 0..8 { let s = x::Session(n, i); }
-  io::println(Str(n) + " " + Str(seen));
+  io::println(Str(n.n) + " " + Str(seen.n) + " " + Str(k));
   return 0;
 }
 )");
   p.Libs = {"sessions"};
   p.Mixed = "sessions";
   p.Ok = "main.pkn";
-  p.OkOutput = "2\n12 11\n";
+  p.OkOutput = "2\n12 11 3\n";
   expectOnEveryPath(p);
   fs::remove_all(p.Dir);
 }

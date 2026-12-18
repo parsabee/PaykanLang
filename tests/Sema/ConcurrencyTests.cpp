@@ -1126,9 +1126,10 @@ fn main() -> int {
 }
 
 // What crosses: a moved unique reference, a temporary (`move` before one
-// does nothing), a class whose reference field is a handle, a cell's
-// handle and the handles of an `atomic` object and a `mutex`
-// cell, each copied into any number of tasks, and a `Str` temporary.
+// does nothing), a class whose reference field is a handle, and the
+// handles of an `atomic` object and a `mutex` cell, each copied into any
+// number of tasks, and a `Str` temporary.  A cell is no handle: it crosses
+// once, moved, or as the task's own from a value.
 TEST(Concurrency, HandlesAndTemporariesCrossToATask) {
   auto r = semaCheck(R"(class Cache { hits: atomic int; }
 class Job { name: Str; cache: atomic Cache; }
@@ -1148,9 +1149,9 @@ fn main() -> int {
   let t3 = consume(move Node(4));
   let shared_cache: atomic Cache = Cache(0);
   let t4 = run(Job("job", shared_cache), 3);
-  let k: atomic int = 0;
-  let t5 = cell(k);
-  let t6 = cell(k);
+  k: atomic int = 0;
+  let t5 = cell(move k);
+  let t6 = cell(2);
   let fr: atomic Node = Node(5);
   let t7 = frozen(fr);
   let t8 = frozen(fr);
@@ -2049,9 +2050,9 @@ async fn record(st: atomic Stats, id: int, n: int) -> int {
   for i in 0..n { st.served += 1; st.bytes += 0.5; }
   return id;
 }
-fn bump(c: atomic int, by: int) { c += by; }
+fn bump(c: view atomic int, by: int) { c += by; }
 fn fresh(v: int) -> atomic int { return v; }
-fn same(c: atomic int) -> atomic int { return c; }
+fn same(c: atomic int) -> atomic int { return move c; }
 fn main() -> int {
   a: atomic i8 = 120;
   a += 10;
@@ -2066,34 +2067,66 @@ fn main() -> int {
   n: atomic int = 5;
   e0 = 5;
   let swapped: bool = n.compareExchange(e0, 9);
-  m = n;
+  m = move n;
   m += 1;
-  bump(n, 10);
+  bump(m, 10);
   k = fresh(3);
   k += 1;
-  k2 = same(k);
+  k2 = same(move k);
   k2 -= 1;
-  let shared_n: atomic int = 1;
-  let st: atomic Stats = Stats("s", shared_n);
+  let st: atomic Stats = Stats("s", 1);
   let t1 = record(st, 1, 10);
   let ids = await t1;
   st.done = True;
-  h = st.served;
-  h += 1;
+  bump(st.served, 1);
   let v: int = st.served;
   let box = Box(0);
   box.n += 1;
-  hn = box.n;
-  hn = 4;
-  let plain: int = n;
-  let sum = n + m + plain + v + k + hn;
+  let hn: int = box.n;
+  let sum = m + k2 + v + hn;
   e1 = 9;
   e2 = 2;
-  let r = n.compareExchange(e1, 1) and st.served.compareExchange(e2, 0);
+  let r = m.compareExchange(e1, 1) and st.served.compareExchange(e2, 0);
   return sum + ids + (if was or old == 'a' or swapped or r then 1 else 0);
 })");
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
   EXPECT_EQ(r.ErrorCount, 0u) << r.Diagnostics;
+}
+
+// A cell is the storage it names: a copy would be a second cell holding
+// the value of the first, which counts nothing, so every read of a cell
+// place into an owning slot is refused and named with its two ways out --
+// `move` for the cell, the number's type for its value.  A borrow reaches
+// it where it stands, and a call's new cell is owned already.
+TEST(Concurrency, ACellMovesAndIsNeverCopied) {
+  auto r = semaCheck(R"(class Box { n: atomic int; }
+fn take(c: atomic int) -> int { return c; }
+fn bump(c: view atomic int) { c += 1; }
+fn fresh(v: int) -> atomic int { return v; }
+fn main() -> int {
+  n: atomic int = 5;
+  m = n;
+  take(n);
+  let box = Box(0);
+  h = box.n;
+  bump(n);
+  let v: int = n;
+  k = fresh(3);
+  g = move n;
+  return v + take(move g) + take(fresh(1)) + k;
+})");
+  EXPECT_EQ(r.ErrorCount, 3u) << r.Diagnostics;
+  const std::string ways =
+      "; write 'move n' to transfer it, or 'let v: int = n' to take its value";
+  expectErrors(
+      r, {(":7:3: error: cannot copy 'n' (an 'atomic int')" + ways).c_str(),
+          (":8:8: error: cannot copy 'n' (an 'atomic int')" + ways).c_str(),
+          ":10:3: error: cannot copy 'box.n' (an 'atomic int'); write 'move "
+          "box.n' to take it (which ends 'box'), or write 'let v: int = "
+          "box.n' to take its value"});
+  // A borrow, a snapshot, a call's new cell and a `move` are every way a
+  // cell reaches another name.
+  expectCleanLines(r, {":11:", ":12:", ":13:", ":14:", ":15:"});
 }
 
 // A `let` cell is read through its name and never changed by it: `=`,
@@ -2102,7 +2135,7 @@ fn main() -> int {
 // `let`; a cell field of a `let` object is the object's own, and changes.
 // An atomic matters only when threads change it, so a `let` one warns,
 // naming its value as the alternative where one can be taken (not from a
-// call's new cell); `let k = m` is a read-only copy of the value, no cell.
+// call's new cell); `let k: int = m` takes that value, no cell.
 TEST(Concurrency, ALetCellIsNotChangedThroughItsName) {
   auto r = semaCheck(R"(class Stats { served: atomic int; }
 fn main() -> int {
@@ -2117,7 +2150,7 @@ fn main() -> int {
   let old = st.served.exchange(5);
   m: atomic int = 1;
   m += 1;
-  let k = m;
+  let k: int = m;
   let c = fresh(2);
   return n + m + k + c + st.served + old;
 }
@@ -2144,24 +2177,19 @@ fn fresh(v: int) -> atomic int { return v; })");
   expectCleanLines(r, {":9:", ":10:", ":11:", ":12:", ":13:", ":14:", ":16:"});
 }
 
-// A `let` cell whose initializer names another cell is a second handle to
-// that one: it is changed through the other name, by another thread at
-// that, and a read-only name for such a counter is what `let` spells.  It
-// does not warn, and its value is no alternative -- that would freeze the
-// number the cell held, which is the opposite of the declaration.  A cell
-// of its own still warns, whether it comes from a value or from a call.
-TEST(Concurrency, ALetCellThatNamesAnotherCellIsAHandleToIt) {
-  auto r = semaCheck(R"(class Stats { served: atomic int; }
-fn main() -> int {
+// A `let` cell always warns: nothing changes it through its name, a
+// `parallel for` body is refused the write and a task takes no borrow, so
+// no thread reaches it and the atomic buys the declaration nothing.  Its
+// value is the alternative where one can be taken -- from a value, not
+// from a call's new cell or a cell moved in, where freezing the number the
+// cell held is the opposite of what the declaration asks for.
+TEST(Concurrency, ALetCellAlwaysWarns) {
+  auto r = semaCheck(R"(fn main() -> int {
   n: atomic int = 1;
-  let st = Stats(0);
-  let b: atomic int = n;
-  let f: atomic int = st.served;
   let c: atomic int = 1;
   let d: atomic int = fresh(2);
-  n += 10;
-  st.served += 5;
-  return b + f + c + d;
+  let e: atomic int = move n;
+  return c + d + e;
 }
 fn fresh(v: int) -> atomic int { return v; })");
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
@@ -2170,12 +2198,12 @@ fn fresh(v: int) -> atomic int { return v; })");
       "' is a 'let' atomic: nothing changes it through its name, and an "
       "atomic matters only when threads change it; declare it without 'let'";
   for (const std::string &diag :
-       {":7:3: warning: 'c" + letAtomic + ", or as its value ('let c: int')",
-        ":8:3: warning: 'd" + letAtomic + "\n"})
+       {":3:3: warning: 'c" + letAtomic + ", or as its value ('let c: int')",
+        ":4:3: warning: 'd" + letAtomic + "\n",
+        ":5:3: warning: 'e" + letAtomic + "\n"})
     EXPECT_NE(r.Diagnostics.find(diag), std::string::npos) << diag << "\n"
                                                            << r.Diagnostics;
-  EXPECT_EQ(countWarnings(r), 2u) << r.Diagnostics;
-  expectCleanLines(r, {":5:", ":6:"});
+  EXPECT_EQ(countWarnings(r), 3u) << r.Diagnostics;
 }
 
 // An `atomic` field holds an object whose own `atomic` fields are written
@@ -2850,7 +2878,7 @@ fn main() -> int {
 TEST(Concurrency, AnAtomicArrayIsUsedByElement) {
   auto r = semaCheck(R"(class C { hits: atomic int[2]; }
 impl C { fn __init__() { self.hits = [0, 0]; } }
-fn total(a: atomic int[2]) -> int { return a[0] + a[1]; }
+fn total(a: view atomic int[2]) -> int { return a[0] + a[1]; }
 fn main() -> int {
   a: atomic int[2] = [1, 2];
   a[0] = 5;
@@ -2860,11 +2888,12 @@ fn main() -> int {
   e = 9;
   let ok = a[0].compareExchange(e, 1);
   x: int = a[1];
-  m = a;
-  m[0] += 1;
   let c = C();
   c.hits[1] += 1;
-  return old + x + total(a) + total(c.hits);
+  let sum = total(a) + total(c.hits);
+  m = move a;
+  m[0] += 1;
+  return old + x + sum + m[0];
 })");
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
 }
@@ -2889,12 +2918,12 @@ fn f(c: C) { c.a = [True; 4]; }
       r,
       {":6:22: error: 'seen' is an 'atomic bool[4]': it is read by element",
        ":7:3: error: 'seen' is an 'atomic bool[4]': it is written by element",
-       "'seen[3]' is an element of an 'atomic bool[4]': it has no handle "
-       "and cannot be",
-       ":9:8: error: 'seen[3]' is an element of an 'atomic bool[4]': it has "
-       "no handle to share",
-       ":10:7: error: 'seen[3]' is an element of an 'atomic bool[4]': it has "
-       "no handle to share",
+       "'seen[3]' is an element of an 'atomic bool[4]': it is no cell of its "
+       "own and cannot be",
+       ":9:8: error: 'seen[3]' is an element of an 'atomic bool[4]': it is no "
+       "cell of its own",
+       ":10:7: error: 'seen[3]' is an element of an 'atomic bool[4]': it is no "
+       "cell of its own",
        ":11:11: error: 'atomic bool[4]' has no method 'exchange': an array "
        "is used by element",
        ":14:14: error: 'c.a' is an 'atomic bool[4]': it is written by "
@@ -2912,10 +2941,10 @@ fn f(c: C) { c.a = [True; 4]; }
 // the argument's mismatch.
 TEST(Concurrency, AnInferredCallGivesACellOfAnArrayToACellOnly) {
   auto r = semaCheck(
-      R"(fn total<T>(tag: T, c: atomic int[2]) -> int { return c[0] + c[1]; }
+      R"(fn total<T>(tag: T, c: view atomic int[2]) -> int { return c[0] + c[1]; }
 fn id<T>(x: T) -> T { return x; }
 fn show<T is Showable>(x: view T) -> Str { return x.toString(); }
-fn three<T>(tag: T, c: atomic int[3]) -> int { return c[2]; }
+fn three<T>(tag: T, c: view atomic int[3]) -> int { return c[2]; }
 class Box<T> { v: T; }
 impl Box<T> {
   view fn put<U>(x: T, u: U) -> int { return 1; }
@@ -2923,8 +2952,9 @@ impl Box<T> {
 }
 fn main() -> int {
   a: atomic int[2] = [1, 2];
-  let b = Box<atomic int[2]>(a);
-  let n = total("t", a) + b.put(a, 1) + total(1, move a);
+  a2: atomic int[2] = [3, 4];
+  let b = Box<atomic int[2]>(move a2);
+  let n = total("t", a) + total(1, a) + b.put(move a, 1);
   c: atomic int[2] = [1, 2];
   let z = id(c);
   let s = show(c);
@@ -2935,12 +2965,12 @@ fn main() -> int {
 )");
   EXPECT_EQ(r.ErrorCount, 4u) << r.Diagnostics;
   expectErrors(
-      r, {":15:14: error: 'c' is an 'atomic int[2]': it is read by element",
-          ":16:16: error: 'c' is an 'atomic int[2]': it is read by element",
-          ":17:18: error: 'c' is an 'atomic int[2]': it is read by element",
-          ":18:20: error: argument 2 of 'three<int>' has type 'atomic "
+      r, {":16:14: error: 'c' is an 'atomic int[2]': it is read by element",
+          ":17:16: error: 'c' is an 'atomic int[2]': it is read by element",
+          ":18:18: error: 'c' is an 'atomic int[2]': it is read by element",
+          ":19:20: error: argument 2 of 'three<int>' has type 'atomic "
           "int[2]', expected 'atomic int[3]'"});
-  expectCleanLines(r, {":12:", ":13:"});
+  expectCleanLines(r, {":13:", ":14:"});
 }
 
 // A parameter `atomic T[3]` given a cell of an array takes T from the
@@ -2951,9 +2981,9 @@ fn main() -> int {
 // value nor an array value, of which the parameter makes a new cell, gives
 // T to an `atomic T[2]`, as before.
 TEST(Concurrency, AnAtomicArrayParameterTakesItsTFromTheCell) {
-  auto r = semaCheck(R"(fn first<T>(c: atomic T[2]) -> T { return c[0]; }
-fn three<T>(c: atomic T[3]) -> T { return c[0]; }
-fn fill<T>(c: atomic T[2], v: T) -> int { c[0] = v; return 1; }
+  auto r = semaCheck(R"(fn first<T>(c: view atomic T[2]) -> T { return c[0]; }
+fn three<T>(c: view atomic T[3]) -> T { return c[0]; }
+fn fill<T>(c: view atomic T[2], v: T) -> int { c[0] = v; return 1; }
 fn main() -> int {
   a: atomic int[2] = [7, 8];
   n: atomic int = 3;
@@ -3150,7 +3180,29 @@ TEST(Concurrency, AnAtomicCellIsNotLentByAddress) {
   auto r = semaCheck(R"(fn w(a: inout atomic int[2]) -> int { return a[0]; }
 fn main() -> int { return 0; }
 )");
-  expectErrors(r, {"parameter 'a' is 'inout': an 'atomic' cell is never lent"});
+  expectErrors(r,
+               {"parameter 'a' is 'inout': an 'atomic' cell is never lent by "
+                "address; borrow it with 'view', which its operations go "
+                "through"});
+}
+
+// A capture is a copy, and a cell does not copy: it is named by its own
+// message, not by the move-only one, which would call it a value that moves.
+TEST(Concurrency, ACellIsNotCaptured) {
+  auto r = semaCheck(R"(fn main() -> int {
+  n: atomic int = 1;
+  a: atomic int[2] = [0; 2];
+  f = fn() { n += 1; };
+  g = fn() -> int { return a[0]; };
+  return 0;
+}
+)");
+  expectErrors(
+      r, {":4:14: error: cannot capture 'n' (an 'atomic int' cell): a function "
+          "captures by copy; take it as a 'view atomic int' parameter instead",
+          ":5:28: error: cannot capture 'a' (an 'atomic int[2]' cell): a "
+          "function captures by copy; take it as a 'view atomic int[2]' "
+          "parameter instead"});
 }
 
 TEST(Concurrency, AwaitKeepsTheFormOfTheResult) {
@@ -3395,15 +3447,17 @@ fn main() -> int {
                           .c_str()});
 }
 
-TEST(Concurrency, AnAtomicPlaceThroughSeveralFieldsIsItsHandle) {
+// A cell reached through several fields is the one the object holds: its
+// operations work on it there, and a `view` borrows it where it stands.
+TEST(Concurrency, AnAtomicPlaceIsReachedThroughSeveralFields) {
   auto r = semaCheck(R"(class P { a: atomic int[2]; n: atomic int; }
 class Q { p: P; }
-fn bump(c: atomic int) { c += 1; }
+fn bump(c: view atomic int) { c += 1; }
+fn set(a: view atomic int[2]) { a[0] = 1; }
 fn f(q: Q) {
   q.p.a[1] += 4;
   bump(q.p.n);
-  h = q.p.a;
-  h[0] = 1;
+  set(q.p.a);
 }
 fn main() -> int { return 0; }
 )");
@@ -3589,8 +3643,11 @@ fn main() -> int {
                    "cannot be a task yet: a task is held by a variable"});
 }
 
-TEST(Concurrency, AnOptionalHandleIsNotMatchedOrClonedYet) {
-  auto r = semaCheck(R"(fn none<T is Copyable>() -> T? { return None; }
+// An optional cell is reached only through a generic (`atomic int?` is no
+// type to write), and a cell is move-only, so the parameter carries no
+// `Copyable` bound.
+TEST(Concurrency, AnOptionalCellIsNotMatchedOrClonedYet) {
+  auto r = semaCheck(R"(fn none<T>() -> T? { return None; }
 fn main() -> int {
   v = none<atomic int>();
   x = v.clone();
@@ -3598,8 +3655,42 @@ fn main() -> int {
   return 0;
 }
 )");
-  expectErrors(r, {"'clone' of an optional 'atomic' handle",
-                   "a 'match' on an optional 'atomic' handle"});
+  expectErrors(r, {"'clone' of an optional 'atomic' cell",
+                   "a 'match' on an optional 'atomic' cell"});
+}
+
+// A cell is borrowed where it stands, so a call that takes an object's
+// cell `view` cannot also take the object `inout`: the borrow of the part
+// and the one of the whole conflict, where a handle's copy did not.
+TEST(Concurrency, ACellAndItsObjectConflict) {
+  auto r = semaCheck(R"(class C { n: atomic int; }
+fn held(c: view atomic int, o: inout C) -> int { return 1; }
+fn both(c: view atomic int, o: view C) -> int { return 1; }
+fn main() -> int {
+  o: C = C(1);
+  held(o.n, o);
+  both(o.n, o);
+  return 0;
+})");
+  expectErrors(r, {":6:13: error: 'o' contains 'o.n', passed to 'view' "
+                   "parameter 'c'; it cannot also be passed to 'inout' "
+                   "parameter 'o'"});
+  expectCleanLines(r, {":7:"});
+}
+
+// A cell is move-only, so a `Copyable` bound refuses it and says why.
+TEST(Concurrency, ACellDoesNotMeetCopyable) {
+  auto r = semaCheck(R"(fn keep<T is Copyable>(x: T) -> T { return x; }
+fn main() -> int {
+  n: atomic int = 1;
+  let k = keep<atomic int>(move n);
+  return 0;
+}
+)");
+  expectErrors(r, {":4:11: error: 'atomic int' does not implement trait "
+                   "'Copyable', which 'keep' requires of 'T': an 'atomic' cell "
+                   "is move-only: it is the storage it names, so a copy would "
+                   "be a second cell"});
 }
 
 // A task handle is spent by `await` or `move`, and a borrow does neither: a
@@ -4120,8 +4211,7 @@ fn main() -> int {
   let d = D(fn(n: int) -> int { return n; });
   let e = E(1);
   let f = F(counts);
-  n: atomic int = 0;
-  let g = G(n);
+  let g = G(0);
   let h = H(1);
   let s = Slow(1, counts);
   let x = GBox<int>(1, counts);
@@ -4163,7 +4253,7 @@ fn main() -> int {
         "cannot call it" +
         may)
            .c_str(),
-       ":57:11: note: in instantiation of 'GBox<int>' requested here\n"});
+       ":56:11: note: in instantiation of 'GBox<int>' requested here\n"});
   // A lambda that takes a lock, which runs when it is called; an `atomic`
   // cell's count.
   expectCleanLines(r, {":19:", ":20:", ":21:", ":29:"});

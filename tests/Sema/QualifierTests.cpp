@@ -658,7 +658,7 @@ fn main() -> int {
 // the message names the forms a reference takes.
 TEST(Qualifier, AtomicHoldsAValueOrFreezesAnObject) {
   auto ok = semaCheck(R"(class Box { n: atomic int; done: atomic bool; }
-fn f(c: atomic int) -> int { return c; }
+fn f(c: view atomic int) -> int { return c; }
 fn main() -> int {
   hits: atomic int = 0;
   let b = Box(0, False);

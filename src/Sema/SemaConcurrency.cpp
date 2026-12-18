@@ -988,9 +988,15 @@ bool Sema::isCopyable(ast::Type *ty, std::string *why) {
                   : qualifiedName(q, t)) +
              "')";
   };
-  if (!ty || ast::isa<ast::PoisonType>(ty) || ast::isa<ast::BuiltinType>(ty) ||
-      ast::isa<ast::AtomicType>(ty))
+  if (!ty || ast::isa<ast::PoisonType>(ty) || ast::isa<ast::BuiltinType>(ty))
     return true;
+  // A cell is the storage it names, so a copy would be a second cell with
+  // the value of the first, which is no counter at all: it moves, and is
+  // reached where it stands by `view`.  A leaf names no part of itself;
+  // what holds one is named by the walk below.  (The frozen object's
+  // `atomic`, a reference, is a QualifiedType and copies below.)
+  if (ast::isa<ast::AtomicType>(ty))
+    return false;
   // A qualified type argument (#368): `T` with T = `shared Node` copies.
   if (auto *qt = ast::dyn_cast<ast::QualifiedType>(ty))
     return isCopyablePart(qt->getInnerType(), qt->getQualifier(), why);
@@ -3486,9 +3492,15 @@ bool Sema::checkCopyRule(ast::Expr *src, ast::SourceLocation loc,
     msg += ": '" + tyText + "' holds unique " + part;
   const auto *id = ast::dyn_cast<ast::Identifier>(inner);
   const VarKind kind = id ? varKind(id->getName()) : VarKind::Plain;
-  // A Cloneable value has a copy too (#369).
-  const std::string clone =
+  // What stands in for the copy: a Cloneable value has one (#369), and a
+  // cell has its value, taken by naming the number's type -- the copy a
+  // reader of a counter other threads bump is after.
+  std::string instead =
       isCloneable(ty) ? "'" + text + ".clone()' to copy it" : std::string();
+  if (auto *at = ast::dyn_cast<ast::AtomicType>(ty);
+      at && !ast::isa<ast::AtomicArrayType>(at))
+    instead = "'let v: " + typeName(at->getInnerType()) + " = " + text +
+              "' to take its value";
   // `shared`, the form that buys the copy: `mutable` on top of it is what
   // writing through the copy asks for, and the write itself says so where
   // it is made.
@@ -3499,26 +3511,27 @@ bool Sema::checkCopyRule(ast::Expr *src, ast::SourceLocation loc,
   if (id && id->getName() == names::kSelf)
     // (Only an object has a `shared fn`.)
     msg += "; a method borrows its receiver" +
-           (clone.empty() ? "" : ": write " + clone) +
+           (instead.empty() ? "" : ": write " + instead) +
            (ast::isRefType(ty) ? " (a 'shared fn' hands on a shared one)" : "");
   else if (kind == VarKind::Inout)
     msg += std::string("; it is an 'inout' borrow, and what it names stays "
                        "with its owner") +
-           (clone.empty() ? "" : ": write " + clone);
+           (instead.empty() ? "" : ": write " + instead);
   else if (id)
-    msg += "; write 'move " + text + "' to transfer it" +
-           (clone.empty() ? "" : (shared.empty() ? ", or " : ", ") + clone) +
-           (shared.empty() ? "" : ", or declare it '" + shared + "'");
+    msg +=
+        "; write 'move " + text + "' to transfer it" +
+        (instead.empty() ? "" : (shared.empty() ? ", or " : ", ") + instead) +
+        (shared.empty() ? "" : ", or declare it '" + shared + "'");
   else if (const auto *se = ast::dyn_cast<ast::SubscriptExpr>(inner);
            se &&
            ast::isa<ast::FixedArrayType>(se->getArray()->getResolvedType()))
     // A fixed-size array's element is an `inout` place.
     msg += std::string("; an element leaves its array by 'mem::replace'") +
            (ast::isa<ast::OptionalType>(ty) ? " or 'mem::take'" : "") +
-           (clone.empty() ? "" : ", or " + clone);
+           (instead.empty() ? "" : ", or " + instead);
   else if (ast::isa<ast::SubscriptExpr>(inner))
     msg += std::string("; an element stays its container's") +
-           (clone.empty() ? "" : ": write " + clone);
+           (instead.empty() ? "" : ": write " + instead);
   else {
     // What can be done instead, each as it compiles when written.
     std::vector<std::string> ways;
@@ -3560,8 +3573,8 @@ bool Sema::checkCopyRule(ast::Expr *src, ast::SourceLocation loc,
                             ? " ('mem::take' leaves None)"
                             : ""));
     }
-    if (!clone.empty())
-      ways.push_back("write " + clone);
+    if (!instead.empty())
+      ways.push_back("write " + instead);
     if (!shared.empty())
       ways.push_back(std::string("declare the ") +
                      (ti ? "element '" : "field '") + shared + "'");

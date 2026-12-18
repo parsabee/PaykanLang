@@ -829,12 +829,10 @@ ast::FuncDecl *Sema::defaultInit(ast::ClassType *ct, ast::SourceLocation loc) {
       params.push_back({&interned, superInit->getParamTypes()[i], modes.mode(i),
                         superInit->getParamQual(i), loc});
       // An argument is passed on by `move` (the copy rule; a Copyable one
-      // moves too, as the parameter ends here), but an `atomic` handle,
-      // which copies into the cell's handle, not a new cell.  Not decided
-      // by Copyable: a struct may not have its fields yet.
+      // moves too, as the parameter ends here).  Not decided by Copyable: a
+      // struct may not have its fields yet.
       ast::Expr *arg = Ctx.make<ast::Identifier>(loc, interned);
-      if (modes.mode(i) == ast::ParamMode::Value &&
-          !ast::isa<ast::AtomicType>(superInit->getParamTypes()[i]))
+      if (modes.mode(i) == ast::ParamMode::Value)
         arg = Ctx.make<ast::UnaryExpr>(loc, ast::UnaryOpcode::Move, arg);
       args.push_back(arg);
     }
@@ -849,11 +847,10 @@ ast::FuncDecl *Sema::defaultInit(ast::ClassType *ct, ast::SourceLocation loc) {
     params.push_back({&interned, type,
                       weak ? ast::ParamMode::View : ast::ParamMode::Value,
                       ct->findFieldQualifier(name), loc});
-    // The field takes the parameter by `move` (the copy rule), but an
-    // `atomic` handle, which copies into the cell's handle.  Not decided by
-    // Copyable: a struct may not have its fields yet.
+    // The field takes the parameter by `move` (the copy rule).  Not decided
+    // by Copyable: a struct may not have its fields yet.
     ast::Expr *value = Ctx.make<ast::Identifier>(loc, interned);
-    if (!ast::isa<ast::AtomicType>(type) && !weak)
+    if (!weak)
       value = Ctx.make<ast::UnaryExpr>(loc, ast::UnaryOpcode::Move, value);
     body.push_back(Ctx.make<ast::MemberAssignStmt>(
         loc, Ctx.make<ast::Identifier>(loc, Ctx.intern(names::kSelf)), interned,

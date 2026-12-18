@@ -124,10 +124,10 @@ You use a built-in trait every time you print: `io::println` is declared
   [ValueType](#valuetype)).
 - The built-in trait `Copyable` has no methods and is never implemented: a type is
   Copyable by what it holds. A number, `bool`, `char`, a `shared` reference (`shared T` or
-  `shared mutable T`) and an `atomic` or `mutex` handle are, and so are a
+  `shared mutable T`) and an `atomic` or `mutex` handle of an object are, and so are a
   struct, a tuple, a fixed-size array, an optional and an enum of such parts, and a
-  function value (its copies share its closure); a unique reference, a `Str`, a container
-  and a task are not. `T is Copyable`
+  function value (its copies share its closure); a unique reference, a `Str`, a container,
+  an `atomic` cell and a task are not. `T is Copyable`
   bounds a template (see [Copyable](#copyable)).
 - The built-in trait `Cloneable` (`view fn clone() -> Self`) is the explicit copy of a
   value. Every Copyable type implements it, and so do `Str`, a struct, a tuple, a
@@ -573,11 +573,13 @@ The standard library's `memory::Box<T is ValueType>` holds one in a shared objec
 ([Ownership transfers](16-memory.md#ownership-transfers)). It is structural: a type is
 Copyable by what it holds, and no `impl` block gives it. A number, `bool`, `char`, a
 `shared` reference (`shared T` or `shared mutable T`) and an `atomic` or
-`mutex` handle are Copyable, and so are a struct, a tuple, a fixed-size array and an
+`mutex` handle of an object are Copyable, and so are a struct, a tuple, a fixed-size array
+and an
 optional whose every part is (a struct's `shared` field counts), and an enum whose every
 variant's fields are (`enum Color { Red, Green }` is; `enum Shape { Named(s: Str), Empty }`
 is not, `it holds move-only field 's' ('Str')`), and a function value is, its copies
-sharing its closure. A unique reference, a `Str`, a container and a task are not: they are
+sharing its closure. A unique reference, a `Str`, a container, an `atomic` cell (which is
+the storage it names, so a copy would be a second cell) and a task are not: they are
 move-only, and reach another owner by
 [`move`](19-concurrency.md#move-an-explicit-transfer), or a copy of them is made with
 [`clone()`](#cloneable). `T is Copyable` bounds a type parameter that copies its value:
@@ -785,8 +787,8 @@ exactly when that check finds nothing against it. Like `Copyable` it is structur
 - a number, `bool`, `char` and a `Str`;
 - a unique object (a `T`) whose fields, own and inherited, are Sendable;
 - a struct, a tuple, a fixed-size array, an optional and an enum whose parts are;
-- an `atomic` or `mutex` handle, whose contents were checked when it was
-  made;
+- an `atomic` cell, and an `atomic` or `mutex` handle, whose contents were checked when it
+  was made;
 - not a `shared` or `weak` reference, whose object is aliased on its own thread, not a
   function value, whose captures are not known, and not an `Obj`, which may be any class.
 

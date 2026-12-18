@@ -1,18 +1,24 @@
 // Module: sessions — cells in a module's signatures, classes and templates.
 // A cell is changed from any thread with no lock, so it is what a
 // `__deinit__` counts in: a `__deinit__` may run inside a `lock` block, and
-// takes no lock itself.
+// takes no lock itself.  A cell is the storage it names, so what several
+// objects count in is a frozen counter they share, not a cell each was
+// handed: the handle that copies is the object's.
+class Counter {
+  n: atomic int;
+}
+
 class Session {
-  closed: atomic int; // the caller's cell: every session adds to it
+  closed: atomic Counter; // the caller's counter: every session adds to it
   id: int;
 }
 
 impl Session {
-  fn __deinit__() { self.closed += 1; }
+  fn __deinit__() { self.closed.n += 1; }
 }
 
-// Adds one to the caller's cell.
-fn bump(c: atomic int) {
+// Adds one to the caller's cell, borrowed where it stands.
+fn bump(c: view atomic int) {
   c += 1;
 }
 
@@ -26,15 +32,16 @@ fn counters() -> atomic int[3] {
   return [0; 3];
 }
 
-fn total(a: atomic int[3]) -> int {
+fn total(a: view atomic int[3]) -> int {
   return a[0] + a[1] + a[2];
 }
 
-// A template: an importer's `Slot<atomic int>` holds a handle.
+// A template: an importer's `Slot<atomic int>` owns the cell it is given,
+// which is reached through the field.
 class Slot<T> {
   v: T;
 }
 
-impl Slot<T is Copyable> {
-  view fn get() -> T { return self.v; }
+impl Slot<T> {
+  view fn id() -> int { return 1; }
 }

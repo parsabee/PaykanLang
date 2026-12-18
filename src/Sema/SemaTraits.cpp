@@ -2004,8 +2004,11 @@ bool Sema::checkBounds(const ast::Decl *tmpl, const std::string &name,
                             "for '" + displayName(name) + "', which needs it");
           std::string part;
           isCopyable(args[i], &part);
-          if (const auto *own = ast::dyn_cast<ast::StructType>(args[i]);
-              own && own->getDeinitMethod())
+          if (ast::isa<ast::AtomicType>(args[i]))
+            why = "an 'atomic' cell is move-only: it is the storage it names, "
+                  "so a copy would be a second cell";
+          else if (const auto *own = ast::dyn_cast<ast::StructType>(args[i]);
+                   own && own->getDeinitMethod())
             why = "a struct with a '__deinit__' is move-only";
           else if (part.empty() && ast::holdsDeinit(args[i]))
             why = "it holds a struct with a '__deinit__', which is move-only";

@@ -258,7 +258,7 @@ void Sema::declareParamKinds(const ast::FuncDecl *fn) {
       error(fn->getLocation(),
             "parameter '" + p.getName() +
                 "' is 'inout': an 'atomic' cell is never lent by address; "
-                "take its handle, 'atomic T'");
+                "borrow it with 'view', which its operations go through");
   for (const ast::Param &p : fn->getParams())
     if (p.Mode != ast::ParamMode::Value)
       CurrentScope->Kinds[p.getName()] =
@@ -280,7 +280,7 @@ std::string Sema::inoutPlaceError(const ast::Expr *place,
     return "'" + placeText(place) + "' is an element of an '" +
            typeName(
                const_cast<ast::Expr *>(se->getArray())->getResolvedType()) +
-           "': it has no handle and cannot be " + use;
+           "': it is no cell of its own and cannot be " + use;
   // A struct's field is in the struct's own bytes: it is a place where the
   // struct is one (a variable, a field of an object or of another struct,
   // an element of a fixed-size array, an `inout` result), not in a

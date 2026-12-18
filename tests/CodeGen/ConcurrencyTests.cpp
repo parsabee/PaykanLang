@@ -718,49 +718,45 @@ TEST(Concurrency, AtomicExchangeAndCompareExchange) {
   EXPECT_EQ(r.ExitCode, 0);
 }
 
-// A first assignment from an atomic place takes its handle: `m = n`
-// shares n's cell, `h = st.served` the field's, `k = fresh(3)` the new cell
-// the call returns, and `let v = n` shares n's cell too -- `let` fixes which
-// cell the name holds, not the number in it, so `v` reads 7 after `n += 1`.
-// Only a declaration typed with the number (`x: int = n`) takes the value.
-// Cells are immortal: no heap check.
-TEST(Concurrency, AFirstAssignmentOfAnAtomicPlaceTakesItsHandle) {
+// A cell is the storage it names: `m = move n` carries that storage over,
+// so `m` goes on from the 5 the cell held and `n` is ended; a `view`
+// reaches a field's cell where it stands; `k = fresh(3)` takes the new cell
+// a call returns; and a declaration typed with the number (`x: int = n`)
+// takes the value, which goes on alone.  Cells are immortal: no heap check.
+TEST(Concurrency, ACellMovesAndItsNumberIsTakenByType) {
   auto r = compileAndRun(R"(import ::io;
     class Stats { served: atomic int; }
     fn fresh(v: int) -> atomic int { return v; }
+    fn bump(c: view atomic int, by: int) { c += by; }
     fn main() -> int {
       n: atomic int = 5;
-      m = n;
+      x: int = n;
+      m = move n;
       m += 1;
       st = Stats(0);
-      h = st.served;
-      h += 2;
+      bump(st.served, 2);
       k = fresh(3);
       k += 1;
-      x: int = n;
       x += 10;
-      let v = n;
-      n += 1;
-      io::println(Str(n) + " " + Str(m) + " " + Str(st.served) + " "
-          + Str(k) + " " + Str(x) + " " + Str(v));
+      io::println(Str(m) + " " + Str(st.served) + " " + Str(k) + " " + Str(x));
       return 0;
     }
   )");
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
-  EXPECT_EQ(r.StdOut, "7 7 2 4 16 7\n");
+  EXPECT_EQ(r.StdOut, "6 2 4 15\n");
   EXPECT_EQ(r.ExitCode, 0);
 }
 
-// A copy of an atomic place is another handle to the same cell: a second
-// variable, an `atomic int` parameter, a handle taken from a field; a value
-// returned into an `atomic` result is a new cell.  An `atomic` field of a
-// frozen object still changes, from two tasks at once and from a parallel
-// body.  Cells and the frozen object are immortal: no heap check.
-TEST(Concurrency, AtomicHandlesShareACell) {
+// A `view` borrows a cell where it stands, so a function writes and reads
+// the caller's own; a value returned into an `atomic` result is a new cell.
+// The handle that copies is the frozen object's, not a cell's: an `atomic`
+// field of one changes from two tasks at once and from a parallel body.
+// Cells and the frozen object are immortal: no heap check.
+TEST(Concurrency, AViewBorrowsACellAndAFrozenObjectsFieldChanges) {
   auto r = compileAndRun(R"(import ::io;
     class Stats { name: Str; served: atomic int; }
-    fn bump(c: atomic int, by: int) { c += by; }
-    fn read(c: atomic int) -> int { return c; }
+    fn bump(c: view atomic int, by: int) { c += by; }
+    fn read(c: view atomic int) -> int { return c; }
     fn fresh(v: int) -> atomic int { return v; }
     async fn hit(st: atomic Stats, n: int) -> int {
       for i in 0..n { st.served += 1; }
@@ -768,12 +764,9 @@ TEST(Concurrency, AtomicHandlesShareACell) {
     }
     fn main() -> int {
       a: atomic int = 1;
-      b = a;
-      b += 10;
       a += 100;
-      io::println(Str(a) + " " + Str(b));
       bump(a, 5);
-      io::println(Str(a) + " " + Str(b) + " " + Str(read(b)));
+      io::println(Str(a) + " " + Str(read(a)));
       k = fresh(3);
       k += 1;
       io::println(Str(k) + " " + Str(a));
@@ -782,8 +775,7 @@ TEST(Concurrency, AtomicHandlesShareACell) {
       let t2 = hit(st, 500);
       let n = await t1 + await t2;
       st.served += 1;
-      h = st.served;
-      h -= 2;
+      bump(st.served, -2);
       io::println(st.name + " " + Str(st.served) + " " + Str(n));
       parallel for i in 0..1000 { if i % 10 == 0 { st.served += 1; } }
       io::println(Str(st.served));
@@ -791,7 +783,7 @@ TEST(Concurrency, AtomicHandlesShareACell) {
     }
   )");
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
-  EXPECT_EQ(r.StdOut, "111 111\n116 116 116\n4 116\ns 999 1000\n1099\n");
+  EXPECT_EQ(r.StdOut, "106 106\n4 106\ns 999 1000\n1099\n");
   EXPECT_EQ(r.ExitCode, 0);
 }
 
@@ -1069,13 +1061,16 @@ TEST(Concurrency, ParallelForWritesABufferOfTheEnclosingFunction) {
 
 // -- Counted cells, atomic arrays and compareExchange's write-back (#368)
 
-TEST(Concurrency, CellsAndFrozenValuesAreFreedByTheirLastHandle) {
+// A cell has one owner, which frees it: the one the `move`s carry over to
+// the field of a class, and the frozen object's and the `mutex` cell's own
+// last handle.
+TEST(Concurrency, CellsAndFrozenValuesAreFreedByTheirOwner) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     class Item { v: int; child: Item?; name: Str; }
     class Count { n: atomic int; }
-    fn bump(c: atomic int) { c += 1; }
-    fn same(c: atomic int) -> atomic int { return c; }
+    fn bump(c: view atomic int) { c += 1; }
+    fn same(c: atomic int) -> atomic int { return move c; }
     async fn read(c: atomic Item) -> int { return c.v; }
     async fn add(l: mutex Item, n: int) -> int {
       for i in 0..n { lock l as a: inout { a.v += 1; } }
@@ -1084,9 +1079,9 @@ TEST(Concurrency, CellsAndFrozenValuesAreFreedByTheirLastHandle) {
     fn main() -> int {
       a: atomic int = 1;
       bump(a);
-      h = same(a);
+      h = same(move a);
       h += 1;
-      let c = Count(a);
+      let c = Count(move h);
       c.n += 1;
       let f: atomic Item = Item(1, Item(2, None, "in"), "out");
       let t = read(f);
@@ -1095,7 +1090,7 @@ TEST(Concurrency, CellsAndFrozenValuesAreFreedByTheirLastHandle) {
       let w = add(l, 100);
       n = await t + await u + await w;
       lock l as v: view { n += v.v; }
-      io::println(Str(a) + " " + Str(n));
+      io::println(Str(c.n) + " " + Str(n));
       return 0;
     }
   )");
@@ -1105,23 +1100,24 @@ TEST(Concurrency, CellsAndFrozenValuesAreFreedByTheirLastHandle) {
   EXPECT_EQ(liveBlocksAfterRun(), 0);
 }
 
-TEST(Concurrency, ACellHeldByManyTasksIsCountedExactly) {
+// A cell reaches every thread inside a frozen object, whose handle copies:
+// three tasks bump the one cell, every increment lands, and the object is
+// freed by its last handle.
+TEST(Concurrency, ACellInAFrozenObjectIsCountedExactly) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
-    async fn work(c: atomic int, n: int) -> int {
-      for i in 0..n {
-        h: atomic int = c;
-        h += 1;
-      }
+    class Count { n: atomic int; }
+    async fn work(c: atomic Count, n: int) -> int {
+      for i in 0..n { c.n += 1; }
       return n;
     }
     fn main() -> int {
-      c: atomic int = 0;
+      let c: atomic Count = Count(0);
       let a = work(c, 2000);
       let b = work(c, 2000);
       let d = work(c, 2000);
       let t = await a + await b + await d;
-      io::println(Str(c) + " " + Str(t));
+      io::println(Str(c.n) + " " + Str(t));
       return 0;
     }
   )");
@@ -1166,7 +1162,7 @@ TEST(Concurrency, AnAtomicArrayWorksFromEveryThread) {
   auto r = compileAndRun(R"(import ::io;
     class Hits { a: atomic int[3]; }
     impl Hits { fn __init__() { self.a = [0; 3]; } }
-    fn total(a: atomic int[3]) -> int { return a[0] + a[1] + a[2]; }
+    fn total(a: view atomic int[3]) -> int { return a[0] + a[1] + a[2]; }
     fn main() -> int {
       a: atomic int[3] = [1, 2, 3];
       parallel for i in 0..3000 { a[i % 3] += 1; }
@@ -1268,29 +1264,30 @@ TEST(Concurrency, AnOperationHoldsItsCellWhileLaterOperandsRun) {
   EXPECT_EQ(liveBlocksAfterRun(), 0);
 }
 
-TEST(Concurrency, AHandleIsCopyableAndMoves) {
+// A cell moves, and a tuple holding one moves with it; a lambda borrows a
+// cell by `view`, as a function does.
+TEST(Concurrency, ACellMovesAndSoDoesATupleHoldingOne) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     fn fresh(v: int) -> atomic int { return v; }
     fn take(t: (atomic int, int)) -> int { return t.1; }
+    fn bump(c: view atomic int) { c += 1; }
     fn main() -> int {
       t = (fresh(1), 2);
-      let k = take(t);
-      h = t.0;
-      h += 1;
-      c = t.clone();
+      let k = take(move t);
       a: atomic int = 1;
       b: atomic int = move a;
       b += 1;
-      f = fn(x: atomic int) { x += 1; };
+      f = fn(x: view atomic int) { x += 1; };
       n: atomic int = 1;
       f(n);
-      io::println(Str(k) + " " + Str(h) + " " + Str(b) + " " + Str(n));
+      bump(n);
+      io::println(Str(k) + " " + Str(b) + " " + Str(n));
       return 0;
     }
   )");
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
-  EXPECT_EQ(r.StdOut, "2 2 2 2\n");
+  EXPECT_EQ(r.StdOut, "2 2 3\n");
   EXPECT_EQ(liveBlocksAfterRun(), 0);
 }
 
@@ -1300,7 +1297,7 @@ TEST(Concurrency, APlainArrayFlowsIntoAnAtomicSlotAsANewCell) {
     class C { a: atomic int[2]; }
     class P { a: atomic int[2]; }
     impl P { fn __init__(x: int[2]) { self.a = x; } }
-    fn take(a: atomic int[3]) -> int { return a[0]; }
+    fn take(a: view atomic int[3]) -> int { return a[0]; }
     fn mk() -> atomic int[3] { io::println("made"); return [7, 8, 9]; }
     fn main() -> int {
       c = C([1, 2]);
@@ -1383,15 +1380,19 @@ TEST(Concurrency, CompareExchangeHoldsWhatExpectedIsIn) {
   EXPECT_EQ(liveBlocksAfterRun(), 0);
 }
 
-TEST(Concurrency, AHandleInAHeldReadIsRetainedOnce) {
+// A cell borrowed from an object the same call also views, and a cell
+// taken out of a field, each leave the heap clean.  (The cell is no longer
+// a handle, so taking it `view` while the object goes `inout` is the
+// borrow checker's conflict, not a copy: ACellAndItsObjectConflict.)
+TEST(Concurrency, ACellReadFromAViewedObjectLeaksNothing) {
   LeakGuard g;
   auto r = compileAndRun(R"(class C { n: atomic int; }
-    fn f(c: atomic int, o: inout C) -> int { return 1; }
+    fn f(c: view atomic int, o: view C) -> int { return 1; }
     fn main() -> int {
       o: C = C(1);
       f(o.n, o);
       p = C(1);
-      h: atomic int = (move p).n;
+      h: atomic int = move p.n;
       return 0;
     }
   )");

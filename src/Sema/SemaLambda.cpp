@@ -151,6 +151,16 @@ bool Sema::captureVariable(const std::string &name, ast::Type *ty, Scope *owner,
         return false;
       }
     }
+    // A cell does not copy, so it is never captured: it is reached where it
+    // stands, through a `view` parameter.  Before the move-only check below,
+    // which would name it only as a value that moves.
+    if (ast::isa<ast::AtomicType>(ty) && kind != VarKind::Captured) {
+      error(loc, "cannot capture '" + name + "' (an '" + typeName(ty) +
+                     "' cell): a function captures by copy; take it as a "
+                     "'view " +
+                     typeName(ty) + "' parameter instead");
+      return false;
+    }
     // A capture is a copy (the copy rule, #369): a move-only value is
     // captured through a `weak` local of it, or from a `shared` form.
     if (kind != VarKind::Weak && kind != VarKind::CapturedWeak &&
@@ -174,12 +184,6 @@ bool Sema::captureVariable(const std::string &name, ast::Type *ty, Scope *owner,
                          "' (and then, to keep no owner, capture a 'weak' "
                          "local of it)"
                    : std::string()));
-      return false;
-    }
-    // An `atomic` cell's handle is not captured yet.
-    if (ast::isa<ast::AtomicType>(ty) && kind != VarKind::Captured) {
-      error(loc, "cannot capture '" + name + "' (an '" + typeName(ty) +
-                     "' cell) yet: pass it to the function as an argument");
       return false;
     }
     // A capture is a use of the variable where the lambda is written, so

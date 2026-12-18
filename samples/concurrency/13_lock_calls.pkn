@@ -4,7 +4,8 @@
 // takes a lock or awaits a task, is called before or after the block.  A
 // `__deinit__` is held to the same rule, since it runs where its object is
 // let go of: the Session below is moved into the `tally` block and
-// destroyed at its end, where it counts itself closed in an `atomic` cell.
+// destroyed at its end, where it counts itself closed in the `atomic` cell
+// of a counter it shares with main (a cell itself is no handle: it moves).
 // expect-stdout: total 43, closed 1, log 2
 
 import ::io;
@@ -19,13 +20,17 @@ final class Scale {
   view fn apply(n: int) -> int { return n * self.by; }
 }
 
+class Counter {
+  n: atomic int;
+}
+
 class Session {
-  closed: atomic int;
+  counter: shared Counter;
   id: int;
 }
 
 impl Session {
-  fn __deinit__() { self.closed += 1; }   // no lock: it may run in a block
+  fn __deinit__() { self.counter.n += 1; }   // no lock: it may run in a block
 }
 
 async fn fetch(n: int) -> int { return n + 1; }
@@ -40,7 +45,7 @@ fn weight(s: view Session) -> int {
 }
 
 async fn main() -> int {
-  closed: atomic int = 0;
+  let closed: shared Counter = Counter(0);
   let tally: mutex Tally = Tally(0, 0);
   let scale = Scale(1);
   let s = Session(closed, 4);
@@ -55,7 +60,7 @@ async fn main() -> int {
   note(tally);                        // and after it
 
   lock tally as t: view {
-    io::println("total " + Str(t.total) + ", closed " + Str(closed) + ", log "
+    io::println("total " + Str(t.total) + ", closed " + Str(closed.n) + ", log "
         + Str(t.log));
   }
   return 0;

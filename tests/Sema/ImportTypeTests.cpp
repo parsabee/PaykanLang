@@ -1637,10 +1637,10 @@ async fn main() -> int {
 // a function that takes a cell or a class that holds one.
 
 static const char *const kCellsModule = R"(// A module of cells.
-fn bump(c: atomic int) { c += 1; }
+fn bump(c: view atomic int) { c += 1; }
 fn fresh(v: int) -> atomic int { return v; }
-fn total(a: atomic int[3]) -> int { return a[0] + a[1] + a[2]; }
-fn pass() -> (atomic int) -> atomic int { return fn(c: atomic int) -> atomic int { return c; }; }
+fn total(a: view atomic int[3]) -> int { return a[0] + a[1] + a[2]; }
+fn pass() -> (atomic int) -> atomic int { return fn(c: atomic int) -> atomic int { return move c; }; }
 async fn later(v: int) -> atomic f32 { return f32(v); }
 class Session { closed: atomic int; id: int; }
 impl Session { fn __deinit__() { self.closed += 1; } }
@@ -1651,8 +1651,8 @@ fn empty() -> Opt<atomic char> { return Opt<atomic char>(None); }
 fn kept() -> Kept<atomic int> { return Kept<atomic int>(fresh(1)); }
 )";
 
-// A handle goes to another module's function and comes back from one, an
-// imported class holds cells, the importer's subclass adds one, and a
+// A cell is borrowed by another module's function and comes back from one,
+// an imported class holds cells, the importer's subclass adds one, and a
 // template of the module is instantiated with a cell by either side.
 TEST(Module, AtomicTypesCrossAnImport) {
   auto tmp = (paykan::test::tempDir() / "pkn_ms_atomic").string();
@@ -1665,15 +1665,15 @@ async fn main() -> int {
   x::bump(n);
   k = x::fresh(3);
   k += 1;
-  { let s = x::Session(n, 4); s.closed += 1; }
-  { let d = Timed(n, 5, k); d.ticks += 1; d.closed += 1; }
+  { let s = x::Session(0, 4); s.closed += 1; }
+  { let d = Timed(0, 5, 6); d.ticks += 1; d.closed += 1; }
   hits: atomic int[3] = [0; 3];
   hits[1] += x::total(hits);
   let t = x::Tally([u8(0); 3], False);
   t.hits[2] += 1;
   t.done = True;
   f = x::pass();
-  g = f(n);
+  g = f(move k);
   g += 1;
   l = x::later(2);
   w = await l;
@@ -1711,7 +1711,7 @@ fn main() -> int {
   let t: Str = x::later(1);
   let h: Str = x::Tally([u8(0); 3], False).hits;
   let o: Str = x::empty().v;
-  let c = x::Session(n, 1);
+  let c = x::Session(0, 1);
   c.id += 1;
   return 0;
 }

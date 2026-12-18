@@ -5,7 +5,7 @@ which runs on a pool of worker threads while the caller goes on, and `parallel f
 iterations of a loop on that pool. What keeps this safe is that every reference says how its
 object is held and whether it is written: by one owner, which writes through it (the bare
 type, the default), by aliases on one thread (`shared`, `shared mutable`), or by handles that any
-thread may use (`atomic`, `mutex` and `atomic`). A reference reaches another
+thread may use (`mutex` and `atomic`). A reference reaches another
 thread only by `move` or as a handle, and the compiler checks every crossing, so two threads
 never count or change one object at once. This chapter shows the qualifiers, `move`, tasks,
 `parallel for` and the cells that threads share, then gives the precise rules. The model is
@@ -861,10 +861,10 @@ A task runs on another thread, so what it takes must be safe to use there. The *
 check** runs at an async call's arguments and at the declaration of an `async fn`'s result.
 What passes it is `Sendable`, a built-in trait a template bounds its type parameter by
 ([Sendable](06-traits.md#sendable)).
-A number, a `bool`, a `char`, a `Str`, a handle ([below](#mutex-cells-and-lock-blocks))
-and a unique object (a `T`) whose fields all cross (own and inherited, through
-structs, tuples, arrays, optionals and enum payloads) cross; a unique object crosses by
-`move` or as a temporary, so the caller's variable ends. A `shared` or `weak` reference
+A number, a `bool`, a `char`, a `Str`, an `atomic` cell, a `mutex` or `atomic` handle
+([below](#mutex-cells-and-lock-blocks)) and a unique object (a `T`) whose fields all cross
+(own and inherited, through structs, tuples, arrays, optionals and enum payloads) cross; a
+unique object and a cell cross by `move` or as a temporary, so the caller's variable ends. A `shared` or `weak` reference
 does not cross, since its object is aliased on its own thread (a `weak` one names a `shared`
 object, [Weak references](16-memory.md#weak-references): `field 'back' is 'weak': ...`),
 and neither does a function value or an `Obj`. The error names the part that cannot cross:
@@ -1413,11 +1413,19 @@ integer wraps like `+`, a float adds by a compare-and-swap loop); `x.exchange(v)
 only if the cell holds `expected`, bit for bit, and returns whether it did; when it did not,
 it writes the value it found into `expected`, which is therefore a variable of the cell's
 type (a loop retries with what it just read). A variable, a parameter, a
-result or a class field can be `atomic`. A copy of an atomic place (`m = n`, `let m = n`, an
-argument, a result, a field assigned in `__init__`) is another **handle** to the same cell,
-`let` or not -- `let` fixes which cell the name holds, and a read-only name for a counter
-other threads bump is what it spells. A plain value flowing into an `atomic` slot makes a new
-cell, and a snapshot of one is taken by naming the number's type (`let v: int = n`):
+result or a class field can be `atomic`.
+
+A cell **is** the storage it names, so it is never copied: a second cell holding the value
+of the first is no counter at all. It is [move-only](16-memory.md#ownership-transfers),
+and the three ways to another name are the three a move-only value has. A **`view`**
+parameter (`c: view atomic int`) borrows the cell where it stands, and every operation of
+the cell works through it, since those operations are its writes -- that is how a function
+bumps the caller's counter. **`move`** carries the cell itself over (`m = move n`, an
+argument, a `return`), and ends the name it came from. And a **plain value** flowing into
+an `atomic` slot makes a new cell, so a call's result (`fresh(3)`) is a cell of its own,
+owned already. A snapshot of the number is taken by naming its type
+(`let v: int = n`), and goes on alone. A cell reaches another thread inside a frozen
+object ([below](#atomic-objects)), whose reference is the handle that copies:
 
 ```pkn
 import ::io;
@@ -1428,7 +1436,7 @@ class Stats {
   done: atomic bool;
 }
 
-fn bump(c: atomic int, by: int) { c += by; }   // a handle parameter: the caller's cell
+fn bump(c: view atomic int, by: int) { c += by; }  // a borrow: the caller's own cell
 
 fn fresh(v: int) -> atomic int { return v; }   // a value: a new cell
 
@@ -1445,18 +1453,17 @@ fn main() -> int {
   expected = 5;
   let swapped = n.compareExchange(expected, 9);  // True: 5 -> 9
   let missed = n.compareExchange(expected, 1);   // False: it holds 9, now in 'expected'
-  m = n;                                       // another handle to n's cell
+  bump(n, 10);                                 // the function writes this cell
+  let v: int = n;                              // the number, which goes on alone
+  m = move n;                                  // the cell itself, and 'n' ends
   m += 1;
-  let b: atomic int = n;                       // a read-only name for that cell
-  bump(n, 10);
   k = fresh(3);                                // its own cell
   k += 1;
-  io::println("n " + Str(n) + " " + Str(swapped) + " " + Str(missed) + ", m " + Str(m) + ", b " + Str(b) + ", k " + Str(k));
+  io::println("m " + Str(m) + " " + Str(swapped) + " " + Str(missed) + ", v " + Str(v) + ", k " + Str(k));
 
   let st = Stats("s", 0, False);               // fields: the object holds cells
   st.served += 2;
-  h = st.served;                               // a handle to the field's cell
-  h += 1;
+  bump(st.served, 1);                          // the field's cell, borrowed
   st.done = True;                              // = is an atomic store
   io::println(st.name + " served " + Str(st.served) + ", done " + Str(st.done));
   return 0;
@@ -1467,7 +1474,7 @@ Output:
 
 ```
 i8 -126, f32 1.75, char b (was a)
-n 20 True False, m 20, b 20, k 4
+m 20 True False, v 19, k 4
 s served 3, done True
 ```
 
@@ -1475,11 +1482,10 @@ A `let` atomic is never assigned to and never changes through its name: `=`, `+=
 on it are `'n' is declared with 'let' and cannot be reassigned`, and `exchange` or
 `compareExchange` `'n' is declared with 'let' and cannot be changed by 'exchange'`, so a
 cell that changes is declared without `let`. An atomic matters only when threads change
-it, so a `let` cell of its own is a warning, `'n' is a 'let' atomic: nothing changes it
-through its name, and an atomic matters only when threads change it; declare it without
-'let', or as its value ('let n: int')`. A `let` whose initializer names another cell
-(`let b: atomic int = n` above) is a second handle to that one, changed through the other
-name, and is how a read-only name for a counter is spelled, so it does not warn. A cell
+it, and no other thread reaches a `let` cell -- a `parallel for` body is refused the write
+and a task takes no borrow -- so one is a warning, `'n' is a 'let' atomic: nothing changes
+it through its name, and an atomic matters only when threads change it; declare it without
+'let', or as its value ('let n: int')`. A cell
 field of a `let` object is the object's own, and changes
 (`st.served += 2` above). An operation
 that would read the cell and write it separately is an error: a read of the place on the
@@ -1519,14 +1525,15 @@ field 'c' in struct 'P' has type 'atomic int': a struct cannot hold an 'atomic' 
 `a[i] = v` an atomic store, `a[i] += v` and `-=` one atomic add or subtract of a number's
 element, and
 `a[i].exchange(v)` and `a[i].compareExchange(expected, desired)` work as on a single cell.
-`a.len()` is its length. A copy of the place (`m = a`, `let m = a`, an argument) is another
-handle to the whole array; an element has no handle of its own, and the array's value is read
-by element, so asking for it whole (`let v: bool[64] = seen`) is an error.
+`a.len()` is its length. The whole array is the cell, so it moves like one and is borrowed
+like one (`c: view atomic int[3]`); an element is no cell of its own, and the array's value
+is read by element, so asking for it whole (`let v: bool[64] = seen`) is an error -- which
+is why an array has no snapshot to offer in place of a copy.
 
 ```pkn
 import ::io;
 
-fn total(a: atomic int[3]) -> int { return a[0] + a[1] + a[2]; }
+fn total(a: view atomic int[3]) -> int { return a[0] + a[1] + a[2]; }
 
 fn main() -> int {
   hits: atomic int[3] = [0; 3];
@@ -1549,8 +1556,8 @@ An array is read and written by element, and an element is never lent:
 ```
 'seen' is an 'atomic bool[64]': it is read by element
 'seen' is an 'atomic bool[64]': it is written by element
-'seen[3]' is an element of an 'atomic bool[64]': it has no handle and cannot be passed to 'inout' parameter 'b'
-'seen[3]' is an element of an 'atomic bool[64]': it has no handle to share
+'seen[3]' is an element of an 'atomic bool[64]': it is no cell of its own and cannot be passed to 'inout' parameter 'b'
+'seen[3]' is an element of an 'atomic bool[64]': it is no cell of its own
 ```
 
 An index outside the array stops the program.
@@ -1856,9 +1863,10 @@ Error:
 ## `Copyable`
 
 `Copyable` is a built-in trait of the types a program may copy freely: numbers, `bool`,
-`char`, `shared` references, handles, function values, and enums, tuples, structs, fixed
-arrays and optionals whose parts are Copyable (a struct's `shared` field counts). A unique
-reference, a `Str`, a container and a task are move-only. It is structural, so `impl Copyable
+`char`, `shared` references, `mutex` and `atomic` handles, function values, and enums,
+tuples, structs, fixed arrays and optionals whose parts are Copyable (a struct's `shared`
+field counts). A unique reference, a `Str`, a container, an `atomic` cell and a task are
+move-only. It is structural, so `impl Copyable
 for X` is an error, and it bounds a type parameter that copies its value:
 
 ```pkn
@@ -1976,20 +1984,21 @@ that the finished feature needs; what `parallel for` costs, and why, is in
   `move x.f` moves a unique field out and ends `x`; `move` of a temporary does nothing.
 - An `async fn` call starts a task and returns its handle; `await` waits for the result.
   `main` may be `async fn main() -> int`.
-- The send check: a number, a `Str`, a handle and a unique object (`T`) whose
-  parts all cross go to a task (by `move` or as a temporary); a `shared` or `weak` reference,
-  a function value and an `Obj` do not.
+- The send check: a number, a `Str`, a cell, a handle and a unique object (`T`) whose
+  parts all cross go to a task (a cell and a unique object by `move` or as a temporary); a
+  `shared` or `weak` reference, a function value and an `Obj` do not.
 - `parallel for` runs a loop's iterations on the pool: the body reads values, arrays of
-  values and handles of the enclosing function, changes its variables only by `+=`, `-=` and
+  values, cells and handles of the enclosing function, changes its variables only by `+=`, `-=` and
   `*=` reductions and writes an `inout` array at the loop's index only. A light body under
   4096 iterations runs inline.
 - `mutex T`: contents reached in `lock c as v: inout { }` or `: view { }`, with no
   `await`, nested `lock`, `parallel for`, `return`, `break`, `continue`, `raise` or a `try`
   that may pass an error up inside.
-- `atomic T`: a read is a load, `=` a store, `+=` and `-=` atomic; `exchange(v)` and
-  `compareExchange(expected, desired) -> bool`. A copy of an atomic place is another handle,
-  `let` or not; a value makes a new cell, and `let v: int = n` a snapshot. A cell takes no
-  `mutable`, and a `let` cell of its own is a warning: nothing changes it through its name.
+- `atomic T`: a read is a load, `=` a store, `+=` and `-=` atomic over a number; `exchange(v)`
+  and `compareExchange(expected, desired) -> bool`. A cell is the storage it names, so it is
+  move-only: it is borrowed by `view`, carried by `move`, made new from a value, and read
+  whole by naming the number's type (`let v: int = n`). A cell takes no `mutable`, and a
+  `let` cell is a warning: nothing changes it through its name.
 - `atomic T` over a reference: counted atomically with everything it holds after the send
   check; its ordinary fields read and never written, its `atomic` fields written by their
   own atomic operations and nothing else of it;
@@ -2001,8 +2010,8 @@ that the finished feature needs; what `parallel for` costs, and why, is in
   two qualifiers on one type (`atomic mutable T` among them) and any `const` are syntax
   errors.
 - `Copyable` is a built-in, structural trait: numbers, `bool`, `char`, `shared` references,
-  handles and values of such parts. `T is Copyable` bounds a template; `impl Copyable for X`
-  is an error. A move-only value read from a place flows into an owning slot by `move`, a
+  `mutex` and `atomic` handles, and values of such parts; an `atomic` cell is move-only.
+  `T is Copyable` bounds a template; `impl Copyable for X` is an error. A move-only value read from a place flows into an owning slot by `move`, a
   `clone()` or a borrow only ([Ownership transfers](16-memory.md#ownership-transfers)).
 
 ---
@@ -2014,7 +2023,7 @@ that the finished feature needs; what `parallel for` costs, and why, is in
 | nothing (`T`, unique) | an object | one owner | by the owner | by `move`, or as a temporary | a new object, or `move` of a `T` |
 | `shared T` | an object | aliases on one thread | never | never | a unique reference, moved or new |
 | `shared mutable T` | an object | aliases on one thread | by every alias | never | a unique reference, moved or new |
-| `atomic T` | a cell of a number, `bool` or `char` | handles on any thread | by its atomic operations | as a handle | a value (a new cell); another handle (the same cell) |
+| `atomic T` | a cell of a number, `bool` or `char` | its owner, and `view` borrows | by its atomic operations, through a `view` included | by `move`, or as a temporary | a value (a new cell), or `move` of a cell |
 | `mutex T` | a cell of an object behind a mutex | handles on any thread | in `lock ... as v: inout` blocks | as a handle | `move` of a `T`, or a new object, after the send check |
 | `atomic T` | an object counted atomically | handles on any thread | by the `atomic` fields' operations, and no other way | as a handle | a unique reference, moved or new, after the send check |
 
@@ -2145,12 +2154,12 @@ one.
 - `async fn main() -> int` is allowed in the program's own file, not in a module others import
   (`'async fn main' is a program's entry point: a module that others import cannot declare
   one`). In this version `await` is allowed in an ordinary function too, and blocks the thread.
-- The send check at an async call's arguments: a number, a `bool`, a `char`, a `Str`, a
-  handle (a cell, `mutex`, `atomic`) and a unique object, a `T`,
+- The send check at an async call's arguments: a number, a `bool`, a `char`, a `Str`, an
+  `atomic` cell, a `mutex` or `atomic` handle and a unique object, a `T`,
   whose fields, own and inherited and through structs, tuples, arrays, optionals and enum
-  payloads, all cross. A unique object crosses by `move` or as a temporary; copying one into
-  a task is an error (`cannot copy 'a' (a unique 'Node') into a task: write 'move a' to
-  transfer it`). A `shared` or `weak` part, a function value and an `Obj` do not cross, and
+  payloads, all cross. A unique object and a cell cross by `move` or as a temporary; copying
+  one into a task is an error (`cannot copy 'a' (a unique 'Node') into a task: write 'move a'
+  to transfer it`). A `shared` or `weak` part, a function value and an `Obj` do not cross, and
   the error names the field (`cannot send 'j' (a 'Job'): field 'cache' is 'shared Cache'`; a
   deeper one by its path, `field 'job.cache'`).
 
@@ -2229,10 +2238,12 @@ one.
   `x.compareExchange(expected, desired)
   -> bool` stores `desired` if the cell holds `expected`. A read of the place on the right of
   an assignment to it, and every other compound operator, is an error, since it would read
-  and write separately (`x = x + 1` is `x += 1`, the parser's rewriting). A copy of an atomic
-  place (a declaration, `let` or not, an argument, a result, `self.f = p` in `__init__`) is
-  another handle to the cell; any other value flowing into an `atomic` slot makes a new cell,
-  and naming the number's type (`let v: int = n`) takes a snapshot instead. A struct
+  and write separately (`x = x + 1` is `x += 1`, the parser's rewriting). A cell is the
+  storage it names, so it is move-only: a copy of an atomic place (a declaration, `let` or
+  not, an argument, a result, `self.f = p` in `__init__`) is an error, and the three ways on
+  are the three a move-only value has -- a `view` parameter borrows the cell where it stands,
+  `move` carries it over, and any other value flowing into an `atomic` slot makes a new cell.
+  Naming the number's type (`let v: int = n`) takes a snapshot instead. A struct
   cannot hold an `atomic` field in this version; a class can.
 - **`atomic T`, the object.** Over a reference, `atomic` says the reference crosses
   threads and its count is atomic. A unique object flowing into an `atomic` slot is
@@ -2270,7 +2281,7 @@ one.
   and an `atomic` or `mutex` parameter or result of a function type are errors
   (`'atomic' cannot qualify an element yet`); a struct's field holds a frozen object
   or a cell.
-- A struct cannot hold an `atomic` field, and an optional `atomic` handle cannot be matched or
+- A struct cannot hold an `atomic` field, and an optional `atomic` cell cannot be matched or
   cloned.
 - A task is held by a variable: not in a tuple or an array, and not as a type argument.
 - `mutex` holds an object, not a value: wrap a value in a class.

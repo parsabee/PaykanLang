@@ -794,22 +794,24 @@ fn main() -> int {
   g.expectNoLeaks("AGenericMethodTakesACapturingLambda");
 }
 
-// An `atomic` parameter of a generic method, `static fn` or function takes
-// a place's handle whether the call's type arguments are written or
-// inferred: the callee's change is the caller's.
-TEST(Generics, AnInferredGenericCallTakesAnAtomicPlacesHandle) {
+// A `view atomic` parameter of a generic method, `static fn` or function
+// borrows a place's cell whether the call's type arguments are written or
+// inferred: the callee's change is the caller's.  A by-value one takes the
+// cell itself, moved in, and is typed once.
+TEST(Generics, AnInferredGenericCallBorrowsAnAtomicPlace) {
   LeakGuard g;
   auto r = compileAndRun(R"pkn(import ::io;
 class K { n: int; }
 impl K {
-  view fn bump<U is Showable>(c: atomic int, by: view U) -> Str { c += 10; return by.toString(); }
-  static fn sbump<U is Showable>(c: atomic int, by: view U) -> Str { c += 100; return by.toString(); }
+  view fn bump<U is Showable>(c: view atomic int, by: view U) -> Str { c += 10; return by.toString(); }
+  static fn sbump<U is Showable>(c: view atomic int, by: view U) -> Str { c += 100; return by.toString(); }
 }
 struct S { n: int; }
 impl S {
-  view fn bump<U is Showable>(c: atomic int, by: view U) -> Str { c += 10000; return by.toString(); }
+  view fn bump<U is Showable>(c: view atomic int, by: view U) -> Str { c += 10000; return by.toString(); }
 }
-fn fbump<U is Showable>(c: atomic int, by: view U) -> Str { c += 1000; return by.toString(); }
+fn fbump<U is Showable>(c: view atomic int, by: view U) -> Str { c += 1000; return by.toString(); }
+fn ftake<U is Showable>(c: atomic int, by: view U) -> Str { c += 1; return by.toString(); }
 // A struct's own generic `clone` is the one its call names.
 impl S { view fn clone<U>() -> int { return 7; } }
 fn main() -> int {
@@ -827,55 +829,57 @@ fn main() -> int {
   io::println(Str(n) + " " + Str(s.clone<int>()));
   // One that is moved in is typed once.
   m: atomic int = 1;
-  io::println(fbump(move m, "moved") + k.bump(move n, "!"));
+  io::println(ftake(move m, "moved") + ftake(move n, "!"));
   return 0;
 }
 )pkn");
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
   EXPECT_EQ(r.StdOut, "22225 7\nmoved!\n");
-  g.expectNoLeaks("AnInferredGenericCallTakesAnAtomicPlacesHandle");
+  g.expectNoLeaks("AnInferredGenericCallBorrowsAnAtomicPlace");
 }
 
 // So does a cell of an array, which is never read whole: typed before the
-// instance is known, it is its handle, which an `atomic` parameter takes,
-// of a generic function (and through a second generic call), method and
-// `static fn`, of a constructor (a default one's field, an `__init__`'s
-// parameter, a struct's, a superclass's field), with the type parameter
-// coming through an optional or a tuple, and of a method of an instance
-// whose type argument is the cell.  Each was `'a' is an 'atomic int[2]': it
-// is read by element`.
-TEST(Generics, AnInferredGenericCallTakesACellOfAnArraysHandle) {
+// instance is known, a `view atomic` parameter borrows it, of a generic
+// function (and through a second generic call), method and `static fn`,
+// with the type parameter coming through an optional or a tuple, and of a
+// method of an instance whose type argument is the cell.  A constructor
+// owns the cell it is given instead -- a default one's field, an
+// `__init__`'s parameter, a struct's, a superclass's field -- from a value
+// or moved in.  Each was `'a' is an 'atomic int[2]': it is read by
+// element`.
+TEST(Generics, AnInferredGenericCallBorrowsACellOfAnArray) {
   LeakGuard g;
   auto r = compileAndRun(R"pkn(import ::io;
 class K { n: int; }
 impl K {
-  view fn bump<U is Showable>(c: atomic int[2], by: view U) -> Str { c[0] += 1; return by.toString(); }
-  static fn sbump<U is Showable>(c: atomic int[2], by: view U) -> Str { c[0] += 1; return by.toString(); }
+  view fn bump<U is Showable>(c: view atomic int[2], by: view U) -> Str { c[0] += 1; return by.toString(); }
+  static fn sbump<U is Showable>(c: view atomic int[2], by: view U) -> Str { c[0] += 1; return by.toString(); }
 }
 struct S { n: int; }
 impl S {
-  view fn bump<U is Showable>(c: atomic int[2], by: view U) -> Str { c[0] += 1; return by.toString(); }
+  view fn bump<U is Showable>(c: view atomic int[2], by: view U) -> Str { c[0] += 1; return by.toString(); }
 }
-fn fbump<U is Showable>(c: atomic int[2], by: view U) -> Str { c[0] += 1; return by.toString(); }
-// Through a second generic call, which gives its handle on.
-fn twice<U is Showable>(c: atomic int[2], by: view U) -> Str { c[1] += 1; return fbump(c, by); }
+fn fbump<U is Showable>(c: view atomic int[2], by: view U) -> Str { c[0] += 1; return by.toString(); }
+fn ftake<U is Showable>(c: atomic int[2], by: view U) -> Str { c[0] += 1; return by.toString(); }
+// Through a second generic call, which borrows it on.
+fn twice<U is Showable>(c: view atomic int[2], by: view U) -> Str { c[1] += 1; return fbump(c, by); }
 // The type parameter from an optional and from a tuple.
-fn fromOpt<U>(o: U?, c: atomic int[2]) -> int { c[0] += 1; return 1; }
-fn fromPair<U>(p: (U, int), c: atomic int[2]) -> int { c[0] += 1; return p.1; }
-fn mark<U is Showable>(tag: view U, c: atomic bool[3]) -> Str { c[1] = True; return tag.toString(); }
+fn fromOpt<U>(o: U?, c: view atomic int[2]) -> int { c[0] += 1; return 1; }
+fn fromPair<U>(p: (U, int), c: view atomic int[2]) -> int { c[0] += 1; return p.1; }
+fn mark<U is Showable>(tag: view U, c: view atomic bool[3]) -> Str { c[1] = True; return tag.toString(); }
 // Constructors: a default one's field, an `__init__`'s parameter, a
 // struct's, a superclass's field.
 class Held<T> { v: T; c: atomic int[2]; }
 class Took<T> { v: T; }
-impl Took<T> { fn __init__(v: T, c: atomic int[2]) { self.v = move v; c[0] += 1; } }
+impl Took<T> { fn __init__(v: T, c: view atomic int[2]) { self.v = move v; c[0] += 1; } }
 struct Snap<T> { v: T; }
-impl Snap<T> { fn __init__(v: T, c: atomic int[2]) { self.v = move v; c[0] += 1; } }
+impl Snap<T> { fn __init__(v: T, c: view atomic int[2]) { self.v = move v; c[0] += 1; } }
 class Base { c: atomic int[2]; }
 class Kid<T> extn Base { v: T; }
 // An instance whose type argument is the cell: its `T` parameter is one.
 class Box<T> { v: T; }
 impl Box<T> {
-  view fn put<U is Showable>(x: T, by: view U) -> Str { x[0] += 1; return by.toString(); }
+  view fn put<U is Showable>(x: view T, by: view U) -> Str { x[0] += 1; return by.toString(); }
 }
 class Pocket { cells: atomic int[2]; }
 class Coat { pocket: Pocket; }
@@ -886,26 +890,26 @@ fn main() -> int {
   io::println(k.bump(a, "k") + K::sbump(a, "K") + s.bump(a, "s") + fbump(a, "f") + twice(a, "t"));
   let o: int? = 3;
   io::println(Str(fromOpt(o, a) + fromPair(("p", 2), a)));
-  let held = Held(1, a);
+  let held = Held(1, [0; 2]);
   held.c[0] += 1;
   let took = Took("x", a);
   let snap = Snap(2.5, a);
-  let kid = Kid(a, 'k');
+  let kid = Kid([0; 2], 'k');
   kid.c[0] += 1;
-  let box = Box<atomic int[2]>(a);
-  let coat = Coat(Pocket(a));
+  let box = Box<atomic int[2]>([0; 2]);
+  let coat = Coat(Pocket([0; 2]));
   io::println(took.v + Str(snap.v) + Str(kid.v) + Str(held.v) + box.put(a, "b") + fbump(coat.pocket.cells, "c"));
-  // Another handle's, moved in.
-  m = a;
-  io::println(fbump(move m, "moved") + " " + Str(a[0]) + " " + Str(a[1]));
+  // A cell of its own, moved in.
+  mv: atomic int[2] = [0; 2];
+  io::println(ftake(move mv, "moved") + " " + Str(a[0]) + " " + Str(a[1]));
   flags: atomic bool[3] = [False; 3];
   io::println(mark("z", flags) + " " + Str(flags[1]));
   return 0;
 }
 )pkn");
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
-  EXPECT_EQ(r.StdOut, "kKsft\n3\nx2.5k1bc\nmoved 14 1\nz True\n");
-  g.expectNoLeaks("AnInferredGenericCallTakesACellOfAnArraysHandle");
+  EXPECT_EQ(r.StdOut, "kKsft\n3\nx2.5k1bc\nmoved 10 1\nz True\n");
+  g.expectNoLeaks("AnInferredGenericCallBorrowsACellOfAnArray");
 }
 
 // A parameter `atomic T[2]` given a cell of an array takes T from the
@@ -920,23 +924,24 @@ fn main() -> int {
 TEST(Generics, AnInferredCallTakesTheElementTypeOfACellOfAnArray) {
   LeakGuard g;
   auto r = compileAndRun(R"pkn(import ::io;
-fn first<T>(c: atomic T[2]) -> T { return c[0]; }
-fn wrap<T>(c: atomic T[2]) -> atomic T[2] { return c; }
-fn fill<T>(c: atomic T[2], v: T) -> T { c[1] = v; return c[0]; }
+fn first<T>(c: view atomic T[2]) -> T { return c[0]; }
+fn wrap<T>(c: atomic T[2]) -> atomic T[2] { return move c; }
+fn fill<T>(c: view atomic T[2], v: T) -> T { c[1] = v; return c[0]; }
 class K { n: int; }
 impl K {
-  view fn at<T>(c: atomic T[3], i: int) -> T { return c[i]; }
-  static fn last<T>(c: atomic T[2]) -> T { return c[1]; }
+  view fn at<T>(c: view atomic T[3], i: int) -> T { return c[i]; }
+  static fn last<T>(c: view atomic T[2]) -> T { return c[1]; }
 }
 class Ring<T> { slots: atomic T[2]; }
 impl Ring<T> { view fn at(i: int) -> T { return self.slots[i]; } }
 struct Snap<T> { v: T; }
-impl Snap<T> { fn __init__(c: atomic T[2]) { self.v = c[1]; } }
+impl Snap<T> { fn __init__(c: view atomic T[2]) { self.v = c[1]; } }
 fn main() -> int {
-  a: atomic int[2] = [7, 8];
-  w = wrap(a);
+  a: atomic int[2] = [8, 9];
+  wr: atomic int[2] = [7, 8];
+  w = wrap(move wr);
   w[0] += 1;
-  let r = Ring(a);
+  let r = Ring(move w);
   r.slots[1] += 1;
   flags: atomic bool[3] = [False, True, False];
   io::println(Str(first(a)) + " " + Str(K::last(a)) + " " + Str(r.at(1)) + " " + Str(K(1).at(flags, 1)) + " " + Str(Snap(a).v));
@@ -969,7 +974,7 @@ class H { vals: int[2]; }
 fn peek(h: view H) -> int { return h.vals[0]; }
 fn takeArr(h: H) -> int[2] { return h.vals; }
 fn firstM<T>(c: atomic T[2]) -> Maybe<T> { return Maybe::Just(c[0]); }
-fn peekC(c: atomic int[2]) -> int { return c[0]; }
+fn peekC(c: view atomic int[2]) -> int { return c[0]; }
 fn main() -> int {
   h = H([1, 2]);
   let p = Maybe::Just(peek(h)) == firstM(takeArr(move h));
