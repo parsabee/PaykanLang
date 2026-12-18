@@ -520,3 +520,128 @@ fn main() -> int {
   EXPECT_EQ(r.StdOut, "red\ngreen True Green\nred green\n12 12 3\n");
   g.expectNoLeaks("ImplMethods");
 }
+
+// A generic enum's `impl` block, a generic method and a `static fn` (#578):
+// each instance gets the block's methods, a generic method is instantiated
+// per call, and a `static fn` is the function `E::name`.
+TEST(EnumCodeGen, GenericImplMethodsAndStatics) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(
+import ::io;
+
+enum Tag { A, B }
+
+impl Tag {
+  view fn pick<T is Showable>(x: view T) -> Str {
+    return self.toString() + ":" + x.toString();
+  }
+  static fn first() -> Tag { return Tag::A; }
+  static fn of<T is Showable>(x: view T) -> Str { return x.toString(); }
+}
+
+enum Maybe<T> { Just(v: T), Nothing }
+
+impl Maybe<T> {
+  view fn isJust() -> bool {
+    match self { Just { return True; } Nothing { return False; } }
+  }
+  fn clear() { self = Maybe<T>::Nothing; }
+  view fn describe<U is Showable>(tag: view U) -> Str {
+    return tag.toString() + " " + Str(self.isJust());
+  }
+}
+
+impl Maybe<T is Copyable> {
+  static fn just(v: T) -> Maybe<T> { return Maybe<T>::Just(v); }
+}
+
+fn main() -> int {
+  let t = Tag::first();
+  io::println(t.pick(3) + " " + t.pick("s") + " " + Tag::of(True));
+  m = Maybe<int>::just(5);
+  io::println(Str(m.isJust()) + " " + m.toString() + " " + m.describe(1));
+  m.clear();
+  io::println(Str(m.isJust()) + " " + m.toString());
+  let s = Maybe<Str>::Just("hi");
+  io::println(s.toString() + " " + s.describe("tag"));
+  return 0;
+}
+)");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "A:3 A:s True\n"
+                      "True Just(v: 5) 1 True\n"
+                      "False Nothing\n"
+                      "Just(v: hi) tag True\n");
+  g.expectNoLeaks("GenericImplMethodsAndStatics");
+}
+
+// A method of an enum that is a number is handed the receiver's storage
+// wherever it sits: a variable, a parameter, an element of an array or a
+// slice, a struct's or a class's field, a tuple's element, an unwrapped
+// optional and a temporary alike (the call emits the place, not the value).
+TEST(EnumCodeGen, MethodsOnEveryPlace) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(
+import ::io;
+
+enum Tag { A, B }
+
+impl Tag {
+  view fn n() -> int {
+    match self { A { return 1; } B { return 2; } }
+  }
+  fn flip() {
+    match self { A { self = Tag::B; } B { self = Tag::A; } }
+  }
+}
+
+struct Holder { t: Tag; }
+
+class Box { t: Tag; }
+
+fn give() -> Tag { return Tag::B; }
+fn take(x: view Tag) -> int { return x.n(); }
+fn change(x: inout Tag) -> int { x.flip(); return x.n(); }
+fn second(xs: view Tag[]) -> int { return xs[1].n(); }
+
+fn main() -> int {
+  t = Tag::A;
+  let l = Tag::B;
+  io::println(Str(t.n()) + " " + Str(l.n()) + " " + Str(take(t)) + " "
+      + Str(change(t)) + " " + Str(t.n()));
+
+  marr: Tag[2] = [Tag::A, Tag::A];
+  marr[1].flip();
+  io::println(Str(marr[0].n() + marr[1].n()) + " " + Str(second(marr)));
+  let grid = [[Tag::A, Tag::B], [Tag::B, Tag::A]];
+  io::println(Str(grid[0][1].n()));
+
+  h = Holder(Tag::A);
+  h.t.flip();
+  let b = Box(Tag::A);
+  b.t.flip();
+  hs: Holder[2] = [Holder(Tag::A), Holder(Tag::B)];
+  hs[0].t.flip();
+  io::println(Str(h.t.n()) + " " + Str(b.t.n()) + " "
+      + Str(hs[0].t.n() + hs[1].t.n()));
+
+  let pair = (Tag::A, Tag::B);
+  o: Tag? = Tag::B;
+  match o {
+    v: Tag {
+      io::println(Str(pair.0.n() + pair.1.n()) + " " + Str(v.n()) + " "
+          + Str(Tag::A.n()) + " " + Str(give().n()));
+    }
+    None { }
+  }
+  return 0;
+}
+)");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "1 2 1 2 2\n"
+                      "3 2\n"
+                      "2\n"
+                      "2 2 4\n"
+                      "3 2 1 2\n");
+  g.expectNoLeaks("MethodsOnEveryPlace");
+}

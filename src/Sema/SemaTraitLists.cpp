@@ -460,13 +460,14 @@ bool Sema::checkEnumTraits(const ast::EnumDecl *ed, ast::EnumType *et,
       for (auto *req : tr->Trait->Decl->getMethods())
         if (!methodOf(et, req->getName())) {
           why = "has no method '" + req->getName() + "'";
-          // A generic enum takes no `impl` block (#578), so there is
-          // nowhere to add it; the block a plain enum's advice names is
-          // the one to write.
-          why += params.empty()
-                     ? ": add it in an 'impl " + typeName(et) + "' block"
-                     : ": an 'impl' block for a generic enum is "
-                       "not supported yet";
+          // A generic enum's block is its template's, by the template's
+          // name and parameters: the instance's name is no block header.
+          std::string where = ed->getName();
+          for (size_t p = 0; p < params.size(); ++p)
+            (where += p ? ", " : "<") += *params[p];
+          if (!params.empty())
+            where += ">";
+          why += ": add it in an 'impl " + where + "' block";
           break;
         }
       if (why.empty())

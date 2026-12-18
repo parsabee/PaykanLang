@@ -3586,7 +3586,14 @@ Sema::ExprChecker::checkCallBeforeArgs(ast::CallExpr *node, ast::Type *expected,
     const std::string owner = callee.substr(0, sep);
     const std::string variant =
         callee.substr(sep + std::string_view(names::kQualSep).size());
-    if (auto *et = S.Ctx.lookupEnumType(owner)) {
+    // A `static fn` of an enum is the function `E::name` (#578), which a
+    // variant is written like; the two cannot share a name, so the variant
+    // comes first and a name that is none is the function.
+    const bool enumStatic = S.lookupFunction(callee) ||
+                            S.isGenericStatic(callee) ||
+                            S.enumTemplateStatic(owner, variant);
+    if (auto *et = S.Ctx.lookupEnumType(owner);
+        et && !(enumStatic && et->findVariant(variant) < 0)) {
       if (!node->hasTypeArgs() && !node->hasOwnerTypeArgs())
         return checkVariantCall(node, et, variant);
       S.error(node->getLocation(), "'" + owner +
@@ -3594,7 +3601,7 @@ Sema::ExprChecker::checkCallBeforeArgs(ast::CallExpr *node, ast::Type *expected,
                                        "type arguments");
       return nullptr;
     }
-    if (S.EnumTemplates.count(owner)) {
+    if (S.EnumTemplates.count(owner) && !enumStatic) {
       // The enum's arguments go after the enum (`Maybe<int>::Just(1)`), as
       // an owner's do (#353): a variant has none of its own.
       if (node->hasTypeArgs()) {
@@ -4212,7 +4219,7 @@ ast::Type *Sema::ExprChecker::checkMethodCall(ast::MethodCallExpr *node) {
   } else if (Sema::FoundMethodTemplate own;
              mname == names::kMethodClone && (!ct || ct == S.Ctx.getStrTy()) &&
              !Sema::methodOf(vt, mname) &&
-             !(st && S.findMethodTemplate(nullptr, st, mname, own))) {
+             !(vt && S.findMethodTemplate(nullptr, vt, mname, own))) {
     // `x.clone()` (the builtin `Cloneable`, #369): a copy of a Copyable
     // value, a new `Str`, and part by part for a struct or a tuple.
     std::string why;
@@ -4275,7 +4282,7 @@ ast::Type *Sema::ExprChecker::checkMethodCall(ast::MethodCallExpr *node) {
   bool genericCall = false;
   if (!method) {
     Sema::FoundMethodTemplate probe;
-    if (S.findMethodTemplate(ct, st, node->getMethodName(), probe)) {
+    if (S.findMethodTemplate(ct, vt, node->getMethodName(), probe)) {
       if (!node->hasTypeArgs()) {
         bool argsOk = true;
         for (ast::Expr *arg : node->getArguments()) {
@@ -4290,7 +4297,7 @@ ast::Type *Sema::ExprChecker::checkMethodCall(ast::MethodCallExpr *node) {
         genericCall = true;
       }
       bool failed = false;
-      method = S.resolveGenericMethodCall(node, ct, st, inferredFrom, expected,
+      method = S.resolveGenericMethodCall(node, ct, vt, inferredFrom, expected,
                                           failed);
       if (!method)
         return nullptr; // reported (the template was found)
@@ -5556,6 +5563,7 @@ SemaContext Sema::run(ast::TranslationUnit *tu) {
                      std::move(ForeignInstantiatedClassDecls),
                      std::move(ForeignInstantiatedFuncDecls),
                      std::move(ForeignInstantiatedStructDecls),
+                     std::move(ForeignInstantiatedEnumDecls),
                      std::move(ForeignInstantiationSources),
                      OwnedResolver,
                      std::move(ImportedNatives),
@@ -5564,6 +5572,7 @@ SemaContext Sema::run(ast::TranslationUnit *tu) {
                      {OwnSourceName, OwnSourceLines, nullptr, ""},
                      std::move(ForeignMethodClassDecls),
                      std::move(ForeignMethodStructDecls),
+                     std::move(ForeignMethodEnumDecls),
                      {},
                      {},
                      {}};

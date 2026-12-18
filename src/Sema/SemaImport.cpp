@@ -2547,9 +2547,14 @@ Sema::exportTemplates(ast::TranslationUnit *tu, const std::string &canonical) {
       for (auto *im : it->second)
         mt->Impls[mt->Structs.back()].push_back(cloner.cloneTemplate(im));
   }
-  for (auto *ed : tu->getGenericEnumDecls())
-    if (EnumTemplates.count(ed->getName()))
-      mt->Enums.push_back(cloner.cloneTemplate(ed));
+  for (auto *ed : tu->getGenericEnumDecls()) {
+    if (!EnumTemplates.count(ed->getName())) // rejected
+      continue;
+    mt->Enums.push_back(cloner.cloneTemplate(ed));
+    if (auto it = TemplateImpls.find(ed); it != TemplateImpls.end())
+      for (auto *im : it->second)
+        mt->Impls[mt->Enums.back()].push_back(cloner.cloneTemplate(im));
+  }
   for (auto *td : tu->getTraitDecls())
     if (auto it = Traits.find(td->getName());
         it != Traits.end() && it->second.Decl == td && !it->second.Erroneous)
@@ -2591,6 +2596,8 @@ std::vector<uint8_t> Sema::encodeTemplates(const ModuleTemplates &mt,
     implsOf(mt.Classes[i], pkm::Templates::OwnerKind::Class, i);
   for (uint32_t i = 0; i < mt.Structs.size(); ++i)
     implsOf(mt.Structs[i], pkm::Templates::OwnerKind::Struct, i);
+  for (uint32_t i = 0; i < mt.Enums.size(); ++i)
+    implsOf(mt.Enums[i], pkm::Templates::OwnerKind::Enum, i);
   for (ast::ImplDecl *im : mt.MemberImpls) {
     impls.push_back(im);
     t.Impls.push_back({pkm::Templates::OwnerKind::Type, 0});
@@ -2654,14 +2661,18 @@ Sema::decodeTemplates(std::span<const uint8_t> bytes,
       continue;
     }
     const bool isClass = owner.Kind == pkm::Templates::OwnerKind::Class;
-    const size_t n = isClass ? mt->Classes.size() : mt->Structs.size();
+    const bool isEnum = owner.Kind == pkm::Templates::OwnerKind::Enum;
+    const size_t n = isClass  ? mt->Classes.size()
+                     : isEnum ? mt->Enums.size()
+                              : mt->Structs.size();
     if (owner.Owner >= n)
       return Status::error("TMPL: 'impl' block " + std::to_string(i) +
                            " names template " + std::to_string(owner.Owner) +
                            " of " + std::to_string(n));
     const ast::Decl *d =
-        isClass ? static_cast<const ast::Decl *>(mt->Classes[owner.Owner])
-                : mt->Structs[owner.Owner];
+        isClass  ? static_cast<const ast::Decl *>(mt->Classes[owner.Owner])
+        : isEnum ? static_cast<const ast::Decl *>(mt->Enums[owner.Owner])
+                 : mt->Structs[owner.Owner];
     mt->Impls[d].push_back(impls[i]);
   }
   // The blocks the templates' `is` lists stand for, where the module had
@@ -2674,6 +2685,8 @@ Sema::decodeTemplates(std::span<const uint8_t> bytes,
     remake(cd);
   for (const ast::StructDecl *sd : mt->Structs)
     remake(sd);
+  for (const ast::EnumDecl *ed : mt->Enums)
+    remake(ed);
   mt->File = std::move(t->File);
   mt->Owner = std::move(ctx);
   return mt;
@@ -2742,6 +2755,8 @@ bool Sema::injectTemplates(const ModuleInfo &info, const std::string &qualifier,
       ownerBounds = &c->getTypeParamBounds();
     else if (const auto *sd = ast::dyn_cast<ast::StructDecl>(cd))
       ownerBounds = &sd->getTypeParamBounds();
+    else if (const auto *ed = ast::dyn_cast<ast::EnumDecl>(cd))
+      ownerBounds = &ed->getTypeParamBounds();
     for (ast::ImplDecl *im : impls)
       for (ast::FuncDecl *fn : im->getMethods())
         if (!fn->getTypeParams().empty() && !MethodTemplateParams.count(fn)) {

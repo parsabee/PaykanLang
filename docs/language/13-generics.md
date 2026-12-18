@@ -673,7 +673,10 @@ generic`). No requirement is generic, so a generic method meets none: `method 'm
   generic methods are on the instances that meet it. Two blocks may give one name under
   different bounds, as for any method; an instance that meets both reports the clash
   (`class 'Two<int>' already has a method 'which'`).
-- **An enum's.** An enum has no `impl` block yet.
+- **Out of reach of an enum.** An enum takes `impl` blocks and generic methods like a
+  struct ([Enums: Methods](07-enums.md#methods)); only a `static fn` named like one of its
+  variants is refused (`a 'static fn' of an enum cannot be named like a variant: 'Tag::A'
+  is variant 'A' of enum 'Tag'`).
 
 ## Using Type Arguments
 

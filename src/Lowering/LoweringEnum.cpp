@@ -234,15 +234,24 @@ const std::string &ModuleLowering::valueTypeName(const ast::Type *ty) {
   return ast::cast<ast::StructType>(ty)->getName();
 }
 
+bool ModuleLowering::receiverIsPlace(const ast::Expr *recv) {
+  return ast::isa<ast::Identifier>(recv) ||
+         ast::isa<ast::MemberAccessExpr>(recv) ||
+         ast::isa<ast::SubscriptExpr>(recv) ||
+         ast::isa<ast::TupleIndexExpr>(recv);
+}
+
 Val ModuleLowering::emitReceiverAddress(ast::Expr *recv, ast::Type *owner,
                                         std::vector<Val> &keep) {
   // A value held in memory: its bytes, a temporary's included.
   if (ast::isMemType(owner))
     return emitMemAddress(recv);
+  // A tuple's element: its address in the tuple's bytes (a tuple is never
+  // assigned to, so Sema lets a `view fn` alone reach one).
+  if (auto *ti = ast::dyn_cast<ast::TupleIndexExpr>(recv))
+    return emitTupleElementAddress(ti->getTuple(), ti->getIndex());
   // A place of its own: its storage, which the method may assign to.
-  if (ast::isa<ast::Identifier>(recv) ||
-      ast::isa<ast::MemberAccessExpr>(recv) ||
-      ast::isa<ast::SubscriptExpr>(recv) || ast::isa<ast::TupleIndexExpr>(recv))
+  if (receiverIsPlace(recv))
     return emitInoutArg(recv, keep);
   // A temporary (a variant, a call's result): a slot of its own, which
   // nothing reads after the call.

@@ -1368,8 +1368,7 @@ bool Sema::checkTraitImpl(ast::ImplDecl *im, ast::Type *ty) {
     // No requirement is generic, so a generic method (#353) meets none.
     if (FoundMethodTemplate generic;
         !m && findMethodTemplate(ast::dyn_cast<ast::ClassType>(ty),
-                                 ast::dyn_cast<ast::StructType>(ty),
-                                 req->getName(), generic)) {
+                                 asValueType(ty), req->getName(), generic)) {
       std::string msg = "method '";
       msg += req->getName();
       msg += "' of '";
@@ -1482,8 +1481,7 @@ std::string Sema::unmetRequirement(ast::Type *ty, const TraitRef &tr) {
     const ast::MethodDecl *m = methodOf(ty, req->getName());
     if (FoundMethodTemplate generic;
         !m && findMethodTemplate(ast::dyn_cast<ast::ClassType>(ty),
-                                 ast::dyn_cast<ast::StructType>(ty),
-                                 req->getName(), generic))
+                                 asValueType(ty), req->getName(), generic))
       return "its method '" + req->getName() +
              "' is generic, and a generic method meets no requirement";
     if (!m)

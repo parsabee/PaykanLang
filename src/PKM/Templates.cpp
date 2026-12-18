@@ -70,7 +70,7 @@ StatusOr<Templates> readTemplates(std::span<const uint8_t> bytes) {
     uint8_t kind = 0;
     if (!r.u8(kind) || !r.uleb32(im.Owner))
       return fail(detail::readerError(r));
-    if (kind < 1 || kind > 3)
+    if (kind < 1 || kind > 4)
       return fail("bad impl owner kind " + std::to_string(kind));
     if (kind == 3 && im.Owner != 0)
       return fail("an 'impl' block of a type names template " +

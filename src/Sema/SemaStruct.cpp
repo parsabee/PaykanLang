@@ -35,6 +35,12 @@ const char *Sema::typeKindWord(const ast::Type *ty) {
   return "class";
 }
 
+ast::Type *Sema::asValueType(ast::Type *ty) {
+  return ty && (ast::isa<ast::StructType>(ty) || ast::isa<ast::EnumType>(ty))
+             ? ty
+             : nullptr;
+}
+
 std::string Sema::typeKindPhrase(const ast::Type *ty) {
   const char *word = typeKindWord(ty);
   return (*word == 'e' ? "an " : "a ") + std::string(word);
@@ -844,6 +850,24 @@ ast::EnumType *Sema::instantiateEnum(const std::string &name,
   ast::EnumDecl *clone = cloner.cloneEnumDecl(tmpl, instName);
 
   const InstantiationFrame request = frameAt(instName, loc);
+  // Its template's `impl` blocks, each by its own names for the type
+  // parameters, as a generic struct's are (#578).
+  const size_t late = LateImpls.size();
+  if (auto it = TemplateImpls.find(tmpl); it != TemplateImpls.end())
+    for (auto *im : it->second) {
+      // A block bounded on its parameters (`impl Maybe<T is Cloneable>`)
+      // joins only the instances whose arguments meet the bounds, now or
+      // once what the bounds ask can be told (joinLateImpls).
+      const bool later = joinsLater(im, args);
+      if (!later && implBoundsHold(im, args)) {
+        cloneImplFor(im, instName, args, tmpl->getTypeParams(),
+                     origin != nullptr);
+      } else if (later) {
+        LateImpls.push_back(
+            {tmpl, im, instName, args, origin, InstantiationStack, {}});
+        LateImpls.back().Frames.push_back(request);
+      }
+    }
   recordInstantiationSite(tmpl, request);
   InstantiationStack.push_back(request);
   InstantiatingTemplates.push_back({tmpl, &clone->getName(), argParams});
@@ -855,6 +879,9 @@ ast::EnumType *Sema::instantiateEnum(const std::string &name,
   ast::EnumType *et = Ctx.registerEnumType(instName, loc);
   EnumInstantiations[instName] = et;
   EnumInstantiationInfos[et] = EnumInstantiationInfo{tmpl, args};
+  // Made here, so its template's blocks join it here (methodTemplatesOf
+  // joins an imported instance's generic members itself).
+  InstancesMadeHere.insert(et);
   HalfMade.insert(et);
   if (origin)
     ImportedTypeOrigins[instName] = origin->Module;
@@ -891,8 +918,44 @@ ast::EnumType *Sema::instantiateEnum(const std::string &name,
         ErroneousClasses.insert(sd->getName());
         ok = false;
       }
+    // The methods of the blocks that joined it, whose signatures may name
+    // the type parameters.
+    if (ok && !populateImplMethods(clone, et))
+      ok = false;
   }
   HalfMade.erase(et);
+  // A copy: checking one may ask for an instance, whose blocks join the
+  // table this list is in.
+  const std::vector<ast::ImplDecl *> traitImpls = ImplsByClass[instName];
+  for (auto *im : traitImpls) {
+    if (!ok || !im->getTrait())
+      continue;
+    if (!ImplsChecked)
+      PendingTraitImpls.push_back({im, et, InstantiationStack, origin});
+    else if (!checkTraitImpl(im, et))
+      ok = false;
+  }
+  // Its method bodies, checked as a struct instance's are.
+  PendingInstantiation pending;
+  pending.Enum = clone;
+  pending.Name = instName;
+  pending.Depth = instantiationDepth();
+  pending.RequestLoc = loc;
+  pending.Origin = origin;
+  pending.RequestFile = request.File;
+  pending.RequestLines = request.Lines;
+  for (auto *p : tmpl->getTypeParams())
+    pending.TypeParams.insert(*p);
+  pending.Args = args;
+  pending.Templates = InstantiatingTemplates;
+  // (Its own request is on the stack still.)
+  pending.Frames.assign(InstantiationStack.begin(),
+                        InstantiationStack.end() - 1);
+  // Its blocks that wait are its own from here.
+  if (ok)
+    for (size_t i = late; i < LateImpls.size(); ++i)
+      if (LateImpls[i].Inst == instName)
+        LateImpls[i].Base = pending;
   // Its template's `is` list, of this instance: reported at the entries,
   // the instance is made all the same (as a class's whose block fails).
   if (ok) {
@@ -909,8 +972,10 @@ ast::EnumType *Sema::instantiateEnum(const std::string &name,
     EnumInstantiations[instName] = nullptr;
     return nullptr;
   }
-  if (!origin)
-    InstantiatedEnumDecls.push_back(clone);
+  declareInstantiationStatics(instName, et, pending);
+  PendingInstantiations.push_back(std::move(pending));
+  (origin ? ForeignInstantiatedEnumDecls : InstantiatedEnumDecls)
+      .push_back(clone);
   return et;
 }
 

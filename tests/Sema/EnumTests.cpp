@@ -678,9 +678,6 @@ TEST(Enum, GenericEnumDeclarationsChecked) {
                                      "'M' shadows a type of the same name"},
            Case{"enum M<T> { A(x: T), A }",
                 "duplicate variant 'A' in enum 'M'"},
-           Case{"enum M<T> { A(x: T) }\nimpl M<T> { fn f() -> int { return "
-                "1; } }",
-                "an 'impl' block for a generic enum is not supported yet"},
            Case{"enum Color { Red }\nfn f(c: Color<int>) { }",
                 "'Color' is not a generic enum and takes no type arguments"},
        }) {
@@ -690,10 +687,21 @@ TEST(Enum, GenericEnumDeclarationsChecked) {
         << c.Decls << "\n"
         << r.Diagnostics;
   }
+  // A `static fn` named like a variant is reported of the template, which
+  // every instance shares the variants of, and needs no instance to show.
+  auto r = semaCheck("enum M<T> { A(x: T) }\n"
+                     "impl M<T> { static fn A() -> int { return 1; } }\n" +
+                     wrapMain(""));
+  EXPECT_FALSE(r.Ok);
+  EXPECT_NE(r.Diagnostics.find(
+                "a 'static fn' of an enum cannot be named like a variant: "
+                "'M::A' is variant 'A' of enum 'M'"),
+            std::string::npos)
+      << r.Diagnostics;
   // A bound is checked where the enum is instantiated.
-  auto r = semaCheck("trait Named { view fn name() -> Str; }\n"
-                     "enum Tagged<T is Named> { One(v: T) }\n" +
-                     wrapMain("t = Tagged::One(3);"));
+  r = semaCheck("trait Named { view fn name() -> Str; }\n"
+                "enum Tagged<T is Named> { One(v: T) }\n" +
+                wrapMain("t = Tagged::One(3);"));
   EXPECT_NE(r.Diagnostics.find("'int' does not implement trait 'Named', which "
                                "'Tagged' requires of 'T'"),
             std::string::npos)
@@ -779,11 +787,9 @@ TEST(Enum, ImplMethodsChecked) {
              "an enum has no '__init__': a variant makes its value ('E::A')"},
         Case{"impl E { fn __deinit__() { } }",
              "an enum has no '__deinit__': an enum is never Deinitializable"},
-        Case{"impl E { fn f<T>(x: view T) { } }",
-             "a generic method of an enum is not supported yet"},
-        Case{"impl E { static fn make() -> E { return E::A; } }",
-             "a 'static fn' of an enum is not supported yet: 'E::make' names "
-             "a variant"},
+        Case{"impl E { static fn A() -> E { return E::B; } }",
+             "a 'static fn' of an enum cannot be named like a variant: "
+             "'E::A' is variant 'A' of enum 'E'"},
         Case{"impl E { view fn toString() -> Str { return \"e\"; } }",
              "enum 'E' already has a method 'toString'"},
         Case{"impl E { view fn f() -> int { return 1; } "
@@ -837,6 +843,97 @@ TEST(Enum, ImplMethodsNeedAReceiverThatCanChange) {
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
 }
 
+// A generic enum takes `impl` blocks as a generic struct does (#578): each
+// instance gets a copy, and a bounded block joins only the instances whose
+// arguments meet its bounds.
+TEST(Enum, ImplMethodsOfAGenericEnum) {
+  const std::string decls =
+      "enum Maybe<T> { Just(v: T), Nothing }\n"
+      "impl Maybe<T> {\n"
+      "  view fn isJust() -> bool {\n"
+      "    match self { Just { return True; } Nothing { return False; } }\n"
+      "  }\n"
+      "  fn clear() { self = Maybe<T>::Nothing; }\n"
+      "}\n";
+  auto r = semaCheck(decls + wrapMain("m = Maybe::Just(3);\n"
+                                      "  b = m.isJust();\n"
+                                      "  m.clear();"));
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+  // A bounded block: the instance that meets the bounds has the method, and
+  // the one that does not has it not.
+  const std::string bounded =
+      "struct Loud { s: Str; }\n"
+      "enum Holder<T> { Of(v: T) }\n"
+      "impl Holder<T is Copyable> { view fn twice() -> int { return 2; } }\n";
+  r = semaCheck(bounded + wrapMain("h = Holder::Of(1);\n  n = h.twice();"));
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+  r = semaCheck(bounded +
+                wrapMain("h = Holder::Of(Loud(\"x\"));\n  n = h.twice();"));
+  EXPECT_FALSE(r.Ok);
+  EXPECT_NE(r.Diagnostics.find("no method 'twice' on type 'Holder<Loud>'"),
+            std::string::npos)
+      << r.Diagnostics;
+}
+
+// A generic method (#353) of an enum, of a plain one and of a generic one.
+TEST(Enum, GenericMethodsOfAnEnum) {
+  auto r = semaCheck("enum Tag { A, B }\n"
+                     "impl Tag {\n"
+                     "  view fn pick<T is Showable>(x: view T) -> Str "
+                     "{ return x.toString(); }\n"
+                     "}\n"
+                     "enum Maybe<T> { Just(v: T), Nothing }\n"
+                     "impl Maybe<T> {\n"
+                     "  view fn describe<U is Showable>(tag: view U) -> Str "
+                     "{ return tag.toString(); }\n"
+                     "}\n" +
+                     wrapMain("t = Tag::A;\n"
+                              "  a = t.pick(3);\n"
+                              "  b = t.pick(\"s\");\n"
+                              "  m = Maybe::Just(1);\n"
+                              "  c = m.describe(7);"));
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+  // A name the enum already has, as a struct's generic method is refused.
+  r = semaCheck("enum Tag { A, B }\n"
+                "impl Tag {\n"
+                "  view fn f() -> int { return 1; }\n"
+                "  view fn f<T>(x: view T) -> int { return 2; }\n"
+                "}\n" +
+                wrapMain(""));
+  EXPECT_NE(r.Diagnostics.find("enum 'Tag' already has a method 'f'"),
+            std::string::npos)
+      << r.Diagnostics;
+}
+
+// A `static fn` of an enum is the function `E::name`, which a variant is
+// written like: the two cannot share a name (#578).
+TEST(Enum, StaticFnsOfAnEnum) {
+  auto r = semaCheck("enum Tag { A, B }\n"
+                     "impl Tag {\n"
+                     "  static fn first() -> Tag { return Tag::A; }\n"
+                     "  static fn of<T is Showable>(x: view T) -> Str "
+                     "{ return x.toString(); }\n"
+                     "}\n"
+                     "enum Maybe<T> { Just(v: T), Nothing }\n"
+                     "impl Maybe<T is Copyable> {\n"
+                     "  static fn nothing() -> Maybe<T> "
+                     "{ return Maybe<T>::Nothing; }\n"
+                     "  static fn just(v: T) -> Maybe<T> "
+                     "{ return Maybe<T>::Just(v); }\n"
+                     "}\n" +
+                     wrapMain("t = Tag::first();\n"
+                              "  s = Tag::of(3);\n"
+                              "  m = Maybe<int>::nothing();\n"
+                              "  n = Maybe<int>::just(5);"));
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+  // A name that is neither a variant nor a `static fn` is still the
+  // variant's error.
+  r = semaCheck("enum Tag { A, B }\n" + wrapMain("t = Tag::nope();"));
+  EXPECT_NE(r.Diagnostics.find("enum 'Tag' has no variant 'nope'"),
+            std::string::npos)
+      << r.Diagnostics;
+}
+
 // A trait with methods, which an enum meets in its `impl` block.
 TEST(Enum, ImplMethodsMeetATrait) {
   const std::string decls = "trait Named { view fn name() -> Str; }\n"
@@ -857,14 +954,19 @@ TEST(Enum, ImplMethodsMeetATrait) {
                 wrapMain(""));
   EXPECT_NE(r.Diagnostics.find("'Color' is 'Named' but"), std::string::npos)
       << r.Diagnostics;
-  // A generic enum takes no block, so its advice names that limit instead of
-  // a spelling nothing accepts.
+  // A generic enum's block is its template's: the advice names that header,
+  // not the instance's name, which no block takes.
   r = semaCheck("trait Named { view fn name() -> Str; }\n"
                 "enum Maybe<T> is Named { Just(v: T), Nothing }\n" +
                 wrapMain("m = Maybe::Just(1);"));
   EXPECT_NE(r.Diagnostics.find("'Maybe<int>' is 'Named' but has no method "
-                               "'name': an 'impl' block for a generic enum is "
-                               "not supported yet"),
+                               "'name': add it in an 'impl Maybe<T>' block"),
             std::string::npos)
       << r.Diagnostics;
+  // And the block it names answers it.
+  r = semaCheck("trait Named { view fn name() -> Str; }\n"
+                "enum Maybe<T> is Named { Just(v: T), Nothing }\n"
+                "impl Maybe<T> { view fn name() -> Str { return \"m\"; } }\n" +
+                wrapMain("m = Maybe::Just(1); s = m.name();"));
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
 }

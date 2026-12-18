@@ -1632,6 +1632,46 @@ fn main() -> int {
   EXPECT_TRUE(declared.Ok) << declared.Diagnostics;
 }
 
+// An enum's methods (#578) are followed as a struct's are: the body the
+// call runs, whatever the receiver is, and its `static fn`s with it.
+TEST(Concurrency, ParallelForFollowsAnEnumsMethods) {
+  auto r = semaCheck(R"(import ::io;
+enum Tag { A, B }
+impl Tag {
+  view fn shout() -> int { io::println("hi"); return 1; }
+  view fn quiet() -> int { return 2; }
+  static fn made() -> int { io::println("made"); return 3; }
+}
+enum Shape { Circle(r: int), Rect(w: int, h: int) }
+impl Shape {
+  view fn loud() -> int { io::println("loud"); return 4; }
+}
+fn main() -> int {
+  let tags = [Tag::A, Tag::B];
+  let s = Shape::Circle(1);
+  sums: int[2] = [0, 0];
+  parallel for i in 0..2 {
+    sums[i] = tags[i].quiet();
+    sums[i] = tags[i].shout();
+    sums[i] = Tag::A.shout();
+    sums[i] = Tag::made();
+    sums[i] = s.loud();
+  }
+  return 0;
+}
+)");
+  EXPECT_EQ(r.ErrorCount, 4u) << r.Diagnostics;
+  const std::string tail =
+      "', which calls '::io::println<Str>', which calls '::io::_println', "
+      "which is not par-safe";
+  const std::string prefix = ": error: a 'parallel for' body cannot call '";
+  expectErrors(r, {(":18:15" + prefix + "Tag.shout" + tail).c_str(),
+                   (":19:15" + prefix + "Tag.shout" + tail).c_str(),
+                   (":20:15" + prefix + "Tag::made" + tail).c_str(),
+                   (":21:15" + prefix + "Shape.loud" + tail).c_str()});
+  expectCleanLines(r, {":17:"});
+}
+
 // A reduction is mentioned nowhere else in its body, and takes one kind of
 // operation, also in the loops around the one it is written in.
 TEST(Concurrency, ParallelForReductionsAreOnlyAccumulated) {

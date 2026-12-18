@@ -678,24 +678,24 @@ node codec of their own. The section frames the [AST interchange
 format](../plugins/ast-format.md) text of a unit holding the module's
 generic classes, structs, enums and functions and their `impl` blocks,
 `impl Trait for` blocks too (§4.8), as
-`Sema::exportTemplates` produced them (an enum has no `impl` block, and its
-instantiations no code: an importer's `Maybe<int>` is an `ENUM` record of
-its own `IFACE` like any enum).  A generic type's generic methods and
-generic `static fn`s (docs/language/13-generics.md, "Generic Methods") are
-in its `impl` blocks, with their own type parameters.  Those of a class or
-struct that is not generic are in a block of kind 3, named by the type's own
-name, which holds nothing else; a module with only such blocks has a `TMPL`
-section too:
+`Sema::exportTemplates` produced them (an importer's `Maybe<int>` is an
+`ENUM` record of its own `IFACE` like any enum, and the methods its code
+calls are its own to emit, one copy per program).  A generic type's generic
+methods and generic `static fn`s (docs/language/13-generics.md, "Generic
+Methods") are in its `impl` blocks, with their own type parameters.  Those
+of a class, struct or enum that is not generic are in a block of kind 3,
+named by the type's own name, which holds nothing else; a module with only
+such blocks has a `TMPL` section too:
 
 ```
 TmplSection
   "PKMT"  u32 version(= the release's)  u32 flags(0)
   Str file                                the module's source, as diagnostics name it
   uleb n ; Str uses[n]                    the other modules the bodies name (§4.8 Uses)
-  uleb n ; { u8 kind (1 class, 2 struct, 3 type); uleb index }[n]
+  uleb n ; { u8 kind (1 class, 2 struct, 3 type, 4 enum); uleb index }[n]
                                           the template each impl block of the unit belongs to;
-                                          kind 3: none (index 0), the block is of the class or
-                                          struct it names and holds its generic methods
+                                          kind 3: none (index 0), the block is of the class,
+                                          struct or enum it names and holds its generic methods
   Str ast                                 the interchange text of the unit
 ```
 

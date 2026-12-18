@@ -163,10 +163,9 @@ void Sema::warnMissingViewFns() {
     const auto *intro = methodOf(family.first, family.second);
     FoundMethodTemplate generic;
     const bool isGeneric =
-        !intro &&
-        findMethodTemplate(ast::dyn_cast<ast::ClassType>(family.first),
-                           ast::dyn_cast<ast::StructType>(family.first),
-                           family.second, generic);
+        !intro && findMethodTemplate(
+                      ast::dyn_cast<ast::ClassType>(family.first),
+                      Sema::asValueType(family.first), family.second, generic);
     // The block: a generic method's, or the one an instance's method was
     // copied from (none for a class body's, nor for a type that is no
     // instance, which gives a name once).

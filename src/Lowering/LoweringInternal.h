@@ -184,6 +184,10 @@ private:
   std::vector<ast::ClassDecl *> ForeignClasses;
   std::vector<ast::FuncDecl *> ForeignFuncs;
   std::vector<ast::StructDecl *> ForeignStructs;
+  std::vector<ast::EnumDecl *> ForeignEnums;
+  /// Whether @p recv is storage of its own, which an enum's method is
+  /// handed as it is (emitReceiverAddress), rather than a temporary.
+  static bool receiverIsPlace(const ast::Expr *recv);
   /// The classes and structs this module defines: its own, and its copies
   /// of other modules' instantiations (which another module may have
   /// defined first: ProgramLowering::ClassOrigins).

@@ -220,6 +220,12 @@ bool ModuleLowering::processImports(ast::TranslationUnit *tu) {
     PL.ForeignInstantiations.insert(sd->getName());
     ForeignStructs.push_back(sd);
   }
+  for (auto *ed : SemaCtx.ForeignEnums) {
+    PL.ClassOrigins.try_emplace(ed->getName(), Mod.Name);
+    OwnTypes.insert(ed->getName());
+    PL.ForeignInstantiations.insert(ed->getName());
+    ForeignEnums.push_back(ed);
+  }
   return true;
 }
 

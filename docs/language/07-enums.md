@@ -80,8 +80,9 @@ plain value like an `int`: copied on assignment, never allocated.
   ([Traits](06-traits.md)). Its header may list the built-in traits it has, as claims the
   compiler checks: `enum Suit is Copyable { Hearts, Spades }`.
 - An enum may have methods of its own, in an `impl` block: `self` is the receiver's storage,
-  so a `view fn` reads it and a plain `fn` may assign a variant to it
-  ([Methods](#methods)).
+  so a `view fn` reads it and a plain `fn` may assign a variant to it. A `static fn`
+  (`E::make()`), a generic method and a generic enum's block are all written as a struct's
+  are ([Methods](#methods)).
 - Enums are **value types**: stack-allocated, copied on assignment, no reference counting.
 - A variant may have fields, `Rect(w: int, h: int)`, made with `Shape::Rect(2, 3)` and bound
   by a `match` arm, `r: Rect { … r.w … }`: the enum is then a **tagged union**, a value held
@@ -628,7 +629,8 @@ holds it in field 'tail'`), and a recursive one goes through a class, as `Expr` 
   ([Generics: Modules](13-generics.md#modules)).
 - The standard library has no `Result` enum: a function that can fail returns an error
   result, `T ! E`, which a `match` takes apart by type ([Errors](20-errors.md)).
-- A generic enum has no `impl` block yet ([Methods](#methods)).
+- A generic enum takes `impl` blocks by its template's header
+  ([A generic enum's methods](#a-generic-enums-methods)).
 
 ---
 
@@ -722,9 +724,60 @@ Output:
   [`Raisable`](20-errors.md#the-raisable-trait), so an enum can be an error:
   `enum Fail is Raisable { Bad, Worse }` with `message()` in its block. A bound takes it like
   any other type: `fn label<T is Named>(x: view T)`.
-- A `static fn` of an enum is not supported yet (`E::make` would name a variant), nor a
-  generic method, nor an `impl` block for a generic enum
-  ([#578](https://github.com/parsabee/PaykanLang/issues/578)).
+- A `static fn` is called as `E::make()`, like a struct's. Its name is not a variant's:
+  one that is, is `a 'static fn' of an enum cannot be named like a variant: 'Tag::A' is
+  variant 'A' of enum 'Tag'`.
+- A method or a `static fn` may have type parameters of its own, like a struct's
+  ([Generic Methods](13-generics.md#generic-methods)).
+
+### A generic enum's methods
+
+A generic enum takes `impl` blocks by its template's header, as a generic struct does, and
+every instance has their methods. A block with bounds (`impl Maybe<T is Copyable>`) gives
+its methods to the instances that meet them:
+
+```pkn
+import ::io;
+
+enum Maybe<T> { Just(v: T), Nothing }
+
+impl Maybe<T> {
+  view fn isJust() -> bool {
+    match self { Just { return True; } Nothing { return False; } }
+  }
+  fn clear() { self = Maybe<T>::Nothing; }
+  view fn describe<U is Showable>(tag: view U) -> Str {
+    return tag.toString() + " " + Str(self.isJust());
+  }
+}
+
+impl Maybe<T is Copyable> {
+  static fn just(v: T) -> Maybe<T> { return Maybe<T>::Just(v); }
+}
+
+fn main() -> int {
+  m = Maybe<int>::just(5);
+  io::println(Str(m.isJust()) + " " + m.toString() + " " + m.describe(1));
+  m.clear();
+  io::println(Str(m.isJust()) + " " + m.toString());
+  return 0;
+}
+```
+
+Output:
+
+```
+True Just(v: 5) 1 True
+False Nothing
+```
+
+- The block's type parameters are its own names for the enum's: `impl Maybe<U>` is the same
+  block as `impl Maybe<T>`, and a method's `self` is of the instance.
+- A trait with methods that a generic enum's `is` list claims is met by its blocks, checked
+  per instance: one whose method is missing is `'Maybe<int>' is 'Named' but has no method
+  'name': add it in an 'impl Maybe<T>' block`.
+- An importer of the enum has its blocks: the methods are the importer's to make and emit,
+  one copy per program, as a generic struct's are ([Modules](13-generics.md#modules)).
 
 ---
 
@@ -739,7 +792,7 @@ Output:
 | Unknown variant in `match` arm | A bare-identifier arm that is not a variant of the subject enum |
 | Non-exhaustive `match` | Enum `match` that covers neither all variants nor a wildcard, on a path that must yield a value |
 | Unknown method | A method call on an enum that its `impl` block does not declare and that is not `toString()` (`no method 'g' on type 'E'`) |
-| What an enum's `impl` block cannot declare | `__init__` (`an enum has no '__init__': a variant makes its value ('E::A')`), `__deinit__`, a `shared fn` or an `atomic fn` (`an enum's method cannot be a 'shared fn': ...`), a method the enum already has (`enum 'E' already has a method 'toString'`), a generic method, a `static fn` (`a 'static fn' of an enum is not supported yet: 'E::make' names a variant`), a block for a generic enum, or one for an enum of another module |
+| What an enum's `impl` block cannot declare | `__init__` (`an enum has no '__init__': a variant makes its value ('E::A')`), `__deinit__`, a `shared fn` or an `atomic fn` (`an enum's method cannot be a 'shared fn': ...`), a method the enum already has (`enum 'E' already has a method 'toString'`), a `static fn` named like a variant (`a 'static fn' of an enum cannot be named like a variant: 'Tag::A' is variant 'A' of enum 'Tag'`), or a block for an enum of another module |
 | A listed trait the enum does not have | A built-in trait of its `is` list that is not true (`enum 'Shape' is not 'Copyable': ...`, `enum 'E' is not 'Cloneable': an enum whose payloads are not Copyable is not Cloneable yet`), or a trait whose methods its `impl` block does not declare (`'Color' is 'Named' but has no method 'name': add it in an 'impl Color' block`); a trait named twice (`enum 'E' lists 'Copyable' twice: a trait is named once in an 'is' list`) |
 | Variant made the wrong way | A variant with fields written without arguments, a variant without fields called, or the wrong number or types of arguments (`field 'w' of 'Shape::Rect' has type 'int', got 'Str'`) |
 | Binding a variant without fields | `x: Empty { … }` where the variant `Empty` has no fields |

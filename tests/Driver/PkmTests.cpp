@@ -4917,6 +4917,63 @@ TEST(Pkm, EnumMethodsAcrossModules) {
   fs::remove_all(dir);
 }
 
+// A generic enum's `impl` blocks, and the generic methods and `static fn`s
+// of an enum (#578), reach an importer the same way: the blocks travel in
+// the templates (TMPL `enum` owners), and the importer makes and emits the
+// instantiations its own code asks for.
+TEST(Pkm, GenericEnumMethodsAcrossModules) {
+  REQUIRE_BACKEND();
+  auto dir = fs::temp_directory_path() /
+             ("pkm_generic_enum_methods_" + std::to_string(getpid()));
+  fs::remove_all(dir);
+  writeFile(dir / "box.pkn",
+            "enum Maybe<T> { Just(v: T), Nothing }\n"
+            "impl Maybe<T> {\n"
+            "  view fn isJust() -> bool {\n"
+            "    match self { Just { return True; } "
+            "Nothing { return False; } }\n"
+            "  }\n"
+            "  view fn describe<U is Showable>(tag: view U) -> Str {\n"
+            "    return tag.toString() + \" \" + Str(self.isJust());\n"
+            "  }\n"
+            "}\n"
+            "impl Maybe<T is Copyable> {\n"
+            "  static fn just(v: T) -> Maybe<T> { return Maybe<T>::Just(v); }\n"
+            "}\n"
+            "enum Tag { A, B }\n"
+            "impl Tag {\n"
+            "  static fn first() -> Tag { return Tag::A; }\n"
+            "  view fn pick<T is Showable>(x: view T) -> Str "
+            "{ return self.toString() + \":\" + x.toString(); }\n"
+            "}\n");
+  writeFile(dir / "main.pkn",
+            "import ::io; import box;\n"
+            "fn main() -> int {\n"
+            "  m = box::Maybe<int>::just(7);\n"
+            "  io::println(Str(m.isJust()) + \" \" + m.toString() + \" \" + "
+            "m.describe(\"t\"));\n"
+            "  let t = box::Tag::first();\n"
+            "  io::println(t.toString() + \" \" + t.pick(3));\n"
+            "  return 0;\n}\n");
+  auto paykan = [&](const std::string &args) {
+    return run("cd " + dir.string() + " && " + paykanCmd() + " " + args);
+  };
+  const std::string expected = "True Just(v: 7) t True\nA A:3\n";
+  auto src = paykan("--track-heap main.pkn");
+  ASSERT_EQ(src.exitCode, 0) << src.out;
+  EXPECT_TRUE(contains(src.out, expected)) << src.out;
+  EXPECT_TRUE(contains(src.out, "live blocks       : 0")) << src.out;
+  ASSERT_EQ(paykan("--emit-pkm box.pkn").exitCode, 0);
+  auto dump = paykan("pkm dump --section=tmpl box.pkm");
+  EXPECT_TRUE(contains(dump.out, "    enum 0")) << dump.out;
+  fs::remove(dir / "box.pkn");
+  auto pkm = paykan("--track-heap main.pkn");
+  ASSERT_EQ(pkm.exitCode, 0) << pkm.out;
+  EXPECT_TRUE(contains(pkm.out, expected)) << pkm.out;
+  EXPECT_TRUE(contains(pkm.out, "live blocks       : 0")) << pkm.out;
+  fs::remove_all(dir);
+}
+
 // A generic struct is a template like a generic class: its module, and a
 // module that instantiates it, are cached, and the instantiation is one
 // struct whoever makes it, from the sources and from the cache alike.

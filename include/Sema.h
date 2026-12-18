@@ -91,6 +91,7 @@ struct SemaContext {
   std::vector<ast::ClassDecl *> ForeignClasses;
   std::vector<ast::FuncDecl *> ForeignFunctions;
   std::vector<ast::StructDecl *> ForeignStructs;
+  std::vector<ast::EnumDecl *> ForeignEnums;
   /// A file an AST's source locations point into: its name as diagnostics
   /// show it, and its lines (null when its source is not at hand, as for
   /// the templates of a module file), which Owner keeps alive.  For an
@@ -104,8 +105,9 @@ struct SemaContext {
     std::shared_ptr<void> Owner;
     std::string Module;
   };
-  /// The file each of ForeignClasses, ForeignFunctions and ForeignStructs
-  /// points into: its template's module's, whose locations a clone keeps.
+  /// The file each of ForeignClasses, ForeignFunctions, ForeignStructs and
+  /// ForeignEnums points into: its template's module's, whose locations a
+  /// clone keeps.
   std::unordered_map<const ast::Decl *, SourceFile> ForeignSources;
   /// The resolver Sema made when its caller set none (one without a
   /// cache), which the lowering then reads the modules loaded from `.pkm`
@@ -128,12 +130,14 @@ struct SemaContext {
   /// into (the lowering's warnings name it).
   SourceFile Source;
   /// The instantiations of generic methods (#353) whose owner another
-  /// module defines (an imported class or struct, or an instantiation an
-  /// import exports): each a declaration by the owner's name holding those
-  /// methods alone.  The lowering emits them as shared copies, one per
-  /// program, and takes the owner and its other methods from its module.
+  /// module defines (an imported class, struct or enum, or an
+  /// instantiation an import exports): each a declaration by the owner's
+  /// name holding those methods alone.  The lowering emits them as shared
+  /// copies, one per program, and takes the owner and its other methods
+  /// from its module.
   std::vector<ast::ClassDecl *> ForeignMethodClasses;
   std::vector<ast::StructDecl *> ForeignMethodStructs;
+  std::vector<ast::EnumDecl *> ForeignMethodEnums;
   /// The structs with generic methods (#353), by name: code of the struct
   /// that a module may never make an instantiation of, though another
   /// does.  What the lowering derives from "every method of the struct is
@@ -2966,6 +2970,14 @@ private:
   bool checkValueBodies(ast::Type *owner, const std::string &name,
                         const std::vector<ast::FuncDecl *> &methods,
                         ast::StructType *st);
+  /// Report a `static fn` of an enum named like one of its variants: the
+  /// function `E::name` is how the variant is written (#578).
+  void errorStaticNamedLikeVariant(const ast::FuncDecl *fn,
+                                   const std::string &owner);
+  /// The bodies of the `impl` methods of the enum @p node (its own, or an
+  /// instantiation's, which checkPendingInstantiationBodies checks).
+  /// visitEnumDecl is the declaration pass; this one is phase 5.
+  bool checkEnumMethodBodies(ast::EnumDecl *node);
   /// Phase 5 for every enum of @p tu: the bodies of its `impl` methods.
   bool checkEnumBodies(ast::TranslationUnit *tu);
   /// The module's structs declareStructs registered, in source order.
@@ -3023,6 +3035,10 @@ private:
   /// Instantiated structs in creation order (injectInstantiations).
   std::vector<ast::StructDecl *> InstantiatedStructDecls;
   std::vector<ast::StructDecl *> ForeignInstantiatedStructDecls;
+  /// Instantiations of other modules' enum templates, which this module
+  /// checks and the lowering emits once per program
+  /// (SemaContext::ForeignEnums).
+  std::vector<ast::EnumDecl *> ForeignInstantiatedEnumDecls;
 
   // -- Generic enums: templates and instantiations, as for structs
   // (registerGenericTemplates registers them; resolveType and a variant
@@ -3073,13 +3089,14 @@ private:
            FuncTemplates.count(name);
   }
   /// Whether @p name is `Tmpl::member`, a function of the `impl` block of a
-  /// class or struct template (`Box<int>::of(1)`, resolveGenericCall).
+  /// class, struct or enum template (`Box<int>::of(1)`, resolveGenericCall).
   bool isTemplateStatic(const std::string &name) const {
     const size_t sep = name.rfind("::");
     if (sep == std::string::npos)
       return false;
     const std::string owner = name.substr(0, sep);
-    return ClassTemplates.count(owner) || StructTemplates.count(owner);
+    return ClassTemplates.count(owner) || StructTemplates.count(owner) ||
+           EnumTemplates.count(owner);
   }
   /// An optional of a tuple or a struct holds the value in place: one of
   /// more than this many bytes is rejected (checkOptionalValueSize), to be
@@ -3108,6 +3125,10 @@ private:
   /// The method @p name of @p ty, a class (its own or inherited, vtable or
   /// `impl`) or a struct (`impl`); nullptr for any other type.
   static ast::MethodDecl *methodOf(ast::Type *ty, const std::string &name);
+  /// @p ty when it is a value type that may declare methods (a struct or
+  /// an enum), null otherwise: what methodTemplatesOf and findMethodTemplate
+  /// take beside a class.
+  static ast::Type *asValueType(ast::Type *ty);
   /// "class", "struct" or "enum", for a diagnostic about @p ty.
   static const char *typeKindWord(const ast::Type *ty);
   /// The same word with its article, "a struct" or "an enum".
@@ -4276,26 +4297,30 @@ private:
   /// joins @p type, become the type's: false, with an error, for a name the
   /// type has already.
   bool joinGenericMembers(ast::Type *type, const ast::ImplDecl *block);
-  /// A generic method found for a type: its template, the class or the
-  /// struct that declares it (the type, or a superclass), and for a
-  /// generic owner its type arguments.
+  /// A generic method found for a type: its template, the class, struct or
+  /// enum that declares it (the type, or a superclass), and for a generic
+  /// owner its type arguments.
   struct FoundMethodTemplate {
     MethodTemplate T;
     ast::ClassType *Class = nullptr;
     ast::StructType *Struct = nullptr;
+    ast::EnumType *Enum = nullptr;
     std::vector<ast::Type *> OwnerArgs;
     std::string ownerName() const;
+    /// The value type that declares it (Struct or Enum), null for a class's.
+    ast::Type *value() const;
   };
-  /// The generic methods and `static fn`s @p ct (or @p st) itself declares,
-  /// with its type arguments when it is an instance; null when none.
+  /// The generic methods and `static fn`s @p ct (or the value type
+  /// @p value, a struct or an enum) itself declares, with its type
+  /// arguments when it is an instance; null when none.
   const StringMap<MethodTemplate> *
-  methodTemplatesOf(ast::ClassType *ct, ast::StructType *st,
+  methodTemplatesOf(ast::ClassType *ct, ast::Type *value,
                     std::vector<ast::Type *> &ownerArgs,
                     ast::SourceLocation loc);
   /// The generic method @p name of @p ct (or one of its superclasses) or of
-  /// @p st; with @p statics, the generic `static fn` of that name, which is
-  /// its type's own.  False when there is none.
-  bool findMethodTemplate(ast::ClassType *ct, ast::StructType *st,
+  /// the value type @p value; with @p statics, the generic `static fn` of
+  /// that name, which is its type's own.  False when there is none.
+  bool findMethodTemplate(ast::ClassType *ct, ast::Type *value,
                           const std::string &name, FoundMethodTemplate &out,
                           bool statics = false,
                           ast::SourceLocation loc = ast::SourceLocation());
@@ -4307,9 +4332,13 @@ private:
   /// Whether @p name, spelled bare, is a module-private type of another
   /// module: that module's own to name.
   bool isOthersPrivateType(const std::string &name) const;
+  /// Whether the enum template @p owner declares a `static fn` named
+  /// @p member: `Maybe::nothing` is that function of an instance, not the
+  /// variant a bare `Maybe::Nothing` names (#578).
+  bool enumTemplateStatic(const std::string &owner, const std::string &member);
   /// The generic `static fn` a call by @p callee (`Point::make`,
-  /// `Box::withTag`) names, of a class or struct or of a template of one;
-  /// null when it names none.
+  /// `Box::withTag`) names, of a class, struct or enum or of a template of
+  /// one; null when it names none.
   const ast::FuncDecl *genericStaticNamed(const std::string &callee);
   bool isGenericStatic(const std::string &callee) {
     return genericStaticNamed(callee) != nullptr;
@@ -4337,6 +4366,7 @@ private:
   /// See SemaContext::ForeignMethodClasses.
   std::vector<ast::ClassDecl *> ForeignMethodClassDecls;
   std::vector<ast::StructDecl *> ForeignMethodStructDecls;
+  std::vector<ast::EnumDecl *> ForeignMethodEnumDecls;
   /// Instantiate @p found with the type arguments @p args: the `impl`
   /// method `name<args>` of its owner or the function `Owner::name<args>`,
   /// declared now and its body queued.  Null, with an error, when it cannot
@@ -4367,7 +4397,7 @@ private:
   /// error (@p failed true, reported).
   ast::MethodDecl *
   resolveGenericMethodCall(ast::MethodCallExpr *node, ast::ClassType *ct,
-                           ast::StructType *st,
+                           ast::Type *value,
                            const std::vector<ast::Type *> &argTypes,
                            ast::Type *expected, bool &failed);
 
@@ -4397,9 +4427,11 @@ private:
   };
   /// Instantiations whose bodies still have to be checked.
   struct PendingInstantiation {
-    ast::ClassDecl *Class = nullptr; // exactly one of Class / Func / Struct
+    // exactly one of Class / Func / Struct / Enum
+    ast::ClassDecl *Class = nullptr;
     ast::FuncDecl *Func = nullptr;
     ast::StructDecl *Struct = nullptr;
+    ast::EnumDecl *Enum = nullptr;
     /// A generic method's instance, which Class or Struct holds alone: what
     /// is reported of its body later is found under it (InstanceFrames).
     ast::FuncDecl *Member = nullptr;

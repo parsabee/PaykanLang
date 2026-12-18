@@ -269,12 +269,14 @@ void dumpTmpl(const File &f, std::ostream &os, bool text) {
     os << "    " << u << "\n";
   os << "  impls " << t->Impls.size() << "\n";
   for (const Templates::Impl &im : t->Impls) {
-    if (im.Kind == Templates::OwnerKind::Type)
+    if (im.Kind == Templates::OwnerKind::Type) {
       os << "    type\n";
-    else
-      os << "    "
-         << (im.Kind == Templates::OwnerKind::Class ? "class " : "struct ")
-         << im.Owner << "\n";
+    } else {
+      const char *kind = im.Kind == Templates::OwnerKind::Class  ? "class "
+                         : im.Kind == Templates::OwnerKind::Enum ? "enum "
+                                                                 : "struct ";
+      os << "    " << kind << im.Owner << "\n";
+    }
   }
   if (text)
     os << "  ast " << t->Ast.size() << " B\n" << t->Ast;

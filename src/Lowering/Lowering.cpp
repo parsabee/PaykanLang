@@ -611,6 +611,13 @@ Val ModuleLowering::visitTranslationUnit(ast::TranslationUnit *node) {
   classes.insert(classes.end(), ForeignClasses.begin(), ForeignClasses.end());
   std::vector<ast::StructDecl *> structs = node->getStructDecls();
   structs.insert(structs.end(), ForeignStructs.begin(), ForeignStructs.end());
+  // An instantiation of another module's enum template, and the
+  // instantiations of generic methods on an enum of another module (#578),
+  // are emitted with this module's enums.
+  std::vector<ast::EnumDecl *> enums = node->getEnumDecls();
+  enums.insert(enums.end(), ForeignEnums.begin(), ForeignEnums.end());
+  enums.insert(enums.end(), SemaCtx.ForeignMethodEnums.begin(),
+               SemaCtx.ForeignMethodEnums.end());
   indexSubclasses(classes);
   // The module's own `main`, when it is the program's: another module's is
   // an ordinary function.
@@ -627,7 +634,7 @@ Val ModuleLowering::visitTranslationUnit(ast::TranslationUnit *node) {
   }
   for (auto *sd : structs)
     declareStruct(sd);
-  for (auto *ed : node->getEnumDecls())
+  for (auto *ed : enums)
     declareEnum(ed);
   for (auto *cls : classes)
     declareClass(cls);
@@ -647,7 +654,7 @@ Val ModuleLowering::visitTranslationUnit(ast::TranslationUnit *node) {
     from(sd);
     visitStructDecl(sd);
   }
-  for (auto *ed : node->getEnumDecls()) {
+  for (auto *ed : enums) {
     from(ed);
     visitEnumDecl(ed);
   }

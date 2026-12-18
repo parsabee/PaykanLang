@@ -100,6 +100,11 @@ ast::Expr *ModuleLowering::ExprEmitter::visitedFirst(ast::Expr *e) {
       return box;
     if (L.getExprStructType(recv) && m->getMethodName() != kMethodToString)
       return L.memValueVisitsFirst(recv);
+    // An enum's method takes the receiver's storage (emitReceiverAddress):
+    // a place's is reached without emitting it as a value (emitInoutArg),
+    // and only a temporary is emitted here.
+    if (ast::isa<ast::EnumType>(ty) && !ast::isMemType(ty))
+      return ModuleLowering::receiverIsPlace(recv) ? nullptr : recv;
     if ((ast::isa<ast::OptionalType>(ty) &&
          m->getMethodName() == kMethodToString) ||
         ast::isa<ast::TupleType>(ty) || ast::isa<ast::EnumType>(ty))
