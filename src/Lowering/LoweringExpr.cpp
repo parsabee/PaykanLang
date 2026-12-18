@@ -1376,9 +1376,13 @@ Val ModuleLowering::ExprEmitter::visitMethodCallExpr(
     if (ast::Type *elem = !wantAddress ? L.bufferElementType(st) : nullptr)
       if (std::optional<Val> read = emitBufferRead(node, elem))
         return *read;
-    return L.emitMoveOutCheck(node,
-                              emitStructMethodCall(node, st, wantAddress));
+    return L.emitMoveOutCheck(node, emitValueMethodCall(node, st, wantAddress));
   }
+  // An enum's method, the same way (#578); its `toString()` is the builtin
+  // one, below.
+  if (auto *et = L.getExprEnumType(node->getReceiver());
+      et && et->findMethod(node->getMethodName()))
+    return L.emitMoveOutCheck(node, emitValueMethodCall(node, et, wantAddress));
   // `o.toString()` on an optional (the builtin `Showable`).
   if (ast::dyn_cast<ast::OptionalType>(recvResolved) &&
       node->getMethodName() == kMethodToString)

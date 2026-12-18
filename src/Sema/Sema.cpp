@@ -1343,7 +1343,7 @@ ast::Type *Sema::resolveClassNameAnnotation(ast::ClassType *ct,
     if (!self && CurrentClassCtx)
       self = CurrentClassCtx->ClassType
                  ? static_cast<ast::Type *>(CurrentClassCtx->ClassType)
-                 : CurrentClassCtx->Struct;
+                 : CurrentClassCtx->value();
     if (self)
       return self;
   }
@@ -1790,7 +1790,7 @@ bool Sema::checkNotSelf(const std::string &name, ast::SourceLocation loc) {
     return true;
   ast::Type *owner = CurrentClassCtx->ClassType;
   if (!owner)
-    owner = CurrentClassCtx->Struct;
+    owner = CurrentClassCtx->value();
   error(loc, "'" + std::string(names::kSelf) +
                  "' cannot be used as a variable name in method '" +
                  CurrentClassCtx->MethodName + "' of " + typeKindWord(owner) +
@@ -2102,7 +2102,7 @@ bool Sema::bindArmName(ast::MatchArm *arm, const ast::Expr *subject,
       if (const auto *id = ast::dyn_cast<ast::Identifier>(subject)) {
         const VarKind k = varKind(id->getName());
         arm->setBindsUncounted((id->getName() == names::kSelf &&
-                                CurrentClassCtx && !CurrentClassCtx->Struct) ||
+                                CurrentClassCtx && !CurrentClassCtx->value()) ||
                                k == VarKind::View || k == VarKind::ViewLocal ||
                                k == VarKind::ViewBinding);
       }
@@ -2944,7 +2944,7 @@ ast::Type *Sema::ExprChecker::visitUnaryExpr(ast::UnaryExpr *node) {
         S.CurrentClassCtx->MethodName == names::kMethodDeinit) {
       S.error(node->getLocation(),
               std::string("'await' cannot be used in '__deinit__': ") +
-                  (S.CurrentClassCtx->Struct
+                  (S.CurrentClassCtx->value()
                        ? "a value is destroyed where its storage ends"
                        : "an object is destroyed where its last reference "
                          "goes") +
@@ -3736,11 +3736,12 @@ Sema::ExprChecker::checkCallAfterArgs(ast::CallExpr *node, ast::Type *expected,
       return nullptr;
     }
     if (!S.CurrentClassCtx->ClassType) {
-      S.error(node->getLocation(), std::string("'") + names::kMethodSuper +
-                                       "' called in struct '" +
-                                       S.CurrentClassCtx->Struct->getName() +
-                                       "', which has no superclass (a struct "
-                                       "does not inherit)");
+      ast::Type *owner = S.CurrentClassCtx->value();
+      const std::string kind = Sema::typeKindWord(owner);
+      S.error(node->getLocation(),
+              std::string("'") + names::kMethodSuper + "' called in " + kind +
+                  " '" + typeName(owner) + "', which has no superclass (a " +
+                  kind + " does not inherit)");
       return nullptr;
     }
     auto *superClass = S.CurrentClassCtx->ClassType->getSuperClass();
@@ -4178,6 +4179,11 @@ ast::Type *Sema::ExprChecker::checkMethodCall(ast::MethodCallExpr *node) {
   // Resolve the ClassType, or the StructType, to look up the method on.
   ast::ClassType *ct = ast::dyn_cast<ast::ClassType>(recvTy);
   ast::StructType *st = ast::dyn_cast<ast::StructType>(recvTy);
+  ast::EnumType *et = ast::dyn_cast<ast::EnumType>(recvTy);
+  // A value type whose methods are its `impl` blocks', called directly on
+  // the receiver's storage: a struct, or an enum (#578).
+  ast::Type *vt =
+      st ? static_cast<ast::Type *>(st) : static_cast<ast::Type *>(et);
 
   // `n.toString()` on an int, float, bool or char, on a tuple or a struct,
   // or on an enum (its variant, and its fields), each part of which has a
@@ -4205,8 +4211,8 @@ ast::Type *Sema::ExprChecker::checkMethodCall(ast::MethodCallExpr *node) {
     builtinResult = S.Ctx.getIntTy();
   } else if (Sema::FoundMethodTemplate own;
              mname == names::kMethodClone && (!ct || ct == S.Ctx.getStrTy()) &&
-             !(st && (st->findMethod(mname) ||
-                      S.findMethodTemplate(nullptr, st, mname, own)))) {
+             !Sema::methodOf(vt, mname) &&
+             !(st && S.findMethodTemplate(nullptr, st, mname, own))) {
     // `x.clone()` (the builtin `Cloneable`, #369): a copy of a Copyable
     // value, a new `Str`, and part by part for a struct or a tuple.
     std::string why;
@@ -4235,7 +4241,7 @@ ast::Type *Sema::ExprChecker::checkMethodCall(ast::MethodCallExpr *node) {
   // A result's or a set value's methods (docs/language/20-errors.md).
   if (ast::Type *out = nullptr; S.resultMethodCall(node, recvTy, out))
     return out;
-  if (!ct && !st) {
+  if (!ct && !vt) {
     S.error(node->getLocation(),
             "method call on non-class type '" + typeName(recvTy) + "'");
     return nullptr;
@@ -4247,16 +4253,19 @@ ast::Type *Sema::ExprChecker::checkMethodCall(ast::MethodCallExpr *node) {
     S.error(node->getLocation(),
             std::string("'__deinit__' cannot be called directly; it runs "
                         "when the ") +
-                (st ? "value" : "object") + " is destroyed");
+                (vt ? "value" : "object") + " is destroyed");
     return nullptr;
   }
   // The name as the call wrote it: a generic method's call is rebound to
   // its instantiation's below.
   const std::string writtenName = node->getMethodName();
-  // A struct's methods are those of its `impl` blocks, called directly.
+  // A struct's and an enum's methods are those of its `impl` blocks, called
+  // directly.
   ast::MethodDecl *method = ct ? ct->findMethod(node->getMethodName())
-                               : st->findMethod(node->getMethodName());
-  std::string ownerName = ct ? ct->getName() : st->getName();
+                               : Sema::methodOf(vt, node->getMethodName());
+  std::string ownerName = ct   ? ct->getName()
+                          : st ? st->getName()
+                               : et->getName();
   // A generic method of an `impl` block (#353): the call names one of its
   // instantiations, by the type arguments written or inferred from the
   // arguments, which are typed first for that.
@@ -4319,14 +4328,16 @@ ast::Type *Sema::ExprChecker::checkMethodCall(ast::MethodCallExpr *node) {
   }
   if (!method) {
     if (ct ? S.isErroneousClass(ct)
-           : S.ErroneousClasses.count(st->getName()) != 0) {
+           : S.ErroneousClasses.count(ownerName) != 0) {
       ++S.SuppressedFollowOns; // the type's declaration was already reported
       return nullptr;
     }
     // `obj.cb(args)` with `cb` a field of function type: a call through
-    // the field's value (the receiver is read, not changed).
-    ast::Type *fieldTy = ct ? ct->findField(node->getMethodName())
-                            : st->findField(node->getMethodName());
+    // the field's value (the receiver is read, not changed).  An enum has
+    // no fields of its own: its payloads' are a variant's.
+    ast::Type *fieldTy = ct   ? ct->findField(node->getMethodName())
+                         : st ? st->findField(node->getMethodName())
+                              : nullptr;
     auto *fnt = fieldTy ? ast::dyn_cast<ast::FunctionType>(fieldTy) : nullptr;
     if (fnt && node->hasTypeArgs()) {
       S.error(node->getLocation(),
@@ -4338,7 +4349,7 @@ ast::Type *Sema::ExprChecker::checkMethodCall(ast::MethodCallExpr *node) {
     if (fnt) {
       if (!S.checkMemberAccess(ct ? static_cast<ast::Type *>(
                                         S.fieldOwner(ct, node->getMethodName()))
-                                  : static_cast<ast::Type *>(st),
+                                  : vt,
                                node->getMethodName(), node->getLocation()))
         return nullptr;
       ast::Type *ret = S.checkFunctionValueCall(fnt, node->getArguments(),
@@ -4370,7 +4381,7 @@ ast::Type *Sema::ExprChecker::checkMethodCall(ast::MethodCallExpr *node) {
   // name, which starts its instantiation's).
   if (!S.checkMemberAccess(ct ? static_cast<ast::Type *>(
                                     S.declaringClass(ct, node->getMethodName()))
-                              : static_cast<ast::Type *>(st),
+                              : vt,
                            writtenName, node->getLocation()))
     return nullptr;
 
@@ -6010,6 +6021,9 @@ bool Sema::visitTranslationUnit(ast::TranslationUnit *node) {
       ok = false;
   if (!populateStructs())
     ok = false;
+  // Then the enums' methods, whose signatures may name any of those types.
+  if (!populateEnums(node))
+    ok = false;
   // The optionals of tuples and structs resolved so far, now that every
   // struct's size is known; the rest are checked where they are resolved.
   StructsPopulated = true;
@@ -6091,12 +6105,14 @@ bool Sema::visitTranslationUnit(ast::TranslationUnit *node) {
   if (!checkEntryPoint(node, declaredFns))
     ok = false;
 
-  // Now check class and struct method bodies (they can resolve free
+  // Now check class, struct and enum method bodies (they can resolve free
   // functions) …
   if (!node->getClassDecls().empty())
     if (!checkClassBodies())
       ok = false;
   if (!checkStructBodies())
+    ok = false;
+  if (!checkEnumBodies(node))
     ok = false;
 
   // … and finally free-function bodies (signatures all registered above;
@@ -6452,13 +6468,26 @@ bool Sema::visitAssignStmt(ast::AssignStmt *node) {
     return false;
   }
   // `self` is the method's object, or a struct method's receiver: it names
-  // what the method was called on, and cannot name something else.
+  // what the method was called on, and cannot name something else.  An
+  // enum's method is the exception: its value is a variant, which it has no
+  // fields to assign, so `self = E::V` is how a method changes the receiver
+  // (#578).
   if (varName == names::kSelf && CurrentClassCtx &&
-      !CurrentClassCtx->MethodName.empty()) {
+      !CurrentClassCtx->MethodName.empty() && !CurrentClassCtx->Enum) {
     error(node->getLocation(),
           std::string("cannot assign to 'self'") +
-              (CurrentClassCtx->Struct ? ": assign its fields instead" : ""));
+              (CurrentClassCtx->value() ? ": assign its fields instead" : ""));
     return false;
+  }
+  if (varName == names::kSelf && CurrentClassCtx && CurrentClassCtx->Enum) {
+    // A `view fn` reads the value it was called on, whatever its variant.
+    if (CurrentClassCtx->ViewMethod) {
+      error(node->getLocation(), "'self' is read-only in 'view fn " +
+                                     CurrentClassCtx->MethodName + "'");
+      return false;
+    }
+    if (CurrentMethodUse)
+      CurrentMethodUse->ChangesSelf = true;
   }
   // The variable is still declared after this error.  A `weak` local may
   // take a `view`: it owns nothing (a `weak` local of a `view` reads as

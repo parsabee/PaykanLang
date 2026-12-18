@@ -12,9 +12,9 @@ errors and results kept as values, then gives the precise rules.
 
 ## A function that fails
 
-An **error** is a class or a struct that implements the builtin trait `Raisable`, whose one
-requirement is `view fn message() -> Str`: it lists the trait in its header, `class ParseError
-is Raisable`. A function that can fail writes the errors it may
+An **error** is a class, a struct or an enum that implements the builtin trait `Raisable`,
+whose one requirement is `view fn message() -> Str`: it lists the trait in its header,
+`class ParseError is Raisable`. A function that can fail writes the errors it may
 end with after its result type, and **`raise`** leaves the function with one of them:
 
 ```pkn
@@ -491,10 +491,13 @@ body](05-classes.md#a-class-without-a-body)). The standard library's `err::Statu
 ([`::error`](../stdlib/error.md)) implements `Raisable`, so a program can raise and handle
 it like its own errors.
 
-Nothing else is an error: no builtin type, tuple, optional, function type, array or result,
-and not an enum yet (an enum has no `impl` blocks: wrap it, `struct ParseError { kind:
-ParseKind; }`). An error set value implements `Raisable` itself: its `message()` is the
-message of the error it holds.
+An enum implements it the same way, with `message()` in an `impl` block of its own
+(`enum Fail is Raisable { Bad, Worse }`), a tagged union included, so one enum can name every
+error of a kind ([Methods](07-enums.md#methods)).
+
+Nothing else is an error: no builtin type, tuple, optional, function type, array or result.
+An error set value implements `Raisable` itself: its `message()` is the message of the error
+it holds.
 
 Like every builtin trait's, the name `Raisable` cannot be given to a class, a struct, an enum,
 a function or a trait (`'Raisable' is a builtin trait and cannot be redeclared`). The name
@@ -1462,8 +1465,6 @@ statements](../grammar.md#6-statements).
 
 ## Not supported yet
 
-- **Enum errors**: an enum has no `impl` blocks yet, so it cannot implement `Raisable`; wrap
-  it in a struct.
 - **The set of no errors**: there is no `never`, so no template is generic over whether its
   function argument can fail; a higher-order function takes a fallible function of one
   written set, or of a parameter bounded `is Raisable` ([A type parameter as an

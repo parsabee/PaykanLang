@@ -451,16 +451,29 @@ bool Sema::checkEnumTraits(const ast::EnumDecl *ed, ast::EnumType *et,
       ok = false;
       continue;
     }
-    const auto &reqs = tr->Trait->Decl->getMethods();
-    if (!reqs.empty()) {
-      error(loc, "'" + typeName(et) + "' is '" + traitRefName(*tr) +
-                     "' but has no method '" + reqs.front()->getName() +
-                     "': an enum has no methods yet (an 'impl' block is a "
-                     "class's or a struct's)");
-      ok = false;
-      continue;
+    // A trait with methods: the enum's `impl` blocks have them (#578), as a
+    // struct's have those of the block its entry stands for.  One the enum
+    // has not is said with the block to write it in, as a class's is
+    // (missingListMethod); one it has that does not fit is said as it is.
+    if (!tr->Trait->Decl->getMethods().empty()) {
+      std::string why;
+      for (auto *req : tr->Trait->Decl->getMethods())
+        if (!methodOf(et, req->getName())) {
+          why = "has no method '" + req->getName() + "': add it in an 'impl " +
+                typeName(et) + "' block";
+          break;
+        }
+      if (why.empty())
+        if (std::string unmet = unmetRequirement(et, *tr); !unmet.empty())
+          why = unmet;
+      if (!why.empty()) {
+        error(loc, "'" + typeName(et) + "' is '" + traitRefName(*tr) +
+                       "' but " + why);
+        ok = false;
+        continue;
+      }
     }
-    // A trait without methods: the enum implements it.
+    // The enum implements it.
     TraitImpls[et].push_back(*tr);
     ListedConformances.push_back({et, *tr, typeName(entry)});
   }

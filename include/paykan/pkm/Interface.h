@@ -204,6 +204,10 @@ struct EnumRec {
   /// are the STRUCT record `Name::variant`.  Written after the variants
   /// only when there are any.
   std::vector<std::string> PayloadVariants;
+  /// The methods of its `impl` blocks, encoded as a struct's are; written
+  /// after the variants, which an enum with methods then always writes a
+  /// count for, 0 included.
+  std::vector<ClassRec::Method> Methods;
   bool operator==(const EnumRec &) const = default;
 };
 

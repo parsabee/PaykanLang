@@ -394,10 +394,9 @@ fn main() -> int { return 0; }
 )");
   expectErrors(r, 2);
   expectAll(r, {":2:15: error: 'Color' is 'Named' but has no method 'name': "
-                "an enum has no methods yet (an 'impl' block is a class's or "
-                "a struct's)",
+                "add it in an 'impl Color' block",
                 ":2:23: error: 'Color' is 'Hashable' but has no method "
-                "'hash': an enum has no methods yet"});
+                "'hash': add it in an 'impl Color' block"});
   // Per instance.
   r = semaCheck(R"(enum Maybe<T> is Copyable { Just(v: T), Nothing }
 fn main() -> int { let m: Maybe<Str> = Maybe::Nothing; return 0; }

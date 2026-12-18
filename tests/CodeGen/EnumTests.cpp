@@ -470,3 +470,53 @@ fn main() -> int {
   EXPECT_EQ(r.StdOut, "Open(owner: 1, balance: 30)\n");
   g.expectNoLeaks("ABorrowOfAnInoutBindingKeepsItInUse");
 }
+
+// An enum's methods (#578): a `view fn` that reads `self`, a plain `fn` that
+// assigns a variant to it, one that takes the enum, a method on a temporary,
+// and a tagged union's, which binds its own fields.
+TEST(EnumCodeGen, ImplMethods) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(
+import ::io;
+
+enum Color { Red, Green }
+
+impl Color {
+  view fn name() -> Str {
+    match self { Red { return "red"; } Green { return "green"; } }
+  }
+  fn flip() {
+    match self { Red { self = Color::Green; } Green { self = Color::Red; } }
+  }
+  view fn same(other: Color) -> bool { return self == other; }
+}
+
+enum Shape { Circle(r: int), Rect(w: int, h: int) }
+
+impl Shape {
+  view fn area() -> int {
+    match self {
+      c: view Circle { return 3 * c.r * c.r; }
+      r: view Rect { return r.w * r.h; }
+    }
+  }
+}
+
+fn named(c: view Color) -> Str { return c.name(); }
+
+fn main() -> int {
+  c = Color::Red;
+  io::println(c.name());
+  c.flip();
+  io::println(c.name() + " " + Str(c.same(Color::Green)) + " " + c.toString());
+  io::println(Color::Red.name() + " " + named(c));
+  shapes = [Shape::Rect(3, 4), Shape::Circle(2)];
+  io::println(Str(shapes[0].area()) + " " + Str(shapes[1].area()) + " " +
+              Str(Shape::Circle(1).area()));
+  return 0;
+}
+)");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "red\ngreen True Green\nred green\n12 12 3\n");
+  g.expectNoLeaks("ImplMethods");
+}

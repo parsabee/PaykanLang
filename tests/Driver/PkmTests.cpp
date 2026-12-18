@@ -4851,6 +4851,72 @@ TEST(Pkm, WeakFieldsAcrossModules) {
   fs::remove_all(dir);
 }
 
+// An enum's methods reach an importer (#578), from the sources and from the
+// .pkm alike: the interface carries them as a struct's, and the conformance
+// they give the enum lets a bound of the module's trait take it.
+TEST(Pkm, EnumMethodsAcrossModules) {
+  REQUIRE_BACKEND();
+  auto dir = fs::temp_directory_path() /
+             ("pkm_enum_methods_" + std::to_string(getpid()));
+  fs::remove_all(dir);
+  writeFile(dir / "shapes.pkn",
+            "trait Named { view fn name() -> Str; }\n"
+            "enum Color is Named { Red, Green }\n"
+            "impl Color {\n"
+            "  view fn name() -> Str {\n"
+            "    match self { Red { return \"red\"; } "
+            "Green { return \"green\"; } }\n"
+            "  }\n"
+            "  fn flip() { match self { Red { self = Color::Green; } "
+            "Green { self = Color::Red; } } }\n"
+            "  view fn same(other: Color) -> bool { return self == other; }\n"
+            "}\n"
+            "enum Shape { Circle(r: int), Rect(w: int, h: int) }\n"
+            "impl Shape {\n"
+            "  view fn area() -> int {\n"
+            "    match self {\n"
+            "      c: view Circle { return 3 * c.r * c.r; }\n"
+            "      r: view Rect { return r.w * r.h; }\n"
+            "    }\n"
+            "  }\n"
+            "}\n");
+  writeFile(dir / "main.pkn",
+            "import ::io; import shapes;\n"
+            "fn label<T is shapes::Named>(x: view T) -> Str "
+            "{ return x.name(); }\n"
+            "fn main() -> int {\n"
+            "  c = shapes::Color::Red;\n"
+            "  io::print(c.name() + \" \");\n"
+            "  c.flip();\n"
+            "  io::print(c.name() + \" \" + Str(c.same(shapes::Color::Green)) "
+            "+ \" \" + label(c) + \" \");\n"
+            "  s = shapes::Shape::Rect(3, 4);\n"
+            "  io::println(Str(s.area()) + \" \" + "
+            "Str(shapes::Shape::Circle(2).area()));\n"
+            "  return 0;\n}\n");
+  auto paykan = [&](const std::string &args) {
+    return run("cd " + dir.string() + " && " + paykanCmd() + " " + args);
+  };
+  const std::string expected = "red green True green 12 12\n";
+  auto src = paykan("--track-heap main.pkn");
+  ASSERT_EQ(src.exitCode, 0) << src.out;
+  EXPECT_TRUE(contains(src.out, expected)) << src.out;
+  EXPECT_TRUE(contains(src.out, "live blocks       : 0")) << src.out;
+  ASSERT_EQ(paykan("--emit-pkm shapes.pkn").exitCode, 0);
+  fs::remove(dir / "shapes.pkn");
+  auto pkm = paykan("--track-heap main.pkn");
+  ASSERT_EQ(pkm.exitCode, 0) << pkm.out;
+  EXPECT_TRUE(contains(pkm.out, expected)) << pkm.out;
+  EXPECT_TRUE(contains(pkm.out, "live blocks       : 0")) << pkm.out;
+  auto dump = paykan("pkm dump --section=iface shapes.pkm");
+  for (const char *line : {"    method name() -> Str flags 0x6",
+                           "    method flip() -> void flags 0x4",
+                           "    method same($shapes::Color) -> bool flags 0x6",
+                           "  impl $shapes::Named for $shapes::Color"})
+    EXPECT_TRUE(contains(dump.out, line)) << line << "\n" << dump.out;
+  fs::remove_all(dir);
+}
+
 // A generic struct is a template like a generic class: its module, and a
 // module that instantiates it, are cached, and the instantiation is one
 // struct whoever makes it, from the sources and from the cache alike.

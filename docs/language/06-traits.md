@@ -356,9 +356,9 @@ Spades
   type): a class, a struct, an enum, a builtin type or an unknown name is an error at its
   entry. A trait of another module is refused, as in an `impl ... for` block
   ([Not Supported Yet](#not-supported-yet)).
-- An enum's list is checked on its own, since an enum has no `impl` blocks yet: a built-in
-  trait is a claim, a trait without methods is implemented, and a trait with methods cannot
-  be met ([Enums](07-enums.md#declaration)).
+- An enum's list is checked on its own: a built-in trait is a claim, a trait without methods
+  is implemented, and a trait with methods is met by the methods of the enum's `impl` block
+  ([Enums](07-enums.md#declaration)).
 
 ```pkn
 trait Named { view fn name() -> Str; }
@@ -888,7 +888,8 @@ A class or a struct implements it by listing it, `class ParseError is Raisable`,
 `message()`; a class's subclasses implement it through the class, as every trait. An error
 set's value (`e: _` binding what several arms leave) implements it too, its `message()` the
 one of the error it holds. No builtin type, tuple, optional, array, function type or result
-does, and an enum cannot yet (an enum has no `impl` blocks).
+does. An enum implements it with `message()` in an `impl` block of its own, as a struct
+does.
 
 A trait's requirement may be fallible: `trait Source { view fn read() -> Str ! A | B; }`. An
 implementation meets it with the trait's signature or with a smaller error set, none
@@ -923,7 +924,7 @@ declares one; it cannot be implemented`. As a bound, `T is Deinitializable` take
 | A larger error set | An implementation's method declares an error its requirement does not: `... an implementation may leave errors out of the trait's set, not add any ('C')` (see [Raisable](#raisable)) |
 | Bad requirement | A requirement names an unknown type, repeats a method's name, has two parameters of one name or one named like a type (`fn m(u8: int)`) or `self`, or is `__init__`, `__deinit__` or `destroy`; or it names `Self` or a type parameter in a form no block can make right (`o: atomic (Q, int)`, `-> Q ! Base | Sub`). Reported once, at the requirement |
 | Requirement the block breaks | A requirement that names `Self` or a type parameter is wrong with the block's type and trait arguments: at the block, `'Node' does not implement trait 'Copyable', which 'Other' requires of 'W'` for `impl Conv<Node> for C` against `view Other<Q>`, with a note at the part of the requirement (`in parameter 'o' of method 'cv' of trait 'Conv<Node>'`) |
-| Missing or mismatched method | The class has no method a requirement names, or its signature differs; for a trait of an `is` list, at its entry: `'B' is 'Named' but has no method 'name': add 'view fn name() -> Str' in an 'impl B' block` (an enum's: `... an enum has no methods yet (an 'impl' block is a class's or a struct's)`) |
+| Missing or mismatched method | The class has no method a requirement names, or its signature differs; for a trait of an `is` list, at its entry: `'B' is 'Named' but has no method 'name': add 'view fn name() -> Str' in an 'impl B' block` (an enum's: `'Color' is 'Named' but has no method 'name': add it in an 'impl Color' block`) |
 | A generic method for a requirement | The type's only method of a requirement's name has type parameters of its own: `method 'map' of 'Box<int>' is generic and cannot meet the requirement 'map' of trait 'Mapper'` |
 | Extra method | An `impl ... for` block has a method, or a `static fn`, its trait does not require |
 | Implemented twice | An `impl ... for` block of a trait the class, or a superclass (also one of another module), already implements (every class implements `Showable`); in an `is` list such a trait is a claim, and an entry an `impl ... for` block also declares is declared once |
@@ -1029,7 +1030,7 @@ module](15-modules.md#private-to-the-module), as any other declaration is: `lib:
 
 ## Not Supported Yet
 
-`impl ... for` a built-in type, an enum, or a class of another module
+`impl ... for` a built-in type or a class, struct or enum of another module
 ([#526](https://github.com/parsabee/PaykanLang/issues/526)), default methods, `static fn`
 requirements, requirements with type parameters of their own, and a conditional `impl`
 block bounded by anything but a built-in trait

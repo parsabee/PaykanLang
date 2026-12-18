@@ -188,6 +188,12 @@ void dumpIface(const File &f, std::ostream &os) {
        << "] { " << list(e.Variants) << " }\n";
     if (!e.PayloadVariants.empty())
       os << "    fields in { " << list(e.PayloadVariants) << " }\n";
+    for (const ClassRec::Method &m : e.Methods)
+      os << "    method " << m.Name << "(" << params(m.ParamTypeNames, m.Modes)
+         << ") -> " << result(m.Modes) << m.ReturnTypeName << " flags "
+         << detail::hex(m.Flags & ~(kMethodParSafe | kMethodWaits))
+         << ((m.Flags & kMethodParSafe) ? " par-safe" : "")
+         << ((m.Flags & kMethodWaits) ? " waits" : "") << "\n";
   }
   for (const ClassRec &c : i.Classes) {
     os << (c.Final ? "  final class " : "  class ") << c.Name << " super "

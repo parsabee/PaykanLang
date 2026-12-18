@@ -232,7 +232,7 @@ TEST(Interface, WeakFields) {
 TEST(Interface, TaggedUnionVariants) {
   Interface i;
   i.Module = "shapes";
-  i.Enums.push_back({"Shape", {"Empty", "Rect"}, true, "shapes", {"Rect"}});
+  i.Enums.push_back({"Shape", {"Empty", "Rect"}, true, "shapes", {"Rect"}, {}});
   StructRec rect;
   rect.Name = "Shape::Rect";
   rect.OriginModule = "shapes";
@@ -666,13 +666,13 @@ TEST(Interface, ImplRecordsAreChecked) {
         << trait;
   EXPECT_EQ(rejects({{"", "Hashable"}}),
             "DECLS: an IMPL record names no type (at byte 2)");
-  // The type of no record, an ENUM record's and a builtin type's: no CLASS
-  // or STRUCT record of the blob.
-  for (const char *type : {"Ghost", "Color", "int"})
+  // The type of no record and a builtin type's: no CLASS, STRUCT or ENUM
+  // record of the blob (an enum has its conformances, #578).
+  for (const char *type : {"Ghost", "int"})
     EXPECT_EQ(rejects({{type, "Hashable"}}),
               "DECLS: 'impl Hashable for " + std::string(type) +
-                  "': the interface describes no class or struct '" + type +
-                  "'")
+                  "': the interface describes no class, struct or enum '" +
+                  type + "'")
         << type;
   EXPECT_EQ(rejects({{"Key", "Hashable"}, {"Key", "Hashable"}}),
             "DECLS: records are not sorted by (tag, name) with unique names "

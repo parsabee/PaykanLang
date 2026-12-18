@@ -815,6 +815,24 @@ fn main() -> int { return 0; }
   std::filesystem::remove_all(tmp);
 }
 
+// An enum's `impl` block is its module's, as a struct's is (#578).
+TEST(Module, ImplForImportedEnumErr) {
+  auto tmp = (paykan::test::tempDir() / "pkn_ms_enum_impl").string();
+  std::filesystem::remove_all(tmp);
+  writeFile(tmp, "lib/m.pkn", "enum E { X, Y }\n");
+  auto main = writeFile(tmp, "main.pkn", R"(import lib::m;
+impl m::E { view fn f() -> int { return 1; } }
+fn main() -> int { return 0; }
+)");
+  auto r = semaCheckFile(main, tmp);
+  EXPECT_FALSE(r.Ok);
+  EXPECT_NE(r.Diagnostics.find("main.pkn:2:1: error: an 'impl' block for an "
+                               "enum of another module is not supported yet"),
+            std::string::npos)
+      << r.Diagnostics;
+  std::filesystem::remove_all(tmp);
+}
+
 // A generic class's `impl Trait for` blocks go with its template: an
 // importer's instantiation checks them as the module would check its own
 // (`Box<float>` in gb is the same error), in gb's file, with the importer's
@@ -1359,7 +1377,7 @@ fn main() -> int { return 0; }
         "'Hashable', but its 'view fn hash() -> Str' does not match 'view fn "
         "hash() -> int'",
         "import of module 'lib': the interface says 'Ghost' implements "
-        "'Hashable', but it describes no class or struct 'Ghost'",
+        "'Hashable', but it describes no class, struct or enum 'Ghost'",
         "import of module 'lib': the interface says 'Key' implements 'Named', "
         "which is neither a built-in trait an 'impl' block implements nor a "
         "trait the module declares",

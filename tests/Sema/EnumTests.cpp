@@ -680,7 +680,7 @@ TEST(Enum, GenericEnumDeclarationsChecked) {
                 "duplicate variant 'A' in enum 'M'"},
            Case{"enum M<T> { A(x: T) }\nimpl M<T> { fn f() -> int { return "
                 "1; } }",
-                "an 'impl' block for an enum is not supported yet"},
+                "an 'impl' block for a generic enum is not supported yet"},
            Case{"enum Color { Red }\nfn f(c: Color<int>) { }",
                 "'Color' is not a generic enum and takes no type arguments"},
        }) {
@@ -726,4 +726,135 @@ TEST(Enum, GenericEnumCannotHoldItself) {
                 "enum L<T> { Nil, Cons(n: Node<T>) }\n" +
                 wrapMain("l = L::Cons(Node(1, L<int>::Nil));"));
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
+}
+
+// --- Methods (`impl`) -------------------------------------------------------
+
+// An enum's `impl` block (#578): its methods take the receiver's storage as
+// `self`, so a plain `fn` may assign a variant to it and a `view fn` may not.
+TEST(Enum, ImplMethods) {
+  auto r = semaCheck("enum Color { Red, Green }\n"
+                     "impl Color {\n"
+                     "  view fn name() -> Str {\n"
+                     "    match self { Red { return \"red\"; } "
+                     "Green { return \"green\"; } }\n"
+                     "  }\n"
+                     "  fn flip() { match self { Red { self = Color::Green; } "
+                     "Green { self = Color::Red; } } }\n"
+                     "  view fn same(other: Color) -> bool "
+                     "{ return self == other; }\n"
+                     "}\n" +
+                     wrapMain("c = Color::Red;\n"
+                              "  c.flip();\n"
+                              "  b = c.same(Color::Green);\n"
+                              "  s = c.name();\n"
+                              "  t = Color::Red.name();"));
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+}
+
+// A tagged union's, which binds its own fields in the method's `match`.
+TEST(Enum, ImplMethodsOfATaggedUnion) {
+  auto r = semaCheck("enum Shape { Circle(r: int), Rect(w: int, h: int) }\n"
+                     "impl Shape {\n"
+                     "  view fn area() -> int {\n"
+                     "    match self {\n"
+                     "      c: view Circle { return 3 * c.r * c.r; }\n"
+                     "      r: view Rect { return r.w * r.h; }\n"
+                     "    }\n"
+                     "  }\n"
+                     "}\n" +
+                     wrapMain("s = Shape::Rect(3, 4);\n  a = s.area();"));
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+}
+
+// What an enum's `impl` block cannot declare, and what it cannot do to
+// `self`.
+TEST(Enum, ImplMethodsChecked) {
+  struct Case {
+    const char *Decls;
+    const char *Message;
+  };
+  for (const Case &c :
+       {Case{"impl E { fn __init__() { } }",
+             "an enum has no '__init__': a variant makes its value ('E::A')"},
+        Case{"impl E { fn __deinit__() { } }",
+             "an enum has no '__deinit__': an enum is never Deinitializable"},
+        Case{"impl E { fn f<T>(x: view T) { } }",
+             "a generic method of an enum is not supported yet"},
+        Case{"impl E { static fn make() -> E { return E::A; } }",
+             "a 'static fn' of an enum is not supported yet: 'E::make' names "
+             "a variant"},
+        Case{"impl E { view fn toString() -> Str { return \"e\"; } }",
+             "enum 'E' already has a method 'toString'"},
+        Case{"impl E { view fn f() -> int { return 1; } "
+             "view fn f() -> int { return 2; } }",
+             "enum 'E' already has a method 'f'"},
+        Case{"impl E { view fn f() { self = E::B; } }",
+             "'self' is read-only in 'view fn f'"},
+        Case{"impl E { shared fn f() { } }",
+             "an enum's method cannot be a 'shared fn'"},
+        Case{"impl E { atomic fn f() { } }",
+             "an enum's method cannot be an 'atomic fn'"},
+        Case{"impl E { view fn f() -> int { return self.x; } }",
+             "member access '.x' on non-class type 'E'"},
+        Case{"impl E { view fn f() -> int { return 1; } }\n"
+             "fn use(e: view E) -> int { return e.g(); }",
+             "no method 'g' on type 'E'"}}) {
+    auto r = semaCheck("enum E { A, B }\n" + std::string(c.Decls) + "\n" +
+                       wrapMain(""));
+    EXPECT_FALSE(r.Ok) << c.Decls;
+    EXPECT_NE(r.Diagnostics.find(c.Message), std::string::npos)
+        << c.Decls << "\n"
+        << r.Diagnostics;
+  }
+}
+
+// A method that may change `self` needs a receiver that can change, as a
+// struct's does: not a `let` value, not a tuple's element.
+TEST(Enum, ImplMethodsNeedAReceiverThatCanChange) {
+  const std::string decls =
+      "enum E { A, B }\n"
+      "impl E {\n"
+      "  view fn n() -> int { return 1; }\n"
+      "  fn flip() { match self { A { self = E::B; } B { self = E::A; } } }\n"
+      "}\n";
+  auto r = semaCheck(decls + wrapMain("let c = E::A;\n  c.flip();"));
+  EXPECT_NE(r.Diagnostics.find("'c' is declared with 'let'; its value cannot "
+                               "change, and 'flip' is not a 'view fn'"),
+            std::string::npos)
+      << r.Diagnostics;
+  r = semaCheck(decls + wrapMain("t = (E::A, 1);\n  t.0.flip();"));
+  EXPECT_NE(r.Diagnostics.find("cannot change an enum in element '.0' of type "
+                               "'(E, int)': tuples are immutable, and 'flip' "
+                               "is not a 'view fn'"),
+            std::string::npos)
+      << r.Diagnostics;
+  // A `view fn` of either is fine, and so is a plain one of a variable.
+  r = semaCheck(decls + wrapMain("let c = E::A;\n"
+                                 "  let t = (E::A, 1);\n"
+                                 "  i = c.n() + t.0.n();\n"
+                                 "  d = E::A;\n  d.flip();"));
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+}
+
+// A trait with methods, which an enum meets in its `impl` block.
+TEST(Enum, ImplMethodsMeetATrait) {
+  const std::string decls = "trait Named { view fn name() -> Str; }\n"
+                            "enum Color is Named { Red, Green }\n";
+  auto r = semaCheck(decls +
+                     "impl Color { view fn name() -> Str { return \"c\"; } }\n"
+                     "fn label<T is Named>(x: view T) -> Str "
+                     "{ return x.name(); }\n" +
+                     wrapMain("s = label(Color::Red);"));
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+  // Missing, and present with the wrong signature.
+  r = semaCheck(decls + wrapMain(""));
+  EXPECT_NE(r.Diagnostics.find("'Color' is 'Named' but has no method 'name': "
+                               "add it in an 'impl Color' block"),
+            std::string::npos)
+      << r.Diagnostics;
+  r = semaCheck(decls + "impl Color { view fn name() -> int { return 1; } }\n" +
+                wrapMain(""));
+  EXPECT_NE(r.Diagnostics.find("'Color' is 'Named' but"), std::string::npos)
+      << r.Diagnostics;
 }

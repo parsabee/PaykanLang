@@ -203,14 +203,16 @@ bool Sema::captureVariable(const std::string &name, ast::Type *ty, Scope *owner,
       // function would be a second owner of a unique object (#369).
       // Reported, the capture goes on: the method's other checks (what
       // `__init__` has assigned yet) still run.
-      if (outer && !outer->Struct && !outer->ViewMethod && !outer->SharedMethod)
+      if (outer && !outer->value() && !outer->ViewMethod &&
+          !outer->SharedMethod)
         error(loc, "cannot capture 'self': a method borrows its receiver, "
                    "and a function captures by copy; a 'shared fn' may "
                    "capture it, or a 'weak' local of it ('me: weak mutable = "
                    "self;')");
-      if (outer && outer->Struct) {
-        error(loc, "'self' is the receiver's storage in a method of struct '" +
-                       outer->Struct->getName() +
+      if (ast::Type *value = outer ? outer->value() : nullptr) {
+        error(loc, "'self' is the receiver's storage in a method of " +
+                       std::string(Sema::typeKindWord(value)) + " '" +
+                       typeName(value) +
                        "'; a function cannot capture it (copy it into a "
                        "variable first)");
         return false;

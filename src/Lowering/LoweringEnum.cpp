@@ -211,4 +211,95 @@ Val ModuleLowering::emitPayloadEnumMatch(ast::MatchStmt *node) {
   return Val();
 }
 
+// -- Methods (#578)
+//
+// An enum's methods are the functions `E.m(self: ptr, ...)`, as a struct's
+// are: `self` is the address of the receiver's storage, so a method that is
+// not a `view fn` changes the receiver itself.  An enum without fields is an
+// i64 in that storage, a tagged union the bytes enumCarrier() lays out.
+
+ast::EnumType *ModuleLowering::getExprEnumType(ast::Expr *e) {
+  ast::Type *ty = e->getResolvedType();
+  if (auto *id = ast::dyn_cast<ast::Identifier>(e); id && CurrentScope)
+    if (ast::Type *t = CurrentScope->lookupASTType(id->getName()))
+      ty = t;
+  if (!ty)
+    return nullptr;
+  return ast::dyn_cast<ast::EnumType>(canonicalizeDeclType(ty));
+}
+
+const std::string &ModuleLowering::valueTypeName(const ast::Type *ty) {
+  if (const auto *et = ast::dyn_cast<ast::EnumType>(ty))
+    return et->getName();
+  return ast::cast<ast::StructType>(ty)->getName();
+}
+
+Val ModuleLowering::emitReceiverAddress(ast::Expr *recv, ast::Type *owner,
+                                        std::vector<Val> &keep) {
+  // A value held in memory: its bytes, a temporary's included.
+  if (ast::isMemType(owner))
+    return emitMemAddress(recv);
+  // A place of its own: its storage, which the method may assign to.
+  if (ast::isa<ast::Identifier>(recv) ||
+      ast::isa<ast::MemberAccessExpr>(recv) ||
+      ast::isa<ast::SubscriptExpr>(recv) || ast::isa<ast::TupleIndexExpr>(recv))
+    return emitInoutArg(recv, keep);
+  // A temporary (a variant, a call's result): a slot of its own, which
+  // nothing reads after the call.
+  Val v = emitExpr(recv);
+  if (!v)
+    return Val();
+  pir::LocalId slot = B.addLocal("recv", v.Ty);
+  B.store(slot, v);
+  return B.localAddr(slot, "recv.addr");
+}
+
+void ModuleLowering::declareEnum(ast::EnumDecl *ed) {
+  auto *et = ASTCtx.lookupEnumType(ed->getName());
+  if (!et)
+    return;
+  for (auto *funcDecl : ed->getMethods()) {
+    auto *md = et->findMethod(funcDecl->getName());
+    if (!md)
+      continue;
+    pir::Function *fn =
+        getOrCreateFunction(ed->getName() + kNameSep + funcDecl->getName(),
+                            structMethodSignature(md));
+    fn->Params[0].Name = kSelf;
+    nameParams(*fn, 1, funcDecl->getParams());
+    Bodies[fn->Name] = funcDecl;
+    BodyOwners[funcDecl] = et;
+  }
+}
+
+void ModuleLowering::lowerEnumMethod(ast::EnumDecl *ed, ast::EnumType *et,
+                                     ast::FuncDecl *funcDecl) {
+  auto *md = et->findMethod(funcDecl->getName());
+  if (!md)
+    return;
+  pir::Function *fn =
+      FuncByName.at(ed->getName() + kNameSep + funcDecl->getName());
+  FunctionStateGuard fnState(*this, fn, md->getReturnType(),
+                             /*methodClassTy=*/nullptr);
+  ScopeGuard guard(*this);
+  // `self` names the receiver's storage, as an `inout` parameter of the
+  // enum's type names its caller's.
+  size_t at = declareParam(kSelf, fn->Params, 0, et, ast::ParamMode::Inout, {});
+  for (size_t i = 0; i < funcDecl->getParams().size(); ++i)
+    at += declareParam(funcDecl->getParams()[i].getName(), fn->Params, at,
+                       md->getParamTypes()[i], funcDecl->getParams()[i].Mode,
+                       funcDecl->getParams()[i].Qual);
+  emitBody(funcDecl->getBody());
+  emitImplicitReturn(fn->Sig);
+}
+
+Val ModuleLowering::lowerEnumDecl(ast::EnumDecl *ed) {
+  auto *et = ASTCtx.lookupEnumType(ed->getName());
+  if (!et)
+    return Val();
+  for (auto *funcDecl : ed->getMethods())
+    lowerEnumMethod(ed, et, funcDecl);
+  return Val();
+}
+
 } // namespace paykan::lowering

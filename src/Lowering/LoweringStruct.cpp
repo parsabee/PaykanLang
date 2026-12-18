@@ -403,41 +403,44 @@ bool ModuleLowering::runsNoCode(ast::Expr *e) {
   return false;
 }
 
-Val ModuleLowering::ExprEmitter::emitStructMethodCall(ast::MethodCallExpr *node,
-                                                      ast::StructType *st,
-                                                      bool wantAddress) {
+Val ModuleLowering::ExprEmitter::emitValueMethodCall(ast::MethodCallExpr *node,
+                                                     ast::Type *owner,
+                                                     bool wantAddress) {
   const std::string &mname = node->getMethodName();
-  ast::MethodDecl *method = st->findMethod(mname);
+  const std::string &ownerName = ModuleLowering::valueTypeName(owner);
+  ast::MethodTable *table = owner->methods();
+  ast::MethodDecl *method = table ? table->find(mname) : nullptr;
   pir::Function *fn =
-      method ? L.lookupTypeFunction(st->getName(),
-                                    st->getName() + kNameSep + mname)
+      method ? L.lookupTypeFunction(ownerName, ownerName + kNameSep + mname)
              : nullptr;
   if (!fn) {
-    L.reportInternalError("no function for method '" + mname + "' of struct '" +
-                          st->getName() + "'");
+    L.reportInternalError(
+        "no function for method '" + mname + "' of " +
+        std::string(ast::isa<ast::EnumType>(owner) ? "enum" : "struct") + " '" +
+        ownerName + "'");
     return Val();
   }
   // The receiver's storage, for the whole call: a variable's, a field's or
   // an element's own bytes, or a temporary's, released after the call.
   size_t mark = L.MemTemps.size();
-  Val self = L.emitMemAddress(node->getReceiver());
+  std::vector<Val> keep;
+  Val self = L.emitReceiverAddress(node->getReceiver(), owner, keep);
   if (!self)
     return Val();
   // An awaited `view fn` of storage another task may change while this one
   // waits is lent the value it has now (Sema::checkAsyncMethodCall).
   if (node->snapshotsReceiver()) {
-    self = L.copyToTemporary(self, st, "lent");
-    if (L.memHoldsRefs(st))
-      L.MemTemps.emplace_back(self, st);
+    self = L.copyToTemporary(self, owner, "lent");
+    if (L.memHoldsRefs(owner))
+      L.MemTemps.emplace_back(self, owner);
   }
   std::vector<Val> args;
   std::vector<ExprValue> ownedArgs;
-  std::vector<Val> keep;
   // An `inout` result may be in an object the receiver's storage holds, as
   // in one an `inout` argument's does.
   InoutPlaces places;
   if (node->isInoutResult())
-    places.emplace_back(self, st);
+    places.emplace_back(self, owner);
   TryHoldMark tryHolds(L);
   if (!emitMethodArgs(node, method, fn->Sig, /*userDefined=*/true, args,
                       ownedArgs, keep, places))

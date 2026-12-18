@@ -137,7 +137,6 @@ fn main() -> int { return 0; }
   EXPECT_FALSE(r.Ok);
   expectAll(r, {"'Str' is a built-in type; an 'impl' block cannot add methods "
                 "to it",
-                "an 'impl' block for an enum is not supported yet",
                 "'impl' for undefined class 'Nope'"});
 }
 

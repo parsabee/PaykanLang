@@ -260,11 +260,12 @@ bool Sema::checkMethodReceiver(const ast::MethodCallExpr *call,
     return true;
   }
   const std::string what = "'" + call->getMethodName() + "' is not a 'view fn'";
-  // A struct method's `self` is the receiver's storage: the method changes
-  // the struct where it is, so the receiver must be a place that can
-  // change (as an assignment to one of its fields must).  A `let` value
-  // and a tuple's element are immutable.
-  if (ast::isa<ast::StructType>(call->getReceiver()->getResolvedType())) {
+  // A value type's method takes `self` as the receiver's storage: the
+  // method changes the value where it is, so the receiver must be a place
+  // that can change (as an assignment to one of its fields must).  A `let`
+  // value and a tuple's element are immutable.
+  ast::Type *recvTy = call->getReceiver()->getResolvedType();
+  if (ast::isa<ast::StructType>(recvTy) || ast::isa<ast::EnumType>(recvTy)) {
     if (std::string let = letValueRoot(call->getReceiver()); !let.empty()) {
       error(call->getLocation(), "'" + let +
                                      "' is declared with 'let'; its value "
@@ -274,7 +275,7 @@ bool Sema::checkMethodReceiver(const ast::MethodCallExpr *call,
     }
     if (const auto *ti = tupleElementHolding(call->getReceiver())) {
       error(call->getLocation(),
-            "cannot change a struct in element '." +
+            "cannot change " + typeKindPhrase(recvTy) + " in element '." +
                 std::to_string(ti->getIndex()) + "' of type '" +
                 typeName(ti->getTuple()->getResolvedType()) +
                 "': tuples are immutable, and " + what);

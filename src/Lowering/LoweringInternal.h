@@ -1168,11 +1168,11 @@ private:
                         std::vector<Val> &args,
                         std::vector<ExprValue> &ownedArgs,
                         std::vector<Val> &keep, InoutPlaces &places);
-    /// A call of a method of the struct @p st (LoweringStruct.cpp): the
-    /// receiver's address, then the arguments; @p wantAddress as for a
-    /// call's `inout` result.
-    Val emitStructMethodCall(ast::MethodCallExpr *node, ast::StructType *st,
-                             bool wantAddress);
+    /// A call of a method of the value type @p owner, a struct or an enum
+    /// (LoweringStruct.cpp): the receiver's address, then the arguments;
+    /// @p wantAddress as for a call's `inout` result.
+    Val emitValueMethodCall(ast::MethodCallExpr *node, ast::Type *owner,
+                            bool wantAddress);
     /// `b.at(i)`, `b.get(i)` and `b.len()` of a `mem::Buffer<T>` @p st
     /// holding a number type @p elem, read in place (the prototype): a
     /// bounds check and a load, as a fixed array's element, with no call
@@ -1380,6 +1380,25 @@ private:
                          ast::FuncDecl *funcDecl);
   /// The struct type of @p e's value, canonical in this module, or nullptr.
   ast::StructType *getExprStructType(ast::Expr *e);
+  /// The enum type of @p e's value, canonical in this module, or nullptr.
+  ast::EnumType *getExprEnumType(ast::Expr *e);
+  /// The declared name of a value type: a struct's or an enum's.
+  static const std::string &valueTypeName(const ast::Type *ty);
+  /// The address of a method's receiver @p recv of the value type @p owner:
+  /// its own storage where it is a place, so a method that assigns to
+  /// `self` writes the receiver, and a slot of its own for a temporary.
+  /// Objects the address is reached through are added to @p keep, which the
+  /// caller releases after the call.
+  Val emitReceiverAddress(ast::Expr *recv, ast::Type *owner,
+                          std::vector<Val> &keep);
+  /// The functions of @p ed's enum methods, with their bodies to lower.
+  void declareEnum(ast::EnumDecl *ed);
+  /// Lower the body of @p funcDecl, a method of @p ed's enum @p et, into
+  /// the function declareEnum declared for it.
+  void lowerEnumMethod(ast::EnumDecl *ed, ast::EnumType *et,
+                       ast::FuncDecl *funcDecl);
+  /// The method bodies of @p ed's enum.
+  Val lowerEnumDecl(ast::EnumDecl *ed);
   /// `T` when @p st is the standard library's `mem::Buffer<T>` (one field,
   /// `__data`, the runtime's buffer object as an `Obj`), which Sema says
   /// (SemaContext::BufferTypes); nullptr otherwise.

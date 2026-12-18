@@ -647,8 +647,8 @@ Sema::ModuleInfo Sema::exportModuleInfo(ast::TranslationUnit *tu,
     mi.Modes = m->getParamModes();
     return mi;
   };
-  // The conformances of @p ty, which the CLASS or STRUCT record @p name
-  // describes, to the built-in traits an `impl` block gives.  Called from
+  // The conformances of @p ty, which the CLASS, STRUCT or ENUM record @p
+  // name describes, to the built-in traits an `impl` block gives.  Called from
   // the record loops, so an IMPL record always names a record of its blob,
   // and never for a builtin type (registerBuiltinTraits gave those theirs).
   auto exportImpls = [&](const ast::Type *ty, const std::string &name) {
@@ -789,6 +789,13 @@ Sema::ModuleInfo Sema::exportModuleInfo(ast::TranslationUnit *tu,
       if (et->getPayload(i))
         ei.PayloadVariants.push_back(*et->getVariants()[i]);
     }
+    // Its `impl` methods (#578), as a struct's (a generic one is a
+    // template, carried in the templates section).
+    for (auto *m : et->getImplMethods())
+      if (m->getName().find('<') == std::string::npos)
+        ei.Methods.push_back(methodInfo(m));
+    exportImpls(et, name);
+    exportOptOut(et, name);
     info.ExportedEnums.push_back(std::move(ei));
   }
 
@@ -948,9 +955,18 @@ pkm::Interface Sema::toInterface(const ModuleInfo &info) {
                             toModeRecs(m.Modes)});
     iface.Structs.push_back(std::move(sr));
   }
-  for (auto &ei : info.ExportedEnums)
-    iface.Enums.push_back({ei.Name, ei.Variants, ei.IsLocal, ei.OriginModule,
-                           ei.PayloadVariants});
+  for (auto &ei : info.ExportedEnums) {
+    pkm::EnumRec er;
+    er.Name = ei.Name;
+    er.Variants = ei.Variants;
+    er.IsLocal = ei.IsLocal;
+    er.OriginModule = ei.OriginModule;
+    er.PayloadVariants = ei.PayloadVariants;
+    for (auto &m : ei.Methods)
+      er.Methods.push_back({m.Name, m.ReturnTypeName, m.ParamTypeNames, m.Flags,
+                            toModeRecs(m.Modes)});
+    iface.Enums.push_back(std::move(er));
+  }
   for (auto &ti : info.ExportedTraits) {
     pkm::TraitRec tr;
     tr.Name = ti.Name;
@@ -996,9 +1012,18 @@ Sema::ModuleInfo Sema::fromInterface(const pkm::Interface &iface) {
                             fromModeRecs(m.Modes)});
     info.ExportedStructs.push_back(std::move(si));
   }
-  for (auto &er : iface.Enums)
-    info.ExportedEnums.push_back({er.Name, er.Variants, er.IsLocal,
-                                  er.OriginModule, er.PayloadVariants});
+  for (auto &er : iface.Enums) {
+    ModuleInfo::EnumInfo ei;
+    ei.Name = er.Name;
+    ei.Variants = er.Variants;
+    ei.IsLocal = er.IsLocal;
+    ei.OriginModule = er.OriginModule;
+    ei.PayloadVariants = er.PayloadVariants;
+    for (auto &m : er.Methods)
+      ei.Methods.push_back({m.Name, m.ReturnTypeName, m.ParamTypeNames, m.Flags,
+                            fromModeRecs(m.Modes)});
+    info.ExportedEnums.push_back(std::move(ei));
+  }
   for (auto &tr : iface.Traits) {
     ModuleInfo::TraitInfo ti;
     ti.Name = tr.Name;
@@ -1611,6 +1636,8 @@ bool Sema::injectModule(const ModuleInfo &info, const std::string &qualifier,
     bool ok = true;
 
     // Enums first: class fields and method signatures may be enum-typed.
+    // Their methods come with the structs', once every type exists.
+    std::vector<const ModuleInfo::EnumInfo *> createdEnums;
     for (auto &ei : info.ExportedEnums) {
       recordOrigin(ei.Name, ei.OriginModule);
       auto *et = Ctx.lookupEnumType(ei.Name);
@@ -1625,6 +1652,7 @@ bool Sema::injectModule(const ModuleInfo &info, const std::string &qualifier,
         et = Ctx.registerEnumType(ei.Name, loc);
         for (auto &v : ei.Variants)
           et->addVariant(Ctx.intern(v));
+        createdEnums.push_back(&ei);
       } // else: already present — pointer identity preserved
       if (ei.IsLocal)
         addEnumAliases(et, ei.Name);
@@ -1821,6 +1849,17 @@ bool Sema::injectModule(const ModuleInfo &info, const std::string &qualifier,
           ok = false;
       }
     }
+
+    // An enum's methods (#578), the same way.
+    for (auto *ei : createdEnums) {
+      auto *et = Ctx.lookupEnumType(ei->Name);
+      for (auto &m : ei->Methods) {
+        if (auto *md = importedMethod(m, ei->Name))
+          et->addMethod(md);
+        else
+          ok = false;
+      }
+    }
     return ok;
   };
 
@@ -1837,6 +1876,8 @@ bool Sema::injectModule(const ModuleInfo &info, const std::string &qualifier,
       ast::Type *ty = Ctx.lookupStructType(ii.TypeName);
       if (!ty)
         ty = Ctx.lookupClassType(ii.TypeName);
+      if (!ty)
+        ty = Ctx.lookupEnumType(ii.TypeName);
       // A generic trait is named with its arguments (`$lib::Conv<int>`).
       std::string traitName = ii.Trait;
       std::vector<ast::Type *> traitArgs;
@@ -1851,7 +1892,7 @@ bool Sema::injectModule(const ModuleInfo &info, const std::string &qualifier,
       }
       auto t = Traits.find(traitName);
       if (!ty) {
-        error(loc, says + ", but it describes no class or struct '" +
+        error(loc, says + ", but it describes no class, struct or enum '" +
                        ii.TypeName + "'");
         ok = false;
         continue;

@@ -1431,6 +1431,8 @@ bool Sema::checkImplDecls(ast::TranslationUnit *tu) {
     localTypes.insert(cd->getName());
   for (auto *sd : tu->getStructDecls())
     localTypes.insert(sd->getName());
+  for (auto *ed : tu->getEnumDecls())
+    localTypes.insert(ed->getName());
   bool ok = true;
   for (auto *im : tu->getImplDecls()) {
     const std::string &name = im->getTypeName();
@@ -1447,20 +1449,28 @@ bool Sema::checkImplDecls(ast::TranslationUnit *tu) {
     }
     auto *ct = Ctx.lookupClassType(name);
     auto *st = Ctx.lookupStructType(name);
-    ast::Type *target = ct ? static_cast<ast::Type *>(ct) : st;
+    auto *et = Ctx.lookupEnumType(name);
+    ast::Type *target = ct   ? static_cast<ast::Type *>(ct)
+                        : st ? static_cast<ast::Type *>(st)
+                             : static_cast<ast::Type *>(et);
     ast::Type *named = Ctx.lookupType(name);
     std::string why;
     if ((ct && ct->isBuiltin()) || (named && ast::isa<ast::BuiltinType>(named)))
       why = "'" + name +
             "' is a built-in type; an 'impl' block cannot add "
             "methods to it";
+    else if (EnumTemplates.count(name))
+      // A generic enum's blocks would join each instance where it is made,
+      // as a generic struct's do (registerGenericTemplates), which nothing
+      // does for an enum yet (#578).
+      why = "an 'impl' block for a generic enum is not supported yet";
     else if ((target && !localTypes.count(name)) ||
              ClassTemplates.count(name) || StructTemplates.count(name))
-      why = std::string("an 'impl' block for a ") +
-            (st || StructTemplates.count(name) ? "struct" : "class") +
+      why = std::string("an 'impl' block for a") +
+            (st || StructTemplates.count(name) ? " struct"
+             : et                              ? "n enum"
+                                               : " class") +
             " of another module is not supported yet";
-    else if (Ctx.lookupEnumType(name) || EnumTemplates.count(name))
-      why = "an 'impl' block for an enum is not supported yet";
     else if (target && !im->getTypeParams().empty()) {
       why = "'" + name + "' is not a generic " + typeKindWord(target) +
             ": write 'impl ";
@@ -1484,6 +1494,16 @@ bool Sema::checkImplDecls(ast::TranslationUnit *tu) {
     for (auto *fn : im->getMethods()) {
       if (!fn->isStatic())
         continue;
+      // A `static fn` is the function `Type::name`, which on an enum is how
+      // a variant is written: `E::make` reads as one (#578).
+      if (ast::isa<ast::EnumType>(target)) {
+        error(fn->getLocation(), "a 'static fn' of an enum is not supported "
+                                 "yet: '" +
+                                     name + names::kQualSep + fn->getName() +
+                                     "' names a variant");
+        ok = false;
+        continue;
+      }
       if (rejectReservedDestroy(fn, target)) {
         // Its calls are follow-ons.
         ErroneousNames.insert(name + names::kQualSep + fn->getName());
@@ -1694,8 +1714,7 @@ bool Sema::checkDeinitDecl(const ast::FuncDecl *fn, const ast::Type *owner) {
   std::string why;
   const bool object = ast::isa<ast::ClassType>(owner);
   if (!object && !ast::isa<ast::StructType>(owner))
-    why = "is a class's or a struct's: a " + std::string(typeKindWord(owner)) +
-          " has none";
+    why = "is a class's or a struct's: " + typeKindPhrase(owner) + " has none";
   else if (fn->isStatic() || fn->isView() || fn->isShared())
     why = "is a plain 'fn', not a 'static', 'view' or 'shared' one";
   else if (fn->isAsync())

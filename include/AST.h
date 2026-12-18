@@ -2672,7 +2672,8 @@ class EnumDecl : public Decl {
   std::vector<std::vector<VarDecl *>> Payloads;
   std::vector<const std::string *> TypeParams; // a generic enum's, interned
   TypeParamBounds Bounds;
-  std::vector<Type *> Traits; // its `is` list, as written
+  std::vector<Type *> Traits;      // its `is` list, as written
+  std::vector<FuncDecl *> Methods; // the `impl` blocks' (Sema)
 
 public:
   EnumDecl(SourceLocation loc, const std::string &internedName,
@@ -2693,10 +2694,20 @@ public:
   bool isGeneric() const { return !TypeParams.empty(); }
   const TypeParamBounds &getTypeParamBounds() const { return Bounds; }
   void setTypeParamBounds(TypeParamBounds b) { Bounds = std::move(b); }
-  /// The traits its `is` list names, in order (empty for none): an enum
-  /// has no `impl` blocks, so Sema checks them itself (checkEnumTraits).
+  /// The traits its `is` list names, in order (empty for none): the ones an
+  /// enum has by what it holds are checked here (checkEnumTraits), the rest
+  /// by the `impl` block each entry stands for, as a struct's are.
   const std::vector<Type *> &getTraits() const { return Traits; }
   void setTraits(std::vector<Type *> traits) { Traits = std::move(traits); }
+
+  const std::vector<FuncDecl *> &getMethods() const { return Methods; }
+  /// Sema adds the methods of the enum's `impl` blocks, so that the
+  /// lowering emits them with the enum.
+  void addMethod(FuncDecl *m) { Methods.push_back(m); }
+  void dropMethod(const FuncDecl *m) {
+    Methods.erase(std::remove(Methods.begin(), Methods.end(), m),
+                  Methods.end());
+  }
 
   const std::string &getName() const { return *Name; }
   /// Sema names a module's own type by its module (canonicalTypeName).

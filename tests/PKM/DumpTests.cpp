@@ -119,7 +119,7 @@ TEST(Dump, TaggedUnionVariants) {
   w.add(Kind::Manifest, kFlagRequired, encodeManifest(minimalManifest("m")));
   Interface i;
   i.Module = "m";
-  i.Enums.push_back({"Shape", {"Empty", "Rect"}, true, "m", {"Rect"}});
+  i.Enums.push_back({"Shape", {"Empty", "Rect"}, true, "m", {"Rect"}, {}});
   w.add(Kind::Iface, kFlagRequired, writeInterface(i));
   StatusOr<std::vector<uint8_t>> out = w.finish();
   ASSERT_TRUE(out) << out.status().message();

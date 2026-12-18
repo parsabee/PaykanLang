@@ -1027,7 +1027,15 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   //
   struct ClassContext {
     ast::ClassType *ClassType = nullptr; // the class being checked, or
-    ast::StructType *Struct = nullptr;   // the struct (one of the two)
+    ast::StructType *Struct = nullptr;   // the struct, or
+    ast::EnumType *Enum = nullptr;       // the enum (one of the three)
+    /// The value type being checked, a struct or an enum: `self` names the
+    /// receiver's storage there, where a class's method has a reference.
+    /// Null in a class's method.
+    ast::Type *value() const {
+      return Struct ? static_cast<ast::Type *>(Struct)
+                    : static_cast<ast::Type *>(Enum);
+    }
     std::string MethodName;    // method currently being checked (empty = none)
     bool ViewMethod = false;   // it is a `view fn`: `self` is read-only
     bool SharedMethod = false; // a `shared fn`: `self` is a shared reference
@@ -1048,7 +1056,13 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// never changes it but is not a `view fn` (SemaViewFn.cpp).
   struct MethodUse {
     ast::ClassType *Class = nullptr;   // the method's class, or
-    ast::StructType *Struct = nullptr; // its struct
+    ast::StructType *Struct = nullptr; // its struct, or
+    ast::EnumType *Enum = nullptr;     // its enum
+    /// Its value type, a struct or an enum; null in a class's method.
+    ast::Type *value() const {
+      return Struct ? static_cast<ast::Type *>(Struct)
+                    : static_cast<ast::Type *>(Enum);
+    }
     const ast::FuncDecl *Decl = nullptr;
     bool ChangesSelf = false; // writes `self`, calls a changing method on
                               // something reached through it, or returns
@@ -2152,6 +2166,8 @@ public:
       bool IsLocal = true;      // see ClassInfo::IsLocal
       std::string OriginModule; // see ClassInfo::OriginModule
       std::vector<std::string> PayloadVariants;
+      /// The methods of its `impl` blocks (#578), as a struct's.
+      std::vector<ClassInfo::MethodInfo> Methods;
       bool operator==(const EnumInfo &) const = default;
     };
     std::vector<EnumInfo> ExportedEnums;
@@ -2849,6 +2865,13 @@ private:
   /// Those of the block @p only alone, when given.
   bool populateImplMethods(ast::ClassDecl *cd, ast::ClassType *ct,
                            const ast::ImplDecl *only = nullptr);
+  /// The same for @p ed's enum (SemaEnum.cpp, #578): an enum takes the
+  /// methods of its `impl` blocks as a struct does, with no `__init__` and
+  /// no `__deinit__`.
+  bool populateImplMethods(ast::EnumDecl *ed, ast::EnumType *et,
+                           const ast::ImplDecl *only = nullptr);
+  /// Phase 4 for every enum of @p tu: populateImplMethods for each.
+  bool populateEnums(ast::TranslationUnit *tu);
   /// Whether @p fn, a `__deinit__` of @p owner, is declared as one is (#378):
   /// a class's plain `fn` with no parameters, no result and a body.
   bool checkDeinitDecl(const ast::FuncDecl *fn, const ast::Type *owner);
@@ -2936,6 +2959,15 @@ private:
                           bool again = false);
   /// Phase 5: the method bodies, over SortedStructs.
   bool checkStructBodies();
+  /// The method bodies of a value type: @p owner is its type, @p name its
+  /// name, @p methods the methods its `impl` blocks gave it, and @p st the
+  /// type again when it is a struct (null for an enum, which has no fields
+  /// and no `__init__`).
+  bool checkValueBodies(ast::Type *owner, const std::string &name,
+                        const std::vector<ast::FuncDecl *> &methods,
+                        ast::StructType *st);
+  /// Phase 5 for every enum of @p tu: the bodies of its `impl` methods.
+  bool checkEnumBodies(ast::TranslationUnit *tu);
   /// The module's structs declareStructs registered, in source order.
   std::vector<ast::StructDecl *> DeclaredStructs;
   /// `struct 'P'`, or for the struct of an enum's variant's fields
@@ -3076,8 +3108,10 @@ private:
   /// The method @p name of @p ty, a class (its own or inherited, vtable or
   /// `impl`) or a struct (`impl`); nullptr for any other type.
   static ast::MethodDecl *methodOf(ast::Type *ty, const std::string &name);
-  /// "class" or "struct", for a diagnostic about @p ty.
+  /// "class", "struct" or "enum", for a diagnostic about @p ty.
   static const char *typeKindWord(const ast::Type *ty);
+  /// The same word with its article, "a struct" or "an enum".
+  static std::string typeKindPhrase(const ast::Type *ty);
 
   /// The `impl` blocks by the name of the class they add to: an
   /// instantiation's are copies of its template's.

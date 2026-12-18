@@ -339,11 +339,11 @@ std::string Sema::inoutPlaceError(const ast::Expr *place,
     return inoutPlaceError(arr, use, letRootOk);
   }
   const auto *id = ast::dyn_cast<ast::Identifier>(root);
-  // A struct method's `self` is the receiver's storage, which an `inout`
-  // may name (unless it is read-only, which frozenPlace reports below); a
-  // class method's is its object.
+  // A value type's method has the receiver's storage for `self`, which an
+  // `inout` may name (unless it is read-only, which frozenPlace reports
+  // below); a class method's is its object.
   if (id && id->getName() == names::kSelf &&
-      !(CurrentClassCtx && CurrentClassCtx->Struct))
+      !(CurrentClassCtx && CurrentClassCtx->value()))
     return "'self' cannot be " + use +
            ": the method would no longer know its object";
   if (id && varKind(id->getName()) == VarKind::Let && !letRootOk)

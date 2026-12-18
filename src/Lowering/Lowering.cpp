@@ -627,6 +627,8 @@ Val ModuleLowering::visitTranslationUnit(ast::TranslationUnit *node) {
   }
   for (auto *sd : structs)
     declareStruct(sd);
+  for (auto *ed : node->getEnumDecls())
+    declareEnum(ed);
   for (auto *cls : classes)
     declareClass(cls);
   scanFieldStores(node);
@@ -645,6 +647,10 @@ Val ModuleLowering::visitTranslationUnit(ast::TranslationUnit *node) {
     from(sd);
     visitStructDecl(sd);
   }
+  for (auto *ed : node->getEnumDecls()) {
+    from(ed);
+    visitEnumDecl(ed);
+  }
   for (auto *cls : classes) {
     from(cls);
     visitClassDecl(cls);
@@ -658,7 +664,9 @@ Val ModuleLowering::visitTranslationUnit(ast::TranslationUnit *node) {
   return Val();
 }
 
-Val ModuleLowering::visitEnumDecl(ast::EnumDecl *) { return Val(); }
+Val ModuleLowering::visitEnumDecl(ast::EnumDecl *node) {
+  return lowerEnumDecl(node);
+}
 Val ModuleLowering::visitImplDecl(ast::ImplDecl *) { return Val(); }
 Val ModuleLowering::visitStructDecl(ast::StructDecl *node) {
   return lowerStructDecl(node);

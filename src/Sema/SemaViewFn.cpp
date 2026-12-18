@@ -127,8 +127,8 @@ void Sema::warnMissingViewFns() {
   using Family = std::pair<ast::Type *, std::string>;
   auto familyOf = [](const MethodUse &use, const std::string &name) -> Family {
     const size_t args = name.find('<');
-    if (use.Struct)
-      return {use.Struct, name.substr(0, args)};
+    if (ast::Type *value = use.value())
+      return {value, name.substr(0, args)};
     if (args != std::string::npos) {
       ast::ClassType *owner = use.Class->implOwner(name);
       return {owner ? owner : use.Class, name.substr(0, args)};
@@ -136,7 +136,8 @@ void Sema::warnMissingViewFns() {
     return {introducingClass(use.Class, name), name};
   };
   auto ownerOf = [](const MethodUse &use) -> ast::Type * {
-    return use.Struct ? static_cast<ast::Type *>(use.Struct) : use.Class;
+    ast::Type *value = use.value();
+    return value ? value : use.Class;
   };
   std::map<Family, std::vector<const MethodUse *>> families;
   for (const MethodUse &use : MethodUses)

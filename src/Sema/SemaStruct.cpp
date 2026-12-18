@@ -28,7 +28,16 @@ namespace paykan {
 namespace sema {
 
 const char *Sema::typeKindWord(const ast::Type *ty) {
-  return ast::isa<ast::StructType>(ty) ? "struct" : "class";
+  if (ast::isa<ast::StructType>(ty))
+    return "struct";
+  if (ast::isa<ast::EnumType>(ty))
+    return "enum";
+  return "class";
+}
+
+std::string Sema::typeKindPhrase(const ast::Type *ty) {
+  const char *word = typeKindWord(ty);
+  return (*word == 'e' ? "an " : "a ") + std::string(word);
 }
 
 ast::MethodDecl *Sema::methodOf(ast::Type *ty, const std::string &name) {
@@ -921,37 +930,47 @@ bool Sema::checkStructBodies() {
 bool Sema::visitStructDecl(ast::StructDecl *node) {
   auto *st = Ctx.lookupStructType(node->getName());
   assert(st && "StructType must exist before its bodies are checked");
+  return checkValueBodies(st, node->getName(), node->getMethods(), st);
+}
+
+bool Sema::checkValueBodies(ast::Type *owner, const std::string &name,
+                            const std::vector<ast::FuncDecl *> &methods,
+                            ast::StructType *st) {
+  const std::string kind = typeKindWord(owner);
+  const std::string aKind = typeKindPhrase(owner);
 
   ClassContext ctx;
   ctx.Struct = st;
+  ctx.Enum = ast::dyn_cast<ast::EnumType>(owner);
   auto *savedCtx = CurrentClassCtx;
   CurrentClassCtx = &ctx;
   bool ok = true;
 
-  for (auto *method : node->getMethods()) {
+  for (auto *method : methods) {
     ctx.MethodName = method->getName();
     ctx.ViewMethod = method->isView();
-    // A struct's `self` is the receiver's storage, which is never shared.
+    // A value type's `self` is the receiver's storage, which is never
+    // shared.
     if (method->isShared()) {
       error(method->getLocation(),
-            "a struct's method cannot be a 'shared fn': its 'self' is the "
-            "receiver's storage, a value, which is never shared");
+            aKind + "'s method cannot be a 'shared fn': its 'self' is the "
+                    "receiver's storage, a value, which is never shared");
       ok = false;
       continue;
     }
     // Nor is it ever frozen, so it has no form to hold its cells open: a
-    // struct's cells are written through the place the struct is in.
+    // value's cells are written through the place the value is in.
     if (method->isAtomicMethod()) {
       error(method->getLocation(),
-            "a struct's method cannot be an 'atomic fn': its 'self' is the "
-            "receiver's storage, a value, which is never frozen");
+            aKind + "'s method cannot be an 'atomic fn': its 'self' is the "
+                    "receiver's storage, a value, which is never frozen");
       ok = false;
       continue;
     }
     std::optional<TypeParamScope> params;
     implTypeParamScope(params, method);
 
-    // The signature was resolved when the method joined the struct
+    // The signature was resolved when the method joined the type
     // (populateImplMethods); resolveType is idempotent.
     ast::Type *retTy = Ctx.getVoidTy();
     // The result's qualifier (`-> shared N`) is what its `return`s flow
@@ -982,7 +1001,7 @@ bool Sema::visitStructDecl(ast::StructDecl *node) {
       // `self` is the receiver's storage: read-only in a `view fn`
       // (frozenPlace), the caller's variable, field or element to change
       // in any other method, as an `inout` parameter is.
-      CurrentScope->declare(names::kSelf, st);
+      CurrentScope->declare(names::kSelf, owner);
       for (size_t i = 0; i < method->getParams().size(); ++i) {
         const ast::Param &p = method->getParams()[i];
         CurrentScope->declare(p.getName(), paramTys[i]);
@@ -994,6 +1013,7 @@ bool Sema::visitStructDecl(ast::StructDecl *node) {
       if (method->getName() != names::kMethodInit) {
         CurrentMethodUse = &MethodUses.emplace_back();
         CurrentMethodUse->Struct = st;
+        CurrentMethodUse->Enum = ctx.Enum;
         CurrentMethodUse->Decl = method;
       }
       // The method's moves, task handles and loop depths are its own (the
@@ -1026,20 +1046,23 @@ bool Sema::visitStructDecl(ast::StructDecl *node) {
       } else {
         if (!returnsNoValue(retTy) &&
             !detail::blockAlwaysReturns(method->getBody()->getStatements())) {
-          error(method->getLocation(), "non-void method '" + method->getName() +
-                                           "' in struct '" + node->getName() +
-                                           "' does not always return a value");
+          std::string msg = "non-void method '";
+          msg += method->getName();
+          msg += "' in " + kind + " '";
+          msg += name;
+          msg += "' does not always return a value";
+          error(method->getLocation(), msg);
           ok = false;
         }
-        // Every field is set on every path out of `__init__`.
-        if (method->getName() == names::kMethodInit) {
+        // Every field is set on every path out of `__init__` (an enum has
+        // neither).
+        if (st && method->getName() == names::kMethodInit) {
           std::vector<std::pair<std::string, ast::Type *>> fields;
           fields.reserve(st->getNumFields());
           for (size_t i = 0; i < st->getNumFields(); ++i)
             fields.emplace_back(st->getFieldName(i), st->getElementType(i));
           if (!checkInitFieldsAssigned(fields, method->getBody(),
-                                       method->getLocation(), "struct",
-                                       node->getName()))
+                                       method->getLocation(), "struct", name))
             ok = false;
         }
       }

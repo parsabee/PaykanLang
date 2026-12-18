@@ -148,6 +148,12 @@ bool ModuleLowering::processImports(ast::TranslationUnit *tu) {
     PL.ClassOrigins.try_emplace(sd->getName(), Mod.Name);
     OwnTypes.insert(sd->getName());
   }
+  // An enum with methods is a struct as far as a caller is concerned: its
+  // methods are the module's functions `E.m` (#578).
+  for (auto *ed : tu->getEnumDecls()) {
+    PL.ClassOrigins.try_emplace(ed->getName(), Mod.Name);
+    OwnTypes.insert(ed->getName());
+  }
 
   for (auto *imp : tu->getImports()) {
     for (auto &m : imp->getModules()) {

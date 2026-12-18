@@ -352,7 +352,8 @@ bool Sema::isRaisable(ast::Type *ty) {
     return false;
   if (ast::isa<ast::ErrorSetType>(ty))
     return true;
-  if (!ast::isa<ast::ClassType>(ty) && !ast::isa<ast::StructType>(ty))
+  if (!ast::isa<ast::ClassType>(ty) && !ast::isa<ast::StructType>(ty) &&
+      !ast::isa<ast::EnumType>(ty))
     return false;
   if (hasBuiltinTraitImpl(ty, names::kTraitRaisable))
     return true;
@@ -479,7 +480,7 @@ Sema::ErrorExit Sema::errorExit() {
   if (method) {
     const std::string owner =
         CurrentClassCtx->ClassType ? CurrentClassCtx->ClassType->getName()
-        : CurrentClassCtx->Struct  ? CurrentClassCtx->Struct->getName()
+        : CurrentClassCtx->value() ? typeName(CurrentClassCtx->value())
                                    : std::string();
     x.Public = !names::isPrivateName(name) && !isModuleOwnName(declared(owner));
   } else {

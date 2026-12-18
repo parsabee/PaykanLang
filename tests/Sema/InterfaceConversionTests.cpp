@@ -35,9 +35,16 @@ Sema::ModuleInfo sampleInfo() {
   vec.OriginModule = "geometry::vec";
   info.ExportedClasses = {shape, vec};
   info.ExportedEnums = {
-      {"Color", {"Red", "Green"}, true, "geometry::shapes", {}},
+      // Its `impl` method (`name` a `view fn`: flags 0x6); no variant of it
+      // has fields, so the file writes a count of 0 for them.
+      {"Color",
+       {"Red", "Green"},
+       true,
+       "geometry::shapes",
+       {},
+       {{"name", "Str", {}, 6, {}}}},
       // A tagged union: its variant with fields is the struct `Fill::Solid`.
-      {"Fill", {"None_", "Solid"}, true, "geometry::shapes", {"Solid"}}};
+      {"Fill", {"None_", "Solid"}, true, "geometry::shapes", {"Solid"}, {}}};
   Sema::ModuleInfo::StructInfo solid;
   solid.Name = "Fill::Solid";
   solid.OriginModule = "geometry::shapes";
@@ -73,6 +80,8 @@ TEST(InterfaceConversion, RoundTripIsExact) {
             (std::vector<std::string>{"Red", "Green"}));
   EXPECT_EQ(iface.Enums[1].PayloadVariants,
             (std::vector<std::string>{"Solid"}));
+  EXPECT_EQ(iface.Enums[0].Methods.size(), 1u);
+  EXPECT_EQ(iface.Enums[0].Methods[0].Name, "name");
   EXPECT_EQ(iface.Impls, (std::vector<paykan::pkm::ImplRec>{
                              {"Point", "Hashable"}, {"Shape", "Hashable"}}));
   EXPECT_EQ(Sema::fromInterface(iface), info);

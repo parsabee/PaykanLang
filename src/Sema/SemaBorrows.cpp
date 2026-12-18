@@ -592,9 +592,10 @@ std::string Sema::reachOf(const ast::Expr *p, bool through, bool &written) {
   if (const auto *id = ast::dyn_cast<ast::Identifier>(p)) {
     const std::string &name = id->getName();
     if (name == names::kSelf) {
-      // A struct's method is given its receiver's storage as an `inout` or
-      // a `view` parameter is, which its caller checked (or copied).
-      if (CurrentClassCtx && CurrentClassCtx->Struct)
+      // A value type's method is given its receiver's storage as an
+      // `inout` or a `view` parameter is, which its caller checked (or
+      // copied).
+      if (CurrentClassCtx && CurrentClassCtx->value())
         return "";
       written = true;
       return "through 'self'";
