@@ -857,4 +857,14 @@ TEST(Enum, ImplMethodsMeetATrait) {
                 wrapMain(""));
   EXPECT_NE(r.Diagnostics.find("'Color' is 'Named' but"), std::string::npos)
       << r.Diagnostics;
+  // A generic enum takes no block, so its advice names that limit instead of
+  // a spelling nothing accepts.
+  r = semaCheck("trait Named { view fn name() -> Str; }\n"
+                "enum Maybe<T> is Named { Just(v: T), Nothing }\n" +
+                wrapMain("m = Maybe::Just(1);"));
+  EXPECT_NE(r.Diagnostics.find("'Maybe<int>' is 'Named' but has no method "
+                               "'name': an 'impl' block for a generic enum is "
+                               "not supported yet"),
+            std::string::npos)
+      << r.Diagnostics;
 }
