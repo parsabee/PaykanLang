@@ -1406,7 +1406,8 @@ one atomic operation at a time. `T` is any number type (`int`, `float`, `u8`, `f
 `bool`, `char` or a [fixed array of them](#atomic-arrays). Over a reference the same word
 is the frozen object instead ([below](#atomic-objects)); over any other value it is
 an error. A read of the place is an
-atomic load and `=` an atomic store; `+=` and `-=` are one atomic add or subtract (an
+atomic load and `=` an atomic store; `+=` and `-=` are one atomic add or subtract, over a
+number alone, as arithmetic is the number's (an
 integer wraps like `+`, a float adds by a compare-and-swap loop); `x.exchange(v)` stores
 `v` and returns the value found; `x.compareExchange(expected, desired)` stores `desired`
 only if the cell holds `expected`, bit for bit, and returns whether it did; when it did not,
@@ -1515,7 +1516,8 @@ field 'c' in struct 'P' has type 'atomic int': a struct cannot hold an 'atomic' 
 ### Atomic arrays
 
 `atomic T[n]` is one cell of `n` atomic elements, used by element: `a[i]` is an atomic load,
-`a[i] = v` an atomic store, `a[i] += v` and `-=` one atomic add or subtract, and
+`a[i] = v` an atomic store, `a[i] += v` and `-=` one atomic add or subtract of a number's
+element, and
 `a[i].exchange(v)` and `a[i].compareExchange(expected, desired)` work as on a single cell.
 `a.len()` is its length. A copy of the place (`m = a`, `let m = a`, an argument) is another
 handle to the whole array; an element has no handle of its own, and the array's value is read

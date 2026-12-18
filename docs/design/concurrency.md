@@ -2545,6 +2545,7 @@ checks of the language chapters, docs/language/, with tests of their own.
 | Situation | Message |
 |---|---|
 | an `atomic` read and written separately | `'hits' is 'atomic': 'hits = ...' reads and writes it separately; write 'hits += e', or use 'exchange' or 'compareExchange'`; `'hits' is 'atomic': this operator reads and writes it separately; its atomic operations are '+=', '-=', 'exchange' and 'compareExchange'` |
+| a cell added to where it holds no number | `'done' is an 'atomic bool': 'bool' has no arithmetic, so neither '+=' nor '-='; its atomic operations are '=', 'exchange' and 'compareExchange'` |
 | an `atomic` array used whole | `'seen' is an 'atomic bool[64]': it is read by element` |
 | lending an `atomic` | `'seen[3]' is an element of an 'atomic bool[64]': it has no handle and cannot be passed to 'inout' parameter 'b'`; `'hits' is 'atomic': it has no address and cannot be passed to 'inout' parameter 'n'`; `'hits' is 'atomic': it has no address and cannot be named by 'inout' local 'x'`; `'seen[3]' is an element of an 'atomic bool[64]': it has no handle to share; declare 'h' with its type to read it` |
 | `mutex` contents outside a `lock` block | `'st.counts' is a 'mutex Counts': reach its contents in 'lock st.counts as c: view { }' (or 'inout')` |

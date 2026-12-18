@@ -681,6 +681,12 @@ Sema::checkAtomicValue(const ast::Expr *place, ast::Expr *value,
   using K = ast::AssignStmt::AtomicKind;
   const std::string what = placeText(place);
   ast::Type *inner = at->getInnerType();
+  // `+=` and `-=` add, so they are a number's: a `bool` or a `char` cell
+  // has no arithmetic, as neither has outside a cell.
+  const auto *innerBT = ast::dyn_cast<ast::BuiltinType>(inner);
+  const bool arith = innerBT && innerBT->isNumeric();
+  std::string ops = arith ? "'+=', '-=', " : "'=', ";
+  ops += "'exchange' and 'compareExchange'";
   // `x += e` and `x -= e` (the parser's `x = x + e`): one atomic add.  The
   // other compound operators would read and write the cell separately.
   if (auto *be = ast::dyn_cast<ast::BinaryExpr>(value);
@@ -688,10 +694,25 @@ Sema::checkAtomicValue(const ast::Expr *place, ast::Expr *value,
     const bool add = be->getOpcode() == ast::BinaryOpcode::Add;
     const bool sub = be->getOpcode() == ast::BinaryOpcode::Sub;
     if (!add && !sub) {
-      error(loc, "'" + what +
-                     "' is 'atomic': this operator reads and writes "
-                     "it separately; its atomic operations are '+=', '-=', "
-                     "'exchange' and 'compareExchange'");
+      std::string msg = "'";
+      msg += what;
+      msg += "' is 'atomic': this operator reads and writes it separately; ";
+      msg += "its atomic operations are ";
+      msg += ops;
+      error(loc, msg);
+      return std::nullopt;
+    }
+    if (!arith) {
+      std::string msg = "'";
+      msg += what;
+      msg += "' is an '";
+      msg += typeName(at);
+      msg += "': '";
+      msg += typeName(inner);
+      msg += "' has no arithmetic, so neither '+=' nor '-='; its atomic "
+             "operations are ";
+      msg += ops;
+      error(loc, msg);
       return std::nullopt;
     }
     ast::Type *rhsTy = resolveExprType(be->getRHS(), inner);

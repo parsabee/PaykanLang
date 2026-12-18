@@ -2363,6 +2363,48 @@ fn main() -> int {
   expectCleanLines(r, {":9:", ":20:", ":21:", ":22:"});
 }
 
+// `+=` and `-=` add, so a cell has them where the number it holds does: a
+// `bool` or a `char` has no arithmetic in a cell either, and its operations
+// are named without them.  A variable, a field and an element are one
+// check.
+TEST(Concurrency, ACellHasTheArithmeticOfWhatItHolds) {
+  auto r = semaCheck(R"(class Box { flag: atomic bool; }
+fn main() -> int {
+  seen: atomic bool[4] = [False; 4];
+  seen[0] += True;
+  let b = Box(False);
+  b.flag += True;
+  c: atomic char = 'a';
+  c -= 'b';
+  c *= 'b';
+  n: atomic int = 1;
+  n += 5;
+  n -= 2;
+  f: atomic f32 = 1.5;
+  f += 0.25;
+  b.flag = True;
+  let was = c.exchange('q');
+  return 0;
+})");
+  EXPECT_EQ(r.ErrorCount, 4u) << r.Diagnostics;
+  const std::string noArith =
+      " has no arithmetic, so neither '+=' nor '-='; its atomic operations "
+      "are '=', 'exchange' and 'compareExchange'";
+  // NOLINTBEGIN(bugprone-suspicious-missing-comma)
+  expectErrors(
+      r,
+      {(":4:3: error: 'seen[0]' is an 'atomic bool': 'bool'" + noArith).c_str(),
+       (":6:3: error: 'b.flag' is an 'atomic bool': 'bool'" + noArith).c_str(),
+       (":8:3: error: 'c' is an 'atomic char': 'char'" + noArith).c_str(),
+       ":9:3: error: 'c' is 'atomic': this operator reads and writes it "
+       "separately; its atomic operations are '=', 'exchange' and "
+       "'compareExchange'"});
+  // NOLINTEND(bugprone-suspicious-missing-comma)
+  // A number keeps its arithmetic, and a store and `exchange` are every
+  // cell's.
+  expectCleanLines(r, {":11:", ":12:", ":14:", ":15:", ":16:"});
+}
+
 // `exchange` and `compareExchange` are the only methods of an atomic place:
 // `exchange` takes one argument and gives the old value, `compareExchange`
 // takes two and gives a `bool`, each argument of the cell's type.

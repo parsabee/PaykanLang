@@ -1091,6 +1091,15 @@ fn main() -> int {
   return 0;
 }
 )pkn"},
+    {"a cell added to where it holds no number",
+     By::Sema, "error",
+     "'done' is an 'atomic bool': 'bool' has no arithmetic, so neither '+=' nor '-='; its atomic operations are '=', 'exchange' and 'compareExchange'",
+     R"pkn(fn main() -> int {
+  done: atomic bool = False;
+  done += True;
+  return 0;
+}
+)pkn"},
     {"an `atomic` array used whole",
      By::Sema, "error",
      "'seen' is an 'atomic bool[64]': it is read by element",
