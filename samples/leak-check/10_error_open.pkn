@@ -9,8 +9,8 @@ import ::io;
 fn func1() {
   let r = io::open("/nonexistent/paykan/leak-check/path.txt", io::Mode::Read);
   match r {
-    f: io::File { }
-    e: _ { }
+    f: view io::File { }
+    e: view _ { }
   }
 }
 
@@ -20,7 +20,7 @@ fn func2() {
     e: _ {
       let msg: Obj = e.message();
       match msg {
-        s: Str { }
+        s: view Str { }
         _ { }
       }
     }

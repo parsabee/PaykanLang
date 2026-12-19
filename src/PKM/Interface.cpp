@@ -153,11 +153,13 @@ std::vector<uint8_t> writeInterface(const Interface &iface) {
       v.uleb(e->Variants.size());
       for (const std::string &name : e->Variants)
         v.uleb(strs.intern(name));
-      if (!e->PayloadVariants.empty()) {
+      if (!e->PayloadVariants.empty() || !e->Methods.empty()) {
         v.uleb(e->PayloadVariants.size());
         for (const std::string &name : e->PayloadVariants)
           v.uleb(strs.intern(name));
       }
+      if (!e->Methods.empty())
+        writeMethods(v, e->Methods);
     });
   for (const ClassRec *c : sortedByName(iface.Classes))
     record(decls, static_cast<uint64_t>(DeclTag::Class), [&](ByteWriter &v) {
@@ -599,6 +601,8 @@ Status Reader::readDecls(Interface &out) {
           if (!str(v, e.Name) || !v.u8(flags) || !str(v, e.OriginModule) ||
               !strList(v, e.Variants) ||
               (v.remaining() > 0 && !strList(v, e.PayloadVariants)) ||
+              (v.remaining() > 0 &&
+               !readMethods(v, e.Methods, MethodOwner::Struct)) ||
               !ordered(tag, e.Name, e.Name))
             return true;
           e.IsLocal = flags & kDeclLocal;
@@ -723,10 +727,12 @@ Status Reader::readDecls(Interface &out) {
     types.insert(c.Name);
   for (const StructRec &st : out.Structs)
     types.insert(st.Name);
+  for (const EnumRec &e : out.Enums)
+    types.insert(e.Name);
   for (const ImplRec &i : out.Impls)
     if (!types.count(i.TypeName))
       return fail("DECLS: '" + implShown(i) +
-                  "': the interface describes no class or struct '" +
+                  "': the interface describes no class, struct or enum '" +
                   i.TypeName + "'");
   return Status::ok();
 }

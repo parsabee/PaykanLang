@@ -12,9 +12,9 @@ impl Node {
 }
 
 fn main() -> int {
-  let n: mutable = Node(1);
+  let n = Node(1);
   match n.next {
-    x: Node { io::println("has next"); }
+    x: view Node { io::println("has next"); }
     None { io::println("tail"); }
   }
   n.next = Node(2);

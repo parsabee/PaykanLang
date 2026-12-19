@@ -5,7 +5,7 @@ class Node {
   v: int;
 }
 class H {
-  n: mutable Node;
+  n: Node;
 }
 
 fn f(a: inout Node, b: inout Node) -> Node {

@@ -176,6 +176,7 @@ struct Sema::ParSafety {
              const std::string &qualified, const ast::Decl *decl, bool report);
   void addClass(const ast::ClassDecl *cd, bool report);
   void addStruct(const ast::StructDecl *sd, bool report);
+  void addEnum(const ast::EnumDecl *ed, bool report);
   bool run(ast::TranslationUnit *tu);
   void propagate();
   void recordVerdicts();
@@ -385,6 +386,17 @@ void Sema::ParSafety::addStruct(const ast::StructDecl *sd, bool report) {
     index(fn, st, sd->getName() + names::kNameSep + fn->getName(), sd, report);
 }
 
+// An enum's methods (#578) are indexed as a struct's: a call of one runs the
+// body this module compiles, by the enum's own name.
+void Sema::ParSafety::addEnum(const ast::EnumDecl *ed, bool report) {
+  ast::EnumType *et = S.Ctx.lookupEnumType(ed->getName());
+  if (!et)
+    return;
+  Local.insert(et);
+  for (const ast::FuncDecl *fn : ed->getMethods())
+    index(fn, et, ed->getName() + names::kNameSep + fn->getName(), ed, report);
+}
+
 bool Sema::ParSafety::run(ast::TranslationUnit *tu) {
   const std::vector<ast::FuncDecl *> &free = tu->getFuncDecls();
   // Only a program's main module knows every class derived from its own.
@@ -400,6 +412,10 @@ bool Sema::ParSafety::run(ast::TranslationUnit *tu) {
     addStruct(sd, true);
   for (const ast::StructDecl *sd : S.ForeignInstantiatedStructDecls)
     addStruct(sd, true);
+  for (const ast::EnumDecl *ed : tu->getEnumDecls())
+    addEnum(ed, true);
+  for (const ast::EnumDecl *ed : S.ForeignInstantiatedEnumDecls)
+    addEnum(ed, true);
   for (const ast::ClassDecl *cd : tu->getClassDecls())
     addClass(cd, true);
   for (const ast::ClassDecl *cd : S.ForeignInstantiatedClassDecls)
@@ -415,6 +431,11 @@ bool Sema::ParSafety::run(ast::TranslationUnit *tu) {
     if (ast::ClassType *ct = S.Ctx.lookupClassType(cd->getName()))
       for (const ast::FuncDecl *fn : cd->getMethods())
         index(fn, ct, cd->getName() + names::kNameSep + fn->getName(), fn,
+              true);
+  for (const ast::EnumDecl *ed : S.ForeignMethodEnumDecls)
+    if (ast::EnumType *et = S.Ctx.lookupEnumType(ed->getName()))
+      for (const ast::FuncDecl *fn : ed->getMethods())
+        index(fn, et, ed->getName() + names::kNameSep + fn->getName(), fn,
               true);
   for (const ast::StructDecl *sd : S.ImportedInstanceStructDecls)
     addStruct(sd, false);
@@ -1052,6 +1073,17 @@ void Sema::ParSafety::methodCall(ast::MethodCallExpr *mc) {
     Starting = saved;
     return;
   }
+  // An enum's method (#578), as a struct's: the one its `impl` block gave
+  // it, or its builtin text, which is its payloads' (below).
+  if (auto *et = ast::dyn_cast<ast::EnumType>(receiver))
+    if (const ast::MethodDecl *md = et->findMethod(name)) {
+      const std::string shown = et->getName() + names::kNameSep + name;
+      if (const ast::FuncDecl *fn = bodyOf(et->getName(), name))
+        add({loc, shown, fn, ""});
+      else
+        imported(loc, shown, md->isParSafe(), md->waits());
+      return;
+    }
   // An array's `len()`, or the builtin text, equality, hash or clone of a
   // value, which are its parts'.
   if (name == names::kMethodToString || name == names::kMethodEquals ||

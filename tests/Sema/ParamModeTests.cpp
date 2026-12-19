@@ -64,7 +64,7 @@ TEST(ParamMode, ViewParameters) {
     fn main() -> int {
       let k = 2;
       t = twice(k);
-      c: mutable = Counter(k);
+      c = Counter(k);
       c.add(c.n + 1, Color::Red);
       return pass(k) + pass(3);
     }
@@ -102,13 +102,13 @@ fn swap<T>(a: inout T, b: inout T) { t = a.clone(); a = b.clone(); b = move t; }
 class Box<T> { n: int; }
 impl Box<T> { fn __init__(v: view T) { self.n = 1; } }
 fn main() -> int {
-  c: mutable = Counter("ab");
-  s: mutable = "x";
+  c = Counter("ab");
+  s = "x";
   xs: int[1] = [1];
   reset(c, s);
   f(None, xs, (1, 2), c);
-  a: mutable = "a";
-  b: mutable = "b";
+  a = "a";
+  b = "b";
   swap(a, b);
   i = 1;
   j = 2;
@@ -173,17 +173,17 @@ TEST(ParamMode, AConditionalsObjectIsEachBranchs) {
   next: shared Node?;
   fn inc() { self.n = self.n + 1; }
   view fn peek(o: Node, k: int) -> int { (if k == 0 then self else o).n = 9; return self.n; }
-  fn setBoth(o: mutable Node, k: int) { (if k == 0 then self else o).n = 1; }
+  fn setBoth(o: Node, k: int) { (if k == 0 then self else o).n = 1; }
 }
 struct S { o: shared mutable Node; }
 fn bump(x: inout int) { x = x + 1; }
 fn keep(x: shared Node?) -> int { return 0; }
-fn out(a: view Node, b: mutable Node, k: int) -> shared Node? {
+fn out(a: view Node, b: Node, k: int) -> shared Node? {
   b.next = (if k == 0 then a else b).next;
   keep((if k == 0 then b else a).next);
   return (if k == 0 then a else b).next;
 }
-fn f(a: view Node, b: mutable Node, k: int) {
+fn f(a: view Node, b: Node, k: int) {
   (if k == 0 then a else b).n = 7;
   (if k == 0 then b else a).n += 1;
   bump((if k == 0 then a else a).n);
@@ -192,7 +192,7 @@ fn f(a: view Node, b: mutable Node, k: int) {
   v: view = b;
   (if k == 0 then v else b).n = 2;
 }
-fn g(a: mutable Node, b: mutable Node, s: S, t: S, k: int) {
+fn g(a: Node, b: Node, s: S, t: S, k: int) {
   (if k == 0 then a else b).n = 7;
   (if k == 0 then a else b).n += 1;
   bump((if k == 0 then a else b).n);
@@ -245,14 +245,14 @@ class Holder { c: Counter; }
 impl Holder { fn __init__() { self.c = Counter(); } }
 fn reset(c: inout Counter) { c = Counter(); }
 fn main() -> int {
-  let k: mutable Counter = Counter();
+  let k: Counter = Counter();
   k.n = 3;
   reset(k);
-  let h: mutable Holder = Holder();
+  let h: Holder = Holder();
   reset(h.c);
   f = Fast();
   reset(f);
-  g: mutable Counter = Fast();
+  g: Counter = Fast();
   reset(g);
   return 0;
 })");
@@ -302,7 +302,7 @@ fn put(c: inout char) { }
 fn take(v: view int, p: int, q: inout int) {
   let k = 1;
   x = 2;
-  c: mutable = C(x);
+  c = C(x);
   bump(v);
   bump(k);
   bump(3);
@@ -352,7 +352,7 @@ TEST(ParamMode, InoutArgumentsAreExclusive) {
   auto r = semaCheck(R"(class P {
   x: int; y: int; next: P?;
   fn same() { swap(self.x, self.x); }
-  fn other(q: mutable P) { swap(self.x, q.x); }
+  fn other(q: P) { swap(self.x, q.x); }
 }
 
 impl P {
@@ -369,7 +369,7 @@ fn main() -> int {
   three(k, j, k);
   p: shared mutable = P();
   q: shared mutable = p;
-  b: mutable = Box();
+  b = Box();
   swap(p.x, p.x);
   swap(b.p.x, b.p.x);
   swap(p.x, p.y);
@@ -414,8 +414,8 @@ fn rev(a: inout int, b: view P) { }
 fn elem(a: view int, b: inout int[]) { }
 fn main() -> int {
   k = 1;
-  p: mutable = P();
-  q: mutable = Q();
+  p = P();
+  q = Q();
   xs: int[1] = [1];
   both(k, k);
   whole(p, p.x);
@@ -484,8 +484,8 @@ fn main() -> int {
   arr = [1, 2, 3];
   p = P(1);
   h = H(P(1));
-  c: mutable = C(P(1));
-  k: mutable = K(1);
+  c = C(P(1));
+  k = K(1);
   n = sum(arr, bump(arr));
   n = look(p, bumpP(p));
   n = p.show(bumpP(p));
@@ -659,7 +659,7 @@ fn two(p: inout P, n: inout int) -> int => 0;
 fn main() -> int {
   p = P(1);
   h = H(P(1), P(2));
-  k: mutable = K(P(1));
+  k = K(P(1));
   n = look(p, two(p, p.a));
   n = look(h.p, bump(h.slotP()));
   n = look(h.p, bumpN(h.slotP().a));
@@ -868,7 +868,7 @@ class Other extn lib::Box {
 fn main() -> int {
   let k = 1;
   lib::bump(k);
-  b: mutable = lib::Box(2);
+  b = lib::Box(2);
   b.put(b.v + 1);
   x = 1;
   lib::bump(x);
@@ -883,7 +883,7 @@ fn main() -> int {
           ":5:3: error: override of 'put' must keep 'inout' on parameter 'n'",
           ":9:13: error: 'k' is declared with 'let' and cannot be passed to "
           "'inout' parameter 'n'",
-          ":10:25: error: argument 1 of 'lib::Box' must be a variable or a "
+          ":10:16: error: argument 1 of 'lib::Box' must be a variable or a "
           "field: parameter 'n' is 'inout'",
           ":11:9: error: argument 1 of 'put' must be a variable or a field: "
           "parameter 'n' is 'inout'"});
@@ -957,7 +957,7 @@ fn main() -> int {
   f: inout float = k;
   fast = Fast();
   g: inout Counter = fast;
-  let lc: mutable Counter = Counter();
+  let lc: Counter = Counter();
   h: inout = lc.n;
   i: inout int = k;
   i = 3;
@@ -984,7 +984,7 @@ fn main() -> int {
 // Nothing reached through a `view` local of an object, string or array can
 // change: no field or element write, no `inout` argument, and only a
 // `view fn` (`toString`, an override of it, `len`) can be called on it.  A
-// `match` arm's name for it is a `view` too.
+// `match` arm's name for it says `view` too.
 TEST(LocalBorrow, ViewOfReferenceTypes) {
   auto r = semaCheck(R"(import ::io; class Counter {
   n: int;
@@ -1007,7 +1007,7 @@ fn main() -> int {
   a: view = [1, 2];
   fill(a);
   a[0] = 5;
-  match v { x: Counter { x.tick(); x = Counter(); } }
+  match v { x: view Counter { x.tick(); x = Counter(); } }
   io::println(v.toString() + s + Str(s.len() + a.len() + a[0] + v.n));
   return 0;
 })");
@@ -1022,9 +1022,8 @@ fn main() -> int {
           "'inout' parameter 'xs'",
           ":21:3: error: 'a' is a 'view' local; cannot assign to its "
           "elements",
-          ":22:26: error: 'x' is bound to a 'view'; 'tick' is not a 'view fn'",
-          ":22:36: error: cannot assign to 'x': it is bound to a "
-          "'view'"});
+          ":22:31: error: 'x' is a 'view' local; 'tick' is not a 'view fn'",
+          ":22:41: error: cannot assign to 'view' local 'x'"});
 }
 
 // A `view` stays one: it can only be passed on to a `view` parameter,
@@ -1055,7 +1054,7 @@ fn main() -> int {
   t = (v, 1);
   ys: Counter[1] = [Counter()];
   ys[0] = v;
-  h: mutable = Holder(v);
+  h = Holder(v);
   h.c = v;
   flag = True;
   f = if flag then v else Counter();
@@ -1081,7 +1080,7 @@ fn main() -> int {
         ":16:7: error: " + kStore, ":17:16: error: " + kStore,
         ":18:9: error: " + kStore, ":19:8: error: " + kStore,
         ":21:11: error: " + kStore,
-        ":22:23: error: 'v' is a 'view' local; " + kPass + "Holder' is not one",
+        ":22:14: error: 'v' is a 'view' local; " + kPass + "Holder' is not one",
         ":23:9: error: " + kStore, ":25:7: error: " + kStore})
     EXPECT_NE(r.Diagnostics.find(diag), std::string::npos) << diag << "\n"
                                                            << r.Diagnostics;
@@ -1299,6 +1298,90 @@ fn main() -> int {
                                                            << r.Diagnostics;
 }
 
+// An assignment reads all of its value before it stores it, so a `view`
+// whose last use is in the value is over by the store: a cursor steps on
+// through an arm's `view` of it, in a branch too.  One used after the
+// assignment, or again in a loop around it, is still live there, and an
+// `inout` borrow, which names the storage, is never over early.
+TEST(LocalBorrow, AViewIsOverByTheStoreOfItsLastUse) {
+  auto r = semaCheck(R"(import ::io;
+class Node { v: int; next: shared Node?; }
+class Chain {
+  head: shared Node?;
+  view fn sum() -> int {
+    total = 0;
+    cur: weak = self.head;
+    while cur != None {
+      match cur {
+        n: view Node {
+          if n.v > 0 { total = total + n.v; cur = n.next; } else { cur = n.next; }
+        }
+        None { }
+      }
+    }
+    return total;
+  }
+  view fn after() -> int {
+    cur: weak = self.head;
+    match cur {
+      n: view Node { cur = n.next; return n.v; }
+      None { return 0; }
+    }
+  }
+  view fn again() {
+    cur: weak = self.head;
+    match cur {
+      n: view Node { for i in 0..2 { cur = n.next; } }
+      None { }
+    }
+  }
+  view fn branch() -> int {
+    cur: weak = self.head;
+    match cur {
+      n: view Node { if n.v > 0 { cur = n.next; } return n.v; }
+      None { return 0; }
+    }
+  }
+}
+fn grow(s: Str) -> Str {
+  t = s + "!";
+  v: view = t;
+  t = v + "?";
+  u = "";
+  w: view = t;
+  t, u = (w + "1", w + "2");
+  return t + u;
+}
+fn late(s: Str) -> Str {
+  t = s + "!";
+  v: view = t;
+  t = v + "?";
+  return v.toString();
+}
+fn named() -> int {
+  k = 1;
+  x: inout = k;
+  k = x + 1;
+  return k;
+}
+fn main() -> int {
+  io::println(grow("a") + late("b"));
+  return Chain(None).sum() + named();
+}
+)");
+  const std::string kCur =
+      "error: 'cur' is viewed by 'view' local 'n' until 'n' is last used; it "
+      "cannot be assigned";
+  expectErrors(
+      r, {(":21:22: " + kCur).c_str(), (":28:38: " + kCur).c_str(),
+          (":35:35: " + kCur).c_str(),
+          ":52:3: error: 't' is viewed by 'view' local 'v' until 'v' is last "
+          "used; it cannot be assigned",
+          ":58:3: error: 'k' is borrowed by 'inout' local 'x' until 'x' is "
+          "last used; it cannot be used before then"});
+  EXPECT_EQ(r.ErrorCount, 5u) << r.Diagnostics;
+}
+
 // A statement uses the names it holds, no others: a lambda that does not
 // capture a borrow and a call through a function value keep no unrelated
 // borrow live, and a call through a function-valued borrow uses it.
@@ -1321,7 +1404,7 @@ fn main() -> int {
   y = 6;
   k = 7;
   io::println(Str(double(k)) + Str(fs[0](k)));
-  c: mutable = Counter();
+  c = Counter();
   v: view = c;
   io::println(Str(v.n));
   c.tick();
@@ -1427,7 +1510,7 @@ fn main() -> int {
   io::println(v);
   s = "changed";
   g = fn(v: int) => v + 1;
-  b: mutable = B(E::R(1));
+  b = B(E::R(1));
   match b.e {
     r: inout R {
       r.w += 100;
@@ -1499,7 +1582,7 @@ impl Dog { fn __init__() { __super__(); } }
 fn keep(a: Animal) { }
 fn show(a: view Animal) { }
 fn main() -> int {
-  a: mutable Animal = Dog();
+  a: Animal = Dog();
   match a {
     d: view Dog {
       d.tick();
@@ -1522,8 +1605,9 @@ fn main() -> int {
   expectErrors(
       r, {":18:7: error: 'd' is a 'view' local; 'tick' is not a 'view fn'",
           ":19:7: error: 'd' is a 'view' local; cannot assign to its field 'n'",
-          ":20:12: error: 'd' is a 'view' local; it can only be passed to a "
-          "'view' parameter, and parameter 1 of 'keep' is not one",
+          ":20:12: error: 'd' is a 'match' binding, a borrow of 'a' ('match "
+          "move a' binds what it owns); it can only be passed to a 'view' "
+          "parameter, and parameter 1 of 'keep' is not one",
           ":22:7: error: 'a' is viewed by 'view' local 'd' until 'd' is last "
           "used; 'tick' is not a 'view fn'",
           ":30:22: error: cannot assign to 'view' local 'x'"});
@@ -1567,7 +1651,7 @@ fn main() -> int {
   match fixed { d: inout Dog { } _ { } }
   n: int? = 4;
   match n { k: inout int { k = 5; } None { } }
-  a: mutable Animal = Dog(5);
+  a: Animal = Dog(5);
   match a {
     d: inout Dog {
       a.tick();
@@ -1588,15 +1672,17 @@ fn main() -> int {
        ":18:26: error: 'self' is read-only in 'view fn peek'; it cannot be "
        "bound by 'inout' arm 'd'",
        ":25:9: error: 'inout' arm 'd' needs a variable or a field to match on",
-       ":27:9: error: 'fixed' is declared with 'let' and cannot be bound by "
-       "'inout' arm 'd'",
        ":29:9: error: 'inout' arm 'k' cannot change the 'int' inside an "
        "optional yet",
        ":33:7: error: 'a' is borrowed by 'inout' local 'd' until 'd' is last "
        "used; it cannot be used before then",
        ":34:7: error: cannot assign value of type 'Animal' to variable 'd' of "
        "type 'Dog'"});
-  EXPECT_EQ(r.ErrorCount, 8u) << r.Diagnostics;
+  EXPECT_EQ(r.ErrorCount, 7u) << r.Diagnostics;
+  // A `let` subject (27) lends its storage to the arm as a `let`: the
+  // object it names is its own, and nothing is reassigned through a
+  // binding that is read-only itself.
+  EXPECT_EQ(r.Diagnostics.find(":27:"), std::string::npos) << r.Diagnostics;
   // After d's last use the subject can be used again.
   EXPECT_EQ(r.Diagnostics.find(":36:"), std::string::npos) << r.Diagnostics;
 }

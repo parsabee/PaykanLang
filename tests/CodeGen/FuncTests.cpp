@@ -167,7 +167,7 @@ TEST(Func, ScopeCleanupIfElseBranches) {
 // Str.concat() mutates self in-place (void return).
 TEST(Func, MethodCallConcatInPlace) {
   auto r = compileAndRun(wrapMain(R"(
-    a: mutable Str = "hello";
+    a: Str = "hello";
     b: Str = " world";
     a.concat(move b);
     io::println(a);
@@ -196,4 +196,31 @@ TEST(Func, MethodCallPrimitiveReturnUnboxed) {
   )"));
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
   EXPECT_EQ(r.StdOut, "5\n");
+}
+
+// A parameter named `_` still takes its argument: an owned one is the
+// function's to drop when it returns, a `view` one is only lent, and an
+// `inout` one is the caller's storage, all as under a name.  (The `Node`s
+// and the `Str` are counted, so the heap is checked.)
+TEST(Func, UnnamedParametersTakeTheirArguments) {
+  LeakGuard g;
+  auto r = compileAndRun(withFns(R"(
+    class Node { n: int; }
+    trait Sink { fn take(v: Node, note: Str) -> int; }
+    class Count is Sink { n: int; fn take(_: Node, _: Str) -> int { return self.n; } }
+    fn second(_: Node, b: int) -> int { return b; }
+    fn lent(_: view Node, _: inout int) -> int { return 7; }
+  )",
+                                 R"(
+    let c = Count(3);
+    let pick = fn(_: Str, b: int) -> int { return b * 2; };
+    let kept = Node(9);
+    x = 1;
+    io::println(Str(c.take(Node(1), "a")) + " " + Str(second(Node(2), 5)) + " "
+        + Str(lent(kept, x)) + " " + Str(pick("b", 4)) + " " + Str(kept.n));
+  )"));
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "3 5 7 8 9\n");
+  EXPECT_EQ(r.ExitCode, 0);
+  g.expectNoLeaks("UnnamedParametersTakeTheirArguments");
 }

@@ -21,7 +21,7 @@
 // The objects are `shared mutable`, since only a copyable reference is copied
 // (retained): the copies that were taken from an `inout` parameter are taken
 // from a `shared mutable` one, and an `inout` result, which cannot be copied, is
-// written through.  The array parameter holds unique references and is moved.
+// written through.  The array parameter holds move-only references and is moved.
 // The tuple holds an `S`, whose field is the `shared mutable` reference (a
 // tuple's element can be `shared mutable` itself since #368; the sample keeps
 // the struct).
@@ -146,7 +146,7 @@ fn viaTuple(t: (S, int)) -> int {
 }
 
 fn viaArray(arr: C[2]) -> int {
-  b = move arr;
+  let b = move arr;
   b[0].p = P(2, 2, 2);
   b[1].xs = [2, 2, 2];
   return b[0].p.a + b[1].xs[0];

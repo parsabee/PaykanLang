@@ -173,12 +173,12 @@ TEST(Generics, InstantiationAsFieldParamReturnAndArray) {
         self.ps = [Pair<Str, int>("a", 1), Pair<Str, int>("b", 2)];
       }
     }
-    fn unwrap(b: mutable Box<int>) -> int { return b.get(); }
-    fn nest(b: mutable Box<Box<int>>) -> int { return b.get().get(); }
+    fn unwrap(b: Box<int>) -> int { return b.get(); }
+    fn nest(b: Box<Box<int>>) -> int { return b.get().get(); }
     fn total(bs: view Box<int>[]) -> int { return bs[0].v + bs[1].v; }
   )",
                               R"(
-    h: mutable Holder = Holder();
+    h: Holder = Holder();
     n: int = unwrap(h.get());
     m: int = nest(Box<Box<int>>(h.get()));
     arr: Box<int>[2] = [Box<int>(1), Box<int>(2)];
@@ -193,7 +193,7 @@ TEST(Generics, MatchOnInstantiationArms) {
   auto r = semaCheck(withMain(std::string(kBox) + R"(
     fn describe(o: Obj) -> Str {
       match o {
-        b: Box<int> { return Str<int>(b.v); }
+        b: view Box<int> { return Str<int>(b.v); }
         Box<Str> { return "str"; }
         _ { return "other"; }
       }
@@ -212,20 +212,19 @@ TEST(Generics, ArmNamingAnOptionalTypeArgument) {
   auto ok = semaCheck(withMain(R"(
     class Node { n: int; }
     fn same<T>(x: view T?, d: T) -> bool {
-      match x { v: T { return v == d; } None { return False; } }
+      match x { v: view T { return v == d; } None { return False; } }
     }
     fn put<T>(x: inout T?, d: T) {
       match x { v: inout T { v = move d; } None { } }
     }
   )",
-                               R"(a: mutable Node? = Node(1);
+                               R"(a: Node? = Node(1);
     b = same<Node?>(a, None);
     put<Node?>(a, None);
     c: int? = 3;
     put<int?>(c, None);)"));
   EXPECT_TRUE(ok.Ok) << ok.Diagnostics;
-  auto bad =
-      semaCheck(withMain(R"(
+  auto bad = semaCheck(withMain(R"(
     class Animal { n: int; }
     impl Animal { fn __init__(n: int) { self.n = n; } }
     class Dog extn Animal;
@@ -234,7 +233,7 @@ TEST(Generics, ArmNamingAnOptionalTypeArgument) {
       match a { v: inout T { v = move d; } _ { } }
     }
   )",
-                         "a: mutable Animal = Dog(1); swapIn<Dog?>(a, None);"));
+                                "a: Animal = Dog(1); swapIn<Dog?>(a, None);"));
   EXPECT_FALSE(bad.Ok);
   EXPECT_TRUE(has(bad.Diagnostics,
                   "cannot use optional 'Dog?' as 'Dog' without unwrapping"))
@@ -245,8 +244,7 @@ TEST(Generics, ArmNamingAnOptionalTypeArgument) {
 }
 
 TEST(Generics, RecursiveInstantiationInFieldIsFine) {
-  auto r =
-      semaCheck(withMain(R"(
+  auto r = semaCheck(withMain(R"(
     class Node<T> {
       v: T;
       next: Obj?;
@@ -257,7 +255,7 @@ TEST(Generics, RecursiveInstantiationInFieldIsFine) {
       fn __init__(v: T) { self.v = move v; self.next = None; }
     }
   )",
-                         "a: mutable = Node<int>(1); a.link(Node<int>(2));"));
+                              "a = Node<int>(1); a.link(Node<int>(2));"));
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
 }
 
@@ -997,7 +995,7 @@ TEST(Generics, WrongConstructorArgumentNamesInstantiation) {
 TEST(Generics, InferenceFromSliceAndBoxParams) {
   auto r = semaCheck(withMain(std::string(kBox) + R"(
     fn first<T>(xs: view T[]) -> view T { return xs[0]; }
-    fn unbox<T>(b: mutable Box<T>) -> T { return b.get().clone(); }
+    fn unbox<T>(b: Box<T>) -> T { return b.get().clone(); }
     fn pick<A, B>(a: A, b: B) -> B { return b; }
   )",
                               R"(
@@ -1072,7 +1070,7 @@ TEST(Generics, InferenceAmbiguous) {
 }
 
 TEST(Generics, ConstructorArgumentInference) {
-  auto r = semaCheck(withMain(kBox, "b: mutable = Box(5); n: int = b.get(); "
+  auto r = semaCheck(withMain(kBox, "b = Box(5); n: int = b.get(); "
                                     "c: Box<Str> = Box(\"s\");"));
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
 
@@ -2033,16 +2031,13 @@ TEST(Generics, ABoundWrongWhateverItsParameterIsIsReportedWhereItIsWritten) {
        "'atomic' qualifies a reference; '(A, int)' is a value: box it "
        "('mem::Box<(A, int)>') to share what it holds"},
       {"Conv<mutex Other<A>>", "'mutex' " + mutexArg},
-      {"Conv<(mutable Other<A>, int)>",
-       "an element takes no 'mutable': it is written as its variable is (a "
-       "'let' variable's never), as a unique field is as its object is"},
       {"Conv<(A) -> atomic Other<A>>",
        "'atomic' cannot qualify a function type's parameter or result "
-       "yet: it takes 'mutable', 'shared' or 'shared mutable'"},
+       "yet: it takes 'shared' or 'shared mutable'"},
       {"Conv<(view shared Other<A>) -> int>",
        "type argument 1 of trait 'Conv' parameter 1 is 'view shared': a "
        "borrow carries no qualifier; a 'view' takes every form of the object "
-       "(read-only through it) and an 'inout' a 'mutable' or 'shared "
+       "(read-only through it) and an 'inout' a unique or a 'shared "
        "mutable' one; write it without 'shared'"},
       // So is one written on a borrow of a parameter, whatever the argument
       // is: a borrow is written with none (#433).  (Base took one the
@@ -2050,21 +2045,21 @@ TEST(Generics, ABoundWrongWhateverItsParameterIsIsReportedWhereItIsWritten) {
       {"Conv<(view shared A) -> int>",
        "type argument 1 of trait 'Conv' parameter 1 is 'view shared': a "
        "borrow carries no qualifier; a 'view' takes every form of the object "
-       "(read-only through it) and an 'inout' a 'mutable' or 'shared "
+       "(read-only through it) and an 'inout' a unique or a 'shared "
        "mutable' one; write it without 'shared'"},
-      {"Conv<(inout mutable A?) -> int>",
-       "type argument 1 of trait 'Conv' parameter 1 is 'inout mutable': a "
+      {"Conv<(inout atomic A?) -> int>",
+       "type argument 1 of trait 'Conv' parameter 1 is 'inout atomic': a "
        "borrow carries no qualifier; a 'view' takes every form of the object "
-       "(read-only through it) and an 'inout' a 'mutable' or 'shared "
-       "mutable' one; write it without 'mutable'"},
+       "(read-only through it) and an 'inout' a unique or a 'shared "
+       "mutable' one; write it without 'atomic'"},
       // A tuple, or an instance of a generic struct or enum, is a value
       // whatever its arguments are: it takes no qualifier.
       {"Conv<shared (A, int)>",
        "'shared' qualifies a reference; '(A, int)' is a value: box it "
        "('mem::Box<(A, int)>') to share what it holds"},
-      {"Conv<mutable (A, int)?>",
-       "'mutable' applies to objects; '(A, int)?' is a value: its storage is "
-       "rewritten by assignment, which 'let' fixes"},
+      {"Conv<shared (A, int)?>",
+       "'shared' qualifies a reference; '(A, int)?' is a value: box it "
+       "('mem::Box<(A, int)?>') to share what it holds"},
       {"Conv<mutex HPair<int, A>>",
        "'mutex' holds an object for now, not 'HPair<int, A>': wrap the value "
        "in a class"},
@@ -2098,7 +2093,7 @@ TEST(Generics, ABoundWrongWhateverItsParameterIsIsReportedWhereItIsWritten) {
       {"Conv<mutex A>", "'mutex' " + mutexArg},
       {"Conv<(mutex A) -> int>",
        "'mutex' cannot qualify a function type's parameter or result yet: it "
-       "takes 'mutable', 'shared' or 'shared mutable'"},
+       "takes 'shared' or 'shared mutable'"},
       // An instance of a generic class is a unique reference: no argument
       // makes it Copyable.
       {"Conv<Other<Other<A>>>",
@@ -2156,8 +2151,7 @@ TEST(Generics, ABoundWrongWhateverItsParameterIsIsReportedWhereItIsWritten) {
 // A bound that names a parameter is not wrong where an argument makes it
 // right, however a form there reads for another: `atomic A` for an `int`,
 // `shared A` for an object, `A[]` as a borrow's slice, a fixed-size array as
-// a function value's result, a qualifier a part takes, `mutable` on an
-// element for a `shared mutable` argument,
+// a function value's result, a qualifier a part takes,
 // `Copyable` of a shared object or of a struct's instance, and an
 // instance's bound that names another of its parameters, which is given an
 // argument (`W is Conv<K>` of an `X3<int, A, NI>`, where `NI` implements
@@ -2174,13 +2168,13 @@ TEST(Generics, ABoundAnArgumentMakesRightIsAccepted) {
                             "Conv<(shared Other<A>, int)>",
                             "Conv<(A) -> shared mutable Other<A>>",
                             "Conv<atomic Other<A>>",
-                            "Conv<mutable Other<A>>",
+                            "Conv<Other<A>>",
                             "Conv<(view Other<A>) -> int>",
                             "Conv<HPair<A, int>>",
                             "Conv<HPair<int, Other<A>>>",
                             "Conv<(atomic A, int)>",
                             "Conv<Other<A>?>",
-                            "Conv<(mutable A, int)>",
+                            "Conv<(A, int)>",
                             "Conv<atomic A>",
                             "Conv<(shared A, int)>",
                             "Conv<Other<shared Other<A>>>",
@@ -2266,11 +2260,8 @@ impl Conv<int ! err::Status> for N { view fn cv() -> int { return 4; } } impl Co
              "it, and a '! Wr<A>' arm matches it"},
         // What no result holds yet, whatever the parameter is.
         Case{"Conv<A[3] ! err::Status>",
-             "6:19: error: a result's value cannot be a fixed-size array yet "
-             "('A[3] ! err::Status')"},
-        Case{"Conv<atomic int ! err::Status>",
-             "6:19: error: a result's value cannot be an 'atomic' cell yet "
-             "('atomic int ! Status'): hold the cell in a class"}}) {
+             "6:19: error: a result's value cannot be a fixed-size array "
+             "('A[3] ! err::Status')"}}) {
     const std::string program =
         decls + "fn f<A, B is " + c.Bound +
         ">(a: A, b: B) -> int { return 0; }\nfn main() -> int { return 0; }\n";
@@ -3679,7 +3670,7 @@ TEST(GenericsTypes, TupleAndOptionalBodiesInstantiate) {
       }
     }
     fn main() -> int {
-      q: mutable = Pair<Str, int>("a", 1);
+      q = Pair<Str, int>("a", 1);
       s: (int, Str) = q.swap();
       k: Str = q.first();
       n: Node = orElse(Slot<Node>().get(), Node(0));
@@ -3747,7 +3738,7 @@ TEST(GenericsTypes, OptionalOfPrimitiveArgumentIsAccepted) {
       fn __init__() { }
     }
     fn main() -> int {
-      b: mutable = Slot<int>();
+      b = Slot<int>();
       b.put(3);
       match b.get() { n: int { x: int = n + 1; } None { } }
       return 0;
@@ -3784,7 +3775,7 @@ TEST(GenericsTypes, TupleAndOptionalTypeArgs) {
                                   "class Node;\n"
                                   "impl Node { fn __init__() { } }\n",
                               R"(
-    a: mutable Box<(int, Str)> = Box<(int, Str)>((1, "a"));
+    a: Box<(int, Str)> = Box<(int, Str)>((1, "a"));
     t: (int, Str) = a.get().clone();
     n: Node? = None;
     b: Box<Node?> = Box<Node?>(move n);
@@ -3842,8 +3833,8 @@ static const char *const kBoxWithStatics = R"(
 
 TEST(Generics, StaticFnOfAnInstantiation) {
   auto r = check(withMain(kBoxWithStatics, R"(
-    b: mutable = Box<int>::of(1);
-    s: mutable Box<Str> = Box<Str>::of("s");
+    b = Box<int>::of(1);
+    s: Box<Str> = Box<Str>::of("s");
     t = Box<int>::pair(2);
     n = t.0.get() + t.1.get() + b.get();
     io::println(s.get() + Str(n));

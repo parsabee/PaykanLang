@@ -62,7 +62,8 @@ namespace sema {
 /// "Str?[]" is a slice of optional strings, "int[2]?" would be an optional
 /// array, and "(Node?, int)[3]" an array of tuples.  A cell (`atomic int`,
 /// docs/language/19-concurrency.md) holds what Sema::resolveAtomicAnnotation
-/// lets it: a number, a `bool` or a `char`, or a fixed array of them, whose
+/// lets it: a number, a `bool`, a `char` or an enum without payloads, or a
+/// fixed array of them, whose
 /// one length is the cell's own (`atomic int[4]` is one cell of four
 /// elements, as the source grammar reads it).  The only suffix a cell takes
 /// is '?', the optional handle a template's `T?` makes of it: Sema has no
@@ -75,37 +76,83 @@ namespace sema {
 /// (leaving @p pos wherever it stopped) if the text is malformed or a base
 /// name is unknown in @p ctx.
 /// What the name of a cell's type starts with (`atomic int`, `atomic
-/// int[4]`): the word, then what it holds, a builtin type.  `atomic Node`
-/// is the qualifier of a frozen object instead, and `atomic atomic int[2]`
-/// is that qualifier over a cell.
+/// int[4]`): the word, then what it holds, a builtin type or an enum without
+/// payloads.  `atomic Node` is the qualifier of a frozen object instead, and
+/// `atomic atomic int[2]` is that qualifier over a cell.
 static constexpr std::string_view kExportedCell = "atomic ";
 
-/// Whether a cell's type is spelled at @p pos in @p text: the name after
-/// `atomic ` is a builtin type's, what a cell holds.  (`void` is one, and
-/// no cell holds it: it is read here and refused as the cell it spells.)
-static bool atExportedCell(const std::string &text, size_t pos) {
+/// Where the plain type name at @p pos in @p text ends: at the next ',' or
+/// ')' at this nesting level, the next suffix or space, or the end; a
+/// generic instantiation's type arguments (`Pair<Str, int>`) are part of
+/// it.  npos when its '<' and '>' do not match.
+static size_t exportedNameEnd(const std::string &text, size_t pos) {
+  while (pos < text.size() && text[pos] != ',' && text[pos] != ')' &&
+         text[pos] != '[' && text[pos] != '?' && text[pos] != '>' &&
+         text[pos] != ' ') {
+    if (text[pos] == '<') {
+      // Instantiation name: skip to the matching '>' (the '>' of a function
+      // type's '->' among the arguments is not one).
+      int depth = 0;
+      do {
+        if (text[pos] == '<')
+          ++depth;
+        else if (text[pos] == '-' && pos + 1 < text.size() &&
+                 text[pos + 1] == '>')
+          ++pos;
+        else if (text[pos] == '>')
+          --depth;
+        ++pos;
+      } while (pos < text.size() && depth > 0);
+      if (depth != 0)
+        return std::string::npos;
+      continue;
+    }
+    ++pos;
+  }
+  return pos;
+}
+
+/// Whether a cell's type is spelled at @p pos in @p text: after `atomic `,
+/// a builtin type's name, or, given @p ctx, an enum's without payloads
+/// (`atomic $m::Tag`); `atomic Node` is the qualifier of a frozen object.
+/// @p name is set to the name of what the cell holds and @p end past it.
+/// (`void` is a builtin, and no cell holds it: it is read here and refused
+/// as the cell it spells.)
+static bool atExportedCell(ast::ASTContext *ctx, const std::string &text,
+                           size_t pos, std::string *name = nullptr,
+                           size_t *end = nullptr) {
   if (text.compare(pos, kExportedCell.size(), kExportedCell) != 0)
     return false;
   const size_t start = pos + kExportedCell.size();
-  size_t end = start;
-  while (end < text.size() &&
-         std::isalnum(static_cast<unsigned char>(text[end])))
-    ++end;
+  const size_t stop = exportedNameEnd(text, start);
+  if (stop == std::string::npos || stop == start)
+    return false;
+  const std::string held = text.substr(start, stop - start);
   ast::BuiltinType::Kind kind;
-  return ast::builtinKindOfName(
-      std::string_view(text).substr(start, end - start), kind);
+  const ast::Type *found = ctx ? ctx->lookupType(held) : nullptr;
+  const auto *et = found ? ast::dyn_cast<ast::EnumType>(found) : nullptr;
+  if (!ast::builtinKindOfName(held, kind) && !(et && !et->hasPayloads()))
+    return false;
+  if (name)
+    *name = held;
+  if (end)
+    *end = stop;
+  return true;
 }
 
 /// The qualifier spelled at @p pos in @p text (`shared mutable `, ...), moving
-/// @p pos past it; the bare form, and @p pos unmoved, when none is.
+/// @p pos past it; the bare form, and @p pos unmoved, when none is.  Without
+/// @p ctx, `atomic` before an enum's name reads as the qualifier (a name
+/// for a message, splitExportedQualifier).
 static ast::Qualifier readExportedQualifier(const std::string &text,
-                                            size_t &pos) {
+                                            size_t &pos,
+                                            ast::ASTContext *ctx = nullptr) {
   // `@shared Node`: the qualifier a template's type argument gave a member
   // of an instance (ast::Qualifier::FromArgument, #368).
   const bool fromArgument = pos < text.size() && text[pos] == '@';
   if (fromArgument)
     ++pos;
-  if (atExportedCell(text, pos)) {
+  if (atExportedCell(ctx, text, pos)) {
     // `atomic int`: a cell, not the qualifier of a frozen object, as the
     // source reads `atomic` over a value (resolveQualifiedAnnotation).
     if (fromArgument)
@@ -121,7 +168,6 @@ static ast::Qualifier readExportedQualifier(const std::string &text,
       {"shared mutable ", {ast::QualForm::Shared, true}},
       {"mutex ", {ast::QualForm::Mutex, true}},
       {"shared ", {ast::QualForm::Shared, false}},
-      {"mutable ", {ast::QualForm::Unique, true}},
   };
   for (const Spelled &sp : kQualifiers) {
     const std::string_view prefix(sp.Prefix);
@@ -261,7 +307,7 @@ static ast::Type *parseExportedType(ast::ASTContext &ctx,
 static ast::Type *parseExportedPlainType(ast::ASTContext &ctx,
                                          const std::string &text, size_t &pos,
                                          ast::Qualifier &qual) {
-  qual = readExportedQualifier(text, pos);
+  qual = readExportedQualifier(text, pos, &ctx);
   ast::Type *ty = nullptr;
   static constexpr std::string_view kTask = "async Task<";
   if (text.compare(pos, kTask.size(), kTask) == 0) {
@@ -275,20 +321,18 @@ static ast::Type *parseExportedPlainType(ast::ASTContext &ctx,
     ty = ctx.getTaskType(resultQual.isUnique()
                              ? result
                              : ctx.getQualifiedType(resultQual, result));
-  } else if (atExportedCell(text, pos)) {
-    // A cell, as typeName spells one: what it holds by name, then the
-    // length of a cell of an array.
-    pos += kExportedCell.size();
-    const size_t start = pos;
-    while (pos < text.size() &&
-           std::isalnum(static_cast<unsigned char>(text[pos])))
-      ++pos;
+  } else if (std::string name; atExportedCell(&ctx, text, pos, &name, &pos)) {
+    // A cell, as typeName spells one: what it holds by name, a builtin or
+    // an enum without payloads, then the length of a cell of an array.
     ast::BuiltinType::Kind kind;
-    if (!ast::builtinKindOfName(
-            std::string_view(text).substr(start, pos - start), kind) ||
-        kind == ast::BuiltinType::Void)
-      return nullptr;
-    ast::Type *held = ctx.getBuiltinType(kind);
+    ast::Type *held = nullptr;
+    if (ast::builtinKindOfName(name, kind)) {
+      if (kind == ast::BuiltinType::Void)
+        return nullptr;
+      held = ctx.getBuiltinType(kind);
+    } else {
+      held = ctx.lookupType(name);
+    }
     if (atExportedLength(text, pos)) {
       const int64_t length = readExportedLength(text, pos);
       if (length < 1)
@@ -365,29 +409,11 @@ static ast::Type *parseExportedPlainType(ast::ASTContext &ctx,
     else
       ty = ctx.getTupleType(std::move(elems), std::move(quals));
   } else {
-    size_t start = pos;
-    while (pos < text.size() && text[pos] != ',' && text[pos] != ')' &&
-           text[pos] != '[' && text[pos] != '?' && text[pos] != '>' &&
-           text[pos] != ' ') {
-      if (text[pos] == '<') {
-        // Instantiation name: skip to the matching '>' (the '>' of a
-        // function type's '->' among the arguments is not one).
-        int depth = 0;
-        do {
-          if (text[pos] == '<')
-            ++depth;
-          else if (text[pos] == '-' && pos + 1 < text.size() &&
-                   text[pos + 1] == '>')
-            ++pos;
-          else if (text[pos] == '>')
-            --depth;
-          ++pos;
-        } while (pos < text.size() && depth > 0);
-        if (depth != 0)
-          return nullptr;
-        continue;
-      }
-      ++pos;
+    const size_t start = pos;
+    pos = exportedNameEnd(text, start);
+    if (pos == std::string::npos) {
+      pos = text.size(); // unmatched brackets run to the end
+      return nullptr;
     }
     if (pos == start)
       return nullptr;
@@ -648,8 +674,8 @@ Sema::ModuleInfo Sema::exportModuleInfo(ast::TranslationUnit *tu,
     mi.Modes = m->getParamModes();
     return mi;
   };
-  // The conformances of @p ty, which the CLASS or STRUCT record @p name
-  // describes, to the built-in traits an `impl` block gives.  Called from
+  // The conformances of @p ty, which the CLASS, STRUCT or ENUM record @p
+  // name describes, to the built-in traits an `impl` block gives.  Called from
   // the record loops, so an IMPL record always names a record of its blob,
   // and never for a builtin type (registerBuiltinTraits gave those theirs).
   auto exportImpls = [&](const ast::Type *ty, const std::string &name) {
@@ -790,6 +816,13 @@ Sema::ModuleInfo Sema::exportModuleInfo(ast::TranslationUnit *tu,
       if (et->getPayload(i))
         ei.PayloadVariants.push_back(*et->getVariants()[i]);
     }
+    // Its `impl` methods (#578), as a struct's (a generic one is a
+    // template, carried in the templates section).
+    for (auto *m : et->getImplMethods())
+      if (m->getName().find('<') == std::string::npos)
+        ei.Methods.push_back(methodInfo(m));
+    exportImpls(et, name);
+    exportOptOut(et, name);
     info.ExportedEnums.push_back(std::move(ei));
   }
 
@@ -949,9 +982,18 @@ pkm::Interface Sema::toInterface(const ModuleInfo &info) {
                             toModeRecs(m.Modes)});
     iface.Structs.push_back(std::move(sr));
   }
-  for (auto &ei : info.ExportedEnums)
-    iface.Enums.push_back({ei.Name, ei.Variants, ei.IsLocal, ei.OriginModule,
-                           ei.PayloadVariants});
+  for (auto &ei : info.ExportedEnums) {
+    pkm::EnumRec er;
+    er.Name = ei.Name;
+    er.Variants = ei.Variants;
+    er.IsLocal = ei.IsLocal;
+    er.OriginModule = ei.OriginModule;
+    er.PayloadVariants = ei.PayloadVariants;
+    for (auto &m : ei.Methods)
+      er.Methods.push_back({m.Name, m.ReturnTypeName, m.ParamTypeNames, m.Flags,
+                            toModeRecs(m.Modes)});
+    iface.Enums.push_back(std::move(er));
+  }
   for (auto &ti : info.ExportedTraits) {
     pkm::TraitRec tr;
     tr.Name = ti.Name;
@@ -997,9 +1039,18 @@ Sema::ModuleInfo Sema::fromInterface(const pkm::Interface &iface) {
                             fromModeRecs(m.Modes)});
     info.ExportedStructs.push_back(std::move(si));
   }
-  for (auto &er : iface.Enums)
-    info.ExportedEnums.push_back({er.Name, er.Variants, er.IsLocal,
-                                  er.OriginModule, er.PayloadVariants});
+  for (auto &er : iface.Enums) {
+    ModuleInfo::EnumInfo ei;
+    ei.Name = er.Name;
+    ei.Variants = er.Variants;
+    ei.IsLocal = er.IsLocal;
+    ei.OriginModule = er.OriginModule;
+    ei.PayloadVariants = er.PayloadVariants;
+    for (auto &m : er.Methods)
+      ei.Methods.push_back({m.Name, m.ReturnTypeName, m.ParamTypeNames, m.Flags,
+                            fromModeRecs(m.Modes)});
+    info.ExportedEnums.push_back(std::move(ei));
+  }
   for (auto &tr : iface.Traits) {
     ModuleInfo::TraitInfo ti;
     ti.Name = tr.Name;
@@ -1612,6 +1663,8 @@ bool Sema::injectModule(const ModuleInfo &info, const std::string &qualifier,
     bool ok = true;
 
     // Enums first: class fields and method signatures may be enum-typed.
+    // Their methods come with the structs', once every type exists.
+    std::vector<const ModuleInfo::EnumInfo *> createdEnums;
     for (auto &ei : info.ExportedEnums) {
       recordOrigin(ei.Name, ei.OriginModule);
       auto *et = Ctx.lookupEnumType(ei.Name);
@@ -1626,6 +1679,7 @@ bool Sema::injectModule(const ModuleInfo &info, const std::string &qualifier,
         et = Ctx.registerEnumType(ei.Name, loc);
         for (auto &v : ei.Variants)
           et->addVariant(Ctx.intern(v));
+        createdEnums.push_back(&ei);
       } // else: already present — pointer identity preserved
       if (ei.IsLocal)
         addEnumAliases(et, ei.Name);
@@ -1822,6 +1876,17 @@ bool Sema::injectModule(const ModuleInfo &info, const std::string &qualifier,
           ok = false;
       }
     }
+
+    // An enum's methods (#578), the same way.
+    for (auto *ei : createdEnums) {
+      auto *et = Ctx.lookupEnumType(ei->Name);
+      for (auto &m : ei->Methods) {
+        if (auto *md = importedMethod(m, ei->Name))
+          et->addMethod(md);
+        else
+          ok = false;
+      }
+    }
     return ok;
   };
 
@@ -1838,6 +1903,8 @@ bool Sema::injectModule(const ModuleInfo &info, const std::string &qualifier,
       ast::Type *ty = Ctx.lookupStructType(ii.TypeName);
       if (!ty)
         ty = Ctx.lookupClassType(ii.TypeName);
+      if (!ty)
+        ty = Ctx.lookupEnumType(ii.TypeName);
       // A generic trait is named with its arguments (`$lib::Conv<int>`).
       std::string traitName = ii.Trait;
       std::vector<ast::Type *> traitArgs;
@@ -1852,7 +1919,7 @@ bool Sema::injectModule(const ModuleInfo &info, const std::string &qualifier,
       }
       auto t = Traits.find(traitName);
       if (!ty) {
-        error(loc, says + ", but it describes no class or struct '" +
+        error(loc, says + ", but it describes no class, struct or enum '" +
                        ii.TypeName + "'");
         ok = false;
         continue;
@@ -2507,9 +2574,14 @@ Sema::exportTemplates(ast::TranslationUnit *tu, const std::string &canonical) {
       for (auto *im : it->second)
         mt->Impls[mt->Structs.back()].push_back(cloner.cloneTemplate(im));
   }
-  for (auto *ed : tu->getGenericEnumDecls())
-    if (EnumTemplates.count(ed->getName()))
-      mt->Enums.push_back(cloner.cloneTemplate(ed));
+  for (auto *ed : tu->getGenericEnumDecls()) {
+    if (!EnumTemplates.count(ed->getName())) // rejected
+      continue;
+    mt->Enums.push_back(cloner.cloneTemplate(ed));
+    if (auto it = TemplateImpls.find(ed); it != TemplateImpls.end())
+      for (auto *im : it->second)
+        mt->Impls[mt->Enums.back()].push_back(cloner.cloneTemplate(im));
+  }
   for (auto *td : tu->getTraitDecls())
     if (auto it = Traits.find(td->getName());
         it != Traits.end() && it->second.Decl == td && !it->second.Erroneous)
@@ -2551,6 +2623,8 @@ std::vector<uint8_t> Sema::encodeTemplates(const ModuleTemplates &mt,
     implsOf(mt.Classes[i], pkm::Templates::OwnerKind::Class, i);
   for (uint32_t i = 0; i < mt.Structs.size(); ++i)
     implsOf(mt.Structs[i], pkm::Templates::OwnerKind::Struct, i);
+  for (uint32_t i = 0; i < mt.Enums.size(); ++i)
+    implsOf(mt.Enums[i], pkm::Templates::OwnerKind::Enum, i);
   for (ast::ImplDecl *im : mt.MemberImpls) {
     impls.push_back(im);
     t.Impls.push_back({pkm::Templates::OwnerKind::Type, 0});
@@ -2614,14 +2688,18 @@ Sema::decodeTemplates(std::span<const uint8_t> bytes,
       continue;
     }
     const bool isClass = owner.Kind == pkm::Templates::OwnerKind::Class;
-    const size_t n = isClass ? mt->Classes.size() : mt->Structs.size();
+    const bool isEnum = owner.Kind == pkm::Templates::OwnerKind::Enum;
+    const size_t n = isClass  ? mt->Classes.size()
+                     : isEnum ? mt->Enums.size()
+                              : mt->Structs.size();
     if (owner.Owner >= n)
       return Status::error("TMPL: 'impl' block " + std::to_string(i) +
                            " names template " + std::to_string(owner.Owner) +
                            " of " + std::to_string(n));
     const ast::Decl *d =
-        isClass ? static_cast<const ast::Decl *>(mt->Classes[owner.Owner])
-                : mt->Structs[owner.Owner];
+        isClass  ? static_cast<const ast::Decl *>(mt->Classes[owner.Owner])
+        : isEnum ? static_cast<const ast::Decl *>(mt->Enums[owner.Owner])
+                 : mt->Structs[owner.Owner];
     mt->Impls[d].push_back(impls[i]);
   }
   // The blocks the templates' `is` lists stand for, where the module had
@@ -2634,6 +2712,8 @@ Sema::decodeTemplates(std::span<const uint8_t> bytes,
     remake(cd);
   for (const ast::StructDecl *sd : mt->Structs)
     remake(sd);
+  for (const ast::EnumDecl *ed : mt->Enums)
+    remake(ed);
   mt->File = std::move(t->File);
   mt->Owner = std::move(ctx);
   return mt;
@@ -2702,6 +2782,8 @@ bool Sema::injectTemplates(const ModuleInfo &info, const std::string &qualifier,
       ownerBounds = &c->getTypeParamBounds();
     else if (const auto *sd = ast::dyn_cast<ast::StructDecl>(cd))
       ownerBounds = &sd->getTypeParamBounds();
+    else if (const auto *ed = ast::dyn_cast<ast::EnumDecl>(cd))
+      ownerBounds = &ed->getTypeParamBounds();
     for (ast::ImplDecl *im : impls)
       for (ast::FuncDecl *fn : im->getMethods())
         if (!fn->getTypeParams().empty() && !MethodTemplateParams.count(fn)) {

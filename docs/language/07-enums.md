@@ -75,10 +75,14 @@ plain value like an `int`: copied on assignment, never allocated.
   **not** an `int` and does **not** convert to or from one, in either direction; there is no
   arithmetic on enums.
 - The only operators are `==` and `!=`, and both sides must be the **same** enum type.
-- An enum's one method is the builtin `toString()`: its variant's name, `"North"`, so it
-  implements `Showable` and prints with `io::println`; it implements `ValueType` too, but not
-  `Hashable` ([Traits](06-traits.md)). Its header may list the built-in traits it has, as
-  claims the compiler checks: `enum Suit is Copyable { Hearts, Spades }`.
+- An enum has the builtin `toString()`: its variant's name, `"North"`, so it implements
+  `Showable` and prints with `io::println`; it implements `ValueType` too, but not `Hashable`
+  ([Traits](06-traits.md)). Its header may list the built-in traits it has, as claims the
+  compiler checks: `enum Suit is Copyable { Hearts, Spades }`.
+- An enum may have methods of its own, in an `impl` block: `self` is the receiver's storage,
+  so a `view fn` reads it and a plain `fn` may assign a variant to it. A `static fn`
+  (`E::make()`), a generic method and a generic enum's block are all written as a struct's
+  are ([Methods](#methods)).
 - Enums are **value types**: stack-allocated, copied on assignment, no reference counting.
 - A variant may have fields, `Rect(w: int, h: int)`, made with `Shape::Rect(2, 3)` and bound
   by a `match` arm, `r: Rect { … r.w … }`: the enum is then a **tagged union**, a value held
@@ -114,17 +118,17 @@ enum Signal { Only }   // a single-variant enum is valid
 - Multiple enums may be declared in the same file.
 - Enums are top-level declarations, like functions and classes, and may be imported from other
   modules (see [Modules](15-modules.md)).
-- An enum cannot have an `impl` block (`an 'impl' block for an enum is not supported yet`).
+- An enum may have methods, in an `impl` block of its own module ([Methods](#methods)).
 - A variant may have fields: `Circle(r: float)` ([Variants With Fields](#variants-with-fields)).
 - After its name and type parameters, the header may end with `is` and a list of traits,
   `enum Suit is Copyable & Showable { ... }` ([Listing traits](06-traits.md#listing-traits-is)).
   A built-in trait there is a claim, which compiles when it is true and is otherwise an error
   naming the reason (`enum 'Shape' is not 'Copyable': its field 's' of variant 'Named' has
   type 'Str', which is not Copyable`); a generic enum's is checked per instance. A trait
-  without methods is implemented. A trait with methods cannot be met yet, since an enum has
-  no methods of its own: `'Color' is 'Named' but has no method 'name': an enum has no methods
-  yet (an 'impl' block is a class's or a struct's)`, and so is `is Hashable`, which no enum
-  implements. An enum always has its body.
+  without methods is implemented. A trait with methods is met by the enum's `impl` block, and
+  the error names it when a method is missing (`'Color' is 'Named' but has no method 'name':
+  add it in an 'impl Color' block`). `is Hashable` is not implemented by any enum. An enum
+  always has its body.
 
 ---
 
@@ -316,6 +320,9 @@ while i < 4 {
 }
 ```
 
+A state that several threads share and change goes in an `atomic` cell, which holds an enum
+whose variants have no fields ([Enum cells](19-concurrency.md#enum-cells)).
+
 For the full mechanics of `match`, including value-mode matching on builtin types, bindings,
 and the complete set of rules, see [Match](08-match.md).
 
@@ -385,13 +392,13 @@ u = Shape::Rect(1);       // error: variant 'Rect' of enum 'Shape' has 2 field(s
 An arm `name: Variant { … }` runs when the value is that variant and binds `name` to its
 fields, read as a struct's are (`r.w`). When the fields are Copyable, the binding is a copy,
 as a by-value parameter is. When one of them is move-only (a `Str`, an object) and the
-subject is a variable, a parameter or a field, the binding is a borrow of the subject's
-fields, a `view`: it is read and passed to `view` parameters, as `describe(o)` below, but
-not stored, moved or written; `match move a` gives the arm the fields to own, and ends `a`
-([Borrowing the subject](08-match.md#borrowing-the-subject)). With `view` (`r: view Rect`)
-the binding is read-only, and with `inout` (`r: inout Rect`) it stands for the subject,
-which the arm sets to the variant it holds after its last use, so writing through it
-changes the subject:
+subject is a variable, a parameter or a field, the arm says how it binds: with `view`
+(`o: view Open`) it borrows the subject's fields read-only, read and passed to `view`
+parameters, as `describe(o)` below, but not stored, moved or written; with `inout`
+(`r: inout Rect`) it stands for the subject, which the arm sets to the variant it holds
+after its last use, so writing through it changes the subject. The bare `o: Open` owns the
+fields, so `match move a` is what gives them, and ends `a`
+([Borrowing the subject](08-match.md#borrowing-the-subject)):
 
 ```pkn
 import ::io;
@@ -416,7 +423,7 @@ fn main() -> int {
   a = Account::Open("ada", 10);
   deposit(a, 5);
   match a {
-    o: Open { io::println(describe(o)); }
+    o: view Open { io::println(describe(o)); }
     _ { }
   }
   c = Account::Closed;
@@ -486,8 +493,8 @@ class Pair {
 fn eval(e: view Expr) -> int {
   match e {
     n: Num { return n.v; }
-    a: Add { return eval(a.args.l) + eval(a.args.r); }
-    m: Mul { return eval(m.args.l) * eval(m.args.r); }
+    a: view Add { return eval(a.args.l) + eval(a.args.r); }
+    m: view Mul { return eval(m.args.l) * eval(m.args.r); }
   }
 }
 
@@ -625,7 +632,155 @@ holds it in field 'tail'`), and a recursive one goes through a class, as `Expr` 
   ([Generics: Modules](13-generics.md#modules)).
 - The standard library has no `Result` enum: a function that can fail returns an error
   result, `T ! E`, which a `match` takes apart by type ([Errors](20-errors.md)).
-- A generic enum has no `impl` block yet.
+- A generic enum takes `impl` blocks by its template's header
+  ([A generic enum's methods](#a-generic-enums-methods)).
+
+---
+
+## Methods
+
+An enum's methods are written in an `impl` block, as a struct's are. `self` is the receiver's
+storage: a `view fn` reads it, and a plain `fn` may assign a whole variant to it.
+
+```pkn
+import ::io;
+
+enum Color { Red, Green }
+
+impl Color {
+  view fn name() -> Str {
+    match self {
+      Red { return "red"; }
+      Green { return "green"; }
+    }
+  }
+
+  fn flip() {
+    match self {
+      Red { self = Color::Green; }
+      Green { self = Color::Red; }
+    }
+  }
+
+  view fn same(other: Color) -> bool { return self == other; }
+}
+
+fn main() -> int {
+  c = Color::Red;
+  io::println(c.name());
+  c.flip();
+  io::println(c.name() + " " + Str(c.same(Color::Green)) + " " + c.toString());
+  io::println(Color::Red.name());      // on a temporary
+  return 0;
+}
+```
+
+Output:
+
+```
+red
+green True Green
+red
+```
+
+A tagged union's methods bind its own fields, with a `match` on `self`:
+
+```pkn
+import ::io;
+
+enum Shape {
+  Circle(r: int),
+  Rect(w: int, h: int)
+}
+
+impl Shape {
+  view fn area() -> int {
+    match self {
+      c: view Circle { return 3 * c.r * c.r; }
+      r: view Rect { return r.w * r.h; }
+    }
+  }
+}
+
+fn main() -> int {
+  let s = Shape::Circle(2);
+  io::println(Str(Shape::Rect(3, 4).area()) + " " + Str(s.area()));
+  return 0;
+}
+```
+
+Output:
+
+```
+12 12
+```
+
+- The block is the enum's module's: `impl` for an imported enum is `an 'impl' block for an
+  enum of another module is not supported yet`.
+- A method is reached on a value, a `view` or an `inout` parameter, an element and a
+  temporary alike. The builtin `toString()` stays what it is, and a method cannot take its
+  name (`enum 'E' already has a method 'toString'`).
+- An enum has no `__init__` (a variant makes its value) and no `__deinit__` (an enum is never
+  `Deinitializable`). Its methods are plain or `view`: `self` is a value, never shared and
+  never frozen, so a `shared fn` and an `atomic fn` are errors.
+- Methods give an enum the traits with methods its `is` list claims, including
+  [`Raisable`](20-errors.md#the-raisable-trait), so an enum can be an error:
+  `enum Fail is Raisable { Bad, Worse }` with `message()` in its block. A bound takes it like
+  any other type: `fn label<T is Named>(x: view T)`.
+- A `static fn` is called as `E::make()`, like a struct's. Its name is not a variant's:
+  one that is, is `a 'static fn' of an enum cannot be named like a variant: 'Tag::A' is
+  variant 'A' of enum 'Tag'`.
+- A method or a `static fn` may have type parameters of its own, like a struct's
+  ([Generic Methods](13-generics.md#generic-methods)).
+
+### A generic enum's methods
+
+A generic enum takes `impl` blocks by its template's header, as a generic struct does, and
+every instance has their methods. A block with bounds (`impl Maybe<T is Copyable>`) gives
+its methods to the instances that meet them:
+
+```pkn
+import ::io;
+
+enum Maybe<T> { Just(v: T), Nothing }
+
+impl Maybe<T> {
+  view fn isJust() -> bool {
+    match self { Just { return True; } Nothing { return False; } }
+  }
+  fn clear() { self = Maybe<T>::Nothing; }
+  view fn describe<U is Showable>(tag: view U) -> Str {
+    return tag.toString() + " " + Str(self.isJust());
+  }
+}
+
+impl Maybe<T is Copyable> {
+  static fn just(v: T) -> Maybe<T> { return Maybe<T>::Just(v); }
+}
+
+fn main() -> int {
+  m = Maybe<int>::just(5);
+  io::println(Str(m.isJust()) + " " + m.toString() + " " + m.describe(1));
+  m.clear();
+  io::println(Str(m.isJust()) + " " + m.toString());
+  return 0;
+}
+```
+
+Output:
+
+```
+True Just(v: 5) 1 True
+False Nothing
+```
+
+- The block's type parameters are its own names for the enum's: `impl Maybe<U>` is the same
+  block as `impl Maybe<T>`, and a method's `self` is of the instance.
+- A trait with methods that a generic enum's `is` list claims is met by its blocks, checked
+  per instance: one whose method is missing is `'Maybe<int>' is 'Named' but has no method
+  'name': add it in an 'impl Maybe<T>' block`.
+- An importer of the enum has its blocks: the methods are the importer's to make and emit,
+  one copy per program, as a generic struct's are ([Modules](13-generics.md#modules)).
 
 ---
 
@@ -639,8 +794,9 @@ holds it in field 'tail'`), and a recursive one goes through a class, as `Expr` 
 | Cross-enum comparison | `==` / `!=` between two different enum types |
 | Unknown variant in `match` arm | A bare-identifier arm that is not a variant of the subject enum |
 | Non-exhaustive `match` | Enum `match` that covers neither all variants nor a wildcard, on a path that must yield a value |
-| Method on an enum | A method call on an enum value other than `toString()` (`method call on non-class type 'Direction'`); `impl` blocks for enums are not supported yet |
-| A listed trait the enum does not have | A built-in trait of its `is` list that is not true (`enum 'Shape' is not 'Copyable': ...`, `enum 'E' is not 'Cloneable': an enum whose payloads are not Copyable is not Cloneable yet`), or a trait with methods (`'Color' is 'Named' but has no method 'name': an enum has no methods yet ...`); a trait named twice (`enum 'E' lists 'Copyable' twice: a trait is named once in an 'is' list`) |
+| Unknown method | A method call on an enum that its `impl` block does not declare and that is not `toString()` (`no method 'g' on type 'E'`) |
+| What an enum's `impl` block cannot declare | `__init__` (`an enum has no '__init__': a variant makes its value ('E::A')`), `__deinit__`, a `shared fn` or an `atomic fn` (`an enum's method cannot be a 'shared fn': ...`), a method the enum already has (`enum 'E' already has a method 'toString'`), a `static fn` named like a variant (`a 'static fn' of an enum cannot be named like a variant: 'Tag::A' is variant 'A' of enum 'Tag'`), or a block for an enum of another module |
+| A listed trait the enum does not have | A built-in trait of its `is` list that is not true (`enum 'Shape' is not 'Copyable': ...`, `enum 'E' is not 'Cloneable': an enum whose payloads are not Copyable is not Cloneable yet`), or a trait whose methods its `impl` block does not declare (`'Color' is 'Named' but has no method 'name': add it in an 'impl Color' block`); a trait named twice (`enum 'E' lists 'Copyable' twice: a trait is named once in an 'is' list`) |
 | Variant made the wrong way | A variant with fields written without arguments, a variant without fields called, or the wrong number or types of arguments (`field 'w' of 'Shape::Rect' has type 'int', got 'Str'`) |
 | Binding a variant without fields | `x: Empty { … }` where the variant `Empty` has no fields |
 | Unknown field | `r.z` where the variant's fields have no `z` (`no field 'z' in variant 'Rect' of enum 'Shape'`) |

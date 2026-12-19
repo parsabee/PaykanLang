@@ -359,14 +359,14 @@ instantiation keeps the template's name with canonical arguments
 
 A qualifier (docs/language/19-concurrency.md) is part of the type of a
 parameter, a field or a result, and a string-typed record spells it before
-the type's name, as a declaration writes it: `mutable Cell`, `shared mutable
+the type's name, as a declaration writes it: `mutex Cell`, `shared mutable
 Node?`, `atomic Config` (the bare form spells none).  An importer
 reads it back as the declaration's qualifier (`Sema::injectModule`), so a
-call of `fn make() -> mutable Cell` writes through its result there as in the
-module.  A part of a type takes a qualifier too (#368), which the string
+call of `fn make() -> shared mutable Node` writes through its result there as
+in the module.  A part of a type takes a qualifier too (#368), which the string
 spells before the part as `ast::typeName` does: a tuple's element `(int,
 shared Node)`, a type argument `List<shared mutable Node>`, a function type's
-parameter and result `(shared Node) -> mutable Node`, and an array's
+parameter and result `(shared Node) -> shared mutable Node`, and an array's
 elements, whose `shared` or `shared mutable` is written before the type
 (`shared Node[4]`, four shared references), as the source grammar reads
 it.  A declaration's qualifier that a template's type argument gave a
@@ -388,7 +388,7 @@ after it is the optional handle a template's `T?` makes of a cell, `atomic
 int?`, the only suffix a cell takes (Sema has no array and no slice of
 handles); the optional handle takes the suffixes of any type, `atomic
 int?[2]` for a template's `T?[2]`.  A qualifier before a cell is the one a
-template writes on its type argument, `mutable atomic int` for a `mutable
+template writes on its type argument, `shared atomic int` for a `shared
 T`, `atomic atomic int[2]` for an `atomic T`, and with the
 `@` of a type argument's own, `@shared atomic int[2]`.  `atomic` reads as
 the cell when the name directly after it is a number type, `bool`, `char`
@@ -678,24 +678,24 @@ node codec of their own. The section frames the [AST interchange
 format](../plugins/ast-format.md) text of a unit holding the module's
 generic classes, structs, enums and functions and their `impl` blocks,
 `impl Trait for` blocks too (§4.8), as
-`Sema::exportTemplates` produced them (an enum has no `impl` block, and its
-instantiations no code: an importer's `Maybe<int>` is an `ENUM` record of
-its own `IFACE` like any enum).  A generic type's generic methods and
-generic `static fn`s (docs/language/13-generics.md, "Generic Methods") are
-in its `impl` blocks, with their own type parameters.  Those of a class or
-struct that is not generic are in a block of kind 3, named by the type's own
-name, which holds nothing else; a module with only such blocks has a `TMPL`
-section too:
+`Sema::exportTemplates` produced them (an importer's `Maybe<int>` is an
+`ENUM` record of its own `IFACE` like any enum, and the methods its code
+calls are its own to emit, one copy per program).  A generic type's generic
+methods and generic `static fn`s (docs/language/13-generics.md, "Generic
+Methods") are in its `impl` blocks, with their own type parameters.  Those
+of a class, struct or enum that is not generic are in a block of kind 3,
+named by the type's own name, which holds nothing else; a module with only
+such blocks has a `TMPL` section too:
 
 ```
 TmplSection
   "PKMT"  u32 version(= the release's)  u32 flags(0)
   Str file                                the module's source, as diagnostics name it
   uleb n ; Str uses[n]                    the other modules the bodies name (§4.8 Uses)
-  uleb n ; { u8 kind (1 class, 2 struct, 3 type); uleb index }[n]
+  uleb n ; { u8 kind (1 class, 2 struct, 3 type, 4 enum); uleb index }[n]
                                           the template each impl block of the unit belongs to;
-                                          kind 3: none (index 0), the block is of the class or
-                                          struct it names and holds its generic methods
+                                          kind 3: none (index 0), the block is of the class,
+                                          struct or enum it names and holds its generic methods
   Str ast                                 the interchange text of the unit
 ```
 

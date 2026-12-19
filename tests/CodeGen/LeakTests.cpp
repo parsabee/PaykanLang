@@ -490,7 +490,7 @@ TEST(Leak, MemberReadRebindAndFieldToField) {
     }
     fn main() -> int {
       h: H = H("one");
-      h2: mutable H = H("two");
+      h2: H = H("two");
       x: shared Str = "seed";
       x = h.a;      // rebind an owned var to a borrowed field box
       h2.a = h.a;   // field-to-field assignment (borrowed RHS)
@@ -612,7 +612,7 @@ TEST(Leak, ForLoopBodyLocals) {
         if i == 1 { break; }
       }
       match kept {
-        d: Dog { io::println("kept " + d.name); }
+        d: view Dog { io::println("kept " + d.name); }
         None { }
       }
       return 0;

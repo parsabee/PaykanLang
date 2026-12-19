@@ -25,7 +25,7 @@ class Counter {
     me: weak mutable = self;
     return fn(d: int) -> int {
       match me {
-        c: Counter { return c.__count + d; }
+        c: view Counter { return c.__count + d; }
         None { return d; }
       }
     };
@@ -34,7 +34,7 @@ class Counter {
 
 impl Counter {
   static fn make(n: int) -> Counter {
-    let c: mutable = Counter(0, n);
+    let c = Counter(0, n);
     c.__count = 10;
     return c;
   }
@@ -67,14 +67,14 @@ class _Node {
 impl _Node {
   view fn _len() -> int {
     match self.next {
-      m: _Node { return 1 + m._len(); }
+      m: view _Node { return 1 + m._len(); }
       None { return 1; }
     }
   }
 }
 fn _sum(n: view _Node) -> int {
   match n.next {
-    m: _Node { return n.v + _sum(m); }
+    m: view _Node { return n.v + _sum(m); }
     None { return n.v; }
   }
 }
@@ -93,7 +93,7 @@ impl Box<T> {
 fn main() -> int {
   let c: shared mutable = Counter::make(3);
   c.tick();
-  let d: mutable = Counter(0, 1);
+  let d = Counter(0, 1);
   d.copyFrom(c);
   let add = c.adder();
   io::println(Str(c.value()) + " " + Str(d.value()) + " " + c.name() + " "
@@ -106,7 +106,7 @@ fn main() -> int {
       + Str(p == P(2, 0)));
 
   let chain = _Node(1, _Node(2, _Node(3, None)));
-  let b: mutable = Box("s");
+  let b = Box("s");
   b.set("t");
   let o = Box("u");
   b.take(move o);

@@ -51,8 +51,8 @@ fn bump(r: inout Note ! Note) {
 
 fn show(r: view Note ! Note) -> Str {
   match r {
-    v: Note { return v.message(); }
-    ! e: Note { return "error " + e.message(); }
+    v: view Note { return v.message(); }
+    ! e: view Note { return "error " + e.message(); }
   }
 }
 
@@ -60,7 +60,7 @@ fn show(r: view Note ! Note) -> Str {
 fn keep<T>(r: T ! Note) -> Str {
   match r {
     v: T { return "kept " + Str(v); }
-    ! e: Note { return "raised " + Str(e.n); }
+    ! e: view Note { return "raised " + Str(e.n); }
   }
 }
 
@@ -72,8 +72,8 @@ fn main() -> int {
       ! Gone { io::println("gone"); }
     }
   }
-  a: mutable Note ! Note = Note(1);
-  b: mutable Note ! Note = fail();
+  a: Note ! Note = Note(1);
+  b: Note ! Note = fail();
   bump(a);
   bump(b);
   io::println(show(a) + " " + show(b));

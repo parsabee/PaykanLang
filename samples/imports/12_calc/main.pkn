@@ -135,11 +135,11 @@ fn defineConstants(env: shared mutable hashmap::HashMap) {
 // Evaluate one statement line (an assignment or a bare expression) and print.
 fn evalStatement(src: Str, env: shared mutable hashmap::HashMap,
                  history: inout Ring<(Str, float)>, quiet: bool) {
-  let p: mutable = parser::Parser(src.clone(), env);
+  let p = parser::Parser(src.clone(), env);
   target, value = p.parseStatement();
 
   match p.error {
-    msg: Str {
+    msg: view Str {
       io::printerrln("error: " + msg);
       return;
     }
@@ -153,7 +153,7 @@ fn evalStatement(src: Str, env: shared mutable hashmap::HashMap,
   env.put("ans", value);
   history.add((src.clone(), value));
   match target {
-    name: Str {
+    name: view Str {
       env.put(name, value);
       if quiet {
         io::println(show(value));
@@ -175,7 +175,7 @@ fn evalStatement(src: Str, env: shared mutable hashmap::HashMap,
 fn listChain(e: view hashmap::Entry) {
   io::println("  " + e.key + " = " + show(e.value));
   match e.next {
-    n: hashmap::Entry { listChain(n); }
+    n: view hashmap::Entry { listChain(n); }
     None { }
   }
 }
@@ -189,7 +189,7 @@ fn listVars(env: view hashmap::HashMap) {
   b = 0;
   while b < env.bucketCount() {
     match env.bucket(b) {
-      e: hashmap::Entry { listChain(e); }
+      e: view hashmap::Entry { listChain(e); }
       None { }
     }
     b = b + 1;
@@ -391,7 +391,7 @@ fn main(args: view Str[]) -> int {
 
   let env: shared mutable = hashmap::HashMap();
   defineConstants(env);
-  history: mutable = Ring(("", 0.0));
+  history = Ring(("", 0.0));
   if runDemo { demo(env, history); }
 
   // Batch mode: walk the arguments again and evaluate every expression, in

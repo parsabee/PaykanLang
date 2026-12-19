@@ -790,15 +790,11 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
     while (const auto *qt = ast::dyn_cast<ast::QualifiedType>(held))
       held = qt->getInnerType();
     if (ast::isa<ast::FixedArrayType>(held)) {
-      error(at, "a result's value cannot be a fixed-size array yet ('" +
+      error(at, "a result's value cannot be a fixed-size array ('" +
                     typeName(rt) + "')");
       return false;
     }
-    if (ast::isa<ast::AtomicType>(held)) {
-      error(at, "a result's value cannot be an 'atomic' cell yet ('" +
-                    typeName(rt) + "'): hold the cell in a class");
-      return false;
-    }
+    // (A cell is allowed: it is move-only, so the result holding it is too.)
     // Two related members are wrong whatever the arguments are.
     return checkUnrelatedMembers(members, setText, success, at, named);
   }
@@ -1368,8 +1364,7 @@ bool Sema::checkTraitImpl(ast::ImplDecl *im, ast::Type *ty) {
     // No requirement is generic, so a generic method (#353) meets none.
     if (FoundMethodTemplate generic;
         !m && findMethodTemplate(ast::dyn_cast<ast::ClassType>(ty),
-                                 ast::dyn_cast<ast::StructType>(ty),
-                                 req->getName(), generic)) {
+                                 asValueType(ty), req->getName(), generic)) {
       std::string msg = "method '";
       msg += req->getName();
       msg += "' of '";
@@ -1482,8 +1477,7 @@ std::string Sema::unmetRequirement(ast::Type *ty, const TraitRef &tr) {
     const ast::MethodDecl *m = methodOf(ty, req->getName());
     if (FoundMethodTemplate generic;
         !m && findMethodTemplate(ast::dyn_cast<ast::ClassType>(ty),
-                                 ast::dyn_cast<ast::StructType>(ty),
-                                 req->getName(), generic))
+                                 asValueType(ty), req->getName(), generic))
       return "its method '" + req->getName() +
              "' is generic, and a generic method meets no requirement";
     if (!m)
@@ -2006,8 +2000,11 @@ bool Sema::checkBounds(const ast::Decl *tmpl, const std::string &name,
                             "for '" + displayName(name) + "', which needs it");
           std::string part;
           isCopyable(args[i], &part);
-          if (const auto *own = ast::dyn_cast<ast::StructType>(args[i]);
-              own && own->getDeinitMethod())
+          if (ast::isa<ast::AtomicType>(args[i]))
+            why = "an 'atomic' cell is move-only: it is the storage it names, "
+                  "so a copy would be a second cell";
+          else if (const auto *own = ast::dyn_cast<ast::StructType>(args[i]);
+                   own && own->getDeinitMethod())
             why = "a struct with a '__deinit__' is move-only";
           else if (part.empty() && ast::holdsDeinit(args[i]))
             why = "it holds a struct with a '__deinit__', which is move-only";

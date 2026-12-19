@@ -133,7 +133,14 @@ AtomicType *ASTContext::getAtomicType(Type *innerTy) {
   auto it = AtomicTypes.find(innerTy);
   if (it != AtomicTypes.end())
     return it->second;
-  auto *at = make<AtomicType>(SourceLocation(), innerTy);
+  // Which cell it is follows from what the `atomic` was written over, and is
+  // settled here, once: an array of them where it is an array, one cell of a
+  // number otherwise.  Nothing downstream looks inside to tell them apart.
+  AtomicType *at = nullptr;
+  if (auto *fa = dyn_cast<FixedArrayType>(innerTy))
+    at = make<AtomicArrayType>(SourceLocation(), fa);
+  else
+    at = make<AtomicCellType>(SourceLocation(), innerTy);
   AtomicTypes[innerTy] = at;
   return at;
 }
@@ -192,9 +199,9 @@ FunctionType *ASTContext::getFunctionType(std::vector<Type *> paramTys,
                                           std::vector<Qualifier> paramQuals,
                                           Qualifier resultQual) {
   // A part's qualifier is the type's only when a caller sees it (#368): the
-  // shared forms of a by-value parameter and of the result.  `mutable` is the
-  // function's own business (a unique value gains it by `move`, and `mutable T`
-  // flows into `T`), and a borrow takes the object whatever its form.
+  // shared forms of a by-value parameter and of the result.  A unique one
+  // is the function's own business (its owner writes through it), and a
+  // borrow takes the object whatever its form.
   paramQuals.resize(paramTys.size());
   for (size_t i = 0; i < paramQuals.size(); ++i)
     if (paramQuals[i].Form == QualForm::Unique ||

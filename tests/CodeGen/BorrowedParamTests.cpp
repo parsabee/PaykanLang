@@ -39,7 +39,7 @@ class Watcher {
 
 fn report(w: view Watcher, tag: view Str) {
   match w.target {
-    t: Node { io::println(tag + ": alive"); }
+    t: view Node { io::println(tag + ": alive"); }
     None { io::println(tag + ": gone"); }
   }
 }
@@ -85,7 +85,7 @@ fn main() -> int {
 
   c: shared = Node("c");
   wc = Watcher(c);
-  h: mutable = Holder(None);
+  h = Holder(None);
   stash(h, move c, wc);
   report(wc, "in main, after stash");
 
@@ -142,7 +142,7 @@ class Watcher {
 
 fn report(w: view Watcher, tag: view Str) {
   match w.target {
-    t: Node { io::println(tag + ": alive"); }
+    t: view Node { io::println(tag + ": alive"); }
     None { io::println(tag + ": gone"); }
   }
 }
@@ -450,17 +450,17 @@ fn state(w: view Watch) -> Str {
   }
 }
 
-fn sink(s: shared Str, h: mutable Holder, w: view Watch) {
+fn sink(s: shared Str, h: Holder, w: view Watch) {
   h.n = Node("replaced");
   io::println("in sink, old node is " + state(w) + "; s = " + s);
 }
 
-fn cur(h: mutable Holder, w: view Watch) {
+fn cur(h: Holder, w: view Watch) {
   sink(h.n.name, move h, w);
 }
 
 fn main() -> int {
-  h: mutable = Holder(Node("n" + "ame"));
+  h = Holder(Node("n" + "ame"));
   w = Watch(h.n);
   cur(move h, w);
   io::println("after cur: old node is " + state(w));

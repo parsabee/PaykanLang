@@ -474,6 +474,7 @@ bool Sema::checkArchetypes() {
                foreignClasses = ForeignInstantiatedClassDecls.size(),
                foreignFuncs = ForeignInstantiatedFuncDecls.size(),
                foreignStructs = ForeignInstantiatedStructDecls.size(),
+               foreignEnums = ForeignInstantiatedEnumDecls.size(),
                importedClasses = ImportedInstanceClassDecls.size(),
                importedStructs = ImportedInstanceStructDecls.size(),
                methodUses = MethodUses.size(),
@@ -683,6 +684,7 @@ bool Sema::checkArchetypes() {
   forget(ForeignInstantiatedClassDecls, foreignClasses);
   forget(ForeignInstantiatedFuncDecls, foreignFuncs);
   forget(ForeignInstantiatedStructDecls, foreignStructs);
+  forget(ForeignInstantiatedEnumDecls, foreignEnums);
   forget(ImportedInstanceClassDecls, importedClasses);
   forget(ImportedInstanceStructDecls, importedStructs);
   CopiedInstances = copied;
@@ -691,10 +693,10 @@ bool Sema::checkArchetypes() {
   // of the module's types.
   for (size_t i = madeMethods; i < InstantiatedMethods.size(); ++i) {
     const MadeMethod &m = InstantiatedMethods[i];
-    if (auto *ct = ast::dyn_cast<ast::ClassType>(m.Type))
-      ct->dropImplMethod(m.Method);
-    else
-      ast::cast<ast::StructType>(m.Type)->dropImplMethod(m.Method);
+    // A class's, a struct's or an enum's: one table either way (#578).
+    ast::MethodTable *table = m.Type->methods();
+    assert(table && "a generic method's owner holds methods");
+    table->dropImpl(m.Method);
     MemberInstantiations.erase(m.Owner + names::kNameSep + m.Fn->getName());
   }
   InstantiatedMethods.resize(madeMethods);

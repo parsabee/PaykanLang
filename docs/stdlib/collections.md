@@ -66,8 +66,8 @@ None
   its value cannot change, and 'push' is not a 'view fn'`), and an `inout` parameter
   changes the caller's in place; a `view` of one calls only its `view fn`s; and it is not
   an `Obj`: where one is needed, put the container in a
-  [`Box`](memory.md) (with `import ::memory as mem;`, `let b: mutable = mem::Box(move xs);`), an
-  object whose `get()`, through a `mutable` box, is the container itself (`b.get().push(1);`),
+  [`Box`](memory.md) (with `import ::memory as mem;`, `let b = mem::Box(move xs);`), an
+  object whose `get()`, through the box's owner, is the container itself (`b.get().push(1);`),
   and its own `toString()` is a struct's, which shows its private field. `listToString`
   prints a list's elements. A `LinkedList` is a class, with a class's rules.
 - **An element goes in by a move.** Every method that stores one takes it by value, and
@@ -405,7 +405,7 @@ an `unsigned`, and a character outside ASCII is more than one (`"é"` is two).
 feed (`char(11)`, `char(12)`). Each takes its strings as `view`s, so a variable, a field
 or an element read with `at` is passed as it is, and returns new ones: a result is a
 string of its own, or a `List<Str>` of them, never one of the arguments, so a `concat` on
-it (held in a `mutable Str`) changes nothing else.
+it (held by its owner) changes nothing else.
 
 ```pkn
 import ::io;

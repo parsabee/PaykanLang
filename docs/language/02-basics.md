@@ -157,11 +157,12 @@ modes](03-functions.md#parameter-modes-view-and-inout)), only to a plain or `vie
 Like any variable, an inner block may declare its own variable with the same name.
 
 Whether the object a variable refers to can be changed is the type's business, not
-`let`'s. A reference is immutable unless its type is written `mutable T`: through a `Point`
-no field can be assigned and only a `view fn` method can be called
-([Classes](05-classes.md#methods-that-only-read-view-fn)); through a `mutable Point` the
-object can be changed. So `let p = Point(1, 2);` cannot be followed by `p.x = 5;`, and
-`let q: mutable = Point(1, 2);` can, with `q` still fixed to that one object:
+`let`'s. The bare type, `Point`, is a unique reference: one name holds the object, and that
+name writes through it -- its fields are assigned and any method called. Several names hold
+a `shared Point`, which is read-only through all of them until it is written `shared mutable
+Point` ([Concurrency](19-concurrency.md)). So `let p = Point(1, 2);` can be followed by
+`p.x = 5;`, with `p` still fixed to that one object, and `let s: shared = Point(1, 2);`
+cannot:
 
 ```pkn
 import ::io;
@@ -172,10 +173,9 @@ class Point {
 }
 
 fn main() -> int {
-  let p = Point(1, 2);              // an immutable Point: p.x = 5 would be an error
-  let q: mutable = Point(1, 2);     // a mutable Point: its fields can be assigned
-  q.x = 5;
-  io::println(Str(p.x) + " " + Str(q.x));
+  let p = Point(1, 2);     // one owner, which writes through it
+  p.x = 5;
+  io::println(Str(p.x) + " " + Str(p.y));
   return 0;
 }
 ```
@@ -183,7 +183,7 @@ fn main() -> int {
 Output:
 
 ```
-1 5
+5 2
 ```
 
 ```pkn
@@ -193,7 +193,7 @@ class Point {
 }
 
 fn main() -> int {
-  let p = Point(1, 2);
+  let p: shared = Point(1, 2);
   p.x = 5;
   return 0;
 }
@@ -202,22 +202,12 @@ fn main() -> int {
 Error:
 
 ```
-error: 'p' is immutable (a 'Point'; write 'mutable Point' to change it); cannot assign to its field 'x'
+error: 'p' is immutable (a 'shared Point'; write 'shared mutable Point' to change it); cannot assign to its field 'x'
 ```
 
-`mutable` is written where the type goes, before it (`q: mutable Point = Point(1, 2);`, `let q:
-mutable Point = Point(1, 2);`), or alone when the type is inferred (`q: mutable = Point(1, 2);`).
-A `mutable T` can be stored wherever a `T` is wanted; a `T` becomes a `mutable T` only by `move`
-([`move`](#move)) or straight from a temporary such as a constructor call (`cannot store a
-'Point' in variable 'q', a 'mutable' reference: a reference gains 'mutable' only by 'move'`). It goes
-on objects, strings included (`s: mutable Str` for a `concat`); a value, a number, `bool`,
-`char`, struct, tuple or fixed-size array, is rewritten by assignment, which `let` decides,
-so `mutable` on one is an error (`'mutable' applies to objects; 'int' is a value: its storage is
-rewritten by assignment, which 'let' fixes`). The bare type costs nothing; each qualifier
-an object takes, `mutable`, `shared`, `shared mutable`, `atomic`
-or `mutex`, buys
-something, writes, several owners or a crossing between threads
-([Concurrency](19-concurrency.md)).
+The bare type costs nothing; each qualifier an object takes, `shared`, `shared mutable`,
+`atomic` or `mutex`, buys something, several owners, writes through an alias or a crossing
+between threads ([Concurrency](19-concurrency.md)).
 
 A variable whose type is qualified `weak` is a `shared` reference that owns nothing: it
 refers to a shared object without keeping it alive, and reads as `None` once the object is
@@ -233,8 +223,8 @@ let q: shared mutable = Point(3, 4);
 m: weak mutable = q;         // a 'shared mutable' object, changed through m
 ```
 
-`weak` also qualifies a class field (`parent: weak mutable Node?;`). A unique object (a `T` or
-`mutable T`) has one reference, its owner's, and no weak reference names it. See [Weak
+`weak` also qualifies a class field (`parent: weak mutable Node?;`). A unique object (a
+`T`) has one reference, its owner's, and no weak reference names it. See [Weak
 references](16-memory.md#weak-references) for what a weak reference is for and how it is
 read.
 
@@ -290,7 +280,7 @@ impl Account {
 }
 
 fn main() -> int {
-  let a: mutable = Account();
+  let a = Account();
   b: inout = a.balance;
   b = b + 10;
   names = ["x", "y"];
@@ -309,12 +299,12 @@ Output:
 
 What it names follows the rules of an
 [`inout` argument](03-functions.md#inout-the-callers-storage): a variable or a
-field of a `mutable` object, also one a `let` local holds (`a` above), of exactly the local's
-type (`'inout' local 'f' has type 'float', but what it names has type 'int'`). A variable
-holding an object or a string is `mutable` too. An expression, an array element (not yet), a
-string's character, `self`, a `let` local, a field of an object that is not `mutable` (`'a' is
-immutable (an 'Account'; write 'mutable Account' to change it); it cannot be named by 'inout'
-local 'b'`) and anything reached through a `view` are errors. An object whose field it
+field of a writable object, also one a `let` local holds (`a` above), of exactly the local's
+type (`'inout' local 'f' has type 'float', but what it names has type 'int'`). An
+expression, an array element (not yet), a string's character, `self`, a `let` local, a field
+of a `shared` object (`'a' is immutable (a 'shared Account'; write 'shared mutable Account'
+to change it); it cannot be named by 'inout' local 'b'`) and anything reached through a
+`view` are errors. An object whose field it
 names stays alive while the local can be used,
 and so does one holding a struct whose field it names (`o.h` for `x: inout = o.h.p.s;`).
 
@@ -327,6 +317,9 @@ that uses it keeps it live for the whole loop:
 - while a `view` local of a variable is live, the variable cannot change, as if it were a
   `view` itself: `'c' is viewed by 'view' local 'v' until 'v' is last used; 'tick' is
   not a 'view fn'`. A variable of a value type can still be read and passed on as a copy.
+  An assignment in the local's own block that uses it for the last time may assign the
+  variable, as its value is read before it is stored: with `n` a `view` of `cur` (an arm's
+  `n: view Node` too), `cur = n.next;` steps a cursor along a chain.
 
 ```pkn
 import ::io;
@@ -1189,7 +1182,7 @@ expression;                              // expression statement
 name: Type = expression;                 // variable declaration with type
 name = expression;                       // variable declaration, inferred type
 let name = expression;                   // a variable that cannot be reassigned
-name: mutable Type = expression;         // a variable whose object may be changed (also let name: mutable = ...)
+name: Type = expression;         // a variable whose object may be changed (also let name = ...)
 variable = expression;                   // assignment
 obj.field = expression;                  // field assignment
 arr[i] = expression;                     // subscript assignment
@@ -1212,7 +1205,7 @@ operators](#bitwise-operators) (`flags |= 0b100`, `x >>= 1`). The target is any 
 assignment, so the same rules apply: the operator must be defined for the types (`s += "!"`
 appends to a `Str`, `s -= "!"` is `operator '-' is not defined for types 'Str' and 'Str'`,
 and `i >>= 1` with `i: int` is the `>>` error), a `let` variable, a `view` parameter or a
-field of an object that is not `mutable` cannot be the target, and a sized integer wraps as `+`
+field of a `shared` object cannot be the target, and a sized integer wraps as `+`
 does. An error in the target is reported
 once, though the target is read as well as written (`xs[y] += 1` with no `y` is one `use of
 undeclared variable 'y'`), and the value's own errors still are (`xs[y] += z` with no `z`
@@ -1280,7 +1273,8 @@ logged again
 ```
 
 `_` keeps its other roles: a target a destructuring skips (`_, b = t;`), the wildcard arm of
-a `match` and a `for` variable that declares nothing. A statement that starts with `_` is a
+a `match`, a `for` variable that declares nothing and a parameter that names nothing
+([`_: int`](03-functions.md#unnamed-parameters-_-int)). A statement that starts with `_` is a
 discard or a destructuring, so `_ += 1;` and `_: int = 1;` are errors (`expected '=' (a
 discard, '_ = f();') or ',' (a destructuring, '_, b = t;')`), as are `let _;` and `let _:
 int = 1;`: a discard has no type. The value of a discard is an expression, so `_ = x = y;`

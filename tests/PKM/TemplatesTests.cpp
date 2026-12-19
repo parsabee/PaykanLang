@@ -22,6 +22,7 @@ Templates sample() {
   t.Impls = {{Templates::OwnerKind::Class, 0},
              {Templates::OwnerKind::Struct, 1},
              {Templates::OwnerKind::Class, 0},
+             {Templates::OwnerKind::Enum, 2},
              {Templates::OwnerKind::Type, 0}};
   t.Ast = "(paykan-ast 0.2.0\n  (unit))\n";
   return t;
@@ -76,8 +77,8 @@ TEST(Templates, RejectsABadImplOwner) {
   at += 1;
   ASSERT_EQ(bytes[at], 1);
   auto kind = bytes;
-  kind[at] = 4;
-  EXPECT_NE(error(kind).find("bad impl owner kind 4"), std::string::npos);
+  kind[at] = 5;
+  EXPECT_NE(error(kind).find("bad impl owner kind 5"), std::string::npos);
   kind[at] = 0;
   EXPECT_NE(error(kind).find("bad impl owner kind 0"), std::string::npos);
   // A block of a type that is not generic (#353) names no template: the

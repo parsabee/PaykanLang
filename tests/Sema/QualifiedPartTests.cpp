@@ -78,14 +78,14 @@ fn main() -> int {
 }
 
 // What each part takes: a type argument every form but `mutex`, an element
-// `shared` and `shared mutable` (it is written as its variable is, so no
-// `mutable`), and a function type's part the forms a parameter takes but the
-// handles; a borrow in a function type takes none, as a parameter does.
+// the bare type, `shared` and `shared mutable`, and a function type's part
+// the forms a parameter takes but the handles; a borrow in a function type
+// takes none, as a parameter does.
 TEST(QualifiedPart, EachPartTakesItsForms) {
   auto r = semaCheck(R"(import ::collections as cl;
 class Node { v: int; }
 fn main() -> int {
-  a: (int, mutable Node) = (1, Node(1));
+  a: (int, Node) = (1, Node(1));
   b: (int, atomic Node) = (1, Node(1));
   c: cl::List<mutex Node> = cl::List<mutex Node>();
   d: (atomic Node) -> int = fn(n: atomic Node) => 1;
@@ -95,10 +95,7 @@ fn main() -> int {
 }
 )");
   expectErrors(
-      r, {":4:3: error: an element takes no 'mutable': it is written as its "
-          "variable "
-          "is",
-          ":5:3: error: 'atomic' cannot qualify an element yet",
+      r, {":5:3: error: 'atomic' cannot qualify an element yet",
           ":6:3: error: 'mutex' cannot qualify a type argument yet: a "
           "cell's contents are reached in a 'lock' block",
           ":7:3: error: 'atomic' cannot qualify a function type's "
@@ -109,9 +106,9 @@ fn main() -> int {
   auto fine = semaCheck(R"(import ::collections as cl;
 class Node { v: int; }
 fn main() -> int {
-  a: cl::List<mutable Node> = cl::List<mutable Node>();
+  a: cl::List<Node> = cl::List<Node>();
   b: cl::List<atomic Node> = cl::List<atomic Node>();
-  c: (mutable Node) -> shared Node = fn(n: mutable Node) -> shared Node { return move n; };
+  c: (Node) -> shared Node = fn(n: Node) -> shared Node { return move n; };
   d: shared Node?[2] = [None, Node(1)];
   return 0;
 }
@@ -154,12 +151,12 @@ fn main() -> int {
 }
 
 // A qualifier written on `T` joins T's own (docs/design/concurrency.md,
-// "Generics and Copyable"): `mutable T` with T = `shared mutable Node` writes
+// "Generics and Copyable"): `T` with T = `shared mutable Node` is written
 // through it, `T?` with T = `shared Node` is `shared Node?`, and a join
 // that is no qualifier is an error.
 TEST(QualifiedPart, AWrittenQualifierJoinsTheArgument) {
   auto r = semaCheck(R"(class Node { v: int; }
-struct Slot<T> { x: mutable T; o: T?; }
+struct Slot<T> { x: T; o: T?; }
 fn main() -> int {
   s: shared mutable Node = Node(1);
   w = Slot<shared mutable Node>(s, None);
@@ -170,7 +167,7 @@ fn main() -> int {
 )");
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
   auto bad = semaCheck(R"(class Node { v: int; }
-struct Slot<T> { x: mutable T; }
+struct Slot<T> { x: T; }
 struct Twice<T> { x: shared T; }
 fn main() -> int {
   s: shared Node = Node(1);
@@ -181,9 +178,7 @@ fn main() -> int {
 }
 )");
   expectErrors(
-      bad, {"error: 'mutable' cannot qualify the type argument 'shared Node': "
-            "a 'shared' reference is never written through",
-            "error: 'shared' cannot qualify the type argument 'shared mutable "
+      bad, {"error: 'shared' cannot qualify the type argument 'shared mutable "
             "Node': a type takes one qualifier, and 'shared' and 'shared "
             "mutable' are two"});
 }
@@ -359,33 +354,31 @@ fn put<T>(slot: inout T, v: T) { slot = v; }
 fn dup<T is Cloneable>(x: view T) -> T { return x.clone(); }
 fn main() -> int {
   s: shared mutable Node = Node(1);
-  u: mutable Node = Node(2);
+  u: Node = Node(2);
   a = grab(s, u);
   w: shared mutable Node = Node(3);
   ro: shared Node = Node(4);
   put(w, ro);
   f = dup<atomic Node>(u);
   m: shared mutable Node = Node(5);
-  let back: mutable Node = mem::replace(m, Node(6));
+  let back: Node = mem::replace(m, Node(6));
   return 0;
 }
 )");
   expectErrors(
       r,
-      {":9:15: error: cannot pass 'u' (a 'mutable Node') to parameter 'x' of "
+      {":9:15: error: cannot pass 'u' (a 'Node') to parameter 'x' of "
        "'grab<shared mutable Node>', an 'inout shared mutable Node': a borrow "
        "of a "
        "type argument's form takes that form, which the callee may keep a "
        "copy of",
        ":12:3: error: cannot infer type parameter 'T' of 'put': deduced as "
        "both 'shared mutable Node' and 'shared Node'",
-       ":13:24: error: cannot pass 'u' (a 'mutable Node') to parameter 'x' of "
+       ":13:24: error: cannot pass 'u' (a 'Node') to parameter 'x' of "
        "'dup<atomic Node>', a 'view atomic Node'",
        ":15:3: error: cannot store a 'shared mutable Node' in variable 'back', "
-       "a "
-       "'mutable' reference: a 'shared mutable' reference is stored only as "
-       "'shared "
-       "mutable'"});
+       "a unique reference: a 'shared mutable' reference is stored only as "
+       "'shared mutable'"});
   auto fine = semaCheck(R"(import ::memory as mem;
 class Node { id: int; }
 fn dup<T is Cloneable>(x: view T) -> T { return x.clone(); }
@@ -479,33 +472,32 @@ fn main() -> int {
   a = dup<shared mutable Node>(giveRO(ro));
   h: shared mutable H = H(Node(2), Node(6));
   b = dup<shared mutable Node>(getH(h).n);
-  u: mutable Node = Node(3);
+  u: Node = Node(3);
   c = dup<shared Node>(if ro.id > 0 then ro else u);
-  let fixed: H = H(Node(4), Node(7));
+  let fixed: shared H = H(Node(4), Node(7));
   put(fixed.m, Node(5));
   return 0;
 }
 )");
   expectErrors(
-      r,
-      {":10:32: error: cannot pass 'giveRO(...)' (a 'shared Node') to "
-       "parameter "
-       "'x' of 'dup<shared mutable Node>', a 'view shared mutable Node'",
-       ":12:32: error: cannot pass 'getH(...).n' (a 'mutable Node')",
-       ":14:50: error: cannot pass 'u' (a 'mutable Node') to parameter 'x' of "
-       "'dup<shared Node>'",
-       ":6:58: error: element 'xs[0]' is a 'shared Node', which nothing "
-       "changes, so it cannot be returned 'inout'",
-       ":16:7: error: 'fixed' is immutable (an 'H'; write 'mutable H' to "
-       "change "
-       "it); its field 'm' cannot be passed to 'inout' parameter 's'"});
+      r, {":10:32: error: cannot pass 'giveRO(...)' (a 'shared Node') to "
+          "parameter "
+          "'x' of 'dup<shared mutable Node>', a 'view shared mutable Node'",
+          ":12:32: error: cannot pass 'getH(...).n' (a 'Node')",
+          ":14:50: error: cannot pass 'u' (a 'Node') to parameter 'x' of "
+          "'dup<shared Node>'",
+          ":6:58: error: element 'xs[0]' is a 'shared Node', which nothing "
+          "changes, so it cannot be returned 'inout'",
+          ":16:7: error: 'fixed' is immutable (a 'shared H'; write 'shared "
+          "mutable H' to change it); its field 'm' cannot be passed to 'inout' "
+          "parameter 's'"});
   auto fine = semaCheck(R"(class Node { id: int; }
 fn dup<T is Cloneable>(x: view T) -> T { return x.clone(); }
 fn make() -> Node { return Node(1); }
 fn main() -> int {
   a = dup<shared mutable Node>(Node(1));
   b = dup<atomic Node>(make());
-  u: mutable Node = Node(2);
+  u: Node = Node(2);
   c = dup<shared Node>(move u);
   return a.id + b.id + c.id;
 }
@@ -524,7 +516,7 @@ class Box1<T> {
   item: shared T;
   view fn fresh() -> T { return self.item.clone(); }
 }
-fn gen<T>(x: T, s: shared mutable Node) -> mutable Node { return s.clone(); }
+fn gen<T>(x: T, s: shared mutable Node) -> Node { return s.clone(); }
 trait Src<T> { view fn count() -> int; }
 class Bag<T> { item: T; }
 impl Src<T> for Bag<T> { view fn count() -> int { return 1; } }
@@ -532,7 +524,7 @@ fn need<S is Src<U>, U>(s: view S) -> int { return 1; }
 fn main() -> int {
   s: shared mutable Node = Node(1);
   b = Box1<Node>(Node(2));
-  let f: mutable Node = b.fresh();
+  let f: Node = b.fresh();
   let g = gen(0, s);
   let bag = Bag<shared mutable Node>(s);
   return need<Bag<shared mutable Node>, shared mutable Node>(bag) + f.id + g.id;
@@ -555,16 +547,15 @@ fn main() -> int {
                 "trait 'Src<Node>'"});
 }
 
-// A function type holds only the forms a caller sees: `mutable` is the
-// function's own (`fn grow(n: mutable Node)` is a `(Node) -> int`), and a
-// borrow carries none.  Values whose parts differ only in their forms
+// A function type holds only the forms a caller sees, and a borrow carries
+// none.  Values whose parts differ only in their forms
 // compare; a constructor takes its forms from the slot's type; and a
 // literal in a conditional's branch takes the slot's forms.
 TEST(QualifiedPart, FormsTheTypeDoesNotTie) {
   auto r = semaCheck(R"(class Node { id: int; }
 class H<T> { v: T; }
-fn grow(n: mutable Node) -> int { n.id += 1; return n.id; }
-fn mk() -> mutable Node { return Node(1); }
+fn grow(n: Node) -> int { n.id += 1; return n.id; }
+fn mk() -> Node { return Node(1); }
 fn apply(f: (Node) -> int, n: Node) -> int { return f(move n); }
 fn make(g: () -> Node) -> Node { return g(); }
 fn pick(c: bool, s: shared mutable Node) -> (int, shared mutable Node) {
@@ -597,7 +588,7 @@ class Der extn Base {
 class H { n: Node; fn slot() -> inout Node { return self.n; } }
 enum E<T> { A(v: T), B }
 fn main() -> int {
-  h: mutable H = H(Node(2));
+  h: H = H(Node(2));
   let c = h.slot();
   l: mutex Node = Node(3);
   let m: mutex Node = if c.v > 0 then l else Node(4);
@@ -622,12 +613,12 @@ fn main() -> int {
 }
 
 // What the rules leave free: a type argument's form through destructuring,
-// a function value's result and an inferred result; a `mutable T` given a
+// a function value's result and an inferred result; a `T` given a
 // `shared mutable` argument; arrays of tuples, slices and literals whose parts
 // join; a returned local, `move` and `None` as fresh values.
 TEST(QualifiedPart, FormsTheRulesLeaveFree) {
   auto r = semaCheck(R"(class Node { v: int; }
-fn bump<T>(x: mutable T) -> T { return x; }
+fn bump<T>(x: T) -> T { return x; }
 fn sum<T>(xs: view T[], n: T) -> int { return 0; }
 fn pair(s: shared Node) -> (int, shared Node) {
   let u = (1, Node(2));
@@ -673,10 +664,10 @@ fn main() -> int {
   let c = Copier<shared mutable Node>();
   s: shared mutable Node = Node(1);
   let p = poke(Node(2), s);
-  h: mutable H = H(Node(3));
+  h: H = H(Node(3));
   let m = move h.slot();
-  u: mutable Node = Node(4);
-  w: mutable Node = Node(5);
+  u: Node = Node(4);
+  w: Node = Node(5);
   let k = move (if s.v > 0 then u else w);
   return 0;
 }

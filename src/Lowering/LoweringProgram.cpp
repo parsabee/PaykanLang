@@ -148,6 +148,12 @@ bool ModuleLowering::processImports(ast::TranslationUnit *tu) {
     PL.ClassOrigins.try_emplace(sd->getName(), Mod.Name);
     OwnTypes.insert(sd->getName());
   }
+  // An enum with methods is a struct as far as a caller is concerned: its
+  // methods are the module's functions `E.m` (#578).
+  for (auto *ed : tu->getEnumDecls()) {
+    PL.ClassOrigins.try_emplace(ed->getName(), Mod.Name);
+    OwnTypes.insert(ed->getName());
+  }
 
   for (auto *imp : tu->getImports()) {
     for (auto &m : imp->getModules()) {
@@ -213,6 +219,12 @@ bool ModuleLowering::processImports(ast::TranslationUnit *tu) {
     OwnTypes.insert(sd->getName());
     PL.ForeignInstantiations.insert(sd->getName());
     ForeignStructs.push_back(sd);
+  }
+  for (auto *ed : SemaCtx.ForeignEnums) {
+    PL.ClassOrigins.try_emplace(ed->getName(), Mod.Name);
+    OwnTypes.insert(ed->getName());
+    PL.ForeignInstantiations.insert(ed->getName());
+    ForeignEnums.push_back(ed);
   }
   return true;
 }

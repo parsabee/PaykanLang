@@ -1,0 +1,99 @@
+// 103 — a generic enum's methods, an enum's generic methods and its statics
+// Exercises: an `impl` block by a generic enum's template header, a bounded
+//            block whose methods only its instances meet
+//            (docs/language/07-enums.md, "A generic enum's methods"), a
+//            method with type parameters of its own on a plain and on a
+//            generic enum, a `static fn` called as `E::make()`, and a
+//            generic enum that meets a trait with methods through its block.
+// expect-stdout: A B A:3 A:s
+// expect-stdout: True Just(v: 5) 1 True
+// expect-stdout: False Nothing
+// expect-stdout: Just(v: hi) tag True
+// expect-stdout: none none 7
+// expect-stdout: Nothing Just(v: 2) True
+import ::io;
+
+trait Named {
+  view fn name() -> Str;
+}
+
+// --- A plain enum: statics and a method with type parameters ---------------
+
+enum Tag { A, B }
+
+impl Tag {
+  static fn first() -> Tag { return Tag::A; }
+  static fn last() -> Tag  { return Tag::B; }
+
+  /// Its own type parameter, inferred from the argument.
+  view fn pick<T is Showable>(x: view T) -> Str
+                           { return self.toString() + ":" + x.toString(); }
+}
+
+// --- A generic enum, whose blocks every instance has -----------------------
+
+enum Maybe<T> is Named {
+  Just(v: T),
+  Nothing
+}
+
+impl Maybe<T> {
+  view fn isJust() -> bool
+             { match self { Just { return True; } Nothing { return False; } } }
+
+  view fn name() -> Str {
+    match self {
+      Just { return "just"; }
+      Nothing { return "none"; }
+    }
+  }
+
+  /// `self` is the receiver's storage here too: a plain `fn` may empty it.
+  fn clear() { self = Maybe<T>::Nothing; }
+
+  view fn describe<U is Showable>(tag: view U) -> Str
+             { return tag.toString() + " " + Str(self.isJust()); }
+}
+
+// A bounded block: only the instances that meet `T is Copyable` have these.
+impl Maybe<T is Copyable> {
+  static fn just(v: T) -> Maybe<T> { return Maybe<T>::Just(v); }
+  static fn nothing() -> Maybe<T>  { return Maybe<T>::Nothing; }
+  view fn orElse(fallback: T) -> T {
+    match self {
+      j: view Just { return j.v; }
+      Nothing { return fallback; }
+    }
+  }
+}
+
+/// Whatever is `Named`, by its own method: an instance of a generic enum
+/// meets the bound through its template's block.
+fn label<T is Named>(x: view T) -> Str {
+  return x.name();
+}
+
+fn main() -> int {
+  let t = Tag::first();
+  io::println(t.toString() + " " + Tag::last().toString() + " " + t.pick(3)
+      + " " + t.pick("s"));
+
+  m = Maybe<int>::just(5);
+  io::println(Str(m.isJust()) + " " + m.toString() + " " + m.describe(1));
+  m.clear();
+  io::println(Str(m.isJust()) + " " + m.toString());
+
+  // A payload the compiler holds in memory, through the same block.
+  let s = Maybe<Str>::Just("hi");
+  io::println(s.toString() + " " + s.describe("tag"));
+
+  // The trait the template's `is` list claims, met by its block.
+  io::println(label(m) + " " + label(Maybe<int>::nothing()) + " "
+      + Str(Maybe<int>::just(7).orElse(0)));
+
+  // The bounded block's `orElse` on both variants.
+  let none = Maybe<int>::nothing();
+  io::println(none.toString() + " " + Maybe<int>::just(2).toString() + " "
+      + Str(none.orElse(1) == 1));
+  return 0;
+}

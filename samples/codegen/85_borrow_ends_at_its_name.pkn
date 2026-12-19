@@ -83,7 +83,7 @@ fn main() -> int {
   io::println(s + " " + Str(g(1)));
   // An `inout` arm's binding goes back to the subject after its last use,
   // before the statements that name another `r`.
-  let b: mutable = B(E::R(1));
+  let b = B(E::R(1));
   match b.e {
     r: inout R {
       r.w += 100;
@@ -104,14 +104,14 @@ fn main() -> int {
       on = N("b");
       let m = fn(n: int) -> int => n + 1;
       match on {
-        x: N { io::println(x.s + " " + Str(m(1))); }
+        x: view N { io::println(x.s + " " + Str(m(1))); }
         None { }
       }
     }
     None { }
   }
   match on {
-    x: N { io::println(x.s); }
+    x: view N { io::println(x.s); }
     None { }
   }
   return 0;

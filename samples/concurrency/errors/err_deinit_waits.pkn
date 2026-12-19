@@ -37,7 +37,7 @@ class Counted {
 
 fn main() -> int {
   let registry: mutex Registry = Registry(3);
-  open: atomic int = 1;
+  let open: atomic int = 1;
   let s = Session(registry);
   let w = Worker(registry);
   let g = Guard(fn(n: int) -> int { return n; });

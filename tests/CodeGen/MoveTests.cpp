@@ -34,7 +34,7 @@ class Towers {
   moves: int;
 }
 impl Towers {
-  fn pushDisk(disk: mutable Disk, pile: int) {
+  fn pushDisk(disk: Disk, pile: int) {
     let top = mem::take(self.piles[pile]);
     disk.next = move top;
     self.piles[pile] = move disk;
@@ -43,7 +43,7 @@ impl Towers {
     let top = mem::take(self.piles[pile]);
     match move top {
       d: Disk {
-        out: mutable = move d;
+        out = move d;
         self.piles[pile] = mem::take(out.next);
         return move out;
       }
@@ -65,7 +65,7 @@ impl Towers {
   view fn height(pile: int) -> int {
     n = 0;
     match self.piles[pile] {
-      d: Disk { n = d.size; }
+      d: view Disk { n = d.size; }
       _ {}
     }
     return n;
@@ -73,14 +73,14 @@ impl Towers {
 }
 fn show(s: view Shape) -> Str {
   match s {
-    n: Named { return "named " + n.s; }
+    n: view Named { return "named " + n.s; }
     z: Sized { return "sized " + Str(z.n); }
     _ { return "empty"; }
   }
 }
 fn main() -> int {
   // the Towers shape: a disk leaves a pile and joins another by moves
-  t: mutable = Towers([None, None, None], 0);
+  t = Towers([None, None, None], 0);
   i = 7;
   while i > 0 {
     t.pushDisk(Disk(i, None), 0);
@@ -89,14 +89,14 @@ fn main() -> int {
   t.moveDisks(7, 0, 1);
   io::println(Str(t.moves) + " " + Str(t.height(0)) + " " + Str(t.height(1)));
   // objects and strings
-  a: mutable Str = "a" + Str(1);
-  b: mutable Str = "b";
+  a: Str = "a" + Str(1);
+  b: Str = "b";
   mem::swap(a, b);
   let was = mem::replace(a, "c");
-  o: mutable Disk? = Disk(5, None);
+  o: Disk? = Disk(5, None);
   let got = mem::take(o);
   match got {
-    d: Disk { io::println(a + b + was + " " + Str(d.size) + " " + Str(o == None)); }
+    d: view Disk { io::println(a + b + was + " " + Str(d.size) + " " + Str(o == None)); }
     _ {}
   }
   // numbers, and values held in memory
@@ -120,7 +120,7 @@ fn main() -> int {
   mem::swap(fa, fb);
   io::println(Str(x) + Str(y) + " " + Str(g) + Str(f) + " " + p.name + Str(p.disk.size) + q.name + Str(q.disk.size) + r.name + Str(r.disk.size) + " " + u.0 + Str(v.1) + " " + show(s1) + ", " + show(s2) + " " + Str(fa(3)) + " " + Str(fb(3)));
   // a container's value moved out of its node
-  l: mutable = cl::LinkedList<Pair>();
+  l = cl::LinkedList<Pair>();
   l.pushBack(Pair("first", Disk(8, None)));
   l.pushBack(Pair("second", Disk(9, None)));
   let front = l.popFront();
@@ -149,8 +149,8 @@ fn main() -> int {
   x = 1;
   y = 2;
   let r = sw<int>(x, y);
-  a: mutable Str = "a" + Str(1);
-  b: mutable Str = "b";
+  a: Str = "a" + Str(1);
+  b: Str = "b";
   let q = sw<Str>(a, b);
   io::println(Str(x) + Str(y) + a + b + Str(r == r) + Str(q == q));
   return 0;

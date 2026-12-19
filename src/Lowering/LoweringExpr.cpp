@@ -50,6 +50,21 @@ Val ModuleLowering::ExprEmitter::visit(ast::Expr *node) {
   Val v = ast::ExprVisitor<ExprEmitter, Val>::visit(node);
   assert(!ChainValues.count(visitedFirst(node)) &&
          "a chain link's visitor emits the link it visits first");
+  // A cell whose use reads the number it holds (Expr::loadsCell): the value
+  // is the cell, and the use wants its contents.  A place loads where it is
+  // emitted; this is a cell that is no place, a `view atomic int` result.
+  if (v && node->loadsCell()) {
+    // A call hands over a reference of its own; the number is the value from
+    // here on, so that reference is let go of.  (The node's type is the
+    // number by now, which is why exprProducesFreshBox cannot say.)
+    const bool fresh = ast::isa<ast::MethodCallExpr>(node) ||
+                       ast::isa<ast::CallExpr>(node) ||
+                       ast::isa<ast::CallValueExpr>(node);
+    Val cell = v;
+    v = L.emitAtomicLoad(node->getResolvedType(), cell, "cell");
+    if (fresh)
+      L.emitRelease(cell);
+  }
   // A `Str` stored where it may be changed in place, or held by several
   // names, is not a literal's static object (#363, Expr::isUnshared): the
   // reference it carries is exchanged for one to a string of its own.
@@ -77,9 +92,9 @@ ast::Expr *ModuleLowering::ExprEmitter::visitedFirst(ast::Expr *e) {
     if (!ty)
       return nullptr;
     // An element of an `atomic` array: the array's handle,
-    // emitAtomicMethodCall.
+    // emitAtomicMethodCall.  (An enum's method reads the element's tag.)
     if (auto *se = ast::dyn_cast<ast::SubscriptExpr>(recv);
-        se && se->isAtomicElement())
+        se && se->isAtomicElement() && !m->readsCellReceiver())
       return se->getArray();
     // A field's function value: in a struct's bytes, or in an object.
     if (m->isFieldCall())
@@ -100,6 +115,13 @@ ast::Expr *ModuleLowering::ExprEmitter::visitedFirst(ast::Expr *e) {
       return box;
     if (L.getExprStructType(recv) && m->getMethodName() != kMethodToString)
       return L.memValueVisitsFirst(recv);
+    // An enum's method takes the receiver's storage (emitReceiverAddress):
+    // a place's is reached without emitting it as a value (emitInoutArg),
+    // and only a temporary is emitted here, a cell's tag among them.
+    if (ast::isa<ast::EnumType>(ty) && !ast::isMemType(ty))
+      return ModuleLowering::receiverIsPlace(recv) && !m->readsCellReceiver()
+                 ? nullptr
+                 : recv;
     if ((ast::isa<ast::OptionalType>(ty) &&
          m->getMethodName() == kMethodToString) ||
         ast::isa<ast::TupleType>(ty) || ast::isa<ast::EnumType>(ty))
@@ -1376,9 +1398,16 @@ Val ModuleLowering::ExprEmitter::visitMethodCallExpr(
     if (ast::Type *elem = !wantAddress ? L.bufferElementType(st) : nullptr)
       if (std::optional<Val> read = emitBufferRead(node, elem))
         return *read;
-    return L.emitMoveOutCheck(node,
-                              emitStructMethodCall(node, st, wantAddress));
+    return L.emitMoveOutCheck(node, emitValueMethodCall(node, st, wantAddress));
   }
+  // An enum's method, the same way (#578); its `toString()` is the builtin
+  // one, below.  A cell's tag is the enum its receiver was typed as, where
+  // the variable or field is the cell.
+  if (auto *et = node->readsCellReceiver()
+                     ? ast::dyn_cast<ast::EnumType>(recvResolved)
+                     : L.getExprEnumType(node->getReceiver());
+      et && et->findMethod(node->getMethodName()))
+    return L.emitMoveOutCheck(node, emitValueMethodCall(node, et, wantAddress));
   // `o.toString()` on an optional (the builtin `Showable`).
   if (ast::dyn_cast<ast::OptionalType>(recvResolved) &&
       node->getMethodName() == kMethodToString)
@@ -1397,6 +1426,16 @@ Val ModuleLowering::ExprEmitter::visitMethodCallExpr(
 Val ModuleLowering::ExprEmitter::emitAtomicMethodCall(ast::MethodCallExpr *node,
                                                       ast::AtomicType *at) {
   ast::Type *inner = at->getInnerType();
+  // `x.clone()`: a new cell holding what this one holds now.
+  if (node->getMethodName() == kMethodClone) {
+    Val cell = visit(node->getReceiver());
+    if (!cell)
+      return Val();
+    Val fresh = L.emitCloneCell(at, cell, "clone");
+    if (L.exprProducesFreshBox(node->getReceiver()))
+      L.emitRelease(cell);
+    return fresh;
+  }
   // An array's length is its type's; its receiver still runs.
   if (auto *ft = ast::dyn_cast<ast::FixedArrayType>(inner)) {
     Val cell = visit(node->getReceiver());
@@ -2371,6 +2410,22 @@ Val ModuleLowering::ExprEmitter::visitTupleIndexExpr(
   Val addr = L.emitTupleElementAddress(node->getTuple(), node->getIndex());
   if (!addr)
     return addr;
+  // A cell element: the element holds the cell, so the read is the cell
+  // itself where one is wanted, and otherwise an atomic load of what it
+  // holds (as a struct's cell field is read).
+  if (auto *tt =
+          ast::dyn_cast<ast::TupleType>(node->getTuple()->getResolvedType()))
+    if (auto *at = ast::dyn_cast<ast::AtomicType>(
+            tt->getElementType(node->getIndex()))) {
+      Val cell = L.B.ptrLoad(addr, Type::Box, "elem.cell");
+      Val out = node->isAtomicHandle()
+                    ? cell
+                    : L.emitAtomicLoad(at->getInnerType(), cell, "elem");
+      if (node->isAtomicHandle() && L.exprProducesFreshBox(node))
+        L.emitRetain(cell, /*lend=*/false, at);
+      L.releaseMemTemps(mark);
+      return out;
+    }
   // A temporary's element, or a held one, is a +1 box
   // (exprProducesFreshBox).
   return L.ownElementRead(

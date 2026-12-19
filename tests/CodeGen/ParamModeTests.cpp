@@ -126,7 +126,7 @@ TEST(ParamMode, ViewParametersArePassedByValue) {
     fn at<T is Copyable>(xs: view T[], i: view int) -> T { return xs[i]; }
     fn main() -> int {
       let k = 3;
-      c: mutable Counter = Twice(k);
+      c: Counter = Twice(k);
       ns: int[2] = [4, 5];
       io::println(Str(c.add(k)) + " " + Str(scale(1.5, 2)) + " " +
               name(Color::Green, True, '!') + " " + Str(at(ns, 1)) + " " +
@@ -268,7 +268,7 @@ TEST(ParamMode, InoutFieldsArePassedByAddress) {
       hs = [Holder(), Holder()];
       bump(hs[1].total);
       twice(h.f);
-      let p: mutable = Holder();
+      let p = Holder();
       bump(p.total);
       io::println(Str(h.total) + " " + Str(h.inner.n) + " " + Str(hs[1].total) +
               " " + Str(h.f) + " " + Str(p.total));
@@ -304,7 +304,7 @@ TEST(ParamMode, ViewParametersOfReferenceTypes) {
     }
     fn size<T>(xs: view T[]) -> int { return xs.len(); }
     fn main() -> int {
-      c: mutable = Counter(30);
+      c = Counter(30);
       c.tick();
       names: Str[2] = ["a", "b"];
       cs: Counter[3] = [Counter(1), Counter(2), Counter(3)];
@@ -365,20 +365,20 @@ TEST(ParamMode, InoutParametersOfReferenceTypes) {
       return other.n;
     }
     fn main() -> int {
-      x: mutable = Counter(1);
+      x = Counter(1);
       same(x);
       k = keep(x);
       pass(x);
-      f: mutable Counter = Fast(3);
+      f: Counter = Fast(3);
       f.adopt(x);
-      a: mutable = "a"; b: mutable = "b";
+      a = "a"; b = "b";
       swap(a, b);
       flip(a, b);
       i = 1; j = 2;
       swap(i, j);
-      p: mutable = Counter(7); q: mutable = Counter(8);
+      p = Counter(7); q = Counter(8);
       swap(p, q);
-      o: mutable Counter? = Counter(3);
+      o: Counter? = Counter(3);
       clear(o);
       fill(o);
       t = (1, "t");
@@ -388,7 +388,7 @@ TEST(ParamMode, InoutParametersOfReferenceTypes) {
       y: shared mutable = Counter(4);
       z = y;
       w = seen(y, z);
-      h: mutable = Holder();
+      h = Holder();
       reset(h.c);
       swap(h.c, p);
       io::println(Str(k.n) + " " + Str(x.n) + " " + a + b + " " + Str(i) +
@@ -451,7 +451,7 @@ TEST(LocalBorrow, ViewLocalsOfReferenceTypes) {
       xs: view int[2] = [4, 5];
       o: view Counter? = c;
       kind = "plain";
-      match v { f: Fast { kind = "fast " + Str(f.n); } _ { } }
+      match v { f: view Fast { kind = "fast " + Str(f.n); } _ { } }
       io::println(v);
       io::println(v.toString() + " " + s + Str(s.len()) + " " +
               Str(xs.len() + xs[1]) + " " + Str(o != None) + " " + kind);
@@ -535,13 +535,13 @@ TEST(LocalBorrow, InoutLocalsWriteThrough) {
       f = 1.5;
       g: inout float = f;
       g = g * 2;
-      s: mutable = "hi";
+      s = "hi";
       t: inout = s;
       t = t + "!";
-      c: mutable = Counter(1);
+      c = Counter(1);
       cc: inout = c;
       cc = Counter(7);
-      h: mutable = Holder();
+      h = Holder();
       hc: inout = h.c;
       hc = Counter(9);
       ht: inout = h.total;
@@ -551,7 +551,7 @@ TEST(LocalBorrow, InoutLocalsWriteThrough) {
       ys: inout = xs;
       ys[1] = 3;
       ys = [ys[1], 8];
-      o: mutable Counter? = None;
+      o: Counter? = None;
       oo: inout = o;
       oo = Counter(4);
       m: inout = make().total;
@@ -647,18 +647,18 @@ TEST(LocalBorrow, InoutArmsWriteThrough) {
         _ { }
       }
       io::print(Str(a.get()) + " " + Str(keep.get()) + " ");
-      h: mutable = Home();
+      h = Home();
       match h.pet {
         d: inout Dog { d = Dog(42); }
         _ { }
       }
-      o: mutable Animal? = Animal(3);
+      o: Animal? = Animal(3);
       match o {
         x: inout Animal { x = Dog(7); }
         None { }
       }
       match o {
-        y: Dog { io::print("dog" + Str(y.get()) + " "); }
+        y: view Dog { io::print("dog" + Str(y.get()) + " "); }
         _ { }
       }
       adopt(a);
@@ -810,7 +810,7 @@ TEST(LocalBorrow, ABorrowEndsBeforeABinderOfItsName) {
     class B { e: E; }
     class N { s: Str; }
     fn main() -> int {
-      let b: mutable = B(E::R(1, "a" + "b"));
+      let b = B(E::R(1, "a" + "b"));
       match b.e {
         r: inout R {
           r.w += 100;
@@ -877,7 +877,7 @@ TEST(LocalBorrow, InoutArmsFindTheirSubjectOnce) {
       match b.next().s { l: inout L { l.s = l.s + "?"; return l.s.clone(); } _ { return "-"; } }
     }
     fn main() -> int {
-      b: mutable = B(W(Sh::L("a" + ""), Animal(1), Q("p" + "")), W(Sh::E, Dog(2), None), 0);
+      b = B(W(Sh::L("a" + ""), Animal(1), Q("p" + "")), W(Sh::E, Dog(2), None), 0);
       match b.next().s { l: inout L { l.s = l.s + "!"; } _ { } }
       match b.next().a { d: inout Dog { d = Dog(d.n + 5); } _ { io::print("not a dog "); } }
       match b.next().q { q: inout Q { q.y = q.y + "!"; } None { } }
@@ -930,14 +930,14 @@ TEST(LocalBorrow, InoutArmsMatchAnInoutResult) {
     fn viaParam(b: inout B) { match b.slot() { r: inout R { r.w += 10; } A { } } }
     fn reset(h: shared mutable H) { h.b = B(E::A, Animal(0), None, 0); h.s = S(E::A); }
     fn main() -> int {
-      b: mutable = B(E::R(1, "a" + "b"), Dog(2), Q("p" + ""), 0);
+      b = B(E::R(1, "a" + "b"), Dog(2), Q("p" + ""), 0);
       match b.slot() { r: inout R { r.w += 100; r.s = r.s + "!"; } A { } }
       io::println(Str(b.e) + " " + Str(b.calls));
       match b.pet() { d: inout Dog { d = Dog(d.n + 5); } _ { } }
       match b.opt() { q: inout Q { q.y = q.y + "?"; } None { } }
       io::println(Str(b.a.n) + " " + Str(b.q) + " " + Str(b.calls));
       io::println(early(b) + " " + Str(b.e) + " " + Str(b.calls));
-      b2: mutable = B(E::R(2, "c" + ""), Animal(0), None, 0);
+      b2 = B(E::R(2, "c" + ""), Animal(0), None, 0);
       viaParam(b2);
       i = 0;
       while i < 3 {
@@ -952,7 +952,7 @@ TEST(LocalBorrow, InoutArmsMatchAnInoutResult) {
       match pick(x, y, True) { r: inout R { r.w = 7; } A { } }
       match pick(x, y, False) { r: inout R { r.w = 8; } A { io::print("A "); } }
       io::println(Str(b2.e) + " " + Str(x) + " " + Str(y));
-      let c: mutable = Cell<E>(E::R(4, "c" + ""));
+      let c = Cell<E>(E::R(4, "c" + ""));
       match c.slot() { r: inout R { r.w = 40; } A { } }
       s = S(E::R(3, "s" + ""));
       match s.slot() { r: inout R { r.w *= 2; } A { } }
@@ -1043,7 +1043,7 @@ TEST(BorrowedResult, InoutResultsWriteThrough) {
     }
     fn bump(n: inout int) { n = n + 1; }
     fn main() -> int {
-      b: mutable = Box();
+      b = Box();
       x: inout = b.num();
       x = x + 10;
       b.counter().tick();
@@ -1099,8 +1099,8 @@ TEST(BorrowedResult, AFieldOfAConditionalIsWrittenThrough) {
     fn bump(n: inout int) { n += 1; }
     fn add(s: inout Str) { s = s + "+"; }
     fn main() -> int {
-      a: mutable = K(1, "a" + "");
-      b: mutable = K(2, "b" + "");
+      a = K(1, "a" + "");
+      b = K(2, "b" + "");
       p: inout = pick(a, b, True);
       p = p + 10;
       bump(pick(a, b, False));
@@ -1108,21 +1108,21 @@ TEST(BorrowedResult, AFieldOfAConditionalIsWrittenThrough) {
       q = q + "!";
       add(pickS(a, b, True));
       io::println(Str(a.n) + " " + Str(b.n) + " " + a.s + " " + b.s);
-      d: mutable = K(3, "d" + "");
+      d = K(3, "d" + "");
       bump(nest(a, b, d, True, False));
       bump(nest(a, b, d, False, True));
       t = (K(4, "t" + ""), 0);
       u = (K(5, "u" + ""), 0);
       bump(tup(t, u, False));
       io::println(Str(b.n) + " " + Str(d.n) + " " + Str(t.0.n) + " " + Str(u.0.n));
-      let x: mutable = T(6, K(0, "x" + ""));
-      y: mutable = T(7, K(0, "y" + ""));
+      let x = T(6, K(0, "x" + ""));
+      y = T(7, K(0, "y" + ""));
       bump(x.either(y, True));
       bump(x.either(y, False));
       io::println(Str(x.n) + " " + Str(y.n) + " " + x.name(y, False) + x.name(y, True));
       let h: shared mutable = H(K(8, "h" + ""));
       let g = h;
-      e: mutable = K(9, "e" + "");
+      e = K(9, "e" + "");
       r: inout = pickS(h.k, e, True);
       g.k = K(0, "new" + "");
       r = r + "?";
@@ -1160,7 +1160,7 @@ TEST(BorrowedResult, InoutTupleResultsWriteThrough) {
     fn set(x: inout (int, Str)) { x = (9, "nine"); }
     fn show(v: view (int, Str)) -> Str { return Str(v.0) + v.1; }
     fn main() -> int {
-      h: mutable = H((1, "one"), ((2, "two"), "x"));
+      h = H((1, "one"), ((2, "two"), "x"));
       copy = h.get().clone(); // a copy of what it names is another owner
       io::println(h.get().1 + " " + h.nested().0.1 + h.nested().1);
       set(h.get());

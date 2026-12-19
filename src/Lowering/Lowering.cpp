@@ -611,6 +611,13 @@ Val ModuleLowering::visitTranslationUnit(ast::TranslationUnit *node) {
   classes.insert(classes.end(), ForeignClasses.begin(), ForeignClasses.end());
   std::vector<ast::StructDecl *> structs = node->getStructDecls();
   structs.insert(structs.end(), ForeignStructs.begin(), ForeignStructs.end());
+  // An instantiation of another module's enum template, and the
+  // instantiations of generic methods on an enum of another module (#578),
+  // are emitted with this module's enums.
+  std::vector<ast::EnumDecl *> enums = node->getEnumDecls();
+  enums.insert(enums.end(), ForeignEnums.begin(), ForeignEnums.end());
+  enums.insert(enums.end(), SemaCtx.ForeignMethodEnums.begin(),
+               SemaCtx.ForeignMethodEnums.end());
   indexSubclasses(classes);
   // The module's own `main`, when it is the program's: another module's is
   // an ordinary function.
@@ -627,6 +634,8 @@ Val ModuleLowering::visitTranslationUnit(ast::TranslationUnit *node) {
   }
   for (auto *sd : structs)
     declareStruct(sd);
+  for (auto *ed : enums)
+    declareEnum(ed);
   for (auto *cls : classes)
     declareClass(cls);
   scanFieldStores(node);
@@ -645,6 +654,10 @@ Val ModuleLowering::visitTranslationUnit(ast::TranslationUnit *node) {
     from(sd);
     visitStructDecl(sd);
   }
+  for (auto *ed : enums) {
+    from(ed);
+    visitEnumDecl(ed);
+  }
   for (auto *cls : classes) {
     from(cls);
     visitClassDecl(cls);
@@ -658,7 +671,9 @@ Val ModuleLowering::visitTranslationUnit(ast::TranslationUnit *node) {
   return Val();
 }
 
-Val ModuleLowering::visitEnumDecl(ast::EnumDecl *) { return Val(); }
+Val ModuleLowering::visitEnumDecl(ast::EnumDecl *node) {
+  return lowerEnumDecl(node);
+}
 Val ModuleLowering::visitImplDecl(ast::ImplDecl *) { return Val(); }
 Val ModuleLowering::visitStructDecl(ast::StructDecl *node) {
   return lowerStructDecl(node);
@@ -1786,12 +1801,51 @@ bool ModuleLowering::emitAtomicFieldAssign(ast::MemberAssignStmt *node,
   return true;
 }
 
+bool ModuleLowering::emitAtomicSlotAssign(ast::MemberAssignStmt *node,
+                                          ast::AtomicType *at,
+                                          const Val &addr) {
+  using K = ast::AssignStmt::AtomicKind;
+  ast::Type *inner = at->getInnerType();
+  const std::string &field = node->getFieldName();
+  // A cell moved in, and an array's first value, replace the slot: a
+  // reference to that cell, or a new one holding the value.
+  if (node->getAtomicKind() == K::Cell ||
+      ast::isa<ast::FixedArrayType>(inner)) {
+    Val box = node->getAtomicKind() == K::Cell
+                  ? emitAsShared(node->getValue())
+                  : emitNewAtomicCell(inner, node->getValue(), field + ".cell");
+    if (!box)
+      return false;
+    Val old = B.ptrLoad(addr, Type::Box, field + ".old");
+    B.ptrStore(addr, box);
+    emitRelease(old);
+    return true;
+  }
+  if (node->getAtomicKind() == K::Store) {
+    Val v = emitExpr(node->getValue());
+    if (!v)
+      return false;
+    emitAtomicStore(inner, B.ptrLoad(addr, Type::Box, field + ".cell"), v);
+    return true;
+  }
+  // `p.f += e` / `p.f -= e`: one atomic add of e, or of -e.
+  auto *be = ast::cast<ast::BinaryExpr>(node->getValue());
+  Val v = emitExpr(be->getRHS());
+  if (!v)
+    return false;
+  emitAtomicAdd(inner, B.ptrLoad(addr, Type::Box, field + ".cell"), v,
+                node->getAtomicKind() == K::Sub, field + ".old");
+  return true;
+}
+
 // static
 bool ModuleLowering::isAtomicHandleExpr(const ast::Expr *e) {
   if (const auto *id = ast::dyn_cast<ast::Identifier>(e))
     return id->isAtomicHandle();
   if (const auto *ma = ast::dyn_cast<ast::MemberAccessExpr>(e))
     return ma->isAtomicHandle();
+  if (const auto *ti = ast::dyn_cast<ast::TupleIndexExpr>(e))
+    return ti->isAtomicHandle();
   return false;
 }
 
@@ -1863,6 +1917,15 @@ Val ModuleLowering::emitAtomicNew(ast::Type *inner, const Val &v,
                      name);
 }
 
+Val ModuleLowering::emitAtomicArrayNew(ast::FixedArrayType *ft,
+                                       const std::string &name) {
+  return callRuntime(
+      names::kPaykanAtomicArrayNew,
+      {Val::i64(ft->getLength()),
+       Val::i64(atomicCellKind(builtinKind(ft->getElementType())))},
+      name);
+}
+
 Val ModuleLowering::emitNewAtomicCell(ast::Type *inner, ast::Expr *e,
                                       const std::string &name) {
   auto *ft = ast::dyn_cast<ast::FixedArrayType>(inner);
@@ -1876,10 +1939,7 @@ Val ModuleLowering::emitNewAtomicCell(ast::Type *inner, ast::Expr *e,
   Val from = emitMemAddress(e);
   if (!from)
     return from;
-  Val cell = callRuntime(
-      names::kPaykanAtomicArrayNew,
-      {Val::i64(ft->getLength()), Val::i64(atomicCellKind(builtinKind(elem)))},
-      name);
+  Val cell = emitAtomicArrayNew(ft, name);
   const Type slot = toPIRType(elem);
   const int64_t stride = memLayout(elem).Size;
   for (int64_t i = 0; i < ft->getLength(); ++i)
@@ -1937,9 +1997,9 @@ Val ModuleLowering::emitAtomicAdd(ast::Type *inner, const Val &cell,
 
 Val ModuleLowering::emitAtomicElementAssign(ast::SubscriptAssignStmt *node) {
   using K = ast::AssignStmt::AtomicKind;
-  auto *at = ast::cast<ast::AtomicType>(node->getArray()->getResolvedType());
-  ast::Type *elem =
-      ast::cast<ast::FixedArrayType>(at->getInnerType())->getElementType();
+  auto *aa =
+      ast::cast<ast::AtomicArrayType>(node->getArray()->getResolvedType());
+  ast::Type *elem = aa->getElementType();
   ast::Expr *value =
       node->getAtomicKind() == K::Store
           ? node->getValue()

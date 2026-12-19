@@ -188,6 +188,12 @@ void dumpIface(const File &f, std::ostream &os) {
        << "] { " << list(e.Variants) << " }\n";
     if (!e.PayloadVariants.empty())
       os << "    fields in { " << list(e.PayloadVariants) << " }\n";
+    for (const ClassRec::Method &m : e.Methods)
+      os << "    method " << m.Name << "(" << params(m.ParamTypeNames, m.Modes)
+         << ") -> " << result(m.Modes) << m.ReturnTypeName << " flags "
+         << detail::hex(m.Flags & ~(kMethodParSafe | kMethodWaits))
+         << ((m.Flags & kMethodParSafe) ? " par-safe" : "")
+         << ((m.Flags & kMethodWaits) ? " waits" : "") << "\n";
   }
   for (const ClassRec &c : i.Classes) {
     os << (c.Final ? "  final class " : "  class ") << c.Name << " super "
@@ -263,12 +269,14 @@ void dumpTmpl(const File &f, std::ostream &os, bool text) {
     os << "    " << u << "\n";
   os << "  impls " << t->Impls.size() << "\n";
   for (const Templates::Impl &im : t->Impls) {
-    if (im.Kind == Templates::OwnerKind::Type)
+    if (im.Kind == Templates::OwnerKind::Type) {
       os << "    type\n";
-    else
-      os << "    "
-         << (im.Kind == Templates::OwnerKind::Class ? "class " : "struct ")
-         << im.Owner << "\n";
+    } else {
+      const char *kind = im.Kind == Templates::OwnerKind::Class  ? "class "
+                         : im.Kind == Templates::OwnerKind::Enum ? "enum "
+                                                                 : "struct ";
+      os << "    " << kind << im.Owner << "\n";
+    }
   }
   if (text)
     os << "  ast " << t->Ast.size() << " B\n" << t->Ast;

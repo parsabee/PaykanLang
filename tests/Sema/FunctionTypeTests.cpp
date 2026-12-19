@@ -400,7 +400,7 @@ TEST(FunctionType, OptionalFunctionsUnwrapWithMatch) {
   auto r = semaCheck(R"(import ::io;
 class Button { onClick: ((Str) -> void)?; }
 fn main() -> int {
-  b: mutable = Button(None);
+  b = Button(None);
   b.onClick = fn(s: Str) { io::println(s); };
   match b.onClick {
     f: (Str) -> void { f("hi"); }
@@ -457,7 +457,7 @@ fn plus(a: int, b: int) -> int { return a + b; }
 fn main() -> int {
   sq = ops::square;
   t = ops::twice(move sq);
-  b: mutable = ops::Button("b", fn(l: Str) -> Str { return l + "!"; });
+  b = ops::Button("b", fn(l: Str) -> Str { return l + "!"; });
   c = ops::makeCounter(41);
   o = ops::Op("plus", plus);
   k: (int) -> int = ops::twice(fn(x: int) -> int { return x + 1; });
@@ -542,7 +542,7 @@ fn main() -> int {
   auto bad = semaCheck(R"(
 fn main() -> int {
   let s: shared (int) -> int = fn(x: int) -> int => x;
-  let m: mutable = fn(x: int) -> int => x;
+  let m: atomic (int) -> int = fn(x: int) -> int => x;
   return 0;
 }
 )");
@@ -550,7 +550,7 @@ fn main() -> int {
   for (const char *d :
        {":3:3: error: a function value takes no qualifier ('shared (int) -> "
         "int'): it is Copyable, and its copies share its closure",
-        ":4:3: error: a function value takes no qualifier ('mutable (int) -> "
+        ":4:3: error: a function value takes no qualifier ('atomic (int) -> "
         "int')"})
     EXPECT_NE(bad.Diagnostics.find(d), std::string::npos) << d << "\n"
                                                           << bad.Diagnostics;

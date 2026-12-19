@@ -66,7 +66,7 @@ TEST(RuntimeName, UserFunctionsWithTheRuntimeSignatures) {
     fn PaykanString_new(s: Str, n: int) -> Str { return s + Str(n); }
     fn PaykanString_vtable() -> int { return 4; }
     fn isText(o: view Obj) -> bool {
-      match o { s: Str { return True; } _ { return False; } }
+      match o { s: view Str { return True; } _ { return False; } }
     }
     fn two() -> int { return 2; }
     fn main() -> int {

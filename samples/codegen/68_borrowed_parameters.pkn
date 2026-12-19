@@ -78,7 +78,7 @@ class Watcher {
 
 fn report(w: view Watcher, tag: view Str) {
   match w.target {
-    t: Node { io::println(tag + ": alive"); }
+    t: view Node { io::println(tag + ": alive"); }
     None { io::println(tag + ": gone"); }
   }
 }
@@ -156,7 +156,7 @@ fn handOffs() {
   // release a reference, so it would keep the hand-offs above copies.
   label = "";
   match g.n {
-    m: Node { label += m.name; }
+    m: view Node { label += m.name; }
     None { label = "none"; }
   }
   io::println("kept: " + label + " | " + k.name + " " + state(wk));
@@ -390,11 +390,11 @@ fn grow(d: int) -> Tree {
 fn count(n: shared Tree) -> int {
   c = 1;
   match n.l {
-    x: Tree { c = c + count(x); }
+    x: shared Tree { c = c + count(x); }
     None { }
   }
   match n.r {
-    x: Tree { c = c + count(x); }
+    x: shared Tree { c = c + count(x); }
     None { }
   }
   return c;
@@ -419,7 +419,7 @@ fn movesLent() {
   let wm = Watcher(m);
   let s: shared mutable = Slot(m);
   match s.n {
-    x: Node { dropAndRead(x, s, wm); }   // x's last use
+    x: shared Node { dropAndRead(x, s, wm); }   // x's last use
     None { }
   }
   report(wm, "after the match");

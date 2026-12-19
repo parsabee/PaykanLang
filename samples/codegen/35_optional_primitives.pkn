@@ -140,7 +140,7 @@ fn main() -> int {
   io::print("first vowel of 'paykan' -> ");
   io::println(firstVowel("paykan"));
 
-  let q: mutable = Question("ready?");
+  let q = Question("ready?");
   q.answer = True;
   io::print("answered: ");
   io::println(q.answer);
@@ -170,7 +170,7 @@ fn main() -> int {
     None { }
   }
 
-  let c: mutable = Cache<int>();
+  let c = Cache<int>();
   let before = show(c.get());
   c.put(square(7));
   io::println("cache: " + before + " then " + show(c.get()));

@@ -618,7 +618,7 @@ TEST(Class, MatchBindingInScope) {
   auto r = semaCheck(R"(
     class Dog { name: Str; }
     fn main() -> int {
-      x: mutable Obj = Dog("");
+      x: Obj = Dog("");
       match x { d: inout Dog { d.name = "Rex"; } _ {} }
       return 0;
     }
@@ -788,7 +788,7 @@ TEST(Class, MatchSubclassArmAfterItsSuperclassIsUnreachable) {
         Dog { return 1; }
         Cat { return 2; }
         Labrador { return 3; }
-        d: Dog { return 4; }
+        d: view Dog { return 4; }
         Animal { return 5; }
       }
     }
@@ -830,7 +830,7 @@ TEST(Class, MatchArmOfTheSubjectsClassIsExhaustive) {
     }
     fn g(x: Dog) -> int {
       match x {
-        d: Dog { return 2; }
+        d: view Dog { return 2; }
       }
     }
     fn main() -> int { return f(Dog()) + g(Dog()) + Pen(Dog()).n; }
@@ -1513,7 +1513,7 @@ impl C {
   fn __init__(flag: bool) {
     __super__(1);
     if flag { self.name = "a"; } else { self.name = "b"; }
-    match self.next { c: C { self.n = c.n; } None { self.n = self.a; } }
+    match self.next { c: view C { self.n = c.n; } None { self.n = self.a; } }
     self.n = self.n + self.name.len();
     io::println(self.show() + Str(look(self)));
     let n = self.n;
@@ -1713,7 +1713,7 @@ TEST(Class, InitCannotBindSelfInAMatchArm) {
     impl A {
       fn __init__(other: A?) {
         match other {
-          self: A { self.f = 1; }
+          self: view A { self.f = 1; }
           None { self.f = 2; }
         }
       }
@@ -1862,7 +1862,7 @@ TEST(ClassRecovery, UndefinedSuperclassStillDeclaresTheClass) {
       "impl D { fn __init__() { __super__(); } }\n"
       "class Ok;\n"
       "impl Ok { fn __init__() { } }",
-      "c: mutable = C();\nc.y = 4;\nd = D();\nn = d.inherited();\no = Ok();\n"
+      "c = C();\nc.y = 4;\nd = D();\nn = d.inherited();\no = Ok();\n"
       "return d.get();"));
   EXPECT_FALSE(r.Ok);
   EXPECT_NE(r.Diagnostics.find("superclass 'Missing' of class 'C' is not "
@@ -2022,7 +2022,7 @@ fn main() -> int {
 )");
   EXPECT_EQ(r.ErrorCount, 15u) << r.Diagnostics;
   for (const char *want :
-       {":8:5: error: cannot copy 'self' (a unique 'mutable Node'); a method "
+       {":8:5: error: cannot copy 'self' (a unique 'Node'); a method "
         "borrows its receiver",
         ":9:5: error: cannot copy 'self'", ":10:10: error: cannot copy 'self'",
         ":11:34: error: cannot capture 'self'",
@@ -2112,7 +2112,7 @@ fn under(c: Under) -> Str { return move c.name; }
 fn plain(c: Plain) -> Str { return move c.name; }
 fn held(h: Holder) -> Str { return move h.o.name; }
 fn holder(h: Holder) -> Plain { return move h.p; }
-fn swapped(c: mutable Own) -> Str { return mem::replace(c.name, ""); }
+fn swapped(c: Own) -> Str { return mem::replace(c.name, ""); }
 fn main() -> int { return 0; }
 )");
   for (const char *want :
@@ -2233,7 +2233,7 @@ fn main() -> int { return 0; }
         "'mem::replace(g.name, v)'",
         ":30:3: error: '__deinit__' cannot be called directly; it runs when "
         "the value is destroyed",
-        ":35:3: error: cannot copy 'p': 'P' holds unique field 'g' "
+        ":35:3: error: cannot copy 'p': 'P' holds move-only field 'g' "
         "('Guard'); write 'move p' to transfer it",
         ":44:30: error: 'P' does not implement trait 'Deinitializable', "
         "which 'need' requires of 'T'",
@@ -2304,14 +2304,14 @@ fn main() -> int { return 0; }
         "receiver",
         ":16:3: error: cannot copy 'a' (a 'Guard'); write 'move a' to "
         "transfer it",
-        ":18:3: error: cannot copy 'p': 'Pair' holds unique field 'g' "
+        ":18:3: error: cannot copy 'p': 'Pair' holds move-only field 'g' "
         "('Guard'); write 'move p' to transfer it",
-        ":20:3: error: cannot copy 't': '(Guard, int)' holds unique element "
+        ":20:3: error: cannot copy 't': '(Guard, int)' holds move-only element "
         "'.0' ('Guard'); write 'move t' to transfer it",
         // ('mem::take' is an optional element's.)
         ":22:3: error: cannot copy 'xs[0]' (a 'Guard'); an element leaves "
         "its array by 'mem::replace'\n",
-        ":24:3: error: cannot copy 's': 'Slot' holds unique field 'g' "
+        ":24:3: error: cannot copy 's': 'Slot' holds move-only field 'g' "
         "('Guard'); write 'move s' to transfer it",
         ":26:3: error: cannot copy 'o' (a 'Guard?'); write 'move o' to "
         "transfer it",
@@ -2418,29 +2418,29 @@ fn clear(o: inout Lock?) { o = None; }
 fn main() -> int {
   o: Lock? = Lock("a");
   match o {
-    l: Lock { o = None; }
+    l: view Lock { o = None; }
     None { }
   }
   match o {
-    l: Lock { clear(o); }
+    l: view Lock { clear(o); }
     None { }
   }
-  let d: mutable = Desk(Lock("b"), 0);
+  let d = Desk(Lock("b"), 0);
   match d.o {
-    l: Lock { d.o = None; }
+    l: view Lock { d.o = None; }
     None { }
   }
   match d.o {
-    l: Lock { d.n = 2; }
+    l: view Lock { d.n = 2; }
     None { d.o = Lock("e"); }
   }
   s = Slot::Full(Lock("c"), 1);
   match s {
-    f: Full { s = Slot::Empty; }
+    f: view Full { s = Slot::Empty; }
     Empty { }
   }
   match o {
-    l: Lock { d.n = 1; }
+    l: view Lock { d.n = 1; }
     None { o = Lock("d"); }
   }
   match move o {
@@ -2451,13 +2451,13 @@ fn main() -> int {
 }
 )pkn");
   for (const char *want :
-       {":10:15: error: 'o' cannot be assigned here: 'match' binding 'l' "
+       {":10:20: error: 'o' cannot be assigned here: 'match' binding 'l' "
         "reads a value of it that runs a '__deinit__' where it is replaced, "
         "until its arm ends",
-        ":14:21: error: 'o' cannot be passed 'inout' here: 'match' binding "
+        ":14:26: error: 'o' cannot be passed 'inout' here: 'match' binding "
         "'l'",
-        ":19:15: error: 'd.o' cannot be written here: 'match' binding 'l'",
-        ":28:15: error: 's' cannot be assigned here: 'match' binding 'f'"})
+        ":19:20: error: 'd.o' cannot be written here: 'match' binding 'l'",
+        ":28:20: error: 's' cannot be assigned here: 'match' binding 'f'"})
     EXPECT_NE(r.Diagnostics.find(want), std::string::npos) << want << "\n"
                                                            << r.Diagnostics;
   for (const char *line :
@@ -2491,30 +2491,30 @@ fn mkh(s: Str) -> H { return H(Lock(move s), 0); }
 fn mks(s: Str) -> shared mutable Session { return Session(Lock(move s), 0); }
 fn mkl(s: Str) -> Loud { return Loud(Lock(move s)); }
 fn main() -> int {
-  s: mutable = Session(Lock("a"), 0);
-  match s.held { l: Lock { s.release(); } None { } }
-  p: mutable = Pool(Session(Lock("b"), 0));
-  match p.s.held { l: Lock { p.reset(); } None { } }
-  match pin(s).held { l: Lock { s.held = None; } None { } }
+  s = Session(Lock("a"), 0);
+  match s.held { l: view Lock { s.release(); } None { } }
+  p = Pool(Session(Lock("b"), 0));
+  match p.s.held { l: view Lock { p.reset(); } None { } }
+  match pin(s).held { l: view Lock { s.held = None; } None { } }
   v: view = mkh("d").o;
   let c = True;
   match (if c then mks("e").held else mks("f").held) { l: Lock { } None { } }
   let g = mkl("g").g;
   h = H(Lock("h"), 0);
-  match h.o { l: Lock { h.n = 5; } None { } }
-  match s.held { l: Lock { s.n = 5; } None { } }
+  match h.o { l: view Lock { h.n = 5; } None { } }
+  match s.held { l: view Lock { s.n = 5; } None { } }
   return 0;
 }
 )pkn");
   for (const char *want :
        {":6:34: error: 'self' cannot be returned 'inout': a 'Lock' has a "
         "'__deinit__', and what a method is called on stays the value it is",
-        ":20:28: error: 's' cannot be changed by 'release' here: 'match' "
+        ":20:33: error: 's' cannot be changed by 'release' here: 'match' "
         "binding 'l' reads a value of it that runs a '__deinit__' where it "
         "is replaced, until its arm ends",
-        ":22:30: error: 'p' cannot be changed by 'reset' here: 'match' "
+        ":22:35: error: 'p' cannot be changed by 'reset' here: 'match' "
         "binding 'l'",
-        ":23:33: error: 's.held' cannot be written here: 'match' binding 'l'",
+        ":23:38: error: 's.held' cannot be written here: 'match' binding 'l'",
         ":24:3: error: 'v' cannot be a 'view' of 'mkh(...).o': it is a part "
         "of a temporary, which is destroyed with the statement, and a "
         "'Lock?' runs a '__deinit__' there; bind the value itself ('let v = "
@@ -2722,7 +2722,7 @@ fn main() -> int {
   parallel for i in 0..4 { total += loud(i); }
   parallel for i in 0..4 { total += held(i); }
   parallel for i in 0..4 { let b = mk(i); total += b.n; }
-  parallel for i in 0..4 { s: mutable = Slot(None, Base(i)); clear(s); }
+  parallel for i in 0..4 { s = Slot(None, Base(i)); clear(s); }
   parallel for i in 0..4 { lock cell as c: inout { c.b = Base(i); } }
   parallel for i in 0..4 { lock cell as c: view { total += c.b.n; } }
   parallel for i in 0..4 { let g = Guard(i); total += g.n; }

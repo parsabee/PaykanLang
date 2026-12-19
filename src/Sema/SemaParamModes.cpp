@@ -254,11 +254,11 @@ void Sema::declareParamKinds(const ast::FuncDecl *fn) {
   CurrentResult = {fn->getResultMode(), fn, CurrentScope};
   for (const ast::Param &p : fn->getParams())
     if (p.Mode == ast::ParamMode::Inout &&
-        ast::isa<ast::AtomicType>(p.ParamType))
+        ast::isa<ast::AtomicType>(ast::stripOptional(p.ParamType)))
       error(fn->getLocation(),
             "parameter '" + p.getName() +
                 "' is 'inout': an 'atomic' cell is never lent by address; "
-                "take its handle, 'atomic T'");
+                "borrow it with 'view', which its operations go through");
   for (const ast::Param &p : fn->getParams())
     if (p.Mode != ast::ParamMode::Value)
       CurrentScope->Kinds[p.getName()] =
@@ -266,7 +266,7 @@ void Sema::declareParamKinds(const ast::FuncDecl *fn) {
 }
 
 std::string Sema::inoutPlaceError(const ast::Expr *place,
-                                  const std::string &use) {
+                                  const std::string &use, bool letRootOk) {
   // A cell is reached by its operations, never by address.
   if (ast::isa<ast::Identifier>(place) ||
       ast::isa<ast::MemberAccessExpr>(place))
@@ -280,7 +280,7 @@ std::string Sema::inoutPlaceError(const ast::Expr *place,
     return "'" + placeText(place) + "' is an element of an '" +
            typeName(
                const_cast<ast::Expr *>(se->getArray())->getResolvedType()) +
-           "': it has no handle and cannot be " + use;
+           "': it is no cell of its own and cannot be " + use;
   // A struct's field is in the struct's own bytes: it is a place where the
   // struct is one (a variable, a field of an object or of another struct,
   // an element of a fixed-size array, an `inout` result), not in a
@@ -292,7 +292,7 @@ std::string Sema::inoutPlaceError(const ast::Expr *place,
       break;
     const ast::Expr *recv = ma->getReceiver();
     if (ast::isa<ast::SubscriptExpr>(recv))
-      return inoutPlaceError(recv, use);
+      return inoutPlaceError(recv, use, letRootOk);
     if (ast::isa<ast::TupleIndexExpr>(recv))
       return "a field of a struct held in a tuple cannot be " + use +
              ": tuples are immutable";
@@ -336,18 +336,19 @@ std::string Sema::inoutPlaceError(const ast::Expr *place,
       return "element '" + placeText(place) + "' is a '" +
              qualifiedName(q, se->getResolvedType()) +
              "', which nothing changes, so it cannot be " + use;
-    return inoutPlaceError(arr, use);
+    return inoutPlaceError(arr, use, letRootOk);
   }
   const auto *id = ast::dyn_cast<ast::Identifier>(root);
-  // A struct method's `self` is the receiver's storage, which an `inout`
-  // may name (unless it is read-only, which frozenPlace reports below); a
-  // class method's is its object.
+  // A value type's method has the receiver's storage for `self`, which an
+  // `inout` may name (unless it is read-only, which frozenPlace reports
+  // below); a class method's is its object.
   if (id && id->getName() == names::kSelf &&
-      !(CurrentClassCtx && CurrentClassCtx->Struct))
+      !(CurrentClassCtx && CurrentClassCtx->value()))
     return "'self' cannot be " + use +
            ": the method would no longer know its object";
-  if (id && varKind(id->getName()) == VarKind::Let)
-    // It could be reassigned through the other name.
+  if (id && varKind(id->getName()) == VarKind::Let && !letRootOk)
+    // It could be reassigned through the other name, unless that name is
+    // read-only as well (letRootOk).
     return "'" + id->getName() + "' is declared with 'let' and cannot be " +
            use;
   if (id && varKind(id->getName()) == VarKind::ForVar)

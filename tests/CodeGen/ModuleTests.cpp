@@ -166,7 +166,7 @@ class Animal;
 class Dog extn Animal;
 fn kind(a: view Animal) -> int {
   match a {
-    d: Dog { return 1; }
+    d: view Dog { return 1; }
     _ { return 2; }
   }
 }
@@ -178,8 +178,8 @@ class Labrador extn zoo::Dog;
 class Puppy extn Labrador;
 fn mine(o: view Obj) -> int {
   match o {
-    l: Labrador { return 10; }
-    d: zoo::Dog { return 20; }
+    l: view Labrador { return 10; }
+    d: view zoo::Dog { return 20; }
     _ { return 30; }
   }
 }
@@ -287,7 +287,7 @@ class Point {
   peer: Obj?;
   view fn sum() -> int {
     match self.peer {
-      o: Obj { same = o.equals(o); }
+      o: view Obj { same = o.equals(o); }
       None { }
     }
     return self.x + self.y;
@@ -313,7 +313,7 @@ fn main() -> int {
   box: weak mutable = b;
   b.origin.peer = Watcher(fn() {
     match box {
-      x: Box { x.origin = point::Point(100, 200, None); }
+      x: shared mutable Box { x.origin = point::Point(100, 200, None); }
       None { }
     }
   });
@@ -429,7 +429,7 @@ fn count() -> int {
 import lib::gen;
 import mid;
 fn main() -> int {
-  b: mutable = mid::make(30);
+  b = mid::make(30);
   b.set(b.get() + gen::Box<int>(4).get());
   pair: gen::Box<int>[2] = [move b, mid::make(0)];
   return pair[0].get() + mid::count() + gen::sum(pair, 1);
@@ -1154,7 +1154,7 @@ async fn bump(x: mutex m::Node ! m::D | m::E) -> int {
   r = 0;
   match x {
     n: mutex m::Node { lock n as v: inout { v.id += 1; r = v.id; } }
-    e: _ { }
+    e: view _ { }
   }
   return r;
 }

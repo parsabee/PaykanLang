@@ -89,6 +89,11 @@ private:
   }
 
   void str(const std::string &s) { OS << " " << quote(s); }
+  /// A parameter's name: `""` for `_`, which is no NAME, as a `for`
+  /// variable's and a destructuring target's are.
+  void paramName(const Param &p) {
+    str(p.getName() == "_" ? std::string() : p.getName());
+  }
   void sym(const char *s) { OS << " " << s; }
   void none() { OS << " _"; }
 
@@ -247,7 +252,7 @@ private:
     open("params");
     for (const Param &p : d.getParams()) {
       openAt("param", p.Loc);
-      str(p.getName());
+      paramName(p);
       type(p.ParamType);
       if (p.Mode != ParamMode::Value) {
         open("qual");
@@ -567,6 +572,13 @@ private:
         } else {
           open("wildcard-arm", arm);
           str(arm->getBinding());
+          // `e: view _` says how it binds what the arms above leave, as a
+          // named type's arm does.
+          if (arm->getMode() != ParamMode::Value) {
+            open("qual");
+            sym(paramModeName(arm->getMode()));
+            close();
+          }
         }
         block(arm->getBody());
         if (arm->hasErrorMark()) {
@@ -879,7 +891,7 @@ private:
       open("params");
       for (const Param &p : l->getParams()) {
         openAt("param", p.Loc);
-        str(p.getName());
+        paramName(p);
         type(p.ParamType);
         if (p.Mode != ParamMode::Value) {
           open("qual");

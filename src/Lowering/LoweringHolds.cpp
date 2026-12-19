@@ -1655,6 +1655,10 @@ void ModuleLowering::readImportedCopies() {
     if (ast::ClassType *ct = ASTCtx.lookupClassType(cd->getName()))
       for (const ast::FuncDecl *fn : cd->getMethods())
         read(fn, cd->getName(), ct);
+  for (const ast::EnumDecl *ed : SemaCtx.ForeignMethodEnums)
+    if (ast::EnumType *et = ASTCtx.lookupEnumType(ed->getName()))
+      for (const ast::FuncDecl *fn : ed->getMethods())
+        read(fn, ed->getName(), et);
 }
 
 const ModuleLowering::Effect &

@@ -110,12 +110,12 @@ fn main() -> int {
   for i in 0..3 {
     match quotients[i] {
       q: Ok { total += q.value; }
-      e: Err { io::println(e.error); }
+      e: view Err { io::println(e.error); }
     }
   }
 
   let slot = Slot("answer", Maybe::Just(42));
-  let reg: mutable = Registry(Maybe::Nothing);
+  let reg = Registry(Maybe::Nothing);
   reg.last = map(slot.value, fn(v: view int) => Str(v));
   io::println(slot.toString() + " " + reg.last.toString() + " "
       + Str(reg.last == Maybe::Just("42")));

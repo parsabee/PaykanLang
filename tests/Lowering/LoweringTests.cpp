@@ -200,10 +200,11 @@ TEST(Lowering, OwnedVariablesAreReleasedInReverseOrderAtScopeExit) {
   )");
   ASSERT_TRUE(l.Ok) << l.Error;
   std::string m = function(l.Text, "main");
-  // Each literal: its static string object, boxed into the variable's
-  // slot (#363: no string is made).
-  EXPECT_EQ(count(m, "call @$rt.PaykanString_new("), 0u) << m;
-  EXPECT_EQ(count(m, " = box @.str"), 2u) << m;
+  // A variable is storage its owner writes through, so each literal is made
+  // a string of its own there (#363) and boxed into the slot.
+  EXPECT_EQ(count(m, "call @$rt.PaykanString_new("), 2u) << m;
+  EXPECT_EQ(count(m, " = box %str."), 2u) << m;
+  EXPECT_EQ(count(m, " = box @.str"), 0u) << m;
   // Two releases before `ret`: b (declared last) first, then a.
   size_t relA = m.rfind("release");
   size_t relB = m.rfind("release", relA - 1);
@@ -282,7 +283,7 @@ class H {
   o: shared C?;
 }
 
-fn set(h: mutable H) -> int {
+fn set(h: H) -> int {
   d = h.c;
   d.p = P(7);
   e = h.o;
@@ -291,7 +292,7 @@ fn set(h: mutable H) -> int {
 }
 
 fn main() -> int {
-  h: mutable = H(C(P(1)), None);
+  h = H(C(P(1)), None);
   return set(move h);
 }
 )");
@@ -329,7 +330,7 @@ fn held(h: inout H) -> inout C {
   return h.c;
 }
 
-fn copy(c: shared mutable C, o: shared C?, h: mutable H) -> int {
+fn copy(c: shared mutable C, o: shared C?, h: H) -> int {
   d = c;
   e = o;
   f = d;
@@ -470,11 +471,11 @@ class H {
 
 fn fields(h: H) -> int {
   match h.o {
-    x: C { return x.p.a; }
+    x: view C { return x.p.a; }
     None { }
   }
   match h.c {
-    y: C { return y.p.a; }
+    y: view C { return y.p.a; }
   }
   return 0;
 }
@@ -950,9 +951,9 @@ TEST(Lowering, InoutFieldIsPassedByAddress) {
     impl Holder { fn __init__() { self.inner = Inner(); } }
     fn bump(n: inout int) { n = n + 1; }
     fn main() -> int {
-      i: mutable = Inner();
+      i = Inner();
       bump(i.n);
-      h: mutable = Holder();
+      h = Holder();
       bump(h.inner.n);
       return 0;
     }
@@ -984,10 +985,10 @@ TEST(Lowering, AReadACallMayReplaceHasAReferenceOfItsOwn) {
     impl H { fn reset() -> Str { self.n = Node("r"); return "!"; } }
     fn repl(x: inout Str) -> Str { x = "b"; return "!"; }
     fn replNode(x: inout Node) -> Str { x = Node("c"); return "?"; }
-    fn joined(s: mutable Str) -> Str { return s + repl(s); }
-    fn receiver(l: mutable Node) -> Str { return l.greet(replNode(l)); }
+    fn joined(s: Str) -> Str { return s + repl(s); }
+    fn receiver(l: Node) -> Str { return l.greet(replNode(l)); }
     fn field(h: H) -> Str { return h.n.greet(h.reset()); }
-    fn other(s: mutable Str, l: Node) -> Str { return l.greet(repl(s)); }
+    fn other(s: Str, l: Node) -> Str { return l.greet(repl(s)); }
     fn main() -> int {
       return joined("a").len() + receiver(Node("n")).len() +
              field(H(Node("m"))).len() + other("o", Node("p")).len();
@@ -1211,7 +1212,7 @@ TEST(Lowering, ACallHoldsOnlyTheReadsOfTheClassesItMayLetGo) {
     class Tag<T> {
       v: T;
       s: Str;
-      view fn equals(o: mutable Obj) -> bool {
+      view fn equals(o: Obj) -> bool {
         match o {
           t: inout Tag<T> { t.s = "seen"; }
           _ { }
@@ -1255,7 +1256,7 @@ TEST(Lowering, ACallHoldsOnlyTheReadsOfTheClassesItMayLetGo) {
       view fn take(k: Kid<Box<int>>) -> int { return k.v.v; }
       view fn apply(f: () -> int) -> int { return f(); }
       view fn count(b: bool) -> int { return self.n; }
-      view fn note(k: mutable H) -> int {
+      view fn note(k: H) -> int {
         k.s = "n";
         return 0;
       }
@@ -1287,9 +1288,9 @@ TEST(Lowering, ACallHoldsOnlyTheReadsOfTheClassesItMayLetGo) {
     struct S { b: B; }
     impl S { fn receiver() -> int { return self.b.setS(); } }
     fn byInout(x: inout B) -> int { return x.setS(); }
-    fn byView(h: view H, k: mutable H) -> int { return h.b.note(move k); }
+    fn byView(h: view H, k: H) -> int { return h.b.note(move k); }
     fn bySlice(xs: inout B[]) -> int { return xs[0].setS(); }
-    fn byLocal(h: mutable H) -> int { return h.b.setS(); }
+    fn byLocal(h: H) -> int { return h.b.setS(); }
     fn main() -> int { return 0; }
   )");
   ASSERT_TRUE(l.Ok) << l.Error;
@@ -1340,7 +1341,7 @@ TEST(Lowering, AReadIsHeldAcrossACallThatMayRunADeinit) {
       n: int;
       fn __deinit__() {
         match self.w {
-          b: Board { b.top = Label("new"); }
+          b: shared mutable Board { b.top = Label("new"); }
           None { }
         }
       }
@@ -1658,7 +1659,7 @@ TEST(Lowering, ImportedInstantiationsAreReadFromTheirTemplates) {
       return b.s + Str(c.size());
     }
     fn stored(b: Box) -> Str {
-      let c: mutable = labels::labelled("x");
+      let c = labels::labelled("x");
       return b.s + Str(c.put("y"));
     }
     fn main() -> int { return sized(Box("b")).len() + stored(Box("b")).len(); }
@@ -1781,7 +1782,7 @@ TEST(Lowering, AFieldStoredOnlyAtConstructionNeedsNoHold) {
     impl Special { fn __init__(n: Str) { __super__(move n); } }
     struct P { name: Str; }
     fn bump(s: inout Str) { s = s + "!"; }
-    fn setTag<T>(x: mutable T) { x.generic = "g"; }
+    fn setTag<T>(x: T) { x.generic = "g"; }
     class Holder {
       fixed: Item;
       assigned: Str;
@@ -1845,7 +1846,7 @@ TEST(Lowering, AFieldStoredOnlyAtConstructionNeedsNoHold) {
       fn __init__(f: () -> int) { __super__(move f); self.childInit = "child"; }
     }
     fn outside(h: Holder, f: () -> int) -> Str { return h.fixed.name + Str(f()); }
-    fn stores(h: mutable Holder) {
+    fn stores(h: Holder) {
       h.assigned = "x";
       bump(h.byArg);
       x: inout = h.byLocal;
@@ -1880,7 +1881,7 @@ TEST(Lowering, AFieldStoredOnlyAtConstructionNeedsNoHold) {
       view fn tagRead(f: () -> int) -> Str { return self.tag + Str(f()); }
     }
     impl Link {
-      fn __init__(prev: mutable Link?) {
+      fn __init__(prev: Link?) {
         self.tag = "t";
         match prev {
           o: inout Link { o.tag = "o"; }
@@ -2021,7 +2022,7 @@ TEST(Lowering, AReadOfTheCallersStorageACallMayReplaceIsHeld) {
     }
     fn param(x: inout Str, h: shared mutable H) -> Str { return x + g(h); }
     fn slice(xs: view Str[], h: shared mutable H) -> Str { return xs[0] + g(h); }
-    fn read(o: mutable G) -> Str { return o.h.slot(o.h) + "!"; }
+    fn read(o: G) -> Str { return o.h.slot(o.h) + "!"; }
     fn main() -> int { return 0; }
   )");
   ASSERT_TRUE(l.Ok) << l.Error;
@@ -2069,10 +2070,10 @@ TEST(Lowering, AnInoutResultHoldsWhatItsInoutArgumentsHold) {
     fn pick(b: inout B) -> inout Str { return b.k; }
     fn pickS(s: inout S) -> inout Str { return s.b.k; }
     fn put(x: inout Str, h: shared mutable H) { x = "p"; }
-    fn bound(h: mutable H) { x: inout = pick(h.b); x = "b"; }
+    fn bound(h: H) { x: inout = pick(h.b); x = "b"; }
     fn passed(h: shared mutable H) { put(pick(h.b), h); }
-    fn read(h: mutable H) -> Str { return pick(h.b) + "!"; }
-    fn copied(h: mutable H) { y: inout = pickS(h.s); y = "c"; }
+    fn read(h: H) -> Str { return pick(h.b) + "!"; }
+    fn copied(h: H) { y: inout = pickS(h.s); y = "c"; }
     fn main() -> int { return 0; }
   )");
   ASSERT_TRUE(l.Ok) << l.Error;
@@ -2146,8 +2147,7 @@ TEST(Lowering, AValueReadWhereItIsIsCopiedOnlyWhenALaterOperandMayWriteIt) {
        "return first(c.p, first(c.p, reset(c)));",
        2},
       {"otherPart", "s = Pair(P(1), P(2)); return first(s.q, bump(s.p));", 0},
-      {"otherField", "c: mutable = C(P(1), 1); return first(c.p, bumpN(c.n));",
-       0},
+      {"otherField", "c = C(P(1), 1); return first(c.p, bumpN(c.n));", 0},
       {"readsOnly", "c = C(P(1), 1); return first(c.p, reads(c));", 0},
       {"makesNew", "c = C(P(1), 1); return first(c.p, make(c).n);", 0},
       {"givenNothing", "c = C(P(1), 1); return first(c.p, k());", 0},
@@ -2193,13 +2193,13 @@ TEST(Lowering, ACallStoringAnotherFieldWritesNoValueReadWhereItIs) {
     class Counter { v: int; }
     impl Counter { fn next() -> int { self.v = self.v + 1; return self.v; } }
     class Log { n: int; }
-    fn logit(l: mutable Log, i: int) -> int { l.n = l.n + i; return 0; }
+    fn logit(l: Log, i: int) -> int { l.n = l.n + i; return 0; }
     fn first(p: P, x: int) -> int => p.n;
     fn firstTwo(t: Two, x: int) -> int => 0;
     fn look(p: view P, x: int) -> int => p.n;
     fn at(xs: view int[], x: int) -> int => xs[x % 3];
     class Arrays { xs: int[3]; }
-    fn resetXs(a: mutable Arrays) -> int { a.xs = [9, 9, 9]; return 0; }
+    fn resetXs(a: Arrays) -> int { a.xs = [9, 9, 9]; return 0; }
   )";
   struct Case {
     const char *Name;
@@ -2208,25 +2208,20 @@ TEST(Lowering, ACallStoringAnotherFieldWritesNoValueReadWhereItIs) {
     size_t Copies;
   };
   const Case cases[] = {
-      {"counter", "c: C, ctr: mutable Counter",
-       "return first(c.p, ctr.next());", 0},
-      {"logged", "c: C, l: mutable Log", "return first(c.p, logit(move l, 1));",
+      {"counter", "c: C, ctr: Counter", "return first(c.p, ctr.next());", 0},
+      {"logged", "c: C, l: Log", "return first(c.p, logit(move l, 1));", 0},
+      {"element", "c: C, ctr: Counter", "return first(c.w.p, ctr.next());", 0},
+      {"viewRecv", "c: C, ctr: Counter", "return c.p.plus(ctr.next());", 0},
+      {"viewParam", "p: view P, ctr: Counter", "return look(p, ctr.next());",
        0},
-      {"element", "c: C, ctr: mutable Counter",
-       "return first(c.w.p, ctr.next());", 0},
-      {"viewRecv", "c: C, ctr: mutable Counter", "return c.p.plus(ctr.next());",
-       0},
-      {"viewParam", "p: view P, ctr: mutable Counter",
-       "return look(p, ctr.next());", 0},
-      {"sliceParam", "xs: view int[], ctr: mutable Counter",
+      {"sliceParam", "xs: view int[], ctr: Counter",
        "return at(xs, ctr.next());", 0},
-      {"otherLocal", "c: mutable C", "return first(c.p, c.viaLocalN());", 0},
-      {"method", "c: mutable C", "return first(c.p, c.resetP());", 1},
-      {"inoutLocal", "c: mutable C", "return first(c.p, c.viaLocal());", 1},
-      {"armBinding", "c: mutable C", "return firstTwo(c.two, c.viaArm());", 1},
-      {"partOfField", "p: view P, c: mutable C", "return look(p, c.resetW());",
-       1},
-      {"sliceOfField", "xs: view int[], a: mutable Arrays",
+      {"otherLocal", "c: C", "return first(c.p, c.viaLocalN());", 0},
+      {"method", "c: C", "return first(c.p, c.resetP());", 1},
+      {"inoutLocal", "c: C", "return first(c.p, c.viaLocal());", 1},
+      {"armBinding", "c: C", "return firstTwo(c.two, c.viaArm());", 1},
+      {"partOfField", "p: view P, c: C", "return look(p, c.resetW());", 1},
+      {"sliceOfField", "xs: view int[], a: Arrays",
        "return at(xs, resetXs(move a));", 1},
   };
   for (const Case &c : cases) {
@@ -2558,7 +2553,7 @@ TEST(Lowering, ClassItemCarriesFlattenedLayoutAndVTable) {
     impl Derived {
       fn __init__(name: Str, n: int) { __super__(move name); self.n = n; }
     }
-    fn main() -> int { d: mutable = Derived("d", 1); return d.extra(); }
+    fn main() -> int { d = Derived("d", 1); return d.extra(); }
   )");
   ASSERT_TRUE(l.Ok) << l.Error;
   const std::string &t = l.Text;
@@ -2749,7 +2744,7 @@ TEST(Lowering, FieldStoreRetainsNewAndReleasesOldValue) {
     class H { s: shared Str; }
     impl H { fn __init__() { self.s = "a"; } }
     fn main() -> int {
-      h: mutable = H();
+      h = H();
       x: shared Str = "b";
       h.s = x;
       return 0;
@@ -3120,7 +3115,7 @@ TEST(Lowering, MatchBindingOnAVariableSubjectAcquiresItsBox) {
     fn main() -> int {
       x: A = A(1);
       match x {
-        a: A { io::println(Str<int>(a.v)); }
+        a: view A { io::println(Str<int>(a.v)); }
       }
       return 0;
     }
@@ -3173,9 +3168,9 @@ TEST(Lowering, ReassigningTheSubjectInsideAnArmKeepsTheBindingAlive) {
     class B extn A { view fn name() -> Str { return "B"; } }
     impl B { fn __init__() { __super__(); } }
     fn main() -> int {
-      x: A = B();
+      x: shared mutable A = B();
       match x {
-        b: B { x = A(); io::println(b.name()); }
+        b: shared mutable B { x = A(); io::println(b.name()); }
         _ { }
       }
       return 0;
@@ -3307,7 +3302,7 @@ TEST(Lowering, SideEffectingReceiversAreEvaluatedOnce) {
       x = mkh();
       arr[idx()] = arr[idx()].clone();
       n: int = take(arr[idx()]);
-      h: mutable H = H(C(3));
+      h: H = H(C(3));
       h.c = arr[idx()].clone();
       return n;
     }
@@ -3427,7 +3422,7 @@ TEST(Lowering, OptionalValuesAreNotBoxed) {
       x: int? = half(4);
       y = half(3);
       f: float? = 3;
-      c: mutable = C();
+      c = C();
       c.n = x;
       if y == None { x = 7; }
       return get(x) + get(c.n) + get(y);
@@ -3712,7 +3707,7 @@ TEST(Lowering, FixedArrayFieldsAreMemFields) {
   auto l = lower(R"(
     class Grid { cells: int[2][3]; tags: Str[2]; }
     fn main() -> int {
-      g: mutable = Grid([[1, 2, 3], [4, 5, 6]], ["a", "b"]);
+      g = Grid([[1, 2, 3], [4, 5, 6]], ["a", "b"]);
       g.cells[1][2] = 7;
       return g.cells[1][2];
     }
@@ -3785,7 +3780,7 @@ TEST(Lowering, ImportedFunctionsAndClassesAreExternItems) {
            "fn twice(x: int) -> int { return x * 2; }\n";
   }
   auto l = lower("import lib;\n"
-                 "fn main() -> int { a: mutable = lib::Adder(1); return "
+                 "fn main() -> int { a = lib::Adder(1); return "
                  "a.add(lib::twice(2)) + a.n; }\n",
                  dir.string());
   std::filesystem::remove_all(dir);
@@ -4112,7 +4107,7 @@ TEST(Lowering, MethodSymbolsCannotClashWithUserFunctions) {
     fn K_destroy() -> int { return 3; }
     fn K_vtable() -> int { return 5; }
     fn main() -> int {
-      k: mutable K = K();
+      k: K = K();
       return k.w() + K_w() + K_destroy() + k.vtable() + K_vtable();
     }
   )");
@@ -4153,29 +4148,33 @@ TEST(Lowering, MethodSymbolsCannotClashWithUserFunctions) {
 
 // #116, #363: every value use of a string literal is a Str object, never a
 // raw C string: the module's static object of its text (`strobj @.strN`, an
-// `obj`), used where it is as a subscript or method receiver and boxed
-// when bound to a variable.  Nothing makes or destroys a string.
+// `obj`), used where it is as a subscript or method receiver and boxed where
+// it is lent.  Bound to a variable it is that variable's own string, since
+// its owner writes through the slot (checkQualifiedFlow): there the text is
+// the `cstr` a new string is made from.  Nothing is destroyed.
 TEST(Lowering, StringLiteralUsedAsAnObjectIsAStr) {
   auto l = lower(R"(
+    fn show(s: view Str) -> int { return s.len(); }
     fn main() -> int {
       c = "ab"[1];
       n = "abc".len();
+      k = show("lent");
       v = "lit";
-      return n;
+      return n + k;
     }
   )");
   ASSERT_TRUE(l.Ok) << l.Error; // the verifier ran
   std::string m = function(l.Text, "main");
   EXPECT_EQ(count(l.Text, "strobj @.str"), 3u) << l.Text;
-  EXPECT_EQ(count(l.Text, "cstr @.str"), 0u) << l.Text;
-  EXPECT_EQ(count(m, "call @$rt.PaykanString_new("), 0u) << m;
+  EXPECT_EQ(count(l.Text, "cstr @.str"), 1u) << l.Text;
   size_t at = m.find("call @$rt.PaykanString_char_at(@.str0, 1)");
   ASSERT_NE(at, std::string::npos) << m;
   EXPECT_NE(m.find("vcall @.str1 "), std::string::npos) << m; // .len()
-  // Nothing is destroyed; the bound one is boxed into `v` (released at
-  // scope exit, which an immortal object ignores).
+  EXPECT_NE(m.find("= box @.str2"), std::string::npos) << m;  // lent to `show`
+  // The variable's own string, made from the literal's text and boxed into
+  // the slot (released at scope exit).
+  EXPECT_EQ(count(m, "call @$rt.PaykanString_new(@.str3, 3)"), 1u) << m;
   EXPECT_EQ(count(m, "call @$rt.Paykan_dispose("), 0u) << m;
-  EXPECT_NE(m.find("= box @.str2"), std::string::npos) << m;
 }
 
 // #117: runtime externs are `$rt.<C symbol>` in PIR, a name no Paykan
@@ -4191,12 +4190,12 @@ TEST(Lowering, RuntimeExternsCannotClashWithUserFunctions) {
     fn PaykanString_vtable() -> int { return 4; }
     fn z() -> int { return 0; }
     fn isText(o: view Obj) -> bool {
-      match o { s: Str { return True; } _ { return False; } }
+      match o { s: view Str { return True; } _ { return False; } }
     }
     fn main() -> int {
       Paykan_println("x");
       Paykan_panic_div_by_zero();
-      fresh: mutable Str = "new"; // a literal in a `mutable` slot is a new string
+      fresh: Str = "new"; // a literal in a `mutable` slot is a new string
       t = isText(fresh);
       return PaykanString_new(1) + PaykanString_vtable() + 5 / z();
     }
@@ -4833,11 +4832,10 @@ TEST(LoweringMoves, SelfIsNeverHandedOn) {
     auto plain = lower(std::string(kTake) + "impl Node { " + method +
                        " }\nfn main() -> int { return 0; }\n");
     EXPECT_FALSE(plain.Ok) << method;
-    EXPECT_NE(
-        plain.Error.find("cannot copy 'self' (a unique 'mutable Node'); a "
-                         "method borrows its receiver (a 'shared fn' "
-                         "hands on a shared one)"),
-        std::string::npos)
+    EXPECT_NE(plain.Error.find("cannot copy 'self' (a unique 'Node'); a "
+                               "method borrows its receiver (a 'shared fn' "
+                               "hands on a shared one)"),
+              std::string::npos)
         << plain.Error;
   }
 }
@@ -5450,7 +5448,7 @@ TEST(LoweringLend, NoKindOfCallIsLentAReadItMayLetGo) {
       io::println(g(h.n));
       io::println(gen(h.n, h));
       c = Child(h);
-      x: mutable = Node("x");
+      x = Node("x");
       f(x.name, x);
       st = Q(Node("n"));
       st.set(st.n.name, st.n);
@@ -5693,21 +5691,21 @@ class Node extn Base { w: int; }
 class Holder {
   o: Base;
   view fn kind() -> int {
-    match self { h: Holder { return 1; } _ { return 0; } }
+    match self { h: view Holder { return 1; } _ { return 0; } }
   }
 }
 fn show(n: view Node) -> int { return n.w; }
 fn peek(o: view Base) -> int {
   t = 0;
-  match o { n: Node { for i in 0..3 { t += show(n); } } _ { } }
+  match o { n: view Node { for i in 0..3 { t += show(n); } } _ { } }
   return t;
 }
 fn own() -> int {
-  b: Base = Node(1, 2);
-  match b { n: Node { return n.w; } _ { return 0; } }
+  b: shared Base = Node(1, 2);
+  match b { n: shared Node { return n.w; } _ { return 0; } }
 }
 impl Base {
-  shared fn m() -> int { match self { n: Node { return n.w; } _ { return 0; } } }
+  shared fn m() -> int { match self { n: shared mutable Node { return n.w; } _ { return 0; } } }
 }
 fn main() -> int {
   s: shared mutable Base = Node(6, 7);
@@ -5743,13 +5741,13 @@ TEST(Lowering, AMoveOutOfBorrowedStorageIsCheckedByItsCaller) {
   auto l = lower(R"(
     import ::memory as mem;
     class Node { v: int; }
-    class H { n: mutable Node; }
+    class H { n: Node; }
     fn borrowed(h: shared mutable H) -> int {
       let o = mem::replace(h.n, Node(2));
       return o.v;
     }
     fn owned() -> int {
-      h: mutable H = H(Node(1));
+      h: H = H(Node(1));
       let o = mem::replace(h.n, Node(2));
       return o.v;
     }
@@ -5777,13 +5775,13 @@ TEST(Lowering, AMoveThroughAHandleIsCheckedWhereItHappens) {
   auto l = lower(R"(
     import ::memory as mem;
     class Node { v: int; }
-    class H { n: mutable Node; }
+    class H { n: Node; }
     class W { h: shared mutable H; }
     fn id(h: shared mutable H) -> shared mutable H { return h; }
     fn underOwned(w: inout W) -> Node { return mem::replace(w.h.n, Node(2)); }
     fn byValue(h: shared mutable H) -> Node { return mem::replace(h.n, Node(2)); }
     fn caller() -> int {
-      w: mutable W = W(H(Node(1)));
+      w: W = W(H(Node(1)));
       let o = underOwned(w);
       return o.v;
     }
@@ -5823,7 +5821,7 @@ TEST(Lowering, AResultOfAnotherFormIsCheckedByItsFunction) {
   auto l = lower(R"(
     import ::memory as mem;
     class Node { v: int; }
-    class H { n: mutable Node; }
+    class H { n: Node; }
     fn tk(s: inout Node) -> shared Node { return mem::replace(s, Node(0)); }
     fn g(h: shared mutable H) -> int {
       let x = tk(h.n);
@@ -5843,15 +5841,15 @@ TEST(Lowering, ASwapFromBorrowedIntoOwnedIsChecked) {
   auto l = lower(R"(
     import ::memory as mem;
     class Node { v: int; }
-    class H { n: mutable Node; }
+    class H { n: Node; }
     fn intoOwned(h: shared mutable H) -> int {
-      x: mutable Node = Node(2);
+      x: Node = Node(2);
       mem::swap(h.n, x);
       return x.v;
     }
     fn bothOwned() -> int {
-      x: mutable Node = Node(2);
-      y: mutable Node = Node(3);
+      x: Node = Node(2);
+      y: Node = Node(3);
       mem::swap(x, y);
       return x.v;
     }
@@ -5875,7 +5873,7 @@ TEST(Lowering, ASwapFromBorrowedIntoOwnedIsChecked) {
 TEST(Lowering, AViewLocalsHoldEndsAfterItsLastUse) {
   auto l = lower(R"(
     class Node { v: int; }
-    class H { n: mutable Node; }
+    class H { n: Node; }
     fn g(h: shared mutable H) -> int {
       l: view Node = h.n;
       let a = l.v;
@@ -5899,11 +5897,11 @@ TEST(Lowering, AnExchangeThroughAFunctionIsCheckedInTheOwnedPlace) {
   auto l = lower(R"(
     import ::memory as mem;
     class Node { v: int; }
-    class H { n: mutable Node; }
+    class H { n: Node; }
     fn ex(a: inout Node, b: inout Node) { mem::swap(a, b); }
     fn nx(i: inout int) -> int { i = i + 1; return i; }
     fn plain(h: shared mutable H) -> int {
-      x: mutable Node = Node(2);
+      x: Node = Node(2);
       ex(h.n, x);
       return x.v;
     }
@@ -5927,7 +5925,7 @@ TEST(Lowering, AnExchangeThroughAFunctionIsCheckedInTheOwnedPlace) {
 TEST(Lowering, AMatchBindingNothingDoesNotHoldItsSubject) {
   auto l = lower(R"(
     class Node { v: int; }
-    class H { o: mutable Node?; }
+    class H { o: Node?; }
     fn f(h: shared mutable H) -> int {
       match h.o {
         Node { return 1; }
@@ -5936,7 +5934,7 @@ TEST(Lowering, AMatchBindingNothingDoesNotHoldItsSubject) {
     }
     fn g(h: shared mutable H) -> int {
       match h.o {
-        n: Node { return n.v; }
+        n: view Node { return n.v; }
         None { return 0; }
       }
     }
@@ -5952,7 +5950,7 @@ TEST(Lowering, AMatchBindingNothingDoesNotHoldItsSubject) {
 TEST(Lowering, ACallThatTakesNothingOutOfItsSlotIsNotChecked) {
   auto l = lower(R"(
     class Node { v: int; }
-    class H { n: mutable Node; }
+    class H { n: Node; }
     fn fresh(h: shared mutable H) -> Node { return Node(h.n.v); }
     fn caller(h: shared mutable H) -> int {
       let x = fresh(h);
@@ -5969,7 +5967,7 @@ TEST(Lowering, ATakeThroughAHandleHoldsWhatTheCallerBorrowsOfIt) {
   auto l = lower(R"(
     import ::memory as mem;
     class Node { v: int; }
-    class H { n: mutable Node; }
+    class H { n: Node; }
     fn take(s: inout Node) -> Node { return mem::replace(s, Node(0)); }
     fn g(h: shared mutable H, n: view Node) -> int {
       let x = take(h.n);

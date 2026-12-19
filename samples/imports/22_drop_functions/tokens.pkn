@@ -66,8 +66,8 @@ fn kept(n: int) -> Str {
   out = Str(l.len());
   for i in 0..n - 1 {
     match l.at(unsigned(i)) {
-      w: Word { out += " " + w.s; }
-      b: Block { out += " " + b.w.name; }
+      w: view Word { out += " " + w.s; }
+      b: view Block { out += " " + b.w.name; }
     }
   }
   return out;
@@ -78,8 +78,8 @@ fn kept(n: int) -> Str {
 fn name<T>(tag: T, i: int) -> Str {
   let t = make(i);
   match t {
-    w: Word { return w.s + Str(tag); }
-    b: Block { return b.w.c.b.a.d + Str(tag); }
+    w: view Word { return w.s + Str(tag); }
+    b: view Block { return b.w.c.b.a.d + Str(tag); }
   }
   return "none";
 }

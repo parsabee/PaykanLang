@@ -68,7 +68,7 @@ fn text(r: Str ! err::Status) -> Str {
 fn wrote(r: ! err::Status) -> Str {
   match r {
     void { return "Ok"; }
-    e: _ { return err::name(e.code); }
+    e: view _ { return err::name(e.code); }
   }
 }
 

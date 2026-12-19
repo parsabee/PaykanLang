@@ -32,7 +32,7 @@ fn main() -> int {
   let f = pass(Node(3));       // inferred Node?
   match f {
     // an optional is not an Obj: unwrap it
-    x: Node { o: view Obj = x; }
+    x: view Node { o: view Obj = x; }
     None { }
   }
   io::println(f);                  // print takes an optional: None or the value

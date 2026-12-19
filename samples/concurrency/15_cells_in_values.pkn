@@ -1,0 +1,73 @@
+// The concurrency prototype: cells in values (docs/design/concurrency.md).
+// A struct, a tagged union's variant, a tuple and an optional each hold an
+// `atomic` cell: the cell is reached where it stands, written through a
+// `let` name, and the value holding it moves rather than copies.  `clone`
+// makes a new cell holding what the old one holds now.
+// expect-stdout: served 2 bytes 1.5 name a
+// expect-stdout: served 5 clone 2
+// expect-stdout: tuple 7 3, union 11, slot 4
+// expect-stdout: moved 5 2, none
+
+import ::io;
+
+struct Stats {
+  served: atomic int;
+  bytes: atomic float;
+  name: Str;
+}
+
+enum Work {
+  Idle,
+  Running(left: atomic int, tag: Str)
+}
+
+fn bump(c: view atomic int, by: int) {
+  c += by;
+}
+
+fn showSlot(slot: view atomic int?) {
+  match slot {
+    v: view atomic int { io::print("slot " + Str(v)); }
+    None { io::print("none"); }
+  }
+}
+
+fn main() -> int {
+  // A struct holds cells; `let` fixes the struct's storage and stops at each
+  // cell, whose own operations write what it holds.
+  let s = Stats(2, 1.5, "a");
+  io::println("served " + Str(s.served) + " bytes " + Str(s.bytes) + " name "
+      + s.name);
+
+  // `clone` gives the copy new cells holding what these hold now, so the
+  // two counters part ways.
+  let c = s.clone();
+  bump(s.served, 3);
+  io::println("served " + Str(s.served) + " clone " + Str(c.served));
+
+  // A tuple's element and a variant's field are cells of their places.
+  let t: (atomic int, int) = (7, 3);
+  bump(t.0, 0);
+  let w: Work = Work::Running(11, "w");
+  match w {
+    r: view Running {
+      io::print("tuple " + Str(t.0) + " " + Str(t.1) + ", union " + Str(r.left)
+          + ", ");
+    }
+    Idle { io::print("idle, "); }
+  }
+
+  // An optional cell: `atomic int?` is the optional of the cell, matched for
+  // its value and None when there is none.
+  let slot: atomic int? = 4;
+  showSlot(slot);
+  io::println("");
+
+  // The struct moves with its cells, which no copy of it shares.
+  let moved = move s;
+  io::print("moved " + Str(moved.served) + " " + Str(c.served) + ", ");
+  let empty: atomic int? = None;
+  showSlot(empty);
+  io::println("");
+  return 0;
+}

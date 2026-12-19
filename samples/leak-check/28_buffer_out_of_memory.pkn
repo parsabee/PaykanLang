@@ -24,7 +24,7 @@ import ::memory as mem;
 fn codeName(r: ! err::Status) -> Str {
   match r {
     void { return "none"; }
-    e: _ { return err::name(e.code); }
+    e: view _ { return err::name(e.code); }
   }
 }
 

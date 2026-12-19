@@ -36,7 +36,7 @@ impl Counter {
 }
 
 fn main() -> int {
-  let c: mutable = Counter("visitors");
+  let c = Counter("visitors");
   c.increment();
   c.increment();
   io::println(c.report());
@@ -71,19 +71,18 @@ Create an object by calling the class name with the constructor's arguments, as 
   underscores (`__count`) is private to its class: only the class's own methods reach it. A
   name starting with one underscore (`_cache`) is private to its module. See
   [Private fields and methods](#private-fields-and-methods).
-- An object is immutable unless the reference to it says `mutable`. `main` declares `c` as
-  `let c: mutable = Counter("visitors")` (or `c: mutable Counter = ...`), so it can call
-  `increment`, which changes the object, and assign `c.count`; with `let c =
-  Counter("visitors")` only `report`, a `view fn`, could be called on it. `let` fixes the
-  variable to that one object; `mutable` is about the object
-  ([Variables](02-basics.md#variables--declarations)).
+- An object with one owner is written through that reference: `main`'s `let c =
+  Counter("visitors")` calls `increment`, which changes the object, and assigns `c.count`,
+  since no other name of the object sees either. `let` fixes the variable to that one
+  object, and leaves the object alone; `shared` is the word that makes a reference read
+  only ([Variables](02-basics.md#variables--declarations)).
 - By convention class names are `UpperCamelCase`.
 
 ## Methods that only read: `view fn`
 
 A method may change its object. A method that only reads it is written `view fn`, and the
 compiler holds it to that: inside it, `self` is read-only. A `view fn` is what can be called
-on an object that is not `mutable`, and on a `view` parameter (see
+on a `shared` object, and on a `view` parameter (see
 [Parameter modes](03-functions.md#parameter-modes-view-and-inout)), which promises the
 caller that the function will not change what it was given:
 
@@ -105,7 +104,7 @@ fn show(a: view Account) {
 }
 
 fn main() -> int {
-  let a: mutable = Account(10);
+  let a = Account(10);
   a.deposit(5);
   show(a);
   return 0;
@@ -149,9 +148,9 @@ error: 'self' is read-only in 'view fn report'; cannot assign to its field 'bala
 error: 'a' is a 'view' parameter; 'deposit' is not a 'view fn'
 ```
 
-So is `deposit` on an `Account` that is not `mutable`: with `let a = Account(10);` in `main`,
-`a.deposit(5)` is `'a' is immutable (an 'Account'; write 'mutable Account' to change it);
-'deposit' is not a 'view fn'`.
+So is `deposit` on a `shared Account`: with `let a: shared = Account(10);` in `main`,
+`a.deposit(5)` is `'a' is immutable (a 'shared Account'; write 'shared mutable Account' to
+change it); 'deposit' is not a 'view fn'`.
 
 The compiler warns about a method that never changes its object but is not a `view fn`,
 so mark such methods as you write them. A `view fn` that returns part of its object, such
@@ -164,8 +163,8 @@ read but not change or keep. The exact rules are in
 Objects live on the heap, and a variable holds a **reference** to one. An object has one
 owner, the variable, field or element that holds its reference, so assigning it to another
 variable or passing it to a plain parameter hands it over: `let b = move a;` leaves `a`
-empty, and `let b = a;` is an error (`cannot copy 'a' (a unique 'mutable Box'); write 'move a'
-to transfer it, or declare it 'shared mutable Box'`). A function that only reads the object
+empty, and `let b = a;` is an error (`cannot copy 'a' (a unique 'Box'); write 'move a'
+to transfer it, or declare it 'shared Box'`). A function that only reads the object
 takes a `view` of it, and one that changes it in place an `inout`, so the caller keeps it
 ([Parameter modes](03-functions.md#parameter-modes-view-and-inout)); a class that opts into
 [`Cloneable`](06-traits.md#cloneable) is copied with `clone()`. Several names hold one
@@ -215,7 +214,7 @@ shared is a [struct](11-structs.md).
 A method borrows its object: `self` is the caller's reference, lent for the call, so a
 method cannot return it, pass it to a plain parameter, store it or capture it in a
 function. Any of those would make a second owner of an object that has one (`cannot copy
-'self' (a unique 'mutable Counter'); a method borrows its receiver (a 'shared fn' hands on a
+'self' (a unique 'Counter'); a method borrows its receiver (a 'shared fn' hands on a
 shared one)`). A method that hands its object on is declared `shared fn`: its `self` is a
 `shared mutable` reference, which copies, so the method may return it (for chained calls),
 pass it, store it in a `shared mutable` field or capture it. A `shared view fn` only reads its
@@ -248,11 +247,11 @@ impl Counter {
 fn main() -> int {
   let c: shared mutable = Counter(1);
   c.add(2).add(3);
-  b: mutable = Board(None);
+  b = Board(None);
   c.post(b);
   let fresh = Counter(10).add(5);
   match b.last {
-    k: Counter { io::println(Str(c.value()) + " " + Str(k.value()) + " " + Str(fresh.value())); }
+    k: view Counter { io::println(Str(c.value()) + " " + Str(k.value()) + " " + Str(fresh.value())); }
     None       { }
   }
   return 0;
@@ -564,8 +563,8 @@ class Point {
 
   view fn equals(other: Obj) -> bool {
     match other {
-      p: Point { return self.x == p.x and self.y == p.y; }
-      _        { return False; }
+      p: view Point { return self.x == p.x and self.y == p.y; }
+      _             { return False; }
     }
   }
 }
@@ -631,16 +630,16 @@ impl Square {
 
 fn describe(s: Shape) -> Str {
   match s {
-    c: Circle { return "a circle of radius " + Str(c.r); }
-    q: Square { return "a square of side " + Str(q.w); }
-    r: Rect   { return "a " + Str(r.w) + " by " + Str(r.h) + " rectangle"; }
+    c: view Circle { return "a circle of radius " + Str(c.r); }
+    q: view Square { return "a square of side " + Str(q.w); }
+    r: view Rect   { return "a " + Str(r.w) + " by " + Str(r.h) + " rectangle"; }
     _         { return "some shape"; }
   }
 }
 
 fn kind(s: Shape) -> Str {
   match s {
-    r: Rect { return "four corners"; }
+    r: view Rect { return "four corners"; }
     _       { return "no corners"; }
   }
 }
@@ -719,7 +718,7 @@ impl DeadlineTask {
 }
 
 fn main() -> int {
-  let milk: mutable = Task("buy milk");
+  let milk = Task("buy milk");
   let taxes: Task = DeadlineTask("file taxes", "April 15");
   milk.complete();
   io::println(milk);
@@ -871,9 +870,9 @@ not found: /tmp/x: error 2
   Flow](08-match.md#exhaustiveness-and-control-flow)).
 - Field types may be builtins, `Str`, fixed-size arrays (`T[n]`), other class types, enums,
   tuples, structs, optionals and function types; not a slice (`T[]`). A field holding an
-  object follows the object it is part of: it is written through a `mutable` reference to that
-  object (or through `self` in a method that may change it) and read through any other, so
-  it is never declared `mutable` itself. A field whose object has several owners says so,
+  object follows the object it is part of: it is written through the owner of that object
+  (or through `self` in a method that may change it) and read through a `shared` reference,
+  so it takes no word of its own for the writes. A field whose object has several owners says so,
   `next: shared Node` or `next: shared mutable Node` ([Concurrency](19-concurrency.md)); a
   `shared mutable` field is the object's own form and keeps its writes through any object that
   holds it, a `shared` one is read-only by its declaration.
@@ -1004,7 +1003,7 @@ class Counter {
 }
 
 fn main() -> int {
-  let c: mutable = Counter(0, 2);                           // the private field is a constructor argument
+  let c = Counter(0, 2);                           // the private field is a constructor argument
   c.tick();
   c.tick();
   io::println(Str(c.value()) + " " + Str(c.step));
@@ -1157,7 +1156,7 @@ A method may change `self`. One that does not is written `view fn`, like `report
 
 Each is an error that names the method: `'self' is read-only in 'view fn value'; 'tick' is
 not a 'view fn'`. Other objects can change as usual. In every other method `self` is
-mutable (`__init__` builds it), and so is what its fields hold: `self.child.tick()` and
+written through (`__init__` builds it), and so is what its fields hold: `self.child.tick()` and
 `self.child.n = 1` are fine in a method that may change `self`.
 
 Part of `self` that is an object, string or optional, or an array or tuple holding one,
@@ -1170,15 +1169,15 @@ count() -> int`, `view fn bounds() -> (int, int)`). An override of a
 method that returns a copy, such as `toString`, returns a new value instead. A method that
 is not a `view fn` may return part of `self` for its caller to change.
 
-Only a `view fn` can be called on an object that is not `mutable`, held by a variable, a
-parameter or a field alike (`'c' is immutable (a 'Counter'; write 'mutable Counter' to change
-it); 'increment' is not a 'view fn'`), or on a `view`, a parameter or a local
-([`view`: read-only](03-functions.md#view-read-only)): `'c' is a 'view' parameter;
+Only a `view fn` can be called on a `shared` object, held by a variable, a
+parameter or a field alike (`'c' is immutable (a 'shared Counter'; write 'shared mutable
+Counter' to change it); 'increment' is not a 'view fn'`), or on a `view`, a parameter or a
+local ([`view`: read-only](03-functions.md#view-read-only)): `'c' is a 'view' parameter;
 'increment' is not a 'view fn'`. The builtin methods that only read are `view fn`s:
-`toString`, `equals`, `len`; `concat` is not, so it needs a `mutable Str`. `let` is about the
-variable, not the object:
-a `let` local cannot be reassigned, and whether a method may change what it holds is its
-type's, `mutable` or not ([Variables](02-basics.md#variables--declarations)).
+`toString`, `equals`, `len`; `concat` is not, so it needs the string's owner or a `shared
+mutable Str`. `let` is about the
+variable, not the object: a `let` local cannot be reassigned, and whether a method may
+change what it holds is its type's ([Variables](02-basics.md#variables--declarations)).
 
 - `__init__` cannot be a `view fn`: it sets up `self`.
 - An override keeps the marker of the method it overrides, both ways:
@@ -1232,7 +1231,7 @@ impl Point {
 }
 
 fn main() -> int {
-  let p: mutable = Point::origin();
+  let p = Point::origin();
   p.shift(3);
   return p.lengthSquared();   // 18
 }

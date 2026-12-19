@@ -228,7 +228,7 @@ TEST(ErrorResult, FunctionTypes) {
 // A qualifier covers the plain type inside the `!`: the set describes the
 // function's exit, not the value's storage.
 TEST(ErrorResult, QualifiersCoverTheSuccess) {
-  auto r = parse("fn f(a: mutable C ! A, b: shared mutable C ! A, "
+  auto r = parse("fn f(a: mutex C ! A, b: shared mutable C ! A, "
                  "c: atomic int ! A) -> view T ! E { }\n");
   ASSERT_TRUE(r.Ok);
   auto ps = paramTypes(r);
@@ -240,7 +240,7 @@ TEST(ErrorResult, QualifiersCoverTheSuccess) {
   auto *q = dyn_cast<QualifiedType>(a->getSuccessType());
   ASSERT_NE(q, nullptr);
   EXPECT_TRUE(q->getQualifier().Mutable);
-  EXPECT_EQ(typeName(a), "mutable C ! A");
+  EXPECT_EQ(typeName(a), "mutex C ! A");
   EXPECT_EQ(typeName(ps[1]), "shared mutable C ! A");
   EXPECT_EQ(typeName(ps[2]), "atomic int ! A");
   // `-> view T ! E` parses (the mode is read before the type); Sema rejects
@@ -316,9 +316,8 @@ TEST(ErrorResult, SetSyntaxErrors) {
                                 "error type, not '(A, B)'"},
            Case{"int ! void", "1:17: an error set's member is the name of an "
                               "error type, not 'void'"},
-           Case{"int ! A | mutable B", "1:21: an error set's member is the "
-                                       "name of an error type, not 'mutable "
-                                       "B'"},
+           Case{"int ! A | mutex B", "1:21: an error set's member is the "
+                                     "name of an error type, not 'mutex B'"},
            Case{"void ! E", "1:11: a result without a value is written '! E', "
                             "not 'void ! E'"},
        })
@@ -565,15 +564,20 @@ TEST(ErrorResult, WildcardArmBinding) {
   EXPECT_TRUE(parse("fn f() { match g() { v: void { } } }\n").Ok);
 }
 
+TEST(ErrorResult, WildcardArmTakesAMode) {
+  // `e: _` says how it binds what the arms above leave, as a named type's
+  // arm does.
+  auto view = dumpAST("fn f() { match g() { e: view _ { } } }\n");
+  EXPECT_TRUE(has(view, "MatchArm wildcard binding='e' view\n")) << view;
+  auto inout = dumpAST("fn f() { match g() { e: inout _ { } } }\n");
+  EXPECT_TRUE(has(inout, "MatchArm wildcard binding='e' inout\n")) << inout;
+  // The mode still goes after the colon.
+  EXPECT_EQ(firstError("fn f() { match g() { view e: _ { } } }\n"),
+            "1:22: 'view' goes after the colon, before the type: write "
+            "'e: view _'");
+}
+
 TEST(ErrorResult, ArmSyntaxErrors) {
-  const std::string mode =
-      firstError("fn f() { match g() { e: view _ { } } }\n");
-  EXPECT_EQ(mode, "1:25: a '_' binding takes no mode: write 'e: _'");
-  EXPECT_TRUE(
-      parse("fn f() { match g() { " + quoted(mode, "write ") + " { } } }\n")
-          .Ok);
-  EXPECT_EQ(firstError("fn f() { match g() { e: inout _ { } } }\n"),
-            "1:25: a '_' binding takes no mode: write 'e: _'");
   const std::string unbound =
       firstError("fn f() { match g() { _: NotFound { } } }\n");
   EXPECT_EQ(unbound, "1:22: an arm without a binding names its type alone: "
@@ -635,8 +639,9 @@ TEST(ErrorResult, ErrorArmSyntaxErrors) {
     const char *Arm, *Error, *Fixed;
   };
   const Case cases[] = {
-      {"! ! e: A { }", "1:24: an error arm takes one '!': drop the second '!'",
-       "! e: A { }"},
+      {"! ! e: view A { }",
+       "1:24: an error arm takes one '!': drop the second '!'",
+       "! e: view A { }"},
       {"!!A { }", "1:23: an error arm takes one '!': drop the second '!'",
        "!A { }"},
       {"! _ { }",

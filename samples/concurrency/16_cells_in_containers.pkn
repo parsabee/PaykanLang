@@ -1,0 +1,42 @@
+// The concurrency prototype: cells in containers (docs/design/concurrency.md).
+// A `mem::Buffer`, a `cl::List` and a `cl::HashMap` hold `atomic` cells in
+// their slots: a value moves into a slot, `at` borrows the cell where it
+// stands, and `get`, which clones, hands out a new cell of its own.
+// expect-stdout: buffer 8 3
+// expect-stdout: list 1 5
+// expect-stdout: map 10 15 1
+
+import ::collections as cl;
+import ::memory as mem;
+import ::io;
+
+fn bump(c: view atomic int, by: int) {
+  c += by;
+}
+
+fn main() -> int {
+  // A buffer of cells: `set` moves the cell it is given into the slot, which
+  // the buffer's own type says holds one, and `at` borrows it there.
+  b: mem::Buffer<atomic int> = mem::Buffer<atomic int>();
+  match b.grow(2) { _ { } }
+  match b.set(0, 7) { _ { } }
+  match b.set(1, 3) { _ { } }
+  bump(b.at(0), 1);
+  io::println("buffer " + Str(b.at(0)) + " " + Str(b.at(1)));
+
+  // A list's elements are cells too, each written where it stands.
+  xs: cl::List<atomic int> = cl::List<atomic int>();
+  xs.push(1);
+  xs.push(2);
+  bump(xs.at(1), 3);
+  io::println("list " + Str(xs.at(0)) + " " + Str(xs.at(1)));
+
+  // A map's values are cells; `get` clones, so the cell it hands back is the
+  // caller's own and the map's own goes on counting alone.
+  m: cl::HashMap<Str, atomic int> = cl::HashMap<Str, atomic int>();
+  m.put("a", 10);
+  let got = m.get("a");
+  bump(got, 5);
+  io::println("map " + Str(m.at("a")) + " " + Str(got) + " " + Str(m.len()));
+  return 0;
+}

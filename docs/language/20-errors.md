@@ -12,9 +12,9 @@ errors and results kept as values, then gives the precise rules.
 
 ## A function that fails
 
-An **error** is a class or a struct that implements the builtin trait `Raisable`, whose one
-requirement is `view fn message() -> Str`: it lists the trait in its header, `class ParseError
-is Raisable`. A function that can fail writes the errors it may
+An **error** is a class, a struct or an enum that implements the builtin trait `Raisable`,
+whose one requirement is `view fn message() -> Str`: it lists the trait in its header,
+`class ParseError is Raisable`. A function that can fail writes the errors it may
 end with after its result type, and **`raise`** leaves the function with one of them:
 
 ```pkn
@@ -314,7 +314,7 @@ fn main() -> int {
   for i in 0..results.len() {
     match results.at(i) {
       n: int { sum = sum + n; }
-      ! e: BadNumber { io::println("skipped: " + e.message()); }
+      ! e: view BadNumber { io::println("skipped: " + e.message()); }
     }
   }
   io::println("sum " + Str(sum));
@@ -449,18 +449,18 @@ The rules of the spelling ([the grammar](../grammar.md#5-types) has them in full
   right after the set, `int ! E?`, is a syntax error that names both readings.
 - **A function type's result takes the set**: `(Str) -> int ! ParseError` is a function that
   may fail, and `((Str) -> int) ! E` a result whose value is a function.
-- **A qualifier covers the success**: `mutable Node ! E` is a result whose value is a
-  `mutable Node`. A result itself takes no qualifier, and neither does an error in a set. So
-  changing a reference success in place (through an `inout` arm, or by passing the result to
-  an `inout` parameter) needs `mutable K ! E`, as an optional needs `mutable K?`, while an
-  error is changed whatever the success's qualifier
+- **A qualifier covers the success**: `shared Node ! E` is a result whose value is a
+  `shared Node`. A result itself takes no qualifier, and neither does an error in a set. A
+  unique success is written plain, `K ! E`, and is changed in place through an `inout` arm
+  or by passing the result to an `inout` parameter; a `shared K ! E` reads its value only,
+  while an error is changed whatever the success's qualifier
   ([Matching a result](#matching-a-result-result-mode)). A result whose success is a result,
-  and an optional result, have the innermost success's form: `(mutable K ! E) ! F`,
-  `(mutable K ! E)?`. That form converts as the plain one does
+  and an optional result, have the innermost success's form: `(shared K ! E) ! F`,
+  `(shared K ! E)?`. That form converts as the plain one does
   ([Conversions](19-concurrency.md#conversions)), wherever a result is stored, passed or
   returned, with one error or several and when the store widens them. A `shared K ! E`
   goes only where a `shared K` would: not into a `K ! E`, and not into a `K ! E | F`
-  either (`cannot store a 'shared K' in variable 'a', a 'mutable' reference: ...`). A new
+  either (`cannot store a 'shared K' in variable 'a', a unique reference: ...`). A new
   value in a result stored as `mutex K ! E` or `atomic K ! E` is made a cell, or
   frozen, there. `try r` gives `r`'s value in that form.
 - **A nested result** takes parentheses: `(int ! A) ! B` is a result whose success is the
@@ -491,10 +491,13 @@ body](05-classes.md#a-class-without-a-body)). The standard library's `err::Statu
 ([`::error`](../stdlib/error.md)) implements `Raisable`, so a program can raise and handle
 it like its own errors.
 
-Nothing else is an error: no builtin type, tuple, optional, function type, array or result,
-and not an enum yet (an enum has no `impl` blocks: wrap it, `struct ParseError { kind:
-ParseKind; }`). An error set value implements `Raisable` itself: its `message()` is the
-message of the error it holds.
+An enum implements it the same way, with `message()` in an `impl` block of its own
+(`enum Fail is Raisable { Bad, Worse }`), a tagged union included, so one enum can name every
+error of a kind ([Methods](07-enums.md#methods)).
+
+Nothing else is an error: no builtin type, tuple, optional, function type, array or result.
+An error set value implements `Raisable` itself: its `message()` is the message of the error
+it holds.
 
 Like every builtin trait's, the name `Raisable` cannot be given to a class, a struct, an enum,
 a function or a trait (`'Raisable' is a builtin trait and cannot be redeclared`). The name
@@ -651,10 +654,10 @@ result is never compared with a plain value or with a result of another set:
 A result has no order: `<`, `<=`, `>` and `>=` are not defined on it.
 
 The success type may be any type a variant's field may be, plus `void` (as `! E`): an optional,
-a tuple, a struct, a class, a function value, an error set value, a result. A fixed-size array
-is not one yet (`a result's value cannot be a fixed-size array yet ('int[3] ! E')`), nor is an
-`atomic` cell, which every copy of the result would share (`a result's value cannot be an
-'atomic' cell yet ('atomic int ! E'): hold the cell in a class`), nor a borrow. A result holds
+a tuple, a struct, a class, a function value, an error set value, a result, an `atomic` cell
+(the cell is move-only, so the result holding it is too, and no copy of the result shares it).
+A fixed-size array is not one (`a result's value cannot be a fixed-size array ('int[3] ! E')`),
+nor is a borrow. A result holds
 its success and its errors in place, so a struct that holds a result of itself contains itself
 (`struct 'Bad' contains itself: a field holds a 'Bad'; ...`), as through an optional.
 
@@ -939,8 +942,8 @@ import ::memory as mem;
 
 fn show(r: err::Status ! err::Status) {
   match r {
-    s: err::Status   { io::println("stored " + s.message()); }
-    ! e: err::Status { io::println("failed " + Str(e.code == err::Code::OutOfRange)); }
+    s: view err::Status   { io::println("stored " + s.message()); }
+    ! e: view err::Status { io::println("failed " + Str(e.code == err::Code::OutOfRange)); }
   }
 }
 
@@ -1021,9 +1024,13 @@ So on `int ! A | B | C`, after `n: int` and `a: A`, an `e: _` is a `B | C`, and 
 passes it up. An `e: _` on a subject of another mode is `'e: _' binds what the arms above
 leave of a result or an error set; on an 'Animal' write '_', or name a type`.
 
+A `_` binding says how it binds what it takes, as a named type's arm does: `e: view _` reads
+it and `e: inout _` changes it in place.
+
 Bindings follow variant mode ([Bindings](08-match.md#bindings)): on a variable, a parameter or
-a field, a move-only part is bound as a `view` borrow, and on a temporary, or with `match move
-r`, the arm owns it. A borrowing binding cannot be raised (`'e' is a 'match' binding, a borrow
+a field, an arm binding a move-only part says how it binds (`view`, `inout`, or the subject's
+`shared` form), and the bare spelling owns it, so it takes a temporary or `match move r`. A
+borrowing binding cannot be raised (`'e' is a 'match' binding, a borrow
 of 'r' ('match move r' binds what it owns); it cannot be raised`): `match move r` lets the arm
 raise what it binds. A `view` arm borrows as in variant mode. An `inout` arm works as in
 variant mode, whatever it binds: its subject is a place an `inout` argument could be, and its
@@ -1032,28 +1039,27 @@ use or on a way out of the arm, a `raise`, a failing `try`, a `return` or a `bre
 included. Two rules say what such an arm may change:
 
 - **The success follows optional mode.** A success that is a reference (a class, a `Str`, an
-  optional of one) is changed in place only when the result's qualifier lets it be, as an
-  optional's present value is: an `inout` arm on the success of a `k: K ! E` is
-  `'k' is immutable (a 'K ! E'; write 'mutable K ! E' to change it); it cannot be bound by
-  'inout' arm 'x'`, and so is passing `k` to an `inout (K ! E)` parameter (`... it cannot be
-  passed to 'inout' parameter 'r'`). Declare it `mutable K ! E` (or `shared mutable K ! E`).
+  optional of one) is changed in place as the success's form allows, as an optional's
+  present value is: a unique success, `k: K ! E`, is bound by an `inout` arm and passed to
+  an `inout (K ! E)` parameter, while a `shared` one is refused (`'sh' is immutable (a
+  'shared K ! E'; write 'shared mutable K ! E' to change it); it cannot be bound by 'inout'
+  arm 'x'`, and `... it cannot be passed to 'inout' parameter 'r'`).
   A value success (a number, an enum, a struct, a tuple) is changed as any value is. A
   success that is a result, or an optional's result, holding a reference success follows the
-  same rule at its innermost success: an `inout` arm on the success of a `r: (K ! E) ! F` is
-  `'r' is immutable (a '(K ! E) ! F'; write '(mutable K ! E) ! F' to change it); ...`, and
-  an `inout` arm on an `o: (K ! E)?` asks for `(mutable K ! E)?`. An owned arm binding such a
-  success is written in that form: `inner: mutable K ! E` in a `match move r` is `'inner'
-  binds part of a '(K ! E) ! F': its type is 'K ! E', not 'mutable K ! E'`.
+  same rule at its innermost success: an `inout` arm on the success of an
+  `s: (shared K ! E) ! F` is `'s' is immutable (a '(shared K ! E) ! F'; write '(shared
+  mutable K ! E) ! F' to change it); ...`. An owned arm binding such a success is written in
+  the success's form: `inner: shared K ! E` in a `match move r` of a `(K ! E) ! F` is
+  `'inner' binds part of a '(K ! E) ! F': its type is 'K ! E', not 'shared K ! E'`.
 - **An error takes no qualifier**, so an `inout` arm changes an error whatever the success's
   qualifier: on that same immutable `k`, `! e: inout Missing { e.tries = e.tries + 1; }`
   compiles, as an `inout` arm changes an enum variant's fields, and so does an error arm on
   an element of a `(shared K ! E)[n]`. A plain binding of an error is unique, whatever the
-  success's form, and an owned binding of the success has the success's form: `x: K` in a
-  `match move k` arm cannot change `x.v` (`'x' is immutable (a 'K'; write 'mutable K' to
-  change it)`). An arm that owns an error (of a temporary, or with `match move`) binds it
-  immutable, and no qualifier can be written on it: it changes in a variable it is moved
-  into (`'e' is immutable (a 'Missing' error, which takes no qualifier; move it into a
-  'mutable Missing' variable to change it)`; `v: mutable Missing = move e;` does).
+  success's form, and an owned binding of the success has the success's form: `x: shared K`
+  in a `match move k` arm of a `shared K ! E` cannot change `x.v` (`'x' is immutable (a
+  'shared K'; write 'shared mutable K' to change it)`). An arm that owns an error (of a
+  temporary, or with `match move`) changes it in the arm, as the variable it is moved into
+  would, and no qualifier can be written on it.
 
 ```pkn
 import ::io;
@@ -1072,7 +1078,7 @@ fn main() -> int {
   }
   match r {
     n: int { io::println(Str(n)); }
-    ! e: Missing { io::println(e.message()); }
+    ! e: view Missing { io::println(e.message()); }
   }
   return 0;
 }
@@ -1109,7 +1115,7 @@ template writes means the same in every instance:
     parameters by position, under any names, so in `impl P<Y, X>` of a `class P<X, Y>` a
     parameter written `Y` is the class's `X`, with `X`'s bounds and the block's own;
   - an `e: _` that holds exactly the value of a result written `S ! A` (`match r { ! a: A
-    { } e: _ { e.read() } }` with `r: S ! A`) or made so by a call (`wrap(move s)`,
+    { } e: view _ { e.read() } }` with `r: S ! A`) or made so by a call (`wrap(move s)`,
     `id(move r)`);
   - an inferred local, a local copied from one of these, a destructured element that is
     one, an element of a tuple or an array literal's local (`xs = [move s]; xs[0]`, nested
@@ -1164,8 +1170,8 @@ import ::error as err;
 
 fn side<T>(r: T ! err::Status) -> Str {
   match r {
-    v: T { return "value"; }
-    ! e: err::Status { return "error " + e.message(); }
+    v: view T { return "value"; }
+    ! e: view err::Status { return "error " + e.message(); }
   }
 }
 
@@ -1220,7 +1226,7 @@ impl Raisable for Gone;
 fn orElse<E is Raisable>(r: int ! E, d: int) -> int {
   match r {
     v: int { return v; }
-    ! e: E { io::println(e.message()); return d; }
+    ! e: view E { io::println(e.message()); return d; }
   }
 }
 
@@ -1294,7 +1300,7 @@ does not implement trait 'Raisable'`, noted `in the result of method 'read' of t
   or a by-value parameter moves with no `move` written. A field or an element follows the
   rule, and a constructor's arguments are owning slots as everywhere (`raise Missing(move
   key)`). A `view` parameter cannot be raised (`'v' is a 'view' parameter; it cannot be
-  raised`). A `mutable` error is raised as a unique one, and a `shared` one cannot
+  raised`). A raised error is a unique one, and a `shared` error cannot
   be (`cannot store a 'shared A' in the raised error, a unique reference: a 'shared' reference
   is stored only as 'shared'`).
 - **The operand of `try` is owned.** A call's result is a temporary already; `try r` of a
@@ -1404,8 +1410,7 @@ cannot grow panics (`out of memory: ...`).
 | `'load' is public but its error set names the private type '_Bad'; make the function private or the type public` | a public function, field or method whose result names a private error (`... the error set of parameter 'r' names ...` for a parameter) |
 | `a borrowed result cannot fail: return the value ('-> Str ! E')` | `-> view T ! E`, `-> inout T ! E` |
 | `a 'native fn' cannot fail: C has no error results; return a code, and raise in a Paykan function that calls it` | a `native fn` whose result is written with `!` |
-| `a result's value cannot be a fixed-size array yet ('int[3] ! E')` | a fixed-size array as the success |
-| `a result's value cannot be an 'atomic' cell yet ('atomic int ! E'): hold the cell in a class` | an `atomic` cell as the success |
+| `a result's value cannot be a fixed-size array ('int[3] ! E')` | a fixed-size array as the success |
 | `'raise' leaves 'g' with an 'A', which it does not return ('-> int ! B'): declare it ('-> int ! A \| B')` | rule 1: a `raise` of an undeclared error |
 | `'A' from 'f' is not handled, and 'g' does not return it ('-> int'): handle it with 'match', or declare it ('-> int ! A')` | rule 1: a `try`, a `raise` of a set value, or a `return` of a result with undeclared errors |
 | the rows of [Rule 1](#rule-1-every-error-that-leaves-a-function-is-declared)'s table | `main`, `__init__`, `__deinit__`, `lock`, `parallel for`, trait implementations, overrides, borrowed results, lambdas |
@@ -1459,8 +1464,6 @@ statements](../grammar.md#6-statements).
 
 ## Not supported yet
 
-- **Enum errors**: an enum has no `impl` blocks yet, so it cannot implement `Raisable`; wrap
-  it in a struct.
 - **The set of no errors**: there is no `never`, so no template is generic over whether its
   function argument can fail; a higher-order function takes a fallible function of one
   written set, or of a parameter bounded `is Raisable` ([A type parameter as an

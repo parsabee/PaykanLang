@@ -1569,12 +1569,22 @@ bool Parser::parseParamList(std::vector<Param> &out, const char *untyped) {
       prefixModeError();
       return false;
     }
-    if (!at(Tok::Ident)) {
-      errorAtCurrent("expected a parameter name");
+    if (!at(Tok::Ident) && !at(Tok::Underscore)) {
+      errorAtCurrent("expected a parameter name or '_'");
       return false;
     }
+    // `_: int` takes an argument and names nothing: no expression can name
+    // `_`, so the body cannot reach it, and a signature may have several.
     Token nameTok = consume();
     const std::string &name = intern(nameTok.Text);
+    if (nameTok.Kind == Tok::Underscore &&
+        (at(Tok::Comma) || at(Tok::RParen))) {
+      // An untyped parameter's type is named after it (`typeof(x)`), which
+      // `_` gives nothing to.
+      error(nameTok.Loc, "parameter '_' needs a type ('_: int'): it names no "
+                         "value to take the type of");
+      return false;
+    }
     if (at(Tok::Comma) || at(Tok::RParen)) {
       // No type: the parameter's type is a type parameter of its own,
       // `typeof(x)` (a name no program can write, so it shadows nothing).
@@ -1613,11 +1623,17 @@ void Parser::prefixModeError() {
   std::string fix = "x: " + mode + " int";
   if (at(Tok::Ident) && kind(1) == Tok::Colon) {
     std::string name(consume().Text);
-    consume();     // ":"
-    ++Speculating; // a bad type is not reported on its own
-    Type *ty = parseTypeAnnotation();
-    --Speculating;
-    fix = name + ": " + mode + " " + (ty ? typeName(ty) : "T");
+    consume(); // ":"
+    if (at(Tok::Underscore)) {
+      // `view e: _`: the wildcard arm's binding, which takes a mode too.
+      consume();
+      fix = name + ": " + mode + " _";
+    } else {
+      ++Speculating; // a bad type is not reported on its own
+      Type *ty = parseTypeAnnotation();
+      --Speculating;
+      fix = name + ": " + mode + " " + (ty ? typeName(ty) : "T");
+    }
   }
   error(modeTok.Loc, "'" + mode +
                          "' goes after the colon, before the type: write '" +
@@ -2889,23 +2905,20 @@ MatchArm *Parser::parseMatchArm() {
     if (at(Tok::Ident) && kind(1) == Tok::Colon) {
       binding = &intern(consume().Text);
       consume(); // ':'
-      if ((at(Tok::KwView) || at(Tok::KwInout)) && kind(1) == Tok::Underscore) {
-        error(cur().Loc,
-              "a '_' binding takes no mode: write '" + *binding + ": _'");
-        return nullptr;
-      }
       if (at(Tok::KwView) || at(Tok::KwInout))
         mode =
             consume().Kind == Tok::KwView ? ParamMode::View : ParamMode::Inout;
     }
-    // `e: _ { }`: the wildcard arm, binding what the arms above leave.
-    if (!binding->empty() && mode == ParamMode::Value &&
-        accept(Tok::Underscore)) {
+    // `e: _ { }`: the wildcard arm, binding what the arms above leave.  It
+    // says how it binds them as a named type's arm does: `e: view _`.
+    if (!binding->empty() && accept(Tok::Underscore)) {
       CompoundStmt *body = parseBlock();
       if (!body)
         return nullptr;
-      return Ctx.make<MatchArm>(span(start), *binding,
-                                static_cast<Type *>(nullptr), body);
+      auto *wild = Ctx.make<MatchArm>(span(start), *binding,
+                                      static_cast<Type *>(nullptr), body);
+      wild->setMode(mode);
+      return wild;
     }
     armType = parseTypeAnnotation();
     if (!armType)
@@ -3254,18 +3267,19 @@ Type *Parser::parseErrorSet(SourceLocation start, Type *success) {
 }
 
 // plainAnnotation ::= qualifier? primaryType suffixes
-// qualifier      ::= "mutable" | "shared" "mutable"?
+// qualifier      ::= "shared" "mutable"?
 //                  | "atomic"                    -- or a cell of a number
 //                  | "mutex"
 //
-// The bare type is immutable and the cheapest form (docs/design/
-// concurrency.md); each word buys one thing at one cost: `mutable`, writes
-// through the owner; `shared`, several owners; `atomic`, an object every
+// The bare type is the cheapest form (docs/design/concurrency.md): one
+// owner, which writes through it, since nobody else sees the write.  Each
+// word buys one thing at one cost: `shared`, several owners, read-only
+// through them until `mutable` buys the writes; `atomic`, an object every
 // thread holds, counted atomically, whose `atomic` fields are its cells;
 // `mutex`, an object written under a lock, which is mutable already.
-// `atomic` takes no `mutable` (its cells are what it writes), and
-// `mutex mutable` and `mutable mutex` are errors naming the forms that
-// exist.
+// `atomic` takes no `mutable` (its cells are what it writes), `mutable`
+// alone names no form of its own, and `mutex mutable` and `mutable mutex`
+// are errors naming the forms that exist.
 //
 // A qualifier covers the whole type.  In a declaration it may stand alone,
 // with the type inferred (`x: shared = e;`).  A type takes one qualifier.
@@ -3287,7 +3301,13 @@ Type *Parser::parsePlainAnnotation() {
                            " mutable': the form first, then the writes");
       return nullptr;
     }
-    qual.Mutable = true;
+    // `mutable` is what `shared` takes to buy the writes, never a form of
+    // its own: a reference with one owner writes through it, since no other
+    // name of the object sees the write.
+    error(start, "'mutable' is what 'shared' takes to buy the writes ('shared "
+                 "mutable T'): a reference with one owner is written through "
+                 "it");
+    return nullptr;
   } else if (accept(Tok::KwShared)) {
     qual.Form = QualForm::Shared;
     qual.Mutable = accept(Tok::KwMutable);
@@ -3303,6 +3323,7 @@ Type *Parser::parsePlainAnnotation() {
     // (resolveQualifiedAnnotation).  A trailing `mutable` is two qualifiers,
     // reported below.
     qual.Form = QualForm::Atomic;
+    qual.Mutable = false; // its cells are what it writes
   } else {
     qualified = false;
   }

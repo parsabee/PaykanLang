@@ -89,7 +89,7 @@ TEST(Class, DefaultInitChainsAndStoresEveryField) {
       io::println(Str(c.speed) + " " + c.name + " " + Str(b.speed) + " " +
               Str(b.xs.len()) + " " + b.pair.1 + " " + x.v.label);
       match l.next {
-        m: Node { io::println(l.label + m.label); }
+        m: view Node { io::println(l.label + m.label); }
         None { io::println("none"); }
       }
       return 0;
@@ -111,7 +111,7 @@ TEST(Class, FieldReadWrite) {
     }
   )",
                                  R"(
-    p: mutable Point = Point(0, 0);
+    p: Point = Point(0, 0);
     p.x = 3;
     p.y = 7;
     io::println(Str<int>(p.x));
@@ -182,7 +182,7 @@ TEST(Class, FieldReassign) {
     }
   )",
                                  R"(
-    m: mutable Mutable = Mutable(10);
+    m: Mutable = Mutable(10);
     m.set(99);
     io::println(Str<int>(m.val));
   )"));
@@ -221,7 +221,7 @@ TEST(Class, MethodWithParam) {
     }
   )",
                                  R"(
-    a: mutable Acc = Acc(0);
+    a: Acc = Acc(0);
     a.add(5);
     a.add(3);
     io::println(Str<int>(a.total));
@@ -517,7 +517,7 @@ TEST(Class, MethodWithLoop) {
     }
   )",
                                  R"(
-    s: mutable Summer = Summer(0);
+    s: Summer = Summer(0);
     s.sumTo(5);
     io::println(Str<int>(s.total));
   )"));
@@ -638,7 +638,7 @@ TEST(MatchCodeGen, BindingIntField) {
                                  R"(
     s: Shape = Rect(4, 5);
     match s {
-      r: Rect { io::println(Str<int>(r.w)); io::println(Str<int>(r.h)); }
+      r: view Rect { io::println(Str<int>(r.w)); io::println(Str<int>(r.h)); }
       _       { io::println("other"); }
     }
   )"));
@@ -651,7 +651,7 @@ TEST(MatchCodeGen, BindingStrField) {
   auto r = compileAndRun(withFns(kMatchHierarchy, R"(
     a: Animal = Labrador();
     match a {
-      lab: Labrador { io::println(lab.name); }
+      lab: view Labrador { io::println(lab.name); }
       _             { io::println("other"); }
     }
   )"));
@@ -664,7 +664,7 @@ TEST(MatchCodeGen, BindingMethodCall) {
   auto r = compileAndRun(withFns(kMatchHierarchy, R"(
     a: Animal = Dog();
     match a {
-      dog: Dog { io::println(dog.speak()); }
+      dog: view Dog { io::println(dog.speak()); }
       _        { io::println("other"); }
     }
   )"));
@@ -766,7 +766,7 @@ TEST(MatchCodeGen, ControlFlowInArm) {
                                  R"(
     n: Node = Leaf(7);
     match n {
-      leaf: Leaf {
+      leaf: view Leaf {
         if leaf.val > 5 {
           io::println("big");
         } else {
@@ -853,14 +853,14 @@ class Labrador extn Dog;
 
 fn kind(a: view Animal) -> Str {
   match a {
-    d: Dog { return "dog"; }
+    d: view Dog { return "dog"; }
     _ { return "not a dog"; }
   }
 }
 
 fn kindOpt(a: view Animal?) -> Str {
   match a {
-    d: Dog { return "dog"; }
+    d: view Dog { return "dog"; }
     None { return "none"; }
     _ { return "not a dog"; }
   }
@@ -891,7 +891,7 @@ class Square extn Shape { view fn area() -> int { return 4; } }
 
 fn name(s: view Obj) -> Str {
   match s {
-    x: Shape { return "shape " + Str(x.area()); }
+    x: view Shape { return "shape " + Str(x.area()); }
     _ { return "other"; }
   }
 }
@@ -946,8 +946,8 @@ TEST(MatchCodeGen, AnObjectBeingConstructedIsOfTheClassesInitializedSoFar) {
   auto r = compileAndRun(R"(import ::io;
 fn what(o: view Obj) -> Str {
   match o {
-    l: Leaf { return "leaf"; }
-    b: Base { return "base"; }
+    l: view Leaf { return "leaf"; }
+    b: view Base { return "base"; }
     _ { return "other"; }
   }
 }
@@ -1235,8 +1235,8 @@ TEST(Class, EqualsOperatorUsesOverrideWithSelfMatch) {
       cents: int;
       view fn equals(o: Obj) -> bool {
         match o {
-          m: Money { return self.cents == m.cents; }
-          _        { return False; }
+          m: view Money { return self.cents == m.cents; }
+          _             { return False; }
         }
       }
     }
@@ -1265,7 +1265,7 @@ TEST(Class, MethodMatchesOwnType) {
     class Node {
       v: int;
       view fn isNode(o: view Obj) -> bool {
-        match o { n: Node { return True; } _ { return False; } }
+        match o { n: view Node { return True; } _ { return False; } }
       }
     }
 
@@ -1311,9 +1311,9 @@ TEST(Class, EqualsWithMatchBoundArgument) {
     x: Obj = "7";
     y: Obj = "7";
     match x {
-      a: Str {
+      a: view Str {
         match y {
-          b: Str { io::println(Str<bool>(a.equals(b))); }
+          b: view Str { io::println(Str<bool>(a.equals(b))); }
           _ {}
         }
       }
@@ -1374,7 +1374,7 @@ TEST(Class, FieldsOfAConditionalReceiver) {
     shout((if a.n == 5 then b else a).name);
     io::println(Str(b.n) + " " + b.name);
     match (if a.n == 5 then a else b).next {
-      nx: Node { io::println("next " + nx.name); }
+      nx: view Node { io::println("next " + nx.name); }
       _ { io::println("no next"); }
     }
     a.next = None;
@@ -1535,7 +1535,7 @@ class Bomb {
   n: int;
   fn __deinit__() {
     match self.w {
-      b: Board { b.top = Label("new" + Str(b.top.text.len())); }
+      b: shared mutable Board { b.top = Label("new" + Str(b.top.text.len())); }
       None { }
     }
   }
@@ -1646,7 +1646,7 @@ class Res {
   child: Res?;
   fn __deinit__() {
     match self.h.r {
-      x: Res { io::println(Str(self.id) + " sees " + Str(x.id)); }
+      x: view Res { io::println(Str(self.id) + " sees " + Str(x.id)); }
       None { io::println(Str(self.id) + " sees None"); }
     }
   }
@@ -1699,7 +1699,7 @@ impl Holder {
   view fn show() -> Str {
     pair = "-";
     match self.pair {
-      p: Pair { pair = "pair"; }
+      p: view Pair { pair = "pair"; }
       None { }
     }
     return Str(self.buf.len()) + " " + pair + " " + Str(self.t.1) + " " +
@@ -1814,7 +1814,7 @@ impl Holder {
   view fn show() -> Str {
     r = "-";
     match self.r {
-      x: Res { r = Str(x.id); }
+      x: view Res { r = Str(x.id); }
       None { }
     }
     return r + " " + Str(self.items.len()) + " " + Str(self.grid[0].1) + " " +
@@ -1893,7 +1893,7 @@ impl Holder {
   view fn show() -> Str {
     r = "-";
     match self.r {
-      x: Res { r = Str(x.id); }
+      x: view Res { r = Str(x.id); }
       None { }
     }
     return r + " " + Str(self.items.len());
@@ -2048,7 +2048,7 @@ class Holder {
 }
 fn idOf(p: view Plain?) -> Str {
   match p {
-    x: Plain { return Str(x.id); }
+    x: view Plain { return Str(x.id); }
     None { return "-"; }
   }
 }
@@ -2110,22 +2110,22 @@ impl Holder {
   view fn show() -> Str {
     r = "-";
     match self.r {
-      x: Res { r = Str(x.id); }
+      x: view Res { r = Str(x.id); }
       None { }
     }
     p = "-";
     match self.p {
-      q: Pair { p = Str(q.n); }
+      q: view Pair { p = Str(q.n); }
       None { }
     }
     s = "-";
     match self.s {
-      f: Full { s = Str(f.n); }
+      f: view Full { s = Str(f.n); }
       _ { }
     }
     res = "-";
     match self.res {
-      v: Pair { res = Str(v.n); }
+      v: view Pair { res = Str(v.n); }
       ! e: Oops { }
     }
     return r + " " + p + " " + s + " " + res;
@@ -2213,11 +2213,11 @@ impl Holder {
     a = "";
     match self.res {
       n: int { a = Str(n); }
-      e: _ { a = e.message(); }
+      e: view _ { a = e.message(); }
     }
     match self.wide {
       n: int { a = a + " " + Str(n); }
-      ! r: Res { a = a + " res " + Str(r.id); }
+      ! r: view Res { a = a + " res " + Str(r.id); }
       e: _ { a = a + " " + e.message(); }
     }
     return a;
@@ -2238,19 +2238,19 @@ fn main() -> int {
   put(h.res, 7);
   match h.res {
     n: inout int { other.res = fail(other, 8); n = 80; }
-    e: _ { }
+    e: view _ { }
   }
   h.res = oops(9);
   match h.res {
     ! o: inout Oops { other.res = fail(other, 10); o.n = 90; }
     n: int { }
-    e: _ { }
+    e: view _ { }
   }
   h.res = fail(h, 11);
   match h.res {
     ! r: inout Res { other.res = fail(other, 12); r.id = 110; }
     n: int { }
-    e: _ { }
+    e: view _ { }
   }
   h.res = 0;
   return 0;

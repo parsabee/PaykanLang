@@ -147,7 +147,7 @@ TEST(Weak, NestedCaptureIsReadOnly) {
           let n = look(me);
           let keep: shared B? = me;
           v: view B? = me;
-          match me { x: B { let sum = x.n + n; } None { } }
+          match me { x: view B { let sum = x.n + n; } None { } }
           return if me == None then n else look(keep);
         };
       };
@@ -181,7 +181,7 @@ TEST(Weak, LocalMayNameWhatAViewNames) {
         cur: weak = self.head;
         while cur != None {
           match cur {
-            n: Node { total = total + n.v; cur = n.next; }
+            n: view Node { total = total + n.v; cur = n.next; }
             None { }
           }
         }
@@ -190,7 +190,7 @@ TEST(Weak, LocalMayNameWhatAViewNames) {
       view fn first() -> int {
         h: weak = self.head;
         match h {
-          n: Node { return n.v; }
+          n: view Node { return n.v; }
           None { return -1; }
         }
       }
@@ -198,7 +198,7 @@ TEST(Weak, LocalMayNameWhatAViewNames) {
     fn peek(c: view Chain, n: shared Node) -> int {
       w: weak = c.head;
       m: weak = n;
-      match w { x: Node { return x.v; } None { return -1; } }
+      match w { x: view Node { return x.v; } None { return -1; } }
     }
     fn main() -> int {
       c = Chain(None);
@@ -226,45 +226,45 @@ TEST(Weak, LocalOfAViewReadsAsAView) {
       head: shared Node?;
       view fn leak() -> shared Node? {
         cur: weak = self.head;
-        match cur { n: Node { return n; } None { return None; } }
+        match cur { n: view Node { return n; } None { return None; } }
       }
       view fn poke() {
         cur: weak = self.head;
-        match cur { n: Node { n.v = 9; n.bump(); take(n); } None { } }
+        match cur { n: view Node { n.v = 9; n.bump(); take(n); } None { } }
       }
-      view fn keep(k: mutable Keep) {
+      view fn keep(k: Keep) {
         cur: weak = self.head;
-        match cur { n: Node { k.n = n; } None { } }
+        match cur { n: view Node { k.n = n; } None { } }
       }
       view fn later() -> () -> int {
         cur: weak = self.head;
-        return fn() -> int { match cur { n: Node { return n.v; } None { return 0; } } };
+        return fn() -> int { match cur { n: view Node { return n.v; } None { return 0; } } };
       }
     }
     class Ring {
       head: shared mutable Node?;
       view fn poke() {
         cur: weak mutable = self.head;
-        match cur { n: Node { n.v = 9; n.bump(); } None { } }
+        match cur { n: view Node { n.v = 9; n.bump(); } None { } }
       }
     }
     fn first(c: view Chain) -> shared Node {
       w: weak = c.head;
-      match w { x: Node { return x; } None { return Node(0, None); } }
+      match w { x: view Node { return x; } None { return Node(0, None); } }
     }
     fn main() -> int { return 0; }
   )");
   EXPECT_FALSE(r.Ok);
   EXPECT_EQ(r.ErrorCount, 9u) << r.Diagnostics;
-  expectAll(r, {"'n' is bound to a 'view'; it cannot be returned",
-                "'n' is bound to a 'view'; cannot assign to its field 'v'",
-                "'n' is bound to a 'view'; 'bump' is not a 'view fn'",
-                "'n' is bound to a 'view'; it can only be passed to a 'view' "
+  expectAll(r, {"'n' is a 'view' local; it cannot be returned",
+                "'n' is a 'view' local; cannot assign to its field 'v'",
+                "'n' is a 'view' local; 'bump' is not a 'view fn'",
+                "'n' is a 'view' local; it can only be passed to a 'view' "
                 "parameter",
-                "'n' is bound to a 'view'; it cannot be stored",
+                "'n' is a 'view' local; it cannot be stored",
                 "'cur' is a 'weak' local of a 'view'; a function cannot "
                 "capture a borrow",
-                "'x' is bound to a 'view'; it cannot be returned"});
+                "'x' is a 'view' local; it cannot be returned"});
 }
 
 // A `view fn` returns a `view` of an element it reached by `match`ing part
@@ -276,13 +276,13 @@ TEST(Weak, MatchedPartOfSelfReturnsAsAView) {
       head: shared Node?;
       view fn front() -> view Str {
         match self.head {
-          n: Node { return n.v; }
+          n: view Node { return n.v; }
           None { return "none"; }
         }
       }
       view fn second() -> view Str {
         cur: weak = self.head;
-        match cur { n: Node { return n.v; } None { return "none"; } }
+        match cur { n: view Node { return n.v; } None { return "none"; } }
       }
     }
     fn main() -> int { return 0; }
@@ -318,7 +318,7 @@ TEST(Weak, IsOtherwiseAnOptional) {
       w = o;
       w = None;
       w = u;
-      h: mutable = Holder(None, None);
+      h = Holder(None, None);
       h.item = w;
       h.peek = x;
       h.peek = h.peek;
@@ -327,7 +327,7 @@ TEST(Weak, IsOtherwiseAnOptional) {
       n = take(w) + look(w) + take(pass(w)) + take(h.peek);
       b = w == None;
       c = w == u;
-      match w { p: Point { n = n + p.x; } None { } }
+      match w { p: view Point { n = n + p.x; } None { } }
       match u { p: view Point { n = n + p.x; } None { } }
       f = fn() -> bool { return w == None; };
       { w: weak = x; }

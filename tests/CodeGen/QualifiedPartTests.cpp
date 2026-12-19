@@ -115,7 +115,7 @@ TEST(QualifiedPart, EveryContainerTakesASharedTypeArgument) {
     enum Opt<T> { Some(v: T), Nada }
     fn main() -> int {
       s: shared mutable Node = Node(1);
-      ll: mutable = cl::LinkedList<shared mutable Node>();
+      ll = cl::LinkedList<shared mutable Node>();
       ll.pushBack(s);
       ll.pushFront(Node(2));
       back = ll.popBack();
@@ -167,7 +167,7 @@ TEST(QualifiedPart, ATemplatesSharedValuesCloneAsTheirCopy) {
       l = cl::listOf<shared mutable Node>(arr);
       l.get(0).id = 5;
       io::print(" " + Str(s.id));
-      c: mutable = s.clone();
+      c = s.clone();
       c.id = 9;
       io::println(" " + Str(s.id) + " " + Str(c.id));
       return 0;
@@ -224,7 +224,7 @@ TEST(QualifiedPart, CellsAreMadeWhereValuesBecomeThem) {
       lock l as n: view { io::print(Str(n.v)); }
       let c = False;
       let o: mutex Node? = if c then Node(2) else None;
-      match o { n: Node { io::print(" cell"); } None { io::print(" none"); } }
+      match o { n: view Node { io::print(" cell"); } None { io::print(" none"); } }
       io::println(" " + Str(sum<int>([1, 2, 3, 4])));
       return 0;
     }
@@ -247,7 +247,7 @@ TEST(QualifiedPart, MatchBindingsHoldTheirSubjectsForm) {
       match o { v: T { return v.clone(); } None { return None; } }
     }
     fn peek(o: view Base) -> int {
-      match o { n: Node { return n.w; } _ { return 0; } }
+      match o { n: view Node { return n.w; } _ { return 0; } }
     }
     fn main() -> int {
       s: shared mutable Node = Node(1, 2);
@@ -260,7 +260,7 @@ TEST(QualifiedPart, MatchBindingsHoldTheirSubjectsForm) {
         }
         None { }
       }
-      match o { n: Node { io::print(Str(n.w) + " "); } None { } }
+      match o { n: view Node { io::print(Str(n.w) + " "); } None { } }
       io::println(Str(s.w) + " " + Str(peek(s)));
       return 0;
     }
@@ -288,7 +288,7 @@ TEST(QualifiedPart, AnUncountedBindingIsCountedWhereItLands) {
     }
     impl Base {
       view fn kind() -> int {
-        match self { n: Node { return n.w; } _ { return 0; } }
+        match self { n: view Node { return n.w; } _ { return 0; } }
       }
     }
     fn main() -> int {
@@ -298,7 +298,7 @@ TEST(QualifiedPart, AnUncountedBindingIsCountedWhereItLands) {
       keepAll(o, l);
       o = None;
       let g = grab<shared mutable Node>(l.get(0));
-      match g { n: Node { n.w = 5; } None { } }
+      match g { n: shared mutable Node { n.w = 5; } None { } }
       io::print(Str(l.get(1).w) + " " + Str(l.len()) + " ");
       b: Base = Node(3, 4);
       io::println(Str(b.kind()));
@@ -323,7 +323,7 @@ TEST(QualifiedPart, ASharedFnsSelfBindingIsACountedCopy) {
     impl Base {
       shared fn swapOut() -> int {
         match self {
-          n: Node {
+          n: shared mutable Node {
             let old = mem::replace(n, Node(0, 0));
             return old.w + n.w;
           }
@@ -332,12 +332,12 @@ TEST(QualifiedPart, ASharedFnsSelfBindingIsACountedCopy) {
       }
       shared fn renew() -> int {
         match self {
-          n: Node { for i in 0..3 { n = Node(i, i); } return n.w; }
+          n: shared mutable Node { for i in 0..3 { n = Node(i, i); } return n.w; }
           _ { return 0; }
         }
       }
       shared fn hand() -> int {
-        match self { n: Node { return take(move n); } _ { return 0; } }
+        match self { n: shared mutable Node { return take(move n); } _ { return 0; } }
       }
     }
     fn main() -> int {
@@ -365,15 +365,15 @@ TEST(QualifiedPart, ABorrowedArmIsLentAsItsSubjectIs) {
     fn show(x: view Animal) -> int { return x.n; }
     fn viaParam(p: view Animal, k: int) -> int {
       t = 0;
-      match p { d: Dog { for i in 0..k { t += show(d); } } _ { } }
+      match p { d: view Dog { for i in 0..k { t += show(d); } } _ { } }
       return t;
     }
     fn viaOptional(p: view Animal?) -> int {
-      match p { d: Dog { return show(d); } _ { return 0; } }
+      match p { d: view Dog { return show(d); } _ { return 0; } }
     }
     fn viaField(h: view H, k: int) -> int {
       t = 0;
-      match h.a { d: Dog { for i in 0..k { t += show(d); } } _ { } }
+      match h.a { d: view Dog { for i in 0..k { t += show(d); } } _ { } }
       return t;
     }
     fn main() -> int {
@@ -404,17 +404,17 @@ TEST(QualifiedPart, AnArmInALockBlockReadsTheContents) {
     fn show(d: view Dog) -> int { return d.w; }
     fn peek(h: view H) -> int {
       t = 0;
-      lock h.c as v: view { match v { d: Dog { t = d.w; } _ { t = -1; } } }
+      lock h.c as v: view { match v { d: view Dog { t = d.w; } _ { t = -1; } } }
       return t;
     }
     fn main() -> int {
       let c: mutex Base = Dog(1, 2);
       lock c as v: view {
-        match v { d: Dog { io::print("dog " + Str(show(d)) + " "); } _ { } }
+        match v { d: view Dog { io::print("dog " + Str(show(d)) + " "); } _ { } }
       }
       o: mutex Base? = Dog(3, 4);
       match o {
-        b: Base {
+        b: view Base {
           lock b as v: view { match v { d: view Dog { io::print(Str(d.w) + " "); } _ { } } }
         }
         None { }

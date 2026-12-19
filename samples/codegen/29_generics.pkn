@@ -16,7 +16,7 @@ class Box<T> is Cloneable {
   fn set(v: T)            { self.v = move v; }
   view fn equals(other: Obj) -> bool {
     match other {
-      o: Box<T> {
+      o: view Box<T> {
         return o.get() == self.v;
       }
       _ { return False; }
@@ -77,7 +77,7 @@ fn unbox<T is Copyable>(b: Box<T>) -> T {
 
 fn describe(o: view Obj) -> Str {
   match o {
-    b: Box<int> {
+    b: view Box<int> {
       return "Box<int> holding " + Str<int>(b.get());
     }
     Box<Str> { return "Box<Str>"; }
@@ -90,7 +90,7 @@ fn describe(o: view Obj) -> Str {
 fn main() -> int {
   let bi = Box<int>(3);                        // explicit type argument
   io::println(Str(bi.get()));                  // 3
-  let bs: mutable = Box<Str>("hello");
+  let bs = Box<Str>("hello");
   bs.set("world");
   io::println(bs.get());                          // world
 
@@ -100,7 +100,7 @@ fn main() -> int {
   let bb = Box<Box<int>>(bi.clone());          // nested instantiation
   io::println(Str(bb.get().get()));            // 3
 
-  let s: mutable = Stack<Str>("");
+  let s = Stack<Str>("");
   s.push("a");
   s.push("b");
   while not s.empty() {

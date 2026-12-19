@@ -1,0 +1,96 @@
+// 102 — an enum's methods: an `impl` block over an enum
+// Exercises: a `view fn` that reads `self` (docs/language/07-enums.md,
+//            "Methods"), a plain `fn` that assigns a variant to it, a
+//            method that takes the enum, one called on a temporary and on
+//            an element, the built-in `toString()` beside them, a tagged
+//            union's method binding its own fields, and an enum that meets
+//            a trait with methods, so a bound takes it.
+// expect-stdout: red green
+// expect-stdout: green True Green
+// expect-stdout: red green red
+// expect-stdout: 12 12 3
+// expect-stdout: a square of 4, a circle of 3
+// expect-stdout: Red Green
+import ::io;
+
+trait Named {
+  view fn name() -> Str;
+}
+
+// --- A payload-free enum, which is a number at runtime ---------------------
+
+enum Color is Named { Red, Green }
+
+impl Color {
+  view fn name() -> Str {
+    match self {
+      Red { return "red"; }
+      Green { return "green"; }
+    }
+  }
+
+  /// Moves to the next colour, in place: `self` is the receiver's storage.
+  fn flip() {
+    match self {
+      Red { self = Color::Green; }
+      Green { self = Color::Red; }
+    }
+  }
+
+  view fn same(other: Color) -> bool { return self == other; }
+}
+
+// --- A tagged union, which is held in memory -------------------------------
+
+enum Shape is Named {
+  Circle(r: int),
+  Rect(w: int, h: int)
+}
+
+impl Shape {
+  view fn area() -> int {
+    match self {
+      c: view Circle { return 3 * c.r * c.r; }
+      r: view Rect { return r.w * r.h; }
+    }
+  }
+
+  view fn name() -> Str {
+    match self {
+      Circle { return "a circle"; }
+      Rect { return "a square"; }
+    }
+  }
+}
+
+/// Whatever is `Named`, by its own method.
+fn label<T is Named>(x: view T) -> Str {
+  return x.name();
+}
+
+fn main() -> int {
+  c = Color::Red;
+  let red = c.name();
+  c.flip();
+  io::println(red + " " + c.name());
+
+  // The built-in `toString()` is still the variant's name.
+  io::println(c.name() + " " + Str(c.same(Color::Green)) + " " + c.toString());
+
+  // A temporary's method, a parameter's, and a view local's.
+  io::println(Color::Red.name() + " " + label(c) + " " + label(Color::Red));
+
+  let shapes = [Shape::Rect(3, 4), Shape::Circle(2)];
+  io::println(Str(shapes[0].area()) + " " + Str(shapes[1].area()) + " "
+      + Str(Shape::Circle(1).area()));
+  io::println(shapes[0].name() + " of " + Str(shapes[0].area() / 3) + ", "
+      + label(shapes[1]) + " of " + Str(shapes[1].area() / 4));
+
+  // The enums are values: a copy of one is its own, and a method of the copy
+  // leaves the original alone.
+  let keep = Color::Red;
+  var = keep;
+  var.flip();
+  io::println(keep.toString() + " " + var.toString());
+  return 0;
+}

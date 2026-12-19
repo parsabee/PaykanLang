@@ -20,10 +20,10 @@ impl Dog {
 
 fn describe(o: view Obj?) -> Str {
   match o {
-    d: Dog { return "a dog"; }
-    a: Animal { return "an animal"; }
-    s: Str { return "the text " + s; }
-    x: Obj { return "some object"; }
+    d: view Dog { return "a dog"; }
+    a: view Animal { return "an animal"; }
+    s: view Str { return "the text " + s; }
+    x: view Obj { return "some object"; }
     None { return "nothing"; }
   }
 }
@@ -45,7 +45,7 @@ fn main() -> int {
   // A None beside values is the absent value of their type.
   let xs = [None, Dog("d"), Animal("a")];   // an Animal?[3]
   match xs[0] {
-    x: Animal { io::println(x.name); }
+    x: view Animal { io::println(x.name); }
     None { io::println("empty"); }
   }
   let any: Obj?[2] = [None, "s"];

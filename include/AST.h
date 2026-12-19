@@ -54,6 +54,7 @@ class TraitDecl;
 class StructDecl;
 class StructType;
 class EnumType;
+class MethodTable;
 
 // Base AST node with LLVM-style RTTI
 class ASTNode {
@@ -123,7 +124,9 @@ public:
     NK_TupleType,
     NK_StructType, // a TupleType with a name and named fields (see TupleType)
     NK_SliceType,
-    NK_AtomicType,    // `atomic int` (the concurrency prototype)
+    // The two `atomic` cells, adjacent: AtomicType::classof is their range.
+    NK_AtomicCellType,  // `atomic int` (the concurrency prototype)
+    NK_AtomicArrayType, // `atomic int[4]`: one cell of atomic elements
     NK_TaskType,      // the result of an async call (the concurrency prototype)
     NK_QualifiedType, // `shared T`, `const T`, ... as written (the prototype)
     NK_PoisonType,
@@ -205,27 +208,32 @@ public:
 // -- Reference qualifiers (docs/design/concurrency.md, "The qualifiers")
 
 /// How a reference is held and shared (the concurrency prototype): unique
-/// (unwritten, immutable), `mutable` (written through its owner), `shared`
-/// (aliases on one thread, immutable; `shared mutable`, written through any),
-/// `atomic` (counted atomically, read by every thread, its ordinary fields
-/// immutable and its `atomic` fields cells) or `mutex` (a cell written in
-/// `lock` blocks, mutable always).  The bare type is the cheapest form;
-/// every word buys one thing at one cost.  A qualifier belongs to a place
-/// (a variable, parameter, field or result): the type it qualifies stays
-/// the plain type.
+/// (one owner, which writes through it), `shared` (aliases on one thread,
+/// immutable; `shared mutable`, written through any), `atomic` (counted
+/// atomically, read by every thread, its ordinary fields immutable and its
+/// `atomic` fields cells) or `mutex` (a cell written in `lock` blocks,
+/// mutable always).  The bare type is the cheapest form; every word buys
+/// one thing at one cost.  A qualifier belongs to a place (a variable,
+/// parameter, field or result): the type it qualifies stays the plain type.
 enum class QualForm : uint8_t { Unique, Shared, Atomic, Mutex };
 
 /// The form of a reference (docs/design/concurrency.md): the bare type is
-/// unique and immutable, the cheapest form; `mutable` adds writes through the
-/// owner, `shared` several owners (`shared mutable`, writes through any of
-/// them), `atomic` an object every thread holds, counted atomically, whose
-/// ordinary fields are read and whose `atomic` fields are cells, `mutex` an
-/// object written under a lock (its Mutable is always true).  A value takes
-/// none: `let` decides its storage.  `atomic` takes no `mutable`: its cells
-/// are what it writes.
+/// unique, the cheapest form, and written through its one owner; `shared`
+/// buys several owners (immutable through them; `shared mutable`, writes
+/// through any of them), `atomic` an object every thread holds, counted
+/// atomically, whose ordinary fields are read and whose `atomic` fields are
+/// cells, `mutex` an object written under a lock.  A value takes none:
+/// `let` decides its storage.  `atomic` takes no `mutable`: its cells are
+/// what it writes.
 struct Qualifier {
   QualForm Form = QualForm::Unique;
-  bool Mutable = false; // `mutable T`, `shared mutable T`, `mutex T`
+  /// Writable through a reference of this form: a unique one always (its
+  /// owner is the only one that sees the write), a `shared` one only when
+  /// it is `shared mutable`, a `mutex` always, an `atomic` never.  So the
+  /// bit varies with what the program writes for `shared` alone; on a place
+  /// reached through another (a unique field under a `shared` receiver) it
+  /// is what that root allows (qualifierOf).
+  bool Mutable = true;
   /// Sema's mark on a declaration's qualifier that a template's type
   /// argument gave (#368: a `T` with T = `shared Node`), not one written on
   /// it: a borrow keeps it, and the clone of such a value is its copy (T's
@@ -233,21 +241,21 @@ struct Qualifier {
   /// it, and the composite types drop it.
   bool FromArgument = false;
 
-  /// The bare type: unique, immutable.
-  bool isUnique() const { return Form == QualForm::Unique && !Mutable; }
-  /// Read-only through this reference: every form without `mutable`, which
-  /// `atomic` never takes.  No ordinary field is written through a reference
-  /// of this form -- a bare `T`, a `shared T` or an `atomic T` -- though an
-  /// `atomic T`'s own `atomic` fields are cells, each written by an atomic
-  /// operation of its own (checkAtomicMemberAssign).
+  /// The bare type: one owner.
+  bool isUnique() const { return Form == QualForm::Unique; }
+  /// Read-only through this reference: a `shared` one that is not `shared
+  /// mutable`, an `atomic` one (which takes no `mutable`), or a place
+  /// reached through such a root.  No ordinary field is written through a
+  /// reference of this form, though an `atomic T`'s own `atomic` fields are
+  /// cells, each written by an atomic operation of its own
+  /// (checkAtomicMemberAssign).
   bool isConst() const { return !Mutable; }
   bool operator==(const Qualifier &o) const {
     return Form == o.Form && Mutable == o.Mutable;
   }
   /// The form alone, without Sema's mark.
   Qualifier form() const { return {Form, Mutable}; }
-  /// The spelling: "", "mutable", "shared", "shared mutable", "atomic" or
-  /// "mutex".
+  /// The spelling: "", "shared", "shared mutable", "atomic" or "mutex".
   const char *spelling() const;
   /// A small number naming the form, for the keys that intern the types a
   /// qualified part belongs to (ASTContext).
@@ -329,6 +337,12 @@ class Expr : public ASTNode {
   // (ModuleLowering::declareParam), as a function value's type and an
   // overridden method's signature do not say `mutable`.
   bool Unshared = false;
+  // Set by Sema on an expression whose value is an `atomic` cell that its use
+  // reads as the number the cell holds: a cell a place names loads where it
+  // is typed (Identifier, MemberAccessExpr, TupleIndexExpr), but one that is
+  // no place -- a call's `view atomic int` result -- is the cell until a use
+  // reads it.  The lowering emits the atomic load (emitExpr).
+  bool LoadsCell = false;
 
 public:
   Expr(NodeKind K, SourceLocation loc) : ASTNode(K, loc) {}
@@ -337,6 +351,8 @@ public:
   bool leavesTemporary() const { return LeavesTemporary; }
   void setUnshared(bool v = true) { Unshared = v; }
   bool isUnshared() const { return Unshared; }
+  void setLoadsCell(bool v = true) { LoadsCell = v; }
+  bool loadsCell() const { return LoadsCell; }
 
   void setMovedFrom(const std::string *place, bool fromParam,
                     const Expr *into = nullptr) {
@@ -462,6 +478,14 @@ public:
   /// Returns true if this type supports the given binary operator at all.
   bool hasOp(BinaryOpcode op) const {
     return (BinaryOps >> static_cast<unsigned>(op)) & 1u;
+  }
+
+  /// The methods this type declares (MethodTable), or null for a type that
+  /// declares none: every type but the three a program names, a class, a
+  /// struct and an enum.  A class keeps its vtable on top of the table.
+  virtual MethodTable *methods() { return nullptr; }
+  const MethodTable *methods() const {
+    return const_cast<Type *>(this)->methods();
   }
 
   static bool classof(const ASTNode *N) {
@@ -1493,6 +1517,10 @@ private:
   // wait"): the task is lent a copy made where the call is, as another task
   // may change the storage while this one waits.
   bool SnapshotReceiver = false;
+  // Set by Sema on a call of an enum's method whose receiver is an `atomic`
+  // cell of the enum: the receiver is the tag read from the cell, a
+  // temporary, never the cell's storage.
+  bool ReadsCellReceiver = false;
 
 public:
   MethodCallExpr(SourceLocation loc, Expr *receiver,
@@ -1519,6 +1547,8 @@ public:
   bool cloneIsCopy() const { return CloneIsCopy; }
   void setSnapshotReceiver(bool v) { SnapshotReceiver = v; }
   bool snapshotsReceiver() const { return SnapshotReceiver; }
+  void setReadsCellReceiver(bool v = true) { ReadsCellReceiver = v; }
+  bool readsCellReceiver() const { return ReadsCellReceiver; }
 
   static bool classof(const ASTNode *N) {
     return N->getKind() == NK_MethodCallExpr;
@@ -1764,6 +1794,41 @@ public:
   }
 };
 
+// The methods a named type declares: a class, a struct or an enum.
+//
+// The methods of its `impl` blocks, in declaration order, each called
+// directly by name, with its `__init__` and `__deinit__` kept apart, since
+// neither is called by name: the constructor is reached as the type's own
+// name and the destructor by the code that destroys a value.  A class keeps
+// its vtable on top of this table (ClassType), and a subclass inherits the
+// table's methods through ClassType::findMethod.
+class MethodTable {
+  std::vector<MethodDecl *> ImplMethods;
+  MethodDecl *InitMethod = nullptr;
+  MethodDecl *DeinitMethod = nullptr;
+
+public:
+  /// Record @p m: the `__init__`, the `__deinit__`, or a method called by
+  /// name.  A class keeps its virtual methods out of here, in its vtable
+  /// (ClassType::addMethod).
+  void add(MethodDecl *m);
+  /// Take back an `impl` method add() took (one the archetype check made of
+  /// a generic method, which is no method of the type).
+  void dropImpl(const MethodDecl *m) {
+    ImplMethods.erase(std::remove(ImplMethods.begin(), ImplMethods.end(), m),
+                      ImplMethods.end());
+  }
+  /// Take back the `__init__` add() set: the default one, which a bounded
+  /// block that joins later replaces (Sema::joinLateImpls).
+  void dropInit() { InitMethod = nullptr; }
+  /// The `impl` method named @p name, the `__init__` or the `__deinit__`,
+  /// or null.
+  MethodDecl *find(const std::string &name) const;
+  const std::vector<MethodDecl *> &impls() const { return ImplMethods; }
+  MethodDecl *init() const { return InitMethod; }
+  MethodDecl *deinit() const { return DeinitMethod; }
+};
+
 // Class type (reference type with vtable)
 //
 // Holds the class name, optional superclass pointer, instance fields,
@@ -1795,17 +1860,11 @@ class ClassType : public Type {
   // O(1) index: method name -> vtable slot index. Kept in sync with VTable.
   std::unordered_map<std::string, int> VTableIndex;
 
-  // The class initialiser (__init__), stored separately because it is a
-  // static function, not a virtual method, and has no vtable slot.
-  MethodDecl *InitMethod = nullptr;
-  // Its `__deinit__`, when it declares one: the class's own like
-  // `__init__`, called by the generated `destroy` and by nothing else.
-  MethodDecl *DeinitMethod = nullptr;
-
-  // The methods of its `impl` blocks, in declaration order.  They are called
-  // directly, so they have no vtable slot, and a subclass inherits them
-  // through findMethod.
-  std::vector<MethodDecl *> ImplMethods;
+  // Its `impl` methods, its `__init__` (a static function, not a virtual
+  // method, so it has no vtable slot) and its `__deinit__` (the class's own
+  // like `__init__`, called by the generated `destroy` and by nothing
+  // else).
+  MethodTable Methods;
 
   // When true, no user class may inherit from this type.
   bool Final = false;
@@ -1914,31 +1973,30 @@ public:
   // -- Methods
 
   void addMethod(MethodDecl *m);
+  MethodTable *methods() override { return &Methods; }
   /// Take back an `impl` method added by addMethod (one the archetype
   /// check made of a generic method, which is no method of the type).
-  void dropImplMethod(const MethodDecl *m) {
-    ImplMethods.erase(std::remove(ImplMethods.begin(), ImplMethods.end(), m),
-                      ImplMethods.end());
-  }
+  void dropImplMethod(const MethodDecl *m) { Methods.dropImpl(m); }
   /// Take back the `__init__` addMethod set: the default one, which a
   /// bounded block that joins later replaces (Sema::joinLateImpls).
-  void dropInitMethod() { InitMethod = nullptr; }
+  void dropInitMethod() { Methods.dropInit(); }
 
   /// Reset the vtable to start with the parent's slots (re-inherit).
   /// Call this after the parent's methods are fully populated.
   void reinheritVTable(ClassType *parent) {
     VTable = parent->VTable;
     rebuildVTableIndex();
-    // Do NOT inherit InitMethod — every class has its own or none.
+    // Do NOT inherit the parent's `__init__` — every class has its own or
+    // none.
   }
 
   /// The `__deinit__` this class declares, or null.
-  MethodDecl *getDeinitMethod() const { return DeinitMethod; }
+  MethodDecl *getDeinitMethod() const { return Methods.deinit(); }
   const std::vector<MethodDecl *> &getVTable() const { return VTable; }
   size_t getVTableSize() const { return VTable.size(); }
   /// The `impl` methods this class declares (not its superclasses').
   const std::vector<MethodDecl *> &getImplMethods() const {
-    return ImplMethods;
+    return Methods.impls();
   }
 
   /// Whether the class is abstract: a slot of its vtable is pure virtual,
@@ -2341,21 +2399,68 @@ public:
   }
 };
 
-/// `atomic T` (docs/design/concurrency.md, the prototype): a cell holding a
-/// number, which any thread reads and changes by atomic operations; a copy
-/// of the variable is another handle to the same cell.  A reference, held
-/// as a box; canonical per element type (ASTContext::getAtomicType).
+/// A cell `atomic` names (docs/design/concurrency.md, the prototype): one
+/// heap object that any thread reads and changes by atomic operations, held
+/// as a box, whose copy is another handle to the same cell.  Either one cell
+/// of a number (AtomicCellType) or one of several (AtomicArrayType) -- two
+/// runtime objects, and never the same thing to anything that lowers them,
+/// so which one it is belongs to the type rather than to a walk of what it
+/// holds.  `atomic Node` is no cell at all and no AtomicType: a reference
+/// every thread holds is the `atomic` *form*, QualForm::Atomic.
 class AtomicType : public Type {
   Type *InnerType;
 
-public:
-  AtomicType(SourceLocation loc, Type *inner)
-      : Type(NK_AtomicType, loc), InnerType(inner) {}
+protected:
+  AtomicType(NodeKind kind, SourceLocation loc, Type *inner)
+      : Type(kind, loc), InnerType(inner) {}
 
+public:
+  /// What one cell holds (AtomicCellType), or the array of them
+  /// (AtomicArrayType): the type the `atomic` was written over.
   Type *getInnerType() const { return InnerType; }
 
   static bool classof(const ASTNode *N) {
-    return N->getKind() == NK_AtomicType;
+    return N->getKind() >= NK_AtomicCellType &&
+           N->getKind() <= NK_AtomicArrayType;
+  }
+};
+
+/// `atomic T` over a number (`atomic int`, `atomic bool`, `atomic char`,
+/// `atomic float`): one cell, read as the number it holds wherever a number
+/// is wanted and taken as a handle where a cell is.  Canonical per number
+/// type (ASTContext::getAtomicCellType).
+class AtomicCellType : public AtomicType {
+public:
+  AtomicCellType(SourceLocation loc, Type *inner)
+      : AtomicType(NK_AtomicCellType, loc, inner) {}
+
+  static bool classof(const ASTNode *N) {
+    return N->getKind() == NK_AtomicCellType;
+  }
+};
+
+/// `atomic T[n]`: one cell of `n` atomic elements, a runtime object of its
+/// own (PaykanAtomicArray).  It is used by element -- `a[i]` is an atomic
+/// load, `a[i] = v` a store -- and never read whole, so a place of this
+/// type is **always** its handle, whatever is wanted of it.  That is why it
+/// needs no state on the side to say so.  Canonical per array type
+/// (ASTContext::getAtomicArrayType).
+class AtomicArrayType : public AtomicType {
+public:
+  AtomicArrayType(SourceLocation loc, FixedArrayType *inner)
+      : AtomicType(NK_AtomicArrayType, loc, inner) {}
+
+  /// The array of cells itself, which carries the element type and the
+  /// length.
+  FixedArrayType *getArrayType() const {
+    return cast<FixedArrayType>(getInnerType());
+  }
+  /// The number each element holds.
+  Type *getElementType() const { return getArrayType()->getElementType(); }
+  int64_t getLength() const { return getArrayType()->getLength(); }
+
+  static bool classof(const ASTNode *N) {
+    return N->getKind() == NK_AtomicArrayType;
   }
 };
 
@@ -2465,6 +2570,9 @@ class EnumType : public Type {
   // payload is a tagged union, a value held in memory (isMemType): its tag,
   // then each payload in place (docs/language/07-enums.md).
   std::vector<StructType *> Payloads;
+  // The methods of its `impl` blocks, as a struct's: called directly, with
+  // the value for their `self`.
+  MethodTable Methods;
 
 public:
   EnumType(SourceLocation loc, const std::string &internedName)
@@ -2494,6 +2602,22 @@ public:
     return Variants;
   }
   size_t getNumVariants() const { return Variants.size(); }
+
+  // -- Methods
+
+  /// Add an `impl` method, or the `__init__`.
+  void addMethod(MethodDecl *m) { Methods.add(m); }
+  MethodTable *methods() override { return &Methods; }
+  /// Take back an `impl` method added by addMethod (one the archetype
+  /// check made of a generic method, which is no method of the type).
+  void dropImplMethod(const MethodDecl *m) { Methods.dropImpl(m); }
+  /// The `impl` method named @p name, or nullptr.
+  MethodDecl *findMethod(const std::string &name) const {
+    return Methods.find(name);
+  }
+  const std::vector<MethodDecl *> &getImplMethods() const {
+    return Methods.impls();
+  }
 
   /// Return the underlying value (declaration index) of a variant, or -1 if
   /// the name is not a variant of this enum.
@@ -2562,7 +2686,8 @@ class EnumDecl : public Decl {
   std::vector<std::vector<VarDecl *>> Payloads;
   std::vector<const std::string *> TypeParams; // a generic enum's, interned
   TypeParamBounds Bounds;
-  std::vector<Type *> Traits; // its `is` list, as written
+  std::vector<Type *> Traits;      // its `is` list, as written
+  std::vector<FuncDecl *> Methods; // the `impl` blocks' (Sema)
 
 public:
   EnumDecl(SourceLocation loc, const std::string &internedName,
@@ -2583,10 +2708,20 @@ public:
   bool isGeneric() const { return !TypeParams.empty(); }
   const TypeParamBounds &getTypeParamBounds() const { return Bounds; }
   void setTypeParamBounds(TypeParamBounds b) { Bounds = std::move(b); }
-  /// The traits its `is` list names, in order (empty for none): an enum
-  /// has no `impl` blocks, so Sema checks them itself (checkEnumTraits).
+  /// The traits its `is` list names, in order (empty for none): the ones an
+  /// enum has by what it holds are checked here (checkEnumTraits), the rest
+  /// by the `impl` block each entry stands for, as a struct's are.
   const std::vector<Type *> &getTraits() const { return Traits; }
   void setTraits(std::vector<Type *> traits) { Traits = std::move(traits); }
+
+  const std::vector<FuncDecl *> &getMethods() const { return Methods; }
+  /// Sema adds the methods of the enum's `impl` blocks, so that the
+  /// lowering emits them with the enum.
+  void addMethod(FuncDecl *m) { Methods.push_back(m); }
+  void dropMethod(const FuncDecl *m) {
+    Methods.erase(std::remove(Methods.begin(), Methods.end(), m),
+                  Methods.end());
+  }
 
   const std::string &getName() const { return *Name; }
   /// Sema names a module's own type by its module (canonicalTypeName).
@@ -2875,14 +3010,12 @@ class StructType : public TupleType {
   const std::string *Name; // points into ASTContext::StringPool (stable)
   std::vector<std::string> FieldNames; // parallel to the element types
   std::vector<Qualifier> FieldQuals;   // parallel too (the prototype)
-  // The methods of its `impl` blocks, in declaration order (no vtable: each
-  // is called directly), and its `__init__`, kept apart like a class's.
-  std::vector<MethodDecl *> ImplMethods;
-  MethodDecl *InitMethod = nullptr;
-  // Its `__deinit__`, when it declares one (#378): it runs where a value of
-  // the struct is destroyed, and a value of it has one byte more, after
-  // its fields, that says whether it is one still (not moved out).
-  MethodDecl *DeinitMethod = nullptr;
+  // The methods of its `impl` blocks (no vtable: each is called directly),
+  // its `__init__`, and its `__deinit__` when it declares one (#378): that
+  // runs where a value of the struct is destroyed, and a value of it has one
+  // byte more, after its fields, that says whether it is one still (not
+  // moved out).
+  MethodTable Methods;
   // The payload of an enum's variant (`E::V` for `V(x: int)`): its enum and
   // the variant's index.  It has no constructor: `E::V(1)` makes the enum.
   EnumType *VariantEnum = nullptr;
@@ -2936,24 +3069,24 @@ public:
   // -- Methods
 
   /// Add an `impl` method, or the `__init__`.
-  void addMethod(MethodDecl *m);
+  void addMethod(MethodDecl *m) { Methods.add(m); }
+  MethodTable *methods() override { return &Methods; }
   /// Take back an `impl` method added by addMethod (one the archetype
   /// check made of a generic method, which is no method of the type).
-  void dropImplMethod(const MethodDecl *m) {
-    ImplMethods.erase(std::remove(ImplMethods.begin(), ImplMethods.end(), m),
-                      ImplMethods.end());
-  }
+  void dropImplMethod(const MethodDecl *m) { Methods.dropImpl(m); }
   /// Take back the `__init__` addMethod set: the default one, which a
   /// bounded block that joins later replaces (Sema::joinLateImpls).
-  void dropInitMethod() { InitMethod = nullptr; }
+  void dropInitMethod() { Methods.dropInit(); }
   /// The `impl` method (or `__init__`) named @p name, or nullptr.
-  MethodDecl *findMethod(const std::string &name) const;
-  const std::vector<MethodDecl *> &getImplMethods() const {
-    return ImplMethods;
+  MethodDecl *findMethod(const std::string &name) const {
+    return Methods.find(name);
   }
-  MethodDecl *getInitMethod() const { return InitMethod; }
+  const std::vector<MethodDecl *> &getImplMethods() const {
+    return Methods.impls();
+  }
+  MethodDecl *getInitMethod() const { return Methods.init(); }
   /// The `__deinit__` this struct declares, or null.
-  MethodDecl *getDeinitMethod() const { return DeinitMethod; }
+  MethodDecl *getDeinitMethod() const { return Methods.deinit(); }
 
   static bool classof(const ASTNode *N) {
     return N->getKind() == NK_StructType;
@@ -3094,6 +3227,9 @@ public:
 class TupleIndexExpr : public Expr {
   Expr *Tuple;
   size_t Index;
+  // Set by Sema when a cell element is read as the cell (passed to an
+  // `atomic` parameter, the receiver of `exchange`), not as its value.
+  bool AtomicHandle = false;
 
 public:
   TupleIndexExpr(SourceLocation loc, Expr *tuple, size_t index)
@@ -3101,6 +3237,8 @@ public:
 
   Expr *getTuple() const { return Tuple; }
   size_t getIndex() const { return Index; }
+  bool isAtomicHandle() const { return AtomicHandle; }
+  void setAtomicHandle(bool handle) { AtomicHandle = handle; }
 
   static bool classof(const ASTNode *N) {
     return N->getKind() == NK_TupleIndexExpr;

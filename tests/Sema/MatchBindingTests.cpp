@@ -4,8 +4,9 @@
 // docs/language/08-match.md, "Bindings"; docs/design/concurrency.md).  A
 // binding holds its subject's form: a downcast of a `shared Obj` binds a
 // `shared Node`, an `inout` arm of a `shared mutable` subject a `shared
-// mutable` one.  A qualifier written on the arm is optional and must be that
-// form; a borrow's arm takes none.
+// mutable` one, and one of a unique subject a unique one, written through.  A
+// qualifier written on the arm is optional and must be that form; a borrow's
+// arm takes none.
 
 #include "TestUtils.h"
 #include <gtest/gtest.h>
@@ -26,10 +27,10 @@ void expectErrors(const SemaResult &r,
 
 } // namespace
 
-// A downcast binding keeps its subject's form: on a `shared Base` it is a
-// `shared Node`, copied out freely and read-only; on a `shared mutable` one it
-// is written through.  Writing the form on the arm is optional, and a
-// written `mutable` must be the subject's too.
+// A downcast binding of a `shared` place writes the subject's form: on a
+// `shared Base` it is a `shared Node`, copied out freely and read-only; on a
+// `shared mutable` one it is written through.  A `view` or `inout` arm
+// borrows it instead, and a written form must be the subject's.
 TEST(MatchBinding, ABindingHoldsItsSubjectsForm) {
   auto r = semaCheck(R"(class Base { v: int; }
 class Node extn Base { w: int; }
@@ -37,9 +38,10 @@ fn main() -> int {
   s: shared Base = Node(1, 2);
   m: shared mutable Base = Node(3, 4);
   kept: shared Node? = None;
-  match s { n: Node { kept = n; } _ { } }
+  k = 0;
+  match s { n: view Node { k = k + n.w; } _ { } }
   match s { n: shared Node { kept = n; } _ { } }
-  match m { n: Node { n.w = 5; } _ { } }
+  match m { n: inout Node { n.w = 5; } _ { } }
   match m { n: shared mutable Node { n.w = 6; } _ { } }
   return 0;
 }
@@ -49,20 +51,20 @@ fn main() -> int {
 class Node extn Base { w: int; }
 fn main() -> int {
   s: shared Base = Node(1, 2);
-  match s { n: Node { n.w = 3; } _ { } }
+  match s { n: inout Node { n.w = 3; } _ { } }
   match s { n: atomic Node { } _ { } }
   match s { n: shared mutable Node { } _ { } }
   o: shared mutable Node? = Node(4, 5);
   match o { n: view shared mutable Node { } None { } }
   b: Base = Node(6, 7);
-  match b { n: mutable Node { } _ { } }
+  match b { n: shared Node { } _ { } }
   return 0;
 }
 )");
   expectErrors(
       bad,
-      {":5:23: error: 'n' is immutable (a 'shared Node'; write 'shared "
-       "mutable Node' to change it)",
+      {":5:9: error: 's' is immutable (a 'shared Base'; write 'shared "
+       "mutable Base' to change it); it cannot be bound by 'inout' arm 'n'",
        ":6:13: error: 'n' binds part of a 'shared Base': its type is "
        "'shared Node', not 'atomic Node'",
        ":7:13: error: 'n' binds part of a 'shared Base': its type is "
@@ -70,7 +72,7 @@ fn main() -> int {
        ":9:13: error: 'view' arm 'n' takes no qualifier ('shared mutable'): "
        "a borrow binds the subject whatever its form",
        ":11:13: error: 'n' binds part of a 'Base': its type is 'Node', "
-       "not 'mutable Node'"});
+       "not 'shared Node'"});
 }
 
 // An `inout` arm of a `shared mutable` subject names storage of that form, so
@@ -83,17 +85,17 @@ fn main() -> int {
   o: shared mutable Node? = Node(1);
   match o {
     n: inout Node {
-      let back: mutable Node = mem::replace(n, Node(2));
+      let back: Node = mem::replace(n, Node(2));
     }
     None { }
   }
   return 0;
 }
 )");
-  expectErrors(
-      r, {"error: cannot store a 'shared mutable Node' in variable "
-          "'back', a 'mutable' reference: a 'shared mutable' reference is "
-          "stored only as 'shared mutable'"});
+  expectErrors(r,
+               {"error: cannot store a 'shared mutable Node' in variable "
+                "'back', a unique reference: a 'shared mutable' reference is "
+                "stored only as 'shared mutable'"});
   auto fine = semaCheck(R"(import ::memory as mem;
 class Node { v: int; }
 fn main() -> int {
@@ -166,7 +168,7 @@ fn main() -> int {
   let d: mutex Node = Node(7, 8);
   d.w = 9;
   p: mutex Node? = d;
-  match p { n: Node { n.w = 9; } None { } }
+  match p { n: view Node { n.w = 9; } None { } }
   return 0;
 }
 )");
@@ -177,7 +179,7 @@ fn main() -> int {
        "view { }' (or 'inout')",
        ":7:13: error: 'o' is a 'mutex Base?': reach its contents in 'lock o",
        ":9:3: error: 'd' is a 'mutex Node': reach its contents in 'lock d",
-       ":11:23: error: 'n' is a 'mutex Node': reach its contents in 'lock n"});
+       ":11:28: error: 'n' is a 'mutex Node': reach its contents in 'lock n"});
   auto fine = semaCheck(R"(class Base { v: int; }
 class Node extn Base { w: int; }
 fn main() -> int {
@@ -187,7 +189,7 @@ fn main() -> int {
   }
   o: mutex Base? = c;
   match o {
-    b: Base { lock b as v: view { match v { n: Node { } _ { } } } }
+    b: view Base { lock b as v: view { match v { n: view Node { } _ { } } } }
     None { }
   }
   return 0;
@@ -199,29 +201,29 @@ fn main() -> int {
 // A conditional's branches are each held as its binding is: two forms are
 // refused (a frozen object bound 'shared mutable', a unique place 'shared'),
 // a new object or a 'None' joins.  A binding of storage, a conditional of
-// places or an 'inout' result, is a borrow of it, never a copy; an 'inout'
-// result's storage takes a written 'mutable'.  A 'mutex Str' is compared in a
-// 'lock' block, and a refused arm's binding reports nothing more.
+// places or an 'inout' result, is a borrow of it, never a copy.  A
+// 'mutex Str' is compared in a 'lock' block, and a refused arm's binding
+// reports nothing more.
 TEST(MatchBinding, AConditionalOrAnInoutResultIsBoundAsItsStorage) {
   auto r = semaCheck(R"(class Base { v: int; }
 class Node extn Base { w: int; }
-class H { b: mutable Base; fn slot() -> inout Base { return self.b; } }
+class H { b: Base; fn slot() -> inout Base { return self.b; } }
 fn main() -> int {
   let sm: shared mutable Base = Node(1, 2);
   let fz: atomic Base = Node(3, 4);
-  let u: mutable Base = Node(5, 6);
-  let u2: mutable Base = Node(7, 8);
+  let u: Base = Node(5, 6);
+  let u2: Base = Node(7, 8);
   let s: shared Base = Node(9, 10);
-  h: mutable H = H(Node(11, 12));
+  h: H = H(Node(11, 12));
   c = True;
   owned: Node? = None;
-  match (if c then sm else fz) { n: Node { } _ { } }
-  match (if c then u else s) { n: Node { } _ { } }
-  match (if c then u else u2) { n: Node { owned = move n; } _ { } }
-  match h.slot() { n: Node { owned = move n; } _ { } }
-  match h.slot() { n: mutable Node { } _ { } }
-  match (if c then s else Node(13, 14)) { n: Node { } _ { } }
-  match (if c then sm else None) { n: Node { n.w = 1; } _ { } }
+  match (if c then sm else fz) { n: view Node { } _ { } }
+  match (if c then u else s) { n: view Node { } _ { } }
+  match (if c then u else u2) { n: view Node { owned = move n; } _ { } }
+  match h.slot() { n: view Node { owned = move n; } _ { } }
+  match h.slot() { n: view Node { } _ { } }
+  match (if c then s else Node(13, 14)) { n: view Node { } _ { } }
+  match (if c then sm else None) { n: shared mutable Node { n.w = 1; } _ { } }
   let ls: mutex Str = "a";
   match ls { "a" { } _ { } }
   let lc: mutex Base = Node(15, 16);
@@ -234,10 +236,10 @@ fn main() -> int {
           "two forms, 'shared mutable Base' and 'atomic Base': a binding "
           "holds one",
           ":14:32: error: 'n' binds part of a conditional whose branches have "
-          "two forms, 'shared Base' and 'mutable Base': a binding holds one",
-          ":15:51: error: cannot move 'n': it is a 'view' borrow, and what it "
+          "two forms, 'shared Base' and 'Base': a binding holds one",
+          ":15:56: error: cannot move 'n': it is a 'view' borrow, and what it "
           "names stays with its owner",
-          ":16:38: error: cannot move 'n': it is a 'view' borrow, and what it "
+          ":16:43: error: cannot move 'n': it is a 'view' borrow, and what it "
           "names stays with its owner",
           ":21:3: error: 'ls' is a 'mutex Str': reach its contents in 'lock ls",
           ":23:14: error: 'lc' is a 'mutex Base': reach its contents in 'lock "
@@ -249,12 +251,12 @@ fn main() -> int {
 
 // A conditional reaches each branch's contents, so a `mutex` branch in any
 // place is refused as the cell alone is; a conditional of `inout` results
-// and `mutable` places takes a written `mutable`, and one with a `None` branch
-// does not, its binding being immutable.
+// and unique places binds as its storage, and one with a `None` branch binds
+// the value, written through as a unique reference is.
 TEST(MatchBinding, AConditionalsCellBranchIsReachedInALockBlock) {
   auto r = semaCheck(R"(class Base { v: int; }
 class Node extn Base { w: int; }
-class W { b: mutable Base; }
+class W { b: Base; }
 fn main() -> int {
   let fz: atomic Base = Node(1, 2);
   let lc: mutex Base = Node(3, 4);
@@ -262,7 +264,7 @@ fn main() -> int {
   let lw: mutex W = W(Node(7, 8));
   c = True;
   match (if c then fz else lc) { Node { } _ { } }
-  match (if c then wsm else lw).b { n: Node { } _ { } }
+  match (if c then wsm else lw).b { n: view Node { } _ { } }
   let ls: mutex Str = "a";
   let s: shared Str = "b";
   match (if c then s else ls) { "a" { } _ { } }
@@ -274,32 +276,29 @@ fn main() -> int {
                    ":14:3: error: 'ls' is a 'mutex Str'"});
   auto fine = semaCheck(R"(class Base { v: int; }
 class Node extn Base { w: int; }
-class H { b: mutable Base; fn slot() -> inout Base { return self.b; } }
+class H { b: Base; fn slot() -> inout Base { return self.b; } }
 fn main() -> int {
-  h: mutable H = H(Node(1, 2));
-  h2: mutable H = H(Node(3, 4));
-  u: mutable Base = Node(5, 6);
+  h: H = H(Node(1, 2));
+  h2: H = H(Node(3, 4));
+  u: Base = Node(5, 6);
   c = True;
-  match (if c then h.slot() else u) { n: mutable Node { } _ { } }
-  match (if c then h.slot() else h2.slot()) { n: mutable Node { } _ { } }
+  match (if c then h.slot() else u) { n: view Node { } _ { } }
+  match (if c then h.slot() else h2.slot()) { n: view Node { } _ { } }
   return 0;
 }
 )");
   EXPECT_TRUE(fine.Ok) << fine.Diagnostics;
   auto none = semaCheck(R"(class Base { v: int; }
 class Node extn Base { w: int; }
-fn mk(i: int) -> mutable Base { return Node(i, i); }
+fn mk(i: int) -> Base { return Node(i, i); }
 fn main() -> int {
   c = True;
-  match (if c then mk(1) else None) { n: mutable Node { n.w = 8; } _ { } }
-  match (if c then mk(1) else mk(2)) { n: mutable Node { n.w = 8; } _ { } }
+  match (if c then mk(1) else None) { n: Node { n.w = 8; } _ { } }
+  match (if c then mk(1) else mk(2)) { n: Node { n.w = 8; } _ { } }
   return 0;
 }
 )");
-  expectErrors(none, {":6:39: error: 'n' binds part of a 'Base?': its type is "
-                      "'Node', not 'mutable Node'"});
-  EXPECT_EQ(none.Diagnostics.find(":7:"), std::string::npos)
-      << none.Diagnostics;
+  EXPECT_TRUE(none.Ok) << none.Diagnostics;
 }
 
 // ─── One arm, after `as` ───────────────────────────────────────────────────
@@ -314,7 +313,7 @@ class Base { v: int; }
 class Node extn Base { w: int; }
 enum Step { Done(v: int), Waiting }
 fn main() -> int {
-  s: mutable Str? = "a";
+  s: Str? = "a";
   match s as str: inout Str { str = str + "b"; }
   match s as str: view Str { io::println(str); }
   b: shared Base = Node(1, 2);
@@ -337,7 +336,7 @@ class Base { v: int; }
 class Node extn Base { w: int; }
 class Other { v: int; }
 fn main() -> int {
-  s: Str? = "a";
+  s: shared Str? = "a";
   match s as str: inout Str { }
   b: Base = Node(1, 2);
   match b as o: view Other { }

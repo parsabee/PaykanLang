@@ -66,7 +66,7 @@ fn showNodes(xs: view Node?[]) -> Str {
   while i < xs.len() {
     if i > 0 { out = out + " "; }
     match xs[i] {
-      n: Node {
+      n: view Node {
         out = out + n.toString();
       }
       None { out = out + "None"; }
@@ -115,7 +115,7 @@ fn main() -> int {
       [("a", (1, None)), ("b", (nb, Node(4)))];
   io::println(nested[0].toString() + " " + nested[1].toString());
 
-  let s: mutable = Slot();
+  let s = Slot();
   s.p = (None, 7);
   io::println(s.p);
 

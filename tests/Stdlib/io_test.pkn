@@ -14,8 +14,8 @@ import ::error as err;
 /// The name of the code of @p r's error, `Ok` when it made a value.
 fn codeOf<T>(r: view T ! err::Status) -> Str {
   match r {
-    v: T { return "Ok"; }
-    e: _ { return err::name(e.code); }
+    v: view T { return "Ok"; }
+    e: view _ { return err::name(e.code); }
   }
 }
 
@@ -23,7 +23,7 @@ fn codeOf<T>(r: view T ! err::Status) -> Str {
 fn wrote(r: ! err::Status) -> Str {
   match r {
     void { return "Ok"; }
-    e: _ { return err::name(e.code); }
+    e: view _ { return err::name(e.code); }
   }
 }
 
@@ -43,7 +43,7 @@ fn read(path: Str) {
       a = f.readln();
       io::println(codeOf(a));
       match a {
-        s: Str { io::print(s); }
+        s: view Str { io::print(s); }
         _ { }
       }
       match f.read() {

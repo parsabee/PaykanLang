@@ -113,7 +113,7 @@ class Person {
 
   view fn contact() -> Str {
     match self.email {
-      e: Str { return self.name + " <" + e + ">"; }
+      e: view Str { return self.name + " <" + e + ">"; }
       None   { return self.name + " (no email)"; }
     }
   }
@@ -124,7 +124,7 @@ impl Person {
 }
 
 fn main() -> int {
-  let p: mutable = Person("Ada");
+  let p = Person("Ada");
   io::println(p.contact());
   p.email = "ada@example.org";
   io::println(p.contact());
@@ -162,7 +162,7 @@ fn find(head: shared Node?, wanted: int) -> shared Node? {
   cur = head;
   while cur != None {
     match cur {
-      n: Node {
+      n: shared Node {
         if n.value == wanted { return n; }
         cur = n.next;
       }
@@ -230,7 +230,7 @@ class Task {
   view fn toString() -> Str {
     let text = (if self.done then "[x] " else "[ ] ") + self.title;
     match self.due {
-      d: Str { return text + " (due " + d + ")"; }
+      d: view Str { return text + " (due " + d + ")"; }
       None   { return text; }
     }
   }
@@ -281,7 +281,7 @@ fn setDue(list: inout TaskList, title: view Str, due: Str) {
 }
 
 fn main() -> int {
-  list: mutable = TaskList();
+  list = TaskList();
   list.add("file taxes");
   list.add("buy milk");
   setDue(list, "file taxes", "April 15");
@@ -397,16 +397,17 @@ stores that would need the unwrapped value.
 
 ```pkn
 match maybe {
-  n: Node { io::println(Str<int>(n.v)); }   // present — any Node, whatever its runtime subclass
+  n: view Node { io::println(Str<int>(n.v)); }   // present — any Node, whatever its runtime subclass
   None    { io::println("nothing"); }     // absent
 }
 ```
 
 - The arm naming the wrapped type `T` matches **every** present value and binds it as `T`,
   as a class arm on a class-typed subject matches every object of its class: for an
-  optional, the `T` arm is the "present" pattern. The binding is a copy of the reference,
-  which reads the object; to change it, match a `mutable` variable or field with an `inout` arm,
-  `t: inout Task { … }` ([Borrowing the subject](08-match.md#borrowing-the-subject)).
+  optional, the `T` arm is the "present" pattern. Where the `match` reads a variable or a
+  field, the arm says how it binds, `n: view Node` to read the object and
+  `t: inout Task { … }` to change it
+  ([Borrowing the subject](08-match.md#borrowing-the-subject)).
 - An arm naming a **strict subclass** of `T` matches a present value of that class or of a
   subclass of it, as in type mode, and must come before the `T` arm (an arm after the `T`
   arm is unreachable and rejected, as is one after the arm of a class it derives from):
@@ -558,7 +559,7 @@ fn main() -> int {
   io::println(ps[0] == find(3));
   let t: (int, Str)? = (2, "two");
   match t {
-    v: (int, Str) { io::println(v.1); }
+    v: view (int, Str) { io::println(v.1); }
     None          { io::println("nothing"); }
   }
   let s: Suit? = None;

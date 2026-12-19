@@ -124,13 +124,14 @@ You use a built-in trait every time you print: `io::println` is declared
   [ValueType](#valuetype)).
 - The built-in trait `Copyable` has no methods and is never implemented: a type is
   Copyable by what it holds. A number, `bool`, `char`, a `shared` reference (`shared T` or
-  `shared mutable T`) and an `atomic` or `mutex` handle are, and so are a
+  `shared mutable T`) and an `atomic` or `mutex` handle of an object are, and so are a
   struct, a tuple, a fixed-size array, an optional and an enum of such parts, and a
-  function value (its copies share its closure); a unique reference, a `Str`, a container
-  and a task are not. `T is Copyable`
+  function value (its copies share its closure); a unique reference, a `Str`, a container,
+  an `atomic` cell and a task are not. `T is Copyable`
   bounds a template (see [Copyable](#copyable)).
 - The built-in trait `Cloneable` (`view fn clone() -> Self`) is the explicit copy of a
-  value. Every Copyable type implements it, and so do `Str`, a struct, a tuple, a
+  value. Every Copyable type implements it, and so do `Str`, an `atomic` cell (a new cell
+  holding what it holds now), a struct, a tuple, a
   fixed-size array and an optional of Cloneable parts, and a class that lists it
   (`class Note is Cloneable`) or has an `impl Cloneable for` block, which may leave the
   method to the compiler (see [Cloneable](#cloneable)).
@@ -356,9 +357,9 @@ Spades
   type): a class, a struct, an enum, a builtin type or an unknown name is an error at its
   entry. A trait of another module is refused, as in an `impl ... for` block
   ([Not Supported Yet](#not-supported-yet)).
-- An enum's list is checked on its own, since an enum has no `impl` blocks yet: a built-in
-  trait is a claim, a trait without methods is implemented, and a trait with methods cannot
-  be met ([Enums](07-enums.md#declaration)).
+- An enum's list is checked on its own: a built-in trait is a claim, a trait without methods
+  is implemented, and a trait with methods is met by the methods of the enum's `impl` block
+  ([Enums](07-enums.md#declaration)).
 
 ```pkn
 trait Named { view fn name() -> Str; }
@@ -458,7 +459,7 @@ class Point {
   y: int;
   view fn equals(other: Obj) -> bool {
     match other {
-      p: Point { return p.x == self.x and p.y == self.y; }
+      p: view Point { return p.x == self.x and p.y == self.y; }
       _ { return False; }
     }
   }
@@ -573,11 +574,13 @@ The standard library's `memory::Box<T is ValueType>` holds one in a shared objec
 ([Ownership transfers](16-memory.md#ownership-transfers)). It is structural: a type is
 Copyable by what it holds, and no `impl` block gives it. A number, `bool`, `char`, a
 `shared` reference (`shared T` or `shared mutable T`) and an `atomic` or
-`mutex` handle are Copyable, and so are a struct, a tuple, a fixed-size array and an
+`mutex` handle of an object are Copyable, and so are a struct, a tuple, a fixed-size array
+and an
 optional whose every part is (a struct's `shared` field counts), and an enum whose every
 variant's fields are (`enum Color { Red, Green }` is; `enum Shape { Named(s: Str), Empty }`
 is not, `it holds move-only field 's' ('Str')`), and a function value is, its copies
-sharing its closure. A unique reference, a `Str`, a container and a task are not: they are
+sharing its closure. A unique reference, a `Str`, a container, an `atomic` cell (which is
+the storage it names, so a copy would be a second cell) and a task are not: they are
 move-only, and reach another owner by
 [`move`](19-concurrency.md#move-an-explicit-transfer), or a copy of them is made with
 [`clone()`](#cloneable). `T is Copyable` bounds a type parameter that copies its value:
@@ -665,9 +668,9 @@ is only ever used with `int`: `'T' is not 'Copyable': declare 'T is Copyable' to
 trait Cloneable { view fn clone() -> Self; }
 ```
 
-`clone` is a `view fn`, so it is called through every form of a value: a plain or `mutable`
+`clone` is a `view fn`, so it is called through every form of a value: a unique
 one, a `shared` one, a frozen `atomic` one and a `view`. It returns a new value with
-one owner, which a `mutable` variable takes as it takes a temporary (`m: mutable = n.clone();`).
+one owner, which a variable takes as it takes a temporary (`m = n.clone();`).
 
 - Every Copyable type is Cloneable: its clone is the copy. So a template bounded by
   `T is Cloneable` takes numbers and `shared` references as well as `Str`: a `T` whose
@@ -675,6 +678,9 @@ one owner, which a `mutable` variable takes as it takes a temporary (`m: mutable
   cloned by its class, into a new unique object
   ([Qualifiers in a type](19-concurrency.md#qualifiers-in-a-type)).
 - `Str` is Cloneable: `s.clone()` is a new string with the same text.
+- An `atomic` cell is Cloneable though it is not Copyable: `n.clone()` is a new cell holding
+  what this one holds now -- the one thing a copy of a counter can honestly mean -- so a
+  struct, a tuple or an optional holding a cell is Cloneable too, and clones it.
 - A struct, a tuple, a fixed-size array and an optional are Cloneable when every part is,
   and the clone clones each part (a struct's `shared` or `weak` field is the same object
   in the clone). One that holds a part that is not is `'Pair' is not Cloneable: its field
@@ -715,7 +721,7 @@ fn main() -> int {
   let t = s.clone();                      // a new string: s is still s
   let pair = twoOf((1, "one"));           // a tuple of Cloneable parts
   let owner: shared mutable Tag = Tag("me");
-  let a: mutable = Note("a", Tag("todo"), owner);
+  let a = Note("a", Tag("todo"), owner);
   let b = a.clone();                      // the derived clone
   a.tag.label = "done";                   // b's tag is its own
   owner.label = "us";                     // b's owner is a's
@@ -783,10 +789,10 @@ exactly when that check finds nothing against it. Like `Copyable` it is structur
 `impl` block gives it:
 
 - a number, `bool`, `char` and a `Str`;
-- a unique object (a `T` or a `mutable T`) whose fields, own and inherited, are Sendable;
+- a unique object (a `T`) whose fields, own and inherited, are Sendable;
 - a struct, a tuple, a fixed-size array, an optional and an enum whose parts are;
-- an `atomic` or `mutex` handle, whose contents were checked when it was
-  made;
+- an `atomic` cell, and an `atomic` or `mutex` handle, whose contents were checked when it
+  was made;
 - not a `shared` or `weak` reference, whose object is aliased on its own thread, not a
   function value, whose captures are not known, and not an `Obj`, which may be any class.
 
@@ -888,7 +894,8 @@ A class or a struct implements it by listing it, `class ParseError is Raisable`,
 `message()`; a class's subclasses implement it through the class, as every trait. An error
 set's value (`e: _` binding what several arms leave) implements it too, its `message()` the
 one of the error it holds. No builtin type, tuple, optional, array, function type or result
-does, and an enum cannot yet (an enum has no `impl` blocks).
+does. An enum implements it with `message()` in an `impl` block of its own, as a struct
+does.
 
 A trait's requirement may be fallible: `trait Source { view fn read() -> Str ! A | B; }`. An
 implementation meets it with the trait's signature or with a smaller error set, none
@@ -923,7 +930,7 @@ declares one; it cannot be implemented`. As a bound, `T is Deinitializable` take
 | A larger error set | An implementation's method declares an error its requirement does not: `... an implementation may leave errors out of the trait's set, not add any ('C')` (see [Raisable](#raisable)) |
 | Bad requirement | A requirement names an unknown type, repeats a method's name, has two parameters of one name or one named like a type (`fn m(u8: int)`) or `self`, or is `__init__`, `__deinit__` or `destroy`; or it names `Self` or a type parameter in a form no block can make right (`o: atomic (Q, int)`, `-> Q ! Base | Sub`). Reported once, at the requirement |
 | Requirement the block breaks | A requirement that names `Self` or a type parameter is wrong with the block's type and trait arguments: at the block, `'Node' does not implement trait 'Copyable', which 'Other' requires of 'W'` for `impl Conv<Node> for C` against `view Other<Q>`, with a note at the part of the requirement (`in parameter 'o' of method 'cv' of trait 'Conv<Node>'`) |
-| Missing or mismatched method | The class has no method a requirement names, or its signature differs; for a trait of an `is` list, at its entry: `'B' is 'Named' but has no method 'name': add 'view fn name() -> Str' in an 'impl B' block` (an enum's: `... an enum has no methods yet (an 'impl' block is a class's or a struct's)`) |
+| Missing or mismatched method | The class has no method a requirement names, or its signature differs; for a trait of an `is` list, at its entry: `'B' is 'Named' but has no method 'name': add 'view fn name() -> Str' in an 'impl B' block` (an enum's: `'Color' is 'Named' but has no method 'name': add it in an 'impl Color' block`) |
 | A generic method for a requirement | The type's only method of a requirement's name has type parameters of its own: `method 'map' of 'Box<int>' is generic and cannot meet the requirement 'map' of trait 'Mapper'` |
 | Extra method | An `impl ... for` block has a method, or a `static fn`, its trait does not require |
 | Implemented twice | An `impl ... for` block of a trait the class, or a superclass (also one of another module), already implements (every class implements `Showable`); in an `is` list such a trait is a claim, and an entry an `impl ... for` block also declares is declared once |
@@ -1029,7 +1036,7 @@ module](15-modules.md#private-to-the-module), as any other declaration is: `lib:
 
 ## Not Supported Yet
 
-`impl ... for` a built-in type, an enum, or a class of another module
+`impl ... for` a built-in type or a class, struct or enum of another module
 ([#526](https://github.com/parsabee/PaykanLang/issues/526)), default methods, `static fn`
 requirements, requirements with type parameters of their own, and a conditional `impl`
 block bounded by anything but a built-in trait

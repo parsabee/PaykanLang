@@ -19,7 +19,7 @@ import ::memory;
 fn code(r: ! err::Status) -> Str {
   match r {
     void { return "Ok"; }
-    e: _ { return err::name(e.code); }
+    e: view _ { return err::name(e.code); }
   }
 }
 
@@ -107,7 +107,7 @@ enum Shape { Named(s: Str), Empty }
 fn code(r: ! err::Status) -> Str {
   match r {
     void { return "Ok"; }
-    e: _ { return err::name(e.code); }
+    e: view _ { return err::name(e.code); }
   }
 }
 
@@ -286,7 +286,7 @@ trait 'ValueType', which 'memory::Box' requires of 'T'`): it is shared by refere
 `inout` parameter, assign to one of its fields (`pt.get().x = 5` for a struct), or assign
 through an `inout` local, which borrows the box until its last use. The call itself is not
 a place to assign to (`b.get() = 5` is `left-hand side of '=' must be an identifier, field
-access, or subscript`). `get` is not a `view fn`, so it needs a `mutable` box: a plain one is
+access, or subscript`). `get` is not a `view fn`, so a `shared` box does not have it: a `shared` one is
 not read through it (`'b' is immutable (a 'Box<int>'; write 'mutable Box<int>' to change it);
 'get' is not a 'view fn'` for `let b = mem::Box(0); b.get()`), nor is a `view` of one or a
 frozen `atomic` one. `value()` is a `view fn`, and reads any box: a `view T`, which
@@ -308,7 +308,7 @@ fn main() -> int {
   bump(hits.get());
   n: inout int = hits.get();
   n = n * 10;
-  let pair: mutable = memory::Box((1, "one"));
+  let pair = memory::Box((1, "one"));
   p: inout (int, Str) = pair.get();
   p = (2, "two");
   io::println(Str(alias.value()) + " " + pair.get().1);
@@ -356,15 +356,15 @@ class Shelf {
 }
 
 fn main() -> int {
-  let s: mutable = Shelf(Node("a"), Node("b"));
+  let s = Shelf(Node("a"), Node("b"));
   let old = mem::replace(s.top, Node("c"));   // s.top's node; s.top now holds c
   let spare = mem::take(s.spare);             // s.spare's node; s.spare is None
-  x: mutable = "x";
-  y: mutable = "y";
+  x = "x";
+  y = "y";
   mem::swap(x, y);
   io::println(old.name + " " + s.top.name + " " + Str(s.spare == None) + " " + x + y);
   match spare {
-    n: Node { io::println(n.name); }
+    n: view Node { io::println(n.name); }
     None { }
   }
   return 0;
@@ -379,7 +379,7 @@ b
 ```
 
 Their places are `inout` parameters, so each is a place an `inout` argument can be: a
-variable that is not `let` (`mutable` when it holds an object or a string), or a field of a
+variable that is not `let`, or a field of a
 `mutable` object (`'s' is immutable (a 'Shelf'; write 'mutable Shelf' to change it); it cannot be
 passed to 'inout' parameter 'slot'`), or an element of a fixed-size array that is one
 (`mem::take(xs[i])`), and two arguments of one call share no storage: `mem::swap(xs[0],

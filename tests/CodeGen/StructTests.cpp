@@ -85,7 +85,7 @@ TEST(Struct, EveryFieldTypeAndCopiesShareReferences) {
       o = Outer(r.clone(), 5);
       o.r.name = "o";
       io::println(o.r.name + " " + r.name + " " + Str(o.r.node == r.node));
-      h: mutable = Holder(mk(4), [mk(5), mk(6)]);
+      h = Holder(mk(4), [mk(5), mk(6)]);
       h.r.name = "h";
       h.rs[1].name = "h6";
       io::println(h.r.name + " " + h.rs[0].name + " " + h.rs[1].name);
@@ -177,7 +177,7 @@ TEST(Struct, MethodsChangeTheReceiverInPlace) {
       c = Counter::named("a");
       c.tick();
       c.tickTwice();
-      b: mutable = Box(c.clone());    // a copy in the field
+      b = Box(c.clone());    // a copy in the field
       b.c.tick();
       cs: Counter[2] = [c.clone(), c.clone()];
       cs[1].tick();
@@ -227,12 +227,12 @@ TEST(Struct, ImplBlocksTraitsAndGenerics) {
     fn main() -> int {
       p = Point(1, 2);
       p.shift(1);
-      h: mutable = Holder(p);
+      h = Holder(p);
       h.p.y = 3;
       io::println(show(p) + " " + greet(p) + " " + Str(hashOf(p)) + " " + Str(p.hash() == Point(2, 3).hash()));
       pair = twice(p);
       m = Point::origin().moved(2);
-      b: mutable = Box(Point(1, 2));
+      b = Box(Point(1, 2));
       b.set(Point(3, 4));
       q: Point = b.get();
       io::println(show(q) + " " + show(b.get()) + " " + Str(pick(True, Point(1, 1), Point(2, 2)).sum()));
@@ -339,7 +339,7 @@ TEST(Struct, GenericStructsInstantiateLikeClasses) {
       b = Box(Pair(3, 4));
       b.set(Pair(5, 6));
       io::println(Str(sumInts(b.get())) + " " + Str(b.hash()) + " " + show(mkBox("s")));
-      h: mutable = Holder(9);
+      h = Holder(9);
       h.p.a = 10;
       bs: Box<int>[2] = [Box(1), Box(2)];
       bs[1].v = 7;
@@ -506,7 +506,7 @@ fn main() -> int {
     io::println("parts");
   }
   {
-    h: mutable = Holder(make(9), make(10));
+    h = Holder(make(9), make(10));
     h.o = None;
     io::println("none");
     h.g = make(11);
@@ -564,7 +564,7 @@ fn main() -> int {
   io::println("picked " + Str(p.id));
   let f = first((make(31), make(32)));
   io::println("first " + Str(f.id));
-  h: mutable = Holder(make(4), make(5));
+  h = Holder(make(4), make(5));
   let old = mem::replace(h.g, make(6));
   let t = mem::take(h.o);
   io::println("taken " + Str(old.id) + " " + Str(h.o == None));
@@ -632,7 +632,7 @@ class Holder { o: Guard?; }
 enum Slot { Empty, Full(g: Guard, n: int) }
 fn bump(g: inout Guard) { g.id = g.id + 100; }
 fn main() -> int {
-  h: mutable = Holder(Guard(1));
+  h = Holder(Guard(1));
   match h.o {
     g: inout Guard { g.id = g.id + 1; bump(g); }
     None { }
@@ -643,7 +643,7 @@ fn main() -> int {
     None { }
   }
   match h.o {
-    g: Guard { io::println("see " + Str(g.id)); }
+    g: view Guard { io::println("see " + Str(g.id)); }
     None { }
   }
   s = Slot::Full(Guard(3), 1);
@@ -652,7 +652,7 @@ fn main() -> int {
     Empty { }
   }
   match s {
-    f: Full { io::println("full " + Str(f.g.id) + " " + Str(f.n)); }
+    f: view Full { io::println("full " + Str(f.g.id) + " " + Str(f.n)); }
     Empty { }
   }
   s = Slot::Empty;
@@ -679,7 +679,7 @@ impl Guard {
   fn __deinit__() {
     io::println("release " + Str(self.id));
     match self.b {
-      b: Board { b.top = "replaced by " + Str(self.id); }
+      b: shared mutable Board { b.top = "replaced by " + Str(self.id); }
       None { }
     }
   }
@@ -737,7 +737,7 @@ fn main() -> int {
   x = mkh(2).g;                       io::println("assigned " + Str(x.id));
   xs = [G(3), G(4)];
   xs[0] = mkh(5).g;                   io::println("element " + Str(xs[0].id));
-  let c: mutable = C(G(6));
+  let c = C(G(6));
   c.f = mkh(7).g;                     io::println("field " + Str(c.f.id));
   let o: G? = mkh(8).g;               io::println("optional " + Str(o == None));
   let s = Slot::Full(mkh(9).g, 1);    io::println("variant");
@@ -747,7 +747,7 @@ fn main() -> int {
   let a = (await task(15)).g;         io::println("awaited " + Str(a.id));
   let q = C(G(17)).f;                 io::println("object " + Str(q.id));
   match mko(16).o {
-    g: G { io::println("arm " + Str(g.id)); }
+    g: view G { io::println("arm " + Str(g.id)); }
     None { }
   }
   io::println("end");
@@ -849,15 +849,15 @@ fn mks(s: Str) -> shared mutable Session { return Session(Lock(move s)); }
 fn part(h: view H) -> view Lock? { return h.o; }
 fn main() -> int {
   let s = Session(Lock("a"));
-  match s.me().held { l: Lock { io::println("looking at " + l.name); } None { } }
+  match s.me().held { l: view Lock { io::println("looking at " + l.name); } None { } }
   io::println("still held: " + Str(s.held != None));
   let c = True;
   match (if c then mkh("b").o else mkh("c").o) {
-    l: Lock { io::println("holding " + l.name); }
+    l: view Lock { io::println("holding " + l.name); }
     None { }
   }
-  match mks("d").held { l: Lock { io::println("holding " + l.name); } None { } }
-  match part(mkh("e")) { l: Lock { io::println("holding " + l.name); } None { } }
+  match mks("d").held { l: view Lock { io::println("holding " + l.name); } None { } }
+  match part(mkh("e")) { l: view Lock { io::println("holding " + l.name); } None { } }
   io::println("end");
   return 0;
 }
@@ -913,7 +913,7 @@ fn text(path: view Str) -> Str {
 fn must(r: ! err::Status) {
   match r {
     void { }
-    e: _ { io::println(e.message()); }
+    e: view _ { io::println(e.message()); }
   }
 }
 )pkn";
@@ -966,7 +966,7 @@ fn main() -> int {
 
   match io::open(a, io::Mode::Write) {
     w: io::File {
-      let log: mutable = Log(move w, 0);
+      let log = Log(move w, 0);
       log.add("one,");
       log.add("two");
       io::println("lines " + Str(log.lines) + ": " + text(a));

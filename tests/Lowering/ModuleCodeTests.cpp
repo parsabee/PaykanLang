@@ -649,7 +649,7 @@ fn @scale(%p.1: box, %by.2: i64, %xs.3: ptr, %n.4: i64, %acc.5: ptr) -> box {
   // its optional, and one behind the qualifier a template's member writes.
   for (const char *cell : {"atomic int", "atomic f32", "atomic bool",
                            "atomic int[3]", "atomic char?", "atomic int[3]?",
-                           "mutable atomic int", "shared atomic int[2]"})
+                           "shared atomic int", "shared atomic int[2]"})
     EXPECT_EQ(param(cell), scale + "(box, box, ptr, i64, ptr) -> box by its "
                                    "types in IFACE")
         << cell;
@@ -665,9 +665,9 @@ fn @scale(%p.1: box, %by.2: i64, %xs.3: ptr, %n.4: i64, %acc.5: ptr) -> box {
             "");
   // Behind every qualifier a template writes before its type argument too
   // (`atomic T`; `Slot<shared T>`, whose argument's own has an `@`).
-  for (const char *cell : {"atomic atomic int[2]", "@shared atomic int[2]",
-                           "@mutable atomic int[2]", "@atomic atomic u8[2]?",
-                           "mutex atomic bool[3]"})
+  for (const char *cell :
+       {"atomic atomic int[2]", "@shared atomic int[2]", "@mutex atomic int[2]",
+        "@atomic atomic u8[2]?", "mutex atomic bool[3]"})
     EXPECT_EQ(param(cell), scale + "(box, box, ptr, i64, ptr) -> box by its "
                                    "types in IFACE")
         << cell;

@@ -13,7 +13,7 @@ import ::memory as mem;
 fn checked(r: ! err::Status) -> Str {
   match r {
     void { return "succeeded"; }
-    e: _ { return e.toString(); }
+    e: view _ { return e.toString(); }
   }
 }
 

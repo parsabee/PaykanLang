@@ -33,9 +33,9 @@ fn probe(a: shared A) {
 
 fn main() -> int {
   let o: shared Obj = A();
-  let h: mutable = Holder(A());
+  let h = Holder(A());
   match o {
-    b: A {
+    b: shared A {
       probe(b);      // consumed argument: retains the subject's box
       let c = b;     // new owner: shares the same box
       h.a = b;       // field slot: releases old box, retains subject's

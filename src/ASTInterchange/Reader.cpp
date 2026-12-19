@@ -1155,7 +1155,12 @@ private:
       SourceLocation ploc = pf.location();
       if (!ploc.isValid())
         ploc = loc;
-      const std::string *pname = pf.name("the parameter's name");
+      // `""` is `_`, a parameter that names nothing, as a `for` variable's
+      // and a destructuring target's are.
+      const std::string *pname =
+          pf.optionalName("the parameter's name (\"\" for _)");
+      if (pname && pname->empty())
+        pname = &intern("_");
       Type *pty = pname ? type(pf, "the parameter's type") : nullptr;
       ParamMode mode = ParamMode::Value;
       if (!pty || !paramMode(pf, mode) || !pf.done())
@@ -1483,9 +1488,7 @@ private:
       if (!spelling)
         return nullptr;
       Qualifier qual;
-      if (*spelling == "mutable")
-        qual = {QualForm::Unique, true};
-      else if (*spelling == "shared")
+      if (*spelling == "shared")
         qual = {QualForm::Shared, false};
       else if (*spelling == "shared mutable")
         qual = {QualForm::Shared, true};
@@ -1495,8 +1498,7 @@ private:
         qual = {QualForm::Mutex, true};
       else
         return fail(e, "unknown qualifier \"" + *spelling +
-                           "\" (mutable, shared, shared mutable, atomic, "
-                           "mutex)"),
+                           "\" (shared, shared mutable, atomic, mutex)"),
                nullptr;
       // No level of its own, as the parser counts none (docs/grammar.md
       // section 9): the type it qualifies is never another qualified one.
@@ -1931,10 +1933,17 @@ private:
       if (body)
         arm = Ctx.make<MatchArm>(loc, *binding, pattern, body);
     } else if (e.Text == "wildcard-arm") {
+      ParamMode mode = ParamMode::Value;
+      if (!paramMode(f, mode))
+        return nullptr;
+      if (mode != ParamMode::Value && binding->empty())
+        return fail(e, "an arm without a binding has no mode"), nullptr;
       CompoundStmt *body = block(f, "the arm's body");
-      if (body)
+      if (body) {
         arm = Ctx.make<MatchArm>(loc, *binding, static_cast<Type *>(nullptr),
                                  body);
+        arm->setMode(mode);
+      }
     } else {
       return fail(e, "(" + e.Text +
                          " ...) is not a match arm (type-arm, value-arm, "

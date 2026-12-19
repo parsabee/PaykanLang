@@ -770,7 +770,7 @@ TEST(Interchange, ErrorResultsRoundTrip) {
     std::ofstream(path)
         << "class NotFound;\n"
            "fn f(a: int? ! A, b: (int ! A)?, c: (int ! A) ! B, "
-           "d: (int) -> int ! A, e: ((int) -> int) ! A, g: mutable C ! A, "
+           "d: (int) -> int ! A, e: ((int) -> int) ! A, g: shared C ! A, "
            "h: (int ! A, Str)) -> ! NotFound | io::Denied | Wrap<int> {\n"
            "  x = try a.m() + 1;\n"
            "  y = try await t;\n"
@@ -788,7 +788,7 @@ TEST(Interchange, ErrorResultsRoundTrip) {
        {"(fallible-type", "(raise", "(try", "(wildcard-arm @8:26-8:43 \"e\""})
     EXPECT_NE(text.find(tag), std::string::npos) << tag << "\n" << text;
   // `! E`'s success is `void`; a nested result's is a result.
-  EXPECT_NE(text.find("(fallible-type @2:136-2:171\n"
+  EXPECT_NE(text.find("(fallible-type @2:135-2:170\n"
                       "        (named-type \"void\")"),
             std::string::npos)
       << text;
@@ -835,10 +835,10 @@ TEST(Interchange, ErrorResultChecks) {
            Case{"(fallible-type (qualified-type \"shared\") (named-type "
                 "\"A\"))",
                 "a result's success type is a type, not a qualifier alone"},
-           Case{"(qualified-type \"mutable\" (fallible-type (named-type "
+           Case{"(qualified-type \"mutex\" (fallible-type (named-type "
                 "\"C\") (named-type \"A\")))",
                 "a qualifier covers a result's success type, not the result: "
-                "\"mutable\" qualifies a fallible type"},
+                "\"mutex\" qualifies a fallible type"},
            Case{"(atomic-type (fallible-type (named-type \"int\") "
                 "(named-type \"A\")))",
                 "'atomic' covers a result's success type, not the result"},
@@ -1428,6 +1428,47 @@ TEST(ASTInterchange, OnlyATypeArmAndAWildcardArmHaveABinding) {
       << error;
 }
 
+TEST(ASTInterchange, AWildcardArmsBindingTakesAMode) {
+  const std::string pre = "(paykan-ast 1 (unit (fn \"f\" (type-params) "
+                          "(params) _ (block (match (ident \"x\") ";
+  for (const char *mode : {"view", "inout"}) {
+    ast::ASTContext ctx;
+    std::string error;
+    auto *tu =
+        read(pre + "(wildcard-arm \"w\" (qual " + mode + ") (block)))))))", ctx,
+             error);
+    ASSERT_NE(tu, nullptr) << error;
+    auto *m = ast::cast<ast::MatchStmt>(
+        tu->getFuncDecls()[0]->getBody()->getStatements()[0]);
+    EXPECT_TRUE(m->getArms()[0]->isWildcard());
+    EXPECT_EQ(ast::paramModeName(m->getArms()[0]->getMode()),
+              std::string(mode));
+    // And back out again.
+    const std::string text = write(*tu);
+    EXPECT_NE(text.find("(wildcard-arm \"w\"\n            (qual " +
+                        std::string(mode) + ")"),
+              std::string::npos)
+        << text;
+  }
+  {
+    // `_ { }` binds nothing, so it says nothing about how.
+    ast::ASTContext ctx;
+    std::string error;
+    EXPECT_EQ(
+        read(pre + "(wildcard-arm \"\" (qual view) (block)))))))", ctx, error),
+        nullptr);
+    EXPECT_EQ(error, "1:80: an arm without a binding has no mode");
+  }
+  {
+    ast::ASTContext ctx;
+    std::string error;
+    EXPECT_EQ(read(pre + "(wildcard-arm \"w\" (qual shared) (block)))))))", ctx,
+                   error),
+              nullptr);
+    EXPECT_EQ(error, "1:98: expected (qual view) or (qual inout)");
+  }
+}
+
 // A NAME is what the grammar writes where it stands (docs/grammar.md
 // sections 1 and 5): an identifier, not a keyword; a qualified name only
 // for a callee, a type, an enum, a superclass, an `impl`'s type and an
@@ -1737,7 +1778,7 @@ TEST(ASTInterchange, ErrorArms) {
               ("paykan_interchange_arm_" + std::to_string(::getpid()) + ".pkn");
   std::ofstream(path) << "fn f(r: A ! A | B) {\n"
                          "  match r {\n"
-                         "    a: A { }\n"
+                         "    a: view A { }\n"
                          "    ! e: inout A { }\n"
                          "    ! B { }\n"
                          "  }\n"
@@ -1765,7 +1806,7 @@ TEST(ASTInterchange, ErrorArms) {
   EXPECT_EQ(d, dump(driver.getRoot()));
   EXPECT_NE(d.find("MatchArm error binding='e' inout\n"), std::string::npos)
       << d;
-  EXPECT_NE(d.find("MatchArm binding='a'\n"), std::string::npos) << d;
+  EXPECT_NE(d.find("MatchArm binding='a' view\n"), std::string::npos) << d;
   EXPECT_EQ(write(*back), text);
 
   const std::string pre = "(paykan-ast 1 (unit (fn \"f\" (type-params) "
@@ -2057,6 +2098,38 @@ TEST(Interchange, TraitsRoundTrip) {
   ASSERT_NE(back, nullptr) << error;
   ASSERT_EQ(back->getTraitDecls().size(), 1u);
   EXPECT_EQ(back->getTraitDecls()[0]->getMethods()[0]->getBody(), nullptr);
+  EXPECT_EQ(dump(back), dump(driver.getRoot()));
+  EXPECT_EQ(write(*back), text);
+}
+
+// A parameter named `_` is written and read under that name, with its mode,
+// however many a signature has.
+TEST(Interchange, UnnamedParametersRoundTrip) {
+  parser::ParserDriver driver("recursive-descent");
+  auto path =
+      std::filesystem::temp_directory_path() /
+      ("paykan_interchange_unnamed_" + std::to_string(::getpid()) + ".pkn");
+  {
+    std::ofstream(path) << "fn f(_: int, _: view Str, b: int) -> int { return "
+                           "b; }\n"
+                           "fn main() -> int { g = fn(_: int) => 1; return 0; "
+                           "}\n";
+  }
+  ASSERT_EQ(driver.parseFile(path.string()), 0);
+  std::filesystem::remove(path);
+  std::string text = write(*driver.getRoot());
+  // `_` is no NAME: it is written `""`, as a `for` variable's is.
+  EXPECT_NE(text.find("(param @1:6-1:12 \"\"\n"), std::string::npos) << text;
+  EXPECT_EQ(text.find("\"_\""), std::string::npos) << text;
+  ast::ASTContext ctx;
+  std::string error;
+  ast::TranslationUnit *back = read(text, ctx, error);
+  ASSERT_NE(back, nullptr) << error << "\n" << text;
+  const auto &params = back->getFuncDecls()[0]->getParams();
+  ASSERT_EQ(params.size(), 3u);
+  EXPECT_EQ(params[0].getName(), "_");
+  EXPECT_EQ(params[1].getName(), "_");
+  EXPECT_EQ(params[1].Mode, ast::ParamMode::View);
   EXPECT_EQ(dump(back), dump(driver.getRoot()));
   EXPECT_EQ(write(*back), text);
 }

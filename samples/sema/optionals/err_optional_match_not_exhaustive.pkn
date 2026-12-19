@@ -10,7 +10,7 @@ impl Node {
 
 fn value(n: Node?) -> int {
   match n {
-    x: Node { return x.v; }
+    x: view Node { return x.v; }
   }
 }   // error: non-void function 'value' does not always return a value
 

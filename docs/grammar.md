@@ -242,7 +242,7 @@ funcDecl    ::= "async"? "shared"? "view"? "fn" IDENT typeParams? "(" paramList?
 nativeFuncDecl ::= "native" "fn" IDENT typeParams? "(" paramList? ")"
                    ( "->" ( "view" | "inout" )? typeAnnotation )? "=" stringLiteral ";"   -- the C symbol
 paramList   ::= param ( "," param )*
-param       ::= IDENT ":" ( "view" | "inout" )? typeAnnotation
+param       ::= ( IDENT | "_" ) ":" ( "view" | "inout" )? typeAnnotation
               | IDENT                                   -- a free function's only
 
 varDecl     ::= IDENT ":" typeAnnotation
@@ -419,10 +419,10 @@ error; before the name, the error shows the parameter rewritten.
 The AST records the mode on the parameter (`Param::Mode`); whether it is
 allowed there (the parameter's type, an override) is Sema's job.  A mode
 is followed by a `typeAnnotation` (§5), a qualified one included: `n: view
-mutable N`, `-> view shared N` and `x: inout shared mutable N = e;` parse, and Sema
-rejects the qualifier on every borrow (`parameter 'n' is 'view mutable': a
+atomic N`, `-> view shared N` and `x: inout shared mutable N = e;` parse, and Sema
+rejects the qualifier on every borrow (`parameter 'n' is 'view atomic': a
 borrow carries no qualifier; a 'view' takes every form of the object
-(read-only through it) and an 'inout' a 'mutable' or 'shared mutable' one; write it without 'mutable'`; `the result of 'f' is 'view shared':
+(read-only through it) and an 'inout' a unique or a 'shared mutable' one; write it without 'atomic'`; `the result of 'f' is 'view shared':
 ...`, `local 'x' is 'inout shared mutable': ...`).
 
 ## 5. Types
@@ -433,7 +433,7 @@ typeAnnotation  ::= plainAnnotation ( "!" errorSet )?
 plainAnnotation ::= qualifier plainType
                   | qualifier                    -- alone: the type is inferred (§6)
                   | plainType
-qualifier       ::= "mutable" | "shared" "mutable"? | "atomic" "mutable"? | "mutex"
+qualifier       ::= "shared" "mutable"? | "atomic" | "mutex"
 plainType       ::= primaryType ( "[" "]" | "[" ( INT | "_" ) "]" | "?" )*
 primaryType     ::= IDENT
                   | modulePath "::" IDENT
@@ -477,7 +477,7 @@ as are the types a qualifier covers.
 - A result whose value is a result is written with parentheses: `(int ! A)
   ! B`, never flattened into `int ! A | B`.  Without them the second `!` is
   a syntax error.
-- A qualifier covers the plain annotation, inside the `!`: `mutable C ! E`
+- A qualifier covers the plain annotation, inside the `!`: `shared C ! E`
   is a `FallibleType` over a `QualifiedType`.  The set describes the
   function's exit, not the value's storage.  `atomic int ! E` is a result
   whose value is the cell, and `-> view T ! E` parses (the mode is read
@@ -559,12 +559,12 @@ The syntax errors of a result, each at the offending token:
 - A qualifier ([design/concurrency.md](design/concurrency.md), the
   concurrency prototype) says how the place of that type holds its object,
   and whether it writes it.  The bare type is the cheapest form, one owner
-  that never writes the object, and each word buys one thing: `mutable T` (one
-  owner, who writes it), `shared T` and `shared mutable T` (aliases on one
+  that writes through it, and each word buys one thing: `shared T` and
+  `shared mutable T` (aliases on one
   thread, writing or not), `atomic T` (a cell holding a number,
   or an object every thread holds, whose ordinary fields are read and whose
   `atomic` fields are its cells) and `mutex T` (a cell written in `lock` blocks, §6, mutable
-  already).  It is a `QualifiedType` node (the `Qualifier`, its form and its `mutable`, and
+  already).  It is a `QualifiedType` node (the `Qualifier`, its form and whether it writes, and
   the inner type) around the whole annotation, suffixes included: `shared
   N?` and `atomic Str?` are a `QualifiedType` over an
   `OptionalType`, and `shared N[3]` one over a `FixedArrayType`.  `shared`
@@ -575,21 +575,22 @@ The syntax errors of a result, each at the offending token:
   an array of references under `atomic` included (`'atomic'
   qualifies a reference; 'N[3]' is a value: hold it in a class to share what it holds`, `'shared' qualifies a
   reference; 'int[2]' is a value`, `'shared mutable' qualifies a reference;
-  'int' is a value`, `'mutable' applies to objects; 'int' is a value: its
-  storage is rewritten by assignment, which 'let' fixes`).  A reference is
-  immutable unless written `mutable`.  The writes come after the form: `mutable shared N` is `'mutable shared' is spelled
-  'shared mutable': the form first, then the writes`.  A mutex is written
+  'int' is a value`).  `mutable` is what `shared` takes to buy the writes,
+  never a form of its own: `mutable N` alone is `'mutable' is what 'shared'
+  takes to buy the writes ('shared mutable T'): a reference with one owner is
+  written through it`.  The writes come after the form: `mutable shared N` is
+  `'mutable shared' is spelled 'shared mutable': the form first, then the
+  writes`.  A mutex is written
   under its lock, so it takes no `mutable`: `mutex mutable N` is `'mutex
   mutable' is spelled 'mutex': a mutex is mutable already`, and `mutable mutex
   N` the same with `'mutable mutex'`.  An `atomic` writes its own cells, over
-  an object or a cell alike, so it takes none either, on neither side.  A type
+  an object or a cell alike, so it takes none either.  A type
   takes one qualifier: a second one
   after it is a syntax error at the second (`a type takes one qualifier:
   'shared mutable shared' is two`, `... 'shared atomic' is two`, `... 'mutex
   atomic' is two` for `mutex atomic C`, `... 'atomic shared' is two`, `...
-  'atomic atomic' is two`, `... 'mutable mutable' is two`, `... 'atomic
-  mutable' is two` for `atomic mutable N` and `atomic mutable int`, `...
-  'mutable atomic' is two`).  A qualifier
+  'atomic atomic' is two`, `... 'atomic
+  mutable' is two` for `atomic mutable N` and `atomic mutable int`).  A qualifier
   parses wherever a type does, a parameter's, a field's, a result's, a
   type argument, a tuple's element, a function type's parameter and result
   and a `match` binding's included; which places take which is Sema's (a
@@ -608,13 +609,13 @@ The syntax errors of a result, each at the offending token:
   Any other value takes no `atomic` (`'atomic' qualifies a reference; 'int?'
   is a value`, `'atomic' qualifies a reference; 'P' is a value: box it
   ('mem::Box<P>') to share what it holds`).
-- A qualifier alone (`x: shared = e;`, `let c: mutable = e;`, §6) is a
+- A qualifier alone (`x: shared = e;`, `let c: atomic = e;`, §6) is a
   `QualifiedType` with no inner type: the type is the initializer's, which
   Sema infers.  The recursive-descent frontend reads the bare qualifier
   wherever `=`, `;`, `,` or `)` directly follows it, so a parameter `x:
   shared`, a field `f: shared;`, a destructuring target and a `weak` or
   borrow declaration's type parse too, and Sema allows it in a variable
-  declaration only (`'mutable' needs a type here ('mutable T'); only a variable
+  declaration only (`'shared' needs a type here ('shared T'); only a variable
   declaration infers it`).  Where anything else follows, the qualifier
   needs a type (`fn f() -> shared {`: `unexpected '{'; expected a type`).
   `atomic` alone infers like the rest (`x: atomic = 0;` is a cell, `let c:
@@ -774,7 +775,7 @@ stringLiteral ::= STRING+                  -- adjacent pieces, joined (§1)
   not written, is its initializer's.  It needs an initializer, is never
   `let` (`let x: view = e;`) and is not a destructuring target.  With the
   mode before the name (`view x = e;`) the syntax error shows the fix.
-- `x: shared = e;` and `let c: mutable = e;` declare a local with a
+- `x: shared = e;` and `let c: atomic = e;` declare a local with a
   qualifier and no type (a `QualifiedType` with no inner type, §5): the
   type is the initializer's, which Sema infers, as for a borrow.  Every
   qualifier has the form (`y: shared mutable = e;`, `z: atomic = e;`,
@@ -836,9 +837,9 @@ stringLiteral ::= STRING+                  -- adjacent pieces, joined (§1)
   (`MatchArm::getMode`); with
   the mode before the name (`view n: T`) the syntax error shows the fix.
   `e: _` is the wildcard arm with a binding: it binds what the arms above
-  leave ([Errors](language/20-errors.md)).  It takes no
-  mode (`e: view _` is `a '_' binding takes no mode: write 'e: _'`, at the
-  mode), and an arm without a binding names its type alone (`_: NotFound`
+  leave ([Errors](language/20-errors.md)).  It takes a mode as a named
+  type's arm does (`e: view _`, `e: inout _`),
+  and an arm without a binding names its type alone (`_: NotFound`
   is `an arm without a binding names its type alone: write the arm as
   'NotFound'`, at the `_`).  The success arm of a `! E` is `void { }`, a
   type arm; a binding on it (`v: void`) is Sema's error.
@@ -1240,8 +1241,9 @@ specification does not. Every frontend must reject them (the
   `>>>` (`a >>> b`), and a chain of shifts (`a << b << c`).
 - A run of qualifiers on one type (§5): `shared mutable
   shared N`, `shared atomic int`, `mutex atomic C`, `atomic shared N`,
-  `atomic atomic int`, `mutable mutable N`;
-  `mutable` before the form, `mutable shared N` and `mutable atomic N`;
+  `atomic atomic int`, `atomic mutable N`;
+  `mutable` alone, `mutable N`, and before a form, `mutable shared N` and
+  `mutable atomic N`;
   `mutable` on a mutex, `mutex mutable N` and `mutable mutex N`; and
   `const` anywhere in a type: `const N`, `shared const N`, `atomic const N`.
 - Error sets in the forms of other languages, and the forms an `!` and a

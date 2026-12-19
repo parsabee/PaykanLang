@@ -324,18 +324,12 @@ ast::Type *Sema::resolveFallibleAnnotation(ast::FallibleType *ft,
       return nullptr;
     }
     if (ast::isa<ast::FixedArrayType>(success)) {
-      error(at, "a result's value cannot be a fixed-size array yet ('" +
+      error(at, "a result's value cannot be a fixed-size array ('" +
                     typeName(ft) + "')");
       return nullptr;
     }
-    // A cell in it would be shared by every copy of the result, as in a
-    // struct's field (cells are kept in classes for now).
-    if (ast::isa<ast::AtomicType>(success)) {
-      error(at, "a result's value cannot be an 'atomic' cell yet ('" +
-                    typeName(Ctx.getFallibleType(success, members)) +
-                    "'): hold the cell in a class");
-      return nullptr;
-    }
+    // (A cell is allowed: it is move-only, so the result holding it is too,
+    // and no copy of the result shares it.)
   }
   if (!checkUnrelatedMembers(members, setText, success, at))
     return nullptr;
@@ -352,7 +346,8 @@ bool Sema::isRaisable(ast::Type *ty) {
     return false;
   if (ast::isa<ast::ErrorSetType>(ty))
     return true;
-  if (!ast::isa<ast::ClassType>(ty) && !ast::isa<ast::StructType>(ty))
+  if (!ast::isa<ast::ClassType>(ty) && !ast::isa<ast::StructType>(ty) &&
+      !ast::isa<ast::EnumType>(ty))
     return false;
   if (hasBuiltinTraitImpl(ty, names::kTraitRaisable))
     return true;
@@ -479,7 +474,7 @@ Sema::ErrorExit Sema::errorExit() {
   if (method) {
     const std::string owner =
         CurrentClassCtx->ClassType ? CurrentClassCtx->ClassType->getName()
-        : CurrentClassCtx->Struct  ? CurrentClassCtx->Struct->getName()
+        : CurrentClassCtx->value() ? typeName(CurrentClassCtx->value())
                                    : std::string();
     x.Public = !names::isPrivateName(name) && !isModuleOwnName(declared(owner));
   } else {
@@ -1726,7 +1721,11 @@ std::string Sema::textBeforeArrow(ast::SourceLocation from,
 std::string Sema::movableMatchSubject(const std::string &binding) {
   const Scope *owner =
       CurrentScope ? CurrentScope->findOwner(binding) : nullptr;
-  if (!owner || varKind(binding) != VarKind::ViewBinding)
+  // A borrowing arm of a place, whether it says so (`e: view A`) or binds a
+  // move-only part by the copy rule: both borrow the subject, and `match
+  // move` is what ends the borrow.
+  if (!owner || (varKind(binding) != VarKind::ViewBinding &&
+                 varKind(binding) != VarKind::ViewLocal))
     return "";
   auto it = owner->ViewSubjects.find(binding);
   if (it == owner->ViewSubjects.end())
@@ -3232,10 +3231,19 @@ bool Sema::checkResultMatch(ast::MatchStmt *node, ast::Type *subjectTy) {
         error(arm->getLocation(), msg);
         ok = false;
       }
+      // An arm whose side is already wrong (an error arm without its `!`) is
+      // not told how it binds on top of that.
+      bool bound = false;
+      if (arm->hasBinding() && bindTy) {
+        const bool savedSide =
+            std::exchange(ArmSideUnmarked, !unmarkedAdvice.empty());
+        bound = bindArmName(arm, subject, bindTy, written);
+        ArmSideUnmarked = savedSide;
+      }
       if (arm->hasBinding()) {
         if (!bindTy) {
           declarePoisoned(CurrentScope, arm->getBinding());
-        } else if (!bindArmName(arm, subject, bindTy, written)) {
+        } else if (!bound) {
           ok = false;
         } else if (!CurrentScope->declare(arm->getBinding(), bindTy)) {
           error(arm->getLocation(),

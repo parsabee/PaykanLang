@@ -45,10 +45,10 @@ fn main() -> int {
   let a = Job("a");
   n = keep(move a);
   n = n + a.name.len();
-  b: mutable = Job("b");
+  b = Job("b");
   keep(move b);
   b.name = "x";
-  c: mutable = Job("c");
+  c = Job("c");
   keep(move c);
   grab(c);
   d = Job("d");
@@ -158,10 +158,10 @@ fn main() -> int {
   match n { 3 { keep(move b); } _ { keep(move b); } }
   n = n + keep(b);
   c = Job("c");
-  match o { x: Job { keep(move c); } }
+  match o { x: view Job { keep(move c); } }
   n = n + keep(c);
   d = Job("d");
-  match o { x: Job { keep(move d); return n; } None { } }
+  match o { x: view Job { keep(move d); return n; } None { } }
   n = n + keep(move d);
   e = Job("e");
   match n { 3 { keep(move e); e = Job("ee"); } _ { } }
@@ -175,7 +175,7 @@ fn main() -> int {
           ":13:16: error: 'b' was moved at 12:22; it cannot be used after the "
           "move",
           ":16:16: error: 'c' may have been moved (by the 'match' at 15:3, "
-          "at 15:27); it cannot be used after a move"});
+          "at 15:32); it cannot be used after a move"});
   for (const char *line : {":19:", ":22:"})
     EXPECT_EQ(r.Diagnostics.find(std::string(".pkn") + line), std::string::npos)
         << line << "\n"
@@ -431,11 +431,11 @@ fn main() -> int {
   n = n + lookH(b, move b);
   let c = Holder(Job("c"));
   n = n + lookJ(c.job, move c);
-  let d: mutable Job = Job("d");
+  let d: Job = Job("d");
   n = n + d.take(move d);
   let e = Job("e");
   n = n + e.peek(move e);
-  f: mutable = Job("f");
+  f = Job("f");
   n = n + grab(f, move f);
   let g = Job("g");
   n = n + look2(move g, g);

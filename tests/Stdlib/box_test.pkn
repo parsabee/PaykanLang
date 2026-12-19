@@ -32,23 +32,23 @@ fn main() -> int {
   io::println(Str(total.get()) + " " + Str(alias.get()));
 
   // Objects that share one box share its value.
-  a: mutable = Counter(total);
+  a = Counter(total);
   b = Counter(total);
   bump(a.hits.get());
   io::println(Str(b.hits.value()) + " " + Str(total.get()));
 
-  f: mutable = memory::Box(1.5);
+  f = memory::Box(1.5);
   x: inout float = f.get();
   x = x * 3.0;
-  c: mutable = memory::Box('a');
+  c = memory::Box('a');
   ch: inout char = c.get();
   ch = 'z';
-  flag: mutable = memory::Box(False);
+  flag = memory::Box(False);
   on: inout bool = flag.get();
   on = not on;
   io::println(Str(f.get()) + " " + Str(c.get()) + " " + Str(flag.get()));
 
-  light: mutable = memory::Box(Light::Red);
+  light = memory::Box(Light::Red);
   i: int = 0;
   while i < 4 {
     l: inout Light = light.get();

@@ -113,7 +113,7 @@ TEST(Traits, RequirementsNamingSelfOrAParameterRun) {
     class Key {
       n: int;
       view fn equals(other: Obj) -> bool {
-        match other { k: Key { return k.n == self.n; } _ { return False; } }
+        match other { k: view Key { return k.n == self.n; } _ { return False; } }
       }
     }
     impl Hashable for Key { view fn hash() -> int { return self.n; } }
@@ -269,7 +269,7 @@ class CK {
   v: int;
   view fn equals(other: Obj) -> bool {
     match other {
-      p: CK { return p.v == self.v; }
+      p: view CK { return p.v == self.v; }
       _ { return False; }
     }
   }
@@ -304,7 +304,7 @@ import ::collections;
 import lib::keys;
 import lib::mid;
 class Sub extn keys::CK {
-  view fn equals(other: Obj) -> bool { match other { p: Sub { return p.v == self.v; } _ { return False; } } }
+  view fn equals(other: Obj) -> bool { match other { p: view Sub { return p.v == self.v; } _ { return False; } } }
 }
 impl Sub { fn __init__(v: int) { __super__(v); } }
 class Sub2 extn keys::CK2 { view fn hash() -> int { return 99; } }

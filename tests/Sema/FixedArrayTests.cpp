@@ -162,7 +162,7 @@ TEST(FixedArray, Fields) {
     class Box<T> { xs: T[2]; }
     fn total(xs: view int[3]) -> int { return xs[0] + xs[1] + xs[2]; }
     fn main() -> int {
-      g: mutable = Grid([[1, 2, 3], [4, 5, 6]], ["a", "b"]);
+      g = Grid([[1, 2, 3], [4, 5, 6]], ["a", "b"]);
       g.cells[0] = [7, 8, 9];
       g.tags = [g.tags[1].clone(), "c"];
       b = Box<int>([1, 2]);
@@ -248,8 +248,8 @@ TEST(FixedArray, ASliceTypeSuggestsALengthOnlyWhereAnArrayWouldDo) {
 }
 
 // An element is a reference like any other: a view of the array is a view
-// of its elements, the objects of a `let` array are fixed with it, and an
-// element is not an `inout` place yet.
+// of its elements, a `let` array fixes which objects its elements name and
+// not what those objects hold, and an element is not an `inout` place yet.
 TEST(FixedArray, ElementsOfReferenceTypes) {
   auto r = semaCheck(R"(
     class P { x: int; }
@@ -267,11 +267,17 @@ TEST(FixedArray, ElementsOfReferenceTypes) {
     }
   )");
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
+  // The object an element holds is its own: `let` fixes which object the
+  // element names, not what that object holds.
+  EXPECT_TRUE(semaCheck("class P { x: int; }\n"
+                        "fn main() -> int { let ps: P[1] = [P(3)]; ps[0].x = "
+                        "4; return ps[0].x; }")
+                  .Ok);
   expectError("class P { x: int; }\n"
-              "fn main() -> int { let ps: P[1] = [P(3)]; ps[0].x = 4; return "
+              "fn main() -> int { let ps: P[1] = [P(3)]; ps[0] = P(4); return "
               "ps[0].x; }",
-              "'ps' is declared with 'let', and so are the objects it holds; "
-              "drop 'let' to change them; cannot assign to 'ps[0].x'");
+              "'ps' is declared with 'let'; its elements are part of its "
+              "value and cannot be assigned");
   expectError("class P { x: int; }\n"
               "fn f(ps: view P[2]) { ps[0].x = 1; }\n"
               "fn main() -> int { return 0; }",
@@ -312,7 +318,7 @@ fn main() -> int {
   mem::swap(ss[0], ss[1]);
   e: inout Str = ss[1];
   e = "r";
-  b: mutable = Bag();
+  b = Bag();
   mem::swap(b.items[0], b.items[1]);
   r: inout = b.at(0);
   r = "c";

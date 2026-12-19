@@ -132,7 +132,7 @@ fn success() -> int ! Fail {
 fn report(r: int ! Fail) {
   match r {
     n: int { io::println("handled: " + (if n == 0 then "none" else Str(n))); }
-    ! e: Fail { io::println("handled: " + e.message()); }
+    ! e: view Fail { io::println("handled: " + e.message()); }
   }
 }
 

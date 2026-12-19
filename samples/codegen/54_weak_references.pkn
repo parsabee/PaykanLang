@@ -41,7 +41,7 @@ impl Node {
   }
   view fn path() -> Str {
     match self.parent {
-      p: Node {
+      p: view Node {
         return p.path() + "/" + self.name;
       }
       None { return self.name.toString(); }
@@ -65,7 +65,7 @@ impl Button {
     me: weak mutable Button? = self;
     self.onClick = fn() -> Str {
       match me {
-        b: Button {
+        b: view Button {
           return "clicked " + b.label;
         }
         None { return "no button"; }
@@ -81,7 +81,7 @@ class Label {
 
 fn show(w: view Node?) -> Str {
   match w {
-    n: Node { return n.name.clone(); }
+    n: view Node { return n.name.clone(); }
     None { return "gone"; }
   }
 }
@@ -118,7 +118,7 @@ fn main() -> int {
   let l: shared = Label("read-only");
   t: weak = l;
   match t {
-    x: Label {
+    x: shared Label {
       let s: shared Label = x;
       io::println(s.text);
     }

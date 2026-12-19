@@ -60,17 +60,17 @@ fn take(s: shared mutable Str) -> Str {
 }
 
 /// Its parameter's only reference may be its own (a variable's last use).
-fn use(p: mutable Node) -> Str {
+fn use(p: Node) -> Str {
   return p.name + replNode(p) + " " + p.name;
 }
 
 fn main() -> int {
-  s: mutable = "first" + Str(1);
+  s = "first" + Str(1);
   io::println("string: " + (s + repl(s)) + " " + s);
   s += repl(s);
   io::println("assigned: " + s);
 
-  l: mutable = Node("node" + Str(1));
+  l = Node("node" + Str(1));
   io::println("receiver: " + l.greet(replNode(l)) + " " + l.name);
 
   h = Holder(Node("sn" + Str(1)));
@@ -82,11 +82,11 @@ fn main() -> int {
   arr = [Node("x" + Str(1)), Node("y" + Str(1))];
   io::println("array: " + arr[0].greet(replArray(arr)) + " " + arr[0].name);
 
-  let x: mutable = Node("old" + Str(1));
+  let x = Node("old" + Str(1));
   io::println("handed on: " + use(move x));
 
-  let x2: mutable = Node("x" + Str(2));
-  y: mutable = move x2;
+  let x2 = Node("x" + Str(2));
+  y = move x2;
   io::println("moved into: " + y.greet(replNode(y)) + " " + y.name);
 
   let a: shared mutable = "first" + Str(1);

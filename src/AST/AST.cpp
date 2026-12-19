@@ -106,8 +106,8 @@ std::optional<int64_t> ForStmt::constantStep() const {
 
 const char *Qualifier::spelling() const {
   switch (Form) {
-  case QualForm::Unique:
-    return Mutable ? "mutable" : "";
+  case QualForm::Unique: // the bare type: nothing is written for it
+    return "";
   case QualForm::Shared:
     return Mutable ? "shared mutable" : "shared";
   case QualForm::Atomic: // takes no `mutable`: its cells are what it writes
@@ -336,21 +336,39 @@ void BuiltinType::initOps() {
   }
 }
 
+// -- MethodTable
+
+void MethodTable::add(MethodDecl *m) {
+  // __init__ is a static constructor helper, and __deinit__ is called by the
+  // generated `destroy`: neither is reached by its name.
+  if (m->getName() == names::kMethodInit)
+    InitMethod = m;
+  else if (m->getName() == names::kMethodDeinit)
+    DeinitMethod = m;
+  else
+    ImplMethods.push_back(m);
+}
+
+MethodDecl *MethodTable::find(const std::string &name) const {
+  if (name == names::kMethodInit)
+    return InitMethod;
+  if (name == names::kMethodDeinit)
+    return DeinitMethod;
+  for (auto *m : ImplMethods)
+    if (m->getName() == name)
+      return m;
+  return nullptr;
+}
+
 // -- ClassType
 
 void ClassType::addMethod(MethodDecl *m) {
-  // __init__ is a static constructor helper — it has no vtable slot.
-  if (m->getName() == names::kMethodInit) {
-    InitMethod = m;
-    return;
-  }
-  // Nor has __deinit__: the generated `destroy` calls it.
-  if (m->getName() == names::kMethodDeinit) {
-    DeinitMethod = m;
-    return;
-  }
-  if (m->isImpl()) {
-    ImplMethods.push_back(m);
+  // Everything but a virtual method goes in the table: the `__init__` and
+  // the `__deinit__`, which have no vtable slot, and an `impl` block's
+  // method, which is called directly and never overridden.
+  if (m->isImpl() || m->getName() == names::kMethodInit ||
+      m->getName() == names::kMethodDeinit) {
+    Methods.add(m);
     return;
   }
   // Check if this overrides an existing slot.
@@ -392,17 +410,15 @@ int ClassType::getVTableIndex(const std::string &name) const {
 }
 
 MethodDecl *ClassType::findMethod(const std::string &name) const {
-  // __init__ lives outside the vtable.
-  if (name == names::kMethodInit)
-    return InitMethod; // nullptr if not declared in this class
-  if (name == names::kMethodDeinit)
-    return DeinitMethod; // the class's own, like it
+  // __init__ and __deinit__ live outside the vtable: the class's own, null
+  // where it declares none.
+  if (name == names::kMethodInit || name == names::kMethodDeinit)
+    return Methods.find(name);
   auto it = VTableIndex.find(name);
   if (it != VTableIndex.end())
     return VTable[it->second];
-  for (auto *m : ImplMethods)
-    if (m->getName() == name)
-      return m;
+  if (MethodDecl *m = Methods.find(name))
+    return m;
   // Walk up the inheritance chain.
   if (SuperClass)
     return SuperClass->findMethod(name);
@@ -411,7 +427,7 @@ MethodDecl *ClassType::findMethod(const std::string &name) const {
 
 ClassType *ClassType::implOwner(const std::string &name) {
   for (ClassType *c = this; c; c = c->SuperClass)
-    for (auto *m : c->ImplMethods)
+    for (auto *m : c->Methods.impls())
       if (m->getName() == name)
         return c;
   return nullptr;
@@ -421,31 +437,6 @@ bool ClassType::isSubtypeOf(const ClassType *other) const {
   if (this == other)
     return true;
   return SuperClass ? SuperClass->isSubtypeOf(other) : false;
-}
-
-// -- StructType
-
-void StructType::addMethod(MethodDecl *m) {
-  if (m->getName() == names::kMethodInit) {
-    InitMethod = m;
-    return;
-  }
-  if (m->getName() == names::kMethodDeinit) {
-    DeinitMethod = m;
-    return;
-  }
-  ImplMethods.push_back(m);
-}
-
-MethodDecl *StructType::findMethod(const std::string &name) const {
-  if (name == names::kMethodInit)
-    return InitMethod;
-  if (name == names::kMethodDeinit)
-    return DeinitMethod;
-  for (auto *m : ImplMethods)
-    if (m->getName() == name)
-      return m;
-  return nullptr;
 }
 
 // -- ASTCloner
@@ -689,7 +680,12 @@ Type *ASTCloner::cloneType(Type *ty) {
     Type *inner = cloneType(at->getInnerType());
     if (inner == at->getInnerType() && !Foreign)
       return ty;
-    return Ctx.make<AtomicType>(at->getLocation(), inner);
+    // Which cell the clone is follows from what it now holds, as it does in
+    // ASTContext::getAtomicType: a substituted `atomic T` is an array of
+    // cells where T came out an array of numbers, and one cell otherwise.
+    if (auto *fa = dyn_cast<FixedArrayType>(inner))
+      return Ctx.make<AtomicArrayType>(at->getLocation(), fa);
+    return Ctx.make<AtomicCellType>(at->getLocation(), inner);
   }
   if (auto *tt = dyn_cast<TaskType>(ty)) {
     Type *inner = cloneType(tt->getInnerType());
@@ -699,21 +695,6 @@ Type *ASTCloner::cloneType(Type *ty) {
   }
   if (auto *qt = dyn_cast<QualifiedType>(ty)) {
     Type *inner = qt->getInnerType() ? cloneType(qt->getInnerType()) : nullptr;
-    // `mutable T` (or `mutable T?`) of a type argument that is a value is that
-    // value: a template's `mutable` joins T's own form, as its `T?` does T's
-    // None (docs/design/concurrency.md, "Generics and Copyable"), and a
-    // value's storage is rewritten by assignment, so it has no writes to add
-    // (a written `mutable int` is still an error).  Only `mutable` joins so:
-    // `shared` on a value stays an error.
-    const Type *written = qt->getInnerType();
-    if (const auto *ot = written ? dyn_cast<OptionalType>(written) : nullptr)
-      written = ot->getInnerType();
-    if (const auto *param = written ? dyn_cast<ClassType>(written) : nullptr;
-        param && Subst.count(param->getName()) &&
-        qt->getQualifier() == Qualifier{QualForm::Unique, true} && inner &&
-        !isRefType(inner) && !isa<AtomicType>(inner) &&
-        !isa<QualifiedType>(inner))
-      return inner;
     return Ctx.make<QualifiedType>(qt->getLocation(), qt->getQualifier(),
                                    inner);
   }

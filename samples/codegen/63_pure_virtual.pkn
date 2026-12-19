@@ -124,8 +124,8 @@ fn largest(shapes: view Shape[]) -> int {
 
 fn sidesOf(o: view Obj) -> int {
   match o {
-    s: Square { return s.sides; }
-    t: Triangle { return t.sides; }
+    s: view Square { return s.sides; }
+    t: view Triangle { return t.sides; }
     _ { return 0; }
   }
 }
@@ -142,7 +142,7 @@ fn main() -> int {
   // Names the element, not a copy.
   best: view Shape? = if at >= 0 then shapes[at] else None;
   match best {
-    s: Shape { io::println("largest: " + s.title); }
+    s: view Shape { io::println("largest: " + s.title); }
     None { io::println("no shapes"); }
   }
   io::println(Str(sidesOf(shapes[1])) + " sides");

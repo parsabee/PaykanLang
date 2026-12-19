@@ -98,13 +98,12 @@ TEST(Optional, OptionalIsNotAnObj) {
                   "fn give(n: Node?) -> Obj { return n; }\n"
                   "fn main() -> int { return 0; }\n",
               msg);
-  expectError(
-      std::string(kNodeClass) +
-          "class H { o: Obj; }\n"
-          "impl H { fn __init__() { self.o = \"o\"; } }\n"
-          "fn main() -> int { h: mutable = H(); n: Node? = None; h.o = n; "
-          "return 0; }\n",
-      msg);
+  expectError(std::string(kNodeClass) +
+                  "class H { o: Obj; }\n"
+                  "impl H { fn __init__() { self.o = \"o\"; } }\n"
+                  "fn main() -> int { h = H(); n: Node? = None; h.o = n; "
+                  "return 0; }\n",
+              msg);
   expectError(withNode("n: Node? = None; xs: Obj[1] = [Node(1)]; xs[0] = n;"),
               "an optional is not an object");
   expectError(withNode("s: Str? = None; t: (Obj, int) = (move s, 1);"),
@@ -303,7 +302,7 @@ TEST(Optional, MatchWithBindingAndWildcard) {
   expectOk(withNode(R"(
     a: Node? = Node(1);
     match a {
-      n: Node { io::println(Str<int>(n.val())); }
+      n: view Node { io::println(Str<int>(n.val())); }
       _       { io::println("none"); }
     }
   )"));
@@ -313,7 +312,7 @@ TEST(Optional, MatchWithNoneArm) {
   expectOk(withNode(R"(
     a: Node? = None;
     match a {
-      n: Node { io::println(Str<int>(n.v)); }
+      n: view Node { io::println(Str<int>(n.v)); }
       None    { io::println("none"); }
     }
   )"));
@@ -323,8 +322,8 @@ TEST(Optional, MatchSubclassArmThenInner) {
   expectOk(withNode(R"(
     a: Node? = Leaf(1);
     match a {
-      l: Leaf { io::println("leaf"); }
-      n: Node { io::println("node"); }
+      l: view Leaf { io::println("leaf"); }
+      n: view Node { io::println("node"); }
       None    { io::println("none"); }
     }
   )"));
@@ -334,7 +333,7 @@ TEST(Optional, MatchOnOptionalStr) {
   expectOk(withNode(R"(
     s: Str? = "x";
     match s {
-      v: Str { io::println(v + "!"); }
+      v: view Str { io::println(v + "!"); }
       None   { io::println("none"); }
     }
   )"));
@@ -346,7 +345,7 @@ TEST(Optional, MatchOnOptionalFieldAndCallResult) {
     fn main() -> int {
       h: Node = Node(1);
       match h.next {
-        n: Node { io::println("has next"); }
+        n: view Node { io::println("has next"); }
         _       { io::println("tail"); }
       }
       match find(2) {
@@ -362,7 +361,7 @@ TEST(Optional, MatchTypeArmPlusNoneIsExhaustiveForReturn) {
   expectOk(std::string(kNodeClass) + R"(
     fn value(a: Node?) -> int {
       match a {
-        n: Node { return n.v; }
+        n: view Node { return n.v; }
         None    { return -1; }
       }
     }
@@ -374,7 +373,7 @@ TEST(Optional, MatchTypeArmAloneIsNotExhaustive) {
   expectError(std::string(kNodeClass) + R"(
     fn value(a: Node?) -> int {
       match a {
-        n: Node { return n.v; }
+        n: view Node { return n.v; }
       }
     }
     fn main() -> int { return value(None); }
@@ -386,7 +385,7 @@ TEST(Optional, MatchSubclassArmPlusNoneIsNotExhaustive) {
   expectError(std::string(kNodeClass) + R"(
     fn value(a: Node?) -> int {
       match a {
-        l: Leaf { return l.v; }
+        l: view Leaf { return l.v; }
         None    { return -1; }
       }
     }
@@ -568,9 +567,9 @@ TEST(OptionalNone, ArrayLiteralTakesTheOthersOptional) {
       is = [1, None, 3];
       ints(is);
       ss = ["a", None];
-      match ss[1] { s: Str { } None { } }
+      match ss[1] { s: view Str { } None { } }
       ts = [(1, "a"), None];
-      match ts[0] { t: (int, Str) { } None { } }
+      match ts[0] { t: view (int, Str) { } None { } }
       return 0;
     }
   )");
@@ -598,16 +597,16 @@ TEST(OptionalNone, ObjOptionalIsAnOrdinaryOptional) {
     fn pick(c: bool) -> Obj? { return if c then None else Node(1); }
     fn what(o: view Obj?) -> int {
       match o {
-        l: Leaf { return 1; }
-        n: Node { return 2; }
-        s: Str  { return 3; }
-        x: Obj  { return 4; }
+        l: view Leaf { return 1; }
+        n: view Node { return 2; }
+        s: view Str  { return 3; }
+        x: view Obj  { return 4; }
         None    { return 0; }
       }
     }
     fn present(o: Obj?) -> bool {
       match o {
-        x: Obj { return True; }
+        x: view Obj { return True; }
         None   { return False; }
       }
     }
@@ -618,7 +617,7 @@ TEST(OptionalNone, ObjOptionalIsAnOrdinaryOptional) {
       z = Leaf(2);
       z = "text";
       z = None;
-      b: mutable = Box();
+      b = Box();
       b.any = Node(3);
       b.any = None;
       eq = y == None or z != None or b.any == None or b.w == None;
@@ -633,10 +632,11 @@ TEST(OptionalNone, ObjOptionalIsAnOrdinaryOptional) {
   expectError(withNode("y: Obj? = None; n: Node? = move y;"),
               "initializer of type 'Obj?' does not match declared type "
               "'Node?'");
-  expectError(std::string(kNodeClass) +
-                  "fn f(o: Obj?) -> int { match o { x: Obj { return 1; } } }\n"
-                  "fn main() -> int { return 0; }\n",
-              "does not always return a value");
+  expectError(
+      std::string(kNodeClass) +
+          "fn f(o: Obj?) -> int { match o { x: view Obj { return 1; } } }\n"
+          "fn main() -> int { return 0; }\n",
+      "does not always return a value");
   expectError(std::string(kNodeClass) +
                   "fn f(o: Obj?) -> int {\n"
                   "  match o { x: Obj { return 1; } n: Node { return 2; } "
@@ -657,7 +657,7 @@ TEST(OptionalNone, ConditionalOfNonesTakesTheSlotsType) {
     fn main() -> int {
       c = True;
       // A weak field's parameter of a generated `__init__`, and its store.
-      k: mutable = Kid(1, if c then None else None, if c then None else None);
+      k = Kid(1, if c then None else None, if c then None else None);
       k.parent = if c then None else None;
       xs: Node?[3] = [if c then None else None; 3];
       v: int? = if c then None else None;
@@ -667,7 +667,7 @@ TEST(OptionalNone, ConditionalOfNonesTakesTheSlotsType) {
       take(if c then None else None);
       b = v == (if c then None else None);
       e = if c then (if c then None else None) else Node(1);
-      match e { n: Node { } None { } }
+      match e { n: view Node { } None { } }
       return 0;
     }
   )");
@@ -743,7 +743,7 @@ TEST(Optional, ObjSubjectMatchStillWorks) {
     fn main() -> int {
       o: Obj = "text";
       match o {
-        line: Str { io::println(line); }
+        line: view Str { io::println(line); }
         _         { io::println("other"); }
       }
       return 0;
@@ -791,7 +791,7 @@ TEST(Optional, OptionalFieldAssignedViaMatch) {
   expectOk(std::string(kNodeClass) + R"(
     import ::memory as mem;
     fn main() -> int {
-      a: mutable Node = Node(1);
+      a: Node = Node(1);
       b: Node = Node(2);
       a.next = move b;
       a.next = None;
@@ -818,7 +818,7 @@ TEST(Optional, LinkedListTraversal) {
       return total;
     }
     fn main() -> int {
-      a: mutable Node = Node(1);
+      a: Node = Node(1);
       b: Node = Node(2);
       a.next = move b;
       return sum(move a);
@@ -835,7 +835,7 @@ TEST(Optional, ArrayOfOptionals) {
     xs[1] = None;
     e: view Node? = xs[0];
     match xs[0] {
-      n: Node { io::println(Str<int>(n.v)); }
+      n: view Node { io::println(Str<int>(n.v)); }
       None    { }
     }
   )"));
@@ -879,10 +879,10 @@ TEST(Optional, OptionalEnumTupleAndStructAreAccepted) {
     fn main() -> int {
       c: Color? = None;
       c = Color::Green;
-      p: mutable = P();
+      p = P();
       p.s = S(2);
       t: (int, Str)? = (1, "a");
-      match t { v: (int, Str) { n = v.0; } None { } }
+      match t { v: view (int, Str) { n = v.0; } None { } }
       match c { k: Color { b = k == Color::Red; } None { } }
       match find(True) { s: S { n = s.x; } None { } }
       e = p.s == None or t != None;
@@ -955,7 +955,7 @@ TEST(OptionalModule, ExportedOptionalSignaturesRoundTrip) {
   auto main = writeFile(tmp, "main.pkn", R"(import ::io;
 import list;
 fn main() -> int {
-  n: mutable list::Node = list::Node(1);
+  n: list::Node = list::Node(1);
   n.link(None);
   n.link(list::Node(2));
   t: list::Node? = n.tail();
@@ -965,7 +965,7 @@ fn main() -> int {
   c: int = list::count(ss);
   s: Str? = list::first(move ss);
   match t {
-    x: list::Node { io::println(Str<int>(x.v)); }
+    x: view list::Node { io::println(Str<int>(x.v)); }
     None { io::println("none"); }
   }
   return 0;
@@ -1065,7 +1065,7 @@ TEST(OptionalTuple, TupleWithOptionalElementsOk) {
       y: Node?, j: int = move u;
       isNone: bool = y == None;
       match x {
-        n: Node { k = n.val(); }
+        n: view Node { k = n.val(); }
         None    { }
       }
       return 0;
@@ -1100,7 +1100,7 @@ TEST(OptionalTuple, NoneInTupleLiteralTakesTheSlotsOptional) {
       b: (Node?, int) = (None, 1);
       b = (None, 3);
       take((None, "x"));
-      bx: mutable = Box();
+      bx = Box();
       bx.set((None, "y"));
       bx.p = (None, 4);
       ps: (Node?, int)[1] = [(None, 5)];

@@ -264,7 +264,7 @@ fn total(shapes: view Shape[]) -> float {
 fn pick(a: Shape, b: Shape) -> Shape { return if a.area() > b.area() then a else b; }
 fn describe(o: view Obj) -> Str {
   match o {
-    s: Square { return s.report(); }
+    s: view Square { return s.report(); }
     _ { return "other"; }
   }
 }
@@ -278,11 +278,11 @@ fn main() -> int {
   t: (Shape, int) = (move b, 1);
   m: view Shape? = scene.extra;
   match m {
-    s: Shape { io::println(s.report()); }
+    s: view Shape { io::println(s.report()); }
     None { io::println(describe(o)); }
   }
   match a {
-    sq: Square { io::println(sq.kind()); }
+    sq: view Square { io::println(sq.kind()); }
     _ { }
   }
   io::println(Str(total(scene.all)) + " " + t.0.label());
@@ -307,7 +307,7 @@ fn f(o: Obj, s: Shape) -> int {
     _ { }
   }
   match s {
-    p: Polygon { return p.sides; }
+    p: view Polygon { return p.sides; }
     _ { }
   }
   return 0;
@@ -344,12 +344,12 @@ TEST(PureVirtual, OptionalArmsMayNameAbstractClasses) {
   auto ok = semaCheck(withShapes(R"(
 fn f(s: Shape?, p: Polygon?) -> Str {
   match p {
-    q: Polygon { return q.label(); }
+    q: view Polygon { return q.label(); }
     None { }
   }
   match s {
-    sq: Square { return sq.kind(); }
-    x: Shape { return x.label(); }
+    sq: view Square { return sq.kind(); }
+    x: view Shape { return x.label(); }
     None { return "none"; }
   }
 }
@@ -360,8 +360,8 @@ fn main() -> int { return 0; }
   auto abstractArm = semaCheck(withShapes(R"(
 fn f(s: Shape?) -> Str {
   match s {
-    p: Polygon { return p.label(); }
-    x: Shape { return x.label(); }
+    p: view Polygon { return p.label(); }
+    x: view Shape { return x.label(); }
     None { return "none"; }
   }
 }
@@ -372,8 +372,8 @@ fn main() -> int { return 0; }
   auto bad = semaCheck(withShapes(R"(
 fn f(s: Shape?) -> Str {
   match s {
-    p: Polygon { return p.label(); }
-    q: Square { return q.label(); }
+    p: view Polygon { return p.label(); }
+    q: view Square { return q.label(); }
     None { return "none"; }
     _ { return "other"; }
   }

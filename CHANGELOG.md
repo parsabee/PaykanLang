@@ -361,32 +361,33 @@ samples/concurrency/README.md.
 - The keywords `move`, `async`, `await`, `parallel`, `atomic`, `shared`, `mutable`, `mutex`
   and `lock` (docs/grammar.md).
 - Qualifiers on a reference, as a variable's, a parameter's, a field's or a result's type.
-  The bare type is unique and immutable, the cheapest form, with zero overhead: through it
-  there is no field assignment, no call of a method that is not a `view fn` and no passing to
-  an `inout` parameter (`'x' is immutable (a 'T'; write 'mutable T' to change it); cannot assign
-  to its field 'f'`). Every word added buys one thing at one cost: `mutable T` writes through the
-  owner; `shared T` several owners on one thread, immutable, and `shared mutable T` several owners
-  with writes; `atomic T` an object every thread holds, counted atomically, whose ordinary
-  fields are read and whose `atomic` fields are its cells, or, over a value, the cell
-  of a number, `bool` or `char`; `mutex T` an object
+  The bare type is the cheapest form, with zero overhead: one owner, which writes through
+  it, since no other name of the object sees the write, so its fields are assigned, its
+  methods called and it goes to an `inout` parameter. Every word added buys one thing at one
+  cost: `shared T` several owners on one thread, read only through them, and `shared mutable
+  T` several owners with writes; `atomic T` an object every thread holds, counted atomically,
+  whose ordinary fields are read and whose `atomic` fields are its cells, or, over a value,
+  the cell of a number, `bool` or `char`; `mutex T` an object
   written under a lock, in `lock c as v: inout { }`, and mutable already.
-  `self` is mutable in every method but a `view fn`; a unique field follows its root and is
-  never written `mutable`, while a `shared mutable` field keeps its writes through any root; an
+  `self` is written through in every method but a `view fn`; a unique field follows its root,
+  while a `shared mutable` field keeps its writes through any root; an
   object held in a struct, a tuple or an array follows the variable's `let` (`'p' is
   declared with 'let', and so are the objects it holds; drop 'let' to change them`); a
-  `match` binding that owns what it binds is in the subject's form. `mutable T` flows
-  into `T`; `T` gains `mutable` only by `move` or straight from a temporary (`cannot store a 'T' in variable 'v', a 'mutable' reference: a reference gains 'mutable' only by
+  `match` binding that owns what it binds is in the subject's form. A unique reference flows
+  into any form, and becomes a `mutex` cell only by `move` or straight from a temporary
+  (`cannot store a 'T' in variable 'v', a 'mutex' cell: a reference becomes a 'mutex' only by
   'move'`); `shared T` and
-  `shared mutable T`, an `atomic` object and a cell convert only as they are. The rejected
-  spellings: `mutable` on a value (`'mutable' applies to
-  objects; 'int' is a value: its storage is rewritten by assignment, which 'let' fixes`),
-  `atomic mutable T` and `mutable atomic T`, over an object or a cell (`a type takes one
-  qualifier: 'atomic mutable' is two`: an `atomic` writes its own cells),
+  `shared mutable T`, an `atomic` object and a cell convert only as they are. `mutable` is
+  the word `shared` takes for its writes and names no form of its own, so `mutable` before a
+  type gives the spelling to write (`'mutable' is what 'shared' takes to buy the writes
+  ('shared mutable T'): a reference with one owner is written through it`), and so does
   `mutable shared T` (`'mutable shared' is
   spelled 'shared mutable': the form first, then the writes`), `mutex mutable T` and `mutable
-  mutex T` (`'mutex mutable' is spelled 'mutex': a mutex is mutable already`), and a second
+  mutex T` (`'mutex mutable' is spelled 'mutex': a mutex is mutable already`), `atomic mutable
+  T` (`a type takes one qualifier: 'atomic mutable' is two`: an `atomic` writes its own cells)
+  and a second
   qualifier. A borrow (`view`, `inout`) takes none: `inout` is the borrow's writes, and it
-  takes a `mutable` or `shared mutable` reference.
+  takes a unique or a `shared mutable` reference.
 - `move x` and `move x.f`, the explicit transfer: `x` ends at the move, and a later read is an
   error naming it (or "may have been moved" after a branch that moved it on one path).
 - `async fn` and `await`: calling an `async fn` starts a task and `await` gives its result;
@@ -452,8 +453,8 @@ samples/concurrency/README.md.
 - The mlir backend's `pir.async_call`, `pir.await` and `pir.parallel` ops: `async.func`,
   `async.call`, `async.await` and `scf.parallel` then OpenMP on the LLVM path; in order on the C path.
 - `mem::Box<T>::value()` (docs/stdlib/memory.md), a `view fn` reading the value: the way into a
-  `view`, an immutable (bare `Box<T>`) or an `atomic` box, since `get()` returns an
-  `inout T` and needs a `mutable` box.
+  `view`, a `shared` or an `atomic` box, since `get()` returns an
+  `inout T` and needs a box its owner writes through, or a `shared mutable` one.
 - A `mem::Buffer<T>` of numbers in a `parallel for` body: one of the enclosing function read at
   any index and written at the loop's variable (`set`); one frozen in a box read through `value()`.
 - The lowering emits a number buffer's `at`, `get` and `len` in place, a bounds check and a load,
@@ -601,7 +602,7 @@ samples/concurrency/README.md.
     as it is (`DiagEngine::verbatim`).
   - A refused store names the slot by its form and the reason by the value's: `cannot
     store a 'shared Node' in variable 'u', a unique reference: a 'shared' reference is
-    stored only as 'shared'`; `..., a 'mutable' reference: a reference gains 'mutable' only by
+    stored only as 'shared'`; `..., a 'mutex' cell: a reference becomes a 'mutex' only by
     'move'`; `..., a unique reference: a 'mutex' cell is stored only as 'mutex'`.
     It read `in variable 'u', a 'Node': a 'shared' reference, a frozen object and a cell
     convert only as they are`, naming the slot by the value's type, which is wrong for a
@@ -713,10 +714,10 @@ samples/concurrency/README.md.
   another buffer in its place) leaves it whole, where it crashed.
 - A string literal is one static string for all its evaluations and allocates nothing
   (#363); each evaluation made a new string of two heap blocks before, so `c == "{"` in a
-  loop allocated on every turn. The shared string is only ever in a bare `Str` variable or
-  parameter or in the middle of an expression; stored anywhere else (a `mutable` slot, a field,
-  an element, a `shared` name) it becomes a string of its own, as every literal was, so
-  nothing a program does can tell. A function makes a `mutable` parameter its own as it
+  loop allocated on every turn. The shared string is only ever in the middle of an
+  expression or lent to a `view`; where it comes to rest (a variable, a by-value parameter, a
+  field, an element, a `shared` name) it becomes a string of its own, as every literal was, so
+  nothing a program does can tell. A function makes a by-value `Str` parameter its own as it
   starts, so a call through a function value or an overridden method needs to know nothing. PIR has a `strobj` global for the object (docs/pir.md
   §4), the runtime `PaykanString_owned`, and a `.pkm`'s `CStrRec` a byte more.
 - **Breaking:** in a module that others import, a field leaves by `move` only an object whose
@@ -776,7 +777,7 @@ samples/concurrency/README.md.
   number): a `.pkm` built by 0.3.0 is rebuilt from source by 0.4.0, whose vtables differ.
 - **Breaking:** the copy rule is the memory model, always on, in every module, the standard
   library's and every imported one included (docs/language/16-memory.md, "Ownership
-  transfers", #369). A move-only value (a unique reference `T` or `mutable T`, a `Str`, a
+  transfers", #369). A move-only value (a unique reference `T`, a `Str`, a
   container, a task handle, or a value holding one) read from a place (a
   variable, a parameter, a field, an element) flows into an owning slot (a declaration, an
   assignment or a store, a plain argument, a literal's element, a `return`) only by `move x`
@@ -800,11 +801,11 @@ samples/concurrency/README.md.
   `x`, an `n: inout T` arm writes through to the subject, and the bindings of a temporary
   are owned (docs/language/08-match.md, "Bindings").
 - **Breaking:** a method borrows its receiver, so it cannot return, pass, store or capture
-  `self` (`cannot copy 'self' (a unique 'mutable Counter'); a method borrows its receiver (a
+  `self` (`cannot copy 'self' (a unique 'Counter'); a method borrows its receiver (a
   'shared fn' hands on a shared one)`). A method declared `shared fn` (`shared view fn`)
   has a `shared mutable` (`shared`) `self`, which it may hand on, so `return self` chains calls;
   it is called on a receiver held in that form or on a temporary (`'add' is a 'shared fn',
-  which takes its receiver as a 'shared mutable Counter'; 'u' is a 'mutable Counter': declare it
+  which takes its receiver as a 'shared mutable Counter'; 'u' is a 'Counter': declare it
   'shared mutable Counter'`). An override keeps the marker, a trait's `shared fn` is met by one,
   and `__init__`, a struct's method and a free function are none
   (docs/language/05-classes.md, "Methods that hand on self: `shared fn`"). A module's
@@ -856,12 +857,11 @@ samples/concurrency/README.md.
   Node`). The qualifier is part of the type: `List<shared Node>` is an instance of its own, a
   tuple or an array of `shared` references is Copyable, and function types match exactly.
   - A type argument takes every form but `mutex`; an element takes `shared` or `shared mutable`
-    (`an element takes no 'mutable': it is written as its variable is`; `atomic` and
-    `mutex` are not yet); a function type's part takes `mutable`, `shared` or `shared mutable`.
-  - A qualifier written on `T` joins T's own: `mutable T` with T = `shared mutable Node` is `shared
-    mutable Node`, `T?` with T = `shared Node` is `shared Node?`, and `mutable T` with T = `shared
-    Node` is `'mutable' cannot qualify the type argument 'shared Node': a 'shared' reference is
-    never written through`.
+    (`atomic` and `mutex` are not yet); a function type's part takes `shared` or
+    `shared mutable`.
+  - A qualifier written on `T` joins T's own: `shared mutable T` with T = `Node` is `shared
+    mutable Node`, `T?` with T = `shared Node` is `shared Node?`, and a bare `T` is the
+    argument's own form.
   - A by-value or `inout` `T` parameter binds T to a `shared` argument's form (`twice(s)` with
     `s: shared Node` is `twice<shared Node>`, which meets `T is Copyable`), and so does a part
     of a slice, a tuple or a function type; a literal's elements take their own `shared` form
@@ -877,7 +877,7 @@ samples/concurrency/README.md.
   - A tuple or an array of unique references converts into one of `shared` ones only out of a
     fresh value (a literal, a result by value, `move`), never under a borrow; values that
     differ only in their parts' forms still compare.
-  - A function type holds only the forms its callers see: `fn grow(n: mutable Node)` is a `(Node)
+  - A function type holds only the forms its callers see: `fn grow(n: Node)` is a `(Node)
     -> int`, and a borrow carries none.
   - A trait's type arguments keep their forms (`Src<shared Node>` is not `Src<Node>`), and a
     constructor's come from the slot's type too (`h: Box<shared Node> = Box(Node(1))`).
@@ -931,7 +931,7 @@ samples/concurrency/README.md.
 - A `match` binding holds its subject's form (#368; docs/language/08-match.md, "A qualified
   subject"): a downcast of a `shared Animal` binds a `shared Dog`, Copyable and read-only,
   and one of a `shared mutable Animal` writes the object. A qualifier written on the arm, which
-  was dropped, is optional and must be that form, `mutable` included (`'d' binds part of a
+  was dropped, is optional and must be that form (`'d' binds part of a
   'shared Animal': its type is 'shared Dog', not 'shared mutable Dog'`); a `view` or `inout` arm
   takes none (`'view' arm 'd' takes no qualifier ('shared mutable'): a borrow binds the subject
   whatever its form`).
@@ -979,7 +979,7 @@ samples/concurrency/README.md.
   (docs/stdlib/collections.md).
 - The samples, the benchmarks and the standard library leave out the types the compiler infers:
   a declaration's type when its initializer has exactly that type (`let n = Node(1)`,
-  `cur: mutable = self.buckets[b]`) and the type arguments its arguments determine (`Str(n)` for
+  `cur = self.buckets[b]`) and the type arguments its arguments determine (`Str(n)` for
   `Str<int>(n)`, `_Node(v, None, t)`).  A sample that shows a spelling keeps it: the typed and
   inferred declarations, the explicit conversions and type arguments, the contextual literals.
 - **Breaking:** `::collections` has one priority queue, `PriorityQueue<T>`, in place of
@@ -1410,7 +1410,7 @@ wrote into the cell, which then aborted the next `lock`. All three are now `'c' 
   argument's form (docs/design/concurrency.md, "Generics and Copyable"): it was `'mutable'
   applies to objects; 'int' is a value` at each `mutable E` of the instantiation, so one
   container could not give out a class's elements writable and a value's as values
-  (src/AST/AST.cpp, ASTCloner; samples/codegen/90_mutable_type_parameter_of_a_value.pkn).
+  (src/AST/AST.cpp, ASTCloner; samples/codegen/90_type_parameter_of_a_value.pkn).
 - A method of an instantiation an import's interface gives, that the import's module file
   does not keep (it keeps of a copy it does not expose only what its own code reaches), is
   emitted by the module that calls it, as a shared copy: `mem::Buffer<Str>.grow` in a program

@@ -13,6 +13,7 @@ add_library(paykan_sema STATIC
     SemaTraits.cpp
     SemaTraitLists.cpp
     SemaStruct.cpp
+    SemaEnum.cpp
     SemaLambda.cpp
     SemaVisibility.cpp
     SemaConcurrency.cpp

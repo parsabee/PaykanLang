@@ -1827,7 +1827,7 @@ struct ModesProject {
         "impl Fast {\n"
         "  fn __init__(s: view int) { __super__(s); } }\n"
         "fn main() -> int {\n"
-        "  c: mutable base::Counter = Fast(1);\n"
+        "  c: base::Counter = Fast(1);\n"
         "  plain = base::Counter(5);\n"
         "  k = 2;\n"
         "  base::bump(k);\n"
@@ -2280,7 +2280,7 @@ TEST(Pkm, AnImportsDroppedImplMethodOfAClassCopy) {
   writeFile(dir / "bumps.pkn", "import gen;\n"
                                "import makes;\n"
                                "fn three(x: int) -> int {\n"
-                               "  b: mutable = gen::Box<int>(x);\n"
+                               "  b = gen::Box<int>(x);\n"
                                "  return b.bump(1) + makes::one(x);\n}\n");
   writeFile(dir / "main.pkn",
             "import ::io;\n"
@@ -2288,7 +2288,7 @@ TEST(Pkm, AnImportsDroppedImplMethodOfAClassCopy) {
             "import makes;\n"
             "import bumps;\n"
             "fn main() -> int {\n"
-            "  b: mutable = gen::Box<int>(8);\n"
+            "  b = gen::Box<int>(8);\n"
             "  let s: atomic gen::Box<int> = gen::Box<int>(5);\n"
             "  let sum = b.plain() + makes::one(2) + bumps::three(6) + "
             "b.bump(9);\n"
@@ -3248,18 +3248,17 @@ TEST(Pkm, PureVirtualMethodsAcrossModules) {
             "Str(self.area()); }\n"
             "}\n"
             "class Half extn Shape { fn grow() { } }\n");
-  writeFile(dir / "main.pkn",
-            "import ::io; import base;\n"
-            "class Square extn base::Half {\n"
-            "  side: float;\n"
-            "  view fn area() -> float {\n"
-            "    return self.side * self.side; }\n"
-            "}\n"
-            "fn main() -> int {\n"
-            "  s: mutable base::Shape = Square(\"sq\", 3.0);\n"
-            "  s.grow();\n"
-            "  io::println(s.report());\n"
-            "  return 0;\n}\n");
+  writeFile(dir / "main.pkn", "import ::io; import base;\n"
+                              "class Square extn base::Half {\n"
+                              "  side: float;\n"
+                              "  view fn area() -> float {\n"
+                              "    return self.side * self.side; }\n"
+                              "}\n"
+                              "fn main() -> int {\n"
+                              "  s: base::Shape = Square(\"sq\", 3.0);\n"
+                              "  s.grow();\n"
+                              "  io::println(s.report());\n"
+                              "  return 0;\n}\n");
   writeFile(dir / "bad.pkn", "import base;\n"
                              "fn f(o: Obj) -> int {\n"
                              "  match o { base::Half { return 1; } _ { } }\n"
@@ -3423,7 +3422,7 @@ TEST(Pkm, BorrowedResultsAcrossModules) {
             "  return if a.len() > b.len() then a else b; }\n");
   writeFile(dir / "main.pkn", "import ::io; import base;\n"
                               "fn main() -> int {\n"
-                              "  b: mutable = base::Box();\n"
+                              "  b = base::Box();\n"
                               "  n: inout = b.count();\n"
                               "  n = n + 2;\n"
                               "  k = b.count();\n"
@@ -3469,7 +3468,7 @@ TEST(Pkm, BorrowedResultsAcrossModules) {
                              "  fn x() -> inout int { return self.v.x; } }\n");
   writeFile(dir / "usegen.pkn", "import ::io; import gen;\n"
                                 "fn main() -> int {\n"
-                                "  w: mutable = gen::Wrap<gen::P>(gen::P(1));\n"
+                                "  w = gen::Wrap<gen::P>(gen::P(1));\n"
                                 "  x: inout = w.x();\n"
                                 "  x = x + 4;\n"
                                 "  io::println(Str(w.v.x));\n"
@@ -3673,9 +3672,10 @@ TEST(Pkm, ModuleCodeKeepsWhatTheModuleAndItsImportersUse) {
 // The main module of a program knows every class derived from its classes
 // (docs/pir.md §7), so its copy of `HashMap<Str, Dog>.put` reads the map's
 // table in place across `_Table.put`, which lets go only of Dogs and
-// strings, by a stable load: it retains nothing, and hands its parameters
-// on with their bits, whether they were lent or handed over (docs/pir.md
-// §3, §12).  Written to a `.pkm` file, which a module that derives a class
+// strings, by a stable load: it retains nothing of the table, and hands the
+// Dog on with its bit, whether it was lent or handed over (docs/pir.md §3,
+// §12).  The key is the function's own string (#363), so that one it owns
+// on entry.  Written to a `.pkm` file, which a module that derives a class
 // holding anything from `Dog` may import, the same file holds the table
 // across the call.
 TEST(Pkm, AModuleFileAssumesNothingOfItsClassesSubclasses) {
@@ -3710,21 +3710,24 @@ TEST(Pkm, AModuleFileAssumesNothingOfItsClassesSubclasses) {
   const std::string module = put(code.out, "$dogs::Dog");
   ASSERT_FALSE(program.empty()) << pir.out;
   ASSERT_FALSE(module.empty()) << code.out;
-  EXPECT_TRUE(contains(program, "= ptr.load box, %self.addr.8 stable\n"))
+  EXPECT_TRUE(contains(program, "= ptr.load box, %self.addr.9 stable\n"))
       << program;
+  // The key's is the only retain: the string the function makes its own.
   size_t retains = 0;
   for (size_t at = program.find("retain "); at != std::string::npos;
        at = program.find("retain ", at + 1))
     ++retains;
-  EXPECT_EQ(retains, 0u) << program;
-  EXPECT_TRUE(contains(program, "(%recv.obj.10, owned(%k.own.4) %k.11, "
-                                "owned(%v.own.6) %v.12)\n"))
+  EXPECT_EQ(retains, 1u) << program;
+  EXPECT_TRUE(contains(program, "  if %k.lent.5 {\n    retain %k.2\n  }\n"))
       << program;
-  EXPECT_TRUE(contains(module, "= ptr.load box, %self.addr.8\n")) << module;
+  EXPECT_TRUE(contains(program, "(%recv.obj.11, %k.12, "
+                                "owned(%v.own.6) %v.13)\n"))
+      << program;
+  EXPECT_TRUE(contains(module, "= ptr.load box, %self.addr.9\n")) << module;
   // The table, a struct's field of a class type that is not optional, is
   // never null (docs/pir.md §6).
-  EXPECT_TRUE(contains(module, "retain nonnull %elem.9\n")) << module;
-  EXPECT_TRUE(contains(module, "release %elem.9\n")) << module;
+  EXPECT_TRUE(contains(module, "retain nonnull %elem.10\n")) << module;
+  EXPECT_TRUE(contains(module, "release %elem.10\n")) << module;
   fs::remove_all(dir);
 }
 
@@ -3793,7 +3796,7 @@ TEST(Pkm, ACompiledCalleeIsLentWhatItsImporterKeeps) {
             "native fn width(s: view Str) -> int = \"pk_lent_width\";\n"
             "class Node { name: shared Str; }\n"
             "class Holder { n: shared Node?; }\n"
-            "fn stash(h: mutable Holder, n: shared Node) { h.n = n; }\n"
+            "fn stash(h: Holder, n: shared Node) { h.n = n; }\n"
             "fn named(n: shared Node) -> shared Str { return n.name; }\n");
   writeFile(dir / "lib.c", "#include <stdint.h>\n"
                            "int64_t pk_lent_width(void *s) { return s ? 7 : 0; "
@@ -3804,7 +3807,7 @@ TEST(Pkm, ACompiledCalleeIsLentWhatItsImporterKeeps) {
             "fn main() -> int {\n"
             "  s: shared = \"abc\" + \"def\";\n"
             "  n: shared = lib::Node(s);\n"
-            "  h: mutable = lib::Holder(None);\n"
+            "  h = lib::Holder(None);\n"
             "  lib::stash(move h, n);\n"
             "  io::println(Str<int>(lib::width(s)) + \" \" + lib::named(n) + "
             "\" \" + s);\n"
@@ -3915,9 +3918,9 @@ TEST(Pkm, ImportedInstantiationsAreReadFromTheirTemplates) {
       "fn setsSlot(h: inout Holder) -> Str =>\n"
       "  h.slot.v + Str(h.slot.set(\"other\" + \"?\"));\n"
       "fn main() -> int {\n"
-      "  c: mutable = cells::cellOf(\"old\" + \"?\");\n"
+      "  c = cells::cellOf(\"old\" + \"?\");\n"
       "  io::println(reads(c) + \" \" + replaces(c) + \" \" + reads(c));\n"
-      "  h: mutable = Holder(cells::slotOf(\"first\" + \".\"));\n"
+      "  h = Holder(cells::slotOf(\"first\" + \".\"));\n"
       "  io::println(readsSlot(h) + \" \" + setsSlot(h) + \" \" +\n"
       "              readsSlot(h));\n"
       "  return 0;\n"
@@ -3934,7 +3937,7 @@ TEST(Pkm, ImportedInstantiationsAreReadFromTheirTemplates) {
             "  return b.s + Str(c.size());\n"
             "}\n"
             "fn stored(b: view Box) -> Str {\n"
-            "  let c: mutable = labels::labelled(\"x\");\n"
+            "  let c = labels::labelled(\"x\");\n"
             "  return b.s + Str(c.put(\"y\"));\n"
             "}\n"
             "fn main() -> int {\n"
@@ -4807,7 +4810,7 @@ TEST(Pkm, WeakFieldsAcrossModules) {
             "    child.parent = self; child.next = self.first; self.first = "
             "child; }\n"
             "  view fn path() -> Str {\n"
-            "    match self.parent { p: Node { return p.path() + \"/\" + "
+            "    match self.parent { p: view Node { return p.path() + \"/\" + "
             "self.name; } None { return self.name.toString(); } } }\n"
             "}\n"
             "impl Node { fn __init__(name: Str) { self.name = move name; "
@@ -4823,8 +4826,8 @@ TEST(Pkm, WeakFieldsAcrossModules) {
             "  io::print(a.path() + \" \");\n"
             "  root = tree::Node(\"other\");\n"
             "  io::print(a.path() + \" \");\n"
-            "  match w { n: tree::Node { io::println(n.name); } None { "
-            "io::println(\"gone\"); } }\n"
+            "  match w { n: shared mutable tree::Node { io::println(n.name); "
+            "} None { io::println(\"gone\"); } }\n"
             "  return 0;\n}\n");
   auto paykan = [&](const std::string &args) {
     return run("cd " + dir.string() + " && " + paykanCmd() + " " + args);
@@ -4845,6 +4848,129 @@ TEST(Pkm, WeakFieldsAcrossModules) {
                            "    weak field parent: shared mutable $tree::Node?",
                            "    field first: shared mutable $tree::Node?"})
     EXPECT_TRUE(contains(dump.out, line)) << line << "\n" << dump.out;
+  fs::remove_all(dir);
+}
+
+// An enum's methods reach an importer (#578), from the sources and from the
+// .pkm alike: the interface carries them as a struct's, and the conformance
+// they give the enum lets a bound of the module's trait take it.
+TEST(Pkm, EnumMethodsAcrossModules) {
+  REQUIRE_BACKEND();
+  auto dir = fs::temp_directory_path() /
+             ("pkm_enum_methods_" + std::to_string(getpid()));
+  fs::remove_all(dir);
+  writeFile(dir / "shapes.pkn",
+            "trait Named { view fn name() -> Str; }\n"
+            "enum Color is Named { Red, Green }\n"
+            "impl Color {\n"
+            "  view fn name() -> Str {\n"
+            "    match self { Red { return \"red\"; } "
+            "Green { return \"green\"; } }\n"
+            "  }\n"
+            "  fn flip() { match self { Red { self = Color::Green; } "
+            "Green { self = Color::Red; } } }\n"
+            "  view fn same(other: Color) -> bool { return self == other; }\n"
+            "}\n"
+            "enum Shape { Circle(r: int), Rect(w: int, h: int) }\n"
+            "impl Shape {\n"
+            "  view fn area() -> int {\n"
+            "    match self {\n"
+            "      c: view Circle { return 3 * c.r * c.r; }\n"
+            "      r: view Rect { return r.w * r.h; }\n"
+            "    }\n"
+            "  }\n"
+            "}\n");
+  writeFile(dir / "main.pkn",
+            "import ::io; import shapes;\n"
+            "fn label<T is shapes::Named>(x: view T) -> Str "
+            "{ return x.name(); }\n"
+            "fn main() -> int {\n"
+            "  c = shapes::Color::Red;\n"
+            "  io::print(c.name() + \" \");\n"
+            "  c.flip();\n"
+            "  io::print(c.name() + \" \" + Str(c.same(shapes::Color::Green)) "
+            "+ \" \" + label(c) + \" \");\n"
+            "  s = shapes::Shape::Rect(3, 4);\n"
+            "  io::println(Str(s.area()) + \" \" + "
+            "Str(shapes::Shape::Circle(2).area()));\n"
+            "  return 0;\n}\n");
+  auto paykan = [&](const std::string &args) {
+    return run("cd " + dir.string() + " && " + paykanCmd() + " " + args);
+  };
+  const std::string expected = "red green True green 12 12\n";
+  auto src = paykan("--track-heap main.pkn");
+  ASSERT_EQ(src.exitCode, 0) << src.out;
+  EXPECT_TRUE(contains(src.out, expected)) << src.out;
+  EXPECT_TRUE(contains(src.out, "live blocks       : 0")) << src.out;
+  ASSERT_EQ(paykan("--emit-pkm shapes.pkn").exitCode, 0);
+  fs::remove(dir / "shapes.pkn");
+  auto pkm = paykan("--track-heap main.pkn");
+  ASSERT_EQ(pkm.exitCode, 0) << pkm.out;
+  EXPECT_TRUE(contains(pkm.out, expected)) << pkm.out;
+  EXPECT_TRUE(contains(pkm.out, "live blocks       : 0")) << pkm.out;
+  auto dump = paykan("pkm dump --section=iface shapes.pkm");
+  for (const char *line : {"    method name() -> Str flags 0x6",
+                           "    method flip() -> void flags 0x4",
+                           "    method same($shapes::Color) -> bool flags 0x6",
+                           "  impl $shapes::Named for $shapes::Color"})
+    EXPECT_TRUE(contains(dump.out, line)) << line << "\n" << dump.out;
+  fs::remove_all(dir);
+}
+
+// A generic enum's `impl` blocks, and the generic methods and `static fn`s
+// of an enum (#578), reach an importer the same way: the blocks travel in
+// the templates (TMPL `enum` owners), and the importer makes and emits the
+// instantiations its own code asks for.
+TEST(Pkm, GenericEnumMethodsAcrossModules) {
+  REQUIRE_BACKEND();
+  auto dir = fs::temp_directory_path() /
+             ("pkm_generic_enum_methods_" + std::to_string(getpid()));
+  fs::remove_all(dir);
+  writeFile(dir / "box.pkn",
+            "enum Maybe<T> { Just(v: T), Nothing }\n"
+            "impl Maybe<T> {\n"
+            "  view fn isJust() -> bool {\n"
+            "    match self { Just { return True; } "
+            "Nothing { return False; } }\n"
+            "  }\n"
+            "  view fn describe<U is Showable>(tag: view U) -> Str {\n"
+            "    return tag.toString() + \" \" + Str(self.isJust());\n"
+            "  }\n"
+            "}\n"
+            "impl Maybe<T is Copyable> {\n"
+            "  static fn just(v: T) -> Maybe<T> { return Maybe<T>::Just(v); }\n"
+            "}\n"
+            "enum Tag { A, B }\n"
+            "impl Tag {\n"
+            "  static fn first() -> Tag { return Tag::A; }\n"
+            "  view fn pick<T is Showable>(x: view T) -> Str "
+            "{ return self.toString() + \":\" + x.toString(); }\n"
+            "}\n");
+  writeFile(dir / "main.pkn",
+            "import ::io; import box;\n"
+            "fn main() -> int {\n"
+            "  m = box::Maybe<int>::just(7);\n"
+            "  io::println(Str(m.isJust()) + \" \" + m.toString() + \" \" + "
+            "m.describe(\"t\"));\n"
+            "  let t = box::Tag::first();\n"
+            "  io::println(t.toString() + \" \" + t.pick(3));\n"
+            "  return 0;\n}\n");
+  auto paykan = [&](const std::string &args) {
+    return run("cd " + dir.string() + " && " + paykanCmd() + " " + args);
+  };
+  const std::string expected = "True Just(v: 7) t True\nA A:3\n";
+  auto src = paykan("--track-heap main.pkn");
+  ASSERT_EQ(src.exitCode, 0) << src.out;
+  EXPECT_TRUE(contains(src.out, expected)) << src.out;
+  EXPECT_TRUE(contains(src.out, "live blocks       : 0")) << src.out;
+  ASSERT_EQ(paykan("--emit-pkm box.pkn").exitCode, 0);
+  auto dump = paykan("pkm dump --section=tmpl box.pkm");
+  EXPECT_TRUE(contains(dump.out, "    enum 0")) << dump.out;
+  fs::remove(dir / "box.pkn");
+  auto pkm = paykan("--track-heap main.pkn");
+  ASSERT_EQ(pkm.exitCode, 0) << pkm.out;
+  EXPECT_TRUE(contains(pkm.out, expected)) << pkm.out;
+  EXPECT_TRUE(contains(pkm.out, "live blocks       : 0")) << pkm.out;
   fs::remove_all(dir);
 }
 
@@ -5075,7 +5201,7 @@ class CK {
   v: int;
   view fn equals(other: Obj) -> bool {
     match other {
-      p: CK { return p.v == self.v; }
+      p: view CK { return p.v == self.v; }
       _ { return False; }
     }
   }
@@ -5103,7 +5229,7 @@ fn mkBox() -> GBox<int> { return GBox<int>(1); }
 fn mk() -> keys::Key { return keys::Key(1, 2); }
 fn mkc() -> keys::CK { return keys::CK(4); }
 class MSub extn keys::CK {
-  view fn equals(other: Obj) -> bool { match other { p: MSub { return p.v == self.v; } _ { return False; } } }
+  view fn equals(other: Obj) -> bool { match other { p: view MSub { return p.v == self.v; } _ { return False; } } }
 }
 impl MSub { fn __init__(v: int) { __super__(v); } }
 fn mksub(v: int) -> MSub { return MSub(v); }
@@ -5126,7 +5252,7 @@ import lib::mid;
 import lib::m2;
 import lib::lib2;
 class Sub extn keys::CK {
-  view fn equals(other: Obj) -> bool { match other { p: Sub { return p.v == self.v; } _ { return False; } } }
+  view fn equals(other: Obj) -> bool { match other { p: view Sub { return p.v == self.v; } _ { return False; } } }
 }
 impl Sub { fn __init__(v: int) { __super__(v); } }
 fn h<T is Hashable>(x: view T) -> int { return x.hash(); }
@@ -5159,7 +5285,7 @@ fn main() -> int {
   slots = Slots();
   a0 = 0;
   match slots.m { j: Just { a0 = j.v.a; } Nothing {} }
-  match slots.o { some: Some { io::println(Str(a0) + " " + Str(some.v.v)); } No {} }
+  match slots.o { some: view Some { io::println(Str(a0) + " " + Str(some.v.v)); } No {} }
   return 0;
 }
 )");
@@ -6006,13 +6132,14 @@ fn main() -> int {
   fs::remove_all(p.Dir);
 }
 
-// A cell crosses a module boundary (`atomic int`, `atomic int[3]`): a
-// handle goes to another module's function and comes back from one, a
-// class of the module holds cells and an importer's subclass adds one and
-// overrides a method that takes and returns a handle, a cell of an array
-// is changed by element on both sides, and a template of the module is
-// instantiated with a cell by the module, by a second module and by the
-// program.  The program prints what it prints as one file, without a leak,
+// A cell crosses a module boundary (`atomic int`, `atomic int[3]`): one is
+// borrowed by another module's function and a new one comes back from one, a
+// class of the module holds a cell and a frozen object whose cell its method
+// writes, an importer's subclass adds cells of its own and overrides a method
+// that borrows one, a cell of an array is changed by element on both sides,
+// and a template of the module is instantiated with a cell by the module, by
+// a second module and by the program, which reaches the cell it holds as a
+// `view`.  The program prints what it prints as one file, without a leak,
 // and a wrong argument is refused by the cell's type, whether the modules
 // come from their sources, the cache or prebuilt files.  An importer read
 // no cell's type before (`has unknown type 'atomic int'`), and a module
@@ -6025,21 +6152,22 @@ TEST(Pkm, AtomicTypesOnEveryPath) {
       fs::temp_directory_path() / ("pkm_atomic_" + std::to_string(getpid()));
   fs::remove_all(p.Dir);
   writeFile(p.Dir / "lib" / "cells.pkn",
-            R"(fn bump(c: atomic int) { c += 1; }
+            R"(class Count { n: atomic int; }
+fn bump(c: view atomic int) { c += 1; }
 fn fresh(v: int) -> atomic int { return v; }
-fn same(c: atomic int) -> atomic int { return c; }
+fn same(c: atomic int) -> atomic int { return move c; }
 fn zeros() -> atomic int[3] { return [0; 3]; }
-fn mark(a: atomic int[3], i: int) { a[i] += 1; }
-fn total(a: atomic int[3]) -> int { return a[0] + a[1] + a[2]; }
-fn each(f: (atomic int) -> int, c: atomic int) -> int { return f(c); }
+fn mark(a: view atomic int[3], i: int) { a[i] += 1; }
+fn total(a: view atomic int[3]) -> int { return a[0] + a[1] + a[2]; }
+fn each(f: (view atomic int) -> int, c: view atomic int) -> int { return f(c); }
 class Session {
-  closed: atomic int;
+  closed: atomic Count;
   id: int;
-  fn close(by: atomic int) -> atomic int {
+  fn close(by: view atomic int) -> int {
     self.id += 1;
     by += self.id;
-    self.closed += 1;
-    return by;
+    self.closed.n += 1;
+    return self.id;
   }
 }
 class Tally { hits: atomic int[3]; done: atomic bool; level: atomic u8; }
@@ -6047,16 +6175,16 @@ impl Tally {
   view fn sum() -> int { return self.hits[0] + self.hits[1] + self.hits[2]; }
 }
 class Slot<T> { v: T; }
-impl Slot<T is Copyable> { view fn get() -> T { return self.v; } }
-class Kept<T> { v: mutable T; }
-fn slot(c: atomic int) -> Slot<atomic int> { return Slot<atomic int>(c); }
+impl Slot<T> { view fn cell() -> view T { return self.v; } }
+class Kept<T> { v: T; }
+fn slot(v: int) -> Slot<atomic int> { return Slot<atomic int>(v); }
 fn kept(v: int) -> Kept<atomic int[2]> { return Kept<atomic int[2]>([v; 2]); }
 )");
   writeFile(p.Dir / "lib" / "pool.pkn",
             R"(import lib::cells as c;
 class Pool { slots: c::Slot<atomic int[3]>; n: atomic int; }
 fn pool(n: atomic int) -> Pool {
-  return Pool(c::Slot<atomic int[3]>(c::zeros()), n);
+  return Pool(c::Slot<atomic int[3]>(c::zeros()), move n);
 }
 fn flag() -> c::Slot<atomic bool> { return c::Slot<atomic bool>(True); }
 )");
@@ -6076,66 +6204,64 @@ import lib::cells as c;
 import lib::pool;
 
 class Timed extn c::Session {
-  ticks: atomic int;
-  fn close(by: atomic int) -> atomic int {
+  ticks: atomic c::Count;
+  own: atomic int;
+  fn close(by: view atomic int) -> int {
     self.id += 1;
     by += 100;
-    self.ticks += 1;
-    return self.ticks;
+    self.own += 1;
+    let v: int = self.own;
+    self.ticks.n += v;
+    return self.id;
   }
 }
 
-fn twice(x: atomic int) -> int { x += x; return x; }
+fn twice(x: view atomic int) -> int { x += x; let v: int = x; return v; }
 
 fn main() -> int {
-  n: atomic int = 0;
-  c::bump(n);
+  let cnt: atomic c::Count = c::Count(0);
+  c::bump(cnt.n);
   k = c::fresh(3);
   k += 1;
-  m = c::same(n);
+  m = c::same(c::fresh(10));
   m += 10;
-  io::println(Str(n) + " " + Str(k) + " " + Str(c::each(twice, k)) + " " + Str(k));
+  io::println(Str(cnt.n) + " " + Str(k) + " " + Str(c::each(twice, k)) + " " + Str(m));
 
-  s: mutable c::Session = c::Session(n, 5);
+  s: c::Session = c::Session(cnt, 5);
   r = s.close(k);
-  r += 1;
-  t: atomic int = 0;
-  d: mutable c::Session = Timed(n, 7, t);
+  let ticks: atomic c::Count = c::Count(0);
+  d: c::Session = Timed(cnt, 7, ticks, 0);
   q = d.close(k);
-  q += 1;
-  d.closed += 1;
-  io::println(Str(n) + " " + Str(k) + " " + Str(t));
+  d.closed.n += 1;
+  io::println(Str(cnt.n) + " " + Str(k) + " " + Str(ticks.n) + " " + Str(r) + " " + Str(q));
 
   hits = c::zeros();
   c::mark(hits, 1);
   c::mark(hits, 1);
   hits[2] += 4;
-  let tally: atomic c::Tally = c::Tally(hits, False, u8(250));
+  let tally: atomic c::Tally = c::Tally([0; 3], False, u8(250));
   tally.hits[0] += 5;
+  c::mark(tally.hits, 2);
   tally.done = True;
   tally.level += 10;
   parallel for i in 0..40 {
-    if i % 10 == 0 { c::bump(n); c::mark(hits, 0); }
+    if i % 10 == 0 { c::bump(cnt.n); c::mark(hits, 0); }
   }
-  io::println(Str(c::total(hits)) + " " + Str(tally.sum()) + " " + Str(tally.done) + " " + Str(tally.level) + " " + Str(n));
+  io::println(Str(c::total(hits)) + " " + Str(tally.sum()) + " " + Str(tally.done) + " " + Str(tally.level) + " " + Str(cnt.n));
 
-  let sl = c::slot(n);
-  h = sl.get();
-  h += 1;
+  let sl = c::slot(5);
+  c::bump(sl.cell());
   let own = c::Slot<atomic f32>(f32(1.5));
-  o = own.get();
-  o += 0.25;
-  o2 = own.get();
+  own.v += 0.25;
   let kept = c::kept(4);
   kept.v[1] += 3;
   let mine = c::Kept<atomic int>(c::fresh(8));
   mine.v += 1;
-  let p = pool::pool(n);
-  arr = p.slots.get();
-  arr[2] += 6;
+  let p = pool::pool(0);
+  c::mark(p.slots.cell(), 2);
   p.n += 1;
-  fl = pool::flag().get();
-  io::println(Str(n) + " " + Str(o2) + " " + Str(kept.v[0] + kept.v[1]) + " " + Str(mine.v) + " " + Str(c::total(arr)) + " " + Str(fl));
+  let fl = pool::flag();
+  io::println(Str(sl.v) + " " + Str(own.v) + " " + Str(kept.v[0] + kept.v[1]) + " " + Str(mine.v) + " " + Str(c::total(p.slots.cell())) + " " + Str(fl.v));
   return 0;
 }
 )");
@@ -6150,18 +6276,110 @@ fn main() -> int {
        "bad.pkn:6:11: error: argument 1 of 'c::mark' has type 'atomic int', "
        "expected 'atomic int[3]'\n"}};
   p.Ok = "ok.pkn";
-  p.OkOutput = "11 4 8 8\n13 115 2\n15 15 True 4 17\n19 1.75 11 9 6 True\n";
+  p.OkOutput = "1 4 8 20\n3 114 1 6 8\n10 6 True 4 7\n6 1.75 11 9 1 True\n";
+  expectOnEveryPath(p);
+  fs::remove_all(p.Dir);
+}
+
+// A cell of a module's enum whose variants have no fields crosses the
+// import: the interface spells it `atomic $jobs::Tag`, which an importer
+// reads as the cell, not as the frozen object of a class.  The program
+// borrows a field's cell into the module's function, exchanges and
+// compare-exchanges a cell the module made, moves it through the module,
+// stores to an element of a cell of an array, to the cell of an importer's
+// subclass in a `parallel for` and matches an optional cell, calling the
+// enum's `view fn` on each; a method that writes `self`, `+=` and a wrong
+// argument are refused, whether the module comes from its source, the cache
+// or a prebuilt file.
+TEST(Pkm, AnEnumCellOnEveryPath) {
+  REQUIRE_BACKEND();
+  EveryPathProject p;
+  p.Dir =
+      fs::temp_directory_path() / ("pkm_enum_cell_" + std::to_string(getpid()));
+  fs::remove_all(p.Dir);
+  writeFile(p.Dir / "lib" / "jobs.pkn",
+            R"(enum Tag { Idle, Busy, Done }
+impl Tag {
+  view fn num() -> int { match self { Idle { return 1; } Busy { return 2; } Done { return 3; } } }
+  fn next() { match self { Idle { self = Tag::Busy; } _ { self = Tag::Done; } } }
+}
+class Job { name: Str; state: atomic Tag; }
+impl Job { view fn cell() -> view atomic Tag { return self.state; } }
+struct Slot { s: atomic Tag; }
+fn set(c: view atomic Tag, t: Tag) { c = t; }
+fn fresh() -> atomic Tag { return Tag::Busy; }
+fn same(c: atomic Tag) -> atomic Tag { return move c; }
+fn peek<T>(x: view atomic Tag, other: T) -> int { return x.num(); }
+fn opt() -> atomic Tag? { return Tag::Done; }
+fn cells() -> atomic Tag[2] { return [Tag::Busy; 2]; }
+)");
+  writeFile(p.Dir / "bad.pkn",
+            R"(import lib::jobs;
+fn main() -> int {
+  f = jobs::fresh();
+  f.next();
+  f += jobs::Tag::Busy;
+  jobs::set("s", jobs::Tag::Busy);
+  return 0;
+}
+)");
+  writeFile(p.Dir / "ok.pkn",
+            R"(import ::io;
+import lib::jobs;
+
+class Timed extn jobs::Job { phase: atomic jobs::Tag; }
+
+fn main() -> int {
+  j = jobs::Job("a", jobs::Tag::Idle);
+  jobs::set(j.state, jobs::Tag::Done);
+  jobs::set(j.cell(), jobs::Tag::Busy);
+  let s = jobs::Slot(jobs::Tag::Busy);
+  f = jobs::fresh();
+  let old = f.exchange(jobs::Tag::Idle);
+  expected = jobs::Tag::Idle;
+  let won = f.compareExchange(expected, jobs::Tag::Done);
+  g = jobs::same(move f);
+  a = jobs::cells();
+  a[0] = jobs::Tag::Idle;
+  let t: atomic Timed = Timed("t", jobs::Tag::Idle, jobs::Tag::Busy);
+  parallel for i in 0..40 {
+    if i == 7 { t.phase = jobs::Tag::Done; }
+  }
+  match jobs::opt() {
+    v: atomic jobs::Tag { io::print("opt " + Str(v) + " "); }
+    None { }
+  }
+  io::println(j.name + " " + Str(j.state) + " " + Str(s.s.num()) + " " + Str(old) + " " + Str(won) + " " + Str(g));
+  io::println(Str(jobs::peek(j.state, 1)) + " " + Str(a[0]) + " " + Str(a[1].num()) + " " + Str(t.phase) + " " + Str(t.cell().num()));
+  return 0;
+}
+)");
+  p.Libs = {"jobs"};
+  p.Mixed = "jobs";
+  p.Rejected = {
+      {"bad.pkn",
+       "bad.pkn:4:3: error: 'f' is an 'atomic Tag', which changes by '=', "
+       "'exchange' and 'compareExchange' only, and 'next' is not a 'view "
+       "fn'\n"
+       "bad.pkn:5:3: error: 'f' is an 'atomic Tag': 'Tag' has no arithmetic, "
+       "so neither '+=' nor '-='; its atomic operations are '=', 'exchange' "
+       "and 'compareExchange'\n"
+       "bad.pkn:6:13: error: argument 1 of 'jobs::set' has type 'Str', "
+       "expected 'atomic Tag'\n"}};
+  p.Ok = "ok.pkn";
+  p.OkOutput = "opt Done a Busy 2 Busy True Done\n2 Idle 2 Done 1\n";
   expectOnEveryPath(p);
   fs::remove_all(p.Dir);
 }
 
 // A `__deinit__` takes no lock (it may run in a `lock` block), so what it
-// counts across threads it counts in a cell: a module's class holds the
-// cell and its `__deinit__` adds to it, for an object the importer lets go
-// of, for one a `parallel for` body makes, and after the `__deinit__` of an
-// importer's subclass, which adds to a cell of its own.  On every path the
-// module comes from: its source, the cache entry an earlier run wrote, and
-// a prebuilt file with the source gone.
+// counts across threads it counts in a cell: a module's class holds a frozen
+// object whose cell its `__deinit__` adds to, for an object the importer lets
+// go of, for one a `parallel for` body makes, and after the `__deinit__` of an
+// importer's subclass, which adds to a cell of its own.  A cell is move-only,
+// so the module's own cell crosses the import by `move` instead.  On every
+// path the module comes from: its source, the cache entry an earlier run
+// wrote, and a prebuilt file with the source gone.
 TEST(Pkm, ADeinitCountsInACellOfItsModule) {
   REQUIRE_BACKEND();
   EveryPathProject p;
@@ -6169,35 +6387,37 @@ TEST(Pkm, ADeinitCountsInACellOfItsModule) {
           ("pkm_atomic_deinit_" + std::to_string(getpid()));
   fs::remove_all(p.Dir);
   writeFile(p.Dir / "lib" / "sessions.pkn",
-            R"(fn bump(c: atomic int) { c += 1; }
+            R"(class Counter { n: atomic int; }
+fn bump(c: view atomic int) { c += 1; }
 fn fresh(v: int) -> atomic int { return v; }
-class Session { closed: atomic int; id: int; }
-impl Session { fn __deinit__() { self.closed += 1; } }
+class Session { closed: atomic Counter; id: int; }
+impl Session { fn __deinit__() { self.closed.n += 1; } }
 )");
   writeFile(p.Dir / "main.pkn",
             R"(import ::io;
 import lib::sessions as x;
-class Logged extn x::Session { seen: atomic int; }
-impl Logged { fn __deinit__() { self.seen += self.id; } }
+class Logged extn x::Session { seen: atomic x::Counter; }
+impl Logged { fn __deinit__() { self.seen.n += self.id; } }
 fn main() -> int {
-  n: atomic int = 0;
-  x::bump(n);
+  let n: atomic x::Counter = x::Counter(0);
+  x::bump(n.n);
   { let s = x::Session(n, 4); }
-  io::println(n);
-  seen = x::fresh(0);
+  io::println(n.n);
+  let seen: atomic x::Counter = x::Counter(0);
+  k = x::fresh(3);
   {
     let l = Logged(n, 5, seen);
     let m: x::Session = Logged(n, 6, seen);
   }
   parallel for i in 0..8 { let s = x::Session(n, i); }
-  io::println(Str(n) + " " + Str(seen));
+  io::println(Str(n.n) + " " + Str(seen.n) + " " + Str(k));
   return 0;
 }
 )");
   p.Libs = {"sessions"};
   p.Mixed = "sessions";
   p.Ok = "main.pkn";
-  p.OkOutput = "2\n12 11\n";
+  p.OkOutput = "2\n12 11 3\n";
   expectOnEveryPath(p);
   fs::remove_all(p.Dir);
 }
@@ -6311,8 +6531,8 @@ fn right() -> int {
   return a * 10 + b + n::swapped(1, 2);
 }
 fn rightStr() -> Str {
-  s: mutable = "r";
-  t: mutable = "s";
+  s = "r";
+  t = "s";
   n::exchange(s, t);
   return s + t + n::holder("k").copied();
 }
@@ -6392,8 +6612,8 @@ fn left(k: int) -> Str {
 fn show(r: int ! n::B | n::A) -> Str {
   match r {
     v: int { return Str(v); }
-    ! e: n::A { return e.message(); }
-    ! e: n::B { return e.message(); }
+    ! e: view n::A { return e.message(); }
+    ! e: view n::B { return e.message(); }
   }
 }
 fn again(k: int) -> Str {
@@ -6712,7 +6932,7 @@ fn main() -> int {
   let a = mb::ints();
   io::println(Str(a.len()) + " " + Str(a.at(0)) + " " + Str(a.get(1)));
   io::println(mb::inside());
-  let own: mutable = mb::floats();
+  let own = mb::floats();
   let n = own.get().len();
   io::println(Str(n) + " " + Str(own.get().at(0)));
   return 0;
@@ -6784,7 +7004,8 @@ TEST(Pkm, ErrorResultsAcrossModules) {
             "  match use(9) { n: int { } e: _ { io::println(e.message()); } }\n"
             "  match files::nested(0) {\n"
             "    r: int ! files::Denied { match r { n: int { "
-            "io::println(\"nested \" + Str(n)); } ! e: files::Denied { } } }\n"
+            "io::println(\"nested \" + Str(n)); } ! e: view files::Denied { } "
+            "} }\n"
             "    ! e: files::NotFound { }\n  }\n"
             "  match files::check(True) { void { } ! e: files::Denied { "
             "io::println(\"checked\"); } }\n"
@@ -6992,16 +7213,16 @@ TEST(Pkm, ErrorArmsReachAnImporter) {
             "  return Failed(0);\n}\n"
             "fn side<T>(r: T ! Failed) -> Str {\n"
             "  match r {\n"
-            "    v: T { return \"value\"; }\n"
-            "    ! e: Failed { return e.message(); }\n  }\n}\n"
+            "    v: view T { return \"value\"; }\n"
+            "    ! e: view Failed { return e.message(); }\n  }\n}\n"
             "fn marked<T>(r: T ! Failed) -> Str {\n"
             "  match r {\n"
-            "    ! e: Failed { return \"marked \" + e.message(); }\n"
+            "    ! e: view Failed { return \"marked \" + e.message(); }\n"
             "    _ { return \"value\"; }\n  }\n}\n"
             "fn both(r: Failed ! Failed) -> Str {\n"
             "  match r {\n"
-            "    f: Failed { return \"value\"; }\n"
-            "    ! e: Failed { return \"both \" + e.message(); }\n  }\n}\n"
+            "    f: view Failed { return \"value\"; }\n"
+            "    ! e: view Failed { return \"both \" + e.message(); }\n  }\n}\n"
             "fn made<T>(x: T, k: int) -> Str {\n"
             "  match make(k) {\n"
             "    f: Failed { return \"value\"; }\n"
@@ -7079,22 +7300,22 @@ TEST(Pkm, AnImportersAdviceSpellsAnArmAsItsModuleWritesIt) {
            "class W<X> is Raisable;\n"
            "impl W<X> { view fn message() -> Str => \"w\"; }\n"
            "fn st<T>(r: T ! err::Status) -> int {\n"
-           "  match r { v: T { return 0; } " +
-           mark + "e: err::Status { return 1; } }\n}\n" +
+           "  match r { v: view T { return 0; } " +
+           mark + "e: view err::Status { return 1; } }\n}\n" +
            "fn ww<U>(r: int ! W<U>) -> int {\n"
            "  match r { n: int { return n; } " +
-           mark + "x: W<U> { return 1; } }\n}\n" +
+           mark + "x: view W<U> { return 1; } }\n}\n" +
            "class H<T> { r: T ! Failed; }\n"
            "impl H<T> {\n"
            "  fn __init__(r: T ! Failed) { self.r = move r; }\n"
            "  view fn k() -> int {\n"
-           "    match self.r { v: T { return 0; } " +
-           mark + "e: Failed { return 1; } }\n  }\n}\n" +
+           "    match self.r { v: view T { return 0; } " +
+           mark + "e: view Failed { return 1; } }\n  }\n}\n" +
            "struct SH<T> { r: T ! Failed; }\n"
            "impl SH<T> {\n"
            "  view fn k() -> int {\n"
-           "    match self.r { v: T { return 0; } " +
-           mark + "e: Failed { return 1; } }\n  }\n}\n" + use;
+           "    match self.r { v: view T { return 0; } " +
+           mark + "e: view Failed { return 1; } }\n  }\n}\n" + use;
   };
   writeFile(dir / "holds.pkn", holds("", ""));
   writeFile(dir / "main.pkn",
@@ -7113,14 +7334,14 @@ TEST(Pkm, AnImportersAdviceSpellsAnArmAsItsModuleWritesIt) {
     auto r = paykan(flags + " --check-only main.pkn");
     EXPECT_NE(r.exitCode, 0) << how;
     for (const char *want :
-         {"holds.pkn:7:32: error: 'Status' is an error of 'int ! Status', "
-          "and an error arm starts with '!': write '! e: err::Status'",
+         {"holds.pkn:7:37: error: 'Status' is an error of 'int ! Status', "
+          "and an error arm starts with '!': write '! e: view err::Status'",
           "holds.pkn:10:34: error: 'W<Mine>' is an error of 'int ! W<Mine>', "
-          "and an error arm starts with '!': write '! x: W<U>'",
-          "holds.pkn:16:39: error: 'Failed' is an error of 'int ! Failed', "
-          "and an error arm starts with '!': write '! e: Failed'",
-          "holds.pkn:22:39: error: 'Failed' is an error of 'int ! Failed', "
-          "and an error arm starts with '!': write '! e: Failed'"})
+          "and an error arm starts with '!': write '! x: view W<U>'",
+          "holds.pkn:16:44: error: 'Failed' is an error of 'int ! Failed', "
+          "and an error arm starts with '!': write '! e: view Failed'",
+          "holds.pkn:22:44: error: 'Failed' is an error of 'int ! Failed', "
+          "and an error arm starts with '!': write '! e: view Failed'"})
       EXPECT_TRUE(contains(r.out, want)) << how << ": " << want << "\n"
                                          << r.out;
     return r.out;
@@ -7384,7 +7605,7 @@ TEST(Pkm, AGenericErrorSetReachesAnImporter) {
             "fn lost(k: int) -> int ! Lost {\n"
             "  if k < 0 { raise Lost(); }\n  return k;\n}\n"
             "fn orElse<E is Raisable>(r: int ! E, d: int) -> int {\n"
-            "  match r { v: int { return v; } ! e: E { return d; } }\n}\n"
+            "  match r { v: int { return v; } ! e: view E { return d; } }\n}\n"
             "class Hold<E is Raisable> { r: int ! E; }\n"
             "impl Hold<E is Raisable> {\n"
             "  view fn pick(d: int) -> int {\n"
@@ -7528,7 +7749,7 @@ TEST(Pkm, AnImportedResultKeepsItsValuesQualifier) {
                               "  let s: shared m::Node = m::Node(1);\n"
                               "  match m::same(s) {\n"
                               "    v: m::Node {\n"
-                              "      w: mutable m::Node = move v;\n"
+                              "      w: m::Node = move v;\n"
                               "      w.id = 9;\n"
                               "      let g: mutex m::Node = move w;\n"
                               "      let r = await bump(g);\n"
@@ -7544,58 +7765,58 @@ TEST(Pkm, AnImportedResultKeepsItsValuesQualifier) {
             "  let s: shared m::Node = m::Node(1);\n"
             "  let w: shared mutable m::Node = m::Node(2);\n"
             "  match m::both(w) {\n"
-            "    v: m::Node { let u: mutable m::Node = move v; }\n"
+            "    v: m::Node { let u: m::Node = move v; }\n"
             "    ! e: err::Status { }\n"
             "  }\n"
             "  match m::maybe(s) {\n"
-            "    v: m::Node? { let u: mutable m::Node? = move v; }\n"
+            "    v: m::Node? { let u: m::Node? = move v; }\n"
             "    ! e: err::Status { }\n"
             "  }\n"
             "  i, x = m::pair(s);\n"
             "  match move x {\n"
-            "    v: m::Node { let u: mutable m::Node = move v; }\n"
+            "    v: m::Node { let u: m::Node = move v; }\n"
             "    ! e: err::Status { }\n"
             "  }\n"
             "  let g = m::fun();\n"
             "  match g(s) {\n"
-            "    v: m::Node { let u: mutable m::Node = move v; }\n"
+            "    v: m::Node { let u: m::Node = move v; }\n"
             "    ! e: err::Status { }\n"
             "  }\n"
             "  let o = m::Holder(m::same(s));\n"
             "  match o.f {\n"
-            "    v: m::Node { let u: m::Node = v; }\n"
-            "    ! e: err::Status { }\n"
+            "    v: shared m::Node { let u: m::Node = v; }\n"
+            "    ! e: view err::Status { }\n"
             "  }\n"
             "  match m::several(w) {\n"
             "    ! e: err::Status { }\n"
-            "    v: m::Node { let u: mutable m::Node = move v; }\n"
+            "    v: m::Node { let u: m::Node = move v; }\n"
             "    e: _ { }\n"
             "  }\n"
             "  match id(m::same(s)) {\n"
-            "    v: m::Node { let u: mutable m::Node = move v; }\n"
+            "    v: m::Node { let u: m::Node = move v; }\n"
             "    ! e: err::Status { }\n"
             "  }\n"
             "  return 0;\n}\n"
             "fn id<T>(x: T) -> T { return x; }\n");
   const std::string shared = "a 'shared' reference is stored only as 'shared'";
-  const std::string toMutable = "in variable 'u', a 'mutable' reference: ";
+  const std::string toUnique = "in variable 'u', a unique reference: ";
   const std::vector<std::string> shapeErrors = {
       "shapes.pkn:7:18: error: cannot store a 'shared mutable Node' " +
-          toMutable +
+          toUnique +
           "a 'shared mutable' reference is stored only as 'shared mutable'",
-      "shapes.pkn:11:19: error: cannot store a 'shared Node?' " + toMutable +
+      "shapes.pkn:11:19: error: cannot store a 'shared Node?' " + toUnique +
           shared,
-      "shapes.pkn:16:18: error: cannot store a 'shared Node' " + toMutable +
+      "shapes.pkn:16:18: error: cannot store a 'shared Node' " + toUnique +
           shared,
-      "shapes.pkn:21:18: error: cannot store a 'shared Node' " + toMutable +
+      "shapes.pkn:21:18: error: cannot store a 'shared Node' " + toUnique +
           shared,
-      "shapes.pkn:26:18: error: cannot store a 'shared Node' in variable 'u', "
+      "shapes.pkn:26:25: error: cannot store a 'shared Node' in variable 'u', "
       "a unique reference: " +
           shared,
       "shapes.pkn:31:18: error: cannot store a 'shared mutable Node' " +
-          toMutable +
+          toUnique +
           "a 'shared mutable' reference is stored only as 'shared mutable'",
-      "shapes.pkn:35:18: error: cannot store a 'shared Node' " + toMutable +
+      "shapes.pkn:35:18: error: cannot store a 'shared Node' " + toUnique +
           shared,
   };
   auto paykan = [&](const std::string &args) {
@@ -7609,7 +7830,7 @@ TEST(Pkm, AnImportedResultKeepsItsValuesQualifier) {
     EXPECT_NE(r.exitCode, 0) << how;
     EXPECT_TRUE(
         contains(r.out, "main.pkn:14:7: error: cannot store a 'shared Node' in "
-                        "variable 'w', a 'mutable' reference: " +
+                        "variable 'w', a unique reference: " +
                             shared))
         << how << ": " << r.out;
     auto s = paykan(flags + " --check-only shapes.pkn");

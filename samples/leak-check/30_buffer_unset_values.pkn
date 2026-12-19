@@ -52,7 +52,7 @@ struct Handler {
 fn code(r: ! err::Status) -> Str {
   match r {
     void { return "Ok"; }
-    e: _ { return err::name(e.code); }
+    e: view _ { return err::name(e.code); }
   }
 }
 
@@ -60,7 +60,7 @@ fn code(r: ! err::Status) -> Str {
 fn must(r: ! err::Status) {
   match r {
     void { }
-    e: _ { io::println("unexpected: " + e.message()); }
+    e: view _ { io::println("unexpected: " + e.message()); }
   }
 }
 

@@ -68,12 +68,12 @@ impl Cell<T> {
 
 fn main() -> int {
   {
-    let w: mutable Writer = Buffered(Handle("log"), 0, 64);
+    let w: Writer = Buffered(Handle("log"), 0, 64);
     io::println("open " + w.out.name);
     w.write();
     w.write();
   }
-  t: mutable = Tag("first");
+  t = Tag("first");
   let c = Cell<int>(1);
   io::println("swap");
   t = Tag("second");

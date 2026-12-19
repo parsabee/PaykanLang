@@ -5,7 +5,7 @@ class Node {
   v: int;
 }
 class H {
-  n: mutable Node;
+  n: Node;
 }
 
 // The result turns shared here, so no caller checks it.

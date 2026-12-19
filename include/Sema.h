@@ -91,6 +91,7 @@ struct SemaContext {
   std::vector<ast::ClassDecl *> ForeignClasses;
   std::vector<ast::FuncDecl *> ForeignFunctions;
   std::vector<ast::StructDecl *> ForeignStructs;
+  std::vector<ast::EnumDecl *> ForeignEnums;
   /// A file an AST's source locations point into: its name as diagnostics
   /// show it, and its lines (null when its source is not at hand, as for
   /// the templates of a module file), which Owner keeps alive.  For an
@@ -104,8 +105,9 @@ struct SemaContext {
     std::shared_ptr<void> Owner;
     std::string Module;
   };
-  /// The file each of ForeignClasses, ForeignFunctions and ForeignStructs
-  /// points into: its template's module's, whose locations a clone keeps.
+  /// The file each of ForeignClasses, ForeignFunctions, ForeignStructs and
+  /// ForeignEnums points into: its template's module's, whose locations a
+  /// clone keeps.
   std::unordered_map<const ast::Decl *, SourceFile> ForeignSources;
   /// The resolver Sema made when its caller set none (one without a
   /// cache), which the lowering then reads the modules loaded from `.pkm`
@@ -128,12 +130,14 @@ struct SemaContext {
   /// into (the lowering's warnings name it).
   SourceFile Source;
   /// The instantiations of generic methods (#353) whose owner another
-  /// module defines (an imported class or struct, or an instantiation an
-  /// import exports): each a declaration by the owner's name holding those
-  /// methods alone.  The lowering emits them as shared copies, one per
-  /// program, and takes the owner and its other methods from its module.
+  /// module defines (an imported class, struct or enum, or an
+  /// instantiation an import exports): each a declaration by the owner's
+  /// name holding those methods alone.  The lowering emits them as shared
+  /// copies, one per program, and takes the owner and its other methods
+  /// from its module.
   std::vector<ast::ClassDecl *> ForeignMethodClasses;
   std::vector<ast::StructDecl *> ForeignMethodStructs;
+  std::vector<ast::EnumDecl *> ForeignMethodEnums;
   /// The structs with generic methods (#353), by name: code of the struct
   /// that a module may never make an instantiation of, though another
   /// does.  What the lowering derives from "every method of the struct is
@@ -210,12 +214,14 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
     /// The subject a ViewBinding names a `view` of: a `view` result may be
     /// part of it.
     StringMap<const ast::Expr *> ViewSubjects;
+    /// For an arm that binds a `let` subject: the `let` variable it is part
+    /// of.  The binding is a Let of its own, so what the subject holds in its
+    /// own value stays frozen; this is the name to blame for it, the binding
+    /// being no `let` anyone wrote.
+    StringMap<std::string> LetSubjects;
     /// The qualifier of each reference bound here (the prototype); absent
     /// for unique.
     StringMap<ast::Qualifier> Quals;
-    /// The arms' bindings here that own an error (of a temporary, or with
-    /// `match move`): unique and immutable, as an error takes no qualifier.
-    StringSet OwnedErrors;
     /// The scope's number, unique in the program (ScopeGuard): with a name,
     /// the key of a variable's state (varKey).
     unsigned Id = 0;
@@ -316,6 +322,10 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
 
   /// The kind of variable @p name where it is bound (innermost first).
   VarKind varKind(std::string_view name) const;
+
+  /// The `let` variable @p name binds part of (Scope::LetSubjects), or ""
+  /// when @p name is not such a binding.
+  std::string letSubject(std::string_view name) const;
   /// Error at @p loc (and false) unless variable @p name may be assigned.
   bool checkReassignable(const std::string &name, ast::SourceLocation loc);
 
@@ -382,12 +392,13 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// @p implicitMove: @p src,
   /// an owned local or by-value parameter, leaves as by `move` (a `return`,
   /// always its last use).
-  /// @p stored: the slot is one a string may be changed in place through
-  /// whatever its own qualifier says: a field, an element or a payload
-  /// (written as what holds it is), what an `inout` binding names, or a
-  /// native function's parameter (#363, Expr::isUnshared).  A `mutable`
-  /// parameter is the callee's to make its own (the lowering's
-  /// declareParam): not every caller sees that it is `mutable`.
+  /// @p stored: the slot is storage the string stays in, which a change in
+  /// place is made through: a variable, a field, an element, a payload,
+  /// what an `inout` binding names, or a native function's parameter (#363,
+  /// Expr::isUnshared).  A reference on its way elsewhere is no such place:
+  /// a by-value parameter is the callee's to make its own (the lowering's
+  /// declareParam, since not every caller sees the parameter's qualifier),
+  /// and a result is owned where its caller stores it.
   bool checkQualifiedFlow(ast::Qualifier dst, ast::Expr *src,
                           const std::string &what, ast::SourceLocation loc,
                           bool implicitMove = false, bool materialize = true,
@@ -821,15 +832,29 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// A warning when the atomic @p place of the enclosing function changes
   /// on every iteration of a `parallel for` (the statement at @p loc is
   /// the body's own, under no condition): each operation moves the cell's
-  /// cache line between cores (benchmarks/README.md).
-  void warnAtomicEveryIteration(const ast::Expr *place,
-                                ast::SourceLocation loc);
+  /// cache line between cores (benchmarks/README.md).  @p counts: the
+  /// change is an add (`+=`, `-=`), which a reduction may stand in for.
+  void warnAtomicEveryIteration(const ast::Expr *place, ast::SourceLocation loc,
+                                bool counts);
+  /// Whether @p node, a method call on the cell @p at, calls a method of
+  /// the enum the cell holds: one that is no cell operation (`exchange`,
+  /// `compareExchange`, `clone`), which runs on the tag the cell holds.
+  static bool readsCellForMethod(const ast::MethodCallExpr *node,
+                                 const ast::AtomicType *at);
   /// `x.exchange(v)` and `x.compareExchange(expected, desired)` on an
   /// `atomic` place: the result's type, or nullptr after an error.
   ast::Type *checkAtomicMethodCall(ast::MethodCallExpr *node,
                                    ast::AtomicType *at);
+  /// The cell a slot of type @p want holds: the type itself, or the value
+  /// of an optional of one (`T?` of a generic's `atomic int`), which takes
+  /// the cell as the bare type does.  nullptr for anything else.
+  static ast::AtomicType *cellSlot(ast::Type *want);
   /// A variable, or a field reached through variables and fields only.
   static bool isPlaceChain(const ast::Expr *e);
+  /// Whether @p e, a method call's receiver, is taken as the cell it names
+  /// where it names one: a place, an element of one, or a field or tuple
+  /// element of any value.
+  static bool receiverTakesCell(const ast::Expr *e);
   /// Whether the place chain @p e starts at a `move` (`move x`, `(move
   /// x).f`): typing it again would see the variable moved.
   static bool movesPlace(const ast::Expr *e);
@@ -869,17 +894,24 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// array is read by element).
   bool checkAtomicReadable(ast::AtomicType *at, const std::string &what,
                            ast::SourceLocation loc);
-  /// The cell of an array that the argument @p arg, typed @p ty to infer
-  /// its call's type arguments, gives as its handle (WantArrayCellHandle);
-  /// null for any other argument.
-  static ast::AtomicType *arrayCellArg(const ast::Expr *arg, ast::Type *ty);
+  /// The cell of an array that the argument @p arg, typed @p ty, gives as
+  /// its handle -- which is the only thing it gives; null for any other
+  /// argument.
+  static ast::AtomicArrayType *arrayCellArg(const ast::Expr *arg,
+                                            ast::Type *ty);
   /// A cell of an array @p cell, which the argument @p arg gave as its
   /// handle (arrayCellArg), for a parameter of type @p param, the
   /// template's (inferTypeArgs) or the instance's: an `atomic` parameter
   /// takes it, and any other refuses it, as a read of the cell is refused
   /// (checkAtomicReadable).
-  bool checkArrayCellArg(const ast::Expr *arg, ast::AtomicType *cell,
+  bool checkArrayCellArg(const ast::Expr *arg, ast::AtomicArrayType *cell,
                          ast::Type *param);
+  /// Read the cell @p at that the argument @p arg handed over as a cell for
+  /// a generic call's inference (`move c`), for a parameter of the instance
+  /// that wants a value: the number it holds, which the place is typed as,
+  /// its handle let go of.  Null, with an error, for a cell of an array,
+  /// which no read takes whole (checkAtomicReadable).
+  ast::Type *readCellArg(ast::Expr *arg, ast::AtomicType *at);
   bool checkAtomicElementAssign(ast::SubscriptAssignStmt *node,
                                 ast::FixedArrayType *ft);
   /// Whether `::memory` declares the class or struct named @p name: the
@@ -940,7 +972,8 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   bool checkCellWritable(const ast::Expr *recv, const ast::Expr *place,
                          ast::SourceLocation loc);
   /// Whether @p ty is what an `atomic` cell holds: a number, a `bool`, a
-  /// `char`, or a fixed-size array of them.
+  /// `char`, an enum whose variants hold nothing, or a fixed-size array of
+  /// them.
   static bool isAtomicContents(ast::Type *ty);
   /// Error at @p loc (and false) when @p name was moved.  @p owner: the
   /// scope that declares it, where the current one does not reach it (a
@@ -1019,7 +1052,15 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   //
   struct ClassContext {
     ast::ClassType *ClassType = nullptr; // the class being checked, or
-    ast::StructType *Struct = nullptr;   // the struct (one of the two)
+    ast::StructType *Struct = nullptr;   // the struct, or
+    ast::EnumType *Enum = nullptr;       // the enum (one of the three)
+    /// The value type being checked, a struct or an enum: `self` names the
+    /// receiver's storage there, where a class's method has a reference.
+    /// Null in a class's method.
+    ast::Type *value() const {
+      return Struct ? static_cast<ast::Type *>(Struct)
+                    : static_cast<ast::Type *>(Enum);
+    }
     std::string MethodName;    // method currently being checked (empty = none)
     bool ViewMethod = false;   // it is a `view fn`: `self` is read-only
     bool SharedMethod = false; // a `shared fn`: `self` is a shared reference
@@ -1040,7 +1081,13 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// never changes it but is not a `view fn` (SemaViewFn.cpp).
   struct MethodUse {
     ast::ClassType *Class = nullptr;   // the method's class, or
-    ast::StructType *Struct = nullptr; // its struct
+    ast::StructType *Struct = nullptr; // its struct, or
+    ast::EnumType *Enum = nullptr;     // its enum
+    /// Its value type, a struct or an enum; null in a class's method.
+    ast::Type *value() const {
+      return Struct ? static_cast<ast::Type *>(Struct)
+                    : static_cast<ast::Type *>(Enum);
+    }
     const ast::FuncDecl *Decl = nullptr;
     bool ChangesSelf = false; // writes `self`, calls a changing method on
                               // something reached through it, or returns
@@ -1902,6 +1949,13 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
         ast::Expr *node, const std::string &tmplName,
         const std::string &variant, const std::vector<ast::Type *> &typeArgAnns,
         ast::Type *expected, std::optional<std::vector<ast::Type *>> *argTypes);
+    /// The type of @p node, a read of a cell field of type @p at (a class's
+    /// or a struct's): @p at itself where the cell is wanted -- which the
+    /// node is marked for -- and otherwise the number in it, read
+    /// atomically.  @p arrayCellHandle: the caller wants the cell of an
+    /// array (WantArrayCellHandle, taken before the receiver was typed).
+    ast::Type *cellField(ast::MemberAccessExpr *node, ast::AtomicType *at,
+                         bool arrayCellHandle);
 #define EXPR_VISIT(Kind, Name, Cast) ast::Type *visit##Name(ast::Cast *node);
     PAYKAN_EXPR_NODES(EXPR_VISIT)
 #undef EXPR_VISIT
@@ -2144,6 +2198,8 @@ public:
       bool IsLocal = true;      // see ClassInfo::IsLocal
       std::string OriginModule; // see ClassInfo::OriginModule
       std::vector<std::string> PayloadVariants;
+      /// The methods of its `impl` blocks (#578), as a struct's.
+      std::vector<ClassInfo::MethodInfo> Methods;
       bool operator==(const EnumInfo &) const = default;
     };
     std::vector<EnumInfo> ExportedEnums;
@@ -2391,7 +2447,12 @@ private:
   /// Why the place @p place cannot be @p use ("passed to 'inout' parameter
   /// 'n'", "named by 'inout' local 'x'"): an array element (not yet), a
   /// string's character, `self`, a `let` local or a `view`; "" when it can.
-  std::string inoutPlaceError(const ast::Expr *place, const std::string &use);
+  /// Why @p place cannot be named by an `inout` (and so @p use), or "".
+  /// @p letRootOk passes over a `let` root, for the one caller that binds a
+  /// `let` subject as a `let` of its own: nothing is reassigned through a
+  /// name that is read-only itself.
+  std::string inoutPlaceError(const ast::Expr *place, const std::string &use,
+                              bool letRootOk = false);
 
   // -- What cannot change through a `view` (SemaViews.cpp)
 
@@ -2403,12 +2464,17 @@ private:
   /// change either.  With @p copy, only whether a copy of @p e may share
   /// what can change through it is asked (viewOf): a lambda's captured
   /// copy is its own, read-only but not a `view`.
+  /// @p written is the storage the answer is about, as placeText writes it,
+  /// where that is a part of @p e: writing `self.n` goes through `self`, so
+  /// `self` must not be a `view`, while a live `view` of `self.next` names
+  /// other storage and keeps nothing of `self.n`.  "" asks about @p e.
   std::string frozenPlace(const ast::Expr *e, bool borrows = true,
-                          bool copy = false);
+                          bool copy = false, std::string_view written = {});
   /// Error at @p loc (and false) when the place @p e cannot be changed;
   /// @p what ends the diagnostic ("cannot assign to its field 'n'").
+  /// @p written is the storage written (frozenPlace).
   bool checkChangeable(const ast::Expr *e, const std::string &what,
-                       ast::SourceLocation loc);
+                       ast::SourceLocation loc, std::string_view written = {});
   /// A call of @p method, a `shared fn`, on the receiver of @p call: the
   /// method hands its `self` on, so the receiver is held in that shared
   /// form (`shared mutable T`, `shared T` for a `shared view fn`), or is a
@@ -2461,6 +2527,10 @@ private:
   /// takes no qualifier, so the success's form does not decide whether the
   /// arm may change it (constPlace).
   bool InoutArmBindsError = false;
+  /// While an arm of a result binds a name, its side already being wrong (an
+  /// error arm written without its `!`): what side it binds is the better
+  /// error, so how it binds is not reported over it.
+  bool ArmSideUnmarked = false;
   /// The variable a place starts from: `c` for `c`, `c.a.n`, `c.xs[i]` and
   /// `c.t.0`; null for anything else (a call).
   static const ast::Identifier *placeRoot(const ast::Expr *e);
@@ -2644,6 +2714,16 @@ private:
   /// paths that do not leave first (`return`, `break`, `continue`).  An
   /// `inout` arm's binding is used where it is written back.
   bool usedAfterWait(const Borrow &b, const ast::UnaryExpr *wait) const;
+  /// Whether the borrow @p b is used after a point in the statement being
+  /// checked: by what of that statement runs after it (@p afterInStmt, given
+  /// the statement), or as usedAfterWait goes on from there.
+  bool
+  usedAfter(const Borrow &b,
+            const std::function<bool(const ast::Stmt *)> &afterInStmt) const;
+  /// Whether the `view` borrow @p b is over by the store of the assignment
+  /// being checked: it is not used after the assignment, which reads all it
+  /// uses before it stores (`cur = n.next`, in an `if` too).
+  bool endsBeforeStore(const Borrow &b) const;
   /// The `await` @p wait: no `inout` borrow of storage the function does not
   /// own is live across it, as another task may change that storage while
   /// this one waits, and the borrow's update would be lost.
@@ -2667,13 +2747,23 @@ private:
   /// last use (MatchArm::bindingUses).
   bool visitArmBody(ast::MatchArm *arm, const ast::Expr *subject);
   /// The live borrow (`inout` or `view`) of the variable @p name, or null.
-  const Borrow *activeBorrow(const std::string &name, bool inout) const;
+  /// @p place, as placeText writes it, is the storage asked about: a borrow
+  /// of another part of the variable is none of it.  "" asks about the
+  /// variable itself, which every borrow of it names.  @p storing asks for
+  /// the store of an assignment being checked, by which a `view` last used
+  /// in that assignment is over (endsBeforeStore).
+  const Borrow *activeBorrow(const std::string &name, bool inout,
+                             std::string_view place = "",
+                             bool storing = false) const;
   /// Error at @p loc (and false) when variable @p name is named by a live
   /// `inout` local, and so cannot be used.
   bool checkNotBorrowed(const std::string &name, ast::SourceLocation loc);
   /// Why variable @p name cannot change while a `view` local of it is live,
-  /// as the start of a diagnostic; "" when none is.
-  std::string viewedBy(const std::string &name) const;
+  /// as the start of a diagnostic; "" when none is.  @p place is the storage
+  /// asked about, and @p storing whether it is the store of an assignment
+  /// being checked (activeBorrow).
+  std::string viewedBy(const std::string &name, std::string_view place = "",
+                       bool storing = false) const;
   /// An override @p method keeps each parameter's mode of @p base.
   bool checkOverrideModes(const ast::FuncDecl *method,
                           const ast::MethodDecl *base);
@@ -2821,6 +2911,13 @@ private:
   /// Those of the block @p only alone, when given.
   bool populateImplMethods(ast::ClassDecl *cd, ast::ClassType *ct,
                            const ast::ImplDecl *only = nullptr);
+  /// The same for @p ed's enum (SemaEnum.cpp, #578): an enum takes the
+  /// methods of its `impl` blocks as a struct does, with no `__init__` and
+  /// no `__deinit__`.
+  bool populateImplMethods(ast::EnumDecl *ed, ast::EnumType *et,
+                           const ast::ImplDecl *only = nullptr);
+  /// Phase 4 for every enum of @p tu: populateImplMethods for each.
+  bool populateEnums(ast::TranslationUnit *tu);
   /// Whether @p fn, a `__deinit__` of @p owner, is declared as one is (#378):
   /// a class's plain `fn` with no parameters, no result and a body.
   bool checkDeinitDecl(const ast::FuncDecl *fn, const ast::Type *owner);
@@ -2908,6 +3005,23 @@ private:
                           bool again = false);
   /// Phase 5: the method bodies, over SortedStructs.
   bool checkStructBodies();
+  /// The method bodies of a value type: @p owner is its type, @p name its
+  /// name, @p methods the methods its `impl` blocks gave it, and @p st the
+  /// type again when it is a struct (null for an enum, which has no fields
+  /// and no `__init__`).
+  bool checkValueBodies(ast::Type *owner, const std::string &name,
+                        const std::vector<ast::FuncDecl *> &methods,
+                        ast::StructType *st);
+  /// Report a `static fn` of an enum named like one of its variants: the
+  /// function `E::name` is how the variant is written (#578).
+  void errorStaticNamedLikeVariant(const ast::FuncDecl *fn,
+                                   const std::string &owner);
+  /// The bodies of the `impl` methods of the enum @p node (its own, or an
+  /// instantiation's, which checkPendingInstantiationBodies checks).
+  /// visitEnumDecl is the declaration pass; this one is phase 5.
+  bool checkEnumMethodBodies(ast::EnumDecl *node);
+  /// Phase 5 for every enum of @p tu: the bodies of its `impl` methods.
+  bool checkEnumBodies(ast::TranslationUnit *tu);
   /// The module's structs declareStructs registered, in source order.
   std::vector<ast::StructDecl *> DeclaredStructs;
   /// `struct 'P'`, or for the struct of an enum's variant's fields
@@ -2963,6 +3077,10 @@ private:
   /// Instantiated structs in creation order (injectInstantiations).
   std::vector<ast::StructDecl *> InstantiatedStructDecls;
   std::vector<ast::StructDecl *> ForeignInstantiatedStructDecls;
+  /// Instantiations of other modules' enum templates, which this module
+  /// checks and the lowering emits once per program
+  /// (SemaContext::ForeignEnums).
+  std::vector<ast::EnumDecl *> ForeignInstantiatedEnumDecls;
 
   // -- Generic enums: templates and instantiations, as for structs
   // (registerGenericTemplates registers them; resolveType and a variant
@@ -3013,13 +3131,14 @@ private:
            FuncTemplates.count(name);
   }
   /// Whether @p name is `Tmpl::member`, a function of the `impl` block of a
-  /// class or struct template (`Box<int>::of(1)`, resolveGenericCall).
+  /// class, struct or enum template (`Box<int>::of(1)`, resolveGenericCall).
   bool isTemplateStatic(const std::string &name) const {
     const size_t sep = name.rfind("::");
     if (sep == std::string::npos)
       return false;
     const std::string owner = name.substr(0, sep);
-    return ClassTemplates.count(owner) || StructTemplates.count(owner);
+    return ClassTemplates.count(owner) || StructTemplates.count(owner) ||
+           EnumTemplates.count(owner);
   }
   /// An optional of a tuple or a struct holds the value in place: one of
   /// more than this many bytes is rejected (checkOptionalValueSize), to be
@@ -3048,8 +3167,14 @@ private:
   /// The method @p name of @p ty, a class (its own or inherited, vtable or
   /// `impl`) or a struct (`impl`); nullptr for any other type.
   static ast::MethodDecl *methodOf(ast::Type *ty, const std::string &name);
-  /// "class" or "struct", for a diagnostic about @p ty.
+  /// @p ty when it is a value type that may declare methods (a struct or
+  /// an enum), null otherwise: what methodTemplatesOf and findMethodTemplate
+  /// take beside a class.
+  static ast::Type *asValueType(ast::Type *ty);
+  /// "class", "struct" or "enum", for a diagnostic about @p ty.
   static const char *typeKindWord(const ast::Type *ty);
+  /// The same word with its article, "a struct" or "an enum".
+  static std::string typeKindPhrase(const ast::Type *ty);
 
   /// The `impl` blocks by the name of the class they add to: an
   /// instantiation's are copies of its template's.
@@ -4214,26 +4339,30 @@ private:
   /// joins @p type, become the type's: false, with an error, for a name the
   /// type has already.
   bool joinGenericMembers(ast::Type *type, const ast::ImplDecl *block);
-  /// A generic method found for a type: its template, the class or the
-  /// struct that declares it (the type, or a superclass), and for a
-  /// generic owner its type arguments.
+  /// A generic method found for a type: its template, the class, struct or
+  /// enum that declares it (the type, or a superclass), and for a generic
+  /// owner its type arguments.
   struct FoundMethodTemplate {
     MethodTemplate T;
     ast::ClassType *Class = nullptr;
     ast::StructType *Struct = nullptr;
+    ast::EnumType *Enum = nullptr;
     std::vector<ast::Type *> OwnerArgs;
     std::string ownerName() const;
+    /// The value type that declares it (Struct or Enum), null for a class's.
+    ast::Type *value() const;
   };
-  /// The generic methods and `static fn`s @p ct (or @p st) itself declares,
-  /// with its type arguments when it is an instance; null when none.
+  /// The generic methods and `static fn`s @p ct (or the value type
+  /// @p value, a struct or an enum) itself declares, with its type
+  /// arguments when it is an instance; null when none.
   const StringMap<MethodTemplate> *
-  methodTemplatesOf(ast::ClassType *ct, ast::StructType *st,
+  methodTemplatesOf(ast::ClassType *ct, ast::Type *value,
                     std::vector<ast::Type *> &ownerArgs,
                     ast::SourceLocation loc);
   /// The generic method @p name of @p ct (or one of its superclasses) or of
-  /// @p st; with @p statics, the generic `static fn` of that name, which is
-  /// its type's own.  False when there is none.
-  bool findMethodTemplate(ast::ClassType *ct, ast::StructType *st,
+  /// the value type @p value; with @p statics, the generic `static fn` of
+  /// that name, which is its type's own.  False when there is none.
+  bool findMethodTemplate(ast::ClassType *ct, ast::Type *value,
                           const std::string &name, FoundMethodTemplate &out,
                           bool statics = false,
                           ast::SourceLocation loc = ast::SourceLocation());
@@ -4245,9 +4374,13 @@ private:
   /// Whether @p name, spelled bare, is a module-private type of another
   /// module: that module's own to name.
   bool isOthersPrivateType(const std::string &name) const;
+  /// Whether the enum template @p owner declares a `static fn` named
+  /// @p member: `Maybe::nothing` is that function of an instance, not the
+  /// variant a bare `Maybe::Nothing` names (#578).
+  bool enumTemplateStatic(const std::string &owner, const std::string &member);
   /// The generic `static fn` a call by @p callee (`Point::make`,
-  /// `Box::withTag`) names, of a class or struct or of a template of one;
-  /// null when it names none.
+  /// `Box::withTag`) names, of a class, struct or enum or of a template of
+  /// one; null when it names none.
   const ast::FuncDecl *genericStaticNamed(const std::string &callee);
   bool isGenericStatic(const std::string &callee) {
     return genericStaticNamed(callee) != nullptr;
@@ -4275,6 +4408,7 @@ private:
   /// See SemaContext::ForeignMethodClasses.
   std::vector<ast::ClassDecl *> ForeignMethodClassDecls;
   std::vector<ast::StructDecl *> ForeignMethodStructDecls;
+  std::vector<ast::EnumDecl *> ForeignMethodEnumDecls;
   /// Instantiate @p found with the type arguments @p args: the `impl`
   /// method `name<args>` of its owner or the function `Owner::name<args>`,
   /// declared now and its body queued.  Null, with an error, when it cannot
@@ -4305,7 +4439,7 @@ private:
   /// error (@p failed true, reported).
   ast::MethodDecl *
   resolveGenericMethodCall(ast::MethodCallExpr *node, ast::ClassType *ct,
-                           ast::StructType *st,
+                           ast::Type *value,
                            const std::vector<ast::Type *> &argTypes,
                            ast::Type *expected, bool &failed);
 
@@ -4335,9 +4469,11 @@ private:
   };
   /// Instantiations whose bodies still have to be checked.
   struct PendingInstantiation {
-    ast::ClassDecl *Class = nullptr; // exactly one of Class / Func / Struct
+    // exactly one of Class / Func / Struct / Enum
+    ast::ClassDecl *Class = nullptr;
     ast::FuncDecl *Func = nullptr;
     ast::StructDecl *Struct = nullptr;
+    ast::EnumDecl *Enum = nullptr;
     /// A generic method's instance, which Class or Struct holds alone: what
     /// is reported of its body later is found under it (InstanceFrames).
     ast::FuncDecl *Member = nullptr;

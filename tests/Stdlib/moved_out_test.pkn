@@ -14,7 +14,7 @@ class Node {
   v: int;
 }
 class H {
-  n: mutable Node;
+  n: Node;
 }
 struct P {
   n: Node;
@@ -73,7 +73,7 @@ class Q2 {
   items: cl::List<Tags>;
 }
 class O {
-  o: mutable Node?;
+  o: Node?;
 }
 
 // What moves into an object or through a by-value parameter has one
@@ -196,7 +196,7 @@ class Machine {
 // An arm that binds nothing lets go of the subject, whatever its siblings do.
 fn step(m: shared mutable Machine) -> int {
   match m.s {
-    r: Running { return r.j.id; }
+    r: view Running { return r.j.id; }
     Waiting {
       let old = mem::replace(m.s, State::Idle);
       return 2;
@@ -221,7 +221,7 @@ class Inner {
   count: int;
 }
 class Outer {
-  a: mutable Inner;
+  a: Inner;
 }
 
 // An `inout` local's hold ends with its last use, a view computed from a
@@ -300,7 +300,7 @@ fn main() -> int {
   io::println(Str(through(t, take)));
 
   // An owned path needs no check, and has its own storage.
-  o: mutable H = H(Node(5));
+  o: H = H(Node(5));
   let n = mem::replace(o.n, Node(6));
   io::println(Str(n.v + o.n.v));
 

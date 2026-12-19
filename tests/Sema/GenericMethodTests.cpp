@@ -104,7 +104,7 @@ impl P {
   static fn zero() -> P { return P(0, fn(n: int) => n); }
 }
 fn main() -> int {
-  p: mutable = P(1, fn(n: int) => n);
+  p = P(1, fn(n: int) => n);
   io::println(p.get<int>());
   io::println(p.cb<int>(2));
   io::println(p.map<int, int>(fn(n: view int) => n));
@@ -655,9 +655,9 @@ impl Box<T> {
   fn size<U>(u: view U) -> int { return 1; }
 }
 fn main() -> int {
-  x: mutable = C(0);
+  x = C(0);
   io::println(x.a(1) + x.a("s") + x.b(2.5) + x.c(1) + x.d(1));
-  b: mutable = Box<int>(1); c: mutable = Box<Str>("a");
+  b = Box<int>(1); c = Box<Str>("a");
   io::println(b.size(1) + c.size("x") + c.size(2));
   return 0;
 }

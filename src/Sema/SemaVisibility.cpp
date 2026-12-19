@@ -111,7 +111,7 @@ bool Sema::checkMemberAccess(ast::Type *owner, const std::string &member,
   if (CurrentClassCtx)
     here = CurrentClassCtx->ClassType
                ? static_cast<ast::Type *>(CurrentClassCtx->ClassType)
-               : CurrentClassCtx->Struct;
+               : CurrentClassCtx->value();
   if (sameFamily(owner, here) || sameFamily(owner, CurrentStaticOwner))
     return true;
   error(loc, "'" + member + "' is private to '" + typeName(owner) +

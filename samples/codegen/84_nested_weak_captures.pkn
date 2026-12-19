@@ -25,7 +25,7 @@ class B {
     let mk = fn() -> () -> Str {
       return fn() -> Str {
         match me {
-          b: B { return "B" + Str(b.n); }
+          b: view B { return "B" + Str(b.n); }
           None { return "none"; }
         }
       };

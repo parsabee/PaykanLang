@@ -184,6 +184,10 @@ private:
   std::vector<ast::ClassDecl *> ForeignClasses;
   std::vector<ast::FuncDecl *> ForeignFuncs;
   std::vector<ast::StructDecl *> ForeignStructs;
+  std::vector<ast::EnumDecl *> ForeignEnums;
+  /// Whether @p recv is storage of its own, which an enum's method is
+  /// handed as it is (emitReceiverAddress), rather than a temporary.
+  static bool receiverIsPlace(const ast::Expr *recv);
   /// The classes and structs this module defines: its own, and its copies
   /// of other modules' instantiations (which another module may have
   /// defined first: ProgramLowering::ClassOrigins).
@@ -484,11 +488,19 @@ private:
   /// an error.
   bool emitAtomicFieldAssign(ast::MemberAssignStmt *node, ast::AtomicType *at,
                              ast::ClassType *ct, const Val &objPtr);
+  /// The same for a struct's `atomic` field, whose slot is at @p addr: the
+  /// slot holds the cell, so a store or an add writes what the cell holds,
+  /// and only a cell moved in replaces the slot.  False after an error.
+  bool emitAtomicSlotAssign(ast::MemberAssignStmt *node, ast::AtomicType *at,
+                            const Val &addr);
   /// Whether @p e is an `atomic` place read as its handle (Sema's
   /// AtomicHandle on an identifier or a member access).
   static bool isAtomicHandleExpr(const ast::Expr *e);
   /// A new cell of the `atomic` type holding @p inner, with the value @p v.
   Val emitAtomicNew(ast::Type *inner, const Val &v, const std::string &name);
+  /// A new cell of @p ft atomic elements, each zero: its elements are stored
+  /// in turn by the caller.
+  Val emitAtomicArrayNew(ast::FixedArrayType *ft, const std::string &name);
   /// The value of the cell @p cell (a box) holding @p inner, read atomically
   /// and in the type's canonical form.
   Val emitAtomicLoad(ast::Type *inner, const Val &cell, const std::string &name,
@@ -1168,11 +1180,11 @@ private:
                         std::vector<Val> &args,
                         std::vector<ExprValue> &ownedArgs,
                         std::vector<Val> &keep, InoutPlaces &places);
-    /// A call of a method of the struct @p st (LoweringStruct.cpp): the
-    /// receiver's address, then the arguments; @p wantAddress as for a
-    /// call's `inout` result.
-    Val emitStructMethodCall(ast::MethodCallExpr *node, ast::StructType *st,
-                             bool wantAddress);
+    /// A call of a method of the value type @p owner, a struct or an enum
+    /// (LoweringStruct.cpp): the receiver's address, then the arguments;
+    /// @p wantAddress as for a call's `inout` result.
+    Val emitValueMethodCall(ast::MethodCallExpr *node, ast::Type *owner,
+                            bool wantAddress);
     /// `b.at(i)`, `b.get(i)` and `b.len()` of a `mem::Buffer<T>` @p st
     /// holding a number type @p elem, read in place (the prototype): a
     /// bounds check and a load, as a fixed array's element, with no call
@@ -1380,6 +1392,26 @@ private:
                          ast::FuncDecl *funcDecl);
   /// The struct type of @p e's value, canonical in this module, or nullptr.
   ast::StructType *getExprStructType(ast::Expr *e);
+  /// The enum type of @p e's value, canonical in this module, or nullptr.
+  ast::EnumType *getExprEnumType(ast::Expr *e);
+  /// The declared name of a value type: a struct's or an enum's.
+  static const std::string &valueTypeName(const ast::Type *ty);
+  /// The address of a method's receiver @p recv of the value type @p owner:
+  /// its own storage where it is a place, so a method that assigns to
+  /// `self` writes the receiver, and a slot of its own for a temporary.
+  /// Objects the address is reached through are added to @p keep, which the
+  /// caller releases after the call.  @p readsCell: the receiver is the
+  /// tag read from an `atomic` cell, a temporary whatever its place.
+  Val emitReceiverAddress(ast::Expr *recv, ast::Type *owner,
+                          std::vector<Val> &keep, bool readsCell = false);
+  /// The functions of @p ed's enum methods, with their bodies to lower.
+  void declareEnum(ast::EnumDecl *ed);
+  /// Lower the body of @p funcDecl, a method of @p ed's enum @p et, into
+  /// the function declareEnum declared for it.
+  void lowerEnumMethod(ast::EnumDecl *ed, ast::EnumType *et,
+                       ast::FuncDecl *funcDecl);
+  /// The method bodies of @p ed's enum.
+  Val lowerEnumDecl(ast::EnumDecl *ed);
   /// `T` when @p st is the standard library's `mem::Buffer<T>` (one field,
   /// `__data`, the runtime's buffer object as an `Obj`), which Sema says
   /// (SemaContext::BufferTypes); nullptr otherwise.
@@ -1509,6 +1541,15 @@ private:
   Val emitCloneBox(const Val &box, ast::Type *refTy);
   /// Replace the reference a copy retained at @p slot with its clone.
   void cloneRefSlot(const Val &slot, ast::Type *refTy);
+  /// Replace the cell a copy retained at @p slot with a new one holding what
+  /// that cell holds now -- what a copy of a counter can honestly mean.
+  /// @p cellTy is the slot's type: a cell, or an optional of one.
+  void cloneCellSlot(const Val &slot, ast::Type *cellTy);
+  /// A new cell (+1) of type @p at holding what the cell @p old holds now.
+  /// With @p maybeNone, @p old may be null (an optional cell), and None
+  /// clones to None.
+  Val emitCloneCell(ast::AtomicType *at, const Val &old,
+                    const std::string &name, bool maybeNone = false);
   /// In a copy at @p addr of a value of type @p ty (its references
   /// retained), replace each unique reference with its clone; a `shared`
   /// one or a handle stays the same object.
@@ -1902,10 +1943,10 @@ private:
   /// Declare parameter @p name of a function being emitted, of type @p astTy,
   /// mode @p mode and qualifier @p qual, whose value is @p params[@p at]
   /// (and the next one for a slice), in the current scope; returns how many
-  /// values it takes.  A `mutable` parameter that may be a string is made the
-  /// function's own string here (#363): its callers do not all know it is
-  /// `mutable` (a function value's type and an overridden method's signature do
-  /// not say so), and the body owns it either way (emitParamPrologue).
+  /// values it takes.  A by-value parameter that may be a string is made the
+  /// function's own string here (#363): the body writes through it, so it is
+  /// never a literal's static object, and the body owns it either way
+  /// (emitParamPrologue).
   size_t declareParam(const std::string &name,
                       const std::vector<pir::Value> &params, size_t at,
                       ast::Type *astTy, ast::ParamMode mode,

@@ -829,12 +829,10 @@ ast::FuncDecl *Sema::defaultInit(ast::ClassType *ct, ast::SourceLocation loc) {
       params.push_back({&interned, superInit->getParamTypes()[i], modes.mode(i),
                         superInit->getParamQual(i), loc});
       // An argument is passed on by `move` (the copy rule; a Copyable one
-      // moves too, as the parameter ends here), but an `atomic` handle,
-      // which copies into the cell's handle, not a new cell.  Not decided
-      // by Copyable: a struct may not have its fields yet.
+      // moves too, as the parameter ends here).  Not decided by Copyable: a
+      // struct may not have its fields yet.
       ast::Expr *arg = Ctx.make<ast::Identifier>(loc, interned);
-      if (modes.mode(i) == ast::ParamMode::Value &&
-          !ast::isa<ast::AtomicType>(superInit->getParamTypes()[i]))
+      if (modes.mode(i) == ast::ParamMode::Value)
         arg = Ctx.make<ast::UnaryExpr>(loc, ast::UnaryOpcode::Move, arg);
       args.push_back(arg);
     }
@@ -849,11 +847,10 @@ ast::FuncDecl *Sema::defaultInit(ast::ClassType *ct, ast::SourceLocation loc) {
     params.push_back({&interned, type,
                       weak ? ast::ParamMode::View : ast::ParamMode::Value,
                       ct->findFieldQualifier(name), loc});
-    // The field takes the parameter by `move` (the copy rule), but an
-    // `atomic` handle, which copies into the cell's handle.  Not decided by
-    // Copyable: a struct may not have its fields yet.
+    // The field takes the parameter by `move` (the copy rule).  Not decided
+    // by Copyable: a struct may not have its fields yet.
     ast::Expr *value = Ctx.make<ast::Identifier>(loc, interned);
-    if (!ast::isa<ast::AtomicType>(type) && !weak)
+    if (!weak)
       value = Ctx.make<ast::UnaryExpr>(loc, ast::UnaryOpcode::Move, value);
     body.push_back(Ctx.make<ast::MemberAssignStmt>(
         loc, Ctx.make<ast::Identifier>(loc, Ctx.intern(names::kSelf)), interned,
@@ -1431,6 +1428,8 @@ bool Sema::checkImplDecls(ast::TranslationUnit *tu) {
     localTypes.insert(cd->getName());
   for (auto *sd : tu->getStructDecls())
     localTypes.insert(sd->getName());
+  for (auto *ed : tu->getEnumDecls())
+    localTypes.insert(ed->getName());
   bool ok = true;
   for (auto *im : tu->getImplDecls()) {
     const std::string &name = im->getTypeName();
@@ -1441,13 +1440,19 @@ bool Sema::checkImplDecls(ast::TranslationUnit *tu) {
     if (auto t = StructTemplates.find(name);
         t != StructTemplates.end() && !foreignOrigin(t->second))
       continue;
+    if (auto t = EnumTemplates.find(name);
+        t != EnumTemplates.end() && !foreignOrigin(t->second))
+      continue;
     if (ErroneousNames.count(name)) {
       ok = false; // a dropped class was reported with its declaration
       continue;
     }
     auto *ct = Ctx.lookupClassType(name);
     auto *st = Ctx.lookupStructType(name);
-    ast::Type *target = ct ? static_cast<ast::Type *>(ct) : st;
+    auto *et = Ctx.lookupEnumType(name);
+    ast::Type *target = ct   ? static_cast<ast::Type *>(ct)
+                        : st ? static_cast<ast::Type *>(st)
+                             : static_cast<ast::Type *>(et);
     ast::Type *named = Ctx.lookupType(name);
     std::string why;
     if ((ct && ct->isBuiltin()) || (named && ast::isa<ast::BuiltinType>(named)))
@@ -1455,12 +1460,13 @@ bool Sema::checkImplDecls(ast::TranslationUnit *tu) {
             "' is a built-in type; an 'impl' block cannot add "
             "methods to it";
     else if ((target && !localTypes.count(name)) ||
-             ClassTemplates.count(name) || StructTemplates.count(name))
-      why = std::string("an 'impl' block for a ") +
-            (st || StructTemplates.count(name) ? "struct" : "class") +
+             ClassTemplates.count(name) || StructTemplates.count(name) ||
+             EnumTemplates.count(name))
+      why = std::string("an 'impl' block for a") +
+            (st || StructTemplates.count(name) ? " struct"
+             : et || EnumTemplates.count(name) ? "n enum"
+                                               : " class") +
             " of another module is not supported yet";
-    else if (Ctx.lookupEnumType(name) || EnumTemplates.count(name))
-      why = "an 'impl' block for an enum is not supported yet";
     else if (target && !im->getTypeParams().empty()) {
       why = "'" + name + "' is not a generic " + typeKindWord(target) +
             ": write 'impl ";
@@ -1484,6 +1490,14 @@ bool Sema::checkImplDecls(ast::TranslationUnit *tu) {
     for (auto *fn : im->getMethods()) {
       if (!fn->isStatic())
         continue;
+      // A `static fn` is the function `Type::name`, which on an enum is
+      // how a variant is written: the two cannot share a name (#578).
+      if (auto *et = ast::dyn_cast<ast::EnumType>(target);
+          et && et->findVariant(fn->getName()) >= 0) {
+        errorStaticNamedLikeVariant(fn, name);
+        ok = false;
+        continue;
+      }
       if (rejectReservedDestroy(fn, target)) {
         // Its calls are follow-ons.
         ErroneousNames.insert(name + names::kQualSep + fn->getName());
@@ -1694,8 +1708,7 @@ bool Sema::checkDeinitDecl(const ast::FuncDecl *fn, const ast::Type *owner) {
   std::string why;
   const bool object = ast::isa<ast::ClassType>(owner);
   if (!object && !ast::isa<ast::StructType>(owner))
-    why = "is a class's or a struct's: a " + std::string(typeKindWord(owner)) +
-          " has none";
+    why = "is a class's or a struct's: " + typeKindPhrase(owner) + " has none";
   else if (fn->isStatic() || fn->isView() || fn->isShared())
     why = "is a plain 'fn', not a 'static', 'view' or 'shared' one";
   else if (fn->isAsync())
@@ -1796,14 +1809,20 @@ bool Sema::joinLateImpls() {
         continue; // the instance was not made
       ast::ClassType *ct = nullptr;
       ast::StructType *st = nullptr;
+      ast::EnumType *et = nullptr;
       if (l.Base->Class) {
         auto it = ClassInstantiations.find(l.Inst);
         ct = it == ClassInstantiations.end() ? nullptr : it->second;
+      } else if (l.Base->Enum) {
+        auto it = EnumInstantiations.find(l.Inst);
+        et = it == EnumInstantiations.end() ? nullptr : it->second;
       } else {
         auto it = StructInstantiations.find(l.Inst);
         st = it == StructInstantiations.end() ? nullptr : it->second;
       }
-      ast::Type *type = ct ? static_cast<ast::Type *>(ct) : st;
+      ast::Type *type = ct   ? static_cast<ast::Type *>(ct)
+                        : et ? static_cast<ast::Type *>(et)
+                             : st;
       if (!type)
         continue;
       // As where the instance was made: in its module's file, under the
@@ -1818,8 +1837,9 @@ bool Sema::joinLateImpls() {
         MakingInstance making(*this, l.Template, l.Args);
         if (implBoundsHold(l.Impl, l.Args)) {
           const std::vector<const std::string *> &typeParams =
-              ct ? ast::cast<ast::ClassDecl>(l.Template)->getTypeParams()
-                 : ast::cast<ast::StructDecl>(l.Template)->getTypeParams();
+              ct   ? ast::cast<ast::ClassDecl>(l.Template)->getTypeParams()
+              : et ? ast::cast<ast::EnumDecl>(l.Template)->getTypeParams()
+                   : ast::cast<ast::StructDecl>(l.Template)->getTypeParams();
           copy = cloneImplFor(l.Impl, l.Inst, l.Args, typeParams,
                               l.Origin != nullptr);
           TypeParamScope params(*this, typeParams);
@@ -1843,8 +1863,9 @@ bool Sema::joinLateImpls() {
             }
             DefaultInits.erase(byDefault);
           }
-          if (!(ct ? populateImplMethods(l.Base->Class, ct, copy)
-                   : populateImplMethods(l.Base->Struct, st, copy)))
+          if (!(ct   ? populateImplMethods(l.Base->Class, ct, copy)
+                : et ? populateImplMethods(l.Base->Enum, et, copy)
+                     : populateImplMethods(l.Base->Struct, st, copy)))
             ok = false;
           if (init) {
             if (ct)
@@ -1976,7 +1997,7 @@ bool Sema::visitClassDecl(ast::ClassDecl *node) {
       // read, as every holder of that form has it.
       CurrentScope->Quals[names::kSelf] =
           method->isAtomicMethod()
-              ? ast::Qualifier{ast::QualForm::Atomic}
+              ? ast::Qualifier{ast::QualForm::Atomic, /*Mutable=*/false}
               : ast::Qualifier{method->isShared() ? ast::QualForm::Shared
                                                   : ast::QualForm::Unique,
                                !method->isView()};
@@ -1984,11 +2005,7 @@ bool Sema::visitClassDecl(ast::ClassDecl *node) {
         const ast::Param &p = method->getParams()[i];
         CurrentScope->declare(p.getName(), paramTys[i]);
         declareParamWritten(p);
-        ast::Qualifier q = p.Qual;
-        // (a shared form, a template argument\'s, is its own: #368)
-        if (p.Mode == ast::ParamMode::Inout && q.Form == ast::QualForm::Unique)
-          q.Mutable = true;
-        CurrentScope->Quals[p.getName()] = q;
+        CurrentScope->Quals[p.getName()] = p.Qual;
       }
       declareParamKinds(method);
       CurrentResultQual = method->getResultQual(); // the prototype
@@ -2254,9 +2271,10 @@ bool Sema::registerGenericTemplates(ast::TranslationUnit *tu) {
     FuncTemplates[fn->getName()] = fn;
   }
 
-  // The `impl` blocks of the generic classes and structs: each
-  // instantiation gets a copy (instantiateClass, instantiateStruct).  One of
-  // another module's is checkImplDecls's to reject.
+  // The `impl` blocks of the generic classes, structs and enums: each
+  // instantiation gets a copy (instantiateClass, instantiateStruct,
+  // instantiateEnum).  One of another module's is checkImplDecls's to
+  // reject.
   for (auto *im : tu->getImplDecls()) {
     const std::string &name = im->getTypeName();
     const ast::Decl *tmpl = nullptr;
@@ -2270,6 +2288,10 @@ bool Sema::registerGenericTemplates(ast::TranslationUnit *tu) {
       tmpl = s->second;
       want = &s->second->getTypeParams();
       kind = "struct";
+    } else if (auto e = EnumTemplates.find(name); e != EnumTemplates.end()) {
+      tmpl = e->second;
+      want = &e->second->getTypeParams();
+      kind = "enum";
     }
     if (!tmpl || foreignOrigin(tmpl))
       continue;
@@ -2376,6 +2398,26 @@ bool Sema::registerGenericTemplates(ast::TranslationUnit *tu) {
         continue;
       }
     }
+    // A `static fn` of an enum is the function `E::name`, which a variant
+    // is written like: said of the template, once, as the instances share
+    // its variants (#578).
+    if (const auto *ed = ast::dyn_cast<ast::EnumDecl>(tmpl)) {
+      bool clash = false;
+      for (const ast::FuncDecl *fn : im->getMethods()) {
+        if (!fn->isStatic())
+          continue;
+        for (const std::string *v : ed->getVariants())
+          if (*v == fn->getName()) {
+            errorStaticNamedLikeVariant(fn, name);
+            clash = true;
+            break;
+          }
+      }
+      if (clash) {
+        ok = false;
+        continue;
+      }
+    }
     TemplateImpls[tmpl].push_back(im);
     // Its generic methods are the template's (#353): one template for
     // every instance.
@@ -2384,6 +2426,8 @@ bool Sema::registerGenericTemplates(ast::TranslationUnit *tu) {
       ownerBounds = &cd->getTypeParamBounds();
     else if (const auto *sd = ast::dyn_cast<ast::StructDecl>(tmpl))
       ownerBounds = &sd->getTypeParamBounds();
+    else if (const auto *ed = ast::dyn_cast<ast::EnumDecl>(tmpl))
+      ownerBounds = &ed->getTypeParamBounds();
     // (Which of them an instance has, and under which names, is settled
     // where the block joins it: joinGenericMembers.)
     for (ast::FuncDecl *fn : im->getMethods()) {
@@ -2403,7 +2447,14 @@ bool Sema::registerGenericTemplates(ast::TranslationUnit *tu) {
 // -- Generic methods (#353)
 
 std::string Sema::FoundMethodTemplate::ownerName() const {
-  return Class ? Class->getName() : Struct->getName();
+  return Class    ? Class->getName()
+         : Struct ? Struct->getName()
+                  : Enum->getName();
+}
+
+ast::Type *Sema::FoundMethodTemplate::value() const {
+  return Struct ? static_cast<ast::Type *>(Struct)
+                : static_cast<ast::Type *>(Enum);
 }
 
 void Sema::noteMethodTemplate(ast::FuncDecl *fn, const ast::ImplDecl *im,
@@ -2550,11 +2601,17 @@ bool Sema::joinGenericMembers(ast::Type *type, const ast::ImplDecl *block) {
 }
 
 const StringMap<Sema::MethodTemplate> *
-Sema::methodTemplatesOf(ast::ClassType *ct, ast::StructType *st,
+Sema::methodTemplatesOf(ast::ClassType *ct, ast::Type *value,
                         std::vector<ast::Type *> &ownerArgs,
                         ast::SourceLocation loc) {
   ownerArgs.clear();
-  const std::string &name = st ? st->getName() : ct->getName();
+  auto *st = value ? ast::dyn_cast<ast::StructType>(value) : nullptr;
+  auto *et = value ? ast::dyn_cast<ast::EnumType>(value) : nullptr;
+  assert((st || et || ct) && "a generic member's owner is a class, a struct "
+                             "or an enum");
+  const std::string &name = st   ? st->getName()
+                            : et ? et->getName()
+                                 : ct->getName();
   // Another module's type: its generic members are in that module's
   // templates, which this module may not have asked for yet (a type an
   // import's interface gives, of a module it does not import itself).
@@ -2562,9 +2619,14 @@ Sema::methodTemplatesOf(ast::ClassType *ct, ast::StructType *st,
       origin != ImportedTypeOrigins.end())
     seeTemplatesOf(origin->second, loc);
   const ast::Decl *tmpl = nullptr;
-  const ast::Type *type = st ? static_cast<const ast::Type *>(st) : ct;
+  const ast::Type *type = value ? static_cast<const ast::Type *>(value) : ct;
   if (st) {
     if (const StructInstantiationInfo *info = structInstantiationInfo(st)) {
+      tmpl = info->Template;
+      ownerArgs = info->Args;
+    }
+  } else if (et) {
+    if (const EnumInstantiationInfo *info = enumInstantiationInfo(et)) {
       tmpl = info->Template;
       ownerArgs = info->Args;
     }
@@ -2586,23 +2648,24 @@ Sema::methodTemplatesOf(ast::ClassType *ct, ast::StructType *st,
   return t == MethodTemplates.end() ? nullptr : &t->second;
 }
 
-bool Sema::findMethodTemplate(ast::ClassType *ct, ast::StructType *st,
+bool Sema::findMethodTemplate(ast::ClassType *ct, ast::Type *value,
                               const std::string &name, FoundMethodTemplate &out,
                               bool statics, ast::SourceLocation loc) {
   // The declaring class is the owner: a subclass inherits the method, and
   // its `self` there is the class that declares it.
-  for (ast::ClassType *c = ct; c || st; c = c->getSuperClass()) {
+  for (ast::ClassType *c = ct; c || value; c = c->getSuperClass()) {
     std::vector<ast::Type *> ownerArgs;
-    if (const auto *of = methodTemplatesOf(c, st, ownerArgs, loc))
+    if (const auto *of = methodTemplatesOf(c, value, ownerArgs, loc))
       if (auto it = of->find(name);
           it != of->end() && it->second.Fn->isStatic() == statics) {
         out.T = it->second;
         out.Class = c;
-        out.Struct = st;
+        out.Struct = value ? ast::dyn_cast<ast::StructType>(value) : nullptr;
+        out.Enum = value ? ast::dyn_cast<ast::EnumType>(value) : nullptr;
         out.OwnerArgs = std::move(ownerArgs);
         return true;
       }
-    if (st || statics)
+    if (value || statics)
       break; // a `static fn` is its type's own
   }
   return false;
@@ -2611,15 +2674,30 @@ bool Sema::findMethodTemplate(ast::ClassType *ct, ast::StructType *st,
 bool Sema::methodTemplateOwner(ast::Type *ty, const std::string &name,
                                std::string &owner) {
   auto *ct = ty ? ast::dyn_cast<ast::ClassType>(ty) : nullptr;
-  auto *st = ty ? ast::dyn_cast<ast::StructType>(ty) : nullptr;
-  if (!ct && !st)
+  ast::Type *value = asValueType(ty);
+  if (!ct && !value)
     return false;
   FoundMethodTemplate found;
-  if (!findMethodTemplate(ct, st, name, found) &&
-      !findMethodTemplate(ct, st, name, found, /*statics=*/true))
+  if (!findMethodTemplate(ct, value, name, found) &&
+      !findMethodTemplate(ct, value, name, found, /*statics=*/true))
     return false;
   owner = found.ownerName();
   return true;
+}
+
+bool Sema::enumTemplateStatic(const std::string &owner,
+                              const std::string &member) {
+  auto e = EnumTemplates.find(owner);
+  if (e == EnumTemplates.end())
+    return false;
+  auto it = TemplateImpls.find(e->second);
+  if (it == TemplateImpls.end())
+    return false;
+  for (const ast::ImplDecl *im : it->second)
+    for (const ast::FuncDecl *fn : im->getMethods())
+      if (fn->isStatic() && fn->getName() == member)
+        return true;
+  return false;
 }
 
 const ast::FuncDecl *Sema::genericStaticNamed(const std::string &callee) {
@@ -2633,6 +2711,8 @@ const ast::FuncDecl *Sema::genericStaticNamed(const std::string &callee) {
     tmpl = c->second;
   else if (auto s = StructTemplates.find(owner); s != StructTemplates.end())
     tmpl = s->second;
+  else if (auto e = EnumTemplates.find(owner); e != EnumTemplates.end())
+    tmpl = e->second;
   if (tmpl) {
     // Of a template: whichever block declares it (an instance has the one
     // whose bounds it meets).
@@ -2646,10 +2726,10 @@ const ast::FuncDecl *Sema::genericStaticNamed(const std::string &callee) {
   if (isOthersPrivateType(owner))
     return nullptr;
   ast::ClassType *ct = Ctx.lookupClassType(owner);
-  ast::StructType *st = ct ? nullptr : Ctx.lookupStructType(owner);
+  ast::Type *value = ct ? nullptr : asValueType(Ctx.lookupType(owner));
   FoundMethodTemplate found;
-  return (ct || st) &&
-                 findMethodTemplate(ct, st, member, found, /*statics=*/true)
+  return (ct || value) &&
+                 findMethodTemplate(ct, value, member, found, /*statics=*/true)
              ? found.T.Fn
              : nullptr;
 }
@@ -2703,8 +2783,8 @@ Sema::instantiateMember(const FoundMethodTemplate &found,
     MemberInstantiations[instName] = MemberInstance{};
     return nullptr;
   };
-  ast::Type *ownerTy = found.Class ? static_cast<ast::Type *>(found.Class)
-                                   : static_cast<ast::Type *>(found.Struct);
+  ast::Type *ownerTy =
+      found.Class ? static_cast<ast::Type *>(found.Class) : found.value();
   if (instantiationDepth() >= kMaxInstantiationDepth) {
     error(loc, "instantiating '" + instName +
                    "' exceeds the maximum instantiation depth (" +
@@ -2774,8 +2854,10 @@ Sema::instantiateMember(const FoundMethodTemplate &found,
   } else {
     if (found.Class)
       found.Class->addMethod(md);
-    else
+    else if (found.Struct)
       found.Struct->addMethod(md);
+    else
+      found.Enum->addMethod(md);
     // Its body is checked as a method of its owner: a declaration of the
     // owner holding this method alone, which is never the one a walk of
     // the owner's methods is in.
@@ -2783,11 +2865,19 @@ Sema::instantiateMember(const FoundMethodTemplate &found,
       pending.Class = Ctx.make<ast::ClassDecl>(
           clone->getLocation(), Ctx.intern(owner), Ctx.intern(""),
           std::vector<ast::VarDecl *>{}, std::vector<ast::FuncDecl *>{clone});
-    } else {
+    } else if (found.Struct) {
       pending.Struct =
           Ctx.make<ast::StructDecl>(clone->getLocation(), Ctx.intern(owner),
                                     std::vector<ast::VarDecl *>{});
       pending.Struct->addMethod(clone);
+    } else {
+      // A declaration of the enum's name holding this method alone, as a
+      // struct's is: its variants are the enum type's (#578).
+      pending.Enum =
+          Ctx.make<ast::EnumDecl>(clone->getLocation(), Ctx.intern(owner),
+                                  std::vector<const std::string *>{},
+                                  std::vector<std::vector<ast::VarDecl *>>{});
+      pending.Enum->addMethod(clone);
     }
     pending.Member = clone;
     InstantiatedMethods.push_back({owner, clone, md, ownerTy});
@@ -2851,12 +2941,12 @@ bool Sema::resolveGenericStatic(ast::CallExpr *node,
 
 ast::MethodDecl *
 Sema::resolveGenericMethodCall(ast::MethodCallExpr *node, ast::ClassType *ct,
-                               ast::StructType *st,
+                               ast::Type *value,
                                const std::vector<ast::Type *> &argTypes,
                                ast::Type *expected, bool &failed) {
   failed = false;
   FoundMethodTemplate found;
-  if (!findMethodTemplate(ct, st, node->getMethodName(), found))
+  if (!findMethodTemplate(ct, value, node->getMethodName(), found))
     return nullptr;
   failed = true;
   const ast::SourceLocation loc = node->getLocation();
@@ -3588,6 +3678,13 @@ void Sema::declareInstantiationStatics(const std::string &instName,
       if (!fn->isStatic())
         continue;
       const std::string name = instName + names::kQualSep + fn->getName();
+      // A variant is written the way a `static fn` is called (#578).
+      if (auto *et = ast::dyn_cast<ast::EnumType>(type);
+          et && et->findVariant(fn->getName()) >= 0) {
+        errorStaticNamedLikeVariant(fn, instName);
+        ErroneousNames.insert(name); // its calls are follow-ons
+        continue;
+      }
       if (rejectReservedDestroy(fn, type)) {
         ErroneousNames.insert(name); // its calls are follow-ons
         continue;
@@ -3612,6 +3709,7 @@ void Sema::declareInstantiationStatics(const std::string &instName,
       PendingInstantiation p = base;
       p.Class = nullptr;
       p.Struct = nullptr;
+      p.Enum = nullptr;
       p.Func = fn;
       if (params)
         p.TypeParams = *CurrentTypeParams; // its body sees the block's names
@@ -3795,8 +3893,8 @@ bool Sema::unifyTypes(ast::Type *pattern, ast::Type *actual,
       actual == Ctx.getNoneTy() ||
       (aq && aq->getInnerType() == Ctx.getNoneTy()))
     return true;
-  // `mutable T`, `shared T` & co. (the prototype): the form is the slot's, the
-  // type parameter is the plain type.
+  // `shared T` & co. (the prototype): the form is the slot's, the type
+  // parameter is the plain type.
   // Against a part of the same form (`(shared T) -> int` against a
   // `(shared Node) -> int`, #368), T is the plain type, as the form is the
   // pattern's.
@@ -4133,7 +4231,7 @@ bool Sema::inferTypeArgs(const std::string &templateName,
   bool cellsOk = true;
   for (size_t i = 0; argExprs && i < argTypes.size() && i < argExprs->size();
        ++i)
-    if (ast::AtomicType *cell = arrayCellArg((*argExprs)[i], argTypes[i]))
+    if (ast::AtomicArrayType *cell = arrayCellArg((*argExprs)[i], argTypes[i]))
       cellsOk =
           checkArrayCellArg((*argExprs)[i], cell, paramTypes[i]) && cellsOk;
   if (!cellsOk)
@@ -4152,9 +4250,9 @@ bool Sema::inferTypeArgs(const std::string &templateName,
     // one.  A `view` binds the plain type.
     ast::Type *actual = argTypes[i];
     if (i < argForms.size() && !argForms[i].isUnique() && actual) {
-      // Through a written qualifier too (`x: mutable T` given a `shared mutable
-      // Node` binds T to it, which `mutable` joins); one of the argument's own
-      // form takes the plain type (unifyTypes).
+      // Through a written qualifier too (`x: shared T` given a `shared
+      // Node` binds T to it, which `shared` joins); one of the argument's
+      // own form takes the plain type (unifyTypes).
       ast::Type *p = paramTypes[i];
       if (auto *qt = p ? ast::dyn_cast<ast::QualifiedType>(p) : nullptr;
           qt && qt->getInnerType())
@@ -4411,26 +4509,33 @@ bool Sema::resolveGenericCall(ast::CallExpr *node,
     const std::string owner = callee.substr(0, sep);
     const std::string member = callee.substr(sep + 2);
     const bool isClass = ClassTemplates.count(owner) != 0;
+    const bool isEnum = EnumTemplates.count(owner) != 0;
     // The owner's arguments are written after the owner (`Box<int>::of(1)`),
     // never inferred, and not after the function, where its own go.
     if (ownerArgs.empty()) {
       error(loc, "'" + displayName(callee) + "' is a function of the generic " +
-                     (isClass ? "class" : "struct") + " '" +
-                     displayName(owner) + "': write '" + adviceName(owner) +
-                     "<...>::" + member + "(...)' with its type arguments");
+                     (isClass  ? "class"
+                      : isEnum ? "enum"
+                               : "struct") +
+                     " '" + displayName(owner) + "': write '" +
+                     adviceName(owner) + "<...>::" + member +
+                     "(...)' with its type arguments");
       return false;
     }
     std::string instName;
     ast::ClassType *ownerClass = nullptr;
-    ast::StructType *ownerStruct = nullptr;
+    ast::Type *ownerValue = nullptr;
     {
       const ast::ASTNode *outer = std::exchange(OwnerListOf, node);
       if (isClass) {
         ownerClass = instantiateClass(owner, ownerArgs, loc, node);
         instName = ownerClass ? ownerClass->getName() : std::string();
+      } else if (isEnum) {
+        ownerValue = instantiateEnum(owner, ownerArgs, loc, node);
+        instName = ownerValue ? typeName(ownerValue) : std::string();
       } else {
-        ownerStruct = instantiateStruct(owner, ownerArgs, loc, node);
-        instName = ownerStruct ? ownerStruct->getName() : std::string();
+        ownerValue = instantiateStruct(owner, ownerArgs, loc, node);
+        instName = ownerValue ? typeName(ownerValue) : std::string();
       }
       OwnerListOf = outer;
       if (instName.empty())
@@ -4439,13 +4544,13 @@ bool Sema::resolveGenericCall(ast::CallExpr *node,
     // A private one is its type's own, as a method is.
     if (names::isPrivateName(member) &&
         !checkMemberAccess(ownerClass ? static_cast<ast::Type *>(ownerClass)
-                                      : static_cast<ast::Type *>(ownerStruct),
+                                      : ownerValue,
                            member, loc))
       return false;
     // A generic `static fn` (#353): the function's own arguments, written
     // after its name or inferred.
     if (FoundMethodTemplate found; findMethodTemplate(
-            ownerClass, ownerStruct, member, found, /*statics=*/true))
+            ownerClass, ownerValue, member, found, /*statics=*/true))
       return resolveGenericStatic(node, found, std::move(typeArgs), argTypes,
                                   expected);
     // Declared with the instantiation here, or imported with the one an
@@ -4491,13 +4596,15 @@ bool Sema::resolveGenericCall(ast::CallExpr *node,
     const std::string owner = callee.substr(0, ownerSep);
     const bool others = isOthersPrivateType(owner);
     ast::ClassType *ct = others ? nullptr : Ctx.lookupClassType(owner);
-    ast::StructType *st = ct || others ? nullptr : Ctx.lookupStructType(owner);
+    ast::Type *value =
+        ct || others ? nullptr : asValueType(Ctx.lookupType(owner));
     if (FoundMethodTemplate found;
-        (ct || st) && findMethodTemplate(ct, st, callee.substr(ownerSep + 2),
-                                         found, /*statics=*/true)) {
+        (ct || value) &&
+        findMethodTemplate(ct, value, callee.substr(ownerSep + 2), found,
+                           /*statics=*/true)) {
       if (!ownerArgs.empty()) {
         error(loc, "'" + displayName(owner) + "' is not a generic " +
-                       (ct ? "class" : "struct") +
+                       (ct ? "class" : typeKindWord(value)) +
                        " and takes no type arguments");
         return false;
       }
@@ -4599,6 +4706,7 @@ bool Sema::checkPendingInstantiationBodies(
     const size_t outer = enterPendingBody(p);
     if (const ast::Decl *d = p.Class    ? static_cast<ast::Decl *>(p.Class)
                              : p.Struct ? static_cast<ast::Decl *>(p.Struct)
+                             : p.Enum   ? static_cast<ast::Decl *>(p.Enum)
                                         : static_cast<ast::Decl *>(p.Func))
       InstanceFrames[d] = InstantiationStack;
     if (p.Member)
@@ -4626,6 +4734,7 @@ bool Sema::checkPendingInstantiationBodies(
       InstanceCode instance(*this, &p.Args);
       r = p.Class    ? visitClassDecl(p.Class)
           : p.Struct ? visitStructDecl(p.Struct)
+          : p.Enum   ? checkEnumMethodBodies(p.Enum)
                      : visitFuncDecl(p.Func);
     }
     CurrentInstantiationDepth = savedDepth;
@@ -4677,16 +4786,25 @@ void Sema::injectInstantiations(ast::TranslationUnit *tu) {
     };
     if (named(tu->getClassDecls()) || named(InstantiatedClassDecls) ||
         named(ForeignInstantiatedClassDecls) || named(tu->getStructDecls()) ||
-        named(InstantiatedStructDecls) || named(ForeignInstantiatedStructDecls))
+        named(InstantiatedStructDecls) ||
+        named(ForeignInstantiatedStructDecls) || named(tu->getEnumDecls()) ||
+        named(InstantiatedEnumDecls) || named(ForeignInstantiatedEnumDecls))
       continue;
     // Its owner is another module's to emit: the method is this module's,
     // in a declaration of its own by the owner's name.
-    if (named(ForeignMethodClassDecls) || named(ForeignMethodStructDecls))
+    if (named(ForeignMethodClassDecls) || named(ForeignMethodStructDecls) ||
+        named(ForeignMethodEnumDecls))
       continue;
     if (ast::isa<ast::ClassType>(m.Type)) {
       ForeignMethodClassDecls.push_back(Ctx.make<ast::ClassDecl>(
           m.Fn->getLocation(), Ctx.intern(m.Owner), Ctx.intern(""),
           std::vector<ast::VarDecl *>{}, std::vector<ast::FuncDecl *>{m.Fn}));
+    } else if (ast::isa<ast::EnumType>(m.Type)) {
+      ForeignMethodEnumDecls.push_back(
+          Ctx.make<ast::EnumDecl>(m.Fn->getLocation(), Ctx.intern(m.Owner),
+                                  std::vector<const std::string *>{},
+                                  std::vector<std::vector<ast::VarDecl *>>{}));
+      ForeignMethodEnumDecls.back()->addMethod(m.Fn);
     } else {
       ForeignMethodStructDecls.push_back(
           Ctx.make<ast::StructDecl>(m.Fn->getLocation(), Ctx.intern(m.Owner),

@@ -109,7 +109,7 @@ TEST(StrOfValue, EveryPlaceAValueComesFromOrGoesTo) {
     fn show<T>(x: T) -> Str { return Str(x); }
     fn len(s: Str) -> int { return s.len(); }
     fn main() -> int {
-      bx: mutable = Box(make(1), "x");
+      bx = Box(make(1), "x");
       xs = collections::List<P>();
       xs.push(make(2));
       io::println(Str(make(3)) + Str(bx.p) + Str(xs.at(0)) + show(make(4))
@@ -193,7 +193,7 @@ TEST(StrOfValue, AnObjectItsToStringLetsGoOfStaysAlive) {
       io::println("Str(h.c): " + Str(h.c));
       arm(h, 2);
       io::println("h.c.toString(): " + h.c.toString());
-      a: mutable = A(B(C("one" + Str(1), fn() {})));
+      a = A(B(C("one" + Str(1), fn() {})));
       armB(a.b, 3);
       io::println("Str(a.b.c): " + Str(a.b.c));
       armB(a.b, 4);

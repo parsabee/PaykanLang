@@ -436,7 +436,7 @@ import ::error as err;
 import tasks::{task, text, list};
 
 fn load(path: view Str) -> list::TaskList {
-  tasks: mutable = list::TaskList();
+  tasks = list::TaskList();
   match io::open(path, io::Mode::Read) {
     f: io::File {
       while True {
@@ -458,7 +458,7 @@ fn addLine(tasks: inout list::TaskList, line: view Str) {
     io::printerrln("skipping bad line: " + line);
     return;
   }
-  let t: mutable = task::Task(move title, task::parsePriority(priority));
+  let t = task::Task(move title, task::parsePriority(priority));
   t.done = done == "1";
   if not tasks.addTask(move t) { io::printerrln("the list is full, skipping: " + line); }
 }
@@ -532,7 +532,7 @@ fn titleFrom(args: view Str[], from: int) -> (Str, task::Priority) {
 fn main(args: view Str[]) -> int {
   if args.len() < 2 { return usage(); }
   let path = "tasks.txt";
-  let tasks: mutable list::TaskList = store::load(path);
+  let tasks: list::TaskList = store::load(path);
   changed = False;
   match args[1] {
     "add" {

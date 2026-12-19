@@ -25,7 +25,7 @@ impl Box<T is Cloneable> {
 
 impl Cloneable for Box<T is Cloneable> {
   view fn clone() -> Self {
-    let c: mutable = Box<T>(self.v.clone());
+    let c = Box<T>(self.v.clone());
     c.copies = self.copies + 1;
     return c;
   }
@@ -95,7 +95,7 @@ fn main() -> int {
   let n = Box<Node<int>>(Node<int>(None, 3)).clone();
   let shelf = Shelf(Box<Key>(Key(9))).clone();
   match shelf.k {
-    k: Box<Key> {
+    k: view Box<Key> {
       io::println(Str(n.v.v) + " " + Str(n.copies) + " " + Str(k.v.n) + " "
           + Str(k.copies));
     }

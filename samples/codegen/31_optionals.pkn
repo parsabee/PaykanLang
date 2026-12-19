@@ -26,7 +26,7 @@ impl Node {
 // ---- List operations -------------------------------------------------------
 
 fn push_front(head: shared Node?, v: int) -> shared Node {
-  let n: mutable = Node(v);
+  let n = Node(v);
   n.next = head;               // Node? field accepts a Node? value
   return n;
 }
@@ -35,7 +35,7 @@ fn find(head: shared Node?, key: int) -> shared Node? {
   cur: shared Node? = head;
   while cur != None {
     match cur {
-      n: Node {
+      n: shared Node {
         if n.v == key { return n; }   // Node widens to Node?
         cur = n.next;
       }
@@ -51,7 +51,7 @@ fn render(head: shared Node?) -> Str {
   first = True;
   while cur != None {
     match cur {
-      n: Node {
+      n: shared Node {
         if not first { out = out + ", "; }
         out = out + Str(n.v);
         first = False;
@@ -65,7 +65,7 @@ fn render(head: shared Node?) -> Str {
 
 fn describe(found: view Node?) -> Str {
   match found {
-    n: Node {
+    n: view Node {
       return "found " + Str(n.v);
     }
     None { return "not found"; }

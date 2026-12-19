@@ -58,7 +58,7 @@ fn state(w: view Watch) -> Str {
 /// reference, so the field keeps what the matches read.
 fn firstTwo(n: shared Node) -> int {
   match n.next {
-    m: Node { return n.v + m.v; }
+    m: view Node { return n.v + m.v; }
     None { return n.v; }
   }
 }
@@ -73,7 +73,7 @@ fn clear(l: shared mutable List) -> int {
 /// which alone holds it until the match ends.
 fn cleared(l: shared mutable List) -> Str {
   match l.head {
-    n: Node {
+    n: shared Node {
       let k = clear(l);
       return n.name + Str(k);
     }
@@ -85,7 +85,7 @@ fn cleared(l: shared mutable List) -> Str {
 /// lives on in the match.
 fn unlink(x: shared mutable Node) -> Str {
   match x.next {
-    n: Node {
+    n: shared Node {
       x.next = n.next;
       return n.name.clone();
     }
@@ -96,7 +96,7 @@ fn unlink(x: shared mutable Node) -> Str {
 /// The names along a list.
 fn names(x: view Node) -> Str {
   match x.next {
-    n: Node { return x.name + names(n); }
+    n: view Node { return x.name + names(n); }
     None { return x.name.clone(); }
   }
 }
@@ -122,7 +122,7 @@ fn swapIn(s: shared mutable Shelf) -> int {
 /// node lives on in the match.
 fn element(s: shared mutable Shelf) -> Str {
   match s.items[0].node {
-    n: Node {
+    n: shared Node {
       let k = swapIn(s);
       return n.name + Str(k);
     }
@@ -133,7 +133,7 @@ fn element(s: shared mutable Shelf) -> Str {
 /// The name of the shelf's first node.
 fn firstName(s: shared mutable Shelf) -> Str {
   match s.items[0].node {
-    n: Node { return n.name.clone(); }
+    n: shared Node { return n.name.clone(); }
     None { return "none"; }
   }
 }
@@ -156,7 +156,7 @@ fn iterate(b: shared mutable Bag) -> int {
   total = 0;
   for i in 0..2 {
     match b.items[i] {
-      n: Node { total = total + empty(b) + n.v; }
+      n: view Node { total = total + n.v; total = total + empty(b); }
       None { }
     }
   }
@@ -167,7 +167,7 @@ fn iterate(b: shared mutable Bag) -> int {
 /// binding.
 fn weakName(w: view Watch) -> Str {
   match w.target {
-    n: Node { return n.name + Str(n.v); }
+    n: view Node { return n.name + Str(n.v); }
     None { return "none"; }
   }
 }
@@ -180,7 +180,7 @@ fn walk(a: shared Node) -> Str {
   last = 0;
   for _ in 0..10 {
     match cur.next {
-      n: Node {
+      n: shared Node {
         last = n.v;
         if n.v == 3 { break; }
         cur = n;
@@ -197,7 +197,7 @@ fn walk(a: shared Node) -> Str {
 /// The second node's value when it is positive, else 0.
 fn early(a: shared Node) -> int {
   match a.next {
-    n: Node {
+    n: shared Node {
       if n.v > 0 { return n.v; }
     }
     None { }

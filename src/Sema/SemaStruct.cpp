@@ -28,15 +28,31 @@ namespace paykan {
 namespace sema {
 
 const char *Sema::typeKindWord(const ast::Type *ty) {
-  return ast::isa<ast::StructType>(ty) ? "struct" : "class";
+  if (ast::isa<ast::StructType>(ty))
+    return "struct";
+  if (ast::isa<ast::EnumType>(ty))
+    return "enum";
+  return "class";
+}
+
+ast::Type *Sema::asValueType(ast::Type *ty) {
+  return ty && (ast::isa<ast::StructType>(ty) || ast::isa<ast::EnumType>(ty))
+             ? ty
+             : nullptr;
+}
+
+std::string Sema::typeKindPhrase(const ast::Type *ty) {
+  const char *word = typeKindWord(ty);
+  return (*word == 'e' ? "an " : "a ") + std::string(word);
 }
 
 ast::MethodDecl *Sema::methodOf(ast::Type *ty, const std::string &name) {
+  // A class's own search walks up its chain; every other named type has its
+  // method table and nothing else.
   if (auto *ct = ast::dyn_cast<ast::ClassType>(ty))
     return ct->findMethod(name);
-  if (auto *st = ast::dyn_cast<ast::StructType>(ty))
-    return st->findMethod(name);
-  return nullptr;
+  const ast::MethodTable *mt = ty ? ty->methods() : nullptr;
+  return mt ? mt->find(name) : nullptr;
 }
 
 bool Sema::declareStructs(ast::TranslationUnit *tu) {
@@ -269,16 +285,8 @@ bool Sema::populateStructType(ast::StructDecl *sd, ast::StructType *st) {
       continue;
     }
     const ast::Qualifier fieldQual = takeQualifier(); // the prototype
-    // A struct is a value, copied whole: a cell inside it would be shared
-    // by every copy (cells are kept in classes for now).
-    if (ast::isa<ast::AtomicType>(fty)) {
-      error(field->getLocation(),
-            context.str() + " has type '" + typeName(fty) +
-                "': a struct cannot hold an 'atomic' field yet (hold the "
-                "cell in a class)");
-      ok = false;
-      continue;
-    }
+    // (A cell field is allowed: the cell is move-only, so the struct holding
+    // it is too, and no copy of the struct shares it.)
     if (holdsFixedArray(fty)) {
       error(field->getLocation(),
             context.str() + " has type '" + typeName(fty) +
@@ -834,6 +842,24 @@ ast::EnumType *Sema::instantiateEnum(const std::string &name,
   ast::EnumDecl *clone = cloner.cloneEnumDecl(tmpl, instName);
 
   const InstantiationFrame request = frameAt(instName, loc);
+  // Its template's `impl` blocks, each by its own names for the type
+  // parameters, as a generic struct's are (#578).
+  const size_t late = LateImpls.size();
+  if (auto it = TemplateImpls.find(tmpl); it != TemplateImpls.end())
+    for (auto *im : it->second) {
+      // A block bounded on its parameters (`impl Maybe<T is Cloneable>`)
+      // joins only the instances whose arguments meet the bounds, now or
+      // once what the bounds ask can be told (joinLateImpls).
+      const bool later = joinsLater(im, args);
+      if (!later && implBoundsHold(im, args)) {
+        cloneImplFor(im, instName, args, tmpl->getTypeParams(),
+                     origin != nullptr);
+      } else if (later) {
+        LateImpls.push_back(
+            {tmpl, im, instName, args, origin, InstantiationStack, {}});
+        LateImpls.back().Frames.push_back(request);
+      }
+    }
   recordInstantiationSite(tmpl, request);
   InstantiationStack.push_back(request);
   InstantiatingTemplates.push_back({tmpl, &clone->getName(), argParams});
@@ -845,6 +871,9 @@ ast::EnumType *Sema::instantiateEnum(const std::string &name,
   ast::EnumType *et = Ctx.registerEnumType(instName, loc);
   EnumInstantiations[instName] = et;
   EnumInstantiationInfos[et] = EnumInstantiationInfo{tmpl, args};
+  // Made here, so its template's blocks join it here (methodTemplatesOf
+  // joins an imported instance's generic members itself).
+  InstancesMadeHere.insert(et);
   HalfMade.insert(et);
   if (origin)
     ImportedTypeOrigins[instName] = origin->Module;
@@ -881,8 +910,44 @@ ast::EnumType *Sema::instantiateEnum(const std::string &name,
         ErroneousClasses.insert(sd->getName());
         ok = false;
       }
+    // The methods of the blocks that joined it, whose signatures may name
+    // the type parameters.
+    if (ok && !populateImplMethods(clone, et))
+      ok = false;
   }
   HalfMade.erase(et);
+  // A copy: checking one may ask for an instance, whose blocks join the
+  // table this list is in.
+  const std::vector<ast::ImplDecl *> traitImpls = ImplsByClass[instName];
+  for (auto *im : traitImpls) {
+    if (!ok || !im->getTrait())
+      continue;
+    if (!ImplsChecked)
+      PendingTraitImpls.push_back({im, et, InstantiationStack, origin});
+    else if (!checkTraitImpl(im, et))
+      ok = false;
+  }
+  // Its method bodies, checked as a struct instance's are.
+  PendingInstantiation pending;
+  pending.Enum = clone;
+  pending.Name = instName;
+  pending.Depth = instantiationDepth();
+  pending.RequestLoc = loc;
+  pending.Origin = origin;
+  pending.RequestFile = request.File;
+  pending.RequestLines = request.Lines;
+  for (auto *p : tmpl->getTypeParams())
+    pending.TypeParams.insert(*p);
+  pending.Args = args;
+  pending.Templates = InstantiatingTemplates;
+  // (Its own request is on the stack still.)
+  pending.Frames.assign(InstantiationStack.begin(),
+                        InstantiationStack.end() - 1);
+  // Its blocks that wait are its own from here.
+  if (ok)
+    for (size_t i = late; i < LateImpls.size(); ++i)
+      if (LateImpls[i].Inst == instName)
+        LateImpls[i].Base = pending;
   // Its template's `is` list, of this instance: reported at the entries,
   // the instance is made all the same (as a class's whose block fails).
   if (ok) {
@@ -899,8 +964,10 @@ ast::EnumType *Sema::instantiateEnum(const std::string &name,
     EnumInstantiations[instName] = nullptr;
     return nullptr;
   }
-  if (!origin)
-    InstantiatedEnumDecls.push_back(clone);
+  declareInstantiationStatics(instName, et, pending);
+  PendingInstantiations.push_back(std::move(pending));
+  (origin ? ForeignInstantiatedEnumDecls : InstantiatedEnumDecls)
+      .push_back(clone);
   return et;
 }
 
@@ -920,37 +987,47 @@ bool Sema::checkStructBodies() {
 bool Sema::visitStructDecl(ast::StructDecl *node) {
   auto *st = Ctx.lookupStructType(node->getName());
   assert(st && "StructType must exist before its bodies are checked");
+  return checkValueBodies(st, node->getName(), node->getMethods(), st);
+}
+
+bool Sema::checkValueBodies(ast::Type *owner, const std::string &name,
+                            const std::vector<ast::FuncDecl *> &methods,
+                            ast::StructType *st) {
+  const std::string kind = typeKindWord(owner);
+  const std::string aKind = typeKindPhrase(owner);
 
   ClassContext ctx;
   ctx.Struct = st;
+  ctx.Enum = ast::dyn_cast<ast::EnumType>(owner);
   auto *savedCtx = CurrentClassCtx;
   CurrentClassCtx = &ctx;
   bool ok = true;
 
-  for (auto *method : node->getMethods()) {
+  for (auto *method : methods) {
     ctx.MethodName = method->getName();
     ctx.ViewMethod = method->isView();
-    // A struct's `self` is the receiver's storage, which is never shared.
+    // A value type's `self` is the receiver's storage, which is never
+    // shared.
     if (method->isShared()) {
       error(method->getLocation(),
-            "a struct's method cannot be a 'shared fn': its 'self' is the "
-            "receiver's storage, a value, which is never shared");
+            aKind + "'s method cannot be a 'shared fn': its 'self' is the "
+                    "receiver's storage, a value, which is never shared");
       ok = false;
       continue;
     }
     // Nor is it ever frozen, so it has no form to hold its cells open: a
-    // struct's cells are written through the place the struct is in.
+    // value's cells are written through the place the value is in.
     if (method->isAtomicMethod()) {
       error(method->getLocation(),
-            "a struct's method cannot be an 'atomic fn': its 'self' is the "
-            "receiver's storage, a value, which is never frozen");
+            aKind + "'s method cannot be an 'atomic fn': its 'self' is the "
+                    "receiver's storage, a value, which is never frozen");
       ok = false;
       continue;
     }
     std::optional<TypeParamScope> params;
     implTypeParamScope(params, method);
 
-    // The signature was resolved when the method joined the struct
+    // The signature was resolved when the method joined the type
     // (populateImplMethods); resolveType is idempotent.
     ast::Type *retTy = Ctx.getVoidTy();
     // The result's qualifier (`-> shared N`) is what its `return`s flow
@@ -981,22 +1058,19 @@ bool Sema::visitStructDecl(ast::StructDecl *node) {
       // `self` is the receiver's storage: read-only in a `view fn`
       // (frozenPlace), the caller's variable, field or element to change
       // in any other method, as an `inout` parameter is.
-      CurrentScope->declare(names::kSelf, st);
+      CurrentScope->declare(names::kSelf, owner);
       for (size_t i = 0; i < method->getParams().size(); ++i) {
         const ast::Param &p = method->getParams()[i];
         CurrentScope->declare(p.getName(), paramTys[i]);
         declareParamWritten(p);
-        ast::Qualifier q = p.Qual;
-        // (a shared form, a template argument\'s, is its own: #368)
-        if (p.Mode == ast::ParamMode::Inout && q.Form == ast::QualForm::Unique)
-          q.Mutable = true; // the borrow's writes
-        CurrentScope->Quals[p.getName()] = q;
+        CurrentScope->Quals[p.getName()] = p.Qual;
       }
       declareParamKinds(method);
 
       if (method->getName() != names::kMethodInit) {
         CurrentMethodUse = &MethodUses.emplace_back();
         CurrentMethodUse->Struct = st;
+        CurrentMethodUse->Enum = ctx.Enum;
         CurrentMethodUse->Decl = method;
       }
       // The method's moves, task handles and loop depths are its own (the
@@ -1029,20 +1103,23 @@ bool Sema::visitStructDecl(ast::StructDecl *node) {
       } else {
         if (!returnsNoValue(retTy) &&
             !detail::blockAlwaysReturns(method->getBody()->getStatements())) {
-          error(method->getLocation(), "non-void method '" + method->getName() +
-                                           "' in struct '" + node->getName() +
-                                           "' does not always return a value");
+          std::string msg = "non-void method '";
+          msg += method->getName();
+          msg += "' in " + kind + " '";
+          msg += name;
+          msg += "' does not always return a value";
+          error(method->getLocation(), msg);
           ok = false;
         }
-        // Every field is set on every path out of `__init__`.
-        if (method->getName() == names::kMethodInit) {
+        // Every field is set on every path out of `__init__` (an enum has
+        // neither).
+        if (st && method->getName() == names::kMethodInit) {
           std::vector<std::pair<std::string, ast::Type *>> fields;
           fields.reserve(st->getNumFields());
           for (size_t i = 0; i < st->getNumFields(); ++i)
             fields.emplace_back(st->getFieldName(i), st->getElementType(i));
           if (!checkInitFieldsAssigned(fields, method->getBody(),
-                                       method->getLocation(), "struct",
-                                       node->getName()))
+                                       method->getLocation(), "struct", name))
             ok = false;
         }
       }

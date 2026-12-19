@@ -151,6 +151,17 @@ bool Sema::captureVariable(const std::string &name, ast::Type *ty, Scope *owner,
         return false;
       }
     }
+    // A cell does not copy, so it is never captured: it is reached where it
+    // stands, through a `view` parameter.  Before the move-only check below,
+    // which would name it only as a value that moves.
+    if (ast::isa<ast::AtomicType>(ast::stripOptional(ty)) &&
+        kind != VarKind::Captured) {
+      error(loc, "cannot capture '" + name + "' (an '" + typeName(ty) +
+                     "' cell): a function captures by copy; take it as a "
+                     "'view " +
+                     typeName(ty) + "' parameter instead");
+      return false;
+    }
     // A capture is a copy (the copy rule, #369): a move-only value is
     // captured through a `weak` local of it, or from a `shared` form.
     if (kind != VarKind::Weak && kind != VarKind::CapturedWeak &&
@@ -158,25 +169,22 @@ bool Sema::captureVariable(const std::string &name, ast::Type *ty, Scope *owner,
         !isCopyablePart(ty, qualifierOfVar(name))) {
       const ast::Qualifier q = qualifierOfVar(name);
       noteArchetypeCopy(loc, ty, "to capture it");
-      error(loc,
-            "cannot capture '" + name + "' (a " +
-                // (A result in another form holds a unique error.)
-                (q.Form == ast::QualForm::Unique ? "unique" : "move-only") +
-                " '" + formName(q, ty) + "'): a function captures by copy" +
-                (ast::isRefType(ast::stripOptional(ty))
-                     ? "; declare it '" +
-                           qualifiedName(
-                               ast::Qualifier{ast::QualForm::Shared, q.Mutable},
-                               ty) +
-                           "' (and then, to keep no owner, capture a 'weak' "
-                           "local of it)"
-                     : std::string()));
-      return false;
-    }
-    // An `atomic` cell's handle is not captured yet.
-    if (ast::isa<ast::AtomicType>(ty) && kind != VarKind::Captured) {
-      error(loc, "cannot capture '" + name + "' (an '" + typeName(ty) +
-                     "' cell) yet: pass it to the function as an argument");
+      error(
+          loc,
+          "cannot capture '" + name + "' (a " +
+              // (A result in another form holds a unique error.)
+              (q.Form == ast::QualForm::Unique ? "unique" : "move-only") +
+              " '" + formName(q, ty) + "'): a function captures by copy" +
+              // `shared`, the form that buys the copy: `mutable` on top
+              // of it is what writing through the copy asks for, and the
+              // write itself says so where it is made.
+              (ast::isRefType(ast::stripOptional(ty))
+                   ? "; declare it '" +
+                         qualifiedName(
+                             ast::Qualifier{ast::QualForm::Shared, false}, ty) +
+                         "' (and then, to keep no owner, capture a 'weak' "
+                         "local of it)"
+                   : std::string()));
       return false;
     }
     // A capture is a use of the variable where the lambda is written, so
@@ -200,14 +208,16 @@ bool Sema::captureVariable(const std::string &name, ast::Type *ty, Scope *owner,
       // function would be a second owner of a unique object (#369).
       // Reported, the capture goes on: the method's other checks (what
       // `__init__` has assigned yet) still run.
-      if (outer && !outer->Struct && !outer->ViewMethod && !outer->SharedMethod)
+      if (outer && !outer->value() && !outer->ViewMethod &&
+          !outer->SharedMethod)
         error(loc, "cannot capture 'self': a method borrows its receiver, "
                    "and a function captures by copy; a 'shared fn' may "
                    "capture it, or a 'weak' local of it ('me: weak mutable = "
                    "self;')");
-      if (outer && outer->Struct) {
-        error(loc, "'self' is the receiver's storage in a method of struct '" +
-                       outer->Struct->getName() +
+      if (ast::Type *value = outer ? outer->value() : nullptr) {
+        error(loc, "'self' is the receiver's storage in a method of " +
+                       std::string(Sema::typeKindWord(value)) + " '" +
+                       typeName(value) +
                        "'; a function cannot capture it (copy it into a "
                        "variable first)");
         return false;
@@ -296,7 +306,8 @@ ast::Type *Sema::checkLambda(ast::LambdaExpr *node) {
     if (!checkBinderName(p.getName(), p.Loc, /*binds=*/true,
                          "a parameter name"))
       return nullptr;
-    if (!seen.insert(p.getName()).second) {
+    // (`_` names nothing, so a lambda may have several.)
+    if (p.getName() != "_" && !seen.insert(p.getName()).second) {
       error(p.Loc, "duplicate parameter '" + p.getName() + "' in the lambda");
       return nullptr;
     }
@@ -356,11 +367,7 @@ ast::Type *Sema::checkLambda(ast::LambdaExpr *node) {
       if (p.Mode != ast::ParamMode::Value)
         CurrentScope->Kinds[p.getName()] =
             p.Mode == ast::ParamMode::View ? VarKind::View : VarKind::Inout;
-      ast::Qualifier q = p.Qual;
-      // (a shared form, a template argument\'s, is its own: #368)
-      if (p.Mode == ast::ParamMode::Inout && q.Form == ast::QualForm::Unique)
-        q.Mutable = true; // the borrow's writes
-      CurrentScope->Quals[p.getName()] = q;
+      CurrentScope->Quals[p.getName()] = p.Qual;
     }
     CurrentResult = {ast::ParamMode::Value, nullptr, CurrentScope};
     TryBarrier ownCalls(*this); // a `try` around the lambda covers none
@@ -447,7 +454,7 @@ ast::Type *Sema::checkFunctionValueCall(ast::FunctionType *fnt,
   for (size_t i = 0; i < args.size(); ++i) {
     ast::Type *want = fnt->getParamType(i);
     // An `atomic` parameter takes an `atomic` place's handle.
-    WantAtomicHandle = ast::isa<ast::AtomicType>(want) && isPlaceChain(args[i]);
+    WantAtomicHandle = cellSlot(want) && isPlaceChain(args[i]);
     ast::Type *argTy = resolveExprType(args[i], want);
     WantAtomicHandle = false;
     if (!argTy) {

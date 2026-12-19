@@ -570,7 +570,7 @@ Status ModuleResolver::checkImportedTypes(const pkm::Interface &iface) const {
       [](const pkm::Interface &i) -> const auto & { return i.Enums; },
       [](const pkm::EnumRec &a, const pkm::EnumRec &b) {
         return a.Variants == b.Variants &&
-               a.PayloadVariants == b.PayloadVariants;
+               a.PayloadVariants == b.PayloadVariants && a.Methods == b.Methods;
       });
 }
 

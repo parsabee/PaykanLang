@@ -22,7 +22,7 @@ impl Stats {
 }
 
 fn main() -> int {
-  let l: mutable = Logger();
+  let l = Logger();
   l.print("first");
   io::print("second\n");
   let s = Stats();

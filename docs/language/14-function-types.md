@@ -209,9 +209,12 @@ Each one it uses is **captured by copy when the lambda expression is evaluated**
 closure holds a copy of the variable's value as it was then, as a struct's field would.  So
 a lambda captures only values that copy freely, [Copyable](06-traits.md#copyable) ones: a
 number, a `bool`, a `char`, a `shared` or `shared mutable` reference (retained, so the closure
-and the variable share the object), an `atomic` or `mutex` handle, and a struct, a
+and the variable share the object), an `atomic` or `mutex` handle of an object, and a
+struct, a
 tuple, a fixed-size array or an optional made only of such parts (copied, with their
-references retained).  Later assignments to the variable do not reach the closure, and the closure
+references retained).  An `atomic` cell is not captured, being the storage it names
+(`cannot capture 'n' (an 'atomic int' cell): a function captures by copy; take it as a
+'view atomic int' parameter instead`).  Later assignments to the variable do not reach the closure, and the closure
 does not change the variable.  A closure is an object: one that captures an object and is
 stored in a field of it is a reference cycle, which [is not
 collected](16-memory.md#reference-cycles) — unless the captured variable is a
@@ -306,7 +309,7 @@ is shared: a `shared view fn`, whose `self` is `shared`, with `me: weak = self;`
 `shared fn`, whose `self` is `shared mutable`, with `me: weak mutable = self;` ([Weak
 References](16-memory.md#weak-references)). In a plain method or a `view fn`, `self` is the
 borrow of a unique receiver, which no weak reference may name (`cannot store 'self' (a
-'mutable Counter') in variable 'me', a 'weak Counter?': a 'weak' reference names a 'shared'
+'Counter') in variable 'me', a 'weak Counter?': a 'weak' reference names a 'shared'
 object; a 'shared view fn' has a 'shared' 'self'`). The closure reads the object as it is
 when it runs: through `weak` it reads a `shared` reference, and through `weak mutable` a `shared
 mutable` one, which it may change the object through:
@@ -320,7 +323,7 @@ class Counter {
     me: weak = self;
     return fn(d: int) -> int {
       match me {
-        c: Counter { return c.n + d; }
+        c: view Counter { return c.n + d; }
         None { return d; }
       }
     };
@@ -329,7 +332,7 @@ class Counter {
     me: weak mutable = self;
     return fn() -> int {
       match me {
-        c: Counter { c.n = c.n + 1; return c.n; }
+        c: shared mutable Counter { c.n = c.n + 1; return c.n; }
         None { return 0; }
       }
     };
@@ -382,7 +385,7 @@ fn plus(a: int, b: int) -> int { return a + b; }
 
 fn main() -> int {
   let ops: Op[2] = [Op("plus", plus), Op("times", fn(a: int, b: int) -> int { return a * b; })];
-  let h: mutable = Handler(None);
+  let h = Handler(None);
   h.cb = fn(s: Str) -> Str { return s + "!"; };
   match h.cb {
     f: (Str) -> Str { io::println(f(ops[0].name.clone()) + " " + f(ops[1].name.clone())); }
@@ -529,7 +532,7 @@ Output:
 | Assigning a captured name | `n = 1; g = fn() { n = 2; };`; `bump(n)` inside the lambda; `p.x = 2` for a captured struct |
 | Capturing a move-only value | `s = "a"; fn() => s.len()`; a unique object, a container, or a value holding one |
 | Capturing a borrow or `self` | a `view` or `inout` parameter or local, a borrowing `match` binding, `self` in a method that is not a `shared fn`, a struct method's `self` |
-| A qualified function value | `f: shared (int) -> int`; `mutable`, `atomic`, `mutex` likewise |
+| A qualified function value | `f: shared (int) -> int`; `atomic` and `mutex` likewise |
 | Capturing a borrowed variable | `x: inout = k;` then `fn() -> int { return k; }` while `x` is live; a reference a live `view` local views |
 | Capturing what was moved | `n = keep(move s);` then `fn() -> int { return s.n; }`; a `move` on one path of an `if` likewise |
 | Calling what was moved | `x = takeF(move f);` then `f()`, as `g = f;` there is refused |

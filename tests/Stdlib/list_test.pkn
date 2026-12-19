@@ -11,7 +11,7 @@ class Point {
   }
   view fn equals(other: Obj) -> bool {
     match other {
-      p: Point {
+      p: view Point {
         return p.x == self.x and p.y == self.y;
       }
       _ { return False; }
@@ -31,7 +31,7 @@ class Hooked {
       None { }
     }
     match other {
-      o: Hooked { return o.id == self.id; }
+      o: view Hooked { return o.id == self.id; }
       _ { return False; }
     }
   }
@@ -131,7 +131,7 @@ fn main() -> int {
   // the first.  100,000 elements take time linear in the text, where putting
   // it together with `+` copied it per element.
   let none = collections::List<int>();
-  let first: mutable = collections::listToString(none);
+  let first = collections::listToString(none);
   let second = collections::listToString(none);
   first.concat("!");
   io::println(first + " " + second);

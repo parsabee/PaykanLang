@@ -89,6 +89,52 @@ fn main() -> int { return 0; }
   }
 }
 
+// A parameter named `_` takes its argument and names nothing, in every kind
+// of function and in a lambda, with a mode as any other; a signature may
+// have several (Sema lets them through).  It needs its type: an untyped
+// parameter's type is named after it, which `_` gives nothing to.  The body
+// cannot name it, `_` being no expression.
+TEST(Func, UnnamedParameters) {
+  auto [ok, driver] = parse(R"(fn second(_: int, b: int) -> int { return b; }
+fn lent(_: view Str, _: inout int) { }
+class C {
+  n: int;
+  fn get(_: int) -> int => self.n;
+}
+native fn cabs(_: int) -> int = "llabs";
+fn main() -> int { f = fn(_: int) => 1; return 0; }
+)");
+  ASSERT_TRUE(ok);
+  const auto &fns = driver->getRoot()->getFuncDecls();
+  ASSERT_GE(fns.size(), 2u);
+  EXPECT_EQ(fns[0]->getParams()[0].getName(), "_");
+  EXPECT_EQ(fns[0]->getParams()[1].getName(), "b");
+  EXPECT_EQ(fns[1]->getParams()[0].getName(), "_");
+  EXPECT_EQ(fns[1]->getParams()[0].Mode, paykan::ast::ParamMode::View);
+  EXPECT_EQ(fns[1]->getParams()[1].getName(), "_");
+  EXPECT_EQ(fns[1]->getParams()[1].Mode, paykan::ast::ParamMode::Inout);
+
+  struct Case {
+    const char *Src;
+    const char *Error;
+  };
+  for (const Case &c :
+       {Case{"fn f(_) => 1;\n",
+             "1:6: error: parameter '_' needs a type ('_: int'): it names no "
+             "value to take the type of"},
+        Case{"fn f(a: int, _) => 1;\n", "1:14: error: parameter '_' needs a "
+                                        "type"},
+        Case{"fn f(_: int) -> int { return _; }\n",
+             "1:30: error: unexpected '_'; expected an expression"},
+        Case{"fn f(1: int) => 1;\n",
+             "1:6: error: unexpected integer literal; expected a parameter "
+             "name or '_'"}}) {
+    auto r = parseWithDiags(c.Src);
+    EXPECT_FALSE(r.Ok) << c.Src;
+    EXPECT_NE(r.Text.find(c.Error), std::string::npos) << c.Src << r.Text;
+  }
+}
+
 // `fn f(...) -> T => e;` is `fn f(...) -> T { return e; }`: the body is one
 // `return` spanning `e`, and the declaration ends at its `;`.  Without the
 // result type the declaration is marked for Sema to infer it.  A method
