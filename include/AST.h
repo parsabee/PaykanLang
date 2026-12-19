@@ -972,6 +972,7 @@ private:
   const std::string *FieldName; // points into ASTContext::StringPool (stable)
   Expr *Value;
   bool CompletesInit = false; // set by Sema (see completesInit)
+  bool Compound = false;
   // Set by Sema on an assignment to an `atomic` field (the prototype).
   AssignStmt::AtomicKind Atomic = AssignStmt::AtomicKind::None;
 
@@ -992,6 +993,11 @@ public:
   void setCompletesInit(bool completes) { CompletesInit = completes; }
   AssignStmt::AtomicKind getAtomicKind() const { return Atomic; }
   void setAtomicKind(AssignStmt::AtomicKind k) { Atomic = k; }
+  /// `recv.field op= e`: the value is the BinaryExpr `recv.field op e`,
+  /// whose left operand is a copy of the target.  The target's parts are
+  /// evaluated once, for the read and the write.
+  bool isCompound() const { return Compound; }
+  void setCompound(bool compound) { Compound = compound; }
 
   static bool classof(const ASTNode *N) {
     return N->getKind() == NK_MemberAssignStmt;
@@ -1004,6 +1010,7 @@ private:
   Expr *Array;
   Expr *Index;
   Expr *Value;
+  bool Compound = false;
   AssignStmt::AtomicKind Atomic = AssignStmt::AtomicKind::None;
 
 public:
@@ -1018,6 +1025,9 @@ public:
   /// An element of an `atomic` array: the one atomic operation it is.
   void setAtomicKind(AssignStmt::AtomicKind k) { Atomic = k; }
   AssignStmt::AtomicKind getAtomicKind() const { return Atomic; }
+  /// `array[index] op= e`, as MemberAssignStmt::isCompound.
+  bool isCompound() const { return Compound; }
+  void setCompound(bool compound) { Compound = compound; }
 
   static bool classof(const ASTNode *N) {
     return N->getKind() == NK_SubscriptAssignStmt;

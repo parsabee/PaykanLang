@@ -19,9 +19,10 @@ using namespace paykan::ast;
 
 namespace {
 
-/// Why a lambda's, a method's or a trait method's parameter needs a type.
-constexpr const char *kOnlyFreeFunctionsUntyped =
-    "only a free function's parameters can leave it out";
+/// Why a lambda's parameter needs a type: an untyped parameter is a type
+/// parameter of its own.
+constexpr const char *kLambdaUntyped =
+    "a lambda cannot have type parameters of its own";
 
 // The nesting limit is frontend::kMaxNesting.  Recursive descent uses the
 // native stack, so pathological inputs (a fuzzer's `((((((...`) are rejected
@@ -225,6 +226,42 @@ bool Parser::expectCloseBrace(const char *context, SourceLocation open) {
   return false;
 }
 
+bool Parser::expectCloseTypeArgs() {
+  if (Speculating || !at(Tok::GreaterEq))
+    return expect(Tok::Greater, "to close the type argument list");
+  // Split the `>=` where it stands: the `>` is consumed, and the token
+  // becomes the `=` after it, or `=>` with a `>` directly after that.
+  Token &t = Buf[Pos];
+  const SourceLocation loc = t.Loc;
+  PrevEnd = SourceLocation(loc.getLineStart(), loc.getColumnStart(),
+                           loc.getLineStart(), loc.getColumnStart() + 1);
+  t.Loc = SourceLocation(loc.getLineStart(), loc.getColumnStart() + 1,
+                         loc.getLineEnd(), loc.getColumnEnd());
+  t.Text = t.Text.substr(1);
+  ++t.Offset;
+  t.Kind = Tok::Assign;
+  const size_t eqOffset = t.Offset;
+  const Token &after = peek(1); // may grow Buf: `t` is not used past here
+  if (after.Kind == Tok::Greater && after.Offset == eqOffset + 1) {
+    Token &eq = Buf[Pos];
+    const Token &gt = Buf[Pos + 1];
+    const SourceLocation end = gt.Loc;
+    // Views into one source buffer: from the `=` through the `>`.
+    const char *first = eq.Text.data();
+    const char *last = gt.Text.data() + gt.Text.size();
+    eq.Kind = Tok::FatArrow;
+    eq.Text = std::string_view(first, static_cast<size_t>(last - first));
+    eq.Loc = SourceLocation(eq.Loc.getLineStart(), eq.Loc.getColumnStart(),
+                            end.getLineEnd(), end.getColumnEnd());
+    Buf.erase(Buf.begin() + static_cast<std::ptrdiff_t>(Pos + 1));
+    // A lexical error's token index past the erased one moves down with it.
+    for (size_t &i : LexErrorTokens)
+      if (i > Pos + 1)
+        --i;
+  }
+  return true;
+}
+
 bool Parser::enterNesting() {
   if (++Depth > kMaxNesting) {
     error(cur().Loc, "nesting too deep (more than " +
@@ -331,46 +368,8 @@ bool Parser::errorAtCurrent(const std::string &expected) {
 // braces on the way so that a broken nested block does not swallow the rest
 // of the enclosing one.
 
-void Parser::skipToTopLevelBoundary() {
-  unsigned depth = 0;
-  for (;;) {
-    switch (kind()) {
-    case Tok::Eof:
-      return;
-    case Tok::KwView:
-    case Tok::KwShared:
-    case Tok::KwAtomic:
-      if (depth == 0 && atMethodStart())
-        return;
-      break;
-    case Tok::KwFn:
-    case Tok::KwNative:
-    case Tok::KwClass:
-    case Tok::KwFinal:
-    case Tok::KwStruct:
-    case Tok::KwEnum:
-    case Tok::KwTrait:
-    case Tok::KwImport:
-      if (depth == 0)
-        return;
-      break;
-    case Tok::Ident:
-      // `impl X`: a block.
-      if (depth == 0 && atWordImpl(true))
-        return;
-      break;
-    case Tok::LBrace:
-      ++depth;
-      break;
-    case Tok::RBrace:
-      if (depth > 0)
-        --depth;
-      break;
-    default:
-      break;
-    }
-    consume();
-  }
+void Parser::skipToTopLevelBoundary(size_t start) {
+  skipRestOf(start, Skip::Item);
 }
 
 bool Parser::atBodilessDeclStart() {
@@ -389,11 +388,94 @@ bool Parser::inBodilessDecl() {
   return prev.Kind == Tok::Ident && prev.Text == "impl";
 }
 
-void Parser::skipToMemberBoundary() {
-  unsigned depth = 0;
-  bool decl = inBodilessDecl(); // in a declaration that may end in `;`
+void Parser::skipToMemberBoundary(size_t start) {
+  skipRestOf(start, Skip::Member);
+}
+
+void Parser::skipToStatementBoundary(size_t start) {
+  skipRestOf(start, Skip::Statement);
+}
+
+namespace {
+
+// The brackets a skip has seen open, innermost last.  A `}` closes its `{`
+// and any `(` or `[` left open inside it; a `)` or `]` that matches nothing
+// is passed over.
+struct OpenBrackets {
+  std::vector<Tok> Open;
+  unsigned Braces = 0;
+
+  void push(Tok t) {
+    Open.push_back(t);
+    if (t == Tok::LBrace)
+      ++Braces;
+  }
+  void close(Tok opener) {
+    if (!Open.empty() && Open.back() == opener)
+      Open.pop_back();
+  }
+  // At a `}`: false if it closes no `{` seen here (the enclosing one).
+  bool closeBrace() {
+    if (Braces == 0)
+      return false;
+    while (Open.back() != Tok::LBrace)
+      Open.pop_back();
+    Open.pop_back();
+    --Braces;
+    return true;
+  }
+  // Whether a `;` here ends the construct: in no block, and not in the
+  // brackets of `[v; n]`.  One in `( )` does, so an unclosed `(` does not
+  // swallow the statements after it.
+  bool semiEnds() const {
+    return Braces == 0 && (Open.empty() || Open.back() != Tok::LBracket);
+  }
+};
+
+} // namespace
+
+void Parser::skipRestOf(size_t start, Skip what) {
+  // What the failed parse took: the brackets it left open, and whether it
+  // already took the construct's last token (a check after the end failed).
+  OpenBrackets b;
+  bool ended = false, endedBlock = false;
+  for (size_t i = start; i < Pos; ++i) {
+    ended = endedBlock = false;
+    switch (Buf[i].Kind) {
+    case Tok::LParen:
+    case Tok::LBracket:
+    case Tok::LBrace:
+      b.push(Buf[i].Kind);
+      break;
+    case Tok::RParen:
+      b.close(Tok::LParen);
+      break;
+    case Tok::RBracket:
+      b.close(Tok::LBracket);
+      break;
+    case Tok::RBrace:
+      ended = endedBlock = b.closeBrace() && b.Open.empty();
+      break;
+    case Tok::Semi:
+      ended = b.Open.empty();
+      break;
+    default:
+      break;
+    }
+  }
+  if (ended) {
+    if (endedBlock && what == Skip::Statement)
+      skipElseTail();
+    return;
+  }
+
+  // Inside a body, a declaration that may end in `;` (a body left unclosed
+  // before it) is skipped whole; at the top level it starts the next item.
+  const bool inBody = what != Skip::Item;
+  bool decl = inBody && inBodilessDecl();
+  bool declBody = false; // in the braces of such a declaration
   for (;;) {
-    if (depth == 0 && atBodilessDeclStart())
+    if (inBody && b.Braces == 0 && atBodilessDeclStart())
       decl = true;
     switch (kind()) {
     case Tok::Eof:
@@ -401,32 +483,78 @@ void Parser::skipToMemberBoundary() {
     case Tok::KwView:
     case Tok::KwShared:
     case Tok::KwAtomic:
-      if (depth == 0 && atMethodStart())
+      if (what != Skip::Statement && b.Braces == 0 && atMethodStart())
         return;
       break;
     case Tok::KwFn:
+      // Not at a lambda's or a function type's `fn(`.
+      if (what != Skip::Statement && b.Braces == 0 && kind(1) != Tok::LParen)
+        return;
+      break;
     case Tok::KwStatic:
-      if (depth == 0)
+      if (what == Skip::Member && b.Braces == 0)
+        return;
+      break;
+    case Tok::KwNative:
+    case Tok::KwClass:
+    case Tok::KwFinal:
+    case Tok::KwStruct:
+    case Tok::KwEnum:
+    case Tok::KwTrait:
+    case Tok::KwImport:
+      if (what == Skip::Item && b.Braces == 0)
+        return;
+      break;
+    case Tok::Ident:
+      // `impl X`: a block.
+      if (what == Skip::Item && b.Braces == 0 && atWordImpl(true))
         return;
       break;
     case Tok::Semi:
-      if (depth == 0) {
+      if (b.semiEnds()) {
         consume();
+        b.Open.clear();
         if (!decl)
           return;
         decl = false;
         continue;
       }
       break;
+    case Tok::LParen:
+    case Tok::LBracket:
+      b.push(kind());
+      break;
     case Tok::LBrace:
-      if (depth == 0)
-        decl = false; // its body: the braces delimit it
-      ++depth;
+      if (b.Braces == 0) {
+        declBody = decl; // its body: the braces delimit it
+        decl = false;
+      }
+      b.push(Tok::LBrace);
+      break;
+    case Tok::RParen:
+      b.close(Tok::LParen);
+      break;
+    case Tok::RBracket:
+      b.close(Tok::LBracket);
       break;
     case Tok::RBrace:
-      if (depth == 0)
+      if (!b.closeBrace()) {
+        if (inBody)
+          return; // the enclosing block's
+        break;    // a stray one: there is no enclosing block
+      }
+      if (b.Braces == 0 && declBody) {
+        declBody = false; // on to the `;` or `}` after the declaration
+        break;
+      }
+      if (b.Open.empty()) {
+        consume();
+        if (what == Skip::Statement)
+          skipElseTail(); // a `;` after it is an empty statement
+        else
+          accept(Tok::Semi); // `fn f(x: ) => fn() { ... };`
         return;
-      --depth;
+      }
       break;
     default:
       break;
@@ -495,41 +623,6 @@ void Parser::skipElseTail() {
     skipPastMatchingBrace();
     if (last)
       return;
-  }
-}
-
-void Parser::skipToStatementBoundary() {
-  unsigned depth = 0;
-  bool decl = inBodilessDecl(); // in a declaration that may end in `;`
-  for (;;) {
-    if (depth == 0 && atBodilessDeclStart())
-      decl = true;
-    switch (kind()) {
-    case Tok::Eof:
-      return;
-    case Tok::Semi:
-      if (depth == 0) {
-        consume();
-        if (!decl)
-          return;
-        decl = false;
-        continue;
-      }
-      break;
-    case Tok::LBrace:
-      if (depth == 0)
-        decl = false; // its body: the braces delimit it
-      ++depth;
-      break;
-    case Tok::RBrace:
-      if (depth == 0)
-        return;
-      --depth;
-      break;
-    default:
-      break;
-    }
-    consume();
   }
 }
 
@@ -648,7 +741,7 @@ TranslationUnit *Parser::parseTranslationUnit() {
     if (!ok) {
       if (Pos == before)
         consume(); // guarantee progress
-      skipToTopLevelBoundary();
+      skipToTopLevelBoundary(before);
     } else {
       loc = span(loc);
     }
@@ -930,7 +1023,7 @@ ClassDecl *Parser::parseClassDecl() {
       std::vector<Type *> args;
       const bool argsOk = parseTypeArgList(args);
       leaveNesting();
-      if (!argsOk || !expect(Tok::Greater, "to close the type argument list"))
+      if (!argsOk || !expectCloseTypeArgs())
         return nullptr;
     }
   }
@@ -1038,7 +1131,7 @@ ClassDecl *Parser::parseClassDecl() {
     ok = false;
     if (Pos == before && !atBodilessDeclStart())
       consume(); // guarantee progress
-    skipToMemberBoundary();
+    skipToMemberBoundary(before);
   }
   leaveNesting();
   if (!expectCloseBrace("to close the class body", open) || !ok)
@@ -1175,7 +1268,7 @@ StructDecl *Parser::parseStructDecl() {
     ok = false;
     if (Pos == before && !atBodilessDeclStart())
       consume(); // guarantee progress
-    skipToMemberBoundary();
+    skipToMemberBoundary(before);
   }
   leaveNesting();
   if (!expectCloseBrace("to close the struct body", open) || !ok)
@@ -1472,7 +1565,7 @@ ImplDecl *Parser::parseImplDecl() {
     ok = false;
     if (Pos == before && !atBodilessDeclStart())
       consume(); // guarantee progress
-    skipToMemberBoundary();
+    skipToMemberBoundary(before);
   }
   leaveNesting();
   if (!expectCloseBrace("to close the 'impl' block", open) || !ok)
@@ -1542,7 +1635,7 @@ TraitDecl *Parser::parseTraitDecl() {
     ok = false;
     if (Pos == before && !atBodilessDeclStart())
       consume(); // guarantee progress
-    skipToMemberBoundary();
+    skipToMemberBoundary(before);
   }
   leaveNesting();
   if (!expectCloseBrace("to close the trait body", open) || !ok)
@@ -1673,6 +1766,7 @@ FuncDecl *Parser::parseFuncDecl(FuncKind kind) {
   const std::string &name = intern(
       modulePrivateInit ? std::string_view(names::kMethodInit) : spelled);
 
+  const bool member = kind != FuncKind::Free && kind != FuncKind::Native;
   std::vector<const std::string *> typeParams;
   TypeParamBounds bounds;
   SourceLocation less = cur().Loc;
@@ -1687,11 +1781,10 @@ FuncDecl *Parser::parseFuncDecl(FuncKind kind) {
     // trait's requirements: an error at the `<`.  The constructor and the
     // deinitializer are told by name first: in a class body too, where
     // the advice to move the method to an `impl` block would not do.  (A
-    // trait's requirement of the deinitializer's name is told it cannot be
-    // generic, below, as the AST reader tells it.)
-    const bool member = kind != FuncKind::Free && kind != FuncKind::Native;
+    // trait's requirement of either name is told it cannot be generic,
+    // below, as the AST reader tells it.)
     std::string_view why;
-    if (member && name == names::kMethodInit)
+    if (member && !requirement && name == names::kMethodInit)
       why = kGenericInit;
     else if (member && !requirement && name == names::kMethodDeinit)
       why = kGenericDeinit;
@@ -1708,13 +1801,23 @@ FuncDecl *Parser::parseFuncDecl(FuncKind kind) {
   if (!expect(Tok::LParen, "after the function name"))
     return nullptr;
   std::vector<Param> params;
-  // Why every parameter needs a type, if one does: only a free function
-  // can be generic.
+  // Why every parameter needs a type, if one does: an untyped parameter is a
+  // type parameter of its own, which only a function that may have them
+  // takes (a free function, an `impl` block's method and a `static fn`).
   const char *untyped = nullptr;
   if (native)
     untyped = "a native function's parameters have types";
-  else if (kind != FuncKind::Free)
-    untyped = kOnlyFreeFunctionsUntyped;
+  else if (member && !requirement && name == names::kMethodInit)
+    untyped = "'__init__' cannot have type parameters of its own";
+  else if (member && !requirement && name == names::kMethodDeinit)
+    untyped = "'__deinit__' cannot have type parameters of its own";
+  else if (kind == FuncKind::ClassMethod)
+    untyped = "a class body's method cannot have type parameters of its own";
+  else if (kind == FuncKind::TraitImplMethod)
+    untyped = "a method of an 'impl ... for' block cannot have type "
+              "parameters of its own";
+  else if (requirement)
+    untyped = "a trait's method cannot have type parameters of its own";
   if (!parseParamList(params, untyped) ||
       !expect(Tok::RParen, "to close the parameter list"))
     return nullptr;
@@ -1962,7 +2065,7 @@ void Parser::parseStatementsUntilBrace(CompoundStmt *into) {
     }
     if (Pos == before && !atBodilessDeclStart())
       consume(); // guarantee progress
-    skipToStatementBoundary();
+    skipToStatementBoundary(before);
   }
 }
 
@@ -2410,8 +2513,10 @@ std::optional<BinaryOpcode> compoundOpcode(Tok k) {
 
 // A compound assignment `target op= value` is `target = target op value`
 // (docs/grammar.md): the parser builds the assignment, reading the target
-// with a copy of its expression.  `>>=` is a `>` directly followed by a
-// `>=`, where the expression ended (binaryOperatorAt).
+// with a copy of its expression, and marks a field's or an element's
+// compound, so that the target's parts are evaluated once.  `>>=` is a `>`
+// directly followed by a `>=`, where the expression ended
+// (binaryOperatorAt).
 bool Parser::parseExprOrAssignStatement(Stmt *&out) {
   SourceLocation start = cur().Loc;
   ChainScope chain(*this);
@@ -2457,6 +2562,12 @@ bool Parser::parseExprOrAssignStatement(Stmt *&out) {
   if (!expect(Tok::Semi, "after the assignment"))
     return false;
   out = assignment(span(start), lhs, value);
+  if (compound) {
+    if (auto *m = dyn_cast<MemberAssignStmt>(out))
+      m->setCompound(true);
+    else if (auto *a = dyn_cast<SubscriptAssignStmt>(out))
+      a->setCompound(true);
+  }
   return true;
 }
 
@@ -2797,7 +2908,7 @@ Stmt *Parser::parseMatchStmt() {
     ok = false;
     if (Pos == before && !atBodilessDeclStart())
       consume();
-    skipToMemberBoundary(); // next arm: a `}`-balanced skip is what we need
+    skipToMemberBoundary(before); // to the next arm
   }
   leaveNesting();
   if (!expectCloseBrace("to close the match", open) || !ok)
@@ -3056,7 +3167,7 @@ Type *Parser::parsePrimaryType() {
     std::vector<SourceLocation> starts;
     bool ok = parseTypeArgList(args, &starts);
     leaveNesting();
-    if (!ok || !expect(Tok::Greater, "to close the type argument list"))
+    if (!ok || !expectCloseTypeArgs())
       return nullptr;
     LastTypeArgStarts = std::move(starts);
     return Ctx.make<GenericType>(span(start), intern(name), std::move(args));
@@ -4025,7 +4136,7 @@ Expr *Parser::parseLambda() {
                            "-> int { ... }')"))
     return nullptr;
   std::vector<Param> params;
-  if (!parseParamList(params, kOnlyFreeFunctionsUntyped) ||
+  if (!parseParamList(params, kLambdaUntyped) ||
       !expect(Tok::RParen, "to close the parameter list"))
     return nullptr;
   Type *retTy = nullptr;

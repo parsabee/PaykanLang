@@ -330,3 +330,65 @@ fn main() -> int {
 })",
                "True\nFalse\n");
 }
+
+// `target op= e` evaluates its target once (#484): the index, the call a
+// receiver is the result of and an array or a struct that is one, each run
+// once, and the element or the field they name is read, combined and
+// written.  An element of a `Str` array, a fresh object's field and a
+// temporary struct's are written as an `int`'s is.
+TEST(EvalOrder, ACompoundAssignmentEvaluatesItsTargetOnce) {
+  expectOutput("compound", R"(class Counter {
+  k: int;
+  fn next() -> int {
+    self.k = self.k + 1;
+    return self.k - 1;
+  }
+}
+class Cell { n: int; s: Str; }
+struct Qy { y: int; }
+struct Pt { x: int; q: Qy; }
+class Holder {
+  a: shared mutable Cell;
+  b: shared mutable Cell;
+  calls: int;
+  fn get(i: int) -> shared mutable Cell {
+    self.calls = self.calls + 1;
+    return if i == 0 then self.a else self.b;
+  }
+}
+fn mk(c: inout int) -> Pt { c = c + 1; return Pt(1, Qy(5)); }
+fn mkCell(c: inout int) -> Cell { c = c + 1; return Cell(c, "x"); }
+fn main() -> int {
+  c = Counter(0);
+  xs: int[3] = [100, 200, 300];
+  xs[c.next()] += 1;
+  io::println(Str(xs[0]) + " " + Str(xs[1]) + " " + Str(xs[2]) + " " + Str(c.k));
+  ss: Str[2] = ["a", "b"];
+  ss[c.next() - 1] += "z";
+  io::println(ss[0] + " " + ss[1] + " " + Str(c.k));
+  h = Holder(Cell(1, "p"), Cell(2, "q"), 0);
+  h.get(c.next() - 2).n *= 10;
+  h.get(1).s += "!";
+  io::println(Str(h.a.n) + " " + Str(h.b.n) + " " + h.b.s + " " + Str(h.calls) + " " + Str(c.k));
+  grid: int[2][2] = [[1, 2], [3, 4]];
+  grid[c.next() - 3][c.next() - 3] *= 3;
+  io::println(Str(grid[0][1]) + " " + Str(grid[1][0]) + " " + Str(c.k));
+  ps: Pt[2] = [Pt(1, Qy(1)), Pt(2, Qy(2))];
+  ps[c.next() - 5].q.y -= 7;
+  ps[c.next() - 5].x -= 7;
+  io::println(Str(ps[0].q.y) + " " + Str(ps[1].q.y) + " " + Str(ps[0].x) + " " + Str(ps[1].x) + " " + Str(c.k));
+  n = 0;
+  mk(n).x += 1;
+  mk(n).q.y += 1;
+  mkCell(n).n += 1;
+  mkCell(n).s += "y";
+  io::println(Str(n));
+  i = 0;
+  xs[i] += 5;
+  xs[i] = xs[i] + c.next();
+  io::println(Str(xs[0]) + " " + Str(c.k));
+  return 0;
+})",
+               "101 200 300 1\naz b 2\n10 2 q! 2 3\n6 3 5\n-6 2 1 -5 "
+               "7\n4\n113 8\n");
+}

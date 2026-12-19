@@ -214,13 +214,50 @@ TEST(GrammarEdge, ShiftRightNextToGenerics) {
     ASSERT_NE(shr, nullptr) << i;
     EXPECT_EQ(shr->getOpcode(), BinaryOpcode::Shr) << i;
   }
-  // `>=` directly after a type argument list's `>` is no `>>=`.
-  auto r = parseWithDiags(
-      "fn main() -> int {\n  a: Box<Box<int>>= v;\n  return 0;\n}\n");
-  ASSERT_FALSE(r.Ok);
-  ASSERT_FALSE(r.Diags.empty());
-  EXPECT_EQ(r.Diags[0].Message,
-            "unexpected '>='; expected '>' to close the type argument list");
+}
+
+// A type argument list's `>` directly followed by `=` is lexed as `>=` (and
+// `>=>` as `>=` and `>`): the list takes the `>`, and the `=` is the
+// declaration's (or the `=>` the expression body's), with no space needed.
+// A `>=` the speculation for a generic call meets stays a comparison.
+TEST(GrammarEdge, AGreaterEqualAfterATypeArgumentListClosesIt) {
+  auto [ok, driver] = parse("fn mk() -> Box<int>=> Box(1);\n"
+                            "fn main() -> int {\n"
+                            "  a: Box<Box<int>>= v;\n"
+                            "  let b: Box<int>= w;\n"
+                            "  c: Map<int, Box<u8>>= m;\n"
+                            "  d = f(a < b, c >= e);\n"
+                            "  return 0;\n"
+                            "}\n");
+  ASSERT_TRUE(ok);
+  FuncDecl *mk = nullptr, *mainFn = nullptr;
+  for (FuncDecl *f : driver->getRoot()->getFuncDecls())
+    (f->getName() == "mk" ? mk : mainFn) = f;
+  ASSERT_NE(mk, nullptr);
+  ASSERT_NE(mainFn, nullptr);
+  EXPECT_EQ(typeName(mk->getReturnType()), "Box<int>");
+  ASSERT_NE(mk->getBody(), nullptr);
+  ASSERT_EQ(mk->getBody()->getStatements().size(), 1u);
+  EXPECT_TRUE(isa<ReturnStmt>(mk->getBody()->getStatements()[0]));
+  const auto &stmts = mainFn->getBody()->getStatements();
+  ASSERT_EQ(stmts.size(), 5u);
+  const char *types[] = {"Box<Box<int>>", "Box<int>", "Map<int, Box<u8>>"};
+  const char *values[] = {"v", "w", "m"};
+  for (size_t i = 0; i < 3; ++i) {
+    auto *stmt = dyn_cast<DeclStmt>(stmts[i]);
+    ASSERT_NE(stmt, nullptr) << i;
+    auto *decl = cast<VarDecl>(stmt->getDecl());
+    EXPECT_EQ(typeName(decl->getType()), types[i]) << i;
+    auto *init = dyn_cast<Identifier>(decl->getInitExpr());
+    ASSERT_NE(init, nullptr) << i;
+    EXPECT_EQ(init->getName(), values[i]) << i;
+  }
+  auto *call = dyn_cast<CallExpr>(cast<AssignStmt>(stmts[3])->getValue());
+  ASSERT_NE(call, nullptr);
+  ASSERT_EQ(call->getArguments().size(), 2u);
+  auto *ge = dyn_cast<BinaryExpr>(call->getArguments()[1]);
+  ASSERT_NE(ge, nullptr);
+  EXPECT_EQ(ge->getOpcode(), BinaryOpcode::Ge);
 }
 
 // -- The nesting limit is the same on every frontend (#120)
@@ -570,6 +607,109 @@ TEST(GrammarEdge, CommonErrorsAreLocatedAlike) {
       last = col;
     }
   }
+}
+
+// -- Recovery ends with the failed statement or member (#497)
+
+namespace {
+
+// The `line:col` of each error in @p src.
+std::vector<std::string> errorPlaces(const std::string &src) {
+  auto r = parseWithDiags(src);
+  EXPECT_FALSE(r.Ok);
+  std::vector<std::string> out;
+  for (const auto &d : r.Diags)
+    if (d.Level == paykan::sema::Diagnostic::Error)
+      out.push_back(std::to_string(d.Loc.getLineStart()) + ":" +
+                    std::to_string(d.Loc.getColumnStart()));
+  return out;
+}
+
+using Places = std::vector<std::string>;
+
+} // namespace
+
+// After a failed statement, parsing resumes right after it: after its `;`,
+// or after the `}` of a block it opened (and the `elif` and `else` blocks
+// after that), never inside the next statement.  `( )` and `[ ]` nest like
+// `{ }`, so the `;` of `[v; n]` ends nothing.  Each mistake is one error,
+// and the next statement's own error is still reported.
+TEST(GrammarEdge, RecoveryEndsWithTheFailedStatement) {
+  const std::string peak = "class Peak { value: float; }\n"
+                           "fn main() -> int {\n"
+                           "  let m: mutex = Peak(1.0);\n"
+                           "  lock m as p {\n"
+                           "    let x = p.value;\n"
+                           "  }\n";
+  EXPECT_EQ(errorPlaces(peak + "  curve = [0.0; 4];\n  return 0;\n}\n"),
+            Places{"4:15"});
+  EXPECT_EQ(errorPlaces(peak + "  let y = 1 +;\n  return 0;\n}\n"),
+            (Places{"4:15", "7:14"}));
+  EXPECT_EQ(errorPlaces("fn main() -> int {\n"
+                        "  let a: = [0; 4];\n"
+                        "  return 0;\n"
+                        "}\n"),
+            Places{"2:10"});
+  EXPECT_EQ(errorPlaces("fn f(x: int) -> int { return x; }\n"
+                        "fn main() -> int {\n"
+                        "  for i in 0.. {\n"
+                        "    let x = 1;\n"
+                        "  }\n"
+                        "  xs = [0; 4];\n"
+                        "  if 1 + { a = 1; } elif 2 { b = [2; 2]; } else { }\n"
+                        "  f(1 +, fn() -> int { return 1; });\n"
+                        "  f(1 +;\n"
+                        "  let y = 2 *;\n"
+                        "  match 1 { 1 { c = 1; } _ { } } +;\n"
+                        "  return 0;\n"
+                        "}\n"),
+            (Places{"3:16", "7:10", "8:8", "9:8", "10:14", "11:34"}));
+}
+
+// So does a failed member, and a failed match arm: the next member's or
+// arm's own error is reported.
+TEST(GrammarEdge, RecoveryEndsWithTheFailedMember) {
+  EXPECT_EQ(errorPlaces("class A {\n"
+                        "  fn f(x: ) -> int { return 1; }\n"
+                        "  n: ;\n"
+                        "  fn g() -> int { return [2; 1][0]; }\n"
+                        "  m: int = ;\n"
+                        "}\n"
+                        "enum E { X, Y, Z }\n"
+                        "fn h(e: E) -> int {\n"
+                        "  match e {\n"
+                        "    X: { return 1; }\n"
+                        "    Y { let q = 1 +; return 2; }\n"
+                        "    Z { return 3; }\n"
+                        "  }\n"
+                        "  let w = 3 *;\n"
+                        "  return 0;\n"
+                        "}\n"
+                        "fn main() -> int { return 0; }\n"),
+            (Places{"2:11", "3:6", "5:10", "10:8", "11:20", "14:14"}));
+}
+
+// And a failed top-level item (#502): recovery stops after its `;` or the
+// `}` of its body, as well as at the next declaration, so what follows is
+// parsed, and a top-level `let` or an unknown word there is reported.
+TEST(GrammarEdge, RecoveryEndsWithTheFailedItem) {
+  EXPECT_EQ(errorPlaces("fn g(x: int ? ?) -> int { return 1; }\n"
+                        "let limit = 10;\n"
+                        "fn main() -> int { return 0; }\n"),
+            (Places{"1:15", "2:1"}));
+  EXPECT_EQ(errorPlaces("blah X = 3;\n"
+                        "blah Y = 4;\n"
+                        "fn main() -> int { return 0; }\n"),
+            (Places{"1:1", "2:1"}));
+  EXPECT_EQ(errorPlaces("fn f(x: ) -> int => g([1; 2]);\n"
+                        "let a = 1;\n"
+                        "fn h(x: ) => fn() -> int { return 1; };\n"
+                        "let b = 1;\n"
+                        "class A { n: int; }\n"
+                        "}\n"
+                        "import ::io\n"
+                        "fn main() -> int { return 0; }\n"),
+            (Places{"1:9", "2:1", "3:9", "4:1", "6:1", "8:1"}));
 }
 
 // -- Negative numbers are match patterns (#51)

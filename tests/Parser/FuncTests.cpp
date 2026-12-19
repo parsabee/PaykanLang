@@ -31,7 +31,9 @@ TEST(Func, VoidFunction) {
 // of its own, after the written ones: `fn add(a, b) => a + b;` is
 // `fn add<typeof(a), typeof(b)>(a: typeof(a), b: typeof(b)) => a + b;`, a name
 // no program can write.  A repeated name adds one (Sema reports the repeat).
-// Only a free function's parameters may leave out their types.
+// So may a method's of an `impl` block and a `static fn`'s, which may be
+// generic; a function that cannot have type parameters of its own refuses
+// one, and says why.
 TEST(Func, UntypedParameters) {
   auto [ok, driver] = parse(R"(fn add(a, b) => a + b;
 fn pick<T is Showable>(a: T, b) -> T { return a; }
@@ -68,17 +70,33 @@ fn main() -> int { return 0; }
     const char *Src;
     const char *Error;
   };
-  const std::string onlyFree = "parameter 'x' needs a type ('x: int'): only a "
-                               "free function's parameters can leave it out";
+  const std::string needs = "parameter 'x' needs a type ('x: int'): ";
+  const std::string lambda = needs + "a lambda cannot have type parameters "
+                                     "of its own";
+  const std::string classMethod = needs + "a class body's method cannot "
+                                          "have type parameters of its own";
+  const std::string forMethod = needs + "a method of an 'impl ... for' block "
+                                        "cannot have type parameters of its "
+                                        "own";
+  const std::string init =
+      needs + "'__init__' cannot have type parameters of its own";
+  const std::string deinit =
+      needs + "'__deinit__' cannot have type parameters of its own";
+  const std::string requirement =
+      needs + "a trait's method cannot have type parameters of its own";
   for (const Case &c :
        {Case{"fn main() -> int { f = fn(x) => x * 2; return 0; }\n",
-             onlyFree.c_str()},
+             lambda.c_str()},
         Case{"class A {\n  v: int;\n  fn get(x) -> int => 1;\n}\n",
-             onlyFree.c_str()},
-        Case{"struct S { v: int; }\nimpl S {\n  static fn mk(x) -> int => "
-             "1;\n}\n",
-             onlyFree.c_str()},
-        Case{"trait T { fn f(x) -> int; }\n", onlyFree.c_str()},
+             classMethod.c_str()},
+        Case{"trait T { fn f(x: int) -> int; }\nstruct S { v: int; }\n"
+             "impl T for S {\n  fn f(x) -> int => 1;\n}\n",
+             forMethod.c_str()},
+        Case{"struct S { v: int; }\nimpl S {\n  fn __init__(x) { }\n}\n",
+             init.c_str()},
+        Case{"class C { v: int; }\nimpl C {\n  fn __deinit__(x) { }\n}\n",
+             deinit.c_str()},
+        Case{"trait T { fn f(x) -> int; }\n", requirement.c_str()},
         Case{"native fn f(x) -> int = \"f\";\n",
              "parameter 'x' needs a type ('x: int'): a native function's "
              "parameters have types"},
@@ -87,6 +105,36 @@ fn main() -> int { return 0; }
     EXPECT_FALSE(r.Ok) << c.Src;
     EXPECT_NE(r.Text.find(c.Error), std::string::npos) << c.Src << r.Text;
   }
+}
+
+// A method of an `impl` block and a `static fn` take an untyped parameter
+// as a free function does (#481): it adds a type parameter of their own,
+// after the written ones, in a generic type's block too.
+TEST(Func, UntypedParametersOfImplMethods) {
+  auto [ok, driver] = parse(R"(struct V { n: int; }
+impl V {
+  view fn scaled(k) -> int => self.n * int(k);
+  static fn twice(x) => x + x;
+  fn mix<T>(a: T, b) { }
+}
+class Box<T> { v: T; }
+impl Box<T> {
+  fn put(u) { }
+}
+fn main() -> int { return 0; }
+)");
+  ASSERT_TRUE(ok);
+  std::vector<std::vector<std::string>> params;
+  for (const auto *impl : driver->getRoot()->getImplDecls())
+    for (const auto *m : impl->getMethods()) {
+      params.emplace_back();
+      for (const std::string *t : m->getTypeParams())
+        params.back().push_back(*t);
+    }
+  EXPECT_EQ(
+      params,
+      (std::vector<std::vector<std::string>>{
+          {"typeof(k)"}, {"typeof(x)"}, {"T", "typeof(b)"}, {"typeof(u)"}}));
 }
 
 // A parameter named `_` takes its argument and names nothing, in every kind

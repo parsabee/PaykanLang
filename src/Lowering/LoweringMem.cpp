@@ -278,6 +278,11 @@ void ModuleLowering::releaseSliceCopy(const Val &copy, const Val &len,
 }
 
 ModuleLowering::MemValue ModuleLowering::emitMemRead(ast::Expr *e) {
+  // A part of a compound assignment's target, evaluated already: the
+  // statement holds a temporary's bytes.
+  if (!EvaluatedOnce.empty())
+    if (auto once = EvaluatedOnce.find(e); once != EvaluatedOnce.end())
+      return {once->second, /*Temp=*/false};
   // A result whose value Sema made a cell or a frozen object here: read
   // into a temporary of its own, made so there (#494).  A place's value is
   // unique: a variable a `return` hands on leaves with its bytes, so the

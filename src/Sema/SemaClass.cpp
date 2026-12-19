@@ -1334,10 +1334,29 @@ bool Sema::checkOwnClone(const ast::ClassDecl *cd, ast::ClassType *ct) {
   return false;
 }
 
+void Sema::reportReservedSuper(const ast::FuncDecl *fn, std::string_view kind,
+                               const std::string &owner) {
+  error(fn->getLocation(), "'__super__' is reserved for the call of the "
+                           "superclass's constructor and cannot be declared "
+                           "in " +
+                               std::string(kind) + " '" + owner + "'");
+}
+
 bool Sema::rejectReservedDestroy(const ast::FuncDecl *fn, ast::Type *owner) {
   // `__deinit__` is the object's own: no `static fn` has the name.
   if (fn->getName() == names::kMethodDeinit && fn->isStatic())
     return !checkDeinitDecl(fn, owner);
+  // `__super__(...)` in an `__init__` is the call of the superclass's
+  // constructor, which a member of the name would never be.  A generic
+  // type's was reported once, of its template (registerGenericTemplates):
+  // an instance keeps it, so that its uses are no follow-ons.
+  if (fn->getName() == names::kMethodSuper) {
+    const std::string name = typeName(owner);
+    if (name.find('<') != std::string::npos)
+      return false;
+    reportReservedSuper(fn, typeKindWord(owner), name);
+    return true;
+  }
   // A class's `__walk` (the prototype) is emitted for it too: the walk of
   // its references that freezes an `atomic` object.
   if (fn->getName() == names::kMethodWalk) {
@@ -2182,6 +2201,13 @@ bool Sema::registerGenericTemplates(ast::TranslationUnit *tu) {
       continue;
     }
     ClassTemplates[cd->getName()] = cd;
+    // A member named `__super__`: once, of the template (each instance
+    // drops it without a word, rejectReservedDestroy).
+    for (const ast::FuncDecl *fn : cd->getMethods())
+      if (fn->getName() == names::kMethodSuper) {
+        reportReservedSuper(fn, "class", cd->getName());
+        ok = false;
+      }
   }
 
   for (auto *sd : tu->getGenericStructDecls()) {
@@ -2325,6 +2351,12 @@ bool Sema::registerGenericTemplates(ast::TranslationUnit *tu) {
       ok = false;
       continue;
     }
+    // A member named `__super__`, as of the template's body, above.
+    for (const ast::FuncDecl *fn : im->getMethods())
+      if (fn->getName() == names::kMethodSuper) {
+        reportReservedSuper(fn, kind, name);
+        ok = false;
+      }
     // What no instance changes is said once, of the template.  (An `is`
     // entry's claim is each instance's: checkListClaim.)
     if (im->getTrait() && !im->isListEntry()) {

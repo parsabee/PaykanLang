@@ -318,6 +318,15 @@ bool Sema::rejectTopLevelTypePrivate(ast::TranslationUnit *tu) {
       ok = false;
       return;
     }
+    // `__super__(...)` is the call of a superclass's constructor, which no
+    // function of the name could be.
+    if (fn->getName() == names::kMethodSuper) {
+      error(fn->getLocation(),
+            "'__super__' is reserved for the call of a superclass's "
+            "constructor and cannot be declared as a function");
+      ok = false;
+      return;
+    }
     check(fn->getName(), "function", fn->getLocation());
   };
   for (auto *fn : tu->getFuncDecls())

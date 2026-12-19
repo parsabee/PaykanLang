@@ -350,6 +350,14 @@ private:
   /// reference field releases no old value (emitInitBody,
   /// lowerMemberAssignStmt).
   std::unordered_set<const ast::MemberAssignStmt *> FirstFieldStores;
+  /// The parts of a compound assignment's target evaluated once
+  /// (`xs[c.next()] += 1` calls `next` once), by the target's node and by
+  /// its copy's in the value (EvaluateTargetOnce): ExprEmitter::visit and
+  /// emitMemRead hand the value out for either, and exprProducesFreshBox
+  /// says neither is a fresh reference (the statement holds the one a fresh
+  /// one hands over).
+  std::unordered_map<const ast::Expr *, Val> EvaluatedOnce;
+  class EvaluateTargetOnce;
 
   struct LoopContext {
     Scope *EnclosingScope;
@@ -1273,6 +1281,8 @@ private:
   void emitInitBody(ast::CompoundStmt *body, ast::ClassType *ct,
                     pir::LocalId self);
   Val lowerMemberAssignStmt(ast::MemberAssignStmt *node);
+  /// An element of a fixed-size array or a slice, written in place.
+  Val lowerSubscriptAssignStmt(ast::SubscriptAssignStmt *node);
   Val lowerMemberAccessExpr(ast::MemberAccessExpr *node);
   /// Runtime symbol implementing @p name for the builtin class @p ct, or "".
   const char *builtinMethodSymbol(ast::ClassType *ct, const std::string &name);

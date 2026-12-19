@@ -219,6 +219,7 @@ bool Sema::checkTraitDecls(ast::TranslationUnit *tu) {
                                      "' in trait '" + td->getName() + "'");
         ok = false;
       } else if (fn->getName() == names::kMethodInit ||
+                 fn->getName() == names::kMethodSuper ||
                  fn->getName() == names::kMethodDeinit ||
                  fn->getName() == names::kMethodDestroy) {
         error(fn->getLocation(),

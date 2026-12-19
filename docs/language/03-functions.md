@@ -93,7 +93,8 @@ Each parameter has the form:
 paramName: TypeName
 ```
 
-A free function may also leave the type out (see [Untyped Parameters](#untyped-parameters)),
+A free function, a method of an `impl` block and a `static fn` may also leave the type out
+(see [Untyped Parameters](#untyped-parameters)),
 and a parameter that is never used may be named `_` (see
 [Unnamed parameters](#unnamed-parameters-_-int)).
 
@@ -1017,7 +1018,9 @@ area 12, half 6
 
 ## Untyped Parameters
 
-A free function may leave out a parameter's type. The parameter then has a type parameter of
+A free function may leave out a parameter's type, and so may a method of an `impl` block and
+a `static fn`, which may have type parameters of their own too
+([Generic Methods](13-generics.md#generic-methods)). The parameter then has a type parameter of
 its own, so `fn area(w, h) => w * h;` is the generic function `fn area<W, H>(w: W, h: H) => w *
 h;`, and each call instantiates it for its arguments' types:
 
@@ -1059,11 +1062,12 @@ area 12, float 3.75
   error. Name the type parameter instead: `fn larger<T>(a: T, b: T) -> T { ... }`.
 - An untyped parameter is passed by value. To give a parameter a mode, write its type
   (`x: view T`, with `T` a written type parameter).
-- Only a free function's parameters may leave out their types. A lambda's, a method's, a
-  `static fn`'s and a trait method's need theirs (`parameter 'x' needs a type ('x: int'):
-  only a free function's parameters can leave it out`), as do a native function's
-  (`parameter 'x' needs a type ('x: int'): a native function's parameters have types`)
-  and `main`'s.
+- Only a function that may have type parameters of its own may leave out its parameters'
+  types. A lambda's, a class body's method's, an `impl ... for` block's method's,
+  `__init__`'s, `__deinit__`'s and a trait method's need theirs (`parameter 'x' needs a type
+  ('x: int'): a class body's method cannot have type parameters of its own`), as do a native
+  function's (`parameter 'x' needs a type ('x: int'): a native function's parameters have
+  types`) and `main`'s.
 
 ---
 
@@ -1364,7 +1368,7 @@ backend](../c-backend.md)).
 | Duplicate parameter | Two parameters of one function, method, trait requirement or lambda with the same name, reported at the second |
 | Type name as a parameter | A parameter named like a type (`fn f(u8: int)`, `fn f(Str: int)`, a class's name): `'u8' is a type name and cannot be used as a parameter name`, at the parameter; see [Builtin Names Are Reserved](02-basics.md#builtin-names-are-reserved) |
 | Function name reused by a local | A variable, a parameter (a method's or a lambda's too), a `for` loop variable or a `match` binding named like a function of the module (`'func' is a function of this module and cannot be used as a variable`, `... as a parameter name` for a parameter); see [Scoping Rules](02-basics.md#scoping-rules) |
-| Untyped parameter outside a free function | A lambda's, method's, `static fn`'s, trait method's, native function's or `main`'s parameter without a type (see [Untyped Parameters](#untyped-parameters)) |
+| Untyped parameter where no type parameter goes | A lambda's, a class body's method's, an `impl ... for` block's method's, `__init__`'s, `__deinit__`'s, a trait method's, a native function's or `main`'s parameter without a type (see [Untyped Parameters](#untyped-parameters)) |
 | Argument count mismatch | Wrong number of arguments |
 | Argument type mismatch | Argument type incompatible with parameter type |
 | Non-void return without value | `return;` in non-void function |

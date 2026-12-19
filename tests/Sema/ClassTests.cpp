@@ -230,6 +230,78 @@ fn main() -> int {
   EXPECT_TRUE(structs.Ok) << structs.Diagnostics;
 }
 
+// `__super__(...)` in an `__init__` is the call of the superclass's
+// constructor, which no member could be (#430): one error where each is
+// declared, in a class body or any `impl` block, generic or not, a struct's
+// and an enum's too, and a generic type's once, of its template, not of
+// each instance.  A trait cannot require one, and no free function has the
+// name.  The call itself is as it was.
+TEST(Class, SuperIsReservedEverywhere) {
+  auto r = semaCheck(R"(class B { n: int; }
+impl B { fn __init__(n: int) { self.n = n; } }
+class C extn B { m: int; }
+impl C {
+  fn __init__() { __super__(1); self.m = 2; }
+  fn __super__<T>(k: int) {}
+  static fn __super__(k: int) {}
+}
+class D { n: int; view fn __super__() {} }
+class G<T> { x: T; view fn __super__() {} }
+class H<T> { x: T; }
+impl H<T> { static fn __super__() {} }
+class K<T> { x: T; }
+impl K<T is Showable> { fn __super__<U>() {} }
+struct P { x: int; }
+impl P { view fn __super__() {} }
+struct Q<T> { x: T; }
+impl Q<T> { view fn __super__() {} }
+enum E { A, B }
+impl E { view fn __super__() {} }
+trait Tr { view fn __super__() -> int; }
+fn __super__(k: int) {}
+fn main() -> int {
+  let g = G<int>(1);
+  let h = H<Str>("a");
+  let k = K<int>(1);
+  let k2 = K<Str>("a");
+  let q = Q<int>(1);
+  let c = C();
+  return 0;
+}
+)");
+  EXPECT_FALSE(r.Ok);
+  const std::string reserved =
+      "' is reserved for the call of the superclass's constructor and cannot "
+      "be declared in ";
+  for (const std::string &where : {
+           "6:3: error: '__super__" + reserved + "class 'C'\n",
+           "7:10: error: '__super__" + reserved + "class 'C'\n",
+           "9:19: error: '__super__" + reserved + "class 'D'\n",
+           "10:20: error: '__super__" + reserved + "class 'G'\n",
+           "12:20: error: '__super__" + reserved + "class 'H'\n",
+           "14:25: error: '__super__" + reserved + "class 'K'\n",
+           "16:10: error: '__super__" + reserved + "struct 'P'\n",
+           "18:13: error: '__super__" + reserved + "struct 'Q'\n",
+           "20:10: error: '__super__" + reserved + "enum 'E'\n",
+           std::string("21:12: error: a trait cannot require '__super__'\n"),
+           std::string("22:1: error: '__super__' is reserved for the call of a "
+                       "superclass's constructor and cannot be declared as a "
+                       "function\n"),
+       })
+    EXPECT_NE(r.Diagnostics.find(where), std::string::npos) << where << "\n"
+                                                            << r.Diagnostics;
+  EXPECT_EQ(r.ErrorCount, 11) << r.Diagnostics;
+  EXPECT_EQ(r.Diagnostics.find("note:"), std::string::npos) << r.Diagnostics;
+
+  auto call = semaCheck(R"(class B { n: int; }
+impl B { fn __init__(n: int) { self.n = n; } }
+class C extn B { m: int; }
+impl C { fn __init__() { __super__(1); self.m = 2; } }
+fn main() -> int { return C().m + C().n; }
+)");
+  EXPECT_TRUE(call.Ok) << call.Diagnostics;
+}
+
 // -- Duplicate definitions
 
 TEST(Class, DuplicateName) {
