@@ -246,7 +246,7 @@ nativeFuncDecl ::= "native" "fn" IDENT typeParams? "(" paramList? ")"
                    ( "->" ( "view" | "inout" )? typeAnnotation )? "=" stringLiteral ";"   -- the C symbol
 paramList   ::= param ( "," param )*
 param       ::= ( IDENT | "_" ) ":" ( "view" | "inout" )? typeAnnotation
-              | IDENT                                   -- a free function's only
+              | IDENT                                   -- a free function's, an impl block's method's, a static fn's
 
 varDecl     ::= IDENT ":" typeAnnotation
 fieldDecl   ::= varDecl | IDENT ":" weakType   -- a class's field
@@ -366,11 +366,14 @@ body starts with '=>', not '='`).  A trait method's signature has neither
 A free function's parameter may be its name alone, `fn double(x) => x * 2;`:
 the parser gives it the type parameter `typeof(x)`, after the written type
 parameters (`fn double<typeof(x)>(x: typeof(x)) => x * 2;`, a name no program
-can write), so the function is generic.  A lambda's, method's, `static fn`'s
-or trait method's parameter without a type is a syntax error (`parameter 'x'
-needs a type ('x: int'): only a free function's parameters can leave it
-out`), and so is a native function's (`parameter 'x' needs a type ('x: int'):
-a native function's parameters have types`).
+can write), so the function is generic.  So may a parameter of a method of an
+`impl` block and of a `static fn`, which may be generic.  Where a function
+cannot have type parameters of its own, a parameter without a type is a
+syntax error that says so: a lambda's (`parameter 'x' needs a type ('x:
+int'): a lambda cannot have type parameters of its own`), a class body's
+method's, an `impl ... for` block's method's, `__init__`'s, `__deinit__`'s
+and a trait method's, and a native function's (`parameter 'x' needs a type
+('x: int'): a native function's parameters have types`).
 The `impl` block of a generic type names its type parameters: `impl Box<T>`.
 A trait's methods are signatures that end with `;`.
 Methods are `funcDecl`s inside a class body.  `view fn` marks a method that

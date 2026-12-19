@@ -513,10 +513,12 @@ fn pick<A, B>(a: A, b: B) -> B { return b; }
 A method of an `impl` block and a `static fn` can be generic too: see
 [Generic Methods](#generic-methods).
 
-A free function's parameter written without its type has a type parameter of
-its own, after the written ones: `fn pick(a, b) => b;` is generic in both
-parameters, as `fn pick<A, B>(a: A, b: B) => b;` is (see [Untyped
-Parameters](03-functions.md#untyped-parameters)).
+A parameter written without its type has a type parameter of its own, after
+the written ones: `fn pick(a, b) => b;` is generic in both parameters, as
+`fn pick<A, B>(a: A, b: B) => b;` is (see [Untyped
+Parameters](03-functions.md#untyped-parameters)).  So is a method's of an
+`impl` block, and a `static fn`'s: `view fn scaled(k) -> int` is
+`view fn scaled<K>(k: K) -> int`.
 
 ## Generic Methods
 

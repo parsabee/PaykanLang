@@ -19,9 +19,10 @@ using namespace paykan::ast;
 
 namespace {
 
-/// Why a lambda's, a method's or a trait method's parameter needs a type.
-constexpr const char *kOnlyFreeFunctionsUntyped =
-    "only a free function's parameters can leave it out";
+/// Why a lambda's parameter needs a type: an untyped parameter is a type
+/// parameter of its own.
+constexpr const char *kLambdaUntyped =
+    "a lambda cannot have type parameters of its own";
 
 // The nesting limit is frontend::kMaxNesting.  Recursive descent uses the
 // native stack, so pathological inputs (a fuzzer's `((((((...`) are rejected
@@ -1765,6 +1766,7 @@ FuncDecl *Parser::parseFuncDecl(FuncKind kind) {
   const std::string &name = intern(
       modulePrivateInit ? std::string_view(names::kMethodInit) : spelled);
 
+  const bool member = kind != FuncKind::Free && kind != FuncKind::Native;
   std::vector<const std::string *> typeParams;
   TypeParamBounds bounds;
   SourceLocation less = cur().Loc;
@@ -1781,7 +1783,6 @@ FuncDecl *Parser::parseFuncDecl(FuncKind kind) {
     // the advice to move the method to an `impl` block would not do.  (A
     // trait's requirement of the deinitializer's name is told it cannot be
     // generic, below, as the AST reader tells it.)
-    const bool member = kind != FuncKind::Free && kind != FuncKind::Native;
     std::string_view why;
     if (member && name == names::kMethodInit)
       why = kGenericInit;
@@ -1800,13 +1801,23 @@ FuncDecl *Parser::parseFuncDecl(FuncKind kind) {
   if (!expect(Tok::LParen, "after the function name"))
     return nullptr;
   std::vector<Param> params;
-  // Why every parameter needs a type, if one does: only a free function
-  // can be generic.
+  // Why every parameter needs a type, if one does: an untyped parameter is a
+  // type parameter of its own, which only a function that may have them
+  // takes (a free function, an `impl` block's method and a `static fn`).
   const char *untyped = nullptr;
   if (native)
     untyped = "a native function's parameters have types";
-  else if (kind != FuncKind::Free)
-    untyped = kOnlyFreeFunctionsUntyped;
+  else if (member && name == names::kMethodInit)
+    untyped = "'__init__' cannot have type parameters of its own";
+  else if (member && !requirement && name == names::kMethodDeinit)
+    untyped = "'__deinit__' cannot have type parameters of its own";
+  else if (kind == FuncKind::ClassMethod)
+    untyped = "a class body's method cannot have type parameters of its own";
+  else if (kind == FuncKind::TraitImplMethod)
+    untyped = "a method of an 'impl ... for' block cannot have type "
+              "parameters of its own";
+  else if (requirement)
+    untyped = "a trait's method cannot have type parameters of its own";
   if (!parseParamList(params, untyped) ||
       !expect(Tok::RParen, "to close the parameter list"))
     return nullptr;
@@ -4125,7 +4136,7 @@ Expr *Parser::parseLambda() {
                            "-> int { ... }')"))
     return nullptr;
   std::vector<Param> params;
-  if (!parseParamList(params, kOnlyFreeFunctionsUntyped) ||
+  if (!parseParamList(params, kLambdaUntyped) ||
       !expect(Tok::RParen, "to close the parameter list"))
     return nullptr;
   Type *retTy = nullptr;
