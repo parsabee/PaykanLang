@@ -55,7 +55,7 @@ async fn main() -> int {
 )pkn"},
     {"copy of a value that holds a unique part (a struct, a tuple, an array)",
      By::Sema, "error",
-     "cannot copy 'p': 'Person' holds unique field 'name' ('Str'); write 'move p' to transfer it, or 'p.clone()' to copy it",
+     "cannot copy 'p': 'Person' holds move-only field 'name' ('Str'); write 'move p' to transfer it, or 'p.clone()' to copy it",
      R"pkn(struct Person { name: Str; age: int; }
 fn main() -> int {
   let p = Person("a", 1);
@@ -65,7 +65,7 @@ fn main() -> int {
 )pkn"},
     {"copy of a value that holds a unique part (a struct, a tuple, an array)",
      By::Sema, "error",
-     "cannot copy 't': '(int, Node)' holds unique element '.1' ('Node'); write 'move t' to transfer it",
+     "cannot copy 't': '(int, Node)' holds move-only element '.1' ('Node'); write 'move t' to transfer it",
      R"pkn(class Node { key: int; }
 fn main() -> int {
   let t = (1, Node(1));
@@ -75,7 +75,7 @@ fn main() -> int {
 )pkn"},
     {"copy of a value that holds a unique part (a struct, a tuple, an array)",
      By::Sema, "error",
-     "cannot copy 't': 'Node[2]' holds unique elements ('Node'); write 'move t' to transfer it",
+     "cannot copy 't': 'Node[2]' holds move-only elements ('Node'); write 'move t' to transfer it",
      R"pkn(class Node { key: int; }
 fn main() -> int {
   let t = [Node(1), Node(2)];
@@ -687,14 +687,6 @@ fn main() -> int {
   return 0;
 }
 )pkn"},
-    {"what a cell holds",
-     By::Sema, "error",
-     "field 'c' in struct 'P' has type 'atomic int': a struct cannot hold an 'atomic' field yet (hold the cell in a class)",
-     R"pkn(struct P {
-  c: atomic int;
-}
-fn main() -> int { return 0; }
-)pkn"},
     {"qualifier on a borrow",
      By::Sema, "error",
      "parameter 'n' is 'inout shared': a borrow carries no qualifier; a 'view' takes every form of the object (read-only through it) and an 'inout' a unique or a 'shared mutable' one; write it without \'shared\'",
@@ -1015,7 +1007,7 @@ fn main() -> int { return 0; }
 )pkn"},
     {"storing `self` (in a method, in a `view fn`, in a struct's method)",
      By::Sema, "error",
-     "cannot copy 'self': 'P' holds unique field 'name' ('Str'); a method borrows its receiver: write 'self.clone()' to copy it",
+     "cannot copy 'self': 'P' holds move-only field 'name' ('Str'); a method borrows its receiver: write 'self.clone()' to copy it",
      R"pkn(struct P { name: Str; }
 impl P {
   fn me() -> int { let s = self; return 0; }
@@ -1102,7 +1094,7 @@ fn main() -> int {
 )pkn"},
     {"a cell copied",
      By::Sema, "error",
-     "cannot copy 'n' (an 'atomic int'); write 'move n' to transfer it, or 'let v: int = n' to take its value",
+     "cannot copy 'n' (an 'atomic int'); write 'move n' to transfer it, 'n.clone()' to copy it or 'let v: int = n' to take its value",
      R"pkn(fn main() -> int {
   n: atomic int = 0;
   m = n;

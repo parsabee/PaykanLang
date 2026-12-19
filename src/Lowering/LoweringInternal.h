@@ -488,11 +488,19 @@ private:
   /// an error.
   bool emitAtomicFieldAssign(ast::MemberAssignStmt *node, ast::AtomicType *at,
                              ast::ClassType *ct, const Val &objPtr);
+  /// The same for a struct's `atomic` field, whose slot is at @p addr: the
+  /// slot holds the cell, so a store or an add writes what the cell holds,
+  /// and only a cell moved in replaces the slot.  False after an error.
+  bool emitAtomicSlotAssign(ast::MemberAssignStmt *node, ast::AtomicType *at,
+                            const Val &addr);
   /// Whether @p e is an `atomic` place read as its handle (Sema's
   /// AtomicHandle on an identifier or a member access).
   static bool isAtomicHandleExpr(const ast::Expr *e);
   /// A new cell of the `atomic` type holding @p inner, with the value @p v.
   Val emitAtomicNew(ast::Type *inner, const Val &v, const std::string &name);
+  /// A new cell of @p ft atomic elements, each zero: its elements are stored
+  /// in turn by the caller.
+  Val emitAtomicArrayNew(ast::FixedArrayType *ft, const std::string &name);
   /// The value of the cell @p cell (a box) holding @p inner, read atomically
   /// and in the type's canonical form.
   Val emitAtomicLoad(ast::Type *inner, const Val &cell, const std::string &name,
@@ -1532,6 +1540,15 @@ private:
   Val emitCloneBox(const Val &box, ast::Type *refTy);
   /// Replace the reference a copy retained at @p slot with its clone.
   void cloneRefSlot(const Val &slot, ast::Type *refTy);
+  /// Replace the cell a copy retained at @p slot with a new one holding what
+  /// that cell holds now -- what a copy of a counter can honestly mean.
+  /// @p cellTy is the slot's type: a cell, or an optional of one.
+  void cloneCellSlot(const Val &slot, ast::Type *cellTy);
+  /// A new cell (+1) of type @p at holding what the cell @p old holds now.
+  /// With @p maybeNone, @p old may be null (an optional cell), and None
+  /// clones to None.
+  Val emitCloneCell(ast::AtomicType *at, const Val &old,
+                    const std::string &name, bool maybeNone = false);
   /// In a copy at @p addr of a value of type @p ty (its references
   /// retained), replace each unique reference with its clone; a `shared`
   /// one or a handle stays the same object.

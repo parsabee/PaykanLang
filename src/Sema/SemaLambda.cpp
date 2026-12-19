@@ -154,7 +154,8 @@ bool Sema::captureVariable(const std::string &name, ast::Type *ty, Scope *owner,
     // A cell does not copy, so it is never captured: it is reached where it
     // stands, through a `view` parameter.  Before the move-only check below,
     // which would name it only as a value that moves.
-    if (ast::isa<ast::AtomicType>(ty) && kind != VarKind::Captured) {
+    if (ast::isa<ast::AtomicType>(ast::stripOptional(ty)) &&
+        kind != VarKind::Captured) {
       error(loc, "cannot capture '" + name + "' (an '" + typeName(ty) +
                      "' cell): a function captures by copy; take it as a "
                      "'view " +
@@ -452,7 +453,7 @@ ast::Type *Sema::checkFunctionValueCall(ast::FunctionType *fnt,
   for (size_t i = 0; i < args.size(); ++i) {
     ast::Type *want = fnt->getParamType(i);
     // An `atomic` parameter takes an `atomic` place's handle.
-    WantAtomicHandle = ast::isa<ast::AtomicType>(want) && isPlaceChain(args[i]);
+    WantAtomicHandle = cellSlot(want) && isPlaceChain(args[i]);
     ast::Type *argTy = resolveExprType(args[i], want);
     WantAtomicHandle = false;
     if (!argTy) {

@@ -22,13 +22,15 @@ ones in `errors/` show what Sema rejects (each line marked `error`).
 | `10_buffers.pkn` | heap buffers in a `parallel for`: one of the enclosing function read at any index and written at the loop's variable, and one frozen in a box read by every thread |
 | `13_lock_calls.pkn` | what a `lock` block calls: plain functions, a `final` class's method, printing; the waits before and after it; a `__deinit__`, held to the same rule, run at a block's end |
 | `14_async_errors.pkn` | error results in tasks: an `async fn` returning `T ! E`, `raise` and `try await` in it, its awaiter matching the result; tasks awaited before a `try`, or in the error arm before a `raise` |
+| `15_cells_in_values.pkn` | cells in values: a struct, a variant, a tuple and an optional holding an `atomic` cell, the value moving with it, and `clone` making new cells |
+| `16_cells_in_containers.pkn` | cells in containers: a `mem::Buffer`, a `cl::List` and a `cl::HashMap` whose slots are the cells themselves, borrowed by `at` and cloned by `get` |
 | `errors/err_qualifiers.pkn` | the conversions a qualifier refuses (`shared` into unique, `mutable` gained without `move`, `shared mutable` into `shared`), writes through an immutable reference and an immutable field, `mutable` on a value |
 | `errors/err_strict_copies.pkn` | the copy rule: a unique value read from a place moves, `[v; n]` copies |
 | `errors/err_mutex.pkn` | reaching a `mutex` cell outside a `lock` block or lending it as a borrow, writing through a `view` binding, `await` and nested `lock` inside a block, a `lock` of what is no mutex, a mutex of a value, a mutex made from a place without `move` |
 | `errors/err_lock_calls.pkn` | what a `lock` block cannot call: a function that takes a lock, runs a `parallel for`, awaits or reads input, directly or through what it calls, a task whose body waits, and a function value |
 | `errors/err_deinit_waits.pkn` | a `__deinit__` is held to a `lock` block's rule: no lock, no call of what takes one, no function value; an `atomic` count and printing are fine |
 | `errors/err_atomic_frozen.pkn` | writing through a frozen `atomic` object, its cells included, calling an `atomic fn` on one, converting it back, qualifying a value |
-| `errors/err_atomic.pkn` | operations that would read and write a cell separately, `atomic` of a tuple, a cell in a struct |
+| `errors/err_atomic.pkn` | operations that would read and write a cell separately, `atomic` of a tuple, a cell copied or captured |
 | `errors/err_atomic_spellings.pkn` | the spellings the parser rejects: `mutable atomic`, `mutable shared`, `mutable mutex` and `mutex mutable`, a second qualifier |
 | `errors/err_moves.pkn` | "may have been moved" after an `if` or `match`, a loop that does not assign again, moving a viewed variable, a move beside a borrow in one call, a partial move of a `shared` field |
 | `errors/err_buffers.pkn` | a buffer written at another index than the loop's variable, or reshaped, in a parallel body |

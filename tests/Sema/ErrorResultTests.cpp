@@ -581,9 +581,6 @@ TEST(ErrorResult, WellFormedness) {
   expectErrors(check(R"pkn(fn v() -> view Str ! A { return "x"; }
 native fn n() -> int ! A = "pk_test_n";
 fn f() -> int[3] ! A { return [1, 2, 3]; }
-fn at() -> atomic int ! A { let a: atomic int = 0; return a; }
-fn ap(x: atomic int ! A) { }
-struct Holds { r: atomic int ! A; }
 fn sl(x: (int ! A)[]) { }
 struct Big { a: int; b: int; c: int; d: int; e: int; f: int; g: int; h: int; }
 struct Opt { b: (Big ! A)?; }
@@ -595,18 +592,32 @@ fn main() -> int { return 0; }
                 "code, and raise in a Paykan function that calls it",
                 "a result's value cannot be a fixed-size array ('int[3] ! "
                 "A')",
-                "a result's value cannot be an 'atomic' cell yet ('atomic int "
-                "! A'): hold the cell in a class",
-                "a result's value cannot be an 'atomic' cell yet ('atomic int "
-                "! A'): hold the cell in a class",
-                "a result's value cannot be an 'atomic' cell yet ('atomic int "
-                "! A'): hold the cell in a class",
                 "parameter 'x' has type '(int ! A)[]': a slice can only be a "
                 "'view' or 'inout' parameter, and an array has a length ('(int "
                 "! A)[3]')",
                 "field 'b' in struct 'Opt' has type '(Big ! A)?': an optional "
                 "holds a value of up to 64 bytes in place, and 'Big ! A' is 80 "
                 "bytes; use 'Box<Big ! A>?' (memory::Box) instead"});
+}
+
+// A result holds an `atomic` cell as its value: the cell is move-only, so the
+// result holding it is too, and no copy of the result shares it.  (What a
+// `Cloneable` bound over a cell asks for: `mem::Buffer<atomic int>.copy` and
+// `cl::HashMap<Str, atomic int>.get` return one.)
+TEST(ErrorResult, AResultsValueIsACell) {
+  expectOk(check(
+      R"pkn(fn at() -> atomic int ! A { let a: atomic int = 0; return move a; }
+fn fresh(v: int) -> atomic int ! A { return v; }
+fn ap(x: atomic int ! A) -> int { return 0; }
+struct Holds { r: atomic int ! A; }
+fn read(c: view atomic int) -> int { return c; }
+fn main() -> int {
+  match fresh(5) {
+    n: atomic int { return read(n); }
+    e: _ { return -1; }
+  }
+}
+)pkn"));
 }
 
 TEST(ErrorResult, AStructCannotHoldItselfThroughAResult) {
@@ -4901,7 +4912,8 @@ TEST(ErrorResult, AResultsErrorKeepsItMoveOnlyInAnyForm) {
   // a `Status` holding its message) is moved, in any form of the value,
   // and named with that form.  A unique value is moved as before, and a
   // `shared` one never crosses to a task.
-  expectErrors(check(R"pkn(import ::error as err;
+  expectErrors(
+      check(R"pkn(import ::error as err;
 class Node { id: int; view fn get() -> int => self.id; }
 struct D is Raisable { code: int; }
 impl D { view fn message() -> Str => "D"; }
@@ -4933,25 +4945,25 @@ fn h(x: shared Node ! D) -> int ! D {
 }
 fn main() -> int { return 0; }
 )pkn"),
-               {"cannot copy 'v.r': 'shared Node ! Status' holds unique field "
-                "'msg' ('Str?'); write 'move v.r' to take it (which ends 'v')",
-                "cannot copy 'x': 'shared Node ! Status' holds unique field "
-                "'msg' ('Str?'); write 'move x' to transfer it",
-                "cannot copy 'x': 'shared Node ! Status' holds unique field "
-                "'msg' ('Str?'); write 'move x' to transfer it",
-                "cannot capture 'x' (a move-only 'shared Node ! Status'): a "
-                "function captures by copy",
-                "cannot copy 'a' (a 'shared Node ! A'); write 'move a' to "
-                "transfer it",
-                "cannot copy 'u' (a 'Node ! D'); write 'move u' to transfer it",
-                "cannot copy 'm' (a 'mutex Node ! Status' holding field 'msg' "
-                "('Str?')) into a task: write 'move m' to transfer it",
-                "cannot send 's' (a 'shared Node ! D'): a 'shared' reference "
-                "is aliased on its own thread",
-                "'try' does not unwrap the variable 'x' ('Node ! A') inside "
-                "its operand: write '(try move x).get()'",
-                "'try' does not unwrap the variable 'x' ('Node ! D') inside "
-                "its operand: write '(try x).get()'"});
+      {"cannot copy 'v.r': 'shared Node ! Status' holds move-only field "
+       "'msg' ('Str?'); write 'move v.r' to take it (which ends 'v')",
+       "cannot copy 'x': 'shared Node ! Status' holds move-only field "
+       "'msg' ('Str?'); write 'move x' to transfer it",
+       "cannot copy 'x': 'shared Node ! Status' holds move-only field "
+       "'msg' ('Str?'); write 'move x' to transfer it",
+       "cannot capture 'x' (a move-only 'shared Node ! Status'): a "
+       "function captures by copy",
+       "cannot copy 'a' (a 'shared Node ! A'); write 'move a' to "
+       "transfer it",
+       "cannot copy 'u' (a 'Node ! D'); write 'move u' to transfer it",
+       "cannot copy 'm' (a 'mutex Node ! Status' holding field 'msg' "
+       "('Str?')) into a task: write 'move m' to transfer it",
+       "cannot send 's' (a 'shared Node ! D'): a 'shared' reference "
+       "is aliased on its own thread",
+       "'try' does not unwrap the variable 'x' ('Node ! A') inside "
+       "its operand: write '(try move x).get()'",
+       "'try' does not unwrap the variable 'x' ('Node ! D') inside "
+       "its operand: write '(try x).get()'"});
 }
 
 TEST(ErrorResult, AResultHeldAsAHandleCopiesAsItself) {
@@ -5127,12 +5139,12 @@ fn h(x: shared Node ! E | D) -> int ! D | E | A {
 }
 fn main() -> int { return 0; }
 )pkn"),
-               {"cannot copy 'v.r': 'shared Node ! Status | D' holds unique "
+               {"cannot copy 'v.r': 'shared Node ! Status | D' holds move-only "
                 "field 'msg' ('Str?'); write 'move v.r' to take it (which "
                 "ends 'v')",
-                "cannot copy 'x': 'shared Node ! Status | D' holds unique "
+                "cannot copy 'x': 'shared Node ! Status | D' holds move-only "
                 "field 'msg' ('Str?'); write 'move x' to transfer it",
-                "cannot copy 'x': 'shared Node ! Status | D' holds unique "
+                "cannot copy 'x': 'shared Node ! Status | D' holds move-only "
                 "field 'msg' ('Str?'); write 'move x' to transfer it",
                 "cannot capture 'x' (a move-only 'shared Node ! Status | D'): "
                 "a function captures by copy",

@@ -74,6 +74,41 @@ void ModuleLowering::cloneRefSlot(const Val &slot, ast::Type *refTy) {
   emitRelease(old);
 }
 
+Val ModuleLowering::emitCloneCell(ast::AtomicType *at, const Val &old,
+                                  const std::string &name, bool maybeNone) {
+  // An optional cell (a generic's `T?`, `atomic int?`): None clones to None.
+  if (maybeNone) {
+    pir::LocalId out = B.addLocal(name, Type::Box);
+    pir::If *s =
+        B.openIf(B.cmp(pir::CmpPred::Eq, old, Val::null(Type::Box), "isnone"),
+                 /*withElse=*/true);
+    B.enter(*s->Then);
+    B.store(out, Val::null(Type::Box));
+    B.leave();
+    B.enter(*s->Else);
+    B.store(out, emitCloneCell(at, old, name));
+    B.leave();
+    return B.load(out, name);
+  }
+  // An array's elements are read and stored one by one, each atomically:
+  // the clone is no snapshot of the array, and never claimed to be.
+  if (ast::isa<ast::AtomicArrayType>(at))
+    return callRuntime(names::kPaykanAtomicArrayClone,
+                       {emitSharedGet(old, name + ".obj")}, name);
+  ast::Type *inner = at->getInnerType();
+  return emitAtomicNew(inner, emitAtomicLoad(inner, old, "orig"), name);
+}
+
+void ModuleLowering::cloneCellSlot(const Val &slot, ast::Type *cellTy) {
+  // The slot holds the cell the copy retained: a new cell holding what that
+  // one holds now replaces it.
+  auto *at = ast::cast<ast::AtomicType>(ast::stripOptional(cellTy));
+  Val old = B.ptrLoad(slot, Type::Box, "orig.cell");
+  B.ptrStore(slot, emitCloneCell(at, old, "clone.cell",
+                                 ast::isa<ast::OptionalType>(cellTy)));
+  emitRelease(old);
+}
+
 void ModuleLowering::cloneMemParts(const Val &addr, ast::Type *ty) {
   if (!addr)
     return;
@@ -103,19 +138,18 @@ void ModuleLowering::cloneMemParts(const Val &addr, ast::Type *ty) {
   // closure.
   if (!memHoldsRefs(ty) || ast::isFunctionValue(ty))
     return;
-  // A part at @p at of type @p part, held with qualifier @p q.
-  auto clonePart = [&](const Val &at, ast::Type *part, ast::Qualifier q) {
-    // A cell's handle is Copyable: the clone shares the cell, already
-    // retained with the bytes.
-    if (ast::isa<ast::AtomicType>(part))
-      return;
+  // A part at @p slot of type @p part, held with qualifier @p q.
+  auto clonePart = [&](const Val &slot, ast::Type *part, ast::Qualifier q) {
+    // A cell: a new one holding what the copy's cell holds now.
+    if (ast::isa<ast::AtomicType>(ast::stripOptional(part)))
+      return cloneCellSlot(slot, part);
     if (ast::isCountedRef(ast::stripOptional(part))) {
       if (q.Form == ast::QualForm::Unique)
-        cloneRefSlot(at, part);
+        cloneRefSlot(slot, part);
       return;
     }
     if (ast::isMemType(part))
-      cloneMemParts(at, part);
+      cloneMemParts(slot, part);
   };
   // An optional held in memory: its value's parts, when present.
   if (ast::isMemOptional(ty)) {
@@ -206,18 +240,11 @@ void ModuleLowering::emitDerivedClone(pir::Function *fn, ast::ClassType *ct) {
       continue;
     }
     // An `atomic` field: a cell of its own, holding the value it has now.
-    if (auto *at = ast::dyn_cast<ast::AtomicType>(fty)) {
+    if (auto *at = ast::dyn_cast<ast::AtomicType>(ast::stripOptional(fty))) {
       Val cell = B.fieldLoad(self, cls, fname, Type::Box, fname);
-      if (ast::isa<ast::AtomicArrayType>(at)) {
-        B.fieldStore(obj, cls, fname,
-                     callRuntime(names::kPaykanAtomicArrayClone,
-                                 {emitSharedGet(cell, fname + ".obj")},
-                                 fname + ".cell"));
-        continue;
-      }
-      Val v = emitAtomicLoad(at->getInnerType(), cell, fname + ".value");
       B.fieldStore(obj, cls, fname,
-                   emitAtomicNew(at->getInnerType(), v, fname + ".cell"));
+                   emitCloneCell(at, cell, fname + ".cell",
+                                 ast::isa<ast::OptionalType>(fty)));
       continue;
     }
     if (ast::isCountedRef(ast::stripOptional(fty))) {
@@ -276,6 +303,17 @@ Val ModuleLowering::ExprEmitter::emitBuiltinClone(ast::MethodCallExpr *node) {
     Val copy = L.emitMemClone(addr, L.memTypeOf(recv), "clone");
     L.releaseMemTemps(mark);
     return copy;
+  }
+  // A cell held in an optional (a generic's `T?` of an `atomic int`): a new
+  // cell holding what this one holds now, or None.  (A cell of its own goes
+  // through emitAtomicMethodCall, which never reaches here.)
+  if (auto *at = ast::dyn_cast<ast::AtomicType>(ast::stripOptional(ty))) {
+    Val old = L.emitAsShared(recv, /*lend=*/true);
+    if (!old)
+      return Val();
+    Val result = L.emitCloneCell(at, old, "clone.cell", /*maybeNone=*/true);
+    L.emitRelease(old);
+    return result;
   }
   // A reference (a `Str`, or an optional object): its object's clone.
   if (ast::isCountedRef(ast::stripOptional(ty))) {

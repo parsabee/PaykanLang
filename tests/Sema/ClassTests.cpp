@@ -2233,7 +2233,7 @@ fn main() -> int { return 0; }
         "'mem::replace(g.name, v)'",
         ":30:3: error: '__deinit__' cannot be called directly; it runs when "
         "the value is destroyed",
-        ":35:3: error: cannot copy 'p': 'P' holds unique field 'g' "
+        ":35:3: error: cannot copy 'p': 'P' holds move-only field 'g' "
         "('Guard'); write 'move p' to transfer it",
         ":44:30: error: 'P' does not implement trait 'Deinitializable', "
         "which 'need' requires of 'T'",
@@ -2304,14 +2304,14 @@ fn main() -> int { return 0; }
         "receiver",
         ":16:3: error: cannot copy 'a' (a 'Guard'); write 'move a' to "
         "transfer it",
-        ":18:3: error: cannot copy 'p': 'Pair' holds unique field 'g' "
+        ":18:3: error: cannot copy 'p': 'Pair' holds move-only field 'g' "
         "('Guard'); write 'move p' to transfer it",
-        ":20:3: error: cannot copy 't': '(Guard, int)' holds unique element "
+        ":20:3: error: cannot copy 't': '(Guard, int)' holds move-only element "
         "'.0' ('Guard'); write 'move t' to transfer it",
         // ('mem::take' is an optional element's.)
         ":22:3: error: cannot copy 'xs[0]' (a 'Guard'); an element leaves "
         "its array by 'mem::replace'\n",
-        ":24:3: error: cannot copy 's': 'Slot' holds unique field 'g' "
+        ":24:3: error: cannot copy 's': 'Slot' holds move-only field 'g' "
         "('Guard'); write 'move s' to transfer it",
         ":26:3: error: cannot copy 'o' (a 'Guard?'); write 'move o' to "
         "transfer it",

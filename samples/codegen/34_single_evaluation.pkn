@@ -1,6 +1,6 @@
 // 34 — single evaluation: the operands of an object read on an assignment's
 // right-hand side run exactly once (#52).  Assigning a `shared` field retains
-// what it reads, and an element (an array holds unique references) is cloned
+// what it reads, and an element (an array holds move-only references) is cloned
 // or passed to a `view`; that handling must reuse the value already computed
 // instead of evaluating the array, the index or the receiver a second time
 // (each helper below prints when it is called).

@@ -638,6 +638,20 @@ Val ModuleLowering::lowerMemberAssignStmt(ast::MemberAssignStmt *node) {
   // A struct's field is written in place (LoweringStruct.cpp).
   if (auto *st = getExprStructType(node->getReceiver()))
     return lowerStructFieldAssign(node, st);
+  // A tuple's cell element (the only one Sema lets through, tuples being
+  // immutable): the element holds the cell, written in place as a struct's
+  // cell field is.
+  if (auto *tt = ast::dyn_cast<ast::TupleType>(
+          node->getReceiver()->getResolvedType())) {
+    const size_t index = std::stoul(node->getFieldName());
+    auto *at = ast::cast<ast::AtomicType>(tt->getElementType(index));
+    const size_t mark = MemTemps.size();
+    Val addr = emitTupleElementAddress(node->getReceiver(), index);
+    if (!addr || !emitAtomicSlotAssign(node, at, addr))
+      return Val();
+    releaseMemTemps(mark);
+    return Val();
+  }
   Receiver recv = emitReceiver(node->getReceiver(), "obj");
   if (!recv)
     return Val();

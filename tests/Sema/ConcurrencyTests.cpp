@@ -2116,14 +2116,14 @@ fn main() -> int {
   return v + take(move g) + take(fresh(1)) + k;
 })");
   EXPECT_EQ(r.ErrorCount, 3u) << r.Diagnostics;
-  const std::string ways =
-      "; write 'move n' to transfer it, or 'let v: int = n' to take its value";
+  const std::string ways = "; write 'move n' to transfer it, 'n.clone()' to "
+                           "copy it or 'let v: int = n' to take its value";
   expectErrors(
       r, {(":7:3: error: cannot copy 'n' (an 'atomic int')" + ways).c_str(),
           (":8:8: error: cannot copy 'n' (an 'atomic int')" + ways).c_str(),
           ":10:3: error: cannot copy 'box.n' (an 'atomic int'); write 'move "
-          "box.n' to take it (which ends 'box'), or write 'let v: int = "
-          "box.n' to take its value"});
+          "box.n' to take it (which ends 'box'), or write 'box.n.clone()' to "
+          "copy it or 'let v: int = box.n' to take its value"});
   // A borrow, a snapshot, a call's new cell and a `move` are every way a
   // cell reaches another name.
   expectCleanLines(r, {":11:", ":12:", ":13:", ":14:", ":15:"});
@@ -2319,7 +2319,7 @@ fn main() -> int {
   hits = b.n;
   return 0;
 })");
-  EXPECT_EQ(r.ErrorCount, 13u) << r.Diagnostics;
+  EXPECT_EQ(r.ErrorCount, 12u) << r.Diagnostics;
   const std::string separately =
       "' is 'atomic': this operator reads and writes it separately; its "
       "atomic operations are '+=', '-=', 'exchange' and 'compareExchange'";
@@ -2331,11 +2331,7 @@ fn main() -> int {
       "separately; write 'b.n += e', or use 'exchange' or 'compareExchange'";
   // NOLINTBEGIN(bugprone-suspicious-missing-comma)
   expectErrors(r,
-               {":2:12: error: field 'c' in struct 'P' has type 'atomic int': "
-                "a "
-                "struct cannot hold an 'atomic' field yet (hold the cell in a "
-                "class)",
-                (":6:3" + hitsReads).c_str(),
+               {(":6:3" + hitsReads).c_str(),
                 (":7:3: error: 'hits" + separately).c_str(),
                 (":8:3: error: 'hits" + separately).c_str(),
                 (":11:3" + bnReads).c_str(), (":12:3" + bnReads).c_str(),
@@ -2347,7 +2343,7 @@ fn main() -> int {
                 ":19:3: error: cannot add a 'float' to 'hits', an 'atomic "
                 "int'"});
   // NOLINTEND(bugprone-suspicious-missing-comma)
-  expectCleanLines(r, {":9:", ":20:", ":21:", ":22:"});
+  expectCleanLines(r, {":2:", ":9:", ":20:", ":21:", ":22:"});
 }
 
 // `+=` and `-=` add, so a cell has them where the number it holds does: a
@@ -2416,7 +2412,8 @@ fn main() -> int {
   EXPECT_EQ(r.ErrorCount, 8u) << r.Diagnostics;
   expectErrors(
       r, {":6:11: error: 'atomic int' has no method 'load': an atomic place "
-          "has 'exchange(v)' and 'compareExchange(expected, desired)'",
+          "has 'exchange(v)', 'compareExchange(expected, desired)' and "
+          "'clone()'",
           ":7:3: error: method 'compareExchange' expects 2 argument(s), got 1",
           ":8:3: error: method 'exchange' expects 1 argument(s), got 2",
           ":9:3: error: initializer of type 'bool' does not match declared "
@@ -3604,20 +3601,145 @@ fn main() -> int {
                    "cannot be a task yet: a task is held by a variable"});
 }
 
-// An optional cell is reached only through a generic (`atomic int?` is no
-// type to write), and a cell is move-only, so the parameter carries no
-// `Copyable` bound.
-TEST(Concurrency, AnOptionalCellIsNotMatchedOrClonedYet) {
-  auto r = semaCheck(R"(fn none<T>() -> T? { return None; }
+// A struct, a variant and a tuple hold a cell: the cell is the place's own,
+// reached where it stands and written there, a `let` on the value stopping
+// at it as it stops at a class's reference.
+TEST(Concurrency, AValueHoldsACell) {
+  auto r = semaCheck(R"(struct Stats { served: atomic int; name: Str; }
+enum Work { Idle, Running(left: atomic int) }
+fn bump(c: view atomic int) { c += 1; }
 fn main() -> int {
-  v = none<atomic int>();
-  x = v.clone();
-  match none<atomic int>() { y: atomic int { } None { } }
+  let s = Stats(2, "a");
+  s.served += 1;
+  s.served = 5;
+  bump(s.served);
+  let was = s.served.exchange(2);
+  let v: int = s.served;
+  t: (atomic int, int) = (7, 3);
+  t.0 += 1;
+  bump(t.0);
+  w: Work = Work::Running(1);
+  match w { r: view Running { bump(r.left); } Idle { } }
+  return v + was + t.1;
+})");
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+}
+
+// A cell is move-only, so the value holding one is: a struct, a variant or a
+// tuple with a cell field moves, and `clone` gives the copy new cells
+// holding what the old ones hold now.
+TEST(Concurrency, AValueWithACellMovesAndClones) {
+  auto r = semaCheck(R"(struct Stats { served: atomic int; }
+fn take(s: Stats) -> int { return 0; }
+fn main() -> int {
+  let s = Stats(2);
+  let _ = s.clone();
+  let _ = s.served.clone();
+  take(move s);
+  p: (atomic int, int) = (1, 2);
+  let _ = p.clone();
+  return 0;
+})");
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+  auto bad = semaCheck(R"(struct Stats { served: atomic int; }
+fn take(s: Stats) -> int { return 0; }
+fn keep<T is Copyable>(x: T) -> T { return x; }
+fn main() -> int {
+  s: Stats = Stats(2);
+  let d = s;
+  take(s);
+  let _ = keep<Stats>(move s);
+  return 0;
+})");
+  expectErrors(
+      bad,
+      {":6:3: error: cannot copy 's': 'Stats' holds move-only field 'served' "
+       "('atomic int'); write 'move s' to transfer it, or 's.clone()' to copy "
+       "it",
+       ":7:8: error: cannot copy 's': 'Stats' holds move-only field 'served' "
+       "('atomic int')",
+       ":8:11: error: 'Stats' does not implement trait 'Copyable', which "
+       "'keep' requires of 'T': it holds move-only field 'served' ('atomic "
+       "int')"});
+}
+
+// `atomic int?` is the optional of a cell, written or reached through a
+// generic's `T?`: it is matched, cloned and moved as the cell it holds, and
+// named as that cell when it is copied (no `shared` makes a cell Copyable).
+TEST(Concurrency, AnOptionalCellIsTheCellItHolds) {
+  auto r = semaCheck(R"(fn none<T>() -> T? { return None; }
+fn take(o: atomic int?) -> int { return 0; }
+fn main() -> int {
+  v: atomic int? = 5;
+  g = none<atomic int>();
+  let _ = v.clone();
+  match v { y: view atomic int { y += 1; } None { } }
+  match g { y: view atomic int { } None { } }
+  take(move v);
   return 0;
 }
 )");
-  expectErrors(r, {"'clone' of an optional 'atomic' cell",
-                   "a 'match' on an optional 'atomic' cell"});
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+  auto bad = semaCheck(R"(fn take(o: atomic int?) -> int { return 0; }
+fn lent(o: inout atomic int?) -> int { return 0; }
+fn main() -> int {
+  v: atomic int? = 5;
+  let c = v;
+  let _ = fn() { take(move v); };
+  match v { y: atomic int { } None { } }
+  return 0;
+}
+)");
+  expectErrors(
+      bad,
+      {":2:1: error: parameter 'o' is 'inout': an 'atomic' cell is never lent "
+       "by address; borrow it with 'view', which its operations go through",
+       ":5:3: error: cannot copy 'v' (an 'atomic int?'); write 'move v' to "
+       "transfer it, or 'v.clone()' to copy it",
+       ":6:28: error: cannot capture 'v' (an 'atomic int?' cell): a function "
+       "captures by copy; take it as a 'view atomic int?' parameter instead",
+       ":7:13: error: 'y' binds part of 'v', which the 'match' reads: write "
+       "'y: "
+       "view atomic int' to read it, or 'y: inout atomic int' to change it"});
+}
+
+// A generic call infers its type arguments from arguments typed before its
+// parameters are known, where a cell says what it is by the argument: `move
+// c` hands the cell over, so a type parameter it fills is the cell, and a
+// place that is not moved reads the number, as it does in any other value.
+// Base inferred the number from a moved cell, so `Buffer<atomic int>` stored
+// one where its own type said a reference was, and crashed on destroy.
+TEST(Concurrency, AMovedCellIsInferredAsTheCell) {
+  auto r = semaCheck(R"(import ::memory as mem;
+fn keep<T>(v: T) -> T { return v; }
+fn read(c: view atomic int) -> int { return c; }
+fn value<T>(v: T, n: int) -> int { return n; }
+fn main() -> int {
+  c: atomic int = 5;
+  d: atomic int = 6;
+  let k = keep(move c);
+  let n: int = read(k);
+  let _ = mem::Buffer<atomic int>();
+  return n + value("x", move d);
+})");
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+  // The number a place that is not moved reads is what `T` becomes, and an
+  // array's cell is its handle, which no value parameter takes.
+  auto num = semaCheck(R"(fn keep<T>(v: T) -> T { return v; }
+fn main() -> int {
+  c: atomic int = 5;
+  let n: int = keep(c);
+  return n;
+})");
+  EXPECT_TRUE(num.Ok) << num.Diagnostics;
+  auto bad = semaCheck(R"(fn keep<T>(v: T) -> T { return v; }
+fn main() -> int {
+  a: atomic int[2] = [0; 2];
+  let _ = keep(move a);
+  return 0;
+})");
+  expectErrors(bad, {":4:21: error: 'a' is an 'atomic int[2]': it is read by "
+                     "element"});
 }
 
 // A cell is borrowed where it stands, so a call that takes an object's

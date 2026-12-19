@@ -387,6 +387,16 @@ bool Sema::checkReductionsNotRead(const ParallelContext &loop) {
 // -- Atomic places (the prototype): a variable or a class field of an
 // `atomic` type is a cell, and an assignment to it one atomic operation.
 
+ast::AtomicType *Sema::cellSlot(ast::Type *want) {
+  if (!want)
+    return nullptr;
+  if (auto *at = ast::dyn_cast<ast::AtomicType>(want))
+    return at;
+  if (auto *ot = ast::dyn_cast<ast::OptionalType>(want))
+    return ast::dyn_cast<ast::AtomicType>(ot->getInnerType());
+  return nullptr;
+}
+
 bool Sema::isPlaceChain(const ast::Expr *e) {
   if (ast::isa<ast::Identifier>(e))
     return true;
@@ -395,6 +405,10 @@ bool Sema::isPlaceChain(const ast::Expr *e) {
     return ast::isa<ast::Identifier>(u->getOperand());
   if (const auto *ma = ast::dyn_cast<ast::MemberAccessExpr>(e))
     return isPlaceChain(ma->getReceiver());
+  // A tuple's element is a place of the tuple's storage: a cell held there
+  // is reached where it stands, as a field's is.
+  if (const auto *ti = ast::dyn_cast<ast::TupleIndexExpr>(e))
+    return isPlaceChain(ti->getTuple());
   return false;
 }
 
@@ -443,6 +457,28 @@ bool Sema::checkArrayCellArg(const ast::Expr *arg, ast::AtomicArrayType *cell,
       u && u->getOpcode() == ast::UnaryOpcode::Move)
     arg = u->getOperand();
   return checkAtomicReadable(cell, placeText(arg), arg->getLocation());
+}
+
+ast::Type *Sema::readCellArg(ast::Expr *arg, ast::AtomicType *at) {
+  // The place, as its read names it (`c` of `move c`).
+  ast::Expr *place = arg;
+  if (auto *u = ast::dyn_cast<ast::UnaryExpr>(place);
+      u && u->getOpcode() == ast::UnaryOpcode::Move)
+    place = u->getOperand();
+  if (!checkAtomicReadable(at, placeText(place), place->getLocation()))
+    return nullptr;
+  // What a place typed without the handle is: the number, and no handle of
+  // the cell to let go of (visitIdentifier).
+  if (auto *id = ast::dyn_cast<ast::Identifier>(place))
+    id->setAtomicHandle(false);
+  else if (auto *ma = ast::dyn_cast<ast::MemberAccessExpr>(place))
+    ma->setAtomicHandle(false);
+  else if (auto *ti = ast::dyn_cast<ast::TupleIndexExpr>(place))
+    ti->setAtomicHandle(false);
+  ast::Type *inner = at->getInnerType();
+  place->setResolvedType(inner);
+  arg->setResolvedType(inner);
+  return inner;
 }
 
 bool Sema::checkAtomicElementAssign(ast::SubscriptAssignStmt *node,
@@ -859,12 +895,25 @@ ast::Type *Sema::checkAtomicMethodCall(ast::MethodCallExpr *node,
   ast::Type *inner = at->getInnerType();
   const bool exchange = m == names::kMethodExchange;
   const bool compare = m == names::kMethodCompareExchange;
+  // `clone`: a new cell holding what this one holds now, a cell's being the
+  // one copy of a counter that says something true.  An array clones too,
+  // element by element, so it comes before the array's own methods.
+  if (m == names::kMethodClone) {
+    if (node->getNumArguments() != 0) {
+      error(node->getLocation(), "method 'clone' expects 0 argument(s), got " +
+                                     std::to_string(node->getNumArguments()));
+      return nullptr;
+    }
+    node->setResolvedType(at);
+    return at;
+  }
   // An array is used by element; its length is its type's.
   if (ast::isa<ast::FixedArrayType>(inner)) {
     if (m != names::kMethodLength || node->getNumArguments() != 0) {
       error(node->getLocation(),
             "'" + typeName(at) + "' has no method '" + m +
-                "': an array is used by element, and has 'len()'");
+                "': an array is used by element, and has 'len()' and "
+                "'clone()'");
       return nullptr;
     }
     ast::Type *len = Ctx.getBuiltinType(ast::BuiltinType::U64);
@@ -873,8 +922,9 @@ ast::Type *Sema::checkAtomicMethodCall(ast::MethodCallExpr *node,
   }
   if (!exchange && !compare) {
     error(node->getLocation(), "'" + typeName(at) + "' has no method '" + m +
-                                   "': an atomic place has 'exchange(v)' and "
-                                   "'compareExchange(expected, desired)'");
+                                   "': an atomic place has 'exchange(v)', "
+                                   "'compareExchange(expected, desired)' and "
+                                   "'clone()'");
     return nullptr;
   }
   // Both change what the cell holds, so a frozen object's is not theirs.
@@ -1100,6 +1150,11 @@ bool Sema::isCloneable(ast::Type *ty, std::string *why) {
   // Every Copyable type is Cloneable: its clone is the copy (one already
   // reported, with no type, too).
   if (!ty || isCopyable(ty) || ty == Ctx.getStrTy())
+    return true;
+  // A cell clones to a new cell holding the value this one holds now -- the
+  // one thing a copy of a counter could honestly mean -- as a class's
+  // `atomic` field already does in the `clone` the compiler writes.
+  if (ast::isa<ast::AtomicType>(ty))
     return true;
   if (auto *qt = ast::dyn_cast<ast::QualifiedType>(ty))
     return isCloneablePart(qt->getInnerType(), qt->getQualifier(), why);
@@ -3464,29 +3519,37 @@ bool Sema::checkCopyRule(ast::Expr *src, ast::SourceLocation loc,
   // A result in another form is named with its success's qualifier.
   const std::string tyText =
       sq.Form != ast::QualForm::Unique ? formName(sq, ty) : typeName(ty);
+  // An optional cell is an optional of a counted reference, and so a
+  // reference by the test below: it is named as the cell it holds, which no
+  // form of its own qualifies and no `shared` makes Copyable.
+  const bool cell = ast::isa<ast::AtomicType>(ast::stripOptional(ty));
   std::string msg = "cannot copy '" + text + "'";
-  if (ast::isRefType(ty))
+  if (ast::isRefType(ty) && !cell)
     msg += " (a unique '" + qualifiedName(sq, ty) + "')";
   else if (part.empty())
     msg += " (a '" + tyText + "')";
   else
-    msg += ": '" + tyText + "' holds unique " + part;
+    msg += ": '" + tyText + "' holds move-only " + part;
   const auto *id = ast::dyn_cast<ast::Identifier>(inner);
   const VarKind kind = id ? varKind(id->getName()) : VarKind::Plain;
   // What stands in for the copy: a Cloneable value has one (#369), and a
-  // cell has its value, taken by naming the number's type -- the copy a
-  // reader of a counter other threads bump is after.
+  // cell has two -- a clone, a new cell holding what this one holds now, and
+  // the number itself, taken by naming its type, which is what a reader of a
+  // counter other threads bump is after.
   std::string instead =
       isCloneable(ty) ? "'" + text + ".clone()' to copy it" : std::string();
+  bool twoWays = false; // `instead` already says "or" of its own
   if (auto *at = ast::dyn_cast<ast::AtomicType>(ty);
-      at && !ast::isa<ast::AtomicArrayType>(at))
-    instead = "'let v: " + typeName(at->getInnerType()) + " = " + text +
-              "' to take its value";
+      at && !ast::isa<ast::AtomicArrayType>(at)) {
+    instead += " or 'let v: " + typeName(at->getInnerType()) + " = " + text +
+               "' to take its value";
+    twoWays = true;
+  }
   // `shared`, the form that buys the copy: `mutable` on top of it is what
   // writing through the copy asks for, and the write itself says so where
   // it is made.
   const std::string shared =
-      ast::isRefType(ty)
+      ast::isRefType(ty) && !cell
           ? qualifiedName(ast::Qualifier{ast::QualForm::Shared, false}, ty)
           : std::string();
   if (id && id->getName() == names::kSelf)
@@ -3499,10 +3562,11 @@ bool Sema::checkCopyRule(ast::Expr *src, ast::SourceLocation loc,
                        "with its owner") +
            (instead.empty() ? "" : ": write " + instead);
   else if (id)
-    msg +=
-        "; write 'move " + text + "' to transfer it" +
-        (instead.empty() ? "" : (shared.empty() ? ", or " : ", ") + instead) +
-        (shared.empty() ? "" : ", or declare it '" + shared + "'");
+    msg += "; write 'move " + text + "' to transfer it" +
+           (instead.empty()
+                ? ""
+                : (shared.empty() && !twoWays ? ", or " : ", ") + instead) +
+           (shared.empty() ? "" : ", or declare it '" + shared + "'");
   else if (const auto *se = ast::dyn_cast<ast::SubscriptExpr>(inner);
            se &&
            ast::isa<ast::FixedArrayType>(se->getArray()->getResolvedType()))

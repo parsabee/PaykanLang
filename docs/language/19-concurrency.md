@@ -1490,14 +1490,10 @@ right of an assignment to it, and every compound operator but `+=` and `-=`. A c
 `mutable`, since its operations are its writes, and nor does the object form
 ([below](#atomic-objects)). A
 value that is no cell's contents and no
-reference either, a struct or a tuple, takes no `atomic` at all, and a struct cannot hold a
-cell yet:
+reference either, a struct or a tuple, takes no `atomic` at all -- though a struct,
+a variant and a tuple all hold cells ([below](#cells-in-a-struct-a-variant-or-a-tuple)):
 
 ```pkn
-struct P {
-  c: atomic int;
-}
-
 fn main() -> int {
   hits: atomic int = 0;
   hits = hits * 2 + 1;
@@ -1510,7 +1506,6 @@ fn main() -> int {
 Error:
 
 ```
-field 'c' in struct 'P' has type 'atomic int': a struct cannot hold an 'atomic' field yet (hold the cell in a class)
 'hits' is 'atomic': 'hits = ...' reads and writes it separately; write 'hits += e', or use 'exchange' or 'compareExchange'
 'hits' is 'atomic': this operator reads and writes it separately; its atomic operations are '+=', '-=', 'exchange' and 'compareExchange'
 'atomic' qualifies a reference; '(int, int)' is a value
@@ -1558,6 +1553,81 @@ An array is read and written by element, and an element is never lent:
 ```
 
 An index outside the array stops the program.
+
+### Cells in a struct, a variant or a tuple
+
+A [struct](11-structs.md)'s field, a [tagged union](07-enums.md#variants-with-fields)
+variant's field and a [tuple](10-tuples.md)'s element hold a cell, and so does an
+optional: `atomic int?` is the optional of the cell, matched for the cell it holds. The cell
+is the place's own: it is reached where it stands, written by its own operations there, and
+borrowed from there as `view atomic int`. `let` on the value fixes the value's storage and
+stops at each cell, as it stops at a class's reference, so a counter in a `let` struct still
+counts.
+
+A cell is move-only, so the value holding one is too: a copy of it is refused, naming the
+cell (`cannot copy 's': 'Stats' holds move-only field 'served' ('atomic int'); write 'move
+s' to transfer it, or 's.clone()' to copy it`), and it meets no `Copyable` bound.
+`clone()` is how it is copied: the clone's cells are new cells holding what the originals
+hold now, so the two counters part ways.
+
+```pkn
+import ::io;
+
+struct Stats {
+  served: atomic int;
+  name: Str;
+}
+
+enum Work {
+  Idle,
+  Running(left: atomic int)
+}
+
+fn bump(c: view atomic int, by: int) { c += by; }
+
+fn slot(s: view atomic int?) -> int {
+  match s {
+    v: view atomic int { return v; }
+    None { return -1; }
+  }
+}
+
+fn main() -> int {
+  let s = Stats(2, "a");
+  let copy = s.clone();
+  bump(s.served, 3);
+  io::println(Str(s.served) + " " + Str(copy.served) + " " + s.name);
+
+  let t: (atomic int, int) = (7, 3);
+  t.0 += 1;
+  let w: Work = Work::Running(1);
+  match w { r: view Running { bump(r.left, 4); } Idle { } }
+  match w { r: view Running { io::println(Str(t.0) + " " + Str(r.left)); } Idle { } }
+
+  let k: atomic int? = 6;
+  let e: atomic int? = None;
+  io::println(Str(slot(k)) + " " + Str(slot(e)));
+  return 0;
+}
+```
+
+Output:
+
+```
+5 2 a
+8 5
+6 -1
+```
+
+A container holds cells too: the slots of a `mem::Buffer<atomic int>`, a
+`cl::List<atomic int>` or a `cl::HashMap<Str, atomic int>` are the cells themselves. A
+value moves into a slot, `at` borrows the cell where it stands (`view atomic int`), and
+`get`, which clones, hands out a new cell of its own.
+
+An enum holding a cell is not Cloneable yet, as no enum whose payloads are not Copyable is
+(`'Work' is not Cloneable: an enum whose payloads are not Copyable is not Cloneable yet`),
+and an optional of an atomic array is held back by the rule on
+[fixed-size arrays](09-arrays.md) in optionals.
 
 ## `atomic` objects
 
@@ -2240,8 +2310,11 @@ one.
   not, an argument, a result, `self.f = p` in `__init__`) is an error, and the three ways on
   are the three a move-only value has -- a `view` parameter borrows the cell where it stands,
   `move` carries it over, and any other value flowing into an `atomic` slot makes a new cell.
-  Naming the number's type (`let v: int = n`) takes a snapshot instead. A struct
-  cannot hold an `atomic` field in this version; a class can.
+  Naming the number's type (`let v: int = n`) takes a snapshot instead, and `clone()` makes
+  a new cell holding what this one holds now. A class field, a struct field, a variant's
+  field, a tuple element and an optional all hold a cell, and the value holding one is
+  move-only with it ([Cells in a struct, a variant or a
+  tuple](#cells-in-a-struct-a-variant-or-a-tuple)).
 - **`atomic T`, the object.** Over a reference, `atomic` says the reference crosses
   threads and its count is atomic. A unique object flowing into an `atomic` slot is
   send-checked (`cannot make 'Holder(...)'
@@ -2277,9 +2350,9 @@ one.
   a `mutex` type argument, an `atomic` or `mutex` element of a tuple or an array,
   and an `atomic` or `mutex` parameter or result of a function type are errors
   (`'atomic' cannot qualify an element yet`); a struct's field holds a frozen object
-  or a cell.
-- A struct cannot hold an `atomic` field, and an optional `atomic` cell cannot be matched or
-  cloned.
+  or a cell. A cell itself is held by a field, an element or an optional
+  ([Cells in a struct, a variant or a tuple](#cells-in-a-struct-a-variant-or-a-tuple)).
+- An enum holding a cell is not Cloneable, as no enum whose payloads are not Copyable is.
 - A task is held by a variable: not in a tuple or an array, and not as a type argument.
 - `mutex` holds an object, not a value: wrap a value in a class.
 - An object held in a struct, a tuple or an array is reached through the value, which takes

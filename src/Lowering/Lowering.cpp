@@ -1801,12 +1801,51 @@ bool ModuleLowering::emitAtomicFieldAssign(ast::MemberAssignStmt *node,
   return true;
 }
 
+bool ModuleLowering::emitAtomicSlotAssign(ast::MemberAssignStmt *node,
+                                          ast::AtomicType *at,
+                                          const Val &addr) {
+  using K = ast::AssignStmt::AtomicKind;
+  ast::Type *inner = at->getInnerType();
+  const std::string &field = node->getFieldName();
+  // A cell moved in, and an array's first value, replace the slot: a
+  // reference to that cell, or a new one holding the value.
+  if (node->getAtomicKind() == K::Cell ||
+      ast::isa<ast::FixedArrayType>(inner)) {
+    Val box = node->getAtomicKind() == K::Cell
+                  ? emitAsShared(node->getValue())
+                  : emitNewAtomicCell(inner, node->getValue(), field + ".cell");
+    if (!box)
+      return false;
+    Val old = B.ptrLoad(addr, Type::Box, field + ".old");
+    B.ptrStore(addr, box);
+    emitRelease(old);
+    return true;
+  }
+  if (node->getAtomicKind() == K::Store) {
+    Val v = emitExpr(node->getValue());
+    if (!v)
+      return false;
+    emitAtomicStore(inner, B.ptrLoad(addr, Type::Box, field + ".cell"), v);
+    return true;
+  }
+  // `p.f += e` / `p.f -= e`: one atomic add of e, or of -e.
+  auto *be = ast::cast<ast::BinaryExpr>(node->getValue());
+  Val v = emitExpr(be->getRHS());
+  if (!v)
+    return false;
+  emitAtomicAdd(inner, B.ptrLoad(addr, Type::Box, field + ".cell"), v,
+                node->getAtomicKind() == K::Sub, field + ".old");
+  return true;
+}
+
 // static
 bool ModuleLowering::isAtomicHandleExpr(const ast::Expr *e) {
   if (const auto *id = ast::dyn_cast<ast::Identifier>(e))
     return id->isAtomicHandle();
   if (const auto *ma = ast::dyn_cast<ast::MemberAccessExpr>(e))
     return ma->isAtomicHandle();
+  if (const auto *ti = ast::dyn_cast<ast::TupleIndexExpr>(e))
+    return ti->isAtomicHandle();
   return false;
 }
 
@@ -1878,6 +1917,15 @@ Val ModuleLowering::emitAtomicNew(ast::Type *inner, const Val &v,
                      name);
 }
 
+Val ModuleLowering::emitAtomicArrayNew(ast::FixedArrayType *ft,
+                                       const std::string &name) {
+  return callRuntime(
+      names::kPaykanAtomicArrayNew,
+      {Val::i64(ft->getLength()),
+       Val::i64(atomicCellKind(builtinKind(ft->getElementType())))},
+      name);
+}
+
 Val ModuleLowering::emitNewAtomicCell(ast::Type *inner, ast::Expr *e,
                                       const std::string &name) {
   auto *ft = ast::dyn_cast<ast::FixedArrayType>(inner);
@@ -1891,10 +1939,7 @@ Val ModuleLowering::emitNewAtomicCell(ast::Type *inner, ast::Expr *e,
   Val from = emitMemAddress(e);
   if (!from)
     return from;
-  Val cell = callRuntime(
-      names::kPaykanAtomicArrayNew,
-      {Val::i64(ft->getLength()), Val::i64(atomicCellKind(builtinKind(elem)))},
-      name);
+  Val cell = emitAtomicArrayNew(ft, name);
   const Type slot = toPIRType(elem);
   const int64_t stride = memLayout(elem).Size;
   for (int64_t i = 0; i < ft->getLength(); ++i)

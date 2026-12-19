@@ -839,6 +839,10 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// `atomic` place: the result's type, or nullptr after an error.
   ast::Type *checkAtomicMethodCall(ast::MethodCallExpr *node,
                                    ast::AtomicType *at);
+  /// The cell a slot of type @p want holds: the type itself, or the value
+  /// of an optional of one (`T?` of a generic's `atomic int`), which takes
+  /// the cell as the bare type does.  nullptr for anything else.
+  static ast::AtomicType *cellSlot(ast::Type *want);
   /// A variable, or a field reached through variables and fields only.
   static bool isPlaceChain(const ast::Expr *e);
   /// Whether the place chain @p e starts at a `move` (`move x`, `(move
@@ -892,6 +896,12 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// (checkAtomicReadable).
   bool checkArrayCellArg(const ast::Expr *arg, ast::AtomicArrayType *cell,
                          ast::Type *param);
+  /// Read the cell @p at that the argument @p arg handed over as a cell for
+  /// a generic call's inference (`move c`), for a parameter of the instance
+  /// that wants a value: the number it holds, which the place is typed as,
+  /// its handle let go of.  Null, with an error, for a cell of an array,
+  /// which no read takes whole (checkAtomicReadable).
+  ast::Type *readCellArg(ast::Expr *arg, ast::AtomicType *at);
   bool checkAtomicElementAssign(ast::SubscriptAssignStmt *node,
                                 ast::FixedArrayType *ft);
   /// Whether `::memory` declares the class or struct named @p name: the
@@ -1928,6 +1938,13 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
         ast::Expr *node, const std::string &tmplName,
         const std::string &variant, const std::vector<ast::Type *> &typeArgAnns,
         ast::Type *expected, std::optional<std::vector<ast::Type *>> *argTypes);
+    /// The type of @p node, a read of a cell field of type @p at (a class's
+    /// or a struct's): @p at itself where the cell is wanted -- which the
+    /// node is marked for -- and otherwise the number in it, read
+    /// atomically.  @p arrayCellHandle: the caller wants the cell of an
+    /// array (WantArrayCellHandle, taken before the receiver was typed).
+    ast::Type *cellField(ast::MemberAccessExpr *node, ast::AtomicType *at,
+                         bool arrayCellHandle);
 #define EXPR_VISIT(Kind, Name, Cast) ast::Type *visit##Name(ast::Cast *node);
     PAYKAN_EXPR_NODES(EXPR_VISIT)
 #undef EXPR_VISIT

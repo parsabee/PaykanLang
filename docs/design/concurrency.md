@@ -286,7 +286,7 @@ let b = a;        // error: cannot copy 'a' (a unique 'Node'): write 'move a' to
 let c = move a;   // a is unusable from here
 struct Person { name: Str; age: int; }
 let p = Person("Ann", 30);
-let q = p;        // error: cannot copy 'p': 'Person' holds unique field 'name' ('Str')
+let q = p;        // error: cannot copy 'p': 'Person' holds move-only field 'name' ('Str')
 let k: atomic int = 0;
 let j = k;        // another handle to the same cell
 ```
@@ -1523,8 +1523,8 @@ counter's cell instead of storing into it; `b = a` of a struct holding an
 is a `move`, a `view` argument or the receiver of the cell's own operations;
 a value flowing into an `atomic` slot still makes a new cell.  A `V` that is
 `atomic int` is move-only in a template too, so `HashMap<Str, atomic int>`
-stores and borrows its counters (`put`, `at`) and has no `get` or `values`,
-whose `V is Cloneable` a cell does not meet.)
+stores and borrows its counters (`put`, `at`); a cell **is** Cloneable, so
+`get` and `values` hand out new cells holding what the map's hold now.)
 `atomic` on a reference is an error: a reference shared across threads is
 `atomic shared` (decision 37).  (The mutable model, owner 2026-11-03: and
 `atomic mutable T` is `an 'atomic' cell takes no 'mutable': it changes by its
@@ -2505,7 +2505,7 @@ checks of the language chapters, docs/language/, with tests of their own.
 |---|---|
 | copy of a unique place | `cannot copy 'a' (a unique 'Node'); write 'move a' to transfer it, or declare it 'shared Node'` |
 | copy of a task handle | `cannot copy 't' (a 'Task<int>'); write 'move t' to transfer it` |
-| copy of a value that holds a unique part (a struct, a tuple, an array) | `cannot copy 'p': 'Person' holds unique field 'name' ('Str'); write 'move p' to transfer it, or 'p.clone()' to copy it`; `cannot copy 't': '(int, Node)' holds unique element '.1' ('Node'); write 'move t' to transfer it`; `cannot copy 't': 'Node[2]' holds unique elements ('Node'); write 'move t' to transfer it` |
+| copy of a value that holds a unique part (a struct, a tuple, an array) | `cannot copy 'p': 'Person' holds move-only field 'name' ('Str'); write 'move p' to transfer it, or 'p.clone()' to copy it`; `cannot copy 't': '(int, Node)' holds move-only element '.1' ('Node'); write 'move t' to transfer it`; `cannot copy 't': 'Node[2]' holds move-only elements ('Node'); write 'move t' to transfer it` |
 | copy of a borrow (a `view` parameter, a `view` local, an `inout` parameter, an `inout` local) | `'n' is a 'view' parameter; it cannot be stored, only read or passed to a 'view' parameter`; `'v' is a 'view' local; it cannot be stored, only read or passed to a 'view' parameter`; `cannot copy 'n' (a unique 'Node'); it is an 'inout' borrow, and what it names stays with its owner`; `cannot copy 'x' (a unique 'Node'); it is an 'inout' borrow, and what it names stays with its owner` |
 | `raise` of a borrow (a `view` parameter, a borrowing `match` binding) | `'v' is a 'view' parameter; it cannot be raised`; `'e' is a 'match' binding, a borrow of 'r' ('match move r' binds what it owns); it cannot be raised` |
 | `try` of a borrow (a `view` parameter, a `view fn`'s `self`, a borrowing `match` binding) | `'r' is a 'view' parameter; 'try' cannot take its value`; `'self' is read-only in 'view fn peek'; 'try' cannot take its value`; `'r' is a 'match' binding, a borrow of 'o' ('match move o' binds what it owns); 'try' cannot take its value` |
@@ -2533,7 +2533,7 @@ checks of the language chapters, docs/language/, with tests of their own.
 | qualifier on a function value | `a function value takes no qualifier ('shared () -> int'): it is Copyable, and its copies share its closure` |
 | two qualifiers, or `mutable` first (the parser) | `a type takes one qualifier: 'mutex atomic' is two`; `a type takes one qualifier: 'shared mutable shared' is two`; `'mutable shared' is spelled 'shared mutable': the form first, then the writes` |
 | `mutable` on an `atomic` object or a cell (the parser) | `a type takes one qualifier: 'atomic mutable' is two`; `'mutex mutable' is spelled 'mutex': a mutex is mutable already`; `'mutable mutex' is spelled 'mutex': a mutex is mutable already` |
-| what a cell holds | `'mutex' holds an object for now, not 'int': wrap the value in a class`; `field 'c' in struct 'P' has type 'atomic int': a struct cannot hold an 'atomic' field yet (hold the cell in a class)` |
+| what a cell holds | `'mutex' holds an object for now, not 'int': wrap the value in a class` |
 | qualifier on a borrow | `parameter 'n' is 'inout shared': a borrow carries no qualifier; a 'view' takes every form of the object (read-only through it) and an 'inout' a unique or a 'shared mutable' one; write it without 'shared'`; `parameter 'n' is 'view atomic': a borrow carries no qualifier; a 'view' takes every form of the object (read-only through it) and an 'inout' a unique or a 'shared mutable' one; write it without 'atomic'` |
 | qualifier on a type argument that has a form already | `'mutex' cannot qualify the type argument 'shared Job': a type takes one qualifier, and 'mutex' and 'shared' are two`; `'mutex' cannot qualify a type argument yet: a cell's contents are reached in a 'lock' block, which a template's code does not write` |
 | conversion between forms | `cannot store a 'shared Node' in variable 'u', a unique reference: a 'shared' reference is stored only as 'shared'`; `cannot store a 'shared Node' in variable 'u', an 'atomic' reference: a 'shared' reference is stored only as 'shared'`; `cannot store a 'shared Node' in variable 'u', a 'shared mutable' reference: a 'shared' reference is stored only as 'shared'`; `cannot store a 'shared mutable Node' in variable 'u', a 'shared' reference: a 'shared mutable' reference is stored only as 'shared mutable'`; `cannot store an 'atomic Node' in variable 'u', a unique reference: an 'atomic' reference is stored only as 'atomic'` |
@@ -2549,7 +2549,7 @@ checks of the language chapters, docs/language/, with tests of their own.
 | a cell written by a `view fn` of its own object | `'self.served' is a cell of a 'view fn''s object, and a 'view fn' writes nothing of it: declare an 'atomic fn' to write its object's 'atomic' fields` |
 | call of a `shared fn` through another form | `'add' is a 'shared fn', which takes its receiver as a 'shared mutable Node'; 'root' is a 'Node': declare it 'shared mutable Node'`; `'add' is a 'shared fn', which takes its receiver as a 'shared mutable Node'; 'self' is borrowed in 'reset': make it a 'shared fn' too`; `'peek' is a 'shared view fn', which takes its receiver as a 'shared Config'; 'cfg' is an 'atomic Config': declare it 'shared Config'` |
 | override of a `shared fn`, or by one | `override of 'add' must be a 'shared fn', like the method it overrides (a call of either takes its receiver as the overridden method says)`; `override of 'add' cannot be a 'shared fn': the method it overrides is not (a call of either takes its receiver as the overridden method says)` |
-| storing `self` (in a method, in a `view fn`, in a struct's method) | `cannot copy 'self' (a unique 'Node'); a method borrows its receiver (a 'shared fn' hands on a shared one)`; `'self' is read-only in 'view fn me'; it cannot be stored, only read or passed to a 'view' parameter`; `cannot copy 'self': 'P' holds unique field 'name' ('Str'); a method borrows its receiver: write 'self.clone()' to copy it` |
+| storing `self` (in a method, in a `view fn`, in a struct's method) | `cannot copy 'self' (a unique 'Node'); a method borrows its receiver (a 'shared fn' hands on a shared one)`; `'self' is read-only in 'view fn me'; it cannot be stored, only read or passed to a 'view' parameter`; `cannot copy 'self': 'P' holds move-only field 'name' ('Str'); a method borrows its receiver: write 'self.clone()' to copy it` |
 | capturing `self` | `cannot capture 'self': a method borrows its receiver, and a function captures by copy; a 'shared fn' may capture it, or a 'weak' local of it ('me: weak mutable = self;')` |
 
 **`match` bindings**
@@ -2566,7 +2566,7 @@ checks of the language chapters, docs/language/, with tests of their own.
 |---|---|
 | an `atomic` read and written separately | `'hits' is 'atomic': 'hits = ...' reads and writes it separately; write 'hits += e', or use 'exchange' or 'compareExchange'`; `'hits' is 'atomic': this operator reads and writes it separately; its atomic operations are '+=', '-=', 'exchange' and 'compareExchange'` |
 | a cell added to where it holds no number | `'done' is an 'atomic bool': 'bool' has no arithmetic, so neither '+=' nor '-='; its atomic operations are '=', 'exchange' and 'compareExchange'` |
-| a cell copied | `cannot copy 'n' (an 'atomic int'); write 'move n' to transfer it, or 'let v: int = n' to take its value` |
+| a cell copied | `cannot copy 'n' (an 'atomic int'); write 'move n' to transfer it, 'n.clone()' to copy it or 'let v: int = n' to take its value` |
 | an `atomic` array used whole | `'seen' is an 'atomic bool[64]': it is read by element` |
 | lending an `atomic` | `'seen[3]' is an element of an 'atomic bool[64]': it is no cell of its own and cannot be passed to 'inout' parameter 'b'`; `'hits' is 'atomic': it has no address and cannot be passed to 'inout' parameter 'n'`; `'hits' is 'atomic': it has no address and cannot be named by 'inout' local 'x'`; `'seen[3]' is an element of an 'atomic bool[64]': it is no cell of its own; declare 'h' with its type to read it` |
 | `mutex` contents outside a `lock` block | `'st.counts' is a 'mutex Counts': reach its contents in 'lock st.counts as c: view { }' (or 'inout')` |

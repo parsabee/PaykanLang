@@ -4,7 +4,7 @@ class Box {
   n: atomic int;
 }
 struct P {
-  c: atomic int;                          // error: a struct cannot hold a cell
+  c: atomic int;                          // fine: a struct holds a cell, and moves with it
 }
 
 fn main() -> int {

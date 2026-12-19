@@ -269,6 +269,21 @@ Val ModuleLowering::lowerStructFieldRead(ast::MemberAccessExpr *node,
       emitTupleElementAddress(node->getReceiver(), static_cast<size_t>(idx));
   if (!addr)
     return Val();
+  // A cell field: the slot holds the cell, so the read is the cell itself
+  // where one is wanted, and otherwise an atomic load of what it holds.
+  if (auto *at = ast::dyn_cast<ast::AtomicType>(
+          st->getElementType(static_cast<size_t>(idx)))) {
+    Val cell = B.ptrLoad(addr, Type::Box, node->getFieldName() + ".cell");
+    // The cell itself leaves with a reference of its own where the read is a
+    // temporary's (exprProducesFreshBox); its value needs none.
+    Val out = node->isAtomicHandle() ? cell
+                                     : emitAtomicLoad(at->getInnerType(), cell,
+                                                      node->getFieldName());
+    if (node->isAtomicHandle() && exprProducesFreshBox(node))
+      emitRetain(cell, /*lend=*/false, at);
+    releaseMemTemps(mark);
+    return out;
+  }
   return ownElementRead(
       node, emitElementLoad(addr, node->getResolvedType(), isStableRead(node)),
       mark);
@@ -284,6 +299,12 @@ Val ModuleLowering::lowerStructFieldAssign(ast::MemberAssignStmt *node,
       emitTupleElementAddress(node->getReceiver(), static_cast<size_t>(idx));
   if (!addr)
     return Val();
+  if (auto *at = ast::dyn_cast<ast::AtomicType>(fieldTy)) {
+    if (!emitAtomicSlotAssign(node, at, addr))
+      return Val();
+    releaseMemTemps(mark);
+    return Val();
+  }
   if (ast::isMemType(fieldTy)) {
     emitMemAssign(addr, fieldTy, node->getValue(),
                   placeMayBeReached(node->getReceiver()));

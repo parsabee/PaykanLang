@@ -794,11 +794,7 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
                     typeName(rt) + "')");
       return false;
     }
-    if (ast::isa<ast::AtomicType>(held)) {
-      error(at, "a result's value cannot be an 'atomic' cell yet ('" +
-                    typeName(rt) + "'): hold the cell in a class");
-      return false;
-    }
+    // (A cell is allowed: it is move-only, so the result holding it is too.)
     // Two related members are wrong whatever the arguments are.
     return checkUnrelatedMembers(members, setText, success, at, named);
   }

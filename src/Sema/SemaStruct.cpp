@@ -285,16 +285,8 @@ bool Sema::populateStructType(ast::StructDecl *sd, ast::StructType *st) {
       continue;
     }
     const ast::Qualifier fieldQual = takeQualifier(); // the prototype
-    // A struct is a value, copied whole: a cell inside it would be shared
-    // by every copy (cells are kept in classes for now).
-    if (ast::isa<ast::AtomicType>(fty)) {
-      error(field->getLocation(),
-            context.str() + " has type '" + typeName(fty) +
-                "': a struct cannot hold an 'atomic' field yet (hold the "
-                "cell in a class)");
-      ok = false;
-      continue;
-    }
+    // (A cell field is allowed: the cell is move-only, so the struct holding
+    // it is too, and no copy of the struct shares it.)
     if (holdsFixedArray(fty)) {
       error(field->getLocation(),
             context.str() + " has type '" + typeName(fty) +

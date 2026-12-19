@@ -747,6 +747,84 @@ TEST(Concurrency, ACellMovesAndItsNumberIsTakenByType) {
   EXPECT_EQ(r.ExitCode, 0);
 }
 
+// A struct, a variant, a tuple and an optional each hold a cell: the cell is
+// the place's own, bumped where it stands, and the clone of the value holding
+// it gets a new cell with what the old one holds now, so the two part ways.
+// The struct moves with its cells; an absent optional cell clones to None.
+// (The struct's `name` is a `Str`, so the heap is checked.)
+TEST(Concurrency, ValuesHoldCellsAndCloneToNewOnes) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+    struct Stats { served: atomic int; name: Str; }
+    enum Work { Idle, Running(left: atomic int) }
+    fn bump(c: view atomic int, by: int) { c += by; }
+    fn slot(s: view atomic int?) -> int {
+      match s { v: view atomic int { return v; } None { return -1; } }
+    }
+    fn main() -> int {
+      s = Stats(2, "a");
+      let c = s.clone();
+      bump(s.served, 3);
+      t: (atomic int, int) = (7, 3);
+      bump(t.0, 1);
+      let u = t.clone();
+      bump(t.0, 10);
+      w: Work = Work::Running(1);
+      match w { r: view Running { bump(r.left, 4); } Idle { } }
+      k: atomic int? = 6;
+      let j = k.clone();
+      match k { v: view atomic int { bump(v, 1); } None { } }
+      e: atomic int? = None;
+      let f = e.clone();
+      let moved = move s;
+      io::println(Str(moved.served) + " " + Str(c.served) + " " + moved.name);
+      io::println(Str(t.0) + " " + Str(u.0) + " " + Str(t.1));
+      match w { r: view Running { io::println(Str(r.left)); } Idle { } }
+      io::println(Str(slot(k)) + " " + Str(slot(j)) + " " + Str(slot(f)));
+      return 0;
+    }
+  )");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "5 2 a\n18 8 3\n5\n7 6 -1\n");
+  EXPECT_EQ(r.ExitCode, 0);
+  g.expectNoLeaks("ValuesHoldCellsAndCloneToNewOnes");
+}
+
+// A container holds cells: its slots are the cells themselves, moved in and
+// borrowed where they stand, and `get`, which clones, hands out a new cell
+// of its own.  (The buffer's `_set<T>` takes the cell the `move` hands over,
+// as the buffer's own type says its slots hold: base inferred the number
+// there and stored one where a reference was, crashing on destroy.)
+TEST(Concurrency, ContainersHoldCells) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::collections as cl;
+    import ::memory as mem;
+    import ::io;
+    fn bump(c: view atomic int, by: int) { c += by; }
+    fn main() -> int {
+      b: mem::Buffer<atomic int> = mem::Buffer<atomic int>();
+      match b.grow(2) { _ { } }
+      match b.set(0, 7) { _ { } }
+      bump(b.at(0), 1);
+      xs: cl::List<atomic int> = cl::List<atomic int>();
+      xs.push(1);
+      xs.push(2);
+      bump(xs.at(1), 3);
+      m: cl::HashMap<Str, atomic int> = cl::HashMap<Str, atomic int>();
+      m.put("a", 10);
+      let got = m.get("a");
+      bump(got, 5);
+      io::println(Str(b.at(0)) + " " + Str(xs.at(0)) + " " + Str(xs.at(1)));
+      io::println(Str(m.at("a")) + " " + Str(got) + " " + Str(m.len()));
+      return 0;
+    }
+  )");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "8 1 5\n10 15 1\n");
+  EXPECT_EQ(r.ExitCode, 0);
+  g.expectNoLeaks("ContainersHoldCells");
+}
+
 // A `view` borrows a cell where it stands, so a function writes and reads
 // the caller's own; a value returned into an `atomic` result is a new cell.
 // The handle that copies is the frozen object's, not a cell's: an `atomic`

@@ -254,7 +254,7 @@ void Sema::declareParamKinds(const ast::FuncDecl *fn) {
   CurrentResult = {fn->getResultMode(), fn, CurrentScope};
   for (const ast::Param &p : fn->getParams())
     if (p.Mode == ast::ParamMode::Inout &&
-        ast::isa<ast::AtomicType>(p.ParamType))
+        ast::isa<ast::AtomicType>(ast::stripOptional(p.ParamType)))
       error(fn->getLocation(),
             "parameter '" + p.getName() +
                 "' is 'inout': an 'atomic' cell is never lent by address; "

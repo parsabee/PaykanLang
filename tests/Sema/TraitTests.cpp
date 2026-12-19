@@ -608,7 +608,7 @@ TEST(Traits, ARequirementsPartABlockBreaksIsNotedForTheBlock) {
 import ::error as err;
 class Other<W is Copyable> { w: W; }
 class Node { n: int; }
-trait R<A> { view fn r() -> A ! err::Status; }
+trait R<A> { view fn r() -> Other<A> ! err::Status; }
 trait Conv<Q> { view fn cv(o: view Other<Q>) -> int; view fn dv() -> cl::HashSet<Q>; }
 class C { n: int; }
 class D { n: int; }
@@ -618,19 +618,17 @@ impl Conv<Node> for C;
 fn main() -> int { return 0; }
 )");
   EXPECT_FALSE(r.Ok);
-  // (And the two methods `C` does not write, the waiting checks' blocks'.)
-  EXPECT_EQ(r.ErrorCount, 6u) << r.Diagnostics;
-  const std::string cell = "error: a result's value cannot be an 'atomic' "
-                           "cell yet ('atomic ";
-  EXPECT_EQ(countOf(r.Diagnostics, ":9:1: " + cell +
-                                       "int ! Status'): hold the cell in a "
-                                       "class\n"),
-            1u)
+  // (And the four methods the two classes do not write, the waiting checks'
+  // blocks'.)
+  EXPECT_EQ(r.ErrorCount, 8u) << r.Diagnostics;
+  const std::string cell = "error: 'atomic ";
+  const std::string moveOnly =
+      "' does not implement trait 'Copyable', which 'Other' requires of 'W': "
+      "an 'atomic' cell is move-only: it is the storage it names, so a copy "
+      "would be a second cell\n";
+  EXPECT_EQ(countOf(r.Diagnostics, ":9:1: " + cell + "int" + moveOnly), 1u)
       << r.Diagnostics;
-  EXPECT_EQ(countOf(r.Diagnostics, ":10:1: " + cell +
-                                       "bool ! Status'): hold the cell in a "
-                                       "class\n"),
-            1u)
+  EXPECT_EQ(countOf(r.Diagnostics, ":10:1: " + cell + "bool" + moveOnly), 1u)
       << r.Diagnostics;
   for (const char *note :
        {":5:29: note: in the result of method 'r' of trait 'R<atomic int>'\n",
@@ -900,9 +898,6 @@ TEST(Traits, ARequirementWrongForEveryImplementationIsTheTraits) {
       {"view fn cv() -> Q[3] ! err::Status",
        "a result's value cannot be a fixed-size array ('Q[3] ! "
        "err::Status')"},
-      {"view fn cv() -> atomic int ! err::Status",
-       "a result's value cannot be an 'atomic' cell yet ('atomic int ! "
-       "Status'): hold the cell in a class"},
       {"view fn cv() -> Q[3] ! Base | err::Status",
        "a result's value cannot be a fixed-size array ('Q[3] ! Base | "
        "err::Status')"},

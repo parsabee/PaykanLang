@@ -1220,7 +1220,7 @@ fn main() -> int {
   expectErrors(
       r, {(":8:3: " + std::string(kUnique)).c_str(),
           (":9:12: " + std::string(kUnique)).c_str(),
-          ":11:3: error: cannot copy 'h': 'Holder' holds unique field 'n' "
+          ":11:3: error: cannot copy 'h': 'Holder' holds move-only field 'n' "
           "('Node'); write 'move h' to transfer it",
           ":12:3: error: cannot copy 'h.n' (a unique 'Node'); write 'move "
           "h.n' to take it (which ends 'h'), or declare the field 'shared "

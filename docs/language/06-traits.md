@@ -130,7 +130,8 @@ You use a built-in trait every time you print: `io::println` is declared
   an `atomic` cell and a task are not. `T is Copyable`
   bounds a template (see [Copyable](#copyable)).
 - The built-in trait `Cloneable` (`view fn clone() -> Self`) is the explicit copy of a
-  value. Every Copyable type implements it, and so do `Str`, a struct, a tuple, a
+  value. Every Copyable type implements it, and so do `Str`, an `atomic` cell (a new cell
+  holding what it holds now), a struct, a tuple, a
   fixed-size array and an optional of Cloneable parts, and a class that lists it
   (`class Note is Cloneable`) or has an `impl Cloneable for` block, which may leave the
   method to the compiler (see [Cloneable](#cloneable)).
@@ -677,6 +678,9 @@ one owner, which a variable takes as it takes a temporary (`m = n.clone();`).
   cloned by its class, into a new unique object
   ([Qualifiers in a type](19-concurrency.md#qualifiers-in-a-type)).
 - `Str` is Cloneable: `s.clone()` is a new string with the same text.
+- An `atomic` cell is Cloneable though it is not Copyable: `n.clone()` is a new cell holding
+  what this one holds now -- the one thing a copy of a counter can honestly mean -- so a
+  struct, a tuple or an optional holding a cell is Cloneable too, and clones it.
 - A struct, a tuple, a fixed-size array and an optional are Cloneable when every part is,
   and the clone clones each part (a struct's `shared` or `weak` field is the same object
   in the clone). One that holds a part that is not is `'Pair' is not Cloneable: its field

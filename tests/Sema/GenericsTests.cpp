@@ -2261,10 +2261,7 @@ impl Conv<int ! err::Status> for N { view fn cv() -> int { return 4; } } impl Co
         // What no result holds yet, whatever the parameter is.
         Case{"Conv<A[3] ! err::Status>",
              "6:19: error: a result's value cannot be a fixed-size array "
-             "('A[3] ! err::Status')"},
-        Case{"Conv<atomic int ! err::Status>",
-             "6:19: error: a result's value cannot be an 'atomic' cell yet "
-             "('atomic int ! Status'): hold the cell in a class"}}) {
+             "('A[3] ! err::Status')"}}) {
     const std::string program =
         decls + "fn f<A, B is " + c.Bound +
         ">(a: A, b: B) -> int { return 0; }\nfn main() -> int { return 0; }\n";

@@ -535,7 +535,7 @@ fn main() -> int {
 ```
 
 A struct, a tuple, a fixed-size array, an optional or an enum that holds one is move-only
-with it (`cannot copy 'p': 'Pair' holds unique field 'g' ('Guard')`), and each but the enum
+with it (`cannot copy 'p': 'Pair' holds move-only field 'g' ('Guard')`), and each but the enum
 is Cloneable when it is: its `clone` calls the struct's.
 
 **Where it runs.** A value is destroyed where its storage ends:

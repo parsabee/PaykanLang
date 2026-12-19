@@ -328,14 +328,8 @@ ast::Type *Sema::resolveFallibleAnnotation(ast::FallibleType *ft,
                     typeName(ft) + "')");
       return nullptr;
     }
-    // A cell in it would be shared by every copy of the result, as in a
-    // struct's field (cells are kept in classes for now).
-    if (ast::isa<ast::AtomicType>(success)) {
-      error(at, "a result's value cannot be an 'atomic' cell yet ('" +
-                    typeName(Ctx.getFallibleType(success, members)) +
-                    "'): hold the cell in a class");
-      return nullptr;
-    }
+    // (A cell is allowed: it is move-only, so the result holding it is too,
+    // and no copy of the result shares it.)
   }
   if (!checkUnrelatedMembers(members, setText, success, at))
     return nullptr;

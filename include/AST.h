@@ -337,6 +337,12 @@ class Expr : public ASTNode {
   // (ModuleLowering::declareParam), as a function value's type and an
   // overridden method's signature do not say `mutable`.
   bool Unshared = false;
+  // Set by Sema on an expression whose value is an `atomic` cell that its use
+  // reads as the number the cell holds: a cell a place names loads where it
+  // is typed (Identifier, MemberAccessExpr, TupleIndexExpr), but one that is
+  // no place -- a call's `view atomic int` result -- is the cell until a use
+  // reads it.  The lowering emits the atomic load (emitExpr).
+  bool LoadsCell = false;
 
 public:
   Expr(NodeKind K, SourceLocation loc) : ASTNode(K, loc) {}
@@ -345,6 +351,8 @@ public:
   bool leavesTemporary() const { return LeavesTemporary; }
   void setUnshared(bool v = true) { Unshared = v; }
   bool isUnshared() const { return Unshared; }
+  void setLoadsCell(bool v = true) { LoadsCell = v; }
+  bool loadsCell() const { return LoadsCell; }
 
   void setMovedFrom(const std::string *place, bool fromParam,
                     const Expr *into = nullptr) {
@@ -3213,6 +3221,9 @@ public:
 class TupleIndexExpr : public Expr {
   Expr *Tuple;
   size_t Index;
+  // Set by Sema when a cell element is read as the cell (passed to an
+  // `atomic` parameter, the receiver of `exchange`), not as its value.
+  bool AtomicHandle = false;
 
 public:
   TupleIndexExpr(SourceLocation loc, Expr *tuple, size_t index)
@@ -3220,6 +3231,8 @@ public:
 
   Expr *getTuple() const { return Tuple; }
   size_t getIndex() const { return Index; }
+  bool isAtomicHandle() const { return AtomicHandle; }
+  void setAtomicHandle(bool handle) { AtomicHandle = handle; }
 
   static bool classof(const ASTNode *N) {
     return N->getKind() == NK_TupleIndexExpr;

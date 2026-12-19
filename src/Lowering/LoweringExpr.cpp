@@ -50,6 +50,21 @@ Val ModuleLowering::ExprEmitter::visit(ast::Expr *node) {
   Val v = ast::ExprVisitor<ExprEmitter, Val>::visit(node);
   assert(!ChainValues.count(visitedFirst(node)) &&
          "a chain link's visitor emits the link it visits first");
+  // A cell whose use reads the number it holds (Expr::loadsCell): the value
+  // is the cell, and the use wants its contents.  A place loads where it is
+  // emitted; this is a cell that is no place, a `view atomic int` result.
+  if (v && node->loadsCell()) {
+    // A call hands over a reference of its own; the number is the value from
+    // here on, so that reference is let go of.  (The node's type is the
+    // number by now, which is why exprProducesFreshBox cannot say.)
+    const bool fresh = ast::isa<ast::MethodCallExpr>(node) ||
+                       ast::isa<ast::CallExpr>(node) ||
+                       ast::isa<ast::CallValueExpr>(node);
+    Val cell = v;
+    v = L.emitAtomicLoad(node->getResolvedType(), cell, "cell");
+    if (fresh)
+      L.emitRelease(cell);
+  }
   // A `Str` stored where it may be changed in place, or held by several
   // names, is not a literal's static object (#363, Expr::isUnshared): the
   // reference it carries is exchanged for one to a string of its own.
@@ -1406,6 +1421,16 @@ Val ModuleLowering::ExprEmitter::visitMethodCallExpr(
 Val ModuleLowering::ExprEmitter::emitAtomicMethodCall(ast::MethodCallExpr *node,
                                                       ast::AtomicType *at) {
   ast::Type *inner = at->getInnerType();
+  // `x.clone()`: a new cell holding what this one holds now.
+  if (node->getMethodName() == kMethodClone) {
+    Val cell = visit(node->getReceiver());
+    if (!cell)
+      return Val();
+    Val fresh = L.emitCloneCell(at, cell, "clone");
+    if (L.exprProducesFreshBox(node->getReceiver()))
+      L.emitRelease(cell);
+    return fresh;
+  }
   // An array's length is its type's; its receiver still runs.
   if (auto *ft = ast::dyn_cast<ast::FixedArrayType>(inner)) {
     Val cell = visit(node->getReceiver());
@@ -2380,6 +2405,22 @@ Val ModuleLowering::ExprEmitter::visitTupleIndexExpr(
   Val addr = L.emitTupleElementAddress(node->getTuple(), node->getIndex());
   if (!addr)
     return addr;
+  // A cell element: the element holds the cell, so the read is the cell
+  // itself where one is wanted, and otherwise an atomic load of what it
+  // holds (as a struct's cell field is read).
+  if (auto *tt =
+          ast::dyn_cast<ast::TupleType>(node->getTuple()->getResolvedType()))
+    if (auto *at = ast::dyn_cast<ast::AtomicType>(
+            tt->getElementType(node->getIndex()))) {
+      Val cell = L.B.ptrLoad(addr, Type::Box, "elem.cell");
+      Val out = node->isAtomicHandle()
+                    ? cell
+                    : L.emitAtomicLoad(at->getInnerType(), cell, "elem");
+      if (node->isAtomicHandle() && L.exprProducesFreshBox(node))
+        L.emitRetain(cell, /*lend=*/false, at);
+      L.releaseMemTemps(mark);
+      return out;
+    }
   // A temporary's element, or a held one, is a +1 box
   // (exprProducesFreshBox).
   return L.ownElementRead(
