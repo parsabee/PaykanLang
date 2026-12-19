@@ -93,7 +93,9 @@ Each parameter has the form:
 paramName: TypeName
 ```
 
-A free function may also leave the type out (see [Untyped Parameters](#untyped-parameters)).
+A free function may also leave the type out (see [Untyped Parameters](#untyped-parameters)),
+and a parameter that is never used may be named `_` (see
+[Unnamed parameters](#unnamed-parameters-_-int)).
 
 How an argument is passed depends on its type, and a [mode](#parameter-modes-view-and-inout)
 can change it. Without a mode, the parameter is the function's own: a value type is copied
@@ -136,6 +138,43 @@ Output:
 
 ```
 1 mine 7
+```
+
+### Unnamed parameters (`_: int`)
+
+A parameter named `_` takes its argument and names nothing: the body cannot reach it, so a
+signature may have several, and a method that implements a trait's requirement or a
+lambda that fits a function type need not invent a name for one it does not use. It takes
+a mode as any parameter does (`_: view Node`), and an owned argument is dropped when the
+function returns. It needs its type (`parameter '_' needs a type ('_: int'): it names no
+value to take the type of`), as an untyped parameter's type is named after it.
+
+```pkn
+import ::io;
+
+trait Sink {
+  fn take(v: int, note: Str) -> int;
+}
+
+class Count is Sink {
+  n: int;
+  fn take(_: int, _: Str) -> int { return self.n; }
+}
+
+fn second(_: int, b: int) -> int { return b; }
+
+fn main() -> int {
+  let c = Count(3);
+  let pick = fn(_: int, b: int) -> int { return b * 2; };
+  io::println(Str(c.take(1, "x")) + " " + Str(second(4, 5)) + " " + Str(pick(6, 7)));
+  return 0;
+}
+```
+
+Output:
+
+```
+3 5 14
 ```
 
 ### Builtin type parameters (`i: int`, `f: float`, `b: bool`)

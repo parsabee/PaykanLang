@@ -2102,6 +2102,38 @@ TEST(Interchange, TraitsRoundTrip) {
   EXPECT_EQ(write(*back), text);
 }
 
+// A parameter named `_` is written and read under that name, with its mode,
+// however many a signature has.
+TEST(Interchange, UnnamedParametersRoundTrip) {
+  parser::ParserDriver driver("recursive-descent");
+  auto path =
+      std::filesystem::temp_directory_path() /
+      ("paykan_interchange_unnamed_" + std::to_string(::getpid()) + ".pkn");
+  {
+    std::ofstream(path) << "fn f(_: int, _: view Str, b: int) -> int { return "
+                           "b; }\n"
+                           "fn main() -> int { g = fn(_: int) => 1; return 0; "
+                           "}\n";
+  }
+  ASSERT_EQ(driver.parseFile(path.string()), 0);
+  std::filesystem::remove(path);
+  std::string text = write(*driver.getRoot());
+  // `_` is no NAME: it is written `""`, as a `for` variable's is.
+  EXPECT_NE(text.find("(param @1:6-1:12 \"\"\n"), std::string::npos) << text;
+  EXPECT_EQ(text.find("\"_\""), std::string::npos) << text;
+  ast::ASTContext ctx;
+  std::string error;
+  ast::TranslationUnit *back = read(text, ctx, error);
+  ASSERT_NE(back, nullptr) << error << "\n" << text;
+  const auto &params = back->getFuncDecls()[0]->getParams();
+  ASSERT_EQ(params.size(), 3u);
+  EXPECT_EQ(params[0].getName(), "_");
+  EXPECT_EQ(params[1].getName(), "_");
+  EXPECT_EQ(params[1].Mode, ast::ParamMode::View);
+  EXPECT_EQ(dump(back), dump(driver.getRoot()));
+  EXPECT_EQ(write(*back), text);
+}
+
 // A `final class` ends with `(final)`, which takes no fields.
 TEST(Interchange, FinalClassesRoundTrip) {
   parser::ParserDriver driver("recursive-descent");

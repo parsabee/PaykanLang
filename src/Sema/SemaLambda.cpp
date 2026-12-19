@@ -306,7 +306,8 @@ ast::Type *Sema::checkLambda(ast::LambdaExpr *node) {
     if (!checkBinderName(p.getName(), p.Loc, /*binds=*/true,
                          "a parameter name"))
       return nullptr;
-    if (!seen.insert(p.getName()).second) {
+    // (`_` names nothing, so a lambda may have several.)
+    if (p.getName() != "_" && !seen.insert(p.getName()).second) {
       error(p.Loc, "duplicate parameter '" + p.getName() + "' in the lambda");
       return nullptr;
     }

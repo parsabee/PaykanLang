@@ -513,6 +513,39 @@ fn main() -> int { return f(1, 2) + g(1, "a") + h(1, 2); }
   EXPECT_EQ(r.ErrorCount, 4u) << r.Diagnostics;
 }
 
+// `_` names nothing, so several are no duplicate: in a function, a template
+// (whose `T` the other arguments still infer), a method that implements a
+// trait's requirement under other names, a static function, a lambda and an
+// `async fn`.  A name repeated beside them still is one.
+TEST(Func, UnnamedParametersAreNoDuplicates) {
+  auto r = semaCheck(R"(class Node { n: int; }
+trait Sink { fn take(v: int, note: Str) -> int; }
+class Count is Sink { n: int; fn take(_: int, _: Str) -> int { return self.n; } }
+struct P { x: int; }
+impl P { static fn make(_: Str, _: Str) -> P { return P(1); } }
+fn both(_: int, _: int, _: Node) -> int { return 0; }
+fn pick<T>(_: T, b: T) -> T { return b; }
+async fn work(_: int, n: int) -> int { return n; }
+fn main() -> int {
+  let c = Count(1);
+  let f = fn(_: int, _: int) -> int { return 2; };
+  let h = work(1, 2);
+  return c.take(1, "a") + both(1, 2, Node(3)) + pick(4, 5) + f(6, 7)
+      + P::make("a", "b").x + await h;
+})");
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+  auto bad = semaCheck(R"(fn f(_: int, x: int, x: int) -> int { return 1; }
+fn main() -> int { let g = fn(_: int, y: int, y: int) -> int { return 1; };
+  return f(1, 2, 3); }
+)");
+  EXPECT_FALSE(bad.Ok);
+  for (const char *e : {":1:22: error: duplicate parameter 'x' in function 'f'",
+                        ":2:47: error: duplicate parameter 'y' in the lambda"})
+    EXPECT_NE(bad.Diagnostics.find(e), std::string::npos) << e << "\n"
+                                                          << bad.Diagnostics;
+  EXPECT_EQ(bad.ErrorCount, 2u) << bad.Diagnostics;
+}
+
 // `void` is a function's result type only: nothing holds a value of it, and
 // a function that returns nothing returns no value.  Each is reported by
 // Sema, none reaches the lowering.

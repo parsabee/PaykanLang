@@ -90,8 +90,8 @@ function value `io::println`), the name of a `named-type` or a
 `typeof(x)` ([`../language/03-functions.md`](../language/03-functions.md#untyped-parameters)),
 and the field a `member-assign` assigns may be a tuple index (`"0"`, for
 `t.0 = e`, which Sema rejects).  A string that may be `""` (an alias, a
-binding, a superclass, a destructuring target or a `for` loop's variable)
-is otherwise a name too.
+binding, a superclass, a destructuring target, a `for` loop's variable or
+a parameter, where `""` is `_`) is otherwise a name too.
 
 ### Declarations
 
@@ -109,7 +109,7 @@ is otherwise a name too.
 | `(impl LOC TYPE (type-params NAME...)? ((for TRAIT) \| (not TRAIT))? (methods FN...))` | an `impl` block: `TYPE` is the type's name as written (`"A"`, `"geo::Point"`). The block of a generic type has its type parameters (`impl Box<T>` is `(impl "Box" (type-params "T") ...)`). `impl Showable for A` has `(for TRAIT)`, the trait as a type; `impl !Sendable for A;` has `(not TRAIT)` in its place, a type opted out of a trait its structure gives it (Sema takes it for `Sendable`, in the standard library). A block of a trait that adds no methods, `impl Tag for A;`, has `(methods)`; the parser takes no inherent block without methods |
 | `(trait LOC NAME (type-params NAME...) (methods FN...))` | a trait. Its methods are signatures: each `fn` has `_` in place of its body, and none is generic. A trait without methods, `trait Tag;`, has `(methods)` |
 | `(fn LOC NAME (type-params NAME...) (params PARAM...) TYPE? QUAL? (native STRING))` | a `native fn` (#198), a top-level function only: the C symbol in place of the body; a generic one has type parameters |
-| `(param LOC NAME TYPE QUAL?)` | one parameter; `QUAL` is its mode, `(qual view)` or `(qual inout)`, absent for an ordinary (by-value) parameter: `n: inout int` is `(param "n" (named-type "int") (qual inout))`. Its `LOC` is where `n: inout int` is written, which an error about the parameter shows and `--emit-ast` writes (new in 0.3.0); without one, the parameter is at its `fn`'s or `lambda`'s |
+| `(param LOC NAME TYPE QUAL?)` | one parameter; `NAME` is `""` for `_`, a parameter that names nothing (`_: int` is `(param "" (named-type "int"))`, new in 0.4.0); `QUAL` is its mode, `(qual view)` or `(qual inout)`, absent for an ordinary (by-value) parameter: `n: inout int` is `(param "n" (named-type "int") (qual inout))`. Its `LOC` is where `n: inout int` is written, which an error about the parameter shows and `--emit-ast` writes (new in 0.3.0); without one, the parameter is at its `fn`'s or `lambda`'s |
 | `(var LOC NAME TYPE? EXPR? MODE? LET? WEAK?)` | a variable or field declaration: `x: int = 1` is `(var "x" (named-type "int") (int 1))`. `MODE` is `(qual view)` or `(qual inout)` for a local borrow, which has an initialiser (but a `lock` block's binding, below) and is never a field or `let`: `v: view = k;` is `(var "v" _ (ident "k") (qual view))`. `LET` is `(let)` for a `let` local, which has an initialiser and is never a field: `let n = 1;` is `(var "n" _ (int 1) (let))`. `WEAK` is `(weak)` for a `weak` local or class field ([`../language/16-memory.md`](../language/16-memory.md)), which has a type or an initialiser and is never a borrow or `let`. Its type is the `shared` form (`weak mutable`: `shared mutable`), as the recursive-descent frontend builds it: `w: weak Node? = n;` is `(var "w" (qualified-type "shared" (optional-type (named-type "Node"))) (ident "n") (weak))` |
 
 ### Types

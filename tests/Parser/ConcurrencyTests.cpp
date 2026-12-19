@@ -600,9 +600,9 @@ TEST(Qualifiers, OneQualifierBeforeTheType) {
     expectRejected(inMain(c[0]), c[1]);
   const char *const topLevel[][2] = {
       {"fn f(shared x: Node) { }",
-       "unexpected 'shared'; expected a parameter name"},
+       "unexpected 'shared'; expected a parameter name or '_'"},
       {"fn f(mutable x: Node) { }",
-       "unexpected 'mutable'; expected a parameter name"},
+       "unexpected 'mutable'; expected a parameter name or '_'"},
       {"class C { shared n: Node; }",
        "unexpected 'shared'; expected a field ('name: Type;') or a method "
        "('fn') in the class body"},
@@ -792,7 +792,7 @@ TEST(ConcurrencyKeywords, AreNotIdentifiers) {
       {"fn mutable() { }\nfn main() -> int { return 0; }",
        "unexpected 'mutable'; expected a function name after 'fn'"},
       {"fn f(await: int) { }\nfn main() -> int { return 0; }",
-       "unexpected 'await'; expected a parameter name"},
+       "unexpected 'await'; expected a parameter name or '_'"},
       {"class C { atomic: int; }\nfn main() -> int { return 0; }",
        "unexpected 'atomic'; expected a field ('name: Type;') or a method "
        "('fn') in the class body"},

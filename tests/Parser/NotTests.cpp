@@ -152,8 +152,8 @@ TEST(Not, IsAKeyword) {
            Case{"fn not() {}",
                 "1:4: error: unexpected 'not'; expected a function name "
                 "after 'fn'"},
-           Case{"fn f(not: int) {}",
-                "1:6: error: unexpected 'not'; expected a parameter name"},
+           Case{"fn f(not: int) {}", "1:6: error: unexpected 'not'; expected a "
+                                     "parameter name or '_'"},
            Case{"struct S { not: int; }",
                 "1:12: error: unexpected 'not'; expected a field ('name: "
                 "Type;') in the struct body"},

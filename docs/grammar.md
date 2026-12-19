@@ -242,7 +242,7 @@ funcDecl    ::= "async"? "shared"? "view"? "fn" IDENT typeParams? "(" paramList?
 nativeFuncDecl ::= "native" "fn" IDENT typeParams? "(" paramList? ")"
                    ( "->" ( "view" | "inout" )? typeAnnotation )? "=" stringLiteral ";"   -- the C symbol
 paramList   ::= param ( "," param )*
-param       ::= IDENT ":" ( "view" | "inout" )? typeAnnotation
+param       ::= ( IDENT | "_" ) ":" ( "view" | "inout" )? typeAnnotation
               | IDENT                                   -- a free function's only
 
 varDecl     ::= IDENT ":" typeAnnotation

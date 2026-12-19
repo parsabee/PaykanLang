@@ -1818,7 +1818,8 @@ bool Sema::checkDistinctParams(const ast::FuncDecl *fn,
                                const std::string &what) {
   StringSet seen;
   for (const ast::Param &p : fn->getParams())
-    if (!seen.insert(p.getName()).second) {
+    // (`_` names nothing, so a signature may have several.)
+    if (p.getName() != "_" && !seen.insert(p.getName()).second) {
       error(p.Loc, "duplicate parameter '" + p.getName() + "' in " + what);
       return false;
     }

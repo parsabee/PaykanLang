@@ -1569,12 +1569,22 @@ bool Parser::parseParamList(std::vector<Param> &out, const char *untyped) {
       prefixModeError();
       return false;
     }
-    if (!at(Tok::Ident)) {
-      errorAtCurrent("expected a parameter name");
+    if (!at(Tok::Ident) && !at(Tok::Underscore)) {
+      errorAtCurrent("expected a parameter name or '_'");
       return false;
     }
+    // `_: int` takes an argument and names nothing: no expression can name
+    // `_`, so the body cannot reach it, and a signature may have several.
     Token nameTok = consume();
     const std::string &name = intern(nameTok.Text);
+    if (nameTok.Kind == Tok::Underscore &&
+        (at(Tok::Comma) || at(Tok::RParen))) {
+      // An untyped parameter's type is named after it (`typeof(x)`), which
+      // `_` gives nothing to.
+      error(nameTok.Loc, "parameter '_' needs a type ('_: int'): it names no "
+                         "value to take the type of");
+      return false;
+    }
     if (at(Tok::Comma) || at(Tok::RParen)) {
       // No type: the parameter's type is a type parameter of its own,
       // `typeof(x)` (a name no program can write, so it shadows nothing).

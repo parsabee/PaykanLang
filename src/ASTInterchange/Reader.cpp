@@ -1155,7 +1155,12 @@ private:
       SourceLocation ploc = pf.location();
       if (!ploc.isValid())
         ploc = loc;
-      const std::string *pname = pf.name("the parameter's name");
+      // `""` is `_`, a parameter that names nothing, as a `for` variable's
+      // and a destructuring target's are.
+      const std::string *pname =
+          pf.optionalName("the parameter's name (\"\" for _)");
+      if (pname && pname->empty())
+        pname = &intern("_");
       Type *pty = pname ? type(pf, "the parameter's type") : nullptr;
       ParamMode mode = ParamMode::Value;
       if (!pty || !paramMode(pf, mode) || !pf.done())

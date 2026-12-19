@@ -1270,7 +1270,8 @@ logged again
 ```
 
 `_` keeps its other roles: a target a destructuring skips (`_, b = t;`), the wildcard arm of
-a `match` and a `for` variable that declares nothing. A statement that starts with `_` is a
+a `match`, a `for` variable that declares nothing and a parameter that names nothing
+([`_: int`](03-functions.md#unnamed-parameters-_-int)). A statement that starts with `_` is a
 discard or a destructuring, so `_ += 1;` and `_: int = 1;` are errors (`expected '=' (a
 discard, '_ = f();') or ',' (a destructuring, '_, b = t;')`), as are `let _;` and `let _:
 int = 1;`: a discard has no type. The value of a discard is an expression, so `_ = x = y;`
