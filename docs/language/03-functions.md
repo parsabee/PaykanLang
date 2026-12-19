@@ -363,8 +363,11 @@ own, when the element is [Cloneable](06-traits.md#cloneable): with `class Node i
 Cloneable`, `l.contains(("ab", l.at(0).1.clone()))`, or the copying accessor,
 `l.contains(("ab", l.get(0).1))`, which a list of Cloneable elements has.
 
-A `match` arm's name for a `view` is a `view` too: in `match v { k: Fast { k.tick(); } }`,
-`k.tick()` is an error, `'k' is bound to a 'view'; 'tick' is not a 'view fn'`.
+A `match` arm of a `view` says so, `match v { k: view Fast { ... } }`, and `k` is a `view`
+too: `k.tick()` there is an error, `'k' is a 'view' local; 'tick' is not a 'view fn'`. The
+bare `k: Fast` is the owning spelling, which a `view` has nothing to give (`'k' binds part
+of 'v', which the 'match' reads: write 'k: view Fast' to read it`;
+[Bindings](08-match.md#bindings)).
 
 ### `inout`: the caller's storage
 

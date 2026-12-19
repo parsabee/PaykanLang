@@ -202,7 +202,7 @@ fn area(s: view Shape) -> int {
     Empty { return 0; }
     c: Circle { return int(c.r * c.r); }
     r: Rect { return r.w * r.h; }
-    n: Named { return n.name.len(); }
+    n: view Named { return n.name.len(); }
   }
 }
 fn main() -> int {
@@ -326,7 +326,7 @@ struct Cell<T> { m: Maybe<T>; n: int; }
 class Holder { m: Maybe<Str>; }
 fn unwrapOr<T>(m: view Maybe<T>, d: T) -> T {
   match m {
-    j: Just { return j.value.clone(); }
+    j: view Just { return j.value.clone(); }
     Nothing { return d; }
   }
 }

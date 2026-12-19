@@ -50,7 +50,7 @@ fn same(n: shared Node) -> shared Node {
 
 fn name(h: view Holder) -> Str {
   match h.n {
-    n: Node { return n.name.clone(); }
+    n: view Node { return n.name.clone(); }
     None { return "none"; }
   }
 }

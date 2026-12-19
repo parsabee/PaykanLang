@@ -1038,7 +1038,7 @@ TEST(Concurrency, MovesReleaseTheObjectOnce) {
     class Holder { job: Job; tag: Str; }
     struct Pair { left: Job; n: int; }
     fn show(w: view Str?) -> Str {
-      match w { s: Str { return s.clone(); } None { return "gone"; } }
+      match w { s: view Str { return s.clone(); } None { return "gone"; } }
     }
     fn keep(j: Job) -> int { return j.name.len(); }
     fn take(p: Pair) -> int { return p.left.name.len() + p.n; }

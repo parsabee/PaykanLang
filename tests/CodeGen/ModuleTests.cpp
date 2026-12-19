@@ -166,7 +166,7 @@ class Animal;
 class Dog extn Animal;
 fn kind(a: view Animal) -> int {
   match a {
-    d: Dog { return 1; }
+    d: view Dog { return 1; }
     _ { return 2; }
   }
 }
@@ -178,8 +178,8 @@ class Labrador extn zoo::Dog;
 class Puppy extn Labrador;
 fn mine(o: view Obj) -> int {
   match o {
-    l: Labrador { return 10; }
-    d: zoo::Dog { return 20; }
+    l: view Labrador { return 10; }
+    d: view zoo::Dog { return 20; }
     _ { return 30; }
   }
 }
@@ -287,7 +287,7 @@ class Point {
   peer: Obj?;
   view fn sum() -> int {
     match self.peer {
-      o: Obj { same = o.equals(o); }
+      o: view Obj { same = o.equals(o); }
       None { }
     }
     return self.x + self.y;

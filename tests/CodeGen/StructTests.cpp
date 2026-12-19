@@ -849,7 +849,7 @@ fn mks(s: Str) -> shared mutable Session { return Session(Lock(move s)); }
 fn part(h: view H) -> view Lock? { return h.o; }
 fn main() -> int {
   let s = Session(Lock("a"));
-  match s.me().held { l: Lock { io::println("looking at " + l.name); } None { } }
+  match s.me().held { l: view Lock { io::println("looking at " + l.name); } None { } }
   io::println("still held: " + Str(s.held != None));
   let c = True;
   match (if c then mkh("b").o else mkh("c").o) {
@@ -857,7 +857,7 @@ fn main() -> int {
     None { }
   }
   match mks("d").held { l: view Lock { io::println("holding " + l.name); } None { } }
-  match part(mkh("e")) { l: Lock { io::println("holding " + l.name); } None { } }
+  match part(mkh("e")) { l: view Lock { io::println("holding " + l.name); } None { } }
   io::println("end");
   return 0;
 }

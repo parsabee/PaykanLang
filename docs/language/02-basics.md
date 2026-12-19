@@ -317,6 +317,9 @@ that uses it keeps it live for the whole loop:
 - while a `view` local of a variable is live, the variable cannot change, as if it were a
   `view` itself: `'c' is viewed by 'view' local 'v' until 'v' is last used; 'tick' is
   not a 'view fn'`. A variable of a value type can still be read and passed on as a copy.
+  An assignment in the local's own block that uses it for the last time may assign the
+  variable, as its value is read before it is stored: with `n` a `view` of `cur` (an arm's
+  `n: view Node` too), `cur = n.next;` steps a cursor along a chain.
 
 ```pkn
 import ::io;

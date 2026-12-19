@@ -118,14 +118,14 @@ each step, as a move-only value goes from one owner to the next
 ([Ownership transfers](16-memory.md#ownership-transfers)).
 
 Looking a key up returns an **optional**, a `float?`, so a missing variable is `None` rather
-than a special value. `find` walks the chain by recursion through plain bindings, each a
+than a special value. `find` walks the chain by recursion through `view` bindings, each a
 borrow of the entry it names: it only reads, so it and `lookup` are `view fn`s:
 
 ```pkn
 // from: samples/imports/12_calc/calc/hashmap.pkn
   view fn find(key: view Str) -> float? {
     match self.next {
-      n: Entry {
+      n: view Entry {
         if n.key.equals(key) {
           return n.value;
         }
@@ -220,7 +220,7 @@ nothing is copied out of the table, and nothing in it changes.
 fn listChain(e: view hashmap::Entry) {
   io::println("  " + e.key + " = " + show(e.value));
   match e.next {
-    n: hashmap::Entry { listChain(n); }
+    n: view hashmap::Entry { listChain(n); }
     None { }
   }
 }
@@ -234,7 +234,7 @@ fn listVars(env: view hashmap::HashMap) {
   b = 0;
   while b < env.bucketCount() {
     match env.bucket(b) {
-      e: hashmap::Entry { listChain(e); }
+      e: view hashmap::Entry { listChain(e); }
       None { }
     }
     b = b + 1;

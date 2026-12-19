@@ -475,7 +475,7 @@ class Holder { n: Node; view fn peek() -> view Node { return self.n; } }
 impl Holder { fn __init__() { self.n = Node(1); } }
 fn keep<T is Copyable>(c: bool, x: view T, h: view Holder) -> T? {
   match if c then h.peek() else x {
-    k: Node { return k; }
+    k: view Node { return k; }
     _ { return None; }
   }
 }

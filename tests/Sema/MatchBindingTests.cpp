@@ -189,7 +189,7 @@ fn main() -> int {
   }
   o: mutex Base? = c;
   match o {
-    b: view Base { lock b as v: view { match v { n: Node { } _ { } } } }
+    b: view Base { lock b as v: view { match v { n: view Node { } _ { } } } }
     None { }
   }
   return 0;

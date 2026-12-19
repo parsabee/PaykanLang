@@ -271,7 +271,7 @@ impl Person {
   fn __init__(name: Str) { self.name = move name; self.friend = None; }
   view fn friendName() -> Str {
     match self.friend {
-      f: Person { return f.name.clone(); }
+      f: view Person { return f.name.clone(); }
       None { return "nobody"; }
     }
   }
@@ -353,7 +353,7 @@ impl Node {
   }
   view fn path() -> Str {
     match self.parent {
-      p: Node { return p.path() + "/" + self.name; }   // p reads the parent
+      p: view Node { return p.path() + "/" + self.name; }   // p reads the parent
       None { return self.name.clone(); }               // a string of its own
     }
   }
@@ -474,14 +474,14 @@ Node?' ...`).
 
 A `weak` local may name what a `view` names: a `view` parameter, or part of `self` in a
 `view fn`. It takes no reference of its own, so the view is not copied. What it reads is the
-view's object, so its reads are `view`s too: a `match` arm's name for it is bound to a `view`,
-which is read, or passed on to a `view` parameter, but never changed, stored, returned (`'n'
-is bound to a 'view'; it cannot be returned`) or captured by a function (`'cur' is a 'weak'
-local of a 'view'; a function cannot capture a borrow`). It may be assigned another `view`.
-That is how a `view fn` walks a chain of shared objects reached from `self` without copying
-a reference out of the view (a plain local could not hold one): with `head` and each node's
-`next` a `shared mutable` field, `cur: weak mutable = self.head;` then `match cur { n: Node { ...;
-cur = n.next; } None { } }`. A method that may change `self` walks one the same way and
+view's object, so its reads are `view`s too: a `match` arm names it with `view` (`n: view
+Node`), and the name is read, or passed on to a `view` parameter, but never changed, stored,
+returned (`'n' is a 'view' local; it cannot be returned`) or captured by a function (`'cur' is
+a 'weak' local of a 'view'; a function cannot capture a borrow`). It may be assigned another
+`view`. That is how a `view fn` walks a chain of shared objects reached from `self` without
+copying a reference out of the view (a plain local could not hold one): with `head` and each
+node's `next` a `shared mutable` field, `cur: weak mutable = self.head;` then `match cur { n:
+view Node { ...; cur = n.next; } None { } }`. A method that may change `self` walks one the same way and
 returns what it finds, since there `self` is not a `view`. The standard library's
 [`LinkedList`](../stdlib/collections.md#linkedlist) is such a chain: its nodes are `shared
 mutable`, each owning the next and reaching the one before it by a `weak mutable` reference.
@@ -745,7 +745,7 @@ fn consume(n: shared Node) -> Str {
 
 fn report(w: view Watcher) {
   match w.target {
-    t: Node { io::println("alive: " + t.name); }
+    t: view Node { io::println("alive: " + t.name); }
     None { io::println("gone"); }
   }
 }

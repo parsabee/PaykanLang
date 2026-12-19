@@ -2703,6 +2703,16 @@ private:
   /// paths that do not leave first (`return`, `break`, `continue`).  An
   /// `inout` arm's binding is used where it is written back.
   bool usedAfterWait(const Borrow &b, const ast::UnaryExpr *wait) const;
+  /// Whether the borrow @p b is used after a point in the statement being
+  /// checked: by what of that statement runs after it (@p afterInStmt, given
+  /// the statement), or as usedAfterWait goes on from there.
+  bool
+  usedAfter(const Borrow &b,
+            const std::function<bool(const ast::Stmt *)> &afterInStmt) const;
+  /// Whether the `view` borrow @p b is over by the store of the assignment
+  /// being checked: it is not used after the assignment, which reads all it
+  /// uses before it stores (`cur = n.next`, in an `if` too).
+  bool endsBeforeStore(const Borrow &b) const;
   /// The `await` @p wait: no `inout` borrow of storage the function does not
   /// own is live across it, as another task may change that storage while
   /// this one waits, and the borrow's update would be lost.
@@ -2728,17 +2738,21 @@ private:
   /// The live borrow (`inout` or `view`) of the variable @p name, or null.
   /// @p place, as placeText writes it, is the storage asked about: a borrow
   /// of another part of the variable is none of it.  "" asks about the
-  /// variable itself, which every borrow of it names.
+  /// variable itself, which every borrow of it names.  @p storing asks for
+  /// the store of an assignment being checked, by which a `view` last used
+  /// in that assignment is over (endsBeforeStore).
   const Borrow *activeBorrow(const std::string &name, bool inout,
-                             std::string_view place = "") const;
+                             std::string_view place = "",
+                             bool storing = false) const;
   /// Error at @p loc (and false) when variable @p name is named by a live
   /// `inout` local, and so cannot be used.
   bool checkNotBorrowed(const std::string &name, ast::SourceLocation loc);
   /// Why variable @p name cannot change while a `view` local of it is live,
   /// as the start of a diagnostic; "" when none is.  @p place is the storage
-  /// asked about (activeBorrow).
-  std::string viewedBy(const std::string &name,
-                       std::string_view place = "") const;
+  /// asked about, and @p storing whether it is the store of an assignment
+  /// being checked (activeBorrow).
+  std::string viewedBy(const std::string &name, std::string_view place = "",
+                       bool storing = false) const;
   /// An override @p method keeps each parameter's mode of @p base.
   bool checkOverrideModes(const ast::FuncDecl *method,
                           const ast::MethodDecl *base);

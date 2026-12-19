@@ -247,7 +247,7 @@ TEST(QualifiedPart, MatchBindingsHoldTheirSubjectsForm) {
       match o { v: T { return v.clone(); } None { return None; } }
     }
     fn peek(o: view Base) -> int {
-      match o { n: Node { return n.w; } _ { return 0; } }
+      match o { n: view Node { return n.w; } _ { return 0; } }
     }
     fn main() -> int {
       s: shared mutable Node = Node(1, 2);
@@ -288,7 +288,7 @@ TEST(QualifiedPart, AnUncountedBindingIsCountedWhereItLands) {
     }
     impl Base {
       view fn kind() -> int {
-        match self { n: Node { return n.w; } _ { return 0; } }
+        match self { n: view Node { return n.w; } _ { return 0; } }
       }
     }
     fn main() -> int {
@@ -365,15 +365,15 @@ TEST(QualifiedPart, ABorrowedArmIsLentAsItsSubjectIs) {
     fn show(x: view Animal) -> int { return x.n; }
     fn viaParam(p: view Animal, k: int) -> int {
       t = 0;
-      match p { d: Dog { for i in 0..k { t += show(d); } } _ { } }
+      match p { d: view Dog { for i in 0..k { t += show(d); } } _ { } }
       return t;
     }
     fn viaOptional(p: view Animal?) -> int {
-      match p { d: Dog { return show(d); } _ { return 0; } }
+      match p { d: view Dog { return show(d); } _ { return 0; } }
     }
     fn viaField(h: view H, k: int) -> int {
       t = 0;
-      match h.a { d: Dog { for i in 0..k { t += show(d); } } _ { } }
+      match h.a { d: view Dog { for i in 0..k { t += show(d); } } _ { } }
       return t;
     }
     fn main() -> int {
@@ -404,13 +404,13 @@ TEST(QualifiedPart, AnArmInALockBlockReadsTheContents) {
     fn show(d: view Dog) -> int { return d.w; }
     fn peek(h: view H) -> int {
       t = 0;
-      lock h.c as v: view { match v { d: Dog { t = d.w; } _ { t = -1; } } }
+      lock h.c as v: view { match v { d: view Dog { t = d.w; } _ { t = -1; } } }
       return t;
     }
     fn main() -> int {
       let c: mutex Base = Dog(1, 2);
       lock c as v: view {
-        match v { d: Dog { io::print("dog " + Str(show(d)) + " "); } _ { } }
+        match v { d: view Dog { io::print("dog " + Str(show(d)) + " "); } _ { } }
       }
       o: mutex Base? = Dog(3, 4);
       match o {

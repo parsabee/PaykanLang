@@ -41,7 +41,7 @@ impl Node {
   }
   view fn path() -> Str {
     match self.parent {
-      p: Node {
+      p: view Node {
         return p.path() + "/" + self.name;
       }
       None { return self.name.toString(); }
@@ -81,7 +81,7 @@ class Label {
 
 fn show(w: view Node?) -> Str {
   match w {
-    n: Node { return n.name.clone(); }
+    n: view Node { return n.name.clone(); }
     None { return "gone"; }
   }
 }

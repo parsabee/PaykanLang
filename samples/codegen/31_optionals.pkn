@@ -65,7 +65,7 @@ fn render(head: shared Node?) -> Str {
 
 fn describe(found: view Node?) -> Str {
   match found {
-    n: Node {
+    n: view Node {
       return "found " + Str(n.v);
     }
     None { return "not found"; }

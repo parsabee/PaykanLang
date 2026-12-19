@@ -418,7 +418,7 @@ TEST(GenericsTypes, OptionalFieldsAndUnwrapInTemplates) {
     }
     fn orElse<T>(x: view T?, d: view T) -> view T {
       match x {
-        v: T { return v; }
+        v: view T { return v; }
         None { return d; }
       }
     }
@@ -453,7 +453,7 @@ TEST(GenericsTypes, UnwrapArmOfAnOptionalTypeArgument) {
     class Slot<T> {
       v: T?;
       view fn describe() -> Str {
-        match self.v { x: T { return "has"; } None { return "empty"; } }
+        match self.v { x: view T { return "has"; } None { return "empty"; } }
       }
     }
     impl Slot<T> {
@@ -500,21 +500,21 @@ TEST(GenericsTypes, ArmOfAnOptionalTypeArgumentBindsAT) {
       fn pass(f: (view T) -> T) { match self.v { x: inout T { bump(x, move f); } None { } } }
     }
     fn holds<T>(x: view T?, d: view T) -> bool {
-      match x { v: T { return v == d; } None { return False; } }
+      match x { v: view T { return v == d; } None { return False; } }
     }
     fn pairWith<T>(x: T?, d: T) -> (T, T)? {
       match move x { v: T { return (move v, move d); } None { return None; } }
     }
     fn bump<T>(p: inout T, f: (view T) -> T) { p = f(p); }
     fn twice(s: view Str) -> Str { return s + s; }
-    fn twiceO(s: view Str?) -> Str? { match s { t: Str { return t + t; } None { return "-"; } } }
+    fn twiceO(s: view Str?) -> Str? { match s { t: view Str { return t + t; } None { return "-"; } } }
     fn gone(s: view Str?) -> Str? { return None; }
     fn incO(n: view int?) -> int? { match n { k: int { return k + 1; } None { return 0; } } }
     fn noInt(n: view int?) -> int? { return None; }
     fn grow(p: view P) -> P { return P(p.s + "+", p.n + 1); }
-    fn growO(p: view P?) -> P? { match p { q: P { return P(q.s + "?", q.n * 10); } None { return None; } } }
+    fn growO(p: view P?) -> P? { match p { q: view P { return P(q.s + "?", q.n * 10); } None { return None; } } }
     fn shO(s: view Sh?) -> Sh? {
-      match s { t: Sh { match t { l: L { return Sh::L(l.s + "!"); } _ { return None; } } } None { return None; } }
+      match s { t: view Sh { match t { l: view L { return Sh::L(l.s + "!"); } _ { return None; } } } None { return None; } }
     }
     fn main() -> int {
       a = Slot<Str>("a" + "");

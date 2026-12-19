@@ -12,7 +12,7 @@ impl Dog {
 fn main() -> int {
   let x: Obj = Dog("Rex");
   match x {
-    d: Dog {
+    d: view Dog {
       io::println(d.name);
     }
     _ { }

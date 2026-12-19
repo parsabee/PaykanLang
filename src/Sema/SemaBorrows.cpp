@@ -670,17 +670,19 @@ Leaves leaves(const ast::Stmt *s) {
 
 } // namespace
 
-bool Sema::usedAfterWait(const Borrow &b, const ast::UnaryExpr *wait) const {
+bool Sema::usedAfter(
+    const Borrow &b,
+    const std::function<bool(const ast::Stmt *)> &afterInStmt) const {
   // The statement of each block being checked, from the borrow's own in.
   auto level = std::find_if(StmtCursor.begin(), StmtCursor.end(),
                             [&](const auto &c) { return c.first == b.Block; });
   if (level == StmtCursor.end() || level->second > b.End)
     return false;
   // An `inout` arm's binding goes back to the subject after its last use,
-  // or on the way out of the arm: after any wait before that.
+  // or on the way out of the arm: after any point before that.
   if (b.WritesBack)
     return true;
-  // What runs after the wait, from the statement it is in outwards, until
+  // What runs after the point, from the statement it is in outwards, until
   // the path leaves: a `return` ends it, a `break` or a `continue` takes it
   // to the loop around.
   Leaves out = Leaves::No;
@@ -688,21 +690,7 @@ bool Sema::usedAfterWait(const Borrow &b, const ast::UnaryExpr *wait) const {
     const std::vector<ast::Stmt *> &stmts = *at->first;
     const ast::Stmt *stmt = stmts[at->second];
     if (std::next(at) == StmtCursor.end()) {
-      // The statement the `await` is in.  A `while`'s condition runs
-      // again; of any other, what the `await` awaits is read before the
-      // wait, and so is what an `await` before this one awaited.
-      bool after = false;
-      if (ast::isa<ast::WhileStmt>(stmt)) {
-        after = mentions(stmt, b.By);
-      } else {
-        MentionsSkip = wait->getOperand();
-        MentionsWaitStart = {wait->getLocation().getLineStart(),
-                             wait->getLocation().getColumnStart()};
-        after = mentions(stmt, b.By);
-        MentionsSkip = nullptr;
-        MentionsWaitStart.reset();
-      }
-      if (after)
+      if (afterInStmt(stmt))
         return true;
       out = leaves(stmt);
     } else if (isLoop(stmt)) {
@@ -738,6 +726,36 @@ bool Sema::usedAfterWait(const Borrow &b, const ast::UnaryExpr *wait) const {
     if (at == level)
       return false;
   }
+}
+
+bool Sema::usedAfterWait(const Borrow &b, const ast::UnaryExpr *wait) const {
+  return usedAfter(b, [&](const ast::Stmt *stmt) {
+    // The statement the `await` is in.  A `while`'s condition runs again; of
+    // any other, what the `await` awaits is read before the wait, and so is
+    // what an `await` before this one awaited.
+    if (ast::isa<ast::WhileStmt>(stmt))
+      return mentions(stmt, b.By);
+    MentionsSkip = wait->getOperand();
+    MentionsWaitStart = {wait->getLocation().getLineStart(),
+                         wait->getLocation().getColumnStart()};
+    const bool after = mentions(stmt, b.By);
+    MentionsSkip = nullptr;
+    MentionsWaitStart.reset();
+    return after;
+  });
+}
+
+bool Sema::endsBeforeStore(const Borrow &b) const {
+  // The assignment is the statement being checked, inside the borrow's
+  // block; all of it is read before its store.
+  if (b.Inout || StmtCursor.empty() ||
+      std::none_of(StmtCursor.begin(), StmtCursor.end(),
+                   [&](const auto &c) { return c.first == b.Block; }))
+    return false;
+  const ast::Stmt *stmt = (*StmtCursor.back().first)[StmtCursor.back().second];
+  if (!ast::isa<ast::AssignStmt>(stmt) && !ast::isa<ast::DestructureStmt>(stmt))
+    return false;
+  return !usedAfter(b, [](const ast::Stmt *) { return false; });
 }
 
 bool Sema::checkBorrowsAcrossWait(const ast::UnaryExpr *wait) {
@@ -826,12 +844,19 @@ static bool placesOverlap(std::string_view a, std::string_view b) {
 }
 
 const Sema::Borrow *Sema::activeBorrow(const std::string &name, bool inout,
-                                       std::string_view place) const {
+                                       std::string_view place,
+                                       bool storing) const {
   const Scope *owner = CurrentScope ? CurrentScope->findOwner(name) : nullptr;
-  for (const Borrow &b : Borrows)
-    if (b.Root == name && b.Inout == inout && b.RootScope == owner &&
-        placesOverlap(b.Place, place))
-      return &b;
+  for (const Borrow &b : Borrows) {
+    if (b.Root != name || b.Inout != inout || b.RootScope != owner ||
+        !placesOverlap(b.Place, place))
+      continue;
+    // The value is read before it is stored: a `view` last used in the
+    // assignment being checked is over by the store.
+    if (storing && endsBeforeStore(b))
+      continue;
+    return &b;
+  }
   return nullptr;
 }
 
@@ -847,9 +872,9 @@ bool Sema::checkNotBorrowed(const std::string &name, ast::SourceLocation loc) {
   return false;
 }
 
-std::string Sema::viewedBy(const std::string &name,
-                           std::string_view place) const {
-  const Borrow *b = activeBorrow(name, /*inout=*/false, place);
+std::string Sema::viewedBy(const std::string &name, std::string_view place,
+                           bool storing) const {
+  const Borrow *b = activeBorrow(name, /*inout=*/false, place, storing);
   if (!b)
     return "";
   return "'" + name + "' is viewed by 'view' local '" + b->By + "' until '" +

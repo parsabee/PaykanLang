@@ -650,7 +650,7 @@ impl _Table<K, V> {
   view fn at(k: view K) -> view V {
     let h = k.hash();
     match self.__buckets.at(_bucket(h, self.__buckets.len())) {
-      e: _Entry<K, V> { return self.__valueIn(e, k, h); }
+      e: view _Entry<K, V> { return self.__valueIn(e, k, h); }
       None {
         _panic("HashMap.at of a key it does not have");
         return _unreachableView<V>(self);
@@ -662,7 +662,7 @@ impl _Table<K, V> {
   view fn atOr(k: view K, otherwise: view V) -> view V {
     let h = k.hash();
     match self.__buckets.at(_bucket(h, self.__buckets.len())) {
-      e: _Entry<K, V> { return self.__valueOr(e, k, h, otherwise); }
+      e: view _Entry<K, V> { return self.__valueOr(e, k, h, otherwise); }
       None { return otherwise; }
     }
   }
@@ -673,7 +673,7 @@ impl _Table<K, V> {
     cur: weak mutable = self.__buckets.at(_bucket(h, self.__buckets.len()));
     while True {
       match cur {
-        e: _Entry<K, V> {
+        e: view _Entry<K, V> {
           if e.hash == h and e.key == k {
             return True;
           }
@@ -799,7 +799,7 @@ impl _Table<K is Cloneable, V> {
       done = False;
       while not done {
         match cur {
-          e: _Entry<K, V> {
+          e: view _Entry<K, V> {
             out.push(e.key.clone());
             cur = e.next;
           }
@@ -838,7 +838,7 @@ impl _Table<K, V is Cloneable> {
       done = False;
       while not done {
         match cur {
-          e: _Entry<K, V> {
+          e: view _Entry<K, V> {
             out.push(e.value.clone());
             cur = e.next;
           }
@@ -862,7 +862,7 @@ impl Cloneable for _Table<K is Cloneable, V is Cloneable> {
       done = False;
       while not done {
         match cur {
-          e: _Entry<K, V> {
+          e: view _Entry<K, V> {
             out.put(e.key.clone(), e.value.clone());
             cur = e.next;
           }

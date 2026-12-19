@@ -4190,7 +4190,7 @@ TEST(Lowering, RuntimeExternsCannotClashWithUserFunctions) {
     fn PaykanString_vtable() -> int { return 4; }
     fn z() -> int { return 0; }
     fn isText(o: view Obj) -> bool {
-      match o { s: Str { return True; } _ { return False; } }
+      match o { s: view Str { return True; } _ { return False; } }
     }
     fn main() -> int {
       Paykan_println("x");
@@ -5691,13 +5691,13 @@ class Node extn Base { w: int; }
 class Holder {
   o: Base;
   view fn kind() -> int {
-    match self { h: Holder { return 1; } _ { return 0; } }
+    match self { h: view Holder { return 1; } _ { return 0; } }
   }
 }
 fn show(n: view Node) -> int { return n.w; }
 fn peek(o: view Base) -> int {
   t = 0;
-  match o { n: Node { for i in 0..3 { t += show(n); } } _ { } }
+  match o { n: view Node { for i in 0..3 { t += show(n); } } _ { } }
   return t;
 }
 fn own() -> int {

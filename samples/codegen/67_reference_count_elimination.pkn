@@ -96,7 +96,7 @@ fn unlink(x: shared mutable Node) -> Str {
 /// The names along a list.
 fn names(x: view Node) -> Str {
   match x.next {
-    n: Node { return x.name + names(n); }
+    n: view Node { return x.name + names(n); }
     None { return x.name.clone(); }
   }
 }
@@ -167,7 +167,7 @@ fn iterate(b: shared mutable Bag) -> int {
 /// binding.
 fn weakName(w: view Watch) -> Str {
   match w.target {
-    n: Node { return n.name + Str(n.v); }
+    n: view Node { return n.name + Str(n.v); }
     None { return "none"; }
   }
 }

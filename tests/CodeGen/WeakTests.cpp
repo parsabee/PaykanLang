@@ -21,7 +21,7 @@ TEST(Weak, LocalsReadNoneOnceTheObjectIsGone) {
     class Node { value: int; }
     impl Node { fn __init__(v: int) { self.value = v; } }
     fn show(w: view Node?) -> Str {
-      match w { p: Node { return Str(p.value); } None { return "gone"; } }
+      match w { p: view Node { return Str(p.value); } None { return "gone"; } }
     }
     fn main() -> int {
       a: shared = Node(1);
@@ -77,7 +77,7 @@ TEST(Weak, FieldsBreakCycles) {
       }
       view fn path() -> Str {
         match self.parent {
-          p: Node { return p.path() + "/" + self.name; }
+          p: view Node { return p.path() + "/" + self.name; }
           None { return self.name + ""; }
         }
       }
@@ -188,7 +188,7 @@ TEST(Weak, PassedReturnedAndStored) {
     class P { v: int; }
     impl P { fn __init__(v: int) { self.v = v; } }
     fn take(p: shared P?) -> Str { match p { q: view P { return Str(q.v); } None { return "none"; } } }
-    fn look(p: view P?) -> Str { match p { q: P { return Str(q.v); } None { return "none"; } } }
+    fn look(p: view P?) -> Str { match p { q: view P { return Str(q.v); } None { return "none"; } } }
     fn pass(p: shared P?) -> shared P? { return p; }
     class Holder { item: shared P?; peek: weak P?; }
     impl Holder { fn __init__() { self.item = None; self.peek = None; } }
@@ -299,7 +299,7 @@ TEST(Weak, CursorInAViewMethod) {
         cur: weak = self.head;
         while cur != None {
           match cur {
-            n: Node { total = total + n.v; cur = n.next; }
+            n: view Node { total = total + n.v; cur = n.next; }
             None { }
           }
         }
@@ -341,6 +341,49 @@ TEST(Weak, CursorInAViewMethod) {
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
   EXPECT_EQ(r.StdOut, "0 none\n6 found 2\n2\n");
   g.expectNoLeaks("weak cursor");
+}
+
+// A `view` last used in an assignment's value is over by its store: the
+// cursor steps on from a branch, and a string takes a value made from a
+// view of it, the old one released after the value is read.
+TEST(Weak, AViewEndsBeforeTheStoreOfItsLastUse) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+    class Node { v: int; next: shared Node?; }
+    class Chain { head: shared Node?; }
+    impl Chain {
+      view fn odd() -> Str {
+        out = "";
+        cur: weak = self.head;
+        while cur != None {
+          match cur {
+            n: view Node {
+              if n.v % 2 == 1 { out = out + Str(n.v); cur = n.next; } else { cur = n.next; }
+            }
+            None { }
+          }
+        }
+        return out;
+      }
+    }
+    fn grow(s: Str) -> Str {
+      t = s + "!";
+      v: view = t;
+      t = v + "?";
+      u = "";
+      w: view = t;
+      t, u = (w + "1", w + "2");
+      return t + " " + u;
+    }
+    fn main() -> int {
+      c = Chain(Node(1, Node(2, Node(3, Node(5, None)))));
+      io::println(c.odd() + " " + grow("a" + "b"));
+      return 0;
+    }
+  )");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "135 ab!?1 ab!?2\n");
+  g.expectNoLeaks("view over by the store");
 }
 
 // The runtime's classes are classes: a `shared Str` or `shared Obj` can be

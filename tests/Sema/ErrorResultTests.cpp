@@ -276,7 +276,7 @@ fn g(c: bool) -> int ! A | B {
   let j = Maybe::Just(fa());
   xs = cl::List<int ! A>();
   xs.push(fa());
-  match xs.at(0) { v: int { } e: _ { } }
+  match xs.at(0) { v: int { } e: view _ { } }
   let buf = mem::Buffer<int ! A>();
   let fns = cl::List<(Str) -> int ! A>();
   return 1;
@@ -2855,7 +2855,7 @@ fn left(r: int ! A | B | Base) -> int {
       match e {
         ARM { return 2; }
         ARM { return 3; }
-        x: _ { return 4; }
+        x: view _ { return 4; }
       }
     }
   }
@@ -2889,12 +2889,12 @@ fn main() -> int {
       text.replace(text.find("ARM"), 3, arm);
     return text;
   };
-  expectOk(check(program(
-      {"a: A", "B", "c: C", "s: Sub", "b: B", "a: inout A", "x: view A"})));
+  expectOk(check(program({"a: view A", "B", "c: view C", "s: view Sub",
+                          "b: view B", "a: inout A", "x: view A"})));
   // A `!` arm there is the error of a mark in any other mode, one per arm.
   expectErrors(
-      check(program({"! a: A", "! B", "! c: C", "! s: Sub", "! b: B",
-                     "! a: inout A", "! x: view A"})),
+      check(program({"! a: view A", "! B", "! c: view C", "! s: view Sub",
+                     "! b: view B", "! a: inout A", "! x: view A"})),
       {"a '!' arm takes an error of a result; on an 'A | B' drop the '!'",
        "a '!' arm takes an error of a result; on an 'A | B' drop the '!'",
        "a '!' arm takes an error of a result; on an 'A | B | C' drop the '!'",
@@ -2948,7 +2948,7 @@ TEST(ErrorResult, AnInnerMatchReadsTheSameOnOneErrorAndOnASet) {
     ! a: view A { return 1; }
     e: view _ {
       match e {
-        b: B { return 2; }
+        b: view B { return 2; }
         _ { return 3; }
       }
     }
@@ -2974,7 +2974,7 @@ fn main() -> int {
     ! a: view A { return 1; }
     e: view _ {
       match e {
-        ! b: B { return 2; }
+        ! b: view B { return 2; }
         _ { return 3; }
       }
     }
@@ -5626,7 +5626,7 @@ fn both<E is Raisable>(r: int ! Base | E, d: int) -> int {
 class Hold<E is Raisable> { r: int ! E; }
 impl Hold<E is Raisable> {
   view fn pick(d: int) -> int {
-    match self.r { v: int { return v; } ! e: E { return d; } }
+    match self.r { v: int { return v; } ! e: view E { return d; } }
   }
 }
 struct Pair<E is Raisable> { a: int ! E; b: int; }
@@ -5677,7 +5677,7 @@ impl Runner { view fn run<E>(r: int ! E) -> int { return 0; } })pkn",
   expectOk(check(R"pkn(class Hold<E is Raisable> { r: int ! E; }
 impl Hold<E> {
   view fn pick(d: int) -> int {
-    match self.r { v: int { return v; } ! e: E { return d; } }
+    match self.r { v: int { return v; } ! e: view E { return d; } }
   }
 }
 fn main() -> int { return Hold(fa()).pick(1); }

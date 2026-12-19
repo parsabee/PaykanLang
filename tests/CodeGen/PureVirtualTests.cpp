@@ -335,8 +335,8 @@ class Scene {
 }
 fn describe(o: view Obj) -> Str {
   match o {
-    s: Square { return "square " + s.name; }
-    r: Rect { return "rect " + r.name; }
+    s: view Square { return "square " + s.name; }
+    r: view Rect { return "rect " + r.name; }
     _ { return "other"; }
   }
 }

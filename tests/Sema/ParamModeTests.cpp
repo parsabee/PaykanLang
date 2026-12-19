@@ -984,7 +984,7 @@ fn main() -> int {
 // Nothing reached through a `view` local of an object, string or array can
 // change: no field or element write, no `inout` argument, and only a
 // `view fn` (`toString`, an override of it, `len`) can be called on it.  A
-// `match` arm's name for it is a `view` too.
+// `match` arm's name for it says `view` too.
 TEST(LocalBorrow, ViewOfReferenceTypes) {
   auto r = semaCheck(R"(import ::io; class Counter {
   n: int;
@@ -1007,7 +1007,7 @@ fn main() -> int {
   a: view = [1, 2];
   fill(a);
   a[0] = 5;
-  match v { x: Counter { x.tick(); x = Counter(); } }
+  match v { x: view Counter { x.tick(); x = Counter(); } }
   io::println(v.toString() + s + Str(s.len() + a.len() + a[0] + v.n));
   return 0;
 })");
@@ -1022,9 +1022,8 @@ fn main() -> int {
           "'inout' parameter 'xs'",
           ":21:3: error: 'a' is a 'view' local; cannot assign to its "
           "elements",
-          ":22:26: error: 'x' is bound to a 'view'; 'tick' is not a 'view fn'",
-          ":22:36: error: cannot assign to 'x': it is bound to a "
-          "'view'"});
+          ":22:31: error: 'x' is a 'view' local; 'tick' is not a 'view fn'",
+          ":22:41: error: cannot assign to 'view' local 'x'"});
 }
 
 // A `view` stays one: it can only be passed on to a `view` parameter,
@@ -1297,6 +1296,90 @@ fn main() -> int {
   for (const char *line : {":17:", ":25:", ":28:", ":31:", ":41:", ":43:"})
     EXPECT_EQ(r.Diagnostics.find(line), std::string::npos) << line << "\n"
                                                            << r.Diagnostics;
+}
+
+// An assignment reads all of its value before it stores it, so a `view`
+// whose last use is in the value is over by the store: a cursor steps on
+// through an arm's `view` of it, in a branch too.  One used after the
+// assignment, or again in a loop around it, is still live there, and an
+// `inout` borrow, which names the storage, is never over early.
+TEST(LocalBorrow, AViewIsOverByTheStoreOfItsLastUse) {
+  auto r = semaCheck(R"(import ::io;
+class Node { v: int; next: shared Node?; }
+class Chain {
+  head: shared Node?;
+  view fn sum() -> int {
+    total = 0;
+    cur: weak = self.head;
+    while cur != None {
+      match cur {
+        n: view Node {
+          if n.v > 0 { total = total + n.v; cur = n.next; } else { cur = n.next; }
+        }
+        None { }
+      }
+    }
+    return total;
+  }
+  view fn after() -> int {
+    cur: weak = self.head;
+    match cur {
+      n: view Node { cur = n.next; return n.v; }
+      None { return 0; }
+    }
+  }
+  view fn again() {
+    cur: weak = self.head;
+    match cur {
+      n: view Node { for i in 0..2 { cur = n.next; } }
+      None { }
+    }
+  }
+  view fn branch() -> int {
+    cur: weak = self.head;
+    match cur {
+      n: view Node { if n.v > 0 { cur = n.next; } return n.v; }
+      None { return 0; }
+    }
+  }
+}
+fn grow(s: Str) -> Str {
+  t = s + "!";
+  v: view = t;
+  t = v + "?";
+  u = "";
+  w: view = t;
+  t, u = (w + "1", w + "2");
+  return t + u;
+}
+fn late(s: Str) -> Str {
+  t = s + "!";
+  v: view = t;
+  t = v + "?";
+  return v.toString();
+}
+fn named() -> int {
+  k = 1;
+  x: inout = k;
+  k = x + 1;
+  return k;
+}
+fn main() -> int {
+  io::println(grow("a") + late("b"));
+  return Chain(None).sum() + named();
+}
+)");
+  const std::string kCur =
+      "error: 'cur' is viewed by 'view' local 'n' until 'n' is last used; it "
+      "cannot be assigned";
+  expectErrors(
+      r, {(":21:22: " + kCur).c_str(), (":28:38: " + kCur).c_str(),
+          (":35:35: " + kCur).c_str(),
+          ":52:3: error: 't' is viewed by 'view' local 'v' until 'v' is last "
+          "used; it cannot be assigned",
+          ":58:3: error: 'k' is borrowed by 'inout' local 'x' until 'x' is "
+          "last used; it cannot be used before then"});
+  EXPECT_EQ(r.ErrorCount, 5u) << r.Diagnostics;
 }
 
 // A statement uses the names it holds, no others: a lambda that does not

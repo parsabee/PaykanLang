@@ -4,7 +4,7 @@ class Dog;
 fn main() -> int {
   let x: Obj = Dog();
   match x {
-    d: Dog {
+    d: view Dog {
       let d = 1;   // sema error: redeclaration of 'd'
     }
   }

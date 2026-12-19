@@ -42,7 +42,7 @@ fn unbox<T is Copyable>(b: view Box<T>) -> T {
 
 fn describe(o: Obj) -> Str {
   match o {
-    b: Box<int> {
+    b: view Box<int> {
       return Str<int>(b.get());
     }
     Box<Str> { return "str"; }

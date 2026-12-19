@@ -46,7 +46,7 @@ fn main() -> int {
   let scene = Scene(Square("c", 3.0), None, [move a, move b]);
   let box = Box<Shape>(Square("d", 4.0));
   match scene.extra {
-    s: Shape { return 1; }
+    s: view Shape { return 1; }
     None { }
   }
   return int<float>(total(scene.all) + box.item.report());

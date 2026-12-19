@@ -1827,7 +1827,7 @@ TEST(Ownership, WhatAnInitReplacesDiesWhereItIsReplaced) {
     class Watcher { target: weak Node?; }
     fn report(w: view Watcher, tag: view Str) {
       match w.target {
-        t: Node { io::println(tag + ": alive"); }
+        t: view Node { io::println(tag + ": alive"); }
         None { io::println(tag + ": gone"); }
       }
     }

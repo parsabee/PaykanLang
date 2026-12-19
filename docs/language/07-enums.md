@@ -490,8 +490,8 @@ class Pair {
 fn eval(e: view Expr) -> int {
   match e {
     n: Num { return n.v; }
-    a: Add { return eval(a.args.l) + eval(a.args.r); }
-    m: Mul { return eval(m.args.l) * eval(m.args.r); }
+    a: view Add { return eval(a.args.l) + eval(a.args.r); }
+    m: view Mul { return eval(m.args.l) * eval(m.args.r); }
   }
 }
 

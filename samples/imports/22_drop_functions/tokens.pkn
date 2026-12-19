@@ -66,8 +66,8 @@ fn kept(n: int) -> Str {
   out = Str(l.len());
   for i in 0..n - 1 {
     match l.at(unsigned(i)) {
-      w: Word { out += " " + w.s; }
-      b: Block { out += " " + b.w.name; }
+      w: view Word { out += " " + w.s; }
+      b: view Block { out += " " + b.w.name; }
     }
   }
   return out;

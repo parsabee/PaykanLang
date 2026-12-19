@@ -264,7 +264,7 @@ fn total(shapes: view Shape[]) -> float {
 fn pick(a: Shape, b: Shape) -> Shape { return if a.area() > b.area() then a else b; }
 fn describe(o: view Obj) -> Str {
   match o {
-    s: Square { return s.report(); }
+    s: view Square { return s.report(); }
     _ { return "other"; }
   }
 }
@@ -278,7 +278,7 @@ fn main() -> int {
   t: (Shape, int) = (move b, 1);
   m: view Shape? = scene.extra;
   match m {
-    s: Shape { io::println(s.report()); }
+    s: view Shape { io::println(s.report()); }
     None { io::println(describe(o)); }
   }
   match a {

@@ -20,15 +20,15 @@ impl Leaf {
 fn value(n: view Node?) -> int {
   match n {
     // exhaustive: Node arm + None arm
-    x: Node { return x.v; }
+    x: view Node { return x.v; }
     None { return -1; }
   }
 }
 
 fn kind(n: view Node?) -> Str {
   match n {
-    l: Leaf { return "leaf"; }
-    x: Node { return "node"; }
+    l: view Leaf { return "leaf"; }
+    x: view Node { return "node"; }
     _ { return "none"; }
   }
 }
@@ -39,9 +39,9 @@ fn main() -> int {
   io::println(kind(a));
   match a {
     // unwrap first, then reach into the value
-    n: Node {
+    n: view Node {
       match n.next {
-        m: Node {
+        m: view Node {
           io::println(Str(m.v));
         }
         None { io::println("tail"); }

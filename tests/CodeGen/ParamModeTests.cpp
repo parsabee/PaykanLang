@@ -451,7 +451,7 @@ TEST(LocalBorrow, ViewLocalsOfReferenceTypes) {
       xs: view int[2] = [4, 5];
       o: view Counter? = c;
       kind = "plain";
-      match v { f: Fast { kind = "fast " + Str(f.n); } _ { } }
+      match v { f: view Fast { kind = "fast " + Str(f.n); } _ { } }
       io::println(v);
       io::println(v.toString() + " " + s + Str(s.len()) + " " +
               Str(xs.len() + xs[1]) + " " + Str(o != None) + " " + kind);

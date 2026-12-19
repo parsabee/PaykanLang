@@ -67,14 +67,14 @@ class _Node {
 impl _Node {
   view fn _len() -> int {
     match self.next {
-      m: _Node { return 1 + m._len(); }
+      m: view _Node { return 1 + m._len(); }
       None { return 1; }
     }
   }
 }
 fn _sum(n: view _Node) -> int {
   match n.next {
-    m: _Node { return n.v + _sum(m); }
+    m: view _Node { return n.v + _sum(m); }
     None { return n.v; }
   }
 }

@@ -314,7 +314,7 @@ fn main() -> int {
   for i in 0..results.len() {
     match results.at(i) {
       n: int { sum = sum + n; }
-      ! e: BadNumber { io::println("skipped: " + e.message()); }
+      ! e: view BadNumber { io::println("skipped: " + e.message()); }
     }
   }
   io::println("sum " + Str(sum));

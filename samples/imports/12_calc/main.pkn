@@ -175,7 +175,7 @@ fn evalStatement(src: Str, env: shared mutable hashmap::HashMap,
 fn listChain(e: view hashmap::Entry) {
   io::println("  " + e.key + " = " + show(e.value));
   match e.next {
-    n: hashmap::Entry { listChain(n); }
+    n: view hashmap::Entry { listChain(n); }
     None { }
   }
 }
@@ -189,7 +189,7 @@ fn listVars(env: view hashmap::HashMap) {
   b = 0;
   while b < env.bucketCount() {
     match env.bucket(b) {
-      e: hashmap::Entry { listChain(e); }
+      e: view hashmap::Entry { listChain(e); }
       None { }
     }
     b = b + 1;

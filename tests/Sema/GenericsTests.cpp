@@ -212,7 +212,7 @@ TEST(Generics, ArmNamingAnOptionalTypeArgument) {
   auto ok = semaCheck(withMain(R"(
     class Node { n: int; }
     fn same<T>(x: view T?, d: T) -> bool {
-      match x { v: T { return v == d; } None { return False; } }
+      match x { v: view T { return v == d; } None { return False; } }
     }
     fn put<T>(x: inout T?, d: T) {
       match x { v: inout T { v = move d; } None { } }

@@ -1987,13 +1987,17 @@ bool Sema::bindArmName(ast::MatchArm *arm, const ast::Expr *subject,
   // copies on its own out of a unique place (a number, a Copyable value) is
   // no choice, and keeps the bare spelling.  An error arm says it too: the
   // `!` names the side it binds, which is no word about how, so an arm of an
-  // error is an arm like any other.
-  if (!MatchSubjectIsView && !ArmSideUnmarked && written.isUnique() &&
+  // error is an arm like any other.  So does an arm of a subject reached
+  // through a `view` (`self.msg` in a `view fn`): reading is all it can do,
+  // and the arm says so as it does anywhere else, where the bare spelling
+  // would read as the owning one.
+  if (!ArmSideUnmarked && written.isUnique() &&
       arm->getMode() == ast::ParamMode::Value && readsStorage(subject) &&
       (!isCopyablePart(bindTy, form) || !form.isUnique())) {
     std::vector<std::string> ways{"'" + mark + name + ": view " + spelt +
                                   "' to read it"};
-    if (form.isUnique() || form.Mutable)
+    // (Through a `view`, nothing is changed.)
+    if (!MatchSubjectIsView && (form.isUnique() || form.Mutable))
       ways.push_back("'" + mark + name + ": inout " + spelt + "' to change it");
     // An error takes no qualifier, and a `_` binding none yet: only a mode.
     if (!form.isUnique() && !arm->isWildcard() && !bindsError)
@@ -6434,7 +6438,7 @@ std::string Sema::letSubject(std::string_view name) const {
 bool Sema::checkReassignable(const std::string &name, ast::SourceLocation loc) {
   if (!checkNotBorrowed(name, loc))
     return false;
-  if (std::string why = viewedBy(name); !why.empty()) {
+  if (std::string why = viewedBy(name, "", /*storing=*/true); !why.empty()) {
     error(loc, why + "; it cannot be assigned");
     return false;
   }

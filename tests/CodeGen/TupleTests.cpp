@@ -439,7 +439,7 @@ TEST(Tuple, LiteralsTakeTheDestinationsOptionalElementTypes) {
     impl Holder {
       fn __init__() { self.t = [("", None), ("", None), ("", None)]; }
     }
-    fn which(n: view Node?) -> Str { match n { x: Node { return "node"; } None { return "none"; } } }
+    fn which(n: view Node?) -> Str { match n { x: view Node { return "node"; } None { return "none"; } } }
     fn val(n: int?) -> Str { match n { x: int { return Str<int>(x); } None { return "none"; } } }
     fn count(xs: view (Str, int?)[]) -> int { return xs.len(); }
     fn mk() -> (Node?, int)[2] { return [(None, 1), (Node(2), 2)]; }

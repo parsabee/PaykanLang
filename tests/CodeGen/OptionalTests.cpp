@@ -37,7 +37,7 @@ TEST(Optional, StrSomeAndNone) {
   auto r = compileAndRun(R"pkn(import ::io;
     fn describe(s: view Str?) -> Str {
       match s {
-        v: Str { return "some(" + v + ")"; }
+        v: view Str { return "some(" + v + ")"; }
         None   { return "none"; }
       }
     }
@@ -105,13 +105,13 @@ TEST(Optional, LinkedListInsertAndTraverse) {
     }
     fn sum(head: view Node?) -> int {
       match head {
-        n: Node { return n.v + sum(n.next); }
+        n: view Node { return n.v + sum(n.next); }
         None    { return 0; }
       }
     }
     fn find(head: view Node?, key: int) -> view Node? {
       match head {
-        n: Node {
+        n: view Node {
           if (n.v == key) { return n; }
           return find(n.next, key);
         }
@@ -125,11 +125,11 @@ TEST(Optional, LinkedListInsertAndTraverse) {
       head = push_front(move head, 1);
       io::println(Str<int>(sum(head)));
       match find(head, 2) {
-        n: Node { io::println("found " + Str<int>(n.v)); }
+        n: view Node { io::println("found " + Str<int>(n.v)); }
         None    { io::println("not found"); }
       }
       match find(head, 9) {
-        n: Node { io::println("found " + Str<int>(n.v)); }
+        n: view Node { io::println("found " + Str<int>(n.v)); }
         None    { io::println("not found"); }
       }
       // Field left implicitly None by __init__.
@@ -242,7 +242,7 @@ TEST(Optional, OptionalCopiedAndRelayed) {
   auto r = compileAndRun(R"pkn(import ::io;
     fn describe(s: view Str?) -> Str {
       match s {
-        v: Str { return v.clone(); }
+        v: view Str { return v.clone(); }
         None   { return "none"; }
       }
     }
@@ -403,7 +403,7 @@ TEST(Optional, ArrayOfOptionals) {
     import ::memory as mem;
     fn show(n: view Node?) -> Str {
       match n {
-        x: Node { return Str<int>(x.v); }
+        x: view Node { return Str<int>(x.v); }
         None    { return "-"; }
       }
     }
@@ -506,10 +506,10 @@ TEST(Optional, ObjOptionalIsAnOrdinaryOptional) {
     impl Dog { fn __init__(n: Str) { __super__(move n); } }
     fn what(o: view Obj?) -> Str {
       match o {
-        d: Dog    { return "dog " + d.name; }
-        a: Animal { return "animal " + a.name; }
-        s: Str    { return "str " + s; }
-        x: Obj    { return "obj"; }
+        d: view Dog    { return "dog " + d.name; }
+        a: view Animal { return "animal " + a.name; }
+        s: view Str    { return "str " + s; }
+        x: view Obj    { return "obj"; }
         None      { return "none"; }
       }
     }
@@ -626,13 +626,13 @@ TEST(Optional, ImportedOptionalSignatures) {
     }
     fn find(head: view Node?, key: int) -> view Node? {
       match head {
-        n: Node { if (n.v == key) { return n; } return find(n.next, key); }
+        n: view Node { if (n.v == key) { return n; } return find(n.next, key); }
         None    { return head; }
       }
     }
     fn count(head: view Node?) -> int {
       match head {
-        n: Node { return 1 + count(n.next); }
+        n: view Node { return 1 + count(n.next); }
         None    { return 0; }
       }
     }
@@ -646,12 +646,12 @@ fn main() -> int {
   io::println(Str<int>(list::count(a)));
   io::println(Str<int>(list::count(None)));
   match list::find(a, 2) {
-    n: list::Node { io::println("found " + Str<int>(n.v)); }
-    None          { io::println("not found"); }
+    n: view list::Node { io::println("found " + Str<int>(n.v)); }
+    None               { io::println("not found"); }
   }
   match list::find(None, 2) {
-    n: list::Node { io::println("found " + Str<int>(n.v)); }
-    None          { io::println("not found"); }
+    n: view list::Node { io::println("found " + Str<int>(n.v)); }
+    None               { io::println("not found"); }
   }
   match a.next {
     n: view list::Node {
@@ -761,7 +761,7 @@ fn pick(ok: bool) -> Suit? {
 }
 fn describe(p: view Point?) -> Str {
   match p {
-    q: Point { return "point " + q.name + Str(q.x); }
+    q: view Point { return "point " + q.name + Str(q.x); }
     None { return "nothing"; }
   }
 }
@@ -941,7 +941,7 @@ fn main() -> int {
   match d.1 { pt: P { io::println(Str(pt.x * pt.y)); } None { io::println("none d"); } }
   match e.1 {
     v: view (int, (Str, int)?) {
-      match v.1 { w: (Str, int) { io::println(w.0 + Str(v.0 + w.1)); } None { io::println("none e2"); } }
+      match v.1 { w: view (Str, int) { io::println(w.0 + Str(v.0 + w.1)); } None { io::println("none e2"); } }
     }
     None { io::println("none e"); }
   }

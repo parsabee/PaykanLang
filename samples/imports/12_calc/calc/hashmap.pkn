@@ -34,7 +34,7 @@ final class Entry {
   // there is none.
   view fn find(key: view Str) -> float? {
     match self.next {
-      n: Entry {
+      n: view Entry {
         if n.key.equals(key) {
           return n.value;
         }

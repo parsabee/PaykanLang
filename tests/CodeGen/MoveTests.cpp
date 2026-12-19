@@ -65,7 +65,7 @@ impl Towers {
   view fn height(pile: int) -> int {
     n = 0;
     match self.piles[pile] {
-      d: Disk { n = d.size; }
+      d: view Disk { n = d.size; }
       _ {}
     }
     return n;
@@ -73,7 +73,7 @@ impl Towers {
 }
 fn show(s: view Shape) -> Str {
   match s {
-    n: Named { return "named " + n.s; }
+    n: view Named { return "named " + n.s; }
     z: Sized { return "sized " + Str(z.n); }
     _ { return "empty"; }
   }

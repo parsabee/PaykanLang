@@ -853,14 +853,14 @@ class Labrador extn Dog;
 
 fn kind(a: view Animal) -> Str {
   match a {
-    d: Dog { return "dog"; }
+    d: view Dog { return "dog"; }
     _ { return "not a dog"; }
   }
 }
 
 fn kindOpt(a: view Animal?) -> Str {
   match a {
-    d: Dog { return "dog"; }
+    d: view Dog { return "dog"; }
     None { return "none"; }
     _ { return "not a dog"; }
   }
@@ -891,7 +891,7 @@ class Square extn Shape { view fn area() -> int { return 4; } }
 
 fn name(s: view Obj) -> Str {
   match s {
-    x: Shape { return "shape " + Str(x.area()); }
+    x: view Shape { return "shape " + Str(x.area()); }
     _ { return "other"; }
   }
 }
@@ -946,8 +946,8 @@ TEST(MatchCodeGen, AnObjectBeingConstructedIsOfTheClassesInitializedSoFar) {
   auto r = compileAndRun(R"(import ::io;
 fn what(o: view Obj) -> Str {
   match o {
-    l: Leaf { return "leaf"; }
-    b: Base { return "base"; }
+    l: view Leaf { return "leaf"; }
+    b: view Base { return "base"; }
     _ { return "other"; }
   }
 }
@@ -1265,7 +1265,7 @@ TEST(Class, MethodMatchesOwnType) {
     class Node {
       v: int;
       view fn isNode(o: view Obj) -> bool {
-        match o { n: Node { return True; } _ { return False; } }
+        match o { n: view Node { return True; } _ { return False; } }
       }
     }
 
@@ -1699,7 +1699,7 @@ impl Holder {
   view fn show() -> Str {
     pair = "-";
     match self.pair {
-      p: Pair { pair = "pair"; }
+      p: view Pair { pair = "pair"; }
       None { }
     }
     return Str(self.buf.len()) + " " + pair + " " + Str(self.t.1) + " " +
@@ -1814,7 +1814,7 @@ impl Holder {
   view fn show() -> Str {
     r = "-";
     match self.r {
-      x: Res { r = Str(x.id); }
+      x: view Res { r = Str(x.id); }
       None { }
     }
     return r + " " + Str(self.items.len()) + " " + Str(self.grid[0].1) + " " +
@@ -1893,7 +1893,7 @@ impl Holder {
   view fn show() -> Str {
     r = "-";
     match self.r {
-      x: Res { r = Str(x.id); }
+      x: view Res { r = Str(x.id); }
       None { }
     }
     return r + " " + Str(self.items.len());
@@ -2048,7 +2048,7 @@ class Holder {
 }
 fn idOf(p: view Plain?) -> Str {
   match p {
-    x: Plain { return Str(x.id); }
+    x: view Plain { return Str(x.id); }
     None { return "-"; }
   }
 }
@@ -2110,22 +2110,22 @@ impl Holder {
   view fn show() -> Str {
     r = "-";
     match self.r {
-      x: Res { r = Str(x.id); }
+      x: view Res { r = Str(x.id); }
       None { }
     }
     p = "-";
     match self.p {
-      q: Pair { p = Str(q.n); }
+      q: view Pair { p = Str(q.n); }
       None { }
     }
     s = "-";
     match self.s {
-      f: Full { s = Str(f.n); }
+      f: view Full { s = Str(f.n); }
       _ { }
     }
     res = "-";
     match self.res {
-      v: Pair { res = Str(v.n); }
+      v: view Pair { res = Str(v.n); }
       ! e: Oops { }
     }
     return r + " " + p + " " + s + " " + res;
@@ -2213,11 +2213,11 @@ impl Holder {
     a = "";
     match self.res {
       n: int { a = Str(n); }
-      e: _ { a = e.message(); }
+      e: view _ { a = e.message(); }
     }
     match self.wide {
       n: int { a = a + " " + Str(n); }
-      ! r: Res { a = a + " res " + Str(r.id); }
+      ! r: view Res { a = a + " res " + Str(r.id); }
       e: _ { a = a + " " + e.message(); }
     }
     return a;

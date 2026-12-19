@@ -69,7 +69,7 @@ class Box<T> {
 
 fn chain(n: view Node) -> Str {
   match n.next {
-    m: Node {
+    m: view Node {
       return n.name + " -> " + chain(m);
     }
     None { return n.name + " -> end"; }

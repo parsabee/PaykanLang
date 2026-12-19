@@ -13,8 +13,8 @@ class Square extn Shape {
 
 fn area(s: Shape?) -> float {
   match s {
-    sq: Square { return sq.side * sq.side; }
-    x: Shape { return x.area(); }
+    sq: view Square { return sq.side * sq.side; }
+    x: view Shape { return x.area(); }
     None { return 0.0; }
   }
 }

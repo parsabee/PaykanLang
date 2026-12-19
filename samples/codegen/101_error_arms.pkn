@@ -51,8 +51,8 @@ fn bump(r: inout Note ! Note) {
 
 fn show(r: view Note ! Note) -> Str {
   match r {
-    v: Note { return v.message(); }
-    ! e: Note { return "error " + e.message(); }
+    v: view Note { return v.message(); }
+    ! e: view Note { return "error " + e.message(); }
   }
 }
 

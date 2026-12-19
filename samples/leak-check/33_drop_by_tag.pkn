@@ -80,10 +80,10 @@ fn big(s: Str, shape: Shape) -> Big {
 
 fn describe(s: view Shape) -> Str {
   match s {
-    c: Circle { return "circle " + c.name; }
+    c: view Circle { return "circle " + c.name; }
     Empty { return "empty"; }
-    q: Square { return "square " + q.name + Str(q.side); }
-    l: Label { return "label " + l.a + l.b + l.c; }
+    q: view Square { return "square " + q.name + Str(q.side); }
+    l: view Label { return "label " + l.a + l.b + l.c; }
   }
 }
 

@@ -26,7 +26,7 @@ fn area(s: view Shape) -> int {
     Empty { return 0; }
     c: Circle { return int(3.0 * c.r * c.r); }
     r: Rect { return rectArea(r); }
-    l: Labelled { return l.inner.side * l.inner.side; }
+    l: view Labelled { return l.inner.side * l.inner.side; }
   }
 }
 

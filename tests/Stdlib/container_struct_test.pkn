@@ -29,7 +29,7 @@ fn grow(m: inout c::HashMap<Str, int>) {
 
 fn describe(o: view Obj) -> Str {
   match o {
-    b: mem::Box<c::List<int>> {
+    b: view mem::Box<c::List<int>> {
       return "a boxed list of " + Str(b.value().len());
     }
     _ { return "something else"; }

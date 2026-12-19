@@ -2258,13 +2258,13 @@ class Hold<T> {
   h: S ! A;
   view fn sideR() -> Str {
     match self.r {
-      ! x: S { return "S"; }
+      ! x: view S { return "S"; }
       _ { return "-"; }
     }
   }
   view fn sideH() -> Str {
     match self.h {
-      x: S { return "S"; }
+      x: view S { return "S"; }
       _ { return "-"; }
     }
   }
@@ -2279,7 +2279,7 @@ struct Bx<U> {
 impl Bx<U> {
   view fn sideH() -> Str {
     match self.h {
-      x: S { return "S"; }
+      x: view S { return "S"; }
       _ { return "-"; }
     }
   }
@@ -2930,7 +2930,7 @@ impl Towers {
   view fn height(pile: int) -> int {
     n = 0;
     match self.piles[pile] {
-      d: Disk { n = d.size; }
+      d: view Disk { n = d.size; }
       _ {}
     }
     return n;
@@ -2938,7 +2938,7 @@ impl Towers {
 }
 fn show(s: view Shape) -> Str {
   match s {
-    n: Named { return "named " + n.s; }
+    n: view Named { return "named " + n.s; }
     z: Sized { return "sized " + Str(z.n); }
     _ { return "empty"; }
   }

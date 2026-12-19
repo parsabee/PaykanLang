@@ -185,8 +185,8 @@ fn abc(k: int) -> int ! A | B | Cc {
 fn base(r: view int ! Base) {
   match r {
     n: int { io::println(Str(n)); }
-    ! s: Sub { io::println("Sub"); }
-    ! e: Base { io::println("Base"); }
+    ! s: view Sub { io::println("Sub"); }
+    ! e: view Base { io::println("Base"); }
   }
 }
 fn set(r: view int ! A | B | Cc) {
@@ -563,8 +563,8 @@ fn three(k: int) -> int ! A | B | Cc {
 fn borrowOne(r: view int ! A | B | Cc) {
   match r {
     n: int { io::println("n"); }
-    ! a: A { io::println("a"); }
-    ! b: B { io::println("b"); }
+    ! a: view A { io::println("a"); }
+    ! b: view B { io::println("b"); }
     e: view _ { io::println("one " + e.message()); }
   }
 }
@@ -600,7 +600,7 @@ TEST(ErrorResultCodeGen, ASubclassArmTakesTheErrorsOfItsSubclasses) {
   EXPECT_EQ(run(R"pkn(class Leaf extn Sub;
 fn name(s: view Sub) -> Str {
   match s {
-    l: Leaf { return "Leaf"; }
+    l: view Leaf { return "Leaf"; }
     _ { return "Sub"; }
   }
 }
@@ -732,7 +732,7 @@ fn inner<R>(r: R) -> int {
     ! a: view A { return 10; }
     e: view _ {
       match e {
-        b: B { return 20; }
+        b: view B { return 20; }
         _ { return 30; }
       }
     }
@@ -852,7 +852,7 @@ fn missBad() -> ! Miss | Bad { raise Miss(2); }
 fn show(r: view (int ! Miss)) {
   match r {
     n: int { io::println("int " + Str(n)); }
-    ! e: Miss { io::println(e.message()); }
+    ! e: view Miss { io::println(e.message()); }
   }
 }
 fn main() -> int {
@@ -883,7 +883,7 @@ fn main() -> int {
   match o { x: view int? { io::println(Str(x)); } ! e: view Miss { } }
   ok: K? ! Miss = None;
   match ok { x: inout K? { x = K(4); } ! e: view Miss { } }
-  match ok { x: view K? { match x { y: K { io::println("K? " + Str(y.v)); } None { } } } ! e: view Miss { } }
+  match ok { x: view K? { match x { y: view K { io::println("K? " + Str(y.v)); } None { } } } ! e: view Miss { } }
   su: Suit ! Miss = Suit::Hearts;
   match su { x: inout Suit { x = Suit::Spades; } ! e: view Miss { } }
   match su {
@@ -940,7 +940,7 @@ fn noValue(k: int) -> ! Gone | Dd {
 fn show(r: view (int ! Gone | B | Dd)) {
   match r {
     n: int { io::println("int " + Str(n)); }
-    ! l: Late { io::println("late " + l.message()); }
+    ! l: view Late { io::println("late " + l.message()); }
     e: view _ { io::println(e.message()); }
   }
 }
@@ -984,7 +984,7 @@ fn missOuter(n: int) -> (int ! Miss) ! B { return miss(n); }
 fn show(r: view (int ! Miss)) {
   match r {
     n: int { io::println("int " + Str(n)); }
-    ! e: Miss { io::println(e.message()); }
+    ! e: view Miss { io::println(e.message()); }
   }
 }
 fn bump(r: inout (int ! Miss)) {
@@ -1004,7 +1004,7 @@ fn main() -> int {
   show(q);
   h: Holder = Holder();
   h = edit(move h);
-  match h.r { k: view K? { match k { x: K { io::println("K " + Str(x.v)); } None { } } } ! e: view Miss { } }
+  match h.r { k: view K? { match k { x: view K { io::println("K " + Str(x.v)); } None { } } } ! e: view Miss { } }
   show(h.arr[0]);
   match h.r { k: inout K? { k = None; } ! e: view Miss { } }
   match h.r { k: view K? { io::println(Str(k == None)); } ! e: view Miss { } }
@@ -1104,8 +1104,8 @@ fn fail(c: bool) -> int ! B { if c { raise B(); } return 1; }
 fn missS(n: int) -> Str ! Miss { raise Miss(n); }
 fn show(r: view (Str ! Miss)) {
   match r {
-    x: Str { io::println("Str " + x); }
-    ! e: Miss { io::println(e.message()); }
+    x: view Str { io::println("Str " + x); }
+    ! e: view Miss { io::println(e.message()); }
   }
 }
 fn viaRaise(r: inout (Str ! Miss), c: bool) -> ! B {
@@ -1199,7 +1199,7 @@ enum Slot { Full(r: int ! A), Empty }
 fn show(r: view int ! A) {
   match r {
     n: int { io::println("value " + Str(n)); }
-    ! e: A { io::println("error A"); }
+    ! e: view A { io::println("error A"); }
   }
 }
 fn ab(c: bool) -> ! A | B { if c { raise B(); } raise A(); }
@@ -1251,7 +1251,7 @@ fn main() -> int {
     e: _ {
       es = keep(move e);
       es.push(B());
-      match es.at(1) { x: _ { io::println("list " + x.message()); } }
+      match es.at(1) { x: view _ { io::println("list " + x.message()); } }
     }
   }
   buf = mem::Buffer<int ! A>();
@@ -1434,7 +1434,7 @@ TEST(ErrorResultCodeGen, ATypeParameterArmTakesAnOptionalValueWhole) {
   // on an optional subject takes only the optional's present value).
   EXPECT_EQ(run(R"pkn(fn shown<T is Showable>(r: view T ! A) -> Str {
   match r {
-    v: T { return v.toString(); }
+    v: view T { return v.toString(); }
     e: view _ { return e.message(); }
   }
 }
@@ -1713,13 +1713,13 @@ TEST(ErrorResultCodeGen, AnOptionalSuccessIsInsideItsResult) {
   EXPECT_EQ(run(R"pkn(struct P { s: int; t: Str; }
 fn show(r: P? ! A) {
   match r {
-    v: view P? { match v { p: P { io::println(p.t); } None { io::println("none"); } } }
+    v: view P? { match v { p: view P { io::println(p.t); } None { io::println("none"); } } }
     ! a: view A { io::println("A"); }
   }
 }
 fn showq(r: (P ! A)?) {
   match r {
-    v: view P ! A { match v { p: P { io::println(p.t); } ! a: A { io::println("A"); } } }
+    v: view P ! A { match v { p: view P { io::println(p.t); } ! a: view A { io::println("A"); } } }
     None { io::println("none"); }
   }
 }
@@ -1734,7 +1734,7 @@ fn main() -> int {
   show(move r);
   t: (int, Str)? ! A = (6, "tuple");
   match t {
-    v: view (int, Str)? { match v { u: (int, Str) { io::println(u.1); } None { } } }
+    v: view (int, Str)? { match v { u: view (int, Str) { io::println(u.1); } None { } } }
     ! a: view A { }
   }
   return 0;
@@ -1883,19 +1883,19 @@ impl D {
 impl Raisable for D;
 fn showB(r: (bool ! Cc)? ! A) {
   match r {
-    o: view (bool ! Cc)? { match o { None { io::println("none"); } x: bool ! Cc { match x { v: bool { io::println(v); } _ { io::println("C"); } } } } }
+    o: view (bool ! Cc)? { match o { None { io::println("none"); } x: view bool ! Cc { match x { v: bool { io::println(v); } _ { io::println("C"); } } } } }
     _ { io::println("A"); }
   }
 }
 fn showT(r: ((int, Str) ! Cc)? ! A) {
   match r {
-    o: view ((int, Str) ! Cc)? { match o { None { io::println("none"); } x: (int, Str) ! Cc { match x { t: (int, Str) { io::println(Str(t.0) + " " + t.1); } _ { io::println("C"); } } } } }
+    o: view ((int, Str) ! Cc)? { match o { None { io::println("none"); } x: view (int, Str) ! Cc { match x { t: view (int, Str) { io::println(Str(t.0) + " " + t.1); } _ { io::println("C"); } } } } }
     _ { io::println("A"); }
   }
 }
 fn showS(r: (Str ! Cc | D)? ! A) {
   match r {
-    o: view (Str ! Cc | D)? { match o { None { io::println("none"); } x: Str ! Cc | D { match x { s: Str { io::println(s); } e: _ { io::println(e.message()); } } } } }
+    o: view (Str ! Cc | D)? { match o { None { io::println("none"); } x: view Str ! Cc | D { match x { s: view Str { io::println(s); } e: view _ { io::println(e.message()); } } } } }
     _ { io::println("A"); }
   }
 }
@@ -1916,7 +1916,7 @@ fn main() -> int {
   showT((4, "argument " + Str(4)));
   let h = H(True, (5, "field " + Str(5)));
   match h.r { o: view (bool ! Cc)? { io::println("field set"); } _ { } }
-  match h.t { o: view ((int, Str) ! Cc)? { match o { None { } x: (int, Str) ! Cc { match x { u: (int, Str) { io::println(u.1); } _ { } } } } } _ { } }
+  match h.t { o: view ((int, Str) ! Cc)? { match o { None { } x: view (int, Str) ! Cc { match x { u: view (int, Str) { io::println(u.1); } _ { } } } } } _ { } }
   let t: ((bool ! Cc)?, int) = (True, 1);
   x, y = move t;
   match move x { None { } q: bool ! Cc { match q { v: bool { io::println("element " + Str(v)); } _ { } } } }
@@ -2315,8 +2315,8 @@ fn pass(r: N ! N) -> int ! N {
 }
 fn nested(r: view (N ! N) ! N) {
   match r {
-    inner: N ! N { show(inner); }
-    ! e: N { io::println("outer " + e.message()); }
+    inner: view N ! N { show(inner); }
+    ! e: view N { io::println("outer " + e.message()); }
   }
 }
 fn stored(r: err::Status ! err::Status) {
@@ -2448,7 +2448,7 @@ fn flat(k: int) -> int ! A | B {
 fn inner(r: view int ! B) -> Str {
   match r {
     n: int { return "value " + Str(n); }
-    ! b: B { return "inner " + b.message(); }
+    ! b: view B { return "inner " + b.message(); }
   }
 }
 fn side<T>(r: T ! A) -> Str {
@@ -2625,15 +2625,15 @@ impl Source for G {
 }
 fn wide(r: view Str ! A | Base) -> Str {
   match r {
-    v: Str { return "value " + v; }
-    ! a: A { return "wide A"; }
-    ! b: Base { return "wide Base"; }
+    v: view Str { return "value " + v; }
+    ! a: view A { return "wide A"; }
+    ! b: view Base { return "wide Base"; }
   }
 }
 fn narrow(r: view Str ! A) -> Str {
   match r {
-    v: Str { return "value " + v; }
-    ! a: A { return "own A"; }
+    v: view Str { return "value " + v; }
+    ! a: view A { return "own A"; }
   }
 }
 fn id<U>(u: U) -> U { return u; }
@@ -2696,15 +2696,15 @@ impl Source for G {
 }
 fn wide(r: view Str ! A | Base) -> Str {
   match r {
-    v: Str { return "value " + v; }
-    ! a: A { return "wide A"; }
-    ! b: Base { return "wide Base"; }
+    v: view Str { return "value " + v; }
+    ! a: view A { return "wide A"; }
+    ! b: view Base { return "wide Base"; }
   }
 }
 fn narrow(r: view Str ! A) -> Str {
   match r {
-    v: Str { return "value " + v; }
-    ! a: A { return "own A"; }
+    v: view Str { return "value " + v; }
+    ! a: view A { return "own A"; }
   }
 }
 fn through<S is Source>(a1: S, a2: S, a3: S, a4: S, r: S ! A, rm: S ! A | B,
@@ -2782,15 +2782,15 @@ fn idi<U>(u: U) => u;
 fn wrap<U>(u: U) -> U ! A { return u; }
 fn wide(r: view Str ! A | Base) -> Str {
   match r {
-    v: Str { return "value " + v; }
-    ! a: A { return "wide A"; }
-    ! b: Base { return "wide Base"; }
+    v: view Str { return "value " + v; }
+    ! a: view A { return "wide A"; }
+    ! b: view Base { return "wide Base"; }
   }
 }
 fn narrow(r: view Str ! A) -> Str {
   match r {
-    v: Str { return "value " + v; }
-    ! a: A { return "own A"; }
+    v: view Str { return "value " + v; }
+    ! a: view A { return "own A"; }
   }
 }
 fn made<S is Source & Dup & Cloneable>(r: S ! A, a1: S, a2: S, a3: S, a4: S,
@@ -2855,15 +2855,15 @@ struct Pr<T> { a: T; b: int; }
 impl Pr<T> { view fn first() -> view T { return self.a; } }
 fn wide(r: view Str ! A | Base) -> Str {
   match r {
-    v: Str { return "value " + v; }
-    ! a: A { return "wide A"; }
-    ! b: Base { return "wide Base"; }
+    v: view Str { return "value " + v; }
+    ! a: view A { return "wide A"; }
+    ! b: view Base { return "wide Base"; }
   }
 }
 fn narrow(r: view Str ! A) -> Str {
   match r {
-    v: Str { return "value " + v; }
-    ! a: A { return "own A"; }
+    v: view Str { return "value " + v; }
+    ! a: view A { return "own A"; }
   }
 }
 fn held<S is Source>(bx: Bx<S>, a1: S, a2: S, a3: S, bg: Bx<G>,
@@ -2910,9 +2910,9 @@ impl Source for G {
 impl Cloneable for G { view fn clone() -> G { return G(); } }
 fn wide(r: view Str ! A | Base) -> Str {
   match r {
-    v: Str { return "value " + v; }
-    ! a: A { return "wide A"; }
-    ! b: Base { return "wide Base"; }
+    v: view Str { return "value " + v; }
+    ! a: view A { return "wide A"; }
+    ! b: view Base { return "wide Base"; }
   }
 }
 class Bx<T is Source> { v: T; }
@@ -2934,8 +2934,8 @@ fn shifted<S is Source, T is Source>(s: S, t: T, k: int) -> Str {
 }
 fn narrow(r: view Str ! A) -> Str {
   match r {
-    v: Str { return "value " + v; }
-    ! a: A { return "own A"; }
+    v: view Str { return "value " + v; }
+    ! a: view A { return "own A"; }
   }
 }
 class Bk<T> { v: T; }
@@ -3144,7 +3144,7 @@ struct H { r: shared Node ! D; }
 fn take(x: shared Node ! D) { }
 fn show(x: view Node ! D) {
   match x {
-    n: Node { io::print(Str(n.id) + " "); }
+    n: view Node { io::print(Str(n.id) + " "); }
     ! e: D { io::print(e.message() + " "); }
   }
 }

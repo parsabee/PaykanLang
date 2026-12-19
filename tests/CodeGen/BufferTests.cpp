@@ -118,7 +118,7 @@ TEST(Buffer, OptionalSlotsStartAsNone) {
   expectRuns(R"(import ::io;
     fn show(o: view Str?) {
       match o {
-        v: Str { io::println(v); }
+        v: view Str { io::println(v); }
         None { io::println("None"); }
       }
     }
@@ -254,7 +254,7 @@ struct Pair { name: Str; node: Node; }
 enum Shape { Named(s: Str), Sized(n: int), Empty }
 fn show(s: view Shape) -> Str {
   match s {
-    n: Named { return "named " + n.s; }
+    n: view Named { return "named " + n.s; }
     z: Sized { return "sized " + Str(z.n); }
     _ { return "empty"; }
   }
@@ -285,7 +285,7 @@ fn main() -> int {
   must(opts.swap(0, 1));
   let o = opts.pop();
   match opts.at(0) {
-    n: Node { io::println("some " + Str(n.id) + " " + Str(o == None) + " " + Str(opts.at(1) == None)); }
+    n: view Node { io::println("some " + Str(n.id) + " " + Str(o == None) + " " + Str(opts.at(1) == None)); }
     _ { io::println("none"); }
   }
   // strings: a literal, a string built, a clone read out

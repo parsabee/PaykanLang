@@ -459,7 +459,7 @@ class Square extn Shape {
 
 fn describe(o: view Obj) -> Str {
   match o {
-    s: Shape { return "a shape of area " + Str(s.area()); }
+    s: view Shape { return "a shape of area " + Str(s.area()); }
     _        { return "something else"; }
   }
 }
@@ -819,8 +819,10 @@ Output:
   an optional yet`).
 
 The mode goes after the colon: `view d: Dog { }` is a syntax error that shows the fix,
-`d: view Dog`. A binding of a `view` subject is a `view` even without the mode
-([A `view` stays a `view`](03-functions.md#a-view-of-a-reference-stays-a-view)).
+`d: view Dog`. A subject reached through a `view` (a `view` parameter, or `self.msg` in
+a `view fn`) is read like any other, so its arm says `view` too, the only way it can
+bind: `'m' binds part of 'self.msg', which the 'match' reads: write 'm: view Str' to read
+it` ([A `view` stays a `view`](03-functions.md#a-view-of-a-reference-stays-a-view)).
 
 ---
 
@@ -1161,7 +1163,7 @@ match f.readln() {
 | Binding redeclaration | An arm body redeclares the arm's binding name |
 | Binding named `self` | In a method's body, an arm's binding is named `self`, which names the method's object or receiver (`'self' cannot be used as a variable name in method 'm' of class 'C'; it is the implicit receiver`) |
 | `view` binding changed or passed on | A `name: view T` binding is assigned, written through, passed to a parameter that is not `view`, or stored; or the subject's variable changes while it is live |
-| Bare arm of a subject the `match` reads | An arm binding a move-only part of a variable, a parameter, a field or a call's `inout` result is written bare, which is the owning spelling: `'d' binds part of 'a', which the 'match' reads: write 'd: view Dog' to read it, or 'd: inout Dog' to change it` (under a `shared` subject, `or 'd: shared Dog' to copy it`) |
+| Bare arm of a subject the `match` reads | An arm binding a move-only part of a variable, a parameter, a field or a call's `inout` result is written bare, which is the owning spelling: `'d' binds part of 'a', which the 'match' reads: write 'd: view Dog' to read it, or 'd: inout Dog' to change it` (under a `shared` subject, `or 'd: shared Dog' to copy it`; through a `view`, only `'m: view Str'`) |
 | Arm qualifier not the subject's form | A qualifier written on a type arm, with a binding or without, is not the subject's form, `mutable` included (`'d' binds part of a 'shared Animal': its type is 'shared Dog', not 'shared mutable Dog'`, `the arm matches part of ...`) |
 | Qualifier on a borrowing arm | A `view` or `inout` arm is written with a qualifier (`'view' arm 'd' takes no qualifier ('shared mutable'): a borrow binds the subject whatever its form`) |
 | Conditional subject of two forms | A binding's subject is a conditional whose branches are held in two forms (`'n' binds part of a conditional whose branches have two forms, 'shared mutable Base' and 'atomic Base': a binding holds one`) |

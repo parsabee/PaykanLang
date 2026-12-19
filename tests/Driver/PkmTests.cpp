@@ -4810,7 +4810,7 @@ TEST(Pkm, WeakFieldsAcrossModules) {
             "    child.parent = self; child.next = self.first; self.first = "
             "child; }\n"
             "  view fn path() -> Str {\n"
-            "    match self.parent { p: Node { return p.path() + \"/\" + "
+            "    match self.parent { p: view Node { return p.path() + \"/\" + "
             "self.name; } None { return self.name.toString(); } } }\n"
             "}\n"
             "impl Node { fn __init__(name: Str) { self.name = move name; "
@@ -7218,13 +7218,13 @@ TEST(Pkm, AnImportersAdviceSpellsAnArmAsItsModuleWritesIt) {
            "impl H<T> {\n"
            "  fn __init__(r: T ! Failed) { self.r = move r; }\n"
            "  view fn k() -> int {\n"
-           "    match self.r { v: T { return 0; } " +
-           mark + "e: Failed { return 1; } }\n  }\n}\n" +
+           "    match self.r { v: view T { return 0; } " +
+           mark + "e: view Failed { return 1; } }\n  }\n}\n" +
            "struct SH<T> { r: T ! Failed; }\n"
            "impl SH<T> {\n"
            "  view fn k() -> int {\n"
-           "    match self.r { v: T { return 0; } " +
-           mark + "e: Failed { return 1; } }\n  }\n}\n" + use;
+           "    match self.r { v: view T { return 0; } " +
+           mark + "e: view Failed { return 1; } }\n  }\n}\n" + use;
   };
   writeFile(dir / "holds.pkn", holds("", ""));
   writeFile(dir / "main.pkn",
@@ -7247,10 +7247,10 @@ TEST(Pkm, AnImportersAdviceSpellsAnArmAsItsModuleWritesIt) {
           "and an error arm starts with '!': write '! e: view err::Status'",
           "holds.pkn:10:34: error: 'W<Mine>' is an error of 'int ! W<Mine>', "
           "and an error arm starts with '!': write '! x: view W<U>'",
-          "holds.pkn:16:39: error: 'Failed' is an error of 'int ! Failed', "
-          "and an error arm starts with '!': write '! e: Failed'",
-          "holds.pkn:22:39: error: 'Failed' is an error of 'int ! Failed', "
-          "and an error arm starts with '!': write '! e: Failed'"})
+          "holds.pkn:16:44: error: 'Failed' is an error of 'int ! Failed', "
+          "and an error arm starts with '!': write '! e: view Failed'",
+          "holds.pkn:22:44: error: 'Failed' is an error of 'int ! Failed', "
+          "and an error arm starts with '!': write '! e: view Failed'"})
       EXPECT_TRUE(contains(r.out, want)) << how << ": " << want << "\n"
                                          << r.out;
     return r.out;

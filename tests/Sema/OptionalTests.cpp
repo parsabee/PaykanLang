@@ -597,10 +597,10 @@ TEST(OptionalNone, ObjOptionalIsAnOrdinaryOptional) {
     fn pick(c: bool) -> Obj? { return if c then None else Node(1); }
     fn what(o: view Obj?) -> int {
       match o {
-        l: Leaf { return 1; }
-        n: Node { return 2; }
-        s: Str  { return 3; }
-        x: Obj  { return 4; }
+        l: view Leaf { return 1; }
+        n: view Node { return 2; }
+        s: view Str  { return 3; }
+        x: view Obj  { return 4; }
         None    { return 0; }
       }
     }

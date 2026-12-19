@@ -113,7 +113,7 @@ class Person {
 
   view fn contact() -> Str {
     match self.email {
-      e: Str { return self.name + " <" + e + ">"; }
+      e: view Str { return self.name + " <" + e + ">"; }
       None   { return self.name + " (no email)"; }
     }
   }
@@ -230,7 +230,7 @@ class Task {
   view fn toString() -> Str {
     let text = (if self.done then "[x] " else "[ ] ") + self.title;
     match self.due {
-      d: Str { return text + " (due " + d + ")"; }
+      d: view Str { return text + " (due " + d + ")"; }
       None   { return text; }
     }
   }
