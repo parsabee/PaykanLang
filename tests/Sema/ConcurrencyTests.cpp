@@ -2129,81 +2129,40 @@ fn main() -> int {
   expectCleanLines(r, {":11:", ":12:", ":13:", ":14:", ":15:"});
 }
 
-// A `let` cell is read through its name and never changed by it: `=`,
-// `+=` and `-=` are assignments to it, and `exchange` and
-// `compareExchange` change it.  A cell that changes is declared without
-// `let`; a cell field of a `let` object is the object's own, and changes.
-// An atomic matters only when threads change it, so a `let` one warns,
-// naming its value as the alternative where one can be taken (not from a
-// call's new cell); `let k: int = m` takes that value, no cell.
-TEST(Concurrency, ALetCellIsNotChangedThroughItsName) {
+// `let` stops at the cell, as it stops at a class's reference: it fixes
+// which cell the name holds -- which nothing changes either way, a later `=`
+// being a store -- and `=`, `+=`, `-=`, `exchange` and `compareExchange`
+// write what the cell holds.  So they all go through a `let` name, a `let`
+// array's elements included, and a `view` borrow that bumps a cell takes a
+// `let` one.  A cell field of a `let` object is the object's own and changes
+// too, and no `let` cell warns: a counter declared `let` still counts.
+TEST(Concurrency, ALetStopsAtTheCell) {
   auto r = semaCheck(R"(class Stats { served: atomic int; }
+fn bump(c: view atomic int) { c += 1; }
 fn main() -> int {
   let n: atomic int = 1;
   n = 2;
   n += 1;
   n -= 1;
-  let was = n.exchange(3);
+  was = n.exchange(3);
   e = 3; let ok = n.compareExchange(e, 4);
+  bump(n);
+  let a: atomic int[2] = [0; 2];
+  a[0] += 1;
+  a[1] = 4;
+  let w2 = a[1].exchange(6);
   let st = Stats(0);
   st.served += 1;
   let old = st.served.exchange(5);
-  m: atomic int = 1;
-  m += 1;
-  let k: int = m;
-  let c = fresh(2);
-  return n + m + k + c + st.served + old;
-}
-fn fresh(v: int) -> atomic int { return v; })");
-  EXPECT_EQ(r.ErrorCount, 5u) << r.Diagnostics;
-  const std::string letAtomic =
-      "' is a 'let' atomic: nothing changes it through its name, and an "
-      "atomic matters only when threads change it; declare it without 'let'";
-  for (const std::string &diag :
-       {":3:3: warning: 'n" + letAtomic + ", or as its value ('let n: int')",
-        ":15:3: warning: 'c" + letAtomic + "\n"})
-    EXPECT_NE(r.Diagnostics.find(diag), std::string::npos) << diag << "\n"
-                                                           << r.Diagnostics;
-  EXPECT_EQ(countWarnings(r), 2u) << r.Diagnostics;
-  const std::string reassigned =
-      ": error: 'n' is declared with 'let' and cannot be reassigned";
-  expectErrors(
-      r, {(":4:3" + reassigned).c_str(), (":5:3" + reassigned).c_str(),
-          (":6:3" + reassigned).c_str(),
-          ":7:13: error: 'n' is declared with 'let' and cannot be changed by "
-          "'exchange'",
-          ":8:19: error: 'n' is declared with 'let' and cannot be changed by "
-          "'compareExchange'"});
-  expectCleanLines(r, {":9:", ":10:", ":11:", ":12:", ":13:", ":14:", ":16:"});
-}
-
-// A `let` cell always warns: nothing changes it through its name, a
-// `parallel for` body is refused the write and a task takes no borrow, so
-// no thread reaches it and the atomic buys the declaration nothing.  Its
-// value is the alternative where one can be taken -- from a value, not
-// from a call's new cell or a cell moved in, where freezing the number the
-// cell held is the opposite of what the declaration asks for.
-TEST(Concurrency, ALetCellAlwaysWarns) {
-  auto r = semaCheck(R"(fn main() -> int {
-  n: atomic int = 1;
-  let c: atomic int = 1;
   let d: atomic int = fresh(2);
-  let e: atomic int = move n;
-  return c + d + e;
+  d += 1;
+  let k: int = n;
+  return n + was + a[0] + st.served + old + d + w2 + k;
 }
 fn fresh(v: int) -> atomic int { return v; })");
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
   EXPECT_EQ(r.ErrorCount, 0u) << r.Diagnostics;
-  const std::string letAtomic =
-      "' is a 'let' atomic: nothing changes it through its name, and an "
-      "atomic matters only when threads change it; declare it without 'let'";
-  for (const std::string &diag :
-       {":3:3: warning: 'c" + letAtomic + ", or as its value ('let c: int')",
-        ":4:3: warning: 'd" + letAtomic + "\n",
-        ":5:3: warning: 'e" + letAtomic + "\n"})
-    EXPECT_NE(r.Diagnostics.find(diag), std::string::npos) << diag << "\n"
-                                                           << r.Diagnostics;
-  EXPECT_EQ(countWarnings(r), 3u) << r.Diagnostics;
+  EXPECT_EQ(countWarnings(r), 0u) << r.Diagnostics;
 }
 
 // An `atomic` field holds an object whose own `atomic` fields are written
@@ -3052,18 +3011,20 @@ fn main() -> int {
           "move"});
 }
 
-TEST(Concurrency, ALetAtomicArrayIsNotChangedThroughItsName) {
+// `let` stops at the cell, not at a plain array, whose elements are part of
+// the value the declaration fixes.
+TEST(Concurrency, ALetPlainArrayIsStillFixedByItsLet) {
   auto r = semaCheck(R"(fn main() -> int {
+  let p: int[2] = [1, 2];
   let a: atomic int[2] = [1, 2];
+  p[0] = 5;
   a[0] = 5;
-  let old = a[0].exchange(9);
-  return old;
+  return p[0] + a[0];
 }
 )");
-  expectErrors(
-      r, {":3:3: error: 'a' is declared with 'let' and cannot be reassigned",
-          ":4:13: error: 'a' is declared with 'let' and cannot be changed by "
-          "'exchange'"});
+  expectErrors(r, {":4:3: error: 'p' is declared with 'let'; its elements are "
+                   "part of its value and cannot be assigned"});
+  expectCleanLines(r, {":5:"});
 }
 
 TEST(Concurrency, CompareExchangeTakesAVariableOfTheCellsType) {

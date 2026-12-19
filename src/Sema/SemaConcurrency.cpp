@@ -457,14 +457,8 @@ bool Sema::checkAtomicElementAssign(ast::SubscriptAssignStmt *node,
   }
   if (!checkFixedIndex(ft, node->getIndex()))
     return false;
-  // A cell field of a `let` object is the object's own, and changes.
-  if (const auto *root = ast::dyn_cast<ast::Identifier>(node->getArray());
-      root && varKind(root->getName()) == VarKind::Let) {
-    error(node->getLocation(), "'" + root->getName() +
-                                   "' is declared with 'let' and cannot be "
-                                   "reassigned");
-    return false;
-  }
+  // (`let` stops at the cell: it fixes which cell the name holds, which no
+  // operation changes anyway, and the elements are the cell's own.)
   ast::SubscriptExpr place(node->getLocation(), node->getArray(),
                            node->getIndex());
   auto kind = checkAtomicValue(&place, node->getValue(),
@@ -746,14 +740,12 @@ Sema::checkAtomicValue(const ast::Expr *place, ast::Expr *value,
 }
 
 bool Sema::checkAtomicAssign(ast::AssignStmt *node, ast::AtomicType *at) {
-  // A `let` cell is read through its name and never changed by it: `=`,
-  // `+=` and `-=` assign to it.
-  if (varKind(node->getVarName()) == VarKind::Let) {
-    error(node->getLocation(), "'" + node->getVarName() +
-                                   "' is declared with 'let' and cannot be "
-                                   "reassigned");
-    return false;
-  }
+  // `let` stops at the cell, as it stops at a class's reference: it fixes
+  // which cell the name holds, and `=`, `+=` and `-=` write what the cell
+  // holds, not which cell that is.  (Nothing rebinds a cell's name either
+  // way -- a later `=` stores -- so a `let` one refuses nothing a plain one
+  // allows, and a borrow that bumps it, `view atomic int`, takes a `let`
+  // cell too.)
   if (ast::isa<ast::AtomicArrayType>(at)) {
     error(node->getLocation(), "'" + node->getVarName() + "' is an '" +
                                    typeName(at) +
@@ -885,25 +877,14 @@ ast::Type *Sema::checkAtomicMethodCall(ast::MethodCallExpr *node,
                                    "'compareExchange(expected, desired)'");
     return nullptr;
   }
-  // Both change the cell, so a frozen object's is not theirs, and neither
-  // is a `let` variable's name (a cell field of a `let` object is the
-  // object's own, and changes).
+  // Both change what the cell holds, so a frozen object's is not theirs.
+  // (`let` stops at the cell, and a cell field of a `let` object is the
+  // object's own: neither refuses them.)
   if (const auto *ma =
           ast::dyn_cast<ast::MemberAccessExpr>(node->getReceiver());
       ma && !checkCellWritable(ma->getReceiver(), node->getReceiver(),
                                node->getLocation()))
     return nullptr;
-  const ast::Expr *base = node->getReceiver();
-  if (const auto *se = ast::dyn_cast<ast::SubscriptExpr>(base))
-    base = se->getArray();
-  if (const auto *id = ast::dyn_cast<ast::Identifier>(base);
-      id && !id->isFunctionRef() && varKind(id->getName()) == VarKind::Let) {
-    error(node->getLocation(), "'" + id->getName() +
-                                   "' is declared with 'let' and cannot be "
-                                   "changed by '" +
-                                   m + "'");
-    return nullptr;
-  }
   const size_t want = exchange ? 1 : 2;
   if (node->getNumArguments() != want) {
     error(node->getLocation(), "method '" + m + "' expects " +

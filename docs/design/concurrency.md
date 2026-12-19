@@ -1472,9 +1472,17 @@ cell held.  Owner, 2026-12-18: there is **no handle**.  A cell is the storage
 it names, so a copy would be a second cell holding the first's value, which is
 no counter at all: `atomic T` and `atomic T[n]` are move-only, reached by
 `move`, by a `view` parameter, or as a new cell made from a value, as C++'s
-`std::atomic` and Rust's `AtomicUsize` are.  The warning is then unconditional
-for a `let` cell, there being no handle to except, and the snapshot
-(`let v: int = n`) is what stands in for the copy.)
+`std::atomic` and Rust's `AtomicUsize` are.  The snapshot (`let v: int = n`) is
+what stands in for the copy.  **And `let` stops at the cell**, as it stops at a
+class's reference (Swift's rule): it fixes which cell
+the name holds -- which nothing changes either way, a later `=` being a store --
+while `=`, `+=`, `-=`, `exchange` and `compareExchange` write what the cell
+holds, so all of them go through a `let` name, a `let` array's elements
+included.  Every `'n' is declared with 'let' and cannot be reassigned` or
+`... cannot be changed by 'exchange'` of a cell is gone, and so is the `let`
+atomic warning: it said "nothing changes it through its name", which a
+`view atomic int` borrow of a `let` cell disproved -- `bump(n)` bumped it --
+and its advice, `let n: int`, would have lost the counter.)
 
 ```pkn
 fn bump(b: inout bool) { b = True; }

@@ -17,8 +17,10 @@ fn main() -> int {
   b.n = b.n + 1;                          // fine: the parser rewrites it to "b.n += 1"
   b.n.compareExchange(1);                 // error: argument count
   hits += 1.5;                            // error: type
-  let fixed: atomic int = 1;              // warning: a 'let' atomic: nothing changes it
-  fixed += 1;                             // error: a 'let' cell is not changed through its name
-  let was = fixed.exchange(2);            // error: nor by 'exchange'
+  let fixed: atomic int = 1;              // fine: 'let' stops at the cell
+  fixed += 1;                             // fine: it writes what the cell holds
+  let was = fixed.exchange(2);            // fine: so does 'exchange'
+  let copy = fixed;                       // error: a cell is never copied
+  let f = fn() { fixed += 1; };           // error: a capture is a copy
   return 0;
 }

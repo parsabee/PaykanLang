@@ -8079,27 +8079,9 @@ bool Sema::visitVarDecl(ast::VarDecl *node) {
   }
   node->setQualifier(qual);
 
-  // A `let` cell: nothing changes it through its name, and no other thread
-  // reaches it either -- a `parallel for` body is refused the write and a
-  // task takes no borrow -- so an atomic buys the declaration nothing.  Its
-  // value is the alternative where one can be taken: from a value or a
-  // place, not from a call's new cell or a cell moved in, where freezing
-  // the number the cell held is the opposite of what the declaration asks
-  // for.
-  if (auto *at = ast::dyn_cast<ast::AtomicType>(declTy); at && node->isLet()) {
-    const ast::Expr *init = node->getInitExpr();
-    const auto *initTy = init ? init->getResolvedType() : nullptr;
-    const bool fromCell = initTy && ast::isa<ast::AtomicType>(initTy);
-    warning(node->getLocation(),
-            "'" + node->getName() +
-                "' is a 'let' atomic: nothing changes it through its name, "
-                "and an atomic matters only when threads change it; declare "
-                "it without 'let'" +
-                (init && !fromCell
-                     ? ", or as its value ('let " + node->getName() + ": " +
-                           typeName(at->getInnerType()) + "')"
-                     : std::string()));
-  }
+  // (A `let` cell is no warning: `let` stops at the cell, as it stops at a
+  // class's reference, so the cell's own operations go through the name and
+  // a counter declared `let` still counts.)
 
   // Register the variable in the current scope.  An inferred type (`let x =
   // e;`) is written back like an annotation's, for the lowering.

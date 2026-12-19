@@ -1445,11 +1445,11 @@ fn main() -> int {
   a += 10;                                     // wraps like i8 arithmetic
   f: atomic f32 = 1.5;
   f += 0.25;
-  c: atomic char = 'a';
+  let c: atomic char = 'a';
   let old = c.exchange('b');
   io::println("i8 " + Str(a) + ", f32 " + Str(f) + ", char " + Str(c) + " (was " + Str(old) + ")");
 
-  n: atomic int = 5;
+  let n: atomic int = 5;
   expected = 5;
   let swapped = n.compareExchange(expected, 9);  // True: 5 -> 9
   let missed = n.compareExchange(expected, 1);   // False: it holds 9, now in 'expected'
@@ -1478,14 +1478,11 @@ m 20 True False, v 19, k 4
 s served 3, done True
 ```
 
-A `let` atomic is never assigned to and never changes through its name: `=`, `+=` and `-=`
-on it are `'n' is declared with 'let' and cannot be reassigned`, and `exchange` or
-`compareExchange` `'n' is declared with 'let' and cannot be changed by 'exchange'`, so a
-cell that changes is declared without `let`. An atomic matters only when threads change
-it, and no other thread reaches a `let` cell -- a `parallel for` body is refused the write
-and a task takes no borrow -- so one is a warning, `'n' is a 'let' atomic: nothing changes
-it through its name, and an atomic matters only when threads change it; declare it without
-'let', or as its value ('let n: int')`. A cell
+[`let`](02-basics.md#variables--declarations) stops at a cell, as it stops at a
+class's reference: it fixes which cell the name holds -- which nothing changes either way,
+a later `=` being a store -- while `=`, `+=`, `-=`, `exchange` and `compareExchange` write
+what the cell holds. So they all go through a `let` name, a `let` array's elements
+included, and a counter declared `let` still counts. A cell
 field of a `let` object is the object's own, and changes
 (`st.served += 2` above). An operation
 that would read the cell and write it separately is an error: a read of the place on the
@@ -1536,7 +1533,7 @@ import ::io;
 fn total(a: view atomic int[3]) -> int { return a[0] + a[1] + a[2]; }
 
 fn main() -> int {
-  hits: atomic int[3] = [0; 3];
+  let hits: atomic int[3] = [0; 3];
   parallel for i in 0..300 { hits[i % 3] += 1; }
   hits[1] -= 50;
   let was = hits[2].exchange(7);
@@ -1997,8 +1994,8 @@ that the finished feature needs; what `parallel for` costs, and why, is in
 - `atomic T`: a read is a load, `=` a store, `+=` and `-=` atomic over a number; `exchange(v)`
   and `compareExchange(expected, desired) -> bool`. A cell is the storage it names, so it is
   move-only: it is borrowed by `view`, carried by `move`, made new from a value, and read
-  whole by naming the number's type (`let v: int = n`). A cell takes no `mutable`, and a
-  `let` cell is a warning: nothing changes it through its name.
+  whole by naming the number's type (`let v: int = n`). A cell takes no `mutable`, and `let`
+  stops at it: `let` fixes which cell the name holds, and the operations write what it holds.
 - `atomic T` over a reference: counted atomically with everything it holds after the send
   check; its ordinary fields read and never written, its `atomic` fields written by their
   own atomic operations and nothing else of it;
