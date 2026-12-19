@@ -737,8 +737,10 @@ stringLiteral ::= STRING+                  -- adjacent pieces, joined (§1)
   `value` whole (`k *= k + 1` is `k = k * (k + 1)`).  Sema knows the copy by
   its locations: an error in the target is reported once, not again for the
   copy.  The target is checked as `=`'s is (`left-hand side
-  of '+=' must be ...`), and is evaluated twice, once to read it and once to
-  assign it: `xs[f()] += 1` calls `f` twice.  `>>=` is a `>` directly
+  of '+=' must be ...`).  A field's or an element's assignment is marked
+  compound: its target's parts (an index, and a receiver that is no place,
+  such as a call's result) are evaluated once, for the read and the write,
+  so `xs[f()] += 1` calls `f` once.  `>>=` is a `>` directly
   followed by a `>=` (§1), where the target's expression ends: `a < b >>= c;`
   is `left-hand side of '>>=' must be an identifier, field access, or
   subscript`, and `f(x >>= 1)` is `unexpected '>>='; expected ')' to close

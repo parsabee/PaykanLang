@@ -1031,7 +1031,7 @@ An expression is evaluated left to right, whatever the precedence of its operato
 - the elements of a tuple or an array literal in order;
 - in an assignment, the place assigned (the object whose field it is, or the array and the
   index of an element) before the value. A [compound assignment](#compound-assignment)
-  evaluates its target twice.
+  evaluates its target once, reads it, then evaluates the value.
 
 A ternary evaluates its condition, then only the branch it chooses.
 
@@ -1233,9 +1233,9 @@ Output:
 total: 10, k = 6
 ```
 
-The target is written once but evaluated twice, once to read it and once to assign it:
-`xs[next()] += 1` calls `next` twice. Name the index first (`i = next(); xs[i] += 1;`) when
-that matters.
+The target is evaluated once: its array and index, or the object whose field it is, then
+the place is read, combined with the value and written back. `xs[next()] += 1` calls `next`
+once and adds to that one element, as `xs[next()] = xs[next()] + 1` would not.
 
 There are no increment operators (`++`): write `i += 1`.
 

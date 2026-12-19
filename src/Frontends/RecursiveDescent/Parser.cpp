@@ -2502,8 +2502,10 @@ std::optional<BinaryOpcode> compoundOpcode(Tok k) {
 
 // A compound assignment `target op= value` is `target = target op value`
 // (docs/grammar.md): the parser builds the assignment, reading the target
-// with a copy of its expression.  `>>=` is a `>` directly followed by a
-// `>=`, where the expression ended (binaryOperatorAt).
+// with a copy of its expression, and marks a field's or an element's
+// compound, so that the target's parts are evaluated once.  `>>=` is a `>`
+// directly followed by a `>=`, where the expression ended
+// (binaryOperatorAt).
 bool Parser::parseExprOrAssignStatement(Stmt *&out) {
   SourceLocation start = cur().Loc;
   ChainScope chain(*this);
@@ -2549,6 +2551,12 @@ bool Parser::parseExprOrAssignStatement(Stmt *&out) {
   if (!expect(Tok::Semi, "after the assignment"))
     return false;
   out = assignment(span(start), lhs, value);
+  if (compound) {
+    if (auto *m = dyn_cast<MemberAssignStmt>(out))
+      m->setCompound(true);
+    else if (auto *a = dyn_cast<SubscriptAssignStmt>(out))
+      a->setCompound(true);
+  }
   return true;
 }
 

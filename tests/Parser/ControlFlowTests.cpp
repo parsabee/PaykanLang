@@ -188,14 +188,17 @@ TEST(ControlFlow, ForSyntaxErrors) {
 // ─── compound assignment ────────────────────────────────────────────────────
 
 // `t op= v` is the assignment `t = t op v`: the value reads the target
-// through a copy of its expression (so `xs[f()] -= 2` calls `f` twice), and
-// the right-hand side is one operand whatever its operators.
+// through a copy of its expression, and the right-hand side is one operand
+// whatever its operators.  A field's or an element's is marked compound:
+// its target's parts are evaluated once, so `xs[f()] -= 2` calls `f` once.
+// The same assignment written out is not.
 TEST(ControlFlow, CompoundAssignmentIsAnAssignment) {
   auto [ok, driver] = parse(R"(fn main() -> int {
   x += 1;
   p.n *= a + b;
   xs[f()] -= 2;
   y /= 2; z %= 3;
+  p.n = p.n * 2; xs[f()] = xs[f()] - 2;
   return 0;
 }
 )");
@@ -205,18 +208,22 @@ TEST(ControlFlow, CompoundAssignmentIsAnAssignment) {
        {"AssignStmt <2:3-2:10> 'x'\n    | `-BinaryExpr <2:3-2:9> '+'\n"
         "    |   |-Identifier <2:3-2:4> 'x'\n"
         "    |   `-IntegerLiteral <2:8-2:9> 1\n",
-        "MemberAssignStmt 'n' <3:3-3:16>\n    | |-Identifier <3:3-3:4> 'p'\n"
+        "MemberAssignStmt 'n' <3:3-3:16> compound\n"
+        "    | |-Identifier <3:3-3:4> 'p'\n"
         "    | `-BinaryExpr <3:3-3:15> '*'\n"
         "    |   |-MemberAccessExpr 'n' <3:3-3:6>\n"
         "    |   | `-Identifier <3:3-3:4> 'p'\n"
         "    |   `-BinaryExpr <3:10-3:15> '+'\n",
-        "SubscriptAssignStmt <4:3-4:16>\n    | |-Identifier <4:3-4:5> 'xs'\n"
+        "SubscriptAssignStmt <4:3-4:16> compound\n"
+        "    | |-Identifier <4:3-4:5> 'xs'\n"
         "    | |-CallExpr <4:6-4:9> 'f'\n"
         "    | `-BinaryExpr <4:3-4:15> '-'\n"
         "    |   |-SubscriptExpr <4:3-4:10>\n"
         "    |   | |-Identifier <4:3-4:5> 'xs'\n"
         "    |   | `-CallExpr <4:6-4:9> 'f'\n",
-        "BinaryExpr <5:3-5:9> '/'", "BinaryExpr <5:11-5:17> '%'"})
+        "BinaryExpr <5:3-5:9> '/'", "BinaryExpr <5:11-5:17> '%'",
+        "MemberAssignStmt 'n' <6:3-6:17>\n",
+        "SubscriptAssignStmt <6:18-6:40>\n"})
     EXPECT_NE(d.find(e), std::string::npos) << e << "\n" << d;
 }
 
@@ -260,10 +267,12 @@ TEST(ControlFlow, BitwiseCompoundAssignments) {
         "AssignStmt <6:3-6:11> 'x'\n    | `-BinaryExpr <6:3-6:10> '>>'\n"
         "    |   |-Identifier <6:3-6:4> 'x'\n"
         "    |   `-IntegerLiteral <6:9-6:10> 5\n",
-        "MemberAssignStmt 'f' <7:3-7:13>\n    | |-Identifier <7:3-7:4> 'p'\n"
+        "MemberAssignStmt 'f' <7:3-7:13> compound\n"
+        "    | |-Identifier <7:3-7:4> 'p'\n"
         "    | `-BinaryExpr <7:3-7:12> '>>'\n"
         "    |   |-MemberAccessExpr 'f' <7:3-7:6>\n",
-        "SubscriptAssignStmt <8:3-8:15>\n    | |-Identifier <8:3-8:5> 'xs'\n"
+        "SubscriptAssignStmt <8:3-8:15> compound\n"
+        "    | |-Identifier <8:3-8:5> 'xs'\n"
         "    | |-Identifier <8:6-8:7> 'i'\n"
         "    | `-BinaryExpr <8:3-8:14> '<<'\n"
         "    |   |-SubscriptExpr <8:3-8:8>\n"})

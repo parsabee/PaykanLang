@@ -706,6 +706,8 @@ void ASTPrinter::visitArrayLiteralExpr(ArrayLiteralExpr *node) {
 
 void ASTPrinter::visitSubscriptAssignStmt(SubscriptAssignStmt *node) {
   header("SubscriptAssignStmt", node);
+  if (node->isCompound())
+    OS << " compound";
   OS << "\n";
   {
     ChildScope cs(*this, false);
@@ -912,6 +914,8 @@ void ASTPrinter::visitMemberAssignStmt(MemberAssignStmt *node) {
   printIndent();
   OS << "MemberAssignStmt '" << node->getFieldName() << "'";
   printLoc(node);
+  if (node->isCompound())
+    OS << " compound";
   OS << "\n";
   {
     ChildScope cs(*this, false);

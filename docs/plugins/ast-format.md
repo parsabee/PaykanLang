@@ -140,8 +140,8 @@ to resolve, which reports unknown names.
 | `(block LOC STMT...)` | `{ ... }` |
 | `(decl LOC VAR)` | a declaration statement, `x: T = e;`. Its `VAR` has an initialiser, but a `weak` one, which starts as `None` without one (`w: weak Node?;`) |
 | `(assign LOC (ident LOC NAME) EXPR)` | `x = e;` (declares `x` on first assignment, as in the language) |
-| `(member-assign LOC EXPR NAME EXPR)` | `recv.field = e;` |
-| `(subscript-assign LOC EXPR EXPR EXPR)` | `arr[i] = e;` |
+| `(member-assign LOC EXPR NAME EXPR (compound)?)` | `recv.field = e;`. With `(compound)`, `recv.field op= e;`: the value is `(binary OP (member LOC EXPR NAME) E)`, its left operand the target as the target is written (a `tuple-index` for a tuple's element), and the target is evaluated once, for the read and the write; `OP` is one of `add sub mul div mod bitand bitor bitxor shl shr` (new in 0.4.0) |
+| `(subscript-assign LOC EXPR EXPR EXPR (compound)?)` | `arr[i] = e;`. With `(compound)`, `arr[i] op= e;`, as for a `member-assign`: the value is `(binary OP (subscript LOC EXPR EXPR) E)` (new in 0.4.0) |
 | `(destructure LOC (targets TARGET TARGET...) EXPR)` | `a, b: int, _ = e;`, at least two targets |
 | `(target LOC STR TYPE?)` | one destructuring target: the name (`""` for `_`) and its annotation |
 | `(expr LOC EXPR)` | an expression statement, and a discard (`_ = e;`, `let _ = e;`), which is one |
@@ -231,7 +231,10 @@ a name or is `void`, a `fallible-type` whose success is a qualifier alone, a `qu
 `fallible-type` (the qualifier covers the success), a `lock` whose binding is not a `view`
 or `inout` without an initialiser, a `qualified-type` whose qualifier is
 not one of its six spellings or whose type is a `qualified-type` (`a type
-takes one qualifier`), and a `NAME` the grammar does not write
+takes one qualifier`), a `(compound)` assignment whose value is not a
+`binary` of a compound assignment's operator over its target (`a
+(compound) assignment's value is a binary of add, ... whose left operand is
+its target`), and a `NAME` the grammar does not write
 where it stands: `"a b"`, a keyword, or a qualified `"io::x"` as a
 variable's name). A module's templates in a `.pkm` (its TMPL section,
 [`../design/pkm.md`](../design/pkm.md)) are read with the compiler's own

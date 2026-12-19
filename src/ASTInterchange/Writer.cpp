@@ -539,6 +539,10 @@ private:
       expr(m->getReceiver());
       str(m->getFieldName());
       expr(m->getValue());
+      if (m->isCompound()) {
+        open("compound");
+        close();
+      }
       close();
       return;
     }
@@ -548,6 +552,10 @@ private:
       expr(m->getArray());
       expr(m->getIndex());
       expr(m->getValue());
+      if (m->isCompound()) {
+        open("compound");
+        close();
+      }
       close();
       return;
     }
