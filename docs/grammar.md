@@ -1098,10 +1098,13 @@ the wording of other syntax errors (`unexpected X; expected Y`) is up to
 each frontend, and the differential check compares ASTs and accept/reject,
 not message text.
 
-The recursive-descent frontend recovers from a syntax error at the next
-statement boundary (`;`, or the `}` of the enclosing block, matching braces
-on the way), at the next class, struct, `impl` or trait member (`fn`,
-`view fn`, `static`, `;`, `}`) and at the next top-level declaration
+The recursive-descent frontend recovers from a syntax error in a statement
+right after that statement: after its `;`, or after the `}` of a block it
+opened (and the `elif` and `else` blocks after that), or before the `}` of
+the enclosing block.  `( )`, `[ ]` and `{ }` nest on the way, so the `;` in
+`[v; n]` ends nothing.  A class, struct, `impl` or trait member and a match
+arm end the same way, or before the next member (`fn`, `view fn`,
+`static`).  At the top level it recovers at the next top-level declaration
 (`import`, `class`, `struct`, `enum`, `trait`, `impl` followed by a name or
 `!`, `fn`, `view fn`, `native`; an `async fn` at its `fn`), so
 one file can report several independent errors.  A `lock` statement and a

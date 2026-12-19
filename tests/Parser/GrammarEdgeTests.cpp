@@ -609,6 +609,86 @@ TEST(GrammarEdge, CommonErrorsAreLocatedAlike) {
   }
 }
 
+// -- Recovery ends with the failed statement or member (#497)
+
+namespace {
+
+// The `line:col` of each error in @p src.
+std::vector<std::string> errorPlaces(const std::string &src) {
+  auto r = parseWithDiags(src);
+  EXPECT_FALSE(r.Ok);
+  std::vector<std::string> out;
+  for (const auto &d : r.Diags)
+    if (d.Level == paykan::sema::Diagnostic::Error)
+      out.push_back(std::to_string(d.Loc.getLineStart()) + ":" +
+                    std::to_string(d.Loc.getColumnStart()));
+  return out;
+}
+
+using Places = std::vector<std::string>;
+
+} // namespace
+
+// After a failed statement, parsing resumes right after it: after its `;`,
+// or after the `}` of a block it opened (and the `elif` and `else` blocks
+// after that), never inside the next statement.  `( )` and `[ ]` nest like
+// `{ }`, so the `;` of `[v; n]` ends nothing.  Each mistake is one error,
+// and the next statement's own error is still reported.
+TEST(GrammarEdge, RecoveryEndsWithTheFailedStatement) {
+  const std::string peak = "class Peak { value: float; }\n"
+                           "fn main() -> int {\n"
+                           "  let m: mutex = Peak(1.0);\n"
+                           "  lock m as p {\n"
+                           "    let x = p.value;\n"
+                           "  }\n";
+  EXPECT_EQ(errorPlaces(peak + "  curve = [0.0; 4];\n  return 0;\n}\n"),
+            Places{"4:15"});
+  EXPECT_EQ(errorPlaces(peak + "  let y = 1 +;\n  return 0;\n}\n"),
+            (Places{"4:15", "7:14"}));
+  EXPECT_EQ(errorPlaces("fn main() -> int {\n"
+                        "  let a: = [0; 4];\n"
+                        "  return 0;\n"
+                        "}\n"),
+            Places{"2:10"});
+  EXPECT_EQ(errorPlaces("fn f(x: int) -> int { return x; }\n"
+                        "fn main() -> int {\n"
+                        "  for i in 0.. {\n"
+                        "    let x = 1;\n"
+                        "  }\n"
+                        "  xs = [0; 4];\n"
+                        "  if 1 + { a = 1; } elif 2 { b = [2; 2]; } else { }\n"
+                        "  f(1 +, fn() -> int { return 1; });\n"
+                        "  f(1 +;\n"
+                        "  let y = 2 *;\n"
+                        "  match 1 { 1 { c = 1; } _ { } } +;\n"
+                        "  return 0;\n"
+                        "}\n"),
+            (Places{"3:16", "7:10", "8:8", "9:8", "10:14", "11:34"}));
+}
+
+// So does a failed member, and a failed match arm: the next member's or
+// arm's own error is reported.
+TEST(GrammarEdge, RecoveryEndsWithTheFailedMember) {
+  EXPECT_EQ(errorPlaces("class A {\n"
+                        "  fn f(x: ) -> int { return 1; }\n"
+                        "  n: ;\n"
+                        "  fn g() -> int { return [2; 1][0]; }\n"
+                        "  m: int = ;\n"
+                        "}\n"
+                        "enum E { X, Y, Z }\n"
+                        "fn h(e: E) -> int {\n"
+                        "  match e {\n"
+                        "    X: { return 1; }\n"
+                        "    Y { let q = 1 +; return 2; }\n"
+                        "    Z { return 3; }\n"
+                        "  }\n"
+                        "  let w = 3 *;\n"
+                        "  return 0;\n"
+                        "}\n"
+                        "fn main() -> int { return 0; }\n"),
+            (Places{"2:11", "3:6", "5:10", "10:8", "11:20", "14:14"}));
+}
+
 // -- Negative numbers are match patterns (#51)
 
 // `-` and a number is one literal of the negated value, spanning both (the

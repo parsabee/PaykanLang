@@ -174,8 +174,15 @@ private:
   // left unclosed before `class B extn A;` reports one error, as it does
   // before `class B extn A { ... }`.  The loop that calls it then leaves
   // such a declaration's first token for the skip to consume.
-  void skipToMemberBoundary();
-  void skipToStatementBoundary();
+  //
+  // Each skips the rest of a member or a statement whose parse began at
+  // Buf[start] and failed: through the `;` that ends it, or the `}` of a
+  // block it opened at its own level (a statement's `elif`/`else` blocks
+  // with it), and no further.  `( )` and `[ ]` nest like `{ }`, so the `;`
+  // in `[v; n]` ends nothing.
+  void skipToMemberBoundary(size_t start);
+  void skipToStatementBoundary(size_t start);
+  void skipRestOf(size_t start, bool member);
   /// At `class`, `trait` or a block's `impl`: a declaration that may
   /// end in `;` in place of its body.
   bool atBodilessDeclStart();

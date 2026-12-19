@@ -425,11 +425,87 @@ bool Parser::inBodilessDecl() {
   return prev.Kind == Tok::Ident && prev.Text == "impl";
 }
 
-void Parser::skipToMemberBoundary() {
-  unsigned depth = 0;
+void Parser::skipToMemberBoundary(size_t start) { skipRestOf(start, true); }
+
+void Parser::skipToStatementBoundary(size_t start) { skipRestOf(start, false); }
+
+namespace {
+
+// The brackets a skip has seen open, innermost last.  A `}` closes its `{`
+// and any `(` or `[` left open inside it; a `)` or `]` that matches nothing
+// is passed over.
+struct OpenBrackets {
+  std::vector<Tok> Open;
+  unsigned Braces = 0;
+
+  void push(Tok t) {
+    Open.push_back(t);
+    if (t == Tok::LBrace)
+      ++Braces;
+  }
+  void close(Tok opener) {
+    if (!Open.empty() && Open.back() == opener)
+      Open.pop_back();
+  }
+  // At a `}`: false if it closes no `{` seen here (the enclosing one).
+  bool closeBrace() {
+    if (Braces == 0)
+      return false;
+    while (Open.back() != Tok::LBrace)
+      Open.pop_back();
+    Open.pop_back();
+    --Braces;
+    return true;
+  }
+  // Whether a `;` here ends the construct: in no block, and not in the
+  // brackets of `[v; n]`.  One in `( )` does, so an unclosed `(` does not
+  // swallow the statements after it.
+  bool semiEnds() const {
+    return Braces == 0 && (Open.empty() || Open.back() != Tok::LBracket);
+  }
+};
+
+} // namespace
+
+void Parser::skipRestOf(size_t start, bool member) {
+  // What the failed parse took: the brackets it left open, and whether it
+  // already took the construct's last token (a check after the end failed).
+  OpenBrackets b;
+  bool ended = false, endedBlock = false;
+  for (size_t i = start; i < Pos; ++i) {
+    ended = endedBlock = false;
+    switch (Buf[i].Kind) {
+    case Tok::LParen:
+    case Tok::LBracket:
+    case Tok::LBrace:
+      b.push(Buf[i].Kind);
+      break;
+    case Tok::RParen:
+      b.close(Tok::LParen);
+      break;
+    case Tok::RBracket:
+      b.close(Tok::LBracket);
+      break;
+    case Tok::RBrace:
+      ended = endedBlock = b.closeBrace() && b.Open.empty();
+      break;
+    case Tok::Semi:
+      ended = b.Open.empty();
+      break;
+    default:
+      break;
+    }
+  }
+  if (ended) {
+    if (endedBlock && !member)
+      skipElseTail();
+    return;
+  }
+
   bool decl = inBodilessDecl(); // in a declaration that may end in `;`
+  bool declBody = false;        // in the braces of such a declaration
   for (;;) {
-    if (depth == 0 && atBodilessDeclStart())
+    if (b.Braces == 0 && atBodilessDeclStart())
       decl = true;
     switch (kind()) {
     case Tok::Eof:
@@ -437,32 +513,54 @@ void Parser::skipToMemberBoundary() {
     case Tok::KwView:
     case Tok::KwShared:
     case Tok::KwAtomic:
-      if (depth == 0 && atMethodStart())
+      if (member && b.Braces == 0 && atMethodStart())
         return;
       break;
     case Tok::KwFn:
     case Tok::KwStatic:
-      if (depth == 0)
+      if (member && b.Braces == 0)
         return;
       break;
     case Tok::Semi:
-      if (depth == 0) {
+      if (b.semiEnds()) {
         consume();
+        b.Open.clear();
         if (!decl)
           return;
         decl = false;
         continue;
       }
       break;
+    case Tok::LParen:
+    case Tok::LBracket:
+      b.push(kind());
+      break;
     case Tok::LBrace:
-      if (depth == 0)
-        decl = false; // its body: the braces delimit it
-      ++depth;
+      if (b.Braces == 0) {
+        declBody = decl; // its body: the braces delimit it
+        decl = false;
+      }
+      b.push(Tok::LBrace);
+      break;
+    case Tok::RParen:
+      b.close(Tok::LParen);
+      break;
+    case Tok::RBracket:
+      b.close(Tok::LBracket);
       break;
     case Tok::RBrace:
-      if (depth == 0)
+      if (!b.closeBrace())
+        return; // the enclosing block's
+      if (b.Braces == 0 && declBody) {
+        declBody = false; // on to the `;` or `}` after the declaration
+        break;
+      }
+      if (b.Open.empty()) {
+        consume();
+        if (!member)
+          skipElseTail();
         return;
-      --depth;
+      }
       break;
     default:
       break;
@@ -531,41 +629,6 @@ void Parser::skipElseTail() {
     skipPastMatchingBrace();
     if (last)
       return;
-  }
-}
-
-void Parser::skipToStatementBoundary() {
-  unsigned depth = 0;
-  bool decl = inBodilessDecl(); // in a declaration that may end in `;`
-  for (;;) {
-    if (depth == 0 && atBodilessDeclStart())
-      decl = true;
-    switch (kind()) {
-    case Tok::Eof:
-      return;
-    case Tok::Semi:
-      if (depth == 0) {
-        consume();
-        if (!decl)
-          return;
-        decl = false;
-        continue;
-      }
-      break;
-    case Tok::LBrace:
-      if (depth == 0)
-        decl = false; // its body: the braces delimit it
-      ++depth;
-      break;
-    case Tok::RBrace:
-      if (depth == 0)
-        return;
-      --depth;
-      break;
-    default:
-      break;
-    }
-    consume();
   }
 }
 
@@ -1074,7 +1137,7 @@ ClassDecl *Parser::parseClassDecl() {
     ok = false;
     if (Pos == before && !atBodilessDeclStart())
       consume(); // guarantee progress
-    skipToMemberBoundary();
+    skipToMemberBoundary(before);
   }
   leaveNesting();
   if (!expectCloseBrace("to close the class body", open) || !ok)
@@ -1211,7 +1274,7 @@ StructDecl *Parser::parseStructDecl() {
     ok = false;
     if (Pos == before && !atBodilessDeclStart())
       consume(); // guarantee progress
-    skipToMemberBoundary();
+    skipToMemberBoundary(before);
   }
   leaveNesting();
   if (!expectCloseBrace("to close the struct body", open) || !ok)
@@ -1508,7 +1571,7 @@ ImplDecl *Parser::parseImplDecl() {
     ok = false;
     if (Pos == before && !atBodilessDeclStart())
       consume(); // guarantee progress
-    skipToMemberBoundary();
+    skipToMemberBoundary(before);
   }
   leaveNesting();
   if (!expectCloseBrace("to close the 'impl' block", open) || !ok)
@@ -1578,7 +1641,7 @@ TraitDecl *Parser::parseTraitDecl() {
     ok = false;
     if (Pos == before && !atBodilessDeclStart())
       consume(); // guarantee progress
-    skipToMemberBoundary();
+    skipToMemberBoundary(before);
   }
   leaveNesting();
   if (!expectCloseBrace("to close the trait body", open) || !ok)
@@ -1998,7 +2061,7 @@ void Parser::parseStatementsUntilBrace(CompoundStmt *into) {
     }
     if (Pos == before && !atBodilessDeclStart())
       consume(); // guarantee progress
-    skipToStatementBoundary();
+    skipToStatementBoundary(before);
   }
 }
 
@@ -2833,7 +2896,7 @@ Stmt *Parser::parseMatchStmt() {
     ok = false;
     if (Pos == before && !atBodilessDeclStart())
       consume();
-    skipToMemberBoundary(); // next arm: a `}`-balanced skip is what we need
+    skipToMemberBoundary(before); // to the next arm
   }
   leaveNesting();
   if (!expectCloseBrace("to close the match", open) || !ok)
