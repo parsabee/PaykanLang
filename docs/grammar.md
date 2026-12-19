@@ -1104,10 +1104,11 @@ opened (and the `elif` and `else` blocks after that), or before the `}` of
 the enclosing block.  `( )`, `[ ]` and `{ }` nest on the way, so the `;` in
 `[v; n]` ends nothing.  A class, struct, `impl` or trait member and a match
 arm end the same way, or before the next member (`fn`, `view fn`,
-`static`).  At the top level it recovers at the next top-level declaration
-(`import`, `class`, `struct`, `enum`, `trait`, `impl` followed by a name or
-`!`, `fn`, `view fn`, `native`; an `async fn` at its `fn`), so
-one file can report several independent errors.  A `lock` statement and a
+`static`), and a top-level item the same way, or before the next top-level
+declaration (`import`, `class`, `struct`, `enum`, `trait`, `impl` followed
+by a name or `!`, `fn`, `view fn`, `native`; an `async fn` at its `fn`).
+So one file can report several independent errors, and a top-level `let`
+after a broken item is reported too.  A `lock` statement and a
 `parallel for` recover as the other statements do. Past the nesting limit it skips the
 block, the brackets or the parentheses one level too deep whole, through
 their closer, and after an `if`'s or an `elif`'s block one level too deep

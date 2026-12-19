@@ -689,6 +689,29 @@ TEST(GrammarEdge, RecoveryEndsWithTheFailedMember) {
             (Places{"2:11", "3:6", "5:10", "10:8", "11:20", "14:14"}));
 }
 
+// And a failed top-level item (#502): recovery stops after its `;` or the
+// `}` of its body, as well as at the next declaration, so what follows is
+// parsed, and a top-level `let` or an unknown word there is reported.
+TEST(GrammarEdge, RecoveryEndsWithTheFailedItem) {
+  EXPECT_EQ(errorPlaces("fn g(x: int ? ?) -> int { return 1; }\n"
+                        "let limit = 10;\n"
+                        "fn main() -> int { return 0; }\n"),
+            (Places{"1:15", "2:1"}));
+  EXPECT_EQ(errorPlaces("blah X = 3;\n"
+                        "blah Y = 4;\n"
+                        "fn main() -> int { return 0; }\n"),
+            (Places{"1:1", "2:1"}));
+  EXPECT_EQ(errorPlaces("fn f(x: ) -> int => g([1; 2]);\n"
+                        "let a = 1;\n"
+                        "fn h(x: ) => fn() -> int { return 1; };\n"
+                        "let b = 1;\n"
+                        "class A { n: int; }\n"
+                        "}\n"
+                        "import ::io\n"
+                        "fn main() -> int { return 0; }\n"),
+            (Places{"1:9", "2:1", "3:9", "4:1", "6:1", "8:1"}));
+}
+
 // -- Negative numbers are match patterns (#51)
 
 // `-` and a number is one literal of the negated value, spanning both (the

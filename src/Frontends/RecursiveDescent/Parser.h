@@ -168,21 +168,23 @@ private:
   }
 
   // -- Error recovery
-  void skipToTopLevelBoundary();
+  // Each skips the rest of a top-level item, a member or a statement whose
+  // parse began at Buf[start] and failed: through the `;` that ends it, or
+  // the `}` of a block it opened at its own level (a statement's
+  // `elif`/`else` blocks with it), and no further.  `( )` and `[ ]` nest
+  // like `{ }`, so the `;` in `[v; n]` ends nothing.  An item's skip also
+  // stops at the next top-level declaration, a member's at the next member.
+  //
   // A member's or a statement's skip steps over a declaration that may end
   // in `;` in place of its body (atBodilessDeclStart) whole, so that a body
   // left unclosed before `class B extn A;` reports one error, as it does
   // before `class B extn A { ... }`.  The loop that calls it then leaves
   // such a declaration's first token for the skip to consume.
-  //
-  // Each skips the rest of a member or a statement whose parse began at
-  // Buf[start] and failed: through the `;` that ends it, or the `}` of a
-  // block it opened at its own level (a statement's `elif`/`else` blocks
-  // with it), and no further.  `( )` and `[ ]` nest like `{ }`, so the `;`
-  // in `[v; n]` ends nothing.
+  enum class Skip { Item, Member, Statement };
+  void skipToTopLevelBoundary(size_t start);
   void skipToMemberBoundary(size_t start);
   void skipToStatementBoundary(size_t start);
-  void skipRestOf(size_t start, bool member);
+  void skipRestOf(size_t start, Skip what);
   /// At `class`, `trait` or a block's `impl`: a declaration that may
   /// end in `;` in place of its body.
   bool atBodilessDeclStart();

@@ -367,46 +367,8 @@ bool Parser::errorAtCurrent(const std::string &expected) {
 // braces on the way so that a broken nested block does not swallow the rest
 // of the enclosing one.
 
-void Parser::skipToTopLevelBoundary() {
-  unsigned depth = 0;
-  for (;;) {
-    switch (kind()) {
-    case Tok::Eof:
-      return;
-    case Tok::KwView:
-    case Tok::KwShared:
-    case Tok::KwAtomic:
-      if (depth == 0 && atMethodStart())
-        return;
-      break;
-    case Tok::KwFn:
-    case Tok::KwNative:
-    case Tok::KwClass:
-    case Tok::KwFinal:
-    case Tok::KwStruct:
-    case Tok::KwEnum:
-    case Tok::KwTrait:
-    case Tok::KwImport:
-      if (depth == 0)
-        return;
-      break;
-    case Tok::Ident:
-      // `impl X`: a block.
-      if (depth == 0 && atWordImpl(true))
-        return;
-      break;
-    case Tok::LBrace:
-      ++depth;
-      break;
-    case Tok::RBrace:
-      if (depth > 0)
-        --depth;
-      break;
-    default:
-      break;
-    }
-    consume();
-  }
+void Parser::skipToTopLevelBoundary(size_t start) {
+  skipRestOf(start, Skip::Item);
 }
 
 bool Parser::atBodilessDeclStart() {
@@ -425,9 +387,13 @@ bool Parser::inBodilessDecl() {
   return prev.Kind == Tok::Ident && prev.Text == "impl";
 }
 
-void Parser::skipToMemberBoundary(size_t start) { skipRestOf(start, true); }
+void Parser::skipToMemberBoundary(size_t start) {
+  skipRestOf(start, Skip::Member);
+}
 
-void Parser::skipToStatementBoundary(size_t start) { skipRestOf(start, false); }
+void Parser::skipToStatementBoundary(size_t start) {
+  skipRestOf(start, Skip::Statement);
+}
 
 namespace {
 
@@ -467,7 +433,7 @@ struct OpenBrackets {
 
 } // namespace
 
-void Parser::skipRestOf(size_t start, bool member) {
+void Parser::skipRestOf(size_t start, Skip what) {
   // What the failed parse took: the brackets it left open, and whether it
   // already took the construct's last token (a check after the end failed).
   OpenBrackets b;
@@ -497,15 +463,18 @@ void Parser::skipRestOf(size_t start, bool member) {
     }
   }
   if (ended) {
-    if (endedBlock && !member)
+    if (endedBlock && what == Skip::Statement)
       skipElseTail();
     return;
   }
 
-  bool decl = inBodilessDecl(); // in a declaration that may end in `;`
-  bool declBody = false;        // in the braces of such a declaration
+  // Inside a body, a declaration that may end in `;` (a body left unclosed
+  // before it) is skipped whole; at the top level it starts the next item.
+  const bool inBody = what != Skip::Item;
+  bool decl = inBody && inBodilessDecl();
+  bool declBody = false; // in the braces of such a declaration
   for (;;) {
-    if (b.Braces == 0 && atBodilessDeclStart())
+    if (inBody && b.Braces == 0 && atBodilessDeclStart())
       decl = true;
     switch (kind()) {
     case Tok::Eof:
@@ -513,12 +482,31 @@ void Parser::skipRestOf(size_t start, bool member) {
     case Tok::KwView:
     case Tok::KwShared:
     case Tok::KwAtomic:
-      if (member && b.Braces == 0 && atMethodStart())
+      if (what != Skip::Statement && b.Braces == 0 && atMethodStart())
         return;
       break;
     case Tok::KwFn:
+      // Not at a lambda's or a function type's `fn(`.
+      if (what != Skip::Statement && b.Braces == 0 && kind(1) != Tok::LParen)
+        return;
+      break;
     case Tok::KwStatic:
-      if (member && b.Braces == 0)
+      if (what == Skip::Member && b.Braces == 0)
+        return;
+      break;
+    case Tok::KwNative:
+    case Tok::KwClass:
+    case Tok::KwFinal:
+    case Tok::KwStruct:
+    case Tok::KwEnum:
+    case Tok::KwTrait:
+    case Tok::KwImport:
+      if (what == Skip::Item && b.Braces == 0)
+        return;
+      break;
+    case Tok::Ident:
+      // `impl X`: a block.
+      if (what == Skip::Item && b.Braces == 0 && atWordImpl(true))
         return;
       break;
     case Tok::Semi:
@@ -549,16 +537,21 @@ void Parser::skipRestOf(size_t start, bool member) {
       b.close(Tok::LBracket);
       break;
     case Tok::RBrace:
-      if (!b.closeBrace())
-        return; // the enclosing block's
+      if (!b.closeBrace()) {
+        if (inBody)
+          return; // the enclosing block's
+        break;    // a stray one: there is no enclosing block
+      }
       if (b.Braces == 0 && declBody) {
         declBody = false; // on to the `;` or `}` after the declaration
         break;
       }
       if (b.Open.empty()) {
         consume();
-        if (!member)
-          skipElseTail();
+        if (what == Skip::Statement)
+          skipElseTail(); // a `;` after it is an empty statement
+        else
+          accept(Tok::Semi); // `fn f(x: ) => fn() { ... };`
         return;
       }
       break;
@@ -747,7 +740,7 @@ TranslationUnit *Parser::parseTranslationUnit() {
     if (!ok) {
       if (Pos == before)
         consume(); // guarantee progress
-      skipToTopLevelBoundary();
+      skipToTopLevelBoundary(before);
     } else {
       loc = span(loc);
     }
