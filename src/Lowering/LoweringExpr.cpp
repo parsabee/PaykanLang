@@ -92,9 +92,9 @@ ast::Expr *ModuleLowering::ExprEmitter::visitedFirst(ast::Expr *e) {
     if (!ty)
       return nullptr;
     // An element of an `atomic` array: the array's handle,
-    // emitAtomicMethodCall.
+    // emitAtomicMethodCall.  (An enum's method reads the element's tag.)
     if (auto *se = ast::dyn_cast<ast::SubscriptExpr>(recv);
-        se && se->isAtomicElement())
+        se && se->isAtomicElement() && !m->readsCellReceiver())
       return se->getArray();
     // A field's function value: in a struct's bytes, or in an object.
     if (m->isFieldCall())
@@ -117,9 +117,11 @@ ast::Expr *ModuleLowering::ExprEmitter::visitedFirst(ast::Expr *e) {
       return L.memValueVisitsFirst(recv);
     // An enum's method takes the receiver's storage (emitReceiverAddress):
     // a place's is reached without emitting it as a value (emitInoutArg),
-    // and only a temporary is emitted here.
+    // and only a temporary is emitted here, a cell's tag among them.
     if (ast::isa<ast::EnumType>(ty) && !ast::isMemType(ty))
-      return ModuleLowering::receiverIsPlace(recv) ? nullptr : recv;
+      return ModuleLowering::receiverIsPlace(recv) && !m->readsCellReceiver()
+                 ? nullptr
+                 : recv;
     if ((ast::isa<ast::OptionalType>(ty) &&
          m->getMethodName() == kMethodToString) ||
         ast::isa<ast::TupleType>(ty) || ast::isa<ast::EnumType>(ty))
@@ -1399,8 +1401,11 @@ Val ModuleLowering::ExprEmitter::visitMethodCallExpr(
     return L.emitMoveOutCheck(node, emitValueMethodCall(node, st, wantAddress));
   }
   // An enum's method, the same way (#578); its `toString()` is the builtin
-  // one, below.
-  if (auto *et = L.getExprEnumType(node->getReceiver());
+  // one, below.  A cell's tag is the enum its receiver was typed as, where
+  // the variable or field is the cell.
+  if (auto *et = node->readsCellReceiver()
+                     ? ast::dyn_cast<ast::EnumType>(recvResolved)
+                     : L.getExprEnumType(node->getReceiver());
       et && et->findMethod(node->getMethodName()))
     return L.emitMoveOutCheck(node, emitValueMethodCall(node, et, wantAddress));
   // `o.toString()` on an optional (the builtin `Showable`).

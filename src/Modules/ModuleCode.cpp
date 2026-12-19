@@ -299,27 +299,36 @@ struct Held {
 
 /// Whether the IFACE type @p type is a cell and nothing more: `atomic` and
 /// the name of what it holds, then the one length of a cell of an array
-/// (`atomic int`, `atomic int[4]`), behind the qualifiers a template writes
-/// before its type argument, if it has any (`atomic atomic int[2]`, an
-/// `atomic T`; `@shared atomic int[2]`, the argument of a
-/// `Slot<shared T>`).  A suffix after a cell is no part of it:
-/// `atomic int?[2]` is an array, of optional handles.
-bool isCell(std::string_view type) {
+/// (`atomic int`, `atomic int[4]`, `atomic $m::Tag`), behind the qualifiers
+/// a template writes before its type argument, if it has any (`atomic
+/// atomic int[2]`, an `atomic T`; `@shared atomic int[2]`, the argument of
+/// a `Slot<shared T>`).  A suffix after a cell is no part of it: `atomic
+/// int?[2]` is an array, of optional handles.
+bool isCell(std::string_view type, const DescribedTypes &types) {
   static constexpr std::string_view kAtomic = "atomic ";
-  // `atomic` names a cell when what follows is a builtin type, what a cell
-  // holds, and the qualifier of a frozen object when it is a reference's
-  // name (sema::atExportedCell reads the two apart the same way).
-  const auto names = [](std::string_view rest) {
+  // Where the name of what a cell holds ends: at its length or a suffix,
+  // a type argument's brackets aside.
+  const auto nameEnd = [](std::string_view rest) {
+    size_t depth = 0, i = 0;
+    for (; i < rest.size(); ++i) {
+      if (rest[i] == '<')
+        ++depth;
+      else if (rest[i] == '>' && depth > 0)
+        --depth;
+      else if (depth == 0 && (rest[i] == '[' || rest[i] == '?'))
+        break;
+    }
+    return i;
+  };
+  // `atomic` names a cell when what follows is a builtin type or an enum
+  // without payloads, what a cell holds, and the qualifier of a frozen
+  // object when it is a reference's name (sema's exportedCellContents reads
+  // the two apart the same way).
+  const auto names = [&](std::string_view rest) {
     if (!rest.starts_with(kAtomic))
       return false;
     rest.remove_prefix(kAtomic.size());
-    const size_t end = static_cast<size_t>(
-        std::find_if_not(rest.begin(), rest.end(),
-                         [](char c) {
-                           return std::isalnum(static_cast<unsigned char>(c)) !=
-                                  0;
-                         }) -
-        rest.begin());
+    const std::string_view name = rest.substr(0, nameEnd(rest));
     // What a cell holds (ast::builtinKindOfName, `void` aside, which no
     // cell holds): read here by name, as this library sees no AST.
     static constexpr std::string_view kContents[] = {
@@ -329,9 +338,9 @@ bool isCell(std::string_view type) {
         names::kTypeUnsigned, names::kTypeFloat, names::kTypeF16,
         names::kTypeF32,      names::kTypeF64,   names::kTypeBool,
         names::kTypeChar};
-    const std::string_view name = rest.substr(0, end);
     return std::find(std::begin(kContents), std::end(kContents), name) !=
-           std::end(kContents);
+               std::end(kContents) ||
+           among(types.Enums, name);
   };
   static constexpr std::string_view kQualifiers[] = {
       "atomic ", "shared mutable ", "mutex ", "shared "};
@@ -352,14 +361,10 @@ bool isCell(std::string_view type) {
   if (!names(type))
     return false;
   type.remove_prefix(kAtomic.size());
-  const auto alnum = [](char c) {
-    return std::isalnum(static_cast<unsigned char>(c)) != 0;
-  };
   const auto digit = [](char c) {
     return std::isdigit(static_cast<unsigned char>(c)) != 0;
   };
-  const size_t name = static_cast<size_t>(
-      std::find_if_not(type.begin(), type.end(), alnum) - type.begin());
+  const size_t name = nameEnd(type);
   if (name == 0)
     return false;
   type.remove_prefix(name);
@@ -386,7 +391,7 @@ std::optional<Held> heldAs(std::string_view type, const DescribedTypes &types) {
   using pir::Type;
   // Before the suffixes: the length of `atomic int[4]` is the cell's, and
   // so is the one of `shared atomic int[4]`, which is no array of anything.
-  if (isCell(type))
+  if (isCell(type, types))
     return Held{Held::Value, Type::Box};
   // A tuple's or a function type's name starts with its parenthesis: what
   // follows the matching one says which (` -> R` a function type's), and

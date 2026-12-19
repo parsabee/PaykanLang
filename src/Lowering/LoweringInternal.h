@@ -1400,9 +1400,10 @@ private:
   /// its own storage where it is a place, so a method that assigns to
   /// `self` writes the receiver, and a slot of its own for a temporary.
   /// Objects the address is reached through are added to @p keep, which the
-  /// caller releases after the call.
+  /// caller releases after the call.  @p readsCell: the receiver is the
+  /// tag read from an `atomic` cell, a temporary whatever its place.
   Val emitReceiverAddress(ast::Expr *recv, ast::Type *owner,
-                          std::vector<Val> &keep);
+                          std::vector<Val> &keep, bool readsCell = false);
   /// The functions of @p ed's enum methods, with their bodies to lower.
   void declareEnum(ast::EnumDecl *ed);
   /// Lower the body of @p funcDecl, a method of @p ed's enum @p et, into

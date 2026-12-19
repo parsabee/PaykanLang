@@ -445,7 +445,8 @@ Val ModuleLowering::ExprEmitter::emitValueMethodCall(ast::MethodCallExpr *node,
   // an element's own bytes, or a temporary's, released after the call.
   size_t mark = L.MemTemps.size();
   std::vector<Val> keep;
-  Val self = L.emitReceiverAddress(node->getReceiver(), owner, keep);
+  Val self = L.emitReceiverAddress(node->getReceiver(), owner, keep,
+                                   node->readsCellReceiver());
   if (!self)
     return Val();
   // An awaited `view fn` of storage another task may change while this one

@@ -250,6 +250,18 @@ bool Sema::checkMethodReceiver(const ast::MethodCallExpr *call,
   // an ordinary field, so no other receiver check is their concern.
   if (method->isAtomicMethod() || method->isView())
     return true;
+  // A cell's tag is read for the call, so a method that may change its
+  // receiver would change that copy, and the cell not at all: the cell
+  // changes by its own operations.
+  if (call->readsCellReceiver()) {
+    error(call->getLocation(),
+          "'" + placeText(call->getReceiver()) + "' is an 'atomic " +
+              typeName(call->getReceiver()->getResolvedType()) +
+              "', which changes by '=', 'exchange' and 'compareExchange' "
+              "only, and '" +
+              call->getMethodName() + "' is not a 'view fn'");
+    return false;
+  }
   // `self.m()` in a method that may change `self`: whether that changes
   // `self` depends on m, which the warning works out once every body is
   // checked.

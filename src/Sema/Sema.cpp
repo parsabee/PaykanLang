@@ -1308,6 +1308,10 @@ bool Sema::isAtomicContents(ast::Type *ty) {
   ast::Type *element = ty;
   if (auto *ft = ast::dyn_cast<ast::FixedArrayType>(ty))
     element = ft->getElementType();
+  // An enum whose variants hold nothing is its tag, a number the cell holds
+  // as it holds an `int`.
+  if (const auto *et = ast::dyn_cast<ast::EnumType>(element))
+    return !et->hasPayloads();
   const auto *bt = ast::dyn_cast<ast::BuiltinType>(element);
   return bt && bt->getTypeKind() != ast::BuiltinType::Void;
 }
@@ -1333,8 +1337,9 @@ ast::Type *Sema::resolveAtomicAnnotation(ast::AtomicType *at,
 }
 
 std::string Sema::notAtomicContentsError(const std::string &type, bool object) {
-  std::string msg = "'atomic' holds a number, a 'bool', a 'char' or a "
-                    "fixed array of them, not '";
+  std::string msg = "'atomic' holds a number, a 'bool', a 'char', an enum "
+                    "whose variants have no fields or a fixed array of them, "
+                    "not '";
   msg += type;
   msg += "'";
   if (object) {
@@ -3124,10 +3129,8 @@ void Sema::ExprChecker::typeChainBelow(ast::Expr *e) {
     // takes its handle (the prototype).
     ast::Expr *outer = std::next(it) == links.rend() ? e : *std::next(it);
     S.WantAtomicHandle =
-        ((ast::isa<ast::MethodCallExpr>(outer) ||
-          ast::isa<ast::SubscriptExpr>(outer)) &&
-         Sema::isPlaceChain(*it)) ||
-        (ast::isa<ast::MethodCallExpr>(outer) && Sema::isElementOfPlace(*it));
+        (ast::isa<ast::SubscriptExpr>(outer) && Sema::isPlaceChain(*it)) ||
+        (ast::isa<ast::MethodCallExpr>(outer) && Sema::receiverTakesCell(*it));
     ChainTypes[*it] = visit(*it);
     S.WantAtomicHandle = false;
   }
@@ -4091,9 +4094,9 @@ ast::Type *Sema::ExprChecker::checkMethodCall(ast::MethodCallExpr *node) {
     S.MethodExpectations.erase(it);
   }
   // Resolve receiver type.  A method call on an `atomic` place (the
-  // prototype) takes its handle, not its value.
-  S.WantAtomicHandle = Sema::isPlaceChain(node->getReceiver()) ||
-                       Sema::isElementOfPlace(node->getReceiver());
+  // prototype) takes its handle, not its value: a field's or an element's
+  // of a temporary too (`mk().state.num()`).
+  S.WantAtomicHandle = Sema::receiverTakesCell(node->getReceiver());
   auto *recvTy = visit(node->getReceiver());
   S.WantAtomicHandle = false;
   if (!recvTy)
@@ -4104,8 +4107,22 @@ ast::Type *Sema::ExprChecker::checkMethodCall(ast::MethodCallExpr *node) {
                      "call '" + node->getMethodName() + "' on");
     return nullptr;
   }
-  if (auto *at = ast::dyn_cast<ast::AtomicType>(recvTy))
-    return S.checkAtomicMethodCall(node, at);
+  if (auto *at = ast::dyn_cast<ast::AtomicType>(recvTy)) {
+    if (!S.readsCellForMethod(node, at))
+      return S.checkAtomicMethodCall(node, at);
+    // An enum's own method runs on the tag the cell holds, read once: the
+    // cell changes by its own operations only (checkMethodReceiver).
+    ast::Expr *recv = node->getReceiver();
+    if (Sema::receiverTakesCell(recv)) {
+      if (!S.readCellArg(recv, at))
+        return nullptr;
+    } else {
+      recv->setLoadsCell();
+      recv->setResolvedType(at->getInnerType());
+    }
+    node->setReadsCellReceiver();
+    recvTy = at->getInnerType();
+  }
   if (!S.checkNotMutex(node->getReceiver(), node->getLocation()))
     return nullptr;
   // A `mem::Buffer<T>` of the enclosing function in a `parallel for` body
@@ -4604,10 +4621,12 @@ ast::Type *Sema::ExprChecker::cellField(ast::MemberAccessExpr *node,
 
 ast::Type *
 Sema::ExprChecker::visitMemberAccessExpr(ast::MemberAccessExpr *node) {
-  // (WantArrayCellHandle is the field's: the receiver, typed first, is no
-  // cell.)
+  // (WantAtomicHandle and WantArrayCellHandle are the field's: the
+  // receiver, typed first, is no cell, and a call there would take them.)
   const bool arrayCellHandle = std::exchange(S.WantArrayCellHandle, false);
+  const bool cellHandle = std::exchange(S.WantAtomicHandle, false);
   auto *recvTy = visit(node->getReceiver());
+  S.WantAtomicHandle = cellHandle;
   if (!recvTy)
     return nullptr;
   if (!S.checkNotMutex(node->getReceiver(), node->getLocation()))
@@ -5259,7 +5278,10 @@ Sema::ExprChecker::visitTupleLiteralExpr(ast::TupleLiteralExpr *node) {
 }
 
 ast::Type *Sema::ExprChecker::visitTupleIndexExpr(ast::TupleIndexExpr *node) {
+  // (WantAtomicHandle is the element's: the tuple is no cell.)
+  const bool cellHandle = std::exchange(S.WantAtomicHandle, false);
   auto *recvTy = visit(node->getTuple());
+  S.WantAtomicHandle = cellHandle;
   if (!recvTy)
     return nullptr;
   if (auto *st = ast::dyn_cast<ast::StructType>(recvTy)) {

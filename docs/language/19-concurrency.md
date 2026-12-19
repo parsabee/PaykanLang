@@ -1093,6 +1093,9 @@ between cores, so a cell changed on *every* iteration is reported:
 warning: 'hits' changes on every iteration of the 'parallel for': each atomic operation moves its cache line between cores, at many times a reduction's cost; count in a reduction (a plain variable of the enclosing function, '+='), or change it less often
 ```
 
+A store (`=`) on every iteration is reported too, without the reduction, which stands in
+for an add alone.
+
 Starting the threads has a cost of its own, so a light body (no call and no loop of its own)
 over fewer than 4096 iterations runs in order on the calling thread; a body with a call or a
 loop may be heavy however short the range, and always runs on the pool. The costs are
@@ -1401,9 +1404,10 @@ block what reads and writes the contents.
 
 ## `atomic` cells
 
-`atomic T` is a cell holding one number, `bool` or `char` that any thread may change with
-one atomic operation at a time. `T` is any number type (`int`, `float`, `u8`, `f32`, ...),
-`bool`, `char` or a [fixed array of them](#atomic-arrays). Over a reference the same word
+`atomic T` is a cell holding one number, `bool`, `char` or enum variant that any thread
+may change with one atomic operation at a time. `T` is any number type (`int`, `float`,
+`u8`, `f32`, ...), `bool`, `char`, an [enum whose variants have no fields](#enum-cells) or
+a [fixed array of them](#atomic-arrays). Over a reference the same word
 is the frozen object instead ([below](#atomic-objects)); over any other value it is
 an error. A read of the place is an
 atomic load and `=` an atomic store; `+=` and `-=` are one atomic add or subtract, over a
@@ -1490,8 +1494,8 @@ right of an assignment to it, and every compound operator but `+=` and `-=`. A c
 `mutable`, since its operations are its writes, and nor does the object form
 ([below](#atomic-objects)). A
 value that is no cell's contents and no
-reference either, a struct or a tuple, takes no `atomic` at all -- though a struct,
-a variant and a tuple all hold cells ([below](#cells-in-a-struct-a-variant-or-a-tuple)):
+reference either, a struct, a tuple or an enum with fields, takes no `atomic` at all --
+though a struct, a variant and a tuple all hold cells ([below](#cells-in-a-struct-a-variant-or-a-tuple)):
 
 ```pkn
 fn main() -> int {
@@ -1509,6 +1513,89 @@ Error:
 'hits' is 'atomic': 'hits = ...' reads and writes it separately; write 'hits += e', or use 'exchange' or 'compareExchange'
 'hits' is 'atomic': this operator reads and writes it separately; its atomic operations are '+=', '-=', 'exchange' and 'compareExchange'
 'atomic' qualifies a reference; '(int, int)' is a value
+```
+
+### Enum cells
+
+An [enum](07-enums.md) whose variants have no fields fits in a cell, which holds one of its
+variants: a state every thread may see and change. A read is an atomic load, `=` an atomic
+store, and `exchange` and `compareExchange` work as on a number -- the way to move from one
+state to the next when another thread may be doing the same. `+=` and `-=` are a number's
+alone. A `view fn` of the enum reads the cell's variant, and a `match` matches it; a
+method that writes `self` changes the variant by reading it and writing it separately, so
+a cell refuses it.
+
+```pkn
+import ::io;
+
+enum Phase { Waiting, Running, Done }
+
+impl Phase {
+  view fn label() -> Str {
+    match self {
+      Waiting { return "waiting"; }
+      Running { return "running"; }
+      Done { return "done"; }
+    }
+  }
+}
+
+fn main() -> int {
+  phase: atomic Phase = Phase::Waiting;
+  expected = Phase::Waiting;
+  let won = phase.compareExchange(expected, Phase::Running);   // True: this caller starts it
+  let lost = phase.compareExchange(expected, Phase::Running);  // False: it holds Running, now in 'expected'
+  io::println(phase.label() + " " + Str(won) + " " + Str(lost) + " " + Str(expected));
+  parallel for i in 0..100 {
+    if i == 99 { phase = Phase::Done; }                        // an atomic store, from any thread
+  }
+  match phase {
+    Done { io::println("finished"); }
+    _ { io::println("still " + phase.label()); }
+  }
+  let was = phase.exchange(Phase::Waiting);
+  io::println(Str(was) + " -> " + Str(phase));
+  return 0;
+}
+```
+
+Output:
+
+```
+running True False Running
+finished
+Done -> Waiting
+```
+
+A method that writes `self`, and an enum whose variants hold fields, are errors:
+
+```pkn
+enum Phase { Waiting, Running, Done }
+
+impl Phase {
+  fn advance() {
+    match self {
+      Waiting { self = Phase::Running; }
+      _ { self = Phase::Done; }
+    }
+  }
+}
+
+enum Shape { Dot, Circle(r: int) }
+
+fn main() -> int {
+  let phase: atomic Phase = Phase::Waiting;
+  phase.advance();
+  let s: atomic Shape = Shape::Dot;
+  return 0;
+}
+```
+
+Error:
+
+```
+'phase' is an 'atomic Phase', which changes by '=', 'exchange' and 'compareExchange' only, and 'advance' is not a 'view fn'
+'atomic' holds a number, a 'bool', a 'char', an enum whose variants have no fields or a fixed array of them, not 'Shape': its variant 'Circle' has fields
 ```
 
 ### Atomic arrays

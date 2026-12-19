@@ -320,6 +320,9 @@ while i < 4 {
 }
 ```
 
+A state that several threads share and change goes in an `atomic` cell, which holds an enum
+whose variants have no fields ([Enum cells](19-concurrency.md#enum-cells)).
+
 For the full mechanics of `match`, including value-mode matching on builtin types, bindings,
 and the complete set of rules, see [Match](08-match.md).
 

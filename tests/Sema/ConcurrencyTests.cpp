@@ -2014,14 +2014,18 @@ fn main() -> int {
 })");
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
   EXPECT_EQ(r.ErrorCount, 0u) << r.Diagnostics;
-  const std::string warns =
+  const std::string every =
       "' changes on every iteration of the 'parallel for': each atomic "
       "operation moves its cache line between cores, at many times a "
-      "reduction's cost; count in a reduction (a plain variable of the "
-      "enclosing function, '+='), or change it less often";
+      "reduction's cost; ";
+  const std::string counts = every + "count in a reduction (a plain "
+                                     "variable of the enclosing function, "
+                                     "'+='), or change it less often";
+  // A store has no reduction to stand in for it.
+  const std::string stores = every + "change it less often";
   for (const std::string &diag :
-       {":6:5: warning: 'hits" + warns, ":7:5: warning: 'st.served" + warns,
-        ":8:5: warning: 'hits" + warns})
+       {":6:5: warning: 'hits" + counts, ":7:5: warning: 'st.served" + counts,
+        ":8:5: warning: 'hits" + stores})
     EXPECT_NE(r.Diagnostics.find(diag), std::string::npos) << diag << "\n"
                                                            << r.Diagnostics;
   EXPECT_EQ(countWarnings(r), 3u) << r.Diagnostics;
@@ -2427,6 +2431,74 @@ fn main() -> int {
           ":15:34: error: 'compareExchange' writes the value it found into "
           "its first argument"});
   expectCleanLines(r, {":13:", ":14:"});
+}
+
+// An enum whose variants have no fields is a cell's contents: `=`,
+// `exchange`, `compareExchange`, `==`, a snapshot by its type and a `view fn`
+// (on a cell a call returns too) are the cell's, and a method that writes
+// `self`, `+=` and a store of what the cell is read for are not.  An enum
+// with fields is no contents, in a cell of an array and an optional too, and
+// a store to an `atomic bool` of what it reads offers no `+=`.
+TEST(Concurrency, AnEnumWithoutFieldsIsACellsContents) {
+  auto r = semaCheck(R"(enum Tag { Idle, Busy }
+impl Tag {
+  view fn num() -> int { match self { Idle { return 1; } Busy { return 2; } } }
+  fn flip() { match self { Idle { self = Tag::Busy; } Busy { self = Tag::Idle; } } }
+}
+enum Shape { Dot, Circle(r: int) }
+class Job { state: atomic Tag; }
+fn mk() -> Job { return Job(Tag::Busy); }
+fn main() -> int {
+  t: atomic Tag = Tag::Idle;
+  t = Tag::Busy;
+  let was = t.exchange(Tag::Idle);
+  e = Tag::Idle;
+  let ok = t.compareExchange(e, Tag::Busy);
+  let n = t.num() + mk().state.num();
+  let snap: Tag = t;
+  let same = t == Tag::Busy;
+  t.flip();
+  t += Tag::Busy;
+  t = if t == Tag::Idle then Tag::Busy else Tag::Idle;
+  j = Job(Tag::Idle);
+  j.state.flip();
+  let s: atomic Shape = Shape::Dot;
+  let a: atomic Shape[2] = [Shape::Dot; 2];
+  let o: atomic Shape? = None;
+  let c: atomic Tag = t;
+  b: atomic bool = False;
+  b = not b;
+  return 0;
+})");
+  EXPECT_EQ(r.ErrorCount, 9u) << r.Diagnostics;
+  const std::string written =
+      "', which changes by '=', 'exchange' and 'compareExchange' only, and "
+      "'flip' is not a 'view fn'";
+  const std::string contents =
+      "error: 'atomic' holds a number, a 'bool', a 'char', an enum whose "
+      "variants have no fields or a fixed array of them, not '";
+  const std::string fields = "': its variant 'Circle' has fields";
+  // NOLINTBEGIN(bugprone-suspicious-missing-comma)
+  expectErrors(
+      r,
+      {(":18:3: error: 't' is an 'atomic Tag" + written).c_str(),
+       ":19:3: error: 't' is an 'atomic Tag': 'Tag' has no arithmetic, so "
+       "neither '+=' nor '-='; its atomic operations are '=', 'exchange' and "
+       "'compareExchange'",
+       ":20:3: error: 't' is 'atomic': 't = ...' reads and writes it "
+       "separately; use 'exchange' or 'compareExchange'",
+       (":22:3: error: 'j.state' is an 'atomic Tag" + written).c_str(),
+       (":23:3: " + contents + "Shape" + fields).c_str(),
+       (":24:3: " + contents + "Shape[2]" + fields).c_str(),
+       (":25:3: " + contents + "Shape" + fields).c_str(),
+       ":26:3: error: cannot copy 't' (an 'atomic Tag'); write 'move t' to "
+       "transfer it, 't.clone()' to copy it or 'let v: Tag = t' to take its "
+       "value",
+       ":28:3: error: 'b' is 'atomic': 'b = ...' reads and writes it "
+       "separately; use 'exchange' or 'compareExchange'"});
+  // NOLINTEND(bugprone-suspicious-missing-comma)
+  expectCleanLines(r, {":10:", ":11:", ":12:", ":13:", ":14:", ":15:", ":16:",
+                       ":17:", ":21:", ":27:"});
 }
 
 // -- `mutex`

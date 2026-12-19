@@ -832,9 +832,15 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// A warning when the atomic @p place of the enclosing function changes
   /// on every iteration of a `parallel for` (the statement at @p loc is
   /// the body's own, under no condition): each operation moves the cell's
-  /// cache line between cores (benchmarks/README.md).
-  void warnAtomicEveryIteration(const ast::Expr *place,
-                                ast::SourceLocation loc);
+  /// cache line between cores (benchmarks/README.md).  @p counts: the
+  /// change is an add (`+=`, `-=`), which a reduction may stand in for.
+  void warnAtomicEveryIteration(const ast::Expr *place, ast::SourceLocation loc,
+                                bool counts);
+  /// Whether @p node, a method call on the cell @p at, calls a method of
+  /// the enum the cell holds: one that is no cell operation (`exchange`,
+  /// `compareExchange`, `clone`), which runs on the tag the cell holds.
+  static bool readsCellForMethod(const ast::MethodCallExpr *node,
+                                 const ast::AtomicType *at);
   /// `x.exchange(v)` and `x.compareExchange(expected, desired)` on an
   /// `atomic` place: the result's type, or nullptr after an error.
   ast::Type *checkAtomicMethodCall(ast::MethodCallExpr *node,
@@ -845,6 +851,10 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   static ast::AtomicType *cellSlot(ast::Type *want);
   /// A variable, or a field reached through variables and fields only.
   static bool isPlaceChain(const ast::Expr *e);
+  /// Whether @p e, a method call's receiver, is taken as the cell it names
+  /// where it names one: a place, an element of one, or a field or tuple
+  /// element of any value.
+  static bool receiverTakesCell(const ast::Expr *e);
   /// Whether the place chain @p e starts at a `move` (`move x`, `(move
   /// x).f`): typing it again would see the variable moved.
   static bool movesPlace(const ast::Expr *e);
@@ -962,7 +972,8 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   bool checkCellWritable(const ast::Expr *recv, const ast::Expr *place,
                          ast::SourceLocation loc);
   /// Whether @p ty is what an `atomic` cell holds: a number, a `bool`, a
-  /// `char`, or a fixed-size array of them.
+  /// `char`, an enum whose variants hold nothing, or a fixed-size array of
+  /// them.
   static bool isAtomicContents(ast::Type *ty);
   /// Error at @p loc (and false) when @p name was moved.  @p owner: the
   /// scope that declares it, where the current one does not reach it (a

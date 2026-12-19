@@ -62,7 +62,8 @@ namespace sema {
 /// "Str?[]" is a slice of optional strings, "int[2]?" would be an optional
 /// array, and "(Node?, int)[3]" an array of tuples.  A cell (`atomic int`,
 /// docs/language/19-concurrency.md) holds what Sema::resolveAtomicAnnotation
-/// lets it: a number, a `bool` or a `char`, or a fixed array of them, whose
+/// lets it: a number, a `bool`, a `char` or an enum without payloads, or a
+/// fixed array of them, whose
 /// one length is the cell's own (`atomic int[4]` is one cell of four
 /// elements, as the source grammar reads it).  The only suffix a cell takes
 /// is '?', the optional handle a template's `T?` makes of it: Sema has no
@@ -75,37 +76,83 @@ namespace sema {
 /// (leaving @p pos wherever it stopped) if the text is malformed or a base
 /// name is unknown in @p ctx.
 /// What the name of a cell's type starts with (`atomic int`, `atomic
-/// int[4]`): the word, then what it holds, a builtin type.  `atomic Node`
-/// is the qualifier of a frozen object instead, and `atomic atomic int[2]`
-/// is that qualifier over a cell.
+/// int[4]`): the word, then what it holds, a builtin type or an enum without
+/// payloads.  `atomic Node` is the qualifier of a frozen object instead, and
+/// `atomic atomic int[2]` is that qualifier over a cell.
 static constexpr std::string_view kExportedCell = "atomic ";
 
-/// Whether a cell's type is spelled at @p pos in @p text: the name after
-/// `atomic ` is a builtin type's, what a cell holds.  (`void` is one, and
-/// no cell holds it: it is read here and refused as the cell it spells.)
-static bool atExportedCell(const std::string &text, size_t pos) {
+/// Where the plain type name at @p pos in @p text ends: at the next ',' or
+/// ')' at this nesting level, the next suffix or space, or the end; a
+/// generic instantiation's type arguments (`Pair<Str, int>`) are part of
+/// it.  npos when its '<' and '>' do not match.
+static size_t exportedNameEnd(const std::string &text, size_t pos) {
+  while (pos < text.size() && text[pos] != ',' && text[pos] != ')' &&
+         text[pos] != '[' && text[pos] != '?' && text[pos] != '>' &&
+         text[pos] != ' ') {
+    if (text[pos] == '<') {
+      // Instantiation name: skip to the matching '>' (the '>' of a function
+      // type's '->' among the arguments is not one).
+      int depth = 0;
+      do {
+        if (text[pos] == '<')
+          ++depth;
+        else if (text[pos] == '-' && pos + 1 < text.size() &&
+                 text[pos + 1] == '>')
+          ++pos;
+        else if (text[pos] == '>')
+          --depth;
+        ++pos;
+      } while (pos < text.size() && depth > 0);
+      if (depth != 0)
+        return std::string::npos;
+      continue;
+    }
+    ++pos;
+  }
+  return pos;
+}
+
+/// Whether a cell's type is spelled at @p pos in @p text: after `atomic `,
+/// a builtin type's name, or, given @p ctx, an enum's without payloads
+/// (`atomic $m::Tag`); `atomic Node` is the qualifier of a frozen object.
+/// @p name is set to the name of what the cell holds and @p end past it.
+/// (`void` is a builtin, and no cell holds it: it is read here and refused
+/// as the cell it spells.)
+static bool atExportedCell(ast::ASTContext *ctx, const std::string &text,
+                           size_t pos, std::string *name = nullptr,
+                           size_t *end = nullptr) {
   if (text.compare(pos, kExportedCell.size(), kExportedCell) != 0)
     return false;
   const size_t start = pos + kExportedCell.size();
-  size_t end = start;
-  while (end < text.size() &&
-         std::isalnum(static_cast<unsigned char>(text[end])))
-    ++end;
+  const size_t stop = exportedNameEnd(text, start);
+  if (stop == std::string::npos || stop == start)
+    return false;
+  const std::string held = text.substr(start, stop - start);
   ast::BuiltinType::Kind kind;
-  return ast::builtinKindOfName(
-      std::string_view(text).substr(start, end - start), kind);
+  const ast::Type *found = ctx ? ctx->lookupType(held) : nullptr;
+  const auto *et = found ? ast::dyn_cast<ast::EnumType>(found) : nullptr;
+  if (!ast::builtinKindOfName(held, kind) && !(et && !et->hasPayloads()))
+    return false;
+  if (name)
+    *name = held;
+  if (end)
+    *end = stop;
+  return true;
 }
 
 /// The qualifier spelled at @p pos in @p text (`shared mutable `, ...), moving
-/// @p pos past it; the bare form, and @p pos unmoved, when none is.
+/// @p pos past it; the bare form, and @p pos unmoved, when none is.  Without
+/// @p ctx, `atomic` before an enum's name reads as the qualifier (a name
+/// for a message, splitExportedQualifier).
 static ast::Qualifier readExportedQualifier(const std::string &text,
-                                            size_t &pos) {
+                                            size_t &pos,
+                                            ast::ASTContext *ctx = nullptr) {
   // `@shared Node`: the qualifier a template's type argument gave a member
   // of an instance (ast::Qualifier::FromArgument, #368).
   const bool fromArgument = pos < text.size() && text[pos] == '@';
   if (fromArgument)
     ++pos;
-  if (atExportedCell(text, pos)) {
+  if (atExportedCell(ctx, text, pos)) {
     // `atomic int`: a cell, not the qualifier of a frozen object, as the
     // source reads `atomic` over a value (resolveQualifiedAnnotation).
     if (fromArgument)
@@ -260,7 +307,7 @@ static ast::Type *parseExportedType(ast::ASTContext &ctx,
 static ast::Type *parseExportedPlainType(ast::ASTContext &ctx,
                                          const std::string &text, size_t &pos,
                                          ast::Qualifier &qual) {
-  qual = readExportedQualifier(text, pos);
+  qual = readExportedQualifier(text, pos, &ctx);
   ast::Type *ty = nullptr;
   static constexpr std::string_view kTask = "async Task<";
   if (text.compare(pos, kTask.size(), kTask) == 0) {
@@ -274,20 +321,18 @@ static ast::Type *parseExportedPlainType(ast::ASTContext &ctx,
     ty = ctx.getTaskType(resultQual.isUnique()
                              ? result
                              : ctx.getQualifiedType(resultQual, result));
-  } else if (atExportedCell(text, pos)) {
-    // A cell, as typeName spells one: what it holds by name, then the
-    // length of a cell of an array.
-    pos += kExportedCell.size();
-    const size_t start = pos;
-    while (pos < text.size() &&
-           std::isalnum(static_cast<unsigned char>(text[pos])))
-      ++pos;
+  } else if (std::string name; atExportedCell(&ctx, text, pos, &name, &pos)) {
+    // A cell, as typeName spells one: what it holds by name, a builtin or
+    // an enum without payloads, then the length of a cell of an array.
     ast::BuiltinType::Kind kind;
-    if (!ast::builtinKindOfName(
-            std::string_view(text).substr(start, pos - start), kind) ||
-        kind == ast::BuiltinType::Void)
-      return nullptr;
-    ast::Type *held = ctx.getBuiltinType(kind);
+    ast::Type *held = nullptr;
+    if (ast::builtinKindOfName(name, kind)) {
+      if (kind == ast::BuiltinType::Void)
+        return nullptr;
+      held = ctx.getBuiltinType(kind);
+    } else {
+      held = ctx.lookupType(name);
+    }
     if (atExportedLength(text, pos)) {
       const int64_t length = readExportedLength(text, pos);
       if (length < 1)
@@ -364,29 +409,11 @@ static ast::Type *parseExportedPlainType(ast::ASTContext &ctx,
     else
       ty = ctx.getTupleType(std::move(elems), std::move(quals));
   } else {
-    size_t start = pos;
-    while (pos < text.size() && text[pos] != ',' && text[pos] != ')' &&
-           text[pos] != '[' && text[pos] != '?' && text[pos] != '>' &&
-           text[pos] != ' ') {
-      if (text[pos] == '<') {
-        // Instantiation name: skip to the matching '>' (the '>' of a
-        // function type's '->' among the arguments is not one).
-        int depth = 0;
-        do {
-          if (text[pos] == '<')
-            ++depth;
-          else if (text[pos] == '-' && pos + 1 < text.size() &&
-                   text[pos + 1] == '>')
-            ++pos;
-          else if (text[pos] == '>')
-            --depth;
-          ++pos;
-        } while (pos < text.size() && depth > 0);
-        if (depth != 0)
-          return nullptr;
-        continue;
-      }
-      ++pos;
+    const size_t start = pos;
+    pos = exportedNameEnd(text, start);
+    if (pos == std::string::npos) {
+      pos = text.size(); // unmatched brackets run to the end
+      return nullptr;
     }
     if (pos == start)
       return nullptr;

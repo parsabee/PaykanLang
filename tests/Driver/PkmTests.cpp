@@ -6281,6 +6281,97 @@ fn main() -> int {
   fs::remove_all(p.Dir);
 }
 
+// A cell of a module's enum whose variants have no fields crosses the
+// import: the interface spells it `atomic $jobs::Tag`, which an importer
+// reads as the cell, not as the frozen object of a class.  The program
+// borrows a field's cell into the module's function, exchanges and
+// compare-exchanges a cell the module made, moves it through the module,
+// stores to an element of a cell of an array, to the cell of an importer's
+// subclass in a `parallel for` and matches an optional cell, calling the
+// enum's `view fn` on each; a method that writes `self`, `+=` and a wrong
+// argument are refused, whether the module comes from its source, the cache
+// or a prebuilt file.
+TEST(Pkm, AnEnumCellOnEveryPath) {
+  REQUIRE_BACKEND();
+  EveryPathProject p;
+  p.Dir =
+      fs::temp_directory_path() / ("pkm_enum_cell_" + std::to_string(getpid()));
+  fs::remove_all(p.Dir);
+  writeFile(p.Dir / "lib" / "jobs.pkn",
+            R"(enum Tag { Idle, Busy, Done }
+impl Tag {
+  view fn num() -> int { match self { Idle { return 1; } Busy { return 2; } Done { return 3; } } }
+  fn next() { match self { Idle { self = Tag::Busy; } _ { self = Tag::Done; } } }
+}
+class Job { name: Str; state: atomic Tag; }
+impl Job { view fn cell() -> view atomic Tag { return self.state; } }
+struct Slot { s: atomic Tag; }
+fn set(c: view atomic Tag, t: Tag) { c = t; }
+fn fresh() -> atomic Tag { return Tag::Busy; }
+fn same(c: atomic Tag) -> atomic Tag { return move c; }
+fn peek<T>(x: view atomic Tag, other: T) -> int { return x.num(); }
+fn opt() -> atomic Tag? { return Tag::Done; }
+fn cells() -> atomic Tag[2] { return [Tag::Busy; 2]; }
+)");
+  writeFile(p.Dir / "bad.pkn",
+            R"(import lib::jobs;
+fn main() -> int {
+  f = jobs::fresh();
+  f.next();
+  f += jobs::Tag::Busy;
+  jobs::set("s", jobs::Tag::Busy);
+  return 0;
+}
+)");
+  writeFile(p.Dir / "ok.pkn",
+            R"(import ::io;
+import lib::jobs;
+
+class Timed extn jobs::Job { phase: atomic jobs::Tag; }
+
+fn main() -> int {
+  j = jobs::Job("a", jobs::Tag::Idle);
+  jobs::set(j.state, jobs::Tag::Done);
+  jobs::set(j.cell(), jobs::Tag::Busy);
+  let s = jobs::Slot(jobs::Tag::Busy);
+  f = jobs::fresh();
+  let old = f.exchange(jobs::Tag::Idle);
+  expected = jobs::Tag::Idle;
+  let won = f.compareExchange(expected, jobs::Tag::Done);
+  g = jobs::same(move f);
+  a = jobs::cells();
+  a[0] = jobs::Tag::Idle;
+  let t: atomic Timed = Timed("t", jobs::Tag::Idle, jobs::Tag::Busy);
+  parallel for i in 0..40 {
+    if i == 7 { t.phase = jobs::Tag::Done; }
+  }
+  match jobs::opt() {
+    v: atomic jobs::Tag { io::print("opt " + Str(v) + " "); }
+    None { }
+  }
+  io::println(j.name + " " + Str(j.state) + " " + Str(s.s.num()) + " " + Str(old) + " " + Str(won) + " " + Str(g));
+  io::println(Str(jobs::peek(j.state, 1)) + " " + Str(a[0]) + " " + Str(a[1].num()) + " " + Str(t.phase) + " " + Str(t.cell().num()));
+  return 0;
+}
+)");
+  p.Libs = {"jobs"};
+  p.Mixed = "jobs";
+  p.Rejected = {
+      {"bad.pkn",
+       "bad.pkn:4:3: error: 'f' is an 'atomic Tag', which changes by '=', "
+       "'exchange' and 'compareExchange' only, and 'next' is not a 'view "
+       "fn'\n"
+       "bad.pkn:5:3: error: 'f' is an 'atomic Tag': 'Tag' has no arithmetic, "
+       "so neither '+=' nor '-='; its atomic operations are '=', 'exchange' "
+       "and 'compareExchange'\n"
+       "bad.pkn:6:13: error: argument 1 of 'jobs::set' has type 'Str', "
+       "expected 'atomic Tag'\n"}};
+  p.Ok = "ok.pkn";
+  p.OkOutput = "opt Done a Busy 2 Busy True Done\n2 Idle 2 Done 1\n";
+  expectOnEveryPath(p);
+  fs::remove_all(p.Dir);
+}
+
 // A `__deinit__` takes no lock (it may run in a `lock` block), so what it
 // counts across threads it counts in a cell: a module's class holds a frozen
 // object whose cell its `__deinit__` adds to, for an object the importer lets

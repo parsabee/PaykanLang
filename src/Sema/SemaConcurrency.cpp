@@ -412,6 +412,13 @@ bool Sema::isPlaceChain(const ast::Expr *e) {
   return false;
 }
 
+bool Sema::receiverTakesCell(const ast::Expr *e) {
+  // A place, an element of one, or a field or element of any value: the
+  // cell where it stands, a temporary's included (`mk().state.num()`).
+  return isPlaceChain(e) || isElementOfPlace(e) ||
+         ast::isa<ast::MemberAccessExpr>(e) || ast::isa<ast::TupleIndexExpr>(e);
+}
+
 bool Sema::movesPlace(const ast::Expr *e) {
   while (const auto *ma = ast::dyn_cast<ast::MemberAccessExpr>(e))
     e = ma->getReceiver();
@@ -508,7 +515,8 @@ bool Sema::checkAtomicElementAssign(ast::SubscriptAssignStmt *node,
       !resolveExprType(ast::cast<ast::BinaryExpr>(node->getValue())->getLHS()))
     return false;
   node->setAtomicKind(*kind);
-  warnAtomicEveryIteration(node->getArray(), node->getLocation());
+  warnAtomicEveryIteration(node->getArray(), node->getLocation(),
+                           *kind != ast::AssignStmt::AtomicKind::Store);
   return true;
 }
 
@@ -758,9 +766,11 @@ Sema::checkAtomicValue(const ast::Expr *place, ast::Expr *value,
     return add ? K::Add : K::Sub;
   }
   if (readsPlace(value, place)) {
+    // (A cell with no arithmetic has no `+=` to offer.)
     error(loc, "'" + what + "' is 'atomic': '" + what +
-                   " = ...' reads and writes it separately; write '" + what +
-                   " += e', or use 'exchange' or 'compareExchange'");
+                   " = ...' reads and writes it separately; " +
+                   (arith ? "write '" + what + " += e', or use " : "use ") +
+                   "'exchange' or 'compareExchange'");
     return std::nullopt;
   }
   if (!valTy)
@@ -795,12 +805,13 @@ bool Sema::checkAtomicAssign(ast::AssignStmt *node, ast::AtomicType *at) {
   if (!checkNotMoved(node->getVarName(), node->getLocation(), node))
     return false;
   node->setAtomicKind(*kind);
-  warnAtomicEveryIteration(node->getLHS(), node->getLocation());
+  warnAtomicEveryIteration(node->getLHS(), node->getLocation(),
+                           *kind != ast::AssignStmt::AtomicKind::Store);
   return true;
 }
 
 void Sema::warnAtomicEveryIteration(const ast::Expr *place,
-                                    ast::SourceLocation loc) {
+                                    ast::SourceLocation loc, bool counts) {
   // The body's own statements run every iteration, up to a `continue`; one
   // in an `if` or a `match` inside it is in a scope of its own below the
   // body's.
@@ -811,12 +822,15 @@ void Sema::warnAtomicEveryIteration(const ast::Expr *place,
   const ast::Identifier *root = placeRoot(place);
   if (!root || !isOuterScope(CurrentScope->findOwner(root->getName())))
     return;
+  // A reduction stands in for an add; a store has none to offer.
   warning(loc, "'" + placeText(place) +
                    "' changes on every iteration of the 'parallel for': "
                    "each atomic operation moves its cache line between "
-                   "cores, at many times a reduction's cost; count in a "
-                   "reduction (a plain variable of the enclosing function, "
-                   "'+='), or change it less often");
+                   "cores, at many times a reduction's cost; " +
+                   (counts ? "count in a reduction (a plain variable of the "
+                             "enclosing function, '+='), or change"
+                           : "change") +
+                   " it less often");
 }
 
 bool Sema::checkAtomicMemberAssign(ast::MemberAssignStmt *node,
@@ -865,7 +879,8 @@ bool Sema::checkAtomicMemberAssign(ast::MemberAssignStmt *node,
       root && !checkNotMoved(root->getName(), node->getLocation(), root))
     return false;
   node->setAtomicKind(*kind);
-  warnAtomicEveryIteration(&place, node->getLocation());
+  warnAtomicEveryIteration(&place, node->getLocation(),
+                           *kind != ast::AssignStmt::AtomicKind::Store);
   return true;
 }
 
@@ -887,6 +902,16 @@ bool Sema::checkCellWritable(const ast::Expr *recv, const ast::Expr *place,
       return false;
     }
   return true;
+}
+
+bool Sema::readsCellForMethod(const ast::MethodCallExpr *node,
+                              const ast::AtomicType *at) {
+  // The cell's own operations are its own, an enum's methods the enum's.
+  const std::string &m = node->getMethodName();
+  return ast::isa<ast::AtomicCellType>(at) &&
+         ast::isa<ast::EnumType>(at->getInnerType()) &&
+         m != names::kMethodExchange && m != names::kMethodCompareExchange &&
+         m != names::kMethodClone;
 }
 
 ast::Type *Sema::checkAtomicMethodCall(ast::MethodCallExpr *node,
@@ -3058,6 +3083,24 @@ bool Sema::checkQualifierApplies(ast::Qualifier q, ast::Type *inner,
            ? ": hold it in a class to share what it holds"
            : ": box it ('mem::Box<" + typeName(inner) +
                  ">') to share what it holds");
+  // A tagged union is no cell's contents, as an enum without fields is: a
+  // cell holds one number, and a variant's fields are more than its tag.
+  // (So is an array of one, and `atomic Shape?` is the optional of a cell.)
+  if (q.Form == ast::QualForm::Atomic) {
+    ast::Type *contents = ast::stripOptional(inner);
+    const ast::Type *element = contents;
+    if (const auto *ft = ast::dyn_cast<ast::FixedArrayType>(contents))
+      element = ft->getElementType();
+    if (const auto *et = ast::dyn_cast<ast::EnumType>(element);
+        et && et->hasPayloads())
+      for (size_t i = 0; i < et->getNumVariants(); ++i)
+        if (et->getPayload(i)) {
+          error(loc, notAtomicContentsError(typeName(contents), false) +
+                         ": its variant '" + *et->getVariants()[i] +
+                         "' has fields");
+          return false;
+        }
+  }
   switch (q.Form) {
   case ast::QualForm::Unique: // the bare type, reported above
     return true;

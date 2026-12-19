@@ -1517,6 +1517,10 @@ private:
   // wait"): the task is lent a copy made where the call is, as another task
   // may change the storage while this one waits.
   bool SnapshotReceiver = false;
+  // Set by Sema on a call of an enum's method whose receiver is an `atomic`
+  // cell of the enum: the receiver is the tag read from the cell, a
+  // temporary, never the cell's storage.
+  bool ReadsCellReceiver = false;
 
 public:
   MethodCallExpr(SourceLocation loc, Expr *receiver,
@@ -1543,6 +1547,8 @@ public:
   bool cloneIsCopy() const { return CloneIsCopy; }
   void setSnapshotReceiver(bool v) { SnapshotReceiver = v; }
   bool snapshotsReceiver() const { return SnapshotReceiver; }
+  void setReadsCellReceiver(bool v = true) { ReadsCellReceiver = v; }
+  bool readsCellReceiver() const { return ReadsCellReceiver; }
 
   static bool classof(const ASTNode *N) {
     return N->getKind() == NK_MethodCallExpr;

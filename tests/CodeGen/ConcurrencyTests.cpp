@@ -747,6 +747,79 @@ TEST(Concurrency, ACellMovesAndItsNumberIsTakenByType) {
   EXPECT_EQ(r.ExitCode, 0);
 }
 
+// A cell of an enum whose variants have no fields holds a variant: `=`,
+// `exchange` and `compareExchange` (which writes the variant it found into
+// `expected`), a `match`, a snapshot by type, a borrow by `view`, a move and
+// a new cell from a call.  The enum's `view fn` reads the cell's variant on
+// every receiver: a variable, a field (through a method's `view` result and
+// of an object a call returns, whose number cell exchanges there too), a
+// struct's field and its clone's, an element of a cell of an array, a
+// tuple's element and an optional's cell.  A container holds such cells, and
+// a frozen object's cell and a cell of an array are stored to from the
+// threads of a `parallel for`.  (The `Str` fields and the containers check
+// the heap.)
+TEST(Concurrency, AnEnumCellHoldsAVariant) {
+  LeakGuard g;
+  auto r = compileAndRun(R"(import ::io;
+    import ::collections as cl;
+    enum Tag { Idle, Busy, Done }
+    impl Tag { view fn num() -> int { match self { Idle { return 1; } Busy { return 2; } Done { return 3; } } } }
+    class Job { name: Str; state: atomic Tag; n: atomic int; view fn cell() -> view atomic Tag { return self.state; } }
+    struct Slot { s: atomic Tag; }
+    fn set(c: view atomic Tag, t: Tag) { c = t; }
+    fn fresh() -> atomic Tag { return Tag::Busy; }
+    fn mk() -> Job { return Job("m", Tag::Done, 3); }
+    fn main() -> int {
+      t: atomic Tag = Tag::Idle;
+      t = Tag::Busy;
+      let old = t.exchange(Tag::Done);
+      expected = Tag::Done;
+      let won = t.compareExchange(expected, Tag::Idle);
+      let lost = t.compareExchange(expected, Tag::Busy);
+      io::println(Str(old) + " " + Str(won) + " " + Str(lost) + " " + Str(expected) + " " + Str(t) + " " + Str(t == Tag::Idle));
+      match t { Idle { io::print("idle "); } _ { io::print("other "); } }
+      set(t, Tag::Done);
+      let snap: Tag = t;
+      set(t, Tag::Busy);
+      io::println(Str(snap) + " " + Str(t.num()));
+      j = Job("j", Tag::Idle, 0);
+      set(j.cell(), Tag::Busy);
+      let sl = Slot(Tag::Done);
+      let c2 = sl.clone();
+      set(sl.s, Tag::Idle);
+      let arr: atomic Tag[3] = [Tag::Busy; 3];
+      arr[1] = Tag::Done;
+      let was = arr[1].exchange(Tag::Idle);
+      let ct: (atomic Tag, int) = (Tag::Busy, 1);
+      io::println(Str(j.state.num()) + Str(sl.s.num()) + Str(c2.s.num()) + Str(arr[1].num()) + Str(ct.0.num()) + " " + Str(was) + " " + Str(mk().state.num()) + " " + Str(mk().n.exchange(5)));
+      m = move t;
+      f = fresh();
+      o: atomic Tag? = Tag::Busy;
+      match o { v: view atomic Tag { set(v, Tag::Done); } None { } }
+      match o { v: view atomic Tag { io::println(Str(m) + " " + Str(f) + " " + Str(v.num())); } None { } }
+      l = cl::List<atomic Tag>();
+      l.push(Tag::Busy);
+      set(l.at(0), Tag::Done);
+      hm = cl::HashMap<Str, atomic Tag>();
+      hm.put("a", Tag::Idle);
+      let frozen: atomic Job = Job("s", Tag::Idle, 0);
+      phases: atomic Tag[4] = [Tag::Idle; 4];
+      parallel for i in 0..4000 {
+        if i == 42 { frozen.state = Tag::Done; }
+        if i % 1000 == 0 { phases[i / 1000] = Tag::Busy; }
+      }
+      io::println(Str(l.at(0)) + " " + Str(hm.at("a").num()) + " " + Str(frozen.state) + " " + Str(phases[0]) + Str(phases[3]));
+      return 0;
+    }
+  )");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut,
+            "Busy True False Idle Idle True\nidle Done 2\n21312 Done 3 "
+            "3\nBusy Busy 3\nDone 1 Done BusyBusy\n");
+  EXPECT_EQ(r.ExitCode, 0);
+  g.expectNoLeaks("AnEnumCellHoldsAVariant");
+}
+
 // A struct, a variant, a tuple and an optional each hold a cell: the cell is
 // the place's own, bumped where it stands, and the clone of the value holding
 // it gets a new cell with what the old one holds now, so the two part ways.
