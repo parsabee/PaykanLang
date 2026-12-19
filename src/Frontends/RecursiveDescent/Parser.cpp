@@ -1781,10 +1781,10 @@ FuncDecl *Parser::parseFuncDecl(FuncKind kind) {
     // trait's requirements: an error at the `<`.  The constructor and the
     // deinitializer are told by name first: in a class body too, where
     // the advice to move the method to an `impl` block would not do.  (A
-    // trait's requirement of the deinitializer's name is told it cannot be
-    // generic, below, as the AST reader tells it.)
+    // trait's requirement of either name is told it cannot be generic,
+    // below, as the AST reader tells it.)
     std::string_view why;
-    if (member && name == names::kMethodInit)
+    if (member && !requirement && name == names::kMethodInit)
       why = kGenericInit;
     else if (member && !requirement && name == names::kMethodDeinit)
       why = kGenericDeinit;
@@ -1807,7 +1807,7 @@ FuncDecl *Parser::parseFuncDecl(FuncKind kind) {
   const char *untyped = nullptr;
   if (native)
     untyped = "a native function's parameters have types";
-  else if (member && name == names::kMethodInit)
+  else if (member && !requirement && name == names::kMethodInit)
     untyped = "'__init__' cannot have type parameters of its own";
   else if (member && !requirement && name == names::kMethodDeinit)
     untyped = "'__deinit__' cannot have type parameters of its own";

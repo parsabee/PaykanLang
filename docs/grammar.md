@@ -316,10 +316,11 @@ text of `include/paykan/Frontend.h` that every frontend reports:
   cannot have type parameters of its own: a trait's requirements have none`,
   `frontend::kGenericTraitImplMethod`).
 
-A type's `__init__` and `__deinit__` are told by their names wherever they
-are declared, in a class body and in an `impl ... for` block too.
+A type's `__init__` and `__deinit__` are told by their names wherever it
+declares them, in a class body and in an `impl ... for` block too.
 
-A trait's method takes none either (`a trait method cannot be generic`).
+A trait's method takes none either (`a trait method cannot be generic`, at
+its `fn`), a requirement named `__init__` or `__deinit__` too.
 A type parameter's bounds (`T is Showable & Into<int>`), written after `is`
 and joined by `&` as a `traitList`'s entries are, name the traits its type
 argument must implement; a comma always separates type parameters

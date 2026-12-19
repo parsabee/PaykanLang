@@ -2444,9 +2444,11 @@ TEST(Interchange, NativeAndStaticOnlyWhereTheGrammarHasThem) {
 // as the grammar has it (#353).  A class body's method (pure virtual or
 // not), a constructor, a deinitializer and a method of an `impl ... for`
 // block with type parameters of their own get the recursive-descent
-// frontend's errors, the constructor's and the deinitializer's wherever
-// they are declared.
+// frontend's errors, the constructor's and the deinitializer's wherever a
+// type declares them.  A trait's requirement of either name is told it
+// cannot be generic, as any requirement, as the frontend tells it (#430).
 TEST(Interchange, WhichFunctionsAreGeneric) {
+  const std::string requirement("a trait method cannot be generic");
   const std::string method(paykan::frontend::kGenericMethod);
   const std::string init(paykan::frontend::kGenericInit);
   const std::string deinit(paykan::frontend::kGenericDeinit);
@@ -2487,6 +2489,13 @@ TEST(Interchange, WhichFunctionsAreGeneric) {
        "(methods (fn \"__init__\" (type-params \"T\") (params) _ "
        "(block))))))",
        init},
+      {"(paykan-ast 1 (unit (trait \"Tr\" (type-params) (methods "
+       "(fn \"__init__\" (type-params \"U\") (params (param \"n\" "
+       "(named-type \"int\"))) _ _)))))",
+       requirement},
+      {"(paykan-ast 1 (unit (trait \"Tr\" (type-params) (methods "
+       "(fn \"__deinit__\" (type-params \"U\") (params) _ _)))))",
+       requirement},
   };
   for (const Case &c : cases) {
     ast::ASTContext ctx;
