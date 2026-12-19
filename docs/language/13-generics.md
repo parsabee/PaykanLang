@@ -996,7 +996,8 @@ d = gen::Box<int>(1);     // the same class as c's
   (e))` reads as a call of `a.b<c, d>(e)`.
 - After `Box<int>::`, a second list is the function's own: `Box<int>::withTag<Str>(7,
   "seven")`.
-- `>=` is a single token: write `x: Box<int> = …`, not `x: Box<int>=…`.
+- A type argument list closes at a `>` with `=` directly after it: `x: Box<int>= v;`
+  declares `x`, and `fn mk() -> Box<int>=> Box(1);` has an expression body.
 
 ## Semantic Checks
 

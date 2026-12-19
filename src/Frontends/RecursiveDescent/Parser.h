@@ -77,6 +77,12 @@ private:
   /// expect(Tok::RBrace) for a brace opened at @p open; a reported error
   /// gets a note pointing at the unclosed `{`.
   bool expectCloseBrace(const char *context, ast::SourceLocation open);
+  /// expect(Tok::Greater) at the end of a type argument list.  A `>`
+  /// directly followed by `=` is lexed as `>=` (and `>=>` as `>=` and `>`):
+  /// the list takes the `>` and leaves `=` (or `=>`) for what follows, so
+  /// `b: Box<int>= v;` is a declaration.  Never while speculating, since the
+  /// split stays in the token buffer after a rewind.
+  bool expectCloseTypeArgs();
 
   // -- Speculative parsing
   // While Speculating > 0 no diagnostic is emitted; a failed attempt rewinds

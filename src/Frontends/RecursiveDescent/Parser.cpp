@@ -225,6 +225,42 @@ bool Parser::expectCloseBrace(const char *context, SourceLocation open) {
   return false;
 }
 
+bool Parser::expectCloseTypeArgs() {
+  if (Speculating || !at(Tok::GreaterEq))
+    return expect(Tok::Greater, "to close the type argument list");
+  // Split the `>=` where it stands: the `>` is consumed, and the token
+  // becomes the `=` after it, or `=>` with a `>` directly after that.
+  Token &t = Buf[Pos];
+  const SourceLocation loc = t.Loc;
+  PrevEnd = SourceLocation(loc.getLineStart(), loc.getColumnStart(),
+                           loc.getLineStart(), loc.getColumnStart() + 1);
+  t.Loc = SourceLocation(loc.getLineStart(), loc.getColumnStart() + 1,
+                         loc.getLineEnd(), loc.getColumnEnd());
+  t.Text = t.Text.substr(1);
+  ++t.Offset;
+  t.Kind = Tok::Assign;
+  const size_t eqOffset = t.Offset;
+  const Token &after = peek(1); // may grow Buf: `t` is not used past here
+  if (after.Kind == Tok::Greater && after.Offset == eqOffset + 1) {
+    Token &eq = Buf[Pos];
+    const Token &gt = Buf[Pos + 1];
+    const SourceLocation end = gt.Loc;
+    // Views into one source buffer: from the `=` through the `>`.
+    const char *first = eq.Text.data();
+    const char *last = gt.Text.data() + gt.Text.size();
+    eq.Kind = Tok::FatArrow;
+    eq.Text = std::string_view(first, static_cast<size_t>(last - first));
+    eq.Loc = SourceLocation(eq.Loc.getLineStart(), eq.Loc.getColumnStart(),
+                            end.getLineEnd(), end.getColumnEnd());
+    Buf.erase(Buf.begin() + static_cast<std::ptrdiff_t>(Pos + 1));
+    // A lexical error's token index past the erased one moves down with it.
+    for (size_t &i : LexErrorTokens)
+      if (i > Pos + 1)
+        --i;
+  }
+  return true;
+}
+
 bool Parser::enterNesting() {
   if (++Depth > kMaxNesting) {
     error(cur().Loc, "nesting too deep (more than " +
@@ -930,7 +966,7 @@ ClassDecl *Parser::parseClassDecl() {
       std::vector<Type *> args;
       const bool argsOk = parseTypeArgList(args);
       leaveNesting();
-      if (!argsOk || !expect(Tok::Greater, "to close the type argument list"))
+      if (!argsOk || !expectCloseTypeArgs())
         return nullptr;
     }
   }
@@ -3056,7 +3092,7 @@ Type *Parser::parsePrimaryType() {
     std::vector<SourceLocation> starts;
     bool ok = parseTypeArgList(args, &starts);
     leaveNesting();
-    if (!ok || !expect(Tok::Greater, "to close the type argument list"))
+    if (!ok || !expectCloseTypeArgs())
       return nullptr;
     LastTypeArgStarts = std::move(starts);
     return Ctx.make<GenericType>(span(start), intern(name), std::move(args));

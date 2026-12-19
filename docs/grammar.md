@@ -101,6 +101,9 @@ expression`), and so is `x ! = y`, whose `!=` is written apart.
 `>=`, which the expression grammar (§7) reads as the shift and the compound
 assignment (§6) when they are written together, with nothing between them.
 So a type argument list closes with single `>` tokens: `Box<Box<int>>`.
+Where a type argument list's closing `>` is due and the token is `>=`, the
+list takes the `>` and leaves the `=` (or `=>`, when a `>` follows it
+directly) to what comes next: `b: Box<int>= v;` is a declaration.
 
 Any other byte is a lexical error (`invalid character 'X'`).
 

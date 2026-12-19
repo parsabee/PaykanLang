@@ -214,13 +214,50 @@ TEST(GrammarEdge, ShiftRightNextToGenerics) {
     ASSERT_NE(shr, nullptr) << i;
     EXPECT_EQ(shr->getOpcode(), BinaryOpcode::Shr) << i;
   }
-  // `>=` directly after a type argument list's `>` is no `>>=`.
-  auto r = parseWithDiags(
-      "fn main() -> int {\n  a: Box<Box<int>>= v;\n  return 0;\n}\n");
-  ASSERT_FALSE(r.Ok);
-  ASSERT_FALSE(r.Diags.empty());
-  EXPECT_EQ(r.Diags[0].Message,
-            "unexpected '>='; expected '>' to close the type argument list");
+}
+
+// A type argument list's `>` directly followed by `=` is lexed as `>=` (and
+// `>=>` as `>=` and `>`): the list takes the `>`, and the `=` is the
+// declaration's (or the `=>` the expression body's), with no space needed.
+// A `>=` the speculation for a generic call meets stays a comparison.
+TEST(GrammarEdge, AGreaterEqualAfterATypeArgumentListClosesIt) {
+  auto [ok, driver] = parse("fn mk() -> Box<int>=> Box(1);\n"
+                            "fn main() -> int {\n"
+                            "  a: Box<Box<int>>= v;\n"
+                            "  let b: Box<int>= w;\n"
+                            "  c: Map<int, Box<u8>>= m;\n"
+                            "  d = f(a < b, c >= e);\n"
+                            "  return 0;\n"
+                            "}\n");
+  ASSERT_TRUE(ok);
+  FuncDecl *mk = nullptr, *mainFn = nullptr;
+  for (FuncDecl *f : driver->getRoot()->getFuncDecls())
+    (f->getName() == "mk" ? mk : mainFn) = f;
+  ASSERT_NE(mk, nullptr);
+  ASSERT_NE(mainFn, nullptr);
+  EXPECT_EQ(typeName(mk->getReturnType()), "Box<int>");
+  ASSERT_NE(mk->getBody(), nullptr);
+  ASSERT_EQ(mk->getBody()->getStatements().size(), 1u);
+  EXPECT_TRUE(isa<ReturnStmt>(mk->getBody()->getStatements()[0]));
+  const auto &stmts = mainFn->getBody()->getStatements();
+  ASSERT_EQ(stmts.size(), 5u);
+  const char *types[] = {"Box<Box<int>>", "Box<int>", "Map<int, Box<u8>>"};
+  const char *values[] = {"v", "w", "m"};
+  for (size_t i = 0; i < 3; ++i) {
+    auto *stmt = dyn_cast<DeclStmt>(stmts[i]);
+    ASSERT_NE(stmt, nullptr) << i;
+    auto *decl = cast<VarDecl>(stmt->getDecl());
+    EXPECT_EQ(typeName(decl->getType()), types[i]) << i;
+    auto *init = dyn_cast<Identifier>(decl->getInitExpr());
+    ASSERT_NE(init, nullptr) << i;
+    EXPECT_EQ(init->getName(), values[i]) << i;
+  }
+  auto *call = dyn_cast<CallExpr>(cast<AssignStmt>(stmts[3])->getValue());
+  ASSERT_NE(call, nullptr);
+  ASSERT_EQ(call->getArguments().size(), 2u);
+  auto *ge = dyn_cast<BinaryExpr>(call->getArguments()[1]);
+  ASSERT_NE(ge, nullptr);
+  EXPECT_EQ(ge->getOpcode(), BinaryOpcode::Ge);
 }
 
 // -- The nesting limit is the same on every frontend (#120)
