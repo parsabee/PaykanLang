@@ -716,10 +716,17 @@ Sema::ModuleInfo Sema::exportModuleInfo(ast::TranslationUnit *tu,
     if (CrossedClasses.count(ct))
       info.ExportedImpls.push_back({name, names::kImplCrosses});
   };
-  // Its opt-out of `Sendable` (#378), which an importer's send check reads.
+  // Its opt-outs, `!Copyable`, which an importer's checks read: in one
+  // order, so an interface is the same bytes each time.
   auto exportOptOut = [&](const ast::Type *ty, const std::string &name) {
-    if (NotSendable.count(ty))
-      info.ExportedImpls.push_back({name, names::kImplNotSendable});
+    auto it = OptOuts.find(ty);
+    if (it == OptOuts.end())
+      return;
+    for (const char *trait :
+         {names::kTraitSendable, names::kTraitCopyable, names::kTraitCloneable,
+          names::kTraitEquatable, names::kTraitShowable})
+      if (it->second.count(trait))
+        info.ExportedImpls.push_back({name, std::string("!") + trait});
   };
 
   // In the order of declaration, which an importer keeps (#431).
@@ -1932,9 +1939,9 @@ bool Sema::injectModule(const ModuleInfo &info, const std::string &qualifier,
           CrossedClasses.insert(ct);
         continue;
       }
-      // `impl !Sendable for T;`: no conformance, an opt-out (#378).
-      if (ii.Trait == names::kImplNotSendable) {
-        NotSendable.insert(ty);
+      // `impl !Copyable for T;`: no conformance, an opt-out.
+      if (names::isImplOptOut(ii.Trait)) {
+        recordOptOut(ty, ii.Trait.substr(1));
         continue;
       }
       // A built-in trait an `impl` block gives, or one of the module's own,

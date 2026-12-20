@@ -1074,8 +1074,9 @@ bool Sema::isCopyable(ast::Type *ty, std::string *why) {
   // A struct's fields carry qualifiers (a `shared` one copies), as a
   // tuple's elements do.  Before the tuple case, which a struct is too.
   if (auto *st = ast::dyn_cast<ast::StructType>(ty)) {
-    // One with a `__deinit__` is move-only: each copy would run it (#378).
-    if (st->getDeinitMethod())
+    // One with a `__deinit__` is move-only: each copy would run it (#378);
+    // so is one that opts out (`!Copyable`).
+    if (st->getDeinitMethod() || optOutOf(st, names::kTraitCopyable))
       return false;
     const auto &types = st->getElementTypes();
     for (size_t i = 0; i < types.size() && i < st->getNumFields(); ++i) {
@@ -1098,6 +1099,8 @@ bool Sema::isCopyable(ast::Type *ty, std::string *why) {
     return true;
   }
   if (auto *et = ast::dyn_cast<ast::EnumType>(ty)) {
+    if (optOutOf(et, names::kTraitCopyable))
+      return false;
     for (size_t i = 0; i < et->getNumVariants(); ++i)
       if (ast::StructType *p = et->getPayload(i); p && !isCopyable(p, why))
         return false;
@@ -1172,6 +1175,12 @@ bool Sema::isCloneable(ast::Type *ty, std::string *why) {
       *why = "its " + what + " ('" + qualifiedName(q, t) + "') " +
              (what == "elements" ? "are" : "is") + " not Cloneable";
   };
+  // One that opts out (`!Cloneable`), or whose superclass does.
+  if (std::string no = optOutReason(ty, names::kTraitCloneable); !no.empty()) {
+    if (why && why->empty())
+      *why = no;
+    return false;
+  }
   // Every Copyable type is Cloneable: its clone is the copy (one already
   // reported, with no type, too).
   if (!ty || isCopyable(ty) || ty == Ctx.getStrTy())
@@ -1443,10 +1452,11 @@ std::string Sema::uncrossable(ast::Type *ty, ast::Qualifier q,
   };
   // A type its module keeps on the thread that made it (#378).
   auto pinned = [&](const ast::Type *t, const std::string &name) {
-    return NotSendable.count(t)
+    auto it = OptOuts.find(t);
+    return it != OptOuts.end() && it->second.count(names::kTraitSendable)
                ? at("'" + name +
                     "', which its module keeps on the thread that made it "
-                    "('impl !Sendable')")
+                    "('!Sendable')")
                : std::string();
   };
   if (auto *st = ast::dyn_cast<ast::StructType>(ty)) {
@@ -3597,6 +3607,9 @@ bool Sema::checkCopyRule(ast::Expr *src, ast::SourceLocation loc,
   std::string msg = "cannot copy '" + text + "'";
   if (ast::isRefType(ty) && !cell)
     msg += " (a unique '" + qualifiedName(sq, ty) + "')";
+  else if (std::string no = optOutReason(ty, names::kTraitCopyable);
+           part.empty() && !no.empty())
+    msg += ": " + no;
   else if (part.empty())
     msg += " (a '" + tyText + "')";
   else

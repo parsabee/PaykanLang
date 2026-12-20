@@ -159,10 +159,18 @@ inline constexpr const char *kTraitRaisable = "Raisable";
 inline constexpr const char *kMethodMessage = "message";
 inline constexpr const char *kMethodClone = "clone";
 inline constexpr const char *kMethodHash = "hash";
-/// What a module interface records for `impl !Sendable for T;` (#378),
-/// where a conformance names its trait: the one structural trait a type
-/// can be opted out of.
-inline constexpr const char *kImplNotSendable = "!Sendable";
+/// The built-in traits a type has by its structure, which a class, a
+/// struct or an enum may opt out of: `impl !Copyable for H;`, or `struct H
+/// is !Copyable`.
+inline bool isOptOutTrait(std::string_view n) {
+  return n == kTraitSendable || n == kTraitCopyable || n == kTraitCloneable ||
+         n == kTraitEquatable || n == kTraitShowable;
+}
+/// What a module interface records for an opt-out, where a conformance
+/// names its trait: `!` and the trait, `!Copyable`.
+inline bool isImplOptOut(std::string_view n) {
+  return n.size() > 1 && n[0] == '!' && isOptOutTrait(n.substr(1));
+}
 /// What a module interface records, in the same place, for a class whose
 /// objects the module's code sends to another thread (a task's argument or
 /// receiver, a frozen value, a cell's): an importer's class derived from it
@@ -171,7 +179,7 @@ inline constexpr const char *kImplNotSendable = "!Sendable";
 inline constexpr const char *kImplCrosses = "crosses";
 /// The built-in traits an `impl ... for` block gives a class, a struct or
 /// an enum, so the conformances a module interface records (pkm IMPL,
-/// docs/design/pkm.md §3.5), and the two marks above: `Showable` and
+/// docs/design/pkm.md §3.5), and the marks above: `Showable` and
 /// `Equatable` too, whose block gives a struct or an enum its own
 /// `toString` or `equals`.  `ValueType` is not: it follows from a type's
 /// structure, as the others do when no block gives them
@@ -179,7 +187,7 @@ inline constexpr const char *kImplCrosses = "crosses";
 inline bool isImplBuiltinTrait(std::string_view n) {
   return n == kTraitHashable || n == kTraitCloneable || n == kTraitRaisable ||
          n == kTraitShowable || n == kTraitEquatable || n == kImplCrosses ||
-         n == kImplNotSendable;
+         isImplOptOut(n);
 }
 /// Every trait the compiler declares itself, which a module's own `trait`
 /// cannot take the name of and a module interface never carries as a TRAIT

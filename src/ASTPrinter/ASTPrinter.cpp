@@ -154,10 +154,12 @@ static void printTypeParams(std::ostream &os,
   os << ">";
 }
 
-// Render ` is Named & Into<int>` for a declaration's `is` list.
-static void printTraitList(std::ostream &os, const std::vector<Type *> &list) {
+// Render ` is Named & !Copyable` for a declaration's `is` list.
+static void printTraitList(std::ostream &os, const std::vector<Type *> &list,
+                           const std::vector<bool> &negated) {
   for (size_t i = 0; i < list.size(); ++i)
-    os << (i ? " & " : " is ") << typeName(list[i]);
+    os << (i ? " & " : " is ") << (i < negated.size() && negated[i] ? "!" : "")
+       << typeName(list[i]);
 }
 
 // -- Statements
@@ -798,7 +800,7 @@ void ASTPrinter::visitClassDecl(ClassDecl *node) {
     OS << " extn " << typeName(node->getSuperGeneric());
   else if (node->hasSuperClass())
     OS << " extn " << node->getSuperClassName();
-  printTraitList(OS, node->getTraits());
+  printTraitList(OS, node->getTraits(), node->getNegatedTraits());
   OS << "\n";
   size_t total = node->getNumFields() + node->getNumMethods();
   size_t idx = 0;
@@ -818,7 +820,7 @@ void ASTPrinter::visitStructDecl(StructDecl *node) {
   header("StructDecl", node);
   OS << " '" << node->getName() << "'";
   printTypeParams(OS, node->getTypeParams(), node->getTypeParamBounds());
-  printTraitList(OS, node->getTraits());
+  printTraitList(OS, node->getTraits(), node->getNegatedTraits());
   OS << "\n";
   size_t total = node->getNumFields() + node->getMethods().size();
   size_t idx = 0;
@@ -868,7 +870,7 @@ void ASTPrinter::visitEnumDecl(EnumDecl *node) {
   header("EnumDecl", node);
   OS << " '" << node->getName() << "'";
   printTypeParams(OS, node->getTypeParams(), node->getTypeParamBounds());
-  printTraitList(OS, node->getTraits());
+  printTraitList(OS, node->getTraits(), node->getNegatedTraits());
   OS << " {";
   // `B(x, y)` for a variant with fields; the fields follow as children.
   size_t total = 0;

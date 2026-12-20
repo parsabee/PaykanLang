@@ -2126,6 +2126,7 @@ private:
   // `class B extn A is Named & Into<int>`: the traits of its `is` list, as
   // written.
   std::vector<Type *> Traits;
+  std::vector<bool> NegatedTraits; // `is Cloneable & !Copyable`
 
 public:
   ClassDecl(SourceLocation loc, const std::string &internedName,
@@ -2174,6 +2175,10 @@ public:
   /// The traits its `is` list names, in order (empty for none).
   const std::vector<Type *> &getTraits() const { return Traits; }
   void setTraits(std::vector<Type *> traits) { Traits = std::move(traits); }
+  /// Parallel to the `is` list: whether each entry is an opt-out,
+  /// `!Copyable` (empty when none is).
+  const std::vector<bool> &getNegatedTraits() const { return NegatedTraits; }
+  void setNegatedTraits(std::vector<bool> v) { NegatedTraits = std::move(v); }
 
   static bool classof(const ASTNode *N) { return N->getKind() == NK_ClassDecl; }
 };
@@ -2194,7 +2199,8 @@ class StructDecl : public Decl {
   std::vector<FuncDecl *> Methods; // the `impl` blocks' (Sema)
   std::vector<const std::string *> TypeParams;
   TypeParamBounds Bounds;
-  std::vector<Type *> Traits; // its `is` list, as written
+  std::vector<Type *> Traits;      // its `is` list, as written
+  std::vector<bool> NegatedTraits; // `is Cloneable & !Copyable`
 
 public:
   StructDecl(SourceLocation loc, const std::string &internedName,
@@ -2227,6 +2233,10 @@ public:
   /// The traits its `is` list names, in order (empty for none).
   const std::vector<Type *> &getTraits() const { return Traits; }
   void setTraits(std::vector<Type *> traits) { Traits = std::move(traits); }
+  /// Parallel to the `is` list: whether each entry is an opt-out,
+  /// `!Copyable` (empty when none is).
+  const std::vector<bool> &getNegatedTraits() const { return NegatedTraits; }
+  void setNegatedTraits(std::vector<bool> v) { NegatedTraits = std::move(v); }
 
   static bool classof(const ASTNode *N) {
     return N->getKind() == NK_StructDecl;
@@ -2601,8 +2611,13 @@ class EnumType : public Type {
   // The methods of its `impl` blocks, as a struct's: called directly, with
   // the value for their `self`.
   MethodTable Methods;
+  // `enum E is !Copyable` (Sema::OptOuts): a value of it moves.
+  bool NotCopyable = false;
 
 public:
+  /// Whether it opts out of `Copyable`: one value, which a read moves.
+  bool isNotCopyable() const { return NotCopyable; }
+  void setNotCopyable() { NotCopyable = true; }
   EnumType(SourceLocation loc, const std::string &internedName)
       : Type(NK_EnumType, loc), Name(&internedName) {
     // Enums support only equality / inequality comparisons.
@@ -2715,6 +2730,7 @@ class EnumDecl : public Decl {
   std::vector<const std::string *> TypeParams; // a generic enum's, interned
   TypeParamBounds Bounds;
   std::vector<Type *> Traits;      // its `is` list, as written
+  std::vector<bool> NegatedTraits; // `is !Copyable`
   std::vector<FuncDecl *> Methods; // the `impl` blocks' (Sema)
 
 public:
@@ -2741,6 +2757,10 @@ public:
   /// by the `impl` block each entry stands for, as a struct's are.
   const std::vector<Type *> &getTraits() const { return Traits; }
   void setTraits(std::vector<Type *> traits) { Traits = std::move(traits); }
+  /// Parallel to the `is` list: whether each entry is an opt-out,
+  /// `!Copyable` (empty when none is).
+  const std::vector<bool> &getNegatedTraits() const { return NegatedTraits; }
+  void setNegatedTraits(std::vector<bool> v) { NegatedTraits = std::move(v); }
 
   const std::vector<FuncDecl *> &getMethods() const { return Methods; }
   /// Sema adds the methods of the enum's `impl` blocks, so that the
@@ -2785,8 +2805,8 @@ class ImplDecl : public Decl {
   // `impl List<T is Cloneable>`: the block is part of an instance only when
   // its type arguments meet these bounds (#369); empty when none.
   TypeParamBounds Bounds;
-  // `impl !Sendable for T;` (#378): the type does not implement the
-  // trait, which its structure would give it.
+  // `impl !Copyable for T;`, or a `!Copyable` entry of its `is` list: the
+  // type does not implement the trait, which its structure would give it.
   bool Negative = false;
   // The block an entry of a class's or struct's `is` list stands for
   // (listImpls): no source writes it.
@@ -2862,6 +2882,11 @@ public:
 /// The `is` list of a class, struct or enum declaration; empty for any
 /// other declaration.
 const std::vector<Type *> &traitListOf(const Decl *d);
+
+/// Whether entry @p i of the `is` list of @p d is an opt-out, `!Copyable`:
+/// the type does not implement the trait, which its structure would give
+/// it.
+bool traitEntryNegated(const Decl *d, size_t i);
 
 /// Trait annotation @p t, of a block or declaration whose type parameters
 /// are @p params, spelled with each type parameter by its position: two
@@ -3048,10 +3073,16 @@ class StructType : public TupleType {
   // the variant's index.  It has no constructor: `E::V(1)` makes the enum.
   EnumType *VariantEnum = nullptr;
   size_t VariantIndex = 0;
+  // `struct H is !Copyable`, or `!Cloneable` (Sema::OptOuts): a value of it
+  // moves however plain its fields are.
+  bool NotCopyable = false;
 
 public:
   StructType(SourceLocation loc, const std::string &internedName)
       : TupleType(NK_StructType, loc, {}), Name(&internedName) {}
+  /// Whether it opts out of `Copyable`: one value, which a read moves.
+  bool isNotCopyable() const { return NotCopyable; }
+  void setNotCopyable() { NotCopyable = true; }
 
   const std::string &getName() const { return *Name; }
 

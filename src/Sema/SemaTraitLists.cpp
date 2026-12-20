@@ -79,10 +79,20 @@ bool Sema::addListImpls(ast::TranslationUnit *tu) {
     const std::vector<bool> repeated = ast::repeatedEntries(Ctx, list, params);
     for (size_t i = 0; i < list.size(); ++i) {
       if (repeated[i]) {
+        // `is Copyable & !Copyable`: the entry it repeats says the other.
+        size_t first = 0;
+        const std::string spelled = ast::traitSpelling(Ctx, list[i], params);
+        while (ast::traitSpelling(Ctx, list[first], params) != spelled)
+          ++first;
+        const bool no = ast::traitEntryNegated(d, i);
         error(list[i]->getLocation(),
               std::string(declKindWord(d)) + " '" + nameOf(d) + "' lists '" +
                   typeName(list[i]) +
-                  "' twice: a trait is named once in an 'is' list");
+                  (no == ast::traitEntryNegated(d, first)
+                       ? "' twice: a trait is named once in an 'is' list"
+                       : "' and '!" + typeName(list[i]) +
+                             "': a type implements a trait or opts out of "
+                             "it, not both"));
         ok = false;
         continue;
       }
@@ -99,6 +109,86 @@ bool Sema::addListImpls(ast::TranslationUnit *tu) {
     }
   }
   tu->setImplDecls(ast::listImpls(Ctx, tu->getImplDecls(), decls));
+  return checkOptOutConflicts(tu, all) && ok;
+}
+
+bool Sema::checkOptOutConflicts(const ast::TranslationUnit *tu,
+                                const std::vector<const ast::Decl *> &decls) {
+  // Every block and entry of a type is its module's, so a trait it both
+  // implements and opts out of is seen here, by spelling: the blocks (an
+  // entry of a class or a struct is one now) and an enum's entries.
+  struct Said {
+    const std::string *Type;
+    size_t Arity;
+    std::string Trait;
+    bool Negated;
+    ast::SourceLocation Loc;
+    const ast::ImplDecl *Block = nullptr; // or an enum's entry:
+    const ast::Type *Entry = nullptr;
+  };
+  std::vector<Said> said;
+  std::unordered_map<std::string, const char *> kinds;
+  for (const ast::Decl *d : decls) {
+    kinds[nameOf(d)] = declKindWord(d);
+    if (const auto *ed = ast::dyn_cast<ast::EnumDecl>(d)) {
+      // (One that repeats an entry was reported: addListImpls.)
+      const auto &list = ed->getTraits();
+      const std::vector<bool> repeated =
+          ast::repeatedEntries(Ctx, list, ed->getTypeParams());
+      for (size_t i = 0; i < list.size(); ++i)
+        if (!repeated[i])
+          said.push_back({&ed->getName(), ed->getTypeParams().size(),
+                          ast::traitSpelling(Ctx, list[i], ed->getTypeParams()),
+                          ast::traitEntryNegated(ed, i), list[i]->getLocation(),
+                          nullptr, list[i]});
+    }
+  }
+  for (const ast::ImplDecl *im : tu->getImplDecls())
+    if (im->getTrait())
+      said.push_back(
+          {&im->getTypeName(), im->getTypeParams().size(),
+           ast::traitSpelling(Ctx, im->getTrait(), im->getTypeParams()),
+           im->isNegative(), im->getLocation(), im});
+  auto before = [](ast::SourceLocation a, ast::SourceLocation b) {
+    return std::pair(a.getLineStart(), a.getColumnStart()) <
+           std::pair(b.getLineStart(), b.getColumnStart());
+  };
+  bool ok = true;
+  for (const Said &no : said) {
+    if (!no.Negated)
+      continue;
+    auto kind = kinds.find(*no.Type);
+    if (kind == kinds.end())
+      continue; // not a type of the module's: reported with its block
+    for (const Said &yes : said) {
+      if (yes.Negated || *yes.Type != *no.Type || yes.Arity != no.Arity)
+        continue;
+      std::string why;
+      if (yes.Trait == no.Trait)
+        why = "implements '" + no.Trait + "' and opts out of it";
+      else if (no.Trait == names::kTraitCloneable &&
+               yes.Trait == names::kTraitCopyable)
+        why = "lists 'Copyable' and opts out of 'Cloneable', which every "
+              "Copyable type implements";
+      else if (no.Trait == names::kTraitEquatable &&
+               yes.Trait == names::kTraitHashable)
+        why = "implements 'Hashable' and opts out of 'Equatable', which "
+              "every Hashable type implements";
+      else
+        continue;
+      const bool laterNo =
+          !no.Loc.isValid() || (yes.Loc.isValid() && before(yes.Loc, no.Loc));
+      error(laterNo ? no.Loc : yes.Loc, std::string(kind->second) + " '" +
+                                            *no.Type + "' " + why +
+                                            ": drop one");
+      // The trait it says it implements is not checked as well.
+      if (yes.Block)
+        ContradictedImpls.insert(yes.Block);
+      if (yes.Entry)
+        BadEnumEntries.insert(yes.Entry);
+      ok = false;
+    }
+  }
   return ok;
 }
 
@@ -118,6 +208,8 @@ std::string Sema::writtenTrait(const ast::ImplDecl *im) const {
 
 std::string Sema::claimReason(ast::Type *ty, const TraitRef &tr) {
   const std::string &trait = tr.Trait->Decl->getName();
+  if (std::string no = optOutReason(ty, trait); !no.empty())
+    return no;
   if (trait == names::kTraitCopyable) {
     if (ast::isa<ast::ClassType>(ty))
       return "a unique reference is not Copyable";
@@ -438,10 +530,31 @@ bool Sema::checkEnumTraits(const ast::EnumDecl *ed, ast::EnumType *et,
     // checkTraitImpl leaves an imported template's block.
     if (CurrentOrigin && !namesBuiltinTrait(entry))
       continue;
+    // `enum E is !Copyable`: the enum opts out, before its claims are
+    // checked (checkEnumTraitNames checked the trait).
+    const bool negated = ast::traitEntryNegated(ed, i);
+    if (negated && which == EnumEntries::Claims)
+      continue;
     const ast::SourceLocation loc = entry->getLocation();
     auto tr = resolveTraitRef(entry, subst, loc);
     if (!tr) {
       ok = false;
+      continue;
+    }
+    if (negated) {
+      // (A generic enum's entry is checked once, of its template:
+      // checkEnumTraitNames.)
+      if (ed->getTypeParams().empty()) {
+        auto *im = Ctx.make<ast::ImplDecl>(
+            loc, ed->getName(), std::vector<ast::FuncDecl *>{}, entry);
+        im->setNegative(true);
+        if (!checkImplForm(im, tr->Trait->Decl->getName(), tr->Trait->IsBuiltin,
+                           "enum '" + typeName(et) + "'")) {
+          ok = false;
+          continue;
+        }
+      }
+      recordOptOut(et, tr->Trait->Decl->getName());
       continue;
     }
     const bool builtin = tr->Trait->IsBuiltin;
@@ -517,7 +630,11 @@ bool Sema::checkEnumTraitNames(const ast::EnumDecl *ed) {
                                        std::vector<ast::FuncDecl *>{}, list[i],
                                        params);
     im->setListEntry(true);
-    if (!checkImplTrait(im)) {
+    im->setNegative(ast::traitEntryNegated(ed, i));
+    if (!checkImplTrait(im) ||
+        (im->isNegative() && !checkImplForm(im, traitAnnotationName(list[i]),
+                                            namesBuiltinTrait(list[i]),
+                                            "enum '" + ed->getName() + "'"))) {
       BadEnumEntries.insert(list[i]);
       ok = false;
     }

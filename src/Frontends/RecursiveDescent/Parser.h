@@ -216,7 +216,8 @@ private:
   /// an identifier everywhere else.
   bool atWordIs();
   /// `is Trait & Trait<Arg>...` into @p out (at `is`).
-  bool parseTraitList(std::vector<ast::Type *> &out);
+  bool parseTraitList(std::vector<ast::Type *> &out,
+                      std::vector<bool> &negated);
   /// At the word `extn`: in a class's header, after its name and type
   /// parameters, it names the superclass (`class B extn A { ... }`).  It
   /// is an identifier everywhere else.

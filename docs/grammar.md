@@ -92,8 +92,8 @@ Punctuation and operators:
 tokens.
 
 `!` is no expression operator.  It separates a result's success from its
-errors (`int ! E`, `! E`, §5), is part of `!=`, and marks a negative bound
-(`impl !Sendable for Handle;`, §4).  A `bool` is negated with the keyword
+errors (`int ! E`, `! E`, §5), is part of `!=`, and opts a type out of a
+trait (`impl !Sendable for Handle;`, `struct Fd is !Copyable`, §4).  A `bool` is negated with the keyword
 `not` (§7), so `!x` is a syntax error (`unexpected '!'; expected an
 expression`), and so is `x ! = y`, whose `!=` is written apart.
 
@@ -218,7 +218,7 @@ classMember ::= fieldDecl ";" | funcDecl      -- funcDecl without typeParams
 typeParams  ::= "<" typeParam ( "," typeParam )* ">"
 typeParam   ::= IDENT ( "is" typeAnnotation ( "&" typeAnnotation )* )?   -- its bounds
 
-traitList   ::= "is" typeAnnotation ( "&" typeAnnotation )*   -- the traits it declares
+traitList   ::= "is" "!"? typeAnnotation ( "&" "!"? typeAnnotation )*   -- the traits it declares
 
 structDecl  ::= "struct" IDENT typeParams? traitList? "{" ( varDecl ";" )+ "}"
 
@@ -332,7 +332,11 @@ a type annotation at its position; a name that is a builtin type (`is int`) is a
 class type stub there, which Sema says is no trait.  Each entry of a class's or
 struct's list means `impl Named for B;` written right after the declaration,
 which Sema adds to the unit's blocks (`ImplDecl::isListEntry`,
-`ast::listImpls`).
+`ast::listImpls`).  An entry written `!Copyable` is an opt-out, as `impl
+!Copyable for B;` is (`ClassDecl::getNegatedTraits`, parallel to the list).
+A bound takes no `!` (`a bound names the traits a type argument has: '!'
+opts a type out of a trait in its own 'is' list or an 'impl !Trait for'
+block`).
 
 A declaration with nothing in it has `;` in place of its body: a class with
 no fields and no methods, `class B extn A;` (with or without a list), a
@@ -351,9 +355,10 @@ can be declared without one`), and an enum always has its variants.  A
 function's body is no declaration's: `fn f() {}` is a function that does
 nothing.
 `impl !Sendable for A;` opts `A` out of a trait its structure gives it
-(`ImplDecl::isNegative`; Sema takes it for `Sendable`, in the standard
-library): the `!` goes before a trait, which `for` follows (`unexpected ...;
-expected a trait's name after 'impl !' ('impl !Sendable for T;')`).
+(`ImplDecl::isNegative`; Sema takes it for `Sendable`, `Copyable`,
+`Cloneable`, `Equatable` and `Showable`): the `!` goes before a trait, which
+`for` follows (`unexpected ...; expected a trait's name after 'impl !' ('impl
+!Sendable for T;')`).
 A function or method written `=> expression ;` has for its body a block of one
 `return` spanning the expression (`fn double(x: int) -> int => x * 2;` is
 `fn double(x: int) -> int { return x * 2; }`); without a result type, `fn

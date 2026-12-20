@@ -135,7 +135,7 @@ private:
     // A generic enum's type parameters, `enum Option<T> { ... }`.
     if (d.isGeneric())
       typeParams(d.getTypeParams(), d.getTypeParamBounds());
-    traitList(d.getTraits());
+    traitList(d.getTraits(), d.getNegatedTraits());
     for (size_t i = 0; i < d.getNumVariants(); ++i) {
       // A variant with fields is (variant "Name" (var ...)...).
       if (d.getPayload(i).empty()) {
@@ -169,13 +169,21 @@ private:
     close();
   }
 
-  /// A declaration's `is` list, `(is TYPE...)`, when it has one.
-  void traitList(const std::vector<Type *> &list) {
+  /// A declaration's `is` list, `(is TYPE...)`, when it has one: an
+  /// opt-out, `!Copyable`, is `(not TYPE)`.
+  void traitList(const std::vector<Type *> &list,
+                 const std::vector<bool> &negated) {
     if (list.empty())
       return;
     open("is");
-    for (const Type *t : list)
-      type(t);
+    for (size_t i = 0; i < list.size(); ++i) {
+      const bool no = i < negated.size() && negated[i];
+      if (no)
+        open("not");
+      type(list[i]);
+      if (no)
+        close();
+    }
     close();
   }
 
@@ -188,7 +196,7 @@ private:
     else
       str(d.getSuperClassName());
     typeParams(d.getTypeParams(), d.getTypeParamBounds());
-    traitList(d.getTraits());
+    traitList(d.getTraits(), d.getNegatedTraits());
     open("fields");
     for (const VarDecl *f : d.getFields())
       varDecl(*f);
@@ -209,7 +217,7 @@ private:
     open("struct", &d);
     str(d.getName());
     typeParams(d.getTypeParams(), d.getTypeParamBounds());
-    traitList(d.getTraits());
+    traitList(d.getTraits(), d.getNegatedTraits());
     open("fields");
     for (const VarDecl *f : d.getFields())
       varDecl(*f);

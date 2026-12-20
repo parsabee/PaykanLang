@@ -1090,6 +1090,9 @@ bool Sema::sameTraitRef(const TraitRef &a, const TraitRef &b) {
 }
 
 const ast::Type *Sema::traitImplOwner(ast::Type *ty, const TraitRef &tr) {
+  // A type that opts out of a trait its structure would give it.
+  if (tr.Trait->IsBuiltin && optOutOf(ty, tr.Trait->Decl->getName()))
+    return nullptr;
   auto has = [&](const ast::Type *t) {
     auto it = TraitImpls.find(t);
     if (it == TraitImpls.end())
@@ -1213,6 +1216,8 @@ std::string Sema::notEquatableReason(ast::Type *ty) {
   std::string why;
   if (isEquatable(ty, &why))
     return "";
+  if (std::string no = optOutReason(ty, names::kTraitEquatable); !no.empty())
+    return no;
   if (!why.empty())
     return "its " + why + ", which is not Equatable";
   return ast::isFunctionValue(ty) ? "a function value is not Equatable"
@@ -1227,10 +1232,11 @@ bool Sema::checkEquatable(const ast::BinaryExpr *node, ast::Type *ty) {
   std::string msg = "operator '";
   msg += node->getOpcodeStr();
   msg += "' is not defined for type '" + typeName(ty) + "': " + why;
-  // A struct or an enum writes its own `equals`.
-  if (ast::isa<ast::EnumType>(ty) ||
-      (ast::isa<ast::StructType>(ty) &&
-       !ast::cast<ast::StructType>(ty)->getVariantEnum()))
+  // A struct or an enum writes its own `equals`, unless it opts out.
+  if ((ast::isa<ast::EnumType>(ty) ||
+       (ast::isa<ast::StructType>(ty) &&
+        !ast::cast<ast::StructType>(ty)->getVariantEnum())) &&
+      !optOutOf(ty, names::kTraitEquatable))
     msg += "; write its 'equals' in an 'impl Equatable for " + typeName(ty) +
            "' block";
   error(node->getLocation(), msg);
@@ -1240,6 +1246,11 @@ bool Sema::checkEquatable(const ast::BinaryExpr *node, ast::Type *ty) {
 bool Sema::partsMeet(ast::Type *ty, std::string *why, TextQuery &query,
                      std::string_view trait) {
   const bool text = trait == names::kTraitShowable;
+  // One that opts out has not the trait, whatever its parts are (its
+  // reason is the type's: optOutReason).
+  if ((ast::isa<ast::StructType>(ty) || ast::isa<ast::EnumType>(ty)) &&
+      optOutOf(ty, trait))
+    return false;
   // A struct's or an enum's own block gives it the trait whatever its parts
   // are: its own `toString` or `equals`.
   if ((ast::isa<ast::StructType>(ty) || ast::isa<ast::EnumType>(ty)) &&
@@ -1342,7 +1353,11 @@ bool Sema::partsMeet(ast::Type *ty, std::string *why, TextQuery &query,
 
 std::string Sema::noTextReason(ast::Type *ty) {
   std::string why;
-  if (hasText(ty, &why) || why.empty())
+  if (hasText(ty, &why))
+    return "";
+  if (std::string no = optOutReason(ty, names::kTraitShowable); !no.empty())
+    return no;
+  if (why.empty())
     return "";
   return "its " + why + ", which does not implement it";
 }
@@ -1381,6 +1396,13 @@ bool Sema::checkTraitImpl(ast::ImplDecl *im, ast::Type *ty) {
   // of the same name: another trait.
   if (CurrentOrigin && !namesBuiltinTrait(im->getTrait()))
     return true;
+  // One its type also opts out of, reported (checkOptOutConflicts), and of
+  // a template's instance too.
+  if (auto of = ImplCopyOf.find(im);
+      ContradictedImpls.count(of != ImplCopyOf.end() ? of->second : im)) {
+    ++SuppressedFollowOns;
+    return false;
+  }
   auto tr = resolveTraitRef(im->getTrait(), {}, im->getLocation(), im);
   if (!tr)
     return false;
@@ -1390,19 +1412,30 @@ bool Sema::checkTraitImpl(ast::ImplDecl *im, ast::Type *ty) {
   // An `is` entry's block may claim a trait no block implements, which is
   // checked and adds nothing (SemaTraitLists.cpp).
   const bool listed = im->isListEntry();
-  if (listed) {
+  if (listed && !im->isNegative()) {
     if (std::optional<bool> claim = checkListClaim(im, ty, *tr))
       return *claim;
   } else if (!checkImplForm(im, trait, tr->Trait->IsBuiltin,
                             kind + " '" + name + "'")) {
     return false;
   }
-  // `impl !Sendable for T;` (#378): a type its structure would make
-  // Sendable is tied to the thread that made it.
-  if (im->isNegative()) {
-    NotSendable.insert(ty);
-    return true;
-  }
+  // `impl !Copyable for T;`: a type opts out of a trait its structure
+  // would give it (a native handle that must not be copied, or that is
+  // tied to the thread that made it).
+  if (im->isNegative())
+    return checkOptOut(im, ty, tr->Trait->Decl->getName());
+  // A subclass is what its superclass is: one that opted out of
+  // `Cloneable` has no clone for its subclasses to derive from.
+  if (auto *ct = ast::dyn_cast<ast::ClassType>(ty);
+      ct && tr->Trait->IsBuiltin &&
+      tr->Trait->Decl->getName() == names::kTraitCloneable)
+    if (const ast::Type *by = optOutOf(ct, names::kTraitCloneable)) {
+      error(im->getLocation(),
+            "class '" + name + "' cannot implement 'Cloneable': its " +
+                "superclass '" + typeName(const_cast<ast::Type *>(by)) +
+                "' opts out of it");
+      return false;
+    }
   // A class is an object, shared by reference: never a ValueType.  (A
   // struct is one already: reported below as implemented.)
   if (ast::isa<ast::ClassType>(ty) && tr->Trait->IsBuiltin &&
@@ -1696,30 +1729,102 @@ bool Sema::checkBoundDecls(ast::TranslationUnit *tu) {
   return ok;
 }
 
-bool Sema::checkImplForm(const ast::ImplDecl *im, const std::string &trait,
-                         bool builtin, const std::string &what) {
-  const bool sendable = builtin && trait == names::kTraitSendable;
-  // `impl !Sendable for T;` (#378): the standard library's to say, of
-  // its native types.
-  if (im->isNegative()) {
-    if (!sendable) {
-      error(im->getLocation(), "'impl !" + trait +
-                                   " for': only 'Sendable' is opted out of "
-                                   "('impl !Sendable for T;')");
+bool Sema::checkOptOut(const ast::ImplDecl *im, ast::Type *ty,
+                       const std::string &trait) {
+  if (auto *ct = ast::dyn_cast<ast::ClassType>(ty)) {
+    // `equals` and `toString` are every object's, through `Obj`.
+    if (trait == names::kTraitEquatable || trait == names::kTraitShowable) {
+      error(im->getLocation(), "class '" + ct->getName() +
+                                   "' cannot opt out of '" + trait +
+                                   "': every class implements it through "
+                                   "'Obj'");
       return false;
     }
-    const bool system =
-        CurrentOrigin ? CurrentOrigin->Module.starts_with(module_name::kSep)
-                      : SystemModule;
-    if (!system) {
+    // An object of the class may be held as one of its superclass, which
+    // clones it.
+    if (trait == names::kTraitCloneable && ct->getSuperClass() &&
+        hasBuiltinTraitImpl(ct->getSuperClass(), names::kTraitCloneable)) {
+      const ast::ClassType *by = ct->getSuperClass();
+      while (by->getSuperClass() &&
+             hasBuiltinTraitImpl(by->getSuperClass(), names::kTraitCloneable))
+        by = by->getSuperClass();
       error(im->getLocation(),
-            "only the standard library opts a type out of 'Sendable': " + what +
-                " is Sendable by what it holds");
+            "class '" + ct->getName() +
+                "' cannot opt out of 'Cloneable': its superclass '" +
+                by->getName() + "' is Cloneable, and a '" + by->getName() +
+                "' may be a '" + ct->getName() + "'");
+      return false;
+    }
+  }
+  recordOptOut(ty, trait);
+  return true;
+}
+
+void Sema::recordOptOut(const ast::Type *ty, const std::string &trait) {
+  OptOuts[ty].insert(trait);
+  if (trait != names::kTraitCopyable && trait != names::kTraitCloneable)
+    return;
+  if (auto *st = ast::dyn_cast<ast::StructType>(const_cast<ast::Type *>(ty)))
+    st->setNotCopyable();
+  else if (auto *et = ast::dyn_cast<ast::EnumType>(const_cast<ast::Type *>(ty)))
+    et->setNotCopyable();
+}
+
+const ast::Type *Sema::optOutOf(const ast::Type *ty,
+                                std::string_view trait) const {
+  auto says = [&](const ast::Type *t) {
+    auto it = OptOuts.find(t);
+    if (it == OptOuts.end())
+      return false;
+    // Every Copyable type is Cloneable, its clone the copy.
+    return it->second.count(std::string(trait)) ||
+           (trait == names::kTraitCopyable &&
+            it->second.count(names::kTraitCloneable));
+  };
+  if (!ty)
+    return nullptr;
+  if (const auto *ct = ast::dyn_cast<ast::ClassType>(ty)) {
+    for (const ast::ClassType *c = ct; c; c = c->getSuperClass())
+      if (says(c))
+        return c;
+    return nullptr;
+  }
+  return says(ty) ? ty : nullptr;
+}
+
+std::string Sema::optOutReason(const ast::Type *ty,
+                               std::string_view trait) const {
+  const ast::Type *by = optOutOf(ty, trait);
+  if (!by)
+    return "";
+  const std::string name = typeName(const_cast<ast::Type *>(by));
+  if (OptOuts.at(by).count(std::string(trait)))
+    return "'" + name + "' opts out of '" + std::string(trait) + "'";
+  return "'" + name +
+         "' opts out of 'Cloneable', and every Copyable type is Cloneable";
+}
+
+bool Sema::checkImplForm(const ast::ImplDecl *im, const std::string &trait,
+                         bool builtin, const std::string &what) {
+  // `impl !Copyable for T;`, or a `!Copyable` entry of its `is` list: the
+  // type opts out of a trait its structure would give it.
+  if (im->isNegative()) {
+    if (!builtin || !names::isOptOutTrait(trait)) {
+      const char *why =
+          builtin && trait == names::kTraitValueType
+              ? "it says where a value is held, which follows from its kind"
+          : builtin && trait == names::kTraitDeinitializable
+              ? "a type is Deinitializable by the '__deinit__' it declares, "
+                "and every class is"
+              : "a type implements it only by saying so, so there is nothing "
+                "to opt out of";
+      error(im->getLocation(),
+            what + " cannot opt out of '" + trait + "': " + why);
       return false;
     }
     if (!im->getMethods().empty()) {
       error(im->getMethods().front()->getLocation(),
-            "'impl !Sendable for' takes no methods");
+            "'impl !" + trait + " for' takes no methods");
       return false;
     }
     return true;
@@ -1743,7 +1848,7 @@ bool Sema::checkImplForm(const ast::ImplDecl *im, const std::string &trait,
   // So does Sendable (#378).  A class whose `shared` and `weak` links stay
   // inside it could say that it crosses, once the compiler can check that
   // they do (#377).
-  if (sendable) {
+  if (builtin && trait == names::kTraitSendable) {
     error(im->getLocation(),
           "'Sendable' is built in: a type is Sendable by what it holds, and "
           "cannot be implemented (a class whose 'shared' links stay inside "
@@ -2153,6 +2258,10 @@ bool Sema::checkBounds(const ast::Decl *tmpl, const std::string &name,
           else if (const auto *own = ast::dyn_cast<ast::StructType>(args[i]);
                    own && own->getDeinitMethod())
             why = "a struct with a '__deinit__' is move-only";
+          else if (std::string no =
+                       optOutReason(args[i], names::kTraitCopyable);
+                   !no.empty())
+            why = no;
           else if (part.empty() && ast::holdsDeinit(args[i]))
             why = "it holds a struct with a '__deinit__', which is move-only";
           else

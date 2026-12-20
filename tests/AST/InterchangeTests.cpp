@@ -2751,6 +2751,45 @@ TEST(ASTInterchange, TraitListsRoundTrip) {
   EXPECT_EQ(ast::typeName(list[2]), "int");
 }
 
+// An opt-out entry of an `is` list (#482) is `(not TYPE)`, and reads back
+// as one.
+TEST(ASTInterchange, AnOptOutEntryIsANot) {
+  auto parsed = parseSource("struct H is Cloneable & !Copyable { x: int; }\n"
+                            "enum M is !Showable { A }\n"
+                            "class C is !Sendable;\n"
+                            "fn main() -> int { return 0; }\n");
+  ASSERT_NE(parsed, nullptr);
+  const std::string text = write(*parsed->getRoot());
+  for (const char *form :
+       {"(is\n        (named-type @1:13-1:22 \"Cloneable\")\n"
+        "        (not\n          (named-type @1:26-1:34 \"Copyable\")))",
+        "(is\n        (not\n          (named-type @2:12-2:20 "
+        "\"Showable\"))) \"A\")",
+        "(is\n        (not\n          (named-type @3:13-3:21 "
+        "\"Sendable\")))"})
+    EXPECT_NE(text.find(form), std::string::npos) << form << "\n" << text;
+  ast::ASTContext ctx;
+  std::string error;
+  ast::TranslationUnit *back = read(text, ctx, error);
+  ASSERT_NE(back, nullptr) << error;
+  EXPECT_EQ(dump(back), dump(parsed->getRoot()));
+  EXPECT_EQ(write(*back), text);
+  EXPECT_EQ(back->getStructDecls()[0]->getNegatedTraits(),
+            (std::vector<bool>{false, true}));
+  for (const char *bad : {"(class \"C\" \"\" (type-params) (is (not)) "
+                          "(fields) (methods))",
+                          "(class \"C\" \"\" (type-params) (is (not "
+                          "(named-type \"A\") (named-type \"B\"))) "
+                          "(fields) (methods))"}) {
+    ast::ASTContext c2;
+    std::string err;
+    EXPECT_EQ(read(std::string("(paykan-ast 1 (unit ") + bad + "))", c2, err),
+              nullptr)
+        << bad;
+    EXPECT_NE(err.find("(not) holds one trait"), std::string::npos) << err;
+  }
+}
+
 // A declaration written with `;` in place of its body (docs/grammar.md
 // section 4) has no members: `(methods)` for a trait and a block, `(fields)`
 // and `(methods)` for a class.
@@ -2831,7 +2870,8 @@ TEST(ASTInterchange, TraitListChecks) {
                 "(methods))",
                 "(int ...) is not a type"},
            Case{"(enum \"E\" (is \"Named\") (variant \"X\"))",
-                "expected a trait: (named-type ...) or (generic-type ...)"},
+                "expected a trait: (named-type ...), (generic-type ...) or "
+                "(not ...)"},
        }) {
     ast::ASTContext ctx;
     std::string error;

@@ -113,8 +113,8 @@ fn main() -> int { return 0; }
       << r.Diagnostics;
 }
 
-// `impl !Sendable for X;` is the standard library's; another trait is not
-// opted out of, and the advice shows the `;` form.
+// `impl !Sendable for X;` takes no body; a trait a type has only by saying
+// so is not opted out of.
 TEST(EmptyBody, NegativeBlocksWithoutABody) {
   auto r = semaCheck(R"(
 class A { n: int; }
@@ -122,8 +122,7 @@ impl !Hashable for A;
 fn main() -> int { return 0; }
 )");
   EXPECT_FALSE(r.Ok);
-  EXPECT_NE(r.Diagnostics.find("'impl !Hashable for': only 'Sendable' is "
-                               "opted out of ('impl !Sendable for T;')"),
+  EXPECT_NE(r.Diagnostics.find("class 'A' cannot opt out of 'Hashable'"),
             std::string::npos)
       << r.Diagnostics;
   r = semaCheck(R"(
@@ -131,9 +130,5 @@ class A { n: int; }
 impl !Sendable for A;
 fn main() -> int { return 0; }
 )");
-  EXPECT_FALSE(r.Ok);
-  EXPECT_NE(r.Diagnostics.find("only the standard library opts a type out of "
-                               "'Sendable'"),
-            std::string::npos)
-      << r.Diagnostics;
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
 }

@@ -154,6 +154,9 @@ You use a built-in trait every time you print: `io::println` is declared
   set, `-> int ! ParseError` (see [Raisable](#raisable) and [Errors](20-errors.md)).
 - `struct S is Name` and `impl Name for S { ... }` declare that struct `S` implements `Name`
   too, with the same rules (see [Structs](11-structs.md)).
+- `!` opts a type out of a built-in trait its structure gives it: `struct Fd is Cloneable &
+  !Copyable`, or `impl !Sendable for Window;`. `Copyable`, `Cloneable`, `Equatable`,
+  `Showable` and `Sendable` can be opted out of (see [Opting out: `!`](#opting-out-)).
 - `fn f<T is Showable & Into<int>>(...)` and `class Box<T is Named>` bound their type
   parameters. Each instantiation checks its type arguments against the bounds.
 - A trait is not a type: `x: Named` is an error.
@@ -223,7 +226,7 @@ A trait with no methods, a marker, is written with `;` in place of its body, `tr
 and so is an `impl ... for` block that adds no methods, `impl Tag for Bird;` (the type has
 every method its trait requires already, or the trait requires none). A generic trait's
 type parameters and a bounded block's bounds are written as usual: `trait Keyed<K>;`, `impl
-Cloneable for Box<T is Cloneable>;`, `impl !Sendable for Handle;`. This is the only way to
+Cloneable for Box<T is Cloneable>;`, `impl !Copyable for Handle;`. This is the only way to
 write them, as it is for [a class without a body](05-classes.md#a-class-without-a-body):
 
 ```pkn
@@ -407,6 +410,124 @@ class 'Node' is not 'Copyable': a unique reference is not Copyable
 class 'Cat' lists 'Named' twice: a trait is named once in an 'is' list
 'Animal' is not a trait
 unknown trait 'Nope'
+```
+
+## Opting out: `!`
+
+A type has some built-in traits by its structure, without saying so: a struct of numbers is
+`Copyable`, `Cloneable`, `Equatable`, `Showable` and `Sendable`. A type that must not have
+one of them opts out with `!` before the trait, in its `is` list (`struct Fd is Cloneable &
+!Copyable`) or in a block without a body (`impl !Sendable for Window;`):
+
+```pkn
+import ::io;
+
+// A file descriptor: cloned on purpose, never copied by accident.
+struct Fd is Cloneable & !Copyable {
+  raw: int;
+}
+
+// A key that is never printed, nor compared by '=='.
+struct Secret is !Showable & !Equatable {
+  bytes: int;
+}
+
+// A window belongs to the thread that opened it.
+struct Window {
+  id: int;
+}
+
+impl !Sendable for Window;
+
+fn close(f: Fd) -> int { return f.raw; }
+
+fn main() -> int {
+  let f = Fd(3);
+  let g = f.clone();
+  io::println(Str(close(move f)) + " " + Str(g.raw));
+  let s = Secret(42);
+  io::println(Str(s.bytes > 0));
+  return 0;
+}
+```
+
+Output:
+
+```
+3 3
+True
+```
+
+- `!Copyable`: a value of the type is move-only, as a `Str` is. A read moves it, and a copy
+  is an error (`cannot copy 'f': 'Fd' opts out of 'Copyable'; write 'move f' to transfer
+  it, or 'f.clone()' to copy it`).
+- `!Cloneable`: the type has no `clone`, and is not Copyable either, since every Copyable
+  type is Cloneable.
+- `!Equatable`: no `==`, `!=` or `equals`. `!Showable`: no text, so no `Str(x)` and no
+  printing.
+- `!Sendable`: the type stays on the thread that made it ([Sendable](#sendable)).
+- What holds such a type is affected the same way: a struct with a `!Copyable` field is
+  move-only, a tuple with a `!Showable` element has no text, and a type argument that opts
+  out fails a bound that asks for the trait (`'Fd' does not implement trait 'Copyable',
+  which 'twice' requires of 'T': 'Fd' opts out of 'Copyable'`).
+- A generic type's opt-out holds for every instance, and an opt-out crosses modules with its
+  type, from the source and from a [module file](15-modules.md#prebuilt-modules).
+- A class has `equals` and `toString` through `Obj`, so it cannot opt out of `Equatable` or
+  `Showable`. An object is never Copyable, so `!Copyable` changes nothing for a class. A
+  class's `!Cloneable` and `!Sendable` hold for its subclasses too, and a class whose
+  superclass is Cloneable cannot opt out of it, since an object of the class may be held as
+  one of its superclass.
+- Only those five traits are opted out of. A type has `Hashable`, `Raisable` and a module's
+  own trait only by saying so, `ValueType` follows from its kind, and `Deinitializable`
+  from its `__deinit__`.
+- A type that implements a trait and opts out of it is an error, and so are `Copyable` with
+  `!Cloneable` and `Hashable` with `!Equatable`. A bound asks for traits, so `<T is
+  !Copyable>` is an error too.
+
+```pkn
+import ::io;
+
+struct Fd is !Copyable {
+  raw: int;
+}
+
+struct Secret is !Showable & !Equatable {
+  bytes: int;
+}
+
+struct Window {
+  id: int;
+}
+
+impl !Sendable for Window;
+impl !Hashable for Window;
+
+class Node is !Equatable {
+  id: int;
+}
+
+async fn show(w: Window) -> int { return w.id; }
+
+fn main() -> int {
+  let f = Fd(3);
+  let g = f;
+  let s = Secret(42);
+  io::println(s);
+  let same = s == s;
+  let n = await show(Window(1));
+  return 0;
+}
+```
+
+Error:
+
+```
+struct 'Window' cannot opt out of 'Hashable': a type implements it only by saying so, so there is nothing to opt out of
+class 'Node' cannot opt out of 'Equatable': every class implements it through 'Obj'
+cannot copy 'f': 'Fd' opts out of 'Copyable'; write 'move f' to transfer it, or 'f.clone()' to copy it
+'Secret' does not implement trait 'Showable', which 'io::println' requires of 'T': 'Secret' opts out of 'Showable'
+operator '==' is not defined for type 'Secret': 'Secret' opts out of 'Equatable'
+cannot send 'Window(...)' (a 'Window'): it is 'Window', which its module keeps on the thread that made it ('!Sendable')
 ```
 
 ## Bounds
@@ -940,13 +1061,12 @@ There is no second trait for sharing between threads: threads share an object on
 those is made by a send.
 
 A type its structure makes Sendable may be tied to the thread that made it, a native handle
-for one. The standard library says so with `impl !Sendable for T;`, the one trait and the
-one place a type is opted out: in any other module it is an error (`only the standard
-library opts a type out of 'Sendable': struct 'Mine' is Sendable by what it holds`). The
-opt-out is in the module's interface, so an importer's send check refuses the type, and what
-holds it (`cannot send 'h' (a 'Handle'): it is 'Handle', which its module keeps on the thread
-that made it ('impl !Sendable')`); a `parallel for` body, which runs on the pool's threads,
-reads no such value of the enclosing function either. `impl Sendable for C` is an error too: a class whose
+for one. It says so with `impl !Sendable for T;` or a `!Sendable` entry of its `is` list
+([Opting out: `!`](#opting-out-)). The opt-out is in the module's interface, so an
+importer's send check refuses the type, and what holds it (`cannot send 'h' (a 'Handle'):
+it is 'Handle', which its module keeps on the thread that made it ('!Sendable')`); a
+`parallel for` body, which runs on the pool's threads, reads no such value of the enclosing
+function either. `impl Sendable for C` is an error too: a class whose
 `shared` links stay inside it would cross safely, which the compiler cannot check yet
 ([#377](https://github.com/parsabee/PaykanLang/issues/377)).
 
@@ -1012,7 +1132,8 @@ declares one; it cannot be implemented`. As a bound, `T is Deinitializable` take
 | Not a trait | An `impl ... for`, an entry of an `is` list (`'A' is not a trait`, `unknown trait 'Nope'`) or a bound names a class, a built-in type or an unknown name, or gives the wrong number of type arguments; a generic type's `impl` block names its own type parameter where a trait goes, as its trait (`impl T for Box<T>`, also when a trait is named `T`: each instance has its type argument there) or as the bound of a generic method where no trait is named like it (`view fn m<U is T>`): `'T' is a type parameter of the 'impl' block for 'Box', not a trait`, and for an entry of its `is` list (`class Box<T> is T`) `'T' is a type parameter of 'Box', not a trait`. With type arguments, the block's trait is a trait of the name if there is one (`impl Item<int> for Bag<Item>`): a type parameter takes none |
 | `impl Copyable` | `impl Copyable for X`, for a class or a struct: `'Copyable' is built in: a type is Copyable by what it holds, and cannot be implemented` (see [Copyable](#copyable)) |
 | `impl Deinitializable` | `impl Deinitializable for X`: `'Deinitializable' is built in: ...` (see [Deinitializable](#deinitializable)) |
-| `impl Sendable`, `impl !Sendable` | `impl Sendable for X`: `'Sendable' is built in: a type is Sendable by what it holds, and cannot be implemented (...)`; `impl !Sendable for X;` outside the standard library; `impl !Hashable for X;` (`only 'Sendable' is opted out of`) (see [Sendable](#sendable)) |
+| `impl Sendable` | `impl Sendable for X`: `'Sendable' is built in: a type is Sendable by what it holds, and cannot be implemented (...)` (see [Sendable](#sendable)) |
+| Opt-out | `impl !Hashable for X;` (`struct 'X' cannot opt out of 'Hashable': a type implements it only by saying so, so there is nothing to opt out of`), likewise `!ValueType`, `!Deinitializable` and a module's own trait; a class's `!Equatable` or `!Showable` (`every class implements it through 'Obj'`), or `!Cloneable` under a Cloneable superclass; a trait both implemented and opted out of (`struct 'K' implements 'Cloneable' and opts out of it: drop one`), `Copyable` with `!Cloneable` or `Hashable` with `!Equatable`; a body (`'impl !Copyable for' takes no methods`); `<T is !Copyable>` (see [Opting out: `!`](#opting-out-)) |
 | Not Sendable | A type argument that fails `T is Sendable`; a template that sends a `T`, makes it `atomic` or `mutex`, or returns it from an `async fn`, without the bound: `'T' is not 'Sendable': declare 'T is Sendable' to send it to a task` |
 | Not Cloneable | `x.clone()` of a class that neither lists `Cloneable` nor has an `impl Cloneable for` block, of a struct, tuple or array with a part that is not Cloneable, or of an enum whose payloads are not Copyable; a type argument that fails `T is Cloneable` (see [Cloneable](#cloneable)). For a class of the program, the message advises its list (`class 'Node' is not Cloneable: declare it 'class Node is Cloneable' to derive its 'clone', or write one`, or `add 'Cloneable' to Node's 'is' list` when it has one), or says why no `clone` could be derived (`it cannot derive a 'clone' (its field 'n' ('Item') has no clone): write one`) |
 | `clone` not derived | `class C is Cloneable` or `impl Cloneable for C;` for a class with a unique field whose type is not Cloneable: `class 'C' cannot derive 'clone': its field ...` at the entry, `'impl Cloneable for C;' cannot derive 'clone': its field ...` at the block |

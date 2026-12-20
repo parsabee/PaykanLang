@@ -63,8 +63,8 @@ fn main() -> int {
 // `Sendable` (#378) is what the send check finds nothing against: a value,
 // a unique object or an aggregate of Sendable parts, a frozen object and a
 // cell; not a `shared` reference, a function value or an `Obj`, nor what
-// holds one.  It is structural: no block implements it, and only the
-// standard library opts a type out.
+// holds one.  It is structural: no block implements it, and a type opts out
+// of it (#482); no type opts out of a trait it only has by saying so.
 TEST(Traits, SendableIsWhatCrosses) {
   auto r = semaCheck(R"(import ::collections as cl;
 class Node { v: int; }
@@ -93,16 +93,14 @@ fn main() -> int {
   return ok;
 }
 )");
-  EXPECT_EQ(r.ErrorCount, 9) << r.Diagnostics;
+  EXPECT_EQ(r.ErrorCount, 8) << r.Diagnostics;
   expectAll(
       r,
       {":8:1: error: 'Sendable' is built in: a type is Sendable by what it "
        "holds, and cannot be implemented (a class whose 'shared' links stay "
        "inside it cannot say so yet)",
-       ":9:1: error: only the standard library opts a type out of "
-       "'Sendable': struct 'Mine' is Sendable by what it holds",
-       ":10:1: error: 'impl !Hashable for': only 'Sendable' is opted out of "
-       "('impl !Sendable for T;')",
+       ":10:1: error: struct 'Mine' cannot opt out of 'Hashable': a type "
+       "implements it only by saying so, so there is nothing to opt out of",
        ":19:11: error: 'shared Node' does not implement trait 'Sendable', "
        "which 'need' requires of 'T': a 'shared' reference is aliased on its "
        "own thread",
@@ -270,11 +268,10 @@ impl Sendable for B<T>;
 impl Copyable for B<T>;
 fn main() -> int { return 0; }
 )");
-  EXPECT_EQ(r.ErrorCount, 4) << r.Diagnostics;
-  expectAll(r, {":2:1: error: only the standard library opts a type out of "
-                "'Sendable': struct 'Box<T>' is Sendable by what it holds",
-                ":4:1: error: 'impl !Hashable for': only 'Sendable' is opted "
-                "out of ('impl !Sendable for T;')",
+  EXPECT_EQ(r.ErrorCount, 3) << r.Diagnostics;
+  expectAll(r, {":4:1: error: class 'Cell<T>' cannot opt out of 'Hashable': "
+                "a type implements it only by saying so, so there is nothing "
+                "to opt out of",
                 ":6:1: error: 'Sendable' is built in",
                 ":7:1: error: 'Copyable' is built in"});
 }

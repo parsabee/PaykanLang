@@ -796,7 +796,10 @@ private:
   /// one trait.  An entry is where it is written, as the recursive-descent
   /// frontend makes it: a name, a builtin type's too (`is int`, which Sema
   /// says is no trait), is a class type stub at its location.
-  bool traitList(Fields &f, std::vector<Type *> &out) {
+  /// An opt-out, `!Copyable`, is `(not TYPE)`: @p negated is parallel to
+  /// @p out.
+  bool traitList(Fields &f, std::vector<Type *> &out,
+                 std::vector<bool> &negated) {
     const SExpr *l = f.optionalList("is");
     if (!l)
       return true;
@@ -805,10 +808,15 @@ private:
     Nested inner(*this, *l);
     if (!inner.ok())
       return false;
-    for (const SExpr &item : l->Items) {
+    for (const SExpr &entry : l->Items) {
+      const bool no = entry.K == SExpr::List && entry.Text == "not";
+      if (no && (entry.Items.size() != 1 || entry.Items[0].K != SExpr::List))
+        return fail(entry, "(not) holds one trait: (not (named-type ...))"),
+               false;
+      const SExpr &item = no ? entry.Items[0] : entry;
       if (item.K != SExpr::List)
-        return fail(item, "expected a trait: (named-type ...) or "
-                          "(generic-type ...)"),
+        return fail(item, "expected a trait: (named-type ...), "
+                          "(generic-type ...) or (not ...)"),
                false;
       Type *t = type(item);
       if (!t)
@@ -819,6 +827,7 @@ private:
         t = Ctx.make<ClassType>(at, intern(typeName(t)), nullptr);
       }
       out.push_back(t);
+      negated.push_back(no);
     }
     return true;
   }
@@ -830,7 +839,9 @@ private:
     std::vector<const std::string *> params;
     TypeParamBounds bounds;
     std::vector<Type *> traits;
-    if (!name || !typeParams(f, params, bounds) || !traitList(f, traits))
+    std::vector<bool> negatedTraits;
+    if (!name || !typeParams(f, params, bounds) ||
+        !traitList(f, traits, negatedTraits))
       return nullptr;
     std::vector<VarDecl *> fields;
     const SExpr *fl = f.list("fields");
@@ -862,6 +873,7 @@ private:
         Ctx.make<StructDecl>(loc, *name, std::move(fields), std::move(params));
     sd->setTypeParamBounds(std::move(bounds));
     sd->setTraits(std::move(traits));
+    sd->setNegatedTraits(std::move(negatedTraits));
     return sd;
   }
 
@@ -1001,7 +1013,8 @@ private:
         return fail(tl, "(type-params) of an enum needs a name"), nullptr;
     }
     std::vector<Type *> traits;
-    if (!traitList(f, traits))
+    std::vector<bool> negatedTraits;
+    if (!traitList(f, traits, negatedTraits))
       return nullptr;
     std::vector<const std::string *> variants;
     std::vector<std::vector<VarDecl *>> payloads;
@@ -1044,6 +1057,7 @@ private:
                                   std::move(payloads), std::move(params));
     ed->setTypeParamBounds(std::move(bounds));
     ed->setTraits(std::move(traits));
+    ed->setNegatedTraits(std::move(negatedTraits));
     return ed;
   }
 
@@ -1119,7 +1133,9 @@ private:
     std::vector<const std::string *> params;
     TypeParamBounds bounds;
     std::vector<Type *> traits;
-    if (!super || !typeParams(f, params, bounds) || !traitList(f, traits))
+    std::vector<bool> negatedTraits;
+    if (!super || !typeParams(f, params, bounds) ||
+        !traitList(f, traits, negatedTraits))
       return nullptr;
     std::vector<VarDecl *> fields;
     std::vector<FuncDecl *> methods;
@@ -1155,6 +1171,7 @@ private:
     cd->setTypeParamBounds(std::move(bounds));
     cd->setFinal(final != nullptr);
     cd->setTraits(std::move(traits));
+    cd->setNegatedTraits(std::move(negatedTraits));
     return cd;
   }
 

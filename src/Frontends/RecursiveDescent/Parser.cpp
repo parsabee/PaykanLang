@@ -874,6 +874,14 @@ bool Parser::parseTypeParamList(std::vector<const std::string *> &out,
       }
       consume();
       do {
+        // A bound asks for a trait; a type opts out of one in its own
+        // declaration.
+        if (at(Tok::Not)) {
+          errorAtCurrent("a bound names the traits a type argument has: "
+                         "'!' opts a type out of a trait in its own 'is' "
+                         "list or an 'impl !Trait for' block");
+          return false;
+        }
         Type *t = parsePlainAnnotation();
         if (!t)
           return false;
@@ -1032,7 +1040,8 @@ ClassDecl *Parser::parseClassDecl() {
   }
 
   std::vector<Type *> traits;
-  if (atWordIs() && !parseTraitList(traits))
+  std::vector<bool> negatedTraits;
+  if (atWordIs() && !parseTraitList(traits, negatedTraits))
     return nullptr;
   // `class B is Named extn A`: the superclass is read, and reported.
   if (!traits.empty() && superName.empty() && atWordExtends()) {
@@ -1072,6 +1081,7 @@ ClassDecl *Parser::parseClassDecl() {
     cd->setFinal(final);
     cd->setSuperGeneric(superGeneric);
     cd->setTraits(std::move(traits));
+    cd->setNegatedTraits(std::move(negatedTraits));
     return cd;
   }
 
@@ -1162,6 +1172,7 @@ ClassDecl *Parser::parseClassDecl() {
   cd->setFinal(final);
   cd->setSuperGeneric(superGeneric);
   cd->setTraits(std::move(traits));
+  cd->setNegatedTraits(std::move(negatedTraits));
   return cd;
 }
 
@@ -1190,11 +1201,15 @@ bool Parser::parseSuperclass(std::string &out) {
   return parseModulePath(out);
 }
 
-bool Parser::parseTraitList(std::vector<Type *> &out) {
+bool Parser::parseTraitList(std::vector<Type *> &out,
+                            std::vector<bool> &negated) {
   consume(); // "is"
   do {
+    // `!Copyable`: the type opts out of a trait its structure gives it.
+    const bool no = accept(Tok::Not);
     if (!at(Tok::Ident)) {
-      errorAtCurrent("expected a trait's name in the 'is' list");
+      errorAtCurrent(no ? "expected a trait's name after '!' in the 'is' list"
+                        : "expected a trait's name in the 'is' list");
       return false;
     }
     SourceLocation start = cur().Loc;
@@ -1207,6 +1222,7 @@ bool Parser::parseTraitList(std::vector<Type *> &out) {
     if (!t->getLocation().isValid())
       t = Ctx.make<ClassType>(span(start), intern(ast::typeName(t)), nullptr);
     out.push_back(t);
+    negated.push_back(no);
   } while (accept(Tok::Amp));
   return true;
 }
@@ -1240,7 +1256,8 @@ StructDecl *Parser::parseStructDecl() {
   }
 
   std::vector<Type *> traits;
-  if (atWordIs() && !parseTraitList(traits))
+  std::vector<bool> negatedTraits;
+  if (atWordIs() && !parseTraitList(traits, negatedTraits))
     return nullptr;
   // `struct S;`: a class may be bodiless, a struct has a field.
   if (at(Tok::Semi)) {
@@ -1302,6 +1319,7 @@ StructDecl *Parser::parseStructDecl() {
                                   std::move(typeParams));
   sd->setTypeParamBounds(std::move(bounds));
   sd->setTraits(std::move(traits));
+  sd->setNegatedTraits(std::move(negatedTraits));
   return sd;
 }
 
@@ -1325,7 +1343,8 @@ EnumDecl *Parser::parseEnumDecl() {
       return nullptr;
   }
   std::vector<Type *> traits;
-  if (atWordIs() && !parseTraitList(traits))
+  std::vector<bool> negatedTraits;
+  if (atWordIs() && !parseTraitList(traits, negatedTraits))
     return nullptr;
   if (!expect(Tok::LBrace, traits.empty() ? "to open the enum body"
                                           : "to open the enum body, or '&' "
@@ -1391,6 +1410,7 @@ EnumDecl *Parser::parseEnumDecl() {
                                 std::move(payloads), std::move(typeParams));
   ed->setTypeParamBounds(std::move(bounds));
   ed->setTraits(std::move(traits));
+  ed->setNegatedTraits(std::move(negatedTraits));
   return ed;
 }
 

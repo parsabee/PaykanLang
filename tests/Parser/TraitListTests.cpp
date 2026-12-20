@@ -104,6 +104,50 @@ fn main() -> int { return 0; }
       << dump;
 }
 
+// `!` before an entry opts the type out of that trait (#482): the
+// declaration keeps which entries are, parallel to its list, and prints
+// them so.  A bound takes no `!`.
+TEST(TraitList, AnEntryMayOptOut) {
+  auto [ok, driver] = parse(R"(
+struct H is Cloneable & !Copyable { raw: int; }
+enum M is !Showable & !Equatable { A, B }
+class C is !Sendable;
+class D is Named { n: int; }
+fn main() -> int { return 0; }
+)");
+  ASSERT_TRUE(ok);
+  const ast::TranslationUnit *tu = driver->getRoot();
+  EXPECT_EQ(spelled(tu->getStructDecls()[0]->getTraits()),
+            (Names{"Cloneable", "Copyable"}));
+  EXPECT_EQ(tu->getStructDecls()[0]->getNegatedTraits(),
+            (std::vector<bool>{false, true}));
+  EXPECT_EQ(tu->getEnumDecls()[0]->getNegatedTraits(),
+            (std::vector<bool>{true, true}));
+  EXPECT_EQ(tu->getClassDecls()[0]->getNegatedTraits(),
+            (std::vector<bool>{true}));
+  EXPECT_FALSE(ast::traitEntryNegated(tu->getClassDecls()[1], 0));
+  const std::string dump = dumpAST(*driver);
+  for (const char *want :
+       {"'H' is Cloneable & !Copyable\n",
+        "'M' is !Showable & !Equatable {A, B}", "'C' is !Sendable\n"})
+    EXPECT_NE(dump.find(want), std::string::npos) << want << "\n" << dump;
+  auto bound =
+      parseWithDiags("fn g<T is !Copyable>(x: T) { }\nfn main() -> int "
+                     "{ return 0; }\n");
+  EXPECT_NE(bound.Text.find("1:11: error: unexpected '!'; a bound names the "
+                            "traits a type argument has: '!' opts a type out "
+                            "of a trait in its own 'is' list or an 'impl "
+                            "!Trait for' block"),
+            std::string::npos)
+      << bound.Text;
+  auto alone = parseWithDiags("struct S is ! { x: int; }\nfn main() -> int "
+                              "{ return 0; }\n");
+  EXPECT_NE(alone.Text.find("expected a trait's name after '!' in the 'is' "
+                            "list"),
+            std::string::npos)
+      << alone.Text;
+}
+
 // `class B extn A;`, a class with no fields and no methods, with or without
 // a list, `final` too.
 TEST(TraitList, ClassWithoutABody) {
