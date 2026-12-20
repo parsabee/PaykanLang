@@ -1276,60 +1276,8 @@ fn main() -> int { a = s::twice(1); b = s::twice(2); return 0; }
   std::filesystem::remove_all(dir);
 }
 
-// The diagnostic engine's debug-build guard (#112): the same diagnostic group
-// (an error plus its notes) reported twice is an internal error, while the
-// same message with different notes or at another location is not, and
-// neither is a repeat with no location or with inexact locations.  The
-// check is an assertion in the library, so it needs a library built with
-// assertions: PAYKAN_TEST_LIBRARY_NDEBUG marks an installed one built
-// without (paykan_add_frontend_tests).
-#if !defined(NDEBUG) && !defined(PAYKAN_TEST_LIBRARY_NDEBUG)
-TEST(Generics, DiagEngineRejectsIdenticalRepeat) {
-  const paykan::ast::SourceLocation a(4, 7, 4, 26);
-  const paykan::ast::SourceLocation b(5, 7, 5, 26);
-  {
-    std::ostringstream os;
-    paykan::sema::DiagEngine diag(os);
-    diag.error(a, "msg");
-    diag.note(b, "in instantiation of 'g<int>' requested here");
-    diag.error(a, "msg"); // other notes: a distinct group
-    diag.note(b, "in instantiation of 'g<Str>' requested here");
-    diag.error(b, "msg");   // another location
-    diag.warning(a, "msg"); // another severity
-    EXPECT_EQ(diag.getErrorCount(), 3u);
-  }
-  {
-    // A diagnostic with no location cannot be told from the same one about
-    // another construct, and with inexact locations (a frontend plugin's
-    // AST) neither can one that has a location: no group is checked.
-    std::ostringstream os;
-    paykan::sema::DiagEngine diag(os);
-    diag.error(paykan::ast::SourceLocation(), "msg");
-    diag.error(paykan::ast::SourceLocation(), "msg");
-    diag.setExactLocations(false);
-    diag.error(a, "msg");
-    diag.error(a, "msg");
-    EXPECT_EQ(diag.getErrorCount(), 4u);
-  }
-  EXPECT_DEATH(
-      {
-        std::ostringstream os;
-        paykan::sema::DiagEngine diag(os);
-        diag.error(a, "msg");
-        diag.error(a, "msg");
-        diag.error(b, "next"); // closes the repeated group
-      },
-      "reported twice");
-  EXPECT_DEATH(
-      {
-        std::ostringstream os;
-        paykan::sema::DiagEngine diag(os);
-        diag.error(a, "msg");
-        diag.error(a, "msg");
-      }, // closed by the destructor
-      "reported twice");
-}
-#endif
+// (The diagnostic engine's own double-report guard (#112) is tested with the
+// engine, in tests/Frontend/DiagEngineTests.cpp.)
 
 // A module's own instantiation is exported as a concrete class, so a value of
 // that type returned by the module can be used by the importer …

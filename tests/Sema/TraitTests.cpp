@@ -647,6 +647,37 @@ fn main() -> int { return 0; }
   EXPECT_EQ(countOf(r.Diagnostics, ".pkn:6:"), 2u) << r.Diagnostics;
 }
 
+// Two parts of one requirement that a block's arguments break alike are two
+// errors, not one: the errors say the same thing at the same place (the
+// block), so only the part each is in tells them apart, and each keeps its
+// own note.  (A conditional's branches are deduplicated by file, place and
+// text; the part a block resolves is a place of its own -- Sema::error.)
+TEST(Traits, TheSameErrorInTwoPartsOfARequirementIsNotDeduplicated) {
+  auto r = semaCheck(R"(class Other<W is Copyable> { w: W; }
+class Node { n: int; }
+trait Twice<Q> { view fn a(o: view Other<Q>) -> int; view fn b(o: view Other<Q>) -> int; }
+class C { n: int; }
+impl Twice<Node> for C;
+fn main() -> int { return 0; }
+)");
+  EXPECT_FALSE(r.Ok);
+  const std::string copy =
+      ":5:1: error: 'Node' does not implement trait 'Copyable', which 'Other' "
+      "requires of 'W': a unique reference, a 'Str' or a task is move-only\n";
+  // The identical error twice, once for each part that breaks it.
+  EXPECT_EQ(countOf(r.Diagnostics, copy), 2u) << r.Diagnostics;
+  EXPECT_EQ(countOf(r.Diagnostics, ":3:28: note: in parameter 'o' of method "
+                                   "'a' of trait 'Twice<Node>'\n"),
+            1u)
+      << r.Diagnostics;
+  EXPECT_EQ(countOf(r.Diagnostics, ":3:64: note: in parameter 'o' of method "
+                                   "'b' of trait 'Twice<Node>'\n"),
+            1u)
+      << r.Diagnostics;
+  // (And the two methods `C` does not write.)
+  EXPECT_EQ(r.ErrorCount, 4u) << r.Diagnostics;
+}
+
 // Two members of a requirement's error set that a block's arguments make
 // one are the block's error, at it, with a note where the requirement
 // writes its result; a block whose arguments keep them apart meets the
