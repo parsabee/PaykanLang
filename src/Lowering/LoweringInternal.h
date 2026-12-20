@@ -650,6 +650,11 @@ private:
   /// (#425).  The left operand keeps the value it read
   /// (docs/language/02-basics.md, "Evaluation order").
   std::unordered_set<const ast::Expr *> DetachedReads;
+  /// The elements of a tuple literal being destructured whose targets are
+  /// `weak` variables (visitDestructureStmt), each with the local its weak
+  /// reference goes in: emitElementInit makes it (emitWeakOf) and leaves
+  /// the tuple's slot null.
+  std::unordered_map<const ast::Expr *, pir::LocalId> WeakElements;
   /// Whether the box read @p e, an argument of a lending callee (or the
   /// argument `Str(e)` is), may be lent: in LentReads, of none of whose
   /// calls in use it is NotLendable, and not held (isHeldRead).
@@ -2044,6 +2049,14 @@ private:
   /// Make the `weak` variable @p name refer to what the +1 box @p box names
   /// (consuming @p box), dropping the weak reference it held.
   void storeWeakVar(const std::string &name, const Val &box);
+  /// A new weak reference to what @p e names, for a `weak` local or field
+  /// (null for no @p e or `None`).  A variable's is made from the variable's
+  /// own box, and a conditional's in the branch taken, so no copy of a
+  /// variable is made for it: the move-at-last-use pass would make such a
+  /// copy a transfer at the variable's last use, and the weak reference
+  /// would then hold the object's only reference (#423).  Any other value is
+  /// a +1 box, released once the weak reference is made.
+  Val emitWeakOf(ast::Expr *e, const std::string &name);
   /// Whether @p e reads a `weak` field of a class (`obj.next` with `weak
   /// next: Node?`): such a read is a fresh +1 box, like a call's result.
   bool isWeakFieldAccess(const ast::Expr *e) const;

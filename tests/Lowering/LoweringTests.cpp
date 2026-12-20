@@ -5154,6 +5154,47 @@ TEST(LoweringMoves, AStableReadOfAContainersStateKeepsTheHandOff) {
   }
 }
 
+// A weak reference stored from a conditional is made in the branch taken,
+// of the variable's own box (#423): no copy of the variable is made for
+// it, so none can become a transfer that leaves the weak reference the
+// object's last.  While the weak local is in scope, the calls given `a` and
+// `b` get copies.  A conditional stored in a strong variable still hands
+// its variable on at its last use.
+TEST(LoweringMoves, AWeakStoreOfAConditionalCopiesNoVariable) {
+  auto l = lowerMoved(R"(
+    class Holder { back: weak Node?; }
+    fn local(c: bool, a: shared Node, b: shared Node) -> int {
+      w: weak Node? = if c then a else b;
+      return take(a) + take(b);
+    }
+    fn field(c: bool, a: shared Node, b: shared Node,
+             h: shared mutable Holder) {
+      h.back = if c then a else b;
+    }
+    fn strong(c: bool, a: shared Node, b: shared Node) -> shared Node {
+      let s: shared = if c then a else b;
+      return s;
+    }
+    fn main() -> int { return 0; }
+  )");
+  ASSERT_TRUE(l.Ok) << l.Error;
+  for (const char *fn : {"local", "field"}) {
+    std::string f = function(l.Text, fn);
+    EXPECT_EQ(count(f, "weak.new %a."), 1u) << fn << "\n" << f;
+    EXPECT_EQ(count(f, "weak.new %b."), 1u) << fn << "\n" << f;
+    EXPECT_EQ(count(f, "null box"), 0u) << fn << "\n" << f;
+  }
+  std::string f = function(l.Text, "local");
+  EXPECT_EQ(count(f, "retain "), 2u) << f;
+  // The parameters' own releases, and the old weak reference's.
+  f = function(l.Text, "field");
+  EXPECT_EQ(count(f, "retain "), 0u) << f;
+  EXPECT_EQ(count(f, "  release "), 3u) << f;
+  EXPECT_EQ(count(f, "weak.release "), 1u) << f;
+  f = function(l.Text, "strong");
+  EXPECT_EQ(count(f, "null box"), 2u) << f;
+}
+
 // -- Box parameters (docs/pir.md §3) and the copies an argument may be lent
 // instead (docs/pir.md §6, `retain lend`)
 

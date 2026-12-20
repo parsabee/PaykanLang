@@ -9,6 +9,7 @@
 #include "CodeGenTestUtils.h"
 #include <gtest/gtest.h>
 
+using namespace paykan;
 using namespace paykan::test;
 
 // A `weak` local refers to its object without keeping it alive: it reads as
@@ -409,4 +410,282 @@ TEST(Weak, StringsAndObjects) {
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
   EXPECT_EQ(r.StdOut, "abc\ngone\nFalse True\nTrue\n");
   g.expectNoLeaks("weak strings");
+}
+
+// The tests of #423 run through the passes the driver runs: the transfer at
+// a variable's last use is what took the object a weak reference named.
+//
+// A `weak` local made from a conditional (`w: weak Node? = if c then a else
+// b;`) names the object of the branch taken while its variable is in scope,
+// as one made from the variable does (#423): declared, assigned, with a
+// `None` branch, nested, from parameters, `weak mutable`.  A branch that
+// makes a new object leaves it to die at once, as a store of it does.
+TEST(Weak, AConditionalStoredInAWeakLocalNamesTheBranchsObject) {
+  LeakGuard g;
+  pir::Statistics stats;
+  auto r = compilePassesAndRun(R"(import ::io;
+    class Node {
+      name: Str;
+      fn __deinit__() { io::println("destroy " + self.name); }
+    }
+    fn show(w: shared Node?) -> Str {
+      match w {
+        n: view Node { return n.name.clone(); }
+        None { return "None"; }
+      }
+    }
+    fn declared(c: bool) {
+      let a: shared = Node("a");
+      let b: shared = Node("b");
+      w: weak Node? = if c then a else b;
+      io::println("declared " + show(w));
+    }
+    fn assigned(c: bool) {
+      let a: shared = Node("a");
+      let b: shared = Node("b");
+      w: weak Node? = None;
+      w = if c then a else b;
+      io::println("assigned " + show(w));
+    }
+    fn nested(c: bool, d: bool) {
+      let a: shared = Node("a");
+      let b: shared = Node("b");
+      w: weak = if c then None else if d then a else b;
+      io::println("nested " + show(w));
+    }
+    fn params(a: shared Node, b: shared Node, c: bool) {
+      w: weak = if c then a else b;
+      io::println("params " + show(w));
+    }
+    fn changed(c: bool) {
+      let a: shared mutable = Node("a");
+      let b: shared mutable = Node("b");
+      w: weak mutable = if c then a else b;
+      match w {
+        n: shared mutable Node { n.name = n.name + "!"; }
+        None { }
+      }
+      io::println("changed " + a.name + b.name);
+    }
+    fn made(n: Str) -> shared Node {
+      let x: shared = Node(move n);
+      return x;
+    }
+    fn fresh(c: bool) {
+      let b: shared = Node("b");
+      w: weak Node? = if c then made("x") else b;
+      io::println("fresh " + show(w));
+    }
+    fn main() -> int {
+      declared(True);
+      declared(False);
+      assigned(True);
+      assigned(False);
+      nested(True, True);
+      nested(False, True);
+      nested(False, False);
+      params(Node("p"), Node("q"), False);
+      changed(True);
+      changed(False);
+      fresh(True);
+      fresh(False);
+      return 0;
+    }
+  )",
+                               stats);
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut,
+            "declared a\ndestroy b\ndestroy a\ndeclared b\ndestroy b\n"
+            "destroy a\nassigned a\ndestroy b\ndestroy a\nassigned b\n"
+            "destroy b\ndestroy a\nnested None\ndestroy b\ndestroy a\n"
+            "nested a\ndestroy b\ndestroy a\nnested b\ndestroy b\n"
+            "destroy a\nparams q\ndestroy q\ndestroy p\nchanged a!b\n"
+            "destroy b\ndestroy a!\nchanged ab!\ndestroy b!\n"
+            "destroy a\ndestroy x\nfresh None\ndestroy b\nfresh b\n"
+            "destroy b\n");
+  g.expectNoLeaks("AConditionalStoredInAWeakLocalNamesTheBranchsObject");
+}
+
+// A `weak` field assigned a conditional names the object of the branch
+// taken (#423): assigned again, assigned `None`, and stored first in an
+// `__init__`, from its parameters.
+TEST(Weak, AConditionalStoredInAWeakFieldNamesTheBranchsObject) {
+  LeakGuard g;
+  pir::Statistics stats;
+  auto r = compilePassesAndRun(R"(import ::io;
+    class Node {
+      name: Str;
+      fn __deinit__() { io::println("destroy " + self.name); }
+    }
+    class Holder { back: weak Node?; }
+    class Link { name: Str; back: weak Node?; }
+    impl Link {
+      fn __init__(c: bool, a: shared Node, b: shared Node) {
+        self.back = if c then a else b;
+        self.name = "link";
+      }
+    }
+    fn show(w: shared Node?) -> Str {
+      match w {
+        n: view Node { return n.name.clone(); }
+        None { return "None"; }
+      }
+    }
+    fn assigned(c: bool) {
+      let a: shared = Node("a");
+      let b: shared = Node("b");
+      let h: shared mutable = Holder(None);
+      h.back = if c then a else b;
+      io::println("field " + show(h.back));
+      h.back = if c then b else None;
+      io::println("again " + show(h.back));
+    }
+    fn made(c: bool) {
+      let a: shared = Node("a");
+      let b: shared = Node("b");
+      let l = Link(c, a, b);
+      io::println(l.name + " " + show(l.back) + " " + a.name + b.name);
+    }
+    fn main() -> int {
+      assigned(True);
+      assigned(False);
+      made(True);
+      made(False);
+      return 0;
+    }
+  )",
+                               stats);
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "field a\nagain b\ndestroy b\ndestroy a\nfield b\n"
+                      "again None\ndestroy b\ndestroy a\nlink a ab\ndestroy b\n"
+                      "destroy a\nlink b ab\ndestroy b\ndestroy a\n");
+  g.expectNoLeaks("AConditionalStoredInAWeakFieldNamesTheBranchsObject");
+}
+
+// While a `weak` local made from a conditional is in scope, neither
+// variable of its branches is handed on at its last use, as `u: weak = n;`
+// keeps `n` (#423): the call taking `a` or `b` gets a copy, and the local
+// still reads its object.  A strong variable is not such a local.
+TEST(Weak, AWeakLocalMadeFromAConditionalKeepsBothVariables) {
+  LeakGuard g;
+  pir::Statistics stats;
+  auto r = compilePassesAndRun(R"(import ::io;
+    class Node {
+      name: Str;
+      fn __deinit__() { io::println("destroy " + self.name); }
+    }
+    fn show(w: shared Node?) -> Str {
+      match w {
+        n: view Node { return n.name.clone(); }
+        None { return "None"; }
+      }
+    }
+    fn take(n: shared Node) -> Str { return n.name.clone(); }
+    fn plain() {
+      let a: shared = Node("a");
+      w: weak Node? = a;
+      io::println("plain took " + take(a));
+      io::println("plain reads " + show(w));
+    }
+    fn conditional(c: bool) {
+      let a: shared = Node("a");
+      let b: shared = Node("b");
+      w: weak Node? = if c then a else b;
+      io::println("conditional took " + take(a));
+      io::println("conditional took " + take(b));
+      io::println("conditional reads " + show(w));
+    }
+    fn strong(c: bool) {
+      let a: shared = Node("a");
+      let b: shared = Node("b");
+      s: shared Node? = if c then a else b;
+      io::println("strong took " + take(a));
+      io::println("strong done");
+    }
+    fn main() -> int {
+      plain();
+      conditional(True);
+      conditional(False);
+      strong(True);
+      return 0;
+    }
+  )",
+                               stats);
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut,
+            "plain took a\nplain reads a\ndestroy a\n"
+            "conditional took a\nconditional took b\n"
+            "conditional reads a\ndestroy b\ndestroy a\n"
+            "conditional took a\nconditional took b\n"
+            "conditional reads b\ndestroy b\ndestroy a\nstrong took a\n"
+            "strong done\ndestroy a\ndestroy b\n");
+  g.expectNoLeaks("AWeakLocalMadeFromAConditionalKeepsBothVariables");
+}
+
+// An element of a tuple literal destructured into a `weak` variable names
+// the object as `w = e;` would (#423): a variable, a conditional, an element
+// swapped with the variable it replaces, and a new object, which dies.
+TEST(Weak, ATupleDestructuredIntoAWeakVariableNamesItsObject) {
+  LeakGuard g;
+  pir::Statistics stats;
+  auto r = compilePassesAndRun(R"(import ::io;
+    class Node {
+      name: Str;
+      fn __deinit__() { io::println("destroy " + self.name); }
+    }
+    fn show(w: shared Node?) -> Str {
+      match w {
+        n: view Node { return n.name.clone(); }
+        None { return "None"; }
+      }
+    }
+    fn plainPair() {
+      let a: shared = Node("a");
+      w: weak Node? = None;
+      k = 0;
+      w, k = (a, 1);
+      io::println("plain pair " + show(w) + Str(k));
+    }
+    fn pair(c: bool) {
+      let a: shared = Node("a");
+      let b: shared = Node("b");
+      w: weak Node? = None;
+      k = 0;
+      k, w = (2, if c then a else b);
+      io::println("pair " + show(w) + Str(k));
+    }
+    fn swap() {
+      let a: shared = Node("a");
+      let b: shared = Node("b");
+      w: weak Node? = a;
+      s: shared Node? = b;
+      w, s = (s, a);
+      io::println("swap " + show(w) + show(s));
+    }
+    fn made(n: Str) -> shared Node {
+      let x: shared = Node(move n);
+      return x;
+    }
+    fn fresh() {
+      w: weak Node? = None;
+      k = 0;
+      w, k = (made("x"), 3);
+      io::println("fresh " + show(w) + Str(k));
+    }
+    fn main() -> int {
+      plainPair();
+      pair(True);
+      pair(False);
+      swap();
+      fresh();
+      return 0;
+    }
+  )",
+                               stats);
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut,
+            "plain pair a1\ndestroy a\npair a2\ndestroy b\ndestroy a\n"
+            "pair b2\ndestroy b\ndestroy a\ndestroy b\nswap Nonea\n"
+            "destroy a\ndestroy x\nfresh None3\n");
+  g.expectNoLeaks("ATupleDestructuredIntoAWeakVariableNamesItsObject");
 }

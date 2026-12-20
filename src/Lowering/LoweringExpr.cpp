@@ -2538,10 +2538,26 @@ Val ModuleLowering::visitDestructureStmt(ast::DestructureStmt *node) {
   assert(tt && tt->getArity() == node->getNumTargets() &&
          "Sema must resolve the destructured value to a matching TupleType");
 
+  // An element of a tuple literal whose target is a `weak` variable makes
+  // its weak reference where it is evaluated, as `w = e;` does (#423).
+  std::unordered_map<size_t, pir::LocalId> weakAt;
+  auto *literal = ast::dyn_cast<ast::TupleLiteralExpr>(node->getValue());
+  for (size_t i = 0; literal && i < node->getNumTargets(); ++i) {
+    const auto &target = node->getTargets()[i];
+    if (target.isSkip() || target.DeclType ||
+        !CurrentScope->findOwner(target.getName()) ||
+        !CurrentScope->isWeak(target.getName()))
+      continue;
+    weakAt[i] = B.addLocal(target.getName() + ".weak", Type::Weak);
+    WeakElements[literal->getElements()[i]] = weakAt[i];
+  }
+
   // The tuple's bytes, kept until every element is copied out (`a, b = (b,
   // a);` reads both before either is replaced).
   size_t mark = MemTemps.size();
   Val base = emitMemAddress(node->getValue());
+  for (const auto &entry : weakAt)
+    WeakElements.erase(literal->getElements()[entry.first]);
   if (!base)
     return Val();
 
@@ -2589,6 +2605,12 @@ Val ModuleLowering::visitDestructureStmt(ast::DestructureStmt *node) {
       continue;
     }
 
+    if (auto it = weakAt.find(i); it != weakAt.end()) {
+      pir::LocalId local = owner->lookup(name);
+      B.weakRelease(B.load(local, "old.weak"));
+      B.store(local, B.load(it->second, name + ".weak"));
+      continue;
+    }
     Val v = emitElementLoad(at, elemTy);
     if (ast::isCountedRef(
             elemTy)) // the binding becomes an owner of the element
