@@ -447,9 +447,11 @@ Output:
 
 Three kinds of pair are left out, and the error of each names the way to write it:
 
-- **An `unsigned` into a signed type.** An `unsigned` can be larger than any `int`.
-  `u.toInt()` gives its value as an `int?`, `None` above `9223372036854775807`; `i32(u32(u))`
-  keeps its low 32 bits; or keep the arithmetic `unsigned`.
+- **An `unsigned` into an `int`.** An `unsigned` can be larger than any `int`, and its low
+  64 bits would change its sign rather than narrow it. `u.toInt()` gives its value as an
+  `int?`, `None` above `9223372036854775807`; or keep the arithmetic `unsigned`. Into the
+  narrower `i8`, `i16` and `i32` it converts as any integer does, keeping its low bits:
+  `i32(u)` of `4294967295` is `-1`.
 - **A float into an unsigned type.** Convert it to an `int` first: `u8(int(f))` truncates
   toward zero, then keeps the low 8 bits. Check the range first, as it wraps a value out of
   range rather than stopping.

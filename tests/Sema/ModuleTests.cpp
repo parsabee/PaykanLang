@@ -1556,3 +1556,94 @@ fn main() -> int {
       << r.Diagnostics;
   std::filesystem::remove_all(tmp);
 }
+
+// `P::make` names a member of whatever `P` names: a type of the file cannot
+// have the name of an import's qualifier, an alias, a last path segment or
+// a system module's path (#487).  One error, at the type; its `impl`
+// blocks and uses are follow-ons.
+TEST(Module, ATypeCannotHaveTheNameOfAQualifier) {
+  auto tmp = (paykan::test::tempDir() / "pkn_ms_type_qualifier").string();
+  std::filesystem::remove_all(tmp);
+  writeFile(tmp, "lib.pkn", "fn make() -> int { return 1; }\n");
+  writeFile(tmp, "a/util.pkn", "fn two() -> int { return 2; }\n");
+  auto main = writeFile(tmp, "main.pkn", R"(import lib as P;
+import a::util;
+import ::math as m;
+class P { x: int; }
+impl P { static fn make() -> int { return 2; } }
+enum util { make, other }
+struct math { v: int; }
+trait m { view fn f() -> int; }
+fn main() -> int {
+  let p = P(1);
+  let u = util::make;
+  return P::make() + p.x;
+}
+)");
+  auto r = semaCheckFile(main, tmp);
+  EXPECT_FALSE(r.Ok);
+  for (const char *want :
+       {"main.pkn:4:1: error: class 'P': 'P' is the qualifier of module 'lib' "
+        "here, so 'P::...' could name either; rename the class or import the "
+        "module as another name",
+        "main.pkn:6:1: error: enum 'util': 'util' is the qualifier of module "
+        "'a::util' here",
+        "main.pkn:7:1: error: struct 'math': 'math' is the qualifier of module "
+        "'::math' here",
+        "main.pkn:8:1: error: trait 'm': 'm' is the qualifier of module "
+        "'::math' here"})
+    EXPECT_NE(r.Diagnostics.find(want), std::string::npos) << want << "\n"
+                                                           << r.Diagnostics;
+  EXPECT_EQ(r.ErrorCount, 4u) << r.Diagnostics;
+  std::filesystem::remove_all(tmp);
+}
+
+// A module's full path may spell a name another import's type has:
+// `lib::Node::mk` is module `lib`'s `static fn` and module `lib::Node`'s
+// function, and `lib::Kind::A` a variant and a function.  Without an alias
+// each use is ambiguous, an error that names both, in either order of the
+// imports (#529).
+TEST(Module, AFullPathSpellingATypesNameIsAmbiguous) {
+  auto tmp = (paykan::test::tempDir() / "pkn_ms_path_ambiguous").string();
+  std::filesystem::remove_all(tmp);
+  writeFile(tmp, "lib.pkn",
+            "class Node { n: int; }\n"
+            "impl Node { static fn mk() -> Node { return Node(5); } }\n"
+            "enum Kind { A, B(v: int) }\n");
+  writeFile(tmp, "lib/Node.pkn", "fn mk() -> int { return 7; }\n");
+  writeFile(tmp, "lib/Kind.pkn",
+            "fn A() -> int { return 1; }\nfn B(v: int) -> int { return v; }\n");
+  const char *body = R"(fn main() -> int {
+  let f = lib::Node::mk;
+  let g = lib::Node::mk();
+  let a = lib::Kind::A;
+  let b = lib::Kind::B(2);
+  return Node::mk() + Kind::A();
+}
+)";
+  for (const char *imports : {"import lib;\nimport lib::Node;\n"
+                              "import lib::Kind;\n",
+                              "import lib::Node;\nimport lib::Kind;\n"
+                              "import lib;\n"}) {
+    auto main = writeFile(tmp, "main.pkn", std::string(imports) + body);
+    auto r = semaCheckFile(main, tmp);
+    EXPECT_FALSE(r.Ok);
+    const std::string node =
+        "error: 'lib::Node::mk' is ambiguous: it names 'Node::mk' of module "
+        "'lib' and 'mk' of module 'lib::Node'; import 'lib::Node' with an "
+        "alias ('import lib::Node as ...;') to tell them apart";
+    for (const std::string &want :
+         {"main.pkn:5:11: " + node, "main.pkn:6:11: " + node,
+          std::string("main.pkn:7:11: error: 'lib::Kind::A' is ambiguous: it "
+                      "names variant 'A' of enum 'lib::Kind' and 'A' of "
+                      "module 'lib::Kind'"),
+          std::string("main.pkn:8:11: error: 'lib::Kind::B' is ambiguous: it "
+                      "names variant 'B' of enum 'lib::Kind' and 'B' of "
+                      "module 'lib::Kind'")})
+      EXPECT_NE(r.Diagnostics.find(want), std::string::npos)
+          << imports << want << "\n"
+          << r.Diagnostics;
+    EXPECT_EQ(r.ErrorCount, 4u) << imports << r.Diagnostics;
+  }
+  std::filesystem::remove_all(tmp);
+}

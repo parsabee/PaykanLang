@@ -111,6 +111,19 @@ inline constexpr const char *kMethodWalk = "__walk";
 /// The superclass link every class has after the walk: its superclass's
 /// vtable, which a class arm of a `match` follows (#471).
 inline constexpr const char *kMethodParent = "__parent";
+/// What the compiler makes under @p name for every class: "destructor" for
+/// `destroy`, "walk" for `__walk`, "superclass link" for `__parent`, or
+/// nullptr for any other name.  No field, method, `static fn` or trait
+/// requirement of any type is named one of these.
+inline const char *compilerMemberRole(std::string_view name) {
+  if (name == kMethodDestroy)
+    return "destructor";
+  if (name == kMethodWalk)
+    return "walk";
+  if (name == kMethodParent)
+    return "superclass link";
+  return nullptr;
+}
 
 // Traits
 inline constexpr const char *kTraitShowable =

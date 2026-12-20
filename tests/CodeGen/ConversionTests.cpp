@@ -332,8 +332,8 @@ TEST(Conversion, EveryPairOfTheFamiliesRuns) {
       {"unsigned", "65"}, {"f16", "65.5"},   {"f32", "65.5"}, {"bool", "True"},
       {"char", "'A'"}};
   static constexpr const char *kFamilies[] = {
-      "........2....", "...........44", "........2....", "........2....",
-      "........2....", ".3.......33..", ".3.......33..", ".3.......33..",
+      "........2....", "...........44", ".............", ".............",
+      ".............", ".3.......33..", ".3.......33..", ".3.......33..",
       ".3.......33..", "...........44", "...........44", ".0.......00.0",
       ".0.......000.",
   };
@@ -404,6 +404,23 @@ TEST(Conversion, IdentityIsTheValue) {
   EXPECT_EQ(r.StdOut, "5 2.5 True x 255 -7\n"
                       "True 0.0999756 18446744073709551615 -7 0.5\n");
   g.expectNoLeaks("Conversion.IdentityIsTheValue");
+}
+
+// An `unsigned` into `i8`, `i16` or `i32` keeps its low bits, as any integer
+// narrowed does (#489).
+TEST(Conversion, AnUnsignedNarrowsIntoASignedTypeByItsLowBits) {
+  LeakGuard g;
+  auto r = compileAndRun(wrapMain(R"(
+    let w: unsigned = 4294967295;
+    let v: unsigned = 300;
+    let top = unsigned(-1);
+    io::println(Str(i32(w)) + " " + Str(i16(w)) + " " + Str(i8(v)));
+    io::println(Str(i32(top)) + " " + Str(i32(v)) + " " + Str(i16<unsigned>(v)));
+    io::println(Str(i32(w) == i32(u32(w))));
+  )"));
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "-1 -1 44\n-1 300 300\nTrue\n");
+  g.expectNoLeaks("Conversion.AnUnsignedNarrowsIntoASignedTypeByItsLowBits");
 }
 
 TEST(Conversion, AnUnsignedsToIntIsItsValueOrNone) {

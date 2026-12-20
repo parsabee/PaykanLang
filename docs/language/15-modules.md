@@ -111,6 +111,21 @@ Importing the same module under a second qualifier is fine. A system import's fu
 its canonical name, `::math`, which binds no qualifier code can write (`::math::sqrt` is a
 syntax error), so it clashes with no other import (see [System Imports](#system-imports)).
 
+`M::name` names a member of whatever `M` names, so a class, struct, enum or trait of the
+file cannot have the name of an import's qualifier: with `import utils::math as M;`,
+`class M { ... }` is `class 'M': 'M' is the qualifier of module 'utils::math' here, so
+'M::...' could name either; rename the class or import the module as another name`.
+
+A module's full path qualifies it too, and it can spell the same name as a type of another
+import: with `import lib; import lib::Node;`, `lib::Node::mk` is both module `lib`'s
+`static fn` of its type `Node` and module `lib::Node`'s function `mk`. Writing it is an
+error (`'lib::Node::mk' is ambiguous: it names 'Node::mk' of module 'lib' and 'mk' of
+module 'lib::Node'; import 'lib::Node' with an alias ('import lib::Node as ...;') to tell
+them apart`), and so is a variant spelled like a function that way (`lib::Kind::A`). An
+alias tells them apart: an aliased import's full path gives way to another module's name,
+so after `import lib::Node as n;`, `n::mk` is the module's function and `lib::Node::mk` the
+`static fn`, whichever import comes first.
+
 ### Selective Import
 
 ```pkn
@@ -707,6 +722,8 @@ differently.
 | Circular import | Import graph contains a cycle |
 | Imports nested too deep | A chain of imports more than 256 modules deep: `imports nested too deep (more than 256 modules): 'c::m256' is imported 257 modules deep` |
 | Conflicting qualifier | Two imports bind the same qualifier (alias, last path segment or full path) to different modules; a system import's path without its `::` gives way to another import's (`import ::math as cmath; import math;`) |
+| Ambiguous qualified name | A module's full path spells a name another import's type has, the module imported without an alias: `'lib::Node::mk' is ambiguous: it names 'Node::mk' of module 'lib' and 'mk' of module 'lib::Node'; import 'lib::Node' with an alias ('import lib::Node as ...;') to tell them apart` (a variant: `it names variant 'A' of enum 'lib::Kind' and 'A' of module 'lib::Kind'`) |
+| Type named like a qualifier | A class, struct, enum or trait has the name of an import's qualifier: `class 'M': 'M' is the qualifier of module 'utils::math' here, so 'M::...' could name either; rename the class or import the module as another name` |
 | Unknown exported type | An import's export record names a type nothing provides (a compiler bug or corrupt cache — reported against the `import`, never silently degraded to `Obj`/`void`) |
 | Private name imported | `Mod::_name` for a function, class, struct, enum or trait whose name starts with `_`: `'Mod::_name' is private to module 'Mod'` |
 | Module-private member imported | `x._f`, `x._m()` or `Mod::T::_s()` on a type of another module: `'_f' of 'T' is private to module 'Mod'` |

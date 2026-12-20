@@ -746,8 +746,15 @@ bool Sema::populateClassType(ast::ClassDecl *cd, ast::ClassType *ct) {
       ok = false;
       continue;
     }
-    if (!tmpl && !checkBinderName(field->getName(), field->getLocation(),
-                                  /*binds=*/false, "a field name")) {
+    if (!tmpl &&
+        (!checkBinderName(field->getName(), field->getLocation(),
+                          /*binds=*/false, "a field name") ||
+         !checkNotCompilerMember(field->getName(), field->getLocation(), ct))) {
+      ok = false;
+      continue;
+    }
+    if (tmpl && names::compilerMemberRole(field->getName())) {
+      ++SuppressedFollowOns; // reported at the template
       ok = false;
       continue;
     }
@@ -1520,36 +1527,39 @@ bool Sema::rejectReservedDestroy(const ast::FuncDecl *fn, ast::Type *owner) {
     reportReservedSuper(fn, typeKindWord(owner), name);
     return true;
   }
-  // A class's `__walk` (the prototype) is emitted for it too: the walk of
-  // its references that freezes an `atomic` object.
-  if (fn->getName() == names::kMethodWalk) {
-    error(fn->getLocation(),
-          "'__walk' is reserved for the compiler-generated walk and cannot "
-          "be declared in " +
-              std::string(typeKindWord(owner)) + " '" + typeName(owner) + "'");
+  // Every class's `destroy` (releasing the fields and freeing the object),
+  // `__walk` (freezing an `atomic` object's references) and `__parent` (its
+  // superclass's vtable, which a class arm of a `match` follows) are the
+  // compiler's, in any type.
+  return !checkNotCompilerMember(fn->getName(), fn->getLocation(), owner);
+}
+
+bool Sema::checkNotCompilerMember(const std::string &name,
+                                  ast::SourceLocation loc,
+                                  const ast::Type *owner) {
+  const char *role = names::compilerMemberRole(name);
+  if (!role)
     return true;
+  std::string msg = "'";
+  msg += name;
+  msg += "' is reserved for the compiler-generated ";
+  msg += role;
+  msg += " and cannot be declared in ";
+  auto *ty = const_cast<ast::Type *>(owner);
+  if (const auto *st = ast::dyn_cast<ast::StructType>(ty))
+    msg += describeStruct(st);
+  else {
+    msg += typeKindWord(ty);
+    msg += " '";
+    msg += typeName(ty);
+    msg += "'";
   }
-  // So is its `__parent`, its superclass's vtable, which a class arm of a
-  // `match` follows (#471). Only a class has one: a struct, with no
-  // superclass, keeps the name free.
-  if (fn->getName() == names::kMethodParent &&
-      ast::isa<ast::ClassType>(owner)) {
-    error(fn->getLocation(),
-          "'__parent' is reserved for the compiler-generated superclass "
-          "link and cannot be declared in class '" +
-              typeName(owner) + "'");
-    return true;
-  }
-  // A class's `destroy` is emitted for it (releasing the fields and freeing
-  // the object) and is final; a struct, a value, is never destroyed.
-  if (fn->getName() != names::kMethodDestroy)
-    return false;
-  error(fn->getLocation(),
-        "'destroy' is reserved for the compiler-generated destructor and "
-        "cannot be declared in " +
-            std::string(typeKindWord(owner)) + " '" + typeName(owner) + "'" +
-            (ast::isa<ast::StructType>(owner) ? " (a struct has none)" : ""));
-  return true;
+  // A struct, a value, is never destroyed.
+  if (name == names::kMethodDestroy && ast::isa<ast::StructType>(owner) &&
+      !ast::dyn_cast<ast::StructType>(owner)->getVariantEnum())
+    msg += " (a struct has none)";
+  error(loc, msg);
+  return false;
 }
 
 void Sema::checkTemplateFieldNames(const ast::Decl *tmpl) {
@@ -1561,19 +1571,29 @@ void Sema::checkTemplateFieldNames(const ast::Decl *tmpl) {
   std::vector<InstantiationFrame> frames =
       std::exchange(InstantiationStack, {});
   auto check = [&](const std::vector<const std::string *> &typeParams,
-                   const std::vector<ast::VarDecl *> &fields) {
+                   const std::vector<ast::VarDecl *> &fields,
+                   const std::string &owner) {
     TypeParamScope params(*this, typeParams);
     for (const ast::VarDecl *field : fields)
-      checkBinderName(field->getName(), field->getLocation(),
-                      /*binds=*/false, "a field name");
+      if (checkBinderName(field->getName(), field->getLocation(),
+                          /*binds=*/false, "a field name"))
+        if (const char *role = names::compilerMemberRole(field->getName()))
+          error(field->getLocation(),
+                "'" + field->getName() +
+                    "' is reserved for the compiler-generated " + role +
+                    " and cannot be declared in " + owner);
   };
   if (const auto *cd = ast::dyn_cast<ast::ClassDecl>(tmpl))
-    check(cd->getTypeParams(), cd->getFields());
+    check(cd->getTypeParams(), cd->getFields(),
+          "class '" + shortTypeName(cd->getName()) + "'");
   else if (const auto *sd = ast::dyn_cast<ast::StructDecl>(tmpl))
-    check(sd->getTypeParams(), sd->getFields());
+    check(sd->getTypeParams(), sd->getFields(),
+          "struct '" + shortTypeName(sd->getName()) + "'");
   else if (const auto *ed = ast::dyn_cast<ast::EnumDecl>(tmpl))
     for (size_t v = 0; v < ed->getNumVariants(); ++v)
-      check(ed->getTypeParams(), ed->getPayload(v));
+      check(ed->getTypeParams(), ed->getPayload(v),
+            "variant '" + *ed->getVariants()[v] + "' of enum '" +
+                shortTypeName(ed->getName()) + "'");
   InstantiationStack = std::move(frames);
 }
 

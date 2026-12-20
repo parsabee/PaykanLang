@@ -1185,3 +1185,50 @@ fn main() -> int {
 
   std::filesystem::remove_all(tmpDir);
 }
+
+// An aliased import's full path gives way to another module's name (#529):
+// `lib::Node::mk` is module `lib`'s `static fn` and `lib::Kind::A` its
+// variant, the submodules' functions are `n::mk` and `k::A`, whichever
+// import comes first.
+TEST(CodeGenModule, AnAliasedImportsPathGivesWayToATypesName) {
+  auto tmpDir = (tempDir() / "pkn_alias_path_yields").string();
+  std::filesystem::remove_all(tmpDir);
+  writeTempFile(tmpDir, "lib.pkn", R"(class Node { n: int; }
+impl Node { static fn mk() -> Node { return Node(5); } }
+enum Kind { A, B(v: int) }
+)");
+  writeTempFile(tmpDir, "lib/Node.pkn", "fn mk() -> int { return 7; }\n");
+  writeTempFile(tmpDir, "lib/Kind.pkn",
+                "fn A() -> int { return 1; }\n"
+                "fn B(v: int) -> int { return v; }\n");
+  const char *body = R"(
+fn main() -> int {
+  let f = lib::Node::mk;
+  match lib::Kind::B(2) {
+    x: B { io::println(x.v); }
+    _ { }
+  }
+  match lib::Kind::A {
+    A { io::println("A"); }
+    _ { }
+  }
+  io::println(Str(f().n + lib::Node::mk().n) + " " +
+              Str(n::mk() + k::A() + k::B(3)));
+  return 0;
+}
+)";
+  for (const char *imports :
+       {"import ::io;\nimport lib;\nimport lib::Node as n;\n"
+        "import lib::Kind as k;\n",
+        "import ::io;\nimport lib::Node as n;\nimport lib::Kind as k;\n"
+        "import lib;\n"}) {
+    auto mainPath =
+        writeTempFile(tmpDir, "main.pkn", std::string(imports) + body);
+    LeakGuard g;
+    auto r = compileAndRunFile(mainPath);
+    ASSERT_TRUE(r.CompileOk) << imports << r.StdErr;
+    EXPECT_EQ(r.StdOut, "2\nA\n10 11\n") << imports;
+    g.expectNoLeaks("AnAliasedImportsPathGivesWayToATypesName");
+  }
+  std::filesystem::remove_all(tmpDir);
+}

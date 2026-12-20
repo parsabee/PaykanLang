@@ -2413,10 +2413,36 @@ private:
                                bool importedHere = true);
   /// Make a module's exports visible under @p qualifier (and
   /// @p fullModulePath): reconstruct its types in Ctx and declare its
-  /// functions.  Returns false after reporting a failure.
+  /// functions.  An @p aliased import's functions under the full path yield
+  /// to another module's of the same name (ImportedFnBindings).  Returns
+  /// false after reporting a failure.
   bool injectModule(const ModuleInfo &info, const std::string &qualifier,
                     const std::string &fullModulePath,
-                    const std::string &moduleName, ast::SourceLocation loc);
+                    const std::string &moduleName, ast::SourceLocation loc,
+                    bool aliased = false);
+  /// The module each imported function's qualified name was declared from
+  /// (`lib::Node::mk`): a type's `static fn` of module `lib`, or under its
+  /// full path a function of module `lib::Node`.
+  struct ImportedFnBinding {
+    std::string Module; ///< canonical module name
+    std::string Name;   ///< the function's name in its module (`Node::mk`)
+    bool ViaPath;       ///< bound under the module's full path
+    bool Yields;        ///< an aliased import's full path: another wins
+  };
+  StringMap<ImportedFnBinding> ImportedFnBindings;
+  /// A qualified name two modules' functions have, neither yielding:
+  /// `lib::Node::mk` of module `lib`'s type and of module `lib::Node`
+  /// (#529).  Its use is the error kept here.
+  StringMap<std::string> AmbiguousImportedFns;
+  /// Reports a use of @p name when two modules' functions have it
+  /// (AmbiguousImportedFns); whether the name is unambiguous.
+  bool checkUnambiguousImport(const std::string &name, ast::SourceLocation loc);
+  /// Reports `lib::Node::A` when it is a variant of an enum `lib::Node` and,
+  /// under the full path of module `lib::Node`, its function; whether it is
+  /// the variant alone.
+  bool checkVariantNotAFunction(const std::string &owner,
+                                const std::string &variant,
+                                ast::SourceLocation loc);
 
   /// Record the qualifiers @p imports claim (ClaimedImportQualifiers).
   void claimImportQualifiers(const std::vector<ast::ImportDecl *> &imports);
@@ -2995,6 +3021,11 @@ private:
   /// are the other names the compiler keeps, `__super__` among them (a
   /// generic type's is reported of its template, and its instance keeps
   /// it: false).
+  /// Reports @p name when the compiler makes a member of the name
+  /// (names::compilerMemberRole: `destroy`, `__walk`, `__parent`), declared
+  /// in @p owner; whether the name is free.
+  bool checkNotCompilerMember(const std::string &name, ast::SourceLocation loc,
+                              const ast::Type *owner);
   bool rejectReservedDestroy(const ast::FuncDecl *fn, ast::Type *owner);
   /// The error for a member named `__super__` declared in @p kind
   /// '@p owner'.
