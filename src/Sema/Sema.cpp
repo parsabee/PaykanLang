@@ -2716,13 +2716,18 @@ ast::Type *Sema::ExprChecker::visitEnumValueExpr(ast::EnumValueExpr *node) {
     return nullptr;
   } else {
     enumTy = S.Ctx.lookupEnumType(node->getEnumName());
+    if (enumTy &&
+        !S.checkVariantNotAFunction(node->getEnumName(), node->getVariantName(),
+                                    node->getLocation()))
+      return nullptr;
   }
   if (!enumTy) {
     // `m::f` or `S::f`, an imported function or a `static fn` used as a
     // value: its function type.
     const std::string qualified =
         node->getEnumName() + names::kQualSep + node->getVariantName();
-    if (!S.checkStaticMemberUse(qualified, node->getLocation()))
+    if (!S.checkStaticMemberUse(qualified, node->getLocation()) ||
+        !S.checkUnambiguousImport(qualified, node->getLocation()))
       return nullptr;
     if (const FunctionSig *sig = S.lookupFunction(qualified)) {
       if (!S.checkFunctionValue(qualified, *sig, node->getLocation()) ||
@@ -3658,6 +3663,9 @@ Sema::ExprChecker::checkCallBeforeArgs(ast::CallExpr *node, ast::Type *expected,
   // constructor and its `static fn` or variant.
   if (const std::string *spelled = S.spellSelf(node->getCalleeName()))
     node->setCalleeName(*spelled);
+  // `lib::Node::mk` of two modules (#529).
+  if (!S.checkUnambiguousImport(node->getCalleeName(), node->getLocation()))
+    return nullptr;
   // `E::V(a, b)`: an enum's variant, made with its fields; `G<int>::V(a)`
   // or `G::V(a)` a generic enum's.
   if (const std::string &callee = node->getCalleeName();
@@ -3666,6 +3674,8 @@ Sema::ExprChecker::checkCallBeforeArgs(ast::CallExpr *node, ast::Type *expected,
     const std::string owner = callee.substr(0, sep);
     const std::string variant =
         callee.substr(sep + std::string_view(names::kQualSep).size());
+    if (!S.checkVariantNotAFunction(owner, variant, node->getLocation()))
+      return nullptr;
     // A `static fn` of an enum is the function `E::name` (#578), which a
     // variant is written like; the two cannot share a name, so the variant
     // comes first and a name that is none is the function.

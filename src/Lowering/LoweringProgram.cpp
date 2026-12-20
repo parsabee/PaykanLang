@@ -183,14 +183,22 @@ bool ModuleLowering::processImports(ast::TranslationUnit *tu) {
         const std::string written = fn.Name.starts_with(ownHead)
                                         ? fn.Name.substr(ownHead.size())
                                         : fn.Name;
-        auto bind = [&](const std::string &head) {
+        // An aliased import's full path yields to another module's
+        // function of the name (`lib::Node::mk`, a `static fn` of module
+        // `lib`'s type), whichever import comes first, as Sema's does
+        // (#529); two that do not were reported where they are used.
+        auto bind = [&](const std::string &head, bool yields) {
           std::string key = head;
           key.append(kQualSep).append(written);
-          ImportedFunctions[key] = {defMod->Name, fn.Name};
+          if (yields)
+            ImportedFunctions.try_emplace(key,
+                                          ImportedFn{defMod->Name, fn.Name});
+          else
+            ImportedFunctions[key] = {defMod->Name, fn.Name};
         };
-        bind(qualifier);
+        bind(qualifier, false);
         if (qualifier != modulePath)
-          bind(modulePath);
+          bind(modulePath, !imp->isSystem() && !m.Alias->empty());
       }
     }
   }

@@ -305,6 +305,34 @@ bool Sema::rejectTopLevelTypePrivate(ast::TranslationUnit *tu) {
                    ast::SourceLocation loc) {
     // A type of the module's own by the name the module writes.
     const std::string name = shortTypeName(declared);
+    // `P::make` names a member of whatever `P` names: a type cannot have
+    // the name of an import's qualifier.
+    std::string module;
+    if (auto q = ImportQualifiers.find(name); q != ImportQualifiers.end())
+      module = q->second.Module;
+    else if (auto c = ClaimedImportQualifiers.find(name);
+             c != ClaimedImportQualifiers.end())
+      module = c->second;
+    if (!module.empty()) {
+      std::string msg = kind;
+      msg += " '";
+      msg += name;
+      msg += "': '";
+      msg += name;
+      msg += "' is the qualifier of module '";
+      msg += module;
+      msg += "' here, so '";
+      msg += name;
+      msg += "::...' could name either; rename the ";
+      msg += kind;
+      msg += " or import the module as another name";
+      error(loc, msg);
+      // Its `impl` blocks and uses are follow-ons.
+      ErroneousNames.insert(declared);
+      ErroneousNames.insert(name);
+      ok = false;
+      return;
+    }
     if (!names::isTypePrivateName(name))
       return;
     error(loc, std::string(kind) + " '" + name +

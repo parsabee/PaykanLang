@@ -1510,8 +1510,8 @@ const Sema::ModuleInfo *Sema::loadModule(const std::string &canonical,
 
 bool Sema::injectModule(const ModuleInfo &info, const std::string &qualifier,
                         const std::string &fullModulePath,
-                        const std::string &moduleName,
-                        ast::SourceLocation loc) {
+                        const std::string &moduleName, ast::SourceLocation loc,
+                        bool aliased) {
   // Every type name an export mentions must resolve here: the exporting
   // module type-checked, so each such type is either a builtin, declared by
   // the module, or reached through the module's own imports — and all of
@@ -1975,9 +1975,49 @@ bool Sema::injectModule(const ModuleInfo &info, const std::string &qualifier,
   };
 
   auto injectFnAs = [&](const ModuleInfo::FunctionInfo &fi,
-                        const std::string &name) -> bool {
-    if (lookupFunction(name))
+                        const std::string &name, bool viaPath) -> bool {
+    // `lib::Node::mk` may be module `lib`'s type's `static fn` and, under
+    // its full path, module `lib::Node`'s function (#529).  An aliased
+    // import's full path yields; two that do not are ambiguous.
+    const bool yields = viaPath && aliased;
+    if (auto b = ImportedFnBindings.find(name);
+        !hiddenInject && b != ImportedFnBindings.end() &&
+        b->second.Module != moduleName) {
+      if (yields && !b->second.Yields)
+        return true;
+      if (!b->second.Yields || yields) {
+        // The one under a full path is the module to give an alias.
+        const ImportedFnBinding here{moduleName, fi.Name, viaPath, yields};
+        const ImportedFnBinding &path = b->second.ViaPath ? b->second : here;
+        const ImportedFnBinding &other = b->second.ViaPath ? here : b->second;
+        std::string msg = "'";
+        msg += displayName(name);
+        msg += "' is ambiguous: it names '";
+        msg += other.Name;
+        msg += "' of module '";
+        msg += other.Module;
+        msg += "' and '";
+        msg += path.Name;
+        msg += "' of module '";
+        msg += path.Module;
+        msg += "'; import '";
+        msg += path.Module;
+        msg += "' with an alias ('import ";
+        msg += path.Module;
+        msg += " as ...;') to tell them apart";
+        AmbiguousImportedFns.try_emplace(name, std::move(msg));
+        return true;
+      }
+      // The one there yields to this one.
+      FunctionTable.erase(name);
+      ImportedNatives.erase(name);
+      ImportedFnBindings.erase(b);
+    } else if (lookupFunction(name)) {
       return true; // same module already imported under this qualifier
+    }
+    if (!hiddenInject)
+      ImportedFnBindings.try_emplace(
+          name, ImportedFnBinding{moduleName, fi.Name, viaPath, yields});
     const std::string decl = "function '" + fi.Name + "'";
     ast::Qualifier resultQual;
     auto *retTy = resolveOrReport(fi.ReturnTypeName, "return type of " + decl,
@@ -2039,9 +2079,11 @@ bool Sema::injectModule(const ModuleInfo &info, const std::string &qualifier,
       continue; // the module's own: a private function or type's constructor
     // A signature that does not resolve is reported once, under the first
     // name.
-    if (!injectFnAs(fi, qualifier + names::kQualSep + fi.Name) ||
+    if (!injectFnAs(fi, qualifier + names::kQualSep + fi.Name,
+                    /*viaPath=*/false) ||
         (qualifier != fullModulePath &&
-         !injectFnAs(fi, fullModulePath + names::kQualSep + fi.Name)))
+         !injectFnAs(fi, fullModulePath + names::kQualSep + fi.Name,
+                     /*viaPath=*/true)))
       ok = false;
   }
   if (ok && info.Templates &&
@@ -3015,6 +3057,36 @@ bool Sema::copiedMethods(const ast::Decl *tmpl,
   return ok;
 }
 
+bool Sema::checkUnambiguousImport(const std::string &name,
+                                  ast::SourceLocation loc) {
+  auto it = AmbiguousImportedFns.find(name);
+  if (it == AmbiguousImportedFns.end())
+    return true;
+  error(loc, it->second);
+  return false;
+}
+
+bool Sema::checkVariantNotAFunction(const std::string &owner,
+                                    const std::string &variant,
+                                    ast::SourceLocation loc) {
+  // `lib::Node::A`: a variant of module `lib`'s enum, and under the full
+  // path of module `lib::Node` (not given an alias) its function.
+  const std::string name = owner + names::kQualSep + variant;
+  auto b = ImportedFnBindings.find(name);
+  if (b == ImportedFnBindings.end() || !b->second.ViaPath || b->second.Yields)
+    return true;
+  const ast::EnumType *et = Ctx.lookupEnumType(owner);
+  if (!et || et->findVariant(variant) < 0)
+    return true;
+  const std::string &module = b->second.Module;
+  error(loc, "'" + displayName(name) + "' is ambiguous: it names variant '" +
+                 variant + "' of enum '" + displayName(owner) + "' and '" +
+                 b->second.Name + "' of module '" + module + "'; import '" +
+                 module + "' with an alias ('import " + module +
+                 " as ...;') to tell them apart");
+  return false;
+}
+
 // -- processImport
 
 void Sema::claimImportQualifiers(
@@ -3106,7 +3178,8 @@ bool Sema::processImport(ast::ImportDecl *node) {
     const ModuleInfo *info =
         loadModule(canonical, located, node->getLocation());
     if (!info || !injectModule(*info, qualifier, pathQualifier, canonical,
-                               node->getLocation()))
+                               node->getLocation(),
+                               /*aliased=*/!isSystem && !m.Alias->empty()))
       poison();
   }
   return ok;
