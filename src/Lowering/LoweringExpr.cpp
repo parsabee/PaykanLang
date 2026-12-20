@@ -113,6 +113,9 @@ ast::Expr *ModuleLowering::ExprEmitter::visitedFirst(ast::Expr *e) {
     // A field's function value: in a struct's bytes, or in an object.
     if (m->isFieldCall())
       return L.getExprStructType(recv) ? L.memValueVisitsFirst(recv) : recv;
+    // A set value's `message()`: read where it is (emitSetMessage).
+    if (ast::isa<ast::ErrorSetType>(ty))
+      return L.memValueVisitsFirst(recv);
     if (ast::isa<ast::SliceType>(ty))
       return nullptr;
     // A builtin `clone()` of a value held in memory (a function value, an
