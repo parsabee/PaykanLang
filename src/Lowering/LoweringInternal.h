@@ -1856,8 +1856,12 @@ private:
   ast::Type *argType(ast::Expr *e) const {
     return isResultWrap(e) ? e->getResultCoercion() : e->getResolvedType();
   }
-  /// Whether an argument @p e is passed as a value held in memory.
-  bool isMemArg(ast::Expr *e) const { return ast::isMemType(argType(e)); }
+  /// Whether an argument @p e is passed as a value held in memory: not one
+  /// that becomes a new `atomic` cell where it is passed (a box), as a
+  /// plain array given to an `atomic T[n]` parameter does.
+  bool isMemArg(ast::Expr *e) const {
+    return !e->getNewAtomicCell() && ast::isMemType(argType(e));
+  }
   /// Write @p e converted into the result or set value @p dstTy at @p dst,
   /// fresh storage: a value as the success, an error as its member, a
   /// result or a set value widened; @p raised, an error or a set value

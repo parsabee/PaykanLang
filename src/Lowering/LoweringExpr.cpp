@@ -1236,7 +1236,7 @@ Val ModuleLowering::ExprEmitter::visitCallExpr(ast::CallExpr *node) {
       Type paramTy = initArgs.size() < superFn->Sig.Params.size()
                          ? superFn->Sig.Params[initArgs.size()]
                          : Type::Void;
-      if (L.isMemArg(argExpr) && !argExpr->getNewAtomicCell()) {
+      if (L.isMemArg(argExpr)) {
         Val p = L.emitMemAddress(argExpr); // passed by address
         if (!p)
           return Val();
@@ -1339,7 +1339,7 @@ Val ModuleLowering::ExprEmitter::visitCallExpr(ast::CallExpr *node) {
     Type paramTy = args.size() < callee->Sig.Params.size()
                        ? callee->Sig.Params[args.size()]
                        : Type::Void;
-    if (L.isMemArg(arg) && !arg->getNewAtomicCell()) {
+    if (L.isMemArg(arg)) {
       Val p = L.emitMemAddress(arg); // passed by address
       if (!p)
         return Val();
@@ -2408,7 +2408,7 @@ bool ModuleLowering::ExprEmitter::emitMethodArgs(
         return false;
       continue;
     }
-    if (L.isMemArg(argExpr) && !argExpr->getNewAtomicCell()) {
+    if (L.isMemArg(argExpr)) {
       Val p = L.emitMemAddress(argExpr); // passed by address
       if (!p)
         return false;
