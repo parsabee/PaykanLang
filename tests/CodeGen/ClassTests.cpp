@@ -906,39 +906,6 @@ fn main() -> int {
   EXPECT_EQ(r.StdOut, "shape 4\nother\n");
 }
 
-// A struct has no superclass link: its `__parent` is an ordinary method
-// (#471), here one implementing a trait's, a generic struct's and one
-// whose body makes an object.
-TEST(MatchCodeGen, AStructsParentIsAnOrdinaryMethod) {
-  auto r = compileAndRun(R"(import ::io;
-trait P { view fn __parent() -> int; }
-struct S is P { x: int; }
-impl S {
-  view fn __parent() -> int { return self.x; }
-  view fn get() -> int { return self.__parent(); }
-}
-struct G<T> { v: T; }
-impl G<T is Copyable> {
-  view fn __parent() -> T { return self.v; }
-  view fn get() -> T { return self.__parent(); }
-}
-class Dog { view fn bark() -> int { return 7; } }
-struct H { d: Dog; }
-impl H {
-  view fn __parent() -> int { let d = Dog(); return d.bark() + self.d.bark(); }
-  view fn get() -> int { return self.__parent(); }
-}
-fn main() -> int {
-  io::println(Str(S(5).get()));
-  io::println(Str(G(9).get()));
-  io::println(Str(H(Dog()).get()));
-  return 0;
-}
-)");
-  ASSERT_TRUE(r.CompileOk) << r.StdErr;
-  EXPECT_EQ(r.StdOut, "5\n9\n14\n");
-}
-
 // While a superclass's `__init__` runs the object is one of the superclass
 // (docs/language/05-classes.md, "Every field before self"): an arm for the
 // subclass does not take it yet, the superclass's does.

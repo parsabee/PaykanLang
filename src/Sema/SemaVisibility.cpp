@@ -362,7 +362,9 @@ bool Sema::rejectTopLevelTypePrivate(ast::TranslationUnit *tu) {
         warning(ed->getLocation(), msg);
       }
       for (const ast::VarDecl *f : ed->getPayload(i)) {
-        if (!names::isPrivateName(f->getName()))
+        // (`__walk` is reserved, which says enough: populateStructType.)
+        if (!names::isPrivateName(f->getName()) ||
+            names::compilerMemberRole(f->getName()))
           continue;
         std::string msg = "a leading underscore does not make field '";
         msg += f->getName();

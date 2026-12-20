@@ -185,10 +185,8 @@ fn main() -> int {
 }
 
 // A class's `__parent` is its compiler-generated superclass link (#471), so
-// no `impl` block of a class declares one, generic classes included. A
-// struct has no superclass: its `__parent` is an ordinary private method,
-// which may implement a trait's.
-TEST(Class, ParentIsReservedInAClassNotInAStruct) {
+// no `impl` block of a class declares one, generic classes included.
+TEST(Class, ParentIsReservedInAClass) {
   auto r = semaCheck(R"(class A { x: int; }
 impl A { static fn __parent() -> int { return 1; } }
 class B { x: int; }
@@ -211,23 +209,69 @@ fn main() -> int {
     EXPECT_NE(r.Diagnostics.find(where), std::string::npos) << where << "\n"
                                                             << r.Diagnostics;
   EXPECT_EQ(r.ErrorCount, 3) << r.Diagnostics;
+}
 
-  auto structs = semaCheck(R"(trait P { view fn __parent() -> int; }
-struct S is P { x: int; }
+// The members the compiler makes for every class, `destroy`, `__walk` and
+// `__parent`, are its names in every type (#516): no field, method or
+// `static fn` of a class, struct, enum or variant has one, a generic
+// type's reported once, of its template, and no trait requires one, so no
+// type is asked for it either.
+TEST(Class, CompilerMemberNamesAreReservedInEveryType) {
+  auto r = semaCheck(R"(trait P { view fn __parent() -> int; }
+trait W { view fn __walk(); }
+struct S is P & W { x: int; }
 impl S {
   view fn __parent() -> int { return self.x; }
   static fn __parent2() -> int { return 1; }
 }
 struct Q<T> { v: T; }
-impl Q<T is Copyable> { view fn __parent() -> T { return self.v; } }
+impl Q<T is Copyable> { view fn __walk() { } }
 struct R { x: int; }
 impl R { static fn __parent() -> int { return 4; } }
+class C { __walk: int; destroy: int; }
+struct F { __parent: int; }
+struct G<T> { __walk: T; }
+enum E { A(destroy: int), B }
+enum H<T> { V(__parent: T) }
+impl E { view fn __walk() { } }
 fn main() -> int {
   let q = Q(1);
-  return S(1).x + q.v;
+  let g = G(2);
+  let h = H<int>::V(3);
+  let i = H<Str>::V("a");
+  return 0;
 }
 )");
-  EXPECT_TRUE(structs.Ok) << structs.Diagnostics;
+  EXPECT_FALSE(r.Ok);
+  const std::string walk =
+      "'__walk' is reserved for the compiler-generated walk and cannot be "
+      "declared in ";
+  const std::string parent = "'__parent' is reserved for the "
+                             "compiler-generated superclass link and cannot "
+                             "be declared in ";
+  const std::string destroy = "'destroy' is reserved for the "
+                              "compiler-generated destructor and cannot be "
+                              "declared in ";
+  for (const std::string &where :
+       {std::string("1:11: error: a trait cannot require '__parent': it is "
+                    "reserved for the compiler-generated superclass link\n"),
+        std::string("2:11: error: a trait cannot require '__walk': it is "
+                    "reserved for the compiler-generated walk\n"),
+        "5:3: error: " + parent + "struct 'S'\n",
+        "9:25: error: " + walk + "struct 'Q<int>'\n",
+        "11:17: error: " + parent + "struct 'R'\n",
+        "12:11: error: " + walk + "class 'C'\n",
+        "12:24: error: " + destroy + "class 'C'\n",
+        "13:12: error: " + parent + "struct 'F'\n",
+        "14:15: error: " + walk + "struct 'G'\n",
+        "15:12: error: " + destroy + "variant 'A' of enum 'E'\n",
+        "16:15: error: " + parent + "variant 'V' of enum 'H'\n",
+        "17:10: error: " + walk + "enum 'E'\n"})
+    EXPECT_NE(r.Diagnostics.find(where), std::string::npos) << where << "\n"
+                                                            << r.Diagnostics;
+  EXPECT_EQ(r.ErrorCount, 12) << r.Diagnostics;
+  EXPECT_EQ(r.Diagnostics.find("warning: "), std::string::npos)
+      << r.Diagnostics;
 }
 
 // `__super__(...)` in an `__init__` is the call of the superclass's

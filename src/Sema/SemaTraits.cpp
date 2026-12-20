@@ -236,12 +236,19 @@ bool Sema::checkTraitDecls(ast::TranslationUnit *tu) {
         error(fn->getLocation(), "duplicate method '" + fn->getName() +
                                      "' in trait '" + td->getName() + "'");
         ok = false;
+      } else if (const char *role = names::compilerMemberRole(fn->getName())) {
+        error(fn->getLocation(), "a trait cannot require '" + fn->getName() +
+                                     "': it is reserved for the "
+                                     "compiler-generated " +
+                                     role);
+        it->second.Erroneous = true; // no type is asked for it
+        ok = false;
       } else if (fn->getName() == names::kMethodInit ||
                  fn->getName() == names::kMethodSuper ||
-                 fn->getName() == names::kMethodDeinit ||
-                 fn->getName() == names::kMethodDestroy) {
+                 fn->getName() == names::kMethodDeinit) {
         error(fn->getLocation(),
               "a trait cannot require '" + fn->getName() + "'");
+        it->second.Erroneous = true; // no type is asked for it
         ok = false;
       }
       // A requirement's parameters follow every function's rules: distinct

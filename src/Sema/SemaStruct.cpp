@@ -268,8 +268,15 @@ bool Sema::populateStructType(ast::StructDecl *sd, ast::StructType *st) {
       ok = false;
       continue;
     }
-    if (!tmpl && !checkBinderName(field->getName(), field->getLocation(),
-                                  /*binds=*/false, "a field name")) {
+    if (!tmpl &&
+        (!checkBinderName(field->getName(), field->getLocation(),
+                          /*binds=*/false, "a field name") ||
+         !checkNotCompilerMember(field->getName(), field->getLocation(), st))) {
+      ok = false;
+      continue;
+    }
+    if (tmpl && names::compilerMemberRole(field->getName())) {
+      ++SuppressedFollowOns; // reported at the template
       ok = false;
       continue;
     }

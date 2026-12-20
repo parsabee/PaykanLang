@@ -2995,6 +2995,11 @@ private:
   /// are the other names the compiler keeps, `__super__` among them (a
   /// generic type's is reported of its template, and its instance keeps
   /// it: false).
+  /// Reports @p name when the compiler makes a member of the name
+  /// (names::compilerMemberRole: `destroy`, `__walk`, `__parent`), declared
+  /// in @p owner; whether the name is free.
+  bool checkNotCompilerMember(const std::string &name, ast::SourceLocation loc,
+                              const ast::Type *owner);
   bool rejectReservedDestroy(const ast::FuncDecl *fn, ast::Type *owner);
   /// The error for a member named `__super__` declared in @p kind
   /// '@p owner'.

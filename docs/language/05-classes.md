@@ -780,8 +780,10 @@ The rest of this chapter gives the precise rules.
   method or `static fn` named `__walk` is `'__walk' is reserved for the compiler-generated
   walk and cannot be declared in class 'C'`. So is `__parent`, the link to the superclass
   that a class arm of a `match` follows: `'__parent' is reserved for the compiler-generated
-  superclass link and cannot be declared in class 'C'`. A struct has no superclass, so its
-  `impl` block may have a `__parent` of its own.
+  superclass link and cannot be declared in class 'C'`. The three names are the compiler's
+  in every type: no field, method or `static fn` of a class, a struct, an enum or a
+  variant has one, and no trait requires one (`a trait cannot require '__walk': it is
+  reserved for the compiler-generated walk`).
 - **`__super__` is reserved** for the call of the superclass's constructor in an `__init__`.
   A method or `static fn` of the name, in a class body or any `impl` block, a struct's and an
   enum's too, is `'__super__' is reserved for the call of the superclass's constructor and
@@ -1630,9 +1632,9 @@ created for that argument list. See [Generics](13-generics.md).
 | `weak` before the field's name | `weak parent: Node?;`, the spelling of earlier releases: `'weak' goes after the colon, before the type: write 'parent: weak Node?' (a weak reference names a 'shared' object, 'weak mutable' a 'shared mutable' one)` |
 | A qualifier after `weak` but `mutable` | `parent: weak shared Node?;`: `'weak' takes 'mutable' or nothing: 'weak Node?' names a 'shared' object, 'weak mutable Node?' a 'shared mutable' one` |
 | Override of `destroy` | A class declares its own `fn destroy()` or `static fn destroy()`, in its body or an `impl` block: `'destroy' is reserved for the compiler-generated destructor and cannot be declared in class 'A'` |
-| Declaration of `__walk` | A class declares a method or `static fn` named `__walk`, in its body or an `impl` block: `'__walk' is reserved for the compiler-generated walk and cannot be declared in class 'C'` (the walk freezes what an `atomic` object holds, [Concurrency](19-concurrency.md#atomic-objects)) |
+| Declaration of `__walk` | A class, a struct or an enum declares a field, method or `static fn` named `__walk`, in its body or an `impl` block, or a variant a field of the name: `'__walk' is reserved for the compiler-generated walk and cannot be declared in class 'C'` (the walk freezes what an `atomic` object holds, [Concurrency](19-concurrency.md#atomic-objects)) |
 | Declaration of `__super__` | A method or `static fn` named `__super__`, in a class body or an `impl` block of a class, a struct or an enum: `'__super__' is reserved for the call of the superclass's constructor and cannot be declared in class 'C'`; a trait's requirement: `a trait cannot require '__super__'`; a free function: `'__super__' is reserved for the call of a superclass's constructor and cannot be declared as a function` |
-| Declaration of `__parent` | A class declares a method or `static fn` named `__parent`: `'__parent' is reserved for the compiler-generated superclass link and cannot be declared in class 'C'` |
+| Declaration of `__parent` | A class, a struct or an enum declares a field, method or `static fn` named `__parent`, or a variant a field of the name: `'__parent' is reserved for the compiler-generated superclass link and cannot be declared in class 'C'` (`destroy` is reserved the same way: `... in struct 'P' (a struct has none)`) |
 | Override signature mismatch | Override has a different parameter or return type than the base method |
 | Constructing an abstract class | `Shape()` where a pure virtual method of `Shape` has no implementation: `cannot instantiate abstract class 'Shape': 'Shape.area' has no implementation` |
 | Pure virtual over an implementation | A subclass declares without a body a method its superclass implements |
