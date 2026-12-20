@@ -358,6 +358,55 @@ bool Sema::populateStructType(ast::StructDecl *sd, ast::StructType *st) {
   return ok;
 }
 
+bool Sema::checkValueSlotMethod(const ast::FuncDecl *fn,
+                                const ast::ImplDecl *im,
+                                const std::vector<ast::ImplDecl *> &impls,
+                                ast::Type *owner) {
+  const std::string &name = fn->getName();
+  const char *trait = name == names::kMethodEquals     ? names::kTraitEquatable
+                      : name == names::kMethodToString ? names::kTraitShowable
+                                                       : nullptr;
+  if (!trait)
+    return true;
+  // In the trait's block, or any block of a type whose list names it.
+  auto gives = [&](const ast::ImplDecl *b) {
+    return b->getTrait() && namesBuiltinTrait(b->getTrait()) &&
+           traitAnnotationName(b->getTrait()) == trait;
+  };
+  if (gives(im) ||
+      std::any_of(impls.begin(), impls.end(), [&](const ast::ImplDecl *b) {
+        return b->isListEntry() && gives(b);
+      }))
+    return true;
+  const std::string type = typeName(owner);
+  std::string msg = "'";
+  msg += name;
+  msg += "' of ";
+  msg += typeKindWord(owner);
+  msg += " '" + type + "' is its ";
+  msg += name == names::kMethodEquals ? "'=='" : "text";
+  // The type as a block writes it: `Pair<A, B>` for an instance of the
+  // template `struct Pair<A, B>`.
+  std::string written = type;
+  const std::string base = type.substr(0, type.find('<'));
+  const std::vector<const std::string *> *params = nullptr;
+  if (auto t = StructTemplates.find(base); t != StructTemplates.end())
+    params = &t->second->getTypeParams();
+  else if (auto e = EnumTemplates.find(base); e != EnumTemplates.end())
+    params = &e->second->getTypeParams();
+  if (params && base != type) {
+    written = base;
+    for (size_t i = 0; i < params->size(); ++i)
+      written += (i ? ", " : "<") + *(*params)[i];
+    written += ">";
+  }
+  msg += ": write it in an 'impl ";
+  msg += trait;
+  msg += " for " + written + "' block";
+  error(fn->getLocation(), msg);
+  return false;
+}
+
 bool Sema::populateImplMethods(ast::StructDecl *sd, ast::StructType *st,
                                const ast::ImplDecl *only) {
   auto it = ImplsByClass.find(sd->getName());
@@ -392,9 +441,9 @@ bool Sema::populateImplMethods(ast::StructDecl *sd, ast::StructType *st,
       // A generic method (#353) is a template of the struct: declared by
       // its instantiations, where it is called.
       if (!fn->getTypeParams().empty()) {
-        if (std::string has; name == names::kMethodToString ||
-                             st->findMethod(name) ||
-                             methodTemplateOwner(st, name, has)) {
+        if (std::string has;
+            name == names::kMethodToString || name == names::kMethodEquals ||
+            st->findMethod(name) || methodTemplateOwner(st, name, has)) {
           error(fn->getLocation(), "struct '" + sd->getName() +
                                        "' already has a method '" + name + "'");
           ok = false;
@@ -406,13 +455,16 @@ bool Sema::populateImplMethods(ast::StructDecl *sd, ast::StructType *st,
         }
         continue;
       }
-      // `toString` is every struct's (the builtin `Showable`): `Point(x: 1,
-      // y: 2)`, which nested structs and tuples print too.
-      if (std::string has; name == names::kMethodToString ||
-                           st->findMethod(name) ||
-                           methodTemplateOwner(st, name, has)) {
+      if (std::string has;
+          st->findMethod(name) || methodTemplateOwner(st, name, has)) {
         error(fn->getLocation(), "struct '" + sd->getName() +
                                      "' already has a method '" + name + "'");
+        ok = false;
+        continue;
+      }
+      // `toString` and `equals` are every struct's, by its fields (the
+      // builtin `Showable` and `Equatable`): its own is its trait's.
+      if (!checkValueSlotMethod(fn, im, impls, st)) {
         ok = false;
         continue;
       }

@@ -418,26 +418,21 @@ reference-counted object holding the captures (none at all for a named function 
 lambda that captures nothing, which is then just the code's address).  It is Copyable:
 assigning, passing or storing one copies the two words and counts the closure, which the
 copies share; nothing changes a closure, since its captures are read-only copies.  So
-`f.clone()` is a copy too ([Cloneable](06-traits.md#cloneable)), and `f.clone() == f`.  The
-closure is released with the last value that holds it, and its captures with it.
+`f.clone()` is a copy too ([Cloneable](06-traits.md#cloneable)).  The closure is released
+with the last value that holds it, and its captures with it.
 
-Two function values are `==` when they run the same code with the same closure:
-
-- the same named function, whatever spelling names it (`lib::square` too): `square ==
-  square` is `True`, and `List<T>.contains(square)` finds it. A value of the function made
-  in another module is a different value for now;
-- the same lambda expression capturing nothing: `same() == same()` is `True` when `same`
-  returns `fn(x: int) -> int { return x + 1; }`;
-- a value and one moved from it: `g = move f;` gives `g` what `f` held.
-
-Each evaluation of a lambda that captures something makes a new closure, so `adder(1) ==
-adder(1)` is `False`, and two different lambdas are never equal, even with the same body.
+A function value has no `==`: it does not implement
+[`Equatable`](06-traits.md#equatable), so `square == square` is an error (`operator '=='
+is not defined for type '(int) -> int': a function value is not Equatable`), and so is `==`
+of a tuple, struct, enum or optional holding one, unless a struct or an enum that holds it
+writes its own `equals`.  An optional function value still compares with `None`.
 
 A function type is a [`ValueType`](06-traits.md#valuetype) (`fn keep<T is ValueType>(x: T)`
 takes `square`).  It is not an `Obj`: it cannot be printed, converted to a `Str`, stored
-in an `Obj` slot, matched by class, or given to a `T is Showable` or `T is Hashable` bound.  Nor
-can a tuple, struct, enum or optional holding one, which does not implement `Showable` either
-(`io::println((1, f))` is an error naming the element).  An
+in an `Obj` slot, matched by class, or given to a `T is Showable`, `T is Equatable` or `T is
+Hashable` bound.  Nor can a tuple, struct, enum or optional holding one, which does not
+implement `Showable` or `Equatable` either (`io::println((1, f))` is an error naming the
+element).  An
 optional function value, `((int) -> int)?`, takes the same 16 bytes: `None` is the value
 with no code.
 
@@ -470,7 +465,7 @@ fn main() -> int {
   fs.push(fn(x: int) -> int { return x * 2; });
   fs.push(fn(x: int) -> int { return x + 2; });
   k: view = fs.at(1);
-  io::println(Str(n) + " " + h.run("a") + " " + Str(k(1)) + " " + Str(fs.contains(k)));
+  io::println(Str(n) + " " + h.run("a") + " " + Str(k(1)) + " " + Str(fs.len()));
   return 0;
 }
 ```
@@ -478,7 +473,7 @@ fn main() -> int {
 Output:
 
 ```
-2 a! 3 True
+2 a! 3 2
 ```
 
 A function type crosses a module boundary in a signature or a field like any type, an

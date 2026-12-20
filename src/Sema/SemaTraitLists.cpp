@@ -160,6 +160,8 @@ std::string Sema::claimReason(ast::Type *ty, const TraitRef &tr) {
                  "with one)";
   if (trait == names::kTraitShowable)
     return noTextReason(ty);
+  if (trait == names::kTraitEquatable)
+    return notEquatableReason(ty);
   if (trait == names::kTraitCloneable) {
     std::string why;
     isCloneable(ty, &why);
@@ -205,12 +207,23 @@ std::optional<bool> Sema::checkListClaim(ast::ImplDecl *im, ast::Type *ty,
     }
     return checkClaim(im, ty, tr);
   }
-  // A struct's `Cloneable` and `Showable` are its parts' (below): the entry
-  // waits for them as a claim does, and then is checked again.
+  // A struct or an enum that writes its own `toString` or `equals`, in any
+  // of its blocks, has `Showable` or `Equatable` by the entry, as by an
+  // `impl` block (checkTraitImpl).
+  const bool valueSlot =
+      builtin && !ast::isa<ast::ClassType>(ty) &&
+      ((trait == names::kTraitShowable &&
+        methodOf(ty, names::kMethodToString)) ||
+       (trait == names::kTraitEquatable && methodOf(ty, names::kMethodEquals)));
+  if (valueSlot)
+    return std::nullopt;
+  // A struct's `Cloneable`, `Showable` and `Equatable` are its parts'
+  // (below): the entry waits for them as a claim does, and then is checked
+  // again.
   auto *st = ast::dyn_cast<ast::StructType>(ty);
   if (builtin && st && !Archetypes && claimsWait() &&
       ((trait == names::kTraitCloneable && !st->getDeinitMethod()) ||
-       trait == names::kTraitShowable)) {
+       trait == names::kTraitShowable || trait == names::kTraitEquatable)) {
     PendingClaims.push_back({im, ty, InstantiationStack, CurrentOrigin});
     return true;
   }
@@ -239,8 +252,10 @@ std::optional<bool> Sema::checkListClaim(ast::ImplDecl *im, ast::Type *ty,
     // Built in, from a superclass, or declared by a block too: once.
     return true;
   }
-  // A struct's `toString` is built in, when each field has a text.
-  if (builtin && trait == names::kTraitShowable &&
+  // A struct's `toString` and `equals` are built in, when each field has a
+  // text or compares.
+  if (builtin &&
+      (trait == names::kTraitShowable || trait == names::kTraitEquatable) &&
       ast::isa<ast::StructType>(ty))
     return checkClaim(im, ty, tr);
   return std::nullopt;

@@ -4,8 +4,8 @@ A trait names the methods a type must have. A class, a struct or an enum lists t
 implements in its header, `class Dog is Named`, an `impl Trait for Type` block adds one after
 the declaration, and a type parameter's bounds (`<T is Showable>`) say which traits its type
 argument must implement. This chapter shows how to declare and use a trait, then gives
-the rules, including the built-in traits `Showable`, `Hashable`, `ValueType`, `Copyable`,
-`Cloneable` and `Sendable`.
+the rules, including the built-in traits `Showable`, `Equatable`, `Hashable`, `ValueType`,
+`Copyable`, `Cloneable` and `Sendable`.
 
 ## Declaring and using a trait
 
@@ -113,7 +113,14 @@ You use a built-in trait every time you print: `io::println` is declared
   standard library's print functions (`io::println<T is Showable>`) take any `Showable` value, and
   `Str(x)` gives the text `x.toString()` gives for every `Showable` value `x` (see
   [To a string](04-strings-and-conversions.md#to-a-string): `Str(s)` of a `Str` is a new
-  string with `s`'s text, and takes no `view` of one).
+  string with `s`'s text, and takes no `view` of one). A struct or an enum writes its own
+  text in an `impl Showable for` block (see [Equatable](#equatable)).
+- The built-in trait `Equatable` (`view fn equals(other: view Self) -> bool`) is `==` and
+  `!=`. Numbers, `bool`, `char`, `Str`, enums and every class (through `Obj`) implement it,
+  and a struct, tuple, tagged union, optional, fixed-size array or result does when its
+  parts do. A function value does not. A struct or an enum writes its own `equals` in an
+  `impl Equatable for` block, and a type parameter's values compare under `T is Equatable`
+  (see [Equatable](#equatable)).
 - The built-in trait `Hashable` (`view fn hash() -> int`) is implemented by `int`, `bool`,
   `char` and `Str`, every sized integer type, and by a class or a struct that lists it or has
   an `impl Hashable for` block. The standard library's hash tables take `Hashable` keys (see
@@ -340,7 +347,7 @@ Spades
   Bird' block`.
 - A list may name a trait the type has without a declaration, as a claim: `Copyable`,
   `Sendable`, `ValueType` and `Deinitializable`, which a type has by what it is, a trait
-  built in for it (`Showable` of a struct or an enum), and one it inherits from a
+  built in for it (`Showable` or `Equatable` of a struct or an enum), and one it inherits from a
   superclass (`Bird` above). A claim adds nothing. It compiles when it is true, and
   otherwise the error says why, as a bound's does: `struct 'Person' is not 'Copyable': its
   field 'name' has type 'Str', which is not Copyable`. A class is never Copyable, being a
@@ -434,6 +441,69 @@ Copyable>`, takes an `int` for `A`, and is an error where it is instantiated wit
 One that no argument makes right (`<A, B is Into<A[]>>`, `<A, B is Into<(A, Other<Str>)>>`)
 is an error where it is written.
 
+## Equatable
+
+`Equatable` is the built-in trait of `==`, `!=` and `equals`:
+
+```pkn
+trait Equatable { view fn equals(other: view Self) -> bool; }
+```
+
+`a == b` is `a.equals(b)`, and `a != b` is its negation. Every number (a `float` by IEEE
+754, so NaN is not equal to itself), `bool`, `char`, `Str` and enum implements it, and so
+does every class, through `Obj`'s `equals(other: Obj)`. A struct, a tuple, a tagged union,
+an optional, a fixed-size array and a result implement it when their parts do, and compare
+part by part. A slice (`view int[]`) does not implement it. A function value does not
+either: `f == g` is an error, and so is `==`
+of a struct that holds one (`operator '==' is not defined for type 'H': its field 'f' has
+type '(int) -> int', which is not Equatable; write its 'equals' in an 'impl Equatable for
+H' block`).
+
+A class overrides `equals` in its body or in a block, `impl C { ... }` or `impl Equatable
+for C { ... }`: each is the method of its vtable. A struct or an enum writes its own
+`equals` in an `impl Equatable for` block, and its own text, `toString`, in an `impl
+Showable for` block. Its own method replaces the part-by-part one everywhere: for `==`,
+`print` and `Str(x)`, and where the value is a part of another (a field, a tuple's element,
+a variant's field, an optional's value or an array's element). Written in any other block,
+the method is an error (`'equals' of struct 'P' is its '==': write it in an 'impl
+Equatable for P' block`); listing the trait (`struct P is Equatable`) lets the type's other
+blocks hold it.
+
+```pkn
+import ::io;
+
+// A version compares and shows by its major and minor numbers alone.
+struct Version { major: int; minor: int; build: int; }
+
+impl Equatable for Version {
+  view fn equals(other: view Version) -> bool {
+    return self.major == other.major and self.minor == other.minor;
+  }
+}
+
+impl Showable for Version {
+  view fn toString() -> Str { return Str(self.major) + "." + Str(self.minor); }
+}
+
+fn main() -> int {
+  let a = Version(1, 2, 100);
+  let b = Version(1, 2, 200);
+  io::println(Str(a == b) + " " + Str((a, 1) == (b, 1)) + " " + Str(a));
+  return 0;
+}
+```
+
+Output:
+
+```
+True True 1.2
+```
+
+A type parameter's values compare only under a bound that says they can: `T is
+Equatable`, or `T is Hashable`, which implies it. Without one, `a == b` is an error (`'T'
+is not 'Equatable': declare 'T is Equatable' to compare its values with '=='`), and a method
+of a generic type compares in a bounded block, `impl Box<T is Equatable> { ... }`.
+
 ## Hashable
 
 `Hashable` is a built-in trait, like `Showable`:
@@ -447,9 +517,11 @@ Their `hash()` is the same for equal values,
 in every run and on every backend, and its bits are well mixed: a `bool` hashes as `0` or
 `1` does, and a `char` as its code does. A `float` does not implement it, and neither does
 an enum, a tuple or an optional. A class or a struct implements it with an `impl Hashable
-for` block. Values that are `==` must have the same hash, so a class that overrides
-`equals` hashes the same fields that `equals` compares, and a struct (whose `==` is field
-by field) hashes its fields:
+for` block. A `Hashable` type is `Equatable` (a struct that holds a function value and
+writes no `equals` cannot implement it), and values that are `==` must have the same hash:
+a class that overrides `equals`, or a struct that writes its own, hashes the same fields
+that `equals` compares, and any other struct (whose `==` is field by field) hashes its
+fields:
 
 ```pkn
 import ::io;
@@ -926,14 +998,14 @@ declares one; it cannot be implemented`. As a bound, `T is Deinitializable` take
 | Error | Trigger |
 |-------|---------|
 | Empty body | `trait Tag {}`: `trait 'Tag' has no methods: write 'trait Tag;' without a body`; `impl Tag for A {}`: `'impl Tag for A' adds no methods: write 'impl Tag for A;' without a body`; `impl A {}` or `impl A;`: `'impl A' adds nothing: remove it`. A body that holds only comments is empty too; each is a syntax error at its `{` (see [Marker traits](#marker-traits)) |
-| Trait name taken | A trait is named like a class, enum, function or another trait, or a built-in trait (`Showable`, `Hashable`, `ValueType`, `Copyable`, `Cloneable`, `Sendable`, `Deinitializable`, `Raisable`: `'Copyable' is a builtin trait and cannot be redeclared`); likewise a class, struct, enum or function named like a built-in trait |
+| Trait name taken | A trait is named like a class, enum, function or another trait, or a built-in trait (`Showable`, `Equatable`, `Hashable`, `ValueType`, `Copyable`, `Cloneable`, `Sendable`, `Deinitializable`, `Raisable`: `'Copyable' is a builtin trait and cannot be redeclared`); likewise a class, struct, enum or function named like a built-in trait |
 | A larger error set | An implementation's method declares an error its requirement does not: `... an implementation may leave errors out of the trait's set, not add any ('C')` (see [Raisable](#raisable)) |
 | Bad requirement | A requirement names an unknown type, repeats a method's name, has two parameters of one name or one named like a type (`fn m(u8: int)`) or `self`, or is `__init__`, `__deinit__` or `destroy`; or it names `Self` or a type parameter in a form no block can make right (`o: atomic (Q, int)`, `-> Q ! Base | Sub`). Reported once, at the requirement |
 | Requirement the block breaks | A requirement that names `Self` or a type parameter is wrong with the block's type and trait arguments: at the block, `'Node' does not implement trait 'Copyable', which 'Other' requires of 'W'` for `impl Conv<Node> for C` against `view Other<Q>`, with a note at the part of the requirement (`in parameter 'o' of method 'cv' of trait 'Conv<Node>'`) |
 | Missing or mismatched method | The class has no method a requirement names, or its signature differs; for a trait of an `is` list, at its entry: `'B' is 'Named' but has no method 'name': add 'view fn name() -> Str' in an 'impl B' block` (an enum's: `'Color' is 'Named' but has no method 'name': add it in an 'impl Color' block`) |
 | A generic method for a requirement | The type's only method of a requirement's name has type parameters of its own: `method 'map' of 'Box<int>' is generic and cannot meet the requirement 'map' of trait 'Mapper'` |
 | Extra method | An `impl ... for` block has a method, or a `static fn`, its trait does not require |
-| Implemented twice | An `impl ... for` block of a trait the class, or a superclass (also one of another module), already implements (every class implements `Showable`); in an `is` list such a trait is a claim, and an entry an `impl ... for` block also declares is declared once |
+| Implemented twice | An `impl ... for` block of a trait the class, or a superclass (also one of another module), already implements (every class implements `Showable` and `Equatable`, whose blocks override `Obj`'s methods instead); in an `is` list such a trait is a claim, and an entry an `impl ... for` block also declares is declared once |
 | Listed twice | One trait twice in an `is` list: `class 'A' lists 'Named' twice: a trait is named once in an 'is' list` |
 | Listed and bounded | An entry of an `is` list whose trait a bounded `impl ... for` block of the type also declares (`class Box<T> is Cloneable` with `impl Cloneable for Box<T is Cloneable>;`): `class 'Box' lists 'Cloneable' and also has a bounded block for it: drop one` |
 | A claim that is not true | A trait of an `is` list the type does not have by its structure: `struct 'P' is not 'Copyable': its field 'name' has type 'Str', which is not Copyable`; `class 'A' is not 'Copyable': a unique reference is not Copyable`; `class 'A' is not 'ValueType': a class is shared by reference, not held in place`; likewise `Sendable`, `Deinitializable`, `Showable` and an enum's `Cloneable` (see [Listing traits](#listing-traits-is)) |
@@ -948,6 +1020,10 @@ declares one; it cannot be implemented`. As a bound, `T is Deinitializable` take
 | Unmet bound | A type argument does not implement a trait its parameter is bounded by; the instantiation's body, the bounds of the templates it uses and the bodies of the instantiations only it uses are not checked, so it is the one error |
 | Trait of another module | A template of another module is bounded, directly or through a template it uses, by that module's own trait ([#147](https://github.com/parsabee/PaykanLang/issues/147); see below) |
 | Aggregate without a text | `io::println(s)`, `s.toString()` or `impl Showable for S;` for a tuple, struct, enum or optional holding a function value (the message names the part) |
+| No `==` | `a == b`, `a != b` or `a.equals(b)` of a function value (`operator '==' is not defined for type '(int) -> int': a function value is not Equatable`), or of a tuple, struct, enum, optional or fixed-size array holding one (the message names the part, and for a struct or an enum adds `write its 'equals' in an 'impl Equatable for S' block`) |
+| `==` of a type parameter | `a == b`, `a != b` or `a.equals(b)` of a `T` without `T is Equatable` or `T is Hashable` (`'T' is not 'Equatable': declare 'T is Equatable' to compare its values with '=='`, and in a method of a generic type's block `, or put the method in 'impl Box<T is Equatable>'`) |
+| A value's `equals` or `toString` outside its block | A struct's or an enum's `equals` or `toString` in a block other than `impl Equatable for` or `impl Showable for`, unless the type lists the trait (`'equals' of struct 'P' is its '==': write it in an 'impl Equatable for P' block`, `'toString' of struct 'Q' is its text: write it in an 'impl Showable for Q' block`) |
+| Hashable without Equatable | `impl Hashable for S` of a struct or an enum that is not Equatable and writes no `equals` (`struct 'F' cannot implement 'Hashable': its field 'f' has type '(int) -> int', which is not Equatable, and a Hashable type is Equatable`) |
 | Trait as a type | A trait is used where a type is expected (`variable 'n' names trait 'Named', which is not a type (use a type parameter bounded by it: '<T is Named>')`); in a method or `static fn` of a generic type's `impl` block, and in a lambda in one, the advice names a parameter the method can declare, one neither the block nor the method has (`'<U is Named>'` in `impl Box<T>`); in a type argument of an `impl` block's trait, `impl Conv<Named> for Box<T>`, in a method of an `impl ... for` block and in a block's `__init__` and `__deinit__`, without the advice: a block has no type parameters of its own, and bounds its type's by built-in traits only, the methods of an `impl ... for` block have none of their own, an `__init__` takes its type's and a `__deinit__` takes nothing |
 | Trait as a superclass | `class C extn T` for a trait `T`: `superclass 'T' of class 'C' is a trait, not a class: a class implements a trait with 'impl T for C { ... }'` |
 

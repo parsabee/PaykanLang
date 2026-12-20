@@ -1,22 +1,13 @@
 // Function values (docs/language/14-function-types.md) in the collections:
-// a function value is held in place and equal to another holding the same
-// code and closure, so it is an element of a List<T>, found by `contains`
-// and `indexOf` (a named function, or the lambda's value the list holds,
-// lent by `at`: a function value moves in, and has no clone), and a value
-// of a HashMap.
+// a function value is held in place, so it is an element of a List<T>
+// (a named function, or a lambda's value, lent by `at`: a function value
+// moves in), a value of a HashMap and an element of a Stack.  It is not
+// Equatable, so the List's `contains` and `indexOf` are not there for it.
 import ::io;
 import ::collections;
 
 fn square(x: int) -> int {
   return x * x;
-}
-
-// The text of an index `indexOf` returns: the number, or "None".
-fn idx(i: unsigned?) -> Str {
-  match i {
-    n: unsigned { return Str(n); }
-    None { return "None"; }
-  }
 }
 
 fn main() -> int {
@@ -35,10 +26,7 @@ fn main() -> int {
     total = total + f(3);
     i = i + 1;
   }
-  io::println(Str(total) + " " + Str(fs.contains(twice)) + " "
-      + idx(fs.indexOf(twice)) + " " + Str(fs.contains(fn(x: int) -> int {
-    return x * 2;
-  })) + " " + Str(fs.contains(square)) + " " + idx(fs.indexOf(square)));
+  io::println(Str(total) + " " + Str(twice(5)) + " " + Str(fs.len()));
 
   greetings = collections::HashMap<Str, (Str) -> Str>();
   greetings.put("en", fn(n: Str) -> Str { return "hello " + n; });

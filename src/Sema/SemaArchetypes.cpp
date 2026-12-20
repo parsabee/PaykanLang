@@ -388,6 +388,151 @@ void Sema::noteArchetypeRaisable(ast::SourceLocation loc,
     Archetypes->Copies.push_back({loc, msg});
 }
 
+void Sema::noteArchetypeEquality(ast::SourceLocation loc, const ast::Type *ty) {
+  if (!Archetypes || !ty || InstantiatingTemplates.empty())
+    return;
+  // Only in the code of a template's own instance (noteArchetypeCopy).
+  const ast::Decl *tmpl = InstantiatingTemplates.back().Template;
+  auto own = Archetypes->Own.find(tmpl);
+  if (own == Archetypes->Own.end())
+    return;
+  const std::vector<ast::Type *> *args = CurrentInstanceArgs;
+  if (!MakingInstances.empty() && MakingInstances.back().first == tmpl)
+    args = MakingInstances.back().second;
+  if (!args || std::find(own->second.begin(), own->second.end(), *args) ==
+                   own->second.end())
+    return;
+  // The archetypes `==` reaches in @p ty: itself, or a part compared as a
+  // part (`(%T, int)`, `%T?`, a struct's field); not what an object's own
+  // `equals` compares, nor a struct's or an enum's that writes its own.
+  std::vector<const ast::Type *> found;
+  std::vector<const ast::Type *> seen;
+  std::function<void(const ast::Type *)> walk = [&](const ast::Type *t) {
+    if (!t || std::find(seen.begin(), seen.end(), t) != seen.end())
+      return;
+    seen.push_back(t);
+    if (Archetypes->Classes.count(t) || Archetypes->Values.count(t)) {
+      found.push_back(t);
+      return;
+    }
+    if (const auto *ot = ast::dyn_cast<ast::OptionalType>(t))
+      return walk(ot->getInnerType());
+    if (const auto *qt = ast::dyn_cast<ast::QualifiedType>(t))
+      return walk(qt->getInnerType());
+    if (const auto *ft = ast::dyn_cast<ast::FixedArrayType>(t))
+      return walk(ft->getElementType());
+    if (const auto *rt = ast::dyn_cast<ast::FallibleType>(t)) {
+      walk(rt->getSuccessType());
+      for (const ast::Type *e : rt->getErrorTypes())
+        walk(e);
+      return;
+    }
+    if (const auto *set = ast::dyn_cast<ast::ErrorSetType>(t)) {
+      for (const ast::Type *m : set->getMembers())
+        walk(m);
+      return;
+    }
+    if ((ast::isa<ast::StructType>(t) || ast::isa<ast::EnumType>(t)) &&
+        ownTraitImpl(t, names::kTraitEquatable))
+      return;
+    if (const auto *tt = ast::dyn_cast<ast::TupleType>(t)) {
+      for (const ast::Type *e : tt->getElementTypes())
+        walk(e);
+      return;
+    }
+    if (const auto *et = ast::dyn_cast<ast::EnumType>(t))
+      for (size_t v = 0; v < et->getNumVariants(); ++v)
+        if (const ast::StructType *p = et->getPayload(v))
+          walk(p);
+  };
+  walk(ty);
+  if (found.empty())
+    return;
+  const std::vector<const std::string *> *params = typeParamsOf(tmpl);
+  const ast::TypeParamBounds *bounds = boundsOf(tmpl);
+  if (auto m = MethodTemplateParams.find(tmpl);
+      m != MethodTemplateParams.end()) {
+    params = &m->second.Params;
+    bounds = &m->second.Bounds;
+  }
+  if (!params)
+    return;
+  // A method's names and bounds are also its `impl` block's.
+  const ast::FuncDecl *method = ImplScopeMethod;
+  if (!method)
+    method = CurrentMethodUse ? CurrentMethodUse->Decl : CurrentResult.Fn;
+  for (auto it = LambdaStack.rbegin(); !method && it != LambdaStack.rend();
+       ++it)
+    method = it->OuterUse ? it->OuterUse->Decl : it->OuterFn;
+  const ast::ImplDecl *block = nullptr;
+  if (method)
+    if (auto it = ImplMethodBlocks.find(method); it != ImplMethodBlocks.end())
+      block = it->second;
+  if (block && block->getTypeParams().size() == params->size())
+    params = &block->getTypeParams();
+  // `T is Hashable` compares too: a Hashable type is Equatable.
+  auto bounded = [&](const ast::TypeParamBounds *bs, size_t i) {
+    if (bs && i < bs->size())
+      for (ast::Type *b : (*bs)[i])
+        if (namesBuiltinTrait(b) &&
+            (traitAnnotationName(b) == names::kTraitEquatable ||
+             traitAnnotationName(b) == names::kTraitHashable))
+          return true;
+    return false;
+  };
+  for (size_t i = 0; i < params->size() && i < args->size(); ++i) {
+    if (std::find(found.begin(), found.end(), (*args)[i]) == found.end() ||
+        bounded(bounds, i) ||
+        (block && bounded(&block->getTypeParamBounds(), i)))
+      continue;
+    const std::string &p = *(*params)[i];
+    std::string msg;
+    // An untyped parameter's type is a parameter no source can name.
+    if (const std::string_view untyped = names::untypedParamOf(p);
+        !untyped.empty()) {
+      msg = "parameter '";
+      msg += untyped;
+      msg += "' takes any type, which may not be 'Equatable': write its type "
+             "with a type parameter bounded 'Equatable', to compare it with "
+             "'=='";
+    } else {
+      msg = "'";
+      msg += p;
+      msg += "' is not 'Equatable': declare '";
+      msg += p;
+      msg += " is Equatable' to compare its values with '=='";
+    }
+    // A method's comparison may instead go in a conditional `impl` block,
+    // whose methods exist only on the instances meeting its bounds; not a
+    // trait method's, which every instance has.
+    const std::string *name = nullptr;
+    if (const auto *cd = ast::dyn_cast<ast::ClassDecl>(tmpl))
+      name = &cd->getName();
+    else if (const auto *sd = ast::dyn_cast<ast::StructDecl>(tmpl))
+      name = &sd->getName();
+    if (name && method && !(block && block->getTrait())) {
+      const ast::TypeParamBounds *had =
+          block ? &block->getTypeParamBounds() : nullptr;
+      msg += ", or put the method in 'impl " + *name + "<";
+      for (size_t j = 0; j < params->size(); ++j) {
+        std::string bs;
+        if (had && j < had->size())
+          for (ast::Type *b : (*had)[j])
+            bs += (bs.empty() ? "" : " & ") + typeName(b);
+        if (j == i)
+          bs += (bs.empty() ? "" : " & ") + std::string(names::kTraitEquatable);
+        msg +=
+            (j ? ", " : "") + *(*params)[j] + (bs.empty() ? "" : " is " + bs);
+      }
+      msg += ">'";
+    }
+    const std::string key = std::to_string(loc.getLineStart()) + ":" +
+                            std::to_string(loc.getColumnStart()) + ":" + msg;
+    if (Archetypes->Seen.insert(key).second)
+      Archetypes->Copies.push_back({loc, msg});
+  }
+}
+
 bool Sema::checkArchetypes() {
   // The module's own templates, in a stable order.
   std::vector<std::pair<std::string, const ast::Decl *>> templates;
@@ -502,10 +647,26 @@ bool Sema::checkArchetypes() {
     }
     return it->second;
   };
-  // A parameter bounded `Copyable` takes the first of these that meets its
-  // bounds; any other is an archetype, which meets every other bound.  A
-  // template whose signature takes no value there (`shared K`) is tried
-  // again with a reference.
+  // A parameter bounded `Copyable` is a value archetype, `%%T`, a struct of
+  // its own without fields: a value that copies and meets every bound
+  // (archetypeMeets), and is no `int`, which a comparison would take
+  // without `T is Equatable`.
+  StringMap<ast::StructType *> valueArchetypes;
+  auto valueArchetype = [&](const std::string &param) {
+    auto [it, fresh] = valueArchetypes.try_emplace(param, nullptr);
+    if (fresh) {
+      const std::string name = std::string(names::kArchetypePrefix) +
+                               names::kArchetypePrefix + param;
+      it->second = Ctx.lookupStructType(name);
+      if (!it->second)
+        it->second = Ctx.registerStructType(name, ast::SourceLocation());
+      check.Values.insert(it->second);
+    }
+    return it->second;
+  };
+  // A template whose signature takes no such value (`atomic T`) takes the
+  // first of these that meets its bounds instead; and one that takes no
+  // value there (`shared K`) is tried again with a reference.
   const std::vector<ast::Type *> values = {Ctx.getIntTy(), Ctx.getFloatTy(),
                                            Ctx.getBoolTy(), Ctx.getStrTy()};
   const std::vector<ast::Type *> references = {
@@ -517,6 +678,7 @@ bool Sema::checkArchetypes() {
         return true;
     return false;
   };
+  // (An empty @p standIns: the value archetypes.)
   auto argsFor = [&](const ast::Decl *tmpl,
                      const std::vector<const std::string *> &params,
                      const ast::TypeParamBounds &bounds,
@@ -526,6 +688,11 @@ bool Sema::checkArchetypes() {
     for (size_t i = 0; i < params.size(); ++i) {
       if (i >= bounds.size() || !namesCopyable(bounds[i])) {
         args.push_back(archetype(*params[i]));
+        any = true;
+        continue;
+      }
+      if (standIns.empty()) {
+        args.push_back(valueArchetype(*params[i]));
         any = true;
         continue;
       }
@@ -551,7 +718,7 @@ bool Sema::checkArchetypes() {
   struct Plan {
     std::string Name;
     const ast::Decl *Tmpl;
-    std::vector<ast::Type *> Args, Again;
+    std::vector<ast::Type *> Args, Values, Again;
     std::vector<std::vector<ast::Type *>>
         Blocks; // `impl` blocks bounded Copyable
   };
@@ -559,9 +726,14 @@ bool Sema::checkArchetypes() {
   for (const auto &[name, tmpl] : templates) {
     const std::vector<const std::string *> &params = *typeParamsOf(tmpl);
     const ast::TypeParamBounds &bounds = *boundsOf(tmpl);
-    Plan plan{name, tmpl, {}, {}, {}};
-    if (!argsFor(tmpl, params, bounds, values, plan.Args))
+    Plan plan{name, tmpl, {}, {}, {}, {}};
+    if (!argsFor(tmpl, params, bounds, {}, plan.Args))
       continue;
+    // (Each parameter given a stand-in: an `int`, or an archetype.)
+    std::vector<ast::Type *> stood;
+    static_cast<void>(argsFor(tmpl, params, bounds, values, stood));
+    if (stood.size() == params.size() && stood != plan.Args)
+      plan.Values = std::move(stood);
     std::vector<ast::Type *> again;
     if (argsFor(tmpl, params, bounds, references, again) && again != plan.Args)
       plan.Again = std::move(again);
@@ -579,8 +751,8 @@ bool Sema::checkArchetypes() {
           if (i < bounds.size())
             all.insert(all.end(), bounds[i].begin(), bounds[i].end());
           std::vector<ast::Type *> one;
-          // The stand-in, if any, is in `one`.
-          static_cast<void>(argsFor(tmpl, {params[i]}, {all}, values, one));
+          // The value archetype is in `one`.
+          static_cast<void>(argsFor(tmpl, {params[i]}, {all}, {}, one));
           if (one.size() == 1 && !check.Classes.count(one[0])) {
             args[i] = one[0];
             changed = true;
@@ -593,6 +765,8 @@ bool Sema::checkArchetypes() {
     // Every template's own instances are known before any is made: one's
     // signature may make another's first.
     check.Own[tmpl] = {plan.Args};
+    if (!plan.Values.empty())
+      check.Own[tmpl].push_back(plan.Values);
     if (!plan.Again.empty())
       check.Own[tmpl].push_back(plan.Again);
     for (const auto &b : plan.Blocks)
@@ -622,16 +796,18 @@ bool Sema::checkArchetypes() {
     const size_t owners = names.Params.size() - m.T.Fn->getTypeParams().size();
     MemberPlan mp{&m, {}, {}};
     std::vector<ast::Type *> all;
-    static_cast<void>(argsFor(m.T.Fn, names.Params, names.Bounds, values, all));
+    static_cast<void>(argsFor(m.T.Fn, names.Params, names.Bounds, {}, all));
     if (all.size() != names.Params.size())
-      continue; // no stand-in meets a bound
+      continue;
     mp.OwnerArgs.assign(all.begin(), all.begin() + owners);
     mp.Args.assign(all.begin() + owners, all.end());
     check.Own[m.T.Fn] = {std::move(all)};
     memberPlans.push_back(std::move(mp));
   }
   for (const Plan &plan : plans) {
-    if (!instantiate(plan, plan.Args) && !plan.Again.empty())
+    if (!instantiate(plan, plan.Args) &&
+        (plan.Values.empty() || !instantiate(plan, plan.Values)) &&
+        !plan.Again.empty())
       instantiate(plan, plan.Again);
     for (const auto &args : plan.Blocks)
       instantiate(plan, args);

@@ -737,7 +737,7 @@ fn pick<T>(x: T) -> (int) -> int { return square; }
 class Keeper<T> {
   v: T;
   view fn code() -> (int) -> int { return square; }
-  view fn same(f: (int) -> int) -> bool { return f == square; }
+  view fn run(f: (int) -> int) -> int { return f(2) + square(1); }
 }
 )");
 
@@ -750,15 +750,15 @@ fn main() -> int {
   io::println(f(3));
   k = lib::Keeper<Str>("a");
   io::println(k.code()(3));
-  io::println(k.same(lib::square));
-  io::println(k.same(square));
+  io::println(k.run(lib::square));
+  io::println(k.run(square));
   return 0;
 }
 )");
 
   auto r = compileAndRunFile(mainPath);
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
-  EXPECT_EQ(r.StdOut, "9\n9\nTrue\nFalse\n");
+  EXPECT_EQ(r.StdOut, "9\n9\n5\n1003\n");
 
   std::filesystem::remove_all(tmpDir);
 }

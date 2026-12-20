@@ -395,14 +395,15 @@ TEST(Tuple, OrderingOperatorsRejected) {
 }
 
 // `toString` is a tuple's only method; `==` compares tuples.
-TEST(Tuple, ToStringMethodAndNoOtherMethods) {
+TEST(Tuple, ToStringAndEqualsAndNoOtherMethods) {
   auto ok = semaCheck(wrapMain(R"(
     t = (1, "a");
     s: Str = t.toString();
     s2: Str = ((1, 2), 'c').toString();
+    b: bool = t.equals((1, "b"));
   )"));
   EXPECT_TRUE(ok.Ok) << ok.Diagnostics;
-  for (const char *call : {"t.len()", "t.equals(t)"}) {
+  for (const char *call : {"t.len()", "t.size(t)"}) {
     auto bad = semaCheck(
         wrapMain(std::string("t = (1, \"a\");\n") + "x = " + call + ";"));
     EXPECT_FALSE(bad.Ok) << call;

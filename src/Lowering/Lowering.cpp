@@ -2891,6 +2891,25 @@ Val ModuleLowering::emitOptionalEquality(ast::BinaryExpr *node) {
       reportInternalError("comparing optionals of different value types");
       return Val();
     }
+    // An enum's own `equals` (Equatable), called when both are present.
+    if (ast::Type *value = ast::stripOptional(lhs->getResolvedType());
+        ownSlotMethod(value, kMethodEquals)) {
+      Val ha = B.isSome(a, "lhs.has");
+      Val hb = B.isSome(b, "rhs.has");
+      pir::LocalId eq = B.addLocal("opt.eq", Type::Bool);
+      B.store(eq, B.cmp(pir::CmpPred::Eq, ha, hb, "opt.same"));
+      pir::If *s = B.openIf(B.select(ha, hb, Val::boolean(false), "opt.both"),
+                            /*withElse=*/false);
+      B.enter(*s->Then);
+      pir::LocalId va = B.addLocal("lhs.value", Type::I64);
+      pir::LocalId vb = B.addLocal("rhs.value", Type::I64);
+      B.store(va, B.unwrap(a, "lhs.value"));
+      B.store(vb, B.unwrap(b, "rhs.value"));
+      B.store(eq, emitOwnEquals(value, B.localAddr(va, "lhs.addr"),
+                                B.localAddr(vb, "rhs.addr")));
+      B.leave();
+      return B.load(eq, "opt.eq");
+    }
     return emitValueOptionalEquals(a, b);
   }
 

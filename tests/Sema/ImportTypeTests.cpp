@@ -1360,7 +1360,7 @@ TEST(Module, ExportedConformanceIsChecked) {
   info.ExportedImpls = {{"Bad", "Hashable"},
                         {"Ghost", "Hashable"},
                         {"Key", "Named"},
-                        {"Key", "Showable"},
+                        {"Key", "ValueType"},
                         {"Plain", "Hashable"}};
   paykan::sema::Sema::ModuleCache[key] = std::move(info);
 
@@ -1382,7 +1382,7 @@ fn main() -> int { return 0; }
         "which is neither a built-in trait an 'impl' block implements nor a "
         "trait the module declares",
         "import of module 'lib': the interface says 'Key' implements "
-        "'Showable', "
+        "'ValueType', "
         "which is neither a built-in trait an 'impl' block implements nor a "
         "trait the module declares",
         "import of module 'lib': the interface says 'Plain' implements "

@@ -1590,8 +1590,9 @@ fn f() {
   expectCleanLines(r, {":12:", ":16:", ":17:", ":18:"});
 }
 
-// `==` on a struct is the runtime's, field by field, whatever `equals` it
-// declares: what the check follows is its fields' objects.
+// `==` on a struct is its own `equals` when it writes one (Equatable), else
+// the runtime's, field by field: what the check follows is that method, or
+// its fields' objects.
 TEST(Concurrency, ParallelForFollowsWhatEqualityRuns) {
   auto hidden = semaCheck(R"(import ::io;
 class C {
@@ -1601,36 +1602,53 @@ class C {
   }
 }
 struct S { c: C; }
-impl S { view fn equals(q: view S) -> bool { return True; } }
+struct T { c: C; }
+impl Equatable for T { view fn equals(q: view T) -> bool { return True; } }
 fn main() -> int {
   parallel for i in 0..2 {
     let a = S(C()) == S(C());
     let t = (S(C()), 1) != (S(C()), 1);
+    let b = T(C()) == T(C()) and (T(C()), 1) == (T(C()), 1);
   }
   return 0;
 }
 )");
   EXPECT_EQ(hidden.ErrorCount, 2u) << hidden.Diagnostics;
-  expectErrors(hidden, {":12:13: error: a 'parallel for' body cannot call "
+  expectErrors(hidden, {":13:13: error: a 'parallel for' body cannot call "
                         "'C.equals'",
-                        ":13:13: error: a 'parallel for' body cannot call "
+                        ":14:13: error: a 'parallel for' body cannot call "
                         "'C.equals'"});
   auto declared = semaCheck(R"(import ::io;
 struct S { x: int; }
-impl S {
+impl Equatable for S {
   view fn equals(q: view S) -> bool {
-    io::println("never run by ==");
+    io::println("run by ==");
     return False;
+  }
+}
+enum E { A, B }
+impl Showable for E {
+  view fn toString() -> Str {
+    io::println("run by Str");
+    return "e";
   }
 }
 fn main() -> int {
   parallel for i in 0..2 {
     let a = S(1) == S(1);
+    let b = (S(1), 2) == (S(1), 2);
+    let c = Str(E::A);
   }
   return 0;
 }
 )");
-  EXPECT_TRUE(declared.Ok) << declared.Diagnostics;
+  EXPECT_EQ(declared.ErrorCount, 3u) << declared.Diagnostics;
+  expectErrors(declared, {":18:13: error: a 'parallel for' body cannot call "
+                          "'S.equals', which calls '::io::println<Str>'",
+                          ":19:13: error: a 'parallel for' body cannot call "
+                          "'S.equals'",
+                          ":20:13: error: a 'parallel for' body cannot call "
+                          "'E.toString'"});
 }
 
 // An enum's methods (#578) are followed as a struct's are: the body the

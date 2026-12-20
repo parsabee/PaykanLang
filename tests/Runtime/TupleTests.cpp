@@ -50,14 +50,14 @@ PaykanShared *str(const char *s) {
 }
 
 std::string render(const void *value, const int64_t *layout) {
-  PaykanString *s = PaykanTuple_toString(value, layout);
+  PaykanString *s = PaykanTuple_toString(value, layout, nullptr);
   std::string out(s->data, (size_t)s->len);
   Paykan_dispose((PaykanObject *)s);
   return out;
 }
 
 int64_t eq(const void *a, const void *b, const int64_t *layout) {
-  return PaykanTuple_equals(a, b, layout);
+  return PaykanTuple_equals(a, b, layout, nullptr);
 }
 
 // -- A class element: Point(x) renders as P(x) and equals another Point of

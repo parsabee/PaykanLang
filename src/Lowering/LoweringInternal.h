@@ -383,6 +383,10 @@ private:
       InternedStrings; // content -> @sym
   std::unordered_map<std::string, std::string> InternedTupleLayouts;
   std::unordered_map<std::string, std::string> InternedEnumLayouts;
+  /// The functions that call a struct's or an enum's own `equals` and
+  /// `toString` for the runtime (slotFunction), by the type and whether it
+  /// is the text.
+  std::map<std::pair<const ast::Type *, bool>, std::string> SlotFunctions;
   /// Each tagged union's carrier (enumCarrier).
   std::unordered_map<const ast::EnumType *, ast::TupleType *> EnumCarriers;
   std::unordered_map<std::string, std::string> InternedTypeDescriptors;
@@ -832,6 +836,10 @@ private:
   /// What the runtime's `toString` or `==` (@p method) of a value of type
   /// @p ty does: each object's in it.
   Effect valueMethodEffect(ast::Type *ty, const std::string &method);
+  /// Whether the runtime's `toString` or `==` (@p method) of a value of
+  /// type @p ty calls a struct's or an enum's own method (Showable,
+  /// Equatable): the value's own, or a part's.
+  bool callsOwnSlot(ast::Type *ty, const std::string &method);
   /// What the native function @p native does, given @p args: a Buffer
   /// function of the runtime's what kPaykanBufferFunctions says, any other
   /// nothing but through an `inout` argument, which makes it Unknown.
@@ -996,6 +1004,11 @@ private:
   /// EffectScan) take it in place of the call, so they agree on what it runs.
   ast::MethodCallExpr *showCallOf(ast::CallExpr *ce);
   std::unordered_map<const ast::CallExpr *, ast::MethodCallExpr *> ShowCalls;
+  /// The call `x.toString()` a print of @p e is, when its type, or its
+  /// optional's value, is a struct or an enum that writes its own
+  /// `toString` (Showable), built once; nullptr for any other.
+  ast::MethodCallExpr *ownShowCall(ast::Expr *e);
+  std::unordered_map<const ast::Expr *, ast::MethodCallExpr *> OwnShowCalls;
 
   // -- Optionals
 
@@ -1712,19 +1725,49 @@ private:
   Val emitElementLoad(const Val &addr, ast::Type *ty, bool stable = false);
   /// The layout of the tuple type @p tt the runtime reads (Runtime.h,
   /// "Tuples"), as constant data; a struct's holds its name and its fields'
-  /// ("Structs").
-  Val emitTupleLayout(ast::TupleType *tt);
+  /// ("Structs").  The structs and enums its CUSTOM entries name are added
+  /// to @p customs, each at its index.
+  Val emitTupleLayout(ast::TupleType *tt, std::vector<ast::Type *> &customs);
   /// The text of the tuple or struct @p e, a new string
   /// (PaykanTuple_toString / PaykanStruct_toString).
   Val emitTupleToString(ast::Expr *e);
   /// Whether the tuples or structs @p a and @p b are equal
-  /// (PaykanTuple_equals / PaykanStruct_equals).
+  /// (PaykanTuple_equals / PaykanStruct_equals); a struct's own `equals`
+  /// (Equatable) where it writes one.
   Val emitTupleEquals(ast::Expr *a, ast::Expr *b);
+  /// Whether the fixed-size arrays @p a and @p b are equal, element by
+  /// element (PaykanTuple_equals of a tuple of the one array).
+  Val emitFixedArrayEquals(ast::Expr *a, ast::Expr *b);
   /// Append to @p words the layout of the tuple or struct @p tt
   /// (emitTupleLayout).
-  void appendTupleLayout(std::vector<int64_t> &words, ast::TupleType *tt);
+  void appendTupleLayout(std::vector<int64_t> &words, ast::TupleType *tt,
+                         std::vector<ast::Type *> &customs);
+  /// Append to @p words the layout entry of a part of type @p e at @p off
+  /// (Runtime.h, "Tuples"): its kind, its offset, and what the kind has
+  /// after them.
+  void appendLayoutEntry(std::vector<int64_t> &words, ast::Type *e, int64_t off,
+                         std::vector<ast::Type *> &customs);
   /// Append to @p words the layout of the enum @p et (Runtime.h, "Enums").
-  void appendEnumLayout(std::vector<int64_t> &words, ast::EnumType *et);
+  void appendEnumLayout(std::vector<int64_t> &words, ast::EnumType *et,
+                        std::vector<ast::Type *> &customs);
+  /// The method @p name (`equals` or `toString`) the struct or enum @p ty
+  /// writes of its own (Equatable, Showable); null for any other type.
+  ast::MethodDecl *ownSlotMethod(ast::Type *ty, const std::string &name);
+  /// The function of @p ty's own method @p name (ownSlotMethod).
+  pir::Function *ownSlotFunction(ast::Type *ty, const std::string &name);
+  /// Whether the struct or enum @p ty's own `equals` holds of the values at
+  /// @p a and @p b, called on them in place.
+  Val emitOwnEquals(ast::Type *ty, const Val &a, const Val &b);
+  /// The text of the struct or enum at @p addr by @p ty's own `toString`, a
+  /// fresh +1 box.
+  Val emitOwnToString(ast::Type *ty, const Val &addr);
+  /// The function that calls @p ty's own `equals` (@p text false) or
+  /// `toString` for the runtime (names::kSlotFnPrefix), made once.
+  const std::string &slotFunction(ast::Type *ty, bool text);
+  /// The table of functions the layout's CUSTOM entries @p customs name,
+  /// the `equals` ones for an equality, the `toString` ones for a text
+  /// (@p text), each other slot NULL; NULL for none.
+  Val emitSlotTable(const std::vector<ast::Type *> &customs, bool text);
   /// The data global holding @p words, one per distinct layout, named
   /// @p prefix and a number.
   Val internLayout(std::unordered_map<std::string, std::string> &interned,
@@ -1741,8 +1784,9 @@ private:
   int64_t variantPayloadOffset(ast::EnumType *et, size_t i);
   /// Write the variant the call @p call makes (`E::V(x, y)`) to @p dst.
   void emitVariantInit(ast::CallExpr *call, const Val &dst);
-  /// The layout of the enum @p et the runtime reads, as constant data.
-  Val emitEnumLayout(ast::EnumType *et);
+  /// The layout of the enum @p et the runtime reads, as constant data; the
+  /// structs and enums its CUSTOM entries name are added to @p customs.
+  Val emitEnumLayout(ast::EnumType *et, std::vector<ast::Type *> &customs);
   /// The text of the enum value @p e (PaykanEnum_toString), a new string.
   Val emitEnumToString(ast::Expr *e);
   /// The text of the enum held at @p addr, as emitEnumToString.

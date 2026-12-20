@@ -100,13 +100,13 @@ struct List<T> {
 
 impl List<T> {
   // An empty list.
-  fn __init__()                       { self.__items = mem::Buffer<T>(); }
+  fn __init__()             { self.__items = mem::Buffer<T>(); }
 
   // The number of elements.
-  view fn len() -> unsigned           { return self.__items.len(); }
+  view fn len() -> unsigned { return self.__items.len(); }
 
   // True when the list has no elements.
-  view fn isEmpty() -> bool           { return self.__items.len() == 0; }
+  view fn isEmpty() -> bool { return self.__items.len() == 0; }
 
   // Element `i`, for i < len(), as a `view`.
   view fn at(i: unsigned) -> view T {
@@ -122,7 +122,7 @@ impl List<T> {
   }
 
   // Append `v`, which moves in.
-  fn push(v: T)                       { _check(self.__items.push(move v)); }
+  fn push(v: T)             { _check(self.__items.push(move v)); }
 
   // Remove the last element and return it: it moves out.
   fn pop() -> T {
@@ -173,6 +173,31 @@ impl List<T> {
     return self.__items.pop();
   }
 
+  // Reverse the order of the elements.
+  fn reverse() {
+    let n = self.__items.len();
+    if n < 2 { return; }
+    i: unsigned = 0;
+    j = n - 1;
+    while i < j {
+      _check(self.__items.swap(i, j));
+      i = i + 1;
+      j = j - 1;
+    }
+  }
+
+  // Remove every element.
+  fn clear()                { _check(self.__items.shrink(self.__items.len())); }
+
+  view fn __check(i: unsigned, n: unsigned) {
+    if i >= n {
+      _panic("List index " + Str(i) + " out of range (len="
+          + Str(self.__items.len()) + ")");
+    }
+  }
+}
+
+impl List<T is Equatable> {
   // The index of the first element == v, or None.  The length is read for
   // each element: an element's `equals` may change the list.
   view fn indexOf(v: view T) -> unsigned? {
@@ -207,31 +232,6 @@ impl List<T> {
       i = i + 1;
     }
     return False;
-  }
-
-  // Reverse the order of the elements.
-  fn reverse() {
-    let n = self.__items.len();
-    if n < 2 { return; }
-    i: unsigned = 0;
-    j = n - 1;
-    while i < j {
-      _check(self.__items.swap(i, j));
-      i = i + 1;
-      j = j - 1;
-    }
-  }
-
-  // Remove every element.
-  fn clear() {
-    _check(self.__items.shrink(self.__items.len()));
-  }
-
-  view fn __check(i: unsigned, n: unsigned) {
-    if i >= n {
-      _panic("List index " + Str(i) + " out of range (len="
-          + Str(self.__items.len()) + ")");
-    }
   }
 }
 
@@ -372,6 +372,33 @@ impl LinkedList<T> {
     return _unreachableView<T>(self);
   }
 
+  // Remove every element.  The count goes first: the elements' `__deinit__`s,
+  // which run as the head goes, find an empty list.
+  fn clear() {
+    self.__len = 0;
+    self.__tail = None;
+    self.__head = None;
+  }
+
+  // Take node `n` out of the chain and return its element, which moves
+  // out.
+  fn __take(n: shared mutable _Node<T>) -> T {
+    match n.prev {
+      p: shared mutable _Node<T> { p.next = n.next; }
+      None { self.__head = n.next; }
+    }
+    match n.next {
+      x: shared mutable _Node<T> { x.prev = n.prev; }
+      None { self.__tail = n.prev; }
+    }
+    n.next = None;
+    n.prev = None;
+    self.__len = self.__len - 1;
+    return _moveOut<T>(n.value);
+  }
+}
+
+impl LinkedList<T is Equatable> {
   // True when some element == v.
   view fn contains(v: view T) -> bool {
     cur: weak mutable = self.__head; // the cursor: no reference copied out of self
@@ -412,31 +439,6 @@ impl LinkedList<T> {
       }
     }
     return False;
-  }
-
-  // Remove every element.  The count goes first: the elements' `__deinit__`s,
-  // which run as the head goes, find an empty list.
-  fn clear() {
-    self.__len = 0;
-    self.__tail = None;
-    self.__head = None;
-  }
-
-  // Take node `n` out of the chain and return its element, which moves
-  // out.
-  fn __take(n: shared mutable _Node<T>) -> T {
-    match n.prev {
-      p: shared mutable _Node<T> { p.next = n.next; }
-      None { self.__head = n.next; }
-    }
-    match n.next {
-      x: shared mutable _Node<T> { x.prev = n.prev; }
-      None { self.__tail = n.prev; }
-    }
-    n.next = None;
-    n.prev = None;
-    self.__len = self.__len - 1;
-    return _moveOut<T>(n.value);
   }
 }
 

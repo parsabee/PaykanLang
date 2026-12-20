@@ -677,6 +677,14 @@ void ModuleLowering::BorrowedReads::binary(ast::BinaryExpr *be) {
       call(L.valueMethodEffect(lt, names::kMethodEquals), be);
     return;
   }
+  // An enum without fields that writes its own `equals`: a call of it.
+  if (eq && lt && ast::isa<ast::EnumType>(lt) &&
+      L.ownSlotMethod(lt, names::kMethodEquals)) {
+    eval(lhs);
+    eval(rhs);
+    call(L.valueMethodEffect(lt, names::kMethodEquals), be);
+    return;
+  }
   const bool refs = lt && rt && ast::isCountedRef(lt) && ast::isCountedRef(rt);
   if (refs && (eq || be->getOpcode() == ast::BinaryOpcode::Add)) {
     // `a == b` is `a.equals(b)`, a Str's the runtime's; `a + b` joins two
@@ -816,8 +824,17 @@ ModuleLowering::BorrowedReads::callExpr(ast::CallExpr *ce, bool place) {
   ast::Type *source = nullptr;
   if (ce->getVariantEnum() || L.FunctionTable.count(name) ||
       L.conversionTypes(name, target, source)) {
-    for (ast::Expr *a : args)
-      eval(a);
+    for (ast::Expr *a : args) {
+      Use u = eval(a);
+      // The text of a value with a part that writes its own `toString`
+      // (Showable) calls it, the value in use until it returns.
+      if (ast::Type *ty = a->getResolvedType();
+          ty && L.FunctionTable.count(name) &&
+          L.callsOwnSlot(ty, names::kMethodToString))
+        within(holds(u), [&] {
+          call(L.valueMethodEffect(ty, names::kMethodToString), ce);
+        });
+    }
     return {};
   }
   // A function value's code and closure are read first, and `__super__`
@@ -886,7 +903,8 @@ ModuleLowering::BorrowedReads::methodCall(ast::MethodCallExpr *mc, bool place) {
   // A struct's method runs on the receiver's storage, in use until it
   // returns, which it may replace when it may change `self`.
   if (auto *st = L.getExprStructType(recv);
-      st && name != names::kMethodToString) {
+      st && (name != names::kMethodToString ||
+             L.ownSlotMethod(st, names::kMethodToString))) {
     Use r = eval(recv);
     std::vector<const ast::Expr *> owners = r.Owners;
     within(r.Owners, [&] {
@@ -1501,7 +1519,13 @@ void ModuleLowering::EffectScan::call(ast::CallExpr *ce) {
     return;
   if (L.FunctionTable.count(name) || L.conversionTypes(name, target, source)) {
     if (gives(args))
-      unknown();
+      return unknown();
+    // The text of a value with a part that writes its own `toString`
+    // (Showable) calls it.
+    for (ast::Expr *a : args)
+      if (ast::Type *ty = typeOf(a);
+          ty && L.callsOwnSlot(ty, names::kMethodToString))
+        runs(L.valueMethodEffect(ty, names::kMethodToString));
     return;
   }
   if (ce->calleeIsValue())
@@ -1590,7 +1614,8 @@ void ModuleLowering::EffectScan::methodCall(ast::MethodCallExpr *mc) {
       ast::dyn_cast<ast::FixedArrayType>(rt))
     return; // `len()`
   if (auto *st = ast::dyn_cast<ast::StructType>(rt);
-      st && name != names::kMethodToString)
+      st && (name != names::kMethodToString ||
+             L.ownSlotMethod(st, names::kMethodToString)))
     return runs(L.bodyOf(st->getName() + names::kNameSep + name));
   // The builtin text, hash or equality of a value (which calls its objects'
   // methods), or a Str's method (the runtime's).
@@ -2078,6 +2103,14 @@ ModuleLowering::valueMethodEffect(ast::Type *ty, const std::string &method) {
     work.pop_back();
     if (t && ast::isa<ast::BuiltinType>(t))
       continue;
+    // A struct's or an enum's own `equals` or `toString` (Equatable,
+    // Showable): the method, which the runtime calls for it.
+    if (t && ownSlotMethod(t, method)) {
+      const ast::FuncDecl *fn =
+          bodyOf(valueTypeName(t) + names::kNameSep + method);
+      e.add(fn ? effectOf(fn) : Effect::unknown());
+      continue;
+    }
     if (auto *et = ast::dyn_cast<ast::EnumType>(t)) {
       for (size_t i = 0; i < et->getNumVariants(); ++i)
         if (ast::StructType *p = et->getPayload(i))
@@ -2096,6 +2129,37 @@ ModuleLowering::valueMethodEffect(ast::Type *ty, const std::string &method) {
   }
   e.Releases = e.Unknown || reachesObject(ty);
   return e;
+}
+
+bool ModuleLowering::callsOwnSlot(ast::Type *ty, const std::string &method) {
+  std::vector<ast::Type *> work = {ty};
+  std::unordered_set<const ast::Type *> seen;
+  while (!work.empty()) {
+    ast::Type *t = slotType(work.back());
+    work.pop_back();
+    if (!t || !seen.insert(t).second)
+      continue;
+    if (ownSlotMethod(t, method))
+      return true;
+    if (auto *et = ast::dyn_cast<ast::EnumType>(t)) {
+      for (size_t i = 0; i < et->getNumVariants(); ++i)
+        if (ast::StructType *p = et->getPayload(i))
+          work.push_back(p);
+    } else if (auto *tt = ast::dyn_cast<ast::TupleType>(t)) {
+      work.insert(work.end(), tt->getElementTypes().begin(),
+                  tt->getElementTypes().end());
+    } else if (auto *ft = ast::dyn_cast<ast::FixedArrayType>(t)) {
+      work.push_back(ft->getElementType());
+    } else if (auto *rt = ast::dyn_cast<ast::FallibleType>(t)) {
+      work.push_back(rt->getSuccessType());
+      work.insert(work.end(), rt->getErrorTypes().begin(),
+                  rt->getErrorTypes().end());
+    } else if (auto *set = ast::dyn_cast<ast::ErrorSetType>(t)) {
+      work.insert(work.end(), set->getMembers().begin(),
+                  set->getMembers().end());
+    }
+  }
+  return false;
 }
 
 ModuleLowering::Effect

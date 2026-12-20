@@ -1243,7 +1243,15 @@ bool Sema::populateImplMethods(ast::ClassDecl *cd, ast::ClassType *ct,
           name == names::kMethodInit || name == names::kMethodDeinit;
       const bool clone = cloneable && name == names::kMethodClone;
       hasClone = hasClone || clone;
-      if (ct->findMethod(name) &&
+      // `equals` and `toString` are each class's own through its vtable
+      // (Obj's slots): a block may write the class's, which overrides its
+      // superclass's as one in the class body does.
+      const ast::MethodDecl *objSlot =
+          (name == names::kMethodEquals || name == names::kMethodToString) &&
+                  ct->getSuperClass() && declaringClass(ct, name) != ct
+              ? ct->getSuperClass()->findMethod(name)
+              : nullptr;
+      if (ct->findMethod(name) && !objSlot &&
           !(clone && superClone && declaringClass(ct, name) != ct)) {
         const ast::ClassType *owner = init ? ct : methodOwner(ct, name);
         error(fn->getLocation(),
@@ -1262,10 +1270,14 @@ bool Sema::populateImplMethods(ast::ClassDecl *cd, ast::ClassType *ct,
       }
       std::optional<TypeParamScope> params;
       implTypeParamScope(params, fn);
-      if (auto *md = declareMethod(fn, ct, clone ? superClone : nullptr,
-                                   init || clone ? ast::MethodDecl::None
-                                                 : ast::MethodDecl::Impl,
-                                   ok)) {
+      if (auto *md =
+              declareMethod(fn, ct,
+                            clone     ? superClone
+                            : objSlot ? objSlot
+                                      : nullptr,
+                            init || clone || objSlot ? ast::MethodDecl::None
+                                                     : ast::MethodDecl::Impl,
+                            ok)) {
         ct->addMethod(md);
         cd->addMethod(fn); // checked and lowered with the class body
       } else {
@@ -1581,6 +1593,8 @@ bool Sema::checkImplDecls(ast::TranslationUnit *tu) {
   if (!checkPendingClaims())
     ok = false;
   if (!checkEnumTraitLists())
+    ok = false;
+  if (!checkPendingHashables())
     ok = false;
   return ok;
 }

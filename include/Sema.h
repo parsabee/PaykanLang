@@ -3858,6 +3858,41 @@ private:
   };
   /// hasText, as part of @p query.
   bool hasText(ast::Type *ty, std::string *why, TextQuery &query);
+  /// Whether @p ty implements the builtin `Equatable`, which `==` and `!=`
+  /// ask: a number, bool, char and object (through `Obj`'s `equals`); a
+  /// tuple, struct, enum, optional, fixed-size array, result or set value
+  /// whose every part is, or a struct or an enum whose own block gives it
+  /// its `equals`.  Not a function value, a cell, a task or what a mutex
+  /// holds.  @p why is as hasText's.
+  bool isEquatable(ast::Type *ty, std::string *why = nullptr);
+  /// The end of a message that @p ty is not Equatable: "its field 'f' has
+  /// type '(int) -> int', which is not Equatable" (isEquatable), or what
+  /// a type without parts lacks; "" when it is Equatable or says nothing.
+  std::string notEquatableReason(ast::Type *ty);
+  /// Check that @p ty, an operand's type of `==` or `!=` @p node, is
+  /// Equatable; reports at the operator why not.  In the archetype check,
+  /// a type parameter it holds that is not bounded Equatable is reported
+  /// too (noteArchetypeEquality).
+  bool checkEquatable(const ast::BinaryExpr *node, ast::Type *ty);
+  /// In the archetype check: each type parameter whose archetype @p ty is
+  /// or holds, that no bound makes Equatable (`T is Equatable`, or
+  /// Hashable), is reported at @p loc as a missing bound of `==`.
+  void noteArchetypeEquality(ast::SourceLocation loc, const ast::Type *ty);
+  /// What hasText and isEquatable ask: whether @p ty implements the builtin
+  /// @p trait (`Showable` or `Equatable`) by its parts, or by its own block.
+  bool partsMeet(ast::Type *ty, std::string *why, TextQuery &query,
+                 std::string_view trait);
+  /// Whether @p fn, a method of @p im, a block of the struct or enum
+  /// @p owner whose blocks are @p impls, may be written there: its own
+  /// `equals` or `toString` is in its `impl Equatable` or `impl Showable`
+  /// block, or in any of its blocks when its list names that trait.
+  /// Reports where it goes.
+  bool checkValueSlotMethod(const ast::FuncDecl *fn, const ast::ImplDecl *im,
+                            const std::vector<ast::ImplDecl *> &impls,
+                            ast::Type *owner);
+  /// Whether an `impl` block, or an `is` entry, gives @p ty (itself, not a
+  /// superclass) the builtin trait @p trait.
+  bool ownTraitImpl(const ast::Type *ty, std::string_view trait) const;
   /// The end of a message that @p ty, which has no text, does not implement
   /// `Showable`: "its field 'f' has type '(int) -> int', which does not
   /// implement it", naming the part that has none (hasText); "" for a type
@@ -4062,6 +4097,11 @@ private:
   bool checkArchetypes();
   struct ArchetypeCheck {
     std::unordered_set<const ast::Type *> Classes; // the archetypes
+    /// The value archetypes, structs `%T` without fields, of the parameters
+    /// bounded `Copyable`: values that copy and meet every other bound, so
+    /// that what only another bound allows, `==` without `T is Equatable`,
+    /// is told from what an `int` would allow.
+    std::unordered_set<const ast::Type *> Values;
     /// The module's templates checked, each with the type arguments of its
     /// own instances (an archetype, or a stand-in, for each parameter; one
     /// more for each `impl` block bounded `Copyable`): only those
@@ -4707,6 +4747,14 @@ private:
     const ModuleTemplates *Origin;
   };
   std::vector<PendingClaim> PendingClaims;
+  /// The `impl Hashable for` blocks read before what implements Equatable
+  /// was known (ConformancesKnown): a Hashable type is Equatable, which its
+  /// own block, declared after, may say (checkPendingHashables).
+  std::vector<PendingClaim> PendingHashables;
+  /// Whether @p ty, which the block @p im says is Hashable, is Equatable:
+  /// an error at @p im if not.
+  bool checkHashableEquatable(const ast::ImplDecl *im, ast::Type *ty);
+  bool checkPendingHashables();
   /// An enum's `is` list noted before the module's blocks were checked
   /// (noteEnumTraits).
   struct PendingEnumTraits {

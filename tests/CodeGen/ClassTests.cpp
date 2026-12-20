@@ -1772,7 +1772,7 @@ class Res {
   id: int;
   fn __deinit__() {
     let g = self.h.f;
-    io::println(Str(self.id) + " goes, the field's function is a copy: " + Str(g == g));
+    io::println(Str(self.id) + " goes, the field's function copied");
   }
 }
 fn zero() -> int => 0;
@@ -1791,7 +1791,7 @@ fn main() -> int {
 )");
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
   EXPECT_EQ(r.StdOut, "set 1\n"
-                      "1 goes, the field's function is a copy: True\n"
+                      "1 goes, the field's function copied\n"
                       "after 0\n");
   g.expectNoLeaks("AReplacedFunctionValueGoesAfterTheStore");
 }

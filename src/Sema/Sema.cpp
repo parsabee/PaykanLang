@@ -3342,6 +3342,9 @@ ast::Type *Sema::ExprChecker::visitBinaryExpr(ast::BinaryExpr *node) {
                     typeName(rhsTy) + "'");
         return nullptr;
       }
+      // Present, they compare as their values do.
+      if (!S.checkEquatable(node, li))
+        return nullptr;
       return S.Ctx.getBoolTy();
     }
     // Exactly one side is optional and the other is a present value.
@@ -3363,9 +3366,10 @@ ast::Type *Sema::ExprChecker::visitBinaryExpr(ast::BinaryExpr *node) {
       return {};
     return " (convert the '" + typeName(other) + "' with 'Str(...)')";
   };
-  // A result or a set value compares only with one of its own type.
+  // A result or a set value compares only with one of its own type, as its
+  // parts do.
   if (ast::Type *t = nullptr; S.resultEquality(node, lhsTy, rhsTy, t))
-    return t;
+    return S.checkEquatable(node, lhsTy) ? t : nullptr;
   if (!lhsTy->hasBinaryOp(node->getOpcode(), rhsTy)) {
     const bool bitwise = node->getOpcode() == ast::BinaryOpcode::BitAnd ||
                          node->getOpcode() == ast::BinaryOpcode::BitOr ||
@@ -3435,6 +3439,9 @@ ast::Type *Sema::ExprChecker::visitBinaryExpr(ast::BinaryExpr *node) {
       return nullptr;
     }
   }
+  // `==` and `!=` are Equatable's (docs/language/06-traits.md).
+  if (equality && !S.checkEquatable(node, promoted ? promoted : lhsTy))
+    return nullptr;
 
   switch (node->getOpcode()) {
   // Arithmetic: result is float if either operand is float, else int.
@@ -4203,15 +4210,22 @@ ast::Type *Sema::ExprChecker::checkMethodCall(ast::MethodCallExpr *node) {
     node->setResolvedType(recvTy);
     return recvTy;
   }
-  if (ast::dyn_cast<ast::FixedArrayType>(recvTy) ||
-      ast::dyn_cast<ast::SliceType>(recvTy)) {
+  // (`a.equals(b)` of a fixed-size array is the builtin Equatable's,
+  // below.)
+  const bool arrayEquals = ast::isa<ast::FixedArrayType>(recvTy) &&
+                           node->getMethodName() == names::kMethodEquals &&
+                           node->getNumArguments() == 1;
+  if ((ast::dyn_cast<ast::FixedArrayType>(recvTy) ||
+       ast::dyn_cast<ast::SliceType>(recvTy)) &&
+      !arrayEquals) {
     if (node->getMethodName() != names::kLen || node->getNumArguments() != 0) {
       S.error(node->getLocation(),
               "'" + typeName(recvTy) + "' has no method '" +
                   node->getMethodName() + "' with these arguments (a " +
-                  (ast::isa<ast::SliceType>(recvTy) ? "slice"
-                                                    : "fixed-size array") +
-                  " has 'len()')");
+                  (ast::isa<ast::SliceType>(recvTy)
+                       ? "slice has 'len()'"
+                       : "fixed-size array has 'len()' and 'equals'") +
+                  ")");
       return nullptr;
     }
     if (!S.ParallelStack.empty())
@@ -4238,15 +4252,43 @@ ast::Type *Sema::ExprChecker::checkMethodCall(ast::MethodCallExpr *node) {
   const std::string &mname = node->getMethodName();
   ast::Type *builtinResult = nullptr;
   ast::BuiltinType::Kind parsed = ast::BuiltinType::Void;
-  if (!ct &&
+  // `x.equals(y)` compares as `==` does: a type parameter's values only
+  // under `T is Equatable` (noteArchetypeEquality).
+  if (mname == names::kMethodEquals && node->getNumArguments() == 1)
+    S.noteArchetypeEquality(node->getLocation(), recvTy);
+  // (A struct's or an enum's own `toString` or `equals` is its block's.)
+  const bool partwise =
+      !ct &&
       ((ast::isa<ast::BuiltinType>(recvTy) && recvTy != S.Ctx.getVoidTy()) ||
-       ast::isa<ast::TupleType>(recvTy) || ast::isa<ast::EnumType>(recvTy)) &&
-      mname == names::kMethodToString) {
+       ast::isa<ast::TupleType>(recvTy) || ast::isa<ast::EnumType>(recvTy) ||
+       arrayEquals) &&
+      !(vt && Sema::methodOf(vt, mname));
+  if (partwise && mname == names::kMethodToString) {
     if (!S.hasText(recvTy)) {
       S.errorNoToString(node->getLocation(), recvTy, S.noTextReason(recvTy));
       return nullptr;
     }
     builtinResult = S.Ctx.getStrTy();
+  } else if (partwise && mname == names::kMethodEquals &&
+             node->getNumArguments() == 1) {
+    // `x.equals(y)` (the builtin `Equatable`): `x == y`, its argument lent.
+    if (std::string why = S.notEquatableReason(recvTy); !why.empty()) {
+      S.error(node->getLocation(),
+              "'" + typeName(recvTy) + "' has no method 'equals': " + why);
+      return nullptr;
+    }
+    ast::Expr *arg = node->getArguments()[0];
+    ast::Type *argTy = visitExpecting(arg, recvTy);
+    if (!argTy)
+      return nullptr;
+    if (!S.checkAssignable(recvTy, argTy, arg)) {
+      S.error(arg->getLocation(), "argument 1 of 'equals' has type '" +
+                                      typeName(argTy) + "', expected '" +
+                                      typeName(recvTy) + "'");
+      return nullptr;
+    }
+    node->setResolvedType(S.Ctx.getBoolTy());
+    return S.Ctx.getBoolTy();
   } else if (mname == names::kMethodHash &&
              ((ast::isa<ast::BuiltinType>(recvTy) &&
                (ast::cast<ast::BuiltinType>(recvTy)->isInteger() ||

@@ -16,7 +16,7 @@ takes.
 |-------|----------|
 | Type syntax | `(T1, T2) -> R`; `() -> R` for no parameters; `-> void` for no result; a parameter may have a mode, `(view Str, inout int) -> bool`; `->` is right-associative, and a function type is parenthesised to take a suffix (`((int) -> int)[3]`, `((int) -> int)?`) |
 | Values | a lambda `fn(x: int) -> int { return x + 1; }`, or a named function used without calling it (`square`, `m::square`): a free function of the module or an import, a `static fn` (`Point::origin`), not a method, a constructor, a builtin or an uninstantiated generic |
-| Representation | a value held in place, 16 bytes: the address of its code, and the box of its *closure*, a reference-counted object holding the captures (null when there are none); copying one copies the code and shares the closure; `==` is true for the same code and the same closure; it is a `ValueType`, not an `Obj`, and has no `toString` or `hash`; an optional one is the same 16 bytes, `None` having no code |
+| Representation | a value held in place, 16 bytes: the address of its code, and the box of its *closure*, a reference-counted object holding the captures (null when there are none); copying one copies the code and shares the closure; it has no `==` (it is not `Equatable`); it is a `ValueType`, not an `Obj`, and has no `toString` or `hash`; an optional one is the same 16 bytes, `None` having no code |
 | Captures | a lambda copies, when it is made, each variable of the enclosing function it uses (an `int` is copied, an object or a `Str` is retained, a struct or a tuple is copied like an assignment); only a plain variable (a local or a by-value parameter) or a class method's `self` can be captured, never a `view` or `inout` name, a `view fn`'s `self` or a struct's `self`; inside the lambda a captured name is read-only |
 | Calls | `f(args)` where `f` is a variable or parameter of function type, `obj.f(args)` where `f` is a field of function type (and `self.f(args)`), and any other expression of function type called in place (`fs[0](1)`, `pair.0(x)`, `twice(g)(2)`), with the arguments checked and passed exactly as for the function's own parameters, modes included |
 | Nominal? | structural: two function types are the same when their parameter types, modes and result type are |
@@ -132,9 +132,6 @@ object's field of type `((int) -> int)?` is `None` already.
   closure for the call, and calls the code with `icall`, the closure object
   first, the function type's signature written out (the verifier checks it,
   which is all a call site knows).
-* `==` passes the two addresses and the tuple's layout to
-  `PaykanTuple_equals`: the code words are compared as integers and the
-  closures by the object's `equals`, identity, two nulls being equal.
 * A `PaykanType` descriptor for a function type (a generic native function's
   argument, a `Buffer<(int) -> int>`'s element) is the tuple's: 16 bytes,
   one optional reference at offset 8.  It also names the code word, at
@@ -210,13 +207,12 @@ implementation in the place noted.
    covariance for reference types would be sound but the existing conversion
    rules are representation-preserving (a tuple element must match exactly),
    so function types follow those.
-7. **Equality and printing?**  `==` compares the code and the closure: a
-   named function equals itself, as does a lambda that captures nothing,
-   while each evaluation of a capturing lambda makes a different closure.  A
-   stored value equals itself, which is what `List<T>.contains` and
-   `indexOf` need to take function values.  No `toString`: it would have
-   nothing to show but an address.  An alternative is no `==` at all, which
-   keeps `List<(int) -> int>` out.
+7. **Equality and printing?**  Neither: a function value is not
+   `Equatable` (docs/language/06-traits.md), since comparing the code and
+   the closure says nothing about what the functions do, and it has no
+   `toString`, which would have nothing to show but an address.  A list of
+   function values still works; only `contains` and `indexOf`, which need
+   `T is Equatable`, are out.  An optional one compares with `None`.
 8. **Where does a lambda's `self` come from in a class method?**  Captured as
    a reference, like any object; the lambda's body then treats `self` as an
    ordinary variable holding the object (private methods are still the

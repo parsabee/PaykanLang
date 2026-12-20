@@ -63,7 +63,7 @@ fn lastOf<T>(xs: view T[]) -> view T {
   return xs[xs.len() - 1];
 }
 
-fn indexOf<T>(xs: view T[], x: view T) -> int? {
+fn indexOf<T is Equatable>(xs: view T[], x: view T) -> int? {
   i = 0;
   while i < xs.len() {
     if xs[i] == x { return i; }
@@ -102,7 +102,8 @@ True
 A slice parameter (`view T[]`, see [Slices](09-arrays.md#slices)) takes `T` from the
 array's elements, so `lastOf` works on an array of any type and length. `lastOf` returns a
 `view` of the caller's element, and `indexOf` an `int?` that is `None` when the value is
-not there. `three` makes its elements with `clone()`, which every `Cloneable` type has
+not there; it compares with `==`, which a `T` has only under `T is Equatable`
+([Equatable](06-traits.md#equatable)). `three` makes its elements with `clone()`, which every `Cloneable` type has
 ([Cloneable](06-traits.md#cloneable)), and requires it with a bound, `T is Cloneable`
 ([below](#how-generic-code-is-checked)): `[x; 3]` copies `x`, which a `Str` does not allow.
 [Inference](#inference) below gives the exact rules.
@@ -472,7 +473,7 @@ each instantiation gets the block's methods with the type arguments put in. The 
 are the block's own: they need not be the ones the class uses.
 
 ```pkn
-impl Box<T> {
+impl Box<T is Equatable> {
   view fn isSame(other: view Box<T>) -> bool { return self.v == other.v; }
 }
 

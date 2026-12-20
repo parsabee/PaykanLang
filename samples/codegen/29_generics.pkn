@@ -6,7 +6,9 @@
 //            constructor-argument inference (`Box(5)`), an instantiation as a
 //            field / parameter / return / array element type, `match` on an
 //            instantiation, an instantiation cloned (`class Box<T> is
-//            Cloneable`) and one moved into a new local, and `==` via `equals`.
+//            Cloneable`) and one moved into a new local, and `==` via an
+//            `equals` that only an Equatable `T`'s instances have (`impl
+//            Box<T is Equatable>`).
 
 import ::io;
 
@@ -14,6 +16,14 @@ class Box<T> is Cloneable {
   v: T;
   view fn get() -> view T { return self.v; }
   fn set(v: T)            { self.v = move v; }
+}
+
+impl Box<T> {
+  fn __init__(v: T) { self.v = move v; }
+}
+
+// Two boxes are equal when their values are, for a T that compares.
+impl Box<T is Equatable> {
   view fn equals(other: Obj) -> bool {
     match other {
       o: view Box<T> {
@@ -22,10 +32,6 @@ class Box<T> is Cloneable {
       _ { return False; }
     }
   }
-}
-
-impl Box<T> {
-  fn __init__(v: T) { self.v = move v; }
 }
 
 class Pair<K, V is Copyable> {

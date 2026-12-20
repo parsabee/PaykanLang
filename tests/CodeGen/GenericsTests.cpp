@@ -230,7 +230,7 @@ TEST(Generics, InstantiationTransfer) {
 TEST(Generics, EqualityDispatchesToEquals) {
   LeakGuard g;
   auto r = compileAndRun(withMain(R"(
-    class Box<T> {
+    class Box<T is Equatable> {
       v: T;
       view fn get() -> view T { return self.v; }
       view fn equals(other: Obj) -> bool {
@@ -457,7 +457,7 @@ TEST(GenericsTypes, AnArmNamingTBindsAT) {
       fn poke(f: (view T) -> T) { match self.v { x: inout T { x = f(x); } None { } } }
       fn pass(f: (view T) -> T) { match self.v { x: inout T { bump(x, move f); } None { } } }
     }
-    fn holds<T>(x: view T?, d: view T) -> bool {
+    fn holds<T is Equatable>(x: view T?, d: view T) -> bool {
       match x { v: view T { return v == d; } None { return False; } }
     }
     fn pairWith<T>(x: T?, d: T) -> (T, T)? {

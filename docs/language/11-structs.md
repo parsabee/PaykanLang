@@ -85,8 +85,9 @@ copied around like a number. A struct can be generic, like a class
   destroyed ([below](#running-code-when-a-value-is-destroyed-__deinit__)).  A struct that
   declares one is **move-only**, whatever its fields are.
 - `==` / `!=` compare **field by field**; `toString()` (and `io::println`) renders
-  `Point(x: 1, y: 2)`.  Every struct implements `ValueType`, and `Showable` when each field
-  does (not one holding a function value);
+  `Point(x: 1, y: 2)`.  Every struct implements `ValueType`, and `Showable` and `Equatable`
+  when each field does (not one holding a function value), or when it writes its own
+  `toString` or `equals` in an `impl Showable for` or `impl Equatable for` block;
   an `is` list, `impl Hashable for` and user traits work as for classes; a struct's
   `Hashable` crosses modules with it (a user trait's does not yet, #147).
 - Parameter modes work as for tuples: a plain parameter is a copy, `view` reads the
@@ -444,9 +445,11 @@ field of an object through the reference its owner holds, or a `shared mutable` 
 method that changes it: `b.c.tick()`
 above), an array element, a call's result or a temporary (a temporary that a method changes
 is dropped with the statement).  `__init__`, `static fn`s and the method names are the
-struct's; `toString` is built in and cannot be declared (`struct 'A' already has a method
-'toString'`), and `equals` is not a method of a struct (`no method 'equals' on type 'A'`:
-compare with `==`).  A method's parameter `other: view Self` names the struct itself.
+struct's.  `toString` and `equals` are the struct's text and its `==`: built in, and
+written only in an `impl Showable for` or `impl Equatable for` block (`'equals' of struct
+'A' is its '==': write it in an 'impl Equatable for A' block`; see
+[below](#equality-tostring-and-traits)).  A method's parameter `other: view Self` names
+the struct itself.
 
 A struct's methods are all `impl` methods, called directly, so any of them, and any
 `static fn`, may have type parameters of its own: `fn add<U>(by: U, weigh: (U) -> int)`,
@@ -634,15 +637,56 @@ struct's name and each field's name and value as its own `toString()` shows it:
 `Point(x: 1, y: 2)`, `Item(name: a, node: Node2, pos: (7, 8))`.  `::io`'s `print`,
 `println`, `printerr` and `printerrln` take a struct as they take a tuple (it is `Showable`).
 
-Every struct implements the built-in traits `Showable` (its `toString`) and `ValueType` (it
-is held in place), so it meets `T is Showable` and `T is ValueType` bounds
-([Traits](06-traits.md)), and `impl Showable for A;` or `impl ValueType for A;` is an
-error (`struct 'A' already implements 'Showable'`), while listing one, `struct A is
-Showable & ValueType { ... }`, is a claim, which holds.  A struct with a field that does
-not implement `Showable`, a function value or an aggregate holding one, does not either,
-and cannot, since its `toString` is built in: `io::println(s)` and `s.toString()` are
-errors naming the field (`its field 'f' has type '(int) -> int', which does not implement
-it`), and so is `impl Showable for S;`. A `ValueType` is not always Copyable (a struct
+Every struct implements the built-in traits `Showable` (its `toString`), `Equatable` (its
+`==`) and `ValueType` (it is held in place), so it meets `T is Showable`, `T is Equatable`
+and `T is ValueType` bounds ([Traits](06-traits.md)), and `impl Showable for A;` or `impl
+ValueType for A;` is an error (`struct 'A' already implements 'Showable'`), while listing
+one, `struct A is Showable & ValueType { ... }`, is a claim, which holds.  A struct with a
+field that does not implement `Showable` or `Equatable`, a function value or an aggregate
+holding one, does not either: `io::println(s)`, `s.toString()` and `s == t` are errors
+naming the field (`its field 'f' has type '(int) -> int', which does not implement it`).
+
+A struct writes its own text in an `impl Showable for` block and its own `==` in an `impl
+Equatable for` block, whatever its fields are.  The method replaces the built-in one
+everywhere the struct is shown or compared: `io::println(s)`, `Str(s)`, `s == t` and
+`s.equals(t)`, a generic body under its bound, and a tuple, struct, variant, optional or
+array that holds it ([Equatable](06-traits.md#equatable)):
+
+```pkn
+import ::io;
+
+struct Money { cents: int; currency: Str; }
+
+impl Showable for Money {
+  view fn toString() -> Str {
+    return Str(self.cents / 100) + "." + Str(self.cents % 100) + " " + self.currency;
+  }
+}
+
+impl Equatable for Money {
+  view fn equals(other: view Money) -> bool {
+    return self.cents == other.cents and self.currency == other.currency;
+  }
+}
+
+fn main() -> int {
+  let price = Money(1250, "EUR");
+  io::println(price);
+  io::println((Money(399, "USD"), 2));
+  io::println(Str(price == Money(1250, "EUR")) + " " + Str(price != Money(1250, "USD")));
+  return 0;
+}
+```
+
+Output:
+
+```
+12.50 EUR
+(3.99 USD, 2)
+True True
+```
+
+A `ValueType` is not always Copyable (a struct
 holding a unique object moves), so a template that copies one declares `T is Copyable` too,
 as `twice` below does ([The archetype check](13-generics.md#the-archetype-check)).
 `Hashable` and user traits are listed in the header or implemented with `impl Trait for

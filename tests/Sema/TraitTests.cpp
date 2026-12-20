@@ -1618,19 +1618,19 @@ fn main() -> int {
 // A struct's `toString` is built in, so one with a part that has no text
 // cannot implement `Showable` with an `impl` block; one whose parts all
 // have one already does.
-TEST(Traits, AStructWithoutATextCannotImplementShow) {
+TEST(Traits, AStructWithoutATextWritesItsOwn) {
   auto r = semaCheck(R"(struct S { f: (int) -> int; }
 struct P { x: int; }
+struct Q { f: (int) -> int; }
 impl Showable for S;
 impl Showable for P;
+impl Showable for Q { view fn toString() -> Str { return "q"; } }
 fn main() -> int { return 0; }
 )");
   EXPECT_FALSE(r.Ok);
-  expectAll(r,
-            {"struct 'S' cannot implement 'Showable' (its 'toString' is built "
-             "in): its field 'f' has type '(int) -> int', which does not "
-             "implement it",
-             "struct 'P' already implements 'Showable'"});
+  expectAll(r, {":4:1: error: struct 'S' does not implement 'view fn "
+                "toString() -> Str' of trait 'Showable'",
+                ":5:1: error: struct 'P' already implements 'Showable'"});
   EXPECT_EQ(r.ErrorCount, 2) << r.Diagnostics;
 }
 

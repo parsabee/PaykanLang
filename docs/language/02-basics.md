@@ -916,7 +916,8 @@ define what equality means for it; the default (inherited from `Obj`) compares o
 two separately-constructed instances are unequal unless the class overrides `equals`. `Str`
 overrides `equals` to compare by content, so `"ab" == "ab"` is `True`. For **value types**
 (`int`, `float`, `bool`, `char`, the sized numeric types, enums) `==` compares the values
-directly. Arrays have no `==` (see [Arrays](09-arrays.md)).
+directly. Fixed-size arrays compare element by element (see [Arrays](09-arrays.md)), and
+every type that has `==` implements [`Equatable`](06-traits.md#equatable).
 
 Float comparisons follow IEEE 754: NaN is unequal to everything, itself included (with `nan`
 a NaN-valued `float` such as `0.0 * (1.0e308 * 10.0)`, `nan == nan` is `False`, `nan != nan`

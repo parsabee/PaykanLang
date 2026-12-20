@@ -2210,7 +2210,7 @@ class K {
 }
 impl K { fn __init__(v: int) { self.v = v; } }
 fn ks(n: int) -> K ! Ce { if n < 0 { raise Ce(0 - n); } return K(n); }
-fn same<T>(a: view T, b: view T) -> bool { return a == b; }
+fn same<T is Equatable>(a: view T, b: view T) -> bool { return a == b; }
 fn eqv(a: view (K ! Ce), b: view (K ! Ce)) -> bool { return a == b; }
 fn eqi(a: inout (K ! Ce), b: K ! Ce) -> bool { return a != b; }
 fn tf(x: bool) -> Str { if x { return "T"; } return "F"; }
