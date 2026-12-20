@@ -1145,8 +1145,7 @@ ast::Type *Sema::resolveType(ast::Type *ty, ast::SourceLocation loc,
   const TypeFlags flags{std::exchange(FixedArrayAllowed, false),
                         std::exchange(InferredLengthAllowed, false),
                         std::exchange(SliceAllowed, false),
-                        std::exchange(NoArrayHolder, nullptr),
-                        DeferredOptionalChecks.size()};
+                        std::exchange(NoArrayHolder, nullptr)};
   // Where this annotation's qualifier goes: a whole place's to its
   // declaration (takeQualifier), a part's to the composite holding it
   // (resolvePart).  Cleared first, so a qualifier no declaration took (an
@@ -1189,7 +1188,7 @@ ast::Type *Sema::resolveType(ast::Type *ty, ast::SourceLocation loc,
     return resolveGenericAnnotation(gt, loc, context, flags);
 
   if (auto *ot = ast::dyn_cast<ast::OptionalType>(ty))
-    return resolveOptionalAnnotation(ot, loc, context, flags);
+    return resolveOptionalAnnotation(ot, loc, context);
 
   // A struct type is canonical already (a resolved annotation, or a type
   // argument put into a template); before the tuple case, which it is too.
@@ -1197,21 +1196,19 @@ ast::Type *Sema::resolveType(ast::Type *ty, ast::SourceLocation loc,
     return ty;
 
   if (auto *fnt = ast::dyn_cast<ast::FunctionType>(ty))
-    return resolveFunctionAnnotation(fnt, loc, context, flags);
+    return resolveFunctionAnnotation(fnt, loc, context);
 
   if (auto *tt = ast::dyn_cast<ast::TupleType>(ty))
-    return resolveTupleAnnotation(tt, loc, context, flags);
+    return resolveTupleAnnotation(tt, loc, context);
 
   error(loc, context.str() + " has unknown type");
   return nullptr;
 }
 
-ast::Type *Sema::checkedType(const TypeFlags &flags, ast::Type *canonical) {
+ast::Type *Sema::checkedType(ast::Type *canonical) {
   // The canonical tuple, optional or function type made of what an
-  // annotation resolved, remembered as checked unless a check of a part
-  // waits for the structs (it is made again then).
-  if (DeferredOptionalChecks.size() == flags.DeferredChecks)
-    ResolvedTypes.insert(canonical);
+  // annotation resolved, remembered as checked.
+  ResolvedTypes.insert(canonical);
   return canonical;
 }
 
@@ -1629,8 +1626,7 @@ ast::Type *Sema::resolveGenericAnnotation(ast::GenericType *gt,
 
 ast::Type *Sema::resolveOptionalAnnotation(ast::OptionalType *ot,
                                            ast::SourceLocation loc,
-                                           const TypeContext &context,
-                                           const TypeFlags &flags) {
+                                           const TypeContext &context) {
   auto *inner = resolveType(ot->getInnerType(), loc, context);
   if (!inner)
     return nullptr;
@@ -1652,26 +1648,13 @@ ast::Type *Sema::resolveOptionalAnnotation(ast::OptionalType *ot,
                    "?', which is not supported");
     return nullptr;
   }
-  // An optional of a tuple or a struct is held in place, the presence flag
-  // and the value: a value of more than kOptionalValueLimit bytes goes in
-  // a `memory::Box`, and that is made optional.  A struct's size is known
-  // once populateStructs ran: a class's fields and signatures, resolved
-  // before, are checked then.
-  if (ast::isMemType(inner) && !ast::isFunctionValue(inner)) {
-    if (!StructsPopulated)
-      DeferredOptionalChecks.push_back(
-          {inner, loc, context.str(), CurrentOrigin, InstantiationStack});
-    else if (!checkOptionalValueSize(inner, loc, context))
-      return nullptr;
-  }
   // Resolve to the context's canonical (interned) instance, as for arrays.
-  return checkedType(flags, Ctx.getOptionalType(inner));
+  return checkedType(Ctx.getOptionalType(inner));
 }
 
 ast::Type *Sema::resolveFunctionAnnotation(ast::FunctionType *fnt,
                                            ast::SourceLocation loc,
-                                           const TypeContext &context,
-                                           const TypeFlags &flags) {
+                                           const TypeContext &context) {
   // `(int, view Str) -> bool`: the parameters as a function's (a slice
   // for a `view` or `inout` one, a fixed-size array for any), the result
   // any type but a fixed-size array; then the canonical instance.
@@ -1711,15 +1694,14 @@ ast::Type *Sema::resolveFunctionAnnotation(ast::FunctionType *fnt,
       result, PartKind::FunctionPart, resultQual);
   if (!ret)
     return nullptr;
-  return checkedType(
-      flags, Ctx.getFunctionType(std::move(params), std::move(modes), ret,
-                                 std::move(paramQuals), resultQual));
+  return checkedType(Ctx.getFunctionType(std::move(params), std::move(modes),
+                                         ret, std::move(paramQuals),
+                                         resultQual));
 }
 
 ast::Type *Sema::resolveTupleAnnotation(ast::TupleType *tt,
                                         ast::SourceLocation loc,
-                                        const TypeContext &context,
-                                        const TypeFlags &flags) {
+                                        const TypeContext &context) {
   std::vector<ast::Type *> elems;
   std::vector<ast::Qualifier> quals;
   elems.reserve(tt->getArity());
@@ -1743,8 +1725,7 @@ ast::Type *Sema::resolveTupleAnnotation(ast::TupleType *tt,
   }
   // Same canonicalisation as arrays: the interned per-element-list node,
   // its elements' qualifiers part of it (#368).
-  return checkedType(flags,
-                     Ctx.getTupleType(std::move(elems), std::move(quals)));
+  return checkedType(Ctx.getTupleType(std::move(elems), std::move(quals)));
 }
 
 bool Sema::checkNotVoidValue(ast::Type *ty, const std::string &name,
@@ -4817,12 +4798,6 @@ Sema::ExprChecker::visitArrayLiteralExpr(ast::ArrayLiteralExpr *node) {
                   typeName(elemTy) + "'");
       return nullptr;
     }
-    // As where `T?` is written (resolveType): a value held in place has a
-    // size limit.
-    if (ast::isMemType(elemTy) && !ast::isFunctionValue(elemTy) &&
-        !S.checkOptionalValueSize(elemTy, node->getLocation(),
-                                  "an array element beside None"))
-      return nullptr;
     elemTy = S.Ctx.getOptionalType(elemTy);
   }
   // Elements that hold a None no slot typed (`[(None, 1), (None, 2)]`).
@@ -6146,20 +6121,6 @@ bool Sema::visitTranslationUnit(ast::TranslationUnit *node) {
   // Then the enums' methods, whose signatures may name any of those types.
   if (!populateEnums(node))
     ok = false;
-  // The optionals of tuples and structs resolved so far, now that every
-  // struct's size is known; the rest are checked where they are resolved.
-  StructsPopulated = true;
-  for (const auto &c : DeferredOptionalChecks) {
-    std::vector<InstantiationFrame> savedStack = std::move(InstantiationStack);
-    InstantiationStack = c.Frames;
-    {
-      OriginSource inOrigin(*this, c.Origin);
-      if (!checkOptionalValueSize(c.Inner, c.Loc, c.Context))
-        ok = false;
-    }
-    InstantiationStack = std::move(savedStack);
-  }
-  DeferredOptionalChecks.clear();
   // Every type's name is known: the fields of a template that was not
   // instantiated yet are checked as an instantiation's would be, in the
   // order the templates are written.

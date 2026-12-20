@@ -95,7 +95,7 @@ copied around like a number. A struct can be generic, like a class
 - Generic: `struct Pair<A, B> { a: A; b: B; }` is a template, instantiated by its type
   arguments (`Pair<int, Str>`) or inferred from a constructor call (`Pair(1, "a")`),
   with `impl Pair<A, B>` blocks, as a generic class is ([Generics](13-generics.md)).
-- A struct of at most 64 bytes has an optional (`Point?`), held in place like the tuple
+- A struct has an optional (`Point?`), held in place like the tuple
   `(bool, Point)` and unwrapped with `match p { q: Point { … } None { … } }` ([Optionals](12-optionals.md#optional-enums-tuples-and-structs)).
 - Not yet: `match` on a struct itself, a fixed-size array field, a struct that contains
   itself.
@@ -922,9 +922,8 @@ with `<`.
   ([Memory](16-memory.md#ownership-transfers)).  A
   method takes the receiver's address as its first argument, and a `view fn` the same;
   a constructor writes its result into the caller's storage.
-- A struct with a `__deinit__` has one byte more than its fields, after the last of them
-  (it counts toward the 64 bytes an optional's value may have): whether the storage holds a
-  value still to destroy. The constructor sets it, a move
+- A struct with a `__deinit__` has one byte more than its fields, after the last of them:
+  whether the storage holds a value still to destroy. The constructor sets it, a move
   clears it where the value was, and each place that lets the storage go runs the
   `__deinit__` only where it is set. `==` and `toString` do not see it.
 - `toString` and `==` go through the struct's layout, constant data the compiler emits

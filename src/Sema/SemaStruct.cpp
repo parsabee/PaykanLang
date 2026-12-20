@@ -1136,8 +1136,8 @@ bool Sema::checkValueBodies(ast::Type *owner, const std::string &name,
 // -- The size of a value held in place
 //
 // The lowering's layout (ModuleLowering::memLayout, toPIRType and
-// pir::storeSize), so that what an optional of a tuple or a struct holds in
-// place can be bounded (kOptionalValueLimit) where the type is resolved.
+// pir::storeSize): what a fixed-size array of a tagged union holds in place
+// (fixedElementBytes).
 
 namespace {
 
@@ -1226,26 +1226,6 @@ ValueLayout valueLayout(const ast::Type *ty) {
 
 // static
 int64_t Sema::valueSize(const ast::Type *ty) { return valueLayout(ty).Size; }
-
-bool Sema::checkOptionalValueSize(ast::Type *inner, ast::SourceLocation loc,
-                                  const TypeContext &context) {
-  const int64_t size = valueSize(inner);
-  if (size <= kOptionalValueLimit)
-    return true;
-  const std::string name = ast::typeName(inner);
-  if (!ReportedOptionalLimits.insert(name).second) {
-    ++SuppressedFollowOns; // reported at its first use
-    return false;
-  }
-  error(loc, context.str() + " has type '" +
-                 ast::typeName(Ctx.getOptionalType(inner)) +
-                 "': an optional holds a value of up to " +
-                 std::to_string(kOptionalValueLimit) +
-                 " bytes in place, and '" + name + "' is " +
-                 std::to_string(size) + " bytes; use 'Box<" + name +
-                 ">?' (memory::Box) instead");
-  return false;
-}
 
 } // namespace sema
 } // namespace paykan

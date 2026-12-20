@@ -1463,21 +1463,19 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
     return t;
   }
   /// What resolveType was allowed for the annotation it resolves (the
-  /// one-shot flags FixedArrayAllowed and the like), and the deferred checks
-  /// it started with.
+  /// one-shot flags FixedArrayAllowed and the like).
   struct TypeFlags {
     bool Fixed;
     bool Inferred;
     bool Slice;
     const char *NoArray;
-    size_t DeferredChecks;
   };
   /// Where the annotation being resolved leaves its qualifier: the part's
   /// frame, or LastQualifier for a whole place's.
   ast::Qualifier &typeSlot() {
     return inTypePart() ? PartFrames.back().Qual : LastQualifier;
   }
-  ast::Type *checkedType(const TypeFlags &flags, ast::Type *canonical);
+  ast::Type *checkedType(ast::Type *canonical);
   ast::Type *resolveQualifiedAnnotation(ast::QualifiedType *qt,
                                         ast::SourceLocation loc,
                                         const TypeContext &context,
@@ -1503,15 +1501,12 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
                                       const TypeFlags &flags);
   ast::Type *resolveOptionalAnnotation(ast::OptionalType *ot,
                                        ast::SourceLocation loc,
-                                       const TypeContext &context,
-                                       const TypeFlags &flags);
+                                       const TypeContext &context);
   ast::Type *resolveFunctionAnnotation(ast::FunctionType *fnt,
                                        ast::SourceLocation loc,
-                                       const TypeContext &context,
-                                       const TypeFlags &flags);
+                                       const TypeContext &context);
   ast::Type *resolveTupleAnnotation(ast::TupleType *tt, ast::SourceLocation loc,
-                                    const TypeContext &context,
-                                    const TypeFlags &flags);
+                                    const TypeContext &context);
   /// A type argument, resolved: its qualifier (#368) on it, as the
   /// canonical QualifiedType a template's substitution holds.
   ast::Type *resolveTypeArgument(ast::Type *ty, ast::SourceLocation loc,
@@ -1552,9 +1547,7 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// checked whole, whatever the context: given again (a type argument put
   /// into a template, a signature written back), one is itself at once,
   /// without walking its elements again; an argument nested N deep has
-  /// 3^N of them, and was walked once per level (SW-04).  One whose check
-  /// waits for the structs (DeferredOptionalChecks) is not, so that it is
-  /// checked again once they are known.
+  /// 3^N of them, and was walked once per level (SW-04).
   std::unordered_set<const ast::Type *> ResolvedTypes;
   // False (after reporting it) when @p ty, the type of the value a variable
   // @p name is declared with, is `void`: the expression produces none.
@@ -3140,17 +3133,9 @@ private:
     return ClassTemplates.count(owner) || StructTemplates.count(owner) ||
            EnumTemplates.count(owner);
   }
-  /// An optional of a tuple or a struct holds the value in place: one of
-  /// more than this many bytes is rejected (checkOptionalValueSize), to be
-  /// boxed.
-  static constexpr int64_t kOptionalValueLimit = 64;
   /// The size in bytes of a value of @p ty held in place, as the lowering
   /// lays it out (ModuleLowering::memLayout); 8 for a reference.
   static int64_t valueSize(const ast::Type *ty);
-  /// Report `inner?` (the @p context at @p loc) when @p inner, a tuple or a
-  /// struct, is more than kOptionalValueLimit bytes.
-  bool checkOptionalValueSize(ast::Type *inner, ast::SourceLocation loc,
-                              const TypeContext &context);
   /// Split the canonical instantiation name @p name (`Tmpl<arg1, arg2>`)
   /// into the template's name and its arguments, resolved in this context;
   /// false when it is not one or an argument does not resolve.
@@ -4667,19 +4652,6 @@ private:
   /// PendingInstantiation::Name of it.
   std::string instanceNameOf(const ast::Decl *tmpl, const std::string &name,
                              const std::vector<ast::Type *> &args);
-  /// Whether every struct's fields are known (populateStructs): until then
-  /// a struct's size is not, and the checks of the optionals resolved so far
-  /// (a class's fields and signatures) wait in DeferredOptionalChecks.
-  bool StructsPopulated = false;
-  struct DeferredOptionalCheck {
-    ast::Type *Inner;
-    ast::SourceLocation Loc;
-    std::string Context;
-    /// Where it was resolved: the diagnostic's file and instantiation notes.
-    const ModuleTemplates *Origin;
-    std::vector<InstantiationFrame> Frames;
-  };
-  std::vector<DeferredOptionalCheck> DeferredOptionalChecks;
   /// The `None` literals the expression checker visited (#394).  Each is
   /// typed with the placeholder ast::NoneType until a slot gives it an
   /// optional type.
@@ -4691,8 +4663,6 @@ private:
     std::vector<InstantiationFrame> Frames;
   };
   std::vector<VisitedNone> NoneLiterals;
-  /// The types reported (by name): a second use of one is a follow-on.
-  StringSet ReportedOptionalLimits;
   /// The depth of the instantiation whose body is being checked
   /// (checkPendingInstantiations); 0 in hand-written code.
   size_t CurrentInstantiationDepth = 0;

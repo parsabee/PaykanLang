@@ -258,7 +258,7 @@ bool Sema::checkRequirement(const ast::FuncDecl *fn, const StringSet &params,
   // `Conv<Str>`, and `atomic Q` one for a `Conv<int>` and an error for a
   // `Conv<Node>`.  `atomic (Q, int)` is an error for every argument.
   ast::ASTCloner cloner(Ctx, {});
-  const TypeFlags none{false, false, false, nullptr, 0};
+  const TypeFlags none{false, false, false, nullptr};
   const std::string what =
       "method '" + fn->getName() + "' of trait '" + traitName + "'";
   if (ast::Type *ret = fn->getReturnType()) {
@@ -505,7 +505,7 @@ bool Sema::checkBoundTrait(ast::Type *b, const StringSet &params,
     // changes: no stand-in is put for a parameter, and nothing is
     // instantiated for one.
     if (!checkBoundArgument(arg, params, loc, what, PartKind::TypeArgument,
-                            {false, false, false, nullptr, 0}))
+                            {false, false, false, nullptr}))
       return false;
   }
   return true;
@@ -518,7 +518,7 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
   // Looked at as resolveType looks at it, part by part (Sema.cpp), for
   // what it finds whatever the parameters are.  A part that names no
   // parameter is resolved as a use resolves it.
-  const TypeFlags none{false, false, false, nullptr, 0};
+  const TypeFlags none{false, false, false, nullptr};
   // A parameter: what each use gives.
   if (ast::isa<ast::ClassType>(ann))
     return true;
@@ -571,7 +571,7 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
     // array of them.
     ast::Type *inner = at->getInnerType();
     const TypeFlags contents{ast::isa<ast::FixedArrayType>(inner), false, false,
-                             nullptr, 0};
+                             nullptr};
     if (!checkBoundArgument(inner, params, loc, context, kind, contents))
       return false;
     const ast::Type *element = inner;
@@ -602,8 +602,7 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
     }
     const TypeContext element(context, {" element"});
     return checkBoundArgument(st->getElementType(), params, loc, element,
-                              PartKind::Element,
-                              {true, false, false, nullptr, 0});
+                              PartKind::Element, {true, false, false, nullptr});
   }
   if (auto *ft = ast::dyn_cast<ast::FixedArrayType>(ann)) {
     // resolveFixedArrayAnnotation: an array of arrays is one, its innermost
@@ -682,8 +681,7 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
       const std::string n = std::to_string(i + 1);
       const TypeContext what(context, {" parameter ", n});
       const ast::ParamMode mode = fnt->getMode(i);
-      const TypeFlags part{true, false, mode != ast::ParamMode::Value, nullptr,
-                           0};
+      const TypeFlags part{true, false, mode != ast::ParamMode::Value, nullptr};
       ast::Type *p =
           Ctx.getQualifiedType(fnt->getParamQual(i), fnt->getParamType(i));
       if (namesParam(p, params)) {
@@ -714,7 +712,7 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
         return false;
     }
     const TypeContext result(context, {" result"});
-    const TypeFlags fixed{true, false, false, nullptr, 0};
+    const TypeFlags fixed{true, false, false, nullptr};
     ast::Type *r =
         Ctx.getQualifiedType(fnt->getResultQual(), fnt->getReturnType());
     if (namesParam(r, params))
@@ -727,7 +725,7 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
   if (auto *tt = ast::dyn_cast<ast::TupleType>(ann);
       tt && !ast::isa<ast::StructType>(ann)) {
     // resolveTupleAnnotation: each element, none an array or `void`.
-    const TypeFlags part{false, false, false, "a tuple element", 0};
+    const TypeFlags part{false, false, false, "a tuple element"};
     for (size_t i = 0; i < tt->getArity(); ++i) {
       const std::string n = std::to_string(i);
       const TypeContext element(context, {" element ", n});
@@ -775,13 +773,13 @@ bool Sema::checkBoundArgument(ast::Type *ann, const StringSet &params,
     ast::Type *success = rt->getSuccessType();
     if (!namesParam(success, params)) {
       ast::Qualifier q;
-      ast::Type *resolved = resolveBoundPart(
-          success, loc, context, kind, {true, false, false, nullptr, 0}, q);
+      ast::Type *resolved = resolveBoundPart(success, loc, context, kind,
+                                             {true, false, false, nullptr}, q);
       return resolved &&
              checkUnrelatedMembers(members, setText, resolved, at, named);
     }
     if (!checkBoundArgument(success, params, loc, context, kind,
-                            {true, false, false, nullptr, 0}))
+                            {true, false, false, nullptr}))
       return false;
     // Then what no result holds yet, whatever its arguments are: a
     // fixed-size array or a cell.  (Whether a parameter may be held in a

@@ -202,7 +202,7 @@ True
   itself be optional.
 - Enums, tuples and structs have optionals too (`Direction?`, `(int, Str)?`, `Point?`),
   unwrapped with an arm naming the type: `d: Direction { ... }`. Such an optional holds its
-  value in place, at most 64 bytes of it ([Optional Enums, Tuples and
+  value in place, whatever its size ([Optional Enums, Tuples and
   Structs](#optional-enums-tuples-and-structs)).
 - There is no `?.` or `??` shorthand in this release; `match` is the way to unwrap. Where
   `None` is nothing to do, the one-arm form is the whole statement: `match s as str: view
@@ -530,10 +530,7 @@ value, laid out like the tuple `(bool, T)`; `None` is all zeros. Copying one cop
 value, retaining the references it holds; one holding a move-only value moves instead, as
 the value would, and a `return` of a variable moves it too
 ([Memory](16-memory.md#ownership-transfers)).
-The value is at most 64 bytes: an optional of a
-bigger tuple or struct is rejected (`'Big?': an optional holds a value of up to 64 bytes in
-place, and 'Big' is 72 bytes; use 'Box<Big>?' (memory::Box) instead`), and the value goes in
-a `memory::Box`, whose optional is a reference. A nested tuple literal widens into an
+The value is held in place whatever its size. A nested tuple literal widens into an
 optional slot as a call's result does: `a: (int, (Str, Str)?) = (1, ("x", "y"));`.
 
 They work as an optional primitive does: a present value widens implicitly

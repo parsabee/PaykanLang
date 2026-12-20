@@ -582,8 +582,6 @@ TEST(ErrorResult, WellFormedness) {
 native fn n() -> int ! A = "pk_test_n";
 fn f() -> int[3] ! A { return [1, 2, 3]; }
 fn sl(x: (int ! A)[]) { }
-struct Big { a: int; b: int; c: int; d: int; e: int; f: int; g: int; h: int; }
-struct Opt { b: (Big ! A)?; }
 fn main() -> int { return 0; }
 )pkn"),
                {"a borrowed result cannot fail: return the value ('-> Str ! "
@@ -594,10 +592,16 @@ fn main() -> int { return 0; }
                 "A')",
                 "parameter 'x' has type '(int ! A)[]': a slice can only be a "
                 "'view' or 'inout' parameter, and an array has a length ('(int "
-                "! A)[3]')",
-                "field 'b' in struct 'Opt' has type '(Big ! A)?': an optional "
-                "holds a value of up to 64 bytes in place, and 'Big ! A' is 80 "
-                "bytes; use 'Box<Big ! A>?' (memory::Box) instead"});
+                "! A)[3]')"});
+}
+
+// An optional of a result holds it in place, whatever its size (#468).
+TEST(ErrorResult, AnOptionalOfAResultOfAnySize) {
+  expectOk(check(
+      R"pkn(struct Big { a: int; b: int; c: int; d: int; e: int; f: int; g: int; h: int; }
+struct Opt { b: (Big ! A)?; }
+fn main() -> int { return 0; }
+)pkn"));
 }
 
 // A result holds an `atomic` cell as its value: the cell is move-only, so the
