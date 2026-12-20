@@ -1052,7 +1052,7 @@ int main(int argc, char *argv[]) {
   // could not be written has none, so its code stays in the program, as
   // under --no-module-cache, and so does the code of one that has to do
   // with tasks, which the C runs where they are called.
-  for (const std::string &name : resolver.cacheable()) {
+  for (const std::string &name : resolver.builtModules()) {
     // An import: the main module, first, is never cached (a program's
     // knows what no module that may be imported may know).
     auto mod = std::find_if(

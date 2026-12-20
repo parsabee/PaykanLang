@@ -66,7 +66,7 @@ struct ModuleResolver::Entry {
   /// Loaded: what ReadFrontend made of the file, until
   /// takeFrontendData() takes it.
   std::shared_ptr<void> Frontend;
-  bool KeepUncached = false; ///< Built: not cacheable()
+  bool KeepUncached = false; ///< Built: not one of builtModules()
   /// Built: the cache entry writeCacheEntry() wrote ("" before, or when it
   /// could not be written).
   std::filesystem::path Written;
@@ -860,14 +860,18 @@ void ModuleResolver::keepUncached(const std::string &canonical) {
     it->second->KeepUncached = true;
 }
 
-std::vector<std::string> ModuleResolver::cacheable() const {
+std::vector<std::string> ModuleResolver::builtModules() const {
   std::vector<std::string> names;
-  if (!Opts.WriteCache)
-    return names;
   for (const auto &[name, entry] : Entries)
     if (entry->State == Entry::State::Built && !entry->KeepUncached)
       names.push_back(name);
   return names;
+}
+
+bool ModuleResolver::isBuiltModule(const std::string &canonical) const {
+  auto it = Entries.find(canonical);
+  return it != Entries.end() && it->second->State == Entry::State::Built &&
+         !it->second->KeepUncached;
 }
 
 const pkm::Interface *

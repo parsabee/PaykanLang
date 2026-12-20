@@ -220,14 +220,19 @@ public:
     return FilesRead;
   }
 
-  /// The modules built from source whose cache entries are to be written
-  /// once the program verified (none when the cache is not written), and
-  /// the interface of each.
-  std::vector<std::string> cacheable() const;
+  /// The modules built from source whose code is what a module file of
+  /// theirs holds, whether or not the cache is written (each but those
+  /// keepUncached() left out): the lowering trims each as its file will
+  /// hold it, and the driver writes their cache entries once the program
+  /// verified.  With builtInterface(), the interface of each.
+  std::vector<std::string> builtModules() const;
+  /// Whether @p canonical is one of builtModules().
+  bool isBuiltModule(const std::string &canonical) const;
   const pkm::Interface *builtInterface(const std::string &canonical) const;
 
-  /// Write the cache entry of @p canonical, one of cacheable(): @p code is
-  /// its CODE, @p object its compiled code (null when CODE is all of it).
+  /// Write the cache entry of @p canonical, one of builtModules(), when the
+  /// cache is written: @p code is its CODE, @p object its compiled code
+  /// (null when CODE is all of it).
   /// It is written through a temporary file and a rename
   /// (pkm::writeFileAtomically): a symbolic link or a FIFO at the entry's
   /// path is replaced, never written through.  A failure to write is

@@ -669,6 +669,12 @@ uses another module's holds its own copies of the instantiations it uses
   module file. It is built from source on every run, `--verbose` says why (`module m:
   cannot write .paykan_cache/m.pkm: its module file would not be read back: ...`), and
   `--emit-pkm` fails with that reason.
+- **One program.** A program compiles to the same code wherever its modules come from:
+  built from source in this run, read from the cache or from prebuilt files, or under
+  `--no-module-cache`. A module built from source holds only what its module file would
+  (a copy's method it does not call is left to the importers that do), and the modules are
+  in one order, each after its imports, which come by name. A module file is thus the same,
+  byte for byte, whichever of these runs made it.
 - **The backend's cache.** The mlir backend keeps the LLVM IR of each imported module's PIR
   (its copies of instantiations) in the cache too, as bitcode (`a/b/c.bc`; the main file's is
   never cached), validated by its own key (the part of that PIR the program uses, the

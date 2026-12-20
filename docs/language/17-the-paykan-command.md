@@ -242,7 +242,9 @@ The cache is safe to share and to delete:
 empty cache, and the entries it writes replace the old ones (a `--check-only` run writes
 none, and the bitcode is written only by a run that translates the program to LLVM IR:
 `run`, `build`, `--emit-llvm`). `--no-module-cache` neither reads nor writes any entry, so
-it leaves `.paykan_cache/` as it was, or makes none.
+it leaves `.paykan_cache/` as it was, or makes none. Neither option changes the program a
+run compiles: `--emit-llvm` prints the same IR with the cache, with an empty one, with
+`--rebuild-modules` and with `--no-module-cache`.
 
 [Modules](15-modules.md#module-files) describes the module
 files, the cache and prebuilt modules in detail.

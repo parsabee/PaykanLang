@@ -34,6 +34,7 @@
 #include <functional>
 #include <initializer_list>
 #include <iterator>
+#include <map>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -926,6 +927,274 @@ TEST(Pkm, NoModuleCacheNeverReadsOrWrites) {
   EXPECT_TRUE(contains(r.out, "module base: cache not read")) << r.out;
   EXPECT_FALSE(contains(r.out, "bitcode cache")) << r.out;
   EXPECT_EQ(p.cacheFiles(), files);
+}
+
+// -- One program wherever its modules come from
+
+namespace {
+
+/// The source files of a program in a directory of their own, removed with
+/// it, and the paykan command run there.
+struct Sources {
+  fs::path Dir;
+  Sources(const std::string &name,
+          std::initializer_list<std::pair<const char *, const char *>> files) {
+    Dir = fs::temp_directory_path() /
+          ("pkm_" + name + "_" + std::to_string(getpid()));
+    fs::remove_all(Dir);
+    for (const auto &[file, text] : files)
+      writeFile(Dir / file, text);
+  }
+  Sources(const Sources &) = delete;
+  Sources &operator=(const Sources &) = delete;
+  ~Sources() { fs::remove_all(Dir); }
+  fs::path cache() const { return Dir / ".paykan_cache"; }
+  /// `paykan @p args` run in @p in (the directory when empty).
+  CmdResult paykan(const std::string &args, const fs::path &in = {}) const {
+    return run("cd " + (in.empty() ? Dir : in).string() + " && " + paykanCmd() +
+               " " + args);
+  }
+  /// The LLVM IR `paykan @p flags --emit-llvm main.pkn` prints in @p in, or
+  /// what the run says when it fails.
+  std::string ir(const std::string &flags, const fs::path &in = {}) const {
+    const fs::path where = in.empty() ? Dir : in;
+    fs::remove(where / "main.ll");
+    auto r = paykan(flags + " --emit-llvm -o main.ll main.pkn", where);
+    return r.exitCode == 0
+               ? slurp(where / "main.ll")
+               : "exit " + std::to_string(r.exitCode) + ": " + r.out;
+  }
+};
+
+/// Whether @p got is @p want, two runs' LLVM IR; the first line they
+/// differ at when not (gtest's diff of two such texts takes gigabytes).
+testing::AssertionResult sameIR(const std::string &got,
+                                const std::string &want) {
+  if (got == want)
+    return testing::AssertionSuccess();
+  std::istringstream a(got);
+  std::istringstream b(want);
+  std::string la;
+  std::string lb;
+  for (size_t line = 1;; ++line) {
+    const bool ina = static_cast<bool>(std::getline(a, la));
+    const bool inb = static_cast<bool>(std::getline(b, lb));
+    if (!ina || !inb || la != lb)
+      return testing::AssertionFailure()
+             << "the IR differs at line " << line << ":\n  "
+             << (ina ? la : "(end)") << "\nwhere the first run's has\n  "
+             << (inb ? lb : "(end)");
+  }
+}
+
+} // namespace
+
+// An importer's module file holds the method of a copy it calls when the
+// module it imports the copy from does not call it, however the files are
+// made (#440).  That module's file drops the method, and a module built from
+// source in this run did not: an importer lowered against it named the
+// method as that module's, and its entry was rejected on the next run, its
+// bitcode translated again, and module files made from the sources could
+// not be used at all.  The next run uses every entry, every run prints the
+// same IR, and every way of making the module files gives the same bytes.
+TEST(Pkm, AnImportersFileHoldsTheCopysMethodsItsImportDrops) {
+  REQUIRE_BACKEND();
+  Sources s(
+      "copymethods",
+      {{"gen.pkn", "class Box<T is Copyable> { v: T; }\n"
+                   "impl Box<T> {\n"
+                   "  fn bump(by: T) -> T {\n"
+                   "    let old = self.v; self.v = by; return old;\n"
+                   "  }\n}\n"},
+       {"makes.pkn", "import gen;\n"
+                     "fn one(x: int) -> int {\n"
+                     "  let b = gen::Box<int>(x); return b.v;\n}\n"},
+       {"bumps.pkn", "import gen;\nimport makes;\n"
+                     "fn three(x: int) -> int {\n"
+                     "  let b = gen::Box<int>(x);\n"
+                     "  return b.bump(1) + makes::one(x);\n}\n"},
+       {"main.pkn", "import ::io;\nimport bumps;\n"
+                    "fn main() -> int {\n"
+                    "  io::println(Str(bumps::three(6))); return 0;\n}\n"}});
+  const std::string cold = s.ir("");
+  ASSERT_TRUE(contains(cold, "define")) << cold;
+  auto usesEveryEntry = [&](const std::string &when) {
+    auto r = s.paykan("--verbose main.pkn");
+    ASSERT_EQ(r.exitCode, 0) << when << "\n" << r.out;
+    EXPECT_TRUE(contains(r.out, "\n12\n")) << when << "\n" << r.out;
+    for (const std::string m : {"gen", "makes", "bumps"}) {
+      std::string usable = "module " + m;
+      usable += ": cache .paykan_cache/";
+      usable += m;
+      usable += ".pkm usable";
+      EXPECT_TRUE(contains(r.out, usable)) << when << "\n" << r.out;
+    }
+    EXPECT_FALSE(contains(r.out, "building from source")) << when << r.out;
+    EXPECT_FALSE(contains(r.out, "bitcode cache")) << when << r.out;
+  };
+  usesEveryEntry("after a cold run");
+  EXPECT_TRUE(sameIR(s.ir(""), cold)) << "warm";
+  EXPECT_TRUE(sameIR(s.ir("--rebuild-modules"), cold)) << "--rebuild-modules";
+  usesEveryEntry("after --rebuild-modules");
+  fs::remove_all(s.cache());
+  EXPECT_TRUE(sameIR(s.ir("--no-module-cache"), cold)) << "--no-module-cache";
+  EXPECT_FALSE(fs::exists(s.cache()));
+
+  // Module files made fresh, importers first or last, after runs that
+  // filled the cache, under --no-module-cache, or copied from the cache.
+  const std::string paykan = paykanCmd();
+  auto emit = [&](const std::string &order, const std::string &flags) {
+    return "for m in " + order + "; do " + paykan + " " + flags +
+           " --emit-pkm -o $m.pkm $m.pkn || exit 1; done";
+  };
+  const std::string runs = paykan + " main.pkn >/dev/null && ";
+  const std::vector<std::pair<std::string, std::string>> ways = {
+      {"fresh", emit("gen makes bumps", "")},
+      {"importers first", emit("bumps makes gen", "")},
+      {"after a run", runs + emit("gen makes bumps", "")},
+      {"after two runs", runs + runs + emit("bumps makes gen", "")},
+      {"--no-module-cache", emit("gen makes bumps", "--no-module-cache")},
+      {"--no-module-cache, importers first",
+       emit("bumps makes gen", "--no-module-cache")},
+      {"the cache's entries", runs + "cp .paykan_cache/*.pkm ."},
+      {"rebuilt entries",
+       paykan + " --rebuild-modules main.pkn >/dev/null && " + paykan +
+           " --rebuild-modules main.pkn && " + "cp .paykan_cache/*.pkm ."},
+  };
+  std::map<std::string, std::string> firstMade;
+  for (size_t i = 0; i < ways.size(); ++i) {
+    const auto &[way, make] = ways[i];
+    const fs::path dir = s.Dir / ("way" + std::to_string(i));
+    fs::create_directories(dir);
+    for (const char *file : {"gen.pkn", "makes.pkn", "bumps.pkn", "main.pkn"})
+      fs::copy_file(s.Dir / file, dir / file);
+    auto made = run("cd " + dir.string() + " && " + make);
+    ASSERT_EQ(made.exitCode, 0) << way << "\n" << made.out;
+    fs::remove_all(dir / ".paykan_cache");
+    for (const std::string m : {"gen", "makes", "bumps"}) {
+      fs::remove(dir / (m + ".pkn"));
+      const std::string bytes = slurp(dir / (m + ".pkm"));
+      if (i == 0)
+        firstMade[m] = bytes;
+      else
+        EXPECT_TRUE(bytes == firstMade[m])
+            << way << ": " << m << ".pkm is not the one made fresh";
+      auto check = s.paykan("pkm check " + m + ".pkm", dir);
+      EXPECT_EQ(check.exitCode, 0) << way << "\n" << check.out;
+      EXPECT_EQ(check.out, m + ".pkm: usable\n") << way;
+    }
+    auto r = s.paykan("main.pkn", dir);
+    EXPECT_EQ(r.exitCode, 0) << way << "\n" << r.out;
+    EXPECT_EQ(r.out, "12\n") << way;
+    EXPECT_TRUE(sameIR(s.ir("", dir), cold)) << way;
+  }
+}
+
+// The program's modules are in one order wherever each comes from (#440):
+// one lowered from source had its imports in the order its source writes
+// them, one read from its file in the order its file names them, by name,
+// so a warm run printed `alpha` and `zeta` the other way round.  Each
+// module now comes after its imports, which come by name.
+TEST(Pkm, TheModulesAreInOneOrderWhereverTheyComeFrom) {
+  REQUIRE_BACKEND();
+  Sources s("order",
+            {{"main.pkn", "import zeta;\nimport mid;\n"
+                          "fn main() -> int {\n"
+                          "  return mid::m() + zeta::z() - 4;\n}\n"},
+             {"mid.pkn", "import zeta;\nimport alpha;\n"
+                         "fn m() -> int { return zeta::z() + alpha::a(); }\n"},
+             {"zeta.pkn", "fn z() -> int { return 1; }\n"},
+             {"alpha.pkn", "fn a() -> int { return 2; }\n"}});
+  // The modules of the program, in its order (`--emit-pir`).
+  auto order = [&](const std::string &flags) {
+    auto r = s.paykan(flags + " --emit-pir main.pkn");
+    std::string modules = "exit " + std::to_string(r.exitCode) + ":";
+    std::istringstream lines(r.out);
+    for (std::string line; std::getline(lines, line);)
+      if (line.starts_with("module "))
+        modules += " " + line.substr(7);
+    return modules;
+  };
+  const std::string inOrder = R"(exit 0: "main" "alpha" "zeta" "mid")";
+  EXPECT_EQ(order(""), inOrder) << "cold";
+  EXPECT_EQ(order(""), inOrder) << "warm";
+  fs::remove_all(s.cache());
+  const std::string cold = s.ir("");
+  ASSERT_TRUE(contains(cold, "@pk_alpha_Sa()")) << cold;
+  EXPECT_TRUE(sameIR(s.ir(""), cold)) << "warm";
+  // Some modules built from source and the others read from the cache.
+  for (const std::string m : {"zeta", "alpha", "mid"}) {
+    ASSERT_TRUE(fs::remove(s.cache() / (m + ".pkm"))) << m;
+    EXPECT_TRUE(sameIR(s.ir(""), cold)) << "without the entry of " << m;
+    ASSERT_TRUE(fs::remove(s.cache() / (m + ".pkm"))) << m;
+    EXPECT_EQ(order(""), inOrder) << "without the entry of " << m;
+  }
+  fs::remove(s.cache() / "zeta.pkm");
+  fs::remove(s.cache() / "alpha.pkm");
+  EXPECT_TRUE(sameIR(s.ir(""), cold)) << "with the entry of mid alone";
+  EXPECT_TRUE(sameIR(s.ir("--rebuild-modules"), cold)) << "--rebuild-modules";
+  EXPECT_EQ(order("--rebuild-modules"), inOrder) << "--rebuild-modules";
+  fs::remove_all(s.cache());
+  EXPECT_TRUE(sameIR(s.ir("--no-module-cache"), cold)) << "--no-module-cache";
+  EXPECT_EQ(order("--no-module-cache"), inOrder) << "--no-module-cache";
+  EXPECT_EQ(s.paykan("main.pkn").exitCode, 0);
+}
+
+// --no-module-cache compiles the program a run with the cache does (#440):
+// a module built from source is what its file would hold whether or not
+// the file is written, so the constructor of `Shape`, which nothing calls,
+// is not in the program, and the module's code is compiled as when its
+// entry is written.
+TEST(Pkm, NoModuleCacheCompilesWhatACachedRunDoes) {
+  REQUIRE_BACKEND();
+  Sources s("nocacheir",
+            {{"shape.pkn", "class Shape {\n"
+                           "  view fn area() -> int { return 0; }\n}\n"},
+             {"main.pkn", "import shape;\n"
+                          "class Circle extn shape::Shape {\n"
+                          "  view fn area() -> int { return 1; }\n}\n"
+                          "fn main() -> int {\n"
+                          "  let c: shape::Shape = Circle();\n"
+                          "  return c.area() - 1;\n}\n"}});
+  const std::string cold = s.ir("");
+  ASSERT_TRUE(contains(cold, "define")) << cold;
+  EXPECT_FALSE(contains(cold, "define ptr @pk_shape_SShape(")) << cold;
+  fs::remove_all(s.cache());
+  EXPECT_TRUE(sameIR(s.ir("--no-module-cache"), cold));
+  auto pir = s.paykan("--no-module-cache --emit-pir main.pkn");
+  ASSERT_EQ(pir.exitCode, 0) << pir.out;
+  auto cached = s.paykan("--emit-pir main.pkn");
+  ASSERT_EQ(cached.exitCode, 0) << cached.out;
+  EXPECT_TRUE(sameIR(pir.out, cached.out));
+  EXPECT_EQ(s.paykan("--no-module-cache main.pkn").exitCode, 0);
+}
+
+// Every program of samples/imports compiles to the same IR in a cold run,
+// a warm one, a --rebuild-modules run and a --no-module-cache one (#440).
+TEST(Pkm, EveryImportSampleIsOneProgramWhereverItsModulesComeFrom) {
+  REQUIRE_BACKEND();
+  Sources s("samples", {});
+  fs::create_directories(s.Dir);
+  size_t seen = 0;
+  for (const auto &entry :
+       fs::directory_iterator(fs::path(PAYKAN_SAMPLES_DIR) / "imports")) {
+    const std::string name = entry.path().filename().string();
+    if (!fs::exists(entry.path() / "main.pkn") || name.starts_with("err_"))
+      continue;
+    ++seen;
+    const fs::path dir = s.Dir / name;
+    fs::copy(entry.path(), dir, fs::copy_options::recursive);
+    fs::remove_all(dir / ".paykan_cache");
+    const std::string cold = s.ir("", dir);
+    ASSERT_TRUE(contains(cold, "define")) << name << "\n" << cold;
+    EXPECT_TRUE(sameIR(s.ir("", dir), cold)) << name << ": warm";
+    EXPECT_TRUE(sameIR(s.ir("--rebuild-modules", dir), cold))
+        << name << ": --rebuild-modules";
+    fs::remove_all(dir / ".paykan_cache");
+    EXPECT_TRUE(sameIR(s.ir("--no-module-cache", dir), cold))
+        << name << ": --no-module-cache";
+  }
+  EXPECT_GE(seen, 30u);
 }
 
 // A slice's elements copied to the heap are warned about when the code is
@@ -3406,16 +3675,21 @@ TEST(Pkm, AGenericMethodsStoresAreItsModulesToCount) {
   auto r = paykan("--no-module-cache main.pkn");
   EXPECT_EQ(r.exitCode, 0) << r.out;
   EXPECT_EQ(r.out, "the first string, long enough for the heap 1\n");
-  // The module's `show`: the field it lends is held across the call.
-  auto pir = paykan("--no-module-cache --emit-pir main.pkn");
-  ASSERT_EQ(pir.exitCode, 0) << pir.out;
-  const size_t show = pir.out.find("\nfn @\"$c::C.show\"(");
-  ASSERT_NE(show, std::string::npos) << pir.out;
-  const std::string body =
-      pir.out.substr(show, pir.out.find("\n}", show) - show);
-  const size_t load = body.find("field.load %self.");
-  ASSERT_NE(load, std::string::npos) << body;
-  EXPECT_NE(body.find("retain nonnull %__s.", load), std::string::npos) << body;
+  // The module's `show`, whose code a program has as the module's file does
+  // (compiled), but in the C of a run without the cache: the field it lends
+  // is held across the call.
+  auto c = paykan("--no-module-cache --emit-c main.pkn");
+  ASSERT_EQ(c.exitCode, 0) << c.out;
+  const size_t show =
+      c.out.find("\nPaykanShared* pk_c_S_24c_3A_3AC_2Eshow(PaykanObject* v1, "
+                 "void* v2) {\n");
+  ASSERT_NE(show, std::string::npos) << c.out;
+  const std::string body = c.out.substr(show, c.out.find("\n}", show) - show);
+  const size_t call = body.find("pk_c_Sshown(");
+  ASSERT_NE(call, std::string::npos) << body;
+  EXPECT_NE(body.rfind("Paykan_retain_nonnull_inline(", call),
+            std::string::npos)
+      << body;
   fs::remove_all(dir);
 }
 
