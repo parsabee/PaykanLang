@@ -3263,8 +3263,23 @@ private:
   /// superclasses'), by canonical type.
   std::unordered_map<const ast::Type *, std::vector<TraitRef>> TraitImpls;
   /// The type `Self` names while a method's signature is resolved (in its
-  /// body, the class or struct being checked).
+  /// body, the class or struct being checked), and while a free function or
+  /// a `static fn` is declared or checked (its type, none for a free
+  /// function).
   ast::Type *SelfType = nullptr;
+  /// Set while a free function or a `static fn` is declared or checked:
+  /// `Self` is SelfType alone there, not the class of a method body the
+  /// declaration was reached from.
+  bool SelfFixed = false;
+  /// The type `Self` names here, or nullptr.
+  ast::Type *selfTypeHere() const;
+  /// The class, struct or enum whose `static fn` @p fn is (`P::make`,
+  /// `Box<int>::of`), or nullptr for a free function.
+  ast::Type *staticFnOwner(const ast::FuncDecl *fn) const;
+  /// @p name with a leading `Self` spelled as the type it names (`Self` is
+  /// `P`, `Self::make` is `P::make`), interned; nullptr when it has none, or
+  /// when `Self` names nothing here.
+  const std::string *spellSelf(const std::string &name);
 
   /// Register the builtin trait `Showable`, which `Obj` implements.
   // -- Error results (docs/language/20-errors.md, SemaErrors.cpp)

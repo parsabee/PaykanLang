@@ -178,3 +178,77 @@ fn main() -> int {
   guard.expectNoLeaks("generic impl across modules");
   std::filesystem::remove_all(dir);
 }
+
+// `Self` in a `static fn` and as a constructor or qualifier: a class's, a
+// subclass's, a struct's, an enum's and a generic instance's, and another
+// module's (#486).
+TEST(Impl, SelfInAStaticFnRuns) {
+  LeakGuard guard;
+  auto dir = tempDir() / "pkn_impl_static_self";
+  std::filesystem::remove_all(dir);
+  std::filesystem::create_directories(dir / "m");
+  std::ofstream(dir / "m" / "lib.pkn") << R"(
+class P { x: int; }
+impl P {
+  static fn origin() -> Self { return Self(0); }
+  static fn at(x: int) -> Self { return Self::bump(Self(x - 1)); }
+  static fn bump(p: view Self) -> Self { return Self(p.x + 1); }
+}
+enum Opt<T> { Some(v: T), Nothing }
+impl Opt<T> {
+  static fn wrap(v: T) -> Self { return Self::Some(move v); }
+  static fn empty() -> Self { return Self::Nothing; }
+}
+)";
+  std::ofstream(dir / "main.pkn") << R"(import ::io;
+import m::lib;
+class Q { y: Str; }
+impl Q {
+  view fn twin() -> Self { return Self(self.y + "!"); }
+  static fn named(y: Str) -> Self { return Self(move y); }
+  static fn seven() -> Self { let f = Self::named; return f("7"); }
+}
+class R extn Q;
+impl R { static fn r() -> Self { return Self("r"); } }
+struct S { v: int; }
+impl S { static fn two() -> Self { return Self(2); } }
+enum Light { Off, Dim(level: int) }
+impl Light {
+  static fn at(level: int) -> Self {
+    if level > 0 {
+      return Self::Dim(level);
+    }
+    return Self::Off;
+  }
+}
+class Box<T> { v: T; }
+impl Box<T> { static fn of(v: T) -> Self { return Self(move v); } }
+fn main() -> int {
+  io::println(lib::P::origin().x);
+  io::println(lib::P::at(5).x);
+  match lib::Opt<Str>::wrap("w") {
+    k: Some { io::println(k.v); }
+    _ { }
+  }
+  match lib::Opt<int>::empty() {
+    Nothing { io::println("nothing"); }
+    _ { }
+  }
+  io::println(Q::named("q").twin().y);
+  io::println(Q::seven().y);
+  io::println(R::r().y);
+  io::println(S::two().v);
+  match Light::at(3) {
+    d: Dim { io::println(d.level); }
+    _ { }
+  }
+  io::println(Box<Str>::of("b").v);
+  return 0;
+}
+)";
+  auto r = compileAndRunFile((dir / "main.pkn").string());
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "0\n5\nw\nnothing\nq!\n7\nr\n2\n3\nb\n");
+  guard.expectNoLeaks("Self in a static fn");
+  std::filesystem::remove_all(dir);
+}

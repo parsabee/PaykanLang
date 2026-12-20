@@ -222,3 +222,59 @@ fn main() -> int { return 0; }
                 "write 'impl A { fn __init__(...) { ... } }'",
                 "write 'impl Box<K, V> {"});
 }
+
+// `Self` names the enclosing type in a `static fn` as in a method: a
+// class's, a struct's, an enum's and a generic instance's; `Self(...)`
+// constructs it and `Self::name` is its `static fn` or variant.  It is the
+// type the code is written in: a subclass's `static fn` gives the subclass,
+// and a `static fn` declared while another class's method is checked still
+// gives its own.
+TEST(Impl, SelfNamesTheTypeOfAStaticFn) {
+  auto r = semaCheck(R"(class P { x: int; }
+impl P {
+  static fn origin() -> Self { return Self(0); }
+  static fn at(x: int) -> Self { return Self::moved(Self::origin(), x); }
+  static fn moved(p: view Self, by: int) -> Self { return Self(p.x + by); }
+  static fn mk<U>(u: U) -> Self { return Self(1); }
+  view fn twin() -> Self { return Self(self.x); }
+  view fn b() -> P { return Self::at(self.x); }
+}
+class Q extn P;
+impl Q { static fn q() -> Self { return Self(2); } }
+struct S { v: int; }
+impl S { static fn mk() -> Self { let f = Self::two; return f(); }
+         static fn two() -> Self { return Self(2); } }
+enum E { A, B(n: int) }
+impl E {
+  static fn b(n: int) -> Self { return Self::B(n); }
+  static fn a() -> Self { return Self::A; }
+}
+class Box<T> { v: T; }
+impl Box<T> { static fn of(v: T) -> Self { return Self(move v); } }
+class R { y: int; }
+impl R { view fn boxed() -> int { return Box<int>::of(self.y).v; } }
+fn main() -> int {
+  let p: P = P::at(3);
+  let m: P = P::mk<Str>("u");
+  let q: Q = Q::q();
+  let s: S = S::mk();
+  let e: E = E::b(1);
+  let a: E = E::a();
+  let b: Box<int> = Box<int>::of(4);
+  return R(5).boxed();
+}
+)");
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+  EXPECT_EQ(r.ErrorCount, 0u) << r.Diagnostics;
+}
+
+// A free function has no type of its own: `Self` is unknown there.
+TEST(Impl, SelfIsUnknownInAFreeFunction) {
+  auto r = semaCheck(R"(fn f() -> Self { return Self(1); }
+fn g() -> int { return Self::h(); }
+fn main() -> int { return 0; }
+)");
+  EXPECT_FALSE(r.Ok);
+  expectAll(r, {"function 'f' return type has unknown class type 'Self'",
+                "call to undeclared function 'Self::h'"});
+}

@@ -213,8 +213,57 @@ extn Base`). Members that only a block's arguments make one (`-> int ! V<int> | 
 or that they make not Raisable (`-> int ! A | V<Q>` of a `class V<T is Copyable>` for `impl
 Two<Node> for C`).
 
-`Self` also names the enclosing class in a class's own methods, those of its body and of
-its `impl` blocks; not in a `static fn`, where it is an unknown type.
+`Self` also names the enclosing type in its own methods, those of its body and of its `impl`
+blocks, and in its `static fn`s: a class, a struct or an enum, and an instance of a generic
+one (`Box<int>` in `impl Box<T>`). It is fixed by where the code is written, not by the
+object a method runs on: in a subclass's `static fn` it is the subclass. `Self(...)`
+constructs that type and `Self::name` names its `static fn` or variant, as the type's own
+name would:
+
+```pkn
+import ::io;
+
+class Point {
+  x: int;
+  y: int;
+}
+
+impl Point {
+  static fn origin() -> Self { return Self(0, 0); }
+  static fn on(x: int) -> Self { return Self::moved(Self::origin(), x); }
+  static fn moved(p: view Self, by: int) -> Self { return Self(p.x + by, p.y); }
+  view fn twin() -> Self { return Self(self.x, self.y); }
+}
+
+enum Light { Off, Dim(level: int) }
+
+impl Light {
+  static fn at(level: int) -> Self {
+    if level > 0 {
+      return Self::Dim(level);
+    }
+    return Self::Off;
+  }
+}
+
+fn main() -> int {
+  io::println(Point::on(3).twin().x);
+  match Light::at(2) {
+    d: Dim { io::println(d.level); }
+    _ { }
+  }
+  return 0;
+}
+```
+
+Output:
+
+```
+3
+2
+```
+
+A free function has no type of its own, and `Self` is an unknown type there.
 
 A generic class implements a trait with `impl Named for Box<T> { … }`: each
 instantiation (`Box<int>`) implements it, checked when it is instantiated (see

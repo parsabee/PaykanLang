@@ -2694,6 +2694,10 @@ public:
         VariantName(&internedVariant), TypeArgs(std::move(typeArgs)) {}
 
   const std::string &getEnumName() const { return *EnumName; }
+  /// Sema spells `Self::A` by the type `Self` names.
+  void setEnumName(const std::string &internedEnum) {
+    EnumName = &internedEnum;
+  }
   const std::string &getVariantName() const { return *VariantName; }
   /// A generic enum's type arguments, `Option<int>::Nothing`; empty when
   /// none are written.
