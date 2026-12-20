@@ -42,7 +42,8 @@ std::string executablePath();
 /// taken for one that never started.  @p path is run as execvp runs it, a
 /// file without a `#!` line by /bin/sh.  The child's environment is made
 /// here (a variable @p extraEnv names replaces the environment's) and handed
-/// to posix_spawn.
+/// to posix_spawn.  While the child runs SIGCHLD is at its default, in this
+/// process and in the child, whatever disposition this process inherited.
 int spawn(const std::string &path, const std::vector<std::string> &args,
           const std::string &argv0,
           const std::vector<std::pair<std::string, std::string>> &extraEnv,

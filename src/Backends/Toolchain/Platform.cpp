@@ -8,12 +8,14 @@
 
 // -- Platform headers
 // POSIX (every supported platform): process spawning (posix_spawn,
-// waitpid), mkdtemp, getpid and access, and the dynamic loader (dlopen /
+// waitpid, and sigaction for SIGCHLD), mkdtemp, getpid and access, and the
+// dynamic loader (dlopen /
 // dlsym; in libc on current glibc and on macOS, libdl on older glibc:
 // CMAKE_DL_LIBS).
 #if !defined(_WIN32)
 #include <dlfcn.h>
 #endif
+#include <signal.h>
 #include <spawn.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -42,6 +44,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <mutex>
 #include <string_view>
 #include <system_error>
 #include <utility>
@@ -222,6 +225,47 @@ int spawnCommand(pid_t &pid, const std::string &path, std::vector<char *> &argv,
   return result;
 }
 
+/// SIGCHLD at its default for as long as one is alive: with SIGCHLD ignored
+/// (SIG_IGN, or SA_NOCLDWAIT), which a process inherits across exec, the
+/// system reaps this process's children for it and no wait for one succeeds
+/// (ECHILD).  The child starts with the default too, so a compiler can wait
+/// for the linker it starts.  The first of the spawns running at once sets
+/// it, the last puts back the disposition there was; one with a handler is
+/// left alone.
+class DefaultSigchld {
+public:
+  DefaultSigchld() {
+    std::lock_guard<std::mutex> lock(mutex());
+    if (Running++ != 0)
+      return;
+    Changed = false;
+    if (sigaction(SIGCHLD, nullptr, &Saved) != 0)
+      return;
+    if (Saved.sa_handler != SIG_IGN && (Saved.sa_flags & SA_NOCLDWAIT) == 0)
+      return;
+    struct sigaction dfl{};
+    dfl.sa_handler = SIG_DFL;
+    sigemptyset(&dfl.sa_mask);
+    Changed = sigaction(SIGCHLD, &dfl, nullptr) == 0;
+  }
+  ~DefaultSigchld() {
+    std::lock_guard<std::mutex> lock(mutex());
+    if (--Running == 0 && Changed)
+      sigaction(SIGCHLD, &Saved, nullptr);
+  }
+  DefaultSigchld(const DefaultSigchld &) = delete;
+  DefaultSigchld &operator=(const DefaultSigchld &) = delete;
+
+private:
+  static std::mutex &mutex() {
+    static std::mutex m;
+    return m;
+  }
+  static inline unsigned Running = 0;
+  static inline bool Changed = false;
+  static inline struct sigaction Saved{};
+};
+
 } // namespace
 
 std::string executablePath() {
@@ -261,6 +305,7 @@ int spawn(const std::string &path, const std::vector<std::string> &args,
   // failed through the result, as the errno of the exec.  The $PATH search
   // is spawnCommand's, not posix_spawnp's, which reads this process's $PATH
   // rather than the child's.
+  DefaultSigchld sigchld;
   pid_t pid = 0;
   int error = spawnCommand(pid, path, cargv, envp);
   if (error != 0) {
@@ -270,8 +315,6 @@ int spawn(const std::string &path, const std::vector<std::string> &args,
   int status = 0;
   while (waitpid(pid, &status, 0) < 0)
     if (int waitErrno = errno; waitErrno != EINTR) {
-      // With SIGCHLD ignored, a parent's children are reaped for it and no
-      // wait for one succeeds (ECHILD).
       errs << "waitpid failed: " << std::strerror(waitErrno) << "\n";
       return -1;
     }

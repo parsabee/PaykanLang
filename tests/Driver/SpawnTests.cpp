@@ -3,19 +3,22 @@
 //
 // How the compiler starts a tool (toolchain::spawn, which `paykan build`
 // links with and the plugin host runs a program with): its exit status, a
-// signal that ended it, one that cannot be started, and its environment.
+// signal that ended it, one that cannot be started, its environment, and
+// SIGCHLD's disposition.
 
 #include <gtest/gtest.h>
 
 #include "paykan/backends/Toolchain.h"
 
 #include <cerrno>
+#include <chrono>
 #include <csignal>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -212,4 +215,100 @@ TEST(Spawn, RunsAScriptWithoutAnInterpreterLineWithSh) {
   errs.str("");
   EXPECT_EQ(spawn(name, {"a", "b"}, name, {{"PATH", dir.Path}}, errs), 5)
       << errs.str();
+}
+
+namespace {
+
+/// SIGCHLD's disposition, set by the constructor and put back by the
+/// destructor.
+class SigchldAs {
+public:
+  explicit SigchldAs(void (*handler)(int), int flags = 0) {
+    struct sigaction act{};
+    act.sa_handler = handler;
+    act.sa_flags = flags;
+    sigemptyset(&act.sa_mask);
+    Ok = sigaction(SIGCHLD, &act, &Saved) == 0;
+  }
+  ~SigchldAs() {
+    if (Ok)
+      sigaction(SIGCHLD, &Saved, nullptr);
+  }
+  SigchldAs(const SigchldAs &) = delete;
+  SigchldAs &operator=(const SigchldAs &) = delete;
+  bool Ok = false;
+
+private:
+  struct sigaction Saved{};
+};
+
+struct sigaction currentSigchld() {
+  struct sigaction now{};
+  sigaction(SIGCHLD, nullptr, &now);
+  return now;
+}
+
+volatile std::sig_atomic_t sigchldsCaught = 0;
+void countSigchld(int) { sigchldsCaught = sigchldsCaught + 1; }
+
+} // namespace
+
+// With SIGCHLD ignored, which a process inherits across exec, the system
+// reaps a process's children for it and waitpid fails (#530): `paykan
+// build` printed `waitpid failed: No child processes` and exited 1 after
+// cc had linked the program.  A tool's status comes back whatever the
+// disposition, and the disposition is put back afterwards.  The tool starts
+// with SIGCHLD at its default, so it can wait for its own children, as cc
+// waits for the linker: a shell's `wait` gets its child's status.
+TEST(Spawn, WaitsForAToolWithSigchldIgnored) {
+  for (int flags : {0, SA_NOCLDWAIT}) {
+    SigchldAs ignored(flags ? SIG_DFL : SIG_IGN, flags);
+    ASSERT_TRUE(ignored.Ok);
+    std::string errs;
+    EXPECT_EQ(runSh("exit 3", {}, errs), 3) << flags;
+    EXPECT_EQ(errs, "") << flags;
+    EXPECT_EQ(runSh("(exit 4) & wait $!", {}, errs), 4) << flags;
+    EXPECT_EQ(errs, "") << flags;
+    struct sigaction after = currentSigchld();
+    EXPECT_EQ(after.sa_handler, flags ? SIG_DFL : SIG_IGN) << flags;
+    // (macOS reports SA_NOCLDWAIT for SIG_IGN too.)
+    if (flags) {
+      EXPECT_NE(after.sa_flags & SA_NOCLDWAIT, 0);
+    }
+  }
+}
+
+// Tools started at once from two threads: the disposition stays at the
+// default until the last of them has been waited for, and is put back
+// then.  The first tool outlives the second, so a spawn that put back what
+// it found when it began, or put it back when it ended, would leave the
+// first one's wait failing or SIGCHLD at its default.
+TEST(Spawn, KeepsSigchldDefaultUntilTheLastToolEnds) {
+  SigchldAs ignored(SIG_IGN);
+  ASSERT_TRUE(ignored.Ok);
+  std::string errsLong;
+  std::string errsShort;
+  int rcLong = -2;
+  int rcShort = -2;
+  std::thread longer([&] { rcLong = runSh("sleep 1; exit 1", {}, errsLong); });
+  std::this_thread::sleep_for(std::chrono::milliseconds(200));
+  std::thread shorter([&] { rcShort = runSh("exit 2", {}, errsShort); });
+  shorter.join();
+  longer.join();
+  EXPECT_EQ(rcLong, 1) << errsLong;
+  EXPECT_EQ(rcShort, 2) << errsShort;
+  EXPECT_EQ(currentSigchld().sa_handler, SIG_IGN);
+}
+
+// A handler this process set for SIGCHLD stays set: it is not ignoring, so
+// the wait succeeds with it, and it sees the child end.
+TEST(Spawn, LeavesASigchldHandlerAlone) {
+  sigchldsCaught = 0;
+  SigchldAs handled(countSigchld);
+  ASSERT_TRUE(handled.Ok);
+  std::string errs;
+  EXPECT_EQ(runSh("exit 6", {}, errs), 6);
+  EXPECT_EQ(errs, "");
+  EXPECT_EQ(currentSigchld().sa_handler, countSigchld);
+  EXPECT_GE(sigchldsCaught, 1);
 }
