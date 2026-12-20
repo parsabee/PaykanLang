@@ -555,11 +555,47 @@ fn main() -> int {
   expectCleanLines(r, {":6:", ":7:", ":8:", ":9:", ":10:", ":13:", ":17:"});
 }
 
+// A mutex holds an object (a class's, a `Str`, or the optional of one): a
+// number, a `bool`, a `char`, an enum without fields or a fixed array of
+// them is shared as an `atomic` cell, any other value is locked in a
+// `mem::Box`, and a fixed-size array or a task, which no box holds, in a
+// class.
+TEST(Qualifier, AMutexHoldsAnObject) {
+  auto r = semaCheck(R"(import ::memory as mem;
+struct P { x: int; }
+enum Color { Red, Green }
+enum Sh { E, L(s: Str) }
+class Node { n: int; }
+fn main() -> int {
+  let a: mutex char = 'a';
+  let b: mutex Color = Color::Red;
+  let c: mutex int[2] = [1, 2];
+  let d: mutex Sh = Sh::E;
+  let e: mutex int? = None;
+  let f: mutex Str[2] = ["a", "b"];
+  let g: mutex mem::Box<P> = mem::Box<P>(P(1));
+  let h: mutex Node? = None;
+  let i: mutex Str = "s";
+  return 0;
+})");
+  const std::string kMutex = "error: 'mutex' holds an object, not '";
+  EXPECT_EQ(r.ErrorCount, 6u) << r.Diagnostics;
+  expectErrors(
+      r, {(":7:3: " + kMutex + "char': share it as 'atomic char'").c_str(),
+          (":8:3: " + kMutex + "Color': share it as 'atomic Color'").c_str(),
+          (":9:3: " + kMutex + "int[2]': share it as 'atomic int[2]'").c_str(),
+          (":10:3: " + kMutex + "Sh': lock a 'mem::Box<Sh>'").c_str(),
+          (":11:3: " + kMutex + "int?': lock a 'mem::Box<int?>'").c_str(),
+          (":12:3: " + kMutex + "Str[2]': hold it in a class, and lock that")
+              .c_str()});
+  expectCleanLines(r, {":13:", ":14:", ":15:"});
+}
+
 // A value (`int`, `bool`, a struct, a tuple, a fixed array) takes no
 // qualifier, wherever it is declared: a variable, a parameter, a field or
 // a result.  `shared`, `shared mutable` and `atomic` qualify a reference,
 // `atomic` over a value being the cell instead (`atomic int`,
-// `atomic int[2]`); the prototype's `mutex` holds an object.  A value that
+// `atomic int[2]`); a `mutex` holds an object.  A value that
 // holds a reference gets the hint to box it.  (`shared Node[2]` is an array
 // of two shared references, #368: `shared` binds to the elements; `atomic`
 // covers the whole type.)  A `Str`, an optional reference and a `mem::Box`
@@ -599,29 +635,29 @@ fn main() -> int {
   const std::string kSharedMutable =
       "error: 'shared mutable' qualifies a reference; '";
   const std::string kAtomic = "error: 'atomic' qualifies a reference; '";
-  const std::string kMutex = "error: 'mutex' holds an object for now, not '";
+  const std::string kMutex = "error: 'mutex' holds an object, not '";
   expectErrors(
-      r,
-      {(":4:19: " + kShared + "(int, int)' is a value").c_str(),
-       (":5:6: " + kShared + "P' is a value").c_str(),
-       (":7:1: " + kShared + "int' is a value").c_str(),
-       (":10:3: " + kShared + "int' is a value").c_str(),
-       (":11:3: " + kShared + "bool' is a value").c_str(),
-       (":13:3: " + kAtomic + "P' is a value").c_str(),
-       (":14:3: " + kShared + "P' is a value").c_str(),
-       (":16:3: " + kShared + "(int, int)' is a value").c_str(),
-       (":17:3: " + kAtomic + "(int, int)' is a value").c_str(),
-       (":20:3: " + kMutex + "int': wrap the value in a class").c_str(),
-       (":21:3: " + kMutex + "P': wrap the value in a class").c_str(),
-       (":22:3: " + kMutex + "(int, int)': wrap the value in a class").c_str(),
-       (":23:3: " + kAtomic +
-        "Pair' is a value: box it ('mem::Box<Pair>') to share what it "
-        "holds")
-           .c_str(),
-       (":25:3: " + kSharedMutable + "P' is a value").c_str(),
-       (":26:3: " + kAtomic +
-        "Node[2]' is a value: hold it in a class to share what it holds")
-           .c_str()});
+      r, {(":4:19: " + kShared + "(int, int)' is a value").c_str(),
+          (":5:6: " + kShared + "P' is a value").c_str(),
+          (":7:1: " + kShared + "int' is a value").c_str(),
+          (":10:3: " + kShared + "int' is a value").c_str(),
+          (":11:3: " + kShared + "bool' is a value").c_str(),
+          (":13:3: " + kAtomic + "P' is a value").c_str(),
+          (":14:3: " + kShared + "P' is a value").c_str(),
+          (":16:3: " + kShared + "(int, int)' is a value").c_str(),
+          (":17:3: " + kAtomic + "(int, int)' is a value").c_str(),
+          (":20:3: " + kMutex + "int': share it as 'atomic int'").c_str(),
+          (":21:3: " + kMutex + "P': lock a 'mem::Box<P>'").c_str(),
+          (":22:3: " + kMutex + "(int, int)': lock a 'mem::Box<(int, int)>'")
+              .c_str(),
+          (":23:3: " + kAtomic +
+           "Pair' is a value: box it ('mem::Box<Pair>') to share what it "
+           "holds")
+              .c_str(),
+          (":25:3: " + kSharedMutable + "P' is a value").c_str(),
+          (":26:3: " + kAtomic +
+           "Node[2]' is a value: hold it in a class to share what it holds")
+              .c_str()});
   // A value declared plainly, including one that holds a reference.  (The
   // cells of lines 12 and 19 are a `let` of their own, which warns.)
   expectCleanLines(r, {":6:", ":9:", ":15:", ":18:", ":24:"});
@@ -822,6 +858,36 @@ fn main() -> int {
   // forms viewed (lines 10 to 22), and the `lock` block (line 31).
   expectCleanLines(r, {":10:", ":11:", ":12:", ":13:", ":14:", ":15:", ":16:",
                        ":17:", ":18:", ":19:", ":20:", ":21:", ":22:", ":31:"});
+}
+
+// No operator takes a mutex: `==` and `!=` on one, either side, and
+// `Str(x)` of one are its contents', reached in a `lock` block (#527).
+TEST(Qualifier, NoOperatorTakesAMutex) {
+  auto r = semaCheck(R"(class Node {
+  id: int;
+  view fn equals(other: Obj) -> bool {
+    match other { o: view Node { return o.id == self.id; } _ { return False; } }
+  }
+}
+fn main() -> int {
+  let g: mutex Node = Node(1);
+  n = Node(1);
+  a = g == n;
+  b = n == g;
+  c = g != n;
+  d = g == g;
+  e = Str(g);
+  lock g as v: view { f = v == n; }
+  return 0;
+})");
+  const std::string msg =
+      "error: 'g' is a 'mutex Node': reach its contents in 'lock g as c: "
+      "view { }' (or 'inout')";
+  EXPECT_EQ(r.ErrorCount, 5u) << r.Diagnostics;
+  expectErrors(r, {(":10:7: " + msg).c_str(), (":11:7: " + msg).c_str(),
+                   (":12:7: " + msg).c_str(), (":13:7: " + msg).c_str(),
+                   (":14:7: " + msg).c_str()});
+  expectCleanLines(r, {":15:"});
 }
 
 // A field follows its root.  A unique field is written under a unique root

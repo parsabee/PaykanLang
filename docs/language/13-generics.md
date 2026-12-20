@@ -811,14 +811,12 @@ Because each instantiation is checked separately, a `T?` in a template is
 an optional of whatever `T` is: `Slot<int>` below holds an `int?` (an
 optional primitive, see [Optional Primitives](12-optionals.md#optional-primitives)),
 `Slot<Color>` a `Color?` and `Slot<(int, Str)>` an `(int, Str)?`, and `orElse(x, 0)` with
-`x: int?` works as written above. When `T` is itself optional, `T?` is `T`: a
-template never makes a nested optional, so `Slot<int?>` holds an `int?`
-(a written `int??` is still an error). A `match` arm naming `T` on a `T?` then matches
-what `T` wraps, the present case, and binds it as a `T`, like the template's other values of
-type `T`: `orElse<int?>(y, None)` binds `y`'s present value to `v`, an `int?`. So a template
-that unwraps a `T?` works for an optional `T` as for any other, whether it returns the
-binding, compares it with another `T`, or assigns it one through `v: inout T` (`None`
-included, which empties the subject).
+`x: int?` works as written above. When `T` is itself optional, `T?` would be a
+nested optional, which is an error, as a written `int??` is: `Slot<int?>` and
+`orElse<int?>(y, None)` are refused where they are instantiated (`field 'v' in class
+'Slot<int?>' has nested optional type 'int??', which is not supported`, with a note at
+the instantiation). A `T` that is optional is otherwise an ordinary argument:
+`ident<Node?>(n)` above takes and returns a `Node?`.
 
 ```pkn
 import ::io;
@@ -841,8 +839,7 @@ fn main() -> int {
   b.put((1, "one"));
   let c = Slot<Color>();
   c.put(Color::Green);
-  let d = Slot<int?>();            // its v is an int?, not an int??
-  io::println(a.v.toString() + " " + b.v.toString() + " " + d.v.toString());
+  io::println(a.v.toString() + " " + b.v.toString());
   match c.v {
     k: Color { io::println(k == Color::Green); }
     None     { io::println("empty"); }
@@ -854,7 +851,7 @@ fn main() -> int {
 Output:
 
 ```
-3 (1, one) None
+3 (1, one)
 True
 ```
 

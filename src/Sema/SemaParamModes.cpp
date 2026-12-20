@@ -250,15 +250,21 @@ void callsIn(const ast::Expr *e, std::vector<const ast::Expr *> &out) {
 
 } // namespace
 
+bool Sema::checkNoInoutCell(ast::ParamMode mode, ast::Type *ty,
+                            const std::string &what, ast::SourceLocation loc) {
+  if (mode != ast::ParamMode::Inout || !ty ||
+      !ast::isa<ast::AtomicType>(ast::stripOptional(ty)))
+    return true;
+  error(loc, what + " is 'inout': an 'atomic' cell is never lent by address; "
+                    "borrow it with 'view', which its operations go through");
+  return false;
+}
+
 void Sema::declareParamKinds(const ast::FuncDecl *fn) {
   CurrentResult = {fn->getResultMode(), fn, CurrentScope};
   for (const ast::Param &p : fn->getParams())
-    if (p.Mode == ast::ParamMode::Inout &&
-        ast::isa<ast::AtomicType>(ast::stripOptional(p.ParamType)))
-      error(fn->getLocation(),
-            "parameter '" + p.getName() +
-                "' is 'inout': an 'atomic' cell is never lent by address; "
-                "borrow it with 'view', which its operations go through");
+    checkNoInoutCell(p.Mode, p.ParamType, "parameter '" + p.getName() + "'",
+                     fn->getLocation());
   for (const ast::Param &p : fn->getParams())
     if (p.Mode != ast::ParamMode::Value)
       CurrentScope->Kinds[p.getName()] =

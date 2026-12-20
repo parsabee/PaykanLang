@@ -202,7 +202,7 @@ True
   itself be optional.
 - Enums, tuples and structs have optionals too (`Direction?`, `(int, Str)?`, `Point?`),
   unwrapped with an arm naming the type: `d: Direction { ... }`. Such an optional holds its
-  value in place, at most 64 bytes of it ([Optional Enums, Tuples and
+  value in place, whatever its size ([Optional Enums, Tuples and
   Structs](#optional-enums-tuples-and-structs)).
 - There is no `?.` or `??` shorthand in this release; `match` is the way to unwrap. Where
   `None` is nothing to do, the one-arm form is the whole statement: `match s as str: view
@@ -508,9 +508,9 @@ fn show(o: int?) -> Str {
 - Optional primitives work everywhere a type is written. That includes fields (implicitly
   `None`), array elements, tuple elements, parameters, returns, ternaries
   (`if c then 3 else None` is an `int?`) and generic arguments (`Box<int?>`). A `T?` inside a
-  generic class or function instantiated with `T = int` is an `int?`, and so is one
-  instantiated with `T = int?`: a template's `T?` of a `T` that is already optional is `T`
-  itself, never a nested optional ([Generics](13-generics.md)).
+  generic class or function instantiated with `T = int` is an `int?`; one instantiated
+  with `T = int?` would be the nested optional `int??`, and is an error
+  ([Generics](13-generics.md)).
 - An optional primitive is not an object (see [Optionals are not
   objects](#optionals-are-not-objects)): `o: Obj = x` is an error. `io::println(x)` prints `5` or
   `None`.
@@ -530,10 +530,7 @@ value, laid out like the tuple `(bool, T)`; `None` is all zeros. Copying one cop
 value, retaining the references it holds; one holding a move-only value moves instead, as
 the value would, and a `return` of a variable moves it too
 ([Memory](16-memory.md#ownership-transfers)).
-The value is at most 64 bytes: an optional of a
-bigger tuple or struct is rejected (`'Big?': an optional holds a value of up to 64 bytes in
-place, and 'Big' is 72 bytes; use 'Box<Big>?' (memory::Box) instead`), and the value goes in
-a `memory::Box`, whose optional is a reference. A nested tuple literal widens into an
+The value is held in place whatever its size. A nested tuple literal widens into an
 optional slot as a call's result does: `a: (int, (Str, Str)?) = (1, ("x", "y"));`.
 
 They work as an optional primitive does: a present value widens implicitly
@@ -690,7 +687,7 @@ Retaining, releasing and destroying an absent optional are no-ops. See [Memory](
 | Error | Trigger |
 |-------|---------|
 | `optional type 'void?' is not supported` | `void?` (at parse time, or a type argument `void`) |
-| `nested optional type 'T??' is not supported` | a written `T??` |
+| `nested optional type 'T??' is not supported` | a written `T??`, or a template's `T?` instantiated with an optional `T` |
 | `a fixed-size array ('int[3]') can only be a local variable, a parameter, a result or a class field for now` | `int[3]?`: a fixed-size array cannot be optional |
 | `cannot use optional 'T?' as 'T' without unwrapping (use match)` | narrowing on declaration / assignment / return / argument / field or array store; member access, method call, subscript, operator or unary on a `T?`; a tuple index (`t.0`) on an optional tuple, or destructuring one (`a, b = t;`) |
 | `cannot compare optional 'T?' with non-optional 'U'; compare against None or unwrap it with match` | `opt == present` |

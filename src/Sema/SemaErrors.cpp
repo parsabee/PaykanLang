@@ -294,7 +294,6 @@ ast::Type *Sema::resolveFallibleAnnotation(ast::FallibleType *ft,
   // argument put in, as every part of an instance's annotation does: it is
   // resolved and checked Raisable here, as a written one is, and the bound
   // the template needs for it is asked by the archetype check.)
-  const size_t deferred = DeferredOptionalChecks.size();
   const std::string setText = "'" + typeName(ft) + "'";
   // The members first: the success's qualifier is what the slot keeps.
   TypeContext what("the error set of " + setText);
@@ -334,8 +333,7 @@ ast::Type *Sema::resolveFallibleAnnotation(ast::FallibleType *ft,
   if (!checkUnrelatedMembers(members, setText, success, at))
     return nullptr;
   ast::Type *canonical = Ctx.getFallibleType(success, std::move(members));
-  if (DeferredOptionalChecks.size() == deferred)
-    ResolvedTypes.insert(canonical);
+  ResolvedTypes.insert(canonical);
   return canonical;
 }
 

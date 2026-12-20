@@ -699,18 +699,8 @@ Type *ASTCloner::cloneType(Type *ty) {
                                    inner);
   }
   if (auto *ot = dyn_cast<OptionalType>(ty)) {
+    // (`T?` of an optional argument is `X??`, which Sema refuses.)
     Type *inner = cloneType(ot->getInnerType());
-    // `T?` of a type argument that is an optional already is that optional:
-    // a template's `T?` adds a None only where T has none (a written `X??`
-    // is still an error).
-    // So is a qualified one (#368): `T?` of `shared Node?` is `shared Node?`.
-    const auto *qualInner = dyn_cast<QualifiedType>(inner);
-    if (auto *param = dyn_cast<ClassType>(ot->getInnerType());
-        param && Subst.count(param->getName()) &&
-        (isa<OptionalType>(inner) ||
-         (qualInner && qualInner->getInnerType() &&
-          isa<OptionalType>(qualInner->getInnerType()))))
-      return inner;
     if (inner == ot->getInnerType() && !Foreign)
       return ty;
     return Ctx.make<OptionalType>(ot->getLocation(), inner);
@@ -1052,24 +1042,6 @@ Stmt *ASTCloner::cloneStmt(Stmt *s) {
         Type *bindTy = arm->getBindType() != arm->getArmType()
                            ? cloneType(arm->getBindType())
                            : nullptr;
-        // An arm naming a type parameter whose argument is an optional `X?`
-        // is the arm on `X`, the present case, as a `T?` of it is `X?`
-        // itself: `v: T` unwraps a `T?` whatever T is, and binds a T.
-        if (auto *param = dyn_cast<ClassType>(arm->getArmType());
-            param && Subst.count(param->getName())) {
-          if (auto *ot = dyn_cast<OptionalType>(armTy)) {
-            bindTy = armTy;
-            armTy = ot->getInnerType();
-          } else if (auto *qt = dyn_cast<QualifiedType>(armTy);
-                     qt && qt->getInnerType()) {
-            // A qualified one (#368): the arm is on the qualified `X`.
-            if (auto *qo = dyn_cast<OptionalType>(qt->getInnerType())) {
-              bindTy = armTy;
-              armTy =
-                  Ctx.getQualifiedType(qt->getQualifier(), qo->getInnerType());
-            }
-          }
-        }
         arms.push_back(Ctx.make<MatchArm>(arm->getLocation(),
                                           in(arm->getBinding()), armTy, body));
         arms.back()->setBindType(bindTy);

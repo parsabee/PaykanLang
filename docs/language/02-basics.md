@@ -585,8 +585,8 @@ an error), and `None` is not one. `None` is the absent value of an optional type
 ### Optional Types
 
 Any reference type `T` (a class or `Str`), the primitives `int`, `float`, `bool`, `char`
-and the sized numeric types, and an enum, a tuple, a struct or a function value of at most
-64 bytes have an optional form `T?` that holds either a `T` or `None`. A `T` converts to
+and the sized numeric types, and an enum, a tuple, a struct or a function value have an
+optional form `T?` that holds either a `T` or `None`. A `T` converts to
 `T?` implicitly; a `T?` is unwrapped with `match`. `None` has no type of its own: it takes
 the optional type its context expects, so `x = None;` is an error and `x: Node? = None;`
 is how it is written. See [Optionals](12-optionals.md).

@@ -796,10 +796,13 @@ void ModuleLowering::emitArmBody(const ast::MatchArm *arm) {
 
 void ModuleLowering::emitWriteBack(const Scope::WriteBack &wb) {
   Val place = B.load(wb.Place, "subj.addr");
-  // An optional primitive or enum, a value, which a binding of a `T` that is
-  // that optional holds whole (ast::MatchArm::getBindType).
+  // An optional primitive or enum, a value: the binding's present value,
+  // or the whole optional where the binding holds it.
   if (ast::isValueOptional(wb.PlaceTy)) {
-    B.ptrStore(place, B.load(wb.Binding, "arm.value"));
+    Val v = B.load(wb.Binding, "arm.value");
+    B.ptrStore(place, ast::isa<ast::OptionalType>(wb.BindTy)
+                          ? v
+                          : B.some(v, "arm.some"));
     return;
   }
   if (!ast::isMemType(wb.PlaceTy)) {

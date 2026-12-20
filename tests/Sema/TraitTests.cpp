@@ -879,8 +879,8 @@ TEST(Traits, ARequirementWrongForEveryImplementationIsTheTraits) {
        "'atomic' qualifies a reference; 'Ch<Q>?' is a value: box it "
        "('mem::Box<Ch<Q>?>') to share what it holds"},
       {"view fn cv(o: mutex (Q, int)) -> int",
-       "'mutex' holds an object for now, not '(Q, int)': wrap the value in a "
-       "class"},
+       "'mutex' holds an object, not '(Q, int)': lock a 'mem::Box<(Q, "
+       "int)>'"},
       {"view fn cv(o: shared (Q, int)) -> int",
        "'shared' qualifies a reference; '(Q, int)' is a value: box it "
        "('mem::Box<(Q, int)>') to share what it holds"},
@@ -890,8 +890,7 @@ TEST(Traits, ARequirementWrongForEveryImplementationIsTheTraits) {
        "'shared' qualifies a reference; 'SPair<Q>?' is a value: box it "
        "('mem::Box<SPair<Q>?>') to share what it holds"},
       {"view fn cv(o: mutex Ch<Q>?) -> int",
-       "'mutex' holds an object for now, not 'Ch<Q>?': wrap the value in a "
-       "class"},
+       "'mutex' holds an object, not 'Ch<Q>?': lock a 'mem::Box<Ch<Q>?>'"},
       {"view fn cv() -> shared SPair<Self>?",
        "'shared' qualifies a reference; 'SPair<Self>?' is a value: box it "
        "('mem::Box<SPair<Self>?>') to share what it holds"},

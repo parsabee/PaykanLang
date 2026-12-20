@@ -2606,8 +2606,8 @@ fn main() -> int {
           ":24:45: error: 'break' cannot leave a 'lock' block",
           ":25:45: error: 'continue' cannot leave a 'lock' block",
           (":27:8: error: 'n" + notMutex).c_str(),
-          ":28:3: error: 'mutex' holds an object for now, not 'int': "
-          "wrap the value in a class",
+          ":28:3: error: 'mutex' holds an object, not 'int': share it as "
+          "'atomic int'",
           (":30:8: error: 'o" + notMutex).c_str()});
 }
 
@@ -3153,12 +3153,13 @@ fn main() -> int { return 0; }
                    ":18:8: error: 'o' may be None: 'match' it"});
 }
 
-TEST(Concurrency, TwoHandlesOfCellsCompareByIdentity) {
+// Two handles do not compare: no operator takes a mutex (#527).
+TEST(Concurrency, TwoHandlesOfCellsDoNotCompare) {
   auto r = semaCheck(R"(class N { v: int; }
 fn eq(a: mutex N, b: mutex N) -> bool { return a == b; }
 fn main() -> int { return 0; }
 )");
-  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+  expectErrors(r, {":2:48: error: 'a' is a 'mutex N'"});
 }
 
 TEST(Concurrency, ALockOperandIsItselfAndNothingElse) {
@@ -3214,6 +3215,27 @@ fn main() -> int { return 0; }
                {"parameter 'a' is 'inout': an 'atomic' cell is never lent by "
                 "address; borrow it with 'view', which its operations go "
                 "through"});
+}
+
+// A lambda's parameter and a function type's follow a function's (#493):
+// an `inout` cell is refused where it is written, and a `view` one is not.
+TEST(Concurrency, ALambdaOrAFunctionTypeLendsNoCellByAddress) {
+  auto r = semaCheck(R"(fn apply(op: (inout atomic int) -> void) { }
+fn main() -> int {
+  let g = fn(c: inout atomic int) { c += 1; };
+  h: (inout atomic int?) -> void = None;
+  let k = fn(c: view atomic int) { c += 1; };
+  m: (view atomic int) -> void = k;
+  return 0;
+}
+)");
+  const std::string why = " is 'inout': an 'atomic' cell is never lent by "
+                          "address; borrow it with 'view', which its "
+                          "operations go through";
+  EXPECT_EQ(r.ErrorCount, 3u) << r.Diagnostics;
+  expectErrors(r, {(":1:10: error: parameter 'op' parameter 1" + why).c_str(),
+                   (":3:14: error: parameter 'c'" + why).c_str(),
+                   (":4:3: error: variable 'h' parameter 1" + why).c_str()});
 }
 
 // A capture is a copy, and a cell does not copy: it is named by its own

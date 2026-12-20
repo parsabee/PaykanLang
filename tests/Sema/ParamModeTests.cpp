@@ -1618,8 +1618,9 @@ fn main() -> int {
 
 // A `match` arm's `n: inout T` is the subject's storage: the subject must be
 // a variable or a field that an `inout` argument could be (not an
-// expression, `self`, a `let` local or a `view`), not a primitive inside an
-// optional yet, and while n is live the subject's variable cannot be used.
+// expression, `self`, a `let` local or a `view`), and while n is live the
+// subject's variable cannot be used.  A primitive inside an optional is
+// changed in place.
 // What is assigned to n has n's type, which fits the subject.
 TEST(LocalBorrow, InoutArms) {
   auto r = semaCheck(R"(class Animal {
@@ -1672,13 +1673,12 @@ fn main() -> int {
        ":18:26: error: 'self' is read-only in 'view fn peek'; it cannot be "
        "bound by 'inout' arm 'd'",
        ":25:9: error: 'inout' arm 'd' needs a variable or a field to match on",
-       ":29:9: error: 'inout' arm 'k' cannot change the 'int' inside an "
-       "optional yet",
        ":33:7: error: 'a' is borrowed by 'inout' local 'd' until 'd' is last "
        "used; it cannot be used before then",
        ":34:7: error: cannot assign value of type 'Animal' to variable 'd' of "
        "type 'Dog'"});
-  EXPECT_EQ(r.ErrorCount, 7u) << r.Diagnostics;
+  EXPECT_EQ(r.ErrorCount, 6u) << r.Diagnostics;
+  EXPECT_EQ(r.Diagnostics.find(":29:"), std::string::npos) << r.Diagnostics;
   // A `let` subject (27) lends its storage to the arm as a `let`: the
   // object it names is its own, and nothing is reassigned through a
   // binding that is read-only itself.
@@ -1687,15 +1687,21 @@ fn main() -> int {
   EXPECT_EQ(r.Diagnostics.find(":36:"), std::string::npos) << r.Diagnostics;
 }
 
-// An `inout` arm cannot change a value inside an optional yet: an enum's,
-// held like a primitive's, as much as an `int`'s.
+// An `inout` arm changes the value inside an optional in place: an
+// enum's, held like a primitive's, a tagged union's, held in memory, and an
+// `int`'s.
 TEST(LocalBorrow, InoutArmOnAnOptionalEnum) {
   auto r = semaCheck(R"(enum Suit { Hearts, Spades }
+enum Sh { E, L(s: Str) }
 fn main() -> int {
   s: Suit? = Suit::Hearts;
   match s { k: inout Suit { k = Suit::Spades; } None { } }
+  t: Sh? = Sh::E;
+  match t { k: inout Sh { k = Sh::L("x"); } None { } }
+  n: int? = 1;
+  match n { k: inout int { k += 1; } None { } }
   return 0;
 })");
-  expectErrors(r, {":4:9: error: 'inout' arm 'k' cannot change the 'Suit' "
-                   "inside an optional yet"});
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+  EXPECT_EQ(r.ErrorCount, 0u) << r.Diagnostics;
 }

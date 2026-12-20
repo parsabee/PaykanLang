@@ -203,28 +203,41 @@ TEST(Generics, MatchOnInstantiationArms) {
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
 }
 
-// An arm naming a type parameter T that is an optional `X?` matches an `X`.
-// On a `T?` its binding is a T, the `X?`: the template compares it with a T
-// and, through `inout`, assigns it one, None too.  On a class subject, which
-// cannot be None, the binding stays the `X`, so an `inout` one is never
-// assigned a T that may be None.
-TEST(Generics, ArmNamingAnOptionalTypeArgument) {
-  auto ok = semaCheck(withMain(R"(
-    class Node { n: int; }
-    fn same<T>(x: view T?, d: T) -> bool {
-      match x { v: view T { return v == d; } None { return False; } }
-    }
-    fn put<T>(x: inout T?, d: T) {
-      match x { v: inout T { v = move d; } None { } }
+// A template's `T?` of an optional argument would be the nested optional
+// `X??`: the instantiation is refused, its `T` inferred or written (#467).
+// An arm naming T is the arm on the argument, an `X?`, which no subject
+// matches.
+TEST(Generics, AnOptionalOfAnOptionalArgumentIsRefused) {
+  auto first = semaCheck(withMain(R"(
+    fn first<T is Cloneable>(xs: view T[], n: int) -> T? {
+      if n == 0 { return None; }
+      return xs[0].clone();
     }
   )",
-                               R"(a: Node? = Node(1);
-    b = same<Node?>(a, None);
-    put<Node?>(a, None);
-    c: int? = 3;
-    put<int?>(c, None);)"));
-  EXPECT_TRUE(ok.Ok) << ok.Diagnostics;
-  auto bad = semaCheck(withMain(R"(
+                                  R"(let a: int?[1] = [None];
+    let f = first(a, 1);)"));
+  EXPECT_FALSE(first.Ok);
+  EXPECT_TRUE(has(first.Diagnostics,
+                  "function 'first<int?>' return type has nested optional "
+                  "type 'int?\?', which is not supported"))
+      << first.Diagnostics;
+  EXPECT_TRUE(has(first.Diagnostics,
+                  "in instantiation of 'first<int?>' requested here"))
+      << first.Diagnostics;
+
+  auto field = semaCheck(withMain(R"(
+    class Node { n: int; }
+    class Slot<T> { v: T?; }
+    impl Slot<T> { fn __init__() { } }
+  )",
+                                  "s = Slot<Node?>();"));
+  EXPECT_FALSE(field.Ok);
+  EXPECT_TRUE(has(field.Diagnostics,
+                  "field 'v' in class 'Slot<Node?>' has nested optional type "
+                  "'Node?\?', which is not supported"))
+      << field.Diagnostics;
+
+  auto arms = semaCheck(withMain(R"(
     class Animal { n: int; }
     impl Animal { fn __init__(n: int) { self.n = n; } }
     class Dog extn Animal;
@@ -232,15 +245,25 @@ TEST(Generics, ArmNamingAnOptionalTypeArgument) {
     fn swapIn<T>(a: inout Animal, d: T) {
       match a { v: inout T { v = move d; } _ { } }
     }
+    fn plain<T>(x: T) -> int {
+      match x { v: T { return 1; } }
+    }
   )",
-                                "a: Animal = Dog(1); swapIn<Dog?>(a, None);"));
-  EXPECT_FALSE(bad.Ok);
-  EXPECT_TRUE(has(bad.Diagnostics,
-                  "cannot use optional 'Dog?' as 'Dog' without unwrapping"))
-      << bad.Diagnostics;
-  EXPECT_TRUE(
-      has(bad.Diagnostics, "in instantiation of 'swapIn<Dog?>' requested here"))
-      << bad.Diagnostics;
+                                 R"(a: Animal = Dog(1); swapIn<Dog?>(a, None);
+    c: int? = 3;
+    let k = plain<int?>(c);)"));
+  EXPECT_FALSE(arms.Ok);
+  EXPECT_TRUE(has(arms.Diagnostics,
+                  "match arm type 'Dog?' cannot be optional: an 'Animal' is "
+                  "never None; name 'Dog'"))
+      << arms.Diagnostics;
+  EXPECT_TRUE(has(arms.Diagnostics,
+                  "match arm type 'int?' cannot be optional; name 'int' for "
+                  "the present case and 'None' for the absent case"))
+      << arms.Diagnostics;
+  EXPECT_TRUE(has(arms.Diagnostics,
+                  "in instantiation of 'swapIn<Dog?>' requested here"))
+      << arms.Diagnostics;
 }
 
 TEST(Generics, RecursiveInstantiationInFieldIsFine) {
@@ -2061,16 +2084,16 @@ TEST(Generics, ABoundWrongWhateverItsParameterIsIsReportedWhereItIsWritten) {
        "'shared' qualifies a reference; '(A, int)?' is a value: box it "
        "('mem::Box<(A, int)?>') to share what it holds"},
       {"Conv<mutex HPair<int, A>>",
-       "'mutex' holds an object for now, not 'HPair<int, A>': wrap the value "
-       "in a class"},
+       "'mutex' holds an object, not 'HPair<int, A>': lock a "
+       "'mem::Box<HPair<int, A>>'"},
       // And so is its optional, though ast::isRefType takes the optional of
       // an instance not resolved yet for an object's.
       {"Conv<shared HPair<int, A>?>",
        "'shared' qualifies a reference; 'HPair<int, A>?' is a value: box it "
        "('mem::Box<HPair<int, A>?>') to share what it holds"},
       {"Conv<mutex E3<int, A, NI>?>",
-       "'mutex' holds an object for now, not 'E3<int, A, NI>?': wrap the "
-       "value in a class"},
+       "'mutex' holds an object, not 'E3<int, A, NI>?': lock a "
+       "'mem::Box<E3<int, A, NI>?>'"},
       // A function value is never Hashable, whatever its parts are.
       {"Conv<HPair<(A) -> int, int>>",
        "'(A) -> int' does not implement trait 'Hashable', which 'HPair' "
@@ -3746,28 +3769,37 @@ TEST(GenericsTypes, OptionalOfPrimitiveArgumentIsAccepted) {
   )");
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
 
-  // An enum's optional is a value optional; a `T?` of an optional argument
-  // is the argument itself (no nested optional).
+  // An enum's optional is a value optional.
   auto re = semaCheck(R"(
     enum Color { Red, Green }
     class Slot<T> { v: T?; }
     impl Slot<T> { fn __init__() { } }
-    fn main() -> int { b = Slot<Color>(); n = Slot<int?>(); return 0; }
+    fn main() -> int { b = Slot<Color>(); return 0; }
   )");
   EXPECT_TRUE(re.Ok) << re.Diagnostics;
 
-  // An optional tuple, an optional enum and an optional type argument (whose
-  // `T?` is the argument itself) are all fine.
+  // An optional tuple and an optional enum are fine.
   auto r2 = semaCheck(R"(
     enum Color { Red }
     class Slot<T> { v: T?; }
     impl Slot<T> { fn __init__() { } }
     fn main() -> int {
-      b = Slot<(int, Str)>(); c = Slot<Color>(); d = Slot<int?>();
+      b = Slot<(int, Str)>(); c = Slot<Color>();
       return 0;
     }
   )");
   EXPECT_TRUE(r2.Ok) << r2.Diagnostics;
+
+  // An optional argument's `T?` would be `int??` (#467).
+  auto nested = semaCheck(R"(
+    class Slot<T> { v: T?; }
+    impl Slot<T> { fn __init__() { } }
+    fn main() -> int { d = Slot<int?>(); return 0; }
+  )");
+  EXPECT_FALSE(nested.Ok);
+  EXPECT_NE(nested.Diagnostics.find("nested optional type 'int?\?'"),
+            std::string::npos)
+      << nested.Diagnostics;
 }
 
 TEST(GenericsTypes, TupleAndOptionalTypeArgs) {

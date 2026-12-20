@@ -978,6 +978,35 @@ TEST(Concurrency, MutexCellIsReachedInLockBlocks) {
   EXPECT_EQ(r.ExitCode, 0);
 }
 
+// A mutex holds an object: a struct is locked in a `mem::Box`, its value
+// changed through the box's `get()` in an `inout` block.  The cell is
+// immortal: no heap check.
+TEST(Concurrency, AStructIsLockedInABox) {
+  auto r = compileAndRun(R"(import ::io;
+    import ::memory as mem;
+    struct P { x: int; s: Str; }
+    async fn bump(c: mutex mem::Box<P>, n: int) -> int {
+      for i in 0..n {
+        lock c as b: inout { b.get().x += 1; }
+      }
+      return n;
+    }
+    fn main() -> int {
+      let c: mutex mem::Box<P> = mem::Box<P>(P(0, "p"));
+      let a = bump(c, 300);
+      let b = bump(c, 300);
+      let n = await a + await b;
+      lock c as v: view {
+        io::println(v.value().s + " " + Str(v.value().x) + " " + Str(n));
+      }
+      return 0;
+    }
+  )");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "p 600 600\n");
+  EXPECT_EQ(r.ExitCode, 0);
+}
+
 // -- atomic
 
 // A unique object flowing into an `atomic` slot is frozen with

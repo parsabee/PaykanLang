@@ -960,27 +960,88 @@ fn main() -> int {
   g.expectNoLeaks("NestedLiteralIntoAnOptionalSlot");
 }
 
-// The value of an optional tuple or struct is at most 64 bytes in place; a
-// bigger one goes in a `memory::Box`, whose optional is a reference.
-TEST(Optional, ValueOf64BytesInPlaceAndBiggerBoxed) {
+// The value of an optional tuple or struct is held in place whatever its
+// size (#468): a 72-byte struct, a struct of strings, a generic's `T?`, a
+// conditional's and an array literal's, each released once.
+TEST(Optional, AValueOfAnySizeIsHeldInPlace) {
   LeakGuard g;
   auto r = compileAndRun(R"pkn(import ::io;
-import ::memory;
-struct Eight { a: int; b: int; c: int; d: int; e: int; f: int; g: int; h: int; }
 struct Nine { a: int; b: int; c: int; d: int; e: int; f: int; g: int; h: int; i: int; }
-fn pick(x: Eight?) -> int { match x { e: Eight { return e.a + e.h; } None { return -1; } } }
-fn boxed(n: memory::Box<Nine>?) -> int { match n { b: view memory::Box<Nine> { return b.value().i; } None { return -2; } } }
+struct Ten { s: Str; t: Str; u: Str; v: Str; w: Str; x: Str; y: Str; z: Str; n: Nine; m: Str; }
+fn pick(x: Nine?) -> int { match x { e: Nine { return e.a + e.i; } None { return -1; } } }
+fn first<T is Cloneable>(xs: view T[], n: int) -> T? {
+  if n == 0 { return None; }
+  return xs[0].clone();
+}
+fn ten(c: bool) -> Ten? {
+  let t = Ten("a", "b", "c", "d", "e", "f", "g", "h", Nine(1, 2, 3, 4, 5, 6, 7, 8, 9), "j");
+  return if c then None else t;
+}
 fn main() -> int {
-  t: (Str, int, int, int, int, int, int, int)? = ("t", 2, 3, 4, 5, 6, 7, 8);
-  io::println(Str(pick(Eight(1, 2, 3, 4, 5, 6, 7, 8))) + " " + Str(pick(None)));
-  match t { v: view (Str, int, int, int, int, int, int, int) { io::println(v.0 + Str(v.7)); } None { io::println("none"); } }
-  io::println(Str(boxed(memory::Box<Nine>(Nine(1, 2, 3, 4, 5, 6, 7, 8, 9)))) + " " + Str(boxed(None)));
+  t: (Str, int, int, int, int, int, int, int, int)? = ("t", 2, 3, 4, 5, 6, 7, 8, 9);
+  io::println(Str(pick(Nine(1, 2, 3, 4, 5, 6, 7, 8, 9))) + " " + Str(pick(None)));
+  match t { v: view (Str, int, int, int, int, int, int, int, int) { io::println(v.0 + Str(v.8)); } None { io::println("none"); } }
+  let xs = [Nine(4, 0, 0, 0, 0, 0, 0, 0, 5)];
+  io::println(Str(pick(first(xs, 1))) + " " + Str(pick(first(xs, 0))));
+  match ten(False) { v: Ten { io::println(v.s + v.m + Str(v.n.i)); } None { io::println("none"); } }
+  io::println(ten(True));
+  let ys = [None, ten(False)];
+  match ys[1] { v: view Ten { io::println(v.z); } None { } }
   return 0;
 }
 )pkn");
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
-  EXPECT_EQ(r.StdOut, "9 -1\nt8\n9 -2\n");
-  g.expectNoLeaks("ValueOf64BytesInPlaceAndBiggerBoxed");
+  EXPECT_EQ(r.StdOut, "10 -1\nt9\n9 -1\naj9\nNone\nh\n");
+  g.expectNoLeaks("AValueOfAnySizeIsHeldInPlace");
+}
+
+// An `inout` arm changes the value inside an optional in place: a
+// primitive's and an enum's, held as a value, are put back wrapped, a
+// tagged union's, held in memory, after its presence flag; in a variable,
+// a field and an array element, and through an `inout` parameter.  A None
+// subject runs its None arm and stays None.
+TEST(Optional, AnInoutArmChangesTheValueInsideAnOptional) {
+  LeakGuard g;
+  auto r = compileAndRun(R"pkn(import ::io;
+enum Color { Red, Green, Blue }
+enum Sh { E, L(s: Str), N(n: int) }
+class Holder { c: Color?; s: Sh?; n: int?; }
+fn grow(x: inout int) { x *= 10; }
+fn main() -> int {
+  n: int? = 1;
+  match n { k: inout int { k += 4; } None { } }
+  f: float? = 1.5;
+  match f { k: inout float { k *= 2.0; } None { } }
+  b: bool? = False;
+  match b { k: inout bool { k = not k; } None { } }
+  c: char? = 'a';
+  match c { k: inout char { k = 'z'; } None { } }
+  col: Color? = Color::Red;
+  match col { k: inout Color { k = Color::Blue; } None { } }
+  s: Sh? = Sh::L("x" + "y");
+  match s { k: inout Sh { k = Sh::L("q" + "r"); } None { } }
+  m: int? = 3;
+  match m { k: inout int { grow(k); } None { } }
+  e: int? = None;
+  match e { k: inout int { k = 99; } None { io::println("none"); } }
+  io::println(n.toString() + " " + f.toString() + " " + b.toString() + " " +
+              c.toString() + " " + col.toString() + " " + s.toString() + " " +
+              m.toString() + " " + e.toString());
+  h = Holder(Color::Green, Sh::L("w" + ""), 7);
+  match h.c { k: inout Color { k = Color::Red; } None { } }
+  match h.s { k: inout Sh { k = Sh::N(8); } None { } }
+  match h.n { k: inout int { k -= 2; } None { } }
+  io::println(h.c.toString() + " " + h.s.toString() + " " + h.n.toString());
+  arr: int?[3] = [1, None, 3];
+  match arr[2] { k: inout int { k = 30; } None { } }
+  io::println(arr[0].toString() + " " + arr[1].toString() + " " + arr[2].toString());
+  return 0;
+}
+)pkn");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "none\n5 3 True z Blue L(s: qr) 30 None\n"
+                      "Red N(n: 8) 5\n1 None 30\n");
+  g.expectNoLeaks("AnInoutArmChangesTheValueInsideAnOptional");
 }
 
 // `match s as p: inout P { }`: one arm, written after `as`.  It runs the
