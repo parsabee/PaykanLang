@@ -23,6 +23,7 @@ implementation takes.
 | What is still exported | everything: a private field is part of an object's layout and a private function or type may be used by an exported generic template, so the `.pkm` interface carries them as before; the importer rejects a *written* reference to a private name through a qualifier, while injected template bodies keep using them |
 | A public surface naming a private type | an error in the declaring module: a free function, a public field, or a public method of a public type cannot have a private type in its signature (`fn make() -> _Node` is rejected: an importer could receive what it cannot name); a private member or a private type's own members may |
 | Constructors | the default `__init__` takes every field in order, private ones included: `Counter(0)` constructs from outside, as a constructor is the class's own code; an initializer written `___init__` is private to the module: `T(...)`, and `__super__(...)` into it, only from the module's code (its templates included, wherever they are instantiated), and an importer makes a `T` through the module's functions (`io::open` for `io::File`) |
+| Enum variants and their fields | as visible as their enum: an underscore on a variant (`_Hidden`, `__B`) or on a variant's field (`C(_x: int)`) marks nothing, and draws a warning where it is declared; an importer names the variant and reads the field |
 | Runtime | nothing changes: `toString`, `==` and `hash` see every field as before |
 
 ## The markers
@@ -33,6 +34,20 @@ looked at: not the type of the member, not an attribute.  The reserved method
 names `__init__` and `__super__` are the one exception; they are keywords in
 all but spelling, and a class's constructor is reachable from anywhere its
 class is.  A name of exactly `_` or `__` is not private.
+
+An enum's variants and their fields have no privacy of their own: they are
+as visible as the enum.  A variant is the enum's value, not a member with
+methods of its own to reach it from, so `__` could mean nothing on one, and
+a `_` variant of a public enum would leave an importer with a value it could
+not match.  An underscore on a variant or on a variant's field is accepted
+and warned about where it is declared:
+
+```
+warning: a leading underscore does not make variant '_Hidden' of enum 'E' private: a variant is as visible as its enum
+warning: a leading underscore does not make field '_x' of variant 'E::C' private: a variant's fields are as visible as its enum
+```
+
+A variant has no location of its own, so its warning points at the enum.
 
 `__` names a member: it is rejected on a top-level declaration, whose
 narrowest scope is its module, with
@@ -145,6 +160,8 @@ reads the underscores.
 | An importer using a module-private member | `'_x' of 'C' is private to module 'm'` |
 | An importer naming a private function | `'m::_f' is private to module 'm'` |
 | An importer naming a private type | `'m::_T' is private to module 'm'` |
+| An underscore on an enum variant (warning) | `a leading underscore does not make variant '_Hidden' of enum 'E' private: a variant is as visible as its enum` |
+| An underscore on a variant's field (warning) | `a leading underscore does not make field '_x' of variant 'E::C' private: a variant's fields are as visible as its enum` |
 | A top-level declaration named `__f` | `function '__f': the '__' prefix makes a member private to its class or struct; a module's own function is spelled '_f'` |
 | A public signature naming a private type | `'make' is public but its result names the private type '_Node'; make the function private or the type public` (likewise `parameter 'n'`, `field 'head' of 'List'`, `method 'peek' of 'List'`) |
 | A public signature whose error set names a private type | `'load' is public but its error set names the private type '_Bad'; make the function private or the type public` (likewise `the error set of parameter 'r'`, and for a field or a method) |

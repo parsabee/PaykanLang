@@ -3263,8 +3263,23 @@ private:
   /// superclasses'), by canonical type.
   std::unordered_map<const ast::Type *, std::vector<TraitRef>> TraitImpls;
   /// The type `Self` names while a method's signature is resolved (in its
-  /// body, the class or struct being checked).
+  /// body, the class or struct being checked), and while a free function or
+  /// a `static fn` is declared or checked (its type, none for a free
+  /// function).
   ast::Type *SelfType = nullptr;
+  /// Set while a free function or a `static fn` is declared or checked:
+  /// `Self` is SelfType alone there, not the class of a method body the
+  /// declaration was reached from.
+  bool SelfFixed = false;
+  /// The type `Self` names here, or nullptr.
+  ast::Type *selfTypeHere() const;
+  /// The class, struct or enum whose `static fn` @p fn is (`P::make`,
+  /// `Box<int>::of`), or nullptr for a free function.
+  ast::Type *staticFnOwner(const ast::FuncDecl *fn) const;
+  /// @p name with a leading `Self` spelled as the type it names (`Self` is
+  /// `P`, `Self::make` is `P::make`), interned; nullptr when it has none, or
+  /// when `Self` names nothing here.
+  const std::string *spellSelf(const std::string &name);
 
   /// Register the builtin trait `Showable`, which `Obj` implements.
   // -- Error results (docs/language/20-errors.md, SemaErrors.cpp)
@@ -3839,6 +3854,21 @@ private:
   /// library and with no methods, and neither `Copyable` nor `Sendable` is
   /// implemented.  @p trait is the trait as written, @p builtin whether it
   /// is a built-in one, and @p what the type ("struct 'Handle'").
+  /// Block @p im, `impl !Copyable for T;` or an entry `!Copyable`, opts
+  /// @p ty out of built-in @p trait (checkImplForm checked the trait):
+  /// recorded, unless a class cannot (`Equatable` and `Showable` it has
+  /// through `Obj`; `Cloneable` a superclass has).
+  bool checkOptOut(const ast::ImplDecl *im, ast::Type *ty,
+                   const std::string &trait);
+  /// A trait a type of the module both implements and opts out of, by the
+  /// blocks of @p tu (an entry of a class or a struct is one) and the `is`
+  /// lists of the enums among @p decls: `Copyable` also when it opts out
+  /// of `Cloneable`, and `Hashable` of `Equatable`.
+  bool checkOptOutConflicts(const ast::TranslationUnit *tu,
+                            const std::vector<const ast::Decl *> &decls);
+  /// The blocks that implement a trait their type opts out of
+  /// (checkOptOutConflicts reported them): not checked again.
+  std::unordered_set<const ast::ImplDecl *> ContradictedImpls;
   bool checkImplForm(const ast::ImplDecl *im, const std::string &trait,
                      bool builtin, const std::string &what);
   /// Check the trait of @p im, an `impl Trait for` block of a template
@@ -4184,10 +4214,23 @@ private:
                              const std::string &what);
   /// The archetype uncrossable last refused for that.
   const ast::ClassType *UnsentArchetype = nullptr;
-  /// The classes and structs a module opted out of `Sendable` (`impl
-  /// !Sendable for T {}`, the standard library's only): its own, and those
+  /// The built-in traits each class, struct and enum opts out of (`impl
+  /// !Copyable for H;`, `struct H is !Copyable`): a module's own, and those
   /// its imports' interfaces say.
-  std::unordered_set<const ast::Type *> NotSendable;
+  std::unordered_map<const ast::Type *, std::unordered_set<std::string>>
+      OptOuts;
+  /// Records that @p ty opts out of built-in @p trait; a struct or an enum
+  /// out of `Copyable` (or `Cloneable`, which implies it) says so in its
+  /// type too (ast::StructType::isNotCopyable), for the walks that read
+  /// the AST alone (sharesStorage).
+  void recordOptOut(const ast::Type *ty, const std::string &trait);
+  /// The type @p ty, or the class on its superclass chain, that opts out of
+  /// built-in trait @p trait, or null: an opt-out of `Cloneable` is one of
+  /// `Copyable` too, which every Copyable type would be.
+  const ast::Type *optOutOf(const ast::Type *ty, std::string_view trait) const;
+  /// Why @p ty does not implement @p trait when optOutOf says so, as
+  /// "'H' opts out of 'Copyable'"; else "".
+  std::string optOutReason(const ast::Type *ty, std::string_view trait) const;
   /// Whether the module being checked is one of the standard library's
   /// (`::name`).
   bool SystemModule = false;

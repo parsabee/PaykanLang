@@ -306,8 +306,11 @@ bool sharesStorageIn(const ast::Type *ty,
   const auto shares = [&](const ast::Type *part) {
     return sharesStorageIn(part, seen);
   };
-  // A tagged union shares what its variants' fields do.
+  // A tagged union shares what its variants' fields do; an enum that opts
+  // out of `Copyable` is one value however plain it is.
   if (const auto *et = ty ? ast::dyn_cast<ast::EnumType>(ty) : nullptr) {
+    if (et->isNotCopyable())
+      return true;
     for (size_t i = 0; i < et->getNumVariants(); ++i)
       if (const ast::StructType *p = et->getPayload(i); p && shares(p))
         return true;
@@ -345,11 +348,12 @@ bool sharesStorageIn(const ast::Type *ty,
     return shares(ft->getElementType());
   if (const auto *tt = ast::dyn_cast<ast::TupleType>(ty)) {
     // A struct that runs a `__deinit__` is one value however plain its
-    // fields: a copy of it would be a second one to destroy (#378).  (In
+    // fields: a copy of it would be a second one to destroy (#378).  So is
+    // one that opts out of `Copyable`.  (In
     // this walk, not by ast::holdsDeinit at each step of it: a tuple of
     // tuples is looked into once.)
     if (const auto *st = ast::dyn_cast<ast::StructType>(tt);
-        st && st->getDeinitMethod())
+        st && (st->getDeinitMethod() || st->isNotCopyable()))
       return true;
     for (const ast::Type *e : tt->getElementTypes())
       if (shares(e))

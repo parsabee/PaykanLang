@@ -269,3 +269,49 @@ fn main() -> int { return 0; })");
                   "'___init__' is the initializer of a class or a struct, "
                   "private to its module; it goes in an 'impl' block"});
 }
+
+// A variant and its fields are as visible as their enum: an underscore on
+// one marks nothing, and draws a warning at the declaration.  A variant has
+// no location of its own, so its warning is at the enum.
+TEST(Visibility, AVariantIsAsVisibleAsItsEnum) {
+  auto r = semaCheck(R"(
+enum E { A, _B, __C, D(_x: int, __y: int) }
+enum G<T> { _P(v: T), Q(__w: T) }
+fn main() -> int {
+  let b = E::_B;
+  let c = E::__C;
+  let d = E::D(1, 2);
+  match d {
+    k: D { return k._x + k.__y; }
+    _ { }
+  }
+  let q = G<int>::Q(3);
+  match q {
+    k: Q { return k.__w; }
+    _ { }
+  }
+  return 0;
+}
+)");
+  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+  EXPECT_EQ(r.ErrorCount, 0u) << r.Diagnostics;
+  expectAll(
+      r, {":2:1: warning: a leading underscore does not make variant '_B' of "
+          "enum 'E' private: a variant is as visible as its enum",
+          ":2:1: warning: a leading underscore does not make variant '__C' of "
+          "enum 'E' private",
+          ":2:24: warning: a leading underscore does not make field '_x' of "
+          "variant 'E::D' private: a variant's fields are as visible as its "
+          "enum",
+          ":2:33: warning: a leading underscore does not make field '__y' of "
+          "variant 'E::D' private",
+          ":3:1: warning: a leading underscore does not make variant '_P' of "
+          "enum 'G' private",
+          ":3:25: warning: a leading underscore does not make field '__w' of "
+          "variant 'G::Q' private"});
+  size_t n = 0;
+  for (size_t at = 0;
+       (at = r.Diagnostics.find("warning: ", at)) != std::string::npos; ++at)
+    ++n;
+  EXPECT_EQ(n, 6u) << r.Diagnostics;
+}

@@ -1350,21 +1350,66 @@ std::string Sema::notAtomicContentsError(const std::string &type, bool object) {
   return msg;
 }
 
+ast::Type *Sema::selfTypeHere() const {
+  if (SelfType || SelfFixed)
+    return SelfType;
+  if (!CurrentClassCtx)
+    return nullptr;
+  return CurrentClassCtx->ClassType
+             ? static_cast<ast::Type *>(CurrentClassCtx->ClassType)
+             : CurrentClassCtx->value();
+}
+
+ast::Type *Sema::staticFnOwner(const ast::FuncDecl *fn) const {
+  // The last `::` outside type arguments: `P::make`, `$m::P::make`,
+  // `P::mk<$m::T>`, `Box<(int) -> int>::of`.
+  const std::string &name = fn->getName();
+  size_t sep = std::string::npos;
+  int depth = 0;
+  for (size_t i = 0; i + 1 < name.size(); ++i) {
+    if (name[i] == '<') {
+      ++depth;
+    } else if (name[i] == '>' && (i == 0 || name[i - 1] != '-')) {
+      --depth;
+    } else if (depth == 0 && name[i] == ':' && name[i + 1] == ':') {
+      sep = i;
+      ++i;
+    }
+  }
+  if (sep == std::string::npos)
+    return nullptr;
+  const std::string owner = name.substr(0, sep);
+  if (auto *ct = Ctx.lookupClassType(owner))
+    return ct;
+  if (auto *st = Ctx.lookupStructType(owner))
+    return st;
+  return Ctx.lookupEnumType(owner);
+}
+
+const std::string *Sema::spellSelf(const std::string &name) {
+  const std::string_view self(names::kSelfType);
+  const bool bare = name == self;
+  if (!bare &&
+      !(name.size() > self.size() + 2 &&
+        std::string_view(name).substr(0, self.size()) == self &&
+        std::string_view(name).substr(self.size(), 2) == names::kQualSep))
+    return nullptr;
+  ast::Type *ty = selfTypeHere();
+  if (!ty || !(ast::isa<ast::ClassType>(ty) || ast::isa<ast::StructType>(ty) ||
+               ast::isa<ast::EnumType>(ty)))
+    return nullptr;
+  return &Ctx.intern(ast::typeName(ty) + name.substr(self.size()));
+}
+
 ast::Type *Sema::resolveClassNameAnnotation(ast::ClassType *ct,
                                             ast::SourceLocation loc,
                                             const TypeContext &context,
                                             const TypeFlags & /*flags*/) {
-  // `Self` in a method is its class or struct (in a trait, the
-  // implementing type).
-  if (ct->getName() == names::kSelfType) {
-    ast::Type *self = SelfType;
-    if (!self && CurrentClassCtx)
-      self = CurrentClassCtx->ClassType
-                 ? static_cast<ast::Type *>(CurrentClassCtx->ClassType)
-                 : CurrentClassCtx->value();
-    if (self)
+  // `Self` in a method or a `static fn` is its class, struct or enum (in a
+  // trait, the implementing type).
+  if (ct->getName() == names::kSelfType)
+    if (ast::Type *self = selfTypeHere())
       return self;
-  }
   if (isImportClashUse(ct->getName()))
     return nullptr;
   // The parser emits a ClassType stub for any unknown type name; it may in
@@ -2633,6 +2678,9 @@ ast::Type *Sema::ExprChecker::visitCallValueExpr(ast::CallValueExpr *node) {
 
 ast::Type *Sema::ExprChecker::visitEnumValueExpr(ast::EnumValueExpr *node) {
   ast::Type *expected = std::exchange(S.VariantExpectation, nullptr);
+  // `Self::A`, `Self::make`: its type's variant or `static fn`.
+  if (const std::string *spelled = S.spellSelf(node->getEnumName()))
+    node->setEnumName(*spelled);
   if (S.isImportClashUse(node->getEnumName()))
     return nullptr;
   ast::EnumType *enumTy = nullptr;
@@ -3606,6 +3654,10 @@ std::optional<ast::Type *>
 Sema::ExprChecker::checkCallBeforeArgs(ast::CallExpr *node, ast::Type *expected,
                                        std::vector<ast::Type *> &expectedArgs,
                                        bool &inferred) {
+  // `Self(...)` and `Self::f(...)` in a method or a `static fn`: its type's
+  // constructor and its `static fn` or variant.
+  if (const std::string *spelled = S.spellSelf(node->getCalleeName()))
+    node->setCalleeName(*spelled);
   // `E::V(a, b)`: an enum's variant, made with its fields; `G<int>::V(a)`
   // or `G::V(a)` a generic enum's.
   if (const std::string &callee = node->getCalleeName();
@@ -7296,6 +7348,18 @@ bool detail::matchIsExhaustive(ast::MatchStmt *ms) {
 }
 
 bool Sema::declareFunctionSignature(ast::FuncDecl *node) {
+  // `Self` in a `static fn` is its type, wherever it is declared from.
+  struct SelfGuard {
+    Sema &S;
+    ast::Type *SavedType;
+    bool SavedFixed;
+    ~SelfGuard() {
+      S.SelfType = SavedType;
+      S.SelfFixed = SavedFixed;
+    }
+  } selfGuard{*this, SelfType, SelfFixed};
+  SelfType = staticFnOwner(node);
+  SelfFixed = true;
   // The name must not be taken by a builtin, a class (constructor), an enum,
   // or an earlier function.  Checked first so that the collision — not some
   // unrelated type error in the signature — is what gets reported.
@@ -7597,14 +7661,19 @@ bool Sema::visitFuncDecl(ast::FuncDecl *node) {
     ast::Type *&Slot, *Saved;
     ~OwnerGuard() { Slot = Saved; }
   } ownerGuard{CurrentStaticOwner, CurrentStaticOwner};
-  CurrentStaticOwner = nullptr;
-  if (size_t sep = node->getName().rfind(names::kQualSep);
-      sep != std::string::npos) {
-    const std::string prefix = node->getName().substr(0, sep);
-    CurrentStaticOwner = Ctx.lookupClassType(prefix);
-    if (!CurrentStaticOwner)
-      CurrentStaticOwner = Ctx.lookupStructType(prefix);
-  }
+  CurrentStaticOwner = staticFnOwner(node);
+  // And `Self` is that type.
+  struct SelfGuard {
+    Sema &S;
+    ast::Type *SavedType;
+    bool SavedFixed;
+    ~SelfGuard() {
+      S.SelfType = SavedType;
+      S.SelfFixed = SavedFixed;
+    }
+  } selfGuard{*this, SelfType, SelfFixed};
+  SelfType = CurrentStaticOwner;
+  SelfFixed = true;
 
   // Re-resolve the annotations to set up the body scope (resolveType is
   // idempotent and, for a registered function, is guaranteed to succeed —

@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace paykan {
 namespace ast {
@@ -1163,6 +1164,7 @@ StructDecl *ASTCloner::cloneTemplate(StructDecl *sd) {
     out->addMethod(m);
   out->setTypeParamBounds(cloneBounds(sd->getTypeParamBounds()));
   out->setTraits(cloneTraits(sd->getTraits()));
+  out->setNegatedTraits(sd->getNegatedTraits());
   return out;
 }
 
@@ -1195,6 +1197,7 @@ EnumDecl *ASTCloner::cloneTemplate(EnumDecl *ed) {
                                  std::move(params));
   out->setTypeParamBounds(cloneBounds(ed->getTypeParamBounds()));
   out->setTraits(cloneTraits(ed->getTraits()));
+  out->setNegatedTraits(ed->getNegatedTraits());
   return out;
 }
 
@@ -1275,6 +1278,7 @@ ClassDecl *ASTCloner::cloneTemplate(ClassDecl *cd) {
   out->setFinal(cd->isFinal());
   out->setTypeParamBounds(cloneBounds(cd->getTypeParamBounds()));
   out->setTraits(cloneTraits(cd->getTraits()));
+  out->setNegatedTraits(cd->getNegatedTraits());
   return out;
 }
 
@@ -1313,6 +1317,17 @@ const std::vector<Type *> &traitListOf(const Decl *d) {
   if (const auto *ed = dyn_cast<EnumDecl>(d))
     return ed->getTraits();
   return kNone;
+}
+
+bool traitEntryNegated(const Decl *d, size_t i) {
+  const std::vector<bool> *negated = nullptr;
+  if (const auto *cd = dyn_cast<ClassDecl>(d))
+    negated = &cd->getNegatedTraits();
+  else if (const auto *sd = dyn_cast<StructDecl>(d))
+    negated = &sd->getNegatedTraits();
+  else if (const auto *ed = dyn_cast<EnumDecl>(d))
+    negated = &ed->getNegatedTraits();
+  return negated && i < negated->size() && (*negated)[i];
 }
 
 std::string traitSpelling(ASTContext &ctx, Type *t,
@@ -1395,6 +1410,15 @@ std::vector<ImplDecl *> listImpls(ASTContext &ctx,
   for (size_t i : byPosition)
     order.push_back(decls[i]);
   const TraitBlockIndex blocks(ctx, impls);
+  // The opt-outs the blocks say, `impl !Copyable for H;`: an entry that
+  // repeats one stands for no block.
+  std::unordered_set<std::string> optOuts;
+  for (const ImplDecl *im : impls)
+    if (im->getTrait() && im->isNegative() && !im->isListEntry())
+      optOuts.insert(im->getTypeName() + " " +
+                     arityAndSpelling(im->getTypeParams().size(),
+                                      traitSpelling(ctx, im->getTrait(),
+                                                    im->getTypeParams())));
   auto blocksOf = [&](const Decl *d, std::vector<ImplDecl *> &out) {
     const std::string *name = nullptr;
     const std::vector<const std::string *> *params = nullptr;
@@ -1412,14 +1436,20 @@ std::vector<ImplDecl *> listImpls(ASTContext &ctx,
     const std::vector<Type *> &list = traitListOf(d);
     const std::vector<bool> repeated = repeatedEntries(ctx, list, *params);
     for (size_t i = 0; i < list.size(); ++i) {
+      const std::string spelling = traitSpelling(ctx, list[i], *params);
+      // (An opt-out a block of the trait contradicts stands for its block,
+      // which Sema reports.)
+      const bool negated = traitEntryNegated(d, i);
       if (repeated[i] ||
-          blocks.declares(*name, params->size(),
-                          traitSpelling(ctx, list[i], *params), false))
+          (negated ? optOuts.count(*name + " " +
+                                   arityAndSpelling(params->size(), spelling))
+                   : blocks.declares(*name, params->size(), spelling, false)))
         continue;
       auto *im =
           ctx.make<ImplDecl>(list[i]->getLocation(), *name,
                              std::vector<FuncDecl *>{}, list[i], *params);
       im->setListEntry(true);
+      im->setNegative(negated);
       out.push_back(im);
     }
   };

@@ -2125,10 +2125,9 @@ TEST(Pkm, AsyncAcrossModules) {
   fs::remove_all(dir);
 }
 
-// A module of the standard library opts a type out of `Sendable` (`impl
-// !Sendable for T {}`, #378): the opt-out is in its module file, and an
-// importer's send check and its `T is Sendable` bounds refuse the type, and
-// what holds it.
+// A module opts a type out of `Sendable` (`impl !Sendable for T;`, #378,
+// #482): the opt-out is in its module file, and an importer's send check
+// and its `T is Sendable` bounds refuse the type, and what holds it.
 TEST(Pkm, AnOptOutOfSendableIsInTheModuleFile) {
   REQUIRE_BACKEND();
   auto dir =
@@ -2195,7 +2194,7 @@ TEST(Pkm, AnOptOutOfSendableIsInTheModuleFile) {
   auto r = paykan("--check-only --error-limit=0 --module-path=lib main.pkn");
   EXPECT_NE(r.exitCode, 0);
   const std::string pinned = "which its module keeps on the thread that made "
-                             "it ('impl !Sendable')";
+                             "it ('!Sendable')";
   for (const std::string &want :
        {":9:21: error: cannot send 'pinned::open(...)' (a 'Handle'): it is "
         "'Handle', " +
@@ -2246,12 +2245,68 @@ TEST(Pkm, AnOptOutOfSendableIsInTheModuleFile) {
       run("cd " + dir.string() + " && PAYKAN_STDLIB=" + (dir / "std").string() +
           " " + paykanCmd() + " --check-only src.pkn 2>&1");
   EXPECT_EQ(src.exitCode, 0) << src.out;
-  // Outside the standard library, a type is Sendable by what it holds.
+  // Any module opts its types out, not the standard library's only.
   auto own = paykan("--check-only pinned.pkn");
-  EXPECT_NE(own.exitCode, 0);
-  EXPECT_TRUE(contains(own.out, "only the standard library opts a type out "
-                                "of 'Sendable'"))
-      << own.out;
+  EXPECT_EQ(own.exitCode, 0) << own.out;
+  fs::remove_all(dir);
+}
+
+// Every opt-out a module says (#482) is in its module file, and an
+// importer's checks read it: a `!Copyable` struct moves, a `!Cloneable` one
+// has no clone, a `!Showable` one no text and a `!Equatable` one no `==`,
+// and a generic type's opt-out is every instance's.
+TEST(Pkm, EveryOptOutIsInTheModuleFile) {
+  REQUIRE_BACKEND();
+  auto dir =
+      fs::temp_directory_path() / ("pkm_optout_" + std::to_string(getpid()));
+  fs::remove_all(dir);
+  writeFile(dir / "keys.pkn",
+            "struct Key is Cloneable & !Copyable { id: int; }\n"
+            "struct Once { id: int; }\n"
+            "impl !Cloneable for Once;\n"
+            "enum Mode is !Showable & !Equatable { Read, Write }\n"
+            "struct Slot<T> is !Copyable { v: T; }\n");
+  writeFile(dir / "main.pkn", "import keys;\n"
+                              "fn main() -> int {\n"
+                              "  let k = keys::Key(1);\n"
+                              "  let a = k;\n"
+                              "  let o = keys::Once(2);\n"
+                              "  let b = o.clone();\n"
+                              "  let m = keys::Mode::Read;\n"
+                              "  let t = Str(m);\n"
+                              "  let e = m == m;\n"
+                              "  let s = keys::Slot<int>(3);\n"
+                              "  let c = s;\n"
+                              "  return a.id + c.v;\n}\n");
+  auto paykan = [&](const std::string &args) {
+    return run("cd " + dir.string() + " && " + paykanCmd() + " " + args +
+               " 2>&1");
+  };
+  const std::vector<std::string> wants = {
+      "main.pkn:4:3: error: cannot copy 'k': 'Key' opts out of 'Copyable'",
+      "6:11: error: 'Once' is not Cloneable: 'Once' opts out of 'Cloneable'",
+      "main.pkn:8:11: error: 'Str' cannot convert a value of type 'Mode'",
+      "trait 'Showable': 'Mode' opts out of 'Showable'",
+      "main.pkn:9:11: error: operator '==' is not defined for type 'Mode'",
+      "'Mode' opts out of 'Equatable'",
+      "11:3: error: cannot copy 's': 'Slot<int>' opts out of 'Copyable'"};
+  auto fromSource =
+      paykan("--no-module-cache --check-only --error-limit=0 main.pkn");
+  EXPECT_NE(fromSource.exitCode, 0);
+  for (const std::string &want : wants)
+    EXPECT_TRUE(contains(fromSource.out, want)) << want << "\n"
+                                                << fromSource.out;
+  ASSERT_EQ(paykan("--emit-pkm keys.pkn").exitCode, 0);
+  auto dump = paykan("pkm dump --section=iface keys.pkm");
+  for (const char *want :
+       {"impl !Copyable for $keys::Key", "impl !Cloneable for $keys::Once",
+        "impl !Equatable for $keys::Mode", "impl !Showable for $keys::Mode"})
+    EXPECT_TRUE(contains(dump.out, want)) << want << "\n" << dump.out;
+  fs::remove(dir / "keys.pkn");
+  auto fromFile = paykan("--check-only --error-limit=0 main.pkn");
+  EXPECT_NE(fromFile.exitCode, 0);
+  for (const std::string &want : wants)
+    EXPECT_TRUE(contains(fromFile.out, want)) << want << "\n" << fromFile.out;
   fs::remove_all(dir);
 }
 
