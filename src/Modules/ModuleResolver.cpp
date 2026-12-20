@@ -107,6 +107,19 @@ bool definesMain(const pir::Module &m) {
       [&](const pir::Function &f) { return m.defines(f) && f.Name == "main"; });
 }
 
+/// The verifier's @p errors on one line, `; ` between them: a message that
+/// carries them is one line of --verbose, and what a caller adds after it
+/// (`; building from source`) stays on that line.
+std::string oneLine(const std::vector<pir::VerifyError> &errors) {
+  std::string out;
+  for (const pir::VerifyError &e : errors) {
+    if (!out.empty())
+      out += "; ";
+    out += e.str();
+  }
+  return out;
+}
+
 /// "<verb> <what>" with the manifest's toolchain numbers, the shape of the
 /// §8.2 error.
 std::string describeProducer(const pkm::File &f) {
@@ -150,9 +163,8 @@ StatusOr<ModuleContents> readModuleContents(const pkm::File &file,
     return Status::error("has a bad CODE section: it names module '" +
                          (*code).Name + "'");
   if (auto errors = pir::verify(*code); !errors.empty())
-    return Status::error(
-        "has a bad CODE section: it does not verify:\n" +
-        names::withoutHiddenPrefixes(pir::formatErrors(errors)));
+    return Status::error("has a bad CODE section: it does not verify: " +
+                         names::withoutHiddenPrefixes(oneLine(errors)));
   if (Status s = checkCodeMatchesInterface(*code, out.Iface); !s)
     return Status::error("has an IFACE section that does not match its CODE: " +
                          names::withoutHiddenPrefixes(s.message()));
@@ -589,8 +601,8 @@ Status ModuleResolver::checkLinks(const pir::Module &code) const {
   std::vector<pir::VerifyError> errors = pir::verifyLinks(code, resolved);
   if (errors.empty())
     return Status::ok();
-  return Status::error("it does not match the modules it names:\n" +
-                       names::withoutHiddenPrefixes(pir::formatErrors(errors)));
+  return Status::error("it does not match the modules it names: " +
+                       names::withoutHiddenPrefixes(oneLine(errors)));
 }
 
 // -- Sema's reports
@@ -896,7 +908,7 @@ Status ModuleResolver::writeModuleFile(
       encodeFile(canonical, iface, deps, *sourceBytes, code, templates, object);
   if (!bytes)
     return bytes.status();
-  return pkm::writeFileAtomically(out, *bytes);
+  return pkm::writeOutputFile(out, *bytes);
 }
 
 } // namespace paykan::modules

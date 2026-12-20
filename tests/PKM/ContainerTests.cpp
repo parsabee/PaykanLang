@@ -13,7 +13,9 @@
 #include <thread>
 
 #include <fcntl.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 using namespace pkmtest;
@@ -419,12 +421,12 @@ TEST(Container, ReadsAFifoToItsEnd) {
   fs::remove_all(dir);
 }
 
-// What is not a regular file is written in place: the rename that replaces
-// a regular file whole would replace the node itself, so `--emit-pkm -o`
-// made a symbolic link, a device (`-o /dev/null`, run as root, replaced
-// /dev/null) or a FIFO a regular file.  The device here is reached through
-// a link, so this test never writes over /dev/null itself.
-TEST(Container, WritesIntoWhatIsNotARegularFile) {
+// An output file that is not a regular file is written in place: the
+// rename that replaces a regular file whole would replace the node itself,
+// so `--emit-pkm -o` made a symbolic link, a device (`-o /dev/null`, run as
+// root, replaced /dev/null) or a FIFO a regular file.  The device here is
+// reached through a link, so this test never writes over /dev/null itself.
+TEST(Container, WritesAnOutputIntoWhatIsNotARegularFile) {
   namespace fs = std::filesystem;
   fs::path dir = testDir("nodes");
   fs::remove_all(dir);
@@ -433,7 +435,7 @@ TEST(Container, WritesIntoWhatIsNotARegularFile) {
   // A link to a file: the file gets the bytes, and the link stays.
   std::ofstream(dir / "file") << "old";
   fs::create_symlink("file", dir / "link");
-  Status s = writeFileAtomically(dir / "link", b);
+  Status s = writeOutputFile(dir / "link", b);
   ASSERT_TRUE(s) << s.message();
   EXPECT_TRUE(fs::is_symlink(dir / "link"));
   StatusOr<std::vector<uint8_t>> back = readFileBytes(dir / "file");
@@ -441,7 +443,7 @@ TEST(Container, WritesIntoWhatIsNotARegularFile) {
   EXPECT_EQ(*back, b);
   // A link to a device: the device stays one.
   fs::create_symlink("/dev/null", dir / "null");
-  s = writeFileAtomically(dir / "null", b);
+  s = writeOutputFile(dir / "null", b);
   ASSERT_TRUE(s) << s.message();
   EXPECT_TRUE(fs::is_symlink(dir / "null"));
   EXPECT_TRUE(fs::is_character_file(dir / "null"));
@@ -450,7 +452,7 @@ TEST(Container, WritesIntoWhatIsNotARegularFile) {
   ASSERT_EQ(mkfifo(fifo.c_str(), 0600), 0) << std::strerror(errno);
   int reader = open(fifo.c_str(), O_RDONLY | O_NONBLOCK);
   ASSERT_GE(reader, 0) << std::strerror(errno);
-  s = writeFileAtomically(fifo, b);
+  s = writeOutputFile(fifo, b);
   EXPECT_TRUE(s) << s.message();
   EXPECT_TRUE(fs::is_fifo(fs::symlink_status(fifo)));
   std::vector<uint8_t> got(b.size() + 1);
@@ -461,7 +463,7 @@ TEST(Container, WritesIntoWhatIsNotARegularFile) {
   EXPECT_EQ(got, b);
   // A directory is an error that says why.
   fs::create_directories(dir / "d");
-  Status ofDir = writeFileAtomically(dir / "d", b);
+  Status ofDir = writeOutputFile(dir / "d", b);
   ASSERT_FALSE(ofDir);
   EXPECT_EQ(ofDir.message(), std::strerror(EISDIR));
   // No temporary file is left behind.
@@ -471,6 +473,78 @@ TEST(Container, WritesIntoWhatIsNotARegularFile) {
     ++entries;
   }
   EXPECT_EQ(entries, 5u);
+  fs::remove_all(dir);
+}
+
+// A cache entry is always replaced whole (#439): a symbolic link in its
+// place, even one naming a file outside the project, was written through,
+// so a project that shipped a `.paykan_cache` could make the compiler
+// overwrite any file the user can write; a FIFO in its place blocked every
+// run that wrote the entry.  The link, the FIFO and a socket become a
+// regular file holding the bytes; what a link named keeps its own; a
+// directory is still an error.
+TEST(Container, ReplacesWhatIsNotARegularFileWhole) {
+  namespace fs = std::filesystem;
+  fs::path dir = testDir("replace");
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  std::vector<uint8_t> b = minimalFileBytes();
+  std::ofstream(dir / "victim") << "precious";
+  fs::create_symlink(dir / "victim", dir / "link");
+  Status s = writeFileAtomically(dir / "link", b);
+  ASSERT_TRUE(s) << s.message();
+  EXPECT_TRUE(fs::is_regular_file(fs::symlink_status(dir / "link")));
+  StatusOr<std::vector<uint8_t>> back = readFileBytes(dir / "link");
+  ASSERT_TRUE(back) << back.status().message();
+  EXPECT_EQ(*back, b);
+  StatusOr<std::vector<uint8_t>> victim = readFileBytes(dir / "victim");
+  ASSERT_TRUE(victim) << victim.status().message();
+  EXPECT_EQ(std::string((*victim).begin(), (*victim).end()), "precious");
+  // A link that names nothing, and one that names a directory.
+  fs::create_symlink(dir / "nowhere", dir / "dangling");
+  fs::create_directories(dir / "sub");
+  fs::create_symlink(dir / "sub", dir / "todir");
+  for (const char *name : {"dangling", "todir"}) {
+    s = writeFileAtomically(dir / name, b);
+    ASSERT_TRUE(s) << name << ": " << s.message();
+    EXPECT_TRUE(fs::is_regular_file(fs::symlink_status(dir / name))) << name;
+  }
+  EXPECT_FALSE(fs::exists(dir / "nowhere"));
+  EXPECT_TRUE(fs::is_empty(dir / "sub"));
+  // A FIFO with no reader: written without blocking.
+  fs::path fifo = dir / "fifo";
+  ASSERT_EQ(mkfifo(fifo.c_str(), 0600), 0) << std::strerror(errno);
+  s = writeFileAtomically(fifo, b);
+  ASSERT_TRUE(s) << s.message();
+  EXPECT_TRUE(fs::is_regular_file(fs::symlink_status(fifo)));
+  // A socket.
+  fs::path sock = dir / "sock";
+  int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+  ASSERT_GE(fd, 0) << std::strerror(errno);
+  sockaddr_un addr{};
+  addr.sun_family = AF_UNIX;
+  ASSERT_LT(sock.string().size(), sizeof(addr.sun_path));
+  std::strncpy(addr.sun_path, sock.c_str(), sizeof(addr.sun_path) - 1);
+  ASSERT_EQ(bind(fd, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)), 0)
+      << std::strerror(errno);
+  close(fd);
+  s = writeFileAtomically(sock, b);
+  ASSERT_TRUE(s) << s.message();
+  EXPECT_TRUE(fs::is_regular_file(fs::symlink_status(sock)));
+  // A directory is an error that says why.
+  fs::create_directories(dir / "d");
+  Status ofDir = writeFileAtomically(dir / "d", b);
+  ASSERT_FALSE(ofDir);
+  EXPECT_EQ(ofDir.message(), std::strerror(EISDIR));
+  EXPECT_TRUE(fs::is_directory(dir / "d"));
+  // No temporary file is left behind: victim, link, dangling, sub, todir,
+  // fifo, sock and d.
+  size_t entries = 0;
+  for (const auto &e : fs::directory_iterator(dir)) {
+    (void)e;
+    ++entries;
+  }
+  EXPECT_EQ(entries, 8u);
   fs::remove_all(dir);
 }
 

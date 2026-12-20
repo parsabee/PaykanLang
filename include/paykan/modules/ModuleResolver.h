@@ -228,8 +228,10 @@ public:
 
   /// Write the cache entry of @p canonical, one of cacheable(): @p code is
   /// its CODE, @p object its compiled code (null when CODE is all of it).
-  /// A failure to write is reported on Verbose and otherwise ignored (the
-  /// cache is only a cache).
+  /// It is written through a temporary file and a rename
+  /// (pkm::writeFileAtomically): a symbolic link or a FIFO at the entry's
+  /// path is replaced, never written through.  A failure to write is
+  /// reported on Verbose and otherwise ignored (the cache is only a cache).
   void writeCacheEntry(const std::string &canonical, const pir::Module &code,
                        const pkm::Object *object);
 
@@ -237,7 +239,8 @@ public:
   /// @p out, from its exports, its direct imports, its source, its CODE,
   /// its TMPL section (empty when it has no templates) and its compiled
   /// code (null when CODE is all of it): MANIFEST, IFACE, TMPL, CODE, OBJ
-  /// and SYMIDX.
+  /// and SYMIDX.  Written as an output file (pkm::writeOutputFile): a link
+  /// or a device at @p out is written through.
   Status writeModuleFile(const std::filesystem::path &out,
                          const std::string &canonical, pkm::Interface iface,
                          std::vector<std::string> deps,

@@ -212,7 +212,8 @@ TEST_F(PluginLoader, BackendGetsTheProgramAsPIRText) {
 // A backend with a cache of its own is told whether to read and write it,
 // as paykan reads and writes the module files of the cache: it reads none
 // under --rebuild-modules, and neither reads nor writes one under
-// --no-module-cache, which --pir-skip implies.
+// --no-module-cache, which --pir-skip implies.  It is told --verbose too
+// (#439), and its lines go through the host's log.
 TEST_F(PluginLoader, BackendIsToldWhetherToReadAndWriteItsCache) {
   std::string good = plugin("good", "good");
   struct Case {
@@ -220,11 +221,13 @@ TEST_F(PluginLoader, BackendIsToldWhetherToReadAndWriteItsCache) {
     const char *Told;
   };
   const Case cases[] = {
-      {"", "read_cache 1 write_cache 1"},
-      {"--rebuild-modules ", "read_cache 0 write_cache 1"},
-      {"--no-module-cache ", "read_cache 0 write_cache 0"},
-      {"--rebuild-modules --no-module-cache ", "read_cache 0 write_cache 0"},
-      {"--pir-skip=dead-code ", "read_cache 0 write_cache 0"},
+      {"", "read_cache 1 write_cache 1 verbose 0"},
+      {"--rebuild-modules ", "read_cache 0 write_cache 1 verbose 0"},
+      {"--no-module-cache ", "read_cache 0 write_cache 0 verbose 0"},
+      {"--rebuild-modules --no-module-cache ",
+       "read_cache 0 write_cache 0 verbose 0"},
+      {"--pir-skip=dead-code ", "read_cache 0 write_cache 0 verbose 0"},
+      {"--verbose ", "read_cache 1 write_cache 1 verbose 1"},
   };
   for (const Case &c : cases)
     for (bool run : {false, true}) {
@@ -237,6 +240,10 @@ TEST_F(PluginLoader, BackendIsToldWhetherToReadAndWriteItsCache) {
       auto out = lines(r.Out);
       ASSERT_FALSE(out.empty()) << what << r.Err;
       EXPECT_EQ(out.front(), c.Told) << what;
+      const bool verbose = std::string(c.Told).ends_with("verbose 1");
+      EXPECT_EQ(hasLine(r.Err, "paykan: plugin: test cache: no entry for main"),
+                verbose)
+          << what << r.Err;
     }
 }
 

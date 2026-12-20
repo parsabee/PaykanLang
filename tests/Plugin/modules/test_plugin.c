@@ -36,7 +36,8 @@
  * $PAYKAN_TEST_PLUGIN_RUN changes what run() runs: "no-args" the program
  * with num_args 0, "missing" a file that does not exist.
  * $PAYKAN_TEST_PLUGIN_CACHE makes emit write what the backend is told of a
- * cache of its own first, "read_cache <0|1> write_cache <0|1>".
+ * cache of its own first, "read_cache <0|1> write_cache <0|1> verbose
+ * <0|1>", and, told verbose, log one line about its cache.
  */
 
 #include "paykan/plugin_api.h"
@@ -117,16 +118,25 @@ static const char *write_program(PaykanSession *s, char *buf, size_t size) {
 }
 
 /* Write what the backend is told of a cache of its own: the fields, read
- * only when the input's struct_size covers them. */
+ * only when the input's struct_size covers them; told verbose, say one
+ * line about its cache through the host's log, as a backend with a cache
+ * says why it did not use an entry. */
 static int tell_cache(PaykanSession *s, const PaykanBackendInput *in) {
-  char line[64];
+  char line[96];
   int n;
+  unsigned verbose = 0;
+  if (in->struct_size >=
+      offsetof(PaykanBackendInput, verbose) + sizeof(in->verbose))
+    verbose = in->verbose;
   if (in->struct_size <
       offsetof(PaykanBackendInput, write_cache) + sizeof(in->write_cache))
     n = snprintf(line, sizeof(line), "no cache fields\n");
   else
-    n = snprintf(line, sizeof(line), "read_cache %u write_cache %u\n",
-                 (unsigned)in->read_cache, (unsigned)in->write_cache);
+    n = snprintf(line, sizeof(line),
+                 "read_cache %u write_cache %u verbose %u\n",
+                 (unsigned)in->read_cache, (unsigned)in->write_cache, verbose);
+  if (verbose)
+    host->log(PAYKAN_LOG_INFO, "test cache: no entry for main", 29);
   return host->write_output(s, line, (size_t)n);
 }
 

@@ -659,7 +659,8 @@ uses another module's holds its own copies of the instantiations it uses
   build ID is a hash of the compiler's sources, so two builds of one version from
   different sources do not share entries. A release has none: its version identifies it.
 - **Robustness.** Entries are written atomically (to a temporary file that is then renamed
-  into place), and only after the whole program verified. An entry that is missing,
+  into place, replacing whatever is at the entry's path: a symbolic link there is replaced,
+  never written through), and only after the whole program verified. An entry that is missing,
   truncated, corrupt or out of date is rebuilt. `--rebuild-modules` reads no entry, as if the
   cache were empty, and `--no-module-cache` neither reads nor writes one. The directory is
   purely a cache: deleting it at any time is safe and only costs a recompile.

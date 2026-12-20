@@ -530,6 +530,80 @@ TEST(Pkm, CorruptCacheEntryIsRebuilt) {
       << r.out;
 }
 
+// A cache entry is replaced whole, whatever is in its place (#439): a
+// symbolic link, even to a file outside the project, was written through,
+// so a project that shipped a `.paykan_cache` could make the compiler
+// overwrite any file the user can write; a FIFO blocked every run that
+// wrote module files.  The file the link named keeps its bytes, the entry
+// becomes a regular file the next run uses, and no run blocks; a directory
+// is still a `cannot write` report.  The bitcode entries are written the
+// same way.
+TEST(Pkm, ACacheEntryReplacesALinkOrAFifoInItsPlace) {
+  REQUIRE_BACKEND();
+  Project p("cachelink");
+  ASSERT_EQ(p.runMain().exitCode, 0);
+  const fs::path outside =
+      fs::temp_directory_path() / ("pkm_outside_" + std::to_string(getpid()));
+  fs::remove_all(outside);
+  fs::create_directories(outside);
+  const fs::path victim = outside / "victim.txt";
+  struct Case {
+    const char *Flags;
+    const char *Module;
+  };
+  for (const Case &c :
+       {Case{"--verbose", "base"}, Case{"--rebuild-modules --verbose", "mid"},
+        Case{"--emit-pir --verbose", "base"}}) {
+    SCOPED_TRACE(c.Flags);
+    const fs::path entry = p.entry(c.Module);
+    // A link to a file outside the project.
+    writeFile(victim, "precious\n");
+    fs::remove(entry);
+    fs::create_symlink(victim, entry);
+    auto r = p.runMainFor(60, c.Flags);
+    EXPECT_EQ(r.exitCode, 0) << r.out;
+    EXPECT_TRUE(contains(r.out, "module " + std::string(c.Module) +
+                                    ": wrote .paykan_cache/" + c.Module +
+                                    ".pkm\n"))
+        << r.out;
+    EXPECT_EQ(slurp(victim), "precious\n");
+    EXPECT_TRUE(fs::is_regular_file(fs::symlink_status(entry)));
+    // A FIFO: the run ends.
+    fs::remove(entry);
+    ASSERT_EQ(mkfifo(entry.c_str(), 0600), 0);
+    r = p.runMainFor(60, c.Flags);
+    EXPECT_EQ(r.exitCode, 0) << r.out;
+    EXPECT_TRUE(fs::is_regular_file(fs::symlink_status(entry)));
+    // What was written is used.
+    r = p.runMainFor(60, "--verbose");
+    EXPECT_EQ(r.exitCode, 0) << r.out;
+    EXPECT_TRUE(contains(r.out, "module " + std::string(c.Module) +
+                                    ": cache .paykan_cache/" + c.Module +
+                                    ".pkm usable"))
+        << r.out;
+  }
+  // A bitcode entry linked outside the project.
+  const auto bitcode = p.cacheFiles(".bc");
+  ASSERT_FALSE(bitcode.empty());
+  const fs::path bc = p.cache() / bitcode.front().first;
+  writeFile(victim, "precious\n");
+  fs::remove(bc);
+  fs::create_symlink(victim, bc);
+  auto r = p.runMainFor(60, "--verbose");
+  EXPECT_EQ(r.exitCode, 0) << r.out;
+  EXPECT_EQ(slurp(victim), "precious\n");
+  EXPECT_TRUE(fs::is_regular_file(fs::symlink_status(bc)));
+  // A directory stays a report.
+  fs::remove(p.entry("base"));
+  fs::create_directories(p.entry("base"));
+  r = p.runMainFor(60, "--rebuild-modules --verbose");
+  EXPECT_EQ(r.exitCode, 0) << r.out;
+  EXPECT_TRUE(contains(r.out, "module base: cannot write .paykan_cache/"
+                              "base.pkm: Is a directory\n"))
+      << r.out;
+  fs::remove_all(outside);
+}
+
 // The mlir backend's bitcode cache entries carry the SHA-256 of their
 // bitcode: one damaged byte, which LLVM's bitcode reader is not made for (a
 // crash, an assertion or `LLVM ERROR: Broken module found` at these
@@ -616,6 +690,51 @@ TEST(Pkm, BitcodeCacheEntryThatIsNoRegularFileIsTranslatedAgain) {
   writeFile(bc, pristine.substr(bitcode));
   translatedAgain("no header",
                   "is stale (an older paykan wrote it, with no header)");
+}
+
+// A bitcode entry that cannot be written is one line of --verbose, as a
+// module file is (#439): the write failed silently, and in a read-only
+// cache it tried 128 temporary files before it gave up.
+TEST(Pkm, ABitcodeEntryThatCannotBeWrittenIsReported) {
+  REQUIRE_BACKEND();
+  Project p("bitcodeunwritable");
+  writeFile(p.Dir / "main.pkn", "import ::io;\n"
+                                "fn main() -> int {\n"
+                                "  io::println(\"hi\");\n"
+                                "  return 42;\n"
+                                "}\n");
+  ASSERT_EQ(p.runMain().exitCode, 42);
+  const fs::path bc = p.cache() / "@system" / "io.bc";
+  const std::string entry = ".paykan_cache/@system/io.bc";
+  fs::remove(bc);
+  fs::create_directories(bc);
+  auto r = p.runMainFor(60, "--verbose");
+  EXPECT_EQ(r.exitCode, 42) << r.out;
+  EXPECT_TRUE(contains(r.out, "module ::io: bitcode cache " + entry +
+                                  " is corrupt (not a regular file); "
+                                  "translating it again\n"
+                                  "module ::io: cannot write " +
+                                  entry + ": Is a directory\n"))
+      << r.out;
+  // Without --verbose nothing is said.
+  r = p.runMainFor(60);
+  EXPECT_EQ(r.exitCode, 42) << r.out;
+  EXPECT_EQ(r.out, "hi\n");
+  fs::remove_all(bc);
+  // A cache that cannot be written to (root writes anyway).
+  if (geteuid() == 0)
+    return;
+  writeFile(bc, "junk");
+  const fs::path dir = bc.parent_path();
+  fs::permissions(dir, fs::perms::owner_write, fs::perm_options::remove);
+  r = p.runMainFor(60, "--verbose");
+  fs::permissions(dir, fs::perms::owner_write, fs::perm_options::add);
+  EXPECT_EQ(r.exitCode, 42) << r.out;
+  EXPECT_TRUE(contains(r.out, "module ::io: cannot write " + entry +
+                                  ": Permission denied\n"))
+      << r.out;
+  for (const auto &e : fs::directory_iterator(dir))
+    EXPECT_EQ(e.path().string().find(".tmp"), std::string::npos) << e.path();
 }
 
 // A cache entry whose compiled code (OBJ) does not read is rebuilt, though
@@ -1580,6 +1699,11 @@ void expectNotUsed(const std::string &name,
         contains(r.out, "module lib::b: cache .paykan_cache/lib/b.pkm " + why +
                             "; building from source\n"))
         << r.out;
+    // One line per module (#439): a message that held the verifier's
+    // errors broke across lines, the next starting `; building`.
+    std::istringstream lines(r.out);
+    for (std::string line; std::getline(lines, line);)
+      EXPECT_TRUE(line.rfind("module ", 0) == 0) << line << "\n" << r.out;
     // The entry written in its place is used.
     r = h.paykan("--verbose main.pkn");
     EXPECT_EQ(r.exitCode, 42) << r.out;
@@ -1718,9 +1842,9 @@ TEST(Pkm, CodeAProgramCannotUseIsNotUsed) {
                   fn(m, "Shape.__init__").Sig.Params[1] =
                       paykan::pir::Type::Void;
                 }),
-                "has a bad CODE section: it does not verify:\nlib::b: "
+                "has a bad CODE section: it does not verify: lib::b: "
                 "function '@lib::a::Shape.__init__' takes a void "
-                "parameter\n");
+                "parameter");
   expectNotUsed("slot", code([](Module &m) {
                   named(m.Classes, "Seg").VTable[5].Target.clear();
                 }),
@@ -1752,15 +1876,25 @@ TEST(Pkm, CodeAProgramCannotUseIsNotUsed) {
   // Or by no name.
   expectNotUsed("nameless",
                 code([&](Module &m) { fn(m, "Box<int>").Name.clear(); }),
-                "has a bad CODE section: it does not verify:\nlib::b: symbol "
-                "has an empty name\n");
+                "has a bad CODE section: it does not verify: lib::b: symbol "
+                "has an empty name");
   expectNotUsed("ids", code([&](Module &m) {
                   ASSERT_EQ(fn(m, "Box<int>.get").NextValueId, 4u);
                   fn(m, "Box<int>.get").NextValueId = 3;
                 }),
-                "has a bad CODE section: it does not verify:\nlib::b:@Box<int>"
+                "has a bad CODE section: it does not verify: lib::b:@Box<int>"
                 ".get: value '%3' is not below the function's next value id "
-                "3\n");
+                "3");
+  // Two errors, on the one line.
+  expectNotUsed("two", code([&](Module &m) {
+                  fn(m, "Shape.__init__").Sig.Params[1] =
+                      paykan::pir::Type::Void;
+                  fn(m, "Box<int>.get").NextValueId = 3;
+                }),
+                "has a bad CODE section: it does not verify: lib::b: "
+                "function '@lib::a::Shape.__init__' takes a void parameter; "
+                "lib::b:@Box<int>.get: value '%3' is not below the "
+                "function's next value id 3");
   expectNotUsed("ctor", code([&](Module &m) {
                   fn(m, "Seg").Sig.Ret = paykan::pir::Type::Void;
                 }),
@@ -1778,17 +1912,17 @@ TEST(Pkm, CodeAProgramCannotUseIsNotUsed) {
   expectNotUsed("inherited", code([](Module &m) {
                   named(m.Classes, "Seg").Fields[0].Name = "";
                 }),
-                "has a bad CODE section: it does not verify:\nlib::b: class "
+                "has a bad CODE section: it does not verify: lib::b: class "
                 "'lib::b::Seg': its fields do not begin with those of its "
-                "superclass 'lib::b::Line'\n");
+                "superclass 'lib::b::Line'");
   // `lib::a`'s Shape, and the layouts that begin with it, changed alike.
   expectNotUsed("link", code([](Module &m) {
                   for (const char *c : {"Shape", "Line", "Seg"})
                     named(m.Classes, c).Fields[0].Ty = paykan::pir::Type::F64;
                 }),
                 "has a bad CODE section: it does not match the modules it "
-                "names:\nlib::b: extern class 'lib::a::Shape' has a different "
-                "layout than its definition in module 'lib::a'\n",
+                "names: lib::b: extern class 'lib::a::Shape' has a different "
+                "layout than its definition in module 'lib::a'",
                 /*checkSeesIt=*/false);
 }
 

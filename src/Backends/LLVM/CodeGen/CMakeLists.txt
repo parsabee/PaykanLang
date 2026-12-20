@@ -28,6 +28,7 @@ target_link_libraries(paykan_llvm_codegen
     PUBLIC  paykan_pir
             paykan_jit
     PRIVATE paykan_backend_toolchain
+            paykan_pkm
             paykan_runtime
             paykan_compile_options
             ${CODEGEN_LLVM_LIBS}

@@ -363,14 +363,15 @@ StatusOr<std::vector<uint8_t>> Writer::finish() const {
 
 namespace {
 
-/// Writes @p bytes to @p path, opened as std::fopen opens a file to write:
+/// Writes @p bytes to @p path, opened with std::fopen in @p mode ("wb":
 /// made when it is missing, emptied when it exists, through a symbolic
-/// link.  "" when every byte was written, else the reason the open, a
-/// write or the flush gave (`No space left on device`).
+/// link; "wbx": made, an error when anything is there).  "" when every byte
+/// was written, else the reason the open, a write or the flush gave (`No
+/// space left on device`).
 std::string writeBytes(const std::filesystem::path &path,
-                       std::span<const uint8_t> bytes) {
+                       std::span<const uint8_t> bytes, const char *mode) {
   errno = 0;
-  std::FILE *f = std::fopen(path.string().c_str(), "wb");
+  std::FILE *f = std::fopen(path.string().c_str(), mode);
   if (!f)
     return std::strerror(errno ? errno : EIO);
   int error = 0;
@@ -393,27 +394,24 @@ Status writeFileAtomically(const std::filesystem::path &path,
                            std::span<const uint8_t> bytes) {
   namespace fs = std::filesystem;
   std::error_code ec;
-  // What is not a regular file is written in place, as a program writes the
-  // file it is given: a rename would replace a symbolic link, a device or a
-  // FIFO itself (`-o /dev/null` made /dev/null a regular file), and a
-  // directory is an error.
-  if (fs::file_status node = fs::symlink_status(path, ec);
-      fs::exists(node) && !fs::is_regular_file(node)) {
-    std::string why = writeBytes(path, bytes);
-    return why.empty() ? Status::ok() : Status::error(why);
-  }
+  // A rename over a directory fails with another reason on each system.
+  if (fs::is_directory(fs::symlink_status(path, ec)))
+    return Status::error(std::strerror(EISDIR));
   if (fs::path dir = path.parent_path();
       !dir.empty() && !fs::is_directory(dir, ec))
     return Status::error("the directory '" + dir.string() + "' does not exist");
-  // Unique per process and call, so concurrent writers of one cache entry
-  // never share a temporary (a crash leaves a stray .tmp, never a partial
-  // module file).
+  // Unique per process and call, so concurrent writers of one entry never
+  // share a temporary (a crash leaves a stray .tmp, never a partial file),
+  // and made by this open: a node already at the name fails it, never
+  // written through.
   static std::atomic<unsigned> counter{0};
   std::random_device rd;
   fs::path tmp = path;
   tmp += ".tmp" + std::to_string(rd()) + "-" + std::to_string(counter++);
-  if (std::string why = writeBytes(tmp, bytes); !why.empty()) {
-    fs::remove(tmp, ec);
+  if (std::string why = writeBytes(tmp, bytes, "wbx"); !why.empty()) {
+    // Only a temporary this call made is removed.
+    if (why != std::strerror(EEXIST))
+      fs::remove(tmp, ec);
     return Status::error(why);
   }
   fs::rename(tmp, path, ec);
@@ -424,6 +422,22 @@ Status writeFileAtomically(const std::filesystem::path &path,
                          path.string() + "': " + ec.message());
   }
   return Status::ok();
+}
+
+Status writeOutputFile(const std::filesystem::path &path,
+                       std::span<const uint8_t> bytes) {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  // What is not a regular file is written in place, as a program writes the
+  // file it is given: a rename would replace a symbolic link, a device or a
+  // FIFO itself (`-o /dev/null` made /dev/null a regular file), and a
+  // directory is an error.
+  if (fs::file_status node = fs::symlink_status(path, ec);
+      fs::exists(node) && !fs::is_regular_file(node)) {
+    std::string why = writeBytes(path, bytes, "wb");
+    return why.empty() ? Status::ok() : Status::error(why);
+  }
+  return writeFileAtomically(path, bytes);
 }
 
 StatusOr<std::vector<uint8_t>>
