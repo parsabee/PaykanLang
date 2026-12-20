@@ -2084,16 +2084,16 @@ TEST(Generics, ABoundWrongWhateverItsParameterIsIsReportedWhereItIsWritten) {
        "'shared' qualifies a reference; '(A, int)?' is a value: box it "
        "('mem::Box<(A, int)?>') to share what it holds"},
       {"Conv<mutex HPair<int, A>>",
-       "'mutex' holds an object for now, not 'HPair<int, A>': wrap the value "
-       "in a class"},
+       "'mutex' holds an object, not 'HPair<int, A>': lock a "
+       "'mem::Box<HPair<int, A>>'"},
       // And so is its optional, though ast::isRefType takes the optional of
       // an instance not resolved yet for an object's.
       {"Conv<shared HPair<int, A>?>",
        "'shared' qualifies a reference; 'HPair<int, A>?' is a value: box it "
        "('mem::Box<HPair<int, A>?>') to share what it holds"},
       {"Conv<mutex E3<int, A, NI>?>",
-       "'mutex' holds an object for now, not 'E3<int, A, NI>?': wrap the "
-       "value in a class"},
+       "'mutex' holds an object, not 'E3<int, A, NI>?': lock a "
+       "'mem::Box<E3<int, A, NI>?>'"},
       // A function value is never Hashable, whatever its parts are.
       {"Conv<HPair<(A) -> int, int>>",
        "'(A) -> int' does not implement trait 'Hashable', which 'HPair' "

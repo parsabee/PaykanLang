@@ -1317,8 +1317,14 @@ Error:
 'c' is a 'view' local; cannot assign to its field 'total'
 'await' cannot be used in a 'lock' block: the task would wait while it holds the lock
 a 'lock' block cannot hold another 'lock'
-'mutex' holds an object for now, not 'int': wrap the value in a class
+'mutex' holds an object, not 'int': share it as 'atomic int'
 ```
+
+A `mutex` holds an object: a class's, a `Str`, or the optional of one. A number, a `bool`, a
+`char` or a fixed array of them is shared as an `atomic` cell
+([below](#atomic-cells)) instead, and any other value is locked in a box, an
+object that holds it: `mutex mem::Box<Point>` (`'mutex' holds an object, not 'Point': lock
+a 'mem::Box<Point>'`), its value reached through the box's `get()` in an `inout` block.
 
 A `lock` block takes a `mutex` variable, field or parameter. A handle may also be used in a
 `parallel for` body, where each iteration takes the lock for its own block.

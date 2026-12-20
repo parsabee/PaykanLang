@@ -2606,8 +2606,8 @@ fn main() -> int {
           ":24:45: error: 'break' cannot leave a 'lock' block",
           ":25:45: error: 'continue' cannot leave a 'lock' block",
           (":27:8: error: 'n" + notMutex).c_str(),
-          ":28:3: error: 'mutex' holds an object for now, not 'int': "
-          "wrap the value in a class",
+          ":28:3: error: 'mutex' holds an object, not 'int': share it as "
+          "'atomic int'",
           (":30:8: error: 'o" + notMutex).c_str()});
 }
 

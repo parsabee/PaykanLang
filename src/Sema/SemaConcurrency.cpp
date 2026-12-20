@@ -3116,10 +3116,19 @@ bool Sema::checkQualifierApplies(ast::Qualifier q, ast::Type *inner,
     }
     return true;
   case ast::QualForm::Mutex:
+    // A lock guards an object.  A number is shared as a cell, which its
+    // atomic operations change; any other value is locked in a box (a
+    // fixed-size array or a task, which no box holds, in a class).
     if (isValue || !ast::isRefType(inner)) {
-      error(loc, std::string("'") + q.spelling() +
-                     "' holds an object for now, not '" + typeName(inner) +
-                     "': wrap the value in a class");
+      const std::string name = typeName(inner);
+      error(loc,
+            std::string("'") + q.spelling() + "' holds an object, not '" +
+                name + "': " +
+                (isAtomicContents(inner) ? "share it as 'atomic " + name + "'"
+                 : ast::isa<ast::FixedArrayType>(inner) ||
+                         ast::isa<ast::TaskType>(inner)
+                     ? std::string("hold it in a class, and lock that")
+                     : "lock a 'mem::Box<" + name + ">'"));
       return false;
     }
     return true;

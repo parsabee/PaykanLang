@@ -681,7 +681,7 @@ fn main() -> int {
 )pkn"},
     {"what a cell holds",
      By::Sema, "error",
-     "'mutex' holds an object for now, not 'int': wrap the value in a class",
+     "'mutex' holds an object, not 'int': share it as 'atomic int'",
      R"pkn(fn main() -> int {
   let c: mutex int = 1;
   return 0;
