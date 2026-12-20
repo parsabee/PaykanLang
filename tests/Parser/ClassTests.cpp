@@ -473,28 +473,49 @@ TEST(Class, FinalGoesBeforeClassOnly) {
       << r.Text;
 }
 
-// A superclass with type arguments is an error at the `<`, said as such: it
-// was `unexpected '<'; expected '{' to open the class body`.  No class
-// extends an instantiation of a generic class; a generic class extends a
-// plain one.
-TEST(Class, ASuperclassIsNotGeneric) {
+// A superclass may have type arguments: an instance of a generic class,
+// which Sema instantiates.  The class records it as written, a
+// GenericType, by the superclass's name.
+TEST(Class, ASuperclassTakesTypeArguments) {
+  namespace ast = paykan::ast;
+  auto [ok, driver] = parse("class Half<T> { v: T; }\n"
+                            "class Full extn Half<int>;\n"
+                            "class Wrap<T> extn Half<T> { w: T; }\n"
+                            "class Deep extn m::Half<Half<int>, Str>;\n"
+                            "class Base;\n"
+                            "class Plain<T> extn Base { w: T; }\n"
+                            "fn main() -> int { return 0; }\n");
+  ASSERT_TRUE(ok);
+  const auto &classes = driver->getRoot()->getClassDecls();
+  ASSERT_EQ(classes.size(), 3u);
+  const ast::GenericType *full = classes[0]->getSuperGeneric();
+  ASSERT_NE(full, nullptr);
+  EXPECT_EQ(classes[0]->getSuperClassName(), "Half");
+  EXPECT_EQ(full->getName(), "Half");
+  ASSERT_EQ(full->getNumArgs(), 1u);
+  EXPECT_EQ(ast::typeName(full->getArgs()[0]), "int");
+  EXPECT_EQ(full->getLocation().getLineStart(), 2u);
+  EXPECT_EQ(full->getLocation().getColumnStart(), 17u);
+  EXPECT_EQ(full->getLocation().getColumnEnd(), 26u);
+  const ast::GenericType *deep = classes[1]->getSuperGeneric();
+  ASSERT_NE(deep, nullptr);
+  EXPECT_EQ(deep->getName(), "m::Half");
+  EXPECT_EQ(deep->getNumArgs(), 2u);
+  EXPECT_EQ(classes[2]->getSuperGeneric(), nullptr);
+  const auto &generic = driver->getRoot()->getGenericClassDecls();
+  ASSERT_EQ(generic.size(), 3u);
+  ASSERT_NE(generic[1]->getSuperGeneric(), nullptr);
+  EXPECT_EQ(ast::typeName(generic[1]->getSuperGeneric()), "Half<T>");
+  EXPECT_EQ(generic[2]->getSuperGeneric(), nullptr);
+  EXPECT_EQ(generic[2]->getSuperClassName(), "Base");
+
+  // Written after the `is` list, it is reported with its arguments.
   auto r = parseWithDiags("class Half<T> { v: T; }\n"
-                          "class Full extn Half<int>;\n"
-                          "class Wrap<T> extn Half<T> { w: T; }\n"
-                          "class Deep extn m::Half<Half<int>, Str>;\n"
+                          "class Full is Named extn Half<int> { }\n"
                           "fn main() -> int { return 0; }\n");
   EXPECT_FALSE(r.Ok);
-  ASSERT_EQ(r.Diags.size(), 3u) << r.Text;
-  for (const auto &d : r.Diags)
-    EXPECT_EQ(d.Message, paykan::frontend::kGenericSuperclass) << r.Text;
-  EXPECT_EQ(r.Diags[0].Loc.getLineStart(), 2u);
-  EXPECT_EQ(r.Diags[0].Loc.getColumnStart(), 21u);
-  EXPECT_EQ(r.Diags[1].Loc.getLineStart(), 3u);
-  EXPECT_EQ(r.Diags[1].Loc.getColumnStart(), 24u);
-  EXPECT_EQ(r.Diags[2].Loc.getLineStart(), 4u);
-  EXPECT_EQ(r.Diags[2].Loc.getColumnStart(), 24u);
-  auto [ok, _] = parse("class Base;\n"
-                       "class Wrap<T> extn Base { w: T; }\n"
-                       "fn main() -> int { return 0; }\n");
-  EXPECT_TRUE(ok);
+  ASSERT_GE(r.Diags.size(), 1u) << r.Text;
+  EXPECT_EQ(r.Diags[0].Message,
+            "a class names its superclass before its 'is' list: write "
+            "'extn Half<int>' before 'is'");
 }

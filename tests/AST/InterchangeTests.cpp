@@ -2541,27 +2541,52 @@ TEST(Interchange, WhichFunctionsAreGeneric) {
       << error;
 }
 
-// A class's superclass with type arguments, which the grammar does not
-// have, gets the recursive-descent frontend's error, where it was "expected
-// an identifier or a qualified name (a::b)".
-TEST(Interchange, ASuperclassIsNotGeneric) {
-  for (const char *super : {"Half<int>", "m::Half<Half<int>, Str>"}) {
-    ast::ASTContext ctx;
-    std::string error;
-    const std::string text = std::string("(paykan-ast 1 (unit (class \"A\" "
-                                         "\"") +
-                             super + "\" (type-params) (fields) (methods))))";
-    EXPECT_EQ(read(text, ctx, error), nullptr) << text;
-    EXPECT_NE(error.find(paykan::frontend::kGenericSuperclass),
-              std::string::npos)
-        << text << "\n"
-        << error;
+// A class's superclass with type arguments is a (generic-type ...) in place
+// of its name, and round-trips; the instance's name as a string is no
+// superclass.
+TEST(Interchange, AGenericSuperclassIsAGenericType) {
+  parser::ParserDriver driver("recursive-descent");
+  auto path =
+      std::filesystem::temp_directory_path() /
+      ("paykan_interchange_super_" + std::to_string(::getpid()) + ".pkn");
+  {
+    std::ofstream(path) << "class Half<T> { v: T; }\n"
+                           "class Full extn Half<int>;\n"
+                           "class Wrap<T> extn Half<(T, T)> { w: T; }\n"
+                           "class Deep extn m::Half<Half<int>, Str>;\n";
   }
+  ASSERT_EQ(driver.parseFile(path.string()), 0);
+  std::filesystem::remove(path);
+  std::string text = write(*driver.getRoot());
+  EXPECT_NE(text.find("(class @2:1-2:27 \"Full\"\n"
+                      "      (generic-type @2:17-2:26 \"Half\"\n"
+                      "        (named-type \"int\"))\n"
+                      "      (type-params)"),
+            std::string::npos)
+      << text;
   ast::ASTContext ctx;
   std::string error;
+  ast::TranslationUnit *back = read(text, ctx, error);
+  ASSERT_NE(back, nullptr) << error;
+  EXPECT_EQ(dump(back), dump(driver.getRoot()));
+  EXPECT_EQ(write(*back), text);
+
+  for (const char *super : {"Half<int>", "m::Half<Half<int>, Str>"}) {
+    ast::ASTContext other;
+    const std::string bad = std::string("(paykan-ast 1 (unit (class \"A\" "
+                                        "\"") +
+                            super + "\" (type-params) (fields) (methods))))";
+    EXPECT_EQ(read(bad, other, error), nullptr) << bad;
+    EXPECT_NE(error.find("a superclass with type arguments is a "
+                         "(generic-type NAME TYPE...), not a name"),
+              std::string::npos)
+        << bad << "\n"
+        << error;
+  }
+  ast::ASTContext plain;
   EXPECT_NE(read("(paykan-ast 1 (unit (class \"A\" \"m::Base\" "
                  "(type-params \"T\") (fields) (methods))))",
-                 ctx, error),
+                 plain, error),
             nullptr)
       << error;
 }

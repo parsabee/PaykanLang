@@ -54,6 +54,7 @@ class TraitDecl;
 class StructDecl;
 class StructType;
 class EnumType;
+class GenericType;
 class MethodTable;
 
 // Base AST node with LLVM-style RTTI
@@ -2098,7 +2099,11 @@ struct ClassBody {
 // Fields are stored as VarDecl nodes (no initializer).
 // Methods are stored as FuncDecl nodes (fn keyword, full body).
 // The optional superclass is recorded by name; Sema resolves it to a
-// ClassType* and registers the fully-built ClassType in the ASTContext.
+// ClassType* and registers the fully-built ClassType in the ASTContext.  A
+// superclass with type arguments (`class IntBox extn Base<int>`, `class
+// W<T> extn Base<T>`) is also recorded as written, a GenericType, which Sema
+// instantiates: the instance is the superclass, and its name the
+// superclass name from then on.
 //
 // A generic class (`class Box<T> { ... }`) carries its type parameter names in
 // TypeParams and is a template: Sema registers it separately and instantiates
@@ -2108,6 +2113,9 @@ class ClassDecl : public Decl {
 private:
   const std::string *Name; // points into ASTContext::StringPool (stable)
   const std::string *SuperClassName; // interned; "" = no explicit superclass
+  // The superclass as written when it has type arguments (its name is
+  // SuperClassName), until Sema instantiates it; null otherwise.
+  GenericType *SuperGeneric = nullptr;
   std::vector<VarDecl *> Fields;
   std::vector<FuncDecl *> Methods;
   // Type parameter names (interned); empty for an ordinary class.
@@ -2136,6 +2144,11 @@ public:
   }
   const std::string &getSuperClassName() const { return *SuperClassName; }
   bool hasSuperClass() const { return !SuperClassName->empty(); }
+  /// `extn Base<int>`: the superclass with its type arguments, as written
+  /// (null for a superclass without them, or once Sema has instantiated
+  /// it).
+  GenericType *getSuperGeneric() const { return SuperGeneric; }
+  void setSuperGeneric(GenericType *gt) { SuperGeneric = gt; }
 
   const std::vector<VarDecl *> &getFields() const { return Fields; }
   const std::vector<FuncDecl *> &getMethods() const { return Methods; }

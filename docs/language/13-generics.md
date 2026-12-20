@@ -460,11 +460,86 @@ impl Pair<K, V> {
   works; single capital letters are the convention.
 - A parameter may not be repeated (`class P<T, T>`) and may not reuse the name
   of a type in scope (`class Bar<Foo>` when `Foo` is a class, `fn f<Str>`).
-- A generic class may extend a **concrete** class: `class Wrap<T> extn Base { … }`.
-  The superclass itself cannot be generic: `class Full extn Half<int>` and
-  `class Full<T> extn Half<T>` are syntax errors at the `<`.
+- A generic class may extend a concrete class, `class Wrap<T> extn Base { … }`, and any
+  class may extend an instance of a generic class: `class Full extn Half<int> { … }`, or
+  `class Pair<T> extn Half<(T, T)> { … }`, whose type arguments name its own parameters
+  ([Generic superclasses](#generic-superclasses)).
 - A generic class may mention its own instantiation in signatures
   (`fn link(n: Node<T>)`).
+
+### Generic superclasses
+
+A superclass may be an instance of a generic class. A class that extends `Shape<int>`
+inherits that instance's fields and methods and overrides its virtual methods as it would
+any class's; a generic class that extends `Shape<T>` does so for each of its instances, so
+`Twice<int>` extends `Shape<int>`:
+
+```pkn
+import ::io;
+
+class Shape<T> {
+  size: T;
+  view fn area() -> T;
+  view fn name() -> Str { return "shape"; }
+}
+
+impl Shape<T> {
+  fn __init__(size: T) { self.size = move size; }
+}
+
+class Square extn Shape<int> {
+  view fn area() -> int { return self.size * self.size; }
+  view fn name() -> Str { return "square"; }
+}
+
+class Twice<T is Copyable> extn Shape<T> {
+  view fn area() -> T { return self.size; }
+}
+
+fn total(xs: view Shape<int>[]) -> int {
+  t = 0;
+  i = 0;
+  while i < xs.len() {
+    t = t + xs[i].area();
+    i = i + 1;
+  }
+  return t;
+}
+
+fn main() -> int {
+  let shapes: Shape<int>[2] = [Square(3), Twice(4)];
+  io::println(Str(total(shapes)) + " " + shapes[0].name() + " " + shapes[1].name());
+  return 0;
+}
+```
+
+Output:
+
+```
+13 square shape
+```
+
+- `Shape<int>` is an ordinary class: `Square` and `Twice<int>` are its subclasses, given
+  where a `Shape<int>` is expected and told apart by `match` (`s: view Twice<int> { … }`).
+  `Twice<Str>` extends `Shape<Str>`, which is no `Shape<int>`.
+- The subclass's `__init__` calls the instance's with `__super__(...)`. A class without
+  one gets the default `__init__`, the superclass's parameters and then its own fields, so
+  `Twice(4)` infers `T = int` from `Shape`'s `__init__(size: T)`.
+- The type arguments meet the generic class's bounds: `class Twice<T> extn Sorted<T>`
+  with `class Sorted<T is Hashable>` is checked where `Twice` is instantiated.
+- A generic class named without its type arguments is no superclass (`superclass 'Shape'
+  of class 'Box' is a generic class: write its type arguments, as in 'extn Shape<T>'`),
+  nor is a type parameter (`class K<U> extn U`), a generic struct's or enum's instance
+  (`superclass 'Pair<int, int>' of class 'P' is a struct, not a class`), or an instance
+  of a `final` generic class (`cannot inherit from 'Leaf<int>': class is final`).
+- A chain of superclasses that comes back to where it started is an error, through
+  generic classes too (`class A<T> extn B<T>` and `class B<T> extn A<T>`: `cyclic
+  inheritance involving class 'A'`).
+- Another module's instance is extended like its own (`class Circle extn
+  shapes::Shape<float>`), and so a module that others import cannot tell what is
+  derived from an instance of its generic class: a field leaves such an object by `move`,
+  and a `parallel for` body calls its virtual methods, only when the generic class is
+  `final` ([Final classes](05-classes.md#final-classes)).
 
 ### `impl` Blocks
 
@@ -1011,7 +1086,7 @@ d = gen::Box<int>(1);     // the same class as c's
 | Type parameter as a name | A field, a parameter (of a function, a method, a `static fn` or a lambda), a local or a `for` variable named like a type parameter of its declaration: `class D<T> { T: int; … }`, `fn g<T>(T: int, y: T)`, `T = 3;`: `'T' is a type name and cannot be used as a field name` (`... as a parameter name`, `... as a variable`) |
 | Duplicate / shadowing type parameter | `class P<T, T>`, `class Bar<Foo>` when `Foo` is a type, `impl Box<Foo>` |
 | `impl` type parameters | `impl Box` or `impl Box<T, U>` for a one-parameter `Box`, `impl A<T>` for a non-generic `A` |
-| Generic superclass | `class Full extn Half<int> { … }`, `class Full<T> extn Half<T> { … }` (a syntax error, at the `<`; the class body is still parsed): `a superclass cannot be generic: a class, generic or not, extends a class that has no type parameters`; the generic class named without type arguments, `class H extn GC { … }`: `superclass 'GC' of class 'H' is a generic class: a superclass cannot be generic` |
+| Generic superclass | the generic class named without type arguments, `class H extn GC { … }`: `superclass 'GC' of class 'H' is a generic class: write its type arguments, as in 'extn GC<U>'`; type arguments for a class that is not generic, `class A extn Animal<int>`: `'Animal' is not a generic class and takes no type arguments`; a generic struct's or enum's instance: `superclass 'Pair<int, int>' of class 'P' is a struct, not a class`; a `final` generic class's instance: `cannot inherit from 'Leaf<int>': class is final`; a chain of superclasses back to the class, through generic classes too: `cyclic inheritance involving class 'A'` |
 | Generic method outside an `impl` block | A class body's method with type parameters of its own, `view fn map<U>(x: U) -> U` (a syntax error): `a class body's method cannot have type parameters of its own: its methods are virtual, and a generic method has no vtable slot; declare it in an 'impl' block, whose methods are called directly`; `fn __init__<U>(...)`: `'__init__' cannot have type parameters of its own: a type's constructor takes the type's`; `fn __deinit__<U>()`: `'__deinit__' cannot have type parameters of its own: it runs when its object or value is destroyed, and no call gives it type arguments` (each in a class body too); in an `impl Trait for` block: `a method of an 'impl ... for' block cannot have type parameters of its own: a trait's requirements have none` ([Generic Methods](#generic-methods)) |
 | A generic method's type parameters | `fn map<U, U>(...)`: `duplicate type parameter 'U' in generic method 'map'`; `fn map<Str>(...)`: `type parameter 'Str' of generic method 'map' shadows a type of the same name`; `fn map<T>(...)` in `impl Box<T>`: `type parameter 'T' of generic method 'map' shadows type parameter 'T' of the 'impl' block for 'Box'` (a `static fn`'s say `generic function 'Box::of'`) |
 | Type arguments of a generic method | `b.map<int, int>(f)`: `generic method 'Box<int>.map' expects 1 type argument(s), got 2`; on a method that is not generic, `p.get<int>()`: `method 'get' of 'Point' is not generic and takes no type arguments`; on a builtin method, `n.toString<int>()`: `method 'toString' of 'int' is not generic and takes no type arguments`; on a field of function type, `p.cb<int>(2)`: `'cb' is a field of function type; a call through it takes no type arguments`; on a `static fn` that is not generic: `'Point::zero' is not generic and takes no type arguments`; on one an instance does not have, `Box<int>::nope<int>(1)`: `'Box<int>' has no static function 'nope'`, as without the type arguments |
@@ -1034,7 +1109,7 @@ d = gen::Box<int>(1);     // the same class as c's
 
 ## Not Supported Yet
 
-Variance, default type arguments, explicit specialisation, generic superclasses, generic
+Variance, default type arguments, explicit specialisation, generic
 trait requirements, generic methods in a class body (a virtual method has one vtable slot),
 and a generic method or function as a function value. Each instantiation is compiled on its
 own, also over class-type arguments; sharing one compiled copy among those would be an

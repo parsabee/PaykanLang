@@ -84,13 +84,6 @@ inline constexpr std::string_view kGenericTraitImplMethod =
     "a method of an 'impl ... for' block cannot have type parameters of its "
     "own: a trait's requirements have none";
 
-/// The diagnostic every frontend reports for a superclass with type
-/// arguments, `class Full extn Half<int>` (docs/language/13-generics.md): no
-/// class extends an instantiation of a generic class.
-inline constexpr std::string_view kGenericSuperclass =
-    "a superclass cannot be generic: a class, generic or not, extends a "
-    "class that has no type parameters";
-
 /// Per-parse options.  A frontend ignores the ones it does not support.
 struct Options {
   /// Debug traces of the parser / scanner (--trace-parser,

@@ -182,7 +182,11 @@ private:
   void classDecl(const ClassDecl &d) {
     open("class", &d);
     str(d.getName());
-    str(d.getSuperClassName());
+    // `extn Half<int>`: the superclass is a (generic-type ...).
+    if (d.getSuperGeneric())
+      type(d.getSuperGeneric());
+    else
+      str(d.getSuperClassName());
     typeParams(d.getTypeParams(), d.getTypeParamBounds());
     traitList(d.getTraits());
     open("fields");

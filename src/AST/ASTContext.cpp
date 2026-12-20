@@ -410,6 +410,16 @@ void ASTContext::orderClasses(const std::vector<ClassType *> &classes) {
   }
 }
 
+void ASTContext::setClassSuper(ClassType *ct, ClassType *super) {
+  if (ClassType *old = ct->getSuperClass())
+    if (auto it = DirectSubclasses.find(old); it != DirectSubclasses.end())
+      std::erase(it->second, ct);
+  ct->setSuperClass(super);
+  if (super && ClassIndex.count(ct))
+    DirectSubclasses[super].push_back(ct);
+  DerivedClasses.clear();
+}
+
 void ASTContext::placeClass(ClassType *ct, SourceLocation at) {
   if (ClassPlaces.empty())
     PlacedAt = ClassIndex.at(ct);

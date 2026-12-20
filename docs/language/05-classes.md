@@ -1349,7 +1349,9 @@ destroyed the same way; declare it in 'impl Box<T>'`).
 ## Inheritance
 
 - Inheritance is declared with `extn`: `class Derived extn Base { … }`, the
-  superclass before the `is` list (`class Dog extn Animal is Named { … }`).
+  superclass before the `is` list (`class Dog extn Animal is Named { … }`). The
+  superclass may be an instance of a generic class, `class IntBox extn Box<int> { … }`
+  ([Generic superclasses](13-generics.md#generic-superclasses)).
 - A class may extend at most one base (no multiple inheritance).
 - An `__init__` that a derived class writes **must call `__super__(args…)` as its first
   statement**, also when the base's takes no arguments. Only when the base's constructor is the
@@ -1449,11 +1451,12 @@ impl SportsCar {
   subclass (with the same signature); it stays unimplemented.
 - A `match` arm may name an abstract class: `s: Shape { ... }` matches an object of any
   subclass of `Shape` ([Match](08-match.md#subclasses-and-arm-order)).
-- A generic class's pure virtual methods follow the same rules in each instantiation. A
-  superclass cannot be generic ([Generics](13-generics.md#declaring-a-generic-class)), so
-  nothing can implement them: a generic class with one is abstract in every instantiation,
-  a type no object has. A generic class can implement a non-generic class's pure virtual
-  methods (`class Wrap<T> extn Shape { ... }`).
+- A generic class's pure virtual methods follow the same rules in each instantiation: a
+  class that extends an instance implements them (`class Square extn Shape<int> { ... }`),
+  and a generic class does for each of its instances (`class Twice<T> extn Shape<T> { ...
+  }`; [Generic superclasses](13-generics.md#generic-superclasses)). A generic class can
+  implement a non-generic class's pure virtual methods (`class Wrap<T> extn Shape { ...
+  }`).
 - A module's pure virtual methods are part of its interface, from its source or its `.pkm`
   file; an importer works out which of its classes are abstract itself. A subclass in
   another module is concrete once it implements them.
@@ -1535,8 +1538,10 @@ fn main() -> int {
   'final' (one no class extends)`): a struct and an enum have no subclasses, and a method of
   an `impl` block is never overridden as it is. `final` is a keyword, so it names nothing
   else.
-- An instance of a generic class is extended by no class either
-  ([Generics](13-generics.md)); `final class Box<T>` says so, and changes nothing.
+- An instance of a generic class is extended like any class (`class IntBox extn
+  Box<int>`, [Generic superclasses](13-generics.md#generic-superclasses)); `final class
+  Box<T>` makes every instance of it final (`cannot inherit from 'Box<int>': class is
+  final`). The standard library's generic classes are final.
 
 What it buys is what the compiler knows of an object whose type is the class: it is of
 exactly that class.
@@ -1642,7 +1647,7 @@ created for that argument list. See [Generics](13-generics.md).
 | `self` changed in a `view fn` | A `view fn` assigns `self`'s fields or elements, calls a method on `self` that is not a `view fn`, passes them to `inout`, or passes on or stores a reference reached through `self` |
 | Multiple bases | More than one superclass (`class C extn A, B`, a syntax error) |
 | Superclass after the `is` list | `class B is Named extn A`: `a class names its superclass before its 'is' list: write 'extn A' before 'is'` (a syntax error) |
-| Superclass that is not a class | `class A extn S` with `S` a struct, an enum, a builtin type, a function, a generic struct, enum or function named without type arguments or a generic class's own type parameter: `superclass 'S' of class 'A' is a struct, not a class` (`is a generic struct, not a class`, and so on); a generic class named without type arguments: `superclass 'GC' of class 'H' is a generic class: a superclass cannot be generic`; a trait: `superclass 'T' of class 'C' is a trait, not a class: a class implements a trait with 'impl T for C { ... }'`; a name that is none of these: `superclass 'Nope' of class 'A' is not defined`. The class is still declared, without the superclass: where it, or a subclass of it, is given for another class, one that can have subclasses (`x: Animal = A()`, an argument, a return value, an array element), the mismatch is not reported again. One it could not have kept its superclass for still is: given for a type that is not a class or for a final one (`s: Str = A()`), the other way round (`a: A = Animal()`), or an `A?` given for a class. A superclass of a module whose import failed (`class P extn m::Dog`) is a follow-on of the import's error, and so are those mismatches of `P` |
+| Superclass that is not a class | `class A extn S` with `S` a struct, an enum, a builtin type, a function, a generic struct, enum or function named without type arguments or a generic class's own type parameter: `superclass 'S' of class 'A' is a struct, not a class` (`is a generic struct, not a class`, and so on); a generic class named without type arguments: `superclass 'GC' of class 'H' is a generic class: write its type arguments, as in 'extn GC<U>'`; a trait: `superclass 'T' of class 'C' is a trait, not a class: a class implements a trait with 'impl T for C { ... }'`; a name that is none of these: `superclass 'Nope' of class 'A' is not defined`. The class is still declared, without the superclass: where it, or a subclass of it, is given for another class, one that can have subclasses (`x: Animal = A()`, an argument, a return value, an array element), the mismatch is not reported again. One it could not have kept its superclass for still is: given for a type that is not a class or for a final one (`s: Str = A()`), the other way round (`a: A = Animal()`), or an `A?` given for a class. A superclass of a module whose import failed (`class P extn m::Dog`) is a follow-on of the import's error, and so are those mismatches of `P` |
 | `self` in parameter list | Writing `self` as an explicit method parameter |
 | Private member used outside its class | `c.__count`, `c.__bump()`, `self.__count` in a subclass, or in a free function: `'__count' is private to 'Counter': it is reachable only from its own methods` |
 | Module-private member used by an importer | `c._cache` or `m::Counter::_make()` outside the module that declares `Counter`: `'_cache' of 'Counter' is private to module 'm'` |

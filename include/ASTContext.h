@@ -392,6 +392,12 @@ public:
   /// declares them, whatever order their superclasses made them enter in).
   void orderClasses(const std::vector<ClassType *> &classes);
 
+  /// Make @p super the superclass of @p ct, which was registered on another
+  /// (Obj, until Sema instantiated `Base<int>` of `class C extn
+  /// Base<int>`): its vtable is @p super's, and it is among @p super's
+  /// subclasses.
+  void setClassSuper(ClassType *ct, ClassType *super);
+
   /// Note that the module being checked declares @p ct, or first names it
   /// (an instance of a generic class), at @p at.  The classes noted go
   /// together, at the place of the first one noted, in source order.

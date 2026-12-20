@@ -794,7 +794,9 @@ void ASTPrinter::visitClassDecl(ClassDecl *node) {
   printTypeParams(OS, node->getTypeParams(), node->getTypeParamBounds());
   if (node->isFinal())
     OS << " final";
-  if (node->hasSuperClass())
+  if (node->getSuperGeneric())
+    OS << " extn " << typeName(node->getSuperGeneric());
+  else if (node->hasSuperClass())
     OS << " extn " << node->getSuperClassName();
   printTraitList(OS, node->getTraits());
   OS << "\n";

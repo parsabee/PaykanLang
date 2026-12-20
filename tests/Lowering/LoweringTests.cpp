@@ -1203,13 +1203,13 @@ TEST(Lowering, ACallOfAFunctionThatReleasesNothingHoldsNoRead) {
 // that may be imported knows: `byView`'s read is held (#378).
 TEST(Lowering, ACallHoldsOnlyTheReadsOfTheClassesItMayLetGo) {
   auto l = lower(R"(
-    class Box<T is Copyable> { v: T; view fn at(k: int) -> T { return self.v; } }
-    class Cell<T> { v: T; name: Str; }
+    final class Box<T is Copyable> { v: T; view fn at(k: int) -> T { return self.v; } }
+    final class Cell<T> { v: T; name: Str; }
     class Par { name: Str; }
     impl Par { fn __init__(n: Str) { self.name = move n; } }
     class Kid<T> extn Par { v: T; }
     impl Kid<T> { fn __init__(v: T) { __super__("p"); self.v = move v; } }
-    class Tag<T> {
+    final class Tag<T> {
       v: T;
       s: Str;
       view fn equals(o: Obj) -> bool {

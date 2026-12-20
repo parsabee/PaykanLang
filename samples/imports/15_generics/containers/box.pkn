@@ -15,7 +15,8 @@ impl Box<T> {
   fn __init__(v: T) { self.v = move v; }
 }
 
-class Pair<A, B> {
+// `final`: a field leaves only an object no other class derives from.
+final class Pair<A, B> {
   a: A;
   b: B;
 }

@@ -411,7 +411,9 @@ std::string Sema::isListFix(const std::string &type,
   }
   if (!params.empty())
     h += ">";
-  if (cd && !cd->getSuperClassName().empty())
+  if (cd && cd->getSuperGeneric())
+    h += " extn " + typeName(cd->getSuperGeneric());
+  else if (cd && !cd->getSuperClassName().empty())
     h += " extn " + cd->getSuperClassName();
   return "declare it '" + h + " is " + trait + "'";
 }

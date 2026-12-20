@@ -291,10 +291,9 @@ TEST(Recovery, UnclosedBlocksAtEndOfFileAreOneError) {
   EXPECT_EQ(m.Errors, 1u) << m.Text;
 }
 
-// After a superclass's type arguments, an error at the `<`, the class body
-// is still parsed: its own errors are reported, and the next declaration
-// is.  The parse stopped at the `<`, so the body's errors went unreported.
-TEST(Recovery, AGenericSuperclassStillParsesTheBody) {
+// A class whose superclass has type arguments has its body parsed like
+// any: its errors are reported, and the next declaration is.
+TEST(Recovery, AGenericSuperclassParsesTheBody) {
   auto r = parse("class Half<T> { v: T; }\n"
                  "class Full extn Half<int> {\n" // 2
                  "  w int;\n"                    // 3
@@ -303,8 +302,6 @@ TEST(Recovery, AGenericSuperclassStillParsesTheBody) {
                  "}\n"
                  "class Wrap<T> extn Half<(T, T)> { w: T; }\n" // 7
                  "fn main() -> int { x = ; return 0; }\n");    // 8
-  EXPECT_EQ(r.Errors, 5u) << r.Text;
-  EXPECT_EQ(errorLines(r), (std::vector<size_t>{2, 3, 5, 7, 8})) << r.Text;
-  EXPECT_EQ(r.Diags[0].Message, paykan::frontend::kGenericSuperclass);
-  EXPECT_EQ(r.Diags[3].Message, paykan::frontend::kGenericSuperclass);
+  EXPECT_EQ(r.Errors, 3u) << r.Text;
+  EXPECT_EQ(errorLines(r), (std::vector<size_t>{3, 5, 8})) << r.Text;
 }

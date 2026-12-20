@@ -3822,9 +3822,9 @@ TEST(GenericsTypes, ExportedInstantiationNamesWithCommas) {
   auto dir = paykan::test::tempDir() / "pkn_sema_generics_names";
   std::filesystem::remove_all(dir);
   writeProjectFile(dir, "lib.pkn", R"(
-class Pair<A, B> { a: A; b: B; fn first() -> A { return self.a.clone(); } }
+final class Pair<A, B> { a: A; b: B; fn first() -> A { return self.a.clone(); } }
 impl Pair<A, B> { fn __init__(a: A, b: B) { self.a = move a; self.b = move b; } }
-class Box<T> { v: T; view fn get() -> view T { return self.v; } }
+final class Box<T> { v: T; view fn get() -> view T { return self.v; } }
 impl Box<T> { fn __init__(v: T) { self.v = move v; } }
 fn mkPair() -> Pair<Str, int> { return Pair<Str, int>("k", 1); }
 fn mkBoxPair() -> Box<Pair<Str, int>> { return Box<Pair<Str, int>>(mkPair()); }

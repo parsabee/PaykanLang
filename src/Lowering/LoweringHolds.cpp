@@ -1753,8 +1753,7 @@ ModuleLowering::constructorEffect(const std::string &name) {
 }
 
 bool ModuleLowering::isExactClass(const ast::ClassType *ct) {
-  return (ct->isBuiltin() && ct->getName() == names::kString) ||
-         ct->getName().find('<') != std::string::npos || ct->isFinal();
+  return (ct->isBuiltin() && ct->getName() == names::kString) || ct->isFinal();
 }
 
 // The main module of a program is imported by no module (an import of it

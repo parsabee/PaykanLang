@@ -248,8 +248,7 @@ struct Sema::ParSafety {
     return (ct && Local.count(ct)) || (st && Local.count(st));
   }
   bool isExact(const ast::ClassType *ct) const {
-    return ct == S.Ctx.getStrTy() || ct->isFinal() ||
-           ct->getName().find('<') != std::string::npos;
+    return ct == S.Ctx.getStrTy() || ct->isFinal();
   }
 
   void stmt(ast::Stmt *s);
@@ -725,8 +724,15 @@ std::string Sema::ParSafety::describeLock(const Use &u, bool deinit) const {
     // A class of this module is its author's to close, unless the module
     // derives from it itself.
     ast::ClassType *base = S.Ctx.lookupClassType(last->Class);
-    if (base && Local.count(base) && !extendedHere(base))
-      advice = "; a 'final class " + last->Class + "' has none";
+    if (base && Local.count(base) && !extendedHere(base)) {
+      // An instance's class is its template's (`final class Box<T>`).
+      auto info = S.ClassInstantiationInfo.find(base);
+      advice = "; a 'final class " +
+               (info != S.ClassInstantiationInfo.end()
+                    ? info->second.Template->getName()
+                    : last->Class) +
+               "' has none";
+    }
   } else if (!direct) {
     why = last->InLock == Lock::Value
               ? (last->Name.empty()

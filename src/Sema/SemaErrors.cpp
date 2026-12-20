@@ -231,9 +231,9 @@ bool Sema::checkUnrelatedMembers(const std::vector<ast::Type *> &members,
                                  ast::SourceLocation loc,
                                  const std::vector<ast::Type *> &unresolved) {
   // A subclass goes into the set as its base, so every error has one tag.
-  // An unresolved instance of a generic class derives from what its
-  // template extends, whatever its arguments are (a superclass is never
-  // generic), and no member derives from it.
+  // An unresolved instance of a generic class derives from the first class
+  // its template's chain reaches that is not generic, whatever its
+  // arguments are, and no member derives from it.
   std::vector<std::pair<ast::Type *, ast::ClassType *>> subs;
   for (ast::Type *m : members)
     if (auto *sc = ast::dyn_cast<ast::ClassType>(m))
@@ -241,10 +241,11 @@ bool Sema::checkUnrelatedMembers(const std::vector<ast::Type *> &members,
   for (ast::Type *u : unresolved)
     if (const auto *gt = ast::dyn_cast<ast::GenericType>(u))
       if (auto t = ClassTemplates.find(gt->getName());
-          t != ClassTemplates.end() && t->second->hasSuperClass())
-        if (ast::ClassType *super =
-                Ctx.lookupClassType(t->second->getSuperClassName()))
-          subs.emplace_back(u, super);
+          t != ClassTemplates.end())
+        if (const TemplateAncestry up = templateAncestry(t->second);
+            !up.ClassName.empty())
+          if (ast::ClassType *super = Ctx.lookupClassType(up.ClassName))
+            subs.emplace_back(u, super);
   for (const auto &[sub, sc] : subs) {
     const bool instance = sub != sc; // (sc is its template's superclass)
     for (ast::Type *base : members) {
@@ -508,8 +509,7 @@ void Sema::limitErrorExit(ErrorExit &x) {
   const std::string &name = CurrentClassCtx->MethodName;
   ast::Type *ret = CurrentReturnType;
   // The module's subclasses of the class whose method it is (a generic
-  // one by its superclass, which is not generic), each after its
-  // superclasses.
+  // one by its chain of superclasses), each after its superclasses.
   ast::ClassType *ct = CurrentClassCtx->ClassType;
   std::vector<std::pair<size_t, const ast::ClassDecl *>> byDepth;
   if (ct && Unit) {
@@ -524,11 +524,12 @@ void Sema::limitErrorExit(ErrorExit &x) {
           sub && sub != ct && sub->isSubtypeOf(ct))
         byDepth.push_back({depth(sub), cd});
     for (const ast::ClassDecl *cd : Unit->getGenericClassDecls())
-      if (ast::ClassType *super =
-              cd->hasSuperClass() ? Ctx.lookupClassType(cd->getSuperClassName())
-                                  : nullptr;
-          super && super->isSubtypeOf(ct))
-        byDepth.push_back({depth(super) + 1, cd});
+      if (derivesFrom(cd, ct)) {
+        const TemplateAncestry up = templateAncestry(cd);
+        const ast::ClassType *first =
+            up.ClassName.empty() ? nullptr : Ctx.lookupClassType(up.ClassName);
+        byDepth.push_back({depth(first) + up.Templates.size() + 1, cd});
+      }
   }
   std::stable_sort(
       byDepth.begin(), byDepth.end(),

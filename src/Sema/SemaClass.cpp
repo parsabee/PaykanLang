@@ -477,7 +477,30 @@ bool Sema::checkClassDecls(const std::vector<ast::ClassDecl *> &classDecls) {
     if (color[cd->getName()] != 0)
       return; // done, or in progress further up (a cycle, reported below)
     color[cd->getName()] = 1; // gray — in progress
-    if (cd->hasSuperClass()) {
+    if (cd->getSuperGeneric()) {
+      // `extn Base<int>`: instantiated in phase 4, once the classes of this
+      // module that its template's chain reaches are whole; a chain back to
+      // this class was reported with the templates' (SuperclassLost).
+      const TemplateAncestry up = templateAncestry(cd);
+      if (up.Lost) {
+        ok = false;
+        SuperclassLost.insert(cd->getName());
+        ErroneousClasses.insert(cd->getName());
+      } else if (!up.ClassName.empty()) {
+        if (auto it = localClasses.find(up.ClassName);
+            it != localClasses.end()) {
+          if (color[it->first] == 1) {
+            error(cd->getLocation(),
+                  "cyclic inheritance involving class '" + cd->getName() + "'");
+            ok = false;
+            SuperclassLost.insert(cd->getName());
+            ErroneousClasses.insert(cd->getName());
+          } else {
+            topoVisit(it->second);
+          }
+        }
+      }
+    } else if (cd->hasSuperClass()) {
       const auto &superName = cd->getSuperClassName();
       auto it = localClasses.find(superName);
       bool broken = false;
@@ -518,7 +541,8 @@ bool Sema::checkClassDecls(const std::vector<ast::ClassDecl *> &classDecls) {
   //          within this module resolve correctly.
   for (auto *cd : sorted) {
     ast::ClassType *superClass = nullptr;
-    if (cd->hasSuperClass() && !SuperclassLost.count(cd->getName())) {
+    if (cd->hasSuperClass() && !cd->getSuperGeneric() &&
+        !SuperclassLost.count(cd->getName())) {
       superClass = Ctx.lookupClassType(cd->getSuperClassName());
       // A final class cannot be subclassed: `Str`, and a class declared
       // `final class`.
@@ -554,6 +578,13 @@ bool Sema::checkClassDecls(const std::vector<ast::ClassDecl *> &classDecls) {
   for (auto *cd : sorted) {
     auto *ct = Ctx.lookupClassType(cd->getName());
     assert(ct && "ClassType stub must exist after pre-registration");
+    // `extn Base<int>`: the instance is the superclass (each class the
+    // template's chain reaches in this module is whole: phase 2).
+    if (cd->getSuperGeneric() && !SuperclassLost.count(cd->getName()) &&
+        !resolveGenericSuperclass(cd, ct, nullptr)) {
+      ok = false;
+      ErroneousClasses.insert(cd->getName());
+    }
     if (!populateClassType(cd, ct)) {
       ok = false;
       ErroneousClasses.insert(cd->getName());
@@ -569,6 +600,120 @@ bool Sema::checkClassDecls(const std::vector<ast::ClassDecl *> &classDecls) {
   // Remember the topological order for that pass.
   SortedClasses = std::move(sorted);
   return ok;
+}
+
+Sema::TemplateAncestry Sema::templateAncestry(const ast::ClassDecl *cd) const {
+  TemplateAncestry up;
+  StringSet seen;
+  for (const ast::ClassDecl *at = cd; at && at->hasSuperClass();) {
+    const std::string &name = at->getSuperClassName();
+    if (!at->getSuperGeneric()) {
+      up.ClassName = name;
+      break;
+    }
+    auto t = ClassTemplates.find(name);
+    if (t == ClassTemplates.end())
+      break; // no generic class: reported where it is instantiated
+    if (SuperclassLost.count(name) || !seen.insert(name).second) {
+      up.Lost = true;
+      break;
+    }
+    up.Templates.push_back(t->second);
+    at = t->second;
+  }
+  return up;
+}
+
+bool Sema::derivesFrom(const ast::ClassDecl *tmpl,
+                       const ast::ClassType *ct) const {
+  const TemplateAncestry up = templateAncestry(tmpl);
+  if (auto info = ClassInstantiationInfo.find(const_cast<ast::ClassType *>(ct));
+      info != ClassInstantiationInfo.end())
+    for (const ast::ClassDecl *t : up.Templates)
+      if (info->second.Template == t)
+        return true;
+  const ast::ClassType *c =
+      up.ClassName.empty() ? nullptr : Ctx.lookupClassType(up.ClassName);
+  return c && c->isSubtypeOf(ct);
+}
+
+void Sema::checkTemplateSuperclassCycles(const ast::TranslationUnit *tu) {
+  StringMap<const ast::ClassDecl *> classes;
+  for (const ast::ClassDecl *cd : tu->getClassDecls())
+    classes.try_emplace(cd->getName(), cd);
+  for (const ast::ClassDecl *tmpl : tu->getGenericClassDecls()) {
+    if (SuperclassLost.count(tmpl->getName()) ||
+        ClassTemplates.find(tmpl->getName()) == ClassTemplates.end() ||
+        ClassTemplates.find(tmpl->getName())->second != tmpl)
+      continue;
+    // Up the chain of superclasses by name, generic or not, in this
+    // module: one that comes back to this template has no end.
+    std::vector<const ast::ClassDecl *> path{tmpl};
+    for (const ast::ClassDecl *at = tmpl; at->hasSuperClass();) {
+      const std::string &name = at->getSuperClassName();
+      const ast::ClassDecl *next = nullptr;
+      if (at->getSuperGeneric()) {
+        if (auto t = ClassTemplates.find(name); t != ClassTemplates.end())
+          next = t->second;
+      } else if (auto c = classes.find(name); c != classes.end()) {
+        next = c->second;
+      }
+      if (next == tmpl) {
+        error(tmpl->getLocation(),
+              "cyclic inheritance involving class '" + tmpl->getName() + "'");
+        for (const ast::ClassDecl *d : path)
+          if (d->isGeneric())
+            SuperclassLost.insert(d->getName());
+        break;
+      }
+      if (!next || std::find(path.begin(), path.end(), next) != path.end())
+        break;
+      path.push_back(next);
+      at = next;
+    }
+  }
+}
+
+bool Sema::resolveGenericSuperclass(ast::ClassDecl *cd, ast::ClassType *ct,
+                                    const ast::ClassDecl *tmpl) {
+  ast::GenericType *gt = cd->getSuperGeneric();
+  const std::string &name = gt->getName();
+  const std::string &shown = tmpl ? tmpl->getName() : cd->getName();
+  const ast::SourceLocation loc =
+      gt->getLocation().isValid() ? gt->getLocation() : cd->getLocation();
+  if (!ClassTemplates.count(name) && !StructTemplates.count(name) &&
+      !EnumTemplates.count(name)) {
+    // `extn Animal<int>` of a class that is not generic; or no class.
+    if (Ctx.lookupClassType(name) || LocalClassNames.count(name))
+      reportNoClassTemplate(name, /*isClass=*/true, loc);
+    else
+      reportUndefinedSuperclass(name, shown, tmpl, loc);
+    return false;
+  }
+  ast::Type *t =
+      resolveType(gt, loc, TypeContext({"superclass of class '", shown, "'"}));
+  if (!t)
+    return false;
+  auto *super = ast::dyn_cast<ast::ClassType>(t);
+  if (!super) {
+    error(loc, "superclass '" + typeName(t) + "' of class '" + shown + "' is " +
+                   (ast::isa<ast::EnumType>(t) ? "an enum" : "a struct") +
+                   ", not a class");
+    return false;
+  }
+  if (super->isFinal()) {
+    error(loc,
+          "cannot inherit from '" + super->getName() + "': class is final");
+    return false;
+  }
+  if (super == ct || super->isSubtypeOf(ct)) {
+    error(loc, "cyclic inheritance involving class '" + shown + "'");
+    return false;
+  }
+  Ctx.setClassSuper(ct, super);
+  cd->setSuperClassName(super->getName());
+  cd->setSuperGeneric(nullptr);
+  return true;
 }
 
 bool Sema::populateClassType(ast::ClassDecl *cd, ast::ClassType *ct) {
@@ -771,8 +916,14 @@ void Sema::reportUndefinedSuperclass(const std::string &super,
                    super + " for " + target + " { ... }'");
     return;
   }
-  if (ClassTemplates.count(super)) {
-    error(loc, head + "is a generic class: a superclass cannot be generic");
+  if (auto t = ClassTemplates.find(super); t != ClassTemplates.end()) {
+    std::string args;
+    for (size_t i = 0; i < t->second->getTypeParams().size(); ++i)
+      (args += i ? ", " : "") += *t->second->getTypeParams()[i];
+    error(loc, head +
+                   "is a generic class: write its type arguments, as in "
+                   "'extn " +
+                   super + "<" + args + ">'");
     return;
   }
   const char *what = nullptr;
@@ -2224,6 +2375,8 @@ bool Sema::registerGenericTemplates(ast::TranslationUnit *tu) {
       }
   }
 
+  checkTemplateSuperclassCycles(tu);
+
   for (auto *sd : tu->getGenericStructDecls()) {
     if (StructTemplates.count(sd->getName())) {
       error(sd->getLocation(),
@@ -3589,9 +3742,11 @@ ast::ClassType *Sema::instantiateClass(const std::string &name,
   OriginSource inOrigin(*this, origin);
   bool ok = true;
 
-  // Superclass (phases 2-3 of checkClassDecls, for this one class).
+  // Superclass (phases 2-3 of checkClassDecls, for this one class).  One
+  // with type arguments, `extn Base<T>`, is instantiated once this class is
+  // registered (below): its fields may name this one.
   ast::ClassType *superClass = nullptr;
-  if (clone->hasSuperClass()) {
+  if (clone->hasSuperClass() && !clone->getSuperGeneric()) {
     const auto &superName = clone->getSuperClassName();
     superClass = Ctx.lookupClassType(superName);
     if (!superClass) {
@@ -3638,6 +3793,17 @@ ast::ClassType *Sema::instantiateClass(const std::string &name,
   // importers see it, wherever it was instantiated.
   if (origin)
     ImportedTypeOrigins[instName] = origin->Module;
+
+  // `class W<T> extn Base<T>`: `Base<int>` is `W<int>`'s superclass.  A
+  // template whose chain comes back to it was reported (SuperclassLost).
+  if (clone->getSuperGeneric()) {
+    if (SuperclassLost.count(tmpl->getName())) {
+      ++SuppressedFollowOns;
+      ok = false;
+    } else if (!resolveGenericSuperclass(clone, ct, tmpl)) {
+      ok = false;
+    }
+  }
 
   {
     TypeParamScope params(*this, tmpl->getTypeParams());
@@ -4377,6 +4543,66 @@ Sema::inferenceForms(const std::vector<ast::Expr *> &args,
   return forms;
 }
 
+std::pair<const ast::FuncDecl *, const std::vector<const std::string *> *>
+Sema::templateInit(const ast::ClassDecl *tmpl) const {
+  const ast::FuncDecl *init = nullptr;
+  const std::vector<const std::string *> *params = &tmpl->getTypeParams();
+  for (auto *m : tmpl->getMethods())
+    if (m->getName() == names::kMethodInit)
+      init = m;
+  if (auto impls = TemplateImpls.find(tmpl);
+      !init && impls != TemplateImpls.end())
+    for (auto *im : impls->second)
+      for (auto *m : im->getMethods())
+        if (!im->getTrait() && m->getName() == names::kMethodInit) {
+          init = m;
+          params = &im->getTypeParams();
+        }
+  return {init, params};
+}
+
+void Sema::defaultInitParams(const ast::ClassDecl *tmpl,
+                             std::vector<ast::Type *> &out, unsigned depth) {
+  // Another module's template's types, as this context spells them.
+  auto here = [&](const ast::Decl *of, ast::Type *ty) {
+    if (!foreignOrigin(of))
+      return ty;
+    return ast::ASTCloner(Ctx, {}, nullptr, /*foreign=*/true).cloneType(ty);
+  };
+  // The superclass constructor's parameters first.
+  if (const ast::GenericType *gt = tmpl->getSuperGeneric()) {
+    // `extn Base<T>`: Base's, by its own names for its type parameters,
+    // with this class's arguments put in.
+    auto st = ClassTemplates.find(gt->getName());
+    if (st != ClassTemplates.end() && depth < kMaxInstantiationDepth &&
+        !SuperclassLost.count(gt->getName())) {
+      const ast::ClassDecl *super = st->second;
+      const auto [init, names] = templateInit(super);
+      std::vector<ast::Type *> params;
+      if (init)
+        for (const auto &p : init->getParams())
+          params.push_back(here(super, p.ParamType));
+      else
+        defaultInitParams(super, params, depth + 1);
+      std::unordered_map<std::string, ast::Type *> subst;
+      for (size_t i = 0; i < names->size() && i < gt->getNumArgs(); ++i)
+        subst[*(*names)[i]] = gt->getArgs()[i];
+      ast::ASTCloner cloner(Ctx, std::move(subst), nullptr);
+      for (ast::Type *p : params)
+        out.push_back(here(tmpl, cloner.cloneType(p)));
+    }
+  } else if (auto *super = tmpl->hasSuperClass()
+                               ? Ctx.lookupClassType(tmpl->getSuperClassName())
+                               : nullptr) {
+    if (auto *superInit = super->findMethod(names::kMethodInit))
+      out.insert(out.end(), superInit->getParamTypes().begin(),
+                 superInit->getParamTypes().end());
+  }
+  // Then the fields.
+  for (auto *f : tmpl->getFields())
+    out.push_back(here(tmpl, f->getType()));
+}
+
 bool Sema::resolveGenericCall(ast::CallExpr *node,
                               const std::vector<ast::Type *> &argTypes,
                               ast::Type *expected) {
@@ -4424,19 +4650,7 @@ bool Sema::resolveGenericCall(ast::CallExpr *node,
       // Constructor-argument inference: `Box(3)` unifies __init__'s
       // parameter types with the argument types, by the type parameters'
       // names in the class body or the `impl` block it is in.
-      const ast::FuncDecl *init = nullptr;
-      const std::vector<const std::string *> *params = &tmpl->getTypeParams();
-      for (auto *m : tmpl->getMethods())
-        if (m->getName() == names::kMethodInit)
-          init = m;
-      if (auto impls = TemplateImpls.find(tmpl);
-          !init && impls != TemplateImpls.end())
-        for (auto *im : impls->second)
-          for (auto *m : im->getMethods())
-            if (!im->getTrait() && m->getName() == names::kMethodInit) {
-              init = m;
-              params = &im->getTypeParams();
-            }
+      const auto [init, params] = templateInit(tmpl);
       std::vector<ast::Type *> paramTypes;
       std::vector<ast::ParamMode> modes;
       if (init) {
@@ -4445,15 +4659,7 @@ bool Sema::resolveGenericCall(ast::CallExpr *node,
           modes.push_back(p.Mode);
         }
       } else {
-        // The default __init__: the superclass constructor's parameters (a
-        // generic class's superclass is not generic), then the fields.
-        if (auto *super = tmpl->hasSuperClass()
-                              ? Ctx.lookupClassType(tmpl->getSuperClassName())
-                              : nullptr)
-          if (auto *superInit = super->findMethod(names::kMethodInit))
-            paramTypes = superInit->getParamTypes();
-        for (auto *f : tmpl->getFields())
-          paramTypes.push_back(here(tmpl, f->getType()));
+        defaultInitParams(tmpl, paramTypes);
       }
       const auto forms = inferenceForms(node->getArguments(), [&](size_t i) {
         return i < modes.size() ? modes[i] : ast::ParamMode::Value;

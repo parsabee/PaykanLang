@@ -1547,9 +1547,11 @@ fn main() -> int {
 }
 
 // A module that others may import does not know what is derived from its
-// classes: a virtual call cannot be resolved, one on a generic instance and
-// an `impl` block's can.  A lambda's body is judged only where it is called;
-// its own `parallel for` is checked.
+// classes: a virtual call cannot be resolved, one on an instance of a
+// `final` generic class and an `impl` block's can; one on an instance of
+// another generic class cannot either, as `class D extn G<int>` derives from
+// it.  A lambda's body is judged only where it is called; its own `parallel
+// for` is checked.
 TEST(Concurrency, ParallelForInAModuleThatMayBeImported) {
   auto r = semaCheck(R"(import ::io;
 class C { view fn m() -> int { return 1; } }
@@ -1557,8 +1559,10 @@ impl C {
   fn __init__() { }
   view fn direct() -> int { return 2; }
 }
-class G<T> { view fn m() -> int { return 1; } }
+final class G<T> { view fn m() -> int { return 1; } }
 impl G<T> { fn __init__() { } }
+class H<T> { view fn m() -> int { return 1; } }
+impl H<T> { fn __init__() { } }
 fn f() {
   parallel for i in 0..2 {
     let o = C();
@@ -1569,6 +1573,7 @@ fn f() {
     let g = G<int>();
     let h = g.m();
     let w = fn(x: int) -> int { io::println("in a lambda"); return x; };
+    let k = H<int>().m();
   }
   let v = fn(x: int) -> int {
     parallel for i in 0..x { io::println("in its loop"); }
@@ -1576,18 +1581,21 @@ fn f() {
   };
 }
 )");
-  EXPECT_EQ(r.ErrorCount, 4u) << r.Diagnostics;
+  EXPECT_EQ(r.ErrorCount, 5u) << r.Diagnostics;
   const std::string may = "', which a class derived from 'C' may override";
   const std::string prefix = ": error: a 'parallel for' body cannot call '";
   expectErrors(
-      r, {(":13:13" + prefix + "C.m" + may).c_str(),
-          (":14:13" + prefix + "C.equals" + may).c_str(),
-          (":15:13" + prefix + "C.toString" + may).c_str(),
-          (":21:30" + prefix +
+      r, {(":15:13" + prefix + "C.m" + may).c_str(),
+          (":16:13" + prefix + "C.equals" + may).c_str(),
+          (":17:13" + prefix + "C.toString" + may).c_str(),
+          (":21:13" + prefix +
+           "H<int>.m', which a class derived from 'H<int>' may override")
+              .c_str(),
+          (":24:30" + prefix +
            "::io::println<Str>', which calls '::io::_println', which is not "
            "par-safe")
               .c_str()});
-  expectCleanLines(r, {":12:", ":16:", ":17:", ":18:"});
+  expectCleanLines(r, {":14:", ":18:", ":19:", ":20:"});
 }
 
 // `==` on a struct is its own `equals` when it writes one (Equatable), else
@@ -4050,11 +4058,12 @@ fn main() -> int {
   // runs when it is called.
   expectCleanLines(r, {":25:", ":26:"});
 
-  // A module that others import does not know the classes they derive.
+  // A module that others import does not know the classes they derive,
+  // from an instance of a generic class too, unless it is `final`.
   auto open = semaCheck(R"(class Counts { total: int; }
 class Base { n: int; view fn size() -> int { return self.n; } }
 final class Leaf { n: int; view fn size() -> int { return self.n; } }
-class Box<T> { v: T; view fn get() -> int { return 1; } }
+final class Box<T> { v: T; view fn get() -> int { return 1; } }
 fn measure(c: mutex Counts, b: view Base, l: view Leaf, x: view Box<int>) -> int {
   r = 0;
   lock c as v: inout {
@@ -4084,6 +4093,21 @@ fn held(c: mutex Counts, b: view Base) -> int {
               "override; a 'final class Base' has none)" +
               only)
                  .c_str()});
+  auto generic = semaCheck(R"(class Counts { total: int; }
+class Box<T> { v: T; view fn get() -> int { return 1; } }
+fn measure(c: mutex Counts, x: view Box<int>) -> int {
+  r = 0;
+  lock c as v: inout { r = x.get(); }
+  return r;
+}
+)");
+  EXPECT_EQ(generic.ErrorCount, 1u) << generic.Diagnostics;
+  expectErrors(generic,
+               {(":5:28: error: 'Box<int>.get'" + may +
+                 " (a class derived from 'Box<int>' may override it; a "
+                 "'final class Box' has none)" +
+                 only)
+                    .c_str()});
 }
 
 // What a `lock` block runs without writing a call is its to answer for too:

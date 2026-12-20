@@ -279,7 +279,7 @@ fn listToString<T is Showable>(xs: view List<T>) -> Str {
 // and the next node's `prev` (and, for the last node, the list's
 // `__tail`) reaches it by a `weak mutable` reference, so the chain holds no
 // cycle and a node is changed from either side.
-class _Node<T> {
+final class _Node<T> {
   value: T;
   next: shared mutable _Node<T>?;
   prev: weak mutable _Node<T>?;
@@ -288,7 +288,7 @@ class _Node<T> {
 // A doubly linked list: both ends are O(1) to reach, add to and remove
 // from.  `__head` owns the first node and each node the next; `__tail`
 // reaches the last one by a `weak mutable` reference.
-class LinkedList<T> {
+final class LinkedList<T> {
   __head: shared mutable _Node<T>?;
   __tail: weak mutable _Node<T>?;
   __len: unsigned;
@@ -600,7 +600,7 @@ impl Queue<T is Cloneable> {
 // One key and its value, in its bucket's chain.  The entries are `shared
 // mutable`: the entry before one (or its bucket) owns it, and a lookup reaches
 // it through a copy of that link, which changes it.
-class _Entry<K, V> {
+final class _Entry<K, V> {
   key: K;
   value: V;
   hash: int;
@@ -609,7 +609,7 @@ class _Entry<K, V> {
 
 // The table of a HashMap or a HashSet: its buckets, each the first entry of
 // its chain or None, and its number of keys.
-class _Table<K is Hashable, V> {
+final class _Table<K is Hashable, V> {
   __buckets: mem::Buffer<shared mutable _Entry<K, V>?>;
   __size: unsigned;
 }
@@ -990,7 +990,7 @@ enum Order { Min, Max }
 // elements of equal priority pop in the order they were pushed.  Every
 // element carries a sequence number for that, and the heap orders by
 // (priority, sequence).
-class _Heap<T> {
+final class _Heap<T> {
   __values: mem::Buffer<T>;
   __priorities: mem::Buffer<int>;
   __order: mem::Buffer<unsigned>;
