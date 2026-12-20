@@ -2429,6 +2429,11 @@ private:
   /// Record the kinds of @p fn's `view` / `inout` parameters, just declared
   /// in the current scope, and how it returns its result (CurrentResult).
   void declareParamKinds(const ast::FuncDecl *fn);
+  /// False (after reporting @p what at @p loc) when a parameter of mode
+  /// @p mode and type @p ty is an `inout` cell, which is never lent by
+  /// address: a function's, a lambda's or a function type's.
+  bool checkNoInoutCell(ast::ParamMode mode, ast::Type *ty,
+                        const std::string &what, ast::SourceLocation loc);
   /// The rules of the local borrow @p node (`x: view = e;`, `x: inout =
   /// k;`), just declared in the current scope: records its kind.
   bool checkLocalBorrow(const ast::VarDecl *node);

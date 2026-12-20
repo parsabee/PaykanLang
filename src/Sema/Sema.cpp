@@ -1680,7 +1680,8 @@ ast::Type *Sema::resolveFunctionAnnotation(ast::FunctionType *fnt,
     }
     // A borrow is written with no qualifier, as a function's parameter
     // is; a template's `view T` keeps T's.
-    if (!checkBorrowQualifier(q, fnt->getMode(i), what.str(), loc))
+    if (!checkBorrowQualifier(q, fnt->getMode(i), what.str(), loc) ||
+        !checkNoInoutCell(fnt->getMode(i), pty, what.str(), loc))
       return nullptr;
     params.push_back(pty);
     modes.push_back(fnt->getMode(i));

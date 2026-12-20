@@ -279,6 +279,9 @@ ast::Type *Sema::checkLambda(ast::LambdaExpr *node) {
       p.ParamType = pty;
     else
       ok = false;
+    if (!checkNoInoutCell(p.Mode, pty, "parameter '" + p.getName() + "'",
+                          p.Loc))
+      ok = false;
     paramTys.push_back(pty ? pty : Ctx.getPoisonTy());
     modes.push_back(p.Mode);
     paramQuals.push_back(p.Qual);

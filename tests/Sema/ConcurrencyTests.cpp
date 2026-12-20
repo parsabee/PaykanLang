@@ -3217,6 +3217,27 @@ fn main() -> int { return 0; }
                 "through"});
 }
 
+// A lambda's parameter and a function type's follow a function's (#493):
+// an `inout` cell is refused where it is written, and a `view` one is not.
+TEST(Concurrency, ALambdaOrAFunctionTypeLendsNoCellByAddress) {
+  auto r = semaCheck(R"(fn apply(op: (inout atomic int) -> void) { }
+fn main() -> int {
+  let g = fn(c: inout atomic int) { c += 1; };
+  h: (inout atomic int?) -> void = None;
+  let k = fn(c: view atomic int) { c += 1; };
+  m: (view atomic int) -> void = k;
+  return 0;
+}
+)");
+  const std::string why = " is 'inout': an 'atomic' cell is never lent by "
+                          "address; borrow it with 'view', which its "
+                          "operations go through";
+  EXPECT_EQ(r.ErrorCount, 3u) << r.Diagnostics;
+  expectErrors(r, {(":1:10: error: parameter 'op' parameter 1" + why).c_str(),
+                   (":3:14: error: parameter 'c'" + why).c_str(),
+                   (":4:3: error: variable 'h' parameter 1" + why).c_str()});
+}
+
 // A capture is a copy, and a cell does not copy: it is named by its own
 // message, not by the move-only one, which would call it a value that moves.
 TEST(Concurrency, ACellIsNotCaptured) {
