@@ -1268,7 +1268,8 @@ int64_t aggregateKind(const ast::TupleType *t) {
 } // namespace
 
 void ModuleLowering::appendTupleLayout(std::vector<int64_t> &words,
-                                       ast::TupleType *t) {
+                                       ast::TupleType *t,
+                                       std::vector<ast::Type *> &customs) {
   auto *st = ast::dyn_cast<ast::StructType>(t);
   words.push_back(static_cast<int64_t>(t->getArity()));
   // A variant's fields are shown under the variant's name, `Move(x: 1)`.
@@ -1278,63 +1279,92 @@ void ModuleLowering::appendTupleLayout(std::vector<int64_t> &words,
   else if (st)
     appendName(words, writtenTypeName(st->getName()));
   for (size_t i = 0; i < t->getArity(); ++i) {
-    ast::Type *e = t->getElementType(i);
-    const int64_t off = tupleElementOffset(t, i);
     if (st)
       appendName(words, st->getFieldName(i));
-    if (auto *et = isResultType(e) ? resultCarrier(e)
-                                   : ast::dyn_cast<ast::EnumType>(e)) {
-      words.push_back(names::kNativeKindEnum);
-      words.push_back(off);
-      appendEnumLayout(words, et);
-      continue;
-    }
-    // An optional enum: the presence flag at the entry's offset, then a
-    // whole entry for the value (Runtime.h, "Tuples"), as an optional
-    // struct's is; an enum without fields is the payload of an inline
-    // optional (8 bytes in).  An optional result or set value is one of
-    // its carrier.
-    ast::Type *optValue =
-        ast::isa<ast::OptionalType>(e) ? ast::stripOptional(e) : nullptr;
-    if (auto *et = !optValue ? nullptr
-                   : isResultType(optValue)
-                       ? resultCarrier(optValue)
-                       : ast::dyn_cast<ast::EnumType>(optValue)) {
-      words.push_back(names::kNativeKindOptional);
-      words.push_back(off);
-      words.push_back(names::kNativeKindEnum);
-      words.push_back(names::kNativeKindEnum);
-      words.push_back(off + (ast::isPayloadEnum(et)
-                                 ? memOptionalPayloadOffset(e)
-                                 : int64_t{8}));
-      appendEnumLayout(words, et);
-      continue;
-    }
-    ast::TupleType *nested = ast::isFunctionValue(e)
-                                 ? functionValueShape()
-                                 : ast::dyn_cast<ast::TupleType>(e);
-    words.push_back(nested ? aggregateKind(nested)
-                           : int64_t{nativeTypeKind(e)});
+    appendLayoutEntry(words, t->getElementType(i), tupleElementOffset(t, i),
+                      customs);
+  }
+}
+
+void ModuleLowering::appendLayoutEntry(std::vector<int64_t> &words,
+                                       ast::Type *e, int64_t off,
+                                       std::vector<ast::Type *> &customs) {
+  // A struct or an enum that writes its own `equals` or `toString`: its
+  // index in the caller's table of functions, which of the two it writes,
+  // then its entry, for what it does not write.
+  const bool ownEq = ownSlotMethod(e, names::kMethodEquals) != nullptr;
+  const bool ownText = ownSlotMethod(e, names::kMethodToString) != nullptr;
+  if (ownEq || ownText) {
+    auto at = std::find(customs.begin(), customs.end(), e);
+    if (at == customs.end())
+      at = customs.insert(at, e);
+    words.push_back(names::kNativeKindCustom);
     words.push_back(off);
-    if (nested) {
-      appendTupleLayout(words, nested);
-    } else if (ast::isMemOptional(e)) {
-      // An optional tuple or struct: the presence flag at the entry's
-      // offset, then a whole entry for the value (Runtime.h, "Tuples").
-      auto *value = ast::cast<ast::TupleType>(ast::stripOptional(e));
-      words.push_back(aggregateKind(value));
-      words.push_back(aggregateKind(value));
-      words.push_back(off + memOptionalPayloadOffset(e));
-      appendTupleLayout(words, value);
-    } else if (ast::isa<ast::OptionalType>(e))
-      words.push_back(ast::isValueOptional(e)
-                          ? int64_t{nativeTypeKind(ast::stripOptional(e))}
-                          : int64_t{names::kNativeKindObject});
+    words.push_back(static_cast<int64_t>(at - customs.begin()));
+    words.push_back(ownEq ? 1 : 0);
+    words.push_back(ownText ? 1 : 0);
+  }
+  if (auto *et = isResultType(e) ? resultCarrier(e)
+                                 : ast::dyn_cast<ast::EnumType>(e)) {
+    words.push_back(names::kNativeKindEnum);
+    words.push_back(off);
+    appendEnumLayout(words, et, customs);
+    return;
+  }
+  // A fixed-size array: its elements one after another, each an entry at
+  // its own start.
+  if (auto *ft = ast::dyn_cast<ast::FixedArrayType>(e)) {
+    words.push_back(names::kNativeKindArray);
+    words.push_back(off);
+    words.push_back(static_cast<int64_t>(ft->getLength()));
+    words.push_back(memLayout(ft->getElementType()).Size);
+    appendLayoutEntry(words, ft->getElementType(), 0, customs);
+    return;
+  }
+  // An optional enum: the presence flag at the entry's offset, then a
+  // whole entry for the value (Runtime.h, "Tuples"), as an optional
+  // struct's is; an enum without fields is the payload of an inline
+  // optional (8 bytes in).  An optional result or set value is one of its
+  // carrier.
+  ast::Type *optValue =
+      ast::isa<ast::OptionalType>(e) ? ast::stripOptional(e) : nullptr;
+  if (auto *et = !optValue ? nullptr
+                 : isResultType(optValue)
+                     ? resultCarrier(optValue)
+                     : ast::dyn_cast<ast::EnumType>(optValue)) {
+    words.push_back(names::kNativeKindOptional);
+    words.push_back(off);
+    words.push_back(names::kNativeKindEnum);
+    appendLayoutEntry(words, optValue,
+                      off + (ast::isPayloadEnum(et)
+                                 ? memOptionalPayloadOffset(e)
+                                 : int64_t{8}),
+                      customs);
+    return;
+  }
+  ast::TupleType *nested = ast::isFunctionValue(e)
+                               ? functionValueShape()
+                               : ast::dyn_cast<ast::TupleType>(e);
+  words.push_back(nested ? aggregateKind(nested) : int64_t{nativeTypeKind(e)});
+  words.push_back(off);
+  if (nested) {
+    appendTupleLayout(words, nested, customs);
+  } else if (ast::isMemOptional(e)) {
+    // An optional tuple or struct: the presence flag at the entry's
+    // offset, then a whole entry for the value (Runtime.h, "Tuples").
+    auto *value = ast::cast<ast::TupleType>(ast::stripOptional(e));
+    words.push_back(aggregateKind(value));
+    appendLayoutEntry(words, value, off + memOptionalPayloadOffset(e), customs);
+  } else if (ast::isa<ast::OptionalType>(e)) {
+    words.push_back(ast::isValueOptional(e)
+                        ? int64_t{nativeTypeKind(ast::stripOptional(e))}
+                        : int64_t{names::kNativeKindObject});
   }
 }
 
 void ModuleLowering::appendEnumLayout(std::vector<int64_t> &words,
-                                      ast::EnumType *et) {
+                                      ast::EnumType *et,
+                                      std::vector<ast::Type *> &customs) {
   const auto &variants = et->getVariants();
   words.push_back(static_cast<int64_t>(variants.size()));
   for (size_t i = 0; i < variants.size(); ++i) {
@@ -1344,7 +1374,7 @@ void ModuleLowering::appendEnumLayout(std::vector<int64_t> &words,
     if (!payload)
       continue;
     words.push_back(variantPayloadOffset(et, i));
-    appendTupleLayout(words, payload);
+    appendTupleLayout(words, payload, customs);
   }
 }
 
@@ -1364,9 +1394,10 @@ Val ModuleLowering::internLayout(
   return Val::symbol(it->second, Type::Ptr);
 }
 
-Val ModuleLowering::emitTupleLayout(ast::TupleType *tt) {
+Val ModuleLowering::emitTupleLayout(ast::TupleType *tt,
+                                    std::vector<ast::Type *> &customs) {
   std::vector<int64_t> words;
-  appendTupleLayout(words, tt);
+  appendTupleLayout(words, tt, customs);
   // A struct's and a tuple's are named apart, as they were.
   return internLayout(InternedTupleLayouts,
                       ast::isa<ast::StructType>(tt)
@@ -1381,10 +1412,12 @@ Val ModuleLowering::emitTupleToString(ast::Expr *e) {
   if (!addr)
     return Val();
   auto *tt = ast::cast<ast::TupleType>(e->getResolvedType());
-  Val str =
-      callRuntime(ast::isa<ast::StructType>(tt) ? names::kPaykanStructToString
-                                                : names::kPaykanTupleToString,
-                  {addr, emitTupleLayout(tt)}, "tup.str");
+  std::vector<ast::Type *> customs;
+  Val layout = emitTupleLayout(tt, customs);
+  Val str = callRuntime(
+      ast::isa<ast::StructType>(tt) ? names::kPaykanStructToString
+                                    : names::kPaykanTupleToString,
+      {addr, layout, emitSlotTable(customs, /*text=*/true)}, "tup.str");
   releaseMemTemps(mark);
   trackStringTemp(str);
   return str;
@@ -1398,12 +1431,133 @@ Val ModuleLowering::emitTupleEquals(ast::Expr *a, ast::Expr *b) {
     return Val();
   // A function value compares as its shape: the same code and closure.
   auto *tt = ast::cast<ast::TupleType>(memShapeOf(a->getResolvedType()));
-  Val eq =
-      callRuntime(ast::isa<ast::StructType>(tt) ? names::kPaykanStructEquals
-                                                : names::kPaykanTupleEquals,
-                  {pa, pb, emitTupleLayout(tt)}, "tup.eq");
+  // A struct's own `equals` (Equatable).
+  if (ownSlotMethod(tt, names::kMethodEquals)) {
+    Val eq = emitOwnEquals(tt, pa, pb);
+    releaseMemTemps(mark);
+    return eq;
+  }
+  std::vector<ast::Type *> customs;
+  Val layout = emitTupleLayout(tt, customs);
+  Val eq = callRuntime(
+      ast::isa<ast::StructType>(tt) ? names::kPaykanStructEquals
+                                    : names::kPaykanTupleEquals,
+      {pa, pb, layout, emitSlotTable(customs, /*text=*/false)}, "tup.eq");
   releaseMemTemps(mark);
   return B.cmp(CmpPred::Ne, eq, Val::i64(0), "eq");
+}
+
+Val ModuleLowering::emitFixedArrayEquals(ast::Expr *a, ast::Expr *b) {
+  size_t mark = MemTemps.size();
+  Val pa = emitMemAddress(a);
+  Val pb = pa ? emitMemAddress(b) : Val();
+  if (!pb)
+    return Val();
+  // The layout of a tuple of the one array, at its start.
+  std::vector<ast::Type *> customs;
+  std::vector<int64_t> words{1};
+  appendLayoutEntry(words, a->getResolvedType(), 0, customs);
+  Val layout = internLayout(InternedTupleLayouts, names::kTupleLayoutGlobalName,
+                            std::move(words));
+  Val eq =
+      callRuntime(names::kPaykanTupleEquals,
+                  {pa, pb, layout, emitSlotTable(customs, false)}, "array.eq");
+  releaseMemTemps(mark);
+  return B.cmp(CmpPred::Ne, eq, Val::i64(0), "eq");
+}
+
+// -- A struct's or an enum's own `equals` and `toString`
+
+ast::MethodDecl *ModuleLowering::ownSlotMethod(ast::Type *ty,
+                                               const std::string &name) {
+  // Sema lets a struct or an enum write the two only as Equatable's and
+  // Showable's (Sema::checkValueSlotMethod).
+  if (!ast::isa<ast::StructType>(ty) && !ast::isa<ast::EnumType>(ty))
+    return nullptr;
+  ast::MethodTable *table = ty->methods();
+  return table ? table->find(name) : nullptr;
+}
+
+pir::Function *ModuleLowering::ownSlotFunction(ast::Type *ty,
+                                               const std::string &name) {
+  const std::string &owner = valueTypeName(ty);
+  pir::Function *fn = lookupTypeFunction(owner, owner + names::kNameSep + name);
+  if (!fn)
+    reportInternalError("no function for the '" + name + "' of '" + owner +
+                        "'");
+  return fn;
+}
+
+Val ModuleLowering::emitOwnEquals(ast::Type *ty, const Val &a, const Val &b) {
+  pir::Function *fn = ownSlotFunction(ty, names::kMethodEquals);
+  if (!fn)
+    return Val();
+  // `other: view Self` is the value's address, or an enum without fields
+  // itself.
+  Val other = fn->Sig.Params[1] == Type::Ptr
+                  ? b
+                  : B.ptrLoad(b, fn->Sig.Params[1], "other");
+  return B.call(fn->Name, fn->Sig, {a, other}, "own.eq");
+}
+
+Val ModuleLowering::emitOwnToString(ast::Type *ty, const Val &addr) {
+  pir::Function *fn = ownSlotFunction(ty, names::kMethodToString);
+  if (!fn)
+    return Val();
+  return B.call(fn->Name, fn->Sig, {addr}, "own.str");
+}
+
+const std::string &ModuleLowering::slotFunction(ast::Type *ty, bool text) {
+  auto [it, added] = SlotFunctions.try_emplace({ty, text});
+  if (!added)
+    return it->second;
+  // Function names are global across the program's modules: the module's
+  // name is part of them.
+  it->second = std::string(names::kSlotFnPrefix) + Mod.Name + names::kNameSep +
+               std::to_string(SlotFunctions.size() - 1) + names::kNameSep +
+               (text ? names::kSlotFnText : names::kSlotFnEquals);
+  pir::Signature sig;
+  sig.Params = text ? std::vector<Type>{Type::Ptr}
+                    : std::vector<Type>{Type::Ptr, Type::Ptr};
+  sig.Ret = text ? Type::Box : Type::I64;
+  pir::Function *fn = getOrCreateFunction(it->second, sig);
+  FunctionStateGuard state(*this, fn, nullptr, /*methodClassTy=*/nullptr);
+  Val a(pir::Operand::value(fn->Params[0]), Type::Ptr);
+  if (text) {
+    B.emitRet(emitOwnToString(ty, a));
+  } else {
+    Val b(pir::Operand::value(fn->Params[1]), Type::Ptr);
+    B.emitRet(
+        B.select(emitOwnEquals(ty, a, b), Val::i64(1), Val::i64(0), "eq.word"));
+  }
+  return it->second;
+}
+
+Val ModuleLowering::emitSlotTable(const std::vector<ast::Type *> &customs,
+                                  bool text) {
+  if (customs.empty())
+    return B.cast(Val::i64(0), Type::Ptr, "no.fns");
+  // Two words a type, its `equals` then its `toString`: the one this use
+  // calls, the other NULL.
+  pir::LocalId table =
+      B.addMemLocal("slot.fns", 16 * static_cast<int64_t>(customs.size()), 8);
+  Val base = B.localAddr(table, "slot.fns.addr");
+  for (size_t k = 0; k < customs.size(); ++k) {
+    const bool writes = ownSlotMethod(customs[k], text ? names::kMethodToString
+                                                       : names::kMethodEquals);
+    Val fn = writes
+                 ? B.cast(B.fnAddr(slotFunction(customs[k], text), "slot.fn"),
+                          Type::I64, "slot.fn.word")
+                 : Val::i64(0);
+    B.ptrStore(k == 0 ? base
+                      : B.ptrAdd(base, Val::i64(16 * static_cast<int64_t>(k)),
+                                 "slot.eq.addr"),
+               text ? Val::i64(0) : fn);
+    B.ptrStore(B.ptrAdd(base, Val::i64(16 * static_cast<int64_t>(k) + 8),
+                        "slot.str.addr"),
+               text ? fn : Val::i64(0));
+  }
+  return base;
 }
 
 } // namespace paykan::lowering

@@ -702,17 +702,35 @@ Val ModuleLowering::ExprEmitter::visitBinaryExpr(ast::BinaryExpr *node) {
     ast::Type *lt = node->getLHS()->getResolvedType();
     ast::Type *rt = node->getRHS()->getResolvedType();
     // A function value compares as an optional does (emitOptionalEquality):
-    // against None, or as the same code and closure.
+    // against None, or as the same code and closure.  A struct or a tagged
+    // union that writes its own `equals` (Equatable) is compared by it.
     if (ast::isa<ast::OptionalType>(lt) || ast::isa<ast::OptionalType>(rt) ||
         ast::isa<ast::TupleType>(lt) || ast::isFunctionValue(lt) ||
-        ast::isFunctionValue(rt) || ast::isTaggedUnion(lt)) {
+        ast::isFunctionValue(rt) || ast::isTaggedUnion(lt) ||
+        ast::isa<ast::FixedArrayType>(lt)) {
       // (A result or a set value compares as its carrier: the same case,
       // then equal values.)
       Val eq = ast::isa<ast::TupleType>(lt)
                    ? L.emitTupleEquals(node->getLHS(), node->getRHS())
                : ast::isTaggedUnion(lt)
                    ? L.emitEnumEquals(node->getLHS(), node->getRHS())
+               : ast::isa<ast::FixedArrayType>(lt)
+                   ? L.emitFixedArrayEquals(node->getLHS(), node->getRHS())
                    : L.emitOptionalEquality(node);
+      if (!eq)
+        return Val();
+      if (node->getOpcode() == ast::BinaryOpcode::Ne)
+        eq = L.B.unary(Opcode::Not, eq, "ne");
+      return eq;
+    }
+    // An enum without fields that writes its own `equals`: a call of it.
+    if (lt && rt && ast::isa<ast::EnumType>(lt) &&
+        L.ownSlotMethod(lt, kMethodEquals)) {
+      auto *call = L.ASTCtx.make<ast::MethodCallExpr>(
+          node->getLocation(), node->getLHS(), L.ASTCtx.intern(kMethodEquals),
+          std::vector<ast::Expr *>{node->getRHS()});
+      call->setResolvedType(L.ASTCtx.getBoolTy());
+      Val eq = visit(call);
       if (!eq)
         return Val();
       if (node->getOpcode() == ast::BinaryOpcode::Ne)
@@ -882,7 +900,11 @@ Val ModuleLowering::ExprEmitter::emitBuiltinCall(ast::CallExpr *node) {
   // boxes); torn down after the call.
   std::vector<ExprValue> ownedArgs;
   for (size_t i = 0; i < node->getNumArguments(); ++i) {
-    auto *argExpr = node->getArguments()[i];
+    ast::Expr *argExpr = node->getArguments()[i];
+    // A struct or an enum that writes its own `toString` (Showable), or an
+    // optional one: printed as `x.toString()`.
+    if (ast::MethodCallExpr *show = L.ownShowCall(argExpr))
+      argExpr = show;
     // A tuple or an enum printed: its text.
     if (ast::isa<ast::TupleType>(argExpr->getResolvedType()) ||
         ast::isa<ast::EnumType>(argExpr->getResolvedType())) {
@@ -1003,6 +1025,21 @@ ast::MethodCallExpr *ModuleLowering::showCallOf(ast::CallExpr *ce) {
     it->second = ASTCtx.make<ast::MethodCallExpr>(
         ce->getLocation(), ce->getArguments()[0],
         ASTCtx.intern(kMethodToString), std::vector<ast::Expr *>{});
+    it->second->setResolvedType(ASTCtx.getStrTy());
+  }
+  return it->second;
+}
+
+ast::MethodCallExpr *ModuleLowering::ownShowCall(ast::Expr *e) {
+  ast::Type *ty = e->getResolvedType();
+  if (!ty || !ownSlotMethod(canonicalizeDeclType(ast::stripOptional(ty)),
+                            kMethodToString))
+    return nullptr;
+  auto [it, added] = OwnShowCalls.try_emplace(e, nullptr);
+  if (added) {
+    it->second = ASTCtx.make<ast::MethodCallExpr>(
+        e->getLocation(), e, ASTCtx.intern(kMethodToString),
+        std::vector<ast::Expr *>{});
     it->second->setResolvedType(ASTCtx.getStrTy());
   }
   return it->second;
@@ -1372,6 +1409,25 @@ Val ModuleLowering::ExprEmitter::visitMethodCallExpr(
   // Cloneable (LoweringClone.cpp, #369); a fixed-size array's too.
   if (L.isBuiltinClone(node))
     return emitBuiltinClone(node);
+  // `x.equals(y)` of a number, a bool, a char, a tuple, a fixed-size array,
+  // a struct or an enum that writes no `equals` of its own (the builtin
+  // Equatable): `x == y`.
+  if (node->getMethodName() == kMethodEquals && node->getNumArguments() == 1 &&
+      (ast::isa<ast::BuiltinType>(recvResolved) ||
+       ast::isa<ast::TupleType>(recvResolved) ||
+       ast::isa<ast::EnumType>(recvResolved) ||
+       ast::isa<ast::FixedArrayType>(recvResolved))) {
+    ast::Type *own = L.getExprStructType(node->getReceiver());
+    if (!own)
+      own = L.getExprEnumType(node->getReceiver());
+    if (!own || !L.ownSlotMethod(own, kMethodEquals)) {
+      auto *eq = L.ASTCtx.make<ast::BinaryExpr>(
+          node->getLocation(), ast::BinaryOpcode::Eq, node->getReceiver(),
+          node->getArguments()[0]);
+      eq->setResolvedType(L.ASTCtx.getBoolTy());
+      return visit(eq);
+    }
+  }
   // A fixed-size array's `len()`: its length.  An element receiver is still
   // evaluated, for its index and its bounds check.
   if (ast::dyn_cast<ast::SliceType>(recvResolved))
@@ -1399,10 +1455,12 @@ Val ModuleLowering::ExprEmitter::visitMethodCallExpr(
       node->getMethodName() == kMethodToInt)
     return emitUnsignedToInt(node);
   // A struct's method, called directly on the receiver's storage
-  // (LoweringStruct.cpp); its `toString()` is the builtin one, below.  A
-  // buffer's element and length are read in place.
+  // (LoweringStruct.cpp); its `toString()` is the builtin one, below,
+  // unless it writes its own (Showable).  A buffer's element and length are
+  // read in place.
   if (auto *st = L.getExprStructType(node->getReceiver());
-      st && node->getMethodName() != kMethodToString) {
+      st && (node->getMethodName() != kMethodToString ||
+             L.ownSlotMethod(st, kMethodToString))) {
     if (ast::Type *elem = !wantAddress ? L.bufferElementType(st) : nullptr)
       if (std::optional<Val> read = emitBufferRead(node, elem))
         return *read;
@@ -2094,16 +2152,25 @@ Val ModuleLowering::ExprEmitter::emitOptionalToStringCall(
     Val payload =
         L.B.ptrAdd(addr, Val::i64(L.memOptionalPayloadOffset(recvResolved)),
                    "opt.value.addr");
-    Val raw;
-    if (auto *et = ast::dyn_cast<ast::EnumType>(value))
-      raw = L.emitEnumToStringAt(payload, et);
-    else
-      raw = L.callRuntime(
-          ast::isa<ast::StructType>(value) ? kPaykanStructToString
-                                           : kPaykanTupleToString,
-          {payload, L.emitTupleLayout(ast::cast<ast::TupleType>(value))},
-          "tup.str");
-    L.B.store(text, L.emitSharedNew(raw, "str.shared"));
+    if (L.ownSlotMethod(value, kMethodToString)) {
+      // A struct's or an enum's own `toString` (Showable).
+      L.B.store(text, L.emitOwnToString(value, payload));
+    } else {
+      Val raw;
+      if (auto *et = ast::dyn_cast<ast::EnumType>(value)) {
+        raw = L.emitEnumToStringAt(payload, et);
+      } else {
+        std::vector<ast::Type *> customs;
+        Val layout =
+            L.emitTupleLayout(ast::cast<ast::TupleType>(value), customs);
+        raw = L.callRuntime(
+            ast::isa<ast::StructType>(value) ? kPaykanStructToString
+                                             : kPaykanTupleToString,
+            {payload, layout, L.emitSlotTable(customs, /*text=*/true)},
+            "tup.str");
+      }
+      L.B.store(text, L.emitSharedNew(raw, "str.shared"));
+    }
     L.B.leave();
     Val str = L.B.load(text, "opt.str");
     L.releaseMemTemps(mark);
@@ -2113,6 +2180,22 @@ Val ModuleLowering::ExprEmitter::emitOptionalToStringCall(
     Val v = visit(node->getReceiver());
     if (!v)
       return Val();
+    // An enum's own `toString` (Showable), of the value in a slot.
+    if (ast::Type *value = ast::stripOptional(recvResolved);
+        L.ownSlotMethod(value, kMethodToString)) {
+      pir::LocalId text = L.B.addLocal("opt.str", Type::Box);
+      pir::If *s = L.B.openIf(L.B.isSome(v, "opt.has"), /*withElse=*/true);
+      L.B.enter(*s->Then);
+      pir::LocalId tag = L.B.addLocal("enum", Type::I64);
+      L.B.store(tag, L.B.unwrap(v, "opt.value"));
+      L.B.store(text,
+                L.emitOwnToString(value, L.B.localAddr(tag, "enum.addr")));
+      L.B.leave();
+      L.B.enter(*s->Else);
+      L.B.store(text, L.emitNoneText());
+      L.B.leave();
+      return L.B.load(text, "opt.str");
+    }
     return L.emitSharedNew(L.emitOptionalToString(v, recvResolved),
                            "str.shared");
   }

@@ -1116,26 +1116,29 @@ void Sema::ParSafety::valueMethod(ast::Type *ty, const std::string &name,
       continue;
     if (auto *ct = ast::dyn_cast<ast::ClassType>(t)) {
       classMethod(ct, name, loc);
-    } else if (auto *et = ast::dyn_cast<ast::EnumType>(t)) {
-      for (size_t i = 0; i < et->getNumVariants(); ++i)
-        if (ast::StructType *payload = et->getPayload(i))
-          work.push_back({payload, {}});
-    } else if (auto *st = ast::dyn_cast<ast::StructType>(t)) {
-      // `==` and the text of a struct are the runtime's, field by field,
-      // whatever `equals` it declares; a part's `clone` and `hash` are the
-      // ones it declares.
-      const ast::MethodDecl *md =
-          name == names::kMethodClone || name == names::kMethodHash
-              ? st->findMethod(name)
-              : nullptr;
-      if (md) {
-        const std::string shown = st->getName() + names::kNameSep + name;
-        if (const ast::FuncDecl *fn = bodyOf(st->getName(), name))
+    } else if (ast::isa<ast::StructType>(t) || ast::isa<ast::EnumType>(t)) {
+      // A part's `equals`, `toString`, `clone` and `hash` are the ones it
+      // writes (Equatable, Showable, Cloneable, Hashable), else its parts'.
+      const std::string &owner = ast::isa<ast::StructType>(t)
+                                     ? ast::cast<ast::StructType>(t)->getName()
+                                     : ast::cast<ast::EnumType>(t)->getName();
+      if (const ast::MethodDecl *md = Sema::methodOf(t, name)) {
+        std::string shown = owner;
+        shown += names::kNameSep;
+        shown += name;
+        if (const ast::FuncDecl *fn = bodyOf(owner, name))
           add({loc, shown, fn, ""});
         else
           imported(loc, shown, md->isParSafe(), md->waits());
         continue;
       }
+      if (auto *et = ast::dyn_cast<ast::EnumType>(t)) {
+        for (size_t i = 0; i < et->getNumVariants(); ++i)
+          if (ast::StructType *payload = et->getPayload(i))
+            work.push_back({payload, {}});
+        continue;
+      }
+      auto *st = ast::cast<ast::StructType>(t);
       // A buffer's one field is the runtime's buffer object, which its
       // methods alone reach: its `==` and its text are the runtime's, and
       // read no element.

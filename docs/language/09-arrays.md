@@ -144,7 +144,10 @@ Output:
 
 Two things to note:
 
-- `==` is not defined on arrays. Write a loop to compare elements.
+- `==` compares two arrays of the same type element by element (`[1, 2] == [1, 2]` is
+  `True`), when the element type is [`Equatable`](06-traits.md#equatable). A slice is not
+  Equatable (`operator '==' is not defined for types 'int[]' and 'int[]'`): write a loop to
+  compare its elements.
 - `io::println` does not take an array, so a helper such as `join` is the way to show its
   elements.
 
@@ -888,10 +891,9 @@ optional (`int[3]?`), a type argument (`Box<int[3]>`) or a `match` arm, and
 it does not convert to `Obj`; each is an error such as `tuple element 0: a fixed-size array
 ('int[2]') can only be a local variable, a parameter, a result or a class field for now`.
 
-- Arrays have no `==` (`operator '==' is not defined for types 'int[2]' and 'int[2]'`).
 - An array is not printed and has no `toString`; print its elements.
-- `len()` is its only method (`'int[2]' has no method 'toString' with these arguments (a
-  fixed-size array has 'len()')`).
+- `len()` and `equals` are its only methods (`'int[2]' has no method 'toString' with these
+  arguments (a fixed-size array has 'len()' and 'equals')`), and `len()` a slice's.
 - A slice's element cannot be named by an `inout` local or passed to an `inout` parameter
   yet (`an element of a slice cannot be passed to 'inout' parameter 'n' yet`); a fixed-size
   array's can.

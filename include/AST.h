@@ -2341,7 +2341,12 @@ public:
   FixedArrayType(SourceLocation loc, Type *elemTy, int64_t length,
                  Qualifier elemQual = {})
       : Type(NK_FixedArrayType, loc), ElementType(elemTy), Length(length),
-        ElemQual(elemQual) {}
+        ElemQual(elemQual) {
+    // == / != compare element by element (PaykanTuple_equals of a tuple of
+    // the one array).  Sema checks the elements are Equatable.
+    addBinaryOp(BinaryOpcode::Eq);
+    addBinaryOp(BinaryOpcode::Ne);
+  }
 
   Type *getElementType() const { return ElementType; }
   int64_t getLength() const { return Length; }

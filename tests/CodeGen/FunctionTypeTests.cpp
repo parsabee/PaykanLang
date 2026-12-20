@@ -287,41 +287,10 @@ TEST(FunctionType, TheCalleeOutlivesItsArguments) {
   g.expectNoLeaks("TheCalleeOutlivesItsArguments");
 }
 
-TEST(FunctionType, EqualWhenTheCodeAndTheClosureAre) {
-  LeakGuard g;
-  auto r = compileAndRun(R"(import ::io;
-    class Box<T> { v: T; view fn get() -> view T { return self.v; } fn set(v: T) { self.v = move v; } }
-    impl Box<T> { fn __init__(v: T) { self.v = move v; } }
-    fn main() -> int {
-      f = fn(x: int) -> int { return x + 1; };
-      g = f;                           // the same closure
-      h = fn(x: int) -> int { return x + 1; };
-      b = Box(f);
-      b.set(h);
-      k = b.get() == h;                // a view of a function value: compared, not stored
-      fs: ((int) -> int)[2] = [f, h];
-      fs[0] = fs[1];
-      io::println(Str(f == g) + " " + Str(f == h) + " " + Str(k) + " " + Str(fs[0] == h) + " " + Str(f != g));
-      i = 0;
-      total = 0;
-      while i < 3 {
-        mk = fn() -> int { return i * 2; };   // a closure per iteration
-        total = total + mk();
-        i = i + 1;
-      }
-      return total + fs[0](1);
-    }
-  )");
-  ASSERT_TRUE(r.CompileOk) << r.StdErr;
-  EXPECT_EQ(r.StdOut, "True False True True False\n");
-  EXPECT_EQ(r.ExitCode, 8);
-  g.expectNoLeaks("EqualWhenTheCodeAndTheClosureAre");
-}
-
 TEST(FunctionType, FunctionValuesAreValues) {
-  // A function value is its code and its closure, held in place: equal
-  // when both are the same, Copyable (copied with its closure shared), a
-  // ValueType, and optional with None as no code.  A call through a field
+  // A function value is its code and its closure, held in place: Copyable
+  // (copied with its closure shared), a ValueType, and optional with None
+  // as no code.  A call through a field
   // keeps its closure while an argument replaces it; the object is `shared
   // mutable`, since a unique one cannot be copied into that argument.
   LeakGuard g;
@@ -341,13 +310,13 @@ TEST(FunctionType, FunctionValuesAreValues) {
     fn main() -> int {
       a = square;
       b = square;
-      io::println(Str(a == b) + " " + Str(a == cube) + " " + Str(same() == same()) +
-              " " + Str(adder(1) == adder(1)));
+      io::println(Str(a(2)) + " " + Str(b(3)) + " " + Str(same()(1)) + " " +
+              Str(adder(1)(1)));
       k = keep(square);
       p = Pair(adder(2), None);
       q = p;
       io::println(Str(k(3)) + " " + Str(q.f(3)) + " " + Str(p.g == None) + " " +
-              Str(q.f == p.f));
+              Str(q.f(1) == p.f(1)));
       h = Holder(None);
       e = h.cb == None;
       h.cb = adder(10);
@@ -363,14 +332,14 @@ TEST(FunctionType, FunctionValuesAreValues) {
       io::println(Str(run.run(clear(run))) + " " + Str(run.run(2)));
       v = square;
       swapIn(v);
-      io::println(Str(v(2)) + " " + Str(callView(v)) + " " + Str(v == cube));
+      io::println(Str(v(2)) + " " + Str(callView(v)));
       fs: ((int) -> int)[3] = [square, adder(1), cube];
       t = (fs[1], 7);
       return t.0(t.1);
     }
   )");
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
-  EXPECT_EQ(r.StdOut, "True False True False\n"
+  EXPECT_EQ(r.StdOut, "4 9 2 2\n"
                       "9 5 True True\n"
                       "True True\n"
                       "11 True\n"
@@ -378,7 +347,7 @@ TEST(FunctionType, FunctionValuesAreValues) {
                       "any\n"
                       "16\n"
                       "12 4\n"
-                      "8 125 True\n");
+                      "8 125\n");
   EXPECT_EQ(r.ExitCode, 8);
   g.expectNoLeaks("FunctionValuesAreValues");
   auto e = compileAndRun(R"(
@@ -470,8 +439,9 @@ TEST(FunctionType, ACloneIsACopyWhereverItIsHeld) {
       let e = h.f.clone();
       io::println(Str(a(1)) + " " + Str(b(1)) + " " + Str(c(1)) + " " +
                   Str(d(1)) + " " + Str(e(1)) + " " + Str(fs[0].clone()(5)));
-      io::println(Str(a == add) + " " + Str(p.f.clone() == p.f) + " " +
-                  Str(fs[1].clone() == add) + " " + Str(e == h.f));
+      io::println(Str(a(2) == add(2)) + " " + Str(p.f.clone()(2) == p.f(2)) +
+                  " " + Str(fs[1].clone()(2) == add(2)) + " " +
+                  Str(e(2) == h.f(2)));
       return 0;
     }
   )");

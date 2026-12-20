@@ -656,9 +656,9 @@ TEST(Interface, ImplRecordsAreChecked) {
     return readError(writeInterface(bad));
   };
   // A trait the blob does not declare with a TRAIT record, whether it is
-  // built in but no block's to implement (`Showable`, `ValueType`) or no
+  // built in but no block's to implement (`ValueType`, `Copyable`) or no
   // trait at all.
-  for (const char *trait : {"Named", "Showable", "ValueType", ""})
+  for (const char *trait : {"Named", "ValueType", "Copyable", ""})
     EXPECT_EQ(rejects({{"Key", trait}}),
               "DECLS: 'impl " + std::string(trait) + " for Key': '" + trait +
                   "' is neither a built-in trait an 'impl' block implements "

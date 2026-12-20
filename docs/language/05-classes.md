@@ -547,8 +547,10 @@ not one (a variable that may hold nothing is an `Obj?`, see [Optionals](12-optio
   identity: two separately created objects are unequal even if their fields are the same.
 
 Overriding `toString` makes objects printable, and overriding `equals` gives them value
-equality. `equals` receives an `Obj`, so it uses `match` to check that the other object is
-of the right class:
+equality. Either may be written in the class body or in a block after it (`impl Point { ...
+}`, `impl Equatable for Point { ... }`, `impl Showable for Point { ... }`): both are the
+class's vtable method. `equals` receives an `Obj`, so it uses `match` to check that the
+other object is of the right class:
 
 ```pkn
 import ::io;
@@ -1251,7 +1253,10 @@ fn main() -> int {
   `Box<int>::of(1)` (see [Generics](13-generics.md)).
 - No method may reuse a name that the class or one of its superclasses already has, and
   a subclass cannot override an `impl` method (`method 'g' of 'A' is declared in an 'impl'
-  block and cannot be overridden`).
+  block and cannot be overridden`). `equals` and `toString` are the exception: in a block
+  of a class that does not write them in its body, `impl C { ... }`, `impl Equatable for
+  C { ... }` or `impl Showable for C { ... }`, they override the superclass's, as the
+  body's would, and a subclass may override them in turn.
 - A method of an `impl` block, and a `static fn`, may have type parameters of its own:
   `view fn measured<U>(unit: view U, ...)`, called as `s.measured("m2", ...)` or
   `s.measured<Str>("m2", ...)`. A class body's method may not: it is virtual, and a generic
@@ -1567,8 +1572,8 @@ overridden or called.
 
 The `==` and `!=` operators are defined in terms of `equals`: `a == b` evaluates `a.equals(b)`
 and `a != b` its negation, dispatched through the vtable. So overriding `equals` also changes how
-`==`/`!=` behave for your class. Through `Obj`, every class implements the built-in trait
-`Showable` ([Traits](06-traits.md)).
+`==`/`!=` behave for your class. Through `Obj`, every class implements the built-in traits
+`Showable` and `Equatable` ([Traits](06-traits.md#equatable)).
 
 ---
 

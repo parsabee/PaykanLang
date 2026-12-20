@@ -38,6 +38,12 @@ static const int64_t *skip_name(const int64_t *p) {
 
 static const int64_t *next_entry(const int64_t *e);
 
+/// The function a CUSTOM entry's type writes, slot @p k of @p fns: its
+/// `equals` (2k) or its `toString` (2k + 1).
+static PaykanSlotFn slot_fn(const PaykanSlotFn *fns, int64_t k, int text) {
+  return fns[2 * k + (text ? 1 : 0)];
+}
+
 /// The words after the struct layout at @p l: the field count, the
 /// struct's name, then each field's name and entry.
 static const int64_t *skip_struct_layout(const int64_t *l) {
@@ -72,6 +78,10 @@ static int optional_aggregate(const int64_t *e) {
 /// The words of the layout entry at @p e: its own and a nested tuple's or
 /// struct's.
 static const int64_t *next_entry(const int64_t *e) {
+  if (e[0] == PAYKAN_KIND_CUSTOM)
+    return next_entry(e + 5);
+  if (e[0] == PAYKAN_KIND_ARRAY)
+    return next_entry(e + 4);
   if (optional_aggregate(e))
     return next_entry(e + 3);
   if (e[0] == PAYKAN_KIND_OPTIONAL)
@@ -123,9 +133,12 @@ static const int64_t *append_name(StrBuf *sb, const int64_t *p) {
   return skip_name(p);
 }
 
-static void render_tuple(StrBuf *sb, const char *value, const int64_t *layout);
-static void render_struct(StrBuf *sb, const char *value, const int64_t *layout);
-static void render_enum(StrBuf *sb, const char *value, const int64_t *layout);
+static void render_tuple(StrBuf *sb, const char *value, const int64_t *layout,
+                         const PaykanSlotFn *fns);
+static void render_struct(StrBuf *sb, const char *value, const int64_t *layout,
+                          const PaykanSlotFn *fns);
+static void render_enum(StrBuf *sb, const char *value, const int64_t *layout,
+                        const PaykanSlotFn *fns);
 
 /// Append the scalar of @p kind at @p at, or the object a box holds.
 static void render_scalar(StrBuf *sb, int64_t kind, const char *at) {
@@ -176,21 +189,44 @@ static void render_scalar(StrBuf *sb, int64_t kind, const char *at) {
   }
 }
 
+/// Append the text of the value at @p at that a type's own `toString`,
+/// @p fn, gives (a +1 Str, consumed here).
+static void render_own(StrBuf *sb, PaykanSlotFn fn, const char *at) {
+  PaykanShared *s = ((PaykanOwnToStringFn)fn)(at);
+  PaykanString *str = (PaykanString *)PaykanShared_get_inline(s);
+  sb_append(sb, str->data, (size_t)str->len);
+  Paykan_release_inline(s);
+}
+
 /// Append the element described by the entry at @p e of the value at
 /// @p value.
-static void render_entry(StrBuf *sb, const char *value, const int64_t *e) {
+static void render_entry(StrBuf *sb, const char *value, const int64_t *e,
+                         const PaykanSlotFn *fns) {
   const char *at = value + e[1];
-  if (optional_aggregate(e)) {
+  if (e[0] == PAYKAN_KIND_CUSTOM) {
+    if (e[4])
+      render_own(sb, slot_fn(fns, e[2], 1), at);
+    else
+      render_entry(sb, value, e + 5, fns);
+  } else if (e[0] == PAYKAN_KIND_ARRAY) {
+    sb_append(sb, "[", 1);
+    for (int64_t i = 0; i < e[2]; ++i) {
+      if (i)
+        sb_append(sb, ", ", 2);
+      render_entry(sb, at + i * e[3], e + 4, fns);
+    }
+    sb_append(sb, "]", 1);
+  } else if (optional_aggregate(e)) {
     if (load_byte(at))
-      render_entry(sb, value, e + 3);
+      render_entry(sb, value, e + 3, fns);
     else
       sb_append(sb, "None", 4);
   } else if (e[0] == PAYKAN_KIND_TUPLE) {
-    render_tuple(sb, at, e + 2);
+    render_tuple(sb, at, e + 2, fns);
   } else if (e[0] == PAYKAN_KIND_STRUCT) {
-    render_struct(sb, at, e + 2);
+    render_struct(sb, at, e + 2, fns);
   } else if (e[0] == PAYKAN_KIND_ENUM) {
-    render_enum(sb, at, e + 2);
+    render_enum(sb, at, e + 2, fns);
   } else if (e[0] == PAYKAN_KIND_OPTIONAL && e[2] != PAYKAN_KIND_OBJECT) {
     if (load_byte(at))
       render_scalar(sb, e[2], at + payload_offset(e[2]));
@@ -201,20 +237,21 @@ static void render_entry(StrBuf *sb, const char *value, const int64_t *e) {
   }
 }
 
-static void render_tuple(StrBuf *sb, const char *value, const int64_t *layout) {
+static void render_tuple(StrBuf *sb, const char *value, const int64_t *layout,
+                         const PaykanSlotFn *fns) {
   sb_append(sb, "(", 1);
   const int64_t *e = layout + 1;
   for (int64_t i = 0; i < layout[0]; ++i, e = next_entry(e)) {
     if (i)
       sb_append(sb, ", ", 2);
-    render_entry(sb, value, e);
+    render_entry(sb, value, e, fns);
   }
   sb_append(sb, ")", 1);
 }
 
 /// `Point(x: 1, y: 2)`.
-static void render_struct(StrBuf *sb, const char *value,
-                          const int64_t *layout) {
+static void render_struct(StrBuf *sb, const char *value, const int64_t *layout,
+                          const PaykanSlotFn *fns) {
   const int64_t *e = append_name(sb, layout + 1);
   sb_append(sb, "(", 1);
   for (int64_t i = 0; i < layout[0]; ++i, e = next_entry(e)) {
@@ -222,33 +259,36 @@ static void render_struct(StrBuf *sb, const char *value,
       sb_append(sb, ", ", 2);
     e = append_name(sb, e);
     sb_append(sb, ": ", 2);
-    render_entry(sb, value, e);
+    render_entry(sb, value, e, fns);
   }
   sb_append(sb, ")", 1);
 }
 
 /// `North`, or `Move(x: 1, y: 2)` for a variant with fields (their struct's
 /// layout is named for the variant).
-static void render_enum(StrBuf *sb, const char *value, const int64_t *layout) {
+static void render_enum(StrBuf *sb, const char *value, const int64_t *layout,
+                        const PaykanSlotFn *fns) {
   const int64_t *v = enum_variant(layout, load_int(value));
   const int64_t *fields = skip_name(v);
   if (fields[0])
-    render_struct(sb, value + fields[1], fields + 2);
+    render_struct(sb, value + fields[1], fields + 2, fns);
   else
     append_name(sb, v);
 }
 
-PaykanString *PaykanTuple_toString(const void *value, const int64_t *layout) {
+PaykanString *PaykanTuple_toString(const void *value, const int64_t *layout,
+                                   const PaykanSlotFn *fns) {
   StrBuf sb = {NULL, 0, 0};
-  render_tuple(&sb, (const char *)value, layout);
+  render_tuple(&sb, (const char *)value, layout, fns);
   PaykanString *out = PaykanString_new(sb.data, (int64_t)sb.len);
   Paykan_free(sb.data);
   return out;
 }
 
-PaykanString *PaykanStruct_toString(const void *value, const int64_t *layout) {
+PaykanString *PaykanStruct_toString(const void *value, const int64_t *layout,
+                                    const PaykanSlotFn *fns) {
   StrBuf sb = {NULL, 0, 0};
-  render_struct(&sb, (const char *)value, layout);
+  render_struct(&sb, (const char *)value, layout, fns);
   PaykanString *out = PaykanString_new(sb.data, (int64_t)sb.len);
   Paykan_free(sb.data);
   return out;
@@ -287,24 +327,38 @@ static int scalar_equals(int64_t kind, const char *a, const char *b) {
   }
 }
 
-static int tuple_equals(const char *a, const char *b, const int64_t *layout);
-static int struct_equals(const char *a, const char *b, const int64_t *layout);
-static int enum_equals(const char *a, const char *b, const int64_t *layout);
+static int tuple_equals(const char *a, const char *b, const int64_t *layout,
+                        const PaykanSlotFn *fns);
+static int struct_equals(const char *a, const char *b, const int64_t *layout,
+                         const PaykanSlotFn *fns);
+static int enum_equals(const char *a, const char *b, const int64_t *layout,
+                       const PaykanSlotFn *fns);
 
 /// Whether the elements described by the entry at @p e of the values at
 /// @p a and @p b are equal.
-static int entry_equals(const char *a, const char *b, const int64_t *e) {
+static int entry_equals(const char *a, const char *b, const int64_t *e,
+                        const PaykanSlotFn *fns) {
   const char *ea = a + e[1];
   const char *eb = b + e[1];
+  // A type's own `equals` (Equatable), lent both values.
+  if (e[0] == PAYKAN_KIND_CUSTOM)
+    return e[3] ? ((PaykanOwnEqualsFn)slot_fn(fns, e[2], 0))(ea, eb) != 0
+                : entry_equals(a, b, e + 5, fns);
+  if (e[0] == PAYKAN_KIND_ARRAY) {
+    for (int64_t i = 0; i < e[2]; ++i)
+      if (!entry_equals(ea + i * e[3], eb + i * e[3], e + 4, fns))
+        return 0;
+    return 1;
+  }
   if (optional_aggregate(e))
     return load_byte(ea) == load_byte(eb) &&
-           (!load_byte(ea) || entry_equals(a, b, e + 3));
+           (!load_byte(ea) || entry_equals(a, b, e + 3, fns));
   if (e[0] == PAYKAN_KIND_TUPLE)
-    return tuple_equals(ea, eb, e + 2);
+    return tuple_equals(ea, eb, e + 2, fns);
   if (e[0] == PAYKAN_KIND_STRUCT)
-    return struct_equals(ea, eb, e + 2);
+    return struct_equals(ea, eb, e + 2, fns);
   if (e[0] == PAYKAN_KIND_ENUM)
-    return enum_equals(ea, eb, e + 2);
+    return enum_equals(ea, eb, e + 2, fns);
   if (e[0] == PAYKAN_KIND_OPTIONAL && e[2] != PAYKAN_KIND_OBJECT) {
     // Both None, or both present with equal payloads.
     int64_t off = payload_offset(e[2]);
@@ -314,51 +368,57 @@ static int entry_equals(const char *a, const char *b, const int64_t *e) {
   return scalar_equals(e[0] == PAYKAN_KIND_OPTIONAL ? e[2] : e[0], ea, eb);
 }
 
-static int tuple_equals(const char *a, const char *b, const int64_t *layout) {
+static int tuple_equals(const char *a, const char *b, const int64_t *layout,
+                        const PaykanSlotFn *fns) {
   const int64_t *e = layout + 1;
   for (int64_t i = 0; i < layout[0]; ++i, e = next_entry(e))
-    if (!entry_equals(a, b, e))
+    if (!entry_equals(a, b, e, fns))
       return 0;
   return 1;
 }
 
-static int struct_equals(const char *a, const char *b, const int64_t *layout) {
+static int struct_equals(const char *a, const char *b, const int64_t *layout,
+                         const PaykanSlotFn *fns) {
   const int64_t *e = skip_name(layout + 1);
   for (int64_t i = 0; i < layout[0]; ++i, e = next_entry(e)) {
     e = skip_name(e);
-    if (!entry_equals(a, b, e))
+    if (!entry_equals(a, b, e, fns))
       return 0;
   }
   return 1;
 }
 
 /// The same variant, and for one with fields equal fields.
-static int enum_equals(const char *a, const char *b, const int64_t *layout) {
+static int enum_equals(const char *a, const char *b, const int64_t *layout,
+                       const PaykanSlotFn *fns) {
   int64_t tag = load_int(a);
   if (tag != load_int(b))
     return 0;
   const int64_t *fields = skip_name(enum_variant(layout, tag));
-  return !fields[0] || struct_equals(a + fields[1], b + fields[1], fields + 2);
+  return !fields[0] ||
+         struct_equals(a + fields[1], b + fields[1], fields + 2, fns);
 }
 
-int64_t PaykanTuple_equals(const void *a, const void *b,
-                           const int64_t *layout) {
-  return tuple_equals((const char *)a, (const char *)b, layout);
+int64_t PaykanTuple_equals(const void *a, const void *b, const int64_t *layout,
+                           const PaykanSlotFn *fns) {
+  return tuple_equals((const char *)a, (const char *)b, layout, fns);
 }
 
-int64_t PaykanStruct_equals(const void *a, const void *b,
-                            const int64_t *layout) {
-  return struct_equals((const char *)a, (const char *)b, layout);
+int64_t PaykanStruct_equals(const void *a, const void *b, const int64_t *layout,
+                            const PaykanSlotFn *fns) {
+  return struct_equals((const char *)a, (const char *)b, layout, fns);
 }
 
-PaykanString *PaykanEnum_toString(const void *value, const int64_t *layout) {
+PaykanString *PaykanEnum_toString(const void *value, const int64_t *layout,
+                                  const PaykanSlotFn *fns) {
   StrBuf sb = {NULL, 0, 0};
-  render_enum(&sb, (const char *)value, layout);
+  render_enum(&sb, (const char *)value, layout, fns);
   PaykanString *out = PaykanString_new(sb.data, (int64_t)sb.len);
   Paykan_free(sb.data);
   return out;
 }
 
-int64_t PaykanEnum_equals(const void *a, const void *b, const int64_t *layout) {
-  return enum_equals((const char *)a, (const char *)b, layout);
+int64_t PaykanEnum_equals(const void *a, const void *b, const int64_t *layout,
+                          const PaykanSlotFn *fns) {
+  return enum_equals((const char *)a, (const char *)b, layout, fns);
 }

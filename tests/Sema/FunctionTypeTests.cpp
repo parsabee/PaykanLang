@@ -426,14 +426,14 @@ fn mapAll<T, U>(xs: view T[], f: (view T) -> U) -> U {
 }
 class Handler<T> { on: (T) -> T; }
 impl Handler<T> { fn __init__(on: (T) -> T) { self.on = move on; } view fn run(x: T) -> T { return self.on(move x); } }
-class Box<T> { v: T; view fn same(o: view T) -> bool { return self.v == o; } }
+class Box<T> { v: T; }
 impl Box<T> { fn __init__(v: T) { self.v = move v; } }
 fn main() -> int {
   n = mapAll([1, 2], fn(x: view int) -> int { return x + 1; });
   h = Handler(fn(s: Str) -> Str { return s + "!"; });
   k = fn(x: int) -> int { return x; };
   b = Box(fn(x: int) -> int { return x; });
-  return n + h.run("a").len() + k(1) + (if b.same(k) then 1 else 0);
+  return n + h.run("a").len() + k(1) + b.v(1);
 }
 )");
   EXPECT_TRUE(r.Ok) << r.Diagnostics;
@@ -534,8 +534,7 @@ fn main() -> int {
   let p = both(add);
   let q = both(Op(2, square));
   let r = [fn(x: int) -> int => x; 3];
-  return a(1) + b(1) + t(1) + o2.f(1) + gs[1](2) + p.1(0) + q.0.f(3) + r[2](4) +
-         (if b == add then 1 else 0);
+  return a(1) + b(1) + t(1) + o2.f(1) + gs[1](2) + p.1(0) + q.0.f(3) + r[2](4);
 }
 )");
   EXPECT_TRUE(ok.Ok) << ok.Diagnostics;

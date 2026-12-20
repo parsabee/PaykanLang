@@ -276,7 +276,7 @@ TEST(StringLiterals, AMutableParameterIsItsFunctionsOwn) {
   auto r = compileAndRun(R"pkn(import ::io;
 struct S { n: int; }
 impl S {
-  view fn equals(s: Str) -> bool { s.concat("!"); io::println(s); return True; }
+  view fn check(s: Str) -> bool { s.concat("!"); io::println(s); return True; }
   view fn same(s: shared mutable Str) -> bool { s.concat("="); io::println(s); return True; }
 }
 class K {
@@ -315,10 +315,11 @@ fn main() -> int {
     // an override that adds `mutable`, called through its base
     b: B = D();
     io::println(b.take("b") + b.take(lit()));
-    // a method named `equals` is lent its argument, as `==` lends it
+    // a struct's method and a class's `equals`, which is lent its argument
+    // as `==` lends it
     let v = S(1);
-    v.equals("v");
-    v.equals(lit());
+    v.check("v");
+    v.check(lit());
     v.same("w");
     v.same(lit());
     let k: Obj = K(1);

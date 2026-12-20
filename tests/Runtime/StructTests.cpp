@@ -86,21 +86,21 @@ PaykanShared *str(const char *s) {
 }
 
 std::string render(const void *value, const Layout &layout) {
-  PaykanString *s = PaykanStruct_toString(value, layout.data());
+  PaykanString *s = PaykanStruct_toString(value, layout.data(), nullptr);
   std::string out(s->data, (size_t)s->len);
   Paykan_dispose((PaykanObject *)s);
   return out;
 }
 
 std::string renderTuple(const void *value, const Layout &layout) {
-  PaykanString *s = PaykanTuple_toString(value, layout.data());
+  PaykanString *s = PaykanTuple_toString(value, layout.data(), nullptr);
   std::string out(s->data, (size_t)s->len);
   Paykan_dispose((PaykanObject *)s);
   return out;
 }
 
 int64_t eq(const void *a, const void *b, const Layout &layout) {
-  return PaykanStruct_equals(a, b, layout.data());
+  return PaykanStruct_equals(a, b, layout.data(), nullptr);
 }
 
 // -- The structs as the compiler lays them out
@@ -296,9 +296,9 @@ TEST(StructEquals, NestedStructsAndTuplesCompareInPlace) {
   EXPECT_EQ(eq(&a, &b, kLine), 1);
   PointInt t = {{8, 9}, 10};
   PointInt u = {{8, 9}, 10};
-  EXPECT_EQ(PaykanTuple_equals(&t, &u, kPointInt.data()), 1);
+  EXPECT_EQ(PaykanTuple_equals(&t, &u, kPointInt.data(), nullptr), 1);
   u.p.x = 0;
-  EXPECT_EQ(PaykanTuple_equals(&t, &u, kPointInt.data()), 0);
+  EXPECT_EQ(PaykanTuple_equals(&t, &u, kPointInt.data(), nullptr), 0);
 }
 
 // -- Enums
@@ -361,7 +361,7 @@ const Layout kPin =
         .nested(kDir);
 
 std::string renderEnum(const void *value, const Layout &layout) {
-  PaykanString *s = PaykanEnum_toString(value, layout.data());
+  PaykanString *s = PaykanEnum_toString(value, layout.data(), nullptr);
   std::string out(s->data, (size_t)s->len);
   Paykan_dispose((PaykanObject *)s);
   return out;
@@ -398,21 +398,23 @@ TEST(EnumEquals, SameVariantAndEqualFields) {
   TrackingHeap heap;
   Shape a = {};
   Shape b = {};
-  EXPECT_EQ(PaykanEnum_equals(&a, &b, kShape.data()), 1);
+  EXPECT_EQ(PaykanEnum_equals(&a, &b, kShape.data(), nullptr), 1);
   a.tag = 1;
   a.rect = {1, 2};
-  EXPECT_EQ(PaykanEnum_equals(&a, &b, kShape.data()), 0); // another variant
+  EXPECT_EQ(PaykanEnum_equals(&a, &b, kShape.data(), nullptr),
+            0); // another variant
   b.tag = 1;
   b.rect = {1, 2};
-  EXPECT_EQ(PaykanEnum_equals(&a, &b, kShape.data()), 1);
+  EXPECT_EQ(PaykanEnum_equals(&a, &b, kShape.data(), nullptr), 1);
   b.rect.h = 3;
-  EXPECT_EQ(PaykanEnum_equals(&a, &b, kShape.data()), 0); // another field
+  EXPECT_EQ(PaykanEnum_equals(&a, &b, kShape.data(), nullptr),
+            0); // another field
   Shape x = {};
   Shape y = {};
   x.tag = y.tag = 2;
   x.named.name = str("same");
   y.named.name = str("same");
-  EXPECT_EQ(PaykanEnum_equals(&x, &y, kShape.data()), 1); // equal Strs
+  EXPECT_EQ(PaykanEnum_equals(&x, &y, kShape.data(), nullptr), 1); // equal Strs
   Paykan_release(x.named.name);
   Paykan_release(y.named.name);
   // Inside a struct, and optional.

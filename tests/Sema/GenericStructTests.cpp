@@ -372,7 +372,8 @@ fn main() -> int { p = Pair(1, 2); return 0; }
 )");
   EXPECT_FALSE(r.Ok);
   expectAll(r, {"struct 'Pair<int, int>' already has a method '__init__'",
-                "struct 'Pair<int, int>' already has a method 'toString'"});
+                "'toString' of struct 'Pair<int, int>' is its text: write it "
+                "in an 'impl Showable for Pair<A, B>' block"});
 }
 
 TEST(GenericStruct, StructRulesHoldForInstances) {

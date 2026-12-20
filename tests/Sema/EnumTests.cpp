@@ -791,6 +791,11 @@ TEST(Enum, ImplMethodsChecked) {
              "a 'static fn' of an enum cannot be named like a variant: "
              "'E::A' is variant 'A' of enum 'E'"},
         Case{"impl E { view fn toString() -> Str { return \"e\"; } }",
+             "'toString' of enum 'E' is its text: write it in an 'impl "
+             "Showable for E' block"},
+        Case{"impl Showable for E { view fn toString() -> Str { return "
+             "\"e\"; } }\nimpl E { view fn toString() -> Str { return "
+             "\"f\"; } }",
              "enum 'E' already has a method 'toString'"},
         Case{"impl E { view fn f() -> int { return 1; } "
              "view fn f() -> int { return 2; } }",

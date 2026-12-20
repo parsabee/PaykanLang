@@ -999,11 +999,19 @@ CodeGen enforced, now in one place.
   an assignment releases the ones it replaces; scope exit releases a
   variable's, `C.destroy` a field's, and an array releases its tuples'
   with its other elements.  Printing a tuple, `toString()` and `==`/`!=`
-  pass its address (both operands' for `==`) and its `.tupleN` layout to
-  `PaykanTuple_toString` (a new string `obj`, a temporary like a
-  concatenation's: destroyed after a print, boxed when kept) and
-  `PaykanTuple_equals` (`i64`, nonzero when equal: `==` is its `cmp ne
-  ..., 0`, `!=` the `not` of that).
+  pass its address (both operands' for `==`), its `.tupleN` layout and a
+  table of functions to `PaykanTuple_toString` (a new string `obj`, a
+  temporary like a concatenation's: destroyed after a print, boxed when
+  kept) and `PaykanTuple_equals` (`i64`, nonzero when equal: `==` is its
+  `cmp ne ..., 0`, `!=` the `not` of that).  The table is for the
+  layout's CUSTOM entries, the parts that write their own `equals` or
+  `toString` (docs/language/06-traits.md, "Equatable"): a `mem` local of
+  two words a part, `fn.addr` of `@slot.<module>.N.eq` (`(ptr, ptr) ->
+  i64`, which calls the part's `equals` on the two values in place) for
+  an equality or of `@slot.<module>.N.str` (`(ptr) -> box`, its
+  `toString`) for a text, and 0 in the other word; with no such part it
+  is the `cast` of 0 to `ptr`.  A fixed-size array's `==` is
+  `PaykanTuple_equals` of a layout of one ARRAY element.
 * **Structs** (docs/language/11-structs.md) are tuples with names: the same
   `mem` storage, copies, retains and releases, with a field read as
   `ptr.add` of the field's offset from the struct's address and a field
@@ -1017,7 +1025,8 @@ CodeGen enforced, now in one place.
   calling `S.__init__` on it, and returns `void`.  Printing, `toString()`
   and `==`/`!=` pass the address and the `.structN` layout to
   `PaykanStruct_toString` and `PaykanStruct_equals`, with the conventions
-  of the tuple calls.
+  of the tuple calls; a struct that writes its own `equals` or `toString`
+  is compared or shown by a direct call of the method instead.
   A struct with a `__deinit__` (docs/language/11-structs.md, "Running code
   when a value is destroyed") has one byte more, a `bool` after its last
   field and before the padding to its alignment: whether the storage holds
@@ -1073,7 +1082,9 @@ CodeGen enforced, now in one place.
   subclass's object is).  Printing, `toString()` and `==`/`!=` pass the
   address and the `.enumN` layout to
   `PaykanEnum_toString` and `PaykanEnum_equals`, with the conventions of
-  the tuple calls; an enum without fields is first stored to a local.
+  the tuple calls; an enum without fields is first stored to a local.  An
+  enum that writes its own `equals` or `toString` is compared or shown by
+  a direct call of the method instead.
 * **Results** (docs/language/20-errors.md): `T ! E`, `! E` and an error
   set's value `A | B` are held in `mem` as a **carrier**, a tagged union
   laid out as an enum's: variant 0 is the success, its one field the value
@@ -1598,12 +1609,13 @@ PaykanString_parse_f32(obj, ptr) -> i64     PaykanString_parse_f16(obj, ptr) -> 
                                         ; the f64 slot of the f32 / f16 value; 0 when finite text rounds to infinity
 ; hash (the builtin Hashable's `hash()`)
 PaykanInt_hash(i64) -> i64              PaykanString_hash(obj) -> i64
-; tuples: the address of the value (of both, for equals), then its layout
-PaykanTuple_toString(ptr, ptr) -> obj   PaykanTuple_equals(ptr, ptr, ptr) -> i64
+; tuples: the address of the value (of both, for equals), its layout, then
+; the table of its CUSTOM entries' functions (§9, "Tuples")
+PaykanTuple_toString(ptr, ptr, ptr) -> obj   PaykanTuple_equals(ptr, ptr, ptr, ptr) -> i64
 ; structs: likewise, with a struct layout
-PaykanStruct_toString(ptr, ptr) -> obj  PaykanStruct_equals(ptr, ptr, ptr) -> i64
+PaykanStruct_toString(ptr, ptr, ptr) -> obj  PaykanStruct_equals(ptr, ptr, ptr, ptr) -> i64
 ; enums: likewise, with an enum layout
-PaykanEnum_toString(ptr, ptr) -> obj    PaykanEnum_equals(ptr, ptr, ptr) -> i64
+PaykanEnum_toString(ptr, ptr, ptr) -> obj    PaykanEnum_equals(ptr, ptr, ptr, ptr) -> i64
 ; vtable slot implementations (inherited into user vtables); an `equals`
 ; takes the ownership mask of its slot, `(obj, box) -> i64`, spelled out
 ; (§3), and releases `other` only when bit 0 says it was handed over

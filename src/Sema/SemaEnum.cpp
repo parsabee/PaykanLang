@@ -66,12 +66,14 @@ bool Sema::populateImplMethods(ast::EnumDecl *ed, ast::EnumType *et,
         ok = false;
         continue;
       }
-      // `toString` is every enum's (the builtin `Showable`): its variant's
-      // text, and its payload's fields.
-      const auto taken = [&] {
+      // `toString` and `equals` are every enum's (the builtin `Showable` and
+      // `Equatable`): its variant's text, and its payload's fields; its own
+      // is its trait's, and never generic.
+      const auto taken = [&](bool generic) {
         std::string has;
-        if (name != names::kMethodToString && !et->findMethod(name) &&
-            !methodTemplateOwner(et, name, has))
+        if (!(generic && (name == names::kMethodToString ||
+                          name == names::kMethodEquals)) &&
+            !et->findMethod(name) && !methodTemplateOwner(et, name, has))
           return false;
         error(fn->getLocation(), "enum '" + ed->getName() +
                                      "' already has a method '" + name + "'");
@@ -80,7 +82,7 @@ bool Sema::populateImplMethods(ast::EnumDecl *ed, ast::EnumType *et,
       // A generic method (#353) is a template of the enum: declared by its
       // instantiations, where it is called, as a struct's is.
       if (!fn->getTypeParams().empty()) {
-        if (taken() || !checkMethodTemplate(ed->getName(), fn, im)) {
+        if (taken(true) || !checkMethodTemplate(ed->getName(), fn, im)) {
           ok = false;
         } else {
           noteMethodTemplate(fn, im, nullptr);
@@ -88,7 +90,7 @@ bool Sema::populateImplMethods(ast::EnumDecl *ed, ast::EnumType *et,
         }
         continue;
       }
-      if (taken()) {
+      if (taken(false) || !checkValueSlotMethod(fn, im, impls, et)) {
         ok = false;
         continue;
       }

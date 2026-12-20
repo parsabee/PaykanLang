@@ -345,7 +345,7 @@ fn sets(r: int ! A | B, q: int ! A | B) -> bool {
   }
 }
 fn eqv(a: view (K ! A), b: view (K ! A)) -> bool { return a == b; }
-fn same<T>(a: view T, b: view T) -> bool { return a == b; }
+fn same<T is Equatable>(a: view T, b: view T) -> bool { return a == b; }
 fn main() -> int {
   let r = fab();
   let s = fab();

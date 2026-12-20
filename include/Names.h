@@ -117,8 +117,14 @@ inline constexpr const char *kTraitShowable =
     "Showable"; ///< `view fn toString() -> Str`
 /// What `Showable` was named through 0.3: an error that names it.
 inline constexpr const char *kTraitShowableWas = "Show";
-inline constexpr const char *kTraitHashable =
-    "Hashable"; ///< `view fn hash() -> int`
+/// `view fn equals(other: view Self) -> bool`: the types `==` and `!=`
+/// compare.  A number, bool, char, `Str` and every class (through `Obj`'s
+/// `equals`); a tuple, struct, enum, optional or fixed-size array whose
+/// parts are; a struct or an enum whose `impl Equatable for` block writes
+/// its `equals`.  Not a function value.
+inline constexpr const char *kTraitEquatable = "Equatable";
+/// `view fn hash() -> int`, of a type that is Equatable too.
+inline constexpr const char *kTraitHashable = "Hashable";
 /// No methods: the types held in place and copied whole, which a class
 /// cannot implement.
 inline constexpr const char *kTraitValueType = "ValueType";
@@ -163,24 +169,25 @@ inline constexpr const char *kImplNotSendable = "!Sendable";
 /// crosses too, so the importer's send check is of it
 /// (Sema::checkCrossedClasses).
 inline constexpr const char *kImplCrosses = "crosses";
-/// The built-in traits an `impl ... for` block gives a class or a struct, so
-/// the conformances a module interface records (pkm IMPL,
-/// docs/design/pkm.md §3.5), and the two marks above.  `Showable` and
-/// `ValueType` are not: every class has `Showable` through `Obj`, and the
-/// rest follow from a type's structure (src/Sema/SemaTraits.cpp,
-/// traitImplOwner).
+/// The built-in traits an `impl ... for` block gives a class, a struct or
+/// an enum, so the conformances a module interface records (pkm IMPL,
+/// docs/design/pkm.md §3.5), and the two marks above: `Showable` and
+/// `Equatable` too, whose block gives a struct or an enum its own
+/// `toString` or `equals`.  `ValueType` is not: it follows from a type's
+/// structure, as the others do when no block gives them
+/// (src/Sema/SemaTraits.cpp, traitImplOwner).
 inline bool isImplBuiltinTrait(std::string_view n) {
   return n == kTraitHashable || n == kTraitCloneable || n == kTraitRaisable ||
-         n == kImplCrosses || n == kImplNotSendable;
+         n == kTraitShowable || n == kTraitEquatable || n == kImplCrosses ||
+         n == kImplNotSendable;
 }
 /// Every trait the compiler declares itself, which a module's own `trait`
 /// cannot take the name of and a module interface never carries as a TRAIT
 /// record (docs/design/pkm.md §3.5): the ones an `impl ... for` block gives
 /// above, and those a type's structure or its `Obj` root decides.
 inline bool isBuiltinTrait(std::string_view n) {
-  return isImplBuiltinTrait(n) || n == kTraitShowable ||
-         n == kTraitShowableWas || n == kTraitValueType ||
-         n == kTraitCopyable || n == kTraitSendable ||
+  return isImplBuiltinTrait(n) || n == kTraitShowableWas ||
+         n == kTraitValueType || n == kTraitCopyable || n == kTraitSendable ||
          n == kTraitDeinitializable;
 }
 inline constexpr const char *kSelfType = "Self"; ///< The implementing type
@@ -773,6 +780,10 @@ enum NativeTypeKind : unsigned char {
                            // integers and floats are kInt and kFloat
   kNativeKindEnum = 9,     // an enum's tag, and a tagged union's fields
                            // (only in a layout, never a PaykanType's kind)
+  kNativeKindCustom = 10,  // a struct or an enum that writes its own
+                           // `equals` or `toString` (only in a layout)
+  kNativeKindArray = 11,   // a fixed-size array's elements (only in a
+                           // layout)
 };
 
 // -- Names of lowering-generated globals and values
@@ -795,6 +806,17 @@ inline constexpr const char *kEnumLayoutGlobalName = ".enum";
 inline constexpr const char *kClosureClassPrefix = "fn.";
 inline constexpr const char *kClosureRefPrefix = "fn.ref.";
 inline constexpr const char *kClosureCall = "call";
+
+// -- A layout's own functions (Runtime.h, "Tuples")
+//
+// A struct or an enum that writes its own `equals` or `toString` is a CUSTOM
+// entry of the layouts it is a part of; the runtime calls it through the
+// function `slot.<module>.N.eq`, `(ptr a, ptr b) -> i64`, or
+// `slot.<module>.N.str`, `(ptr value) -> box`, which call the method on the
+// value in place.
+inline constexpr const char *kSlotFnPrefix = "slot.";
+inline constexpr const char *kSlotFnEquals = "eq";
+inline constexpr const char *kSlotFnText = "str";
 
 } // namespace names
 } // namespace paykan

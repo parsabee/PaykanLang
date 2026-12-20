@@ -318,7 +318,7 @@ fn main() -> int {
   v = a.0;
   p, q = a;
   match a { _ { } }
-  return a.equals(a);
+  return a.size();
 }
 )");
   EXPECT_FALSE(r.Ok);
@@ -329,7 +329,7 @@ fn main() -> int {
                 "destructured",
                 "match on a struct ('A') is not supported yet: a struct is a "
                 "value, not an object",
-                "no method 'equals' on type 'A'"});
+                "no method 'size' on type 'A'"});
 }
 
 TEST(Struct, ConstructorArgumentsAndUnknownField) {
@@ -453,7 +453,8 @@ fn main() -> int { return A::x(); }
 )");
   EXPECT_FALSE(r.Ok);
   expectAll(r, {"struct 'A' already has a method 'm'",
-                "struct 'A' already has a method 'toString'",
+                "'toString' of struct 'A' is its text: write it in an 'impl "
+                "Showable for A' block",
                 "struct 'A' already implements 'Showable'",
                 "struct 'A' already implements 'ValueType'",
                 "struct 'A' does not implement 'view fn hash() -> int' of "

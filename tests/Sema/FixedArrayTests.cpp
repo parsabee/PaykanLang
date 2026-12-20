@@ -100,13 +100,18 @@ TEST(FixedArray, ElementsArePartOfTheValue) {
                   "cannot assign value of type 'float' to array of 'int'");
 }
 
-TEST(FixedArray, HasOnlyLen) {
+// A fixed-size array has `len()`, and `==` and `equals` (Equatable) when its
+// elements do, with an array of its own length.
+TEST(FixedArray, HasLenAndEquality) {
   expectBodyError("  xs: int[2] = [1, 2];\n  xs.first();",
                   "'int[2]' has no method 'first' with these arguments (a "
-                  "fixed-size array has 'len()')");
-  expectBodyError("  xs: int[2] = [1, 2];\n  ys: int[2] = [1, 2];\n"
+                  "fixed-size array has 'len()' and 'equals')");
+  expectOk("  xs: int[2] = [1, 2];\n  ys: int[2] = [1, 2];\n"
+           "  b = xs == ys and xs.equals(ys) and xs != [2, 1];");
+  expectBodyError("  xs: int[2] = [1, 2];\n  ys: int[3] = [1, 2, 3];\n"
                   "  b = xs == ys;",
-                  "int[2]");
+                  "operands of '==' have mismatched types 'int[2]' and "
+                  "'int[3]'");
 }
 
 // A parameter in every mode and a result can be a fixed-size array; a

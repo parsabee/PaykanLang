@@ -636,6 +636,11 @@ typedef enum PaykanTypeKind {
                             // union's variants' fields after it: only in a
                             // layout ("Enums", below), never the kind of a
                             // PaykanType (an enum's is INT, a union's TUPLE)
+  PAYKAN_KIND_CUSTOM = 10,  // a struct or an enum that writes its own
+                            // `equals` or `toString`: only in a layout
+                            // ("Tuples", below)
+  PAYKAN_KIND_ARRAY = 11,   // a fixed-size array's elements in place: only
+                            // in a layout ("Tuples", below)
 } PaykanTypeKind;
 
 /// Followed in memory by `nrefs` int64_t words, one per reference: its byte
@@ -692,14 +697,35 @@ int PaykanType_isUnset(const PaykanType *type, const void *value);
 //     STRUCT, then a whole entry for the value (its kind, its offset in the
 //     enclosing value, its layout), the bool presence flag at the
 //     OPTIONAL's own offset;
-//   - for a TUPLE, the nested tuple's layout (offsets within it).
+//   - for a TUPLE, the nested tuple's layout (offsets within it);
+//   - for a CUSTOM, a struct or an enum that writes its own `equals` or
+//     `toString` (Equatable, Showable): its index k in the function table
+//     its caller passes (`fns`), a word that is 1 when it writes `equals`
+//     (fns[2k], a PaykanOwnEqualsFn) and one that is 1 when it writes
+//     `toString` (fns[2k + 1], a PaykanOwnToStringFn), then a whole entry for
+//     the value, which shows or compares what it does not write;
+//   - for an ARRAY, a fixed-size array: its length, the bytes from one
+//     element to the next, then a whole entry for an element, its offset
+//     within the element.
+// A caller passes the functions its layout's CUSTOM entries name, each slot
+// the use does not call NULL, or NULL for a layout without one.
+
+/// A function of a table a layout's CUSTOM entries name: a PaykanOwnEqualsFn
+/// or a PaykanOwnToStringFn.
+typedef void (*PaykanSlotFn)(void);
+/// A type's own `equals`, lent the two values in place: nonzero when equal.
+typedef int64_t (*PaykanOwnEqualsFn)(const void *a, const void *b);
+/// A type's own `toString`, lent the value in place: a +1 Str.
+typedef PaykanShared *(*PaykanOwnToStringFn)(const void *value);
 
 /// The text of the tuple at @p value, `(1, a)`: each element as `print`
 /// shows it, None for an absent optional.  A new string.
-PaykanString *PaykanTuple_toString(const void *value, const int64_t *layout);
+PaykanString *PaykanTuple_toString(const void *value, const int64_t *layout,
+                                   const PaykanSlotFn *fns);
 /// Whether the tuples at @p a and @p b are equal: element by element,
 /// floats by IEEE 754 `==`, references by their `equals` (two None equal).
-int64_t PaykanTuple_equals(const void *a, const void *b, const int64_t *layout);
+int64_t PaykanTuple_equals(const void *a, const void *b, const int64_t *layout,
+                           const PaykanSlotFn *fns);
 
 // -- Structs
 //
@@ -714,11 +740,12 @@ int64_t PaykanTuple_equals(const void *a, const void *b, const int64_t *layout);
 
 /// The text of the struct at @p value, `Point(x: 1, y: 2)`: its name, then
 /// each field's name and value as `print` shows it.  A new string.
-PaykanString *PaykanStruct_toString(const void *value, const int64_t *layout);
+PaykanString *PaykanStruct_toString(const void *value, const int64_t *layout,
+                                    const PaykanSlotFn *fns);
 /// Whether the structs at @p a and @p b are equal: field by field, as
 /// PaykanTuple_equals compares elements.
-int64_t PaykanStruct_equals(const void *a, const void *b,
-                            const int64_t *layout);
+int64_t PaykanStruct_equals(const void *a, const void *b, const int64_t *layout,
+                            const PaykanSlotFn *fns);
 
 // -- Enums
 //
@@ -736,10 +763,12 @@ int64_t PaykanStruct_equals(const void *a, const void *b,
 /// The text of the enum at @p value: its variant's name, `North`, or for a
 /// variant with fields its name and theirs, `Move(x: 1, y: 2)`.  A new
 /// string.
-PaykanString *PaykanEnum_toString(const void *value, const int64_t *layout);
+PaykanString *PaykanEnum_toString(const void *value, const int64_t *layout,
+                                  const PaykanSlotFn *fns);
 /// Whether the enums at @p a and @p b are equal: the same variant, with
 /// equal fields (compared as PaykanStruct_equals does).
-int64_t PaykanEnum_equals(const void *a, const void *b, const int64_t *layout);
+int64_t PaykanEnum_equals(const void *a, const void *b, const int64_t *layout,
+                          const PaykanSlotFn *fns);
 
 // -- Atomic cell (the concurrency prototype, docs/design/concurrency.md)
 //

@@ -92,15 +92,16 @@ bool detail::namesParam(const ast::Type *ann, const StringSet &params) {
 using detail::namesParam;
 
 void Sema::registerBuiltinTraits() {
-  // `trait <name> { view fn <method>() -> <ret>; }`, or `trait <name>;`
-  // without a method, implemented by @p impls.
+  // `trait <name> { view fn <method>(<params>) -> <ret>; }`, or `trait
+  // <name>;` without a method, implemented by @p impls.
   auto builtin = [&](const char *name, const char *method, ast::Type *ret,
-                     const std::vector<ast::Type *> &impls) {
+                     const std::vector<ast::Type *> &impls,
+                     std::vector<ast::Param> params = {}) {
     std::vector<ast::FuncDecl *> methods;
     if (method) {
       auto *fn =
           Ctx.make<ast::FuncDecl>(ast::SourceLocation(), Ctx.intern(method),
-                                  std::vector<ast::Param>{}, ret, nullptr);
+                                  std::move(params), ret, nullptr);
       fn->setView(true);
       methods.push_back(fn);
     }
@@ -130,10 +131,27 @@ void Sema::registerBuiltinTraits() {
   show.push_back(Ctx.getBoolTy());
   show.push_back(Ctx.getCharTy());
   builtin(names::kTraitShowable, names::kMethodToString, Ctx.getStrTy(), show);
+  // Equatable, `view fn equals(other: view Self) -> bool`, by Obj (every
+  // class, whose `equals` is Obj's virtual one, its parameter an `Obj`), the
+  // numbers and bool and char; an aggregate by its parts, or a struct's or
+  // an enum's own block (traitImplOwner).  `==` and `!=` are its.
+  ast::Type *self = Ctx.make<ast::ClassType>(ast::SourceLocation(),
+                                             Ctx.intern(names::kSelfType));
+  std::vector<ast::Type *> equatable{Ctx.getObjTy()};
+  equatable.insert(equatable.end(), numerics.begin(), numerics.end());
+  equatable.push_back(Ctx.getBoolTy());
+  equatable.push_back(Ctx.getCharTy());
+  builtin(names::kTraitEquatable, names::kMethodEquals, Ctx.getBoolTy(),
+          equatable,
+          {ast::Param{&Ctx.intern("other"),
+                      self,
+                      ast::ParamMode::View,
+                      {},
+                      ast::SourceLocation()}});
   // Hashable by the integer types, bool, char and Str (whose `hash` is the
   // runtime's PaykanInt_hash / PaykanString_hash); a class implements it
-  // with an `impl Hashable for` block.  Not a float, whose `==` is not an
-  // equivalence.
+  // with an `impl Hashable for` block, a type that is Equatable.  Not a
+  // float, whose `==` is not an equivalence.
   std::vector<ast::Type *> hashable = integers;
   hashable.push_back(Ctx.getBoolTy());
   hashable.push_back(Ctx.getCharTy());
@@ -1097,6 +1115,11 @@ const ast::Type *Sema::traitImplOwner(ast::Type *ty, const TraitRef &tr) {
       return st->getDeinitMethod() ? ty : nullptr;
     return ast::isa<ast::ClassType>(ty) ? ty : nullptr;
   }
+  // Equatable (`==`): a class through Obj and a number by its own, below;
+  // any other type by its parts or by its own block (isEquatable).
+  if (isBuiltinTrait(names::kTraitEquatable) && !ast::isa<ast::ClassType>(ty) &&
+      !ast::isa<ast::BuiltinType>(ty))
+    return isEquatable(ty) ? ty : nullptr;
   if (auto *ct = ast::dyn_cast<ast::ClassType>(ty)) {
     for (const ast::ClassType *c = ct; c; c = c->getSuperClass())
       if (has(c))
@@ -1169,15 +1192,87 @@ bool Sema::hasText(ast::Type *ty, std::string *why) {
 }
 
 bool Sema::hasText(ast::Type *ty, std::string *why, TextQuery &query) {
-  // A result or a set value has none: `try` or `match` it first.
-  if (ast::isa<ast::FallibleType>(ty) || ast::isa<ast::ErrorSetType>(ty))
+  return partsMeet(ty, why, query, names::kTraitShowable);
+}
+
+bool Sema::isEquatable(ast::Type *ty, std::string *why) {
+  TextQuery query;
+  return partsMeet(ty, why, query, names::kTraitEquatable);
+}
+
+bool Sema::ownTraitImpl(const ast::Type *ty, std::string_view trait) const {
+  auto it = TraitImpls.find(ty);
+  return it != TraitImpls.end() &&
+         std::any_of(
+             it->second.begin(), it->second.end(), [&](const TraitRef &tr) {
+               return tr.Trait->IsBuiltin && tr.Trait->Decl->getName() == trait;
+             });
+}
+
+std::string Sema::notEquatableReason(ast::Type *ty) {
+  std::string why;
+  if (isEquatable(ty, &why))
+    return "";
+  if (!why.empty())
+    return "its " + why + ", which is not Equatable";
+  return ast::isFunctionValue(ty) ? "a function value is not Equatable"
+                                  : "it is not Equatable";
+}
+
+bool Sema::checkEquatable(const ast::BinaryExpr *node, ast::Type *ty) {
+  noteArchetypeEquality(node->getLocation(), ty);
+  const std::string why = notEquatableReason(ty);
+  if (why.empty())
+    return true;
+  std::string msg = "operator '";
+  msg += node->getOpcodeStr();
+  msg += "' is not defined for type '" + typeName(ty) + "': " + why;
+  // A struct or an enum writes its own `equals`.
+  if (ast::isa<ast::EnumType>(ty) ||
+      (ast::isa<ast::StructType>(ty) &&
+       !ast::cast<ast::StructType>(ty)->getVariantEnum()))
+    msg += "; write its 'equals' in an 'impl Equatable for " + typeName(ty) +
+           "' block";
+  error(node->getLocation(), msg);
+  return false;
+}
+
+bool Sema::partsMeet(ast::Type *ty, std::string *why, TextQuery &query,
+                     std::string_view trait) {
+  const bool text = trait == names::kTraitShowable;
+  // A struct's or an enum's own block gives it the trait whatever its parts
+  // are: its own `toString` or `equals`.
+  if ((ast::isa<ast::StructType>(ty) || ast::isa<ast::EnumType>(ty)) &&
+      ownTraitImpl(ty, trait))
+    return true;
+  // A result or a set value has no text: `try` or `match` it first.  It
+  // compares as a tagged union, by its success and its errors.
+  if (text &&
+      (ast::isa<ast::FallibleType>(ty) || ast::isa<ast::ErrorSetType>(ty)))
     return false;
-  // An optional has its value's text, and "None".
+  // An optional has its value's text, and "None"; it compares as its value
+  // does, None equal to None.
   if (auto *ot = ast::dyn_cast<ast::OptionalType>(ty))
-    return hasText(ot->getInnerType(), why, query);
-  // A type without parts has a text when it implements `Showable`: a number,
-  // bool and char, and an object through `Obj`.
-  if (!ast::isa<ast::TupleType>(ty) && !ast::isa<ast::EnumType>(ty)) {
+    return partsMeet(ot->getInnerType(), why, query, trait);
+  if (!text) {
+    if (ty == Ctx.getVoidTy())
+      return true; // the success of `! E`, of which there is one
+    // A reference compares as its object: what a mutex holds is reached
+    // only in a `lock` block.
+    if (auto *qt = ast::dyn_cast<ast::QualifiedType>(ty))
+      return qt->getQualifier().Form != ast::QualForm::Mutex &&
+             partsMeet(qt->getInnerType(), why, query, trait);
+    if (ast::isa<ast::ClassType>(ty) || ast::isa<ast::BuiltinType>(ty)) {
+      const TraitRef eq{&Traits.find(names::kTraitEquatable)->second, {}};
+      return traitImplOwner(ty, eq) != nullptr;
+    }
+    if (!ast::isa<ast::TupleType>(ty) && !ast::isa<ast::EnumType>(ty) &&
+        !ast::isa<ast::FallibleType>(ty) && !ast::isa<ast::ErrorSetType>(ty) &&
+        !ast::isa<ast::FixedArrayType>(ty))
+      return false; // a function value, a cell, a task, a slice
+  } else if (!ast::isa<ast::TupleType>(ty) && !ast::isa<ast::EnumType>(ty)) {
+    // A type without parts has a text when it implements `Showable`: a
+    // number, bool and char, and an object through `Obj`.
     const TraitRef show{&Traits.find(names::kTraitShowable)->second, {}};
     return traitImplOwner(ty, show) != nullptr;
   }
@@ -1194,13 +1289,13 @@ bool Sema::hasText(ast::Type *ty, std::string *why, TextQuery &query) {
     return true;
   }
   const unsigned assumedBefore = query.Assumed;
-  // Whether @p part, named @p what in @p ty, has a text; if not, the reason
-  // says so, then why the part has none: "field 's' has type 'S', whose
-  // field 'f' has type '(int) -> int'".
+  // Whether @p part, named @p what in @p ty, meets the trait; if not, the
+  // reason says so, then why the part does not: "field 's' has type 'S',
+  // whose field 'f' has type '(int) -> int'".
   std::string reason;
   auto partHasText = [&](ast::Type *part, const std::string &what) {
     std::string inner;
-    if (hasText(part, &inner, query))
+    if (partsMeet(part, &inner, query, trait))
       return true;
     reason = what + " has type '" + typeName(part) + "'" +
              (inner.empty() ? "" : ", whose " + inner);
@@ -1214,6 +1309,15 @@ bool Sema::hasText(ast::Type *ty, std::string *why, TextQuery &query) {
   } else if (auto *tt = ast::dyn_cast<ast::TupleType>(ty)) {
     for (size_t i = 0; ok && i < tt->getArity(); ++i)
       ok = partHasText(tt->getElementType(i), "element " + std::to_string(i));
+  } else if (auto *ft = ast::dyn_cast<ast::FixedArrayType>(ty)) {
+    ok = partHasText(ft->getElementType(), "element");
+  } else if (auto *rt = ast::dyn_cast<ast::FallibleType>(ty)) {
+    ok = partHasText(rt->getSuccessType(), "success");
+    for (ast::Type *e : rt->getErrorTypes())
+      ok = ok && partHasText(e, "error");
+  } else if (auto *set = ast::dyn_cast<ast::ErrorSetType>(ty)) {
+    for (ast::Type *m : set->getMembers())
+      ok = ok && partHasText(m, "member");
   } else {
     auto *et = ast::cast<ast::EnumType>(ty);
     for (size_t v = 0; ok && v < et->getNumVariants(); ++v)
@@ -1224,8 +1328,8 @@ bool Sema::hasText(ast::Type *ty, std::string *why, TextQuery &query) {
                                *et->getVariants()[v] + "'");
   }
   query.Open.erase(ty);
-  // A missing text is the parts', whatever the guard answered; a text is
-  // kept only if the guard did not answer for any part.
+  // A missing trait is the parts', whatever the guard answered; the trait
+  // is kept only if the guard did not answer for any part.
   if (!ok) {
     if (why)
       *why = reason;
@@ -1241,6 +1345,31 @@ std::string Sema::noTextReason(ast::Type *ty) {
   if (hasText(ty, &why) || why.empty())
     return "";
   return "its " + why + ", which does not implement it";
+}
+
+bool Sema::checkHashableEquatable(const ast::ImplDecl *im, ast::Type *ty) {
+  const std::string why = notEquatableReason(ty);
+  if (why.empty())
+    return true;
+  error(im->getLocation(), std::string(typeKindWord(ty)) + " '" + typeName(ty) +
+                               "' cannot implement 'Hashable': " + why +
+                               ", and a Hashable type is Equatable");
+  return false;
+}
+
+bool Sema::checkPendingHashables() {
+  bool ok = true;
+  for (PendingClaim &p : std::exchange(PendingHashables, {})) {
+    std::vector<InstantiationFrame> saved =
+        std::exchange(InstantiationStack, std::move(p.Frames));
+    {
+      OriginSource inOrigin(*this, p.Origin);
+      if (!checkHashableEquatable(p.Impl, p.Type))
+        ok = false;
+    }
+    InstantiationStack = std::move(saved);
+  }
+  return ok;
 }
 
 bool Sema::checkTraitImpl(ast::ImplDecl *im, ast::Type *ty) {
@@ -1307,7 +1436,23 @@ bool Sema::checkTraitImpl(ast::ImplDecl *im, ast::Type *ty) {
       return false;
     }
   }
+  // `equals` and `toString` are a type's own when it writes them: a class's
+  // through its vtable (a block's overrides its superclass's, as the class
+  // body's does: populateImplMethods), a struct's or an enum's in place of
+  // the one its parts give it.
+  const char *slot = !tr->Trait->IsBuiltin ? nullptr
+                     : tr->Trait->Decl->getName() == names::kTraitEquatable
+                         ? names::kMethodEquals
+                     : tr->Trait->Decl->getName() == names::kTraitShowable
+                         ? names::kMethodToString
+                         : nullptr;
+  if (auto *ct = ast::dyn_cast<ast::ClassType>(ty);
+      ct && slot && declaringClass(ct, slot) == ct)
+    return true; // a class has the trait through Obj
   const ast::Type *owner = traitImplOwner(ty, *tr);
+  // (A value that writes its own has the trait by its block, once.)
+  if (slot && !ast::isa<ast::ClassType>(ty) && methodOf(ty, slot))
+    owner = ownTraitImpl(ty, tr->Trait->Decl->getName()) ? ty : nullptr;
   const bool already = owner && !structClone && !(ownClone && owner != ty);
   // A trait an `is` entry declares, which a block declares too: once.
   const bool declaredTwice = already && owner == ty && listedAlready(ty, *tr);
@@ -1320,15 +1465,6 @@ bool Sema::checkTraitImpl(ast::ImplDecl *im, ast::Type *ty) {
                          "')"));
     return false;
   }
-  // A struct's `toString` is built in: one that does not show itself has a
-  // part with no text, and cannot have one.
-  if (ast::isa<ast::StructType>(ty) && tr->Trait->IsBuiltin &&
-      tr->Trait->Decl->getName() == names::kTraitShowable) {
-    error(im->getLocation(),
-          "struct '" + name + "' cannot implement '" + trait +
-              "' (its 'toString' is built in): " + noTextReason(ty));
-    return false;
-  }
   // Recorded even if a requirement is not met, which is reported here, so
   // the bounds it satisfies are not reported again.
   if (!declaredTwice)
@@ -1338,6 +1474,15 @@ bool Sema::checkTraitImpl(ast::ImplDecl *im, ast::Type *ty) {
   if (tr->Trait->Erroneous || BadBounds.count(tr->Trait->Decl)) {
     ++SuppressedFollowOns; // its requirements were reported with it
     return false;
+  }
+  // A Hashable type is Equatable: two equal values hash alike.  Its own
+  // `equals` may be in a block after this one.
+  if (tr->Trait->IsBuiltin &&
+      tr->Trait->Decl->getName() == names::kTraitHashable) {
+    if (!ConformancesKnown)
+      PendingHashables.push_back({im, ty, InstantiationStack, CurrentOrigin});
+    else if (!checkHashableEquatable(im, ty))
+      return false;
   }
 
   Subst subst{{std::string(names::kSelfType), ty}};
@@ -1775,6 +1920,9 @@ std::string Sema::unmetBlockOf(const std::string &instName,
 bool Sema::archetypeMeets(const ast::Type *arg, const TraitRef &tr) const {
   if (const auto *qt = arg ? ast::dyn_cast<ast::QualifiedType>(arg) : nullptr)
     arg = qt->getInnerType(); // `shared T`: the bound is T's
+  // A value archetype meets every bound.
+  if (Archetypes && Archetypes->Values.count(arg))
+    return true;
   // (`Copyable` and `Sendable` are what its own bounds say: traitImplOwner.)
   return Archetypes && Archetypes->Classes.count(arg) &&
          !(tr.Trait->IsBuiltin &&

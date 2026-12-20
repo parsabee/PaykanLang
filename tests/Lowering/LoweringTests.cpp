@@ -3335,7 +3335,8 @@ TEST(Lowering, TupleIsAMemLocalWithItsElementsInPlace) {
 }
 
 // Printing, `toString` and `==` hand the runtime the tuple's address and its
-// layout, a `.tupleN` data global emitted once per tuple type.
+// layout, a `.tupleN` data global emitted once per tuple type, and no table
+// of functions when no part writes its own `equals` or `toString`.
 TEST(Lowering, PrintedOrComparedTupleUsesALayout) {
   auto l = lower(R"(
     fn main() -> int {
@@ -3367,9 +3368,45 @@ TEST(Lowering, PrintedOrComparedTupleUsesALayout) {
       << m;
   EXPECT_NE(m.find("call @$rt.PaykanTuple_equals(%t.addr."), std::string::npos)
       << m;
-  EXPECT_EQ(count(m, ", @.tuple0)"), 2u) << m;
+  EXPECT_EQ(count(m, ", @.tuple0, %no.fns."), 2u) << m;
   EXPECT_EQ(count(m, "call @$rt.PaykanTuple_toString(%n.addr."), 2u) << m;
-  EXPECT_EQ(count(m, ", @.tuple1)"), 2u) << m;
+  EXPECT_EQ(count(m, ", @.tuple1, %no.fns."), 2u) << m;
+}
+
+// A part that writes its own `equals` (Equatable) is a CUSTOM entry of the
+// layout, which names a slot of the table of functions the caller passes:
+// there, a function that calls the method on the two values in place.  The
+// struct's own `==` is a call of the method.
+TEST(Lowering, APartsOwnEqualsIsInTheLayoutsTable) {
+  auto l = lower(R"(
+    struct P { x: int; }
+    impl Equatable for P {
+      view fn equals(other: view P) -> bool { return self.x == other.x; }
+    }
+    fn main() -> int {
+      t = (P(1), 2);
+      u = (P(1), 3);
+      b = t == u;
+      c = P(1) == P(2);
+      return 0;
+    }
+  )");
+  ASSERT_TRUE(l.Ok) << l.Error;
+  // CUSTOM at 0, index 0, its `equals` and no `toString`, then the struct's
+  // entry: STRUCT at 0, one field `x`, INT; then INT at 8.
+  EXPECT_NE(l.Text.find("data @.tuple0 = [2, 10, 0, 0, 1, 0, 7, 0, 1, 1, 80, "
+                        "1, 120, 0, 0, 0, 8]\n"),
+            std::string::npos)
+      << l.Text;
+  std::string m = function(l.Text, "main");
+  EXPECT_NE(m.find("fn.addr @slot.main.0.eq"), std::string::npos) << m;
+  EXPECT_NE(m.find("call @$rt.PaykanTuple_equals(%t.addr."), std::string::npos)
+      << m;
+  EXPECT_NE(m.find(", @.tuple0, %slot.fns.addr."), std::string::npos) << m;
+  EXPECT_NE(m.find("call @P.equals("), std::string::npos) << m;
+  std::string eq = function(l.Text, "slot.main.0.eq");
+  EXPECT_NE(eq.find("call @P.equals(%1, %2)"), std::string::npos) << eq;
+  EXPECT_NE(eq.find("select %own.eq.3, 1, 0"), std::string::npos) << eq;
 }
 
 // An optional reference's text (#394): "None" for the null one, a new

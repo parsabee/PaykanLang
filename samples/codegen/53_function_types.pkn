@@ -8,8 +8,7 @@
 //            structs, array and tuple elements, optionals and generics;
 //            calls through each of them (`f(x)`, `obj.cb(x)`, `fs[0](x)`,
 //            `make()(x)`); closures returned from functions and methods (a
-//            `shared fn`'s lambda shares `self`); equality of function
-//            values.
+//            `shared fn`'s lambda shares `self`).
 // A function value is held in place, its code and its closure, and is
 // Copyable: copying one shares the closure, which is released when the last
 // copy goes, together with the captures it owns.
@@ -129,10 +128,5 @@ fn main() -> int {
     None { io::println("none"); }
   }
 
-  // Function values are values: equal when they run the same code with the
-  // same closure (a copy, a named function), not otherwise.
-  let g = h;
-  io::println(Str(g == h) + " " + Str(h == sq) + " " + Str(fs[1] == h) + " "
-      + Str(sq == square));
   return apply(addN, 2);
 }

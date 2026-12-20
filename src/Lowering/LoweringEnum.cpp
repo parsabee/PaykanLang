@@ -93,15 +93,19 @@ void ModuleLowering::emitVariantInit(ast::CallExpr *call, const Val &dst) {
   }
 }
 
-Val ModuleLowering::emitEnumLayout(ast::EnumType *et) {
+Val ModuleLowering::emitEnumLayout(ast::EnumType *et,
+                                   std::vector<ast::Type *> &customs) {
   std::vector<int64_t> words;
-  appendEnumLayout(words, et);
+  appendEnumLayout(words, et, customs);
   return internLayout(InternedEnumLayouts, kEnumLayoutGlobalName,
                       std::move(words));
 }
 
 Val ModuleLowering::emitEnumToStringAt(const Val &addr, ast::EnumType *et) {
-  return callRuntime(kPaykanEnumToString, {addr, emitEnumLayout(et)},
+  std::vector<ast::Type *> customs;
+  Val layout = emitEnumLayout(et, customs);
+  return callRuntime(kPaykanEnumToString,
+                     {addr, layout, emitSlotTable(customs, /*text=*/true)},
                      "enum.str");
 }
 
@@ -131,8 +135,17 @@ Val ModuleLowering::emitEnumEquals(ast::Expr *a, ast::Expr *b) {
   if (!pb)
     return Val();
   ast::EnumType *et = payloadEnum(a->getResolvedType());
-  Val eq =
-      callRuntime(kPaykanEnumEquals, {pa, pb, emitEnumLayout(et)}, "enum.eq");
+  // An enum's own `equals` (Equatable); a result's carrier writes none.
+  if (ownSlotMethod(et, kMethodEquals)) {
+    Val eq = emitOwnEquals(et, pa, pb);
+    releaseMemTemps(mark);
+    return eq;
+  }
+  std::vector<ast::Type *> customs;
+  Val layout = emitEnumLayout(et, customs);
+  Val eq = callRuntime(kPaykanEnumEquals,
+                       {pa, pb, layout, emitSlotTable(customs, /*text=*/false)},
+                       "enum.eq");
   releaseMemTemps(mark);
   return B.cmp(CmpPred::Ne, eq, Val::i64(0), "eq");
 }

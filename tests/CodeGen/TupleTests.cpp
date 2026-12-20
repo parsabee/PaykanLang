@@ -61,6 +61,10 @@ static_assert(int(paykan::names::kNativeKindUInt) == int(PAYKAN_KIND_UINT),
               "native type-kind ABI drift");
 static_assert(int(paykan::names::kNativeKindEnum) == int(PAYKAN_KIND_ENUM),
               "native type-kind ABI drift");
+static_assert(int(paykan::names::kNativeKindCustom) == int(PAYKAN_KIND_CUSTOM),
+              "native type-kind ABI drift");
+static_assert(int(paykan::names::kNativeKindArray) == int(PAYKAN_KIND_ARRAY),
+              "native type-kind ABI drift");
 
 // -- Literals, element reads, printing
 
