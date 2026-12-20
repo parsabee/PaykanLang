@@ -1325,6 +1325,40 @@ TEST(Lowering, ACallHoldsOnlyTheReadsOfTheClassesItMayLetGo) {
   }
 }
 
+// A `move` takes its variable's value away from an operand that read it
+// earlier (#425): the read is held until it is used, and a string read is
+// a string of its own (`clone`).  A read through the moved field of an
+// object (`d.b.n = consume(move d.b)`) is held too.  A string a method is
+// called on is used where it is read, and is not copied.  A read of another
+// variable than the one moved is not held.
+TEST(Lowering, AReadBeforeAMoveOfWhatItReadsIsHeld) {
+  auto l = lower(R"(
+    class Job { name: Str; n: int; }
+    class Two { b: Job; c: Job; }
+    fn drop(s: Str) -> Str { return "|"; }
+    fn consume(j: Job) -> int { return j.n; }
+    fn same(s: Str) -> Str { return s + drop(move s); }
+    fn other(k: Job, s: Str) -> Str { return k.name + drop(move s); }
+    fn field(d: Two) -> int { d.b.n = consume(move d.b); return 0; }
+    fn length(s: Str) -> int { return s.len() + drop(move s).len(); }
+    fn nameLength(j: Job) -> int { return j.name.len() + consume(move j); }
+    fn main() -> int { return 0; }
+  )");
+  ASSERT_TRUE(l.Ok) << l.Error;
+  for (const char *fn : {"length", "nameLength"}) {
+    std::string f = function(l.Text, fn);
+    EXPECT_EQ(count(f, "clone"), 0u) << fn << "\n" << f;
+  }
+  std::string f = function(l.Text, "same");
+  EXPECT_EQ(count(f, "vcall %clone.obj."), 1u) << f;
+  EXPECT_LT(f.find("vcall %clone.obj."), f.find("call @drop(")) << f;
+  f = function(l.Text, "field");
+  EXPECT_TRUE(heldAcross(f, defined(f, ", Two.b"), "call @consume(")) << f;
+  f = function(l.Text, "other");
+  EXPECT_EQ(count(f, "clone"), 0u) << f;
+  EXPECT_EQ(count(f, "retain "), 0u) << f;
+}
+
 // An object that dies runs its `__deinit__`, the program's code: one that
 // stores through a `weak` reference replaces a slot the object does not
 // hold.  So a read is held across a call that is handed such an object for

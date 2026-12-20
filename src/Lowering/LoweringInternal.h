@@ -596,11 +596,13 @@ private:
   /// Note the reads among statement @p s's own expressions (not those of
   /// the statements in it) that a later part of the statement may replace
   /// while their value is in use: of a variable that holds a reference, in
-  /// a statement that also passes it to an `inout` parameter or calls a
-  /// method of its struct that may change it (ast::Expr::isChangedByCall).
-  /// Such a read takes a reference of its own, released once it is used: a
-  /// box, retained (exprProducesFreshBox), or a value held in memory,
-  /// copied into a temporary (emitMemValue).
+  /// a statement that also passes it to an `inout` parameter, calls a
+  /// method of its struct that may change it (ast::Expr::isChangedByCall)
+  /// or moves it (#425).  Such a read takes a reference of its own,
+  /// released once it is used: a box, retained (exprProducesFreshBox), or
+  /// a value held in memory, copied into a temporary (emitMemValue).  A
+  /// string read from a variable the statement moves is a string of its
+  /// own (DetachedReads).
   void noteHeldReads(ast::Stmt *s);
   /// Note the reads among statement @p s's own expressions of storage the
   /// function does not own (an object's, or what an `inout` parameter, a
@@ -640,6 +642,14 @@ private:
     const ast::Expr *Writer;
   };
   std::unordered_map<const ast::Expr *, SnapshotRead> SnapshotReads;
+  /// The reads of a string (`Str`, `Str?`) used once a later operand of
+  /// their statement has moved what they were read from (`b + f(move b)`,
+  /// `j.name + f(move j)`; noteHeldReads, noteBorrowedReads): each is a
+  /// string of its own, a copy made where it is read (ExprEmitter::visit),
+  /// as the callee owns the moved string and may change it in place
+  /// (#425).  The left operand keeps the value it read
+  /// (docs/language/02-basics.md, "Evaluation order").
+  std::unordered_set<const ast::Expr *> DetachedReads;
   /// Whether the box read @p e, an argument of a lending callee (or the
   /// argument `Str(e)` is), may be lent: in LentReads, of none of whose
   /// calls in use it is NotLendable, and not held (isHeldRead).
@@ -904,6 +914,12 @@ private:
   /// of a struct, `t.0`, `a[i]` of a fixed-size array), or null (a field of
   /// an object, a call's result).
   ast::Identifier *storageRoot(ast::Expr *place);
+  /// The variable a read is a part of the storage of, or reached through
+  /// (`h` of `h.b.s`, `xs` of `xs[i]`), or null (a call's result).
+  static const ast::Identifier *rootOf(const ast::Expr *e);
+  /// Whether @p e reads a string (`Str` or `Str?`) from a variable, or
+  /// from what one reaches: a read DetachedReads may copy.
+  bool isStringRead(const ast::Expr *e) const;
   /// @p val, the box of @p expr, as a reference of its own: a fresh +1 box
   /// as it is, a borrowed one retained, by a `retain lend` when @p lend
   /// and isLentRead(@p expr).
