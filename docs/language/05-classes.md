@@ -780,6 +780,13 @@ The rest of this chapter gives the precise rules.
   that a class arm of a `match` follows: `'__parent' is reserved for the compiler-generated
   superclass link and cannot be declared in class 'C'`. A struct has no superclass, so its
   `impl` block may have a `__parent` of its own.
+- **`__super__` is reserved** for the call of the superclass's constructor in an `__init__`.
+  A method or `static fn` of the name, in a class body or any `impl` block, a struct's and an
+  enum's too, is `'__super__' is reserved for the call of the superclass's constructor and
+  cannot be declared in class 'C'` (a generic type's is reported once, of the type, not of
+  each instance). A trait cannot require one (`a trait cannot require '__super__'`), and a
+  free function of the name is `'__super__' is reserved for the call of a superclass's
+  constructor and cannot be declared as a function`.
 
 ---
 
@@ -1614,6 +1621,7 @@ created for that argument list. See [Generics](13-generics.md).
 | A qualifier after `weak` but `mutable` | `parent: weak shared Node?;`: `'weak' takes 'mutable' or nothing: 'weak Node?' names a 'shared' object, 'weak mutable Node?' a 'shared mutable' one` |
 | Override of `destroy` | A class declares its own `fn destroy()` or `static fn destroy()`, in its body or an `impl` block: `'destroy' is reserved for the compiler-generated destructor and cannot be declared in class 'A'` |
 | Declaration of `__walk` | A class declares a method or `static fn` named `__walk`, in its body or an `impl` block: `'__walk' is reserved for the compiler-generated walk and cannot be declared in class 'C'` (the walk freezes what an `atomic` object holds, [Concurrency](19-concurrency.md#atomic-objects)) |
+| Declaration of `__super__` | A method or `static fn` named `__super__`, in a class body or an `impl` block of a class, a struct or an enum: `'__super__' is reserved for the call of the superclass's constructor and cannot be declared in class 'C'`; a trait's requirement: `a trait cannot require '__super__'`; a free function: `'__super__' is reserved for the call of a superclass's constructor and cannot be declared as a function` |
 | Declaration of `__parent` | A class declares a method or `static fn` named `__parent`: `'__parent' is reserved for the compiler-generated superclass link and cannot be declared in class 'C'` |
 | Override signature mismatch | Override has a different parameter or return type than the base method |
 | Constructing an abstract class | `Shape()` where a pure virtual method of `Shape` has no implementation: `cannot instantiate abstract class 'Shape': 'Shape.area' has no implementation` |

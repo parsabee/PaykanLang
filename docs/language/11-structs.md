@@ -888,6 +888,7 @@ Point(x: 4, y: 2) 6 True
 | A part leaving a temporary object that runs a `__deinit__` | `let g = makeObject().g;` where the object's class has one: `cannot move 'makeObject(...).g' out of 'makeObject(...)': a 'Loud' has a '__deinit__', which runs on the whole object` |
 | A buffer of structs with a `__deinit__` | `mem::Buffer<Lock>`, `cl::List<Lock>`: `a buffer cannot hold a 'Lock' yet` |
 | A method named `destroy` | `fn destroy()` or `static fn destroy()` in an `impl` block: `'destroy' is reserved for the compiler-generated destructor and cannot be declared in struct 'P' (a struct has none)` |
+| A method named `__super__` | A method or `static fn` named `__super__` in an `impl` block: `'__super__' is reserved for the call of the superclass's constructor and cannot be declared in struct 'P'` |
 | `let` field assignment | `let a = A(1); a.x = 2;` |
 | Field of a struct in an object that is not `mutable` | `let s = Shape(Point(0, 0)); s.at.x = 7;`: `'s' is immutable (a 'Shape'; write 'mutable Shape' to change it); cannot assign to its field 'x'` |
 | `view` field assignment | `fn f(a: view A) { a.x = 1; }`; in a `view fn` |

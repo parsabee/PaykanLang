@@ -43,6 +43,10 @@ Val ModuleLowering::ExprEmitter::visit(ast::Expr *node) {
       return v;
     }
   }
+  // A part of a compound assignment's target, evaluated already.
+  if (!L.EvaluatedOnce.empty())
+    if (auto once = L.EvaluatedOnce.find(node); once != L.EvaluatedOnce.end())
+      return once->second;
   // The value a `try` takes out of a covered expression's result.
   if (L.isCoveredNow(node))
     return L.emitCovered(node);
@@ -161,8 +165,12 @@ ast::Expr *ModuleLowering::ExprEmitter::visitedFirst(ast::Expr *e) {
 void ModuleLowering::ExprEmitter::emitChainBelow(ast::Expr *e) {
   std::vector<ast::Expr *> links;
   for (ast::Expr *x = visitedFirst(e);
-       x && ast::chainOperand(x) && !ChainValues.count(x); x = visitedFirst(x))
+       x && ast::chainOperand(x) && !ChainValues.count(x);
+       x = visitedFirst(x)) {
     links.push_back(x);
+    if (L.EvaluatedOnce.count(x))
+      break; // evaluated already, with the links below it
+  }
   if (links.empty())
     return;
   // Each link is taken as the visitor of the one above it would take it.
@@ -2362,9 +2370,7 @@ bool ModuleLowering::ExprEmitter::emitMethodArgs(
 
 // -- Subscript assignment
 
-Val ModuleLowering::visitSubscriptAssignStmt(ast::SubscriptAssignStmt *node) {
-  if (node->getAtomicKind() != ast::AssignStmt::AtomicKind::None)
-    return emitAtomicElementAssign(node);
+Val ModuleLowering::lowerSubscriptAssignStmt(ast::SubscriptAssignStmt *node) {
   // An element of a fixed-size array or a slice, written in place.
   ast::Type *arrTy = node->getArray()->getResolvedType();
   auto *ft = ast::dyn_cast<ast::FixedArrayType>(arrTy);

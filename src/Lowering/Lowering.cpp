@@ -684,8 +684,110 @@ Val ModuleLowering::visitImportDecl(ast::ImportDecl *) { return Val(); }
 Val ModuleLowering::visitClassDecl(ast::ClassDecl *node) {
   return lowerClassDecl(node);
 }
+
+// -- Compound assignments
+
+// `target op= e` reads its target through a copy of it, the left operand
+// of its value (the parser's `target = target op e`).  The parts of the
+// target a read and a write would each evaluate are evaluated here, once,
+// in the order the target is: an index (but a literal) and a root that is
+// no place, such as a call's result.  Each one's value stands for it and
+// for its copy (EvaluatedOnce) until the statement is done, which then lets
+// go of what a fresh one holds.
+class ModuleLowering::EvaluateTargetOnce {
+public:
+  explicit EvaluateTargetOnce(ModuleLowering &l)
+      : L(l), Mark(l.MemTemps.size()) {}
+  ~EvaluateTargetOnce() {
+    for (const ast::Expr *e : Keys)
+      L.EvaluatedOnce.erase(e);
+    for (auto it = Owned.rbegin(); it != Owned.rend(); ++it)
+      L.releaseIfOwned(*it);
+    L.releaseMemTemps(Mark);
+  }
+  EvaluateTargetOnce(const EvaluateTargetOnce &) = delete;
+  EvaluateTargetOnce &operator=(const EvaluateTargetOnce &) = delete;
+
+  bool ok() const { return Ok; }
+
+  /// The place @p t, and @p c, its copy.
+  void place(ast::Expr *t, ast::Expr *c) {
+    if (!Ok || !t || !c || t->getKind() != c->getKind())
+      return;
+    if (auto *se = ast::dyn_cast<ast::SubscriptExpr>(t)) {
+      auto *sc = ast::cast<ast::SubscriptExpr>(c);
+      place(se->getArray(), sc->getArray());
+      index(se->getIndex(), sc->getIndex());
+    } else if (auto *ma = ast::dyn_cast<ast::MemberAccessExpr>(t)) {
+      place(ma->getReceiver(),
+            ast::cast<ast::MemberAccessExpr>(c)->getReceiver());
+    } else if (auto *ti = ast::dyn_cast<ast::TupleIndexExpr>(t)) {
+      place(ti->getTuple(), ast::cast<ast::TupleIndexExpr>(c)->getTuple());
+    } else if (!ast::isa<ast::Identifier>(t)) {
+      evaluate(t, c);
+    }
+  }
+  /// The index @p t, and @p c, its copy.
+  void index(ast::Expr *t, ast::Expr *c) {
+    if (Ok && t && c && !ast::isa<ast::IntegerLiteral>(t))
+      evaluate(t, c);
+  }
+
+private:
+  void evaluate(ast::Expr *t, ast::Expr *c) {
+    Val v;
+    if (ast::isMemType(t->getResolvedType())) {
+      v = L.emitMemAddress(t); // a temporary's goes at the end
+    } else {
+      v = L.emitExpr(t);
+      if (v)
+        Owned.push_back(L.classifyExpr(t, v));
+    }
+    if (!v) {
+      Ok = false;
+      return;
+    }
+    L.EvaluatedOnce[t] = v;
+    L.EvaluatedOnce[c] = v;
+    Keys.push_back(t);
+    Keys.push_back(c);
+  }
+
+  ModuleLowering &L;
+  size_t Mark;
+  std::vector<const ast::Expr *> Keys;
+  std::vector<ExprValue> Owned;
+  bool Ok = true;
+};
+
 Val ModuleLowering::visitMemberAssignStmt(ast::MemberAssignStmt *node) {
+  EvaluateTargetOnce once(*this);
+  if (node->isCompound() &&
+      node->getAtomicKind() == ast::AssignStmt::AtomicKind::None)
+    if (auto *be = ast::dyn_cast<ast::BinaryExpr>(node->getValue())) {
+      if (auto *ma = ast::dyn_cast<ast::MemberAccessExpr>(be->getLHS()))
+        once.place(node->getReceiver(), ma->getReceiver());
+      else if (auto *ti = ast::dyn_cast<ast::TupleIndexExpr>(be->getLHS()))
+        once.place(node->getReceiver(), ti->getTuple());
+    }
+  if (!once.ok())
+    return Val();
   return lowerMemberAssignStmt(node);
+}
+
+Val ModuleLowering::visitSubscriptAssignStmt(ast::SubscriptAssignStmt *node) {
+  if (node->getAtomicKind() != ast::AssignStmt::AtomicKind::None)
+    return emitAtomicElementAssign(node);
+  EvaluateTargetOnce once(*this);
+  if (node->isCompound())
+    if (auto *be = ast::dyn_cast<ast::BinaryExpr>(node->getValue()))
+      if (auto *copy = ast::dyn_cast<ast::SubscriptExpr>(be->getLHS())) {
+        once.place(node->getArray(), copy->getArray());
+        once.index(node->getIndex(), copy->getIndex());
+      }
+  if (!once.ok())
+    return Val();
+  return lowerSubscriptAssignStmt(node);
 }
 
 Val ModuleLowering::emitExpr(ast::Expr *expr) { return Emitter.visit(expr); }
@@ -743,6 +845,9 @@ bool ModuleLowering::exprAlreadyShared(ast::Expr *expr) const {
 }
 
 bool ModuleLowering::exprProducesFreshBox(ast::Expr *expr) const {
+  // A part of a compound assignment's target, held by the statement.
+  if (!EvaluatedOnce.empty() && EvaluatedOnce.count(expr))
+    return false;
   if (auto *t = ast::dyn_cast<ast::TryExpr>(expr))
     return unwrapsOperand(t) ? exprAlreadyShared(expr)
                              : exprProducesFreshBox(t->getOperand());

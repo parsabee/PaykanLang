@@ -995,3 +995,34 @@ fn main() -> int {
   EXPECT_EQ(r.StdOut, "True False True True True\n");
   g.expectNoLeaks("ACallTakingItsTFromACellIsTypedAfterTheOtherOperand");
 }
+
+// A method of an `impl` block and a `static fn` may leave out a parameter's
+// type, which gives them a type parameter of their own (#481), in a generic
+// type's block too: each call instantiates them for its arguments.
+TEST(Generics, ImplMethodsTakeUntypedParameters) {
+  LeakGuard g;
+  auto r = compileAndRun(R"pkn(import ::io;
+struct V { n: int; }
+impl V {
+  view fn scaled(k) -> int => self.n * int(k);
+  static fn twice(x) => x + x;
+}
+class Box<T> { v: T; }
+impl Box<T> {
+  fn __init__(v: T) { self.v = move v; }
+  view fn tag(label) -> Str => Str(label) + ":" + Str(self.v);
+  static fn pair(a, b) => (move a, move b);
+}
+fn main() -> int {
+  io::println(V(3).scaled(2.0) + V::twice(4));
+  b = Box<int>(5);
+  io::println(b.tag(1.5) + " " + b.tag("x"));
+  p = Box<int>::pair(1, "two");
+  io::println(Str(p.0) + p.1);
+  return 0;
+}
+)pkn");
+  ASSERT_TRUE(r.CompileOk) << r.StdErr;
+  EXPECT_EQ(r.StdOut, "14\n1.5:5 x:5\n1two\n");
+  g.expectNoLeaks("ImplMethodsTakeUntypedParameters");
+}

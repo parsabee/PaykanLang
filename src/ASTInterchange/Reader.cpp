@@ -1786,6 +1786,7 @@ private:
       out = Ctx.make<ContinueStmt>(loc);
     } else if (t == "member-assign") {
       Expr *recv = nullptr;
+      const SExpr *recvText = f.atEnd() ? nullptr : f.peekList();
       {
         Link target(*this, e); // the `recv.field` assigned to
         recv = operand(f, e, "the receiver", Operand::Receiver);
@@ -1794,23 +1795,53 @@ private:
       }
       const std::string *field =
           recv ? f.name("the field's name", NameKind::Member) : nullptr;
+      const SExpr *valueText = f.atEnd() ? nullptr : f.peekList();
       Expr *v = field ? expr(f, "the assigned value") : nullptr;
       if (!v)
         return nullptr;
-      out = Ctx.make<MemberAssignStmt>(loc, recv, *field, v);
+      auto *m = Ctx.make<MemberAssignStmt>(loc, recv, *field, v);
+      // `recv.field op= e`: the value reads the field (a tuple's element
+      // when the field is an index).
+      if (const SExpr *c = f.optionalList("compound")) {
+        if (!compound(*c, *valueText, [&](const SExpr &read) {
+              std::vector<const SExpr *> parts = listFields(read, "member", 2);
+              if (parts.empty())
+                parts = listFields(read, "tuple-index", 2);
+              return !parts.empty() && sameText(*parts[0], *recvText) &&
+                     parts[1]->Text == *field;
+            }))
+          return nullptr;
+        m->setCompound(true);
+      }
+      out = m;
     } else if (t == "subscript-assign") {
       Expr *arr = nullptr, *idx = nullptr;
+      const SExpr *arrText = f.atEnd() ? nullptr : f.peekList();
+      const SExpr *idxText = nullptr;
       {
         Link target(*this, e); // the `arr[idx]` assigned to
         arr = operand(f, e, "the array", Operand::Receiver);
+        idxText = arr && !f.atEnd() ? f.peekList() : nullptr;
         idx = arr ? nestedExpr(f, e, "the index") : nullptr;
         if (idx && !target.ok())
           return nullptr;
       }
+      const SExpr *valueText = f.atEnd() ? nullptr : f.peekList();
       Expr *v = idx ? expr(f, "the assigned value") : nullptr;
       if (!v)
         return nullptr;
-      out = Ctx.make<SubscriptAssignStmt>(loc, arr, idx, v);
+      auto *a = Ctx.make<SubscriptAssignStmt>(loc, arr, idx, v);
+      if (const SExpr *c = f.optionalList("compound")) {
+        if (!compound(*c, *valueText, [&](const SExpr &read) {
+              std::vector<const SExpr *> parts =
+                  listFields(read, "subscript", 2);
+              return !parts.empty() && sameText(*parts[0], *arrText) &&
+                     sameText(*parts[1], *idxText);
+            }))
+          return nullptr;
+        a->setCompound(true);
+      }
+      out = a;
     } else if (t == "match") {
       Expr *subject = expr(f, "the matched value");
       if (!subject)
@@ -2109,6 +2140,89 @@ private:
       out.push_back(ty);
     }
     return true;
+  }
+
+  /// The fields of @p e after its location when it is a list tagged @p tag
+  /// with @p n of them; else none.
+  static std::vector<const SExpr *> listFields(const SExpr &e, const char *tag,
+                                               size_t n) {
+    std::vector<const SExpr *> out;
+    if (e.K != SExpr::List || e.Text != tag)
+      return out;
+    for (const SExpr &item : e.Items)
+      if (item.K != SExpr::Location)
+        out.push_back(&item);
+    if (out.size() != n)
+      out.clear();
+    return out;
+  }
+
+  /// Whether @p a and @p b are the same text but for their locations (a
+  /// loop, not a recursion: they nest as deep as the reader allows).
+  static bool sameText(const SExpr &a, const SExpr &b) {
+    std::vector<std::pair<const SExpr *, const SExpr *>> work{{&a, &b}};
+    while (!work.empty()) {
+      const auto [x, y] = work.back();
+      work.pop_back();
+      if (x->K != y->K || x->Text != y->Text)
+        return false;
+      size_t i = 0, j = 0;
+      for (;;) {
+        while (i < x->Items.size() && x->Items[i].K == SExpr::Location)
+          ++i;
+        while (j < y->Items.size() && y->Items[j].K == SExpr::Location)
+          ++j;
+        if (i == x->Items.size() || j == y->Items.size()) {
+          if (i != x->Items.size() || j != y->Items.size())
+            return false;
+          break;
+        }
+        work.emplace_back(&x->Items[i++], &y->Items[j++]);
+      }
+    }
+    return true;
+  }
+
+  /// The `(compound)` mark @p mark of an assignment whose value is
+  /// @p value, `target op= e`: the value is a `binary` of the operator of a
+  /// compound assignment whose left operand reads the target, which
+  /// @p readsTarget checks.
+  template <typename ReadsTarget>
+  bool compound(const SExpr &mark, const SExpr &value,
+                ReadsTarget readsTarget) {
+    if (!mark.Items.empty()) {
+      fail(mark, "(compound) takes no fields");
+      return false;
+    }
+    const std::vector<const SExpr *> b = listFields(value, "binary", 3);
+    BinaryOpcode op{};
+    const bool ok = !b.empty() && b[0]->K == SExpr::Symbol &&
+                    binaryOp(b[0]->Text, op) && compoundOp(op) &&
+                    readsTarget(*b[1]);
+    if (!ok)
+      fail(mark, "a (compound) assignment's value is a binary of add, sub, "
+                 "mul, div, mod, bitand, bitor, bitxor, shl or shr whose left "
+                 "operand is its target");
+    return ok;
+  }
+
+  /// The operator of a compound assignment: `+=` to `>>=`.
+  static bool compoundOp(BinaryOpcode op) {
+    switch (op) {
+    case BinaryOpcode::Add:
+    case BinaryOpcode::Sub:
+    case BinaryOpcode::Mul:
+    case BinaryOpcode::Div:
+    case BinaryOpcode::Mod:
+    case BinaryOpcode::BitAnd:
+    case BinaryOpcode::BitOr:
+    case BinaryOpcode::BitXor:
+    case BinaryOpcode::Shl:
+    case BinaryOpcode::Shr:
+      return true;
+    default:
+      return false;
+    }
   }
 
   static bool binaryOp(const std::string &s, BinaryOpcode &op) {

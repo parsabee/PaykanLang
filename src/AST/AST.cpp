@@ -1032,9 +1032,11 @@ Stmt *ASTCloner::cloneStmt(Stmt *s) {
     return Ctx.make<ContinueStmt>(loc);
   case ASTNode::NK_MemberAssignStmt: {
     auto *m = cast<MemberAssignStmt>(s);
-    return Ctx.make<MemberAssignStmt>(loc, cloneExpr(m->getReceiver()),
-                                      in(m->getFieldName()),
-                                      cloneExpr(m->getValue()));
+    auto *copy = Ctx.make<MemberAssignStmt>(loc, cloneExpr(m->getReceiver()),
+                                            in(m->getFieldName()),
+                                            cloneExpr(m->getValue()));
+    copy->setCompound(m->isCompound());
+    return copy;
   }
   case ASTNode::NK_MatchStmt: {
     auto *m = cast<MatchStmt>(s);
@@ -1088,9 +1090,11 @@ Stmt *ASTCloner::cloneStmt(Stmt *s) {
   }
   case ASTNode::NK_SubscriptAssignStmt: {
     auto *sa = cast<SubscriptAssignStmt>(s);
-    return Ctx.make<SubscriptAssignStmt>(loc, cloneExpr(sa->getArray()),
-                                         cloneExpr(sa->getIndex()),
-                                         cloneExpr(sa->getValue()));
+    auto *copy = Ctx.make<SubscriptAssignStmt>(loc, cloneExpr(sa->getArray()),
+                                               cloneExpr(sa->getIndex()),
+                                               cloneExpr(sa->getValue()));
+    copy->setCompound(sa->isCompound());
+    return copy;
   }
   case ASTNode::NK_DestructureStmt: {
     auto *d = cast<DestructureStmt>(s);

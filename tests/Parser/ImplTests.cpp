@@ -222,3 +222,24 @@ TEST(Impl, ADeinitHasNoTypeParameters) {
   const auto &methods = driver->getRoot()->getImplDecls()[0]->getMethods();
   EXPECT_TRUE(methods[0]->getTypeParams().empty());
 }
+
+// A trait's requirement named `__init__` with type parameters is told it
+// cannot be generic, at its `fn`, as any requirement and the AST reader
+// tell it (#430); a constructor's error is for one a type declares.
+TEST(Impl, ATraitsInitIsToldItCannotBeGeneric) {
+  auto r = parseWithDiags("trait Tr {\n"
+                          "  fn __init__<U>(n: int);\n"
+                          "}\n"
+                          "class A {\n"
+                          "  fn __init__<U>() {}\n"
+                          "}\n"
+                          "fn main() -> int { return 0; }\n");
+  EXPECT_FALSE(r.Ok);
+  ASSERT_EQ(r.Diags.size(), 2u) << r.Text;
+  EXPECT_EQ(r.Diags[0].Message, "a trait method cannot be generic") << r.Text;
+  EXPECT_EQ(r.Diags[0].Loc.getLineStart(), 2u);
+  EXPECT_EQ(r.Diags[0].Loc.getColumnStart(), 3u);
+  EXPECT_EQ(r.Diags[1].Message, paykan::frontend::kGenericInit) << r.Text;
+  EXPECT_EQ(r.Diags[1].Loc.getLineStart(), 5u);
+  EXPECT_EQ(r.Diags[1].Loc.getColumnStart(), 14u);
+}

@@ -71,7 +71,7 @@ The complement is `~`; `not` is the `bool` negation.  A compound
 assignment is the parser's desugaring that `+=` already uses
 (Parser.cpp, `parseExprOrAssignStatement`): `t op= v` becomes the
 assignment of `t op v` to `t`, the first `t` a copy of the target's
-expression.  Its target is evaluated twice, as for `+=`.
+expression.  Its target is evaluated once, as for `+=`.
 
 ### Tokens
 

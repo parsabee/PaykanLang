@@ -101,6 +101,9 @@ expression`), and so is `x ! = y`, whose `!=` is written apart.
 `>=`, which the expression grammar (§7) reads as the shift and the compound
 assignment (§6) when they are written together, with nothing between them.
 So a type argument list closes with single `>` tokens: `Box<Box<int>>`.
+Where a type argument list's closing `>` is due and the token is `>=`, the
+list takes the `>` and leaves the `=` (or `=>`, when a `>` follows it
+directly) to what comes next: `b: Box<int>= v;` is a declaration.
 
 Any other byte is a lexical error (`invalid character 'X'`).
 
@@ -243,7 +246,7 @@ nativeFuncDecl ::= "native" "fn" IDENT typeParams? "(" paramList? ")"
                    ( "->" ( "view" | "inout" )? typeAnnotation )? "=" stringLiteral ";"   -- the C symbol
 paramList   ::= param ( "," param )*
 param       ::= ( IDENT | "_" ) ":" ( "view" | "inout" )? typeAnnotation
-              | IDENT                                   -- a free function's only
+              | IDENT                                   -- a free function's, an impl block's method's, a static fn's
 
 varDecl     ::= IDENT ":" typeAnnotation
 fieldDecl   ::= varDecl | IDENT ":" weakType   -- a class's field
@@ -313,10 +316,11 @@ text of `include/paykan/Frontend.h` that every frontend reports:
   cannot have type parameters of its own: a trait's requirements have none`,
   `frontend::kGenericTraitImplMethod`).
 
-A type's `__init__` and `__deinit__` are told by their names wherever they
-are declared, in a class body and in an `impl ... for` block too.
+A type's `__init__` and `__deinit__` are told by their names wherever it
+declares them, in a class body and in an `impl ... for` block too.
 
-A trait's method takes none either (`a trait method cannot be generic`).
+A trait's method takes none either (`a trait method cannot be generic`, at
+its `fn`), a requirement named `__init__` or `__deinit__` too.
 A type parameter's bounds (`T is Showable & Into<int>`), written after `is`
 and joined by `&` as a `traitList`'s entries are, name the traits its type
 argument must implement; a comma always separates type parameters
@@ -363,11 +367,14 @@ body starts with '=>', not '='`).  A trait method's signature has neither
 A free function's parameter may be its name alone, `fn double(x) => x * 2;`:
 the parser gives it the type parameter `typeof(x)`, after the written type
 parameters (`fn double<typeof(x)>(x: typeof(x)) => x * 2;`, a name no program
-can write), so the function is generic.  A lambda's, method's, `static fn`'s
-or trait method's parameter without a type is a syntax error (`parameter 'x'
-needs a type ('x: int'): only a free function's parameters can leave it
-out`), and so is a native function's (`parameter 'x' needs a type ('x: int'):
-a native function's parameters have types`).
+can write), so the function is generic.  So may a parameter of a method of an
+`impl` block and of a `static fn`, which may be generic.  Where a function
+cannot have type parameters of its own, a parameter without a type is a
+syntax error that says so: a lambda's (`parameter 'x' needs a type ('x:
+int'): a lambda cannot have type parameters of its own`), a class body's
+method's, an `impl ... for` block's method's, `__init__`'s, `__deinit__`'s
+and a trait method's, and a native function's (`parameter 'x' needs a type
+('x: int'): a native function's parameters have types`).
 The `impl` block of a generic type names its type parameters: `impl Box<T>`.
 A trait's methods are signatures that end with `;`.
 Methods are `funcDecl`s inside a class body.  `view fn` marks a method that
@@ -734,8 +741,10 @@ stringLiteral ::= STRING+                  -- adjacent pieces, joined (§1)
   `value` whole (`k *= k + 1` is `k = k * (k + 1)`).  Sema knows the copy by
   its locations: an error in the target is reported once, not again for the
   copy.  The target is checked as `=`'s is (`left-hand side
-  of '+=' must be ...`), and is evaluated twice, once to read it and once to
-  assign it: `xs[f()] += 1` calls `f` twice.  `>>=` is a `>` directly
+  of '+=' must be ...`).  A field's or an element's assignment is marked
+  compound: its target's parts (an index, and a receiver that is no place,
+  such as a call's result) are evaluated once, for the read and the write,
+  so `xs[f()] += 1` calls `f` once.  `>>=` is a `>` directly
   followed by a `>=` (§1), where the target's expression ends: `a < b >>= c;`
   is `left-hand side of '>>=' must be an identifier, field access, or
   subscript`, and `f(x >>= 1)` is `unexpected '>>='; expected ')' to close
@@ -1095,13 +1104,17 @@ the wording of other syntax errors (`unexpected X; expected Y`) is up to
 each frontend, and the differential check compares ASTs and accept/reject,
 not message text.
 
-The recursive-descent frontend recovers from a syntax error at the next
-statement boundary (`;`, or the `}` of the enclosing block, matching braces
-on the way), at the next class, struct, `impl` or trait member (`fn`,
-`view fn`, `static`, `;`, `}`) and at the next top-level declaration
-(`import`, `class`, `struct`, `enum`, `trait`, `impl` followed by a name or
-`!`, `fn`, `view fn`, `native`; an `async fn` at its `fn`), so
-one file can report several independent errors.  A `lock` statement and a
+The recursive-descent frontend recovers from a syntax error in a statement
+right after that statement: after its `;`, or after the `}` of a block it
+opened (and the `elif` and `else` blocks after that), or before the `}` of
+the enclosing block.  `( )`, `[ ]` and `{ }` nest on the way, so the `;` in
+`[v; n]` ends nothing.  A class, struct, `impl` or trait member and a match
+arm end the same way, or before the next member (`fn`, `view fn`,
+`static`), and a top-level item the same way, or before the next top-level
+declaration (`import`, `class`, `struct`, `enum`, `trait`, `impl` followed
+by a name or `!`, `fn`, `view fn`, `native`; an `async fn` at its `fn`).
+So one file can report several independent errors, and a top-level `let`
+after a broken item is reported too.  A `lock` statement and a
 `parallel for` recover as the other statements do. Past the nesting limit it skips the
 block, the brackets or the parentheses one level too deep whole, through
 their closer, and after an `if`'s or an `elif`'s block one level too deep

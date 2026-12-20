@@ -2952,8 +2952,15 @@ private:
 
   /// `destroy` names a class's compiler-generated destructor, and a struct
   /// has none: a method or `static fn` @p fn of @p owner (its class body's
-  /// or an `impl` block's) named so is reported, and true returned.
+  /// or an `impl` block's) named so is reported, and true returned.  So
+  /// are the other names the compiler keeps, `__super__` among them (a
+  /// generic type's is reported of its template, and its instance keeps
+  /// it: false).
   bool rejectReservedDestroy(const ast::FuncDecl *fn, ast::Type *owner);
+  /// The error for a member named `__super__` declared in @p kind
+  /// '@p owner'.
+  void reportReservedSuper(const ast::FuncDecl *fn, std::string_view kind,
+                           const std::string &owner);
 
   /// Report each field of this module's generic class, struct or enum
   /// @p tmpl (a variant's too) named like a type, once, at the field: its

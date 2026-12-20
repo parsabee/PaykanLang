@@ -2444,9 +2444,11 @@ TEST(Interchange, NativeAndStaticOnlyWhereTheGrammarHasThem) {
 // as the grammar has it (#353).  A class body's method (pure virtual or
 // not), a constructor, a deinitializer and a method of an `impl ... for`
 // block with type parameters of their own get the recursive-descent
-// frontend's errors, the constructor's and the deinitializer's wherever
-// they are declared.
+// frontend's errors, the constructor's and the deinitializer's wherever a
+// type declares them.  A trait's requirement of either name is told it
+// cannot be generic, as any requirement, as the frontend tells it (#430).
 TEST(Interchange, WhichFunctionsAreGeneric) {
+  const std::string requirement("a trait method cannot be generic");
   const std::string method(paykan::frontend::kGenericMethod);
   const std::string init(paykan::frontend::kGenericInit);
   const std::string deinit(paykan::frontend::kGenericDeinit);
@@ -2487,6 +2489,13 @@ TEST(Interchange, WhichFunctionsAreGeneric) {
        "(methods (fn \"__init__\" (type-params \"T\") (params) _ "
        "(block))))))",
        init},
+      {"(paykan-ast 1 (unit (trait \"Tr\" (type-params) (methods "
+       "(fn \"__init__\" (type-params \"U\") (params (param \"n\" "
+       "(named-type \"int\"))) _ _)))))",
+       requirement},
+      {"(paykan-ast 1 (unit (trait \"Tr\" (type-params) (methods "
+       "(fn \"__deinit__\" (type-params \"U\") (params) _ _)))))",
+       requirement},
   };
   for (const Case &c : cases) {
     ast::ASTContext ctx;
@@ -2822,5 +2831,77 @@ TEST(ASTInterchange, TraitListChecks) {
         read(std::string("(paykan-ast 1 (unit ") + good + "))", ctx, error),
         nullptr)
         << good << ": " << error;
+  }
+}
+
+// `target op= e` on a field or an element is the assignment of `target op e`
+// with a trailing `(compound)`, whose target is evaluated once
+// (docs/plugins/ast-format.md); a variable's, and the assignment written
+// out, have none.  The reader takes the mark only after a value that is
+// such a binary, its left operand the target as the target is written.
+TEST(Interchange, CompoundAssignmentsRoundTrip) {
+  auto parsed = parseSource(mainOf("p.x += 1; xs[f(i)][0] -= 2; t.0 *= 3; "
+                                   "z <<= 1; p.x = p.x + 1;"));
+  ASSERT_NE(parsed, nullptr);
+  const std::string text = write(*parsed->getRoot());
+  size_t marks = 0;
+  for (size_t at = text.find("(compound)"); at != std::string::npos;
+       at = text.find("(compound)", at + 1))
+    ++marks;
+  EXPECT_EQ(marks, 3u) << text;
+  ast::ASTContext ctx;
+  std::string error;
+  ast::TranslationUnit *back = read(text, ctx, error);
+  ASSERT_NE(back, nullptr) << error;
+  EXPECT_EQ(dump(back), dump(parsed->getRoot()));
+  EXPECT_EQ(write(*back), text);
+
+  struct Case {
+    const char *Stmt;
+    const char *Error;
+  };
+  const char *notCompound = "a (compound) assignment's value is a binary of "
+                            "add, sub, mul, div, mod, bitand, bitor, bitxor, "
+                            "shl or shr whose left operand is its target";
+  for (const Case &c : {
+           Case{"(member-assign (ident \"p\") \"x\" (int 1) (compound))",
+                notCompound},
+           Case{"(member-assign (ident \"p\") \"x\" (binary add (member "
+                "(ident \"p\") \"y\") (int 1)) (compound))",
+                notCompound},
+           Case{"(member-assign (ident \"p\") \"x\" (binary add (member "
+                "(ident \"q\") \"x\") (int 1)) (compound))",
+                notCompound},
+           Case{"(member-assign (ident \"p\") \"x\" (binary lt (member "
+                "(ident \"p\") \"x\") (int 1)) (compound))",
+                notCompound},
+           Case{"(subscript-assign (ident \"a\") (call \"f\" (type-args)) "
+                "(binary add (subscript (ident \"a\") (call \"g\" "
+                "(type-args))) (int 1)) (compound))",
+                notCompound},
+           Case{"(subscript-assign (ident \"a\") (int 0) (binary add "
+                "(subscript (ident \"a\") (int 0)) (int 1)) (compound 1))",
+                "(compound) takes no fields"},
+       }) {
+    ast::ASTContext c2;
+    EXPECT_EQ(read(mainAst(c.Stmt), c2, error), nullptr) << c.Stmt;
+    EXPECT_NE(error.find(c.Error), std::string::npos)
+        << c.Stmt << ": " << error;
+  }
+  // A variable's is no compound: what is evaluated twice is the variable.
+  ast::ASTContext c3;
+  EXPECT_EQ(read(mainAst("(assign (ident \"z\") (binary add (ident \"z\") "
+                         "(int 1)) (compound))"),
+                 c3, error),
+            nullptr);
+  // The target as written, locations aside, and a tuple's element.
+  for (const char *good :
+       {"(subscript-assign @1:1-1:9 (ident @1:1-1:2 \"a\") (call \"f\" "
+        "(type-args)) (binary add (subscript (ident \"a\") (call @2:1-2:3 "
+        "\"f\" (type-args))) (int 1)) (compound))",
+        "(member-assign (ident \"t\") \"0\" (binary mul (tuple-index (ident "
+        "\"t\") 0) (int 3)) (compound))"}) {
+    ast::ASTContext c4;
+    EXPECT_NE(read(mainAst(good), c4, error), nullptr) << good << ": " << error;
   }
 }
