@@ -2034,8 +2034,9 @@ TEST(Pkm, ParSafeAcrossModules) {
 }
 
 // What an importer's object inherits unchanged from a class compiled
-// elsewhere, and an instance that a module exports, have verdicts too.  An
-// error in another module's template says which instantiation asked for it.
+// elsewhere, and an instance of a `final` generic class that a module
+// exports, have verdicts too.  An error in another module's template says
+// which instantiation asked for it.
 TEST(Pkm, ParSafeOfWhatAClassInherits) {
   REQUIRE_BACKEND();
   auto dir =
@@ -2043,7 +2044,7 @@ TEST(Pkm, ParSafeOfWhatAClassInherits) {
   fs::remove_all(dir);
   writeFile(dir / "a.pkn", "import ::io;\n"
                            "class C;\n"
-                           "class Box<T> { v: int; }\n"
+                           "final class Box<T> { v: int; }\n"
                            "fn mk() -> Box<int> { return Box<int>(1); }\n"
                            "fn each<T>(x: T) {\n"
                            "  parallel for i in 0..4 { io::println(\"h\"); }\n"
