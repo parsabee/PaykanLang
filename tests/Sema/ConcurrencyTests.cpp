@@ -3153,12 +3153,13 @@ fn main() -> int { return 0; }
                    ":18:8: error: 'o' may be None: 'match' it"});
 }
 
-TEST(Concurrency, TwoHandlesOfCellsCompareByIdentity) {
+// Two handles do not compare: no operator takes a mutex (#527).
+TEST(Concurrency, TwoHandlesOfCellsDoNotCompare) {
   auto r = semaCheck(R"(class N { v: int; }
 fn eq(a: mutex N, b: mutex N) -> bool { return a == b; }
 fn main() -> int { return 0; }
 )");
-  EXPECT_TRUE(r.Ok) << r.Diagnostics;
+  expectErrors(r, {":2:48: error: 'a' is a 'mutex N'"});
 }
 
 TEST(Concurrency, ALockOperandIsItselfAndNothingElse) {

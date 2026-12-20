@@ -1285,8 +1285,9 @@ A `lock` block holds the mutex for its whole length, so nothing in it may wait f
 else: no `await`, no nested `lock`, no `parallel for`, and no `return`, `break` or `continue`
 leaves it, nor does an error: a `raise` (`'raise' cannot leave a 'lock' block`) or a `try`
 that could pass one up (`'try' cannot pass an error out of a 'lock' block: handle it with
-'match' inside it`, [Errors](20-errors.md)). The cell's contents cannot be reached outside a block (a field write and a
-`match` arm's class test included), and a `view` binding is read-only:
+'match' inside it`, [Errors](20-errors.md)). The cell's contents cannot be reached outside a block (a field write, a
+`match` arm's class test, `==` and `!=` on either side, and `Str(c)` included), and a `view`
+binding is read-only:
 
 ```pkn
 class Counts {

@@ -3267,11 +3267,10 @@ ast::Type *Sema::ExprChecker::visitBinaryExpr(ast::BinaryExpr *node) {
     rhsTy = visitOperand(node->getRHS(), lhsTy);
     S.ConditionalOperand -= someOnly;
   }
-  // A `mutex Str`'s text is its contents, reached in a `lock` block.
-  if (lhsTy == S.Ctx.getStrTy() &&
-      !S.checkNotMutex(node->getLHS(), node->getLocation()))
-    return nullptr;
-  if (rhsTy == S.Ctx.getStrTy() &&
+  // No operator takes a mutex: what it compares, joins or computes is the
+  // contents, reached in a `lock` block (`==` too, whose `equals` is the
+  // contents' one).
+  if (!S.checkNotMutex(node->getLHS(), node->getLocation()) ||
       !S.checkNotMutex(node->getRHS(), node->getLocation()))
     return nullptr;
   if (!lhsTy || !rhsTy)
@@ -3592,9 +3591,8 @@ ast::Type *Sema::ExprChecker::visitCallExpr(ast::CallExpr *node) {
                        i < expectedArgs.size() ? expectedArgs[i] : nullptr);
     S.WantAtomicHandle = false;
     S.WantArrayCellHandle = false;
-    // `Str(s)` of a `mutex Str` is its contents.
-    if (ty == S.Ctx.getStrTy() &&
-        node->getCalleeName() == S.Ctx.getStrTy()->getName() &&
+    // `Str(x)` of a mutex is its contents' text.
+    if (node->getCalleeName() == S.Ctx.getStrTy()->getName() &&
         !S.checkNotMutex(node->getArguments()[i], node->getLocation()))
       return nullptr;
     argTypes.push_back(ty);

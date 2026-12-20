@@ -824,6 +824,36 @@ fn main() -> int {
                        ":17:", ":18:", ":19:", ":20:", ":21:", ":22:", ":31:"});
 }
 
+// No operator takes a mutex: `==` and `!=` on one, either side, and
+// `Str(x)` of one are its contents', reached in a `lock` block (#527).
+TEST(Qualifier, NoOperatorTakesAMutex) {
+  auto r = semaCheck(R"(class Node {
+  id: int;
+  view fn equals(other: Obj) -> bool {
+    match other { o: view Node { return o.id == self.id; } _ { return False; } }
+  }
+}
+fn main() -> int {
+  let g: mutex Node = Node(1);
+  n = Node(1);
+  a = g == n;
+  b = n == g;
+  c = g != n;
+  d = g == g;
+  e = Str(g);
+  lock g as v: view { f = v == n; }
+  return 0;
+})");
+  const std::string msg =
+      "error: 'g' is a 'mutex Node': reach its contents in 'lock g as c: "
+      "view { }' (or 'inout')";
+  EXPECT_EQ(r.ErrorCount, 5u) << r.Diagnostics;
+  expectErrors(r, {(":10:7: " + msg).c_str(), (":11:7: " + msg).c_str(),
+                   (":12:7: " + msg).c_str(), (":13:7: " + msg).c_str(),
+                   (":14:7: " + msg).c_str()});
+  expectCleanLines(r, {":15:"});
+}
+
 // A field follows its root.  A unique field is written under a unique root
 // and under a `shared mutable` one, and is immutable under an immutable
 // root, the message naming that root; it reads as a unique `T`, so the copy
