@@ -138,6 +138,14 @@ StatusOr<ModuleContents> readModuleContents(const pkm::File &file,
                                             const ObjectCheck &checkObject,
                                             const FrontendRead &readFrontend) {
   ModuleContents out;
+  // The IFACE the file was written with: CODE is checked against the types
+  // of an interface only as far as it holds them differently.
+  const std::optional<support::Hash256> &written = file.manifest().Iface;
+  if (!written)
+    return Status::error("has no record of its IFACE section in its MANIFEST");
+  if (*written != file.ifaceHash())
+    return Status::error("has an IFACE section that is not the one it was "
+                         "written with");
   StatusOr<pkm::Interface> iface =
       pkm::readInterface(file.section(pkm::Kind::Iface), canonical);
   if (!iface)
@@ -813,12 +821,14 @@ StatusOr<std::vector<uint8_t>> ModuleResolver::encodeFile(
   m.Producer = {"paykan", kVersion};
   m.PluginApi = PAYKAN_PLUGIN_API_VERSION;
 
+  std::vector<uint8_t> ifaceBytes = pkm::writeInterface(iface);
+  m.Iface = support::sha256(ifaceBytes);
   std::vector<uint8_t> code = pir::binary::encode(module);
   std::vector<uint8_t> symidx =
       pir::binary::encodeSymbolIndex(pir::binary::index(code));
   pkm::Writer w;
   w.add(pkm::Kind::Manifest, pkm::kFlagRequired, pkm::encodeManifest(m));
-  w.add(pkm::Kind::Iface, pkm::kFlagRequired, pkm::writeInterface(iface));
+  w.add(pkm::Kind::Iface, pkm::kFlagRequired, std::move(ifaceBytes));
   if (!templates.empty())
     w.add(pkm::Kind::Tmpl, pkm::kFlagRequired,
           std::vector<uint8_t>(templates.begin(), templates.end()));
@@ -826,7 +836,23 @@ StatusOr<std::vector<uint8_t>> ModuleResolver::encodeFile(
   w.add(pkm::Kind::SymIdx, 0, std::move(symidx));
   if (object)
     w.add(pkm::Kind::Object, pkm::kFlagRequired, pkm::writeObject(*object));
-  return w.finish();
+  StatusOr<std::vector<uint8_t>> bytes = w.finish();
+  if (!bytes)
+    return bytes;
+  // No file is written that a reader would refuse: a name longer than a
+  // string of the file may be, or a type nested deeper than a reader
+  // follows (pkm::kMaxTypeNesting), which an instance's can be.  The module
+  // then has no cache entry, and --emit-pkm says why.
+  StatusOr<pkm::File> file = pkm::File::read(*bytes);
+  if (!file)
+    return Status::error("its module file would not be read back: " +
+                         file.status().message());
+  if (StatusOr<ModuleContents> back =
+          readModuleContents(*file, canonical, nullptr, Opts.ReadFrontend);
+      !back)
+    return Status::error("its module file would not be read back: it " +
+                         back.status().message());
+  return bytes;
 }
 
 void ModuleResolver::keepUncached(const std::string &canonical) {

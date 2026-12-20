@@ -183,7 +183,9 @@ or a pipe or a device that gives more, is `'<file>' is too large (more than
 `section_count` ≤ 1024; `MANIFEST` ≤ 1 MiB; a manifest
 string ≤ 64 KiB; a list ≤ 65 536 entries and ≤ remaining bytes; LEB128 ≤ 10
 bytes; nesting caps per section (§4: the AST interchange format's, 4112
-lists and the frontends' limits; §5: 512 PIR levels).
+lists and the frontends' limits; §5: 512 PIR levels); an exported type name
+nests at most 1024 levels (§3.2), and a module whose types nest deeper has
+no module file: the compiler writes no file it would not read.
 
 ### 1.7 Reader order
 
@@ -247,6 +249,7 @@ G = gating (a mismatch yields a verdict), I = informational.
 | `0x0D` | `deps` | `list<Dep>` | G | direct imports only, sorted by canonical name; §2.3 |
 | `0x0F` | `source` | `{hash sha256; u64 size}` | G (cache) / I (prebuilt) | the module's source file exactly as read. Absent for generated modules |
 | `0x11` | `libraries` | `list<Lib>` | G (link) | §2.4 |
+| `0x13` | `iface` | `hash sha256` | G | the SHA-256 of the file's `IFACE` section as it was written. A module file without it, or whose `IFACE` hashes to another value, is unusable (an interface changed after the file was written: `CODE` cannot tell apart types it holds alike, `Str` and `Str?`) |
 | `0x20` | `frontend` | `{str name, version, plugin}` | I | which frontend parsed the source: a built-in frontend's name, the core version and an empty `plugin`, or a plugin's frontend's name, the plugin's own version and the plugin's name (its descriptor's, else its file's). **Decision: recorded, not gating.** Frontends must produce identical ASTs (differential tests enforce it); the record answers "who produced this" when they do not |
 | `0x22` | `producer` | `{str tool, version}` | I | `"paykan"`, `kVersion`; a third-party writer names itself |
 | `0x24` | `plugin_api` | `u32` | I | `PAYKAN_PLUGIN_API_VERSION` of the producer; gating per payload, not per module |
@@ -255,7 +258,8 @@ G = gating (a mismatch yields a verdict), I = informational.
 
 Required tags: `module`, `contents`, `core`, `format_versions`,
 `runtime_abi`, `target`, `deps`. No paths, no timestamps, no host names.
-No interface facts (those belong to `IFACE` so `iface_hash` covers them).
+No interface facts (those belong to `IFACE` so `iface_hash` covers them; the
+`iface` record holds only its hash).
 
 ### 2.3 `Dep`
 

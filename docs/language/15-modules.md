@@ -663,7 +663,12 @@ uses another module's holds its own copies of the instantiations it uses
   never written through), and only after the whole program verified. An entry that is missing,
   truncated, corrupt or out of date is rebuilt. `--rebuild-modules` reads no entry, as if the
   cache were empty, and `--no-module-cache` neither reads nor writes one. The directory is
-  purely a cache: deleting it at any time is safe and only costs a recompile.
+  purely a cache: deleting it at any time is safe and only costs a recompile. No file is
+  written that a reader would refuse: a module whose type names are longer than 64 KiB, or
+  nest more than 1024 levels deep (as an instance's can, by its type arguments), has no
+  module file. It is built from source on every run, `--verbose` says why (`module m:
+  cannot write .paykan_cache/m.pkm: its module file would not be read back: ...`), and
+  `--emit-pkm` fails with that reason.
 - **The backend's cache.** The mlir backend keeps the LLVM IR of each imported module's PIR
   (its copies of instantiations) in the cache too, as bitcode (`a/b/c.bc`; the main file's is
   never cached), validated by its own key (the part of that PIR the program uses, the

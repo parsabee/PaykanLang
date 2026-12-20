@@ -19,6 +19,8 @@
 #include "paykan/pkm/Interface.h"
 #include "paykan/pkm/Manifest.h"
 #include "paykan/pkm/Object.h"
+#include "paykan/pkm/Templates.h"
+#include "paykan/support/Sha256.h"
 
 #include <algorithm>
 #include <array>
@@ -294,26 +296,42 @@ void rewriteManifest(
 }
 
 /// Rewrite section @p kind of the .pkm file at @p path with @p change, the
-/// section and table hashes made to match: what a file damaged past what
-/// the container checks looks like.
+/// section and table hashes made to match, and the manifest's record of an
+/// IFACE (pkm::Manifest::Iface) unless @p keepManifest: what a file damaged
+/// past what the container and the manifest check looks like.
 void rewriteSection(const fs::path &path, paykan::pkm::Kind kind,
-                    const std::function<void(std::vector<uint8_t> &)> &change) {
+                    const std::function<void(std::vector<uint8_t> &)> &change,
+                    bool keepManifest = false) {
   std::string bytes = slurp(path);
   auto file = paykan::pkm::File::read(std::span<const uint8_t>(
       reinterpret_cast<const uint8_t *>(bytes.data()), bytes.size()));
   ASSERT_TRUE(file) << file.status().message();
-  paykan::pkm::Writer w;
+  std::vector<std::vector<uint8_t>> sections;
   bool found = false;
   for (const auto &e : (*file).sections()) {
     auto s = (*file).section(static_cast<paykan::pkm::Kind>(e.Kind));
-    std::vector<uint8_t> section(s.begin(), s.end());
+    sections.emplace_back(s.begin(), s.end());
     if (e.Kind == static_cast<uint32_t>(kind)) {
-      change(section);
+      change(sections.back());
       found = true;
+    }
+  }
+  ASSERT_TRUE(found) << path << " has no section " << static_cast<int>(kind);
+  paykan::pkm::Writer w;
+  size_t i = 0;
+  for (const auto &e : (*file).sections()) {
+    std::vector<uint8_t> &section = sections[i++];
+    if (kind == paykan::pkm::Kind::Iface && !keepManifest &&
+        e.Kind == static_cast<uint32_t>(paykan::pkm::Kind::Manifest)) {
+      paykan::pkm::Manifest m = (*file).manifest();
+      for (size_t j = 0; j < sections.size(); ++j)
+        if ((*file).sections()[j].Kind ==
+            static_cast<uint32_t>(paykan::pkm::Kind::Iface))
+          m.Iface = paykan::support::sha256(sections[j]);
+      section = paykan::pkm::encodeManifest(m);
     }
     w.add(e.Kind, e.Flags, std::move(section));
   }
-  ASSERT_TRUE(found) << path << " has no section " << static_cast<int>(kind);
   auto patched = w.finish();
   ASSERT_TRUE(patched) << patched.status().message();
   writeFile(path, std::string((*patched).begin(), (*patched).end()));
@@ -1632,26 +1650,14 @@ struct Hierarchy {
 /// Rewrite the IFACE section of the .pkm file at @p path with @p change.
 void rewriteIface(const fs::path &path, const std::string &module,
                   const std::function<void(paykan::pkm::Interface &)> &change) {
-  std::string bytes = slurp(path);
-  auto file = paykan::pkm::File::read(std::span<const uint8_t>(
-      reinterpret_cast<const uint8_t *>(bytes.data()), bytes.size()));
-  ASSERT_TRUE(file) << file.status().message();
-  auto iface = paykan::pkm::readInterface(
-      (*file).section(paykan::pkm::Kind::Iface), module);
-  ASSERT_TRUE(iface) << iface.status().message();
-  paykan::pkm::Interface changed = *iface;
-  change(changed);
-  paykan::pkm::Writer w;
-  for (const auto &e : (*file).sections()) {
-    auto s = (*file).section(static_cast<paykan::pkm::Kind>(e.Kind));
-    if (e.Kind == static_cast<uint32_t>(paykan::pkm::Kind::Iface))
-      w.add(e.Kind, e.Flags, paykan::pkm::writeInterface(changed));
-    else
-      w.add(e.Kind, e.Flags, std::vector<uint8_t>(s.begin(), s.end()));
-  }
-  auto patched = w.finish();
-  ASSERT_TRUE(patched) << patched.status().message();
-  writeFile(path, std::string((*patched).begin(), (*patched).end()));
+  rewriteSection(path, paykan::pkm::Kind::Iface,
+                 [&](std::vector<uint8_t> &bytes) {
+                   auto iface = paykan::pkm::readInterface(bytes, module);
+                   ASSERT_TRUE(iface) << iface.status().message();
+                   paykan::pkm::Interface changed = *iface;
+                   change(changed);
+                   bytes = paykan::pkm::writeInterface(changed);
+                 });
 }
 
 /// Rewrite the CODE section of the module file at @p path, decoded, with
@@ -1745,7 +1751,7 @@ void expectNotUsed(const std::string &name,
 TEST(Pkm, AnInterfaceThatDisagreesIsNotUsed) {
   REQUIRE_BACKEND();
   using paykan::pkm::Interface;
-  auto iface = [](const std::function<void(Interface &)> &change) {
+  auto iface = [](const auto &change) {
     return [change](const fs::path &file) {
       rewriteIface(file, "lib::b", change);
     };
@@ -1795,6 +1801,322 @@ TEST(Pkm, AnInterfaceThatDisagreesIsNotUsed) {
                 "has an IFACE section that does not match its CODE: function "
                 "'absval' is (i64) -> i64 in CODE, (i64) -> f64 by its types "
                 "in IFACE");
+  // An interface changed after the file was written (#419): CODE holds a
+  // `u8` as it holds an `int`, in an i64, as it holds `Str?` as `Str`, in a
+  // box, so what tells the edit is the manifest's record of the IFACE the
+  // file was written with.  `Str?` for `Str` crashed the program where the
+  // code took no None.
+  expectNotUsed(
+      "edited",
+      [](const fs::path &file) {
+        rewriteSection(
+            file, paykan::pkm::Kind::Iface,
+            [](std::vector<uint8_t> &bytes) {
+              auto i = paykan::pkm::readInterface(bytes, "lib::b");
+              ASSERT_TRUE(i) << i.status().message();
+              named((*i).Functions, "absval").ParamTypeNames[0] = "u8";
+              bytes = paykan::pkm::writeInterface(*i);
+            },
+            /*keepManifest=*/true);
+      },
+      "has an IFACE section that is not the one it was written with");
+  expectNotUsed(
+      "unrecorded",
+      [](const fs::path &file) {
+        rewriteManifest(file,
+                        [](paykan::pkm::Manifest &m) { m.Iface.reset(); });
+      },
+      "has no record of its IFACE section in its MANIFEST");
+  // A type name no source writes, or one nested deeper than a reader
+  // follows (#419): `pkm check` called them usable, and the import of one
+  // nested thousands deep overflowed the stack.
+  int unknowns = 0;
+  const auto unknown = [&](const std::string &name, const std::string &shown) {
+    expectNotUsed("unknown" + std::to_string(++unknowns),
+                  iface([name](Interface &i) {
+                    named(i.Functions, "absval").ParamTypeNames[0] = name;
+                  }),
+                  "has a bad IFACE section: parameter 1 of function 'absval' "
+                  "has unknown type '" +
+                      shown + "'");
+  };
+  unknown("int??", "int??");
+  unknown("void?", "void?");
+  unknown("async Task<async Task<int>>", "async Task<async Task<int>>");
+  unknown("atomic shared int", "atomic shared int");
+  unknown("mutable int", "mutable int");
+  const std::string questions = "int" + std::string(60000, '?');
+  unknown(questions, questions);
+  // A qualified type is held as its type: `shared Str` is no i64.
+  expectNotUsed("qualified", iface([](Interface &i) {
+                  named(i.Functions, "absval").ParamTypeNames[0] = "shared Str";
+                }),
+                "has an IFACE section that does not match its CODE: function "
+                "'absval' is (i64) -> i64 in CODE, (box) -> i64 by its types "
+                "in IFACE");
+}
+
+// A type name nested thousands deep is an unknown type (#419): the reader
+// recursed once per level and overflowed the stack, in `pkm check` and at
+// the import.  A tuple and a function value are held in memory, so CODE
+// tells them from no other type held so: the reader is what refuses them.
+// A module's own types nest deeper than the source writes them, through
+// its instances' arguments, and still read (lib::f's field is 513 deep).
+TEST(Pkm, ATypeNameNestedTooDeepIsUnknown) {
+  REQUIRE_BACKEND();
+  const fs::path dir =
+      fs::temp_directory_path() / ("pkm_deepname_" + std::to_string(getpid()));
+  fs::remove_all(dir);
+  writeFile(dir / "hq.pkn", "fn p0(t: (int, int)) -> int { return t.0; }\n"
+                            "fn p1(f: () -> int) -> int { return f(); }\n");
+  writeFile(dir / "use" / "main.pkn",
+            "import hq;\n"
+            "fn main() -> int { return hq::p0((3, 4)); }\n");
+  const std::string cd = "cd " + dir.string() + " && ";
+  fs::create_directories(dir / "pre");
+  auto r = run(cd + paykanCmd() +
+               " --emit-pkm --module-name=hq -o pre/hq.pkm hq.pkn");
+  ASSERT_EQ(r.exitCode, 0) << r.out;
+  const std::string pristine = slurp(dir / "pre" / "hq.pkm");
+  std::string deepFn = "int";
+  for (int k = 0; k < 6000; ++k) {
+    deepFn.insert(0, "(() -> ");
+    deepFn += ')';
+  }
+  struct Case {
+    const char *Function;
+    std::string Name;
+  };
+  const Case cases[] = {
+      {"p0", std::string(9000, '(') + "int, int" + std::string(9000, ')')},
+      {"p0", "(int, " + std::string(9000, '(') + "int" +
+                 std::string(9000, ')') + ")"},
+      {"p1", deepFn},
+      {"p1", "() -> " + deepFn},
+  };
+  for (const Case &c : cases) {
+    SCOPED_TRACE(c.Name.substr(0, 40));
+    writeFile(dir / "pre" / "hq.pkm", pristine);
+    rewriteIface(dir / "pre" / "hq.pkm", "hq", [&](paykan::pkm::Interface &i) {
+      named(i.Functions, c.Function).ParamTypeNames[0] = c.Name;
+    });
+    const std::string why = "has a bad IFACE section: parameter 1 of "
+                            "function '" +
+                            std::string(c.Function) + "' has unknown type '" +
+                            c.Name + "'";
+    r = run(cd + paykanCmd() + " pkm check pre/hq.pkm");
+    EXPECT_EQ(r.exitCode, 1) << r.out.substr(0, 300);
+    EXPECT_EQ(r.out, "pre/hq.pkm: corrupt: " + why + "\n");
+    r = run(cd + "cd use && " + paykanCmd() +
+            " --no-module-cache --module-path=../pre main.pkn");
+    EXPECT_EQ(r.exitCode, 1) << r.out.substr(0, 300);
+    EXPECT_TRUE(contains(r.out, "error: module 'hq' (../pre/hq.pkm) " + why +
+                                    ". Rebuild it from source.\n"))
+        << r.out.substr(0, 300);
+  }
+  // As deep as the source writes, it reads.
+  writeFile(dir / "pre" / "hq.pkm", pristine);
+  r = run(cd + "cd use && " + paykanCmd() +
+          " --no-module-cache --module-path=../pre main.pkn");
+  EXPECT_EQ(r.exitCode, 3) << r.out;
+  // An instance's field deeper than the source writes: cached and read.
+  std::string fn510 = "int";
+  for (int k = 0; k < 510; ++k)
+    fn510.insert(0, "() -> ");
+  writeFile(dir / "lib" / "f.pkn", "class Box<T> {\n"
+                                   "  f: (int) -> (int) -> (int) -> T;\n"
+                                   "  view fn one() -> int { return 1; }\n"
+                                   "}\n"
+                                   "fn use(b: Box<" +
+                                       fn510 +
+                                       ">) -> int {\n"
+                                       "  return b.one();\n"
+                                       "}\n");
+  writeFile(dir / "main.pkn",
+            "import lib::f;\nfn main() -> int { return 7; }\n");
+  for (const char *seen : {"no cache entry", "usable"}) {
+    r = run(cd + paykanCmd() + " --verbose main.pkn");
+    EXPECT_EQ(r.exitCode, 7) << r.out;
+    EXPECT_TRUE(contains(r.out, seen)) << seen << ": " << r.out;
+  }
+  fs::remove_all(dir);
+}
+
+// A module whose types nest deeper than a reader follows (an instance's,
+// by its arguments), or whose names are longer than a string of a module
+// file may be, has no module file (#419): the compiler wrote one and then
+// refused it (`STRS: a string is not valid UTF-8 or is too long`), building
+// the module from source on every run with a message that blamed the
+// file, and `--emit-pkm` wrote a file no compiler reads.  Now no such file
+// is written, --verbose says why, `--emit-pkm` fails, and the program runs.
+TEST(Pkm, NoModuleFileIsWrittenThatWouldNotBeRead) {
+  REQUIRE_BACKEND();
+  const fs::path dir = fs::temp_directory_path() /
+                       ("pkm_unreadable_" + std::to_string(getpid()));
+  fs::remove_all(dir);
+  writeFile(dir / "lib" / "chain.pkn",
+            "class L0<T> { v: T; n: L1<(T, T, T, T)>?; }\n"
+            "class L1<T> { v: T; n: L2<(T, T, T, T)>?; }\n"
+            "class L2<T> { v: T; n: L3<(T, T, T, T)>?; }\n"
+            "class L3<T> { v: T; n: L4<(T, T, T, T)>?; }\n"
+            "class L4<T> { v: T; n: L5<(T, T, T, T)>?; }\n"
+            "class L5<T> { v: T; n: L6<(T, T, T, T)>?; }\n"
+            "class L6<T> { v: T; n: L7<(T, T, T, T)>?; }\n"
+            "class L7<T> { v: T; }\n"
+            "fn mk() -> L0<int> { return L0<int>(1, None); }\n");
+  std::string fn500 = "T";
+  for (int k = 0; k < 500; ++k)
+    fn500.insert(0, "() -> ");
+  std::string fn100 = "int";
+  for (int k = 0; k < 100; ++k)
+    fn100.insert(0, "() -> ");
+  writeFile(dir / "lib" / "deep.pkn",
+            "class A<T> {\n  f: " + fn500 +
+                ";\n  view fn one() -> int { return 1; }\n}\n"
+                "class B<T> {\n  a: A<" +
+                fn500 + ">;\n}\nfn use(b: B<" + fn100 +
+                ">) -> int {\n  return b.a.one();\n}\n");
+  writeFile(dir / "main.pkn", "import lib::chain;\nimport lib::deep;\n"
+                              "fn main() -> int { return chain::mk().v + 6; "
+                              "}\n");
+  const std::string cd = "cd " + dir.string() + " && ";
+  for (int round = 0; round < 2; ++round) {
+    auto r = run(cd + paykanCmd() + " --verbose main.pkn");
+    EXPECT_EQ(r.exitCode, 7) << r.out.substr(0, 400);
+    for (const std::string m : {"chain", "deep"}) {
+      std::string refused = "module lib::" + m;
+      refused += ": cannot write .paykan_cache/lib/";
+      refused += m;
+      refused += ".pkm: its module file would not be read back: it has a bad "
+                 "IFACE section: ";
+      EXPECT_TRUE(contains(r.out, refused))
+          << m << ": " << r.out.substr(0, 400);
+    }
+    EXPECT_FALSE(fs::exists(dir / ".paykan_cache" / "lib" / "chain.pkm"));
+    EXPECT_FALSE(fs::exists(dir / ".paykan_cache" / "lib" / "deep.pkm"));
+  }
+  for (const std::string m : {"chain", "deep"}) {
+    std::string cmd = cd + paykanCmd();
+    cmd += " --emit-pkm --module-name=lib::";
+    cmd += m;
+    cmd += " -o ";
+    cmd += m;
+    cmd += ".pkm lib/";
+    cmd += m;
+    cmd += ".pkn";
+    auto r = run(cmd);
+    EXPECT_EQ(r.exitCode, 1) << r.out.substr(0, 400);
+    EXPECT_TRUE(contains(r.out, "paykan: cannot write " + m +
+                                    ".pkm: its module file would not be read "
+                                    "back: it has a bad IFACE section: "))
+        << r.out.substr(0, 400);
+    EXPECT_FALSE(fs::exists(dir / (m + ".pkm")));
+  }
+  fs::remove_all(dir);
+}
+
+// A TMPL section whose blocks or uses no compilation writes (#419): a
+// block of a generic class with another number of type parameters than
+// the class has, or the module among the modules its bodies use, passed
+// `pkm check` and crashed the importer, which read past the template's
+// parameters or loaded the module into itself.
+TEST(Pkm, TemplatesNoCompilationWritesAreRefused) {
+  REQUIRE_BACKEND();
+  const fs::path dir =
+      fs::temp_directory_path() / ("pkm_badtmpl_" + std::to_string(getpid()));
+  fs::remove_all(dir);
+  writeFile(dir / "gen.pkn", "class Pair<T, U> {\n"
+                             "  a: T;\n"
+                             "  b: U;\n"
+                             "}\n"
+                             "\n"
+                             "impl Pair<T, U> {\n"
+                             "  view fn first() -> int { return 1; }\n"
+                             "}\n");
+  writeFile(dir / "use" / "main.pkn",
+            "import gen;\n"
+            "\n"
+            "fn main() -> int {\n"
+            "  return gen::Pair<int, Str>(1, \"s\").first();\n"
+            "}\n");
+  const std::string cd = "cd " + dir.string() + " && ";
+  fs::create_directories(dir / "pre");
+  auto r = run(cd + paykanCmd() +
+               " --emit-pkm --module-name=gen -o pre/gen.pkm gen.pkn");
+  ASSERT_EQ(r.exitCode, 0) << r.out;
+  const std::string pristine = slurp(dir / "pre" / "gen.pkm");
+  r = run(cd + "cd use && " + paykanCmd() +
+          " --no-module-cache --module-path=../pre main.pkn");
+  ASSERT_EQ(r.exitCode, 1) << r.out;
+  struct Case {
+    std::function<void(paykan::pkm::Templates &)> Change;
+    std::string Why;
+  };
+  auto replace = [](std::string &text, const std::string &from,
+                    const std::string &to) {
+    const size_t at = text.find(from);
+    ASSERT_NE(at, std::string::npos) << from;
+    ASSERT_EQ(text.find(from, at + 1), std::string::npos) << from;
+    text.replace(at, from.size(), to);
+  };
+  const Case cases[] = {
+      {[&](paykan::pkm::Templates &t) {
+         replace(t.Ast, "(type-params \"T\" \"U\")\n      (methods",
+                 "(type-params \"T\")\n      (methods");
+       },
+       "'impl Pair' names 1 type parameter(s); generic class 'Pair' has 2"},
+      {[&](paykan::pkm::Templates &t) {
+         replace(t.Ast, "(type-params \"T\" \"U\")\n      (methods",
+                 "(type-params \"T\" \"T\")\n      (methods");
+       },
+       "duplicate type parameter 'T' in 'impl' block for 'Pair'"},
+      {[&](paykan::pkm::Templates &t) { t.Uses = {"gen"}; },
+       "module 'gen' is the module itself among the modules its bodies use"},
+      {[&](paykan::pkm::Templates &t) { t.Uses = {"::io", "::io"}; },
+       "module '::io' is named twice among the modules its bodies use"},
+  };
+  for (const Case &c : cases) {
+    SCOPED_TRACE(c.Why);
+    writeFile(dir / "pre" / "gen.pkm", pristine);
+    rewriteSection(dir / "pre" / "gen.pkm", paykan::pkm::Kind::Tmpl,
+                   [&](std::vector<uint8_t> &bytes) {
+                     auto t = paykan::pkm::readTemplates(bytes);
+                     ASSERT_TRUE(t) << t.status().message();
+                     c.Change(*t);
+                     bytes = paykan::pkm::writeTemplates(*t);
+                   });
+    const std::string why = "has a bad TMPL section: TMPL: " + c.Why;
+    r = run(cd + paykanCmd() + " pkm check pre/gen.pkm");
+    EXPECT_EQ(r.exitCode, 1) << r.out;
+    EXPECT_EQ(r.out, "pre/gen.pkm: corrupt: " + why + "\n");
+    r = run(cd + "cd use && " + paykanCmd() +
+            " --no-module-cache --module-path=../pre main.pkn");
+    EXPECT_EQ(r.exitCode, 1) << r.out;
+    EXPECT_TRUE(contains(r.out, "error: module 'gen' (../pre/gen.pkm) " + why +
+                                    ". Rebuild it from source.\n"))
+        << r.out;
+  }
+  fs::remove_all(dir);
+}
+
+// An instance record whose arguments do not fit its template (#419): the
+// importer read past the template's type parameters and crashed.  The
+// record is not trusted for an instance; the program is not run.
+TEST(Pkm, AnInstanceWithMoreArgumentsThanItsTemplateDoesNotCrash) {
+  REQUIRE_BACKEND();
+  Hierarchy h("instarity");
+  ASSERT_EQ(h.paykan("main.pkn").exitCode, 42);
+  h.prebuild();
+  rewriteIface(
+      h.Dir / "pre" / "lib" / "b.pkm", "lib::b", [](paykan::pkm::Interface &i) {
+        named(i.Classes, "Box<int>").Name = "Box<int, int>";
+        named(i.Functions, "bx").ReturnTypeName = "Box<int, int>";
+        std::sort(i.Classes.begin(), i.Classes.end(),
+                  [](const auto &a, const auto &b) { return a.Name < b.Name; });
+      });
+  auto r = h.paykan("--module-path=pre --no-module-cache main.pkn");
+  EXPECT_EQ(r.exitCode, 1) << r.out;
+  EXPECT_FALSE(contains(r.out, "internal compiler error")) << r.out;
 }
 
 // A CODE that verifies on its own, and still is not one a program can use:

@@ -111,6 +111,11 @@ struct Manifest {
   std::vector<Dep> Deps; ///< direct imports, sorted by name
   // Gating (optional).
   std::optional<SourceInfo> Source;
+  /// The SHA-256 of the file's IFACE section as it was written: a file
+  /// whose IFACE was changed afterwards is refused where a module file is
+  /// read (modules::readModuleContents), since CODE tells apart only the
+  /// types it holds differently (`Str` and `Str?` are both a `box`).
+  std::optional<support::Hash256> Iface;
   std::vector<Lib> Libraries;
   // Informational; a default value is not written.
   FrontendInfo Frontend;

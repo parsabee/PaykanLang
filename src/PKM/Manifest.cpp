@@ -33,6 +33,7 @@ enum Tag : uint64_t {
   TDeps = 0x0D,
   TSource = 0x0F,
   TLibraries = 0x11,
+  TIface = 0x13,
   TFrontend = 0x20,
   TProducer = 0x22,
   TPluginApi = 0x24,
@@ -63,6 +64,8 @@ const char *tagName(uint64_t tag) {
     return "source";
   case TLibraries:
     return "libraries";
+  case TIface:
+    return "iface";
   case TFrontend:
     return "frontend";
   case TProducer:
@@ -213,6 +216,8 @@ std::vector<uint8_t> encodeManifest(const Manifest &m) {
         v.u32(l.Flags);
       }
     });
+  if (m.Iface)
+    record(w, TIface, [&](ByteWriter &v) { detail::writeHash(v, *m.Iface); });
   if (m.Frontend != Manifest::FrontendInfo{})
     record(w, TFrontend, [&](ByteWriter &v) {
       v.str(m.Frontend.Name);
@@ -301,6 +306,12 @@ StatusOr<Manifest> decodeManifest(std::span<const uint8_t> bytes) {
     case TLibraries:
       ok = decodeLibs(v, m.Libraries);
       break;
+    case TIface: {
+      support::Hash256 h{};
+      ok = detail::readHash(v, h);
+      m.Iface = h;
+      break;
+    }
     case TFrontend:
       ok = detail::readStr(v, m.Frontend.Name) &&
            detail::readStr(v, m.Frontend.Version) &&
