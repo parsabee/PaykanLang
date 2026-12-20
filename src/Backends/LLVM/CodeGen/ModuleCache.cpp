@@ -43,7 +43,7 @@ linkModules(const pir::Program &program,
     if (llvm::Linker::linkModules(*main, std::move(parts[i])))
       return Status::error("failed to link module '" + program.Modules[i].Name +
                            "'");
-  return std::move(main);
+  return main;
 }
 
 // -- Bitcode cache
