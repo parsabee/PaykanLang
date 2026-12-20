@@ -93,10 +93,11 @@ defined for types 'i32' and 'int'`, written `x + i32(y)` or `int(x) + y`.
 The conversion call `T(x)` takes the sources of `T`'s family, with `Str(x)`
 as for `int` and `float`; a `Str` is parsed with its method `s.toT()`
 (giving `T?`), not converted.  The signed types (`int`, `i8`, `i16`, `i32`)
-take every signed type, `u8`, `u16` and `u32` (which they hold exactly when
-wide enough), every float type, `bool` and `char`, but not `unsigned`,
-which can be larger than any of them (`u.toInt()` gives its value as an
-`int?`; `i32(u32(u))` keeps its low bits).  The unsigned types take every
+take every integer type (holding it exactly when wide enough, else its low
+bits), every float type, `bool` and `char`; `int` alone does not take
+`unsigned`, which can be larger than any `int` and whose low 64 bits would
+change its sign rather than narrow it (`u.toInt()` gives its value as an
+`int?`).  The unsigned types take every
 integer type, `bool` and `char`, but no float (`u8(int(f))` truncates, then
 wraps).  The float types take every number.  `bool` and `char` take every
 integer type, and every type takes itself.  Integer to integer keeps the

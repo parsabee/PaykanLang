@@ -183,15 +183,15 @@ constexpr Primitive kPrimitives[] = {
 
 /// What `target(v)` is for each target (a row) and the source `v` has (a
 /// column), both in kPrimitives' order: '.' a conversion, '2' the error of
-/// an `unsigned` into the signed family, '3' of a float into the unsigned
+/// an `unsigned` into `int`, '3' of a float into the unsigned
 /// family, '4' of a `bool` or a `char` into the float family, '0' the error
 /// that lists the target's sources.
 constexpr const char *kFamilies[] = {
     "........2....", // int
     "...........44", // float
-    "........2....", // i8
-    "........2....", // i16
-    "........2....", // i32
+    ".............", // i8
+    ".............", // i16
+    ".............", // i32
     ".3.......33..", // u8
     ".3.......33..", // u16
     ".3.......33..", // u32
@@ -225,12 +225,9 @@ std::string familyError(size_t t, size_t s) {
   const std::string bits = target == "unsigned" ? "64" : target.substr(1);
   switch (kFamilies[t][s]) {
   case '2':
-    if (target == "int")
-      return miss + ": an 'unsigned' can be larger than any 'int'; its "
-                    "method 'toInt()' returns 'int?', None above "
-                    "9223372036854775807";
-    return miss + ": an 'unsigned' can be larger than any '" + target + "'; '" +
-           target + "(u" + bits + "(...))' keeps its low " + bits + " bits";
+    return miss + ": an 'unsigned' can be larger than any 'int'; its "
+                  "method 'toInt()' returns 'int?', None above "
+                  "9223372036854775807";
   case '3':
     return miss + ": convert the '" + source + "' to an 'int' first: '" +
            target + "(int(...))' truncates toward zero, then keeps the low " +
@@ -326,14 +323,6 @@ TEST(Conversion, TheFamiliesNameTheRewrite) {
                  "no specialization of 'int' for 'unsigned': an 'unsigned' can "
                  "be larger than any 'int'; its method 'toInt()' returns "
                  "'int?', None above 9223372036854775807");
-  expectOneError("u: unsigned = 1; n = i32<unsigned>(u);",
-                 "no specialization of 'i32' for 'unsigned': an 'unsigned' can "
-                 "be larger than any 'i32'; 'i32(u32(...))' keeps its low 32 "
-                 "bits");
-  expectOneError("u: u64 = 1; n = i16(u);",
-                 "no specialization of 'i16' for 'unsigned': an 'unsigned' can "
-                 "be larger than any 'i16'; 'i16(u16(...))' keeps its low 16 "
-                 "bits");
   expectOneError("n = u8(255.5);",
                  "no specialization of 'u8' for 'float': convert the 'float' "
                  "to an 'int' first: 'u8(int(...))' truncates toward zero, "

@@ -291,9 +291,6 @@ TEST(SizedTypes, TheConversionSetIsClosedAndListed) {
                   "c: char = char(a);"));
   // A pair the families leave out names the rewrite, under the canonical
   // names (`u64` is `unsigned`, `i64` is `int`).
-  expectError(inMain("u: unsigned = 1; a: i8 = i8(u);"),
-              "no specialization of 'i8' for 'unsigned': an 'unsigned' can be "
-              "larger than any 'i8'; 'i8(u8(...))' keeps its low 8 bits\n");
   expectError(inMain("u: u64 = 1; n: i64 = i64(u);"),
               "no specialization of 'int' for 'unsigned': an 'unsigned' can be "
               "larger than any 'int'; its method 'toInt()' returns 'int?', "

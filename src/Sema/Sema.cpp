@@ -5808,7 +5808,8 @@ constexpr ast::BuiltinType::Kind kConversionSources[] = {
 /// Whether `t(x)` takes an `s` (docs/language/04-strings-and-conversions.md,
 /// "Between numbers"): every primitive its own value; the float family every
 /// number; the unsigned family every integer, `bool` and `char`; the signed
-/// family the same but `unsigned`, and every float; `bool` and `char` every
+/// family the same and every float, but `int` no `unsigned` (whose low 64
+/// bits change its sign rather than narrow it); `bool` and `char` every
 /// integer.
 bool convertsFrom(ast::BuiltinType::Kind t, ast::BuiltinType::Kind s) {
   using B = ast::BuiltinType;
@@ -5819,8 +5820,8 @@ bool convertsFrom(ast::BuiltinType::Kind t, ast::BuiltinType::Kind s) {
   if (B::isUnsignedKind(t))
     return B::isIntegerKind(s) || s == B::Bool || s == B::Char;
   if (B::isIntegerKind(t))
-    return (B::isIntegerKind(s) && s != B::U64) || B::isFloatKind(s) ||
-           s == B::Bool || s == B::Char;
+    return (B::isIntegerKind(s) && !(t == B::Int && s == B::U64)) ||
+           B::isFloatKind(s) || s == B::Bool || s == B::Char;
   if (t == B::Bool || t == B::Char)
     return B::isIntegerKind(s);
   return false;
@@ -5849,9 +5850,8 @@ const std::vector<ConversionPair> &conversions() {
 }
 
 /// The rewrite of a pair the families leave out, after the target and the
-/// source: an `unsigned` into the signed family, a float into the unsigned
-/// family, a `bool` or a `char` into the float family.  Empty for any other
-/// pair.
+/// source: an `unsigned` into `int`, a float into the unsigned family, a
+/// `bool` or a `char` into the float family.  Empty for any other pair.
 std::string conversionHint(const std::string &target,
                            const std::string &source) {
   using B = ast::BuiltinType;
@@ -5860,14 +5860,10 @@ std::string conversionHint(const std::string &target,
   if (!ast::builtinKindOfName(target, t) || !ast::builtinKindOfName(source, s))
     return {};
   const std::string bits = std::to_string(B::integerBits(t));
-  if (B::isIntegerKind(t) && !B::isUnsignedKind(t) && s == B::U64) {
-    if (t == B::Int)
-      return ": an 'unsigned' can be larger than any 'int'; its method '" +
-             std::string(names::kMethodToInt) +
-             "()' returns 'int?', None above 9223372036854775807";
-    return ": an 'unsigned' can be larger than any '" + target + "'; '" +
-           target + "(u" + bits + "(...))' keeps its low " + bits + " bits";
-  }
+  if (t == B::Int && s == B::U64)
+    return ": an 'unsigned' can be larger than any 'int'; its method '" +
+           std::string(names::kMethodToInt) +
+           "()' returns 'int?', None above 9223372036854775807";
   if (B::isUnsignedKind(t) && B::isFloatKind(s))
     return ": convert the '" + source + "' to an 'int' first: '" + target +
            "(int(...))' truncates toward zero, then keeps the low " + bits +
