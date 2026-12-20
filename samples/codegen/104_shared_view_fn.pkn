@@ -7,7 +7,8 @@
 //            beside it, whose `self` is `shared mutable`, so it may change
 //            the object it hands on, called on a `shared mutable` receiver
 //            (each kind takes its receiver held its own way); and an
-//            override of a `shared view fn`, which is one too
+//            override of a `shared view fn`, which is one too; the
+//            methods not overridden declared in an `impl` block
 //            (docs/language/05-classes.md, "Methods that hand on self").
 // The weak back link keeps no document alive: a note outlives its
 // document and then reads as pinned to nothing.  Every object is freed with
@@ -15,19 +16,24 @@
 
 import ::io;
 
+// The class body holds the method a subclass overrides; the rest are in
+// an `impl` block.
 class Doc {
   title: Str;
   edits: int;
-  // Returns its object, as the read-only `shared` form of `self`.
-  shared view fn reader() -> shared Doc { return self; }
-  // Stores itself in a note's weak back link.
-  shared view fn pin(n: inout Note)     { n.doc = self; }
   // Captures itself in a lambda, which shares the object.
   shared view fn describer() -> () -> Str {
     return fn() -> Str {
       return self.title + " (" + Str(self.edits) + " edits)";
     };
   }
+}
+
+impl Doc {
+  // Returns its object, as the read-only `shared` form of `self`.
+  shared view fn reader() -> shared Doc { return self; }
+  // Stores itself in a note's weak back link.
+  shared view fn pin(n: inout Note)     { n.doc = self; }
   // A `shared fn` hands on a `shared mutable` self, which it may change.
   shared fn edit() -> shared mutable Doc {
     self.edits = self.edits + 1;
