@@ -442,58 +442,15 @@ TEST(GenericsTypes, OptionalFieldsAndUnwrapInTemplates) {
   g.expectNoLeaks("OptionalFieldsAndUnwrapInTemplates");
 }
 
-// When T is optional, a template's `T?` is T, and its arm `v: T` on it is
-// the arm on what T wraps: it matches a present value and binds it as a T,
-// so a template that unwraps a `T?` instantiates with any T.
-TEST(GenericsTypes, UnwrapArmOfAnOptionalTypeArgument) {
-  LeakGuard g;
-  auto r = compileAndRun(R"(import ::io;
-    class Node { v: Str; }
-    impl Node { fn __init__(x: Str) { self.v = move x; } }
-    class Slot<T> {
-      v: T?;
-      view fn describe() -> Str {
-        match self.v { x: view T { return "has"; } None { return "empty"; } }
-      }
-    }
-    impl Slot<T> {
-      fn __init__(v: T?) { self.v = move v; }
-    }
-    fn orElse<T>(x: T?, d: T) -> T {
-      match move x {
-        v: T { return v; }
-        None { return d; }
-      }
-    }
-    fn main() -> int {
-      io::println(Slot<Str?>(None).describe() + " " +
-                  Slot<Str?>("a" + "b").describe());
-      y: int? = 5;
-      io::println(orElse<int?>(y, None).toString() + " " +
-                  orElse<int?>(None, 7).toString());
-      n: Node? = Node("n" + "1");
-      match orElse<Node?>(move n, None) { m: Node { io::print(m.v); } None { } }
-      io::println(" " + orElse<Node?>(None, None).toString());
-      return 0;
-    }
-  )");
-  ASSERT_TRUE(r.CompileOk) << r.StdErr;
-  EXPECT_EQ(r.StdOut, "empty has\n5 7\nn1 None\n");
-  g.expectNoLeaks("UnwrapArmOfAnOptionalTypeArgument");
-}
-
-// The binding of an arm naming an optional T on a `T?` is a T, as the
-// template's other values of type T are: it is compared with a T and put in
-// a `(T, T)`, and through `x: inout T` (directly, or passed on to an `inout
-// T` parameter) it is assigned a T, None included, that goes back to the
-// subject (the functions that make it borrow the old value).  So for an
-// optional of a class, of a primitive, of a struct and of a tagged union,
-// next to the same templates with a T that is not one.
-TEST(GenericsTypes, ArmOfAnOptionalTypeArgumentBindsAT) {
+// The binding of an arm naming T on a `T?` is a T, as the template's other
+// values of type T are: it is compared with a T and put in a `(T, T)`, and
+// through `x: inout T` (directly, or passed on to an `inout T` parameter) it
+// is assigned a T that goes back to the subject (the functions that make it
+// borrow the old value).  So for a string and a struct.
+TEST(GenericsTypes, AnArmNamingTBindsAT) {
   LeakGuard g;
   auto r = compileAndRun(R"(import ::io;
     struct P { s: Str; n: int; }
-    enum Sh { E, L(s: Str) }
     class Slot<T> {
       v: T?;
       fn poke(f: (view T) -> T) { match self.v { x: inout T { x = f(x); } None { } } }
@@ -507,57 +464,30 @@ TEST(GenericsTypes, ArmOfAnOptionalTypeArgumentBindsAT) {
     }
     fn bump<T>(p: inout T, f: (view T) -> T) { p = f(p); }
     fn twice(s: view Str) -> Str { return s + s; }
-    fn twiceO(s: view Str?) -> Str? { match s { t: view Str { return t + t; } None { return "-"; } } }
-    fn gone(s: view Str?) -> Str? { return None; }
-    fn incO(n: view int?) -> int? { match n { k: int { return k + 1; } None { return 0; } } }
-    fn noInt(n: view int?) -> int? { return None; }
     fn grow(p: view P) -> P { return P(p.s + "+", p.n + 1); }
-    fn growO(p: view P?) -> P? { match p { q: view P { return P(q.s + "?", q.n * 10); } None { return None; } } }
-    fn shO(s: view Sh?) -> Sh? {
-      match s { t: view Sh { match t { l: view L { return Sh::L(l.s + "!"); } _ { return None; } } } None { return None; } }
-    }
     fn main() -> int {
       a = Slot<Str>("a" + "");
       a.poke(twice);
       a.pass(twice);
-      b = Slot<Str?>("b" + "");
-      b.poke(twiceO);
-      b.pass(twiceO);
-      io::print(a.v.toString() + " " + b.v.toString() + " ");
-      b.poke(gone);
-      d = Slot<int?>(5);
-      d.poke(incO);
-      d.pass(incO);
-      io::println(b.v.toString() + " " + d.v.toString());
-      d.poke(noInt);
       e = Slot<P>(P("e" + "", 1));
       e.poke(grow);
-      f = Slot<P?>(P("f" + "", 2));
-      f.poke(growO);
-      f.pass(growO);
-      h = Slot<Sh?>(Sh::L("h" + ""));
-      h.poke(shO);
-      h.pass(shO);
-      io::println(d.v.toString() + " " + e.v.toString() + " " + f.v.toString() + " " +
-                  h.v.toString());
+      e.pass(grow);
+      io::println(a.v.toString() + " " + e.v.toString());
       s: Str? = "s" + "";
       n: int? = 1;
       q: P? = P("q" + "", 3);
-      io::println(Str(holds<Str?>(s, "s")) + " " + Str(holds<Str?>(s, None)) + " " +
-                  Str(holds<int>(n, 1)) + " " + Str(holds<int?>(n, 1)) + " " +
-                  Str(holds<int?>(n, None)) + " " + Str(holds<P?>(q, P("q", 3))));
-      io::println(pairWith<Str?>(move s, None).toString() + " " + pairWith<int?>(n, 8).toString() +
-                  " " + pairWith<P?>(move q, None).toString() + " " +
-                  pairWith<int>(n, 2).toString());
+      io::println(Str(holds<Str>(s, "s")) + " " + Str(holds<int>(n, 2)) + " " +
+                  Str(holds<P>(q, P("q", 3))));
+      io::println(pairWith<Str>(move s, "t").toString() + " " + pairWith<int>(n, 2).toString() +
+                  " " + pairWith<P>(move q, P("r", 4)).toString());
       return 0;
     }
   )");
   ASSERT_TRUE(r.CompileOk) << r.StdErr;
-  EXPECT_EQ(r.StdOut, "aaaa bbbb None 7\n"
-                      "None P(s: e+, n: 2) P(s: f??, n: 200) L(s: h!!)\n"
-                      "True False True True False True\n"
-                      "(s, None) (1, 8) (P(s: q, n: 3), None) (1, 2)\n");
-  g.expectNoLeaks("ArmOfAnOptionalTypeArgumentBindsAT");
+  EXPECT_EQ(r.StdOut, "aaaa P(s: e++, n: 3)\n"
+                      "True False True\n"
+                      "(s, t) (1, 2) (P(s: q, n: 3), P(s: r, n: 4))\n");
+  g.expectNoLeaks("AnArmNamingTBindsAT");
 }
 
 TEST(GenericsTypes, ExportedInstantiationNamesWithCommasAndTuples) {

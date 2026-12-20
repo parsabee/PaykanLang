@@ -508,9 +508,9 @@ fn show(o: int?) -> Str {
 - Optional primitives work everywhere a type is written. That includes fields (implicitly
   `None`), array elements, tuple elements, parameters, returns, ternaries
   (`if c then 3 else None` is an `int?`) and generic arguments (`Box<int?>`). A `T?` inside a
-  generic class or function instantiated with `T = int` is an `int?`, and so is one
-  instantiated with `T = int?`: a template's `T?` of a `T` that is already optional is `T`
-  itself, never a nested optional ([Generics](13-generics.md)).
+  generic class or function instantiated with `T = int` is an `int?`; one instantiated
+  with `T = int?` would be the nested optional `int??`, and is an error
+  ([Generics](13-generics.md)).
 - An optional primitive is not an object (see [Optionals are not
   objects](#optionals-are-not-objects)): `o: Obj = x` is an error. `io::println(x)` prints `5` or
   `None`.
@@ -687,7 +687,7 @@ Retaining, releasing and destroying an absent optional are no-ops. See [Memory](
 | Error | Trigger |
 |-------|---------|
 | `optional type 'void?' is not supported` | `void?` (at parse time, or a type argument `void`) |
-| `nested optional type 'T??' is not supported` | a written `T??` |
+| `nested optional type 'T??' is not supported` | a written `T??`, or a template's `T?` instantiated with an optional `T` |
 | `a fixed-size array ('int[3]') can only be a local variable, a parameter, a result or a class field for now` | `int[3]?`: a fixed-size array cannot be optional |
 | `cannot use optional 'T?' as 'T' without unwrapping (use match)` | narrowing on declaration / assignment / return / argument / field or array store; member access, method call, subscript, operator or unary on a `T?`; a tuple index (`t.0`) on an optional tuple, or destructuring one (`a, b = t;`) |
 | `cannot compare optional 'T?' with non-optional 'U'; compare against None or unwrap it with match` | `opt == present` |

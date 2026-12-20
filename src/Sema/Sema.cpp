@@ -8788,7 +8788,15 @@ bool Sema::visitMatchStmt(ast::MatchStmt *node) {
         // Only emit a secondary diagnostic if resolution succeeded but the
         // type is not a class. If resolveType already emitted "unknown
         // type", resolvedArmTy is null and that's enough.
-        if (resolvedArmTy)
+        if (auto *opt = resolvedArmTy
+                            ? ast::dyn_cast<ast::OptionalType>(resolvedArmTy)
+                            : nullptr)
+          error(arm->getLocation(), "match arm type '" + typeName(opt) +
+                                        "' cannot be optional: a '" +
+                                        subjectCt->getName() +
+                                        "' is never None; name '" +
+                                        typeName(opt->getInnerType()) + "'");
+        else if (resolvedArmTy)
           error(arm->getLocation(), "match arm type must be a class type");
         ok = false;
         // The binding is still in scope in the body, poisoned.
