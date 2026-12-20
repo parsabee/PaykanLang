@@ -3736,7 +3736,7 @@ TEST(ErrorResult, AnImportedClassValueCallsThroughTheBound) {
   std::filesystem::remove_all(dir);
   std::filesystem::create_directories(dir);
   std::ofstream(dir / "lib.pkn")
-      << "class Bx<T> { v: T; }\n"
+      << "final class Bx<T> { v: T; }\n"
          "impl Bx<T> { fn __init__(v: T) { self.v = move v; } }\n"
          "fn unbox<U>(b: Bx<U>) -> U { return move b.v; }\n";
   auto main = [&](const char *call) {

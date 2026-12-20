@@ -105,6 +105,7 @@ add_executable(sema_tests
     Sema/TraitTests.cpp
     Sema/TraitListTests.cpp
     Sema/EquatableTests.cpp
+    Sema/GenericSuperclassTests.cpp
     Sema/EmptyBodyTests.cpp
     Sema/BorrowedResultTests.cpp
     Sema/StructTests.cpp
@@ -191,6 +192,7 @@ add_executable(codegen_tests
     CodeGen/ImplTests.cpp
     CodeGen/TraitTests.cpp
     CodeGen/EquatableTests.cpp
+    CodeGen/GenericSuperclassTests.cpp
     CodeGen/PureVirtualTests.cpp
     CodeGen/BorrowedParamTests.cpp
     CodeGen/EvalOrderTests.cpp

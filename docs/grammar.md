@@ -209,7 +209,7 @@ name; for the list form the whole path is the base path.
 ## 4. Declarations
 
 ```
-classDecl   ::= "final"? "class" IDENT typeParams? ( "extn" modulePath )?
+classDecl   ::= "final"? "class" IDENT typeParams? ( "extn" modulePath ( "<" typeArgList ">" )? )?
                 traitList? ( "{" classMember+ "}" | ";" )
                                               -- `final`: no class extends it
 classMember ::= fieldDecl ";" | funcDecl      -- funcDecl without typeParams
@@ -289,10 +289,9 @@ block, and a struct has no superclass (`struct S extn T`)
 block`, `a struct has no superclass`), and so is an empty body (`struct 'S'
 has no fields: a struct has at least one`).
 A class, struct, enum or function with `typeParams` is generic (a template that
-Sema instantiates); the superclass of any class is a plain class name, and type
-arguments after it are a syntax error at the `<` (`a superclass cannot be
-generic: ...`, `frontend::kGenericSuperclass`), after which the class body is
-still parsed.  The superclass comes before the `traitList`: `class B is Named
+Sema instantiates); the superclass of any class is a class name, with type
+arguments when it is an instance of a generic class (`class Full extn
+Half<int>`, `class Pair<T> extn Half<(T, T)>`).  The superclass comes before the `traitList`: `class B is Named
 extn A` is a syntax error at `extn` (`a class names its superclass
 before its 'is' list: write 'extn A' before 'is'`).  `:` or `extends` after a
 class's name is an ordinary syntax error; `:` means only "has type" (a field,

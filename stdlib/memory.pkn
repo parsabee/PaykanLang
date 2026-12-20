@@ -206,7 +206,7 @@ fn take<T>(slot: inout T?) -> T? {
 // box, and a change through one shows through every other.  get() is the value's storage,
 // which the caller reads, assigns through an `inout` local or passes to an
 // `inout` parameter.
-class Box<T is ValueType> {
+final class Box<T is ValueType> {
   __data: T;
 }
 

@@ -818,8 +818,8 @@ private:
   /// its result is let go of: what it is handed for good and what it hands
   /// back.  Nothing for any other expression.
   Effect handedOver(const ast::Expr *by);
-  /// A class no class derives from: Str, an instance of a generic class (a
-  /// superclass is never generic), or a `final` one.
+  /// A class no class derives from: Str, or a `final` one (an instance of
+  /// a `final` generic class among them).
   static bool isExactClass(const ast::ClassType *ct);
   /// A class of the main module of a closed world (World::Closed): every
   /// class derived from it is one this module defines (Subclasses).

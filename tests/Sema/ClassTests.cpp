@@ -1986,8 +1986,8 @@ TEST(ClassRecovery, ASuperclassThatIsNoClassSaysWhatItIs) {
         "class",
         ":14:1: error: superclass 'GE' of class 'G' is a generic enum, not a "
         "class",
-        ":15:1: error: superclass 'GC' of class 'H' is a generic class: a "
-        "superclass cannot be generic",
+        ":15:1: error: superclass 'GC' of class 'H' is a generic class: "
+        "write its type arguments, as in 'extn GC<U>'",
         ":16:1: error: superclass 'fun' of class 'I' is a function, not a "
         "class",
         ":17:1: error: superclass 'gfun' of class 'J' is a generic function, "
@@ -2715,23 +2715,32 @@ fn main() -> int { return 0; }
     EXPECT_NE(r.Diagnostics.find(want), std::string::npos) << want << "\n"
                                                            << r.Diagnostics;
 
+  // An instance of a generic class is extended as any class is (`class D
+  // extn Box<int>`), unless the generic class is `final`.
   auto lib = semaCheck(R"(final class Leaf { name: Str; }
 class Open { name: Str; }
-class Box<T> { name: Str; v: T; }
+final class Box<T> { name: Str; v: T; }
+class Bag<T> { name: Str; v: T; }
 fn leaf(c: Leaf) -> Str { return move c.name; }
 fn open(c: Open) -> Str { return move c.name; }
 fn box(c: Box<int>) -> Str { return move c.name; }
+fn bag(c: Bag<int>) -> Str { return move c.name; }
 )");
   EXPECT_NE(lib.Diagnostics.find(
-                ":5:34: error: cannot move 'c.name' out of 'c': a class "
+                ":6:34: error: cannot move 'c.name' out of 'c': a class "
                 "another module derives from 'Open' may declare a "
                 "'__deinit__', which runs on the whole object; declare 'Open' "
                 "a 'final class', or write 'mem::replace(c.name, v)'"),
             std::string::npos)
       << lib.Diagnostics;
-  for (const char *line : {".pkn:4:", ".pkn:6:"})
-    EXPECT_EQ(lib.Diagnostics.find(line), std::string::npos) << line << "\n"
-                                                             << lib.Diagnostics;
+  EXPECT_NE(lib.Diagnostics.find(
+                ":8:37: error: cannot move 'c.name' out of 'c': a class "
+                "another module derives from 'Bag<int>' may declare a "
+                "'__deinit__', which runs on the whole object; declare 'Bag' "
+                "a 'final class', or write 'mem::replace(c.name, v)'"),
+            std::string::npos)
+      << lib.Diagnostics;
+  EXPECT_EQ(lib.ErrorCount, 2u) << lib.Diagnostics;
 
   auto calls = semaCheck(R"(final class Leaf {
   n: int;

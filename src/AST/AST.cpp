@@ -1121,12 +1121,19 @@ ClassDecl *ASTCloner::cloneClassDecl(ClassDecl *cd,
   std::vector<FuncDecl *> methods;
   for (auto *m : cd->getMethods())
     methods.push_back(cloneFuncDecl(m, m->getName()));
-  const std::string &super = cd->getSuperClassName();
+  // `extn Base<T>`: the arguments of this copy's, and its name.
+  GenericType *generic =
+      cd->getSuperGeneric()
+          ? cast<GenericType>(cloneType(cd->getSuperGeneric()))
+          : nullptr;
+  const std::string &super =
+      generic ? generic->getName() : cd->getSuperClassName();
   auto *copy = Ctx.make<ClassDecl>(
       cd->getLocation(), in(newName),
-      in(Names && !super.empty() ? Names->type(super) : super),
+      in(Names && !super.empty() && !generic ? Names->type(super) : super),
       std::move(fields), std::move(methods));
   copy->setFinal(cd->isFinal());
+  copy->setSuperGeneric(generic);
   return copy;
 }
 
@@ -1264,6 +1271,8 @@ ClassDecl *ASTCloner::cloneTemplate(ClassDecl *cd) {
   auto *out = Ctx.make<ClassDecl>(copy->getLocation(), copy->getName(),
                                   copy->getSuperClassName(), copy->getFields(),
                                   copy->getMethods(), std::move(params));
+  out->setSuperGeneric(copy->getSuperGeneric());
+  out->setFinal(cd->isFinal());
   out->setTypeParamBounds(cloneBounds(cd->getTypeParamBounds()));
   out->setTraits(cloneTraits(cd->getTraits()));
   return out;

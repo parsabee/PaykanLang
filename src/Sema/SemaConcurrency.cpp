@@ -2507,8 +2507,12 @@ std::string Sema::keepWholeAdvice(const ast::ClassType *ct, bool finalHelps,
                                   const std::string &place) const {
   std::string advice = ", which runs on the whole object; ";
   if (finalHelps) {
+    // An instance's class is its template's.
+    auto info = ClassInstantiationInfo.find(const_cast<ast::ClassType *>(ct));
     advice += "declare '";
-    advice += ct->getName();
+    advice += info != ClassInstantiationInfo.end()
+                  ? info->second.Template->getName()
+                  : ct->getName();
     advice += "' a 'final class', or ";
   }
   advice += "write 'mem::replace(";
@@ -2526,45 +2530,60 @@ std::string Sema::deinitOfObject(const ast::ClassType *ct,
       return c == ct ? "a '" + ct->getName() + "' has a '__deinit__'"
                      : "a '" + ct->getName() + "' runs the '__deinit__' of '" +
                            c->getName() + "'";
-  // No class derives from a `final class`, from an instance of a generic
-  // class or from `Str`.
-  if (ct->isFinal() || ct->getName().find('<') != std::string::npos)
+  // No class derives from a `final class` or from `Str`.
+  if (ct->isFinal())
     return "";
   // The classes this module derives from it.  (One another module derives
   // is not known here: docs/language/16-memory.md, "Fields and elements".)
   if (!Unit)
     return "";
-  // An instance of a generic class is one of its superclass's objects too,
-  // whichever instances the program makes.
-  for (const ast::ClassDecl *cd : Unit->getGenericClassDecls()) {
-    const ast::ClassType *with = nullptr;
-    bool derives = false;
-    for (const ast::ClassType *c =
-             cd->hasSuperClass() ? Ctx.lookupClassType(cd->getSuperClassName())
-                                 : nullptr;
-         c && !derives; c = c->getSuperClass()) {
-      derives = c == ct;
-      if (!derives && c->getDeinitMethod() && !with)
-        with = c;
-    }
-    if (!derives)
-      continue;
-    auto declares = [](const std::vector<ast::FuncDecl *> &methods) {
+  auto declares = [&](const ast::ClassDecl *cd) {
+    auto has = [](const std::vector<ast::FuncDecl *> &methods) {
       return std::any_of(methods.begin(), methods.end(),
                          [](const ast::FuncDecl *fn) {
                            return fn->getName() == names::kMethodDeinit;
                          });
     };
-    bool own = declares(cd->getMethods());
+    bool own = has(cd->getMethods());
     if (auto impls = TemplateImpls.find(cd); impls != TemplateImpls.end())
       for (const ast::ImplDecl *im : impls->second)
-        own = own || declares(im->getMethods());
-    if (own || with)
+        own = own || has(im->getMethods());
+    return own;
+  };
+  const auto info =
+      ClassInstantiationInfo.find(const_cast<ast::ClassType *>(ct));
+  const ast::ClassDecl *ownTemplate =
+      info != ClassInstantiationInfo.end() ? info->second.Template : nullptr;
+  // An instance of a generic class is one of its superclasses' objects too,
+  // whichever instances the program makes: of an instance of a generic
+  // class on its chain (`class W<T> extn Base<T>` and a `Base<int>`), with
+  // any arguments.
+  for (const ast::ClassDecl *cd : Unit->getGenericClassDecls()) {
+    if (cd == ownTemplate || !derivesFrom(cd, ct))
+      continue;
+    // A class between them with a `__deinit__`.
+    std::string with;
+    bool reached = false;
+    const TemplateAncestry up = templateAncestry(cd);
+    for (const ast::ClassDecl *t : up.Templates) {
+      reached = t == ownTemplate;
+      if (reached)
+        break;
+      if (with.empty() && declares(t))
+        with = t->getName();
+    }
+    if (!reached && !up.ClassName.empty())
+      for (const ast::ClassType *c = Ctx.lookupClassType(up.ClassName);
+           c && c != ct; c = c->getSuperClass())
+        if (with.empty() && c->getDeinitMethod())
+          with = c->getName();
+    if (declares(cd) || !with.empty())
       return "a '" + ct->getName() + "' may be a '" + cd->getName() +
              "', which runs the '__deinit__' of '" +
-             (own ? cd->getName() : with->getName()) + "'";
+             (declares(cd) ? cd->getName() : with) + "'";
   }
-  bool own = false;
+  // An instance of the module's own generic class is the module's.
+  bool own = ownTemplate && !foreignOrigin(ownTemplate);
   for (const ast::ClassDecl *cd : Unit->getClassDecls()) {
     const ast::ClassType *d = Ctx.lookupClassType(cd->getName());
     own = own || d == ct;

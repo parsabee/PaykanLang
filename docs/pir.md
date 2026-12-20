@@ -1247,8 +1247,8 @@ CodeGen enforced, now in one place.
   parameter or local, a `match` arm's `n: inout T`, a struct method's
   `self`), with what letting go of their values may let go of in turn: a
   value's parts, and the fields of a dying object of an *exact* class,
-  one no class derives from (`Str`, an instance of a generic class, as a
-  superclass is never generic, a `final` class).  An object of any other
+  one no class derives from (`Str`, or a `final` class: an instance of a
+  `final` generic class among them).  An object of any other
   class may be a subclass's holding anything, and a function value's
   closure anything, so letting go of one is "not known".  A dying object
   also runs its `__deinit__`s (docs/language/05-classes.md,

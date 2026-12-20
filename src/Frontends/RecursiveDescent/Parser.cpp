@@ -1009,15 +1009,16 @@ ClassDecl *Parser::parseClassDecl() {
   }
 
   std::string superName;
+  GenericType *superGeneric = nullptr;
   bool ok = true;
   if (atWordExtends()) {
+    SourceLocation superStart = peek(1).Loc;
     if (!parseSuperclass(superName))
       return nullptr;
-    // `class Full extn Half<int>`: an error at the `<`, and the type
-    // arguments are read past so that the body is still parsed.
+    // `class Full extn Half<int>`, `class W<T> extn Half<T>`: an instance
+    // of a generic class, which Sema instantiates.
     if (at(Tok::Less)) {
-      error(consume().Loc, std::string(kGenericSuperclass));
-      ok = false;
+      consume();
       if (!enterNesting())
         return nullptr;
       std::vector<Type *> args;
@@ -1025,6 +1026,8 @@ ClassDecl *Parser::parseClassDecl() {
       leaveNesting();
       if (!argsOk || !expectCloseTypeArgs())
         return nullptr;
+      superGeneric = Ctx.make<GenericType>(span(superStart), intern(superName),
+                                           std::move(args));
     }
   }
 
@@ -1036,9 +1039,24 @@ ClassDecl *Parser::parseClassDecl() {
     SourceLocation word = cur().Loc;
     if (!parseSuperclass(superName))
       return nullptr;
+    std::string written = superName;
+    if (at(Tok::Less)) {
+      consume();
+      if (!enterNesting())
+        return nullptr;
+      std::vector<Type *> args;
+      const bool argsOk = parseTypeArgList(args);
+      leaveNesting();
+      if (!argsOk || !expectCloseTypeArgs())
+        return nullptr;
+      written += "<";
+      for (size_t i = 0; i < args.size(); ++i)
+        (written += i ? ", " : "") += typeName(args[i]);
+      written += ">";
+    }
     error(word, "a class names its superclass before its 'is' list: write "
                 "'extn " +
-                    superName + "' before 'is'");
+                    written + "' before 'is'");
     ok = false;
   }
   // `class B extn A;`: a class with no fields and no methods, which is
@@ -1052,6 +1070,7 @@ ClassDecl *Parser::parseClassDecl() {
         std::vector<FuncDecl *>{}, std::move(typeParams));
     cd->setTypeParamBounds(std::move(bounds));
     cd->setFinal(final);
+    cd->setSuperGeneric(superGeneric);
     cd->setTraits(std::move(traits));
     return cd;
   }
@@ -1141,6 +1160,7 @@ ClassDecl *Parser::parseClassDecl() {
       std::move(body.Methods), std::move(typeParams));
   cd->setTypeParamBounds(std::move(bounds));
   cd->setFinal(final);
+  cd->setSuperGeneric(superGeneric);
   cd->setTraits(std::move(traits));
   return cd;
 }

@@ -694,8 +694,8 @@ class Sema : public ast::ASTVisitor<Sema, bool> {
   /// `__deinit__` that may run on the object, which is its class's, a
   /// superclass's, or one of a class derived from it, and reads the whole
   /// object.  Empty when none can run: the classes derived from it are
-  /// known (none of a `final class`, of an instance of a generic class or
-  /// of `Str`; this module's, of a class of a program's main module) and
+  /// known (none of a `final class` or of `Str`; this module's, of a class
+  /// of a program's main module or an instance of its generic class) and
   /// declare none.  @p finalHelps is set when declaring the class `final`
   /// would let the field leave: it is this module's, and only a class
   /// another module derives could declare one.
@@ -2941,6 +2941,47 @@ private:
                                  const std::string &cls,
                                  const ast::ClassDecl *tmpl,
                                  ast::SourceLocation loc);
+
+  /// What the instances of a class declaration derive from, by name, up
+  /// its generic superclasses (`class W<T> extn Base<T>`), which are known
+  /// only per instance.
+  struct TemplateAncestry {
+    /// The generic classes of the superclasses written with type
+    /// arguments, nearest first.
+    std::vector<const ast::ClassDecl *> Templates;
+    /// The first superclass with no type arguments, by name ("" for none).
+    std::string ClassName;
+    /// The chain runs into a template whose superclass was lost: a cycle,
+    /// reported (checkTemplateSuperclassCycles).
+    bool Lost = false;
+  };
+  TemplateAncestry templateAncestry(const ast::ClassDecl *cd) const;
+  /// Whether an instance of template @p tmpl may be a subclass of @p ct:
+  /// @p ct is an instance of a template on its chain (whichever arguments
+  /// the program gives), or a superclass of its first class that is not
+  /// generic.
+  bool derivesFrom(const ast::ClassDecl *tmpl, const ast::ClassType *ct) const;
+  /// Report each generic class of @p tu whose chain of superclasses comes
+  /// back to it (`class A<T> extn B<T>`, `class B<T> extn A<T>`), and put
+  /// the generic classes of the cycle in SuperclassLost.
+  void checkTemplateSuperclassCycles(const ast::TranslationUnit *tu);
+  /// `class C extn Base<int>` and an instance of `class W<T> extn Base<T>`
+  /// (@p tmpl, null for a class that is not generic): instantiate the
+  /// superclass @p cd writes and make it @p ct's.  False, reported, when
+  /// it is no generic class, a final one, or @p ct's own subclass.
+  bool resolveGenericSuperclass(ast::ClassDecl *cd, ast::ClassType *ct,
+                                const ast::ClassDecl *tmpl);
+  /// The `__init__` template @p tmpl writes (null for the default one), and
+  /// the names its parameter types give the type parameters: the class's,
+  /// or those of the `impl` block it is in.
+  std::pair<const ast::FuncDecl *, const std::vector<const std::string *> *>
+  templateInit(const ast::ClassDecl *tmpl) const;
+  /// Append the parameter types of @p tmpl's default `__init__`, by the
+  /// class's names for its type parameters: its superclass constructor's
+  /// (a generic superclass's with this class's arguments in), then its
+  /// fields'.
+  void defaultInitParams(const ast::ClassDecl *tmpl,
+                         std::vector<ast::Type *> &out, unsigned depth = 0);
 
   /// `x: int, s: Str`: the parameters of @p fn, for a diagnostic.
   static std::string paramList(const ast::FuncDecl *fn);

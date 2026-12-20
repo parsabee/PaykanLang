@@ -1094,15 +1094,28 @@ private:
     Fields f(*this, e);
     SourceLocation loc = f.location();
     const std::string *name = f.name("the class's name");
-    // `class Full extn Half<int>`, which the grammar does not have: the
-    // recursive-descent frontend's error.
-    if (const SExpr *at = name && !f.atEnd() ? f.peekList() : nullptr;
-        at && From == Origin::Frontend && at->K == SExpr::String &&
-        at->Text.find('<') != std::string::npos &&
-        isPath(std::string_view(at->Text).substr(0, at->Text.find('<'))))
-      return fail(*at, std::string(frontend::kGenericSuperclass)), nullptr;
-    const std::string *super =
-        name ? f.optionalName("the superclass", NameKind::Path) : nullptr;
+    // `class Full extn Half<int>`: a (generic-type ...) in place of the
+    // superclass's name.
+    GenericType *superGeneric = nullptr;
+    const std::string *super = nullptr;
+    if (name && f.nextIsList("generic-type")) {
+      Type *t = type(f, "the superclass");
+      superGeneric = t ? dyn_cast<GenericType>(t) : nullptr;
+      if (!superGeneric)
+        return nullptr;
+      super = &superGeneric->getName();
+    } else if (const SExpr *at = name && !f.atEnd() ? f.peekList() : nullptr;
+               at && at->K == SExpr::String &&
+               at->Text.find('<') != std::string::npos &&
+               isPath(
+                   std::string_view(at->Text).substr(0, at->Text.find('<')))) {
+      // `"Half<int>"`: the instance's name, which is no superclass's.
+      return fail(*at, "a superclass with type arguments is a "
+                       "(generic-type NAME TYPE...), not a name"),
+             nullptr;
+    } else if (name) {
+      super = f.optionalName("the superclass", NameKind::Path);
+    }
     std::vector<const std::string *> params;
     TypeParamBounds bounds;
     std::vector<Type *> traits;
@@ -1138,6 +1151,7 @@ private:
       return nullptr;
     auto *cd = Ctx.make<ClassDecl>(loc, *name, *super, std::move(fields),
                                    std::move(methods), std::move(params));
+    cd->setSuperGeneric(superGeneric);
     cd->setTypeParamBounds(std::move(bounds));
     cd->setFinal(final != nullptr);
     cd->setTraits(std::move(traits));
